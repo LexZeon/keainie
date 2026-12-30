@@ -188,6 +188,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 socket.create(socket::Create::read(&input()?)?)?;
                 answer(&[])
             }
+            // 底座内部，见 base/dlls/httpapi.c，httpd.c 的 taken、takes。
+            socket::BIND_LOOPBACK => {
+                socket.bind_port(&Address::from_windows(&input()?)?, true)?;
+                answer(&[])
+            }
             socket::BIND => {
                 let input = input()?;
                 if input.get(4..6) == Some(&[1, 0]) {

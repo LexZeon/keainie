@@ -5,7 +5,6 @@
 
 mod waits;
 
-use base_host::calls::Arguments;
 use base_nt::handles::{CURRENT_PROCESS, CURRENT_THREAD};
 use base_nt::{Object, Status};
 use std::sync::Arc;
@@ -70,11 +69,10 @@ fn bad_arguments() {
     let (list, _made) = events(&calls, "1");
     assert_eq!(ask(&calls, 1, 0, ANY, Some(NOW)), Status::ACCESS_VIOLATION); // null_list
     assert_eq!(ask_list(&calls, &list, 2, Some(NOW)), Status::INVALID_PARAMETER_3); // bad_type
-                                                                                    // 放超时的地方读不了
-    let answer = calls.clone().by_number([(WAIT_MANY, "NtWaitForMultipleObjects".to_string())].into());
+
+    // 放超时的地方读不了
     let arguments = [1, list.as_ptr() as u64, u64::from(ANY), 0, 1];
-    // 安全：参数在这次调用里一直在
-    let status = Status(answer(WAIT_MANY, unsafe { Arguments::new(arguments.as_ptr()) }));
+    let status = call(&calls, "NtWaitForMultipleObjects", &arguments);
     assert_eq!(status, Status::ACCESS_VIOLATION); // bad_timeout
 }
 

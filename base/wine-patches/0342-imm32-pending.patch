@@ -1,0 +1,220 @@
+Subject: [PATCH] 普通布局暂存组字串，完成后保留结果，解锁后再发消息
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -26,6 +26,8 @@
+ struct ime_private
+ {
+     BOOL in_composition;
++    DWORD pending_bytes;
++    BOOL deferred;
+     HFONT hfont;
+ };
+ 
+@@ -522,6 +524,13 @@
+     TRACE( "force %u\n", force );
+     UnregisterClassW( ime_ui_class.lpszClassName, imm32_module );
+     return TRUE;
++}
++
++/* 真 Windows 2025 ime.c 无参数。7 只问当前是否普通键盘，不能拿开关代替。 */
++static BOOL plain_layout(HIMC himc)
++{
++    struct ime_driver_call_params params = {.himc = himc};
++    return NtUserMessageCall(NULL, 7, 0, 0, &params, NtUserImeDriverCall, FALSE) == 1;
+ }
+ 
+ BOOL WINAPI ImeSelect( HIMC himc, BOOL select )
+@@ -536,6 +545,11 @@
+ 
+     /* 「ImmSetOpenStatus」：选中布局时的初值，不是应用要求关闭。 */
+     ctx->fOpen = FALSE;
++    if (plain_layout(himc))
++    {
++        ctx->fdwConversion = IME_CMODE_NATIVE;
++        ctx->fdwSentence = IME_SMODE_PHRASEPREDICT;
++    }
+ 
+     if ((priv = ImmLockIMCC( ctx->hPrivate )))
+     {
+@@ -603,6 +617,14 @@
+     if (status) WARN( "WINE_IME_TO_ASCII_EX returned status %#lx\n", status );
+     else
+     {
++        /* 宿主已接手组字，不能再完成上一份程序设置的文字。 */
++        struct ime_private *priv = ImmLockIMCC(ctx->hPrivate);
++        if (priv)
++        {
++            priv->deferred = FALSE;
++            priv->pending_bytes = 0;
++            ImmUnlockIMCC(ctx->hPrivate);
++        }
+         if (compstr->dwCompStrOffset || compstr->dwResultStrLen)
+         {
+             TRANSMSG msg = {.message = ime_set_composition_status( himc, TRUE )};
+@@ -662,6 +684,63 @@
+            himc, debugstr_w(source), dest, dest_len, flag );
+     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return 0;
++}
++
++/* 真 Windows ime.c 的 set、notify：没有输入法时，暂存到上下文的私有区。
++ * 完成才公布结果，取消只撤掉待定串。内存跟着 hPrivate 一起释放。 */
++static BOOL defer_string(INPUTCONTEXT *ctx, const void *text, DWORD bytes)
++{
++    struct ime_private *priv;
++    HIMCC mem;
++
++    if ((bytes && !text) || bytes % sizeof(WCHAR) || bytes > MAXDWORD - sizeof(*priv)) return FALSE;
++    if (!(mem = ImmReSizeIMCC(ctx->hPrivate, sizeof(*priv) + bytes))) return FALSE;
++    ctx->hPrivate = mem;
++    if (!(priv = ImmLockIMCC(mem))) return FALSE;
++    priv->deferred = TRUE;
++    priv->pending_bytes = bytes;
++    if (bytes) memcpy(priv + 1, text, bytes);
++    ImmUnlockIMCC(mem);
++    return TRUE;
++}
++
++/* 锁内只搬数据。消息交还默认过程产生 WM_IME_CHAR，不另投 WM_CHAR。 */
++static BOOL finish_string(INPUTCONTEXT *ctx, DWORD action, WCHAR *first, BOOL *send)
++{
++    struct ime_private *priv;
++    COMPOSITIONSTRING *result;
++    HIMCC mem;
++    DWORD bytes;
++    BOOL ok = FALSE;
++
++    DWORD size = ImmGetIMCCSize(ctx->hPrivate);
++    if (size < sizeof(*priv) || !(priv = ImmLockIMCC(ctx->hPrivate))) return FALSE;
++    bytes = priv->pending_bytes;
++    if (action == CPS_CANCEL || !bytes) ok = TRUE;
++    else if (bytes <= MAXDWORD - sizeof(*result) && bytes <= size - sizeof(*priv)
++             && (mem = ImmReSizeIMCC(ctx->hCompStr, sizeof(*result) + bytes)))
++    {
++        ctx->hCompStr = mem;
++        if ((result = ImmLockIMCC(mem)))
++        {
++            memset(result, 0, sizeof(*result));
++            result->dwSize = sizeof(*result) + bytes;
++            result->dwResultStrLen = bytes / sizeof(WCHAR);
++            result->dwResultStrOffset = sizeof(*result);
++            memcpy(result + 1, priv + 1, bytes);
++            memcpy(first, priv + 1, sizeof(*first));
++            *send = TRUE;
++            ImmUnlockIMCC(mem);
++            ok = TRUE;
++        }
++    }
++    if (ok)
++    {
++        priv->deferred = FALSE;
++        priv->pending_bytes = 0;
++    }
++    ImmUnlockIMCC(ctx->hPrivate);
++    return ok;
+ }
+ 
+ BOOL WINAPI ImeSetCompositionString( HIMC himc, DWORD index, const void *comp, DWORD comp_len,
+@@ -685,9 +764,17 @@
+         /* 「ImmSetCompositionStringW」：底座自己发 SETCONTEXT，先找活动窗口。 */
+         HWND focus = GetFocus();
+         if (focus && NtUserGetWindowInputContext(focus) == himc) ctx->hWnd = focus;
++        if (plain_layout(himc))
++        {
++            BOOL ok = defer_string(ctx, comp, comp_len);
++            ImmUnlockIMC(himc);
++            return ok;
++        }
+         input_context_set_comp_str( ctx, comp, comp_len / sizeof(WCHAR) );
++        ImmUnlockIMC(himc);
+         if ((msg = ime_set_composition_status( himc, TRUE ))) ime_send_message( himc, msg, 0, 0 );
+         ime_send_message( himc, WM_IME_COMPOSITION, wparam, flags );
++        return TRUE;
+     }
+ 
+     ImmUnlockIMC( himc );
+@@ -730,6 +817,25 @@
+         if (index == CPS_CANCEL || index == CPS_COMPLETE)
+         {
+             struct ime_driver_call_params params = {.himc = himc};
++            BOOL pending = FALSE;
++            if ((priv = ImmLockIMCC(ctx->hPrivate)))
++            {
++                pending = priv->deferred;
++                ImmUnlockIMCC(ctx->hPrivate);
++            }
++            if (pending)
++            {
++                WCHAR first = 0;
++                BOOL send = FALSE, ok = finish_string(ctx, index, &first, &send);
++                ImmUnlockIMC(himc);
++                if (send)
++                {
++                    ime_send_message(himc, WM_IME_STARTCOMPOSITION, 0, 0);
++                    ime_send_message(himc, WM_IME_COMPOSITION, first, GCS_RESULTSTR);
++                    ime_send_message(himc, WM_IME_ENDCOMPOSITION, 0, 0);
++                }
++                return ok;
++            }
+             NtUserMessageCall(ctx->hWnd, 4, index, 0, &params, NtUserImeDriverCall, FALSE);
+         }
+         switch (index)
+@@ -756,16 +862,22 @@
+ 
+                 if (tmp.dwCompStrLen) flags |= GCS_RESULTSTR;
+                 if (tmp.dwCompClauseLen) flags |= GCS_RESULTCLAUSE;
+-                if (flags) ime_send_message( himc, WM_IME_COMPOSITION, wchr, flags );
++                if (flags)
++                {
++                    ImmUnlockIMC(himc);
++                    ime_send_message(himc, WM_IME_COMPOSITION, wchr, flags);
++                    if (!(ctx = ImmLockIMC(himc))) return FALSE;
++                }
+             }
+ 
+             /* fallthrough */
+         }
+         case CPS_CANCEL:
+             input_context_set_comp_str( ctx, NULL, 0 );
++            ImmUnlockIMC(himc);
+             if ((msg = ime_set_composition_status( himc, FALSE )))
+                 ime_send_message( himc, msg, 0, 0 );
+-            break;
++            return TRUE;
+         default:
+             FIXME( "himc %p, action %#lx, index %#lx, value %#lx stub!\n", himc, action, index, value );
+             break;
+--- a/dlls/imm32/imm.c
++++ b/dlls/imm32/imm.c
+@@ -3087,20 +3087,25 @@
+     if (NtUserQueryInputContext( himc, NtUserInputContextThreadId ) != GetCurrentThreadId()) return FALSE;
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+ 
+-    while (ctx->dwNumMsgBuf--)
++    /* 微软 ImmGenerateMessage、SendMessageW：窗口过程可以重入或销毁上下文。
++     * 取出一条就解锁，回到这里重新取上下文和剩余条数。 */
++    while (ctx->dwNumMsgBuf)
+     {
+         TRANSMSG *msgs, msg;
++        HWND hwnd = ctx->hWnd;
+         if (!(msgs = ImmLockIMCC( ctx->hMsgBuf )))
+         {
+             ImmUnlockIMC( himc );
+             return FALSE;
+         }
++        ctx->dwNumMsgBuf--;
+         msg = msgs[0];
+         memmove( msgs, msgs + 1, ctx->dwNumMsgBuf * sizeof(*msgs) );
+         ImmUnlockIMCC( ctx->hMsgBuf );
+-        SendMessageW( ctx->hWnd, msg.message, msg.wParam, msg.lParam );
++        ImmUnlockIMC(himc);
++        SendMessageW(hwnd, msg.message, msg.wParam, msg.lParam);
++        if (!(ctx = ImmLockIMC(himc))) return FALSE;
+     }
+-    ctx->dwNumMsgBuf++;
+     ImmUnlockIMC( himc );
+ 
+     return TRUE;

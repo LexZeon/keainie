@@ -1,0 +1,107 @@
+From: Keainie contributors
+Subject: [PATCH] winecoreaudio: 会话和流的音量只作用在各自的样本上
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -463,6 +463,38 @@
+         memset(buffer, 0, frames * stream->fmt->nBlockAlign);
+ }
+ 
++/* ISimpleAudioVolume 和 IAudioStreamVolume 作用于会话和流。
++ * 切换前后都不能向硬件写主音量。按 WAVEFORMATEX 的交错顺序缩放 PCM。 */
++static void apply_gain(struct coreaudio_stream *stream, BYTE *data, UINT frames)
++{
++    UINT bytes = stream->fmt->wBitsPerSample / 8;
++    UINT channels = stream->fmt->nChannels, i;
++    BOOL floating = stream->dev_desc.mFormatFlags & kAudioFormatFlagIsFloat;
++
++    if (!stream->scale || !bytes || bytes > 4 || bytes * channels != stream->fmt->nBlockAlign ||
++        stream->dev_desc.mFormatID != kAudioFormatLinearPCM) return;
++    for (i = 0; i < frames * channels; ++i, data += bytes)
++    {
++        float gain = stream->gain[i % channels];
++        if (floating && bytes == sizeof(float))
++        {
++            float sample;
++            memcpy(&sample, data, sizeof(sample));
++            sample *= gain;
++            memcpy(data, &sample, sizeof(sample));
++        }
++        else if (bytes == 1) *data = 128 + (int)((*data - 128) * gain);
++        else
++        {
++            INT32 sample = 0;
++            /* 小端有符号样本，高位对齐后算术右移补符号。 */
++            memcpy((BYTE *)&sample + 4 - bytes, data, bytes);
++            sample = (sample >> ((4 - bytes) * 8)) * (double)gain;
++            memcpy(data, &sample, bytes);
++        }
++    }
++}
++
+ /* CA is pulling data from us */
+ static OSStatus ca_render_cb(void *user, AudioUnitRenderActionFlags *flags,
+         const AudioTimeStamp *ts, UInt32 bus, UInt32 nframes,
+@@ -486,6 +518,7 @@
+         }else
+             memcpy(data->mBuffers[0].mData, stream->local_buffer + lcl_offs_bytes, to_copy_bytes);
+ 
++        if (stream->scale) apply_gain(stream, data->mBuffers[0].mData, to_copy_frames);
+         stream->lcl_offs_frames += to_copy_frames;
+         stream->lcl_offs_frames %= stream->bufsize_frames;
+         stream->held_frames -= to_copy_frames;
+@@ -1473,6 +1506,7 @@
+             break;
+         }
+ 
++        if (stream->scale) apply_gain(stream, stream->resamp_buffer, wanted_frames);
+         ca_wrap_buffer(stream->local_buffer,
+                        stream->wri_offs_frames * stream->fmt->nBlockAlign,
+                        stream->bufsize_frames * stream->fmt->nBlockAlign,
+@@ -2061,32 +2095,17 @@
+ {
+     struct set_volumes_params *params = args;
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+-    Float32 level = params->master_volume;
+-    OSStatus sc;
+     UINT32 i;
+-    AudioObjectPropertyAddress prop_addr = {
+-        kAudioDevicePropertyVolumeScalar,
+-        kAudioObjectPropertyScopeGlobal,
+-        kAudioObjectPropertyElementMain
+-    };
+-
+-    sc = AudioObjectSetPropertyData(stream->dev_id, &prop_addr, 0, NULL, sizeof(float), &level);
+-    if (sc == noErr)
+-        level = 1.0f;
+-    else
+-        WARN("Couldn't set master volume, applying it directly to the channels: %x\n", (int)sc);
+-
+-    for (i = 1; i <= stream->fmt->nChannels; ++i) {
+-        const float vol = level * params->session_volumes[i - 1] * params->volumes[i - 1];
+-
+-        prop_addr.mElement = i;
+-
+-        sc = AudioObjectSetPropertyData(stream->dev_id, &prop_addr, 0, NULL, sizeof(float), &vol);
+-        if (sc != noErr) {
+-            WARN("Couldn't set channel #%u volume: %x\n", i, (int)sc);
+-        }
+-    }
+-
++
++    os_unfair_lock_lock(&stream->lock);
++    stream->scale = FALSE;
++    for (i = 0; i < stream->fmt->nChannels; ++i)
++    {
++        float gain = params->master_volume * params->session_volumes[i] * params->volumes[i];
++        stream->gain[i] = gain >= 0 && gain <= 1 ? gain : 0;
++        if (stream->gain[i] != 1) stream->scale = TRUE;
++    }
++    os_unfair_lock_unlock(&stream->lock);
+     return STATUS_SUCCESS;
+ }
+ 

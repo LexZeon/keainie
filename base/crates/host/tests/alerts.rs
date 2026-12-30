@@ -7,7 +7,6 @@
 
 mod waits;
 
-use base_host::calls::Arguments;
 use base_nt::thread::Thread;
 use base_nt::Status;
 use std::sync::Arc;
@@ -20,15 +19,6 @@ const INVALID_CID: Status = Status(0xC000_000B);
 /// 装上底座真用的睡法（一个测试进程只装一次，后来的不管）
 fn sleep_like_the_base() {
     base_nt::wait::use_sleeper(base_host::clock::waiting);
-}
-
-fn call(calls: &Arc<TestCalls>, name: &str, arguments: &[u64]) -> Status {
-    const NUMBER: u32 = 0x62;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    Status(answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) }))
 }
 
 /// 等提醒：超时（100 纳秒，负数是从现在起多久；None 是一直等）

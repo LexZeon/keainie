@@ -1,0 +1,10 @@
+Touch/fresh -1 -1 -1
+Touch/set0 ok=1 top=0 child=-1
+Touch/set1 ok=1 top=1 child=-1
+Touch/set2 ok=1 top=2 child=-1
+Touch/set3 ok=1 top=3 child=-1
+Touch/set4 ok=1 top=0 child=-1
+Touch/child top=0 child=1 peer=-1
+Touch/thread seen=1 set=0 after=1 unset=0 owner=1
+Touch/unset top=-1 child=1
+Touch/recreate fresh=64 registered=64 peer=-1

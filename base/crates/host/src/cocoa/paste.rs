@@ -11,10 +11,12 @@ pub(super) unsafe fn equivalent(r: &Runtime, event: Id) {
     }
     let Some(target) = application_delegate(r) else { return };
     let menu = object(r, class(r, c"NSMenu"), c"new");
+    // Apple NSMenu.userInterfaceLayoutDirection。标题由程序提供，保持原样。
+    with_integer(r, menu, c"setUserInterfaceLayoutDirection:", crate::texts::rtl().into());
     let item = send::<extern "C" fn(Id, Id, Id, Id, Id) -> Id>(r)(
         menu,
         sel(r, c"addItemWithTitle:action:keyEquivalent:"),
-        pasteboard::string(r, "粘贴"),
+        pasteboard::string(r, &crate::texts::say!("base.paste")),
         sel(r, c"paste:"),
         pasteboard::string(r, "v"),
     );

@@ -14,7 +14,7 @@
  * 标题空掉：CreateWindowExA 给的照它（title_A_1），CreateWindowExW 给的、中间隔一层 A 版的不学它丢（title_W_1）。
  * tail_* 几行：A 版的字尾巴是本国字的头一个字节，双字节的语言里是半个字（西文的老程序在中文系统上写 café 就是这样），换成 W 版的是几个字、后面有没有多出来。问的那台真 Windows 系统代码页是
  * 1252，别的语言的进程里 user32 有几条路照 1252 换，换出来的那个字不算数；几个字、到哪为止照它答的，字照同一台上 MultiByteToWideChar 给的（问号，日文是中点）填。
- * 知道不一样的：中、日、韩的 tail_create、tail_Edit、tail_Static、tail_Button 和三个 _len，建窗口时给的名字借来的 ntdll 把尾巴上那半个字丢掉，少一个问号；后面没有多的。
+ * --titles：在系统代码页本来就是 936、950、932、949 的机器上只跑 tail_*，再把两个完整的字逐字节截短建窗。补丁 0525，补问实际的替代字符，不换布局。
  * 打的字真 Windows 照键盘布局的语言换；底座只有美式一种布局，照系统的代码页换（补丁 0034）。
  * 中、日、韩的 mask_*_A：0x95 在那些代码页里只是半个字，真 Windows 装着美式键盘时是圆点，装着那种语言的键盘时是问号；底座报的是美式，是圆点。
  * 一行：语言/题\t答 */
@@ -152,6 +152,7 @@ static int dialog_wide, dialog_how, dialog_wrap, waited;    /* dialog_wrap：编
 static INT_PTR CALLBACK dialog(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     HWND e = GetDlgItem(h, 10); int i;
+    (void)l;
     if (m == WM_INITDIALOG)
     {
         SetFocus(e); waited = 0; if (dialog_wrap) wrap(e, dialog_wrap - 1); if (dialog_how < 2) for (i = 0; native[i]; i++) { if (dialog_how) SendMessageW(e, WM_CHAR, native[i], 1); else PostMessageW(e, WM_CHAR, native[i], 1); }
@@ -256,6 +257,48 @@ static void tails(void)
     h = CreateWindowExA(0, "TailA", "", WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL); i = (int)SendMessageW(h, WM_GETTEXT, 20, (LPARAM)tail_got); tail_row("gettext", i); i = (int)SendMessageW(h, LB_GETTEXT, 0, (LPARAM)tail_got); tail_row("getitem", i);
     printf("%s/tail_length\t%d %d\n", lang, (int)SendMessageW(h, WM_GETTEXTLENGTH, 0, 0), (int)SendMessageW(h, LB_GETTEXTLEN, 0, 0)); fflush(stdout); DestroyWindow(h);
 }
+/* 据 tail_create 和微软「MultiByteToWideChar」「WM_NCCREATE」。每次都从头转换，
+ * 让出现在字尾的字节既可能是完整字的第二个字节，也可能是下一个字的开头。 */
+static int title_prefixes(void)
+{
+    UINT cp = GetACP();
+    char title[5] = {0};
+    int i, n;
+    for (i = 0; i < LANGS; i++) if (langs[i].page == cp) break;
+    if (i == LANGS || WideCharToMultiByte(cp, 0, langs[i].text, 2, title, 4, NULL, NULL) != 4 ||
+        !IsDBCSLeadByteEx(cp, (BYTE)title[0]) || !IsDBCSLeadByteEx(cp, (BYTE)title[2]))
+    {
+        printf("ACP=%u，需双字节代码页\n", cp);
+        return 2;
+    }
+    lang = langs[i].name;
+    me = GetModuleHandleW(NULL);
+    host = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, 100, 100, NULL, NULL, me, NULL);
+    if (!host) return 1;
+    memcpy(want_a, title, sizeof title);
+    printf("%s/system\t代码页 %u\n", lang, cp);
+    tails();
+    for (n = 0; n <= 4; n++)
+    {
+        HWND h;
+        WCHAR converted[6] = {0};
+        char part[5] = {0};
+        memcpy(part, title, n);
+        memset(tail_got, 0, sizeof tail_got);
+        i = MultiByteToWideChar(cp, 0, part, -1, converted, 6);
+        h = CreateWindowExA(0, "TailW", part, WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL);
+        printf("%s/prefix_%d\t", lang, n);
+        bytes(part);
+        printf(" convert=%d", i);
+        words(converted);
+        printf(" create=%d", h != NULL);
+        words(tail_got);
+        printf("\n");
+        if (h) DestroyWindow(h);
+    }
+    DestroyWindow(host);
+    return 0;
+}
 static int run(int i, int load)
 {
     lang = langs[i].name; native = langs[i].text; me = GetModuleHandleW(NULL); if (load) { HKL k = LoadKeyboardLayoutA(langs[i].layout, KLF_ACTIVATE); ActivateKeyboardLayout(k, 0); }
@@ -278,6 +321,7 @@ static void copy(int i)
 int main(int c, char **v)
 {
     int i; SetConsoleOutputCP(CP_UTF8); setvbuf(stdout, NULL, _IOFBF, 1 << 16);
+    if (c == 2 && !strcmp(v[1], "--titles")) return title_prefixes();
     if (c > 1) return run(atoi(v[1]) % LANGS, 1);
     for (i = 0; i < LANGS; i++) if (langs[i].id == GetSystemDefaultLangID()) return run(i, 0);
     for (i = 0; i < LANGS; i++) copy(i);

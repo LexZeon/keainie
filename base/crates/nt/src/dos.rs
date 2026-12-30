@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 文件的名字（ADR 0157）：`\??\X:\a\b` 拆成盘符和一段一段的名字，不碰 Mac。
 //! 规则照 tools/nt-answers/q_attributes.h 的答案（题目名写在规则旁边），没问过的写着「没问过」。
-//! 不合法的字符照文档「Naming Files, Paths, and Namespaces」：`< > " / | ? *` 和 1～31。冒号是 NTFS 的流，底座还没有，留给找的时候报找不到。
+//! 不合法的字符照文档「Naming Files, Paths, and Namespaces」：`< > " / | ? *` 和 1～31。冒号是 NTFS 的流，留给打开文件的一侧区分默认流和还没做的命名流。
 
 use crate::names::Name;
 use crate::Status;
@@ -302,6 +302,7 @@ mod tests {
         // conopen.c：`device_conout`、`question_conout` 和 `CONOUT$` 一样，后面还有一段的是 C000003A（`conout_below`）
         let output = crate::console::Named::This(crate::console::End::Output);
         // Wine 的 AllocConsole 和 AttachConsole 打开的三个设备名。
+        assert_eq!(parse_str(r"\Device\ConDrv\Server"), Ok(Target::ConsoleServer));
         assert_eq!(parse_str(r"\Device\ConDrv\Connection"), Ok(Target::ConsoleConnection));
         assert_eq!(parse_str(r"\Device\ConDrv\Output"), Ok(Target::Console(output)));
         let input = crate::console::Named::This(crate::console::End::Input);

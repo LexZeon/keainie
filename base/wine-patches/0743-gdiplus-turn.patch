@@ -1,0 +1,408 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：裁剪和旋转保留逐点索引，按旋转后的方向翻转
+
+依据：微软 Bitmap::Clone、Image::RotateFlip、RotateFlipType、Bitmap::LockBits、
+BitmapData、[MS-WMF] BitmapBitCount。逐点对照见 docs/research/gdipturn.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -591,11 +591,13 @@
+     return Ok;
+ }
+ 
+-GpStatus convert_pixels(INT width, INT height,
++/* Bitmap::Clone 可以从一个字节里的第二个索引开始。只给读索引的路径加起点，
++ * 按字节排的真彩图仍直接从首像素指针读。 */
++static GpStatus convert_pixels_from(INT width, INT height,
+     INT dst_stride, BYTE *dst_bits, PixelFormat dst_format,
+     ColorPalette *dst_palette,
+     INT src_stride, const BYTE *src_bits, PixelFormat src_format,
+-    ColorPalette *src_palette)
++    ColorPalette *src_palette, INT first_index)
+ {
+     INT x, y;
+ 
+@@ -614,7 +616,7 @@
+             BYTE index; \
+             ARGB argb; \
+             BYTE *color = (BYTE *)&argb; \
+-            getpixel_function(&index, src_bits+src_stride*y, x); \
++            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, first_index+x); \
+             argb = (src_palette && index < src_palette->Count) ? src_palette->Entries[index] : 0; \
+             setpixel_function(color[2], color[1], color[0], color[3], dst_bits+dst_stride*y, x); \
+         } \
+@@ -627,7 +629,7 @@
+             BYTE index; \
+             ARGB argb; \
+             BYTE *color = (BYTE *)&argb; \
+-            getpixel_function(&index, src_bits+src_stride*y, x); \
++            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, first_index+x); \
+             argb = (src_palette && index < src_palette->Count) ? src_palette->Entries[index] : 0; \
+             setpixel_function(color[2], color[1], color[0], color[3], dst_bits+dst_stride*y, x, dst_palette); \
+         } \
+@@ -1101,6 +1103,16 @@
+ #undef convert_rgb_to_indexed
+ 
+     return NotImplemented;
++}
++
++GpStatus convert_pixels(INT width, INT height,
++    INT dst_stride, BYTE *dst_bits, PixelFormat dst_format,
++    ColorPalette *dst_palette,
++    INT src_stride, const BYTE *src_bits, PixelFormat src_format,
++    ColorPalette *src_palette)
++{
++    return convert_pixels_from(width, height, dst_stride, dst_bits, dst_format, dst_palette,
++            src_stride, src_bits, src_format, src_palette, 0);
+ }
+ 
+ /* This function returns a pointer to an array of pixels that represents the
+@@ -1313,6 +1325,53 @@
+ 
+     image_unlock(&bitmap->image);
+     return stat;
++}
++
++/* 据微软 Bitmap::Clone、PixelFormat、[MS-WMF] BitmapBitCount。
++ * 左边的索引占高位。目标是新建的零填充行，同色也要保留不同的索引。 */
++static void copy_index(BYTE *dst, UINT x, const BYTE *src, UINT sx, UINT bpp)
++{
++    BYTE index;
++    if (bpp == 1)
++    {
++        getpixel_1bppIndexed(&index, src, sx);
++        dst[x / 8] |= index << (7 - x % 8);
++    }
++    else
++    {
++        getpixel_4bppIndexed(&index, src, sx);
++        dst[x / 2] |= index << (x % 2 ? 0 : 4);
++    }
++}
++
++static GpStatus clone_pixels(GpBitmap *dst, const GpBitmap *src, const Rect *area)
++{
++    UINT bpp = PIXELFORMATBPP(src->format);
++    const BYTE *first = src->bits + (INT_PTR)src->stride * area->Y;
++    INT x, y, per_byte, whole;
++
++    if (bpp != 1 && bpp != 4)
++        return convert_pixels(area->Width, area->Height, dst->stride, dst->bits, dst->format,
++                dst->image.palette, src->stride, first + (SIZE_T)area->X * (bpp / 8),
++                src->format, src->image.palette);
++
++    if (dst->format != src->format)
++        return convert_pixels_from(area->Width, area->Height, dst->stride, dst->bits, dst->format,
++                dst->image.palette, src->stride, first, src->format, src->image.palette, area->X);
++
++    /* 同格式不转颜色。对齐时整字节搬，末尾不足一字节的逐点搬。 */
++    per_byte = 8 / bpp;
++    whole = area->X % per_byte ? 0 : area->Width / per_byte;
++    for (y = 0; y < area->Height; ++y)
++    {
++        const BYTE *in = first + (INT_PTR)y * src->stride;
++        BYTE *out = dst->bits + (SIZE_T)y * dst->stride;
++
++        if (whole) memcpy(out, in + area->X / per_byte, whole);
++        for (x = whole * per_byte; x < area->Width; ++x)
++            copy_index(out, x, in, area->X + x, bpp);
++    }
++    return Ok;
+ }
+ 
+ GpStatus WINGDIPAPI GdipCloneBitmapArea(REAL x, REAL y, REAL width, REAL height,
+@@ -1339,14 +1398,16 @@
+     area.Width = gdip_round(width);
+     area.Height = gdip_round(height);
+ 
++    /* Bitmap::Clone 的源矩形不能越界。分别取整后再核一次。 */
++    if (area.X < 0 || area.Y < 0 || area.Width <= 0 || area.Height <= 0 ||
++            area.Width > srcBitmap->width - area.X || area.Height > srcBitmap->height - area.Y)
++        return InvalidParameter;
++
+     stat = GdipCreateBitmapFromScan0(area.Width, area.Height, 0, format, NULL, dstBitmap);
+     if (stat == Ok)
+     {
+         memcpy(&(*dstBitmap)->image.format, &srcBitmap->image.format, sizeof(GUID));
+-        stat = convert_pixels(area.Width, area.Height, (*dstBitmap)->stride, (*dstBitmap)->bits, (*dstBitmap)->format,
+-                              (*dstBitmap)->image.palette, srcBitmap->stride,
+-                              srcBitmap->bits + srcBitmap->stride * area.Y + PIXELFORMATBPP(srcBitmap->format) * area.X / 8,
+-                              srcBitmap->format, srcBitmap->image.palette);
++        stat = clone_pixels(*dstBitmap, srcBitmap, &area);
+ 
+         if (stat == Ok && srcBitmap->image.palette)
+         {
+@@ -1795,10 +1856,20 @@
+     return Ok;
+ }
+ 
++/* 据 BitmapData::Stride，内部行距补齐到四字节，现有读写用 INT 算行偏移。 */
++static GpStatus allocate_pixels(INT width, INT height, UINT bpp, INT *stride, BYTE **bits)
++{
++    ULONGLONG pitch = (((ULONGLONG)width * bpp + 31) / 32) * 4;
++
++    if (!pitch || pitch > INT_MAX || pitch * height > INT_MAX) return OutOfMemory;
++    *stride = pitch;
++    *bits = calloc(height, *stride);
++    return *bits ? Ok : OutOfMemory;
++}
++
+ GpStatus WINGDIPAPI GdipCreateBitmapFromScan0(INT width, INT height, INT stride,
+     PixelFormat format, BYTE* scan0, GpBitmap** bitmap)
+ {
+-    INT row_size;
+     BYTE *bits=NULL, *own_bits=NULL;
+     REAL xres, yres;
+     GpStatus stat;
+@@ -1818,16 +1889,13 @@
+     stat = get_screen_resolution(&xres, &yres);
+     if (stat != Ok) return stat;
+ 
+-    row_size = (width * PIXELFORMATBPP(format)+7) / 8;
+-
+     if (scan0)
+         bits = scan0;
+     else
+     {
+-        stride = (row_size + 3) & ~3;
+-
+-        own_bits = bits = calloc(1, stride * height);
+-        if (!own_bits) return OutOfMemory;
++        stat = allocate_pixels(width, height, PIXELFORMATBPP(format), &stride, &bits);
++        if (stat != Ok) return stat;
++        own_bits = bits;
+     }
+ 
+     *bitmap = calloc(1, sizeof(GpBitmap));
+@@ -2026,51 +2094,6 @@
+         return InvalidParameter;
+ 
+     return GdipDrawImage(graphics, cachedbmp->image, (REAL)x, (REAL)y);
+-}
+-
+-/* Internal utility function: Replace the image data of dst with that of src,
+- * and free src. */
+-static void move_bitmap(GpBitmap *dst, GpBitmap *src, BOOL clobber_palette)
+-{
+-    assert(src->image.type == ImageTypeBitmap);
+-    assert(dst->image.type == ImageTypeBitmap);
+-
+-    free(dst->bitmapbits);
+-    free(dst->own_bits);
+-
+-    if (clobber_palette)
+-    {
+-        free(dst->image.palette);
+-        dst->image.palette = src->image.palette;
+-    }
+-    else
+-        free(src->image.palette);
+-
+-    dst->image.xres = src->image.xres;
+-    dst->image.yres = src->image.yres;
+-    dst->width = src->width;
+-    dst->height = src->height;
+-    dst->format = src->format;
+-    dst->bits = src->bits;
+-    dst->stride = src->stride;
+-    dst->own_bits = src->own_bits;
+-    if (dst->metadata_reader)
+-        IWICMetadataReader_Release(dst->metadata_reader);
+-    dst->metadata_reader = src->metadata_reader;
+-    free(dst->prop_item);
+-    dst->prop_item = src->prop_item;
+-    dst->prop_count = src->prop_count;
+-    if (dst->image.decoder)
+-        IWICBitmapDecoder_Release(dst->image.decoder);
+-    dst->image.decoder = src->image.decoder;
+-    terminate_encoder_wic(&dst->image); /* terminate active encoder before overwriting with src */
+-    dst->image.encoder = src->image.encoder;
+-    dst->image.frame_count = src->image.frame_count;
+-    dst->image.current_frame = src->image.current_frame;
+-    dst->image.format = src->image.format;
+-
+-    src->image.type = ~0;
+-    free(src);
+ }
+ 
+ static GpStatus free_image_data(GpImage *image)
+@@ -5912,112 +5935,98 @@
+  */
+ GpStatus WINGDIPAPI GdipImageRotateFlip(GpImage *image, RotateFlipType type)
+ {
+-    GpBitmap *new_bitmap;
+-    GpBitmap *bitmap;
+-    int bpp, bytesperpixel;
+-    BOOL rotate_90, flip_x, flip_y;
+-    int src_x_offset, src_y_offset;
+-    LPBYTE src_origin;
+-    UINT x, y, width, height;
+-    BitmapData dst_lock;
++    GpBitmap *bitmap = (GpBitmap *)image, old = {0};
++    BOOL transpose = type & 1, reverse_x, reverse_y;
++    INT width, height, x, y, stride;
++    REAL xres, yres;
++    UINT bpp;
++    BYTE *bits;
+     GpStatus stat;
+ 
+     TRACE("(%p, %u)\n", image, type);
+ 
+-    if (!image)
+-        return InvalidParameter;
+-    if (!image_lock(image))
+-        return ObjectBusy;
++    if (!image) return InvalidParameter;
++    if (image->type != ImageTypeBitmap) return NotImplemented;
+ 
+-    rotate_90 = type&1;
+-    flip_x = (type&6) == 2 || (type&6) == 4;
+-    flip_y = (type&3) == 1 || (type&3) == 2;
++    /* 沿用新建内存图的分辨率，锁外查询设备。 */
++    stat = get_screen_resolution(&xres, &yres);
++    if (stat != Ok) return stat;
++    if (!image_lock(image)) return ObjectBusy;
+ 
+-    if (image->type != ImageTypeBitmap)
++    /* Bitmap::LockBits 到 UnlockBits 之间不能释放借出的扫描线。 */
++    if (bitmap->lockmode)
+     {
+-        FIXME("Not implemented for type %i\n", image->type);
+         image_unlock(image);
+-        return NotImplemented;
++        return WrongState;
+     }
+ 
+-    bitmap = (GpBitmap*)image;
+     bpp = PIXELFORMATBPP(bitmap->format);
+-
+-    if (bpp < 8)
++    if (bpp != 1 && bpp != 4 && bpp % 8)
+     {
+-        FIXME("Not implemented for %i bit images\n", bpp);
+         image_unlock(image);
+         return NotImplemented;
+     }
+ 
+-    if (rotate_90)
++    width = transpose ? bitmap->height : bitmap->width;
++    height = transpose ? bitmap->width : bitmap->height;
++    stat = allocate_pixels(width, height, bpp, &stride, &bits);
++    if (stat != Ok)
+     {
+-        width = bitmap->height;
+-        height = bitmap->width;
++        image_unlock(image);
++        return stat;
+     }
+-    else
++
++    /* 微软 Image::RotateFlip、RotateFlipType：先顺时针转，再左右反射。
++     * 从目标往回找，转过奇数个直角时，左右反射改的是源行号。 */
++    reverse_x = (type & 3) == 2 || (type & 3) == 3;
++    reverse_y = (type & 3) == 1 || (type & 3) == 2;
++    if (type & 4)
+     {
+-        width = bitmap->width;
+-        height = bitmap->height;
++        if (transpose) reverse_y = !reverse_y;
++        else reverse_x = !reverse_x;
+     }
+-
+-    bytesperpixel = bpp/8;
+-
+-    stat = GdipCreateBitmapFromScan0(width, height, 0, bitmap->format, NULL, &new_bitmap);
+-
+-    if (stat == Ok)
++    for (y = 0; y < height; ++y)
+     {
+-        stat = GdipBitmapLockBits(new_bitmap, NULL, ImageLockModeWrite, bitmap->format, &dst_lock);
+-
+-        if (stat == Ok)
++        BYTE *dst = bits + (SIZE_T)y * stride;
++        for (x = 0; x < width; ++x)
+         {
+-            LPBYTE src_row, src_pixel;
+-            LPBYTE dst_row, dst_pixel;
++            INT sx = transpose ? y : x, sy = transpose ? x : y;
++            const BYTE *src;
+ 
+-            src_origin = bitmap->bits;
+-            if (flip_x) src_origin += bytesperpixel * (bitmap->width - 1);
+-            if (flip_y) src_origin += bitmap->stride * (bitmap->height - 1);
+-
+-            if (rotate_90)
+-            {
+-                if (flip_y) src_x_offset = -bitmap->stride;
+-                else src_x_offset = bitmap->stride;
+-                if (flip_x) src_y_offset = -bytesperpixel;
+-                else src_y_offset = bytesperpixel;
+-            }
+-            else
+-            {
+-                if (flip_x) src_x_offset = -bytesperpixel;
+-                else src_x_offset = bytesperpixel;
+-                if (flip_y) src_y_offset = -bitmap->stride;
+-                else src_y_offset = bitmap->stride;
+-            }
+-
+-            src_row = src_origin;
+-            dst_row = dst_lock.Scan0;
+-            for (y=0; y<height; y++)
+-            {
+-                src_pixel = src_row;
+-                dst_pixel = dst_row;
+-                for (x=0; x<width; x++)
+-                {
+-                    /* FIXME: This could probably be faster without memcpy. */
+-                    memcpy(dst_pixel, src_pixel, bytesperpixel);
+-                    dst_pixel += bytesperpixel;
+-                    src_pixel += src_x_offset;
+-                }
+-                src_row += src_y_offset;
+-                dst_row += dst_lock.Stride;
+-            }
+-
+-            GdipBitmapUnlockBits(new_bitmap, &dst_lock);
+-            move_bitmap(bitmap, new_bitmap, FALSE);
+-        }
+-        else GdipDisposeImage(&new_bitmap->image);
++            if (reverse_x) sx = bitmap->width - 1 - sx;
++            if (reverse_y) sy = bitmap->height - 1 - sy;
++            src = bitmap->bits + (INT_PTR)sy * bitmap->stride;
++            if (bpp < 8) copy_index(dst, x, src, sx, bpp);
++            else memcpy(dst + (SIZE_T)x * (bpp / 8), src + (SIZE_T)sx * (bpp / 8), bpp / 8);
++        }
+     }
+ 
++    /* 和原来一样，保留调色板，只留下当前帧。锁内换掉像素和旧帧的资源，
++     * 锁外才让编码器提交、让解码器和元数据读器释放调用方的流。 */
++    old.image.type = ImageTypeBitmap;
++    old.image.decoder = image->decoder;
++    old.image.encoder = image->encoder;
++    old.metadata_reader = bitmap->metadata_reader;
++    old.prop_item = bitmap->prop_item;
++    old.own_bits = bitmap->own_bits;
++
++    bitmap->bits = bitmap->own_bits = bits;
++    bitmap->width = width;
++    bitmap->height = height;
++    bitmap->stride = stride;
++    bitmap->metadata_reader = NULL;
++    bitmap->prop_item = NULL;
++    bitmap->prop_count = 0;
++    image->xres = xres;
++    image->yres = yres;
++    image->decoder = NULL;
++    image->encoder = NULL;
++    image->frame_count = 1;
++    image->current_frame = 0;
++    image->format = ImageFormatMemoryBMP;
+     image_unlock(image);
+-    return stat;
++    free_image_data(&old.image);
++    return Ok;
+ }
+ 
+ /*****************************************************************************

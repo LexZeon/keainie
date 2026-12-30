@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Vulkan 1.1、VK_KHR_win32_surface、VK_KHR_swapchain，三角形画到交换链，读回中间和角上。
-// 用 Khronos Vulkan-Headers，或加 -Icx-things/wine/include 用本次材料里的 vk.xml 声明。
+// 用 Khronos Vulkan-Headers，或加 -idirafter cx-things/wine/include 用本次材料里的 vk.xml 声明。
 //   x86_64-w64-mingw32-gcc -O1 -static tools/nt-answers/vktri.c -luser32 -o vktri.exe
 // 32 位换 i686。加 device 只问设备、提交空批次和映射。加 hold 给台子留四秒。加 init 量建实例、枚举和销毁。
 #include <windows.h>
@@ -162,6 +162,9 @@ int main(int argc, char **argv) {
     if (only_device) goto done;
 
     HINSTANCE module = GetModuleHandleA(NULL);
+    /* ADR 0331：加 mixed 只切建窗线程，核对交换链给的像素数。 */
+    int mixed = argc > 2 && !strcmp(argv[2], "mixed");
+    if (mixed) NEED(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
     HWND hwnd = CreateWindowA("STATIC", "vktri", WS_POPUP|WS_VISIBLE, 64,64,128,128,NULL,NULL,module,NULL);
     NEED(hwnd);
     INSTANCE(CreateWin32SurfaceKHR);
@@ -189,6 +192,12 @@ int main(int argc, char **argv) {
     NEED(pick<count);
     VkFormat format = formats[pick].format;
     VkExtent2D size = caps.currentExtent;
+    if (mixed) {
+        RECT r;
+        NEED(GetClientRect(hwnd,&r));
+        printf("client=%ldx%ld dpi=%u\n", r.right,r.bottom,GetDpiForWindow(hwnd));
+        NEED(size.width == (UINT)r.right && size.height == (UINT)r.bottom);
+    }
     printf("surface=%ux%u format=%d usage=%x\n",size.width,size.height,format,caps.supportedUsageFlags);
     NEED(size.width >= 16 && size.height >= 16 && size.width != UINT32_MAX);
     uint32_t usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;

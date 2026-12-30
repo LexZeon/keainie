@@ -193,6 +193,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         }
         let message = base_nt::queue::Message::from_bytes(&bytes);
+        if remove && matches!(message.message,0x100..=0x109 | 0x201 | 0x202 | 0x203 | 0x300..=0x304) {
+            super::edit::text_changed();
+        }
         // 浏览器键、媒体键按下：先给一条 WM_APPCOMMAND（文档「WM_APPCOMMAND」；真 Windows 的 `Window/sd_back_key`：在 WM_KEYDOWN 前面，
         // lParam 的高 16 位是命令，低 16 位是按着的键）
         if input && remove && message.message == base_nt::keyboard::WM_KEYDOWN {
@@ -201,12 +204,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let _ = self.send(message.hwnd, WM_APPCOMMAND, u64::from(message.hwnd), u64::from(command) << 16);
             }
         }
+        // 文档「WH_KEYBOARD」「ImmGetVirtualKey」：钩子丢掉的键不再送字。取走以后才
+        // 排进本线程的系统事件，窗口过程先见到 VK_PROCESSKEY，下一次取消息时才见到组字。
+        let ime = if input && message.message == 0x100 && message.wparam == 0xe5 && remove {
+            self.with_own_queue(|q| q.take_ime(message.hwnd))
+        } else {
+            None
+        };
         if input && (0x0100..=0x0109).contains(&message.message) {
             let code = if remove { hook::HC_ACTION } else { hook::HC_NOREMOVE };
             let answer = self.run_hooks(hook::WH_KEYBOARD, code, message.wparam, message.lparam, &[]);
             if answer.is_some_and(|(result, _)| result != 0) {
                 return false;
             }
+        }
+        if let Some(input) = ime {
+            self.push_event(Self::thread_id(), base_nt::queue::Event::Ime(input));
         }
         if self.hooked(hook::WH_GETMESSAGE).is_some() {
             if let Some((_, back)) = self.run_hooks(hook::WH_GETMESSAGE, hook::HC_ACTION, u64::from(remove), 0, &bytes)

@@ -1,0 +1,213 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Rollback Installation、IPersistStream::Save 和 M10 msi-silent、keep。
+撤销前核对安装器写的快捷方式。见 docs/research/msi-shortcut.md（B208）。
+
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -3984,6 +3984,43 @@
+     return path;
+ }
+ 
++/* 微软 IPersistStream::Save、CreateStreamOnHGlobal 和 M10 msi-silent 快捷方式答卷。
++ * 先把相对路径也写到内存流，保存到流失败时还没碰原稿。交给日志后只用实际写柄，
++ * 不在 IPersistFile::Save 关掉写柄后按路径认领文件。 */
++static BOOL save_shortcut( MSIPACKAGE *package, IShellLinkW *link, const WCHAR *path )
++{
++    WCHAR full[MAX_PATH], target[MAX_PATH], relative[MAX_PATH];
++    IPersistStream *persist;
++    IStream *stream;
++    STATSTG stat;
++    HGLOBAL global;
++    void *data;
++    DWORD len;
++    BOOL saved = FALSE;
++
++    if (FAILED(IShellLinkW_QueryInterface( link, &IID_IPersistStream, (void **)&persist ))) return FALSE;
++    len = GetFullPathNameW( path, ARRAY_SIZE(full), full, NULL );
++    if (len && len < ARRAY_SIZE(full) &&
++        IShellLinkW_GetPath( link, target, ARRAY_SIZE(target), NULL, SLGP_RAWPATH ) == S_OK &&
++        PathRelativePathToW( relative, full, 0, target, 0 ))
++        IShellLinkW_SetRelativePath( link, relative, 0 );
++
++    if (SUCCEEDED(CreateStreamOnHGlobal( NULL, TRUE, &stream )))
++    {
++        if (SUCCEEDED(IPersistStream_Save( persist, stream, FALSE )) &&
++            SUCCEEDED(IStream_Stat( stream, &stat, STATFLAG_NONAME )) && !stat.cbSize.HighPart && stat.cbSize.LowPart &&
++            SUCCEEDED(GetHGlobalFromStream( stream, &global )) && stat.cbSize.LowPart <= GlobalSize( global ) &&
++            (data = GlobalLock( global )))
++        {
++            saved = msi_journal_shortcut( package, path, data, stat.cbSize.LowPart );
++            GlobalUnlock( global );
++        }
++        IStream_Release( stream );
++    }
++    IPersistStream_Release( persist );
++    return saved;
++}
++
+ static UINT ITERATE_CreateShortcuts(MSIRECORD *row, LPVOID param)
+ {
+     MSIPACKAGE *package = param;
+@@ -4085,9 +4122,11 @@
+     link_file = get_link_file(package, row);
+     TRACE("Writing shortcut to %s\n", debugstr_w(link_file));
+ 
++    if (!link_file) goto err;
+     msi_disable_fs_redirection( package );
+-    if (msi_journal_file( package, link_file, FALSE ) && SUCCEEDED(IPersistFile_Save(pf, link_file, FALSE)))
+-        msi_journal_written( package, link_file, NULL );
++    /* 微软 RollbackDisabled。没有记录回滚时仍由外壳直接保存。 */
++    if (!msi_journal_active( package )) IPersistFile_Save( pf, link_file, FALSE );
++    else if (!save_shortcut( package, sl, link_file )) WARN( "cannot save %s\n", debugstr_w(link_file) );
+     msi_revert_fs_redirection( package );
+ 
+     free(link_file);
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -93,7 +93,7 @@
+     BOOL ini;         /* 已写过配置，data 和 size 记最后一次成功写出的全文 */
+     DWORD size;
+     enum { NO_PAYLOAD, PAYLOAD_UNKNOWN, CABINET_OPEN, PAYLOAD_READY } payload;
+-    BYTE payload_digest[32]; /* 散件或 CAB，和原稿的摘要分开 */
++    BYTE payload_digest[32]; /* 散件、CAB 或快捷方式，和原稿的摘要分开 */
+     BOOL digested;
+     BYTE backup_digest[32]; /* 复制前所读的默认流 */
+     struct stamp moved; /* 没有 digested 的：留底是移过去的原件，记移完的样子，不读正文 */
+@@ -269,17 +269,14 @@
+     if ((target->known = file != INVALID_HANDLE_VALUE)) CloseHandle( file );
+ }
+ 
+-/* 微软 CreateFileW、IPersistFile::Save、WritePrivateProfileStringW。
+- * 解包时有写句柄。快捷方式和新建的 ini 只能等写好立即打开，已有 ini 不改认另一份。 */
++/* 微软 CreateFileW。解包时有写句柄，不能按名字认另一份。 */
+ void msi_journal_written( MSIPACKAGE *package, const WCHAR *path, HANDLE file )
+ {
+     struct note *note = last_file( package, path );
+     DWORD error = GetLastError();
+ 
+     if (!note || note->target.known) return;
+-    if (file)
+-        note->target.known = GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) );
+-    else remember_path( &note->target, path );
++    note->target.known = GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) );
+     SetLastError( error );
+ }
+ 
+@@ -597,7 +594,7 @@
+ 
+ /* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
+  * file is gone afterwards; if it is in use and cannot be moved it stays, too. */
+-BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
++static BOOL journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy, struct note **move_only )
+ {
+     struct journal *journal = journal_of( package );
+     struct destination dest = {0};
+@@ -616,9 +613,10 @@
+         if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return FALSE;
+         if (!(note = add_note( journal, NOTE_FILE_CREATED, path ))) return FALSE;
+         note->plain = is_plain( package );
++        if (move_only) *move_only = note;
+         return TRUE;
+     }
+-    if (attrs & FILE_ATTRIBUTE_DIRECTORY) return TRUE;
++    if (attrs & FILE_ATTRIBUTE_DIRECTORY) return !move_only;
+     if (copy)
+     {
+         BOOL present;
+@@ -663,7 +661,7 @@
+             error = GetLastError();
+             if (dest.known) break;
+             if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
+-            if (error == ERROR_REQUEST_ABORTED) break;
++            if (move_only || error == ERROR_REQUEST_ABORTED) break;
+         }
+         if (!note->digested && !(note->digested = file_digest( source, note->backup_digest )))
+         {
+@@ -710,6 +708,7 @@
+     note->in_use = in_use;
+     note->number = attrs;
+     TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(note->other) );
++    if (move_only) *move_only = note;
+     if (stays) SetLastError( ERROR_SHARING_VIOLATION );
+     return !stays;
+ 
+@@ -718,6 +717,16 @@
+     free_note( journal, note );
+     SetLastError( error );
+     return FALSE;
++}
++
++BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
++{
++    return journal_file( package, path, copy, NULL );
++}
++
++BOOL msi_journal_active( MSIPACKAGE *package )
++{
++    return !!journal_of( package );
+ }
+ 
+ void msi_journal_moved( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
+@@ -1297,6 +1306,51 @@
+     }
+     if (!present) return copy_back( note );
+     return note->target.id.VolumeSerialNumber != note->backup_id.VolumeSerialNumber && restore_in_place( note );
++}
++
++/* 微软 CreateFileW、WriteFile 和 Rollback Installation，真机 M10 keep 第一段。
++ * 记内存流的摘要，免得读回时把别人的改动认作安装稿。
++ * 只在空名上新建。移不走原稿就停，不能按名字截短。写完从写柄取号。
++ * 写失败只撤本次，不能等到提交时把移开的原稿当作废件收走。 */
++BOOL msi_journal_shortcut( MSIPACKAGE *package, const WCHAR *path, const void *data, DWORD size )
++{
++    struct journal *journal = journal_of( package );
++    struct note *note = NULL;
++    ULONGLONG sum[4] = {size};
++    DWORD done;
++    HANDLE file;
++    BOOL moved;
++
++    if (!journal) return FALSE;
++    sum_data( sum, data, size );
++    moved = journal_file( package, path, FALSE, &note );
++    if (!note) return FALSE;
++    note->payload = PAYLOAD_UNKNOWN;
++    if (moved)
++    {
++        file = CreateFileW( path, FILE_READ_ATTRIBUTES | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL,
++                            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
++        if (file != INVALID_HANDLE_VALUE)
++        {
++            if (WriteFile( file, data, size, &done, NULL ) && done == size &&
++                GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) ))
++            {
++                memcpy( note->payload_digest, sum, sizeof(sum) );
++                note->target.known = TRUE;
++                note->payload = PAYLOAD_READY;
++                CloseHandle( file );
++                return TRUE;
++            }
++            discard_file( file );
++        }
++    }
++    if (note->change == NOTE_FILE_KEPT)
++    {
++        if (restore_payload( note )) set_attributes( note, note->number );
++        else WARN( "cannot restore %s, keeping %s\n", debugstr_w(path), debugstr_w(note->other) );
++    }
++    free_note( journal, note );
++    return FALSE;
+ }
+ 
+ /* 微软 FILE_RENAME_INFO 和 M10 keep。原地改的 ini 先写回，保留链接和其他打开者。 */
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -1135,6 +1135,8 @@
+ extern unsigned int msi_journal_position( MSIPACKAGE * );
+ extern BOOL msi_journal_created( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_journal_file( MSIPACKAGE *, const WCHAR *, BOOL copy );
++extern BOOL msi_journal_active( MSIPACKAGE * );
++extern BOOL msi_journal_shortcut( MSIPACKAGE *, const WCHAR *, const void *, DWORD );
+ extern void msi_journal_cabinet( MSIPACKAGE *, const WCHAR * );
+ extern void msi_journal_extracted( MSIPACKAGE *, HANDLE );
+ extern void msi_journal_ini( MSIPACKAGE *, const WCHAR * );

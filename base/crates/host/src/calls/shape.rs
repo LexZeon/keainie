@@ -28,7 +28,7 @@ const REDRAW: u64 = 2;
 const ROOM: usize = 512;
 
 fn from_bytes(bytes: &[u8]) -> Region {
-    Region::from_rects(&bytes.as_chunks::<16>().0.iter().filter_map(|b| rect_from(b)).collect::<Vec<_>>())
+    Region::from_vec(bytes.as_chunks::<16>().0.iter().filter_map(|b| rect_from(b)).collect())
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -57,7 +57,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if shape.is_some() {
             self.drop_region_object(a.get(1) as u32);
         }
-        self.take_shape(full, shape, a.get(2) as u32 != 0)
+        self.take_shape(
+            full,
+            shape.map(|r| r.in_scale(self.client_units(full.into()), self.window_scale(full.into()))),
+            a.get(2) as u32 != 0,
+        )
     }
 
     /// 窗口 `hwnd`（这个进程的）换成程序说的形状。子窗口、消息窗口设上以后错误码是 6（`Window/wr_child`、`Shape/wrong_get` 的 message），
@@ -102,7 +106,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Status(0);
         };
-        shape.map_or(Status(0), |shape| self.copy_shape(a.get(1) as u32, shape))
+        shape.map_or(Status(0), |shape| {
+            self.copy_shape(a.get(1) as u32, shape.in_scale(self.window_scale(a.get(0)), self.client_units(a.get(0))))
+        })
     }
 
     fn copy_shape(&self, into: u32, shape: Region) -> Status {
@@ -184,7 +190,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle = u64::from(hwnd);
         let flags = shape::flags(redraw);
         let pos = WindowPos { hwnd: handle, after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
-        let Some(p) = self.prepare_place(pos, None, None) else { return };
+        let Some(p) = self.prepare_place(pos, None, None, false) else { return };
         let area = self.canvas_area(hwnd);
         // 客户区跟着变了（改了样式还没重算边框的，窗口过程改了位置、大小的）：照摆窗口的搬画面、画露出来的，不然原来的画面留在错的地方
         // （真 Windows 2025 的 `Reshape/*`，tools/nt-answers/reshape.c）。以前看得见哪块要在换形状以前看
@@ -251,7 +257,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let frame = Region::rect(p.window).combine(&client, RGN_DIFF).unwrap_or_default();
         let Some(bare) = shape::bare(old, &new, &frame) else { return Some(()) };
-        self.expose(p.hwnd, bare.inside, 0, paint::Edge::Own, None);
+        self.expose(p.hwnd, &bare.inside, 0, paint::Edge::Own, None);
         let size = (p.window.width(), p.window.height());
         self.windows.with(handle, |w| {
             match bare.border {
@@ -268,5 +274,58 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             self.sync_paint_message(p.hwnd)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::objects::tests::{Alone, TestHost};
+    use base_nt::metrics::Rect;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect { left, top, right, bottom }
+    }
+
+    // 真机 Shape/kid_off。去掉两条竖带，兄弟的客户区欠三块，WM_NCPAINT 却带五块。
+    #[test]
+    fn sibling_frame_keeps_the_change_outside_its_client() -> Result<(), &'static str> {
+        let c = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        c.set_screen(base_nt::metrics::Screen::FALLBACK);
+        // 留到窗口所属线程再画，这里只查队列上的区域，不进窗口过程。
+        let add = |parent, style, window, client| {
+            c.windows
+                .add(Window { thread: 1, parent, style: style | WS_VISIBLE, window, client, ..Window::default() })
+                .ok_or("建窗")
+        };
+        let top = rect(100, 100, 300, 250);
+        let parent = add(0, WS_POPUP, top, top)?;
+        let style = WS_CHILD | WS_CLIPSIBLINGS;
+        let kid = add(parent, style | WS_BORDER, rect(145, 135, 225, 195), rect(146, 136, 224, 194))?;
+        let other = rect(190, 160, 270, 220);
+        let sibling = add(parent, style, other, other)?;
+        let far = rect(102, 105, 115, 130);
+        let untouched = add(parent, style, far, far)?;
+        let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOSENDCHANGING;
+        let pos = WindowPos { hwnd: kid.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
+        let p = c.prepare_place(pos, None, None, false).ok_or("准备位置")?;
+        let old = Region::from_rects(&[rect(145, 135, 165, 195), rect(205, 135, 225, 195)]);
+        c.paint_reshaped(&p, &old, Asker::Me).ok_or("换形状")?;
+        let update = |h: u32| c.windows.with(h.into(), |w| w.update.clone()).ok_or("查更新区");
+        let owed = update(sibling)?;
+        assert_eq!(owed.region.rects(), [rect(0, 0, 15, 34), rect(34, 0, 35, 34), rect(0, 34, 35, 35)]);
+        assert_eq!(
+            owed.border.ok_or("缺边框区域")?.rects(),
+            [
+                rect(-45, -25, 35, -24),
+                rect(-45, -24, -44, 34),
+                rect(-25, -24, 15, 34),
+                rect(34, -24, 35, 34),
+                rect(-45, 34, 35, 35)
+            ]
+        );
+        assert_eq!(update(kid)?.region.rects(), [rect(19, 0, 59, 58)]);
+        assert!(!update(untouched)?.pending());
+        Ok(())
     }
 }

@@ -1,0 +1,47 @@
+From: Keainie contributors
+Subject: [PATCH] user32：多行编辑框按建窗版本交出文字
+
+据真 Windows 2025 edit/breakclass、edit/breakansi。程序用自己的类包住
+编辑框时，登记的版本和建窗版本可以不同。断词过程、取回和换入文字
+句柄都按后者。字体边距仍沿用原判定。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -75,7 +75,8 @@
+ 
+ typedef struct
+ {
+-	BOOL is_unicode;		/* how the control was created */
++	BOOL is_unicode;		/* 给程序的文字句柄和断词回调用哪种字 */
++	BOOL unicode_margins;		/* 字体边距沿用建窗时的过程版本 */
+ 	LPWSTR text;			/* the actual contents of the control */
+         UINT text_length;               /* cached length of text buffer (in WCHARs) - use get_text_length() to retrieve */
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+@@ -4220,7 +4221,7 @@
+ 	GetTextMetricsW(dc, &tm);
+ 	es->line_height = tm.tmHeight;
+ 	es->char_width = GdiGetCharDimensions(dc, NULL, NULL);	/* not tmAveCharWidth (keainie tools/nt-answers/edit/unit.c) */
+-	margins = get_font_margins(dc, &tm, es->is_unicode);
++	margins = get_font_margins(dc, &tm, es->unicode_margins);
+ 	if (font)
+ 		SelectObject(dc, old_font);
+ 	NtUserReleaseDC( es->hwndSelf, dc );
+@@ -4742,7 +4743,16 @@
+ 
+ 	/* The message comes in the character set of the procedure that is asked, which is the Unicode one
+ 	 * also for a control that an ANSI program made (keainie tools/nt-answers/edit/breakansi.c) */
+-	es->is_unicode = unicode && IsWindowUnicode( hwnd );
++	es->unicode_margins = unicode && IsWindowUnicode( hwnd );
++	es->is_unicode = es->unicode_margins;
++	if (lpcs->style & ES_MULTILINE)
++	{
++		/* 真机 edit/breakclass、breakansi：多行框的断词和文字句柄看建窗版本，
++		 * 不随登记、转交或后来换过程而变。KEDI 是与底座 wine.rs 约定的子号。
++		 * 旧底座不认识时沿用原来的判断。 */
++		ULONG_PTR encoding = NtUserCallHwnd( hwnd, 0x4b454449 );
++		if (encoding == 1 || encoding == 2) es->is_unicode = encoding == 2;
++	}
+ 	es->style = lpcs->style;
+ 
+         es->bEnableState = !(es->style & WS_DISABLED);

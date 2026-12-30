@@ -1,0 +1,38 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 自上而下的图也只录交来的扫描线
+
+依据和复测见 docs/research/print-scans.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/emfdc.c
++++ b/dlls/gdi32/emfdc.c
+@@ -2037,14 +2037,21 @@
+         else if (lines > src_height - startscan) lines = src_height - startscan;
+ 
+         if (!lines) return 0;
+-
+-        if (bih.biCompression == BI_RGB || bih.biCompression == BI_BITFIELDS)
+-        {
+-            /* truncate image and check for overflows */
+-            stride = get_dib_stride( bih.biWidth, bih.biBitCount );
+-            img_size = lines * stride;
+-            if (img_size / stride != lines) return 0;
+-        }
++    }
++    else
++    {
++        /* 微软 SetDIBitsToDevice、BITMAPINFOHEADER、真机 Window/dib_to_device 的
++         * down_lines：从上往下也只给这几行，图高用来定位，不能按整图复制。 */
++        src_height = -bih.biHeight;
++        if (startscan >= src_height || !lines) return 0;
++        if (lines > src_height - startscan) lines = src_height - startscan;
++    }
++
++    if (bih.biCompression == BI_RGB || bih.biCompression == BI_BITFIELDS)
++    {
++        stride = get_dib_stride( bih.biWidth, bih.biBitCount );
++        img_size = lines * stride;
++        if (img_size / stride != lines) return 0;
+     }
+ 
+     /* check for overflows */

@@ -1,0 +1,6 @@
+PostMask/fresh	status=01080108 wait=0,0 available=0,0
+PostMask/miss	status=01080100 wait=258,0 available=0,0
+PostMask/hit	status=01080100 wait=258,0 available=0,0
+PostMask/read_post	status=01080100 wait=258,0 available=0,0
+PostMask/read_all	status=01080008 wait=0,258 available=0,0
+END

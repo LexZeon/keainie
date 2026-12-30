@@ -42,6 +42,7 @@ struct Seen {
     flags: HandleFlags,
     access: u32,
     handles: u32,
+    unnamed_event: bool,
 }
 
 /// 查句柄。伪句柄 -1、-2 也能查：两个标志都没有（NtQueryObject/flags_current_process、/flags_current_thread），
@@ -50,6 +51,7 @@ fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, St
     match handle {
         CURRENT_PROCESS => Ok(Seen {
             name: "Process",
+            unnamed_event: false,
             flags: HandleFlags::default(),
             access: PROCESS_ALL_ACCESS,
             handles: handles.count(|o| matches!(o, Object::Process(p) if p.is_this_process())),
@@ -58,14 +60,103 @@ fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, St
             let current = Thread::current();
             let is_current = |o: &Object<H>| matches!((o, &current), (Object::Thread(t), Some(c)) if Arc::ptr_eq(t, c));
             let handles = handles.count(is_current);
-            Ok(Seen { name: "Thread", flags: HandleFlags::default(), access: THREAD_ALL_ACCESS, handles })
+            Ok(Seen {
+                unnamed_event: false,
+                name: "Thread",
+                flags: HandleFlags::default(),
+                access: THREAD_ALL_ACCESS,
+                handles,
+            })
         }
         handle => {
             let found = handles.describe(handle, Object::same)?;
             let name = Class::of(&found.opened.object).name;
-            Ok(Seen { name, flags: found.flags, access: found.opened.access, handles: found.handles })
+            let unnamed_event = !found.named && matches!(found.opened.object, Object::Event(_));
+            Ok(Seen { name, unnamed_event, flags: found.flags, access: found.opened.access, handles: found.handles })
         }
     }
+}
+
+/// chromium/htable.c 的 HT/snapshot_event：类型号只用来区分种类，取底座自己的非零编号。
+/// 按 Object::same 的规矩合并重复句柄。地址只用于本地计数，绝不写进回答。
+fn snapshot_key<H: Host>(object: &Object<H>) -> (u32, u64, usize) {
+    let (kind, address) = match object {
+        Object::Event(v) => (1, Arc::as_ptr(v) as usize),
+        Object::Semaphore(v) => (2, Arc::as_ptr(v) as usize),
+        Object::Mutant(v) => (3, Arc::as_ptr(v) as usize),
+        Object::File(v) => (4, Arc::as_ptr(v) as usize),
+        Object::Section(v) => (5, Arc::as_ptr(v) as usize),
+        Object::Process(v) if v.is_this_process() => (6, 0),
+        Object::Process(v) => (6, Arc::as_ptr(v) as usize),
+        Object::Directory(v) => (7, Arc::as_ptr(v) as usize),
+        Object::Link(v) => (8, Arc::as_ptr(v) as usize),
+        Object::Thread(v) => (9, Arc::as_ptr(v) as usize),
+        Object::Token(v) => (10, Arc::as_ptr(v) as usize),
+        Object::Key(v) => (11, Arc::as_ptr(v) as usize),
+        Object::Timer(v) => (12, Arc::as_ptr(v) as usize),
+        Object::Completion(v) => (13, Arc::as_ptr(v) as usize),
+        Object::Keyed(v) => (14, Arc::as_ptr(v) as usize),
+        Object::Job(v) => (15, Arc::as_ptr(v) as usize),
+        Object::User(v) => (16 + v.kind() as u32, Arc::as_ptr(v) as usize),
+        Object::Reserve(v) => (18 + v.kind() as u32, Arc::as_ptr(v) as usize),
+    };
+    match object.in_table() {
+        Some(shared) => (kind, shared.serial, shared.index as usize),
+        None => (kind, 0, address),
+    }
+}
+
+/// HT/snapshot_head、snapshot_event、snapshot_size_56：16 字节头后每项 40 字节，放不下时只填整项。
+/// 头的保留格不写。指针数和 BASIC 一样按本进程的句柄计，属性用 BASIC 的两位。
+pub fn snapshot<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    at: u64,
+    length: u32,
+    need: u64,
+) -> Status {
+    const HEAD: u32 = 16;
+    const ENTRY: u32 = 40;
+    if !at.is_multiple_of(4) {
+        return Status::DATATYPE_MISALIGNMENT;
+    }
+    if length < HEAD {
+        return returned(memory, need, HEAD, Status::INFO_LENGTH_MISMATCH);
+    }
+    let all = handles.snapshot(false);
+    let Some(size) = u32::try_from(all.len()).ok().and_then(|n| n.checked_mul(ENTRY)).and_then(|n| n.checked_add(HEAD))
+    else {
+        return Status::INFO_LENGTH_MISMATCH;
+    };
+    let count = ((length.min(size) - HEAD) / ENTRY) as usize;
+    if count != 0 || all.is_empty() {
+        if !memory.can_write(at, HEAD as usize + count * ENTRY as usize) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let mut counts = std::collections::HashMap::new();
+        let entries: Vec<_> = all
+            .iter()
+            .map(|(handle, entry)| {
+                let key = snapshot_key(&entry.opened.object);
+                *counts.entry(key).or_insert(0u64) += 1;
+                (key, *handle, entry.opened.access, entry.flags)
+            })
+            .collect();
+        let mut bytes = Vec::with_capacity(count * ENTRY as usize);
+        for (key, handle, access, flags) in entries.into_iter().take(count) {
+            let copies = counts.get(&key).copied().unwrap_or(1);
+            let attributes = u64::from(flags.protect) | (u64::from(flags.inherit) << 1);
+            for word in [handle as u64, copies, copies, u64::from(access) | (u64::from(key.0) << 32), attributes] {
+                bytes.extend(word.to_le_bytes());
+            }
+        }
+        if !memory.write(at, &(all.len() as u64).to_le_bytes())
+            || (!bytes.is_empty() && !memory.write(at.wrapping_add(HEAD.into()), &bytes))
+        {
+            return Status::ACCESS_VIOLATION;
+        }
+    }
+    returned(memory, need, size, if length < size { Status::INFO_LENGTH_MISMATCH } else { Status::SUCCESS })
 }
 
 /// `NtQueryObject` 的 5 个参数：句柄、类、放在哪、多大、实际多大放在哪（0 是不要）。
@@ -104,6 +195,13 @@ pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: 
         Err(status) => return status,
     };
     let (bytes, size) = match call.class {
+        // CL/object_1、NL/object_1：匿名事件只有一个空的 UNICODE_STRING。
+        1 if seen.unnamed_event => {
+            if call.length < 16 {
+                return returned(memory, call.returned_at, 16, Status::INFO_LENGTH_MISMATCH);
+            }
+            (vec![0; 16], 16)
+        }
         FLAGS => {
             if call.length < FLAGS_SIZE {
                 return returned(memory, call.returned_at, FLAGS_SIZE, Status::INFO_LENGTH_MISMATCH);

@@ -54,7 +54,13 @@ pub fn unpack(archive: &Path, extract: bool) -> Result<Unpacked> {
     let parent = archive.parent().with_context(|| tr!("archive.no_parent"))?;
     if let Some(free) = free_space(parent) {
         if size > free / 10 * 9 {
-            bail!(tr!("archive.not_enough_space", archive.display(), human(size), parent.display(), human(free)));
+            bail!(crate::Advice::Space.reason(tr!(
+                "archive.not_enough_space",
+                archive.display(),
+                human(size),
+                parent.display(),
+                human(free)
+            )));
         }
     }
     if !extract {
@@ -71,9 +77,9 @@ pub fn unpack(archive: &Path, extract: bool) -> Result<Unpacked> {
 /// 给人看的大小。
 pub fn human(bytes: u64) -> String {
     if bytes >= 1 << 30 {
-        format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+        tr!("cli.size.gb", format!("{:.1}", bytes as f64 / (1u64 << 30) as f64))
     } else {
-        format!("{} MB", bytes.div_ceil(1 << 20))
+        tr!("cli.size.mb", bytes.div_ceil(1 << 20))
     }
 }
 

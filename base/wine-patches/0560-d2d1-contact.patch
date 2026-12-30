@@ -1,0 +1,283 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 路径末端的长度、图形相切和退化边界
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -484,13 +484,16 @@
+     if (!m) m = &identity;
+     if (GEOM_IS(g,ellipse_geometry))
+     {
+-        /* limits 0～3：异常矩阵也返回成功。只做有界次浮点运算，
+-         * 溢出保留为无穷，不用浮点结果决定数组大小或循环次数。 */
++        /* d2dgeom2 number0～4：椭圆投影非有限或超出单精度时，
++         * 仍返回成功，四个边界一起置为 NaN。 */
+         const D2D1_ELLIPSE *e = &g->u.ellipse.ellipse;
+         geom_pt o = gmap(m,gpt(e->point));
+         double x = geom_support((double)m->_11*e->radiusX,(double)m->_21*e->radiusY);
+         double y = geom_support((double)m->_12*e->radiusX,(double)m->_22*e->radiusY);
+-        *bounds = (D2D1_RECT_F){o.x-x,o.y-y,o.x+x,o.y+y};
++        if (!gfinite(gp(fabs(o.x)+x,fabs(o.y)+y)))
++            *bounds = (D2D1_RECT_F){NAN,NAN,NAN,NAN};
++        else
++            *bounds = (D2D1_RECT_F){o.x-x,o.y-y,o.x+x,o.y+y};
+         return S_OK;
+     }
+     if (GEOM_IS(g,rectangle_geometry))
+@@ -571,6 +574,8 @@
+         {
+             d.endSegment = f.segment;
+             d.endFigure = figure+1;
++            /* d2dgeom2 start0～2：到达或超过末点时，计入从起段走完的全部长度。 */
++            d.lengthToEndSegment = total;
+         }
+         if (length) *length = total;
+         if (out) *out = d;
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -496,30 +496,40 @@
+ static void geom_thin(struct geom_scan *s, const struct geom_path *a, const struct geom_path *b,
+         D2D1_COMBINE_MODE op)
+ {
+-    size_t i, j, first = 0, top = 0;
++    size_t i, j, first = 0, top = 0, end = a->n;
+     geom_pt axis, start;
+-    BOOL live = FALSE, point = FALSE;
++    const geom_pt *single = NULL;
++    BOOL live = FALSE;
+     if (!a->n || b->n > 32000000/a->n) return;
+-    if (!a->v[0].hollow)
+-    {
+-        for (i = 1; i < a->n && !a->v[i].begin; ++i)
+-            if (geom_order(a->v[i].p,a->v[0].p)) break;
+-        if (i < a->n && a->v[i].begin)
+-        {
++    /* d2dgeom2 pair0～11：孤点和退化曲线交换组序，输出与合并都不变。 */
++    for (i = 1; i < end && !a->v[i].begin; ++i) ;
++    if (i < end)
++    {
++        if (a->v[i].hollow) return;
++        for (j = 1; j < i && !geom_order(a->v[j].p,a->v[0].p); ++j) ;
++        if (j == i)
++        {
++            single = &a->v[0].p;
+             first = top = i;
+-            point = !b->n || (geom_hit(b,a->v[0].p,0,NULL) == (op == D2D1_COMBINE_MODE_INTERSECT));
+-        }
+-    }
+-    if (a->v[first].hollow || !a->v[a->n-1].close) return;
++        }
++        else
++        {
++            single = &a->v[i].p;
++            for (j = i+1; j < end; ++j)
++                if (a->v[j].begin || geom_order(a->v[j].p,*single)) return;
++            end = i;
++        }
++    }
++    if (a->v[0].hollow || !a->v[end-1].close) return;
+     start = a->v[first].p;
+-    for (i = first+1; i < a->n; ++i)
++    for (i = first+1; i < end; ++i)
+     {
+         if (a->v[i].begin) return;
+         if (a->v[i].p.y > a->v[top].p.y) top = i;
+     }
+     axis = gsub(a->v[top].p,start);
+     if (!axis.y) return;
+-    for (i = first+1; i < a->n; ++i)
++    for (i = first+1; i < end; ++i)
+     {
+         const struct geom_vertex *v = a->v+i;
+         geom_pt p = v[-1].p, u = gsub(v->p,p);
+@@ -537,14 +547,14 @@
+             if (t > 0 && t < 1 && r >= 0 && r <= 1) return;
+         }
+     }
+-    if (point)
+-    {
+-        ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(a->v[0].p),D2D1_FIGURE_BEGIN_HOLLOW);
++    if (single && (!b->n || geom_hit(b,*single,0,NULL) == (op == D2D1_COMBINE_MODE_INTERSECT)))
++    {
++        ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(*single),D2D1_FIGURE_BEGIN_HOLLOW);
+         ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
+     }
+-    for (j = 0; j < a->n-first; ++j)
+-    {
+-        const struct geom_vertex *v = a->v+first+(top-first+j)%(a->n-first);
++    for (j = 0; j < end-first; ++j)
++    {
++        const struct geom_vertex *v = a->v+first+(top-first+j)%(end-first);
+         D2D1_BEZIER_SEGMENT curve;
+         BOOL keep;
+         if (!v->curved || v->p.y >= v[-1].p.y) continue;
+@@ -561,8 +571,8 @@
+         curve = (D2D1_BEZIER_SEGMENT){gfloat(v->control0),gfloat(v->control1),gfloat(v->p)};
+         /* zero-group/0、1、2/outline 与 flat 对照：孤点所在扫描行穿过
+          * 的下降子弧会同下一条合并。仅在同一四分之一弧、等步长且连续时合并。 */
+-        if (first && v[-1].p.y > a->v[0].p.y && v->p.y < a->v[0].p.y
+-                && v+1 < a->v+a->n && v[1].curved && v[1].p.y < v->p.y
++        if (single && v[-1].p.y > single->y && v->p.y < single->y
++                && v+1 < a->v+end && v[1].curved && v[1].p.y < v->p.y
+                 && (!b->n || (geom_hit(b,gmul(gadd(v->p,v[1].p),.5),0,NULL)
+                         == (op == D2D1_COMBINE_MODE_INTERSECT))))
+         {
+@@ -655,6 +665,96 @@
+     return hr;
+ }
+ 
++/* 查两张图碰不碰时，被查的那张的边。按上端排序，reach 是到这条为止最低的下端，
++ * 从后往前找到够不着的就停，不必每条都和每条比。 */
++struct geom_wall
++{
++    geom_pt a, b;
++    double top, bottom, reach;
++    BOOL fill, drawn;
++};
++
++static int __cdecl geom_compare_wall(const void *a, const void *b)
++{
++    const struct geom_wall *l = a, *r = b;
++    return l->top < r->top ? -1 : l->top > r->top;
++}
++
++/* 图形没有公共面积时，b 有没有碰着 a 的边，a 的点在 b 里面还是外面。
++ * 判法和 geom_hit、线段相交一样，只跳过外框就不相接的。 */
++static HRESULT geom_contact(const struct geom_path *a, const struct geom_path *b,
++        BOOL *in, BOOL *out, BOOL *touch)
++{
++    struct geom_wall *walls;
++    size_t i, j, k, n = 0;
++    double left = INFINITY, right = -INFINITY;
++
++    if (!(walls = malloc(b->n*sizeof(*walls)))) return E_OUTOFMEMORY;
++    for (i = 0; i < b->n; i = j)
++    {
++        for (j = i+1; j < b->n && !b->v[j].begin; ++j) ;
++        for (k = i+1; k <= j; ++k)
++        {
++            geom_pt p = b->v[k-1].p, q = b->v[k == j ? i : k].p;
++            walls[n++] = (struct geom_wall){p,q,fmin(p.y,q.y),fmax(p.y,q.y),0,!b->v[i].hollow,k < j};
++            left = fmin(left,p.x);
++            right = fmax(right,p.x);
++        }
++    }
++    qsort(walls,n,sizeof(*walls),geom_compare_wall);
++    for (i = 0; i < n; ++i) walls[i].reach = i ? fmax(walls[i-1].reach,walls[i].bottom) : walls[i].bottom;
++
++    for (i = 0; i < a->n && !*touch; ++i)
++    {
++        geom_pt p = a->v[i].p, o = i && !a->v[i].begin ? a->v[i-1].p : p, u = gsub(o,p);
++        double top = fmin(p.y,o.y), bottom = fmax(p.y,o.y);
++        size_t lo = 0, hi = n;
++        int w = 0;
++
++        if (fmin(p.x,o.x) > right || fmax(p.x,o.x) < left)
++        {
++            *out = TRUE;
++            continue;
++        }
++        while (lo < hi)
++        {
++            size_t middle = (lo+hi)/2;
++            if (walls[middle].top <= bottom) lo = middle+1;
++            else hi = middle;
++        }
++        for (k = lo; k && walls[k-1].reach >= top && !*touch; --k)
++        {
++            const struct geom_wall *e = walls+k-1;
++            geom_pt v = gsub(e->a,e->b), d;
++            double det, t, s;
++
++            if (e->bottom < top) continue;
++            if (e->fill && e->top <= p.y && p.y <= e->bottom)
++            {
++                geom_pt along = gsub(e->b,e->a), from = gsub(p,e->a);
++                double len = along.x*along.x+along.y*along.y;
++                d = from;
++                det = gcross(along,from);
++                if (e->a.y <= p.y && p.y < e->b.y && det > 0) ++w;
++                if (e->b.y <= p.y && p.y < e->a.y && det < 0) --w;
++                t = along.x*from.x+along.y*from.y;
++                if (t >= len) d = gsub(p,e->b);
++                else if (t > 0) d = gsub(from,gmul(along,t/len));
++                if (!d.x && !d.y) *touch = TRUE;
++            }
++            if (!e->drawn || !(det = gcross(u,v))) continue;
++            d = gsub(e->b,p);
++            t = gcross(d,v)/det;
++            s = gcross(d,u)/det;
++            if (t >= 0 && t <= 1 && s >= 0 && s <= 1) *touch = TRUE;
++        }
++        if (geom_inside(w,b->mode)) *in = TRUE;
++        else *out = TRUE;
++    }
++    free(walls);
++    return S_OK;
++}
++
+ static HRESULT geom_boolean(struct d2d_geometry *g, ID2D1Geometry *other, const geom_matrix *m,
+         float tol, D2D1_COMBINE_MODE op, struct geom_scan *scan)
+ {
+@@ -707,31 +807,14 @@
+             && (!other || b.n || op != D2D1_COMBINE_MODE_INTERSECT))
+         geom_thin(scan,&a,&b,op);
+     /* zero、zero-round、zero-trans 的 relation 在环内，zero-path、flat 在边上；
+-     * hollow 与外边相接。无面积时也要查接触，空图仍分离。 */
+-    if (SUCCEEDED(hr) && scan->compare && a.n && b.n && !(scan->regions & (2|8)))
+-    {
+-        size_t i, j;
++     * hollow 与外边相接。d2dgeom2 contact4～15、26～27：没有公共面积时，
++     * 共边、共顶点和贴着洞口都算相交，微小间隙仍分离。 */
++    if (SUCCEEDED(hr) && scan->compare && a.n && b.n && !(scan->regions & 8))
++    {
+         BOOL in = FALSE, out = FALSE, touch = FALSE;
+-        if (a.n > 32000000/b.n) hr = E_OUTOFMEMORY;
+-        for (i = 0; i < a.n && !touch && SUCCEEDED(hr); ++i)
+-        {
+-            geom_pt p = a.v[i].p;
+-            if (geom_hit(&b,p,0,&touch)) in = TRUE;
+-            else out = TRUE;
+-            if (!i || a.v[i].begin) continue;
+-            for (j = 1; j < b.n && !touch; ++j)
+-            {
+-                geom_pt q = b.v[j].p, u = gsub(a.v[i-1].p,p), v = gsub(b.v[j-1].p,q);
+-                geom_pt w = gsub(q,p);
+-                double det = gcross(u,v), t, s;
+-                if (b.v[j].begin || !det) continue;
+-                t = gcross(w,v)/det;
+-                s = gcross(w,u)/det;
+-                touch = t >= 0 && t <= 1 && s >= 0 && s <= 1;
+-            }
+-        }
++        hr = geom_contact(&a,&b,&in,&out,&touch);
+         if (touch || (in && out)) scan->regions |= 2|4|8;
+-        else if (in) scan->regions |= 8;
++        else if (in && !(scan->regions & 2)) scan->regions |= 8;
+     }
+     free(a.v);
+     free(b.v);
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -462,8 +462,9 @@
+     }
+     else
+     {
+-        /* zero/0、2～5 的 wide4～8、stroke、widen：无变换的点矩形在虚线实段上报坏数。 */
+-        if (rect && m == &identity && pen.count && pen.offset < geom_dash(&pen,0)
++        /* zero/0、2～5 的 wide4～8、stroke、widen：无变换的点矩形在虚线实段上报坏数。
++         * d2dgeom2 dash12～17：偏移恰在实段末尾仍算实段，超过才是空隙。 */
++        if (rect && m == &identity && pen.count && pen.offset <= geom_dash(&pen,0)
+                 && g->u.rectangle.rect.left == g->u.rectangle.rect.right
+                 && g->u.rectangle.rect.top == g->u.rectangle.rect.bottom)
+         {
+@@ -474,7 +475,7 @@
+         if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+         /* zero/1/widen4、7、8：点矩形的四条虚线边退化到同一点，
+          * 方向取变换后圆盘在上下左右极值处的切向，尖角为相邻切线交点。 */
+-        if (rect && pen.count && pen.offset < geom_dash(&pen,0) && path.n == 5
++        if (rect && pen.count && pen.offset <= geom_dash(&pen,0) && path.n == 5
+                 && !geom_order(path.v[0].p,path.v[2].p)
+                 && (double)m->_11*m->_22 > (double)m->_12*m->_21)
+         {

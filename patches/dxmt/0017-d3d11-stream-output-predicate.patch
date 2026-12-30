@@ -1,0 +1,42 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：照真机拒绝两种分流溢出谓词，写回先核步长
+
+接在 0016 后面。tools/nt-answers/streamout/windows-2025.txt 的 12 组
+CreatePredicate 对流零、一都答 E_INVALIDARG。无后缀谓词仍看所有流。
+不改 CreateQuery 和没有实测答案的流二、三。CPU 重放由 65/89 到 89/89，
+另两行像素没测。直接给写回段零步长时，原来两次哨兵检查失败，改后通过。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -434,6 +434,13 @@
+   HRESULT STDMETHODCALLTYPE
+   CreatePredicate(const D3D11_QUERY_DESC *pPredicateDesc,
+                   ID3D11Predicate **ppPredicate) override {
++    // tools/nt-answers/streamout/windows-2025.txt 第 1、2、45、46 行。
++    // 只核过 CreatePredicate 的流零和流一，无后缀谓词照常创建。
++    if (pPredicateDesc && (pPredicateDesc->Query == D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0 ||
++                           pPredicateDesc->Query == D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM1)) {
++      InitReturnPtr(ppPredicate);
++      return E_INVALIDARG;
++    }
+     return CreateQuery(pPredicateDesc,
+                        reinterpret_cast<ID3D11Query **>(ppPredicate));
+   }
+diff --git a/src/d3d11/d3d11_stream_output.hpp b/src/d3d11/d3d11_stream_output.hpp
+--- a/src/d3d11/d3d11_stream_output.hpp
++++ b/src/d3d11/d3d11_stream_output.hpp
+@@ -47,8 +47,9 @@
+     for (unsigned j = 0; j < 4; ++j) {
+       if (!(mask & (1u << j))) continue;
+       auto &slot = slots[j];
+-      if (!slot.bytes || !slot.filled || *slot.filled > slot.size ||
+-          slot.size - *slot.filled < n * strides[j]) return;
++      // D3D11.3 §14.3、§14.5。非空声明最少一个分量，零步长不能算作能放下。
++      if (!slot.bytes || !slot.filled || !strides[j] || *slot.filled > slot.size ||
++          slot.size - *slot.filled < uint64_t(n) * strides[j]) return;
+     }
+     for (unsigned i = 0; i < count; ++i) {
+       auto &e = elements[i];

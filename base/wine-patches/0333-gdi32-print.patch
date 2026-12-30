@@ -1,0 +1,95 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 打印 DC 空闲时直接回答，成功后留下真机的错误码
+
+依据：真 Windows tools/nt-answers/print/windows-2025.tsv（打印 DC 和虚拟设备）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -2488,6 +2488,8 @@
+             return SP_ERROR;
+         }
+         print->flags |= CALL_START_PAGE;
++        /* 真 Windows print/windows-2025.tsv 的 start、endpage、end、abort 和四条 idle。 */
++        SetLastError( ERROR_SUCCESS );
+         return ret;
+     }
+ 
+@@ -2550,9 +2552,13 @@
+     print = get_dc_print( dc_attr );
+     if (print)
+     {
++        if (!dc_attr->emf)
++        {
++            SetLastError( ERROR_INVALID_HANDLE );
++            return SP_ERROR;
++        }
+         print->flags = (print->flags & ~CALL_START_PAGE) | CALL_END_PAGE;
+-        if (dc_attr->emf)
+-            return spool_start_page( dc_attr, print->printer );
++        return spool_start_page( dc_attr, print->printer );
+     }
+     return NtGdiStartPage( hdc );
+ }
+@@ -2571,10 +2577,17 @@
+     {
+         BOOL write = print->flags & WRITE_DEVMODE;
+ 
+-        if (!(print->flags & CALL_END_PAGE)) return SP_ERROR;
++        if (!(print->flags & CALL_END_PAGE) || !dc_attr->emf)
++        {
++            SetLastError( ERROR_INVALID_PARAMETER );
++            return SP_ERROR;
++        }
+         print->flags = (print->flags & ~(CALL_END_PAGE | WRITE_DEVMODE)) | CALL_START_PAGE;
+-        if (dc_attr->emf)
+-            return spool_end_page( dc_attr, print->printer, print->devmode, write );
++        {
++            INT ret = spool_end_page( dc_attr, print->printer, print->devmode, write );
++            if (ret > 0) SetLastError( ERROR_SUCCESS );
++            return ret;
++        }
+     }
+     return NtGdiEndPage( hdc );
+ }
+@@ -2597,8 +2610,12 @@
+             return SP_ERROR;
+         }
+         print->flags &= ~CALL_START_PAGE;
+-        if (dc_attr->emf)
+-            return spool_end_doc( dc_attr, print->printer );
++        if (!dc_attr->emf) return 1;
++        {
++            INT ret = spool_end_doc( dc_attr, print->printer );
++            if (ret > 0) SetLastError( ERROR_INVALID_PARAMETER );
++            return ret;
++        }
+     }
+     return NtGdiEndDoc( hdc );
+ }
+@@ -2616,8 +2633,12 @@
+     if (print)
+     {
+         print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);
+-        if (dc_attr->emf)
+-            return spool_abort_doc( dc_attr, print->printer );
++        if (!dc_attr->emf) return 1;
++        {
++            INT ret = spool_abort_doc( dc_attr, print->printer );
++            if (ret > 0) SetLastError( ERROR_SUCCESS );
++            return ret;
++        }
+     }
+     return NtGdiAbortDoc( hdc );
+ }
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -993,6 +993,8 @@
+     ret = NtGdiExtTextOutW( hdc, x, y, flags, rect, str, count, dx, 0 );
+ 
+     HeapFree( GetProcessHeap(), 0, glyphs );
++    /* 真 Windows print/windows-2025.tsv 的 text 和 rotate。 */
++    if (ret && dc_attr->print) SetLastError( ERROR_SUCCESS );
+     return ret;
+ }
+ 

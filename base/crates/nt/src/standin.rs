@@ -9,9 +9,10 @@
 //! - `M` 名字、粗细、斜不斜、usWinAscent、usWinDescent、hhea 的上、下、行距、平均宽、最宽、tmPitchAndFamily、头一个字、末一个字、
 //!   没有的字、断行的字、表里没有的字多宽（等宽的字体才有，不然是 0：照顶替的那个字体的）；下面几行都是它的
 //! - `V` 4 像素起每个字号上、下多高；没有这一行的照比例四舍五入
-//! - `W` 从哪个字（十六进制）起、每个多宽（`561*3` 是连着三个；0 是那个字体没有这个字）；`=` 是字宽和前面的哪个一样
+//! - `W` 从哪个字（十六进制）起、每个多宽（`561*3` 是连着三个，`-` 是空位，0 是实测零宽）；`=` 是字宽和前面的哪个一样
+//! - `N` GetGlyphIndicesW 明确答没有的字（十六进制，按码点排），和没有问过的分开
 //! - `O` 哪个字号、哪个字、多宽：微调过的和照比例的不一样的
-//! - `T` 名字、粗细、斜不斜、上、下、最宽：Mac 上就有这个字体，只是老一版，字宽都一样，只有行高（老的那版另带一张 VDMX 表）不一样
+//! - `T` 格式同 M。Mac 上就有这个字体，只是老一版，保留文件自己的字宽和微调，补字时才用 W
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
@@ -22,8 +23,9 @@ pub const EM: i32 = 2048;
 const FIRST_SIZE: u16 = 4;
 
 /// 一个 Windows 字体的度量，单位见 [`EM`]
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measures {
+    pub family: String,
     pub win: (i32, i32),
     /// hhea 的上、下（下是负的）、行距
     pub lines: (i32, i32, i32),
@@ -36,11 +38,13 @@ pub struct Measures {
     pub other: u16,
     /// 字号、上、下，同 VDMX；没有的照比例
     pub heights: Vec<(u16, i16, i16)>,
-    /// 从哪个字起、每个多宽（0 是没有这个字）
-    pub widths: Vec<(u32, Vec<u16>)>,
+    /// 从哪个字起、每个多宽（None 是空位）
+    pub widths: Vec<(u32, Vec<Option<u16>>)>,
+    /// 真机答没有的码点，从小到大
+    pub missing: Vec<u32>,
     /// （字号、字）→ 多宽
     pub odd: HashMap<(u16, u32), u16>,
-    /// 就是这个字体，只是老一版：只有行高、最宽照这里的
+    /// 本机装有这个字体的老版本
     pub same: bool,
 }
 
@@ -80,8 +84,10 @@ fn read(text: &str) -> Measures {
         let kind = cells.next().unwrap_or_default();
         let number = |cell: &str| cell.parse::<i32>().unwrap_or_default();
         match kind {
-            "M" => {
-                let n: Vec<i32> = cells.skip(3).map(number).collect();
+            "M" | "T" => {
+                out.family = cells.next().unwrap_or_default().to_owned();
+                out.same = kind == "T";
+                let n: Vec<i32> = cells.skip(2).map(number).collect();
                 let &[up, down, high, low, gap, average, widest, pitch, first, last, default, space, other] = &n[..]
                 else {
                     continue;
@@ -91,11 +97,6 @@ fn read(text: &str) -> Measures {
                 out.characters = [first, last, default, space].map(|v| v as u16);
                 out.other = other as u16;
             }
-            "T" => {
-                let n: Vec<i32> = cells.skip(3).map(number).collect();
-                let &[up, down, widest] = &n[..] else { continue };
-                (out.win, out.widest, out.same) = ((up, down), widest, true);
-            }
             "V" => {
                 let sizes = cells.next().unwrap_or_default().split(' ').zip(FIRST_SIZE..);
                 let size = |(cell, size): (&str, u16)| {
@@ -104,11 +105,15 @@ fn read(text: &str) -> Measures {
                 };
                 out.heights = sizes.filter_map(size).collect();
             }
+            "N" => {
+                let code = |cell| u32::from_str_radix(cell, 16).ok();
+                out.missing.extend(cells.next().unwrap_or_default().split(' ').filter_map(code));
+            }
             "W" => {
                 let first = cells.next().and_then(|c| u32::from_str_radix(c, 16).ok()).unwrap_or_default();
                 let each = |cell: &str| {
                     let (width, times) = cell.split_once('*').unwrap_or((cell, "1"));
-                    std::iter::repeat_n(number(width) as u16, number(times) as usize)
+                    std::iter::repeat_n(width.parse().ok(), number(times) as usize)
                 };
                 out.widths.push((first, cells.next().unwrap_or_default().split(' ').flat_map(each).collect()));
             }
@@ -136,7 +141,7 @@ fn read(text: &str) -> Measures {
 impl Measures {
     /// 表里有的字：哪个、多宽
     pub fn characters_wide(&self) -> impl Iterator<Item = (u32, u16)> + '_ {
-        self.widths.iter().flat_map(|(first, widths)| (*first..).zip(widths.iter().copied())).filter(|&(_, w)| w != 0)
+        self.widths.iter().flat_map(|(first, widths)| (*first..).zip(widths)).filter_map(|(c, w)| w.map(|w| (c, w)))
     }
 }
 
@@ -155,6 +160,9 @@ mod tests {
         }
         let segoe = measures("segoe ui", 400, false).unwrap();
         let wide = |m: &Measures, c: char| m.characters_wide().find(|x| x.0 == c.into()).unwrap().1;
+        // 真机 W PMingLiU a0 的 0 是字宽，不是缺字；两段间没量过的字也不能补成 0。
+        assert_eq!(wide(measures("PMingLiU", 400, false).unwrap(), '\u{a0}'), 0);
+        assert!(segoe.characters_wide().all(|(c, _)| c != 0x2023 && c != 0x2027));
         assert_eq!((wide(segoe, 's'), wide(segoe, '9')), (869, 1104));
         assert_eq!(segoe.heights.iter().find(|h| h.0 == 12), Some(&(12, 12, -3)));
         assert_eq!(segoe.odd.get(&(12, 'm'.into())), Some(&11));

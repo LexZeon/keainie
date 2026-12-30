@@ -50,7 +50,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 7 个参数：句柄、到点时间（LARGE_INTEGER：负数是从现在起多久，别的是从 1601 年起的哪个时刻）、完成例程、它的参数、
-    /// ResumeTimer、周期（毫秒）、以前的状态放在哪（BOOLEAN，可以不给）。完成例程还没做（底座还没有用户 APC），照样设
+    /// ResumeTimer、周期（毫秒）、以前的状态放在哪（BOOLEAN，可以不给）。文档「SetWaitableTimer」：完成例程排给设它的线程。
     pub(super) fn set_waitable_timer(&self, a: &Arguments) -> Status {
         let set = || {
             let timer = self.timer(a.handle(0), TIMER_MODIFY_STATE)?;
@@ -59,13 +59,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if period < 0 {
                 return Err(Status::INVALID_PARAMETER_6);
             }
-            if a.get(2) != 0 && crate::verbose() {
-                eprintln!("底座：NtSetTimer 给了完成例程，底座还没有用户 APC，不会调它");
-            }
             let instant = std::time::Instant::now();
             let at = wait::left(due, now).map_or(instant, |left| instant + left);
             let period = std::time::Duration::from_millis(u64::from(period as u32));
-            let was = timer.set(at, Some(period), instant);
+            // 微软 FILETIME、SetWaitableTimer：正数从 1601 年起，过期的在下次检查时触发。
+            let wall = (due > 0)
+                .then(|| {
+                    let ticks = (due as u64).saturating_sub(116_444_736_000_000_000);
+                    std::time::UNIX_EPOCH
+                        .checked_add(std::time::Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100))
+                })
+                .flatten();
+            let was = if a.get(2) == 0 {
+                timer.schedule(at, wall, Some(period), instant)
+            } else {
+                let owner = base_nt::thread::Thread::current().ok_or(Status::UNSUCCESSFUL)?;
+                let apc = base_nt::apc::Apc { function: a.get(2), arguments: [a.get(3), 0, 0] };
+                timer.schedule_apc(at, wall, Some(period), instant, &owner, apc)
+            };
             if a.get(6) != 0 {
                 self.memory.write(a.get(6), &[u8::from(was)]);
             }

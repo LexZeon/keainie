@@ -2,7 +2,7 @@
 
 - 状态：已采纳
 - 日期：2026-12-14
-- 相关：[0240](0240-thread-message-queue.md)（消息队列投递的那一半）、[0258](0258-dispatch-and-translate.md)（派发、TranslateMessage）、
+- 相关：[0240](0240-message-queue-and-real-windows-triangle.md)（消息队列投递的那一半）、[0258](0258-dispatch-and-translate.md)（派发、TranslateMessage）、
   [0261](0261-raw-input-registration.md)（原始输入的登记）
 
 ## 背景

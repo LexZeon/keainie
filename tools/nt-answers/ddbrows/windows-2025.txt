@@ -1,0 +1,8 @@
+DdbRows/17_1_0	bpp=1 row=4 size=12 full=12 read=12:a5caef14395e83a8cdf2173c part=5 read=12:f0edeae7e45e83a8cdf2173c
+DdbRows/3_16_0	bpp=16 row=6 size=18 full=18 read=18:a5caef14395e83a8cdf2173c6186abd0f51a part=7 read=18:f0edeae7e4e1dea8cdf2173c6186abd0f51a
+DdbRows/3_24_0	bpp=24 row=10 size=30 full=30 read=30:a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6 part=11 read=30:f0edeae7e4e1dedbd8d5d23c6186abd0f51a3f6489aed3f81d42678cb1d6
+DdbRows/2_32_0	bpp=32 row=8 size=24 full=24 read=24:a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f8 part=9 read=24:f0edeae7e4e1dedbd8f2173c6186abd0f51a3f6489aed3f8
+DdbRows/17_1_1	bpp=1 row=4 size=12 read=12:a5caef14395e83a8cdf2173c part=5 read=12:f0edeae7e45e83a8cdf2173c
+DdbRows/3_16_1	bpp=16 row=6 size=18 read=18:a5caef14395e83a8cdf2173c6186abd0f51a part=7 read=18:f0edeae7e4e1dea8cdf2173c6186abd0f51a
+DdbRows/3_24_1	bpp=24 row=10 size=30 read=30:a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6 part=11 read=30:f0edeae7e4e1dedbd8d5d23c6186abd0f51a3f6489aed3f81d42678cb1d6
+DdbRows/2_32_1	bpp=32 row=8 size=24 read=24:a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f8 part=9 read=24:f0edeae7e4e1dedbd8f2173c6186abd0f51a3f6489aed3f8

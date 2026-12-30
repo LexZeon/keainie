@@ -1,0 +1,681 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：读取和编辑照片属性，保存 JPEG、TIFF 时写回
+
+依据微软 Image::SetPropertyItem、RemovePropertyItem、GetAllPropertyItems、Clone、
+SelectActiveFrame、WIC 原生元数据查询表、TIFF 6.0 和 CIPA Exif。见 docs/research/gdipprops.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -1430,6 +1430,68 @@
+     return GdipCloneBitmapArea(x, y, width, height, format, srcBitmap, dstBitmap);
+ }
+ 
++/* 微软 Image::GetAllPropertyItems、PropertyItem：结构连续放在开头，值紧跟其后。
++ * 编辑、复制都重建一份独立的表。大小接口用 UINT，失败时不动旧表。 */
++static GpStatus pack_properties(GpBitmap *dst, const PropertyItem **list, UINT count)
++{
++    ULONGLONG bytes = (ULONGLONG)count * sizeof(PropertyItem);
++    PropertyItem *items = NULL;
++    UINT i;
++
++    for (i = 0; i < count; ++i) bytes += list[i]->length;
++    if (bytes > UINT_MAX) return OutOfMemory;
++    if (count)
++    {
++        BYTE *data;
++
++        if (!(items = calloc(1, bytes))) return OutOfMemory;
++        data = (BYTE *)(items + count);
++        for (i = 0; i < count; ++i)
++        {
++            items[i].type = list[i]->type;
++            items[i].id = list[i]->id;
++            items[i].length = list[i]->length;
++            items[i].value = data;
++            memcpy(data, list[i]->value, list[i]->length);
++            data += list[i]->length;
++        }
++    }
++    free(dst->prop_item);
++    dst->prop_item = items;
++    dst->prop_count = count;
++    return Ok;
++}
++
++static BOOL photo_format(const GpImage *image)
++{
++    return image->type == ImageTypeBitmap && (IsEqualGUID(&image->format, &ImageFormatJPEG) ||
++            IsEqualGUID(&image->format, &ImageFormatTIFF) ||
++            IsEqualGUID(&image->format, &ImageFormatMemoryBMP));
++}
++
++/* 微软 Image::Clone、SetPropertyItem、RemovePropertyItem。没有指定标签时复制全表。
++ * 替换时去掉同号的旧值，删除最后一项也不能再从旧目录读回来。 */
++static GpStatus copy_properties(GpBitmap *dst, GpBitmap *src, const PropertyItem *item, const PROPID *remove)
++{
++    const PropertyItem **list;
++    UINT i, count = 0;
++    GpStatus status;
++
++    if (!(list = calloc(src->prop_count + 1, sizeof(*list)))) return OutOfMemory;
++    for (i = 0; i < src->prop_count; ++i)
++    {
++        const PropertyItem *old = src->prop_item + i;
++
++        if (remove && old->id == *remove) continue;
++        list[count++] = old;
++    }
++    if (item) list[count++] = item;
++    if (remove && !item && count == src->prop_count) status = PropertyNotFound;
++    else status = pack_properties(dst, list, count);
++    free(list);
++    return status;
++}
++
+ GpStatus WINGDIPAPI GdipCloneImage(GpImage *image, GpImage **cloneImage)
+ {
+     TRACE("%p, %p\n", image, cloneImage);
+@@ -1440,9 +1502,24 @@
+     if (image->type == ImageTypeBitmap)
+     {
+         GpBitmap *bitmap = (GpBitmap *)image;
+-
+-        return GdipCloneBitmapAreaI(0, 0, bitmap->width, bitmap->height,
+-                                    bitmap->format, bitmap, (GpBitmap **)cloneImage);
++        GpStatus status = GdipCloneBitmapAreaI(0, 0, bitmap->width, bitmap->height,
++                bitmap->format, bitmap, (GpBitmap **)cloneImage);
++
++        if (status == Ok && photo_format(image))
++        {
++            if (!image_lock(image)) status = ObjectBusy;
++            else
++            {
++                status = copy_properties((GpBitmap *)*cloneImage, bitmap, NULL, NULL);
++                image_unlock(image);
++            }
++            if (status != Ok)
++            {
++                GdipDisposeImage(*cloneImage);
++                *cloneImage = NULL;
++            }
++        }
++        return status;
+     }
+     else if (image->type == ImageTypeMetafile && ((GpMetafile*)image)->hemf)
+     {
+@@ -2372,13 +2449,10 @@
+ 
+     if (image->type == ImageTypeBitmap)
+     {
+-        if (((GpBitmap *)image)->prop_item)
+-        {
+-            *num = ((GpBitmap *)image)->prop_count;
+-            return Ok;
+-        }
+-
+-        if (((GpBitmap *)image)->metadata_reader)
++        if (!image_lock(image)) return ObjectBusy;
++        *num = ((GpBitmap *)image)->prop_count;
++        image_unlock(image);
++        if (!*num && ((GpBitmap *)image)->metadata_reader)
+             IWICMetadataReader_GetCount(((GpBitmap *)image)->metadata_reader, num);
+     }
+ 
+@@ -2403,17 +2477,16 @@
+         return NotImplemented;
+     }
+ 
++    if (!image_lock(image)) return ObjectBusy;
+     if (((GpBitmap *)image)->prop_item)
+     {
+-        if (num != ((GpBitmap *)image)->prop_count) return InvalidParameter;
+-
+-        for (i = 0; i < num; i++)
+-        {
+-            list[i] = ((GpBitmap *)image)->prop_item[i].id;
+-        }
+-
+-        return Ok;
+-    }
++        prop_count = ((GpBitmap *)image)->prop_count;
++        if (num == prop_count)
++            for (i = 0; i < num; ++i) list[i] = ((GpBitmap *)image)->prop_item[i].id;
++        image_unlock(image);
++        return num == prop_count ? Ok : InvalidParameter;
++    }
++    image_unlock(image);
+ 
+     reader = ((GpBitmap *)image)->metadata_reader;
+     if (!reader)
+@@ -2487,6 +2560,16 @@
+     }
+ }
+ 
++/* 读缓存期间保护值指针。查不到缓存时先解锁，再走原来的 WIC 回调。 */
++static const PropertyItem *find_property(const GpBitmap *bitmap, PROPID id)
++{
++    UINT i;
++
++    for (i = 0; i < bitmap->prop_count; ++i)
++        if (bitmap->prop_item[i].id == id) return bitmap->prop_item + i;
++    return NULL;
++}
++
+ GpStatus WINGDIPAPI GdipGetPropertyItemSize(GpImage *image, PROPID propid, UINT *size)
+ {
+     HRESULT hr;
+@@ -2503,21 +2586,17 @@
+         return NotImplemented;
+     }
+ 
++    if (!image_lock(image)) return ObjectBusy;
+     if (((GpBitmap *)image)->prop_item)
+     {
+-        UINT i;
+-
+-        for (i = 0; i < ((GpBitmap *)image)->prop_count; i++)
+-        {
+-            if (propid == ((GpBitmap *)image)->prop_item[i].id)
+-            {
+-                *size = sizeof(PropertyItem) + ((GpBitmap *)image)->prop_item[i].length;
+-                return Ok;
+-            }
+-        }
+-
+-        return PropertyNotFound;
+-    }
++        const PropertyItem *item = find_property((GpBitmap *)image, propid);
++        GpStatus status = item ? Ok : PropertyNotFound;
++
++        if (item) *size = sizeof(*item) + item->length;
++        image_unlock(image);
++        return status;
++    }
++    image_unlock(image);
+ 
+     reader = ((GpBitmap *)image)->metadata_reader;
+     if (!reader) return PropertyNotFound;
+@@ -2651,26 +2730,24 @@
+         return NotImplemented;
+     }
+ 
++    if (!image_lock(image)) return ObjectBusy;
+     if (((GpBitmap *)image)->prop_item)
+     {
+-        UINT i;
+-
+-        for (i = 0; i < ((GpBitmap *)image)->prop_count; i++)
+-        {
+-            if (propid == ((GpBitmap *)image)->prop_item[i].id)
+-            {
+-                if (size != sizeof(PropertyItem) + ((GpBitmap *)image)->prop_item[i].length)
+-                    return InvalidParameter;
+-
+-                *buffer = ((GpBitmap *)image)->prop_item[i];
+-                buffer->value = buffer + 1;
+-                memcpy(buffer->value, ((GpBitmap *)image)->prop_item[i].value, buffer->length);
+-                return Ok;
+-            }
+-        }
+-
+-        return PropertyNotFound;
+-    }
++        const PropertyItem *item = find_property((GpBitmap *)image, propid);
++
++        if (!item) stat = PropertyNotFound;
++        else if (size != sizeof(*item) + item->length) stat = InvalidParameter;
++        else
++        {
++            *buffer = *item;
++            buffer->value = buffer + 1;
++            memcpy(buffer->value, item->value, item->length);
++            stat = Ok;
++        }
++        image_unlock(image);
++        return stat;
++    }
++    image_unlock(image);
+ 
+     reader = ((GpBitmap *)image)->metadata_reader;
+     if (!reader) return PropertyNotFound;
+@@ -2684,6 +2761,15 @@
+     PropVariantClear(&value);
+ 
+     return stat;
++}
++
++static UINT property_bytes(const GpBitmap *bitmap)
++{
++    UINT i, size = 0;
++
++    for (i = 0; i < bitmap->prop_count; ++i)
++        size += sizeof(PropertyItem) + bitmap->prop_item[i].length;
++    return size;
+ }
+ 
+ GpStatus WINGDIPAPI GdipGetPropertySize(GpImage *image, UINT *size, UINT *count)
+@@ -2704,18 +2790,15 @@
+         return NotImplemented;
+     }
+ 
++    if (!image_lock(image)) return ObjectBusy;
+     if (((GpBitmap *)image)->prop_item)
+     {
+         *count = ((GpBitmap *)image)->prop_count;
+-        *size = 0;
+-
+-        for (i = 0; i < ((GpBitmap *)image)->prop_count; i++)
+-        {
+-            *size += sizeof(PropertyItem) + ((GpBitmap *)image)->prop_item[i].length;
+-        }
+-
++        *size = property_bytes((GpBitmap *)image);
++        image_unlock(image);
+         return Ok;
+     }
++    image_unlock(image);
+ 
+     reader = ((GpBitmap *)image)->metadata_reader;
+     if (!reader)
+@@ -2783,25 +2866,29 @@
+         return NotImplemented;
+     }
+ 
++    if (!image_lock(image)) return ObjectBusy;
++    if (((GpBitmap *)image)->prop_item)
++    {
++        if (((GpBitmap *)image)->prop_count != count || property_bytes((GpBitmap *)image) != size)
++        {
++            image_unlock(image);
++            return InvalidParameter;
++        }
++        memcpy(buf, ((GpBitmap *)image)->prop_item, size);
++        item_value = (char *)(buf + count);
++        for (i = 0; i < count; ++i)
++        {
++            buf[i].value = item_value;
++            item_value += buf[i].length;
++        }
++        image_unlock(image);
++        return Ok;
++    }
++    image_unlock(image);
++
+     status = GdipGetPropertySize(image, &prop_size, &prop_count);
+     if (status != Ok) return status;
+-
+     if (prop_count != count || prop_size != size) return InvalidParameter;
+-
+-    if (((GpBitmap *)image)->prop_item)
+-    {
+-        memcpy(buf, ((GpBitmap *)image)->prop_item, prop_size);
+-
+-        item_value = (char *)(buf + prop_count);
+-
+-        for (i = 0; i < prop_count; i++)
+-        {
+-            buf[i].value = item_value;
+-            item_value += buf[i].length;
+-        }
+-
+-        return Ok;
+-    }
+ 
+     reader = ((GpBitmap *)image)->metadata_reader;
+     if (!reader) return GenericError;
+@@ -3374,8 +3461,9 @@
+ 
+     if (item_size)
+     {
++        if (item_size > UINT_MAX - sizeof(*item)) return NULL;
+         item_size += sizeof(*item);
+-        item = calloc(1, item_size);
++        if (!(item = calloc(1, item_size))) return NULL;
+         if (propvariant_to_item(value, item, item_size, propid) != Ok)
+         {
+             free(item);
+@@ -3762,6 +3850,92 @@
+         return hresult_to_status(hr);
+     }
+     return Ok;
++}
++
++/* 据微软 Native Image Format Metadata Queries、IWICMetadataReader 和 CIPA Exif。
++ * JPEG 的 APP1 里才是主目录，TIFF 直接给主目录。Exif 子目录里的时间等
++ * 也是独立的 PropertyItem，目录对象本身不能算作一个零字节的标签。 */
++static HRESULT read_ifd(GpBitmap *bitmap, IWICMetadataReader *reader)
++{
++    IWICMetadataReader *exif = NULL;
++    const PropertyItem **list = NULL;
++    UINT n = 0, level;
++    HRESULT hr = S_OK;
++
++    for (level = 0; level < 2 && SUCCEEDED(hr); ++level)
++    {
++        IWICMetadataReader *dir = level ? exif : reader;
++        const PropertyItem **next;
++        UINT i, count;
++
++        if (!dir || FAILED(hr = IWICMetadataReader_GetCount(dir, &count))) break;
++        /* TIFF 6.0 的目录条数为 16 位，最多分配主、子两个目录。 */
++        if (count > 65535) { hr = WINCODEC_ERR_BADMETADATAHEADER; break; }
++        if (!count) break;
++        if (!(next = realloc(list, (n + count) * sizeof(*list)))) { hr = E_OUTOFMEMORY; break; }
++        list = next;
++        for (i = 0; i < count && SUCCEEDED(hr); ++i)
++        {
++            PROPVARIANT id = {0}, value = {0};
++
++            hr = IWICMetadataReader_GetValueByIndex(dir, i, NULL, &id, &value);
++            if (SUCCEEDED(hr) && id.vt == VT_UI2)
++            {
++                if (value.vt == VT_UNKNOWN)
++                {
++                    if (!level && id.uiVal == 0x8769 && !exif && value.punkVal)
++                        IUnknown_QueryInterface(value.punkVal, &IID_IWICMetadataReader, (void **)&exif);
++                }
++                else if (propvariant_size(&value))
++                {
++                    if (!(list[n] = create_prop(id.uiVal, &value))) hr = E_OUTOFMEMORY;
++                    else ++n;
++                }
++            }
++            PropVariantClear(&id);
++            PropVariantClear(&value);
++        }
++    }
++    if (SUCCEEDED(hr) && pack_properties(bitmap, list, n) != Ok) hr = E_OUTOFMEMORY;
++    while (n) free((void *)list[--n]);
++    free(list);
++    if (exif) IWICMetadataReader_Release(exif);
++    return hr;
++}
++
++/* 属性读不出来，图照样打开。windowscodecs 对超过 16 MiB 的单项（Photoshop 的 ImageSourceData）
++ * 和写坏的个数也答 E_OUTOFMEMORY，不是真没有内存。 */
++static void read_photo_properties(GpBitmap *bitmap, IWICMetadataBlockReader *blocks, UINT count)
++{
++    UINT i;
++
++    for (i = 0; i < count; ++i)
++    {
++        IWICMetadataReader *reader, *dir = NULL;
++        GUID format;
++        HRESULT hr = IWICMetadataBlockReader_GetReaderByIndex(blocks, i, &reader);
++
++        if (FAILED(hr)) continue;
++        hr = IWICMetadataReader_GetMetadataFormat(reader, &format);
++        if (SUCCEEDED(hr) && IsEqualGUID(&format, &GUID_MetadataFormatIfd))
++            dir = reader;
++        else if (SUCCEEDED(hr) && IsEqualGUID(&format, &GUID_MetadataFormatApp1))
++        {
++            PROPVARIANT value = {0};
++
++            hr = IWICMetadataReader_GetValueByIndex(reader, 0, NULL, NULL, &value);
++            if (SUCCEEDED(hr) && value.vt == VT_UNKNOWN && value.punkVal)
++                hr = IUnknown_QueryInterface(value.punkVal, &IID_IWICMetadataReader, (void **)&dir);
++            PropVariantClear(&value);
++        }
++        if (dir)
++        {
++            hr = read_ifd(bitmap, dir);
++            if (dir != reader) IWICMetadataReader_Release(dir);
++        }
++        IWICMetadataReader_Release(reader);
++        if (dir && SUCCEEDED(hr)) break;
++    }
+ }
+ 
+ typedef void (*metadata_reader_func)(GpBitmap *bitmap, IWICBitmapDecoder *decoder, UINT frame);
+@@ -3877,8 +4051,17 @@
+             else if (IWICBitmapFrameDecode_QueryInterface(frame, &IID_IWICMetadataBlockReader, (void **)&block_reader) == S_OK)
+             {
+                 UINT block_count = 0;
++                GUID container;
++
+                 if (IWICMetadataBlockReader_GetCount(block_reader, &block_count) == S_OK && block_count)
+-                    IWICMetadataBlockReader_GetReaderByIndex(block_reader, 0, &bitmap->metadata_reader);
++                {
++                    if (SUCCEEDED(IWICBitmapDecoder_GetContainerFormat(decoder, &container)) &&
++                            (IsEqualGUID(&container, &GUID_ContainerFormatJpeg) ||
++                             IsEqualGUID(&container, &GUID_ContainerFormatTiff)))
++                        read_photo_properties(bitmap, block_reader, block_count);
++                    else
++                        IWICMetadataBlockReader_GetReaderByIndex(block_reader, 0, &bitmap->metadata_reader);
++                }
+                 IWICMetadataBlockReader_Release(block_reader);
+             }
+ 
+@@ -3935,36 +4118,56 @@
+     return status;
+ }
+ 
++/* Image::SelectActiveFrame：换到新页时一起换属性。WIC 读目录可能回调
++ * 调用方的流，先在锁外解码，只在换入新页时持锁，再在锁外释放旧页。 */
+ static GpStatus select_frame_wic(GpImage *image, UINT active_frame)
+ {
+-    size_t obj_size, body_offset;
+-    GpImage *new_image;
++    IWICBitmapDecoder *decoder = image->decoder;
++    GUID format = image->format;
++    GpBitmap old = {0};
++    GpImage *next = NULL;
+     GpStatus status;
+-
+-    status = decode_frame_wic(image->decoder, FALSE, active_frame, NULL, &new_image);
+-    if(status != Ok)
+-        return status;
+-
+-    if (image->type == ImageTypeBitmap)
+-        obj_size = sizeof(GpBitmap);
+-    else if (image->type == ImageTypeMetafile)
+-        obj_size = sizeof(GpMetafile);
+-    else
+-    {
+-        ERR("unknown image type: %d\n", image->type);
+-        GdipDisposeImage(new_image);
+-        return GenericError;
+-    }
+-
+-    memcpy(&new_image->format, &image->format, sizeof(GUID));
+-    new_image->encoder = image->encoder;
++    size_t body = RTL_SIZEOF_THROUGH_FIELD(GpImage, lock);
++
++    if (image->type != ImageTypeBitmap)
++    {
++        image_unlock(image);
++        return InvalidParameter;
++    }
++
++    /* 暂时接管解码器这一个引用，解锁后再读流。回调里若已旋转成内存图，
++     * 旧解码器和新页都不能再放回去。 */
++    image->decoder = NULL;
++    image_unlock(image);
++    status = decode_frame_wic(decoder, FALSE, active_frame, NULL, &next);
++
++    AcquireSRWLockExclusive(&image->lock);
++    if (!IsEqualGUID(&format, &image->format))
++    {
++        image_unlock(image);
++        IWICBitmapDecoder_Release(decoder);
++        if (status == Ok) GdipDisposeImage(next);
++        return ObjectBusy;
++    }
++    image->decoder = decoder;
++    if (status != Ok || ((GpBitmap *)image)->lockmode)
++    {
++        image_unlock(image);
++        if (status != Ok) return status;
++        GdipDisposeImage(next);
++        return ObjectBusy;
++    }
++
++    next->format = image->format;
++    next->encoder = image->encoder;
+     image->encoder = NULL;
+-    free_image_data(image);
+-    memcpy(image, new_image, FIELD_OFFSET(GpImage, lock));
+-    body_offset = RTL_SIZEOF_THROUGH_FIELD(GpImage, lock);
+-    memcpy((char *)image + body_offset, (char *)new_image + body_offset, obj_size - body_offset);
+-    new_image->type = ~0;
+-    free(new_image);
++    memcpy(&old, image, FIELD_OFFSET(GpImage, lock));
++    memcpy((char *)&old + body, (char *)image + body, sizeof(old) - body);
++    memcpy(image, next, FIELD_OFFSET(GpImage, lock));
++    memcpy((char *)image + body, (char *)next + body, sizeof(old) - body);
++    image_unlock(image);
++    free(next);
++    free_image_data(&old.image);
+     return Ok;
+ }
+ 
+@@ -4537,6 +4740,8 @@
+         return stat;
+     }
+ 
++    if (codec->select_func == select_frame_wic)
++        return select_frame_wic(image, frame); /* 在函数内解锁。 */
+     stat = codec->select_func(image, frame);
+     image_unlock(image);
+     return stat;
+@@ -4584,33 +4789,106 @@
+     return GdipLoadImageFromStream(stream, image);
+ }
+ 
++/* 微软 Property Item Descriptions、TIFF 6.0、CIPA Exif 及 WIC 原生元数据查询表。
++ * 只接 0573 能写的十项。路径从 /ifd 开始时跳过 JPEG 的 /app1 前缀。 */
++static const WCHAR *photo_path(PROPID id)
++{
++    switch (id)
++    {
++    case PropertyTagImageDescription: return L"/app1/ifd/{ushort=270}";
++    case PropertyTagEquipMake:       return L"/app1/ifd/{ushort=271}";
++    case PropertyTagEquipModel:      return L"/app1/ifd/{ushort=272}";
++    case PropertyTagOrientation:     return L"/app1/ifd/{ushort=274}";
++    case PropertyTagSoftwareUsed:    return L"/app1/ifd/{ushort=305}";
++    case PropertyTagDateTime:        return L"/app1/ifd/{ushort=306}";
++    case PropertyTagArtist:          return L"/app1/ifd/{ushort=315}";
++    case PropertyTagCopyright:       return L"/app1/ifd/{ushort=33432}";
++    case PropertyTagExifDTOrig:      return L"/app1/ifd/exif/{ushort=36867}";
++    case PropertyTagExifDTDigitized: return L"/app1/ifd/exif/{ushort=36868}";
++    default: return NULL;
++    }
++}
++
++static BOOL photo_value(const PropertyItem *item, PROPVARIANT *v)
++{
++    if (!item->value || !item->length) return FALSE;
++    if (item->id == PropertyTagOrientation)
++    {
++        if (item->type != PropertyTagTypeShort || item->length != sizeof(USHORT)) return FALSE;
++        v->vt = VT_UI2;
++        memcpy(&v->uiVal, item->value, sizeof(v->uiVal));
++        return v->uiVal >= 1 && v->uiVal <= 8;
++    }
++    if (item->type != PropertyTagTypeASCII || item->length > 60000 ||
++            memchr(item->value, 0, item->length) != (BYTE *)item->value + item->length - 1)
++        return FALSE;
++    if ((item->id == PropertyTagDateTime || item->id == PropertyTagExifDTOrig ||
++            item->id == PropertyTagExifDTDigitized) && item->length != 20) return FALSE;
++    v->vt = VT_LPSTR;
++    v->pszVal = item->value;
++    return TRUE;
++}
++
+ GpStatus WINGDIPAPI GdipRemovePropertyItem(GpImage *image, PROPID propId)
+ {
+-    static int calls;
+-
+-    TRACE("(%p,%lu)\n", image, propId);
+-
+-    if(!image)
+-        return InvalidParameter;
+-
+-    if(!(calls++))
+-        FIXME("not implemented\n");
+-
+-    return NotImplemented;
+-}
+-
++    GpStatus status;
++
++    if (!image) return InvalidParameter;
++    if (!image_lock(image)) return ObjectBusy;
++    if (!photo_format(image)) status = NotImplemented;
++    else status = copy_properties((GpBitmap *)image, (GpBitmap *)image, NULL, &propId);
++    image_unlock(image);
++    return status;
++}
++
++/* 微软 Image::SetPropertyItem：有就换掉，没有就加上，不挑图的来源和标签。新建的图、旋转过的图也收，
++ * 缩图、转正的程序把原图的属性逐项抄过来。存不进文件的标签在 write_photo_properties 里跳过。 */
+ GpStatus WINGDIPAPI GdipSetPropertyItem(GpImage *image, GDIPCONST PropertyItem* item)
+ {
+-    static int calls;
+-
+-    if (!image || !item) return InvalidParameter;
+-
+-    TRACE("(%p,%p:%#lx,%u,%lu,%p)\n", image, item, item->id, item->type, item->length, item->value);
+-
+-    if(!(calls++))
+-        FIXME("not implemented\n");
+-
+-    return Ok;
++    GpBitmap *bitmap = (GpBitmap *)image;
++    GpStatus status;
++
++    if (!image || !item || (item->length && !item->value)) return InvalidParameter;
++    if (!image_lock(image)) return ObjectBusy;
++    /* 还没搬进表的旧目录，加一项会把它整个盖住。 */
++    if (image->type != ImageTypeBitmap || (bitmap->metadata_reader && !bitmap->prop_item)) status = NotImplemented;
++    else status = copy_properties((GpBitmap *)image, (GpBitmap *)image, item, &item->id);
++    image_unlock(image);
++    return status;
++}
++
++/* 据 IWICBitmapFrameEncode::GetMetadataQueryWriter。在写像素前交给这一帧。
++ * 编码器可能回调流，锁内只复制，锁外才调 WIC。 */
++static HRESULT write_photo_properties(GpBitmap *bitmap, IWICBitmapFrameEncode *frame, REFGUID format)
++{
++    IWICMetadataQueryWriter *writer = NULL;
++    GpBitmap copy = {0};
++    GpStatus status;
++    HRESULT hr = S_OK;
++    UINT i;
++
++    if (!photo_format(&bitmap->image) || (!IsEqualGUID(format, &GUID_ContainerFormatJpeg) &&
++            !IsEqualGUID(format, &GUID_ContainerFormatTiff))) return S_OK;
++
++    if (!image_lock(&bitmap->image)) return E_FAIL;
++    status = copy_properties(&copy, bitmap, NULL, NULL);
++    image_unlock(&bitmap->image);
++    if (status != Ok) return E_OUTOFMEMORY;
++
++    for (i = 0; i < copy.prop_count && SUCCEEDED(hr); ++i)
++    {
++        PropertyItem *item = copy.prop_item + i;
++        const WCHAR *path = photo_path(item->id);
++        PROPVARIANT value = {0};
++
++        if (!path || !photo_value(item, &value)) continue;
++        if (IsEqualGUID(format, &GUID_ContainerFormatTiff)) path += 5;
++        if (!writer) hr = IWICBitmapFrameEncode_GetMetadataQueryWriter(frame, &writer);
++        if (SUCCEEDED(hr)) hr = IWICMetadataQueryWriter_SetMetadataByName(writer, path, &value);
++    }
++    if (writer) IWICMetadataQueryWriter_Release(writer);
++    free(copy.prop_item);
++    return hr;
+ }
+ 
+ GpStatus WINGDIPAPI GdipSaveImageToFile(GpImage *image, GDIPCONST WCHAR* filename,
+@@ -4850,6 +5128,9 @@
+             memcpy(&wicformat, desired_wicformat, sizeof(GUID));
+             hr = IWICBitmapFrameEncode_SetPixelFormat(frameencode, &wicformat);
+         }
++
++        if (SUCCEEDED(hr))
++            hr = write_photo_properties(bitmap, frameencode, &container_format);
+ 
+         if (SUCCEEDED(hr) && !IsEqualGUID(desired_wicformat, &wicformat))
+         {

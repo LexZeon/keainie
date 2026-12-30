@@ -17,6 +17,7 @@ use std::sync::Arc;
 use waits::*;
 
 const QUERY_FILE: u32 = 0x11;
+const SET_FILE: u32 = 0x27;
 const QUERY_VOLUME: u32 = 0x49;
 const FILE_READ_ATTRIBUTES: u32 = 0x80;
 
@@ -25,6 +26,7 @@ fn ask(calls: &Arc<TestCalls>, number: u32, handle: Handle, class: u32, length: 
     let answer = calls.clone().by_number(
         [
             (QUERY_FILE, "NtQueryInformationFile".to_string()),
+            (SET_FILE, "NtSetInformationFile".to_string()),
             (QUERY_VOLUME, "NtQueryVolumeInformationFile".to_string()),
         ]
         .into(),
@@ -111,4 +113,313 @@ fn file_numbers_stat_and_volume_follow_windows() {
     assert_eq!(ask(&calls, QUERY_VOLUME, sync_only, 5, 15).0, Status::INFO_LENGTH_MISMATCH);
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// fclasses.c 的 query、bad_handle、set：不许查的类先于长度，长度先于句柄。拒绝时两块内存都不写。
+#[test]
+fn files_edges_class_and_size_precede_the_handle() {
+    let calls = calls();
+    for (number, class, len, want) in [
+        (QUERY_FILE, 10, 0, Status::INVALID_INFO_CLASS),
+        (QUERY_FILE, 21, 7, Status::INFO_LENGTH_MISMATCH),
+        (QUERY_FILE, 21, 8, Status::INVALID_HANDLE),
+        (QUERY_FILE, 22, 31, Status::INFO_LENGTH_MISMATCH),
+        (QUERY_FILE, 70, 95, Status::INFO_LENGTH_MISMATCH),
+        (SET_FILE, 5, 24, Status::INVALID_INFO_CLASS),
+        (SET_FILE, 40, 7, Status::INFO_LENGTH_MISMATCH),
+    ] {
+        assert_eq!(ask(&calls, number, 0x7770, class, len), (want, [0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]));
+    }
+}
+
+/// fclasses.c 的 query_22 和 [MS-FSCC] FileStreamInformation：默认流整条放不下就不能算一条。
+#[test]
+fn files_edges_default_data_stream() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stream.dat");
+    std::fs::write(&path, b"data").unwrap();
+    let calls = calls();
+    let file = base_host::files::wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+    let handle = calls.handles.insert(Object::File(Arc::new(file)), base_nt::file::FILE_ALL_ACCESS);
+    let standard = ask(&calls, QUERY_FILE, handle, 5, 24).2;
+    for length in [32, 37] {
+        let (status, io, _) = ask(&calls, QUERY_FILE, handle, 22, length);
+        assert_eq!((status, io), (Status::BUFFER_OVERFLOW, [0x8000_0005, 0]));
+    }
+    for length in [38, 128] {
+        let (status, io, out) = ask(&calls, QUERY_FILE, handle, 22, length);
+        assert_eq!((status, io), (Status::SUCCESS, [0, 38]));
+        assert_eq!((u32_at(&out, 0), u32_at(&out, 4)), (0, 14));
+        assert_eq!((u64_at(&out, 8), u64_at(&out, 16)), (4, u64_at(&standard, 0)));
+        assert_eq!(&out[24..38], b":\0:\0$\0D\0A\0T\0A\0");
+        assert_eq!(out[38], 0xa5);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// q_stat.h 的 all_fields：第 18 类里的文件号、权限和名字都要与单查同一个文件相符。
+/// 在本机反复收回再发同一个号码。只核对答成功的内容，不规定哪一轮谁先拿到号码。
+#[test]
+fn all_fields_follow_one_open_during_handle_reuse() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("keainie-all-fields-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let calls = calls();
+    calls.drives.set(b'D', dir.clone());
+    let open = |name: &str| -> std::io::Result<_> {
+        let path = dir.join(name);
+        std::fs::write(&path, name)?;
+        let file = base_host::files::wrap(std::fs::File::open(path)?.into(), true)?;
+        Ok(Object::File(Arc::new(file)))
+    };
+    let files = [(open("a")?, FILE_READ_ATTRIBUTES), (open("two")?, FILE_READ_ATTRIBUTES | SYNCHRONIZE)];
+    let handles = &calls.handles;
+    let insert = |i: usize| handles.insert(files[i].0.clone(), files[i].1);
+    let fields = |out: &[u8]| {
+        let (units, tail) = out[100..100 + u32_at(out, 96) as usize].as_chunks::<2>();
+        assert!(tail.is_empty());
+        let name = units.iter().copied().map(u16::from_le_bytes);
+        (u64_at(out, 48), u64_at(out, 64), u32_at(out, 76), String::from_utf16_lossy(&name.collect::<Vec<_>>()))
+    };
+    let expected = [
+        (1, dir.join("a").metadata()?.ino(), files[0].1, r"\a".to_owned()),
+        (3, dir.join("two").metadata()?.ino(), files[1].1, r"\two".to_owned()),
+    ];
+    let handle = insert(0);
+    let start = std::sync::Barrier::new(2);
+    let mut mixed = 0;
+    let mut first = None;
+    let mut answered = 0;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for i in 1..=4096 {
+                assert_eq!(handles.close(handle), Status::SUCCESS);
+                assert_eq!(insert(i % 2), handle);
+                std::thread::yield_now();
+            }
+        });
+        start.wait();
+        for _ in 0..512 {
+            let (status, _, out) = ask(&calls, QUERY_FILE, handle, 18, 128);
+            if status == Status::INVALID_HANDLE {
+                continue;
+            }
+            assert_eq!(status, Status::SUCCESS);
+            answered += 1;
+            let got = fields(&out);
+            if !expected.contains(&got) {
+                mixed += 1;
+                first.get_or_insert(got);
+            }
+        }
+    });
+    let (status, _, out) = ask(&calls, QUERY_FILE, handle, 18, 128);
+    assert_eq!(handles.close(handle), Status::SUCCESS);
+    std::fs::remove_dir_all(dir)?;
+    assert_eq!(status, Status::SUCCESS);
+    assert_eq!(fields(&out), expected[0]);
+    eprintln!("复用期间答了 {answered}/512 次，混用 {mixed} 次");
+    assert_eq!(mixed, 0, "答了 {answered} 次，第一份混用 {first:?}，应为 {expected:?} 之一");
+    Ok(())
+}
+
+/// q_stat.h 的 all_100、all_104、all_one_short、all_exact、all_sync_only 和 access_duplicated。
+/// 同一文件先后拿同一号码，检查短缓冲的边界，换成只有同步权后不能沿用上一回的读属性权。
+#[test]
+fn all_fields_stop_at_the_buffer_and_follow_the_current_access() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("keainie-all-room-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("note");
+    std::fs::write(&path, b"draft")?;
+    let calls = calls();
+    calls.drives.set(b'D', dir.clone());
+    let file = Object::File(Arc::new(base_host::files::wrap(std::fs::File::open(&path)?.into(), true)?));
+    let handle = calls.handles.insert(file.clone(), FILE_READ_ATTRIBUTES);
+    let untouched = ([0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]);
+    let name = ask(&calls, QUERY_FILE, handle, 9, 128).2;
+    assert_eq!(u32_at(&name, 0), 10);
+    for room in [100, 104, 108, 110, 128] {
+        let (status, io, out) = ask(&calls, QUERY_FILE, handle, 18, room);
+        if room < 104 {
+            assert_eq!(status, Status::INFO_LENGTH_MISMATCH);
+            assert_eq!((io, out), untouched);
+            continue;
+        }
+        let written = room.min(110) as usize;
+        assert_eq!(status, if room < 110 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS });
+        assert_eq!(io, [u64::from(status.0), written as u64]);
+        assert_eq!(u32_at(&out, 76), FILE_READ_ATTRIBUTES);
+        assert_eq!(out[96..written], name[..written - 96]);
+        assert!(out[written..].iter().all(|&b| b == 0xa5));
+    }
+    // 真机 basic_ra_only、rename_without_delete、dispose_no_delete_access、alloc_read_only、
+    // eof_read_only、PM/disk：没有对应的写属性、删除或写数据权限，内容都不该改。
+    for (class, size) in [(4, 40), (10, 24), (13, 1), (19, 8), (20, 8), (23, 8)] {
+        let (status, io, _) = ask(&calls, SET_FILE, handle, class, size);
+        assert_eq!((status, io), (Status::ACCESS_DENIED, untouched.0), "第 {class} 类");
+    }
+    assert_eq!(calls.handles.close(handle), Status::SUCCESS);
+    assert_eq!(calls.handles.insert(file, SYNCHRONIZE), handle);
+    let (status, io, out) = ask(&calls, QUERY_FILE, handle, 18, 128);
+    assert_eq!(status, Status::ACCESS_DENIED);
+    assert_eq!((io, out), untouched);
+    assert_eq!(calls.handles.close(handle), Status::SUCCESS);
+    assert_eq!(std::fs::read(path)?, b"draft");
+    std::fs::remove_dir_all(dir)
+}
+
+/// ADR 0332、q_stat.h 的 volume_folder、fclasses 的 volume_1。7 个 UTF-16 单元时正好 32 字节。
+#[test]
+fn shared_volume_by_handle() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    let root = std::env::temp_dir().join(format!("shared-volume-{}", std::process::id()));
+    let links = root.join("base/dosdevices");
+    let label = "项目资料📁夹";
+    for dir in ["base/dosdevices", "base/drive_c", ".keainie-shares", label] {
+        fs::create_dir_all(root.join(dir))?;
+    }
+    let folder = root.join(label).canonicalize()?;
+    let child = folder.join("sub");
+    let path = child.join("f");
+    fs::create_dir(&child)?;
+    fs::write(&path, b"abc")?;
+    symlink(&folder, root.join(".keainie-shares/S"))?;
+    symlink("../../.keainie-shares/S", links.join("s:"))?;
+    let calls = calls();
+    calls.drives.give(root.join("base/drive_c"), links);
+    let wide: Vec<_> = label.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut first = None;
+    for at in [&folder, &child, &path] {
+        let file = base_host::files::wrap(fs::File::open(at)?.into(), true)?;
+        let h = calls.handles.insert(Object::File(Arc::new(file)), SYNCHRONIZE);
+        let (status, io, full) = ask(&calls, QUERY_VOLUME, h, 1, 128);
+        assert_eq!((status, io), (Status::SUCCESS, [0, 32]));
+        assert_eq!(u32_at(&full, 12), 14);
+        assert_eq!(&full[18..32], &wide);
+        assert_eq!(first.get_or_insert(full), &full);
+        for room in 0..=80 {
+            let (status, io, out) = ask(&calls, QUERY_VOLUME, h, 1, room);
+            if room < 24 {
+                assert_eq!((status, io, out), (Status::INFO_LENGTH_MISMATCH, [0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]));
+                continue;
+            }
+            let want = if room < 32 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
+            let used = room.min(32) as usize;
+            assert_eq!((status, io), (want, [u64::from(want.0), used as u64]));
+            assert_eq!(out[..used], full[..used]);
+            assert!(out[used..].iter().all(|&b| b == 0xa5));
+        }
+        assert_eq!(calls.handles.close(h), Status::SUCCESS);
+    }
+    fs::remove_dir_all(root)
+}
+
+/// 两份 fclasses 的 volume_5 和 q_stat.h 的 attribute_16、attribute_20。
+/// 名字长度算实际写进去的字节，和第 1 类的卷名不同。
+#[test]
+fn volume_attribute_bytes() -> std::io::Result<()> {
+    let calls = calls();
+    let dir = std::fs::File::open(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = base_host::files::wrap(dir.into(), true)?;
+    let h = calls.handles.insert(Object::File(Arc::new(folder)), base_nt::file::FILE_GENERIC_READ);
+    for room in 0..=80 {
+        let (status, io, bytes) = ask(&calls, QUERY_VOLUME, h, 5, room);
+        if room < 16 {
+            assert_eq!((status, io, bytes), (Status::INFO_LENGTH_MISMATCH, [0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]));
+            continue;
+        }
+        let want = if room < 20 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
+        let used = room.min(20) as usize;
+        assert_eq!((status, io), (want, [u64::from(want.0), used as u64]), "给 {room} 字节");
+        assert_eq!(u32_at(&bytes, 0), base_nt::file::FILE_SYSTEM_FLAGS);
+        assert_eq!(u32_at(&bytes, 4), 255);
+        assert_eq!(u32_at(&bytes, 8), (used - 12) as u32);
+        assert_eq!(bytes[12..used], b"N\0T\0F\0S\0"[..used - 12]);
+        assert!(bytes[used..].iter().all(|&b| b == 0xa5));
+    }
+    Ok(())
+}
+
+/// fclasses.c 的 volume 用只读目录句柄，set_volume 用普通文件句柄，输入全零。
+/// 两份卷子的等号都表示 Information 没动。另查状态字和整个缓冲区，参数高半放垃圾。
+fn volume_refusals(calls: Arc<TestCalls>, name: &'static str, h: Handle) -> impl Fn(u32, u32, Status) {
+    let answer = calls.by_number([(QUERY_VOLUME, name.to_string())].into());
+    move |class, len, want| {
+        let mut io = [0x5555u64; 2];
+        let mut buffer = [0u64; 16];
+        let args = [
+            h as u64,
+            &raw mut io as u64,
+            &raw mut buffer as u64,
+            JUNK | u64::from(len),
+            JUNK | u64::from(class),
+            0,
+            0,
+            0,
+        ];
+        // 安全：调用只用这次的参数、状态块和缓冲区，长度至多 128 字节。
+        let got = Status(answer(QUERY_VOLUME, unsafe { Arguments::new(args.as_ptr()) }));
+        assert_eq!(got, want, "{name} 第 {class} 类给 {len} 字节");
+        assert_eq!(io, [0x5555; 2]);
+        assert_eq!(buffer, [0; 16]);
+    }
+}
+
+#[test]
+fn volume_query_rejections() -> std::io::Result<()> {
+    let calls = calls();
+    let dir = std::fs::File::open(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = base_host::files::wrap(dir.into(), true)?;
+    let h = calls.handles.insert(Object::File(Arc::new(folder)), base_nt::file::FILE_GENERIC_READ);
+    let check = volume_refusals(calls.clone(), "NtQueryVolumeInformationFile", h);
+    // 第 6、8、11、12 类原答是成功，底座没有数据时必须明确说没做。
+    for class in [0, 2, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
+        for len in 0..=80 {
+            let want = match class {
+                0 | 2 | 16 => Status::INVALID_INFO_CLASS,
+                6 if len >= 48 => Status::NOT_IMPLEMENTED,
+                8 if len >= 64 => Status::NOT_IMPLEMENTED,
+                9 if len >= 12 => Status::OBJECT_NAME_INVALID,
+                10 if len >= 4 => Status::INVALID_PARAMETER,
+                11 if len >= 28 => Status::NOT_IMPLEMENTED,
+                12 if len >= 4 => Status::NOT_IMPLEMENTED,
+                13 | 15 if len >= 16 => Status::INVALID_PARAMETER,
+                _ => Status::INFO_LENGTH_MISMATCH,
+            };
+            check(class, len, want);
+        }
+    }
+    check(14, 128, Status::NOT_IMPLEMENTED);
+    // 非空驱动名（用 ask 的 0xa5 填充）没有答案，不能也当空名拒绝。
+    let (status, io, bytes) = ask(&calls, QUERY_VOLUME, h, 9, 12);
+    assert_eq!((status, io, bytes), (Status::NOT_IMPLEMENTED, [0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]));
+    Ok(())
+}
+
+#[test]
+fn volume_set_rejections() -> std::io::Result<()> {
+    let calls = calls();
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("volume-set.dat");
+    std::fs::write(&path, b"original")?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(&path)?;
+    let file = base_host::files::wrap(file.into(), true)?;
+    let h = calls.handles.insert(Object::File(Arc::new(file)), base_nt::file::FILE_ALL_ACCESS);
+    let check = volume_refusals(calls, "NtSetVolumeInformationFile", h);
+    for class in 0..=16 {
+        for len in 0..=40 {
+            let want = match class {
+                2 if len >= 8 => Status::ACCESS_DENIED,
+                10 if len >= 4 => Status::ACCESS_DENIED,
+                2 | 6 | 8 | 10 => Status::INFO_LENGTH_MISMATCH,
+                _ => Status::INVALID_INFO_CLASS,
+            };
+            check(class, len, want);
+        }
+    }
+    // 超出原题范围的长输入不能误报成功，也不能转给 Mac。
+    for class in [6, 8] {
+        check(class, 128, Status::NOT_IMPLEMENTED);
+    }
+    assert_eq!(std::fs::read(&path)?, b"original");
+    std::fs::remove_file(path)
 }

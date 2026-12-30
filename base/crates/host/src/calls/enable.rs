@@ -42,7 +42,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let _ = self.send(full, WM_ENABLE, 1, 0);
             }
         } else {
-            if self.send(full, WM_CANCELMODE, 0, 0).is_none() {
+            // 微软「EnableWindow」「WM_CANCELMODE」：取消模式的消息没有否决权。
+            // ADR 0355：等不到通知回话也要改 WS_DISABLED，窗口已经销毁才停。
+            if self.send(full, WM_CANCELMODE, 0, 0).is_none() && !self.is_there(full) {
                 return Status(u32::from(was_disabled));
             }
             if !was_disabled {
@@ -65,7 +67,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答），自己线程的问过 WM_NCHITTEST、答「透过去」的算底下那个
     /// （`Window/through_*` 的 from）；没有答 0
     pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
-        let pt = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        let pt = self.input_point(a.get(0) as i32, a.get(1) as i32);
         let desktop = self.desktop_id();
         let at = |skip: &[u32]| {
             let mut clear = skip.to_vec();
@@ -77,9 +79,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 clear.push(top);
             };
-            self.windows.desktop_hit(desktop, pt, local)
+            self.windows.desktop_hit_at(desktop, pt, crate::display::input_scale(), local)
         };
-        let found = at(&[]).and_then(|first| self.hit_from(first, pt, at));
+        let found = at(&[]).and_then(|first| self.hit_from(first, pt, false, at));
         Status(found.map_or(0, |(hwnd, _)| hwnd))
     }
 
@@ -87,20 +89,50 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 先是它的兄弟，再是父窗口，再是底下的顶层窗口（真 Windows 的 `Window/through_*`）。只问这条线程的窗口，碰到别的线程的就停。
     /// 答窗口和它答的命中（没问、问的时候窗口没了是 None）；一个也不剩答 None
     pub(super) fn pass_through(&self, first: u32, pt: (i32, i32)) -> Option<(u32, Option<i64>)> {
-        self.hit_from(first, pt, |skip| self.window_under_but(pt.0, pt.1, skip))
+        self.hit_from(first, pt, true, |skip| self.window_under_but(pt.0, pt.1, skip))
     }
 
-    fn hit_from(&self, first: u32, pt: (i32, i32), next: impl Fn(&[u32]) -> Option<u32>) -> Option<(u32, Option<i64>)> {
+    fn hit_from(
+        &self,
+        first: u32,
+        pt: (i32, i32),
+        input: bool,
+        next: impl Fn(&[u32]) -> Option<u32>,
+    ) -> Option<(u32, Option<i64>)> {
         use base_nt::window::WM_NCHITTEST;
         /// 文档「WM_NCHITTEST」
         const HTTRANSPARENT: i64 = -1;
         let mut skip = Vec::new();
         let mut hwnd = first;
         loop {
-            if !self.owns(hwnd) {
-                return Some((hwnd, None));
+            // CB/close_click 和 close_whole：系统标题栏先认按钮，客户区留给程序。
+            // 和查线程共用一次窗口表，通常的客户区不算按钮。
+            let me = Self::thread_id();
+            let found = self.windows.with(hwnd.into(), |w| {
+                if w.thread != me {
+                    return None;
+                }
+                let at = base_nt::metrics::point_in(pt, crate::display::input_scale(), w.scale());
+                let hit = if input && w.style & base_nt::window::WS_CHILD == 0 && at.1 < w.client.top {
+                    caption::system_hit(w.style, w.ex_style, w.window, w.client, at, w.scale())
+                } else {
+                    None
+                };
+                Some((hit, at, w.parent, w.style & base_nt::window::WS_DISABLED != 0))
+            });
+            let Some(Some((hit, at, parent, disabled))) = found else { return Some((hwnd, None)) };
+            // Window/enable_click_top、enable_top_child、微软「EnableWindow」：入队后主人
+            // 可能被对话框禁用，子窗口自己的样式不变。松开窗口表再查顶层。
+            // 抓着鼠标时不走这里，直接问 WindowFromPoint 仍照常答。
+            if input && (disabled || (parent != 0 && !self.takes_mouse(parent))) {
+                return None;
             }
-            let hit = self.send(hwnd, WM_NCHITTEST, 0, low_high(pt.0, pt.1));
+            if hit.is_some() {
+                return Some((hwnd, hit));
+            }
+            // ADR 0339：混合桌面还要换屏幕原点，普通桌面沿用刚才的坐标。
+            let (x, y) = if crate::display::dynamic() { self.screen_point_for(hwnd, pt) } else { at };
+            let hit = self.send(hwnd, WM_NCHITTEST, 0, low_high(x, y));
             if hit != Some(HTTRANSPARENT) {
                 return Some((hwnd, hit));
             }
@@ -112,8 +144,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 鼠标消息能不能给 `hwnd`：它的顶层窗口禁用了的不给（真 Windows 的 `Window/enable_click_top`：点禁用的顶层窗口什么也不发、前台不换）
     pub(super) fn takes_mouse(&self, hwnd: u32) -> bool {
         use base_nt::window::WS_DISABLED;
-        let top = self.windows.top_level(u64::from(hwnd)).unwrap_or(hwnd);
-        self.windows.with(u64::from(top), |w| w.style & WS_DISABLED == 0).unwrap_or(false)
+        let Some(top) = self.windows.root(hwnd.into()) else { return false };
+        self.windows.see(u64::from(top), |w| w.style & WS_DISABLED == 0).unwrap_or(false)
     }
 
     /// 禁用的顶层窗口 `hwnd` 拥有的、看得见又能用的窗口（GetWindow 的 GW_ENABLEDPOPUP）有 Mac 窗口的，摆到最前、成为 key 窗口。

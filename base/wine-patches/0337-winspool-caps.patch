@@ -1,0 +1,57 @@
+Subject: [PATCH] 虚拟打印机照两种位数的真机答案报能力和错误码
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/keainie.c
++++ b/dlls/winspool.drv/keainie.c
+@@ -157,7 +157,8 @@
+         return call(MODE,k,PTR(&s.mode),(flags&DM_OUT_BUFFER)?PTR(out):0,0)?IDOK:-1;
+     }
+     if (!call(MODE,k,(flags&DM_IN_BUFFER)?PTR(in):0,(flags&DM_OUT_BUFFER)?PTR(out):0,0)) return -1;
+-    if (!k && (flags&DM_OUT_BUFFER)) SetLastError(ERROR_INSUFFICIENT_BUFFER);
++    /* 真 Windows 2025 print.c 的 properties、merge。 */
++    if (!k && (flags&DM_OUT_BUFFER)) SetLastError(sizeof(void *)==8 ? ERROR_INSUFFICIENT_BUFFER : ERROR_SUCCESS);
+     return IDOK;
+ }
+ 
+@@ -165,9 +166,32 @@
+ {
+     struct medium paper;
+     DEVMODEW dm;
++    DWORD previous=GetLastError();
+     int k=lookup(name);
+     DWORD j, count, supported;
+     if (k<0 || !(supported=call(MODE,k,PTR(in),PTR(&dm),0))) return -1;
++    /* 真 Windows 2025 print.c 的 cap_01～35。只管虚拟设备。
++     * 32 位保留原错误码。64 位不支持的五项与其余项不同。 */
++    if (!k)
++    {
++        SetLastError(sizeof(void *)==8 ? ERROR_INSUFFICIENT_BUFFER : previous);
++        switch (cap)
++        {
++        case DC_MINEXTENT: return MAKELONG(508,850);
++        case DC_MAXEXTENT: return MAKELONG(9170,12970);
++        case DC_BINS: case DC_BINNAMES: case DC_FILEDEPENDENCIES: case DC_TRUETYPE:
++        case DC_COLLATE: case DC_PERSONALITY: case DC_STAPLE: case DC_NUP:
++        case DC_MEDIATYPENAMES: case DC_MEDIATYPES: return 0;
++        case DC_COPIES: return 1;
++        case DC_MEDIAREADY:
++            if (out) lstrcpynW(out,dm.dmFormName,64);
++            return 1;
++        case DC_BINADJUST: case DC_EMF_COMPLIANT: case DC_DATATYPE_PRODUCED:
++        case DC_MANUFACTURER: case DC_MODEL:
++            if (sizeof(void *)==8) SetLastError(ERROR_NOT_SUPPORTED);
++            return -1;
++        }
++    }
+     switch (cap)
+     {
+     case DC_FIELDS: return dm.dmFields;
+@@ -193,7 +217,6 @@
+             else if (cap==DC_PAPERNAMES) memcpy(out+64*j,paper.name,sizeof(paper.name));
+             else { ((POINT *)out)[j].x=paper.width; ((POINT *)out)[j].y=paper.height; }
+         }
+-        if (!k && cap==DC_PAPERS && !out) SetLastError(ERROR_INSUFFICIENT_BUFFER);
+         return count;
+     default: return -1;
+     }

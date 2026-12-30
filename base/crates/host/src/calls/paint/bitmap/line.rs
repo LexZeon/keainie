@@ -13,6 +13,13 @@ use base_nt::widen::Tip;
 use super::path::Tracing;
 use super::*;
 
+/// ADR 0284：已裁到一个矩形里的抗锯齿文字。左上角是位图坐标，和 Plot 里的横条一样。
+pub(super) struct Coverage {
+    pub mask: crate::glyphs::Mask,
+    pub at: (i32, i32),
+    pub pixel: u32,
+}
+
 /// Wine 的 NtGdiPolyPolyDraw 第五个参数（ntgdi.h 的枚举，从 1 起）
 const POLY_POLYGON: u32 = 1;
 const POLY_POLYLINE: u32 = 2;
@@ -88,12 +95,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut b = [0u8; 8];
         b[..4].copy_from_slice(&x.to_le_bytes());
         b[4..].copy_from_slice(&y.to_le_bytes());
-        self.memory.write(dc.attr + crate::wine::dc_attr::CUR_POS as u64, &b);
+        self.write_attr(dc, crate::wine::dc_attr::CUR_POS, &b);
     }
 
     /// 虚线走到第几点记回底座的 DC
-    fn set_dash(&self, dc: &Dc, dash: u64) {
-        if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)) {
+    pub(super) fn set_dash(&self, dc: &Dc, dash: u64) {
+        // DeleteDC：一笔结束时这格可能已是另一个 DC。
+        if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)).filter(|k| k.handle == dc.handle) {
             kept.dash = dash;
         }
     }
@@ -122,18 +130,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 和 [`Self::stroke`] 一样，光栅操作由调的人给（画字不管二元光栅操作，ADR 0284）
     pub(super) fn plot_on(&self, dc: &Dc, bounds: Rect, rop: u8, f: impl FnOnce(&mut Plot)) {
+        self.plot_with_text(dc, bounds, rop, |plot, _| {
+            f(plot);
+            None
+        });
+    }
+
+    /// Window/dibdraw_text_*：有颜色表的仍要换号码，复杂裁剪仍要切横条。标准 32 位 DIB
+    /// 只有矩形裁剪时，字形已裁好，留着整行透明度就行，省去把每个点拆成一段再按行合起来。
+    pub(super) fn plot_with_text(
+        &self,
+        dc: &Dc,
+        bounds: Rect,
+        rop: u8,
+        f: impl FnOnce(&mut Plot, bool) -> Option<Coverage>,
+    ) {
         let Some(Place { target, to: (x, y), bounds: on, mask }) = self.place_of(dc) else {
-            f(&mut Plot::new(Rect::default(), (0, 0), rop));
+            f(&mut Plot::new(Rect::default(), (0, 0), rop), false);
             return;
         };
         let r = intersect(&offset(&bounds, x, y), &on);
         let mut plot = Plot::new(if is_empty(&r) { Rect::default() } else { r }, (x, y), rop);
-        f(&mut plot);
+        let direct = mask.is_none() && matches!(target, Target::Dib(dib) if dib.standard32());
+        let text = f(&mut plot, direct);
         // 区域裁剪（ADR 0289）：区域外的点不动
         if let Some(mask) = &mask {
             plot.cut(mask);
         }
-        if plot.spans().is_empty() && plot.soft().is_empty() {
+        if text.is_none() && plot.spans().is_empty() && plot.soft().is_empty() {
             return;
         }
         match target {
@@ -142,13 +166,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(table) = self.table_of(&target) {
                     plot.recolor(self.ink_of(dc, &target, &table));
                 }
+                // Window/dibdraw_text_*：一次排好的字只借一次像素，不逐点去借。排字和取色都已结束。
                 let dib = Dib { by_number: true, ..dib };
+                let Some(live) = self.paint.dib_lives.access(&dib) else { return };
                 let mut line = Vec::new();
                 for span in plot.spans() {
                     let one = Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 };
-                    self.dib_read(&dib, one, &mut line);
+                    self.dib_read(&live, one, &mut line);
                     line.iter_mut().for_each(|p| *p = plot.mix(*p, span.pixel));
-                    self.dib_write(&dib, one, &mut line);
+                    self.dib_write(&live, one, &line);
+                }
+                if let Some(Coverage { mask, at: (x, y), pixel }) = text {
+                    for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
+                        // 和下面的横条一样，只碰第一个到最后一个非零点，空行不碰。
+                        let Some(first) = row.iter().position(|&a| a != 0) else { continue };
+                        let end = row.iter().rposition(|&a| a != 0).unwrap_or(first) + 1;
+                        let top = y + i as i32;
+                        let r = Rect { left: x + first as i32, top, right: x + end as i32, bottom: top + 1 };
+                        self.dib_read(&live, r, &mut line);
+                        for (p, &a) in line.iter_mut().zip(&row[first..end]) {
+                            if a != 0 {
+                                *p = plot.paint(*p, pixel, a);
+                            }
+                        }
+                        self.write_row32(&live, top, r.left, &line);
+                    }
                 }
                 // 画字的点：一个点一段的多，挨着记下的、同一行的一起读写一次（ADR 0284）；中间没画的照读出来的写回去
                 let soft = plot.soft();
@@ -160,14 +202,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let left = group.iter().map(|s| s.0.left).min().unwrap_or(0);
                     let right = group.iter().map(|s| s.0.right).max().unwrap_or(0);
                     let row = Rect { left, top: y, right, bottom: y + 1 };
-                    self.dib_read(&dib, row, &mut line);
+                    self.dib_read(&live, row, &mut line);
                     for (span, cover) in group {
                         let from = (span.left - left) as usize;
                         for p in &mut line[from..from + (span.right - span.left) as usize] {
                             *p = plot.paint(*p, span.pixel, *cover);
                         }
                     }
-                    self.dib_write(&dib, row, &mut line);
+                    self.dib_write(&live, row, &line);
                     i += same;
                 }
             }

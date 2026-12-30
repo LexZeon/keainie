@@ -1,0 +1,198 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：按实际条带高度合并 TIFF 分平面像素
+
+据 TIFF 6.0 的 PlanarConfiguration、RowsPerStrip、TileLength 和微软 WIC
+原生像素格式。按行展开 1、4 位分量，逐平面读入，读全才登记缓存。
+见 tools/nt-answers/wicplanes.c 和 docs/research/wicplanes.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -784,90 +784,97 @@
+     return S_OK;
+ }
+ 
+-static HRESULT tiff_decoder_copy_planes(struct tiff_decoder *decoder, const uint8_t *srcdata)
++/* TIFF 6.0 的 PlanarConfiguration、RowsPerStrip、TileLength。末条只含余下的行，
++ * 边块仍补足整块。一个平面的每行都单独补齐到字节。 */
++static HRESULT tiff_decoder_read_planes(struct tiff_decoder *decoder, UINT tile_x, UINT tile_y)
+ {
+-    tiff_decode_info *info = &decoder->cached_decode_info;
+-    size_t sample_size, width_bytes;
+-    const uint8_t *src;
+-    uint8_t *dst;
+-
+-    if (info->bps % 8)
+-    {
+-        FIXME("Separate sample planes for %ubps are not supported.\n", info->bps);
+-        return E_NOTIMPL;
+-    }
++    const tiff_decode_info *info = &decoder->cached_decode_info;
++    UINT rows = info->tile_height, width = info->tile_width, pitch, size, x, y;
++    UINT step = info->frame.bpp / 8;
++    HRESULT hr = S_OK;
++    BYTE *plane;
++    int s;
+ 
+-    sample_size = info->bps / 8;
+-    width_bytes = info->tile_width * sample_size;
++    /* 和交错存储一样，暂不支持白底灰度带透明度。 */
++    if (info->invert_grayscale) return E_FAIL;
++    if (!info->tiled)
++        rows = min(rows, info->frame.height - tile_y * info->tile_height);
++    if (!fits_image(width, rows, info->bps, 1)) return E_OUTOFMEMORY;
++    pitch = ((ULONGLONG)width * info->bps + 7) / 8;
++    size = pitch * rows;
++    if (!(plane = malloc(size))) return E_OUTOFMEMORY;
+ 
+-    for (int y = 0; y < info->tile_height; y++)
++    for (s = 0; s < info->samples; ++s)
+     {
+-        dst = decoder->cached_tile + y * width_bytes * info->samples;
++        size_t len;
++        UINT channel = s;
+ 
+-        for (int x = 0; x < info->tile_width; x++)
++        hr = tiff_read_tile(decoder, tile_x, tile_y, s, plane, size, &len);
++        if (FAILED(hr)) break;
++        if (len != size)
+         {
+-            for (int s = 0; s < info->samples; s++)
+-            {
+-                src = srcdata + (y + s * info->tile_height) * width_bytes + x * sample_size;
++            hr = E_FAIL;
++            break;
++        }
+ 
+-                if (info->bps == 8)
+-                    *dst = *src;
+-                else if (info->bps == 16)
+-                    *(uint16_t *)dst = *(uint16_t *)src;
+-                else if (info->bps == 32)
+-                    *(uint32_t *)dst = *(uint32_t *)src;
+-                else if (info->bps == 64)
+-                    *(uint64_t *)dst = *(uint64_t *)src;
++        /* 微软 WIC 原生像素格式和 wic2 答卷。8 位 RGB 输出蓝绿红，
++         * 宽分量 RGB 和 CMYK 按原顺序。灰度加透明度展开为四分量。 */
++        if (info->reverse_bgr && s < 3) channel = 2 - s;
++        if (info->samples == 2 && s == 1) channel = 3;
++
++        for (y = 0; y < rows; ++y)
++        {
++            const BYTE *src = plane + y * pitch;
++            BYTE *dst = decoder->cached_tile + y * info->tile_stride;
++
++            /* TIFF 6.0 的行内打包，高位在前。分量范围映射到 0～255，
++             * 和同一格式按像素交错存储时的展开方式相同。 */
++            switch (info->bps)
++            {
++            case 1:
++                for (x = 0; x < width; ++x)
++                    dst[x * step + channel] = src[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
++                break;
++            case 4:
++                for (x = 0; x < width; ++x)
++                    dst[x * step + channel] = ((src[x / 2] >> (x % 2 ? 0 : 4)) & 15) * 17;
++                break;
++            case 8:
++                if (info->samples == 2 && !s)
++                {
++                    for (x = 0; x < width; ++x)
++                        dst[x * 4] = dst[x * 4 + 1] = dst[x * 4 + 2] = src[x];
++                }
+                 else
+-                    memcpy(dst, src, sample_size);
+-
+-                dst += sample_size;
++                    for (x = 0; x < width; ++x)
++                        dst[x * step + channel] = src[x];
++                break;
++            case 16:
++                for (x = 0; x < width; ++x)
++                    memcpy(dst + x * step + channel * 2, src + x * 2, 2);
++                break;
++            case 32:
++                for (x = 0; x < width; ++x)
++                    memcpy(dst + x * step + channel * 4, src + x * 4, 4);
++                break;
++            default:
++                free(plane);
++                return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+             }
+         }
+     }
+-
+-    return S_OK;
++    free(plane);
++    return hr;
+ }
+ 
+-static HRESULT tiff_decoder_read_tile(struct tiff_decoder *This, UINT tile_x, UINT tile_y)
++static HRESULT tiff_decoder_read_interleaved(struct tiff_decoder *This, UINT tile_x, UINT tile_y)
+ {
+     tiff_decode_info *info = &This->cached_decode_info;
+-    HRESULT hr = S_OK;
++    HRESULT hr;
+     size_t len;
+ 
+-    if (info->planar == PLANARCONFIG_CONTIG)
+-    {
+-        hr = tiff_read_tile(This, tile_x, tile_y, 0, This->cached_tile, info->tile_size, &len);
+-    }
+-    else
+-    {
+-        size_t offset = 0, size;
+-        uint8_t *buffer;
+-
+-        /* TIFF 6.0 的独立平面要共用一个临时缓冲区，按全部平面核算。 */
+-        if (!info->samples || info->tile_size > WIC_DECODE_LIMIT / info->samples)
+-            return E_OUTOFMEMORY;
+-        size = info->samples * info->tile_size;
+-        if (!(buffer = malloc(size)))
+-            return E_OUTOFMEMORY;
+-
+-        for (int s = 0; s < info->samples; ++s)
+-        {
+-            hr = tiff_read_tile(This, tile_x, tile_y, s, buffer + offset, size, &len);
+-            if (FAILED(hr)) break;
+-
+-            offset += len;
+-            size -= len;
+-        }
+-
+-        if (SUCCEEDED(hr))
+-            hr = tiff_decoder_copy_planes(This, buffer);
+-
+-        free(buffer);
+-    }
+-
+-    if (FAILED(hr))
+-        return hr;
++    hr = tiff_read_tile(This, tile_x, tile_y, 0, This->cached_tile, info->tile_size, &len);
++    if (FAILED(hr)) return hr;
+ 
+     /* 3bps RGB */
+     if (info->source_bpp == 3 && info->samples == 3 && info->frame.bpp == 24)
+@@ -1085,6 +1092,22 @@
+         for (byte = This->cached_tile; byte != end; byte++)
+             *byte = ~(*byte);
+     }
++
++    return S_OK;
++}
++
++static HRESULT tiff_decoder_read_tile(struct tiff_decoder *This, UINT tile_x, UINT tile_y)
++{
++    HRESULT hr;
++
++    /* IWICBitmapSource::CopyPixels 可反复取不同矩形。写第一个平面前
++     * 先撤下旧坐标，后续平面失败时不能再把半块新数据当成旧块。 */
++    This->cached_tile_x = -1;
++    if (This->cached_decode_info.planar == PLANARCONFIG_SEPARATE)
++        hr = tiff_decoder_read_planes(This, tile_x, tile_y);
++    else
++        hr = tiff_decoder_read_interleaved(This, tile_x, tile_y);
++    if (FAILED(hr)) return hr;
+ 
+     This->cached_tile_x = tile_x;
+     This->cached_tile_y = tile_y;

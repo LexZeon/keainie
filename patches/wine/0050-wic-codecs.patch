@@ -1,0 +1,190 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按图像头区分错误并修正位图写出格式
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+打开失败时要区分图片类型不符和文件内容损坏。写 BMP 时按实际像素格式填写文件头。
+移自 base/wine-patches/0154-wic-codecs.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/bmpencode.c
++++ b/dlls/windowscodecs/bmpencode.c
+@@ -62,7 +62,7 @@
+     IWICBitmapFrameEncode IWICBitmapFrameEncode_iface;
+     LONG ref;
+     IStream *stream;
+-    BOOL initialized;
++    BOOL initialized, v5;
+     UINT width, height;
+     BYTE *bits;
+     const struct bmp_pixelformat *format;
+@@ -137,8 +137,20 @@
+ 
+     if (This->initialized) return WINCODEC_ERR_WRONGSTATE;
+ 
++    /* Learn「BMP Format Overview」、wic.c save_bmp_32bppBGRA：
++     * 只有明确启用 V5 才写透明度掩码。 */
++    This->v5 = FALSE;
+     if (pIEncoderOptions)
+-        WARN("ignoring encoder options.\n");
++    {
++        PROPBAG2 opt = { PROPBAG2_TYPE_DATA, VT_BOOL, 0, 0, (WCHAR *)L"EnableV5Header32bppBGRA" };
++        VARIANT value;
++        HRESULT status = E_FAIL;
++        VariantInit(&value);
++        if (SUCCEEDED(IPropertyBag2_Read(pIEncoderOptions, 1, &opt, NULL, &value, &status)) &&
++                SUCCEEDED(status) && V_VT(&value) == VT_BOOL)
++            This->v5 = V_BOOL(&value) != VARIANT_FALSE;
++        VariantClear(&value);
++    }
+ 
+     This->initialized = TRUE;
+ 
+@@ -182,7 +194,10 @@
+ 
+     if (!This->initialized || This->bits) return WINCODEC_ERR_WRONGSTATE;
+ 
+-    if (IsEqualGUID(pPixelFormat, &GUID_WICPixelFormatBlackWhite))
++    /* wic.c save_bmp_8bppGray 协商成索引色。 */
++    if (IsEqualGUID(pPixelFormat, &GUID_WICPixelFormat8bppGray))
++        *pPixelFormat = GUID_WICPixelFormat8bppIndexed;
++    else if (IsEqualGUID(pPixelFormat, &GUID_WICPixelFormatBlackWhite))
+         *pPixelFormat = GUID_WICPixelFormat1bppIndexed;
+     else if (IsEqualGUID(pPixelFormat, &GUID_WICPixelFormat2bppIndexed))
+         *pPixelFormat = GUID_WICPixelFormat4bppIndexed;
+@@ -347,10 +362,12 @@
+     bih.bV5ClrUsed = (This->format->bpp <= 8) ? This->colors : 0;
+     bih.bV5ClrImportant = bih.bV5ClrUsed;
+ 
+-    if (This->format->compression == BI_BITFIELDS)
++    if (This->format->alphamask && !This->v5)
++        bih.bV5Compression = BI_RGB;
++    else if (This->format->compression == BI_BITFIELDS)
+     {
+         if (This->format->alphamask)
+-            bih.bV5Size = info_size = sizeof(BITMAPV4HEADER);
++            bih.bV5Size = info_size = sizeof(BITMAPV5HEADER);
+         else
+             info_size = sizeof(BITMAPINFOHEADER)+12;
+         bih.bV5RedMask = This->format->redmask;
+@@ -360,9 +377,11 @@
+         bih.bV5CSType = LCS_DEVICE_RGB;
+     }
+ 
+-    bfh.bfSize = sizeof(BITMAPFILEHEADER) + info_size + bih.bV5SizeImage;
+     bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + info_size;
+     bfh.bfOffBits += bih.bV5ClrUsed * sizeof(WICColor);
++    /* wic.c save_bmp_8bppIndexed：文件总长也要算调色板。 */
++    if (bih.bV5SizeImage > UINT_MAX - bfh.bfOffBits) return E_INVALIDARG;
++    bfh.bfSize = bfh.bfOffBits + bih.bV5SizeImage;
+ 
+     pos.QuadPart = 0;
+     hr = IStream_Seek(This->stream, pos, STREAM_SEEK_SET, NULL);
+--- a/dlls/windowscodecs/bmpdecode.c
++++ b/dlls/windowscodecs/bmpdecode.c
+@@ -811,8 +811,9 @@
+         BITMAPFILEHEADER bfh;
+         hr = IStream_Read(stream, &bfh, sizeof(BITMAPFILEHEADER), &bytesread);
+         if (FAILED(hr)) return hr;
+-        if (bytesread != sizeof(BITMAPFILEHEADER) ||
+-            bfh.bfType != 0x4d42 /* "BM" */) return E_FAIL;
++        /* wic.c sniff_bmp：只有签名，文件头没读全。 */
++        if (bytesread != sizeof(BITMAPFILEHEADER)) return WINCODEC_ERR_STREAMREAD;
++        if (bfh.bfType != 0x4d42 /* "BM" */) return E_FAIL;
+         This->image_offset = bfh.bfOffBits;
+     }
+ 
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -171,8 +171,9 @@
+ 
+     This->cinfo.client_data = jmpbuf;
+ 
++    /* wic.c sniff_jpeg、sniff_jpeg_2：区分坏头和后面的解码错误。 */
+     if (setjmp(jmpbuf))
+-        return E_FAIL;
++        return WINCODEC_ERR_BADHEADER;
+ 
+     jpeg_CreateDecompress(&This->cinfo, JPEG_LIB_VERSION, sizeof(struct jpeg_decompress_struct));
+ 
+@@ -195,9 +196,10 @@
+ 
+     if (ret != JPEG_HEADER_OK) {
+         WARN("Jpeg image in stream has bad format, read header returned %d.\n",ret);
+-        return E_FAIL;
+-    }
+-
++        return WINCODEC_ERR_BADHEADER;
++    }
++
++    if (setjmp(jmpbuf)) return E_FAIL;
+     switch (This->cinfo.jpeg_color_space)
+     {
+     case JCS_GRAYSCALE:
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -633,8 +633,9 @@
+     HRESULT hr;
+ 
+     This->tiff = tiff_open_stream(stream, "r");
++    /* wic.c sniff_tiff_ii、sniff_tiff_mm：字节序和标志不够构成 TIFF。 */
+     if (!This->tiff)
+-        return E_FAIL;
++        return WINCODEC_ERR_COMPONENTNOTFOUND;
+ 
+     if (FAILED(hr = tiff_decoder_collect_frames(This)))
+         goto fail;
+--- a/dlls/windowscodecs/imgfactory.c
++++ b/dlls/windowscodecs/imgfactory.c
+@@ -223,6 +223,28 @@
+                     WARN("first %li bytes of stream=%x %x %x %x\n", bytesread, data[0], data[1], data[2], data[3]);
+             }
+         }
++        /* wic.c sniff_webp、sniff_cur：只在已装的解码器都不认时区分
++         * 已知但不能加载的组件与截断的光标目录，不冒充能解码。 */
++        if (res == WINCODEC_ERR_COMPONENTNOTFOUND)
++        {
++            LARGE_INTEGER zero = {{0}}, saved;
++            ULARGE_INTEGER pos;
++            BYTE head[12];
++            ULONG n;
++            if (SUCCEEDED(IStream_Seek(pIStream, zero, STREAM_SEEK_CUR, &pos)))
++            {
++                saved.QuadPart = pos.QuadPart;
++                if (SUCCEEDED(IStream_Seek(pIStream, zero, STREAM_SEEK_SET, NULL)) &&
++                        SUCCEEDED(IStream_Read(pIStream, head, sizeof(head), &n)))
++                {
++                    if (n == sizeof(head) && !memcmp(head, "RIFF", 4) && !memcmp(head+8, "WEBP", 4))
++                        res = WINCODEC_ERR_COMPONENTINITIALIZEFAILURE;
++                    if (n >= 4 && n < 6 && !memcmp(head, "\0\0\2\0", 4))
++                        res = WINCODEC_ERR_STREAMREAD;
++                }
++                IStream_Seek(pIStream, saved, STREAM_SEEK_SET, NULL);
++            }
++        }
+         *ppIDecoder = NULL;
+         return res;
+     }
+@@ -339,6 +361,9 @@
+     }
+ 
+     *ppIDecoder = NULL;
++    /* wic.c decoder_webp：组件未能初始化，类本身未注册。 */
++    if (IsEqualGUID(guidContainerFormat, &GUID_ContainerFormatWebp))
++        return WINCODEC_ERR_COMPONENTINITIALIZEFAILURE;
+     return WINCODEC_ERR_COMPONENTNOTFOUND;
+ }
+ 
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -658,8 +658,9 @@
+ 
+     /* read all data from the stream */
+     decoder->gif = DGifOpen((void *)stream, _gif_inputfunc);
++    /* wic.c sniff_gif87：读不到逻辑屏幕描述符。 */
+     if (!decoder->gif)
+-        return E_FAIL;
++        return WINCODEC_ERR_STREAMREAD;
+ 
+     ret = DGifSlurp(decoder->gif);
+     if (ret == GIF_ERROR)

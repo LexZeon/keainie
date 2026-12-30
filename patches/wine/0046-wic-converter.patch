@@ -1,0 +1,828 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按像素布局转换颜色并给常用路径分块
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+docs/research/wic.md 的底座实测，4096×4096 BGRA 转 PBGRA 从 24.567 降到 15.130 毫秒（64 位），从 102.730 降到 14.825 毫秒（32 位）。
+不同位深和通道顺序不能套用同一份字节布局。分块读写也能限制大图的临时缓冲。
+移自 base/wine-patches/0150-wic-converter.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/converter.c
++++ b/dlls/windowscodecs/converter.c
+@@ -19,6 +19,7 @@
+ 
+ #include <stdarg.h>
+ #include <math.h>
++#include <emmintrin.h>
+ 
+ #define COBJMACROS
+ 
+@@ -73,6 +74,7 @@
+     format_128bppPRGBAFloat,
+     format_128bppRGBFloat,
+     format_32bppR10G10B10A2,
++    format_extended,
+ };
+ 
+ typedef HRESULT (*copyfunc)(struct FormatConverter *This, const WICRect *prc,
+@@ -83,6 +85,10 @@
+     const WICPixelFormatGUID *guid;
+     copyfunc copy_function;
+     BOOL is_indexed_format;
++    BYTE bits, channels, depth;
++    enum { RAW, UINT_COLOR, FIXED_COLOR, FLOAT_COLOR, RGBE_COLOR, XR_COLOR, PACKED_COLOR } coding;
++    enum { RGB_ORDER, BGR_ORDER, GRAY_ORDER, ALPHA_ORDER, CMYK_ORDER, DEVICE_ORDER } order;
++    BOOL alpha, premultiplied;
+ };
+ 
+ typedef struct FormatConverter {
+@@ -2188,45 +2194,179 @@
+     }
+ }
+ 
++/* Learn「Native pixel formats overview」及 wic.c 的 format、converts。
++ * RAW 只允许原样复制。位数包含填充，通道数不含填充。 */
+ static const struct pixelformatinfo supported_formats[] = {
+-    {format_1bppIndexed, &GUID_WICPixelFormat1bppIndexed, NULL, TRUE},
+-    {format_2bppIndexed, &GUID_WICPixelFormat2bppIndexed, NULL, TRUE},
+-    {format_4bppIndexed, &GUID_WICPixelFormat4bppIndexed, NULL, TRUE},
+-    {format_8bppIndexed, &GUID_WICPixelFormat8bppIndexed, copypixels_to_8bppIndexed, TRUE},
+-    {format_BlackWhite, &GUID_WICPixelFormatBlackWhite, NULL},
+-    {format_2bppGray, &GUID_WICPixelFormat2bppGray, NULL},
+-    {format_4bppGray, &GUID_WICPixelFormat4bppGray, NULL},
+-    {format_8bppGray, &GUID_WICPixelFormat8bppGray, copypixels_to_8bppGray},
+-    {format_16bppGray, &GUID_WICPixelFormat16bppGray, NULL},
+-    {format_16bppGrayHalf, &GUID_WICPixelFormat16bppGrayHalf},
+-    {format_16bppBGR555, &GUID_WICPixelFormat16bppBGR555, NULL},
+-    {format_16bppBGR565, &GUID_WICPixelFormat16bppBGR565, NULL},
+-    {format_16bppBGRA5551, &GUID_WICPixelFormat16bppBGRA5551, copypixels_to_16bppBGRA5551},
+-    {format_24bppBGR, &GUID_WICPixelFormat24bppBGR, copypixels_to_24bppBGR},
+-    {format_24bppRGB, &GUID_WICPixelFormat24bppRGB, copypixels_to_24bppRGB},
+-    {format_32bppGrayFloat, &GUID_WICPixelFormat32bppGrayFloat, copypixels_to_32bppGrayFloat},
+-    {format_32bppBGR, &GUID_WICPixelFormat32bppBGR, copypixels_to_32bppBGR},
+-    {format_32bppRGB, &GUID_WICPixelFormat32bppRGB, copypixels_to_32bppRGB},
+-    {format_32bppBGRA, &GUID_WICPixelFormat32bppBGRA, copypixels_to_32bppBGRA},
+-    {format_32bppRGBA, &GUID_WICPixelFormat32bppRGBA, copypixels_to_32bppRGBA},
+-    {format_32bppPBGRA, &GUID_WICPixelFormat32bppPBGRA, copypixels_to_32bppPBGRA},
+-    {format_32bppPRGBA, &GUID_WICPixelFormat32bppPRGBA, copypixels_to_32bppPRGBA},
+-    {format_48bppRGB, &GUID_WICPixelFormat48bppRGB, NULL},
+-    {format_64bppRGBA, &GUID_WICPixelFormat64bppRGBA, copypixels_to_64bppRGBA},
+-    {format_32bppCMYK, &GUID_WICPixelFormat32bppCMYK, NULL},
+-    {format_8bppAlpha, &GUID_WICPixelFormat8bppAlpha, NULL},
+-    {format_48bppBGR, &GUID_WICPixelFormat48bppBGR, NULL},
+-    {format_64bppRGB, &GUID_WICPixelFormat64bppRGB, NULL},
+-    {format_64bppBGRA, &GUID_WICPixelFormat64bppBGRA, NULL},
+-    {format_64bppPRGBA, &GUID_WICPixelFormat64bppPRGBA, NULL},
+-    {format_64bppPBGRA, &GUID_WICPixelFormat64bppPBGRA, NULL},
+-    {format_32bppBGR101010, &GUID_WICPixelFormat32bppBGR101010, NULL},
+-    {format_96bppRGBFloat, &GUID_WICPixelFormat96bppRGBFloat, NULL},
+-    {format_128bppRGBAFloat, &GUID_WICPixelFormat128bppRGBAFloat, copypixels_to_128bppRGBAFloat },
+-    {format_128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat, NULL},
+-    {format_128bppRGBFloat, &GUID_WICPixelFormat128bppRGBFloat, copypixels_to_128bppRGBFloat },
++    {format_extended, &GUID_WICPixelFormat112bpp6ChannelsAlpha, NULL, FALSE,
++        112, 7, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat112bpp7Channels, NULL, FALSE,
++        112, 7, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat128bpp7ChannelsAlpha, NULL, FALSE,
++        128, 8, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat128bpp8Channels, NULL, FALSE,
++        128, 8, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat, NULL, FALSE,
++        128, 4, 32, FLOAT_COLOR, RGB_ORDER, 1, 1},
++    {format_extended, &GUID_WICPixelFormat128bppRGBAFixedPoint, NULL, FALSE,
++        128, 4, 32, FIXED_COLOR, RGB_ORDER, 1, 0},
++    {format_128bppRGBAFloat, &GUID_WICPixelFormat128bppRGBAFloat, copypixels_to_128bppRGBAFloat, FALSE,
++        128, 4, 32, FLOAT_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat128bppRGBFixedPoint, NULL, FALSE,
++        128, 3, 32, FIXED_COLOR, RGB_ORDER, 0, 0},
++    {format_128bppRGBFloat, &GUID_WICPixelFormat128bppRGBFloat, copypixels_to_128bppRGBFloat, FALSE,
++        128, 3, 32, FLOAT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat144bpp8ChannelsAlpha, NULL, FALSE,
++        144, 9, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_16bppBGR555, &GUID_WICPixelFormat16bppBGR555, NULL, FALSE,
++        16, 3, 5, PACKED_COLOR, BGR_ORDER, 0, 0},
++    {format_16bppBGR565, &GUID_WICPixelFormat16bppBGR565, NULL, FALSE,
++        16, 3, 5, PACKED_COLOR, BGR_ORDER, 0, 0},
++    {format_16bppBGRA5551, &GUID_WICPixelFormat16bppBGRA5551, copypixels_to_16bppBGRA5551, FALSE,
++        16, 4, 5, PACKED_COLOR, BGR_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat16bppCbCr, NULL},
++    {format_extended, &GUID_WICPixelFormat16bppCbQuantizedDctCoefficients, NULL},
++    {format_extended, &GUID_WICPixelFormat16bppCrQuantizedDctCoefficients, NULL},
++    {format_16bppGray, &GUID_WICPixelFormat16bppGray, NULL, FALSE,
++        16, 1, 16, UINT_COLOR, GRAY_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat16bppGrayFixedPoint, NULL, FALSE,
++        16, 1, 16, FIXED_COLOR, GRAY_ORDER, 0, 0},
++    {format_16bppGrayHalf, &GUID_WICPixelFormat16bppGrayHalf, NULL, FALSE,
++        16, 1, 16, FLOAT_COLOR, GRAY_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat16bppYQuantizedDctCoefficients, NULL},
++    {format_1bppIndexed, &GUID_WICPixelFormat1bppIndexed, NULL, TRUE,
++        1, 1, 1, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat24bpp3Channels, NULL, FALSE,
++        24, 3, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_24bppBGR, &GUID_WICPixelFormat24bppBGR, copypixels_to_24bppBGR, FALSE,
++        24, 3, 8, UINT_COLOR, BGR_ORDER, 0, 0},
++    {format_24bppRGB, &GUID_WICPixelFormat24bppRGB, copypixels_to_24bppRGB, FALSE,
++        24, 3, 8, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_2bppGray, &GUID_WICPixelFormat2bppGray, NULL, FALSE,
++        2, 1, 2, UINT_COLOR, GRAY_ORDER, 0, 0},
++    {format_2bppIndexed, &GUID_WICPixelFormat2bppIndexed, NULL, TRUE,
++        2, 1, 2, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat32bpp3ChannelsAlpha, NULL, FALSE,
++        32, 4, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat32bpp4Channels, NULL, FALSE,
++        32, 4, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_32bppBGR, &GUID_WICPixelFormat32bppBGR, copypixels_to_32bppBGR, FALSE,
++        32, 3, 8, UINT_COLOR, BGR_ORDER, 0, 0},
++    {format_32bppBGR101010, &GUID_WICPixelFormat32bppBGR101010, NULL, FALSE,
++        32, 3, 10, PACKED_COLOR, BGR_ORDER, 0, 0},
++    {format_32bppBGRA, &GUID_WICPixelFormat32bppBGRA, copypixels_to_32bppBGRA, FALSE,
++        32, 4, 8, UINT_COLOR, BGR_ORDER, 1, 0},
++    {format_32bppCMYK, &GUID_WICPixelFormat32bppCMYK, NULL, FALSE,
++        32, 4, 8, UINT_COLOR, CMYK_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat32bppGrayFixedPoint, NULL, FALSE,
++        32, 1, 32, FIXED_COLOR, GRAY_ORDER, 0, 0},
++    {format_32bppGrayFloat, &GUID_WICPixelFormat32bppGrayFloat, copypixels_to_32bppGrayFloat, FALSE,
++        32, 1, 32, FLOAT_COLOR, GRAY_ORDER, 0, 0},
++    {format_32bppPBGRA, &GUID_WICPixelFormat32bppPBGRA, copypixels_to_32bppPBGRA, FALSE,
++        32, 4, 8, UINT_COLOR, BGR_ORDER, 1, 1},
++    {format_32bppPRGBA, &GUID_WICPixelFormat32bppPRGBA, copypixels_to_32bppPRGBA, FALSE,
++        32, 4, 8, UINT_COLOR, RGB_ORDER, 1, 1},
+     {format_32bppR10G10B10A2, &GUID_WICPixelFormat32bppR10G10B10A2, NULL},
+-    {format_48bppRGBHalf, &GUID_WICPixelFormat48bppRGBHalf},
++    {format_extended, &GUID_WICPixelFormat32bppR10G10B10A2HDR10, NULL},
++    {format_32bppRGB, &GUID_WICPixelFormat32bppRGB, copypixels_to_32bppRGB, FALSE,
++        32, 3, 8, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_32bppRGBA, &GUID_WICPixelFormat32bppRGBA, copypixels_to_32bppRGBA, FALSE,
++        32, 4, 8, UINT_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat32bppRGBA1010102, NULL, FALSE,
++        32, 4, 10, PACKED_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat32bppRGBA1010102XR, NULL, FALSE,
++        32, 4, 10, XR_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat32bppRGBE, NULL, FALSE,
++        32, 3, 10, RGBE_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat40bpp4ChannelsAlpha, NULL, FALSE,
++        40, 5, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat40bpp5Channels, NULL, FALSE,
++        40, 5, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat40bppCMYKAlpha, NULL, FALSE,
++        40, 5, 8, UINT_COLOR, CMYK_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat48bpp3Channels, NULL, FALSE,
++        48, 3, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat48bpp5ChannelsAlpha, NULL, FALSE,
++        48, 6, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat48bpp6Channels, NULL, FALSE,
++        48, 6, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_48bppBGR, &GUID_WICPixelFormat48bppBGR, NULL, FALSE,
++        48, 3, 16, UINT_COLOR, BGR_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat48bppBGRFixedPoint, NULL, FALSE,
++        48, 3, 16, FIXED_COLOR, BGR_ORDER, 0, 0},
++    {format_48bppRGB, &GUID_WICPixelFormat48bppRGB, NULL, FALSE,
++        48, 3, 16, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat48bppRGBFixedPoint, NULL, FALSE,
++        48, 3, 16, FIXED_COLOR, RGB_ORDER, 0, 0},
++    {format_48bppRGBHalf, &GUID_WICPixelFormat48bppRGBHalf, NULL, FALSE,
++        48, 3, 16, FLOAT_COLOR, RGB_ORDER, 0, 0},
++    {format_4bppGray, &GUID_WICPixelFormat4bppGray, NULL, FALSE,
++        4, 1, 4, UINT_COLOR, GRAY_ORDER, 0, 0},
++    {format_4bppIndexed, &GUID_WICPixelFormat4bppIndexed, NULL, TRUE,
++        4, 1, 4, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat56bpp6ChannelsAlpha, NULL, FALSE,
++        56, 7, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat56bpp7Channels, NULL, FALSE,
++        56, 7, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat64bpp3ChannelsAlpha, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bpp4Channels, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat64bpp7ChannelsAlpha, NULL, FALSE,
++        64, 8, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bpp8Channels, NULL, FALSE,
++        64, 8, 8, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_64bppBGRA, &GUID_WICPixelFormat64bppBGRA, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, BGR_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bppBGRAFixedPoint, NULL, FALSE,
++        64, 4, 16, FIXED_COLOR, BGR_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bppCMYK, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, CMYK_ORDER, 0, 0},
++    {format_64bppPBGRA, &GUID_WICPixelFormat64bppPBGRA, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, BGR_ORDER, 1, 1},
++    {format_64bppPRGBA, &GUID_WICPixelFormat64bppPRGBA, NULL, FALSE,
++        64, 4, 16, UINT_COLOR, RGB_ORDER, 1, 1},
++    {format_extended, &GUID_WICPixelFormat64bppPRGBAHalf, NULL, FALSE,
++        64, 4, 16, FLOAT_COLOR, RGB_ORDER, 1, 1},
++    {format_64bppRGB, &GUID_WICPixelFormat64bppRGB, NULL, FALSE,
++        64, 3, 16, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_64bppRGBA, &GUID_WICPixelFormat64bppRGBA, copypixels_to_64bppRGBA, FALSE,
++        64, 4, 16, UINT_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bppRGBAFixedPoint, NULL, FALSE,
++        64, 4, 16, FIXED_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bppRGBAHalf, NULL, FALSE,
++        64, 4, 16, FLOAT_COLOR, RGB_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat64bppRGBFixedPoint, NULL, FALSE,
++        64, 3, 16, FIXED_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat64bppRGBHalf, NULL, FALSE,
++        64, 3, 16, FLOAT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat72bpp8ChannelsAlpha, NULL, FALSE,
++        72, 9, 8, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat80bpp4ChannelsAlpha, NULL, FALSE,
++        80, 5, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat80bpp5Channels, NULL, FALSE,
++        80, 5, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat80bppCMYKAlpha, NULL, FALSE,
++        80, 5, 16, UINT_COLOR, CMYK_ORDER, 1, 0},
++    {format_8bppAlpha, &GUID_WICPixelFormat8bppAlpha, NULL, FALSE,
++        8, 1, 8, UINT_COLOR, ALPHA_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat8bppCb, NULL},
++    {format_extended, &GUID_WICPixelFormat8bppCr, NULL},
++    {format_8bppGray, &GUID_WICPixelFormat8bppGray, copypixels_to_8bppGray, FALSE,
++        8, 1, 8, UINT_COLOR, GRAY_ORDER, 0, 0},
++    {format_8bppIndexed, &GUID_WICPixelFormat8bppIndexed, copypixels_to_8bppIndexed, TRUE,
++        8, 1, 8, UINT_COLOR, RGB_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat8bppY, NULL},
++    {format_extended, &GUID_WICPixelFormat96bpp5ChannelsAlpha, NULL, FALSE,
++        96, 6, 16, UINT_COLOR, DEVICE_ORDER, 1, 0},
++    {format_extended, &GUID_WICPixelFormat96bpp6Channels, NULL, FALSE,
++        96, 6, 16, UINT_COLOR, DEVICE_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormat96bppRGBFixedPoint, NULL, FALSE,
++        96, 3, 32, FIXED_COLOR, RGB_ORDER, 0, 0},
++    {format_96bppRGBFloat, &GUID_WICPixelFormat96bppRGBFloat, NULL, FALSE,
++        96, 3, 32, FLOAT_COLOR, RGB_ORDER, 0, 0},
++    {format_BlackWhite, &GUID_WICPixelFormatBlackWhite, NULL, FALSE,
++        1, 1, 1, UINT_COLOR, GRAY_ORDER, 0, 0},
++    {format_extended, &GUID_WICPixelFormatDontCare, NULL},
+     {0}
+ };
+ 
+@@ -2346,11 +2486,391 @@
+ 
+     if (!This->palette)
+     {
+-        if (This->dst_format->is_indexed_format) return WINCODEC_ERR_WRONGSTATE;
++        if (This->dst_format->is_indexed_format && This->src_format != This->dst_format) return WINCODEC_ERR_WRONGSTATE;
+         return IWICBitmapSource_CopyPalette(This->source, palette);
+     }
+ 
+     return IWICPalette_InitializeFromPalette(palette, This->palette);
++}
++
++/* Learn「Native pixel formats overview」：整数 RGB、灰度用 sRGB，浮点和定点
++ * 用 scRGB。中间值为直通 alpha 的线性 RGBA，多通道之间单独按序复制。 */
++struct sample { float c[3], a; };
++struct color_table { WICColor color[256]; UINT count; };
++
++static UINT quantize(float v, UINT top)
++{
++    return !(v > 0) ? 0 : v >= 1 ? top : (UINT)(v * top + .5f);
++}
++
++static WORD half_bits(float value)
++{
++    UINT u, sign, mant, shift;
++    int e;
++    memcpy(&u, &value, 4);
++    sign = (u >> 16) & 0x8000;
++    e = ((u >> 23) & 255) - 112;
++    mant = u & 0x7fffff;
++    if (e >= 31) return sign | (e == 143 && mant ? 0x7e00 : 0x7c00);
++    if (e < -10) return sign;
++    shift = e > 0 ? 13 : 14 - e;
++    if (e <= 0) { mant |= 0x800000; e = 0; }
++    mant += (1u << (shift - 1)) - 1 + ((mant >> shift) & 1);
++    return sign | ((e << 10) + (mant >> shift));
++}
++
++static float read_unit(const BYTE *p, const struct pixelformatinfo *f)
++{
++    WORD w;
++    INT i;
++    float v;
++    if (f->depth == 8) return *p / 255.f;
++    if (f->depth == 16)
++    {
++        memcpy(&w, p, 2);
++        if (f->coding == FIXED_COLOR) return (SHORT)w / 8192.f;
++        if (f->coding != FLOAT_COLOR) return w / 65535.f;
++        if ((w & 0x7c00) != 0x7c00) return float_16_to_32(w);
++        i = ((UINT)(w & 0x8000) << 16) | 0x7f800000 | ((w & 1023) << 13);
++        memcpy(&v, &i, 4);
++        return v;
++    }
++    if (f->coding == FIXED_COLOR)
++    {
++        memcpy(&i, p, 4);
++        return i / 16777216.f;
++    }
++    memcpy(&v, p, 4);
++    return v;
++}
++
++static void write_unit(BYTE *p, const struct pixelformatinfo *f, float v)
++{
++    WORD w;
++    INT i;
++    if (f->depth == 8) *p = quantize(v, 255);
++    else if (f->depth == 16)
++    {
++        if (f->coding == FLOAT_COLOR) w = half_bits(v);
++        else if (f->coding == FIXED_COLOR)
++            w = (SHORT)roundf(fminf(32767, fmaxf(-32768, v * 8192)));
++        else w = quantize(v, 65535);
++        memcpy(p, &w, 2);
++    }
++    else if (f->coding == FIXED_COLOR)
++    {
++        i = !(v > -128) ? INT_MIN : v >= 128 ? INT_MAX : (INT)roundf(v * 16777216);
++        memcpy(p, &i, 4);
++    }
++    else memcpy(p, &v, 4);
++}
++
++static void swap_rb(float *c)
++{
++    float t = c[0];
++    c[0] = c[2];
++    c[2] = t;
++}
++
++/* wic.c 的 format_* 给出低位在前的掩码；索引和低位灰度则先读高位。 */
++static void unpack_sample(const struct pixelformatinfo *f, const BYTE *row, UINT x,
++        const struct color_table *pal, struct sample *s)
++{
++    const BYTE *p = row + (SIZE_T)x * f->bits / 8;
++    UINT i, n = f->channels - f->alpha, u = 0, offset = 0, depth, mask;
++    float *c = s->c;
++
++    memset(s, 0, sizeof(*s));
++    s->a = 1;
++    if (f->is_indexed_format || f->bits < 8)
++    {
++        u = (*p >> (8 - f->bits - (x * f->bits % 8))) & ((1u << f->bits) - 1);
++        if (f->is_indexed_format)
++        {
++            u = u < pal->count ? pal->color[u] : 0;
++            for (i = 0; i < 3; i++) c[i] = ((u >> (16 - i * 8)) & 255) / 255.f;
++            s->a = (u >> 24) / 255.f;
++        }
++        else c[0] = u / (float)((1u << f->bits) - 1);
++    }
++    else if (f->coding == RGBE_COLOR)
++    {
++        if (p[3]) for (i = 0; i < 3; i++) c[i] = ldexpf(p[i], p[3] - 136);
++        return;
++    }
++    else if (f->coding == PACKED_COLOR || f->coding == XR_COLOR)
++    {
++        memcpy(&u, p, f->bits / 8);
++        for (i = 0; i < 3; i++)
++        {
++            depth = f->depth + (i == 1 && f->format == format_16bppBGR565);
++            mask = (1u << depth) - 1;
++            c[i] = (u >> offset) & mask;
++            c[i] = f->coding == XR_COLOR ? (c[i] - 384) / 510 : c[i] / mask;
++            offset += depth;
++        }
++        if (f->alpha) s->a = (u >> offset) / (float)((1u << (f->bits - offset)) - 1);
++    }
++    else
++    {
++        for (i = 0; i < min(n, 3); i++) c[i] = read_unit(p + i * f->depth / 8, f);
++        if (f->alpha) s->a = read_unit(p + n * f->depth / 8, f);
++    }
++
++    if (f->order == GRAY_ORDER) c[2] = c[1] = c[0];
++    if (f->order == BGR_ORDER) swap_rb(c);
++    if (f->order == CMYK_ORDER)
++    {
++        float black = read_unit(p + 3 * f->depth / 8, f);
++        for (i = 0; i < 3; i++) c[i] = (1 - c[i]) * (1 - black);
++    }
++    if (f->premultiplied)
++        for (i = 0; i < 3; i++) c[i] = s->a ? c[i] / s->a : 0;
++    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR)
++        for (i = 0; i < 3; i++) c[i] = from_sRGB_component(c[i]);
++}
++
++static UINT nearest_color(const struct color_table *pal, float *c, BOOL transparent)
++{
++    UINT i, best = 0, distance = ~0u;
++    int r = quantize(c[0], 255), g = quantize(c[1], 255), b = quantize(c[2], 255);
++    for (i = 0; i < pal->count; i++)
++    {
++        DWORD u = pal->color[i];
++        int dr = r - (int)((u >> 16) & 255), dg = g - (int)((u >> 8) & 255), db = b - (int)(u & 255);
++        UINT d = dr * dr + dg * dg + db * db;
++        if (!(u >> 24))
++        {
++            if (transparent) return i;
++            continue;
++        }
++        if (d < distance) { best = i; distance = d; }
++        if (!d && !transparent) break;
++    }
++    return best;
++}
++
++static void pack_sample(const struct pixelformatinfo *f, BYTE *row, UINT x,
++        const struct color_table *pal, struct sample *s, double threshold)
++{
++    BYTE *p = row + (SIZE_T)x * f->bits / 8;
++    UINT i, n = f->channels - f->alpha, u = 0, depth, mask, offset = 0;
++    float *c = s->c;
++
++    /* wic.c 的 load_png_8bppGray：在线性空间算亮度，最后转回 sRGB。 */
++    if (f->order == GRAY_ORDER) c[0] = .2126f*c[0] + .7152f*c[1] + .0722f*c[2];
++    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR)
++        for (i = 0; i < 3; i++) c[i] = to_sRGB_component(c[i]);
++    if (f->order == CMYK_ORDER)
++    {
++        float v = fmaxf(c[0], fmaxf(c[1], c[2]));
++        write_unit(p + 3 * f->depth / 8, f, 1 - v);
++        for (i = 0; i < 3; i++) c[i] = v > 0 ? 1 - c[i] / v : 0;
++    }
++    if (f->premultiplied) for (i = 0; i < 3; i++) c[i] *= s->a;
++    if (f->order == BGR_ORDER) swap_rb(c);
++    if (f->is_indexed_format || f->bits < 8)
++    {
++        u = f->is_indexed_format ? nearest_color(pal, c, s->a * 100 < threshold)
++                                 : quantize(c[0], (1u << f->bits) - 1);
++        *p |= u << (8 - f->bits - (x * f->bits % 8));
++    }
++    else if (f->coding == RGBE_COLOR)
++    {
++        float v = fmaxf(c[0], fmaxf(c[1], c[2]));
++        int e = 0;
++        if (!(v > 0) || !isfinite(v)) return;
++        frexpf(v, &e);
++        if (e <= -128) return;
++        if (e > 127) e = 127;
++        p[3] = e + 128;
++        for (i = 0; i < 3; i++) p[i] = quantize(ldexpf(c[i], 8 - e) / 255, 255);
++    }
++    else if (f->coding == PACKED_COLOR || f->coding == XR_COLOR)
++    {
++        for (i = 0; i < 3; i++)
++        {
++            depth = f->depth + (i == 1 && f->format == format_16bppBGR565);
++            mask = (1u << depth) - 1;
++            u |= quantize(f->coding == XR_COLOR ? (c[i]*510 + 384) / 1023 : c[i], mask) << offset;
++            offset += depth;
++        }
++        if (f->alpha) u |= quantize(s->a, (1u << (f->bits - offset)) - 1) << offset;
++        memcpy(p, &u, f->bits / 8);
++    }
++    else
++    {
++        for (i = 0; i < min(n, 3); i++) write_unit(p + i * f->depth / 8, f, c[i]);
++        if (f->alpha) write_unit(p + n * f->depth / 8, f, s->a);
++    }
++}
++
++/* Learn 的预乘定义。与原先逐分量 (c*a+127)/255 和 c*255/a 一致。
++ * 除法的倒数向上取整，多出的部分小于 255/65536，小于 1/a。 */
++static inline __m128i premultiply_pair(__m128i p)
++{
++    __m128i a = _mm_shufflelo_epi16(p, 255);
++    a = _mm_shufflehi_epi16(a, 255);
++    p = _mm_add_epi16(_mm_mullo_epi16(p, a), _mm_set1_epi16(128));
++    return _mm_srli_epi16(_mm_add_epi16(p, _mm_srli_epi16(p, 8)), 8);
++}
++
++static void convert_row(const struct pixelformatinfo *src, const struct pixelformatinfo *dst,
++        const BYTE *in, BYTE *out, UINT width, const UINT *inverse)
++{
++    UINT x = 0;
++    if (src->format == format_8bppGray)
++    {
++        for (; x + 16 <= width; x += 16)
++        {
++            __m128i v = _mm_loadu_si128((const __m128i *)(in+x)), a = _mm_set1_epi8(-1);
++            __m128i l = _mm_unpacklo_epi8(v, v), h = _mm_unpackhi_epi8(v, v);
++            __m128i la = _mm_unpacklo_epi8(v, a), ha = _mm_unpackhi_epi8(v, a);
++            __m128i *d = (__m128i *)(out + 4*x);
++            _mm_storeu_si128(d, _mm_unpacklo_epi16(l, la));
++            _mm_storeu_si128(d+1, _mm_unpackhi_epi16(l, la));
++            _mm_storeu_si128(d+2, _mm_unpacklo_epi16(h, ha));
++            _mm_storeu_si128(d+3, _mm_unpackhi_epi16(h, ha));
++        }
++        for (; x < width; x++)
++        {
++            DWORD v = 0xff000000 | in[x]*0x10101;
++            memcpy(out+4*x, &v, 4);
++        }
++    }
++    else if (src->format == format_24bppBGR)
++    {
++        for (; x + 1 < width; x++)
++        {
++            DWORD v;
++            memcpy(&v, in+3*x, 4);
++            v |= 0xff000000;
++            memcpy(out+4*x, &v, 4);
++        }
++        memcpy(out+4*x, in+3*x, 3);
++        out[4*x+3] = 255;
++    }
++    else if (dst->format == format_32bppPBGRA)
++    {
++        for (; x + 4 <= width; x += 4)
++        {
++            __m128i v = _mm_loadu_si128((const __m128i *)(in + 4*x));
++            __m128i l = premultiply_pair(_mm_unpacklo_epi8(v, _mm_setzero_si128()));
++            __m128i h = premultiply_pair(_mm_unpackhi_epi8(v, _mm_setzero_si128()));
++            __m128i mask = _mm_set1_epi32(0xff000000);
++            _mm_storeu_si128((__m128i *)(out + 4*x), _mm_or_si128(_mm_and_si128(v, mask),
++                    _mm_andnot_si128(mask, _mm_packus_epi16(l, h))));
++        }
++        for (; x < width; x++)
++        {
++            UINT i, a = in[4*x+3];
++            for (i = 0; i < 3; i++) out[4*x+i] = (in[4*x+i]*a + 127) / 255;
++            out[4*x+3] = a;
++        }
++    }
++    else
++    {
++        for (; x < width; x++, in += 4, out += 4)
++        {
++            UINT k = inverse[in[3]];
++            out[0] = in[0]*k >> 16;
++            out[1] = in[1]*k >> 16;
++            out[2] = in[2]*k >> 16;
++            out[3] = in[3];
++        }
++    }
++}
++
++static HRESULT convert_rect(FormatConverter *conv, const WICRect *rc, UINT stride, UINT size, BYTE *buf)
++{
++    const struct pixelformatinfo *src = conv->src_format, *dst = conv->dst_format;
++    struct color_table from, to;
++    UINT pitch, used, inverse[256], x, y, rows;
++    WICRect part = *rc;
++    HRESULT hr = S_OK;
++    BYTE *data;
++    BOOL fast = (src->format == format_32bppBGRA && dst->format == format_32bppPBGRA) ||
++            (dst->format == format_32bppBGRA && (src->format == format_32bppPBGRA ||
++            src->format == format_24bppBGR || src->format == format_8bppGray));
++
++    if (!buf || rc->Width <= 0 || rc->Height <= 0 || rc->X < 0 || rc->Y < 0 ||
++            rc->Y > INT_MAX - rc->Height || rc->X > INT_MAX - rc->Width) return E_INVALIDARG;
++    if (src == dst && (!dst->is_indexed_format || !conv->palette))
++        return IWICBitmapSource_CopyPixels(conv->source, rc, stride, size, buf);
++    if ((ULONGLONG)rc->Width * src->bits > UINT_MAX - 7 ||
++            (ULONGLONG)rc->Width * dst->bits > UINT_MAX - 7) return E_INVALIDARG;
++    pitch = (rc->Width * src->bits + 7) / 8;
++    used = (rc->Width * dst->bits + 7) / 8;
++    if (stride < used || (ULONGLONG)stride * (rc->Height - 1) + used > size)
++        return WINCODEC_ERR_INSUFFICIENTBUFFER;
++
++    /* 沿用已有的字节换序路径，不让无损换序绕到浮点。 */
++    if ((src->format == format_32bppBGRA && (dst->format == format_24bppBGR ||
++            dst->format == format_32bppRGBA)) ||
++            (src->format == format_32bppRGBA && dst->format == format_32bppBGRA))
++        return dst->copy_function(conv, rc, stride, size, buf, src->format);
++    if (src->is_indexed_format)
++    {
++        IWICPalette *pal;
++        if (FAILED(hr = PaletteImpl_Create(&pal))) return hr;
++        hr = IWICBitmapSource_CopyPalette(conv->source, pal);
++        if (SUCCEEDED(hr)) hr = IWICPalette_GetColors(pal, 256, from.color, &from.count);
++        IWICPalette_Release(pal);
++        if (FAILED(hr)) return hr;
++    }
++    if (dst->is_indexed_format)
++    {
++        hr = IWICPalette_GetColors(conv->palette, 1u << dst->bits, to.color, &to.count);
++        if (FAILED(hr)) return hr;
++        if (!to.count) return WINCODEC_ERR_PALETTEUNAVAILABLE;
++    }
++    if (src->format == format_32bppPBGRA && fast)
++    {
++        inverse[0] = 65536;
++        for (x = 1; x < 256; x++) inverse[x] = (255*65536 + x-1) / x;
++    }
++    /* IWICBitmapSource::CopyPixels 允许分矩形取，限制中间缓冲的大小。 */
++    rows = min(rc->Height, max(1u, 262144u / pitch));
++    if (!(data = malloc(rows * pitch))) return E_OUTOFMEMORY;
++    while (part.Y < rc->Y + rc->Height)
++    {
++        part.Height = min(rows, rc->Y + rc->Height - part.Y);
++        hr = IWICBitmapSource_CopyPixels(conv->source, &part, pitch, pitch * part.Height, data);
++        if (FAILED(hr)) break;
++        for (y = 0; y < part.Height; y++)
++        {
++            BYTE *out = buf + (part.Y - rc->Y + y) * stride;
++            const BYTE *in = data + y * pitch;
++            if (fast) convert_row(src, dst, in, out, rc->Width, inverse);
++            else
++            {
++                memset(out, 0, used);
++                for (x = 0; x < rc->Width; x++)
++                {
++                    struct sample s;
++                    /* Learn 的 CMYK 与多通道布局：只变位深时逐通道保留，
++                     * 不能经 RGB 丢掉黑版或额外的通道。 */
++                    if (src->order == dst->order && (src->order == CMYK_ORDER || src->order == DEVICE_ORDER))
++                    {
++                        UINT i, ns = src->channels - src->alpha, nd = dst->channels - dst->alpha;
++                        const BYTE *a = in + x * (src->bits / 8);
++                        BYTE *b = out + x * (dst->bits / 8);
++                        for (i = 0; i < min(ns, nd); i++)
++                            write_unit(b + i * dst->depth / 8, dst, read_unit(a + i * src->depth / 8, src));
++                        if (dst->alpha)
++                            write_unit(b + nd * dst->depth / 8, dst,
++                                    src->alpha ? read_unit(a + ns * src->depth / 8, src) : 1);
++                        continue;
++                    }
++                    unpack_sample(src, in, x, &from, &s);
++                    pack_sample(dst, out, x, &to, &s, conv->alpha_threshold);
++                }
++            }
++        }
++        part.Y += part.Height;
++    }
++    free(data);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
+@@ -2375,8 +2895,7 @@
+             prc = &rc;
+         }
+ 
+-        return This->dst_format->copy_function(This, prc, cbStride, cbBufferSize,
+-            pbBuffer, This->src_format->format);
++        return convert_rect(This, prc, cbStride, cbBufferSize, pbBuffer);
+     }
+     else
+         return WINCODEC_ERR_WRONGSTATE;
+@@ -2394,77 +2913,36 @@
+     TRACE("(%p,%p,%s,%u,%p,%0.3f,%u)\n", iface, source, debugstr_guid(dstFormat),
+         dither, palette, alpha_threshold, palette_type);
+ 
++    if (!source || !dstFormat) return E_INVALIDARG;
++    res = IWICBitmapSource_GetPixelFormat(source, &srcFormat);
++    if (FAILED(res)) return res;
++    srcinfo = get_formatinfo(&srcFormat);
+     dstinfo = get_formatinfo(dstFormat);
+-    if (!dstinfo)
+-    {
+-        FIXME("Unsupported destination format %s\n", debugstr_guid(dstFormat));
++    if (!srcinfo || !dstinfo || (srcinfo != dstinfo && (srcinfo->coding == RAW || dstinfo->coding == RAW)))
+         return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-    }
+-
+-    if (!palette)
+-    {
+-        UINT bpp;
+-        res = get_pixelformat_bpp(dstFormat, &bpp);
+-        if (res != S_OK) return res;
+-
+-        res = PaletteImpl_Create(&palette);
+-        if (res != S_OK) return res;
+-
+-        switch (palette_type)
+-        {
+-        case WICBitmapPaletteTypeCustom:
+-            IWICPalette_Release(palette);
+-            palette = NULL;
+-
+-            /* Indexed types require a palette */
+-            if (dstinfo->is_indexed_format)
+-                return E_INVALIDARG;
+-            break;
+-
+-        case WICBitmapPaletteTypeMedianCut:
+-        {
+-            if (dstinfo->is_indexed_format)
+-                res = IWICPalette_InitializeFromBitmap(palette, source, 1 << bpp, FALSE);
+-            break;
+-        }
+-
+-        default:
+-            if (dstinfo->is_indexed_format)
+-                res = IWICPalette_InitializePredefined(palette, palette_type, FALSE);
+-            break;
+-        }
+-
+-        if (res != S_OK)
++
++    if (palette) IWICPalette_AddRef(palette);
++    else if (dstinfo->is_indexed_format && srcinfo != dstinfo)
++    {
++        if (palette_type == WICBitmapPaletteTypeCustom) return E_INVALIDARG;
++        if (FAILED(res = PaletteImpl_Create(&palette))) return res;
++        if (palette_type == WICBitmapPaletteTypeMedianCut)
++            res = IWICPalette_InitializeFromBitmap(palette, source, 1u << dstinfo->bits, FALSE);
++        else
++            res = IWICPalette_InitializePredefined(palette, palette_type, FALSE);
++        if (FAILED(res))
+         {
+             IWICPalette_Release(palette);
+             return res;
+         }
+     }
++
++    IWICBitmapSource_AddRef(source);
++    EnterCriticalSection(&This->lock);
++
++    if (This->source) res = WINCODEC_ERR_WRONGSTATE;
+     else
+-        IWICPalette_AddRef(palette);
+-
+-    EnterCriticalSection(&This->lock);
+-
+-    if (This->source)
+-    {
+-        res = WINCODEC_ERR_WRONGSTATE;
+-        goto end;
+-    }
+-
+-    res = IWICBitmapSource_GetPixelFormat(source, &srcFormat);
+-    if (FAILED(res)) goto end;
+-
+-    srcinfo = get_formatinfo(&srcFormat);
+-    if (!srcinfo)
+-    {
+-        res = WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-        FIXME("Unsupported source format %s\n", debugstr_guid(&srcFormat));
+-        goto end;
+-    }
+-
+-    if (dstinfo->copy_function)
+-    {
+-        IWICBitmapSource_AddRef(source);
++    {
+         This->src_format = srcinfo;
+         This->dst_format = dstinfo;
+         This->dither = dither;
+@@ -2472,18 +2950,12 @@
+         This->palette = palette;
+         This->source = source;
+     }
+-    else
+-    {
+-        FIXME("Unsupported conversion %s -> %s\n", debugstr_guid(&srcFormat), debugstr_guid(dstFormat));
+-        res = WINCODEC_ERR_UNSUPPORTEDOPERATION;
+-    }
+-
+-end:
+-
+     LeaveCriticalSection(&This->lock);
+-
+-    if (res != S_OK && palette)
+-        IWICPalette_Release(palette);
++    if (FAILED(res))
++    {
++        IWICBitmapSource_Release(source);
++        if (palette) IWICPalette_Release(palette);
++    }
+ 
+     return res;
+ }
+@@ -2492,37 +2964,13 @@
+     REFWICPixelFormatGUID srcPixelFormat, REFWICPixelFormatGUID dstPixelFormat,
+     BOOL *pfCanConvert)
+ {
+-    FormatConverter *This = impl_from_IWICFormatConverter(iface);
+-    const struct pixelformatinfo *srcinfo, *dstinfo;
+-
+-    TRACE("(%p,%s,%s,%p)\n", iface, debugstr_guid(srcPixelFormat),
+-        debugstr_guid(dstPixelFormat), pfCanConvert);
+-
+-    srcinfo = get_formatinfo(srcPixelFormat);
+-    if (!srcinfo)
+-    {
+-        *pfCanConvert = FALSE;
+-        return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-    }
+-
+-    dstinfo = get_formatinfo(dstPixelFormat);
+-    if (!dstinfo)
+-    {
+-        *pfCanConvert = FALSE;
+-        return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-    }
+-
+-    if (!dstinfo->copy_function ||
+-        FAILED(dstinfo->copy_function(This, NULL, 0, 0, NULL, srcinfo->format)))
+-    {
+-        if (dstinfo->format != format_32bppR10G10B10A2 &&
+-                srcinfo->format != format_32bppCMYK && dstinfo->format != format_32bppCMYK)
+-            FIXME("Unsupported conversion %s -> %s\n", debugstr_guid(srcPixelFormat), debugstr_guid(dstPixelFormat));
+-        *pfCanConvert = FALSE;
+-        return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-    }
+-
+-    *pfCanConvert = TRUE;
++    const struct pixelformatinfo *src, *dst;
++
++    if (!srcPixelFormat || !dstPixelFormat || !pfCanConvert) return E_INVALIDARG;
++    src = get_formatinfo(srcPixelFormat);
++    dst = get_formatinfo(dstPixelFormat);
++    *pfCanConvert = src && dst && (src == dst || (src->coding != RAW && dst->coding != RAW));
++    if (!src || !dst) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+     return S_OK;
+ }
+ 

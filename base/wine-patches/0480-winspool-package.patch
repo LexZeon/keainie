@@ -1,0 +1,42 @@
+From: Keainie contributors
+Subject: [PATCH] winspool：把指定输出流的 PDF 交还给程序，按页接收 DIP 换算的尺寸
+
+依据：微软 Print Document Package、Print Ticket API、ID2D1PrintControl、[MS-EMF] 和 ADR 0334。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/keainie.c
++++ b/dlls/winspool.drv/keainie.c
+@@ -13,7 +13,7 @@
+ 
+ #define PRINT_HANDLE 0x4b505246
+ #define PTR(p) ((ULONG_PTR)(p))
+-enum operation { COUNT, NAME, MODE, PAPER, OPEN, INDEX, CLOSE, START, WRITE, END, CANCEL, PAGE, RESET, PDF_FORM };
++enum operation { COUNT, NAME, MODE, PAPER, OPEN, INDEX, CLOSE, START, WRITE, END, CANCEL, PAGE, RESET, PDF_FORM, STREAM_START, STREAM_END, STREAM_READ };
+ static DWORD call(enum operation op, ULONG_PTR key, ULONG_PTR x, ULONG_PTR y, ULONG_PTR z)
+ {
+     ULONGLONG args[6] = {key,x,y,z};
+@@ -428,3 +428,17 @@
+ BOOL WINAPI EndPagePrinter(HANDLE h) { return call(PAGE,PTR(h),0,0,0); }
+ BOOL WINAPI EndDocPrinter(HANDLE h) { return call(END,PTR(h),0,0,0); }
+ BOOL WINAPI AbortPrinter(HANDLE h) { return call(CANCEL,PTR(h),0,0,0); }
++
++/* 微软 CreateDocumentPackageTargetForPrintJob、AddPage。输出流单独开始和结束，
++ * 不能把没有文件名的流作业误交给队列。页尺寸单位和底座一样是百分之一毫米。 */
++DWORD WINAPI KeainiePackage(HANDLE h, DWORD op, ULONG_PTR a, ULONG_PTR b)
++{
++    switch (op)
++    {
++    case 0: return call(STREAM_START,PTR(h),0,0,0);
++    case 1: return call(PAGE,PTR(h),1,a,b);
++    case 2: return call(STREAM_END,PTR(h),0,0,0);
++    case 3: return call(STREAM_READ,PTR(h),a,b,0);
++    default: return 0;
++    }
++}
+--- a/dlls/winspool.drv/winspool.drv.spec
++++ b/dlls/winspool.drv/winspool.drv.spec
+@@ -189,3 +189,4 @@
+ @ stdcall XcvDataW(long wstr ptr long ptr long ptr ptr)
+ 
+ @ cdecl wine_driver_open_dc(wstr ptr wstr)
++@ stdcall KeainiePackage(ptr long ptr ptr)

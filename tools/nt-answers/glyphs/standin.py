@@ -9,7 +9,7 @@ EM = 2048
 fonts = {}
 for line in (pathlib.Path(__file__).parent / "standin.windows-2025.txt").read_text().splitlines():
     kind, key, rest = re.match(r"([A-Z]) (.+?\|\d+\|\d) (.*)$", line).groups()
-    of = fonts.setdefault(key, {"M": [], "H": [], "W": {}, "V": [], "S": {}})
+    of = fonts.setdefault(key, {"M": [], "H": [], "W": {}, "N": [], "V": [], "S": {}})
     cells = rest.split()
     if kind in "MH":
         of[kind] = [int(c) for c in cells]
@@ -17,6 +17,8 @@ for line in (pathlib.Path(__file__).parent / "standin.windows-2025.txt").read_te
         of["V"] += [tuple(int(v) for v in c.split("/")) for c in cells[1:]]
     elif kind == "W":
         of["W"].update({int(cells[0], 16) + i: int(c) for i, c in enumerate(cells[1:]) if c != "-"})
+        # 真机明确答缺字的另记。不能把相邻两段中间没问到的字也当成缺字。
+        of["N"].extend(int(cells[0], 16) + i for i, c in enumerate(cells[1:]) if c == "-")
     else:
         of["S"][int(cells[0])] = [int(c) for c in cells[1:]]
 
@@ -26,11 +28,11 @@ def near(units, size):
 
 
 def packed(widths):
-    """[(从哪个字起, 一串宽)]：中间空一两个的填 0，三个以上一样的写成 宽*几个"""
+    """[(从哪个字起, 一串宽)]：中间空一两个的填 -，三个以上一样的写成 宽*几个"""
     runs = []
     for c in sorted(widths):
         if runs and c - runs[-1][0] - len(runs[-1][1]) < 3:
-            runs[-1][1].extend([0] * (c - runs[-1][0] - len(runs[-1][1])))
+            runs[-1][1].extend(["-"] * (c - runs[-1][0] - len(runs[-1][1])))
             runs[-1][1].append(widths[c])
         else:
             runs.append((c, [widths[c]]))
@@ -48,12 +50,12 @@ for key, of in fonts.items():
     same = name == "Tahoma"
     # 等宽的西文字体，表里没有的字（框线这些）也这么宽
     other = average if name in ("Consolas", "Lucida Console") else 0
-    row = ["T", up, down, widest] if same else ["M", up, down, *of["H"], average, widest, *more, other]
+    row = ["T" if same else "M", up, down, *of["H"], average, widest, *more, other]
     print(*row[:1], name, weight, italic, *row[1:], sep="\t")
     if any(v != (near(up, i), near(down, i)) for i, v in enumerate(of["V"], 4)):
         print("V", " ".join("%d/%d" % v for v in of["V"]), sep="\t")
-    if same:
-        continue
+    if of["N"]:
+        print("N", " ".join(f"{c:x}" for c in sorted(of["N"])), sep="\t")
     like = seen.setdefault(tuple(sorted(widths.items())), key)
     print(*(packed(widths) if like == key else [f"=\t{like}"]), sep="\n")
     for size, row in of["S"].items():

@@ -11,6 +11,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// SystemParametersInfoW(action, uiParam, pvParam, fWinIni)：答 TRUE、FALSE
     pub(super) fn system_parameters(&self, a: &Arguments) -> Status {
         let (action, at) = (a.get(0) as u32, a.get(2));
+        // SystemParametersInfoW：给默认输入语言，不跟着单条线程的 ActivateKeyboardLayout 走。
+        if action == params::SPI_GETDEFAULTINPUTLANG {
+            return self.give_parameter(Answer::Write(self.default_layout().handle().to_le_bytes().to_vec()), at);
+        }
+        // 文档「SystemParametersInfoW」：设置用 uiParam，读回是 BOOL。只记在进程内，不动 Mac。
+        const SPI_SETDRAGFULLWINDOWS: u32 = 0x25;
+        const SPI_GETDRAGFULLWINDOWS: u32 = 0x26;
+        if action == SPI_SETDRAGFULLWINDOWS {
+            self.drag_full.store(a.get(1) as u32 != 0, Ordering::Relaxed);
+            return Status(1);
+        }
+        if action == SPI_GETDRAGFULLWINDOWS {
+            let full = u32::from(self.drag_full.load(Ordering::Relaxed));
+            return self.give_parameter(Answer::Write(full.to_le_bytes().to_vec()), at);
+        }
         if action == params::SPI_SETDOUBLECLICKTIME {
             self.double_click.store(params::double_click_time(a.get(1) as u32), Ordering::Relaxed);
             return Status(1);
@@ -29,10 +44,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         let size = self.parameter_size(action, at);
-        let screen = self.screen.get_or_init(crate::display::screen);
+        let scale = self.caller_scale();
+        let screen = self.screen_at(scale);
         let empty = if action == params::SPI_GETHIGHCONTRAST { self.empty_string() } else { 0 };
         let cx = Context { folded: !base_nt::metrics::new_program(), work: screen.work, pointer: 8, empty };
-        self.give_parameter(params::get(action, size, &cx), at)
+        self.give_parameter(params::get_at(action, size, &cx, 96 * scale as u32), at)
     }
 
     /// SystemParametersInfoForDpi(action, uiParam, pvParam, fWinIni, dpi)

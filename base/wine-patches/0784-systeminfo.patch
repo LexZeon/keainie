@@ -1,0 +1,342 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。systeminfo 的列表、CSV、表格与无表头。
+
+--- a/programs/systeminfo/main.c
++++ b/programs/systeminfo/main.c
+@@ -23,9 +23,64 @@
+ #include "objidl.h"
+ #include "wbemcli.h"
+ 
+-#include "wine/debug.h"
+-
+-WINE_DEFAULT_DEBUG_CHANNEL(systeminfo);
++#include <stdio.h>
++#include <io.h>
++#include <fcntl.h>
++
++/* 微软 systeminfo /FO 和 /NH。列表仍按原方式打印。表格和 CSV 先收齐每列，
++ * 缺项留空，同一项里的多行合在一格。 */
++static enum { LIST, CSV, TABLE } layout;
++static BOOL no_header, failed;
++static WCHAR *cell;
++static size_t label_length;
++
++static void WINAPIV emit( const WCHAR *format, ... )
++{
++    va_list args;
++    WCHAR *text, *value, *new_cell;
++    size_t old, length;
++    int n;
++
++    va_start( args, format );
++    if (layout == LIST)
++    {
++        vfwprintf( stdout, format, args );
++        va_end( args );
++        return;
++    }
++    n = _vscwprintf( format, args );
++    va_end( args );
++    if (n < 0 || n > 1048576 || !(text = malloc( (n + 1) * sizeof(WCHAR) )))
++    {
++        failed = TRUE;
++        return;
++    }
++    va_start( args, format );
++    n = vswprintf( text, n + 1, format, args );
++    va_end( args );
++    if (n < 0) { failed = TRUE; free( text ); return; }
++    value = text;
++    /* Virtual Memory: Max Size 等字段名本身也有冒号。单值项按字段名长度摘掉表头，
++     * 回调项（处理器等）有自己单独的表头。 */
++    if (!cell && label_length && label_length < (size_t)n && text[label_length] == ':')
++        value += label_length + 1;
++    else if (!cell && wcschr( text, ':' )) value = wcschr( text, ':' ) + 1;
++    while (*value == ' ') value++;
++    for (WCHAR *p = value; *p; p++) if (*p == '\r' || *p == '\n') *p = ' ';
++    length = wcslen( value );
++    while (length && value[length - 1] == ' ') length--;
++    old = cell ? wcslen( cell ) : 0;
++    if (length + old > 1048576 || !(new_cell = realloc( cell, (old + length + 2) * sizeof(WCHAR) )))
++        failed = TRUE;
++    else
++    {
++        cell = new_cell;
++        if (old) cell[old++] = ' ';
++        memcpy( cell + old, value, length * sizeof(WCHAR) );
++        cell[old + length] = 0;
++    }
++    free( text );
++}
+ 
+ enum format_flags
+ {
+@@ -60,7 +115,7 @@
+ 
+     while (IEnumWbemClassObject_Skip( iter, WBEM_INFINITE, 1 ) == S_OK) num_cpus++;
+ 
+-    fwprintf( stdout, L"Processor(s):%*s %u Processor(s) Installed.\n", width - wcslen(L"Processor(s)"), L" ", num_cpus );
++    emit( L"Processor(s):%*s %u Processor(s) Installed.\n", width - wcslen(L"Processor(s)"), L" ", num_cpus );
+     IEnumWbemClassObject_Reset( iter );
+ 
+     for (i = 0; i < num_cpus; i++)
+@@ -74,7 +129,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L"%*s[%02u]: %s", width + 2, L" ", i + 1, V_BSTR(&value) );
++        emit( L"%*s[%02u]: %s", width + 2, L" ", i + 1, V_BSTR(&value) );
+         VariantClear( &value );
+ 
+         hr = IWbemClassObject_Get( obj, L"Manufacturer", 0, &value, NULL, NULL );
+@@ -83,7 +138,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L" %s", V_BSTR(&value) );
++        emit( L" %s", V_BSTR(&value) );
+         VariantClear( &value );
+ 
+         hr = IWbemClassObject_Get( obj, L"MaxClockSpeed", 0, &value, NULL, NULL );
+@@ -92,7 +147,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L" ~%u Mhz\n", V_I4(&value) );
++        emit( L" ~%u Mhz\n", V_I4(&value) );
+ 
+         IWbemClassObject_Release( obj );
+     }
+@@ -117,7 +172,7 @@
+ 
+     while (IEnumWbemClassObject_Skip( iter, WBEM_INFINITE, 1 ) == S_OK) num_hotfixes++;
+ 
+-    fwprintf( stdout, L"Hotfix(es):%*s %u Hotfix(es) Installed.\n", width - wcslen(L"Hotfix(es)"), L" ", num_hotfixes );
++    emit( L"Hotfix(es):%*s %u Hotfix(es) Installed.\n", width - wcslen(L"Hotfix(es)"), L" ", num_hotfixes );
+     IEnumWbemClassObject_Reset( iter );
+ 
+     for (i = 0; i < num_hotfixes; i++)
+@@ -131,7 +186,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L"%*s[%02u]: %s\n", width + 2, L" ", i + 1, V_BSTR(&value) );
++        emit( L"%*s[%02u]: %s\n", width + 2, L" ", i + 1, V_BSTR(&value) );
+         VariantClear( &value );
+ 
+         IWbemClassObject_Release( obj );
+@@ -159,7 +214,7 @@
+ 
+     while (IEnumWbemClassObject_Skip( iter, WBEM_INFINITE, 1 ) == S_OK) num_nics++;
+ 
+-    fwprintf( stdout, L"Network Card(s):%*s %u NICs(s) Installed.\n", width - wcslen(L"Network Card(s)"), L" ", num_nics );
++    emit( L"Network Card(s):%*s %u NICs(s) Installed.\n", width - wcslen(L"Network Card(s)"), L" ", num_nics );
+     IEnumWbemClassObject_Reset( iter );
+ 
+     for (i = 0; i < num_nics; i++)
+@@ -173,7 +228,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L"%*s[%02u]: %s\n", width + 2, L" ", i + 1, V_BSTR(&value) );
++        emit( L"%*s[%02u]: %s\n", width + 2, L" ", i + 1, V_BSTR(&value) );
+         VariantClear( &value );
+ 
+         /* FIXME: Connection Name, DHCP Server */
+@@ -184,7 +239,7 @@
+             IWbemClassObject_Release( obj );
+             goto done;
+         }
+-        fwprintf( stdout, L"%*s      DHCP Enabled: %s\n", width + 2, L" ", V_BOOL(&value) ? L"Yes" : L"No" );
++        emit( L"%*s      DHCP Enabled: %s\n", width + 2, L" ", V_BOOL(&value) ? L"Yes" : L"No" );
+ 
+         hr = IWbemClassObject_Get( obj, L"IPAddress", 0, &value, NULL, NULL );
+         if (FAILED( hr ))
+@@ -198,11 +253,11 @@
+             SafeArrayGetUBound( sa, 1, &bound );
+             if (bound >= 0)
+             {
+-                fwprintf( stdout, L"%*s      IP Addresse(es)\n", width + 2, L" " );
++                emit( L"%*s      IP Addresse(es)\n", width + 2, L" " );
+                 for (j = 0; j <= bound; j++)
+                 {
+                     SafeArrayGetElement( sa, &j, &str );
+-                    fwprintf( stdout, L"%*s      [%02u]: %s\n", width + 2, L" ", j + 1, str );
++                    emit( L"%*s      [%02u]: %s\n", width + 2, L" ", j + 1, str );
+                     SysFreeString( str );
+                 }
+             }
+@@ -231,7 +286,7 @@
+     RegQueryValueExW( key_name, L"Display", NULL, NULL, (BYTE *)timezone, &count );
+ 
+ done:
+-    fwprintf( stdout, L"Time Zone:%*s %s\n", width - wcslen(L"Time Zone"), L" ", timezone );
++    emit( L"Time Zone:%*s %s\n", width - wcslen(L"Time Zone"), L" ", timezone );
+     RegCloseKey( key_name );
+     RegCloseKey( key_timezones );
+     RegCloseKey( key_current );
+@@ -284,7 +339,7 @@
+     if (!info->class)
+     {
+         if (info->property)
+-            fwprintf( stdout, L"%s:%*s %s\n", info->item, width - wcslen(info->item), L" ", info->property );
++            emit( L"%s:%*s %s\n", info->item, width - wcslen(info->item), L" ", info->property );
+         else
+             info->callback( services, info->flags, width );
+         return;
+@@ -302,6 +357,8 @@
+         return;
+     }
+ 
++    IWbemClassObject_Release( obj );
++    if (V_VT(&value) != VT_BSTR || !V_BSTR(&value)) { VariantClear( &value ); return; }
+     switch (info->flags)
+     {
+     case FORMAT_DATE:
+@@ -311,39 +368,64 @@
+ 
+         /* assume UTC */
+         memset( &st, 0, sizeof(st) );
+-        swscanf( V_BSTR(&value), L"%04u%02u%02u%02u%02u%02u",
++        swscanf( V_BSTR(&value), L"%4hu%2hu%2hu%2hu%2hu%2hu",
+                  &st.wYear, &st.wMonth, &st.wDay, &st.wHour, &st.wMinute, &st.wSecond );
+         GetDateFormatW( LOCALE_SYSTEM_DEFAULT, 0, &st, NULL, date, ARRAY_SIZE(date) );
+         GetTimeFormatW( LOCALE_SYSTEM_DEFAULT, 0, &st, NULL, time, ARRAY_SIZE(time) );
+-        fwprintf( stdout, L"%s:%*s %s, %s\n", info->item, width - wcslen(info->item), L" ", date, time );
++        emit( L"%s:%*s %s, %s\n", info->item, width - wcslen(info->item), L" ", date, time );
+         break;
+     }
+     case FORMAT_LOCALE:
+     {
+-        UINT32 lcid;
++        UINT32 lcid = 0;
+         WCHAR name[32] = {}, displayname[LOCALE_NAME_MAX_LENGTH] = {};
+ 
+         swscanf( V_BSTR(&value), L"%x", &lcid );
+         LCIDToLocaleName( lcid, name, ARRAY_SIZE(name), 0 );
+         GetLocaleInfoW( lcid, LOCALE_SENGLISHDISPLAYNAME, displayname, ARRAY_SIZE(displayname) );
+-        fwprintf( stdout, L"%s:%*s %s;%s\n", info->item, width - wcslen(info->item), L" ", name, displayname );
++        emit( L"%s:%*s %s;%s\n", info->item, width - wcslen(info->item), L" ", name, displayname );
+         break;
+     }
+     case FORMAT_SIZE:
+     {
+         UINT64 size = 0;
+         swscanf( V_BSTR(&value), L"%I64u", &size );
+-        fwprintf( stdout, L"%s:%*s %I64u MB\n", info->item, width - wcslen(info->item), L" ", size / 1024 );
++        emit( L"%s:%*s %I64u MB\n", info->item, width - wcslen(info->item), L" ", size / 1024 );
+         break;
+     }
+     default:
+-        fwprintf( stdout, L"%s:%*s %s\n", info->item, width - wcslen(info->item), L" ", V_BSTR(&value) );
++        emit( L"%s:%*s %s\n", info->item, width - wcslen(info->item), L" ", V_BSTR(&value) );
+         break;
+     }
+     VariantClear( &value );
+ }
+ 
+-static void output_sysinfo( void )
++static void row( WCHAR **cells, BOOL header )
++{
++    for (unsigned int i = 0; i < ARRAY_SIZE(sysinfo_map); i++)
++    {
++        const WCHAR *label = sysinfo_map[i].item;
++        const WCHAR *value = cells[i] ? cells[i] : L"";
++        const WCHAR *s = header ? label : value;
++        if (layout == TABLE)
++            fwprintf( stdout, L"%-*s ", (int)max(wcslen(label), wcslen(value)), s );
++        else
++        {
++            /* CSV 的双引号写两遍。 */
++            if (i) fputwc( ',', stdout );
++            fputwc( '"', stdout );
++            while (*s)
++            {
++                if (*s == '"') fputwc( '"', stdout );
++                fputwc( *s++, stdout );
++            }
++            fputwc( '"', stdout );
++        }
++    }
++    fputwc( '\n', stdout );
++}
++
++static int output_sysinfo( void )
+ {
+     IWbemLocator *locator;
+     IWbemServices *services = NULL;
+@@ -351,13 +433,14 @@
+     HRESULT hr;
+     BSTR path;
+ 
++    WCHAR *cells[ARRAY_SIZE(sysinfo_map)] = {0};
+     CoInitialize( NULL );
+     CoInitializeSecurity( NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, 0, NULL );
+ 
+     hr = CoCreateInstance( &CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator, (void **)&locator );
+-    if (hr != S_OK) return;
+-
+-    if (!(path = SysAllocString( L"ROOT\\CIMV2" ))) goto done;
++    if (hr != S_OK) { CoUninitialize(); return 1; }
++
++    if (!(path = SysAllocString( L"ROOT\\CIMV2" ))) { failed = TRUE; goto done; }
+     hr = IWbemLocator_ConnectServer( locator, path, NULL, NULL, NULL, 0, NULL, NULL, &services );
+     SysFreeString( path );
+     if (hr != S_OK) goto done;
+@@ -365,25 +448,43 @@
+     for (i = 0; i < ARRAY_SIZE(sysinfo_map); i++) if ((len = wcslen( sysinfo_map[i].item )) > width) width = len;
+     width++;
+ 
+-    for (i = 0; i < ARRAY_SIZE(sysinfo_map); i++) output_item( services, &sysinfo_map[i], width );
++    for (i = 0; i < ARRAY_SIZE(sysinfo_map); i++)
++    {
++        cell = NULL;
++        label_length = sysinfo_map[i].callback ? 0 : wcslen( sysinfo_map[i].item );
++        output_item( services, &sysinfo_map[i], width );
++        cells[i] = cell;
++    }
++    if (layout != LIST && !failed)
++    {
++        if (!no_header) row( cells, TRUE );
++        row( cells, FALSE );
++    }
++    for (i = 0; i < ARRAY_SIZE(sysinfo_map); i++) free( cells[i] );
+ 
+ done:
+     if (services) IWbemServices_Release( services );
+     IWbemLocator_Release( locator );
+     CoUninitialize();
++    return hr != S_OK || failed || ferror( stdout );
+ }
+ 
+ int __cdecl wmain( int argc, WCHAR *argv[] )
+ {
+-    if (argc > 1)
+-    {
+-        int i;
+-        FIXME( "stub:" );
+-        for (i = 0; i < argc; i++) FIXME( " %s", wine_dbgstr_w(argv[i]) );
+-        FIXME( "\n" );
+-        return 0;
+-    }
+-
+-    output_sysinfo();
+-    return 0;
+-}
++    for (int i = 1; i < argc; i++)
++    {
++        if (!wcsicmp( argv[i], L"/nh" )) no_header = TRUE;
++        else if (!wcsicmp( argv[i], L"/fo" ) && ++i < argc)
++        {
++            if (!wcsicmp( argv[i], L"csv" )) layout = CSV;
++            else if (!wcsicmp( argv[i], L"table" )) layout = TABLE;
++            else if (!wcsicmp( argv[i], L"list" )) layout = LIST;
++            else return 1;
++        }
++        else return 1;
++    }
++    if (no_header && layout == LIST) return 1;
++    /* 微软 _setmode，宽字符输出到重定向的文件和管道时写 UTF-8。 */
++    if (_setmode( _fileno( stdout ), _O_U8TEXT ) == -1) return 1;
++    return output_sysinfo();
++}

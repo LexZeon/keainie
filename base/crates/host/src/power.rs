@@ -5,6 +5,7 @@
 //! 头一回有程序要才装进来。进程没了系统自己收回去。
 
 use std::ffi::{c_void, CStr};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use base_nt::power::{ES_AWAYMODE_REQUIRED, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
@@ -74,25 +75,26 @@ pub fn apply(wanted: u32) {
     /// `kIOPMAssertionLevelOn`
     const ON: u32 = 255;
     /// 现在要着的：屏幕、机器（0 是没要）
-    static HELD: Mutex<[u32; 2]> = Mutex::new([0; 2]);
+    // base_nt::power::change 串行通知，进 IOKit 前不拿锁。
+    static HELD: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
     if crate::cocoa::headless() {
         return;
     }
     let want = [wanted & ES_DISPLAY_REQUIRED != 0, wanted & (ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED) != 0];
-    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    for ((held, want), kind) in held.iter_mut().zip(want).zip([DISPLAY, SYSTEM]) {
-        if want == (*held != 0) {
+    for ((held, want), kind) in HELD.iter().zip(want).zip([DISPLAY, SYSTEM]) {
+        let previous = held.load(Ordering::Relaxed);
+        if want == (previous != 0) {
             continue;
         }
         let Some(api) = api() else { return };
         if want {
             let mut id = 0u32;
             if (api.create)(string(api, kind), ON, string(api, NAME), &raw mut id) == 0 {
-                *held = id;
+                held.store(id, Ordering::Relaxed);
             }
         } else {
-            (api.release)(*held);
-            *held = 0;
+            (api.release)(previous);
+            held.store(0, Ordering::Relaxed);
         }
     }
 }

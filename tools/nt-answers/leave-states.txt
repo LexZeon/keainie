@@ -99,6 +99,10 @@ CoInitialize 以后睡着||com sleep|0 - 马上 没说 没存 走了|0 - 马上 
 启动画面关了，睡着等子进程，它走了再存盘，子进程开着窗口||show drop kid kwait save:4 + show stay|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|0 - 马上 没说 存完 走了|-|-
 启动画面关了，睡着等子进程，它走了再存盘，子进程没有窗口||show drop kid kwait save:4 + sleep|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|-|-
 启动画面关了，睡着等子进程，它走了再存盘，子进程没有窗口、在存盘||show drop kid kwait save:4 + save:8|2 silent 等了 没说 存完 走了|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|-|-
+存盘帮手，窗口程序先走，停两回||show drop kid + save:18||||||2 silent 还在 没说 / 0 - * 没说 没存、子进程存完 走了
+存盘帮手，窗口程序先走，写完后睡着||show drop kid + save:2 sleep|0 - * 没说 没存、子进程存完 走了
+父程序晚开窗先走，帮手存盘，停两回||kid show drop + save:18||||||2 silent 还在 没说 / 0 - * 没说 没存、子进程存完 走了
+父程序晚开窗先走，帮手存盘，写完后睡着||kid show drop + save:2 sleep|0 - * 没说 没存、子进程存完 走了
 启动画面关了，一边取消息一边等子进程，它走了再存盘||show drop kid kmwait save:4 + hidden stay|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|-|-
 从来藏着，一边取消息一边等子进程，它走了再存盘||hidden kid kmwait save:4 + hidden stay|0 - 等了 说过 存完 走了|0 - 等了 说过 存完 走了|0 - 等了 说过 存完 走了|-|-
 启动画面关了，睡着等子进程，它也这样等着它开的||show drop kid kwait save:2 + show drop kid kwait save:2 + hidden stay|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|0 - 等了 没说 存完 走了|-|-

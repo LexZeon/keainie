@@ -1,0 +1,131 @@
+From: Keainie contributors
+Subject: [PATCH] 让程序在派消息和确认选择时也能关闭文件框
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/include/wine/keainie_panel.h
++++ b/include/wine/keainie_panel.h
+@@ -50,7 +50,7 @@
+ }
+
+ /* 0 沿用原对话框，2 取消，3 成功。output 的所有权交给调用方。 */
+-static DWORD kp_show(struct kp_request *req, HWND owner, WCHAR **output)
++static DWORD kp_show_until(struct kp_request *req, HWND owner, WCHAR **output, const BOOL *closed)
+ {
+     HWND focus = GetFocus(), root = owner ? GetAncestor(owner, GA_ROOT) : NULL;
+     /* 微软 EnableWindow、SendMessage、GetWindowThreadProcessId。禁用和恢复都同步发消息。
+@@ -71,7 +71,8 @@
+     while (req->status == 1)
+     {
+         req->op = 1;
+-        if (owner && (!IsWindow(owner) || !IsWindow(root))) req->op = 2;
++        if ((closed && __atomic_load_n(closed, __ATOMIC_ACQUIRE)) ||
++            (owner && (!IsWindow(owner) || !IsWindow(root)))) req->op = 2;
+         if (!kp_send(req) || req->op == 2) { req->status = 2; break; }
+         if (req->status != 1) break;
+         MsgWaitForMultipleObjectsEx(0, NULL, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+@@ -87,6 +88,7 @@
+             }
+             TranslateMessage(&msg);
+             DispatchMessageW(&msg);
++            if (closed && __atomic_load_n(closed, __ATOMIC_ACQUIRE)) break;
+         }
+     }
+     if (disable && IsWindow(root))
+@@ -99,4 +101,9 @@
+     else free((void *)(ULONG_PTR)req->output);
+     return req->status;
+ }
++
++static inline DWORD kp_show(struct kp_request *req, HWND owner, WCHAR **output)
++{
++    return kp_show_until(req, owner, output, NULL);
++}
+ #endif
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -147,7 +147,8 @@
+
+     GUID client_guid;
+
+-    BOOL explicit_default, need_windows, panel_active;
++    BOOL explicit_default, need_windows, panel_active, panel_closed;
++    HRESULT panel_hr;
+     HANDLE user_actctx;
+ } FileDialogImpl;
+
+@@ -2571,6 +2572,7 @@
+         IFileDialogEvents_AddRef(events);
+         hr = IFileDialogEvents_OnFileOk(events, (IFileDialog *)&This->IFileDialog2_iface);
+         IFileDialogEvents_Release(events);
++        if (__atomic_load_n(&This->panel_closed, __ATOMIC_ACQUIRE)) return S_FALSE;
+         if (hr != S_OK && hr != E_NOTIMPL) return hr;
+     }
+     return S_OK;
+@@ -2615,7 +2617,8 @@
+                 for (i = 0; i < This->filterspec_count; i++)
+                     if (!kp_add(&req, This->filterspecs[i].pszName) ||
+                         !kp_add(&req, This->filterspecs[i].pszSpec)) break;
+-                if (i == This->filterspec_count) status = kp_show(&req, owner, &names);
++                if (i == This->filterspec_count)
++                    status = kp_show_until(&req, owner, &names, &This->panel_closed);
+             }
+             free((void *)(ULONG_PTR)req.input);
+         }
+@@ -2624,6 +2627,12 @@
+         tried = TRUE;
+         if (This->psia_results) IShellItemArray_Release(This->psia_results);
+         This->psia_results = NULL;
++        if (__atomic_load_n(&This->panel_closed, __ATOMIC_ACQUIRE))
++        {
++            free(names);
++            *result = This->panel_hr;
++            return TRUE;
++        }
+         if (!names) return TRUE;
+         if (req.index && req.index <= This->filterspec_count)
+         {
+@@ -2633,10 +2642,16 @@
+         hr = panel_results(This, names);
+         free(names);
+         if (FAILED(hr)) { *result = hr; return TRUE; }
+-        if (panel_file_ok(This) == S_OK) { *result = S_OK; return TRUE; }
++        hr = panel_file_ok(This);
++        if (__atomic_load_n(&This->panel_closed, __ATOMIC_ACQUIRE))
++        {
++            *result = This->panel_hr;
++            if (SUCCEEDED(*result)) return TRUE;
++        }
++        else if (hr == S_OK) { *result = S_OK; return TRUE; }
+         IShellItemArray_Release(This->psia_results);
+         This->psia_results = NULL;
+-        if (owner && !IsWindow(owner)) return TRUE;
++        if (__atomic_load_n(&This->panel_closed, __ATOMIC_ACQUIRE) || (owner && !IsWindow(owner))) return TRUE;
+     }
+ }
+
+@@ -2651,6 +2666,7 @@
+         HRESULT result;
+         BOOL handled;
+         if (This->panel_active || This->dlg_hwnd) return E_UNEXPECTED;
++        This->panel_closed = FALSE;
+         This->panel_active = TRUE;
+         IFileDialog2_AddRef(iface);
+         handled = panel_show(This, hwndOwner, &result);
+@@ -3020,7 +3036,14 @@
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
+     TRACE("%p (0x%08lx)\n", This, hr);
+
+-    if(This->dlg_hwnd)
++    /* 微软 IFileDialog::Close。Show 要答调用方给的结果，不能再收下这次选择。
++     * 派消息和 OnFileOk 都能重入这里，交还给开面板的线程撤销自己的请求。 */
++    if (This->panel_active)
++    {
++        This->panel_hr = hr;
++        __atomic_store_n(&This->panel_closed, TRUE, __ATOMIC_RELEASE);
++    }
++    else if(This->dlg_hwnd)
+         EndDialog(This->dlg_hwnd, hr);
+
+     return S_OK;

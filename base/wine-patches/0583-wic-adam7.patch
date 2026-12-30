@@ -1,0 +1,157 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按七遍扫描取大幅隔行 PNG 的矩形
+
+依据和复测见 docs/research/wicadam.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -44,7 +44,9 @@
+     png_infop header;
+     UINT next_row;
+     ULONGLONG position;
+-    BOOL failed;
++    BOOL failed, adam7;
++    BYTE *band;
++    UINT band_y, band_height;
+     BYTE *color_profile;
+     DWORD color_profile_len;
+ };
+@@ -83,7 +85,7 @@
+     png_colorp png_palette;
+     int num_palette;
+     int i;
+-    UINT image_size;
++    UINT image_size, threshold;
+     png_bytep *volatile row_pointers=NULL;
+     png_charp cp_name;
+     png_bytep cp_profile;
+@@ -298,12 +300,14 @@
+         This->decoder_frame.num_colors = 0;
+     }
+ 
+-    /* PNG 非隔行图逐行解滤波，CopyPixels 只需保留当前行。
+-     * 本地限制整图展开 1 GiB，单行和小图仍按原预算。 */
+-    if (This->decoder_frame.bpp >= 8 && !png_get_interlace_type(png_ptr, info_ptr) &&
++    /* PNG Adam7：隔行图分七遍才能拼出一行，能整图存下的仍只解一次。
++     * 大图沿用 1 GiB 展开上限，单行仍受 WIC_DECODE_LIMIT 限制。 */
++    This->adam7 = png_get_interlace_type(png_ptr, info_ptr) == PNG_INTERLACE_ADAM7;
++    threshold = This->adam7 ? WIC_DECODE_LIMIT : 16u * 1024 * 1024;
++    if (This->decoder_frame.bpp >= 8 &&
+         fits_image(This->decoder_frame.width, 1, This->decoder_frame.bpp, 1) &&
+         (ULONGLONG)This->decoder_frame.width * This->decoder_frame.height *
+-            (This->decoder_frame.bpp / 8) > 16u * 1024 * 1024)
++            (This->decoder_frame.bpp / 8) > threshold)
+     {
+         This->stride = This->decoder_frame.width * (This->decoder_frame.bpp / 8);
+         if (This->decoder_frame.height > (1u << 30) / This->stride)
+@@ -402,6 +406,49 @@
+     return WINCODEC_ERR_PALETTEUNAVAILABLE;
+ }
+ 
++/* PNG Adam7 的每一遍都是一张小图。按 libpng 公开的 PNG_PASS_* 取原坐标，
++ * 不展开隔行，跳过不相交的行。CopyPixels 只写矩形里的点，不读目标或改行尾。 */
++static void png_read_adam7(struct png_decoder *png, const WICRect *rect, UINT stride, BYTE *buffer)
++{
++    UINT pass, row, pixel = png->decoder_frame.bpp / 8;
++    UINT left = rect->X, right = left + rect->Width, top = rect->Y, bottom = top + rect->Height;
++
++    for (pass = 0; pass < PNG_INTERLACE_ADAM7_PASSES; ++pass)
++    {
++        UINT rows = PNG_PASS_ROWS(png->decoder_frame.height, pass);
++        UINT start = PNG_PASS_START_COL(pass), step = PNG_PASS_COL_OFFSET(pass);
++        UINT first = left > start ? (left - start + step - 1) / step : 0;
++
++        if (start >= png->decoder_frame.width) continue;
++        for (row = 0; row < rows; ++row)
++        {
++            UINT y = PNG_ROW_FROM_PASS_ROW(row, pass), x, col;
++            BYTE *dst;
++
++            if (y < top || y >= bottom)
++            {
++                png_read_row(png->rows, NULL, NULL);
++                continue;
++            }
++            dst = buffer + (y - top) * stride;
++            png_read_row(png->rows, png->image_bits, NULL);
++            if (step == 1)
++                memcpy(dst, png->image_bits + left * pixel, rect->Width * pixel);
++            else
++                for (col = first, x = start + first * step; x < right; ++col, x += step)
++                    memcpy(dst + (x - left) * pixel, png->image_bits + col * pixel, pixel);
++        }
++    }
++    png->next_row = png->decoder_frame.height;
++}
++
++static HRESULT png_copy_band(struct png_decoder *png, WICRect rect, UINT stride, UINT size, BYTE *buffer)
++{
++    rect.Y -= png->band_y;
++    return copy_pixels(png->decoder_frame.bpp, png->band, png->decoder_frame.width, png->band_height,
++                       png->stride, &rect, stride, size, buffer);
++}
++
+ static HRESULT CDECL png_decoder_copy_pixels(struct decoder *iface, UINT frame,
+     const WICRect *prc, UINT stride, UINT buffersize, BYTE *buffer)
+ {
+@@ -411,6 +458,9 @@
+     {
+         UINT pixel = This->decoder_frame.bpp / 8;
+         if (This->failed) return WINCODEC_ERR_BADIMAGE;
++        if (This->adam7 && prc->Y >= This->band_y &&
++            prc->Y + prc->Height <= This->band_y + This->band_height)
++            return png_copy_band(This, *prc, stride, buffersize, buffer);
+         if (prc->Y < This->next_row)
+         {
+             /* 回读时重新应用同一套颜色变换；流的内容可能已变，先核对布局。 */
+@@ -420,7 +470,7 @@
+             if (FAILED(hr)) return hr;
+             free(fresh.color_profile);
+             free(fresh.image_bits);
+-            if (!fresh.rows || fresh.stride != This->stride ||
++            if (!fresh.rows || fresh.stride != This->stride || fresh.adam7 != This->adam7 ||
+                 fresh.decoder_frame.height != This->decoder_frame.height ||
+                 !IsEqualGUID(&fresh.decoder_frame.pixel_format, &This->decoder_frame.pixel_format))
+             {
+@@ -436,6 +486,30 @@
+         if (FAILED(stream_seek(This->stream, This->position, STREAM_SEEK_SET, NULL))) return E_FAIL;
+         This->failed = TRUE;
+         if (setjmp(png_jmpbuf(This->rows))) return WINCODEC_ERR_BADIMAGE;
++        if (This->adam7)
++        {
++            /* WIC 转换器分批取行。顺带留最多 16 MiB 的整行，七遍读完才公布。
++             * 超过预算或分配失败时直接拼到调用者的矩形。 */
++            UINT lines = (16u * 1024 * 1024) / This->stride;
++            This->band_height = 0;
++            if (prc->Height <= lines)
++            {
++                if (!This->band) This->band = malloc(lines * This->stride);
++                if (This->band)
++                {
++                    WICRect band = {0, prc->Y, This->decoder_frame.width,
++                                    min(lines, This->decoder_frame.height - prc->Y)};
++                    png_read_adam7(This, &band, This->stride, This->band);
++                    This->band_y = band.Y;
++                    This->band_height = band.Height;
++                    This->failed = FALSE;
++                    return png_copy_band(This, *prc, stride, buffersize, buffer);
++                }
++            }
++            png_read_adam7(This, prc, stride, buffer);
++            This->failed = FALSE;
++            return S_OK;
++        }
+         while (This->next_row < prc->Y + prc->Height)
+         {
+             png_read_row(This->rows, This->image_bits, NULL);
+@@ -546,6 +620,7 @@
+     struct png_decoder *This = impl_from_decoder(iface);
+ 
+     if (This->rows) png_destroy_read_struct(&This->rows, &This->header, NULL);
++    free(This->band);
+     free(This->image_bits);
+     free(This->color_profile);
+     free(This);

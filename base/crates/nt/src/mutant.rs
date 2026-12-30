@@ -193,7 +193,12 @@ impl Mutant {
         }
     }
     fn changed(&self) {
-        crate::wait::changed_at(crate::wait::key_of(self));
+        // 文档「Mutex Objects」：最后一次放开才轮到下一条。共用的照 ADR 0288 通知。
+        if self.is_shared() {
+            crate::wait::changed_at(crate::wait::key_of(self));
+        } else {
+            crate::wait::released(crate::wait::key_of(self));
+        }
         if let Some(link) = &self.link {
             link.shelf.changed();
         }

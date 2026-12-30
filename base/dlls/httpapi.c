@@ -9,7 +9,7 @@
  * 请求队列的句柄是底座的 `\\.\KeainieParked`（base/crates/host/src/parked.rs）：完成端口、事件、CancelIoEx 都是它的事，
  * 这里只管什么时候做完、答什么。没给 OVERLAPPED 的就在那条线程上等。
  *
- * 没做的：https（地址登记得上，不听）、几个进程合用一个队列、替程序核对用户名密码、存着常用的回答（HttpAddFragmentToCache）。 */
+ * 没做的：https（地址登记得上，不听）、几个进程从同一队列取请求、替程序核对用户名密码、存着常用的回答（HttpAddFragmentToCache）。 */
 #define HTTPAPI_LINKAGE_EXPORT
 #define _WIN32_WINNT 0x0A00
 #include <winsock2.h>
@@ -53,9 +53,10 @@ typedef struct Wait { struct Wait *next; ULONGLONG number; BYTE *at; ULONG room,
 typedef struct Queue {
     struct Queue *next;
     HANDLE handle;
-    WCHAR *name;
+    HANDLE mapping;
+    LONG local, *length;
     Wait *waiting;
-    ULONG most, ready, verbosity;
+    ULONG ready, verbosity;
     int off, down;  /* down：HttpShutdownRequestQueue 过了 */
     struct Group *own;  /* 1.0 版的：一个句柄管到底 */
     IO_STATUS_BLOCK watch;  /* 程序只拿 CloseHandle 关了的，靠它知道 */
@@ -226,6 +227,8 @@ static ULONG leave(Call *c, ULONG r)
     }
     return r;
 }
+
+static ULONG queue_length(Queue *q);
 
 /* ---- 找 ---- */
 
@@ -605,7 +608,7 @@ static void begin(Connection *c, int length)
     for (i = 0; i < r->head.query.length; i++) r->cooked[n++] = (BYTE)r->head.query.at[i];
     r->cooked[n] = 0;
     r->cooked_length = n;
-    if (!bad && url->group->queue->ready >= url->group->queue->most) bad = UNAVAILABLE;
+    if (!bad && url->group->queue->ready >= queue_length(url->group->queue)) bad = UNAVAILABLE;
     if (bad) { free(r->cooked); free(r->text); free(r); refuse(c, bad, 0); return; }
     r->id = ++numbers;
     r->queue = url->group->queue;
@@ -761,14 +764,22 @@ static void watch_queue(Queue *q)
     SetEvent(wake);
 }
 
-static SOCKET bound_to(int family, const SOCKADDR *at, int size)
+/* httpd.c 的 taken、takes。只听回环时，留给 Mac 占位的全地址套接字不独占，
+ * 由真正监听的那一个在底座里独占整个端口。控制码见 base_nt::socket::BIND_LOOPBACK。 */
+#define BIND_LOOPBACK (0x12u << 16 | 402u << 2)
+enum Binding { HOLD, LOCAL_ONLY, EVERYWHERE };
+static SOCKET bound_to(int family, const SOCKADDR *at, int size, enum Binding how)
 {
     int yes = 1;
     SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return s;
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&yes, sizeof(yes));
+    if (how != HOLD && setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&yes, sizeof(yes))) goto failed;
     if (family == AF_INET6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&yes, sizeof(yes));
-    if (!bind(s, at, size)) return s;
+    if (how == LOCAL_ONLY) {
+        IO_STATUS_BLOCK io;
+        if (!NtDeviceIoControlFile((HANDLE)s, NULL, NULL, NULL, &io, BIND_LOOPBACK, (void *)at, size, NULL, 0)) return s;
+    } else if (!bind(s, at, size)) return s;
+failed:
     closesocket(s);
     return INVALID_SOCKET;
 }
@@ -783,13 +794,16 @@ static int listen_on(Listener *l, int family, int loops)
     at.ss_family = (short)family;
     if (six) a6->sin6_port = htons((USHORT)l->port); else a->sin_port = htons((USHORT)l->port);
     if (loops) {
-        l->holds[six] = bound_to(family, (SOCKADDR *)&at, size);
+        l->holds[six] = bound_to(family, (SOCKADDR *)&at, size, HOLD);
         if (l->holds[six] == INVALID_SOCKET) return 0;
         if (six) a6->sin6_addr = in6addr_loopback; else a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     }
-    s = bound_to(family, (SOCKADDR *)&at, size);
-    if (s == INVALID_SOCKET) return 0;
-    if (listen(s, SOMAXCONN) || WSAEventSelect(s, wake, FD_ACCEPT)) { closesocket(s); return 0; }
+    s = bound_to(family, (SOCKADDR *)&at, size, loops ? LOCAL_ONLY : EVERYWHERE);
+    if (s == INVALID_SOCKET || listen(s, SOMAXCONN) || WSAEventSelect(s, wake, FD_ACCEPT)) {
+        if (s != INVALID_SOCKET) closesocket(s);
+        if (loops) { closesocket(l->holds[six]); l->holds[six] = INVALID_SOCKET; }
+        return 0;
+    }
     l->sockets[six] = s;
     return 1;
 }
@@ -933,18 +947,63 @@ static void close_group(Group *g)
     *from = g->next;
     free(g);
 }
-static Queue *new_queue(const WCHAR *name)
+/* HttpCreateRequestQueue、httpd.c 的 named 和 httpqueue.c：同名队列共用长度，各自关句柄。
+ * CreateFileMappingW 建的匿名页初值是零。把默认的 1000 存成零，免得刚打开的一方
+ * 赶在创建者填初值以前写入，随后丢掉那次设置。只共享一个 LONG，不共享进程里的地址。 */
+#define DEFAULT_LENGTH 1000u
+static ULONG queue_length(Queue *q)
 {
-    Queue *q = calloc(1, sizeof(*q));
-    HANDLE h;
-    if (!q) return NULL;
-    h = CreateFileW(L"\\\\.\\KeainieParked", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
-    if (h == INVALID_HANDLE_VALUE) { free(q); return NULL; }
-    if (name && (q->name = malloc((lstrlenW(name) + 1) * sizeof(WCHAR)))) lstrcpyW(q->name, name);
-    q->handle = h; q->most = 1000; q->next = queues;
+    return (ULONG)InterlockedCompareExchange(q->length, 0, 0) ^ DEFAULT_LENGTH;
+}
+static ULONG share_length(Queue *q, const WCHAR *name, int existing)
+{
+    static const WCHAR prefix[] = L"Keainie.HttpQueue.";
+    WCHAR *key;
+    ULONG error;
+    size_t n = lstrlenW(name);
+    key = malloc(sizeof(prefix) + n * sizeof(WCHAR));
+    if (!key) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(key, prefix, sizeof(prefix));
+    memcpy(key + ARRAYSIZE(prefix) - 1, name, (n + 1) * sizeof(WCHAR));
+    CharUpperBuffW(key + ARRAYSIZE(prefix) - 1, n);
+    if (existing) q->mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, key);
+    else q->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LONG), key);
+    error = GetLastError();
+    free(key);
+    if (!q->mapping) return error;
+    if (!existing && error == ERROR_ALREADY_EXISTS) return error;
+    q->length = MapViewOfFile(q->mapping, FILE_MAP_WRITE, 0, 0, sizeof(LONG));
+    return q->length ? 0 : GetLastError();
+}
+
+static ULONG new_queue(const WCHAR *name, int existing, Queue **result)
+{
+    Queue *q, *next;
+    ULONG error = 0;
+    /* 程序也能用 CloseHandle 直接关。再开同名队列以前，先放下已经关掉的那份映射。 */
+    if (name) for (q = queues; q; q = next) {
+        next = q->next;
+        if (q->mapping) still_open(q);
+    }
+    q = calloc(1, sizeof(*q));
+    if (!q) return ERROR_NOT_ENOUGH_MEMORY;
+    if (name) error = share_length(q, name, existing);
+    else q->length = &q->local;
+    if (error) goto failed;
+    q->handle = CreateFileW(L"\\\\.\\KeainieParked", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (q->handle == INVALID_HANDLE_VALUE) { error = GetLastError(); goto failed; }
+    q->next = queues;
     queues = q;
     watch_queue(q);
-    return q;
+    *result = q;
+    return 0;
+failed:
+    if (q->mapping) {
+        if (q->length) UnmapViewOfFile(q->length);
+        CloseHandle(q->mapping);
+    }
+    free(q);
+    return error;
 }
 /* 队列没了：等着的撤掉，它手上的连接断开，地址还在组里、谁也不接 */
 static void close_queue(Queue *q, int handle_too)
@@ -960,7 +1019,7 @@ static void close_queue(Queue *q, int handle_too)
     *from = q->next;
     /* 挂着的、盯着的那个，关句柄的时候底座都撤掉；写进 q 的那一下在关完以前 */
     if (handle_too) CloseHandle(q->handle);
-    free(q->name);
+    if (q->mapping) { UnmapViewOfFile(q->length); CloseHandle(q->mapping); }
     free(q);
 }
 
@@ -1065,15 +1124,12 @@ ULONG WINAPI HttpCreateRequestQueue(HTTPAPI_VERSION version, const WCHAR *name, 
     if (!good_version(version)) return ERROR_REVISION_MISMATCH;
     if (!handle || flags & ~3u) return ERROR_INVALID_PARAMETER;
     enter();
-    for (q = queues; q && name; q = q->next) if (q->name && same_wide(q->name, -1, name, -1)) break;
-    if (!name) q = NULL;
-    if (flags & OPEN_NAMED) {
-        /* 打开有名字的：别的进程的看不到（文件开头） */
-        if (!q) r = ERROR_FILE_NOT_FOUND;
-        else if (!DuplicateHandle(GetCurrentProcess(), q->handle, GetCurrentProcess(), handle, 0, FALSE, DUPLICATE_SAME_ACCESS)) r = GetLastError();
-    } else if (q) r = ERROR_ALREADY_EXISTS;
-    else if (!(q = new_queue(name))) r = ERROR_NOT_ENOUGH_MEMORY;
-    else { *handle = q->handle; if (security && security->bInheritHandle) SetHandleInformation(q->handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT); }
+    if (!name && (flags & OPEN_NAMED)) r = ERROR_FILE_NOT_FOUND;
+    else r = new_queue(name, flags & OPEN_NAMED, &q);
+    if (!r) {
+        *handle = q->handle;
+        if (security && security->bInheritHandle) SetHandleInformation(q->handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
     return leave(NULL, r);
 }
 ULONG WINAPI HttpCloseRequestQueue(HANDLE handle)
@@ -1094,10 +1150,12 @@ ULONG WINAPI HttpShutdownRequestQueue(HANDLE handle)
 ULONG WINAPI HttpCreateHttpHandle(HANDLE *handle, ULONG reserved)
 {
     Queue *q;
+    ULONG error;
     if (!handle || reserved) return ERROR_INVALID_PARAMETER;
     enter();
-    if ((q = new_queue(NULL)) != NULL) { *handle = q->handle; if ((q->own = new_group(0)) != NULL) q->own->queue = q; }
-    return leave(NULL, q ? 0 : ERROR_NOT_ENOUGH_MEMORY);
+    error = new_queue(NULL, 0, &q);
+    if (!error) { *handle = q->handle; if ((q->own = new_group(0)) != NULL) q->own->queue = q; }
+    return leave(NULL, error);
 }
 ULONG WINAPI HttpAddUrl(HANDLE handle, const WCHAR *url, void *reserved)
 {
@@ -1330,7 +1388,7 @@ ULONG WINAPI HttpQueryRequestQueueProperty(HANDLE handle, HTTP_SERVER_PROPERTY p
     (void)reserved; (void)more;
     enter();
     if (!(q = queue_of(handle))) return leave(NULL, ERROR_INVALID_HANDLE);
-    if (property == HttpServerQueueLengthProperty) value = q->most;
+    if (property == HttpServerQueueLengthProperty) value = queue_length(q);
     else if (property == HttpServerStateProperty) value = q->off ? HttpEnabledStateInactive : HttpEnabledStateActive;
     else if (property == HttpServer503VerbosityProperty) value = q->verbosity;
     else return leave(NULL, ERROR_INVALID_PARAMETER);
@@ -1344,7 +1402,7 @@ ULONG WINAPI HttpSetRequestQueueProperty(HANDLE handle, HTTP_SERVER_PROPERTY pro
     if (!(q = queue_of(handle))) return leave(NULL, ERROR_INVALID_HANDLE);
     if (property != HttpServerQueueLengthProperty && property != HttpServerStateProperty && property != HttpServer503VerbosityProperty) return leave(NULL, ERROR_INVALID_PARAMETER);
     if (!in || size < sizeof(ULONG)) return leave(NULL, ERROR_INSUFFICIENT_BUFFER);
-    if (property == HttpServerQueueLengthProperty) q->most = *(ULONG *)in;
+    if (property == HttpServerQueueLengthProperty) InterlockedExchange(q->length, *(ULONG *)in ^ DEFAULT_LENGTH);
     else if (property == HttpServerStateProperty) q->off = *(HTTP_ENABLED_STATE *)in == HttpEnabledStateInactive;
     else q->verbosity = *(ULONG *)in;
     return leave(NULL, 0);
@@ -1410,7 +1468,27 @@ ULONG WINAPI HttpQueryServiceConfiguration(HANDLE service, HTTP_SERVICE_CONFIG_I
     return ERROR_FILE_NOT_FOUND;
 }
 ULONG WINAPI HttpFlushResponseCache(HANDLE handle, const WCHAR *url, ULONG flags, OVERLAPPED *over) { (void)handle; (void)url; (void)flags; (void)over; return ERROR_FILE_NOT_FOUND; }
-ULONG WINAPI HttpAddFragmentToCache(HANDLE handle, const WCHAR *url, HTTP_DATA_CHUNK *chunk, HTTP_CACHE_POLICY *policy, OVERLAPPED *over) { (void)handle; (void)url; (void)chunk; (void)policy; (void)over; return ERROR_NOT_SUPPORTED; }
-ULONG WINAPI HttpReadFragmentFromCache(HANDLE handle, const WCHAR *url, HTTP_BYTE_RANGE *range, void *out, ULONG room, ULONG *got, OVERLAPPED *over) { (void)handle; (void)url; (void)range; (void)out; (void)room; (void)got; (void)over; return ERROR_FILE_NOT_FOUND; }
+/* httpcache.c：没登记 URL 时添加答 87。已登记的地址还没测过，仍报不支持。 */
+ULONG WINAPI HttpAddFragmentToCache(HANDLE handle, const WCHAR *url, HTTP_DATA_CHUNK *chunk, HTTP_CACHE_POLICY *policy, OVERLAPPED *over)
+{
+    Queue *q;
+    Url *u;
+    (void)url; (void)chunk; (void)policy; (void)over;
+    enter();
+    if (!(q = queue_of(handle))) return leave(NULL, ERROR_INVALID_HANDLE);
+    for (u = urls; u; u = u->next)
+        if (u->group->queue == q) return leave(NULL, ERROR_NOT_SUPPORTED);
+    return leave(NULL, ERROR_INVALID_PARAMETER);
+}
+
+/* httpcache.c 的 missing：同步读不到时写回零字节，缓冲区不动。 */
+ULONG WINAPI HttpReadFragmentFromCache(HANDLE handle, const WCHAR *url, HTTP_BYTE_RANGE *range, void *out, ULONG room, ULONG *got, OVERLAPPED *over)
+{
+    (void)url; (void)range; (void)out; (void)room;
+    enter();
+    if (!queue_of(handle)) return leave(NULL, ERROR_INVALID_HANDLE);
+    if (!over && got) *got = 0;
+    return leave(NULL, ERROR_PATH_NOT_FOUND);
+}
 ULONG WINAPI HttpReceiveClientCertificate(HANDLE handle, HTTP_CONNECTION_ID id, ULONG flags, HTTP_SSL_CLIENT_CERT_INFO *info, ULONG size, ULONG *got, OVERLAPPED *over) { (void)handle; (void)id; (void)flags; (void)info; (void)size; (void)got; (void)over; return ERROR_NOT_FOUND; }
 ULONG WINAPI HttpWaitForDemandStart(HANDLE handle, OVERLAPPED *over) { (void)handle; (void)over; return ERROR_NOT_SUPPORTED; }

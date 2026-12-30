@@ -220,6 +220,7 @@ fn check_panels(title: &[u16], style: u64) -> Result<(), String> {
     let window = new()?;
     let area = |left, top, right, bottom| Rect { left, top, right, bottom };
     let at = |window: &std::sync::Arc<cocoa::Window>, area, seen: &[Rect], depth| Spot {
+        scale: 1,
         window: std::sync::Arc::downgrade(window),
         area,
         seen: seen.to_vec(),

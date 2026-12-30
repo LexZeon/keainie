@@ -1,0 +1,12 @@
+OpenLink/65_1_3	c0000022 io=c0000022 src=N doc=O held=O after=O
+OpenLink/65_1_7	c0000022 io=c0000022 src=N doc=O held=O after=O
+OpenLink/65_3_3	c0000043 io=c0000043 src=N doc=O held=O after=O
+OpenLink/65_3_7	00000000 io=00000000 src=- doc=N held=O after=N
+OpenLink/72_1_3	c0000022 io=c0000022 src=N doc=O held=O after=O
+OpenLink/72_1_7	c0000022 io=c0000022 src=N doc=O held=O after=O
+OpenLink/72_3_3	c0000043 io=c0000043 src=N doc=O held=O after=O
+OpenLink/72_3_7	00000000 io=00000000 src=N doc=N held=O after=N
+LinkShare/11_1_7	c0000022 io=c0000022:0 held=Y x=X y=Y
+LinkShare/11_1_3	c0000022 io=c0000022:0 held=Y x=X y=Y
+LinkShare/72_1_3	c0000022 io=c0000022:0 held=Y x=X y=Y
+LinkShare/72_3_3	c0000043 io=c0000043:0 held=Y x=X y=Y

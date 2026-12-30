@@ -46,6 +46,88 @@ private struct PendingOutputLine {
     }
 }
 
+/// ADR 0395：只解协议中约定的字段。诊断重新拼，不能直接复制事件、报错、日志或可替换的译文。
+struct Recovery: Decodable, Equatable {
+    enum Kind: String, Decodable {
+        case download, space, install, exit, component, arch, environment, update, launcher, list, check
+        case rosetta, verify, helper, file
+
+        // 只允许下面两条只读命令。程序输出、译文、环境名和安装命令都不当参数。
+        var inspection: [String]? {
+            switch self {
+            case .environment: return ["env", "list"]
+            case .component, .install, .check: return ["doctor"]
+            default: return nil
+            }
+        }
+    }
+
+    static let rosettaCommand = "softwareupdate --install-rosetta"
+
+    /// ADR 0057、0395：成功的预览也可能留下光盘。只提示本次挂上的那一张，不动原先的盘。
+    static func discWarning(_ plan: [String: Any], stderr: String) -> String? {
+        guard plan["kind"] as? String == "iso", let disc = plan["disc"] as? [String: Any],
+              disc["newly_mounted"] as? Bool == true, let line = stderr.split(separator: "\n").last,
+              let item = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              item["event"] as? String == "disc_eject_failed" else { return nil }
+        return tr("recovery.eject")
+    }
+
+    /// ADR 0047、0061、0107：退出成功也要有可用的计划。缺环境或确认依据时不启动。
+    static func plan(_ reply: (Int32, String, String), withDocument: Bool = false) -> [String: Any]? {
+        guard reply.0 == 0,
+              let plan = try? JSONSerialization.jsonObject(with: Data(reply.1.utf8)) as? [String: Any],
+              let kind = plan["kind"] as? String, !kind.isEmpty,
+              let env = plan["env"] as? String, let state = plan["env_state"] as? String,
+              let reason = plan["reason"] as? String, !reason.isEmpty else { return nil }
+        if withDocument {
+            guard ["exe", "lnk"].contains(kind), plan["document"] is String else { return nil }
+        }
+        if kind == "reg" {
+            guard plan["registry"] is [String: Any], env.isEmpty ? state == "choose" : state == "existing" else { return nil }
+        } else {
+            guard !env.isEmpty, state == "create" ? reason == "new" : state == "existing" else { return nil }
+        }
+        return plan
+    }
+
+    /// ADR 0395：只有预览失败时读 stderr 最后一行。老 CLI 的普通错误原样保留。
+    static func preview(_ reply: (Int32, String, String)) -> (problem: Recovery?, detail: String) {
+        let raw = reply.2.isEmpty ? reply.1 : reply.2
+        let detail = Texts.shared.withoutErrorPrefix(raw)
+        if reply.0 == -1 { return (Recovery(kind: .helper, code: nil), detail) }
+        guard reply.0 != 0, let line = raw.split(separator: "\n").last,
+              let item = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              item["event"] as? String == "recovery",
+              let problem = try? JSONDecoder().decode(Recovery.self, from: Data(line.utf8)) else {
+            return (nil, detail)
+        }
+        return (problem, Texts.shared.withoutErrorPrefix(String(raw[..<line.startIndex])))
+    }
+
+    let kind: Kind
+    let code: UInt8?
+
+    var message: String { Texts.shared.text("recovery." + kind.rawValue, []) }
+
+    // 预览后文件也可能被移走，或解开压缩包才发现目标不能运行。
+    var canChooseFile: Bool { [.launcher, .arch, .verify, .file].contains(kind) }
+
+    func summary(graphics: String?, runtime: String? = nil) -> String? {
+        guard kind == .exit else { return nil }
+        // keainie_core::GraphicsBackend::id。旧命令行没有说的、将来加的都留空。
+        let known = ["auto", "dxmt", "dxvk-moltenvk", "wined3d", "keainie-d3d12", "d3dmetal-user"]
+        let backend = graphics.flatMap { known.contains($0) ? $0 : nil } ?? "-"
+        let engine = runtime.flatMap { ["wine", "base"].contains($0) ? $0 : nil } ?? "-"
+        return "Keainie runtime=\(engine) graphics=\(backend) exit=\(code.map(String.init) ?? "-")"
+    }
+
+    /// 只给还没启动的普通打开提供重试。重走预览和确认，不能重放注册表同意或安装命令。
+    func canRetry(launched: Bool, plainOpen: Bool) -> Bool {
+        plainOpen && !launched && [.download, .space, .install].contains(kind)
+    }
+}
+
 /// 只在主队列处理信号。空数据表示 EOF，退出和 EOF 谁先到都可以。
 struct JobOutput {
     enum Signal {
@@ -58,6 +140,18 @@ struct JobOutput {
 
     private var pending: PendingOutputLine
     init(lineByteLimit: Int = 64 * 1024) { pending = PendingOutputLine(limit: lineByteLimit) }
+
+    private(set) var recovery: Recovery?
+    private(set) var graphics: String?
+    private(set) var runtime: String?
+
+    /// 程序成功退出也可能有创建启动器的警告。旧版 CLI 和管道提前断开时保留可操作的退路。
+    func problem(status: Int32, launched: Bool) -> Recovery? {
+        if status == -1 { return Recovery(kind: .helper, code: nil) }
+        if let recovery, status != 0 || recovery.kind == .launcher || recovery.kind == .exit { return recovery }
+        guard status != 0 else { return nil }
+        return Recovery(kind: launched ? .exit : .check, code: nil)
+    }
 
     private var status: Int32?
     private var eof = false
@@ -111,7 +205,15 @@ struct JobOutput {
         if line.clipped {
             shown += tr("run.clipped") + line.text + "\n"
         } else if let event = event(line.text) {
-            if event["event"] as? String == "launched" { actions.append(.launched) }
+            if event["event"] as? String == "launched" {
+                graphics = event["graphics"] as? String
+                runtime = event["runtime_kind"] as? String
+                actions.append(.launched)
+            }
+            if event["event"] as? String == "recovery",
+               let notice = try? JSONDecoder().decode(Recovery.self, from: Data(line.text.utf8)) {
+                recovery = notice
+            }
             // 安装包装好后建了 Mac 启动器（ADR 0103）：几个一起报，位置得是绝对路径才认
             if event["event"] as? String == "launcher_created" {
                 let apps = event["apps"] as? [String] ?? [event["app"] as? String].compactMap { $0 }
@@ -206,8 +308,8 @@ final class Job: NSObject, NSWindowDelegate {
     var failed = false
     /// 程序的窗口出来过
     private var appeared = false
-    /// 给它装的程序建了图标
-    private var created = false
+    // ADR 0320、0395：图标已经生成也可能收到异常退出警告。等整次结果到齐再说「装好了」。
+    private var created: [URL] = []
     /// 认得出是安装包
     private let installer: Bool
     /// 加在 `keainie open <文件>` 后面的参数（.reg 的 --yes --env）。
@@ -224,7 +326,7 @@ final class Job: NSObject, NSWindowDelegate {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Keainie：\(url.lastPathComponent)"
+        window.title = tr("run.title", OpenWith.one(url.lastPathComponent))
         window.isReleasedWhenClosed = false
         let scroll = NSScrollView(frame: window.contentView!.bounds)
         scroll.autoresizingMask = [.width, .height]
@@ -237,26 +339,10 @@ final class Job: NSObject, NSWindowDelegate {
         let container = NSView(frame: window.contentView!.bounds)
         container.addSubview(scroll)
         window.contentView = container
-        self.scroll = scroll
         super.init()
         window.delegate = self
         window.center()
         // 程序、环境和提醒由 keainie open 自己打印
-    }
-
-    private var scroll: NSScrollView?
-
-    /// 失败了：底部加一个「生成诊断报告…」按钮，开 issue 不用开终端（B63）
-    func showDiagnoseButton() {
-        guard let container = window.contentView, let scroll, scroll.frame.minY == 0 else { return }
-        let bar: CGFloat = 44
-        scroll.frame = NSRect(x: 0, y: bar, width: container.bounds.width, height: container.bounds.height - bar)
-        let b = NSButton(title: tr("common.diagnose"), target: app, action: #selector(AppDelegate.makeDiagnose))
-        b.bezelStyle = .rounded
-        b.sizeToFit()
-        b.frame.origin = NSPoint(x: container.bounds.width - b.frame.width - 12, y: 8)
-        b.autoresizingMask = [.minXMargin, .maxYMargin]
-        container.addSubview(b)
     }
 
     func append(_ s: String) {
@@ -310,8 +396,7 @@ final class Job: NSObject, NSWindowDelegate {
             case .launched:
                 programLaunched()
             case .launchersCreated(let paths):
-                created = true
-                app?.launchersCreated(paths.map { URL(fileURLWithPath: $0) })
+                created = paths.map { URL(fileURLWithPath: $0) }
             case .waitForEOF:
                 // 子进程可能仍持有写端。只在 CLI 退出后限时等，正常 EOF 不延迟。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -347,28 +432,31 @@ final class Job: NSObject, NSWindowDelegate {
     }
 
     func ended(_ status: Int32) {
-        if status == 0 {
-            if !keepOpen {
-                window.orderOut(nil)
-            }
-        } else if created {
-            // 图标都建好了，刚说过「装好了」：别接着说没成
-            window.orderOut(nil)
-        } else if appeared, installer {
-            // 安装包开得了、中途关了：多半是用户自己点的取消，别拿一窗日志吓人。认不出是安装包的不能这么说，那可能是游戏崩了
-            failed = true
-            window.orderOut(nil)
-            app?.alert(tr("run.installer_closed", url.lastPathComponent), tr("run.installer_closed_info"), offerDiagnose: true)
-        } else {
-            failed = true
-            append("\n" + tr("run.failed", "\(status)") + "\n")
-            append(tr("run.report_hint", tr("common.diagnose")) + "\n")
-            showDiagnoseButton()
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            NSSound.beep()
+        defer { app?.jobEnded(self) }
+        guard let problem = output.problem(status: status, launched: launched) else {
+            if !created.isEmpty { app?.launchersCreated(created) }
+            if !keepOpen { window.orderOut(nil) }
+            return
         }
-        app?.jobEnded(self)
+        failed = true
+        // 认得出的安装包也可能是用户自己关的。只有真没装完时才说取消，图标建好后的警告另报。
+        let cancelled = appeared && installer && created.isEmpty && status != 0 && problem.kind == .exit
+        let detail = cancelled ? tr("run.installer_closed_info") : ""
+        if cancelled {
+            window.orderOut(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+        }
+        let summary = problem.summary(graphics: output.graphics, runtime: output.runtime)
+        let retry = problem.canRetry(launched: launched, plainOpen: !keepOpen && (extra.isEmpty || extra == ["--create-launcher"]))
+        let next: (() -> Void)? = retry ? { [weak self] in
+            guard let self else { return }
+            self.window.orderOut(nil)
+            self.app?.prepare(self.url)
+        } : nil
+        app?.alert(problem.message,
+                   detail, summary: summary, retry: next, choose: problem.canChooseFile,
+                   kind: problem.kind)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -439,17 +527,17 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             view.addSubview(label)
             view.addSubview(control)
         }
-        clarity.addItems(withTitles: [tr("settings.clarity_sharp"), tr("settings.clarity_smooth")])
+        clarity.appendChoice(tr("settings.clarity_sharp"))
+        clarity.appendChoice(tr("settings.clarity_smooth"))
         clarity.target = self
         clarity.action = #selector(clarityChanged)
         // 自己写的 D3D12 跟着应用发；从源码构建时没装 mingw-w64 就没带，不列出来让人选了才报错
         let ownD3D12 = Bundle.main.url(forResource: "d3d12", withExtension: "dll", subdirectory: "d3d12/x86_64-windows") != nil
         for (value, title) in Self.backends where value != "keainie-d3d12" || ownD3D12 {
-            graphics.addItem(withTitle: title)
-            graphics.lastItem?.representedObject = value
+            graphics.appendChoice(title, value: value)
         }
-        gamepad.addItem(withTitle: tr("settings.gamepad_xinput"))
-        gamepad.addItem(withTitle: tr("settings.gamepad_raw"))
+        gamepad.appendChoice(tr("settings.gamepad_xinput"))
+        gamepad.appendChoice(tr("settings.gamepad_raw"))
         row(tr("settings.clarity"), clarity, 400)
         row(tr("settings.scale"), scale, 360)
         row(tr("settings.graphics"), graphics, 320)
@@ -479,6 +567,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         start.isEnabled = false
         view.addSubview(cancel)
         view.addSubview(start)
+        view.subviews.compactMap { $0 as? NSControl }.forEach { $0.fitTranslation() }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -493,21 +582,36 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             let runtimes = runCLI(["runtime", "list", "--json"])
             DispatchQueue.main.async {
                 guard !self.closed else { return }
-                let list = (try? JSONSerialization.jsonObject(with: Data(envs.1.utf8))) as? [String: Any]
-                guard let cfg = (list?["envs"] as? [[String: Any]])?.first(where: { $0["name"] as? String == env }) else {
-                    self.owner?.alert(tr("settings.env_missing", env), tr("settings.env_missing_info"))
+                if envs.0 == -1 || runtimes.0 == -1 {
+                    self.owner?.alert(tr("recovery.helper"), cleanError(envs.0 == -1 ? envs.2 : runtimes.2), kind: .helper)
                     self.close()
                     return
                 }
-                let rts = ((try? JSONSerialization.jsonObject(with: Data(runtimes.1.utf8))) as? [String: Any])?["runtimes"]
-                let rt = (rts as? [[String: Any]])?.first(where: { $0["id"] as? String == cfg["runtime"] as? String })
-                self.shellSupported = (rt?["features"] as? [String: Any])?["shell_taskbar"] as? Bool ?? false
+                let list = CLIList(envs, key: "envs")
+                let available = CLIList(runtimes, key: "runtimes")
+                guard let cfg = list.rows?.first(where: { $0["name"] as? String == env }) else {
+                    self.note.stringValue = tr("recovery.environment")
+                    self.note.fitTranslation()
+                    self.owner?.alert(tr("recovery.environment"), list.problem ?? tr("settings.env_missing", env),
+                                      retry: { self.load() }, kind: .environment)
+                    return
+                }
+                guard let id = cfg["runtime"] as? String,
+                      let rt = available.rows?.first(where: { $0["id"] as? String == id }) else {
+                    self.note.stringValue = tr("recovery.component")
+                    self.note.fitTranslation()
+                    self.owner?.alert(tr("recovery.component"), available.problem ?? (cfg["runtime"] as? String ?? ""),
+                                      retry: { self.load() }, kind: .component)
+                    return
+                }
+                self.shellSupported = (rt["features"] as? [String: Any])?["shell_taskbar"] as? Bool ?? false
                 self.show(cfg)
                 // Keainie 自己写的运行时还不认这些设置：变灰，写明白（ADR 0320）
-                if rt?["kind"] as? String == "base" {
+                if rt["kind"] as? String == "base" {
                     let all: [NSControl] = [self.clarity, self.scale, self.graphics, self.shell, self.gamepad, self.optionAlt, self.commandCtrl]
                     all.forEach { $0.isEnabled = false }
                     self.note.stringValue = tr("settings.note_base", self.launcher.env)
+                    self.note.fitTranslation()
                 }
             }
         }
@@ -519,8 +623,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let scaleOptions = LauncherScale(currentDPI: cfg["dpi"] as? Int ?? 96)
         scale.removeAllItems()
         for dpi in scaleOptions.dpis {
-            scale.addItem(withTitle: scaleOptions.title(for: dpi))
-            scale.lastItem?.representedObject = dpi
+            scale.appendChoice(scaleOptions.title(for: dpi), value: dpi)
         }
         scale.selectItem(at: scaleOptions.selected)
         let g = cfg["graphics"] as? String ?? "auto"
@@ -528,8 +631,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             graphics.select(item)
         } else {
             // 保留用户设过的其他后端。
-            graphics.addItem(withTitle: g)
-            graphics.lastItem?.representedObject = g
+            graphics.appendChoice(g, value: g)
             graphics.select(graphics.lastItem)
         }
         shell.state = (cfg["shell"] as? Bool ?? false) ? .on : .off
@@ -541,6 +643,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             shell.title = tr("settings.shell_needs_k5")
         }
         note.stringValue = tr("settings.note", launcher.env)
+        note.fitTranslation()
+        shell.fitTranslation()
+        scale.fitTranslation()
         start.isEnabled = true
     }
 
@@ -588,10 +693,15 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
                     return
                 }
                 // 照常打开启动器（这时没按着 Option，就是快速启动）
+                self.owner?.pending += 1
                 NSWorkspace.shared.openApplication(at: self.launcher.url, configuration: NSWorkspace.OpenConfiguration()) {
                     _, error in
-                    if let error {
-                        DispatchQueue.main.async { self.owner?.alert(tr("settings.launch_failed", self.launcher.name), error.localizedDescription) }
+                    DispatchQueue.main.async {
+                        self.owner?.pending -= 1
+                        if let error {
+                            self.owner?.alert(tr("settings.launch_failed", self.launcher.name), error.localizedDescription, choose: true)
+                        }
+                        self.owner?.checkQuit()
                     }
                 }
                 self.close()
@@ -641,7 +751,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         gotFiles = true
         for url in urls {
             guard url.isFileURL else {
-                alert(tr("open.not_file"), tr("open.not_file_info"))
+                alert(tr("open.not_file"), tr("open.not_file_info"), choose: true)
                 continue
             }
             // 按住 Option 双击启动器：先看启动设置（ADR 0077）
@@ -666,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func prepare(_ url: URL) {
         pending += 1
         DispatchQueue.global().async {
-            let r = runCLI(["open", url.path, "--dry-run", "--json"])
+            let r = runCLI(["open", url.path, "--dry-run", "--json", "--events"])
             DispatchQueue.main.async {
                 self.pending -= 1
                 self.decide(url, r)
@@ -676,8 +786,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func decide(_ url: URL, _ r: (Int32, String, String)) {
         let name = url.lastPathComponent
-        guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
-            alert(tr("open.failed", name), cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
+        guard let plan = Recovery.plan(r) else {
+            previewFailed(r, title: tr("open.failed", name))
             checkQuit()
             return
         }
@@ -685,12 +795,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             confirmReg(url, plan)
             return
         }
-        if plan["reason"] as? String == "new" && isQuarantined(url) {
+        let disc = Recovery.discWarning(plan, stderr: r.2)
+        let downloaded = plan["reason"] as? String == "new" && isQuarantined(url)
+        if downloaded || disc != nil {
             let a = NSAlert()
-            a.messageText = tr("open.downloaded", name)
-            a.informativeText = tr("open.downloaded_info", plan["env"] as? String ?? "")
-            a.addButton(withTitle: tr("common.open"))
-            a.addButton(withTitle: tr("common.cancel"))
+            a.messageText = downloaded ? tr("open.downloaded", name) : name
+            let info = downloaded ? tr("open.downloaded_info", plan["env"] as? String ?? "") : nil
+            a.informativeText = [info, disc].compactMap { $0 }.joined(separator: "\n\n")
+            a.translatedButton(tr("common.open"))
+            a.translatedButton(tr("common.cancel"))
+            if disc != nil {
+                a.alertStyle = .warning
+                a.buttons[0].keyEquivalent = ""
+                a.buttons[1].keyEquivalent = "\r"
+            }
             NSApp.activate(ignoringOtherApps: true)
             if a.runModal() != .alertFirstButtonReturn {
                 checkQuit()
@@ -713,12 +831,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 有看不懂的行：Wine 导入时可能照样执行，预览里看不到会改什么，不给导入按钮，也不用选环境（ADR 0062）
         let blocked = !(reg["bad_lines"] as? [Int] ?? []).isEmpty
         var names: [String] = []
+        var incomplete = false
         if env.isEmpty && !blocked {
             let r = runCLI(["env", "list", "--json"])
-            let list = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any]
-            names = (list?["envs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            let list = CLIList(r, key: "envs")
+            names = (list.rows ?? []).compactMap { $0["name"] as? String }
+            // 仍能读到的环境可由用户自己选。只在完全没有选择时停住，不能自动替人选。
+            incomplete = list.problem != nil || names.count != list.rows?.count
+            if incomplete && names.isEmpty {
+                let problem = list.problem ?? tr("recovery.list")
+                if r.0 == -1 {
+                    alert(tr("recovery.helper"), problem, kind: .helper)
+                } else {
+                    alert(tr("recovery.environment"), problem, retry: { self.prepare(url) }, kind: .environment)
+                }
+                checkQuit()
+                return
+            }
             if names.isEmpty {
-                alert(tr("reg.no_env", url.lastPathComponent), tr("reg.no_env_info"))
+                alert(tr("reg.no_env", url.lastPathComponent), tr("reg.no_env_info"), choose: true)
                 checkQuit()
                 return
             }
@@ -728,6 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !blocked {
             info += "\n" + (env.isEmpty ? tr("reg.pick_env_below") : reason.map { tr("reg.into_env_because", env, $0) } ?? tr("reg.into_env", env))
         }
+        if incomplete { info += "\n" + tr("reg.warning", tr("recovery.environment")) }
         for w in (reg["warnings"] as? [String] ?? []) + (plan["notes"] as? [String] ?? []) {
             info += "\n" + tr("reg.warning", w)
         }
@@ -740,15 +872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             details += "\n" + tr("reg.more", "\(more)")
         }
         let width: CGFloat = 520
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 180))
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let text = NSTextView(frame: scroll.bounds)
-        text.isEditable = false
-        text.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        text.string = details
-        text.autoresizingMask = [.width]
-        scroll.documentView = text
+        let scroll = detailsView(details, width: width)
         var popup: NSPopUpButton?
         let accessory: NSView
         if names.isEmpty {
@@ -756,8 +880,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             // 不预选：默认选中第一个环境的话，顺手点「导入」就导进了不相干的环境
             let p = NSPopUpButton(frame: NSRect(x: 0, y: 188, width: 260, height: 26))
-            p.addItem(withTitle: tr("reg.pick_env"))
-            p.addItems(withTitles: names)
+            p.appendChoice(tr("reg.pick_env"))
+            for name in names { p.appendChoice(name, value: name) }
+            p.selectItem(at: 0)
+            p.fitTranslation()
             popup = p
             accessory = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 216))
             accessory.addSubview(scroll)
@@ -770,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if blocked {
             a.messageText = tr("reg.unreadable", url.lastPathComponent)
             a.alertStyle = .warning
-            a.addButton(withTitle: tr("common.ok"))
+            a.translatedButton(tr("common.ok"))
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
             checkQuit()
@@ -781,8 +907,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             checkQuit()
             return
         }
-        a.addButton(withTitle: tr("reg.import"))
-        a.addButton(withTitle: tr("common.cancel"))
+        a.translatedButton(tr("reg.import"))
+        a.translatedButton(tr("common.cancel"))
         if !(reg["warnings"] as? [String] ?? []).isEmpty {
             // 有要特别注意的改动：回车键是「取消」，要导入得点按钮
             a.alertStyle = .warning
@@ -795,8 +921,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if let popup {
-            guard popup.indexOfSelectedItem > 0, let chosen = popup.titleOfSelectedItem else {
-                alert(tr("reg.not_imported", url.lastPathComponent), tr("reg.no_env_chosen"))
+            guard popup.indexOfSelectedItem > 0, let chosen = popup.selectedItem?.representedObject as? String else {
+                alert(tr("reg.not_imported", url.lastPathComponent), tr("reg.no_env_chosen"), retry: { self.prepare(url) })
                 checkQuit()
                 return
             }
@@ -822,8 +948,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if apps.count == 1 {
             a.icon = NSWorkspace.shared.icon(forFile: apps[0].path)
         }
-        a.addButton(withTitle: tr("installed.show"))
-        a.addButton(withTitle: tr("common.ok"))
+        a.translatedButton(tr("installed.show"))
+        a.translatedButton(tr("common.ok"))
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.activateFileViewerSelecting(apps)
@@ -842,20 +968,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// offerDiagnose：出错的提示多一个「生成诊断报告…」按钮（B63）
-    func alert(_ title: String, _ detail: String, offerDiagnose: Bool = false) {
+    private func detailsView(_ details: String, width: CGFloat = 520) -> NSScrollView {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 180))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.string = details
+        text.autoresizingMask = [.width]
+        scroll.documentView = text
+        return scroll
+    }
+
+    private func previewFailed(_ reply: (Int32, String, String), title: String, retry: (() -> Void)? = nil) {
+        if reply.0 == 0 {
+            alert(title, tr("recovery.list"), retry: retry, choose: true)
+            return
+        }
+        let (problem, detail) = Recovery.preview(reply)
+        let kind = problem?.kind
+        // 普通的文件类型拒绝沿用原来的针对性说明。Rosetta 的命令始终是固定的，不能被译文改写。
+        let specific = kind == .check ? nil : problem
+        let info = kind == .rosetta ? "" : detail
+        alert(specific?.message ?? title, info, retry: retry, choose: true, kind: specific?.kind)
+    }
+
+    /// 沿用注册表预览的可滚动文本框。doctor 有未通过项就返回 1，仍要显示各项建议。
+    private func inspect(_ args: [String]) {
+        pending += 1
+        DispatchQueue.global().async {
+            let r = runCLI(args)
+            DispatchQueue.main.async {
+                defer { self.pending -= 1; self.checkQuit() }
+                if r.0 == -1 {
+                    self.alert(tr("recovery.helper"), cleanError(r.2), kind: .helper)
+                    return
+                }
+                let a = NSAlert()
+                a.messageText = (["keainie"] + args).joined(separator: " ")
+                a.accessoryView = self.detailsView([r.1, r.2].joined(separator: "\n"))
+                a.translatedButton(tr("recovery.close"))
+                a.translatedButton(tr("recovery.report"))
+                NSApp.activate(ignoringOtherApps: true)
+                if a.runModal() == .alertSecondButtonReturn { self.makeDiagnose() }
+            }
+        }
+    }
+
+    /// ADR 0395：默认按钮只关闭。用户点了才重试、复制或另行生成完整报告。
+    func alert(_ title: String, _ detail: String, offerDiagnose: Bool = true,
+               summary: String? = nil, retry: (() -> Void)? = nil, choose: Bool = false, kind: Recovery.Kind? = nil) {
         let a = NSAlert()
         a.messageText = title
-        a.informativeText = detail
+        let copy = kind == .rosetta ? Recovery.rosettaCommand : summary
+        if detail.count > 600 {
+            a.accessoryView = detailsView(detail)
+            a.informativeText = copy ?? ""
+        } else {
+            a.informativeText = [detail, copy ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
         a.alertStyle = .warning
-        a.addButton(withTitle: tr("common.ok"))
-        if offerDiagnose {
-            a.addButton(withTitle: tr("common.diagnose"))
+        a.translatedButton(tr("recovery.close"))
+        var actions: [() -> Void] = []
+        if let summary = copy {
+            a.translatedButton(kind == .rosetta ? tr("recovery.copyCommand") : tr("recovery.copy"))
+            actions.append {
+                let board = NSPasteboard.general
+                board.clearContents()
+                if !board.setString(summary, forType: .string) {
+                    self.alert(tr("recovery.copyFailed"), summary, offerDiagnose: false, retry: {
+                        self.alert(title, detail, summary: copy, kind: kind)
+                    })
+                }
+            }
+        } else if kind == .helper {
+            a.translatedButton(tr("recovery.help"))
+            actions.append {
+                if let guide = URL(string: "https://github.com/LexZeon/keainie#readme") {
+                    NSWorkspace.shared.open(guide)
+                }
+            }
+        } else if let retry {
+            a.translatedButton(tr("recovery.retry"))
+            actions.append(retry)
+        } else if choose && kind?.inspection == nil {
+            a.translatedButton(tr("recovery.choose"))
+            actions.append { self.pickFile() }
+        }
+        if let check = kind?.inspection {
+            a.translatedButton(kind == .environment ? tr("recovery.envs") : tr("recovery.inspect"))
+            actions.append { self.inspect(check) }
+        }
+        if offerDiagnose && kind != .helper && kind != .rosetta {
+            a.translatedButton(tr("recovery.report"))
+            actions.append { self.makeDiagnose() }
         }
         NSApp.activate(ignoringOtherApps: true)
-        if a.runModal() == .alertSecondButtonReturn {
-            makeDiagnose()
-        }
+        let index = a.runModal().rawValue - NSApplication.ModalResponse.alertSecondButtonReturn.rawValue
+        if actions.indices.contains(index) { actions[index]() }
     }
 
     // MARK: 诊断报告（B63）
@@ -880,15 +1091,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func diagnoseDone(_ r: (Int32, String, String)) {
         guard r.0 == 0, let report = DiagnoseReport(json: r.1) else {
-            alert(tr("diagnose.failed"), cleanError(r.2.isEmpty ? r.1 : r.2))
+            if r.0 == -1 {
+                alert(tr("recovery.helper"), cleanError(r.2), kind: .helper)
+            } else {
+                alert(tr("diagnose.failed"), cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: false, retry: { self.makeDiagnose() })
+            }
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([report.file])
         let a = NSAlert()
         a.messageText = tr("diagnose.done")
         a.informativeText = report.advice
-        a.addButton(withTitle: tr("diagnose.open_issue"))
-        a.addButton(withTitle: tr("common.ok"))
+        a.translatedButton(tr("diagnose.open_issue"))
+        a.translatedButton(tr("common.ok"))
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(DiagnoseReport.issueURL)
@@ -940,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         choice.popup.frame = NSRect(x: 180, y: 104, width: 340, height: 28)
         w.contentView!.addSubview(choice.label)
         w.contentView!.addSubview(choice.popup)
+        w.contentView?.subviews.compactMap { $0 as? NSControl }.forEach { $0.fitTranslation() }
         runtimeChoice = choice
         w.delegate = self
         w.center()
@@ -991,13 +1207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard prog.runModal() == .OK, let program = prog.url else { return }
         guard OpenWith.isProgram(program) else {
-            alert(tr("openwith.not_program", program.lastPathComponent), tr("openwith.not_program_info"))
+            alert(tr("openwith.not_program", program.lastPathComponent), tr("openwith.not_program_info"), retry: { self.pickOpenWith() })
             return
         }
         welcome?.orderOut(nil)
         pending += 1
         DispatchQueue.global().async {
-            let r = runCLI(OpenWith.previewArguments(document: document, program: program))
+            let r = runCLI(OpenWith.previewArguments(document: document, program: program) + ["--events"])
             DispatchQueue.main.async {
                 self.pending -= 1
                 self.decideOpenWith(document, program, r)
@@ -1007,10 +1223,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// 预览成功：说清用哪个环境、哪个文件夹会映射成盘符，用户点「打开」才运行
     func decideOpenWith(_ document: URL, _ program: URL, _ r: (Int32, String, String)) {
-        guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
-            alert(
-                tr("openwith.failed", program.lastPathComponent, document.lastPathComponent),
-                cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
+        guard let plan = Recovery.plan(r, withDocument: true) else {
+            previewFailed(r, title: tr("openwith.failed", program.lastPathComponent, document.lastPathComponent),
+                          retry: { self.pickOpenWith() })
             checkQuit()
             return
         }
@@ -1019,8 +1234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let a = NSAlert()
         a.messageText = c.title
         a.informativeText = c.info
-        a.addButton(withTitle: tr("common.open"))
-        a.addButton(withTitle: tr("common.cancel"))
+        a.translatedButton(tr("common.open"))
+        a.translatedButton(tr("common.cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn else {
             checkQuit()
@@ -1036,7 +1251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: exeType) { error in
             DispatchQueue.main.async {
                 if let error {
-                    self.alert(tr("welcome.make_default_failed"), error.localizedDescription)
+                    self.alert(tr("welcome.make_default_failed"), error.localizedDescription, retry: { self.makeDefault() })
                 } else {
                     self.welcome?.close()
                     self.showWelcome()

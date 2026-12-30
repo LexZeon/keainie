@@ -85,6 +85,8 @@ pub struct Entry {
 struct Open {
     window: u32,
     thread: u64,
+    /// 正等原主人处理 WM_DESTROYCLIPBOARD，窗口可能就在这时被它销毁。
+    emptying: Option<u64>,
 }
 
 /// 要一种格式时，下一步是什么
@@ -107,6 +109,7 @@ pub type Stale = (u32, u64);
 #[derive(Debug, Default)]
 pub struct Clipboard {
     open: Option<Open>,
+    next_empty: u64,
     owner: u32,
     entries: Vec<Entry>,
     viewer: u32,
@@ -131,9 +134,30 @@ impl Clipboard {
     pub fn open(&mut self, window: u32, thread: u64) -> Result<(), u32> {
         match &mut self.open {
             Some(open) if open.window != window => return Err(ERROR_ACCESS_DENIED),
-            Some(open) => open.thread = thread,
+            Some(open) => {
+                if open.thread != thread {
+                    open.emptying = None;
+                    open.thread = thread;
+                }
+            }
             None => {
-                self.open = Some(Open { window, thread });
+                // ADR 0372、真机 Drives/win_removed_inside。访达的文件列表按当前盘符生成，
+                // 剪贴板没变也可能要换名字。只在重新打开时作废旧换算和迟到的句柄，
+                // 不改剪贴板序号。别的底座程序给的原始 DROPFILES 不用换。
+                if !self.theirs {
+                    if let Some(files) =
+                        self.entries.iter_mut().find(|e| e.format == CF_HDROP && e.source == Source::Mac)
+                    {
+                        self.serial = self.serial.wrapping_add(1);
+                        files.serial = self.serial;
+                        files.data = None;
+                        // 和 close 一样交还给 user32。关上到重开之间才登记的也算上。
+                        if files.handle != 0 {
+                            self.stale.push((CF_HDROP, std::mem::take(&mut files.handle)));
+                        }
+                    }
+                }
+                self.open = Some(Open { window, thread, emptying: None });
                 self.changed = false;
             }
         }
@@ -208,15 +232,38 @@ impl Clipboard {
         self.entries.push(Entry { format, source, data, handle, serial: self.serial });
     }
 
+    /// 文档 EmptyClipboard、WM_DESTROYCLIPBOARD。先记下要通知的主人和这次清空的编号，
+    /// 宿主放锁再通知。编号跟这次打开一起失效，迟到的答复不能清掉重开后放的新内容。
+    pub fn begin_empty(&mut self, thread: u64) -> Result<(u32, u64), u32> {
+        let open = self.open.as_mut().filter(|o| o.thread == thread).ok_or(ERROR_CLIPBOARD_NOT_OPEN)?;
+        self.next_empty = self.next_empty.wrapping_add(1);
+        open.emptying = Some(self.next_empty);
+        Ok((self.owner, self.next_empty))
+    }
+
+    /// 只完成原来那次打开里的清空。回调中销毁窗口的由 window_gone 收尾。
+    pub fn finish_empty(&mut self, thread: u64, id: u64) -> Result<(), u32> {
+        if self.open.and_then(|o| o.emptying) != Some(id) {
+            return Err(ERROR_CLIPBOARD_NOT_OPEN);
+        }
+        self.empty(thread)
+    }
+
     /// 清空（文档「EmptyClipboard」）：主人换成打开它的那个窗口，没给窗口的没有主人（`clip_owner`）；序号走一步。
     /// 原来的主人在这以前要收到 WM_DESTROYCLIPBOARD，自己清空自己的也收（`clip_named_messages`）
     pub fn empty(&mut self, thread: u64) -> Result<(), u32> {
-        self.check_open(thread)?;
-        self.owner = self.open_window();
+        let open = self.open.as_mut().filter(|o| o.thread == thread).ok_or(ERROR_CLIPBOARD_NOT_OPEN)?;
+        open.emptying = None;
+        let owner = open.window;
+        self.clear_for(owner);
+        Ok(())
+    }
+
+    fn clear_for(&mut self, owner: u32) {
+        self.owner = owner;
         self.clear();
         self.sequence = self.sequence.wrapping_add(1);
         (self.changed, self.theirs) = (true, false);
-        Ok(())
     }
 
     /// 底下是别的底座程序放的，这个程序没清空：放上去以后主人还是那边的（`clip_no_empty`、`clip_leave_add` 的 owner）
@@ -432,13 +479,19 @@ impl Clipboard {
         true
     }
 
-    /// 窗口没了：开着的关上（`clip_left_open`）、不再盯着（`clip_all_gone`）。答开着的是不是它
-    pub fn window_gone(&mut self, window: u32) -> Option<u64> {
+    /// 窗口没了：开着的关上（`clip_left_open`）、不再盯着（`clip_all_gone`）。关了就答改过没有。
+    pub fn window_gone(&mut self, window: u32, lcid: u32) -> Option<bool> {
         if self.viewer == window {
             self.viewer = 0;
         }
         self.listeners.retain(|&l| l != window);
-        self.open.filter(|open| open.window == window).map(|open| open.thread)
+        let open = self.open.filter(|open| open.window == window)?;
+        // 真机 edit/around 的 cut destroy：原主人清空时销毁打开窗口，旧字没有留下。
+        // 窗口已经没了，不能再把它记成主人。普通的带着内容关窗仍保留已交的字。
+        if open.emptying.is_some() {
+            self.clear_for(0);
+        }
+        self.close(open.thread, lcid).ok()
     }
 
     /// 线程没了，它开着的（`clip_open_none`：另一条线程开了没关就走，谁也没开着）
@@ -704,7 +757,49 @@ mod tests {
         assert_eq!(formats(&c), [HTML, 16]);
     }
 
-    /// 别的程序放的：句柄只在这一次打开里留着，内容不重读；换过了的不收
+    // 真机 Window/clip_again、clip_child_text 和 Drives/removed_type。访达的文件名按盘符换过，
+    // 两次打开之间盘符能变；别的底座程序给的原始 DROPFILES 和本程序自己放的原样保留。
+    #[test]
+    fn pasted_files_are_converted_again_only_on_reopen() -> Result<(), u32> {
+        for native in [true, false] {
+            let mut c = Clipboard::default();
+            c.replace(&[(CF_HDROP, None)], native.then_some(LCID));
+            let seq = c.sequence();
+            c.open(1, ME)?;
+            let Step::Fetch { serial } = c.get(ME, CF_HDROP)? else { return Err(ERROR_NOT_FOUND) };
+            c.fetched(CF_HDROP, serial, (*b"old").into());
+            assert!(c.keep_handle(CF_HDROP, serial, 9));
+            c.open(1, ME)?;
+            assert!(matches!(c.get(ME, CF_HDROP)?, Step::Ready(e) if e.handle == 9));
+            assert!(!c.close(ME, LCID)?);
+            assert_eq!(c.take_stale(), [(CF_HDROP, 9)]);
+            // user32 在上次关闭后才登记的句柄，也不能配给下次读回的内容。
+            if native {
+                assert!(c.keep_handle(CF_HDROP, serial, 12));
+            }
+            c.open(1, ME)?;
+            assert_eq!(c.sequence(), seq);
+            if native {
+                assert_eq!(c.take_stale(), [(CF_HDROP, 12)]);
+                c.fetched(CF_HDROP, serial, (*b"late").into());
+                assert!(!c.keep_handle(CF_HDROP, serial, 10));
+                let Step::Fetch { serial: next } = c.get(ME, CF_HDROP)? else { return Err(ERROR_NOT_FOUND) };
+                assert_ne!(next, serial);
+                c.fetched(CF_HDROP, next, (*b"new").into());
+                assert!(matches!(c.get(ME, CF_HDROP)?, Step::Ready(e) if e.handle == 0));
+            } else {
+                assert!(matches!(c.get(ME, CF_HDROP)?, Step::Ready(e) if e.data.as_deref() == Some(b"old")));
+            }
+            c.empty(ME)?;
+            put(&mut c, CF_HDROP, b"own", 11)?;
+            c.close(ME, LCID)?;
+            c.open(1, ME)?;
+            assert!(matches!(c.get(ME, CF_HDROP)?, Step::Ready(e) if e.handle == 11));
+        }
+        Ok(())
+    }
+
+    /// 别的程序放的：句柄只在这一次打开里留着，文字内容不重读；换过了的不收
     #[test]
     fn what_another_program_put_there() {
         let mut c = Clipboard::default();
@@ -741,6 +836,51 @@ mod tests {
         assert!(!c.is_theirs());
     }
 
+    /// edit/around 的 cut destroy，Window/clip_left_open、clip_unicode。
+    #[test]
+    fn emptying_survives_loss_of_the_open_window() -> Result<(), u32> {
+        let mut c = Clipboard::default();
+        c.open(2, ME)?;
+        c.empty(ME)?;
+        put(&mut c, CF_UNICODETEXT, b"O\0L\0D\0\0\0", 17)?;
+        c.close(ME, LCID)?;
+        let before = c.sequence();
+        c.open(3, ME)?;
+        assert_eq!(c.begin_empty(OTHER), Err(ERROR_CLIPBOARD_NOT_OPEN));
+        let (owner, id) = c.begin_empty(ME)?;
+        assert_eq!(owner, 2);
+        assert_eq!(c.window_gone(4, LCID), None);
+        assert!(c.has(CF_TEXT));
+        assert_eq!(c.window_gone(3, LCID), Some(true));
+        assert!(c.is_closed() && c.entries().is_empty());
+        assert_eq!((c.owner(), c.sequence()), (0, before + 1));
+        assert_eq!(c.take_stale(), [(CF_UNICODETEXT, 17)]);
+        assert_eq!(c.finish_empty(ME, id), Err(ERROR_CLIPBOARD_NOT_OPEN));
+        assert_eq!(c.window_gone(3, LCID), None);
+        Ok(())
+    }
+
+    /// 文档 CloseClipboard、OpenClipboard。旧回调不能动重新打开后交进来的数据，
+    /// 即使用的是同一线程和窗口。关窗放下正常交过的内容见 Window/clip_all_gone。
+    #[test]
+    fn late_empty_cannot_clear_a_new_open() -> Result<(), u32> {
+        let mut c = Clipboard::default();
+        c.open(3, ME)?;
+        let (_, old) = c.begin_empty(ME)?;
+        c.close(ME, LCID)?;
+        c.open(3, ME)?;
+        let (_, new) = c.begin_empty(ME)?;
+        assert_eq!(c.finish_empty(ME, old), Err(ERROR_CLIPBOARD_NOT_OPEN));
+        c.finish_empty(ME, new)?;
+        put(&mut c, CF_TEXT, b"new\0", 21)?;
+        assert_eq!(c.finish_empty(ME, old), Err(ERROR_CLIPBOARD_NOT_OPEN));
+        c.drop_owed();
+        assert_eq!(c.window_gone(3, LCID), Some(true));
+        assert!(c.has(CF_TEXT) && c.has(CF_UNICODETEXT));
+        assert!(c.take_stale().is_empty());
+        Ok(())
+    }
+
     /// Window/clip_viewer、clip_listener、clip_left_open、clip_all_gone
     #[test]
     fn watchers_and_windows_that_go_away() {
@@ -753,8 +893,8 @@ mod tests {
         assert_eq!(c.stop_listening(4), Err(87));
         assert_eq!(c.listeners(), [3]);
         c.open(3, ME).unwrap();
-        assert_eq!(c.window_gone(9), None);
-        assert_eq!(c.window_gone(3), Some(ME));
+        assert_eq!(c.window_gone(9, LCID), None);
+        assert_eq!(c.window_gone(3, LCID), Some(false));
         assert_eq!((c.viewer(), c.listeners().len()), (0, 0));
     }
 }

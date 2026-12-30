@@ -1,0 +1,96 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 回收确认前记住文件，回调重入不重复执行
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -1009,6 +1009,7 @@
+     LPWSTR szFullPath;
+     BOOL bFromWildcard;
+     BOOL bExists;
++    struct item_id confirmed;
+ } FILE_ENTRY;
+
+ typedef struct
+@@ -1569,7 +1570,7 @@
+     const FILE_ENTRY *fileEntry;
+     DWORD i;
+     int ret;
+-    BOOL bTrash, interactive;
++    BOOL bTrash, interactive, check_items;
+
+     if (!flFrom->dwNumFiles)
+         return ERROR_SUCCESS;
+@@ -1577,6 +1578,21 @@
+     bTrash = !!(lpFileOp->fFlags & FOF_ALLOWUNDO);
+
+     interactive = !bTrash || trash_mode() == 1;
++    /* 微软 GetFileInformationByHandle。第一次确认也会等用户，整批先记住各自的身份。
++     * 前一项另问永久删除期间，后面的文件也可能已被换掉。 */
++    check_items = bTrash && interactive && !(lpFileOp->fFlags & FOF_NOCONFIRMATION);
++    if (check_items)
++        for (i = 0; i < flFrom->dwNumFiles; ++i)
++        {
++            FILE_ENTRY *entry = &flFrom->feFiles[i];
++            if (!IsAttribFile(entry->attributes) && (lpFileOp->fFlags & FOF_FILESONLY) && entry->bFromWildcard)
++                continue;
++            if (!get_item_id(entry->szFullPath, FALSE, &entry->confirmed))
++            {
++                lpFileOp->fAnyOperationsAborted = TRUE;
++                return DE_OPCANCELLED;
++            }
++        }
+     if (interactive && (!(lpFileOp->fFlags & FOF_NOCONFIRMATION) ||
+                         (!bTrash && lpFileOp->fFlags & FOF_WANTNUKEWARNING)))
+         if (!confirm_delete_list(lpFileOp->hwnd, lpFileOp->fFlags, bTrash, flFrom))
+@@ -1596,11 +1612,18 @@
+         if (bTrash)
+         {
+             struct item_id before, after;
+-            BOOL may_ask = interactive && !(lpFileOp->fFlags & (FOF_NOCONFIRMATION | FOF_NOERRORUI)) &&
+-                           fileEntry->bExists && !PathIsRootW(fileEntry->szFullPath) &&
+-                           get_item_id(fileEntry->szFullPath, FALSE, &before);
+-            DWORD result = trash_file(fileEntry->szFullPath);
++            BOOL may_ask = check_items && !(lpFileOp->fFlags & FOF_NOERRORUI) &&
++                           fileEntry->bExists && !PathIsRootW(fileEntry->szFullPath);
++            DWORD result;
+             WCHAR warning[MAX_PATH + 100];
++
++            if (check_items && (!get_item_id(fileEntry->szFullPath, FALSE, &before) ||
++                                memcmp(&before, &fileEntry->confirmed, sizeof(before))))
++            {
++                lpFileOp->fAnyOperationsAborted = TRUE;
++                return DE_OPCANCELLED;
++            }
++            result = trash_file(fileEntry->szFullPath);
+
+             if (result == 1) continue;
+             /* 微软「SHFileOperationW」DE_OPCANCELLED 包括静默取消。
+@@ -2026,7 +2049,7 @@
+     struct list ops;
+     DWORD flags;
+     HWND owner;
+-    BOOL aborted;
++    BOOL aborted, performing;
+     unsigned int progress_total, progress_sofar;
+ };
+
+@@ -2692,12 +2715,16 @@
+
+     TRACE("(%p).\n", iface);
+
+-    if (list_empty(&operation->ops))
++    /* 微软 IFileOperationProgressSink::PreDeleteItem。回调和释放都可能重入，
++     * 同一批只让外层执行和释放。 */
++    if (operation->performing || list_empty(&operation->ops))
+         return E_UNEXPECTED;
++    operation->performing = TRUE;
+
+     operation->aborted = FALSE;
+     hr = perform_file_operations(operation);
+     free_file_operation_ops(operation);
++    operation->performing = FALSE;
+     return hr;
+ }
+

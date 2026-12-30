@@ -24,6 +24,62 @@ fn exe(name: &str, source: &str, options: &[&str]) -> PathBuf {
 
 const PLAIN: &[&str] = &["-nostdlib", "-Wl,-e,start", "-lntdll"];
 
+/// ADR 0331、0339 和补丁 0425。无运行时的 CI 另跑 startup_without_a_display_query。
+/// 有底座运行时时，要连 user32 的清单初始化一起看。用同一台机器的空进程作对照，
+/// 不把某个 macOS 版本的库数写死。两边都提前装了 CoreGraphics 也算失败。
+#[test]
+fn loading_user32_keeps_the_empty_process_small() -> std::io::Result<()> {
+    let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL").map(PathBuf::from).or_else(|| {
+        std::env::var_os("KEAINIE_BASE_RT").map(|rt| PathBuf::from(rt).join("lib/wine/x86_64-windows/ntdll.dll"))
+    }) else {
+        eprintln!("跳过载入 user32 的实测：没给底座运行时");
+        return Ok(());
+    };
+    let source = r#"
+        #include <windows.h>
+        int main(int argc, char **argv) {
+            if (argc < 2) return 0;
+            HMODULE user = LoadLibraryW(L"user32.dll");
+            if (!user) return 1;
+            UINT (WINAPI *dpi)(void) = (void *)GetProcAddress(user, "GetDpiForSystem");
+            if (!dpi || dpi() != 96) return 2;
+            if (argv[1][0] == 'm') {
+                int (WINAPI *metric)(int) = (void *)GetProcAddress(user, "GetSystemMetrics");
+                if (!metric || metric(SM_CXSCREEN) <= 0) return 3;
+            }
+            return 0;
+        }"#;
+    let probe = exe("load-user32", source, &[]);
+    let home = probe.with_extension("home");
+    fs::create_dir_all(&home)?;
+    let libraries = |arg: Option<&str>| -> std::io::Result<_> {
+        let output = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"))
+            .arg("--ntdll-start")
+            .arg(&ntdll)
+            .arg(&probe)
+            .args(arg)
+            .env("KEAINIE_HOME", &home)
+            .env_remove("KEAINIE_BASE_HOME")
+            .env_remove("KEAINIE_BASE_STAGE")
+            .env_remove("KEAINIE_BASE_SCALE")
+            .env("KEAINIE_BASE_HEADLESS", "1")
+            .env("KEAINIE_BASE_TEST_DISPLAYS", "auto")
+            .env("DYLD_PRINT_LIBRARIES", "1")
+            .output()?;
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{arg:?} {err}");
+        let count = err.lines().filter(|line| line.starts_with("dyld[")).count();
+        assert!(count > 0, "没读到 dyld 输出");
+        Ok((count, err.contains("CoreGraphics.framework/")))
+    };
+    libraries(None)?; // 第一次建环境
+    let empty = libraries(None)?;
+    assert!(!empty.1);
+    assert_eq!(libraries(Some("u"))?, empty);
+    assert!(libraries(Some("m"))?.1, "确认测到了自动读屏的路径");
+    Ok(())
+}
+
 fn hello(name: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/nt-answers/hello.c");
     exe(name, &fs::read_to_string(source).unwrap(), PLAIN)
@@ -48,7 +104,7 @@ fn alone_it_says_where_its_library_goes() {
     fs::create_dir_all(&dir).unwrap();
     let alone = dir.join("keainie-base");
     fs::copy(env!("CARGO_BIN_EXE_keainie-base"), &alone).unwrap();
-    let (code, out, err) = seen(Command::new(&alone).output().unwrap());
+    let (code, out, err) = seen(Command::new(&alone).env("KEAINIE_LANGUAGE", "zh-Hans").output().unwrap());
     assert_eq!((code, out.as_str()), (Some(126), ""), "{err}");
     assert!(err.starts_with("没能运行：打不开底座") && err.contains("libbase_host.dylib"), "{err}");
 }
@@ -99,7 +155,7 @@ fn the_entry_can_return_and_sees_its_command_line() {
 #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
 fn what_cannot_run_says_why() {
     let refused = |command: &mut Command, why: &str| {
-        let (code, out, err) = seen(command.output().unwrap());
+        let (code, out, err) = seen(command.env("KEAINIE_LANGUAGE", "zh-Hans").output().unwrap());
         assert_eq!((code, out.as_str()), (Some(126), ""), "{err}");
         assert!(err.starts_with("没能运行：") && err.contains(why), "{err}");
     };
@@ -656,7 +712,12 @@ fn a_dotnet_program_without_mono_says_what_is_missing() {
     let exe = root.join("managed.exe");
     fs::write(&exe, &pe).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
-    command.arg("--ntdll-start").arg(system.join("ntdll.dll")).arg(&exe).env("KEAINIE_HOME", root.join("home"));
+    command
+        .env("KEAINIE_LANGUAGE", "zh-Hans")
+        .arg("--ntdll-start")
+        .arg(system.join("ntdll.dll"))
+        .arg(&exe)
+        .env("KEAINIE_HOME", root.join("home"));
     let (code, out, err) = seen(command.output().unwrap());
     assert_eq!((code, out.as_str()), (Some(126), ""), "{err}");
     assert!(err.contains("没能运行：没有程序要用的 .NET") && err.contains("share/wine/mono"), "{err}");

@@ -9,7 +9,7 @@ use base_nt::input::Origin;
 use base_nt::raw_input::{self as raw, Mouse};
 
 /// Mac 的鼠标在原始输入里的设备句柄：设备表（GetRawInputDeviceList）里那个鼠标
-const MAC_MOUSE: u64 = raw::DEVICES[0].0;
+pub(super) const MAC_MOUSE: u64 = raw::DEVICES[0].0;
 /// Mac 的键盘：设备表里那个键盘
 pub(super) const MAC_KEYBOARD: u64 = raw::DEVICES[1].0;
 

@@ -9,9 +9,10 @@
 //! - 文件、管道、共享内存：fd 用 SCM_RIGHTS 交过去（`man 2 sendmsg`），是同一个打开的文件，当前位置、内容两边一样；
 //! - 事件、信号量、互斥体：状态先搬到几个进程共用的表里（[`base_nt::Event::share`]），交过去的是第几项；
 //! - 进程：Mac 的进程号，和一条已经连好、等它结束的连接（[`WATCH`]）；已经结束的是最后的样子（[`Ended`]）；
-//! - 线程：在哪个进程、线程号，和一条等它结束的连接（[`threads`]）。
+//! - 线程：在哪个进程、线程号，和一条等它结束的连接（[`threads`]）；
+//! - 普通本地注册表键（只复制）：路径、打开时的视图，和一条等最后一份关闭的连接（dupkey.c、wowmark.c）。
 //!
-//! 别的种类（令牌、注册表键、计时器、完成端口）还没做，答 [`Status::NOT_IMPLEMENTED`]。
+//! 别的种类（令牌、计时器、完成端口）还没做，答 [`Status::NOT_IMPLEMENTED`]。
 //!
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
@@ -19,7 +20,7 @@ use crate::carried::{About, Body, Carried, Ended, Fields, What};
 use crate::pipes::{Came, Handed, Home, Vacancy};
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
-use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
+use base_nt::duplicate::{Elsewhere, ReplyWait, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Lent, NameHold, Opened, CURRENT_PROCESS};
 use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
@@ -33,7 +34,7 @@ use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
@@ -70,6 +71,10 @@ const JOIN: u8 = 9;
 const ADMIT: u8 = 10;
 /// 你在不在作业里：答 1、0
 const IN_A_JOB: u8 = 11;
+/// 文档「QueryInformationJobObject」：作业号、类、长度 → 状态、名单是否放不下、内容。
+const QUERY_JOB: u8 = 26;
+/// 文档「Nested Jobs」：已经按整条链判断过，直接继承这一层。
+const INHERIT_JOB: u8 = 27;
 /// 你的令牌现在什么样
 const TOKEN: u8 = 15;
 /// 往你的窗口上画以前要知道的：窗口、是不是整个窗口的 DC → [`View`]
@@ -88,6 +93,8 @@ const READ_LAYER: u8 = 18;
 const LOCAL_CONNECTED: u8 = 19;
 #[cfg(target_arch = "x86_64")]
 const CONSOLE_LINE: u8 = 36;
+// ADR 0352：连接的寿命就是交换链的寿命。画面另交 IOSurface 的发送权。
+const FRAME_LINE: u8 = 37;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -129,13 +136,14 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-11";
+const FOLDER: &str = "p-13";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
 fn socket_path(folder: &Path, mac: u32) -> PathBuf {
     let path = folder.join(FOLDER).join(mac.to_string());
-    if path.as_os_str().len() <= 103 {
+    // man 4 unix：按最长的进程号算，列目录时的 0 和五位进程号不能落在不同目录。
+    if folder.join(FOLDER).join("99999").as_os_str().len() <= 103 {
         return path;
     }
     use std::os::unix::ffi::OsStrExt;
@@ -151,8 +159,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// ADR 0352、farchild 的 busy。和抓图一样，内部请求给 100 毫秒，不改 SendMessage 的等待语义。
+// Apple setsockopt(2)：收发超时按每次调用算。排队、分段收发共用同一个截止时刻。
+fn window_deadline() -> Instant {
+    Instant::now() + Duration::from_millis(100)
+}
+
+fn remaining(until: Instant) -> io::Result<Duration> {
+    until.checked_duration_since(Instant::now()).filter(|t| !t.is_zero()).ok_or(io::ErrorKind::TimedOut.into())
+}
+
+fn lock_until<T>(mutex: &Mutex<T>, until: Instant) -> Result<MutexGuard<'_, T>, Status> {
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(remaining(until).map_err(|_| GONE)?.min(Duration::from_millis(1)));
+            }
+        }
+    }
+}
+
 /// 写一条消息：长度、内容，有 fd 的跟着头一个字节一起交（SCM_RIGHTS）
 pub(crate) fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::Result<()> {
+    send_until(to, body, fd, None)
+}
+
+fn send_until(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>, until: Option<Instant>) -> io::Result<()> {
     let mut frame = Vec::with_capacity(4 + body.len());
     frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
     frame.extend_from_slice(body);
@@ -173,6 +207,9 @@ pub(crate) fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::
             (*head).cmsg_len = libc::CMSG_LEN(4);
             libc::CMSG_DATA(head).cast::<i32>().write_unaligned(fd.as_raw_fd());
             loop {
+                if let Some(end) = until {
+                    to.set_write_timeout(Some(remaining(end)?))?;
+                }
                 match libc::sendmsg(to.as_raw_fd(), &message, 0) {
                     n if n >= 0 => break n as usize,
                     _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
@@ -182,7 +219,17 @@ pub(crate) fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::
         };
     }
     let mut to = to;
-    to.write_all(&frame[sent..])
+    let Some(end) = until else { return to.write_all(&frame[sent..]) };
+    while sent < frame.len() {
+        to.set_write_timeout(Some(remaining(end)?))?;
+        match to.write(&frame[sent..]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => sent += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// 放一个 fd 的控制消息的地方（cmsghdr 要 4 字节对齐，用 u64 的数组）
@@ -196,10 +243,13 @@ const MOST_FDS: usize = 254;
 struct Room([u32; 3 + MOST_FDS]);
 
 /// 读一次，答读了几个字节。跟着来的 fd 都放进 `fds`：带多少是发的人说的（cmsghdr 的 cmsg_len），一个个都要收下，不要的才关得掉
-fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Result<usize> {
+fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>, until: Option<Instant>) -> io::Result<usize> {
     let mut iov = libc::iovec { iov_base: into.as_mut_ptr().cast(), iov_len: into.len() };
     let mut room = Room([0; 3 + MOST_FDS]);
     loop {
+        if let Some(end) = until {
+            from.set_read_timeout(Some(remaining(end)?))?;
+        }
         // 安全：几个结构都是自己的；CMSG_* 照头文件在 room 里走，读的不超过 cmsg_len 说的；收到的 fd 是系统新开给这个进程的，马上包起来
         let (n, cut) = unsafe {
             let mut message: libc::msghdr = std::mem::zeroed();
@@ -223,7 +273,9 @@ fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Resul
             (n, message.msg_flags & libc::MSG_CTRUNC != 0)
         };
         match n {
-            _ if n >= 0 && cut => return Err(io::Error::new(io::ErrorKind::InvalidData, "带的 fd 放不下")),
+            _ if n >= 0 && cut => {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, crate::texts::say!("base.message.fds")))
+            }
             n if n >= 0 => return Ok(n as usize),
             _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
             _ => return Err(io::Error::last_os_error()),
@@ -234,27 +286,43 @@ fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Resul
 /// 读一条消息。对方关了是 `Ok(None)`。底座自己发的（[`send`]）至多带一个 fd、跟着长度来；多了的、跟着内容来的是乱来，
 /// 都关掉，答错误（叫的人就断开这条连接）
 pub(crate) fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
+    receive_until(from, None)
+}
+
+fn receive_until(from: &UnixStream, until: Option<Instant>) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
+    receive_frame(from, until, &mut false)
+}
+
+// ADR 0355：前台通知要区分没收到东西和已经取走一部分，后者不能从头重读。
+fn receive_frame(
+    from: &UnixStream,
+    until: Option<Instant>,
+    started: &mut bool,
+) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
     let (mut head, mut got, mut fds) = ([0u8; 4], 0, Vec::new());
     while got < head.len() {
-        match take(from, &mut head[got..], &mut fds)? {
+        match take(from, &mut head[got..], &mut fds, until)? {
             0 if got == 0 => return Ok(None),
             0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-            n => got += n,
+            n => {
+                *started = true;
+                got += n;
+            }
         }
     }
     let length = u32::from_le_bytes(head) as usize;
     if length > MOST {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "消息太长"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, crate::texts::say!("base.message.long")));
     }
     let (mut body, mut got, with_head) = (vec![0; length], 0, fds.len());
     while got < length {
-        match take(from, &mut body[got..], &mut fds)? {
+        match take(from, &mut body[got..], &mut fds, until)? {
             0 => return Err(io::ErrorKind::UnexpectedEof.into()),
             n => got += n,
         }
     }
     if with_head > 1 || fds.len() > with_head {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "带的 fd 不对"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, crate::texts::say!("base.message.fd")));
     }
     Ok(Some((body, fds.pop())))
 }
@@ -282,6 +350,26 @@ pub(crate) fn pack<'a>(
     let full = Status::INSUFFICIENT_RESOURCES;
     let shelf = || shelf.ok_or(full);
     let (what, fd) = match object {
+        // 文档「DuplicateHandle」：本地键的两份句柄看同一把键。已经删除的不能按原名重开。
+        Object::Key(open) => {
+            if open.key().is_deleted() {
+                return Err(Status::KEY_DELETED);
+            }
+            // dupkey.c 的 close_source、close_target。和线程一样用 Unix 套接字带着这次打开；
+            // 接收方退出或放掉最后一份时，读端见到 EOF（man 2 read），这里才放手。
+            let (mut here, there) = UnixStream::pair().map_err(|_| full)?;
+            let held = Arc::clone(open);
+            std::thread::Builder::new()
+                .name("keainie-key".into())
+                .spawn(move || {
+                    while here.read(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {}
+                    drop(held);
+                })
+                .map_err(|_| full)?;
+            let key =
+                Carried { what: What::Key(open.key().path(), open.view_flags(), open.tags()), security: Vec::new() };
+            return Ok((key, Some(Along::Fresh(there.into()))));
+        }
         Object::Event(event) => (What::Event(event.share(shelf()?).ok_or(full)?), None),
         Object::Semaphore(semaphore) => (What::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
         Object::Mutant(mutant) => (What::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
@@ -344,6 +432,18 @@ pub(crate) fn unpack(
     shelf: Option<&'static dyn Shelf>,
     access: u32,
 ) -> Result<(Object<Mac>, Option<Arc<NameHold>>), Status> {
+    unpack_in(carried, fd, shelf, access, None)
+}
+
+/// dupkey.c：接收方从自己的注册表接上，沿用传来的权限，不把另一边的描述符写回共享键。
+/// 路径只能认普通的现存键。还没做：传送中改名、删除重建。
+fn unpack_in(
+    carried: Carried,
+    fd: Option<OwnedFd>,
+    shelf: Option<&'static dyn Shelf>,
+    access: u32,
+    registry: Option<&base_nt::registry::Registry>,
+) -> Result<(Object<Mac>, Option<Arc<NameHold>>), Status> {
     let name = std::cell::OnceCell::new();
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
@@ -353,6 +453,12 @@ pub(crate) fn unpack(
     };
     let (fd, full) = (|| fd.ok_or(Status::INVALID_HANDLE), Status::INSUFFICIENT_RESOURCES);
     let object = match carried.what {
+        What::Key(path, view, tags) => {
+            use base_nt::registry::{OpenKey, OBJ_OPENLINK};
+            let registry = registry.ok_or(Status::NOT_IMPLEMENTED)?;
+            let key = registry.open(None, &path, OBJ_OPENLINK)?;
+            return Ok((Object::Key(Arc::new(OpenKey::from_copy(key, view, tags)?.with_upstream(fd()?))), None));
+        }
         What::Event(shared) => {
             Object::Event(Arc::new(Event::shared(&adopt(shared, &[SharedKind::Event, SharedKind::AutoEvent])?)))
         }
@@ -447,27 +553,34 @@ impl Other {
         open.push(Arc::downgrade(&other));
         other
     }
-    /// 外壳（[`crate::progman`]）：没有真的进程，一直在跑
-    fn shell() -> Arc<Other> {
+    /// 桌面和外壳（[`crate::progman`]）：没有真的进程，一直在跑
+    fn system(mac: u32) -> Arc<Other> {
+        // nofront.c 的 desktop 与 shell。两个对象各有自己的句柄和映像名，不连接同号的 Mac 进程。
+        static DESKTOP: OnceLock<Arc<Other>> = OnceLock::new();
         static SHELL: OnceLock<Arc<Other>> = OnceLock::new();
+        let (slot, image, parent) = if mac == crate::progman::DESKTOP_MAC {
+            (&DESKTOP, crate::progman::DESKTOP_IMAGE, 0)
+        } else {
+            (&SHELL, crate::progman::IMAGE, crate::progman::PARENT)
+        };
         let new = || {
             Arc::new(Other {
-                mac: crate::progman::MAC,
+                mac,
                 peb: 0,
                 watched: Mutex::default(),
                 line: Line::default(),
-                parent: crate::progman::PARENT,
-                image: crate::progman::IMAGE.into(),
+                parent,
+                image: image.into(),
                 exit: Mutex::default(),
                 look: Mutex::new(Look::NEW),
                 times: Mutex::new(crate::progman::times()),
             })
         };
-        Arc::clone(SHELL.get_or_init(new))
+        Arc::clone(slot.get_or_init(new))
     }
     fn open(mac: u32) -> Option<Arc<Other>> {
-        if mac == crate::progman::MAC {
-            return Some(Other::shell());
+        if crate::progman::system(mac) {
+            return Some(Other::system(mac));
         }
         Other::find_or(mac, || ask_to_watch(mac).ok())
     }
@@ -534,7 +647,7 @@ impl Other {
     }
     /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
     pub fn look(&self) -> Look {
-        if self.exit_code().is_none() && self.mac != crate::progman::MAC {
+        if self.exit_code().is_none() && !crate::progman::system(self.mac) {
             if let Some((look, _)) = ask_about(self.mac) {
                 // 问的当口结束了的，那时交来的才是最后的
                 let exit = lock(&self.exit);
@@ -550,7 +663,7 @@ impl Other {
         *lock(&self.look) = look;
     }
     pub fn times(&self) -> base_nt::process::Times {
-        let there = self.exit_code().is_none() && self.mac != crate::progman::MAC;
+        let there = self.exit_code().is_none() && !crate::progman::system(self.mac);
         let asked = if there { crate::times::cpu_of(self.mac) } else { None };
         let mut times = lock(&self.times);
         if let Some((kernel, user)) = asked {
@@ -563,7 +676,7 @@ impl Other {
         if self.exit_code().is_some() {
             return Err(Status::PROCESS_IS_TERMINATING);
         }
-        if self.mac == crate::progman::MAC {
+        if crate::progman::system(self.mac) {
             return Err(Status::ACCESS_DENIED);
         }
         let line = connect(self.mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
@@ -617,8 +730,8 @@ pub(crate) fn ask_about(mac: u32) -> Option<(Look, String)> {
 
 /// 进程号是 `mac` 的进程的映像：结束了、句柄还开着的也答得出（chromium/secname3.c 的 `ended_all`、secname5.c 的 `sibling_over`）
 pub(crate) fn image_of(mac: u32) -> Option<String> {
-    if mac == crate::progman::MAC {
-        return Some(crate::progman::IMAGE.into());
+    if crate::progman::system(mac) {
+        return Some(Other::system(mac).image.clone());
     }
     if let Some(child) = crate::child::known(mac) {
         return Some(child.image().to_string());
@@ -751,6 +864,9 @@ fn watch(line: UnixStream, about: About) {
 
 /// 句柄表的主人：别的进程要的都在它上面做
 pub trait Owner: Send + Sync {
+    fn registry(&self) -> Option<&base_nt::registry::Registry> {
+        None
+    }
     fn handles(&self) -> &Handles<Object<Mac>>;
     fn close(&self, handle: Handle) -> Status;
     fn peb(&self) -> u64;
@@ -778,6 +894,7 @@ pub trait Owner: Send + Sync {
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
     /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
     fn look(&self, window: u32, whole: bool) -> Option<View>;
+    fn frames(&self, _hwnd: u32, _line: UnixStream) {}
     /// 顶层窗口画面里的 `r`，一行行放进 `out`
     fn read_picture(&self, top: u32, r: Rect, out: &mut [u32]);
     /// 顶层窗口在屏幕上 `area` 那块里的样子（[`Elsewhere::read_layer`]）
@@ -811,15 +928,31 @@ pub fn serve(folder: &Path, owner: Weak<impl Owner + 'static>) -> io::Result<()>
     let path = socket_path(folder, std::process::id());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        // man 2 open、fchmod：改的是打开的目录，不跟最后一段的链接。
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir =
+            std::fs::File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(parent)?;
+        if dir.metadata()?.uid() != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        dir.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         sweep(parent);
+        // ADR 0321：上一版的进程仍可能在跑。只收旧目录里能确认原主不在的套接字。
+        if let Some(root) = parent.parent() {
+            let old = root.join(parent.file_name().unwrap_or_default().to_string_lossy().replacen(FOLDER, "p-12", 1));
+            if old.symlink_metadata().is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::geteuid() }) {
+                sweep(&old);
+            }
+        }
     }
     if let Some(owner) = owner.upgrade() {
         let rest = Body::default().piece(owner.image().as_bytes()).number(base_nt::process::parent_id());
         let _ = REST.set(rest.0);
     }
     // 同一个进程号的旧进程被强行结束时，来不及删掉
-    let _ = std::fs::remove_file(&path);
+    if own_socket(&path) {
+        let _ = std::fs::remove_file(&path);
+    }
     let listener = UnixListener::bind(&path)?;
     use std::os::unix::ffi::OsStringExt;
     let _ = OWN_PATH.set(std::ffi::CString::new(path.into_os_string().into_vec())?);
@@ -937,6 +1070,12 @@ pub(crate) fn how_they_leave(all: &[&Running]) -> Vec<Option<Standing>> {
 }
 
 impl Running {
+    /// ADR 0356 的离线题只看临时表里的锁，不接进程间通道。
+    #[cfg(test)]
+    pub(crate) fn from_table(folder: &Path, mac: u32) -> Running {
+        Running { mac, starting: false, line: None, present: Arc::new(crate::shared::Present::at(folder)) }
+    }
+
     /// 那头是哪个 Mac 进程（`man 4 unix` 的 LOCAL_PEERPID）；没连着、已经走了的 None
     fn peer(&self) -> Option<u32> {
         let line = self.line.as_ref()?;
@@ -963,6 +1102,11 @@ impl Running {
     /// 开过顶层窗口（[`crate::shared::Present::windowed`]）；看不到它锁着的字节的不知道，当开过，要问它
     pub fn windowed(&self) -> bool {
         !self.present.has(self.mac) || self.present.windowed(self.mac)
+    }
+
+    /// ADR 0356：已经开始听、替开过窗口的程序做事，开门后才开的窗口也算。还在开门的照旧等它露面。
+    pub fn helps_window(&self) -> bool {
+        !self.starting && self.present.helps_window(self.mac)
     }
 
     /// 程序坞里它叫什么（从壳里开的，[`crate::shells`]）；不从壳里开的 None。停住了的也问得出
@@ -1022,14 +1166,22 @@ impl Running {
     }
 }
 
+fn own_socket(path: &Path) -> bool {
+    // man 2 lstat：检查本身，不跟链接。geteuid 只问自己。
+    path.symlink_metadata().is_ok_and(|m| m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() })
+}
+
 /// 被强行结束的进程留下的套接字文件：进程号上已经没人了就删掉
 fn sweep(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let Some(mac) = entry.file_name().to_str().and_then(|name| name.parse::<libc::pid_t>().ok()) else { continue };
+        if mac <= 0 || entry.file_name() != std::ffi::OsStr::new(&mac.to_string()) {
+            continue;
+        }
         // 安全：信号 0 只问在不在
         let gone =
             unsafe { libc::kill(mac, 0) } == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if gone {
+        if gone && own_socket(&entry.path()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -1051,6 +1203,12 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
         let Some(owner) = owner.upgrade() else { return };
         let mut from = Fields(&body);
         match from.byte() {
+            Some(FRAME_LINE) => {
+                if let Some(hwnd) = from.number().filter(|_| body.len() == 5 && fd.is_none()) {
+                    owner.frames(hwnd, line);
+                }
+                return;
+            }
             Some(WATCH) => {
                 let about = About {
                     peb: owner.peb(),
@@ -1183,14 +1341,26 @@ pub(crate) fn together(line: &UnixStream, on: bool) {
 }
 
 /// 问建作业的进程 `owner`：刚开的 `mac` 进不进它的第 `job` 个作业。没问到（那边没了、没等到答）是 None
-pub(crate) fn admit(owner: u32, job: u64, mac: u32, breakaway: bool) -> Option<Result<(), Status>> {
+pub(crate) fn admit(owner: u32, job: u64, mac: u32, breakaway: bool, inherited: bool) -> Option<Result<(), Status>> {
     let line = connect(owner).ok()?;
-    let body = Body::default().byte(ADMIT).wide(job).number(mac).byte(breakaway.into());
+    let body =
+        Body::default().byte(if inherited { INHERIT_JOB } else { ADMIT }).wide(job).number(mac).byte(breakaway.into());
     let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
     Some(match answer.ok().flatten().and_then(|(body, _)| Fields(&body).number())? {
         0 => Ok(()),
         status => Err(Status(status)),
     })
+}
+
+/// 问作业的主人。名单可能放不下，和内容一起带回。
+pub(crate) fn query_job(owner: u32, job: u64, class: u32, length: u32) -> Result<(Vec<u8>, bool), Status> {
+    let request = Body::default().byte(QUERY_JOB).wide(job).number(class).number(length);
+    let (_, body, _) = ask_line(owner, &request).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
+    let mut from = Fields(&body);
+    status_first(&mut from)?;
+    let short = from.byte().ok_or(Status::UNSUCCESSFUL)? != 0;
+    let bytes = from.piece().filter(|b| b.len() <= length as usize).ok_or(Status::UNSUCCESSFUL)?;
+    Ok((bytes.to_vec(), short))
 }
 
 /// 问 `mac` 在不在作业里
@@ -1249,7 +1419,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let mut read = || Some((from.number()?, from.flags()?, from.carried()?));
             let (access, flags, carried) = read().ok_or_else(garbled)?;
             reply(
-                unpack(carried, fd, shelf, access)
+                unpack_in(carried, fd, shelf, access, owner.registry())
                     .map(|(object, name)| owner.handles().insert_with(object, access, flags, name)),
             )
         }
@@ -1265,10 +1435,19 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 base_nt::duplicate::duplicate(owner.handles(), None, me, source, me, access, attributes, options);
             reply(done)
         }
-        ADMIT => {
+        QUERY_JOB => {
+            let job = from.wide().ok_or_else(garbled)?;
+            let class = from.number().ok_or_else(garbled)?;
+            let length = from.number().ok_or_else(garbled)?;
+            match crate::jobs::query(std::process::id(), job, class, length) {
+                Err(status) => reply(Err(status)),
+                Ok((bytes, short)) => send(line, &Body::default().number(0).byte(short.into()).piece(&bytes).0, None),
+            }
+        }
+        ADMIT | INHERIT_JOB => {
             let mut read = || Some((from.wide()?, from.number()?, from.byte()? != 0));
             let (job, mac, breakaway) = read().ok_or_else(garbled)?;
-            reply(crate::jobs::admit(job, mac, breakaway).map(|()| 0))
+            reply(crate::jobs::admit(job, mac, breakaway, kind == INHERIT_JOB).map(|()| 0))
         }
         IN_A_JOB => reply(Ok(crate::jobs::here().into())),
         RUN => {
@@ -1505,10 +1684,19 @@ pub(crate) fn console_line(id: u32) -> io::Result<UnixStream> {
     Ok(fd.into())
 }
 
+pub(crate) fn frame_line(mac: u32, hwnd: u32) -> Option<(UnixStream, [u8; 16])> {
+    let line = connect(mac).ok()?;
+    let until = Some(Instant::now() + Duration::from_secs(2));
+    send_until(&line, &Body::default().byte(FRAME_LINE).number(hwnd).0, None, until).ok()?;
+    let (key, _) = receive_until(&line, until).ok()??;
+    Some((line, key.try_into().ok()?))
+}
+
 fn connect(mac: u32) -> io::Result<UnixStream> {
     let folder = crate::base_folder_from(|name| std::env::var_os(name)).ok_or(io::ErrorKind::NotFound)?;
     let line = UnixStream::connect(socket_path(&folder, mac))?;
     line.set_read_timeout(Some(WITHIN_TIME))?;
+    line.set_write_timeout(Some(WITHIN_TIME))?;
     Ok(line)
 }
 
@@ -1517,10 +1705,10 @@ fn connect(mac: u32) -> io::Result<UnixStream> {
 pub(crate) fn run_soon(mac: u32, name: &str, parcel: &Parcel, most: std::time::Duration) -> bool {
     let mut body = Body::default().byte(RUN).piece(name.as_bytes()).byte(0);
     body.0.extend_from_slice(&parcel.encode());
+    let until = Some(Instant::now() + most);
     let answer = connect(mac).and_then(|line| {
-        line.set_read_timeout(Some(most))?;
-        send(&line, &body.0, None)?;
-        receive(&line)
+        send_until(&line, &body.0, None, until)?;
+        receive_until(&line, until)
     });
     matches!(answer, Ok(Some((body, _))) if Fields(&body).number() == Some(0))
 }
@@ -1537,14 +1725,17 @@ impl Line {
         mac: u32,
         body: &[u8],
         fd: Option<BorrowedFd>,
+        until: Option<Instant>,
         then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
     ) -> Result<T, Status> {
-        let mut line = lock(&self.0);
+        // ADR 0355：普通短问答也把占线、写和分段读取算在原有二十秒内。
+        let end = until.unwrap_or_else(|| Instant::now() + WITHIN_TIME);
+        let mut line = lock_until(&self.0, end)?;
         if line.is_none() {
             *line = Some(connect(mac).map_err(|_| GONE)?);
         }
         let on = line.as_ref().ok_or(GONE)?;
-        let answer = send(on, body, fd).and_then(|()| receive(on));
+        let answer = send_until(on, body, fd, Some(end)).and_then(|()| receive_until(on, Some(end)));
         let Ok(Some((body, fd))) = answer else {
             // 断了、乱了：这条不要了，下次重连
             *line = None;
@@ -1591,7 +1782,7 @@ impl Slip {
     const ROOM: i32 = 64 * 1024;
 
     /// 收下已经到了的答话，答最后一句。连接没有、断了的变成 None
-    fn collect(held: &mut Option<(UnixStream, usize)>) {
+    fn collect(held: &mut Option<(UnixStream, usize)>, end: Instant) {
         while let Some((line, owed)) = held {
             let mut byte = 0u8;
             // 安全：看一眼有没有东西，不拿走、不等；byte 是自己的
@@ -1603,7 +1794,7 @@ impl Slip {
                 return;
             }
             // 没欠着却有东西来的是乱了
-            if seen > 0 && *owed > 0 && matches!(receive(line), Ok(Some(_))) {
+            if seen > 0 && *owed > 0 && matches!(receive_until(line, Some(end)), Ok(Some(_))) {
                 *owed -= 1;
             } else {
                 *held = None;
@@ -1612,8 +1803,10 @@ impl Slip {
     }
 
     fn tell(&self, mac: u32, body: &[u8]) -> Result<Option<Outcome>, Status> {
-        let mut held = lock(&self.0);
-        Slip::collect(&mut held);
+        // ADR 0355：一个停住的前台进程不能让输入线程一直等写，也不能靠半包续期。
+        let end = Instant::now() + Slip::WITHIN;
+        let mut held = lock_until(&self.0, end)?;
+        Slip::collect(&mut held, end);
         let (line, owed) = match &mut *held {
             Some((line, owed)) => (line, owed),
             none => {
@@ -1623,7 +1816,6 @@ impl Slip {
                 unsafe {
                     libc::setsockopt(line.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const room).cast(), 4)
                 };
-                let _ = line.set_read_timeout(Some(Slip::WITHIN));
                 let (line, owed) = none.insert((line, 0));
                 (line, owed)
             }
@@ -1631,7 +1823,7 @@ impl Slip {
         if *owed >= Slip::MOST_OWED {
             return Ok(None);
         }
-        if send(line, body, None).is_err() {
+        if send_until(line, body, None, Some(end)).is_err() {
             *held = None;
             return Err(GONE);
         }
@@ -1640,9 +1832,12 @@ impl Slip {
         if *owed > 1 {
             return Ok(None);
         }
-        let answer = match receive(line) {
+        let mut started = false;
+        let answer = match receive_frame(line, Some(end), &mut started) {
             Ok(Some((answer, _))) => answer,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(None),
+            Err(e) if !started && matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                return Ok(None)
+            }
             _ => {
                 *held = None;
                 return Err(GONE);
@@ -1656,27 +1851,109 @@ impl Slip {
 
     /// 没有连着的了。正在用的不算
     fn is_dead(&self) -> bool {
-        let Ok(mut held) = self.0.try_lock() else { return false };
-        Slip::collect(&mut held);
-        held.is_none()
+        let Ok(held) = self.0.try_lock() else { return false };
+        let Some((line, _)) = &*held else { return true };
+        // ADR 0355：还拿着所有进程共用的表，只看断没断，不替别人等半包。
+        let mut byte = 0u8;
+        // 安全：同 collect，只看一个字节，缓冲在本地。
+        let seen =
+            unsafe { libc::recv(line.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+        seen == 0
+            || (seen < 0
+                && !matches!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted))
     }
 }
 
 /// 往别的进程的句柄表里放、从里面拿
 #[derive(Default)]
 pub struct Peers {
+    /// 从别的进程取回键时找自己的注册表；句柄表的主人也拿着 Peers，不能互相留住。
+    owner: Option<Weak<dyn Owner>>,
     /// 只知道 Mac 的进程号的（窗口的主人）和谁连着。有句柄的，连接跟着对象走（[`Line`]）
     lines: Mutex<HashMap<u32, Arc<Line>>>,
     /// 告诉它一声就走的，另外一条：它停住时别的问话不跟着乱
     slips: Mutex<HashMap<u32, Arc<Slip>>>,
+    /// 截屏不排在普通问话、读写窗口 DC 的后面。
+    capture: Mutex<Capture>,
     /// 读写别人的画面用的那块共享内存，一次一个人用
     sheet: Mutex<Option<Sheet>>,
+}
+
+/// 文档「BitBlt」、two/capture.c：抄屏幕看到的是各窗口的画面。这里的等待是底座内部的预算，
+/// 一扇窗口来不及交就跳过；同一进程只许欠一张，不能每扇窗口、每帧都等一次。
+#[derive(Default)]
+struct Capture {
+    lines: HashMap<u32, (UnixStream, bool)>,
+    sheet: Option<Sheet>,
+}
+
+impl Capture {
+    fn add(&mut self, mac: u32, line: UnixStream) -> io::Result<()> {
+        let limit = Some(Duration::from_millis(100));
+        line.set_read_timeout(limit)?;
+        line.set_write_timeout(limit)?;
+        self.lines.retain(|_, (line, _)| !Self::ready(line));
+        self.lines.insert(mac, (line, false));
+        Ok(())
+    }
+
+    fn ready(line: &UnixStream) -> bool {
+        let mut poll = libc::pollfd { fd: line.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // 安全：只看自己的一条连接，不取走答话。
+        unsafe { libc::poll(&mut poll, 1, 0) > 0 }
+    }
+
+    fn read(&mut self, mac: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
+        let count = pixels_of(&r).ok_or(Status::INVALID_PARAMETER)?;
+        if !self.lines.contains_key(&mac) {
+            self.add(mac, connect(mac).map_err(|_| GONE)?).map_err(|_| GONE)?;
+        }
+        let (line, owed) = self.lines.get_mut(&mac).ok_or(GONE)?;
+        if *owed {
+            if !Self::ready(line) {
+                return Err(GONE);
+            }
+            // 迟到的可能只有半条，连同旧连接一起扔掉。
+            self.lines.remove(&mac);
+            return Err(GONE);
+        }
+        let sheet = Sheet::room(&mut self.sheet, count).map_err(|_| Status::NO_MEMORY)?;
+        let body = with_rect(Body::default().byte(READ_LAYER).number(top), &r);
+        // 发送半途失败时不会有完整的答话，不能把它当成欠着的一帧。
+        let until = Some(window_deadline());
+        if send_until(line, &body.0, Some(sheet.fd()), until).is_err() {
+            self.sheet = None;
+            self.lines.remove(&mac);
+            return Err(GONE);
+        }
+        let answer = receive_until(line, until);
+        match answer {
+            Ok(Some((bytes, _))) => status_first(&mut Fields(&bytes))?,
+            _ => {
+                // 对方恢复后还会往收到的 fd 里写，下一扇窗口必须换一块。
+                self.sheet = None;
+                if matches!(answer, Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)) {
+                    *owed = true;
+                } else {
+                    self.lines.remove(&mac);
+                }
+                return Err(GONE);
+            }
+        }
+        out.clear();
+        out.extend_from_slice(&sheet.pixels()[..count]);
+        Ok(())
+    }
 }
 
 /// 那边已经没了
 const GONE: Status = Status::PROCESS_IS_TERMINATING;
 
 impl Peers {
+    pub fn with_owner(owner: Weak<impl Owner + 'static>) -> Self {
+        Self { owner: Some(owner), ..Self::default() }
+    }
+
     /// 问 `process` 一件事，`then` 看答案（状态后面的部分）。那边已经结束了的答 [`Status::PROCESS_IS_TERMINATING`]
     /// （XD/put_after_exit、take_after_exit）
     fn ask<T>(
@@ -1695,7 +1972,7 @@ impl Peers {
         if process.exit_code().is_some() {
             return Err(GONE);
         }
-        line.ask(mac, body, fd, then)
+        line.ask(mac, body, fd, None, then)
     }
 
     /// 同 [`Peers::ask`]，进程给的是 Mac 的进程号。进程号会给别的进程再用：连着的那个没了就重连
@@ -1704,6 +1981,7 @@ impl Peers {
         mac: u32,
         body: &[u8],
         fd: Option<BorrowedFd>,
+        until: Option<Instant>,
         then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
     ) -> Result<T, Status> {
         let line = {
@@ -1714,7 +1992,7 @@ impl Peers {
             }
             Arc::clone(lines.entry(mac).or_default())
         };
-        let done = line.ask(mac, body, fd, then);
+        let done = line.ask(mac, body, fd, until, then);
         if done.is_err() && line.idle_and_dead() {
             let mut lines = lock(&self.lines);
             if lines.get(&mac).is_some_and(|now| Arc::ptr_eq(now, &line)) {
@@ -1727,13 +2005,26 @@ impl Peers {
     /// 要 `process` 把顶层窗口 `top` 的 `r` 那块像素放进共享内存（`kind` 是 [`READ_PICTURE`] 或 [`READ_LAYER`]），抄进 `out`
     fn read_pixels(&self, kind: u8, process: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
         let count = pixels_of(&r).ok_or(Status::INVALID_PARAMETER)?;
-        let mut slot = lock(&self.sheet);
+        let until = window_deadline();
+        let mut slot = lock_until(&self.sheet, until)?;
         let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
         let body = with_rect(Body::default().byte(kind).number(top), &r);
-        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))?;
+        // 和 Capture 一样，断线不代表对方用完了那块共享页。
+        if let Err(e) = self.ask_mac(process, &body.0, Some(sheet.fd()), Some(until), |_, _, _| Ok(())) {
+            *slot = None;
+            return Err(e);
+        }
         out.clear();
         out.extend_from_slice(&sheet.pixels()[..count]);
         Ok(())
+    }
+}
+
+fn procedure_reply(line: &UnixStream, body: &[u8], until: Option<Instant>) -> Result<Vec<u8>, Status> {
+    match send_until(line, body, None, until).and_then(|()| receive_until(line, until)) {
+        Ok(Some((body, _))) => Ok(body),
+        Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => Err(Status::TIMEOUT),
+        _ => Err(GONE),
     }
 }
 
@@ -1769,7 +2060,12 @@ impl Elsewhere<Mac> for Peers {
         self.ask(from, &body.0, None, |line, mut answer, fd| {
             let mut read = || Some((answer.number()?, answer.flags()?, answer.carried()?));
             let taken = read().ok_or(Status::UNSUCCESSFUL).and_then(|(access, flags, carried)| {
-                let (object, name) = unpack(carried, fd, shelf, access)?;
+                let (object, name) = if matches!(carried.what, What::Key(..)) {
+                    let owner = self.owner.as_ref().and_then(Weak::upgrade).ok_or(Status::UNSUCCESSFUL)?;
+                    unpack_in(carried, fd, shelf, access, owner.registry())?
+                } else {
+                    unpack(carried, fd, shelf, access)?
+                };
                 Ok(Lent { opened: Opened { object, access }, flags, name })
             });
             // 接好了（或者接不了）：那边可以放手了；等它真放了手
@@ -1826,7 +2122,9 @@ impl Elsewhere<Mac> for Peers {
     fn everyone(&self) -> Vec<base_nt::process::Listed> {
         // 头一个是自己。没了的、问不到的不列
         let others = everyone().into_iter().skip(1);
-        others.filter_map(|mac| self.ask_mac(mac, &[LISTED], None, |_, answer, _| listed_in(answer)).ok()).collect()
+        others
+            .filter_map(|mac| self.ask_mac(mac, &[LISTED], None, None, |_, answer, _| listed_in(answer)).ok())
+            .collect()
     }
 
     fn window_owner(&self, window: u64) -> Option<u32> {
@@ -1837,9 +2135,17 @@ impl Elsewhere<Mac> for Peers {
         crate::shared::shared().map(|shared| shared.range_owners()).unwrap_or_default()
     }
 
+    // 同 OpenThread：线程号按批领取。对方仍要查队列表，领过号不表示线程还活着。
+    fn queue_processes(&self, thread: u32) -> Vec<u32> {
+        let Some(shared) = crate::shared::shared() else { return self.with_windows() };
+        shared.thread_taker(thread.into()).filter(|&mac| mac != std::process::id()).into_iter().collect()
+    }
+
     fn view(&self, process: u32, window: u32, whole: bool) -> Result<View, Status> {
         let body = Body::default().byte(LOOK).number(window).byte(whole.into());
-        self.ask_mac(process, &body.0, None, |_, answer, _| View::decode(answer.0).ok_or(Status::UNSUCCESSFUL))
+        self.ask_mac(process, &body.0, None, Some(window_deadline()), |_, answer, _| {
+            View::decode(answer.0).ok_or(Status::UNSUCCESSFUL)
+        })
     }
 
     fn read_picture(&self, process: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
@@ -1847,17 +2153,22 @@ impl Elsewhere<Mac> for Peers {
     }
 
     fn read_layer(&self, process: u32, top: u32, area: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
-        self.read_pixels(READ_LAYER, process, top, area, out)
+        lock(&self.capture).read(process, top, area, out)
     }
 
     fn write_picture(&self, process: u32, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]) -> Result<(), Status> {
         let count = pixels_of(&r).filter(|&count| count <= pixels.len()).ok_or(Status::INVALID_PARAMETER)?;
-        let mut slot = lock(&self.sheet);
+        let until = window_deadline();
+        let mut slot = lock_until(&self.sheet, until)?;
         let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
         sheet.pixels()[..count].copy_from_slice(&pixels[..count]);
         let body = with_rect(Body::default().byte(WRITE_PICTURE).number(top), &r);
         let body = parts.iter().fold(body, with_rect);
-        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))
+        let result = self.ask_mac(process, &body.0, Some(sheet.fd()), Some(until), |_, _, _| Ok(()));
+        if result.is_err() {
+            *slot = None;
+        }
+        result
     }
 
     fn tell(&self, process: u32, name: &str, parcel: &Parcel) -> Result<Option<Outcome>, Status> {
@@ -1874,17 +2185,21 @@ impl Elsewhere<Mac> for Peers {
         slip.tell(process, &body.0)
     }
 
-    fn run_in(&self, process: u32, name: &str, parcel: &Parcel, patient: bool) -> Result<Outcome, Status> {
+    fn run_in(&self, process: u32, name: &str, parcel: &Parcel, wait: ReplyWait) -> Result<Outcome, Status> {
         let mut body = Body::default().byte(RUN).piece(name.as_bytes()).byte(0);
         body.0.extend_from_slice(&parcel.encode());
-        if !patient {
-            return self.ask_mac(process, &body.0, None, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL));
-        }
-        // 要等窗口过程答的自己开一条连接：不占着大家问事的那条，等多久都行，那边没了连接就断
+        let ReplyWait::Procedure(until) = wait else {
+            let until =
+                Some(if name == crate::calls::BRANCH { window_deadline() } else { Instant::now() + WITHIN_TIME });
+            return self
+                .ask_mac(process, &body.0, None, until, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL));
+        };
+        // ADR 0355。等窗口过程用专线，超时丢整条连接，迟到的半包不会算成下次回答。
         let line = connect(process).map_err(|_| GONE)?;
-        let _ = line.set_read_timeout(None);
-        let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
-        let Ok(Some((body, _))) = answer else { return Err(GONE) };
+        if until.is_none() {
+            line.set_read_timeout(None).map_err(|_| GONE)?;
+        }
+        let body = procedure_reply(&line, &body.0, until)?;
         let mut fields = Fields(&body);
         match fields.number() {
             Some(0) => outcome_in(fields).ok_or(Status::UNSUCCESSFUL),
@@ -1898,6 +2213,165 @@ impl Elsewhere<Mac> for Peers {
 mod tests {
     use super::*;
     use base_nt::session::Leaving;
+    // nofront.c：桌面窗口和外壳分属两个进程，按进程号拿到的映像名和句柄答的一样。
+    #[test]
+    fn b144_desktop_image() {
+        let mac = crate::progman::DESKTOP_MAC;
+        let desktop = Other::open(mac);
+        assert!(
+            desktop.is_some_and(|d| d.image().ends_with(r"\csrss.exe") && image_of(mac).as_deref() == Some(d.image()))
+        );
+        assert_ne!(mac, crate::progman::MAC);
+        assert_ne!(crate::progman::DESKTOP_THREAD, crate::progman::THREAD);
+    }
+
+    // ADR 0352、BitBlt：那边拿了共享页还没用完就断线。下一次不能复用同一块。
+    #[test]
+    fn review_picture_cut() -> io::Result<()> {
+        for write in [true, false] {
+            let (ours, remote) = UnixStream::pair()?;
+            let peers = Peers::default();
+            lock(&peers.lines).insert(7, Arc::new(Line(Mutex::new(Some(ours)))));
+            let other = std::thread::spawn(move || {
+                let (_, fd) = receive(&remote).ok()??;
+                let mut stream = &remote;
+                stream.write_all(&[4, 0]).ok()?;
+                fd
+            });
+            let mut pixels = vec![0; 1024];
+            let result = if write {
+                peers.write_picture(7, 1, TILE, &[TILE], &pixels)
+            } else {
+                peers.read_picture(7, 1, TILE, &mut pixels)
+            };
+            let fd = other.join().map_err(|_| io::ErrorKind::Other)?;
+            assert!(fd.is_some() && result.is_err());
+            assert!(lock(&peers.sheet).is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hung_procedure_partial_notice() -> io::Result<()> {
+        // ADR 0355：欠着整句的还能等，读掉了半个头就不能再沿用这条线。
+        let (ours, mut remote) = UnixStream::pair()?;
+        let slip = Slip(Mutex::new(Some((ours, 0))));
+        let worker = std::thread::spawn(move || -> io::Result<()> {
+            remote.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let _ = receive(&remote)?;
+            remote.write_all(&[16, 0])?;
+            let _ = receive(&remote)?;
+            Ok(())
+        });
+        let reply = slip.tell(7, &[]);
+        let dead = slip.is_dead();
+        drop(slip);
+        worker.join().map_err(|_| io::ErrorKind::Other)??;
+        assert!(dead && reply == Err(GONE));
+        Ok(())
+    }
+
+    // ADR 0355：调用人没有自己的消息队列时也必须能退出。各测读半包、写不下和已过期。
+    #[test]
+    fn hung_procedure_deadline() -> io::Result<()> {
+        let (ours, mut remote) = UnixStream::pair()?;
+        remote.write_all(&[16, 0])?;
+        let start = Instant::now();
+        assert_eq!(procedure_reply(&ours, &[], Some(window_deadline())), Err(Status::TIMEOUT));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let (ours, _remote) = UnixStream::pair()?;
+        assert_eq!(procedure_reply(&ours, &[1], Some(Instant::now())), Err(Status::TIMEOUT));
+        assert_eq!(procedure_reply(&ours, &vec![0; 2 * 1024 * 1024], Some(window_deadline())), Err(Status::TIMEOUT));
+        Ok(())
+    }
+
+    // ADR 0352、farchild 的 busy：挪窗口时连接还在，答话分几次到，不能每个字节都重新计时。
+    #[test]
+    fn review_branch_wait() -> io::Result<()> {
+        for slow in [true, false] {
+            let (ours, mut remote) = UnixStream::pair()?;
+            ours.set_read_timeout(Some(WITHIN_TIME))?;
+            let peers = Peers::default();
+            lock(&peers.lines).insert(7, Arc::new(Line(Mutex::new(Some(ours)))));
+            let other = std::thread::spawn(move || {
+                if !matches!(receive(&remote), Ok(Some(_))) {
+                    return;
+                }
+                for byte in 16u32.to_le_bytes().into_iter().chain([0; 12]) {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if slow && remote.write_all(&[byte]).is_err() {
+                        break;
+                    }
+                }
+            });
+            let start = Instant::now();
+            let reply = peers.run_in(7, crate::calls::BRANCH, &Parcel::default(), ReplyWait::Quick);
+            let elapsed = start.elapsed();
+            other.join().map_err(|_| io::ErrorKind::Other)?;
+            eprintln!("分段={slow} 等了 {elapsed:?}");
+            assert!(reply.is_err() && elapsed < Duration::from_millis(500));
+        }
+        Ok(())
+    }
+
+    // two/capture.c 的 BitBlt。用本地套接字模拟只收不答的窗口，不暂停别的进程。
+    fn capture_pair() -> io::Result<(Peers, UnixStream)> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let peers = Peers::default();
+        lock(&peers.capture).add(7, ours)?;
+        Ok((peers, theirs))
+    }
+
+    const TILE: Rect = Rect { left: 0, top: 0, right: 32, bottom: 32 };
+
+    #[test]
+    fn b144_stopped_owner() -> io::Result<()> {
+        let (peers, stopped) = capture_pair()?;
+        let mut out = vec![42];
+        let start = Instant::now();
+        assert!(peers.read_layer(7, 1, TILE, &mut out).is_err());
+        eprintln!("停住一扇 {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        for top in 2..20 {
+            assert!(peers.read_layer(7, top, TILE, &mut out).is_err());
+        }
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(out, [42]);
+        let (_, fd) = receive(&stopped)?.ok_or(io::ErrorKind::UnexpectedEof)?;
+        let mut late = Sheet::received(fd.ok_or(io::ErrorKind::InvalidData)?, 1024)?;
+        let mut capture = lock(&peers.capture);
+        let next = Sheet::room(&mut capture.sheet, 1024)?;
+        next.pixels()[0] = 7;
+        late.pixels()[0] = 13;
+        assert_eq!(next.pixels()[0], 7);
+        send(&stopped, &[0; 12], None)?;
+        assert!(capture.read(7, 20, TILE, &mut out).is_err());
+        assert!(!capture.lines.contains_key(&7));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "只量时间"]
+    fn b144_capture_cost() -> io::Result<()> {
+        let (peers, there) = capture_pair()?;
+        let worker = std::thread::spawn(move || -> io::Result<()> {
+            while let Some((_, Some(_fd))) = receive(&there)? {
+                send(&there, &[0; 4], None)?;
+            }
+            Ok(())
+        });
+        let mut out = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            for _ in 0..3000 {
+                assert_eq!(peers.read_layer(7, 1, TILE, &mut out), Ok(()));
+            }
+            eprintln!("抄 3000 次 {:?}", start.elapsed());
+        }
+        drop(peers);
+        assert!(matches!(worker.join(), Ok(Ok(()))));
+        Ok(())
+    }
 
     /// 问话的编号不许撞：撞了的，后面那一种再也问不到（2026-12-27「问控制台」和「列进程」都用了 20，小题 two/fore.c 掉了 6 行）。
     /// `OVER` 是答的那边的数
@@ -1935,6 +2409,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let done = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &format!("peer::tests::{name}"), "--nocapture", "--test-threads=1"])
+            .env_remove("KEAINIE_BASE_HOME")
             .envs([("KEAINIE_HOME", home.as_os_str()), ("KEAINIE_PEER_TEST", "1".as_ref())])
             .output()
             .unwrap();
@@ -2000,7 +2475,7 @@ mod tests {
             let mut states = self.2.lock().unwrap();
             let how = if states.len() > 1 { states.pop() } else { states.first().copied() };
             let how = how.unwrap_or(Leaving::NotAsked);
-            Standing { how, works: false, awaits: Default::default() }
+            Standing { how, works: false, draining: false, awaits: Default::default() }
         }
         fn handles(&self) -> &Handles<Object<Mac>> {
             &self.0
@@ -2041,9 +2516,36 @@ mod tests {
         owner
     }
 
+    // man 4 unix：目录探测、短进程号、长进程号都要落在同一个目录。
+    #[test]
+    fn socket_directory_does_not_depend_on_pid() {
+        for size in 90..100 {
+            let folder = PathBuf::from("a".repeat(size));
+            assert_eq!(socket_path(&folder, 0).parent(), socket_path(&folder, 99998).parent());
+        }
+    }
+
+    // man 4 unix：只认套接字。进程号一样的普通文件和符号链接都不碰。
+    #[test]
+    fn sweep_keeps_non_sockets() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("peer-remains-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        std::fs::write(root.join("999999"), b"mine")?;
+        std::os::unix::fs::symlink("999999", root.join("999998"))?;
+        sweep(&root);
+        let kept = root.join("999999").is_file() && root.join("999998").is_symlink();
+        std::fs::remove_dir_all(root)?;
+        assert!(kept);
+        Ok(())
+    }
+
     /// 从外面看（ADR 0320）：套接字那头有人的才算，只剩文件的不算
     #[test]
     fn only_sockets_with_someone_behind_them_are_running() {
+        // ADR 0320：监听进程和套接字目录都要独占，不能动并行测试的 1 号文件。
+        if !on_its_own("only_sockets_with_someone_behind_them_are_running") {
+            return;
+        }
         let _owner = listening();
         let folder = crate::base_folder_from(|name| std::env::var_os(name)).unwrap();
         let me = std::process::id();
@@ -2058,6 +2560,10 @@ mod tests {
         assert_eq!(ask_to_leave(&[mine], false, Reason::LogOut), [Some(Asks::No)]);
         assert!(!mine.wait(Some(Instant::now() + Duration::from_millis(20))));
         std::fs::remove_file(&left).unwrap();
+        let _ = std::fs::remove_file(socket_path(&folder, me));
+        if let Some(dir) = left.parent() {
+            let _ = std::fs::remove_dir(dir);
+        }
     }
 
     /// 停住了的接不了连接，排满了 Mac 答连不上，和没有人一样：看它锁着的字节，它还在。没锁着的不算，更不能去结束它
@@ -2445,7 +2951,7 @@ mod tests {
         assert!(soon(|| fds() == held - 4), "{} 比 {held}", fds());
         assert_eq!(ask(&other), Err(GONE));
         // 只知道进程号的
-        let by_number = |mac: u32| peers.ask_mac(mac, &[IN_A_JOB], None, |_, answer, _| handle_in(answer));
+        let by_number = |mac: u32| peers.ask_mac(mac, &[IN_A_JOB], None, None, |_, answer, _| handle_in(answer));
         let count = || lock(&peers.lines).len();
         let old: Vec<_> = (0..3).map(|_| another(NAME)).collect();
         let macs: Vec<u32> = old.iter().map(std::process::Child::id).collect();
@@ -2693,5 +3199,51 @@ mod tests {
         drop(theirs);
         assert!(receive(&from).is_err(), "跟着内容来的");
         assert!(all_closed(&kept));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod key_tests {
+    use super::*;
+    use base_nt::registry::{view::KEY_WOW64_64KEY, OpenKey, Registry, KEY_READ};
+
+    /// dupkey.c：走复制句柄的打包、消息编解码和接收。两端在同一进程，不需要监听。
+    pub(crate) fn transfer(source: Arc<OpenKey>, registry: &Registry) -> Result<Arc<OpenKey>, Status> {
+        let object = Object::Key(source);
+        let (carried, fd) = pack(&object, None)?;
+        assert!(carried.has_fd());
+        let bytes = Body::default().carried(&carried).0;
+        let mut fields = Fields(&bytes);
+        let carried = fields.carried().ok_or(Status::UNSUCCESSFUL)?;
+        assert!(fields.0.is_empty());
+        let fd = fd.map(|f| f.as_fd().try_clone_to_owned()).transpose().map_err(|_| Status::UNSUCCESSFUL)?;
+        let (got, _) = unpack_in(carried, fd, None, KEY_READ, Some(registry))?;
+        let Object::Key(copy) = got else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+        Ok(copy)
+    }
+
+    /// 文档「DuplicateHandle」和 dupkey.c：接过去以后读到后来写入的值，原来的 64 位视图不变。
+    #[test]
+    fn a_carried_key_uses_the_receivers_live_tree() -> Result<(), Status> {
+        let registry = Registry::new("S-1");
+        let path: Vec<_> = r"\Registry\User\S-1\Software".encode_utf16().collect();
+        let key = registry.open(None, &path, 0)?;
+        let source = Arc::new(OpenKey::new(key.clone(), KEY_WOW64_64KEY));
+        // 真 Windows dupkey.c：关源句柄时仍等着，目标关了才响。
+        let event = Arc::new(base_nt::Event::new(true, false));
+        source.watch(None, base_nt::registry::REG_NOTIFY_CHANGE_NAME, false, event.clone())?;
+        let copy = transfer(source, &registry)?;
+        assert!(!event.is_set());
+        assert!(copy.is_high());
+        assert!(Arc::ptr_eq(copy.key(), &key));
+        key.set_value(&[118], 4, &42u32.to_le_bytes())?;
+        assert_eq!(copy.key().value(&[118])?, (4, 42u32.to_le_bytes().to_vec()));
+        drop(copy);
+        let until = Instant::now() + Duration::from_secs(1);
+        while !event.is_set() && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        assert!(event.is_set());
+        Ok(())
     }
 }

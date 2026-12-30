@@ -1,0 +1,221 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs、gdiplus：大图分块取色，修正频数乘法和倒序图行距
+
+据微软 IWICPalette::InitializeFromBitmap、IWICBitmapSource::CopyPixels、
+BitmapData 和 CreateBitmapFromMemory。见 docs/research/wicquant.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/palette.c
++++ b/dlls/windowscodecs/palette.c
+@@ -459,7 +459,9 @@
+ 
+ struct histogram
+ {
+-    unsigned int data[R_COUNT][G_COUNT][B_COUNT];
++    /* 据微软 IWICPalette::InitializeFromBitmap，统计整图。颜色频数和
++     * 乘上通道值的中间结果都用 64 位，避免大幅纯色图变暗。 */
++    ULONGLONG data[R_COUNT][G_COUNT][B_COUNT];
+ };
+ 
+ struct box
+@@ -489,7 +491,7 @@
+                                     int g_min, int g_max, int b_min, int b_max)
+ {
+     unsigned long long r_sum = 0, g_sum = 0, b_sum = 0;
+-    unsigned int tmp, count = 0;
++    ULONGLONG tmp, count = 0;
+     int r, g, b;
+ 
+     for (r = r_min; r <= r_max; r++)
+@@ -600,25 +602,53 @@
+     return best;
+ }
+ 
+-/* compute color map with at most 'desired' colors
+- * image must be in 24bpp BGR format and colors are returned in 0xAARRGGBB format */
+-static int median_cut(unsigned char *image, unsigned int width, unsigned int height,
+-                      unsigned int stride, int desired, unsigned int *colors)
++/* 据微软 IWICBitmapSource::CopyPixels，矩形按像素定位，行距和缓冲长度
++ * 按字节。取色只需每种颜色的频数，不用再复制一张等大的位图。 */
++static HRESULT collect_colors(IWICBitmapSource *source, struct histogram *h)
+ {
++    const UINT limit = 256 * 1024;
++    UINT width, height, columns, rows, x, y, i, j, pitch;
++    WICRect area;
++    BYTE *data, *p;
++    HRESULT hr;
++
++    if (FAILED(hr = IWICBitmapSource_GetSize(source, &width, &height))) return hr;
++    if (!width || !height || width > INT_MAX || height > INT_MAX) return E_INVALIDARG;
++    /* 最高格心为 254，最后还要加半个总数再除。 */
++    if ((ULONGLONG)width * height > ~(ULONGLONG)0 / 255) return E_OUTOFMEMORY;
++
++    /* 转换器背后也可能是 1、2、4 位的索引图，横切时从完整字节开始。 */
++    columns = min(width, (limit / 3) & ~7u);
++    rows = min(height, limit / (3 * columns));
++    if (!(data = malloc(3 * columns * rows))) return E_OUTOFMEMORY;
++
++    for (y = 0; y < height; y += rows)
++    {
++        area.Y = y;
++        area.Height = min(rows, height - y);
++        for (x = 0; x < width; x += columns)
++        {
++            area.X = x;
++            area.Width = min(columns, width - x);
++            pitch = area.Width * 3;
++            hr = IWICBitmapSource_CopyPixels(source, &area, pitch, pitch * area.Height, data);
++            if (hr != S_OK) goto done;
++            for (j = 0; j < area.Height; j++)
++                for (i = 0, p = data + j * pitch; i < area.Width; i++, p += 3)
++                    h->data[p[2] >> R_SHIFT][p[1] >> G_SHIFT][p[0] >> B_SHIFT]++;
++        }
++    }
++done:
++    free(data);
++    return hr;
++}
++
++static int median_cut(struct histogram *h, int desired, WICColor *colors)
++{
+     struct box boxes[256];
+-    struct histogram *h;
+-    unsigned int x, y;
+-    unsigned char *p;
+     struct box *b1, *b2;
+     int numboxes, i;
+ 
+-    if (!(h = calloc(1, sizeof(*h))))
+-        return 0;
+-
+-    for (y = 0; y < height; y++)
+-        for (x = 0, p = image + y * stride; x < width; x++, p += 3)
+-            h->data[p[2] >> R_SHIFT][p[1] >> G_SHIFT][p[0] >> B_SHIFT]++;
+-
+     numboxes = 1;
+     boxes[0].r_min = 0; boxes[0].r_max = R_COUNT - 1;
+     boxes[0].g_min = 0; boxes[0].g_max = G_COUNT - 1;
+@@ -641,7 +671,6 @@
+     for (i = 0; i < numboxes; i++)
+         colors[i] = box_color(h, &boxes[i]);
+ 
+-    free(h);
+     return numboxes;
+ }
+ 
+@@ -649,74 +678,30 @@
+ static HRESULT WINAPI PaletteImpl_InitializeFromBitmap(IWICPalette *palette,
+     IWICBitmapSource *source, UINT desired, BOOL add_transparent)
+ {
+-    IWICImagingFactory *factory = NULL;
+-    IWICBitmap *rgb24_bitmap = NULL;
+-    IWICBitmapSource *rgb24_source;
+-    IWICBitmapLock *lock = NULL;
+-    WICPixelFormatGUID format;
+-    HRESULT hr;
+-    UINT width, height, stride, size, actual_number_of_colors;
+-    BYTE *src;
++    IWICBitmapSource *bgr;
++    struct histogram *h;
+     WICColor colors[256];
++    UINT count;
++    HRESULT hr;
+ 
+     TRACE("(%p,%p,%u,%d)\n", palette, source, desired, add_transparent);
+ 
+-    if (!source || desired < 2 || desired > 256)
+-        return E_INVALIDARG;
++    if (!source || desired < 2 || desired > 256) return E_INVALIDARG;
+ 
+-    hr = IWICBitmapSource_GetPixelFormat(source, &format);
++    /* 微软 WICConvertBitmapSource 对同格式来源也返回一个引用。来源调用
++     * 全在锁外，整图取完才替换旧表，按 InitializeFromBitmap 留透明项。 */
++    hr = WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, source, &bgr);
+     if (hr != S_OK) return hr;
+-
+-    /* For interoperability with gdiplus where PixelFormat24bppRGB is actually stored
+-     * as BGR (and there is no corresponding RGB format), we have to use 24bppBGR
+-     * to avoid format conversions.
+-     */
+-    if (!IsEqualGUID(&format, &GUID_WICPixelFormat24bppBGR))
++    h = calloc(1, sizeof(*h));
++    hr = h ? collect_colors(bgr, h) : E_OUTOFMEMORY;
++    IWICBitmapSource_Release(bgr);
++    if (hr == S_OK)
+     {
+-        hr = WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, source, &rgb24_source);
+-        if (hr != S_OK) return hr;
++        count = median_cut(h, add_transparent ? desired - 1 : desired, colors);
++        if (add_transparent) colors[count++] = 0;
++        hr = IWICPalette_InitializeCustom(palette, colors, count);
+     }
+-    else
+-        rgb24_source = source;
+-
+-    hr = create_instance(&CLSID_WICImagingFactory, &IID_IWICImagingFactory, (void **)&factory);
+-    if (hr != S_OK) goto fail;
+-
+-    hr = IWICImagingFactory_CreateBitmapFromSource(factory, rgb24_source, WICBitmapCacheOnLoad, &rgb24_bitmap);
+-    if (hr != S_OK) goto fail;
+-
+-    hr = IWICBitmap_Lock(rgb24_bitmap, NULL, WICBitmapLockRead, &lock);
+-    if (hr != S_OK) goto fail;
+-
+-    IWICBitmapLock_GetSize(lock, &width, &height);
+-    IWICBitmapLock_GetStride(lock, &stride);
+-    IWICBitmapLock_GetDataPointer(lock, &size, &src);
+-
+-    actual_number_of_colors = median_cut(src, width, height, stride, add_transparent ? desired - 1 : desired, colors);
+-    TRACE("actual number of colors: %u\n", actual_number_of_colors);
+-
+-    if (actual_number_of_colors)
+-    {
+-        if (add_transparent) colors[actual_number_of_colors++] = 0;
+-
+-        hr = IWICPalette_InitializeCustom(palette, colors, actual_number_of_colors);
+-    }
+-    else
+-        hr = E_OUTOFMEMORY;
+-
+-fail:
+-    if (lock)
+-        IWICBitmapLock_Release(lock);
+-
+-    if (rgb24_bitmap)
+-        IWICBitmap_Release(rgb24_bitmap);
+-
+-    if (factory)
+-        IWICImagingFactory_Release(factory);
+-
+-    if (rgb24_source != source)
+-        IWICBitmapSource_Release(rgb24_source);
+-
++    free(h);
+     return hr;
+ }
+ 
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -6826,9 +6826,19 @@
+     {
+         IWICBitmap *bitmap;
+ 
+-        /* PixelFormat24bppRGB actually stores the bitmap bits as BGR. */
+-        hr = IWICImagingFactory_CreateBitmapFromMemory(factory, data.Width, data.Height,
+-                &GUID_WICPixelFormat24bppBGR, data.Stride, data.Stride * data.Width, data.Scan0, &bitmap);
++        BYTE *start = data.Scan0;
++        UINT stride = data.Stride < 0 ? -(UINT)data.Stride : (UINT)data.Stride;
++
++        /* 据微软 BitmapData::Stride 和 IWICImagingFactory::CreateBitmapFromMemory，
++         * 整图按行数算长度。倒序图从低地址读起，颠倒行序不改变调色板的频数。 */
++        if ((ULONGLONG)stride * data.Height > UINT_MAX)
++            hr = E_OUTOFMEMORY;
++        else
++        {
++            if (data.Stride < 0) start -= (SIZE_T)stride * (data.Height - 1);
++            hr = IWICImagingFactory_CreateBitmapFromMemory(factory, data.Width, data.Height,
++                    &GUID_WICPixelFormat24bppBGR, stride, stride * data.Height, start, &bitmap);
++        }
+         if (hr == S_OK)
+         {
+             hr = IWICPalette_InitializeFromBitmap(wic_palette, (IWICBitmapSource *)bitmap, desired, transparent);

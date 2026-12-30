@@ -185,6 +185,45 @@ pub(in crate::calls) mod tests {
         }
     }
 
+    /// attrs.c 的五种属性。相同的错误码也可能一个清句柄，另一个留着原值。
+    #[test]
+    fn bad_attributes_only_clear_the_documented_outputs() {
+        type Here = Calls<TestHost, Alone>;
+        let calls = Here::new(Alone, crate::pages::MacPages::without_low());
+        let empty = [0u64; 2];
+        let invalid = Status::INVALID_PARAMETER;
+        let bad_path = Status::OBJECT_PATH_SYNTAX_BAD;
+        let fault = Status::ACCESS_VIOLATION;
+        for (len, string, general, key) in [
+            (44, 0, invalid, fault),
+            (0, 0, invalid, fault),
+            (48, 0, bad_path, fault),
+            (48, empty.as_ptr() as u64, bad_path, bad_path),
+            (u64::MAX, 0, invalid, fault),
+        ] {
+            let attributes = [len, 0, string, OBJ_CASE_INSENSITIVE.into(), 0, 0];
+            let at = if len == u64::MAX { 0 } else { attributes.as_ptr() as u64 };
+            let check = |run: fn(&Here, &Arguments) -> Status, status: Status, result: u64| {
+                let mut handle = 0x1234u64;
+                let words = [(&raw mut handle) as u64, 1, at, 0, 0, 0, 0];
+                assert_eq!(run(&calls, &Arguments::over(&words)), status);
+                assert_eq!(handle, result);
+            };
+            for open in [Here::open_keyed_event, Here::open_directory, Here::open_section, Here::open_symbolic_link] {
+                check(open, general, 0);
+            }
+            for open in [Here::open_key, Here::open_key_ex, Here::create_key] {
+                check(open, key, 0);
+            }
+            check(Here::open_job, general, 0x1234);
+            if len < 48 {
+                check(Here::create_job, invalid, 0);
+                check(Here::create_keyed_event, invalid, 0);
+                check(Here::create_section, invalid, 0x1234);
+            }
+        }
+    }
+
     /// 别的进程按名字打不开的端口，建的时候要说一声：名字相对一个目录给的也说，没有名字的不说
     #[test]
     fn a_named_port_says_it_stays_in_this_process() {

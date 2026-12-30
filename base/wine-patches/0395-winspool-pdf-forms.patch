@@ -1,0 +1,43 @@
+From: Keainie contributors
+Subject: [PATCH] winspool：分开虚拟设备的系统表单和支持的纸
+
+依据：真 Windows 2025 的 tools/nt-answers/print.c 的 form_*、paper_*，配合底座 print.rs 的 PDF_FORM。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/keainie.c
++++ b/dlls/winspool.drv/keainie.c
+@@ -13,7 +13,7 @@
+ 
+ #define PRINT_HANDLE 0x4b505246
+ #define PTR(p) ((ULONG_PTR)(p))
+-enum operation { COUNT, NAME, MODE, PAPER, OPEN, INDEX, CLOSE, START, WRITE, END, CANCEL, PAGE, RESET };
++enum operation { COUNT, NAME, MODE, PAPER, OPEN, INDEX, CLOSE, START, WRITE, END, CANCEL, PAGE, RESET, PDF_FORM };
+ static DWORD call(enum operation op, ULONG_PTR key, ULONG_PTR x, ULONG_PTR y, ULONG_PTR z)
+ {
+     ULONGLONG args[6] = {key,x,y,z};
+@@ -233,15 +233,23 @@
+     *needed=*returned=0;
+     if (!index) return error_code(ERROR_INVALID_HANDLE);
+     if (level!=1) return error_code(ERROR_INVALID_LEVEL);
+-    count=call(PAPER,index-1,0,0,0);
++    /* 真 Windows print.c 的 form_*：虚拟设备列系统表单和扩展纸，实体队列仍用 IPP。 */
++    count=call(index==1 ? PDF_FORM : PAPER,index-1,0,0,0);
+     if (count>MAXDWORD/(sizeof(*forms)+sizeof(paper.name))) return error_code(ERROR_NOT_ENOUGH_MEMORY);
+     *needed=count*(sizeof(*forms)+sizeof(paper.name));
+     if (!out || len<*needed) return error_code(ERROR_INSUFFICIENT_BUFFER);
+     for (j=0;j<count;j++)
+     {
++        forms[j].pName=(WCHAR *)(forms+count)+64*j;
++        if (index==1)
++        {
++            forms[j].Flags=call(PDF_FORM,0,j,PTR(forms[j].pName),PTR(&forms[j].Size));
++            if (!forms[j].Flags) return FALSE;
++            forms[j].ImageableArea=(RECTL){0,0,forms[j].Size.cx,forms[j].Size.cy};
++            continue;
++        }
+         if (!call(PAPER,index-1,j,PTR(&paper),PTR(size))) return FALSE;
+         forms[j].Flags=paper.id< DMPAPER_USER ? FORM_BUILTIN : FORM_PRINTER;
+-        forms[j].pName=(WCHAR *)(forms+count)+64*j;
+         memcpy(forms[j].pName,paper.name,sizeof(paper.name));
+         forms[j].Size.cx=size[0]*10;
+         forms[j].Size.cy=size[1]*10;

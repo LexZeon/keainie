@@ -1,0 +1,93 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 老接口列家族时和按字符集列的分开
+
+依据：真 Windows 的 Window/fontlist_families_all、_families_arial、_fonts_arial，见 docs/research/font-list.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -2188,12 +2188,11 @@
+     buffer[i] = 0;
+ }
+ 
+-/***********************************************************************
+- *           EnumFontFamiliesExW    (GDI32.@)
+- */
+-INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
+-                                LPARAM lparam, DWORD flags )
++/* Window/fontlist_families_all、_families_arial、_fonts_arial：老接口不按字符集展开。
++ * 这是和底座约好的内部记号，不能让 Ex 的 flags 选到它。 */
++static INT enum_families( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc, LPARAM lparam, BOOL legacy )
+ {
++    const ULONG type = legacy ? 0x4b46414d : 0;
+     struct font_enum_entry buf[32], *entries = buf;
+     const WCHAR *face_name = NULL;
+     DWORD charset, face_name_len = 0;
+@@ -2212,18 +2211,21 @@
+     else charset = DEFAULT_CHARSET;
+ 
+     count = sizeof(buf);
+-    if (!NtGdiEnumFonts( hdc, 0, 0, face_name_len, face_name, charset, &count, buf ) &&
++    if (!NtGdiEnumFonts( hdc, type, 0, face_name_len, face_name, charset, &count, buf ) &&
+         count <= sizeof(buf))
+         return 0;
+     if (count > sizeof(buf))
+     {
+         if (!(entries = HeapAlloc( GetProcessHeap(), 0, count ))) return 0;
+-        ret = NtGdiEnumFonts( hdc, 0, 0, face_name_len, face_name, charset, &count, entries );
++        ret = NtGdiEnumFonts( hdc, type, 0, face_name_len, face_name, charset, &count, entries );
+     }
+     count /= sizeof(*entries);
+     for (i = 0; ret && i < count; i++)
+     {
+-        load_script_name( entries[i].lf.elfScript[0], entries[i].lf.elfScript );
++        if (legacy && entries[i].lf.elfScript[0] == 0xffff)
++            entries[i].lf.elfScript[0] = 0;
++        else
++            load_script_name( entries[i].lf.elfScript[0], entries[i].lf.elfScript );
+         ret = efproc( (const LOGFONTW *)&entries[i].lf, (const TEXTMETRICW *)&entries[i].tm,
+                       entries[i].type, lparam );
+     }
+@@ -2232,6 +2234,12 @@
+     return ret;
+ }
+ 
++INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
++                                LPARAM lparam, DWORD flags )
++{
++    return enum_families( hdc, lf, efproc, lparam, FALSE );
++}
++
+ struct enum_proc_paramsWtoA
+ {
+     LPARAM lparam;
+@@ -2276,7 +2284,9 @@
+  */
+ INT WINAPI EnumFontFamiliesA( HDC hdc, const char *family, FONTENUMPROCA efproc, LPARAM data )
+ {
+-    LOGFONTA lf;
++    struct enum_proc_paramsWtoA param = { data, efproc };
++    LOGFONTA lf = {0};
++    LOGFONTW wide;
+ 
+     if (family)
+     {
+@@ -2286,7 +2296,8 @@
+         lf.lfPitchAndFamily = 0;
+     }
+ 
+-    return EnumFontFamiliesExA( hdc, family ? &lf : NULL, efproc, data, 0 );
++    if (family) logfont_AtoW( &lf, &wide );
++    return enum_families( hdc, family ? &wide : NULL, enum_proc_WtoA, (LPARAM)&param, TRUE );
+ }
+ 
+ /***********************************************************************
+@@ -2304,7 +2315,7 @@
+         lf.lfPitchAndFamily = 0;
+     }
+ 
+-    return EnumFontFamiliesExW( hdc, family ? &lf : NULL, efproc, data, 0 );
++    return enum_families( hdc, family ? &lf : NULL, efproc, data, TRUE );
+ }
+ 
+ /***********************************************************************

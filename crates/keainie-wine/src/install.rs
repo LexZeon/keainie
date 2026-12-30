@@ -13,7 +13,7 @@ use keainie_core::runlog::fill;
 use keainie_core::runtime::MANIFEST_FILE;
 use keainie_core::{Home, RuntimeKind, RuntimeManifest};
 
-use crate::download::{download, once, turn, wait_for, Turn};
+use crate::download::{download, turn, wait_for, Turn, Wait};
 use crate::pins::{self, Pin};
 use crate::Words;
 
@@ -76,18 +76,18 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn()) -> Result<
 
 /// 同 [`install`]，出错的话照 `words` 说（命令行照用户的语言取好交进来，ADR 0213 第二十九轮）
 pub fn install_with(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn(), words: &Words) -> Result<Outcome> {
-    install_from(home, pin, &|part, pin| download(part, pin, quiet, words), waits, words)
+    install_from(home, pin, &|part, pin| download(part, pin, quiet, words), Wait::new(quiet, waits), words)
 }
 
 pub(crate) fn install_from(
     home: &Home,
     pin: &Pin,
     get: &dyn Fn(&Path, &Pin) -> Result<()>,
-    waits: &dyn Fn(),
+    wait: Wait<'_>,
     w: &Words,
 ) -> Result<Outcome> {
     home.ensure()?;
-    install_impl(home, pin, get, true, &once(waits), w)
+    install_impl(home, pin, get, true, &wait, w)
 }
 
 /// 装好了就答它的目录。平常不拿锁：整个文件夹是一步改名进来的，看得见说明文件就是全的
@@ -122,10 +122,10 @@ fn install_impl(
     pin: &Pin,
     get: &dyn Fn(&Path, &Pin) -> Result<()>,
     direct: bool,
-    waits: &dyn Fn(),
+    wait: &Wait<'_>,
     w: &Words,
 ) -> Result<Outcome> {
-    let there = || present(home, pin, direct, waits, w);
+    let there = || present(home, pin, direct, &|| wait.say(), w);
     if let Some(dir) = there()? {
         return Ok(Outcome::AlreadyInstalled(dir));
     }
@@ -136,17 +136,17 @@ fn install_impl(
         None => None,
         Some(id) => Some(pins::find(id).with_context(|| fill(&w.dep_unpinned, &[pin.id, id]))?),
     };
-    let bring = |dep| install_impl(home, dep, get, false, waits, w);
+    let bring = |dep| install_impl(home, dep, get, false, wait, w);
     dep.map(bring).transpose()?;
 
-    let mut package = match turn(home, pin, there, waits, w)? {
+    let mut package = match turn(home, pin, there, wait, w)? {
         Turn::There(dir) => return Ok(Outcome::AlreadyInstalled(dir)),
         Turn::Ours(package) => package,
     };
     package.fetch(pin, get, w)?;
 
     let (_lock, deps) = loop {
-        let lock = install_lock(home, waits, w)?;
+        let lock = install_lock(home, &|| wait.say(), w)?;
         let Some(dep) = dep else { break (lock, None) };
         let dir = home.runtimes().join(dep.id);
         if let Ok(m) = RuntimeManifest::load(&dir) {
@@ -538,7 +538,7 @@ mod tests {
         assert_eq!(remove_with(&home, "a/b", false, &w).unwrap_err().to_string(), "bad name");
         assert_eq!(remove_with(&home, "x", false, &w).unwrap_err().to_string(), "no runtime x");
         let get = |part: &Path, _: &Pin| Ok(std::fs::write(part, b"abcd")?);
-        let err = install_from(&home, &TEST_PIN, &get, &|| (), &w).unwrap_err();
+        let err = install_from(&home, &TEST_PIN, &get, Wait::new(true, &|| ()), &w).unwrap_err();
         assert_eq!(format!("{err:#}"), "not verified: size 3 / 4");
         // 默认的中文和以前一字不差
         assert_eq!(
@@ -855,3 +855,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+#[cfg(test)]
+mod release;

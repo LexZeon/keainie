@@ -1,0 +1,38 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32：取消虚拟打印后单独重置也失败
+
+依据：真 Windows 2025 的 tools/nt-answers/print.c --abort-only、--idle-only、--reuse、--rle-first。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -588,13 +588,14 @@
+     if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+     print = get_dc_print( dc_attr );
+     if (print && print->flags & CALL_END_PAGE) return 0;
+-    /* 真 Windows print.c --reuse：取消作业又在空闲时开页失败，原 DC 不能再重置。
+-     * --fresh 的新 DC 不受影响。单独取消是否足够，留待单测。 */
+-    if (print && (print->state == PDF_IDLE_ERROR || print->state == PDF_FAILED))
+-    {
++    /* 真 Windows print.c --abort-only：单独取消就足以让重置失败。--idle-only
++     * 不影响重置。32 位取消后是否又空开过页，影响重置和首次 StartDoc 的错误码。 */
++    if (print && (print->state == PDF_ABORTED || print->state == PDF_IDLE_ERROR || print->state == PDF_FAILED))
++    {
++        DWORD error = print->state == PDF_ABORTED ? ERROR_INSUFFICIENT_BUFFER : ERROR_PRINT_CANCELLED;
+         print->state = PDF_FAILED;
+-        print->start_error = sizeof(void *) == 8 ? ERROR_SUCCESS : ERROR_PRINT_CANCELLED;
+-        SetLastError( sizeof(void *) == 8 ? ERROR_INVALID_HANDLE : ERROR_PRINT_CANCELLED );
++        print->start_error = sizeof(void *) == 8 ? ERROR_SUCCESS : error;
++        SetLastError( sizeof(void *) == 8 ? ERROR_INVALID_HANDLE : error );
+         return 0;
+     }
+     if (!NtGdiResetDC( hdc, devmode, NULL, NULL, NULL )) return 0;
+@@ -2649,7 +2650,7 @@
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return SP_ERROR;
+         }
+-        /* 真 Windows print.c --fresh：SetDIBitsToDevice 的 RLE4 到 EndPage 才报错。
++        /* 真 Windows print.c --rle-first、--fresh：即使是新 DC 第一页，setRLE4 也到 EndPage 才报错。
+          * 不提交这页，交给 AbortDoc 清理，后续作业不得接着写。 */
+         if (print->state == PDF_FAILED) return SP_ERROR;
+         if (print->state == PDF_BAD_PAGE)

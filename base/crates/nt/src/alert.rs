@@ -40,6 +40,13 @@ impl Alert {
         }
     }
 
+    /// 叫它醒来看一眼，不算提醒（[`crate::thread::Thread::doom`]）
+    pub(crate) fn nudge(&self) {
+        if let Some(sleeper) = self.sleeper.get() {
+            sleeper.wake();
+        }
+    }
+
     /// 等提醒，只能在这条线程自己身上调：被提醒了答 true（标志放倒），到了 `until` 还没有答 false；`None` 是一直等
     pub fn wait(&self, until: Option<Instant>) -> bool {
         let Some(me) = wait::this_sleeper() else { return self.wait_for_changes(until) };
@@ -52,6 +59,7 @@ impl Alert {
             if until.is_some_and(|until| Instant::now() >= until) {
                 return false;
             }
+            wait::leave_if_doomed(None);
             me.sleep(until);
         }
     }

@@ -45,14 +45,17 @@ pub fn hit_edges(style: u32, ex_style: u32, window: Rect, x: i32, y: i32) -> i64
     let sizing = style & WS_THICKFRAME != 0;
     if caption != 0 && top < high + caption {
         let tool = ex_style & WS_EX_TOOLWINDOW != 0;
+        // 文档「WM_NCHITTEST」：按钮和图标要能按在画出来的地方。
+        // Window/he_* 的距离从边框里面起量，先扣实际边框，再跟按钮一起按点换（ADR 0331）。
+        let scale = crate::metrics::layout_scale();
         // 图标、按钮，最下面一行不算
         if style & WS_SYSMENU != 0 && (high..high + caption - 1).contains(&top) {
-            let from_right = across.1 - wide;
+            let from_right = (across.1 - wide).div_euclid(scale);
             match (tool, from_right) {
                 (true, 0..=20) | (false, 0..=34) => return HTCLOSE,
                 (false, 35..=67) if style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) != 0 => return HTMAXBUTTON,
                 (false, 70..=102) if style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) != 0 => return HTMINBUTTON,
-                _ if !tool && (wide..wide + 19).contains(&across.0) => return HTSYSMENU,
+                _ if !tool && (wide..wide + 19 * scale).contains(&across.0) => return HTSYSMENU,
                 _ => {}
             }
         }
@@ -62,14 +65,15 @@ pub fn hit_edges(style: u32, ex_style: u32, window: Rect, x: i32, y: i32) -> i64
         let corners = [HTTOPLEFT, HTTOP, HTTOPRIGHT];
         let corners_beside = [HTTOPLEFT, HTCAPTION, HTTOPRIGHT];
         let sides = [HTLEFT, HTCAPTION, HTRIGHT];
-        return match (tool, top) {
-            (true, 0..=2) => three(across, (15, 14), corners),
-            (true, 3) => three(across, (5, 5), corners_beside),
-            (true, 4..=16) => three(across, (3, 3), corners_beside),
-            (true, _) => three(across, (3, 3), sides),
-            (false, top) if top < high => three(across, (high + 11, high + 10), corners),
+        let tool_hit = |x, y, what| three(across, (x * scale, y * scale), what);
+        return match (tool, if tool { top / scale } else { top }) {
+            (true, 0..=2) => tool_hit(15, 14, corners),
+            (true, 3) => tool_hit(5, 5, corners_beside),
+            (true, 4..=16) => tool_hit(3, 3, corners_beside),
+            (true, _) => tool_hit(3, 3, sides),
+            (false, top) if top < high => three(across, (high + 11 * scale, high + 10 * scale), corners),
             (false, top) if top == high => three(across, (wide, wide), corners),
-            (false, top) if top == high + caption - 1 => three(across, (wide + 11, wide + 10), sides),
+            (false, top) if top == high + caption - 1 => three(across, (wide + 11 * scale, wide + 10 * scale), sides),
             (false, _) => three(across, (wide, wide), sides),
         };
     }
@@ -79,11 +83,12 @@ pub fn hit_edges(style: u32, ex_style: u32, window: Rect, x: i32, y: i32) -> i64
     let corners = [HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT];
     let sides = [HTLEFT, HTBORDER, HTRIGHT];
     if caption != 0 {
+        let scale = crate::metrics::layout_scale();
         return match bottom {
-            bottom if bottom < high - 1 => three(across, (wide + 10, wide + 9), corners),
+            bottom if bottom < high - 1 => three(across, (wide + 10 * scale, wide + 9 * scale), corners),
             // 底边最里头那一行，贴边的那几格还算左边、右边
             bottom if bottom < high && (across.0 <= wide || across.1 < wide) => three(across, (wide + 1, wide), sides),
-            bottom if bottom < high => three(across, (wide + 10, wide + 9), corners),
+            bottom if bottom < high => three(across, (wide + 10 * scale, wide + 9 * scale), corners),
             _ => three(across, (wide, wide), sides),
         };
     }

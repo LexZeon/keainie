@@ -1,0 +1,9 @@
+Alias/enum e=259 current=1 numbered=1
+Alias/0 open=0 basic=00000000/one full=00000000/one link=2/0/0
+Alias/1 open=0 basic=00000000/alias full=00000000/alias link=0/6/76
+Alias/2 open=0 basic=00000000/one full=00000000/one link=2/0/0
+Alias/3 open=0 basic=00000000/one full=00000000/one link=2/0/0
+Alias/4 open=0 basic=00000000/services full=00000000/one.services link=2/0/0
+Alias/5 open=0 basic=00000000/services full=00000000/one.services link=2/0/0
+Alias/6 open=0 basic=00000000/services full=00000000/one.services link=2/0/0
+Alias/7 open=0 basic=00000000/services full=00000000/one.services link=2/0/0

@@ -1,0 +1,21 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+真机 tools/nt-answers/pipes.c。Win32 查看消息取最终状态，不限实例答 255（B241）。
+
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -1572,5 +1572,6 @@
+     if (out_size) *out_size = info.OutboundQuota;
+     if (in_size) *in_size = info.InboundQuota;
+-    if (instances) *instances = info.MaximumInstances;
++    /* Server 2025 Pipes/listening、listening_state：第 24 类答全 1，Win32 答 255。 */
++    if (instances) *instances = info.MaximumInstances == ~0u ? PIPE_UNLIMITED_INSTANCES : info.MaximumInstances;
+     return TRUE;
+ }
+@@ -1597,4 +1598,7 @@
+     status = NtFsControlFile( pipe, 0, NULL, NULL, &io, FSCTL_PIPE_PEEK, NULL, 0,
+                               buffer, FIELD_OFFSET( FILE_PIPE_PEEK_BUFFER, Data[size] ) );
++    /* Server 2025 Pipes/raw_peek_*：底座的异步消息查看返回 PENDING 时已经写好状态块。
++     * 取本次结果，不等同一管道上的其他请求。短答仍按 PeekNamedPipe 交出已抄的部分。 */
++    if (status == STATUS_PENDING) status = io.Status;
+     if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_SUCCESS;
+     if (!status)

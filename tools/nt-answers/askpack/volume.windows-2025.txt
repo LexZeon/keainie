@@ -1,0 +1,80 @@
+Label/0 bytes=14 same=1 by_handle=1 stat=1
+Label/0 n=24 s=80000005 io=80000005/24 equal=1 spare=1
+Label/0 n=25 s=80000005 io=80000005/25 equal=1 spare=1
+Label/0 n=26 s=80000005 io=80000005/26 equal=1 spare=1
+Label/0 n=27 s=80000005 io=80000005/27 equal=1 spare=1
+Label/0 n=28 s=80000005 io=80000005/28 equal=1 spare=1
+Label/0 n=29 s=80000005 io=80000005/29 equal=1 spare=1
+Label/0 n=30 s=80000005 io=80000005/30 equal=1 spare=1
+Label/0 n=31 s=80000005 io=80000005/31 equal=1 spare=1
+Label/0 n=32 s=00000000 io=00000000/32 equal=1 spare=1
+Label/1 bytes=14 same=1 by_handle=1 stat=1
+Label/1 n=24 s=80000005 io=80000005/24 equal=1 spare=1
+Label/1 n=25 s=80000005 io=80000005/25 equal=1 spare=1
+Label/1 n=26 s=80000005 io=80000005/26 equal=1 spare=1
+Label/1 n=27 s=80000005 io=80000005/27 equal=1 spare=1
+Label/1 n=28 s=80000005 io=80000005/28 equal=1 spare=1
+Label/1 n=29 s=80000005 io=80000005/29 equal=1 spare=1
+Label/1 n=30 s=80000005 io=80000005/30 equal=1 spare=1
+Label/1 n=31 s=80000005 io=80000005/31 equal=1 spare=1
+Label/1 n=32 s=00000000 io=00000000/32 equal=1 spare=1
+Label/2 bytes=14 same=1 by_handle=1 stat=1
+Label/2 n=24 s=80000005 io=80000005/24 equal=1 spare=1
+Label/2 n=25 s=80000005 io=80000005/25 equal=1 spare=1
+Label/2 n=26 s=80000005 io=80000005/26 equal=1 spare=1
+Label/2 n=27 s=80000005 io=80000005/27 equal=1 spare=1
+Label/2 n=28 s=80000005 io=80000005/28 equal=1 spare=1
+Label/2 n=29 s=80000005 io=80000005/29 equal=1 spare=1
+Label/2 n=30 s=80000005 io=80000005/30 equal=1 spare=1
+Label/2 n=31 s=80000005 io=80000005/31 equal=1 spare=1
+Label/2 n=32 s=00000000 io=00000000/32 equal=1 spare=1
+Vol/0/5/15 s=c0000004 io=55555555/55555555 bytes=a5a5a5a5 same=0 spare=1
+Vol/0/5/16 s=80000005 io=80000005/10 bytes=4 same=1 spare=1
+Vol/0/5/17 s=80000005 io=80000005/11 bytes=5 same=1 spare=1
+Vol/0/5/18 s=80000005 io=80000005/12 bytes=6 same=1 spare=1
+Vol/0/5/19 s=80000005 io=80000005/13 bytes=7 same=1 spare=1
+Vol/0/5/20 s=00000000 io=00000000/14 bytes=8 same=1 spare=1
+Vol/0/5/21 s=00000000 io=00000000/14 bytes=8 same=1 spare=1
+Vol/0/6/48 s=00000000 io=00000000/30 changed=1
+Vol/0/8/64 s=00000000 io=00000000/40 changed=1
+Vol/0/9/11 s=c0000004 io=55555555/55555555 changed=0
+Vol/0/9/12 s=c0000033 io=55555555/55555555 changed=0
+Vol/0/10/4 s=c000000d io=55555555/55555555 changed=0
+Vol/0/11/28 s=00000000 io=00000000/1c changed=1
+Vol/0/12/4 s=00000000 io=00000000/4 changed=1
+Vol/0/13/16 s=c000000d io=55555555/55555555 changed=0
+Vol/0/14/81 s=c0000004 io=55555555/55555555 changed=0
+Vol/0/14/95 s=c0000004 io=55555555/55555555 changed=0
+Vol/0/14/96 s=00000000 io=00000000/60 changed=1
+Vol/0/14/128 s=00000000 io=00000000/60 changed=1
+Vol/0/15/16 s=c000000d io=55555555/55555555 changed=0
+Vol/1/5/15 s=c0000004 io=55555555/55555555 bytes=a5a5a5a5 same=0 spare=1
+Vol/1/5/16 s=80000005 io=80000005/10 bytes=4 same=1 spare=1
+Vol/1/5/17 s=80000005 io=80000005/11 bytes=5 same=1 spare=1
+Vol/1/5/18 s=80000005 io=80000005/12 bytes=6 same=1 spare=1
+Vol/1/5/19 s=80000005 io=80000005/13 bytes=7 same=1 spare=1
+Vol/1/5/20 s=00000000 io=00000000/14 bytes=8 same=1 spare=1
+Vol/1/5/21 s=00000000 io=00000000/14 bytes=8 same=1 spare=1
+Vol/1/6/48 s=00000000 io=00000000/30 changed=1
+Vol/1/8/64 s=00000000 io=00000000/40 changed=1
+Vol/1/9/11 s=c0000004 io=55555555/55555555 changed=0
+Vol/1/9/12 s=c0000033 io=55555555/55555555 changed=0
+Vol/1/10/4 s=c000000d io=55555555/55555555 changed=0
+Vol/1/11/28 s=00000000 io=00000000/1c changed=1
+Vol/1/12/4 s=00000000 io=00000000/4 changed=1
+Vol/1/13/16 s=c000000d io=55555555/55555555 changed=0
+Vol/1/14/81 s=c0000004 io=55555555/55555555 changed=0
+Vol/1/14/95 s=c0000004 io=55555555/55555555 changed=0
+Vol/1/14/96 s=00000000 io=00000000/60 changed=1
+Vol/1/14/128 s=00000000 io=00000000/60 changed=1
+Vol/1/15/16 s=c000000d io=55555555/55555555 changed=0
+Remote/file	access=00000000:120089 room=0 s=c0000004 io=55555555:55555555 first=a5 spare=1
+Remote/file	access=00000000:120089 room=1 s=00000000 io=00000000:1 first=00 spare=1
+Remote/file	access=00000000:120089 room=8 s=00000000 io=00000000:1 first=00 spare=1
+Remote/folder	access=00000000:120089 room=0 s=c0000004 io=55555555:55555555 first=a5 spare=1
+Remote/folder	access=00000000:120089 room=1 s=00000000 io=00000000:1 first=00 spare=1
+Remote/folder	access=00000000:120089 room=8 s=00000000 io=00000000:1 first=00 spare=1
+Remote/sync	access=00000000:100000 room=1 s=c0000022 io=55555555:55555555 first=a5 spare=1
+Remote/attributes	access=00000000:80 room=1 s=00000000 io=00000000:1 first=00 spare=1
+Remote/data	access=00000000:100001 room=1 s=c0000022 io=55555555:55555555 first=a5 spare=1
+Remote/pipe	access=00000000:120189 room=1 s=00000000 io=00000000:1 first=00 spare=1

@@ -91,7 +91,8 @@ pub fn step(command: u32, style: u32, restore_max: bool, low: bool) -> Option<St
         SW_SHOWMINIMIZED | SW_MINIMIZE | SW_SHOWMINNOACTIVE => State::Minimized,
         SW_RESTORE => back,
         SW_SHOWNORMAL | SW_SHOWDEFAULT => State::Normal,
-        SW_SHOWNOACTIVATE if now == State::Minimized => back,
+        // state_max_4、state_hidmax_4：最大化时也还原。state_maxmin_4 从最小化回来才看标志。
+        SW_SHOWNOACTIVATE => back,
         _ => return None,
     };
     if to == now {
@@ -265,6 +266,16 @@ mod tests {
         assert_eq!(again(SW_SHOWNORMAL, max), Some((false, false, false))); // zm_max_normal
         assert_eq!(again(SW_SHOWNORMAL, HIDDEN | WS_MAXIMIZE), Some((false, false, true)));
         // zm_max_hidden_normal
+    }
+
+    /// 真 Windows 2025 的 state_max_4、state_hidmax_4、state_maxmin_4、state_normal_4。
+    #[test]
+    fn show_no_activate_restores_maximized_but_remembers_minimized() {
+        let passive = |style| step(SW_SHOWNOACTIVATE, style, true, false).map(|s| (s.to, s.flags, s.reopen));
+        assert_eq!(passive(SHOWN | WS_MAXIMIZE), Some((State::Normal, 0x8030, false)));
+        assert_eq!(passive(HIDDEN | WS_MAXIMIZE), Some((State::Normal, 0x8070, false)));
+        assert_eq!(passive(SHOWN | WS_MINIMIZE), Some((State::Maximized, 0x8130, false)));
+        assert_eq!(passive(SHOWN), None);
     }
 
     #[test]

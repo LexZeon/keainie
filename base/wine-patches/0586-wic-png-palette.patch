@@ -1,0 +1,32 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 大幅 PNG 回读时核对颜色表，失败后不从旧行号续读
+
+依据和复测见 docs/research/wicpalette.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -517,5 +517,10 @@
+             struct png_decoder fresh = {0};
+             struct decoder_stat st;
+-            HRESULT hr = png_decoder_initialize(&fresh.decoder, This->stream, &st);
++            HRESULT hr;
++
++            /* PNG 的 Up 等滤波要接着同一份数据解。回读失败后不能从旧行号续读新流。
++             * 先把读头标到图尾，下次取任何未缓存的行都重来，核对成功才从零计。 */
++            This->next_row = This->decoder_frame.height;
++            hr = png_decoder_initialize(&fresh.decoder, This->stream, &st);
+             if (FAILED(hr)) return hr;
+             free(fresh.color_profile);
+@@ -524,4 +529,9 @@
+                 fresh.decoder_frame.width != This->decoder_frame.width ||
+                 fresh.decoder_frame.height != This->decoder_frame.height ||
++                /* PNG PLTE、tRNS 决定索引的 ARGB。WIC CopyPalette 仍给建帧时的表，
++                 * CopyPixels 不能把另一张表的索引配给它。只比较实际公布的颜色。 */
++                fresh.decoder_frame.num_colors != This->decoder_frame.num_colors ||
++                memcmp(fresh.decoder_frame.palette, This->decoder_frame.palette,
++                       This->decoder_frame.num_colors * sizeof(This->decoder_frame.palette[0])) ||
+                 !IsEqualGUID(&fresh.decoder_frame.pixel_format, &This->decoder_frame.pixel_format))
+             {

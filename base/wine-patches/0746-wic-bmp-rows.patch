@@ -1,0 +1,282 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：核对 BMP 输入行和输出长度，防止重复提交同一帧
+
+依据微软 IWICBitmapFrameEncode::WritePixels、Commit 和 BITMAPFILEHEADER、
+BITMAPINFOHEADER、BITMAPV5HEADER，见 docs/research/wicbmp.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/bmpencode.c
++++ b/dlls/windowscodecs/bmpencode.c
+@@ -58,6 +58,8 @@
+     {NULL}
+ };
+ 
++enum bmp_commit_state { BMP_OPEN, BMP_WRITING, BMP_DONE };
++
+ typedef struct BmpFrameEncode {
+     IWICBitmapFrameEncode IWICBitmapFrameEncode_iface;
+     LONG ref;
+@@ -71,7 +73,7 @@
+     UINT stride;
+     WICColor palette[256];
+     UINT colors;
+-    BOOL committed;
++    LONG state;
+ } BmpFrameEncode;
+ 
+ static inline BmpFrameEncode *impl_from_IWICBitmapFrameEncode(IWICBitmapFrameEncode *iface)
+@@ -227,23 +229,26 @@
+     IWICPalette *palette)
+ {
+     BmpFrameEncode *This = impl_from_IWICBitmapFrameEncode(iface);
++    WICColor colors[256];
++    UINT count, i;
+     HRESULT hr;
+ 
+     TRACE("(%p,%p)\n", iface, palette);
+ 
+     if (!palette) return E_INVALIDARG;
+-
+-    if (!This->initialized)
+-        return WINCODEC_ERR_NOTINITIALIZED;
+-
+-    hr = IWICPalette_GetColors(palette, 256, This->palette, &This->colors);
+-    if (hr == S_OK)
+-    {
+-        UINT i;
+-        for (i = 0; i < This->colors; i++)
+-            This->palette[i] |= 0xff000000; /* BMP palette has no alpha */
+-    }
+-    return hr;
++    if (!This->initialized) return WINCODEC_ERR_NOTINITIALIZED;
++    if (This->state != BMP_OPEN) return WINCODEC_ERR_WRONGSTATE;
++
++    /* IWICPalette::GetColors 会调外部对象，取回完整颜色表后再换。
++     * 写流回调不能改动已写入文件头的颜色数。 */
++    hr = IWICPalette_GetColors(palette, ARRAY_SIZE(colors), colors, &count);
++    if (hr != S_OK) return hr;
++    if (count > ARRAY_SIZE(colors)) return E_INVALIDARG;
++    if (This->state != BMP_OPEN) return WINCODEC_ERR_WRONGSTATE;
++    for (i = 0; i < count; ++i)
++        This->palette[i] = colors[i] | 0xff000000;
++    This->colors = count;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI BmpFrameEncode_SetThumbnail(IWICBitmapFrameEncode *iface,
+@@ -253,18 +258,31 @@
+     return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+ }
+ 
+-static HRESULT BmpFrameEncode_AllocateBits(BmpFrameEncode *This)
+-{
+-    if (!This->bits)
+-    {
+-        if (!This->initialized || !This->width || !This->height || !This->format)
+-            return WINCODEC_ERR_WRONGSTATE;
+-
+-        This->stride = (((This->width * This->format->bpp)+31)/32)*4;
+-        This->bits = calloc(This->stride, This->height);
+-        if (!This->bits) return E_OUTOFMEMORY;
+-    }
+-
++/* BITMAPV5HEADER 自带掩码。普通 565 的三个掩码另接在信息头后面。 */
++static UINT bmp_info_size(const BmpFrameEncode *frame)
++{
++    if (frame->format->alphamask)
++        return frame->v5 ? sizeof(BITMAPV5HEADER) : sizeof(BITMAPINFOHEADER);
++    if (frame->format->compression == BI_BITFIELDS)
++        return sizeof(BITMAPINFOHEADER) + 3 * sizeof(DWORD);
++    return sizeof(BITMAPINFOHEADER);
++}
++
++/* 微软 BITMAPINFOHEADER、BITMAPFILEHEADER：宽高是有符号数，行补齐到四字节，
++ * 文件总长只有一个 DWORD。先用宽整数核对，再分配。提交时还会核对最终的颜色表。 */
++static HRESULT bmp_layout(const BmpFrameEncode *frame, UINT *bytes, UINT *stride)
++{
++    ULONGLONG bits = (ULONGLONG)frame->width * frame->format->bpp;
++    ULONGLONG pitch = ((bits + 31) / 32) * 4;
++    UINT offset = sizeof(BITMAPFILEHEADER) + bmp_info_size(frame);
++
++    if (frame->format->colors) offset += frame->colors * sizeof(WICColor);
++    if (frame->width > INT_MAX || frame->height > INT_MAX ||
++        pitch > (UINT_MAX - offset) / frame->height)
++        return E_INVALIDARG;
++
++    *bytes = (bits + 7) / 8;
++    *stride = pitch;
+     return S_OK;
+ }
+ 
+@@ -272,38 +290,34 @@
+     UINT lineCount, UINT cbStride, UINT cbBufferSize, BYTE *pbPixels)
+ {
+     BmpFrameEncode *This = impl_from_IWICBitmapFrameEncode(iface);
+-    UINT dstbuffersize, bytesperrow, row;
+-    BYTE *dst, *src;
++    UINT bytesperrow, stride, row, remaining;
+     HRESULT hr;
+ 
+     TRACE("(%p,%u,%u,%u,%p)\n", iface, lineCount, cbStride, cbBufferSize, pbPixels);
+ 
+-    if (!This->initialized || !This->width || !This->height || !This->format)
++    if (!This->initialized || !This->width || !This->height || !This->format || This->state != BMP_OPEN)
+         return WINCODEC_ERR_WRONGSTATE;
+ 
+-    hr = BmpFrameEncode_AllocateBits(This);
++    /* IWICBitmapFrameEncode::WritePixels：每次追加整行，输入行距与 BMP 行距独立。
++     * 和通用编码器（0573）一样，最后一行只计有效字节。失败时一行也不消费。 */
++    remaining = This->height - This->lineswritten;
++    if (!pbPixels || !lineCount || lineCount > remaining) return E_INVALIDARG;
++    hr = bmp_layout(This, &bytesperrow, &stride);
+     if (FAILED(hr)) return hr;
+-
+-    bytesperrow = ((This->format->bpp * This->width) + 7) / 8;
+-
+-    if (This->stride < bytesperrow)
++    if (cbStride < bytesperrow || (ULONGLONG)(lineCount - 1) * cbStride + bytesperrow > cbBufferSize)
+         return E_INVALIDARG;
+ 
+-    dstbuffersize = This->stride * (This->height - This->lineswritten);
+-    if ((This->stride * (lineCount - 1)) + bytesperrow > dstbuffersize)
+-        return E_INVALIDARG;
+-
+-    src = pbPixels;
+-    dst = This->bits + This->stride * (This->height - This->lineswritten - 1);
+-    for (row = 0; row < lineCount; row++)
+-    {
+-        memcpy(dst, src, bytesperrow);
+-        src += cbStride;
+-        dst -= This->stride;
+-    }
++    if (!This->bits)
++    {
++        This->bits = calloc(stride, This->height);
++        if (!This->bits) return E_OUTOFMEMORY;
++        This->stride = stride;
++    }
++
++    for (row = 0; row < lineCount; ++row)
++        memcpy(This->bits + (remaining - 1 - row) * stride, pbPixels + row * cbStride, bytesperrow);
+ 
+     This->lineswritten += lineCount;
+-
+     return S_OK;
+ }
+ 
+@@ -314,8 +328,9 @@
+     HRESULT hr;
+     TRACE("(%p,%p,%s)\n", iface, pIBitmapSource, debug_wic_rect(prc));
+ 
+-    if (!This->initialized)
++    if (!This->initialized || This->state != BMP_OPEN)
+         return WINCODEC_ERR_WRONGSTATE;
++    if (!pIBitmapSource) return E_INVALIDARG;
+ 
+     hr = configure_write_source(iface, pIBitmapSource, prc,
+         This->format ? This->format->guid : NULL, This->width, This->height,
+@@ -331,26 +346,21 @@
+     return hr;
+ }
+ 
+-static HRESULT WINAPI BmpFrameEncode_Commit(IWICBitmapFrameEncode *iface)
+-{
+-    BmpFrameEncode *This = impl_from_IWICBitmapFrameEncode(iface);
++static HRESULT bmp_write_frame(BmpFrameEncode *This)
++{
+     BITMAPFILEHEADER bfh;
+-    BITMAPV5HEADER bih;
+-    UINT info_size;
++    /* BITMAPV5HEADER：没有嵌入配置文件，偏移、长度、保留字段都清零。 */
++    BITMAPV5HEADER bih = {0};
++    UINT info_size = bmp_info_size(This);
+     LARGE_INTEGER pos;
+     ULONG byteswritten;
+     HRESULT hr;
+ 
+-    TRACE("(%p)\n", iface);
+-
+-    if (!This->bits || This->committed || This->height != This->lineswritten)
+-        return WINCODEC_ERR_WRONGSTATE;
+-
+     bfh.bfType = 0x4d42; /* "BM" */
+     bfh.bfReserved1 = 0;
+     bfh.bfReserved2 = 0;
+ 
+-    bih.bV5Size = info_size = sizeof(BITMAPINFOHEADER);
++    bih.bV5Size = sizeof(BITMAPINFOHEADER);
+     bih.bV5Width = This->width;
+     bih.bV5Height = This->height;
+     bih.bV5Planes = 1;
+@@ -367,9 +377,7 @@
+     else if (This->format->compression == BI_BITFIELDS)
+     {
+         if (This->format->alphamask)
+-            bih.bV5Size = info_size = sizeof(BITMAPV5HEADER);
+-        else
+-            info_size = sizeof(BITMAPINFOHEADER)+12;
++            bih.bV5Size = sizeof(BITMAPV5HEADER);
+         bih.bV5RedMask = This->format->redmask;
+         bih.bV5GreenMask = This->format->greenmask;
+         bih.bV5BlueMask = This->format->bluemask;
+@@ -407,9 +415,24 @@
+     if (FAILED(hr)) return hr;
+     if (byteswritten != bih.bV5SizeImage) return E_FAIL;
+ 
+-    This->committed = TRUE;
+-
+-    return S_OK;
++    return S_OK;
++}
++
++/* IWICBitmapFrameEncode::Commit 和 IWICBitmapEncoder::Commit：整帧写完才能封尾。
++ * 类似 0573，在 IStream::Seek、Write 前标记正在提交，回调时不持锁。 */
++static HRESULT WINAPI BmpFrameEncode_Commit(IWICBitmapFrameEncode *iface)
++{
++    BmpFrameEncode *This = impl_from_IWICBitmapFrameEncode(iface);
++    HRESULT hr;
++
++    TRACE("(%p)\n", iface);
++    if (!This->bits || This->height != This->lineswritten ||
++        InterlockedCompareExchange(&This->state, BMP_WRITING, BMP_OPEN) != BMP_OPEN)
++        return WINCODEC_ERR_WRONGSTATE;
++
++    hr = bmp_write_frame(This);
++    InterlockedExchange(&This->state, SUCCEEDED(hr) ? BMP_DONE : BMP_OPEN);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI BmpFrameEncode_GetMetadataQueryWriter(IWICBitmapFrameEncode *iface,
+@@ -600,8 +623,12 @@
+     encode = malloc(sizeof(BmpFrameEncode));
+     if (!encode)
+     {
+-        IPropertyBag2_Release(*ppIEncoderOptions);
+-        *ppIEncoderOptions = NULL;
++        /* IWICBitmapEncoder::CreateNewFrame 的属性包输出可省略。 */
++        if (ppIEncoderOptions)
++        {
++            IPropertyBag2_Release(*ppIEncoderOptions);
++            *ppIEncoderOptions = NULL;
++        }
+         return E_OUTOFMEMORY;
+     }
+     encode->IWICBitmapFrameEncode_iface.lpVtbl = &BmpFrameEncode_Vtbl;
+@@ -617,7 +644,7 @@
+     encode->yres = 0.0;
+     encode->lineswritten = 0;
+     encode->colors = 0;
+-    encode->committed = FALSE;
++    encode->state = BMP_OPEN;
+ 
+     *ppIFrameEncode = &encode->IWICBitmapFrameEncode_iface;
+     This->frame = encode;
+@@ -630,7 +657,7 @@
+     BmpEncoder *This = impl_from_IWICBitmapEncoder(iface);
+     TRACE("(%p)\n", iface);
+ 
+-    if (!This->frame || !This->frame->committed) return WINCODEC_ERR_WRONGSTATE;
++    if (!This->frame || This->frame->state != BMP_DONE) return WINCODEC_ERR_WRONGSTATE;
+ 
+     return S_OK;
+ }

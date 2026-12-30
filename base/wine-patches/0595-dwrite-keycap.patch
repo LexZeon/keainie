@@ -1,0 +1,49 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite: 区分独立的键帽附标和完整键帽序列
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -308,9 +308,12 @@
+     { "1C00-1C4F",              L"Noto Sans Lepcha" },
+     { "1C50-1C7F",              L"Noto Sans Ol Chiki" },
+ 
+-    /* Emoji. These are the characters that Windows Server 2025 takes from Segoe UI Emoji, and the gaps between them
+-       where it has no font at all. The keycap (20E3) is usually in the font of the digit before it. */
+-    { "20E3, 2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2600-2604, 260E, 2611, "
++    /* glyphs/families 的 icons_fall_symbol，两种语言下单独的键帽都先找符号字体。
++       本机符号字体没有时还能用表情字体。 */
++    { "20E3",                   L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Segoe UI Emoji, Noto Color Emoji" },
++
++    /* 真机 Server 2025 的表情范围和中间没有字形的空位。 */
++    { "2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2600-2604, 260E, 2611, "
+       "2614-2615, 2618, 2620, 2622-2623, 2626, 262A, 262E-262F, 2638-263A, 2640, 2642, 2648-2653, "
+       "265F, 2668, 267B, 267E-267F, 2692-2697, 2699, 269B-269C, 26A0-26A1, 26A7, 26AA-26AB, "
+       "26B0-26B1, 26BD-26BE, 26C4-26C5, 26C8, 26CE-26CF, 26D1, 26D3-26D4, 26E9-26EA, 26F0-26F5, "
+@@ -2521,15 +2524,20 @@
+ {
+     struct text_source_context context;
+     UINT32 mapped = 0;
++    BOOL key = FALSE, enclosing = FALSE;
+ 
+     text_source_context_init(&context, source, position, length);
+     while (!text_source_get_next_u32_char(&context))
+     {
+-        /* Ignore selectors that are not leading. */
+-        if (!mapped || !fallback_is_uvs(&context))
++        /* glyphs/families 的 icons_map_en、icons_map_zh：数字、FE0F、20E3
++         * 在 MapCharacters 中是同一段。按 Unicode UTS #51 的键帽序列认，
++         * 不能把不接键帽的选择符或别的组合符也当成键帽。 */
++        if (!mapped || (!fallback_is_uvs(&context) && !(enclosing && context.ch == 0x20e3)))
+         {
+             if (!IDWriteFont3_HasCharacter(font, context.ch)) break;
+         }
++        enclosing = key && context.ch == 0xfe0f;
++        key = (context.ch >= '0' && context.ch <= '9') || context.ch == '#' || context.ch == '*';
+         mapped += text_source_get_char_length(&context);
+     }
+ 

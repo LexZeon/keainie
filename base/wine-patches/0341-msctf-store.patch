@@ -1,0 +1,208 @@
+Subject: [PATCH] msctf：在活动文档的同步写锁内更新标记串、选区和候选位置
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/msctf.spec
++++ b/dlls/msctf/msctf.spec
+@@ -24,4 +24,5 @@
+ @ stub TF_GetThreadFlags
+ @ stdcall TF_GetThreadMgr(ptr)
++@ stdcall -private __wine_ime_update(long ptr long long long ptr)
+ @ stub TF_InatExtractIcon
+ @ stdcall TF_InitMlngInfo()
+--- a/dlls/msctf/range.c
++++ b/dlls/msctf/range.c
+@@ -283,7 +283,10 @@
+ static HRESULT WINAPI Range_GetExtent(ITfRangeACP *iface, LONG *anchor, LONG *count)
+ {
+-    FIXME("%p, %p, %p.\n", iface, anchor, count);
+-
+-    return E_NOTIMPL;
++    /* 「ITfRangeACP::GetExtent」：起点和长度均以 UTF-16 单元计。 */
++    Range *range = impl_from_ITfRangeACP(iface);
++    if (!anchor || !count) return E_POINTER;
++    *anchor = range->anchorStart;
++    *count = range->anchorEnd - range->anchorStart;
++    return S_OK;
+ }
+
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -65,4 +65,8 @@
+
+     ITfEditSession* currentEditSession;
++    struct mac_edit *mac_edit;
++    ITfCompositionView mark_view;
++    HWND marked_window;
++    LONG mark_start, mark_end;
+
+     /* kept as separate lists to reduce unnecessary iterations */
+@@ -880,4 +884,158 @@
+ }
+
++/* 微软「ITfCompositionView」「ITfContextOwnerCompositionSink」。
++ * 视图跟随上下文，程序可以在回调里取得当前 ACP 范围。 */
++static Context *view_context(ITfCompositionView *view)
++{
++    return CONTAINING_RECORD(view, Context, mark_view);
++}
++
++static ULONG WINAPI mark_add(ITfCompositionView *view)
++{
++    return ITfContext_AddRef(&view_context(view)->ITfContext_iface);
++}
++
++static ULONG WINAPI mark_release(ITfCompositionView *view)
++{
++    return ITfContext_Release(&view_context(view)->ITfContext_iface);
++}
++
++static HRESULT WINAPI mark_query(ITfCompositionView *view, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITfCompositionView)) return E_NOINTERFACE;
++    *out = view;
++    mark_add(view);
++    return S_OK;
++}
++
++static HRESULT WINAPI mark_owner(ITfCompositionView *view, CLSID *id)
++{
++    if (!id) return E_POINTER;
++    *id = CLSID_NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI mark_range(ITfCompositionView *view, ITfRange **out)
++{
++    Context *ctx = view_context(view);
++    if (!out) return E_POINTER;
++    return Range_Constructor(&ctx->ITfContext_iface, ctx->mark_start, ctx->mark_end, out);
++}
++
++static const ITfCompositionViewVtbl mark_methods = {mark_query, mark_add, mark_release, mark_owner, mark_range};
++
++/* 微软「ITextStoreACP::RequestLock」「ITextStoreACPSink::OnLockGranted」。
++ * 同步请求只在这一回有效。取锁失败、没有活动文档的交回 IMM。 */
++struct mac_edit
++{
++    HWND window;
++    const WCHAR *text;
++    ULONG length, cursor;
++    BOOL result, handled;
++    RECT *rect;
++};
++
++static HRESULT edit_store(Context *ctx, struct mac_edit *edit)
++{
++    ITextStoreACP *store = ctx->pITextStoreACP;
++    ITfContextOwnerCompositionSink *sink = ctx->pITfContextOwnerCompositionSink;
++    ITfCompositionView *mark = &ctx->mark_view;
++    ITfRange *range;
++    ULONG count;
++    BOOL accepted = TRUE, started = FALSE;
++    TS_SELECTION_ACP selection = {0};
++    TS_TEXTCHANGE change;
++    TsViewCookie view;
++    BOOL clipped;
++    HWND hwnd;
++    LONG start, end;
++    HRESULT hr;
++
++    if (FAILED(ITextStoreACP_GetActiveView(store, &view)) ||
++        FAILED(ITextStoreACP_GetWnd(store, view, &hwnd)) || hwnd != edit->window)
++        return E_FAIL;
++    if (ctx->marked_window && ctx->marked_window != hwnd) return E_FAIL;
++    if (!ctx->marked_window && !edit->result && edit->length && sink)
++    {
++        if (FAILED(ITextStoreACP_GetSelection(store, TS_DEFAULT_SELECTION, 1, &selection, &count)) ||
++            count != 1) return E_FAIL;
++        ctx->mark_start = selection.acpStart;
++        ctx->mark_end = selection.acpEnd;
++        mark->lpVtbl = &mark_methods;
++        hr = ITfContextOwnerCompositionSink_OnStartComposition(sink, mark, &accepted);
++        if (FAILED(hr) || !accepted) return E_FAIL;
++        started = TRUE;
++    }
++    /* 「ITextStoreACP::InsertTextAtSelection」「SetText」：只替换上次写进去的那一段。 */
++    if (ctx->marked_window == hwnd)
++        hr = ITextStoreACP_SetText(store, 0, ctx->mark_start, ctx->mark_end,
++                                    edit->text, edit->length, &change);
++    else if (edit->length)
++        hr = ITextStoreACP_InsertTextAtSelection(store, 0, edit->text, edit->length,
++                                                  &start, &end, &change);
++    else return E_FAIL;
++    if (FAILED(hr))
++    {
++        if (started) ITfContextOwnerCompositionSink_OnEndComposition(sink, mark);
++        return hr;
++    }
++    edit->handled = TRUE;
++    started = started || ctx->marked_window != NULL;
++    ctx->marked_window = edit->result || !edit->length ? NULL : hwnd;
++    ctx->mark_start = change.acpStart;
++    ctx->mark_end = change.acpNewEnd;
++    selection.acpStart = selection.acpEnd = edit->result ? change.acpNewEnd :
++        min((LONGLONG)change.acpStart + edit->cursor, change.acpNewEnd);
++    selection.style.ase = TS_AE_END;
++    ITextStoreACP_SetSelection(store, 1, &selection);
++    if (sink && started)
++    {
++        if (!ctx->marked_window)
++            ITfContextOwnerCompositionSink_OnEndComposition(sink, mark);
++        else if (SUCCEEDED(mark_range(mark, &range)))
++        {
++            ITfContextOwnerCompositionSink_OnUpdateComposition(sink, mark, range);
++            ITfRange_Release(range);
++        }
++    }
++    /* 「GetTextExt」给屏幕坐标。布局还没好时保留客户给的其他位置。 */
++    if (FAILED(ITextStoreACP_GetTextExt(store, view, selection.acpStart, selection.acpEnd,
++                                        edit->rect, &clipped))) SetRectEmpty(edit->rect);
++    return S_OK;
++}
++
++BOOL WINAPI __wine_ime_update(HWND hwnd, const WCHAR *text, ULONG length, ULONG cursor, BOOL result, RECT *rect)
++{
++    ITfThreadMgr *mgr = NULL;
++    ITfDocumentMgr *doc = NULL;
++    ITfContext *iface = NULL;
++    struct mac_edit edit = {hwnd, text, length, cursor, result, FALSE, rect};
++    TS_STATUS status;
++    Context *ctx;
++    HRESULT session;
++
++    /* 「ITfThreadMgr::GetFocus」「ITfDocumentMgr::GetTop」：不用失去焦点的文本库。 */
++    if (TF_GetThreadMgr(&mgr) != S_OK || !mgr) return FALSE;
++    if (ITfThreadMgr_GetFocus(mgr, &doc) == S_OK && doc &&
++        ITfDocumentMgr_GetTop(doc, &iface) == S_OK && iface && iface->lpVtbl == &ContextVtbl)
++    {
++        ctx = impl_from_ITfContext(iface);
++        if (ctx->connected && ctx->pITextStoreACP && !ctx->currentEditSession && !ctx->mac_edit &&
++            SUCCEEDED(ITextStoreACP_GetStatus(ctx->pITextStoreACP, &status)) &&
++            !(status.dwDynamicFlags & TS_SD_READONLY))
++        {
++            ctx->mac_edit = &edit;
++            ITextStoreACP_RequestLock(ctx->pITextStoreACP, TS_LF_SYNC | TS_LF_READWRITE, &session);
++            ctx->mac_edit = NULL;
++        }
++    }
++    if (iface) ITfContext_Release(iface);
++    if (doc) ITfDocumentMgr_Release(doc);
++    ITfThreadMgr_Release(mgr);
++    return edit.handled;
++}
++
+ static HRESULT WINAPI TextStoreACPSink_OnLockGranted(ITextStoreACPSink *iface,
+         DWORD dwLockFlags)
+@@ -891,4 +1049,9 @@
+     TRACE("(%p) %lx\n",This, dwLockFlags);
+
++    if (This->mac_edit && !This->currentEditSession)
++    {
++        if ((dwLockFlags & TS_LF_READWRITE) != TS_LF_READWRITE) return E_FAIL;
++        return edit_store(This, This->mac_edit);
++    }
+     if (!This->currentEditSession)
+     {

@@ -16,6 +16,7 @@ pub const TPM_CENTERALIGN: u32 = 0x4;
 pub const TPM_RIGHTALIGN: u32 = 0x8;
 pub const TPM_VCENTERALIGN: u32 = 0x10;
 pub const TPM_BOTTOMALIGN: u32 = 0x20;
+pub const TPM_VERTICAL: u32 = 0x40;
 
 /// 一项的上边、下边（从头一项的上边数）
 pub type Span = (i32, i32);
@@ -74,72 +75,107 @@ pub fn can_roll(items: &[Span], room: i32, at: i32) -> (bool, bool) {
     (at > 0, at < furthest(items, room))
 }
 
-fn at(left: i32, top: i32, (w, h): (i32, i32)) -> Rect {
-    Rect { left, top, right: left + w, bottom: top + h }
+/// Window/menutall_low_hold、sub_low、pop_up：先让上边对齐 top，不够再让下边对齐 bottom。
+/// 两种都摆不下时菜单栏还要看鼠标有没有按住。候选边可能出 LONG，选完再写回 RECT。
+fn vertical(top: i64, bottom: i64, height: i32, within: Rect) -> Option<i64> {
+    let h = i64::from(height);
+    if top + h <= i64::from(within.bottom) {
+        Some(top)
+    } else if bottom - h >= i64::from(within.top) {
+        Some(bottom - h)
+    } else {
+        None
+    }
 }
 
-/// 横着的 `left` 挪回 `within` 里，放不下的左边对齐
-fn inside(left: i32, w: i32, within: &Rect) -> i32 {
-    left.min(within.right - w).max(within.left)
+/// Window/menutall_edge_taller_hold、sub_side：先试右边，放不下再试左边。
+fn sideways(right: i64, left: i64, width: i32, screen: Rect) -> i64 {
+    let w = i64::from(width);
+    if right + w <= i64::from(screen.right) {
+        right
+    } else {
+        left - w
+    }
 }
 
-/// 菜单栏上点开的（那一项在 `item`）：下面放得下摆下面，不然上面放得下摆上面，都放不下贴着屏幕下边、盖住菜单栏；
-/// 鼠标还按着的（`held`）这时摆到那一项右边，右边放不下摆左边，不盖住光标
+/// Window/menutall_neither、sub_neither、pop_neither：两头都放不下就贴底，太高贴顶。
+/// 横着越界就往回挪，太宽贴左边。
+fn at(left: i64, top: Option<i64>, (w, h): (i32, i32), within: Rect) -> Rect {
+    let left = left.min(i64::from(within.right) - i64::from(w)).max(i64::from(within.left));
+    let top = top.unwrap_or_else(|| (i64::from(within.bottom) - i64::from(h)).max(i64::from(within.top)));
+    let coord = |n: i64| n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    Rect { left: coord(left), top: coord(top), right: coord(left + i64::from(w)), bottom: coord(top + i64::from(h)) }
+}
+
+/// 菜单栏上点开的：先下后上。都放不下且鼠标还按着时，摆到旁边，不盖住光标。
 pub fn under(item: Rect, size: (i32, i32), screen: Rect, held: bool) -> Rect {
-    let (w, h) = size;
-    let mut left = inside(item.left, w, &screen);
-    let top = if item.bottom + h <= screen.bottom {
-        item.bottom
-    } else if item.top - h >= screen.top {
-        item.top - h
+    let top = vertical(item.bottom.into(), item.top.into(), size.1, screen);
+    let left = if held && top.is_none() {
+        sideways(item.right.into(), item.left.into(), size.0, screen)
     } else {
-        if held {
-            let beside = if item.right + w <= screen.right { item.right } else { item.left - w };
-            left = inside(beside, w, &screen);
-        }
-        (screen.bottom - h).max(screen.top)
+        item.left.into()
     };
-    at(left, top, size)
+    at(left, top, size, screen)
 }
 
-/// 子菜单：摆在上一层 `parent` 的右边，放不下摆左边；第一项和点的那一项 `item` 对齐，放不下最后一项和它对齐，
-/// 都放不下贴着屏幕下边（`menutall_sub_*`）
+/// Window/menutall_sub_*：子菜单摆在父菜单旁，第一项或最后一项和点的那一项对齐。
 pub fn beside(parent: Rect, item: Rect, size: (i32, i32), screen: Rect) -> Rect {
-    let (w, h) = size;
-    let right = parent.right - 2 * EDGE;
-    let left = if right + w <= screen.right { right } else { parent.left + EDGE - w };
-    let top = if item.top - EDGE + h <= screen.bottom {
-        item.top - EDGE
-    } else if item.bottom + EDGE - h >= screen.top {
-        item.bottom + EDGE - h
-    } else {
-        (screen.bottom - h).max(screen.top)
-    };
-    at(inside(left, w, &screen), top, size)
+    let edge = i64::from(EDGE);
+    let left = sideways(i64::from(parent.right) - 2 * edge, i64::from(parent.left) + edge, size.0, screen);
+    let top = vertical(i64::from(item.top) - edge, i64::from(item.bottom) + edge, size.1, screen);
+    at(left, top, size, screen)
 }
 
-/// TrackPopupMenu 在 `point` 弹的，`work` 是那一台的工作区（`menutall_pop_work`：伸到任务栏上的也算放不下）：
-/// 下面放不下摆到那一点上面，都放不下贴着下边；右边放不下贴着右边
+/// TrackPopupMenu 在 point 弹的，用那一台的工作区（menutall_pop_work：伸到任务栏上也算放不下）。
 pub fn at_point(point: (i32, i32), flags: u32, size: (i32, i32), work: Rect) -> Rect {
-    // 程序给的点多离谱都行，加减不溢出
+    // 保留原先对远在屏外的点的限制。
     const FAR: i32 = 1 << 24;
-    let ((x, y), (w, h)) = ((point.0.clamp(-FAR, FAR), point.1.clamp(-FAR, FAR)), size);
-    let left = match flags {
-        _ if flags & TPM_RIGHTALIGN != 0 => x - w,
-        _ if flags & TPM_CENTERALIGN != 0 => x - w / 2,
-        _ => x,
+    let x = i64::from(point.0.clamp(-FAR, FAR));
+    let y = i64::from(point.1.clamp(-FAR, FAR));
+    let aligned = |pos, length: i32, end, center| {
+        if flags & end != 0 {
+            pos - i64::from(length)
+        } else if flags & center != 0 {
+            pos - i64::from(length / 2)
+        } else {
+            pos
+        }
     };
-    let top = match flags {
-        _ if flags & TPM_BOTTOMALIGN != 0 => y - h,
-        _ if flags & TPM_VCENTERALIGN != 0 => y - h / 2,
-        _ => y,
+    let left = aligned(x, size.0, TPM_RIGHTALIGN, TPM_CENTERALIGN);
+    let first = aligned(y, size.1, TPM_BOTTOMALIGN, TPM_VCENTERALIGN);
+    let top = vertical(first, y, size.1, work).map(|t| t.max(i64::from(work.top)));
+    at(left, top, size, work)
+}
+
+/// 微软「TrackPopupMenuEx」「TPMPARAMS」：避开 rcExclude，TPM_HORIZONTAL、TPM_VERTICAL
+/// 指定优先方向。沿用 pointers/windows-2025.txt「躲开」各组的对齐和换边规则。
+/// 用最终的弹窗（含边框和滚动箭头），不相交就不动。没有地方可避时保留原来的工作区落点。
+pub fn avoid(popup: Rect, exclude: Rect, flags: u32, work: Rect) -> Rect {
+    use crate::paint::{intersect, is_empty};
+    if is_empty(&intersect(&popup, &exclude)) {
+        return popup;
+    }
+    // 只试能放下整条边的位置。先在 LONG 之外算候选，避免贴近负坐标屏边时减过头。
+    let place = |lo: i32, hi: i32, start: i32, end: i32, length: i64, reverse: bool| {
+        let before = i64::from(start) - length;
+        let after = i64::from(end);
+        let order = if reverse { [before, after] } else { [after, before] };
+        order.into_iter().find_map(|p| {
+            (i64::from(lo) <= p && p + length <= i64::from(hi)).then_some((p as i32, (p + length) as i32))
+        })
     };
-    let top = match top {
-        _ if top + h <= work.bottom => top,
-        _ if y - h >= work.top => y - h,
-        _ => work.bottom - h,
+    let horizontal = || {
+        let w = i64::from(popup.right) - i64::from(popup.left);
+        let (left, right) = place(work.left, work.right, exclude.left, exclude.right, w, flags & TPM_RIGHTALIGN != 0)?;
+        Some(Rect { left, right, ..popup })
     };
-    at(inside(left, w, &work), top.max(work.top), size)
+    let vertical = || {
+        let h = i64::from(popup.bottom) - i64::from(popup.top);
+        let (top, bottom) = place(work.top, work.bottom, exclude.top, exclude.bottom, h, flags & TPM_BOTTOMALIGN != 0)?;
+        Some(Rect { top, bottom, ..popup })
+    };
+    let moved = if flags & TPM_VERTICAL != 0 { vertical().or_else(horizontal) } else { horizontal().or_else(vertical) };
+    moved.unwrap_or(popup)
 }
 
 /// 箭头画的点（在 [`ARROW`] 见方的那一块里）：上面的尖朝上，下面的尖朝下
@@ -262,6 +298,115 @@ mod tests {
         assert_eq!(place(994, 668, 182, 0), (924, 486));
         assert_eq!(place(300, 200, 94, TPM_RIGHTALIGN | TPM_VCENTERALIGN), (200, 153));
         assert_eq!(place(20, 200, 94, TPM_CENTERALIGN), (0, 200));
+    }
+
+    /// Window/menutall_taller_hold、edge_taller_hold、low_hold：
+    /// 同一组菜单随整块屏平移，放得下的方向不变。试摆时的远边可能超出 LONG，最后四边都能表示。
+    #[test]
+    fn bar_placement_moves_with_the_screen() {
+        let item = Rect { left: 890, top: 520, right: 924, bottom: 540 };
+        for (dx, dy) in [(0, 0), (-1024, -384), (i32::MAX - 1024, i32::MAX - 768), (i32::MIN, i32::MIN)] {
+            let shift = |r| crate::paint::offset(&r, dx, dy);
+            for (w, h, held, left, top) in [
+                (100, 228, true, 890, 540), // 正好放下
+                (100, 229, true, 890, 291), // 差一行，向上弹
+                (100, 520, true, 890, 0),
+                (100, 521, false, 890, 247),
+                (100, 521, true, 924, 247), // 右边正好放下
+                (101, 521, true, 789, 247), // 差一列，放左边
+            ] {
+                assert_eq!(
+                    under(shift(item), (w, h), shift(SCREEN), held),
+                    shift(Rect { left, top, right: left + w, bottom: top + h })
+                );
+            }
+        }
+    }
+
+    /// Window/menutall_sub_*：父菜单右边让出两条边，左边只让一条。上下都要算边框。
+    #[test]
+    fn submenu_placement_moves_with_the_screen() {
+        let parent = Rect { left: 760, top: 490, right: 930, bottom: 610 };
+        let item = Rect { left: 763, top: 523, right: 927, bottom: 545 };
+        for (dx, dy) in [(0, 0), (200, -768), (i32::MAX - 1024, i32::MAX - 768), (i32::MIN, i32::MIN)] {
+            let shift = |r| crate::paint::offset(&r, dx, dy);
+            for (w, h, left, top) in
+                [(100, 248, 924, 520), (101, 249, 662, 299), (101, 548, 662, 0), (101, 549, 662, 219)]
+            {
+                assert_eq!(
+                    beside(shift(parent), shift(item), (w, h), shift(SCREEN)),
+                    shift(Rect { left, top, right: left + w, bottom: top + h })
+                );
+            }
+        }
+    }
+
+    /// TrackPopupMenuEx 的九种对齐。Window/popup_place_*、menutall_pop_work_edge、pop_up、
+    /// pop_neither_bottom：按工作区算，不能拿整屏代替。上边放不下时仍要看原来的点。
+    #[test]
+    fn popup_alignment_uses_the_anchor_and_work_area() {
+        let work = Rect { left: -1000, top: -760, right: -24, bottom: -48 };
+        for (xflag, left) in [(0, -300), (TPM_CENTERALIGN, -350), (TPM_RIGHTALIGN, -400)] {
+            for (yflag, top) in [(0, -300), (TPM_VCENTERALIGN, -347), (TPM_BOTTOMALIGN, -394)] {
+                let r = at_point((-300, -300), xflag | yflag, (100, 94), work);
+                assert_eq!(r, Rect { left, top, right: left + 100, bottom: top + 94 });
+            }
+        }
+        let popup = |y, flags| at_point((-70, y), flags, (100, 94), work);
+        assert_eq!(popup(-142, 0), Rect { left: -124, top: -142, right: -24, bottom: -48 });
+        assert_eq!(popup(-141, 0).bottom, -141);
+        assert_eq!(popup(-95, TPM_VCENTERALIGN).bottom, -48);
+        assert_eq!(popup(-94, TPM_VCENTERALIGN).bottom, -94);
+        assert_eq!(popup(-759, TPM_BOTTOMALIGN).top, -760);
+    }
+
+    /// pointers.c 的 CalculatePopupWindowPosition「躲开」七组。再平移到左屏和上屏。
+    #[test]
+    fn exclude_follows_alignment_and_changes_sides_at_the_edge() {
+        let r = Rect { left: 180, top: 180, right: 260, bottom: 220 };
+        let up = TPM_VERTICAL | TPM_BOTTOMALIGN;
+        for (point, flags, exclude, x, y) in [
+            ((200, 200), TPM_VERTICAL, r, 200, 220),
+            ((200, 200), 0, r, 260, 200),
+            ((200, 200), up, r, 200, 140),
+            ((200, 200), TPM_RIGHTALIGN, r, 130, 200),
+            ((200, 230), TPM_VERTICAL, r, 200, 230),
+            ((20, 20), up, Rect { left: 0, top: 10, right: 100, bottom: 30 }, 20, 30),
+            ((20, 20), TPM_RIGHTALIGN, Rect { left: 10, top: 0, right: 40, bottom: 100 }, 40, 20),
+        ] {
+            for (dx, dy) in [(0, 0), (-1024, 80), (160, -768)] {
+                let shift = |a| crate::paint::offset(&a, dx, dy);
+                let work = shift(WORK);
+                let popup = at_point((point.0 + dx, point.1 + dy), flags, (50, 40), work);
+                let expected = shift(Rect { left: x, top: y, right: x + 50, bottom: y + 40 });
+                assert_eq!(avoid(popup, shift(exclude), flags, work), expected);
+            }
+        }
+    }
+
+    /// TPMPARAMS 的避让约束和 RECT 的半开边界。算术测试只看是否能避开、尺寸和工作区。
+    #[test]
+    fn exclusion_keeps_the_whole_popup_when_there_is_room() {
+        let r = Rect { left: 400, top: 300, right: 500, bottom: 380 };
+        for (dx, dy) in [(0, 0), (i32::MIN, i32::MIN), (i32::MAX - WORK.right, i32::MAX - WORK.bottom)] {
+            let shift = |a| crate::paint::offset(&a, dx, dy);
+            let (work, popup) = (shift(WORK), shift(r));
+            for flags in [0, TPM_VERTICAL, TPM_RIGHTALIGN, TPM_VERTICAL | TPM_BOTTOMALIGN] {
+                for x in [0, 99, 100, 400] {
+                    for y in [0, 79, 80, 300] {
+                        let block = shift(Rect { left: x, top: y, right: WORK.right - x, bottom: WORK.bottom - y });
+                        let result = avoid(popup, block, flags, work);
+                        assert_eq!((result.width(), result.height()), (100, 80));
+                        assert_eq!(crate::paint::intersect(&result, &work), result);
+                        let clear = crate::paint::is_empty(&crate::paint::intersect(&result, &block));
+                        assert_eq!(clear, x >= 100 || y >= 80);
+                    }
+                }
+                for block in [Rect { right: popup.left, ..work }, Rect { top: popup.bottom, ..work }, Rect::default()] {
+                    assert_eq!(avoid(popup, block, flags, work), popup);
+                }
+            }
+        }
     }
 
     /// `Window/menutall_ink_*`：上面的是第 5 到 9 行，宽 1、3、5、7、9

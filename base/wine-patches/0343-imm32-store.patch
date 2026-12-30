@@ -1,0 +1,83 @@
+Subject: [PATCH] 把组字和分段一起交给文本库，异步回报位置时核对窗口
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -350,41 +350,41 @@
+
+ /* 「ITextStoreACP」「ImmGetCompositionStringW」：锁着的字串不交给程序。
+  * 活动文本库已接下才跳过这一次 IMM，免得默认过程再插一次。 */
++/* GetTextExt 是屏幕坐标。异步授锁时，原来那次调用的栈帧早已退出。
++ * 每次回报都核对焦点和 HIMC，不让旧文档覆盖新位置。 */
++BOOL WINAPI __wine_ime_rect(HWND hwnd, HIMC himc, const RECT *rect)
++{
++    struct ime_driver_call_params params = {.himc = himc, .state = (const BYTE *)rect};
++    if (GetFocus() != hwnd || NtUserGetWindowInputContext(hwnd) != himc) return FALSE;
++    if (rect) NtUserMessageCall(hwnd, 5, 1, 0, &params, NtUserImeDriverCall, FALSE);
++    return TRUE;
++}
++
+ static BOOL update_store(HIMC himc)
+ {
+-    BOOL (WINAPI *update)(HWND,const WCHAR *,ULONG,ULONG,BOOL,RECT *);
++    BOOL (WINAPI *send)(HWND,HIMC,const COMPOSITIONSTRING *);
+     HMODULE module = GetModuleHandleW(L"msctf.dll");
+-    struct ime_driver_call_params params = {.himc = himc};
+-    RECT rect = {0};
+-    INPUTCONTEXT *ctx;
+-    COMPOSITIONSTRING *comp;
+-    UINT len = 0, cursor;
+-    BOOL result, handled;
++    INPUTCONTEXT *ctx;
++    COMPOSITIONSTRING *comp, *copy = NULL;
++    DWORD size;
++    BOOL handled;
+     HWND hwnd;
+-    WCHAR *text;
+-
+-    if (!module || !(update = (void *)GetProcAddress(module, "__wine_ime_update"))) return FALSE;
++
++    if (!module || !(send = (void *)GetProcAddress(module, "__wine_ime_send"))) return FALSE;
+     if (!(ctx = ImmLockIMC(himc))) return FALSE;
+     hwnd = ctx->hWnd;
+-    if (!(comp = ImmLockIMCC(ctx->hCompStr)))
+-    {
+-        ImmUnlockIMC(himc);
+-        return FALSE;
+-    }
+-    result = comp->dwResultStrLen != 0;
+-    cursor = comp->dwCursorPos;
+-    len = result ? comp->dwResultStrLen : comp->dwCompStrLen;
+-    ImmUnlockIMCC(ctx->hCompStr);
+-    text = input_context_get_comp_str(ctx, result, &len);
++    size = ImmGetIMCCSize(ctx->hCompStr);
++    if ((comp = ImmLockIMCC(ctx->hCompStr)))
++    {
++        if (size >= sizeof(*comp) && comp->dwSize >= sizeof(*comp) &&
++            comp->dwSize <= size && comp->dwSize <= 8 * 1024 * 1024 &&
++            (copy = malloc(comp->dwSize))) memcpy(copy, comp, comp->dwSize);
++        ImmUnlockIMCC(ctx->hCompStr);
++    }
+     ImmUnlockIMC(himc);
+-    if (!text && len) return FALSE;
+-    handled = update(hwnd, text ? text : L"", len, cursor, result, &rect);
+-    free(text);
+-    if (handled)
+-    {
+-        params.state = (const BYTE *)&rect;
+-        NtUserMessageCall(hwnd, 5, 1, 0, &params, NtUserImeDriverCall, FALSE);
+-    }
++    if (!copy) return FALSE;
++    handled = send(hwnd, himc, copy);
++    free(copy);
+     return handled;
+ }
+
+--- a/dlls/imm32/imm32.spec
++++ b/dlls/imm32/imm32.spec
+@@ -138,3 +138,4 @@
+ ################################################################
+ # Wine internal extensions
+ @ stdcall __wine_ime_wnd_proc(long long long long long)
++@ stdcall -private __wine_ime_rect(long long ptr)

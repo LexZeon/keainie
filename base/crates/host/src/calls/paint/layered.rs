@@ -12,9 +12,9 @@ use base_nt::layered::{over, Layer, Update};
 use base_nt::window::{WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_VISIBLE};
 
 /// 桌面：不是这个程序的窗口的地方，截图里涂成这样
-const DESKTOP: u32 = 0x3a_6e_a5;
+pub(in crate::calls) const DESKTOP: u32 = 0x3a_6e_a5;
 /// 窗口的标题栏、边框底座不画（Mac 自己画），截图里涂成这样
-const FRAME: u32 = 0x80_80_80;
+pub(in crate::calls) const FRAME: u32 = 0x80_80_80;
 /// 坐标夹在正负这么多里
 const FAR: i32 = 0x0800_0000;
 /// 画面最多这么多个像素（1 GB）：再大的不去要内存（Mac 的窗口也摆不下）
@@ -76,11 +76,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return fail(ERROR_INVALID_WINDOW_HANDLE);
         };
+        let units = self.placement_units(hwnd);
         let pair = |i: usize| {
             let mut b = [0u8; 8];
             // 离谱的坐标夹住：后面加减不会溢出，反正都在屏幕外面
             let one = |b: &[u8]| i32::from_le_bytes([b[0], b[1], b[2], b[3]]).clamp(-FAR, FAR);
-            (a.get(i) != 0 && self.memory.read(a.get(i), &mut b)).then(|| (one(&b[..4]), one(&b[4..])))
+            (a.get(i) != 0 && self.memory.read(a.get(i), &mut b)).then(|| {
+                let (x, y) = (one(&b[..4]), one(&b[4..]));
+                if i == 2 && self.physical_desktop() {
+                    self.inside_point(hwnd, (x, y))
+                } else if i == 3 && self.physical_desktop() {
+                    (x, y)
+                } else if i == 2 || i == 3 {
+                    (units(x), units(y))
+                } else {
+                    (x, y)
+                }
+            })
         };
         // 文档「BLENDFUNCTION」：BlendOp、BlendFlags、SourceConstantAlpha、AlphaFormat 各一个字节
         let mut blend = [0u8; 4];
@@ -118,7 +130,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             w.client.right = w.client.right.saturating_add(wider).max(w.client.left);
             w.client.bottom = w.client.bottom.saturating_add(taller).max(w.client.top);
         });
-        self.windows.shift_descendants(hwnd, dx, dy);
+        self.shift_branch(hwnd, dx, dy);
         if layer.is_updated() != old.is_updated() {
             self.relayer(hwnd, layer);
         } else {
@@ -142,6 +154,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.settle_drawn(None);
         }
         self.present(hwnd);
+        if place != window && crate::display::dynamic() {
+            self.reconsider_dpi(hwnd);
+        }
         Status(1)
     }
 
@@ -296,6 +311,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 微软「BitBlt」「GetPixel」：每显示器感知的桌面 DC 用各屏实际像素。
+    /// 先在屏幕接缝切开，再交给原来的合成器，系统感知的画面在这里随目标屏重采样。
+    pub(in crate::calls) fn desktop_pixels(&self, area: Rect) -> Vec<u32> {
+        let map = crate::display::layout();
+        let width = area.width().max(0) as usize;
+        let mut out = vec![DESKTOP; width * area.height().max(0) as usize];
+        for (n, m) in map.physical.iter().enumerate() {
+            let part = intersect(&area, &m.area);
+            if is_empty(&part) {
+                continue;
+            }
+            let scale = map.scales[n];
+            let pixels = self.screen_pixels(map.inside(part, n, scale), scale);
+            for (y, line) in (part.top..).zip(pixels.chunks_exact(part.width() as usize)) {
+                let at = (y - area.top) as usize * width + (part.left - area.left) as usize;
+                out[at..at + line.len()].copy_from_slice(line);
+            }
+        }
+        out
+    }
+
     /// 屏幕上那一点在哪个窗口上（WindowFromPoint、鼠标消息）：透明的窗口在那一点上点不到的（[`Layer::takes`]，带
     /// WS_EX_TRANSPARENT 的全点不到），往底下找
     pub(in crate::calls) fn window_under(&self, x: i32, y: i32) -> Option<u32> {
@@ -304,15 +340,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 同 [`Self::window_under`]，`skip` 这几个不算（它们答了「透过去」，[`Calls::pass_through`]）
     pub(in crate::calls) fn window_under_but(&self, x: i32, y: i32, skip: &[u32]) -> Option<u32> {
+        self.under_with_guests(x, y, skip).map(|(h, _)| h)
+    }
+
+    pub(in crate::calls) fn under_with_guests(&self, x: i32, y: i32, skip: &[u32]) -> Option<(u32, bool)> {
         let mut clear = skip.to_vec();
         loop {
-            let found = self.windows.window_under(x, y, &clear)?;
-            let top = self.windows.top_level(u64::from(found))?;
+            let found = self.windows.window_under_at(x, y, crate::display::input_scale(), &clear)?;
+            let (top, guests) = self.windows.top_and_guests(found)?;
             let (layer, ex_style) = self.windows.with(u64::from(top), |w| (w.layer, w.ex_style))?;
             if layer.is_plain() {
-                return Some(found);
+                return Some((found, guests));
             }
             let area = self.canvas_area(top)?;
+            let (x, y) = self.window_point(top, (x, y));
             let mut pixel = None;
             self.with_canvas(top, |s| {
                 let (x, y) = (x - area.left, y - area.top);
@@ -321,7 +362,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             });
             if ex_style & WS_EX_TRANSPARENT == 0 && layer.takes(pixel) {
-                return Some(found);
+                return Some((found, guests));
             }
             clear.push(top);
         }
@@ -330,21 +371,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 屏幕上 `area` 那块看着是什么（0x00RRGGBB，一行行从上往下）：看得见的顶层窗口从下往上叠，几个程序的一起（文档「BitBlt」：
     /// 屏幕的 DC 抄到的是用户看得见的；tools/nt-answers/two/capture.c），透明的照混出来的。没有窗口的地方是桌面的底色 [`DESKTOP`]：
     /// Mac 的桌面、别的 Mac 程序底座看不到；标题栏、边框是 Mac 画的，涂成 [`FRAME`]。那个程序没答的（停住了、刚没了）当它不在
-    pub(in crate::calls) fn screen_pixels(&self, area: Rect) -> Vec<u32> {
+    pub(in crate::calls) fn screen_pixels(&self, area: Rect, to: i32) -> Vec<u32> {
         let width = area.width().max(0) as usize;
         let mut out = vec![0xff00_0000 | DESKTOP; width * area.height().max(0) as usize];
         for top in self.windows.everywhere_on(self.desktop_id()).into_iter().rev() {
-            if self.windows.full(top.into()).is_some() {
-                self.lay(top, area, &mut out);
+            if let Some((from, window)) = self.windows.with(top.into(), |w| (w.scale(), w.window)) {
+                if from == to {
+                    self.lay(top, area, &mut out);
+                } else {
+                    // 「BitBlt」：本进程各个顶层窗口也可能有不同的画面分辨率。
+                    let part = intersect(&window.in_scale(from, to), &area);
+                    if !is_empty(&part) {
+                        let source = source_area(part, from, to);
+                        let mut pixels = vec![0; source.width() as usize * source.height() as usize];
+                        self.lay(top, source, &mut pixels);
+                        paste_scaled(&mut out, area, part, &pixels, source, from, to);
+                    }
+                }
                 continue;
             }
-            let there = self.windows.card(top.into()).filter(|card| card.style & base_nt::window::WS_VISIBLE != 0);
-            let part = there.map(|card| intersect(&card.window, &area)).filter(|part| !is_empty(part));
-            let (Some(part), Some(process), Some(elsewhere)) = (part, self.home_of(top), self.elsewhere.get()) else {
+            let there = self.windows.raw_card(top.into()).filter(|card| card.style & base_nt::window::WS_VISIBLE != 0);
+            let Some(card) = there else { continue };
+            let from = card.scale.clamp(1, 2);
+            let part = intersect(&card.viewed(to).window, &area);
+            if is_empty(&part) {
+                continue;
+            }
+            let (Some(process), Some(elsewhere)) = (self.home_of(top), self.elsewhere.get()) else {
                 continue;
             };
             let mut theirs = Vec::new();
-            if elsewhere.read_layer(process, top, part, &mut theirs).is_err() {
+            let source = source_area(part, from, to);
+            if elsewhere.read_layer(process, top, source, &mut theirs).is_err() {
+                continue;
+            }
+            // farswap 的窗口在另一进程，已呈现的交换链在本进程。先按客户区裁好，再换比例。
+            if (source.width() as usize).checked_mul(source.height() as usize) != Some(theirs.len()) {
+                continue;
+            }
+            self.lay_metal(top, source, &mut theirs);
+            if from != to {
+                paste_scaled(&mut out, area, part, &theirs, source, from, to);
                 continue;
             }
             let wide = part.width() as usize;
@@ -460,8 +527,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 });
             }
         };
+        let include_swap = crate::cocoa::headless() || !self.windows.has_block(top.into());
         for &hwnd in &windows {
-            if crate::cocoa::headless() {
+            if include_swap {
                 draw(hwnd, None);
             }
             draw(hwnd, Some(false));
@@ -472,8 +540,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 }
 
+/// 文档「BitBlt」「DPI virtualization」：先向画面主人要够用的源像素。只截半个点也要取到它。
+fn source_area(part: Rect, from: i32, to: i32) -> Rect {
+    if from >= to {
+        return part.in_scale(to, from);
+    }
+    let end = |v: i32| v.div_euclid(2) + v.rem_euclid(2);
+    Rect {
+        left: part.left.div_euclid(2),
+        top: part.top.div_euclid(2),
+        right: end(part.right),
+        bottom: end(part.bottom),
+    }
+}
+
+/// ADR 0331：只在两边倍数不同时逐点取样。以桌面原点对齐，分块截和整张截的结果一样。
+fn paste_scaled(out: &mut [u32], area: Rect, part: Rect, pixels: &[u32], source: Rect, from: i32, to: i32) {
+    let pick = |v: i32, start: i32| {
+        let p = if from == 2 { v.saturating_mul(2) } else { v.div_euclid(to) };
+        p.saturating_sub(start) as usize
+    };
+    rows(out, area, part, |line, x, y| {
+        let offset = pick(y, source.top) * source.width() as usize;
+        for (under, at) in line.iter_mut().zip(x..) {
+            if let Some(&pixel) = pixels.get(offset + pick(at, source.left)) {
+                *under = lay_over(pixel, *under);
+            }
+        }
+    });
+}
+
 /// `area` 那块像素 `out` 里，`part` 盖着的每一行：交给 `f` 这一行、它的头一点在屏幕上的 x、y
-fn rows(out: &mut [u32], area: Rect, part: Rect, mut f: impl FnMut(&mut [u32], i32, i32)) {
+pub(in crate::calls) fn rows(out: &mut [u32], area: Rect, part: Rect, mut f: impl FnMut(&mut [u32], i32, i32)) {
     let part = intersect(&part, &area);
     if is_empty(&part) {
         return;
@@ -485,7 +583,7 @@ fn rows(out: &mut [u32], area: Rect, part: Rect, mut f: impl FnMut(&mut [u32], i
 }
 
 /// 同 [`over`]，`back` 也带着透明度（乘过的）：全透明的上面放什么就是什么，不透明的放完还是不透明
-fn lay_over(pixel: u32, back: u32) -> u32 {
+pub(in crate::calls) fn lay_over(pixel: u32, back: u32) -> u32 {
     let (above, under) = (pixel >> 24, back >> 24);
     let alpha = above + (under * (255 - above) + 127) / 255;
     alpha << 24 | over(pixel, back & 0x00ff_ffff)
@@ -503,6 +601,28 @@ mod tests {
         let child = lay_over(0xff00ff00, lower);
         assert_eq!(lay_over(0, child), 0xff00ff00);
         assert_eq!(lay_over(0x80800000, child), 0xff807f00);
+    }
+
+    #[test]
+    fn mixed_scale_capture_uses_screen_origin() {
+        let area = Rect { left: -1, top: 1, right: 3, bottom: 2 };
+        let source = source_area(area, 1, 2);
+        assert_eq!(source, Rect { left: -1, top: 0, right: 2, bottom: 1 });
+        let mut out = [0; 4];
+        let [a, b, c] = [0xff010101, 0xff030303, 0xff050505];
+        paste_scaled(&mut out, area, area, &[a, b, c], source, 1, 2);
+        assert_eq!(out, [a, b, b, c]);
+        let mut reduced = [0; 3];
+        paste_scaled(
+            &mut reduced,
+            source,
+            source,
+            &[a, a, b, b, c, c, a, a, b, b, c, c],
+            source_area(source, 2, 1),
+            2,
+            1,
+        );
+        assert_eq!(reduced, [a, b, c]);
     }
 
     /// 每一行交出去的正好是那几点，头一点在屏幕上的位置说得对；盖不着的不碰，出了界的不管

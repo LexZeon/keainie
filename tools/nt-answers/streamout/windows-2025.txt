@@ -1,0 +1,91 @@
+分槽续写 建查询3 80070057
+分槽续写 建查询5 80070057
+分槽续写 查询0 写入 3 需要 3
+分槽续写 查询1 溢出 0
+分槽续写 查询2 写入 3 需要 3
+分槽续写 查询4 写入 0 需要 0
+分槽续写 槽0 64字节 cdcdcdcd00000000cdcdcdcd140000001e000000cdcdcdcd00000000cdcdcdcd140000001e000000cdcdcdcd00000000cdcdcdcd140000001e000000cdcdcdcd
+分槽续写 槽1 48字节 cdcdcdcdcdcdcdcd0a000000cdcdcdcd0a000000cdcdcdcd0a000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+短槽 建查询3 80070057
+短槽 建查询5 80070057
+短槽 查询0 写入 1 需要 3
+短槽 查询1 溢出 1
+短槽 查询2 写入 1 需要 3
+短槽 查询4 写入 0 需要 0
+短槽 槽0 64字节 cdcdcdcd00000000cdcdcdcd140000001e000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+短槽 槽1 20字节 cdcdcdcdcdcdcdcd0a000000cdcdcdcdcdcdcdcd
+同址重置 建查询3 80070057
+同址重置 建查询5 80070057
+同址重置 查询0 写入 3 需要 3
+同址重置 查询1 溢出 0
+同址重置 查询2 写入 3 需要 3
+同址重置 查询4 写入 0 需要 0
+同址重置 槽0 64字节 0000000000000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+顶点带 建查询3 80070057
+顶点带 建查询5 80070057
+顶点带 查询0 写入 3 需要 3
+顶点带 查询1 溢出 0
+顶点带 查询2 写入 3 需要 3
+顶点带 查询4 写入 0 需要 0
+顶点带 槽0 64字节 000000000100000002000000010000000300000002000000020000000300000004000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+几何带 建查询3 80070057
+几何带 建查询5 80070057
+几何带 查询0 写入 4 需要 4
+几何带 查询1 溢出 0
+几何带 查询2 写入 4 需要 4
+几何带 查询4 写入 0 需要 0
+几何带 槽0 64字节 000000000100000002000000010000000300000002000000020000000300000004000000320000003300000034000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+差一个顶点 建查询3 80070057
+差一个顶点 建查询5 80070057
+差一个顶点 查询0 写入 3 需要 4
+差一个顶点 查询1 溢出 1
+差一个顶点 查询2 写入 3 需要 4
+差一个顶点 查询4 写入 0 需要 0
+差一个顶点 槽0 44字节 000000000100000002000000010000000300000002000000020000000300000004000000cdcdcdcdcdcdcdcd
+双流 建查询3 80070057
+双流 建查询5 80070057
+双流 查询0 写入 3 需要 3
+双流 查询1 溢出 1
+双流 查询2 写入 3 需要 3
+双流 查询4 写入 4 需要 6
+双流 槽0 64字节 000000000100000002000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+双流 槽1 36字节 6e000000cdcdcdcdd2000000cdcdcdcd6f000000cdcdcdcdd3000000cdcdcdcdcdcdcdcd
+大空洞 建查询3 80070057
+大空洞 建查询5 80070057
+大空洞 查询0 写入 2 需要 3
+大空洞 查询1 溢出 1
+大空洞 查询2 写入 2 需要 3
+大空洞 查询4 写入 0 需要 0
+大空洞 槽0 64字节 00000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd140000001e00000001000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd150000001f000000
+缺槽 建查询3 80070057
+缺槽 建查询5 80070057
+缺槽 查询0 写入 0 需要 3
+缺槽 查询1 溢出 1
+缺槽 查询2 写入 0 需要 3
+缺槽 查询4 写入 0 需要 0
+缺槽 槽0 64字节 cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+实例 建查询3 80070057
+实例 建查询5 80070057
+实例 查询0 写入 6 需要 6
+实例 查询1 溢出 0
+实例 查询2 写入 6 需要 6
+实例 查询4 写入 0 需要 0
+实例 槽0 64字节 000000000100000002000000000000000100000002000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+只设偏移自动 建查询3 80070057
+只设偏移自动 建查询5 80070057
+只设偏移自动 查询0 写入 3 需要 3
+只设偏移自动 查询1 溢出 0
+只设偏移自动 查询2 写入 3 需要 3
+只设偏移自动 查询4 写入 0 需要 0
+只设偏移自动 槽0 64字节 cecdcdcdcecdcdcdcecdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+写后自动 建查询3 80070057
+写后自动 建查询5 80070057
+写后自动 查询0 写入 3 需要 3
+写后自动 查询1 溢出 0
+写后自动 查询2 写入 3 需要 3
+写后自动 查询4 写入 0 需要 0
+写后自动 槽0 64字节 020000000300000004000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+光栅关 槽0 16字节 000080bf00004040000080bfcdcdcdcd
+光栅关 像素 00000000
+光栅开 槽0 16字节 000080bf00004040000080bfcdcdcdcd
+光栅开 像素 ff0000ff

@@ -26,6 +26,47 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
     Rect { left, top, right, bottom }
 }
 
+/// ncclip.c 的 Clip/bare_*：整窗都给了客户区，默认过程仍画其中几样。
+/// 只管重算过的整窗。只改样式、局部伸进标题栏、程序另给形状的仍按原客户区裁。
+#[derive(Clone, Copy)]
+struct FullClient {
+    style: u32,
+    ex_style: u32,
+    bounds: Rect,
+    menu: u64,
+}
+
+impl FullClient {
+    fn of(w: &base_nt::window::Window) -> Option<Self> {
+        use base_nt::window::*;
+        const PARTS: u32 = WS_CHILD | WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_VSCROLL | WS_HSCROLL;
+        // 另有客户区凹边、镜像布局或自带外框的摆位待真机，仍不覆盖客户区。
+        const EXTRA: u32 = WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE | WS_EX_LAYOUTRTL;
+        if w.window != w.client
+            || w.shape.is_some()
+            || w.kept.full_client_style == 0
+            || w.ex_style & EXTRA != 0
+            || (w.style ^ w.kept.full_client_style) & PARTS != 0
+        {
+            return None;
+        }
+        Some(Self {
+            style: w.style,
+            ex_style: w.ex_style,
+            bounds: w.window,
+            menu: if w.style & WS_CHILD == 0 { w.menu } else { 0 },
+        })
+    }
+}
+
+/// 没有标题栏的各圈颜色（Window/frame_*）。
+fn border_colors(style: u32, ex_style: u32, window: Rect) -> Vec<(Rect, u32)> {
+    ring_pieces(&border_rings(style, ex_style), window.width(), window.height())
+        .into_iter()
+        .map(|(r, index)| (r, base_nt::metrics::system_color(index)))
+        .collect()
+}
+
 /// 只有一圈的方框
 fn outline(pieces: &mut Vec<(Rect, u32)>, r: Rect, color: u32) {
     pieces.push((Rect { bottom: r.top + 1, ..r }, color));
@@ -43,13 +84,45 @@ fn between(from: u32, to: u32, i: i32, n: i32) -> u32 {
     part(0) | part(8) | part(16)
 }
 
+/// 文档「DrawFrameControl」的 DFC_CAPTION。直线按整像素排，两倍屏斜线逐行走一个像素。
+fn glyph(pieces: &mut Vec<(Rect, u32)>, r: Rect, hit: u8, zoomed: bool, s: i32, ink: u32) {
+    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    let mut line = |l, t, r, b| pieces.push((rect(cx + l * s, cy + t * s, cx + r * s, cy + b * s), ink));
+    match hit {
+        8 => line(-5, 2, 5, 4),
+        9 => {
+            let d = if zoomed { 2 } else { 0 };
+            line(-5, -4 + d, 5 - d, -3 + d);
+            line(-5, 3, 5 - d, 4);
+            line(-5, -3 + d, -4, 3);
+            line(4 - d, -3 + d, 5 - d, 3);
+            if zoomed {
+                line(-3, -4, 5, -3);
+                line(-3, -3, -2, -2);
+                line(4, -3, 5, 2);
+                line(3, 1, 4, 2);
+            }
+        }
+        _ => {
+            for d in 0..7 * s {
+                let y = cy - 3 * s + d;
+                pieces.push((rect(cx - 4 * s + d, y, cx - 2 * s + d, y + 1), ink));
+                pieces.push((rect(cx + 2 * s - d, y, cx + 4 * s - d, y + 1), ink));
+            }
+        }
+    }
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口的边框、标题栏要画的；Mac 那一半画的（[`base_nt::window::Window::draws_frame`] 答 false）是空的
     fn frame_of(&self, hwnd: u32) -> Frame {
+        let _units = base_nt::metrics::layout_at(self.window_scale(hwnd.into()));
         use base_nt::window::*;
         let mut out = Frame::default();
-        let look = |w: &mut Held| (w.style, w.ex_style, w.window, w.kept.caption_active, w.draws_frame());
-        let Some((style, ex_style, window, active, ours)) = self.windows.with(u64::from(hwnd), look) else {
+        let look = |w: &mut Held| {
+            (w.style, w.ex_style, w.window, w.kept.caption_active, w.kept.caption_button, w.draws_frame())
+        };
+        let Some((style, ex_style, window, active, button, ours)) = self.windows.with(u64::from(hwnd), look) else {
             return out;
         };
         if !ours {
@@ -58,8 +131,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (width, height) = (window.width(), window.height());
         let color = base_nt::metrics::system_color;
         if !has_caption(style) {
-            let rings = border_rings(style, ex_style);
-            out.pieces = ring_pieces(&rings, width, height).into_iter().map(|(r, index)| (r, color(index))).collect();
+            out.pieces = border_colors(style, ex_style, window);
             return out;
         }
         // 带标题栏的子窗口（MDI 的文档窗口）：最外面一圈深的、里面一圈浅的（真 Windows 主题里的颜色，`frame_caption`、`frame_mdi`），
@@ -77,49 +149,72 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         out.pieces.push((rect(0, top, left, height), to));
         out.pieces.push((rect(width - left, top, width, height), to));
         out.pieces.push((rect(0, height - (window.bottom - inner.bottom), width, height), to));
-        outline(&mut out.pieces, rect(1, 1, width - 1, height - 1), light);
-        outline(&mut out.pieces, rect(0, 0, width, height), dark);
+        // 真机 edit/rings.c 的 s00c00000 x20000：浅边少左边最外一圈。
+        // ScrollSmall/caption_vh_60x16：高度不够时标题栏直接裁断，下边不反盖到标题上。
+        let start = if static_edge(ex_style) && style & WS_THICKFRAME == 0 { -1 } else { 0 };
+        let end = height.max(top + 2);
+        outline(&mut out.pieces, rect(start + 1, 1, width - 1, end - 1), light);
+        outline(&mut out.pieces, rect(start, 0, width, end), dark);
+        // 真机 edit/rings.c 和 ScrollSmall/caption_vh_60x30：非活动窗口的标题两侧
+        // 是 4d，标题以下的左右和底边是 4c。客户区凹边仍用系统颜色。
+        if !active && height > top {
+            let side = 0x4c_4c4c;
+            out.pieces.push((rect(start, top, start + 1, height), side));
+            out.pieces.push((rect(width - 1, top, width, height), side));
+            out.pieces.push((rect(0, height - 1, width, height), side));
+        }
+        if ex_style & WS_EX_CLIENTEDGE != 0 {
+            let edges = ring_pieces(&border_rings(0, WS_EX_CLIENTEDGE), inner.width(), inner.height());
+            out.pieces.extend(edges.into_iter().map(|(r, index)| (offset(&r, left, top), color(index))));
+        }
 
+        // 文档「High DPI Desktop Application Development on Windows」：按 DPI 排按钮，斜线按像素重画。
+        let s = base_nt::metrics::layout_scale();
         let small = ex_style & WS_EX_TOOLWINDOW != 0;
-        let mut room = width - left.max(4);
+        let mut room = width - left.max(4 * s);
         if style & WS_SYSMENU != 0 {
+            // 文档「Parts and States」的 CBS_NORMAL、HOT、PUSHED、DISABLED。配色沿用底座，
+            // CB/rect_* 给按钮占的地方，像素照窗口 DPI 重画，不把一倍图放大。
             let edge = if active { 0x8a_7160 } else { 0xa9_8f84 };
-            let mark = 0x53_4a42;
-            let (w, h, up) = if small { (16, 16, 6) } else { (32, 18, 10) };
-            let boxes = if small { 1 } else { 3 };
-            let shown = [true, style & WS_MAXIMIZEBOX != 0, style & WS_MINIMIZEBOX != 0];
-            // 只有关闭的一个，不然三个都在（没有的那个是灰的，文档「WS_MAXIMIZEBOX」）
-            let boxes = if shown[1] || shown[2] { boxes } else { 1 };
-            let mut right = width - left.max(4) - 2;
-            for which in 0..boxes {
-                let r = rect(right - w, up, right, up + h);
-                if which == 0 && active && !small {
-                    out.pieces.push((r, 0x3c_4cc9));
+            let buttons = caption::buttons(style, ex_style, rect(0, 0, width, height), false);
+            let gray = self.close_disabled(hwnd);
+            for (i, hit) in [(5, 20), (3, 9), (2, 8)] {
+                let b = buttons[i];
+                if b.rect.width() <= 0 {
+                    continue;
+                }
+                let r = rect(b.rect.left + s, b.rect.top.max(2 * s), b.rect.right - s, b.rect.bottom - 2 * s);
+                let disabled = b.state != 0 || (hit == 20 && gray);
+                let hot = !disabled && button.0 == hit;
+                let red = hit == 20 && !disabled && (hot || active && !small);
+                let fill = match (red, hot, button.1) {
+                    (true, true, true) => Some(0x28_328b),
+                    (true, true, false) => Some(0x33_43e5),
+                    (true, false, _) => Some(0x3c_4cc9),
+                    (false, true, true) => Some(0xab_8763),
+                    (false, true, false) => Some(0xe9_d3b8),
+                    _ => None,
+                };
+                if let Some(color) = fill {
+                    out.pieces.push((r, color));
                 }
                 outline(&mut out.pieces, r, edge);
-                let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-                let ink = if which == 0 && active && !small { 0xff_ffff } else { mark };
-                match which {
-                    // 关闭：两条斜线，每行两个像素宽
-                    0 => {
-                        for d in 0..7 {
-                            out.pieces.push((rect(cx - 4 + d, cy - 3 + d, cx - 2 + d, cy - 2 + d), ink));
-                            out.pieces.push((rect(cx + 2 - d, cy - 3 + d, cx + 4 - d, cy - 2 + d), ink));
-                        }
-                    }
-                    1 if shown[1] => outline(&mut out.pieces, rect(cx - 5, cy - 4, cx + 5, cy + 4), ink),
-                    2 if shown[2] => out.pieces.push((rect(cx - 5, cy + 1, cx + 5, cy + 4), ink)),
-                    _ => {}
-                }
-                right -= w + 2;
+                let ink = if disabled {
+                    color(17)
+                } else if red {
+                    0xff_ffff
+                } else {
+                    0x53_4a42
+                };
+                glyph(&mut out.pieces, r, hit, style & WS_MAXIMIZE != 0, s, ink);
+                room = room.min(r.left - 2 * s);
             }
-            room = right;
         }
-        let mut x = left.max(3) + 2;
+        let mut x = left.max(3 * s) + 2 * s;
         if style & WS_SYSMENU != 0 && !small {
             if let Some(icon) = self.small_icon(hwnd) {
-                out.icon = Some((icon, x, 2 + (top - 2 - 16) / 2 + 2));
-                x += 20;
+                out.icon = Some((icon, x, 2 * s + (top - 18 * s) / 2 + 2 * s));
+                x += 20 * s;
             }
         }
         let text = self.windows.with(u64::from(hwnd), |w| w.text.clone()).unwrap_or_default();
@@ -134,20 +229,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 标题栏上的小图标：WM_SETICON 给的小的、大的，类的小的、大的，头一个有的（文档「WM_GETICON」「WNDCLASSEXW」的 hIconSm）
     pub(in crate::calls) fn small_icon(&self, hwnd: u32) -> Option<u64> {
-        let (kept, class, instance) =
-            self.windows.with(u64::from(hwnd), |w| ((w.kept.icon_small, w.kept.icon_big), w.class, w.instance))?;
+        let (kept, class, instance) = self
+            .windows
+            .with(u64::from(hwnd), |w| ((w.kept.icon_small, w.kept.icon_copy, w.kept.icon_big), w.class, w.instance))?;
         let class = self.classes.by_atom(class, instance).map_or((0, 0), |c| (c.fields.small_icon, c.fields.icon));
-        [kept.0, kept.1, class.0, class.1].into_iter().find(|&icon| icon != 0)
+        [kept.0, kept.1, kept.2, class.0, class.1].into_iter().find(|&icon| icon != 0)
     }
 
-    /// 在 `hdc` 的 (`x`, `y`) 画 16 乘 16 的图标
+    /// 在 `hdc` 的 (`x`, `y`) 画系统小图标（SM_CXSMICON）
     pub(in crate::calls) fn draw_small_icon(&self, hdc: u32, icon: u64, (x, y): (i32, i32)) {
         const DI_NORMAL: u64 = 3;
-        self.draw_icon_ex(&Arguments::over(&[u64::from(hdc), x as u64, y as u64, icon, 16, 16, 0, 0, DI_NORMAL]));
+        let size = (16 * base_nt::metrics::layout_scale()) as u64;
+        self.draw_icon_ex(&Arguments::over(&[u64::from(hdc), x as u64, y as u64, icon, size, size, 0, 0, DI_NORMAL]));
     }
 
     /// 把边框画在 `dc` 上，窗口左上角在 DC 的 (0, 0)
     fn draw_frame_on(&self, dc: &Dc, frame: &Frame) {
+        let _units = base_nt::metrics::layout_at(self.window_scale(dc.window.into()));
         self.fill_colors(dc, &frame.pieces);
         if let Some((icon, x, y)) = frame.icon {
             self.draw_small_icon(dc.handle, icon, (x, y));
@@ -157,11 +255,113 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 边框、滚动条、菜单栏能画在哪（窗口坐标）：窗口去掉客户区，客户区归程序画（无边框自绘的窗口客户区铺满整个窗口，画上去就没人再补）。
-    /// `asked` 是 WM_NCPAINT 的 wParam：1 是整个，区域的只画它里头的（文档「WM_NCPAINT」），0 的只有带标题栏、滚动条的才画。
-    /// 真 Windows 2025 的 `Clip/*`、`Keep/*`（tools/nt-answers/ncclip.c）；标题栏、滚动条程序硬要画的，它也画进客户区，这里一律不画
-    pub(in crate::calls) fn frame_part(&self, hwnd: u32, asked: u64) -> Region {
+    pub(in crate::calls) fn paint_nonclient(&self, hwnd: u32, asked: u64) {
+        let look = |w: &mut base_nt::window::Held| w.paints_outside().then(|| FullClient::of(w));
+        let Some(Some(full)) = self.windows.with(hwnd.into(), look) else { return };
+        if let Some(full) = full {
+            self.paint_over_client(hwnd, full, asked, false);
+            return;
+        }
+        let part = self.frame_part(hwnd, asked);
+        if !part.is_empty() {
+            self.draw_frame(hwnd, &part);
+            self.draw_scroll_bars(hwnd, &part);
+            self.draw_menu_bar(hwnd, &part);
+        }
+    }
+
+    /// 真机 Clip/bare_bars_two、bare_borderbar_corner、bare_over_menu_corner：
+    /// 给定区域是屏幕坐标，先在屏幕上相交，再按窗口原点换算。整窗客户区不交给自绘回调。
+    fn paint_over_client(&self, hwnd: u32, full: FullClient, asked: u64, activating: bool) {
         use base_nt::region::{RGN_AND, RGN_DIFF};
+        use base_nt::window::*;
+        let FullClient { style, ex_style, bounds, menu } = full;
+        let _units = base_nt::metrics::layout_at(self.window_scale(hwnd.into()));
+        let caption = has_caption(style);
+        let bars = style & (WS_HSCROLL | WS_VSCROLL) != 0;
+        // bare_caption_all 画子窗标题和边框，bare_over_all 不画顶层的标题。
+        // bare_thick 只有激活才画，bare_borderbar 则连同竖条一起要求画细边。
+        if !(caption || bars || activating && style & WS_THICKFRAME != 0) {
+            return;
+        }
+        let part = self.requested_frame(bounds, Region::rect(bounds), asked);
+        if part.is_empty() {
+            return;
+        }
+        let window = rect(0, 0, bounds.width(), bounds.height());
+        let inner = inner_rect(style, ex_style, window);
+        let edge = part.combine(&Region::rect(inner), RGN_DIFF).unwrap_or_default();
+        if !edge.is_empty() {
+            if has_own_frame(style) {
+                self.draw_frame(hwnd, &edge);
+            } else if !caption && activating {
+                // bare_top_thick_activate：Mac 画的边框在客户区外，窗口 DC 里也要有这一圈。
+                self.fill_window(hwnd, Some(&edge), &border_colors(style, ex_style, window));
+            }
+        }
+        // bare_bars_all、bare_top_bars_two 只改右下角 17×17，条本身仍在客户区以外。
+        if style & (WS_HSCROLL | WS_VSCROLL) == WS_HSCROLL | WS_VSCROLL
+            && bars_fit(style, ex_style, menu != 0, window) == [true, true]
+        {
+            let c = client_rect(style, ex_style, menu != 0, window);
+            let corner = rect(c.right, c.bottom, inner.right, inner.bottom);
+            self.fill_window(hwnd, Some(&part), &[(corner, scroll::bar::TRACK)]);
+        }
+        // bare_over_menu_all 是菜单栏连下面一行，bare_menu_all 没有标题栏，不画。
+        if caption && menu != 0 && self.plain_bar(menu) {
+            let mut bar = menu_bar_rect(style, ex_style, window, self.menu_bar_height(menu));
+            bar.bottom = bar.bottom.saturating_add(1);
+            let clip = part.combine(&Region::rect(bar), RGN_AND).unwrap_or_default();
+            if !clip.is_empty() {
+                self.draw_menu_items(hwnd, &clip, None);
+            }
+        }
+    }
+
+    /// 真机 ncclip.c 的 `Clip/*_activate`：换活动状态时，标题栏、粗框和带滚动条的边框重画，
+    /// 单独的细边、对话框边、客户区凹边不动。menu_activate 只画菜单栏的 178×20。
+    pub(in crate::calls) fn activate_frame(&self, hwnd: u32, active: bool, redraw: bool) {
+        use base_nt::window::*;
+        let change = |w: &mut Held| {
+            let changed = std::mem::replace(&mut w.off_card().kept.caption_active, active) != active;
+            let bars = w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
+            let frame = w.draws_frame() && (bars || has_caption(w.style) || w.style & WS_THICKFRAME != 0);
+            let menu = w.style & WS_CHILD == 0 && w.menu != 0;
+            (changed && redraw, frame, bars, menu, FullClient::of(w))
+        };
+        let Some((true, frame, bars, menu, full)) = self.windows.with(hwnd.into(), change) else { return };
+        if let Some(full) = full {
+            self.paint_over_client(hwnd, full, 1, true);
+            return;
+        }
+        if !frame && !bars && !menu {
+            return;
+        }
+        let part = self.frame_part(hwnd, 1);
+        if part.is_empty() {
+            return;
+        }
+        if frame {
+            self.draw_frame(hwnd, &part);
+        }
+        if bars {
+            self.draw_scroll_bars(hwnd, &part);
+        }
+        // 真机卷只量了普通菜单。自绘项会回调程序，何时问它仍待真机。
+        if menu && self.window_menu(hwnd.into()).is_some_and(|m| self.plain_bar(m)) {
+            self.draw_menu_items(hwnd, &part, None);
+        }
+    }
+
+    fn plain_bar(&self, menu: u64) -> bool {
+        self.icons.with_menu(menu, |m| m.items.iter().all(|i| !i.is_owned())) == Some(true)
+    }
+
+    /// 普通边框、滚动条、菜单栏能画在哪（窗口坐标）：窗口去掉客户区。
+    /// `asked` 是 WM_NCPAINT 的 wParam：1 是整个，区域的只画它里头的（文档「WM_NCPAINT」），0 的只有带标题栏、滚动条的才画。
+    /// 真 Windows 2025 的 `Clip/*`、`Keep/*`（tools/nt-answers/ncclip.c）。整窗客户区的例外见 [`Self::paint_over_client`]。
+    pub(in crate::calls) fn frame_part(&self, hwnd: u32, asked: u64) -> Region {
+        use base_nt::region::RGN_DIFF;
         use base_nt::window::*;
         let look = |w: &mut Held| {
             let parts = has_caption(w.style) || w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
@@ -172,11 +372,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Region::empty();
         }
         let ring = Region::rect(window).combine(&Region::rect(client), RGN_DIFF).unwrap_or_default();
-        let ring = match self.region_of(asked as u32).filter(|_| asked > 1) {
-            Some(asked) => ring.combine(&asked, RGN_AND).unwrap_or_default(),
-            None => ring,
+        self.requested_frame(window, ring, asked)
+    }
+
+    /// 文档 WM_NCPAINT：wParam 是区域时，普通边框和铺满窗口的客户区都只画交集。
+    fn requested_frame(&self, window: Rect, area: Region, asked: u64) -> Region {
+        let clip = match asked {
+            0 | 1 => None,
+            _ => self.region_of(asked as u32),
         };
-        ring.offset(-window.left, -window.top)
+        let area = match clip {
+            Some(r) => area.combine(&r, base_nt::region::RGN_AND).unwrap_or_default(),
+            None => area,
+        };
+        area.offset(window.left.saturating_neg(), window.top.saturating_neg())
     }
 
     /// 窗口 `hwnd` 整个窗口的 DC，只画在 `part`（窗口坐标）里，不管的给 None
@@ -312,6 +521,23 @@ fn fit(text: &[u16], room: i32, measure: impl Fn(&[u16]) -> i32) -> (Vec<u16>, i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0331：两倍图的叉每行挪一个像素，方框和横杠按整倍数加粗。
+    #[test]
+    fn caption_glyphs_at_two() {
+        let mut pieces = Vec::new();
+        let r = rect(0, 0, 80, 60);
+        glyph(&mut pieces, r, 20, false, 2, 0);
+        let strokes: Vec<_> = pieces.iter().step_by(2).map(|p| p.0).collect();
+        assert_eq!(strokes.len(), 14);
+        assert!(strokes.windows(2).all(|w| w[1].left == w[0].left + 1 && w[1].top == w[0].top + 1));
+        pieces.clear();
+        glyph(&mut pieces, r, 9, false, 2, 0);
+        assert!(pieces.iter().all(|(r, _)| r.width().min(r.height()) == 2));
+        pieces.clear();
+        glyph(&mut pieces, r, 8, false, 2, 0);
+        assert_eq!(pieces, [(rect(30, 34, 50, 38), 0)]);
+    }
 
     #[test]
     fn titles_are_cut_to_the_room() {

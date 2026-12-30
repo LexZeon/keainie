@@ -53,7 +53,7 @@ pub(super) fn changes() -> u64 {
     CHANGES.load(Ordering::Acquire)
 }
 
-/// 现在有的，后加的在前（一样合适时用后加的）
+/// 现在有的，后加的在前。家族同名时按安装序号挑，见 Named::tie。
 pub(super) fn all() -> Vec<(usize, Arc<Own>)> {
     let own = OWN.read().unwrap_or_else(PoisonError::into_inner);
     own.all.iter().rev().flat_map(|b| b.fonts.iter().cloned()).collect()
@@ -106,6 +106,14 @@ fn add(fonts: Vec<Own>, file: Option<(PathBuf, u32)>) -> Option<(u64, usize)> {
         return None;
     }
     let mut own = OWN.write().unwrap_or_else(PoisonError::into_inner);
+    // Window/memfont_file_0：同一路径、同一组标志只列一次。读文件和解析期间
+    // 另一条线程也能装它，所以落表时在写锁里再查一次，不重复分号或作废名单。
+    if let Some((path, flags)) = &file {
+        if let Some(b) = own.all.iter_mut().find(|b| b.is(path, *flags)) {
+            b.times = b.times.checked_add(1)?;
+            return Some((b.id, b.fonts.len()));
+        }
+    }
     let first = own.next;
     own.next += fonts.len();
     let count = fonts.len();
@@ -132,7 +140,8 @@ pub fn add_file(path: &Path, flags: u32) -> usize {
     {
         let mut own = OWN.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(b) = own.all.iter_mut().find(|b| b.is(path, flags)) {
-            b.times += 1;
+            let Some(next) = b.times.checked_add(1) else { return 0 };
+            b.times = next;
             return b.fonts.len();
         }
     }
@@ -206,6 +215,151 @@ mod tests {
 
     fn rows(name: &str) -> usize {
         enumerate(name, font::DEFAULT_CHARSET).len()
+    }
+
+    // Window/memfont_file_0：同一份文件加两次只列一份，第二次移除才让缓存作废。
+    // 两条线程都已通过 add_file 的首次查找，读完同一份文件后一起登记。
+    #[test]
+    fn review_parallel_font() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = Path::new("parallel.ttf");
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let fonts = parse(FONT.to_vec(), path, true);
+                    ready.wait();
+                    assert!(add(fonts, Some((path.into(), 0))).is_some());
+                });
+            }
+        });
+        let added = changes();
+        let count = || enumerable().iter().filter(|(_, f)| f.known.path == path).count();
+        // Window/memfont_file_0：两条列举线程各取一份，卸载不应改掉已取到的名单。
+        let held = std::thread::scope(|scope| {
+            let reader = || enumerable().into_iter().filter(|(_, f)| f.known.path == path).collect::<Vec<_>>();
+            let other = scope.spawn(reader);
+            (reader(), other.join().ok())
+        });
+        let both = count();
+        assert!(remove_file(path, 0));
+        let once = (count(), changes());
+        assert!(remove_file(path, 0));
+        assert_eq!((both, once, count(), changes()), (1, (1, added), 0, added + 1));
+        assert_eq!(held.0.len(), 1);
+        assert!(held.1.is_some_and(|list| list.len() == 1 && list[0].0 == held.0[0].0));
+    }
+
+    // 在单独的测试进程里用仓库里的字体，既不用扫描系统字体，也不改别的测试的名单。
+    fn isolated(test: &str) -> Result<bool, Box<dyn std::error::Error>> {
+        const CHILD: &str = "KEAINIE_TEST_FONT_LIST_CHILD";
+        if std::env::var(CHILD).as_deref() != Ok(test) {
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", test, "--nocapture"])
+                .env(CHILD, test)
+                .status()?;
+            assert!(status.success());
+            return Ok(false);
+        }
+        super::super::KNOWN.set(Vec::new()).map_err(|_| "字体已初始化")?;
+        Ok(true)
+    }
+
+    // 据 OpenType maxp、Window/memfont_glyph。KQone 的字形号只有 0～3，
+    // 改格式 4 的第二个 idDelta 让 A、B 各挪一格。逐字查、排字、列范围都只该剩空格和 A。
+    #[test]
+    fn ranges_and_layout_agree_on_missing_glyphs() -> Result<(), Box<dyn std::error::Error>> {
+        if !isolated("fonts::own::tests::ranges_and_layout_agree_on_missing_glyphs")? {
+            return Ok(());
+        }
+        let mut bytes = FONT.to_vec();
+        let dir = font::directories(&mut |at, n| read(FONT, at, n));
+        let (start, len) = dir.first().and_then(|d| d.find(b"cmap")).ok_or("少了 cmap")?;
+        let table = &mut bytes[start as usize..][..len as usize];
+        assert_eq!(&table[50..52], &(-63i16).to_be_bytes());
+        table[50..52].copy_from_slice(&(-62i16).to_be_bytes());
+        let lf = LogFont { height: -20, ..LogFont::default() }.with_face("KQone");
+        for (data, b, count) in [(bytes, 0, 2), (FONT.to_vec(), 3, 3)] {
+            let (id, _) = add_memory(data).ok_or("字体没装上")?;
+            let chosen = choose(&lf).ok_or("选不到 KQone")?;
+            let want = [24u32, 1, count, 2, 0x10020, ((count - 1) << 16) | 65].map(u32::to_le_bytes);
+            assert_eq!(chosen.unicode_ranges(), want.as_flattened());
+            assert_eq!(chosen.glyph_of(66), b);
+            assert_eq!(chosen.layout(&[66], false)[0].1, b);
+            assert!(remove_memory(id));
+        }
+        Ok(())
+    }
+
+    // 据 GetFontUnicodeRanges 和 glyphs/ranges.c：替身自带的字也列入，只接指定的部分。
+    // 让图标字体只补一个码点，核对它没有把其余图标也带进来。
+    #[test]
+    fn ranges_include_only_the_selected_extra_glyph() -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{choose_now, First, ICONS, ICONS_FAMILY};
+        if !isolated("fonts::own::tests::ranges_include_only_the_selected_extra_glyph")? {
+            return Ok(());
+        }
+        let (main, _) = add_memory(FONT.to_vec()).ok_or("缺 KQone")?;
+        let (extra, _) = add_memory(ICONS.to_vec()).ok_or("缺图标")?;
+        let lf = LogFont { height: -20, ..LogFont::default() }.with_face("KQone");
+        let mut chosen = choose_now(&lf).ok_or("选不到 KQone")?;
+        chosen.first = Some(First { family: ICONS_FAMILY, like: None, is: |c| c == 0xe001 });
+        let glyph = chosen.glyph_of(0xe001);
+        assert!(glyph > chosen.main.face.glyphs);
+        let want = [28u32, u32::from(glyph <= 255), 4, 3, 0x10020, 0x20041, 0x1e001].map(u32::to_le_bytes);
+        assert_eq!(chosen.unicode_ranges(), want.as_flattened());
+        assert!(remove_memory(extra));
+        assert!(remove_memory(main));
+        Ok(())
+    }
+
+    // Window/memfont_file_0、fontlist_all：文件里的字体一起出现、一起消失。
+    #[test]
+    fn font_list_cold() -> Result<(), Box<dyn std::error::Error>> {
+        if !isolated("fonts::own::tests::font_list_cold")? {
+            return Ok(());
+        }
+        let path = Path::new("families.ttc");
+        let install = || {
+            let fonts = (0..96).flat_map(|i| parse(named(&format!("F{i:04}")), path, true)).collect();
+            assert_eq!(add(fonts, Some((path.into(), 0))).map(|v| v.1), Some(96));
+        };
+        let list = || enumerate("", font::DEFAULT_CHARSET);
+        install();
+        let ready = std::sync::Barrier::new(4);
+        let start = std::time::Instant::now();
+        let lists = std::thread::scope(|s| {
+            let readers = [(); 4].map(|_| {
+                s.spawn(|| {
+                    ready.wait();
+                    list()
+                })
+            });
+            readers.into_iter().filter_map(|t| t.join().ok()).collect::<Vec<_>>()
+        });
+        let elapsed = start.elapsed();
+        let copies = lists.iter().map(Arc::as_ptr).collect::<std::collections::HashSet<_>>().len();
+        eprintln!("四线程首列 {elapsed:?}，建了 {copies} 份");
+        assert_eq!(lists.len(), 4);
+        let complete = &lists[0];
+        assert!(!complete.is_empty());
+        assert!(remove_file(path, 0));
+        assert!(list().is_empty());
+        install();
+        let first = enumerable().into_iter().next().ok_or("没装成字体")?.1;
+        let during = std::thread::scope(|s| {
+            let reader = s.spawn(list);
+            while first.row.get().is_none() && !reader.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(remove_file(path, 0));
+            reader.join().ok()
+        })
+        .ok_or("列举失败")?;
+        assert!(list().is_empty());
+        assert_eq!(during.len(), complete.len());
+        assert_eq!(copies, 1);
+        Ok(())
     }
 
     /// Window/memfont_before、_add、_use、_twice、_remove、_after
@@ -288,7 +442,9 @@ mod tests {
         for flags in [0, PRIVATE, NOT_ENUM, PRIVATE | NOT_ENUM] {
             std::fs::write(&path, named("KQtwo")).unwrap();
             let everything = rows("");
+            let old = super::super::family_list("").len();
             assert_eq!((add_file(&path, flags), add_file(&path, flags)), (1, 1));
+            assert_eq!(super::super::family_list("").len() > old, flags & NOT_ENUM == 0);
             assert_eq!((rows("KQtwo") > 0, rows("") > everything), (flags & NOT_ENUM == 0, flags & NOT_ENUM == 0));
             assert!(!remove_file(&path, flags ^ PRIVATE), "标志不一样的拿不走");
             // 文件没了照样用
@@ -297,6 +453,8 @@ mod tests {
             assert_eq!(asked("KQtwo", 400), ("KQtwo".into(), 100, 40), "加了两遍");
             assert!(remove_file(&path, flags));
             assert_eq!((asked("KQtwo", 400).0, remove_file(&path, flags)), ("Arial".into(), false));
+            assert_eq!(super::super::family_list("").len(), old);
+            assert_eq!(rows(""), everything);
         }
     }
 }

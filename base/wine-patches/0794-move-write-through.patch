@@ -1,0 +1,69 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 MoveFileWithProgressW、MoveFileExW、FlushFileBuffers，真机 NtFlushBuffersFile/file。
+跨卷移动要求写到盘上时，刷完目标再核对两头和删源。见 docs/research/move-flush.md（B141⑩）。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -652,6 +652,13 @@
+     HANDLE source, dest;
+     ULONGLONG total, copied, chunk;
+     DWORD size;
++};
++
++/* 微软 MoveFileWithProgressW。移动标志与 COPY_FILE_* 的位有重合，分开传。 */
++struct copy_move
++{
++    HANDLE source;
++    BOOL write_through;
+ };
+
+ static COPYFILE2_MESSAGE_ACTION copy2_message( struct copy2_progress *p, COPYFILE2_MESSAGE_TYPE type )
+@@ -785,7 +792,8 @@
+ /* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
+  * 每次写完整块再报进度，最后一块也能取消。QUIET 后继续查调用者的取消标志。 */
+ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, DWORD flags, LPPROGRESS_ROUTINE progress,
+-                       void *context, volatile BOOL *cancel, HANDLE move_source, struct copy2_progress *copy2 )
++                       void *context, volatile BOOL *cancel, const struct copy_move *move,
++                       struct copy2_progress *copy2 )
+ {
+     static const int buffer_size = 65536;
+     HANDLE h1 = INVALID_HANDLE_VALUE, h2;
+@@ -836,7 +844,7 @@
+     }
+
+     /* 原件若在跨卷改名失败后已经被替换，打开目标以前停下，保住原有目标。 */
+-    if (move_source && !move_source_matches( source, move_source, h1 ))
++    if (move && !move_source_matches( source, move->source, h1 ))
+     {
+         SetLastError( ERROR_FILE_NOT_FOUND );
+         goto prepare_failed;
+@@ -932,7 +940,18 @@
+     /* Maintain the timestamp of source file to destination file and read-only attribute */
+     info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
+     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
+-    if (ret && move_source) finish_copy_move( source, dest, move_source, h1, h2, &info, copied.QuadPart );
++    if (ret && move)
++    {
++        /* 微软 MoveFileExW、MoveFileWithProgressW 的 MOVEFILE_WRITE_THROUGH 和 FlushFileBuffers。
++         * 跨卷复制完成后在原写句柄上刷一次，刷失败就保留源件。等待期间两头都可能换稿，
++         * 仍由 finish_copy_move 在刷完后核对。复制已成功、只删不掉源件时照旧答成功。 */
++        if (move->write_through && !FlushFileBuffers( h2 ))
++        {
++            error = GetLastError();
++            ret = FALSE;
++        }
++        else finish_copy_move( source, dest, move->source, h1, h2, &info, copied.QuadPart );
++    }
+ close_files:
+     CloseHandle( h2 );
+ close_source:
+@@ -3140,7 +3159,8 @@
+     if (status == STATUS_NOT_SAME_DEVICE && (flag & MOVEFILE_COPY_ALLOWED))
+     {
+         DWORD flags = flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS;
+-        BOOL ret = copy_file( source, dest, flags, progress, param, NULL, source_handle, NULL );
++        struct copy_move move = { source_handle, !!(flag & MOVEFILE_WRITE_THROUGH) };
++        BOOL ret = copy_file( source, dest, flags, progress, param, NULL, &move, NULL );
+         DWORD error = GetLastError();
+         NtClose( source_handle );
+         SetLastError( error );

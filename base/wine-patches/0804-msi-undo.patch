@@ -1,0 +1,137 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+还原账本的两处。真机 M10 keep 第二、三段（同一个进程里接着跑）和第十八段。
+一、装失败要退回时，登记的卸载命令、修改命令没退掉：写的时候没带结尾的 0，系统替它补上，账本以为是别人改过的，就留着。
+留下的那两条让下一回装同一个产品时以为已经装好，答成功却什么都不登记，再换新版换到一半取消，旧版就没了。
+微软 RegSetValueExW：字串的长度应当算上结尾的 0。
+二、用户的 ini 是链接时，留底认的是链接自己，抄的是它指着的那份，两边对不上就当留底坏了，值没写进去，还多留一份旧文件。
+就地改内容的一律认指着的那份，退回时也写回那份，不拿文件换掉链接。
+
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -88,6 +88,7 @@
+     enum change change;
+     BOOL plain;       /* no redirection of system32 */
+     BOOL copied;      /* the contents stayed where they were, to be changed there */
++    BOOL through;     /* path 是链接，改的是它指着的那份：认文件、核对、写回都跟着链接走 */
+     BOOL in_use;      /* another program had the file open */
+     DWORD number;     /* attributes, or the type of a value */
+     BOOL ini;         /* 已写过配置，data 和 size 记最后一次成功写出的全文 */
+@@ -234,11 +235,11 @@
+ }
+ 
+ /* 微软 FILE_ID_INFO、CreateFileW，真机 FileByHandle/ex_id（ADR 0294）。
+- * 留底的名字能被复用。改名认链接本身，不跟着新换进来的链接走。 */
+-static HANDLE open_identified( const WCHAR *path, DWORD access, DWORD share, FILE_ID_INFORMATION *id )
++ * 留底的名字能被复用。改名认链接本身，不跟着新换进来的链接走。就地改内容的 through，认链接指着的那份。 */
++static HANDLE open_identified( const WCHAR *path, BOOL through, DWORD access, DWORD share, FILE_ID_INFORMATION *id )
+ {
+     HANDLE file = CreateFileW( path, FILE_READ_ATTRIBUTES | access, share, NULL,
+-                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++                               OPEN_EXISTING, through ? 0 : FILE_FLAG_OPEN_REPARSE_POINT, NULL );
+     DWORD error;
+ 
+     if (file == INVALID_HANDLE_VALUE) return file;
+@@ -264,7 +265,7 @@
+ 
+ static void remember_path( struct destination *target, const WCHAR *path )
+ {
+-    HANDLE file = open_identified( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &target->id );
++    HANDLE file = open_identified( path, FALSE, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &target->id );
+ 
+     if ((target->known = file != INVALID_HANDLE_VALUE)) CloseHandle( file );
+ }
+@@ -283,7 +284,7 @@
+ static HANDLE checked_target( const struct note *note, const WCHAR *path, DWORD access, DWORD share )
+ {
+     FILE_ID_INFORMATION id;
+-    HANDLE file = open_identified( path, access, share, &id );
++    HANDLE file = open_identified( path, note->through, access, share, &id );
+ 
+     if (file == INVALID_HANDLE_VALUE) return file;
+     if (note->target.known && !memcmp( &id, &note->target.id, sizeof(id) )) return file;
+@@ -442,7 +443,7 @@
+ static HANDLE open_backup( const struct note *note, DWORD access, DWORD share )
+ {
+     FILE_ID_INFORMATION id;
+-    HANDLE file = open_identified( note->other, access, share, &id );
++    HANDLE file = open_identified( note->other, FALSE, access, share, &id );
+ 
+     if (file == INVALID_HANDLE_VALUE || !memcmp( &id, &note->backup_id, sizeof(id) )) return file;
+     CloseHandle( file );
+@@ -638,7 +639,8 @@
+     /* 微软 Rollback Installation、CreateFileW 和 M10 keep 第一段。
+      * 同卷改名还是原件，不读正文，安装和卸载大文件才不会多等。要复制的先记原文，读不全就不动原件。
+      * 保留读柄直到改名或复制结束。 */
+-    source = open_identified( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &note->target.id );
++    note->through = copy && (attrs & FILE_ATTRIBUTE_REPARSE_POINT);
++    source = open_identified( path, note->through, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &note->target.id );
+     if (source == INVALID_HANDLE_VALUE)
+     {
+         error = GetLastError();
+@@ -646,6 +648,12 @@
+     }
+     note->target.known = TRUE;
+     note->backup_id = note->target.id;
++    if (note->through)
++    {
++        /* 微软 GetFileAttributesW：答的是链接自己的，要还的是那份文件的 */
++        FILE_BASIC_INFO info;
++        if (GetFileInformationByHandleEx( source, FileBasicInfo, &info, sizeof(info) )) attrs = info.FileAttributes;
++    }
+     for (i = 0; i < 1000; i++)
+     {
+         swprintf( note->other, capacity, L"%s\\%x.rbf", folder, next_number() );
+@@ -899,21 +907,25 @@
+ }
+ 
+ /* 微软 RegQueryValueExW、RegDeleteValueW。不展开、不按字符串截断。
+- * 查不到内容不能当作相同。只用缺值错误确认删除仍然有效。 */
++ * 查不到内容不能当作相同。只用缺值错误确认删除仍然有效。
++ * 字串没带结尾的 0 时系统会补上，存下的多一个字，仍是我们写的（卸载命令就是这样写的，M10 keep 第二段）。 */
+ static BOOL matches_value( HKEY key, const struct note *note )
+ {
+     const struct written_value *value = note->written;
+     DWORD size, type;
+     BYTE *data;
+-    BOOL same;
++    BOOL same, text;
+ 
+     if (note->change == NOTE_VALUE_REMOVED)
+         return RegQueryValueExW( key, note->other, NULL, NULL, NULL, NULL ) == ERROR_FILE_NOT_FOUND;
+     if (!value) return TRUE; /* 由别的接口写入，仍用原来的整树或延后换件记录 */
+-    size = value->size;
+-    if (!(data = malloc( size ? size : 1 ))) return FALSE;
+-    same = !RegQueryValueExW( key, note->other, NULL, &type, data, &size ) &&
+-           type == value->type && size == value->size && !memcmp( data, value->data, size );
++    if (value->size > MAXDWORD - sizeof(WCHAR)) return FALSE;
++    size = value->size + sizeof(WCHAR);
++    if (!(data = malloc( size ))) return FALSE;
++    text = value->type == REG_SZ || value->type == REG_EXPAND_SZ || value->type == REG_MULTI_SZ;
++    same = !RegQueryValueExW( key, note->other, NULL, &type, data, &size ) && type == value->type &&
++           !memcmp( data, value->data, min( size, value->size ) ) &&
++           (size == value->size || (text && size == value->size + sizeof(WCHAR) && !data[value->size] && !data[value->size + 1]));
+     free( data );
+     return same;
+ }
+@@ -1360,10 +1372,11 @@
+     BOOL present;
+ 
+     if (!can_restore( note, &present )) return FALSE;
+-    if (present && (GetFileAttributesW( note->path ) & FILE_ATTRIBUTE_READONLY))
++    if (present && ((note->through ? note->number : GetFileAttributesW( note->path )) & FILE_ATTRIBUTE_READONLY))
+         set_attributes( note, FILE_ATTRIBUTE_NORMAL );
+     if (note->ini && note->copied && present) return restore_in_place( note );
+     if (note->copied && present && copy_back( note )) return TRUE;
++    if (note->through) return FALSE; /* 改名放回去会把用户的链接换成文件 */
+     file = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
+     if (file != INVALID_HANDLE_VALUE)
+     {
+@@ -1442,7 +1455,7 @@
+         {
+             ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
+             /* 配置可能再改。重启时无法凭本次日志重新核对，留下原稿供找回。 */
+-            ret = note->ini;
++            ret = note->ini || note->through;
+         }
+         break;
+     case NOTE_FILE_MOVED:

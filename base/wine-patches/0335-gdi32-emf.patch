@@ -1,0 +1,93 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 打印路径只取用一次，压缩图交给 EMF 重放
+
+依据：微软 PathToRegion、SetPixel、StretchDIBits、SetDIBitsToDevice、BITMAPINFOHEADER 和 [MS-EMF]。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -1464,6 +1464,8 @@
+     if (!(dc_attr = get_dc_attr( hdc ))) return CLR_INVALID;
+     if (dc_attr->print) print_call_start_page( dc_attr );
+     if (dc_attr->emf && !EMFDC_SetPixel( dc_attr, x, y, color )) return CLR_INVALID;
++    /* 微软 SetPixel：真彩色打印 DC 已经记住颜色，没有屏幕像素可供回读。 */
++    if (dc_attr->print && dc_attr->emf) return color;
+     return NtGdiSetPixel( hdc, x, y, color );
+ }
+ 
+@@ -2085,6 +2087,10 @@
+     if (dc_attr->emf && !EMFDC_SetDIBitsToDevice( dc_attr, x_dst, y_dst, cx, cy, x_src, y_src,
+                                                   startscan, lines, bits, bmi, coloruse ))
+         return 0;
++    /* 微软 SetDIBitsToDevice：压缩图由打印驱动解码，记录成功后返回扫描行数。 */
++    if (dc_attr->print && dc_attr->emf && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER)
++        && bmi->bmiHeader.biCompression != BI_RGB && bmi->bmiHeader.biCompression != BI_BITFIELDS)
++        return lines;
+     return NtGdiSetDIBitsToDeviceInternal( hdc, x_dst, y_dst, cx, cy, x_src, y_src,
+                                            startscan, lines, bits, bmi, coloruse,
+                                            0, 0, FALSE, NULL );
+@@ -2109,6 +2115,10 @@
+                                               x_src, y_src, width_src, height_src, bits,
+                                               bmi, coloruse, rop ))
+         return FALSE;
++    /* 微软 StretchDIBits：压缩图由打印驱动解码，记录成功后返回扫描行数。 */
++    if (dc_attr->print && dc_attr->emf && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER)
++        && bmi->bmiHeader.biCompression != BI_RGB && bmi->bmiHeader.biCompression != BI_BITFIELDS)
++        return bmi->bmiHeader.biHeight;
+     return NtGdiStretchDIBitsInternal( hdc, x_dst, y_dst, width_dst, height_dst, x_src, y_src,
+                                        width_src, height_src, bits, bmi, coloruse, rop,
+                                        0, 0, NULL );
+--- a/dlls/gdi32/emfdc.c
++++ b/dlls/gdi32/emfdc.c
+@@ -240,7 +240,14 @@
+ static BOOL is_valid_dib_format( const BITMAPINFOHEADER *info, BOOL allow_compression )
+ {
+     if (info->biWidth <= 0) return FALSE;
+-    if (info->biHeight == 0) return FALSE;
++    if (info->biHeight == 0 || info->biHeight == INT_MIN) return FALSE;
++    if (info->biSizeImage > 256 * 1024 * 1024 && info->biCompression != BI_RGB &&
++        info->biCompression != BI_BITFIELDS) return FALSE;
++
++    /* 微软 BITMAPINFOHEADER：内嵌图没有颜色表，biSizeImage 是压缩字节数。 */
++    if (allow_compression && (info->biCompression == BI_JPEG || info->biCompression == BI_PNG))
++        return info->biPlanes == 1 && !info->biBitCount && info->biHeight > 0 &&
++               info->biSizeImage && info->biSizeImage <= 256 * 1024 * 1024;
+ 
+     if (allow_compression && (info->biCompression == BI_RLE4 || info->biCompression == BI_RLE8))
+     {
+@@ -314,7 +321,7 @@
+     {
+         colour_table_size = 3 * sizeof(DWORD);
+     }
+-    else if (dst->biBitCount <= 8)
++    else if (dst->biBitCount && dst->biBitCount <= 8)
+     {
+         UINT elm_size = coloruse == DIB_PAL_COLORS ? sizeof(WORD) : sizeof(DWORD);
+         UINT colours = dst->biClrUsed;
+@@ -353,7 +360,7 @@
+         /* bitfields are always at bmiColors even in larger structures */
+         memcpy( dst->bmiColors, info->bmiColors, 3 * sizeof(DWORD) );
+     }
+-    else if (dst->bmiHeader.biBitCount <= 8)
++    else if (dst->bmiHeader.biBitCount && dst->bmiHeader.biBitCount <= 8)
+     {
+         void *src_colors = (char *)info + info->bmiHeader.biSize;
+         unsigned int colors = dst->bmiHeader.biClrUsed;
+@@ -540,7 +547,7 @@
+             emr->cbBits = info->bmiHeader.biSizeImage;
+             emr->emr.nSize = emr->offBits + emr->cbBits;
+ 
+-            if (info->bmiHeader.biClrUsed == 1 << info->bmiHeader.biBitCount)
++            if (info->bmiHeader.biBitCount <= 8 && info->bmiHeader.biClrUsed == 1u << info->bmiHeader.biBitCount)
+                 info->bmiHeader.biClrUsed = 0;
+             memcpy( (BYTE *)emr + emr->offBmi, info, emr->cbBmi );
+             NtGdiIcmBrushInfo( 0, brush, NULL, (char *)emr + emr->offBits, NULL, NULL, NULL, 0 );
+@@ -911,6 +918,8 @@
+     emr.emr.nSize = sizeof(emr);
+     emr.rclBounds = empty_bounds;
+ 
++    /* 微软 PathToRegion 会消耗路径。打印 DC 还要交给 StrokePath 等，记录允许空边界。 */
++    if (emf->dc_attr->print) return emfdc_record( emf, &emr.emr );
+     if ((region = NtGdiPathToRegion( dc_attr_handle( emf->dc_attr ))))
+     {
+         NtGdiGetRgnBox( region, (RECT *)&emr.rclBounds );

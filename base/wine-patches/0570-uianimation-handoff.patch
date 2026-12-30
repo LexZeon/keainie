@@ -1,0 +1,203 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按排程比较将来的板，交接点撤销时保留旧轨迹
+
+依据见 docs/research/uianimation3.md，第二卷行号指 tools/nt-answers/uianim2/windows-2025.tsv。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -92,6 +92,7 @@
+     struct segment *next, *prev, *group;
+     BOOL done, held, started, reset;
+     double cut;
++    struct board *successor; /* 活动队列内的弱引用，退队时清掉。 */
+     Var2 *vector;
+     struct variable *var;
+     struct transition *tr;
+@@ -491,7 +492,7 @@
+     struct segment *head, *tail;
+     struct frame *frames;
+     struct loop *loops;
+-    BOOL delay_set, delayed, entering, eased;
++    BOOL delay_set, delayed, entering, eased, has_predecessors;
+     double delay, start, duration, elapsed, anchor, rate, offset, deadline;
+ };
+ struct manager
+@@ -744,18 +745,15 @@
+ static HRESULT WINAPI current_board(Var *iface, Board **out)
+ {
+     struct variable *v = (struct variable *)iface;
+-    struct board *b;
++    struct board *b, *first = NULL;
+     alive(v->owner);
+     if (!out) return E_POINTER;
+-    *out = NULL;
++    /* 第一卷 28、2205，第二卷 1314：已排程也有当前板；多块板
++     * 同时占用时先开始的在前，同刻按入队次序。 */
+     for (b = v->owner->active; b; b = b->following)
+-        /* 真机 28、2205：已排程，尚未播放也有当前板。 */
+-        if (occupied(b,v))
+-        {
+-            board_add(&b->iface);
+-            *out = &b->iface;
+-            break;
+-        }
++        if (occupied(b,v) && (!first || b->start < first->start)) first = b;
++    if (first) board_add(&first->iface);
++    *out = first ? &first->iface : NULL;
+     return S_OK;
+ }
+ static HRESULT WINAPI lower_bound(Var *iface, double x)
+@@ -1142,6 +1140,19 @@
+ /* 真机 280 到 283、1758 到 1761：播放中 Abandon 也发截断和就绪。 */
+ static void retire(struct board *b, Status status, BOOL notify)
+ {
++    struct board *old;
++    struct segment *s;
++    /* 第二卷 1314～1329：交接点上撤销，新板还没走过时间，旧板
++     * 从原来的轨迹继续。越过交接点的段已完成，不倒退。 */
++    for (old = b->owner->active; b->has_predecessors && old && old != b; old = old->following)
++        for (s = old->head; s; s = s->next)
++            if (s->successor == b)
++            {
++                if (!s->done && status != UI_ANIMATION_STORYBOARD_FINISHED)
++                    s->cut = HUGE_VAL;
++                s->successor = NULL;
++            }
++    b->has_predecessors = FALSE;
+     unlink_item(b->owner->active,b,following);
+     set_active(b,FALSE);
+     if (notify)
+@@ -1281,22 +1292,20 @@
+  * 判冲突。含循环时先保留整个循环区间，避免循环下一圈覆盖其他故事板。 */
+ static BOOL collision(struct board *old, struct board *b, double now, double *available)
+ {
+-    struct segment *s, *last, *first, *incoming;
+-    double end, begin, at, until;
++    struct segment *s, *last;
++    double end, at;
+     BOOL found = FALSE;
+     *available = now;
+     for (s = b->head; s; s = s->next)
+     {
+         if (s->prev || !(last = occupied(old,s->var))) continue;
+-        for (first = last; first->prev; first = first->prev) {}
+-        incoming = last_for(b,s->var);
+-        begin = clock_time(old,first->start);
+         end = last->held || old->loops ? ends(old) : clock_time(old,last->end);
+         at = now+s->start;
+-        until = now + (incoming->held || b->loops ? b->duration : incoming->end);
++        /* 第二卷 1108、1174、1241、1308：即使新段能在旧板开始前播完，
++         * 已经排进队的旧板也参与优先级比较。 */
+         /* 真机 2333 到 2336：短段结束仍是当前板，交接时询问 DELAY，
+          * 不需要等到长段结束。显式 Hold 则要等（2366 到 2370）。 */
+-        if (until <= begin || last->cut <= at) continue;
++        if (last->cut <= at) continue;
+         end = fmin(end,last->cut);
+         found = TRUE;
+         *available = fmax(*available,end-s->start);
+@@ -1366,44 +1375,42 @@
+     if (limit < 0) limit = HUGE_VAL;
+     {
+         struct segment *s;
+-        for (s = b->head; s; s = s->next) s->cut = HUGE_VAL;
++        for (s = b->head; s; s = s->next)
++        {
++            s->cut = HUGE_VAL;
++            s->successor = NULL;
++        }
+     }
+     check(prepare(b));
+-    /* Learn Scheduling a Storyboard、HasPriority：等一个变量时可能又撞上
+-     * 另一块尚未开始的板。延后就回看，每块旧板至多进计划一次。
+-     * 真机 1910 到 1915：优先级不够时不能留下部分改动。 */
+-    for (;;)
+-    {
+-        double previous = start;
+-        for (old = m->active; old; old = old->following)
+-        {
+-            struct conflict *c;
+-            for (i = 0; i < count && plan[i].old != old; i++) {}
+-            if (i != count) continue;
+-            c = &plan[count];
+-            if (!collision(old,b,start,&c->available)) continue;
+-            c->old = old;
+-            hr = choose(c,b,now,limit);
+-            if (FAILED(hr)) return hr;
+-            if (hr == S_FALSE)
+-            {
+-                if (result) *result = UI_ANIMATION_SCHEDULING_INSUFFICIENT_PRIORITY;
+-                /* 真机 1912 到 1914：不发进入排程的事件，但旧状态是已排程。 */
+-                b->status = UI_ANIMATION_STORYBOARD_SCHEDULED;
+-                status_change(b,UI_ANIMATION_STORYBOARD_INSUFFICIENT_PRIORITY);
+-                status_change(b,UI_ANIMATION_STORYBOARD_READY);
+-                return S_OK;
+-            }
+-            count++;
+-            if (c->action == wait_turn) start = fmax(start,c->available);
+-            if (c->action == conclude_old || c->action == compress_old)
+-            {
+-                double end = old->anchor+(concluded_duration(old,FALSE)-old->offset)/old->rate;
+-                if (c->action == compress_old) end = fmin(end,now+limit);
+-                start = fmax(start,end);
+-            }
+-        }
+-        if (start == previous) break;
++    /* 第二卷 1108、1174、1241、1308：未开始的板也算占用，
++     * 延后只会减少冲突。第一卷 1910～1915：比较完才改旧板。 */
++    for (old = m->active; old; old = old->following)
++    {
++        struct conflict *c = &plan[count];
++        if (!collision(old,b,start,&c->available)) continue;
++        /* 第二卷 1108～1110、1241～1244：已有等待覆盖了另一块板
++         * 的余下时间，就不用再问它能否免等。 */
++        if (start > now && c->available <= start) continue;
++        c->old = old;
++        hr = choose(c,b,now,limit);
++        if (FAILED(hr)) return hr;
++        if (hr == S_FALSE)
++        {
++            if (result) *result = UI_ANIMATION_SCHEDULING_INSUFFICIENT_PRIORITY;
++            /* 真机 1912 到 1914：不发进入排程的事件，但旧状态是已排程。 */
++            b->status = UI_ANIMATION_STORYBOARD_SCHEDULED;
++            status_change(b,UI_ANIMATION_STORYBOARD_INSUFFICIENT_PRIORITY);
++            status_change(b,UI_ANIMATION_STORYBOARD_READY);
++            return S_OK;
++        }
++        count++;
++        if (c->action == wait_turn) start = fmax(start,c->available);
++        if (c->action == conclude_old || c->action == compress_old)
++        {
++            double end = old->anchor+(concluded_duration(old,FALSE)-old->offset)/old->rate;
++            if (c->action == compress_old) end = fmin(end,now+limit);
++            start = fmax(start,end);
++        }
+     }
+     for (i = 0; i < count; ++i)
+     {
+@@ -1429,7 +1436,12 @@
+             if (s->prev || !(last = occupied(old,s->var))) continue;
+             if (plan[i].action == wait_turn && ends(old) <= start+s->start) continue;
+             for (; last; last = last->prev)
+-                last->cut = fmin(last->cut,start+s->start);
++                if (start+s->start < last->cut)
++                {
++                    last->cut = start+s->start;
++                    last->successor = b;
++                    b->has_predecessors = TRUE;
++                }
+         }
+     }
+     b->deadline = HUGE_VAL;
+@@ -1562,7 +1574,8 @@
+         struct point p;
+ 
+         s->reset = FALSE;
+-        if (s->cut <= now) s->done = TRUE;
++        /* 第二卷 1314：在交接点重复 Update，当前板还没有换。 */
++        if (s->cut < now) s->done = TRUE;
+         if (s->done || s->start > time) continue;
+         for (next = s->next; next; next = next->next)
+             if (next->var == v && next->start <= time) break;

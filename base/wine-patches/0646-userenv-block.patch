@@ -1,0 +1,151 @@
+From: Keainie contributors
+Subject: [PATCH] userenv：按登记类型构造环境，合并路径
+
+依据 tools/nt-answers/chromium/envblock.c 和对应的真机答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/userenv/userenv_main.c
++++ b/dlls/userenv/userenv_main.c
+@@ -88,44 +88,90 @@
+     RtlSetEnvironmentVariable( env, &nameW, &valW );
+ }
+ 
++/* tools/nt-answers/chromium/envblock.c 的 NIE_HALF、NIE_NONE：
++ * 找不到变量时，右边的百分号还可能是下一个变量的开头。不再展开替换进去的内容。 */
++static BOOL expand_registry_value(WCHAR *env, const WCHAR *text, WCHAR *dst, DWORD room)
++{
++    const WCHAR *end;
++    UNICODE_STRING key, value;
++
++    while (*text)
++    {
++        if (room <= 1) return FALSE;
++        if (*text == '%' && (end = wcschr(text + 1, '%')) && end != text + 1)
++        {
++            key.Buffer = (WCHAR *)text + 1;
++            key.Length = key.MaximumLength = (end - text - 1) * sizeof(WCHAR);
++            value.Buffer = dst;
++            value.MaximumLength = room * sizeof(WCHAR);
++            if (!RtlQueryEnvironmentVariable_U(env, &key, &value))
++            {
++                DWORD len = value.Length / sizeof(WCHAR);
++                if (len >= room) return FALSE;
++                dst += len;
++                room -= len;
++                text = end + 1;
++                continue;
++            }
++        }
++        *dst++ = *text++;
++        room--;
++    }
++    *dst = 0;
++    return TRUE;
++}
++
++/* envblock.c：每层先放普通值，再按登记顺序展开一次。名字以第一个 0 为界，
++ * 覆盖保留原拼法，空值删除；Path、LibPath、OS2LibPath 接在已有的后面。 */
+ static void set_registry_variables(WCHAR **env, HKEY hkey, DWORD type, BOOL set_path)
+ {
+-    UNICODE_STRING us_name, us_value;
+-    WCHAR name[1024], value[1024];
+-    DWORD ret, index, size;
+-
++    WCHAR name[1024], *data, *value, *at;
++    DWORD index, size, bytes, actual, ret, len, prefix;
++    const DWORD room = UNICODE_STRING_MAX_CHARS;
++
++    if (!(data = HeapAlloc(GetProcessHeap(), 0, 2 * room * sizeof(WCHAR)))) return;
++    value = data + room;
+     for (index = 0; ; index++)
+     {
+         size = ARRAY_SIZE(name);
+-        ret = RegEnumValueW(hkey, index, name, &size, NULL, NULL, NULL, NULL);
+-        if (ret != ERROR_SUCCESS)
+-            break;
+-
+-        if (!wcsicmp(name, L"SystemRoot")) continue;
+-        if (!wcsicmp(name, L"SystemDrive")) continue;
+-
+-        RtlInitUnicodeString(&us_name, name);
+-        us_value.Buffer = value;
+-        us_value.MaximumLength = sizeof(value);
+-        if (!wcsicmp(name, L"PATH") &&
+-                !RtlQueryEnvironmentVariable_U(*env, &us_name, &us_value))
+-        {
+-            if (!set_path)
+-                continue;
+-
+-            size = lstrlenW(value)+1;
+-            if (!get_reg_value(*env, hkey, name, value+size,
+-                        sizeof(value)-size*sizeof(WCHAR)))
+-                continue;
+-
+-            value[size] = ';';
+-            set_env_var(env, name, value);
+-            continue;
+-        }
+-
+-        if (get_reg_value(*env, hkey, name, value, sizeof(value)) && value[0])
+-            set_env_var(env, name, value);
+-    }
++        bytes = (room - 1) * sizeof(WCHAR);
++        ret = RegEnumValueW(hkey, index, name, &size, NULL, &actual, (BYTE *)data, &bytes);
++        if (ret == ERROR_MORE_DATA) continue;
++        if (ret != ERROR_SUCCESS) break;
++        if (type != actual || !name[0] || !wcsicmp(name, L"SystemRoot") || !wcsicmp(name, L"SystemDrive")) continue;
++        data[bytes / sizeof(WCHAR)] = 0;
++        len = wcslen(name);
++        for (at = *env; *at; at += wcslen(at) + 1)
++            if (!wcsnicmp(name, at, len) && at[len] == '=') break;
++        if (*at) memcpy(name, at, len * sizeof(WCHAR));
++        prefix = 0;
++        if (*at && (!wcsicmp(name, L"PATH") || !wcsicmp(name, L"LIBPATH") || !wcsicmp(name, L"OS2LIBPATH")))
++        {
++            if (!set_path) continue;
++            prefix = wcslen(at + len + 1);
++            if (prefix + 1 >= room) continue;
++            memcpy(value, at + len + 1, prefix * sizeof(WCHAR));
++            if (prefix && value[prefix - 1] != ';') value[prefix++] = ';';
++        }
++        if (type == REG_EXPAND_SZ)
++        {
++            if (!expand_registry_value(*env, data, value + prefix, room - prefix)) continue;
++        }
++        else
++        {
++            if (wcslen(data) >= room - prefix) continue;
++            wcscpy(value + prefix, data);
++        }
++        if (prefix && !value[prefix]) continue;
++        if (value[0]) set_env_var(env, name, value);
++        else if (*at)
++        {
++            UNICODE_STRING key;
++            RtlInitUnicodeString(&key, name);
++            RtlSetEnvironmentVariable(env, &key, NULL);
++        }
++    }
++    HeapFree(GetProcessHeap(), 0, data);
+ }
+ 
+ static void set_wow64_environment(WCHAR **env)
+@@ -314,6 +360,18 @@
+ 
+     if (RegOpenKeyExW(HKEY_USERS, buf, 0, KEY_READ, &hkey) == ERROR_SUCCESS)
+     {
++        /* envblock.c 的 NIE_USER：展开用户值前已有用户目录。底座建在登录这层
++         * （system_keys.rs），没有 ProfileList 时也只取当前令牌那一份。 */
++        if (hToken && RegOpenKeyExW(hkey, L"Volatile Environment", 0, KEY_READ, &hsubkey) == ERROR_SUCCESS)
++        {
++            DWORD type, bytes = sizeof(buf) - sizeof(WCHAR);
++            if (!RegQueryValueExW(hsubkey, L"USERPROFILE", NULL, &type, (BYTE *)buf, &bytes) && type == REG_SZ)
++            {
++                buf[bytes / sizeof(WCHAR)] = 0;
++                if (buf[0]) set_env_var(&env, L"USERPROFILE", buf);
++            }
++            RegCloseKey(hsubkey);
++        }
+         if (RegOpenKeyExW(hkey, L"Environment", 0, KEY_READ, &hsubkey) == ERROR_SUCCESS)
+         {
+             set_registry_variables(&env, hsubkey, REG_SZ, !bInherit);

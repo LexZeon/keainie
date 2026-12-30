@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 查不到图像组件时返回对应的错误码
+
+依据 tools/nt-answers/wic.c 的 format_DontCare 和未登记格式。默认运行时没有底座的像素格式预登记表，保留 Wine 的登记过程。
+移自 base/wine-patches/0152-wic-format.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -2360,7 +2360,8 @@
+     else
+     {
+         FIXME("%s is not supported\n", wine_dbgstr_guid(clsid));
+-        hr = E_FAIL;
++        /* wic.c format_DontCare 和未登记的 DCT 系数格式。 */
++        hr = WINCODEC_ERR_COMPONENTNOTFOUND;
+     }
+ 
+     RegCloseKey(clsidkey);

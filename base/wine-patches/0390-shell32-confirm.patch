@@ -1,0 +1,77 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 回收失败时逐项问是否永久删除，静默就取消
+
+微软「SHFILEOPSTRUCTW」「SHFileOperationW」「MessageBoxW」（ADR 0344）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -1569,14 +1569,16 @@
+     const FILE_ENTRY *fileEntry;
+     DWORD i;
+     int ret;
+-    BOOL bTrash;
++    BOOL bTrash, interactive;
+ 
+     if (!flFrom->dwNumFiles)
+         return ERROR_SUCCESS;
+ 
+     bTrash = !!(lpFileOp->fFlags & FOF_ALLOWUNDO);
+ 
+-    if (!(lpFileOp->fFlags & FOF_NOCONFIRMATION) || (!bTrash && lpFileOp->fFlags & FOF_WANTNUKEWARNING))
++    interactive = !bTrash || trash_mode() == 1;
++    if (interactive && (!(lpFileOp->fFlags & FOF_NOCONFIRMATION) ||
++                        (!bTrash && lpFileOp->fFlags & FOF_WANTNUKEWARNING)))
+         if (!confirm_delete_list(lpFileOp->hwnd, lpFileOp->fFlags, bTrash, flFrom))
+         {
+             lpFileOp->fAnyOperationsAborted = TRUE;
+@@ -1593,9 +1595,27 @@
+ 
+         if (bTrash)
+         {
+-            if (trash_file(fileEntry->szFullPath) == 1) continue;
+-            lpFileOp->fAnyOperationsAborted = TRUE;
+-            return DE_OPCANCELLED;
++            struct item_id before, after;
++            BOOL may_ask = interactive && !(lpFileOp->fFlags & (FOF_NOCONFIRMATION | FOF_NOERRORUI)) &&
++                           fileEntry->bExists && !PathIsRootW(fileEntry->szFullPath) &&
++                           get_item_id(fileEntry->szFullPath, FALSE, &before);
++            DWORD result = trash_file(fileEntry->szFullPath);
++            WCHAR warning[MAX_PATH + 100];
++
++            if (result == 1) continue;
++            /* 微软「SHFileOperationW」DE_OPCANCELLED 包括静默取消。
++             * ADR 0344：第一次同意回收不算同意直删，没法问也绝不能替用户答是。 */
++            if (result != 4 || !may_ask ||
++                swprintf(warning, ARRAY_SIZE(warning), L"无法放进废纸篓。要永久删除以下项目吗？\n\n%s\n\n此操作无法撤销。",
++                         fileEntry->szFullPath) < 0 ||
++                MessageBoxW(lpFileOp->hwnd, warning, L"永久删除？", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES ||
++                /* 微软「GetFileInformationByHandle」：等用户答复时可能已经换了文件。 */
++                !get_item_id(fileEntry->szFullPath, FALSE, &after) || memcmp(&before, &after, sizeof(before)) ||
++                GetFileAttributesW(fileEntry->szFullPath) != fileEntry->attributes)
++            {
++                lpFileOp->fAnyOperationsAborted = TRUE;
++                return DE_OPCANCELLED;
++            }
+         }
+ 
+         /* delete the file or directory */
+@@ -1681,6 +1701,18 @@
+             && lpFileOp->wFunc != FO_DELETE
+             && lpFileOp->wFunc != FO_RENAME)
+         return ERROR_INVALID_PARAMETER;
++
++    /* 下面的旧解析器只有 MAX_PATH，截断后可能动到另一个名字。 */
++    if (lpFileOp->wFunc == FO_DELETE && (lpFileOp->fFlags & FOF_ALLOWUNDO))
++    {
++        const WCHAR *p;
++        for (p = lpFileOp->pFrom; *p; p += wcslen(p) + 1)
++            if (wcslen(p) >= MAX_PATH || PathIsRelativeW(p) || !wcsncmp(p, L"\\\\?\\", 4))
++            {
++                lpFileOp->fAnyOperationsAborted = TRUE;
++                return DE_OPCANCELLED;
++            }
++    }
+ 
+     /* Parse source file list. */
+     memset(&flFrom, 0, sizeof(flFrom));

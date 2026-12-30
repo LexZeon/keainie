@@ -209,11 +209,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const DISP_CHANGE_BADPARAM: Status = Status(-5i32 as u32);
         /// 文档「DEVMODEW」：哪几格有用
         const FIELDS: [(u32, usize); 4] = [(0x4_0000, 168), (0x8_0000, 172), (0x10_0000, 176), (0x40_0000, 184)];
-        const DM_PELSWIDTH: usize = 172;
-        /// 文档「WM_DISPLAYCHANGE」
-        const WM_DISPLAYCHANGE: u32 = 0x007E;
+
         const CDS_TEST: u32 = 2;
-        let monitors = crate::display::monitors();
+        let monitors = crate::display::modes();
         let name = if a.get(0) == 0 { Some(Vec::new()) } else { self.unicode_string(a.get(0)).ok() };
         let Some(index) =
             name.and_then(|name| base_nt::monitor::named(&String::from_utf16_lossy(&name), monitors.len()))
@@ -242,10 +240,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return if same { Status(0) } else { DISP_CHANGE_BADMODE };
         }
         if a.get(3) as u32 & CDS_TEST == 0 {
-            let size = u64::from(word(&now, DM_PELSWIDTH) & 0xffff) | u64::from(word(&now, 176) & 0xffff) << 16;
-            for top in self.to_everyone() {
-                self.post(u64::from(top), WM_DISPLAYCHANGE, 32, size);
-            }
+            self.displays_changed();
         }
         Status(0)
     }
@@ -273,8 +268,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return Status(0);
         };
-        let screen = self.screen.get_or_init(crate::display::screen);
-        let metric = |index| base_nt::metrics::system_metric(index, screen).max(1);
+        let screen = self.visible_screen();
+        let metric = |index| base_nt::metrics::system_metric(index, &screen).max(1);
         let (across, up) = (metric(SM_CXMINSPACING), metric(SM_CYMINSPACING));
         let in_a_row = (width / across).max(1);
         let small: Vec<u32> = self
@@ -304,8 +299,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !held {
             return Status(0);
         }
-        let screen = self.screen.get_or_init(crate::display::screen);
-        let metric = |index| base_nt::metrics::system_metric(index, screen);
+        let screen = self.visible_screen();
+        let metric = |index| base_nt::metrics::system_metric(index, &screen);
         let (wide, high) = (metric(SM_CXDRAG), metric(SM_CYDRAG));
         self.capture(window);
         let dragged = loop {

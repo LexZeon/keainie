@@ -15,9 +15,33 @@ use keainie_core::{winpath, RuntimeKind};
 use crate::{procs, run_to_end, Words};
 
 /// 说环境在哪的变量
-pub(crate) const HOME: &str = "KEAINIE_BASE_HOME";
+const HOME: &str = "KEAINIE_BASE_HOME";
 /// 设成 1：程序的输出接去记日志了，没有终端
 pub(crate) const LOGGED: &str = "KEAINIE_BASE_LOGGED";
+
+/// ADR 0133、0320：单独交出用户明写的「名=值」，底座不用拿名字去查 Mac 的环境。
+/// 每项前面是十进制 UTF-8 字节数和冒号，值含换行、等号也照收。不经命令行，旧底座不认识也能照旧开。
+const CONFIGURED: &str = "KEAINIE_BASE_ENV_V1";
+
+pub(crate) fn configure(cmd: &mut Command, vars: &std::collections::BTreeMap<String, String>) -> Result<()> {
+    let mut packed = String::new();
+    for (name, value) in vars {
+        // 微软 CreateProcessW 的环境块：等号分隔名字和值，零结尾。坏名字不能变成别的变量。
+        if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
+        }
+        if name != HOME && name != CONFIGURED {
+            cmd.env(name, value);
+        }
+        if !name.to_ascii_uppercase().starts_with("KEAINIE_") {
+            packed.push_str(&format!("{}:{name}={value}", name.len() + 1 + value.len()));
+        }
+    }
+    if !packed.is_empty() {
+        cmd.env(CONFIGURED, packed);
+    }
+    Ok(())
+}
 
 /// 底座管一个环境用的
 pub(crate) struct Base<'a> {
@@ -68,7 +92,7 @@ impl Base<'_> {
     fn command_from(&self, executable: &Path, prefix: &Path) -> Result<Command> {
         let mut cmd = Command::new(executable);
         // 底座不认相对路径
-        cmd.env(HOME, std::path::absolute(prefix)?);
+        cmd.env(HOME, std::path::absolute(prefix)?).env_remove(CONFIGURED);
         Ok(cmd)
     }
 
@@ -571,6 +595,66 @@ exit "$(cat code 2>/dev/null || echo 0)"
         base.launch(&cfg, "cmd", &[]);
         let env = base.read("env");
         assert!(env.contains("KEAINIE_BASE_LANG=ja-JP") && !env.contains("/tmp/other"), "{env}");
+    }
+
+    #[test]
+    fn only_explicit_program_settings_travel_with_the_command() -> Result<()> {
+        let base = Base { entry: Path::new("/base"), words: &Words::default() };
+        let mut cmd = base.command_from(Path::new("/shell"), Path::new("/game"))?;
+        let vars =
+            [(HOME, "/other"), (CONFIGURED, "3:A=B"), ("KEAINIE_BASE_LANG", "ja-JP"), ("Mode", "中文=\n"), ("V", "")];
+        let vars = vars.map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+        configure(&mut cmd, &vars)?;
+        let again = base.without_shell(&cmd).unwrap();
+        for cmd in [&cmd, &again] {
+            let get = |key: &str| cmd.get_envs().find(|(name, _)| *name == key).map(|(_, v)| v);
+            assert_eq!(get(HOME), Some(Some("/game".as_ref())));
+            assert_eq!(get(CONFIGURED), Some(Some("13:Mode=中文=\n2:V=".as_ref())));
+            assert_eq!(get("KEAINIE_BASE_LANG"), Some(Some("ja-JP".as_ref())));
+            assert_eq!(cmd.get_args().count(), 0);
+        }
+        let mut plain = base.command(Path::new("/game"))?;
+        configure(&mut plain, &Default::default())?;
+        assert!(plain.get_envs().any(|(name, v)| name == CONFIGURED && v.is_none()));
+        for key in ["", "Bad=key", "A\0B"] {
+            assert!(configure(&mut plain, &[(key.into(), "v".into())].into()).is_err());
+        }
+        Ok(())
+    }
+
+    /// ADR 0320，配套底座跑 base/tests/configured.c。只用测试家和自己编的题，见研究 configured。
+    #[test]
+    #[ignore = "要有配套底座和两种位数的题"]
+    fn configured_variables_reach_the_program() -> Result<()> {
+        let work = PathBuf::from(std::env::var_os("KN_CONFIGURED_TEST").context("KN_CONFIGURED_TEST")?);
+        let mut base = FakeBase::new("configured");
+        base.rt.info.entry = work.join("bin/keainie-base");
+        let mut cfg = base.made();
+        std::fs::create_dir(base.prefix().join("drive_c/custom"))?;
+        let family = std::env::var_os("KN_CONFIGURED_FAMILY").map(|_| "family");
+        for bits in [64, 32] {
+            let name = format!("configured{bits}.exe");
+            std::fs::copy(work.join(&name), base.prefix().join("drive_c").join(&name))?;
+            for mode in ["on", "off"].into_iter().chain(family) {
+                cfg.env.clear();
+                if mode != "off" {
+                    for (name, value) in [
+                        ("KEAINIE_BASE_LANG", "ja-JP"),
+                        ("KNCHOICE", "old"),
+                        ("KnChoice", "中文=\n%TEMP%"),
+                        ("KnEmpty", ""),
+                        ("Temp", r"C:\custom"),
+                    ] {
+                        cfg.env.insert(name.into(), value.into());
+                    }
+                }
+                let req =
+                    LaunchRequest { program: format!(r"C:\{name}"), args: vec![mode.into()], ..Default::default() };
+                let status = base.rt.launch(&base.home, &cfg, &req)?.wait()?;
+                assert!(status.success(), "{bits} {mode} {status}");
+            }
+        }
+        Ok(())
     }
 
     /// 开了的程序要看得见了才算开好：环境的锁这以后才放，不然停环境的、删环境的看不到它

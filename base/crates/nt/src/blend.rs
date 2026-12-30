@@ -5,14 +5,22 @@
 
 use crate::metrics::Rect;
 
-/// `v / 255` 四舍五入（`v` 是两个 8 位数乘起来、最多两份相加）
-fn over_255(v: u32) -> u32 {
-    (v + 127) / 255
+/// Window/be_alpha_const*、be_alpha_pixel：各通道独立四舍五入。蓝红绿和 alpha 各占 16 位，
+/// 乘数之和不超过 255，所以每格最多 65025，连同取整的两次加法也不会进到邻格。
+const CHANNELS: u64 = 0x00ff_00ff_00ff_00ff;
+
+#[inline]
+fn spread(p: u32) -> u64 {
+    let p = u64::from(p);
+    (p | (p << 24)) & CHANNELS
 }
 
-/// 每个字节各算各的
-fn each(p: u32, f: impl Fn(u32) -> u32) -> [u32; 4] {
-    [24, 16, 8, 0].map(|shift| f(p >> shift & 0xff))
+#[inline]
+fn rounded(v: u64) -> u32 {
+    // 0..=65025 上 (v + 127) / 255 等于 (t + (t >> 8)) >> 8，t = v + 128。
+    let t = v + 0x0080_0080_0080_0080;
+    let channels = ((t + ((t >> 8) & CHANNELS)) >> 8) & CHANNELS;
+    (channels | (channels >> 24)) as u32
 }
 
 /// 文档「BLENDFUNCTION」：AC_SRC_OVER，整张图一个透明度 `constant`，`per_pixel` 是来源每点还有自己的（AC_SRC_ALPHA，颜色已经乘过）。
@@ -20,19 +28,19 @@ fn each(p: u32, f: impl Fn(u32) -> u32) -> [u32; 4] {
 /// 只有整张的：四个字节（最高那个也一样）各自 (来源·c + 目标·(255 - c)) / 255 四舍五入。每点的：来源先乘上 c，
 /// 透明度是 0 的不画，别的来源加上 目标·(255 - a) / 255；颜色比透明度还大的溢出来进到上一个字节，和真 Windows 一样
 /// （`be_alpha_pixel` 的 80FFFFFF 画在 10203040 上是 8910181F）
+#[inline]
 pub fn over(source: u32, target: u32, constant: u8, per_pixel: bool) -> u32 {
-    let c = u32::from(constant);
+    let c = u64::from(constant);
     if !per_pixel {
-        let (s, d) = (each(source, |v| v * c), each(target, |v| v * (255 - c)));
-        return (0..4).fold(0, |out, i| out << 8 | over_255(s[i] + d[i]));
+        return rounded(spread(source) * c + spread(target) * (255 - c));
     }
-    let join = |bytes: [u32; 4]| bytes.iter().fold(0u32, |out, &v| out << 8 | v);
-    let source = if constant == 255 { source } else { join(each(source, |v| over_255(v * c))) };
+    let source = if constant == 255 { source } else { rounded(spread(source) * c) };
     let a = source >> 24;
     if a == 0 {
         return target;
     }
-    source.wrapping_add(join(each(target, |v| over_255(v * (255 - a)))))
+    // 溢出的颜色照真机往上一字节进位，所以还原成 32 位以后才加。
+    source.wrapping_add(rounded(spread(target) * u64::from(255 - a)))
 }
 
 /// 渐变的一个顶点（文档「TRIVERTEX」）：在哪、红绿蓝和 alpha 各 16 位
@@ -161,6 +169,18 @@ mod tests {
     fn row(constant: u8, per_pixel: bool) -> String {
         let mix = SOURCE.iter().zip(TARGET).map(|(&s, d)| format!("{:08X}", over(s, d, constant, per_pixel)));
         mix.collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn packed_rounding_matches_division() {
+        // Window/be_alpha_const*、be_alpha_pixel：各通道用不同的数，取整范围里的每个值在每格都过一遍。
+        for v in 0..=65025u64 {
+            let [b, g, r, a] = [v, 65025 - v, (v + 128) % 65026, (v + 255) % 65026];
+            let bytes = [b, g, r, a].map(|c| ((c + 127) / 255) as u8);
+            let p = u32::from_le_bytes(bytes);
+            assert_eq!(rounded(b | (r << 16) | (g << 32) | (a << 48)), p);
+            assert_eq!(rounded(spread(p) * 255), p);
+        }
     }
 
     #[test]

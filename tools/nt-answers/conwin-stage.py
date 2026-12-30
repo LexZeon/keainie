@@ -53,8 +53,8 @@ def file_text(name):
 
 
 def snapshot(name):
-    send("wait 300", f"shot {stage}/{name}-%p.bmp", "wait 100", "windows")
-    until(lambda: list(stage.glob(f"{name}-*.bmp.*.bmp")))
+    send("wait 300", f"shot {stage}/{name}.bmp", "wait 100", "windows")
+    until(lambda: (stage / f"{name}.bmp").exists())
 
 
 def timing(start, seen, pid, lines):
@@ -134,15 +134,14 @@ try:
     send(f"move {left} {row}", "wheel 5")
     snapshot("up")
 
-    def shots(name):
-        return {p.name.split("-", 1)[1]: p.read_bytes() for p in stage.glob(f"{name}-*.bmp.*.bmp")}
+    def shot(name):
+        return (stage / f"{name}.bmp").read_bytes()
 
-    low, high = shots("bottom"), shots("up")
-    assert any(low[k] != high[k] for k in low.keys() & high.keys())
+    low, high = shot("bottom"), shot("up")
+    assert low != high
     send(f"move {left} {row}", "wheel -5")
     snapshot("back")
-    back = shots("back")
-    assert any(low[k] == back[k] != high[k] for k in low.keys() & high.keys() & back.keys())
+    assert low == shot("back") != high
     send("close " + top[1])
     print("退出", child.wait(timeout=9))
     print("conwin-stage OK")

@@ -1,0 +1,25 @@
+NameLen/10_whole	00000000 io=00000000:0 from=- to=A toX=-
+NameLen/10_spare	00000000 io=00000000:0 from=- to=A toX=-
+NameLen/10_half	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/10_short	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/10_max	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/10_over	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/11_whole	00000000 io=00000000:0 from=A to=A toX=-
+NameLen/11_spare	00000000 io=00000000:0 from=A to=A toX=-
+NameLen/11_half	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/11_short	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/11_max	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/11_over	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/65_whole	00000000 io=00000000:0 from=- to=A toX=-
+NameLen/65_spare	00000000 io=00000000:0 from=- to=A toX=-
+NameLen/65_half	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/65_short	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/65_max	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/65_over	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/72_whole	00000000 io=00000000:0 from=A to=A toX=-
+NameLen/72_spare	00000000 io=00000000:0 from=A to=A toX=-
+NameLen/72_half	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/72_short	c000000d io=55555555:55555555 from=A to=B toX=-
+NameLen/72_max	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/72_over	c0000033 io=c0000033:0 from=A to=B toX=-
+NameLen/clean	0

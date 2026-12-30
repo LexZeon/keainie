@@ -21,17 +21,17 @@ const VERSION: u32 = 6;
 pub fn find(file: &[u8]) -> Result<usize, Error> {
     let image = base_pe::Image::parse(file)?;
     let section =
-        image.sections.iter().find(|s| &s.name == b".apiset\0").ok_or(Error::Unsupported("dll 里没有 .apiset 节"))?;
+        image.sections.iter().find(|s| &s.name == b".apiset\0").ok_or(Error::Unsupported("base.apiset_missing"))?;
     let (at, size) = (section.file_offset as usize, section.virtual_size as usize);
     let word = |at: usize| file.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     if at >= file.len() || file.len() - at < size || size < 8 {
-        return Err(Error::Unsupported(".apiset 节不全在文件里"));
+        return Err(Error::Unsupported("base.apiset_short"));
     }
     if word(at) != Some(VERSION) {
-        return Err(Error::Unsupported(".apiset 节的版本不是 6"));
+        return Err(Error::Unsupported("base.apiset_version"));
     }
     if word(at + 4).is_none_or(|table| table as usize > size) {
-        return Err(Error::Unsupported(".apiset 节里的表比节还大"));
+        return Err(Error::Unsupported("base.apiset_size"));
     }
     Ok(at)
 }
@@ -40,11 +40,12 @@ pub fn find(file: &[u8]) -> Result<usize, Error> {
 pub fn place<H: Host<File = MacFile>, P: ThisProcess>(calls: &Calls<H, P>, dll: &Path) -> Result<u64, Error> {
     let file = std::fs::File::open(dll).map_err(|e| Error::File(dll.to_path_buf(), e))?;
     // 映射以前先读一遍查：映射的是同一个文件，查过的就是映射进来的（运行时的文件，底座跑的时候没人改）
-    let bytes = std::fs::read(dll).map_err(|e| Error::File(dll.to_path_buf(), e))?;
-    let at = find(&bytes)?;
+    let (size, at) = crate::runtime_registry::Mapped::inspect(&file, |bytes| (bytes.len(), find(bytes)))
+        .map_err(|e| Error::File(dll.to_path_buf(), e))?;
+    let at = at?;
     let mapped = calls.map_read_only(file).map_err(Error::Status)?;
-    if mapped.end - mapped.start < bytes.len() as u64 {
-        return Err(Error::Unsupported("API 集合表没有整个映射进来"));
+    if mapped.end - mapped.start < size as u64 {
+        return Err(Error::Unsupported("base.apiset_map"));
     }
     Ok(mapped.start + at as u64)
 }

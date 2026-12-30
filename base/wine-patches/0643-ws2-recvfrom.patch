@@ -1,0 +1,101 @@
+From: Keainie contributors
+Subject: [PATCH] ws2_32: recvfrom 和 WSARecvFrom 告诉底座入口名
+
+依据 tools/nt-answers/notconn/windows-2025.tsv。给 recvfrom 追加八个字节，
+保留 recv、WSARecv 和 WSARecvMsg 原来的参数。WSARecvFrom 和 recvfrom 答得一样
+（tools/nt-answers/askpack/tcp.windows-2025.txt 的 NC/tcp*_wsafrom），也追加。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -976,10 +976,14 @@
+
+ static int WS2_recv_base( SOCKET s, WSABUF *buffers, DWORD buffer_count, DWORD *ret_size, DWORD *flags,
+                           struct sockaddr *addr, int *addr_len, OVERLAPPED *overlapped,
+-                          LPWSAOVERLAPPED_COMPLETION_ROUTINE completion, WSABUF *control )
++                          LPWSAOVERLAPPED_COMPLETION_ROUTINE completion, WSABUF *control, BOOL receive_from )
+ {
+     IO_STATUS_BLOCK iosb, *piosb = &iosb;
+-    struct afd_recvmsg_params params;
++    struct
++    {
++        struct afd_recvmsg_params msg;
++        char entry[8];
++    } params;
+     PIO_APC_ROUTINE apc = NULL;
+     HANDLE event = NULL;
+     void *cvalue = NULL;
+@@ -1008,16 +1012,20 @@
+         apc = socket_apc;
+     }
+
+-    params.control_ptr = u64_from_user_ptr(control);
+-    params.addr_ptr = u64_from_user_ptr(addr);
+-    params.addr_len_ptr = u64_from_user_ptr(addr_len);
+-    params.ws_flags_ptr = u64_from_user_ptr(flags);
+-    params.force_async = !!overlapped;
+-    params.count = buffer_count;
+-    params.buffers_ptr = u64_from_user_ptr(buffers);
+-
++    params.msg.control_ptr = u64_from_user_ptr(control);
++    params.msg.addr_ptr = u64_from_user_ptr(addr);
++    params.msg.addr_len_ptr = u64_from_user_ptr(addr_len);
++    params.msg.ws_flags_ptr = u64_from_user_ptr(flags);
++    params.msg.force_async = !!overlapped;
++    params.msg.count = buffer_count;
++    params.msg.buffers_ptr = u64_from_user_ptr(buffers);
++
++    /* Server 2025 notconn.c 的 tcp_fresh_recvfrom 和 tcp_nonblock_recvfrom：
++     * 即使不取来源地址，未绑定时也和 recv 答得不同。原参数后附入口名，旧底座仍读前 48 字节。 */
++    if (receive_from) memcpy( params.entry, "recvfrom", sizeof(params.entry) );
+     status = NtDeviceIoControlFile( (HANDLE)s, event, apc, cvalue, piosb,
+-                                    IOCTL_AFD_WINE_RECVMSG, &params, sizeof(params), NULL, 0 );
++                                    IOCTL_AFD_WINE_RECVMSG, &params,
++                                    receive_from ? sizeof(params) : sizeof(params.msg), NULL, 0 );
+     if (status == STATUS_PENDING && !overlapped)
+     {
+         if (wait_event_alertable( event ) == WAIT_FAILED)
+@@ -1136,7 +1144,7 @@
+
+     return WS2_recv_base( s, msg->lpBuffers, msg->dwBufferCount, lpNumberOfBytesRecvd,
+                           &msg->dwFlags, msg->name, &msg->namelen,
+-                          lpOverlapped, lpCompletionRoutine, &msg->Control );
++                          lpOverlapped, lpCompletionRoutine, &msg->Control, FALSE );
+ }
+
+
+@@ -2817,7 +2825,7 @@
+     wsabuf.len = len;
+     wsabuf.buf = buf;
+
+-    if ( WS2_recv_base(s, &wsabuf, 1, &n, &dwFlags, NULL, NULL, NULL, NULL, NULL) == SOCKET_ERROR )
++    if ( WS2_recv_base(s, &wsabuf, 1, &n, &dwFlags, NULL, NULL, NULL, NULL, NULL, FALSE ) == SOCKET_ERROR )
+         return SOCKET_ERROR;
+     else
+         return n;
+@@ -2834,7 +2842,7 @@
+     wsabuf.len = len;
+     wsabuf.buf = buf;
+
+-    if ( WS2_recv_base(s, &wsabuf, 1, &n, &dwFlags, from, fromlen, NULL, NULL, NULL) == SOCKET_ERROR )
++    if ( WS2_recv_base(s, &wsabuf, 1, &n, &dwFlags, from, fromlen, NULL, NULL, NULL, TRUE ) == SOCKET_ERROR )
+         return SOCKET_ERROR;
+     else
+         return n;
+@@ -4190,7 +4198,7 @@
+     }
+
+     return WS2_recv_base(s, lpBuffers, dwBufferCount, NumberOfBytesReceived, lpFlags,
+-                       NULL, NULL, lpOverlapped, lpCompletionRoutine, NULL);
++                       NULL, NULL, lpOverlapped, lpCompletionRoutine, NULL, FALSE );
+ }
+
+
+@@ -4207,5 +4215,5 @@
+     return WS2_recv_base( s, lpBuffers, dwBufferCount,
+                 lpNumberOfBytesRecvd, lpFlags,
+                 lpFrom, lpFromlen,
+-                lpOverlapped, lpCompletionRoutine, NULL );
++                lpOverlapped, lpCompletionRoutine, NULL, TRUE );
+ }

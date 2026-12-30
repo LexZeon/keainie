@@ -3,12 +3,13 @@
 //! 先按上下分成一条条带，同一条带里的矩形一样高、从左到右、不重叠也不挨着；上下挨着的两条带横向一模一样就并成一条
 //! （`GetRegionData` 读回来的就是这些矩形，`Window/rgn_*` 的答案）。
 //!
-//! 合法都走同一条路：把两个区域所有的上下边排好，一段段看每段里两边各有哪几截横线，照合法算出这一段的横线，
-//! 再和上一段比，一样就接上去。转过的裁剪一行就是一条带，几万个矩形的也有，所以只看两边碰得到的那几行，一段里从排好的地方
-//! 二分找起，花的时间照条带数算。
+//! 取交集时用矩形直接裁每一块，或两边按带一起往下走，再接相同的带。其他合并把两个区域所有的上下边排好，一段段看两边各有哪几截横线，
+//! 算出这一段的横线，再和上一段比，一样就接上去。转过的裁剪一行就是一条带，几万个矩形的也有，所以只看两边碰得到的那几行，
+//! 一段里从排好的地方二分找起，花的时间照条带数算。
 
 use crate::metrics::Rect;
 use crate::paint::{intersect, is_empty};
+use std::borrow::Cow;
 
 /// GetRgnBox、CombineRgn 这一类答的种类（文档「CombineRgn」）
 pub const ERROR: i32 = 0;
@@ -48,6 +49,14 @@ fn both_rows(a: Rect, rows: Rect) -> Rect {
 }
 
 impl Region {
+    /// 文档「DPI virtualization」：换完再合并，缩小时窄条可能消失。
+    pub fn in_scale(&self, from: i32, to: i32) -> Self {
+        if from == to {
+            return self.clone();
+        }
+        Self::from_vec(self.rects.iter().map(|r| r.in_scale(from, to)).collect())
+    }
+
     /// 空的
     pub fn empty() -> Region {
         Region::default()
@@ -65,7 +74,92 @@ impl Region {
 
     /// 一堆随便摆的矩形合起来（ExtCreateRegion：重叠的、没排的都行，空的、反的不算）
     pub fn from_rects(list: &[Rect]) -> Region {
-        Self::union_all(list.iter().filter(|r| !is_empty(r)).map(|r| Region { rects: vec![*r] }).collect())
+        Self::from_list(Cow::Borrowed(list))
+    }
+
+    /// 和 [`Self::from_rects`] 一样，解码、缩放或镜像刚写出来的数组可以就地用。
+    pub fn from_vec(rects: Vec<Rect>) -> Region {
+        Self::from_list(Cow::Owned(rects))
+    }
+
+    /// 真 Windows 的 Window/rgn_ext_create、rgn_touching：跨带的按所有上下边切开再合，同一带里相接的并成一段。
+    /// 读回来的通常已经分带，镜像只把每条带的左右次序倒过来。先核对上下边，能按带合的就不用给每个矩形建一个区域。
+    fn from_list(list: Cow<'_, [Rect]>) -> Region {
+        let same_rows = |a: &Rect, b: &Rect| a.top == b.top && a.bottom == b.bottom;
+        let mut last: Option<&Rect> = None;
+        for r in list.iter().filter(|r| !is_empty(r)) {
+            if last.is_some_and(|q| q.bottom > r.top && !same_rows(q, r)) {
+                return Self::union_all(
+                    list.iter().filter(|r| !is_empty(r)).map(|r| Region { rects: vec![*r] }).collect(),
+                );
+            }
+            last = Some(r);
+        }
+        if last.is_none() {
+            return Self::empty();
+        }
+        let mut rects = list.into_owned();
+        rects.retain(|r| !is_empty(r));
+        for band in rects.chunk_by_mut(same_rows) {
+            if !band.is_sorted_by_key(|r| r.left) {
+                band.sort_unstable_by_key(|r| r.left);
+            }
+        }
+        rects.dedup_by(|next, last| {
+            if last.top != next.top || last.right < next.left {
+                return false;
+            }
+            last.right = last.right.max(next.right);
+            true
+        });
+        Self::from_bands(rects)
+    }
+
+    /// 已经分带，带内排好且不相接。缩放、裁剪之后相邻两带可能变得一样。
+    fn from_bands(mut rects: Vec<Rect>) -> Region {
+        Self::join_bands(&mut rects);
+        // 几万块缩到只剩几块的，不让窗口一直占着原来那一大块。
+        if rects.len() < rects.capacity() / 2 {
+            rects.shrink_to_fit();
+        }
+        Region { rects }
+    }
+
+    /// Window/rgn_stack_same、rgn_stack_wider：上下挨着且整条带一模一样才接。
+    fn extend_band(last: &mut [Rect], band: &[Rect]) -> bool {
+        let (Some(prev), Some(first)) = (last.first(), band.first()) else { return false };
+        if prev.bottom != first.top
+            || last.len() != band.len()
+            || last.iter().zip(band).any(|(a, b)| a.left != b.left || a.right != b.right)
+        {
+            return false;
+        }
+        for r in last {
+            r.bottom = first.bottom;
+        }
+        true
+    }
+
+    /// 上一条在 previous..written，还没看的从 start 起；写到的地方不会超过刚读完的那条。
+    fn join_bands(rects: &mut Vec<Rect>) {
+        let (mut previous, mut written, mut start) = (0, 0, 0);
+        while start < rects.len() {
+            let first = rects[start];
+            let mut end = start + 1;
+            while end < rects.len() && rects[end].top == first.top {
+                end += 1;
+            }
+            let (done, rest) = rects.split_at_mut(start);
+            if !Self::extend_band(&mut done[previous..written], &rest[..end - start]) {
+                if written != start {
+                    rects.copy_within(start..end, written);
+                }
+                previous = written;
+                written += end - start;
+            }
+            start = end;
+        }
+        rects.truncate(written);
     }
 
     /// 一堆区域合起来：挨着的两个两个先合，一轮少一半，几万个也快
@@ -192,20 +286,102 @@ impl Region {
         if let Some(answer) = self.combine_plain(other, mode) {
             return Some(answer);
         }
-        // 一边是一个矩形、把另一边整个盖住的：答案就是另一边（窗口裁到自己、父窗口的客户区里，多半是这样）
         if mode == RGN_AND {
-            for (one, other) in [(self, other), (other, self)] {
-                let (Some(first), Some(last)) = (other.rects.first(), other.rects.last()) else { continue };
-                if let [r] = one.rects[..] {
-                    // 先看上下，盖不住的不用把几万个矩形的外框算一遍
-                    if r.top <= first.top && r.bottom >= last.bottom && intersect(&r, &other.bounds()) == other.bounds()
-                    {
-                        return Some(other.clone());
+            return Some(match (&self.rects[..], &other.rects[..]) {
+                ([r], _) => other.clipped(*r),
+                (_, [r]) => self.clipped(*r),
+                _ => self.intersect_bands(other),
+            });
+        }
+        Some(self.sweep(other, keep))
+    }
+
+    /// 文档「CombineRgn」的 RGN_AND，真 Windows 的 Window/clip_intersect_simple_after_hole、
+    /// clip_intersect_keeps_hole：裁短不会改变带内的左右次序，也不会填上空隙，只需重接上下带。
+    fn clipped(&self, window: Rect) -> Region {
+        let mut rows = self.in_rows((window.top, window.bottom));
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return Self::empty() };
+        if rows.len() == self.rects.len() && window.top <= first.top && window.bottom >= last.bottom {
+            // 窗口可能盖住整个区域时才查外框。只有一条带的看两头就够。
+            let bounds = if first.top == last.top { first.union(*last) } else { self.bounds() };
+            let visible = intersect(&bounds, &window);
+            if is_empty(&visible) {
+                return Self::empty();
+            }
+            if visible == bounds {
+                return self.clone();
+            }
+        }
+        if first.top == last.top {
+            // 只碰到一条带，左右边也排好了，跳过窗口两旁的整段。
+            rows = &rows[rows.partition_point(|r| r.right <= window.left)..];
+            rows = &rows[..rows.partition_point(|r| r.left < window.right)];
+        }
+        let rects = rows.iter().map(|r| intersect(r, &window)).filter(|r| !is_empty(r)).collect();
+        Self::from_bands(rects)
+    }
+
+    /// 文档「CombineRgn」的 RGN_AND、Window/rgn_combine_and：只留下两边都有的部分。
+    /// 上下和左右都已排好。谁先到下边就换谁的带，一条高带可以和另一边的多条矮带相交。
+    fn intersect_bands(&self, other: &Region) -> Region {
+        let ([a0, .., a1], [b0, .., b1]) = (&self.rects[..], &other.rects[..]) else {
+            return Self::empty();
+        };
+        // 先排掉碰不到的行，否则光是取下一条带就可能白看几万块。
+        let rows = (a0.top.max(b0.top), a1.bottom.min(b1.bottom));
+        if rows.0 >= rows.1 {
+            return Self::empty();
+        }
+        let same_band = |a: &Rect, b: &Rect| a.top == b.top;
+        let mut left = self.in_rows(rows).chunk_by(same_band);
+        let mut right = other.in_rows(rows).chunk_by(same_band);
+        let (mut a, mut b) = (left.next(), right.next());
+        let mut out = Vec::new();
+        let mut previous = 0;
+        while let (Some(x @ [p, ..]), Some(y @ [q, ..])) = (a, b) {
+            if p.top < q.bottom && q.top < p.bottom {
+                let start = out.len();
+                Self::intersect_row(x, y, &mut out);
+                if start != out.len() {
+                    // Window/rgn_stack_same：立刻接高，免得长带反复裁出一样的几千块都留在数组里。
+                    let (done, band) = out.split_at_mut(start);
+                    if Self::extend_band(&mut done[previous..], band) {
+                        out.truncate(start);
+                    } else {
+                        previous = start;
                     }
                 }
             }
+            if p.bottom <= q.bottom {
+                a = left.next();
+            }
+            if q.bottom <= p.bottom {
+                b = right.next();
+            }
         }
-        Some(self.sweep(other, keep))
+        Region { rects: out }
+    }
+
+    /// 同一条带里的横段两两有空隙，取交集后仍有空隙。先跳到可能相交的第一段，再按右端从左到右走。
+    fn intersect_row(mut a: &[Rect], mut b: &[Rect], out: &mut Vec<Rect>) {
+        let (Some(first), Some(second)) = (a.first(), b.first()) else { return };
+        if first.right <= second.left {
+            a = &a[a.partition_point(|r| r.right <= second.left)..];
+        } else if second.right <= first.left {
+            b = &b[b.partition_point(|r| r.right <= first.left)..];
+        }
+        while let (Some(x), Some(y)) = (a.first(), b.first()) {
+            let piece = intersect(x, y);
+            if !is_empty(&piece) {
+                out.push(piece);
+            }
+            if x.right <= y.right {
+                a = &a[1..];
+            }
+            if y.right <= x.right {
+                b = &b[1..];
+            }
+        }
     }
 
     /// 用不着扫的：有一边是空的，两边各是一个矩形的（窗口挪一下要合十来回，几乎都是这两样）。答 None 的照扫
@@ -511,10 +687,14 @@ fn clamp(v: i64) -> i32 {
 /// 两组横线（`b` 可以重叠、不排）照合法合起来，挨着的并成一段
 fn combine_spans(a: &[Span], b: &[Span], keep: fn(bool, bool) -> bool) -> Vec<Span> {
     // 每个端点：在哪、两边各进去（1）还是出来（-1）；从左往右走一遍，数着自己在两边里面没有
-    let ends = |spans: &[Span], one: (i32, i32)| -> Vec<(i32, i32, i32)> {
-        spans.iter().flat_map(|&(l, r)| [(l, one.0, one.1), (r, -one.0, -one.1)]).collect()
-    };
-    let mut ends = [ends(a, (1, 0)), ends(b, (0, 1))].concat();
+    // Window/rgn_ext_create 这样的交错矩形仍要逐带扫。两边的端点一起排，只用一份数组。
+    let mut ends = Vec::with_capacity((a.len() + b.len()) * 2);
+    for (spans, da, db) in [(a, 1, 0), (b, 0, 1)] {
+        for &(left, right) in spans {
+            ends.push((left, da, db));
+            ends.push((right, -da, -db));
+        }
+    }
     ends.sort_unstable_by_key(|e| e.0);
     let mut out: Vec<Span> = Vec::new();
     let mut inside = (0, 0);
@@ -581,6 +761,93 @@ mod tests {
         assert_eq!(rects(&h), [(0, 0, 2, 2), (4, 0, 6, 2), (0, 2, 6, 4), (0, 4, 2, 6), (4, 4, 6, 6)]);
     }
 
+    /// 真 Windows 2022、2025 的 Window/rgn_ext_create：上边一样但下边不齐，必须拆成几条带。
+    #[test]
+    fn crossing_rows_still_split_at_every_edge() {
+        let cross = [r(8, 0, 9, 1), r(0, 0, 4, 4), r(2, 2, 6, 6)];
+        let expected = [r(0, 0, 4, 1), r(8, 0, 9, 1), r(0, 1, 4, 2), r(0, 2, 6, 4), r(2, 4, 6, 6)];
+        assert_eq!(Region::from_rects(&cross).rects(), expected);
+        // 最后一块才跨带，前面已经合过的也要一起重算。
+        let mut late = expected.to_vec();
+        late.push(r(2, 2, 6, 6));
+        assert_eq!(Region::from_rects(&late).rects(), expected);
+        // 空的、反的不能隔开两块本来要一起算的矩形。
+        let [a, b, c] = cross;
+        assert_eq!(Region::from_vec(vec![a, b, r(0, 4, 1, 2), c]).rects(), expected);
+    }
+
+    /// Window/rgn_touching、rgn_stack_same、rgn_stack_wider：左右先并，上下要整条一样才并，隔空行不能接。
+    #[test]
+    fn only_identical_neighbouring_bands_join() {
+        let mut list = vec![
+            r(5, -2, 9, -1),
+            r(1, -2, 3, -1),
+            r(0, -2, 2, -1),
+            r(0, -1, 3, 0),
+            r(5, -1, 6, 0),
+            r(6, -1, 9, 0),
+            r(0, 0, 3, 1),
+            r(5, 0, 9, 1),
+            r(5, 0, 9, 1),
+            r(0, 1, 3, 2),
+            r(5, 1, 8, 2),
+            r(4, 2, 4, 3),
+            r(4, 2, 1, 3),
+            r(1, 3, 4, 2),
+            r(0, 3, 3, 4),
+            r(5, 3, 8, 4),
+        ];
+        let want = [r(0, -2, 3, 1), r(5, -2, 9, 1), r(0, 1, 3, 2), r(5, 1, 8, 2), r(0, 3, 3, 4), r(5, 3, 8, 4)];
+        for _ in 0..list.len() {
+            assert_eq!(Region::from_rects(&list).rects(), want);
+            list.rotate_left(1);
+        }
+    }
+
+    /// Window/rgn_stack_same 和 rgn_touching 的边界只比较大小，不能拿两端相减。
+    #[test]
+    fn bands_do_not_need_to_subtract_far_edges() {
+        let (low, high) = (i32::MIN, i32::MAX);
+        let parts = [r(0, low, high, 0), r(low, low, 0, 0), r(low, 0, high, high)];
+        assert_eq!(Region::from_rects(&parts).rects(), [r(low, low, high, high)]);
+        assert!(Region::from_vec(vec![r(high, low, low, high), r(low, 1, high, 1)]).is_empty());
+    }
+
+    /// GetRegionData 的顺序原样送回时沿用已解码的数组。相同窄条并成一整块后不保留整份数组。
+    #[test]
+    fn decoded_bands_reuse_their_storage() {
+        let parts: Vec<_> = (0..16384).map(|x| r(2 * x, 0, 2 * x + 1, 1)).collect();
+        let buffer = parts.as_ptr();
+        let region = Region::from_vec(parts);
+        assert_eq!(region.rects().len(), 16384);
+        assert_eq!(region.rects().as_ptr(), buffer);
+        let stacked = Region::from_vec((0..16384).map(|y| r(0, y, 1, y + 1)).collect());
+        assert_eq!(stacked.rects(), [r(0, 0, 1, 16384)]);
+        assert!(stacked.rects.capacity() < 16384);
+    }
+
+    /// 和原来的两两取并集逐项比，包括 Shape/mirror 的逆序、缩小时消失的窄缝和整行。
+    #[test]
+    fn transformed_bands_match_pairwise_union() {
+        let reference =
+            |list: &[Rect]| Region::union_all(list.iter().filter(|r| !is_empty(r)).map(|&r| Region::rect(r)).collect());
+        for width in 1..=12 {
+            let mut list = Vec::new();
+            for y in -6..6 {
+                for x in (0..width).rev() {
+                    let left = x * 4 + y % 2;
+                    list.push(r(left, y, left + 3, y + 1));
+                }
+            }
+            let region = Region::from_rects(&list);
+            assert_eq!(region, reference(&list));
+            let flipped: Vec<_> = list.iter().map(|q| r(48 - q.right, q.top, 48 - q.left, q.bottom)).collect();
+            assert_eq!(crate::shape::mirrored(&region, 48), reference(&flipped));
+            let scaled: Vec<_> = list.iter().map(|q| q.in_scale(2, 1)).collect();
+            assert_eq!(region.in_scale(2, 1), reference(&scaled));
+        }
+    }
+
     /// 一次去掉一堆、切小块、问一个点，和一个个矩形比的答案一样
     #[test]
     fn sorted_bands_answer_the_same_as_one_by_one() {
@@ -623,6 +890,94 @@ mod tests {
                 assert_eq!(and, Region::rect(cover).combine(&fast, RGN_AND).unwrap());
             }
         }
+    }
+
+    /// 真 Windows 的 Window/clip_intersect_simple_after_hole、clip_intersect_keeps_hole：
+    /// 同一块挖过洞的底，裁窄后上下连成一块，裁宽时洞和两边都在。
+    #[test]
+    fn a_window_can_hide_or_keep_the_hole() -> Result<(), &'static str> {
+        let hole = Region::rect(r(0, 0, 16, 8)).combine(&Region::rect(r(2, 2, 4, 4)), RGN_DIFF).ok_or("挖洞失败")?;
+        let clip = |width| hole.combine(&Region::rect(r(0, 0, width, 8)), RGN_AND).ok_or("裁剪失败");
+        assert_eq!(rects(&clip(2)?), [(0, 0, 2, 8)]);
+        assert_eq!(rects(&clip(8)?), [(0, 0, 8, 2), (0, 2, 2, 4), (4, 2, 8, 4), (0, 4, 8, 8)]);
+        Ok(())
+    }
+
+    /// Window/rgn_stack_same、rgn_stack_wider：核对整条带的接法和次序。三行三列任意取舍，
+    /// 裁剪框可以伸出任何一边，两种参数次序都和逐带扫端点比。
+    #[test]
+    fn clipping_every_small_shape_matches_sweeping() {
+        let mut windows = Vec::new();
+        for left in -1..4 {
+            for right in left + 1..=4 {
+                for top in -1..4 {
+                    for bottom in top + 1..=4 {
+                        windows.push(Region::rect(r(left, top, right, bottom)));
+                    }
+                }
+            }
+        }
+        for bits in 0..512 {
+            let cells: Vec<_> =
+                (0..9).filter(|i| bits & (1 << i) != 0).map(|i| r(i % 3, i / 3, i % 3 + 1, i / 3 + 1)).collect();
+            let shape = Region::from_vec(cells);
+            for window in &windows {
+                let want = Some(shape.sweep(window, |a, b| a && b));
+                assert_eq!(shape.combine(window, RGN_AND), want, "{shape:?} ∩ {window:?}");
+                assert_eq!(window.combine(&shape, RGN_AND), want, "{window:?} ∩ {shape:?}");
+            }
+        }
+    }
+
+    /// Window/rgn_stack_same、rgn_touching：裁到同宽就要接高，横向刚碰到裁剪边的不算。
+    #[test]
+    fn clipping_long_bands_keeps_only_the_visible_pieces() -> Result<(), &'static str> {
+        let steps = Region::from_vec((0..16384).map(|y| r(y % 2, y, y % 2 + 2, y + 1)).collect());
+        let strip = steps.combine(&Region::rect(r(1, 0, 2, 16384)), RGN_AND).ok_or("裁竖条失败")?;
+        assert_eq!(strip.rects(), [r(1, 0, 2, 16384)]);
+        assert!(strip.rects.capacity() < 16);
+
+        let row = Region::from_vec((0..16384).map(|x| r(4 * x, -2, 4 * x + 2, 5)).collect());
+        let clip = |left, right| row.combine(&Region::rect(r(left, -1, right, 3)), RGN_AND).ok_or("裁横带失败");
+        assert!(clip(32766, 32768)?.is_empty());
+        assert_eq!(clip(32765, 32769)?.rects(), [r(32765, -1, 32766, 3), r(32768, -1, 32769, 3)]);
+        Ok(())
+    }
+
+    /// Window/rgn_combine_and、rgn_stack_same、rgn_stack_wider：不只比每点，还要比读回的整条带。
+    /// 三行三列的两份图任取，交集应当就是同时选中的格子。
+    #[test]
+    fn intersecting_every_pair_of_small_shapes() {
+        let shapes: Vec<_> = (0..512)
+            .map(|bits| {
+                let cells =
+                    (0..9).filter(|i| bits & (1 << i) != 0).map(|i| r(i % 3, i / 3, i % 3 + 1, i / 3 + 1)).collect();
+                Region::from_vec(cells)
+            })
+            .collect();
+        for (i, a) in shapes.iter().enumerate() {
+            for (j, b) in shapes.iter().enumerate() {
+                assert_eq!(a.combine(b, RGN_AND).as_ref(), shapes.get(i & j), "{a:?} ∩ {b:?}");
+            }
+        }
+    }
+
+    /// Window/rgn_touching、rgn_stack_same：窄条两侧刚好碰到的块都不算，跨过空行不能接。
+    /// 一条长带先后遇到很多条短带，若每次裁出的横段都一样，不该一直攒在数组里。
+    #[test]
+    fn a_long_band_intersects_many_short_bands() -> Result<(), &'static str> {
+        let wide = Region::from_vec((0..1024).map(|x| r(4 * x, -100, 4 * x + 2, 200)).collect());
+        let short = Region::from_vec(
+            (-120i32..220).filter(|&y| y != 0).map(|y| r(1022 + y.rem_euclid(2), y, 3072, y + 1)).collect(),
+        );
+        let want = wide.sweep(&short, |a, b| a && b);
+        assert_eq!(want.rects().len(), 1024);
+        for (a, b) in [(&wide, &short), (&short, &wide)] {
+            let got = a.combine(b, RGN_AND).ok_or("裁长带失败")?;
+            assert_eq!(got, want);
+            assert!(got.rects.capacity() <= 4 * got.rects.len());
+        }
+        Ok(())
     }
 
     /// 直接答的（空的、各一个矩形）和扫一遍的一样，挨着的、只碰着一角的都有

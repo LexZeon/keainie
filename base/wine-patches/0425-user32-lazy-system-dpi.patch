@@ -1,0 +1,100 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 读清单不预先问主屏 DPI
+
+微软「GetDpiForSystem」「SetThreadDpiAwarenessContext」和 ADR 0339。
+只载入库不需要主屏倍数。系统感知上下文、线程切换、矩形查询和
+实际要答系统 DPI 时仍用底座为本进程固定的值。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -39,8 +39,26 @@
+ static CRITICAL_SECTION display_dc_section = { &critsect_debug, -1 ,0, 0, 0, 0 };
+
+
+-/* System parameters storage */
+-static UINT system_dpi;
++/* 微软「GetDpiForSystem」「Setting the default DPI awareness for a process」：
++ * 不感知的调用方只看见 96。先读清单，用到系统 DPI 才问底座。
++ * ADR 0339：底座给同一进程的值不变，同时初次来问也只保存同一个数。 */
++static UINT get_system_dpi(void)
++{
++    static UINT cached;
++    UINT dpi = __atomic_load_n( &cached, __ATOMIC_RELAXED );
++    if (!dpi)
++    {
++        dpi = NtUserGetSystemDpiForProcess( NULL );
++        __atomic_store_n( &cached, dpi, __ATOMIC_RELAXED );
++    }
++    return dpi;
++}
++
++static UINT system_context(void)
++{
++    UINT system_dpi = get_system_dpi(); /* ntuser.h 的宏用这个名字 */
++    return NTUSER_DPI_SYSTEM_AWARE;
++}
+
+ static void SYSPARAMS_LogFont32WTo32A( const LOGFONTW* font32W, LPLOGFONTA font32A )
+ {
+@@ -164,8 +182,6 @@
+     WCHAR buffer[256];
+     DWORD option;
+
+-    system_dpi = NtUserGetSystemDpiForProcess( NULL );
+-
+     if (!LdrQueryImageFileExecutionOptions( &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,
+                                             L"dpiAwareness", REG_DWORD, &option, sizeof(option), NULL ))
+     {
+@@ -629,7 +645,7 @@
+     switch ((UINT_PTR)context)
+     {
+     case (UINT_PTR)DPI_AWARENESS_CONTEXT_UNAWARE:              return NTUSER_DPI_UNAWARE;
+-    case (UINT_PTR)DPI_AWARENESS_CONTEXT_SYSTEM_AWARE:         return NTUSER_DPI_SYSTEM_AWARE;
++    case (UINT_PTR)DPI_AWARENESS_CONTEXT_SYSTEM_AWARE:         return system_context();
+     case (UINT_PTR)DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE:    return NTUSER_DPI_PER_MONITOR_AWARE;
+     case (UINT_PTR)DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: return NTUSER_DPI_PER_MONITOR_AWARE_V2;
+     case (UINT_PTR)DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED:    return NTUSER_DPI_PER_UNAWARE_GDISCALED;
+@@ -676,7 +692,7 @@
+
+     if (info->dpi_context ||
+         (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_PROCESS) ||
+-        !is_valid_dpi_awareness_context( context, system_dpi ))
++        !is_valid_dpi_awareness_context( context, get_system_dpi() ))
+         return FALSE;
+     info->dpi_context = context;
+     return TRUE;
+@@ -689,7 +705,7 @@
+     struct ntuser_thread_info *info = NtUserGetThreadInfo();
+     UINT prev;
+
+-    if (!is_valid_dpi_awareness_context( context, system_dpi ))
++    if (!is_valid_dpi_awareness_context( context, get_system_dpi() ))
+     {
+         RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+         return 0;
+@@ -784,7 +800,7 @@
+ BOOL WINAPI SetProcessDPIAware(void)
+ {
+     DWORD error = GetLastError();
+-    NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
++    NtUserSetProcessDpiAwarenessContext( system_context(), 0 );
+     SetLastError( error );
+     return TRUE;
+ }
+@@ -813,12 +829,12 @@
+ UINT WINAPI GetDpiForSystem(void)
+ {
+     if (!IsProcessDPIAware()) return USER_DEFAULT_SCREEN_DPI;
+-    return system_dpi;
++    return get_system_dpi();
+ }
+
+ /* ADR 0339。主屏一倍也可能接高清副屏，交给底座的 query_rect_at。 */
+ UINT get_rect_dpi(void)
+ {
+-    if (system_dpi == USER_DEFAULT_SCREEN_DPI) return ~0u;
++    if (get_system_dpi() == USER_DEFAULT_SCREEN_DPI) return ~0u;
+     return NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
+ }

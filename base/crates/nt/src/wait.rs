@@ -8,11 +8,10 @@
 //! 4. 最后看触发没有：事件照它自己的；文件、管道一直是触发的；自己这个进程、这条线程没有；
 //!    section、目录不能等，真 Windows 一律答 C0000022（目录再开一个要了 SYNCHRONIZE 的句柄照样是这个）。
 //!
-//! 底座现在只有一条 Windows 线程，读写也都做完才返回：等的时候没有谁能把没触发的东西触发。
-//! 所以没触发的就等到超时为止（[`Wait::Sleep`]），一直等的还没做（[`Wait::Forever`]），以后有了别的线程再换成真的等。
+//! 宿主在睡以前记代数、醒来重新看（ADR 0194、0333）。
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
@@ -20,6 +19,7 @@ use crate::mutant::{Basic, MUTANT_QUERY_STATE};
 use crate::process::Process;
 use crate::pulse::Watch;
 use crate::thread::Thread;
+use crate::timer::Alarms;
 use crate::{Host, Memory, Mutant, Object, Semaphore, Status, Taken, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE};
 
 /// 文档「Synchronization Object Security and Access Rights」：等要这个权限
@@ -30,9 +30,9 @@ pub const SYNCHRONIZE: u32 = 0x10_0000;
 pub enum Wait {
     /// 马上有了：等到了（[`Status::SUCCESS`]）、超时是 0 或者早就过了（[`Status::TIMEOUT`]）、出错
     Done(Status),
-    /// 没触发，也没有谁会触发：等这么久，然后答 [`Status::TIMEOUT`]
+    /// 没触发，最多再等这么久，过了就答 [`Status::TIMEOUT`]
     Sleep(Duration),
-    /// 没触发，又要一直等：还没做
+    /// 没触发，没有超时
     Forever,
 }
 
@@ -63,13 +63,38 @@ pub fn wait_for_single<H: Host>(
     }
 }
 
+/// 文档「WaitForSingleObject」、NtPulseEvent/two_waiters_auto：等一个事件或信号量，一直等，不接 APC。
+/// 再查时 None 还没等到，Some(true) 拿到了，Some(false) 是脉冲放行，没有用掉 SetEvent 的点名。
+pub fn until_signaled(
+    mut seen: u64,
+    key: usize,
+    mut check: impl FnMut() -> Option<bool>,
+    nobody: impl Fn(u64) -> bool,
+) -> Status {
+    let mut waiting = Waiting::default();
+    loop {
+        // 第一次的代数在宿主查对象以前记下。不变就直接睡，少查一次脉冲账和对象。
+        if nobody(seen) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        waiting.sleep(seen, None, &[key], Mode::Any);
+        seen = generation();
+        if let Some(taken) = check() {
+            if taken {
+                waiting.taken(key);
+            }
+            return Status::SUCCESS;
+        }
+    }
+}
+
 /// 等的是还没触发的计时器时，什么时候醒来再看：它下一次到点（ADR 0292）。别的东西、句柄不对答 `None`：
 /// 它们变了有人叫（[`changed`]），计时器到点没人叫，等的线程自己按时醒。
 /// 不内联：只在没等到、要睡的时候调，内联进宿主的等待会把那个函数撑大，等已经触发的事件慢 2%（成对 24 轮 1.022，排布对照 0.997）
 #[inline(never)]
-pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Option<Instant> {
+pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle, alarms: &mut Alarms) -> Option<Instant> {
     match handles.get(handle).ok()?.object {
-        Object::Timer(timer) => timer.due(),
+        Object::Timer(timer) => alarms.due(&timer),
         _ => None,
     }
 }
@@ -329,6 +354,22 @@ pub fn many<H: Host>(
 }
 
 impl<H: Host> Many<H> {
+    /// /all_not_reserved：全都要的只能起来一起试，不能占一份。
+    pub fn mode(&self) -> Mode {
+        if self.all {
+            Mode::Observe
+        } else {
+            Mode::Any
+        }
+    }
+    /// /any_abandoned_second：被放弃的互斥体加过 0x80。只有等任意一个的才会被点名。
+    pub fn taken(&self, waiting: &mut Waiting<'_>, status: u32) {
+        if !self.all {
+            if let Some(key) = self.objects.get((status & !Status::ABANDONED.0) as usize).and_then(object_key) {
+                waiting.taken(key);
+            }
+        }
+    }
     /// 睡着时等什么（[`key`]）：有一个说不清的就是空的（什么变了都醒）
     pub fn keys(&self) -> Vec<usize> {
         self.objects.iter().map(object_key).collect::<Option<Vec<_>>>().unwrap_or_default()
@@ -370,6 +411,19 @@ impl<H: Host> Many<H> {
     /// 等的里面有没有别的进程触发得了的（[`from_elsewhere`]）
     pub fn from_elsewhere(&self) -> bool {
         self.objects.iter().any(set_elsewhere)
+    }
+    /// ADR 0333：只有任意一个、每一项都有键的才轮流看钟。
+    pub fn alarm(&self, alarms: &mut Alarms) -> Option<Instant> {
+        if self.all || self.objects.iter().any(|o| object_key(o).is_none()) {
+            return self.due();
+        }
+        self.objects
+            .iter()
+            .filter_map(|object| match object {
+                Object::Timer(timer) => alarms.due(timer),
+                _ => None,
+            })
+            .min()
     }
     /// 等的几个里最早到点的计时器（[`due`]）：醒来再看
     pub fn due(&self) -> Option<Instant> {
@@ -557,69 +611,16 @@ fn mutant<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> R
     }
 }
 
-/// 有东西变了（事件触发、线程结束）就加一，等着的线程都叫醒（ADR 0194）。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
-/// 等的人先记下 [`generation`]，再查等的东西，没触发才 [`wait_for_change`]：查完到睡下之间变了也不会错过。
-/// `sleeping` 是正在用自己的 [`Sleeper`] 睡的（ADR 0268），变了一个个叫醒；用条件变量睡的由 `CHANGED` 叫醒。
-/// 每个睡着的带着它等的那几样东西（[`key_of`]，空的是什么变了都要叫）：[`changed_at`] 只叫等这一样的（v5-25）
-struct Changes {
-    generation: u64,
-    sleeping: Vec<(Arc<dyn Sleeper>, Vec<usize>)>,
+mod sleep;
+pub use sleep::*;
+
+/// 一条线程的消息队列的记号，跟等的东西放在一起用（[`wait_for_change_on`]）。东西的记号是地址，按 8 对齐，不会是单数
+pub fn queue_key(thread: u64) -> usize {
+    (thread as usize) << 4 | 1
 }
-
-static CHANGES: Mutex<Changes> = Mutex::new(Changes { generation: 0, sleeping: Vec::new() });
-static CHANGED: Condvar = Condvar::new();
-
-fn changes() -> std::sync::MutexGuard<'static, Changes> {
-    CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// 等着的线程怎么睡、怎么被叫醒（ADR 0268）。底座在 Mac 上给的是每条线程一个 kqueue：定时器不合并，
-/// 1 毫秒的超时比条件变量准（条件变量的超时 macOS 会推迟）。没给就用条件变量。
-pub trait Sleeper: Send + Sync {
-    /// 睡到被 [`Sleeper::wake`] 叫醒或者到了 `until`（`None` 是一直睡）。可以早回来，调用的人会再查
-    fn sleep(&self, until: Option<Instant>);
-    /// 叫醒正在睡的；还没睡下的，下一次睡马上回来
-    fn wake(&self);
-}
-
-/// 每条线程问它要自己的 [`Sleeper`]（[`use_sleeper`]）
-pub type ThisThread = fn() -> Option<Arc<dyn Sleeper>>;
-
-static SLEEPER: OnceLock<ThisThread> = OnceLock::new();
-
-/// 底座启动时给：每条线程问它要自己的 [`Sleeper`]，答 `None` 的照旧用条件变量。只认第一次给的
-pub fn use_sleeper(this_thread: ThisThread) {
-    let _ = SLEEPER.set(this_thread);
-}
-
-/// 有东西变了，说不清是哪样（线程结束、文件读完、消息队列……）：睡着的都叫醒
-pub fn changed() {
-    let mut changes = changes();
-    changes.generation += 1;
-    wake(&changes.sleeping, None);
-    drop(changes);
-    CHANGED.notify_all();
-}
-
-/// `key`（[`key_of`]）这一样东西变了：只叫醒等它的和什么都等的。
-///
-/// 依据是量的数（v5-25）：osu! 几十条线程在等，每秒设计时器、触发事件几千次，每次全部叫醒，醒来的都去抢 `CHANGES` 这把锁，
-/// 8 个核都花在抢锁上。代数照样加一：等别的东西的线程查完到睡下之间变了，回来再查一遍，不会漏
-pub fn changed_at(key: usize) {
-    #[cfg(test)]
-    LAST_CHANGED.set(Some(key));
-    let mut changes = changes();
-    changes.generation += 1;
-    wake(&changes.sleeping, Some(key));
-    drop(changes);
-    CHANGED.notify_all();
-}
-
-/// 哪条线程的消息队列有新东西了：只叫醒什么都等的（MsgWaitForMultipleObjectsEx 是这样睡的）。光等句柄的不看消息，
-/// 不用起来查一遍再睡
-pub fn queue_changed() {
-    static QUEUES: u8 = 0;
-    changed_at(key_of(&QUEUES));
+/// `thread` 的消息队列有新东西了，或者它发的消息有回答了：只叫醒它。别的线程不看它的队列，不用起来查一遍再睡
+pub fn queue_changed(thread: u64) {
+    changed_at(queue_key(thread));
 }
 
 // 测试看这条线程最近一次 [`changed_at`] 说的是哪样（每条线程各记各的，别的测试调了不碍事）
@@ -631,63 +632,6 @@ thread_local! {
 /// 一样东西的记号：它在内存里的地址（东西都放在 `Arc` 里，活着时不挪）
 pub fn key_of<T>(thing: &T) -> usize {
     std::ptr::from_ref(thing).cast::<()>() as usize
-}
-
-/// 叫醒名单上等 `key` 的（`None` 是全都叫）
-fn wake(sleeping: &[(Arc<dyn Sleeper>, Vec<usize>)], key: Option<usize>) {
-    for (sleeper, keys) in sleeping {
-        if key.is_none_or(|key| keys.is_empty() || keys.contains(&key)) {
-            sleeper.wake();
-        }
-    }
-}
-
-pub fn generation() -> u64 {
-    changes().generation
-}
-
-/// 这条线程自己的 [`Sleeper`]（底座启动时给了 [`use_sleeper`] 的话）。按线程号等提醒用（ADR 0293）
-pub fn this_sleeper() -> Option<Arc<dyn Sleeper>> {
-    SLEEPER.get().and_then(|this_thread| this_thread())
-}
-
-/// 等到 [`generation`] 不再是 `seen`，或者到了 `until`。什么变了都醒
-pub fn wait_for_change(seen: u64, until: Option<Instant>) {
-    wait_for_change_on(seen, until, &[]);
-}
-
-/// 和 [`wait_for_change`] 一样，只是睡着时只有 `keys` 里的东西变了（[`changed_at`]）或者说不清什么变了（[`changed`]）才醒；
-/// 空的是什么变了都醒
-pub fn wait_for_change_on(seen: u64, until: Option<Instant>, keys: &[usize]) {
-    if let Some(me) = SLEEPER.get().and_then(|this_thread| this_thread()) {
-        return wait_with(seen, until, &me, keys);
-    }
-    let mut now = changes();
-    while now.generation == seen {
-        now = match until {
-            None => CHANGED.wait(now).unwrap_or_else(std::sync::PoisonError::into_inner),
-            Some(until) => {
-                let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { return };
-                CHANGED.wait_timeout(now, left).unwrap_or_else(std::sync::PoisonError::into_inner).0
-            }
-        };
-    }
-}
-
-/// 用 `me` 睡：查过没变、没到时间才挂到 `sleeping` 上（和查在同一把锁里，查完到睡下之间变了，`me` 已经被叫过，睡下马上回来），
-/// 醒了摘下来再查
-fn wait_with(seen: u64, until: Option<Instant>, me: &Arc<dyn Sleeper>, keys: &[usize]) {
-    loop {
-        {
-            let mut changes = changes();
-            if changes.generation != seen || until.is_some_and(|until| Instant::now() >= until) {
-                return;
-            }
-            changes.sleeping.push((me.clone(), keys.to_vec()));
-        }
-        me.sleep(until);
-        changes().sleeping.retain(|(other, _)| !Arc::ptr_eq(other, me));
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -709,17 +653,26 @@ pub enum Delay {
 /// 地址是 0 的一直睡：借来的 kernelbase 把 INFINITE 换成空指针（Window/apc_infinite）。能被叫醒的由宿主叫醒。
 /// `now` 和 [`wait_for_single`] 的一样，只有睡到哪个时刻时才读（ADR 0205）。
 pub fn delay(memory: &impl Memory, interval_at: u64, now: impl FnOnce() -> u64) -> Result<Delay, Status> {
+    interval(memory, interval_at, now).map(|(delay, _)| delay)
+}
+
+/// 微软 SleepEx、WaitForSingleObject。只读一次程序的参数，绝对时刻留给醒来以后重算。
+pub fn interval(
+    memory: &impl Memory,
+    interval_at: u64,
+    now: impl FnOnce() -> u64,
+) -> Result<(Delay, Option<i64>), Status> {
     if interval_at == 0 {
         /// 一直：够长、换算成纳秒又不溢出的
         const FOREVER: Duration = Duration::from_secs(100 * 365 * 86_400);
-        return Ok(Delay::Sleep(FOREVER));
+        return Ok((Delay::Sleep(FOREVER), None));
     }
     if !interval_at.is_multiple_of(4) {
         return Err(Status::DATATYPE_MISALIGNMENT);
     }
     match memory.read_i64(interval_at).ok_or(Status::ACCESS_VIOLATION)? {
-        0 => Ok(Delay::Yield),
-        value => Ok(Delay::Sleep(left(value, now).unwrap_or_default())),
+        0 => Ok((Delay::Yield, None)),
+        value => Ok((Delay::Sleep(left(value, now).unwrap_or_default()), (value > 0).then_some(value))),
     }
 }
 
@@ -752,108 +705,6 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(30) || generation() != now);
     }
 
-    /// 测试用的「睡和叫醒」：里面是条件变量，记着叫醒过几次
-    #[derive(Default)]
-    struct Fake {
-        woken: Mutex<bool>,
-        bell: Condvar,
-        wakes: std::sync::atomic::AtomicUsize,
-    }
-
-    impl Sleeper for Fake {
-        fn sleep(&self, until: Option<Instant>) {
-            let mut woken = self.woken.lock().unwrap();
-            while !*woken {
-                woken = match until {
-                    None => self.bell.wait(woken).unwrap(),
-                    Some(until) => {
-                        let Some(left) = until.checked_duration_since(Instant::now()) else { break };
-                        self.bell.wait_timeout(woken, left).unwrap().0
-                    }
-                };
-            }
-            *woken = false;
-        }
-
-        fn wake(&self) {
-            self.wakes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            *self.woken.lock().unwrap() = true;
-            self.bell.notify_all();
-        }
-    }
-
-    /// 底座给了自己的「睡和叫醒」时（ADR 0268）：有变化叫醒它；睡下以前就变了的不会漏；到时间回来、不早回；回来以后不再挂着
-    #[test]
-    fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() {
-        let fake = Arc::new(Fake::default());
-        let me: Arc<dyn Sleeper> = fake.clone();
-        let seen = generation();
-        let waiter = {
-            let me = me.clone();
-            std::thread::spawn(move || wait_with(seen, None, &me, &[]))
-        };
-        while fake.wakes.load(std::sync::atomic::Ordering::Relaxed) == 0 && !waiter.is_finished() {
-            changed();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        waiter.join().unwrap();
-        // 已经变过了：不睡，马上回来
-        wait_with(seen, None, &me, &[]);
-        // 到时间回来、不早回（别的测试也在调 changed()：真的变过了就算它对）
-        let (started, now) = (Instant::now(), generation());
-        wait_with(now, Some(started + Duration::from_millis(30)), &me, &[]);
-        assert!(started.elapsed() >= Duration::from_millis(30) || generation() != now);
-        // 回来以后名单里没有它：别人的变化不再叫它
-        assert_eq!(Arc::strong_count(&fake), 2, "名单里还挂着");
-        let before = fake.wakes.load(std::sync::atomic::Ordering::Relaxed);
-        changed();
-        assert_eq!(fake.wakes.load(std::sync::atomic::Ordering::Relaxed), before);
-    }
-
-    /// 只等某几样东西的，别的东西变了不叫它；说不清是什么变了的（[`changed`]）、等什么都算的照样叫（v5-25：osu! 几十条线程
-    /// 每次都被全部叫醒，8 个核都在抢锁）
-    #[test]
-    fn only_those_waiting_on_what_changed_are_woken() {
-        let (a, b) = (Arc::new(Fake::default()), Arc::new(Fake::default()));
-        let any = Arc::new(Fake::default());
-        let sleeping: Vec<(Arc<dyn Sleeper>, Vec<usize>)> =
-            vec![(a.clone(), vec![10, 20]), (b.clone(), vec![30]), (any.clone(), Vec::new())];
-        let wakes = |f: &Fake| f.wakes.load(std::sync::atomic::Ordering::Relaxed);
-        wake(&sleeping, Some(20));
-        assert_eq!((wakes(&a), wakes(&b), wakes(&any)), (1, 0, 1));
-        wake(&sleeping, Some(40));
-        assert_eq!((wakes(&a), wakes(&b), wakes(&any)), (1, 0, 2));
-        wake(&sleeping, None);
-        assert_eq!((wakes(&a), wakes(&b), wakes(&any)), (2, 1, 3));
-    }
-
-    /// 睡下时挂在名单上的是它等的那几样。别的测试也在调 changed() 会叫醒它，所以它醒了就再睡，直到这边看到为止
-    #[test]
-    fn a_sleeper_hangs_on_with_what_it_waits_for() {
-        let me: Arc<dyn Sleeper> = Arc::new(Fake::default());
-        let mine = key_of(&*Box::new(0u8));
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let waiter = {
-            let (me, done) = (me.clone(), done.clone());
-            std::thread::spawn(move || {
-                while !done.load(std::sync::atomic::Ordering::Acquire) {
-                    wait_with(generation(), Some(Instant::now() + Duration::from_millis(50)), &me, &[mine]);
-                }
-            })
-        };
-        let hung = loop {
-            let found =
-                changes().sleeping.iter().find(|(other, _)| Arc::ptr_eq(other, &me)).map(|(_, keys)| keys.clone());
-            if let Some(keys) = found {
-                break keys;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        done.store(true, std::sync::atomic::Ordering::Release);
-        waiter.join().unwrap();
-        assert_eq!(hung, vec![mine]);
-    }
-
     /// 事件、信号量、互斥体、计时器、完成端口变了时说的是自己（[`changed_at`]），和等的人挂的（[`key_of`] 放在 `Arc` 里的它）是同一个
     #[test]
     fn what_changes_names_itself() {
@@ -873,11 +724,10 @@ mod tests {
         let port = Arc::new(crate::completion::Port::default());
         port.post(crate::completion::Packet { key: 1, value: 2, status: Status::SUCCESS, information: 3 });
         assert_eq!(last(), Some(key_of(&*port)));
-        // 消息队列的是同一个，不是上面哪一样的
-        queue_changed();
-        let queues = last();
-        queue_changed();
-        assert!(queues.is_some() && queues == last() && queues != Some(key_of(&*port)));
+        // 消息队列的每条线程一个，和哪样东西的地址都不会一样
+        queue_changed(0x80000);
+        assert_eq!(last(), Some(queue_key(0x80000)));
+        assert!(queue_key(0x80000) != queue_key(0x80004) && queue_key(0x80000) % 8 == 1);
     }
 
     #[test]

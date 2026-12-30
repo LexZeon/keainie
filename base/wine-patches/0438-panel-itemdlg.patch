@@ -1,0 +1,200 @@
+From: Keainie contributors
+Subject: [PATCH] 通用项目框在 OnFileOk 前准备结果，否决后重新选择
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -34,6 +34,7 @@
+
+ #include "wine/debug.h"
+ #include "wine/list.h"
++#include "wine/keainie_panel.h"
+
+ #define IDC_NAV_TOOLBAR      200
+ #define IDC_NAVBACK          201
+@@ -146,6 +147,7 @@
+
+     GUID client_guid;
+
++    BOOL explicit_default, need_windows, panel_active;
+     HANDLE user_actctx;
+ } FileDialogImpl;
+
+@@ -2519,6 +2521,125 @@
+     return ref;
+ }
+
++/* 微软 IFileDialog::GetResult、IFileOpenDialog::GetResults、IFileDialogEvents::OnFileOk。
++ * 在问程序以前备好完整结果。保存项可能还不存在，沿用原框造标识符的办法。 */
++static HRESULT panel_results(FileDialogImpl *This, WCHAR *names)
++{
++    LPITEMIDLIST *ids;
++    IShellItem *item;
++    UINT n = 0, i;
++    WCHAR *p;
++    HRESULT hr = E_FAIL;
++    for (p = names; *p; p += lstrlenW(p) + 1) ++n;
++    if (!n || !(ids = calloc(n, sizeof(*ids)))) return E_OUTOFMEMORY;
++    for (i = 0, p = names; i < n; i++, p += lstrlenW(p) + 1)
++        if (!(ids[i] = SHSimpleIDListFromPath(p))) break;
++    if (i == n)
++        hr = SHCreateShellItemArrayFromIDLists(n, (PCIDLIST_ABSOLUTE_ARRAY)ids, &This->psia_results);
++    while (i) ILFree(ids[--i]);
++    free(ids);
++    if (FAILED(hr)) return hr;
++    set_file_name(This, PathFindFileNameW(names));
++    if (SUCCEEDED(IShellItemArray_GetItemAt(This->psia_results, 0, &item)))
++    {
++        if (This->psi_folder) IShellItem_Release(This->psi_folder);
++        This->psi_folder = NULL;
++        IShellItem_GetParent(item, &This->psi_folder);
++        IShellItem_Release(item);
++    }
++    return S_OK;
++}
++
++/* 微软 IFileDialogEvents::OnFileOk。S_FALSE 也是否决，不让后一个订阅者盖掉。
++ * 程序可以在回调里退订；先取出编号，每次回调前按编号找还在的订阅。 */
++static HRESULT panel_file_ok(FileDialogImpl *This)
++{
++    events_client *client;
++    DWORD last = 0, limit = This->events_next_cookie;
++    while (last < limit)
++    {
++        IFileDialogEvents *events = NULL;
++        HRESULT hr;
++        LIST_FOR_EACH_ENTRY(client, &This->events_clients, events_client, entry)
++        {
++            if (client->cookie <= last || client->cookie > limit) continue;
++            last = client->cookie;
++            events = client->pfde;
++            break;
++        }
++        if (!events) break;
++        IFileDialogEvents_AddRef(events);
++        hr = IFileDialogEvents_OnFileOk(events, (IFileDialog *)&This->IFileDialog2_iface);
++        IFileDialogEvents_Release(events);
++        if (hr != S_OK && hr != E_NOTIMPL) return hr;
++    }
++    return S_OK;
++}
++
++static BOOL panel_show(FileDialogImpl *This, HWND owner, HRESULT *result)
++{
++    DWORD f = This->options, flags, status;
++    BOOL save = This->dlg_type == ITEMDLG_TYPE_SAVE;
++    BOOL tried = FALSE;
++    *result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++    /* 微软 FILEOPENDIALOGOPTIONS、IFileDialogCustomize。保留程序指定的视图、控件和导航根。 */
++    if (This->need_windows || !list_empty(&This->cctrls) || This->hmenu_opendropdown ||
++        This->custom_cancelbutton || This->custom_filenamelabel ||
++        (f & ~(FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES | FOS_NOCHANGEDIR | FOS_PICKFOLDERS |
++               FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
++               FOS_NOREADONLYRETURN | FOS_NOTESTFILECREATE | FOS_DONTADDTORECENT | FOS_FORCESHOWHIDDEN)) ||
++        (save && (f & (FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT)))) return FALSE;
++    flags = save ? KP_SAVE : (f & FOS_PICKFOLDERS ? KP_FOLDER : KP_OPEN);
++    if (f & FOS_ALLOWMULTISELECT) flags |= KP_MULTI;
++    if (f & FOS_OVERWRITEPROMPT) flags |= KP_OVERWRITE;
++    if (f & FOS_FILEMUSTEXIST) flags |= KP_EXIST;
++    if (f & FOS_NOREADONLYRETURN) flags |= KP_WRITABLE;
++    if (f & FOS_FORCESHOWHIDDEN) flags |= KP_HIDDEN;
++    if (f & FOS_STRICTFILETYPES) flags |= KP_STRICT;
++    for (;;)
++    {
++        struct kp_request req;
++        IShellItem *folder = This->psi_setfolder ? This->psi_setfolder :
++                             (This->explicit_default ? This->psi_defaultfolder : NULL);
++        WCHAR *path = NULL, *names = NULL;
++        UINT i;
++        HRESULT hr;
++        if (folder && FAILED(IShellItem_GetDisplayName(folder, SIGDN_FILESYSPATH, &path))) return tried;
++        status = 0;
++        if (kp_init(&req, flags, This->filetypeindex + 1))
++        {
++            if (kp_add(&req, This->custom_title) && kp_add(&req, path) &&
++                kp_add(&req, This->set_filename) && kp_add(&req, This->default_ext) &&
++                kp_add(&req, This->custom_okbutton))
++            {
++                for (i = 0; i < This->filterspec_count; i++)
++                    if (!kp_add(&req, This->filterspecs[i].pszName) ||
++                        !kp_add(&req, This->filterspecs[i].pszSpec)) break;
++                if (i == This->filterspec_count) status = kp_show(&req, owner, &names);
++            }
++            free((void *)(ULONG_PTR)req.input);
++        }
++        CoTaskMemFree(path);
++        if (!status) return tried;
++        tried = TRUE;
++        if (This->psia_results) IShellItemArray_Release(This->psia_results);
++        This->psia_results = NULL;
++        if (!names) return TRUE;
++        if (req.index && req.index <= This->filterspec_count)
++        {
++            This->filetypeindex = req.index - 1;
++            set_current_filter(This, This->filterspecs[req.index - 1].pszSpec);
++        }
++        hr = panel_results(This, names);
++        free(names);
++        if (FAILED(hr)) { *result = hr; return TRUE; }
++        if (panel_file_ok(This) == S_OK) { *result = S_OK; return TRUE; }
++        IShellItemArray_Release(This->psia_results);
++        This->psia_results = NULL;
++        if (owner && !IsWindow(owner)) return TRUE;
++    }
++}
++
+ static HRESULT WINAPI IFileDialog2_fnShow(IFileDialog2 *iface, HWND hwndOwner)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
+@@ -2526,6 +2647,17 @@
+
+     This->opendropdown_has_selection = FALSE;
+
++    {
++        HRESULT result;
++        BOOL handled;
++        if (This->panel_active || This->dlg_hwnd) return E_UNEXPECTED;
++        This->panel_active = TRUE;
++        IFileDialog2_AddRef(iface);
++        handled = panel_show(This, hwndOwner, &result);
++        This->panel_active = FALSE;
++        IFileDialog2_Release(iface);
++        if (handled) return result;
++    }
+     return create_dialog(This, hwndOwner);
+ }
+
+@@ -2705,6 +2837,7 @@
+     if(This->psi_defaultfolder)
+         IShellItem_Release(This->psi_defaultfolder);
+
++    This->explicit_default = !!psi;
+     This->psi_defaultfolder = psi;
+
+     if(This->psi_defaultfolder)
+@@ -2866,6 +2999,7 @@
+ static HRESULT WINAPI IFileDialog2_fnAddPlace(IFileDialog2 *iface, IShellItem *psi, FDAP fdap)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
++    This->need_windows = TRUE;
+     FIXME("stub - %p (%p, %d)\n", This, psi, fdap);
+     return S_OK;
+ }
+@@ -2910,6 +3044,7 @@
+ static HRESULT WINAPI IFileDialog2_fnSetFilter(IFileDialog2 *iface, IShellItemFilter *pFilter)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
++    This->need_windows = TRUE;
+     FIXME("stub - %p (%p)\n", This, pFilter);
+     return E_NOTIMPL;
+ }
+@@ -2930,6 +3065,7 @@
+ static HRESULT WINAPI IFileDialog2_fnSetNavigationRoot(IFileDialog2 *iface, IShellItem *psi)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
++    This->need_windows = TRUE;
+     FIXME("stub - %p (%p)\n", This, psi);
+     return E_NOTIMPL;
+ }

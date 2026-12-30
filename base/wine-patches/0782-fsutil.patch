@@ -1,0 +1,145 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。fsutil 新文件、盘符、卷信息和可用空间。
+
+--- a/programs/fsutil/main.c
++++ b/programs/fsutil/main.c
+@@ -112,6 +112,121 @@
+     return ret;
+ }
+ 
++/* 微软 fsutil file createnew、CreateFileW、SetFilePointerEx、SetEndOfFile。
++ * 只新建，不能截断原来的文件。长度解析先判溢出，失败时撤回本次创建。 */
++static int create_file(const WCHAR *path, const WCHAR *length)
++{
++    LARGE_INTEGER size = {0};
++    HANDLE file;
++    DWORD error;
++
++    if (!*length) return 1;
++    while (*length)
++    {
++        unsigned int digit = *length++ - '0';
++        if (digit > 9 || size.QuadPart > (0x7fffffffffffffffLL - digit) / 10) return 1;
++        size.QuadPart = size.QuadPart * 10 + digit;
++    }
++    file = CreateFileW(path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        output_error_string(GetLastError());
++        return 1;
++    }
++    if (!SetFilePointerEx(file, size, NULL, FILE_BEGIN) || !SetEndOfFile(file))
++    {
++        FILE_DISPOSITION_INFO dispose = {TRUE};
++        error = GetLastError();
++        SetFileInformationByHandle(file, FileDispositionInfo, &dispose, sizeof(dispose));
++        CloseHandle(file);
++        output_error_string(error);
++        return 1;
++    }
++    return !CloseHandle(file);
++}
++
++/* 微软 fsutil fsinfo drives、GetLogicalDriveStringsW，只列环境里可见的盘。 */
++static int drives(void)
++{
++    WCHAR dirs[26 * 4 + 1], *p;
++    DWORD n = GetLogicalDriveStringsW(ARRAY_SIZE(dirs), dirs);
++    if (!n || n >= ARRAY_SIZE(dirs)) return 1;
++    output_write(L"Drives:", 7);
++    for (p = dirs; *p; p += wcslen(p) + 1)
++    {
++        output_write(L" ", 1);
++        output_write(p, wcslen(p));
++    }
++    output_write(L"\r\n", 2);
++    return 0;
++}
++
++/* 微软 fsutil fsinfo 的 drivetype、volumeinfo，GetDriveTypeW 和 GetVolumeInformationW。
++ * 盘符补根目录分隔符，文件系统和能力位只按环境报告。 */
++static int volume_info(const WCHAR *path, BOOL type)
++{
++    static const WCHAR *const names[] = {L"Unknown Drive", L"No such Root Directory",
++        L"Removable Drive", L"Fixed Drive", L"Remote/Network Drive", L"CD-ROM Drive", L"Ram Disk"};
++    WCHAR root[] = L"C:\\", label[MAX_PATH+1], fs[MAX_PATH+1], text[1024];
++    DWORD serial, max_component, flags;
++    int n;
++
++    if (!*path) return 1;
++    if (path[1] == ':' && !path[2])
++    {
++        root[0] = path[0];
++        path = root;
++    }
++    if (type)
++    {
++        UINT drive = GetDriveTypeW(path);
++        if (drive >= ARRAY_SIZE(names)) return 1;
++        output_write(names[drive], wcslen(names[drive]));
++        output_write(L"\r\n", 2);
++        return drive == DRIVE_NO_ROOT_DIR || drive == DRIVE_UNKNOWN;
++    }
++    if (!GetVolumeInformationW(path, label, ARRAY_SIZE(label), &serial, &max_component,
++                                &flags, fs, ARRAY_SIZE(fs)))
++    {
++        output_error_string(GetLastError());
++        return 1;
++    }
++    n = swprintf(text, ARRAY_SIZE(text), L"Volume Name : %s\r\nSerial Number : 0x%08lx\r\n"
++                 L"Max Component Length : %lu\r\nFile System Name : %s\r\n%s%s%s%s%s",
++                 label, serial, max_component, fs,
++                 flags & FILE_CASE_SENSITIVE_SEARCH ? L"FILE_CASE_SENSITIVE_SEARCH\r\n" : L"",
++                 flags & FILE_CASE_PRESERVED_NAMES ? L"FILE_CASE_PRESERVED_NAMES\r\n" : L"",
++                 flags & FILE_UNICODE_ON_DISK ? L"FILE_UNICODE_ON_DISK\r\n" : L"",
++                 flags & FILE_VOLUME_QUOTAS ? L"FILE_VOLUME_QUOTAS\r\n" : L"",
++                 flags & FILE_NAMED_STREAMS ? L"Supports Named Streams\r\n" : L"");
++    if (n < 0) return 1;
++    output_write(text, n);
++    return 0;
++}
++
++/* 微软 fsutil volume diskfree、GetDiskFreeSpaceExW。区分整卷空闲和调用者可用。 */
++static int diskfree(const WCHAR *path)
++{
++    WCHAR root[] = L"C:\\", text[256];
++    ULARGE_INTEGER available, total, free_bytes;
++    int n;
++    if (*path && path[1] == ':' && !path[2])
++    {
++        root[0] = path[0];
++        path = root;
++    }
++    if (!GetDiskFreeSpaceExW(path, &available, &total, &free_bytes))
++    {
++        output_error_string(GetLastError());
++        return 1;
++    }
++    n = swprintf(text, ARRAY_SIZE(text), L"Total free bytes: %I64u\r\nTotal bytes: %I64u\r\n"
++                 L"Total quota free bytes: %I64u\r\n", free_bytes.QuadPart, total.QuadPart, available.QuadPart);
++    if (n < 0) return 1;
++    output_write(text, n);
++    return 0;
++}
++
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
+     int i, ret = 0;
+@@ -121,6 +236,17 @@
+         TRACE(" %s", debugstr_w(argv[i]));
+     TRACE("\n");
+ 
++    if (argc == 5 && !wcsicmp(argv[1], L"file") && !wcsicmp(argv[2], L"createnew"))
++        return create_file(argv[3], argv[4]);
++    if (argc == 3 && !wcsicmp(argv[1], L"fsinfo") && !wcsicmp(argv[2], L"drives"))
++        return drives();
++    if (argc == 4 && !wcsicmp(argv[1], L"fsinfo"))
++    {
++        if (!wcsicmp(argv[2], L"drivetype")) return volume_info(argv[3], TRUE);
++        if (!wcsicmp(argv[2], L"volumeinfo")) return volume_info(argv[3], FALSE);
++    }
++    if (argc == 4 && !wcsicmp(argv[1], L"volume") && !wcsicmp(argv[2], L"diskfree"))
++        return diskfree(argv[3]);
+     if (argc > 1)
+     {
+         if (!wcsicmp(argv[1], L"hardlink"))

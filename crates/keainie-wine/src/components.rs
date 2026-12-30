@@ -10,7 +10,7 @@ use keainie_core::runlog::fill;
 use keainie_core::Home;
 use serde::{Deserialize, Serialize};
 
-use crate::download::{download, once, turn, Turn};
+use crate::download::{download, turn, Turn, Wait};
 use crate::install::{install_lock, Outcome, Staging};
 use crate::pins::Pin;
 use crate::Words;
@@ -138,9 +138,9 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn(), words
     if let Some(dir) = installed(home, pin) {
         return Ok(Outcome::AlreadyInstalled(dir));
     }
-    let waits = &once(waits);
+    let wait = Wait::new(quiet, waits);
     // 拿着这一份包，这个组件就只有我们在弄
-    let mut package = match turn(home, pin, || Ok(installed(home, pin)), waits, words)? {
+    let mut package = match turn(home, pin, || Ok(installed(home, pin)), &wait, words)? {
         Turn::There(dir) => return Ok(Outcome::AlreadyInstalled(dir)),
         Turn::Ours(package) => package,
     };
@@ -160,7 +160,7 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn(), words
     }
     package.fetch(pin, &|part, pin| download(part, pin, quiet, words), words)?;
 
-    let lock = install_lock(home, waits, words)?;
+    let lock = install_lock(home, &|| wait.say(), words)?;
     let staging = home.components().join(format!(".{}.staging", pin.id));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
     let cleanup = Staging::create(&staging, words)?;

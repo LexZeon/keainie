@@ -1,0 +1,76 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 进出窗口过程保留线程原来的 DPI 设置
+
+文档「High DPI Desktop Application Development on Windows」和
+tools/nt-answers/hidpi.c。按 Wine 的 set_thread_dpi_awareness_context，
+线程原来跟进程走时，回调结束要恢复的是 0，进程的值用不到。
+公开的 SetThreadDpiAwarenessContext 还要返回原来的上下文，不改。
+只动 64 位。32 位的 procways.c 有 339 行取字结果变了，原因还没查清。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -79,6 +79,7 @@
+ extern INT_PTR WINPROC_CallDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
+ extern void winproc_init(void);
+ extern LRESULT dispatch_win_proc_params( struct win_proc_params *params );
++extern BOOL enter_window_dpi( UINT context );
+ 
+ extern DWORD get_app_version(void);
+ 
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -667,6 +667,22 @@
+     return FALSE;
+ }
+ 
++#ifdef _WIN64
++/* 文档 SetThreadDpiAwarenessContext。线程原来跟进程走的，只要记住这一点。
++ * 上下文不合规或有显式设置的，交还原来的入口处理。 */
++BOOL enter_window_dpi( UINT context )
++{
++    struct ntuser_thread_info *info = NtUserGetThreadInfo();
++
++    if (info->dpi_context ||
++        (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_PROCESS) ||
++        !is_valid_dpi_awareness_context( context, system_dpi ))
++        return FALSE;
++    info->dpi_context = context;
++    return TRUE;
++}
++#endif
++
+ /* keep in sync with win32u */
+ UINT set_thread_dpi_awareness_context( UINT context )
+ {
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -864,9 +864,14 @@
+ 
+ LRESULT dispatch_win_proc_params( struct win_proc_params *params )
+ {
++#ifdef _WIN64
++    BOOL inherited = enter_window_dpi( params->dpi_context );
++    DPI_AWARENESS_CONTEXT context = inherited ? NULL : SetThreadDpiAwarenessContext( ULongToHandle( params->dpi_context ) );
++#else
+     DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( ULongToHandle( params->dpi_context ) );
++#endif
+     LRESULT result = 0;
+ 
+     if (!params->ansi)
+     {
+         if (params->procW == WINPROC_PROC16)
+@@ -892,7 +897,12 @@
+                               &result, params->procA );
+     }
+ 
++#ifdef _WIN64
++    if (inherited) NtUserGetThreadInfo()->dpi_context = 0;
++    else SetThreadDpiAwarenessContext( context );
++#else
+     SetThreadDpiAwarenessContext( context );
++#endif
+     return result;
+ }
+ 

@@ -1,0 +1,275 @@
+Print/default	1 00000000
+Print/enum_short	0 0000007a
+Print/count	1
+Print/pdf	default=1 attr=00000240 status=00000000 priority=1 typeRaw=1 processor=1
+Print/enum_mode	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=1 copies=1 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/open	1 00000000
+Print/mode_bytes	5428
+Print/properties	1 00000000
+Print/mode	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=1 copies=1 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/papers	84 deadbeef
+Print/merge	1 00000000
+Print/merged	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=2 copies=3 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/landscape	6600 5100
+Print/dialog	1 00000000
+Print/dlgdc	1
+Print/dlgex	00000000 dc=1
+Print/dc	1
+Print/DRIVERVERSION	20481
+Print/TECHNOLOGY	2
+Print/HORZSIZE	216
+Print/VERTSIZE	279
+Print/HORZRES	5100
+Print/VERTRES	6600
+Print/BITSPIXEL	32
+Print/PLANES	1
+Print/NUMBRUSHES	-1
+Print/NUMPENS	40
+Print/NUMMARKERS	0
+Print/NUMFONTS	0
+Print/NUMCOLORS	8
+Print/PDEVICESIZE	0
+Print/CURVECAPS	511
+Print/LINECAPS	254
+Print/POLYGONALCAPS	255
+Print/TEXTCAPS	23863
+Print/CLIPCAPS	1
+Print/RASTERCAPS	28313
+Print/ASPECTX	600
+Print/ASPECTY	600
+Print/ASPECTXY	848
+Print/LOGPIXELSX	600
+Print/LOGPIXELSY	600
+Print/SIZEPALETTE	0
+Print/NUMRESERVED	20
+Print/COLORRES	0
+Print/PHYSICALWIDTH	5100
+Print/PHYSICALHEIGHT	6600
+Print/PHYSICALOFFSETX	0
+Print/PHYSICALOFFSETY	0
+Print/SCALINGFACTORX	0
+Print/SCALINGFACTORY	0
+Print/VREFRESH	0
+Print/DESKTOPVERTRES	6600
+Print/DESKTOPHORZRES	5100
+Print/BLTALIGNMENT	0
+Print/SHADEBLENDCAPS	0
+Print/COLORMGMTCAPS	0
+Print/start1	1 0000007a
+Print/startpage1_0	ok
+Print/text	1 00000000
+Print/rotate	1 00000000
+Print/line	1 deadbeef
+Print/rect	1 deadbeef
+Print/clip	3 deadbeef
+Print/clipped	1 deadbeef
+Print/gradient	1 deadbeef
+Print/alpha	1 deadbeef
+Print/endpage1_0	1 00000000
+Print/end1	1 00000000
+Print/one	absent
+Print/start2	1 0000007a
+Print/startpage2_0	ok
+Print/endpage2_0	1 00000000
+Print/reset	1 6600 5100
+Print/startpage2_1	ok
+Print/endpage2_1	1 00000000
+Print/end2	1 00000000
+Print/two	absent
+Print/start0	1 0000007a
+Print/startpage0_0	ok
+Print/abort	1 00000000
+Print/aborted	absent
+Print/endpage_idle	-1 00000057
+Print/enddoc_idle	1 deadbeef
+Print/abort_idle	1 deadbeef
+Print/startpage_idle	-1 00000006
+Print/mode_copy	1
+Print/forms_short	0 0000007a
+Print/forms	1 deadbeef
+Print/forms_count	174
+Print/cap_01	77059 deadbeef
+Print/cap_02	84 deadbeef
+Print/cap_03	84 deadbeef
+Print/cap_04	55706108 deadbeef
+Print/cap_05	850011090 deadbeef
+Print/cap_06	0 deadbeef
+Print/cap_07	0 deadbeef
+Print/cap_08	220 deadbeef
+Print/cap_09	5208 deadbeef
+Print/cap_10	1025 deadbeef
+Print/cap_11	1539 deadbeef
+Print/cap_12	0 deadbeef
+Print/cap_13	1 deadbeef
+Print/cap_14	0 deadbeef
+Print/cap_15	0 deadbeef
+Print/cap_16	84 deadbeef
+Print/cap_17	90 deadbeef
+Print/cap_18	1 deadbeef
+Print/cap_19	-1 deadbeef
+Print/cap_20	-1 deadbeef
+Print/cap_21	-1 deadbeef
+Print/cap_22	0 deadbeef
+Print/cap_23	-1 deadbeef
+Print/cap_24	-1 deadbeef
+Print/cap_25	0 deadbeef
+Print/cap_26	-1 deadbeef
+Print/cap_27	-1 deadbeef
+Print/cap_28	-1 deadbeef
+Print/cap_29	1 deadbeef
+Print/cap_30	0 deadbeef
+Print/cap_31	-1 deadbeef
+Print/cap_32	1 deadbeef
+Print/cap_33	0 deadbeef
+Print/cap_34	0 deadbeef
+Print/cap_35	0 deadbeef
+Print/paper_00	1 2159 2794
+Print/paper_01	3 2794 4318
+Print/paper_02	5 2159 3556
+Print/paper_03	6 1397 2159
+Print/paper_04	7 1841 2667
+Print/paper_05	8 2970 4200
+Print/paper_06	9 2100 2970
+Print/paper_07	11 1480 2100
+Print/paper_08	12 2570 3640
+Print/paper_09	13 1820 2570
+Print/paper_10	19 984 2254
+Print/paper_11	20 1047 2413
+Print/paper_12	24 4318 5588
+Print/paper_13	25 5588 8636
+Print/paper_14	26 8636 11176
+Print/paper_15	27 1100 2200
+Print/paper_16	28 1620 2290
+Print/paper_17	30 2290 3240
+Print/paper_18	34 1760 2500
+Print/paper_19	37 984 1905
+Print/paper_20	43 1000 1480
+Print/paper_21	66 4200 5940
+Print/paper_22	70 1050 1480
+Print/paper_23	71 2400 3320
+Print/paper_24	72 2160 2770
+Print/paper_25	73 1200 2350
+Print/paper_26	74 900 2050
+Print/paper_27	91 1050 2350
+Print/paper_28	119 7112 10160
+Print/paper_29	120 2286 3048
+Print/paper_30	121 3048 4572
+Print/paper_31	122 4572 6096
+Print/paper_32	123 6096 9144
+Print/paper_33	124 7620 10668
+Print/paper_34	125 9144 12192
+Print/paper_35	126 508 889
+Print/paper_36	127 550 850
+Print/paper_37	128 550 910
+Print/paper_38	129 3556 4318
+Print/paper_39	130 889 1270
+Print/paper_40	131 900 2250
+Print/paper_41	132 1970 2670
+Print/paper_42	133 1900 2400
+Print/paper_43	134 1190 1970
+Print/paper_44	135 890 1190
+Print/paper_45	136 762 1270
+Print/paper_46	137 1270 2032
+Print/paper_47	138 3302 4826
+Print/paper_48	139 2540 3048
+Print/paper_49	140 1016 1016
+Print/paper_50	141 1270 1270
+Print/paper_51	142 890 890
+Print/paper_52	143 2540 3810
+Print/paper_53	144 1140 1620
+Print/paper_54	145 1200 1760
+Print/paper_55	146 3048 4064
+Print/paper_56	147 3302 5588
+Print/paper_57	148 1420 2050
+Print/paper_58	149 4064 5080
+Print/paper_59	150 4318 6096
+Print/paper_60	151 4572 5588
+Print/paper_61	152 5080 7620
+Print/paper_62	153 2150 3450
+Print/paper_63	154 2500 3530
+Print/paper_64	155 2570 3640
+Print/paper_65	156 3000 9000
+Print/paper_66	157 7620 10160
+Print/paper_67	158 3240 4580
+Print/paper_68	159 3530 5000
+Print/paper_69	160 3640 5150
+Print/paper_70	161 4580 6480
+Print/paper_71	162 5000 7070
+Print/paper_72	163 5150 7280
+Print/paper_73	164 6480 9170
+Print/paper_74	165 7070 10000
+Print/paper_75	166 9170 12970
+Print/paper_76	167 980 1480
+Print/paper_77	168 540 860
+Print/paper_78	169 8410 11890
+Print/paper_79	170 5940 8410
+Print/paper_80	171 980 1900
+Print/paper_81	172 1016 1524
+Print/paper_82	173 1270 1778
+Print/paper_83	174 2032 2540
+Print/portrait	0
+Print/setabort	1 deadbeef
+Print/queryband	1 deadbeef
+Print/sample_0	start failed
+Print/sample_1	start failed
+Print/sample_2	start failed
+Print/sample_3	start failed
+Print/sample_4	start failed
+Print/sample_5	start failed
+Print/sample_6	start failed
+Print/sample_7	start failed
+Print/sample_8	start failed
+Print/sample_9	start failed
+Print/sample_10	start failed
+Print/sample_11	start failed
+Print/sample_12	start failed
+Print/sample_13	start failed
+Print/sample_14	start failed
+Print/sample_15	start failed
+Print/sample_16	start failed
+Print/sample_17	start failed
+Print/sample_18	start failed
+Print/sample_19	start failed
+Print/sample_20	start failed
+Print/sample_21	start failed
+Print/sample_22	start failed
+Print/sample_23	start failed
+Print/sample_24	start failed
+Print/sample_25	start failed
+Print/sample_26	start failed
+Print/sample_27	start failed
+Print/sample_28	start failed
+Print/sample_29	start failed
+Print/sample_30	start failed
+Print/sample_31	start failed
+Print/sample_32	start failed
+Print/sample_33	start failed
+Print/sample_34	start failed
+Print/sample_35	start failed
+Print/sample_36	start failed
+Print/sample_37	start failed
+Print/sample_38	start failed
+Print/sample_39	start failed
+Print/sample_40	start failed
+Print/sample_41	start failed
+Print/sample_42	start failed
+Print/sample_43	start failed
+Print/sample_44	start failed
+Print/sample_45	start failed
+Print/sample_46	start failed
+Print/sample_47	start failed
+Print/sample_48	start failed
+Print/sample_49	start failed
+Print/sample_50	start failed
+Print/sample_51	start failed
+Print/sample_52	start failed
+Print/sample_53	start failed
+Print/sample_54	start failed
+Print/sample_55	start failed
+Print/sample_56	start failed
+Print/sample_57	start failed
+Print/sample_58	start failed
+Print/sample_59	start failed
+Print/sample_60	start failed
+Print/sample_61	start failed
+Print/abort_calls	0

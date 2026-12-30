@@ -84,6 +84,43 @@ fn duplicate(calls: &Arc<TestCalls>, source: Handle, to: Option<&mut Handle>) {
     assert_eq!(call(calls, "NtDuplicateObject", &arguments), Status::SUCCESS);
 }
 
+/// 文档「ZwCreateKey」的 Disposition 可省，「OBJECT_ATTRIBUTES」的 SecurityDescriptor
+/// 只给新对象。用受保护的空 DACL 建键，再给不同的 DACL 开同一把，两次都应读回第一份。
+#[test]
+fn key_descriptor_does_not_depend_on_disposition() {
+    let calls = calls();
+    let parent = key(&calls, PATH);
+    let (e, rang) = event(&calls);
+    // 文档「SECURITY_DESCRIPTOR_RELATIVE」「ACL」：DACL 在第 20 字节，长 8，无 ACE。
+    const READ_CONTROL: u64 = 0x2_0000;
+    let empty = [0x9004_0001u32, 0, 0, 0, 20, 0x0008_0002, 0];
+    let null = [0x9004_0001u32, 0, 0, 0, 0];
+    for (part, report) in [("有", true), ("无", false)] {
+        let text = wide(part);
+        let name = string(&text);
+        arm(&calls, parent, e, NAME, false);
+        for (descriptor, expected) in [(&empty[..], 1), (&null[..], 2)] {
+            let attributes = [48, parent as u64, name.as_ptr() as u64, 0x40, descriptor.as_ptr() as u64, 0];
+            let mut handle: Handle = 0;
+            let mut disposition = 0u32;
+            let at = if report { &raw mut disposition as u64 } else { 0 };
+            let args = [&raw mut handle as u64, READ_CONTROL, attributes.as_ptr() as u64, 0, 0, 0, at];
+            assert_eq!(call(&calls, "NtCreateKey", &args), Status::SUCCESS);
+            assert_eq!(disposition, if report { expected } else { 0 });
+            assert_eq!(rang.take(), expected == 1);
+            let mut got = [0u32; 128];
+            let mut size = 0u32;
+            let args = [handle as u64, 4, got.as_mut_ptr() as u64, size_of_val(&got) as u64, &raw mut size as u64];
+            assert_eq!(call(&calls, "NtQuerySecurityObject", &args), Status::SUCCESS);
+            assert_eq!(size as usize, size_of_val(&empty), "要求返回处置={report}，第 {expected} 次");
+            assert_eq!(got[..empty.len()], empty);
+            assert_eq!(close(&calls, handle), Status::SUCCESS);
+        }
+    }
+    close(&calls, parent);
+    close(&calls, e);
+}
+
 /// 句柄的低两位是程序做记号用的（NtClose/low_bits）：登记、关时带不带都是同一个。
 /// 关了再打开（号常常是同一个）从头来，不接着上一次的条件
 #[test]
@@ -309,4 +346,396 @@ fn closing_never_rings_a_newer_opening() {
         stop.store(true, Ordering::Relaxed);
         assert_eq!(wrong, 0, "两万回里没人动过却响了的");
     });
+}
+
+/// ADR 0198、0200 和 Server 2025 的 NtQueryValueKey、NtEnumerateValueKey：
+/// 三种摆法都先报全长。逐字节缩短缓冲区，核对原来只交固定头的界限和末尾哨兵。
+#[test]
+fn value_buffers_keep_the_full_length() {
+    let calls = calls();
+    let k = key(&calls, PATH);
+    set(&calls, k, 0x1234_5678);
+    let text = wide("V");
+    let name = string(&text);
+    for (op, which) in [("NtQueryValueKey", name.as_ptr() as u64), ("NtEnumerateValueKey", 0)] {
+        for (class, fixed, total) in [(0, 12, 14), (1, 20, 28), (2, 12, 16)] {
+            let mut full = [0u8; 32];
+            full[4] = 4;
+            match class {
+                0 => full[8..14].copy_from_slice(&[2, 0, 0, 0, b'v', 0]),
+                1 => {
+                    full[8] = 24;
+                    full[12] = 4;
+                    full[16] = 2;
+                    full[20] = b'v';
+                    full[24..28].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+                }
+                _ => {
+                    full[8] = 4;
+                    full[12..16].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+                }
+            }
+            for size in 0..=total + 1 {
+                let mut need = 99u32;
+                let mut output = [0xccu8; 32];
+                let buffer = if size == 0 { 0 } else { output.as_mut_ptr() as u64 };
+                let args = [k as u64, which, class, buffer, JUNK | size as u64, &raw mut need as u64];
+                let (status, written) = if size < fixed {
+                    (Status::BUFFER_TOO_SMALL, 0)
+                } else if size < total {
+                    (Status::BUFFER_OVERFLOW, fixed)
+                } else {
+                    (Status::SUCCESS, total)
+                };
+                assert_eq!(call(&calls, op, &args), status, "{op} {class} {size}");
+                assert_eq!(need as usize, total);
+                assert_eq!(output[..written], full[..written]);
+                assert!(output[written..].iter().all(|&b| b == 0xcc));
+            }
+        }
+    }
+}
+
+/// 从底座入口量，不计建键、写值、准备参数和预热。单线程，输出每次调用的纳秒数。
+#[test]
+#[ignore = "手动量注册表短答和完整读取，用 --release"]
+fn value_buffer_cost() {
+    let calls = calls();
+    let k = key(&calls, PATH);
+    let text = wide("v");
+    let name = string(&text);
+    let at = name.as_ptr() as u64;
+    let ask = calls.clone().by_number([(1, "NtQueryValueKey".into()), (2, "NtEnumerateValueKey".into())].into());
+    for (size, count) in [(4, 50000), (65536, 4000), (1048576, 256)] {
+        let data = vec![0x5au8; size];
+        let args = [k as u64, at, 0, 3, data.as_ptr() as u64, size as u64];
+        assert_eq!(call(&calls, "NtSetValueKey", &args), Status::SUCCESS);
+        let mut out = vec![0u8; size + 24];
+        for (id, class, capacity, expected) in [
+            (1, 2, 0, Status::BUFFER_TOO_SMALL),
+            (1, 2, 12, Status::BUFFER_OVERFLOW),
+            (1, 2, size + 12, Status::SUCCESS),
+            (2, 1, 20, Status::BUFFER_OVERFLOW),
+            (2, 1, size + 24, Status::SUCCESS),
+        ] {
+            let mut need = 0u32;
+            let which = if id == 1 { at } else { 0 };
+            let args = [k as u64, which, class, out.as_mut_ptr() as u64, capacity as u64, &raw mut need as u64];
+            // 安全：六个参数和指向的缓冲区始终有效，问完才读。
+            let run = || Status(ask(id, unsafe { Arguments::new(args.as_ptr()) }));
+            for _ in 0..32 {
+                assert_eq!(run(), expected);
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..count {
+                assert_eq!(run(), expected);
+            }
+            let ns = start.elapsed().as_nanos() / count;
+            assert_eq!(need as usize, size + if class == 2 { 12 } else { 24 });
+            println!("value {size} {id} {capacity} {ns}");
+        }
+    }
+}
+
+/// 共用写回规则的另两个入口。Server 2025 的 NtEnumerateKey/basic_short、basic_header_only、
+/// NtQueryKey/basic_header_only 和 NtEnumerateValueKey/no_values（没找到不写所需长度）。
+#[test]
+fn key_buffers_still_return_the_whole_length() {
+    let calls = calls();
+    let parent = key(&calls, PATH) as u64;
+    let child = key(&calls, &format!(r"{PATH}\A")) as u64;
+    let mut output = [0xccu8; 20];
+    let buffer = output.as_mut_ptr() as u64;
+    let mut need = 0x99u32;
+    let at = &raw mut need as u64;
+    assert_eq!(call(&calls, "NtEnumerateValueKey", &[child, 0, 0, buffer, 16, at]), Status::NO_MORE_ENTRIES);
+    assert_eq!(need, 0x99);
+    assert_eq!(call(&calls, "NtEnumerateKey", &[parent, 0, 0, buffer, 15, at]), Status::BUFFER_TOO_SMALL);
+    assert_eq!(need, 18);
+    assert_eq!(output, [0xcc; 20]);
+    for (op, args) in
+        [("NtEnumerateKey", &[parent, 0, 0, buffer, 16, at][..]), ("NtQueryKey", &[child, 0, buffer, 16, at][..])]
+    {
+        need = 0x99;
+        output.fill(0xcc);
+        assert_eq!(call(&calls, op, args), Status::BUFFER_OVERFLOW);
+        assert_eq!(need, 18);
+        assert_eq!(output[12..], [2, 0, 0, 0, 0xcc, 0xcc, 0xcc, 0xcc]);
+    }
+}
+
+/// q_regenum.h 的 full、full_short、cached：从另一个句柄改最长的值，原句柄和上级列举要一起跟着变。
+#[test]
+fn value_sizes_across_handles() {
+    let calls = calls();
+    let parent = key(&calls, PATH) as u64;
+    let path = format!(r"{PATH}\Sizes");
+    let read = key(&calls, &path) as u64;
+    let write = key(&calls, &path) as u64;
+    let put = |name: &str, data: &[u8]| {
+        let text = wide(name);
+        let name = string(&text);
+        let args = [write, name.as_ptr() as u64, 0, 3, data.as_ptr() as u64, data.len() as u64];
+        assert_eq!(call(&calls, "NtSetValueKey", &args), Status::SUCCESS);
+    };
+    for i in 0..64 {
+        put(&format!("v{i:02}"), &[1; 3]);
+    }
+    let check = |expected: [u32; 3]| {
+        let mut out = [0xcccc_ccccu32; 12];
+        let buf = out.as_mut_ptr() as u64;
+        let mut need = 0u32;
+        let at = &raw mut need as u64;
+        assert_eq!(call(&calls, "NtQueryKey", &[read, 2, buf, 43, at]), Status::BUFFER_TOO_SMALL);
+        assert_eq!(need, 44);
+        assert_eq!(out, [0xcccc_cccc; 12]);
+        assert_eq!(call(&calls, "NtQueryKey", &[read, 4, buf, 48, at]), Status::SUCCESS);
+        assert_eq!(need, 40);
+        assert_eq!(out[5..8], expected);
+        assert_eq!(call(&calls, "NtEnumerateKey", &[parent, 0, 2, buf, 48, at]), Status::SUCCESS);
+        assert_eq!(need, 44);
+        assert_eq!(out[8..11], expected);
+        assert_eq!(out[11], 0xcccc_cccc);
+    };
+    check([64, 6, 3]);
+    put("Longer", &[0; 37]);
+    check([65, 12, 37]);
+    put("longer", &[2]);
+    check([65, 12, 3]);
+    let text = wide("LONGER");
+    let name = string(&text);
+    assert_eq!(call(&calls, "NtDeleteValueKey", &[write, name.as_ptr() as u64]), Status::SUCCESS);
+    check([64, 6, 3]);
+}
+
+fn child_with_class(calls: &Arc<TestCalls>, parent: u64, letter: &str, kind: &str) -> Handle {
+    let (letter, kind) = (wide(letter), wide(kind));
+    let (name, class) = (string(&letter), string(&kind));
+    let attributes = [48, parent, name.as_ptr() as u64, 0x40, 0, 0];
+    let mut child: Handle = 0;
+    let args = [&raw mut child as u64, KEY_ALL_ACCESS, attributes.as_ptr() as u64, 0, class.as_ptr() as u64, 0, 0];
+    assert_eq!(call(calls, "NtCreateKey", &args), Status::SUCCESS);
+    child
+}
+
+/// q_regenum.h 的 cached、full、full_short 和 regshare.c 的 renamed_*：
+/// 一把句柄查，另一把建子键。改名和删除后先查第 4 类，再从上级列第 2 类。
+#[test]
+fn child_sizes_across_handles() {
+    let calls = calls();
+    let top = key(&calls, PATH) as u64;
+    let path = format!(r"{PATH}\Sizes");
+    let read = key(&calls, &path) as u64;
+    let write = key(&calls, &path) as u64;
+    let check = |count, name, class| {
+        let mut out = [0xcccc_ccccu32; 12];
+        let buf = out.as_mut_ptr() as u64;
+        let mut need = 0u32;
+        let at = &raw mut need as u64;
+        assert_eq!(call(&calls, "NtQueryKey", &[read, 4, buf, 40, at]), Status::SUCCESS);
+        assert_eq!(need, 40);
+        assert_eq!(out[3..5], [count, name]);
+        let before = out;
+        assert_eq!(call(&calls, "NtEnumerateKey", &[top, 0, 2, buf, 43, at]), Status::BUFFER_TOO_SMALL);
+        assert_eq!(need, 44);
+        assert_eq!(out, before);
+        assert_eq!(call(&calls, "NtEnumerateKey", &[top, 0, 2, buf, 48, at]), Status::SUCCESS);
+        assert_eq!(need, 44);
+        assert_eq!(out[5..8], [count, name, class]);
+        assert_eq!(out[11], 0xcccc_cccc);
+    };
+    check(0, 0, 0);
+    let a = child_with_class(&calls, write, "abcd", "K") as u64;
+    let b = child_with_class(&calls, write, "B", "类😀") as u64;
+    check(2, 8, 6);
+    let text = wide("字");
+    let name = string(&text);
+    assert_eq!(call(&calls, "NtRenameKey", &[a, name.as_ptr() as u64]), Status::SUCCESS);
+    check(2, 2, 6);
+    assert_eq!(call(&calls, "NtDeleteKey", &[b]), Status::SUCCESS);
+    check(1, 2, 2);
+    assert_eq!(call(&calls, "NtDeleteKey", &[a]), Status::SUCCESS);
+    check(0, 0, 0);
+}
+
+/// ADR 0200、Server 2025 的 basic、node、node_name_cut。两入口逐字节挪动边界，
+/// 核对名字、类名、对齐空隙和没写的尾巴。另用原实现对照无类名和非 ASCII 的摆法。
+#[test]
+fn key_name_buffers() {
+    for (letter, kind) in [("A", "Kc"), ("子键", "类"), ("甲乙丙", "")] {
+        let calls = calls();
+        let parent = key(&calls, PATH) as u64;
+        let child = child_with_class(&calls, parent, letter, kind) as u64;
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        let name = utf16(letter);
+        let class = utf16(kind);
+        let mut time = None;
+        for (info, fixed) in [(0, 16), (1, 24)] {
+            let mut expected = vec![0u8; fixed];
+            if info == 1 {
+                let offset = if class.is_empty() { u32::MAX } else { 28 };
+                expected[12..16].copy_from_slice(&offset.to_le_bytes());
+                expected[16..20].copy_from_slice(&(class.len() as u32).to_le_bytes());
+            }
+            expected[fixed - 4..].copy_from_slice(&(name.len() as u32).to_le_bytes());
+            expected.extend_from_slice(&name);
+            if info == 1 && !class.is_empty() {
+                expected.resize(28, 0);
+                expected.extend_from_slice(&class);
+            }
+            for size in 0..=expected.len() + 1 {
+                let (status, written) = if size < fixed {
+                    (Status::BUFFER_TOO_SMALL, 0)
+                } else if size < expected.len() {
+                    (Status::BUFFER_OVERFLOW, fixed)
+                } else {
+                    (Status::SUCCESS, expected.len())
+                };
+                let mut output = [0x99u8; 40];
+                let buffer = output.as_mut_ptr() as u64;
+                let mut need = 0x99u32;
+                let at = &raw mut need as u64;
+                let length = JUNK | size as u64;
+                for (op, args) in [
+                    ("NtQueryKey", &[child, info, buffer, length, at][..]),
+                    ("NtEnumerateKey", &[parent, 0, info, buffer, length, at][..]),
+                ] {
+                    output.fill(0x99);
+                    need = 0x99;
+                    assert_eq!(call(&calls, op, args), status, "{op} {info} {size}");
+                    assert_eq!(need as usize, expected.len());
+                    if written > 0 {
+                        assert_eq!(&output[..8], time.get_or_insert_with(|| output[..8].to_vec()));
+                        assert_eq!(output[8..written], expected[8..written]);
+                    }
+                    assert!(output[written..].iter().all(|&b| b == 0x99));
+                }
+            }
+        }
+    }
+}
+
+/// ADR 0200。计入分派、查句柄、拼答案和写回。建键、准备参数和预热在计时外。
+#[test]
+#[ignore = "手动量查键名和列子键，用 --release"]
+fn key_name_cost() {
+    let calls = calls();
+    let parent = key(&calls, PATH) as u64;
+    let ask = calls.clone().by_number([(1, "NtQueryKey".into()), (2, "NtEnumerateKey".into())].into());
+    for (index, name, class) in [(0, "Components".to_string(), ""), (1, "插件".repeat(63) + "甲", "类别")] {
+        let child = child_with_class(&calls, parent, &name, class) as u64;
+        let bytes: Vec<_> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for (info, fixed) in [(0, 16usize), (1, 24)] {
+            let mut total = fixed + bytes.len();
+            if info == 1 && !class.is_empty() {
+                total = total.next_multiple_of(4) + wide(class).len() * 2;
+            }
+            for (size, expected) in [(0, Status::BUFFER_TOO_SMALL), (total, Status::SUCCESS)] {
+                let mut output = [0x99u8; 320];
+                let buffer = output.as_mut_ptr() as u64;
+                let mut need = 0x99u32;
+                let at = &raw mut need as u64;
+                for (op, args) in [
+                    (1, &[child, info, buffer, size as u64, at][..]),
+                    (2, &[parent, index, info, buffer, size as u64, at][..]),
+                ] {
+                    output.fill(0x99);
+                    need = 0x99;
+                    // 安全：完整参数和两块输出在调用期间都有效。
+                    let run = || Status(ask(op, unsafe { Arguments::new(args.as_ptr()) }));
+                    for _ in 0..32 {
+                        assert_eq!(run(), expected);
+                    }
+                    let start = std::time::Instant::now();
+                    for _ in 0..50000 {
+                        assert_eq!(run(), expected);
+                    }
+                    let ns = start.elapsed().as_nanos() / 50000;
+                    assert_eq!(need as usize, total);
+                    if size != 0 {
+                        assert_eq!(&output[fixed..fixed + bytes.len()], bytes);
+                    }
+                    assert!(output[size..].iter().all(|&b| b == 0x99));
+                    println!("keyname {index} {op} {info} {size} {ns}");
+                }
+            }
+        }
+    }
+}
+
+/// q_regenum.h 的 NtQueryKey/name 和 name_header_only：第 3 类要从根起的名字，头占四字节。
+/// 也和原实现逐字节对照奇数容量、代理对和超过 256 个 UTF-16 单元的路径。
+#[test]
+fn key_path_buffers() {
+    let calls = calls();
+    let mut handle = key(&calls, PATH);
+    let mut path = String::from(r"\REGISTRY\MACHINE\SOFTWARE\KeainieWatch");
+    for part in ["组件📁", &"甲".repeat(127), &"乙".repeat(127)] {
+        handle = child_with_class(&calls, handle as u64, part, "");
+        path.push('\\');
+        path.push_str(part);
+        let name: Vec<_> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut expected = (name.len() as u32).to_le_bytes().to_vec();
+        expected.extend_from_slice(&name);
+        for size in 0..=expected.len() + 1 {
+            let (status, written) = if size < 4 {
+                (Status::BUFFER_TOO_SMALL, 0)
+            } else if size < expected.len() {
+                (Status::BUFFER_OVERFLOW, 4)
+            } else {
+                (Status::SUCCESS, expected.len())
+            };
+            let mut output = vec![0x99; expected.len() + 2];
+            let mut need = 0x99u32;
+            let args = [handle as u64, 3, output.as_mut_ptr() as u64, JUNK | size as u64, &raw mut need as u64];
+            assert_eq!(call(&calls, "NtQueryKey", &args), status, "{size}");
+            assert_eq!(need as usize, expected.len());
+            assert_eq!(output[..written], expected[..written]);
+            assert!(output[written..].iter().all(|&b| b == 0x99));
+        }
+    }
+}
+
+/// ADR 0200。和 key_name_cost 同一入口，另量只给第 3 类固定头、少一字节和跨多层的名字。
+#[test]
+#[ignore = "手动量查注册表整条路径，用 --release"]
+fn key_path_cost() {
+    let calls = calls();
+    let ask = calls.clone().by_number([(1, "NtQueryKey".into())].into());
+    let mut handle = key(&calls, PATH);
+    let mut path = String::from(r"\REGISTRY\MACHINE\SOFTWARE\KeainieWatch");
+    for part in ["Components", &"插件".repeat(60), &"类别".repeat(60), &"长名".repeat(120)] {
+        handle = child_with_class(&calls, handle as u64, part, "");
+        path.push('\\');
+        path.push_str(part);
+        let name: Vec<_> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let total = 4 + name.len();
+        // 补丁 0020 的合并类注册表先给 512 个 WCHAR。
+        for size in [0, 4, total - 1, total, 1024] {
+            let mut output = vec![0x99u8; total.max(size) + 1];
+            let mut need = 0u32;
+            let args = [handle as u64, 3, output.as_mut_ptr() as u64, size as u64, &raw mut need as u64];
+            let expected = match size {
+                0 => Status::BUFFER_TOO_SMALL,
+                n if n >= total => Status::SUCCESS,
+                _ => Status::BUFFER_OVERFLOW,
+            };
+            // 安全：五个参数和两块输出在整个循环里都有效。
+            let run = || Status(ask(1, unsafe { Arguments::new(args.as_ptr()) }));
+            for _ in 0..32 {
+                assert_eq!(run(), expected);
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..50000 {
+                assert_eq!(run(), expected);
+            }
+            let ns = start.elapsed().as_nanos() / 50000;
+            assert_eq!(need as usize, total);
+            if size >= total {
+                assert_eq!(output[4..total], name);
+            }
+            assert_eq!(output[total], 0x99);
+            println!("keypath {total} {size} {ns}");
+        }
+    }
 }

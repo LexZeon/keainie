@@ -1,0 +1,307 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 CopyFile2、COPYFILE2_MESSAGE、COPYFILE2_MESSAGE_ACTION。见 docs/research/copy2.md（B209）。
+普通文件按流和块回报进度，取消时核对目标再清理，停止时保留已写的部分。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -633,17 +633,103 @@
+     CloseHandle( current );
+ }
+
++/* 微软 COPYFILE2_MESSAGE、COPYFILE2_MESSAGE_ACTION。缺省流从 1 数，块从 0 数。
++ * 每次调用单独记账，回调可再进 CopyFile2。只把写成功的字节算进进度。 */
++struct copy2_progress
++{
++    PCOPYFILE2_PROGRESS_ROUTINE notify;
++    void *context;
++    HANDLE source, dest;
++    ULONGLONG total, copied, chunk;
++    DWORD size;
++};
++
++static COPYFILE2_MESSAGE_ACTION copy2_message( struct copy2_progress *p, COPYFILE2_MESSAGE_TYPE type )
++{
++    COPYFILE2_MESSAGE msg = {0};
++    COPYFILE2_MESSAGE_ACTION action;
++
++    if (!p->notify) return COPYFILE2_PROGRESS_CONTINUE;
++    msg.Type = type;
++    switch (type)
++    {
++    case COPYFILE2_CALLBACK_STREAM_STARTED:
++        msg.Info.StreamStarted.dwStreamNumber = 1;
++        msg.Info.StreamStarted.hSourceFile = p->source;
++        msg.Info.StreamStarted.hDestinationFile = p->dest;
++        msg.Info.StreamStarted.uliStreamSize.QuadPart = p->total;
++        msg.Info.StreamStarted.uliTotalFileSize.QuadPart = p->total;
++        break;
++    case COPYFILE2_CALLBACK_CHUNK_STARTED:
++        msg.Info.ChunkStarted.dwStreamNumber = 1;
++        msg.Info.ChunkStarted.hSourceFile = p->source;
++        msg.Info.ChunkStarted.hDestinationFile = p->dest;
++        msg.Info.ChunkStarted.uliChunkNumber.QuadPart = p->chunk;
++        msg.Info.ChunkStarted.uliChunkSize.QuadPart = p->size;
++        msg.Info.ChunkStarted.uliStreamSize.QuadPart = p->total;
++        msg.Info.ChunkStarted.uliTotalFileSize.QuadPart = p->total;
++        break;
++    case COPYFILE2_CALLBACK_CHUNK_FINISHED:
++        msg.Info.ChunkFinished.dwStreamNumber = 1;
++        msg.Info.ChunkFinished.hSourceFile = p->source;
++        msg.Info.ChunkFinished.hDestinationFile = p->dest;
++        msg.Info.ChunkFinished.uliChunkNumber.QuadPart = p->chunk;
++        msg.Info.ChunkFinished.uliChunkSize.QuadPart = p->size;
++        msg.Info.ChunkFinished.uliStreamSize.QuadPart = p->total;
++        msg.Info.ChunkFinished.uliStreamBytesTransferred.QuadPart = p->copied;
++        msg.Info.ChunkFinished.uliTotalFileSize.QuadPart = p->total;
++        msg.Info.ChunkFinished.uliTotalBytesTransferred.QuadPart = p->copied;
++        break;
++    case COPYFILE2_CALLBACK_STREAM_FINISHED:
++        msg.Info.StreamFinished.dwStreamNumber = 1;
++        msg.Info.StreamFinished.hSourceFile = p->source;
++        msg.Info.StreamFinished.hDestinationFile = p->dest;
++        msg.Info.StreamFinished.uliStreamSize.QuadPart = p->total;
++        msg.Info.StreamFinished.uliStreamBytesTransferred.QuadPart = p->copied;
++        msg.Info.StreamFinished.uliTotalFileSize.QuadPart = p->total;
++        msg.Info.StreamFinished.uliTotalBytesTransferred.QuadPart = p->copied;
++        break;
++    default:
++        return COPYFILE2_PROGRESS_CONTINUE;
++    }
++    action = p->notify( &msg, p->context );
++    if (action == COPYFILE2_PROGRESS_QUIET) p->notify = NULL;
++    if (action == COPYFILE2_PROGRESS_CANCEL || action == COPYFILE2_PROGRESS_STOP) return action;
++    /* 微软 CopyFile2ProgressRoutine。已经复制完时请求暂停仍算成功。 */
++    if (action == COPYFILE2_PROGRESS_PAUSE && p->copied < p->total) return action;
++    return COPYFILE2_PROGRESS_CONTINUE;
++}
++
++/* 微软 COPYFILE2_COPY_PHASE 和 COPYFILE2_MESSAGE.Error。回调可能改 LastError。 */
++static void copy2_error( struct copy2_progress *p, COPYFILE2_COPY_PHASE phase, DWORD error )
++{
++    COPYFILE2_MESSAGE msg = {0};
++
++    if (!p || !p->notify) return;
++    msg.Type = COPYFILE2_CALLBACK_ERROR;
++    msg.Info.Error.CopyPhase = phase;
++    msg.Info.Error.dwStreamNumber = 1;
++    msg.Info.Error.hrFailure = HRESULT_FROM_WIN32( error );
++    msg.Info.Error.uliChunkNumber.QuadPart = p->chunk;
++    msg.Info.Error.uliStreamSize.QuadPart = p->total;
++    msg.Info.Error.uliStreamBytesTransferred.QuadPart = p->copied;
++    msg.Info.Error.uliTotalFileSize.QuadPart = p->total;
++    msg.Info.Error.uliTotalBytesTransferred.QuadPart = p->copied;
++    p->notify( &msg, p->context );
++}
++
+ /* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
+  * 每次写完整块再报进度，最后一块也能取消。QUIET 后继续查调用者的取消标志。 */
+ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, DWORD flags, LPPROGRESS_ROUTINE progress,
+-                       void *context, volatile BOOL *cancel, HANDLE move_source )
++                       void *context, volatile BOOL *cancel, HANDLE move_source, struct copy2_progress *copy2 )
+ {
+     static const int buffer_size = 65536;
+-    HANDLE h1, h2;
++    HANDLE h1 = INVALID_HANDLE_VALUE, h2;
++    COPYFILE2_COPY_PHASE phase = COPYFILE2_PHASE_PREPARE_SOURCE;
+     FILE_BASIC_INFORMATION info;
+     IO_STATUS_BLOCK io;
+     DWORD count, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+-    LARGE_INTEGER total, copied = {0};
++    LARGE_INTEGER total = {0}, copied = {0};
+     BOOL ret = FALSE;
+     char *buffer;
+
+@@ -676,54 +762,49 @@
+                            NULL, OPEN_EXISTING, 0, 0 )) == INVALID_HANDLE_VALUE)
+     {
+         WARN("Unable to open source %s\n", debugstr_w(source));
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        return FALSE;
++        goto prepare_failed;
+     }
+
+     if (!set_ntstatus( NtQueryInformationFile( h1, &io, &info, sizeof(info), FileBasicInformation )))
+     {
+         WARN("GetFileInformationByHandle returned error for %s\n", debugstr_w(source));
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        CloseHandle( h1 );
+-        return FALSE;
++        goto prepare_failed;
+     }
+
+     /* 原件若在跨卷改名失败后已经被替换，打开目标以前停下，保住原有目标。 */
+     if (move_source && !move_source_matches( source, move_source, h1 ))
+     {
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        CloseHandle( h1 );
+         SetLastError( ERROR_FILE_NOT_FOUND );
+-        return FALSE;
+-    }
+-
++        goto prepare_failed;
++    }
++
++    if ((progress || copy2) && !GetFileSizeEx( h1, &total )) goto prepare_failed;
++    if (copy2) copy2->total = total.QuadPart;
++    phase = COPYFILE2_PHASE_PREPARE_DEST;
+     if (!(flags & COPY_FILE_FAIL_IF_EXISTS) && copy_name_matches( dest, h1 ))
+     {
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        CloseHandle( h1 );
+         SetLastError( ERROR_SHARING_VIOLATION );
+-        return FALSE;
+-    }
+-
+-    if (progress && !GetFileSizeEx( h1, &total )) error = GetLastError();
+-    else if (cancel && *cancel) error = ERROR_REQUEST_ABORTED;
+-    else error = ERROR_SUCCESS;
+-    if (error)
+-    {
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        CloseHandle( h1 );
+-        SetLastError( error );
+-        return FALSE;
+-    }
+-    if (progress || cancel) share |= FILE_SHARE_DELETE;
++        goto prepare_failed;
++    }
++    if (cancel && *cancel)
++    {
++        error = ERROR_REQUEST_ABORTED;
++        goto close_source;
++    }
++    if (progress || cancel || copy2) share |= FILE_SHARE_DELETE;
+     if ((h2 = CreateFileW( dest, GENERIC_WRITE, share, NULL,
+                            (flags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
+                            info.FileAttributes, h1 )) == INVALID_HANDLE_VALUE)
+     {
+         WARN("Unable to open dest %s\n", debugstr_w(dest));
+-        HeapFree( GetProcessHeap(), 0, buffer );
+-        CloseHandle( h1 );
+-        return FALSE;
++        goto prepare_failed;
++    }
++
++    if (copy2)
++    {
++        copy2->source = h1;
++        copy2->dest = h2;
++        if ((action = copy2_message( copy2, COPYFILE2_CALLBACK_STREAM_STARTED ))) goto interrupted;
+     }
+
+     /* 微软 ReadFile：同步读成功且零字节才是文件尾。读错不能把半份拷贝当成成功。 */
+@@ -740,11 +821,20 @@
+             if (action == PROGRESS_CANCEL || (cancel && *cancel)) goto cancelled;
+             if (action == PROGRESS_QUIET) progress = NULL;
+         }
++        phase = COPYFILE2_PHASE_READ_SOURCE;
+         if (!ReadFile( h1, buffer, buffer_size, &count, NULL )) goto done;
+         if (!count) break;
++        /* 读入缓冲区才知道这块多长，写入前让调用者取消。 */
++        if (copy2)
++        {
++            copy2->size = count;
++            if ((action = copy2_message( copy2, COPYFILE2_CALLBACK_CHUNK_STARTED ))) goto interrupted;
++        }
++        phase = COPYFILE2_PHASE_WRITE_DESTINATION;
+         while (count != 0)
+         {
+             DWORD res;
++            if (cancel && *cancel) goto cancelled;
+             if (!WriteFile( h2, p, count, &res, NULL )) goto done;
+             if (!res)
+             {
+@@ -755,21 +845,52 @@
+             p += res;
+             count -= res;
+         }
++        if (copy2)
++        {
++            copy2->copied = copied.QuadPart;
++            if ((action = copy2_message( copy2, COPYFILE2_CALLBACK_CHUNK_FINISHED ))) goto interrupted;
++            copy2->chunk++;
++        }
+     }
+     if (cancel && *cancel) goto cancelled;
++    if (copy2)
++    {
++        action = copy2_message( copy2, COPYFILE2_CALLBACK_STREAM_FINISHED );
++        if (action == COPYFILE2_PROGRESS_CANCEL || (cancel && *cancel)) goto cancelled;
++        if (action == COPYFILE2_PROGRESS_STOP) goto stopped;
++    }
+     ret = TRUE;
+ done:
+     error = ret ? ERROR_SUCCESS : GetLastError();
++    if (!ret && copy2)
++    {
++        copy2->copied = copied.QuadPart;
++        copy2_error( copy2, phase, error );
++    }
+     /* Maintain the timestamp of source file to destination file and read-only attribute */
+     info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
+     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
+     if (ret && move_source) finish_copy_move( source, dest, move_source, h1, h2, &info, copied.QuadPart );
+ close_files:
++    CloseHandle( h2 );
++close_source:
++    if (h1 != INVALID_HANDLE_VALUE) CloseHandle( h1 );
+     HeapFree( GetProcessHeap(), 0, buffer );
+-    CloseHandle( h1 );
+-    CloseHandle( h2 );
+     SetLastError( error );
+     return ret;
++
++prepare_failed:
++    error = GetLastError();
++    copy2_error( copy2, phase, error );
++    goto close_source;
++
++interrupted:
++    if (action == COPYFILE2_PROGRESS_CANCEL) goto cancelled;
++    /* 微软 COPYFILE2_MESSAGE_ACTION。停止、暂停都只收一次流结束，保留部分文件。
++     * 暂停暂不写续传头，下一次复制仍从头开始。 */
++    copy2_message( copy2, COPYFILE2_CALLBACK_STREAM_FINISHED );
++    error = action == COPYFILE2_PROGRESS_PAUSE ? ERROR_REQUEST_PAUSED : ERROR_REQUEST_ABORTED;
++    goto close_files;
+
+ cancelled:
+     cancel_copy( dest, h2, copied.QuadPart );
+@@ -783,11 +904,15 @@
+  */
+ HRESULT WINAPI CopyFile2( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params )
+ {
+-    if (params && params->pfCancel)
+-        FIXME("pfCancel is not supported\n");
+-    if (params && params->pProgressRoutine)
+-        FIXME("PCOPYFILE2_PROGRESS_ROUTINE is not supported\n");
+-    return copy_file( source, dest, params ? params->dwCopyFlags : 0, NULL, NULL, NULL, NULL )
++    struct copy2_progress progress = {0};
++
++    if (params)
++    {
++        progress.notify = params->pProgressRoutine;
++        progress.context = params->pvCallbackContext;
++    }
++    return copy_file( source, dest, params ? params->dwCopyFlags : 0, NULL, NULL,
++                      params ? params->pfCancel : NULL, NULL, progress.notify ? &progress : NULL )
+            ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+ }
+
+@@ -798,7 +923,7 @@
+ BOOL WINAPI CopyFileExW( const WCHAR *source, const WCHAR *dest, LPPROGRESS_ROUTINE progress,
+                          void *param, BOOL *cancel_ptr, DWORD flags )
+ {
+-    return copy_file( source, dest, flags, progress, param, cancel_ptr, NULL );
++    return copy_file( source, dest, flags, progress, param, cancel_ptr, NULL, NULL );
+ }
+
+
+@@ -2953,7 +3078,7 @@
+     if (status == STATUS_NOT_SAME_DEVICE && (flag & MOVEFILE_COPY_ALLOWED))
+     {
+         DWORD flags = flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS;
+-        BOOL ret = copy_file( source, dest, flags, progress, param, NULL, source_handle );
++        BOOL ret = copy_file( source, dest, flags, progress, param, NULL, source_handle, NULL );
+         DWORD error = GetLastError();
+         NtClose( source_handle );
+         SetLastError( error );

@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt: 宽字符串比较时跳过相同字符，直接折叠 ASCII 大小写
+
+依据 tools/nt-answers/widecase.c 在 Windows Server 2025 的七种区域设置下的答案。
+逐字查区域设置占过列字体时间的三成。遇到不同且含非 ASCII 的一对时才回到原路。
+移自 base/wine-patches/0059-msvcrt-compare-ascii-without-the-locale.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -116,15 +116,55 @@
+ wint_t CDECL towlower(wint_t c)
+ {
+     return _towlower_l(c, NULL);
++}
++
++/* widecase.c：相同字符和两个 ASCII 字符不必查区域设置。
++ * 遇到需要查的一对就停下，把余下的部分交回原来的比较函数。 */
++static BOOL compare_without_locale(const wchar_t **str1, const wchar_t **str2, size_t *n, int *ret)
++{
++    const wchar_t *s1 = *str1, *s2 = *str2;
++    size_t left = *n;
++    wchar_t c1, c2;
++
++    for(*ret = 0; left; left--, s1++, s2++)
++    {
++        c1 = *s1;
++        c2 = *s2;
++        if(c1 == c2)
++        {
++            if(!c1) return TRUE;
++            continue;
++        }
++        if((c1 | c2) >= 0x80)
++        {
++            *str1 = s1;
++            *str2 = s2;
++            *n = left;
++            return FALSE;
++        }
++        if(c1 >= 'A' && c1 <= 'Z') c1 += 'a' - 'A';
++        if(c2 >= 'A' && c2 <= 'Z') c2 += 'a' - 'A';
++        if(c1 != c2)
++        {
++            *ret = c1 - c2;
++            return TRUE;
++        }
++    }
++    return TRUE;
+ }
+ 
+ INT CDECL _wcsicmp_l(const wchar_t *str1, const wchar_t *str2, _locale_t locale)
+ {
+     _locale_tstruct tmp = {0};
++    size_t n = ~(size_t)0;
+     wchar_t c1, c2;
++    int ret;
+ 
+     if(!MSVCRT_CHECK_PMT(str1 != NULL) || !MSVCRT_CHECK_PMT(str2 != NULL))
+         return _NLSCMPERROR;
++
++    if(compare_without_locale(&str1, &str2, &n, &ret))
++        return ret;
+ 
+     if(!locale)
+         locale = get_current_locale_noalloc(&tmp);
+@@ -165,12 +205,16 @@
+ {
+     _locale_tstruct tmp = {0};
+     wchar_t c1, c2;
++    int ret;
+ 
+     if (!n)
+         return 0;
+ 
+     if(!MSVCRT_CHECK_PMT(str1 != NULL) || !MSVCRT_CHECK_PMT(str2 != NULL))
+         return _NLSCMPERROR;
++
++    if(compare_without_locale(&str1, &str2, &n, &ret))
++        return ret;
+ 
+     if(!locale)
+         locale = get_current_locale_noalloc(&tmp);

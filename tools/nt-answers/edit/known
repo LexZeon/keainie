@@ -6,16 +6,20 @@
 #    缺的字（汉字、全角标点、表情）从哪个字体补也不同。
 #    → margin、marginfont 的 vector*、breakwalk 的 raster*、rect 的 *_new、unit 的 font6 和 font7、break 的 amid_*、wide_*、chinese、mixed、emoji
 # 2. 控制符和看不见的字（1–1F、7F、85、AD、2003、200B–200F、3000）量出来多宽、挂不挂在行尾。
-#    → undo 的 width*、items 的 12 和 15、break 的 mark_*、twice_*、blank_*、lines、pairs 的 200b、softbreaks
+#    → undo 的 width*、items 的 12 和 15、break 的 mark_*、twice_*、blank_*、pairs 的 200b、softbreaks
+#    lines 两版遇单独换行、回车和段尾的折点已对齐（0555）。行长和取字数待 lines edges。
 # 3. ScriptBreak：泰文真 Windows 有词典，我们只在空格后断；拿一段字的分析结果去问另一种字，答的不全一样。→ pairs 的 e01、e40、5bf，softbreaks
 # 4. 自带的一版单行框一个字都放不下、又一次放几个时，真 Windows（64 位）自己崩（c0000005），我们照第 6 版答。→ full、sequence 的 crash
 # 5. 自带的一版改过字以后，单独的 \n 旁边那几行真 Windows 有时合不回去，和重新放进去的不一样；我们永远一样。→ sequence、ends
 # 6. 单独的 \r、\r\r\n 中间那个字的位置：真 Windows 有时答 0。→ ends
 # 7. 改了字重折时我们从前一行起，比真的多叫程序的断词函数一两次，断在哪一样。→ breakproc、breakwalk
-# 8. 看不见的窗口：真 Windows 的单行框晚一步才滚，多行框的光标停在原处；我们马上滚、马上放。→ hidden、caret
-# 9. 没有 ES_AUTOVSCROLL 的多行框里，方向键往看不见的那行走，真 Windows 不动。→ scroll
+# 8. 隐藏单行框用 EM_REPLACESEL 时两版都不跟滚，第六版未获焦时在空选区打字也不跟滚（0551）。
+#    hidden 明设真机边距后全对，默认右边距仍差 1 像素。首显、已有选区和回调里改可见性待 hidden steps。
+#    第五版隐藏单行框选字后插入符位置仍不同，影响随后多行框沿用的位置。→ hidden、caret
+# 9. 没有 ES_AUTOVSCROLL 的多行框里，连按五次向下、End、两次退格，真机插入符回到第三行，底座仍在框外。中途选区待 lastpage keys。→ scroll
 # 10. 横着滚的那一步取整，窄框里偶尔差一格。→ scrollmargin
-# 11. 类登记时用一版换进去、建窗口用另一版的编辑框，断词函数拿到哪种字，我们照最后算哪一版。→ breakclass 的 reg*
+# 11. 多行框断词和文字句柄已按建窗版本给（0539）。登记用 A、却把字原样交给 W 地址的四行仍不同：
+#     真机 makeA 两行没建成，makeW 两行断词位置不同。→ breakclass 的 regA infoW
 # 12. 下拉框自己带标题栏、粗边、单浅边（WS_EX_STATICEDGE）：真 Windows 刚建好时里头各块照整个窗口的宽摆，自带的一版还抹掉 WS_EX_WINDOWEDGE；
 #     第 6 版的高不算边框。WS_EX_RIGHT、WS_EX_LEFTSCROLLBAR 的按钮在左边；窄到 4 个点时右边算成负数。→ top、comboitem
 # 13. CBS_SIMPLE 的下拉框 CB_SETITEMHEIGHT(-1) 真 Windows 不改字那块的高，却把整个框越改越矮。→ comboheight 的 s1
@@ -28,11 +32,15 @@
 #     不带销毁的 64 位也崩了 4 段（自带一版的多行框，c0000005）。我们一格不崩，所以这些行对不上。
 #     哪种位数的答案就叫哪种位数的名字；崩得多的那种另拿别的位数的答案再比一遍（small.txt 里 nested 的 -m32、nestedrandom 的 64 位各多一行）。
 #     剩下不一样的：
-#     窗口在通知里销毁以后真的还往下发几条（第 6 版有的编号是 0），我们发得少；
-#     自带的一版单行框滚着的时候按 Delete，父窗口在通知里又选了一段，真的连那一段也删掉，我们不删；
+#     窗口销毁后，多行插字和放不下的回车已补（0545，nested 的 insertgone、around 的 full）；
+#     第五版多行替换在删字通知里销毁、两版单行粘贴截短时销毁已补通知（0547，nested 的 replacegone）。改限长和控件号待 insertid replace；
+#     两版多行框删行后先补齐末页，再报更新（0548，nested 的 scrollcaret、linescroll 1 clear5）。回调里的首行和重选待 lastpage；
+#     横滚后按 Delete，第五版单行框删掉通知里重选的字，第六版多行框撤销删除时放回字再横滚（0546）。未滚、已选中和竖滚待 deleteagain；
 #     多行框贴到一半剪贴板换了内容，真的贴进后来的；单行框要贴的时候主人才改选区，真的删原来那一段、往新的光标放。我们照贴的那一刻；
-#     撤回放字的时候限长又变小、撤回记录又被清掉，真的说还能撤回（nestedrandom 多行框第 2 段第 479 步，三种多行框都是这一步）；
-#     单行框滚到末尾差 1 点；上色时才换的字体，真的头一遍还用旧的画。
+#     撤回放字时限长变小，超限通知里仍能查到回调的插入记录（0549，nestedrandom 多行框第 2 段第 479 步）。
+#     答卷的 1 wrong 是真机和题内模型不一样。接着再撤回哪段字待 undolimit；
+#     单行框滚到末尾差 1 点。WM_PRINTCLIENT 问颜色时换字体，两个多行框和第六版单行框这遍仍用原字体（0550）。
+#     第五版单行框这遍用新字体，最右黑点 92 对 95。第六版单行框缩小或销毁后最右黑点不同。边距和嵌套绘制待 paintfont。
 # 19. nestedanywhere 没有真 Windows 的答案（它自己崩），对的是「一处不错」：每一处往外叫的地方都乱动，字、行表、选区、句柄自己要对得上。
 # 20. shapemarks（在上一层）看的是「不崩、不写出界」那 66 行。别的行是字形的编号、个数和属性：字体不是同一版，真 Windows 还在没有
 #     底字的组合符前面补一个虚线圆圈，我们不补。

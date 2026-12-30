@@ -2,7 +2,7 @@
 //!
 //! 按微软公开的 [MS-SHLLINK] 规范净室实现，只读这几项：文件头（ShellLinkHeader）、LinkInfo 里的本地路径
 //! （LocalBasePath + CommonPathSuffix，有 Unicode 版时用 Unicode 版）、StringData 里的相对路径、工作目录、参数和图标。
-//! 不解析 IDList（壳层的项目标识）和 ExtraData；MSI 的「通告式快捷方式」没有 LinkInfo，读不出目标。
+//! ExtraData 只认单独给目标的 EnvironmentVariableDataBlock。不解析 IDList 和 MSI 的通告式快捷方式。
 //! 文件来自用户下载的东西，属于不可信的数据：每次读都检查边界，读不懂就报错，不会越界或者 panic。
 
 use std::io::Read;
@@ -94,7 +94,7 @@ const IS_UNICODE: u32 = 0x80;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Shortcut {
-    /// 目标的完整 Windows 路径，比如 `C:\Program Files (x86)\Steam\steam.exe`。
+    /// 目标的 Windows 路径。环境块给的变量由调用方按目标环境展开。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// 相对于快捷方式所在文件夹的路径（没有完整路径时用）。
@@ -177,7 +177,50 @@ pub fn parse(data: &[u8]) -> Result<Shortcut> {
         }
         pos = end;
     }
+    // [MS-SHLLINK] 2.1.1、2.5.4。只补没有 IDList、本地路径、相对路径和安装器描述符的情形。
+    // 多种目标冲突时怎么挑，等真机答复，已有路径的处理不变。
+    const HAS_EXP_STRING: u32 = 0x200;
+    const HAS_DARWIN_ID: u32 = 0x1000;
+    let other = HAS_ID_LIST | HAS_LINK_INFO | HAS_RELATIVE_PATH | HAS_DARWIN_ID;
+    if flags & HAS_EXP_STRING != 0 && flags & other == 0 {
+        s.target = environment_target(data.get(pos..).ok_or_else(bad)?);
+    }
     Ok(s)
+}
+
+// [MS-SHLLINK] 2.5、2.5.4。每块开头是含头的长度。固定的两段分别是 260 字节和
+// 260 个 UTF-16 单元。代码页不明时只取纯 ASCII，不能拿替换字符去找另一个程序。
+fn environment_target(mut rest: &[u8]) -> Option<String> {
+    let mut target = None;
+    loop {
+        let size = u32_at(rest, 0)? as usize;
+        if size < 4 {
+            return target;
+        }
+        let block = rest.get(..size)?;
+        rest = rest.get(size..)?;
+        if u32_at(block, 4)? != 0xa000_0001 {
+            continue;
+        }
+        if size != 0x314 || target.is_some() {
+            return None;
+        }
+        let path = if u16_at(block, 268)? != 0 {
+            let units: Vec<_> = block[268..].as_chunks::<2>().0.iter().map(|v| u16::from_le_bytes(*v)).collect();
+            String::from_utf16(&units[..units.iter().position(|v| *v == 0)?]).ok()?
+        } else {
+            let ansi = &block[8..268];
+            let bytes = &ansi[..ansi.iter().position(|b| *b == 0)?];
+            if !bytes.is_ascii() {
+                return None;
+            }
+            std::str::from_utf8(bytes).ok()?.to_owned()
+        };
+        if path.is_empty() || path.chars().any(char::is_control) {
+            return None;
+        }
+        target = Some(path);
+    }
 }
 
 /// LinkInfo 结构里的本地路径：LocalBasePath + CommonPathSuffix。只有网络路径或者读不懂时返回 None。
@@ -394,6 +437,35 @@ mod tests {
         let s = parse(&d).unwrap();
         assert_eq!(s.target.as_deref(), Some(r"D:\游戏\启动.exe"));
         assert_eq!(s.relative_path.as_deref(), Some(r"..\game.exe"));
+    }
+
+    #[test]
+    fn first_hour_extra_data() -> Result<()> {
+        // [MS-SHLLINK] 2.5.4。未知块按长度跳过；ANSI 和 Unicode 各有自己的边界。
+        let mut data = build(None, false, &[], true);
+        data[0x15] |= 2;
+        data.truncate(data.len() - 4);
+        data.extend([8, 0, 0, 0, 42, 0, 0, 0]);
+        let at = data.len();
+        data.extend([0x14, 3, 0, 0, 1, 0, 0, 0xa0]);
+        data.extend(br"%APPDATA%\tool.exe");
+        data.resize(at + 0x314 + 4, 0);
+        assert_eq!(parse(&data)?.target, None);
+        data[0x14] &= !1;
+        data.drain(HEADER_SIZE..HEADER_SIZE + 8);
+        let at = at - 8;
+        assert_eq!(parse(&data)?.target.as_deref(), Some(r"%APPDATA%\tool.exe"));
+        for n in at..data.len() {
+            assert_eq!(parse(&data[..n])?.target, None);
+        }
+        data[at + 268..at + 0x314].fill(65);
+        assert_eq!(parse(&data)?.target, None);
+        data[at + 268..at + 0x314].fill(0);
+        data[at + 8..at + 268].fill(65);
+        assert_eq!(parse(&data)?.target, None);
+        data[at..at + 4].fill(255);
+        assert_eq!(parse(&data)?.target, None);
+        Ok(())
     }
 
     #[test]

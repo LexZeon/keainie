@@ -1,0 +1,212 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 CM_Get_Depth、CM_Get_DevNode_Status、CM_Enumerate_Classes 和 Ex，题 stubtree.c、stubclasses.c（B209）。
+
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -4261,22 +4261,120 @@
+     return ret;
+ }
+ 
+-CONFIGRET WINAPI CM_Get_Parent_Ex(DEVINST *result, DEVINST node, ULONG flags, HMACHINE machine)
++static CONFIGRET get_parent_node(DEVINST *result, DEVINST node)
+ {
+     WCHAR id[MAX_DEVICE_ID_LEN];
+     ULONG size = sizeof(id);
+     DEVPROPTYPE type;
+     CONFIGRET ret;
+ 
+-    if (!result) return CR_INVALID_POINTER;
+-    if (flags) return CR_INVALID_FLAG;
+-    if (machine) return CR_MACHINE_UNAVAILABLE;
+     ret = CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_Parent, &type, id, &size, 0);
+-    if (ret == CR_NO_SUCH_VALUE) return CR_NO_SUCH_DEVNODE;
+     if (ret) return ret;
+     if (type != DEVPROP_TYPE_STRING || size < sizeof(WCHAR) || size % sizeof(WCHAR)
+             || id[size / sizeof(WCHAR) - 1]) return CR_INVALID_DATA;
+     return open_relative(result, node, id);
++}
++
++CONFIGRET WINAPI CM_Get_Parent_Ex(DEVINST *result, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    CONFIGRET ret;
++
++    if (!result) return CR_INVALID_POINTER;
++    if (flags) return CR_INVALID_FLAG;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    ret = get_parent_node(result, node);
++    return ret == CR_NO_SUCH_VALUE ? CR_NO_SUCH_DEVNODE : ret;
++}
++
++/* 微软 CM_Get_Depth、CM_Get_Depth_Ex。根深度为零。只有存在且没有父属性的
++ * 节点才是根，打不开的父设备不能算根。每走到二的幂步记下当前节点，防止成环。 */
++CONFIGRET WINAPI CM_Get_Depth_Ex(ULONG *depth, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    DEVINST mark = node;
++    CONFIGRET ret;
++    ULONG n = 0;
++
++    if (!depth) return CR_INVALID_POINTER;
++    if (flags) return CR_INVALID_FLAG;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    while (!(ret = get_parent_node(&node, node)))
++    {
++        if (node == mark || n == MAXDWORD) return CR_INVALID_DATA;
++        ++n;
++        if (!(n & (n - 1))) mark = node;
++    }
++    if (ret != CR_NO_SUCH_VALUE) return ret;
++    *depth = n;
++    return CR_SUCCESS;
++}
++
++CONFIGRET WINAPI CM_Get_Depth(ULONG *depth, DEVINST node, ULONG flags)
++{
++    return CM_Get_Depth_Ex(depth, node, flags, NULL);
++}
++
++static CONFIGRET devnode_number(DEVINST node, const DEVPROPKEY *key, ULONG *number)
++{
++    ULONG size = sizeof(*number);
++    DEVPROPTYPE type;
++    CONFIGRET ret;
++
++    if ((ret = CM_Get_DevNode_PropertyW(node, key, &type, number, &size, 0))) return ret;
++    if (size != sizeof(*number) || type != DEVPROP_TYPE_UINT32) return CR_INVALID_DATA;
++    return CR_SUCCESS;
++}
++
++/* 微软 CM_Get_DevNode_Status、DEVPKEY_Device_DevNodeStatus、DEVPKEY_Device_ProblemCode。
++ * DN_HAS_PROBLEM 置位时才需要查问题号，两项都读完再交给调用者。 */
++CONFIGRET WINAPI CM_Get_DevNode_Status_Ex(ULONG *status, ULONG *problem, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    ULONG value, code = 0;
++    CONFIGRET ret;
++
++    if (!status || !problem) return CR_INVALID_POINTER;
++    if (flags) return CR_INVALID_FLAG;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    if ((ret = devnode_number(node, &DEVPKEY_Device_DevNodeStatus, &value))) return ret;
++    if ((value & DN_HAS_PROBLEM) && (ret = devnode_number(node, &DEVPKEY_Device_ProblemCode, &code))) return ret;
++    *status = value;
++    *problem = code;
++    return CR_SUCCESS;
++}
++
++CONFIGRET WINAPI CM_Get_DevNode_Status(ULONG *status, ULONG *problem, DEVINST node, ULONG flags)
++{
++    return CM_Get_DevNode_Status_Ex(status, problem, node, flags, NULL);
++}
++
++/* 微软 CM_Enumerate_Classes、SetupDiOpenClassRegKeyExW。按安装类或接口类的
++ * 原序号枚举。无效项也占一个位置，调用者收到 CR_INVALID_DATA 后可继续。 */
++CONFIGRET WINAPI CM_Enumerate_Classes_Ex(ULONG index, GUID *guid, ULONG flags, HMACHINE machine)
++{
++    WCHAR name[40];
++    DWORD size = ARRAY_SIZE(name);
++    HKEY key;
++    LONG status;
++
++    if (!guid) return CR_INVALID_POINTER;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    if (flags > 1) return CR_INVALID_FLAG;
++    /* CM_ENUMERATE_CLASSES_INSTALLER 为 0，CM_ENUMERATE_CLASSES_INTERFACE 为 1。 */
++    key = SetupDiOpenClassRegKeyExW(NULL, KEY_ENUMERATE_SUB_KEYS, flags ? DIOCR_INTERFACE : DIOCR_INSTALLER,
++                                   NULL, NULL);
++    if (key == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? CR_NO_SUCH_VALUE : CR_REGISTRY_ERROR;
++    status = RegEnumKeyExW(key, index, name, &size, NULL, NULL, NULL, NULL);
++    RegCloseKey(key);
++    if (status == ERROR_NO_MORE_ITEMS) return CR_NO_SUCH_VALUE;
++    if (status == ERROR_MORE_DATA) return CR_INVALID_DATA;
++    if (status) return CR_REGISTRY_ERROR;
++    if (size != 38 || name[0] != '{' || name[37] != '}') return CR_INVALID_DATA;
++    name[37] = 0;
++    return UuidFromStringW(name + 1, guid) ? CR_INVALID_DATA : CR_SUCCESS;
++}
++
++CONFIGRET WINAPI CM_Enumerate_Classes(ULONG index, GUID *guid, ULONG flags)
++{
++    return CM_Enumerate_Classes_Ex(index, guid, flags, NULL);
+ }
+ 
+ CONFIGRET WINAPI CM_Get_Parent(DEVINST *result, DEVINST node, ULONG flags)
+--- a/dlls/setupapi/stubs.c
++++ b/dlls/setupapi/stubs.c
+@@ -275,34 +275,6 @@
+ }
+ 
+ /***********************************************************************
+- *      CM_Get_DevNode_Status (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_DevNode_Status(ULONG *status, ULONG *problem, DEVINST dev,
+-                                       ULONG flags)
+-{
+-    return CM_Get_DevNode_Status_Ex(status, problem, dev, flags, NULL);
+-}
+-
+-/***********************************************************************
+- *      CM_Get_DevNode_Status_Ex (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_DevNode_Status_Ex(ULONG *status, ULONG *problem, DEVINST dev,
+-                                          ULONG flags, HMACHINE machine)
+-{
+-    FIXME("%p %p 0x%08lx 0x%08lx %p: stub\n", status, problem, dev, flags, machine);
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *      CM_Enumerate_Classes (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Enumerate_Classes(ULONG index, LPGUID class, ULONG flags)
+-{
+-    FIXME("%lu %p 0x%08lx: stub\n", index, class, flags);
+-    return CR_NO_SUCH_VALUE;
+-}
+-
+-/***********************************************************************
+  *      CM_Get_Class_Registry_PropertyA (SETUPAPI.@)
+  */
+ CONFIGRET WINAPI CM_Get_Class_Registry_PropertyA(LPGUID class, ULONG prop, PULONG regdatatype,
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -39,7 +39,7 @@
+ @ stub CM_Enable_DevNode
+ @ stub CM_Enable_DevNode_Ex
+ @ stdcall CM_Enumerate_Classes(long ptr long)
+-@ stub CM_Enumerate_Classes_Ex
++@ stdcall CM_Enumerate_Classes_Ex(long ptr long ptr)
+ @ stub CM_Enumerate_EnumeratorsA
+ @ stub CM_Enumerate_EnumeratorsW
+ @ stub CM_Enumerate_Enumerators_ExA
+@@ -65,8 +65,8 @@
+ @ stub CM_Get_Class_Name_ExW
+ @ stdcall CM_Get_Class_Registry_PropertyA(ptr long ptr ptr long long ptr)
+ @ stdcall CM_Get_Class_Registry_PropertyW(ptr long ptr ptr long long ptr)
+-@ stub CM_Get_Depth
+-@ stub CM_Get_Depth_Ex
++@ stdcall CM_Get_Depth(ptr long long)
++@ stdcall CM_Get_Depth_Ex(ptr long long ptr)
+ @ stdcall CM_Get_DevNode_PropertyW(long ptr ptr ptr ptr long)
+ @ stdcall CM_Get_DevNode_Property_ExW(long ptr ptr ptr ptr long ptr)
+ @ stdcall CM_Get_DevNode_Registry_PropertyA(long long ptr ptr ptr long)
+--- a/dlls/cfgmgr32/cfgmgr32.spec
++++ b/dlls/cfgmgr32/cfgmgr32.spec
+@@ -29,7 +29,7 @@
+ @ stub CM_Enable_DevNode
+ @ stub CM_Enable_DevNode_Ex
+ @ stdcall CM_Enumerate_Classes(long ptr long) setupapi.CM_Enumerate_Classes
+-@ stub CM_Enumerate_Classes_Ex
++@ stdcall CM_Enumerate_Classes_Ex(long ptr long ptr) setupapi.CM_Enumerate_Classes_Ex
+ @ stub CM_Enumerate_EnumeratorsA
+ @ stub CM_Enumerate_EnumeratorsW
+ @ stub CM_Enumerate_Enumerators_ExA
+@@ -55,8 +55,8 @@
+ @ stub CM_Get_Class_Name_ExW
+ @ stdcall CM_Get_Class_Registry_PropertyA(ptr long ptr ptr long long ptr) setupapi.CM_Get_Class_Registry_PropertyA
+ @ stdcall CM_Get_Class_Registry_PropertyW(ptr long ptr ptr long long ptr) setupapi.CM_Get_Class_Registry_PropertyW
+-@ stub CM_Get_Depth
+-@ stub CM_Get_Depth_Ex
++@ stdcall CM_Get_Depth(ptr long long) setupapi.CM_Get_Depth
++@ stdcall CM_Get_Depth_Ex(ptr long long ptr) setupapi.CM_Get_Depth_Ex
+ @ stdcall CM_Get_DevNode_PropertyW(long ptr ptr ptr ptr long) setupapi.CM_Get_DevNode_PropertyW
+ @ stdcall CM_Get_DevNode_Property_ExW(long ptr ptr ptr ptr long ptr) setupapi.CM_Get_DevNode_Property_ExW
+ @ stdcall CM_Get_DevNode_Registry_PropertyA(long long ptr ptr ptr long) setupapi.CM_Get_DevNode_Registry_PropertyA

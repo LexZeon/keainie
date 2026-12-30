@@ -4989,6 +4989,15 @@ static void hang_watch(double limit, double exit_after)
     const uint64_t limit_ns = (uint64_t)(limit * 1e9), step_us = (uint64_t)MAX(MIN(limit * 1e6 / 8, 500000.0), 1000.0);
     uint64_t last = now_ns();
     for (;;) {
+        // 微软 Timeout Detection and Recovery：只看已经交给 GPU 的活。
+        // ticket_sent 和 ticket_done 都在同一把锁里推进队头、通知。没轮到的不计时。
+        {
+            std::unique_lock<std::mutex> hold(done_lock);
+            if (sent_to <= done && !gone.count(done + 1)) {
+                done_changed.wait(hold, [] { return sent_to > done || gone.count(done + 1); });
+                last = now_ns();
+            }
+        }
         usleep((useconds_t)step_us);
         uint64_t now = now_ns();
         // 自己隔了很久才醒（进程被停住、机器忙不过来）：这段时间不能算在 GPU 头上，重新起算

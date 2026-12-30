@@ -56,7 +56,7 @@ impl View {
             top: u32::from_le_bytes(*top),
             bounds: rect(bounds),
             area: rect(area),
-            visible: Region::from_rects(&visible),
+            visible: Region::from_vec(visible),
         })
     }
 

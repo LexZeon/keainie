@@ -1,0 +1,371 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 RmRegisterResources、RmGetList：按打开的文件查占用者（B208，ADR 0390）。
+
+--- a/dlls/rstrtmgr/main.c
++++ b/dlls/rstrtmgr/main.c
+@@ -17,56 +17,294 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdlib.h>
++#include <wchar.h>
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
+ 
+ #include "windef.h"
+ #include "winbase.h"
++#include "winternl.h"
+ #include "wine/debug.h"
+ 
+ #include "restartmanager.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(rstrtmgr);
+ 
+-/***********************************************************************
+- * RmGetList (rstrtmgr.@)
+- *
+- * Retrieve the list of all applications and services using resources registered with the Restart Manager session
+- */
+-DWORD WINAPI RmGetList(DWORD dwSessionHandle, UINT *pnProcInfoNeeded, UINT *pnProcInfo,
+-                                      RM_PROCESS_INFO *rgAffectedApps[], LPDWORD lpdwRebootReasons)
+-{
+-    FIXME("%ld, %p, %p, %p, %p stub!\n", dwSessionHandle, pnProcInfoNeeded, pnProcInfo, rgAffectedApps, lpdwRebootReasons);
+-    if (pnProcInfoNeeded)
+-        *pnProcInfoNeeded = 0;
+-    if (pnProcInfo)
+-        *pnProcInfo = 0;
+-    return ERROR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- * RmRegisterResources (rstrtmgr.@)
+- *
+- * Register resources for a Restart Manager session
+- */
+-DWORD WINAPI RmRegisterResources(DWORD dwSessionHandle, UINT nFiles, LPCWSTR rgsFilenames[],
+-                                                     UINT nApplications, RM_UNIQUE_PROCESS *rgApplications,
+-                                                     UINT nServices, LPCWSTR rgsServiceNames[])
+-{
+-    FIXME("%ld, %d, %p, %d, %p, %d, %p stub!\n", dwSessionHandle, nFiles, rgsFilenames,
+-              nApplications, rgApplications, nServices, rgsServiceNames);
+-    return ERROR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- * RmStartSession (rstrtmgr.@)
+- *
+- * Start a new Restart Manager session
+- */
+-DWORD WINAPI RmStartSession(DWORD *sessionhandle, DWORD flags, WCHAR sessionkey[])
+-{
+-    FIXME("%p, %ld, %p stub!\n", sessionhandle, flags, sessionkey);
+-    if (sessionhandle)
+-        *sessionhandle = 0xdeadbeef;
+-    return ERROR_SUCCESS;
++/* 微软 RmStartSession、RmRegisterResources、RmEndSession。会话留在发起进程。
++ * 新的一批接在表头，接好后不改。列举只借表头，放锁后才能查文件和进程。
++ * 会话先结束时，由最后一个读者归还整条链。 */
++struct batch
++{
++    struct batch *next;
++    LONG refs;
++    UINT file_count, app_count;
++    RM_UNIQUE_PROCESS *apps;
++    UNICODE_STRING files[];
++};
++
++static struct session
++{
++    DWORD id;
++    struct batch *first;
++} sessions[64]; /* RmStartSession 的会话上限，跨进程的总数未计 */
++static SRWLOCK lock = SRWLOCK_INIT;
++static DWORD serial;
++
++static void release_batch( struct batch *batch )
++{
++    while (batch && !InterlockedDecrement( &batch->refs ))
++    {
++        struct batch *next = batch->next;
++        UINT i;
++        for (i = 0; i < batch->file_count; ++i) RtlFreeUnicodeString( &batch->files[i] );
++        free( batch->apps );
++        free( batch );
++        batch = next;
++    }
++}
++
++static struct session *find_session( DWORD id )
++{
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(sessions); ++i)
++        if (sessions[i].id == id) return &sessions[i];
++    return NULL;
++}
++
++DWORD WINAPI RmStartSession( DWORD *handle, DWORD flags, WCHAR key[] )
++{
++    FILETIME start, exit, kernel, user;
++    struct session *session;
++    DWORD id = 0;
++
++    if (!handle || flags || !key) return ERROR_BAD_ARGUMENTS;
++    if (!GetProcessTimes( GetCurrentProcess(), &start, &exit, &kernel, &user )) return GetLastError();
++    RtlAcquireSRWLockExclusive( &lock );
++    if ((session = find_session( 0 )))
++    {
++        do id = ++serial; while (!id || find_session( id ));
++        session->id = id;
++    }
++    RtlReleaseSRWLockExclusive( &lock );
++    if (!id) return ERROR_MAX_SESSIONS_REACHED;
++    /* CCH_RM_SESSION_KEY 个字符，进程号和起时区分不同的发起进程。 */
++    swprintf( key, CCH_RM_SESSION_KEY + 1, L"%08lx%08lx%08lx%08lx",
++              GetCurrentProcessId(), start.dwHighDateTime, start.dwLowDateTime, id );
++    *handle = id;
++    return ERROR_SUCCESS;
++}
++
++DWORD WINAPI RmEndSession( DWORD handle )
++{
++    struct session *session;
++    struct batch *batch = NULL;
++
++    if (!handle) return ERROR_INVALID_HANDLE;
++    RtlAcquireSRWLockExclusive( &lock );
++    if ((session = find_session( handle )))
++    {
++        batch = session->first;
++        session->first = NULL;
++        session->id = 0;
++    }
++    RtlReleaseSRWLockExclusive( &lock );
++    release_batch( batch );
++    return session ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
++}
++
++DWORD WINAPI RmRegisterResources( DWORD handle, UINT files, LPCWSTR names[], UINT apps,
++                                  RM_UNIQUE_PROCESS *processes, UINT services, LPCWSTR service_names[] )
++{
++    struct session *session;
++    struct batch *batch;
++    UINT i;
++
++    if (!handle) return ERROR_INVALID_HANDLE;
++    if ((files && !names) || (apps && !processes) || (services && !service_names)) return ERROR_BAD_ARGUMENTS;
++    /* 还不能从服务名查占用者。不能漏掉一半登记却答成功。 */
++    if (services) return ERROR_NOT_SUPPORTED;
++    if (files && sizeof(*batch->files) > (SIZE_MAX - sizeof(*batch)) / files) return ERROR_OUTOFMEMORY;
++    if (!(batch = calloc( 1, sizeof(*batch) + files * sizeof(*batch->files) ))) return ERROR_OUTOFMEMORY;
++    batch->refs = 1;
++    if (apps)
++    {
++        if (!(batch->apps = calloc( apps, sizeof(*processes) )))
++        {
++            release_batch( batch );
++            return ERROR_OUTOFMEMORY;
++        }
++        memcpy( batch->apps, processes, apps * sizeof(*processes) );
++        batch->app_count = apps;
++    }
++    for (i = 0; i < files; ++i)
++    {
++        NTSTATUS status;
++        if (!names[i] || !*names[i])
++        {
++            release_batch( batch );
++            return ERROR_BAD_ARGUMENTS;
++        }
++        status = RtlDosPathNameToNtPathName_U_WithStatus( names[i], &batch->files[i], NULL, NULL );
++        if (status)
++        {
++            release_batch( batch );
++            return RtlNtStatusToDosError( status );
++        }
++        ++batch->file_count;
++    }
++
++    RtlAcquireSRWLockExclusive( &lock );
++    if ((session = find_session( handle )))
++    {
++        batch->next = session->first;
++        session->first = batch;
++    }
++    RtlReleaseSRWLockExclusive( &lock );
++    if (!session) release_batch( batch );
++    return session ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
++}
++
++struct affected
++{
++    RM_PROCESS_INFO *items;
++    UINT count, capacity;
++    DWORD reasons;
++};
++
++/* 微软 RM_UNIQUE_PROCESS、RM_PROCESS_INFO。进程号能复用，起时不同就不是登记的程序。
++ * 还没有窗口种类时只报 RmUnknownApp。重启登记目前只查得出本进程（补丁 0633）。 */
++static DWORD add_process( struct affected *list, const RM_UNIQUE_PROCESS *app )
++{
++    DWORD pid = app->dwProcessId, size, flags, error = ERROR_SUCCESS;
++    BOOL self = pid == GetCurrentProcessId();
++    FILETIME start, exit, kernel, user;
++    RM_PROCESS_INFO *item;
++    WCHAR path[1024], *name;
++    HANDLE process;
++    UINT i;
++
++    for (i = 0; i < list->count; ++i)
++        if (list->items[i].Process.dwProcessId == pid &&
++            !CompareFileTime( &list->items[i].Process.ProcessStartTime, &app->ProcessStartTime )) return ERROR_SUCCESS;
++    if (self) process = GetCurrentProcess();
++    else if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
++    {
++        error = GetLastError();
++        if (error == ERROR_INVALID_PARAMETER) return ERROR_SUCCESS;
++        return error;
++    }
++    if (!GetProcessTimes( process, &start, &exit, &kernel, &user ))
++    {
++        error = GetLastError();
++        goto done;
++    }
++    if (exit.dwLowDateTime || exit.dwHighDateTime || CompareFileTime( &start, &app->ProcessStartTime )) goto done;
++    if (list->count == list->capacity)
++    {
++        UINT cap = list->capacity ? list->capacity * 2 : 4;
++        if (cap <= list->capacity || sizeof(*item) > SIZE_MAX / cap ||
++            !(item = realloc( list->items, cap * sizeof(*item) )))
++        {
++            error = ERROR_OUTOFMEMORY;
++            goto done;
++        }
++        list->capacity = cap;
++        list->items = item;
++    }
++    item = &list->items[list->count++];
++    memset( item, 0, sizeof(*item) );
++    item->Process = *app;
++    item->ApplicationType = RmUnknownApp;
++    item->AppStatus = 1; /* RM_APP_STATUS 的 RmStatusRunning */
++    if (!ProcessIdToSessionId( pid, &item->TSSessionID )) item->TSSessionID = RM_INVALID_TS_SESSION;
++    size = ARRAY_SIZE(path);
++    if (QueryFullProcessImageNameW( process, 0, path, &size ))
++    {
++        name = wcsrchr( path, '\\' );
++        lstrcpynW( item->strAppName, name ? name + 1 : path, ARRAY_SIZE(item->strAppName) );
++    }
++    if (self)
++    {
++        list->reasons |= RmRebootReasonDetectedSelf;
++        size = 0;
++        item->bRestartable = GetApplicationRestartSettings( process, NULL, &size, &flags ) == S_OK;
++    }
++done:
++    if (!self) CloseHandle( process );
++    return error;
++}
++
++/* ADR 0390：底座的扩展查询。只按名字问，不能为了查占用再开一次文件。
++ * 查到时可能已有新进程开了文件，按这一次返回的大小重试。 */
++static DWORD file_users( struct affected *list, const UNICODE_STRING *file )
++{
++    RM_UNIQUE_PROCESS local[8], *users = local;
++    ULONG capacity = sizeof(local), bytes = 0;
++    DWORD error = ERROR_SUCCESS;
++    NTSTATUS status;
++    UINT i;
++
++    for (;;)
++    {
++        status = NtQuerySystemInformationEx( (SYSTEM_INFORMATION_CLASS)0x4b524d01,
++                                             file->Buffer, file->Length, users, capacity, &bytes );
++        if (status != STATUS_BUFFER_TOO_SMALL || bytes <= capacity) break;
++        if (users != local) free( users );
++        if (!(users = malloc( bytes ))) return ERROR_OUTOFMEMORY;
++        capacity = bytes;
++    }
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND)
++        error = ERROR_SUCCESS;
++    else if (status) error = RtlNtStatusToDosError( status );
++    else if (bytes > capacity || bytes % sizeof(*users)) error = ERROR_INVALID_DATA;
++    else for (i = 0; i < bytes / sizeof(*users); ++i)
++        if ((error = add_process( list, &users[i] ))) break;
++    if (users != local) free( users );
++    return error;
++}
++
++/* 微软 RmGetList：需要多少项与实际写入多少项分开，表短时让调用者重试。
++ * 每次重新查，资源在登记后才占用、已经关掉都能反映。 */
++DWORD WINAPI RmGetList( DWORD handle, UINT *needed, UINT *count, RM_PROCESS_INFO *apps, DWORD *reasons )
++{
++    struct affected list = {0};
++    struct batch *head = NULL, *batch;
++    struct session *session;
++    DWORD error = ERROR_SUCCESS;
++    UINT i;
++
++    if (!handle) return ERROR_INVALID_HANDLE;
++    if (!needed || !count || !reasons || (*count && !apps)) return ERROR_BAD_ARGUMENTS;
++    RtlAcquireSRWLockShared( &lock );
++    session = find_session( handle );
++    if (session && (head = session->first)) InterlockedIncrement( &head->refs );
++    RtlReleaseSRWLockShared( &lock );
++    if (!session) return ERROR_INVALID_HANDLE;
++
++    for (batch = head; batch && !error; batch = batch->next)
++    {
++        for (i = 0; !error && i < batch->app_count; ++i) error = add_process( &list, &batch->apps[i] );
++        for (i = 0; !error && i < batch->file_count; ++i) error = file_users( &list, &batch->files[i] );
++    }
++    release_batch( head );
++    if (!error)
++    {
++        *needed = list.count;
++        *reasons = list.reasons;
++        if (*count < list.count)
++        {
++            *count = 0;
++            error = ERROR_MORE_DATA;
++        }
++        else
++        {
++            if (list.count) memcpy( apps, list.items, list.count * sizeof(*apps) );
++            *count = list.count;
++        }
++    }
++    free( list.items );
++    return error;
+ }
+ 
+ /***********************************************************************
+@@ -79,15 +317,6 @@
+ }
+ 
+ /***********************************************************************
+- * RmEndSession (rstrtmgr.@)
+- */
+-DWORD WINAPI RmEndSession(DWORD handle)
+-{
+-    FIXME("%lu stub!\n", handle);
+-    return ERROR_SUCCESS;
+-}
+-
+-/***********************************************************************
+  * RmShutdown (rstrtmgr.@)
+  */
+ DWORD WINAPI RmShutdown(DWORD handle, ULONG flags, RM_WRITE_STATUS_CALLBACK status)
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -742,8 +742,9 @@
+     HANDLE handle;
+     NTSTATUS status;
+ 
+-    switch (class)
+-    {
++    switch ((ULONG)class)
++    {
++    case 0x4b524d01: /* ADR 0390：路径和 RM_UNIQUE_PROCESS 两边一样宽。 */
+     case SystemProcessorIdleCycleTimeInformation:
+         return NtQuerySystemInformationEx( class, query, query_len, ptr, len, retlen );
+ 

@@ -39,10 +39,14 @@ enum OpenWith {
         let env = plan["env"] as? String ?? ""
         let name = program.lastPathComponent
         let creating = plan["env_state"] as? String == "create"
+        func fact(_ key: String, _ value: String) -> String {
+            let label = say(key)
+            return label + Texts.isolated(one(value), in: label)
+        }
         var facts = [
-            say("openwith.fact.program") + one(name),
-            say("openwith.fact.env") + one(env) + (creating ? say("openwith.fact.new") : ""),
-            say("openwith.fact.document") + one(document.lastPathComponent),
+            fact("openwith.fact.program", name),
+            fact("openwith.fact.env", env) + (creating ? say("openwith.fact.new") : ""),
+            fact("openwith.fact.document", document.lastPathComponent),
         ]
         facts.append(creating ? say("openwith.new_env", env, name) : say("openwith.in_env", env, name))
         for n in plan["notes"] as? [String] ?? [] {

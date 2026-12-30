@@ -85,3 +85,13 @@ Mac 那边用公开的 NSCursor 和 `CGAssociateMouseAndMouseCursorPosition`，�
 - 系统光标的样子用的是 Wine 的资源：形状、热点和 Windows 的不一样，pin、person 没有，size、icon 多了。照 Windows 画自己的光标资源要另出题打每个点，不打包微软的文件。
 - 跨进程：关住的状态、前台在哪个进程，各进程的底座不共用；子进程那两道要 `NtOpenEvent` 和共享的状态。
 - `SetCapture`、`ReleaseCapture`（按住按钮拖出去）、`NtUserGetCursorFrameInfo` 动画光标在 Mac 上动起来、`SetSystemCursor`、`CreateIconFromResourceEx` 的 PNG 图标。
+
+## 2026-12-28 补记（B186）
+
+依据同一份 Window/cursor_sys_*、cursor_infoex、cursor_shape_*，补丁 0520 在 user32 挑资源前先按系统号找共享句柄。
+显式传模块时仍按模块和资源找。缺的手形和热点、掩码不对的几种照测出的尺寸自画，不取 Windows 的图。
+补丁 0521 在 32 位转接处先验调用方的 CURSORINFO 大小。
+
+ANI 的图可以复用，时长按步保存。主线程按已经过去的时间挑图，等 AppKit 事件最多等到下一步。
+不显示动画时不定时唤醒。额外的像素超过 16 MiB 或读不到，仍显示第一张。
+[两种位数实测与待验](../research/cursor.md)另记窗口图标、插入符和提示气泡。

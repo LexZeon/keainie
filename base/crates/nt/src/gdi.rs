@@ -13,6 +13,7 @@ pub const OBJ_DC: u32 = 3;
 /// 图元文件：录旧式图元文件的 DC、录好的旧式图元文件、增强型图元文件
 pub const OBJ_METADC: u32 = 4;
 pub const OBJ_METAFILE: u32 = 9;
+pub const OBJ_ENHMETADC: u32 = 12;
 pub const OBJ_ENHMETAFILE: u32 = 13;
 pub const OBJ_PAL: u32 = 5;
 pub const OBJ_FONT: u32 = 6;
@@ -75,6 +76,8 @@ pub enum Object {
     Dc,
     /// 内存 DC（文档「CreateCompatibleDC」，ADR 0281）：画在选进去的位图上，GetObjectType 答 OBJ_MEMDC
     MemoryDc,
+    /// 文档「CreateEnhMetaFileW」「GetObjectType」：增强型图元文件的录制 DC 也有独立的绘图状态。
+    EnhMetaDc,
     /// 区域（文档「Regions」）：表里记外框，形状在宿主的区域表里（ADR 0289）
     Region { rect: crate::metrics::Rect },
     /// ExtCreatePen 建的笔（文档「EXTLOGPEN」，ADR 0289）：样式、宽、画刷的样式、颜色、阴影线，PS_USERSTYLE 的几段长度
@@ -147,6 +150,7 @@ impl Object {
             Object::Bitmap { .. } => OBJ_BITMAP,
             Object::Dc => OBJ_DC,
             Object::MemoryDc => OBJ_MEMDC,
+            Object::EnhMetaDc => OBJ_ENHMETADC,
             Object::Region { .. } => OBJ_REGION,
             Object::ExtPen(_) => OBJ_EXTPEN,
             Object::Metafile(kind) => *kind,
@@ -161,7 +165,7 @@ impl Object {
             Object::Font(_) => crate::font::LOGFONT_SIZE as u32,
             Object::Bitmap { .. } => BITMAP_SIZE,
             // GetObject 不认 DC、区域、图元文件（文档「GetObject」列的几类里没有），答 0
-            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => 0,
+            Object::Dc | Object::MemoryDc | Object::EnhMetaDc | Object::Region { .. } | Object::Metafile(_) => 0,
             // EXTLOGPEN 在 64 位程序里：到 elpStyleEntry 是 28 个字节，再每段 4 个（`Window/extpen_*` 的 need）
             Object::ExtPen(p) => 28 + 4 * p.count,
         }
@@ -204,7 +208,9 @@ impl Object {
                 out.extend(bits.to_le_bytes());
             }
             Object::Font(lf) => out.extend(lf.to_bytes()),
-            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => return None,
+            Object::Dc | Object::MemoryDc | Object::EnhMetaDc | Object::Region { .. } | Object::Metafile(_) => {
+                return None
+            }
             Object::ExtPen(p) => {
                 for v in [p.style, p.width, p.brush_style, p.color] {
                     out.extend(v.to_le_bytes());
@@ -220,18 +226,20 @@ impl Object {
     }
 }
 
+/// 文档「BITMAP」的 bmWidthBytes 和 Window/memdc_create_bitmap：设备相关位图按双字节对齐。
+/// 先用宿主的 usize 数位。超宽图一行的位数可能超过 i32，按位截断会少分配行尾。
+pub fn ddb_stride(width: i32, bpp: u16) -> usize {
+    (width.max(0) as usize * usize::from(bpp)).div_ceil(16) * 2
+}
+
 impl Object {
     /// 位图一行几个字节：DIB section 对齐到 4 字节，别的（设备相关的位图）对齐到 2 字节（文档「BITMAP」的 bmWidthBytes、
     /// 「BITMAPINFOHEADER」）。不是位图答 0
     pub fn row_bytes(&self) -> i32 {
         match *self {
             Object::Bitmap { width, bpp, bits, .. } => {
-                let bits_per_row = width.max(0).saturating_mul(i32::from(bpp));
-                if bits != 0 {
-                    bits_per_row.saturating_add(31) / 32 * 4
-                } else {
-                    bits_per_row.saturating_add(15) / 16 * 2
-                }
+                let bytes = if bits == 0 { ddb_stride(width, bpp) } else { crate::dib::stride(width, bpp) };
+                i32::try_from(bytes).unwrap_or(i32::MAX)
             }
             _ => 0,
         }
@@ -369,6 +377,28 @@ mod tests {
         }
         let pen = stock(8).unwrap().bytes().unwrap();
         assert_eq!(pen, [5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    // 文档「BITMAP」「BITMAPINFOHEADER」：行距按字节给。底座收的单行图最多 2^28 个点，
+    // 位数先过 i32 上限，字节数还装得下。只问尺寸，不分配图。
+    #[test]
+    fn wide_bitmap_rows_cover_every_pixel() {
+        for bpp in [16u16, 24, 32] {
+            let bytes = i32::from(bpp / 8);
+            let last = i32::MAX / i32::from(bpp);
+            for width in [last - 1, last, last + 1, last + 2, 1 << 28] {
+                for (bits, align) in [(0, 2), (1, 4)] {
+                    let bitmap =
+                        Object::Bitmap { width, height: 1, bpp, bits, top_down: false, masks: [0; 3], pitch: 0 };
+                    let used = width * bytes;
+                    let expected = used + (-used).rem_euclid(align);
+                    assert_eq!(bitmap.row_bytes(), expected, "{bitmap:?}");
+                    if let Some(section) = bitmap.dib_section(0, 0) {
+                        assert_eq!(section[52..56], expected.to_le_bytes());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

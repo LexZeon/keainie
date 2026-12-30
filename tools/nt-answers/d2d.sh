@@ -42,7 +42,7 @@ d2dround2 713
 d2dcolor2 632
 d2daa 1522
 d2ddash 186
-d2dgeom 13390
-d2dgeom2 0
+d2dgeom 13396
+d2dgeom2 409
 LIST
 exit $bad

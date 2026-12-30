@@ -58,6 +58,10 @@ fi
 patches=("$(dirname "$0")"/../patches/wine/*.patch)
 [ -z "${KEAINIE_BASE:-}" ] || patches+=("$(dirname "$0")"/../base/wine-patches/*.patch)
 for p in "${patches[@]}"; do
+    # 底座会按自己的顺序打原件。有的移植只取了原件的一部分，不能靠反向试打判重。
+    if [[ -n ${KEAINIE_BASE:-} && $p == */patches/wine/* ]] && grep -q '^移自 base/wine-patches/' "$p"; then
+        continue
+    fi
     if patch -d "$src/wine" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then
         echo "已应用：$(basename "$p")"
     else

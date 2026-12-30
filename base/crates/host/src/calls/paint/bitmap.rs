@@ -13,6 +13,7 @@ use base_nt::gdi::Object as GdiObject;
 use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 
 use super::*;
+use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 
 mod blend;
 pub(super) mod brush;
@@ -51,7 +52,7 @@ pub(super) struct Held {
     surface: Option<Surface>,
     /// SetBitmapDimensionEx 写着的多大（0.1 毫米，系统自己不用）
     pub(super) dimension: (i32, i32),
-    /// 选进了哪个 DC（表里第几项）
+    /// 选进了哪个 DC（完整句柄）
     selected: Option<u32>,
     /// 选着的时候程序叫删过（只有 [`lent`] 看它）
     doomed: bool,
@@ -83,6 +84,15 @@ pub(super) enum Target {
     Afar(u32, u32),
 }
 
+/// Window/dibsec_delete、dibdraw_bits_*、dcmem/bits_*：尺寸、位深、是否借用和像素位置
+/// 一起取。短句柄只认表里的格子，分开查可能把上一张的行数和行宽用在新图上。
+struct BitmapInfo {
+    target: Target,
+    bounds: Rect,
+    bpp: u16,
+    lent: bool,
+}
+
 /// DC 画在哪，一次问清（[`Calls::place_of`]）；都是那块像素的坐标
 pub(super) struct Place {
     pub(super) target: Target,
@@ -98,6 +108,7 @@ pub(super) struct Place {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Dib {
     bits: u64,
+    generation: u64,
     height: i32,
     bpp: u16,
     stride: i32,
@@ -108,6 +119,53 @@ pub(super) struct Dib {
     handle: u32,
     /// 有颜色表的，像素当号码读写，不换成颜色（[`table`]）
     by_number: bool,
+}
+
+impl Dib {
+    pub(super) fn standard32(&self) -> bool {
+        self.bpp == 32 && self.masks == base_nt::dib::STANDARD
+    }
+}
+
+// Window/dibsec_delete：删图时要还页。每格自己的代数不跟 8 位句柄一起绕回。
+// 文档「CreateDIBSection」：程序也能直接动像素。这里只管底座还页和底座复制相撞，
+// 不替程序串行画图。按需分块，没用 DIB 的进程不分配这些锁。
+#[derive(Default)]
+pub(super) struct Lives([OnceLock<Box<[RwLock<u64>]>>; 32]);
+
+/// Window/dibsec_delete：算行地址、拷像素都要借着同一代的图。锁跟图一起传，
+/// 不能拿着一张图的锁去读写另一张。只管底座还页，不挡程序自己改像素。
+struct LiveDib<'a> {
+    dib: &'a Dib,
+    _access: RwLockReadGuard<'a, u64>,
+}
+
+impl LiveDib<'_> {
+    /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址（一个像素不到一个字节的只能从 0 起）
+    fn at(&self, row: i32, left: i32) -> u64 {
+        let dib = self.dib;
+        let line = if dib.top_down { row } else { dib.height - 1 - row };
+        dib.bits + line as u64 * dib.stride as u64 + left as u64 * u64::from(dib.bpp / 8)
+    }
+}
+
+impl Lives {
+    fn slot(&self, handle: u32) -> &RwLock<u64> {
+        const CHUNK: usize = 65536 / 32;
+        let index = (handle & 0xffff) as usize;
+        let chunk = self.0[index / CHUNK].get_or_init(|| (0..CHUNK).map(|_| RwLock::new(0)).collect());
+        &chunk[index % CHUNK]
+    }
+
+    fn access<'a>(&'a self, dib: &'a Dib) -> Option<LiveDib<'a>> {
+        let guard = self.slot(dib.handle).read().unwrap_or_else(PoisonError::into_inner);
+        (*guard == dib.generation).then_some(LiveDib { dib, _access: guard })
+    }
+
+    fn retire(&self, handle: u32) {
+        let mut generation = self.slot(handle).write().unwrap_or_else(PoisonError::into_inner);
+        *generation = generation.wrapping_add(1);
+    }
 }
 
 /// 单色位图里一个像素存成黑还是白：黑白里离得近的那个（文档「SetPixel」答「最接近的颜色」）。离白的距离平方减离黑的是
@@ -174,8 +232,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 位图画在哪、多大
     pub(super) fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
+        let info = self.bitmap_info(handle)?;
+        Some((info.target, info.bounds))
+    }
+
+    fn bitmap_info(&self, handle: u32) -> Option<BitmapInfo> {
+        // 地址和代数要在同一次查表里取，否则可能给旧地址配上新代数。
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let (object @ GdiObject::Bitmap { width, height, bpp, bits, top_down, masks, pitch }, full) =
-            self.object_of(handle)?
+            gdi.as_ref()?.find_full(handle)?
         else {
             return None;
         };
@@ -187,6 +252,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 (given, _) => given,
             };
             Target::Dib(Dib {
+                generation: *self.paint.dib_lives.slot(full).read().unwrap_or_else(PoisonError::into_inner),
                 bits,
                 height,
                 bpp,
@@ -199,7 +265,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             Target::Bitmap { handle: full, width, height, mono: bpp == 1 }
         };
-        Some((target, bounds))
+        Some(BitmapInfo { target, bounds, bpp, lent: pitch != 0 })
     }
 
     /// DC 画在哪：哪块像素、DC 坐标的 (0, 0) 在那块像素的哪里、能画的那块（像素坐标）。屏幕 DC（还没有桌面的画面）、
@@ -219,8 +285,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
     /// 整个屏幕的 DC 也读得了（截图、取色）：看得到的只有这个程序自己的窗口
     pub(super) fn source_pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
-        if dc.window == 0 && !dc.memory {
-            return Some((Target::Screen, dc.shift, self.screen.get_or_init(crate::display::screen).all));
+        if dc.window == 0 && !dc.memory && !dc.printing && !dc.recording {
+            return Some((Target::Screen, dc.shift, self.caller_screen().all));
         }
         let (target, device, bounds) = self.base_pixels(dc)?;
         Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
@@ -236,7 +302,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return None;
         }
         let ((x, y), bounds) = self.dc_place(dc)?;
-        let (target, area) = match self.windows.top_level(u64::from(dc.window)) {
+        let (target, area) = match self.windows.canvas_root(u64::from(dc.window)) {
             Some(top) => {
                 let area = self.canvas_area(top)?;
                 if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
@@ -327,8 +393,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return false;
                 }
             },
-            Target::Screen => *out = self.screen_pixels(r),
-            Target::Dib(dib) => self.dib_read(&dib, r, out),
+            Target::Screen if self.physical_desktop() => *out = self.desktop_pixels(r),
+            Target::Screen => *out = self.screen_pixels(r, self.caller_scale()),
+            Target::Dib(dib) => {
+                let Some(live) = self.paint.dib_lives.access(&dib) else {
+                    blank(out, 0);
+                    return false;
+                };
+                self.dib_read(&live, r, out);
+            }
             Target::Afar(process, top) => self.read_afar(process, top, r, out),
         }
         true
@@ -349,82 +422,104 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return draw_in(&mut self.bitmaps(), (handle, width, height, mono), r, f);
             }
             Target::Screen => {}
-            Target::Dib(dib) if dib.has_table() => self.table_edit(&dib, r, f),
             Target::Dib(dib) => {
+                // Window/dibsec_delete、dibpal_*：带表的先保留原号码。画时不借像素，
+                // 写回时无论画的是颜色还是号码，都要重新核对代数。
+                let raw = Dib { by_number: true, ..dib };
                 let mut pixels = Vec::new();
-                self.dib_read(&dib, r, &mut pixels);
+                {
+                    let Some(live) = self.paint.dib_lives.access(&raw) else { return false };
+                    self.dib_read(&live, r, &mut pixels);
+                }
                 let mut surface = Surface { width: r.width(), height: r.height(), pixels, dirty: Rect::default() };
-                f(&mut surface, Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
-                self.dib_write(&dib, r, &mut surface.pixels);
+                let at = Rect { left: 0, top: 0, right: r.width(), bottom: r.height() };
+                if dib.has_table() && !dib.by_number {
+                    let Some(table) = self.table_of(&target) else { return false };
+                    table::edit_colors(&table, &mut surface, at, f);
+                } else {
+                    f(&mut surface, at);
+                }
+                let Some(live) = self.paint.dib_lives.access(&raw) else { return false };
+                self.dib_write(&live, r, &surface.pixels);
             }
             Target::Afar(process, top) => self.edit_afar((process, top), r, None, f),
         }
         true
     }
 
-    /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址（一个像素不到一个字节的只能从 0 起）
-    fn dib_at(dib: &Dib, row: i32, left: i32) -> u64 {
-        let line = if dib.top_down { row } else { dib.height - 1 - row };
-        dib.bits + line as u64 * dib.stride as u64 + left as u64 * u64::from(dib.bpp / 8)
+    /// Window/memdc_dib、al_stretchdi_rgb：标准 32 位 DIB 连最高字节一起读。
+    /// 行没给或安全拷贝没读全时整行清零，不让上回的像素留下来。
+    fn read_row32(&self, at: Option<u64>, line: &mut [u32]) {
+        // 安全：u32 的每种字节都是合法的值，u8 不用对齐。Mac 和 Windows 都是小端。
+        let size = std::mem::size_of_val(line);
+        let bytes = unsafe { std::slice::from_raw_parts_mut(line.as_mut_ptr().cast::<u8>(), size) };
+        if !at.is_some_and(|address| self.memory.read(address, bytes)) {
+            line.fill(0);
+        }
     }
 
     /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个 alpha）。
     /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）。有颜色表的照 [`table`]
-    fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
+    fn dib_read(&self, live: &LiveDib<'_>, r: Rect, out: &mut Vec<u32>) {
+        let dib = live.dib;
         if dib.has_table() {
-            return self.table_read(dib, r, out);
+            return self.table_read(live, r, out);
         }
         let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
-        out.clear();
-        if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
+        if dib.standard32() {
+            // Window/memdc_dib：每行重读程序的像素。接着用上次的缓冲，读不全仍整行清零，
+            // 不在安全拷贝之前先清一遍整张图。
             out.resize(w * h, 0);
             for (n, row) in (r.top..r.bottom).enumerate() {
                 let line = &mut out[n * w..n * w + w];
-                // 安全：u32 的每种字节都是合法的值，u8 不用对齐
-                let bytes = unsafe { std::slice::from_raw_parts_mut(line.as_mut_ptr().cast::<u8>(), w * 4) };
-                if !self.memory.read(Self::dib_at(dib, row, r.left), bytes) {
-                    line.fill(0);
-                }
+                self.read_row32(Some(live.at(row, r.left)), line);
             }
             return;
         }
+        out.clear();
         let size = usize::from(dib.bpp / 8);
         let mut line = vec![0u8; w * size];
         out.reserve(w * h);
         for row in r.top..r.bottom {
-            if !self.memory.read(Self::dib_at(dib, row, r.left), &mut line) {
+            if !self.memory.read(live.at(row, r.left), &mut line) {
                 line.fill(0);
             }
-            match size {
-                2 => out.extend(
-                    line.as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|c| base_nt::dib::unpack(u32::from(u16::from_le_bytes(*c)), &dib.masks)),
-                ),
-                4 => out.extend(
-                    line.as_chunks::<4>().0.iter().map(|c| base_nt::dib::unpack(u32::from_le_bytes(*c), &dib.masks)),
-                ),
-                _ => out.extend(
-                    line.chunks_exact(size).map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
-                ),
+            base_nt::dib::decode_colors(dib.bpp, &dib.masks, &line, out);
+        }
+    }
+
+    /// Window/memdc_dib、draw_alpha_image：标准 32 位 DIB 一行照原样写，方向和行距照 LiveDib::at。
+    /// 调用方已核对位图的代数并借着像素；程序改过页的权限仍走安全拷贝。
+    fn write_row32(&self, live: &LiveDib<'_>, row: i32, left: i32, line: &[u32]) {
+        // 安全：同 read_row32
+        let bytes = unsafe { std::slice::from_raw_parts(line.as_ptr().cast::<u8>(), std::mem::size_of_val(line)) };
+        self.memory.write(live.at(row, left), bytes);
+    }
+
+    /// Window/memdc_fill、memdc_dib：实心 PATCOPY 的最高字节清零。目标已按区域切好，只要一行颜色。
+    pub(super) fn fill_dib32(&self, dib: &Dib, pieces: &[Rect], color: u32) {
+        let mut line = Vec::new();
+        let Some(live) = self.paint.dib_lives.access(dib) else { return };
+        for r in pieces {
+            line.resize(r.width() as usize, color & 0x00ff_ffff);
+            for row in r.top..r.bottom {
+                self.write_row32(&live, row, r.left, &line);
             }
         }
     }
 
     /// 把像素写回 DIB 的 `r`：32 位的最高字节照写（GDI 画的是 0，真 Windows 的 Window/memdc_dib；SRCCOPY 拷来的 alpha 留着，
     /// Window/draw_alpha_image）。有颜色表的 `pixels` 是号码
-    fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
+    fn dib_write(&self, live: &LiveDib<'_>, r: Rect, pixels: &[u32]) {
+        let dib = live.dib;
         if dib.has_table() {
-            return self.put_numbers(dib, r, pixels);
+            return self.put_numbers(live, r, pixels);
         }
         let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
-        if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
+        if dib.standard32() {
             for (n, row) in (r.top..r.bottom).enumerate() {
                 let line = &pixels[n * w..n * w + w];
-                // 安全：同 dib_read
-                let bytes = unsafe { std::slice::from_raw_parts(line.as_ptr().cast::<u8>(), w * 4) };
-                self.memory.write(Self::dib_at(dib, row, r.left), bytes);
+                self.write_row32(live, row, r.left, line);
             }
             return;
         }
@@ -437,7 +532,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     _ => at.copy_from_slice(&base_nt::dib::pack(p, &dib.masks).to_le_bytes()[..size]),
                 }
             }
-            self.memory.write(Self::dib_at(dib, row, r.left), &line);
+            self.memory.write(live.at(row, r.left), &line);
         }
     }
 
@@ -529,6 +624,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 新建一张底座存像素的位图（全黑），答句柄
     fn new_bitmap(&self, width: i32, height: i32, bpp: u16) -> Option<u32> {
+        self.bitmap_with_bits(width, height, bpp, 0)
+    }
+
+    /// Window/memdc_create_bitmap、draw_alpha_image：先读初值，建好整张画面再放进位图表。
+    /// 读不全仍留黑底。读程序内存、解码都不用拿着位图表的锁。
+    fn bitmap_with_bits(&self, width: i32, height: i32, bpp: u16, bits: u64) -> Option<u32> {
         if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS {
             return None;
         }
@@ -541,7 +642,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             masks: [0; 3],
             pitch: 0,
         })?;
-        let surface = Surface::blank(width, height, 0);
+        let initial = match (bits, bpp) {
+            (0, _) => None,
+            (_, 1 | 24 | 32) => {
+                let mut data = vec![0; base_nt::gdi::ddb_stride(width, bpp) * height as usize];
+                if self.memory.read(bits, &mut data) {
+                    stretch::decode_ddb(width, bpp, &data)
+                } else {
+                    None
+                }
+            }
+            _ => {
+                self.not_done("NtGdiCreateBitmap", u32::from(bpp), Some("这种位数给的像素"));
+                None
+            }
+        };
+        let surface = match initial {
+            Some(pixels) => Surface { width, height, pixels, dirty: Rect::default() },
+            None => Surface::blank(width, height, 0),
+        };
         self.bitmaps().insert(handle & 0xffff, Held { handle, surface: Some(surface), ..Held::default() });
         Some(handle)
     }
@@ -590,49 +709,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if planes != 1 || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32) {
             return Status(0);
         }
-        let Some(handle) = self.new_bitmap(width, height, bpp as u16) else { return Status(0) };
-        if bits != 0 {
-            if matches!(bpp, 1 | 24 | 32) {
-                self.load_bits(handle, width, height, bpp, bits);
-            } else {
-                self.not_done("NtGdiCreateBitmap", bpp, Some("这种位数给的像素"));
-            }
-        }
-        Status(handle)
-    }
-
-    /// 把程序给的设备相关位图的像素读进底座存的那张
-    fn load_bits(&self, handle: u32, width: i32, height: i32, bpp: u32, bits: u64) {
-        let row =
-            GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
-                .row_bytes() as usize;
-        let mut data = vec![0u8; row * height as usize];
-        if !self.memory.read(bits, &mut data) {
-            return;
-        }
-        let mut bitmaps = self.bitmaps();
-        let Some(surface) = held_in(&mut bitmaps, handle).and_then(|h| h.surface.as_mut()) else { return };
-        for y in 0..height as usize {
-            let line = &data[y * row..y * row + row];
-            for x in 0..width as usize {
-                let p = match bpp {
-                    1 => {
-                        if line[x / 8] >> (7 - x % 8) & 1 == 1 {
-                            0x00ff_ffff
-                        } else {
-                            0
-                        }
-                    }
-                    // 32 位的第四个字节是 alpha，带 alpha 的图标靠它（ADR 0287）
-                    32 => u32::from_le_bytes(line[x * 4..x * 4 + 4].try_into().unwrap_or_default()),
-                    _ => {
-                        let c = &line[x * (bpp as usize / 8)..];
-                        u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16
-                    }
-                };
-                surface.pixels[y * width as usize + x] = p;
-            }
-        }
+        Status(self.bitmap_with_bits(width, height, bpp as u16, bits).unwrap_or(0))
     }
 
     /// 新建一张 DIB section：像素放在程序内存里（新要的一块，全是 0），答句柄。`height` 是负的从上往下，
@@ -809,47 +886,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((GdiObject::Bitmap { width, height, .. }, full)) = self.object_of(bitmap) else {
             return 0;
         };
-        if full == dc.bitmap {
+        // Window/memdc_select：换入、换出和 DC 里的记录必须一起改。另一条线程可能已换过，或连 DC 都放掉了。
+        let mut dcs = self.dcs();
+        let Some(kept) = dcs.get_mut(&(dc.handle & 0xffff)).filter(|k| k.handle == dc.handle) else { return 0 };
+        let old = kept.bitmap;
+        if full == old {
             return full;
         }
-        // 拿内存建的 DC 换不了位图（[`lent`]，真 Windows 的 dcmem 题 select_other：答 0，原来的还选着）
-        if self.is_lent(dc.bitmap) {
+        // dcmem 的 select_other：程序借给 DC 的那张换不掉。
+        if self.is_lent(old) {
             return 0;
         }
-        let here = dc.handle & 0xffff;
-        let stock = full & crate::wine::GDI_STOCK_FLAG != 0;
         {
             let mut bitmaps = self.bitmaps();
-            if !stock {
-                // 刚被别的线程删了的
+            if full & crate::wine::GDI_STOCK_FLAG == 0 {
                 let Some(held) = held_in(&mut bitmaps, full) else { return 0 };
-                if held.selected.is_some_and(|s| s != here) {
+                if held.selected.is_some_and(|s| s != dc.handle) {
                     return 0;
                 }
-                held.selected = Some(here);
+                held.selected = Some(dc.handle);
             }
-            if let Some(old) = held_in(&mut bitmaps, dc.bitmap) {
-                if old.selected == Some(here) {
-                    old.selected = None;
+            if let Some(previous) = held_in(&mut bitmaps, old) {
+                if previous.selected == Some(dc.handle) {
+                    previous.selected = None;
                 }
             }
-        }
-        if let Some(kept) = self.dcs().get_mut(&here) {
             kept.bitmap = full;
         }
         let visible = Rect { left: 0, top: 0, right: width, bottom: height };
-        self.memory.write(dc.attr + crate::wine::dc_attr::VIS_RECT as u64, &rect_bytes(&visible));
-        // 从右往左的，换了位图多宽跟着变
-        if dc.mirrored {
+        self.memory.write(kept.attr + crate::wine::dc_attr::VIS_RECT as u64, &rect_bytes(&visible));
+        let mirrored = kept.mirrored;
+        drop(dcs);
+        if mirrored {
             self.refresh_map(dc.handle);
         }
-        dc.bitmap
+        old
     }
 
     /// 内存 DC 放掉时，它选着的位图不再算选着
     pub(super) fn deselect(&self, dc: &Dc) {
         if let Some(held) = held_in(&mut self.bitmaps(), dc.bitmap) {
-            if held.selected == Some(dc.handle & 0xffff) {
+            if held.selected == Some(dc.handle) {
                 held.selected = None;
             }
         }
@@ -858,15 +935,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 删位图：表里那一项空出来，DIB section 的内存还回去。库存的、还选在 DC 里的答成功、什么都不变
     /// （真 Windows 的 Window/memdc_delete：选着的 DeleteObject 答 1，DeleteDC 以后那张也还在）
     pub(crate) fn delete_bitmap(&self, handle: u32) -> bool {
-        let Some((_, handle)) = self.object_of(handle) else { return false };
-        if let Some(held) = self.bitmaps().get_mut(&(handle & 0xffff)).filter(|h| h.handle == handle) {
+        let Some((GdiObject::Bitmap { bits, .. }, handle)) = self.object_of(handle) else { return false };
+        if handle & crate::wine::GDI_STOCK_FLAG != 0 {
+            return true;
+        }
+        // Window/memdc_delete：查是否选着、撤掉可供选入的那一项不能分开。放锁后才等正在拷的几行。
+        let held = {
+            let mut bitmaps = self.bitmaps();
+            let Some(held) = held_in(&mut bitmaps, handle) else { return false };
             if held.selected.is_some() {
                 held.doomed = true;
                 return true;
             }
-        }
+            bitmaps.remove(&(handle & 0xffff))
+        };
         self.leave_object(handle, |object| {
-            let held = self.bitmaps().remove(&(handle & 0xffff));
+            if bits != 0 {
+                self.paint.dib_lives.retire(handle);
+            }
             if let Some(m) = held.and_then(|h| h.mapped) {
                 let _ = self.space.unmap_view(m.view);
             } else if let GdiObject::Bitmap { bits, pitch, .. } = object {
@@ -920,29 +1006,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 两边都裁到各自能画的那块里。单色来源画到彩色上：黑的成目标 DC 的文字颜色、白的成背景颜色；
     /// 彩色来源画到单色上：和来源 DC 背景颜色一样的成白、别的成黑（文档「BitBlt」）
     pub(crate) fn bit_blt(&self, a: &Arguments) -> Status {
-        let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
-        let at = |i: usize| a.get(i) as u32 as i32;
-        let (x, y, width, height, x_src, y_src) = (at(1), at(2), at(3), at(4), at(6), at(7));
-        let rop = (a.get(8) as u32 >> 16) as u8;
-        let src = if uses_source(rop) {
-            let Some(src) = self.find_dc(a.get(5)) else { return Status(0) };
-            Some(src)
-        } else {
-            None
-        };
-        if dst.map.is_some() || src.is_some_and(|s| s.map.is_some()) {
-            let from = src.map(|s| (s, [x_src, y_src, width, height]));
-            return self.stretch_mapped(&dst, [x, y, width, height], from, a.get(8) as u32);
-        }
-        // 宽高是负的往左、往上算（两边一起挪）
-        let (x, x_src, width) = if width < 0 { (x + width, x_src + width, -width) } else { (x, x_src, width) };
-        let (y, y_src, height) = if height < 0 { (y + height, y_src + height, -height) } else { (y, y_src, height) };
-        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
-        let r = Rect { left: x + dx, top: y + dy, right: x + dx + width, bottom: y + dy + height };
-        SCRATCH.with_borrow_mut(|source| {
-            self.blt_with(&dst, target, bounds, r, src.map(|s| (s, x_src, y_src)), rop, source, None)
-        });
-        Status(1)
+        // Window/memdc_negative、stretch_mirror 的 both：宽高带符号，两边一起挪。
+        self.dc_blt(a, a.u32(3) as i32, a.u32(4) as i32, a.u32(8))
     }
 
     /// BitBlt 裁好、读好来源以后画：`r` 是目标那块（目标像素坐标），`source` 是接着用的缓冲
@@ -953,24 +1018,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         target: Target,
         bounds: Rect,
         mut r: Rect,
-        src: Option<(Dc, i32, i32)>,
+        src: Option<(Dc, i64, i64)>,
         rop: u8,
         source: &mut Vec<u32>,
         printing: Option<u32>,
     ) {
-        source.clear();
         let mut numbers = false;
         if let Some((src, x_src, y_src)) = src {
             let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return };
-            // 来源那块在目标坐标里差多少
-            let (shift_x, shift_y) = (x_src + sx - r.left, y_src + sy - r.top);
-            r = intersect(&intersect(&r, &bounds), &offset(&from_bounds, -shift_x, -shift_y));
-            if is_empty(&r) {
+            // Window/memdc_blt 的 past：只拷两边都在图里的部分。来源可以是负坐标的副屏，
+            // 先在宽整数里求两边的距离，平移完才截到设备坐标。
+            let shift_x = x_src + i64::from(sx) - i64::from(r.left);
+            let shift_y = y_src + i64::from(sy) - i64::from(r.top);
+            let Some((visible, read)) = base_nt::stretch::copy_rects(r, bounds, from_bounds, shift_x, shift_y) else {
                 return;
-            }
+            };
+            r = visible;
             numbers = self.same_table(&from, &target);
             let from = if numbers { from.by_number() } else { from };
-            let read = offset(&r, shift_x, shift_y);
             self.read_pixels_into(from, read, source);
             // dcomp 的 print 读合成后的画面。只叠到印出的副本，不能改窗口自己的 GDI 画布。
             if let (Some(hwnd), Target::Canvas(top)) = (printing, from) {
@@ -980,6 +1045,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.convert_source(dst, &src, &from, &target, source);
         } else {
+            source.clear();
             r = intersect(&r, &bounds);
             if is_empty(&r) {
                 return;
@@ -1004,21 +1070,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    fn convert_source(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target, source: &mut [u32]) {
+        if let Some(convert) = self.mono_conversion(dst, src, from, target) {
+            source.iter_mut().for_each(|p| *p = convert(*p));
+        }
+    }
+
     /// 来源和目标一个单色一个彩色时换颜色（文档「BitBlt」）：单色来源画到彩色上，黑的成目标 DC 的文字颜色、白的成背景颜色；
     /// 彩色来源画到单色上，和来源 DC 背景颜色一样的成白、别的成黑；32 位的最高字节也要一样（颜色的是 0，真 Windows 的 `Window/al_to_mono`）
-    fn convert_source(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target, source: &mut [u32]) {
-        match (Self::is_mono(from), Self::is_mono(target)) {
+    fn mono_conversion(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target) -> Option<impl Fn(u32) -> u32> {
+        let (mask, key, equal, other) = match (Self::is_mono(from), Self::is_mono(target)) {
             (true, false) => {
                 let text = self.ink(dst, self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
                 let back = self.ink(dst, self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
-                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
+                (0x00ff_ffff, 0, text, back)
             }
             (false, true) => {
                 let back = self.ink(src, self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR));
-                source.iter_mut().for_each(|p| *p = if *p == back { 0x00ff_ffff } else { 0 });
+                (u32::MAX, back, 0x00ff_ffff, 0)
             }
-            _ => {}
-        }
+            _ => return None,
+        };
+        Some(move |p| if p & mask == key { equal } else { other })
     }
 
     /// `NtGdiFlush()`（文档「GdiFlush」）：底座画的马上就画了，没有攒着的，答 1
@@ -1068,3 +1141,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gdilife;

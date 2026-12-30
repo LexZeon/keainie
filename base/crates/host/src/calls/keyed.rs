@@ -14,11 +14,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 4 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES（有名字的还没做）、标志（不管）
     pub(super) fn create_keyed_event(&self, a: &Arguments) -> Status {
         let create = || {
-            let given = match a.get(2) {
-                0 => None,
-                at => Some(Name::read(&self.memory, at)?),
-            };
-            if given.as_ref().is_some_and(|name| name.text.is_some()) {
+            let given = self.optional_attributes(a)?;
+            // attrs.c 的 NtCreateKeyedEvent_empty：长度是 0 的名字也能建。
+            if given.as_ref().is_some_and(|name| name.root != 0 || Self::has_name(name)) {
                 return Err(Status::NOT_IMPLEMENTED);
             }
             if !self.memory.can_write(a.get(0), 8) {
@@ -35,6 +33,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(())
         };
         create().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// attrs.c 的 NtOpenKeyedEvent：先检查属性。还不能按名字打开键控事件。
+    pub(super) fn open_keyed_event(&self, a: &Arguments) -> Status {
+        match self.required_name(a) {
+            Err(status) => self.attribute_error(a.get(0), status),
+            Ok(_) => Status::NOT_IMPLEMENTED,
+        }
     }
 
     /// 等：句柄、键、能不能被提醒（排着的调用 [`super::apc`] 在这里不跑：用它的锁、条件变量都不给）、放超时的地方（0 是一直等）

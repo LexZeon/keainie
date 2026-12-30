@@ -107,7 +107,7 @@ impl Metadata {
         Metadata::ask(at.into(), libc::AT_SYMLINK_NOFOLLOW)
     }
     /// 一路上没有符号链接才答；最后一段是的，问它自己
-    pub(super) fn direct<'a>(at: impl Into<Spot<'a>>) -> io::Result<Metadata> {
+    pub(crate) fn direct<'a>(at: impl Into<Spot<'a>>) -> io::Result<Metadata> {
         Metadata::ask(at.into(), AT_SYMLINK_NOFOLLOW_ANY)
     }
     fn kind(&self) -> libc::mode_t {
@@ -195,6 +195,8 @@ pub(super) fn real_path<'a>(at: impl Into<Spot<'a>>) -> Option<PathBuf> {
 pub(super) fn rename<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>, flags: u32) -> io::Result<()> {
     let (from, to) = (from.into(), to.into());
     let (old, new, flags) = (from.c()?, to.c()?, flags | RENAME_NOFOLLOW_ANY);
+    #[cfg(test)]
+    super::tests::cross_volume::check(from, to)?;
     // 安全：两个都以 0 结尾
     done(unsafe { libc::renameatx_np(from.folder, old.as_ptr(), to.folder, new.as_ptr(), flags) })
 }
@@ -251,7 +253,7 @@ pub(super) fn folder_at(from: RawFd, path: &Path, direct: bool) -> io::Result<Ow
 }
 
 /// 开着的文件夹 `folder` 再开一次，这回能列（O_SEARCH 开的列不了）
-pub(super) fn to_list(folder: RawFd) -> io::Result<OwnedFd> {
+fn to_list(folder: RawFd) -> io::Result<OwnedFd> {
     // 安全：folder 是打开的；开成了的 fd 只有这里拿着
     unsafe {
         match libc::openat(folder, c".".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) {
@@ -261,13 +263,66 @@ pub(super) fn to_list(folder: RawFd) -> io::Result<OwnedFd> {
     }
 }
 
+/// man openat、fdopendir。另开一次 "."，从头看，不改程序列到的位置。目录改了名也只看这个目录。
+pub(super) struct Contents(*mut libc::DIR);
+
+impl Contents {
+    pub(super) fn open(folder: RawFd) -> io::Result<Self> {
+        let here = to_list(folder)?;
+        // 安全：fdopendir 成功才接管 here，交给 Drop 关。
+        let dir = unsafe { libc::fdopendir(here.as_raw_fd()) };
+        if dir.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        std::mem::forget(here);
+        Ok(Self(dir))
+    }
+
+    /// man readdir：到头和读错都答空指针，先清本线程的 errno 才能分清。跳过 "." 和 ".."。
+    pub(super) fn next(&mut self) -> io::Result<Option<&std::ffi::CStr>> {
+        loop {
+            // 安全：独占开着的目录流。名字只借到下次读或关之前。sys/errno.h 的 errno 是 *__error()。
+            let name = unsafe {
+                *libc::__error() = 0;
+                let entry = libc::readdir(self.0);
+                if entry.is_null() {
+                    let error = io::Error::last_os_error();
+                    return if error.raw_os_error() == Some(0) { Ok(None) } else { Err(error) };
+                }
+                std::ffi::CStr::from_ptr((*entry).d_name.as_ptr())
+            };
+            if !matches!(name.to_bytes(), b"." | b"..") {
+                return Ok(Some(name));
+            }
+        }
+    }
+}
+
+impl Drop for Contents {
+    fn drop(&mut self) {
+        // 安全：只有这里关，连同 fdopendir 接管的 fd 一起关。
+        unsafe { libc::closedir(self.0) };
+    }
+}
+
+/// 第五十一批 dispose_folder_not_empty、corners.c 的 on_close_full_held 都问打开的目录里有没有东西。
+pub(super) fn empty(folder: RawFd) -> io::Result<bool> {
+    #[cfg(test)]
+    super::tests::move_before_check()?;
+    Ok(Contents::open(folder)?.next()?.is_none())
+}
+
 /// 照 `flags` 开 `at`；带 O_CREAT 的建普通文件，权限照 `umask` 去
 pub(super) fn open_with<'a>(at: impl Into<Spot<'a>>, flags: libc::c_int) -> io::Result<OwnedFd> {
-    let at = at.into();
+    open_with_mode(at.into(), flags, 0o666)
+}
+
+/// Apple openat(2)。有私人内容的临时稿在创建时就限本人读写。
+pub(super) fn open_with_mode(at: Spot, flags: libc::c_int, mode: libc::c_int) -> io::Result<OwnedFd> {
     let path = at.c()?;
     loop {
         // 安全：path 以 0 结尾；开成了的 fd 只有这里拿着
-        match unsafe { libc::openat(at.folder, path.as_ptr(), flags | libc::O_CLOEXEC, 0o666) } {
+        match unsafe { libc::openat(at.folder, path.as_ptr(), flags | libc::O_CLOEXEC, mode) } {
             fd if fd < 0 => {
                 let error = io::Error::last_os_error();
                 // 给信号打断的再来（标准库也这样）
@@ -298,8 +353,12 @@ pub(super) fn make_folder<'a>(at: impl Into<Spot<'a>>, direct: bool) -> io::Resu
 
 /// `man 2 link`：给 `from` 多一个名字 `to`；是符号链接的，多的是链接自己的名字
 pub(super) fn link<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>) -> io::Result<()> {
+    #[cfg(test)]
+    let (from, to) = (from.into(), to.into());
     let (new_folder, new) = inside(to, true)?;
     let (old_folder, old) = inside(from, true)?;
+    #[cfg(test)]
+    super::tests::cross_volume::check(from, to)?;
     // 安全：两个文件夹都是打开的，两个名字都以 0 结尾
     done(unsafe { libc::linkat(old_folder.as_raw_fd(), old.as_ptr(), new_folder.as_raw_fd(), new.as_ptr(), 0) })
 }
@@ -370,6 +429,36 @@ pub(super) fn settled(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// man openat、readdir：从只供查找的目录另开，判空不挪动上一次列举的位置。
+    /// 除了 "." 和 ".."，点开头的名字、断掉的链接也都是目录项。开不成不能当成空。
+    #[test]
+    fn checking_empty_keeps_the_other_reader_in_place() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("keainie-empty-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let root = root.canonicalize()?;
+        let dir = folder_at(libc::AT_FDCWD, &root, true)?;
+        let fd = dir.as_raw_fd();
+        assert!(empty(fd)?);
+        std::fs::write(root.join(".hidden"), b"")?;
+        assert!(!empty(fd)?);
+        let file = std::fs::File::open(root.join(".hidden"))?;
+        assert!(empty(file.as_raw_fd()).is_err());
+        std::os::unix::fs::symlink("absent", root.join("link"))?;
+        {
+            let mut entries = Contents::open(fd)?;
+            let first = entries.next()?.map(std::ffi::CStr::to_owned);
+            assert!(!empty(fd)?);
+            let second = entries.next()?.map(std::ffi::CStr::to_owned);
+            assert!(first.is_some() && second.is_some() && first != second);
+            assert!(entries.next()?.is_none());
+        }
+        std::fs::remove_file(root.join(".hidden"))?;
+        assert!(!empty(fd)?);
+        std::fs::remove_file(root.join("link"))?;
+        assert!(empty(fd)?);
+        std::fs::remove_dir(root)
+    }
 
     /// 在开着的文件夹里的，问在哪个文件夹：答开着的那个，它自己后来改了名、原来的名字给了别人也一样。时间记不到纳秒的盘
     /// （HFS+、exFAT、FAT32）认文件要看这个

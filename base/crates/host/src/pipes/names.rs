@@ -67,9 +67,28 @@ impl Table {
     #[cfg_attr(test, allow(dead_code))]
     fn open(path: &std::path::Path) -> std::io::Result<Table> {
         use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let size = SLOTS * size_of::<AtomicU64>();
-        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
-        file.set_len(size as u64)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        // man 2 fstat：只初始化自己的空表，不改链接过来或长度不对的文件。
+        let m = file.metadata()?;
+        if !m.is_file()
+            || m.uid() != unsafe { libc::geteuid() }
+            || m.nlink() != 1
+            || (m.len() != 0 && m.len() != size as u64)
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        if m.len() == 0 {
+            file.set_len(size as u64)?;
+        }
         let (rights, how) = (libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED);
         // 安全：映射整个文件，一直不放；fd 可以关，映射还在
         let base = unsafe { libc::mmap(std::ptr::null_mut(), size, rights, how, file.as_raw_fd(), 0) };
@@ -77,7 +96,14 @@ impl Table {
             return Err(std::io::Error::last_os_error());
         }
         // 安全：刚映射的，按页对齐，长度正好，以后只用原子操作碰
-        Ok(Table { slots: unsafe { std::slice::from_raw_parts(base.cast(), SLOTS) } })
+        let slots = unsafe { std::slice::from_raw_parts(base.cast(), SLOTS) };
+        Ok(Table { slots })
+    }
+
+    /// 把已经不在的进程占着的格子都还回来。环境里头一个程序开门时做一回，别的进程不做。
+    #[cfg(any(test, target_arch = "x86_64"))]
+    pub(super) fn sweep_all(&self) {
+        self.slots.iter().for_each(sweep);
     }
 
     fn near(&self, hash: u64) -> impl Iterator<Item = &'static AtomicU64> {
@@ -140,6 +166,21 @@ fn sweep(slot: &'static AtomicU64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // man 2 kill：重开表时已经消失的进程不占位置，不必等到同一段全满。
+    #[test]
+    fn reopen_sweeps_only_dead_pipe_names() -> std::io::Result<()> {
+        let path = std::env::temp_dir().join(format!("pipe-reopen-{}", std::process::id()));
+        let one = Table::open(&path)?;
+        let me = std::process::id();
+        let _alive = one.claim(&wide("A"), me);
+        let _gone = one.claim(&wide("A"), 999_999);
+        let two = Table::open(&path)?;
+        two.sweep_all();
+        std::fs::remove_file(path)?;
+        assert_eq!(two.owners(&wide("A"), 0), [me]);
+        Ok(())
+    }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()

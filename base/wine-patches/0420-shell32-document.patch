@@ -1,0 +1,211 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 查过环境内的关联，再问 Mac 打开文档
+
+ADR 0349，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -51,4 +51,13 @@
+ extern BOOL WINAPI PathResolveW(void *path, const WCHAR **paths, DWORD flags);
++
++/* 微软 SHELLEXECUTEINFOW。照 0079 走进程内同步消息，两个位数布局一样。
++ * 1 是接下了，2 是用户取消。系统接手时不造 Windows 进程句柄。 */
++DWORD workspace_request(enum workspace_action action, const WCHAR *paths, DWORD count)
++{
++    struct { DWORD count, reply; ULONGLONG paths; DWORD action, reserved; }
++        req = { count, 0, (ULONG_PTR)paths, action, 0 };
++    return PostMessageW(0, 0x4b4f504e, (WPARAM)&req, sizeof(req)) ? req.reply : 0;
++}
+
+ static inline BOOL isSpace(WCHAR c)
+ {
+@@ -647,7 +656,7 @@
+  *              on the operation)
+  */
+ static UINT SHELL_FindExecutable(LPCWSTR lpPath, LPCWSTR lpFile, LPCWSTR lpVerb,
+-                                 LPWSTR lpResult, int resultLen, LPWSTR key, WCHAR **env, LPITEMIDLIST pidl, LPCWSTR args)
++                                 LPWSTR lpResult, int resultLen, LPWSTR key, WCHAR **env, LPITEMIDLIST pidl, LPCWSTR args, WCHAR *resolved)
+ {
+     WCHAR *extension = NULL; /* pointer to file extension */
+     WCHAR classname[256];     /* registry name for this file type */
+@@ -747,6 +756,7 @@
+     attribs = GetFileAttributesW(lpFile);
+     if (attribs!=INVALID_FILE_ATTRIBUTES && (attribs&FILE_ATTRIBUTE_DIRECTORY))
+     {
++       if (resolved && *xlpFile) lstrcpyW(resolved, xlpFile);
+        lstrcpyW(classname, L"Folder");
+     }
+     else
+@@ -770,6 +780,7 @@
+         }
+
+         if (!verify_extension_permission(extension)) return 31;  /* no association */
++        if (resolved) lstrcpyW(resolved, xlpFile);
+
+         /* Three places to check: */
+         /* 1. win.ini, [windows], programs (NB no leading '.') */
+@@ -824,6 +835,14 @@
+         }
+     }
+
++    /* 微软 File Associations、AssocQueryStringW。没有 ProgID、直接把命令登记在
++     * 扩展名下的，照 IQueryAssociations 的查询结果走同一条 Windows 执行路径。 */
++    if (!*classname && extension && lstrlenW(extension) < 64)
++    {
++        DWORD size = 0;
++        if (AssocQueryStringW(0, ASSOCSTR_COMMAND, extension, lpVerb, NULL, &size) == S_FALSE && size)
++            lstrcpyW(classname, extension);
++    }
+     if (*classname)
+     {
+         /* pass the verb string to SHELL_FindExecutableByVerb() */
+@@ -1258,7 +1277,7 @@
+         SetCurrentDirectoryW(lpDirectory);
+     }
+
+-    retval = SHELL_FindExecutable(lpDirectory, lpFile, L"open", res, MAX_PATH, NULL, NULL, NULL, NULL);
++    retval = SHELL_FindExecutable(lpDirectory, lpFile, L"open", res, MAX_PATH, NULL, NULL, NULL, NULL, NULL);
+
+     if (retval > 32)
+         lstrcpyW(lpResult, res);
+@@ -1771,6 +1790,8 @@
+     LPCWSTR lpFile;
+     UINT_PTR retval = SE_ERR_NOASSOC;
+     DWORD missing = 0;
++    WCHAR resolved[MAX_PATH] = {0};
++    BOOL ordinary, directory;
+
+     /* make a local copy of the LPSHELLEXECUTEINFO structure and work with this from now on */
+     sei_tmp = *sei;
+@@ -2019,7 +2040,25 @@
+
+     /* try to find the executable */
+     wcmd[0] = '\0';
+-    retval = SHELL_FindExecutable(sei_tmp.lpDirectory, lpFile, sei_tmp.lpVerb, wcmd, wcmdLen, wszKeyname, &env, sei_tmp.lpIDList, sei_tmp.lpParameters);
++    retval = SHELL_FindExecutable(sei_tmp.lpDirectory, lpFile, sei_tmp.lpVerb, wcmd, wcmdLen, wszKeyname, &env, sei_tmp.lpIDList, sei_tmp.lpParameters, resolved);
++    /* 微软 ShellExecuteExW 的默认动词、open 和 explore。先让类和菜单处理。
++     * 只在查不到打开命令时交文档；有命令但执行失败不能偷偷换一个。 */
++    ordinary = !(sei->fMask & SEE_MASK_CLASSALL) && !*wszParameters && *resolved &&
++               ((sei->fMask & SEE_MASK_IDLIST) || (sei->lpFile && !PathIsURLW(sei->lpFile)));
++    directory = ordinary && PathIsDirectoryW(resolved);
++    if (ordinary && (directory || retval == SE_ERR_NOASSOC) &&
++        (!sei_tmp.lpVerb || !*sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open") ||
++         (directory && !lstrcmpiW(sei_tmp.lpVerb, L"explore"))))
++    {
++        if (workspace_request(directory ? OPEN_FOLDER : OPEN_DOCUMENT, resolved, lstrlenW(resolved) + 1) == 1)
++            retval = 33;
++        else
++        {
++            retval = SE_ERR_NOASSOC;
++            missing = ERROR_NO_ASSOCIATION;
++        }
++        goto end;
++    }
+     if (retval > 32)  /* Found */
+     {
+         retval = SHELL_quote_and_execute( wcmd, wszParameters, wszKeyname,
+@@ -2036,7 +2075,7 @@
+         {
+             retval = SHELL_FindExecutable( sei_tmp.lpDirectory, L"explorer",
+                                            L"open", wExec, MAX_PATH,
+-                                           NULL, &env, NULL, NULL );
++                                           NULL, &env, NULL, NULL, NULL );
+             if (retval > 32)
+             {
+                 lstrcpyW(lpQuotedFile, L"\"");
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -44,6 +44,10 @@
+ extern HINSTANCE shell32_hInstance;
+
+ extern CLSID CLSID_ShellImageDataFactory;
++
++/* ADR 0349。每个名字含末尾的零，整批只送一次。 */
++enum workspace_action { OPEN_DOCUMENT = 1, OPEN_FOLDER, SELECT_ITEMS, CHOOSE_APPLICATION };
++DWORD workspace_request(enum workspace_action action, const WCHAR *paths, DWORD count);
+
+ /* Iconcache */
+ #define INVALID_INDEX -1
+--- a/dlls/mshtml/mshtml.inf
++++ b/dlls/mshtml/mshtml.inf
+@@ -107,6 +107,7 @@
+ HKCR,".exe","Content Type",,"application/x-msdownload"
+ HKCR,".exe",,,"exefile"
+
++; ADR 0349。保留图片类型和解码登记，底座没有接文件的 DDE 服务，不预装这个打开命令。
+ ;; GIF
+ HKCR,"MIME\Database\Content Type\image/gif","CLSID",,"%CLSID_HTMLDocument%"
+ HKCR,"MIME\Database\Content Type\image/gif","Extension",,".gif"
+@@ -116,11 +117,6 @@
+ HKCR,".gif","Content Type",,"image/gif"
+ HKCR,"giffile",,,"GIF Image"
+ HKCR,"giffile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"giffile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"giffile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"giffile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"giffile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"giffile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,9"
+
+ ;; GZIP
+@@ -164,11 +160,6 @@
+ HKCR,".jpe","Content Type",,"image/jpeg"
+ HKCR,"jpegfile",,,"JPEG Image"
+ HKCR,"jpegfile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"jpegfile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"jpegfile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"jpegfile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"jpegfile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"jpegfile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,8"
+
+ ;; JPEG
+@@ -180,11 +171,6 @@
+ HKCR,".jpeg","Content Type",,"image/jpeg"
+ HKCR,"jpegfile",,,"JPEG Image"
+ HKCR,"jpegfile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"jpegfile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"jpegfile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"jpegfile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"jpegfile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"jpegfile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,8"
+
+ ;; JPG
+@@ -192,11 +178,6 @@
+ HKCR,".jpg","Content Type",,"image/jpeg"
+ HKCR,"jpegfile",,,"JPEG Image"
+ HKCR,"jpegfile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"jpegfile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"jpegfile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"jpegfile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"jpegfile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"jpegfile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,8"
+
+ ;; MHTML
+@@ -234,11 +215,6 @@
+ HKCR,".jfif","Content Type",,"image/jpeg"
+ HKCR,"pjpegfile",,,"JPEG Image"
+ HKCR,"pjpegfile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"pjpegfile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"pjpegfile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"pjpegfile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"pjpegfile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"pjpegfile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,8"
+
+ ;; PNG
+@@ -248,11 +224,6 @@
+ HKCR,".png","Content Type",,"image/png"
+ HKCR,"pngfile",,,"PNG Image"
+ HKCR,"pngfile\CLSID",,,"%CLSID_HTMLDocument%"
+-; CrossOver hack, bug 7778
+-HKCR,"pngfile\shell\open\command",,,"%11%\winebrowser.exe -nohome"
+-HKCR,"pngfile\shell\open\ddeexec",,,"""file:%%1"",,-1,,,,,"
+-HKCR,"pngfile\shell\open\ddeexec\Application",,,"IExplore"
+-HKCR,"pngfile\shell\open\ddeexec\Topic",,,"WWW_OpenURL"
+ ;; HKCR,"pngfile\DefaultIcon",,,"%16422%\Internet Explorer\iexplore.exe,9"
+
+ ;; PS

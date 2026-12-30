@@ -29,6 +29,8 @@ pub(crate) enum What {
     Watched(u32, About),
     /// 线程：它自己说的。没结束的要带一个 fd，是已经连好、等着它结束的那条连接
     Thread(base_nt::thread::About),
+    /// 文档「DuplicateHandle」：普通本地键，用共享注册表里的完整路径和原来的视图、句柄记号。另带一条连接，见 dupkey.c。
+    Key(Vec<u16>, u32, u32),
 }
 
 /// 还没结束的进程说自己：PEB 在哪、谁开的它、怎么跑、映像的路径
@@ -64,7 +66,7 @@ impl Carried {
     pub(crate) fn has_fd(&self) -> bool {
         match &self.what {
             What::Thread(about) => about.over.is_none(),
-            what => matches!(what, What::File(_) | What::Section(..) | What::Watched(..)),
+            what => matches!(what, What::File(_) | What::Section(..) | What::Watched(..) | What::Key(..)),
         }
     }
 }
@@ -172,6 +174,11 @@ impl Body {
             What::Process(mac, Some(ended)) => self.byte(6).number(*mac).byte(1).ended(ended),
             What::Watched(mac, about) => self.byte(7).number(*mac).about(about),
             What::Thread(about) => self.byte(8).thread(about),
+            // wowmark.c 的 tags_*：旧的第 9 种只带视图，能照原样传的照旧。
+            What::Key(path, view, tags) if *tags == view & base_nt::registry::view::KEY_WOW64_64KEY => {
+                self.byte(9).text(path).number(*view)
+            }
+            What::Key(path, view, tags) => self.byte(10).text(path).number(*view).number(*tags),
         }
     }
     pub(crate) fn thread(self, about: &base_nt::thread::About) -> Body {
@@ -297,6 +304,18 @@ impl<'a> Fields<'a> {
             6 => What::Process(self.number()?, if self.byte()? == 0 { None } else { Some(self.ended()?) }),
             7 => What::Watched(self.number()?, self.about()?),
             8 => What::Thread(self.thread()?),
+            // 文档「Accessing an Alternate Registry View」：视图和记号都不算进权限。
+            code @ (9 | 10) => {
+                use base_nt::registry::{view, KEY_WOW64_VIEWS};
+                let path = self.text()?;
+                let flags = self.number().filter(|v| v & !KEY_WOW64_VIEWS == 0)?;
+                let tags = if code == 9 {
+                    flags & view::KEY_WOW64_64KEY
+                } else {
+                    self.number().filter(|v| v & !view::HANDLE_TAGS == 0)?
+                };
+                What::Key(path, flags, tags)
+            }
             _ => return None,
         })
     }
@@ -327,6 +346,33 @@ impl<'a> Fields<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base_nt::registry::{view::KEY_WOW64_32KEY, view::KEY_WOW64_64KEY, KEY_READ, KEY_WOW64_VIEWS};
+
+    /// wowmark.c 的 classes_*：共用键同名。视图两位原样来回，不把权限混进来。
+    #[test]
+    fn key_view_is_separate_from_access() {
+        let path: Vec<_> = r"\REGISTRY\MACHINE\SOFTWARE\Classes".encode_utf16().collect();
+        for (view, tags) in [
+            (0, 0),
+            (KEY_WOW64_32KEY, 0),
+            (KEY_WOW64_64KEY, 0x100),
+            (KEY_WOW64_VIEWS, 0x100),
+            (0, 0xa00),
+            (KEY_WOW64_32KEY, 0x201),
+            (KEY_WOW64_64KEY, 0),
+        ] {
+            let key = Carried { what: What::Key(path.clone(), view, tags), security: Vec::new() };
+            let bytes = Body::default().carried(&key).0;
+            assert_eq!(Fields(&bytes).carried(), Some(key));
+            for end in 0..bytes.len() {
+                assert_eq!(Fields(&bytes[..end]).carried(), None);
+            }
+        }
+        let invalid = Body::default().byte(9).text(&path).number(KEY_READ | KEY_WOW64_32KEY).number(0).0;
+        assert_eq!(Fields(&invalid).carried(), None);
+        let invalid = Body::default().byte(10).text(&path).number(0).number(KEY_READ).number(0).0;
+        assert_eq!(Fields(&invalid).carried(), None);
+    }
 
     #[test]
     fn everything_carried_reads_back_the_same() {
@@ -370,6 +416,7 @@ mod tests {
             over,
         };
         for what in [
+            What::Key(r"\REGISTRY\USER\甲".encode_utf16().collect(), KEY_WOW64_64KEY, 0x100),
             What::Event(shared),
             What::Semaphore(shared),
             What::Mutant(shared),

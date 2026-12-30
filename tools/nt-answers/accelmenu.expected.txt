@@ -1,0 +1,16 @@
+AccelMenu/plain_0	cases=6 failed=0
+AccelMenu/bar_0	cases=6 failed=0
+AccelMenu/bar_1	cases=6 failed=0
+AccelMenu/child_0	cases=6 failed=0
+AccelMenu/child_1	cases=6 failed=0
+AccelMenu/child_2	cases=6 failed=0
+AccelMenu/child_3	cases=6 failed=0
+AccelMenu/system_0	cases=6 failed=0
+AccelMenu/system_1	cases=6 failed=0
+AccelMenu/system_2	cases=6 failed=0
+AccelMenu/system_3	cases=6 failed=0
+AccelMenu/close_0	cases=6 failed=0
+AccelMenu/close_1	cases=6 failed=0
+AccelMenu/close_2	cases=6 failed=0
+AccelMenu/close_3	cases=6 failed=0
+AccelMenu/lazy_0	cases=6 failed=0

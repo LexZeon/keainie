@@ -1,0 +1,229 @@
+From: Keainie contributors
+Subject: [PATCH] comdlg32: 名字太长、地方不够时不写过界
+
+微软 OPENFILENAME 的 nMaxFile：放不下时关掉、答 FALSE，CommDlgExtendedError 答
+FNERR_BUFFERTOOSMALL，lpstrFile 头两个字节写要多大。多选的那条路原来不看 nMaxFile，W 版直接写过界，
+A 版截断了还答成功。编辑框里打进比 MAX_PATH 长的名字、加后缀以后超出的也一样：现在说名字不对、
+留在对话框里。两条反斜杠起头的网络路径自己就是完整的，不再把头两个字换成当前盘符。
+测试是 base/tests/daily-dialog.{c,py}。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -607,10 +607,22 @@
+  *
+  * Helper function to get the canonical path.
+  */
++/* 接在后面，放不下答 FALSE、原来的不动 */
++static BOOL COMDLG32_Append(LPWSTR dest, LPCWSTR add)
++{
++  int len = lstrlenW(dest);
++
++  if (len + lstrlenW(add) >= MAX_PATH) return FALSE;
++  lstrcpyW(dest + len, add);
++  return TRUE;
++}
++
++/* 编辑框里能打进比 MAX_PATH 长的字：放不下时留在当前文件夹，不写过界 */
+ void COMDLG32_GetCanonicalPath(PCIDLIST_ABSOLUTE pidlAbsCurrent,
+                                LPWSTR lpstrFile, LPWSTR lpstrPathAndFile)
+ {
+   WCHAR lpstrTemp[MAX_PATH];
++  int len;
+ 
+   /* Get the current directory name */
+   if (!COMDLG32_GetDisplayNameOf(pidlAbsCurrent, lpstrPathAndFile))
+@@ -618,27 +630,25 @@
+     /* last fallback */
+     GetCurrentDirectoryW(MAX_PATH, lpstrPathAndFile);
+   }
+-  PathAddBackslashW(lpstrPathAndFile);
++  len = lstrlenW(lpstrPathAndFile);
++  if (len && lpstrPathAndFile[len - 1] != '\\') COMDLG32_Append(lpstrPathAndFile, L"\\");
+ 
+   TRACE("current directory=%s, file=%s\n", debugstr_w(lpstrPathAndFile), debugstr_w(lpstrFile));
+ 
+   /* if the user specified a fully qualified path use it */
+   if(PathIsRelativeW(lpstrFile))
+   {
+-    lstrcatW(lpstrPathAndFile, lpstrFile);
++    if (!COMDLG32_Append(lpstrPathAndFile, lpstrFile)) return;
+   }
++  else if (lstrlenW(lpstrFile) >= MAX_PATH - 2) return;
++  /* does the path have a drive letter? 网络路径（两条反斜杠起头）自己就是完整的 */
++  else if (PathGetDriveNumberW(lpstrFile) == -1 && !(lpstrFile[0] == '\\' && lpstrFile[1] == '\\'))
++    lstrcpyW(lpstrPathAndFile+2, lpstrFile);
+   else
+-  {
+-    /* does the path have a drive letter? */
+-    if (PathGetDriveNumberW(lpstrFile) == -1)
+-      lstrcpyW(lpstrPathAndFile+2, lpstrFile);
+-    else
+-      lstrcpyW(lpstrPathAndFile, lpstrFile);
+-  }
++    lstrcpyW(lpstrPathAndFile, lpstrFile);
+ 
+   /* resolve "." and ".." */
+-  PathCanonicalizeW(lpstrTemp, lpstrPathAndFile );
+-  lstrcpyW(lpstrPathAndFile, lpstrTemp);
++  if (PathCanonicalizeW(lpstrTemp, lpstrPathAndFile )) lstrcpyW(lpstrPathAndFile, lpstrTemp);
+   TRACE("canon=%s\n", debugstr_w(lpstrPathAndFile));
+ }
+ 
+@@ -2123,21 +2133,10 @@
+ {
+   FileOpenDlgInfos *fodInfos = get_filedlg_infoptr(hwnd);
+   WCHAR   lpstrPathSpec[MAX_PATH] = {0};
+-  UINT   nCount, nSizePath;
++  UINT   nCount, nSizePath, nSizeFiles;
+ 
+   TRACE("\n");
+ 
+-  if(fodInfos->unicode)
+-  {
+-     LPOPENFILENAMEW ofn = fodInfos->ofnInfos;
+-     ofn->lpstrFile[0] = '\0';
+-  }
+-  else
+-  {
+-     LPOPENFILENAMEA ofn = (LPOPENFILENAMEA) fodInfos->ofnInfos;
+-     ofn->lpstrFile[0] = '\0';
+-  }
+-
+   COMDLG32_GetDisplayNameOf( fodInfos->ShellInfos.pidlAbsCurrent, lpstrPathSpec );
+ 
+   if ( !(fodInfos->ofnInfos->Flags & OFN_NOVALIDATE) &&
+@@ -2183,28 +2182,40 @@
+        be separated by blanks (not '\0'!) and short
+        filenames have to be used! */
+     FIXME("Components have to be separated by blanks\n");
+-  }
+-  if(fodInfos->unicode)
+-  {
+-    LPOPENFILENAMEW ofn = fodInfos->ofnInfos;
+-    lstrcpyW( ofn->lpstrFile, lpstrPathSpec);
+-    memcpy( ofn->lpstrFile + nSizePath, lpstrFileList, sizeUsed*sizeof(WCHAR) );
+   }
++  /* 微软 OPENFILENAME 的 nMaxFile：放不下时关掉、答 FALSE，CommDlgExtendedError 答
++   * FNERR_BUFFERTOOSMALL，要多大写在 lpstrFile 的头两个字节。单位是字，A 版是字节。 */
++  if (fodInfos->unicode) nSizeFiles = sizeUsed;
+   else
+   {
+-    LPOPENFILENAMEA ofn = (LPOPENFILENAMEA)fodInfos->ofnInfos;
++    nSizePath = WideCharToMultiByte(CP_ACP, 0, lpstrPathSpec, -1, NULL, 0, NULL, NULL);
++    nSizeFiles = WideCharToMultiByte(CP_ACP, 0, lpstrFileList, sizeUsed, NULL, 0, NULL, NULL);
++  }
++  if (fodInfos->ofnInfos->lpstrFile)
++  {
++    LPOPENFILENAMEW ofn = fodInfos->ofnInfos;
+ 
+-    if (ofn->lpstrFile != NULL)
++    if (nSizePath + nSizeFiles > ofn->nMaxFile)
+     {
+-      nSizePath = WideCharToMultiByte(CP_ACP, 0, lpstrPathSpec, -1,
+-			  ofn->lpstrFile, ofn->nMaxFile, NULL, NULL);
+-      if (ofn->nMaxFile > nSizePath)
+-      {
+-	WideCharToMultiByte(CP_ACP, 0, lpstrFileList, sizeUsed,
+-			    ofn->lpstrFile + nSizePath,
+-			    ofn->nMaxFile - nSizePath, NULL, NULL);
+-      }
++      if (ofn->nMaxFile * (fodInfos->unicode ? sizeof(WCHAR) : 1) >= sizeof(WORD))
++        *(WORD *)ofn->lpstrFile = min(nSizePath + nSizeFiles, 0xffff);
++      FILEDLG95_Clean(hwnd);
++      EndDialog(hwnd, FALSE);
++      COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
++      return FALSE;
+     }
++    if (fodInfos->unicode)
++    {
++      lstrcpyW( ofn->lpstrFile, lpstrPathSpec);
++      memcpy( ofn->lpstrFile + nSizePath, lpstrFileList, sizeUsed*sizeof(WCHAR) );
++    }
++    else
++    {
++      char *file = ((LPOPENFILENAMEA)ofn)->lpstrFile;
++
++      WideCharToMultiByte(CP_ACP, 0, lpstrPathSpec, -1, file, nSizePath, NULL, NULL);
++      WideCharToMultiByte(CP_ACP, 0, lpstrFileList, sizeUsed, file + nSizePath, nSizeFiles, NULL, NULL);
++    }
+   }
+ 
+   fodInfos->ofnInfos->nFileOffset = nSizePath;
+@@ -2751,6 +2762,15 @@
+                 lstrcpyW(filterExt, fodInfos->defext);
+             }
+ 
++            /* 加上后缀放不下：说名字不对、留在对话框里，不写过界，也不存成少了后缀的名字 */
++            if (PathLength + 1 + lstrlenW(filterExt) >= MAX_PATH)
++            {
++                free(filterExt);
++                FILEDLG95_OnOpenMessage(hwnd, IDS_INVALID_FILENAME_TITLE, IDS_INVALID_FILENAME);
++                ret = FALSE;
++                goto ret;
++            }
++
+             if (*filterExt) /* ignore filterExt="" */
+             {
+                 /* Attach the dot*/
+--- a/dlls/comdlg32/itemdlg.c	2026-12-27 15:43:02
++++ b/dlls/comdlg32/itemdlg.c	2026-12-27 15:43:31
+@@ -579,6 +579,14 @@
+     return ext;
+ }
+ 
++/* 加上后缀放不下 MAX_PATH：答 FALSE，原来的不动 */
++static BOOL append_ext(WCHAR *path, const WCHAR *ext)
++{
++    if (lstrlenW(path) + lstrlenW(ext) >= MAX_PATH) return FALSE;
++    lstrcatW(path, ext);
++    return TRUE;
++}
++
+ static BOOL shell_item_exists(IShellItem* shellitem)
+ {
+     LPWSTR filename;
+@@ -662,7 +670,7 @@
+                 newext = get_first_ext_from_spec(extbuf, This->current_filter);
+             }
+ 
+-            if(!newext && This->default_ext)
++            if(!newext && This->default_ext && lstrlenW(This->default_ext) < MAX_PATH - 1)
+             {
+                 lstrcpyW(extbuf, L".");
+                 lstrcatW(extbuf, This->default_ext);
+@@ -674,8 +682,11 @@
+                 if(newext)
+                 {
+                     WCHAR *ext = PathFindExtensionW(canon_filename);
+-                    if(lstrcmpiW(ext, newext))
+-                        lstrcatW(canon_filename, newext);
++                    if(lstrcmpiW(ext, newext) && !append_ext(canon_filename, newext))
++                    {
++                        FILEDLG95_OnOpenMessage(This->dlg_hwnd, IDS_INVALID_FILENAME_TITLE, IDS_INVALID_FILENAME);
++                        open_action = ONOPEN_BROWSE;
++                    }
+                 }
+             }
+             else
+@@ -685,9 +696,7 @@
+                 {
+                     if(newext)
+                     {
+-                        lstrcatW(canon_filename, newext);
+-
+-                        if(!PathFileExistsW(canon_filename))
++                        if(!append_ext(canon_filename, newext) || !PathFileExistsW(canon_filename))
+                         {
+                             FILEDLG95_OnOpenMessage(This->dlg_hwnd, 0, IDS_FILENOTEXISTING);
+                             open_action = ONOPEN_BROWSE;
+@@ -2304,7 +2313,7 @@
+             WCHAR buf[MAX_PATH], extbuf[MAX_PATH], *ext;
+ 
+             ext = get_first_ext_from_spec(extbuf, This->filterspecs[This->filetypeindex].pszSpec);
+-            if(ext)
++            if(ext && lstrlenW(filename) + lstrlenW(ext) < MAX_PATH)
+             {
+                 lstrcpyW(buf, filename);
+ 

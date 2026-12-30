@@ -72,7 +72,7 @@ fn shared_data() -> Result<(), Error> {
         crate::clock::prepare(writer);
     }
     if !crate::pages::same_memory(page as u64, writer as u64, PAGE as u64) {
-        return Err(Error::Memory(io::Error::other("共享数据页放不到 0x7ffe0000")));
+        return Err(Error::Memory(io::Error::other(crate::texts::say!("base.memory.shared"))));
     }
     // 安全：prepare 已经确认这一段是自己的
     if unsafe { libc::mprotect(page as *mut _, PAGE, libc::PROT_READ) } != 0 {

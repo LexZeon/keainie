@@ -1,0 +1,513 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：在逻辑屏幕上合成动画 GIF，按局部矩形处置和换帧
+
+据 GIF89a 第 18、20、23 节、微软 WIC 原生元数据查询表和 Image::SelectActiveFrame。
+偏移和大小取无符号数。锁外解码，整帧成功才更新画面。见 docs/research/gdipgif.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -3413,41 +3413,46 @@
+     return index;
+ }
+ 
+-static void get_gif_frame_property(IWICBitmapFrameDecode *frame, const GUID *format, const WCHAR *property, LONG *value)
++/* 据微软 WIC 原生元数据查询表，GIF 的宽高、位置、延时是无符号
++ * VT_UI2，处置是 VT_UI1。没有控制扩展时保留调用者给的缺省值。 */
++static HRESULT gif_number(IUnknown *object, const GUID *format, const WCHAR *name, INT *value)
+ {
+-    HRESULT hr;
+-    IWICMetadataBlockReader *block_reader;
+-    IWICMetadataReader *reader;
+-    UINT block_count, i;
+-    PropertyItem *prop;
++    IWICMetadataBlockReader *blocks;
++    IWICMetadataReader *reader;
++    UINT count, i;
++    GUID id;
++    HRESULT hr;
+ 
+-    hr = IWICBitmapFrameDecode_QueryInterface(frame, &IID_IWICMetadataBlockReader, (void **)&block_reader);
+-    if (hr == S_OK)
++    hr = IUnknown_QueryInterface(object, &IID_IWICMetadataBlockReader, (void **)&blocks);
++    if (FAILED(hr)) return hr;
++    hr = IWICMetadataBlockReader_GetCount(blocks, &count);
++    for (i = 0; SUCCEEDED(hr) && i < count; ++i)
+     {
+-        hr = IWICMetadataBlockReader_GetCount(block_reader, &block_count);
+-        if (hr == S_OK)
++        if (FAILED(hr = IWICMetadataBlockReader_GetReaderByIndex(blocks, i, &reader))) break;
++        hr = IWICMetadataReader_GetMetadataFormat(reader, &id);
++        if (SUCCEEDED(hr) && IsEqualGUID(&id, format))
+         {
+-            for (i = 0; i < block_count; i++)
++            PROPVARIANT key, number;
++
++            PropVariantInit(&key);
++            key.vt = VT_LPWSTR;
++            key.pwszVal = (WCHAR *)name;
++            PropVariantInit(&number);
++            hr = IWICMetadataReader_GetValue(reader, NULL, &key, &number);
++            if (SUCCEEDED(hr))
+             {
+-                hr = IWICMetadataBlockReader_GetReaderByIndex(block_reader, i, &reader);
+-                if (hr == S_OK)
+-                {
+-                    prop = get_property(reader, format, property);
+-                    if (prop)
+-                    {
+-                        if (prop->type == PropertyTagTypeByte && prop->length == 1)
+-                            *value = *(BYTE *)prop->value;
+-                        else if (prop->type == PropertyTagTypeShort && prop->length == 2)
+-                            *value = *(SHORT *)prop->value;
+-
+-                        free(prop);
+-                    }
+-                    IWICMetadataReader_Release(reader);
+-                }
++                if (number.vt == VT_UI1) *value = number.bVal;
++                else if (number.vt == VT_UI2) *value = number.uiVal;
++                else hr = WINCODEC_ERR_BADMETADATAHEADER;
+             }
++            PropVariantClear(&number);
++            IWICMetadataReader_Release(reader);
++            break;
+         }
+-        IWICMetadataBlockReader_Release(block_reader);
++        IWICMetadataReader_Release(reader);
+     }
++    IWICMetadataBlockReader_Release(blocks);
++    return hr;
+ }
+ 
+ static void gif_metadata_reader(GpBitmap *bitmap, IWICBitmapDecoder *decoder, UINT active_frame)
+@@ -3465,7 +3470,7 @@
+     if (delay)
+     {
+         LONG *value;
+-        LONG frame_delay = 0;
++        INT frame_delay = 0;
+ 
+         delay->type = PropertyTagTypeLong;
+         delay->id = PropertyTagFrameDelay;
+@@ -3479,7 +3484,7 @@
+             hr = IWICBitmapDecoder_GetFrame(decoder, i, &frame);
+             if (hr == S_OK)
+             {
+-                get_gif_frame_property(frame, &GUID_MetadataFormatGCE, L"Delay", &frame_delay);
++                gif_number((IUnknown *)frame, &GUID_MetadataFormatGCE, L"Delay", &frame_delay);
+                 IWICBitmapFrameDecode_Release(frame);
+             }
+             value[i] = frame_delay;
+@@ -4310,57 +4315,109 @@
+     return Ok;
+ }
+ 
+-static HRESULT get_gif_frame_rect(IWICBitmapFrameDecode *frame,
+-        UINT *left, UINT *top, UINT *width, UINT *height)
++/* GIF89a 第 18、20、23 节和微软 WIC 原生元数据查询表。
++ * 逻辑屏幕属于解码器，位置、处置和透明色属于各帧。 */
++static HRESULT gif_rect(GpBitmap *canvas, IWICBitmapFrameDecode *frame, WICRect *rect)
+ {
+-    LONG frame_left = 0, frame_top = 0;
+-    get_gif_frame_property(frame, &GUID_MetadataFormatIMD, L"Left", &frame_left);
+-    get_gif_frame_property(frame, &GUID_MetadataFormatIMD, L"Top", &frame_top);
+-    *left = frame_left;
+-    *top = frame_top;
+-
+-    return IWICBitmapFrameDecode_GetSize(frame, width, height);
+-}
+-
+-static HRESULT blit_gif_frame(GpBitmap *bitmap, IWICBitmapFrameDecode *frame, BOOL first_frame)
+-{
+-    UINT i, j, left, top, width, height;
+-    IWICBitmapSource *source;
+-    BYTE *new_bits;
++    UINT width, height;
+     HRESULT hr;
+ 
+-    hr = get_gif_frame_rect(frame, &left, &top, &width, &height);
+-    if(FAILED(hr))
+-        return hr;
+-
+-    hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, (IWICBitmapSource*)frame, &source);
+-    if(FAILED(hr))
++    rect->X = rect->Y = 0;
++    if (FAILED(hr = IWICBitmapFrameDecode_GetSize(frame, &width, &height))) return hr;
++    if (FAILED(hr = gif_number((IUnknown *)frame, &GUID_MetadataFormatIMD, L"Left", &rect->X)) ||
++        FAILED(hr = gif_number((IUnknown *)frame, &GUID_MetadataFormatIMD, L"Top", &rect->Y)))
+         return hr;
++    /* 先比再减。坏图也只取屏幕内的部分，不把偏移带入来源坐标。 */
++    rect->Width = rect->X >= canvas->width ? 0 : min(width, (UINT)(canvas->width - rect->X));
++    rect->Height = rect->Y >= canvas->height ? 0 : min(height, (UINT)(canvas->height - rect->Y));
++    return S_OK;
++}
+ 
+-    new_bits = calloc(width * height, 4);
+-    if(!new_bits)
+-        return E_OUTOFMEMORY;
++static void gif_fill(GpBitmap *canvas, const WICRect *rect, DWORD color)
++{
++    INT x, y;
++
++    if (!rect->Width) return;
++    for (y = 0; y < rect->Height; ++y)
++    {
++        DWORD *dst = (DWORD *)(canvas->bits + (SIZE_T)(y + rect->Y) * canvas->stride) + rect->X;
++        for (x = 0; x < rect->Width; ++x) dst[x] = color;
++    }
++}
++
++/* GIF89a 第 23 节：目标帧要显示。中间帧只看处置后的结果，
++ * 恢复背景只清该帧矩形，恢复前图等于没有画过这一帧。 */
++enum gif_use { GIF_DISPLAY, GIF_REPLAY, GIF_DISPOSE };
+ 
+-    hr = IWICBitmapSource_CopyPixels(source, NULL, width*4, width*height*4, new_bits);
+-    IWICBitmapSource_Release(source);
+-    if(FAILED(hr)) {
+-        free(new_bits);
+-        return hr;
+-    }
++struct gif_layer
++{
++    WICRect rect;
++    INT disposal;
++    DWORD *pixels;
++};
+ 
+-    for(i=0; i<height && i+top<bitmap->height; i++) {
+-        for(j=0; j<width && j+left<bitmap->width; j++) {
+-            DWORD *src = (DWORD*)(new_bits+i*width*4+j*4);
+-            DWORD *dst = (DWORD*)(bitmap->bits+(i+top)*bitmap->stride+(j+left)*4);
++static HRESULT read_gif_layer(IWICBitmapDecoder *decoder, GpBitmap *canvas, UINT index,
++        enum gif_use use, struct gif_layer *layer)
++{
++    IWICBitmapFrameDecode *frame;
++    IWICBitmapSource *source;
++    WICRect src;
++    UINT pitch, size;
++    HRESULT hr;
+ 
+-            if(first_frame || *src>>24 != 0)
+-                *dst = *src;
++    memset(layer, 0, sizeof(*layer));
++    if (FAILED(hr = IWICBitmapDecoder_GetFrame(decoder, index, &frame))) return hr;
++    if (use != GIF_DISPLAY)
++    {
++        hr = gif_number((IUnknown *)frame, &GUID_MetadataFormatGCE, L"Disposal", &layer->disposal);
++        if (FAILED(hr) || layer->disposal == GIF_DISPOSE_RESTORE_TO_PREV ||
++            (use == GIF_DISPOSE && layer->disposal != GIF_DISPOSE_RESTORE_TO_BKGND)) goto done;
++    }
++    hr = gif_rect(canvas, frame, &layer->rect);
++    if (FAILED(hr) || !layer->rect.Width || !layer->rect.Height ||
++        layer->disposal == GIF_DISPOSE_RESTORE_TO_BKGND) goto done;
++
++    /* IWICBitmapSource::CopyPixels 用 UINT 计字节。已裁到通过
++     * allocate_pixels 检查的 32 位画布以内。来源从本帧的原点开始。 */
++    src = layer->rect;
++    src.X = src.Y = 0;
++    pitch = src.Width * sizeof(DWORD);
++    size = pitch * src.Height;
++    hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, (IWICBitmapSource *)frame, &source);
++    if (SUCCEEDED(hr))
++    {
++        if (!(layer->pixels = malloc(size))) hr = E_OUTOFMEMORY;
++        else hr = IWICBitmapSource_CopyPixels(source, &src, pitch, size, (BYTE *)layer->pixels);
++        IWICBitmapSource_Release(source);
++        if (FAILED(hr))
++        {
++            free(layer->pixels);
++            layer->pixels = NULL;
+         }
+     }
+-    free(new_bits);
++done:
++    IWICBitmapFrameDecode_Release(frame);
+     return hr;
+ }
+ 
++static void draw_gif_layer(GpBitmap *canvas, const struct gif_layer *layer, DWORD background, BOOL first)
++{
++    const WICRect *rect = &layer->rect;
++    INT x, y;
++
++    if (layer->disposal == GIF_DISPOSE_RESTORE_TO_BKGND) gif_fill(canvas, rect, background);
++    if (!layer->pixels) return;
++    for (y = 0; y < rect->Height; ++y)
++    {
++        DWORD *dst = (DWORD *)(canvas->bits + (SIZE_T)(rect->Y + y) * canvas->stride) + rect->X;
++        const DWORD *src = layer->pixels + (SIZE_T)y * rect->Width;
++
++        /* 透明索引保留原色。首帧仍保留透明点自己的 RGB。 */
++        for (x = 0; x < rect->Width; ++x)
++            if (first || (src[x] >> 24)) dst[x] = src[x];
++    }
++}
++
+ static DWORD get_gif_background_color(GpBitmap *bitmap)
+ {
+     BYTE bgcolor_idx = 0;
+@@ -4387,74 +4444,112 @@
+     return 0xffffffff;
+ }
+ 
+-static GpStatus select_frame_gif(GpImage* image, UINT active_frame)
++/* 倒放、跳帧或要恢复前图时从干净的逻辑屏幕重放。
++ * 每次只解一层，不缓存所有帧。 */
++static HRESULT replay_gif(GpBitmap *canvas, IWICBitmapDecoder *decoder, DWORD background, UINT target)
+ {
+-    GpBitmap *bitmap = (GpBitmap*)image;
+-    IWICBitmapFrameDecode *frame;
+-    int cur_frame=0;
+-    LONG disposal;
+-    BOOL bgcolor_set = FALSE;
+-    DWORD bgcolor = 0;
++    WICRect screen = {0, 0, canvas->width, canvas->height};
++    struct gif_layer layer;
+     HRESULT hr;
++    UINT i;
+ 
+-    if(active_frame > image->current_frame) {
+-        hr = IWICBitmapDecoder_GetFrame(bitmap->image.decoder, image->current_frame, &frame);
+-        if(FAILED(hr))
+-            return hresult_to_status(hr);
+-        disposal = 0;
+-        get_gif_frame_property(frame, &GUID_MetadataFormatGCE, L"Disposal", &disposal);
+-        IWICBitmapFrameDecode_Release(frame);
+-
+-        if(disposal == GIF_DISPOSE_RESTORE_TO_BKGND)
+-            cur_frame = image->current_frame;
+-        else if(disposal != GIF_DISPOSE_RESTORE_TO_PREV)
+-            cur_frame = image->current_frame+1;
++    gif_fill(canvas, &screen, background);
++    for (i = 0; i <= target; ++i)
++    {
++        hr = read_gif_layer(decoder, canvas, i, i == target ? GIF_DISPLAY : GIF_REPLAY, &layer);
++        if (FAILED(hr)) return hr;
++        draw_gif_layer(canvas, &layer, background, !i);
++        free(layer.pixels);
+     }
++    return S_OK;
++}
+ 
+-    while(cur_frame != active_frame) {
+-        hr = IWICBitmapDecoder_GetFrame(bitmap->image.decoder, cur_frame, &frame);
+-        if(FAILED(hr))
+-            return hresult_to_status(hr);
+-        disposal = 0;
+-        get_gif_frame_property(frame, &GUID_MetadataFormatGCE, L"Disposal", &disposal);
++/* Image::SelectActiveFrame、Bitmap::LockBits。和 TIFF 换页一样，
++ * 解锁后才进 WIC。只在整幅成功且没有借出扫描线时换入新画面。 */
++static GpStatus select_frame_gif(GpImage *image, UINT active_frame)
++{
++    GpBitmap *bitmap = (GpBitmap *)image, canvas = {0};
++    IWICBitmapDecoder *decoder = image->decoder;
++    struct gif_layer previous, next = {0};
++    UINT current = image->current_frame;
++    DWORD background;
++    BOOL advance;
++    GpStatus status = Ok;
++    HRESULT hr = S_OK;
+ 
+-        if(disposal==GIF_DISPOSE_UNSPECIFIED || disposal==GIF_DISPOSE_DO_NOT_DISPOSE) {
+-            hr = blit_gif_frame(bitmap, frame, cur_frame==0);
+-            if(FAILED(hr))
+-                return hresult_to_status(hr);
+-        }else if(disposal == GIF_DISPOSE_RESTORE_TO_BKGND) {
+-            UINT left, top, width, height, i, j;
++    if (active_frame >= image->frame_count)
++    {
++        image_unlock(image);
++        return hresult_to_status(WINCODEC_ERR_FRAMEMISSING);
++    }
++    if (image->type != ImageTypeBitmap || bitmap->lockmode)
++    {
++        image_unlock(image);
++        return ObjectBusy;
++    }
+ 
+-            if(!bgcolor_set) {
+-                bgcolor = get_gif_background_color(bitmap);
+-                bgcolor_set = TRUE;
+-            }
++    canvas.width = bitmap->width;
++    canvas.height = bitmap->height;
++    background = get_gif_background_color(bitmap);
++    /* ConvertFormat 后旧行可能只有每点两字节，不能按 ARGB 写。 */
++    advance = current + 1 == active_frame && bitmap->format == PixelFormat32bppARGB;
++    image->decoder = NULL;
++    image_unlock(image);
+ 
+-            hr = get_gif_frame_rect(frame, &left, &top, &width, &height);
+-            if(FAILED(hr))
+-                return hresult_to_status(hr);
+-            for(i=top; i<top+height && i<bitmap->height; i++) {
+-                DWORD *bits = (DWORD*)(bitmap->bits+i*bitmap->stride);
+-                for(j=left; j<left+width && j<bitmap->width; j++)
+-                    bits[j] = bgcolor;
+-            }
++    /* 顺播只暂存下一帧矩形。旧帧要恢复前图时，必须先重建底图。 */
++    if (advance)
++    {
++        hr = read_gif_layer(decoder, &canvas, current, GIF_DISPOSE, &previous);
++        if (SUCCEEDED(hr))
++        {
++            advance = previous.disposal != GIF_DISPOSE_RESTORE_TO_PREV;
++            if (advance) hr = read_gif_layer(decoder, &canvas, active_frame, GIF_DISPLAY, &next);
+         }
+-
+-        IWICBitmapFrameDecode_Release(frame);
+-        cur_frame++;
+     }
++    if (!advance)
++    {
++        status = allocate_pixels(canvas.width, canvas.height, 32, &canvas.stride, &canvas.bits);
++        if (status == Ok) hr = replay_gif(&canvas, decoder, background, active_frame);
++    }
++    if (FAILED(hr)) status = hresult_to_status(hr);
+ 
+-    hr = IWICBitmapDecoder_GetFrame(bitmap->image.decoder, active_frame, &frame);
+-    if(FAILED(hr))
+-        return hresult_to_status(hr);
+-
+-    hr = blit_gif_frame(bitmap, frame, cur_frame==0);
+-    IWICBitmapFrameDecode_Release(frame);
+-    if(FAILED(hr))
+-        return hresult_to_status(hr);
++    AcquireSRWLockExclusive(&image->lock);
++    if (!IsEqualGUID(&image->format, &ImageFormatGIF))
++    {
++        /* 回调已把原图转成内存图，不能把旧解码器放回去。 */
++        image_unlock(image);
++        IWICBitmapDecoder_Release(decoder);
++        status = ObjectBusy;
++    }
++    else
++    {
++        image->decoder = decoder;
++        if (bitmap->lockmode || (advance && bitmap->format != PixelFormat32bppARGB))
++            status = ObjectBusy;
++        if (status == Ok)
++        {
++            if (advance)
++            {
++                draw_gif_layer(bitmap, &previous, background, FALSE);
++                draw_gif_layer(bitmap, &next, background, FALSE);
++            }
++            else
++            {
++                BYTE *old = bitmap->own_bits;
+ 
+-    image->current_frame = active_frame;
+-    return Ok;
++                bitmap->bits = bitmap->own_bits = canvas.bits;
++                canvas.bits = old;
++                bitmap->stride = canvas.stride;
++                bitmap->format = PixelFormat32bppARGB;
++                image->flags |= ImageFlagsHasAlpha;
++            }
++            image->current_frame = active_frame;
++        }
++        image_unlock(image);
++    }
++    free(next.pixels);
++    free(canvas.bits);
++    return status;
+ }
+ 
+ static GpStatus decode_image_icon(IStream* stream, GpImage **image)
+@@ -4561,31 +4656,66 @@
+     return status;
+ }
+ 
+-static GpStatus decode_image_gif(IStream* stream, GpImage **image)
++/* GIF89a 第 18、20 节：动画使用逻辑屏幕的尺寸。首帧和后续帧
++ * 一样有自己的位置和大小，不能把首帧的宽高当成画布。 */
++static GpStatus decode_gif_animation(IWICBitmapDecoder *decoder, UINT count, GpImage **image)
+ {
+-    IWICBitmapDecoder *decoder;
+-    UINT frame_count;
++    IWICBitmapFrameDecode *frame;
++    GpBitmap *bitmap;
++    INT width = 0, height = 0;
++    double dpix, dpiy;
+     GpStatus status;
+     HRESULT hr;
+ 
+-    status = initialize_decoder_wic(stream, &GUID_ContainerFormatGif, &decoder);
+-    if(status != Ok)
+-        return status;
+-
+-    hr = IWICBitmapDecoder_GetFrameCount(decoder, &frame_count);
+-    if(FAILED(hr))
++    if (FAILED(hr = gif_number((IUnknown *)decoder, &GUID_MetadataFormatLSD, L"Width", &width)) ||
++        FAILED(hr = gif_number((IUnknown *)decoder, &GUID_MetadataFormatLSD, L"Height", &height)))
+         return hresult_to_status(hr);
++    status = GdipCreateBitmapFromScan0(width, height, 0, PixelFormat32bppARGB, NULL, &bitmap);
++    if (status != Ok) return status;
+ 
+-    status = decode_frame_wic(decoder, frame_count > 1, 0, gif_metadata_reader, image);
+-    IWICBitmapDecoder_Release(decoder);
+-    if(status != Ok)
+-        return status;
+-
+-    if(frame_count > 1) {
+-        free((*image)->palette);
+-        (*image)->palette = NULL;
++    hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
++    if (SUCCEEDED(hr))
++    {
++        if (SUCCEEDED(IWICBitmapFrameDecode_GetResolution(frame, &dpix, &dpiy)))
++        {
++            bitmap->image.xres = dpix;
++            bitmap->image.yres = dpiy;
++        }
++        IWICBitmapFrameDecode_Release(frame);
++        gif_metadata_reader(bitmap, decoder, 0);
++        hr = replay_gif(bitmap, decoder, get_gif_background_color(bitmap), 0);
+     }
++    if (FAILED(hr))
++    {
++        GdipDisposeImage(&bitmap->image);
++        return hresult_to_status(hr);
++    }
++    bitmap->image.flags |= ImageFlagsReadOnly | ImageFlagsHasRealPixelSize | ImageFlagsHasRealDPI | ImageFlagsColorSpaceRGB;
++    bitmap->image.frame_count = count;
++    bitmap->image.decoder = decoder;
++    IWICBitmapDecoder_AddRef(decoder);
++    *image = &bitmap->image;
+     return Ok;
++}
++
++static GpStatus decode_image_gif(IStream *stream, GpImage **image)
++{
++    IWICBitmapDecoder *decoder;
++    UINT frame_count;
++    GpStatus status;
++    HRESULT hr;
++
++    status = initialize_decoder_wic(stream, &GUID_ContainerFormatGif, &decoder);
++    if (status != Ok) return status;
++    hr = IWICBitmapDecoder_GetFrameCount(decoder, &frame_count);
++    if (FAILED(hr))
++        status = hresult_to_status(hr);
++    else if (frame_count > 1)
++        status = decode_gif_animation(decoder, frame_count, image);
++    else
++        status = decode_frame_wic(decoder, FALSE, 0, gif_metadata_reader, image);
++    IWICBitmapDecoder_Release(decoder);
++    return status;
+ }
+ 
+ static GpStatus decode_image_tiff(IStream* stream, GpImage **image)
+@@ -4878,8 +5008,8 @@
+         return stat;
+     }
+ 
+-    if (codec->select_func == select_frame_wic)
+-        return select_frame_wic(image, frame); /* 在函数内解锁。 */
++    if (codec->select_func == select_frame_wic || codec->select_func == select_frame_gif)
++        return codec->select_func(image, frame); /* 在函数内解锁。 */
+     stat = codec->select_func(image, frame);
+     image_unlock(image);
+     return stat;

@@ -1,0 +1,13 @@
+Keainie 底座　鸣谢和许可
+本目录的 SOURCE.txt 记录源码和构建提交。底座用 LGPL-2.1-or-later（COPYING.LIB），
+标 MIT 的部分见 LICENSE。感谢 Wine 的作者（wine-AUTHORS）、CodeWeavers 和 CrossOver 开源部分的贡献者。
+Wine 的许可证见 wine-LICENSE。Wine、DXMT 和底座共用 COPYING.LIB。我们改了 Wine 和 DXMT，补丁、脚本和构建版本见来源记录。
+感谢 DXMT、LLVM 和 DXBCParser 的贡献者，许可证和署名见 dxmt-*。Rust 和第三方 crate 见 rust.txt。
+
+以下原文见 licenses/。感谢 GnuTLS（含随源码提供的 unistring 代码）、libtasn1、GMP、Nettle（含 Hogweed）、
+SDL2、libpng、FreeType 和 ICU 的贡献者。libtasn1 链入 GnuTLS，libpng 链入 FreeType。
+This software is based in part on the work of the FreeType Team. https://freetype.org/
+感谢 mingw-w64、winpthreads 和 GCC 的贡献者。Windows 模块静态使用它们的运行库，
+GCC 运行库适用 GPL-3.0 和 GCC Runtime Library Exception。
+WebView2 接口声明的许可见 WebView2-SDK.txt，网页由系统 WebKit 显示。感谢 WineHQ 的 Mono 和 Gecko 项目，
+它们是另行下载的附件。包内不含微软浏览器或 PowerShell 引擎。

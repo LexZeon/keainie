@@ -81,7 +81,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.windows.with(hwnd, |w| w.style |= bit);
             }
             AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => {
-                self.draw_scroll_bars(full, &self.frame_part(full, 1));
+                let moved = before.pos != after.pos
+                    && before.min == after.min
+                    && before.max == after.max
+                    && before.page == after.page
+                    && before.disabled == after.disabled;
+                if moved {
+                    self.draw_scroll_track(full, bar, &after);
+                } else {
+                    self.draw_scroll_bars(full, &self.frame_part(full, 1));
+                }
             }
             AfterSet::Keep => {}
         }
@@ -183,11 +192,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_NO_SCROLLBARS);
             return Status(0);
         };
-        Status(u32::from(self.fill_scroll_info(&bars[bar], at)))
+        let which = bar::Which { hwnd: hwnd as u32, vertical: bar == 1, control: false };
+        Status(u32::from(self.fill_scroll_info(which, &bars[bar], at)))
     }
 
     /// 照程序给的 SCROLLINFO（在 `at`）的 fMask 填 `bar` 的，答填了没有；fMask 是 0 的不填
-    fn fill_scroll_info(&self, bar: &Bar, at: u64) -> bool {
+    fn fill_scroll_info(&self, which: bar::Which, bar: &Bar, at: u64) -> bool {
         let mut bytes = [0u8; SCROLL_INFO_SIZE];
         if !self.memory.read(at, &mut bytes[..SCROLL_INFO_SIZE - 4]) {
             return false;
@@ -206,7 +216,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             out.extend_from_slice(&v.to_le_bytes());
         }
         if size as usize == SCROLL_INFO_SIZE {
-            out.extend_from_slice(&(info.track as u32).to_le_bytes());
+            // 微软 GetScrollInfo、WM_HSCROLL、WM_VSCROLL：拖动期间程序可以
+            // 另设正文位置，SIF_TRACKPOS 问的仍是滑块。没要这一格时保留原值。
+            if info.mask & SIF_TRACKPOS != 0 {
+                if let Some(pos) = self.scroll_held(which).and_then(bar::Held::position) {
+                    info.track = pos;
+                }
+            }
+            out.extend_from_slice(&info.track.to_le_bytes());
         }
         self.memory.write(at + 8, &out)
     }
@@ -214,6 +231,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 滚动条在窗口矩形里（窗口坐标）摆在哪：竖的在客户区右边、横的在下边，两条都有时右下角空一块。窗口小得让不出地方的那条
     /// 不摆，不然压着边框（真 Windows 的 `ScrollSmall/*`）。答 [横的, 竖的, 右下角]
     fn scroll_bar_rects(&self, hwnd: u64) -> Option<[Option<Rect>; 3]> {
+        let _units = base_nt::metrics::layout_at(self.window_scale(hwnd));
         use base_nt::window::*;
         let menu = self.window_menu(hwnd).is_some();
         let (style, window, client, fit) = self
@@ -243,14 +261,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some([horizontal, vertical, corner])
     }
 
-    /// WM_NCHITTEST 点在滚动条上答什么（文档「WM_NCHITTEST」，[`base_nt::window::bar_hit`]；真 Windows 的 `Window/he_scroll_*`、
-    /// `ScrollSmall/*`）；不在答 None。没让出地方的在客户区里头，问客户区以前先问它
-    pub(super) fn scroll_hit(&self, hwnd: u64, x: i32, y: i32) -> Option<i64> {
-        use base_nt::window::*;
-        let bars = |w: &mut Held| w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
-        self.windows.with(hwnd, bars).filter(|&has| has)?;
-        let menu = self.window_menu(hwnd).is_some();
-        self.windows.with(hwnd, |w| bar_hit(w.style, &w.client, bars_fit(w.style, w.ex_style, menu, w.window), x, y))?
+    /// 真机 ncclip.c 的 Clip/bars_bar、borderbar_bar：只换位置，重画这一条的槽和滑块。
+    /// 长 123、138 的竖条分别动 17×89、17×104，两头按钮、另一条和交角都不动。
+    fn draw_scroll_track(&self, hwnd: u32, index: usize, bar: &Bar) {
+        use base_nt::region::{Region, RGN_AND};
+        let Some(r) = self.scroll_bar_rects(hwnd.into()).and_then(|rects| rects[index]) else { return };
+        let vertical = index == 1;
+        let length = if vertical { r.height() } else { r.width() };
+        if length <= 0 {
+            return;
+        }
+        let arrow = bar.layout(length).arrow;
+        if length <= 2 * arrow {
+            return;
+        }
+        let track = if vertical {
+            Rect { top: r.top + arrow, bottom: r.bottom - arrow, ..r }
+        } else {
+            Rect { left: r.left + arrow, right: r.right - arrow, ..r }
+        };
+        let Some(part) = self.frame_part(hwnd, 1).combine(&Region::rect(track), RGN_AND) else { return };
+        if part.is_empty() {
+            return;
+        }
+        let held = self.scroll_held(bar::Which { hwnd, vertical, control: false });
+        let mut pieces = vec![(track, bar::TRACK)];
+        pieces.extend(bar::pieces(bar, r, vertical, held.as_ref()));
+        self.fill_window(hwnd, Some(&part), &pieces);
     }
 
     /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角
@@ -274,7 +311,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(r) = *rect else { continue };
             pieces.push((r, bar::TRACK));
             if index < 2 {
-                let held = self.scroll_held(hwnd, index == 1);
+                let held = self.scroll_held(bar::Which { hwnd, vertical: index == 1, control: false });
                 pieces.extend(bar::pieces(&bars[index], r, index == 1, held.as_ref()));
             }
         }

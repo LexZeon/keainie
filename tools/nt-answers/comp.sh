@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 照三份 windows-2025.tsv，每段另起进程。用法：comp.sh <底座运行时> <新的工作夹>
+# 照三份 windows-2025.tsv 和 wincomp/controller.txt，每段另起进程。用法：comp.sh <底座运行时> <新的工作夹>
 # 在仓库根运行，先照 docs/research/composition.md 生成 Wine 头。真显卡也用无窗口模式。
 set -eu
 if [ "$#" != 2 ] || [ -e "$2" ]; then
@@ -33,6 +33,6 @@ while read -r name floor64 floor32; do
 done << 'LIST'
 dispatchq 819 819
 dcomp 14 14
-wincomp 78 76
+wincomp 1680 1676
 LIST
 exit "$bad"

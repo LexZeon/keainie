@@ -15,6 +15,6 @@ struct LauncherScale {
     }
 
     func title(for dpi: Int) -> String {
-        Self.presets.contains(dpi) ? "\(dpi * 100 / 96)%" : tr("scale.current_dpi", String(dpi))
+        Self.presets.contains(dpi) ? tr("scale.percent", String(dpi * 100 / 96)) : tr("scale.current_dpi", String(dpi))
     }
 }

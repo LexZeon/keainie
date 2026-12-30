@@ -64,7 +64,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn mark(&self, hwnd: u32, region: &Region, how: Mark, reach: Reach) {
         let rects = self.windows.with(u64::from(hwnd), |w| (w.window, w.client));
         let Some((window, client)) = rects else { return };
-        let part = match self.inside_parents(hwnd, offset(&window, -client.left, -client.top)) {
+        let outer = offset(&window, -client.left, -client.top);
+        let part = match self.inside_parents(hwnd, outer) {
+            // 真机 ncclip.c 的 Told/border_4、caption_4：父窗没有裁掉它时，RDW_FRAME
+            // 交给 WM_NCPAINT 的区域保留伸出窗口的部分。客户区仍由 mark_within 单独裁。
+            Some(seen) if seen == outer && matches!(how, Mark::Paint { frame: true, .. }) => None,
             Some(seen) if matches!(how, Mark::Paint { .. }) => {
                 let whole = Region::rect(client).combine(region, RGN_DIFF).is_some_and(|left| left.is_empty());
                 let seen = Region::rect(offset(&seen, client.left, client.top));
@@ -126,6 +130,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         for child in self.windows.children(hwnd) {
             let shown = |w: &mut Held| (w.style & WS_VISIBLE != 0).then_some(w.window);
+            let (from, to) = (self.window_scale(hwnd.into()), self.window_scale(child.into()));
+            let converted;
+            let inside = if from == to {
+                inside
+            } else {
+                converted = inside.in_scale(from, to);
+                &converted
+            };
+            let seen = seen.in_scale(from, to);
             let Some(at) = self.windows.with(u64::from(child), shown).flatten() else { continue };
             // 去掉的不挨着也算去掉过：边框以后给的是区域，不是 1（`Window/redraw_free_validate_part` 的 D）
             if !matches!(how, Mark::Paint { .. }) || inside.touches(at) {
@@ -150,7 +163,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (0, rect) => Region::rect(self.given_rect(rect, u64::from(hwnd))?),
             (region, _) => self.region_of(region)?,
         };
-        Some(given.offset(client.left, client.top))
+        Some(
+            given
+                .in_scale(self.client_units(hwnd.into()), self.window_scale(hwnd.into()))
+                .offset(client.left, client.top),
+        )
     }
 
     /// 窗口不在答 None、错误码 1400
@@ -263,7 +280,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 该来的 WM_PAINT 当场发：先自己，再子孙（Z 序从上往下）；要等底下的兄弟先画的跳过
-    fn paint_now(&self, hwnd: u32, below: bool) {
+    pub(in crate::calls) fn paint_now(&self, hwnd: u32, below: bool) {
         if !self.visible(u64::from(hwnd)) || self.windows.paints_later(hwnd) {
             return;
         }
@@ -305,7 +322,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if border.is_empty() {
             return Some(());
         }
-        let handle = self.make_region(border.offset(window.left, window.top));
+        let handle = self.store_region(border.offset(window.left, window.top), true);
         let answer = self.send(hwnd, WM_NCPAINT, handle.map_or(1, u64::from), 0);
         if let Some(handle) = handle {
             self.drop_region_object(handle);

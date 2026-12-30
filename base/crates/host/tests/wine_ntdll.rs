@@ -96,7 +96,10 @@ fn window_calls_are_numbered_in_win32u() {
     assert!(windows.keys().all(|n| *n >= 0x1000), "{:?}", windows.first_key_value());
     assert!(windows.keys().all(|n| !base.contains_key(n)));
     assert!(windows.values().any(|name| name == "NtUserCreateWindowEx"));
-    assert!(windows
-        .values()
-        .all(|name| name.starts_with("NtUser") || name.starts_with("NtGdi") || name.starts_with("Nt")));
+    // Window/bits_app_id：calls.rs 还接 Wine 的两项 AppUserModelID 扩展，旧运行时可以没有。
+    let extras = [
+        "__wine_get_current_process_explicit_app_user_model_id",
+        "__wine_set_current_process_explicit_app_user_model_id",
+    ];
+    assert!(windows.values().all(|name| name.starts_with("Nt") || extras.contains(&name.as_str())));
 }

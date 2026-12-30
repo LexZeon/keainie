@@ -355,3 +355,15 @@
     说 `No runtime named nope is installed (see keainie runtime list)`，`a/b` 说 `The runtime name must be a single file name`，中文和以前一字不差。
   - `left.py`：37 → **0** 句（各种语言都一样、留着的 7 个记号不变）。加了 `--check`（还有就退出 1），接进 `scripts/check.sh`：以后新写的界面文字
     直接进语言文件。故意写回一句，`--check` 退出 1。
+
+- 2026-12-27 第三十轮（B116）：**查到 102 处，搬完了**。[分文件的表、测试和没验的地方](../research/ui-text-30.md)。
+  - 第二十九轮查的是双引号里单行的中文，漏了跨行的 DXMT 报错、英文错误、标点和单位。App 搬了运行窗口标题和缩放百分比，
+    命令行搬了容量、分隔符、运行时和组件列表、着色器缓存出错的说明。沿用 `tr` 和 `Words`。英文的计数用单位符号或把数字放到标签后面，0、1、多个都说得通。
+  - 按 ADR 0119，底座和管理器不互相引用。沿用底座自己的 `base/crates/host/locales`，两种语言都编进壳和库，壳打不开库也能报错。
+    `texts.rs` 第一次要说话才读设置、语言文件，读完再放进 OnceLock。照第五、六轮挑语言和核对占位符。
+    指定 `KEAINIE_LOCALES` 时只从那里读外部文件，底座仍有内置退路。改译文不用重摆程序坞里的壳。
+    命令行拿到映像错误后照 ADR 0260 按类型取字，只有 `base_pe` 的静态原因用内置原文查键。给 Windows 的语言设置、退出码和启停协议不变。
+  - 按 Unicode UAX #9，混排时用 FSI、PDI 隔开参数。按 AppKit 的 NSMenuItem，用值和位置选菜单项，译成同一个名字也不合并。
+    定宽控件放不下可以悬停看全文。虚拟打印机名按微软 DEVMODEW 的 dmDeviceName 留结尾的 0，过长用 PDF。
+  - `check.sh` 里的 `left.py --check` 加查中英文输出、Swift 控件、底座报错、Cocoa 菜单和通知、底座缺键，带正反例自测。
+    Swift 除了构建图标的小工具都查。没有发现还要搬的界面文字。真机还要看长译文、从右往左的语言和程序坞提示。

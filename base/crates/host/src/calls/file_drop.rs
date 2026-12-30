@@ -3,17 +3,39 @@
 //! AppKit 要同步答光标，但只有取消息的 Windows 线程能回到 user32。用一条线程串起同一进程的
 //! 拖放（user32 只存一个 dnd_data_object），交给登记窗口的线程做。主线程照常接摆窗口的活。
 
-mod paths;
+pub(crate) mod content;
+pub(in crate::calls) mod outgoing;
+pub(super) mod paths;
+pub(super) use paths::windows_can_open;
+pub(crate) use paths::Original;
 
 use super::*;
 use crate::callback::user_callback;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 thread_local! {
     // NSDraggingInfo 回调这时的 NSEvent.modifierFlags。只对收件线程、这次回调有效。
     static MODIFIERS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+// ADR 0272。没人临时提供修饰键时，GetAsyncKeyState 省掉一次线程局部变量查询。
+// 只需看得见本线程自己的加减，别的线程即使也在拖放，键值仍只从本线程取。
+static OVERRIDES: AtomicUsize = AtomicUsize::new(0);
+
+fn with_modifiers<R>(keys: Option<u32>, call: impl FnOnce() -> R) -> R {
+    let before = MODIFIERS.replace(keys);
+    if keys.is_some() {
+        OVERRIDES.fetch_add(1, Ordering::Relaxed);
+    }
+    let result = call();
+    MODIFIERS.set(before);
+    if keys.is_some() {
+        OVERRIDES.fetch_sub(1, Ordering::Relaxed);
+    }
+    result
 }
 
 pub(super) fn modifier(vk: u8) -> Option<u16> {
@@ -24,12 +46,17 @@ pub(super) fn modifier(vk: u8) -> Option<u16> {
         0x12 => 32,
         _ => return None,
     };
+    if OVERRIDES.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
     Some(if MODIFIERS.get()? & mask != 0 { 0x8000 } else { 0 })
 }
 
+#[derive(Clone)]
 pub(crate) struct Files {
     pub at: (i32, i32),
     pub paths: Vec<PathBuf>,
+    pub content: Option<Arc<content::Content>>,
     pub window: Option<usize>,
     pub allowed: u32,
     pub keys: Option<u32>,
@@ -155,7 +182,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .get_mut(&thread)
             .is_some_and(|q| q.queue_drop(hwnd, data));
         if queued {
-            self.notify_queues();
+            self.notify_queue(thread);
         }
         Status(queued.into())
     }
@@ -201,13 +228,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn route_drag(&self, last: &mut Option<(Target, Arc<paths::Plan>)>, files: Option<Files>, until: Instant) -> u32 {
         let next = files.filter(|_| Instant::now() < until).and_then(|files| {
             let target = self.target(&files)?;
-            let plan = paths::Plan::new(&self.drives, &files.paths).or_else(|| {
+            let plan = if let Some(content) = &files.content {
+                if content.promise && content.received.is_none() {
+                    // NSFilePromiseReceiver 要在松手以后才知道真实文件名。先记住目标，
+                    // 收到后再查，不能投给后来挪到这里的窗口。
+                    if files.release {
+                        content.target.get_or_init(|| target);
+                    }
+                    Some(Arc::new(paths::Plan::default()))
+                } else {
+                    if content.target.get().is_some_and(|t| *t != target) {
+                        return None;
+                    }
+                    content.plan(&self.drives, &files.paths)
+                }
+            } else {
+                paths::Plan::new(&self.drives, &files.paths).map(Arc::new)
+            }
+            .or_else(|| {
                 if files.release {
-                    eprintln!("底座：拖入的文件不存在、名字不能用于 Windows 或没有可用盘符，整批不收");
+                    diagnostic!("底座：拖入的文件不存在、名字不能用于 Windows 或没有可用盘符，整批不收");
                 }
                 None
             })?;
-            Some(((target, Arc::new(plan)), files))
+            Some(((target, plan), files))
         });
         let first = last.as_ref() != next.as_ref().map(|(t, _)| t);
         if first {
@@ -217,6 +261,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(((target, plan), files)) = next else { return 0 };
         let thread = target.thread;
+        if files.content.as_ref().is_some_and(|c| c.promise && c.received.is_none()) {
+            return files.allowed & 1;
+        }
         let keep = target.registration != 0 && !files.release;
         let current = keep.then(|| (target, plan.clone()));
         let result = self.send_drag(thread, Some(Work { target, files, plan, first }), until);
@@ -264,31 +311,58 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn perform_drag(&self, w: Work, until: Instant) -> u32 {
         let Work { target, files, plan, first } = w;
-        let (x, y) = files.at;
+        // 进来的是后备像素，和鼠标一样到接收窗口才换（文档「WM_DROPFILES」「IDropTarget::DragEnter」的点跟窗口的 DPI 走）
+        let (x, y) = self.window_point(target.hwnd, files.at);
         let hwnd = u64::from(target.hwnd);
         let Some(client) = self.windows.with(hwnd, |w| w.client) else { return 0 };
-        let mut data = base_nt::clipboard::convert::to_drop(&plan.names);
-        position(&mut data, client, (x, y));
-        let Ok(size) = u32::try_from(data.len()) else { return 0 };
+        let mut data = vec![];
+        if !plan.names.is_empty() {
+            data = base_nt::clipboard::convert::to_drop(&plan.names);
+            position(&mut data, client, (x, y));
+        }
+        let content = files.content.as_deref();
+        let mut saved = content.and_then(|c| c.received.clone());
+        let mut commit = || {
+            if !plan.commit(&self.drives) {
+                return false;
+            }
+            if files.paths.is_empty() && !data.is_empty() {
+                saved = content.and_then(content::Content::save);
+                if saved.is_none() {
+                    return false;
+                }
+            }
+            // 真机 dragreal：只有 OLE 已经拿到的承诺副本允许提前换稿。
+            saved.as_ref().is_none_or(|folder| {
+                if target.registration != 0 && !files.paths.is_empty() {
+                    folder.after_enter()
+                } else {
+                    folder.intact()
+                }
+            })
+        };
         if target.registration == 0 {
-            if files.allowed & 1 == 0 {
+            if data.is_empty() || files.allowed & 1 == 0 {
                 return 0;
             }
             if !files.release {
                 return 1;
             }
-            if Instant::now() >= until || !plan.commit(&self.drives) {
+            if Instant::now() >= until || !commit() || !post_files(hwnd, &data) {
                 return 0;
             }
-            return u32::from(post_files(hwnd, &data));
+            if let Some(folder) = saved {
+                content::keep(folder);
+            }
+            return 1;
         }
         if first {
-            // Wine 的 format_entry：格式号、字节数、内容，下一项排到 8 的倍数。
-            let mut entry = base_nt::clipboard::CF_HDROP.to_le_bytes().to_vec();
-            entry.extend(size.to_le_bytes());
-            entry.extend(data);
-            entry.resize(entry.len().next_multiple_of(8), 0);
-            if !matches!(user_callback(ENTER, &entry), Ok((0, _))) {
+            let entry = content::entries(&data, content, |name| self.named_format(name));
+            // IDropTarget::DragEnter 第一次交名字前，复查从接齐到排队期间有没有换稿。
+            if entry.is_empty()
+                || content.and_then(|c| c.received.as_ref()).is_some_and(|folder| !folder.intact())
+                || !matches!(user_callback(ENTER, &entry), Ok((0, _)))
+            {
                 return 0;
             }
         }
@@ -298,8 +372,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         block[12..16].copy_from_slice(&y.to_le_bytes());
         block[16..20].copy_from_slice(&files.allowed.to_le_bytes());
         // Wine 补丁 0070 通过 GetAsyncKeyState 问修饰键，台子直接看共用的键盘。
-        let before = MODIFIERS.replace(files.keys);
-        let result = (|| {
+        let result = with_modifiers(files.keys, || {
             // Wine 的 drag_drop_drag 首次只问 DragEnter，下一次才记 DragOver 的效果。直接松手也要问齐。
             if first {
                 effect(DRAG, &block);
@@ -308,17 +381,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !files.release {
                 return accepted;
             }
-            if accepted == 0
-                || Instant::now() >= until
-                || self.target(&files) != Some(target)
-                || !plan.commit(&self.drives)
-            {
+            if accepted == 0 || Instant::now() >= until || self.target(&files) != Some(target) || !commit() {
                 let _ = user_callback(LEAVE, &[]);
                 return 0;
             }
             effect(DROP, &hwnd.to_le_bytes()) & files.allowed
-        })();
-        MODIFIERS.set(before);
+        });
+        if files.release && result != 0 {
+            if let Some(folder) = saved {
+                content::keep(folder);
+            }
+        }
         result
     }
 }
@@ -347,11 +420,22 @@ mod tests {
     #[test]
     fn modifiers_are_local_to_the_drag() {
         assert_eq!(modifier(0x11), None);
-        MODIFIERS.set(Some(4 | 32));
-        assert_eq!(modifier(0x10), Some(0x8000));
-        assert_eq!(modifier(0x11), Some(0));
-        assert_eq!(modifier(0x12), Some(0x8000));
-        assert_eq!(modifier(0x41), None);
-        MODIFIERS.set(None);
+        with_modifiers(Some(4 | 32), || {
+            assert_eq!(modifier(0x10), Some(0x8000));
+            assert_eq!(modifier(0x11), Some(0));
+            assert_eq!(modifier(0x12), Some(0x8000));
+            assert_eq!(modifier(0x41), None);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    assert_eq!(modifier(0x10), None);
+                    with_modifiers(Some(8), || assert_eq!(modifier(0x11), Some(0x8000)));
+                    assert_eq!(modifier(0x11), None);
+                });
+                with_modifiers(None, || assert_eq!(modifier(0x10), None));
+                with_modifiers(Some(0), || assert_eq!(modifier(0x10), Some(0)));
+            });
+            assert_eq!(modifier(0x10), Some(0x8000));
+        });
+        assert_eq!(modifier(0x10), None);
     }
 }

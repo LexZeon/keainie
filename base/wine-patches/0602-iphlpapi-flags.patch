@@ -1,0 +1,159 @@
+From: Keainie contributors
+Subject: [PATCH] iphlpapi: 跳过单播链时保留接口信息
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -821,13 +821,13 @@
+     HeapFree( GetProcessHeap(), 0, info );
+ }
+ 
+-static ULONG adapters_addresses_size( IP_ADAPTER_ADDRESSES *info )
+-{
+-    IP_ADAPTER_ADDRESSES *aa;
+-    ULONG size = 0, align = sizeof(ULONGLONG) - 1;
+-
+-    for (aa = info; aa; aa = aa->Next)
+-    {
++static ULONG adapters_addresses_size( IP_ADAPTER_ADDRESSES **sorted, ULONG count )
++{
++    ULONG i, size = 0, align = sizeof(ULONGLONG) - 1;
++
++    for (i = 0; i < count; i++)
++    {
++        IP_ADAPTER_ADDRESSES *aa = sorted[i];
+         size += sizeof(*aa) + ((strlen( aa->AdapterName ) + 1 + 1) & ~1);
+         size += (wcslen( aa->Description ) + 1 + wcslen( aa->DnsSuffix ) + 1) * sizeof(WCHAR);
+         if (aa->FriendlyName) size += (wcslen( aa->FriendlyName ) + 1) * sizeof(WCHAR);
+@@ -847,20 +847,24 @@
+     return 0;
+ }
+ 
+-static IP_ADAPTER_ADDRESSES **adapters_addresses_sort( IP_ADAPTER_ADDRESSES *src, ULONG count )
++static IP_ADAPTER_ADDRESSES **adapters_addresses_sort( IP_ADAPTER_ADDRESSES *src, ULONG *count, ULONG flags )
+ {
+     IP_ADAPTER_ADDRESSES **sorted;
+     ULONG i = 0;
+ 
+-    if (!(sorted = malloc( count * sizeof(*sorted) ))) return NULL;
+-
++    if (!(sorted = malloc( *count * sizeof(*sorted) ))) return NULL;
++
++    /* GetAdaptersAddresses：INCLUDE_ALL_INTERFACES 才列出没有绑定所问协议的接口。
++     * 只筛指针表，问长度和填内容用同一份，释放时仍走完整链。 */
+     while (src)
+     {
+-        sorted[i++] = src;
++        if ((flags & GAA_FLAG_INCLUDE_ALL_INTERFACES) || src->Ipv4Enabled || src->Ipv6Enabled)
++            sorted[i++] = src;
+         src = src->Next;
+     }
+ 
+-    qsort( sorted, count, sizeof(*sorted), adapters_addresses_cmp );
++    *count = i;
++    qsort( sorted, i, sizeof(*sorted), adapters_addresses_cmp );
+     return sorted;
+ }
+ 
+@@ -1036,8 +1040,25 @@
+ 
+     while (aa)
+     {
+-        if (family == AF_INET) aa->Ipv4Metric = ~0u;
+-        else                   aa->Ipv6Metric = ~0u;
++        /* IP_ADAPTER_ADDRESSES_LH 和 Adapters/loop_metric：这里是接口开销，
++         * 不能用前缀路由的开销。跳过单播链也要答接口启用了哪些协议。 */
++        MIB_IPINTERFACE_ROW row = {0};
++        row.Family = family;
++        row.InterfaceLuid = aa->Luid;
++        if (!GetIpInterfaceEntry( &row ))
++        {
++            if (family == AF_INET)
++            {
++                aa->Ipv4Enabled = TRUE;
++                aa->Ipv4Metric = row.Metric;
++            }
++            else
++            {
++                aa->Ipv6Enabled = TRUE;
++                aa->Ipv6Metric = row.Metric;
++                aa->Ipv6IfIndex = row.InterfaceIndex;
++            }
++        }
+ 
+         for (gw_next = &aa->FirstGatewayAddress; *gw_next; gw_next = &(*gw_next)->Next)
+             ;
+@@ -1050,12 +1071,6 @@
+             key6 = (struct nsi_ipv6_forward_key *)key + i;
+             luid = (family == AF_INET) ? &key4->luid : &key6->luid;
+             if (luid->Value != aa->Luid.Value) continue;
+-
+-            if (rw[i].metric)
+-            {
+-                if (family == AF_INET) aa->Ipv4Metric = min( aa->Ipv4Metric, rw[i].metric );
+-                else                   aa->Ipv6Metric = min( aa->Ipv6Metric, rw[i].metric );
+-            }
+ 
+             if (flags & GAA_FLAG_INCLUDE_GATEWAYS)
+             {
+@@ -1187,6 +1202,7 @@
+         if (!(flags & GAA_FLAG_SKIP_DNS_SERVER))
+         {
+             servers = (DNS_ADDR_ARRAY *)buf;
++            size = sizeof(buf);
+             for (attempt = 0; attempt < 5; attempt++)
+             {
+                 err = DnsQueryConfig( query, 0, name, NULL, servers, &size );
+@@ -1293,6 +1309,10 @@
+         memcpy( aa[i].PhysicalAddress, rw[i].phys_addr.Address, aa[i].PhysicalAddressLength );
+         aa[i].Mtu = dyn[i].mtu;
+         aa[i].IfType = stat[i].type;
++        /* Adapters/loop_luid、main_state 和 loop_state。底座只有默认网络隔离舱。 */
++        aa[i].CompartmentId = 1;
++        if (aa[i].IfType == IF_TYPE_SOFTWARE_LOOPBACK)
++            aa[i].Flags |= IP_ADAPTER_DDNS_ENABLED | IP_ADAPTER_DHCP_ENABLED;
+         aa[i].OperStatus = dyn[i].oper_status;
+         aa[i].TransmitLinkSpeed = dyn[i].xmit_speed;
+         aa[i].ReceiveLinkSpeed = dyn[i].rcv_speed;
+@@ -1328,26 +1348,26 @@
+ 
+     TRACE( "(%ld, %08lx, %p, %p, %p)\n", family, flags, reserved, aa, size );
+ 
+-    if (!size) return ERROR_INVALID_PARAMETER;
++    /* GetAdaptersAddresses 只接受这三种地址族。 */
++    if (!size || (family != AF_UNSPEC && family != AF_INET && family != AF_INET6))
++        return ERROR_INVALID_PARAMETER;
+ 
+     err = adapters_addresses_alloc( family, flags, &info, &count );
+     if (err) return err;
+ 
+-    needed = adapters_addresses_size( info );
+-    if (!aa || *size < needed)
+-    {
+-        *size = needed;
+-        err = ERROR_BUFFER_OVERFLOW;
+-    }
++    if (!(sorted = adapters_addresses_sort( info, &count, flags ))) err = ERROR_OUTOFMEMORY;
++    else if (!count) err = ERROR_NO_DATA;
+     else
+     {
+-        if (!(sorted = adapters_addresses_sort( info, count ))) err = ERROR_OUTOFMEMORY;
+-        else
+-        {
+-            adapters_addresses_copy( aa, sorted, count );
+-            free( sorted );
+-        }
+-    }
++        needed = adapters_addresses_size( sorted, count );
++        if (!aa || *size < needed)
++        {
++            *size = needed;
++            err = ERROR_BUFFER_OVERFLOW;
++        }
++        else adapters_addresses_copy( aa, sorted, count );
++    }
++    free( sorted );
+ 
+     adapters_addresses_free( info );
+     return err;

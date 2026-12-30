@@ -18,7 +18,7 @@ namespace foundation = winrt::Windows::Foundation;
 namespace {
 using namespace ABI::Windows::Graphics::Effects;
 
-struct Flood final : winrt::implements<Flood, fx::IGraphicsEffect, fx::IGraphicsEffectSource, IGraphicsEffectD2D1Interop>
+struct Flood : winrt::implements<Flood, fx::IGraphicsEffect, fx::IGraphicsEffectSource, IGraphicsEffectD2D1Interop>
 {
     winrt::hstring name{L"Green"};
     winrt::hstring Name() const { return name; }
@@ -93,3 +93,39 @@ extern "C" __declspec(dllexport) HRESULT __cdecl probe(void *compositor, void *s
         return hr;
     }
 }
+
+#if !defined(_WINDLL) && !defined(WINCOMP_DLL)
+// Learn：CreateDispatcherQueueController。单文件也能交给 ask.sh 编成程序，
+// 与 DLL 共用题目。这次只问创建和提交，颜色仍由带窗口的 wincomp 题另问。
+#include <dispatcherqueue.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Composition.Core.h>
+int main()
+{
+    std::setbuf(stdout,nullptr);
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        DispatcherQueueOptions options{sizeof(options),DQTYPE_THREAD_CURRENT,DQTAT_COM_NONE};
+        winrt::Windows::System::DispatcherQueueController queue{nullptr};
+        winrt::check_hresult(CreateDispatcherQueueController(options,
+                reinterpret_cast<PDISPATCHERQUEUECONTROLLER *>(winrt::put_abi(queue))));
+        comp::Core::CompositorController controller;
+        auto c = controller.Compositor();
+        for (int implicit = 0; implicit <= 1; ++implicit) {
+            auto sprite = c.CreateSpriteVisual();
+            HRESULT hr = probe(winrt::get_abi(c),winrt::get_abi(sprite),implicit);
+            std::printf("probe %d %08lx\n",implicit,hr);
+            try {
+                controller.Commit();
+                std::puts("commit ok");
+            } catch (...) {
+                std::printf("commit %08lx\n",long(winrt::to_hresult()));
+            }
+        }
+        return 0;
+    } catch (...) {
+        std::printf("setup %08lx\n",long(winrt::to_hresult()));
+        return 1;
+    }
+}
+#endif

@@ -357,8 +357,50 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtGdiExtEscape(…)`（文档「ExtEscape」）：屏幕没有特别的功能，都答 0「不会」（`Window/dc_misc` 的 esc*）
-    pub(crate) fn ext_escape(&self, _: &Arguments) -> Status {
-        Status(0)
+    pub(crate) fn ext_escape(&self, a: &Arguments) -> Status {
+        // ADR 0351，只有自家网页控件用这个扩展。参数宽度见 widths.tsv。
+        if a.get(3) as u32 != 0x4b575632 {
+            return Status(0);
+        }
+        let (size, capacity) = (a.get(4) as u32 as usize, a.get(6) as u32 as usize);
+        if !(48..=2 * 1024 * 1024 + 64).contains(&size) || !size.is_multiple_of(2) || capacity > 128 * 1024 {
+            return Status(0);
+        }
+        let mut bytes = vec![0; size];
+        if !self.memory.read(a.get(5), &mut bytes) {
+            return Status(0);
+        }
+        let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        if word(0) == 0 {
+            // ADR 0351：探针只原样答回定长头，供两种位数核对 ExtEscape 的输出地址和字节数。
+            if capacity == 48 && size == 48 {
+                return Status(if self.memory.write(a.get(7), &bytes) { 48 } else { 0 });
+            }
+            return Status(1);
+        }
+        // ADR 0351、wire.h 的 RuntimeAvailable：只收定长头，不创建视图。
+        if word(0) == 34 {
+            return Status(u32::from(size == 48 && crate::cocoa::webview::available(word(12) != 0)));
+        }
+        // OpenView 的 value、Layout 的 tag 是父窗口句柄。换父窗口也重取客户区。
+        let hwnd = match word(0) {
+            1 => word(12),
+            4 => word(8),
+            _ => 0,
+        };
+        let attached = hwnd != 0 && !crate::cocoa::headless();
+        let half = if attached { self.mac_half(hwnd) } else { None };
+        if attached && half.is_none() {
+            return Status(0);
+        }
+        let scale = if hwnd != 0 { self.window_scale(hwnd.into()) } else { 1 };
+        let Some((answer, data)) = crate::cocoa::webview::call(bytes, capacity, half, scale, Self::thread_id()) else {
+            return Status(0);
+        };
+        if !data.is_empty() && !self.memory.write(a.get(7), &data) {
+            return Status(0);
+        }
+        Status(answer)
     }
 
     /// `NtGdiGetDeviceCaps(DC, 第几项)`（文档「GetDeviceCaps」）：屏幕的样子，没感知 DPI 的程序看到 96（真 Windows 的
@@ -366,11 +408,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn device_caps(&self, a: &Arguments) -> Status {
         /// 文档「GetDeviceCaps」：显示器
         const DT_RASDISPLAY: i32 = 1;
-        if self.find_dc(a.get(0)).is_none() {
+        let Some(dc) = self.find_dc(a.get(0)) else {
             self.set_last_error(ERROR_INVALID_HANDLE);
             return Status(0);
+        };
+        if let Some((_, page)) = self.printer(&dc) {
+            return Status(page.cap(a.get(1) as u32) as u32);
         }
-        let screen = self.screen.get_or_init(crate::display::screen);
+        let scale = self.caller_scale();
+        let screen = self.screen_at(scale);
         let (width, height) = (screen.primary.width(), screen.primary.height());
         let answer: i32 = match a.get(1) as u32 {
             // DRIVERVERSION
@@ -378,11 +424,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // TECHNOLOGY
             2 => DT_RASDISPLAY,
             // HORZSIZE、VERTSIZE
-            4 => millimetres(width),
-            6 => millimetres(height),
-            // HORZRES、DESKTOPHORZRES，VERTRES、DESKTOPVERTRES
-            8 | 118 => width,
-            10 | 117 => height,
+            4 => millimetres_at(width, 96 * scale),
+            6 => millimetres_at(height, 96 * scale),
+            // 文档「GetDeviceCaps」：HORZRES、VERTRES 用逻辑尺寸，DESKTOP 两项是实际桌面。
+            8 => width,
+            10 => height,
+            118 => crate::display::layout().screen(0).primary.width(),
+            117 => crate::display::layout().screen(0).primary.height(),
             // BITSPIXEL、PLANES
             12 => 32,
             14 => 1,
@@ -399,7 +447,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             40 | 42 => 36,
             44 => 51,
             // LOGPIXELSX、LOGPIXELSY
-            88 | 90 => 96,
+            88 | 90 => 96 * scale,
             // NUMRESERVED、COLORRES
             106 => 20,
             108 => 24,

@@ -124,9 +124,10 @@ pub fn connection() -> Result<(File<MacFile>, u32), Status> {
     Ok((device(how, window::owner().map_or(Port::Connection, Port::Owner))?, how.access))
 }
 
-pub fn standard(end: End) -> Result<(File<MacFile>, u32), Status> {
+pub fn standard(end: End, hidden: bool) -> Result<(File<MacFile>, u32), Status> {
     let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
-    Ok((open(how, end)?, how.access))
+    let file = if hidden { files::open_console(how, end, true)?.with_mode(how.mode) } else { open(how, end)? };
+    Ok((file, how.access))
 }
 
 /// 父进程照号码交过来的控制台句柄（coninherit.c：`system`、`_spawn` 按号码用）。`id` 不是 0 的是另开的屏幕缓冲，
@@ -411,7 +412,7 @@ impl Port {
 #[test]
 fn external_input_can_signal() -> Result<(), Status> {
     let handles = Handles::<Object<Mac>>::default();
-    let (file, access) = standard(End::Input)?;
+    let (file, access) = standard(End::Input, false)?;
     let input = handles.insert(Object::File(Arc::new(file)), access);
     assert!(base_nt::wait::from_elsewhere(&handles, input));
     Ok(())

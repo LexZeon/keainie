@@ -1,0 +1,22 @@
+Subject: [PATCH] imm32：组合文字矩形交给使用这个输入上下文的焦点窗口
+
+微软「Input Context」「ImmGetContext」「ImmSetCompositionWindow」。
+底座自己送 WM_IME_SETCONTEXT，默认输入上下文可能没有窗口。
+只有焦点窗口关联同一个上下文时才用它，其他情况沿用原来的窗口。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/imm.c
++++ b/dlls/imm32/imm.c
+@@ -2655,2 +2655,6 @@
+     {
++        /* 「Input Context」「ImmGetContext」：焦点窗口关联的才是活动输入上下文。
++         * 底座自己送 WM_IME_SETCONTEXT，未必经过 ImmSetActiveContext。 */
++        HWND hwnd = GetFocus();
++        if (!hwnd || NtUserGetWindowInputContext( hwnd ) != himc) hwnd = ctx->hWnd;
+         if (composition->dwStyle & CFS_RECT) rect = composition->rcArea;
+@@ -2658,3 +2662,3 @@
+                       composition->ptCurrentPos.x + 1, composition->ptCurrentPos.y + 1 );
+-        NtUserCallTwoParam( (ULONG_PTR)ctx->hWnd, (ULONG_PTR)&rect, NtUserCallTwoParam_SetIMECompositionRect );
++        NtUserCallTwoParam( (ULONG_PTR)hwnd, (ULONG_PTR)&rect, NtUserCallTwoParam_SetIMECompositionRect );
+     }

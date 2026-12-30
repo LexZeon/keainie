@@ -1,0 +1,423 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: 列表、树和月历的编辑框只摘自己的子类
+
+微软「Subclassing Controls」「RemoveWindowSubclass」「WM_DESTROY」「WM_NCDESTROY」，
+真机 tools/nt-answers/ansilayer 的 Die、procinner 的改名框。用已有子类链逐层传下去，
+父控件先销毁也不从它取旧过程。两版共用这三份源码。复测见 labelgone.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -260,7 +260,6 @@
+ 
+   /* edit item */
+   HWND hwndEdit;
+-  WNDPROC EditWndProc;
+   INT nEditLabelItem;
+   DELAYED_ITEM_EDIT itemEdit;   /* Pointer to this structure will be the timer ID */
+ 
+@@ -1594,13 +1593,6 @@
+ 
+ /******** Misc helper functions ************************************/
+ 
+-static inline LRESULT CallWindowProcT(WNDPROC proc, HWND hwnd, UINT uMsg,
+-		                      WPARAM wParam, LPARAM lParam, BOOL isW)
+-{
+-    if (isW) return CallWindowProcW(proc, hwnd, uMsg, wParam, lParam);
+-    else return CallWindowProcA(proc, hwnd, uMsg, wParam, lParam);
+-}
+-
+ static inline BOOL is_autoarrange(const LISTVIEW_INFO *infoPtr)
+ {
+     return (infoPtr->dwStyle & LVS_AUTOARRANGE) &&
+@@ -6034,55 +6026,29 @@
+     return res;
+ }
+ 
+-static LRESULT EditLblWndProcT(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL isW)
+-{
+-    LISTVIEW_INFO *infoPtr = (LISTVIEW_INFO *)GetWindowLongPtrW(GetParent(hwnd), 0);
+-    BOOL save = TRUE;
+-
+-    TRACE("hwnd %p, uMsg %x, wParam %Ix, lParam %Ix, isW %d\n", hwnd, uMsg, wParam, lParam, isW);
+-
+-    switch (uMsg)
+-    {
+-	case WM_GETDLGCODE:
+-	  return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
+-
+-	case WM_DESTROY:
+-	{
+-	    WNDPROC editProc = infoPtr->EditWndProc;
+-	    infoPtr->EditWndProc = 0;
+-	    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (DWORD_PTR)editProc);
+-	    return CallWindowProcT(editProc, hwnd, uMsg, wParam, lParam, isW);
+-	}
+-
+-	case WM_KEYDOWN:
+-	    if (VK_ESCAPE == (INT)wParam)
+-	    {
+-		save = FALSE;
+-                break;
+-	    }
+-	    else if (VK_RETURN == (INT)wParam)
+-		break;
+-
+-	default:
+-	    return CallWindowProcT(infoPtr->EditWndProc, hwnd, uMsg, wParam, lParam, isW);
+-    }
+-
+-    /* kill the edit */
+-    if (infoPtr->hwndEdit)
+-	LISTVIEW_EndEditLabelT(infoPtr, save, isW);
+-
+-    SendMessageW(hwnd, WM_CLOSE, 0, 0);
+-    return 0;
+-}
+-
+-static LRESULT CALLBACK EditLblWndProcW(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+-{
+-    return EditLblWndProcT(hwnd, uMsg, wParam, lParam, TRUE);
+-}
+-
+-static LRESULT CALLBACK EditLblWndProcA(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+-{
+-    return EditLblWndProcT(hwnd, uMsg, wParam, lParam, FALSE);
++/* 真机 procinner 的列表改名框是 W 版。原消息的 A/W 仍决定取字和通知的格式。 */
++static LRESULT CALLBACK EditLblWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR isW)
++{
++    LISTVIEW_INFO *infoPtr;
++
++    switch (msg)
++    {
++    case WM_GETDLGCODE:
++        return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
++    case WM_DESTROY:
++    case WM_NCDESTROY:
++        /* 微软「Subclassing Controls」：只摘自己，外面那层还要收 WM_NCDESTROY。 */
++        RemoveWindowSubclass(hwnd, EditLblWndProc, id);
++        break;
++    case WM_KEYDOWN:
++        if (wp != VK_ESCAPE && wp != VK_RETURN) break;
++        infoPtr = (LISTVIEW_INFO *)GetWindowLongPtrW((HWND)id, 0);
++        if (infoPtr && infoPtr->hwndEdit == hwnd)
++            LISTVIEW_EndEditLabelT(infoPtr, wp == VK_RETURN, isW);
++        SendMessageW(hwnd, WM_CLOSE, 0, 0);
++        return 0;
++    }
++    return DefSubclassProc(hwnd, msg, wp, lp);
+ }
+ 
+ static HWND CreateEditLabelT(LISTVIEW_INFO *infoPtr, LPCWSTR text, BOOL isW)
+@@ -6101,9 +6067,11 @@
+ 
+     if (!hedit) return 0;
+ 
+-    infoPtr->EditWndProc = (WNDPROC)
+-	(isW ? SetWindowLongPtrW(hedit, GWLP_WNDPROC, (DWORD_PTR)EditLblWndProcW) :
+-               SetWindowLongPtrA(hedit, GWLP_WNDPROC, (DWORD_PTR)EditLblWndProcA) );
++    if (!SetWindowSubclass(hedit, EditLblWndProc, (UINT_PTR)infoPtr->hwndSelf, isW))
++    {
++        DestroyWindow(hedit);
++        return NULL;
++    }
+ 
+     SendMessageW(hedit, WM_SETFONT, (WPARAM)infoPtr->hFont, FALSE);
+     SendMessageW(hedit, EM_SETLIMITTEXT, DISP_TEXT_SIZE-1, 0);
+@@ -6129,7 +6097,8 @@
+     /* remove existing edit box */
+     if (infoPtr->hwndEdit)
+     {
+-        SetFocus(infoPtr->hwndSelf);
++        SetFocus(hwndSelf);
++        if (!IsWindow(hwndSelf)) return NULL;
+         infoPtr->hwndEdit = 0;
+     }
+ 
+@@ -6160,8 +6129,8 @@
+     {
+ 	if (!IsWindow(hwndSelf))
+ 	    return 0;
+-	SendMessageW(infoPtr->hwndEdit, WM_CLOSE, 0, 0);
+-	infoPtr->hwndEdit = 0;
++        SendMessageW(infoPtr->hwndEdit, WM_CLOSE, 0, 0);
++        if (IsWindow(hwndSelf)) infoPtr->hwndEdit = 0;
+ 	return 0;
+     }
+ 
+--- a/dlls/comctl32/treeview.c
++++ b/dlls/comctl32/treeview.c
+@@ -109,7 +109,6 @@
+   HWND          hwndToolTip;
+ 
+   HWND          hwndEdit;
+-  WNDPROC       wpEditOrig;     /* orig window proc for subclassing edit */
+   BOOL          bIgnoreEditKillFocus;
+   BOOL          bLabelChanged;
+ 
+@@ -3819,59 +3818,34 @@
+ }
+ 
+ static LRESULT CALLBACK
+-TREEVIEW_Edit_SubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+-{
+-    TREEVIEW_INFO *infoPtr = TREEVIEW_GetInfoPtr(GetParent(hwnd));
+-    BOOL bCancel = FALSE;
+-    LRESULT rc;
+-
+-    switch (uMsg)
+-    {
+-    case WM_PAINT:
+-	 TRACE("WM_PAINT start\n");
+-	 rc = CallWindowProcW(infoPtr->wpEditOrig, hwnd, uMsg, wParam,
+-				 lParam);
+-	 TRACE("WM_PAINT done\n");
+-	 return rc;
+-
+-    case WM_KILLFOCUS:
+-	if (infoPtr->bIgnoreEditKillFocus)
+-	    return TRUE;
+-	break;
+-
+-    case WM_DESTROY:
+-    {
+-	WNDPROC editProc = infoPtr->wpEditOrig;
+-	infoPtr->wpEditOrig = 0;
+-	SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (DWORD_PTR)editProc);
+-	return CallWindowProcW(editProc, hwnd, uMsg, wParam, lParam);
+-    }
+-
+-    case WM_GETDLGCODE:
+-	return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
+-
+-    case WM_KEYDOWN:
+-       if (wParam == VK_ESCAPE)
+-	{
+-	    bCancel = TRUE;
+-	    break;
+-	}
+-       else if (wParam == VK_RETURN)
+-	{
+-	    break;
+-	}
+-
+-	/* fall through */
+-    default:
+-	return CallWindowProcW(infoPtr->wpEditOrig, hwnd, uMsg, wParam, lParam);
+-    }
++TREEVIEW_Edit_SubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
++{
++    TREEVIEW_INFO *infoPtr;
++    BOOL bCancel;
++
++    /* 微软「WM_DESTROY」「WM_NCDESTROY」：树可能已先收尾，转发不再借树里的指针。 */
++    if (uMsg == WM_DESTROY || uMsg == WM_NCDESTROY)
++    {
++        RemoveWindowSubclass(hwnd, TREEVIEW_Edit_SubclassProc, id);
++        return DefSubclassProc(hwnd, uMsg, wParam, lParam);
++    }
++
++    if (uMsg == WM_GETDLGCODE) return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
++    if (uMsg != WM_KILLFOCUS && !(uMsg == WM_KEYDOWN && (wParam == VK_ESCAPE || wParam == VK_RETURN)))
++        return DefSubclassProc(hwnd, uMsg, wParam, lParam);
++
++    infoPtr = TREEVIEW_GetInfoPtr((HWND)id);
++    if (!infoPtr || infoPtr->hwndEdit != hwnd)
++        return DefSubclassProc(hwnd, uMsg, wParam, lParam);
++    if (uMsg == WM_KILLFOCUS && infoPtr->bIgnoreEditKillFocus) return TRUE;
++    bCancel = uMsg == WM_KEYDOWN && wParam == VK_ESCAPE;
+ 
+     /* Processing TVN_ENDLABELEDIT message could kill the focus       */
+     /* eg. Using a messagebox                                         */
+ 
+     infoPtr->bIgnoreEditKillFocus = TRUE;
+     TREEVIEW_EndEditLabelNow(infoPtr, bCancel || !infoPtr->bLabelChanged);
+-    infoPtr->bIgnoreEditKillFocus = FALSE;
++    if (TREEVIEW_GetInfoPtr((HWND)id) == infoPtr) infoPtr->bIgnoreEditKillFocus = FALSE;
+ 
+     return 0;
+ }
+@@ -3956,6 +3930,17 @@
+     return 0;
+ }
+ 
++/* 微软「DestroyWindow」「WM_NCDESTROY」：销毁中程序能关掉整棵树，回来先核对再清。 */
++static void TREEVIEW_CloseEditor(HWND tree, TREEVIEW_INFO *info, HWND edit)
++{
++    DestroyWindow(edit);
++    if (TREEVIEW_GetInfoPtr(tree) == info && info->hwndEdit == edit)
++    {
++        info->hwndEdit = NULL;
++        info->editItem = NULL;
++    }
++}
++
+ static HWND
+ TREEVIEW_EditLabel(TREEVIEW_INFO *infoPtr, HTREEITEM hItem)
+ {
+@@ -4036,18 +4021,20 @@
+     SendMessageW(hwndEdit, WM_SETFONT,
+ 		 (WPARAM)TREEVIEW_FontForItem(infoPtr, hItem), FALSE);
+ 
+-    infoPtr->wpEditOrig = (WNDPROC)SetWindowLongPtrW(hwndEdit, GWLP_WNDPROC,
+-						  (DWORD_PTR)
+-						  TREEVIEW_Edit_SubclassProc);
++    if (!SetWindowSubclass(hwndEdit, TREEVIEW_Edit_SubclassProc, (UINT_PTR)hwnd, 0))
++    {
++        infoPtr->hwndEdit = NULL;
++        infoPtr->editItem = NULL;
++        DestroyWindow(hwndEdit);
++        return NULL;
++    }
+     SendMessageW(hwndEdit, EM_SETLIMITTEXT, MAX_PATH - 1, 0);
+     if (hItem->pszText)
+         SetWindowTextW(hwndEdit, hItem->pszText);
+ 
+     if (TREEVIEW_BeginLabelEditNotify(infoPtr, hItem))
+     {
+-	DestroyWindow(hwndEdit);
+-	infoPtr->hwndEdit = 0;
+-	infoPtr->editItem = NULL;
++        TREEVIEW_CloseEditor(hwnd, infoPtr, hwndEdit);
+ 	return NULL;
+     }
+ 
+@@ -4063,6 +4050,7 @@
+ TREEVIEW_EndEditLabelNow(TREEVIEW_INFO *infoPtr, BOOL bCancel)
+ {
+     TREEVIEW_ITEM *editedItem = infoPtr->editItem;
++    HWND tree = infoPtr->hwnd, edit = infoPtr->hwndEdit;
+     NMTVDISPINFOW tvdi;
+     BOOL bCommit;
+     WCHAR tmpText[MAX_PATH] = { '\0' };
+@@ -4094,6 +4082,8 @@
+     }
+ 
+     bCommit = TREEVIEW_SendRealNotify(infoPtr, TVN_ENDLABELEDITW, &tvdi.hdr);
++    if (TREEVIEW_GetInfoPtr(tree) != infoPtr || infoPtr->hwndEdit != edit || infoPtr->editItem != editedItem)
++        return FALSE;
+ 
+     if (!bCancel && bCommit)	/* Apply the changes */
+     {
+@@ -4114,9 +4104,7 @@
+             {
+                 ERR("OutOfMemory, cannot allocate space for label\n");
+                 if (newText != tmpText) Free(newText);
+-                DestroyWindow(infoPtr->hwndEdit);
+-                infoPtr->hwndEdit = 0;
+-                infoPtr->editItem = NULL;
++                TREEVIEW_CloseEditor(tree, infoPtr, edit);
+                 return FALSE;
+             }
+             else
+@@ -4130,10 +4118,8 @@
+         if (newText != tmpText) Free(newText);
+     }
+ 
+-    ShowWindow(infoPtr->hwndEdit, SW_HIDE);
+-    DestroyWindow(infoPtr->hwndEdit);
+-    infoPtr->hwndEdit = 0;
+-    infoPtr->editItem = NULL;
++    ShowWindow(edit, SW_HIDE);
++    TREEVIEW_CloseEditor(tree, infoPtr, edit);
+     return TRUE;
+ }
+ 
+@@ -5216,7 +5202,6 @@
+     /* hwndToolTip */
+ 
+     infoPtr->hwndEdit = NULL;
+-    infoPtr->wpEditOrig = NULL;
+     infoPtr->bIgnoreEditKillFocus = FALSE;
+     infoPtr->bLabelChanged = FALSE;
+ 
+@@ -5275,10 +5260,8 @@
+     TREEVIEW_FreeItem(infoPtr, infoPtr->root);
+     DPA_Destroy(infoPtr->items);
+ 
+-    /* Restore original wndproc */
+     if (infoPtr->hwndEdit)
+-	SetWindowLongPtrW(infoPtr->hwndEdit, GWLP_WNDPROC,
+-		       (DWORD_PTR)infoPtr->wpEditOrig);
++        RemoveWindowSubclass(infoPtr->hwndEdit, TREEVIEW_Edit_SubclassProc, (UINT_PTR)infoPtr->hwnd);
+ 
+     COMCTL32_CloseThemeForWindow (infoPtr->hwnd);
+ 
+--- a/dlls/comctl32/monthcal.c
++++ b/dlls/comctl32/monthcal.c
+@@ -133,7 +133,6 @@
+     HWND hwndNotify;    /* Window to receive the notifications */
+     HWND hWndYearEdit;  /* Window Handle of edit box to handle years */
+     HWND hWndYearUpDown;/* Window Handle of updown box to handle years */
+-    WNDPROC EditWndProc;  /* original Edit window procedure */
+ 
+     CALENDAR_INFO *calendars;
+     SIZE dim;           /* [cx,cy] - dimensions of calendars matrix, row/column count */
+@@ -2067,39 +2066,20 @@
+  * [I] lParam : second message parameter
+  *
+  */
+-static LRESULT CALLBACK EditWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+-{
+-    MONTHCAL_INFO *infoPtr = (MONTHCAL_INFO *)GetWindowLongPtrW(GetParent(hwnd), 0);
+-
+-    TRACE("hwnd %p, uMsg %x, wParam %Ix, lParam %Ix\n", hwnd, uMsg, wParam, lParam);
+-
+-    switch (uMsg)
++static LRESULT CALLBACK EditWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
++{
++    /* 微软「Subclassing Controls」：年份框和微调控件共用子类链，父窗口先销毁也能各自摘下。 */
++    if (msg == WM_DESTROY || msg == WM_NCDESTROY)
++        RemoveWindowSubclass(hwnd, EditWndProc, id);
++    else if (msg == WM_GETDLGCODE)
++        return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
++    else if (msg == WM_KILLFOCUS || (msg == WM_KEYDOWN && (wp == VK_ESCAPE || wp == VK_RETURN)))
+     {
+-	case WM_GETDLGCODE:
+-	  return DLGC_WANTARROWS | DLGC_WANTALLKEYS;
+-
+-	case WM_DESTROY:
+-	{
+-	    WNDPROC editProc = infoPtr->EditWndProc;
+-	    infoPtr->EditWndProc = NULL;
+-	    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (DWORD_PTR)editProc);
+-	    return CallWindowProcW(editProc, hwnd, uMsg, wParam, lParam);
+-	}
+-
+-	case WM_KILLFOCUS:
+-	    break;
+-
+-	case WM_KEYDOWN:
+-	    if ((VK_ESCAPE == (INT)wParam) || (VK_RETURN == (INT)wParam))
+-		break;
+-
+-	default:
+-	    return CallWindowProcW(infoPtr->EditWndProc, hwnd, uMsg, wParam, lParam);
++        SendMessageW((HWND)id, WM_CLOSE, 0, 0);
++        SendMessageW(hwnd, WM_CLOSE, 0, 0);
++        return 0;
+     }
+-
+-    SendMessageW(infoPtr->hWndYearUpDown, WM_CLOSE, 0, 0);
+-    SendMessageW(hwnd, WM_CLOSE, 0, 0);
+-    return 0;
++    return DefSubclassProc(hwnd, msg, wp, lp);
+ }
+ 
+ /* creates updown control and edit box */
+@@ -2130,9 +2110,12 @@
+     SendMessageW(infoPtr->hWndYearUpDown, UDM_SETBUDDY, (WPARAM)infoPtr->hWndYearEdit, 0);
+     SendMessageW(infoPtr->hWndYearUpDown, UDM_SETPOS, 0, infoPtr->calendars[calIdx].month.wYear);
+ 
+-    /* subclass edit box */
+-    infoPtr->EditWndProc = (WNDPROC)SetWindowLongPtrW(infoPtr->hWndYearEdit,
+-                                  GWLP_WNDPROC, (DWORD_PTR)EditWndProc);
++    if (!SetWindowSubclass(infoPtr->hWndYearEdit, EditWndProc, (UINT_PTR)infoPtr->hWndYearUpDown, 0))
++    {
++        DestroyWindow(infoPtr->hWndYearUpDown);
++        DestroyWindow(infoPtr->hWndYearEdit);
++        return;
++    }
+ 
+     SetFocus(infoPtr->hWndYearEdit);
+ }

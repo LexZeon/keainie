@@ -24,6 +24,7 @@ for arch in x86_64 i386; do
             "$tool-w64-mingw32-windres" -I "$here" -O coff -o "$resource" "${source%.c}.rc"
             parts=("$resource")
         fi
+        if [ "$(basename "$source")" = webview2loader.c ]; then parts+=(-lole32 -loleaut32 -luuid -lgdi32); fi
         # 文档「PE Format」的转发导出：同名的 .def 交给链接器。
         if [ -f "${source%.c}.def" ]; then parts+=("${source%.c}.def"); fi
         # 自己写的 icuuc.dll 只有换编码那 20 个；真 Windows 上它还导出 ICU 别的 C 函数，都转给 icu.dll（base/icu/names.txt，2 是它有）。

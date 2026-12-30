@@ -1,0 +1,121 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：交换链按目标窗口归属交画面
+
+真 Windows 2025 的 farswap，见 ADR 0352。接在 0010 核对后备缓冲之后。
+跨进程要底座 0470，普通窗口仍交给原来的视图。
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/src/d3d11/d3d11_window.hpp
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 真 Windows 2025 的 farswap：四种交换方式都允许把别的进程的窗口交给工厂。
++ * 窗口归属不改变客户区的含义。宽高是零时仍由 ResizeBuffersBase 重新量原 HWND。 */
++#pragma once
++#include <windows.h>
++#include "Metal.hpp"
++
++namespace dxmt {
++
++inline bool acceptsWindow(HWND hwnd) {
++  DWORD pid = 0;
++  if (!GetWindowThreadProcessId(hwnd, &pid))
++    return false;
++  if (pid == GetCurrentProcessId())
++    return true;
++  // ADR 0352：只有能把画面交给窗口主人的底座才走这条路。
++  using AcceptsFrame = BOOL (WINAPI *)(HWND);
++  auto accepts = reinterpret_cast<AcceptsFrame>(
++      GetProcAddress(GetModuleHandleW(L"user32.dll"), "__wine_keainie_frame"));
++  return accepts && accepts(hwnd);
++}
++
++struct WindowView {
++  WMT::Object view;
++  WMT::MetalLayer layer;
++
++  // 核对句柄后窗口仍可能消失。构造前借好视图，成功时由交换链归还。
++  bool open(HWND hwnd, WMT::Device device) {
++    view = WMT::CreateMetalViewFromHWND(reinterpret_cast<intptr_t>(hwnd), device, layer);
++    if (!view)
++      return false;
++    if (layer)
++      return true;
++    WMT::ReleaseMetalView(view);
++    return false;
++  }
++};
++
++} // namespace dxmt
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -1,4 +1,5 @@
+ #include "d3d11_swapchain.hpp"
++#include "d3d11_window.hpp"
+ #include "com/com_guid.hpp"
+ #include "config/config.hpp"
+ #include "d3d11_private.h"
+@@ -120,7 +121,8 @@
+   MTLD3D11SwapChain(
+       IDXGIFactory1 *pFactory, MTLD3D11Device *pDevice, IMTLDXGIDevice *pDXGIDevice,
+        HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 *pDesc,
+-      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pFullscreenDesc
++      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pFullscreenDesc,
++      WindowView target
+   ) :
+       MTLDXGISubObject(pDevice),
+       factory_(pFactory),
+@@ -132,12 +134,8 @@
+       monitor_(wsi::getWindowMonitor(hWnd)),
+       hud(WMT::DeveloperHUDProperties::instance()) {
+ 
+-    native_view_ = WMT::CreateMetalViewFromHWND((intptr_t)hWnd, pDevice->GetMTLDevice(), layer_weak_);
+-
+-    if (!native_view_) {
+-      ERR("Failed to create metal view, it seems like your Wine has no exported symbols needed by DXMT.");
+-      abort();
+-    }
++    native_view_ = target.view;
++    layer_weak_ = target.layer;
+ 
+     if constexpr (EnableMetalFX) {
+       scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
+@@ -1152,12 +1150,8 @@
+       (pDesc->SampleDesc.Count != 1 ||
+        (pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM && pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)))
+     return DXGI_ERROR_INVALID_CALL;
+-  DWORD window_process_id;
+-  GetWindowThreadProcessId(hWnd, &window_process_id);
+-  if (GetProcessId(GetCurrentProcess()) != window_process_id) {
+-    ERR("CreateSwapChain: cross-process swapchain not supported yet");
++  if (!acceptsWindow(hWnd))
+     return E_FAIL;
+-  }
+ 
+   Com<IMTLDXGIDevice> layer_factory;
+   if (FAILED(pDevice->QueryInterface(IID_PPV_ARGS(&layer_factory)))) {
+@@ -1172,10 +1166,13 @@
+   if (ConvertSwapChainFormat(pDesc->Format) == WMTPixelFormatInvalid) {
+     return E_INVALIDARG;
+   }
++  WindowView target;
++  if (!target.open(hWnd, pDevice->GetMTLDevice()))
++    return E_FAIL;
+   if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1") {
+     if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
+       *ppSwapChain = new MTLD3D11SwapChain<true>(
+-          pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc
++          pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, target
+       );
+       return S_OK;
+     } else {
+@@ -1183,7 +1180,7 @@
+     }
+   }
+   *ppSwapChain = new MTLD3D11SwapChain<false>(
+-      pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc
++      pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, target
+   );
+   return S_OK;
+ };

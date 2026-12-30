@@ -1,0 +1,78 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 已停用的消息和警报服务，题 stubretired.c（B209）。
+
+--- a/dlls/netapi32/netapi32.spec
++++ b/dlls/netapi32/netapi32.spec
+@@ -65,8 +65,8 @@
+ @ stub I_NetServerReqChallenge
+ @ stub I_NetServerSetServiceBits
+ @ stub I_NetServerSetServiceBitsEx
+-@ stub NetAlertRaise
+-@ stub NetAlertRaiseEx
++@ stdcall NetAlertRaise(wstr ptr long)
++@ stdcall NetAlertRaiseEx(wstr ptr long wstr)
+ @ stdcall NetApiBufferAllocate(long ptr) netutils.NetApiBufferAllocate
+ @ stdcall NetApiBufferFree(ptr) netutils.NetApiBufferFree
+ @ stdcall NetApiBufferReallocate(ptr long ptr) netutils.NetApiBufferReallocate
+@@ -120,11 +120,11 @@
+ @ stdcall NetLocalGroupGetMembers(wstr wstr long ptr long ptr ptr ptr)
+ @ stdcall NetLocalGroupSetInfo(wstr wstr long ptr ptr)
+ @ stdcall NetLocalGroupSetMembers(wstr wstr long ptr long)
+-@ stub NetMessageBufferSend
+-@ stub NetMessageNameAdd
+-@ stub NetMessageNameDel
+-@ stub NetMessageNameEnum
+-@ stub NetMessageNameGetInfo
++@ stdcall NetMessageBufferSend(wstr wstr wstr ptr long)
++@ stdcall NetMessageNameAdd(wstr wstr)
++@ stdcall NetMessageNameDel(wstr wstr)
++@ stdcall NetMessageNameEnum(wstr long ptr long ptr ptr ptr)
++@ stdcall NetMessageNameGetInfo(wstr wstr long ptr)
+ @ stdcall NetQueryDisplayInformation(wstr long long long long ptr ptr)
+ @ stub NetRemoteComputerSupports
+ @ stdcall NetRemoteTOD(wstr ptr)
+--- a/dlls/netapi32/netapi32.c
++++ b/dlls/netapi32/netapi32.c
+@@ -2854,3 +2854,42 @@
+ {
+     FIXME("%p): stub\n", join_info);
+ }
++
++/* 微软 Learn lmmsg 的 NetMessageBufferSend、NetMessageNameAdd/Del/Enum/GetInfo，
++ * lmalert 的 NetAlertRaise、NetAlertRaiseEx：Vista 起不再提供这两个服务，
++ * 各入口直接返回 ERROR_NOT_SUPPORTED。 */
++NET_API_STATUS NET_API_FUNCTION NetAlertRaise(LPCWSTR type, void *buffer, DWORD size)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetAlertRaiseEx(LPCWSTR type, void *info, DWORD size, LPCWSTR service)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetMessageBufferSend(LPCWSTR server, LPCWSTR to, LPCWSTR from, BYTE *buffer, DWORD size)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetMessageNameAdd(LPCWSTR server, LPCWSTR name)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetMessageNameDel(LPCWSTR server, LPCWSTR name)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetMessageNameEnum(LPCWSTR server, DWORD level, BYTE **buffer, DWORD size,
++        DWORD *read, DWORD *total, DWORD *resume)
++{
++    return ERROR_NOT_SUPPORTED;
++}
++
++NET_API_STATUS NET_API_FUNCTION NetMessageNameGetInfo(LPCWSTR server, LPCWSTR name, DWORD level, BYTE **buffer)
++{
++    return ERROR_NOT_SUPPORTED;
++}

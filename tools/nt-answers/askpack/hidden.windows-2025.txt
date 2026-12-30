@@ -1,0 +1,7 @@
+Hidden/default	window=0 mode=1/1f7,1/3,1/3 cp=437,437 screen=1/120x9001 view=120x30 attr=7 pos=0,0 write=1,1 named=1/2,0 read=1/2/00410042
+Hidden/custom	window=0 mode=1/1f7,1/3,1/3 cp=437,437 screen=1/137x53 view=137x30 attr=2e pos=0,0 write=1,1 named=1/2,0 read=1/2/00410042
+CH/0/0	f 3 3 f f 0
+CH/0/1	f 3 3 f f 0
+CH/1/0	f 3 3 3 f 0
+CH/1/1	f 3 3 3 3 0
+END

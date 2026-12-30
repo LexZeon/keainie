@@ -1,0 +1,111 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 合并阿拉伯文附标时同步更新簇号
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -553,7 +553,8 @@
+ 
+     TRACE("%i lookups\n", feature->lookup_count);
+     /* what comes out is looked up again; a font may turn a glyph into itself and another one for ever */
+-    for (pass = 0; pass < 64; pass++)
++    /* OpenType GSUB 由右向左合并后，旧位置可能已不在字形串里。 */
++    for (pass = 0; pass < 64 && glyph_index < *glyph_count; pass++)
+     {
+         int next = GSUB_E_NOGLYPH;
+ 
+@@ -1154,9 +1155,10 @@
+     else
+         char_index = glyph_index = cChars-1;
+ 
+-    while(char_index < cChars && char_index >= 0)
++    while (char_index < cChars && char_index >= 0 && glyph_index >= 0 && glyph_index < *pcGlyphs)
+     {
+         BOOL shaped = FALSE;
++        int consumed = 1;
+ 
+         if (psc->GSUB_Table)
+         {
+@@ -1166,11 +1168,24 @@
+             /* Apply CCMP first */
+             apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, "ccmp");
+ 
+-            if (prevCount != *pcGlyphs)
++            /* ScriptShape 的 pwLogClust 必须指向输出字形。OpenType 的 ccmp
++             * 已把相邻的附标合成一个，后续上下文替换即使没有命中也要立即
++             * 挪动簇号，并跳过已消费的字符。见 shapepile 的 064e 0651 064e。 */
++            if (*pcGlyphs < prevCount)
++            {
++                int k, removed = prevCount - *pcGlyphs;
++                if (dirL < 0) glyph_index -= removed;
++                if (glyph_index < 0 || glyph_index >= *pcGlyphs) break;
++                for (k = 0; k < cChars; ++k)
++                    if (pwLogClust[k] > glyph_index)
++                        pwLogClust[k] = max(glyph_index, (int)pwLogClust[k] - removed);
++                consumed += removed;
++                prevCount = *pcGlyphs;
++            }
++            else if (*pcGlyphs > prevCount)
+             {
+                 offset = *pcGlyphs - prevCount;
+-                if (dirL < 0)
+-                    glyph_index -= offset * dirL;
++                if (dirL < 0) glyph_index += offset;
+             }
+ 
+             /* Apply the contextual feature */
+@@ -1179,7 +1194,7 @@
+             if (nextIndex > GSUB_E_NOGLYPH)
+             {
+                 UpdateClusters(glyph_index, *pcGlyphs - prevCount, dirL, cChars, pwLogClust);
+-                char_index += dirL;
++                char_index += dirL * consumed;
+                 if (!offset)
+                     glyph_index = nextIndex;
+                 else
+@@ -1191,7 +1206,7 @@
+             }
+             else if (nextIndex == GSUB_E_NOGLYPH)
+             {
+-                char_index += dirL;
++                char_index += dirL * consumed;
+                 glyph_index += dirL;
+                 shaped = TRUE;
+             }
+@@ -1212,7 +1227,7 @@
+                         pwOutGlyphs[glyph_index] = newGlyph;
+                 }
+             }
+-            char_index += dirL;
++            char_index += dirL * consumed;
+             glyph_index += dirL;
+         }
+     }
+@@ -1220,7 +1235,9 @@
+     free(context_shape);
+     free(context_type);
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Arabic);
++    /* 插圈按一字一形计位置，合并后不能拿原字符下标当字形下标。 */
++    if (*pcGlyphs == cChars)
++        mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Arabic);
+ }
+ 
+ static int combining_lexical_Hebrew(WCHAR c)
+diff --git a/dlls/gdi32/uniscribe/opentype.c b/dlls/gdi32/uniscribe/opentype.c
+--- a/dlls/gdi32/uniscribe/opentype.c
++++ b/dlls/gdi32/uniscribe/opentype.c
+@@ -1064,7 +1064,8 @@
+                     if (CompCount > 0)
+                     {
+                         unsigned int j = replaceIdx + 1;
+-                        memmove(&glyphs[j], &glyphs[j + CompCount], (*glyph_count - j) * sizeof(*glyphs));
++                        /* OpenType GSUB 合字只搬最后一个被合并字形之后的余段。 */
++                        memmove(&glyphs[j], &glyphs[j + CompCount], (*glyph_count - j - CompCount) * sizeof(*glyphs));
+                         *glyph_count = *glyph_count - CompCount;
+                     }
+                     return replaceIdx + write_dir;

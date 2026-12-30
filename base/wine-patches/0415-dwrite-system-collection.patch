@@ -1,0 +1,528 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite：按文件记住建系统集合用的字体资料
+
+依据：文档 GetSystemFontCollection、CreateFontFileReference 和原来的补丁 0058。
+和底座共用的格式、失效条件与实测见 ADR 0348。只用于底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -384,6 +384,10 @@
+         D2D1_POINT_2F baseline_origin, DWRITE_MATRIX const *transform, D2D1_POINT_2F *origins);
+ extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
+         DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret);
++extern BOOL packed_names(IDWriteLocalizedStrings **ret, UINT count, const WCHAR **items, const UINT *lengths);
++extern BOOL pin_collection(IDWriteFontCollection *iface);
++extern UINT localized_length_mask(IDWriteLocalizedStrings *strings);
++extern BOOL populate_system_builder(IDWriteFontSetBuilder2 *builder);
+ extern HRESULT create_system_fontset(IDWriteFactory7 *factory, REFIID riid, void **obj);
+ 
+ struct dwrite_fontset_entry;
+--- a/dlls/dwrite/main.c
++++ b/dlls/dwrite/main.c
+@@ -268,6 +268,7 @@
+     LONG refcount;
+ 
+     struct localizedpair *data;
++    BOOL packed;
+     size_t size;
+     size_t count;
+ };
+@@ -311,7 +312,8 @@
+ 
+     TRACE("%p, refcount %ld.\n", iface, refcount);
+ 
+-    if (!refcount)
++    if (!refcount && strings->packed) free(strings);
++    else if (!refcount)
+     {
+         for (i = 0; i < strings->count; ++i)
+         {
+@@ -463,10 +465,41 @@
+     return S_OK;
+ }
+ 
++/* GetFamilyNames、GetFaceNames 拿到的都是只读的。目录里的名字已经排好、
++ * 语言名已经转过小写，连同指针表一次分配。各串的长度由读目录的一头查过。 */
++BOOL packed_names(IDWriteLocalizedStrings **ret, UINT count, const WCHAR **items, const UINT *lengths)
++{
++    struct localizedstrings *obj;
++    WCHAR *at;
++    UINT i, units = 0;
++
++    for (i = 0; i < 2 * count; ++i) units += lengths[i];
++    if (!(obj = calloc(1, sizeof(*obj) + count * sizeof(*obj->data) + units * sizeof(*at)))) return FALSE;
++    obj->IDWriteLocalizedStrings_iface.lpVtbl = &localizedstringsvtbl;
++    obj->refcount = 1;
++    obj->packed = TRUE;
++    obj->data = (struct localizedpair *)(obj + 1);
++    obj->count = count;
++    at = (WCHAR *)(obj->data + count);
++    for (i = 0; i < count; ++i)
++    {
++        obj->data[i].locale = at;
++        memcpy(at, items[2*i], lengths[2*i] * sizeof(*at));
++        at += lengths[2*i];
++        obj->data[i].string = at;
++        memcpy(at, items[2*i+1], lengths[2*i+1] * sizeof(*at));
++        at += lengths[2*i+1];
++    }
++    *ret = &obj->IDWriteLocalizedStrings_iface;
++    return TRUE;
++}
++
+ HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+ {
+     struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+     size_t i, count = strings->count;
++
++    if (strings->packed) return E_FAIL;
+ 
+     /* Make sure there's no duplicates, unless it's empty. This is used by dlng/slng entries of 'meta' table. */
+     if (*locale)
+@@ -535,6 +568,7 @@
+     struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+     UINT32 i;
+ 
++    if (strings->packed) return;
+     for (i = 0; i < strings->count; i++)
+     {
+         if (!wcsicmp(strings->data[i].locale, L"en-US"))
+@@ -566,6 +600,17 @@
+     return strings->count;
+ }
+ 
++/* 补丁 0059、真机 widecase.c：大小写比较按字逐个走，等长才可能相等。
++ * 先拿各语言的长度筛一遍，撞了还照原顺序逐字比。 */
++UINT localized_length_mask(IDWriteLocalizedStrings *iface)
++{
++    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
++    UINT i, mask = 0;
++
++    for (i = 0; i < strings->count; ++i) mask |= 1u << (wcslen(strings->data[i].string) % 32);
++    return mask;
++}
++
+ BOOL localizedstrings_contains(IDWriteLocalizedStrings *iface, const WCHAR *str)
+ {
+     struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+@@ -738,20 +783,34 @@
+         return E_INVALIDARG;
+     }
+ 
+-    if (factory->system_collections[family_model])
+-        return IDWriteFontCollection_QueryInterface(factory->system_collections[family_model], riid, out);
+-
+-    if (FAILED(hr = get_system_fontcollection(&factory->IDWriteFactory7_iface, family_model, &collection)))
+-    {
+-        WARN("Failed to create system font collection, hr %#lx.\n", hr);
+-        return hr;
+-    }
+-
+-    if (InterlockedCompareExchangePointer((void **)&factory->system_collections[family_model], collection, NULL))
+-        IDWriteFontCollection_Release(collection);
+-
+-    hr = IDWriteFontCollection_QueryInterface(factory->system_collections[family_model], riid, out);
+-    IDWriteFontCollection_Release(factory->system_collections[family_model]);
++    /* GetSystemFontCollection：查更新时旧集合仍可在别的线程手里。
++     * 锁里只认领引用，查接口、建集合和最后的释放都在外面。 */
++    EnterCriticalSection(&factory->cs);
++    collection = factory->system_collections[family_model];
++    if (collection && !pin_collection(collection)) collection = NULL;
++    LeaveCriticalSection(&factory->cs);
++    if (!collection)
++    {
++        IDWriteFontCollection *current;
++
++        if (FAILED(hr = get_system_fontcollection(&factory->IDWriteFactory7_iface, family_model, &collection)))
++            return hr;
++        EnterCriticalSection(&factory->cs);
++        current = factory->system_collections[family_model];
++        if (!current || !pin_collection(current))
++        {
++            factory->system_collections[family_model] = collection;
++            current = NULL;
++        }
++        LeaveCriticalSection(&factory->cs);
++        if (current)
++        {
++            IDWriteFontCollection_Release(collection);
++            collection = current;
++        }
++    }
++    hr = IDWriteFontCollection_QueryInterface(collection, riid, out);
++    IDWriteFontCollection_Release(collection);
+     return hr;
+ }
+ 
+@@ -809,8 +868,14 @@
+ 
+     TRACE("%p, %p, %d.\n", iface, collection, check_for_updates);
+ 
++    /* GetSystemFontCollection 的 checkForUpdates 要重新查。工厂只留弱引用，
++     * 旧集合由拿着它的调用方放掉（factory_detach_fontcollection）。 */
+     if (check_for_updates)
+-        FIXME("checking for system font updates not implemented\n");
++    {
++        EnterCriticalSection(&factory->cs);
++        factory->system_collections[DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE] = NULL;
++        LeaveCriticalSection(&factory->cs);
++    }
+ 
+     return factory_get_system_collection(factory, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
+             &IID_IDWriteFontCollection, (void **)collection);
+@@ -1660,17 +1725,12 @@
+     return wcsicmp(_l, _r);
+ };
+ 
+-static HRESULT factory_create_system_fontset(struct dwritefactory *factory, const FILETIME *timestamp)
+-{
+-    IDWriteFontSetBuilder2 *builder;
++BOOL populate_system_builder(IDWriteFontSetBuilder2 *builder)
++{
+     unsigned int i, j, count;
+     WCHAR **paths;
++    BOOL complete = TRUE;
+     HRESULT hr;
+-
+-    factory_cleanup_fontset(factory);
+-    factory->system_set.timestamp = *timestamp;
+-
+-    if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
+ 
+     if (SUCCEEDED(hr = create_system_path_list(&paths, &count)))
+     {
+@@ -1682,9 +1742,12 @@
+         {
+             if (i != j && !wcsicmp(paths[i], paths[j])) continue;
+ 
++            /* Analyze 不支持的格式本来就不列。临时打不开的不能把缺了的清单留下。 */
+             if (FAILED(hr = IDWriteFontSetBuilder2_AddFontFile(builder, paths[i])) && hr != DWRITE_E_FILEFORMAT)
++            {
++                complete = FALSE;
+                 WARN("Failed to add font file, hr %#lx, path %s.\n", hr, debugstr_w(paths[i]));
+-
++            }
+             j = i;
+         }
+ 
+@@ -1692,7 +1755,21 @@
+             free(paths[i]);
+         free(paths);
+     }
+-
++    else complete = FALSE;
++    return complete;
++}
++
++static HRESULT factory_create_system_fontset(struct dwritefactory *factory, const FILETIME *timestamp)
++{
++    IDWriteFontSetBuilder2 *builder;
++    HRESULT hr;
++
++    factory_cleanup_fontset(factory);
++    factory->system_set.timestamp = *timestamp;
++
++    if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
++
++    populate_system_builder(builder);
+     hr = fontset_builder_get_entries(builder, &factory->system_set.entries, &factory->system_set.count);
+     IDWriteFontSetBuilder2_Release(builder);
+ 
+@@ -1765,8 +1842,14 @@
+     if (include_downloadable)
+         FIXME("remote fonts are not supported\n");
+ 
++    /* GetSystemFontCollection 的 checkForUpdates 要重新查。工厂只留弱引用，
++     * 旧集合由拿着它的调用方放掉（factory_detach_fontcollection）。 */
+     if (check_for_updates)
+-        FIXME("checking for system font updates not implemented\n");
++    {
++        EnterCriticalSection(&factory->cs);
++        factory->system_collections[DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE] = NULL;
++        LeaveCriticalSection(&factory->cs);
++    }
+ 
+     return factory_get_system_collection(factory, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
+             &IID_IDWriteFontCollection1, (void **)collection);
+@@ -2251,8 +2334,11 @@
+     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+     unsigned int i;
+ 
++    EnterCriticalSection(&factory->cs);
+     for (i = 0; i < ARRAY_SIZE(factory->system_collections); ++i)
+-        InterlockedCompareExchangePointer((void **)&factory->system_collections[i], NULL, collection);
++        if (factory->system_collections[i] == (IDWriteFontCollection *)collection)
++            factory->system_collections[i] = NULL;
++    LeaveCriticalSection(&factory->cs);
+     InterlockedCompareExchangePointer((void **)&factory->eudc_collection, NULL, collection);
+     IDWriteFactory7_Release(iface);
+ }
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -341,6 +341,7 @@
+     LONG refcount;
+ 
+     IDWriteLocalizedStrings *familyname;
++    UINT length_mask;
+ 
+     struct dwrite_font_data **fonts;
+     size_t size;
+@@ -3370,6 +3371,22 @@
+     return refcount;
+ }
+ 
++/* 工厂只存弱引用。拿着工厂的锁时不会释放对象，但最后一次 Release
++ * 可能正等着摘下来。计数到了零的不能再拿。 */
++BOOL pin_collection(IDWriteFontCollection *iface)
++{
++    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)iface);
++    LONG count = InterlockedCompareExchange(&collection->refcount, 0, 0);
++
++    while (count > 0 && count < 0x7fffffff)
++    {
++        LONG old = InterlockedCompareExchange(&collection->refcount, count + 1, count);
++        if (old == count) return TRUE;
++        count = old;
++    }
++    return FALSE;
++}
++
+ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
+ {
+     struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
+@@ -3423,11 +3440,13 @@
+ 
+ static UINT32 collection_find_family(struct dwrite_fontcollection *collection, const WCHAR *name)
+ {
++    UINT mask = 1u << (wcslen(name) % 32);
+     size_t i;
+ 
+     for (i = 0; i < collection->count; ++i)
+     {
+-        if (localizedstrings_contains(collection->family_data[i]->familyname, name))
++        if ((collection->family_data[i]->length_mask & mask)
++                && localizedstrings_contains(collection->family_data[i]->familyname, name))
+             return i;
+     }
+ 
+@@ -4537,6 +4556,7 @@
+ 
+     data->refcount = 1;
+     data->familyname = familyname;
++    data->length_mask = localized_length_mask(familyname);
+     IDWriteLocalizedStrings_AddRef(familyname);
+ 
+     *ret = data;
+@@ -5014,6 +5034,8 @@
+     return hr;
+ }
+ 
++static HRESULT catalog_set(IDWriteFactory7 *factory, IDWriteFontSet **set);
++
+ HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL family_model,
+         IDWriteFontCollection **collection)
+ {
+@@ -5022,7 +5044,8 @@
+ 
+     *collection = NULL;
+ 
+-    if (SUCCEEDED(hr = create_system_fontset(factory, &IID_IDWriteFontSet, (void **)&fontset)))
++    if ((family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE && SUCCEEDED(hr = catalog_set(factory, &fontset)))
++            || SUCCEEDED(hr = create_system_fontset(factory, &IID_IDWriteFontSet, (void **)&fontset)))
+     {
+         hr = create_font_collection_from_set(factory, fontset, family_model, &IID_IDWriteFontCollection, (void **)collection);
+         IDWriteFontSet_Release(fontset);
+@@ -8404,3 +8427,192 @@
+ 
+     return S_OK;
+ }
++
++/* ADR 0348，IDWriteFactory::GetSystemFontCollection、CreateFontFileReference。
++ * 只记原来 init_font_data 得出的值，分家族、模拟粗斜、换名还交给原来的代码。
++ * 文件里两种位数一样，绝不从缓存拿指针、对象或引用计数。 */
++#define CATALOG_LIMIT (4u << 20)
++struct catalog
++{
++    BYTE *at;
++    ULONG left;
++    BOOL reading;
++};
++
++static BOOL catalog_transfer(struct catalog *c, void *data, ULONG size)
++{
++    if (size > c->left) return FALSE;
++    if (c->reading) memcpy(data, c->at, size);
++    else memcpy(c->at, data, size);
++    c->at += size;
++    c->left -= size;
++    return TRUE;
++}
++
++/* 每串连结尾的零一起存，上限给模拟粗、斜追加名字留地方。 */
++static BOOL catalog_text(struct catalog *c, WCHAR *text, UINT room)
++{
++    UINT n = c->reading ? 0 : wcslen(text) + 1;
++
++    if (!catalog_transfer(c, &n, sizeof(n)) || !n || n > room || !catalog_transfer(c, text, n * sizeof(WCHAR)))
++        return FALSE;
++    return !text[n - 1] && wcslen(text) == n - 1;
++}
++
++static BOOL catalog_names(struct catalog *c, IDWriteLocalizedStrings **strings)
++{
++    WCHAR locale[128], name[224];
++    UINT i, n = c->reading ? 0 : get_localizedstrings_count(*strings);
++
++    if (!catalog_transfer(c, &n, sizeof(n)) || n > 256) return FALSE;
++    if (c->reading)
++    {
++        const WCHAR *items[512];
++        UINT lengths[512], len = 0;
++        for (i = 0; i < 2 * n; ++i)
++        {
++            const UINT room = i % 2 ? ARRAY_SIZE(name) : ARRAY_SIZE(locale);
++            if (!catalog_transfer(c, &len, sizeof(len)) || !len || len > room || len * sizeof(WCHAR) > c->left)
++                return FALSE;
++            items[i] = (const WCHAR *)c->at;
++            if (items[i][len - 1] || wcslen(items[i]) != len - 1) return FALSE;
++            lengths[i] = len;
++            c->at += len * sizeof(WCHAR);
++            c->left -= len * sizeof(WCHAR);
++        }
++        return packed_names(strings, n, items, lengths);
++    }
++    for (i = 0; i < n; ++i)
++    {
++        if (FAILED(IDWriteLocalizedStrings_GetLocaleName(*strings, i, locale, ARRAY_SIZE(locale)))
++                || FAILED(IDWriteLocalizedStrings_GetString(*strings, i, name, ARRAY_SIZE(name)))) return FALSE;
++        if (!catalog_text(c, locale, ARRAY_SIZE(locale)) || !catalog_text(c, name, ARRAY_SIZE(name))) return FALSE;
++    }
++    return TRUE;
++}
++
++static BOOL catalog_face(struct catalog *c, struct dwrite_font_data *d)
++{
++    /* OpenType OS/2、head。枚举值会作数组下标，先查范围。 */
++    if (!catalog_transfer(c, &d->style, sizeof(d->style)) || (UINT)d->style > DWRITE_FONT_STYLE_ITALIC
++            || !catalog_transfer(c, &d->stretch, sizeof(d->stretch)) || (UINT)d->stretch > DWRITE_FONT_STRETCH_ULTRA_EXPANDED
++            || !catalog_transfer(c, &d->weight, sizeof(d->weight)) || (UINT)d->weight > 1000
++            || !catalog_transfer(c, &d->panose, sizeof(d->panose)) || !catalog_transfer(c, &d->fontsig, sizeof(d->fontsig))
++            || !catalog_transfer(c, &d->flags, sizeof(d->flags)) || (d->flags & ~7u)
++            || !catalog_transfer(c, &d->metrics, sizeof(d->metrics)) || !d->metrics.designUnitsPerEm
++            || !catalog_transfer(c, &d->lf, sizeof(d->lf)) || d->lf.lfFaceName[LF_FACESIZE - 1] || (UINT)d->lf.lfWeight > 1000
++            || !catalog_transfer(c, d->axis, sizeof(d->axis))
++            || d->axis[0].axisTag != DWRITE_FONT_AXIS_TAG_WEIGHT || !(d->axis[0].value >= 0 && d->axis[0].value <= 1000)
++            || d->axis[1].axisTag != DWRITE_FONT_AXIS_TAG_WIDTH || !(d->axis[1].value >= 0 && d->axis[1].value <= 200)
++            || d->axis[2].axisTag != DWRITE_FONT_AXIS_TAG_ITALIC || !(d->axis[2].value == 0 || d->axis[2].value == 1)
++            || !catalog_names(c, &d->family_names) || !catalog_names(c, &d->names)) return FALSE;
++
++    if (c->reading) init_font_prop_vec(d->weight, d->stretch, d->style, &d->propvec);
++    return TRUE;
++}
++
++/* 只存 Windows 的 Fonts 下面的文件名。用原来的文件时间建引用，真要字体面才开文件。 */
++static BOOL catalog_file(struct catalog *c, struct dwrite_fontset_builder *builder, UINT *at, UINT total)
++{
++    struct dwrite_fontset_entry_desc desc = { 0 };
++    WCHAR path[MAX_PATH], *name;
++    const struct local_refkey *key;
++    UINT prefix, size, i, count = 0;
++    IDWriteFontFile *file = NULL;
++    FILETIME time = {0};
++    BOOL ok = FALSE;
++
++    prefix = GetWindowsDirectoryW(path, ARRAY_SIZE(path));
++    if (!prefix || prefix >= MAX_PATH - 8) return FALSE;
++    wcscat(path, L"\\fonts\\");
++    prefix += 7;
++    name = path + prefix;
++    if (!c->reading)
++    {
++        struct dwrite_fontset_entry *entry = builder->entries[*at];
++        desc.face_type = entry->face_type;
++        if (FAILED(IDWriteFontFile_GetReferenceKey(entry->file, (const void **)&key, &size))
++                || wcsnicmp(path, key->name, prefix) || wcslen(key->name) >= MAX_PATH) return FALSE;
++        wcscpy(name, key->name + prefix);
++        time = key->writetime;
++        while (*at + count < total && builder->entries[*at + count]->file == entry->file) ++count;
++    }
++    if (!catalog_text(c, name, MAX_PATH - prefix) || !*name || wcspbrk(name, L"/\\:")
++            || !wcscmp(name, L".") || !wcscmp(name, L"..")
++            || !catalog_transfer(c, &time, sizeof(time)) || !catalog_transfer(c, &count, sizeof(count))
++            || !count || count > total - *at || !catalog_transfer(c, &desc.face_type, sizeof(desc.face_type))
++            || (UINT)desc.face_type > DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION) return FALSE;
++    if (c->reading)
++    {
++        if (FAILED(IDWriteFactory7_CreateFontFileReference(builder->factory, path, &time, &file))) return FALSE;
++        desc.file = file;
++    }
++
++    for (i = 0; i < count; ++i, ++*at)
++    {
++        struct dwrite_font_data *d;
++        if (c->reading)
++        {
++            desc.face_index = i;
++            if (FAILED(fontset_builder_add_entry(builder, &desc))) goto done;
++            if (!(d = calloc(1, sizeof(*d)))) goto done;
++            builder->entries[*at]->font_data = d;
++            d->refcount = 1;
++            d->file = file;
++            IDWriteFontFile_AddRef(file);
++            d->face_index = i;
++            d->face_type = desc.face_type;
++        }
++        else if (!(d = builder->entries[*at]->font_data) || d->face_index != i) goto done;
++        if (!catalog_face(c, d)) goto done;
++    }
++    ok = TRUE;
++done:
++    if (file) IDWriteFontFile_Release(file);
++    return ok;
++}
++
++static BOOL catalog_entries(struct catalog *c, IDWriteFontSetBuilder2 *iface)
++{
++    struct dwrite_fontset_builder *builder = impl_from_IDWriteFontSetBuilder2(iface);
++    UINT i = 0, count = builder->count;
++
++    if (!catalog_transfer(c, &count, sizeof(count)) || !count || count > 16384) return FALSE;
++    while (i < count)
++        if (!catalog_file(c, builder, &i, count)) return FALSE;
++    return !c->reading || !c->left;
++}
++
++/* Wine 的 ntgdi.h，和底座约好的内部记号。局部的 builder，读坏了整份放掉。
++ * 不占工厂的锁。头八字节是底座给的来源标记，原样交还。 */
++static HRESULT catalog_set(IDWriteFactory7 *factory, IDWriteFontSet **set)
++{
++    typedef BOOL (WINAPI *enum_fonts_fn)(HDC,ULONG,ULONG,ULONG,const WCHAR *,ULONG,ULONG *,void *);
++    enum_fonts_fn exchange = (enum_fonts_fn)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtGdiEnumFonts");
++    IDWriteFontSetBuilder2 *builder = NULL;
++    ULONG len = CATALOG_LIMIT;
++    HRESULT hr = E_FAIL;
++    struct catalog c;
++    BYTE *bytes;
++
++    if (!exchange || !(bytes = malloc(len))) return E_FAIL;
++    if (!exchange(NULL, 0x4b445701, 0, 0, NULL, 0, &len, bytes) || len < 8 || len > CATALOG_LIMIT) goto done;
++    if (FAILED(create_fontset_builder(factory, TRUE, &builder))) goto done;
++    c = (struct catalog){bytes + 8, len - 8, TRUE};
++    if (!c.left || !catalog_entries(&c, builder))
++    {
++        IDWriteFontSetBuilder2_Release(builder);
++        if (FAILED(create_fontset_builder(factory, TRUE, &builder))) goto done;
++        c = (struct catalog){bytes + 8, CATALOG_LIMIT - 8, FALSE};
++        if (populate_system_builder(builder) && catalog_entries(&c, builder))
++        {
++            len = CATALOG_LIMIT - c.left;
++            exchange(NULL, 0x4b445701, 1, 0, NULL, 0, &len, bytes);
++        }
++    }
++    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, set);
++    IDWriteFontSetBuilder2_Release(builder);
++done:
++    free(bytes);
++    return hr;
++}

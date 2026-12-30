@@ -97,15 +97,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if now == State::Normal {
                 w.normal = w.window;
             }
-            (w.normal, w.parent, w.style, w.ex_style)
+            // 微软 MonitorFromWindow、MINMAXINFO 和 Window/zm_max_min_restore：
+            // 回到最大化时按最小化前的窗口选屏。回到普通大小仍摆回 normal。
+            let near = if now == State::Minimized && step.to == State::Maximized { w.monitor_rect() } else { w.normal };
+            (w.normal, near, w.parent, w.style, w.ex_style)
         });
-        let Some((normal, parent, style, ex_style)) = kept else { return false };
-        let room = self.room(parent, normal);
+        let Some((normal, near, parent, style, ex_style)) = kept else { return false };
+        let scale = self.window_scale(hwnd.into());
+        let _units = base_nt::metrics::layout_at(scale);
+        let room = self.room(parent, near, scale);
         let origin = if parent == 0 { (0, 0) } else { (room.area.left, room.area.top) };
         let rect = match (step.to, info) {
             (State::Maximized, Some(info)) => {
                 let (primary, area) = if parent == 0 {
-                    let screen = self.screen.get_or_init(crate::display::screen).primary;
+                    let screen = self.screen_at(scale).primary;
                     ((screen.width(), screen.height()), room.area)
                 } else {
                     ((room.area.width(), room.area.height()), room.area)
@@ -127,7 +132,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .into_iter()
                     .filter(|&w| w != hwnd)
                     .filter_map(|w| {
-                        self.windows.with(u64::from(w), |w| (w.style & WS_MINIMIZE != 0).then_some(w.window))
+                        self.windows.with(u64::from(w), |w| {
+                            (w.style & WS_MINIMIZE != 0).then(|| w.window.in_scale(w.scale(), scale))
+                        })
                     })
                     .flatten()
                     .collect();
@@ -140,7 +147,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.windows.with(at, |w| {
             // 还原时回不回到最大化（WPF_RESTORETOMAXIMIZED）
             match step.to {
-                State::Maximized => w.restore_max = true,
+                // state_max_1 和 zm_max_normal：最大化本身由样式报 flags=2，只有从最大化
+                // 最小化过才另记一份。直接还原后不能平白多出 WPF_RESTORETOMAXIMIZED。
+                State::Maximized => {}
                 State::Minimized => w.restore_max = now == State::Maximized,
                 State::Normal if step.forget => w.restore_max = false,
                 State::Normal => {}
@@ -193,26 +202,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// SW_FORCEMINIMIZE：不发 WM_SHOWWINDOW、WM_WINDOWPOSCHANGING，直接藏起来，换别的窗口当活动窗口（`zm_forcemin`）。
+    /// 真 Windows 的 Window/state_normal_11、state_max_11 和 seam_third_force_min 都用 8130。
+    /// 不带 SWP_SHOWWINDOW，也不在摆完后再次换活动窗口。
+    fn force_step() -> Step {
+        let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS;
+        Step { to: State::Minimized, flags, reopen: false, next: false, forget: false }
+    }
+
+    /// SW_FORCEMINIMIZE：旁边有窗口接手的，当场藏起来、换活动窗口（`zm_forcemin`）。
+    /// 只剩这一扇的，失去焦点、摆到最小化的位置都在取消息时，仍是活动窗口（`state_normal_11`、`state_max_11`）。
     /// 别的线程请的不藏：先换别的窗口激活，再最小化（真 Windows 2025 的 `Window/seam_third_force_min`、`seam_joined_force_min`）
     pub(super) fn force_minimize(&self, hwnd: u32, asker: Asker) {
-        if asker != Asker::Me {
-            let now = self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0).then(|| State::of(w.style)));
-            let Some(now) = now.flatten().filter(|&now| now != State::Minimized) else { return };
-            self.tell_popups(hwnd, false);
-            send::before_more(true, || self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) }));
-            let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS;
-            let step = Step { to: State::Minimized, flags, reopen: false, next: false, forget: false };
-            self.go_to_state(hwnd, now, step, None, Activation::Usual, asker);
+        // state_new_11、state_hidmax_11、state_min_11、state_maxmin_11：隐藏或已经最小化的保持原样。
+        let Some((style, top)) = self.windows.with(hwnd.into(), |w| (w.style, w.is_top())) else { return };
+        if style & (WS_VISIBLE | WS_MINIMIZE) != WS_VISIBLE {
             return;
         }
-        let gone = self.windows.with(u64::from(hwnd), |w| {
-            let was = w.style & WS_VISIBLE != 0;
-            w.style &= !WS_VISIBLE;
-            w.update.clear();
-            was
-        });
-        if gone != Some(true) {
+        if asker != Asker::Me {
+            self.tell_popups(hwnd, false);
+            send::before_more(true, || self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) }));
+            self.go_to_state(hwnd, State::of(style), Self::force_step(), None, Activation::Usual, asker);
+            return;
+        }
+        let me = Self::thread_id();
+        if top && self.input.of(me).active == hwnd {
+            let Some(left) = self.windows.leaving(hwnd) else { return };
+            if self.windows.next_active(&left, &[], Fallback::Top).is_none() {
+                self.push_event(me, base_nt::queue::Event::ForceMinimize(hwnd));
+                return;
+            }
+        }
+        if self
+            .windows
+            .with(hwnd.into(), |w| {
+                w.style &= !WS_VISIBLE;
+                w.update.clear();
+            })
+            .is_none()
+        {
             return;
         }
         self.sync_paint_tree(hwnd);
@@ -224,16 +251,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.activate_next(hwnd, Gone::Hidden);
     }
 
+    /// 取消息时按完整句柄再看一遍。队列里不存矩形，最大化过的仍按 WINDOWPLACEMENT 还原。
+    pub(super) fn finish_force_minimize(&self, hwnd: u32) {
+        let me = Self::thread_id();
+        let ready = self.windows.with(hwnd.into(), |w| w.thread == me && w.seen() && w.style & WS_MINIMIZE == 0);
+        if ready == Some(true) {
+            self.change_state(hwnd, Self::force_step(), Asker::Me);
+        }
+    }
+
     /// 发 WM_GETMINMAXINFO 以前填好的（[`zoom::min_max_info`]）。窗口没了答 None
     pub(super) fn min_max(&self, hwnd: u32) -> Option<[i32; 10]> {
-        let screen = self.screen.get_or_init(crate::display::screen);
+        let scale = self.window_scale(hwnd.into());
+        let _units = base_nt::metrics::layout_at(scale);
+        let screen = self.screen_at(scale);
         let (style, ex_style, parent) = self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.parent))?;
         let size = |r: Rect| (r.width(), r.height());
         let room = match parent {
             0 => size(screen.primary),
-            parent => self.windows.with(u64::from(parent), |p| size(p.client)).unwrap_or_default(),
+            parent => {
+                self.windows.with(u64::from(parent), |p| size(p.client.in_scale(p.scale(), scale))).unwrap_or_default()
+            }
         };
-        Some(zoom::min_max_info(style, ex_style, room, screen))
+        Some(zoom::min_max_info(style, ex_style, room, &screen))
     }
 
     /// 文档「WM_GETMINMAXINFO」：填好默认的问窗口过程，答它带回来的 MINMAXINFO（10 个数，[`zoom::min_max_info`]）。窗口没了答 None
@@ -251,19 +291,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 窗口能摆的那一块：顶层窗口是 `near` 在的那台显示器，子窗口是父窗口的客户区（两样一样）
-    fn room(&self, parent: u32, near: Rect) -> base_nt::monitor::Monitor {
+    fn room(&self, parent: u32, near: Rect, scale: i32) -> base_nt::monitor::Monitor {
         if parent != 0 {
-            let client = self.windows.with(u64::from(parent), |p| p.client).unwrap_or_default();
+            let client =
+                self.windows.with(u64::from(parent), |p| p.client.in_scale(p.scale(), scale)).unwrap_or_default();
             return base_nt::monitor::Monitor { area: client, work: client };
         }
-        let monitors = crate::display::monitors();
+        let monitors = crate::display::monitors_at(scale);
         let index = base_nt::monitor::pick(&monitors, near, base_nt::monitor::MONITOR_DEFAULTTONEAREST).unwrap_or(0);
         monitors[index]
     }
 
     /// 盖满整台显示器的最大化让出任务栏（[`zoom::leave_taskbar`]）
-    pub(super) fn off_the_taskbar(&self, style: u32, ex_style: u32, asked: Rect) -> Rect {
-        let room = self.room(0, asked);
+    pub(super) fn off_the_taskbar(&self, hwnd: u32, style: u32, ex_style: u32, asked: Rect) -> Rect {
+        let scale = self.window_scale(hwnd.into());
+        let _units = base_nt::metrics::layout_at(scale);
+        let room = self.room(0, asked, scale);
         zoom::leave_taskbar(style, ex_style, asked, room.area, room.work)
     }
 
@@ -320,12 +363,98 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if State::of(style) != State::Maximized {
             return kept;
         }
-        let room = self.room(parent, normal);
+        let scale = self.window_scale(hwnd.into());
+        let _units = base_nt::metrics::layout_at(scale);
+        let room = self.room(parent, normal, scale);
         let (x, y) = border(style, ex_style);
-        if parent == 0 && [room.area, room.work].iter().any(|r| (window.left, window.top) == (r.left - x, r.top - y)) {
+        // state_info_track：起点还是 -8,-8，程序限制了宽高，没盖满也要报这个起点。
+        let covers = |r: Rect| {
+            (window.left, window.top) == (r.left - x, r.top - y)
+                && (window.right, window.bottom) == (r.right + x, r.bottom + y)
+        };
+        if parent == 0 && (covers(room.area) || covers(room.work)) {
             return kept;
         }
         let origin = if parent == 0 { (room.work.left, room.work.top) } else { (room.area.left, room.area.top) };
         (window.left - origin.0, window.top - origin.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::objects::tests::{Alone, TestHost};
+    use base_nt::queue::Filter;
+
+    // Window/out_nosend_other、thr_reply_move_edits：两处提前答复都要按父客户区比。
+    #[test]
+    fn child_move_checks_the_parent_before_replying() -> Result<(), &'static str> {
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let client = Rect { left: 40, top: -60, right: 360, bottom: 180 };
+        let parent = calls.windows.add(Window { client, ..Default::default() }).ok_or("建父窗")?;
+        let window = Rect { left: 50, top: -40, right: 90, bottom: 10 };
+        let style = WS_CHILD | WS_MINIMIZE;
+        let h = calls.windows.add(Window { parent, style, window, ..Default::default() }).ok_or("建子窗")?;
+        for (x, y, same) in [(10, 20, true), (50, -40, false), (i32::MAX, 20, false), (10, i32::MIN, false)] {
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOSENDCHANGING;
+            let pos = WindowPos { hwnd: h.into(), after: 0, x, y, cx: 0, cy: 0, flags };
+            assert_eq!(calls.already_placed(&pos), same);
+            assert_eq!(calls.stays_put(&pos, None), same);
+            let p = calls.prepare_place(pos, None, None, false).ok_or("子窗不在")?;
+            assert_eq!((p.still, p.window), (same, window));
+        }
+        Ok(())
+    }
+
+    // Window/zn_min_place、zn_min_place_rect：已经最小化的仍要报移动，实际矩形不变。
+    // 另给足以让右、下边越界的位置，检查底座不依赖用不上的边。
+    #[test]
+    fn minimized_move_keeps_the_rect_but_reports_the_request() -> Result<(), &'static str> {
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let window = Rect { left: -32000, top: -32000, right: -31840, bottom: -31972 };
+        let client = Rect { right: window.left, bottom: window.top, ..window };
+        let style = WS_VISIBLE | WS_MINIMIZE | WS_CAPTION | WS_THICKFRAME;
+        let thread = Calls::<TestHost, Alone>::thread_id();
+        let h = calls.windows.add(Window { thread, style, window, client, ..Default::default() }).ok_or("建窗")?;
+        for (x, y) in [(77, 88), (i32::MAX, 88), (77, i32::MAX), (window.left, window.top)] {
+            for extra in [0, SWP_NOMOVE, SWP_NOSIZE, SWP_NOMOVE | SWP_NOSIZE] {
+                let flags = SWP_NOACTIVATE | SWP_NOZORDER | extra;
+                let pos = WindowPos { hwnd: h.into(), after: 0, x, y, cx: 210, cy: 190, flags };
+                let moved = flags & SWP_NOMOVE == 0 && (x, y) != (window.left, window.top);
+                assert_eq!(calls.stays_put(&pos, None), !moved);
+                let p = calls.prepare_place(pos, None, None, false).ok_or("窗口不在")?;
+                assert_eq!((p.window, p.client), (window, client));
+                assert_eq!((p.still, p.moved, p.resized), (!moved, moved, false));
+                assert_eq!(p.stuck, flags & SWP_NOMOVE == 0);
+            }
+        }
+        Ok(())
+    }
+
+    // 真 Windows 2025 的 Window/state_*_11。第一次取消息才摆，已经最小化的不再摆。
+    #[test]
+    fn force_minimize_on_next_peek() -> Result<(), &'static str> {
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let thread = Calls::<TestHost, Alone>::thread_id();
+        calls.with_own_queue(|_| ());
+        let filter = Filter { window: base_nt::queue::Window::Any, first: 0, last: 0, kinds: 0 };
+        for extra in [0, WS_MAXIMIZE, WS_MINIMIZE] {
+            let style = WS_VISIBLE | WS_CAPTION | extra;
+            let window = Rect { left: 100, top: 100, right: 420, bottom: 340 };
+            let h = calls
+                .windows
+                .add(Window { thread, style, window, client: window, ..Default::default() })
+                .ok_or("建窗")?;
+            calls.input.set_active(thread, h);
+            assert_eq!(calls.show_here(h, style, zoom::SW_FORCEMINIMIZE, Asker::Me), WAS_VISIBLE);
+            assert_eq!(calls.with_own_queue(|q| q.has_due(Some(&filter))), extra != WS_MINIMIZE);
+            calls.run_events(Some(&filter));
+            let result = calls.windows.remove(h.into()).ok_or("窗口不在")?;
+            assert_eq!(result.style & (WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE), WS_VISIBLE | WS_MINIMIZE);
+            assert_eq!(result.restore_max, extra == WS_MAXIMIZE);
+            assert_eq!(result.minimized_from_max, (extra == WS_MAXIMIZE).then_some(window));
+            assert_eq!(calls.input.of(thread).active, h);
+        }
+        Ok(())
     }
 }

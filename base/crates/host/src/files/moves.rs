@@ -11,21 +11,21 @@
 //! 2. **改名一步做完，只动一次**（[`rename`]）：文件从头到尾都有名字，注定改不成的（跨盘、锁着、有东西的文件夹）Mac 自己答失败，
 //!    什么都没动过。动完以后 `to`、`from` 上是谁的就留着谁的，哪怕改过去的不是自己的（认完到动手那几十微秒里 Mac 上别的程序换了
 //!    一个上来）：再搬一次，搬走的说不定又是人家后来存的，`to` 上就空了。只管自己盖掉的：动手前先开着，盖错了放成「名字 (2)」
-//!    （APFS，[`keep_covered`]）。没盖掉谁的，动完不用再看。搬过去了就答改成了，是谁都一样：`from` 已经空了，答没成，
+//!    （[`After`]）。原描述符在覆盖时写入且旧稿已没有名字的，也按此法留一份。搬过去了就答改成了，是谁都一样：`from` 已经空了，答没成，
 //!    叫的人会当成什么都没动（带备份换文件，先把旧的改成备份名，没成就不换了，那个名字从此没有）。先换位（RENAME_SWAP）、核对过再删换下来的不行：
 //!    换下来的在 `from` 上，那一刻进程没了，`from` 的名字上就是别人的旧内容，看不出来，下一次存盘拿它盖掉最后一份好的
 //!    （随机时刻结束正在带备份存盘的进程，60 回里 20 回；真 Windows Server 2025 一回没有）。
-//! 3. **删才先拿走，核对，再动**（[`take_away`]）：删了就回不来，要先改名拿到只有自己知道的名字上，别人动不着了，看是自己的才删；
-//!    不是就原样放回去，当名字已经没了。这时进程没了，剩在怪名字上的是本来就要删的。文件夹不用：Mac 只删得掉空的。
+//! 3. **删才先拿走，核对，再动**（[`take_away`]）：删了就回不来，要先改到空着的临时名上，看是自己的才删；
+//!    刚拿走就发现拿错了，原样放回去，当名字已经没了。文件夹不用：Mac 只删得掉空的。
+//!    中间还要改别的名字的（[`make_way`]），收尾前再认一次。临时名上后来换进来的文件不删也不搬。
 //! 4. **核对看的是名字，不只是文件**（[`Live::same`]）：同一个文件的另一个硬链接名换上来的，也不是要动的那个。
-//! 5. **谁都不知道开到了哪个文件的，不用核对**（[`Untold`]，DeleteFile、MoveFileEx 自己里头那次打开都是），名字也照打开时看到的（[`Table::find_untold`]）：中间换上来的，
-//!    等于先换上、再打开、再动，真 Windows 上也有这种先后，没有谁看得出不是；盖掉的也一样，直接盖过去。拿走再删要多改一次名（APFS 上 40 微秒变 100，
-//!    exFAT 上 0.6 毫秒变 2.5），一个个删几千个文件的走的都是这条，不多花。只看打开了多久不行：打开的结果从一个进程传到
-//!    另一个再改完名，有不到 50 微秒的（本机量过，忙的时候 4000 回里 50 回搬走了新文件）。
+//! 5. **刚开过的可以省查名，不能省掉动手时的核对**（[`Untold`]、[`Table::find_untold`]）。DeleteFile、MoveFileEx 里头
+//!    那次打开没有把句柄交给程序。开的时候查过，没听到变化就先按原目录里的名字找。别的程序仍能在认完以后换进一份新稿，
+//!    关时删和改名一样要认原件（Server 2025 的 SV/own_open_deleted_other_moved_in、own_on_close_link_over）。
 //! 6. **一路上不许有符号链接**（[`super::nolinks`]）：给的、记着的都是真正的位置，动手以前路上给人换成了链接的 Mac 答 ELOOP，
 //!    什么都没动过，从头认：自己的跟着文件找得到，要去的地方没了就是没了。
 //! 7. **照开着的文件夹开的，动手也在那个文件夹里**（[`Untold::spot`]）：句柄说了是哪个文件夹，它这时给人改了名、和别的文件夹对换了，
-//!    照记着的路径动就动到别人那里的同名文件头上，规矩 5 的「等于先换上、再打开」说不通了。真 Windows（Server 2025，
+//!    照记着的路径动就动到别人那里的同名文件头上。真 Windows（Server 2025，
 //!    `tools/nt-answers/swap.c`）一次都没有错过。
 //! 8. 中间要停一下的，**停的样子不能给人当真**：盘不会一步改成「还没有的名字」（FAT32、exFAT），占住新名字的是指着原文件的链接，
 //!    谁来读，读到的都是要改过来的那份内容（[`move_to_new`]）。
@@ -33,7 +33,7 @@
 use super::names::{Id, Live, Ready, Seen, Table};
 use super::nolinks::{self, Metadata, Spot};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,8 +58,13 @@ const JUST_NOW: Duration = Duration::from_micros(50);
 impl Untold {
     /// 刚打开的，要了 `access`（换过的文件权限）；`None` 是现成的 fd，谁开的、谁知道都说不准
     pub(super) fn new(access: Option<u32>) -> Untold {
-        let quiet = access.is_some_and(|access| access & !(base_nt::file::DELETE | base_nt::file::SYNCHRONIZE) == 0);
+        let quiet = access.is_some_and(Self::quiet);
         Untold { opened: quiet.then(Instant::now), asked: AtomicBool::new(false), within: None }
+    }
+
+    /// 规矩 5：可能沿用刚登记名字的打开，需把原目录留到删时。
+    pub(super) fn quiet(access: u32) -> bool {
+        access & !(base_nt::file::DELETE | base_nt::file::SYNCHRONIZE) == 0
     }
 
     /// 照开着的文件夹 `within` 开的
@@ -94,7 +99,7 @@ impl Untold {
         self.opened.is_some_and(|opened| opened.elapsed() < JUST_NOW) && !self.asked.load(Ordering::Acquire)
     }
 
-    /// 在 `at`（[`Untold::spot`]）动手不用再核对。照文件夹开的、不在那里面了的要核对：说得出错在哪
+    /// 改名时可省掉改完再查拼写，显式 POSIX 覆盖也不另开旧稿。照文件夹开的，已经不在那里面时不能省。
     fn blind(&self, at: Spot) -> bool {
         (self.within.is_none() || at.is_inside()) && self.still()
     }
@@ -103,7 +108,7 @@ impl Untold {
 /// 占着新名字的链接开头写这个：和「这个文件夹里」是一回事，平常没人这样写，认得出是底座占的（[`is_holding`]）
 const HOLDING: &str = ".//.//./";
 
-/// `path` 旁边一个没人用的名字：先在这里弄好，再改名盖过去；或者先搁到这里。`own`：搁的就是 `path` 上原来的那个，名字写在里头，
+/// `path` 旁边一个候选名字（用时才知道有没有重名）：先在这里弄好，再改名盖过去；或者先搁到这里。`own`：搁的就是 `path` 上原来的那个，名字写在里头，
 /// 半路断了的放得回去（[`put_back`]）；写不下的（一段最多 255 个字节，按最严的算）不写。别的内容不能写：放回去就成了那个名字的
 pub(super) fn unused_beside(path: &Path, own: bool) -> io::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -126,39 +131,61 @@ pub(super) fn unused_beside(path: &Path, own: bool) -> io::Result<PathBuf> {
 }
 
 /// [`unused_beside`] 起的名字里写着的
-struct Aside<'a> {
+pub(super) struct Aside<'a> {
+    name: &'a std::ffi::OsStr,
     /// 哪个进程起的，它头一回起名字是什么时候（1970 年以来的微秒）
     by: (libc::pid_t, u128),
     /// 原来叫什么；写不下没写的 None
     own: Option<&'a std::ffi::OsStr>,
 }
 
-/// 是 [`unused_beside`] 起的名字才答；样子差一点的是用户自己的文件
+/// Server 2025 的 NtQueryDirectoryFile/c63_exact、Window/watch_delete。不能因列目录
+/// 改掉用户的文件名或吞掉通知。按 [`unused_beside`] 的 Rust Display、LowerHex 读，
+/// 没有补零，进程号按 getpid(2) 为正，最后一段计数放得进 u64。
 fn aside(name: &std::ffi::OsStr) -> Option<Aside<'_>> {
     let rest = name.as_bytes().strip_prefix(b".keainie-")?.strip_suffix(b".tmp")?;
     let mut parts = rest.splitn(4, |byte| *byte == b'-');
     let mut number = |digit: fn(&u8) -> bool| {
-        let part = parts.next().filter(|part| !part.is_empty() && part.iter().all(digit))?;
+        let part = parts.next()?;
+        if matches!(part, [] | [b'0', _, ..]) || !part.iter().all(digit) {
+            return None;
+        }
         std::str::from_utf8(part).ok()
     };
-    let pid = number(u8::is_ascii_digit)?.parse().ok()?;
+    let pid: libc::pid_t = number(u8::is_ascii_digit)?.parse().ok()?;
+    if pid == 0 {
+        return None;
+    }
     let since = number(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))?;
     let by = (pid, u128::from_str_radix(since, 16).ok()?);
-    number(u8::is_ascii_digit)?;
+    number(u8::is_ascii_digit)?.parse::<u64>().ok()?;
     let own = parts.next().map(std::ffi::OsStr::from_bytes);
-    own.is_none_or(|own| !own.is_empty()).then_some(Aside { by, own })
+    // Path::file_name 不会把点和双点写成原名。
+    if own.is_some_and(|part| matches!(part.as_bytes(), b"" | b"." | b"..")) {
+        return None;
+    }
+    Some(Aside { name, by, own })
 }
 
 /// 是 [`unused_beside`] 起的名字。FAT32、exFAT 上带扩展属性的文件旁边还有一个 `._` 开头的，跟着它改名
-pub(crate) fn is_aside(name: &std::ffi::OsStr) -> bool {
+pub(super) fn temporary(name: &std::ffi::OsStr) -> Option<Aside<'_>> {
     let bytes = name.as_bytes();
-    bytes.first() == Some(&b'.')
-        && aside(std::ffi::OsStr::from_bytes(bytes.strip_prefix(b"._").unwrap_or(bytes))).is_some()
+    if bytes.first() != Some(&b'.') {
+        return None;
+    }
+    let Some(main) = bytes.strip_prefix(b"._") else { return aside(name) };
+    let original = aside(std::ffi::OsStr::from_bytes(main))?;
+    // 伴随项沿用同一次操作的进程号和时间，不拿正件的名字放回。
+    Some(Aside { name, by: original.by, own: None })
+}
+
+pub(crate) fn is_aside(name: &std::ffi::OsStr) -> bool {
+    temporary(name).is_some()
 }
 
 /// 搁着的（[`is_aside`]）原来叫什么；写不下没写的、`._` 的答 None
 pub(crate) fn own_name_of(aside_name: &std::ffi::OsStr) -> Option<&std::ffi::OsStr> {
-    aside(aside_name)?.own
+    temporary(aside_name)?.own
 }
 
 /// 起名字的进程不在了：没有这个号，或者号给重新用了，现在这个是在它起名字以后才开的（关机重开以后，号常常是哪个一直开着的系统进程的）。
@@ -192,19 +219,23 @@ pub(super) enum Leftover {
 }
 
 /// 收拾半路断了留下的：搁它的进程不在了、原来的名字又空着，就改回去（删到一半的，等于没删）
-pub(super) fn put_back(folder: &Path, name: &std::ffi::OsStr) -> Leftover {
-    let own = std::ffi::OsStr::from_bytes(name.as_bytes().strip_prefix(b"._").unwrap_or(name.as_bytes()));
-    let Some(aside) = aside(own) else { return Leftover::Stays };
+/// Server 2025 的 Swap/list、规矩 7 和 Apple renameatx_np(2)：两头都用列目录的句柄。
+pub(super) fn put_back(folder: BorrowedFd<'_>, aside: Aside<'_>) -> Leftover {
     if !is_over(aside.by) {
         return Leftover::Busy;
     }
     // 占着名字的链接（[`is_holding`]），收到一半路断了：后面没有文件
-    let at = folder.join(name);
-    if nolinks::read_link(&at).is_ok_and(|link| holds_a_name(&link)) && nolinks::remove_file(&at).is_ok() {
-        return Leftover::Back;
+    let at = Spot { folder: folder.as_raw_fd(), path: aside.name.as_ref() };
+    if let Ok(link) = nolinks::read_link(at) {
+        if holds_a_name(&link) {
+            #[cfg(test)]
+            tests::step_in("认出旧占位");
+            // 换件或没删成，留在原处；不能再拿它当旧稿改名。
+            return if remove_holding(at, &link) { Leftover::Back } else { Leftover::Stays };
+        }
     }
     // `._` 的跟着文件走，不单独动
-    match aside.own.filter(|_| own == name).map(|own| move_to_new(&at, &folder.join(own))) {
+    match aside.own.map(|own| move_to_new(at, at.beside(own.as_ref()))) {
         Some(Ok(())) => Leftover::Back,
         _ => Leftover::Stays,
     }
@@ -222,39 +253,78 @@ struct Away {
 fn take_away<'a>(from: impl Into<Spot<'a>>, mine: &dyn Fn(Spot) -> bool) -> io::Result<Option<Away>> {
     let from = from.into();
     let at = unused_beside(from.path, true)?;
-    let (folder, name) = nolinks::inside(from, true)?;
-    let name = std::ffi::OsString::from_vec(name.into_bytes());
-    let away = Away { folder, at: at.file_name().unwrap_or_default().into(), from: name.into() };
-    nolinks::rename(away.here(&away.from), away.here(&away.at), 0)?;
-    #[cfg(test)]
-    tests::step_in("藏起来以后");
-    if mine(away.here(&away.at)) {
-        return Ok(Some(away));
-    }
-    away.back();
-    Ok(None)
+    take_away_as(from, at, mine)
+}
+
+/// Apple renameatx_np(2)：临时名只是候选。和放回原处一样，重名不能盖，换号仍用原目录。
+fn take_away_as(from: Spot, at: PathBuf, mine: &dyn Fn(Spot) -> bool) -> io::Result<Option<Away>> {
+    let mut away = Away::prepare(from, at)?;
+    Ok(away.take(mine)?.then_some(away))
 }
 
 impl Away {
+    fn prepare(from: Spot, at: PathBuf) -> io::Result<Self> {
+        let (folder, name) = nolinks::inside(from, true)?;
+        let name = std::ffi::OsString::from_vec(name.into_bytes());
+        Ok(Self { folder, at: at.file_name().unwrap_or_default().into(), from: name.into() })
+    }
+
+    // 临时名能带上原名才试长名。已用短名的撞名也只换号，不再加长。
+    fn has_original(&self) -> bool {
+        own_name_of(self.at.as_os_str()).is_some()
+    }
+
+    /// Apple renameatx_np(2)。只有移开前的错误才向外报，拿错后即使放不回也不能再动原名。
+    fn take(&mut self, mine: &dyn Fn(Spot) -> bool) -> io::Result<bool> {
+        let mut retries = 7;
+        loop {
+            #[cfg(test)]
+            delete_room::attempt(Some(&self.at))?;
+            match self.move_between(&self.from, &self.at) {
+                Ok(()) => break,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && retries > 0 => {
+                    retries -= 1;
+                    self.at = unused_beside(&self.from, self.has_original())?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        #[cfg(test)]
+        tests::step_in("藏起来以后");
+        if mine(self.here(&self.at)) {
+            return Ok(true);
+        }
+        self.back();
+        Ok(false)
+    }
+
     fn here<'a>(&self, name: &'a Path) -> Spot<'a> {
         Spot { folder: self.folder.as_raw_fd(), path: name }
     }
 
-    /// 改叫 `name`，已经有了的是 EEXIST。FAT32、exFAT 不会一步做完（[`move_to_new`]）：先看没有再改，中间几微秒拦不住
-    fn call(&self, name: &Path) -> io::Result<()> {
-        let (at, to) = (self.here(&self.at), self.here(name));
-        match nolinks::rename(at, to, libc::RENAME_EXCL) {
-            Err(error) if unsupported(&error) => vacant(Metadata::direct(to)).and_then(|()| nolinks::rename(at, to, 0)),
+    /// 在同一目录里把 `from` 改叫 `name`，已经有了的是 EEXIST。FAT32、exFAT 不会一步做完（[`move_to_new`]）：先看没有再改，中间几微秒拦不住
+    fn move_between(&self, from: &Path, name: &Path) -> io::Result<()> {
+        let (at, to) = (self.here(from), self.here(name));
+        match exclusive(at, to) {
+            Err(error) if unsupported(&error) => {
+                vacant(Metadata::direct(to))?;
+                nolinks::rename(at, to, 0)?;
+                #[cfg(test)]
+                unheld_tests::renamed(to);
+                Ok(())
+            }
             done => done,
         }
     }
 
     /// 放回原处。原处已经又有了别的，不盖，内容也不能藏在怪名字上：照平常重名的样子叫「名字 (2)」
-    fn back(self) {
-        let Err(error) = self.call(&self.from) else { return };
-        let there = (error.raw_os_error() == Some(libc::EEXIST))
-            .then(|| (2..100).map(|n| numbered(&self.from, n)).find(|there| self.call(there).is_ok()))
-            .flatten();
+    fn back(&self) {
+        let Err(error) = self.move_between(&self.at, &self.from) else { return };
+        let there = if error.raw_os_error() == Some(libc::EEXIST) {
+            keep_beside(self.here(&self.from), Saved::Aside(self)).ok()
+        } else {
+            None
+        };
         if crate::verbose() {
             let there = there.as_deref().unwrap_or(&self.at);
             eprintln!("放不回去（{error}），留在 {}：{}", there.display(), self.from.display());
@@ -262,19 +332,75 @@ impl Away {
     }
 
     /// 删掉；删不掉的放回去
-    fn remove(self) -> io::Result<()> {
+    fn remove(&self) -> io::Result<()> {
         nolinks::remove_file(self.here(&self.at)).inspect_err(|_| self.back())
     }
 }
 
-/// `report.txt` 的第 `n` 份：`report (n).txt`
-fn numbered(path: &Path, n: u32) -> PathBuf {
-    let mut name = path.file_stem().unwrap_or_default().to_os_string();
-    name.push(format!(" ({n})"));
-    if let Some(kind) = path.extension() {
-        name.push(".");
-        name.push(kind);
+enum Saved<'a> {
+    Aside(&'a Away),
+    Covered(&'a std::fs::File),
+    Copied(&'a rescue::Draft<'a>),
+}
+
+/// 规矩 2、3。按 man 2 rename、clonefile，APFS 上用 RENAME_EXCL 或克隆，重名才换号。常用的号都占了，
+/// 换一组大号，免得在名字锁里一直试。只有盘说太长才缩短（有的盘放得下超过 255 字节的中文名）。
+fn keep_beside(to: Spot, saved: Saved) -> io::Result<PathBuf> {
+    let mut short = false;
+    for n in numbers() {
+        loop {
+            let path = numbered(to.path, n, short);
+            let done = match saved {
+                Saved::Aside(away) => away.move_between(&away.at, &path),
+                Saved::Covered(file) => clone_beside(file, to.beside(&path)),
+                Saved::Copied(draft) => draft.publish(to.beside(&path)),
+            };
+            let Err(error) = done else { return Ok(path) };
+            match error.raw_os_error() {
+                Some(libc::EEXIST) => break,
+                Some(libc::ENAMETOOLONG) if !short => short = true,
+                _ => return Err(error),
+            }
+        }
     }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+fn clone_beside(file: &std::fs::File, to: Spot) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(code) = draft::CLONE_ERROR.get() {
+        return Err(io::Error::from_raw_os_error(code));
+    }
+    nolinks::clone_of(file.as_raw_fd(), to)
+}
+
+fn numbers() -> impl Iterator<Item = u64> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let more = (0..8).map(|_| (u64::from(std::process::id()) << 32) | NEXT.fetch_add(1, Ordering::Relaxed));
+    (2..=100).chain(more)
+}
+
+/// `report.txt` 的第 `n` 份叫 `report (n).txt`。同 unused_beside，短名按一段 255 字节算。
+/// 先保留完整扩展名，连第一个字都放不下时才舍掉扩展名，不能截成另一种文件类型。
+fn numbered(path: &Path, n: u64, short: bool) -> PathBuf {
+    const LIMIT: usize = 255;
+    let stem = path.file_stem().unwrap_or_default();
+    let mut suffix = std::ffi::OsString::from(format!(" ({n})"));
+    if let Some(kind) = path.extension() {
+        if !short
+            || suffix.len() + 1 + kind.len() + stem.to_string_lossy().chars().next().map_or(0, char::len_utf8) <= LIMIT
+        {
+            suffix.push(".");
+            suffix.push(kind);
+        }
+    }
+    let mut name = if short {
+        let text = stem.to_string_lossy();
+        std::ffi::OsString::from(&text[..text.floor_char_boundary(LIMIT - suffix.len())])
+    } else {
+        stem.to_os_string()
+    };
+    name.push(suffix);
     path.with_file_name(name)
 }
 
@@ -294,15 +420,90 @@ fn vacant(seen: io::Result<Metadata>) -> io::Result<()> {
     }
 }
 
-/// 删掉 `path` 上的文件，核对是 `mine` 才删；已经不是的答 None。拿不走的（盘满了、名字太长：搁着的名字要多占几个目录项，
-/// 比原来的长）核对完就地删：盘满了删东西腾地方正好碰上，不能答了成功却没删
+/// Server 2025 Swap/a_thread/delete、SV/own_open_deleted_other_moved_in，Apple renameatx_np(2)、unlinkat(2)。
+/// 移开原名多占目录项，盘满时删东西腾空间正好碰上。先试不带原名的短名，仍然盘满才就地删。
+/// 始终留着第一次移开用的目录，在里面重认。名字太长只许换短名，其他错误不能当成盘满。
 fn remove_file<'a>(at: impl Into<Spot<'a>>, mine: &dyn Fn(Spot) -> bool) -> io::Result<Option<()>> {
     let at = at.into();
-    match take_away(at, mine) {
-        Ok(away) => away.map(Away::remove).transpose(),
-        Err(error) if is_gone(&error) => Err(error),
-        Err(_) if mine(at) => nolinks::remove_file(at).map(Some),
-        Err(_) => Ok(None),
+    let mut away = Away::prepare(at, unused_beside(at.path, true)?)?;
+    loop {
+        let error = match away.take(mine) {
+            Ok(true) => return away.remove().map(Some),
+            Ok(false) => return Ok(None),
+            Err(error) => error,
+        };
+        let shorten = away.has_original();
+        match error.raw_os_error() {
+            Some(libc::ENOSPC | libc::EDQUOT) => {}
+            Some(libc::ENAMETOOLONG) if shorten => {}
+            _ => return Err(error),
+        }
+        let original = away.here(&away.from);
+        if !mine(original) {
+            return Ok(None);
+        }
+        if !shorten {
+            #[cfg(test)]
+            delete_room::attempt(None)?;
+            return nolinks::remove_file(original).map(Some);
+        }
+        away.at = unused_beside(&away.from, false)?;
+    }
+}
+
+/// 规矩 3。收回多建的硬链接或占位链接不为腾空间，移不开就保留，绝不就地删。
+fn discard<'a>(at: impl Into<Spot<'a>>, mine: &dyn Fn(Spot) -> bool) -> bool {
+    matches!(take_away(at, mine), Ok(Some(away)) if away.remove().is_ok())
+}
+
+/// ADR 0334、0353、Apple kqueue(2)、renameatx_np(2)、unlinkat(2)。输出残稿和拖入稿核对后仍可能另存。
+/// 移开前就听原件，改名本身会改 ctime，移开后另比身份、权限和链接数，写入由原句柄核对。
+/// 移不开就留稿，拿错或改过就放回，原名又被占用时按规矩 3 另存。FAT32、exFAT 和删文件一样先看没有再移。
+pub(super) fn discard_temporary(at: Spot, old: Metadata, sum: Option<u64>) -> io::Result<()> {
+    let Some(mut watch) = Writes::for_cleanup(at, old, sum)? else { return Ok(()) };
+    let away = Away::prepare(at, unused_beside(at.path, true)?)?;
+    #[cfg(test)]
+    {
+        super::remains::late::output::prepare(at.path)?;
+        super::remains::late::step(false)?;
+    }
+    let moved = away.here(&away.at);
+    match exclusive(at, moved) {
+        // 这种盘上改名自己就报一次 NOTE_ATTRIB，空稿的文件号也跟着变（FAT32、exFAT，本机量过）
+        Err(error) if unsupported(&error) => {
+            away.move_between(&away.from, &away.at)?;
+            watch.expect_attributes();
+        }
+        done => done?,
+    }
+    #[cfg(test)]
+    super::remains::late::step(true)?;
+    // Apple fstatat(2)。比完正文再认临时名，避免把读正文的时间也算进认名后到删除前的空当。
+    if watch.quiet()
+        && Metadata::direct(moved).is_ok_and(|m| {
+            held_open(&watch.file).is_some_and(|own| m.file() == own.file())
+                && m.nlink() == 1
+                && m.mode() == old.mode()
+                && m.0.st_uid == old.0.st_uid
+        })
+    {
+        away.remove()
+    } else {
+        away.back();
+        Ok(())
+    }
+}
+
+/// Apple openat(2)、fstatat(2)：替换链接用的是独占新建的空文件。有人写过或另添了名字，
+/// 即使文件号没变也不能交出去。否则清空或接下来的写入会同时改掉另一份。
+pub(super) fn still_blank(at: Spot, id: Id) -> bool {
+    Metadata::direct(at).is_ok_and(|m| m.file() == id && m.is_file() && m.nlink() == 1 && m.0.st_size == 0)
+}
+
+/// 规矩 3。失败时只收掉原来的空文件，拿走后再核对一次。这里不必为腾空间就地删。
+pub(super) fn discard_blank(at: Spot, id: Id) {
+    if still_blank(at, id) {
+        discard(at, &|there| still_blank(there, id));
     }
 }
 
@@ -315,8 +516,16 @@ fn remove_folder<'a>(at: impl Into<Spot<'a>>, mine: &dyn Fn(Spot) -> bool) -> io
     nolinks::remove_folder(at).map(Some)
 }
 
+#[cfg(test)]
+mod close_name;
+#[cfg(test)]
+mod delete_room;
+
 /// 删掉账上 `(id, at)` 那个名字，`fd` 是它开着的一个，`untold` 是这个打开的（规矩 5；用不上的 None）。名字没了的、认不准的、文件夹里有东西的什么都不删
 pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<&Untold>) {
+    // Server 2025 Swap/delete、Apple unlinkat(2)。目录换掉不会通知里面的文件。
+    // 没留住原目录（例如复制描述符失败），不能凭刚登记的路径直接删，按普通删除重认。
+    let untold = untold.filter(|opening| opening.within.is_some());
     // 正要动手时给别人改了名的，从头认
     for round in 0..16 {
         let first = untold.filter(|_| round == 0);
@@ -324,14 +533,21 @@ pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<
         let Some(live) = table.live(who.0, who.2) else { return };
         let mine = |there: Spot| live.same_age(there, &seen);
         let at = untold.map_or((&path).into(), |untold| untold.spot(&path, &seen));
+        #[cfg(test)]
+        close_name::change(false);
         let done = if live.is_folder() {
             remove_folder(at, &mine)
-        } else if untold.is_some_and(|untold| untold.blind(at)) {
-            nolinks::remove_file(at).map(Some)
+        } else if first.is_some() && !mine(at) {
+            // SV/own_open_deleted_other_moved_in。第一轮可能沿用打开时的名字。
+            // 已经换了的连临时名也不搬，放开这轮的目录锁再从原句柄找。
+            Ok(None)
         } else {
+            // Apple renameatx_np(2)、unlinkat(2)。查过之后仍能换件，移开后也要认。
+            #[cfg(test)]
+            close_name::change(true);
             remove_file(at, &mine)
         };
-        table.resettle(who.0, others);
+        table.resettle(who.0, others, None);
         match done {
             Ok(None) => {}
             Err(error) if is_gone(&error) => {}
@@ -383,6 +599,75 @@ pub(super) fn spell<'a>(to: impl Into<Spot<'a>>) {
     }
 }
 
+/// Rename/readonly_1、link2_ex_readonly_target（ADR 0256）：只读目标要另给标志才能盖。
+/// 旧文件还有硬链接，光看开着的那份还有名字，不知道要盖的那个名字上是不是已经换成了新稿。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Target {
+    file: Id,
+    changed: (i64, i64),
+    pub(super) read_only: bool,
+}
+
+impl Target {
+    pub(super) fn of(metadata: Metadata) -> Target {
+        Target {
+            file: metadata.file(),
+            changed: (metadata.0.st_ctime, metadata.0.st_ctime_nsec),
+            read_only: metadata.mode() & 0o222 == 0,
+        }
+    }
+
+    /// Server 2025 的 SV/that_open_name_covered、other_open_name_covered：同号的两个名字
+    /// 只有开着的那一个不能盖。Apple stat(2) 的状态变动时间在 APFS 改名时也变（见 cover_check），
+    /// 能发现查占用时末段换走又换回、查完后两个硬链接名对调。时间没变不证明没换过。
+    pub(super) fn unchanged(self, to: Spot) -> io::Result<bool> {
+        self.current(to).map(|now| now.is_some())
+    }
+
+    fn current(self, to: Spot) -> io::Result<Option<Metadata>> {
+        match Metadata::direct(to) {
+            Ok(now) => Ok((Self::of(now) == self).then_some(now)),
+            Err(error) if is_gone(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 照 Mac 的 fstatat 再看一次末段自己，沿用开着的父目录。换了文件、状态变动时间或只读位变了，
+    /// 让上层重查共享、只读和替换标志。再看和改名之间仍有空当（B141⑭）。
+    fn replace(self, from: Spot, to: Spot) -> io::Result<Option<()>> {
+        #[cfg(test)]
+        super::tests::change_before_replace(to.path)?;
+        if !self.unchanged(to)? {
+            return Ok(None);
+        }
+        cover(from, to)?;
+        Ok(Some(()))
+    }
+}
+
+// Apple renameatx_np(2)。普通覆盖、硬链接和输出稿都只交付一次（规矩 2）。
+fn cover(from: Spot, to: Spot) -> io::Result<()> {
+    #[cfg(test)]
+    parent_tests::move_after_check()?;
+    #[cfg(test)]
+    aside_writes::step("覆盖前");
+    #[cfg(test)]
+    draft::exchange(from, true)?;
+    nolinks::rename(from, to, 0)?;
+    #[cfg(test)]
+    draft::exchange(to, false)?;
+    #[cfg(test)]
+    aside_writes::reading::delivered();
+    #[cfg(test)]
+    aside_writes::step("覆盖后");
+    Ok(())
+}
+
+#[cfg(test)]
+mod draft;
+#[cfg(test)]
+pub(super) use draft::mapped;
+
 /// 改名改到什么上面
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Onto {
@@ -390,10 +675,10 @@ pub(super) enum Onto {
     New,
     /// 就是它自己那一项，只改大小写
     Itself,
-    /// 盖掉看过的这个文件（设备号、inode）
-    File((u64, u64)),
-    /// 盖掉空的文件夹：有东西的 Mac 自己不让（ENOTEMPTY）
-    Folder,
+    /// 盖掉看过的这个文件
+    File(Target),
+    /// 盖掉看过的这个空文件夹：有东西的 Mac 自己不让（ENOTEMPTY）
+    Folder(Target),
 }
 
 /// 改名的是谁
@@ -406,6 +691,34 @@ pub(super) struct Mover<'a> {
     pub moved: &'a mut dyn FnMut() -> Option<bool>,
 }
 
+/// 真机 Swap/rename_across、Apple openat。目标已在开着的目录里，源也得固定在认过的目录里。
+/// 有现成句柄先借用，否则另开。返回的目录要留到改名结束。
+pub(super) fn checked_source<'a>(
+    live: &Live,
+    seen: &Seen,
+    mut from: Spot<'a>,
+    to: Spot,
+) -> Option<(Spot<'a>, Option<OwnedFd>)> {
+    if !from.is_inside() {
+        if !to.folder_now().is_some_and(|now| seen.is_in(&now)) {
+            let parent = live.parent(from.path, Some(seen))?;
+            from.folder = parent.as_raw_fd();
+            return Some((from, Some(parent)));
+        }
+        from.folder = to.folder;
+    }
+    live.same(from, seen).then_some((from, None))
+}
+
+/// Apple openat(2)。只开父目录，沿途不跟链接。路已经断了就交回上层重认，其他错误照实报。
+fn cover_parent(at: Spot) -> io::Result<Option<OwnedFd>> {
+    let folder = at.path.parent().ok_or(io::ErrorKind::PermissionDenied)?;
+    match nolinks::folder_at(libc::AT_FDCWD, folder, true) {
+        Err(error) if is_gone(&error) => Ok(None),
+        done => done.map(Some),
+    }
+}
+
 /// 把 `from`（账上 `who` 的名字）改成 `to`，只动一次（规矩 2）。动手前看到 `from` 上不是它了的、`to` 又变了样的答 None，要从头认
 pub(super) fn rename<'a, 'b>(
     who: Mover,
@@ -413,7 +726,43 @@ pub(super) fn rename<'a, 'b>(
     to: impl Into<Spot<'b>>,
     onto: Onto,
 ) -> io::Result<Option<()>> {
-    let (from, to) = (from.into(), to.into());
+    let mut after = After::default();
+    let to = to.into();
+    let done = rename_and_keep_parent(who, from.into(), to, onto, false, None, &mut after)?;
+    after.finish(to);
+    Ok(done)
+}
+
+/// Server 2025 的 Swap/rename_across、link_then_rename。改名后登记新名字也得用刚才的目录，
+/// 否则旧路径上的新目录会让账上丢掉这一个硬链接的凭据。借来的目录由调用方保管。
+pub(super) fn rename_and_keep_parent(
+    who: Mover,
+    mut from: Spot,
+    mut to: Spot,
+    onto: Onto,
+    posix: bool,
+    destination: Option<Id>,
+    after: &mut After,
+) -> io::Result<Option<()>> {
+    let parent = &mut after.parent;
+    // Server 2025 的 Swap/rename_across、rename_case_only、rename_exists，Apple openat(2)、
+    // renameatx_np(2)。空名也要认准两头。连用 RENAME_EXCL 也可能从同名目录搬错稿，
+    // 不支持独占的盘更可能在查完空名后盖掉别人的稿子。只改大小写也在这里固定目录。
+    #[cfg(test)]
+    source_tests::change(false)?;
+    let new = matches!(onto, Onto::New | Onto::Itself);
+    let _new_source;
+    if new && !to.is_inside() {
+        let dest = nolinks::inside(to, true)?.0;
+        to.folder = dest.as_raw_fd();
+        // 对上层拿名字锁时认的目录。新目录里同样没有这个名字，光看末段认不出来。
+        if destination.is_some_and(|id| to.folder_now().is_none_or(|dir| dir.file() != id)) {
+            return Ok(None);
+        }
+        let Some(checked) = checked_source(who.live, who.seen, from, to) else { return Ok(None) };
+        (from, _new_source) = checked;
+        *parent = Some(dest);
+    }
     // 改成它自己：没有要动的，别惊动盯着它的。记着的写法是别人开的时候给的，盘上的大小写可能不一样。
     // 要去的是照开着的文件夹说的，路径一样还不算，得真是那个文件夹
     let here = |to: Spot| !to.is_inside() || to.folder_now().is_some_and(|now| who.seen.is_in(&now));
@@ -424,42 +773,86 @@ pub(super) fn rename<'a, 'b>(
         }
         return Ok(mine.then_some(()));
     }
+    // Server 2025 的 Rename/then_rename_old、then_c，ADR 0375。固定父目录后还会
+    // 读取源属性、给目标目录打记号。RENAME_EXCL 只保目标空着，源可能已换成了另一份。
+    // 对不上就让上层从原句柄重找，不能把后来占住原名的文件或目录搬走。
+    if new && !who.live.same_age(from, who.seen) {
+        return Ok(None);
+    }
     let blind = who.untold.blind(from);
     let mut under = None;
+    let source;
+    #[cfg(test)]
+    if new {
+        new_parent::shift(false)?;
+    }
     let done = match onto {
-        Onto::New => move_to_new(from, to),
+        Onto::New => match try_new_name(from, to, Some((who.live, who.seen))) {
+            Ok(None) => return Ok(None),
+            done => done.map(|_| ()),
+        },
         // 同一项，谁也盖不着；不会 RENAME_EXCL 的盘照平常改
-        Onto::Itself => match nolinks::rename(from, to, libc::RENAME_EXCL) {
-            Err(error) if unsupported(&error) => nolinks::rename(from, to, 0),
+        Onto::Itself => match exclusive(from, to) {
+            Err(error) if unsupported(&error) => {
+                #[cfg(test)]
+                source_tests::change(true)?;
+                if !who.live.same_age(from, who.seen) {
+                    return Ok(None);
+                }
+                nolinks::rename(from, to, 0)
+            }
             done => done,
         },
-        Onto::Folder => nolinks::rename(from, to, 0),
         // 文件夹盖文件，Mac 不肯一步做完（ENOTDIR）；真 Windows 盖得过去（Server 2025）
         Onto::File(old) if who.live.folder => {
-            let mine = |there: Spot| Metadata::direct(there).is_ok_and(|there| there.file() == old);
-            return make_way(who, from, (to, &mine), to, false);
+            return make_way(who, from, to, to, Displaced::File(old), parent);
         }
-        Onto::File(_) if blind => nolinks::rename(from, to, 0),
-        Onto::File(old) => {
-            under = if who.live.is_steady() { nolinks::open_itself(to).ok() } else { None };
-            // 开不了的（没有读的权限）、不会克隆的盘留不住盖掉的：动手前紧接着再看一眼
+        Onto::File(old) | Onto::Folder(old) => {
+            // Server 2025 的 Swap/rename_across、Rename/folder_over_open_folder_3，
+            // Apple openat(2)、fstatat(2)、renameatx_np(2)。核对完再按整路径改名，
+            // 父目录一换就会盖掉另一份同名文件。刚开即改、不能克隆的卷和目录覆盖也一样。
+            // 两头都是整路径且在同一目录，只开一次，以免前后开到两个目录。
+            let together = !from.is_inside() && !to.is_inside() && from.path.parent() == to.path.parent();
+            if !from.is_inside() {
+                let Some(opened) = cover_parent(from)? else { return Ok(None) };
+                source = opened;
+                from.folder = source.as_raw_fd();
+                if together {
+                    to.folder = from.folder;
+                    *parent = Some(source);
+                }
+            }
+            let folder = matches!(onto, Onto::Folder(_));
+            // SV/writing_7_posix。明说 POSIX 的允许旧句柄写到没有名字的文件，
+            // 只保留规矩 2 原有的盖错补救。普通覆盖另听未登记的 Mac 写者。
+            if !folder && who.live.is_steady() && (!blind || !posix) {
+                under = match Writes::covered(to, !posix, blind.then_some(who.live.source_fd())) {
+                    Err(e) if is_gone(&e) => return Ok(None),
+                    other => other?,
+                };
+                if under.as_ref().is_some_and(|held| !held.matches(old)) {
+                    return Ok(None);
+                }
+            }
             if !who.live.same(from, who.seen) {
                 return Ok(None);
             }
             #[cfg(test)]
             tests::step_in("动手以前");
-            // 紧贴着动手再问盖掉的是哪个：一个名字都没有了的，`to` 刚给 Mac 上别的程序换成了新的，从头认。
-            // 有别的硬链接名的看不出来
-            let there = under.as_ref().and_then(held_open);
-            if there.is_some_and(|there| there.file() != old || there.nlink() == 0) {
-                return Ok(None);
+            if !to.is_inside() {
+                let Some(dest) = cover_parent(to)? else { return Ok(None) };
+                to.folder = dest.as_raw_fd();
+                *parent = Some(dest);
             }
-            nolinks::rename(from, to, 0)
+            match old.replace(from, to) {
+                Ok(None) => return Ok(None),
+                done => done.map(|_| ()),
+            }
         }
     };
     if let Err(error) = done {
         // 没有的是 `from`，或者要盖掉的刚没了；不是要放进去的文件夹
-        let over = matches!(onto, Onto::File(_) | Onto::Folder);
+        let over = matches!(onto, Onto::File(_) | Onto::Folder(_));
         let gone = |at: Spot| Metadata::direct(at).is_err();
         let folder = || to.folder_now().is_some_and(|there| there.is_dir());
         let again = is_gone(&error) && (gone(from) || over && gone(to) && folder());
@@ -475,11 +868,17 @@ pub(super) fn rename<'a, 'b>(
         Onto::File(_) if !blind => who.live.spelled(to),
         _ => Some(false),
     };
-    match spelled {
-        Some(false) => spell(to),
-        // 不是自己的：自己的动过没有，Mac 说得出来。没动过是盖错了；动过的是改过去以后又给人盖了，和先后存盘一样
-        None if (who.moved)() == Some(false) => under.iter().for_each(|under| keep_covered(under, to)),
-        _ => {}
+    if spelled == Some(false) {
+        spell(to);
+    }
+    // 规矩 2。自己的没动过是盖错了。即便改过去的正是自己的，也可能有人刚写了旧稿。
+    // 两种情况同时发生只留一次。刚打开就改名的也可能碰到另一位写者。
+    if let Some(held) = under {
+        if spelled.is_none() && (who.moved)() == Some(false) {
+            after.keep(held.file, to);
+        } else {
+            held.keep_if_needed(to, after);
+        }
     }
     Ok(Some(()))
 }
@@ -489,19 +888,61 @@ fn held_open(file: &std::fs::File) -> Option<Metadata> {
     super::names::stat(file.as_raw_fd()).map(Metadata)
 }
 
-/// 盖错了：把盖掉的 `under`（还开着）放在 `to` 旁边，叫「名字 (2)」。已经没有名字的文件照样克隆得了
-/// （`man clonefile`，内容、属性、时间都一样，本机量过）；不会克隆的盘没有办法
-fn keep_covered(under: &std::fs::File, to: Spot) {
-    for n in 2..100 {
-        match nolinks::clone_of(under.as_raw_fd(), to.beside(&numbered(to.path, n))) {
-            // 已经有了的 Mac 不盖，接着往后数
-            Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {}
-            Err(_) => break,
-            Ok(()) => return,
-        }
+mod rescue;
+
+/// ADR 0371、Apple clonefile(2)。明确要留的当场克隆。还要比正文或卷不支持克隆时，
+/// 把原件和目录留给外层，先登记改名、放开名字和共享锁。已经交付的正名不再动。
+#[derive(Default)]
+pub(super) struct After {
+    pub parent: Option<OwnedFd>,
+    copy: Option<Pending>,
+}
+
+enum Pending {
+    Compare(Writes),
+    Rescue(std::fs::File),
+}
+
+impl After {
+    fn keep(&mut self, under: std::fs::File, to: Spot) {
+        self.copy = Self::try_clone(under, to).map(Pending::Rescue);
     }
-    if crate::verbose() {
-        eprintln!("盖错了又留不住：{}", to.path.display());
+
+    // 只有卷答不支持才改用抄正文。其余错误不能另换办法交付。
+    fn try_clone(under: std::fs::File, to: Spot) -> Option<std::fs::File> {
+        if to.is_inside() {
+            match keep_beside(to, Saved::Covered(&under)) {
+                Ok(_) => return None,
+                Err(e) if unsupported(&e) => return Some(under),
+                Err(_) => {}
+            }
+        }
+        if crate::verbose() {
+            eprintln!("盖错了又留不住：{}", to.path.display());
+        }
+        None
+    }
+
+    pub(super) fn finish(self, mut to: Spot) {
+        let Some(pending) = self.copy else { return };
+        if let Some(parent) = &self.parent {
+            to.folder = parent.as_raw_fd();
+        }
+        let file = match pending {
+            Pending::Rescue(file) => file,
+            Pending::Compare(held) => {
+                if held.quiet() {
+                    return;
+                }
+                let Some(file) = Self::try_clone(held.file, to) else { return };
+                file
+            }
+        };
+        if let Err(e) = rescue::save(&file, to) {
+            if crate::verbose() {
+                eprintln!("留副本没有做完（{e}）：{}", to.path.display());
+            }
+        }
     }
 }
 
@@ -517,22 +958,44 @@ pub(super) fn take_place_of<'a, 'b, 'c>(
     from: impl Into<Spot<'a>>,
     (there, other): (impl Into<Spot<'b>>, &Seen),
     to: impl Into<Spot<'c>>,
+    parent: &mut Option<OwnedFd>,
 ) -> io::Result<Option<()>> {
-    let live = who.live;
-    make_way(who, from.into(), (there.into(), &|there| live.same_age(there, other)), to.into(), true)
+    make_way(who, from.into(), there.into(), to.into(), Displaced::Link(other), parent)
 }
 
-/// 先把 `there` 上的拿走，核对是 `mine`，`from` 改成 `to`（和 `there` 在同一个文件夹里），再删拿走的。`spare`：拿走的是同一个文件的
-/// 另一个名字。答法同 [`rename`]
+/// 给目录让路的文件，或同一文件的另一个硬链接名（Rename/other_name_3）。
+enum Displaced<'a> {
+    File(Target),
+    Link(&'a Seen),
+}
+
+/// 先把 `there` 上的拿走，核对是 `old`，`from` 改成 `to`（和 `there` 在同一个文件夹里），再删拿走的。答法同 [`rename`]。
 fn make_way(
     who: Mover,
     from: Spot,
-    (there, mine): (Spot, &dyn Fn(Spot) -> bool),
+    there: Spot,
     to: Spot,
-    spare: bool,
+    old: Displaced,
+    parent: &mut Option<OwnedFd>,
 ) -> io::Result<Option<()>> {
     let (live, seen) = (who.live, who.seen);
-    let away = match take_away(there, mine) {
+    // 目录盖文件先把旧稿移开。那一步自己也会改变时间，只在移开以前比时间。
+    let mut writes = None;
+    if let Displaced::File(target) = old {
+        #[cfg(test)]
+        super::tests::cover_check::exchange(there.path)?;
+        let Some(now) = target.current(there)? else { return Ok(None) };
+        if now.is_file() {
+            let Some(watch) = writes::Writes::displacing(there, now)? else { return Ok(None) };
+            writes = Some(watch);
+        }
+    }
+    let mine = |at: Spot| match old {
+        Displaced::File(target) => Metadata::direct(at)
+            .is_ok_and(|now| now.file() == target.file && Target::of(now).read_only == target.read_only),
+        Displaced::Link(other) => live.same_age(at, other),
+    };
+    let away = match take_away(there, &mine) {
         Ok(Some(away)) => away,
         Ok(None) => return Ok(None),
         Err(error) if is_gone(&error) => return Ok(None),
@@ -540,56 +1003,168 @@ fn make_way(
     };
     #[cfg(test)]
     tests::step_in("拿走以后");
-    let done = rename(who, from, to, Onto::New);
+    // Apple fstatat(2)、unlinkat(2)：临时名也能被别的程序改掉。收尾前再认，换了文件既不删也不搬。
+    // 原文件若变成只读，或硬链接只剩这一个名字，不能删，照旧放回或留副本。
+    let finish = |remove: bool| {
+        // Apple kqueue(2)、renameatx_np(2)。原句柄在移开期间写过，照只读旧稿的办法
+        // 留副本。仍要先认临时名，不能把换入的另一份搬成副本。
+        let remove = remove && writes.as_ref().is_none_or(writes::Writes::quiet);
+        let at = away.here(&away.at);
+        if mine(at) {
+            if remove {
+                let _ = away.remove();
+            } else {
+                away.back();
+            }
+            return;
+        }
+        // 规矩 4：另一个硬链接的文件号也相同。只有孤本才按文件认回。
+        let recover = match old {
+            Displaced::File(target) => Metadata::direct(at).is_ok_and(|now| now.file() == target.file),
+            Displaced::Link(_) => Metadata::direct(at).is_ok_and(|now| now.nlink() == 1) && live.holds(at),
+        };
+        if recover {
+            away.back();
+        }
+    };
+    // 真机 Swap/rename_across、Rename/other_name_3，Apple openat、fstatat、renameatx_np。
+    // 拿走时已经开着目标目录。整条路径若已指向别处，放回重认。按句柄给的照旧跟着目录。
+    // 核对过后两头都用目录句柄，不能从同名新目录搬走一份，或把稿件交进同名新目录。
+    let target = away.here(to.path);
+    if !to.is_inside() && !to.folder_now().zip(target.folder_now()).is_some_and(|(a, b)| a.file() == b.file()) {
+        finish(false);
+        return Ok(None);
+    }
+    let Some((from, _source)) = checked_source(live, seen, from, target) else {
+        finish(false);
+        return Ok(None);
+    };
+    #[cfg(test)]
+    tests::step_in("动手以前");
+    let done = rename(who, from, target, Onto::New);
     let over = match done {
         // 删了就回不来：看清楚改过去的真是自己的
-        Ok(Some(())) => to.path.file_name().is_some_and(|to| live.holds(away.here(Path::new(to)))),
+        Ok(Some(())) => live.holds(target),
         // 原处已经又有了别的：文件还有 `from`，多出来的这个名字收掉
-        _ => spare && Metadata::direct(away.here(&away.from)).is_ok() && live.same(from, seen),
+        _ => {
+            matches!(old, Displaced::Link(_))
+                && Metadata::direct(away.here(&away.from)).is_ok()
+                && live.same(from, seen)
+        }
     };
-    if over {
-        let _ = away.remove();
-    } else {
-        away.back();
+    finish(over);
+    // Server 2025 的 link_then_rename、Swap/rename_across，ADR 0371。改名、收尾和登记
+    // 要在同一目录。原路径换入的另一个硬链接也能对上文件号，错记后关时删就删了它。
+    if let Ok(Some(())) = done {
+        *parent = Some(away.folder);
     }
     done
 }
 
-/// 给 `live` 开的文件多一个名字 `to`，从 `from`（它现在的一个名字）建；`replaces` 时盖掉 `to` 上的。答法同 [`rename`]。
-///
-/// 还没有的名字直接建，建完核对，`from` 上刚换了人的收回；盖掉已经有的先在旁边建好、核对过再改名过去，中途出错原来的还在。
-/// 不都走后一条：改名 Mac 会告诉盯着这个文件的别的进程，几个名字的符号链接在那边就认不出是哪个了（[`super::names`] 的规矩 2）
+mod writes;
+pub(super) use writes::{Body, Writes, CHECK_CONTENT};
+
+#[cfg(test)]
+mod aside_tests;
+#[cfg(test)]
+mod aside_writes;
+#[cfg(test)]
+mod link_tests;
+#[cfg(test)]
+mod new_parent;
+#[cfg(test)]
+mod parent_tests;
+#[cfg(test)]
+mod source_tests;
+#[cfg(test)]
+mod unheld_tests;
+
+#[cfg(test)]
 pub(super) fn link<'a, 'b>(
     live: &Live,
     from: impl Into<Spot<'a>>,
     to: impl Into<Spot<'b>>,
-    replaces: bool,
+    target: Option<Target>,
+    posix: bool,
 ) -> io::Result<Option<()>> {
-    let (from, to) = (from.into(), to.into());
+    let mut after = After::default();
+    let to = to.into();
+    let done = link_and_keep_parent(live, from.into(), to, target, posix, &mut after)?;
+    after.finish(to);
+    Ok(done)
+}
+
+/// 给 `live` 开的文件多一个名字 `to`，从 `from`（它现在的一个名字）建；给了 `target` 时盖掉 `to` 上的那份。答法同 [`rename`]。
+///
+/// 还没有的名字直接建，建完核对，`from` 上刚换了人的收回；盖掉已经有的先在旁边建好、核对过再改名过去，中途出错原来的还在。
+/// 不都走后一条：改名 Mac 会告诉盯着这个文件的别的进程，几个名字的符号链接在那边就认不出是哪个了（[`super::names`] 的规矩 2）
+pub(super) fn link_and_keep_parent<'a, 'b>(
+    live: &Live,
+    from: impl Into<Spot<'a>>,
+    to: impl Into<Spot<'b>>,
+    target: Option<Target>,
+    posix: bool,
+    after: &mut After,
+) -> io::Result<Option<()>> {
+    let (from, mut to) = (from.into(), to.into());
+    // 真机 Swap/hard_link、Apple linkat(2)、renameatx_np(2)。建临时名、覆盖和收尾都在同一个目录。
+    if target.is_some() && !to.is_inside() {
+        let folder = nolinks::inside(to, true)?.0;
+        to.folder = folder.as_raw_fd();
+        after.parent = Some(folder);
+    }
     let gone = |error: io::Error| match is_gone(&error) && Metadata::direct(from).is_err() {
         true => Ok(None),
         false => Err(error),
     };
-    let made = if replaces { unused_beside(to.path, false)? } else { to.path.to_path_buf() };
+    // Apple linkat(2)、kqueue(2)。先听旧稿再建临时名，免得描述符用完时既无法监听，
+    // 又不能再开目录收回多建的名字。link2_ex_open_target_posix 不收旧句柄的写入。
+    let under = if target.is_some() && !posix && live.is_steady() {
+        match Writes::covered(to, true, Some(live.source_fd())) {
+            Err(e) if is_gone(&e) => return Ok(None),
+            other => other?,
+        }
+    } else {
+        None
+    };
+    let made = if target.is_some() { unused_beside(to.path, false)? } else { to.path.to_path_buf() };
     let made = to.beside(&made);
+    #[cfg(test)]
+    super::tests::link_parent::shift(false)?;
     if let Err(error) = nolinks::link(from, made) {
         return gone(error);
     }
-    if live.holds(made) {
-        if !replaces {
-            return Ok(Some(()));
+    #[cfg(test)]
+    super::tests::link_parent::shift(true)?;
+    if let Some(seen) = live.look(made) {
+        let Some(old) = target else { return Ok(Some(())) };
+        #[cfg(test)]
+        link_tests::before(made, to)?;
+        // Apple rename(2)、unlinkat(2)。临时名也可能被拿去另存，覆盖和收尾前都要认它。
+        let done = if under.as_ref().is_none_or(|held| held.matches(old)) && live.same_age(made, &seen) {
+            old.replace(made, to)
+        } else {
+            Ok(None)
+        };
+        #[cfg(test)]
+        link_tests::after(made)?;
+        // 要重查目标，或 Mac 对同一文件的两个名字什么都没做：只收回这次多建的名字。
+        if live.same_age(made, &seen) {
+            discard(made, &|at| live.same_age(at, &seen) && Metadata::direct(at).is_ok_and(|m| m.nlink() > 1));
         }
-        let done = nolinks::rename(made, to, 0).map(Some);
-        // `to` 刚好成了同一个文件的，Mac 的 rename 什么都不做：多出来的也要收
-        let _ = nolinks::remove_file(made);
-        if done.is_ok() {
+        if matches!(done, Ok(Some(()))) {
             spell(to);
+            if let Some(held) = under {
+                held.keep_if_needed(to, after);
+            }
         }
         return done;
     }
     // 建成了别人的
     if let Ok(wrong) = Metadata::direct(made) {
-        remove_extra(made, wrong.file());
+        if Metadata::direct(from).is_ok_and(|now| now.file() == wrong.file()) {
+            remove_extra(made, wrong.file());
+        }
     }
     Ok(None)
 }
@@ -597,7 +1172,7 @@ pub(super) fn link<'a, 'b>(
 /// 收掉给 `wrong` 多建的名字 `made`；它只剩这一个名字的、又换了人的都留着
 fn remove_extra<'a>(made: impl Into<Spot<'a>>, wrong: (u64, u64)) {
     let extra = |there: Spot| Metadata::direct(there).is_ok_and(|there| there.file() == wrong && there.nlink() > 1);
-    let _ = remove_file(made, &extra);
+    discard(made, &extra);
 }
 
 /// `path` 是正在改过去的新名字、底座先占住的（[`move_to_new`]）：马上就换成真的；改的那个断在了半路上的见 [`settle_holding`]。
@@ -612,8 +1187,15 @@ pub(super) fn held_link(name: &str) -> String {
     format!("{HOLDING}{name}")
 }
 
+// Server 2025 的 Linkroot/followed_open、Window/watch_create。用户链接不能因查名被删或漏报。
+// 按 readlinkat(2) 的原字节认，Path::components 会略去空段和点。holding 只在开头写若干
+// 个 ../，随后逐段写目录名和最后的文件名，哪怕两头在同一目录也一定有最后一段。
 pub(super) fn holds_a_name(link: &Path) -> bool {
-    link.as_os_str().as_bytes().starts_with(HOLDING.as_bytes())
+    let Some(mut rest) = link.as_os_str().as_bytes().strip_prefix(HOLDING.as_bytes()) else { return false };
+    while let Some(tail) = rest.strip_prefix(b"../") {
+        rest = tail;
+    }
+    rest.split(|&byte| byte == b'/').all(|part| !matches!(part, b"" | b"." | b".."))
 }
 
 /// `at` 给占着（[`is_holding`]）：等改的那个改完；没人在改了还占着的，是断在了半路上，收掉。原文件一直在它原来的名字上，
@@ -635,8 +1217,14 @@ pub(super) fn clear_holding<'a>(at: impl Into<Spot<'a>>) {
     let at = at.into();
     let Ok(link) = nolinks::read_link(at) else { return };
     if holds_a_name(&link) {
-        let _ = remove_file(at, &|there| nolinks::read_link(there).is_ok_and(|now| now == link));
+        remove_holding(at, &link);
     }
+}
+
+/// 规矩 3，Apple readlinkat(2)、unlinkat(2)。拿走前后都按原字节认，Path 比较会忽略占位用的重复斜杠。
+fn remove_holding(at: Spot, link: &Path) -> bool {
+    let mine = |there: Spot| nolinks::read_link(there).is_ok_and(|now| now.as_os_str() == link.as_os_str());
+    mine(at) && discard(at, &mine)
 }
 
 /// 放在 `to` 的链接里写什么，指着 `from`。写相对的：两头在同一个盘上，盘换个地方挂、插到别的 Mac 上照样指得到。
@@ -660,11 +1248,29 @@ fn holding(from: &Path, to: &Path) -> Option<std::ffi::OsString> {
 /// 改成还没有的名字，已经有了的是 EEXIST，哪怕刚刚才有。`renamex_np` 的 RENAME_EXCL 一步做完（`man rename`）；
 /// FAT32、exFAT 不会这个（答 ENOTSUP，本机量过）：先占住，再盖过去
 pub(super) fn move_to_new<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>) -> io::Result<()> {
-    let (from, to) = (from.into(), to.into());
-    match nolinks::rename(from, to, libc::RENAME_EXCL) {
-        Err(error) if unsupported(&error) => hold_and_move(from, to),
-        done => done,
+    try_new_name(from.into(), to.into(), None).map(|_| ())
+}
+
+/// Apple renameatx_np(2)。只改大小写和改到空名都先试独占改名。
+fn exclusive(from: Spot, to: Spot) -> io::Result<()> {
+    #[cfg(test)]
+    if unheld_tests::NO_EXCL_OR_LINK.get() || new_parent::HOLD.get() {
+        return Err(io::Error::from_raw_os_error(libc::ENOTSUP));
     }
+    nolinks::rename(from, to, libc::RENAME_EXCL)
+}
+
+/// 按句柄改名传入源的凭据，按名字恢复临时稿的没有句柄，不改变原来的判断。
+fn try_new_name(from: Spot, to: Spot, source: Option<(&Live, &Seen)>) -> io::Result<Option<()>> {
+    match exclusive(from, to) {
+        Err(error) if unsupported(&error) => hold_new(from, to, source),
+        done => done.map(Some),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn hold_and_move<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>) -> io::Result<()> {
+    hold_new(from.into(), to.into(), None).map(|_| ())
 }
 
 /// 占住新名字的是一个指着 `from` 的符号链接：建的时候已经有了的建不成，盖过去以前谁来读都读到 `from` 的内容
@@ -672,29 +1278,52 @@ pub(super) fn move_to_new<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<
 /// 建不了链接的盘、文件夹（链接占着的名字文件夹盖不过去）只能先看没有再改：文件夹盖不掉文件，也盖不掉有东西的文件夹
 ///
 /// 占住以后别的程序照样能改名盖到 `to` 上（存盘的老办法），盖过去以前再看一眼；看完到盖过去还有几微秒，这种盘上没有更好的办法
-pub(super) fn hold_and_move<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>) -> io::Result<()> {
-    let (from, to) = (from.into(), to.into());
+fn hold_new(from: Spot, to: Spot, source: Option<(&Live, &Seen)>) -> io::Result<Option<()>> {
     let folder = Metadata::direct(from)?.is_dir();
     // 链接里只写得了路径：照两个文件夹这时在哪写
     let link = if folder { None } else { holding(from.path, to.path) };
-    let held = match link.as_ref().map(|link| nolinks::symlink(link, to)) {
+    #[cfg(test)]
+    let link = link.filter(|_| !unheld_tests::NO_EXCL_OR_LINK.get());
+    let held = match link.as_deref().map(|link| nolinks::symlink(link, to)) {
         Some(Err(error)) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
-        made => matches!(made, Some(Ok(()))),
+        Some(Ok(())) => link.as_deref(),
+        _ => None,
     };
-    let mine = |there: Spot| nolinks::read_link(there).is_ok_and(|now| Some(now.as_os_str()) == link.as_deref());
     #[cfg(test)]
     tests::step_in("占住以后");
-    if let Some(link) = link.as_deref().filter(|_| held) {
+    #[cfg(test)]
+    source_tests::change(true)?;
+    // 同上。Apple symlinkat(2) 成功或失败前，原名都可能已经换稿。先查源，最后
+    // 仍查占位或空名，不能拉长查完目标到覆盖之间的空当。两头都换时沿用原来的重名错误。
+    let changed = source.is_some_and(|(live, seen)| !live.same_age(from, seen));
+    if let Some(link) = held {
         still_held(to, link)?;
-    } else if Metadata::direct(to).is_ok() {
-        return Err(io::Error::from_raw_os_error(libc::EEXIST));
+    } else {
+        // Server 2025 的 rename_exists、Apple fstatat(2)。没占住名字时和放回旧稿一样，
+        // 只有 ENOENT 才能继续。查不清就改名，下一步可能盖掉已有的文件或空目录。
+        vacant(unheld_target(to))?;
     }
-    nolinks::rename(from, to, 0).inspect_err(|_| {
-        // 占着的收掉，别人换上来的不动
-        if held {
-            let _ = remove_file(to, &mine);
+    let done = if changed {
+        Ok(None)
+    } else {
+        #[cfg(test)]
+        new_parent::shift(true)?;
+        nolinks::rename(from, to, 0).map(Some)
+    };
+    if !matches!(done, Ok(Some(()))) {
+        if let Some(link) = held {
+            remove_holding(to, Path::new(link));
         }
-    })
+    }
+    done
+}
+
+fn unheld_target(to: Spot) -> io::Result<Metadata> {
+    #[cfg(test)]
+    if let Some(error) = unheld_tests::LOOKUP_ERROR.take() {
+        return Err(io::Error::from_raw_os_error(error));
+    }
+    Metadata::direct(to)
 }
 
 /// `to` 上还是占着它的 `link`；换上了别的是 EEXIST。路断了、路上换成了链接的不是有了别的，照实答：答成已经有了，程序就不再改了
@@ -711,11 +1340,8 @@ mod tests {
     use super::*;
     use base_nt::file::{DELETE, FILE_READ_ATTRIBUTES, SYNCHRONIZE};
 
-    fn empty_folder(test: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("keainie-moves-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        root.canonicalize().unwrap()
+    pub(super) fn empty_folder(test: &str) -> PathBuf {
+        crate::files::tests::empty_folder(&format!("moves-{test}"))
     }
     fn list(folder: &Path) -> Vec<String> {
         let names = folder.read_dir().unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap());
@@ -735,11 +1361,35 @@ mod tests {
         std::fs::write(&real, "x").unwrap();
         let file = nolinks::open_itself(&real).unwrap();
         let live = Live::of(file.as_raw_fd(), true).unwrap();
-        assert!(matches!(super::link(&live, &link, &root.join("real/two"), false), Ok(None)));
+        assert!(matches!(super::link(&live, &link, &root.join("real/two"), None, false), Ok(None)));
         assert!(remove_file(&link, &|_| true).is_err_and(|error| is_gone(&error)));
         assert_eq!(list(&root.join("real")), ["Doc"]);
         assert_eq!(spelled(&link.with_file_name("doc")), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 真机 link2_ex_readonly_target。目标改成只读时，文件号没变也要重查。
+    /// 原名已空也交回上层按新建处理，两次都不该留下旁边的临时名。
+    #[test]
+    fn link_replace_rechecks_mode_and_presence() -> io::Result<()> {
+        let root = empty_folder("link-mode");
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::write(&from, b"X")?;
+        std::fs::write(&to, b"Y")?;
+        let file = std::fs::File::open(&from)?;
+        let live = Live::of(file.as_raw_fd(), true).ok_or(io::ErrorKind::NotFound)?;
+        let old = Target::of(Metadata::direct(&to)?);
+        let mut mode = to.metadata()?.permissions();
+        mode.set_readonly(true);
+        std::fs::set_permissions(&to, mode)?;
+        assert_eq!(link(&live, &from, &to, Some(old), false)?, None);
+        assert_eq!(std::fs::read(&to)?, b"Y");
+        assert_eq!(list(&root), ["from", "to"]);
+        std::fs::remove_file(&to)?;
+        assert_eq!(link(&live, &from, &to, Some(old), false)?, None);
+        assert_eq!(list(&root), ["from"]);
+        assert_eq!(Metadata::direct(&from)?.nlink(), 1);
+        std::fs::remove_dir_all(root)
     }
 
     /// 底座自己起的名字才认：用户叫得像的（真 Windows Server 2025 照样报、照样列）不算
@@ -778,7 +1428,9 @@ mod tests {
     /// 删到一半进程没了：进程不在、原来的名字空着的放回去，号后来给别的进程用了的（1 号是 launchd）也是；还有人在动的、原来的名字又有了的、不知道原来叫什么的不碰
     #[test]
     fn what_a_dead_process_left_aside_goes_back() {
+        use std::os::fd::AsFd;
         let root = empty_folder("left-aside");
+        let folder = std::fs::File::open(&root).unwrap();
         let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let dead = child.id();
         child.wait().unwrap();
@@ -798,7 +1450,8 @@ mod tests {
             std::fs::write(root.join(name), name).unwrap();
         }
         for (name, want) in &names {
-            assert_eq!(put_back(&root, std::ffi::OsStr::new(name)), *want, "{name}");
+            let result = temporary(name.as_ref()).map_or(Leftover::Stays, |item| put_back(folder.as_fd(), item));
+            assert_eq!(result, *want, "{name}");
             let own = own_name_of(std::ffi::OsStr::new(name)).filter(|_| *want == Leftover::Back);
             let there = own.map_or_else(|| root.join(name), |own| root.join(own));
             assert_eq!(std::fs::read_to_string(there).unwrap(), *name);
@@ -807,7 +1460,7 @@ mod tests {
         // 占着名字的链接，收到一半的：后面没有文件，直接收掉
         let held = std::ffi::OsString::from(format!(".keainie-{dead}-ab-4-held.tmp"));
         std::os::unix::fs::symlink(held_link("taken"), root.join(&held)).unwrap();
-        assert_eq!(put_back(&root, &held), Leftover::Back);
+        assert_eq!(temporary(&held).map(|item| put_back(folder.as_fd(), item)), Some(Leftover::Back));
         assert!([Path::new(&held), Path::new("held")].iter().all(|name| root.join(name).symlink_metadata().is_err()));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -816,10 +1469,11 @@ mod tests {
 
     thread_local! {
         /// [`rename`] 走到半路插一脚：到了哪一步叫它
-        static STEP_IN: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
+        pub(super) static STEP_IN: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
     }
 
     pub(super) fn step_in(at: &str) {
+        aside_writes::step(at);
         STEP_IN.with_borrow(|step_in| step_in.iter().for_each(|step_in| step_in(at)));
     }
 
@@ -827,7 +1481,6 @@ mod tests {
     /// 上面还是自己的，多了个硬链接名也是改成了
     #[test]
     fn whoever_is_there_after_the_move_stays() {
-        use std::os::unix::fs::MetadataExt;
         fn put(what: &str, to: &Path) {
             let aside = to.with_file_name("aside");
             std::fs::write(&aside, what).unwrap();
@@ -845,7 +1498,7 @@ mod tests {
             (true, false, true, "动完手", true, ["newest", "", ""]),
             (true, true, false, "动完手", true, ["newest", "", ""]),
             (true, true, false, "多个名字", true, ["ours", "", ""]),
-            (false, true, true, "", true, ["stranger", "", ""]),
+            (false, true, true, "", false, ["", "stranger", ""]),
             (false, true, true, "动完手", true, ["newest", "", ""]),
             (false, true, false, "动完手", true, ["newest", "", ""]),
         ] {
@@ -855,11 +1508,16 @@ mod tests {
             let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
             let onto = if over {
                 put("old", &doc);
-                let old = doc.metadata().unwrap();
-                Onto::File((old.dev(), old.ino()))
+                Onto::File(Target::of(Metadata::direct(&doc).unwrap()))
             } else {
-                // 改成还没有的，动手前不再看：早换上来的
-                stranger.then(|| put("stranger", &tmp));
+                // 改成空名，固定父目录前换上来的也要重认
+                if stranger && newest == "动完手" {
+                    // 末段在最后一次核对后才换。动完手以后再有一份，仍要留那一份。
+                    put("stranger", &root.join("other"));
+                    new_parent::schedule(tmp.clone(), false);
+                } else if stranger {
+                    put("stranger", &tmp);
+                }
                 Onto::New
             };
             let (on_tmp, on_doc) = (tmp.clone(), doc.clone());
@@ -887,22 +1545,310 @@ mod tests {
         let file = std::fs::File::open(&tmp).unwrap();
         let live = Live::of(file.as_raw_fd(), true).unwrap();
         let ([seen, other], untold) = ([&tmp, &doc].map(|path| live.look(path).unwrap()), Untold::new(None));
-        let on_tmp = tmp.clone();
-        STEP_IN.set(Some(Box::new(move |at| {
-            (at == "拿走以后").then(|| put("stranger", &on_tmp));
-        })));
+        // 最后一次核对以后才换末段，仍须走盖错后的留副本分支。
+        put("stranger", &root.join("other"));
+        new_parent::schedule(tmp.clone(), false);
         let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || None };
-        assert_eq!(take_place_of(who, &tmp, (&doc, &other), &doc).unwrap(), Some(()));
-        STEP_IN.set(None);
+        assert_eq!(take_place_of(who, &tmp, (&doc, &other), &doc, &mut None).unwrap(), Some(()));
         assert_eq!([&doc, &tmp, &beside].map(|path| read(path)), ["stranger", "", "ours"]);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 真机 swap/rename_across，Apple openat、renameatx_np。两头都给整条路径时，
+    /// 核对后搬走源目录，不能把新搬来的同名稿件交给目标。另测目标已经给了目录句柄。
+    #[test]
+    fn cover_uses_the_checked_source_folder() -> io::Result<()> {
+        for inside in [false, true] {
+            let root = empty_folder("cover-source");
+            let (here, dest, moved) = (root.join("here"), root.join("dest"), root.join("moved"));
+            let (tmp, doc) = (here.join("tmp"), dest.join("doc"));
+            std::fs::create_dir(&here)?;
+            std::fs::create_dir(&dest)?;
+            std::fs::write(&tmp, "ours")?;
+            std::fs::write(&doc, "old")?;
+            let target = Target::of(Metadata::direct(&doc)?);
+            let parent = inside.then(|| std::fs::File::open(&dest)).transpose()?;
+            let to = Spot { folder: parent.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd), path: &doc };
+            let file = std::fs::File::open(&tmp)?;
+            let live = Live::of(file.as_raw_fd(), true).ok_or(io::ErrorKind::NotFound)?;
+            let seen = live.look(&tmp).ok_or(io::ErrorKind::NotFound)?;
+            let away = moved.clone();
+            STEP_IN.set(Some(Box::new(move |at| {
+                if at == "动手以前" {
+                    assert!(std::fs::rename(&here, &away).is_ok());
+                    assert!(std::fs::create_dir(&here).is_ok());
+                    assert!(std::fs::write(here.join("tmp"), "unrelated").is_ok());
+                }
+            })));
+            let who = Mover { live: &live, seen: &seen, untold: &Untold::new(None), moved: &mut || Some(true) };
+            let done = rename(who, &tmp, to, Onto::File(target));
+            STEP_IN.set(None);
+            assert_eq!(done?, Some(()));
+            assert_eq!(std::fs::read(&doc)?, b"ours");
+            assert_eq!(std::fs::read(&tmp)?, b"unrelated");
+            assert!(list(&moved).is_empty());
+            std::fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
+    /// 规矩 2、7，swap.c 的 rename_across。目标目录换了地方，整条路径在动手前要重认，
+    /// 已经有目录句柄的仍在原目录里动。改完才换的，盖错后留下的旧稿也要跟着原目录走。
+    #[test]
+    fn saved_copies_follow_the_destination_folder() -> io::Result<()> {
+        for (when, inside, replacement) in [
+            ("动完手", false, "目录"),
+            ("动完手", false, "链接"),
+            ("动完手", false, "空"),
+            ("动手以前", false, "目录"),
+            ("动手以前", false, "链接"),
+            ("动手以前", false, "空"),
+            ("动手以前", true, "目录"),
+            ("动完手", true, "目录"),
+        ] {
+            let root = empty_folder("moved-doc");
+            let (folder, moved, other) = (root.join("in"), root.join("out"), root.join("other"));
+            std::fs::create_dir(&folder)?;
+            std::fs::create_dir(&other)?;
+            let (tmp, doc) = (root.join("tmp"), folder.join("doc.txt"));
+            std::fs::write(&tmp, "ours")?;
+            std::fs::write(root.join("next"), "new")?;
+            std::fs::write(&doc, "old")?;
+            std::fs::write(folder.join("doc (2).txt"), "keep")?;
+            std::fs::write(other.join("doc.txt"), "other")?;
+            let old = Metadata::direct(&doc)?;
+            let file = std::fs::File::open(&tmp)?;
+            let live = Live::of(file.as_raw_fd(), true).ok_or(io::ErrorKind::NotFound)?;
+            let seen = live.look(&tmp).ok_or(io::ErrorKind::NotFound)?;
+            let parent = inside.then(|| std::fs::File::open(&folder)).transpose()?;
+            let to = Spot { folder: parent.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd), path: &doc };
+            let here = root.clone();
+            STEP_IN.set(Some(Box::new(move |at| {
+                if at == "动手以前" {
+                    assert!(std::fs::rename(here.join("next"), here.join("tmp")).is_ok());
+                }
+                if at == when {
+                    assert!(std::fs::rename(here.join("in"), here.join("out")).is_ok());
+                    match replacement {
+                        "目录" => assert!(std::fs::rename(here.join("other"), here.join("in")).is_ok()),
+                        "链接" => assert!(std::os::unix::fs::symlink("other", here.join("in")).is_ok()),
+                        _ => {}
+                    }
+                }
+            })));
+            let who = Mover { live: &live, seen: &seen, untold: &Untold::new(None), moved: &mut || Some(false) };
+            let done = rename(who, &tmp, to, Onto::File(Target::of(old)));
+            STEP_IN.set(None);
+            let unrelated = if replacement == "目录" { &folder } else { &other };
+            let changed = inside || when == "动完手";
+            assert_eq!(done?, changed.then_some(()), "{when} {inside} {replacement}");
+            assert_eq!(list(unrelated), ["doc.txt"]);
+            assert_eq!(std::fs::read(unrelated.join("doc.txt"))?, b"other");
+            assert_eq!(std::fs::read(moved.join("doc (2).txt"))?, b"keep");
+            if changed {
+                assert!(!tmp.exists());
+                assert_eq!(list(&moved), ["doc (2).txt", "doc (3).txt", "doc.txt"]);
+                assert_eq!(std::fs::read(moved.join("doc (3).txt"))?, b"old");
+                assert_eq!(std::fs::read(moved.join("doc.txt"))?, b"new");
+            } else {
+                assert_eq!(std::fs::read(&tmp)?, b"new");
+                assert_eq!(list(&moved), ["doc (2).txt", "doc.txt"]);
+                assert_eq!(std::fs::read(moved.join("doc.txt"))?, b"old");
+            }
+            std::fs::remove_dir_all(&root)?;
+        }
+        Ok(())
+    }
+
+    /// 规矩 2：核对以后，另一个写者把自己的稿子换到临时名上。要读回两份原文，已有的副本也不能改。
+    pub(super) fn check_saved_copies(tag: &str, name: &str, copies: u32) {
+        let root = empty_folder(tag);
+        let (tmp, doc, other) = (root.join("tmp"), root.join(name), root.join("other"));
+        std::fs::write(&tmp, "ours").unwrap();
+        std::fs::write(&doc, "old").unwrap();
+        std::fs::write(&other, "new").unwrap();
+        let old = Metadata::direct(&doc).unwrap();
+        let file = std::fs::File::open(&tmp).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
+        for n in 2..=copies + 1 {
+            std::fs::write(root.join(format!("doc ({n}).txt")), n.to_string()).unwrap();
+        }
+        let on_tmp = tmp.clone();
+        STEP_IN.set(Some(Box::new(move |at| {
+            if at == "动手以前" {
+                std::fs::rename(&other, &on_tmp).unwrap();
+            }
+        })));
+        let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || Some(false) };
+        let done = rename(who, &tmp, &doc, Onto::File(Target::of(old)));
+        STEP_IN.set(None);
+        assert_eq!(done.unwrap(), Some(()));
+        assert_eq!(std::fs::read(&doc).unwrap(), b"new");
+        for n in 2..=copies + 1 {
+            assert_eq!(std::fs::read_to_string(root.join(format!("doc ({n}).txt"))).unwrap(), n.to_string());
+        }
+        let names = list(&root);
+        let saved: Vec<_> = names.iter().filter(|s| std::fs::read(root.join(s)).unwrap() == b"old").collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((names.len(), saved.len()), (copies as usize + 2, 1), "{tag}");
+        assert!(!saved[0].starts_with('.'));
+        assert!(saved[0].ends_with(".txt") && saved[0].contains(" ("));
+    }
+
+    #[test]
+    fn saved_copies_at_name_limit() {
+        check_saved_copies("long-doc", &format!("{}.txt", "a".repeat(251)), 0);
+        check_saved_copies("long-utf8", &format!("{}📒{}.txt", "稿".repeat(82), "a".repeat(167)), 0);
+    }
+
+    #[test]
+    fn saved_copies_after_ninety_nine() {
+        check_saved_copies("many-docs", "doc.txt", 98);
+        check_saved_copies("more-docs", "doc.txt", 99);
+    }
+
+    /// 规矩 3：移回时原名已有新稿，缩短后的第一个候选也有人在用。扩展名太长不能只保留一截。
+    #[test]
+    fn saved_copies_put_back_without_overwriting() {
+        let root = empty_folder("put-back-long");
+        for (name, stem, ext) in [
+            (format!("{}.txt", "x".repeat(251)), "x".repeat(247), ".txt"),
+            (format!("a.{}", "z".repeat(253)), "a".into(), ""),
+        ] {
+            let doc = root.join(name);
+            let taken = root.join(format!("{stem} (2){ext}"));
+            std::fs::write(&doc, "old").unwrap();
+            let away = take_away(&doc, &|_| true).unwrap().unwrap();
+            std::fs::write(&doc, "new").unwrap();
+            std::fs::write(&taken, "taken").unwrap();
+            away.back();
+            assert_eq!(std::fs::read(&doc).unwrap(), b"new");
+            assert_eq!(std::fs::read(&taken).unwrap(), b"taken");
+            assert_eq!(std::fs::read(root.join(format!("{stem} (3){ext}"))).unwrap(), b"old");
+        }
+        assert_eq!(list(&root).len(), 6);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// man 2 clonefile：原路径刚好放得下，带序号的要在文件夹里照最后一段克隆。
+    #[test]
+    fn saved_copies_at_path_limit() {
+        let root = empty_folder("deep-doc");
+        let mut folder = root.clone();
+        while folder.as_os_str().len() < 890 {
+            folder.push("d".repeat(60));
+        }
+        folder.push("e".repeat(libc::PATH_MAX as usize - folder.as_os_str().len() - 10));
+        std::fs::create_dir_all(&folder).unwrap();
+        let doc = folder.join("doc.txt");
+        std::fs::write(&doc, "old").unwrap();
+        let under = nolinks::open_itself(&doc).unwrap();
+        std::fs::remove_file(&doc).unwrap();
+        std::fs::write(&doc, "new").unwrap();
+        let (parent, _) = nolinks::inside(&doc, true).unwrap();
+        keep_beside(Spot { folder: parent.as_raw_fd(), path: &doc }, Saved::Covered(&under)).unwrap();
+        let here = root.join("here");
+        std::fs::rename(&folder, &here).unwrap();
+        assert_eq!(std::fs::read(here.join("doc.txt")).unwrap(), b"new");
+        assert_eq!(std::fs::read(here.join("doc (2).txt")).unwrap(), b"old");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 真机 Rename/other_name_3 和 Swap/rename_across。两条先移开目标的路都要看两头。
+    /// 在 Mac 上把一整个目录移走，再把另一份放回原路径。只由当前测试线程换，不拿名字锁。
+    fn swap_while_aside(folder: bool, source: bool, when: &'static str, inside: bool) -> io::Result<()> {
+        use std::fs;
+        let root = empty_folder(&format!("aside-{folder}-{source}-{inside}"));
+        let (src, dst, moved) = (root.join("src"), root.join("dst"), root.join("moved"));
+        let (from, to) = (src.join("from"), dst.join("to"));
+        fs::create_dir(&src)?;
+        fs::create_dir(&dst)?;
+        fs::write(&to, "old")?;
+        if folder {
+            fs::create_dir(&from)?;
+            fs::write(from.join("note"), "ours")?;
+        } else {
+            fs::hard_link(&to, &from)?;
+        }
+        let file = fs::File::open(&from)?;
+        let live = Live::of(file.as_raw_fd(), true).ok_or(io::ErrorKind::NotFound)?;
+        let seen = live.look(&from).ok_or(io::ErrorKind::NotFound)?;
+        let parent = inside.then(|| fs::File::open(&dst)).transpose()?;
+        let held = (inside && source).then(|| fs::File::open(&src)).transpose()?;
+        let from = Spot { folder: held.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd), path: &from };
+        let target = Spot { folder: parent.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd), path: &to };
+        let at = if source { src.clone() } else { dst.clone() };
+        let away = moved.clone();
+        STEP_IN.set(Some(Box::new(move |step| {
+            if step == when {
+                assert!(fs::rename(&at, &away).is_ok());
+                assert!(fs::create_dir(&at).is_ok());
+                assert!(fs::write(at.join("from"), "unrelated").is_ok());
+            }
+        })));
+        let who = Mover { live: &live, seen: &seen, untold: &Untold::new(None), moved: &mut || None };
+        let done = if folder {
+            rename(who, from, target, Onto::File(Target::of(Metadata::direct(target)?)))
+        } else {
+            let other = live.look(target).ok_or(io::ErrorKind::NotFound)?;
+            take_place_of(who, from, (target, &other), target, &mut None)
+        };
+        STEP_IN.set(None);
+        let (original, destination, unrelated) = if source { (&moved, &dst, &src) } else { (&src, &moved, &dst) };
+        let changed = inside || matches!(when, "动手以前" | "动完手");
+        let result = (done?, list(original), list(destination), list(unrelated));
+        let expected = if changed { vec![] } else { vec!["from".to_string()] };
+        assert_eq!(
+            result,
+            (changed.then_some(()), expected, vec!["to".into()], vec!["from".into()]),
+            "{when} {source} {inside}"
+        );
+        assert_eq!(fs::read(unrelated.join("from"))?, b"unrelated");
+        let ours = if changed { destination.join("to") } else { original.join("from") };
+        assert!(live.holds(&ours));
+        if folder {
+            assert_eq!(fs::read(ours.join("note"))?, b"ours");
+        }
+        if !folder || !changed {
+            assert_eq!(fs::read(destination.join("to"))?, b"old");
+        }
+        fs::remove_dir_all(root)
+    }
+
+    fn aside_cases(folder: bool, source: bool) -> io::Result<()> {
+        for when in ["藏起来以后", "拿走以后", "动手以前", "动完手"] {
+            for inside in [false, true] {
+                swap_while_aside(folder, source, when, inside)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn aside_link_source() -> io::Result<()> {
+        aside_cases(false, true)
+    }
+
+    #[test]
+    fn aside_folder_source() -> io::Result<()> {
+        aside_cases(true, true)
+    }
+
+    #[test]
+    fn aside_link_destination() -> io::Result<()> {
+        aside_cases(false, false)
+    }
+
+    #[test]
+    fn aside_folder_destination() -> io::Result<()> {
+        aside_cases(true, false)
     }
 
     /// 文件夹盖文件、改成同一个文件的另一个名字，做到一半，上层文件夹给人挪走了（另一个 Windows 程序也行）：没成的，两个名字都在
     /// 原来的叫法上；改过去了的，答成，拿走的那份照样删掉。哪样都不剩怪名字（真 Windows Server 2025 也没有丢的、答错的）
     #[test]
     fn nothing_stays_hidden_when_the_folder_goes_away() {
-        use std::os::unix::fs::MetadataExt;
         let root = empty_folder("folder-gone");
         let (at, there) = (root.join("at"), root.join("there"));
         let (from, to) = (at.join("from"), at.join("to"));
@@ -921,17 +1867,17 @@ mod tests {
             }
             let file = std::fs::File::open(&from).unwrap();
             let live = Live::of(file.as_raw_fd(), true).unwrap();
-            let (seen, untold, old) = (live.look(&from).unwrap(), Untold::new(None), to.metadata().unwrap());
+            let (seen, untold) = (live.look(&from).unwrap(), Untold::new(None));
             let (here, gone) = (at.clone(), there.clone());
             STEP_IN.set(Some(Box::new(move |step| {
                 (step == when).then(|| std::fs::rename(&here, &gone).unwrap());
             })));
             let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || None };
             let answer = if folder {
-                rename(who, &from, &to, Onto::File((old.dev(), old.ino())))
+                rename(who, &from, &to, Onto::File(Target::of(Metadata::direct(&to).unwrap())))
             } else {
                 let other = live.look(&to).unwrap();
-                take_place_of(who, &from, (&to, &other), &to)
+                take_place_of(who, &from, (&to, &other), &to, &mut None)
             };
             STEP_IN.set(None);
             assert_eq!(answer.is_ok_and(|answer| answer.is_some()), done, "{folder} {when}");
@@ -956,11 +1902,64 @@ mod tests {
         let live = Live::of(file.as_raw_fd(), true).unwrap();
         let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
         let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || Some(true) };
-        let old = held_open(&old).unwrap().file();
+        let old = Target::of(held_open(&old).unwrap());
         assert_eq!(rename(who, &tmp, &doc, Onto::File(old)).unwrap(), None);
         let left = [&tmp, &doc].map(|path| std::fs::read_to_string(path).unwrap());
         assert_eq!((list(&root), left), (vec!["doc".into(), "tmp".into()], ["ours".into(), "newest".into()]));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 真机 swap.c 的 rename、rename_across：按句柄改名不能搬走后来占了原名的目录。
+    /// 固定两次查找的先后，原目录改叫 aside，原名下已经是另一家的整棵目录。
+    #[test]
+    fn folder_replace_rechecks_source() -> io::Result<()> {
+        let root = empty_folder("changed-folder-source");
+        let [from, to, aside] = ["from", "to", "aside"].map(|name| root.join(name));
+        std::fs::create_dir(&from)?;
+        std::fs::create_dir(&to)?;
+        let file = std::fs::File::open(&from)?;
+        let live = Live::of(file.as_raw_fd(), true).ok_or(io::ErrorKind::NotFound)?;
+        let seen = live.look(&from).ok_or(io::ErrorKind::NotFound)?;
+        let who = Mover { live: &live, seen: &seen, untold: &Untold::new(None), moved: &mut || None };
+        let onto = Onto::Folder(Target::of(Metadata::direct(&to)?));
+        std::fs::rename(&from, &aside)?;
+        std::fs::create_dir(&from)?;
+        std::fs::write(from.join("keep"), b"new")?;
+        let result = rename(who, &from, &to, onto)?;
+        let left = (from.join("keep").exists(), to.join("keep").exists(), live.holds(&aside));
+        std::fs::remove_dir_all(root)?;
+        assert_eq!((result, left), (None, (true, false, true)));
+        Ok(())
+    }
+
+    /// 同为可写也得重新查目标（Rename/open_1、ADR 0256）。连刚开就改名、不能留副本、
+    /// 建硬链接也测。确定是现在这份以后照常替换，不因为重查就拒绝存盘。
+    #[test]
+    fn a_writable_replacement_needs_its_own_check() -> io::Result<()> {
+        let root = empty_folder("changed-target");
+        let (tmp, doc, new) = (root.join("tmp"), root.join("doc"), root.join("new"));
+        std::fs::write(&tmp, "ours")?;
+        std::fs::write(&doc, "old")?;
+        std::fs::write(&new, "newest")?;
+        let old = Target::of(Metadata::direct(&doc)?);
+        std::fs::rename(&new, &doc)?;
+        let file = std::fs::File::open(&tmp)?;
+        let fresh = Untold::new(Some(DELETE)).given(Duration::from_secs(60));
+        for (steady, untold) in [(true, &fresh), (false, &Untold::new(None))] {
+            let live = Live::of(file.as_raw_fd(), steady).unwrap();
+            let seen = live.look(&tmp).unwrap();
+            let who = Mover { live: &live, seen: &seen, untold, moved: &mut || None };
+            assert_eq!(rename(who, &tmp, &doc, Onto::File(old))?, None);
+        }
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        assert_eq!(link(&live, &tmp, &doc, Some(old), false)?, None);
+        assert_eq!(list(&root), ["doc", "tmp"]);
+        assert_eq!(std::fs::read(&doc)?, b"newest");
+        let current = Target::of(Metadata::direct(&doc)?);
+        assert_eq!(link(&live, &tmp, &doc, Some(current), false)?, Some(()));
+        assert!(live.holds(&doc));
+        assert_eq!(list(&root), ["doc", "tmp"]);
+        std::fs::remove_dir_all(root)
     }
 
     /// 改完去看的那一眼，路正好给人挪开了、换成了链接：改成了就是改成了，盖掉的不当成盖错了留一份
@@ -974,7 +1973,7 @@ mod tests {
             std::fs::write(&tmp, "new").unwrap();
             let onto = if over {
                 std::fs::write(&doc, "old").unwrap();
-                Onto::File(Metadata::direct(&doc).unwrap().file())
+                Onto::File(Target::of(Metadata::direct(&doc).unwrap()))
             } else {
                 Onto::New
             };
@@ -1043,8 +2042,10 @@ mod tests {
         std::fs::write(&to, "old").unwrap();
         let under = nolinks::open_itself(&to).unwrap();
         std::fs::remove_file(&to).unwrap();
-        keep_covered(&under, (&to).into());
-        keep_covered(&under, (&to).into());
+        let (parent, _) = nolinks::inside(&to, true).unwrap();
+        let at = Spot { folder: parent.as_raw_fd(), path: &to };
+        keep_beside(at, Saved::Covered(&under)).unwrap();
+        keep_beside(at, Saved::Covered(&under)).unwrap();
         assert_eq!(list(&root), ["doc (2).txt", "doc (3).txt"]);
         assert_eq!(std::fs::read_to_string(root.join("doc (3).txt")).unwrap(), "old");
         // 盖掉的是符号链接：放回来的还是链接，不是那头的内容
@@ -1052,7 +2053,7 @@ mod tests {
         std::os::unix::fs::symlink("doc.txt", &link).unwrap();
         let under = nolinks::open_itself(&link).unwrap();
         std::fs::remove_file(&link).unwrap();
-        keep_covered(&under, (&link).into());
+        keep_beside(at.beside(&link), Saved::Covered(&under)).unwrap();
         assert_eq!(std::fs::read_link(root.join("link (2)")).unwrap(), Path::new("doc.txt"));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1187,9 +2188,9 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 谁都不知道开到了哪个文件的才一步动手：程序自己开的（多一样读属性）、问过的、现成的、开了一会儿的都不算
+    /// 谁都不知道开到了哪个文件的才沿用打开时的查名结果：程序自己开的（多一样读属性）、问过的、现成的、开了一会儿的都不算
     #[test]
-    fn only_an_opening_nobody_knows_of_acts_in_one_step() {
+    fn only_an_opening_nobody_knows_of_reuses_the_lookup() {
         // 正好给人停住了的再来一次
         let soon = |access| (0..100).any(|_| Untold::new(access).still());
         assert!(soon(Some(DELETE | SYNCHRONIZE)));

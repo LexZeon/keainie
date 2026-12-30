@@ -1,0 +1,148 @@
+From: Keainie contributors
+Subject: [PATCH] wininet 和 winhttp: 让内网地址和混合分隔的例外生效
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -1644,30 +1644,37 @@
+     return url;
+ }
+ 
++/* Apple ExceptionsList 和微软 WinHttpOpen：从网段转来的数字前缀只匹配
++ * 点分十进制地址，不能让同前缀的域名绕过代理。 */
++static BOOL ipv4_prefix(const WCHAR *server, const WCHAR *prefix, unsigned int len)
++{
++    const WCHAR *p = server;
++    unsigned int i;
++    if (wcsncmp(server, prefix, len)) return FALSE;
++    for (i = 0; i < 4; ++i)
++    {
++        int n = 0, digits = 0;
++        while (*p >= '0' && *p <= '9')
++        {
++            if (++digits > 3) return FALSE;
++            n = n * 10 + *p++ - '0';
++        }
++        if (!digits || n > 255 || (i < 3 && *p++ != '.')) return FALSE;
++    }
++    return !*p;
++}
++
+ static BOOL HTTP_DomainMatches(LPCWSTR server, substr_t domain)
+ {
+     const WCHAR *dot, *ptr;
+     int len;
+ 
+-    /* Apple 169.254/16 对应 Windows 代理例外 169.254.*，只匹配点分十进制。 */
+-    if (domain.len == 9 && !wcsncmp( domain.str, L"169.254.*", 9 ))
+-    {
+-        const WCHAR *p = server;
+-        int i;
+-        if (wcsncmp( p, L"169.254.", 8 )) return FALSE;
+-        p += 8;
+-        for (i = 0; i < 2; i++)
+-        {
+-            int n = 0, digits = 0;
+-            while (*p >= '0' && *p <= '9')
+-            {
+-                if (++digits > 3) return FALSE;
+-                n = n * 10 + *p++ - '0';
+-            }
+-            if (!digits || n > 255 || (!i && *p++ != '.')) return FALSE;
+-        }
+-        return !*p;
+-    }
++    int size = domain.len;
++    if (size >= 3 && domain.str[size - 1] == '*' && domain.str[size - 2] == '.')
++        return ipv4_prefix(server, domain.str, size - 1);
++    /* RFC 3986 §3.2.2：网址里 IPv6 有方括号，连接参数里可以没有。 */
++    if (size > 2 && domain.str[0] == '[' && domain.str[size - 1] == ']' && wcschr(server, ':') &&
++        lstrlenW(server) == size - 2 && !wcsnicmp(server, domain.str + 1, size - 2)) return TRUE;
+ 
+     if (domain.len == 1 && *domain.str == '*') return TRUE;
+     if(domain.len == ARRAY_SIZE(L"<local>")-1 && !wcsnicmp(domain.str, L"<local>", domain.len) && !wcschr(server, '.' ) && !wcschr(server, ':'))
+@@ -1717,9 +1724,8 @@
+     while(1) {
+         LPCWSTR tmp = ptr;
+ 
+-        ptr = wcschr( ptr, ';' );
+-        if (!ptr)
+-            ptr = wcschr( tmp, ' ' );
++        /* 微软 WinHttpOpen：空格和分号都是分隔符，取先遇到的。 */
++        ptr = wcspbrk(tmp, L"; \t");
+         if (!ptr)
+             ptr = tmp + lstrlenW(tmp);
+         ret = HTTP_DomainMatches( server, substr(tmp, ptr-tmp) );
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -446,29 +446,36 @@
+     NULL
+ };
+ 
++/* Apple ExceptionsList 和微软 WinHttpOpen：从网段转来的数字前缀只匹配
++ * 点分十进制地址，不能让同前缀的域名绕过代理。 */
++static BOOL ipv4_prefix(const WCHAR *server, const WCHAR *prefix, unsigned int len)
++{
++    const WCHAR *p = server;
++    unsigned int i;
++    if (wcsncmp(server, prefix, len)) return FALSE;
++    for (i = 0; i < 4; ++i)
++    {
++        int n = 0, digits = 0;
++        while (*p >= '0' && *p <= '9')
++        {
++            if (++digits > 3) return FALSE;
++            n = n * 10 + *p++ - '0';
++        }
++        if (!digits || n > 255 || (i < 3 && *p++ != '.')) return FALSE;
++    }
++    return !*p;
++}
++
+ static BOOL domain_matches(LPCWSTR server, LPCWSTR domain)
+ {
+     BOOL ret = FALSE;
+ 
+-    /* Apple 169.254/16 对应 Windows 代理例外 169.254.*，只匹配点分十进制。 */
+-    if (!wcscmp( domain, L"169.254.*" ))
+-    {
+-        const WCHAR *p = server;
+-        int i;
+-        if (wcsncmp( p, L"169.254.", 8 )) return FALSE;
+-        p += 8;
+-        for (i = 0; i < 2; i++)
+-        {
+-            int n = 0, digits = 0;
+-            while (*p >= '0' && *p <= '9')
+-            {
+-                if (++digits > 3) return FALSE;
+-                n = n * 10 + *p++ - '0';
+-            }
+-            if (!digits || n > 255 || (!i && *p++ != '.')) return FALSE;
+-        }
+-        return !*p;
+-    }
++    unsigned int size = lstrlenW(domain);
++    if (size >= 3 && domain[size - 1] == '*' && domain[size - 2] == '.')
++        return ipv4_prefix(server, domain, size - 1);
++    /* RFC 3986 §3.2.2：网址里 IPv6 有方括号，连接参数里可以没有。 */
++    if (size > 2 && domain[0] == '[' && domain[size - 1] == ']' && wcschr(server, ':') &&
++        lstrlenW(server) == size - 2 && !wcsnicmp(server, domain + 1, size - 2)) return TRUE;
+ 
+     if (!wcscmp( domain, L"*" )) return TRUE;
+     if (!wcsicmp( domain, L"<local>" ) && !wcschr( server, '.' ) && !wcschr( server, ':' ))
+@@ -530,9 +537,8 @@
+     do {
+         LPCWSTR tmp = ptr;
+ 
+-        ptr = wcschr( ptr, ';' );
+-        if (!ptr)
+-            ptr = wcschr( tmp, ' ' );
++        /* 微软 WinHttpOpen：空格和分号都是分隔符，取先遇到的。 */
++        ptr = wcspbrk(tmp, L"; \t");
+         if (ptr)
+         {
+             if (ptr - tmp < MAX_HOST_NAME_LENGTH)

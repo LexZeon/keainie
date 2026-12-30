@@ -1,0 +1,310 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 限制 GIF 码长和扩展块，拒绝截断的帧并回收临时块
+
+依据 tools/nt-answers/wic.c、wic2.c 和 wicfuzz.c，见 docs/research/wic.md（B154）。
+传入的数据可能在一帧中途结束，不能把缺少像素的帧当成完整图像。
+移自 base/wine-patches/0191-wic-gif.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -103,6 +103,12 @@
+     result[0].value.vt = VT_UI1|VT_VECTOR;
+     result[0].value.caub.cElems = sizeof(lsd_data.signature);
+     result[0].value.caub.pElems = CoTaskMemAlloc(sizeof(lsd_data.signature));
++    if (!result[0].value.caub.pElems)
++    {
++        clear_metadata_item(result);
++        free(result);
++        return E_OUTOFMEMORY;
++    }
+     memcpy(result[0].value.caub.pElems, lsd_data.signature, sizeof(lsd_data.signature));
+ 
+     result[1].id.vt = VT_LPWSTR;
+@@ -353,8 +359,16 @@
+         }
+         if (!subblock_size) break;
+ 
++        /* GIF89a 的扩展由连续子块组成，还要留一个长度字节或结尾零。 */
++        if (data_size > WIC_METADATA_LIMIT - subblock_size - 1)
++        {
++            CoTaskMemFree(data);
++            return E_OUTOFMEMORY;
++        }
+         if (!data)
+-            data = CoTaskMemAlloc(subblock_size + 1);
++        {
++            if (!(data = CoTaskMemAlloc(subblock_size + 1))) return E_OUTOFMEMORY;
++        }
+         else
+         {
+             BYTE *new_data = CoTaskMemRealloc(data, data_size + subblock_size + 1);
+@@ -394,6 +408,13 @@
+     result[0].value.vt = VT_UI1|VT_VECTOR;
+     result[0].value.caub.cElems = sizeof(ape_data.application);
+     result[0].value.caub.pElems = CoTaskMemAlloc(sizeof(ape_data.application));
++    if (!result[0].value.caub.pElems)
++    {
++        clear_metadata_item(result);
++        free(result);
++        CoTaskMemFree(data);
++        return E_OUTOFMEMORY;
++    }
+     memcpy(result[0].value.caub.pElems, ape_data.application, sizeof(ape_data.application));
+ 
+     result[1].id.vt = VT_LPWSTR;
+@@ -474,8 +495,16 @@
+         }
+         if (!subblock_size) break;
+ 
++        /* GIF89a 的扩展由连续子块组成，还要留一个长度字节或结尾零。 */
++        if (data_size > WIC_METADATA_LIMIT - subblock_size - 1)
++        {
++            CoTaskMemFree(data);
++            return E_OUTOFMEMORY;
++        }
+         if (!data)
+-            data = CoTaskMemAlloc(subblock_size + 1);
++        {
++            if (!(data = CoTaskMemAlloc(subblock_size + 1))) return E_OUTOFMEMORY;
++        }
+         else
+         {
+             char *new_data = CoTaskMemRealloc(data, data_size + subblock_size + 1);
+@@ -495,6 +524,8 @@
+         data_size += subblock_size;
+     }
+ 
++    /* GIF89a 的注释允许直接以零长度子块结束。 */
++    if (!data && !(data = CoTaskMemAlloc(1))) return E_OUTOFMEMORY;
+     data[data_size] = 0;
+ 
+     if (FAILED(hr = create_gifcomment_item(data, &result)))
+@@ -834,7 +865,8 @@
+             if (ext->Function == GRAPHICS_EXT_FUNC_CODE)
+             {
+                 result[index].offset = (ULONG_PTR)(ext->Bytes + 3);
+-                result[index].length = ext->ByteCount - 4;
++                /* GIF89a 图形控制扩展还要减去块尾，空扩展没有单独的块尾。 */
++                result[index].length = ext->ByteCount >= 4 ? ext->ByteCount - 4 : 0;
+                 result[index].options = DECODER_BLOCK_OFFSET_IS_PTR | DECODER_BLOCK_READER_CLSID;
+                 result[index].reader_clsid = CLSID_WICGCEMetadataReader;
+             }
+--- a/dlls/windowscodecs/ungif.c
++++ b/dlls/windowscodecs/ungif.c
+@@ -195,12 +195,11 @@
+ 
+     ExtensionBlock *ep;
+ 
+-    New->ExtensionBlocks = realloc(New->ExtensionBlocks,
+-                                   sizeof(ExtensionBlock) *
+-                                   (New->ExtensionBlockCount + 1));
+-
+-    if (New->ExtensionBlocks == NULL)
+-        return (GIF_ERROR);
++    /* GIF89a 的扩展由输入决定数量，分配失败时保留旧指针供清理。 */
++    if (New->ExtensionBlockCount >= (16u * 1024 * 1024) / sizeof(*ep)) return GIF_ERROR;
++    ep = realloc(New->ExtensionBlocks, sizeof(*ep) * (New->ExtensionBlockCount + 1));
++    if (!ep) return GIF_ERROR;
++    New->ExtensionBlocks = ep;
+ 
+     ep = &New->ExtensionBlocks[New->ExtensionBlockCount++];
+ 
+@@ -214,10 +213,8 @@
+     ep->Bytes[1] = New->Function;
+     ep->Bytes[2] = Len;
+ 
+-    if (ExtData) {
+-        memcpy(ep->Bytes + 3, ExtData, Len);
+-        ep->Function = New->Function;
+-    }
++    ep->Function = New->Function;
++    if (ExtData) memcpy(ep->Bytes + 3, ExtData, Len);
+ 
+     return (GIF_OK);
+ }
+@@ -234,9 +231,13 @@
+ 
+     ep = &New->ExtensionBlocks[New->ExtensionBlockCount - 1];
+ 
+-    ep->Bytes = realloc(ep->Bytes, ep->ByteCount + Len + 1);
+-    if (ep->Bytes == NULL)
+-        return (GIF_ERROR);
++    {
++        char *bytes;
++        if (ep->ByteCount > 16 * 1024 * 1024 - Len - 1) return GIF_ERROR;
++        bytes = realloc(ep->Bytes, ep->ByteCount + Len + 1);
++        if (!bytes) return GIF_ERROR;
++        ep->Bytes = bytes;
++    }
+ 
+     ep->Bytes[ep->ByteCount] = Len;
+ 
+@@ -426,11 +427,10 @@
+         GifFile->Image.ColorMap = NULL;
+     }
+ 
+-    if ((GifFile->SavedImages = realloc(GifFile->SavedImages,
+-                                        sizeof(SavedImage) *
+-                                        (GifFile->ImageCount + 1))) == NULL) {
+-        return GIF_ERROR;
+-    }
++    if (GifFile->ImageCount >= (128u * 1024 * 1024) / sizeof(*sp)) return GIF_ERROR;
++    sp = realloc(GifFile->SavedImages, sizeof(*sp) * (GifFile->ImageCount + 1));
++    if (!sp) return GIF_ERROR;
++    GifFile->SavedImages = sp;
+ 
+     sp = &GifFile->SavedImages[GifFile->ImageCount];
+     sp->ImageDesc = GifFile->Image;
+@@ -450,11 +450,13 @@
+ 
+     GifFile->ImageCount++;
+ 
++    /* GIF89a 图像描述符的宽高各占两字节。先按 B154 的单帧预算查界。 */
++    if (!GifFile->Image.Height || !GifFile->Image.Width ||
++        GifFile->Image.Width > (128u * 1024 * 1024) / GifFile->Image.Height)
++        return GIF_ERROR;
+     Private->PixelCount = GifFile->Image.Width * GifFile->Image.Height;
+ 
+-    DGifSetupDecompress(GifFile);  /* Reset decompress algorithm parameters. */
+-
+-    return GIF_OK;
++    return DGifSetupDecompress(GifFile);
+ }
+ 
+ /******************************************************************************
+@@ -601,7 +603,9 @@
+     GifPrefixType *Prefix;
+     GifFilePrivateType *Private = GifFile->Private;
+ 
+-    READ(GifFile, &CodeSize, 1);    /* Read Code size from file. */
++    /* GIF89a 附录 F：最小码长为 2 至 8，读不到时也不能拿来移位。 */
++    if (READ(GifFile, &CodeSize, 1) != 1 || CodeSize < 2 || CodeSize > 8)
++        return GIF_ERROR;
+     BitsPerPixel = CodeSize;
+ 
+     Private->Buf[0] = 0;    /* Input Buffer empty. */
+@@ -665,7 +669,8 @@
+             if (i != LineLen - 1 || Private->PixelCount != 0) {
+                 return GIF_ERROR;
+             }
+-            i++;
++            /* 沿用缺最后一点时的容错，不把旧内存当成颜色索引。 */
++            Line[i++] = 0;
+         } else if (CrntCode == ClearCode) {
+             /* We need to start over again: */
+             for (j = 0; j <= LZ_MAX_CODE; j++)
+@@ -691,7 +696,8 @@
+                      * In that case CrntCode = XXXCode, CrntCode or the
+                      * prefix code is last code and the suffix char is
+                      * exactly the prefix of last code! */
+-                    if (CrntCode == Private->RunningCode - 2) {
++                    /* GIF89a 附录 F：没有前一个码字就不能沿用其前缀。 */
++                    if (CrntCode == Private->RunningCode - 2 && LastCode <= LZ_MAX_CODE) {
+                         CrntPrefix = LastCode;
+                         Suffix[Private->RunningCode - 2] =
+                            Stack[StackPtr++] = DGifGetPrefixChar(Prefix,
+@@ -711,10 +717,11 @@
+                 j = 0;
+                 while (j++ <= LZ_MAX_CODE &&
+                        CrntPrefix > ClearCode && CrntPrefix <= LZ_MAX_CODE) {
++                    if (StackPtr >= LZ_MAX_CODE) return GIF_ERROR;
+                     Stack[StackPtr++] = Suffix[CrntPrefix];
+                     CrntPrefix = Prefix[CrntPrefix];
+                 }
+-                if (j >= LZ_MAX_CODE || CrntPrefix > LZ_MAX_CODE) {
++                if (StackPtr >= LZ_MAX_CODE || j >= LZ_MAX_CODE || CrntPrefix > LZ_MAX_CODE) {
+                     return GIF_ERROR;
+                 }
+                 /* Push the last character on stack: */
+@@ -762,7 +769,7 @@
+ 
+     int i = 0;
+ 
+-    while (Code > ClearCode && i++ <= LZ_MAX_CODE)
++    while (Code > ClearCode && Code <= LZ_MAX_CODE && i++ <= LZ_MAX_CODE)
+         Code = Prefix[Code];
+     return Code;
+ }
+@@ -875,23 +882,23 @@
+ 
+     do {
+         if (DGifGetRecordType(GifFile, &RecordType) == GIF_ERROR)
+-            return (GIF_ERROR);
++            goto failed;
+ 
+         switch (RecordType) {
+           case IMAGE_DESC_RECORD_TYPE:
+               if (DGifGetImageDesc(GifFile) == GIF_ERROR)
+-                  return (GIF_ERROR);
++                  goto failed;
+ 
+               sp = &GifFile->SavedImages[GifFile->ImageCount - 1];
+               ImageSize = sp->ImageDesc.Width * sp->ImageDesc.Height;
+ 
+               sp->RasterBits = malloc(ImageSize * sizeof(GifPixelType));
+               if (sp->RasterBits == NULL) {
+-                  return GIF_ERROR;
++                  goto failed;
+               }
+               if (DGifGetLine(GifFile, sp->RasterBits, ImageSize) ==
+                   GIF_ERROR)
+-                  return (GIF_ERROR);
++                  goto failed;
+               if (temp_save.ExtensionBlocks) {
+                   sp->Extensions.ExtensionBlocks = temp_save.ExtensionBlocks;
+                   sp->Extensions.ExtensionBlockCount = temp_save.ExtensionBlockCount;
+@@ -912,7 +919,7 @@
+               Extensions *Extensions;
+ 
+               if (DGifGetExtension(GifFile, &Function, &ExtData) == GIF_ERROR)
+-                  return (GIF_ERROR);
++                  goto failed;
+ 
+               if (GifFile->ImageCount || Function == GRAPHICS_EXT_FUNC_CODE)
+                   Extensions = &temp_save;
+@@ -925,12 +932,12 @@
+               {
+                   /* Create an extension block with our data */
+                   if (AddExtensionBlock(Extensions, ExtData[0], &ExtData[1]) == GIF_ERROR)
+-                      return (GIF_ERROR);
++                      goto failed;
+               }
+               else /* Empty extension block */
+               {
+                   if (AddExtensionBlock(Extensions, 0, NULL) == GIF_ERROR)
+-                      return (GIF_ERROR);
++                      goto failed;
+               }
+ 
+               while (ExtData != NULL) {
+@@ -938,7 +945,7 @@
+                   GifByteType *Data;
+ 
+                   if (DGifGetExtensionNext(GifFile, &ExtData) == GIF_ERROR)
+-                      return (GIF_ERROR);
++                      goto failed;
+ 
+                   if (ExtData)
+                   {
+@@ -952,7 +959,7 @@
+                   }
+ 
+                   if (AppendExtensionBlock(Extensions, Len, Data) == GIF_ERROR)
+-                      return (GIF_ERROR);
++                      goto failed;
+               }
+               break;
+           }
+@@ -973,6 +980,10 @@
+         FreeExtension(&temp_save);
+ 
+     return (GIF_OK);
++
++failed:
++    FreeExtension(&temp_save);
++    return GIF_ERROR;
+ }
+ 
+ /******************************************************************************

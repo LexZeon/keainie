@@ -1,0 +1,2 @@
+Drag/move	cases=53 failed=0
+Drag/size	cases=50 failed=0

@@ -1,0 +1,196 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 系统光标按号共享，照真机热点自绘
+
+微软「LoadImageW」「LoadCursorW」，真 Windows 2022、2025 的 Window/cursor_sys_*、cursor_infoex。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/cursoricon.c
++++ b/dlls/user32/cursoricon.c
+@@ -1353,6 +1353,135 @@
+     return hIcon;
+ }
+ 
++/* 真 Windows Window/cursor_shape_* 给出掩码、颜色深度、热点。图案用几何图形自己画。
++ * 原图 32×32，和资源一样交给 create_icon_frame 缩放位图和热点。 */
++static HCURSOR mono_pointer( WORD id, HRSRC key, int width, int height, UINT flags )
++{
++    struct
++    {
++        BITMAPINFOHEADER header;
++        DWORD palette[2];
++        BYTE invert[32][4], keep[32][4];
++    } image = { { sizeof(BITMAPINFOHEADER), 32, 64, 1, 1, BI_RGB }, { 0, 0xffffff } };
++    POINT hot = { 16, 16 };
++    int x, y;
++
++    if (id == 32513) hot = (POINT){ 8, 9 };
++    memset( image.keep, 0xff, sizeof(image.keep) );
++    for (y = 0; y < 32; ++y)
++        for (x = 0; x < 32; ++x)
++        {
++            int dx = abs(x - hot.x), dy = abs(y - hot.y);
++            BOOL ink = id == 32513 ? ((!dx && dy <= 8) || (dx <= 3 && dy == 8))
++                                   : ((!dx || !dy) && dx + dy <= 12);
++            if (ink) image.invert[31-y][x/8] |= 0x80 >> (x%8);
++        }
++    return create_icon_from_bmi( (BITMAPINFO *)&image, sizeof(image), user32_module,
++                                 MAKEINTRESOURCEW(id), key, hot, FALSE, width, height, flags );
++}
++
++/* 返回以原点为中心的双向箭头的截面。 */
++static BOOL span_arrow( int x, int y )
++{
++    x = abs(x);
++    y = abs(y);
++    return (x <= 10 && y <= 1) || (x >= 6 && x + y <= 10);
++}
++
++static BOOL pointer_ink( WORD id, int x, int y )
++{
++    switch (id)
++    {
++    case 32516: return (y >= abs(x) && y <= 4) || (abs(x) <= 1 && y >= 4 && y <= 18);
++    case 32642:
++    case 32643:
++        if (id == 32643) x = -x;
++        return (abs(x-y) <= 2 && abs(x+y) <= 12) ||
++               (x >= 2 && y >= 2 && x <= 7 && y <= 7 && x+y >= 9) ||
++               (x <= -2 && y <= -2 && x >= -7 && y >= -7 && x+y <= -9);
++    case 32644: return span_arrow( x, y );
++    case 32645: return span_arrow( y, x );
++    case 32646: return span_arrow( x, y ) || span_arrow( y, x );
++    case 32650: return (x >= 0 && x <= 12 && y >= x && y <= 13 + min(4,4-x)) ||
++                       (x >= 4 && x <= 9 && y >= 2*x && y <= 2*x+5);
++    default: return FALSE;
++    }
++}
++
++static DWORD hand_pixel( WORD id, int x, int y )
++{
++    int dx = x - 24, dy = y - 7, r = dx * dx + dy * dy;
++    if (id == 32671 && (r <= 36 || (dy >= 0 && 2 * abs(dx) + dy <= 11)))
++        return r <= 6 ? 0xffffffff : 0xff0869bc;
++    if (id == 32672 && (dx * dx + (dy+3)*(dy+3) <= 9 ||
++                       (dy >= 1 && dy <= 7 && abs(dx) <= min(6,dy+2))))
++        return 0xff0869bc;
++    if ((x >= 5 && x <= 7 && y >= 1 && y <= 18) ||
++        (x >= 6 && x <= 15 && y >= 13 && y <= 23) ||
++        (x >= 1 && x <= 6 && y >= 14 + x && y <= 16 + x) ||
++        (x >= 9 && x <= 16 && x % 3 != 2 && y >= 9 + (x-8)/3 && y <= 17))
++        return 0xffffffff;
++    if ((x >= 4 && x <= 8 && y <= 17) ||
++        (x >= 8 && x <= 17 && y >= 8 + (x-8)/3 && y <= 20) ||
++        (x <= 6 && y >= 13 + x && y <= 17 + x) ||
++        (x >= 5 && x <= 16 && y >= 16 && y <= 24))
++        return 0xff101820;
++    return 0;
++}
++
++static HCURSOR system_pointer( WORD id, HRSRC key, int width, int height, UINT flags )
++{
++    struct
++    {
++        BITMAPINFOHEADER header;
++        DWORD pixels[32][32];
++        BYTE mask[32][4];
++    } image = { { sizeof(BITMAPINFOHEADER), 32, 64, 1, 32, BI_RGB } };
++    POINT hot;
++    int x, y;
++
++    switch (id)
++    {
++    case 32513:
++    case 32515: return mono_pointer( id, key, width, height, flags );
++    case 32514: hot = (POINT){ 16, 16 }; break;
++    case 32516: hot = (POINT){ 4, 0 }; break;
++    case 32642:
++    case 32643: hot = (POINT){ 8, 8 }; break;
++    case 32644: hot = (POINT){ 11, 4 }; break;
++    case 32645: hot = (POINT){ 4, 11 }; break;
++    case 32646: hot = (POINT){ 11, 11 }; break;
++    case 32650: hot = (POINT){ 0, 8 }; break;
++    default: hot = (POINT){ 6, 0 }; break;
++    }
++    for (y = 0; y < 32; ++y)
++        for (x = 0; x < 32; ++x)
++        {
++            int dx = x - hot.x, dy = y - hot.y;
++            DWORD dot = 0;
++            if (id == 32649 || id == 32671 || id == 32672)
++                dot = hand_pixel( id, x, y );
++            else if (pointer_ink( id, dx, dy ))
++                dot = 0xff101820;
++            else if (pointer_ink( id, dx-1, dy ) || pointer_ink( id, dx+1, dy ) ||
++                     pointer_ink( id, dx, dy-1 ) || pointer_ink( id, dx, dy+1 ))
++                dot = 0xffffffff;
++            if (id == 32514 || id == 32650)
++            {
++                int u = x - (id == 32514 ? 16 : 22), v = y - (id == 32514 ? 16 : 9);
++                int radius = id == 32514 ? 11 : 7;
++                int r = u*u + v*v;
++                if (r <= radius * radius)
++                    dot = r >= (radius-2)*(radius-2) || (!u && v <= 0) || (u >= 0 && v == u)
++                        ? 0xff0869bc : 0xffffffff;
++            }
++            image.pixels[31-y][x] = dot;
++            if (!dot) image.mask[31-y][x/8] |= 0x80 >> (x%8);
++        }
++    return create_icon_from_bmi( (BITMAPINFO *)&image, sizeof(image), user32_module,
++                                 MAKEINTRESOURCEW(id), key, hot, FALSE, width, height, flags );
++}
++
+ /**********************************************************************
+  *          CURSORICON_Load
+  *
+@@ -1364,7 +1493,7 @@
+ {
+     HANDLE handle = 0;
+     HICON hIcon = 0;
+-    HRSRC hRsrc;
++    HRSRC hRsrc, system_key = 0;
+     DWORD size;
+     const CURSORICONDIR *dir;
+     const CURSORICONDIRENTRY *dirEntry;
+@@ -1378,6 +1507,23 @@
+     if ((loadflags & LR_LOADFROMFILE) && get_app_version() >= 0x4000)    /* Load from file */
+         return CURSORICON_LoadFromFile( name, width, height, depth, fCursor, loadflags );
+ 
++    /* Window/cursor_sys_*、cursor_infoex：系统光标按号共享，和显式给模块的资源分开。
++     * 用低 16 位的号作共享键，不拿它去读资源。文件光标已在上面处理。 */
++    if (!hInstance && fCursor && IS_INTRESOURCE(name))
++    {
++        WORD id = LOWORD(name);
++        WCHAR buf[MAX_PATH];
++        UNICODE_STRING module = { 0, sizeof(buf), buf }, res = { 0, 0, (WCHAR *)name };
++
++        if (!(loadflags & LR_SHARED) || id == 32640 || id == 32641) return 0;
++        system_key = (HRSRC)name;
++        if (!LdrGetDllFullName( user32_module, &module ) &&
++            (hIcon = NtUserFindExistingCursorIcon( &module, &res, system_key )))
++            return hIcon;
++        if ((id >= 32513 && id <= 32516) || (id >= 32642 && id <= 32646) ||
++            id == 32649 || id == 32650 || id == 32671 || id == 32672)
++            return system_pointer( id, system_key, width, height, loadflags );
++    }
+     if (!hInstance) hInstance = user32_module;  /* Load OEM cursor/icon */
+ 
+     /* don't cache 16-bit instances (FIXME: should never get 16-bit instances in the first place) */
+@@ -1416,7 +1562,7 @@
+                                 (LPWSTR)(fCursor ? RT_CURSOR : RT_ICON) ))) return 0;
+ 
+     /* If shared icon, check whether it was already loaded */
+-    if (loadflags & LR_SHARED)
++    if (!system_key && (loadflags & LR_SHARED))
+     {
+         WCHAR module_buf[MAX_PATH];
+         UNICODE_STRING module_str, res_str;
+@@ -1447,7 +1593,8 @@
+         bits += 2 * sizeof(SHORT);
+         size -= 2 * sizeof(SHORT);
+     }
+-    hIcon = create_icon_from_bmi( (const BITMAPINFO *)bits, size, hInstance, name, hRsrc,
++    hIcon = create_icon_from_bmi( (const BITMAPINFO *)bits, size, hInstance, name,
++                                  system_key ? system_key : hRsrc,
+                                   hotspot, !fCursor, width, height, loadflags );
+     FreeResource( handle );
+     return hIcon;

@@ -1,0 +1,32 @@
+Norm/file	00000000 layout=1 path=1 cuts=0
+Norm/case	00000000 layout=1 path=1 cuts=0
+Norm/minimal	00000000 layout=1 path=1 cuts=0
+Norm/second	00000000 layout=1 path=1 cuts=0
+Norm/renamed	00000000 layout=1 path=1 cuts=0
+Norm/untouched	00000000 layout=1 path=1 cuts=0
+Norm/clean	1
+Norm/pipe_9	00000000 io=00000000:4 len=0 tail=other spare=1
+Norm/pipe_48	c000000d io=55555555:55555555 len=a5a5a5a5 tail=- spare=1
+Norm/root_9	00000000 io=00000000:6 len=2 tail=root spare=1
+Norm/root_48	00000000 io=00000000:6 len=2 tail=root spare=1
+Norm/folder_9	00000000 io=00000000:5a len=56 tail=folder spare=1
+Norm/folder_48	00000000 io=00000000:5a len=56 tail=folder spare=1
+Norm/sync_9	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/sync_48	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/case_9	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/case_48	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/short_9	c0000004 io=55555555:55555555 len=a5a5a5a5 tail=- spare=1
+Norm/short_48	c0000004 io=55555555:55555555 len=a5a5a5a5 tail=- spare=1
+Norm/odd_9	80000005 io=80000005:a len=72 tail=- spare=1
+Norm/odd_48	80000005 io=80000005:a len=72 tail=- spare=1
+Norm/other_9	00000000 io=00000000:64 len=60 tail=second spare=1
+Norm/other_48	00000000 io=00000000:64 len=60 tail=second spare=1
+Norm/first_9	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/first_48	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/renamed_9	00000000 io=00000000:62 len=5e tail=moved spare=1
+Norm/renamed_48	00000000 io=00000000:62 len=5e tail=moved spare=1
+Norm/dispose	00000000 lookup=2
+Norm/after_9	00000000 io=00000000:58 len=54 tail=other spare=1
+Norm/after_48	00000000 io=00000000:58 len=54 tail=other spare=1
+Norm/kept_9	00000000 io=00000000:76 len=72 tail=stored spare=1
+Norm/kept_48	00000000 io=00000000:76 len=72 tail=stored spare=1

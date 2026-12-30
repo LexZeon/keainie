@@ -1,0 +1,46 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Component Table，msidbComponentAttributesTransitive。复测见 docs/research/msi-transitive.md（B137⑥）。
+
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -605,10 +605,26 @@
+     msi_dialog_check_messages( NULL );
+ }
+
++/* 微软 Component Table 的 Transitive 位：修复时重算条件。原来装在本地、现在条件
++ * 不成立才需要拆。头一次就没装过的，以及上次已经拆了的，不能碰同名的用户文件。 */
++static BOOL transitive_removal( const MSICOMPONENT *comp )
++{
++    return !comp->Enabled && comp->Installed == INSTALLSTATE_LOCAL &&
++           (comp->Attributes & msidbComponentAttributesTransitive) &&
++           !(comp->Attributes & msidbComponentAttributesPermanent);
++}
++
+ INSTALLSTATE msi_get_component_action( MSIPACKAGE *package, MSICOMPONENT *comp )
+ {
+     if (!comp->Enabled)
+     {
++        /* 功能仍装在本地时，ProcessComponents 照旧把停用的部件登记成空路径。
++         * 只有执行动作要移除旧资源。整项卸载时沿用原来的其他产品占用检查。 */
++        if (!package->need_rollback && transitive_removal( comp ) &&
++            (comp->ActionRequest == INSTALLSTATE_LOCAL ||
++             (comp->ActionRequest == INSTALLSTATE_ABSENT && comp->num_clients <= 0)))
++            return INSTALLSTATE_ABSENT;
++
+         TRACE("component is disabled: %s\n", debugstr_w(comp->Component));
+         return INSTALLSTATE_UNKNOWN;
+     }
+@@ -2160,7 +2176,12 @@
+         MSICOMPONENT *comp = file->Component;
+         DWORD file_size;
+
+-        if (!comp->Enabled) continue;
++        if (!comp->Enabled)
++        {
++            /* RemoveFiles 也要知道旧文件在哪儿。目录已按安装登记还原，不计入新装大小。 */
++            if (transitive_removal( comp )) set_target_path( package, file );
++            continue;
++        }
+
+         if (file->IsCompressed)
+             comp->ForceLocalState = TRUE;

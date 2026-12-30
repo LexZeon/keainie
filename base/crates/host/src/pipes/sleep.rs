@@ -62,6 +62,7 @@ impl Bed {
         let changes = watch.as_ref().map_or(std::ptr::null(), |watch| watch as *const libc::kevent);
         let mut events = [event(0, 0, 0, 0); 2];
         // 安全：几个 kevent 都是自己的，个数对；没有期限
+        let _idle = crate::clock::idle();
         let got = unsafe {
             let count = libc::c_int::from(watch.is_some());
             libc::kevent(queue.as_raw_fd(), changes, count, events.as_mut_ptr(), 2, std::ptr::null())
@@ -118,6 +119,10 @@ impl Sleeper {
     fn news(&self) -> std::sync::MutexGuard<'_, News> {
         lock(&self.news)
     }
+    /// 同一队锁里登记的先后。后来的读、刷新不能让前面的命令一直等。
+    pub(super) fn before(&self, other: &Self) -> bool {
+        self.number < other.number
+    }
     /// 叫它起来看看
     pub(super) fn call(&self) {
         self.bed.call();
@@ -153,7 +158,12 @@ impl Sleeping {
     pub(super) fn cancelled(&self) -> bool {
         self.0.news().cancelled
     }
+    /// 要它结束的线程（文档「TerminateThread」）不睡，当成撤了；登记以后才要的，由那边来撤（[`cancel_synchronous`]）
     pub(super) fn sleep(&self, on: Option<(RawFd, usize)>) {
+        if base_nt::thread::Thread::current().is_some_and(|me| me.is_doomed()) {
+            self.0.news().cancelled = true;
+            return;
+        }
         self.0.bed.sleep(on);
     }
     /// 等别人给结果；被撤了的用 `withdraw` 从队里出来（答在不在队里：不在就是刚被别人拿走，结果马上来）

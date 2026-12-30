@@ -39,9 +39,22 @@ pub(crate) fn read(folder: &Path) -> BTreeMap<u8, Link> {
     entries.filter_map(drive).collect()
 }
 
-/// 上回看过以后变没变。加、撤一个链接都会改文件夹的时间
-pub(crate) fn stamp(folder: &Path) -> Option<(i64, i64)> {
-    std::fs::metadata(folder).ok().map(|found| (found.mtime(), found.mtime_nsec()))
+/// 真机 Drives/removed_type、win_removed_inside，Apple stat(2)、futimens(2)。
+/// 还原修改时间也会改状态时间。整个目录被换掉时，另看设备号和文件号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    directory: (u64, u64),
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+pub(crate) fn stamp(folder: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(folder).ok()?;
+    Some(Stamp {
+        directory: (m.dev(), m.ino()),
+        modified: (m.mtime(), m.mtime_nsec()),
+        changed: (m.ctime(), m.ctime_nsec()),
+    })
 }
 
 #[cfg(test)]

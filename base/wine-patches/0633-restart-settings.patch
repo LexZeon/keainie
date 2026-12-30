@@ -1,0 +1,151 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 本进程的应用重启参数，题 stubrestart.c（B209）。
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1033,14 +1033,69 @@
+ }
+ 
+ 
++/* 微软 RegisterApplicationRestart、GetApplicationRestartSettings 和
++ * UnregisterApplicationRestart。这里只存本进程的登记，底座不会重启程序。
++ * 不持锁访问调用者的字符串或缓冲区。 */
++struct restart_settings
++{
++    DWORD length, flags;
++    WCHAR command[RESTART_MAX_CMD_LINE + 1];
++};
++static struct restart_settings restart;
++static SRWLOCK restart_lock = SRWLOCK_INIT;
++
++HRESULT WINAPI RegisterApplicationRestart( const WCHAR *command, DWORD flags )
++{
++    struct restart_settings next = {0};
++    size_t length = command ? wcslen( command ) : 0;
++
++    if (length > RESTART_MAX_CMD_LINE) return E_INVALIDARG;
++    next.length = length + 1;
++    next.flags = flags;
++    if (command) memcpy( next.command, command, next.length * sizeof(WCHAR) );
++
++    RtlAcquireSRWLockExclusive( &restart_lock );
++    restart = next;
++    RtlReleaseSRWLockExclusive( &restart_lock );
++    return S_OK;
++}
++
++HRESULT WINAPI UnregisterApplicationRestart(void)
++{
++    RtlAcquireSRWLockExclusive( &restart_lock );
++    memset( &restart, 0, sizeof(restart) );
++    RtlReleaseSRWLockExclusive( &restart_lock );
++    return S_OK;
++}
++
+ /***********************************************************************
+  *           GetApplicationRestartSettings   (kernelbase.@)
+  */
+ HRESULT WINAPI /* DECLSPEC_HOTPATCH */ GetApplicationRestartSettings( HANDLE process, WCHAR *cmdline,
+                                                                       DWORD *size, DWORD *flags )
+ {
+-    FIXME( "%p, %p, %p, %p)\n", process, cmdline, size, flags );
+-    return E_NOTIMPL;
++    struct restart_settings current;
++    DWORD capacity, pid;
++
++    if (!size || !flags || (!cmdline && *size)) return E_INVALIDARG;
++    if (!(pid = GetProcessId( process ))) return E_INVALIDARG;
++    if (pid != GetCurrentProcessId())
++    {
++        FIXME( "Cross-process restart settings not implemented.\n" );
++        return E_NOTIMPL;
++    }
++
++    RtlAcquireSRWLockShared( &restart_lock );
++    current = restart;
++    RtlReleaseSRWLockShared( &restart_lock );
++    if (!current.length) return HRESULT_FROM_WIN32( ERROR_NOT_FOUND );
++
++    capacity = *size;
++    *size = current.length;
++    if (cmdline && capacity < current.length) return HRESULT_FROM_WIN32( ERROR_INSUFFICIENT_BUFFER );
++    if (cmdline) memcpy( cmdline, current.command, current.length * sizeof(WCHAR) );
++    *flags = current.flags;
++    return S_OK;
+ }
+ 
+ 
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1361,6 +1361,7 @@
+ @ stdcall RegSetValueExW(long wstr long long ptr long)
+ @ stdcall RegUnLoadKeyA(long str)
+ @ stdcall RegUnLoadKeyW(long wstr)
++@ stdcall RegisterApplicationRestart(wstr long)
+ # @ stub RegisterBadMemoryNotification
+ # @ stub RegisterGPNotificationInternal
+ # @ stub RegisterStateChangeNotification
+@@ -1669,6 +1670,7 @@
+ @ stdcall UnmapViewOfFile(ptr)
+ @ stdcall UnmapViewOfFile2(long ptr long)
+ @ stdcall UnmapViewOfFileEx(ptr long)
++@ stdcall UnregisterApplicationRestart()
+ # @ stub UnregisterBadMemoryNotification
+ # @ stub UnregisterGPNotificationInternal
+ # @ stub UnregisterStateChangeNotification
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -524,16 +524,6 @@
+     return FALSE;
+ }
+ 
+-/***********************************************************************
+- *           RegisterApplicationRestart       (KERNEL32.@)
+- */
+-HRESULT WINAPI RegisterApplicationRestart(PCWSTR pwzCommandLine, DWORD dwFlags)
+-{
+-    FIXME("(%s,%ld)\n", debugstr_w(pwzCommandLine), dwFlags);
+-
+-    return S_OK;
+-}
+-
+ /**********************************************************************
+  *           WTSGetActiveConsoleSessionId     (KERNEL32.@)
+  */
+@@ -869,16 +859,6 @@
+ }
+ 
+ /***********************************************************************
+- *           UnregisterApplicationRestart       (KERNEL32.@)
+- */
+-HRESULT WINAPI UnregisterApplicationRestart(void)
+-{
+-    FIXME(": stub\n");
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return S_OK;
+-}
+-
+-/***********************************************************************
+  *           CreateUmsCompletionList   (KERNEL32.@)
+  */
+ BOOL WINAPI CreateUmsCompletionList(PUMS_COMPLETION_LIST *list)
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1280,7 +1280,7 @@
+ @ stdcall -private -import RegUnLoadKeyA(long str)
+ @ stdcall -private -import RegUnLoadKeyW(long wstr)
+ @ stdcall RegisterApplicationRecoveryCallback(ptr ptr long long)
+-@ stdcall RegisterApplicationRestart(wstr long)
++@ stdcall -import RegisterApplicationRestart(wstr long)
+ @ stub RegisterConsoleIME
+ @ stub RegisterConsoleOS2
+ @ stub RegisterConsoleVDM
+@@ -1586,7 +1586,7 @@
+ @ stdcall -import UnmapViewOfFile(ptr)
+ @ stdcall -import UnmapViewOfFileEx(ptr long)
+ # @ stub UnregisterApplicationRecoveryCallback
+-@ stdcall UnregisterApplicationRestart()
++@ stdcall -import UnregisterApplicationRestart()
+ # @ stub UnregisterConsoleIME
+ @ stdcall UnregisterWait(long)
+ @ stdcall -import UnregisterWaitEx(long long)

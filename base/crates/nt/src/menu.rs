@@ -48,6 +48,24 @@ pub const HBMMENU_POPUP_MINIMIZE: u64 = 11;
 /// 文档「MENUINFO」的 dwStyle：不留记号那一栏；勾选图和图占同一个地方
 pub const MNS_NOCHECK: u32 = 0x8000_0000;
 pub const MNS_CHECKORBMP: u32 = 0x0400_0000;
+/// 文档「MENUINFO」「WM_MENUCOMMAND」：选了命令按位置通知，Window/mo_menu 读回 08000000。
+pub const MNS_NOTIFYBYPOS: u32 = 0x0800_0000;
+
+/// 文档「WM_INITMENUPOPUP」「WM_MENUCOMMAND」：两者都要原项在本层的位置。
+/// 在同一次核对里读出本层样式，免得用旧位置另查时已经换了项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection {
+    pub position: usize,
+    pub notify_by_pos: bool,
+}
+
+/// 按键或 WM_MENUCHAR 指定的项可能不存在，也可能还没有对应的矩形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyTarget {
+    Placed(usize),
+    Unplaced,
+    Missing,
+}
 
 /// 文档「MENUITEMINFOW」的 fMask
 pub const MIIM_STATE: u32 = 0x1;
@@ -71,6 +89,20 @@ pub const ERROR_INVALID_MENU_HANDLE: u32 = 1401;
 pub const ERROR_MENU_ITEM_NOT_FOUND: u32 = 1456;
 pub const ERROR_INVALID_ACCEL_HANDLE: u32 = 1403;
 
+/// 文档「MENUITEMINFOW」：画字和按键共用 & 的读法。按键查菜单表时只需读到第一个助记键。
+fn label_chars(text: &[u16]) -> impl Iterator<Item = (u16, bool)> + '_ {
+    let mut chars = text.iter().copied().take_while(|&c| c != u16::from(b'\t'));
+    std::iter::from_fn(move || {
+        let c = chars.next()?;
+        if c == u16::from(b'&') {
+            if let Some(next) = chars.next() {
+                return Some((next, next != c));
+            }
+        }
+        Some((c, false))
+    })
+}
+
 /// 菜单项上写出来的字（文档「MENUITEMINFOW」的 dwTypeData）：`&` 去掉、下一个字是带下划线的那个（答它在写出来的字里第几个），
 /// `&&` 是一个 `&`；`\t` 后面是快捷键的字，菜单栏上不写（答 None 的那一半）
 pub fn shown_text(text: &[u16]) -> (Vec<u16>, Option<usize>, Option<Vec<u16>>) {
@@ -80,16 +112,11 @@ pub fn shown_text(text: &[u16]) -> (Vec<u16>, Option<usize>, Option<Vec<u16>>) {
     };
     let mut out = Vec::with_capacity(main.len());
     let mut underline = None;
-    let mut i = 0;
-    while i < main.len() {
-        if main[i] == u16::from(b'&') && i + 1 < main.len() {
-            if main[i + 1] != u16::from(b'&') && underline.is_none() {
-                underline = Some(out.len());
-            }
-            i += 1;
+    for (c, marked) in label_chars(main) {
+        if marked && underline.is_none() {
+            underline = Some(out.len());
         }
-        out.push(main[i]);
-        i += 1;
+        out.push(c);
     }
     (out, underline, keys)
 }
@@ -121,9 +148,12 @@ pub fn select_wparam(item: &Item, index: usize, mouse: bool) -> u64 {
 
 /// 菜单项的助记键（文档「Menus」的 Menu Access Keys）：`&` 后面那个字，按小写比（Alt+F、Alt+f 一样）；没有答 None
 pub fn mnemonic(item: &Item) -> Option<u16> {
+    // MENUITEMINFOW：MFT_SEPARATOR 不用原来的字。改类型时 MIIM_STRING 可以没给。
+    if item.kind & MFT_SEPARATOR != 0 {
+        return None;
+    }
     let text = item.text.as_deref()?;
-    let (shown, underline, _) = shown_text(text);
-    let c = *shown.get(underline?)?;
+    let (c, _) = label_chars(text).find(|&(_, marked)| marked)?;
     Some(if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) { c + 32 } else { c })
 }
 
@@ -198,11 +228,14 @@ pub fn is_classic(items: &[Item]) -> bool {
 /// - 快捷键的字对齐在右边那一栏（从右边数，新样式留 23、旧样式留 22），菜单让自己画的项撑宽了也是；
 /// - MFT_MENUBREAK、MFT_MENUBARBREAK 另起一栏，隔 4，每栏自己的宽；后一种中间有竖线，头一项写了的前面也让出 4、画线
 pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
-    const SEPARATOR: i32 = 9;
-    const COLUMN_GAP: i32 = 4;
-    /// 记号那一栏、字的行多高
-    const MARK: i32 = 16;
-    const TEXT_ROW: i32 = 19;
+    // 文档「High DPI Desktop Application Development on Windows」：系统留的空按 DPI 换，
+    // 字已用相应字号量过，应用量的项和位图也已经是像素。
+    let s = crate::metrics::layout_scale();
+    let separator = 9 * s;
+    let column_gap = 4 * s;
+    // 记号那一栏、字的行多高
+    let mark = 16 * s;
+    let text_row = 19 * s;
     let drawn = |item: &Item| item.kind & MFT_OWNERDRAW != 0;
     let classic = is_classic(items);
     let mut out = Layout { classic, ..Layout::default() };
@@ -211,22 +244,22 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
     let row = || items.iter().zip(cells).filter(|(i, _)| is_text(i));
     let picture = row().filter_map(|(_, c)| c.picture).map(|p| p.0).max();
     // 勾选图和图各占一栏
-    const BETWEEN: i32 = 6;
+    let between = 6 * s;
     let two = !nocheck && row().any(|(_, c)| c.mark.is_some() && c.picture.is_some());
     out.text_left = match picture {
         // 图宽多出来的 2 不在字左边，在右边（`poppic` 的 classic）
-        _ if classic => 19 + picture.unwrap_or(0),
-        _ if nocheck => 7,
+        _ if classic => 19 * s + picture.unwrap_or(0),
+        _ if nocheck => 7 * s,
         _ => {
             let marks = row().map(|(_, c)| match (c.mark, c.picture) {
                 (Some(mark), _) => mark.0,
                 (None, Some(_)) => 0,
-                (None, None) => MARK,
+                (None, None) => mark,
             });
-            let (marks, pictures) = (marks.max().unwrap_or(MARK), picture.unwrap_or(0));
-            let column = if two { marks + BETWEEN + pictures } else { marks.max(pictures) };
-            out.mark_right = 6 + if two { marks } else { column };
-            19 + column
+            let (marks, pictures) = (marks.max().unwrap_or(mark), picture.unwrap_or(0));
+            let column = if two { marks + between + pictures } else { marks.max(pictures) };
+            out.mark_right = 6 * s + if two { marks } else { column };
+            19 * s + column
         }
     };
     let spare = if classic && picture.is_some() { 2 } else { 0 };
@@ -235,11 +268,11 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
     let mut start = 0;
     let lined = |i: &Item| i.kind & MFT_MENUBARBREAK != 0;
     if items.first().is_some_and(lined) {
-        left = COLUMN_GAP;
+        left = column_gap;
     }
     while start < items.len() {
         if lined(&items[start]) {
-            out.lines.push(left - COLUMN_GAP + 1);
+            out.lines.push(left - column_gap + 1);
         }
         let breaks = |i: &Item| i.kind & (MFT_MENUBREAK | MFT_MENUBARBREAK) != 0;
         let end = items[start + 1..].iter().position(breaks).map_or(items.len(), |n| start + 1 + n);
@@ -251,36 +284,37 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
             _ if written().next().is_none() => 0,
             (false, keys) => {
                 let pictures = column().filter(|(i, _)| is_text(i)).all(|(i, _)| i.bitmap > HBMMENU_POPUP_MINIMIZE);
-                let less = if (pictures || two) && !nocheck { 14 } else { 0 };
-                out.text_left + text + 57 + keys.unwrap_or(0) - less
+                let less = if (pictures || two) && !nocheck { 14 * s } else { 0 };
+                out.text_left + text + 57 * s + keys.unwrap_or(0) - less
             }
-            (true, None) => out.text_left + spare + text + 24,
-            (true, Some(keys)) => out.text_left + spare + text + 9 + keys + 22,
+            (true, None) => out.text_left + spare + text + 24 * s,
+            (true, Some(keys)) => out.text_left + spare + text + 9 * s + keys + 22 * s,
         };
         for (item, cell) in column().filter(|(i, _)| drawn(i)) {
             // 又给了图的不留记号那一栏（`poplook_mark_ask_callback`、`_picture`）
-            let room =
-                if item.bitmap != 0 { 0 } else { 14 } + if plain { 22 } else { 0 } + keys.map_or(0, |keys| 7 + keys);
+            let room = if item.bitmap != 0 { 0 } else { 14 * s }
+                + if plain { 22 * s } else { 0 }
+                + keys.map_or(0, |keys| 7 * s + keys);
             width = width.max(cell.own.unwrap_or_default().0 + room);
         }
         let mut y = 0;
         for (item, cell) in column() {
             let h = match () {
                 () if drawn(item) => cell.own.unwrap_or_default().1,
-                () if item.kind & MFT_SEPARATOR != 0 => SEPARATOR,
-                () if classic => TEXT_ROW.max(cell.picture.map_or(0, |p| p.1 + 2)),
-                () if nocheck => TEXT_ROW,
+                () if item.kind & MFT_SEPARATOR != 0 => separator,
+                () if classic => text_row.max(cell.picture.map_or(0, |p| p.1 + 2)),
+                () if nocheck => text_row,
                 () => {
                     let highs = [cell.picture, cell.mark].into_iter().flatten().map(|p| p.1);
-                    TEXT_ROW.max(highs.max().unwrap_or(MARK).saturating_add(6))
+                    text_row.max(highs.max().unwrap_or(mark).saturating_add(6 * s))
                 }
             };
             out.rects.push((left, y, left + width, y + h));
-            out.keys_left.push(width - if classic { 22 } else { 23 } - keys.unwrap_or(0));
+            out.keys_left.push(width - if classic { 22 * s } else { 23 * s } - keys.unwrap_or(0));
             y += h;
         }
         out.size = (left + width, out.size.1.max(y));
-        left += width + COLUMN_GAP;
+        left += width + column_gap;
         start = end;
     }
     out
@@ -294,6 +328,12 @@ pub fn item_at(items: &[(i32, i32, i32, i32)], x: i32, y: i32) -> Option<usize> 
 /// 菜单项
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Item {
+    /// 插入时的序号。SetMenuItemInfoW 换位图要重新量，仍是原菜单项。
+    pub inserted: u64,
+    /// 量和画用的内部序号。命令号、数据和位置都可以重复，删了再插、重设位图也不能接上次的答复。
+    pub serial: u64,
+    /// WM_MEASUREITEM 还没返回，回调里再算菜单栏时不能递归问同一项。
+    pub measuring: bool,
     pub kind: u32,
     pub state: u32,
     pub id: u32,
@@ -355,7 +395,58 @@ pub enum Other {
     Accel(Vec<Accel>),
 }
 
+/// 文档「InsertMenuItemW」「RemoveMenu」：插删后后面的项会移位。没动时只看原位置。
+fn locate_item(items: &[Item], at: usize, matches: impl Fn(&Item) -> bool) -> Option<usize> {
+    if items.get(at).is_some_and(&matches) {
+        Some(at)
+    } else {
+        items.iter().position(matches)
+    }
+}
+
+/// 文档「WM_MENUCHAR」「WM_MENUSELECT」用菜单里的位置，画面和按键循环记的是排版时的位置。
+/// 两边按插入序号互找。重设位图仍是原项，换了命令、子菜单、分隔线则不能沿用原来的选择。
+fn counterpart<'a>(items: &'a [Item], at: usize, from: &Item) -> Option<(usize, &'a Item)> {
+    let pos = locate_item(items, at, |i| i.inserted == from.inserted)?;
+    let item = items.get(pos)?;
+    (item.id == from.id && item.sub == from.sub && (item.kind | from.kind) & MFT_SEPARATOR == 0).then_some((pos, item))
+}
+
+impl Menu {
+    /// WM_MENUCHAR 给的位置和按键找到的位置都属于现在的菜单。排版时可能还没有这一项。
+    fn target(&self, position: usize, layout: &[Item]) -> ReplyTarget {
+        let Some(item) = self.items.get(position) else { return ReplyTarget::Missing };
+        match counterpart(layout, position, item) {
+            Some((i, _)) => ReplyTarget::Placed(i),
+            None => ReplyTarget::Unplaced,
+        }
+    }
+
+    /// CheckMenuItem、EnableMenuItem 改的是状态。绘制时沿用排版时的宽高和坐标。
+    pub fn refresh_state(&self, at: usize, saved: &mut Item) {
+        if let Some((_, current)) = counterpart(&self.items, at, saved) {
+            saved.state = current.state;
+        }
+    }
+
+    fn locate_serial(&self, at: usize, serial: u64) -> Option<usize> {
+        locate_item(&self.items, at, |i| i.serial == serial)
+    }
+}
+
 impl Item {
+    fn renew(&mut self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.measured = None;
+        self.measuring = false;
+    }
+
+    fn needs_size(&self) -> bool {
+        self.asks_size() && self.measured.is_none() && !self.measuring
+    }
+
     /// 多大要问窗口：自己画的项（又给了位图的不问）、自己画的图
     pub fn asks_size(&self) -> bool {
         let picture = self.bitmap > HBMMENU_POPUP_MINIMIZE;
@@ -412,7 +503,7 @@ impl Item {
         if c.mask & MIIM_BITMAP != 0 {
             // 给了图、拿掉图的，下次弹重新问（`Window/poplook_mark_ask_*`）
             if (self.bitmap, c.bitmap) != (0, 0) {
-                self.measured = None;
+                self.renew();
             }
             self.bitmap = c.bitmap;
         }
@@ -431,8 +522,7 @@ impl Item {
     }
 }
 
-/// 按命令找时往子菜单里找几层（菜单可以被挂成自己的子菜单，不设限会转圈）
-const DEPTH: usize = 16;
+use std::collections::HashSet;
 
 use crate::cursor::{handle_of, index_of, Icons, Slot};
 
@@ -463,41 +553,72 @@ fn locate(slots: &[Slot], handle: u64, which: u32, flags: u32) -> Option<(usize,
     if flags & MF_BYPOSITION != 0 {
         return ((which as usize) < menu(slots, at).items.len()).then_some((at, which as usize));
     }
-    by_command(slots, at, &|id| id == which, DEPTH)
+    find_command(slots, at, Search::Item(which..=which)).map(|m| (m.slot, m.pos))
 }
 
-/// 往子菜单里找 ID 合 `fits` 的头一项
-fn by_command(slots: &[Slot], at: usize, fits: &dyn Fn(u32) -> bool, depth: usize) -> Option<(usize, usize)> {
-    let mut fallback = None;
-    for (i, item) in menu(slots, at).items.iter().enumerate() {
-        if item.sub != 0 {
-            if let Some(found) = (depth > 0)
-                .then(|| menu_at(slots, item.sub))
-                .flatten()
-                .and_then(|s| by_command(slots, s, fits, depth - 1))
-            {
-                return Some(found);
-            }
-            if fits(item.id) && fallback.is_none() {
-                fallback = Some((at, i));
-            }
-        } else if fits(item.id) {
-            return Some((at, i));
-        }
-    }
-    fallback
+enum Search {
+    Item(std::ops::RangeInclusive<u32>),
+    Accelerator(u32),
 }
 
-/// 毁一个菜单和它的子菜单（`menu_window_destroyed`：毁菜单栏，挂在上面的也没了）
-fn destroy(slots: &mut [Slot], handle: u64, depth: usize) -> bool {
-    let Some(at) = menu_at(slots, handle) else { return false };
-    let Some(Other::Menu(m)) = slots[at].other.take() else { return false };
-    if depth > 0 {
-        for item in m.items.iter().filter(|i| i.sub != 0) {
-            destroy(slots, item.sub, depth - 1);
+struct Found {
+    slot: usize,
+    pos: usize,
+    path: Vec<(u64, usize)>,
+}
+
+/// Window/menu_info_inner、bits_radio_inside_submenu、accel_ctrl_f、accel_grayed：
+/// 按命令查到子菜单，快捷键还要知道经过哪些弹出菜单，不能把深处的灰项当成菜单外的命令。
+/// 沿用两种顺序。查项按排列逐项下探，本层带子菜单的同号项留到本层末尾兜底。
+/// 快捷键先找本层直接命令，不把弹出项本身当命令。一次查找期间表不变，每个格子只进一次。
+fn find_command(slots: &[Slot], root: usize, search: Search) -> Option<Found> {
+    struct Level {
+        slot: usize,
+        next: usize,
+        fallback: Option<usize>,
+    }
+    let mut level = Level { slot: root, next: 0, fallback: None };
+    let mut parents: Vec<(Level, (u64, usize))> = Vec::new();
+    let mut seen = HashSet::new();
+    loop {
+        let slot = level.slot;
+        let items = &menu(slots, slot).items;
+        if level.next == 0 {
+            if let Search::Accelerator(cmd) = search {
+                // Window/sysmenu_overlapped 的分隔线号为 0，按 MENUITEMINFO 的 MFT_SEPARATOR
+                // 它不能选。取过窗口菜单后也不能让分隔线截走号为 0 的快捷键。
+                if let Some(pos) = items.iter().position(|i| i.sub == 0 && i.kind & MFT_SEPARATOR == 0 && i.id == cmd) {
+                    let path = parents.into_iter().map(|(_, step)| step).collect();
+                    return Some(Found { slot, pos, path });
+                }
+            }
+        }
+        let pos = level.next;
+        let Some(item) = items.get(pos) else {
+            if let Some(pos) = level.fallback {
+                return Some(Found { slot, pos, path: Vec::new() });
+            }
+            level = parents.pop()?.0;
+            continue;
+        };
+        level.next += 1;
+        if let Search::Item(ids) = &search {
+            if ids.contains(&item.id) {
+                if item.sub == 0 {
+                    return Some(Found { slot, pos, path: Vec::new() });
+                }
+                level.fallback.get_or_insert(pos);
+            }
+        }
+        if item.sub == 0 {
+            continue;
+        }
+        let Some(child) = menu_at(slots, item.sub) else { continue };
+        if child != root && seen.insert(child) {
+            parents.push((level, (item.sub, pos)));
+            level = Level { slot: child, next: 0, fallback: None };
         }
     }
-    true
 }
 
 /// 要窗口菜单（文档「GetSystemMenu」）时怎么办
@@ -564,7 +685,7 @@ pub fn as_system_menu(menu: &mut Menu, mdi: bool, no_close: bool) {
 impl Icons {
     /// `NtUserCreateMenu`、`NtUserCreatePopupMenu`：一个空菜单。满了答 None
     pub fn create_menu(&self, popup: bool) -> Option<u32> {
-        Self::put_slot(&mut self.slots(), None, Some(Other::Menu(Menu { popup, ..Menu::default() })))
+        self.put_slot(&mut self.slots(), None, Some(Other::Menu(Menu { popup, ..Menu::default() })))
     }
 
     pub fn is_menu(&self, handle: u64) -> bool {
@@ -584,9 +705,117 @@ impl Icons {
         menu_at(&slots, handle).map(|at| menu(&slots, at).items.len())
     }
 
-    /// 第 `at` 项的宽高问到了（[`Item::measured`]）
-    pub fn set_measured(&self, handle: u64, at: usize, size: (i32, i32)) {
-        self.with_menu(handle, |m| m.items.get_mut(at).map(|item| item.measured = Some(size)));
+    /// 文档「WM_MEASUREITEM」「MEASUREITEMSTRUCT」：答的宽高属于问的那一项。真机
+    /// Window/poplook_own_insert、own_again、mark_ask_same：新插的和重设图的另问，量过的沿用。
+    /// 量完到排版前再收一次回调中新增和换图的项。不循环追着程序新加的量，免得每问必添时出不去。
+    /// 回调里再算同一菜单也跳过正在问的那项。两层回调的具体先后待 menuchange.c 真机卷。
+    pub fn measure_items(&self, handle: u64, mut ask: impl FnMut(u32, u64) -> Option<(i32, i32)>) {
+        for _ in 0..2 {
+            let pending = |m: &mut Menu| {
+                m.items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| i.needs_size())
+                    .map(|(at, i)| (at, i.serial))
+                    .collect::<Vec<_>>()
+            };
+            let Some(items) = self.with_menu(handle, pending) else { return };
+            if items.is_empty() {
+                return;
+            }
+            for (at, serial) in items {
+                let begin = |m: &mut Menu| {
+                    let at = m.locate_serial(at, serial)?;
+                    let item = m.items.get_mut(at).filter(|i| i.needs_size())?;
+                    item.measuring = true;
+                    Some((at, item.id, item.data))
+                };
+                let Some(request) = self.with_menu(handle, begin) else { return };
+                let Some((at, id, data)) = request else { continue };
+                // 放开句柄表才问，回来不能拿旧位置写尺寸。
+                let size = ask(id, data);
+                self.with_menu(handle, |m| {
+                    let Some(at) = m.locate_serial(at, serial) else { return };
+                    let item = &mut m.items[at];
+                    item.measuring = false;
+                    if item.id == id && item.data == data && item.needs_size() {
+                        item.measured = size;
+                    }
+                });
+                if size.is_none() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// 文档「DRAWITEMSTRUCT」：不能把前一条 WM_DRAWITEM 里已移除或换掉的 itemData 再交出去。
+    /// 菜单还开着也要核对，特别是点亮和取消点亮时用的仍是弹出时的那份布局。
+    /// itemState 要报这一刻的勾选、禁用和默认状态。
+    pub fn draw_state(&self, handle: u64, at: usize, saved: &Item) -> Option<u32> {
+        let slots = self.slots();
+        let m = menu(&slots, menu_at(&slots, handle)?);
+        let item = m.items.get(m.locate_serial(at, saved.serial)?)?;
+        (item.is_owned()
+            && item.id == saved.id
+            && item.data == saved.data
+            && item.bitmap == saved.bitmap
+            && (item.kind ^ saved.kind) & MFT_OWNERDRAW == 0
+            && (!item.asks_size() || saved.measured.is_some()))
+        .then_some(item.state)
+    }
+
+    /// WM_MENUCHAR 的 MNC_EXECUTE、MNC_SELECT：窗口答复的低字是当前菜单的从零起的位置。
+    /// 新插的项还没有排版，不能用这个位置去选排版时的另一项。
+    pub fn reply_target(&self, handle: u64, position: usize, layout: &[Item]) -> ReplyTarget {
+        let slots = self.slots();
+        let Some(at) = menu_at(&slots, handle) else { return ReplyTarget::Missing };
+        menu(&slots, at).target(position, layout)
+    }
+
+    /// 微软《About Menus》《SetMenuItemInfoW》：助记键取自当前文字。按键前程序可能
+    /// 已把 & 移给另一项。在同一次查表里找回它的矩形，放锁后才问窗口 WM_MENUCHAR。
+    pub fn key_target(&self, handle: u64, key: u16, layout: &[Item]) -> ReplyTarget {
+        let slots = self.slots();
+        let Some(at) = menu_at(&slots, handle) else { return ReplyTarget::Missing };
+        let m = menu(&slots, at);
+        item_with_key(&m.items, key).map_or(ReplyTarget::Missing, |pos| m.target(pos, layout))
+    }
+
+    /// 《About Menus》《RemoveMenu》和 Window/popup_cascade_keys：方向键按本层顺序走，
+    /// 跳过分隔线。先找当前高亮项在菜单里的位置，再把下一项换回排版位置。
+    pub fn step_target(&self, handle: u64, layout: &[Item], from: Option<usize>, step: i32) -> ReplyTarget {
+        let slots = self.slots();
+        let Some(at) = menu_at(&slots, handle) else { return ReplyTarget::Missing };
+        let m = menu(&slots, at);
+        let mut start = None;
+        if let Some(i) = from {
+            let Some((pos, _)) = layout.get(i).and_then(|item| counterpart(&m.items, i, item)) else {
+                return ReplyTarget::Unplaced;
+            };
+            start = Some(pos);
+        }
+        next_item(&m.items, start, step).map_or(ReplyTarget::Missing, |pos| m.target(pos, layout))
+    }
+
+    /// WM_MENUSELECT 报当前的标志，子菜单还要报当前位置。Window/barchar_alt_run_gray：
+    /// 灰项也可以高亮，不能用是否允许执行来决定要不要通知。
+    pub fn highlight(&self, handle: u64, at: usize, saved: &Item, mouse: bool) -> Option<(usize, u64)> {
+        let slots = self.slots();
+        let m = menu(&slots, menu_at(&slots, handle)?);
+        let (pos, item) = counterpart(&m.items, at, saved)?;
+        Some((pos, select_wparam(item, pos, mouse)))
+    }
+
+    /// 文档「EnableMenuItem」「MENUITEMINFOW」「RemoveMenu」：变灰、禁用、分隔线不能执行，
+    /// 已移除的项不再属于菜单。按插入时的序号核对，不能拿同号的邻项或补进来的项顶替。
+    /// 返回原命令或子菜单现在的位置（WM_INITMENUPOPUP 用），不把旧的选择转给另一个命令。
+    pub fn selection(&self, handle: u64, at: usize, saved: &Item) -> Option<Selection> {
+        let slots = self.slots();
+        let m = menu(&slots, menu_at(&slots, handle)?);
+        let (pos, item) = counterpart(&m.items, at, saved)?;
+        (item.state & (MF_GRAYED | MF_DISABLED) == 0)
+            .then_some(Selection { position: pos, notify_by_pos: m.style & MNS_NOTIFYBYPOS != 0 })
     }
 
     /// 那一项（GetMenuItemInfoW）
@@ -631,6 +860,10 @@ impl Icons {
         };
         let mut item = Item::default();
         item.apply(change);
+        if item.serial == 0 {
+            item.renew();
+        }
+        item.inserted = item.serial;
         let menu = menu_mut(&mut slots, at);
         let stays = is_bar_button(&item) || item.bitmap == HBMMENU_MBAR_MINIMIZE_D;
         let i = if menu.popup || stays { i } else { before_buttons(&menu.items, i) };
@@ -670,21 +903,27 @@ impl Icons {
     pub fn default_item(&self, handle: u64, by_position: bool, flags: u32) -> Option<u32> {
         const GMDI_USEDISABLED: u32 = 1;
         const GMDI_GOINTOPOPUPS: u32 = 2;
-        fn look(slots: &[Slot], handle: u64, by_position: bool, flags: u32, depth: usize) -> Option<u32> {
-            let items = &menu(slots, menu_at(slots, handle)?).items;
-            let at = items.iter().position(|i| i.state & MFS_DEFAULT != 0)?;
-            let item = &items[at];
-            if item.state & (MF_GRAYED | MF_DISABLED) != 0 && flags & GMDI_USEDISABLED == 0 {
-                return None;
-            }
-            let inside = if flags & GMDI_GOINTOPOPUPS != 0 && item.sub != 0 && depth > 0 {
-                look(slots, item.sub, by_position, flags, depth - 1)
-            } else {
-                None
+        let slots = self.slots();
+        let mut next = menu_at(&slots, handle);
+        let mut seen = HashSet::new();
+        let mut answer = None;
+        // GetMenuDefaultItem 的 GMDI_GOINTOPOPUPS 沿默认项走到底，子菜单没有可用的
+        // 默认项就保留上层的答案。回指只防止转圈，不据此推断 Windows 接受回指。
+        while let Some(slot) = next {
+            let items = &menu(&slots, slot).items;
+            let Some((at, item)) = items.iter().enumerate().find(|(_, i)| i.state & MFS_DEFAULT != 0) else {
+                break;
             };
-            inside.or(Some(if by_position { at as u32 } else { item.id }))
+            if item.state & (MF_GRAYED | MF_DISABLED) != 0 && flags & GMDI_USEDISABLED == 0 {
+                break;
+            }
+            answer = Some(if by_position { at as u32 } else { item.id });
+            if flags & GMDI_GOINTOPOPUPS == 0 || item.sub == 0 || !seen.insert(slot) {
+                break;
+            }
+            next = menu_at(&slots, item.sub);
         }
-        look(&self.slots(), handle, by_position, flags, DEPTH)
+        answer
     }
 
     /// SetMenuDefaultItem（文档）：一个菜单只有一个默认项，`which` 是 u32::MAX 就一个也没有。没有这一项答 false
@@ -730,7 +969,7 @@ impl Icons {
         let mut slots = self.slots();
         let at = menu_at(&slots, handle)?;
         let by_position = flags & MF_BYPOSITION != 0;
-        let at = if by_position { at } else { by_command(&slots, at, &|id| (first..=last).contains(&id), DEPTH)?.0 };
+        let at = if by_position { at } else { find_command(&slots, at, Search::Item(first..=last))?.slot };
         let (mut any, mut done) = (false, false);
         for (i, item) in menu_mut(&mut slots, at).items.iter_mut().enumerate() {
             let number = if by_position { i as u32 } else { item.id };
@@ -780,7 +1019,7 @@ impl Icons {
     pub fn delete(&self, handle: u64, which: u32, flags: u32) -> bool {
         match self.remove(handle, which, flags) {
             Some(sub) => {
-                destroy(&mut self.slots(), sub, DEPTH);
+                self.destroy_menu(sub);
                 true
             }
             None => false,
@@ -789,7 +1028,29 @@ impl Icons {
 
     /// DestroyMenu：连子菜单一起毁；不是菜单答 false（错误码 ERROR_INVALID_MENU_HANDLE）
     pub fn destroy_menu(&self, handle: u64) -> bool {
-        destroy(&mut self.slots(), handle, DEPTH)
+        let mut slots = self.slots();
+        let Some(root) = menu_at(&slots, handle) else { return false };
+        // DestroyMenu、Window/menu_window_destroyed：整支一起销毁。先摘掉本格，
+        // 共享的子菜单和回指再碰到同一格时已经没有菜单，不重复扣 USER 计数。
+        let mut pending = vec![root];
+        while let Some(slot) = pending.pop() {
+            let Some(Other::Menu(m)) = slots[slot].other.take() else { continue };
+            self.objects.remove();
+            for item in m.items {
+                if let Some(child) = menu_at(&slots, item.sub) {
+                    pending.push(child);
+                }
+            }
+        }
+        true
+    }
+
+    /// TranslateAcceleratorW、WM_INITMENUPOPUP：取沿途各级的句柄、位置和末项状态。
+    /// 只带这些数出去，宿主发消息时已放开菜单表。
+    pub fn command_path(&self, handle: u64, cmd: u32) -> Option<(Vec<(u64, usize)>, u32)> {
+        let slots = self.slots();
+        let found = find_command(&slots, menu_at(&slots, handle)?, Search::Accelerator(cmd))?;
+        Some((found.path, menu(&slots, found.slot).items[found.pos].state))
     }
 
     /// CreateAcceleratorTableW：一项都没有答 None（真 Windows 的错误码 ERROR_INVALID_PARAMETER，`accel_empty`）
@@ -797,7 +1058,7 @@ impl Icons {
         if keys.is_empty() {
             return None;
         }
-        Self::put_slot(&mut self.slots(), None, Some(Other::Accel(keys)))
+        self.put_slot(&mut self.slots(), None, Some(Other::Accel(keys)))
     }
 
     /// 快捷键表里的（CopyAcceleratorTableW、TranslateAccelerator 用）；不是快捷键表答 None
@@ -813,12 +1074,15 @@ impl Icons {
 
     /// DestroyAcceleratorTable：不是快捷键表答 false（错误码 ERROR_INVALID_ACCEL_HANDLE）
     pub fn destroy_accel(&self, handle: u64) -> bool {
-        if self.accel(handle).is_none() {
-            return false;
-        }
+        // DestroyAcceleratorTable：在同一把锁里核代数、释放和记账，不能删掉复用这一格的菜单。
         let mut slots = self.slots();
         let Some(index) = index_of(handle) else { return false };
-        slots[index].other = None;
+        let Some(slot) = slots.get_mut(index) else { return false };
+        if handle as u32 != handle_of(index, slot.uses) || !matches!(slot.other, Some(Other::Accel(_))) {
+            return false;
+        }
+        slot.other = None;
+        self.objects.remove();
         true
     }
 }
@@ -866,39 +1130,6 @@ pub fn accel_command(keys: &[Accel], message: u32, wparam: u64, lparam: u64, hel
             }
         })
         .map(|k| k.cmd)
-}
-
-/// 命令 `cmd` 在菜单 `menu` 里哪：从上往下经过的子菜单和它在上一层是第几项，加上那项的状态；不在答 None。
-/// 带子菜单的项不算命令（它的 ID 是子菜单的句柄）；最多找 16 层，子菜单绕回去也停得下
-pub fn command_path(
-    menu: u64,
-    cmd: u32,
-    items_of: &dyn Fn(u64) -> Option<Vec<Item>>,
-) -> Option<(Vec<(u64, usize)>, u32)> {
-    fn walk(
-        menu: u64,
-        cmd: u32,
-        items_of: &dyn Fn(u64) -> Option<Vec<Item>>,
-        path: &mut Vec<(u64, usize)>,
-    ) -> Option<u32> {
-        if path.len() >= 16 {
-            return None;
-        }
-        let items = items_of(menu)?;
-        if let Some(item) = items.iter().find(|i| i.sub == 0 && i.id == cmd) {
-            return Some(item.state);
-        }
-        for (i, item) in items.iter().enumerate().filter(|(_, i)| i.sub != 0) {
-            path.push((item.sub, i));
-            if let Some(state) = walk(item.sub, cmd, items_of, path) {
-                return Some(state);
-            }
-            path.pop();
-        }
-        None
-    }
-    let mut path = Vec::new();
-    walk(menu, cmd, items_of, &mut path).map(|state| (path, state))
 }
 
 #[cfg(test)]
@@ -1038,6 +1269,229 @@ mod tests {
         assert_eq!(look(&[]).size, (0, 0));
     }
 
+    fn own(data: u64) -> Change {
+        Change { mask: MIIM_FTYPE | MIIM_ID | MIIM_DATA, kind: MFT_OWNERDRAW, id: 7, data, ..Change::default() }
+    }
+
+    /// EnableMenuItem、RemoveMenu 和 SetMenuItemInfoW：同号项分别开关，换图仍可用，
+    /// 换成分隔线、删掉再插回同样的项都不能执行原选择。
+    #[test]
+    fn a_menu_selection_belongs_to_the_inserted_item() -> Result<(), &'static str> {
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).ok_or("建菜单")?);
+        let change = with_id(text("A"), 41);
+        assert!(icons.insert(m, END, BY_POS, &change));
+        let first = icons.item(m, 0, BY_POS).ok_or("取第一项")?;
+        assert!(icons.insert(m, 0, BY_POS, &change));
+        let pos = || icons.selection(m, 0, &first).map(|s| s.position);
+        assert_eq!(icons.enable(m, 0, BY_POS | MF_GRAYED), Some(0));
+        assert_eq!(pos(), Some(1));
+        assert_eq!(icons.enable(m, 1, BY_POS | MF_DISABLED), Some(0));
+        assert_eq!(pos(), None);
+        assert_eq!(icons.enable(m, 1, BY_POS), Some(MF_DISABLED));
+        let pic = Change { mask: MIIM_BITMAP, bitmap: HBMMENU_CALLBACK, ..Change::default() };
+        assert!(icons.set_item(m, 1, BY_POS, &pic));
+        assert_eq!(pos(), Some(1));
+        assert!(icons.set_item(m, 1, BY_POS, &Change { mask: MIIM_FTYPE, kind: MFT_SEPARATOR, ..Change::default() }));
+        assert_eq!(icons.enable(m, 1, BY_POS), Some(MF_GRAYED | MF_DISABLED));
+        assert_eq!(pos(), None);
+        assert!(icons.delete(m, 1, BY_POS));
+        assert!(icons.insert(m, END, BY_POS, &change));
+        assert_eq!(pos(), None);
+        assert!(icons.destroy_menu(m));
+        assert_eq!(pos(), None);
+        Ok(())
+    }
+
+    /// WM_MENUCHAR、WM_MENUSELECT：同号同数据也要按本层现在的位置来回找。
+    #[test]
+    fn menu_char_and_highlight_follow_the_same_item() -> Result<(), &'static str> {
+        use ReplyTarget::*;
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).ok_or("建菜单")?);
+        let change = with_id(text("A"), 41);
+        for _ in 0..3 {
+            assert!(icons.insert(m, END, BY_POS, &change));
+        }
+        let layout = icons.with_menu(m, |m| m.items.clone()).ok_or("取菜单项")?;
+        let target = |pos| icons.reply_target(m, pos, &layout);
+        let saved = layout.get(1).ok_or("第二项")?;
+        assert_eq!(target(1), Placed(1));
+        assert!(icons.insert(m, 0, BY_POS, &change));
+        assert_eq!((target(0), target(2), target(3), target(4)), (Unplaced, Placed(1), Placed(2), Missing));
+        assert_eq!(icons.check(m, 2, BY_POS | MF_CHECKED), Some(0));
+        assert_eq!(icons.enable(m, 2, BY_POS | MF_GRAYED), Some(0));
+        assert_eq!(icons.highlight(m, 1, saved, false), Some((2, (0x89 << 16) | 41)));
+        let mut painted = saved.clone();
+        icons.with_menu(m, |m| m.refresh_state(1, &mut painted));
+        assert_eq!(painted.state, MF_CHECKED | MF_GRAYED);
+        assert_eq!(icons.selection(m, 1, saved), None);
+        assert_eq!(icons.remove(m, 0, BY_POS), Some(0));
+        assert_eq!(icons.remove(m, 0, BY_POS), Some(0));
+        assert_eq!(target(0), Placed(1));
+        assert_eq!(icons.remove(m, 0, BY_POS), Some(0));
+        assert!(icons.insert(m, 0, BY_POS, &change));
+        assert_eq!(target(0), Unplaced);
+        assert_eq!(icons.highlight(m, 1, saved, false), None);
+        assert!(icons.destroy_menu(m));
+        assert_eq!(target(0), Missing);
+        Ok(())
+    }
+
+    /// SetMenuItemInfoW、WM_MENUCHAR：同号邻项接过助记键，改成分隔线的项还有旧字也不匹配。
+    #[test]
+    fn access_keys_follow_current_labels() -> Result<(), &'static str> {
+        use ReplyTarget::*;
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).ok_or("建菜单")?);
+        for label in ["&A", "B"] {
+            assert!(icons.insert(m, END, BY_POS, &with_id(text(label), 42)));
+        }
+        let layout = icons.with_menu(m, |m| m.items.clone()).ok_or("取菜单项")?;
+        let key = || icons.key_target(m, u16::from(b'a'), &layout);
+        assert_eq!(key(), Placed(0));
+        let rename = |i, label| icons.set_item(m, i, BY_POS, &Change { mask: MIIM_STRING, ..text(label) });
+        assert!(rename(0, "&&A\t&A"));
+        assert_eq!(key(), Missing);
+        assert!(rename(1, "&&&a"));
+        assert!(icons.insert(m, 0, BY_POS, &text("Z")));
+        assert_eq!(key(), Placed(1));
+        assert!(icons.set_item(m, 2, BY_POS, &Change { mask: MIIM_FTYPE, kind: MFT_SEPARATOR, ..Change::default() }));
+        assert_eq!(key(), Missing);
+        assert!(rename(0, "&A"));
+        assert_eq!(key(), Unplaced);
+        assert!(icons.destroy_menu(m));
+        assert_eq!(key(), Missing);
+        Ok(())
+    }
+
+    /// RemoveMenu、Window/popup_cascade_keys：两端都按插入序号找，未动的灰项仍能选中。
+    #[test]
+    fn arrows_start_and_end_on_the_current_menu() -> Result<(), &'static str> {
+        use ReplyTarget::*;
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).ok_or("建菜单")?);
+        for _ in 0..4 {
+            assert!(icons.insert(m, END, BY_POS, &with_id(text("X"), 42)));
+        }
+        let layout = icons.with_menu(m, |m| m.items.clone()).ok_or("取菜单项")?;
+        let step = |from, dir| icons.step_target(m, &layout, from, dir);
+        assert_eq!(icons.remove(m, 0, BY_POS), Some(0));
+        assert_eq!(icons.remove(m, 1, BY_POS), Some(0));
+        assert_eq!(icons.enable(m, 1, BY_POS | MF_GRAYED), Some(0));
+        assert_eq!(step(None, 1), Placed(1));
+        assert_eq!(step(Some(1), 1), Placed(3));
+        assert_eq!(step(Some(3), -1), Placed(1));
+        assert_eq!(step(Some(3), 1), Placed(1));
+        assert!(icons.insert(m, 1, BY_POS, &with_id(text("X"), 42)));
+        assert_eq!(step(Some(1), 1), Unplaced);
+        assert!(icons.destroy_menu(m));
+        assert_eq!(step(None, 1), Missing);
+        Ok(())
+    }
+
+    /// MEASUREITEMSTRUCT 的 itemData 属于那一项。menuchange.c 里三个同号项，量头一项时移除下一项。
+    #[test]
+    fn removing_a_neighbor_does_not_shift_measurements() {
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).unwrap());
+        for data in 1..=3 {
+            assert!(icons.insert(m, END, BY_POS, &own(data)));
+        }
+        let mut seen = Vec::new();
+        icons.measure_items(m, |id, data| {
+            seen.push((id, data));
+            if data == 1 {
+                assert_eq!(icons.remove(m, 1, BY_POS), Some(0));
+            }
+            Some((30, 10 + data as i32))
+        });
+        assert_eq!(seen, [(7, 1), (7, 3)]);
+        assert_eq!(icons.item(m, 1, BY_POS).unwrap().measured, Some((30, 13)));
+        // 已量的没换图，移位仍用原宽高。删掉重插的各字段都相同，不能收到旧的绘制消息。
+        let saved = icons.item(m, 1, BY_POS).unwrap();
+        assert!(icons.insert(m, 0, BY_POS, &own(3)));
+        assert_eq!(icons.check(m, 2, BY_POS | MF_CHECKED), Some(0));
+        assert_eq!(icons.draw_state(m, 1, &saved), Some(MF_CHECKED));
+        assert_eq!(icons.remove(m, 2, BY_POS), Some(0));
+        assert!(icons.insert(m, END, BY_POS, &own(3)));
+        assert_eq!(icons.draw_state(m, 1, &saved), None);
+    }
+
+    /// Window/poplook_own_insert、mark_ask_same：新项、重设的图都要有自己的尺寸。
+    #[test]
+    fn an_identical_replacement_gets_its_own_size() {
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(false).unwrap());
+        let pic = Change { mask: MIIM_BITMAP | MIIM_DATA, bitmap: HBMMENU_CALLBACK, data: 1, ..Change::default() };
+        assert!(icons.insert(m, END, BY_POS, &pic));
+        for replace in [true, false] {
+            let mut calls = 0;
+            icons.measure_items(m, |_, _| {
+                calls += 1;
+                if calls == 1 {
+                    if replace {
+                        assert_eq!(icons.remove(m, 0, BY_POS), Some(0));
+                        assert!(icons.insert(m, END, BY_POS, &pic));
+                    } else {
+                        assert!(icons.set_item(m, 0, BY_POS, &pic));
+                    }
+                }
+                Some((30, 10 + calls))
+            });
+            assert_eq!(icons.item(m, 0, BY_POS).unwrap().measured, Some((30, 12)));
+            assert!(icons.set_item(m, 0, BY_POS, &pic));
+        }
+    }
+
+    /// WM_MEASUREITEM 里再排同一菜单、回调没答或每次都添一项：不持锁回调，不递归量自己，失败能重试。
+    #[test]
+    fn nested_measurement_is_bounded_and_retryable() {
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(false).unwrap());
+        assert!(icons.insert(m, END, BY_POS, &own(1)));
+        let mut seen = Vec::new();
+        icons.measure_items(m, |_, data| {
+            seen.push(data);
+            assert!(icons.insert(m, END, BY_POS, &own(2)));
+            icons.measure_items(m, |_, other| {
+                seen.push(other);
+                Some((20, 12))
+            });
+            None
+        });
+        assert_eq!(seen, [1, 2]);
+        icons.measure_items(m, |_, data| {
+            seen.push(data);
+            assert!(icons.insert(m, END, BY_POS, &own(3)));
+            Some((10, 11))
+        });
+        assert_eq!(seen, [1, 2, 1, 3]);
+        let first = icons.item(m, 0, BY_POS).unwrap();
+        assert_eq!(first.measured, Some((10, 11)));
+        assert!(icons.set_item(m, 0, BY_POS, &own(4)));
+        assert_eq!(icons.draw_state(m, 0, &first), None);
+        assert_eq!(icons.item(m, 0, BY_POS).unwrap().measured, first.measured);
+    }
+
+    /// RemoveMenu、DestroyMenu 以后没有可接收答复的项。即便同位置重新建菜单也不能写给它。
+    #[test]
+    fn destroying_the_menu_discards_the_reply_and_pending_calls() {
+        let icons = Icons::default();
+        let m = u64::from(icons.create_menu(true).unwrap());
+        assert!(icons.insert(m, END, BY_POS, &own(1)));
+        assert!(icons.insert(m, END, BY_POS, &own(2)));
+        let mut next = 0;
+        icons.measure_items(m, |_, data| {
+            assert_eq!(data, 1);
+            assert!(icons.destroy_menu(m));
+            next = u64::from(icons.create_menu(true).unwrap());
+            assert!(icons.insert(next, END, BY_POS, &own(1)));
+            Some((10, 11))
+        });
+        assert_eq!(icons.item(next, 0, BY_POS).unwrap().measured, None);
+    }
+
     /// 真 Windows 的 `Window/ownmenu_*`：字、类型、旧的 MIIM_TYPE
     #[test]
     fn drawing_an_item_yourself_keeps_its_text() {
@@ -1052,7 +1506,7 @@ mod tests {
             (Some(&w("&File")[..]), (0x100, Some(0)), true)
         );
         assert_eq!(select_wparam(&item, 0, false) >> 16, 0x180);
-        icons.set_measured(m, 0, (50, 23));
+        icons.measure_items(m, |_, _| Some((50, 23)));
         assert!(icons.set_item(m, 0, BY_POS, &Change { mask: MIIM_FTYPE, ..Change::default() }));
         let item = icons.item(m, 0, BY_POS).unwrap();
         assert_eq!((item.old_type(), item.asks_size(), item.measured), ((0, None), false, Some((50, 23))));
@@ -1380,7 +1834,6 @@ mod tests {
         assert_eq!(accel_command(&alt_a, WM_CHAR, 0x61, 0, none), None);
     }
 
-    /// 命令在菜单里哪：一路经过的子菜单和它在上一层第几项、那项的状态（`accel_ctrl_f`：WM_INITMENUPOPUP(file, 0)）
     /// HiliteMenuItem：选中的只有一项，答变没变（`Window/mo_menu`）
     #[test]
     fn only_one_item_is_highlighted() {
@@ -1398,23 +1851,98 @@ mod tests {
         assert_eq!(table.hilite(menu, 77, MF_HILITE), None, "没有这一项");
     }
 
+    /// Window/accel_ctrl_f、accel_grayed：经过哪几张子菜单、在上层的位置和最终状态。
     #[test]
-    fn commands_are_found_through_the_submenus() {
-        let item = |id: u32, sub: u64, state: u32| Item { id, sub, state, ..Item::default() };
-        let items_of = |m: u64| match m {
-            1 => Some(vec![item(0, 2, 0), item(301, 0, 0)]),
-            2 => Some(vec![item(101, 0, 0), item(0, 3, 0), item(103, 0, MF_GRAYED)]),
-            3 => Some(vec![item(401, 0, 0)]),
-            _ => None,
+    fn commands_are_found_through_the_submenus() -> Result<(), &'static str> {
+        let t = Icons::new();
+        let create = || t.create_menu(true).map(u64::from).ok_or("建菜单");
+        let (bar, file, more) = (create()?, create()?, create()?);
+        let add = |m, id, sub, state| {
+            let c = Change { mask: MIIM_ID | MIIM_SUBMENU | MIIM_STATE, id, sub, state, ..Change::default() };
+            assert!(t.insert(m, END, BY_POS, &c));
         };
-        assert_eq!(command_path(1, 101, &items_of), Some((vec![(2, 0)], 0)));
-        assert_eq!(command_path(1, 103, &items_of), Some((vec![(2, 0)], MF_GRAYED)));
-        assert_eq!(command_path(1, 401, &items_of), Some((vec![(2, 0), (3, 1)], 0)));
-        assert_eq!(command_path(1, 301, &items_of), Some((vec![], 0)));
-        assert_eq!(command_path(1, 999, &items_of), None);
-        // 子菜单绕回自己也不会一直找下去
-        let looped = |m: u64| (m == 5).then(|| vec![item(0, 5, 0)]);
-        assert_eq!(command_path(5, 1, &looped), None);
+        add(bar, 0, file, 0);
+        add(bar, 301, 0, 0);
+        add(file, 101, 0, 0);
+        add(file, 0, more, 0);
+        add(file, 103, 0, MF_GRAYED);
+        add(more, 401, 0, 0);
+        assert_eq!(t.command_path(bar, 101), Some((vec![(file, 0)], 0)));
+        assert_eq!(t.command_path(bar, 103), Some((vec![(file, 0)], MF_GRAYED)));
+        assert_eq!(t.command_path(bar, 401), Some((vec![(file, 0), (more, 1)], 0)));
+        assert_eq!(t.command_path(bar, 301), Some((vec![], 0)));
+        assert_eq!(t.command_path(bar, 999), None);
+        add(more, 0, more, 0);
+        assert_eq!(t.command_path(bar, 999), None);
+        Ok(())
+    }
+
+    /// Window/menu_info_inner、accel_grayed、menu_window_destroyed。长链、重复挂载和
+    /// 回指只考底座查找能结束、每格只释放一次，不用来定 Windows 建菜单的限制。
+    #[test]
+    fn deep_shared_menus_keep_their_commands_and_release_each_slot_once() -> Result<(), &'static str> {
+        let t = Icons::new();
+        let create = || t.create_menu(true).map(u64::from).ok_or("建菜单");
+        let attach = |parent, sub| {
+            let c = Change { mask: MIIM_SUBMENU, sub, ..Change::default() };
+            assert!(t.insert(parent, END, BY_POS, &c));
+        };
+        let root = create()?;
+        let mut leaf = root;
+        let mut path = Vec::new();
+        for _ in 0..1024 {
+            let child = create()?;
+            attach(leaf, child);
+            attach(leaf, child);
+            assert!(t.set_default_item(leaf, 0, true));
+            path.push((child, 0));
+            leaf = child;
+        }
+        assert!(t.insert(leaf, END, BY_POS, &with_id(text("x"), 42)));
+        assert!(t.set_default_item(leaf, 42, false));
+        assert_eq!(t.enable(root, 42, MF_GRAYED), Some(0));
+        assert_eq!(t.default_item(root, false, 3), Some(42));
+        let (actual, state) = t.command_path(root, 42).ok_or("找不到快捷键")?;
+        assert_eq!(state, MFS_DEFAULT | MF_GRAYED);
+        assert!(actual == path);
+        attach(leaf, root);
+        assert_eq!(t.item(root, 43, 0), None);
+        assert_eq!(t.command_path(root, 43), None);
+        assert!(t.set_default_item(leaf, 1, true));
+        assert!(t.default_item(root, false, 2).is_some());
+        assert_eq!(t.objects.count(false), 1025);
+        assert!(t.destroy_menu(root));
+        assert_eq!(t.objects.count(false), 0);
+        Ok(())
+    }
+
+    /// 保留原查找次序和同层兜底。按位置、按号和快捷键三者不混用。
+    #[test]
+    fn a_popup_id_is_only_a_fallback_and_old_links_do_not_follow_reused_slots() -> Result<(), &'static str> {
+        let t = Icons::new();
+        let create = || t.create_menu(true).map(u64::from).ok_or("建菜单");
+        let (root, a, b) = (create()?, create()?, create()?);
+        for sub in [a, b] {
+            let c = Change { mask: MIIM_ID | MIIM_SUBMENU, id: 41, sub, ..Change::default() };
+            assert!(t.insert(root, END, BY_POS, &c));
+        }
+        assert_eq!(t.command_path(root, 41), None);
+        assert_eq!(t.item(root, 41, 0).map(|i| i.sub), Some(a));
+        assert!(t.insert(b, END, BY_POS, &with_id(text("nested"), 41)));
+        assert!(t.insert(root, END, BY_POS, &with_id(text("direct"), 41)));
+        assert_eq!(t.enable(root, 41, MF_GRAYED), Some(0));
+        assert_eq!(t.command_path(root, 41), Some((vec![], 0)));
+        assert_eq!(t.state(b, 41, 0), Some(MF_GRAYED));
+        assert!(t.destroy_menu(a));
+        let replacement = create()?;
+        assert_eq!(a as u16, replacement as u16);
+        assert!(t.insert(replacement, END, BY_POS, &with_id(text("new"), 77)));
+        assert_eq!(t.item(root, 77, 0), None);
+        assert_eq!(t.command_path(root, 77), None);
+        assert!(t.destroy_menu(root));
+        assert!(t.is_menu(replacement));
+        assert_eq!(t.objects.count(false), 1);
+        Ok(())
     }
 
     /// 真 Windows 的 tools/nt-answers/chromium/sysmenu.c

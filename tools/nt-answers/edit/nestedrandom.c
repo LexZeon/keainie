@@ -172,6 +172,19 @@ int main(int argc, char **argv)
     WNDCLASSW c = { 0 }; HGLOBAL g; int i, j; c.lpfnWndProc = proc; c.lpszClassName = L"nestr"; RegisterClassW(&c); SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
     p = CreateWindowW(L"nestr", L"r", WS_POPUP | WS_VISIBLE, 0, 0, 500, 400, 0, 0, 0, 0); f = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Courier New"); big = CreateFontW(-24, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Courier New");
     if (OpenClipboard(p)) { EmptyClipboard(); g = GlobalAlloc(GMEM_MOVEABLE, 20); lstrcpyW(GlobalLock(g), L"PST"); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); }
+    /* 真机第 2 段第 479 步：只跑多行框，不起子进程。64 位第五版宽字组
+       在真机崩溃，没有对应的步骤和总数。保留原来的模型，连偏差那一行一起核。 */
+    if (argc == 2 && !strcmp(argv[1], "undo")) {
+        multi = 1;
+        if (sizeof(void *) == 4) run("v5 multi 2", 1000, 2);
+        ansi = 1;
+        run("v5 multi ansi 2", 1000, 2);
+        ansi = 0;
+        if (!(v6 = six())) return 1;
+        run("v6 multi 2", 1000, 2);
+        return 0;
+    }
+    if (argc == 2) return 1;
     if (argc > 1) { int k = atoi(argv[1]); char n[60]; kills = k & 1; if (k & 8) v6 = six(); multi = (k & 6) != 0; ansi = (k & 6) == 4; sprintf(n, "%s %s%s%s %s", v6 ? "v6" : "v5", multi ? "multi" : "line", ansi ? " ansi" : "", kills ? " destroy" : "", argv[2]); run(n, 1000, atoi(argv[2])); return 0; }
     for (i = 0; i < 16; i++) if ((i & 6) != 6 && (i & 12) != 12) for (j = 1; j <= 5; j++) {
         STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char cmd[600], me[500]; DWORD code; GetModuleFileNameA(0, me, 500); sprintf(cmd, "\"%s\" %d %d", me, i, j); fflush(stdout);

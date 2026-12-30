@@ -12,11 +12,21 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 const IO_SURFACE: &CStr = c"/System/Library/Frameworks/IOSurface.framework/IOSurface";
 crate::late::late! { IO_SURFACE;
     fn IOSurfaceCreate(properties: Id) -> Id;
+    fn IOSurfaceCreateMachPort(surface:Id)->u32;
     fn IOSurfaceLock(surface: Id, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceUnlock(surface: Id, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceGetBaseAddress(surface: Id) -> *const u8;
     fn IOSurfaceGetAllocSize(surface: Id) -> usize;
     fn IOSurfaceGetBytesPerRow(surface: Id) -> usize;
+}
+#[cfg(target_arch = "x86_64")]
+crate::late::late! { IO_SURFACE;
+   fn IOSurfaceLookupFromMachPort(right:u32)->Id;
+   fn IOSurfaceGetWidth(surface:Id)->usize;
+   fn IOSurfaceGetHeight(surface:Id)->usize;
+   fn IOSurfaceGetPlaneCount(surface:Id)->usize;
+   fn IOSurfaceGetPixelFormat(surface:Id)->u32;
+   fn IOSurfaceGetBytesPerElement(surface:Id)->usize;
 }
 crate::late::late! { c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     fn CFRelease(object: Id);
@@ -115,30 +125,123 @@ impl Surface {
                 if surface.is_null() {
                     return None;
                 }
-                let describe = send::<extern "C" fn(Id, Id, u64, u64, u64, bool) -> Id>(runtime);
-                let description = describe(
-                    class(runtime, c"MTLTextureDescriptor"),
-                    sel(runtime, c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
-                    BGRA8,
-                    width.into(),
-                    height.into(),
-                    false,
-                );
-                let make = send::<extern "C" fn(Id, Id, Id, Id, u64) -> Id>(runtime);
-                let texture =
-                    make(device, sel(runtime, c"newTextureWithDescriptor:iosurface:plane:"), description, surface, 0);
-                if texture.is_null() {
-                    CFRelease(surface);
-                    return None;
-                }
-                Some(Self {
-                    surface: surface as usize,
-                    texture: texture as usize,
-                    width,
-                    height,
-                    reader: pinned.then(AtomicUsize::default),
-                })
+                Self::wrap(runtime, device, surface, width, height, pinned)
             }
+        })
+    }
+
+    // 苹果 newTextureWithDescriptor:iosurface:plane:。接下 IOSurface 的一份引用，失败也归还。
+    unsafe fn wrap(runtime: &Runtime, device: Id, surface: Id, width: u32, height: u32, pinned: bool) -> Option<Self> {
+        let describe = send::<extern "C" fn(Id, Id, u64, u64, u64, bool) -> Id>(runtime);
+        let description = describe(
+            class(runtime, c"MTLTextureDescriptor"),
+            sel(runtime, c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+            BGRA8,
+            width.into(),
+            height.into(),
+            false,
+        );
+        let make = send::<extern "C" fn(Id, Id, Id, Id, u64) -> Id>(runtime);
+        let texture = make(device, sel(runtime, c"newTextureWithDescriptor:iosurface:plane:"), description, surface, 0);
+        if texture.is_null() {
+            CFRelease(surface);
+            return None;
+        }
+        Some(Self {
+            surface: surface as usize,
+            texture: texture as usize,
+            width,
+            height,
+            reader: pinned.then(AtomicUsize::default),
+        })
+    }
+
+    /// 苹果 IOSurfaceLock、IOSurfaceGetBytesPerRow：GDI 给的整张画面没有行尾填充，
+    /// 写入时照这张 IOSurface 的实际行距走。交给接收者前解锁。
+    pub(crate) fn from_pixels(width: i32, height: i32, pixels: &[u32]) -> Option<Self> {
+        let frame = Self::new(width.try_into().ok()?, height.try_into().ok()?)?;
+        let io = frame.io_surface();
+        let (w, h) = (width as usize, height as usize);
+        if pixels.len() != w.checked_mul(h)? {
+            return None;
+        }
+        // 安全：刚分配的单平面 BGRA，只在锁内写，核对每行和末尾，CPU 不再访问后才发送。
+        unsafe {
+            let seed = std::ptr::null_mut();
+            if IOSurfaceLock(io, 0, seed) != 0 {
+                return None;
+            }
+            let dest = IOSurfaceGetBaseAddress(io).cast_mut();
+            let row = IOSurfaceGetBytesPerRow(io);
+            let ok =
+                !dest.is_null() && row >= w * 4 && row.checked_mul(h).is_some_and(|n| n <= IOSurfaceGetAllocSize(io));
+            if ok {
+                for (y, line) in pixels.chunks_exact(w).enumerate() {
+                    std::ptr::copy_nonoverlapping(line.as_ptr().cast::<u8>(), dest.add(row * y), w * 4);
+                }
+            }
+            if IOSurfaceUnlock(io, 0, seed) != 0 || !ok {
+                return None;
+            }
+        }
+        Some(frame)
+    }
+
+    pub(super) fn export(&self) -> Option<u32> {
+        // 安全：发送权另持有画面，交完不再写这一张。
+        let port = unsafe { IOSurfaceCreateMachPort(self.io_surface()) };
+        (port != 0).then_some(port)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn import(right: u32) -> Option<Self> {
+        extern "C" {
+            fn keainie_frame_release(port: u32);
+        }
+        // 安全：收到的权利只用一次。只认自己发的单平面 BGRA，不相信来件的尺寸。
+        let surface = unsafe {
+            let s = IOSurfaceLookupFromMachPort(right);
+            keainie_frame_release(right);
+            s
+        };
+        if surface.is_null() {
+            return None;
+        }
+        let Some((runtime, (device, _))) = runtime().zip(metal()) else {
+            unsafe { CFRelease(surface) };
+            return None;
+        };
+        offscreen::pooled(runtime, || unsafe {
+            let (w, h, row) =
+                (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), IOSurfaceGetBytesPerRow(surface));
+            if !(1..=MOST as usize).contains(&w)
+                || !(1..=MOST as usize).contains(&h)
+                || IOSurfaceGetPlaneCount(surface) != 0
+                || IOSurfaceGetPixelFormat(surface) != BGRA as u32
+                || IOSurfaceGetBytesPerElement(surface) != 4
+                || row != (w * 4).next_multiple_of(256)
+                || row.checked_mul(h).is_none_or(|bytes| bytes > IOSurfaceGetAllocSize(surface))
+            {
+                CFRelease(surface);
+                return None;
+            }
+            Self::wrap(runtime, device, surface, w as u32, h as u32, false)
+        })
+    }
+
+    /// MTLDrawable.addPresentedHandler：等本次呈现以后，才把贴图拷进这次独有的 IOSurface。
+    pub(super) unsafe fn copy_frame(texture: Id) -> Option<Self> {
+        extern "C" {
+            fn keainie_frame_copy(queue: Id, texture: Id, dest: Id) -> bool;
+        }
+        let runtime = runtime()?;
+        let (_, queue) = metal()?;
+        offscreen::pooled(runtime, || {
+            let size = send::<extern "C" fn(Id, Id) -> u64>(runtime);
+            let w = u32::try_from(size(texture, sel(runtime, c"width"))).ok()?;
+            let h = u32::try_from(size(texture, sel(runtime, c"height"))).ok()?;
+            let surface = Self::new(w, h)?;
+            keainie_frame_copy(queue, texture, surface.texture as Id).then_some(surface)
         })
     }
 
@@ -306,6 +409,26 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// ADR 0352：接收方在自己的 Panel 里面上屏，和 OpenGL 共用最后一次 Metal 拷贝。
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn for_panel(panel: &panel::Panel, scale: i32) -> Option<Self> {
+        let (device, _) = metal()?;
+        let view = create_view(panel.client(), device, None, scale);
+        if view.is_null() {
+            return None;
+        }
+        let layer = metal_layer(view);
+        if layer.is_null() {
+            release_metal_view(view);
+            return None;
+        }
+        // 安全：贴图要作 blit 的目标。
+        unsafe {
+            with_bool(runtime()?, layer, c"setFramebufferOnly:", false);
+        }
+        Some(Self { view: view as usize, output: Output::new(layer as usize), last: None, worker: None, direct: false })
+    }
+
     /// 窗口在 Mac 上没有那一半的（子窗口）答 None
     pub fn new(hwnd: u32) -> Option<Self> {
         let runtime = runtime()?;
@@ -432,7 +555,7 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         if self.drawables > 0 {
-            eprintln!(
+            diagnostic!(
                 "底座的 OpenGL：无窗口={} nextDrawable {} 次共 {:.3} 毫秒",
                 headless(),
                 self.drawables,

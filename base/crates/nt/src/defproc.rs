@@ -109,7 +109,10 @@ pub fn border_rings(style: u32, ex_style: u32) -> Vec<(i32, i32)> {
         rings.extend([(LIGHT, DARK), (HIGHLIGHT, SHADOW)]);
     }
     if style & WS_THICKFRAME != 0 {
-        rings.extend([(11, 11); 5]);
+        // Window/bits_adjust_*：能拖的边框留出 SM_CXFRAME 加加宽边框，减掉对话框那几圈。
+        let metric =
+            |i| crate::metrics::metric_for_dpi(i, &crate::metrics::Screen::FALLBACK, crate::metrics::process_dpi());
+        rings.extend(std::iter::repeat_n((11, 11), (metric(32) + metric(92) - metric(7)) as usize));
     }
     if modal || style & (WS_DLGFRAME | WS_BORDER) != 0 {
         rings.push(if raised { (FACE, FACE) } else { line });

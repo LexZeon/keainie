@@ -1,0 +1,311 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 设备列表和本机实例名，题 stubdev.c（B209）。
+
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -87,8 +87,8 @@
+ @ stdcall CM_Get_Device_ID_List_SizeW(ptr wstr long)
+ @ stdcall CM_Get_Device_ID_List_Size_ExA(ptr str long ptr)
+ @ stdcall CM_Get_Device_ID_List_Size_ExW(ptr wstr long ptr)
+-@ stdcall CM_Get_Device_ID_Size(ptr ptr long)
+-@ stub CM_Get_Device_ID_Size_Ex
++@ stdcall CM_Get_Device_ID_Size(ptr long long)
++@ stdcall CM_Get_Device_ID_Size_Ex(ptr long long ptr)
+ @ stdcall CM_Get_Device_Interface_AliasA(str ptr ptr ptr long)
+ @ stdcall CM_Get_Device_Interface_AliasW(wstr ptr ptr ptr long)
+ @ stub CM_Get_Device_Interface_Alias_ExA
+@@ -128,7 +128,7 @@
+ @ stdcall CM_Get_Sibling(ptr long long)
+ @ stdcall CM_Get_Sibling_Ex(ptr long long ptr)
+ @ stdcall CM_Get_Version()
+-@ stub CM_Get_Version_Ex
++@ stdcall CM_Get_Version_Ex(ptr)
+ @ stub CM_Intersect_Range_List
+ @ stub CM_Invert_Range_List
+ @ stub CM_Is_Dock_Station_Present
+@@ -347,7 +347,7 @@
+ @ stdcall SetupDiGetClassRegistryPropertyW(ptr long ptr ptr long ptr wstr ptr)
+ @ stdcall SetupDiGetCustomDevicePropertyA(ptr ptr str long ptr ptr long ptr)
+ @ stdcall SetupDiGetCustomDevicePropertyW(ptr ptr wstr long ptr ptr long ptr)
+-@ stub SetupDiGetDeviceInfoListClass
++@ stdcall SetupDiGetDeviceInfoListClass(ptr ptr)
+ @ stdcall SetupDiGetDeviceInfoListDetailA(ptr ptr)
+ @ stdcall SetupDiGetDeviceInfoListDetailW(ptr ptr)
+ @ stdcall SetupDiGetDeviceInstallParamsA(ptr ptr ptr)
+@@ -376,7 +376,7 @@
+ @ stub SetupDiGetHwProfileListExW
+ @ stdcall SetupDiGetINFClassA(str ptr ptr long ptr)
+ @ stdcall SetupDiGetINFClassW(wstr ptr ptr long ptr)
+-@ stub SetupDiGetSelectedDevice
++@ stdcall SetupDiGetSelectedDevice(ptr ptr)
+ @ stdcall SetupDiGetSelectedDriverA(ptr ptr ptr)
+ @ stdcall SetupDiGetSelectedDriverW(ptr ptr ptr)
+ @ stub SetupDiGetWizardPage
+--- a/dlls/cfgmgr32/cfgmgr32.spec
++++ b/dlls/cfgmgr32/cfgmgr32.spec
+@@ -77,8 +77,8 @@
+ @ stdcall CM_Get_Device_ID_List_SizeW(ptr wstr long) setupapi.CM_Get_Device_ID_List_SizeW
+ @ stdcall CM_Get_Device_ID_List_Size_ExA(ptr str long ptr) setupapi.CM_Get_Device_ID_List_Size_ExA
+ @ stdcall CM_Get_Device_ID_List_Size_ExW(ptr wstr long ptr) setupapi.CM_Get_Device_ID_List_Size_ExW
+-@ stdcall CM_Get_Device_ID_Size(ptr ptr long) setupapi.CM_Get_Device_ID_Size
+-@ stub CM_Get_Device_ID_Size_Ex
++@ stdcall CM_Get_Device_ID_Size(ptr long long) setupapi.CM_Get_Device_ID_Size
++@ stdcall CM_Get_Device_ID_Size_Ex(ptr long long ptr) setupapi.CM_Get_Device_ID_Size_Ex
+ @ stdcall CM_Get_Device_Interface_AliasA(str ptr ptr ptr long) setupapi.CM_Get_Device_Interface_AliasA
+ @ stdcall CM_Get_Device_Interface_AliasW(wstr ptr ptr ptr long) setupapi.CM_Get_Device_Interface_AliasW
+ @ stub CM_Get_Device_Interface_Alias_ExA
+@@ -119,7 +119,7 @@
+ @ stdcall CM_Get_Sibling(ptr long long) setupapi.CM_Get_Sibling
+ @ stdcall CM_Get_Sibling_Ex(ptr long long ptr) setupapi.CM_Get_Sibling_Ex
+ @ stdcall CM_Get_Version() setupapi.CM_Get_Version
+-@ stub CM_Get_Version_Ex
++@ stdcall CM_Get_Version_Ex(ptr) setupapi.CM_Get_Version_Ex
+ @ stub CM_Intersect_Range_List
+ @ stub CM_Invert_Range_List
+ @ stub CM_Is_Dock_Station_Present
+--- a/dlls/setupapi/stubs.c
++++ b/dlls/setupapi/stubs.c
+@@ -111,26 +111,6 @@
+ }
+ 
+ /***********************************************************************
+- *             CM_Get_Device_ID_ExA  (SETUPAPI.@)
+- */
+-DWORD WINAPI CM_Get_Device_ID_ExA(
+-    DEVINST dnDevInst, PCHAR Buffer, ULONG BufferLen, ULONG ulFlags, HMACHINE hMachine)
+-{
+-    FIXME("0x%08lx %p 0x%08lx 0x%08lx %p: stub\n", dnDevInst, Buffer, BufferLen, ulFlags, hMachine);
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *             CM_Get_Device_ID_ExW  (SETUPAPI.@)
+- */
+-DWORD WINAPI CM_Get_Device_ID_ExW(
+-    DEVINST dnDevInst, PWCHAR Buffer, ULONG BufferLen, ULONG ulFlags, HMACHINE hMachine)
+-{
+-    FIXME("0x%08lx %p 0x%08lx 0x%08lx %p: stub\n", dnDevInst, Buffer, BufferLen, ulFlags, hMachine);
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+  *              CM_Get_Parent (SETUPAPI.@)
+  */
+ DWORD WINAPI CM_Get_Parent(PDEVINST pdnDevInst, DEVINST dnDevInst, ULONG ulFlags)
+@@ -516,16 +496,6 @@
+ }
+ 
+ /***********************************************************************
+- *              SetupDiSetSelectedDevice  (SETUPAPI.@)
+- */
+-BOOL WINAPI SetupDiSetSelectedDevice(HDEVINFO SetupDiSetSelectedDevice, PSP_DEVINFO_DATA DeviceInfoData)
+-{
+-    FIXME("(%p, %p) stub\n", SetupDiSetSelectedDevice, DeviceInfoData);
+-
+-    return TRUE;
+-}
+-
+-/***********************************************************************
+  *              CM_Request_Device_EjectA  (SETUPAPI.@)
+  */
+ CONFIGRET WINAPI CM_Request_Device_EjectA(DEVINST dev, PPNP_VETO_TYPE type, LPSTR name, ULONG length, ULONG flags)
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -95,6 +95,7 @@
+     GUID ClassGuid;
+     HWND hwndParent;
+     struct list devices;
++    struct device *selected;
+ };
+ 
+ struct device
+@@ -833,6 +834,7 @@
+     {
+         delete_device_iface(iface);
+     }
++    if (device->set->selected == device) device->set->selected = NULL;
+     list_remove(&device->entry);
+     free(device);
+ }
+@@ -1533,6 +1535,7 @@
+             ClassGuid ? ClassGuid : &GUID_NULL,
+             sizeof(list->ClassGuid));
+     list_init(&list->devices);
++    list->selected = NULL;
+ 
+     return list;
+ }
+@@ -2656,6 +2659,56 @@
+             SETUPDI_EnumerateDevices(set, class, enumstr, flags);
+     }
+     return set;
++}
++
++/* 微软 SetupDiGetDeviceInfoListClass：建表时没指定类就没有关联类。 */
++BOOL WINAPI SetupDiGetDeviceInfoListClass(HDEVINFO devinfo, GUID *guid)
++{
++    struct DeviceInfoSet *set = get_device_set(devinfo);
++
++    if (!set) return FALSE;
++    if (!guid)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (IsEqualGUID(&set->ClassGuid, &GUID_NULL))
++    {
++        SetLastError(ERROR_NO_ASSOCIATED_CLASS);
++        return FALSE;
++    }
++    *guid = set->ClassGuid;
++    return TRUE;
++}
++
++/* 微软 SetupDiSetSelectedDevice、SetupDiGetSelectedDevice。选中的是表内元素，
++ * 不保留调用方的 SP_DEVINFO_DATA，删元素时一起清掉。 */
++BOOL WINAPI SetupDiSetSelectedDevice(HDEVINFO devinfo, SP_DEVINFO_DATA *data)
++{
++    struct device *device = get_device(devinfo, data);
++
++    if (!device) return FALSE;
++    device->set->selected = device;
++    return TRUE;
++}
++
++BOOL WINAPI SetupDiGetSelectedDevice(HDEVINFO devinfo, SP_DEVINFO_DATA *data)
++{
++    struct DeviceInfoSet *set = get_device_set(devinfo);
++
++    if (!set) return FALSE;
++    if (!data || data->cbSize != sizeof(*data))
++    {
++        SetLastError(ERROR_INVALID_USER_BUFFER);
++        return FALSE;
++    }
++    if (!set->selected || set->selected->removed)
++    {
++        SetLastError(ERROR_NO_DEVICE_SELECTED);
++        return FALSE;
++    }
++    copy_device_data(data, set->selected);
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+@@ -4547,48 +4600,78 @@
+     return !l;
+ }
+ 
+-/***********************************************************************
+- *              CM_Get_Device_IDA  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Device_IDA(DEVINST devnode, char *buffer, ULONG len, ULONG flags)
+-{
+-    TRACE("%lu, %p, %lu, %#lx\n", devnode, buffer, len, flags);
+-
++/* 微软 CM_Get_Device_ID_Size_Ex：长度不算末尾零，不存在的实例报零。
++ * Windows 8 起不支持远程机器。实例号和普通入口共用。 */
++CONFIGRET WINAPI CM_Get_Device_ID_Size_Ex(ULONG *len, DEVINST devnode, ULONG flags, HMACHINE machine)
++{
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    if (flags) return CR_INVALID_FLAG;
++    if (!len) return CR_INVALID_POINTER;
+     if (devnode >= devinst_table_size || !devinst_table[devnode])
++    {
++        *len = 0;
+         return CR_NO_SUCH_DEVINST;
+-
+-    WideCharToMultiByte(CP_ACP, 0, devinst_table[devnode], -1, buffer, len, 0, 0);
+-    TRACE("Returning %s\n", debugstr_a(buffer));
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *              CM_Get_Device_IDW  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Device_IDW(DEVINST devnode, WCHAR *buffer, ULONG len, ULONG flags)
+-{
+-    TRACE("%lu, %p, %lu, %#lx\n", devnode, buffer, len, flags);
+-
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
+-        return CR_NO_SUCH_DEVINST;
+-
+-    lstrcpynW(buffer, devinst_table[devnode], len);
+-    TRACE("Returning %s\n", debugstr_w(buffer));
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *              CM_Get_Device_ID_Size  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Device_ID_Size(ULONG *len, DEVINST devnode, ULONG flags)
+-{
+-    TRACE("%p, %lu, %#lx\n", len, devnode, flags);
+-
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
+-        return CR_NO_SUCH_DEVINST;
+-
++    }
+     *len = lstrlenW(devinst_table[devnode]);
+     return CR_SUCCESS;
++}
++
++CONFIGRET WINAPI CM_Get_Device_ID_Size(ULONG *len, DEVINST devnode, ULONG flags)
++{
++    return CM_Get_Device_ID_Size_Ex(len, devnode, flags, NULL);
++}
++
++/* 微软 CM_Get_Device_ID、CM_Get_Device_ID_Ex：不够时写满能放下的部分，
++ * 不拿最后一个位置补零，返回 CR_BUFFER_SMALL。A 版按转换后的字节数算。 */
++CONFIGRET WINAPI CM_Get_Device_ID_ExW(DEVINST devnode, WCHAR *buffer, ULONG len, ULONG flags, HMACHINE machine)
++{
++    ULONG size;
++    CONFIGRET ret;
++
++    if (!buffer) return CR_INVALID_POINTER;
++    if ((ret = CM_Get_Device_ID_Size_Ex(&size, devnode, flags, machine))) return ret;
++    memcpy(buffer, devinst_table[devnode], min(len, size + 1) * sizeof(*buffer));
++    return len > size ? CR_SUCCESS : CR_BUFFER_SMALL;
++}
++
++CONFIGRET WINAPI CM_Get_Device_ID_ExA(DEVINST devnode, char *buffer, ULONG len, ULONG flags, HMACHINE machine)
++{
++    ULONG size;
++    CONFIGRET ret;
++    char *bytes;
++    int count;
++
++    if (!buffer) return CR_INVALID_POINTER;
++    if ((ret = CM_Get_Device_ID_Size_Ex(&size, devnode, flags, machine))) return ret;
++    count = WideCharToMultiByte(CP_ACP, 0, devinst_table[devnode], -1, NULL, 0, NULL, NULL);
++    if (!count) return CR_FAILURE;
++    if (!(bytes = malloc(count))) return CR_OUT_OF_MEMORY;
++    if (WideCharToMultiByte(CP_ACP, 0, devinst_table[devnode], -1, bytes, count, NULL, NULL))
++    {
++        memcpy(buffer, bytes, min(len, count));
++        ret = len >= count ? CR_SUCCESS : CR_BUFFER_SMALL;
++    }
++    else ret = CR_FAILURE;
++    free(bytes);
++    return ret;
++}
++
++CONFIGRET WINAPI CM_Get_Device_IDA(DEVINST devnode, char *buffer, ULONG len, ULONG flags)
++{
++    return CM_Get_Device_ID_ExA(devnode, buffer, len, flags, NULL);
++}
++
++CONFIGRET WINAPI CM_Get_Device_IDW(DEVINST devnode, WCHAR *buffer, ULONG len, ULONG flags)
++{
++    return CM_Get_Device_ID_ExW(devnode, buffer, len, flags, NULL);
++}
++
++/* 微软 CM_Get_Version_Ex：本机同 CM_Get_Version，远程不支持。 */
++WORD WINAPI CM_Get_Version_Ex(HMACHINE machine)
++{
++    if (!machine) return CM_Get_Version();
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return 0;
+ }
+ 
+ /***********************************************************************

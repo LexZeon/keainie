@@ -19,27 +19,32 @@ pub(in crate::calls) struct Before {
     pixels: Vec<u32>,
 }
 
-/// 照搬的画面要在那张画面上挪地方，先拷一份：客户区挪了 `by` 的子窗口（只改了右边、下边，只换了边框的，像素就在那里），
-/// 或者客户区在里头挪了的顶层窗口（真 Windows 2025 的 `Window/barlate_grow`：照搬过去，WM_NCPAINT 只有露出来的那块）
+/// 子窗共用顶层画布，顶层画布本身则跟着外框走。真机 clean_calc100_taller
+/// 的旧画面在画布内挪了，虽然新旧客户区离外框的距离相同。
 fn moves_pixels(p: &Placing, by: (i32, i32)) -> bool {
-    moves(p.parent != 0, by, [p.old_window, p.old_client], [p.window, p.client])
+    moves(p.parent != 0, by, p.old_window, p.window)
 }
 
-/// [`moves_pixels`] 的规矩：`was`、`now` 是以前、现在的 [窗口, 客户区]
-fn moves(child: bool, by: (i32, i32), was: [Rect; 2], now: [Rect; 2]) -> bool {
-    let inset = |[window, client]: [Rect; 2]| (client.left - window.left, client.top - window.top);
-    if child {
-        by != (0, 0)
-    } else {
-        inset(was) != inset(now)
-    }
+fn moves(child: bool, by: (i32, i32), was: Rect, now: Rect) -> bool {
+    let canvas = if child { (0, 0) } else { (now.left.wrapping_sub(was.left), now.top.wrapping_sub(was.top)) };
+    by != canvas
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口 `hwnd` 看得见的那块，不管自己的子窗口（屏幕坐标）；是子窗口的裁到父窗口里，去掉盖着它的兄弟
     fn seen_part(&self, hwnd: u32) -> Region {
-        let Some((extent, parent)) = self.windows.with(u64::from(hwnd), |w| (w.extent(), w.parent)) else {
+        let Some((extent, parent, scale)) = self.windows.with(u64::from(hwnd), |w| (w.extent(), w.parent, w.scale()))
+        else {
             return Region::empty();
+        };
+        // 真机 movepaint.c 的 clean_plain_partly_off_back、off_back：屏幕外的
+        // 部分不能照搬，移回来要给新露出的那一条发 WM_NCPAINT 和 WM_ERASEBKGND。
+        let screen = self.screen_at(scale).all;
+        let bounds = extent.bounds();
+        let extent = if intersect(&bounds, &screen) == bounds {
+            extent
+        } else {
+            extent.combine(&Region::rect(screen), RGN_AND).unwrap_or_default()
         };
         match parent {
             0 => extent,
@@ -51,8 +56,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 「Window Class Styles」的 CS_HREDRAW、CS_VREDRAW）、窗口过程答 WM_NCCALCSIZE 时这么说的（文档「WM_NCCALCSIZE」的
     /// WVR_HREDRAW、WVR_VREDRAW，`MovePaint/clean_calc*`）不照搬
     fn carried(&self, p: &Placing) -> Option<Carried> {
-        const WVR_HREDRAW: u32 = 0x100;
-        const WVR_VREDRAW: u32 = 0x200;
         let (now, old) = (p.client, p.old_client);
         if !p.resized && p.pos.flags & (SWP_FRAMECHANGED | SWP_NOCOPYBITS) == 0 {
             let by = (p.window.left - p.old_window.left, p.window.top - p.old_window.top);
@@ -68,12 +71,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             return None;
         }
-        let to = Rect {
-            right: now.left + now.width().min(old.width()),
-            bottom: now.top + now.height().min(old.height()),
-            ..now
-        };
-        Some(Carried { to, by: (now.left - old.left, now.top - old.top) })
+        // 真机 clean_calc100_taller、clean_calc200_wider：旧客户区 194×154，向旧外框
+        // 左上角平移后只有 191×151 还在新客户区里。边框不能算作保留下来的像素。
+        let dest = p.content_destination();
+        let by = (dest.left.wrapping_sub(old.left), dest.top.wrapping_sub(old.top));
+        let to = intersect(&now, &offset(&old, by.0, by.1));
+        Some(Carried { to, by })
     }
 
     /// 摆以前先看好：看得见的是哪块，要照搬的子窗口连画面一起拿着——后面会先摆别的窗口、先擦父窗口
@@ -100,7 +103,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 子窗口画在哪个顶层窗口的画面上、这张画面盖着屏幕上哪一块；没有的答 None
     fn canvas_of(&self, hwnd: u32) -> Option<(u32, Rect)> {
-        let top = self.windows.top_level(u64::from(hwnd))?;
+        // farchild 的 busy/helper：自己已有画布的跨进程孩子挪动时照搬，不欠 PAINT。
+        let top = self.windows.top_level(hwnd.into()).or_else(|| self.windows.canvas_root(hwnd.into()))?;
         let drawn = self.windows.with(u64::from(top), |w| !w.layer.is_updated())?;
         self.canvas_area(top).filter(|_| drawn).map(|area| (top, area))
     }
@@ -148,16 +152,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let on = offset(&landed.kept.bounds(), -area.left, -area.top);
         self.edit(bitmap::Target::Canvas(top), on, |surface, _| {
-            let mut piece = Vec::new();
+            // MoveCut、Batch：仍用整批落下以前的快照。留下的块直接按原来的行距贴过去，
+            // 不再逐块另拼一张紧凑的图，兄弟窗口和本来欠着的地方仍由 landing 裁掉。
             for r in landed.kept.rects() {
-                piece.clear();
-                for row in r.top..r.bottom {
-                    let start = (row - from.top) as usize * wide + (r.left - from.left) as usize;
-                    piece.extend_from_slice(&before.pixels[start..start + r.width() as usize]);
+                let start = (r.top - from.top) as usize * wide + (r.left - from.left) as usize;
+                if let Some(source) = before.pixels.get(start..) {
+                    surface.paste(offset(r, -area.left, -area.top), source, wide);
                 }
-                surface.blt(offset(r, -area.left, -area.top), &piece, 0, 0xcc);
             }
         });
+        if top == p.hwnd && p.parent != 0 && !self.windows.has_block(p.parent.into()) {
+            self.present(top);
+        }
         landed
     }
 
@@ -165,29 +171,66 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （`MoveKid/clean_plain_partly_off_back`，带的只有露出来的那一条）。答当场就画的，头一个是它自己；没有要画的答空的
     pub(in crate::calls) fn owe_landed(&self, p: &Placing, landed: &Landing) -> Vec<u32> {
         let hwnd = u64::from(p.hwnd);
-        let Some(extent) = self.windows.with(hwnd, |w| w.extent()) else { return Vec::new() };
+        let Some((extent, clips_siblings)) = self.windows.with(hwnd, |w| (w.extent(), w.style & WS_CLIPSIBLINGS != 0))
+        else {
+            return Vec::new();
+        };
         let mut bare = landed.bare.clone();
         let above = |w: &mut Held| {
             (w.style & WS_CLIPCHILDREN == 0).then(|| w.update.region.offset(w.client.left, w.client.top))
         };
-        if let Some(owed) = self.windows.with(u64::from(p.parent), above).flatten().filter(|owed| !owed.is_empty()) {
-            let on = owed.combine(&extent, RGN_AND).unwrap_or_default();
-            bare = bare.combine(&on, RGN_OR).unwrap_or(bare);
+        match self.windows.with(u64::from(p.parent), above) {
+            Some(Some(owed)) if !owed.is_empty() => {
+                let on = owed.combine(&extent, RGN_AND).unwrap_or_default();
+                bare = bare.combine(&on, RGN_OR).unwrap_or(bare);
+            }
+            // 真机 repaint.c Mix/15、174、186、203、230：父窗带 WS_CLIPCHILDREN，
+            // 前面带 WS_CLIPSIBLINGS 的兄弟已经由 uncover 分走了各自的部分（thr_uncover_two）。
+            // 没裁兄弟的后窗照搬时仍能盖过去，补画时却不能再领一次。只分这次新露出的，
+            // 不动旧更新区（Mix/187），也不改整窗重画（Order/bottom_nocopy_clip）。
+            Some(None) if !clips_siblings && !landed.kept.is_empty() && bare.touches(p.window) => {
+                let front = self.windows.children_near(p.parent, &p.window, Some(p.hwnd));
+                bare = base_nt::paint::share(bare, true, &front).0;
+            }
+            _ => {}
         }
-        if bare.combine(&extent, RGN_AND).is_none_or(|on| on.is_empty()) {
+        // 真机 Shape/grow：旧位置落到新形状的孔里的部分不欠画。MovePaint/part_plain_far
+        // 的 WM_NCPAINT 仍带旧位置，所以另留一份交给客户区和子窗口。
+        let inside = bare.combine(&extent, RGN_AND).unwrap_or_default();
+        if inside.is_empty() {
+            // 真机 MovePaint/part_plain_off、part_frame_plain_off 和 MoveKidClip/part_plain_off：
+            // 完全移出以后，先前那一块要擦的、要画的边框仍当场发，DC 的裁剪是空的。
+            // 刚显示欠整个窗口的（fresh_plain_off）仍等取消息。
+            let due = |w: &mut Held| (w.update.erases() || w.update.frame) && !w.update.covers(w.client);
+            if p.moved && !p.resized && self.windows.with(hwnd, due) == Some(true) && self.seen_part(p.hwnd).is_empty()
+            {
+                return vec![p.hwnd];
+            }
             return Vec::new();
         }
         let size = (p.window.width(), p.window.height());
         let whole = self.windows.with(hwnd, |w| {
             let w = w.off_card();
-            w.update.add_border(&bare.offset(-w.window.left, -w.window.top), size);
+            // 真机 MovePaint/part_plain_partly_off：WM_NCPAINT 连着原来欠的客户区，
+            // 即使那一段已在屏幕外。DC 只擦看得见的部分。
+            let mut border = bare.offset(-w.window.left, -w.window.top);
+            if p.moved && !p.resized && !w.update.region.is_empty() {
+                // fresh_plain_partly_off：欠整个客户区的连整圈边框一起算，和 land 相同。
+                let old = if w.update.covers(w.client) {
+                    Region::rect(Rect { right: size.0, bottom: size.1, ..Rect::default() })
+                } else {
+                    w.update.region.offset(w.client.left - w.window.left, w.client.top - w.window.top)
+                };
+                border = border.combine(&old, RGN_OR).unwrap_or(border);
+            }
+            w.update.add_border(&border, size);
             w.update.erase = true;
             w.update.border.is_none()
         });
         // 自己整个要画的，碰着的子窗口边框也是整个，伸到它外面的也一样（`MovePaint/clean_plain_move_nocopy`）
         let edge = if whole == Some(true) { Edge::Whole } else { Edge::Same(&bare) };
         let mut at_once = Vec::new();
-        self.expose(p.hwnd, bare.clone(), 0, edge, Some(&mut at_once));
+        self.expose(p.hwnd, &inside, 0, edge, Some(&mut at_once));
         at_once
     }
 
@@ -205,7 +248,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 插入符在这些要挪的子窗口里头的，搬画面以前先收起来，答它的窗口（之后 [`Self::caret_back`]）。只看，不替自己建队列：线程在
     /// WM_WINDOWPOSCHANGING 里结束了自己的，队列已经收了（`Window/thr_exit_moving`）
     pub(in crate::calls) fn caret_off_moving(&self, list: &[Placing]) -> Option<u32> {
-        if list.iter().all(|p| p.parent == 0) {
+        // clean_calc* 的顶层窗口也会在画布内搬子窗，不能把反色的插入符一起拷走。
+        let moving = |p: &Placing| p.parent != 0 || p.old_frame;
+        if !list.iter().any(moving) {
             return None;
         }
         let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -213,7 +258,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         drop(queues);
         let mut at = window;
         while at != 0 {
-            if list.iter().any(|p| p.parent != 0 && p.hwnd == at) {
+            if list.iter().any(|p| moving(p) && p.hwnd == at) {
                 return self.caret_away(window).map(|_| window);
             }
             at = self.windows.with(u64::from(at), |w| w.parent)?;
@@ -235,12 +280,13 @@ mod tests {
     #[test]
     fn only_what_moves_is_copied() {
         let at = |left, top, right, bottom| Rect { left, top, right, bottom };
-        let was = [at(10, 10, 110, 90); 2];
+        let was = at(10, 10, 110, 90);
         assert!(!moves(true, (0, 0), was, was), "只换了边框");
-        assert!(!moves(true, (0, 0), was, [at(10, 10, 100, 80); 2]), "只改了右边、下边");
-        assert!(moves(true, (5, 0), was, [at(15, 10, 115, 90); 2]));
-        assert!(moves(true, (0, -5), was, [at(10, 5, 110, 90); 2]));
-        assert!(!moves(false, (40, 40), was, [at(50, 50, 150, 130); 2]), "顶层窗口整个挪了");
-        assert!(moves(false, (0, 20), was, [at(10, 10, 110, 90), at(10, 30, 110, 90)]), "多了一行菜单");
+        assert!(!moves(true, (0, 0), was, at(10, 10, 100, 80)), "只改了右边、下边");
+        assert!(moves(true, (5, 0), was, at(15, 10, 115, 90)));
+        assert!(moves(true, (0, -5), was, at(10, 5, 110, 90)));
+        assert!(!moves(false, (40, 40), was, at(50, 50, 150, 130)), "顶层窗口整个挪了");
+        assert!(moves(false, (0, 20), was, was), "多了一行菜单");
+        assert!(moves(false, (-3, -3), was, at(10, 10, 110, 120)), "旧客户区挪到旧外框");
     }
 }

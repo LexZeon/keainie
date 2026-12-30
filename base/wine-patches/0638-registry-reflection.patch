@@ -1,0 +1,27 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Registry Redirector、RegEnableReflectionKey 和 RegDisableReflectionKey，题 stubreflection.c（B209）。
+
+--- a/dlls/advapi32/registry.c
++++ b/dlls/advapi32/registry.c
+@@ -673,8 +673,9 @@
+  */
+ LONG WINAPI RegEnableReflectionKey(HKEY base)
+ {
+-    FIXME("%p: stub\n", base);
+-    return ERROR_CALL_NOT_IMPLEMENTED;
++    /* 微软 Registry Redirector、RegEnableReflectionKey。Windows 7 起不再反射。
++     * 不在反射表中的本地键仍可调用，确认键可查询即可，不改注册表视图。 */
++    return RegQueryInfoKeyW(base, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+ }
+ 
+ 
+@@ -684,6 +685,6 @@
+  */
+ LONG WINAPI RegDisableReflectionKey(HKEY base)
+ {
+-    FIXME("%p: stub\n", base);
+-    return ERROR_SUCCESS;
+-}
++    /* 微软 RegDisableReflectionKey：未列入反射表的键照常成功，内容不变。 */
++    return RegEnableReflectionKey(base);
++}

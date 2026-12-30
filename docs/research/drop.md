@@ -1,12 +1,137 @@
-# 从访达把文件拖到 Windows 窗口，2026-12-27
+# 在 Mac 和 Windows 窗口之间拖放，2026-12-27
 
-## 这轮 Mac 操作习惯的进度，2026-12-27
+## 第二批
 
-按任务顺序，先验剪贴板，再扩展拖放。[命名板测试和复测命令](macfeel.md#沙盒外复测)里的第一次读数就没拿到。
-这轮只把剪贴板读文件清单改成复用原有的整批解析。含空格、百分号、中文的单文件、两文件和目录在已映射的测试盘上双向转换通过。
-这几项没有投递 OLE，也没有发 WM_DROPFILES。下面保留前一轮的拖文件记录。
+第一批的[文件拖入](#原有的文件拖入)和[真 Windows 的答案](#问过真-windows-以后2026-12-27)保留在后面。
+本次在原来的登记、线程和盘符处理上加格式。无窗口下测了格式、图片、临时文件、大回调和写虚拟文件的顺序。
+**还没有在桌面上拖过**。本工作目录的 `cx-things` 只有 RULES.md，没有运行时或完整 Wine 树，没编、没运行打过这两片补丁的 DLL。
+拖出和网址交接要底座版 Wine 的 0078、0079。没有动默认的 Wine 发行包。
 
-从别的程序拖图、文件承诺、文字、网址进来，给旧窗口落临时图片，以及向外接 NSDraggingSession、按需写虚拟文件，这轮都没动。
+### 从 Mac 拖入
+
+Apple `NSDraggingDestination`、`NSDraggingInfo`、`NSPasteboard` 和 `NSFilePromiseReceiver`，微软 `IDropTarget`、
+`Standard Clipboard Formats`、`Shell Clipboard Formats`、`HTML Clipboard Format`、`DROPFILES`，以及 [ADR 0327](../adr/0327-file-drop.md)。
+[拖放板](../../base/crates/host/src/cocoa/incoming.rs)按 draggingSequenceNumber 取一份，退出和松手放掉。
+只在[一处](../../base/crates/host/src/cocoa/file_drop.rs)调用已有的 windows_point，拖出结束也走这里。没有改屏幕、DPI 或绘图尺寸。
+
+| Mac 给的东西 | 登记了 OLE 的窗口 | 只收 WM_DROPFILES 的窗口 |
+|---|---|---|
+| 一个或一批 public.file-url | 原来的 CF_HDROP，整批检查，松手提交盘符。忽略文件附带的图标 | 原文件清单 |
+| public.png 或 public.tiff | PNG、CF_DIBV5、CF_DIB，另给 CF_HDROP 指向 Image.png | 松手才存 Image.png，能读后投递 |
+| 文件承诺 | 松手后请 NSFilePromiseReceiver 兑现。接齐后交 CF_HDROP。单文件能解图时再给三种图 | 给实际收到的文件 |
+| 一段文字 | CF_UNICODETEXT，有 public.html 也给 HTML Format | 不投 |
+| public.url | UniformResourceLocatorW、CF_UNICODETEXT。优先保留原来的 HTML，否则为 HTTP(S) 生成转义的链接 | 不投 |
+| 图附带网址、文字和 HTML | 同一件里的表示一起给。单有网络地址不下载图片 | 只给已取得的图片 |
+
+承诺没有文件名时，先按窗口登记和复制权限给临时反馈。松手后原窗口、线程、登记必须仍相同。未接齐、越出目标目录、目录或链接都不交。
+原程序可能已在拖动结束后才报错，这时 AppKit 先前的接受结果收不回，终端可见错误。文件承诺和普通文件混在同一批没有实测。
+[交给程序](../../base/crates/host/src/calls/file_drop.rs)仍由收件线程做。多种表示按 Wine user32 的 format_entry 排列，每项补到 8 字节。
+回调 20 的参数超过 32 KiB 时，用[程序能访问的独立内存](../../base/crates/host/src/thread.rs)装正文，结束就还，不把几个图一起压进 Windows 栈。
+
+### 图片和临时文件
+
+[拖入](../../base/crates/host/src/calls/file_drop/content.rs)和[粘贴](../../base/crates/host/src/calls/clipboard/paste.rs)
+用[同一个 ImageIO 解码函数](../../base/crates/host/src/cocoa/pasteboard.rs)和[两种 DIB 编码](../../base/crates/nt/src/clipboard/convert.rs)。
+CoreGraphics 按源颜色空间画到 sRGB，解开预乘的透明度。CF_DIBV5 标 sRGB 并留 alpha，CF_DIB 对白底合成。
+已有 PNG 保持原字节，TIFF 等用 CGImageDestinationAddImageFromSource 写 PNG。拖入解图上限为 32 × 1024² 像素；
+承诺来的文件超过 128 MiB 只交原文件。测了用系统 Display P3 描述文件在内存里做的半透明 TIFF，检查同一像素、PNG 的 iCCP 和回读结果。
+
+`DragFinish` 的文档只说明释放 HDROP。程序可能先抄路径、再打开文件。所以原始图和兑现的文件都放在本环境
+`C:\Users\Keainie\AppData\Local\Temp\Drop-…` 的独立目录。交出路径后只收原样的文件，拒收时立即核对，成功保留到收件进程正常退出。文件承诺在 [DragEnter 前登记](drop-enter.md)。
+不跟着移走的目录清理，不动拖进来的原文件。强制终止或崩溃可能留下临时文件。
+
+### 从 Windows 拖出
+
+微软 `DoDragDrop`、`IDataObject::GetData`、`FILEDESCRIPTORW`、`ISequentialStream::Read`、
+[dragreal 的真答案](../../tools/nt-answers/dragreal/windows-2025.tsv)和 Apple `NSView.beginDraggingSessionWithItems:event:source:`、
+`NSDraggingSource`、`NSFilePromiseProviderDelegate`。跨系统的选择如下。
+
+1. [0078](../../base/wine-patches/0078-ole32-drag-out.patch)在 OLE 源的 STA 上检查。只有允许复制、左键确实在拖、
+   没有当前 Windows 接收者且光标已离开本进程窗口，才以真实拖动事件交给 [NSDraggingSession](../../base/crates/host/src/cocoa/drag.m)。
+   进程内的请求借 0077 已有的 PostMessageW 入口同步处理，不把指针排入消息队列。无窗口不接管。
+2. 先用 CF_HDROP 还原文件 URL。没有真实文件，再取 FileGroupDescriptorW。其余图文走剪贴板已有的
+   PNG、DIBV5/DIB 转 TIFF、Unicode 文本和 HTML 转换，直接给应用读取，也给访达相应的图或文字文件承诺。
+3. 虚拟文件只在系统索取时写。访达给目的 URL，[写队列](../../base/crates/host/src/cocoa/outgoing.rs)只建新文件，
+   [源线程](../../base/crates/host/src/calls/file_drop/outgoing.rs)按 lindex 取 FileContents，先试 IStream，再试 HGLOBAL。
+   每块最多 64 KiB，给了 FD_FILESIZE 就剔除分配器的尾字节，长度不足报失败。程序拿不到目的路径。
+   文件名拒绝设备名、越界和目录，最多 1024 个同级文件。目前不支持虚拟目录和 IStorage。
+4. 会话结束补松键，取消或写失败不能报复制成功。结束后等下一件承诺最多 15 秒，已在写的文件不按这个时长截断。
+   只给复制，不给移动或链接。没有验证拖出再回原窗口、跨进程 Windows 目标、接收方只取其中一件和源中途退出。
+
+### 本轮实录
+
+`cx-things/rt`、`cx-things/wine` 均不在。用仓库内 0077、0018 的补丁上下文还原了相关行，其余以空段占位。
+最初 0078 两段都缺前文，严格试贴失败。补齐前文后，`patch -d target-cx/snippets -p1 -F0 -f --dry-run` 两份都退出 0。
+下面前两组为 `git apply --numstat` 和试贴，接着是两种 MinGW 对补丁新增函数的单独编译、手测程序编译。0078 单编时给了用到的跟踪结构字段，
+0079 单编时给了外层函数，均用 `-Wall -Werror`。这只查片段，完整源码中的头文件、链接和实际协议仍需核对。
+
+```text
+129	1	dlls/ole32/ole2.c
+patching file 'dlls/ole32/ole2.c'
+13	0	dlls/shell32/shlexec.c
+patching file 'dlls/shell32/shlexec.c'
+x86_64 outgoing OK
+i686 outgoing OK
+x86_64 URL OK
+i686 URL OK
+x86_64 macfeel OK
+i686 macfeel OK
+```
+
+Rust 选测摘行如下。完整命令和各组总数见 [Mac 操作报告](macfeel.md#第二批无窗口检查)。
+
+```text
+test calls::file_drop::content::tests::all_formats_share_pixels_and_unicode ... ok
+test calls::file_drop::content::tests::temporary_image_waits_for_release ... ok
+test calls::file_drop::content::tests::promise_requires_a_complete_file_in_its_own_directory ... ok
+test calls::file_drop::outgoing::tests::names_have_indices_but_never_choose_the_destination ... ok
+test calls::file_drop::outgoing::tests::write_after_release_on_the_source_thread ... ok
+test cocoa::pasteboard::tests::p3_and_alpha_take_the_same_route ... ok
+test image_larger_than_the_stack ... ok
+```
+
+### 沙盒外手测
+
+从仓库根目录开始。编译[探针](../../base/tests/macfeel.c)本身不需要窗口。真实桌面要用已经由 `KEAINIE_BASE=1`
+的 `scripts/build-wine.sh` 产出的本项目运行时，至少含 0070、0077、0078、0079。下面假定它放在 `cx-things/rt`，
+别处的按实际位置改 RT。不需要安装到系统。旧运行时不能验拖出和网址。
+
+```bash
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4
+export MAKEFLAGS="-j 4" CARGO_TARGET_DIR="$PWD/target-cx" KEAINIE_BASE_HEADLESS=1
+D="$CARGO_TARGET_DIR"
+mkdir -p "$D"
+export KEAINIE_HOME="$(mktemp -d "$D/hand.XXXXXX")"
+export KEAINIE_BASE_HOME="$KEAINIE_HOME/base" TMPDIR="$KEAINIE_HOME" KEAINIE_BASE_PASTEBOARD="hand-$$"
+mkdir -p "$KEAINIE_BASE_HOME/dosdevices" "$KEAINIE_BASE_HOME/drive_c/test" "$KEAINIE_HOME/收件"
+(cd base && nice cargo build --offline --locked -j 4 -p base-host --lib --bin keainie-base --target x86_64-apple-darwin)
+for a in x86_64 i686; do
+    nice "$a-w64-mingw32-gcc" -Wall -Werror -O1 -static -o "$KEAINIE_BASE_HOME/drive_c/test/macfeel-$a.exe" base/tests/macfeel.c -lole32 -lshell32 -luuid -lgdi32 -ladvapi32
+done
+RT="$PWD/cx-things/rt"
+N="$RT/lib/wine/x86_64-windows/ntdll.dll"
+B="$D/x86_64-apple-darwin/debug/keainie-base"
+echo "$KEAINIE_HOME/收件"
+```
+
+**以下只供用户在沙盒外亲手跑**，会开窗口。点窗口关闭按钮结束一轮，再验另一种位数。命名板和系统拖放板相互独立。只用非私密的测试样本，拖入真实文件仍会把所在目录映射为可读写盘符。
+
+```bash
+for a in x86_64 i686; do
+    test -f "$N" || break
+    (cd "$KEAINIE_BASE_HOME/drive_c/test" && env -u KEAINIE_BASE_HEADLESS -u KEAINIE_BASE_STAGE KEAINIE_BASE_RT="$RT" nice "$B" --ntdll-start "$N" "$PWD/macfeel-$a.exe")
+    find "$KEAINIE_BASE_HOME/drive_c/Users/Keainie/AppData/Local/Temp" -name 'Drop-*' -print
+done
+```
+
+- 初始看 RegisterDragDrop 是否成功。从浏览器、预览和照片分别拖图，再拖一段带换行的中文、一个网页链接。从终端核对上表相应的 Drop 行。
+  按 W 切换老窗口，再拖一次，查 `read=4` 和 PNG 开头 `89504e47`。原样承诺文件看实际格式。普通字和网址不应投文件。退出后查有无残留。
+- 按 1、2、3 后分别从空白处按左键拖到文本编辑器、图像应用和访达的空文件夹。3 给的是探针自身文件，只检查副本。
+  按 4，拖到访达，先悬停后取消，再拖一次松手。松手前只应看到 FileGroupDescriptorW，取消不应取 FileContents。
+  松手后查索引 0 和 1，顺序不限。`first.txt` 应只有 `abcde`，`第二.txt` 应只有 `12345`。两个位数分别用空文件夹，避免重名。
+- 在窗口上捏合，查两方向的 wheel、ctrl=1，松开后普通滚轮应为 ctrl=0。按住真 Ctrl 再捏合，确认不代松。
+  按 T，切 Mac 深浅色，再按 T 查返回码和数值。按 U 会调用 ShellExecuteW 打开 `https://example.org/`，愿意打开测试页时再按，核对 Mac 默认浏览器。
+  这些是预期和检查方法，本轮没有窗口实录。
 
 ## 原有的文件拖入
 
@@ -120,7 +245,7 @@ wm legacy=0 23 45 client=1 files=2 [Y:\一 1.txt] open=1 [X:\third.txt] open=1
 
 先问沿途 OLE、首次连问 Enter 和 Over、等两秒、悬停不映射，都是本次要求或实现选择，没当成真 Windows 答案。
 还没验证程序在回调里换线程、撤登记、拖到另一个进程、程序长时间不取消息，以及新文件在 Enter 要求能打开的应用。
-目标已经进入 Drop 后若很久才回来，Mac 可能已经答了不收。没有做 FILEGROUPDESCRIPTOR、虚拟文件或向外拖。
+目标已经进入 Drop 后若很久才回来，Mac 可能已经答了不收。当时没有做虚拟文件或向外拖，第二批另见[从 Windows 拖出](#从-windows-拖出)。
 
 ## 在这个克隆重跑
 

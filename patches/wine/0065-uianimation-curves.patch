@@ -1,0 +1,175 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按非零初速解分段加减速和抛物线
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+第一卷 576～669、1364～1457 行，改变初速会改变分段时长，不能继续套用零初速的曲线。
+移自 base/wine-patches/0125-uianimation-curves.patch。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -87,7 +87,7 @@
+ struct segment
+ {
+     struct segment *next, *prev, *group;
+-    BOOL done, held, started;
++    BOOL done, held, started, reset;
+     double cut;
+     Var2 *vector;
+     struct variable *var;
+@@ -98,8 +98,15 @@
+ };
+ identity(tr,Trans,transition,IUIAnimationTransition,drop(self->ip))
+ 
++/* 真机 973 到 1042、1276 到 1348：两段相反加速度，交接速度连续。
++ * 先扣掉只改变速度所走的距离，用剩余位移确定第一段的加速度方向。 */
++static double parabolic_accel(double dx, double v, double w, double magnitude)
++{
++    return dx >= (v+w)*fabs(w-v)/(2*fabs(magnitude)) ? fabs(magnitude) : -fabs(magnitude);
++}
++
+ /* Learn CreateSmoothStopTransition：抛物线的平均速度是初速的一半，
+- * 无正解或超过最长时间才用三次曲线。匀加速度段从末端往回解。 */
++ * 无正解或超过最长时间才用三次曲线。 */
+ static HRESULT natural(struct transition *t, struct point p, double *duration)
+ {
+     double dx = t->target - p.x, d = t->duration, disc;
+@@ -110,9 +117,13 @@
+         if (p.v && dx / p.v > 0 && 2 * dx / p.v <= d) d = 2 * dx / p.v;
+         break;
+     case parabola:
+-        disc = t->a*t->a + 2*fabs(t->b*dx);
+-        if (dx) d = (sqrt(disc) - (dx > 0 ? t->a : -t->a)) / fabs(t->b);
++    {
++        double a = parabolic_accel(dx,p.v,t->a,t->b);
++        disc = a*dx + (t->a*t->a + p.v*p.v)/2;
++        if (disc < 0) return UI_E_INVALID_OUTPUT;
++        d = (2*copysign(sqrt(disc),a) - p.v - t->a)/a;
+         break;
++    }
+     case custom: return INVOKE(t->ip,GetDuration,duration);
+     default: break;
+     }
+@@ -124,6 +135,7 @@
+ {
+     struct point p = { t->initial, t->velocity };
+     t->known = FALSE;
++    if (t->duration == -1) return S_OK;
+     if (t->kind == custom)
+     {
+         UI_ANIMATION_DEPENDENCIES x, v, d;
+@@ -132,8 +144,10 @@
+             (!t->has_v && (v & UI_ANIMATION_DEPENDENCY_DURATION))) return S_OK;
+         if (t->has_x && t->has_v) check(INVOKE(t->ip,SetInitialValueAndVelocity,p.x,p.v));
+     }
+-    else if (((t->kind == speed || t->kind == parabola || t->kind == smooth) && !t->has_x) ||
+-             (t->kind == smooth && !t->has_v)) return S_OK;
++    /* 真机 578、590、1366、1378：加减速也要等初值、初速。 */
++    else if ((t->kind == speed && !t->has_x) ||
++             ((t->kind == smooth || t->kind == parabola || t->kind == accel) &&
++              (!t->has_x || !t->has_v))) return S_OK;
+     check(natural(t,p,&t->actual));
+     if (t->actual < 0 || !isfinite(t->actual)) return UI_E_INVALID_OUTPUT;
+     t->known = TRUE;
+@@ -183,7 +197,7 @@
+     HRESULT hr;
+     if (!out) return E_POINTER;
+     *out = NULL;
+-    if (!isfinite(d) || d < 0 || !isfinite(y) || !isfinite(a) || !isfinite(b) || !isfinite(c) ||
++    if (!isfinite(d) || (d < 0 && !(k == linear && d == -1)) || !isfinite(y) || !isfinite(a) || !isfinite(b) || !isfinite(c) ||
+         ((k == speed || k == wave) && a <= 0) || (k == discrete && (a < 0 || a > d)) ||
+         (k == range_wave && (a >= y || b <= 0 || (c != 0 && c != 1))) ||
+         (k == accel && (a < 0 || b < 0 || a+b > 1)) || (k == parabola && !b)) return E_INVALIDARG;
+@@ -192,14 +206,33 @@
+     t->iface.lpVtbl = &tr_vt; t->refs = 1;
+     t->kind = k; t->duration = d; t->target = y; t->a = a; t->b = b; t->c = c;
+     t->ip = ip; retain(ip);
++    /* 真机 1461 到 1463：线性 -1 可创建，未问到自然时长。 */
+     hr = refresh(t);
+     if (FAILED(hr)) { tr_release(&t->iface); return hr; }
+     *out = &t->iface;
+     return S_OK;
+ }
+ 
+-/* Learn IUIAnimationInterpolator 和 Create…Transition：同时解位置和导数。
+- * 反转、加减速和抛物线的非唯一条件及对照点见调研。 */
++/* 真机 602 到 653、1390 到 1441：按速度图面积解峰速。两段加速度
++ * 的绝对值之比为 b:a，非零初速会改变三段分界。时间归一化到 0 到 1。 */
++static void ramps(double dx, double initial, double *a, double *b, double *peak)
++{
++    double area = 1-(*a+*b)/2;
++    double disc = dx*dx - 2*area*(*a)*initial*(2*dx-initial);
++    double k, scale;
++    *peak = dx/area;
++    if (!initial || !*a || !dx || disc < 0) return;
++    k = (dx+copysign(sqrt(disc),dx))/(2*area);
++    if (!k || initial/k > 1) return;
++    scale = k-(*a)*initial;
++    if (!scale) return;
++    *a *= (k-initial)/scale;
++    *b *= k/scale;
++    *peak = k;
++}
++
++/* 真机 214 到 267、407 到 458、499 到 557、696 到 746、789 到 842：
++ * 线性、两种正弦、反转和三次均保留原式，同时解位置和导数。 */
+ static HRESULT evaluate(struct segment *s, double time, struct point *p)
+ {
+     struct transition *t = s->tr;
+@@ -227,10 +260,10 @@
+         p->x = a + h*(1+sin(phase+w*z)); p->v = h*w*cos(phase+w*z);
+         break;
+     case accel:
+-        k = dx/(1-(a+b)/2);
+-        if (u < a) { p->x = x+k*u*u/(2*a); p->v = k*u/a; }
++        ramps(dx,d*v,&a,&b,&k);
++        if (u < a) { p->x = x+d*v*u+(k-d*v)*u*u/(2*a); p->v = d*v+(k-d*v)*u/a; }
+         else if (u > 1-b) { p->x = y-k*(1-u)*(1-u)/(2*b); p->v = k*(1-u)/b; }
+-        else { p->x = x+k*(u-a/2); p->v = k; }
++        else { p->x = x+k*u+(d*v-k)*a/2; p->v = k; }
+         p->v = d ? p->v/d : 0;
+         break;
+     case reversal:
+@@ -242,8 +275,9 @@
+         p->v = d ? 6*dx*u*(1-u)/d + v*(1-u)*(1-3*u) + f*u*(3*u-2) : f;
+         break;
+     case parabola:
+-        k = d ? 2*(a*d-dx)/(d*d) : 0;
+-        p->x = y + (z-d)*(a+k*(z-d)/2); p->v = a+k*(z-d);
++        k = parabolic_accel(dx,v,a,b);
++        if (z < (d+(a-v)/k)/2) { p->x = x+z*(v+k*z/2); p->v = v+k*z; }
++        else { p->x = y+(z-d)*(a-k*(z-d)/2); p->v = a-k*(z-d); }
+         break;
+     case bezier:
+     {
+@@ -880,7 +914,7 @@
+     {
+         struct transition *t = s->tr;
+         double d;
+-        s->done = s->started = FALSE;
++        s->done = s->started = s->reset = FALSE;
+         prev = s->prev;
+         s->start = s->from ? when(s->from) : prev ? prev->end : 0;
+         if (prev && s->start < prev->start) return UI_E_TRANSITION_ECLIPSED;
+@@ -1301,6 +1335,10 @@
+             s->initial.x = v->value;
+             if (!s->tr->has_v) s->initial.v = v->velocity;
+         }
++        /* 真机 465 到 468：跨过起点，显式初值先改变了板，帧末
++         * 又回到原值时只报板更新。瞬时段没有中间取值（58 到 62）。 */
++        s->reset = !s->started && s->tr && s->tr->has_x && s->end > s->start &&
++                s->initial.x != v->value;
+         s->started = TRUE;
+         if (time >= s->end) p = s->final;
+         else check(evaluate(s,time,&p));
+@@ -1318,7 +1356,7 @@
+ {
+     struct segment *s;
+     for (s = b->head; s; s = s->next)
+-        if (s->var->writer == b && s->var->value != s->var->previous)
++        if (s->var->writer == b && (s->reset || s->var->value != s->var->previous))
+         {
+             if (result) *result = UI_ANIMATION_UPDATE_VARIABLES_CHANGED;
+             if (b->events2) INVOKE(b->events2,OnStoryboardUpdated,&b->iface2);

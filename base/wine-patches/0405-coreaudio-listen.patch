@@ -1,0 +1,168 @@
+From: Keainie contributors
+Subject: [PATCH] winecoreaudio: 监听设备和默认输入输出的变更
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/mmdevapi/unixlib.h
++++ b/dlls/mmdevapi/unixlib.h
+@@ -352,3 +352,17 @@
+     aux_message,
+     funcs_count
+ };
++
++/* ADR 0346。只给 CoreAudio 扩表，不挪别的驱动的编号。
++ * 默认接口由激活路径指定，下面两位只在验过公开 flags 后在内部传递。 */
++enum { ca_listen = funcs_count, ca_wait, ca_wake, ca_route, ca_count };
++#define CA_FOLLOW_DEFAULT 1
++#define CA_FOLLOW_VOICE 2
++
++/* 两种位数同布局，名字仍按 get_endpoint_ids 的相对偏移读。 */
++struct route_params
++{
++    UINT64 endpoints;
++    UINT count, flow, media, voice;
++    BOOL final_try, retry;
++};
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -42,6 +42,8 @@
+ #include <fcntl.h>
+ #include <fenv.h>
+ #include <unistd.h>
++#include <pthread.h>
++#include <dispatch/dispatch.h>
+ 
+ #include <CoreAudio/CoreAudio.h>
+ #include <AudioToolbox/AudioFormat.h>
+@@ -202,6 +204,61 @@
+     return ret;
+ }
+ 
++/* Apple AudioObjectAddPropertyListener。系统线程没有 Windows 线程环境，
++ * 只唤醒登记好的工作线程。监听和信号量都随固定在进程里的驱动存活。 */
++static dispatch_semaphore_t changes;
++static int pending;
++static NTSTATUS unix_route_streams(void *args);
++
++static NTSTATUS unix_wake(void *args)
++{
++    if (changes && !__atomic_exchange_n(&pending, 1, __ATOMIC_ACQ_REL))
++        dispatch_semaphore_signal(changes);
++    return STATUS_SUCCESS;
++}
++
++static OSStatus devices_changed(AudioObjectID object, UInt32 n,
++                                const AudioObjectPropertyAddress *addresses, void *context)
++{
++    unix_wake(NULL);
++    return noErr;
++}
++
++static NTSTATUS unix_listen(void *args)
++{
++    static const AudioObjectPropertySelector selectors[] =
++    {
++        kAudioHardwarePropertyDevices,
++        kAudioHardwarePropertyDefaultOutputDevice,
++        kAudioHardwarePropertyDefaultInputDevice
++    };
++    AudioObjectPropertyAddress addr = {0, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++    unsigned int i;
++
++    if (!(changes = dispatch_semaphore_create(0))) return STATUS_NO_MEMORY;
++    for (i = 0; i < ARRAY_SIZE(selectors); ++i)
++    {
++        addr.mSelector = selectors[i];
++        if (AudioObjectAddPropertyListener(kAudioObjectSystemObject, &addr, devices_changed, NULL))
++        {
++            while (i)
++            {
++                addr.mSelector = selectors[--i];
++                AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &addr, devices_changed, NULL);
++            }
++            return STATUS_UNSUCCESSFUL;
++        }
++    }
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS unix_wait(void *args)
++{
++    dispatch_semaphore_wait(changes, DISPATCH_TIME_FOREVER);
++    __atomic_exchange_n(&pending, 0, __ATOMIC_ACQ_REL);
++    return STATUS_SUCCESS;
++}
++
+ static NTSTATUS unix_process_attach(void *args)
+ {
+ #ifdef _WIN64
+@@ -241,7 +298,8 @@
+     UniChar *ptr;
+ 
+     params->num = 0;
+-    params->default_idx = 0;
++    /* OnDefaultDeviceChanged 允许没有默认端点，不能拿第一个冒充。 */
++    params->default_idx = UINT_MAX;
+ 
+     addr.mScope = kAudioObjectPropertyScopeGlobal;
+     addr.mElement = kAudioObjectPropertyElementMain;
+@@ -268,6 +326,11 @@
+     }
+ 
+     num_devices = devsize / sizeof(AudioDeviceID);
++    if (!num_devices)
++    {
++        params->result = S_OK;
++        return STATUS_SUCCESS;
++    }
+     devices = malloc(devsize);
+     info = malloc(num_devices * sizeof(*info));
+     if(!devices || !info){
+@@ -286,6 +349,8 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    /* 两次查询之间可能拔了设备，按实际返回的字节数。 */
++    num_devices = devsize / sizeof(AudioDeviceID);
+     addr.mScope = get_scope(params->flow);
+     addr.mElement = 0;
+ 
+@@ -305,6 +370,7 @@
+         size = sizeof(CFStringRef);
+         sc = AudioObjectGetPropertyData(devices[i], &addr, 0, NULL, &size, &info[params->num].uid);
+         if(sc != noErr){
++            CFRelease(info[params->num].name);
+             WARN("Unable to get UID property for device %u: %x\n",
+                  (unsigned int)devices[i], (int)sc);
+             continue;
+@@ -1835,9 +1901,13 @@
+     unix_midi_in_message,
+     unix_midi_notify_wait,
+     unix_not_implemented,
++    unix_listen,
++    unix_wait,
++    unix_wake,
++    unix_route_streams,
+ };
+ 
+-C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == funcs_count);
++C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == ca_count);
+ 
+ #ifdef _WIN64
+ 
+@@ -2291,8 +2361,12 @@
+     unix_wow64_midi_in_message,
+     unix_wow64_midi_notify_wait,
+     unix_not_implemented,
++    unix_listen,
++    unix_wait,
++    unix_wake,
++    unix_route_streams,
+ };
+ 
+-C_ASSERT(ARRAYSIZE(__wine_unix_call_wow64_funcs) == funcs_count);
++C_ASSERT(ARRAYSIZE(__wine_unix_call_wow64_funcs) == ca_count);
+ 
+ #endif /* _WIN64 */

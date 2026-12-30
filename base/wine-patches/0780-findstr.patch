@@ -1,0 +1,626 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。findstr 行边界、行号、反选、递归、目录、文件和词表、字面量及正则字符类。
+
+--- a/programs/findstr/main.c
++++ b/programs/findstr/main.c
+@@ -47,136 +47,275 @@
+     return wprintf(msg_buffer);
+ }
+ 
++/* 微软 findstr /s、FindFirstFileW。展开最后一段通配符，只记名字；
++ * 读到该项才开文件，处理完立即关。递归不跟目录重解析点。 */
++static struct findstr_file *last_file;
++static BOOL recursive;
++
+ static BOOL add_file(struct findstr_file **head, const WCHAR *path)
+ {
+-    struct findstr_file **ptr, *new_file;
++    struct findstr_file *entry = calloc(1, sizeof(*entry));
++    if (!entry) return FALSE;
++    if (path && !(entry->path = wcsdup(path))) { free(entry); return FALSE; }
++    if (last_file) last_file->next = entry;
++    else *head = entry;
++    last_file = entry;
++    return TRUE;
++}
++
++static BOOL expand_files(struct findstr_file **head, const WCHAR *pattern, unsigned int depth)
++{
++    const WCHAR *mask = pattern + wcslen(pattern);
++    WIN32_FIND_DATAW data;
++    WCHAR *path;
++    HANDLE h;
++    size_t prefix, length;
++    BOOL ok = TRUE;
++
++    if (!recursive && !wcspbrk(pattern, L"*?")) return add_file(head, pattern);
++    if (depth > 256) return FALSE;
++    while (mask != pattern && mask[-1] != '\\' && mask[-1] != '/' && mask[-1] != ':') mask--;
++    prefix = mask - pattern;
++    length = wcslen(pattern);
++    if (!*mask || length > 32767 || !(path = malloc((length + MAX_PATH + 2) * sizeof(WCHAR)))) return FALSE;
++    memcpy(path, pattern, prefix * sizeof(WCHAR));
++    h = FindFirstFileW(pattern, &data);
++    if (h != INVALID_HANDLE_VALUE)
++    {
++        do
++        {
++            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++            wcscpy(path + prefix, data.cFileName);
++            ok = add_file(head, path);
++        } while (ok && FindNextFileW(h, &data));
++        FindClose(h);
++    }
++    if (recursive && ok)
++    {
++        wcscpy(path + prefix, L"*");
++        h = FindFirstFileW(path, &data);
++        if (h != INVALID_HANDLE_VALUE)
++        {
++            do
++            {
++                if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
++                    (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++                    !wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++                wcscpy(path + prefix, data.cFileName);
++                wcscat(path, L"\\");
++                wcscat(path, mask);
++                ok = expand_files(head, path, depth+1);
++            } while (ok && FindNextFileW(h, &data));
++            FindClose(h);
++        }
++    }
++    free(path);
++    return ok;
++}
++
++/* 微软 findstr /d:dir1;dir2。只给相对文件名拼上目录，不更改进程的当前目录。 */
++static const WCHAR *directories;
++
++static BOOL search_files(struct findstr_file **files, const WCHAR *pattern)
++{
++    const WCHAR *dir = directories;
++    size_t len = wcslen(pattern);
++
++    if (!dir) return expand_files(files, pattern, 0);
++    if (!len || *pattern == '\\' || *pattern == '/' || wcschr(pattern, ':')) return FALSE;
++    while (*dir)
++    {
++        size_t n = wcscspn(dir, L";");
++        WCHAR *full;
++        BOOL ok;
++
++        if (!n || n+len+1 > 32767 || !(full = malloc((n+len+2)*sizeof(WCHAR)))) return FALSE;
++        memcpy(full, dir, n*sizeof(WCHAR));
++        dir += n;
++        if (*dir) dir++;
++        if (full[n-1] != '\\' && full[n-1] != '/') full[n++] = '\\';
++        wcscpy(full+n, pattern);
++        ok = expand_files(files, full, 0);
++        free(full);
++        if (!ok) return FALSE;
++    }
++    return TRUE;
++}
++
++/* 微软 WriteConsoleW、WideCharToMultiByte。控制台用宽字符。重定向时整行有
++ * 文件名前缀的统一写 UTF-8，免得路径是 OEM、内容却是 UTF-8。/m 只写 OEM 文件名。 */
++static BOOL write_wide(const WCHAR *text, UINT cp)
++{
++    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    DWORD mode, written;
++    size_t left = wcslen(text);
++    BOOL console = GetConsoleMode(out, &mode);
++
++    while (left)
++    {
++        DWORD n = left > 1024 ? 1024 : left;
++        if (left > n && IS_HIGH_SURROGATE(text[n-1])) n--;
++        if (console)
++        {
++            if (!WriteConsoleW(out, text, n, &written, NULL) || !written) return FALSE;
++            n = written;
++        }
++        else
++        {
++            char buf[4096];
++            int len = WideCharToMultiByte(cp, 0, text, n, buf, sizeof(buf), NULL, NULL);
++            if (!len || fwrite(buf, 1, len, stdout) != (size_t)len) return FALSE;
++        }
++        left -= n;
++        text += n;
++    }
++    return TRUE;
++}
++
++static BOOL add_string(struct findstr_string **head, const WCHAR *string)
++{
++    struct findstr_string **ptr, *new_string;
++    WCHAR *str = wcsdup(string);
++
++    if (!str)
++    {
++        WINE_ERR("Out of memory.\n");
++        return FALSE;
++    }
+ 
+     ptr = head;
+     while (*ptr)
+         ptr = &((*ptr)->next);
+ 
+-    new_file = calloc(1, sizeof(*new_file));
+-    if (!new_file)
+-    {
++    new_string = calloc(1, sizeof(*new_string));
++    if (!new_string)
++    {
++        free(str);
+         WINE_ERR("Out of memory.\n");
+         return FALSE;
+     }
+ 
+-    if (!path)
+-    {
+-        new_file->file = stdin;
+-        _setmode(_fileno(stdin), _O_BINARY);
+-    }
+-    else
+-    {
+-        new_file->file = _wfopen(path, L"rb");
+-        if (!new_file->file)
+-        {
+-            findstr_error_wprintf(STRING_CANNOT_OPEN, path);
+-            return FALSE;
+-        }
+-    }
+-
+-    *ptr = new_file;
+-    return TRUE;
+-}
+-
+-static inline char *strdupWA(const WCHAR *src)
+-{
+-    char *dst = NULL;
+-    if (src)
+-    {
+-        int len = WideCharToMultiByte(GetOEMCP(), 0, src, -1, NULL, 0, NULL, NULL);
+-        if ((dst = malloc(len))) WideCharToMultiByte(GetOEMCP(), 0, src, -1, dst, len, NULL, NULL);
+-    }
+-    return dst;
+-}
+-
+-static void add_string(struct findstr_string **head, const WCHAR *string)
+-{
+-    struct findstr_string **ptr, *new_string;
+-    char *str = strdupWA(string);
+-
+-    if (!str)
+-    {
+-        WINE_ERR("Out of memory.\n");
+-        return;
+-    }
+-
+-    ptr = head;
+-    while (*ptr)
+-        ptr = &((*ptr)->next);
+-
+-    new_string = calloc(1, sizeof(*new_string));
+-    if (!new_string)
+-    {
+-        WINE_ERR("Out of memory.\n");
+-        return;
+-    }
+-
+     new_string->string = str;
+     *ptr = new_string;
+-}
+-
+-static BOOL match_substring(const char *str, const char *substr, BOOL case_sensitive)
+-{
+-    if (case_sensitive) return !!strstr(str, substr);
+-
+-    while (*str)
+-    {
+-        const char *p1 = str, *p2 = substr;
+-
+-        while (*p1 && *p2 && tolower(*p1) == tolower(*p2))
+-        {
+-            p1++;
+-            p2++;
+-        }
+-        if (!*p2) return TRUE;
+-        str++;
+-    }
+-    return FALSE;
+-}
+-
+-static inline BOOL is_op(char c, const char *regexp, UINT pos)
+-{
+-    if (!pos) return (*regexp == c);
+-    return (regexp[pos] == c && regexp[pos - 1] != '\\');
+-}
+-
+-static inline BOOL match_char(char c1, char c2, BOOL case_sensitive)
+-{
+-    if (case_sensitive) return c1 == c2;
+-    return tolower(c1) == tolower(c2);
+-}
+-
+-static BOOL match_star(char, const char *, const char *, UINT, BOOL);
+-
+-static BOOL match_here(const char *str, const char *regexp, UINT pos, BOOL case_sensitive)
+-{
+-    if (regexp[pos] == '\\' && regexp[pos + 1]) pos++;
+-    if (!regexp[pos]) return TRUE;
+-    if (is_op('*', regexp, pos + 1)) return match_star(regexp[pos], str, regexp, pos + 2, case_sensitive);
+-    if (is_op('$', regexp, pos) && !regexp[pos + 1]) return (str[0] == '\n' || (str[0] == '\r' && str[1] == '\n'));
+-    if (*str && (is_op('.', regexp, pos) || match_char(*str, regexp[pos], case_sensitive)))
+-        return match_here(str + 1, regexp, pos + 1, case_sensitive);
+-    return FALSE;
+-}
+-
+-static BOOL match_star(char c, const char *str, const char *regexp, UINT pos, BOOL case_sensitive)
+-{
+-    do { if (match_here(str, regexp, pos, case_sensitive)) return TRUE; }
+-    while (*str && (match_char(*str++, c, case_sensitive) || c == '.'));
+-    return FALSE;
+-}
+-
+-static BOOL match_regexp(const char *str, const char *regexp, BOOL case_sensitive)
+-{
+-    if (strstr(regexp, "[")) FIXME("character ranges (i.e. [abc], [^a-z]) are not supported\n");
+-    if (strstr(regexp, "\\<") || strstr(regexp, "\\>")) FIXME("word position (i.e. \\< and \\>) not supported\n");
+-
+-    if (regexp[0] == '^') return match_here(str, regexp, 1, case_sensitive);
+-    do { if (match_here(str, regexp, 0, case_sensitive)) return TRUE; } while (*str++);
+-    return FALSE;
++    return TRUE;
++}
++
++/* 微软 MultiByteToWideChar。先认底座工具重定向写的 UTF-8，其余按 OEM 页。 */
++static BOOL decode(const char *line, BOOL first, WCHAR *wide)
++{
++    if (first && !strncmp(line, "\xef\xbb\xbf", 3)) line += 3;
++    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, wide, MAXSTRING) ||
++           MultiByteToWideChar(CP_OEMCP, 0, line, -1, wide, MAXSTRING);
++}
++
++/* 微软 findstr /g: 和 /f:。一行一项，搜索词和文件名里的空格也保留。
++ * 不把过长的一行拆成两条文件名。 */
++static BOOL load_lines(const WCHAR *name, struct findstr_string **patterns, struct findstr_file **files)
++{
++    char line[MAXSTRING];
++    WCHAR wide[MAXSTRING];
++    BOOL first = TRUE, ok = TRUE;
++    FILE *f = _wfopen(name, L"rb");
++    if (!f)
++    {
++        findstr_error_wprintf(STRING_CANNOT_OPEN, name);
++        return FALSE;
++    }
++    while (fgets(line, ARRAY_SIZE(line), f))
++    {
++        size_t n = strlen(line);
++        if (n == ARRAY_SIZE(line)-1 && line[n-1] != '\n') { ok = FALSE; break; }
++        while (n && (line[n-1] == '\n' || line[n-1] == '\r')) line[--n] = 0;
++        if (!decode(line, first, wide)) { ok = FALSE; break; }
++        first = FALSE;
++        if (!*wide) continue;
++        if (patterns) ok = add_string(patterns, wide);
++        else ok = search_files(files, wide);
++        if (!ok) break;
++    }
++    if (ferror(f)) ok = FALSE;
++    fclose(f);
++    return ok;
++}
++
++/* 微软 findstr。位置 i 表示从某个允许的起点匹配完前缀后，恰好走到第 i 个字。
++ * 逐项更新这一行，星号可重复走同一项，不按重复次数递归。 */
++static BOOL begin_line, end_line;
++
++static WCHAR fold(WCHAR c, BOOL sensitive)
++{
++    return sensitive ? c : towupper(c);
++}
++
++static BOOL in_class(const WCHAR *p, const WCHAR *end, WCHAR value, BOOL sensitive)
++{
++    BOOL exclude = *p == '^';
++    if (exclude) p++;
++    while (p < end)
++    {
++        WCHAR lo = fold(*p++, sensitive), hi = lo;
++        if (end - p >= 2 && *p == '-')
++        {
++            hi = fold(p[1], sensitive);
++            p += 2;
++        }
++        if (value >= lo && value <= hi) return !exclude;
++    }
++    return exclude;
++}
++
++static BOOL word(WCHAR c)
++{
++    return iswalnum(c) || c == '_';
++}
++
++static BOOL match_line(const WCHAR *s, const WCHAR *p, BOOL sensitive, BOOL regex)
++{
++    BYTE at[MAXSTRING];
++    size_t i, n = wcslen(s);
++    BOOL anchor = regex && *p == '^';
++
++    if (anchor) p++;
++    memset(at, !begin_line && !anchor, n + 1);
++    at[0] = 1;
++    while (*p)
++    {
++        WCHAR c = *p++;
++        BOOL repeat, any = regex && c == '.';
++        const WCHAR *first = NULL, *end = NULL;
++        if (regex && c == '$' && !*p) return at[n];
++        if (regex && c == '\\' && *p)
++        {
++            c = *p++;
++            if (c == '<' || c == '>')
++            {
++                for (i = 0; i <= n; i++)
++                {
++                    BOOL left = i && word(s[i-1]), right = word(s[i]);
++                    at[i] &= c == '<' ? !left && right : left && !right;
++                }
++                continue;
++            }
++        }
++        else if (regex && c == '[' && (end = wcschr(p, ']')))
++        {
++            first = p;
++            p = end+1;
++        }
++        repeat = regex && *p == '*';
++        if (repeat) p++;
++        c = fold(c, sensitive);
++        for (i = 0; i < n; i++)
++        {
++            size_t j = repeat ? i : n-1-i;
++            WCHAR v = fold(s[j], sensitive);
++            BOOL hit = any || (first ? in_class(first, end, v, sensitive) : v == c);
++            if (repeat) at[j+1] |= at[j] && hit;
++            else at[j+1] = at[j] && hit;
++        }
++        if (!repeat) at[0] = 0;
++    }
++    return end_line ? at[n] : memchr(at, 1, n+1) != NULL;
+ }
+ 
+ int __cdecl wmain(int argc, WCHAR *argv[])
+@@ -186,6 +325,7 @@
+     char line[MAXSTRING];
+     WCHAR *string, *ptr, *buffer;
+     BOOL has_string = FALSE, has_file = FALSE, case_sensitive = TRUE, regular_expression = TRUE;
++    BOOL invert = FALSE, numbered = FALSE, names = FALSE, explicit_regex = FALSE;
+     int ret = 1, i, j;
+ 
+     for (i = 0; i < argc; i++)
+@@ -217,6 +357,26 @@
+                     findstr_message(STRING_USAGE);
+                     ret = 0;
+                     goto done;
++                case 'D': case 'd':
++                    if (argv[i][j+1] != ':' || !argv[i][j+2]) { ret = 2; goto done; }
++                    directories = argv[i]+j+2;
++                    j = wcslen(argv[i])-1;
++                    break;
++                case 'G': case 'g':
++                case 'F': case 'f':
++                {
++                    BOOL patterns = argv[i][j] == 'G' || argv[i][j] == 'g';
++                    if (argv[i][j+1] != ':' || !argv[i][j+2] ||
++                        !load_lines(argv[i]+j+2, patterns ? &string_head : NULL, &file_head))
++                    {
++                        ret = 2;
++                        goto done;
++                    }
++                    if (patterns) has_string = TRUE;
++                    else has_file = TRUE;
++                    j = wcslen(argv[i])-1;
++                    break;
++                }
+                 case 'C':
+                 case 'c':
+                     if (argv[i][j + 1] == ':')
+@@ -230,21 +390,29 @@
+                             ptr++;
+                         *ptr = '\0';
+                         j = ptr - argv[i] - 1;
+-                        add_string(&string_head, string);
++                        regular_expression = explicit_regex;
++                        if (!add_string(&string_head, string)) { ret = 2; goto done; }
+                         has_string = TRUE;
+                     }
+                     break;
++                case 'S': case 's': recursive = TRUE; break;
++                case 'B': case 'b': begin_line = TRUE; break;
++                case 'E': case 'e': end_line = TRUE; break;
++                case 'X': case 'x': begin_line = end_line = TRUE; break;
++                case 'N': case 'n': numbered = TRUE; break;
++                case 'V': case 'v': invert = TRUE; break;
++                case 'M': case 'm': names = TRUE; break;
+                 case 'I':
+                 case 'i':
+                     case_sensitive = FALSE;
+                     break;
+                 case 'L':
+                 case 'l':
+-                    regular_expression = FALSE;
++                    explicit_regex = regular_expression = FALSE;
+                     break;
+                 case 'R':
+                 case 'r':
+-                    regular_expression = TRUE;
++                    explicit_regex = regular_expression = TRUE;
+                     break;
+                 default:
+                     findstr_error_wprintf(STRING_IGNORED, argv[i][j]);
+@@ -259,16 +427,15 @@
+             string = wcstok(argv[i], L" ", &buffer);
+             if (string)
+             {
+-                add_string(&string_head, string);
++                if (!add_string(&string_head, string)) { ret = 2; goto done; }
+                 has_string = TRUE;
+             }
+             while ((string = wcstok(NULL, L" ", &buffer)))
+-                add_string(&string_head, string);
++                if (!add_string(&string_head, string)) { ret = 2; goto done; }
+         }
+         else
+         {
+-            if (!add_file(&file_head, argv[i]))
+-                goto done;
++            if (!search_files(&file_head, argv[i])) { ret = 2; goto done; }
+             has_file = TRUE;
+         }
+     }
+@@ -280,45 +447,91 @@
+         goto done;
+     }
+ 
+-    if (!has_file)
+-        add_file(&file_head, NULL);
++    if (!string_head) goto done;
++    if (!has_file && !add_file(&file_head, NULL)) { ret = 2; goto done; }
+ 
+     _setmode(_fileno(stdout), _O_BINARY);
+ 
+     current_file = file_head;
+     while (current_file)
+     {
++        unsigned int lineno = 0;
++        const WCHAR *path = current_file->path;
++        DWORD mode;
++        BOOL console = GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode);
++        BOOL prefix = (file_head->next || recursive) && path;
++        if (current_file->path)
++        {
++            current_file->file = _wfopen(current_file->path, L"rb");
++            if (!current_file->file)
++            {
++                findstr_error_wprintf(STRING_CANNOT_OPEN, current_file->path);
++                current_file = current_file->next;
++                continue;
++            }
++        }
++        else
++        {
++            current_file->file = stdin;
++            _setmode(_fileno(stdin), _O_BINARY);
++        }
+         while (fgets(line, ARRAY_SIZE(line), current_file->file))
+         {
+-            current_string = string_head;
+-            while (current_string)
+-            {
+-                BOOL match;
+-
+-                if (regular_expression)
+-                    match = match_regexp(line, current_string->string, case_sensitive);
+-                else
+-                    match = match_substring(line, current_string->string, case_sensitive);
+-                if (match)
+-                {
+-                    printf("%s",line);
+-                    if (current_file->file == stdin && line[0] && line[strlen(line) - 1] != '\n')
+-                        printf("\r\n");
+-                    ret = 0;
+-                }
+-                current_string = current_string->next;
+-            }
+-        }
++            /* 微软 findstr。先对整行合并所有表达式，再取反；一行最多输出一次。
++             * 比较时摘掉 CRLF，写回时恢复文件原来的换行。 */
++            size_t len = strlen(line), end = len;
++            BOOL match = FALSE;
++            char saved;
++            WCHAR wide[MAXSTRING];
++
++            lineno++;
++            if (end && line[end-1] == '\n') end--;
++            if (end && line[end-1] == '\r') end--;
++            saved = line[end];
++            line[end] = 0;
++            {
++                if (!decode(line, lineno == 1, wide)) continue;
++                for (current_string = string_head; current_string && !match; current_string = current_string->next)
++                    match = match_line(wide, current_string->string, case_sensitive, regular_expression);
++            }
++            line[end] = saved;
++            if (!!match == !!invert) continue;
++            ret = 0;
++            if (names && path)
++            {
++                if (!write_wide(path, CP_OEMCP) || !write_wide(L"\r\n", CP_OEMCP)) ret = 2;
++                break;
++            }
++            if (prefix && (!write_wide(path, CP_UTF8) || !write_wide(L":", CP_UTF8))) { ret = 2; break; }
++            if (numbered)
++            {
++                WCHAR num[32];
++                swprintf(num, ARRAY_SIZE(num), L"%u:", lineno);
++                if (!write_wide(num, CP_UTF8)) { ret = 2; break; }
++            }
++            if (console || prefix)
++            {
++                const WCHAR *ending = L"";
++                if (len > end)
++                    ending = console || len-end == 2 ? L"\r\n" : saved == '\r' ? L"\r" : L"\n";
++                if (!write_wide(wide, CP_UTF8) || !write_wide(ending, CP_UTF8)) { ret = 2; break; }
++            }
++            else if (fwrite(line, 1, len, stdout) != len) { ret = 2; break; }
++            if (current_file->file == stdin && len && line[len-1] != '\n' &&
++                !write_wide(L"\r\n", CP_UTF8)) { ret = 2; break; }
++        }
++        if (current_file->file != stdin) fclose(current_file->file);
++        if (ret == 2) break;
+         current_file = current_file->next;
+     }
++    if (fflush(stdout)) ret = 2;
+ 
+ done:
+     current_file = file_head;
+     while (current_file)
+     {
+         next_file = current_file->next;
+-        if (current_file->file != stdin)
+-            fclose(current_file->file);
++        free(current_file->path);
+         free(current_file);
+         current_file = next_file;
+     }
+@@ -327,6 +540,7 @@
+     while (current_string)
+     {
+         next_string = current_string->next;
++        free((void *)current_string->string);
+         free(current_string);
+         current_string = next_string;
+     }
+--- a/programs/findstr/findstr.h
++++ b/programs/findstr/findstr.h
+@@ -27,12 +27,13 @@
+ 
+ struct findstr_string
+ {
+-    const char *string;
++    const WCHAR *string;
+     struct findstr_string *next;
+ };
+ 
+ struct findstr_file
+ {
+     FILE *file;
++    WCHAR *path;
+     struct findstr_file *next;
+ };

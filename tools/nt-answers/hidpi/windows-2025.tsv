@@ -1,0 +1,150 @@
+HiDpi/0_start	ctx=1
+HiDpi/0_view0	ctx=1 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_ctx1	old=1 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/0_view1	ctx=1 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_view6	ctx=1 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_ctx2	old=1 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/0_view2	ctx=2 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_view7	ctx=1 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_ctx3	old=1 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/0_view3	ctx=3 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_view8	ctx=1 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_ctx4	old=1 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/0_view4	ctx=4 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_view9	ctx=1 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_ctx5	old=1 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/0_view5	ctx=5 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_view10	ctx=1 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/0_changes	0
+HiDpi/0_set3	api=3 ret=00000001 error=57005 ctx=4
+HiDpi/for96	frame=4 cap=23 menu=20 rect=1,-8,-51,408,308 spi=1,22,19,-12
+HiDpi/for120	frame=4 cap=29 menu=25 rect=1,-9,-63,409,309 spi=1,28,24,-15
+HiDpi/for144	frame=5 cap=34 menu=30 rect=1,-11,-75,411,311 spi=1,33,29,-18
+HiDpi/for168	frame=5 cap=40 menu=34 rect=1,-12,-86,412,312 spi=1,39,33,-21
+HiDpi/for192	frame=5 cap=45 menu=39 rect=1,-13,-97,413,313 spi=1,44,38,-24
+HiDpi/1_start	ctx=1
+HiDpi/1_set0	api=1 ret=00000001 error=57005 ctx=2
+HiDpi/1_view0	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_set1	api=2 ret=80070005 error=5 ctx=2
+HiDpi/1_set2	api=3 ret=00000000 error=5 ctx=2
+HiDpi/1_ctx1	old=2 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/1_view1	ctx=1 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_view6	ctx=2 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_ctx2	old=2 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/1_view2	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_view7	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_ctx3	old=2 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/1_view3	ctx=3 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_view8	ctx=2 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_ctx4	old=2 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/1_view4	ctx=4 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_view9	ctx=2 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_ctx5	old=2 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/1_view5	ctx=5 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_view10	ctx=2 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/1_changes	0
+HiDpi/2_start	ctx=1
+HiDpi/2_set0	api=2 ret=00000000 error=57005 ctx=3
+HiDpi/2_view0	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_set1	api=3 ret=00000000 error=5 ctx=3
+HiDpi/2_set2	api=1 ret=00000001 error=57005 ctx=3
+HiDpi/2_ctx1	old=3 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/2_view1	ctx=1 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_view6	ctx=3 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_ctx2	old=3 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/2_view2	ctx=2 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_view7	ctx=3 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_ctx3	old=3 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/2_view3	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_view8	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_ctx4	old=3 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/2_view4	ctx=4 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_view9	ctx=3 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_ctx5	old=3 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/2_view5	ctx=5 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_view10	ctx=3 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/2_changes	0
+HiDpi/3_start	ctx=1
+HiDpi/3_set0	api=3 ret=00000001 error=57005 ctx=4
+HiDpi/3_view0	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_set1	api=1 ret=00000001 error=57005 ctx=4
+HiDpi/3_set2	api=2 ret=80070005 error=5 ctx=4
+HiDpi/3_ctx1	old=4 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/3_view1	ctx=1 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_view6	ctx=4 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_ctx2	old=4 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/3_view2	ctx=2 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_view7	ctx=4 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_ctx3	old=4 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/3_view3	ctx=3 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_view8	ctx=4 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_ctx4	old=4 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/3_view4	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_view9	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_ctx5	old=4 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/3_view5	ctx=5 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_view10	ctx=4 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/3_changes	0
+HiDpi/4_start	ctx=1
+HiDpi/4_set0	api=1 ret=00000001 error=57005 ctx=2
+HiDpi/4_view0	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_set1	api=2 ret=80070005 error=5 ctx=2
+HiDpi/4_set2	api=3 ret=00000000 error=5 ctx=2
+HiDpi/4_ctx1	old=2 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/4_view1	ctx=1 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_view6	ctx=2 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_ctx2	old=2 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/4_view2	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_view7	ctx=2 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_ctx3	old=2 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/4_view3	ctx=3 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_view8	ctx=2 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_ctx4	old=2 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/4_view4	ctx=4 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_view9	ctx=2 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_ctx5	old=2 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/4_view5	ctx=5 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_view10	ctx=2 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/4_changes	0
+HiDpi/5_start	ctx=1
+HiDpi/5_set0	api=2 ret=00000000 error=57005 ctx=3
+HiDpi/5_view0	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_set1	api=3 ret=00000000 error=5 ctx=3
+HiDpi/5_set2	api=1 ret=00000001 error=57005 ctx=3
+HiDpi/5_ctx1	old=3 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/5_view1	ctx=1 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_view6	ctx=3 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_ctx2	old=3 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/5_view2	ctx=2 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_view7	ctx=3 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_ctx3	old=3 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/5_view3	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_view8	ctx=3 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_ctx4	old=3 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/5_view4	ctx=4 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_view9	ctx=3 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_ctx5	old=3 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/5_view5	ctx=5 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_view10	ctx=3 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/5_changes	0
+HiDpi/6_start	ctx=1
+HiDpi/6_set0	api=3 ret=00000001 error=57005 ctx=4
+HiDpi/6_view0	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_set1	api=1 ret=00000001 error=57005 ctx=4
+HiDpi/6_set2	api=2 ret=80070005 error=5 ctx=4
+HiDpi/6_ctx1	old=4 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/6_view1	ctx=1 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_view6	ctx=4 win=1 proc=1 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_ctx2	old=4 aware=1 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/6_view2	ctx=2 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_view7	ctx=4 win=2 proc=2 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_ctx3	old=4 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/6_view3	ctx=3 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_view8	ctx=4 win=3 proc=3 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_ctx4	old=4 aware=2 dpi=0 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/6_view4	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_view9	ctx=4 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_ctx5	old=4 aware=0 dpi=96 toPhysical=1,110,130 toLogical=1,110,130
+HiDpi/6_view5	ctx=5 win=4 proc=4 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_view10	ctx=4 win=5 proc=5 sys=96 dpi=96 mon=96,96 mode=96 caps=96,96 rect=100,120,500,420 client=400,300 pt=103,125 map=103,125
+HiDpi/6_changes	0

@@ -88,14 +88,46 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             control::FSCTL_PIPE_LISTEN if end.is_server() => {
                 done(self.request(file, a).map(|request| self.pipes.listen(end, request, is_synchronous(file))))
             }
-            control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).map(|request| {
+            control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).and_then(|request| {
+                // Wait/flush_disconnect：异步不等。同步要在拿实例锁、换 fd 以前等（flush_disconnect_sync）。
+                if is_synchronous(file) {
+                    end.before_disconnect(request.iosb)?;
+                }
                 let status = self.pipes.disconnect(end);
                 wait::changed();
-                request.finish(status, 0)
+                Ok(request.finish(status, 0))
             })),
+            // 只接有答卷的管道种类。带完成例程的先沿用原入口，待问真机。
+            control::FSCTL_PIPE_PEEK if end.shape().message && !is_synchronous(file) && a.get(2) == 0 => {
+                done(self.peek_pipe_message(file, access, a))
+            }
             control::FSCTL_PIPE_TRANSCEIVE => done(self.transceive(file, end, access, a)),
             control::FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE => done(self.connection_attribute(file, end, a)),
             _ => None,
+        }
+    }
+
+    /// Server 2025 Pipes/raw_peek_*（两种位数）：异步消息管道即使按字节读，也答 PENDING。
+    /// 返回前已经给了最终状态和长度。同步的 bytes_across_peek 直接答成功，异步字节管道另问。
+    fn peek_pipe_message(&self, file: &Pipe, access: u32, a: &Arguments) -> Result<Status, Status> {
+        // NtFsControlFile/pipe_peek_writer：无读权限连状态块也不动。
+        if access & file::FILE_READ_DATA == 0 {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let mut request = self.request(file, a)?;
+        match control::peek(file, &self.memory, request.iosb, a.get(8), a.u32(9)) {
+            Answer::Untouched(status) => Err(status),
+            Answer::Written(status @ (Status::SUCCESS | Status::BUFFER_OVERFLOW), count) => {
+                // 文档 NtFsControlFile、I/O Completion Ports。先放开管道读锁，再写回、通知一次。
+                let pending = request.wait();
+                request.finish(status, count);
+                Ok(pending)
+            }
+            Answer::Written(status, count) => {
+                // pipe_peek_short、pipe_peek_broken 等错误沿用原来的当场写回答法。
+                crate::request::put_block(request.iosb, status, count);
+                Ok(status)
+            }
         }
     }
 
@@ -200,6 +232,10 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         let query = || {
             let file = pipe::query_target(&self.handles, &self.memory, call)?;
             let Some(end) = file.storage().pipe() else {
+                // piperoot.c 的 device_class_23、root_class_24：管道设备和根都不是一端。
+                if file.storage().pipe_root().is_some() {
+                    return Err(Status::INVALID_PARAMETER);
+                }
                 let status = file.storage().not_a_pipe();
                 if status == Status::INVALID_PARAMETER {
                     // 盘上的 IO_STATUS_BLOCK 也写（tools/nt-answers/chromium/pipeinfo.c 的 PI/disk、folder，对 nul）；
@@ -215,7 +251,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 pipe::FILE_PIPE_INFORMATION => end.mode().bytes().to_vec(),
                 _ => {
                     let readable = end.peek(0, 0).map_or(0, |seen| seen.available);
-                    end.shape().local(end.is_server(), end.instances(), readable, end.state()).to_vec()
+                    let unread = end.unread_by_peer();
+                    end.shape().local(end.is_server(), end.instances(), readable, unread, end.state()).to_vec()
                 }
             })
         };
@@ -265,3 +302,73 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         status
     }
 }
+
+/// Server 2025 两种位数的 Pipes/anon_read_3、anon_write_3、full_shape、full_shape_other。
+/// 从第 24 类入口核对整份回答、状态块和缓冲区末尾。两边各写各的，查余量不取走数据。
+#[cfg(test)]
+#[test]
+fn byte_pipe_write_quota() -> Result<(), Status> {
+    use objects::tests::{Alone, TestHost};
+    let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+    let name = crate::pipes::nameless();
+    let create = pipe::Create {
+        access: 0xc010_0000,
+        share: 3,
+        disposition: 3,
+        options: 0x20,
+        pipe_type: 0,
+        read_mode: 0,
+        completion: 0,
+        most: 1,
+        inbound: 4096,
+        outbound: 4096,
+        timeout: Some(-500_000),
+    };
+    let open = pipe::check(&create)?;
+    let (server, _) = calls.pipes.create(&name, &create, open)?;
+    let server = Arc::new(server);
+    let client = Arc::new(calls.pipes.open(&name, open)?);
+    let s = calls.handles.insert(Object::File(server.clone()), file::FILE_READ_ATTRIBUTES);
+    let c = calls.handles.insert(Object::File(client.clone()), file::FILE_READ_ATTRIBUTES);
+    let check = |handle: Handle, readable, room, side| {
+        let mut io = [u64::MAX; 2];
+        let mut words = [u32::MAX; 11];
+        let args = [handle as u64, io.as_mut_ptr() as u64, words.as_mut_ptr() as u64, 40, 24];
+        assert_eq!(calls.query_file(&Arguments::over(&args)), Status::SUCCESS);
+        assert_eq!(io, [0, 40]);
+        assert_eq!(words, [0, 2, 1, 1, 4096, readable, 4096, room, 3, side, u32::MAX]);
+    };
+    check(s, 0, 4096, 1);
+    check(c, 0, 4096, 0);
+    client.storage().write_here(b"abc".as_ptr() as u64, 3)?;
+    check(s, 3, 4096, 1);
+    check(c, 0, 4093, 0);
+    let mut data = [0u8; 3];
+    assert_eq!(server.storage().read_here(data.as_mut_ptr() as u64, 3), Ok(3));
+    assert_eq!(&data, b"abc");
+    check(c, 0, 4096, 0);
+    let block = [b'z'; 4000];
+    server.storage().write_here(block.as_ptr() as u64, 4000)?;
+    // Pipes/full_waits：第二笔在查第 24 类时还挂着，不能在查的这条线程上同步等它。
+    let mut io = [u64::MAX; 2];
+    let request = Request::new(io.as_mut_ptr() as u64, 0, server.completion().clone(), server.signal().clone());
+    let writer = server.storage().pipe().ok_or(Status::INVALID_HANDLE)?;
+    assert_eq!(writer.write(block.as_ptr() as u64, 4000, request, false), Status::PENDING);
+    check(s, 0, 0, 1);
+    check(c, 8000, 4096, 0);
+    let mut read = [0u8; 8000];
+    assert_eq!(client.storage().read_here(read.as_mut_ptr() as u64, 8000), Ok(8000));
+    assert_eq!(read, [b'z'; 8000]);
+    let start = std::time::Instant::now();
+    while !server.signal().is_set() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // request::put_block 只写四字节的 NTSTATUS，旁边四字节仍是哨兵。
+    assert_eq!(io, [0xffff_ffff_0000_0000, 4000]);
+    check(s, 0, 4096, 1);
+    Ok(())
+}
+
+#[cfg(test)]
+mod order;

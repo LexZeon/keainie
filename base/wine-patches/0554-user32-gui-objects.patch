@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] user32：GetGuiResources 查询本进程的 GDI 和 USER 句柄
+License: LGPL-2.1-or-later
+
+微软 GetGuiResources。0、1 查当前数，2、4 查峰值，-2 是 GR_GLOBAL。
+按进程号核对真句柄，查别的进程仍报未实现。
+
+--- a/dlls/user32/resource.c
++++ b/dlls/user32/resource.c
+@@ -228,13 +228,19 @@
+  */
+ DWORD WINAPI GetGuiResources( HANDLE hProcess, DWORD uiFlags )
+ {
+-    static BOOL warn = TRUE;
+-
+-    if (warn) {
+-        FIXME("(%p,%lx): stub\n",hProcess,uiFlags);
+-       warn = FALSE;
++    /* 微软 GetGuiResources、GetProcessId：真句柄要有查询权限。全会话和别的进程
++     * 还不能查，不能拿自己的数冒充。子号和底座的 call_one_param 约定。 */
++    if (uiFlags != 0 && uiFlags != 1 && uiFlags != 2 && uiFlags != 4) goto unsupported;
++    if (hProcess == (HANDLE)-2) goto unsupported;
++    if (hProcess != GetCurrentProcess())
++    {
++        DWORD pid = GetProcessId( hProcess );
++        if (!pid) return 0;
++        if (pid != GetCurrentProcessId()) goto unsupported;
+     }
++    return NtUserCallOneParam( uiFlags, 0x4b4e0003 );
+ 
++unsupported:
+     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return 0;
+ }

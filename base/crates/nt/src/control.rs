@@ -97,7 +97,7 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
                 return Untouched(Status::ACCESS_VIOLATION);
             }
             match call.code {
-                FSCTL_PIPE_PEEK => peek(file.storage(), file.storage().listening(), memory, call),
+                FSCTL_PIPE_PEEK => peek(&file, memory, call.io_status_block, call.output, call.output_length),
                 // 不认得的（/pipe_unknown_code）
                 _ => Written(Status::NOT_SUPPORTED, 0),
             }
@@ -140,22 +140,38 @@ pub fn reparse_fits(whole: &[u8], room: u32) -> Result<(usize, Status), Status> 
     Ok((fits, if fits < whole.len() { Status::BUFFER_OVERFLOW } else { Status::SUCCESS }))
 }
 
-fn peek(storage: &impl Storage, listening: bool, memory: &impl Memory, call: Control) -> Answer {
+/// FSCTL_PIPE_PEEK。调用方先核读权限和状态块。异步请求也用已经查到的文件，
+/// 让取数、写状态块和通知始终对着同一端（文档「NtFsControlFile」）。
+pub fn peek(
+    file: &crate::file::File<impl Storage>,
+    memory: &impl Memory,
+    iosb: u64,
+    output: u64,
+    output_length: u32,
+) -> Answer {
+    use crate::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
     use Answer::*;
+    let storage = file.storage();
     // 还没人连上的实例：没问过，照 [MS-FSCC] 答 STATUS_INVALID_PIPE_STATE
-    if listening {
+    if storage.listening() {
         return Written(Status::INVALID_PIPE_STATE, 0);
     }
     // 放不下头、没有地方（/pipe_peek_short、/pipe_peek_null_buffer）
-    if call.output == 0 || call.output_length < HEADER {
+    if output == 0 || output_length < HEADER {
         return Written(Status::INVALID_PARAMETER, 0);
     }
     // 放回答的地方写不了：没问过，同别的调用答 C0000005
-    if !memory.can_write(call.output, call.output_length as usize) {
+    if !memory.can_write(output, output_length as usize) {
         return Untouched(Status::ACCESS_VIOLATION);
     }
-    let room = call.output_length - HEADER;
-    let peeked = match storage.peek(call.output + u64::from(HEADER), room) {
+    let room = output_length - HEADER;
+    // Wait/peek_other、peek_while_reading：只让同步查看等。等完仍用原文件，不再按句柄号找一次。
+    if file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0 {
+        if let Err(status) = storage.before_peek(iosb) {
+            return Written(status, 0);
+        }
+    }
+    let peeked = match storage.peek(output + u64::from(HEADER), room) {
         Ok(peeked) => peeked,
         Err(status) => return Written(status, 0),
     };
@@ -169,7 +185,7 @@ fn peek(storage: &impl Storage, listening: bool, memory: &impl Memory, call: Con
     header[4..8].copy_from_slice(&peeked.available.to_le_bytes());
     header[8..12].copy_from_slice(&peeked.messages.to_le_bytes());
     header[12..].copy_from_slice(&peeked.length.to_le_bytes());
-    memory.write(call.output, &header);
+    memory.write(output, &header);
     // 有数据却一个字节也放不下才算放不下（/pipe_peek_header_only）；放得下一部分照样成功（/pipe_peek_one_byte）。
     // 一条条的，头一条没放完也算（Pipes/raw_peek_part）
     let status = if peeked.available > 0 && room == 0 || peeked.length > peeked.copied {

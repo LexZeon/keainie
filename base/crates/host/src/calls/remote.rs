@@ -65,7 +65,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let run = || {
             let parcel = Parcel::pack(kinds, &values, &self.memory)?;
             let there = base_nt::process::mac_from_id(thread.process());
-            let outcome = elsewhere.run_in(there, name, &parcel, false)?;
+            let outcome = elsewhere.run_in(there, name, &parcel, base_nt::duplicate::ReplyWait::Quick)?;
             parcel.settle(outcome.answers, &self.memory)?;
             Ok(outcome.status)
         };

@@ -837,6 +837,14 @@
 "cli.help.env.share" = "  keainie env share <环境> <Mac 文件夹> [盘符] [--json]\n                                          把选定的文件夹作为可读写的 Windows 盘符，默认从 G: 选空盘，可选 G: 到 Y:。\n";
 /* 无参数 */
 "cli.help.env.unshare" = "  keainie env unshare <环境> <盘符> [--json] 取消该共享，文件保留在 Mac 上。\n";
+/* env stop：帮助无参数。后六句的 %@ 分别为环境名（前三句）和程序名（后三句）。 */
+"cli.help.env.stop" = "  keainie env stop <名字> [--json]  停止程序，保留环境。Wine 只停空闲会话。\n";
+"cli.stop.stopped" = "环境 %@ 已停止";
+"cli.stop.absent" = "没有环境 %@，没有改动";
+"cli.stop.mismatch" = "配置中的环境名与 %@ 不符。";
+"cli.stop.refused" = "%@ 拒绝退出，请先保存并关闭它。";
+"cli.stop.silent" = "%@ 没有响应，请稍后重试。";
+"cli.stop.open" = "%@ 还在运行，请先保存并关闭它。";
 /* 无参数 */
 "cli.help.env.delete" = "  keainie env delete <名字> [--force] [--launchers] [--json]\n                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；\n                                          运行时不可用、没法确认程序都停了时要加 --force\n";
 /* 无参数 */
@@ -1191,6 +1199,7 @@
 "wine.install.runtime_in_use" = "环境 %1$@ 还在用运行时 %2$@：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境";
 "wine.install.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）";
 "wine.install.download_failed" = "下载 %1$@ 失败（curl 退出码 %2$@）";
+"wine.install.download_progress" = "%1$@ 已下载 %2$@%%";
 "wine.install.download_cut" = "下载 %1$@ 断在半路（curl 退出码 %2$@）。下到的 %3$@ MB 留着，再来一次会接着下";
 "wine.install.no_file_name" = "下载地址里没有文件名";
 "wine.install.cleanup_failed" = "清理 %@ 失败";
@@ -1434,3 +1443,49 @@
 "cli.action.registry.import_failed" = "Wine 的 reg import 没导入成功（退出码 %1$@），日志：%2$@";
 /* %@ 为 plan.env */
 "cli.action.registry.imported" = "已导入到环境 %@";
+
+"wine.cache.create" = "创建文件夹 %1$@ 失败：%2$@";
+"wine.cache.write" = "写入 %1$@ 失败：%2$@";
+"wine.cache.link" = "建立硬链接 %1$@ 失败：%2$@";
+"wine.cache.copy" = "复制 %1$@ 失败：%2$@";
+"wine.cache.open" = "打开 %1$@ 失败：%2$@";
+"wine.cache.missing" = "复制后 %1$@ 里少了 %2$@ 条";
+"wine.cache.memory" = "内存不足";
+"wine.cache.empty" = "查询没有返回记录：%@";
+"run.title" = "Keainie：%@";
+"scale.percent" = "%@%%";
+"cli.size.kb" = "%@ KB";
+"cli.size.mb" = "%@ MB";
+"cli.size.gb" = "%@ GB";
+"cli.cmd.available" = "%1$@%2$@  %3$@  %4$@";
+
+"wine.start.dxmt_unsupported" = "运行时 %@ 不支持 DXMT：需要 Keainie 从 CrossOver 源码自建的 Wine（导出 macdrv_functions、支持 WINEDLLPATH_PREPEND）";
+
+/* ADR 0395 */
+"recovery.download" = "下载中断了，请检查网络后重试。";
+"recovery.space" = "磁盘空间不足，请腾出空间后重试。";
+"recovery.install" = "安装没完成，请运行 keainie doctor 检查缺了什么。";
+"recovery.exit" = "程序没有正常结束，求助时可以复制下面的诊断。";
+"recovery.component" = "运行时或组件不可用，请运行 keainie doctor 查看缺什么。";
+"recovery.arch" = "这个版本运行不了，请改用 Windows x86 或 x64 版。";
+"recovery.environment" = "读不了环境，请用 keainie env list 检查配置。";
+"recovery.update" = "启动器没更新完，请运行 keainie launcher update 重试。";
+"recovery.launcher" = "没能创建启动器，请直接打开装好的程序。";
+"recovery.list" = "清单没读全，请重新载入。";
+"recovery.check" = "请运行 keainie doctor 检查设置。";
+"recovery.copy" = "复制诊断";
+"recovery.close" = "关闭";
+"recovery.retry" = "重试";
+"recovery.choose" = "另选文件…";
+"recovery.report" = "生成诊断报告…";
+"recovery.copyFailed" = "复制失败，请手动复制这行诊断。";
+"recovery.inspect" = "运行自检";
+"recovery.envs" = "查看环境";
+"recovery.helper" = "Keainie 的命令行工具启动不了，请重新安装 Keainie。";
+"recovery.help" = "打开安装说明";
+"recovery.rosetta" = "需要 Rosetta 2，请亲自在终端运行下方命令并阅读苹果的许可协议。";
+"recovery.copyCommand" = "复制命令";
+"recovery.verify" = "文件不完整或校验未通过，请从原始来源重新下载。";
+"recovery.addons" = "下载缺少的组件";
+"recovery.file" = "打不开这个文件，请另选文件。";
+"recovery.eject" = "光盘映像没能推出，用完后请在访达里推出。";

@@ -175,9 +175,27 @@ fn create_bundle(
 
 /// 文件夹里 Keainie 建的启动器。
 pub fn list(folder: &Path) -> Vec<Launcher> {
+    // 内部逐个查找仍保留能读到的那些。显式列清单和更新才要求读全。
     let Ok(rd) = std::fs::read_dir(folder) else { return Vec::new() };
-    let mut out: Vec<Launcher> = rd
-        .flatten()
+    launchers(rd.flatten())
+}
+
+/// ADR 0395：只有还没建过目录才算空。给人看的清单和更新命令都要区分读失败。
+pub fn try_list(folder: &Path) -> Result<Vec<Launcher>> {
+    use std::io::ErrorKind::NotFound;
+    let rd = match std::fs::read_dir(folder) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == NotFound && folder.symlink_metadata().is_err_and(|err| err.kind() == NotFound) => {
+            return Ok(Vec::new())
+        }
+        Err(e) => return Err(e).with_context(|| folder.display().to_string()),
+    };
+    let entries = rd.collect::<std::io::Result<Vec<_>>>().with_context(|| folder.display().to_string())?;
+    Ok(launchers(entries.into_iter()))
+}
+
+fn launchers(entries: impl Iterator<Item = std::fs::DirEntry>) -> Vec<Launcher> {
+    let mut out: Vec<Launcher> = entries
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "app"))
         .filter_map(|app| {
@@ -206,7 +224,7 @@ pub fn list(folder: &Path) -> Vec<Launcher> {
 /// 返回更新了的启动器名字。
 pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>> {
     let mut done = Vec::new();
-    for l in list(folder) {
+    for l in try_list(folder)? {
         // 更新从旧 App 的标记取环境名，沿用新建启动器时的校验。
         if keainie_core::paths::validate_name(&l.env).is_err() {
             continue;
@@ -460,7 +478,25 @@ K={keainie}
 [ -x "$K" ] || K="$HOME/Applications/Keainie.app/Contents/Helpers/keainie"
 [ -x "$K" ] || K=/Applications/Keainie.app/Contents/Helpers/keainie
 alert() {{
-    /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' "$1" "$2" >/dev/null 2>&1
+    /usr/bin/osascript -e 'use scripting additions
+    on run argv
+        set doneTitle to item 3 of argv
+        set copyTitle to item 4 of argv
+        set reportLine to item 5 of argv
+        set helpTitle to item 6 of argv
+        if reportLine is "" or copyTitle is doneTitle then
+            if helpTitle is doneTitle then
+                display alert (item 1 of argv) message (item 2 of argv) as critical buttons {{doneTitle}} default button 1
+            else
+                set answer to display alert (item 1 of argv) message (item 2 of argv) as critical buttons {{helpTitle, doneTitle}} default button 2
+                if button returned of answer is helpTitle then open location "https://github.com/LexZeon/keainie#readme"
+            end if
+        else
+            set answer to display alert (item 1 of argv) message (item 2 of argv) as critical buttons {{copyTitle, doneTitle}} default button 2
+            if button returned of answer is copyTitle then set the clipboard to reportLine
+        end if
+    end run' "$1" "$2" {close} {copy} "${{3:-}}" {help} >/dev/null 2>&1 ||
+        /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' "$1" "$2" >/dev/null 2>&1
 }}
 if [ ! -x "$K" ]; then
     alert {cli_missing} {cli_missing_info}
@@ -472,13 +508,26 @@ app=${{0%/Contents/MacOS/*}}
 if "$K" launcher option-held 2>/dev/null; then
     /usr/bin/open -b io.github.lexzeon.keainie "$app" && exit 0
 fi
-mkdir -p "$KEAINIE_HOME/logs"
 log={log}
+# 日志都写不了就不会启动，不拿上回的错误或诊断来显示。
+if ! mkdir -p "$KEAINIE_HOME/logs" || ! ( : >>"$log" ); then
+    alert {launch_failed} {check}
+    exit 1
+fi
 # 后台作业单独一个进程组：这个脚本退出以后，程序不跟着被结束
 set -m
-( "$K" run --from-icon{folder} {env_q} {program_q}{args} >"$log" 2>&1 || alert {launch_failed} "$(tail -n 2 "$log")
+( "$K" run --from-icon{folder} {env_q} {program_q}{args} >"$log" 2>&1 || {{
+    # ADR 0395：只接受本次构建的固定前缀和短退出码，不复制日志正文。
+    prefix={prefix}
+    line=$(tail -c 160 "$log" | tail -n 1)
+    summary=
+    case "$line" in
+        "$prefix"-|"$prefix"[0-9]|"$prefix"[0-9][0-9]|"$prefix"1[0-9][0-9]|"$prefix"2[0-4][0-9]|"$prefix"25[0-5]) summary=$line ;;
+    esac
+    alert {launch_failed} "$(tail -c 4096 "$log" | tail -n 2)
 
-"{log_before}"$log"{log_after} ) </dev/null >/dev/null 2>&1 &
+"{log_before}"$log"{log_after} "$summary"
+}} ) </dev/null >/dev/null 2>&1 &
 exit 0
 "#,
         home = sh_quote(&home.root().to_string_lossy()),
@@ -489,6 +538,11 @@ exit 0
         program_q = sh_quote(program),
         cli_missing = sh_quote(&tr!("launcher.cli_missing")),
         cli_missing_info = sh_quote(&tr!("launcher.cli_missing_info")),
+        check = sh_quote(&tr!("recovery.check")),
+        help = sh_quote(&tr!("recovery.help")),
+        close = sh_quote(&tr!("recovery.close")),
+        copy = sh_quote(&tr!("recovery.copy")),
+        prefix = sh_quote(&crate::recovery::summary_prefix()),
         launch_failed = sh_quote(&tr!("launcher.launch_failed")),
         log_before = sh_quote(log_before),
         log_after = sh_quote(log_after),
@@ -654,23 +708,40 @@ printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
         std::fs::set_permissions(&k, std::fs::Permissions::from_mode(0o700)).unwrap();
         let target = Target::program("sample", "Game.exe");
         let real = launch_script(&home, &target, &k);
-        let shown = "/usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' \"$1\" \"$2\"";
-        assert_eq!(real.matches(shown).count(), 1);
+        let (_, after) = real.split_once("alert() {").unwrap();
+        let (shown, _) = after.split_once("\n}").unwrap();
+        assert!(shown.contains("set the clipboard to reportLine"));
+        assert_eq!(shown.matches("/usr/bin/osascript").count(), 2);
         let script = tmp.join("launch");
-        std::fs::write(&script, real.replace(shown, r#"printf '%s\0' "$1" "$2" > "$KEAINIE_HOME/alert"; true"#))
-            .unwrap();
+        // 不调系统服务。用文件记录交给弹窗和剪贴板的三个参数。
+        let replacement = r#"
+    printf '%s\0' "$1" "$2" "${3:-}" > "$KEAINIE_HOME/alert.tmp"
+    mv "$KEAINIE_HOME/alert.tmp" "$KEAINIE_HOME/alert""#;
+        let simulated = real.replace(shown, replacement);
+        assert!(!simulated.contains("/usr/bin/osascript"));
+        std::fs::write(&script, simulated).unwrap();
         let mut sh = Command::new("/bin/sh");
         sh.env_clear().env("HOME", &tmp).env("PATH", "/bin:/usr/bin");
-        assert!(sh.arg(&script).status().unwrap().success());
+        sh.arg(&script);
         let alert = home.root().join("alert");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while std::fs::metadata(&alert).map_or(true, |m| m.len() == 0) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
+        let line = format!("{}78", crate::recovery::summary_prefix());
+        let fake = format!("{line} /Users/秘密");
+        for (output, copied) in [("boom", ""), (&line, line.as_str()), (&fake, "")] {
+            std::fs::write(&k, format!("#!/bin/sh\necho '{}'\nexit 3\n", output)).unwrap();
+            assert!(sh.status().unwrap().success());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !alert.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let log = home.logs().join("launcher-sample.log");
+            let want = format!(
+                "{}\0{output}\n\n{}\0{copied}\0",
+                tr!("launcher.launch_failed"),
+                tr!("launcher.log_path", log.display())
+            );
+            assert_eq!(std::fs::read_to_string(&alert).unwrap(), want);
+            std::fs::remove_file(&alert).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(50));
-        let log = home.logs().join("launcher-sample.log");
-        let want = format!("{}\0boom\n\n{}\0", tr!("launcher.launch_failed"), tr!("launcher.log_path", log.display()));
-        assert_eq!(std::fs::read_to_string(&alert).unwrap(), want);
         let plist = info_plist("演示", &Target { steam_app: Some(1), ..target }, false);
         assert!(plist.contains(&format!("<string>{}</string>", xml_escape(&tr!("launcher.info_steam", "sample")))));
         std::fs::remove_dir_all(&tmp).unwrap();

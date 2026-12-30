@@ -63,7 +63,7 @@ fn goes(line: &str) -> Goes {
     let point = |x: &str, y: &str| Some((x.parse().ok()?, y.parse().ok()?));
     let mouse = |x: &str, y: &str, button| point(x, y).map_or(Goes::All, |at| Goes::Mouse(Some(at), button));
     match words.as_slice() {
-        ["key" | "text" | "say", ..] => Goes::Keys,
+        ["key" | "text" | "say" | "compose" | "commit" | "uncompose", ..] => Goes::Keys,
         // 下一次点击可能去另一个进程，先让各自的台子记住 Command。只有收到键或点击的才送 Ctrl。
         ["command" | "inactive", ..] => Goes::All,
         ["drag" | "drop", x, y, ..] => mouse(x, y, None),
@@ -105,6 +105,7 @@ where
     let mut stage = Stage::new(folder.into(), !crate::child::is_child());
     // 头一个进程还没开别的进程就先占着；子进程的窗口出来以前，交给它的就认得出是不是这个舞台的
     stage.leads();
+    super::shot::start(calls, stage.folder.clone());
     let weak = Arc::downgrade(calls);
     // 每看一次都先歇一下，读不出来的也歇：不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || loop {
@@ -248,6 +249,11 @@ fn is_there(mac: u32) -> bool {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 带头的做一行：交给该做的，别的进程答一声
     fn stage_lead(&self, stage: &mut Stage, line: &str) {
+        // shot 不能走下面串行的 stage_hand。只画图、没有窗口的进程也有份。
+        if let ["shot", path] = line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            stage.say(line, &self.stage_shot(&stage.folder, path));
+            return;
+        }
         // RegisterHotKey(NULL, …) 也能登记，没有窗口的也要问。
         let others = if line.split_whitespace().next() == Some("hotkey") {
             crate::peer::everyone()
@@ -384,7 +390,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     eprintln!("舞台：进程 {process} 还没答「{line}」，停住了？后面的都等着它");
                 }
             });
-            let outcome = elsewhere.run_in(process, NAME, &parcel, true);
+            let outcome = elsewhere.run_in(process, NAME, &parcel, base_nt::duplicate::ReplyWait::Procedure(None));
             drop(answered);
             match outcome {
                 Ok(outcome) => outcome.status.0,
@@ -432,10 +438,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let speaks = !child || self.windows.desktop_children(None).into_iter().any(|top| self.visible(u64::from(top)));
         let answer = match part {
             Part::Does if !speaks && goes(line) == Goes::All && !line.trim_start().starts_with("hotkey ") => return 1,
-            Part::Does => match line.trim_end().strip_prefix("shot ").filter(|_| child) {
-                Some(path) => self.stage_line(&format!("shot {path}.{}.bmp", std::process::id())),
-                None => self.stage_line(line),
-            },
+            Part::Does => self.stage_line(line),
             Part::Sees => {
                 if matches!(line.split_whitespace().next(), Some("drag" | "drop")) {
                     file_drop::ask(None);

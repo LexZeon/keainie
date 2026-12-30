@@ -1,0 +1,119 @@
+From: Keainie contributors
+Subject: [PATCH] 文件选择框和底座之间的请求
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -979,6 +979,7 @@
+ 	wine/irot.idl \
+ 	wine/irpcss.idl \
+ 	wine/itss.idl \
++	wine/keainie_panel.h \
+ 	wine/list.h \
+ 	wine/mfinternal.idl \
+ 	wine/mmsystem16.h \
+--- /dev/null
++++ b/include/wine/keainie_panel.h
+@@ -0,0 +1,100 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * ADR 0350。和 0420 一样只经底座的进程内消息交 UTF-16，32、64 位布局相同。 */
++#ifndef KEAINIE_PANEL_H
++#define KEAINIE_PANEL_H
++#include <stdlib.h>
++#include "winreg.h"
++
++enum { KP_OPEN=1, KP_SAVE=2, KP_FOLDER=3, KP_MULTI=4, KP_OVERWRITE=8, KP_EXIST=16,
++       KP_HIDDEN=32, KP_NOCREATE=64, KP_STRICT=128, KP_WRITABLE=256, KP_LIMIT=1048576 };
++struct kp_request {
++    DWORD op, status, flags, index, used, capacity;
++    ULONGLONG input, output;
++};
++
++static BOOL kp_enabled(void)
++{
++    WCHAR value[4];
++    DWORD size = sizeof(value);
++    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Wine\\Mac Driver", L"MacFilePanels",
++                        RRF_RT_REG_SZ, NULL, value, &size) ||
++           ((value[0] != 'n' && value[0] != 'N') || value[1]);
++}
++
++static BOOL kp_add(struct kp_request *req, const WCHAR *s)
++{
++    UINT n = s ? lstrlenW(s) + 1 : 1;
++    WCHAR *buf = (WCHAR *)(ULONG_PTR)req->input;
++    if (n > KP_LIMIT - req->used) return FALSE;
++    memcpy(buf + req->used, s ? s : L"", n * sizeof(WCHAR));
++    req->used += n;
++    return TRUE;
++}
++
++static BOOL kp_init(struct kp_request *req, DWORD flags, DWORD index)
++{
++    memset(req, 0, sizeof(*req));
++    if (!kp_enabled()) return FALSE;
++    req->flags = flags;
++    req->index = index;
++    req->capacity = KP_LIMIT;
++    req->input = (ULONG_PTR)malloc(KP_LIMIT * sizeof(WCHAR));
++    return !!req->input;
++}
++
++/* 微软 EnableWindow、MsgWaitForMultipleObjectsEx、PeekMessage、SetFocus。
++ * 一次至多派发 32 条再查结果，避免消息不断到来饿死取消。只恢复自己禁用的窗口。 */
++static BOOL kp_send(struct kp_request *req)
++{
++    return PostMessageW(0, 0x4b504e4c, (WPARAM)req, sizeof(*req));
++}
++
++/* 0 沿用原对话框，2 取消，3 成功。output 的所有权交给调用方。 */
++static DWORD kp_show(struct kp_request *req, HWND owner, WCHAR **output)
++{
++    HWND focus = GetFocus(), root = owner ? GetAncestor(owner, GA_ROOT) : NULL;
++    BOOL disable = root && IsWindowEnabled(root);
++    MSG msg;
++    UINT i;
++    *output = NULL;
++    if (owner && !root) return 0;
++    req->output = (ULONG_PTR)malloc(req->capacity * sizeof(WCHAR));
++    if (!req->output) return 0;
++    if (!kp_send(req) || req->status != 1)
++    {
++        free((void *)(ULONG_PTR)req->output);
++        return 0;
++    }
++    if (disable) EnableWindow(root, FALSE);
++    while (req->status == 1)
++    {
++        req->op = 1;
++        if (owner && (!IsWindow(owner) || !IsWindow(root))) req->op = 2;
++        if (!kp_send(req) || req->op == 2) { req->status = 2; break; }
++        if (req->status != 1) break;
++        MsgWaitForMultipleObjectsEx(0, NULL, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
++        for (i = 0; i < 32 && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); ++i)
++        {
++            if (msg.message == WM_QUIT)
++            {
++                PostQuitMessage(msg.wParam);
++                req->op = 2;
++                kp_send(req);
++                req->status = 2;
++                break;
++            }
++            TranslateMessage(&msg);
++            DispatchMessageW(&msg);
++        }
++    }
++    if (disable && IsWindow(root))
++    {
++        EnableWindow(root, TRUE);
++        SetActiveWindow(root);
++        if (focus && IsWindow(focus)) SetFocus(focus);
++    }
++    if (req->status == 3) *output = (WCHAR *)(ULONG_PTR)req->output;
++    else free((void *)(ULONG_PTR)req->output);
++    return req->status;
++}
++#endif

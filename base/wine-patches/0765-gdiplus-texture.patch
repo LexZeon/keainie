@@ -1,0 +1,250 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：录制 EMF+ 时保存纹理画刷和笔里的位图、平铺模式和变换
+
+据微软 TextureBrush、Pen、Bitmap::LockBits 和 [MS-EMFPLUS] 的 EmfPlusTextureBrushData、
+EmfPlusTextureBrushOptionalData、EmfPlusImage、EmfPlusBitmap。见 docs/research/gdiptexture.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -223,6 +223,8 @@
+ extern GpStatus convert_pixels(INT width, INT height,
+     INT dst_stride, BYTE *dst_bits, PixelFormat dst_format, ColorPalette *dst_palette,
+     INT src_stride, const BYTE *src_bits, PixelFormat src_format, ColorPalette *src_palette);
++
++extern GpStatus texture_copy_pixels(const GpTexture *texture, BYTE *pixels);
+ 
+ extern PixelFormat apply_image_attributes(const GpImageAttributes *attributes, LPBYTE data,
+     UINT width, UINT height, INT stride, ColorAdjustType type, PixelFormat fmt);
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -1405,7 +1405,27 @@
+         return FALSE;
+     }
+ }
++
++/* 微软 TextureBrush(Image*, Rect, ImageAttributes*) 和 Bitmap::LockBits。
++ * 直接绘制和录制用同一块选区、同一套调色。调用方已按宽高留好整行 ARGB。 */
++GpStatus texture_copy_pixels(const GpTexture *texture, BYTE *pixels)
++{
++    GpBitmap *bitmap = (GpBitmap *)texture->image;
++    BitmapData data = {0};
++    GpStatus stat;
+ 
++    data.Stride = bitmap->width * sizeof(ARGB);
++    data.Scan0 = pixels;
++    stat = GdipBitmapLockBits(bitmap, NULL, ImageLockModeRead | ImageLockModeUserInputBuf,
++            PixelFormat32bppARGB, &data);
++    if (stat != Ok) return stat;
++    stat = GdipBitmapUnlockBits(bitmap, &data);
++    if (stat == Ok)
++        apply_image_attributes(texture->imageattributes, pixels, bitmap->width, bitmap->height,
++                data.Stride, ColorAdjustTypeBitmap, PixelFormat32bppARGB);
++    return stat;
++}
++
+ static GpStatus brush_fill_pixels(GpGraphics *graphics, GpBrush *brush,
+     DWORD *argb_pixels, GpRect *fill_area, UINT cdwStride)
+ {
+@@ -1489,7 +1509,6 @@
+         GpStatus stat;
+         int x, y;
+         GpBitmap *bitmap;
+-        int src_stride;
+         GpRect src_area;
+ 
+         if (fill->image->type != ImageTypeBitmap)
+@@ -1499,7 +1518,6 @@
+         }
+ 
+         bitmap = (GpBitmap*)fill->image;
+-        src_stride = sizeof(ARGB) * bitmap->width;
+ 
+         src_area.X = src_area.Y = 0;
+         src_area.Width = bitmap->width;
+@@ -1527,37 +1545,19 @@
+ 
+         if (stat == Ok && !fill->bitmap_bits)
+         {
+-            BitmapData lockeddata;
++            BYTE *pixels;
+ 
+-            fill->bitmap_bits = calloc(bitmap->width * bitmap->height, sizeof(ARGB));
+-            if (!fill->bitmap_bits)
+-                stat = OutOfMemory;
+-
+-            if (stat == Ok)
+-            {
+-                lockeddata.Width = bitmap->width;
+-                lockeddata.Height = bitmap->height;
+-                lockeddata.Stride = src_stride;
+-                lockeddata.PixelFormat = PixelFormat32bppARGB;
+-                lockeddata.Scan0 = fill->bitmap_bits;
+-
+-                stat = GdipBitmapLockBits(bitmap, &src_area, ImageLockModeRead|ImageLockModeUserInputBuf,
+-                    PixelFormat32bppARGB, &lockeddata);
+-            }
+-
+-            if (stat == Ok)
+-                stat = GdipBitmapUnlockBits(bitmap, &lockeddata);
+-
+-            if (stat == Ok)
+-                apply_image_attributes(fill->imageattributes, fill->bitmap_bits,
+-                    bitmap->width, bitmap->height,
+-                    src_stride, ColorAdjustTypeBitmap, lockeddata.PixelFormat);
+-
++            if ((ULONGLONG)bitmap->width * bitmap->height > INT_MAX / sizeof(ARGB))
++                return OutOfMemory;
++            pixels = calloc((SIZE_T)bitmap->width * bitmap->height, sizeof(ARGB));
++            if (!pixels) return OutOfMemory;
++            stat = texture_copy_pixels(fill, pixels);
+             if (stat != Ok)
+             {
+-                free(fill->bitmap_bits);
+-                fill->bitmap_bits = NULL;
++                free(pixels);
++                return stat;
+             }
++            fill->bitmap_bits = pixels;
+         }
+ 
+         if (stat == Ok)
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -1007,6 +1007,27 @@
+     case BrushTypeHatchFill:
+         *size = FIELD_OFFSET(EmfPlusBrush, BrushData) + sizeof(EmfPlusHatchBrushData);
+         break;
++    case BrushTypeTextureFill:
++    {
++        const GpTexture *texture = (const GpTexture *)brush;
++        const GpBitmap *bitmap = (const GpBitmap *)texture->image;
++        BOOL identity;
++        ULONGLONG pixels;
++
++        /* [MS-EMFPLUS] EmfPlusTextureBrushData 只有平铺模式、可选矩阵和图像。
++         * 边界外另指定的颜色没有地方存，保留原来的未实现结果。 */
++        if (texture->image->type != ImageTypeBitmap ||
++            (texture->imageattributes->wrap == WrapModeClamp && texture->imageattributes->outside_color))
++            return NotImplemented;
++        GdipIsMatrixIdentity(&texture->transform, &identity);
++        *size = FIELD_OFFSET(EmfPlusBrush, BrushData.texture.OptionalData)
++                + FIELD_OFFSET(EmfPlusImage, ImageData.bitmap.BitmapData);
++        if (!identity) *size += sizeof(texture->transform);
++        pixels = (ULONGLONG)bitmap->width * bitmap->height;
++        if (pixels > (INT_MAX - *size) / sizeof(ARGB)) return OutOfMemory;
++        *size += pixels * sizeof(ARGB);
++        break;
++    }
+     case BrushTypeLinearGradient:
+     {
+         BOOL ignore_xform;
+@@ -1035,7 +1056,7 @@
+     return Ok;
+ }
+ 
+-static void METAFILE_FillBrushData(GDIPCONST GpBrush *brush, EmfPlusBrush *data)
++static GpStatus METAFILE_FillBrushData(GDIPCONST GpBrush *brush, EmfPlusBrush *data)
+ {
+     data->Version = VERSION_MAGIC2;
+     data->Type = brush->bt;
+@@ -1055,6 +1076,37 @@
+         data->BrushData.hatch.ForeColor = hatch->forecol;
+         data->BrushData.hatch.BackColor = hatch->backcol;
+         break;
++    }
++    case BrushTypeTextureFill:
++    {
++        const GpTexture *texture = (const GpTexture *)brush;
++        const GpBitmap *bitmap = (const GpBitmap *)texture->image;
++        EmfPlusTextureBrushData *tile = &data->BrushData.texture;
++        BYTE *cursor = tile->OptionalData;
++        EmfPlusImage *image;
++        EmfPlusBitmap *bits;
++        BOOL identity;
++
++        /* [MS-EMFPLUS] EmfPlusTextureBrushOptionalData、EmfPlusImage 和
++         * EmfPlusBitmap。把调过色的图案写进对象，回放时再按矩阵和平铺模式取样。 */
++        tile->WrapMode = texture->imageattributes->wrap;
++        GdipIsMatrixIdentity(&texture->transform, &identity);
++        tile->BrushDataFlags = identity ? 0 : BrushDataTransform;
++        if (!identity)
++        {
++            memcpy(cursor, &texture->transform, sizeof(texture->transform));
++            cursor += sizeof(texture->transform);
++        }
++        image = (EmfPlusImage *)cursor;
++        image->Version = VERSION_MAGIC2;
++        image->Type = ImageDataTypeBitmap;
++        bits = &image->ImageData.bitmap;
++        bits->Width = bitmap->width;
++        bits->Height = bitmap->height;
++        bits->Stride = bitmap->width * sizeof(ARGB);
++        bits->PixelFormat = PixelFormat32bppARGB;
++        bits->Type = BitmapDataTypePixel;
++        return texture_copy_pixels(texture, bits->BitmapData);
+     }
+     case BrushTypeLinearGradient:
+     {
+@@ -1118,8 +1170,9 @@
+         break;
+     }
+     default:
+-        FIXME("unsupported brush type: %d\n", brush->bt);
++        return NotImplemented;
+     }
++    return Ok;
+ }
+ 
+ static void METAFILE_PrepareCustomLineCapData(GDIPCONST GpCustomLineCap *cap, DWORD *ret_cap_size,
+@@ -1260,9 +1313,14 @@
+         FIELD_OFFSET(EmfPlusObject, ObjectData) + size, (void**)&object_record);
+     if (stat != Ok) return stat;
+ 
++    stat = METAFILE_FillBrushData(brush, &object_record->ObjectData.brush);
++    if (stat != Ok)
++    {
++        METAFILE_RemoveLastRecord(metafile, &object_record->Header);
++        return stat;
++    }
+     *id = METAFILE_AddObjectId(metafile);
+     object_record->Header.Flags = *id | ObjectTypeBrush << 8;
+-    METAFILE_FillBrushData(brush, &object_record->ObjectData.brush);
+     return Ok;
+ }
+ 
+@@ -5052,14 +5110,15 @@
+ 
+     stat = METAFILE_PrepareBrushData(pen->brush, &brush_size);
+     if (stat != Ok) return stat;
++
++    if ((ULONGLONG)FIELD_OFFSET(EmfPlusObject, ObjectData.pen.data) + pen_data_size + brush_size > MAXDWORD)
++        return OutOfMemory;
+ 
+     stat = METAFILE_AllocateRecord(metafile, EmfPlusRecordTypeObject,
+             FIELD_OFFSET(EmfPlusObject, ObjectData.pen.data) + pen_data_size + brush_size,
+             (void**)&object_record);
+     if (stat != Ok) return stat;
+ 
+-    *id = METAFILE_AddObjectId(metafile);
+-    object_record->Header.Flags = *id | ObjectTypePen << 8;
+     object_record->ObjectData.pen.Version = VERSION_MAGIC2;
+     object_record->ObjectData.pen.Type = 0;
+ 
+@@ -5151,8 +5210,15 @@
+         i += custom_end_cap_size;
+     }
+ 
+-    METAFILE_FillBrushData(pen->brush,
++    stat = METAFILE_FillBrushData(pen->brush,
+             (EmfPlusBrush*)(object_record->ObjectData.pen.data + pen_data_size));
++    if (stat != Ok)
++    {
++        METAFILE_RemoveLastRecord(metafile, &object_record->Header);
++        return stat;
++    }
++    *id = METAFILE_AddObjectId(metafile);
++    object_record->Header.Flags = *id | ObjectTypePen << 8;
+     return Ok;
+ }
+ 

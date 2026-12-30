@@ -1,0 +1,118 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按原参数区间还原连续的三次子弧
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -22,6 +22,7 @@
+     BOOL begin, hollow, close;
+     geom_pt tangent0, tangent1, control0, control1;
+     BOOL curved;
++    unsigned short span, curve_start;
+ };
+ 
+ #include "raster.h"
+@@ -102,7 +103,7 @@
+         return;
+     }
+     if (begin) f->start = f->n;
+-    f->v[f->n++] = (struct geom_vertex){p, f->segment, f->flags, begin, hollow, close, {0}, {0}, {0}, {0}, FALSE};
++    f->v[f->n++] = (struct geom_vertex){p, f->segment, f->flags, begin, hollow, close, {0}, {0}, {0}, {0}, FALSE, 0, 0};
+ }
+ 
+ static void geom_line(struct geom_path *f, geom_pt p) { geom_put(f, p, FALSE, FALSE, FALSE); }
+@@ -169,6 +170,9 @@
+         end->control0 = a;
+         end->control1 = b;
+         end->curved = TRUE;
++        /* d2dgeom2 cut3、cut5：不等步长的子弧也能接回原曲线。
++         * 二分最多十层，参数区间按 1/1024 记。 */
++        end->span = 1024 >> depth;
+         end->tangent0 = gnorm(u) ? u : v;
+         end->tangent1 = gnorm(w) ? w : v;
+         if (f->n >= 2 && (f->flags & D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN))
+@@ -238,6 +242,7 @@
+             geom_split(f,geom_snap(p),geom_snap(a),geom_snap(b),geom_snap(c),0);
+         else
+             geom_split(f,p,a,b,c,0);
++        if (!f->sink && SUCCEEDED(f->hr) && f->n > start) f->v[start].curve_start = TRUE;
+         /* ellipse/0、3/widen4：从切点法线倒推，两端权重相对相邻子弦为
+          * 4/18、2/18。内部差分随步长缩放，端点直接取原控制向量的 1/18。 */
+         if (f->metric && SUCCEEDED(f->hr) && f->n > start)
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -252,6 +252,32 @@
+     return geom_side_add(s,reverse ? hi : lo,reverse ? lo : hi,NULL);
+ }
+ 
++/* d2dgeom2 cut0～5/outline、clip0～17/intersect：同一三次段连续的完整子弧
++ * 合并，交点切断的弦仍是直线。两端控制向量与各自的参数步长成正比。 */
++struct geom_arc_run
++{
++    const struct geom_vertex *first, *last;
++    unsigned int span;
++    BOOL forward;
++};
++
++static void geom_emit_arc(geom_sink *sink, struct geom_arc_run *run)
++{
++    const struct geom_vertex *a = run->first, *b = run->last;
++    geom_pt p, q, u, v;
++    D2D1_BEZIER_SEGMENT curve;
++    if (!a) return;
++    p = run->forward ? a[-1].p : a->p;
++    q = run->forward ? b->p : b[-1].p;
++    u = gsub(run->forward ? a->control0 : a->control1,p);
++    v = gsub(run->forward ? b->control1 : b->control0,q);
++    curve.point1 = gfloat(gadd(p,gmul(u,(double)run->span/a->span)));
++    curve.point2 = gfloat(gadd(q,gmul(v,(double)run->span/b->span)));
++    curve.point3 = gfloat(q);
++    ID2D1SimplifiedGeometrySink_AddBeziers(sink,&curve,1);
++    run->first = NULL;
++}
++
+ /* 左右边已按内部在右定向。逐行抵消相反的端点，剩下的区间就是水平轮廓。
+  * 由此去掉梯形间的接缝，否则二次描边会画出内部横线。 */
+ static HRESULT geom_contours(struct geom_scan *s)
+@@ -321,6 +347,7 @@
+     }
+     for (; head != SIZE_MAX; head = s->sides[head].previous_ring)
+     {
++        struct geom_arc_run run = {0};
+         size_t k = head;
+         geom_pt prev = s->sides[k].a;
+         geom_emit_chains(s,&prev);
+@@ -343,13 +370,27 @@
+                     || (!geom_order(prev,gpt(gfloat(edge->b))) && !geom_order(p,gpt(gfloat(edge->a))))))
+             {
+                 BOOL forward = !geom_order(p,gpt(gfloat(v->p)));
+-                D2D1_BEZIER_SEGMENT curve = {gfloat(forward ? v->control0 : v->control1),
+-                        gfloat(forward ? v->control1 : v->control0),q};
+-                ID2D1SimplifiedGeometrySink_AddBeziers(s->sink,&curve,1);
+-            }
+-            else ID2D1SimplifiedGeometrySink_AddLines(s->sink,&q,1);
++                if (run.first && (forward != run.forward || (forward
++                        ? v->curve_start || run.last+1 != v
++                        : run.last->curve_start || v+1 != run.last)))
++                    geom_emit_arc(s->sink,&run);
++                if (!run.first)
++                {
++                    run.first = v;
++                    run.forward = forward;
++                    run.span = 0;
++                }
++                run.last = v;
++                run.span += v->span;
++            }
++            else
++            {
++                geom_emit_arc(s->sink,&run);
++                ID2D1SimplifiedGeometrySink_AddLines(s->sink,&q,1);
++            }
+             prev = p;
+         } while (k != head);
++        geom_emit_arc(s->sink,&run);
+         ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_CLOSED);
+     }
+     geom_emit_chains(s,NULL);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 动名字的锁（[`Shared::lock_names`]）、[`super::opens`] 那一段的锁：共用的表里一个字，平常拿、放各是一次原子操作。
+//! 写文件的锁（ADR 0396）、动名字的锁（[`Shared::lock_names`]）、[`super::opens`] 那一段的锁：共用的表里一个字，平常拿、放各是一次原子操作。
 //!
 //! 用 OFD 锁（`man fcntl`）的话拿、放各进一次内核，一对 0.75 微秒（本机量过），删一个文件要两对。
 //! 那种锁好在拿着的进程没了 Mac 替它放；这里留住这一样：字里写着谁拿着，等不到的人去看那个进程的槽还锁不锁着
@@ -7,15 +7,20 @@
 //!
 //! - 低 16 位是谁拿着：槽加一，0 是没人；没有槽的（头一回占槽、512 个都满了）都算 [`SLOTLESS`]，它们先照以前那样锁住一个字节，
 //!   所以同一时刻只有一个，也看得出它还在不在。
-//! - 往上是拿过几次，每拿一次加一：看到一个没了的人、正要接过来，这中间别人接过、放过、同一个槽来了新的人，字都不一样了，接不成，从头看。
+//! - 往上 16 位是替哪个文件拿的（[`tag`]），只有写文件的用：散到一处的别的文件不该跟着它一直等。
+//! - 再往上是拿过几次，每拿一次加一：看到一个没了的人、正要接过来，这中间别人接过、放过、同一个槽来了新的人，字都不一样了，接不成，从头看。
 //! - 同一个进程的几个线程靠外面的 Mutex：字里写着自己的槽，就是自己这边没放成（那条线程没了），也接过来。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::{held_elsewhere, ofd, wait_for, Shared, GOINGS_TURN, NAMES_AT, NAMES_BYTE, SLOTS, SLOT_BYTE};
+use super::{
+    held_elsewhere, ofd, wait_for, Shared, GOINGS_TURN, NAMES_AT, NAMES_BYTE, SLOTS, SLOT_BYTE, TURNS, WRITES_AT,
+    WRITE_TURN,
+};
 
 const OWNER: u64 = 0xFFFF;
+const TAG: u64 = 0xFFFF_0000;
 const SLOTLESS: u64 = SLOTS as u64 + 1;
 const _: () = assert!(SLOTLESS < OWNER);
 
@@ -37,34 +42,50 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// 写在字里的，替哪个文件拿的。避开挑锁用的那几位，散到一把的多半也不一样
+pub(super) fn tag(id: (u64, u64)) -> u64 {
+    super::mix(id) >> 20 & TAG
+}
+/// 字里写着的是不是替别的文件拿的
+pub(super) fn other(seen: u64, tag: u64) -> bool {
+    seen & TAG != tag
+}
+
 impl Shared {
     /// 拿第 `which` 把。等过 `most` 还拿不到的 None。叫的人拿着这把锁在进程里的那一半（Mutex）。
+    pub(super) fn turn(&self, which: u64, most: Duration) -> Option<Turn<'_>> {
+        self.turn_for(which, 0, most, most).ok()
+    }
+
+    /// 同上，替 `tag` 那个文件拿：拿着的替的是别的文件，只等 `others`。拿不到的答字里写着什么。
     ///
     /// 从头等到尾都是同一次拿着的，就是拿着的人给停住了：记下来，下回还是那一次就不等了，不然它停多久，别的程序每动一次名字都要等满
-    /// `most`。只有动名字的这样，没有锁也做得了；[`GOINGS_TURN`] 那一把不拿就改坏了表，一直等
-    pub(super) fn turn(&self, which: u64, most: Duration) -> Option<Turn<'_>> {
+    /// `most`。只有动名字的、写别的文件的这样，没有锁也做得了；[`super::GOINGS_TURN`] 那一把不拿就改坏了表，一直等
+    pub(super) fn turn_for(&self, which: u64, tag: u64, most: Duration, others: Duration) -> Result<Turn<'_>, u64> {
         // 没有槽的人用的那个字节
         let byte = NAMES_BYTE + which as i64;
         let slot = self.slot.get().copied().flatten();
+        let word = self.turn_word(which);
         let held = match slot {
             Some(_) => None,
-            None => wait_for(self.raw(), byte).map(|()| Some((self.raw(), byte)))?,
+            None => match wait_for(self.raw(), byte) {
+                Some(()) => Some((self.raw(), byte)),
+                None => return Err(word.load(Ordering::Relaxed)),
+            },
         };
         let me = slot.map_or(SLOTLESS, |slot| slot as u64 + 1);
-        let word = self.names_word(which);
         // 半路不等了的，字节也要放：先装作拿着，字没写上，丢掉时换不动它
         let mut turn = Turn { word, mine: OWNER, byte: held };
         let mut seen = word.load(Ordering::Relaxed);
         let (mut started, first) = (None, seen);
-        let waited = self.waited.get(which as usize);
         for look in 0u32.. {
             // 拿着的人平常几微秒就放：先转一转、让一让，还没放的才问它在不在，隔一会儿问一次
             let gone =
                 seen & OWNER == 0 || look >= 100 && look.is_multiple_of(4) && !self.holds_on(seen & OWNER, me, byte);
             if gone {
-                turn.mine = (seen | OWNER).wrapping_add(1) | me;
+                turn.mine = (seen | TAG | OWNER).wrapping_add(1) | tag | me;
                 match word.compare_exchange(seen, turn.mine, Ordering::Acquire, Ordering::Relaxed) {
-                    Ok(_) => return Some(turn),
+                    Ok(_) => return Ok(turn),
                     Err(now) => seen = now,
                 }
                 turn.mine = OWNER;
@@ -74,25 +95,27 @@ impl Shared {
                 0..60 => std::hint::spin_loop(),
                 60..100 => std::thread::yield_now(),
                 _ => {
+                    let other = other(seen, tag);
+                    let waited = self.waited.get(which as usize).filter(|_| other || which < GOINGS_TURN);
                     if waited.is_some_and(|waited| waited.load(Ordering::Relaxed) == seen) {
-                        return None;
+                        return Err(seen);
                     }
                     let started = started.get_or_insert_with(Instant::now);
-                    if started.elapsed() > most {
+                    if started.elapsed() > if other { others } else { most } {
                         waited.filter(|_| seen == first).inspect(|waited| waited.store(seen, Ordering::Relaxed));
-                        return None;
+                        return Err(seen);
                     }
                     std::thread::sleep(Duration::from_micros(20));
                 }
             }
             seen = word.load(Ordering::Relaxed);
         }
-        None
+        Err(seen)
     }
 
     /// 槽 `slot` 以前的人没放的都放了：新占到槽的人在，等的人看不出拿着的是以前那个（在表锁里）
     pub(super) fn forget_turns(&self, slot: usize) {
-        for word in (0..=GOINGS_TURN).map(|which| self.names_word(which)) {
+        for word in (0..TURNS).map(|which| self.turn_word(which)) {
             let seen = word.load(Ordering::Relaxed);
             if seen & OWNER == slot as u64 + 1 {
                 let _ = word.compare_exchange(seen, seen & !OWNER, Ordering::AcqRel, Ordering::Relaxed);
@@ -100,8 +123,13 @@ impl Shared {
         }
     }
 
-    fn names_word(&self, which: u64) -> &AtomicU64 {
-        self.word(NAMES_AT + which as usize * 8)
+    fn turn_word(&self, which: u64) -> &AtomicU64 {
+        if which < WRITE_TURN {
+            self.word(NAMES_AT + which as usize * 8)
+        } else {
+            debug_assert!(which < TURNS);
+            self.word(WRITES_AT + (which - WRITE_TURN) as usize * 8)
+        }
     }
 
     /// 字里写着的 `owner` 还拿着：它的进程还在。问不出来的当它还在
@@ -154,7 +182,7 @@ mod tests {
             }
         });
         assert_eq!((count.into_inner(), wrong.into_inner()), (20_000, 0));
-        assert!((0..=GOINGS_TURN).all(|which| all[0].names_word(which).load(Ordering::Relaxed) & OWNER == 0));
+        assert!((0..=GOINGS_TURN).all(|which| all[0].turn_word(which).load(Ordering::Relaxed) & OWNER == 0));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -221,14 +249,14 @@ mod tests {
         let b = Shared::open(&path).unwrap();
         let slot = a.slot().unwrap();
         assert!(b.slot().is_some());
-        for which in [0, GOINGS_TURN] {
+        for which in [0, GOINGS_TURN, WRITE_TURN, TURNS - 1] {
             std::mem::forget(a.turn(which, SOON).unwrap());
         }
         a.die();
         let next = Shared::open(&path).unwrap();
         assert_eq!(next.slot(), Some(slot));
         let started = Instant::now();
-        for which in [0, GOINGS_TURN] {
+        for which in [0, GOINGS_TURN, WRITE_TURN, TURNS - 1] {
             assert!(b.turn(which, NAMES_WAIT).is_some() && started.elapsed() < NAMES_WAIT / 2, "第 {which} 把");
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

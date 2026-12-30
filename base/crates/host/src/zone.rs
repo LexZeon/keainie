@@ -52,11 +52,58 @@ fn iana_name() -> String {
     std::fs::read_link("/etc/localtime").ok().and_then(|to| from_path(to.to_str()?)).unwrap_or_default()
 }
 
-/// 现在（1970 年起的秒）的时区
+// POSIX localtime_r、微软 DYNAMIC_TIME_ZONE_INFORMATION。装载器先问第 102 类，
+// 紧接着为 TimeZoneInformation 再问一次。只共享启动这一小段，时区、年份、
+// 当下的偏差和夏令时状态每次都问，跨了换钟那一秒也不能答旧的。
+#[derive(Clone, PartialEq, Eq)]
+struct Sample {
+    year: i32,
+    name: String,
+    local: (i64, bool),
+}
+
+impl Sample {
+    fn at(now: i64) -> Self {
+        Self { year: fields(now).0, name: iana_name(), local: local(now) }
+    }
+}
+
+struct First {
+    when: std::time::Instant,
+    sample: Sample,
+    zone: Zone,
+}
+
+impl First {
+    fn reuse(&self, sample: &Sample, age: std::time::Duration) -> Option<Zone> {
+        (age.as_secs() == 0 && self.sample == *sample).then_some(self.zone)
+    }
+}
+
+/// ADR 0162。按日找规则和装入 DLL 互不依赖。只开一次，开不成就在第一次问时算。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn prepare() {
+    let _ = std::thread::Builder::new().spawn(|| {
+        current((crate::calls::now() / 10_000_000) as i64 - 11_644_473_600);
+    });
+}
+
+/// 现在（1970 年起的秒）的时区。OnceLock 只管第一次按日查表，里面不调程序。
 pub fn current(now: i64) -> Zone {
-    let (offset, in_daylight) = local(now);
+    static FIRST: std::sync::OnceLock<First> = std::sync::OnceLock::new();
+    let sample = Sample::at(now);
+    let first = FIRST.get_or_init(|| First {
+        when: std::time::Instant::now(),
+        zone: scan(now, &sample),
+        sample: sample.clone(),
+    });
+    first.reuse(&sample, first.when.elapsed()).unwrap_or_else(|| scan(now, &sample))
+}
+
+fn scan(now: i64, sample: &Sample) -> Zone {
+    let (offset, in_daylight) = sample.local;
     // 今年 1 月 1 日 0 点（UTC）起，每天看一次，看到明年 1 月 1 日
-    let (year, ..) = fields(now);
+    let year = sample.year;
     let start = now - (now.rem_euclid(86_400)) - 86_400 * i64::from(day_of_year(now) - 1);
     let days = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 366 } else { 365 };
     let mut changes = Vec::new();
@@ -80,7 +127,7 @@ pub fn current(now: i64) -> Zone {
     }
     let starts = changes.iter().find(|(_, from, to)| !from.1 && to.1);
     let ends = changes.iter().find(|(_, from, to)| from.1 && !to.1);
-    let named = |bias: i32| key_name(&iana_name(), bias);
+    let named = |bias: i32| key_name(&sample.name, bias);
     match (starts, ends) {
         (Some(&(on, standard, daylight)), Some(&(off, _, _))) => Zone {
             bias: -(standard.0 / 60) as i32,
@@ -111,6 +158,26 @@ fn day_of_year(at: i64) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    // DYNAMIC_TIME_ZONE_INFORMATION：换年、换同偏差的时区、换钟或只换夏令时标志都得重算。
+    #[test]
+    fn only_share_the_same_startup_rules() {
+        use super::{First, Sample, Zone};
+        use std::time::{Duration, Instant};
+        let zone = Zone { bias: 0, daylight: None, in_daylight: false, key: "UTC" };
+        let same = || Sample { year: 2026, name: "UTC".into(), local: (0, false) };
+        let first = First { when: Instant::now(), sample: same(), zone };
+        assert_eq!(first.reuse(&same(), Duration::from_millis(999)), Some(zone));
+        assert_eq!(first.reuse(&same(), Duration::from_secs(1)), None);
+        for changed in [
+            Sample { year: 2027, ..same() },
+            Sample { name: "Europe/London".into(), ..same() },
+            Sample { local: (3600, false), ..same() },
+            Sample { local: (0, true), ..same() },
+        ] {
+            assert_eq!(first.reuse(&changed, Duration::ZERO), None);
+        }
+    }
+
     #[test]
     fn this_machine_has_a_sensible_zone() {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;

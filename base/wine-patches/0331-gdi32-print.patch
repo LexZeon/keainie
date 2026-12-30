@@ -1,0 +1,98 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 打印 DC 走底座驱动，取消不再回退
+
+依据和实测见 ADR 0334、docs/research/print.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -303,12 +303,12 @@
+ 
+     if (!device || !get_driver_name( device, buf, 300 ))
+     {
+-        if (!driver)
++        if (!driver && !device)
+         {
+             ERR( "no device found for %s\n", debugstr_w(device) );
+             return 0;
+         }
+-        lstrcpyW(buf, driver);
++        lstrcpynW(buf, driver ? driver : L"winspool.drv", 300);
+     }
+ 
+     if (output)
+@@ -331,7 +331,8 @@
+     {
+         is_display = TRUE;
+     }
+-    else if (!(entry_point = load_driver( buf )))
++    /* Keainie：打印机来自底座，不要求 win.ini 预先登记。显示器仍走原来的路。 */
++    else if (!(entry_point = load_driver( L"winspool.drv" )))
+     {
+         ERR( "no driver found for %s\n", debugstr_w(buf) );
+         return 0;
+@@ -2439,7 +2440,6 @@
+ INT WINAPI StartDocW( HDC hdc, const DOCINFOW *doc )
+ {
+     DOC_INFO_1W spool_info;
+-    WCHAR *output = NULL;
+     struct print *print;
+     DC_ATTR *dc_attr;
+     ABORTPROC proc;
+@@ -2472,8 +2472,6 @@
+     if (print)
+     {
+         if (!info.lpszOutput) info.lpszOutput = print->output;
+-        output = StartDocDlgW( print->printer, &info );
+-        if (output) info.lpszOutput = output;
+ 
+         if (info.lpszDatatype && wcsicmp(info.lpszDatatype, L"EMF"))
+             FIXME("Ignoring DataType %s and forcing EMF\n", debugstr_w(info.lpszDatatype));
+@@ -2481,23 +2479,19 @@
+         spool_info.pDocName = (WCHAR *)info.lpszDocName;
+         spool_info.pOutputFile = (WCHAR *)info.lpszOutput;
+         spool_info.pDatatype = (WCHAR *)L"NT EMF 1.003";
+-        if ((ret = StartDocPrinterW( print->printer, 1, (BYTE *)&spool_info )))
++        /* 微软 StartDoc、DOCINFO：失败返回非正值。取消保留打印池的错误，不能再试另一条路。 */
++        ret = StartDocPrinterW( print->printer, 1, (BYTE *)&spool_info );
++        if (!ret) return SP_ERROR;
++        if (!spool_start_doc( dc_attr, print->printer, &info ))
+         {
+-            if (!spool_start_doc( dc_attr, print->printer, &info ))
+-            {
+-                AbortDoc( hdc );
+-                ret = 0;
+-            }
+-            HeapFree( GetProcessHeap(), 0, output );
+-            print->flags |= CALL_START_PAGE;
+-            return ret;
++            AbortPrinter( print->printer );
++            return SP_ERROR;
+         }
+-    }
+-
+-    ret = NtGdiStartDoc( hdc, &info, NULL, 0 );
+-    HeapFree( GetProcessHeap(), 0, output );
+-    if (ret && print) print->flags |= CALL_START_PAGE;
+-    return ret;
++        print->flags |= CALL_START_PAGE;
++        return ret;
++    }
++
++    return NtGdiStartDoc( hdc, &info, NULL, 0 );
+ }
+ 
+ /***********************************************************************
+@@ -2597,7 +2591,11 @@
+     print = get_dc_print( dc_attr );
+     if (print)
+     {
+-        if (print->flags & CALL_END_PAGE) EndPage( hdc );
++        if ((print->flags & CALL_END_PAGE) && EndPage( hdc ) <= 0)
++        {
++            AbortDoc( hdc );
++            return SP_ERROR;
++        }
+         print->flags &= ~CALL_START_PAGE;
+         if (dc_attr->emf)
+             return spool_end_doc( dc_attr, print->printer );

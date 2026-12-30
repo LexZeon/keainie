@@ -27,14 +27,20 @@ base-pe = { path = "../pe" }
 libc = "0.2"
 
 [features]
+# 命名板实测要自己当 main。默认不把测试入口编进宿主。
+named-board = []
 # 每个系统调用进出各打一行到终端（ADR 0291）：真程序卡住时看最后几个调用。只在查问题时编进去
 # （`cargo build --release --features trace`），运行时判断的开关会让几种几十纳秒的调用慢 8%
 trace = []
 # 每种系统调用记次数和在底座里花的时间，设了 KEAINIE_BASE_COUNT=<文件> 每秒追加一块（ADR 0297）。只在量性能时编进去
 count = []
+# tools/base-bench/windows.c 的 split：把回调往返、摆 Mac 窗口从系统调用里分出来
+window-count = ["count"]
 # 每次系统调用都把 32 位、更窄的参数的高位换成垃圾（文档「x64 calling convention」：那几位没定）。只在查有没有多看时编进去
 # （`tools/base-round/dirty.py`）
 dirty = []
+# 无头窗口题在所有工作线程停稳后查进程句柄，顺带核对画布和 GDI 表。
+ui-audit = ["base-nt/ui-audit"]
 
 # 要在 Mac 的主线程上查（ADR 0237）：自己当 main，libtest 不在主线程上跑测试
 [[test]]
@@ -45,3 +51,8 @@ harness = false
 [[test]]
 name = "mac_window"
 harness = false
+
+[[test]]
+name = "named_board"
+harness = false
+required-features = ["named-board"]

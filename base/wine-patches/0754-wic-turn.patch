@@ -1,0 +1,561 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：翻转和旋转先核整块，按来源行序分批搬像素
+
+据微软 IWICBitmapFlipRotator、WICBitmapTransformOptions、IWICBitmapSource::CopyPixels
+和 WIC 原生像素格式。见 docs/research/wicturn.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/fliprotate.c
++++ b/dlls/windowscodecs/fliprotate.c
+@@ -151,94 +151,128 @@
+         return IWICBitmapSource_CopyPalette(This->source, pIPalette);
+ }
+ 
++/* 据微软 IWICBitmapFlipRotator 和 WIC 原生像素格式，旋转、翻转只换位置。
++ * 先把目标选区映回来源，按来源行序取块，块内坐标加上偏移后再翻转。 */
++static void copy_block(const FlipRotator *rot, const WICRect *area, const WICRect *block,
++                       const BYTE *src, UINT pitch, BYTE *dst, UINT stride)
++{
++    UINT bpp = rot->bpp, bytes = bpp / 8;
++    UINT left = block->X - area->X, top = block->Y - area->Y;
++    UINT width = rot->swap_xy ? area->Height : area->Width;
++    UINT height = rot->swap_xy ? area->Width : area->Height;
++    UINT cols = rot->swap_xy ? block->Height : block->Width;
++    UINT rows = rot->swap_xy ? block->Width : block->Height;
++    UINT x, y;
++
++    for (y = 0; y < rows; ++y)
++    {
++        UINT dy = (rot->swap_xy ? left : top) + y;
++        BYTE *line = dst + (rot->flip_y ? height - 1 - dy : dy) * stride;
++
++        for (x = 0; x < cols; ++x)
++        {
++            UINT dx = (rot->swap_xy ? top : left) + x;
++            UINT sx = rot->swap_xy ? y : x;
++            UINT sy = rot->swap_xy ? x : y;
++            const BYTE *in = src + sy * pitch;
++
++            if (rot->flip_x) dx = width - 1 - dx;
++            if (bytes)
++            {
++                if (bytes == 4) memcpy(line + dx * 4, in + sx * 4, 4);
++                else memcpy(line + dx * bytes, in + sx * bytes, bytes);
++            }
++            else
++            {
++                /* 每行高位在先。同一字节可能横跨两批，不能抹掉另一批的点。 */
++                UINT per = 8 / bpp, mask = (1u << bpp) - 1;
++                UINT shift = (per - 1 - dx % per) * bpp;
++                UINT value = in[sx / per] >> ((per - 1 - sx % per) * bpp);
++                BYTE *out = line + dx / per;
++
++                /* 每个字节第一次写时清掉空位，不读调用方未初始化的内容。 */
++                if (rot->flip_x ? (dx == width - 1 || dx % per == per - 1) : !(dx % per))
++                    *out = 0;
++                *out |= (value & mask) << shift;
++            }
++        }
++    }
++}
++
+ static HRESULT WINAPI FlipRotator_CopyPixels(IWICBitmapFlipRotator *iface,
+     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
+ {
+     FlipRotator *This = impl_from_IWICBitmapFlipRotator(iface);
++    const UINT budget = 1024 * 1024;
++    UINT width, height, bpp, pitch, cols, rows, x, y;
++    ULONGLONG used;
++    WICRect rect, area, block;
++    BYTE *buffer;
+     HRESULT hr;
+-    UINT y, srcy, width, height;
+-    WICRect rc;
+-    WICRect rect;
+ 
+     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(prc), cbStride, cbBufferSize, pbBuffer);
+ 
+     if (!This->source) return WINCODEC_ERR_WRONGSTATE;
+-
+     hr = IWICBitmapFlipRotator_GetSize(iface, &width, &height);
+     if (FAILED(hr)) return hr;
+ 
+-    if (!prc)
+-    {
+-        rect.X = 0;
+-        rect.Y = 0;
+-        rect.Width = width;
+-        rect.Height = height;
+-        prc = &rect;
+-    }
++    /* 据 IWICBitmapSource::CopyPixels 和 WICRect，末行只要有效字节。
++     * 沿用共用取图函数的参数错误，在写首行前核完全部坐标和长度。 */
++    if (!pbBuffer || width > INT_MAX || height > INT_MAX) return E_INVALIDARG;
++    rect = prc ? *prc : (WICRect){0, 0, width, height};
++    if (rect.X < 0 || rect.Y < 0 || rect.Width <= 0 || rect.Height <= 0 ||
++        (UINT)rect.X + rect.Width > width || (UINT)rect.Y + rect.Height > height)
++        return E_INVALIDARG;
+ 
+-    if (This->swap_xy || This->flip_x)
++    bpp = This->bpp;
++    used = ((ULONGLONG)rect.Width * bpp + 7) / 8;
++    if (used > cbStride || (ULONGLONG)(rect.Height - 1) * cbStride + used > cbBufferSize)
++        return E_INVALIDARG;
++
++    if (!This->flip_x && !This->swap_xy)
+     {
+-        UINT bytes_per_pixel = This->bpp / 8;
+-        UINT srcx, x;
++        if (!This->flip_y)
++            return IWICBitmapSource_CopyPixels(This->source, &rect, cbStride, cbBufferSize, pbBuffer);
+ 
+-        if (This->bpp < 8)
++        /* 只上下翻时可以逐行直接写入，末行不能把填充也算进可写长度。 */
++        block = rect;
++        block.Height = 1;
++        for (y = 0; y < rect.Height; ++y)
+         {
+-            FIXME("Flipping x and rotating are not implemented for %u bpp bitmap\n", This->bpp);
+-            return E_NOTIMPL;
+-        }
+-
+-        for (y = prc->Y; y - prc->Y < prc->Height; y++)
+-        {
+-            BYTE *dst = pbBuffer;
+-
+-            if (This->flip_y)
+-                srcy = height - 1 - y;
+-            else
+-                srcy = y;
+-
+-            for (x = prc->X; x - prc->X < prc->Width; x++)
+-            {
+-                if (This->flip_x)
+-                    srcx = width - 1 - x;
+-                else
+-                    srcx = x;
+-
+-                rc.X = This->swap_xy ? srcy : srcx;
+-                rc.Y = This->swap_xy ? srcx : srcy;
+-                rc.Width = 1;
+-                rc.Height = 1;
+-                hr = IWICBitmapSource_CopyPixels(This->source, &rc, bytes_per_pixel, bytes_per_pixel, dst);
+-                if (FAILED(hr)) return hr;
+-
+-                dst += bytes_per_pixel;
+-            }
+-
+-            pbBuffer += cbStride;
++            block.Y = height - 1 - rect.Y - y;
++            hr = IWICBitmapSource_CopyPixels(This->source, &block, used, used, pbBuffer + y * cbStride);
++            if (FAILED(hr)) break;
+         }
+-
+         return hr;
+     }
+ 
+-    for (y=prc->Y; y - prc->Y < prc->Height; y++)
+-    {
+-        if (This->flip_y)
+-            srcy = height - 1 - y;
+-        else
+-            srcy = y;
++    if (This->flip_x) rect.X = width - rect.X - rect.Width;
++    if (This->flip_y) rect.Y = height - rect.Y - rect.Height;
++    area = This->swap_xy ? (WICRect){rect.Y, rect.X, rect.Height, rect.Width} : rect;
+ 
+-        rc.X = prc->X;
+-        rc.Y = srcy;
+-        rc.Width = prc->Width;
+-        rc.Height = 1;
+-
+-        hr = IWICBitmapSource_CopyPixels(This->source, &rc, cbStride, cbStride,
+-            pbBuffer);
+-
+-        if (FAILED(hr)) break;
+-
+-        pbBuffer += cbStride;
++    /* 同 0749，暂存至多 1 MiB。宽行也分段，避免单行超过预算。 */
++    cols = min((UINT)area.Width, budget * 8 / bpp);
++    if (!cols) return E_OUTOFMEMORY;
++    pitch = (cols * bpp + 7) / 8;
++    rows = min((UINT)area.Height, budget / pitch);
++    buffer = malloc(rows * pitch);
++    if (!buffer) return E_OUTOFMEMORY;
++    for (y = 0; y < area.Height; y += rows)
++    {
++        block.Y = area.Y + y;
++        block.Height = min(rows, area.Height - y);
++        for (x = 0; x < area.Width; x += cols)
++        {
++            block.X = area.X + x;
++            block.Width = min(cols, area.Width - x);
++            hr = IWICBitmapSource_CopyPixels(This->source, &block, pitch, pitch * block.Height, buffer);
++            if (FAILED(hr)) goto done;
++            copy_block(This, &area, &block, buffer, pitch, pbBuffer, cbStride);
++        }
+     }
+ 
++done:
++    free(buffer);
+     return hr;
+ }
+ 
+@@ -247,16 +281,32 @@
+ {
+     FlipRotator *This = impl_from_IWICBitmapFlipRotator(iface);
+     GUID pf;
+-    HRESULT hr=S_OK;
++    HRESULT hr;
++    UINT bpp;
+ 
+     TRACE("(%p,%p,%u)\n", iface, pISource, options);
+ 
++    /* 据 IWICBitmapFlipRotator::Initialize，来源给出格式。锁外取格式和引用，
++     * 进入临界区后再查一次，重入或并发初始化只能交付一份来源。 */
+     EnterCriticalSection(&This->lock);
++    hr = This->source ? WINCODEC_ERR_WRONGSTATE : S_OK;
++    LeaveCriticalSection(&This->lock);
++    if (FAILED(hr)) return hr;
++    if (!pISource) return E_INVALIDARG;
+ 
++    hr = IWICBitmapSource_GetPixelFormat(pISource, &pf);
++    if (SUCCEEDED(hr)) hr = get_pixelformat_bpp(&pf, &bpp);
++    if (FAILED(hr)) return hr;
++    if (!bpp || (bpp % 8 && bpp != 1 && bpp != 2 && bpp != 4))
++        return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++
++    IWICBitmapSource_AddRef(pISource);
++    EnterCriticalSection(&This->lock);
+     if (This->source)
+     {
+-        hr = WINCODEC_ERR_WRONGSTATE;
+-        goto end;
++        LeaveCriticalSection(&This->lock);
++        IWICBitmapSource_Release(pISource);
++        return WINCODEC_ERR_WRONGSTATE;
+     }
+ 
+     switch (options & 3)
+@@ -296,14 +346,8 @@
+             This->flip_y = !This->flip_y;
+     }
+ 
+-    hr = IWICBitmapSource_GetPixelFormat(pISource, &pf);
+-    if (SUCCEEDED(hr))
+-        hr = get_pixelformat_bpp(&pf, &This->bpp);
+-
+-    IWICBitmapSource_AddRef(pISource);
++    This->bpp = bpp;
+     This->source = pISource;
+-
+-end:
+     LeaveCriticalSection(&This->lock);
+ 
+     return hr;
+--- a/dlls/windowscodecs/wincodecs_common.h
++++ b/dlls/windowscodecs/wincodecs_common.h
+@@ -92,8 +92,8 @@
+     UINT srcwidth, UINT srcheight, INT srcstride,
+     const WICRect *rc, UINT dststride, UINT dstbuffersize, BYTE *dstbuffer)
+ {
+-    UINT bytesperrow;
+-    UINT row_offset; /* number of bits into the source rows where the data starts */
++    ULONGLONG bytesperrow;
++    ULONGLONG row_offset; /* number of bits into the source rows where the data starts */
+     WICRect rect;
+ 
+     if (!rc)
+@@ -112,9 +112,9 @@
+             return E_INVALIDARG;
+     }
+ 
+-    bytesperrow = ((bpp * rc->Width)+7)/8;
++    bytesperrow = ((ULONGLONG)bpp * rc->Width + 7) / 8;
+ 
+-    if (dststride < bytesperrow)
++    if (!dstbuffer || dststride < bytesperrow)
+         return E_INVALIDARG;
+ 
+     if (((ULONGLONG)dststride * (rc->Height-1)) + bytesperrow > dstbuffersize)
+@@ -128,7 +128,7 @@
+         return S_OK;
+     }
+ 
+-    row_offset = rc->X * bpp;
++    row_offset = (ULONGLONG)rc->X * bpp;
+ 
+     if (row_offset % 8 == 0)
+     {
+@@ -137,7 +137,7 @@
+         const BYTE *src;
+         BYTE *dst;
+ 
+-        src = srcbuffer + (row_offset / 8) + srcstride * rc->Y;
++        src = srcbuffer + (row_offset / 8) + (LONGLONG)srcstride * rc->Y;
+         dst = dstbuffer;
+         for (row=0; row < rc->Height; row++)
+         {
+@@ -147,12 +147,59 @@
+         }
+         return S_OK;
+     }
+-    else
++
++    /* 据微软 WIC 原生像素格式和 CopyPixels，裁剪后每行仍从高位开始。
++     * 取相邻两字节拼成一字节，最后一点若没跨界，就不读下一字节。 */
++    if (bpp == 1 || bpp == 2 || bpp == 4)
+     {
+-        /* we have to do a weird bitwise copy. eww. */
+-        FIXME("cannot reliably copy bitmap data if bpp < 8\n");
+-        return E_FAIL;
++        UINT shift = row_offset % 8, x, y;
++        UINT bits = rc->Width * bpp % 8;
++        const BYTE *first = srcbuffer + row_offset / 8;
++
++        for (y = 0; y < rc->Height; ++y)
++        {
++            const BYTE *src = first + (LONGLONG)srcstride * (rc->Y + y);
++            BYTE *dst = dstbuffer + dststride * y;
++
++            for (x = 0; x < bytesperrow; ++x)
++            {
++                dst[x] = src[x] << shift;
++                if (x + 1 < bytesperrow || !bits || bits + shift > 8)
++                    dst[x] |= src[x + 1] >> (8 - shift);
++            }
++            if (bits) dst[bytesperrow - 1] &= 0xff << (8 - bits);
++        }
++        return S_OK;
+     }
++    return E_FAIL;
++}
++
++/* 上下翻逐行倒着取，旋转一批批取同几行的不同列，每次都从头解，用时是平方的。
++ * 往回要到第二次就把解过的行留下，往后只从内存拷。只重读一遍的程序不多占内存。
++ * 整图放不下就留靠近请求的一截，连请求都放不下就照旧每次重解。 */
++void kept_rows_restart(struct kept_rows *kept, UINT stride, UINT height, const WICRect *rc)
++{
++    UINT end = rc->Y + rc->Height;
++
++    kept->count = 0;
++    if (++kept->again < 2) return;
++    if (!kept->bits)
++    {
++        for (kept->room = height; !(kept->bits = malloc((SIZE_T)kept->room * stride)); kept->room /= 2)
++            if (kept->room / 2 < rc->Height) return;
++    }
++    kept->first = end > kept->room ? end - kept->room : 0;
++}
++
++void kept_rows_add(struct kept_rows *kept, UINT y, const BYTE *row, UINT stride)
++{
++    if (!kept->bits || y != kept->first + kept->count || kept->count == kept->room) return;
++    memcpy(kept->bits + (SIZE_T)kept->count++ * stride, row, stride);
++}
++
++BOOL kept_rows_have(const struct kept_rows *kept, const WICRect *rc)
++{
++    return kept->count && rc->Y >= kept->first && rc->Y + rc->Height <= kept->first + kept->count;
+ }
+ 
+ static inline ULONG read_ulong_be(BYTE* data)
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -1113,6 +1113,16 @@
+     This->cached_tile_y = tile_y;
+ 
+     return S_OK;
++}
++
++/* 每点不到一字节时，下一块可能从半个字节接起。首字节的高位是左边那块的，只补后面。 */
++static void tiff_append_bits(BYTE *dst, UINT shift, const BYTE *src, UINT bits)
++{
++    UINT i, bytes = (bits + 7) / 8;
++
++    dst[0] = (dst[0] & (0xff00 >> shift)) | src[0] >> shift;
++    for (i = 1; i < (shift + bits + 7) / 8; ++i)
++        dst[i] = src[i - 1] << (8 - shift) | (i < bytes ? src[i] >> shift : 0);
+ }
+ 
+ static HRESULT CDECL tiff_decoder_copy_pixels(struct decoder* iface, UINT frame,
+@@ -1122,9 +1132,10 @@
+     HRESULT hr;
+     UINT min_tile_x, max_tile_x, min_tile_y, max_tile_y;
+     UINT tile_x, tile_y;
+-    BYTE *dst_tilepos;
++    BYTE *dst_tilepos, *line = NULL;
+     WICRect rc;
+     tiff_decode_info *info = &This->cached_decode_info;
++    ULONGLONG skip;
+ 
+     hr = tiff_decoder_select_frame(This, frame);
+     if (FAILED(hr))
+@@ -1177,22 +1188,40 @@
+                 else
+                     rc.Height = prc->Height;
+ 
+-                dst_tilepos = buffer + (stride * ((rc.Y + tile_y * info->tile_height) - prc->Y)) +
+-                    ((info->frame.bpp * ((rc.X + tile_x * info->tile_width) - prc->X) + 7) / 8);
++                skip = (ULONGLONG)info->frame.bpp * ((rc.X + tile_x * info->tile_width) - prc->X);
++                dst_tilepos = buffer + (stride * ((rc.Y + tile_y * info->tile_height) - prc->Y)) + skip / 8;
+ 
+-                hr = copy_pixels(info->frame.bpp, This->cached_tile,
+-                    info->tile_width, info->tile_height, info->tile_stride,
+-                    &rc, stride, buffersize, dst_tilepos);
++                if (!(skip % 8))
++                    hr = copy_pixels(info->frame.bpp, This->cached_tile,
++                        info->tile_width, info->tile_height, info->tile_stride,
++                        &rc, stride, buffersize - (dst_tilepos - buffer), dst_tilepos);
++                else if (!line && !(line = malloc(info->tile_stride)))
++                    hr = E_OUTOFMEMORY;
++                else
++                {
++                    INT rows = rc.Height;
++
++                    for (rc.Height = 1; rows-- && SUCCEEDED(hr); ++rc.Y, dst_tilepos += stride)
++                    {
++                        hr = copy_pixels(info->frame.bpp, This->cached_tile,
++                            info->tile_width, info->tile_height, info->tile_stride,
++                            &rc, info->tile_stride, info->tile_stride, line);
++                        if (SUCCEEDED(hr))
++                            tiff_append_bits(dst_tilepos, skip % 8, line, rc.Width * info->frame.bpp);
++                    }
++                }
+             }
+ 
+             if (FAILED(hr))
+             {
+                 TRACE("<-- 0x%lx\n", hr);
++                free(line);
+                 return hr;
+             }
+         }
+     }
+ 
++    free(line);
+     return S_OK;
+ }
+ 
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -89,6 +89,7 @@
+     BYTE *image_data;
+     BOOL rows, failed;
+     ULONGLONG position;
++    struct kept_rows kept;
+ };
+ 
+ static inline struct jpeg_decoder *impl_from_decoder(struct decoder* iface)
+@@ -107,6 +108,7 @@
+ 
+     if (This->cinfo_initialized) jpeg_destroy_decompress(&This->cinfo);
+     free(This->image_data);
++    free(This->kept.bits);
+     free(This);
+ }
+ 
+@@ -352,6 +354,13 @@
+         UINT bytes = This->frame.bpp / 8;
+         jmp_buf jump;
+         if (This->failed) return WINCODEC_ERR_BADIMAGE;
++        if (kept_rows_have(&This->kept, prc))
++        {
++            WICRect rect = *prc;
++            rect.Y -= This->kept.first;
++            return copy_pixels(This->frame.bpp, This->kept.bits, This->frame.width, This->kept.count,
++                               This->stride, &rect, stride, buffersize, buffer);
++        }
+         This->failed = TRUE;
+         c->client_data = jump;
+         if (setjmp(jump)) return WINCODEC_ERR_BADIMAGE;
+@@ -366,19 +375,20 @@
+                 jpeg_has_multiple_scans(c)) return WINCODEC_ERR_BADIMAGE;
+             c->out_color_space = output;
+             if (!jpeg_start_decompress(c)) return WINCODEC_ERR_BADIMAGE;
++            kept_rows_restart(&This->kept, This->stride, This->frame.height, prc);
+         }
+         else if (FAILED(stream_seek(This->stream, This->position, STREAM_SEEK_SET, NULL))) return E_FAIL;
+         while (c->output_scanline < prc->Y + prc->Height)
+         {
+             UINT y = c->output_scanline, i;
+-            BYTE *dst;
+             if (jpeg_read_scanlines(c, &This->image_data, 1) != 1) return WINCODEC_ERR_BADIMAGE;
+-            if (y < prc->Y) continue;
+-            dst = buffer + (y - prc->Y) * stride;
+-            memcpy(dst, This->image_data + prc->X * bytes, prc->Width * bytes);
+-            if (bytes == 3) reverse_bgr8(3, dst, prc->Width, 1, stride);
++            if (y < prc->Y && !This->kept.bits) continue;
++            if (bytes == 3) reverse_bgr8(3, This->image_data, This->frame.width, 1, This->stride);
+             if (bytes == 4 && c->saw_Adobe_marker)
+-                for (i = 0; i < prc->Width * bytes; ++i) dst[i] ^= 0xff;
++                for (i = 0; i < This->stride; ++i) This->image_data[i] ^= 0xff;
++            kept_rows_add(&This->kept, y, This->image_data, This->stride);
++            if (y >= prc->Y)
++                memcpy(buffer + (y - prc->Y) * stride, This->image_data + prc->X * bytes, prc->Width * bytes);
+         }
+         if (FAILED(stream_seek(This->stream, 0, STREAM_SEEK_CUR, &This->position))) return E_FAIL;
+         This->failed = FALSE;
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -177,6 +177,16 @@
+     UINT srcwidth, UINT srcheight, INT srcstride,
+     const WICRect *rc, UINT dststride, UINT dstbuffersize, BYTE *dstbuffer);
+ 
++/* 逐行解的大图往回要行时留下的一截：第 first 行起有 count 行，放得下 room 行。 */
++struct kept_rows
++{
++    BYTE *bits;
++    UINT first, count, room, again;
++};
++extern void kept_rows_restart(struct kept_rows *kept, UINT stride, UINT height, const WICRect *rc);
++extern void kept_rows_add(struct kept_rows *kept, UINT y, const BYTE *row, UINT stride);
++extern BOOL kept_rows_have(const struct kept_rows *kept, const WICRect *rc);
++
+ extern HRESULT configure_write_source(IWICBitmapFrameEncode *iface,
+     IWICBitmapSource *source, const WICRect *prc,
+     const WICPixelFormatGUID *format,
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -48,6 +48,7 @@
+     BYTE *band;
+     UINT band_capacity;
+     WICRect band_rect;
++    struct kept_rows kept;
+     BYTE *color_profile;
+     DWORD color_profile_len;
+ };
+@@ -557,6 +558,9 @@
+             prc->X + prc->Width <= This->band_rect.X + This->band_rect.Width &&
+             prc->Y + prc->Height <= This->band_rect.Y + This->band_rect.Height)
+             return png_copy_rect(bpp, This->band, This->band_rect, *prc, stride, buffersize, buffer);
++        if (kept_rows_have(&This->kept, prc))
++            return png_copy_rect(bpp, This->kept.bits, (WICRect){0, This->kept.first,
++                                 This->decoder_frame.width, This->kept.count}, *prc, stride, buffersize, buffer);
+         if (prc->Y < This->next_row)
+         {
+             /* 回读时重新应用同一套颜色变换；流的内容可能已变，先核对布局。 */
+@@ -589,6 +593,7 @@
+             This->header = fresh.header;
+             This->position = fresh.position;
+             This->next_row = 0;
++            if (!This->adam7) kept_rows_restart(&This->kept, This->stride, This->decoder_frame.height, prc);
+         }
+         if (FAILED(stream_seek(This->stream, This->position, STREAM_SEEK_SET, NULL))) return E_FAIL;
+         This->failed = TRUE;
+@@ -614,6 +619,7 @@
+         while (This->next_row < prc->Y + prc->Height)
+         {
+             png_read_row(This->rows, This->image_bits, NULL);
++            kept_rows_add(&This->kept, This->next_row, This->image_bits, This->stride);
+             if (This->next_row >= prc->Y)
+             {
+                 BYTE *dst = buffer + (This->next_row - prc->Y) * stride;
+@@ -729,6 +735,7 @@
+ 
+     if (This->rows) png_destroy_read_struct(&This->rows, &This->header, NULL);
+     free(This->band);
++    free(This->kept.bits);
+     free(This->image_bits);
+     free(This->color_profile);
+     free(This);

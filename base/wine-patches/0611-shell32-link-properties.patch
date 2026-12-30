@@ -1,0 +1,424 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+接 0018。微软 IPropertyStore、[MS-SHLLINK]、[MS-PROPSTORE] 和 [MS-OLEPS]。见 docs/research/link-properties.md（B208）。
+
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -131,4 +131,6 @@
+         IContextMenu IContextMenu_iface;
+         IObjectWithSite IObjectWithSite_iface;
+         IPropertyStore IPropertyStore_iface;
++        BYTE *properties;
++        DWORD properties_size;
+
+@@ -726,6 +728,112 @@
+     *str = wcsdup( buffer.szwDarwinID );
+
+     return S_OK;
++}
++
++/* [MS-SHLLINK] 2.5 PropertyStoreDataBlock、[MS-PROPSTORE] 2.1～2.3。
++ * 对象保留已核过边界的属性区。改一个值只换这一段，其余类型、按名字记的组都原样保留。
++ * 组、值、整个属性区各有自己的结尾。值里的类型从偏移 9 起，不能假定对齐。 */
++#define LINK_STORE_SIG 0xa0000009
++#define LINK_STORE_VERSION 0x53505331
++#define LINK_STORE_LIMIT (16u * 1024 * 1024)
++#define GROUP_HEADER 24
++#define VALUE_HEADER 13
++
++static const GUID named_properties = {0xd5cdd505,0x2e9c,0x101b,{0x93,0x97,8,0,0x2b,0x2c,0xf9,0xae}};
++
++static DWORD link_dword(const BYTE *p)
++{
++    DWORD n;
++    memcpy(&n, p, sizeof(n));
++    return n;
++}
++
++static void link_put(BYTE *p, DWORD n)
++{
++    memcpy(p, &n, sizeof(n));
++}
++
++static BOOL link_store_valid(const BYTE *p, DWORD size)
++{
++    DWORD group, offset, len;
++
++    while (size >= 4 && (group = link_dword(p)))
++    {
++        if (group < GROUP_HEADER + 4 || group > size || link_dword(p + 4) != LINK_STORE_VERSION)
++            return FALSE;
++        if (memcmp(p + 8, &named_properties, sizeof(GUID)))
++        {
++            offset = GROUP_HEADER;
++            while ((len = link_dword(p + offset)))
++            {
++                if (len < VALUE_HEADER || len > group - offset - 4) return FALSE;
++                offset += len;
++            }
++            if (offset != group - 4) return FALSE;
++        }
++        size -= group;
++        p += group;
++    }
++    return size == 4;
++}
++
++/* 旧版忽略附加块。坏块仍不妨碍读取目标，也不能把短读当成有效的属性。 */
++static HRESULT link_read_store(IShellLinkImpl *link, IStream *stream)
++{
++    DWORD size, sig, left = LINK_STORE_LIMIT;
++    LARGE_INTEGER skip;
++    ULONG got;
++    BYTE *data;
++
++    while (IStream_Read(stream, &size, 4, &got) == S_OK && got == 4 && size >= 8 && size <= left)
++    {
++        left -= size;
++        if (IStream_Read(stream, &sig, 4, &got) != S_OK || got != 4) break;
++        size -= 8;
++        if (sig != LINK_STORE_SIG)
++        {
++            skip.QuadPart = size;
++            if (FAILED(IStream_Seek(stream, skip, STREAM_SEEK_CUR, NULL))) break;
++            continue;
++        }
++        if (size < 4) break;
++        if (!(data = malloc(size))) return E_OUTOFMEMORY;
++        if (IStream_Read(stream, data, size, &got) == S_OK && got == size && link_store_valid(data, size))
++        {
++            free(link->properties);
++            link->properties = data;
++            link->properties_size = size;
++        }
++        else free(data);
++        break;
++    }
++    return S_OK;
++}
++
++static HRESULT link_write_store(IShellLinkImpl *link, IStream *stream)
++{
++    DWORD size = link->properties_size, total = size + 12, zero = 0;
++    BYTE *block;
++    HRESULT hr;
++    ULONG wrote;
++
++    /* 调用外部 IStream 以前取好副本，结尾另带快捷方式自己的零。 */
++    if (size <= 4)
++    {
++        total = sizeof(zero);
++        hr = IStream_Write(stream, &zero, total, &wrote);
++    }
++    else
++    {
++        if (!(block = calloc(1, total))) return E_OUTOFMEMORY;
++        link_put(block, size + 8);
++        link_put(block + 4, LINK_STORE_SIG);
++        memcpy(block + 8, link->properties, size);
++        hr = IStream_Write(stream, block, total, &wrote);
++        free(block);
++    }
++    if (FAILED(hr)) return hr;
++    return wrote == total ? S_OK : STG_E_WRITEFAULT;
+ }
+
+ /************************************************************************
+@@ -739,7 +847,6 @@
+     ULONG    dwBytesRead;
+     BOOL     unicode;
+     HRESULT  r;
+-    DWORD    zero;
+
+     IShellLinkImpl *This = impl_from_IPersistStream(iface);
+
+@@ -761,6 +868,9 @@
+         return E_FAIL;
+
+     /* free all the old stuff */
++    free(This->properties);
++    This->properties = NULL;
++    This->properties_size = 0;
+     ILFree(This->pPidl);
+     This->pPidl = NULL;
+     memset( &This->volume, 0, sizeof This->volume );
+@@ -871,22 +981,7 @@
+     if( FAILED( r ) )
+         goto end;
+
+-    r = IStream_Read(stm, &zero, sizeof zero, &dwBytesRead);
+-    if( FAILED( r ) || zero || dwBytesRead != sizeof zero )
+-    {
+-        /* Some lnk files have extra data blocks starting with a
+-         * DATABLOCK_HEADER. For instance EXP_SPECIAL_FOLDER and an unknown
+-         * one with a 0xa0000003 signature. However these don't seem to matter
+-         * too much.
+-         */
+-        WARN("Last word was not zero\n");
+-    }
+-
+-    TRACE("OK\n");
+-
+-    pdump (This->pPidl);
+-
+-    return S_OK;
++    return link_read_store(This, stm);
+ end:
+     return r;
+ }
+@@ -1074,7 +1169,6 @@
+     WIN32_FILE_ATTRIBUTE_DATA target;
+     LINK_HEADER header;
+     ULONG   count;
+-    DWORD   zero;
+     HRESULT r;
+
+     IShellLinkImpl *This = impl_from_IPersistStream(iface);
+@@ -1149,12 +1243,9 @@
+
+     if( This->sComponent )
+         r = Stream_WriteAdvertiseInfo( stm, This->sComponent, EXP_DARWIN_ID_SIG );
+-
+-    /* the last field is a single zero dword */
+-    zero = 0;
+-    r = IStream_Write( stm, &zero, sizeof zero, &count );
+
+-    return S_OK;
++    if (FAILED(r)) return r;
++    return link_write_store(This, stm);
+ }
+
+ /************************************************************************
+@@ -1714,6 +1805,7 @@
+     free(This->sPathRel);
+     free(This->sProduct);
+     free(This->sComponent);
++    free(This->properties);
+     free(This->filepath);
+
+     if (This->site)
+@@ -2690,39 +2782,211 @@
+ {
+     IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+     return IShellLinkW_Release(&This->IShellLinkW_iface);
++}
++
++/* 微软 IPropertyStore。按序号找、数项和按键找走同一条路。
++ * 写入还要知道组的位置。没有这一项时，停在组尾或整个属性区末尾。 */
++struct link_position
++{
++    DWORD group, item, count;
++};
++
++static BOOL link_find(IShellLinkImpl *link, REFPROPERTYKEY key, DWORD index,
++                      PROPERTYKEY *result, struct link_position *pos)
++{
++    const BYTE *data = link->properties;
++    DWORD group = 0, item;
++
++    memset(pos, 0, sizeof(*pos));
++    while (data && link_dword(data + group))
++    {
++        const BYTE *fmt = data + group + 8;
++        if (memcmp(fmt, &named_properties, sizeof(GUID)) && (!key || !memcmp(fmt, &key->fmtid, sizeof(GUID))))
++        {
++            item = group + GROUP_HEADER;
++            while (link_dword(data + item))
++            {
++                DWORD pid = link_dword(data + item + 4);
++                if (key ? key->pid == pid : result && index == pos->count)
++                {
++                    if (result)
++                    {
++                        memcpy(&result->fmtid, fmt, sizeof(GUID));
++                        result->pid = pid;
++                    }
++                    pos->group = group;
++                    pos->item = item;
++                    return TRUE;
++                }
++                pos->count++;
++                item += link_dword(data + item);
++            }
++            if (key)
++            {
++                pos->group = group;
++                pos->item = item;
++                return FALSE;
++            }
++        }
++        group += link_dword(data + group);
++    }
++    pos->group = pos->item = group;
++    return FALSE;
+ }
+
+ static HRESULT WINAPI propertystore_GetCount(IPropertyStore *iface, DWORD *props)
+ {
+-    IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+-    FIXME("(%p)->(%p): stub\n", This, props);
+-    return E_NOTIMPL;
++    struct link_position pos;
++    if (!props) return E_POINTER;
++    link_find(impl_from_IPropertyStore(iface), NULL, 0, NULL, &pos);
++    *props = pos.count;
++    return S_OK;
+ }
+
+-static HRESULT WINAPI propertystore_GetAt(IPropertyStore *iface, DWORD propid, PROPERTYKEY *key)
++static HRESULT WINAPI propertystore_GetAt(IPropertyStore *iface, DWORD index, PROPERTYKEY *key)
+ {
+-    IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+-    FIXME("(%p)->(%ld %p): stub\n", This, propid, key);
+-    return E_NOTIMPL;
++    struct link_position pos;
++    if (!key) return E_POINTER;
++    return link_find(impl_from_IPropertyStore(iface), NULL, index, key, &pos) ? S_OK : E_INVALIDARG;
+ }
+
++/* [MS-OLEPS] TypedPropertyValue、UnicodeString。长度含末尾的零，按四字节补齐。 */
+ static HRESULT WINAPI propertystore_GetValue(IPropertyStore *iface, REFPROPERTYKEY key, PROPVARIANT *value)
+ {
+-    IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+-    FIXME("(%p)->(%p %p): stub\n", This, key, value);
+-    return E_NOTIMPL;
++    IShellLinkImpl *link = impl_from_IPropertyStore(iface);
++    struct link_position pos;
++    const BYTE *item, *p;
++    DWORD len, chars;
++    VARTYPE type;
++
++    if (!key || !value) return E_POINTER;
++    memset(value, 0, sizeof(*value));
++    if (!link_find(link, key, 0, NULL, &pos)) return S_OK;
++    item = link->properties + pos.item;
++    type = link_dword(item + 9) & 0xffff;
++    p = item + VALUE_HEADER;
++    len = link_dword(item) - VALUE_HEADER;
++    switch (type)
++    {
++    case VT_LPWSTR:
++        if (len < 4 || !(chars = link_dword(p)) || chars > (len - 4) / 2 ||
++            p[2 + chars * 2] || p[3 + chars * 2]) return STG_E_INVALIDHEADER;
++        if (!(value->pwszVal = CoTaskMemAlloc(chars * 2))) return E_OUTOFMEMORY;
++        memcpy(value->pwszVal, p + 4, chars * 2);
++        break;
++    case VT_BOOL:
++        if (len < 2) return STG_E_INVALIDHEADER;
++        memcpy(&value->boolVal, p, 2);
++        break;
++    case VT_UI4:
++    case VT_I4:
++        if (len < 4) return STG_E_INVALIDHEADER;
++        value->ulVal = link_dword(p);
++        break;
++    case VT_CLSID:
++        if (len < sizeof(GUID)) return STG_E_INVALIDHEADER;
++        if (!(value->puuid = CoTaskMemAlloc(sizeof(GUID)))) return E_OUTOFMEMORY;
++        memcpy(value->puuid, p, sizeof(GUID));
++        break;
++    default:
++        return E_NOTIMPL;
++    }
++    value->vt = type;
++    return S_OK;
+ }
+
+ static HRESULT WINAPI propertystore_SetValue(IPropertyStore *iface, REFPROPERTYKEY key, REFPROPVARIANT value)
+ {
+-    IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+-    FIXME("(%p)->(%p %p): stub\n", This, key, value);
++    IShellLinkImpl *link = impl_from_IPropertyStore(iface);
++    struct link_position pos;
++    DWORD old, size, group, remove, add, bytes = 0, start;
++    const BYTE *data;
++    BYTE *next, *p;
++    size_t chars = 0;
++    BOOL found, drop_group;
++
++    if (!key || !value) return E_POINTER;
++    if (IsEqualGUID(&key->fmtid, &named_properties)) return E_NOTIMPL;
++    switch (value->vt)
++    {
++    case VT_EMPTY: break;
++    case VT_LPWSTR:
++        if (!value->pwszVal) return E_INVALIDARG;
++        chars = wcslen(value->pwszVal) + 1;
++        if (chars > LINK_STORE_LIMIT / 2) return E_OUTOFMEMORY;
++        bytes = 4 + ((chars * 2 + 3) & ~3u);
++        break;
++    case VT_BOOL:
++    case VT_UI4:
++    case VT_I4:
++        bytes = 4;
++        break;
++    case VT_CLSID:
++        if (!value->puuid) return E_INVALIDARG;
++        bytes = sizeof(GUID);
++        break;
++    default:
++        return E_NOTIMPL;
++    }
++
++    found = link_find(link, key, 0, NULL, &pos);
++    if (!found && !bytes) return S_OK;
++    data = link->properties;
++    old = data ? link->properties_size : 4;
++    group = pos.item == pos.group ? 0 : link_dword(data + pos.group);
++    start = pos.item;
++    remove = found ? link_dword(data + start) : 0;
++    add = bytes ? VALUE_HEADER + bytes : 0;
++    drop_group = !bytes && group == GROUP_HEADER + remove + 4;
++    if (!group) add += GROUP_HEADER + 4;
++    else if (drop_group)
++    {
++        start = pos.group;
++        remove = group;
++    }
++
++    /* 整组没有值就连组头和终止字一起删。申请失败不能改坏原值。 */
++    size = old - remove + add;
++    if (size > LINK_STORE_LIMIT - 8 || !(next = calloc(1, size))) return E_OUTOFMEMORY;
++    if (data)
++    {
++        memcpy(next, data, start);
++        memcpy(next + start + add, data + start + remove, old - start - remove);
++    }
++    if (!drop_group) link_put(next + pos.group, group - remove + add);
++    if (!group)
++    {
++        link_put(next + start + 4, LINK_STORE_VERSION);
++        memcpy(next + start + 8, &key->fmtid, sizeof(GUID));
++        start += GROUP_HEADER;
++    }
++    if (bytes)
++    {
++        p = next + start;
++        link_put(p, VALUE_HEADER + bytes);
++        link_put(p + 4, key->pid);
++        link_put(p + 9, value->vt);
++        p += VALUE_HEADER;
++        switch (value->vt)
++        {
++        case VT_LPWSTR:
++            link_put(p, chars);
++            memcpy(p + 4, value->pwszVal, chars * 2);
++            break;
++        case VT_BOOL: memcpy(p, &value->boolVal, 2); break;
++        case VT_CLSID: memcpy(p, value->puuid, sizeof(GUID)); break;
++        default: link_put(p, value->ulVal); break;
++        }
++    }
++    free(link->properties);
++    link->properties = next;
++    link->properties_size = size;
++    link->bDirty = TRUE;
+     return S_OK;
+ }
+
+ static HRESULT WINAPI propertystore_Commit(IPropertyStore *iface)
+ {
+-    IShellLinkImpl *This = impl_from_IPropertyStore(iface);
+-    FIXME("(%p): stub\n", This);
++    /* 微软 System.AppUserModel.ID。属性已经记在链接对象上，由 IPersistFile::Save 写出。 */
+     return S_OK;
+ }

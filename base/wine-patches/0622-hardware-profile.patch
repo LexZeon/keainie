@@ -1,0 +1,29 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 硬件配置，题 stubprofile.c（B209）。
+
+--- a/dlls/advapi32/advapi.c
++++ b/dlls/advapi32/advapi.c
+@@ -145,8 +145,21 @@
+  */
+ BOOL WINAPI GetCurrentHwProfileW(LPHW_PROFILE_INFOW pInfo)
+ {
+-       FIXME("(%p)\n", pInfo);
+-       return FALSE;
++    /* 微软 GetCurrentHwProfile 和 HW_PROFILE_INFO：两种编码看到同一份配置。
++     * 保留已有 A 版的 Wine 配置标识，不能让程序换个入口就丢了设置。 */
++    HW_PROFILE_INFOA profile;
++
++    if (!pInfo)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!GetCurrentHwProfileA(&profile)) return FALSE;
++    pInfo->dwDockInfo = profile.dwDockInfo;
++    return MultiByteToWideChar(CP_ACP, 0, profile.szHwProfileGuid, -1, pInfo->szHwProfileGuid,
++                               ARRAY_SIZE(pInfo->szHwProfileGuid)) &&
++           MultiByteToWideChar(CP_ACP, 0, profile.szHwProfileName, -1, pInfo->szHwProfileName,
++                               ARRAY_SIZE(pInfo->szHwProfileName));
+ }
+ 
+ 

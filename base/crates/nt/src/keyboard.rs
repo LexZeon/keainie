@@ -9,7 +9,7 @@
 //!
 //! 出什么字照键盘布局（[`crate::layout`]，ADR 0293，和 ToUnicodeEx 同一张表）。按着的键看这条线程看到的（ADR 0272：有了真的键盘输入以后，取到按键消息时线程看到的键才变，
 //! TranslateMessage 换的正是刚取到的那条）：Shift、Caps Lock 换大小写和上档的符号，Ctrl 加字母是控制字符（1 到 26）。
-//! 死键、别的布局还没做。
+//! ADR 0338：有宿主布局时由 [`crate::queue::Queue::translate`] 按表投一串消息，这里也管 VK_PACKET 和无宿主时的美式后备。
 
 use crate::input::{Keys, VK_PACKET};
 use crate::queue::Message;

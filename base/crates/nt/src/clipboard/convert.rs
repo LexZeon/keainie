@@ -78,6 +78,57 @@ pub fn code_page(lcid: u32, oem: bool) -> u32 {
     }
 }
 
+/// 微软《Rich Text Format Specification 1.9.1》的组、控制符和 \binN，另见 GlobalSize。
+/// 拖出和复制拿到的是整块分配，最外层右括号后面可能还有别的数据。只找边界，不解码正文。
+/// 二进制段可含零、括号和反斜杠，长度不全时不交半份。用计数，不随嵌套层数递归。
+pub fn mac_rtf(data: &[u8]) -> Option<&[u8]> {
+    if !data.starts_with(br"{\rtf1") {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut pos = 0;
+    while let Some(&byte) = data.get(pos) {
+        pos += 1;
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return data.get(..pos);
+                }
+            }
+            b'\\' => {
+                let next = *data.get(pos)?;
+                if !next.is_ascii_alphabetic() {
+                    // 控制符，尤其是 \{、\} 和 \\。
+                    if next == 0 {
+                        return None;
+                    }
+                    pos += 1;
+                    continue;
+                }
+                let start = pos;
+                while data.get(pos).is_some_and(u8::is_ascii_alphabetic) {
+                    pos += 1;
+                }
+                if &data[start..pos] == b"bin" {
+                    let digits = pos;
+                    while data.get(pos).is_some_and(u8::is_ascii_digit) {
+                        pos += 1;
+                    }
+                    let n = std::str::from_utf8(&data[digits..pos]).ok()?.parse::<usize>().ok()?;
+                    // 空格作分隔符时不算在 N 里，别的非数字就是二进制的首字节。
+                    pos += usize::from(data.get(pos) == Some(&b' '));
+                    pos = pos.checked_add(n)?;
+                }
+            }
+            0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 const START_MARK: &str = "<!--StartFragment-->";
 const END_MARK: &str = "<!--EndFragment-->";
 
@@ -163,41 +214,80 @@ pub struct Picture {
 
 /// CF_DIB、CF_DIBV5 的字节（头、掩码或颜色表、像素）。不认得的（压缩的、头不对、像素不够）答 None
 pub fn from_dib(data: &[u8]) -> Option<Picture> {
+    Some(decode_dib(read_dib(data)?))
+}
+
+struct Dib<'a> {
+    info: dib::Info,
+    decoder: dib::Decoder,
+    image: &'a [u8],
+    mask: u32,
+}
+
+// 两条路径共用同一套长度检查、颜色表和重复掩码的判定。
+fn read_dib(data: &[u8]) -> Option<Dib<'_>> {
     let info = dib::Info::parse(data)?;
     let word = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     let table = info.table_offset() as usize;
     // 16 位以上也可以带一张颜色表（文档「BITMAPINFOHEADER」biClrUsed：给要减颜色的显示器用），跳过去
-    let used = word(32)?;
-    let entries = if info.bpp <= 8 { info.colors } else { used.min(256) } as usize;
+    let entries = if info.bpp <= 8 { info.colors } else { word(32)? } as usize;
     let size = info.image_size();
-    let mut bits = table.checked_add(entries * 4)?;
-    // V5 头里写了掩码，头后面又放了一遍：真 Windows 自己换出来的就这样（`Window/clip_bitmap` 的 v5 是 160：124 的头、12、24 个字节的点）。
-    // 刚好多出 12 个字节的跳过
-    if info.compression == dib::BI_BITFIELDS && info.header_size > dib::INFO_HEADER && data.len() == bits + 12 + size {
-        bits += 12;
+    let end = table.checked_add(entries.checked_mul(4)?)?;
+    let mut rest = data.get(end..)?;
+    // 真 Windows 的 Window/clip_bitmap 多了三个掩码（见 with_masks_again）。微软 GlobalSize
+    // 允许分配器在末尾多留空间。长度对且确实重复了头里的红绿蓝掩码才跳过。
+    if info.compression == dib::BI_BITFIELDS
+        && info.header_size >= 52
+        && rest.len() == size + 12
+        && rest.starts_with(data.get(40..52)?)
+    {
+        rest = rest.get(12..)?;
     }
-    let image = data.get(bits..bits.checked_add(size)?)?;
-    let decoder = dib::Decoder::new(&info, data.get(40..)?, data.get(table..table + entries * 4)?)?;
-    // 文档「BITMAPV4HEADER」bV4AlphaMask（第 52 个字节）：BI_BITFIELDS 的才有效
-    let mask = match info.compression {
-        dib::BI_BITFIELDS if info.bpp == 32 && info.header_size >= 56 => word(52)?,
+    let image = rest.get(..size)?;
+    let decoder = dib::Decoder::new(&info, data.get(40..)?, data.get(table..end)?)?;
+    // 微软 BITMAPV4HEADER、BITMAPV5HEADER：BI_BITFIELDS 可以是 16 位或 32 位，
+    // 从第 52 个字节取透明度掩码。40 字节的头后面只有三个颜色掩码。
+    let mask = match (info.compression, info.bpp) {
+        (dib::BI_BITFIELDS, 32) if info.header_size >= 56 => word(52)?,
+        (dib::BI_BITFIELDS, 16) if info.header_size >= 108 => {
+            // BITMAPV4HEADER 要求位段连续且互不相交。16 位以外或与颜色重叠的位不拿来盖住原图。
+            let a = word(52)?;
+            let rgb = word(40)? | word(44)? | word(48)?;
+            let contiguous = a.leading_zeros() + a.count_ones() + a.trailing_zeros() == u32::BITS;
+            if a <= 0xffff && a & rgb == 0 && contiguous {
+                a
+            } else {
+                0
+            }
+        }
         _ => 0,
     };
+    Some(Dib { info, decoder, image, mask })
+}
+
+fn decode_dib(Dib { info, decoder, image, mask }: Dib<'_>) -> Picture {
     let mut pixels = Vec::with_capacity(info.width as usize * info.height as usize);
     for row in 0..info.height {
         let line = &image[info.line(row) as usize * info.stride()..][..info.stride()];
         let from = pixels.len();
         decoder.row(line, 0, info.width as usize, &mut pixels);
-        for (pixel, raw) in pixels[from..].iter_mut().zip(line.as_chunks::<4>().0) {
-            *pixel &= 0x00ff_ffff;
-            if mask != 0 {
-                *pixel |= dib::unpack(u32::from_le_bytes(*raw), &[mask, 0, 0]) << 8;
+        let decoded = &mut pixels[from..];
+        if info.bpp == 16 && mask != 0 {
+            // 每点两字节。以解出的点数为准，奇数宽行尾的两个填充字节不算。
+            for (pixel, raw) in decoded.iter_mut().zip(line.as_chunks::<2>().0) {
+                *pixel |= dib::channel(u32::from(u16::from_le_bytes(*raw)), mask) << 24;
+            }
+        } else if info.bpp == 32 {
+            // Decoder 会保留普通 32 位图的高字节。剪贴板上只有写了掩码才用。
+            for (pixel, raw) in decoded.iter_mut().zip(line.as_chunks::<4>().0) {
+                *pixel = (*pixel & 0x00ff_ffff) | dib::channel(u32::from_le_bytes(*raw), mask) << 24;
             }
         }
     }
-    // 掩码写了、整张都是 0 的是没填（很多程序这样），当不透明的
-    let alpha = mask != 0 && pixels.iter().any(|p| p >> 24 != 0) && pixels.iter().any(|p| p >> 24 != 0xff);
-    Some(Picture { width: info.width as u32, height: info.height as u32, pixels, alpha })
+    // 沿用 32 位图的兼容处理：有些程序写了掩码却没填高字节，整张为零时当作不透明。
+    let alpha =
+        mask != 0 && (info.bpp == 16 || pixels.iter().any(|p| p >> 24 != 0)) && pixels.iter().any(|p| p >> 24 != 0xff);
+    Picture { width: info.width as u32, height: info.height as u32, pixels, alpha }
 }
 
 /// 设备位图（CF_BITMAP）的字节：文档「BITMAP」（64 位上 32 个字节）后面跟着「GetBitmapBits」给的像素，从上往下，
@@ -234,17 +324,17 @@ pub fn from_bitmap(data: &[u8]) -> Option<Picture> {
 
 /// 不压缩的 TIFF（TIFF 6.0 规范的基线 RGB 图；有透明的多一个没乘过的 alpha 通道，ExtraSamples 是 2），72 dpi：
 /// 粘进 Mac 的程序里一个像素是一个点
-pub fn to_tiff(picture: &Picture) -> Vec<u8> {
+fn tiff_buffer(width: u32, height: u32, pixels: usize, alpha: bool) -> (Vec<u8>, usize) {
     const SHORT: u16 = 3;
     const LONG: u16 = 4;
     const RATIONAL: u16 = 5;
-    let samples: u32 = if picture.alpha { 4 } else { 3 };
+    let samples: u32 = if alpha { 4 } else { 3 };
     // 头 8 个字节；目录有几项、每项 12 个字节、下一个目录在哪；放不进目录的值；像素
-    let count: u16 = if picture.alpha { 14 } else { 13 };
+    let count: u16 = if alpha { 14 } else { 13 };
     let extra = 8 + 2 + u32::from(count) * 12 + 4;
     let (bits, resolution) = (extra, extra + 8);
     let data = resolution + 8;
-    let size = picture.pixels.len() * samples as usize;
+    let size = pixels * samples as usize;
     let mut out = Vec::with_capacity(data as usize + size);
     out.extend(b"II*\0");
     out.extend(8u32.to_le_bytes());
@@ -255,8 +345,8 @@ pub fn to_tiff(picture: &Picture) -> Vec<u8> {
         out.extend(count.to_le_bytes());
         out.extend(value.to_le_bytes());
     };
-    field(256, LONG, 1, picture.width);
-    field(257, LONG, 1, picture.height);
+    field(256, LONG, 1, width);
+    field(257, LONG, 1, height);
     // BitsPerSample、Compression（1 是不压缩）、PhotometricInterpretation（2 是 RGB）
     field(258, SHORT, samples, bits);
     field(259, SHORT, 1, 1);
@@ -264,14 +354,14 @@ pub fn to_tiff(picture: &Picture) -> Vec<u8> {
     // StripOffsets、SamplesPerPixel、RowsPerStrip、StripByteCounts：整张一条
     field(273, LONG, 1, data);
     field(277, SHORT, 1, samples);
-    field(278, LONG, 1, picture.height);
+    field(278, LONG, 1, height);
     field(279, LONG, 1, size as u32);
     // XResolution、YResolution、PlanarConfiguration（1 是交错着放）、ResolutionUnit（2 是英寸）
     field(282, RATIONAL, 1, resolution);
     field(283, RATIONAL, 1, resolution);
     field(284, SHORT, 1, 1);
     field(296, SHORT, 1, 2);
-    if picture.alpha {
+    if alpha {
         field(338, SHORT, 1, 2);
     }
     out.extend(0u32.to_le_bytes());
@@ -282,14 +372,54 @@ pub fn to_tiff(picture: &Picture) -> Vec<u8> {
     out.extend(1u32.to_le_bytes());
     let from = out.len();
     out.resize(from + size, 0);
-    // 一张 4K 的图有 800 万个点：两种分开写，一圈里不再问有没有透明
-    let points = picture.pixels.iter().map(|pixel| pixel.to_le_bytes());
-    if picture.alpha {
-        out[from..].as_chunks_mut::<4>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, a])| *to = [r, g, b, a]);
-    } else {
-        out[from..].as_chunks_mut::<3>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, _])| *to = [r, g, b]);
+    (out, from)
+}
+
+/// 微软 BITMAPINFOHEADER、BITMAPV5HEADER 和 TIFF 6.0。常用的 BGR、BGRX、BGRA
+/// 可以逐行换成 RGB 或 RGBA，直接填 TIFF，免去一整张解码后的像素。
+pub fn dib_to_tiff(data: &[u8]) -> Option<Vec<u8>> {
+    let dib = read_dib(data)?;
+    let Dib { info, ref decoder, image, mask } = dib;
+    if info.bpp != 24 && !(decoder.is_bgra() && matches!(mask, 0 | 0xff00_0000)) {
+        return Some(to_tiff(&decode_dib(dib)));
     }
+    // 和整张解码一样，高字节全零或全满都交 RGB。32 位每行正好排满，没有填充字节。
+    let alpha = mask != 0 && {
+        let pixels = image.as_chunks::<4>().0;
+        pixels.iter().any(|p| p[3] != 0) && pixels.iter().any(|p| p[3] != 255)
+    };
+    let width = info.width as usize;
+    let (mut out, from) = tiff_buffer(info.width as u32, info.height as u32, width * info.height as usize, alpha);
+    let stride = info.stride();
+    let rows = out[from..].chunks_exact_mut(width * if alpha { 4 } else { 3 });
+    for (y, dest) in (0..info.height).zip(rows) {
+        let src = &image[info.line(y) as usize * stride..][..stride];
+        if info.bpp == 24 {
+            // 行尾补到四字节，按目标宽度停，三个填充字节也不能算一个点。
+            for (to, &[b, g, r]) in dest.as_chunks_mut::<3>().0.iter_mut().zip(src.as_chunks::<3>().0) {
+                *to = [r, g, b];
+            }
+        } else {
+            write_bgra(dest, src.as_chunks::<4>().0.iter().copied(), alpha);
+        }
+    }
+    Some(out)
+}
+
+/// 已经解码的图换成同一种 TIFF。
+pub fn to_tiff(picture: &Picture) -> Vec<u8> {
+    let (mut out, from) = tiff_buffer(picture.width, picture.height, picture.pixels.len(), picture.alpha);
+    write_bgra(&mut out[from..], picture.pixels.iter().map(|pixel| pixel.to_le_bytes()), picture.alpha);
     out
+}
+
+// TIFF 6.0：不透明图每点只写三个字节。两种分开写，免得每点都要问有没有透明。
+fn write_bgra(dest: &mut [u8], points: impl Iterator<Item = [u8; 4]>, alpha: bool) {
+    if alpha {
+        dest.as_chunks_mut::<4>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, a])| *to = [r, g, b, a]);
+    } else {
+        dest.as_chunks_mut::<3>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, _])| *to = [r, g, b]);
+    }
 }
 
 /// 从下往上的 32 位像素
@@ -521,6 +651,55 @@ mod tests {
     }
 
     #[test]
+    fn rtf_ends_at_the_outer_group() {
+        for doc in [
+            br"{\rtf1\ansi {\b \u23383?}\{\}\\}".as_slice(),
+            b"{\\rtf1{\\pict\\bin4 \0}\\{}after}",
+            b"{\\rtf1\\bin2}\0\\bin0 end}",
+            br"{\rtf1\\bin33{abc}\binary}",
+        ] {
+            for len in 0..doc.len() {
+                assert_eq!(mac_rtf(&doc[..len]), None, "{len}");
+            }
+            for tail in [b"".as_slice(), b"\r\n\0", b"more}\0", br"{\rtf1 another}"] {
+                assert_eq!(mac_rtf(&[doc, tail].concat()), Some(doc));
+            }
+        }
+    }
+
+    #[test]
+    fn rtf_large_binary_and_nested_groups() {
+        // RTF 1.9.1 的 \binN 按字节计。256 种字节各出现 256 次，任意位置都可能是零。
+        let mut data = br"{\rtf1".to_vec();
+        data.extend([b'{'; 4096]);
+        data.extend(br"\pict\bin65536 ");
+        for _ in 0..256 {
+            data.extend(0..=255);
+        }
+        data.extend([b'}'; 4096]);
+        assert_eq!(mac_rtf(&data), None);
+        data.extend(b"end}");
+        assert_eq!(mac_rtf(&data), Some(data.as_slice()));
+    }
+
+    #[test]
+    fn rtf_refuses_incomplete_binary() {
+        for bad in [
+            b"".as_slice(),
+            b"{other}",
+            b"{\\rtf1\0}",
+            b"{\\rtf1\\\0}",
+            br"{\rtf1\bin1 }",
+            br"{\rtf1\bin-1 }",
+            br"{\rtf1\bin }",
+            br"{\rtf1\bin18446744073709551615 }",
+            br"{\rtf1\bin18446744073709551616 }",
+        ] {
+            assert_eq!(mac_rtf(bad), None);
+        }
+    }
+
+    #[test]
     fn html_keeps_its_offsets_right() {
         let made = windows_html("<p>中文</p>");
         let text = String::from_utf8(made.clone()).unwrap();
@@ -575,6 +754,84 @@ mod tests {
         assert_eq!(from_dib(&to_dib_v5(&clear)), Some(clear.clone()));
         // 不认透明的那一份垫白底：一半透明的红是 FF7F7F，全透明的是白
         assert_eq!(from_dib(&to_dib(&clear)).unwrap().pixels, [0xff7f7f, 0xffffff, 0xffffff, 0xffffff]);
+    }
+
+    // 微软 BITMAPV4HEADER、BITMAPV5HEADER。宽三点，填到四字节边界的两个字节故意全置一。
+    fn dib16(head: u32, height: i32, masks: [u32; 4], rows: &[[u16; 3]]) -> Vec<u8> {
+        let mut data = vec![0; head as usize];
+        for (at, value) in [(0, head), (4, 3), (8, height as u32), (12, 16 << 16 | 1), (16, dib::BI_BITFIELDS)] {
+            data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (dest, mask) in data[40..56].as_chunks_mut::<4>().0.iter_mut().zip(masks) {
+            dest.copy_from_slice(&mask.to_le_bytes());
+        }
+        for row in rows {
+            data.extend(row.iter().flat_map(|p| p.to_le_bytes()));
+            data.extend([0xff, 0xff]);
+        }
+        data
+    }
+
+    #[test]
+    fn clipboard_bitfields_keep_alpha_for_every_pixel() {
+        // 从上往下，最低四位是透明度。只要一行没按每点两字节取，后两点和下一行都对不上。
+        let rows = [[0xf000, 0x0f08, 0x00ff], [0x1234, 0xabcd, 0xfff1]];
+        let data = dib16(108, -2, [0xf000, 0x0f00, 0x00f0, 0x000f], &rows);
+        let pixels = vec![0x00ff0000, 0x8800ff00, 0xff0000ff, 0x44112233, 0xddaabbcc, 0x11ffffff];
+        assert_eq!(from_dib(&data), Some(Picture { width: 3, height: 2, pixels, alpha: true }));
+        for len in 0..data.len() {
+            assert_eq!(from_dib(&data[..len]), None, "{len}");
+        }
+        // 从下往上，最高一位是透明度。
+        let bottom = [0x801f, 0x03e0, 0xfc00];
+        let top = [0x7fff, 0x8000, 0xffff];
+        let data = dib16(124, 2, [0x7c00, 0x03e0, 0x001f, 0x8000], &[bottom, top]);
+        let pixels = vec![0x00ffffff, 0xff000000, 0xffffffff, 0xff0000ff, 0x0000ff00, 0xffff0000];
+        let expected = Picture { width: 3, height: 2, pixels, alpha: true };
+        assert_eq!(from_dib(&data), Some(expected.clone()));
+        assert_eq!(with_masks_again(&data).as_deref().and_then(from_dib), Some(expected));
+    }
+
+    #[test]
+    fn clipboard_bitfields_only_use_declared_alpha() -> Result<(), &'static str> {
+        // BITMAPV5HEADER。16 位图里的透明度全是零仍是透明的，行尾填充值不算。
+        let rows = [[0x0f00, 0x00f0, 0x000f]];
+        let make = |a| dib16(124, 1, [0x0f00, 0x00f0, 0x000f, a], &rows);
+        assert!(from_dib(&make(0xf000)).ok_or("读不了全透明图")?.alpha);
+        for mask in [0, 0xff00, 0x5000, 0xff000000] {
+            let image = from_dib(&make(mask)).ok_or("读不了颜色")?;
+            assert!(!image.alpha);
+            assert_eq!(image.pixels, [0xff0000, 0x00ff00, 0x0000ff]);
+        }
+        let mut rgb = make(0x8000);
+        rgb[16] = 0; // BI_RGB，透明度掩码无效
+        assert!(!from_dib(&rgb).ok_or("读不了 BI_RGB")?.alpha);
+        // 32 位图沿用原来的全零兼容处理。
+        let mut empty = two_by_two(true);
+        empty.pixels.fill(0);
+        assert!(!from_dib(&to_dib_v5(&empty)).ok_or("读不了 32 位图")?.alpha);
+        Ok(())
+    }
+
+    #[test]
+    fn clipboard_bitfields_do_not_mistake_slack_for_masks() {
+        // 微软 GlobalSize：分到的内存可以比所要的大。多出来的字节不能把头三个点挤掉。
+        let image = two_by_two(true);
+        let mut data = to_dib_v5(&image);
+        data.extend([0; 12]);
+        assert_eq!(from_dib(&data), Some(image));
+    }
+
+    #[test]
+    fn clipboard_bitfields_skip_the_whole_color_table() {
+        // 微软 BITMAPINFOHEADER 的 biClrUsed。16 位的可选颜色表只供显示器选色，像素仍用掩码。
+        let mut data = dib16(108, 1, [0xf800, 0x07e0, 0x001f, 0], &[[0xf800, 0x07e0, 0x001f]]);
+        data[32..36].copy_from_slice(&257u32.to_le_bytes());
+        data.splice(108..108, [0; 257 * 4]);
+        let pixels = vec![0xff0000, 0x00ff00, 0x0000ff];
+        assert_eq!(from_dib(&data), Some(Picture { width: 3, height: 1, pixels, alpha: false }));
+        data.pop();
+        assert_eq!(from_dib(&data), None);
     }
 
     #[test]
@@ -744,3 +1001,6 @@ mod tests {
         assert_eq!(with_masks_again(&plain[..100]), None);
     }
 }
+
+#[cfg(test)]
+mod tiff_tests;

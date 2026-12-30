@@ -64,6 +64,76 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(handle)
     }
 
+    /// [MS-EMF] CreateMonoBrush、CreateDIBPatternBrushPt，微软 BITMAPINFOHEADER。
+    /// Wine gdi32/emfdc.c 先取头和用法，再取原图。只认这两个入口需要的图案，不让锁跟到程序内存。
+    pub(crate) fn icm_brush_info(&self, a: &Arguments) -> Status {
+        let handle = a.u32(1);
+        let Some((GdiObject::Pattern { style: BS_DIBPATTERN | base_nt::gdi::BS_PATTERN, .. }, _)) =
+            self.object_of(handle)
+        else {
+            return Status(0);
+        };
+        let tile = self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).get(&(handle & 0xffff)).cloned();
+        let Some((tile, dye)) = tile else { return Status(0) };
+        let (w, h) = (tile.width as usize, tile.height as usize);
+        if dye == Dye::Palette
+            || w == 0
+            || h == 0
+            || w > 65536
+            || h > 65536
+            || w * h > 32000000
+            || w * h != tile.pixels.len()
+        {
+            return Status(0);
+        }
+        let mono = dye == Dye::Mono;
+        let stride = if mono { w.div_ceil(32) * 4 } else { w * 4 };
+        let mut header = [0u8; 48];
+        for (d, v) in header.as_chunks_mut::<4>().0.iter_mut().zip([
+            40,
+            w as u32,
+            h as u32,
+            1 | (if mono { 1 } else { 32 }) << 16,
+            0,
+            (stride * h) as u32,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0x00ff_ffff,
+        ]) {
+            *d = v.to_le_bytes();
+        }
+        if a.get(2) != 0 && !self.memory.write(a.get(2), &header[..if mono { 48 } else { 40 }])
+            || a.get(5) != 0 && !self.memory.write(a.get(5), &0u32.to_le_bytes())
+        {
+            return Status(0);
+        }
+        if a.get(3) != 0 {
+            let mut row = vec![0; stride];
+            for (y, line) in tile.pixels.chunks_exact(w).rev().enumerate() {
+                if mono {
+                    row.fill(0);
+                    for (x, p) in line.iter().enumerate() {
+                        if p & 0xffffff != 0 {
+                            row[x / 8] |= 128 >> (x % 8);
+                        }
+                    }
+                } else {
+                    for (d, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                        *d = p.to_le_bytes();
+                    }
+                }
+                let Some(at) = a.get(3).checked_add((y * stride) as u64) else { return Status(0) };
+                if !self.memory.write(at, &row) {
+                    return Status(0);
+                }
+            }
+        }
+        Status(1)
+    }
+
     /// 图案画刷在 `dc` 上铺的样子：左上角照 DC 的画刷原点（Window/pattern_part、pattern_moved），单色图案 0 的位用文字颜色、
     /// 1 的位用背景颜色（Window/pattern_mono）；阴影线的空处是背景颜色，`through` 是背景透明时空着不画
     /// （形状、区域里面是，PatBlt、FillRect 不看背景模式：真 Windows 的 `Window/sh_hatch`）。不是图案画刷答 None

@@ -137,6 +137,10 @@ pub trait Process {
     fn in_a_job(&self) -> Result<bool, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 文档「QueryInformationJobObject」：空句柄问当前进程最里层的作业。
+    fn current_job(_class: u32, _length: u32) -> Result<(Vec<u8>, bool), Status> {
+        Err(Status::INVALID_HANDLE)
+    }
     /// 新建了一个作业：句柄都关了、里面还有进程时，要有人拿着它
     fn keep_job(job: &std::sync::Arc<crate::job::Job<Self>>)
     where
@@ -168,6 +172,11 @@ impl Ending {
     pub fn code_of(&self, thread: u64) -> Option<u32> {
         let ended = self.others_ended_with.lock().unwrap_or_else(PoisonError::into_inner);
         ended.filter(|&(_, by)| by != thread).map(|(code, _)| code)
+    }
+
+    /// 别的线程都结束了，只剩收尾的这一条：新的线程开不出来了（真 Windows 的 `Exiting/new_thread`）
+    pub fn begun(&self) -> bool {
+        self.others_ended_with.lock().unwrap_or_else(PoisonError::into_inner).is_some()
     }
 }
 

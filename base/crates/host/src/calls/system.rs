@@ -51,7 +51,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if !self.memory.read(entry, &mut name) || !self.memory.can_write(entry + 8, 12) {
                     return Err(Status::ACCESS_VIOLATION);
                 }
-                let (kind, data) = match key.value(&self.unicode_string(u64::from_le_bytes(name))?) {
+                let name = self.unicode_string(u64::from_le_bytes(name))?;
+                let (kind, data) = match key.value(&name).or_else(|e| {
+                    if e != Status::OBJECT_NAME_NOT_FOUND {
+                        return Err(e);
+                    }
+                    crate::proxy::value(&key, &name, self.token.user()).ok_or(e)
+                }) {
                     Ok(value) => value,
                     // 缺一个就不答了，全部要多大写 0（`/missing`）
                     Err(status) => {
@@ -118,6 +124,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 短了 C0000023，长了行，别的次序见 [`electric::check`]
     pub(super) fn power_information(&self, a: &Arguments) -> Status {
         let level = a.get(0) as u32;
+        // 0321，底座进程内的约定，两个位数的记录同宽。PowerSetRequest 等的计数见 base_nt::power。
+        if level == 0x4b505752 {
+            base_nt::power::on_change(crate::power::apply);
+            let mut bytes = [0; 12];
+            if a.get(2) as u32 != 12 || !self.memory.read(a.get(1), &mut bytes) {
+                return Status::INVALID_PARAMETER;
+            }
+            let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap_or_default());
+            if word(0) == 0 {
+                if a.get(4) as u32 != 4 || !self.memory.can_write(a.get(3), 4) {
+                    return Status::ACCESS_VIOLATION;
+                }
+                let handle = self.handles.insert(Object::Event(Arc::new(base_nt::Event::power())), 0);
+                if !self.memory.write(a.get(3), &(handle as u32).to_le_bytes()) {
+                    self.handles.close(handle);
+                    return Status::ACCESS_VIOLATION;
+                }
+                return Status::SUCCESS;
+            }
+            if let Ok(Opened { object: Object::Event(event), .. }) = self.handles.get(word(4) as Handle) {
+                if let Some(request) = &event.power_request {
+                    return if matches!(word(0), 1 | 2) && request.update(word(8), word(0) == 1) {
+                        Status::SUCCESS
+                    } else {
+                        // 没有的那几种请求、没要过就撤，真 Windows 答 ERROR_NOT_SUPPORTED（tools/nt-answers/feel.c）
+                        Status::NOT_SUPPORTED
+                    };
+                }
+            }
+            return Status::INVALID_HANDLE;
+        }
         let (input, output) = (a.get(1) != 0 && a.get(2) as u32 != 0, a.get(3) != 0);
         let answer = || {
             electric::check(level, input, output)?;

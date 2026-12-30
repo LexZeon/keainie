@@ -27,7 +27,7 @@ pub struct Move {
 pub type Order = Vec<(u32, bool)>;
 
 /// 子窗口从头排时隔多少（[`Windows::renumber`]）
-const CHILD_STEP: u64 = 1 << 20;
+pub(super) const CHILD_STEP: u64 = 1 << 20;
 
 /// 照 `m` 在 `order` 里挪，答变了没有。置顶的总在不置顶的上面：摆到另一层的窗口下面的，停在自己这一层离它最近的那一头
 pub fn shift(order: &mut Order, m: Move) -> bool {
@@ -72,7 +72,7 @@ impl Windows {
         }
         if parent != 0 {
             let fine = matches!(after, HWND_TOP | HWND_BOTTOM)
-                || self.with(u64::from(after), |w| w.parent == parent) == Some(true);
+                || self.see(u64::from(after), |w| w.parent == parent) == Some(true);
             return fine.then(|| vec![Move { hwnd, after, topmost: None, stay: false }]);
         }
         let above = if alone { Vec::new() } else { self.popups(hwnd, 0) };
@@ -225,7 +225,14 @@ impl Windows {
         }
         let child = self.with(u64::from(m.hwnd), |w| w.parent != 0).unwrap_or(false);
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let moved = if child { self.renumber(&mut slots, &order) } else { self.fit_in(&mut slots, &order, m.hwnd) };
+        let moved = if child && order.iter().all(|&(h, _)| Windows::find(&slots, h.into()).is_some()) {
+            self.renumber(&mut slots, &order)
+        } else {
+            self.fit_in(&mut slots, &order, m.hwnd, child)
+        };
+        if moved.is_empty() {
+            return false;
+        }
         for index in moved {
             self.show(&slots[index]);
         }
@@ -242,6 +249,9 @@ impl Windows {
         let me = Windows::find(&slots, m.hwnd.into())?;
         let parent = slots[me].window.as_ref()?.parent;
         let up = Windows::find(&slots, parent.into())?;
+        if self.desk().guests(parent) {
+            return None;
+        }
         // 要放到 `under` 这个 Z 值的下面；最上面的没有上面的
         let under = match m.after {
             HWND_TOP => u64::MAX,
@@ -296,7 +306,7 @@ impl Windows {
     /// 上面没有就是最上面，下面没有就是最下面。中间没有数了的，连着的这一串自己的一起重新排：别的进程的 Z 值改不了，
     /// 也不能越过上面那个别的进程的（真 Windows 2025 的 two/order.c 的 `rise`：在前台那扇下面提多少回，一回也盖不到它上面）。
     /// 答动了表里的第几个
-    fn fit_in(&self, slots: &mut [Slot], order: &Order, hwnd: u32) -> Vec<usize> {
+    fn fit_in(&self, slots: &mut [Slot], order: &Order, hwnd: u32, child: bool) -> Vec<usize> {
         let Some(at) = order.iter().position(|&(other, _)| other == hwnd) else { return Vec::new() };
         let topmost = order[at].1;
         let layer = |i: usize| order.get(i).filter(|&&(_, layer)| layer == topmost).map(|&(other, _)| u64::from(other));
@@ -308,6 +318,21 @@ impl Windows {
         let above = |i: usize| i.checked_sub(1).and_then(z);
         let Some(me) = Windows::find(slots, u64::from(hwnd)) else { return Vec::new() };
         let desk = self.desk();
+        // ADR 0352：子窗口的次序与顶层的分开，不能动别的进程的牌。
+        if child {
+            let high = above(at).unwrap_or(u64::MAX);
+            let low = z(at + 1).unwrap_or(0);
+            let Some(gap) = high.checked_sub(low).filter(|&n| n > 1) else { return Vec::new() };
+            // 轮流提到顶、沉到底时每回只走一格，给下回留地方。
+            slots[me].z = if at == 0 {
+                low + CHILD_STEP.min(gap / 2)
+            } else if at + 1 == order.len() {
+                high - CHILD_STEP.min(gap / 2)
+            } else {
+                low + gap / 2
+            };
+            return vec![me];
+        }
         // 动了的，和给它的 Z 值
         let new: Vec<(usize, u64)> = match (above(at), z(at + 1)) {
             (None, _) => vec![(me, desk.rise())],
@@ -331,7 +356,7 @@ impl Windows {
                             let mut order = order.clone();
                             let window = order.remove(at);
                             order.insert(last + 1, window);
-                            return self.fit_in(slots, &order, hwnd);
+                            return self.fit_in(slots, &order, hwnd, child);
                         }
                         (first..=last).filter_map(mine).zip(1..).map(|(index, i)| (index, high - step * i)).collect()
                     }

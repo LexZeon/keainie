@@ -1,0 +1,147 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按依赖缓存插值器的时长、终值和末速
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+第一卷 1060～1067、1077～1096 行，首次查询时长才询问插值器的依赖。
+移自 base/wine-patches/0126-uianimation-interpolator.patch。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -82,6 +82,9 @@
+     double initial, velocity, actual;
+     BOOL has_x, has_v, used, active, known, detached;
+     Interpolator *ip;
++    UI_ANIMATION_DEPENDENCIES depends_x, depends_v, depends_d;
++    BOOL queried, cached_x, cached_v;
++    double end_x, end_v;
+ };
+ struct point { double x, v; };
+ struct segment
+@@ -138,11 +141,35 @@
+     if (t->duration == -1) return S_OK;
+     if (t->kind == custom)
+     {
+-        UI_ANIMATION_DEPENDENCIES x, v, d;
+-        check(INVOKE(t->ip,GetDependencies,&x,&v,&d));
+-        if ((!t->has_x && (x & UI_ANIMATION_DEPENDENCY_DURATION)) ||
+-            (!t->has_v && (v & UI_ANIMATION_DEPENDENCY_DURATION))) return S_OK;
+-        if (t->has_x && t->has_v) check(INVOKE(t->ip,SetInitialValueAndVelocity,p.x,p.v));
++        /* 真机 1060 到 1067、1077 到 1086：首次查询才问依赖。
++         * 每项只等它所需的输入；末速不依赖初值时可早于终值求出。 */
++        unsigned int missing = 0;
++        if (!t->queried)
++        {
++            check(INVOKE(t->ip,GetDependencies,&t->depends_x,&t->depends_v,&t->depends_d));
++            t->queried = TRUE;
++        }
++        if (!t->has_x) missing |= t->depends_x;
++        if (!t->has_v) missing |= t->depends_v;
++        if (missing & UI_ANIMATION_DEPENDENCY_DURATION) return S_OK;
++        check(INVOKE(t->ip,SetInitialValueAndVelocity,p.x,p.v));
++        if (!t->cached_x && !(missing & UI_ANIMATION_DEPENDENCY_FINAL_VALUE))
++        {
++            check(INVOKE(t->ip,GetFinalValue,&t->end_x));
++            t->cached_x = TRUE;
++        }
++        check(natural(t,p,&t->actual));
++        if (t->actual < 0 || !isfinite(t->actual)) return UI_E_INVALID_OUTPUT;
++        if (!t->cached_v && !(missing & UI_ANIMATION_DEPENDENCY_FINAL_VELOCITY))
++        {
++            check(INVOKE(t->ip,SetInitialValueAndVelocity,p.x,p.v));
++            check(natural(t,p,&t->actual));
++            if (t->actual < 0 || !isfinite(t->actual)) return UI_E_INVALID_OUTPUT;
++            check(INVOKE(t->ip,InterpolateVelocity,t->actual,&t->end_v));
++            t->cached_v = TRUE;
++        }
++        t->known = TRUE;
++        return S_OK;
+     }
+     /* 真机 578、590、1366、1378：加减速也要等初值、初速。 */
+     else if ((t->kind == speed && !t->has_x) ||
+@@ -153,11 +180,18 @@
+     t->known = TRUE;
+     return S_OK;
+ }
++static void invalidate_end(struct transition *t, unsigned int mask)
++{
++    if (mask & UI_ANIMATION_DEPENDENCY_DURATION) mask |= t->depends_d;
++    if (mask & UI_ANIMATION_DEPENDENCY_FINAL_VALUE) t->cached_x = FALSE;
++    if (mask & UI_ANIMATION_DEPENDENCY_FINAL_VELOCITY) t->cached_v = FALSE;
++}
+ static HRESULT WINAPI initial_value(Trans *iface, double x)
+ {
+     struct transition *t = (struct transition *)iface;
+     if (t->used) return UI_E_OBJECT_SEALED;
+     if (!isfinite(x)) return E_INVALIDARG;
++    invalidate_end(t,t->depends_x);
+     t->initial = x; t->has_x = TRUE;
+     return refresh(t);
+ }
+@@ -166,6 +200,7 @@
+     struct transition *t = (struct transition *)iface;
+     if (t->used) return UI_E_OBJECT_SEALED;
+     if (!isfinite(v)) return E_INVALIDARG;
++    invalidate_end(t,t->depends_v);
+     t->velocity = v; t->has_v = TRUE;
+     return refresh(t);
+ }
+@@ -173,6 +208,7 @@
+ {
+     struct transition *t = (struct transition *)iface;
+     if (t->active) return UI_E_STORYBOARD_ACTIVE;
++    if (t->ip && !t->queried) check(refresh(t));
+     return t->known ? S_OK : S_FALSE;
+ }
+ static HRESULT WINAPI get_duration(Trans *iface, double *d)
+@@ -207,7 +243,7 @@
+     t->kind = k; t->duration = d; t->target = y; t->a = a; t->b = b; t->c = c;
+     t->ip = ip; retain(ip);
+     /* 真机 1461 到 1463：线性 -1 可创建，未问到自然时长。 */
+-    hr = refresh(t);
++    hr = ip ? S_OK : refresh(t);
+     if (FAILED(hr)) { tr_release(&t->iface); return hr; }
+     *out = &t->iface;
+     return S_OK;
+@@ -937,6 +973,16 @@
+         }
+         if (t->has_x) s->initial.x = t->initial;
+         if (t->has_v) s->initial.v = t->velocity;
++        /* 真机 1086 到 1093、1161 到 1165：显式输入没变就复用两端。 */
++        if (t->ip && !s->to && t->has_x && t->has_v && t->known && t->cached_x && t->cached_v)
++        {
++            s->end = s->start+t->actual;
++            s->final.x = t->end_x;
++            s->final.v = t->end_v;
++            if (!isfinite(s->end) || !isfinite(t->end_x) || !isfinite(t->end_v))
++                return UI_E_INVALID_OUTPUT;
++            continue;
++        }
+         if (t->ip) check(INVOKE(t->ip,SetInitialValueAndVelocity,s->initial.x,s->initial.v));
+         if (s->to)
+         {
+@@ -1340,7 +1386,21 @@
+         s->reset = !s->started && s->tr && s->tr->has_x && s->end > s->start &&
+                 s->initial.x != v->value;
+         s->started = TRUE;
+-        if (time >= s->end) p = s->final;
++        /* 真机 1093 到 1156、1165 到 1168：播放只问位置。跳过首帧时
++         * 先取零点、报开始，再问目标时刻；段交接仍由 evaluate 求导。 */
++        if (s->tr && s->tr->ip && time < s->end)
++        {
++            if (b->entering && s->start < time)
++            {
++                check(INVOKE(s->tr->ip,InterpolateValue,0,&p.x));
++                b->entering = FALSE;
++                status_change(b,UI_ANIMATION_STORYBOARD_PLAYING);
++            }
++            check(INVOKE(s->tr->ip,InterpolateValue,time-s->start,&p.x));
++            if (!isfinite(p.x)) return UI_E_INVALID_OUTPUT;
++            p.v = 0;
++        }
++        else if (time >= s->end) p = s->final;
+         else check(evaluate(s,time,&p));
+         v->velocity = time > s->end ? 0 : p.v;
+         v->raw = p.x;

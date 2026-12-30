@@ -31,6 +31,7 @@ const HEIGHT_HINT: u32 = 16;
 
 /// 要窗口画的一项：DC 的原点挪到哪（窗口、客户区的坐标）、画在哪（挪过以后的坐标）、选中了没有、做什么
 pub(super) struct Drawn {
+    pub at: usize,
     pub item: Item,
     pub origin: (i32, i32),
     pub rect: Rect,
@@ -41,22 +42,21 @@ pub(super) struct Drawn {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 菜单里没量过的问窗口 `hwnd`
     pub(super) fn measure_menu(&self, hwnd: u32, handle: u64) {
-        let Some(items) = self.icons.with_menu(handle, |m| m.items.clone()) else { return };
-        for (at, item) in items.iter().enumerate().filter(|(_, i)| i.asks_size() && i.measured.is_none()) {
+        self.icons.measure_items(handle, |id, data| {
             let mut b = [0u8; 32];
-            for (k, v) in [ODT_MENU, 0, item.id, 0, HEIGHT_HINT].iter().enumerate() {
+            for (k, v) in [ODT_MENU, 0, id, 0, HEIGHT_HINT].iter().enumerate() {
                 b[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
             }
-            b[24..].copy_from_slice(&item.data.to_le_bytes());
-            let Some((_, back)) = self.send_to_procedure(hwnd, WM_MEASUREITEM, 0, 0, &b) else { return };
+            b[24..].copy_from_slice(&data.to_le_bytes());
+            let (_, back) = self.send_to_procedure(hwnd, WM_MEASUREITEM, 0, 0, &b)?;
             // 窗口没答的（DefWindowProc 答 0）留着原来填的
             let back = if back.len() >= b.len() { &back[..] } else { &b[..] };
             let number = |at: usize| {
                 let bytes = back[at..].first_chunk::<4>().copied().unwrap_or_default();
                 i32::from_le_bytes(bytes).clamp(0, 0x7fff)
             };
-            self.icons.set_measured(handle, at, (number(12), number(16)));
-        }
+            Some((number(12), number(16)))
+        });
     }
 
     /// 叫窗口 `owner` 画菜单 `handle` 的几项，画在窗口 `on` 上：给了哪一块的是整个窗口的 DC（[`Self::part_dc`]），不然是客户区的。
@@ -71,16 +71,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if items.is_empty() {
             return;
         }
-        for Drawn { item, origin, rect, selected, action } in items {
+        for Drawn { at, item, origin, rect, selected, action } in items {
+            let Some(current) = self.icons.draw_state(handle, *at, item) else {
+                continue;
+            };
             // 一项一个新的 DC：上一项换的字体、颜色不留给下一项
             let hdc = if part.is_some() { self.part_dc(on, part) } else { self.new_dc(on, false, None, false) };
             let Some(hdc) = hdc else { return };
             let state = ODS_NOACCEL
                 | if *selected { ODS_SELECTED } else { 0 }
                 // MFS_GRAYED、MFS_DISABLED 和 ODS_GRAYED、ODS_DISABLED 差一位（`ownmenu_draw_bar_gray` 的 106）
-                | if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 { 6 } else { 0 }
-                | if item.state & menu::MF_CHECKED != 0 { ODS_CHECKED } else { 0 }
-                | if item.state & menu::MFS_DEFAULT != 0 { ODS_DEFAULT } else { 0 };
+                | if current & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 { 6 } else { 0 }
+                | if current & menu::MF_CHECKED != 0 { ODS_CHECKED } else { 0 }
+                | if current & menu::MFS_DEFAULT != 0 { ODS_DEFAULT } else { 0 };
             let mut b = [0u8; 64];
             for (k, v) in [ODT_MENU, 0, item.id, *action, state].iter().enumerate() {
                 b[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());

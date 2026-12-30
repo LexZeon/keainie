@@ -311,6 +311,11 @@ pub fn scan_code(vk: u8) -> (u16, bool) {
 
 /// 扫描码换回虚拟键（[`scan_code`] 反过来，SendInput 只给扫描码时用）；不认识的答 0
 pub fn key_of_scan(scan: u16, extended: bool) -> u8 {
+    // Keyboard Input Overview、layouts.c key/1c：两个回车都是 VK_RETURN。
+    // scan_code 只给出主回车的 1C，反查时还得认小键盘 E0 1C。
+    if extended && scan == 0x1c {
+        return 0x0d;
+    }
     // 先找不分左右的（Shift、Ctrl、Alt 给 VK_SHIFT 这些，和 MapVirtualKey 的 MAPVK_VSC_TO_VK 一样），再找别的
     const FIRST: [u8; 3] = [VK_SHIFT, VK_CONTROL, VK_MENU];
     FIRST
@@ -555,9 +560,10 @@ pub fn single_click(message: u32) -> u32 {
 
 /// 键盘上的浏览器键、音量键、媒体键、开程序的键（VK_BROWSER_BACK 0xA6 到 VK_LAUNCH_APP2 0xB7，文档「Virtual-Key Codes」）对应的
 /// APPCOMMAND_*（文档「WM_APPCOMMAND」：APPCOMMAND_BROWSER_BACKWARD 1 到 APPCOMMAND_LAUNCH_APP2 18，两张表次序一样；
-/// `Window/sd_back_key`、`sd_forward_key`）；别的键答 None
+/// `Window/sd_back_key`、`sd_forward_key`）；别的键答 None。三个音量键（0xAD 到 0xAF）真 Windows 自己拿去调音量，
+/// 窗口只收得到按键（tools/nt-answers/feel.c）
 pub fn app_command_key(vk: u64) -> Option<u32> {
-    (0xA6..=0xB7).contains(&vk).then(|| (vk - 0xA5) as u32)
+    (0xA6..=0xB7).contains(&vk).then(|| (vk - 0xA5) as u32).filter(|n| !(8..=10).contains(n))
 }
 
 /// 双击（文档「Mouse Input Overview」的 Double-Click Messages）：同一个窗口、同一个键，第二下按下离第一下不超过双击时间
@@ -794,6 +800,8 @@ mod tests {
             // 分左右的反查回来是分左右的那个（消息里再换成不分左右的）
             assert_eq!(generic(key_of_scan(scan, extended)), generic(vk), "{vk:#x}");
         }
+        // Keyboard Input Overview 和 layouts.c key/1c：小键盘回车与主回车共用 VK_RETURN。
+        assert_eq!(key_of_scan(0x1c, true), 0x0d);
         assert_eq!(key_of_scan(0x2A, false), VK_SHIFT);
         assert_eq!(key_of_scan(0x36, false), VK_RSHIFT);
         // F13、F24、102 键那个键（文档的扫描码表）

@@ -58,7 +58,9 @@ pub fn library_loaded(file_name: &str, uuid: Option<[u8; 16]>) {
         offer();
     } else if file_name == "winemetal.so" {
         let uuid = uuid.map_or_else(|| "没有".into(), |u| u.iter().map(|b| format!("{b:02X}")).collect::<String>());
-        eprintln!("底座：这版 DXMT（winemetal.so，UUID {uuid}）底座还没对过窗口表的布局，不给表：它建不了 Metal 视图");
+        diagnostic!(
+            "底座：这版 DXMT（winemetal.so，UUID {uuid}）底座还没对过窗口表的布局，不给表：它建不了 Metal 视图"
+        );
     }
 }
 
@@ -86,6 +88,8 @@ pub fn offer() {
 pub enum Half {
     Top(Arc<cocoa::Window>),
     Child(Arc<cocoa::panel::Panel>),
+    /// ADR 0352：顶层窗口的进程收画面。此处只留连接，不把 NSView 地址交过去。
+    Far(Arc<cocoa::relay::Sender>),
 }
 
 /// 按窗口句柄找它在 Mac 上的那一半（没有就建）：[`serve`] 装上的。不认得的（别的进程的也是）答 None
@@ -98,7 +102,7 @@ pub fn serve(provider: Box<Provider>) {
     drop(old);
 }
 
-type Side = dyn Fn(u32) -> Option<bool> + Send + Sync;
+type Side = dyn Fn(u32) -> Option<(Option<bool>, i32)> + Send + Sync;
 static SIDE: RwLock<Option<Arc<Side>>> = RwLock::new(None);
 
 pub(crate) fn serve_composition(find: Box<Side>) {
@@ -108,7 +112,8 @@ pub(crate) fn serve_composition(find: Box<Side>) {
 
 thread_local! {
     // DXMT 的 CreateMetalViewFromHWND 同一线程先借记录，紧接着用记录里的客户区建图层。
-    static CREATING: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+    static RELAY:std::cell::RefCell<Option<(u32,Arc<cocoa::relay::Sender>)>>=const{std::cell::RefCell::new(None)};
+    static CREATING: std::cell::Cell<(Option<(u32, bool)>,i32)> = const { std::cell::Cell::new((None,1)) };
 }
 
 /// 借出去的窗口记录。前 4 项照 Wine 给 D3DMetal 的兼容记录（d3dmetal.c:69–90），DXMT 只读第 4 项；
@@ -126,8 +131,8 @@ struct Record {
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
 extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
     let find = SIDE.read().unwrap_or_else(PoisonError::into_inner).clone();
-    let side = find.and_then(|find| find(hwnd as u32));
-    CREATING.set(side.map(|top| (hwnd as u32, top)));
+    let (side, scale) = find.and_then(|find| find(hwnd as u32)).unwrap_or((None, 1));
+    CREATING.set((side.map(|top| (hwnd as u32, top)), scale));
     if cocoa::headless() {
         // 没有 Mac 窗口：客户区视图那一格放窗口句柄，建图层时（[`create_metal_view`]）拿它记住是谁的
         let client = hwnd as u32 as usize as cocoa::Id;
@@ -136,7 +141,12 @@ extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
     }
     let find = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).clone();
     let keep = find.and_then(|find| find(hwnd as u32));
+    RELAY.take();
     let (window, client) = match &keep {
+        Some(Half::Far(sender)) => {
+            RELAY.replace(Some((hwnd as u32, sender.clone())));
+            (std::ptr::null_mut(), hwnd as usize as cocoa::Id)
+        }
         Some(Half::Top(window)) if side == Some(true) => (window.window(), window.above_panels()),
         Some(Half::Top(window)) => (window.window(), window.client()),
         // 第 2 项没人读（T-265）
@@ -156,19 +166,31 @@ extern "C" fn release_win_data(record: *mut Record) {
 
 /// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
-    let composition = CREATING.take();
+    let (composition, scale) = CREATING.replace((None, 1));
     if cocoa::headless() {
         // 安全：device 是调用方（DXMT、OpenGL 的上屏）手里还活着的 Metal 设备
         return unsafe {
-            cocoa::offscreen::create_for(parent as usize as u32, device, composition.map(|(_, top)| top))
+            cocoa::offscreen::create_for(parent as usize as u32, device, composition.map(|(_, top)| top), scale)
         };
     }
-    cocoa::create_view(parent, device, composition)
+    // ADR 0352：工厂验过句柄后窗口仍可能关掉。没有视图就让交换链创建失败。
+    if parent.is_null() {
+        RELAY.take();
+        return std::ptr::null_mut();
+    }
+    if let Some((hwnd, sender)) = RELAY.take() {
+        if parent as usize != hwnd as usize {
+            return std::ptr::null_mut();
+        }
+        // 安全：设备由调用方持有，离屏图层不借用别的进程的视图。
+        return unsafe { cocoa::offscreen::for_peer(hwnd, device, scale, sender) };
+    }
+    cocoa::create_view(parent, device, composition, scale)
 }
 
 /// 第 8 项
 extern "C" fn get_metal_layer(view: cocoa::Id) -> cocoa::Id {
-    if cocoa::headless() {
+    if cocoa::headless() || cocoa::offscreen::relayed(view) {
         return view;
     }
     cocoa::metal_layer(view)
@@ -176,7 +198,7 @@ extern "C" fn get_metal_layer(view: cocoa::Id) -> cocoa::Id {
 
 /// 第 9 项
 extern "C" fn release_metal_view(view: cocoa::Id) {
-    if cocoa::headless() {
+    if cocoa::headless() || cocoa::offscreen::relayed(view) {
         return cocoa::offscreen::release(view);
     }
     cocoa::release_metal_view(view);

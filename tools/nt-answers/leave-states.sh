@@ -26,6 +26,15 @@ if grep -m1 '别的进程往这个进程放不了句柄' "$work/probe.err" >&2; 
 
 heard() { if [ -e "$1/drive_c/saved.txt.told" ]; then echo 说过; elif [ -e "$1/drive_c/saved.txt.kept" ]; then echo 作罢; else echo 没说; fi; }
 
+# leave-state.c 的 save 每秒十行。父程序先走的几格还要看子进程确实写过，逐行核对到最后一个 DONE。
+saved_by_kid() {
+    awk -v lines="$(($2 * 10))" '
+        { sub(/\r$/, "") }
+        NR <= lines && $0 != ("line " (NR - 1)) { bad = 1 }
+        END { exit (bad || NR != lines + 1 || $0 != "DONE") }
+    ' "$1"
+}
+
 cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     local first home="$work/$1" stage="$work/$1/stage" how=- left='' said code began took asked file now before=''
     cp -cR "$work/warm" "$home" && mkdir "$stage"
@@ -34,9 +43,29 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     if [ "$5" = quit ]; then
         case " $4 " in *" bye "*|*" later "*|*" late:"*|*" swap "*|*" tuck "*|*" stuck "*) style=tools ;; esac
     fi
-    # shellcheck disable=SC2086
-    KEAINIE_BASE_STAGE=$stage run "$home" $style $4 > "$home/out" 2> "$home/err" &
-    for _ in $(seq 600); do grep -q ready "$home/out" && break; sleep 0.1; done
+    # ADR 0356：ready 在父程序退出前发。晚开窗的两格等它走了再叫停，免得这次还能按父子关系认出帮手。
+    # 沿用原来的超时，父程序没退出也能接着清场。
+    local ready="$home/out" parent_error=''
+    if [[ $4 == "kid show drop + save:"* ]]; then
+        ready="$home/parent"
+        (
+            # shellcheck disable=SC2086
+            if KEAINIE_BASE_STAGE=$stage run "$home" $style $4 > "$home/out" 2> "$home/err" && grep -q ready "$home/out"; then
+                echo ready
+            else
+                echo failed
+            fi
+        ) > "$ready" &
+    else
+        # shellcheck disable=SC2086
+        KEAINIE_BASE_STAGE=$stage run "$home" $style $4 > "$home/out" 2> "$home/err" &
+    fi
+    for _ in $(seq 600); do
+        if [ "$ready" = "$home/parent" ] && [ -s "$ready" ]; then break; fi
+        grep -q ready "$ready" 2>/dev/null && break
+        sleep 0.1
+    done
+    if [ "$ready" = "$home/parent" ] && ! grep -q ready "$ready" 2>/dev/null; then parent_error="父程序没正常退出 "; fi
     if [ -n "$3" ]; then
         echo windows > "$stage/in"; for _ in $(seq 100); do grep -q " $3\$" "$stage/out" 2> /dev/null && break; sleep 0.1; done
         echo "close $(awk -v want="$3" '$NF == want { print $2; exit }' "$stage/out")" >> "$stage/in"; sleep 1.5
@@ -82,14 +111,18 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     asked=$(heard "$home")
     of "$home" --stop 0 > /dev/null
     file=$(tail -1 "$home/drive_c/saved.txt" 2> /dev/null | tr -d '\r'); case $file in DONE) file=存完 ;; '') file=没存 ;; *) file=断了 ;; esac
-    [ ! -e "$home/drive_c/saved.txt.kid" ] || [ "$(tail -1 "$home/drive_c/saved.txt.kid" | tr -d '\r')" = DONE ] || file+=、子进程的断了
+    if [[ $4 =~ ^(show\ drop\ kid|kid\ show\ drop)\ \+\ save:([0-9]+)(\ sleep)?$ ]]; then
+        if saved_by_kid "$home/drive_c/saved.txt.kid" "${BASH_REMATCH[2]}"; then file+=、子进程存完; else file+=、子进程的断了; fi
+    else
+        [ ! -e "$home/drive_c/saved.txt.kid" ] || [ "$(tail -1 "$home/drive_c/saved.txt.kid" | tr -d '\r')" = DONE ] || file+=、子进程的断了
+    fi
     # 等子进程的：批处理的下一行跑没跑，界面程序当没当它做成了，没了就再开的一共开了几个
     [ ! -e "$home/drive_c/saved.txt.next" ] || file+=、批处理接着跑了
     [ ! -e "$home/drive_c/saved.txt.trusted" ] || file+=、当它做成了
     [ ! -e "$home/drive_c/saved.txt.opened" ] || file+="、开了 $(wc -l < "$home/drive_c/saved.txt.opened" | tr -d ' ') 个"
     # --stop 30 最多 30 秒加收尾的 5 秒；Cmd-Q、注销不走的等满 45 秒，不算拖
     long=等了; case $5 in quit | logout | relog | stale) ;; *) [ $took -lt 38000 ] || long=拖久了 ;; esac
-    said="$before$code $how $([ $took -lt 4000 ] && echo 马上 || echo $long) $asked $file $now"
+    said="$parent_error$before$code $how $([ $took -lt 4000 ] && echo 马上 || echo $long) $asked $file $now"
     # shellcheck disable=SC2053  # 该答的里面可以有 *
     if [[ $said == $6 ]]; then echo "对：$2，$5：${said}（${took} 毫秒）"; else echo "不对：$2，$5：该是 $6，是 ${said}（$took 毫秒）"; fi > "$work/said/$1"
     rm -rf "${home:?}"

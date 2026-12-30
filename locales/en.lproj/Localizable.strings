@@ -5,7 +5,7 @@
    To change wording or add a language without touching the app, put <language>.strings in ~/.keainie/languages/. */
 
 /* Shown after a diagnostic report is written. %1$@: report file name, %2$@: number of logs included */
-"diagnose.advice" = "It is selected in Finder: %1$@.\nIt contains the self-check results, the runtime and environment settings, and the last lines of the %2$@ most recent logs. User names, computer names, email addresses, Steam accounts and IP addresses have been removed; please open it and check it yourself before sending.\nWhen you open an issue, say which program it was and what you did, then drag this file into the text box.";
+"diagnose.advice" = "It is selected in Finder: %1$@.\nIt contains the self-check results, the runtime and environment settings, and the last lines of recent logs (log count: %2$@). User names, computer names, email addresses, Steam accounts and IP addresses have been removed; please open it and check it yourself before sending.\nWhen you open an issue, say which program it was and what you did, then drag this file into the text box.";
 
 /* Launch settings, interface scale: the current DPI when it is not one of the presets */
 "scale.current_dpi" = "%@ DPI (current)";
@@ -164,7 +164,7 @@
 "reg.into_env_because" = "Imports into the environment “%1$@” (%2$@).";
 "reg.warning" = "! %@";
 "reg.downloaded" = "This file was downloaded from the internet: only import files you trust from reputable sources.";
-"reg.more" = "…and %@ more lines";
+"reg.more" = "… Additional lines: %@";
 "reg.pick_env" = "Choose Environment…";
 "reg.confirm" = "Import “%@” into the registry?";
 "reg.unreadable" = "“%@” has lines Keainie can’t read, so it won’t be imported";
@@ -326,7 +326,7 @@
 "diagnose.recent_logs" = "\n## Recent logs\n";
 "diagnose.no_logs" = "(No logs)\n";
 /* %1$@：日志文件名，%2$@：大小，%3$@：多久以前改的，%4$@：几行 */
-"diagnose.log_heading" = "\n### %1$@ (%2$@, %3$@, last %4$@ lines)";
+"diagnose.log_heading" = "\n### %1$@ (%2$@, %3$@, lines shown: %4$@)";
 "diagnose.log_gap" = "…\n";
 /* %1$@：日志文件名，%2$@：线索 */
 "diagnose.hint_line" = "- %1$@ — %2$@";
@@ -346,7 +346,7 @@
 "diagnose.avx_not_advertised" = "not reported to applications";
 "diagnose.environment_variables" = "    Environment variables — %@";
 "diagnose.opened_from" = "    Opened from %@";
-"diagnose.bytes" = "%@ bytes";
+"diagnose.bytes" = "%@ B";
 "diagnose.just_now" = "just now";
 "diagnose.minutes_ago" = "%@ min ago";
 "diagnose.hours_ago" = "%@ h ago";
@@ -430,12 +430,12 @@
 "doctor.disk_fix" = "Keep at least %@ GB free";
 "doctor.disk_unknown" = "Couldn’t read the free disk space";
 /* %1$@ 性能核几个，%2$@ 效率核几个，%3$@ 内存多少 GB */
-"doctor.cpu_memory" = "%1$@ performance cores + %2$@ efficiency cores, %3$@ GB memory";
+"doctor.cpu_memory" = "Performance cores: %1$@, efficiency cores: %2$@, memory: %3$@ GB";
 "doctor.gpu_unknown" = "Couldn’t read the graphics information";
 /* %1$@ 显卡名字，%2$@ 几核（doctor.gpu_cores 或空），%3$@ Metal（doctor.gpu_metal 或空），%4$@ 代号（doctor.gpu_generation 或空） */
 "doctor.gpu" = "GPU: %1$@%2$@%3$@%4$@";
 /* %@ 几核 */
-"doctor.gpu_cores" = ", %@ cores";
+"doctor.gpu_cores" = ", cores: %@";
 /* %@ Metal 的级别 */
 "doctor.gpu_metal" = ", Metal %@";
 /* %@ 代号 */
@@ -444,7 +444,7 @@
 "doctor.bundle" = "Runtime %@ is still a Mac app bundle: double-clicking an exe in Finder may run it there, bypassing Keainie’s environments";
 "doctor.bundle_fix" = "Turns it into a plain folder and unregisters it from the system, without downloading again; waits for programs running in it to finish";
 /* %1$@ 芯片，%2$@ 性能核几个，%3$@ 效率核几个，%4$@ 内存多少 GB，%5$@ macOS 版本 */
-"doctor.heading" = "Keainie checkup (%1$@ · %2$@ performance + %3$@ efficiency cores · %4$@ GB · macOS %5$@)";
+"doctor.heading" = "Keainie checkup (%1$@ · performance cores: %2$@, efficiency cores: %3$@ · %4$@ GB · macOS %5$@)";
 /* 谁去补：用户本人 */
 "doctor.by_user" = "Needs you";
 /* 谁去补：Keainie 或 AI 助手 */
@@ -821,6 +821,14 @@
 "cli.help.env.share" = "  keainie env share <env> <Mac folder> [drive] [--json]\n                                          Share a folder as a read/write Windows drive. Choose G: through Y: or\n                                          let Keainie find a free letter starting at G:.\n";
 /* 无参数 */
 "cli.help.env.unshare" = "  keainie env unshare <env> <drive> [--json]\n                                          Stop sharing the folder. Files stay on your Mac.\n";
+/* env stop：帮助无参数。后六句的 %@ 分别为环境名（前三句）和程序名（后三句）。 */
+"cli.help.env.stop" = "  keainie env stop <name> [--json]  Stop programs and keep the environment. Only idle Wine sessions can be stopped.\n";
+"cli.stop.stopped" = "Environment “%@” stopped.";
+"cli.stop.absent" = "Environment “%@” doesn’t exist. No changes were made.";
+"cli.stop.mismatch" = "The configured environment name doesn’t match “%@”.";
+"cli.stop.refused" = "%@ declined to quit. Save your work and close it first.";
+"cli.stop.silent" = "%@ is not responding. Try again later.";
+"cli.stop.open" = "%@ is running. Save your work and close it first.";
 /* 无参数 */
 "cli.help.env.delete" = "  keainie env delete <name> [--force] [--launchers] [--json]\n                                          Stop the apps and move the environment to the Trash. Restore it in\n                                          Finder if needed. If the runtime is unavailable and stopped apps can’t\n                                          be verified, --force is required.\n";
 /* 无参数 */
@@ -1109,7 +1117,7 @@
 /* When local time is unavailable: %@ is seconds since the Unix epoch */
 "core.runlog.unix_time" = "Unix time %@";
 /* First launch after the shader cache moves into the environment's own folder (B117, ADR 0278): %1$@ programs, %2$@ entries */
-"core.runlog.shader_cache_copied" = "(This environment now keeps its shader cache in its own folder, where the system's cache cleanup won't remove it: copied %2$@ entries saved by %1$@ programs from the old location, which was left as it was)";
+"core.runlog.shader_cache_copied" = "(This environment now keeps its shader cache in its own folder, where the system's cache cleanup won't remove it: copied entries: %2$@, programs: %1$@. The originals are unchanged)";
 /* The shader cache could not be copied: %@ is the technical detail */
 "core.runlog.shader_cache_failed" = "(Could not copy the old shader cache this time (%@); it stays in the old location for now and will be tried again at the next launch)";
 /* Version notes of a runtime (keainie_wine, ADR 0213 round 25): %@ is the version in its manifest */
@@ -1175,12 +1183,13 @@
 "wine.install.runtime_in_use" = "Environments %1$@ still use runtime %2$@: switch their runtime first (keainie env set <name> --runtime <id>) or delete these environments";
 "wine.install.trash_failed" = "Could not move %1$@ to the Trash (trash exit code %2$@)";
 "wine.install.download_failed" = "Could not download %1$@ (curl exit code %2$@)";
+"wine.install.download_progress" = "%1$@ is %2$@%% downloaded";
 "wine.install.download_cut" = "The download of %1$@ was interrupted (curl exit code %2$@). The %3$@ MB already downloaded is kept, and trying again continues from there";
 "wine.install.no_file_name" = "The download address has no file name";
 "wine.install.cleanup_failed" = "Could not clean up %@";
 "wine.install.verify_failed" = "The downloaded file failed verification";
 "wine.install.publish_failed" = "Could not move the verified download into the cache";
-"wine.install.size_wrong" = "Wrong size: expected %1$@ bytes, got %2$@ bytes";
+"wine.install.size_wrong" = "Wrong size: expected %1$@ B, got %2$@ B";
 "wine.install.sha_wrong" = "Wrong sha256: expected %1$@, got %2$@";
 "wine.install.shasum_failed" = "shasum could not hash %@";
 "wine.install.shasum_unreadable" = "Cannot understand the shasum output: %@";
@@ -1207,7 +1216,7 @@
 "wine.start.fonts_failed" = "Could not put the Mac fonts into C:\\windows\\Fonts (%@); programs that look for fonts themselves may show boxes";
 "wine.start.gamepad_wait_failed" = "Could not wait for the controller settings to take effect; close the programs in the environment and try again";
 "wine.start.stop_wait_failed" = "Could not wait for the programs in the environment to exit";
-"wine.start.wait_timeout" = "Still not finished after %@ seconds";
+"wine.start.wait_timeout" = "Still not finished after %@ s";
 "wine.start.log_write_failed" = "Could not write log %@";
 "wine.start.start_failed" = "Could not start %@";
 "wine.start.permission_failed" = "Could not change the permissions of %@";
@@ -1216,7 +1225,7 @@
 "wine.start.base_setup_failed" = "Could not set up the environment; log: %@";
 "wine.start.base_graphics" = "Runtime %1$@ does its own drawing and has no graphics backend called %2$@; set graphics back to auto (keainie env set <environment> --graphics auto)";
 "wine.start.exit_code" = "exit code %@";
-"wine.start.stopped_after" = "Did not finish within %@ seconds and was stopped";
+"wine.start.stopped_after" = "Did not finish within %@ s and was stopped";
 "wine.start.problem_at" = "%1$@: %2$@";
 /* What each version of the environment settings does, by version (PREFIX_SETTINGS), used in the error when applying one fails */
 "wine.setting.1" = "Turn off the crash dialog: when a program crashes, winedbg writes the call stack to the log and ends the process without waiting for a click (otherwise keainie run would hang)";
@@ -1274,8 +1283,8 @@
 "core.regfile.multi_separator" = "; ";
 "core.regfile.dword" = "%1$@ (DWORD 0x%2$@)";
 "core.regfile.qword" = "%@ (QWORD)";
-"core.regfile.binary" = "%@ bytes of binary data";
-"core.regfile.other_type" = "%1$@ bytes (type %2$@)";
+"core.regfile.binary" = "Binary data (%@ B)";
+"core.regfile.other_type" = "%1$@ B (type %2$@)";
 /* 读 .reg 文件、认格式出错的话（ADR 0213 第十八轮） */
 "core.regfile.error.not_regular" = "A registry file must be a regular file";
 /* %@ 为文件的路径 */
@@ -1365,9 +1374,9 @@
 /* %@ 为 path.display() */
 "core.lnk.read_failed" = "Can’t read %@";
 /* 1 为 path.display()，2 为元数据中的实际字节数 len，保留大小判断 */
-"core.lnk.unexpected_size" = "%1$@ is %2$@ bytes, unusually large for a shortcut";
+"core.lnk.unexpected_size" = "%1$@ is %2$@ B, unusually large for a shortcut";
 /* %@ 为 MAX_SIZE 的十进制字节数，读入后在 parse 复查 */
-"core.lnk.too_large" = "The shortcut exceeds %@ bytes";
+"core.lnk.too_large" = "The shortcut exceeds %@ B";
 /* 无参数 */
 "core.lnk.invalid" = "This file is either damaged or not a Windows shortcut";
 /* %@ 为 path.display()，保留路径与 I/O 原因 */
@@ -1418,3 +1427,49 @@
 "cli.action.registry.import_failed" = "Wine’s reg import command failed (exit code %1$@). Log file — %2$@";
 /* %@ 为 plan.env */
 "cli.action.registry.imported" = "Imported into environment “%@”";
+
+"wine.cache.create" = "Could not create folder %1$@: %2$@";
+"wine.cache.write" = "Could not write %1$@: %2$@";
+"wine.cache.link" = "Could not create hard link %1$@: %2$@";
+"wine.cache.copy" = "Could not copy %1$@: %2$@";
+"wine.cache.open" = "Could not open %1$@: %2$@";
+"wine.cache.missing" = "Missing entries in %1$@ after copying: %2$@";
+"wine.cache.memory" = "Out of memory";
+"wine.cache.empty" = "The query returned no rows: %@";
+"run.title" = "Keainie: %@";
+"scale.percent" = "%@%%";
+"cli.size.kb" = "%@ KB";
+"cli.size.mb" = "%@ MB";
+"cli.size.gb" = "%@ GB";
+"cli.cmd.available" = "%1$@%2$@  %3$@  %4$@";
+
+"wine.start.dxmt_unsupported" = "Runtime %@ does not support DXMT. Use Keainie Wine built from CrossOver source with macdrv_functions and WINEDLLPATH_PREPEND support.";
+
+/* ADR 0395 */
+"recovery.download" = "Download interrupted. Check your connection and try again.";
+"recovery.space" = "Disk space is low. Free up space and try again.";
+"recovery.install" = "Installation incomplete. Run keainie doctor to check what’s missing.";
+"recovery.exit" = "The program ended abnormally. Copy the diagnostic line below when asking for help.";
+"recovery.component" = "A runtime or component is unavailable. Run keainie doctor to check what’s missing.";
+"recovery.arch" = "This build can’t run here. Choose the x86 or x64 version for Windows.";
+"recovery.environment" = "Can’t read the environment. Check it with keainie env list.";
+"recovery.update" = "Launcher update incomplete. Run keainie launcher update to retry.";
+"recovery.launcher" = "Couldn’t create a launcher. Open the installed program directly.";
+"recovery.list" = "Couldn’t read the full list. Reload it.";
+"recovery.check" = "Run keainie doctor to check your settings.";
+"recovery.copy" = "Copy diagnostics";
+"recovery.close" = "Close";
+"recovery.retry" = "Retry";
+"recovery.choose" = "Choose another file…";
+"recovery.report" = "Create diagnostic report…";
+"recovery.copyFailed" = "Copy failed. Copy this line manually.";
+"recovery.inspect" = "Run checks";
+"recovery.envs" = "View environments";
+"recovery.helper" = "The Keainie command-line tool can’t start. Reinstall Keainie.";
+"recovery.help" = "Installation guide";
+"recovery.rosetta" = "Rosetta 2 is required. Run the command below yourself in Terminal and review Apple’s license.";
+"recovery.copyCommand" = "Copy command";
+"recovery.verify" = "The file is incomplete or failed verification. Download it again from the original source.";
+"recovery.addons" = "Download missing components";
+"recovery.file" = "This file cannot be opened. Choose another file.";
+"recovery.eject" = "The disk image could not be ejected. Eject it in Finder when you are done.";

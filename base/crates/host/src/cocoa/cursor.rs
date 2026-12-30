@@ -27,21 +27,53 @@ pub struct Picture {
 /// 光标的样子：藏起来；不然先试 macOS 15 起的调整大小光标（`NSCursorFrameResizePosition`，0 是不用）、再试 NSCursor 的类方法，
 /// 都没有用程序的图
 pub struct Look {
+    pub scale: i32,
     pub hidden: bool,
     pub resize: u64,
     pub native: Option<&'static CStr>,
     pub picture: Option<Picture>,
+    pub animation: Option<Animation>,
 }
 
-/// 现在的光标：哪个（`key`，底座给的）、NSCursor、是不是我们建的（要放掉）、刚才有没有显示上去
+/// ANI 的第 0 张图在 Look.picture。步序里每项是图号和时长（借来的 user32 用 1/60 秒）。
+pub struct Animation {
+    pub extra: Vec<Picture>,
+    pub sequence: Vec<(usize, u32)>,
+}
+
+/// 每一步结束的时刻和 NSCursor。按经过的时间找当前步，忙过几帧不补放、不累积取整误差。
+struct Playback {
+    start: std::time::Instant,
+    ends: Vec<(u64, usize)>,
+}
+
+impl Playback {
+    fn at(&self, elapsed: std::time::Duration) -> Option<(usize, f64)> {
+        const BILLION: u128 = 1_000_000_000;
+        let cycle = u128::from(self.ends.last()?.0) * BILLION;
+        let now = (elapsed.as_nanos() * 60).checked_rem(cycle)?;
+        let index = self.ends.partition_point(|&(end, _)| u128::from(end) * BILLION <= now);
+        let &(end, cursor) = self.ends.get(index)?;
+        Some((cursor, (u128::from(end) * BILLION - now) as f64 / 60e9))
+    }
+}
+
 struct Shown {
     key: u64,
     cursor: usize,
-    owned: bool,
+    owned: Vec<usize>,
+    playback: Option<Playback>,
     applied: bool,
 }
 
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { key: u64::MAX, cursor: 0, owned: false, applied: false });
+static SHOWN: Mutex<Shown> =
+    Mutex::new(Shown { key: u64::MAX, cursor: 0, owned: Vec::new(), playback: None, applied: false });
+static ANIMATED: AtomicBool = AtomicBool::new(false);
+
+fn shown() -> std::sync::MutexGuard<'static, Shown> {
+    SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// 关住了：鼠标事件只交移动量
 static LOCKED: AtomicBool = AtomicBool::new(false);
 /// 移动量的零头（Mac 给的是小数）
@@ -60,17 +92,38 @@ pub fn set_look(key: u64, look: Look) {
     on_main(move |runtime| {
         // 安全：在主线程上；建的 NSCursor 我们持有，换下来时放掉
         unsafe {
-            let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if shown.key == key {
+            if shown().key == key {
                 return;
             }
-            let Some((cursor, owned)) = make(runtime, look) else { return };
-            if shown.owned && shown.cursor != 0 {
-                object(runtime, shown.cursor as Id, c"release");
+            let Look { scale, animation, .. } = &look;
+            let Some((cursor, owned)) = make(runtime, &look) else { return };
+            let mut frames = if owned { vec![cursor as usize] } else { Vec::new() };
+            let playback = animation.as_ref().filter(|_| owned).and_then(|ani| {
+                for p in &ani.extra {
+                    frames.push(picture(runtime, p, *scale)? as usize);
+                }
+                let mut end = 0u64;
+                let mut ends = Vec::new();
+                for &(index, delay) in &ani.sequence {
+                    end += u64::from(delay);
+                    ends.push((end, *frames.get(index)?));
+                }
+                (end != 0).then(|| Playback { start: std::time::Instant::now(), ends })
+            });
+            let animated = playback.is_some();
+            let previous = {
+                let mut state = shown();
+                let applied = state.applied;
+                std::mem::replace(&mut *state, Shown { key, cursor: cursor as usize, owned: frames, playback, applied })
+            };
+            ANIMATED.store(animated, Ordering::Relaxed);
+            for old in previous.owned {
+                object(runtime, old as Id, c"release");
             }
-            let applied = shown.applied;
-            *shown = Shown { key, cursor: cursor as usize, owned, applied };
-            drop(shown);
+            // 主线程可能正在 nextEvent 里无限等。开始播放时只唤醒一次，以后等到下一步。
+            if animated {
+                super::wake();
+            }
             apply_here(runtime);
         }
     });
@@ -79,7 +132,7 @@ pub fn set_look(key: u64, look: Look) {
 /// 建 NSCursor：答它和是不是我们建的
 ///
 /// 安全：在主线程上
-unsafe fn make(runtime: &Runtime, look: Look) -> Option<(Id, bool)> {
+unsafe fn make(runtime: &Runtime, look: &Look) -> Option<(Id, bool)> {
     let ns_cursor = class(runtime, c"NSCursor");
     let responds = |name: &CStr| {
         send::<extern "C" fn(Id, Id, Id) -> u8>(runtime)(
@@ -90,7 +143,7 @@ unsafe fn make(runtime: &Runtime, look: Look) -> Option<(Id, bool)> {
     };
     if look.hidden {
         let clear = Picture { width: 1, height: 1, hot: (0, 0), pixels: vec![0] };
-        return picture(runtime, &clear).map(|c| (c, true));
+        return picture(runtime, &clear, look.scale).map(|c| (c, true));
     }
     if look.resize != 0 && responds(c"frameResizeCursorFromPosition:inDirections:") {
         // NSCursorFrameResizeDirectionsAll：两头都有箭头，和 Windows 的一样
@@ -111,15 +164,17 @@ unsafe fn make(runtime: &Runtime, look: Look) -> Option<(Id, bool)> {
             return Some((cursor, false));
         }
     }
-    look.picture.and_then(|p| picture(runtime, &p)).map(|c| (c, true))
+    look.picture.as_ref().and_then(|p| picture(runtime, p, look.scale)).map(|c| (c, true))
 }
 
 /// 程序的图做成 NSCursor（+1）
 ///
 /// 安全：在主线程上
-unsafe fn picture(runtime: &Runtime, p: &Picture) -> Option<Id> {
-    let ns_image = image(runtime, p, Point { x: p.width as f64, y: p.height as f64 })?;
-    let hot = Point { x: f64::from(p.hot.0), y: f64::from(p.hot.1) };
+unsafe fn picture(runtime: &Runtime, p: &Picture, scale: i32) -> Option<Id> {
+    // 苹果「NSCursor.init(image:hotSpot:)」：热点和 NSImage 的大小都是点，CGImage 仍用原图。
+    let s = f64::from(scale);
+    let ns_image = image(runtime, p, Point { x: p.width as f64 / s, y: p.height as f64 / s })?;
+    let hot = Point { x: f64::from(p.hot.0) / s, y: f64::from(p.hot.1) / s };
     let cursor = object(runtime, class(runtime, c"NSCursor"), c"alloc");
     let cursor = send::<extern "C" fn(Id, Id, Id, Point) -> Id>(runtime)(
         cursor,
@@ -190,17 +245,46 @@ unsafe extern "C" fn pixels_released(info: *mut c_void, _: *const c_void, _: usi
 ///
 /// 安全：在主线程上
 pub(super) unsafe fn apply_here(runtime: &Runtime) {
-    let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if shown.cursor == 0 || !touches_real_cursor() {
+    if !touches_real_cursor() || shown().cursor == 0 {
         return;
     }
-    if over_content(runtime) {
-        object(runtime, shown.cursor as Id, c"set");
-        shown.applied = true;
-    } else if shown.applied {
+    let inside = over_content(runtime);
+    let (cursor, applied) = {
+        let mut state = shown();
+        (state.cursor, std::mem::replace(&mut state.applied, inside))
+    };
+    if inside {
+        object(runtime, cursor as Id, c"set");
+    } else if applied {
         object(runtime, object(runtime, class(runtime, c"NSCursor"), c"arrowCursor"), c"set");
-        shown.applied = false;
     }
+}
+
+/// 苹果「nextEvent(matching:until:inMode:dequeue:)」「NSDate.dateWithTimeIntervalSinceNow:」。
+/// 静态光标照旧等事件。动画只在内容上定时换，不用鼠标移动来推进。
+///
+/// 安全：在 AppKit 主线程上调用，NSDate 留在这一轮的自动释放池里。
+pub(super) unsafe fn until(runtime: &Runtime, forever: Id) -> Id {
+    if !ANIMATED.load(Ordering::Relaxed) {
+        return forever;
+    }
+    let (changed, seconds) = {
+        let mut state = shown();
+        if !state.applied {
+            return forever;
+        }
+        let Some(playback) = &state.playback else { return forever };
+        let Some((cursor, seconds)) = playback.at(playback.start.elapsed()) else { return forever };
+        (std::mem::replace(&mut state.cursor, cursor) != cursor, seconds)
+    };
+    if changed {
+        apply_here(runtime);
+    }
+    send::<extern "C" fn(Id, Id, f64) -> Id>(runtime)(
+        class(runtime, c"NSDate"),
+        sel(runtime, c"dateWithTimeIntervalSinceNow:"),
+        seconds,
+    )
 }
 
 /// Mac 的光标此刻在我们哪个窗口的内容视图上（`NSEvent.mouseLocation`、`windowNumberAtPoint:belowWindowWithWindowNumber:`）
@@ -300,8 +384,9 @@ pub(super) unsafe fn resigned() {
 /// 安全：在主线程上，`event` 是鼠标事件
 pub(super) unsafe fn delta(runtime: &Runtime, event: Id) -> (i32, i32) {
     let get = |name: &CStr| send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, name));
+    let (dx, dy) = (get(c"deltaX"), get(c"deltaY"));
     let mut rest = REMAINDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (x, y) = (rest.0 + get(c"deltaX"), rest.1 + get(c"deltaY"));
+    let (x, y) = (rest.0 + dx, rest.1 + dy);
     let whole = (x.trunc(), y.trunc());
     *rest = (x - whole.0, y - whole.1);
     (whole.0 as i32, whole.1 as i32)
@@ -321,5 +406,24 @@ unsafe fn associate(connected: bool) {
     let found = libc::dlsym(libc::RTLD_DEFAULT, c"CGAssociateMouseAndMouseCursorPosition".as_ptr());
     if !found.is_null() {
         std::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32) -> i32>(found)(u32::from(connected));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// cursoredges.c 的红蓝红。第三步的时长和第一步不同，正好到边界换帧。
+    #[test]
+    fn animation_uses_elapsed_time() {
+        let p = Playback { start: Instant::now(), ends: vec![(6, 1), (18, 2), (36, 1)] };
+        let at = |ms| p.at(Duration::from_millis(ms));
+        assert_eq!(at(0), Some((1, 0.1)));
+        assert_eq!(at(99), Some((1, 0.001)));
+        assert_eq!(at(100), Some((2, 0.2)));
+        assert_eq!(at(300), Some((1, 0.3)));
+        assert_eq!(at(600), at(0));
+        assert_eq!(at(60_101), at(101));
     }
 }

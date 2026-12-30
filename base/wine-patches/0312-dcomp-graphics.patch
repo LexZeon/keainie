@@ -1,0 +1,351 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：允许空画布，切换绘制设备并通知重画
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -82,6 +82,9 @@
+ HRESULT wait_for_serial(struct device *d, UINT64 serial);
+ HRESULT swap_node(IUnknown *value, struct node **out);
+ HRESULT get_gpu(IUnknown *source, ID3D11Device **out);
++HRESULT make_drawing(struct device *d, UINT w, UINT h, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha,
++        IDCompositionVirtualSurface **out);
++HRESULT bind_drawing(IDCompositionVirtualSurface *i, struct device *d);
+ void surface_cleanup(struct object *o);
+ HRESULT paint_target(struct target *target, struct drawing *drawing);
+ #endif
+--- a/dlls/dcomp/surface.c
++++ b/dlls/dcomp/surface.c
+@@ -13,6 +13,7 @@
+     enum { READY, BUSY, DRAWING, SUSPENDED } state;
+     ID3D11Texture2D *update;
+     ID2D1DeviceContext *dc;
++    BOOL composition;
+     RECT rect;
+     POINT offset;
+ };
+@@ -135,7 +136,7 @@
+         s->dc = NULL;
+         if (FAILED(hr)) goto done;
+     }
+-    if (op != UPDATE && !src) goto done;
++    if (!width || !height || (op != UPDATE && !src)) goto done;
+     if (!(image = calloc(1,sizeof(*image)))) { hr = E_OUTOFMEMORY; goto done; }
+     if (FAILED(hr = texture(s,width,height,&dest))) goto done;
+     ID3D11Device_GetImmediateContext(s->gpu,&ctx);
+@@ -227,7 +228,7 @@
+ static HRESULT WINAPI resize(IDCompositionVirtualSurface *i, UINT w, UINT h)
+ {
+     struct surface *s = (struct surface *)i;
+-    if (!scene_size(w,h)) return E_INVALIDARG;
++    if (!scene_size(w,h) && !(s->composition && !w && !h)) return E_INVALIDARG;
+     scene_lock();
+     if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
+     s->state = BUSY;
+@@ -295,6 +296,52 @@
+     return S_OK;
+ }
+ 
++/* Learn：Composition native interoperation。初始大小允许 (0,0)，在第一次
++ * EndDraw 前完全透明。只给 WinRT 增加这个入口，不放宽 DirectComposition 的尺寸。 */
++HRESULT make_drawing(struct device *d, UINT w, UINT h, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha,
++        IDCompositionVirtualSurface **out)
++{
++    struct surface *s;
++    HRESULT hr;
++    BOOL empty = !w && !h;
++    hr = make_surface(d,d->gpu,TRUE,empty ? 1 : w,empty ? 1 : h,format,alpha,(void **)&s);
++    if (FAILED(hr)) return hr;
++    s->width = w;
++    s->height = h;
++    s->composition = TRUE;
++    *out = (IDCompositionVirtualSurface *)s;
++    return S_OK;
++}
++
++/* Learn：RenderingDeviceReplaced 后由应用重画。下一次 BeginDraw 前换掉设备，
++ * 保持同一个节点和画刷，旧快照的纹理由快照自己持有。 */
++HRESULT bind_drawing(IDCompositionVirtualSurface *i, struct device *d)
++{
++    struct surface *s = (struct surface *)i;
++    struct device *old;
++    ID3D11Device *gpu;
++    if (!d->gpu) return E_INVALIDARG;
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    if (s->object.device == d) { scene_unlock(); return S_OK; }
++    s->state = BUSY;
++    scene_unlock();
++    IDCompositionDevice_AddRef(&d->first);
++    ID3D11Device_AddRef(d->gpu);
++    scene_lock();
++    old = s->object.device;
++    gpu = s->gpu;
++    s->object.device = d;
++    s->gpu = d->gpu;
++    image_drop(s->object.node->image);
++    s->object.node->image = NULL;
++    s->state = READY;
++    scene_unlock();
++    ID3D11Device_Release(gpu);
++    IDCompositionDevice_Release(&old->first);
++    return S_OK;
++}
++
+ struct factory
+ {
+     IDCompositionSurfaceFactory iface;
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -50,7 +50,7 @@
+     struct part parts[8];
+     const WCHAR *name;
+     struct rt *compositor, *link, *clip, *collection;
+-    struct rt *properties;
++    struct rt *properties, *active_draw;
+     struct entry *entries;
+     struct node *node;
+     struct target *target;
+@@ -90,7 +90,10 @@
+ static void retain(struct rt *o) { if (o) InterlockedIncrement(&o->refs); }
+ static ULONG drop(struct rt *o);
+ static HRESULT changed(struct rt *o);
+-static HRESULT notify(struct rt *controller);
++struct event_handler;
++static HRESULT notify(struct rt *controller, IInspectable *args);
++static HRESULT controller_add(struct rt *o, struct event_handler *handler, EventRegistrationToken *token);
++static HRESULT controller_remove(struct rt *o, EventRegistrationToken token);
+ static void clear_events(struct listener *list);
+ static void free_entries(struct entry *list);
+ 
+@@ -221,7 +224,7 @@
+     scene_unlock();
+     if (c)
+     {
+-        hr = controller ? notify(controller) : IDCompositionDevice_Commit(c->device);
++        hr = controller ? notify(controller,NULL) : IDCompositionDevice_Commit(c->device);
+         drop(controller);
+         drop(c);
+     }
+@@ -282,6 +285,7 @@
+     if ((refs = InterlockedDecrement(&o->refs))) { scene_unlock(); return refs; }
+     if (o->pending) o->pending->compositor = NULL;
+     if (o->compositor && o->compositor->controller == o) o->compositor->controller = NULL;
++    if (o->link && o->link->active_draw == o) o->link->active_draw = NULL;
+     if (o->link && o->link->collection == o) o->link->collection = NULL;
+     if (o->node) o->node->owner = NULL;
+     scene_unlock();
+@@ -897,13 +901,54 @@
+     HRESULT (WINAPI *suspend)(IUnknown *);
+ };
+ 
++/* Learn：Composition native interoperation。同一设备只许一个活动的 BeginDraw。
++ * 后端的引用在锁内取，外部的 DirectX 方法、事件和 Release 都在锁外。 */
++static struct rt *backend(struct rt *device)
++{
++    struct rt *current;
++    scene_lock();
++    current = device->link;
++    retain(current);
++    scene_unlock();
++    return current;
++}
++
++static BOOL reserve_draw(struct rt *o)
++{
++    BOOL free;
++    scene_lock();
++    free = !o->link->active_draw;
++    if (free) o->link->active_draw = o;
++    scene_unlock();
++    return free;
++}
++static void release_draw(struct rt *o)
++{
++    scene_lock();
++    if (o->link->active_draw == o) o->link->active_draw = NULL;
++    scene_unlock();
++}
++
+ UNKNOWN(draw,IUnknown)
+ static HRESULT WINAPI begin_draw(IUnknown *i, const RECT *r, REFIID id, void **out, POINT *point)
+-{ return IDCompositionVirtualSurface_BeginDraw(owner(i)->drawing,r,id,out,point); }
++{
++    struct rt *o = owner(i), *b;
++    HRESULT hr;
++    if (!out || !point) return E_POINTER;
++    *out = NULL;
++    if (!reserve_draw(o)) return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED;
++    b = backend(o->link);
++    hr = bind_drawing(o->drawing,(struct device *)b->device);
++    drop(b);
++    if (SUCCEEDED(hr)) hr = IDCompositionVirtualSurface_BeginDraw(o->drawing,r,id,out,point);
++    if (FAILED(hr)) release_draw(o);
++    return hr;
++}
+ static HRESULT WINAPI end_draw(IUnknown *i)
+ {
+     struct rt *o = owner(i);
+     HRESULT hr = IDCompositionVirtualSurface_EndDraw(o->drawing);
++    if (hr != DCOMPOSITION_ERROR_SURFACE_NOT_BEING_RENDERED) release_draw(o);
+     return FAILED(hr) ? hr : changed(o);
+ }
+ static HRESULT WINAPI resize_draw(IUnknown *i, SIZE size)
+@@ -923,9 +968,21 @@
+     return FAILED(hr) ? hr : changed(o);
+ }
+ static HRESULT WINAPI resume_draw(IUnknown *i)
+-{ return IDCompositionVirtualSurface_ResumeDraw(owner(i)->drawing); }
++{
++    struct rt *o = owner(i);
++    HRESULT hr;
++    if (!reserve_draw(o)) return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED;
++    hr = IDCompositionVirtualSurface_ResumeDraw(o->drawing);
++    if (FAILED(hr)) release_draw(o);
++    return hr;
++}
+ static HRESULT WINAPI suspend_draw(IUnknown *i)
+-{ return IDCompositionVirtualSurface_SuspendDraw(owner(i)->drawing); }
++{
++    struct rt *o = owner(i);
++    HRESULT hr = IDCompositionVirtualSurface_SuspendDraw(o->drawing);
++    if (SUCCEEDED(hr)) release_draw(o);
++    return hr;
++}
+ static const struct drawing_table draw_table =
+ { {METHODS(draw)},begin_draw,end_draw,resize_draw,scroll_draw,resume_draw,suspend_draw };
+ 
+@@ -939,16 +996,21 @@
+ static HRESULT WINAPI create_drawing(ICompositionGraphicsDevice *i, Size pixels, DirectXPixelFormat format,
+         DirectXAlphaMode alpha, ICompositionDrawingSurface **out)
+ {
+-    struct rt *device = owner(i), *o;
+-    HRESULT hr;
+-    if (!out) return E_POINTER;
+-    *out = NULL;
+-    if (!(pixels.Width >= 1 && pixels.Width <= 16384 && pixels.Height >= 1 && pixels.Height <= 16384))
++    struct rt *device = owner(i), *o, *b;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(pixels.Width >= 1 && pixels.Width <= 16384 && pixels.Height >= 1 && pixels.Height <= 16384)
++            && (pixels.Width != 0 || pixels.Height != 0))
+         return E_INVALIDARG;
+     if (pixels.Width != floorf(pixels.Width) || pixels.Height != floorf(pixels.Height)) MISSING(FractionalSize);
+     if (!(o = create_rt(device->compositor,L"Windows.UI.Composition.CompositionDrawingSurface"))) return E_OUTOFMEMORY;
+-    hr = IDCompositionDevice_CreateVirtualSurface(device->device,pixels.Width,pixels.Height,
++    b = backend(device);
++    hr = make_drawing((struct device *)b->device,pixels.Width,pixels.Height,
+             (DXGI_FORMAT)format,(DXGI_ALPHA_MODE)alpha,&o->drawing);
++    drop(b);
++    retain(device);
++    o->link = device;
+     if (FAILED(hr)) { drop(o); return hr; }
+     o->pixels = pixels;
+     o->format = format;
+@@ -963,9 +1025,9 @@
+ }
+ typedef ITypedEventHandler_CompositionGraphicsDevice_RenderingDeviceReplacedEventArgs Replaced;
+ static HRESULT WINAPI watch_device(ICompositionGraphicsDevice *i, Replaced *handler, EventRegistrationToken *token)
+-{ MISSING(add_RenderingDeviceReplaced); }
++{ return controller_add(owner(i),(struct event_handler *)handler,token); }
+ static HRESULT WINAPI unwatch_device(ICompositionGraphicsDevice *i, EventRegistrationToken token)
+-{ MISSING(remove_RenderingDeviceReplaced); }
++{ return controller_remove(owner(i),token); }
+ static const ICompositionGraphicsDeviceVtbl graphics_table =
+ { BASE(graphics),create_drawing,watch_device,unwatch_device };
+ 
+@@ -980,12 +1042,57 @@
+ UNKNOWN(rendering,IUnknown)
+ static HRESULT WINAPI get_rendering(IUnknown *i, IUnknown **out)
+ {
+-    if (!out) return E_POINTER;
+-    *out = owner(i)->source;
++    struct rt *b;
++    if (!out) return E_POINTER;
++    b = backend(owner(i));
++    *out = b->source;
+     IUnknown_AddRef(*out);
+-    return S_OK;
+-}
+-static HRESULT WINAPI set_rendering(IUnknown *i, IUnknown *v) { MISSING(SetRenderingDevice); }
++    drop(b);
++    return S_OK;
++}
++
++static HRESULT new_backend(IUnknown *v, struct rt **out)
++{
++    struct rt *b;
++    HRESULT hr;
++    if (!v) return E_INVALIDARG;
++    if (!(b = create_rt(NULL,NULL))) return E_OUTOFMEMORY;
++    hr = DCompositionCreateDevice2(v,&IID_IDCompositionDevice,(void **)&b->device);
++    if (FAILED(hr)) { drop(b); return hr; }
++    b->source = v;
++    IUnknown_AddRef(v);
++    *out = b;
++    return S_OK;
++}
++
++INSPECT(replaced,IRenderingDeviceReplacedEventArgs)
++static HRESULT WINAPI replaced_device(IRenderingDeviceReplacedEventArgs *i, ICompositionGraphicsDevice **out)
++{ return query(owner(i)->link,&IID_ICompositionGraphicsDevice,(void **)out); }
++static const IRenderingDeviceReplacedEventArgsVtbl replaced_table = {BASE(replaced),replaced_device};
++
++/* Learn：ICompositionGraphicsDeviceInterop.SetRenderingDevice、RenderingDeviceReplacedEventArgs。
++ * 换好后才通知，回调中可以取新设备、重画和撤销自己。 */
++static HRESULT WINAPI set_rendering(IUnknown *i, IUnknown *v)
++{
++    struct rt *o = owner(i), *b, *old, *args;
++    HRESULT hr;
++    if (FAILED(hr = new_backend(v,&b))) return hr;
++    if (!(args = create_rt(o->compositor,L"Windows.UI.Composition.RenderingDeviceReplacedEventArgs")))
++    { drop(b); return E_OUTOFMEMORY; }
++    EXPOSE(args,IRenderingDeviceReplacedEventArgs,replaced);
++    EXPOSE(args,ICompositionObject,common);
++    EXPOSE(args,IClosable,closable);
++    retain(o);
++    args->link = o;
++    scene_lock();
++    old = o->link;
++    o->link = b;
++    scene_unlock();
++    drop(old);
++    hr = notify(o,(IInspectable *)args->parts);
++    drop(args);
++    return hr;
++}
+ static const struct graphics_interop rendering_table = {{METHODS(rendering)},get_rendering,set_rendering};
+ 
+ UNKNOWN(interop,ICompositorInterop)
+@@ -1011,10 +1118,8 @@
+     *out = NULL;
+     if (!v) return E_INVALIDARG;
+     if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionGraphicsDevice"))) return E_OUTOFMEMORY;
+-    hr = DCompositionCreateDevice2(v,&IID_IDCompositionDevice,(void **)&o->device);
++    hr = new_backend(v,&o->link);
+     if (FAILED(hr)) { drop(o); return hr; }
+-    o->source = v;
+-    IUnknown_AddRef(v);
+     EXPOSE(o,ICompositionGraphicsDevice,graphics);
+     expose(o,&graphics_iid,&rendering_table);
+     return finish(o,(void **)out);
+@@ -1158,7 +1263,7 @@
+     }
+ }
+ 
+-static HRESULT notify(struct rt *o)
++static HRESULT notify(struct rt *o, IInspectable *args)
+ {
+     INT64 current = 0, limit;
+     scene_lock();
+@@ -1171,7 +1276,7 @@
+         InterlockedIncrement(&p->refs);
+         current = p->token;
+         scene_unlock();
+-        p->handler->vtbl->invoke(p->handler,(IInspectable *)o->parts,NULL);
++        p->handler->vtbl->invoke(p->handler,(IInspectable *)o->parts,args);
+         listener_drop(p);
+         scene_lock();
+     }

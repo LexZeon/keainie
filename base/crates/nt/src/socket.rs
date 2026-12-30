@@ -102,6 +102,8 @@ pub const DEFER: u32 = wine(217);
 pub const INITIAL_RTO: u32 = wine(400);
 /// 补丁 0066，SIO_AF_UNIX_GETPEERPID
 pub const UNIX_GETPEERPID: u32 = wine(401);
+/// 只供底座自己的 httpapi.dll 用：占整个端口，监听地址仍限于回环。
+pub const BIND_LOOPBACK: u32 = wine(402);
 pub const GET_INFO: u32 = wine(218);
 
 /// 这个码是不是套接字的
@@ -109,6 +111,7 @@ pub fn is_socket_code(code: u32) -> bool {
     matches!(
         code,
         UNIX_GETPEERPID
+            | BIND_LOOPBACK
             | BIND
             | LISTEN
             | DIRECT_RECEIVE
@@ -591,6 +594,8 @@ pub struct Receive {
     pub buffers: u64,
     /// 直接用 Windows 自己的码收的（[`Receive::direct`]）
     pub direct: bool,
+    /// 补丁 0643。recvfrom、WSARecvFrom 可以不取来源地址，不能靠地址指针认入口。
+    pub recvfrom: bool,
 }
 
 impl Receive {
@@ -645,6 +650,7 @@ impl Receive {
             count: word(bytes, 36)?,
             buffers: wide(bytes, 40)?,
             direct: false,
+            recvfrom: bytes.get(48..) == Some(b"recvfrom"),
         })
     }
 }
@@ -835,6 +841,8 @@ mod tests {
     /// 码的数值：poll 是开源库里写着的 0x12024，Wine 的照 afd.h 用 CTL_CODE 算
     #[test]
     fn the_codes() {
+        assert_eq!(GET_EVENTS, 0x1208b);
+        assert!(is_socket_code(0x1208b));
         assert_eq!((POLL, BIND, GET_NAME), (0x12024, 0x12003, 0x1202f));
         assert_eq!((CREATE, GET_INFO), (0x12_0320, 0x12_0368));
         assert_eq!(option_of(wine(222)), Some((Opt::Error, false)));
@@ -973,6 +981,26 @@ mod tests {
         assert_eq!(r.inherited().take()[..4], [0; 4]);
     }
 
+    /// Net/event_connected、event_read_more、event_read_then_close：枚举清账，读过才重开读，关闭只报一次。
+    #[test]
+    fn read_and_close_share_one_notification_after_connect() {
+        let mut r = Record::default();
+        r.select(flag::CONNECT | flag::WRITE | flag::READ | CLOSES);
+        let tell = |r: &mut Record, flags| r.raise(flags, Status::SUCCESS);
+        tell(&mut r, flag::CONNECT);
+        tell(&mut r, flag::WRITE);
+        assert_eq!(word(&r.take(), 0), Some(flag::CONNECT | flag::WRITE));
+        tell(&mut r, flag::WRITE | flag::READ);
+        assert_eq!(word(&r.take(), 0), Some(flag::READ));
+        assert_eq!(tell(&mut r, flag::READ), 0);
+        r.enable(flag::READ | flag::OOB);
+        tell(&mut r, flag::READ);
+        tell(&mut r, flag::HUP);
+        assert_eq!(word(&r.take(), 0), Some(flag::READ | flag::HUP));
+        r.enable(flag::READ | flag::OOB);
+        assert_eq!(tell(&mut r, flag::WRITE | flag::HUP), 0);
+    }
+
     /// Net/close_once、close_once_late、close_first：不发了、硬关只说头一样，换一份要看的也不再说；没说过的照样说
     #[test]
     fn a_close_is_told_once() {
@@ -990,6 +1018,23 @@ mod tests {
         r.enable(CLOSES);
         assert_eq!(r.raise(flag::RESET, status::RESET), flag::RESET, "重新连过");
         assert_eq!(r.raise(flag::HUP, Status::SUCCESS), 0);
+    }
+
+    // 补丁 0643。两种位数的旧参数都是 48 字节，来源指针、重叠标志照原样读。
+    #[test]
+    fn recvfrom_requires_the_whole_entry_name() {
+        let mut bytes = [0u8; 57];
+        bytes[8] = 9;
+        bytes[16] = 10;
+        bytes[48..56].copy_from_slice(b"recvfrom");
+        let old = Receive::read(&bytes[..48]).unwrap();
+        assert_eq!((old.address, old.address_length, old.recvfrom), (9, 10, false));
+        for end in 48..=57 {
+            let expected = Receive { recvfrom: end == 56, ..old };
+            assert_eq!(Receive::read(&bytes[..end]), Some(expected));
+        }
+        bytes[55] = 0;
+        assert_eq!(Receive::read(&bytes[..56]), Some(old));
     }
 
     #[test]

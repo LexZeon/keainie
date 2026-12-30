@@ -1,0 +1,509 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：长行滚动和按列移动不截短坐标
+
+据微软 EM_SCROLLCARET、EM_POSFROMCHAR、EM_CHARFROMPOS、Edit Controls
+Text Operations 和 IMECHARPOSITION，内部的绘制、选区、键盘定位和输入位置
+都用客户区的 POINT，最后回 EM_POSFROMCHAR 才打包。见 edit/farcaret.c。
+据真 Windows 2025 edit/scrollmargin.c，单行框往左走不反向横滚。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -182,8 +182,6 @@
+     return EDIT_ComeBack(es);
+ }
+ 
+-static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap);
+-
+ /*********************************************************************
+  *
+  *	EM_CANUNDO
+@@ -867,7 +865,6 @@
+ 		}
+ 		else if (es->style & ES_AUTOHSCROLL)
+ 		{
+-			/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
+ 			EDIT_InvalidateUniscribeData_linedef(current_line);
+ 			EDIT_UpdateUniscribeData_linedef(es, dc, current_line);
+ 			if (current_line->ssa)
+@@ -1201,10 +1198,12 @@
+ 
+ /*********************************************************************
+  *
+- *	EM_POSFROMCHAR
+- *
+- */
+-static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap)
++ * 据微软 EM_SCROLLCARET、EM_POSFROMCHAR、ScriptStringCPtoX 和 IMECHARPOSITION：
++ * 滚到插入符、按列换行、绘制和命中都用完整客户区坐标。只有回给程序的
++ * EM_POSFROMCHAR 才各占一个 WORD。否则一行超过 32767 像素就可能
++ * 往反方向滚，超过 65535 时还会把另一列当成当前列（edit/farcaret.c）。
++ */
++static POINT EDIT_CharPoint(EDITSTATE *es, INT index, BOOL after_wrap)
+ {
+ 	INT len = get_text_length(es);
+ 	INT l;
+@@ -1264,7 +1263,7 @@
+ 	}
+ 	x += es->format_rect.left;
+ 	y += es->format_rect.top;
+-	return MAKELONG((INT16)x, (INT16)y);
++	return (POINT){ x, y };
+ }
+ 
+ 
+@@ -1314,8 +1313,8 @@
+ 	}
+ 
+ 	rc->bottom = rc->top + es->line_height;
+-	pt1 = (scol == 0) ? es->format_rect.left : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + scol, TRUE));
+-	pt2 = (ecol == -1) ? es->format_rect.right : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + ecol, TRUE));
++	pt1 = (scol == 0) ? es->format_rect.left : EDIT_CharPoint(es, line_index + scol, TRUE).x;
++	pt2 = (ecol == -1) ? es->format_rect.right : EDIT_CharPoint(es, line_index + ecol, TRUE).x;
+ 	if (ssa)
+ 	{
+ 		ScriptStringCPtoX(ssa, scol, FALSE, &pt3);
+@@ -1861,7 +1860,7 @@
+ }
+ 
+ 
+-static void EDIT_UpdateImmCompositionWindow(EDITSTATE *es, UINT x, UINT y)
++static void EDIT_UpdateImmCompositionWindow(EDITSTATE *es, INT x, INT y)
+ {
+     COMPOSITIONFORM form =
+     {
+@@ -1884,7 +1883,7 @@
+ static void EDIT_SetCaretPos(EDITSTATE *es, INT pos,
+ 			     BOOL after_wrap)
+ {
+-	LRESULT res;
++	POINT res;
+ 	INT x, y;
+ 	UINT serial = es->caret_serial;
+ 
+@@ -1893,10 +1892,10 @@
+ 		/* 真机 edit/caret.c 的 multi vis0、breakproc.c 的 align：沿用线程原来的位置。 */
+ 		if ((es->style & ES_MULTILINE) && !IsWindowVisible(es->hwndSelf)) return;
+ 
+-		res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+-		TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+-		x = (short)LOWORD(res);
+-		y = (short)HIWORD(res);
++		res = EDIT_CharPoint(es, pos, after_wrap);
++		TRACE("%d - %ldx%ld\n", pos, res.x, res.y);
++		x = res.x;
++		y = res.y;
+ 		/* Out of sight it is not shown at the edge of the text (keainie tools/nt-answers/edit/caret.c) */
+ 		if (!(es->style & ES_MULTILINE))
+ 			x = min(x, es->format_rect.right - 3);
+@@ -1909,7 +1908,7 @@
+ 		/* 位置通知也能同步销毁编辑框或转移焦点。 */
+ 		if (!EDIT_ComeBack(es) || !(es->flags & EF_FOCUSED)) return;
+ 		if (!(es->style & ES_MULTILINE) && (serial != es->caret_serial || pos != es->selection_end)) return;
+-		EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
++		EDIT_UpdateImmCompositionWindow(es, res.x, res.y);
+ 	}
+ }
+ 
+@@ -1931,7 +1930,7 @@
+ 		INT vlc = get_vertical_line_count(es);
+ 		INT cw = es->char_width;	/* it moves by whole characters */
+ 
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)) - es->format_rect.left;
++		x = EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).x - es->format_rect.left;
+ 		if (l && (es->flags & EF_AFTER_WRAP) && EDIT_EM_LineIndex(es, l) == es->selection_end)
+ 		{
+ 			const LINEDEF *line_def = es->first_line_def;
+@@ -1963,8 +1962,10 @@
+ 		INT left = es->format_rect.left;	/* the stops count from the edge of the window, not of the text */
+ 
+ 		x = EDIT_LineX(es, es->selection_end) - es->x_offset;
++		/* 真机 edit/scrollmargin 的 kind0 margins 30 9：往左走到 33、32
++		 * 仍停在原处。左边距大过四分之一宽时，不能反向滚得更远。 */
+ 		if (x < 0)
+-			dx = max(x + left - fw / HSCROLL_FRACTION, -es->x_offset);
++			dx = min(0, max(x + left - fw / HSCROLL_FRACTION, -es->x_offset));
+ 		else if (x > fw)
+ 			dx = min(x + left - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION, es->text_width - fw - es->x_offset);
+ 		if (dx) {
+@@ -2049,11 +2050,9 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x, y + es->line_height, &after_wrap);
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x, pos.y + es->line_height, &after_wrap);
+ 	if (!extend)
+ 		s = e;
+ 	EDIT_EM_SetSel(es, s, e, after_wrap);
+@@ -2072,7 +2071,7 @@
+ 	/* Pass a high value in x to make sure of receiving the end of the line */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+ 		return EDIT_CharFromPos(es, 0x3fffffff,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), after_wrap);
++			EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).y, after_wrap);
+ 	else
+ 		return get_text_length(es);
+ }
+@@ -2131,7 +2130,7 @@
+ 	/* 保留 Home 取逻辑行首的旧行为，避开 edit/breakproc 所问的第一个像素。 */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+ 		e = EDIT_CharFromPos(es, -es->x_offset - 1,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), NULL);
++			EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).y, NULL);
+ 	else
+ 		e = 0;
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+@@ -2153,12 +2152,10 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x,
+-		y + (es->format_rect.bottom - es->format_rect.top),
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x,
++		pos.y + (es->format_rect.bottom - es->format_rect.top),
+ 		&after_wrap);
+ 	if (!extend)
+ 		s = e;
+@@ -2181,12 +2178,10 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x,
+-		y - (es->format_rect.bottom - es->format_rect.top),
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x,
++		pos.y - (es->format_rect.bottom - es->format_rect.top),
+ 		&after_wrap);
+ 	if (!extend)
+ 		s = e;
+@@ -2209,11 +2204,9 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x, y - es->line_height, &after_wrap);
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x, pos.y - es->line_height, &after_wrap);
+ 	if (!extend)
+ 		s = e;
+ 	EDIT_EM_SetSel(es, s, e, after_wrap);
+@@ -2337,7 +2330,7 @@
+ 	INT ll = 0;
+ 	INT x;
+ 	INT y;
+-	LRESULT pos;
++	POINT pos;
+ 	SCRIPT_STRING_ANALYSIS ssa;
+ 
+ 	if (es->style & ES_MULTILINE) {
+@@ -2351,9 +2344,9 @@
+ 	TRACE("line=%d\n", line);
+ 
+ 	ssa = EDIT_UpdateUniscribeData(es, dc, line);
+-	pos = EDIT_EM_PosFromChar(es, EDIT_EM_LineIndex(es, line), FALSE);
+-	x = (short)LOWORD(pos);
+-	y = (short)HIWORD(pos);
++	pos = EDIT_CharPoint(es, EDIT_EM_LineIndex(es, line), FALSE);
++	x = pos.x;
++	y = pos.y;
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+@@ -5168,7 +5161,11 @@
+ 
+ 	case EM_POSFROMCHAR:
+ 		if ((INT)wParam >= get_text_length(es)) result = -1;
+-		else result = EDIT_EM_PosFromChar(es, (INT)wParam, FALSE);
++		else
++		{
++			POINT pt = EDIT_CharPoint(es, (INT)wParam, FALSE);
++			result = MAKELONG(pt.x, pt.y);
++		}
+ 		break;
+ 
+ 	case EM_CHARFROMPOS:
+@@ -5460,12 +5457,9 @@
+ 		{
+                     case IMR_QUERYCHARPOSITION:
+                     {
+-                        LRESULT pos;
+                         IMECHARPOSITION *chpos = (IMECHARPOSITION *)lParam;
+ 
+-                        pos = EDIT_EM_PosFromChar(es, es->selection_start + chpos->dwCharPos, FALSE);
+-                        chpos->pt.x = LOWORD(pos);
+-                        chpos->pt.y = HIWORD(pos);
++                        chpos->pt = EDIT_CharPoint(es, es->selection_start + chpos->dwCharPos, FALSE);
+                         chpos->cLineHeight = es->line_height;
+                         chpos->rcDocument = es->format_rect;
+                         MapWindowPoints(hwnd, 0, &chpos->pt, 1);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -190,8 +190,6 @@
+     return EDIT_ComeBack(es);
+ }
+ 
+-static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap);
+-
+ /*********************************************************************
+  *
+  *	EM_CANUNDO
+@@ -801,7 +799,6 @@
+ 		}
+ 		else if (es->style & ES_AUTOHSCROLL)
+ 		{
+-			/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
+ 			EDIT_InvalidateUniscribeData_linedef(current_line);
+ 			EDIT_UpdateUniscribeData_linedef(es, dc, current_line);
+ 			if (current_line->ssa)
+@@ -1142,10 +1139,12 @@
+ 
+ /*********************************************************************
+  *
+- *	EM_POSFROMCHAR
+- *
+- */
+-static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap)
++ * 据微软 EM_SCROLLCARET、EM_POSFROMCHAR、ScriptStringCPtoX 和 IMECHARPOSITION：
++ * 滚到插入符、按列换行、绘制和命中都用完整客户区坐标。只有回给程序的
++ * EM_POSFROMCHAR 才各占一个 WORD。否则一行超过 32767 像素就可能
++ * 往反方向滚，超过 65535 时还会把另一列当成当前列（edit/farcaret.c）。
++ */
++static POINT EDIT_CharPoint(EDITSTATE *es, INT index, BOOL after_wrap)
+ {
+ 	INT len = get_text_length(es);
+ 	INT l;
+@@ -1205,7 +1204,7 @@
+ 	}
+ 	x += es->format_rect.left;
+ 	y += es->format_rect.top;
+-	return MAKELONG((INT16)x, (INT16)y);
++	return (POINT){ x, y };
+ }
+ 
+ 
+@@ -1255,8 +1254,8 @@
+ 	}
+ 
+ 	rc->bottom = rc->top + es->line_height;
+-	pt1 = (scol == 0) ? es->format_rect.left : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + scol, TRUE));
+-	pt2 = (ecol == -1) ? es->format_rect.right : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + ecol, TRUE));
++	pt1 = (scol == 0) ? es->format_rect.left : EDIT_CharPoint(es, line_index + scol, TRUE).x;
++	pt2 = (ecol == -1) ? es->format_rect.right : EDIT_CharPoint(es, line_index + ecol, TRUE).x;
+ 	if (ssa)
+ 	{
+ 		ScriptStringCPtoX(ssa, scol, FALSE, &pt3);
+@@ -1764,7 +1763,7 @@
+ }
+ 
+ 
+-static void EDIT_UpdateImmCompositionWindow(EDITSTATE *es, UINT x, UINT y)
++static void EDIT_UpdateImmCompositionWindow(EDITSTATE *es, INT x, INT y)
+ {
+     COMPOSITIONFORM form =
+     {
+@@ -1787,7 +1786,7 @@
+ static void EDIT_SetCaretPos(EDITSTATE *es, INT pos,
+ 			     BOOL after_wrap)
+ {
+-    LRESULT res;
++    POINT res;
+ 	INT x, y;
+ 
+     if (es->flags & EF_FOCUSED)
+@@ -1795,10 +1794,10 @@
+         /* 真机 edit/caret.c 的 multi vis0、breakproc.c 的 align：沿用线程原来的位置。 */
+         if ((es->style & ES_MULTILINE) && !IsWindowVisible(es->hwndSelf)) return;
+ 
+-        res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+-        TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+-		x = (short)LOWORD(res);
+-		y = (short)HIWORD(res);
++        res = EDIT_CharPoint(es, pos, after_wrap);
++        TRACE("%d - %ldx%ld\n", pos, res.x, res.y);
++		x = res.x;
++		y = res.y;
+ 		/* Out of sight it is not shown at the edge of the text (keainie tools/nt-answers/edit/caret.c) */
+ 		if (!(es->style & ES_MULTILINE))
+ 			x = min(x, es->format_rect.right - 1);
+@@ -1808,7 +1807,7 @@
+ 		else
+ 			x = min(x, es->format_rect.right - 1);
+ 		SetCaretPos(x, y);
+-        EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
++        EDIT_UpdateImmCompositionWindow(es, res.x, res.y);
+     }
+ }
+ 
+@@ -1830,7 +1829,7 @@
+ 		INT vlc = get_vertical_line_count(es);
+ 		INT cw = es->char_width;	/* it moves by whole characters */
+ 
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)) - es->format_rect.left;
++		x = EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).x - es->format_rect.left;
+ 		if (l && (es->flags & EF_AFTER_WRAP) && EDIT_EM_LineIndex(es, l) == es->selection_end)
+ 		{
+ 			const LINEDEF *line_def = es->first_line_def;
+@@ -1862,8 +1861,10 @@
+ 		INT left = es->format_rect.left;	/* the stops count from the edge of the window, not of the text */
+ 
+ 		x = EDIT_LineX(es, es->selection_end) - es->x_offset;
++		/* 真机 edit/scrollmargin 的 kind0 margins 30 9：往左走到 33、32
++		 * 仍停在原处。左边距大过四分之一宽时，不能反向滚得更远。 */
+ 		if (x < 0)
+-			dx = max(x + left - fw / HSCROLL_FRACTION, -es->x_offset);
++			dx = min(0, max(x + left - fw / HSCROLL_FRACTION, -es->x_offset));
+ 		else if (x > fw)
+ 			dx = min(x + left - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION, es->text_width - fw - es->x_offset);
+ 		if (dx) {
+@@ -1921,11 +1922,9 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x, y + es->line_height, &after_wrap);
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x, pos.y + es->line_height, &after_wrap);
+ 	if (!extend)
+ 		s = e;
+ 	EDIT_EM_SetSel(es, s, e, after_wrap);
+@@ -1944,7 +1943,7 @@
+ 	/* Pass a high value in x to make sure of receiving the end of the line */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+ 		return EDIT_CharFromPos(es, 0x3fffffff,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), after_wrap);
++			EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).y, after_wrap);
+ 	else
+ 		return get_text_length(es);
+ }
+@@ -2003,7 +2002,7 @@
+ 	/* 保留 Home 取逻辑行首的旧行为，避开 edit/breakproc 所问的第一个像素。 */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+ 		e = EDIT_CharFromPos(es, -es->x_offset - 1,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), NULL);
++			EDIT_CharPoint(es, es->selection_end, es->flags & EF_AFTER_WRAP).y, NULL);
+ 	else
+ 		e = 0;
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+@@ -2025,12 +2024,10 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x,
+-		y + (es->format_rect.bottom - es->format_rect.top),
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x,
++		pos.y + (es->format_rect.bottom - es->format_rect.top),
+ 		&after_wrap);
+ 	if (!extend)
+ 		s = e;
+@@ -2053,12 +2050,10 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x,
+-		y - (es->format_rect.bottom - es->format_rect.top),
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x,
++		pos.y - (es->format_rect.bottom - es->format_rect.top),
+ 		&after_wrap);
+ 	if (!extend)
+ 		s = e;
+@@ -2081,11 +2076,9 @@
+ 	INT s = es->selection_start;
+ 	INT e = es->selection_end;
+ 	BOOL after_wrap = (es->flags & EF_AFTER_WRAP);
+-	LRESULT pos = EDIT_EM_PosFromChar(es, e, after_wrap);
+-	INT x = (short)LOWORD(pos);
+-	INT y = (short)HIWORD(pos);
+-
+-	e = EDIT_CharFromPos(es, x, y - es->line_height, &after_wrap);
++	POINT pos = EDIT_CharPoint(es, e, after_wrap);
++
++	e = EDIT_CharFromPos(es, pos.x, pos.y - es->line_height, &after_wrap);
+ 	if (!extend)
+ 		s = e;
+ 	EDIT_EM_SetSel(es, s, e, after_wrap);
+@@ -2209,7 +2202,7 @@
+ 	INT ll = 0;
+ 	INT x;
+ 	INT y;
+-	LRESULT pos;
++	POINT pos;
+ 	SCRIPT_STRING_ANALYSIS ssa;
+ 
+ 	if (es->style & ES_MULTILINE) {
+@@ -2223,9 +2216,9 @@
+ 	TRACE("line=%d\n", line);
+ 
+ 	ssa = EDIT_UpdateUniscribeData(es, dc, line);
+-	pos = EDIT_EM_PosFromChar(es, EDIT_EM_LineIndex(es, line), FALSE);
+-	x = (short)LOWORD(pos);
+-	y = (short)HIWORD(pos);
++	pos = EDIT_CharPoint(es, EDIT_EM_LineIndex(es, line), FALSE);
++	x = pos.x;
++	y = pos.y;
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+@@ -4941,7 +4934,11 @@
+ 
+     case EM_POSFROMCHAR:
+         if ((INT)wParam >= get_text_length(es)) result = -1;
+-        else result = EDIT_EM_PosFromChar(es, (INT)wParam, FALSE);
++        else
++        {
++            POINT pt = EDIT_CharPoint(es, (INT)wParam, FALSE);
++            result = MAKELONG(pt.x, pt.y);
++        }
+         break;
+ 
+     case EM_CHARFROMPOS:
+@@ -5216,11 +5213,8 @@
+             case IMR_QUERYCHARPOSITION:
+             {
+                 IMECHARPOSITION *chpos = (IMECHARPOSITION *)lParam;
+-                LRESULT pos;
+-
+-                pos = EDIT_EM_PosFromChar(es, es->selection_start + chpos->dwCharPos, FALSE);
+-                chpos->pt.x = LOWORD(pos);
+-                chpos->pt.y = HIWORD(pos);
++
++                chpos->pt = EDIT_CharPoint(es, es->selection_start + chpos->dwCharPos, FALSE);
+                 chpos->cLineHeight = es->line_height;
+                 chpos->rcDocument = es->format_rect;
+                 MapWindowPoints(hwnd, 0, &chpos->pt, 1);

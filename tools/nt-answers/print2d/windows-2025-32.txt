@@ -1,0 +1,163 @@
+device/factory	00000000
+device/hardware	00000000
+device/context	00000000
+Print2D/gdi	1
+Print2D/openPT	00000000
+Print2D/stream	00000000
+Print2D/capsStream	00000000
+Print2D/convert	00000000
+Print2D/reverse	00000000
+Print2D/mode	9 2 3 2 1
+Print2D/getcaps	00000000
+Print2D/badPT	8007000e
+Print2D/closePT	00000000
+Print2D/factory	00000000
+Print2D/wic	00000000
+Print2D/list	00000000
+Print2D/write	00000000
+Print2D/format	00000000
+Print2D/layout	00000000
+Print2D/metrics	00000000
+Print2D/black	00000000
+Print2D/red	00000000
+Print2D/endDraw	00000000
+Print2D/listClose	00000000
+Print2D/case	0
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/status	job=1 doc=0 page=0 total=1 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=1 total=2 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=2 total=3 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=3 total=4 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=4 total=5 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=5 total=6 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=6 total=7 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=7 total=8 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=8 total=9 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=9 total=10 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=10 total=11 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=11 total=12 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=12 total=13 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=13 total=14 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=14 total=15 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=15 total=16 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=16 total=17 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=17 total=18 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=18 total=19 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/status	job=1 doc=0 page=19 total=20 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/Close	00000000
+Print2D/status	job=1 doc=0 page=19 total=20 completion=1 hr=00000000
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/wait	0
+Print2D/unadvise	00000000
+Print2D/case	1
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/Close	80520114
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/status	job=1 doc=-1 page=-1 total=0 completion=3 hr=80520114
+Print2D/unadvise	00000000
+Print2D/case	2
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/status	job=1 doc=0 page=0 total=1 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/Close	00000000
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/status	job=1 doc=0 page=0 total=1 completion=1 hr=00000000
+Print2D/wait	0
+Print2D/unadvise	00000000
+Print2D/case	3
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/status	job=1 doc=0 page=0 total=1 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/Close	00000000
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/status	job=1 doc=0 page=0 total=1 completion=1 hr=00000000
+Print2D/wait	0
+Print2D/unadvise	00000000
+Print2D/case	4
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/status	job=1 doc=0 page=0 total=1 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/Cancel	00000000
+Print2D/Close	8007003f
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/status	job=1 doc=0 page=0 total=1 completion=2 hr=00000000
+Print2D/unadvise	00000000
+Print2D/list	00000000
+Print2D/write	00000000
+Print2D/format	00000000
+Print2D/layout	00000000
+Print2D/metrics	00000000
+Print2D/black	00000000
+Print2D/red	00000000
+Print2D/mesh	00000000
+Print2D/meshOpen	00000000
+Print2D/meshClose	00000000
+Print2D/bitmap	00000000
+Print2D/blur	00000000
+Print2D/endDraw	00000000
+Print2D/listClose	00000000
+Print2D/case	5
+Print2D/output	00000000
+Print2D/target	00000000
+Print2D/container	00000000
+Print2D/point	00000000
+Print2D/advise	00000000
+Print2D/control	00000000
+Print2D/status	job=1 doc=0 page=0 total=1 completion=0 hr=8000000a
+Print2D/AddPage	00000000
+Print2D/Close	00000000
+Print2D/Close2	8899002b
+Print2D/AddPage	8899002b
+Print2D/status	job=1 doc=0 page=0 total=1 completion=1 hr=00000000
+Print2D/wait	0
+Print2D/unadvise	00000000

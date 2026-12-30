@@ -1,0 +1,28 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 平台角色，题 stubprofile.c（B209）。
+
+--- a/dlls/powrprof/powrprof.c
++++ b/dlls/powrprof/powrprof.c
+@@ -313,14 +313,18 @@
+ 
+ POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
+ {
+-   FIXME("stub\n");
+-   return PlatformRoleDesktop;
++    /* 微软 PowerDeterminePlatformRole：底座没有 ACPI FADT，按系统电池有无判断，
++     * 不能根据充电器是否插着来判断。 */
++    SYSTEM_POWER_CAPABILITIES caps;
++
++    if (!GetPwrCapabilities(&caps)) return PlatformRoleUnspecified;
++    return caps.SystemBatteriesPresent ? PlatformRoleMobile : PlatformRoleDesktop;
+ }
+ 
+ POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG version)
+ {
+-    FIXME("%lu stub.\n", version);
+-    return PlatformRoleDesktop;
++    /* 微软 PowerDeterminePlatformRoleEx：这两种角色在版本 1、2 中相同。 */
++    return PowerDeterminePlatformRole();
+ }
+ 
+ DWORD WINAPI PowerEnumerate(HKEY key, const GUID *scheme, const GUID *subgroup, POWER_DATA_ACCESSOR flags,

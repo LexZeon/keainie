@@ -7,7 +7,32 @@
 //! 塞不下的分一个 Mac 进程出去送。
 
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::TryLockError;
+
+/// Net/exit_sending_*：已经关了或说过不再发、还有数据没交给 Mac 的流。停环境只问有无，
+/// 不用逐个拿套接字的锁。一个流一份，关句柄时跟着队列移交，送完、撤完或断开就放掉。
+static DRAINING: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug)]
+pub(super) struct Tail(());
+
+impl Tail {
+    pub(super) fn new() -> Self {
+        DRAINING.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for Tail {
+    fn drop(&mut self) {
+        DRAINING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn draining() -> bool {
+    DRAINING.load(Ordering::Relaxed) != 0
+}
 
 /// 关了还在送的：只有这里拿着
 static LEAVING: Mutex<Vec<Arc<Socket>>> = Mutex::new(Vec::new());
@@ -18,12 +43,13 @@ fn leaving() -> MutexGuard<'static, Vec<Arc<Socket>>> {
 
 /// `fd` 的套接字关了：`writes` 换一个 fd 接着送，送完再关。`shut` 是程序说过不发了；没说过的不替它说：连接可能还交给了
 /// 别的进程。fd 用完了的答 false
-pub(super) fn leave(fd: RawFd, create: Create, writes: VecDeque<Writing>, shut: bool) -> bool {
+pub(super) fn leave(fd: RawFd, create: Create, writes: VecDeque<Writing>, shut: bool, tail: Tail) -> bool {
     let Some(fd) = mac::duplicate(fd) else { return false };
     let socket = Socket::with(fd.as_raw_fd(), Some(create), Phase::Connected);
     {
         let mut state = socket.state();
         state.writes = writes;
+        state.tail = Some(tail);
         state.write_shut = shut;
         state.leaving = Some(fd);
     }
@@ -92,6 +118,7 @@ fn pump(socket: &Socket, state: &mut State) -> bool {
     if state.write_shut {
         mac::shutdown(socket.fd, libc::SHUT_WR);
     }
+    state.check_tail();
     true
 }
 

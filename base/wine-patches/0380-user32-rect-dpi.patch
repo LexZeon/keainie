@@ -1,0 +1,56 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 主屏一倍时由底座按桌面布局决定矩形单位
+
+微软「GetWindowRect」「DPI virtualization」和 ADR 0339。系统 DPI 为 96
+不能排除有高清副屏。用 Wine 上下文的九位 DPI 字段取不到的 ~0u 表示
+由底座判断，固定一倍桌面仍只取输出地址，混合桌面再读线程感知。
+只用在底座配套的 user32。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -80,6 +80,7 @@
+ extern void winproc_init(void);
+ extern LRESULT dispatch_win_proc_params( struct win_proc_params *params );
+ extern BOOL enter_window_dpi( UINT context );
++extern UINT get_rect_dpi(void);
+ 
+ extern DWORD get_app_version(void);
+ 
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -814,6 +814,13 @@
+     return system_dpi;
+ }
+ 
++/* ADR 0339。主屏一倍也可能接高清副屏，交给底座的 query_rect_at。 */
++UINT get_rect_dpi(void)
++{
++    if (system_dpi == USER_DEFAULT_SCREEN_DPI) return ~0u;
++    return NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
++}
++
+ /**********************************************************************
+  *              GetThreadDpiAwarenessContext   (USER32.@)
+  */
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -669,7 +669,7 @@
+  */
+ BOOL WINAPI GetWindowRect( HWND hwnd, RECT *rect )
+ {
+-    UINT dpi = NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
++    UINT dpi = get_rect_dpi();
+     BOOL ret = NtUserGetWindowRect( hwnd, rect, dpi );
+     if (ret) TRACE( "hwnd %p %s\n", hwnd, wine_dbgstr_rect(rect) );
+     return ret;
+@@ -712,7 +712,7 @@
+  */
+ BOOL WINAPI GetClientRect( HWND hwnd, RECT *rect )
+ {
+-    UINT dpi = NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
++    UINT dpi = get_rect_dpi();
+     return NtUserGetClientRect( hwnd, rect, dpi );
+ }
+ 

@@ -1,0 +1,151 @@
+From: Keainie contributors
+Subject: [PATCH] ole32: 离开本进程的窗口后把拖放交给 AppKit
+
+文档「DoDragDrop」「Shell Clipboard Formats」「NSFilePromiseProvider」。
+只在底座的进程内使用。宿主确认现在确有一次向外拖的左键事件才取数据。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -2175,6 +2175,129 @@
+   return DefWindowProcW (hwnd, uMsg, wParam, lParam);
+ }
+
++/* 与底座 calls/file_drop/outgoing.rs 的私有约定。补丁 0077 的 PostMessageW
++ * 直接进 NtUserPostMessage。这里是进程内的同步请求，原始指针不进消息队列。 */
++static DWORD host_drag_request( DWORD op, DWORD arg, const void *bytes, DWORD len )
++{
++    struct { DWORD op, arg, length, answer; ULONGLONG data; } r = { op, arg, len, 0, (ULONG_PTR)bytes };
++    if (!PostMessageW( 0, 0x4b445247, (WPARAM)&r, sizeof(r) )) return 0;
++    return r.answer;
++}
++
++/* 文档「IDataObject::GetData」「ReleaseStgMedium」。只向底座交字节。 */
++static BOOL host_drag_offer( IDataObject *obj, CLIPFORMAT cf )
++{
++    FORMATETC fmt = { cf, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    STGMEDIUM medium;
++    SIZE_T len;
++    void *bytes;
++    BOOL ok = FALSE;
++
++    if (!cf || IDataObject_GetData( obj, &fmt, &medium ) != S_OK) return FALSE;
++    if (medium.tymed == TYMED_HGLOBAL && (len = GlobalSize( medium.hGlobal )) <= 128*1024*1024 &&
++        (bytes = GlobalLock( medium.hGlobal )))
++    {
++        ok = host_drag_request( 2, cf, bytes, len );
++        GlobalUnlock( medium.hGlobal );
++    }
++    ReleaseStgMedium( &medium );
++    return ok;
++}
++
++/* 文档「Shell Clipboard Formats」「ISequentialStream::Read」。
++ * 索引从 0 起，访达在松手后才向我们要第 i 个文件。 */
++static BOOL host_drag_file( IDataObject *obj, LONG index )
++{
++    FORMATETC fmt = { RegisterClipboardFormatW( L"FileContents" ), NULL, DVASPECT_CONTENT, index, TYMED_ISTREAM };
++    STGMEDIUM medium;
++    BYTE *buf;
++    SIZE_T left, size;
++    ULONG got;
++    HRESULT hr;
++    BOOL ok = FALSE;
++
++    if (IDataObject_GetData( obj, &fmt, &medium ) != S_OK)
++    {
++        fmt.tymed = TYMED_HGLOBAL;
++        if (IDataObject_GetData( obj, &fmt, &medium ) != S_OK) return FALSE;
++    }
++    if (medium.tymed == TYMED_ISTREAM && medium.pstm && (buf = malloc( 65536 )))
++    {
++        for (;;)
++        {
++            got = 0;
++            hr = IStream_Read( medium.pstm, buf, 65536, &got );
++            if (FAILED( hr ) || got > 65536) break;
++            if (got && !host_drag_request( 5, 0, buf, got )) break;
++            if (!got || hr == S_FALSE) { ok = TRUE; break; }
++        }
++        free( buf );
++    }
++    else if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal)
++    {
++        left = GlobalSize( medium.hGlobal );
++        if (!left) ok = TRUE;
++        else if ((buf = GlobalLock( medium.hGlobal )))
++        {
++            while (left)
++            {
++                size = left < 65536 ? left : 65536;
++                if (!host_drag_request( 5, 0, buf, size )) break;
++                left -= size;
++                buf += size;
++            }
++            ok = !left;
++            GlobalUnlock( medium.hGlobal );
++        }
++    }
++    ReleaseStgMedium( &medium );
++    return ok;
++}
++
++/* DoDragDrop 和 dragreal/windows-2025.tsv：源在自己的 STA 里取消息。
++ * AppKit 管光标、松手和取消。跨系统只给复制，不能让源误删原件。 */
++static BOOL host_drag( TrackerWindowInfo *info )
++{
++    IDataObject *obj = info->dataObject;
++    DWORD answer;
++    MSG msg;
++    BOOL quitting = FALSE;
++    int exit_code = 0;
++
++    if (!(info->dwOKEffect & DROPEFFECT_COPY) || !(info->dwKeyState & MK_LBUTTON) ||
++        info->curDragTarget || info->curFileHWND || !host_drag_request( 1, 0, NULL, 0 )) return FALSE;
++    if (!host_drag_offer( obj, CF_HDROP ) &&
++        !host_drag_offer( obj, RegisterClipboardFormatW( L"FileGroupDescriptorW" )))
++    {
++        host_drag_offer( obj, RegisterClipboardFormatW( L"PNG" ));
++        if (!host_drag_offer( obj, CF_DIBV5 )) host_drag_offer( obj, CF_DIB );
++        host_drag_offer( obj, CF_UNICODETEXT );
++        host_drag_offer( obj, RegisterClipboardFormatW( L"HTML Format" ));
++    }
++    if (!host_drag_request( 3, 0, NULL, 0 )) return FALSE;
++    for (;;)
++    {
++        answer = host_drag_request( 4, 0, NULL, 0 );
++        if (answer >= 256)
++        {
++            host_drag_request( 6, host_drag_file( obj, answer - 256 ), NULL, 0 );
++            continue;
++        }
++        if (answer != 1) break;
++        if (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE ))
++        {
++            if (msg.message == WM_QUIT) { quitting = TRUE; exit_code = msg.wParam; continue; }
++            TranslateMessage( &msg );
++            DispatchMessageW( &msg );
++        }
++        else MsgWaitForMultipleObjects( 0, NULL, FALSE, 10, QS_ALLINPUT );
++    }
++    if (quitting) PostQuitMessage( exit_code );
++    *info->pdwEffect = answer == 3 ? DROPEFFECT_COPY : DROPEFFECT_NONE;
++    info->returnValue = answer == 3 ? DRAGDROP_S_DROP : answer == 2 ? DRAGDROP_S_CANCEL : E_FAIL;
++    return TRUE;
++}
++
+ /* The window under the mouse, or the nearest parent, that asked for WM_DROPFILES */
+ static HWND find_file_target( TrackerWindowInfo *info, HWND hwnd )
+ {
+@@ -2386,5 +2509,10 @@
+
+-  if (trackerInfo->returnValue == S_OK)
++  if (trackerInfo->returnValue == S_OK && host_drag( trackerInfo ))
++  {
++    trackerInfo->trackingDone = TRUE;
++    ReleaseCapture();
++  }
++  else if (trackerInfo->returnValue == S_OK)
+   {
+     drop_revoked_target( trackerInfo );
+     if (trackerInfo->curDragTarget)

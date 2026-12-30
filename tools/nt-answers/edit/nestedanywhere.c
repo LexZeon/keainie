@@ -90,12 +90,30 @@ static void make(void)
 /* 字、句柄里的字、行表、选区自己对不对得上 */
 static const char *amiss(void)
 {
-    WCHAR t[3000], u[3000]; int n = GetWindowTextW(ed, t, 3000), i, lines; DWORD a, b; HLOCAL h; SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    WCHAR t[3000]; int n = GetWindowTextW(ed, t, 3000), i, lines; DWORD a, b; HLOCAL h; SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
     if (n != lstrlenW(t) || n != GetWindowTextLengthW(ed)) return "length"; if (a > b || b > (DWORD)n) return "selection"; if (!multi) return 0;
     lines = (int)SendMessageW(ed, EM_GETLINECOUNT, 0, 0); if (lines < 1 || SendMessageW(ed, EM_LINEINDEX, 0, 0)) return "lines";
     for (i = 1; i < lines; i++) { int from = (int)SendMessageW(ed, EM_LINEINDEX, i, 0), was = (int)SendMessageW(ed, EM_LINEINDEX, i - 1, 0), len = (int)SendMessageW(ed, EM_LINELENGTH, was, 0); if (from < was || from > n || was + len > from || from - was - len > 3) return "line"; }
     i = (int)SendMessageW(ed, EM_LINEINDEX, lines - 1, 0); if (i + SendMessageW(ed, EM_LINELENGTH, i, 0) != n) return "last line";
-    if ((h = (HLOCAL)SendMessageW(ed, EM_GETHANDLE, 0, 0))) { void *q = LocalLock(h); if (ansi) MultiByteToWideChar(CP_ACP, 0, q, -1, u, 3000); else lstrcpynW(u, q, 3000); LocalUnlock(h); if (lstrcmpW(t, u)) return "handle"; }
+    /* 真机 breakclass、breakansi：句柄按建窗版本交字。微软 WideCharToMultiByte：
+       转到当前代码页会丢不能表示的字，不能再转回去和宽串比。连末尾的零一起核。 */
+    if ((h = (HLOCAL)SendMessageW(ed, EM_GETHANDLE, 0, 0))) {
+        char bytes[sizeof(t) * 2];
+        const void *want = t;
+        SIZE_T size = (n + 1) * sizeof(*t);
+        if (ansi) {
+            int count = WideCharToMultiByte(CP_ACP, 0, t, -1, bytes, sizeof(bytes), NULL, NULL);
+            if (!count) return "convert";
+            want = bytes;
+            size = count;
+        }
+        if (LocalSize(h) < size) return "handle size";
+        void *q = LocalLock(h);
+        if (!q) return "handle lock";
+        int different = memcmp(q, want, size);
+        LocalUnlock(h);
+        if (different) return "handle";
+    }
     return 0;
 }
 /* 窗口过程里崩了，系统会把那一层吞掉接着跑：要在头一个看到的时候抓 */

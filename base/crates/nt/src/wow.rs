@@ -469,60 +469,51 @@ pub fn init_block(addresses: [u64; 8], module: u64) -> [u8; INIT_BLOCK_SIZE] {
 /// `CreateProcess/env_self`，docs/base-handbook.md 第四十四批）：处理器说成 x86、另加 PROCESSOR_ARCHITEW6432，
 /// ProgramFiles、CommonProgramFiles 换成 (x86) 的那个
 pub fn environment(given: &[String]) -> Vec<String> {
+    for_bitness(given, true)
+}
+
+/// 反过来：32 位程序开 64 位的子进程时，照 ProgramW6432 这些换回去（文档同上）
+pub fn native_environment(given: &[String]) -> Vec<String> {
+    for_bitness(given, false)
+}
+
+/// 真 Windows q_env.h 的 env_self_*、env_child_unsorted：两边都从原块查值，照给的次序写，
+/// 只替换已有的名字，保留原拼法。转回 64 位时没有 WOW64 标记的整块照旧。
+fn for_bitness(given: &[String], narrow: bool) -> Vec<String> {
     let value = |name: &str| {
         given.iter().find_map(|one| {
             let (key, value) = one.split_once('=')?;
             key.eq_ignore_ascii_case(name).then_some(value)
         })
     };
-    let native = value("PROCESSOR_ARCHITECTURE").filter(|v| !v.eq_ignore_ascii_case("x86")).unwrap_or("AMD64");
-    let mut out: Vec<String> = Vec::with_capacity(given.len() + 1);
+    let (arch, programs, common, marker) = if narrow {
+        let native = value("PROCESSOR_ARCHITECTURE").filter(|v| !v.eq_ignore_ascii_case("x86")).unwrap_or("AMD64");
+        ("x86", "ProgramFiles(x86)", "CommonProgramFiles(x86)", Some(native))
+    } else {
+        let Some(native) = value("PROCESSOR_ARCHITEW6432") else { return given.to_vec() };
+        (native, "ProgramW6432", "CommonProgramW6432", None)
+    };
+    let mut out = Vec::with_capacity(given.len() + usize::from(narrow));
     for one in given {
         let Some((key, _)) = one.split_once('=') else {
             out.push(one.clone());
             continue;
         };
         let is = |name: &str| key.eq_ignore_ascii_case(name);
-        if is("PROCESSOR_ARCHITEW6432") {
-            continue;
-        }
         let changed = match () {
-            _ if is("PROCESSOR_ARCHITECTURE") => Some("x86"),
-            _ if is("ProgramFiles") => value("ProgramFiles(x86)"),
-            _ if is("CommonProgramFiles") => value("CommonProgramFiles(x86)"),
+            _ if is("PROCESSOR_ARCHITEW6432") => continue,
+            _ if is("PROCESSOR_ARCHITECTURE") => Some(arch),
+            _ if is("ProgramFiles") => value(programs),
+            _ if is("CommonProgramFiles") => value(common),
             _ => None,
         };
-        // 照名字排的话，PROCESSOR_ARCHITEW6432 紧跟在 PROCESSOR_ARCHITECTURE 后面
         out.push(changed.map_or_else(|| one.clone(), |value| format!("{key}={value}")));
-        if is("PROCESSOR_ARCHITECTURE") {
+        // 照名字排的话，PROCESSOR_ARCHITEW6432 紧跟在 PROCESSOR_ARCHITECTURE 后面
+        if let Some(native) = marker.filter(|_| is("PROCESSOR_ARCHITECTURE")) {
             out.push(format!("PROCESSOR_ARCHITEW6432={native}"));
         }
     }
     out
-}
-
-/// 反过来：32 位程序开 64 位的子进程时，照 `ProgramW6432` 这些换回去（文档同上）
-pub fn native_environment(given: &[String]) -> Vec<String> {
-    let value = |name: &str| {
-        given.iter().find_map(|one| {
-            let (key, value) = one.split_once('=')?;
-            key.eq_ignore_ascii_case(name).then_some(value)
-        })
-    };
-    let Some(native) = value("PROCESSOR_ARCHITEW6432") else { return given.to_vec() };
-    let kept = given.iter().filter_map(|one| {
-        let Some((key, _)) = one.split_once('=') else { return Some(one.clone()) };
-        let is = |name: &str| key.eq_ignore_ascii_case(name);
-        let changed = match () {
-            _ if is("PROCESSOR_ARCHITEW6432") => return None,
-            _ if is("PROCESSOR_ARCHITECTURE") => Some(native),
-            _ if is("ProgramFiles") => value("ProgramW6432"),
-            _ if is("CommonProgramFiles") => value("CommonProgramW6432"),
-            _ => None,
-        };
-        Some(changed.map_or_else(|| one.clone(), |value| format!("{key}={value}")))
-    });
-    kept.collect()
 }
 
 #[cfg(test)]

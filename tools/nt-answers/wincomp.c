@@ -6,6 +6,7 @@
 #define WIDL_using_Windows_UI_Composition
 #define WIDL_using_Windows_Foundation
 #define WIDL_using_Windows_Foundation_Numerics
+#define WIDL_using_Windows_Graphics_DirectX
 #define WIDL_using_Windows_System
 #define WIDL_using_Windows_UI
 #include "winstring.h"
@@ -47,7 +48,10 @@ static void ids(const char *name,void *p)
 }
 #define IDS(p) ids(#p,p)
 
-static void registry(void)
+/* 单独问，不改动旧 registry 的计分范围。 */
+static const WCHAR controller_class[]=L"Windows.UI.Composition.Core.CompositorController";
+#include "wincomp-notify.h"
+static void registry(BOOL controller)
 {
     static const char *names[]={"Windows.System.DispatcherQueue","Windows.System.DispatcherQueueController",
         "Windows.System.DispatcherQueueTimer","Windows.System.DispatcherQueueShutdownStartingEventArgs",
@@ -58,13 +62,14 @@ static void registry(void)
         "Windows.UI.Composition.ScalarKeyFrameAnimation","Windows.UI.Composition.CompositionScopedBatch"};
     static const char *values[]={"DllPath","Threading","TrustLevel"};
     unsigned i,j;
-    for (i=0;i<ARRAYSIZE(names);i++) {
+    for (i=0;i<(controller?1:ARRAYSIZE(names));i++) {
+        const char *name=controller?"Windows.UI.Composition.Core.CompositorController":names[i];
         char path[256];
         HKEY key;
         LONG rc;
-        sprintf(path,"SOFTWARE\\Microsoft\\WindowsRuntime\\ActivatableClassId\\%s",names[i]);
+        sprintf(path,"SOFTWARE\\Microsoft\\WindowsRuntime\\ActivatableClassId\\%s",name);
         rc=RegOpenKeyExA(HKEY_LOCAL_MACHINE,path,0,KEY_QUERY_VALUE,&key);
-        printf("%s %ld\n",names[i],rc);
+        printf("%s %ld\n",name,rc);
         if (rc) continue;
         for (j=0;j<ARRAYSIZE(values);j++) {
             union { DWORD d; char s[1025]; } data={0};
@@ -105,6 +110,79 @@ static void set_brush(ISpriteVisual *sprite,void *obj)
         CALL(sprite,put_Brush,brush);
         REF(brush); DROP(brush);
     }
+}
+
+/* Learn：ICompositionDrawingSurfaceInterop::BeginDraw、EndDraw。单独问绘制表面，
+ * 旧 surface 只问过创建设备和挂交换链。先列出实际编号，接口不匹配时不调用。 */
+static const GUID drawing_id={0xfd04e6e3,0xfe0c,0x4c3c,{0xab,0x19,0xa0,0x76,1,0xa5,0x76,0xee}};
+typedef struct Drawing Drawing;
+typedef struct {
+    IUnknownVtbl base;
+    HRESULT (WINAPI *BeginDraw)(Drawing *,const RECT *,REFIID,void **,POINT *);
+    HRESULT (WINAPI *EndDraw)(Drawing *);
+} DrawingVtbl;
+struct Drawing { const DrawingVtbl *lpVtbl; };
+
+static void drawing(HWND w,ICompositor *c,ISpriteVisual *sprite)
+{
+    ICompositorInterop *interop=NULL;
+    ICompositionGraphicsDevice *device=NULL;
+    ICompositionDrawingSurface *image=NULL;
+    ICompositionSurface *surface=NULL;
+    ICompositionSurfaceBrush *brush=NULL;
+    Drawing *draw=NULL;
+    Size size={64,64},actual={0};
+    unsigned k;
+    if (FAILED(QI(c,ICompositorInterop,interop))) return;
+    if (!graphics()) goto end;
+    for (k=0;k<2;k++) {
+        IUnknown *input=k?(IUnknown *)d2d:(IUnknown *)dx;
+        printf("drawing %s\n",k?"d2d":"dxgi");
+        if (!input || FAILED(CALL(interop,CreateGraphicsDevice,input,&device))) continue;
+        if (FAILED(CALL(device,CreateDrawingSurface,size,DirectXPixelFormat_B8G8R8A8UIntNormalized,
+                DirectXAlphaMode_Premultiplied,&image))) goto next;
+        IDS(image);
+        CALL(image,get_Size,&actual);
+        printf("pixels %g %g\n",actual.Width,actual.Height);
+        if (FAILED(CALL(image,QueryInterface,&drawing_id,(void **)&draw))) goto next;
+        if (k) {
+            POINT p={0};
+            ID2D1DeviceContext *dc=NULL;
+            D2D1_COLOR_F green={0,1,0,1};
+            if (FAILED(CALL(draw,BeginDraw,NULL,&IID_ID2D1DeviceContext,(void **)&dc,&p))) goto next;
+            printf("offset %ld %ld\n",p.x,p.y);
+            ID2D1DeviceContext_Clear(dc,&green);
+            DROP(dc);
+        } else {
+            POINT p={0};
+            IDXGISurface *dst=NULL;
+            ID3D11Texture2D *tex=NULL;
+            if (FAILED(CALL(draw,BeginDraw,NULL,&IID_IDXGISurface,(void **)&dst,&p))) goto next;
+            printf("offset %ld %ld\n",p.x,p.y);
+            if (SUCCEEDED(QI(dst,ID3D11Texture2D,tex))) {
+                D3D11_BOX box={p.x,p.y,0,p.x+64,p.y+64,1};
+                UINT32 data[64*64];
+                unsigned j;
+                for (j=0;j<ARRAYSIZE(data);j++) data[j]=0xff0000ff;
+                ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)tex,0,&box,data,256,0);
+                DROP(tex);
+            }
+            DROP(dst);
+        }
+        if (FAILED(CALL(draw,EndDraw))) goto next;
+        if (FAILED(QI(image,ICompositionSurface,surface))) goto next;
+        if (SUCCEEDED(CALL(c,CreateSurfaceBrushWithSurface,surface,&brush))) {
+            set_brush(sprite,brush);
+            if (control) HR(control->v->commit(control));
+            pixels(w,k?"d2d":"dxgi");
+            CALL(sprite,put_Brush,NULL);
+        }
+next:
+        DROP(brush); DROP(surface); DROP(draw); DROP(image); DROP(device);
+    }
+end:
+    release_graphics();
+    DROP(interop);
 }
 
 static void surfaces(HWND w,ICompositor *c,ISpriteVisual *sprite)
@@ -290,6 +368,7 @@ static void run(ICompositor *c,const char *mode)
         DROP(old);
         CALL(target,put_Root,root);
     }
+    if (control) HR(control->v->commit(control));
     pixels(w,"red");
     if (!strcmp(mode,"clip") && SUCCEEDED(CALL(c,CreateInsetClip,&inset))) {
         float left=0;
@@ -299,6 +378,7 @@ static void run(ICompositor *c,const char *mode)
         pixels(w,"clip");
     }
     if (!strcmp(mode,"surface")) surfaces(w,c,sprite);
+    if (!strcmp(mode,"drawing")) drawing(w,c,sprite);
     if (!strcmp(mode,"animation")) animations(w,c,v,root);
     if (!strcmp(mode,"implicit") || !strcmp(mode,"effect")) {
         /* Learn：隐式动画和效果图需要 Wine IDL 尚无的接口。真机端用系统 SDK 的类型投影取编号。 */
@@ -313,6 +393,7 @@ static void run(ICompositor *c,const char *mode)
     }
     if (children) CALL(children,Remove,v);
     if (target) CALL(target,put_Root,NULL);
+    if (control) HR(control->v->commit(control));
 end:
     DROP(clip); DROP(inset); DROP(brush); DROP(children); DROP(v); DROP(root); DROP(sprite); DROP(container);
     DROP(target); DROP(window); DROP(desktop);
@@ -328,19 +409,28 @@ int main(int argc,char **argv)
     ICompositor *c=NULL;
     HSTRING cls;
     const char *mode=argc>1?argv[1]:"registry";
+    BOOL canvas=!strcmp(mode,"canvas");
+    BOOL core=canvas || !strcmp(mode,"controller") || !strcmp(mode,"controller-noqueue");
     setbuf(stdout,NULL);
-    if (!strcmp(mode,"registry")) { registry(); return 0; }
+    if (!strcmp(mode,"notify")) return notifications();
+    if (!strcmp(mode,"registry")) { registry(FALSE); return 0; }
+    if (core) registry(TRUE);
     SetProcessDPIAware();
     HR(RoInitialize(RO_INIT_SINGLETHREADED));
-    if (strcmp(mode,"noqueue")) {
+    if (strcmp(mode,"noqueue") && strcmp(mode,"controller-noqueue")) {
         Create create=(Create)GetProcAddress(LoadLibraryW(L"coremessaging.dll"),"CreateDispatcherQueueController");
         if (!create || FAILED(HR(create(options,&controller)))) return 2;
     }
-    cls=string(L"Windows.UI.Composition.Compositor");
+    cls=string(core?controller_class:L"Windows.UI.Composition.Compositor");
     HR(RoActivateInstance(cls,&instance));
     WindowsDeleteString(cls);
     IDS(instance);
-    if (instance && SUCCEEDED(QI(instance,ICompositor,c)) && strcmp(mode,"noqueue")) run(c,mode);
+    /* WinRT 画布验收：使用公开控制器取合成器，在每次换画刷后显式提交。 */
+    if (canvas && instance && SUCCEEDED(HR(IInspectable_QueryInterface(instance,&cid,(void **)&control)))) {
+        if (SUCCEEDED(HR(control->v->get(control,&c)))) run(c,"drawing");
+        IUnknown_Release((IUnknown *)control);
+    }
+    if (!core && instance && SUCCEEDED(QI(instance,ICompositor,c)) && strcmp(mode,"noqueue")) run(c,mode);
     DROP(c); DROP(instance);
     if (controller) {
         IAsyncAction *a=NULL;

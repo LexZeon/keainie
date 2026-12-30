@@ -6,9 +6,14 @@
 //! 「Virtual-Key Codes」「Keyboard Input Overview」的扫描码表。
 //! 表里的每一项照真 Windows Server 2022、2025（英语（美国）布局）的答案（`tools/nt-answers/w_keyboard.h`），两版一字不差。
 //!
-//! 现在只有美式布局（句柄 0x04090409、名字 00000409）。别的布局（法式、德式、中文输入法这些）以后照布局换表。
+//! ADR 0338：这里保留美式答案，宿主给的其他布局见 [`Table`]。
 //! 这里的扫描码表是 MapVirtualKey 答的（翻页、方向这些答小键盘上那个、不带 E0），
 //! 和真的按键消息里带的（[`crate::input::scan_code`]，方向键是扩展键）不是一回事。
+
+mod names;
+mod standard;
+mod table;
+pub use table::{Dead, Table};
 
 use crate::input::{VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT};
 
@@ -343,7 +348,7 @@ fn control_character(vk: u32, shift: bool) -> Option<u16> {
 /// - Ctrl 和 Alt 一起按着：美式布局没有右 Alt 上的字，不出；
 /// - 只按着 Ctrl：控制字符；
 /// - 字母：Shift 和 Caps Lock 只有一个时大写；数字、符号：Shift 出上档的；
-/// - 小键盘的数字键（VK_NUMPAD0 这些只在 Num Lock 开着时有）、运算键：出数字和符号；
+/// - 小键盘的数字键（VK_NUMPAD0 等）不按 Shift 或 Alt 才出数字，运算键仍出符号；
 /// - Alt 不改出什么字。看的是不分左右的 VK_SHIFT 这些，只按着 VK_LSHIFT 不算
 pub fn character(vk: u32, state: &[u8; 256]) -> Option<u16> {
     let down = |key: u8| state[usize::from(key)] & 0x80 != 0;
@@ -357,6 +362,8 @@ pub fn character(vk: u32, state: &[u8; 256]) -> Option<u16> {
             Some(if shift != caps { vk as u16 } else { vk as u16 + 0x20 })
         }
         0x08 | 0x09 | 0x0D | 0x1B | 0x20 => Some(vk as u16),
+        // layouts.c key/60～69：Shift 或 Alt 按住时小键盘数字不出字。
+        0x60..=0x69 if shift || down(VK_MENU) => None,
         0x60..=0x69 => Some(vk as u16 - 0x60 + u16::from(b'0')),
         _ if shift => shifted_character(vk).or_else(|| plain_character(vk).filter(|_| (0x6A..=0x6F).contains(&vk))),
         0x30..=0x39 => Some(vk as u16),

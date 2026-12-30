@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] user32：IsGUIThread 查本线程的队列，按需转换
+License: LGPL-2.1-or-later
+
+微软 IsGUIThread、PostThreadMessageW。两种位数走同一个底座子号，
+查询不能靠 PeekMessage 试探，那会给普通工作线程建队列。
+
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -1258,8 +1258,8 @@
+  */
+ BOOL WINAPI IsGUIThread( BOOL convert )
+ {
+-    FIXME( "%u: stub\n", convert );
+-    return TRUE;
++    /* 微软 IsGUIThread。子号和底座的 call_one_param 约定。 */
++    return NtUserCallOneParam( !!convert, 0x4b4e0002 );
+ }
+ 
+ 

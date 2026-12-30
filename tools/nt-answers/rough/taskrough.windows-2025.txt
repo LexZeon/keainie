@@ -1,0 +1,17 @@
+Rough/no_folder	get=80070002 folder=80070002
+Rough/plain	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/folder	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/folder_deep	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/no_folder	get=80070002 folder=80070002
+Rough/user	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/user_given	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/highest	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/group	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/system	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/logon	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/time	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/boot	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/weekly	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/daily	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000
+Rough/event	hr=80073a99 read=8000000a keep=0 again=8000000a gone=8000000a
+Rough/two	hr=00000000 read=00000000 keep=1 again=00000000 gone=00000000

@@ -1,0 +1,75 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 子进程以 Node 模式运行时不加图形参数
+
+依据 Electron 公开文档 https://www.electronjs.org/docs/latest/api/environment-variables#electron_run_as_node
+该模式不接受 --in-process-gpu。按传入的环境块或继承的环境判断，沿用默认运行时 0003 的其他条件。
+移自 base/wine-patches/0064-kernelbase-no-gpu-switch-for-node.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -531,6 +531,37 @@
+         if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) found++;
+     }
+     return found == ARRAY_SIZE(all);
++}
++
++/***********************************************************************
++ *           keainie_runs_as_node
++ *
++ * Electron 环境变量文档：ELECTRON_RUN_AS_NODE 非空时按 Node 模式运行，
++ * 不接受浏览器的图形参数。
++ */
++static BOOL keainie_runs_as_node( const void *env, DWORD flags )
++{
++    static const char name[] = "ELECTRON_RUN_AS_NODE=";
++    const SIZE_T len = sizeof(name) - 1;
++
++    if (!env)
++    {
++        WCHAR buffer[2];
++        return GetEnvironmentVariableW( L"ELECTRON_RUN_AS_NODE", buffer, ARRAY_SIZE(buffer) ) != 0;
++    }
++    if (flags & CREATE_UNICODE_ENVIRONMENT)
++    {
++        const WCHAR *p;
++        for (p = env; *p; p += lstrlenW( p ) + 1)
++            if (!wcsnicmp( p, L"ELECTRON_RUN_AS_NODE=", len )) return p[len] != 0;
++    }
++    else
++    {
++        const char *p;
++        for (p = env; *p; p += strlen( p ) + 1)
++            if (!_strnicmp( p, name, len )) return p[len] != 0;
++    }
++    return FALSE;
+ }
+ 
+ /***********************************************************************
+@@ -544,7 +575,7 @@
+  * program name: Chromium treats everything after " -- " as arguments, not
+  * switches. Returns a new command line, or NULL to keep the old one.
+  */
+-static WCHAR *keainie_in_process_gpu( const WCHAR *app_name, const WCHAR *cmdline )
++static WCHAR *keainie_in_process_gpu( const WCHAR *app_name, const WCHAR *cmdline, const void *env, DWORD flags )
+ {
+     static const WCHAR extra[] = L" --in-process-gpu";
+     const WCHAR *base, *p, *end;
+@@ -555,6 +586,7 @@
+     if (!app_name || !cmdline) return NULL;
+     /* Chromium's child processes (renderer, gpu, utility, ...) have --type= */
+     if (wcsstr( cmdline, L"--type=" ) || wcsstr( cmdline, L"--in-process-gpu" )) return NULL;
++    if (keainie_runs_as_node( env, flags )) return NULL;
+     for (base = p = app_name; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
+     if (!*base) return NULL;
+     if (!RegGetValueW( HKEY_CURRENT_USER, L"Software\\Keainie\\InProcessGpu", base, RRF_RT_REG_DWORD, NULL,
+@@ -631,7 +663,7 @@
+ 
+     /* Keainie: see keainie_in_process_gpu() */
+     {
+-        WCHAR *extra_cmdline = keainie_in_process_gpu( app_name, tidy_cmdline );
++        WCHAR *extra_cmdline = keainie_in_process_gpu( app_name, tidy_cmdline, env, flags );
+         if (extra_cmdline)
+         {
+             if (tidy_cmdline != cmd_line) HeapFree( GetProcessHeap(), 0, tidy_cmdline );

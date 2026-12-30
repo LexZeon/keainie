@@ -1,0 +1,282 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus、windowscodecs: 按指定质量保存 JPEG，写不全就报错
+
+依据和复测见 docs/research/wicjpeg.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdiplus/image.c b/dlls/gdiplus/image.c
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -4734,7 +4734,33 @@
+     return hr;
+ }
+ 
+-static GpStatus encode_frame_wic(IWICBitmapEncoder *encoder, GpImage *image)
++/* 微软 Encoder.Quality、Setting JPEG Compression Level：单个 ULONG，范围 0～100。
++ * WIC 的 ImageQuality 用 0～1 的单精度数。只在初始化 JPEG 帧之前传一次。 */
++static HRESULT set_jpeg_quality(IPropertyBag2 *bag, GDIPCONST EncoderParameters *params)
++{
++    static const GUID quality = {0x1d5be4b5, 0xfa4a, 0x452d, {0x9c,0xdd,0x5d,0xb3,0x51,0x05,0xe7,0xeb}};
++    PROPBAG2 option = { .pstrName = (WCHAR *)L"ImageQuality" };
++    VARIANT value;
++    UINT i;
++
++    for (i = 0; i < params->Count; ++i)
++    {
++        const EncoderParameter *p = &params->Parameter[i];
++        ULONG level;
++
++        if (!IsEqualGUID(&p->Guid, &quality) || p->Type != EncoderParameterValueTypeLong ||
++            p->NumberOfValues != 1 || !p->Value) continue;
++        memcpy(&level, p->Value, sizeof(level));
++        if (level > 100) continue;
++        VariantInit(&value);
++        V_VT(&value) = VT_R4;
++        V_R4(&value) = level / 100.0f;
++        return IPropertyBag2_Write(bag, 1, &option, &value);
++    }
++    return S_OK;
++}
++
++static GpStatus encode_frame_wic(IWICBitmapEncoder *encoder, GpImage *image, GDIPCONST EncoderParameters *params)
+ {
+     GpStatus stat;
+     GpBitmap *bitmap;
+@@ -4778,6 +4804,8 @@
+             V_UI1(&filter_value) = WICPngFilterNone;
+             hr = IPropertyBag2_Write(encoderoptions, 1, &filter_option, &filter_value);
+         }
++        else if (SUCCEEDED(hr) && params && IsEqualGUID(&container_format, &GUID_ContainerFormatJpeg))
++            hr = set_jpeg_quality(encoderoptions, params);
+ 
+         if (SUCCEEDED(hr))
+             hr = IWICBitmapFrameEncode_Initialize(frameencode, encoderoptions);
+@@ -4902,7 +4930,7 @@
+     status = initialize_encoder_wic(stream, container, image);
+ 
+     if (status == Ok)
+-        status = encode_frame_wic(image->encoder, image);
++        status = encode_frame_wic(image->encoder, image, params);
+ 
+     if (!has_encoder_param_long(params, EncoderSaveFlag, EncoderValueMultiFrame))
+     {
+@@ -5010,7 +5038,7 @@
+     if (has_encoder_param_long(params, EncoderSaveFlag, EncoderValueFlush))
+         return terminate_encoder_wic(image);
+     else if (has_encoder_param_long(params, EncoderSaveFlag, EncoderValueFrameDimensionPage))
+-        return encode_frame_wic(image->encoder, additional_image);
++        return encode_frame_wic(image->encoder, additional_image, params);
+     else
+         return InvalidParameter;
+ }
+diff --git a/dlls/windowscodecs/wincodecs_private.h b/dlls/windowscodecs/wincodecs_private.h
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -466,6 +466,9 @@
+     /* encoder options */
+     BOOL interlace;
+     DWORD filter;
++    BOOL has_quality, suppress_app0;
++    FLOAT quality;
++    BYTE subsampling;
+ };
+ 
+ struct encoder
+diff --git a/dlls/windowscodecs/encoder.c b/dlls/windowscodecs/encoder.c
+--- a/dlls/windowscodecs/encoder.c
++++ b/dlls/windowscodecs/encoder.c
+@@ -145,8 +145,8 @@
+     HRESULT hr=S_OK;
+     struct encoder_frame options = {{0}};
+     PROPBAG2 opts[7]= {{0}};
+-    VARIANT opt_values[7];
+-    HRESULT opt_hres[7];
++    VARIANT opt_values[7] = {0};
++    HRESULT opt_hres[7] = {0};
+     DWORD num_opts, i;
+ 
+     TRACE("(%p,%p)\n", iface, pIEncoderOptions);
+@@ -159,13 +159,12 @@
+ 
+         hr = IPropertyBag2_Read(pIEncoderOptions, num_opts, opts, NULL, opt_values, opt_hres);
+ 
+-        if (FAILED(hr))
+-            return hr;
+-
+-        for (i=0; This->parent->encoder_info.encoder_options[i] != ENCODER_OPTION_END; i++)
++        /* IPropertyBag2::Read 可能只填了一部分。逐项看结果，连同没采用的数组一起在锁外释放。 */
++        for (i = 0; i < num_opts; ++i)
+         {
+             VARIANT *val = &opt_values[i];
+ 
++            if (FAILED(hr) || FAILED(opt_hres[i])) continue;
+             switch (This->parent->encoder_info.encoder_options[i])
+             {
+             case ENCODER_OPTION_INTERLACE:
+@@ -182,10 +181,26 @@
+                     options.filter = WICPngFilterUnspecified;
+                 }
+                 break;
++            /* 微软 JPEG Format Overview。零是最低质量，只有没给值才沿用编码器默认值。 */
++            case ENCODER_OPTION_IMAGE_QUALITY:
++                if (V_VT(val) == VT_R4 && V_R4(val) >= 0 && V_R4(val) <= 1)
++                {
++                    options.has_quality = TRUE;
++                    options.quality = V_R4(val);
++                }
++                break;
++            case ENCODER_OPTION_YCRCB_SUBSAMPLING:
++                if (V_VT(val) == VT_UI1) options.subsampling = V_UI1(val);
++                break;
++            case ENCODER_OPTION_SUPPRESS_APP0:
++                if (V_VT(val) == VT_BOOL) options.suppress_app0 = V_BOOL(val) != 0;
++                break;
+             default:
+                 break;
+             }
+         }
++        for (i = 0; i < num_opts; ++i) VariantClear(&opt_values[i]);
++        if (FAILED(hr)) return hr;
+     }
+     else
+     {
+diff --git a/dlls/windowscodecs/libjpeg.c b/dlls/windowscodecs/libjpeg.c
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -560,6 +560,7 @@
+     struct jpeg_destination_mgr dest_mgr;
+     struct encoder_frame encoder_frame;
+     const jpeg_compress_format *format;
++    BOOL write_failed;
+     BYTE dest_buffer[1024];
+ };
+ 
+@@ -581,40 +582,35 @@
+     This->dest_mgr.free_in_buffer = sizeof(This->dest_buffer);
+ }
+ 
++/* 据 ISequentialStream::Write、IWICBitmapFrameEncode::Commit 和 wmpfail.c --jpeg。
++ * 末块回调没有返回值，整块返回 FALSE 又表示暂停。短写和失败都走本次编码的
++ * 错误出口，让调用方知道文件不全。流已写了一部分，重试也不能接着压。 */
++static void jpeg_write_block(struct jpeg_encoder *encoder, ULONG length)
++{
++    ULONG written = 0;
++    HRESULT hr = stream_write(encoder->stream, encoder->dest_buffer, length, &written);
++
++    if (hr == S_OK && written == length) return;
++    ERR("JPEG 写流失败，hr=%lx，写入 %lu/%lu。\n", hr, written, length);
++    encoder->write_failed = TRUE;
++    longjmp(*(jmp_buf *)encoder->cinfo.client_data, 1);
++}
++
+ static boolean dest_mgr_empty_output_buffer(j_compress_ptr cinfo)
+ {
+     struct jpeg_encoder *This = encoder_from_compress(cinfo);
+-    HRESULT hr;
+-    ULONG byteswritten;
+ 
+-    hr = stream_write(This->stream, This->dest_buffer,
+-        sizeof(This->dest_buffer), &byteswritten);
+-
+-    if (hr != S_OK || byteswritten == 0)
+-    {
+-        ERR("Failed writing data, hr=%lx\n", hr);
+-        return FALSE;
+-    }
+-
+-    This->dest_mgr.next_output_byte = This->dest_buffer;
+-    This->dest_mgr.free_in_buffer = sizeof(This->dest_buffer);
++    jpeg_write_block(This, sizeof(This->dest_buffer));
++    dest_mgr_init_destination(cinfo);
+     return TRUE;
+ }
+ 
+ static void dest_mgr_term_destination(j_compress_ptr cinfo)
+ {
+     struct jpeg_encoder *This = encoder_from_compress(cinfo);
+-    ULONG byteswritten;
+-    HRESULT hr;
++    ULONG length = sizeof(This->dest_buffer) - This->dest_mgr.free_in_buffer;
+ 
+-    if (This->dest_mgr.free_in_buffer != sizeof(This->dest_buffer))
+-    {
+-        hr = stream_write(This->stream, This->dest_buffer,
+-            sizeof(This->dest_buffer) - This->dest_mgr.free_in_buffer, &byteswritten);
+-
+-        if (hr != S_OK || byteswritten == 0)
+-            ERR("Failed writing data, hr=%lx\n", hr);
+-    }
++    if (length) jpeg_write_block(This, length);
+ }
+ 
+ static HRESULT CDECL jpeg_encoder_initialize(struct encoder* iface, IStream *stream)
+@@ -738,6 +734,28 @@
+     }
+     jpeg_write_marker(jpeg, JPEG_APP0 + 1, data, 6 + offset);
+     return S_OK;
++}
++
++/* 微软 JPEG Format Overview 和 WICJpegYCrCbSubsamplingOption。
++ * libjpeg 的默认设置会重置量化表与采样因子，在它之后、写文件头之前再设。
++ * 质量按最近的百分数交给库，限制为基线量化表。SuppressApp0 只关 JFIF。 */
++static void jpeg_frame_options(j_compress_ptr c, const struct encoder_frame *frame)
++{
++    jpeg_component_info *y;
++
++    if (frame->has_quality) jpeg_set_quality(c, (int)(100 * frame->quality + 0.5f), TRUE);
++    if (frame->suppress_app0) c->write_JFIF_header = FALSE;
++    if (c->jpeg_color_space != JCS_YCbCr) return;
++
++    /* T.81 附录 B：Cb、Cr 各一块，相对于它们给出亮度分量的横纵块数。 */
++    y = &c->comp_info[0];
++    switch (frame->subsampling)
++    {
++    case WICJpegYCrCbSubsampling420: y->h_samp_factor = 2; y->v_samp_factor = 2; break;
++    case WICJpegYCrCbSubsampling422: y->h_samp_factor = 2; y->v_samp_factor = 1; break;
++    case WICJpegYCrCbSubsampling444: y->h_samp_factor = 1; y->v_samp_factor = 1; break;
++    case WICJpegYCrCbSubsampling440: y->h_samp_factor = 1; y->v_samp_factor = 2; break;
++    }
+ }
+ 
+ static HRESULT CDECL jpeg_encoder_create_frame(struct encoder* iface, const struct encoder_frame *frame)
+@@ -746,6 +764,7 @@
+     jmp_buf jmpbuf;
+     int i;
+ 
++    if (This->write_failed) return E_FAIL;
+     This->encoder_frame = *frame;
+ 
+     if (setjmp(jmpbuf))
+@@ -766,6 +785,7 @@
+     This->cinfo.in_color_space = This->format->color_space;
+ 
+     jpeg_set_defaults(&This->cinfo);
++    jpeg_frame_options(&This->cinfo, frame);
+ 
+     if (frame->dpix != 0.0 && frame->dpiy != 0.0)
+     {
+@@ -792,6 +812,7 @@
+     UINT line;
+     int row_size;
+ 
++    if (This->write_failed) return E_FAIL;
+     if (setjmp(jmpbuf))
+     {
+         free(swapped_data);
+@@ -855,6 +876,7 @@
+     struct jpeg_encoder *This = impl_from_encoder(iface);
+     jmp_buf jmpbuf;
+ 
++    if (This->write_failed) return E_FAIL;
+     if (setjmp(jmpbuf))
+         return E_FAIL;
+ 
+@@ -898,6 +920,7 @@
+     This->encoder.vtable = &jpeg_encoder_vtable;
+     This->stream = NULL;
+     This->cinfo_initialized = FALSE;
++    This->write_failed = FALSE;
+     *result = &This->encoder;
+ 
+     info->flags = ENCODER_FLAGS_SUPPORTS_METADATA;

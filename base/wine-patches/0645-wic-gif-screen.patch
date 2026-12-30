@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：GIF 逻辑屏幕容纳带偏移的每一帧
+
+依据和复测见 docs/research/bigreview-d.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -958,6 +958,9 @@
+     CRITICAL_SECTION lock;
+     BOOL initialized, info_written, committed, writing;
+     UINT n_frames;
++    ULARGE_INTEGER origin;
++    HRESULT origin_hr;
++    UINT width, height;
+     WICColor palette[256];
+     UINT colors;
+ } GifEncoder;
+@@ -1513,6 +1516,44 @@
+     return flush_output_data(&out) ? S_OK : E_FAIL;
+ }
+
++/* GIF89a 第 18、20 节：图像矩形必须完全落在逻辑屏幕里。帧的大小不含
++ * Left、Top。后续帧伸得更远时只向外扩，不能因末帧小而截掉前面的图。
++ * 据 IStream::Seek、ISequentialStream::Write，记住文件实际起点，回填后回到帧尾。
++ * 流不支持定位时仍能顺序写，只在确实需要回填时才报告定位错误。调用时已放锁。 */
++static HRESULT gif_extend_screen(GifEncoder *encoder, UINT width, UINT height)
++{
++    LARGE_INTEGER pos = {0};
++    ULARGE_INTEGER end;
++    USHORT size[2];
++    ULONG written = 0;
++    HRESULT hr, restore;
++
++    if (width > 65535 || height > 65535) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++    if (!encoder->info_written)
++    {
++        encoder->origin_hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_CUR, &encoder->origin);
++        encoder->width = width;
++        encoder->height = height;
++        return S_OK;
++    }
++    if (width <= encoder->width && height <= encoder->height) return S_OK;
++    if (FAILED(encoder->origin_hr)) return encoder->origin_hr;
++    if (FAILED(hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_CUR, &end))) return hr;
++    pos.QuadPart = encoder->origin.QuadPart + 6;
++    if (FAILED(hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_SET, NULL))) return hr;
++    size[0] = max(width, encoder->width);
++    size[1] = max(height, encoder->height);
++    hr = IStream_Write(encoder->stream, size, sizeof(size), &written);
++    pos.QuadPart = end.QuadPart;
++    restore = IStream_Seek(encoder->stream, pos, STREAM_SEEK_SET, NULL);
++    if (FAILED(hr)) return hr;
++    if (written != sizeof(size)) return STG_E_WRITEFAULT;
++    if (FAILED(restore)) return restore;
++    encoder->width = size[0];
++    encoder->height = size[1];
++    return S_OK;
++}
++
+ static HRESULT WINAPI GifFrameEncode_Commit(IWICBitmapFrameEncode *iface)
+ {
+     GifFrameEncode *This = impl_from_IWICBitmapFrameEncode(iface);
+@@ -1561,16 +1602,16 @@
+         This->encoder->writing = TRUE;
+         LeaveCriticalSection(&This->encoder->lock);
+
+-        hr = S_OK;
++        hr = gif_extend_screen(This->encoder, left + This->width, top + This->height);
+
+-        if (!This->encoder->info_written)
++        if (hr == S_OK && !This->encoder->info_written)
+         {
+             struct logical_screen_descriptor lsd;
+
+             /* Logical Screen Descriptor */
+             memcpy(lsd.signature, "GIF89a", 6);
+-            lsd.width = This->width;
+-            lsd.height = This->height;
++            lsd.width = This->encoder->width;
++            lsd.height = This->encoder->height;
+             lsd.packed = 0;
+             if (This->encoder->colors)
+                 lsd.packed |= 0x80; /* global color table flag */

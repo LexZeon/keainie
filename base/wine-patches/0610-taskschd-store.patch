@@ -1,0 +1,253 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+接 0607。微软 TASK_CREATION、IRegisteredTask::Enabled 和 ITaskFolder::DeleteFolder。见 docs/research/task-store.md（B207）。
+
+--- a/dlls/taskschd/taskschd_private.h
++++ b/dlls/taskschd/taskschd_private.h
+@@ -26,8 +26,8 @@
+ HRESULT RegisteredTask_create(const WCHAR *path, const WCHAR *name, ITaskDefinition *definition, LONG flags,
+                               TASK_LOGON_TYPE logon, IRegisteredTask **obj, BOOL create);
+ HRESULT task_names(const WCHAR *path, BOOL folders, BOOL hidden, DWORD *count, WCHAR ***names);
+-HRESULT task_read(const WCHAR *path, ITaskDefinition **definition);
+-HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags);
++HRESULT task_read(const WCHAR *path, ITaskDefinition **definition, BSTR *snapshot);
++HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags, BSTR snapshot);
+ HRESULT RegisteredTaskCollection_create(const WCHAR *path, LONG flags, IRegisteredTaskCollection **obj);
+
+ WCHAR *get_full_path(const WCHAR *parent, const WCHAR *path);
+--- a/dlls/taskschd/folder.c
++++ b/dlls/taskschd/folder.c
+@@ -71,7 +71,9 @@
+     return HRESULT_FROM_WIN32(err == ERROR_FILE_NOT_FOUND ? ERROR_PATH_NOT_FOUND : err);
+ }
+ 
+-static HRESULT task_parent(const WCHAR *path, HKEY *key, const WCHAR **name)
++/* 微软 ITaskFolder::RegisterTask、schtasks。登记「文件夹\任务名」时，还没有的文件夹一起建好，
++ * 只有登记这一路传 create。 */
++static HRESULT task_parent(const WCHAR *path, BOOL create, HKEY *key, const WCHAR **name)
+ {
+     WCHAR *copy;
+     HRESULT hr;
+@@ -83,17 +85,44 @@
+     if (!(copy = wcsdup(path))) return E_OUTOFMEMORY;
+     copy[*name - path - 1] = 0;
+     hr = task_folder(copy, FALSE, key);
++    if (create && hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) hr = task_folder(copy, TRUE, key);
+     free(copy);
+     return hr;
+ }
+ 
++/* 微软 TASK_CREATION、ITaskFolder::DeleteFolder、CreateMutexW 和 WaitForSingleObject。
++ * ADR 0368 的两种位数共用一份登记。查重到写值、查空到删键不能穿插别的写入。
++ * 只在锁里操作注册表。原主人退出也从头开键检查，不沿用前一次的判断。 */
++static HRESULT lock_store(HANDLE *lock)
++{
++    DWORD wait, err;
++    if (!(*lock = CreateMutexW(NULL, FALSE, L"Keainie.TaskScheduler.Store"))) return HRESULT_FROM_WIN32(GetLastError());
++    wait = WaitForSingleObject(*lock, 5000);
++    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) return S_OK;
++    err = wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
++    CloseHandle(*lock);
++    return HRESULT_FROM_WIN32(err);
++}
++
++static void unlock_store(HANDLE lock)
++{
++    ReleaseMutex(lock);
++    CloseHandle(lock);
++}
++
+ static HRESULT task_delete(const WCHAR *path, BOOL folder)
+ {
+     HKEY key, sub;
+     const WCHAR *name;
++    HANDLE lock;
+     DWORD err, values, children;
+-    HRESULT hr = task_parent(path, &key, &name);
++    HRESULT hr = lock_store(&lock);
+     if (FAILED(hr)) return hr;
++    if (FAILED(hr = task_parent(path, FALSE, &key, &name)))
++    {
++        unlock_store(lock);
++        return hr;
++    }
+     if (!folder) err = RegDeleteValueW(key, name);
+     else if (!(err = RegOpenKeyExW(key, name, 0, KEY_READ, &sub)))
+     {
+@@ -102,32 +131,51 @@
+         if (!err) err = values || children ? ERROR_DIR_NOT_EMPTY : RegDeleteKeyW(key, name);
+     }
+     RegCloseKey(key);
++    unlock_store(lock);
+     return HRESULT_FROM_WIN32(err);
+ }
+ 
+-HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags)
++/* 微软 IRegisteredTask::Enabled 只改启停。重新写整项前比对当时读到的原文，
++ * 连长度相同的改动也得重读。删除后不能重建。 */
++static DWORD check_snapshot(HKEY key, const WCHAR *name, BSTR snapshot)
++{
++    DWORD type, err, bytes = SysStringByteLen(snapshot) + sizeof(WCHAR), size = bytes;
++    BYTE *current = malloc(bytes);
++    if (!current) return ERROR_OUTOFMEMORY;
++    err = RegQueryValueExW(key, name, NULL, &type, current, &size);
++    if (err == ERROR_MORE_DATA || (!err && (type != REG_SZ || size != bytes || memcmp(current, snapshot, bytes))))
++        err = ERROR_RETRY;
++    free(current);
++    return err;
++}
++
++HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags, BSTR snapshot)
+ {
+     BSTR xml = NULL;
+     const WCHAR *name;
+     HKEY key;
++    HANDLE lock;
+     DWORD err;
+     HRESULT hr = ITaskDefinition_get_XmlText(definition, &xml);
+     if (FAILED(hr)) return hr;
+-    hr = task_parent(path, &key, &name);
+-    if (SUCCEEDED(hr))
++    if (SUCCEEDED(hr = lock_store(&lock)))
+     {
+-        err = RegQueryValueExW(key, name, NULL, NULL, NULL, NULL);
+-        if (!err && !(flags & TASK_UPDATE)) err = ERROR_ALREADY_EXISTS;
+-        else if (!err || (err == ERROR_FILE_NOT_FOUND && (flags & TASK_CREATE)))
+-            err = RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)xml, SysStringByteLen(xml) + sizeof(WCHAR));
+-        RegCloseKey(key);
+-        hr = HRESULT_FROM_WIN32(err);
++        if (SUCCEEDED(hr = task_parent(path, !snapshot && (flags & TASK_CREATE), &key, &name)))
++        {
++            err = snapshot ? check_snapshot(key, name, snapshot) : RegQueryValueExW(key, name, NULL, NULL, NULL, NULL);
++            if (!err && !(flags & TASK_UPDATE)) err = ERROR_ALREADY_EXISTS;
++            else if (!err || (!snapshot && err == ERROR_FILE_NOT_FOUND && (flags & TASK_CREATE)))
++                err = RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)xml, SysStringByteLen(xml) + sizeof(WCHAR));
++            RegCloseKey(key);
++            hr = HRESULT_FROM_WIN32(err);
++        }
++        unlock_store(lock);
+     }
+     SysFreeString(xml);
+     return hr;
+ }
+ 
+-static HRESULT read_definition(HKEY key, const WCHAR *name, ITaskDefinition **definition)
++static HRESULT read_definition(HKEY key, const WCHAR *name, ITaskDefinition **definition, BSTR *snapshot)
+ {
+     DWORD bytes, err;
+     BSTR xml;
+@@ -147,17 +195,18 @@
+         *definition = NULL;
+         if (SUCCEEDED(hr)) hr = SCHED_E_MALFORMEDXML;
+     }
+-    SysFreeString(xml);
++    if (snapshot && SUCCEEDED(hr)) *snapshot = xml;
++    else SysFreeString(xml);
+     return hr;
+ }
+ 
+-HRESULT task_read(const WCHAR *path, ITaskDefinition **definition)
++HRESULT task_read(const WCHAR *path, ITaskDefinition **definition, BSTR *snapshot)
+ {
+     HKEY key;
+     const WCHAR *name;
+-    HRESULT hr = task_parent(path, &key, &name);
++    HRESULT hr = task_parent(path, FALSE, &key, &name);
+     if (FAILED(hr)) return hr;
+-    hr = read_definition(key, name, definition);
++    hr = read_definition(key, name, definition, snapshot);
+     RegCloseKey(key);
+     return hr;
+ }
+@@ -189,7 +238,7 @@
+             ITaskDefinition *def;
+             ITaskSettings *settings;
+             VARIANT_BOOL hide;
+-            if (FAILED(hr = read_definition(key, name, &def))) break;
++            if (FAILED(hr = read_definition(key, name, &def, NULL))) break;
+             hr = ITaskDefinition_get_Settings(def, &settings);
+             ITaskDefinition_Release(def);
+             if (FAILED(hr)) break;
+@@ -601,8 +650,13 @@
+ 
+     {
+         HKEY key;
+-        hr = task_folder(folder_path, create, &key);
+-        if (SUCCEEDED(hr)) RegCloseKey(key);
++        HANDLE lock;
++        if (!create || SUCCEEDED(hr = lock_store(&lock)))
++        {
++            hr = task_folder(folder_path, create, &key);
++            if (SUCCEEDED(hr)) RegCloseKey(key);
++            if (create) unlock_store(lock);
++        }
+     }
+ 
+     if (FAILED(hr))
+--- a/dlls/taskschd/regtask.c
++++ b/dlls/taskschd/regtask.c
+@@ -174,19 +174,33 @@
+ 
+ static HRESULT WINAPI regtask_put_Enabled(IRegisteredTask *iface, VARIANT_BOOL enabled)
+ {
++    const WCHAR *path = impl_from_IRegisteredTask(iface)->path;
+     ITaskDefinition *def;
+     ITaskSettings *settings;
+     HRESULT hr;
+-    if (FAILED(hr = IRegisteredTask_get_Definition(iface, &def))) return hr;
+-    hr = ITaskDefinition_get_Settings(def, &settings);
+-    if (SUCCEEDED(hr))
++    unsigned int attempt;
++
++    /* 微软 IRegisteredTask::Enabled。锁外解析和改设置，撞上更新就拿新定义重做。
++     * 持续被改时交回重试，不能拿旧动作覆盖，也不能在这里一直等。 */
++    for (attempt = 0; attempt < 4; attempt++)
+     {
+-        hr = ITaskSettings_put_Enabled(settings, enabled);
+-        ITaskSettings_Release(settings);
+-        if (SUCCEEDED(hr)) hr = task_write(impl_from_IRegisteredTask(iface)->path, def, TASK_UPDATE);
++        BSTR snapshot = NULL;
++        hr = task_read(path, &def, &snapshot);
++        if (SUCCEEDED(hr))
++        {
++            hr = ITaskDefinition_get_Settings(def, &settings);
++            if (SUCCEEDED(hr))
++            {
++                hr = ITaskSettings_put_Enabled(settings, enabled);
++                ITaskSettings_Release(settings);
++                if (SUCCEEDED(hr)) hr = task_write(path, def, TASK_UPDATE, snapshot);
++            }
++            ITaskDefinition_Release(def);
++            SysFreeString(snapshot);
++        }
++        if (hr != HRESULT_FROM_WIN32(ERROR_RETRY) && hr != HRESULT_FROM_WIN32(ERROR_MORE_DATA)) return hr;
+     }
+-    ITaskDefinition_Release(def);
+-    return hr;
++    return HRESULT_FROM_WIN32(ERROR_RETRY);
+ }
+ 
+ /* 微软 IRegisteredTask::Run、IRunningTask、ExecAction。只用当前交互用户，
+@@ -446,7 +460,7 @@
+ {
+     if (!task) return E_POINTER;
+     *task = NULL;
+-    return task_read(impl_from_IRegisteredTask(iface)->path, task);
++    return task_read(impl_from_IRegisteredTask(iface)->path, task, NULL);
+ }
+ 
+ static HRESULT WINAPI regtask_get_Xml(IRegisteredTask *iface, BSTR *xml)
+@@ -592,12 +606,12 @@
+                 ITaskSettings_Release(settings);
+             }
+         }
+-        if (SUCCEEDED(hr)) hr = task_write(regtask->path, stored, flags);
++        if (SUCCEEDED(hr)) hr = task_write(regtask->path, stored, flags, NULL);
+         if (SUCCEEDED(hr) && !(flags & TASK_IGNORE_REGISTRATION_TRIGGERS))
+             on_registration(&regtask->IRegisteredTask_iface, stored);
+         if (stored) ITaskDefinition_Release(stored);
+     }
+-    else if (SUCCEEDED(hr = task_read(regtask->path, &stored))) ITaskDefinition_Release(stored);
++    else if (SUCCEEDED(hr = task_read(regtask->path, &stored, NULL))) ITaskDefinition_Release(stored);
+     if (FAILED(hr))
+     {
+         IRegisteredTask_Release(&regtask->IRegisteredTask_iface);

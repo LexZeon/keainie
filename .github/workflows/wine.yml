@@ -213,7 +213,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/out"
           name=$(ls)
-          tar -c --xz --options xz:compression-level=9 -f "$name.tar.xz" "$name"
+          COPYFILE_DISABLE=1 tar -c --xz --options xz:compression-level=9 -f "$name.tar.xz" "$name"
           shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256"
           stat -f '%z %N' "$name.tar.xz"
 
@@ -226,6 +226,7 @@ jobs:
             ${{ runner.temp }}/out/*.tar.xz
             ${{ runner.temp }}/out/*.sha256
             ${{ runner.temp }}/deps-src/*.tar.*
+            ${{ runner.temp }}/deps-src/*.tgz
 
   # 只有推送 wine-cx* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
   release:

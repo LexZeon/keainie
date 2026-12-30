@@ -168,7 +168,10 @@ main() {
     [ -n "$app" ] && [ -x "$keainie" ] || die "没找到装好的 Keainie.app"
 
     # 已有的启动器换成新装的 keainie、带上新功能（按住 Option 双击先看启动设置，ADR 0077）
-    "$keainie" launcher update >/dev/null 2>&1 || true
+    # ADR 0395：更新没成不影响主体安装，保留命令行给出的原因和下一步。
+    if ! "$keainie" launcher update >/dev/null; then
+        say "'$keainie' launcher update"
+    fi
 
     say "安装默认的 Wine 运行时（核对 sha256）"
     if ! "$keainie" runtime install; then

@@ -1,0 +1,140 @@
+From: Keainie contributors
+Subject: [PATCH] prntvpt：按收页次序通知，区分取消和空作业，忽略坏的打印票据
+
+依据：真 Windows tools/nt-answers/print2d/windows-2025.txt 和 windows-2025-32.txt。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/prntvpt/package.c
++++ b/dlls/prntvpt/package.c
+@@ -19,7 +19,9 @@
+ HRESULT read_ticket(IStream *,EPrintTicketScope,DEVMODEW *,DWORD *);
+ DWORD WINAPI KeainiePackage(HANDLE,DWORD,ULONG_PTR,ULONG_PTR);
+ 
+-#define CANCELLED HRESULT_FROM_WIN32(ERROR_CANCELLED)
++/* 真 Windows print2d/windows-2025 两卷的 case 1、4。取消通知本身成功，Close 才报取消。 */
++#define CANCELLED HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)
++#define EMPTY_JOB ((HRESULT)0x80520114)
+ struct subscription
+ {
+     LONG refs;
+@@ -119,19 +121,27 @@
+ static HRESULT complete(struct target *t,HRESULT hr)
+ {
+     if (FAILED(hr) && t->status.JobId) AbortPrinter(t->printer);
+-    t->status.PackageStatus=hr;
++    if (!t->status.CurrentPageTotal) t->status.CurrentDocument=t->status.CurrentPage=-1;
++    t->status.PackageStatus=hr==CANCELLED ? S_OK : hr;
+     t->status.Completion=SUCCEEDED(hr)?PrintDocumentPackageCompletion_Completed:
+             hr==CANCELLED?PrintDocumentPackageCompletion_Canceled:PrintDocumentPackageCompletion_Failed;
+     InterlockedExchange(&t->phase,3);
+     notify(t);
+     return hr;
+ }
++static HRESULT closed_result(const struct target *t)
++{
++    if (t->status.Completion==PrintDocumentPackageCompletion_Canceled) return CANCELLED;
++    return FAILED(t->status.PackageStatus)?t->status.PackageStatus:D2DERR_PRINT_JOB_CLOSED;
++}
+ static HRESULT WINAPI cancel(IPrintDocumentPackageTarget *p)
+ {
+     struct target *t=(struct target *)p;
+     LONG old=InterlockedCompareExchange(&t->phase,1,0);
+     if (old>=2) return D2DERR_PRINT_JOB_CLOSED;
+-    if (!InterlockedCompareExchange(&t->busy,1,0))
++    /* print2d case 4：已经交给控制器的作业由下一次加页或关闭收尾。
++     * 正在收页时仍由收页的一方处理，回调里取消也不会嵌套通知。 */
++    if (!InterlockedCompareExchange(&t->bound,0,0) && !InterlockedCompareExchange(&t->busy,1,0))
+     {
+         retain(p);
+         if (t->phase==1) complete(t,CANCELLED);
+@@ -235,6 +245,20 @@
+ static const IConnectionPointVtbl point_vtbl={
+     point_query,point_retain,point_release,get_iid,get_container,advise,unadvise,enum_sinks};
+ 
++/* 真 Windows print2d case 2、3：坏票据不阻止打印。先在副本上读完，
++ * 后半截坏了也不能让前面的选项混入本页。保留建读取器等实际失败。 */
++static HRESULT apply_ticket(IStream *ticket,EPrintTicketScope scope,DEVMODEW *dm,DWORD *fields)
++{
++    DEVMODEW copy=*dm;
++    DWORD mask=*fields;
++    HRESULT hr=read_ticket(ticket,scope,&copy,&mask);
++    if (hr==(HRESULT)E_PRINTTICKET_FORMAT) return S_OK;
++    if (FAILED(hr)) return hr;
++    *dm=copy;
++    *fields=mask;
++    return S_OK;
++}
++
+ /* [MS-EMFSPOOL] 头只写一次。AddPage 的大小已经是 DIP，显式票据选纸时用那张纸。 */
+ static HRESULT append(struct target *t,float w,float h,IStream *ticket,package_render render,void *arg)
+ {
+@@ -243,7 +267,7 @@
+     DWORD fields=t->fields, written, len;
+     BYTE *bytes=NULL;
+     HRESULT hr;
+-    if (ticket && FAILED(hr=read_ticket(ticket,kPTPageScope,&dm,&fields))) return hr;
++    if (ticket && FAILED(hr=apply_ticket(ticket,kPTPageScope,&dm,&fields))) return hr;
+     if (!(fields & DM_ORIENTATION)) dm.dmOrientation=w>h ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
+     else if ((w>h)!=(dm.dmOrientation==DMORIENT_LANDSCAPE)) { float tmp=w; w=h; h=tmp; }
+     /* DocumentPropertiesW 合并设备能力。不能把不认识的票据纸号默默换成默认纸。 */
+@@ -257,9 +281,7 @@
+         t->status.JobId=t->stream ? KeainiePackage(t->printer,0,0,0) :
+                 StartDocPrinterW(t->printer,1,(BYTE *)&info);
+         if (!t->status.JobId) return !t->stream && GetLastError()==ERROR_CANCELLED ? CANCELLED : E_FAIL;
+-        t->status.CurrentDocument=1;
+         if (!WritePrinter(t->printer,(void *)header,sizeof(header),&written) || written!=sizeof(header)) return E_FAIL;
+-        notify(t);
+     }
+     if (t->phase==1) return CANCELLED;
+     if (FAILED(hr=render(arg,dm.dmPrintQuality,&bytes,&len))) return hr;
+@@ -269,8 +291,10 @@
+             !WritePrinter(t->printer,bytes,len,&written) || written!=len || !EndPagePrinter(t->printer)) hr=E_FAIL;
+     CoTaskMemFree(bytes);
+     if (FAILED(hr)) return hr;
+-    ++t->status.CurrentPage;
+-    ++t->status.CurrentPageTotal;
++    /* print2d case 0：第一页从零数，写完这一页才通知，不另发开始通知。 */
++    t->status.CurrentDocument=0;
++    t->status.CurrentPage=t->status.CurrentPageTotal++;
++    t->status.PackageStatus=E_PENDING;
+     notify(t);
+     return S_OK;
+ }
+@@ -279,7 +303,7 @@
+     struct target *t=OWNER(p,package);
+     HRESULT hr;
+     if (InterlockedCompareExchange(&t->busy,1,0)) return D2DERR_WRONG_STATE;
+-    if (t->phase==3) hr=FAILED(t->status.PackageStatus)?t->status.PackageStatus:D2DERR_PRINT_JOB_CLOSED;
++    if (t->phase==3) hr=closed_result(t);
+     else
+     {
+         hr=t->phase==1?CANCELLED:append(t,w,h,ticket,render,arg);
+@@ -313,11 +337,17 @@
+     LONG old;
+     if (InterlockedCompareExchange(&t->busy,1,0)) return D2DERR_WRONG_STATE;
+     old=InterlockedCompareExchange(&t->phase,2,0);
+-    if (old==3) hr=FAILED(t->status.PackageStatus)?t->status.PackageStatus:D2DERR_PRINT_JOB_CLOSED;
++    if (old==3) hr=closed_result(t);
+     else
+     {
+         if (old==1) hr=CANCELLED;
+-        if (SUCCEEDED(hr)) hr=t->status.CurrentPage?publish(t):E_FAIL;
++        if (SUCCEEDED(hr) && !t->status.CurrentPageTotal)
++        {
++            /* print2d case 1：空作业也有编号。只建内存作业，马上中止，不选文件、不投递。 */
++            t->status.JobId=KeainiePackage(t->printer,0,0,0);
++            hr=t->status.JobId?EMPTY_JOB:E_FAIL;
++        }
++        if (SUCCEEDED(hr)) hr=publish(t);
+         complete(t,hr);
+     }
+     InterlockedExchange(&t->busy,0);
+@@ -349,7 +379,7 @@
+     if (!OpenPrinterW((WCHAR *)name,&t->printer,NULL)) { free(t); return HRESULT_FROM_WIN32(ERROR_INVALID_PRINTER_NAME); }
+     if (!(t->name=wcsdup(job))) hr=E_OUTOFMEMORY;
+     else if (DocumentPropertiesW(NULL,t->printer,(WCHAR *)name,&t->mode,NULL,DM_OUT_BUFFER)!=1) hr=E_FAIL;
+-    else if (ticket) hr=read_ticket(ticket,kPTJobScope,&t->mode,&t->fields);
++    else if (ticket) hr=apply_ticket(ticket,kPTJobScope,&t->mode,&t->fields);
+     if (FAILED(hr)) { release(&t->iface); return hr; }
+     if ((t->stream=output)) IStream_AddRef(output);
+     *out=&t->iface;

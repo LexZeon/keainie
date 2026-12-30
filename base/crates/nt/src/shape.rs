@@ -32,7 +32,7 @@ pub fn extent(window: Rect, shape: Option<&Region>) -> Region {
 /// 窗口变宽 40 以后再问，答的往右挪了 40）：`width` 宽的窗口里换过来，再换一次就回去
 pub fn mirrored(shape: &Region, width: i32) -> Region {
     let flip = |r: &Rect| Rect { left: width.saturating_sub(r.right), right: width.saturating_sub(r.left), ..*r };
-    Region::from_rects(&shape.rects().iter().map(flip).collect::<Vec<_>>())
+    Region::from_vec(shape.rects().iter().map(flip).collect())
 }
 
 /// 换了形状要画的

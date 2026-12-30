@@ -69,8 +69,16 @@ pub enum Act {
     Style(bool, u32),
     /// 换父窗口（0 是桌面）
     Parent(u32),
+    /// 真 Windows farchild 的 drop/main：孩子摘回桌面，父线程接回焦点。
+    TakeFocus(u32),
     /// 父窗口已经从这个换好了（藏着的窗口），剩下的摆一下、发消息
     Parented(u32),
+    /// DestroyWindow：主人销毁时连带关弹窗，父窗口销毁时分两遍收孩子（ADR 0355）。
+    DestroyOwned(u32),
+    DestroyChild {
+        parent: u32,
+        non_client: bool,
+    },
     /// 换形状（文档「SetWindowRgn」），None 是不要了；重不重画
     Shape(Option<Arc<crate::region::Region>>, bool),
 }

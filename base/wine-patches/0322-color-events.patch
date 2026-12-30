@@ -1,0 +1,199 @@
+From: Keainie contributors
+Subject: [PATCH] windows.ui: Mac 换深色浅色，订了 ColorValuesChanged 的程序马上知道
+
+应用的主题在注册表里一变就报，和真 Windows 一样在别的线程上，参数是空的。
+真答案见 tools/nt-answers/uicolor.cpp。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.ui/uisettings.c
++++ b/dlls/windows.ui/uisettings.c
+@@ -22,6 +22,7 @@
+ #include "weakref.h"
+ 
+ #include "wine/debug.h"
++#include "wine/list.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ui);
+ 
+@@ -37,6 +38,145 @@
+     struct weak_reference_source weak_reference_source;
+ };
+ 
++/* Keainie，微软 UISettings.ColorValuesChanged、RegNotifyChangeKeyValue。真 Windows（tools/nt-answers/uicolor.cpp）：
++ * 注册表里应用的主题一变就来，不用等广播；不管在哪种套间里订的都在别的线程来；参数是空的；
++ * 回调里能退订；退两遍、退过的再退都答成功。 */
++struct color_watch
++{
++    struct list entry;
++    struct uisettings *owner;
++    IWeakReference *source;
++    ITypedEventHandler_UISettings_IInspectable *handler;
++    INT64 token;
++};
++
++static SRWLOCK colors_lock = SRWLOCK_INIT;
++static struct list color_watches = LIST_INIT( color_watches );
++static HKEY colors_key;
++static HANDLE colors_event;
++static TP_WAIT *colors_wait;
++static DWORD colors_light;
++
++static DWORD apps_use_light_theme(void)
++{
++    DWORD light, size = sizeof(light);
++    if (RegGetValueW( colors_key, NULL, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size )) return 1;
++    return !!light;
++}
++
++static BOOL colors_listen(void)
++{
++    if (RegNotifyChangeKeyValue( colors_key, FALSE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC,
++                                 colors_event, TRUE )) return FALSE;
++    SetThreadpoolWait( colors_wait, colors_event, NULL );
++    return TRUE;
++}
++
++static void CALLBACK colors_changed( TP_CALLBACK_INSTANCE *instance, void *context, TP_WAIT *wait, TP_WAIT_RESULT result )
++{
++    struct { IUISettings *source; ITypedEventHandler_UISettings_IInspectable *handler; } *calls = NULL;
++    struct color_watch *watch;
++    unsigned int count = 0, i;
++    DWORD light;
++
++    /* 先接着等再读，读的时候又变的下一回还会来 */
++    colors_listen();
++    light = apps_use_light_theme();
++
++    AcquireSRWLockExclusive( &colors_lock );
++    if (light != colors_light && (calls = calloc( list_count( &color_watches ) + 1, sizeof(*calls) )))
++    {
++        colors_light = light;
++        LIST_FOR_EACH_ENTRY( watch, &color_watches, struct color_watch, entry )
++        {
++            if (FAILED(IWeakReference_Resolve( watch->source, &IID_IUISettings, (IInspectable **)&calls[count].source ))
++                || !calls[count].source) continue;
++            calls[count].handler = watch->handler;
++            ITypedEventHandler_UISettings_IInspectable_AddRef( watch->handler );
++            count++;
++        }
++    }
++    ReleaseSRWLockExclusive( &colors_lock );
++
++    /* 不拿着锁叫程序：它会在里面退订、再订、放掉设置 */
++    for (i = 0; i < count; i++)
++    {
++        ITypedEventHandler_UISettings_IInspectable_Invoke( calls[i].handler, calls[i].source, NULL );
++        ITypedEventHandler_UISettings_IInspectable_Release( calls[i].handler );
++        IUISettings_Release( calls[i].source );
++    }
++    free( calls );
++}
++
++/* 头一回订才开始听。听起来以后这个 dll 不能卸 */
++static BOOL CALLBACK colors_start( INIT_ONCE *once, void *param, void **context )
++{
++    HMODULE module;
++    if (RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
++                         0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL, &colors_key, NULL )) return FALSE;
++    if ((colors_event = CreateEventW( NULL, FALSE, FALSE, NULL )) &&
++        (colors_wait = CreateThreadpoolWait( colors_changed, NULL, NULL )) &&
++        GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++                            (const WCHAR *)&colors_lock, &module ))
++    {
++        colors_light = apps_use_light_theme();
++        if (colors_listen()) return TRUE;
++    }
++    if (colors_wait) CloseThreadpoolWait( colors_wait );
++    if (colors_event) CloseHandle( colors_event );
++    RegCloseKey( colors_key );
++    colors_wait = NULL;
++    colors_event = NULL;
++    colors_key = NULL;
++    return FALSE;
++}
++
++static HRESULT colors_add( struct uisettings *impl, ITypedEventHandler_UISettings_IInspectable *handler, INT64 *token )
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    static INT64 serial;
++    struct color_watch *watch;
++    HRESULT hr;
++
++    if (!handler || !token) return E_POINTER;
++    if (!InitOnceExecuteOnce( &once, colors_start, NULL, NULL )) return HRESULT_FROM_WIN32( GetLastError() );
++    if (!(watch = calloc( 1, sizeof(*watch) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = IWeakReferenceSource_GetWeakReference( &impl->weak_reference_source.IWeakReferenceSource_iface, &watch->source )))
++    {
++        free( watch );
++        return hr;
++    }
++    watch->owner = impl;
++    ITypedEventHandler_UISettings_IInspectable_AddRef( (watch->handler = handler) );
++    AcquireSRWLockExclusive( &colors_lock );
++    *token = watch->token = ++serial;
++    list_add_tail( &color_watches, &watch->entry );
++    ReleaseSRWLockExclusive( &colors_lock );
++    return S_OK;
++}
++
++/* 退掉 token 那一个，0 是全退（设置放掉了） */
++static void colors_remove( struct uisettings *impl, INT64 token )
++{
++    struct list gone = LIST_INIT( gone );
++    struct color_watch *watch, *next;
++
++    AcquireSRWLockExclusive( &colors_lock );
++    LIST_FOR_EACH_ENTRY_SAFE( watch, next, &color_watches, struct color_watch, entry )
++    {
++        if (watch->owner != impl || (token && watch->token != token)) continue;
++        list_remove( &watch->entry );
++        list_add_tail( &gone, &watch->entry );
++    }
++    ReleaseSRWLockExclusive( &colors_lock );
++    LIST_FOR_EACH_ENTRY_SAFE( watch, next, &gone, struct color_watch, entry )
++    {
++        IWeakReference_Release( watch->source );
++        ITypedEventHandler_UISettings_IInspectable_Release( watch->handler );
++        free( watch );
++    }
++}
++
+ static inline struct uisettings *impl_from_IUISettings( IUISettings *iface )
+ {
+     return CONTAINING_RECORD( iface, struct uisettings, IUISettings_iface );
+@@ -103,7 +243,11 @@
+ 
+     TRACE( "iface %p, ref %lu.\n", iface, ref );
+ 
+-    if (!ref) free( impl );
++    if (!ref)
++    {
++        colors_remove( impl, 0 );
++        free( impl );
++    }
+     return ref;
+ }
+ 
+@@ -374,14 +518,18 @@
+ 
+ static HRESULT WINAPI uisettings3_add_ColorValuesChanged( IUISettings3 *iface, ITypedEventHandler_UISettings_IInspectable *handler, EventRegistrationToken *cookie )
+ {
+-    FIXME( "iface %p, handler %p, cookie %p stub!\n", iface, handler, cookie );
+-    *cookie = dummy_cookie;
+-    return S_OK;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings3_iface );
++
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return colors_add( impl, handler, &cookie->value );
+ }
+ 
+ static HRESULT WINAPI uisettings3_remove_ColorValuesChanged( IUISettings3 *iface, EventRegistrationToken cookie )
+ {
+-    FIXME( "iface %p, cookie %#I64x stub!\n", iface, cookie.value );
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings3_iface );
++
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    if (cookie.value) colors_remove( impl, cookie.value );
+     return S_OK;
+ }
+ 

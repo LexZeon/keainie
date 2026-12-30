@@ -4,11 +4,14 @@
 //!
 //! - 每个打开（[`crate::files::MacFile`]）头一回要时起一份 [`Watch`]，句柄关了就没了；没要过的一点不花。流是几份合着用的（[`streams`]）。
 //! - FSEvents 按名字说「出过这些事」，几件事会合在一条里，来的时候名字上现在是什么样要自己看一眼（`lstat`，只看说到的那个）。
-//! - 开始盯以前的事会说晚了：放一个记号，编号比它小的不报（[`streams`]）。
-//! - 盯着的文件夹搬了家照样盯（[`place`]）。
+//! - 开始盯以前的事会说晚了：放一个记号，编号不比它大的核对盘上见过的记录再报（[`streams`]）。
+//! - 盯着的文件夹搬了家照样盯（[`place`]）。单层只听名字、流说得晚时，用 vnode 的写入提示复查小目录。
 
+mod listing;
 mod place;
 mod streams;
+
+pub(crate) use listing::{looked_up, Listing};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
@@ -19,10 +22,10 @@ use std::time::{Duration, Instant};
 
 use base_nt::completion::Completion;
 use base_nt::file::File;
-use base_nt::notify::{Happened, Listed, Now, Taken, Watcher, FLAGS_LAST};
+use base_nt::notify::{Drafts, Happened, Listed, Now, Saved, Taken, Watcher, FLAGS_LAST};
 use base_nt::{Event, Status};
 
-use crate::files::MacFile;
+use crate::files::{shown, unshown, MacFile};
 use crate::memory::ProgramMemory;
 use place::Anchor;
 
@@ -93,6 +96,15 @@ impl Request {
 
 struct State {
     watcher: Watcher,
+    /// vnode 说这一层动了，等原流先说名字。
+    dirty: Option<Instant>,
+    /// Window/watch_replace。只留到这次复查，用过或对不上都扔掉。
+    saved: Vec<Saved>,
+    drafts: Drafts,
+    /// Window/watch_between。新建与覆盖不重叠才知道先后。
+    saved_at: Instant,
+    /// 和 stat 的建成时间比，排除在上一件改名之前就建好的其他临时稿。
+    saved_wall: i128,
     /// 什么时候开始盯的
     started: Instant,
     waiting: VecDeque<Request>,
@@ -156,13 +168,19 @@ enum Said {
 }
 
 /// 这个进程在盯的
-static WATCHED: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+struct Registered {
+    shared: Weak<Shared>,
+    /// 只有递归监看刚登记时要借打开和列目录看子目录原件。
+    deep_since: Option<Instant>,
+}
+
+static WATCHED: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 /// 里头连子文件夹一起盯的有几个
 static DEEP: AtomicUsize = AtomicUsize::new(0);
 
 /// 这个进程在盯的，都拿出来，不拿着锁
 fn watched() -> Vec<Arc<Shared>> {
-    WATCHED.lock().unwrap_or_else(PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect()
+    WATCHED.lock().unwrap_or_else(PoisonError::into_inner).iter().filter_map(|one| one.shared.upgrade()).collect()
 }
 
 /// 这个文件夹设成了要删、等着句柄都关上：在盯它的那些马上以 C0000056 收场，程序才知道要关句柄（Window/watch_root_gone）。
@@ -189,7 +207,209 @@ pub(crate) fn made(fd: std::os::fd::RawFd) {
     }
 }
 
+fn recent_on(disk: u64) -> Vec<Arc<Shared>> {
+    if DEEP.load(Ordering::Acquire) == 0 {
+        return Vec::new();
+    }
+    // 登记时在 WATCHED 锁里取时刻，倒着找，过了起始期就不用再看更早的监看。
+    WATCHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .rev()
+        .filter_map(|one| Some((one.deep_since?, &one.shared)))
+        .take_while(|(since, _)| since.elapsed() <= FLAGS_LAST)
+        .filter_map(|(_, shared)| shared.upgrade())
+        .filter(|shared| shared.id.0 == disk)
+        .collect()
+}
+
+/// Window/watch_delete_tree、watch_move_tree。F_GETPATH 在删后也可能答旧名，照 Anchor 的做法
+/// 再核对路径上的卷和文件号。只在起始一段时间借打开的句柄认原件，不跟着递归监看一直查。
+pub(crate) fn opened(fd: std::os::fd::RawFd, id: (u64, u64)) {
+    use std::os::unix::fs::MetadataExt;
+    let recent = recent_on(id.0);
+    if recent.is_empty() {
+        return;
+    }
+    let Ok(path) = crate::files::fd_path(fd) else { return };
+    if path.file_name().is_none_or(crate::files::is_aside) {
+        return;
+    }
+    for shared in recent {
+        let mut state = shared.lock();
+        if state.closed || state.gone || state.next.is_some() || !state.before.is_empty() {
+            continue;
+        }
+        let Ok(rest) = path.strip_prefix(&state.root) else { continue };
+        if rest.to_str().is_none_or(|s| s.contains('\\')) || rest.parent().is_none_or(|p| p.as_os_str().is_empty()) {
+            continue;
+        }
+        let name = windows_name(rest);
+        if !state.watcher.needs_original(&name, id.1) {
+            continue;
+        }
+        let Ok(meta) = path.symlink_metadata() else { return };
+        if !meta.is_file() || (meta.dev(), meta.ino()) != id || meta.nlink() != 1 {
+            return;
+        }
+        // 根目录也可能已被换走，原路径上的同名目录不能当成它。
+        if !state.root.symlink_metadata().is_ok_and(|m| (m.dev(), m.ino()) == shared.id) {
+            continue;
+        }
+        state.watcher.opened(name, file_state(&meta));
+    }
+}
+
+/// 有 vnode 复查的监看数。没有时，普通存盘不用计时或再查目录句柄。
+static CHECKING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn saving() -> Option<Instant> {
+    (CHECKING.load(Ordering::Acquire) != 0).then(Instant::now)
+}
+
+/// Window/watch_create、watch_between，Apple fcntl(F_GETPATH)、lstat(2)。
+/// 只记自己建成的普通文件。目录号、末段和后续覆盖的文件号都要对上才算同一稿。
+pub(crate) fn prepared(fd: std::os::fd::RawFd, name: &str, id: (u64, u64), started: Instant) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(path) = crate::files::fd_path(fd) else { return };
+    if path.file_name().is_none_or(|last| last != name || crate::files::is_aside(last)) {
+        return;
+    }
+    let Some(parent) = path.parent() else { return };
+    let Ok(dir) = parent.symlink_metadata() else { return };
+    for shared in watched().iter().filter(|shared| shared.id == (dir.dev(), dir.ino()) && shared.id.0 == id.0) {
+        let mut state = shared.lock();
+        if !state.tracks_saves(started) || !state.watcher.can_check_names() {
+            continue;
+        }
+        let overlap = started < state.saved_at;
+        state.saved_at = Instant::now();
+        if overlap {
+            state.forget_saves();
+            continue;
+        }
+        let after = state.saved.len();
+        state.drafts.record(shown(name).encode_utf16().collect(), id.1, after);
+    }
+}
+
+/// Window/watch_replace、WD/save_over。只给同一目录里已经开始的监看记下成功的改名。
+/// 沿用 vnode 的等待和复查，先让原流报。没看到两端和其余名字都对得上时不抢报。
+pub(crate) fn saved(
+    dir: (u64, u64),
+    from: &Path,
+    to: &Path,
+    file: u64,
+    replaced: u64,
+    started: Instant,
+    created: i128,
+) {
+    let (Some(from), Some(to)) = (from.file_name(), to.file_name()) else { return };
+    if crate::files::is_aside(from) || crate::files::is_aside(to) {
+        return;
+    }
+    let (Some(from), Some(to)) = (from.to_str().map(shown), to.to_str().map(shown)) else { return };
+    for shared in watched().iter().filter(|shared| shared.id == dir) {
+        let save = Saved::new(from.encode_utf16().collect(), to.encode_utf16().collect(), file, replaced);
+        let mut state = shared.lock();
+        if !state.tracks_saves(started) {
+            continue;
+        }
+        // 文件锁在交给监看前已放开。两次改名交叠时，登记次序未必是改名次序。
+        let overlap = started < state.saved_at;
+        // Apple stat 的 st_birthtimespec。时间只用来排除，不靠它推断发生了改名。
+        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |time| time.as_nanos() as i128);
+        let after = state.saved_wall > 0 && created > state.saved_wall && created <= now;
+        state.saved_wall = now;
+        state.saved_at = Instant::now();
+        if overlap
+            || !state.watcher.can_queue_save(&state.saved, &save, after || state.drafts.includes(&save.from, save.file))
+        {
+            state.forget_saves();
+            continue;
+        }
+        state.saved.push(save);
+        if !state.watcher.can_check_saves(&state.saved) {
+            state.forget_saves();
+            continue;
+        }
+        state.dirty.get_or_insert_with(Instant::now);
+        drop(state);
+        streams::tidy_later();
+    }
+}
+
+/// 没人在盯子文件夹时，建硬链接也不用记时间、问名字。
+pub(crate) fn linking() -> Option<Instant> {
+    (DEEP.load(Ordering::Acquire) != 0).then(Instant::now)
+}
+
+/// CreateHardLinkW 建成的新名字。照目标文件夹的句柄查它现在在哪，不能问源文件的 fd（ADR 0254）。
+/// Mac 可能已经先说到了，补报时会交给等待者，不能拿着文件表的锁叫。
+pub(crate) fn linked(target: &Path, folder: Option<std::os::fd::RawFd>, id: (u64, u64), started: Instant) {
+    let path;
+    let target = if let Some(folder) = folder {
+        let (Ok(parent), Some(name)) = (crate::files::fd_path(folder), target.file_name()) else { return };
+        path = parent.join(name);
+        &path
+    } else {
+        target
+    };
+    for shared in watched() {
+        let mut state = shared.lock();
+        if shared.id.0 != id.0 || state.closed || state.gone || state.started > started {
+            continue;
+        }
+        let Ok(rest) = target.strip_prefix(&state.root) else { continue };
+        if state.watcher.linked(windows_name(rest), id.1) {
+            drop(state);
+            shared.deliver();
+        }
+    }
+}
+
 impl State {
+    fn tracks_saves(&self, started: Instant) -> bool {
+        !self.closed
+            && !self.gone
+            && self.started <= started
+            && self.cut.is_some()
+            && self.next.is_none()
+            && self.before.is_empty()
+    }
+
+    fn forget_saves(&mut self) {
+        self.saved.clear();
+        self.drafts = Drafts::default();
+    }
+
+    fn new(root: PathBuf, watcher: Watcher, place: Vec<Arc<Anchor>>) -> State {
+        State {
+            watcher,
+            dirty: None,
+            saved: Vec::new(),
+            drafts: Drafts::default(),
+            saved_at: Instant::now(),
+            saved_wall: 0,
+            started: Instant::now(),
+            waiting: VecDeque::new(),
+            gone: false,
+            closed: false,
+            place,
+            root,
+            stream: 0,
+            before: Vec::new(),
+            cut: None,
+            listed: false,
+            held: Vec::new(),
+            next: None,
+            later: Vec::new(),
+            told: HashMap::new(),
+            asked: None,
+        }
+    }
+
     /// 文件夹里 `rest` 现在什么样。找不到的先问文件夹现在叫什么：刚搬走、还没跟过去的，照新地方再看一眼
     fn look(&self, rest: &Path, name: Vec<u16>, flags: u32) -> Happened {
         let one = look(&self.root.join(rest), name, flags);
@@ -202,20 +422,43 @@ impl State {
         }
     }
 
+    /// 流漏了，开头的记号也可能漏了。已经听到的界仍然算数，没听到的就不等了。
+    fn lost_events(&mut self) {
+        self.watcher.lose();
+        self.cut.get_or_insert(0);
+    }
+
     /// 攒着的交给 [`Watcher`]：界有了、列过了才交，界以前的扔掉
     fn sort_out(&mut self) {
         let (Some(cut), true, false) = (self.cut, self.listed, self.held.is_empty()) else { return };
         if self.started.elapsed() > FLAGS_LAST {
             self.watcher.settle();
         }
-        let held = std::mem::take(&mut self.held).into_iter();
-        let after = |(id, one): (u64, Happened)| if id > cut { Some(one) } else { self.watcher.after_all(&one) };
-        let mut batch: Vec<Happened> = held.filter_map(after).collect();
+        let mut held = std::mem::take(&mut self.held);
+        // Window/watch_rename。旧名编号落在记号前，新名还在下一批时，先用 fsgetpath(2)
+        // 核对文件仍在树里，才能留下这一头。两头都在的直接交给名单按号核对。
+        let early = |id: u64, one: &Happened| {
+            id <= cut
+                && one.leaves()
+                && one.now.is_none()
+                && one.name.contains(&u16::from(b'\\'))
+                && one.file.is_some_and(|file| file != 0 && file >> 63 == 0)
+        };
+        if held.iter().any(|(id, one)| early(*id, one)) {
+            let mut later = HashSet::new();
+            for (id, one) in held.iter_mut().rev() {
+                let Some(file) = one.file.filter(|file| later.insert(*file)) else { continue };
+                if early(*id, one) {
+                    one.around = self.is_around(file);
+                }
+            }
+        }
+        let mut batch = self.watcher.across_batches(held, cut);
         let mut seen = HashSet::new();
         for one in batch.iter_mut().rev() {
             // 每个文件只看最后一件
             let Some(file) = one.file.filter(|file| seen.insert(*file)) else { continue };
-            one.around = one.leaves() && self.is_around(file);
+            one.around = one.leaves() && (one.around || self.is_around(file));
         }
         self.watcher.saw(&batch);
         match self.watcher.has_doubts() {
@@ -278,10 +521,10 @@ impl Shared {
                     over = Some(mark);
                 }
                 Said::Lost => {
-                    state.watcher.lose();
+                    state.dirty = None;
+                    state.forget_saves();
+                    state.lost_events();
                     state.asked = None;
-                    // 记号可能也漏了
-                    state.cut = state.cut.or(Some(0));
                 }
                 Said::Mark(mark, id) if mark == self.mark => state.cut = state.cut.or(Some(id)),
                 Said::Mark(mark, _) if state.asked.as_ref().is_some_and(|asked| asked.mark == mark) => {
@@ -292,6 +535,17 @@ impl Shared {
                     let name = windows_name(&rest);
                     if !state.watcher.covers(&name) {
                         continue;
+                    }
+                    // Window/watch_between、WD/save_over。旧消息不能撤销下一次改名的复查。
+                    // 只听到临时名建成时，还要等它盖掉正名。
+                    let temp = flags & (REMOVED | RENAMED) == 0
+                        && file.is_some_and(|id| {
+                            state.drafts.includes(&name, id)
+                                || state.saved.iter().any(|save| save.from == name && save.file == id)
+                        });
+                    if flags & (CREATED | REMOVED | RENAMED) != 0 && !temp && !state.watcher.waiting_for_rename() {
+                        state.dirty = None;
+                        state.forget_saves();
                     }
                     // 搬家以前的事也照现在的地方去看
                     let mut one = Happened { file, ..state.look(&rest, name, flags) };
@@ -343,6 +597,8 @@ impl Shared {
             return false;
         }
         if state.root != root {
+            state.dirty = None;
+            state.forget_saves();
             state.root = root.to_path_buf();
             let before = Before { stream: state.stream, since: Instant::now(), mark: None };
             state.before.push(before);
@@ -366,36 +622,81 @@ impl Shared {
     /// `lost` 是没等到它听完：漏没漏说不清
     fn moved_over(&self, from: usize, lost: bool) {
         let mut state = self.lock();
-        // 搬家以前的那条，正好合并走了：该说的都说了
+        // 搬家后 joined 已经换了流，原来那条还在 before 里等着说完。
         let all = state.before.len();
         state.before.retain(|before| before.stream != from);
-        if lost && state.before.len() != all {
-            state.watcher.lose();
-        }
         state.asked.take_if(|asked| asked.stream == from);
-        let Some(next) = state.next.filter(|_| state.stream == from) else { return };
-        (state.stream, state.next) = (next, None);
-        if lost {
-            state.watcher.lose();
-            state.cut = state.cut.or(Some(0));
+        if let Some(next) = state.next.filter(|_| state.stream == from) {
+            (state.stream, state.next) = (next, None);
+            let told = std::mem::take(&mut state.told);
+            let fresh = |(n, one): &(u64, Happened)| told.get(&one.name).is_none_or(|told| n > told);
+            let later = std::mem::take(&mut state.later).into_iter().filter(fresh);
+            state.held.extend(later);
+        } else if !lost || state.before.len() == all {
+            return;
         }
-        let told = std::mem::take(&mut state.told);
-        let fresh = |(n, one): &(u64, Happened)| told.get(&one.name).is_none_or(|told| n > told);
-        let later = std::mem::take(&mut state.later).into_iter().filter(fresh);
-        state.held.extend(later);
+        // ReadDirectoryChangesW、Window/watch_room_*：漏了就交给等着的程序重扫。
+        // 搬家前的流也可能带走了开头的记号，和 Said::Lost 一样，不能再把新地方的事扣着。
+        if lost {
+            state.lost_events();
+        }
         state.sort_out();
         drop(state);
         self.deliver();
     }
 
+    /// Window/watch_pending。vnode 只说动过，不说动了谁。给 FSEvents 至少 250 毫秒先说，
+    /// 正常到达就不用再列。换流、搬家、还没收齐起始记号或改名两头时仍等原流。只在串行队列上叫。
+    fn check_names(&self) {
+        let (own, saved) = {
+            let mut state = self.lock();
+            if state.dirty.take_if(|since| since.elapsed() >= Duration::from_millis(250)).is_none() {
+                return;
+            }
+            let ready = if state.saved.is_empty() {
+                state.watcher.can_check_names() && !state.watcher.has_doubts()
+            } else {
+                state.watcher.can_check_saves(&state.saved)
+            };
+            if !ready
+                || state.closed
+                || state.gone
+                || state.cut.is_none()
+                || state.next.is_some()
+                || !state.before.is_empty()
+            {
+                state.forget_saves();
+                return;
+            }
+            let saved = (state.saved_at, state.saved.len());
+            (state.place.first().filter(|own| own.id == self.id).cloned(), saved)
+        };
+        let names = own.and_then(|own| own.names());
+        let mut state = self.lock();
+        // 释放锁列目录期间又盖了一稿，下一轮用新名单查完整串。
+        if !state.gone && !state.closed && state.next.is_none() && (state.saved_at, state.saved.len()) == saved {
+            let pending = std::mem::take(&mut state.saved);
+            let drafts = std::mem::take(&mut state.drafts);
+            let Some(names) = names else { return };
+            if pending.is_empty() {
+                state.watcher.check_names(names);
+            } else {
+                state.watcher.check_prepared(&pending, &names, &drafts);
+                if !state.watcher.has_doubts() {
+                    state.asked = None;
+                }
+            }
+        }
+    }
+
     /// 到点收拾（[`streams::tidy_later`]）：等不到记号的不等了；搬家以前的流不听了。还有没到点的答 true
     fn tidy(self: &Arc<Self>) -> bool {
+        self.check_names();
         let mut state = self.lock();
         if state.cut.is_none() && state.started.elapsed() >= streams::mark_late() {
             // 记号没来，那以后的事来没来全就说不清，叫程序自己从头看。系统的 fseventsd 占满一个核的时候，有的事晚 30 秒才说，
             // 后来的反而先说到（不经底座直接听也这样，本机量过）：三百回里有两回头几秒的事一件没来
-            state.watcher.lose();
-            state.cut = Some(0);
+            state.lost_events();
             state.sort_out();
         }
         // 记号也没来：漏没漏说不清
@@ -415,7 +716,7 @@ impl Shared {
                 state.asked = mark.map(|mark| Asked { stream, mark, since: Instant::now() });
             }
         }
-        let mut again = state.cut.is_none() || state.watcher.has_doubts();
+        let mut again = state.dirty.is_some() || state.cut.is_none() || state.watcher.has_doubts();
         let late = |before: &Before| before.since.elapsed() >= before.mark.map_or(MOVE_LATE, |_| streams::LATE);
         again |= state.before.iter().any(|before| !late(before));
         // 放了记号还等不到的，漏没漏说不清
@@ -465,7 +766,7 @@ impl Shared {
         for (name, gone, folder) in names.map(|names| state.watcher.differs(names)).unwrap_or_default() {
             let flags = gone.map_or(CREATED | MODIFIED, |_| REMOVED) | if folder { IS_FOLDER } else { 0 };
             // 不在了的记着是几号：Mac 晚说的「建过它」才认得出是老事，不当成又来了
-            let one = Happened { file: gone, ..look(&to.join(String::from_utf16_lossy(&name)), name, flags) };
+            let one = Happened { file: gone, ..look(&to.join(unshown(String::from_utf16_lossy(&name))), name, flags) };
             state.held.push((u64::MAX, one));
         }
         state.sort_out();
@@ -507,12 +808,12 @@ fn first_names(root: &Path) -> Option<Vec<Listed>> {
 /// 从盯着的文件夹算起的名字，`\\` 隔开（和列文件夹给的一样写，[`crate::files`]）
 fn windows_name(rest: &Path) -> Vec<u16> {
     let parts: Vec<_> = rest.components().map(|part| part.as_os_str().to_string_lossy()).collect();
-    parts.join("\\").encode_utf16().collect()
+    shown(&parts.join("\\")).encode_utf16().collect()
 }
 
 /// 从盯着的文件夹算起的 `name`（[`windows_name`]）现在在不在、什么样，只差大小写的不是它。文件夹刚搬走、还没跟过去的，照新地方看
 fn there(root: &Path, place: &[Arc<Anchor>], name: &[u16]) -> Option<Now> {
-    let rest = String::from_utf16_lossy(name).replace('\\', "/");
+    let rest = unshown(String::from_utf16_lossy(name)).replace('\\', "/");
     let see = |root: &Path| {
         let path = root.join(&rest);
         look(&path, Vec::new(), 0).now.filter(|_| !is_recased(&path))
@@ -525,15 +826,28 @@ fn is_recased(path: &Path) -> bool {
     crate::files::spelled(path).is_some_and(|name| path.file_name() != Some(&name))
 }
 
-/// 这个名字上出过什么事、现在什么样
-fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
+fn file_state(m: &std::fs::Metadata) -> Now {
     use std::os::unix::fs::MetadataExt;
-    let now = std::fs::symlink_metadata(path).ok();
     let time = |seconds: i64, rest: i64| i128::from(seconds) * 1_000_000_000 + i128::from(rest);
     let created = |m: &std::fs::Metadata| {
         let since = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).ok();
         m.created().ok().and_then(since).map_or(0, |t| t.as_nanos() as i128)
     };
+    Now {
+        id: m.ino(),
+        size: m.size(),
+        written: time(m.mtime(), m.mtime_nsec()),
+        accessed: time(m.atime(), m.atime_nsec()),
+        created: created(m),
+        changed: time(m.ctime(), m.ctime_nsec()),
+        mode: m.mode(),
+        links: m.nlink(),
+    }
+}
+
+/// 这个名字上出过什么事、现在什么样
+fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
+    let now = std::fs::symlink_metadata(path).ok();
     let folder = now.as_ref().map_or(flags & IS_FOLDER != 0, std::fs::Metadata::is_dir);
     // 只改了大小写的，旧的写法算不在了
     let now = now.filter(|_| flags & RENAMED == 0 || !is_recased(path));
@@ -547,21 +861,13 @@ fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
         renamed: flags & RENAMED != 0,
         written: flags & MODIFIED != 0,
         described: flags & DESCRIBED != 0,
-        now: now.map(|m| Now {
-            id: m.ino(),
-            size: m.size(),
-            written: time(m.mtime(), m.mtime_nsec()),
-            accessed: time(m.atime(), m.atime_nsec()),
-            created: created(&m),
-            changed: time(m.ctime(), m.ctime_nsec()),
-            mode: m.mode(),
-            links: m.nlink(),
-        }),
+        now: now.as_ref().map(file_state),
     }
 }
 
 /// 一次盯：丢掉就不听了
 pub struct Watch {
+    _changes: Option<place::Changes>,
     shared: Arc<Shared>,
     subtree: bool,
 }
@@ -570,24 +876,8 @@ impl Watch {
     /// 从现在起盯着 `root`（`id` 是它在哪个盘上、几号）。起不来答 None
     pub fn start(root: PathBuf, id: (u64, u64), filter: u32, subtree: bool, most: usize) -> Option<Watch> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i128;
-        let state = State {
-            watcher: Watcher::new(filter, subtree, since, most),
-            started: Instant::now(),
-            waiting: VecDeque::new(),
-            gone: false,
-            closed: false,
-            place: Anchor::up_from(&root, moved),
-            root: root.clone(),
-            stream: 0,
-            before: Vec::new(),
-            cut: None,
-            listed: false,
-            held: Vec::new(),
-            next: None,
-            later: Vec::new(),
-            told: HashMap::new(),
-            asked: None,
-        };
+        let watcher = Watcher::new(filter, subtree, since, most);
+        let state = State::new(root.clone(), watcher, Anchor::up_from(&root, moved));
         let mark = streams::new_mark();
         let shared = Arc::new(Shared { id, mark, state: Mutex::new(state) });
         if !streams::join(&shared, &root, Some(mark)) {
@@ -603,19 +893,24 @@ impl Watch {
         state.sort_out();
         let own = state.place.first().map(|own| own.fd());
         drop(state);
-        let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
-        watched.retain(|one| one.strong_count() != 0);
-        watched.push(Arc::downgrade(&shared));
-        drop(watched);
-        if subtree {
-            DEEP.fetch_add(1, Ordering::AcqRel);
-        }
+        let watch = Self::register(shared, subtree);
         // 刚才搬走的，那时还没在 WATCHED 里
         if let Some(own) = own {
             streams::on_queue(moved, own as usize);
         }
         streams::tidy_later();
-        Some(Watch { shared, subtree })
+        Some(watch)
+    }
+
+    fn register(shared: Arc<Shared>, subtree: bool) -> Watch {
+        let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
+        watched.retain(|one| one.shared.strong_count() != 0);
+        watched.push(Registered { shared: Arc::downgrade(&shared), deep_since: subtree.then(Instant::now) });
+        drop(watched);
+        if subtree {
+            DEEP.fetch_add(1, Ordering::AcqRel);
+        }
+        Watch { _changes: place::Changes::start(&shared), shared, subtree }
     }
 
     /// 排上一次；已经攒着的当场给。文件夹已经没了、也没攒着的答 C0000056，不排（Window/watch_root_gone 的 again）
@@ -676,6 +971,10 @@ mod tests {
     use super::*;
     use base_nt::completion::{Packet, Port};
 
+    mod listing;
+    mod mark;
+    mod save;
+
     /// 该来的最多等这么久，来了就不等。文件通知是整台机器共用的一个系统服务（fseventsd），别的程序成万回地搬文件的时候，
     /// 它自己就晚：不经底座直接听，量到过晚 16.7 秒
     const COMES: Duration = Duration::from_secs(120);
@@ -718,6 +1017,401 @@ mod tests {
         Some(got)
     }
 
+    /// Window/watch_pending。用真目录和 vnode，起始名单和记号已经齐了，原流由题目晚送。
+    fn with_delayed_stream(root: &Path) -> std::io::Result<Watch> {
+        use std::os::unix::fs::MetadataExt;
+        let here = root.metadata()?;
+        let own = Anchor::on(root, moved).ok_or(std::io::ErrorKind::Unsupported)?;
+        let mut watcher = Watcher::new(base_nt::notify::FILE_NAME, false, 0, 4096);
+        watcher.numbered_from(here.ino());
+        watcher.has(first_names(root).ok_or(std::io::ErrorKind::InvalidData)?);
+        let mut state = State::new(root.to_path_buf(), watcher, vec![own]);
+        state.cut = Some(1);
+        state.listed = true;
+        let shared = Arc::new(Shared { id: (here.dev(), here.ino()), mark: 0, state: Mutex::new(state) });
+        Ok(Watch::register(shared, false))
+    }
+
+    /// Window/watch_rename、watch_between。第二次改名时，第一次的两头还都没有从原流送来。
+    #[test]
+    fn consecutive_names_arrive_before_the_stream() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = std::env::temp_dir().canonicalize()?.join(format!("keainie-chain-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        std::fs::write(root.join("甲"), b"x")?;
+        let id = root.join("甲").metadata()?.ino();
+        let watch = with_delayed_stream(&root)?;
+        let mut got = Vec::new();
+        for (from, to) in [("甲", "乙"), ("乙", "丙")] {
+            let start = Instant::now();
+            std::fs::rename(root.join(from), root.join(to))?;
+            while start.elapsed() < Duration::from_millis(1500) && !watch.shared.lock().watcher.is_ready() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let names = rest_now(&watch);
+            eprintln!("{from} → {to} {} 毫秒 {names:?}", start.elapsed().as_millis());
+            got.extend(names);
+        }
+        let news = ["甲", "乙", "丙"].map(|name| Said::Name(name.into(), RENAMED, 10, Some(id)));
+        watch.shared.heard(0, Vec::from(news));
+        let late = rest_now(&watch);
+        eprintln!("原流到 {late:?}");
+        drop(watch);
+        std::fs::remove_file(root.join("丙"))?;
+        std::fs::remove_dir(root)?;
+        assert_eq!(got, ["4:甲", "5:乙", "4:乙", "5:丙"]);
+        assert!(late.is_empty());
+        Ok(())
+    }
+
+    /// Window/watch_create、watch_rename、watch_delete。真目录、真 vnode，只有 FSEvents
+    /// 的名字由这里晚送。起始名单和记号已经齐了，不开系统事件流。
+    #[test]
+    fn late_names_arrive_once() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = std::env::temp_dir().canonicalize()?.join(format!("keainie-late-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let watch = with_delayed_stream(&root)?;
+        let a = root.join("一");
+        let b = root.join("二");
+        let mut passed = true;
+        for step in 0..3 {
+            let start = Instant::now();
+            let id = match step {
+                0 => {
+                    std::fs::write(&a, b"x")?;
+                    a.metadata()?.ino()
+                }
+                1 => {
+                    std::fs::rename(&a, &b)?;
+                    b.metadata()?.ino()
+                }
+                _ => {
+                    let id = b.metadata()?.ino();
+                    std::fs::remove_file(&b)?;
+                    id
+                }
+            };
+            let wait = Duration::from_millis(1500);
+            while start.elapsed() < wait && !watch.shared.lock().watcher.is_ready() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let early = rest_now(&watch);
+            let ms = start.elapsed().as_millis();
+            std::thread::sleep(wait.saturating_sub(start.elapsed()));
+            let said = |name: &str, flags| Said::Name(name.into(), flags, 10 + step, Some(id));
+            let (news, want) = match step {
+                0 => (vec![said("一", CREATED)], vec!["1:一"]),
+                1 => (vec![said("一", RENAMED), said("二", RENAMED)], vec!["4:一", "5:二"]),
+                _ => (vec![said("二", REMOVED | CREATED)], vec!["2:二"]),
+            };
+            watch.shared.heard(0, news);
+            let late = rest_now(&watch);
+            eprintln!("第 {step} 步 {ms} 毫秒 {early:?} 流到 {late:?}");
+            passed &= early == want && late.is_empty();
+        }
+        drop(watch);
+        std::fs::remove_dir(root)?;
+        assert!(passed);
+        Ok(())
+    }
+
+    /// Window/watch_moved、watch_pending。原名上换了另一个文件夹，只报原句柄里的名字。
+    /// 手动收拾一次，核对给程序的原始字节和完成端口。没叫收拾时不读目录。
+    #[test]
+    fn rechecking_uses_the_open_directory() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().canonicalize()?.join(format!("keainie-recheck-{}", std::process::id()));
+        let old = root.join("old");
+        let new = root.join("new");
+        std::fs::create_dir_all(&old)?;
+        let here = old.metadata()?;
+        let own = Anchor::on(&old, moved).ok_or(std::io::ErrorKind::Unsupported)?;
+        let mut watcher = Watcher::new(base_nt::notify::FILE_NAME, false, 0, 4096);
+        watcher.numbered_from(here.ino());
+        watcher.has([]);
+        let mut state = State::new(old.clone(), watcher, vec![own]);
+        state.cut = Some(1);
+        state.listed = true;
+        let shared = Arc::new(Shared { id: (here.dev(), here.ino()), mark: 0, state: Mutex::new(state) });
+        let mut io = [0u64; 2];
+        let mut bytes = [0u8; 64];
+        let watch = Watch { _changes: None, shared, subtree: false };
+        let port = Arc::new(Port::default());
+        let completion = Arc::new(Completion::default());
+        completion.associate(port.clone(), 5).unwrap();
+        watch
+            .ask(Request {
+                io_status_block: io.as_mut_ptr() as u64,
+                buffer: bytes.as_mut_ptr() as u64,
+                room: bytes.len(),
+                event: None,
+                apc: None,
+                value: 9,
+                completion,
+                file: Weak::new(),
+                thread: 0,
+                told: None,
+                waiting: crate::request::Waiting::new(),
+            })
+            .unwrap();
+        std::fs::rename(&old, &new)?;
+        std::fs::create_dir(&old)?;
+        std::fs::write(old.join("wrong"), b"")?;
+        std::fs::write(new.join("x"), b"")?;
+        watch.shared.tidy();
+        assert!(port.is_empty());
+        let dirty = || watch.shared.lock().dirty = Instant::now().checked_sub(Duration::from_secs(1));
+        let temp = new.join(".keainie-1-1-1.tmp");
+        std::fs::write(&temp, b"")?;
+        dirty();
+        watch.shared.tidy();
+        assert!(port.is_empty());
+        std::fs::remove_file(temp)?;
+        dirty();
+        watch.shared.tidy();
+        drop(watch);
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(port.take(2), [Packet { key: 5, value: 9, status: Status::SUCCESS, information: 14 }]);
+        assert_eq!(io, [0, 14]);
+        assert_eq!(&bytes[..14], &[0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, b'x', 0]);
+        Ok(())
+    }
+
+    // 和 Window/watch_room_2 一样不给缓冲区。状态块要留到请求做完或 watch 关掉。
+    fn request(io: &mut [u64; 2], completion: Arc<Completion>, value: u64) -> Request {
+        Request {
+            io_status_block: io.as_mut_ptr() as u64,
+            buffer: 0,
+            room: 0,
+            event: None,
+            apc: None,
+            value,
+            completion,
+            file: Weak::new(),
+            thread: 1,
+            told: None,
+            waiting: crate::request::Waiting::new(),
+        }
+    }
+
+    // 从流交接处喂消息。不注册 FSEvents，也不靠下一次定时收拾来交答卷。
+    fn offline() -> Watch {
+        let root = Path::new("old");
+        let mut state =
+            State::new(root.to_owned(), Watcher::new(base_nt::notify::FILE_NAME, false, 0, 4096), Vec::new());
+        state.watcher.has([]);
+        state.listed = true;
+        let shared = Arc::new(Shared { id: (0, 0), mark: 7, state: Mutex::new(state) });
+        assert!(shared.joined(1, root));
+        Watch { _changes: None, shared, subtree: false }
+    }
+
+    /// Window/watch_between。另一件旧事先说到，不能撤掉第二次改名的提示。
+    #[test]
+    fn other_news_does_not_cancel_the_next_check() {
+        let watch = offline();
+        let item = |name: &str| (windows_name(Path::new(name)), 7, false);
+        let since = Instant::now();
+        {
+            let mut state = watch.shared.lock();
+            state.cut = Some(1);
+            state.watcher.numbered_from(10);
+            state.watcher.has([item("a")]);
+            state.watcher.check_names(vec![item("b")]);
+            state.dirty = Some(since);
+        }
+        assert_eq!(rest_now(&watch), ["4:a", "5:b"]);
+        watch.shared.heard(1, vec![Said::Name("other".into(), REMOVED, 2, Some(9))]);
+        assert_eq!(watch.shared.lock().dirty, Some(since));
+        watch.shared.lock().watcher.check_names(vec![item("c")]);
+        assert_eq!(rest_now(&watch), ["4:b", "5:c"]);
+    }
+
+    /// Server 2025 的 Window/watch_write_tree。真写、真删，只回放 FSEvents 的编号和标志。
+    /// 起始记号可以先到、夹在两步中间或最后到。两步攒在一起时也要逐字核对偏移和最后一条的长度。
+    #[test]
+    fn an_early_number_does_not_hide_a_subfolder_delete() -> std::io::Result<()> {
+        use base_nt::notify::{FILE_NAME, SIZE};
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().canonicalize()?.join(format!("keainie-mark-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        std::fs::create_dir(root.join("sub"))?;
+        let name = "sub/old.txt";
+        let path = root.join(name);
+        let record = |action: u32, next: u32| {
+            let mut bytes: Vec<_> = [next, action, 22].into_iter().flat_map(u32::to_le_bytes).collect();
+            bytes.extend("sub\\old.txt".encode_utf16().flat_map(u16::to_le_bytes));
+            bytes
+        };
+        let mut both = record(3, 36);
+        both.extend([0, 0]);
+        both.extend(record(2, 0));
+        let mut got = Vec::new();
+        for at in 0..=2 {
+            std::fs::write(&path, b"old")?;
+            let disk = path.metadata()?;
+            let mut watcher = Watcher::new(FILE_NAME | SIZE, true, 0, 4096);
+            watcher.has(first_names(&root).unwrap());
+            watcher.numbered_from(disk.ino());
+            let mut state = State::new(root.clone(), watcher, Vec::new());
+            state.listed = true;
+            let shared = Arc::new(Shared { id: (disk.dev(), 0), mark: 7, state: Mutex::new(state) });
+            let mark = || shared.heard(0, vec![Said::Mark(7, 10)]);
+            let tell = |id, flags| shared.heard(0, vec![Said::Name(name.into(), flags, id, Some(disk.ino()))]);
+            let take = || shared.lock().watcher.take(4096);
+            if at == 0 {
+                mark();
+            }
+            std::fs::write(&path, b"hello")?;
+            tell(11, MODIFIED);
+            if at == 1 {
+                mark();
+            }
+            let first = take();
+            std::fs::remove_file(&path)?;
+            tell(9, CREATED | REMOVED);
+            if at == 2 {
+                assert!(take().is_none());
+                mark();
+            }
+            let second = take();
+            tell(9, CREATED | REMOVED);
+            assert!(take().is_none());
+            got.push((first, second));
+        }
+        std::fs::remove_dir(root.join("sub"))?;
+        std::fs::remove_dir(root)?;
+        let ok = |bytes| Some(Taken { status: Status::SUCCESS, bytes });
+        let split = || (ok(record(3, 0)), ok(record(2, 0)));
+        assert_eq!(got, [split(), split(), (None, ok(both))]);
+        Ok(())
+    }
+
+    /// ReadDirectoryChangesW、Window/watch_room_*：漏了就叫程序重扫，零字节，下一次要等新的事。
+    /// 1 正要合到 2，文件夹却搬到了 3。1 没听完就退场时，已有的请求该收到重扫。
+    #[test]
+    fn handover_lost_after_move_wakes_the_waiter() {
+        let mut first = [0, 99];
+        let mut second = [0, 99];
+        let port = Arc::new(Port::default());
+        let completion = Arc::new(Completion::default());
+        completion.associate(port.clone(), 5).unwrap();
+        let watch = offline();
+        let shared = &watch.shared;
+        shared.heard(1, vec![Said::Mark(7, 10)]);
+        watch.ask(request(&mut first, completion.clone(), 1)).unwrap();
+        watch.ask(request(&mut second, completion, 2)).unwrap();
+        assert!(shared.moves(1, 2));
+        assert!(shared.joined(3, Path::new("new")));
+        assert!(port.is_empty());
+        shared.moved_over(1, true);
+        let packet = |value, status| Packet { key: 5, value, status, information: 0 };
+        assert_eq!(port.take(3), [packet(1, Status::NOTIFY_ENUM_DIR)]);
+        assert_eq!(first, [0x10C, 0]);
+        assert_eq!(shared.lock().cut, Some(10));
+        shared.moved_over(1, true);
+        shared.heard(1, vec![Said::Lost]);
+        assert!(port.is_empty());
+        assert_eq!(second, [0, 99]);
+        // closeport.c 的 watch_cancel、watch_cancel_close：只剩第二笔，关掉不再报。
+        assert_eq!(watch.cancel(|_| true), 1);
+        drop(watch);
+        assert_eq!(port.take(3), [packet(2, Status::CANCELLED)]);
+        assert_eq!(second, [0xC0000120, 0]);
+    }
+
+    /// Window/watch_moved、watch_pending：搬走以后新地方的文件仍要报。用本库的文件查名字和文件号，
+    /// 只模拟「新建」那一声；最后一条 FILE_NOTIFY_INFORMATION 不补齐。
+    #[test]
+    fn handover_lost_before_first_mark_does_not_hold_new_files() {
+        let mut lost = [0, 99];
+        let mut io = [0, 99];
+        let mut bytes = [0x55u8; 64];
+        let event = Arc::new(Event::new(false, false));
+        let watch = offline();
+        let shared = &watch.shared;
+        assert!(shared.moves(1, 2));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(shared.joined(3, &root));
+        // 1 还没说到开头的记号就走了。没人等的时候漏掉的，下一次问才报。
+        shared.moved_over(1, true);
+        watch.ask(request(&mut lost, Arc::default(), 0)).unwrap();
+        assert_eq!(lost, [0x10C, 0]);
+        let mut next = request(&mut io, Arc::default(), 0);
+        next.event = Some(event.clone());
+        next.buffer = bytes.as_mut_ptr() as u64;
+        next.room = bytes.len();
+        watch.ask(next).unwrap();
+        assert!(!event.is_set());
+        shared.heard(3, vec![Said::Name("main.rs".into(), CREATED, 12, None)]);
+        assert!(event.is_set());
+        assert_eq!(io, [0, 26]);
+        assert_eq!(&bytes[..12], &[0, 0, 0, 0, 1, 0, 0, 0, 14, 0, 0, 0]);
+        let name: Vec<_> = "main.rs".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(&bytes[12..26], name);
+        assert_eq!(&bytes[26..], &[0x55; 38]);
+    }
+
+    /// Window/watch_moved：只搬家不报。旧地方的流正常结束或丢了，都不替新地方做交接。
+    #[test]
+    fn handover_after_move_keeps_the_new_streams_separate() {
+        for lost in [false, true] {
+            let mut io = [0, 99];
+            let watch = offline();
+            let shared = &watch.shared;
+            shared.heard(1, vec![Said::Mark(7, 10)]);
+            assert!(shared.moves(1, 2));
+            assert!(shared.joined(3, Path::new("new")));
+            assert!(shared.moves(3, 4));
+            let (send, recv) = std::sync::mpsc::channel();
+            let mut pending = request(&mut io, Arc::default(), 0);
+            pending.told = Some(send);
+            watch.ask(pending).unwrap();
+            shared.moved_over(1, lost);
+            if lost {
+                assert_eq!(recv.try_recv(), Ok(Status::NOTIFY_ENUM_DIR));
+            } else {
+                assert_eq!(recv.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+            }
+            shared.moved_over(3, true);
+            assert_eq!(shared.lock().stream, 4);
+            if !lost {
+                assert_eq!(recv.try_recv(), Ok(Status::NOTIFY_ENUM_DIR));
+            }
+            assert_eq!(io, [0x10C, 0]);
+        }
+    }
+
+    /// Window/watch_moved：连搬两回，原来两条流都听完了。最后一次合流只有新流听到的文件仍报一次。
+    #[test]
+    fn handover_after_two_moves_keeps_the_new_file() {
+        let mut io = [0, 99];
+        let mut bytes = [0u8; 64];
+        let watch = offline();
+        let shared = &watch.shared;
+        shared.heard(1, vec![Said::Mark(7, 10)]);
+        let mut pending = request(&mut io, Arc::default(), 0);
+        pending.buffer = bytes.as_mut_ptr() as u64;
+        pending.room = bytes.len();
+        watch.ask(pending).unwrap();
+        assert!(shared.moves(1, 2));
+        assert!(shared.joined(3, Path::new("mid")));
+        assert!(shared.moves(3, 4));
+        assert!(shared.joined(5, &Path::new(env!("CARGO_MANIFEST_DIR")).join("src")));
+        assert!(shared.moves(5, 6));
+        shared.heard(6, vec![Said::Name("main.rs".into(), CREATED, 12, None)]);
+        shared.moved_over(3, false);
+        shared.moved_over(1, false);
+        assert_eq!(io, [0, 99]);
+        shared.moved_over(5, false);
+        assert_eq!(io, [0, 26]);
+        assert_eq!(bytes[4], 1);
+        assert!(!shared.lock().watcher.is_ready());
+    }
+
     /// 带着没做完的请求关掉：每一笔都回到端口，次序是要的次序，0x10B、0 字节（真 Windows 的 closeport.c：watch_two_close）
     #[test]
     fn closing_sends_every_request_to_the_port() {
@@ -729,19 +1423,7 @@ mod tests {
         completion.associate(port.clone(), 5).unwrap();
         let mut results = [[0u64; 2]; 2];
         for (i, result) in results.iter_mut().enumerate() {
-            let request = Request {
-                io_status_block: result.as_mut_ptr() as u64,
-                buffer: 0,
-                room: 0,
-                event: None,
-                apc: None,
-                value: 0x10 + i as u64,
-                completion: completion.clone(),
-                file: Weak::new(),
-                thread: 0,
-                told: None,
-                waiting: crate::request::Waiting::new(),
-            };
+            let request = request(result, completion.clone(), 0x10 + i as u64);
             watch.ask(request).unwrap();
         }
         assert!(port.is_empty(), "没变就等着");
@@ -908,6 +1590,88 @@ mod tests {
         rest_now(watch)
     }
 
+    /// 文档「CreateHardLinkW」「ReadDirectoryChangesW」：旧文件在子文件夹里多一个名字，只听文件名也要报。
+    /// 真建硬链接，回放 Mac 报的名字和文件号，不靠系统服务的快慢，也不把同一条报两遍算成一遍。
+    #[test]
+    fn a_hard_link_in_a_subfolder_has_a_new_name() {
+        use crate::files::{self, Drives};
+        use base_nt::notify::FILE_NAME;
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().join(format!("keainie-watch-link-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("in")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', root.clone());
+        let original = root.join("in/old");
+        std::fs::write(&original, "old").unwrap();
+        let source = files::wrap(std::fs::File::open(&original).unwrap().into(), true).unwrap();
+        let disk = std::fs::metadata(&original).unwrap();
+        let mut watcher = Watcher::new(FILE_NAME, true, 0, 4096);
+        watcher.has(first_names(&root).unwrap());
+        watcher.numbered_from(disk.ino());
+        let mut state = State::new(root.clone(), watcher, Vec::new());
+        state.cut = Some(10);
+        state.listed = true;
+        let shared = Arc::new(Shared { id: (disk.dev(), 0), mark: 1, state: Mutex::new(state) });
+        let watch = Watch::register(shared, true);
+        let target = |name: &str| {
+            let parts = ["in", name].map(|part| part.encode_utf16().collect()).into();
+            let path = base_nt::dos::FilePath { drive: b'C', parts, must_be_folder: false };
+            files::locate_target(&drives, &path).unwrap()
+        };
+        let link = |place| files::link(&source, place, Default::default());
+        let tell = |name: &str, n| {
+            watch.shared.heard(0, vec![Said::Name(Path::new("in").join(name), CREATED, n, Some(disk.ino()))]);
+        };
+        assert_eq!(link(target("old")), Err(Status::OBJECT_NAME_COLLISION));
+        tell("old", 11);
+        assert!(!watch.shared.lock().watcher.is_ready());
+        let beside = files::beside(&drives, &source, "next").unwrap();
+        for (name, n, place) in [("新名", 12, target("新名")), ("next", 9, beside)] {
+            link(place).unwrap();
+            assert_eq!(std::fs::metadata(root.join("in").join(name)).unwrap().ino(), disk.ino());
+            tell(name, n);
+            tell(name, n);
+            let taken = watch.shared.lock().watcher.take(4096);
+            let text: Vec<u8> = format!("in\\{name}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let mut expected: Vec<_> = [0, 1, text.len() as u32].into_iter().flat_map(u32::to_le_bytes).collect();
+            expected.extend(text);
+            assert_eq!(taken, Some(Taken { status: Status::SUCCESS, bytes: expected }));
+        }
+        drop((watch, source));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Window/watch_rename。用原来的慢流替身扣住真事件，放手前已报改名，放手后只收下一件。
+    #[test]
+    fn a_late_stream_confirms_the_vnode_rename() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = Folder::new("vnode");
+        folder.write("a");
+        let here = folder.0.metadata().unwrap();
+        let watch =
+            Watch::start(folder.0.clone(), (here.dev(), here.ino()), base_nt::notify::FILE_NAME, false, 4096).unwrap();
+        // 记号和被盯目录要在同一个 APFS 卷。其他卷只走原流。
+        if !watch.shared.lock().watcher.can_check_names() {
+            eprintln!("跳过 vnode 改名复测，未取得同卷 APFS 记号或完整名单");
+            return;
+        }
+        assert!(watch._changes.is_some());
+        assert!(wait_for(|| watch.shared.lock().cut.is_some()));
+        let slow = streams::slow::begin_now();
+        folder.rename("a", "b");
+        assert!(wait_for(|| streams::slow::has(&folder.at("b"), RENAMED)));
+        assert!(wait_for(|| watch.shared.lock().watcher.is_ready()));
+        assert_eq!(rest_now(&watch), ["4:a", "5:b"]);
+        assert!(watch.shared.lock().watcher.waiting_for_rename());
+        drop(slow);
+        assert!(wait_for(|| !watch.shared.lock().watcher.waiting_for_rename()));
+        folder.write("c");
+        assert_eq!(until(&watch, &["1"]), ["1:c"]);
+        assert!(rest(&watch).is_empty());
+    }
+
     /// 开始盯以前刚做完的一样也不报（真 Windows 0 / 20）：存盘、删掉、建了又删，这一层的和子文件夹里的
     #[test]
     fn what_was_done_before_is_not_told() {
@@ -936,6 +1700,17 @@ mod tests {
             folder.delete(&format!("in/{i}"));
             assert_eq!(until(&watch, &["2"]), [format!("2:in\\{i}")]);
         }
+    }
+
+    /// Mac 名字里的冒号，报的和列文件夹给的一个写法（ADR 0367）：程序照着这个名字才打得开
+    #[test]
+    fn a_colon_is_told_as_listed() {
+        let folder = Folder::new("colon");
+        let watch = folder.watch("");
+        folder.write("in/3:4");
+        assert_eq!(up_to(&watch, "3:in\\3\u{f022}4"), ["1:in\\3\u{f022}4", "3:in\\3\u{f022}4"]);
+        folder.delete("in/3:4");
+        assert_eq!(up_to(&watch, "2:in\\3\u{f022}4"), ["2:in\\3\u{f022}4"]);
     }
 
     /// 子文件夹里时间是老的：盯以后来的是新的，盯以前刚建的不是（Window/watch_copy_tree、watch_write_tree）
@@ -1671,20 +2446,7 @@ mod tests {
     #[test]
     fn a_pending_watch_counts_as_a_request() {
         let folder = Folder::new("counts");
-        let io = Box::new([0u64; 2]);
-        let request = || Request {
-            io_status_block: io.as_ptr() as u64,
-            buffer: 0,
-            room: 0,
-            event: None,
-            apc: None,
-            value: 0,
-            completion: Arc::default(),
-            file: Weak::new(),
-            thread: 1,
-            told: None,
-            waiting: crate::request::Waiting::new(),
-        };
+        let mut io = [0u64; 2];
         // 别的测试也会挂一小会儿
         let nobody = || {
             let end = Instant::now() + Duration::from_secs(5);
@@ -1694,11 +2456,11 @@ mod tests {
             !crate::request::any_waiting()
         };
         let watch = folder.watch("");
-        watch.ask(request()).unwrap();
+        watch.ask(request(&mut io, Arc::default(), 0)).unwrap();
         assert!(crate::request::any_waiting());
         assert_eq!(watch.cancel(|_| true), 1);
         assert!(nobody(), "取消了");
-        watch.ask(request()).unwrap();
+        watch.ask(request(&mut io, Arc::default(), 0)).unwrap();
         drop(watch);
         assert!(nobody(), "关掉了");
         assert_eq!(io[0], u64::from(Status::NOTIFY_CLEANUP.0));

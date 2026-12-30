@@ -1,0 +1,207 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。schtasks 查询本地任务和指定任务的 XML。
+
+--- a/programs/schtasks/schtasks.c
++++ b/programs/schtasks/schtasks.c
+@@ -40,6 +40,7 @@
+     V_VT(&empty) = VT_EMPTY;
+     hres = ITaskService_Connect(service, empty, empty, empty, empty);
+     if (FAILED(hres)) {
++        ITaskService_Release(service);
+         FIXME("Connect failed: %08lx\n", hres);
+         return NULL;
+     }
+@@ -335,6 +336,173 @@
+     return 0;
+ }
+ 
++/* 微软 schtasks query、IRegisteredTask、ITaskFolder。只读本地任务库（ADR 0368）。
++ * 没有计时服务，下一次运行时间留空；不拿注册时间充数。 */
++static enum { TABLE, LIST, CSV, XML } layout;
++static BOOL header = TRUE;
++
++/* 微软 WriteConsoleW、WriteFile、WideCharToMultiByte。任务名会有中文；
++ * 控制台直接写宽字符，文件和管道按底座的约定写 UTF-8，不依赖 CRT 的默认语言。 */
++static BOOL write_text(const WCHAR *text)
++{
++    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    DWORD mode, written;
++    BOOL console = GetConsoleMode(out, &mode);
++    size_t len = wcslen(text);
++    while (len)
++    {
++        DWORD n = len > 1024 ? 1024 : len;
++        if (len > n && IS_HIGH_SURROGATE(text[n-1])) n--;
++        if (console)
++        {
++            if (!WriteConsoleW(out, text, n, &written, NULL) || !written) return FALSE;
++            n = written;
++        }
++        else
++        {
++            char buf[4096];
++            int bytes = WideCharToMultiByte(CP_UTF8, 0, text, n, buf, sizeof(buf), NULL, NULL);
++            if (!bytes) return FALSE;
++            for (int offset = 0; offset < bytes; offset += written)
++                if (!WriteFile(out, buf+offset, bytes-offset, &written, NULL) || !written) return FALSE;
++        }
++        text += n;
++        len -= n;
++    }
++    return TRUE;
++}
++
++static BOOL task_line(const WCHAR *text, const WCHAR *status)
++{
++    WCHAR pad[67];
++    size_t length, spaces;
++    if (layout == XML) return write_text(text) && write_text(L"\r\n");
++    if (layout == LIST)
++        return write_text(L"TaskName: ") && write_text(text) &&
++               write_text(L"\r\nNext Run Time:\r\nStatus: ") && write_text(status) && write_text(L"\r\n\r\n");
++    if (layout == CSV)
++    {
++        if (header && !write_text(L"\"TaskName\",\"Next Run Time\",\"Status\"\r\n")) return FALSE;
++        return write_text(L"\"") && write_text(text) && write_text(L"\",\"\",\"") &&
++               write_text(status) && write_text(L"\"\r\n");
++    }
++    if (header && !write_text(L"TaskName                                 Next Run Time            Status\r\n")) return FALSE;
++    length = wcslen(text);
++    spaces = length < 40 ? 66-length : 26;
++    for (size_t i = 0; i < spaces; i++) pad[i] = ' ';
++    pad[spaces] = 0;
++    return write_text(text) && write_text(pad) && write_text(status) && write_text(L"\r\n");
++}
++
++static int print_task(IRegisteredTask *task)
++{
++    BSTR text = NULL;
++    TASK_STATE state;
++    const WCHAR *status;
++    BOOL ok;
++
++    if (layout == XML)
++    {
++        if (FAILED(IRegisteredTask_get_Xml(task, &text)) || !text) return 1;
++        ok = task_line(text, NULL);
++        SysFreeString(text);
++        return !ok;
++    }
++    if (FAILED(IRegisteredTask_get_State(task, &state))) return 1;
++    if (FAILED(IRegisteredTask_get_Path(task, &text)) || !text) return 1;
++    switch (state)
++    {
++    case TASK_STATE_DISABLED: status = L"Disabled"; break;
++    case TASK_STATE_QUEUED:   status = L"Queued"; break;
++    case TASK_STATE_READY:    status = L"Ready"; break;
++    case TASK_STATE_RUNNING:  status = L"Running"; break;
++    default:                  status = L"Unknown"; break;
++    }
++    ok = task_line(text, status);
++    header = FALSE;
++    SysFreeString(text);
++    return !ok;
++}
++
++/* 微软 GetTasks、GetFolders 和集合 Item。两种集合都从 1 数。 */
++static int query_folder(ITaskFolder *folder, unsigned int depth)
++{
++    IRegisteredTaskCollection *tasks;
++    ITaskFolderCollection *folders;
++    LONG count;
++    VARIANT index;
++    int ret = 0;
++
++    if (depth > 128) return 1;
++    if (FAILED(ITaskFolder_GetTasks(folder, TASK_ENUM_HIDDEN, &tasks))) return 1;
++    V_VT(&index) = VT_I4;
++    if (FAILED(IRegisteredTaskCollection_get_Count(tasks, &count))) ret = 1;
++    for (LONG i = 0; !ret && i < count; i++)
++    {
++        IRegisteredTask *task;
++        V_I4(&index) = i + 1;
++        if (FAILED(IRegisteredTaskCollection_get_Item(tasks, index, &task))) { ret = 1; break; }
++        ret = print_task(task);
++        IRegisteredTask_Release(task);
++    }
++    IRegisteredTaskCollection_Release(tasks);
++    if (ret || FAILED(ITaskFolder_GetFolders(folder, 0, &folders))) return 1;
++    if (FAILED(ITaskFolderCollection_get_Count(folders, &count))) ret = 1;
++    for (LONG i = 0; !ret && i < count; i++)
++    {
++        ITaskFolder *child;
++        V_I4(&index) = i + 1;
++        if (FAILED(ITaskFolderCollection_get_Item(folders, index, &child))) { ret = 1; break; }
++        ret = query_folder(child, depth + 1);
++        ITaskFolder_Release(child);
++    }
++    ITaskFolderCollection_Release(folders);
++    return ret;
++}
++
++static int query_command(int argc, WCHAR **argv)
++{
++    const WCHAR *name = NULL;
++    BOOL format = FALSE;
++    int ret;
++
++    for (int i = 0; i < argc; i++)
++    {
++        if (!wcsicmp(argv[i], L"/nh")) header = FALSE;
++        else if (!wcsicmp(argv[i], L"/tn") && !name && i + 1 < argc)
++        {
++            name = argv[++i];
++            if (!*name || wcspbrk(name, L"*?\"")) return 1;
++        }
++        else if (!wcsicmp(argv[i], L"/xml") && !format) layout = XML;
++        else if (!wcsicmp(argv[i], L"/fo") && layout != XML && !format && i + 1 < argc)
++        {
++            format = TRUE;
++            ++i;
++            if (!wcsicmp(argv[i], L"csv")) layout = CSV;
++            else if (!wcsicmp(argv[i], L"list")) layout = LIST;
++            else if (wcsicmp(argv[i], L"table")) return 1;
++        }
++        else return 1;
++    }
++    if ((!header && (layout == LIST || layout == XML)) || (layout == XML && !name)) return 1;
++    if (name)
++    {
++        IRegisteredTask *task = get_registered_task(name);
++        if (!task) return 1;
++        ret = print_task(task);
++        IRegisteredTask_Release(task);
++    }
++    else
++    {
++        ITaskFolder *root = get_tasks_root_folder();
++        if (!root) return 1;
++        ret = query_folder(root, 0);
++        ITaskFolder_Release(root);
++    }
++    return ret;
++}
++
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
+     int i, ret = 0;
+@@ -346,7 +514,9 @@
+     CoInitialize(NULL);
+ 
+     if (argc < 2)
+-        FIXME("Print current tasks state\n");
++        ret = query_command(0, NULL);
++    else if (!wcsicmp(argv[1], L"/query"))
++        ret = query_command(argc - 2, argv + 2);
+     else if (!wcsicmp(argv[1], L"/change"))
+         ret = change_command(argc - 2, argv + 2);
+     else if (!wcsicmp(argv[1], L"/create"))
+@@ -354,7 +524,7 @@
+     else if (!wcsicmp(argv[1], L"/delete"))
+         ret = delete_command(argc - 2, argv + 2);
+     else
+-        FIXME("Unsupported command %s\n", debugstr_w(argv[1]));
++        ret = 1;
+ 
+     CoUninitialize();
+     return ret;

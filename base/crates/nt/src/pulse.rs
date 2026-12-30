@@ -29,6 +29,27 @@ impl Pulse {
     fn lock(&self) -> MutexGuard<'_, Account> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    fn register(&self) -> u64 {
+        let mut account = self.lock();
+        account.waiting += 1;
+        account.times
+    }
+    fn unregister(&self) {
+        let mut account = self.lock();
+        account.waiting -= 1;
+        account.left = account.left.min(account.waiting);
+    }
+    fn claim(&self, seen: &mut u64, auto: bool) -> bool {
+        let mut account = self.lock();
+        if account.times == *seen || auto && account.left == 0 {
+            return false;
+        }
+        *seen = account.times;
+        if auto {
+            account.left -= 1;
+        }
+        true
+    }
     /// 脉冲一次。`auto_reset` 的多放行一条，但不超过正等着的
     pub(crate) fn fire(&self, auto_reset: bool) {
         let mut account = self.lock();
@@ -42,6 +63,24 @@ impl Pulse {
     }
 }
 
+/// NtPulseEvent/two_waiters_auto：一直等一个事件时也得登记。事件已经拿在手里，借它用，省一张表（ADR 0333）。
+pub struct One<'a>(&'a Event, u64);
+
+impl<'a> One<'a> {
+    pub fn new(event: &'a Event) -> Self {
+        Self(event, event.pulse_account().register())
+    }
+    pub fn released(&mut self) -> bool {
+        self.0.pulse_account().claim(&mut self.1, self.0.auto_reset())
+    }
+}
+
+impl Drop for One<'_> {
+    fn drop(&mut self) {
+        self.0.pulse_account().unregister();
+    }
+}
+
 /// 一次等待里登记着的事件：等的第几个、哪个事件、登记时它脉冲过几次。丢了就是不等了
 #[derive(Default)]
 pub struct Watch(Vec<(usize, Arc<Event>, u64)>);
@@ -52,11 +91,7 @@ impl Watch {
         Watch(
             events
                 .map(|(index, event)| {
-                    let times = {
-                        let mut account = event.pulse_account().lock();
-                        account.waiting += 1;
-                        account.times
-                    };
+                    let times = event.pulse_account().register();
                     (index, event, times)
                 })
                 .collect(),
@@ -66,15 +101,8 @@ impl Watch {
     /// 别的是不是也行（同时全都要的才用得上：脉冲那一下别的没触发，就还得等，这次脉冲不算了）
     pub fn released(&mut self, mut others_ready: impl FnMut(usize) -> bool) -> Option<usize> {
         for (index, event, seen) in &mut self.0 {
-            {
-                let mut account = event.pulse_account().lock();
-                if account.times == *seen || event.auto_reset() && account.left == 0 {
-                    continue;
-                }
-                *seen = account.times;
-                if event.auto_reset() {
-                    account.left -= 1;
-                }
+            if !event.pulse_account().claim(seen, event.auto_reset()) {
+                continue;
             }
             // 问别的时候不拿着账的锁：那边要锁别的事件
             if others_ready(*index) {
@@ -95,9 +123,7 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         for (_, event, _) in &self.0 {
-            let mut account = event.pulse_account().lock();
-            account.waiting -= 1;
-            account.left = account.left.min(account.waiting);
+            event.pulse_account().unregister();
         }
     }
 }
@@ -108,6 +134,19 @@ mod tests {
 
     fn watch(event: &Arc<Event>) -> Watch {
         Watch::new([(3, Arc::clone(event))].into_iter())
+    }
+
+    #[test]
+    fn a_single_wait_shares_the_same_pulse() {
+        let event = Arc::new(Event::new(true, false));
+        let mut one = One::new(&event);
+        let mut other = watch(&event);
+        event.pulse();
+        assert!(one.released());
+        assert_eq!(other.released(|_| true), None);
+        drop(one);
+        event.pulse();
+        assert_eq!(other.released(|_| true), Some(3));
     }
 
     /// 手动重置的：登记着的每一条都放行，各放行一次；登记以前的脉冲不算（NtPulseEvent/two_waiters_manual）

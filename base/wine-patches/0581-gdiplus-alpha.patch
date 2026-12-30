@@ -1,0 +1,271 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：内存位图上画字、线和椭圆时写透明度
+
+依据：真 Windows gdipalpha、Window/al_dib_or、al_ddb_round、dcmem/bits_*。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -84,7 +84,7 @@
+ static GpStatus draw_driver_string(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
+                                    GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format,
+                                    GDIPCONST GpBrush *brush, GDIPCONST PointF *positions,
+-                                   INT flags, GDIPCONST GpMatrix *matrix);
++                                   INT flags, GDIPCONST GpMatrix *matrix, BOOL from_string);
+ 
+ /* Converts from gdiplus path point type to gdi path point type. */
+ static BYTE convert_path_point_type(BYTE type)
+@@ -571,8 +571,12 @@
+     }
+ }
+ 
++/* 真机 gdipalpha：不透明字的默认和 ClearType 两种画法，字边也写满
++ * 第四字节。显式灰度抗锯齿则保留覆盖率。两种都要遵守 DrawString 的排版框。 */
++enum ink_mode { INK_NORMAL, INK_GRAY, INK_OPAQUE };
++
+ static GpStatus alpha_blend_hdc_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+-    const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt)
++    const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt, enum ink_mode ink)
+ {
+     HDC hdc;
+     HBITMAP hbitmap;
+@@ -610,20 +614,35 @@
+         convert_32bppARGB_to_32bppPARGB(src_width, src_height, temp_bits,
+                                         4 * src_width, src, src_stride);
+ 
+-    SelectObject(hdc, hbitmap);
+-    gdi_alpha_blend(graphics, dst_x, dst_y, src_width, src_height,
+-                    hdc, 0, 0, src_width, src_height);
+-
+-    DeleteObject(hbitmap);
++    if (SelectObject(hdc, hbitmap))
++    {
++        gdi_alpha_blend(graphics, dst_x, dst_y, src_width, src_height,
++                        hdc, 0, 0, src_width, src_height);
++
++        if (ink == INK_OPAQUE)
++        {
++            /* 真机 Window/al_dib_or、al_ddb_round。只把有墨的点的高字节
++             * 置满，颜色仍照原来的覆盖率混合。复用刚才的临时图和裁剪区。 */
++            DWORD *pixel = (DWORD *)temp_bits;
++            SIZE_T i;
++
++            GdiFlush();
++            for (i = 0; i < (SIZE_T)src_width * src_height; i++)
++                pixel[i] = pixel[i] >> 24 ? 0xff000000 : 0;
++            BitBlt(graphics->hdc, dst_x, dst_y, src_width, src_height, hdc, 0, 0, SRCPAINT);
++        }
++    }
+ 
+ done:
++    /* 文档 DeleteObject，先放掉选着这张临时图的 DC。 */
+     DeleteDC(hdc);
++    if (hbitmap) DeleteObject(hbitmap);
+ 
+     return Ok;
+ }
+ 
+ static GpStatus alpha_blend_pixels_hrgn(GpGraphics *graphics, INT dst_x, INT dst_y,
+-    const BYTE *src, INT src_width, INT src_height, INT src_stride, HRGN hregion, PixelFormat fmt)
++    const BYTE *src, INT src_width, INT src_height, INT src_stride, HRGN hregion, PixelFormat fmt, enum ink_mode ink)
+ {
+     GpStatus stat=Ok;
+ 
+@@ -715,13 +734,15 @@
+                 return stat;
+             }
+ 
+-            ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
++            /* Graphics::DrawString 的排版框已选入 DC，不能用图形的裁剪区盖掉。 */
++            if (ink == INK_NORMAL || hrgn)
++                ExtSelectClipRgn(hdc, hrgn, ink == INK_NORMAL ? RGN_COPY : RGN_AND);
+ 
+             DeleteObject(hrgn);
+         }
+ 
+         stat = alpha_blend_hdc_pixels(graphics, dst_x, dst_y, src, src_width,
+-            src_height, src_stride, fmt);
++            src_height, src_stride, fmt, ink);
+ 
+         RestoreDC(hdc, save);
+ 
+@@ -734,7 +755,7 @@
+ static GpStatus alpha_blend_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt)
+ {
+-    return alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height, src_stride, NULL, fmt);
++    return alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height, src_stride, NULL, fmt, INK_NORMAL);
+ }
+ 
+ static ARGB blend_colors(ARGB start, ARGB end, REAL position)
+@@ -3691,6 +3712,41 @@
+     return GdipDrawLine(graphics, pen, (REAL)x1, (REAL)y1, (REAL)x2, (REAL)y2);
+ }
+ 
++/* 真机 gdipalpha 的 ddb_line、ddb_ellipse、ddb_text。照 GetObjectW
++ * 和 dcmem/bits_* 区分兼容位图和 DIB，不动窗口、打印、图像或图元文件。 */
++static BOOL opaque_memory_ink(GpGraphics *graphics, const GpBrush *brush)
++{
++    DIBSECTION dib;
++    HBITMAP bitmap;
++
++    if (graphics->image || graphics->owndc || !graphics->hdc ||
++        graphics->compmode != CompositingModeSourceOver ||
++        brush->bt != BrushTypeSolidColor || ((const GpSolidFill *)brush)->color >> 24 != 255 ||
++        GetObjectType(graphics->hdc) != OBJ_MEMDC)
++        return FALSE;
++
++    if (graphics->alpha_hdc) return TRUE;
++    bitmap = GetCurrentObject(graphics->hdc, OBJ_BITMAP);
++    return bitmap && GetObjectW(bitmap, sizeof(dib), &dib) == sizeof(BITMAP) &&
++           dib.dsBm.bmPlanes == 1 && dib.dsBm.bmBitsPixel == 32;
++}
++
++/* 只借用画路径的这一次。矩形和清屏在同一把 DC 上仍得走原路
++ * （真机 gdipalpha 的 ddb_fill、ddb_clear），不能给整把 DC 开 alpha。 */
++static GpStatus draw_memory_path(GpGraphics *graphics, GpPath *path, GpPen *pen, GpBrush *brush)
++{
++    GpGraphics local;
++
++    if (!graphics->alpha_hdc && opaque_memory_ink(graphics, brush))
++    {
++        local = *graphics;
++        local.alpha_hdc = TRUE;
++        graphics = &local;
++    }
++
++    return pen ? GdipDrawPath(graphics, pen, path) : GdipFillPath(graphics, brush, path);
++}
++
+ GpStatus WINGDIPAPI GdipDrawLines(GpGraphics *graphics, GpPen *pen, GDIPCONST
+     GpPointF *points, INT count)
+ {
+@@ -3710,7 +3766,13 @@
+ 
+     status = GdipAddPathLine2(path, points, count);
+     if (status == Ok)
+-        status = GdipDrawPath(graphics, pen, path);
++    {
++        if (count == 2 && pen->unit == UnitPixel && pen->dash == DashStyleSolid &&
++            pen->startcap == LineCapFlat && pen->endcap == LineCapFlat)
++            status = draw_memory_path(graphics, path, pen, pen->brush);
++        else
++            status = GdipDrawPath(graphics, pen, path);
++    }
+ 
+     GdipDeletePath(path);
+     return status;
+@@ -4481,7 +4543,7 @@
+         stat = GdipAddPathEllipse(path, x, y, width, height);
+ 
+         if (stat == Ok)
+-            stat = GdipFillPath(graphics, brush, path);
++            stat = draw_memory_path(graphics, path, NULL, brush);
+ 
+         GdipDeletePath(path);
+     }
+@@ -4960,7 +5022,7 @@
+                 stat = alpha_blend_pixels_hrgn(graphics, gp_bound_rect.X,
+                     gp_bound_rect.Y, (BYTE*)pixel_data, gp_bound_rect.Width,
+                     gp_bound_rect.Height, gp_bound_rect.Width * 4, hregion,
+-                    PixelFormat32bppARGB);
++                    PixelFormat32bppARGB, INK_NORMAL);
+ 
+             free(pixel_data);
+         }
+@@ -6096,7 +6158,7 @@
+         font_link_get_text_extent_point(info, i, to_draw_length, 0, NULL, &size);
+         stat = draw_driver_string(info->graphics, &info->string[i], to_draw_length,
+             section->font, info->format, args->brush, &position,
+-            DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance, NULL);
++            DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance, NULL, TRUE);
+         position.X += size.cx / args->rel_width;
+         i += to_draw_length;
+         if (stat != Ok || (i - info->index) >= info->length) break;
+@@ -7755,7 +7817,7 @@
+ static GpStatus SOFTWARE_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
+                                         GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format,
+                                         GDIPCONST GpBrush *brush, GDIPCONST PointF *positions,
+-                                        INT flags, GDIPCONST GpMatrix *matrix)
++                                        INT flags, GDIPCONST GpMatrix *matrix, enum ink_mode ink)
+ {
+     static const INT unsupported_flags = ~(DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance);
+     GpStatus stat;
+@@ -7867,6 +7929,17 @@
+         return Ok;
+     }
+ 
++    /* 兼容位图也会经过这里。行距和像素偏移都用 INT，先用宽整数
++     * 检查整块能否装下，以免过大的字框回绕成小缓冲。 */
++    if (max_x <= min_x || max_y <= min_y ||
++        (ULONGLONG)((LONGLONG)max_x - min_x) * ((LONGLONG)max_y - min_y) > INT_MAX / 4)
++    {
++        free(pti);
++        DeleteDC(hdc);
++        DeleteObject(hfont);
++        return OutOfMemory;
++    }
++
+     glyph_mask = calloc(1, max_glyphsize);
+     text_mask = calloc(1, (max_x - min_x) * (max_y - min_y));
+     text_mask_stride = max_x - min_x;
+@@ -7955,8 +8028,8 @@
+     gdi_transform_acquire(graphics);
+ 
+     /* draw the result */
+-    stat = alpha_blend_pixels(graphics, min_x, min_y, pixel_data, pixel_area.Width,
+-        pixel_area.Height, pixel_data_stride, PixelFormat32bppARGB);
++    stat = alpha_blend_pixels_hrgn(graphics, min_x, min_y, pixel_data, pixel_area.Width,
++        pixel_area.Height, pixel_data_stride, NULL, PixelFormat32bppARGB, ink);
+ 
+     gdi_transform_release(graphics);
+ 
+@@ -7968,9 +8041,10 @@
+ static GpStatus draw_driver_string(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
+                                    GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format,
+                                    GDIPCONST GpBrush *brush, GDIPCONST PointF *positions,
+-                                   INT flags, GDIPCONST GpMatrix *matrix)
++                                   INT flags, GDIPCONST GpMatrix *matrix, BOOL from_string)
+ {
+     GpStatus stat = NotImplemented;
++    enum ink_mode ink = INK_NORMAL;
+ 
+     if (length == -1)
+         length = lstrlenW(text);
+@@ -7979,14 +8053,25 @@
+         return METAFILE_DrawDriverString((GpMetafile*)graphics->image, text, length, font,
+             format, brush, positions, flags, matrix);
+ 
+-    if (has_gdi_dc(graphics) && !graphics->alpha_hdc &&
++    /* 真机 gdipalpha 的 text、text_cleartype、text_anti。
++     * DrawDriverString 自己带的坐标和字形编号另算。 */
++    if (from_string && opaque_memory_ink(graphics, brush))
++    {
++        if (graphics->texthint == TextRenderingHintSystemDefault ||
++            graphics->texthint == TextRenderingHintClearTypeGridFit)
++            ink = INK_OPAQUE;
++        else if (graphics->texthint == TextRenderingHintAntiAlias)
++            ink = INK_GRAY;
++    }
++
++    if (ink == INK_NORMAL && has_gdi_dc(graphics) && !graphics->alpha_hdc &&
+         brush->bt == BrushTypeSolidColor &&
+         (((GpSolidFill*)brush)->color & 0xff000000) == 0xff000000)
+         stat = GDI32_GdipDrawDriverString(graphics, text, length, font, format,
+                                           brush, positions, flags, matrix);
+     if (stat == NotImplemented)
+         stat = SOFTWARE_GdipDrawDriverString(graphics, text, length, font, format,
+-                                             brush, positions, flags, matrix);
++                                             brush, positions, flags, matrix, ink);
+     return stat;
+ }
+ 
+@@ -8004,7 +8089,7 @@
+         return InvalidParameter;
+ 
+     return draw_driver_string(graphics, text, length, font, NULL,
+-                              brush, positions, flags, matrix);
++                              brush, positions, flags, matrix, FALSE);
+ }
+ 
+ /*****************************************************************************

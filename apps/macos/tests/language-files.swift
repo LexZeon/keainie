@@ -177,7 +177,7 @@ enum LanguageFilesTests {
     }
 
     /// 已经搬到语言文件的源文件：里面不能再有写死的中文字串（ADR 0213 第 5 条）
-    static let moved = ["DiagnoseReport.swift", "LauncherScale.swift", "OpenWith.swift", "Texts.swift", "main.swift"]
+    static let buildTool = "icon.swift"
 
     static func checkRepository(_ repo: URL) {
         let locales = repo.appendingPathComponent("locales")
@@ -194,6 +194,47 @@ enum LanguageFilesTests {
             }
         }
         checkInfoPlist(repo, locales: Array(bundled.keys))
+        // ADR 0395：补译可按地区命中，不能让原先有的其他语言变成中文。
+        let partial = Texts.readUser(locales.appendingPathComponent("cli"))
+        let keys = Set(zh.keys.filter { $0.hasPrefix("recovery.") })
+        check(partial.count == 28 && keys.count == 27, "补译数目")
+        for (lang, words) in partial {
+            let prefs = [lang + "_XX", "en"]
+            let base = Texts.make(bundled: bundled, user: [:], preferences: prefs)
+            let shown = base.withRecovery(locales, preferences: prefs)
+            check(shown.text("welcome.runtime", []) == base.text("welcome.runtime", []), "其他键不变")
+            for key in keys {
+                check(words[key] == shown.text(key, []), "\(lang) 缺 \(key)")
+            }
+        }
+        let taiwan = ["zh_TW"]
+        let tw = Texts.make(bundled: bundled, user: [:], preferences: taiwan).withRecovery(locales, preferences: taiwan)
+        check(tw.text("recovery.copy", []) == partial["zh-Hant"]?["recovery.copy"], "繁体补译")
+        let prefs = ["fr-CA"]
+        let custom = Texts.make(bundled: bundled, user: ["fr": ["recovery.exit": "x"], "fr-CA": ["recovery.copy": "y"]],
+                                preferences: prefs).withRecovery(locales, preferences: prefs)
+        check(custom.text("recovery.exit", []) == "x" && custom.text("recovery.copy", []) == "y", "自订优先")
+        check(custom.text("recovery.retry", []) == partial["fr"]?["recovery.retry"], "地区缺字用补译")
+        // 真正最长的一句，以及比它还长的从右往左的用户译文。文件名里的占位符、引号原样显示。
+        for words in [zh, en] {
+            guard let longest = words.values.max(by: { $0.utf16.count < $1.utf16.count }) else { continue }
+            let title = String(repeating: "تشغيل ", count: longest.utf16.count)
+            let file = #"100% "%1$@" \ 文档😀.exe"#
+            let more = Texts.make(bundled: bundled, user: ["ar": ["run.title": title + "%@"]], preferences: ["ar-EG"])
+            check(more.text("run.title", [file]) == title + "\u{2068}" + file + "\u{2069}", "长标题里的文件名和方向")
+            let popup = NSPopUpButton()
+            popup.appendChoice(title, value: 96)
+            popup.appendChoice(title, value: 192)
+            popup.selectItem(at: 1)
+            check(popup.numberOfItems == 2 && popup.selectedItem?.representedObject as? Int == 192, "两句翻得一样也保留原值")
+            let button = NSButton(title: title, target: nil, action: nil)
+            button.frame.size.width = 100
+            button.fitTranslation()
+            check(button.frame.width == 100 && button.toolTip == title && button.cell?.lineBreakMode == .byTruncatingTail, "长按钮不挤到旁边")
+            for n in ["0", "1", "2", String(UInt64.max)] {
+                check(Texts.fill(words["scale.percent"] ?? "", [n]) == n + "%", "百分号只展开一次")
+            }
+        }
         // 启动设置里的弹出按钮给 420 宽（main.swift 的 row），名字长了会被截成省略号：每种语言都要放得下。
         // 按钮的边框每版 macOS 不一样（27 上 47，15 上 103），本机过了不算，要看 CI 那台
         for (language, words) in bundled {
@@ -215,7 +256,7 @@ enum LanguageFilesTests {
                 let key = String(source[Range(match.range(at: 1), in: source)!])
                 check(zh[key] != nil, "\(name) 用的键「\(key)」中文语言文件里没有")
             }
-            guard moved.contains(name) else { continue }
+            guard name != buildTool else { continue }
             for line in source.split(separator: "\n") {
                 let code = String(line).trimmingCharacters(in: .whitespaces)
                 // 用户看不到的（比如认 keainie 命令行报错开头的「错误：」）在行尾写明「// 不是界面文字」

@@ -1,0 +1,207 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 CM_Get_Parent、CM_Get_Child、CM_Get_Sibling 和 Ex，题 stubtree.c（B209）。
+
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -4240,6 +4240,112 @@
+     return TRUE;
+ }
+ 
++
++/* 微软 Retrieving Device Relations、DEVPKEY_Device_Parent、DEVPKEY_Device_Children。
++ * 只用环境登记的实例关系。实例号在单独的设备列表销毁后仍由 devinst_table 持有。 */
++static CONFIGRET open_relative(DEVINST *result, DEVINST node, const WCHAR *id)
++{
++    SP_DEVINFO_DATA data = {sizeof(data)};
++    CONFIGRET ret = CR_NO_SUCH_DEVNODE;
++    HDEVINFO set;
++
++    if (!*id || wcslen(id) >= MAX_DEVICE_ID_LEN) return CR_NO_SUCH_DEVNODE;
++    set = SetupDiCreateDeviceInfoList(NULL, NULL);
++    if (set == INVALID_HANDLE_VALUE) return CR_FAILURE;
++    if (SetupDiOpenDeviceInfoW(set, id, NULL, 0, &data) && data.DevInst != node)
++    {
++        *result = data.DevInst;
++        ret = CR_SUCCESS;
++    }
++    SetupDiDestroyDeviceInfoList(set);
++    return ret;
++}
++
++CONFIGRET WINAPI CM_Get_Parent_Ex(DEVINST *result, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    WCHAR id[MAX_DEVICE_ID_LEN];
++    ULONG size = sizeof(id);
++    DEVPROPTYPE type;
++    CONFIGRET ret;
++
++    if (!result) return CR_INVALID_POINTER;
++    if (flags) return CR_INVALID_FLAG;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    ret = CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_Parent, &type, id, &size, 0);
++    if (ret == CR_NO_SUCH_VALUE) return CR_NO_SUCH_DEVNODE;
++    if (ret) return ret;
++    if (type != DEVPROP_TYPE_STRING || size < sizeof(WCHAR) || size % sizeof(WCHAR)
++            || id[size / sizeof(WCHAR) - 1]) return CR_INVALID_DATA;
++    return open_relative(result, node, id);
++}
++
++CONFIGRET WINAPI CM_Get_Parent(DEVINST *result, DEVINST node, ULONG flags)
++{
++    return CM_Get_Parent_Ex(result, node, flags, NULL);
++}
++
++/* CM_Get_Child 取第一个，CM_Get_Sibling 取同一张列表里的下一个。 */
++static CONFIGRET get_child_after(DEVINST *result, DEVINST parent, const WCHAR *after)
++{
++    WCHAR *list, *p;
++    DEVPROPTYPE type;
++    CONFIGRET ret;
++    ULONG size = 0;
++
++    ret = CM_Get_DevNode_PropertyW(parent, &DEVPKEY_Device_Children, &type, NULL, &size, 0);
++    if (ret == CR_NO_SUCH_VALUE || !ret) return CR_NO_SUCH_DEVNODE;
++    if (ret != CR_BUFFER_SMALL) return ret;
++    if (!(list = malloc(size))) return CR_OUT_OF_MEMORY;
++    if (!(ret = CM_Get_DevNode_PropertyW(parent, &DEVPKEY_Device_Children, &type, list, &size, 0)))
++    {
++        ret = CR_INVALID_DATA;
++        if (type == DEVPROP_TYPE_STRING_LIST && size >= 2 * sizeof(WCHAR) && !(size % sizeof(WCHAR))
++                && !list[size / sizeof(WCHAR) - 1] && !list[size / sizeof(WCHAR) - 2])
++        {
++            ret = CR_NO_SUCH_DEVNODE;
++            p = list;
++            if (after)
++            {
++                while (*p && wcsicmp(p, after)) p += wcslen(p) + 1;
++                if (*p) p += wcslen(p) + 1;
++            }
++            if (*p && (!after || wcsicmp(p, after))) ret = open_relative(result, parent, p);
++        }
++    }
++    free(list);
++    return ret;
++}
++
++CONFIGRET WINAPI CM_Get_Child_Ex(DEVINST *result, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    if (!result) return CR_INVALID_POINTER;
++    if (flags) return CR_INVALID_FLAG;
++    if (machine) return CR_MACHINE_UNAVAILABLE;
++    return get_child_after(result, node, NULL);
++}
++
++CONFIGRET WINAPI CM_Get_Child(DEVINST *result, DEVINST node, ULONG flags)
++{
++    return CM_Get_Child_Ex(result, node, flags, NULL);
++}
++
++CONFIGRET WINAPI CM_Get_Sibling_Ex(DEVINST *result, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    WCHAR id[MAX_DEVICE_ID_LEN];
++    DEVINST parent;
++    CONFIGRET ret;
++
++    if (!result) return CR_INVALID_POINTER;
++    if ((ret = CM_Get_Parent_Ex(&parent, node, flags, machine))) return ret;
++    if ((ret = CM_Get_Device_IDW(node, id, ARRAY_SIZE(id), 0))) return ret;
++    return get_child_after(result, parent, id);
++}
++
++CONFIGRET WINAPI CM_Get_Sibling(DEVINST *result, DEVINST node, ULONG flags)
++{
++    return CM_Get_Sibling_Ex(result, node, flags, NULL);
++}
++
+ /***********************************************************************
+  *              SetupDiCallClassInstaller (SETUPAPI.@)
+  */
+--- a/dlls/setupapi/stubs.c
++++ b/dlls/setupapi/stubs.c
+@@ -91,37 +91,6 @@
+ }
+ 
+ /***********************************************************************
+- *             CM_Get_Child  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Child(
+-    PDEVINST pdnDevInst, DEVINST dnDevInst, ULONG ulFlags)
+-{
+-    FIXME("%p 0x%08lx 0x%08lx: stub\n", pdnDevInst, dnDevInst, ulFlags);
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *             CM_Get_Child_Ex  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Child_Ex(
+-    PDEVINST pdnDevInst, DEVINST dnDevInst, ULONG ulFlags, HMACHINE hMachine)
+-{
+-    FIXME("%p 0x%08lx 0x%08lx %p: stub\n", pdnDevInst, dnDevInst, ulFlags, hMachine);
+-    return CR_SUCCESS;
+-}
+-
+-/***********************************************************************
+- *              CM_Get_Parent (SETUPAPI.@)
+- */
+-DWORD WINAPI CM_Get_Parent(PDEVINST pdnDevInst, DEVINST dnDevInst, ULONG ulFlags)
+-{
+-    FIXME("%p 0x%08lx 0x%08lx stub\n", pdnDevInst, dnDevInst, ulFlags);
+-    if(pdnDevInst)
+-        *pdnDevInst = 0;
+-    return CR_NO_SUCH_DEVNODE;
+-}
+-
+-/***********************************************************************
+  *		SetupInitializeFileLogW(SETUPAPI.@)
+  */
+ HSPFILELOG WINAPI SetupInitializeFileLogW(LPCWSTR LogFileName, DWORD Flags)
+@@ -350,26 +319,6 @@
+                                                  PVOID buf, ULONG len, ULONG flags, HMACHINE machine)
+ {
+     FIXME("%p %lu %p %p %lu 0x%08lx %p: stub\n", class, prop, regdatatype, buf, len, flags, machine);
+-    return CR_FAILURE;
+-}
+-
+-/***********************************************************************
+- *             CM_Get_Sibling  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Sibling(
+-    PDEVINST pdnDevInst, DEVINST DevInst, ULONG ulFlags)
+-{
+-    FIXME("%p 0x%08lx 0x%08lx: stub\n", pdnDevInst, DevInst, ulFlags);
+-    return CR_FAILURE;
+-}
+-
+-/***********************************************************************
+- *             CM_Get_Sibling_Ex  (SETUPAPI.@)
+- */
+-CONFIGRET WINAPI CM_Get_Sibling_Ex(
+-    PDEVINST pdnDevInst, DEVINST DevInst, ULONG ulFlags, HMACHINE hMachine)
+-{
+-    FIXME("%p 0x%08lx 0x%08lx %p: stub\n", pdnDevInst, DevInst, ulFlags, hMachine);
+     return CR_FAILURE;
+ }
+ 
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -120,7 +120,7 @@
+ @ stub CM_Get_Next_Res_Des
+ @ stub CM_Get_Next_Res_Des_Ex
+ @ stdcall CM_Get_Parent(ptr long long)
+-@ stub CM_Get_Parent_Ex
++@ stdcall CM_Get_Parent_Ex(ptr long long ptr)
+ @ stub CM_Get_Res_Des_Data
+ @ stub CM_Get_Res_Des_Data_Ex
+ @ stub CM_Get_Res_Des_Data_Size
+--- a/dlls/cfgmgr32/cfgmgr32.spec
++++ b/dlls/cfgmgr32/cfgmgr32.spec
+@@ -111,7 +111,7 @@
+ @ stub CM_Get_Next_Res_Des
+ @ stub CM_Get_Next_Res_Des_Ex
+ @ stdcall CM_Get_Parent(ptr long long) setupapi.CM_Get_Parent
+-@ stub CM_Get_Parent_Ex
++@ stdcall CM_Get_Parent_Ex(ptr long long ptr) setupapi.CM_Get_Parent_Ex
+ @ stub CM_Get_Res_Des_Data
+ @ stub CM_Get_Res_Des_Data_Ex
+ @ stub CM_Get_Res_Des_Data_Size

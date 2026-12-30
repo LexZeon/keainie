@@ -1,0 +1,360 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：裁剪先验局部坐标，分块复制位图并给足末行
+
+据微软 IWICBitmapClipper、CreateBitmapFromSourceRect、CopyPixels 和 wic2
+真机定点色的 88982f8c。见 docs/research/wiccrop.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/clipper.c
++++ b/dlls/windowscodecs/clipper.c
+@@ -95,6 +95,27 @@
+     return ref;
+ }
+ 
++/* 据微软 IWICBitmapClipper::Initialize，来源和选区交付后不再改变。
++ * 只在锁内确认交付，调用方持有裁剪器，离锁后仍能使用这一份来源。 */
++static BOOL clipper_ready(BitmapClipper *clipper)
++{
++    BOOL ready;
++
++    EnterCriticalSection(&clipper->lock);
++    ready = !!clipper->source;
++    LeaveCriticalSection(&clipper->lock);
++    return ready;
++}
++
++/* WICRect 的起点和宽高有符号。先在当前图内判断，不能平移后
++ * 让负起点落回原图，也不能让下一层的矩形右、下界溢出。 */
++static BOOL clipper_contains(UINT width, UINT height, const WICRect *r)
++{
++    return r->X >= 0 && r->Y >= 0 && r->Width > 0 && r->Height > 0 &&
++           (UINT)r->X + r->Width <= min(width, INT_MAX) &&
++           (UINT)r->Y + r->Height <= min(height, INT_MAX);
++}
++
+ static HRESULT WINAPI BitmapClipper_GetSize(IWICBitmapClipper *iface,
+     UINT *width, UINT *height)
+ {
+@@ -105,7 +126,7 @@
+     if (!width || !height)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!clipper_ready(This))
+         return WINCODEC_ERR_WRONGSTATE;
+ 
+     *width = This->rect.Width;
+@@ -123,7 +144,7 @@
+     if (!format)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!clipper_ready(This))
+         return WINCODEC_ERR_WRONGSTATE;
+ 
+     return IWICBitmapSource_GetPixelFormat(This->source, format);
+@@ -139,7 +160,7 @@
+     if (!dpiX || !dpiY)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!clipper_ready(This))
+         return WINCODEC_ERR_WRONGSTATE;
+ 
+     return IWICBitmapSource_GetResolution(This->source, dpiX, dpiY);
+@@ -155,7 +176,7 @@
+     if (!palette)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!clipper_ready(This))
+         return WINCODEC_ERR_WRONGSTATE;
+ 
+     return IWICBitmapSource_CopyPalette(This->source, palette);
+@@ -169,27 +190,21 @@
+ 
+     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(rc), stride, buffer_size, buffer);
+ 
+-    if (!This->source)
++    if (!clipper_ready(This))
+         return WINCODEC_ERR_WRONGSTATE;
+ 
++    if (!buffer) return E_INVALIDARG;
++    rect = This->rect;
+     if (rc)
+     {
+-        rect = *rc;
+-
+-        /* transform to source coordinates */
+-        rect.X += This->rect.X;
+-        rect.Y += This->rect.Y;
+-
+-        if ((rect.X + rect.Width > This->rect.X + This->rect.Width) ||
+-            (rect.Y + rect.Height > This->rect.Y + This->rect.Height))
+-            return E_INVALIDARG;
+-
+-        rc = &rect;
+-    }
+-    else
+-        rc = &This->rect;
++        if (!clipper_contains(rect.Width, rect.Height, rc)) return E_INVALIDARG;
++        rect.X += rc->X;
++        rect.Y += rc->Y;
++        rect.Width = rc->Width;
++        rect.Height = rc->Height;
++    }
+ 
+-    return IWICBitmapSource_CopyPixels(This->source, rc, stride, buffer_size, buffer);
++    return IWICBitmapSource_CopyPixels(This->source, &rect, stride, buffer_size, buffer);
+ }
+ 
+ static HRESULT WINAPI BitmapClipper_Initialize(IWICBitmapClipper *iface,
+@@ -197,35 +212,31 @@
+ {
+     BitmapClipper *This = impl_from_IWICBitmapClipper(iface);
+     UINT width, height;
+-    HRESULT hr = S_OK;
++    WICRect rect;
++    HRESULT hr;
+ 
+     TRACE("(%p,%p,%s)\n", iface, source, debug_wic_rect(rc));
+ 
+-    EnterCriticalSection(&This->lock);
++    if (clipper_ready(This)) return WINCODEC_ERR_WRONGSTATE;
++    if (!source || !rc) return E_INVALIDARG;
++    rect = *rc;
++    hr = IWICBitmapSource_GetSize(source, &width, &height);
++    if (FAILED(hr)) return hr;
++    if (!clipper_contains(width, height, &rect)) return E_INVALIDARG;
+ 
++    /* GetSize、AddRef 都能重入。只保留先交付的一份，锁外还多取的引用。 */
++    IWICBitmapSource_AddRef(source);
++    EnterCriticalSection(&This->lock);
+     if (This->source)
+     {
+-        hr = WINCODEC_ERR_WRONGSTATE;
+-        goto end;
++        LeaveCriticalSection(&This->lock);
++        IWICBitmapSource_Release(source);
++        return WINCODEC_ERR_WRONGSTATE;
+     }
+-
+-    hr = IWICBitmapSource_GetSize(source, &width, &height);
+-    if (FAILED(hr)) goto end;
+-
+-    if  ((rc->X + rc->Width > width) || (rc->Y + rc->Height > height))
+-    {
+-        hr = E_INVALIDARG;
+-        goto end;
+-    }
+-
+-    This->rect = *rc;
++    This->rect = rect;
+     This->source = source;
+-    IWICBitmapSource_AddRef(This->source);
+-
+-end:
+     LeaveCriticalSection(&This->lock);
+-
+-    return hr;
++    return S_OK;
+ }
+ 
+ static const IWICBitmapClipperVtbl BitmapClipper_Vtbl = {
+--- a/dlls/windowscodecs/imgfactory.c
++++ b/dlls/windowscodecs/imgfactory.c
+@@ -17,7 +17,6 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
+-#include <assert.h>
+ #include <stdarg.h>
+ 
+ #define COBJMACROS
+@@ -497,23 +496,19 @@
+     return BitmapImpl_Create(uiWidth, uiHeight, 0, 0, NULL, 0, pixelFormat, option, ppIBitmap);
+ }
+ 
+-static HRESULT create_bitmap_from_source_rect(IWICBitmapSource *piBitmapSource, const WICRect *rect,
+-    WICBitmapCreateCacheOption option, IWICBitmap **ppIBitmap)
++static HRESULT create_bitmap_from_source_rect(IWICBitmapSource *piBitmapSource, UINT x, UINT y,
++    UINT width, UINT height, WICBitmapCreateCacheOption option, IWICBitmap **ppIBitmap)
+ {
+     IWICBitmap *result;
+-    IWICBitmapLock *lock;
+     IWICPalette *palette;
+-    UINT width, height;
++    UINT src_width, src_height;
+     WICPixelFormatGUID pixelformat = {0};
+     HRESULT hr;
+-    WICRect rc;
+     double dpix, dpiy;
+     IWICComponentInfo *info;
+     IWICPixelFormatInfo2 *formatinfo;
+     WICPixelFormatNumericRepresentation format_type;
+ 
+-    assert(!rect || option == WICBitmapCacheOnLoad);
+-
+     if (!piBitmapSource || !ppIBitmap)
+         return E_INVALIDARG;
+ 
+@@ -524,21 +519,19 @@
+         return S_OK;
+     }
+ 
+-    hr = IWICBitmapSource_GetSize(piBitmapSource, &width, &height);
++    hr = IWICBitmapSource_GetSize(piBitmapSource, &src_width, &src_height);
++    if (FAILED(hr)) return hr;
+ 
+-    if (SUCCEEDED(hr) && rect)
+-    {
+-        if (rect->X >= width || rect->Y >= height || rect->Width == 0 || rect->Height == 0)
+-            return E_INVALIDARG;
++    /* CreateBitmapFromSourceRect 的输入为 UINT。先按原图截短，
++     * 再检查交给 CopyPixels 的 WICRect 能否表示。 */
++    if (x >= src_width || y >= src_height || !width || !height) return E_INVALIDARG;
++    width = min(width, src_width - x);
++    height = min(height, src_height - y);
++    if (x + width > INT_MAX || y + height > INT_MAX) return E_INVALIDARG;
+ 
+-        width = min(width - rect->X, rect->Width);
+-        height = min(height - rect->Y, rect->Height);
+-    }
++    hr = IWICBitmapSource_GetPixelFormat(piBitmapSource, &pixelformat);
+ 
+     if (SUCCEEDED(hr))
+-        hr = IWICBitmapSource_GetPixelFormat(piBitmapSource, &pixelformat);
+-
+-    if (SUCCEEDED(hr))
+         hr = CreateComponentInfo(&pixelformat, &info);
+ 
+     if (SUCCEEDED(hr))
+@@ -560,34 +553,8 @@
+ 
+     if (SUCCEEDED(hr))
+     {
+-        hr = IWICBitmap_Lock(result, NULL, WICBitmapLockWrite, &lock);
+-        if (SUCCEEDED(hr))
+-        {
+-            UINT stride, buffersize;
+-            BYTE *buffer;
+-
+-            if (rect)
+-            {
+-                rc.X = rect->X;
+-                rc.Y = rect->Y;
+-            }
+-            else
+-                rc.X = rc.Y = 0;
+-            rc.Width = width;
+-            rc.Height = height;
+-
+-            hr = IWICBitmapLock_GetStride(lock, &stride);
+-
+-            if (SUCCEEDED(hr))
+-                hr = IWICBitmapLock_GetDataPointer(lock, &buffersize, &buffer);
+-
+-            if (SUCCEEDED(hr))
+-                hr = IWICBitmapSource_CopyPixels(piBitmapSource, &rc, stride,
+-                    buffersize, buffer);
++        hr = bitmap_fill_from_source(result, piBitmapSource, x, y);
+ 
+-            IWICBitmapLock_Release(lock);
+-        }
+-
+         if (SUCCEEDED(hr) && (format_type == WICPixelFormatNumericRepresentationUnspecified ||
+                               format_type == WICPixelFormatNumericRepresentationIndexed))
+         {
+@@ -631,24 +598,18 @@
+ {
+     TRACE("(%p,%p,%u,%p)\n", iface, piBitmapSource, option, ppIBitmap);
+ 
+-    return create_bitmap_from_source_rect(piBitmapSource, NULL, option, ppIBitmap);
++    return create_bitmap_from_source_rect(piBitmapSource, 0, 0, UINT_MAX, UINT_MAX, option, ppIBitmap);
+ }
+ 
+ static HRESULT WINAPI ImagingFactory_CreateBitmapFromSourceRect(IWICImagingFactory2 *iface,
+     IWICBitmapSource *piBitmapSource, UINT x, UINT y, UINT width, UINT height,
+     IWICBitmap **ppIBitmap)
+ {
+-    WICRect rect;
+-
+     TRACE("(%p,%p,%u,%u,%u,%u,%p)\n", iface, piBitmapSource, x, y, width,
+         height, ppIBitmap);
+ 
+-    rect.X = x;
+-    rect.Y = y;
+-    rect.Width = width;
+-    rect.Height = height;
+-
+-    return create_bitmap_from_source_rect(piBitmapSource, &rect, WICBitmapCacheOnLoad, ppIBitmap);
++    return create_bitmap_from_source_rect(piBitmapSource, x, y, width, height,
++            WICBitmapCacheOnLoad, ppIBitmap);
+ }
+ 
+ static HRESULT WINAPI ImagingFactory_CreateBitmapFromMemory(IWICImagingFactory2 *iface,
+--- a/dlls/windowscodecs/bitmap.c
++++ b/dlls/windowscodecs/bitmap.c
+@@ -478,7 +478,52 @@
+     BitmapImpl_SetPalette,
+     BitmapImpl_SetResolution
+ };
++
++/* 据微软 CreateBitmapFromSourceRect、IWICBitmapSource::CopyPixels，按从上到下
++ * 的矩形复制。只用于工厂刚创建、还没交付的自有位图，调用来源时不用锁图。
++ * BitmapImpl_Create 已核过行距乘高度。wic2 的定点色等要求末行也给足行距，
++ * 这里可用整份分配，不能按 GetDataPointer 的有效范围扣掉末行填充。 */
++HRESULT bitmap_fill_from_source(IWICBitmap *dest, IWICBitmapSource *source, UINT x, UINT y)
++{
++    BitmapImpl *bitmap = impl_from_IWICBitmap(dest);
++    const UINT limit = 1024 * 1024;
++    UINT rows = max(1, limit / bitmap->stride), row, col;
++    UINT columns = 8 * (limit / bitmap->bpp);
++    WICRect part;
++    HRESULT hr;
+ 
++    for (row = 0; row < bitmap->height; row += part.Height)
++    {
++        BYTE *data = bitmap->data + row * bitmap->stride;
++
++        part.Y = y + row;
++        part.Height = min(rows, bitmap->height - row);
++        /* 自定义格式若连八个像素也放不下，仍按完整单行取，保证前进。 */
++        if (bitmap->stride <= limit || !columns)
++        {
++            part.X = x;
++            part.Width = bitmap->width;
++            hr = IWICBitmapSource_CopyPixels(source, &part, bitmap->stride,
++                    part.Height * bitmap->stride, data);
++            if (FAILED(hr)) return hr;
++            continue;
++        }
++
++        /* 单行也放不下时，每段取八个像素的整数倍，低位深图只在末段补位。 */
++        for (col = 0; col < bitmap->width; col += part.Width)
++        {
++            UINT bytes;
++
++            part.X = x + col;
++            part.Width = min(columns, bitmap->width - col);
++            bytes = (part.Width * bitmap->bpp + 7) / 8;
++            hr = IWICBitmapSource_CopyPixels(source, &part, bytes, bytes, data + col * bitmap->bpp / 8);
++            if (FAILED(hr)) return hr;
++        }
++    }
++    return S_OK;
++}
++
+ /* IWICBitmapSource::CopyPixels 读矩形。转换器持有源引用，仅本模块自有、
+  * 按整字节存放且和目标无重叠的像素可以直接读。映射视图仍走复制路径。 */
+ const BYTE *bitmap_read_rows(IWICBitmapSource *source, const WICRect *rc, UINT bits,
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -157,6 +157,7 @@
+ extern HRESULT DdsDecoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT DdsEncoder_CreateInstance(REFIID iid, void** ppv);
+ 
++extern HRESULT bitmap_fill_from_source(IWICBitmap *dest, IWICBitmapSource *source, UINT x, UINT y);
+ extern const BYTE *bitmap_read_rows(IWICBitmapSource *source, const WICRect *rc, UINT bits,
+         const BYTE *dst, UINT size, UINT *stride);
+ extern HRESULT BitmapImpl_Create(UINT uiWidth, UINT uiHeight,

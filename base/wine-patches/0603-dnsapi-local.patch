@@ -1,0 +1,87 @@
+From: Keainie contributors
+Subject: [PATCH] dnsapi: 本地环回记录和只查本地的选项
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+--- a/dlls/dnsapi/query.c
++++ b/dlls/dnsapi/query.c
+@@ -175,12 +175,46 @@
+     DWORD len = sizeof(answer);
+     struct query_params query_params = { name, type, options, answer, &len };
+     const char *end;
++    size_t namelen;
+ 
+     TRACE( "(%s, %s, %#lx, %p, %p, %p)\n", debugstr_a(name), debugstr_type( type ),
+            options, servers, result, reserved );
+ 
+     if (!name || !result)
+         return ERROR_INVALID_PARAMETER;
++
++    /* RFC 6761 §6.3：localhost 由本机答，其他类型给空答案。
++     * DnsQuery_W 的 Unicode 转换和普通记录共用，不把本地名字送去解析器。 */
++    namelen = strlen( name );
++    if (namelen && name[namelen - 1] == '.') namelen--;
++    if (namelen >= 9 && (namelen == 9 || name[namelen - 10] == '.') &&
++        !strnicmp( name + namelen - 9, "localhost", 9 ))
++    {
++        DNS_RECORDA *r;
++        if (type != DNS_TYPE_A && type != DNS_TYPE_AAAA) return DNS_INFO_NO_RECORDS;
++        if (!(r = calloc( 1, sizeof(*r) ))) return ERROR_NOT_ENOUGH_MEMORY;
++        if (!(r->pName = strdup( name )))
++        {
++            free( r );
++            return ERROR_NOT_ENOUGH_MEMORY;
++        }
++        r->wType = type;
++        r->Flags.S.Section = DnsSectionAnswer;
++        r->Flags.S.CharSet = DnsCharSetUtf8;
++        if (type == DNS_TYPE_A)
++        {
++            static const BYTE loop[] = {127, 0, 0, 1};
++            memcpy( &r->Data.A, loop, sizeof(loop) );
++            r->wDataLength = sizeof(r->Data.A);
++        }
++        else
++        {
++            ((BYTE *)&r->Data.AAAA)[15] = 1;
++            r->wDataLength = sizeof(r->Data.AAAA);
++        }
++        *result = r;
++        return ERROR_SUCCESS;
++    }
+ 
+     if (type == DNS_TYPE_A)
+     {
+@@ -218,6 +252,9 @@
+             return ERROR_SUCCESS;
+         }
+     }
++
++    /* DNS Constants：NO_WIRE_QUERY 只查本地缓存，不能退到 DNS 或 NetBIOS。 */
++    if (options & DNS_QUERY_NO_WIRE_QUERY) return DNS_INFO_NO_RECORDS;
+ 
+     if ((ret = RESOLV_CALL( set_serverlist, servers ))) return ret;
+ 
+--- a/dlls/dnsapi/record.c
++++ b/dlls/dnsapi/record.c
+@@ -504,7 +504,19 @@
+ 
+     TRACE( "(%p,%d,%d)\n", src, in, out );
+ 
+-    size = FIELD_OFFSET(DNS_RECORD, Data) + src->wDataLength;
++    /* DNS_SRV_DATA、DNS_PTR_DATA、DNS_MX_DATA：名字由指针指向，下文单独转换。
++     * wDataLength 可以把名字也计入，不能从结构后面再复制一遍。 */
++    switch (src->wType)
++    {
++    case DNS_TYPE_SRV: size = sizeof(src->Data.SRV); break;
++    case DNS_TYPE_CNAME:
++    case DNS_TYPE_PTR:
++    case DNS_TYPE_NS: size = sizeof(src->Data.PTR); break;
++    case DNS_TYPE_MX: size = sizeof(src->Data.MX); break;
++    case DNS_TYPE_SOA: size = sizeof(src->Data.SOA); break;
++    default: size = src->wDataLength; break;
++    }
++    size += FIELD_OFFSET(DNS_RECORD, Data);
+     dst = malloc( size );
+     if (!dst) return NULL;
+ 

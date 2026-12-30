@@ -1,0 +1,134 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：剪贴板回调销毁编辑框后的通知
+
+依据真 Windows 2025 edit/around 的 cut destroy、paste destroy 和
+Window/clip_left_open。打开窗口销毁时已经关了剪贴板，回来不再关，
+也不改字。按控件版本和操作通知父窗口。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -3396,7 +3396,18 @@
+ 	/* Its owner may only now have to come up with it */
+ 	open = OpenClipboard(es->hwndSelf);
+ 	hsrc = open ? GetClipboardData(CF_UNICODETEXT) : 0;
+-	if (EDIT_ComeBack(es) && hsrc && (src = GlobalLock(hsrc))) {
++	/* 真机 edit/around 的 paste destroy：延迟交字时销毁了编辑框，
++	 * 只有单行框还通知父窗口。Window/clip_left_open：销毁时已经关了。 */
++	if (!EDIT_ComeBack(es))
++	{
++		if (open && !(es->style & ES_MULTILINE))
++		{
++			notify_parent(es, EN_UPDATE);
++			notify_parent(es, EN_CHANGE);
++		}
++		return;
++	}
++	if (hsrc && (src = GlobalLock(hsrc))) {
+                 len = lstrlenW(src);
+ 		/* Protect single-line edit against pasting new line character */
+ 		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
+@@ -3417,7 +3428,7 @@
+ 	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
+ 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+ 	HeapFree(GetProcessHeap(), 0, text);
+-	if (open && (es->style & ES_MULTILINE)) NtUserCloseClipboard();
++	if (open && !es->gone && (es->style & ES_MULTILINE)) NtUserCloseClipboard();
+ }
+ 
+ 
+@@ -3426,7 +3437,7 @@
+  *	WM_COPY
+  *
+  */
+-static BOOL EDIT_WM_Copy(EDITSTATE *es)
++static BOOL EDIT_WM_Copy(EDITSTATE *es, BOOL cut)
+ {
+ 	UINT s = min(es->selection_start, es->selection_end);
+ 	UINT len = max(es->selection_start, es->selection_end) - s;
+@@ -3451,6 +3462,17 @@
+ 			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
+ 		}
+ 	}
++	else
++	{
++		/* 真机 edit/around：第五版剪切中途销毁仍报原控件号。
++		 * 多行沿用 32 位答卷，64 位真机会崩溃。 */
++		if (cut)
++		{
++			notify_parent(es, EN_UPDATE);
++			notify_parent(es, EN_CHANGE);
++		}
++		return FALSE;
++	}
+ 	NtUserCloseClipboard();
+ 	return ret;
+ }
+@@ -3479,7 +3501,7 @@
+ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ {
+ 	/* What did not get to the clipboard stays (keainie tools/nt-answers/edit/around.c) */
+-	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es)) EDIT_WM_Clear(es);
++	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es, TRUE)) EDIT_WM_Clear(es);
+ }
+ 
+ 
+@@ -3847,7 +3869,7 @@
+ 			if (!(es->style & ES_READONLY))
+ 				EDIT_WM_Paste(es);
+ 		} else if (control)
+-			EDIT_WM_Copy(es);
++			EDIT_WM_Copy(es, FALSE);
+ 		break;
+ 	case VK_RETURN:
+ 	    /* If the edit doesn't want the return send a message to the default object */
+@@ -5247,7 +5269,7 @@
+ 		break;
+ 
+ 	case WM_COPY:
+-		EDIT_WM_Copy(es);
++		EDIT_WM_Copy(es, FALSE);
+ 		break;
+ 
+ 	case WM_CREATE:
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -3164,7 +3164,19 @@
+ 	/* Its owner may only now have to come up with it */
+ 	open = OpenClipboard(es->hwndSelf);
+ 	hsrc = open ? GetClipboardData(CF_UNICODETEXT) : 0;
+-	if (EDIT_ComeBack(es) && hsrc && (src = GlobalLock(hsrc))) {
++	/* 真机 edit/around 的 paste destroy：延迟交字时销毁了编辑框，
++	 * 只有单行框还通知父窗口。Window/clip_left_open：销毁时已经关了。 */
++	if (!EDIT_ComeBack(es))
++	{
++		if (open && !(es->style & ES_MULTILINE))
++		{
++			/* 第六版这两条通知的控件号都为零。 */
++			SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_UPDATE), (LPARAM)es->hwndSelf);
++			SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_CHANGE), (LPARAM)es->hwndSelf);
++		}
++		return;
++	}
++	if (hsrc && (src = GlobalLock(hsrc))) {
+                 len = lstrlenW(src);
+ 		/* Protect single-line edit against pasting new line character */
+ 		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
+@@ -3185,7 +3197,7 @@
+ 	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
+ 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+ 	Free(text);
+-	if (open && (es->style & ES_MULTILINE)) CloseClipboard();
++	if (open && !es->gone && (es->style & ES_MULTILINE)) CloseClipboard();
+ }
+ 
+ 
+@@ -3219,6 +3231,8 @@
+ 			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
+ 		}
+ 	}
++	/* 真机 edit/around 的 cut destroy：第六版不再通知，也不再关。 */
++	else return FALSE;
+ 	CloseClipboard();
+ 	return ret;
+ }

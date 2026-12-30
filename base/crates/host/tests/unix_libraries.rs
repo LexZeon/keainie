@@ -328,3 +328,12 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// ADR 0266。还没换过非 ASCII 的字，装替身本身不用 CoreFoundation。
+#[test]
+fn stand_in_does_not_link_the_normalizer() -> Result<(), String> {
+    let path = Path::new(env!("OUT_DIR")).join("ntdll.so");
+    let needs = base_host::unix_libraries::needs(&path)?;
+    assert!(!needs.libraries.iter().any(|name| name.contains("CoreFoundation")), "{needs:?}");
+    Ok(())
+}

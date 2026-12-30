@@ -1,0 +1,100 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi：用同一进程的合成表面句柄绑定交换链
+
+License: LGPL-2.1-or-later
+---
+--- a/src/dxgi/composition.hpp
++++ b/src/dxgi/composition.hpp
+@@ -35,6 +35,9 @@
+   std::shared_ptr<Buffers> buffers_;
+   Front front_;
+   UINT count_ = 0;
++  HMODULE dcomp_ = nullptr;
++  using Bind = HRESULT (WINAPI *)(HANDLE, IDXGISwapChain1 *);
++  Bind bind_ = nullptr;
+ 
+   HRESULT allocate(const DXGI_SWAP_CHAIN_DESC1 &desc, ID3D11Texture2D **out) {
+     D3D11_TEXTURE2D_DESC t = {};
+@@ -85,6 +88,39 @@
+       if (SUCCEEDED(hr)) *out = chain.release();
+       return hr;
+     } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
++  }
++
++  // dcomp 0313 用私有引用保存关联。公开引用归零就解开，已经提交的快照单独留着链。
++  static HRESULT createBound(IDXGIFactory2 *parent, IUnknown *device, HANDLE handle,
++      const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **out) {
++    if (!out) return DXGI_ERROR_INVALID_CALL;
++    *out = nullptr;
++    if (!handle) return DXGI_ERROR_INVALID_CALL;
++    IDXGISwapChain1 *base;
++    HRESULT hr = create(parent,device,desc,output,&base);
++    if (FAILED(hr)) return hr;
++    auto chain = static_cast<CompositionChain *>(base);
++    HMODULE module;
++    if (!GetModuleHandleExW(0,L"dcomp.dll",&module)) { base->Release(); return DXGI_ERROR_UNSUPPORTED; }
++    auto bind = reinterpret_cast<Bind>(GetProcAddress(module,"__wine_dcomp_bind"));
++    hr = bind ? bind(handle,base) : DXGI_ERROR_UNSUPPORTED;
++    if (FAILED(hr)) { FreeLibrary(module); base->Release(); return hr; }
++    chain->dcomp_ = module;
++    chain->bind_ = bind;
++    *out = base;
++    return S_OK;
++  }
++
++  ULONG STDMETHODCALLTYPE Release() final {
++    AddRefPrivate();
++    ULONG refs = MTLDXGIObject<IDXGISwapChain1>::Release();
++    if (!refs && bind_) {
++      bind_(nullptr,this);
++      bind_ = nullptr;
++      FreeLibrary(dcomp_);
++    }
++    ReleasePrivate();
++    return refs;
+   }
+ 
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) final {
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -34,6 +34,28 @@
+ class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {
+ 
+ public:
++  // Learn：IDXGIFactoryMedia，dcomp 的 handle 和 wincomp 的 surface。
++  // 同一个工厂的另一张方法表，IUnknown 和引用计数仍用原来的。
++  class Media final : public IDXGIFactoryMedia {
++    MTLDXGIFactory *factory_;
++  public:
++    explicit Media(MTLDXGIFactory *parent) : factory_(parent) {}
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) final {
++      return factory_->QueryInterface(id, out);
++    }
++    ULONG STDMETHODCALLTYPE AddRef() final { return factory_->AddRef(); }
++    ULONG STDMETHODCALLTYPE Release() final { return factory_->Release(); }
++    HRESULT STDMETHODCALLTYPE CreateSwapChainForCompositionSurfaceHandle(IUnknown *device, HANDLE handle,
++        const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **out) final {
++      return CompositionChain::createBound(factory_, device, handle, desc, output, out);
++    }
++    HRESULT STDMETHODCALLTYPE CreateDecodeSwapChainForCompositionSurfaceHandle(IUnknown *, HANDLE,
++        DXGI_DECODE_SWAP_CHAIN_DESC *, IDXGIResource *, IDXGIOutput *, IDXGIDecodeSwapChain **out) final {
++      if (out) *out = nullptr;
++      return E_NOTIMPL;
++    }
++  } media_{this};
++
+   MTLDXGIFactory(UINT Flags) : flags_(Flags) {};
+ 
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
+@@ -49,6 +71,11 @@
+         riid == __uuidof(IDXGIFactory4) || riid == __uuidof(IDXGIFactory5) ||
+         riid == __uuidof(IDXGIFactory6) || riid == __uuidof(IDXGIFactory7)) {
+       *ppvObject = ref(this);
++      return S_OK;
++    }
++
++    if (riid == __uuidof(IDXGIFactoryMedia)) {
++      *ppvObject = ref(&media_);
+       return S_OK;
+     }
+ 

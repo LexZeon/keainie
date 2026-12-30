@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32_v6：隐藏的单行编辑框打字时保留横向位置
+
+据真 Windows 2025 edit/hidden 的 single_auto，自己或父窗藏着时，
+第六版在空选区打字不跟滚。第五版和显式选字、滚动照旧。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -2540,7 +2540,8 @@
+ enum change_way
+ {
+ 	CHANGE_SET,		/* WM_SETTEXT: no limits, nobody is told and EM_UNDO forgets */
+-	CHANGE_TYPED,		/* WM_CHAR, the input method and what only takes text out */
++	CHANGE_TYPED,		/* 输入法、换行、制表和删字 */
++	CHANGE_CHAR,		/* WM_CHAR 的普通字符 */
+ 	CHANGE_PASTED,		/* WM_PASTE */
+ 	CHANGE_SENT		/* EM_REPLACESEL */
+ };
+@@ -2586,7 +2587,7 @@
+ enum change_step
+ {
+ 	STEP_EDIT,         /* 单行编辑或多行删字 */
+-	STEP_SENT,         /* 单行 EM_REPLACESEL */
++	STEP_SCROLL_IF_VISIBLE, /* 单行框可见时才跟滚 */
+ 	STEP_INSERT,
+ 	STEP_TRUNCATED,
+ 	STEP_ROLLBACK
+@@ -2617,8 +2618,9 @@
+ 			InvalidateRgn(es->hwndSelf, hrgn, TRUE);
+ 		else
+ 			InvalidateRect(es->hwndSelf, NULL, TRUE);
+-		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
+-		if (step != STEP_SENT || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
++		/* 真机 edit/hidden 的 v6 single_auto：自己或父窗藏着时，
++		 * replace、append、type 都保留原点。显式滚动仍由消息自己处理。 */
++		if (step != STEP_SCROLL_IF_VISIBLE || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+@@ -2994,7 +2996,13 @@
+ 			if (!ret && way == CHANGE_PASTED && put) EDIT_PasteAfterDestroy(es);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl)))
+-			ret = EDIT_Changed(es, 0, way == CHANGE_SENT ? STEP_SENT : STEP_EDIT);
++		{
++			/* hidden 的 type 是未获焦、空选区插字。通知前后都隐藏才推迟，
++			 * 回调中才藏起的仍照旧。每次插字单独判断，不改撤销记录。 */
++			BOOL hidden_char = way == CHANGE_CHAR && !cut && !(es->flags & EF_FOCUSED) &&
++			                   !IsWindowVisible(es->hwndSelf);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT || hidden_char ? STEP_SCROLL_IF_VISIBLE : STEP_EDIT);
++		}
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else Free(before);
+@@ -3468,7 +3476,7 @@
+ 			break;
+ 
+ 		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
+-			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, CHANGE_TYPED);
++			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, CHANGE_CHAR);
+ 		break;
+ 	}
+     return 1;

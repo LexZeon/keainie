@@ -1,0 +1,153 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 处理器组和 NUMA，题 stubcpu.c（B209）。
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1138,9 +1138,20 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetProcessGroupAffinity( HANDLE process, USHORT *count, USHORT *array )
+ {
+-    FIXME( "(%p,%p,%p): stub\n", process, count, array );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    /* 微软 GetProcessGroupAffinity 按元素报长度。真机 NtQueryInformationProcess/group、
++     * group_zero 第 47 类按字节报，先让底座核对句柄和权限。 */
++    ULONG len = 0;
++    NTSTATUS status;
++
++    if (!count || (*count && !array))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    status = NtQueryInformationProcess( process, ProcessGroupInformation, array,
++                                        *count * sizeof(*array), &len );
++    if (!status || status == STATUS_BUFFER_TOO_SMALL) *count = len / sizeof(*array);
++    return set_ntstatus( status );
+ }
+ 
+ 
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -1578,13 +1578,28 @@
+ }
+ 
+ 
++/* 微软 GetLogicalProcessorInformationEx、NUMA_NODE_RELATIONSHIP。
++ * 底座 topology.rs 只有一个节点，和枚举处理器共用同一份拓扑。 */
++static BOOL read_numa_node( NUMA_NODE_RELATIONSHIP *node )
++{
++    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX info;
++    DWORD size = sizeof(info);
++
++    if (!GetLogicalProcessorInformationEx( RelationNumaNode, &info, &size )) return FALSE;
++    *node = info.NumaNode;
++    return TRUE;
++}
++
+ /**********************************************************************
+  *             GetNumaHighestNodeNumber   (kernelbase.@)
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaHighestNodeNumber( ULONG *node )
+ {
+-    FIXME( "semi-stub: %p\n", node );
+-    *node = 0;
++    /* 微软 GetNumaHighestNodeNumber 返回最大编号。 */
++    NUMA_NODE_RELATIONSHIP data;
++
++    if (!read_numa_node( &data )) return FALSE;
++    *node = data.NodeNumber;
+     return TRUE;
+ }
+ 
+@@ -1594,9 +1609,17 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaNodeProcessorMaskEx( USHORT node, GROUP_AFFINITY *mask )
+ {
+-    FIXME( "stub: %hu %p\n", node, mask );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    /* 微软 GetNumaNodeProcessorMaskEx 返回节点主组的掩码。 */
++    NUMA_NODE_RELATIONSHIP data;
++
++    if (!read_numa_node( &data )) return FALSE;
++    if (node != data.NodeNumber)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *mask = data.GroupMask;
++    return TRUE;
+ }
+ 
+ 
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -763,9 +763,12 @@
+  */
+ BOOL WINAPI GetNumaNodeProcessorMask(UCHAR node, PULONGLONG mask)
+ {
+-    FIXME("(%c %p): stub\n", node, mask);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    /* 微软 GetNumaNodeProcessorMask 只报调用线程所在组，底座只有一组。 */
++    GROUP_AFFINITY group;
++
++    if (!GetNumaNodeProcessorMaskEx(node, &group)) return FALSE;
++    *mask = group.Mask;
++    return TRUE;
+ }
+ 
+ /**********************************************************************
+@@ -773,9 +776,8 @@
+  */
+ BOOL WINAPI GetNumaAvailableMemoryNode(UCHAR node, PULONGLONG available_bytes)
+ {
+-    FIXME("(%c %p): stub\n", node, available_bytes);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    /* 微软 GetNumaAvailableMemoryNode 和 Ex 版只有节点号宽度不同。 */
++    return GetNumaAvailableMemoryNodeEx(node, available_bytes);
+ }
+ 
+ /**********************************************************************
+@@ -783,9 +785,17 @@
+  */
+ BOOL WINAPI GetNumaAvailableMemoryNodeEx(USHORT node, PULONGLONG available_bytes)
+ {
+-    FIXME("(%hu %p): stub\n", node, available_bytes);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    /* 微软 GetNumaAvailableMemoryNodeEx、MEMORYSTATUSEX：单节点包括待机页。 */
++    MEMORYSTATUSEX status = {sizeof(status)};
++
++    if (node)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!GlobalMemoryStatusEx(&status)) return FALSE;
++    *available_bytes = status.ullAvailPhys;
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+@@ -811,8 +821,16 @@
+  */
+ BOOL WINAPI GetNumaProcessorNodeEx(PPROCESSOR_NUMBER processor, PUSHORT node_number)
+ {
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    /* 微软 GetNumaProcessorNodeEx：处理器不存在时节点号是 MAXUSHORT。
++     * 和 GetNumaProcessorNode 共用底座的单组、单节点编号。 */
++    if (processor->Group || processor->Number >= system_info.NumberOfProcessors)
++    {
++        *node_number = 0xffff;
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    *node_number = 0;
++    return TRUE;
+ }
+ 
+ /***********************************************************************

@@ -21,7 +21,11 @@ pub(crate) type Drawn = std::collections::HashMap<u32, Option<std::sync::Arc<Pan
 impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Calls<H, P> {
     /// dcomp 的 CreateTargetForHwnd：上下两边可以同时建。建交换链时临时用属性
     /// 传线程号，只认当前线程，窗口本身的普通交换链不跟着变透明。
-    pub(crate) fn composition_side(&self, hwnd: u32) -> Option<bool> {
+    pub(crate) fn composition_side(&self, hwnd: u32) -> (Option<bool>, i32) {
+        (self.composition_layer(hwnd), self.window_scale(hwnd.into()))
+    }
+
+    fn composition_layer(&self, hwnd: u32) -> Option<bool> {
         let tid = Self::thread_id();
         for (name, above) in [("Wine.DComp.Above", true), ("Wine.DComp.Below", false)] {
             let Ok(atom) = self.atoms.find(&name.encode_utf16().collect::<Vec<_>>()) else { continue };
@@ -34,7 +38,12 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
 
     /// 窗口 `hwnd` 在 Mac 上的那一半，没有就建：DXMT 借窗口记录时叫它。不认得的答 None
     pub fn mac_half(&self, hwnd: u32) -> Option<Half> {
-        let child = self.windows.with(u64::from(hwnd), |w| w.style & WS_CHILD != 0)?;
+        // 文档「Window Features」：视图跟顶层窗口走。借来的 HWND 和本地孩子共用入口。
+        let root = self.windows.root(hwnd.into())?;
+        if let Some(pid) = self.home_of(root) {
+            return crate::cocoa::relay::Sender::open(pid, hwnd).map(|s| Half::Far(std::sync::Arc::new(s)));
+        }
+        let child = self.windows.with(u64::from(hwnd), |w| w.style & WS_CHILD != 0 || w.parent != 0)?;
         let half = if !child {
             Half::Top(self.cocoa_window(hwnd)?)
         } else if crate::cocoa::headless() {
@@ -108,22 +117,60 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
     }
 
     pub(super) fn layer_part(&self, hwnd: u32, above: bool) -> Option<(Rect, Region)> {
-        let (client, clips) = self.windows.with(hwnd.into(), |w| (w.client, w.style & WS_CLIPCHILDREN != 0))?;
+        let (client, clips) = self
+            .windows
+            .with(hwnd.into(), |w| (w.client, w.style & WS_CLIPCHILDREN != 0))
+            .or_else(|| self.windows.raw_card(hwnd.into()).map(|w| (w.client, w.style & WS_CLIPCHILDREN != 0)))?;
         self.visible(hwnd.into()).then(|| (client, self.uncovered_part(hwnd, Region::rect(client), clips && !above)))
+    }
+
+    /// ADR 0352：每条连接自己持有面板。父窗口、孩子换位置时重算遮罩。
+    /// 等待下一帧时定期看连接是否断开，关链、窗口销毁、进程被结束都能收尾。
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn receive_frames(
+        &self,
+        hwnd: u32,
+        line: &std::os::unix::net::UnixStream,
+        port: crate::cocoa::relay::Port,
+    ) {
+        use std::os::fd::AsRawFd;
+        let ours = || self.windows.root(hwnd.into()).is_some_and(|root| self.is_there(root));
+        if !ours() {
+            return;
+        }
+        let Some(panel) = Panel::create() else { return };
+        let Some(mut screen) = crate::cocoa::surfaces::Screen::for_panel(&panel, self.window_scale(hwnd.into())) else {
+            return;
+        };
+        let mut poll = libc::pollfd { fd: line.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        while ours() {
+            // 安全：只借用这条连接。接头以后没有数据，读得到就是画图的一边已关。
+            if unsafe { libc::poll(&mut poll, 1, 0) } != 0 {
+                break;
+            }
+            let Ok(frame) = port.receive() else { break };
+            self.settle_one(self.turn(), hwnd, Some(&panel));
+            if let Some(frame) = frame {
+                screen.present(&std::sync::Arc::new(frame), false);
+            }
+        }
     }
 
     fn panel_spot(&self, hwnd: u32) -> Option<Spot> {
         let top = self.windows.root(hwnd.into())?;
         let window = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned()?;
-        let (left, up) = self.windows.with(top.into(), |w| (w.client.left, w.client.top))?;
+        let scale = self.window_scale(hwnd.into());
+        let (_, client) = self.windows.rects_at(top.into(), scale)?;
+        let (left, up) = (client.left, client.top);
         let part = self.drawn_part(hwnd);
-        let above = |at: &u32| self.windows.with(u64::from(*at), |w| w.parent).filter(|&parent| parent != 0);
+        let above = |at: &u32| self.windows.see(u64::from(*at), |w| w.parent).filter(|&parent| parent != 0);
         Some(Spot {
+            scale,
             window: std::sync::Arc::downgrade(&window),
             // 看不见的都算在一处：搬顶层窗口时不为它们惊动主线程
             area: part.as_ref().map_or_else(Rect::default, |(client, _)| offset(client, -left, -up)),
             seen: part.map_or_else(Vec::new, |(_, seen)| seen.offset(-left, -up).rects().to_vec()),
-            depth: std::iter::successors(Some(hwnd), above).skip(1).count(),
+            depth: std::iter::successors(Some(hwnd), above).skip(1).take(64).count(),
         })
     }
 }

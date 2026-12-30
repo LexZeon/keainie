@@ -1,0 +1,28 @@
+From: Keainie contributors
+Subject: [PATCH] ws2_32: 连接失败的三位和重复项计数
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -3132,13 +3132,17 @@
+                         revents |= POLLHUP;
+                     if (params->sockets[j].flags & (AFD_POLL_RESET | AFD_POLL_CONNECT_ERR))
+                         revents |= POLLERR;
++                    /* WSAPoll 文档和 Net/refused_nonblock：连接失败同时报错、挂断和可写。
++                     * Net/afd_refused_all 只有 CONNECT_ERR，不能改底层的 select 和事件。 */
++                    if (params->sockets[j].flags & AFD_POLL_CONNECT_ERR)
++                        revents |= POLLHUP | POLLWRNORM;
+                     if (params->sockets[j].flags & AFD_POLL_CLOSE)
+                         revents |= POLLNVAL;
+ 
+-                    fds[i].revents = revents & (fds[i].events | POLLHUP | POLLERR | POLLNVAL);
+-
+-                    if (fds[i].revents)
++                    /* WSAPoll 返回有事的数组项数。同一套接字可以分别问读、写。 */
++                    if (!fds[i].revents && (revents & (fds[i].events | POLLHUP | POLLERR | POLLNVAL)))
+                         ++ret_count;
++                    fds[i].revents |= revents & (fds[i].events | POLLHUP | POLLERR | POLLNVAL);
+                 }
+             }
+         }

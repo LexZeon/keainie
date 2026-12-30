@@ -1,0 +1,87 @@
+CB/rect_full	-54,1,-7,31:0 -147,1,-100,31:0 -100,1,-54,31:0 0,0,0,0:8000
+CB/rect_bare	0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000
+CB/rect_gray	-54,1,-7,31:1 -147,1,-100,31:0 -100,1,-54,31:0 0,0,0,0:8000
+CB/rect_noclose	-54,1,-7,31:1 -147,1,-100,31:0 -100,1,-54,31:0 0,0,0,0:8000
+CB/rect_popup	-23,-1,1,23:0 -67,-1,-43,23:0 -45,-1,-21,23:0 -500,0,0,300:0
+CB/rect_popup_caption	0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000
+CB/rect_nobox	-41,1,-7,31:0 0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000
+CB/rect_nomax	-54,1,-7,31:0 -147,1,-100,31:0 -100,1,-54,31:1 0,0,0,0:8000
+CB/rect_help	-54,1,-7,31:0 0,0,0,0:8000 0,0,0,0:8000 -101,1,-54,31:0
+CB/rect_tool	-29,7,-8,28:0 0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000
+CB/rect_fixed	-36,1,-2,26:0 0,0,0,0:8000 0,0,0,0:8000 0,0,0,0:8000
+CB/rect_zoomed	-56,8,-8,30:0 -149,8,-102,30:0 -102,8,-56,30:0 0,0,0,0:8000
+CB/rect_whole	-31,7,-7,31:0 -75,7,-51,31:0 -53,7,-29,31:0 -492,8,-8,292:0
+CB/close_middle	h20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/close_middle_bare	h20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/close_click	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/close_bare	down a1:2:down [ sys:f012:down ]=0 (capture=none flags=0) up a2:2:up
+CB/close_away	down a1:20:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/close_back	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/close_whole	h20 down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/close_whole_bare	h20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/close_whole_away	h20 down a1:20:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/close_popup	h20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/close_direct	up 215 sys:f060:down =0
+CB/close_direct_bare	up 215 =0
+CB/close_twice	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0 down a1:20:up [ up 215 sys:f060:up ]=0
+CB/min_middle	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/min_middle_bare	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/min_click	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0
+CB/min_bare	down a1:2:down [ sys:f012:down ]=0 (capture=none flags=0) up a2:2:up
+CB/min_away	down a1:8:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/min_back	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0
+CB/min_whole	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/min_whole_bare	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/min_whole_away	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/min_popup	h8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/min_direct	up 215 sys:f020:down =0
+CB/min_direct_bare	up 215 =0
+CB/min_twice	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0 down a1:8:up [ up 215 sys:f020:up ]=0
+CB/max_middle	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_middle_bare	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_click	down a1:9:down [ (capture=win flags=0) up 215 sys:f030:down ]=0
+CB/max_bare	down a1:2:down [ sys:f012:down ]=0 (capture=none flags=0) up a2:2:up
+CB/max_away	down a1:9:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/max_back	down a1:9:down [ (capture=win flags=0) up 215 sys:f030:down ]=0
+CB/max_whole	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_whole_bare	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_whole_away	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/max_popup	h9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_direct	up 215 sys:f030:down =0
+CB/max_direct_bare	up 215 =0
+CB/max_twice	down a1:9:down [ (capture=win flags=0) up 215 sys:f030:down ]=0 down a1:9:up [ up 215 sys:f030:up ]=0
+CB/help_middle	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0
+CB/help_middle_bare	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0
+CB/help_click	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0
+CB/help_bare	down a1:2:down [ sys:f012:down ]=0 (capture=none flags=0) up a2:2:up
+CB/help_away	down a1:8:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/help_back	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0
+CB/help_whole	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0
+CB/help_whole_bare	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0
+CB/help_whole_away	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0 h2
+CB/help_popup	h21 down a1:21:down [ (capture=win flags=0) up 215 ]=0
+CB/help_direct	up 215 =0
+CB/help_direct_bare	up 215 =0
+CB/help_twice	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down ]=0 down a1:8:up [ up 215 sys:f020:up ]=0
+CB/kid_close	kh20 down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/kid_close_bare	kh20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_close_away	kh20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_close_middle	kh20 down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_min	kh8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_min_bare	kh8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_min_away	kh8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_min_middle	kh8 down a1:8:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_max	kh9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_max_bare	kh9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_max_away	kh9 down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/kid_max_middle	kh9 down (capture=none flags=0) up size:0
+CB/close_turn_client	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/close_turn_max	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down ]=0
+CB/close_gray	down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/close_noclose	down a1:20:down [ (capture=win flags=0) up 215 ]=0
+CB/min_nobox	down a1:2:down [ sys:f012:down ]=0 (capture=none flags=0) up a2:2:up
+CB/max_nomax	down a1:9:down [ (capture=win flags=0) up 215 ]=0
+CB/max_zoomed	down a1:9:down [ (capture=win flags=0) up 215 sys:f120:down ]=0
+CB/close_pass	down a1:20:down [ (capture=win flags=0) up 215 sys:f060:down close ]=0
+CB/max_pass	down a1:9:down [ (capture=win flags=0) up 215 sys:f030:down size:2 ]=0 h9
+CB/min_pass	down a1:8:down [ (capture=win flags=0) up 215 sys:f020:down size:1 ]=0

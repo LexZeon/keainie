@@ -6,6 +6,7 @@
 # 程序带一份兼容声明（Windows 10），没有它，分层的子窗口这类 Windows 8 以后的东西会建不出来。CI 上没有显卡（WARP）、没接显示器。
 # ASK_BITS=32 时问的是 32 位程序：CI 上的 gcc 编不出 32 位的，在这台机器上编好（i686-w64-mingw32-gcc）一起推过去。
 # ASK_ON=windows-2022 问的是 Windows Server 2022，平常是 windows-2025。
+# ASK_CL=1 时在 CI 上用微软的编译器和公开的 Windows SDK 编（mingw 没有的 WinRT 类型用得上），.c 和 .cpp 都行，库写成 x.lib。
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 file=${1:?哪个 .c} libs=${2?链接哪些库，没有就写空的 \"\"}
@@ -18,6 +19,15 @@ for word in "$libs" "$@"; do
 done
 build="gcc -O1 -static -o one.exe one.c $libs"
 work=$(mktemp -d)
+source=one.c
+if [ "${ASK_CL:-0}" = 1 ]; then
+    [ "${file##*.}" = cpp ] && source=one.cpp
+    build='cmd //c one.bat'
+    # shellcheck disable=SC2016
+    printf '%s\r\n' '@echo off' \
+        'for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" > nul' \
+        "cl /nologo /utf-8 /O1 /MT /EHsc /std:c++20 /Fe:one.exe $source $libs /link /MANIFEST:NO" > "$work/one.bat"
+fi
 slot=
 trap 'rm -rf "${work:?}"; [ -z "$slot" ] || rm -rf "${slot:?}"' EXIT
 trap 'exit 130' INT TERM
@@ -71,7 +81,10 @@ git read-tree HEAD
 if [ "${ASK_BITS:-64}" = 32 ]; then
     git update-index --add --cacheinfo "100644,$(git hash-object -w "$work/one.exe"),one.exe"
 fi
-for item in "$file:one.c" "$work/one.exe.manifest:one.exe.manifest" "$work/answers.yml:.github/workflows/answers.yml"; do
+if [ -f "$work/one.bat" ]; then
+    git update-index --add --cacheinfo "100644,$(git hash-object -w "$work/one.bat"),one.bat"
+fi
+for item in "$file:$source" "$work/one.exe.manifest:one.exe.manifest" "$work/answers.yml:.github/workflows/answers.yml"; do
     git update-index --add --cacheinfo "100644,$(git hash-object -w "${item%:*}"),${item##*:}"
 done
 commit=$(echo "探针出题（只为用 CI 上的真 Windows）" | git commit-tree "$(git write-tree)" -p HEAD)

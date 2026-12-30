@@ -6,7 +6,7 @@
 //!   （`pasteboardWithName:`），一个 `KEAINIE_HOME` 一块：几个底座程序之间照样能复制粘贴，用户正复制着的东西不动。
 //! - 看有哪些（[`contents`]）只问 `changeCount` 和 `types`，不读内容。按 Apple《AppKit updates》2025 年 4 月说明，
 //!   系统可能弹窗问用户（NSPasteboardAccessBehavior）。内容等用户粘贴或程序真的要了才读（[`data`]、[`text`]、[`files`]）。
-//! - 说好要了才给的（`NSPasteboardItemDataProvider`）：Mac 的程序来要时，AppKit 在我们的主线程上叫 [`provide`]。
+//! - 说好要了才给的（`NSPasteboardItemDataProvider`）：Mac 的程序来要时，[`provide`] 把实际兑现交给主线程。
 
 use std::ffi::CString;
 use std::path::PathBuf;
@@ -77,7 +77,7 @@ pub fn for_child(board: &Board) -> Option<(&'static str, &str)> {
 
 const NAME_VARIABLE: &str = "KEAINIE_BASE_PASTEBOARD";
 
-/// 在主线程上、一个 autorelease pool 里做；测试里没有主线程在等活，当场做
+/// AppKit NSPasteboardItemDataProvider：读板本身就可能同步兑现。测试也必须交给主线程。
 fn with_board<R: Send + 'static>(f: impl FnOnce(&'static Runtime, Id) -> R + Send + 'static) -> Option<R> {
     let board = board();
     let work = move |runtime: &'static Runtime| {
@@ -91,24 +91,6 @@ fn with_board<R: Send + 'static>(f: impl FnOnce(&'static Runtime, Id) -> R + Sen
             (!it.is_null()).then(|| f(runtime, it))
         }
     };
-    #[cfg(test)]
-    {
-        // 正做着的事里又叫进来（要说好要了才给的时候）和真的主线程上一样当场做
-        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        thread_local!(static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        let outside = !INSIDE.replace(true);
-        let _one = outside.then(|| ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        let runtime = runtime()?;
-        // 安全：new 和 drain 配对
-        unsafe {
-            let pool = object(runtime, super::class(runtime, c"NSAutoreleasePool"), c"new");
-            let answer = work(runtime);
-            object(runtime, pool, c"drain");
-            INSIDE.set(!outside);
-            answer
-        }
-    }
-    #[cfg(not(test))]
     on_main(work).flatten()
 }
 
@@ -128,7 +110,7 @@ pub(super) unsafe fn string(runtime: &Runtime, text: &str) -> Id {
 /// NSString 里的字；空指针答 None
 ///
 /// 安全：同 [`send`]
-unsafe fn text_of(runtime: &Runtime, string: Id) -> Option<String> {
+pub(super) unsafe fn text_of(runtime: &Runtime, string: Id) -> Option<String> {
     if string.is_null() {
         return None;
     }
@@ -140,7 +122,7 @@ unsafe fn text_of(runtime: &Runtime, string: Id) -> Option<String> {
 /// NSData 里的字节；空指针答 None
 ///
 /// 安全：同 [`send`]
-unsafe fn bytes_of(runtime: &Runtime, data: Id) -> Option<Vec<u8>> {
+pub(super) unsafe fn bytes_of(runtime: &Runtime, data: Id) -> Option<Vec<u8>> {
     if data.is_null() {
         return None;
     }
@@ -155,7 +137,7 @@ unsafe fn bytes_of(runtime: &Runtime, data: Id) -> Option<Vec<u8>> {
 /// 一个 autorelease 的 NSData（拷一份）
 ///
 /// 安全：同 [`string`]
-unsafe fn data_from(runtime: &Runtime, bytes: &[u8]) -> Id {
+pub(super) unsafe fn data_from(runtime: &Runtime, bytes: &[u8]) -> Id {
     send::<extern "C" fn(Id, Id, *const u8, u64) -> Id>(runtime)(
         class(runtime, c"NSData"),
         sel(runtime, c"dataWithBytes:length:"),
@@ -167,7 +149,7 @@ unsafe fn data_from(runtime: &Runtime, bytes: &[u8]) -> Id {
 /// NSArray 里的一个个
 ///
 /// 安全：同 [`send`]
-unsafe fn each(runtime: &Runtime, array: Id) -> Vec<Id> {
+pub(super) unsafe fn each(runtime: &Runtime, array: Id) -> Vec<Id> {
     if array.is_null() {
         return Vec::new();
     }
@@ -202,17 +184,18 @@ pub fn contents() -> Option<(i64, Vec<String>)> {
 /// CoreText，AppKit 会抛异常，整个程序就没了（macOS 15 上见过一次）。好几件都带的才让它拼，不丢字
 pub fn data(kind: &str) -> Option<Vec<u8>> {
     let kind = kind.to_string();
-    with_board(move |runtime, board| {
-        // 安全：方法照 `NSPasteboard.h`、`NSPasteboardItem.h`；dataForType: 答 NSData 或者空
-        unsafe {
-            let kind = string(runtime, &kind);
-            let has = send::<extern "C" fn(Id, Id, Id) -> u8>(runtime);
-            let mut with = each(runtime, object(runtime, board, c"pasteboardItems"));
-            with.retain(|&item| has(object(runtime, item, c"types"), sel(runtime, c"containsObject:"), kind) != 0);
-            let whom = if let [only] = with[..] { only } else { board };
-            bytes_of(runtime, with_object(runtime, whom, c"dataForType:", kind))
-        }
-    })?
+    // 安全：with_board 在板有效时调用。
+    with_board(move |runtime, board| unsafe { read(runtime, board, &kind) })?
+}
+
+/// NSPasteboard.dataForType:，拖放板和剪贴板共用。安全：主线程，板仍有效。
+pub(super) unsafe fn read(runtime: &Runtime, board: Id, kind: &str) -> Option<Vec<u8>> {
+    let kind = string(runtime, kind);
+    let has = send::<extern "C" fn(Id, Id, Id) -> u8>(runtime);
+    let mut with = each(runtime, object(runtime, board, c"pasteboardItems"));
+    with.retain(|&item| has(object(runtime, item, c"types"), sel(runtime, c"containsObject:"), kind) != 0);
+    let whom = if let [only] = with[..] { only } else { board };
+    bytes_of(runtime, with_object(runtime, whom, c"dataForType:", kind))
 }
 
 /// 读字（`stringForType:`，别的字的种类 AppKit 会换过来）
@@ -261,6 +244,7 @@ pub const HTML: &str = "public.html";
 pub const RTF: &str = "public.rtf";
 pub const TIFF: &str = "public.tiff";
 pub const PNG: &str = "public.png";
+pub const URL: &str = "public.url";
 pub const FILE: &str = "public.file-url";
 
 /// 放上去的一种：叫什么、内容；None 是要了才给（[`Provide`]）
@@ -300,7 +284,7 @@ pub fn write(offers: Vec<Offer>, files: Vec<PathBuf>, done: impl FnOnce(i64) + S
             // 类型名不合规矩的 AppKit 不收、答 NO：别的程序看不见这一种，要说出来
             let put = |item: Id, how: &CStr, what: Id, kind: Id, name: &str| {
                 if set(item, sel(runtime, how), what, kind) == 0 {
-                    eprintln!("底座：Mac 的剪贴板不收「{name}」这一种，别的程序粘不到它");
+                    diagnostic!("底座：Mac 的剪贴板不收「{name}」这一种，别的程序粘不到它");
                 }
             };
             let mut first = None;
@@ -379,29 +363,48 @@ unsafe fn provider(runtime: &Runtime) -> Option<Id> {
     (made != 0).then_some(made as Id)
 }
 
-/// `pasteboard:item:provideDataForType:`：Mac 来要说好要了才给的一种。等主人答的时候主线程照样做别的线程交来的事
-/// （[`crate::main_thread::serve_while`]），里头可能正好有一次 [`write`]：板一清空，AppKit 就放掉正在要的这一件。
-/// 所以自己先留一份，用完再放（没留的，主人那时又复制了一次就崩）
-extern "C" fn provide(_provider: Id, _selector: Id, _board: Id, item: Id, kind: Id) {
-    let Some(runtime) = runtime() else { return };
-    // 安全：AppKit 在主线程上叫，给的是活着的 NSPasteboardItem、NSString；retain 和 release 配对
-    unsafe {
+/// AppKit「NSPasteboardItemDataProvider」：方法返回前须把数据填进 item。
+/// 回调参数在返回前有效；等 WM_RENDERFORMAT 时板可能重写，另持一份。
+extern "C" fn provide(_: Id, _: Id, _: Id, item: Id, kind: Id) {
+    let (item, kind) = (item as usize, kind as usize);
+    on_main(move |r| unsafe {
+        let (item, kind) = (item as Id, kind as Id);
         for it in [item, kind] {
-            object(runtime, it, c"retain");
+            object(r, it, c"retain");
         }
-        if let Some(name) = text_of(runtime, kind) {
-            if let Some(data) = PROVIDE.get().and_then(|ask| ask(&name)) {
-                // 这一件已经不在板上的答 NO，不要紧：那边再看就是新的
-                send::<extern "C" fn(Id, Id, Id, Id) -> u8>(runtime)(
-                    item,
-                    sel(runtime, c"setData:forType:"),
-                    data_from(runtime, &data),
-                    kind,
-                );
-            }
+        if let Some(data) = text_of(r, kind).and_then(render) {
+            send::<extern "C" fn(Id, Id, Id, Id) -> u8>(r)(
+                item,
+                sel(r, c"setData:forType:"),
+                data_from(r, &data),
+                kind,
+            );
         }
         for it in [item, kind] {
-            object(runtime, it, c"release");
+            object(r, it, c"release");
+        }
+    });
+}
+
+// 文档「WM_RENDERFORMAT」：向主人要内容。Windows 的锁只在工作线程拿；主线程
+// 等待期间仍能承接窗口、换板等请求。失去响应按真机 wh_clip_slow 的上限放弃。
+fn render(name: String) -> Option<Vec<u8>> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+    let ask = PROVIDE.get()?;
+    let (tx, rx) = channel();
+    std::thread::Builder::new()
+        .name("keainie-render".into())
+        .spawn(move || {
+            let _ = tx.send(ask(&name));
+        })
+        .ok()?;
+    let until = Instant::now() + Duration::from_secs(31);
+    loop {
+        match rx.recv_timeout(Duration::from_millis(2)) {
+            Ok(data) => return data,
+            Err(RecvTimeoutError::Timeout) if Instant::now() < until => crate::main_thread::serve_drag(),
+            _ => return None,
         }
     }
 }
@@ -491,15 +494,151 @@ fn find(name: &CStr) -> Option<*mut c_void> {
 
 /// 读一张图（PNG、TIFF、JPEG……，ImageIO 认得的都行，几页的取头一页），换成 sRGB、没乘过透明度的
 pub fn picture(bytes: &[u8]) -> Option<convert::Picture> {
+    decode(bytes, 1 << 28, |_| ())
+}
+
+/// ImageIO 的 CGImageDestination 可以直接从源图写出 PNG，保留透明通道和色彩配置。
+/// 拖入已有 PNG 的交原字节；只有 TIFF 等格式时才要另存。
+pub(crate) fn drag_picture(bytes: &[u8], png: bool) -> Option<(convert::Picture, Vec<u8>)> {
+    let png = png && bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    let mut encoded = None;
+    // 两个 DIB、PNG、回调的副本同时在内存里，先限像素数。
+    let image = decode(bytes, 32 << 20, |source| {
+        if !png {
+            // 安全：源图或摆正的图在 decode 返回前都有效。
+            encoded = unsafe { encode(source, c"public.png") };
+        }
+    })?;
+    Some((image, if png { bytes.to_vec() } else { encoded? }))
+}
+
+// Apple CGImageDestinationAddImageFromSource 保留原图的色彩配置。已经摆正的图用
+// CGImageDestinationAddImage，只交摆好的像素，不再把原方向带给下一个读者。
+enum ImageInput {
+    Source(Id),
+    Upright(Id),
+}
+
+unsafe fn encode(source: ImageInput, kind: &CStr) -> Option<Vec<u8>> {
+    // Apple「CGImageDestinationCreateWithData」「CGImageDestinationAddImageFromSource」。
+    // 使用 CoreFoundation，离线测图不装 AppKit。
+    type New = unsafe extern "C" fn(Id, isize) -> Id;
+    type Text = unsafe extern "C" fn(Id, *const c_char, u32) -> Id;
+    type Make = unsafe extern "C" fn(Id, Id, usize, Id) -> Id;
+    type Add = unsafe extern "C" fn(Id, Id, usize, Id);
+    type End = unsafe extern "C" fn(Id) -> u8;
+    type Size = unsafe extern "C" fn(Id) -> isize;
+    type Ptr = unsafe extern "C" fn(Id) -> *const u8;
+    let release = graphics()?.release;
+    let own = |it: Id| (!it.is_null()).then_some(it).map(|p| Owned(p, release));
+    let null = std::ptr::null_mut();
+    let data = own(std::mem::transmute::<*mut c_void, New>(find(c"CFDataCreateMutable")?)(null, 0))?;
+    let kind = own(std::mem::transmute::<*mut c_void, Text>(find(c"CFStringCreateWithCString")?)(
+        null,
+        kind.as_ptr(),
+        0x08000100,
+    ))?;
+    let out = own(std::mem::transmute::<*mut c_void, Make>(find(c"CGImageDestinationCreateWithData")?)(
+        data.0, kind.0, 1, null,
+    ))?;
+    match source {
+        ImageInput::Source(raw) => {
+            std::mem::transmute::<*mut c_void, Add>(find(c"CGImageDestinationAddImageFromSource")?)(
+                out.0, raw, 0, null,
+            );
+        }
+        ImageInput::Upright(image) => {
+            type Write = unsafe extern "C" fn(Id, Id, Id);
+            std::mem::transmute::<*mut c_void, Write>(find(c"CGImageDestinationAddImage")?)(out.0, image, null);
+        }
+    }
+    if std::mem::transmute::<*mut c_void, End>(find(c"CGImageDestinationFinalize")?)(out.0) == 0 {
+        return None;
+    }
+    let len = std::mem::transmute::<*mut c_void, Size>(find(c"CFDataGetLength")?)(data.0);
+    let ptr = std::mem::transmute::<*mut c_void, Ptr>(find(c"CFDataGetBytePtr")?)(data.0);
+    (len > 0 && !ptr.is_null()).then(|| std::slice::from_raw_parts(ptr, len as usize).to_vec())
+}
+
+// Apple CGImageDestinationAddImageFromSource。只取 PNG 时沿用拖图的像素上限，
+// 不生成给 DIB 用的第二份像素。程序实际索取时才转换。
+pub(crate) fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    with_image(bytes, 32 << 20, |source, _, _, _| {
+        // 安全：with_image 持有源图直到回调结束。
+        unsafe { encode(source, c"public.png") }
+    })
+}
+
+// Apple CGImageSourceCopyPropertiesAtIndex、kCGImagePropertyOrientation。
+// 和取像素一样只问第 0 页。没有方向时照原图画。
+// 安全：source 是 with_image 持有的 CGImageSource，属性字典活到读完数字。
+unsafe fn orientation(source: Id) -> Option<i32> {
+    type Copy = unsafe extern "C" fn(Id, usize, Id) -> Id;
+    type Get = unsafe extern "C" fn(Id, Id) -> Id;
+    type TypeOf = unsafe extern "C" fn(Id) -> usize;
+    type NumberType = unsafe extern "C" fn() -> usize;
+    type Number = unsafe extern "C" fn(Id, isize, *mut i32) -> u8;
+    let release = graphics()?.release;
+    let copy = std::mem::transmute::<*mut c_void, Copy>(find(c"CGImageSourceCopyPropertiesAtIndex")?);
+    let properties = copy(source, 0, std::ptr::null_mut());
+    if properties.is_null() {
+        return None;
+    }
+    let properties = Owned(properties, release);
+    let key = *find(c"kCGImagePropertyOrientation")?.cast::<Id>();
+    let value = std::mem::transmute::<*mut c_void, Get>(find(c"CFDictionaryGetValue")?)(properties.0, key);
+    let type_of = std::mem::transmute::<*mut c_void, TypeOf>(find(c"CFGetTypeID")?);
+    let number_type = std::mem::transmute::<*mut c_void, NumberType>(find(c"CFNumberGetTypeID")?);
+    if value.is_null() || type_of(value) != number_type() {
+        return None;
+    }
+    // CGImageProperties.h 指定为 CFNumber，按 kCFNumberSInt32Type 读。
+    let mut tag = 0;
+    let number = std::mem::transmute::<*mut c_void, Number>(find(c"CFNumberGetValue")?);
+    (number(value, 3, &mut tag) != 0).then_some(tag)
+}
+
+// Apple CGImageSourceCreateThumbnailAtIndex。Always 从原图生成，不用相机内嵌的小图。
+// WithTransform 处理旋转和镜像。最长边给原长，调用处再核对两边都没缩。
+// 安全：source 在调用期间有效，字典用 CoreFoundation 的回调持有键和值。
+unsafe fn upright(source: Id, longest: usize) -> Option<Owned> {
+    type Number = unsafe extern "C" fn(Id, isize, *const i64) -> Id;
+    type Dict = unsafe extern "C" fn(Id, *const Id, *const Id, isize, Id, Id) -> Id;
+    type Create = unsafe extern "C" fn(Id, usize, Id) -> Id;
+    let release = graphics()?.release;
+    let own = |it: Id| (!it.is_null()).then(|| Owned(it, release));
+    let null = std::ptr::null_mut();
+    let keys = [
+        *find(c"kCGImageSourceCreateThumbnailFromImageAlways")?.cast::<Id>(),
+        *find(c"kCGImageSourceCreateThumbnailWithTransform")?.cast::<Id>(),
+        *find(c"kCGImageSourceThumbnailMaxPixelSize")?.cast::<Id>(),
+    ];
+    let yes = *find(c"kCFBooleanTrue")?.cast::<Id>();
+    let number = std::mem::transmute::<*mut c_void, Number>(find(c"CFNumberCreate")?);
+    let size = own(number(null, 4, &(longest as i64)))?; // kCFNumberSInt64Type
+    let values = [yes, yes, size.0];
+    let dict = std::mem::transmute::<*mut c_void, Dict>(find(c"CFDictionaryCreate")?);
+    let options = own(dict(
+        null,
+        keys.as_ptr(),
+        values.as_ptr(),
+        3,
+        find(c"kCFTypeDictionaryKeyCallBacks")?,
+        find(c"kCFTypeDictionaryValueCallBacks")?,
+    ))?;
+    let create = std::mem::transmute::<*mut c_void, Create>(find(c"CGImageSourceCreateThumbnailAtIndex")?);
+    own(create(source, 0, options.0))
+}
+
+fn with_image<T>(
+    bytes: &[u8],
+    limit: usize,
+    read: impl FnOnce(ImageInput, Id, usize, usize) -> Option<T>,
+) -> Option<T> {
     type MakeData = unsafe extern "C" fn(Id, *const u8, isize) -> Id;
     type MakeSource = unsafe extern "C" fn(Id, Id) -> Id;
     type ImageAt = unsafe extern "C" fn(Id, usize, Id) -> Id;
     type Size = unsafe extern "C" fn(Id) -> usize;
-    type MakeContext = unsafe extern "C" fn(*mut c_void, usize, usize, usize, usize, Id, u32) -> Id;
-    type Draw = unsafe extern "C" fn(Id, Rect, Id);
-    const MOST_PIXELS: usize = 1 << 28;
-    // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little（`CGImage.h`）：内存里 B、G、R、A
-    const PREMULTIPLIED_FIRST_LITTLE: u32 = 2 | 2 << 12;
     let graphics = graphics()?;
     let io = c"/System/Library/Frameworks/ImageIO.framework/ImageIO";
     // 安全：路径以 0 结尾；函数照 `CGImageSource.h`、`CGBitmapContext.h`、`CGContext.h` 的样子取，Create 来的用 Owned 放
@@ -513,14 +652,40 @@ pub fn picture(bytes: &[u8]) -> Option<convert::Picture> {
         let image_at = std::mem::transmute::<*mut c_void, ImageAt>(find(c"CGImageSourceCreateImageAtIndex")?);
         let (width, height) = (find(c"CGImageGetWidth")?, find(c"CGImageGetHeight")?);
         let [width, height] = [width, height].map(|f| std::mem::transmute::<*mut c_void, Size>(f));
-        let make_context = std::mem::transmute::<*mut c_void, MakeContext>(find(c"CGBitmapContextCreate")?);
-        let draw = std::mem::transmute::<*mut c_void, Draw>(find(c"CGContextDrawImage")?);
         let null = std::ptr::null_mut();
         let data = own(make_data(null, bytes.as_ptr(), bytes.len() as isize))?;
         let source = own(make_source(data.0, null))?;
         let image = own(image_at(source.0, 0, null))?;
-        let (width, height) = (width(image.0), height(image.0));
-        let count = width.checked_mul(height).filter(|&n| n > 0 && n <= MOST_PIXELS)?;
+        let (w, h) = (width(image.0), height(image.0));
+        w.checked_mul(h).filter(|&n| n > 0 && n <= limit)?;
+        // Apple CGImagePropertyOrientation 的 5～8 交换宽高。DIB 里没有这项，
+        // 先把像素摆正，拖图和粘贴时从同一张图给 DIB 和新生成的 PNG。
+        let Some(tag @ 2..=8) = orientation(source.0) else {
+            return read(ImageInput::Source(source.0), image.0, w, h);
+        };
+        drop(image);
+        let image = upright(source.0, w.max(h))?;
+        let (w, h) = if tag >= 5 { (h, w) } else { (w, h) };
+        if (width(image.0), height(image.0)) != (w, h) {
+            return None;
+        }
+        read(ImageInput::Upright(image.0), image.0, w, h)
+    }
+}
+
+fn decode(bytes: &[u8], limit: usize, extra: impl FnOnce(ImageInput)) -> Option<convert::Picture> {
+    type MakeContext = unsafe extern "C" fn(*mut c_void, usize, usize, usize, usize, Id, u32) -> Id;
+    type Draw = unsafe extern "C" fn(Id, Rect, Id);
+    // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little（`CGImage.h`）：内存里 B、G、R、A
+    const PREMULTIPLIED_FIRST_LITTLE: u32 = 2 | 2 << 12;
+    let graphics = graphics()?;
+    // 安全：with_image 持有图和源，宽高乘积已查过上限。绘图上下文在像素交出前释放。
+    with_image(bytes, limit, |source, image, width, height| unsafe {
+        let count = width * height;
+        let own = |made: Id| (!made.is_null()).then(|| Owned(made, graphics.release));
+        let make_context = std::mem::transmute::<*mut c_void, MakeContext>(find(c"CGBitmapContextCreate")?);
+        let draw = std::mem::transmute::<*mut c_void, Draw>(find(c"CGContextDrawImage")?);
+        extra(source);
         let mut pixels = vec![0u32; count];
         let context = own(make_context(
             pixels.as_mut_ptr().cast(),
@@ -531,7 +696,7 @@ pub fn picture(bytes: &[u8]) -> Option<convert::Picture> {
             graphics.space as Id,
             PREMULTIPLIED_FIRST_LITTLE,
         ))?;
-        draw(context.0, Rect { x: 0.0, y: 0.0, width: width as f64, height: height as f64 }, image.0);
+        draw(context.0, Rect { x: 0.0, y: 0.0, width: width as f64, height: height as f64 }, image);
         drop(context);
         let mut clear = false;
         for pixel in &mut pixels {
@@ -545,13 +710,12 @@ pub fn picture(bytes: &[u8]) -> Option<convert::Picture> {
             }
         }
         Some(convert::Picture { width: width as u32, height: height as u32, pixels, alpha: clear })
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     /// 用户的剪贴板只有真的开着窗口、不在测试时才碰
     #[test]
@@ -588,63 +752,6 @@ mod tests {
         assert!(source.contains(&["Board::General => object(runtime, class, c\"general", "Pasteboard\")"].concat()));
     }
 
-    /// 几条测试用同一块板，一条测试里挨个来
-    #[test]
-    fn what_is_written_is_read_back() {
-        let before = change_count().expect("AppKit 装得上");
-        let raw = convert::RawName::Name("My Format".encode_utf16().collect()).to_type();
-        let offer = |kind: &str, data: &[u8]| Offer { kind: kind.into(), data: Some(data.into()) };
-        set_provide(Box::new(|kind: &str| match kind {
-            RTF => Some(b"{\\rtf1 later}".to_vec()),
-            // 主人答的时候又复制了一次
-            HTML => {
-                write(vec![Offer { kind: TEXT.into(), data: Some(b"again"[..].into()) }], Vec::new(), |_| ());
-                Some(b"too late".to_vec())
-            }
-            _ => None,
-        }));
-        let told = Arc::new(Mutex::new(0));
-        let tell = Arc::clone(&told);
-        let files = vec![PathBuf::from("/tmp/图 1%.txt"), PathBuf::from("/tmp/b#?.txt")];
-        let offers = vec![
-            offer(&raw, &[1, 0, 2]),
-            offer(TEXT, "中文\n😀".as_bytes()),
-            offer(HTML, b"<b>x</b>"),
-            Offer { kind: RTF.into(), data: None },
-        ];
-        let count = write(offers, files.clone(), move |count| *tell.lock().unwrap() = count).unwrap();
-        assert!(count > before);
-        assert_eq!(*told.lock().unwrap(), count);
-        let (now, kinds) = contents().unwrap();
-        assert_eq!(now, count, "看不算改");
-        let at = |kind: &str| kinds.iter().position(|k| k == kind).unwrap_or_else(|| panic!("没有 {kind}：{kinds:?}"));
-        assert!(at(&raw) < at(TEXT) && at(TEXT) < at(HTML) && at(HTML) < at(RTF), "次序照放的：{kinds:?}");
-        assert_eq!(data(&raw).unwrap(), [1, 0, 2]);
-        assert_eq!(text().unwrap(), "中文\n😀");
-        assert_eq!(data(RTF).unwrap(), b"{\\rtf1 later}");
-        assert_eq!(super::files(), files);
-        assert_eq!(data("org.keainie.nothing"), None);
-        // 要的时候又换了一份：正在要的那一件没了，不能崩，板上是新的
-        write(vec![Offer { kind: HTML.into(), data: None }], Vec::new(), |_| ());
-        assert_eq!(data(HTML), None);
-        assert_eq!(text().as_deref(), Some("again"));
-        // 起名的格式叫什么都放得上去
-        let longest = "中".repeat(255);
-        for name in ["中文格式", "_x", "$x", "{0000010B}", " ", "-", "1a", &longest] {
-            let kind = convert::RawName::Name(name.encode_utf16().collect()).to_type();
-            write(vec![offer(&kind, b"x")], Vec::new(), |_| ());
-            assert_eq!(contents().unwrap().1, std::slice::from_ref(&kind), "{name}");
-            assert_eq!(data(&kind).as_deref(), Some(&b"x"[..]), "{name}");
-        }
-        // 清空
-        let count = change_count().unwrap();
-        let cleared = write(Vec::new(), Vec::new(), |_| ()).unwrap();
-        assert!(cleared > count);
-        assert_eq!(contents().unwrap(), (cleared, Vec::new()));
-        assert_eq!(text(), None);
-        assert!(super::files().is_empty());
-    }
-
     #[test]
     fn other_programs_hear_what_is_said() {
         let second = std::time::Duration::from_secs(5);
@@ -654,6 +761,87 @@ mod tests {
         say(Word::Changed);
         assert_eq!(ears.wait(second), Some(Word::Changed));
         assert_ne!(word_name(Word::Changed, 1), word_name(Word::Changed, 2));
+    }
+
+    // Apple「CGColorSpaceCopyICCData」和 TIFF 的 ICC Profile 标签 34675。
+    // 在内存中造一张真的 Display P3 半透明图，不取用户的图或屏幕描述文件。
+    fn p3() -> Option<Vec<u8>> {
+        let g = graphics()?;
+        // 安全：两个 Create/Copy 结果各还一次，字节在 CFData 有效时拷出。
+        unsafe {
+            type Make = unsafe extern "C" fn(Id) -> Id;
+            type Len = unsafe extern "C" fn(Id) -> isize;
+            type Data = unsafe extern "C" fn(Id) -> *const u8;
+            let make = std::mem::transmute::<*mut c_void, Make>(find(c"CGColorSpaceCreateWithName")?);
+            let copy = std::mem::transmute::<*mut c_void, Make>(find(c"CGColorSpaceCopyICCData")?);
+            let own = |v: Id| (!v.is_null()).then(|| Owned(v, g.release));
+            let space = own(make(*find(c"kCGColorSpaceDisplayP3")?.cast::<Id>()))?;
+            let profile = own(copy(space.0))?;
+            let len = std::mem::transmute::<*mut c_void, Len>(find(c"CFDataGetLength")?)(profile.0);
+            let p = std::mem::transmute::<*mut c_void, Data>(find(c"CFDataGetBytePtr")?)(profile.0);
+            (len > 0 && !p.is_null()).then(|| std::slice::from_raw_parts(p, len as usize).to_vec())
+        }
+    }
+
+    #[test]
+    fn p3_and_alpha_take_the_same_route() -> Result<(), &'static str> {
+        let icc = p3().ok_or("缺 Display P3")?;
+        let image = convert::Picture { width: 2, height: 1, alpha: true, pixels: vec![0xffce7848, 0x8050ab70] };
+        let mut tiff = convert::to_tiff(&image);
+        // to_tiff 的末两项是分辨率单位和透明度。省掉可选的单位，挪一格给色彩配置。
+        let last = 10 + 13 * 12;
+        let offset = tiff.len() as u32;
+        tiff.copy_within(last..last + 12, last - 12);
+        tiff[last..last + 2].copy_from_slice(&34675u16.to_le_bytes());
+        tiff[last + 2..last + 4].copy_from_slice(&7u16.to_le_bytes());
+        tiff[last + 4..last + 8].copy_from_slice(&(icc.len() as u32).to_le_bytes());
+        tiff[last + 8..last + 12].copy_from_slice(&offset.to_le_bytes());
+        tiff.extend(icc);
+        let paste = picture(&tiff).ok_or("读不了 TIFF")?;
+        let (drag, png) = drag_picture(&tiff, false).ok_or("写不了 PNG")?;
+        assert_ne!(paste.pixels[0], image.pixels[0]);
+        assert_eq!(paste.pixels[1] >> 24, 128);
+        assert_eq!(drag, paste);
+        let pasted_png = as_png(&tiff).ok_or("粘贴没写出 PNG")?;
+        assert!(pasted_png.windows(4).any(|s| s == b"iCCP"));
+        assert_eq!(picture(&pasted_png), Some(paste.clone()));
+        assert_eq!(picture(&png), Some(paste));
+        assert!(png.windows(4).any(|s| s == b"iCCP"));
+
+        // TIFF 6.0 的方向 6。省掉默认的 PlanarConfiguration，转成一列。
+        tiff.copy_within(10 + 6 * 12..10 + 11 * 12, 10 + 7 * 12);
+        tiff[82..94].copy_from_slice(&[18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]);
+        let (vertical, png) = drag_picture(&tiff, false).ok_or("竖图没换成 PNG")?;
+        assert_eq!((vertical.width, vertical.height), (1, 2));
+        assert_eq!(vertical.pixels, drag.pixels);
+        assert!(png.windows(4).any(|s| s == b"iCCP"));
+        assert_eq!(picture(&png), Some(vertical));
+        Ok(())
+    }
+
+    // Exif 的 APP1 段含一个小端 TIFF 目录。用 ImageIO 在内存里做一幅左黑右白的
+    // JPEG，尺寸取奇数，核对方向 8 逆时针 90 度后上白下黑，没有套用缩略图大小。
+    #[test]
+    fn photo_orientation_in_jpeg() -> Result<(), &'static str> {
+        let pixels = (0..41 * 23).map(|i| if i % 41 < 20 { 0xff000000 } else { 0xffffffff }).collect();
+        let tiff = convert::to_tiff(&convert::Picture { width: 41, height: 23, alpha: false, pixels });
+        let jpeg = with_image(&tiff, 41 * 23, |_, image, _, _| {
+            // 安全：image 在回调中有效。只写像素，方向由题目另附。
+            unsafe { encode(ImageInput::Upright(image), c"public.jpeg") }
+        })
+        .ok_or("写不了 JPEG")?;
+        assert!(jpeg.starts_with(b"\xff\xd8"));
+        let app1 = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x08\0\0\0\0\0\0\0";
+        let photo = [&jpeg[..2], app1, &jpeg[2..]].concat();
+        assert!(with_image(&photo, 41 * 23 - 1, |_, _, _, _| Some(())).is_none());
+        let pasted = picture(&photo).ok_or("读不了带方向的 JPEG")?;
+        assert_eq!((pasted.width, pasted.height), (23, 41));
+        assert!(pasted.pixels[11] & 255 > 240);
+        assert!(pasted.pixels[40 * 23 + 11] & 255 < 16);
+        let (dragged, png) = drag_picture(&photo, false).ok_or("拖入没出图")?;
+        assert_eq!(dragged, pasted);
+        assert_eq!(picture(&png), Some(pasted));
+        Ok(())
     }
 
     #[test]

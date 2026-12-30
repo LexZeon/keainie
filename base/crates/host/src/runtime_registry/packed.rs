@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 
 pub(super) const PACK: &str = "KEAINIE_BASE_PACK_SEED";
-const MAGIC: &[u8] = b"KNFIRST1";
+pub(super) const MAGIC: &[u8] = b"KNFIRST1";
 
 /// sysreg.c 量过的机器字段、附件由开门的机器填。没有逻辑处理器就不带任何一把编号键。
 pub(super) fn blank() -> Vec<registrar::Step> {
@@ -33,21 +33,31 @@ fn identity(print: &str) -> Option<String> {
 }
 
 /// 和指纹一样用 FNV-1a 查残缺。包本身由安装器核对 SHA256。
-fn check(bytes: &[u8]) -> [u8; 8] {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)).to_le_bytes()
+fn check(bytes: impl Iterator<Item = u8>) -> [u8; 8] {
+    bytes.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)).to_le_bytes()
 }
 
-// 文件头后是校验、五段以零结尾的 UTF-8（单子每行一项），最后是原样的种子。
-fn encode(fields: [&str; 5], seed: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::from(MAGIC);
+// ADR 0357：拼包和本机预备各有自己的文件头。校验覆盖所有以零结尾的字段和种子本身。
+pub(super) fn header(magic: &[u8], fields: &[&str], seed: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::from(magic);
     bytes.extend([0; 8]);
     for field in fields {
         bytes.extend(field.as_bytes());
         bytes.push(0);
     }
+    let sum = check(bytes[magic.len() + 8..].iter().chain(seed).copied());
+    bytes[magic.len()..][..8].copy_from_slice(&sum);
+    bytes
+}
+
+pub(super) fn checked<'a>(magic: &[u8], bytes: &'a [u8]) -> Option<&'a [u8]> {
+    let (sum, rest) = bytes.strip_prefix(magic)?.split_first_chunk::<8>()?;
+    (*sum == check(rest.iter().copied())).then_some(rest)
+}
+
+fn encode(fields: [&str; 5], seed: &[u8]) -> Vec<u8> {
+    let mut bytes = header(MAGIC, &fields, seed);
     bytes.extend(seed);
-    let sum = check(&bytes[MAGIC.len() + 8..]);
-    bytes[MAGIC.len()..][..8].copy_from_slice(&sum);
     bytes
 }
 
@@ -64,11 +74,12 @@ fn valid(part: &str) -> bool {
     !matches!(part, "" | "." | "..") && !part.contains(['/', '\\', ':', '\r', '\n'])
 }
 
+pub(super) fn folders(text: &str) -> Option<Vec<String>> {
+    text.lines().map(|s| s.split('\\').all(valid).then(|| s.to_owned())).collect()
+}
+
 fn decode(bytes: &[u8], print: &str) -> Option<Packed> {
-    let (sum, rest) = bytes.strip_prefix(MAGIC)?.split_first_chunk::<8>()?;
-    if *sum != check(rest) {
-        return None;
-    }
+    let rest = checked(MAGIC, bytes)?;
     let mut parts = rest.splitn(6, |b| *b == 0);
     let mut field = || std::str::from_utf8(parts.next()?).ok();
     if field()? != identity(print)? {
@@ -78,7 +89,7 @@ fn decode(bytes: &[u8], print: &str) -> Option<Packed> {
     let list = |s: &str| s.lines().map(|name| valid(name).then(|| name.to_owned())).collect::<Option<Vec<_>>>();
     let wide = list(field()?)?;
     let narrow = list(field()?)?;
-    let folders = field()?.lines().map(|s| s.split('\\').all(valid).then(|| s.to_owned())).collect::<Option<_>>()?;
+    let folders = folders(field()?)?;
     let seed = parts.next()?;
     let size = u32::from_le_bytes(*seed.first_chunk()?) as usize;
     (size == seed.len()).then(|| Packed { wide, narrow, user, folders, seed: seed.to_vec() })
@@ -89,7 +100,9 @@ pub(crate) fn read(system: &Path, print: &str) -> Option<Packed> {
         return None;
     }
     let file = ready_file(system)?.with_file_name("firstopen.bin");
-    decode(&std::fs::read(file).ok()?, print)
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut super::seed_file(&file).ok()?, &mut bytes).ok()?;
+    decode(&bytes, print)
 }
 
 pub(super) fn save(home: &Path, print: &str, user: &str, folders: &[String], seed: &[u8]) -> io::Result<()> {
@@ -119,6 +132,14 @@ impl Packed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0357：本机预备和拼包共用校验以后，拼包的五段顺序、校验范围和字节序照旧。
+    #[test]
+    fn firstopen_format_is_unchanged() {
+        let bytes = encode(["a", "b", "c", "d", "e"], &[4, 0, 0, 0]);
+        let expected = [b"KNFIRST1" as &[u8], &[224, 10, 136, 195, 89, 26, 183, 162], b"a\0b\0c\0d\0e\0\x04\0\0\0"];
+        assert_eq!(bytes, expected.concat());
+    }
 
     #[test]
     fn moved_but_not_changed() -> std::io::Result<()> {

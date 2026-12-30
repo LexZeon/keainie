@@ -1,0 +1,49 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按行读取每像素不足一字节的大幅顺序 PNG
+
+依据和复测见 docs/research/wicrows.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -304,5 +304,6 @@
+      * 大图沿用 1 GiB 展开上限，单行仍受 WIC_DECODE_LIMIT 限制。 */
+     This->adam7 = png_get_interlace_type(png_ptr, info_ptr) == PNG_INTERLACE_ADAM7;
+-    threshold = This->adam7 ? WIC_DECODE_LIMIT : 16u * 1024 * 1024;
++    /* 低位深图原来整张解，预算内沿用原路，避免反复取小块时重读流。 */
++    threshold = (This->adam7 || This->decoder_frame.bpp < 8) ? WIC_DECODE_LIMIT : 16u * 1024 * 1024;
+     /* PNG 每条扫描线单独补齐字节。先核单行预算，再算整图，不能先把位数除以 8。 */
+     if (!fits_image(This->decoder_frame.width, 1, This->decoder_frame.bpp, 1))
+@@ -312,6 +313,5 @@
+     }
+     This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
+-    if ((This->adam7 || This->decoder_frame.bpp >= 8) &&
+-        This->decoder_frame.height > threshold / This->stride)
++    if (This->decoder_frame.height > threshold / This->stride)
+     {
+         if (This->decoder_frame.height > (1u << 30) / This->stride)
+@@ -507,5 +507,5 @@
+     if (This->rows)
+     {
+-        UINT pixel = This->decoder_frame.bpp / 8;
++        UINT bpp = This->decoder_frame.bpp, pixel = bpp / 8;
+         if (This->failed) return WINCODEC_ERR_BADIMAGE;
+         if (This->adam7 && prc->Y >= This->band_y &&
+@@ -566,6 +566,13 @@
+             png_read_row(This->rows, This->image_bits, NULL);
+             if (This->next_row >= prc->Y)
+-                memcpy(buffer + (This->next_row - prc->Y) * stride, This->image_bits + prc->X * pixel,
+-                       prc->Width * pixel);
++            {
++                BYTE *dst = buffer + (This->next_row - prc->Y) * stride;
++                /* PNG 扫描线按字节补齐。WIC CopyPixels 从矩形首列的高位起排，
++                 * 低位深图仍要解完前面的行（Up 等滤波要用上一行）。 */
++                if (!pixel)
++                    png_packed_row(dst, This->image_bits, prc->X * bpp, prc->Width * bpp);
++                else
++                    memcpy(dst, This->image_bits + prc->X * pixel, prc->Width * pixel);
++            }
+             This->next_row++;
+         }

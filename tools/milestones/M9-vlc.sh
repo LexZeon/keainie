@@ -17,6 +17,7 @@ set -u
 base=$1 ntdll=$2 app=$3 film=$4 shots=${5:-}
 here=$(cd "$(dirname "$0")" && pwd)
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_LANG=zh-Hans
+k=${KEAINIE_BASE_SCALE:-1} # 主屏几倍：下面写死的几十像素都按一倍写，用时乘它
 [ -f "$app/vlc.exe" ] && [ -f "$film" ] || { echo "没有 $app/vlc.exe 或者没有 $film"; exit 2; }
 film=$(cd "$(dirname "$film")" && pwd -P)/$(basename "$film")
 good=0 all=0
@@ -173,23 +174,23 @@ read -r sx sy sw sh <<<"$slider"
 read -r vx vy vw vh <<<"$video"
 shot main
 keep main "$window"
-reads main "$x $y $w 60" 6 媒体 播放 音频 视频 字幕 工具 视图 帮助 && ok "菜单栏是中文" || bad "菜单栏的字：没认出$missed"
+reads main "$x $y $w $((60 * k))" 6 媒体 播放 音频 视频 字幕 工具 视图 帮助 && ok "菜单栏是中文" || bad "菜单栏的字：没认出$missed"
 
 # 二、空格、按钮：停、接着放
 stage "key 20" >/dev/null
 becomes still && stopped=1 || stopped=
 stage "key 20" >/dev/null
 [ -n "$stopped" ] && becomes moving && ok "空格：停住、接着放" || bad "空格：没停住或者没接着放"
-stage "click $((cx + 19)) $((cy + ch / 2))" >/dev/null
+stage "click $((cx + 19 * k)) $((cy + ch / 2))" >/dev/null
 becomes still && ok "点暂停按钮：停住了" || bad "点暂停按钮：没停住"
 
 # 三、停着拖进度条：从头拖到八成
 full=$(shot time; text time "$slider" | grep -oE '[0-9]+:[0-9]{2}(:[0-9]{2})?' | tail -1)
 full=$(seconds "$full")
-left=$((sx + 53)) right=$((sx + sw - 51)) middle=$((sy + sh / 2))
+left=$((sx + 53 * k)) right=$((sx + sw - 51 * k)) middle=$((sy + sh / 2))
 stage "move $left $middle" "left down $left $middle" "wait 60" "move $((left + (right - left) / 2)) $middle" "wait 60" \
     "move $((left + (right - left) * 8 / 10)) $middle" "wait 60" "left up $((left + (right - left) * 8 / 10)) $middle" \
-    "move $((x + w / 2)) $((y + h + 40))" "wait 700" >/dev/null
+    "move $((x + w / 2)) $((y + h + 40 * k))" "wait 700" >/dev/null
 at=$(now_at)
 keep time "$window"
 if [ "${full:-0}" -gt 0 ] && [ $((at * 100)) -ge $((full * 74)) ] && [ $((at * 100)) -le $((full * 86)) ]; then
@@ -197,23 +198,23 @@ if [ "${full:-0}" -gt 0 ] && [ $((at * 100)) -ge $((full * 74)) ] && [ $((at * 1
 else
     bad "拖进度条到八成：停在 $at / $full 秒"
 fi
-stage "click $((cx + 19)) $((cy + ch / 2))" >/dev/null
+stage "click $((cx + 19 * k)) $((cy + ch / 2))" >/dev/null
 becomes moving && ok "点播放按钮：接着放" || bad "点播放按钮：没接着放"
 
 # 四、音量：点靠右、再拖到靠左，滑块上写的百分数跟着变
-loud() { shot volume; "$work/screen" text "$work/volume.bmp" $((cx + cw - 95)) "$cy" 75 "$ch" | grep -oE '[0-9]+ ?(%|％)' | tr -dc 0-9; }
-stage "click $((cx + cw - 35)) $((cy + ch - 10))" "wait 300" >/dev/null
+loud() { shot volume; "$work/screen" text "$work/volume.bmp" $((cx + cw - 95 * k)) "$cy" $((75 * k)) "$ch" | grep -oE '[0-9]+ ?(%|％)' | tr -dc 0-9; }
+stage "click $((cx + cw - 35 * k)) $((cy + ch - 10 * k))" "wait 300" >/dev/null
 high=$(loud)
 keep volume "$window"
-stage "left down $((cx + cw - 35)) $((cy + ch - 10))" "wait 60" "move $((cx + cw - 60)) $((cy + ch - 10))" "wait 60" \
-    "left up $((cx + cw - 75)) $((cy + ch - 10))" "wait 300" >/dev/null
+stage "left down $((cx + cw - 35 * k)) $((cy + ch - 10 * k))" "wait 60" "move $((cx + cw - 60 * k)) $((cy + ch - 10 * k))" "wait 60" \
+    "left up $((cx + cw - 75 * k)) $((cy + ch - 10 * k))" "wait 300" >/dev/null
 low=$(loud)
 [ -n "$high" ] && [ -n "$low" ] && [ "$high" -gt $((low + 20)) ] && ok "音量滑块：点到 $high%，拖到 $low%" ||
     bad "音量滑块：点到 ${high:-?}%，拖到 ${low:-?}%"
 
 # 五、八个菜单：在菜单栏上按字找到，点开头一个，后面的滑过去就换（开着的时候再点是收起来，和 Windows 一样）
 how=click
-bar=$("$work/screen" find "$work/main.bmp" "$x" "$y" "$w" 60 媒体 播放 音频 视频 字幕 工具 视图 帮助)
+bar=$("$work/screen" find "$work/main.bmp" "$x" "$y" "$w" $((60 * k)) 媒体 播放 音频 视频 字幕 工具 视图 帮助)
 menu() { # 名字，词…
     local name=$1 where
     shift
@@ -265,7 +266,7 @@ if wait_place 0 '偏好设置' 8; then
     read -r px py pw ph <<<"$where"
     # 同一张图换个裁法，认字的就可能漏掉另一个小字：三种裁法各认一遍，有一遍认得出就算
     tabs=$(for high in 124 130 160; do
-        "$work/screen" find "$work/pref.bmp" "$px" "$py" "$pw" "$high" 界面 音频 视频 字幕 输入 热键
+        "$work/screen" find "$work/pref.bmp" "$px" "$py" "$pw" $((high * k)) 界面 音频 视频 字幕 输入 热键
     done)
     wrong=
     for page in "${pages[@]}"; do
@@ -277,7 +278,7 @@ if wait_place 0 '偏好设置' 8; then
         there=
         for _ in 1 2 3 4 5 6; do
             stage "wait 300" "shot $work/pref-$page.bmp" >/dev/null
-            on_page "$page" "$px $((py + 120)) $pw $((ph - 120))" && there=1 && break
+            on_page "$page" "$px $((py + 120 * k)) $pw $((ph - 120 * k))" && there=1 && break
         done
         [ -n "$there" ] || wrong="$wrong $page 页没认出$missed"
         keep "pref-$page" "$where"
@@ -292,10 +293,10 @@ fi
 # 九、双击画面进全屏，再双击回来
 stage "double $((vx + vw / 2)) $((vy + vh / 2))" "wait 600" "shot $work/full.bmp" >/dev/null
 big=$(place "$main")
-keep full "0 0 1920 1080"
+keep full "0 0 $((1920 * k)) $((1080 * k))"
 stage "double 960 500" "wait 600" >/dev/null
 back=$(place "$main")
-[ "$big" = "0 0 1920 1080" ] && [ "$back" = "$window" ] && ok "双击画面：全屏，再双击回来" || bad "双击画面：全屏时 ${big}，回来 ${back}，原来 $window"
+[ "$big" = "0 0 $((1920 * k)) $((1080 * k))" ] && [ "$back" = "$window" ] && ok "双击画面：全屏，再双击回来" || bad "双击画面：全屏时 ${big}，回来 ${back}，原来 $window"
 
 # 十、放着的时候内存、处理器
 memory=$(ps -o rss= -p "$pid") spent=$(cpu)

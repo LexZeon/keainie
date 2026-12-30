@@ -6,18 +6,12 @@ mod waits;
 
 use std::sync::Arc;
 
-use base_host::calls::Arguments;
 use base_nt::thread::Thread;
 use waits::*;
 
 /// 按名字问一次，答原样的 32 位
 fn ask(calls: &Arc<TestCalls>, name: &str, arguments: &[u64]) -> u32 {
-    const NUMBER: u32 = 0x1400;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) })
+    waits::call(calls, name, arguments).0
 }
 
 const UOI_FLAGS: u64 = 1;
@@ -98,6 +92,37 @@ fn the_process_is_on_winsta0_and_the_thread_on_default() {
     assert_eq!(information(&calls, station, 99, 64).0, 0);
     let (events, _) = events(&calls, "0");
     assert_eq!(information(&calls, events[0] as u32, UOI_NAME, 64).0, 0);
+}
+
+/// 文档「GetQueueStatus」「MsgWaitForMultipleObjectsEx」和真机 MsgAll/zero：问过的消息仍在，
+/// 带 MWMO_INPUTAVAILABLE 时可以叫醒线程。再等一个未触发的事件，消息的下标就从 0 变成 1。
+#[test]
+fn seen_post_wakes_only_when_available_is_requested() {
+    use base_nt::queue::{PM_REMOVE, QS_POSTMESSAGE, QS_TIMER};
+    const AVAILABLE: u64 = 4;
+    const TIMEOUT: u32 = 258;
+    let calls = calls();
+    calls.set_wine_checked(true);
+    let (handles, _) = events(&calls, "a");
+    let wait = |mask: u32, flags| {
+        ask(&calls, "NtUserMsgWaitForMultipleObjectsEx", &[1, handles.as_ptr() as u64, 0, u64::from(mask), flags])
+    };
+    let status = || ask(&calls, "NtUserGetQueueStatus", &[u64::from(QS_POSTMESSAGE)]);
+    let mut msg = [0u64; 6];
+    let mut peek = |flags: u32| ask(&calls, "NtUserPeekMessage", &[msg.as_mut_ptr() as u64, 0, 0, 0, u64::from(flags)]);
+    assert_eq!(wait(QS_POSTMESSAGE, AVAILABLE), TIMEOUT);
+    assert_eq!(ask(&calls, "NtUserPostMessage", &[0, 0x8001, 0, 0]), 1);
+    assert_eq!(wait(QS_TIMER, AVAILABLE), TIMEOUT);
+    assert_eq!(wait(QS_POSTMESSAGE, 0), 1);
+    assert_eq!(status(), QS_POSTMESSAGE << 16 | QS_POSTMESSAGE);
+    assert_eq!(wait(QS_POSTMESSAGE, 0), TIMEOUT);
+    assert_eq!(wait(QS_POSTMESSAGE, AVAILABLE), 1);
+    assert_eq!(peek(0), 1);
+    assert_eq!(status(), QS_POSTMESSAGE << 16);
+    assert_eq!(wait(QS_POSTMESSAGE, AVAILABLE), 1);
+    assert_eq!(peek(PM_REMOVE), 1);
+    assert_eq!(wait(QS_POSTMESSAGE, AVAILABLE), TIMEOUT);
+    assert_eq!(status(), 0);
 }
 
 /// 文档「TranslateMessage」（ADR 0258）：按下空格换成 WM_CHAR 32 投进这条线程的队列，PeekMessage 取得到，lParam 原样；

@@ -13,14 +13,10 @@ export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 x86_64-w64-mingw32-gcc -O1 -static -o "$work/pipes.exe" pipes.c -lshell32
 KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime timeout 120 "$base" --ntdll-start \
     "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/pipes.exe" 2> "$work/err" | tr -d '\r' > "$work/ours" || tail "$work/err"
-# 有意的：写进 Mac 的缓冲就算写完，不照配额等（为快），还剩多少地方也不减掉对面没读的
-known='anon_write_3 nowait_write_big nowait_peek anon_read_closed full_waits full_shape full_read_1000 big_write big_read'
-known="$known big_cancel big_cancel_peek big_cancel_read no_quota_write no_quota_read other_closed_write disconnect_write"
-known="$known sync_write_full their_shape"
-# 借来的 kernelbase 换不出：异步句柄上看一眼要答 103，它的 PeekNamedPipe 会当成失败；FILE_FLAG_FIRST_PIPE_INSTANCE 它没往下传；
-# 最多几个实例它没换成 255
-known="$known raw_peek_none raw_peek_empty raw_peek_three raw_peek_two raw_peek_half raw_peek_no_room raw_peek_part"
-known="$known their_name_first listening_state"
+# 同进程字节流要核对超额等待、取消和不等写。跨进程的消息管道仍不扣对面未读的。
+known='their_shape'
+# 0800 以后逐行查异步消息查看和不限实例。FILE_FLAG_FIRST_PIPE_INSTANCE 还没往下传。
+known="$known their_name_first"
 # 现在几个实例只数这个进程的
 known="$known their_name_join"
 awk -F '\t' -v known="$known" '

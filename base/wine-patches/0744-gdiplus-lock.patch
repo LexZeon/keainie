@@ -1,0 +1,335 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：局部锁图按列读写，保留同一字节的相邻像素
+
+依据：微软 Bitmap::LockBits、UnlockBits、BitmapData、ImageLockMode、
+Bitmap::Clone 和 [MS-WMF] BitmapBitCount。逐点对照见 docs/research/gdiplock.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -591,22 +591,67 @@
+     return Ok;
+ }
+ 
+-/* Bitmap::Clone 可以从一个字节里的第二个索引开始。只给读索引的路径加起点，
+- * 按字节排的真彩图仍直接从首像素指针读。 */
+-static GpStatus convert_pixels_from(INT width, INT height,
+-    INT dst_stride, BYTE *dst_bits, PixelFormat dst_format,
+-    ColorPalette *dst_palette,
+-    INT src_stride, const BYTE *src_bits, PixelFormat src_format,
+-    ColorPalette *src_palette, INT first_index)
++/* 据微软 Bitmap::LockBits、UnlockBits、Bitmap::Clone 和 [MS-WMF] BitmapBitCount。
++ * 左边的点在高位。同色也保留原索引，写回时同一字节里还可能有选区外的点。 */
++static void copy_index(BYTE *dst, UINT x, const BYTE *src, UINT sx, UINT bpp)
+ {
++    BYTE index;
++    if (bpp == 1)
++    {
++        UINT shift = 7 - x % 8;
++
++        getpixel_1bppIndexed(&index, src, sx);
++        dst[x / 8] = (dst[x / 8] & ~(1u << shift)) | (index << shift);
++    }
++    else
++    {
++        getpixel_4bppIndexed(&index, src, sx);
++        if (x % 2) dst[x / 2] = (dst[x / 2] & 0xf0) | index;
++        else dst[x / 2] = (dst[x / 2] & 0x0f) | (index << 4);
++    }
++}
++
++/* BitmapData 的 Scan0 从选区左上角开始。整字节格式先移指针，
++ * 一字节里放多个点的格式把列号带到取点、写点处。 */
++static GpStatus convert_rect(INT width, INT height,
++    INT dst_stride, BYTE *dst_bits, PixelFormat dst_format, ColorPalette *dst_palette, INT dst_x,
++    INT src_stride, const BYTE *src_bits, PixelFormat src_format, ColorPalette *src_palette, INT src_x)
++{
++    UINT src_bpp = PIXELFORMATBPP(src_format), dst_bpp = PIXELFORMATBPP(dst_format);
+     INT x, y;
+ 
++    if (src_x && src_bpp >= 8)
++    {
++        src_bits += (SIZE_T)src_x * (src_bpp / 8);
++        src_x = 0;
++    }
++    if (dst_x && dst_bpp >= 8)
++    {
++        dst_bits += (SIZE_T)dst_x * (dst_bpp / 8);
++        dst_x = 0;
++    }
++    if (src_format == dst_format && (src_bpp == 1 || src_bpp == 4))
++    {
++        INT per_byte = 8 / src_bpp;
++        INT whole = src_x % per_byte || dst_x % per_byte ? 0 : width / per_byte;
++
++        for (y = 0; y < height; ++y)
++        {
++            const BYTE *in = src_bits + (INT_PTR)y * src_stride;
++            BYTE *out = dst_bits + (INT_PTR)y * dst_stride;
++
++            if (whole) memcpy(out + dst_x / per_byte, in + src_x / per_byte, whole);
++            for (x = whole * per_byte; x < width; ++x)
++                copy_index(out, dst_x + x, in, src_x + x, src_bpp);
++        }
++        return Ok;
++    }
+     if (src_format == dst_format ||
+         (dst_format == PixelFormat32bppRGB && PIXELFORMATBPP(src_format) == 32))
+     {
+-        UINT widthbytes = PIXELFORMATBPP(src_format) * width / 8;
++        SIZE_T widthbytes = (SIZE_T)width * (src_bpp / 8);
+         for (y=0; y<height; y++)
+-            memcpy(dst_bits+dst_stride*y, src_bits+src_stride*y, widthbytes);
++            memcpy(dst_bits+(INT_PTR)dst_stride*y, src_bits+(INT_PTR)src_stride*y, widthbytes);
+         return Ok;
+     }
+ 
+@@ -616,9 +661,9 @@
+             BYTE index; \
+             ARGB argb; \
+             BYTE *color = (BYTE *)&argb; \
+-            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, first_index+x); \
++            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, src_x+x); \
+             argb = (src_palette && index < src_palette->Count) ? src_palette->Entries[index] : 0; \
+-            setpixel_function(color[2], color[1], color[0], color[3], dst_bits+dst_stride*y, x); \
++            setpixel_function(color[2], color[1], color[0], color[3], dst_bits+(INT_PTR)dst_stride*y, x); \
+         } \
+     return Ok; \
+ } while (0);
+@@ -629,9 +674,9 @@
+             BYTE index; \
+             ARGB argb; \
+             BYTE *color = (BYTE *)&argb; \
+-            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, first_index+x); \
++            getpixel_function(&index, src_bits+(INT_PTR)src_stride*y, src_x+x); \
+             argb = (src_palette && index < src_palette->Count) ? src_palette->Entries[index] : 0; \
+-            setpixel_function(color[2], color[1], color[0], color[3], dst_bits+dst_stride*y, x, dst_palette); \
++            setpixel_function(color[2], color[1], color[0], color[3], dst_bits+(INT_PTR)dst_stride*y, dst_x+x, dst_palette); \
+         } \
+     return Ok; \
+ } while (0);
+@@ -640,8 +685,8 @@
+     for (y=0; y<height; y++) \
+         for (x=0; x<width; x++) { \
+             BYTE r, g, b, a; \
+-            getpixel_function(&r, &g, &b, &a, src_bits+src_stride*y, x); \
+-            setpixel_function(r, g, b, a, dst_bits+dst_stride*y, x); \
++            getpixel_function(&r, &g, &b, &a, src_bits+(INT_PTR)src_stride*y, x); \
++            setpixel_function(r, g, b, a, dst_bits+(INT_PTR)dst_stride*y, x); \
+         } \
+     return Ok; \
+ } while (0);
+@@ -650,8 +695,8 @@
+     for (y=0; y<height; y++) \
+         for (x=0; x<width; x++) { \
+             BYTE r, g, b, a; \
+-            getpixel_function(&r, &g, &b, &a, src_bits+src_stride*y, x); \
+-            setpixel_function(r, g, b, a, dst_bits+dst_stride*y, x, dst_palette); \
++            getpixel_function(&r, &g, &b, &a, src_bits+(INT_PTR)src_stride*y, x); \
++            setpixel_function(r, g, b, a, dst_bits+(INT_PTR)dst_stride*y, dst_x+x, dst_palette); \
+         } \
+     return Ok; \
+ } while (0);
+@@ -1111,20 +1156,17 @@
+     INT src_stride, const BYTE *src_bits, PixelFormat src_format,
+     ColorPalette *src_palette)
+ {
+-    return convert_pixels_from(width, height, dst_stride, dst_bits, dst_format, dst_palette,
++    return convert_rect(width, height, dst_stride, dst_bits, dst_format, dst_palette, 0,
+             src_stride, src_bits, src_format, src_palette, 0);
+ }
+ 
+-/* This function returns a pointer to an array of pixels that represents the
+- * bitmap. The *entire* bitmap is locked according to the lock mode specified by
+- * flags.  It is correct behavior that a user who calls this function with write
+- * privileges can write to the whole bitmap (not just the area in rect).
+- *
+- * FIXME: only used portion of format is bits per pixel. */
++static GpStatus allocate_pixels(INT width, INT height, UINT bpp, INT *stride, BYTE **bits);
++
+ GpStatus WINGDIPAPI GdipBitmapLockBits(GpBitmap* bitmap, GDIPCONST GpRect* rect,
+     UINT flags, PixelFormat format, BitmapData* lockeddata)
+ {
+     INT bitspp = PIXELFORMATBPP(format);
++    INT alignment = bitspp == 1 ? 8 : bitspp == 4 ? 2 : 1;
+     GpRect act_rect; /* actual rect to be used */
+     GpStatus stat;
+ 
+@@ -1136,8 +1178,8 @@
+         return ObjectBusy;
+ 
+     if(rect){
+-        if(rect->X < 0 || rect->Y < 0 || (rect->X + rect->Width > bitmap->width) ||
+-          (rect->Y + rect->Height > bitmap->height) || !flags)
++        if (rect->X < 0 || rect->Y < 0 || rect->Width < 0 || rect->Height < 0 ||
++            rect->Width > bitmap->width - rect->X || rect->Height > bitmap->height - rect->Y || !flags)
+         {
+             image_unlock(&bitmap->image);
+             return InvalidParameter;
+@@ -1158,16 +1200,19 @@
+         return WrongState;
+     }
+ 
+-    if (bitmap->bits && bitmap->format == format && !(flags & ImageLockModeUserInputBuf))
++    /* Bitmap::LockBits 只借出指定矩形。左端不对齐时 Scan0 无法表达位偏移，
++     * 右端和下一点共用字节时也不能让整字节写入改到邻点。 */
++    if (bitmap->bits && bitmap->format == format && !(flags & ImageLockModeUserInputBuf) &&
++        !(act_rect.X % alignment) &&
++        (!(act_rect.Width % alignment) || act_rect.Width == bitmap->width - act_rect.X))
+     {
+-        /* no conversion is necessary; just use the bits directly */
+         lockeddata->Width = act_rect.Width;
+         lockeddata->Height = act_rect.Height;
+         lockeddata->PixelFormat = format;
+         lockeddata->Reserved = flags;
+         lockeddata->Stride = bitmap->stride;
+-        lockeddata->Scan0 = bitmap->bits + (bitspp / 8) * act_rect.X +
+-                            bitmap->stride * act_rect.Y;
++        lockeddata->Scan0 = bitmap->bits + (INT_PTR)bitmap->stride * act_rect.Y +
++                (SIZE_T)((ULONGLONG)bitspp * act_rect.X / 8);
+ 
+         bitmap->lockmode = flags | ImageLockModeRead;
+ 
+@@ -1207,14 +1252,12 @@
+ 
+     if(!(flags & ImageLockModeUserInputBuf))
+     {
+-        lockeddata->Stride = (((act_rect.Width * bitspp + 7) / 8) + 3) & ~3;
+-
+-        bitmap->bitmapbits = calloc(lockeddata->Stride, act_rect.Height);
+-
+-        if (!bitmap->bitmapbits)
++        stat = allocate_pixels(act_rect.Width, act_rect.Height, bitspp,
++                &lockeddata->Stride, &bitmap->bitmapbits);
++        if (stat != Ok)
+         {
+             image_unlock(&bitmap->image);
+-            return OutOfMemory;
++            return stat;
+         }
+ 
+         lockeddata->Scan0  = bitmap->bitmapbits;
+@@ -1222,20 +1265,11 @@
+ 
+     if (flags & ImageLockModeRead)
+     {
+-        static BOOL fixme = FALSE;
++        stat = convert_rect(act_rect.Width, act_rect.Height,
++                lockeddata->Stride, lockeddata->Scan0, format, bitmap->image.palette, 0,
++                bitmap->stride, bitmap->bits + (INT_PTR)bitmap->stride * act_rect.Y,
++                bitmap->format, bitmap->image.palette, act_rect.X);
+ 
+-        if (!fixme && (PIXELFORMATBPP(bitmap->format) * act_rect.X) % 8 != 0)
+-        {
+-            FIXME("Cannot copy rows that don't start at a whole byte.\n");
+-            fixme = TRUE;
+-        }
+-
+-        stat = convert_pixels(act_rect.Width, act_rect.Height,
+-            lockeddata->Stride, lockeddata->Scan0, format, bitmap->image.palette,
+-            bitmap->stride,
+-            bitmap->bits + bitmap->stride * act_rect.Y + PIXELFORMATBPP(bitmap->format) * act_rect.X / 8,
+-            bitmap->format, bitmap->image.palette);
+-
+         if (stat != Ok)
+         {
+             free(bitmap->bitmapbits);
+@@ -1270,7 +1304,6 @@
+     BitmapData* lockeddata)
+ {
+     GpStatus stat;
+-    static BOOL fixme = FALSE;
+ 
+     TRACE("(%p,%p)\n", bitmap, lockeddata);
+ 
+@@ -1301,19 +1334,12 @@
+         return Ok;
+     }
+ 
+-    if (!fixme && (PIXELFORMATBPP(bitmap->format) * bitmap->lockx) % 8 != 0)
+-    {
+-        FIXME("Cannot copy rows that don't start at a whole byte.\n");
+-        fixme = TRUE;
+-    }
++    /* 不同索引位深之间换色用哪张调色板仍待真机核对。 */
++    stat = convert_rect(lockeddata->Width, lockeddata->Height,
++            bitmap->stride, bitmap->bits + (INT_PTR)bitmap->stride * bitmap->locky,
++            bitmap->format, bitmap->image.palette, bitmap->lockx,
++            lockeddata->Stride, lockeddata->Scan0, lockeddata->PixelFormat, NULL, 0);
+ 
+-    /* FIXME: Pass src_palette generated from lockeddata->PixelFormat. */
+-    stat = convert_pixels(lockeddata->Width, lockeddata->Height,
+-        bitmap->stride,
+-        bitmap->bits + bitmap->stride * bitmap->locky + PIXELFORMATBPP(bitmap->format) * bitmap->lockx / 8,
+-        bitmap->format, bitmap->image.palette,
+-        lockeddata->Stride, lockeddata->Scan0, lockeddata->PixelFormat, NULL);
+-
+     if (stat != Ok)
+     {
+         ERR("failed to convert pixels; this should never happen\n");
+@@ -1327,53 +1353,6 @@
+     return stat;
+ }
+ 
+-/* 据微软 Bitmap::Clone、PixelFormat、[MS-WMF] BitmapBitCount。
+- * 左边的索引占高位。目标是新建的零填充行，同色也要保留不同的索引。 */
+-static void copy_index(BYTE *dst, UINT x, const BYTE *src, UINT sx, UINT bpp)
+-{
+-    BYTE index;
+-    if (bpp == 1)
+-    {
+-        getpixel_1bppIndexed(&index, src, sx);
+-        dst[x / 8] |= index << (7 - x % 8);
+-    }
+-    else
+-    {
+-        getpixel_4bppIndexed(&index, src, sx);
+-        dst[x / 2] |= index << (x % 2 ? 0 : 4);
+-    }
+-}
+-
+-static GpStatus clone_pixels(GpBitmap *dst, const GpBitmap *src, const Rect *area)
+-{
+-    UINT bpp = PIXELFORMATBPP(src->format);
+-    const BYTE *first = src->bits + (INT_PTR)src->stride * area->Y;
+-    INT x, y, per_byte, whole;
+-
+-    if (bpp != 1 && bpp != 4)
+-        return convert_pixels(area->Width, area->Height, dst->stride, dst->bits, dst->format,
+-                dst->image.palette, src->stride, first + (SIZE_T)area->X * (bpp / 8),
+-                src->format, src->image.palette);
+-
+-    if (dst->format != src->format)
+-        return convert_pixels_from(area->Width, area->Height, dst->stride, dst->bits, dst->format,
+-                dst->image.palette, src->stride, first, src->format, src->image.palette, area->X);
+-
+-    /* 同格式不转颜色。对齐时整字节搬，末尾不足一字节的逐点搬。 */
+-    per_byte = 8 / bpp;
+-    whole = area->X % per_byte ? 0 : area->Width / per_byte;
+-    for (y = 0; y < area->Height; ++y)
+-    {
+-        const BYTE *in = first + (INT_PTR)y * src->stride;
+-        BYTE *out = dst->bits + (SIZE_T)y * dst->stride;
+-
+-        if (whole) memcpy(out, in + area->X / per_byte, whole);
+-        for (x = whole * per_byte; x < area->Width; ++x)
+-            copy_index(out, x, in, area->X + x, bpp);
+-    }
+-    return Ok;
+-}
+-
+ GpStatus WINGDIPAPI GdipCloneBitmapArea(REAL x, REAL y, REAL width, REAL height,
+     PixelFormat format, GpBitmap* srcBitmap, GpBitmap** dstBitmap)
+ {
+@@ -1407,7 +1386,10 @@
+     if (stat == Ok)
+     {
+         memcpy(&(*dstBitmap)->image.format, &srcBitmap->image.format, sizeof(GUID));
+-        stat = clone_pixels(*dstBitmap, srcBitmap, &area);
++        stat = convert_rect(area.Width, area.Height,
++                (*dstBitmap)->stride, (*dstBitmap)->bits, format, (*dstBitmap)->image.palette, 0,
++                srcBitmap->stride, srcBitmap->bits + (INT_PTR)area.Y * srcBitmap->stride,
++                srcBitmap->format, srcBitmap->image.palette, area.X);
+ 
+         if (stat == Ok && srcBitmap->image.palette)
+         {

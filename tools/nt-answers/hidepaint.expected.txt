@@ -1,0 +1,5 @@
+HidePaint/still count=16 failed=0
+HidePaint/move count=16 failed=0
+HidePaint/size count=16 failed=0
+HidePaint/show count=16 failed=0
+HidePaint/batch count=16 failed=0

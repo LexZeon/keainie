@@ -32,6 +32,7 @@ const FROM_1601: i64 = 116_444_736_000_000_000;
 const SETTABLE: u32 = base_nt::file::SETTABLE_ATTRIBUTES;
 const READONLY: u32 = 0x1;
 const HIDDEN: u32 = 0x2;
+const SYSTEM: u32 = 0x4;
 const DIRECTORY: u32 = 0x10;
 const ARCHIVE: u32 = 0x20;
 const NORMAL: u32 = 0x80;
@@ -217,12 +218,17 @@ const XATTR_NOFOLLOW_ANY: libc::c_int = 0x40;
 
 /// 读开着的文件上记的
 pub(crate) fn read_fd(fd: RawFd) -> Option<Record> {
-    load(Where::Fd(fd)).and_then(|(record, _)| record)
+    load(Where::Fd(fd)).ok()?.0
+}
+
+/// ADR 0251：文件夹自己的记录读坏了，仍要照列到的记号查子项。
+struct Unreadable {
+    children: bool,
 }
 
 /// 记录和「里面有存过记录的」记号（[`CHILDREN`]），一次列名字问完。
-/// 问不出来的（没了、路上换成了链接）None。先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
-fn load(at: Where) -> Option<(Option<Record>, bool)> {
+/// 问不出来与确实没有分开。先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
+fn load(at: Where) -> Result<(Option<Record>, bool), Unreadable> {
     use std::os::unix::ffi::OsStrExt;
     let opened = match at {
         Where::In(folder, path) => crate::files::open_in(folder, path),
@@ -242,7 +248,7 @@ fn load(at: Where) -> Option<(Option<Record>, bool)> {
     };
     let path = match at {
         Where::Path(path) | Where::Link(path) | Where::Direct(path) => {
-            Some(std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?)
+            Some(std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| Unreadable { children: false })?)
         }
         Where::Fd(_) | Where::In(..) => None,
     };
@@ -252,15 +258,20 @@ fn load(at: Where) -> Option<(Option<Record>, bool)> {
         match (&at, &path) {
             (Where::Fd(fd), _) => libc::flistxattr(*fd, names.as_mut_ptr().cast(), names.len(), 0),
             (_, Some(path)) => libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), options),
-            _ => return None,
+            _ => return Err(Unreadable { children: false }),
         }
     };
-    if listed < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ERANGE) {
-        return None;
+    if listed < 0 {
+        // listxattr(2)：卷不支持扩展属性时沿用 Mac 自身的属性。名字放不下还得按名取。
+        match io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOTSUP) => return Ok((None, false)),
+            Some(libc::ERANGE) => {}
+            _ => return Err(Unreadable { children: false }),
+        }
     }
     let children = listed_has(&names, listed, CHILDREN);
     if !listed_has(&names, listed, NAME) {
-        return Some((None, children));
+        return Ok((None, children));
     }
     let mut bytes = [0u8; SIZE];
     // 安全：同上，名字以 0 结尾，bytes 是自己的内存
@@ -270,10 +281,18 @@ fn load(at: Where) -> Option<(Option<Record>, bool)> {
             (_, Some(path)) => {
                 libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, options)
             }
-            _ => return None,
+            _ => return Err(Unreadable { children }),
         }
     };
-    Some(((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children))
+    // getxattr(2)：名字太多时没列到清单，ENOATTR 才能确认没有。已经列到又取不到的不能当成空白。
+    if got < 0 && listed < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ENOATTR) {
+        return Ok((None, children));
+    }
+    if got != SIZE as isize {
+        return Err(Unreadable { children });
+    }
+    let record = Record::from_bytes(&bytes).ok_or(Unreadable { children })?;
+    Ok((Some(record), children))
 }
 
 /// 列出来的名字里有没有 `wanted`；名字太多放不下（-1、ERANGE）就当可能有，照样去取
@@ -293,7 +312,8 @@ fn listed_has(names: &[u8], listed: isize, wanted: &std::ffi::CStr) -> bool {
 /// 刚改过的可能在同一个时间刻度里又改一次（git 的 racy-git 同一个道理）
 struct Seen {
     change: MacTime,
-    record: Option<Record>,
+    // 平常没有扩展属性，不为每个文件预留一整份记录。
+    record: Option<Box<Record>>,
     children: bool,
 }
 
@@ -302,14 +322,18 @@ struct Memo {
     /// 设备号 → 是不是 APFS
     volumes: std::collections::HashMap<u64, bool>,
     files: std::collections::HashMap<(u64, u64), Seen>,
+    previous: std::collections::HashMap<(u64, u64), Seen>,
 }
 
-/// 最多记这么多个文件，满了整个清掉重来
-const MEMO_MAX: usize = 4096;
+/// B173：一万项的目录来回查，原来每 4096 项清空一次，第二遍每个都得重读。
+/// 按 inode 分组，每组两张表轮换。清掉更早的一张，免得正扫到一半，刚记的前半也丢了。
+/// 两张都照 ADR 0255 每次核对刚问来的状态改动时间。
+const GROUPS: usize = 32;
+const MEMO_MAX: usize = 896;
 /// 状态改动时间离现在不到 100 毫秒的不记
 const RACY: i64 = 100_000_000;
 
-static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
+static MEMO: [std::sync::Mutex<Option<Memo>>; GROUPS] = [const { std::sync::Mutex::new(None) }; GROUPS];
 
 /// 一个文件 Mac 上的标识和状态改动时间：`stat` 里的设备号、inode、st_ctime
 #[derive(Clone, Copy)]
@@ -327,25 +351,50 @@ impl Identity {
 
 /// 读 `at` 的记录和记号（[`load`]），`who` 是调用的人刚问过的 `stat`：记过、状态改动时间没变就不再问 Mac（ADR 0255）
 pub(crate) fn lookup(at: Where, who: Identity) -> (Option<Record>, bool) {
-    let memo = || MEMO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(seen) = memo().as_ref().and_then(|m| m.files.get(&(who.dev, who.ino))) {
-        if seen.change == who.change {
-            return (seen.record, seen.children);
-        }
+    checked_lookup(at, who).unwrap_or_else(|error| (None, error.children))
+}
+
+/// CreateFileW 的 CREATE_ALWAYS 加 FILE_ATTRIBUTE_NORMAL 不能清空隐藏或系统文件。
+/// ADR 0251 的系统位只存在扩展属性里。读不准时保留原件，和查询用的缺省回答分开。
+pub(crate) fn check_normal_overwrite(fd: RawFd, stat: &libc::stat) -> Result<(), Status> {
+    let (record, _) = checked_lookup(Where::Fd(fd), Identity::of_stat(stat)).map_err(|_| Status::ACCESS_DENIED)?;
+    let bits = attributes(&Facts::of_stat(stat), record.and_then(|r| r.extra));
+    if bits & (HIDDEN | SYSTEM) != 0 {
+        return Err(Status::ACCESS_DENIED);
     }
-    let Some((record, children)) = load(at) else { return (None, false) };
+    Ok(())
+}
+
+/// ADR 0255：只记确实查到的结果，不把一次读取失败记成「没有记录」。
+fn checked_lookup(at: Where, who: Identity) -> Result<(Option<Record>, bool), Unreadable> {
+    let group = &MEMO[who.ino as usize % GROUPS];
+    let memo = || group.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let known = {
+        let held = memo();
+        let table = held.as_ref();
+        let key = (who.dev, who.ino);
+        if let Some(seen) = table.and_then(|m| m.files.get(&key).or_else(|| m.previous.get(&key))) {
+            if seen.change == who.change {
+                return Ok((seen.record.as_deref().copied(), seen.children));
+            }
+        }
+        table.and_then(|m| m.volumes.get(&who.dev).copied())
+    };
+    let (record, children) = load(at)?;
     if settled(who.change) {
+        // statfs、读扩展属性都在锁外。另一个线程已经问过的沿用先记的。
+        let Some(apfs) = known.or_else(|| on_apfs(at, who.dev)) else { return Ok((record, children)) };
         let mut memo = memo();
         let memo = memo.get_or_insert_with(Memo::default);
-        let apfs = *memo.volumes.entry(who.dev).or_insert_with(|| on_apfs(at));
-        if apfs {
+        if *memo.volumes.entry(who.dev).or_insert(apfs) {
             if memo.files.len() >= MEMO_MAX {
+                std::mem::swap(&mut memo.files, &mut memo.previous);
                 memo.files.clear();
             }
-            memo.files.insert((who.dev, who.ino), Seen { change: who.change, record, children });
+            memo.files.insert((who.dev, who.ino), Seen { change: who.change, record: record.map(Box::new), children });
         }
     }
-    (record, children)
+    Ok((record, children))
 }
 
 /// 状态改动时间离现在超过 [`RACY`]
@@ -355,24 +404,25 @@ fn settled((seconds, nanos): MacTime) -> bool {
     now - (seconds * 1_000_000_000 + nanos) >= RACY
 }
 
-/// `at` 所在的文件系统是不是 APFS（`man 2 statfs` 的 f_fstypename）
-fn on_apfs(at: Where) -> bool {
+/// 苹果 stat(2)、statfs(2)。链接要问上一层，挂载点却和上一层不在同一个设备。
+/// 每组首次认盘时按 st_dev 核对一次。设备不同或没问到不记，让下个文件再认。
+fn on_apfs(at: Where, dev: u64) -> Option<bool> {
     use std::os::unix::ffi::OsStrExt;
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     // 安全：fd 是打开的，或者路径以 0 结尾；fs 是自己的内存
     let ok = match at {
-        Where::Fd(fd) | Where::In(fd, _) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
-        // `statfs` 跟着链接走：链接自己所在的盘看它在的文件夹
-        Where::Link(path) | Where::Direct(path) => {
-            return path.parent().is_some_and(|folder| on_apfs(Where::Path(folder)))
+        Where::Fd(fd) | Where::In(fd, _) => {
+            stat(fd).ok()?.st_dev as u64 == dev && unsafe { libc::fstatfs(fd, &mut fs) == 0 }
         }
-        Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
-            Ok(path) => unsafe { libc::statfs(path.as_ptr(), &mut fs) == 0 },
-            Err(_) => false,
-        },
+        Where::Link(path) | Where::Direct(path) => return on_apfs(Where::Path(path.parent()?), dev),
+        Where::Path(path) => {
+            let same = crate::files::Metadata::of(path).ok()?.0.st_dev as u64 == dev;
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+            same && unsafe { libc::statfs(path.as_ptr(), &mut fs) == 0 }
+        }
     };
     // 安全：f_fstypename 是以 0 结尾的名字
-    ok && is_apfs(unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) })
+    ok.then(|| is_apfs(unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) }))
 }
 
 fn is_apfs(name: &std::ffi::CStr) -> bool {
@@ -648,9 +698,16 @@ fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>,
 /// 刚建的文件、文件夹带上程序给的属性（`NtCreateFile` 的第 6 个参数，/basic_new_readonly、/basic_new_hidden）：
 /// 文件总还有存档（0x21、0x22）；NORMAL、留不下的（[`base_nt::file::CREATE_ATTRIBUTES`]）不算
 pub(crate) fn set_new(fd: RawFd, given: u32) -> Result<(), Status> {
+    // Server 2025，basic_file、basic_folder：没有要留下的位时，两种默认值都不用写。
+    // 共享记账仍在看钟后对这个 fd 做 fstat（files::enter），不借用设置属性前的状态。
+    let requested = given & base_nt::file::CREATE_ATTRIBUTES;
+    if requested == 0 {
+        return Ok(());
+    }
     let before = Facts::of_stat(&stat(fd)?);
-    let wanted = given & base_nt::file::CREATE_ATTRIBUTES | if before.folder() { 0 } else { ARCHIVE };
-    if wanted == if before.folder() { 0 } else { ARCHIVE } {
+    let default = if before.folder() { 0 } else { ARCHIVE };
+    let wanted = requested | default;
+    if wanted == default {
         return Ok(());
     }
     let extra = set_attributes(fd, &before, wanted)?;
@@ -690,6 +747,103 @@ mod tests {
         LOADS.with(std::cell::Cell::get)
     }
 
+    // ADR 0255、苹果 stat(2)。挂载点和上一层的 st_dev 不同。用另一个设备号
+    // 代替外接盘，不挂盘。上一层是 APFS 不能让这个设备也沿用第一次的记录。
+    #[test]
+    fn a_mount_does_not_inherit_its_parents_volume_type() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("memo-volume-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let mut who = Identity::of_stat(&crate::files::Metadata::of(&dir)?.0);
+        who.dev ^= 1 << 30;
+        who.change = (1, 0);
+        let before = loads();
+        for _ in 0..2 {
+            let _ = lookup(Where::Direct(&dir), who);
+        }
+        std::fs::remove_dir(dir)?;
+        assert_eq!(loads() - before, 2);
+        Ok(())
+    }
+
+    // ADR 0251、0255。外面改权限和隐藏位，再换一个文件，模拟卷把旧 inode
+    // 发给新文件。即使沿用旧键，也不能带回旧的系统位或旧的读写权限。
+    #[test]
+    fn outside_flags_and_reused_number() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::fd::AsRawFd;
+        let dir = std::env::temp_dir().join(format!("memo-reuse-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let path = dir.join("sample");
+        let old = std::fs::File::create_new(&path)?;
+        let fd = old.as_raw_fd();
+        let system = Record { extra: Some(4), ..Default::default() };
+        store(fd, &system).map_err(|_| "写扩展属性")?;
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let id = Identity::of_stat(&stat(fd).map_err(|_| "查旧文件")?);
+        let query = |file: &std::fs::File| -> std::io::Result<u32> {
+            let stat = crate::files::Metadata::of(&path)?.0;
+            let who = Identity { ino: id.ino, ..Identity::of_stat(&stat) };
+            let record = lookup(Where::Fd(file.as_raw_fd()), who).0;
+            Ok(answer(&Facts::of_stat(&stat), record.as_ref(), false).1)
+        };
+        assert_eq!(query(&old)?, 4);
+        // 安全：只改本题新建的文件，fd 仍由 old 持有。
+        assert_eq!(unsafe { libc::fchflags(fd, libc::UF_HIDDEN) }, 0);
+        assert_eq!(unsafe { libc::fchmod(fd, 0o444) }, 0);
+        assert_eq!(query(&old)?, 4 | HIDDEN | READONLY);
+        std::fs::remove_file(&path)?;
+        let new = std::fs::File::create_new(&path)?;
+        assert_eq!(query(&new)?, ARCHIVE);
+        std::fs::remove_file(path)?;
+        std::fs::remove_dir(dir)?;
+        Ok(())
+    }
+
+    /// ADR 0251、0255：目录自身的记录坏了，子项记号仍在。普通查过以后再核，失败不能变成缓存命中。
+    #[test]
+    fn unreadable_record_keeps_children_and_is_not_cached() -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let dir = std::env::temp_dir().join(format!("keainie-record-dir-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let folder = std::fs::File::open(&dir)?;
+        let fd = folder.as_raw_fd();
+        assert_eq!(mark_open_folder(fd), Ok(()));
+        // 安全：本题的文件夹还开着，名字以零结尾，值只有一个字节。
+        assert_eq!(unsafe { libc::fsetxattr(fd, NAME.as_ptr(), b"x".as_ptr().cast(), 1, 0, 0) }, 0);
+        let mut who = Identity::of_stat(&crate::files::Metadata::of(&dir)?.0);
+        who.change = (1, 0); // 模拟过了 100 毫秒
+        let before = loads();
+        assert_eq!(lookup(Where::Fd(fd), who), (None, true));
+        assert!(checked_lookup(Where::Fd(fd), who).is_err());
+        assert_eq!(loads() - before, 2);
+        std::fs::remove_dir(dir)
+    }
+
+    /// listxattr(2)、getxattr(2)：清单放不下不等于记录读坏。按名取能分清没有、系统文件和普通文件。
+    #[test]
+    fn normal_overwrite_checks_the_record_when_names_do_not_fit() -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let path = std::env::temp_dir().join(format!("keainie-record-names-{}", std::process::id()));
+        let file = std::fs::File::create_new(&path)?;
+        let fd = file.as_raw_fd();
+        let put = |key: &std::ffi::CStr, value: &[u8]| {
+            // 安全：本题的文件还开着，名字以零结尾，值的大小取自切片。
+            assert_eq!(unsafe { libc::fsetxattr(fd, key.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) }, 0);
+        };
+        for i in 0..4 {
+            let name = std::ffi::CString::new(format!("io.github.lexzeon.keainie.test.{i}.{}", "x".repeat(40)))?;
+            put(&name, b"x");
+        }
+        let check = || check_normal_overwrite(fd, &stat(fd)?);
+        assert_eq!(check(), Ok(()));
+        put(NAME, &Record { extra: Some(SYSTEM), ..Default::default() }.bytes());
+        assert_eq!(check(), Err(Status::ACCESS_DENIED));
+        put(NAME, b"x");
+        assert_eq!(check(), Err(Status::ACCESS_DENIED));
+        put(NAME, &Record { extra: Some(0), ..Default::default() }.bytes());
+        assert_eq!(check(), Ok(()));
+        std::fs::remove_file(path)
+    }
+
     /// 记过、状态改动时间没变的不再问 Mac；别人改了扩展属性马上看到；刚改过的不记（ADR 0255）
     #[test]
     fn remembered_records_follow_the_change_time() {
@@ -703,6 +857,19 @@ mod tests {
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(loads() - before, 1, "第二次是记住的");
+
+        // B173：放到上一张表里仍能找到。再从 Mac 直接改，旧表里的记录也要作废。
+        let id = who(&path);
+        {
+            let mut held = MEMO[id.ino as usize % GROUPS].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let table = held.get_or_insert_with(Memo::default);
+            let key = (id.dev, id.ino);
+            if let Some(old) = table.files.remove(&key) {
+                table.previous.insert(key, old);
+            }
+        }
+        assert_eq!(lookup(Where::Path(&path), id), (None, false));
+        assert_eq!(loads() - before, 1);
 
         // 别的进程（这里直接 setxattr）存了记录：状态改动时间变了，马上重读
         let facts = Facts::of_stat(&crate::files::Metadata::of(&path).unwrap().0);

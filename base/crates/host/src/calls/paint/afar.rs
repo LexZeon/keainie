@@ -70,7 +70,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         &self,
         (process, top): (u32, u32),
         r: Rect,
-        mask: Option<&Region>,
+        mask: Option<&[Rect]>,
         f: impl FnOnce(&mut Surface, Rect),
     ) {
         let r = intersect(&r, &Rect { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX });
@@ -85,13 +85,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         f(&mut surface, r);
         let Some(dirty) = surface.take_dirty() else { return };
         let dirty = intersect(&dirty, &r);
-        let painted = Region::rect(dirty);
-        let painted = mask.map_or(Some(painted.clone()), |mask| painted.combine(mask, base_nt::region::RGN_AND));
-        let Some(painted) = painted.filter(|painted| !painted.is_empty()) else { return };
+        if is_empty(&dirty) {
+            return;
+        }
+        // XG/clipping_fill：写回的每一块都要在脏矩形里。画刷已经逐块裁好，能直接用原来的列表。
+        let clipped;
+        let parts = match mask {
+            None => std::slice::from_ref(&dirty),
+            Some([]) => return,
+            Some(parts) if parts.iter().all(|p| intersect(p, &dirty) == *p) => parts,
+            Some(parts) => {
+                clipped = parts.iter().map(|p| intersect(p, &dirty)).filter(|p| !is_empty(p)).collect::<Vec<_>>();
+                if clipped.is_empty() {
+                    return;
+                }
+                &clipped
+            }
+        };
         surface.read_into(dirty, &mut pixels);
         if let Some(abroad) = self.elsewhere.get() {
             // 主人刚没了：画不上，和画在没了的窗口上一样
-            let _ = abroad.write_picture(process, top, dirty, painted.rects(), &pixels);
+            let _ = abroad.write_picture(process, top, dirty, parts, &pixels);
         }
     }
 
@@ -101,7 +115,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn look(&self, window: u32, whole: bool) -> Option<View> {
         let window = self.windows.full(window.into())?;
-        let top = self.windows.top_level(window.into())?;
+        let top = self.windows.canvas_root(window.into())?;
         let area = self.canvas_area(top)?;
         // 只拿来算看得见的那块，不进表
         let dc = Dc { window, whole, ..Dc::default() };

@@ -12,15 +12,27 @@ fn file(home: &Home) -> PathBuf {
     home.root().join("settings.json")
 }
 
-/// 设置文件里的东西；没有、坏了的当空的
-fn all(home: &Home) -> serde_json::Map<String, serde_json::Value> {
-    let text = std::fs::read(file(home)).unwrap_or_default();
-    serde_json::from_slice(&text).unwrap_or_default()
+/// ADR 0395：还没选过可以是空的。菜单读写遇到损坏的设置应显示原因，不能用空表覆盖原件。
+fn all(home: &Home) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let path = file(home);
+    let text = match std::fs::read(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        result => result.with_context(|| path.display().to_string())?,
+    };
+    serde_json::from_slice(&text).with_context(|| path.display().to_string())
+}
+
+pub fn read_choice(home: &Home) -> Result<Option<String>> {
+    let settings = all(home)?;
+    settings
+        .get(KEY)
+        .map(|value| value.as_str().map(str::to_owned).with_context(|| file(home).display().to_string()))
+        .transpose()
 }
 
 /// 选的是哪个。没选过的 None
 pub fn chosen(home: &Home) -> Option<String> {
-    all(home).get(KEY)?.as_str().map(str::to_string)
+    read_choice(home).ok().flatten()
 }
 
 /// 选的那个，能用的话：编号和哪一种
@@ -31,7 +43,7 @@ pub fn usable(home: &Home) -> Option<(String, RuntimeKind)> {
 
 /// 记下来；None 是用回默认的。设置文件里别的东西不动
 pub fn choose(home: &Home, id: Option<&str>) -> Result<()> {
-    let mut settings = all(home);
+    let mut settings = all(home)?;
     match id {
         Some(id) => settings.insert(KEY.into(), super::pick_runtime(home, Some(id))?.info().id.clone().into()),
         None => settings.remove(KEY),
@@ -82,6 +94,9 @@ mod tests {
         // 坏了的设置文件当没选过
         std::fs::write(file(&home), "{").unwrap();
         assert_eq!(chosen(&home), None);
+        assert!(read_choice(&home).is_err());
+        assert!(choose(&home, None).is_err());
+        assert_eq!(std::fs::read(file(&home)).unwrap(), b"{");
         std::fs::remove_dir_all(home.root()).unwrap();
     }
 

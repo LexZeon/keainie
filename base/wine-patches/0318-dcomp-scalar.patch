@@ -1,0 +1,288 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：创建标量关键帧、线性及贝塞尔缓动并按指定时长取样
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -78,6 +78,13 @@
+     return 1;
+ }
+ 
++/* Learn：CubicBezierEasingFunction。时间是曲线的横坐标，先二分求参数再取纵坐标。 */
++static double bezier_axis(double t, double a, double b)
++{
++    double u = 1-t;
++    return 3*t*u*(u*a+t*b)+t*t*t;
++}
++
+ static float sample(const struct track *track, double now, int *animated)
+ {
+     const struct curve *curve = track->curve;
+@@ -95,11 +102,32 @@
+             t = s->start - s->duration + fmod(x, s->duration);
+             continue;
+         }
++        if (s->kind == BEZIER)
++        {
++            double low = 0, high = 1, y;
++            unsigned int j;
++            for (j = 0; j < 24; ++j)
++            {
++                double mid = (low+high)*.5;
++                if (bezier_axis(mid,s->c[0],s->c[2]) < x/s->duration) low = mid;
++                else high = mid;
++            }
++            y = bezier_axis((low+high)*.5,s->c[1],s->c[3]);
++            return (1-y)*s->c[4]+y*s->c[5];
++        }
+         if (s->kind == SINE) return s->c[0] + s->c[1] * sin(6.283185307179586 * x * s->c[2] + s->c[3]);
+         return ((s->c[3] * x + s->c[2]) * x + s->c[1]) * x + s->c[0];
+     }
+     *animated = 1;
+     return 0;
++}
++
++/* Learn：AnimationStopBehavior.LeaveCurrentValue。未提交的曲线尚未计时。 */
++float node_sample(struct node *n, unsigned int i, double now)
++{
++    struct track *track = &n->values.tracks[i];
++    int animated = 0;
++    return track->curve && track->start ? sample(track,now,&animated) : n->values.f[i];
+ }
+ 
+ int node_number(struct node *node, unsigned int i, float value, struct curve *curve)
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -14,8 +14,8 @@
+     TRANSLATE, SCALE, ROTATE, SKEW, MATRIX, GROUP,
+     TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET, ORIENT
+ };
+-enum segment_kind { CUBIC, SINE, REPEAT, END_VALUE };
+-struct segment { enum segment_kind kind; double start, duration; float c[4]; };
++enum segment_kind { CUBIC, SINE, REPEAT, END_VALUE, BEZIER };
++struct segment { enum segment_kind kind; double start, duration; float c[6]; };
+ struct curve { unsigned int refs, count; double absolute; struct segment segments[]; };
+ struct track { struct curve *curve; double start; };
+ struct values { float f[16]; struct track tracks[16]; };
+@@ -95,6 +95,7 @@
+ void node_set(struct node **slot, struct node *node);
+ int node_insert(struct node *parent, struct node *child, int above, struct node *ref);
+ int node_remove(struct node *parent, struct node *child);
++float node_sample(struct node *n, unsigned int i, double now);
+ int node_number(struct node *node, unsigned int index, float value, struct curve *curve);
+ int node_matrix(struct node *node, const float *matrix, unsigned int count);
+ int curve_append(struct node *node, struct segment segment);
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -69,7 +69,10 @@
+     DirectXAlphaMode alpha;
+     IDispatcherQueue *queue;
+     struct dispatch *pending;
+-    Vector2 anchor, size;
++    Vector2 anchor, size, point1, point2;
++    struct keyframe *keys;
++    unsigned int key_count;
++    double duration;
+     Vector3 center, offset, scale, axis;
+     Matrix4x4 matrix;
+     Quaternion orientation;
+@@ -315,6 +318,7 @@
+     if (o->device) IDCompositionDevice_Release(o->device);
+     if (o->source) IUnknown_Release(o->source);
+     if (o->queue) IDispatcherQueue_Release(o->queue);
++    free(o->keys);
+     free_entries(o->entries);
+     weak_drop(o->weak);
+     WindowsDeleteString(o->text);
+@@ -1158,15 +1162,11 @@
+ #define STUB(name,T) \
+ static HRESULT WINAPI stub_##name(ICompositor *i, T **out) { if (out) *out = NULL; MISSING(name); }
+ STUB(CreateColorKeyFrameAnimation,IColorKeyFrameAnimation)
+-STUB(CreateLinearEasingFunction,ILinearEasingFunction)
+ STUB(CreateQuaternionKeyFrameAnimation,IQuaternionKeyFrameAnimation)
+-STUB(CreateScalarKeyFrameAnimation,IScalarKeyFrameAnimation)
+ STUB(CreateTargetForCurrentView,ICompositionTarget)
+ STUB(CreateVector2KeyFrameAnimation,IVector2KeyFrameAnimation)
+ STUB(CreateVector3KeyFrameAnimation,IVector3KeyFrameAnimation)
+ STUB(CreateVector4KeyFrameAnimation,IVector4KeyFrameAnimation)
+-static HRESULT WINAPI bezier(ICompositor *i, Vector2 a, Vector2 b, ICubicBezierEasingFunction **out)
+-{ if (out) *out = NULL; MISSING(CreateCubicBezierEasingFunction); }
+ static HRESULT WINAPI effects(ICompositor *i, IGraphicsEffect *e, ICompositionEffectFactory **out)
+ { if (out) *out = NULL; MISSING(CreateEffectFactory); }
+ static HRESULT WINAPI effects_with(ICompositor *i, IGraphicsEffect *e, __FIIterable_1_HSTRING *props,
+@@ -1240,6 +1240,138 @@
+     EXPOSE(o,ICompositionAnimation,animation);
+     EXPOSE(o,ICompositionAnimationBase,anim_base);
+     return finish(o,out);
++}
++
++/* Learn：LinearEasingFunction、CubicBezierEasingFunction，控制点在创建后只读。 */
++INSPECT(easing,ICompositionEasingFunction)
++INSPECT(linear,ILinearEasingFunction)
++INSPECT(cubic,ICubicBezierEasingFunction)
++GET(point1,ICubicBezierEasingFunction,Vector2,point1)
++GET(point2,ICubicBezierEasingFunction,Vector2,point2)
++static const ICompositionEasingFunctionVtbl easing_table = {BASE(easing)};
++static const ILinearEasingFunctionVtbl linear_table = {BASE(linear)};
++static const ICubicBezierEasingFunctionVtbl cubic_table = {BASE(cubic),point1,point2};
++
++static HRESULT WINAPI new_linear(ICompositor *i, ILinearEasingFunction **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.LinearEasingFunction"))) return E_OUTOFMEMORY;
++    EXPOSE(o,ILinearEasingFunction,linear);
++    EXPOSE(o,ICompositionEasingFunction,easing);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI bezier(ICompositor *i, Vector2 a, Vector2 b, ICubicBezierEasingFunction **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!finite_vector(&a,sizeof(a)) || !finite_vector(&b,sizeof(b))) return E_INVALIDARG;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CubicBezierEasingFunction"))) return E_OUTOFMEMORY;
++    o->point1 = a;
++    o->point2 = b;
++    EXPOSE(o,ICubicBezierEasingFunction,cubic);
++    EXPOSE(o,ICompositionEasingFunction,easing);
++    return finish(o,(void **)out);
++}
++
++/* Learn：ScalarKeyFrameAnimation.InsertKeyFrame 的键是归一化进度。
++ * wincomp 的 animation 段在 0、1 各插一帧，查询 ICompositionAnimation 再启动。
++ * 与 DComp 共用不可变的曲线段。只在知道 Duration 时换算成秒。 */
++struct keyframe
++{
++    float progress, value;
++    Vector2 p1, p2;
++    enum { DEFAULT_EASE, LINEAR_EASE, BEZIER_EASE } easing;
++};
++INSPECT(keys,IScalarKeyFrameAnimation)
++static HRESULT WINAPI key_with(IScalarKeyFrameAnimation *i, float progress, float value,
++        ICompositionEasingFunction *easing)
++{
++    struct rt *o = owner(i), *e = local(o,easing,&easing_table);
++    struct keyframe key = {.progress=progress,.value=value}, *p;
++    unsigned int j;
++    if (!(progress >= 0 && progress <= 1) || !isfinite(value)) return E_INVALIDARG;
++    if (easing && !e) return E_INVALIDARG;
++    if (e)
++    {
++        key.easing = find(e,&IID_ILinearEasingFunction) ? LINEAR_EASE : BEZIER_EASE;
++        key.p1 = e->point1;
++        key.p2 = e->point2;
++    }
++    scene_lock();
++    for (j = 0; j < o->key_count && o->keys[j].progress < progress; ++j) {}
++    if (j == o->key_count || o->keys[j].progress != progress)
++    {
++        if (o->key_count == SCENE_LIMIT || !(p = realloc(o->keys,(o->key_count+1)*sizeof(*p))))
++        { scene_unlock(); return E_OUTOFMEMORY; }
++        o->keys = p;
++        memmove(p+j+1,p+j,(o->key_count-j)*sizeof(*p));
++        ++o->key_count;
++    }
++    o->keys[j] = key;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI key(IScalarKeyFrameAnimation *i, float progress, float value)
++{ return key_with(i,progress,value,NULL); }
++static const IScalarKeyFrameAnimationVtbl keys_table = {BASE(keys),key,key_with};
++static HRESULT WINAPI new_keys(ICompositor *i, IScalarKeyFrameAnimation **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.ScalarKeyFrameAnimation"))) return E_OUTOFMEMORY;
++    EXPOSE(o,IScalarKeyFrameAnimation,keys);
++    return finish_animation(o,(void **)out);
++}
++
++/* Learn：Time animations。首帧不在零时从当前值起步，显式缓动属于到达的那一帧。
++ * wincomp-more.cpp 另问缺省时长。不从某一台机器第一次读屏的耗时猜常量。 */
++static HRESULT start_scalar(struct rt *o, struct rt *a, double duration)
++{
++    struct curve *curve;
++    struct rt *old;
++    float start, value;
++    unsigned int j;
++    if (!(duration > 0 && isfinite(duration))) MISSING(KeyFrameDuration);
++    scene_lock();
++    if (!a->key_count) { scene_unlock(); return E_INVALIDARG; }
++    curve = calloc(1,sizeof(*curve)+(a->key_count+1)*sizeof(struct segment));
++    if (!curve) { scene_unlock(); return E_OUTOFMEMORY; }
++    start = 0;
++    value = o->opacity;
++    for (j = 0; j < a->key_count; ++j)
++    {
++        struct keyframe *k = &a->keys[j];
++        if (k->progress > start)
++        {
++            struct segment *s = &curve->segments[curve->count++];
++            if (k->easing == DEFAULT_EASE) { free(curve); scene_unlock(); MISSING(DefaultEasing); }
++            s->kind = k->easing == LINEAR_EASE ? CUBIC : BEZIER;
++            s->duration = duration*(k->progress-start);
++            s->start = duration*start;
++            s->c[0] = value;
++            s->c[1] = (k->value-value)/s->duration;
++            if (s->kind == BEZIER)
++            {
++                s->c[0] = k->p1.X; s->c[1] = k->p1.Y;
++                s->c[2] = k->p2.X; s->c[3] = k->p2.Y;
++                s->c[4] = value; s->c[5] = k->value;
++            }
++        }
++        value = k->value;
++        start = k->progress;
++    }
++    curve->segments[curve->count++] = (struct segment){END_VALUE,start*duration,0,{value}};
++    old = o->expressions[0];
++    o->expressions[0] = NULL;
++    if (!o->expressions[1]) unlink_expression(o);
++    node_number(o->node->effect,0,value,curve);
++    scene_unlock();
++    drop(old);
++    return changed(o);
+ }
+ 
+ INSPECT(expr,IExpressionAnimation)
+@@ -1472,10 +1604,12 @@
+     HRESULT hr;
+     if (!a) return E_INVALIDARG;
+     if (index < 0 || !o->node || o->node->kind != VISUAL) MISSING(AnimationTarget);
++    if (index == 0 && find(a,&IID_IScalarKeyFrameAnimation)) return start_scalar(o,a,a->duration);
+     if (!find(a,&IID_IExpressionAnimation)) MISSING(AnimationType);
+     if (FAILED(hr = copy_expression(a,&copy))) return hr;
+     scene_lock();
+     if (!evaluate(o,index,copy)) { scene_unlock(); drop(copy); MISSING(Expression); }
++    if (!index) node_number(o->node->effect,0,o->visible ? o->opacity : 0,NULL);
+     old = o->expressions[index];
+     o->expressions[index] = copy;
+     if (!o->linked)
+@@ -1494,6 +1628,11 @@
+     int index = property_index(property);
+     if (index < 0 || !o->node || o->node->kind != VISUAL) MISSING(AnimationTarget);
+     scene_lock();
++    if (!index && o->node->effect->values.tracks[0].curve)
++    {
++        o->opacity = node_sample(o->node->effect,0,timestamp());
++        node_number(o->node->effect,0,o->visible ? o->opacity : 0,NULL);
++    }
+     old = o->expressions[index];
+     o->expressions[index] = NULL;
+     if (!o->expressions[!index]) unlink_expression(o);
+@@ -1510,8 +1649,8 @@
+ {
+     BASE(compositor),stub_CreateColorKeyFrameAnimation,empty_color,color_brush,new_container,
+     bezier,effects,effects_with,new_expression,expression,empty_inset,new_inset,
+-    stub_CreateLinearEasingFunction,new_properties,stub_CreateQuaternionKeyFrameAnimation,
+-    stub_CreateScalarKeyFrameAnimation,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
++    new_linear,new_properties,stub_CreateQuaternionKeyFrameAnimation,
++    new_keys,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
+     stub_CreateVector2KeyFrameAnimation,stub_CreateVector3KeyFrameAnimation,stub_CreateVector4KeyFrameAnimation,commit_batch
+ };
+ 

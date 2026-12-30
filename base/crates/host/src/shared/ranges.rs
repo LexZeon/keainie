@@ -85,6 +85,11 @@ impl Shared {
     fn range(&self, block: usize) -> &AtomicU64 {
         self.word(super::RANGES_AT + block * 8)
     }
+    /// ADR 0390：只取候选进程号，调用处另核对打开表主人和槽锁。
+    pub(super) fn slot_process(&self, slot: usize) -> Option<u32> {
+        u32::try_from(self.process(slot).load(Ordering::Acquire)).ok().filter(|&mac| mac != 0)
+    }
+
     fn process(&self, slot: usize) -> &AtomicU64 {
         self.word(PROCESSES_AT + slot * 8)
     }
@@ -129,7 +134,7 @@ impl Shared {
         if slot >= SLOTS || self.slot.get().copied().flatten() == Some(slot) {
             return None;
         }
-        u32::try_from(self.process(slot).load(Ordering::Acquire)).ok().filter(|&mac| mac != 0)
+        self.slot_process(slot)
     }
 
     /// 占着段的别的进程，按段的次序，一个只说一次

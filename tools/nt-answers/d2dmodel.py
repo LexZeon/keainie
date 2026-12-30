@@ -108,6 +108,87 @@ def check_draw(ref):
     for mode in (0, 1, 3, 4):
         kernel = weights(2.5, 7, 2 if mode == 3 else 1)
         cases[f"GaussianBlur/{mode}"] = lambda x, y, w=kernel, h=mode >= 3: blur(x, y, w, h)
+    check_samples(ref, cases)
+
+
+def check_default_blur(ref):
+    # 真 Windows d2dprops 的默认值和 d2dround2 的标准差 3、均衡、软边。
+    # 以 32×32 输入的 [-11,43] 为界，用两种目标的样点拟合对称核。
+    taps = (.1326, .1166, .1001, .0817, .0618, .0341, .0185, .0104, .0050, .0023, .0018, .0014)
+    kernel = [(i, taps[abs(i)]) for i in range(-11, 12)]
+    if not math.isclose(sum(w for _, w in kernel), 1):
+        raise ValueError("默认模糊核的总权重应为一")
+    check_samples(ref, {"GaussianBlur/1": lambda x, y: blur(x, y, kernel)})
+
+    # Learn「Shadow effect」，d2dround2/Shadow/1。默认黑色只留下模糊的 alpha。
+    check_samples(ref, {"Shadow/1": lambda x, y: [0, 0, 0, blur(x, y, kernel)[3]]})
+    return kernel
+
+
+def check_graph(ref, kernel):
+    # d2ddraw/graph：饱和度不动 alpha。两遍均衡核之间按中间纹理的精度舍入。
+    # 输入是 32×32，软边向两边各扩 11。分轴求和，第二遍只求 64 个样点。
+    from functools import lru_cache
+
+    @lru_cache(None)
+    def row(x, y):
+        return sum(source(x+i, y)[3]*w for i, w in kernel)
+
+    @lru_cache(None)
+    def middle(x, y, half):
+        a = sum(row(x, y+i)*w for i, w in kernel)
+        return struct.unpack("e", struct.pack("e", a))[0] if half else round(a*255)/255
+
+    def alpha(x, y, half):
+        return sum(middle(x+i, y+j, half)*u*v for i, u in kernel for j, v in kernel)
+
+    for half, fmt in enumerate(("bgra8", "rgba16f")):
+        got = [alpha(x, y, half) for y in range(-12, 45, 8) for x in range(-12, 45, 8)]
+        if not half:
+            got = [round(a*255) for a in got]
+        else:
+            got = struct.unpack("64e", struct.pack("64e", *got))
+        expected = samples(ref[f"{fmt}/graph/pixels"], half)
+        error = max(abs(x-y) for x, y in zip(got, expected[3::4]))
+        print(fmt, "graph", round(error, 6))
+        if error > (0.01 if half else 2) or any(expected[i] for i in range(256) if i%4 != 3):
+            raise ValueError("graph")
+
+
+def check_dissolve(ref):
+    # Learn「Blend effect」给出选择规则，没指定随机数序列。另报逐点差，不修改判卷。
+    def threshold(x, y):
+        h = (x*2654435761 + y*2246822519 + 1) & 0xffffffff
+        h = ((h ^ (h >> 16))*3266489917) & 0xffffffff
+        h = ((h ^ (h >> 13))*2654435761) & 0xffffffff
+        return (h >> 8) / 16777216
+
+    grid = [threshold(x, y) for y in range(-128, 128) for x in range(-128, 128)]
+    counts = [sum(t < k/4 for t in grid) for k in range(5)]
+    print("Blend/4", counts)
+    if counts[0] or counts[-1] != len(grid) or any(abs(n/len(grid)-i/4) > .01 for i, n in enumerate(counts)):
+        raise ValueError("溶解覆盖率异常")
+    truth = samples(ref["rgba16f/Blend/4/pixels"], True)
+    wrong = []
+    for i in range(64):
+        x, y = i%8*8-12, i//8*8-12
+        a, b = source(x, y), source(x, y, True)
+        chosen = [v/b[3] for v in b] if threshold(x, y) < b[3] else a
+        if any(abs(u-v) > .01 for u, v in zip(chosen, truth[i*4:i*4+4])):
+            wrong.append((x, y))
+    print("Blend/4 半浮点超差的输入坐标", wrong)
+
+
+def check_black_point(ref):
+    # d2dround2/Brightness/2。不能把浮点的负值截断，BGRA8 在写入时量化。
+    def black(x, y):
+        r, g, b, a = source(x, y)
+        return [(c-a*.125)/.875 for c in (r, g, b)] + [a]
+
+    check_samples(ref, {"Brightness/2": black})
+
+
+def check_samples(ref, cases):
     for key, func in cases.items():
         rgba = [func(x, y) for y in range(-12, 45, 8) for x in range(-12, 45, 8)]
         bgra = [max(0, min(255, round(p[i]*255))) for p in rgba for i in (2, 1, 0, 3)]
@@ -156,4 +237,9 @@ def check_custom(ref):
 if __name__ == "__main__":
     directory = Path(__file__).parent
     check_custom(rows(directory / "d2dcustom/windows-2025.tsv", False))
-    check_draw(rows(directory / "d2ddraw/windows-2025.tsv", False))
+    draw = rows(directory / "d2ddraw/windows-2025.tsv", False)
+    more = rows(directory / "d2dround2/windows-2025.tsv", False)
+    check_draw(draw)
+    check_graph(draw, check_default_blur(more))
+    check_black_point(more)
+    check_dissolve(draw)

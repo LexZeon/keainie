@@ -1,0 +1,26 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 GetFileInformationByHandleEx，题 stubfile.c 对照底座已经支持的两类查询（B209）。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -3426,11 +3426,18 @@
+     case FileStorageInfo:
+     case FileDispositionInfoEx:
+     case FileRenameInfoEx:
+-    case FileCaseSensitiveInfo:
+-    case FileNormalizedNameInfo:
+         FIXME( "%p, %u, %p, %lu\n", handle, class, info, size );
+         SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+         return FALSE;
++
++    /* 微软 FILE_INFO_BY_HANDLE_CLASS，fclasses 真机卷的第 71 和 48 类。 */
++    case FileCaseSensitiveInfo:
++        status = NtQueryInformationFile( handle, &io, info, size, FileCaseSensitiveInformation );
++        break;
++
++    case FileNormalizedNameInfo:
++        status = NtQueryInformationFile( handle, &io, info, size, FileNormalizedNameInformation );
++        break;
+ 
+     case FileStreamInfo:
+         status = NtQueryInformationFile( handle, &io, info, size, FileStreamInformation );

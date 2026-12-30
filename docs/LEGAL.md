@@ -52,6 +52,13 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 附件（发布页 `wine-addons-1`）是 WineHQ 官方的 Wine Mono（MIT、LGPL、少量带例外的 GPL）和 Wine Gecko（MPL），一个字节不改，源码包放在同一页。
 - 都由 `.github/workflows/base-release.yml` 从官方地址取来、核对摘要、建成草稿，再由维护者公开。
 
+## 底座的 WebView2 接口试验（[ADR 0351](adr/0351-webview2.md)）
+
+微软公开的 WebView2 SDK 接口采用 BSD 三条款许可。只从提供的 WebView2.idl 提取用到的接口号和方法声明，
+用 WebView2.h 对次序。[版权声明和许可全文](../base/dlls/webview/LICENSE.txt)随接口定义保留，打包时另放进
+`share/doc/keainie-base/licenses/WebView2-SDK.txt`。不放 SDK 原件、微软的加载器、浏览器或运行时。
+DLL 的实现由项目自己写，网页用系统的 WebKit 公开接口。
+
 ## 自己写的 H.264 解码器（`base/media`，[ADR 0316](adr/0316-own-h264-decoder.md)）
 
 - 里面没有解码算法：码流怎么切、哪一幅先放是我们照公开的 H.264 规范写的，解画面调用 macOS 自带的 VideoToolbox（公开接口），用的是系统里的解码器。

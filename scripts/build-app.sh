@@ -31,7 +31,7 @@ xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15 \
     "$root/apps/macos/ProgressText.swift" "$root/apps/macos/SettingsChoice.swift" "$root/apps/macos/DiagnoseReport.swift" \
     "$root/apps/macos/OpenWith.swift" "$root/apps/macos/Installed.swift" "$root/apps/macos/AppScript.swift" "$root/apps/macos/Texts.swift"
 # 界面文字：每种语言一个 .lproj（ADR 0213）
-cp -R "$root"/locales/*.lproj "$app/Contents/Resources/"
+cp -R "$root"/locales/*.lproj "$root/locales/cli" "$app/Contents/Resources/"
 # 图标：先画成 iconset，再打包成 icns
 icon_work="$target/keainie-icon"
 rm -rf "${icon_work:?}"

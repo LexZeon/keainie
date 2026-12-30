@@ -1,0 +1,39 @@
+Subject: [PATCH] 打印作业按位数留下错误码，报告分带支持
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -720,7 +720,13 @@
+             if (in_count < sizeof(SHORT)) return 0;
+             code = (in_count < sizeof(DWORD)) ? *(const USHORT *)in_data : *(const DWORD *)in_data;
+             switch (code)
++            {
++            /* 真 Windows print.c 的 queryband。上面已能处理 NEXTBAND。 */
++            case NEXTBAND:
+             {
++                DC_ATTR *attr = get_dc_attr( hdc );
++                return attr && get_dc_print( attr );
++            }
+             case ABORTDOC:
+             case ENDDOC:
+             case GETPHYSPAGESIZE:
+@@ -2499,7 +2505,7 @@
+         }
+         print->flags |= CALL_START_PAGE;
+         /* 真 Windows print/windows-2025.tsv 的 start、endpage、end、abort 和四条 idle。 */
+-        SetLastError( ERROR_SUCCESS );
++        SetLastError( sizeof(void *) == 8 ? ERROR_SUCCESS : ERROR_INSUFFICIENT_BUFFER );
+         return ret;
+     }
+ 
+@@ -2623,7 +2629,8 @@
+         if (!dc_attr->emf) return 1;
+         {
+             INT ret = spool_end_doc( dc_attr, print->printer );
+-            if (ret > 0) SetLastError( ERROR_INVALID_PARAMETER );
++            /* 真 Windows print.c 的 end1、end2，空闲的 EndDoc 不走这里。 */
++            if (ret > 0) SetLastError( sizeof(void *) == 8 ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS );
+             return ret;
+         }
+     }

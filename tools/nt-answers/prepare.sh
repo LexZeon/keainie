@@ -46,12 +46,12 @@ for at in 0.1 0.4 0.8 1.2 1.6; do
     kill -9 -- "-$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
     # 要么没备成，要么（到那时已经备完了）整份在
-    if [ -e "$ready/registry.seed" ]; then check "$at 秒停掉：已经备完，单子也在" 1 "$([ -s "$ready/registry.folders" ] && echo 1)"; rm -f "$ready"/registry.*; fi
+    if [ -e "$ready/registry.seed" ]; then check "$at 秒停掉：登记项和目录单在一起" KNREADY1 "$(head -c 8 "$ready/registry.seed")"; rm -f "$ready"/registry.*; fi
 done
 check "停过以后，环境照样建得了" ok "$(makes one)"
 "$base" --prepare "$ntdll"; check "再备一回就好" 0 $?
 "$base" --prepare "$ntdll"; check "备过了再备也说好" 0 $?
-check "前几趟留下的都收了，只剩两份" 2 "$(left)"
+check "前几趟留下的都收了，只剩一份" 1 "$(left)"
 check "备好的用得上" ok "$(makes two)"
 
 # 盘满：放它的地方是一个小盘，填到只剩一点
@@ -66,5 +66,5 @@ check "盘上没留半份" fill "$(cd "$disk" && ls)"
 check "盘满了没备成，环境照样建得了" ok "$(makes three)"
 rm "$disk/fill"
 "$base" --prepare "$ntdll"; check "腾出地方再备就好" 0 $?
-check "两份都在" "registry.folders registry.seed" "$(cd "$disk" && echo registry.*)"
+check "登记项和目录单只占一份" "registry.seed" "$(cd "$disk" && echo registry.*)"
 exit $bad

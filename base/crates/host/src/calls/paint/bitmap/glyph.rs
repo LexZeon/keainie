@@ -43,6 +43,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(count as u32)
     }
 
+    /// 文档「GetFontUnicodeRanges」：不给 GLYPHSET 答所需字节数，给了写整张表，失败答 0。
+    /// 点阵替身和符号字体的低位别名待 glyphs/ranges.c 的真机答案，暂不报覆盖范围。
+    pub(crate) fn font_unicode_ranges(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let Some(chosen) = self.font_of(&dc) else { return Status(0) };
+        if crate::fonts::is_raster(&chosen.name) || chosen.main.face.symbol {
+            return Status(0);
+        }
+        let ranges = chosen.unicode_ranges();
+        if a.get(1) != 0 && !self.memory.write(a.get(1), ranges) {
+            return Status(0);
+        }
+        Status(ranges.len() as u32)
+    }
+
     /// 要问的那几个（[`text::asked_codes`]），给了一串的从程序的内存里读
     fn asked_codes(&self, first: u32, last: u32, list: u64, indices: bool) -> Option<Vec<u16>> {
         if list != 0 {
@@ -203,7 +218,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(DEFAULT_CHARSET) };
         let Some(chosen) = self.font_of(&dc) else { return Status(DEFAULT_CHARSET) };
         if a.get(1) != 0 {
-            let signature = text::font_signature(chosen.main.table(b"OS/2").as_deref());
+            let signature = text::font_signature(chosen.main.outline().tables[0].as_deref());
             self.memory.write(a.get(1), &signature);
         }
         Status(u32::from(chosen.sized().char_set))
@@ -219,15 +234,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let main = &chosen.main;
-        let (os2, head, hhea, post, name) =
-            (main.table(b"OS/2"), main.table(b"head"), main.table(b"hhea"), main.table(b"post"), main.table(b"name"));
-        let named = |id: u16| name.as_deref().and_then(|n| text::name_string(n, id)).unwrap_or_default();
+        let outline = main.outline();
+        let [os2, head, hhea, post] = &outline.tables;
+        let [family, style, full] = &outline.names;
+        // FullName/made_helv/otm：GetTextFace 还叫别名，度量里是点阵字体的名字，没有样式名。
+        let mut names = [family, full, style, full].map(String::clone);
+        if chosen.name == "Helv" {
+            names[0] = "MS Sans Serif".into();
+            names[1] = names[0].clone();
+            names[2].clear();
+        }
         let source = text::OutlineSource {
+            stand: main.face.stands().then_some(&main.face),
             os2: os2.as_deref(),
             head: head.as_deref(),
             hhea: hhea.as_deref(),
             post: post.as_deref(),
-            names: [named(1), named(4), named(2), named(4)],
+            names,
         };
         let sized = turned.as_ref().map_or(*chosen.sized(), super::turned::Turned::sized);
         // 几张表照字体文件自己的单位写，顶替别的字体的 `face` 换过单位
@@ -318,14 +341,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 字体集里第几个、是不是硬加粗的（1）硬斜的（2，文档「DWRITE_FONT_SIMULATIONS」）。结构是借来的 gdi32、dwrite 的
     /// （include/ntgdi.h），老的只有前 16 个字节。DirectWrite 照它把 GDI 的字体变成自己的字体面（文档「CreateFontFaceFromHdc」）
     pub(crate) fn font_realization(&self, a: &Arguments) -> Status {
-        const SCALABLE: u32 = 3;
         let mut size = [0; 4];
         let whole = self.memory.read(a.get(1), &mut size) && matches!(u32::from_le_bytes(size), 16 | 24);
         let chosen = self.find_dc(a.get(0)).and_then(|dc| self.font_of(&dc)).filter(|_| whole);
         let Some(chosen) = chosen else { return Status(0) };
         let (number, place) = chosen.main.number();
+        // FullName/made_helv/face：不能把顶上来的轮廓文件交出去。标志照 Wine 的
+        // include/ntgdi.h（1 点阵、3 轮廓），补丁 0375 读它。
+        let flags = if crate::fonts::is_raster(&chosen.name) { 1u32 } else { 3 };
         let made_up = u32::from(chosen.sized().bold) | u32::from(chosen.sized().slant) << 1;
-        let all = [u32::from_le_bytes(size), SCALABLE, number, number, 1, u32::from(place) | made_up << 16];
+        let all = [u32::from_le_bytes(size), flags, number, number, 1, u32::from(place) | made_up << 16];
         let out = all.map(u32::to_le_bytes);
         Status(self.memory.write(a.get(1), &out.as_flattened()[..all[0] as usize]).into())
     }

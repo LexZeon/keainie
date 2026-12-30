@@ -1,0 +1,621 @@
+From: Keainie contributors
+Subject: [PATCH] winecoreaudio: 保住流的缓冲和时钟，原端点失效时让程序重开
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -83,6 +83,13 @@
+ struct coreaudio_stream
+ {
+     os_unfair_lock lock;
++    struct coreaudio_stream *next;
++    BOOL routing, invalid;
++    UINT64 visited;
++    char *uid;
++    float *gain;
++    BOOL scale;
++    REFERENCE_TIME duration;
+     AudioComponentInstance unit;
+     AudioConverterRef converter;
+     AudioStreamBasicDescription dev_desc; /* audio unit format, not necessarily the same as fmt */
+@@ -529,10 +536,21 @@
+     list.mBuffers[0].mNumberChannels = stream->fmt->nChannels;
+     list.mBuffers[0].mDataByteSize = nframes * stream->fmt->nBlockAlign;
+ 
++    /* TN2091。蓝牙切换时一批输入也可能大过整个环，不能绕写两次。 */
++    if (nframes > stream->cap_bufsize_frames)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        return kAudio_ParamError;
++    }
+     if(!stream->playing || cap_wri_offs_frames + nframes > stream->cap_bufsize_frames){
+         if(stream->wrap_bufsize_frames < nframes){
+-            free(stream->wrap_buffer);
+-            stream->wrap_buffer = malloc(list.mBuffers[0].mDataByteSize);
++            BYTE *buffer = realloc(stream->wrap_buffer, list.mBuffers[0].mDataByteSize);
++            if (!buffer)
++            {
++                os_unfair_lock_unlock(&stream->lock);
++                return kAudio_MemFullError;
++            }
++            stream->wrap_buffer = buffer;
+             stream->wrap_bufsize_frames = nframes;
+         }
+ 
+@@ -787,14 +805,183 @@
+     return id;
+ }
+ 
++/* ADR 0346。工作线程每次只借一条流，释放方先摘链再等它归还。
++ * 不在表锁或音频锁里启动、停止或销毁单元，停机可能要等实时回调结束。 */
++static pthread_mutex_t streams_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t returned = PTHREAD_COND_INITIALIZER;
++static struct coreaudio_stream *streams;
++static UINT64 generation;
++
++static void detach_unit(struct coreaudio_stream *stream)
++{
++    AudioConverterRef converter;
++    BYTE *buffer;
++
++    if (stream->unit)
++    {
++        AudioOutputUnitStop(stream->unit);
++        AudioUnitUninitialize(stream->unit);
++        AudioComponentInstanceDispose(stream->unit);
++    }
++    os_unfair_lock_lock(&stream->lock);
++    stream->unit = NULL;
++    stream->dev_id = kAudioObjectUnknown;
++    converter = stream->converter;
++    stream->converter = NULL;
++    buffer = stream->cap_buffer;
++    stream->cap_buffer = NULL;
++    stream->cap_held_frames = stream->cap_offs_frames = 0;
++    os_unfair_lock_unlock(&stream->lock);
++    if (converter) AudioConverterDispose(converter);
++    free(buffer);
++    free(stream->uid);
++    stream->uid = NULL;
++}
++
++/* Apple TN2091：新输入设备可能用另一个采样率。只重建硬件侧，
++ * 保留程序借走的缓冲、已排队的帧、时钟、事件以及开始和暂停状态。 */
++static HRESULT bind_unit(struct coreaudio_stream *stream, const char *device, AudioDeviceID id)
++{
++    AudioStreamBasicDescription desc = {0};
++    AudioComponentInstance unit;
++    AudioConverterRef converter = NULL;
++    AURenderCallbackStruct input;
++    BYTE *buffer = NULL;
++    int frames = 0;
++    char *uid;
++    OSStatus sc;
++    HRESULT hr;
++
++    /* 只接续已获许可的输入流。换设备不触发授权请求。 */
++    if (stream->flow == eCapture && CoreAudio_get_capture_authorization_status() != AUTHORIZED)
++        return E_ACCESSDENIED;
++    if (!id || !(unit = get_audiounit(stream->flow, id))) return AUDCLNT_E_DEVICE_INVALIDATED;
++    hr = ca_setup_audiounit(stream->flow, unit, stream->fmt, &desc, &converter);
++    if (FAILED(hr)) goto failed;
++    input.inputProcRefCon = stream;
++    if(stream->flow == eCapture){
++        input.inputProc = ca_capture_cb;
++        sc = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback,
++                                  kAudioUnitScope_Output, 1, &input, sizeof(input));
++    }else{
++        input.inputProc = ca_render_cb;
++        sc = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback,
++                                  kAudioUnitScope_Input, 0, &input, sizeof(input));
++    }
++    if (sc || (sc = AudioUnitInitialize(unit)))
++    {
++        hr = osstatus_to_hresult(sc);
++        goto failed;
++    }
++    hr = E_OUTOFMEMORY;
++    if (stream->flow == eCapture)
++    {
++        frames = muldiv(stream->duration, desc.mSampleRate, 10000000);
++        if (frames <= 0 || !(buffer = calloc(frames, stream->fmt->nBlockAlign))) goto failed;
++    }
++    if (!(uid = strdup(device))) goto failed;
++    detach_unit(stream);
++    os_unfair_lock_lock(&stream->lock);
++    stream->uid = uid;
++    stream->unit = unit;
++    stream->dev_id = id;
++    stream->converter = converter;
++    stream->dev_desc = desc;
++    stream->cap_buffer = buffer;
++    stream->cap_bufsize_frames = frames;
++    os_unfair_lock_unlock(&stream->lock);
++    if (!(sc = AudioOutputUnitStart(unit))) return S_OK;
++    detach_unit(stream);
++    return osstatus_to_hresult(sc);
++
++failed:
++    free(buffer);
++    if (converter) AudioConverterDispose(converter);
++    AudioComponentInstanceDispose(unit);
++    return hr;
++}
++
++static const char *route_name(const struct route_params *p, UINT index)
++{
++    const struct endpoint *ends = (const struct endpoint *)(UINT_PTR)p->endpoints;
++    return (const char *)ends + ends[index].device;
++}
++
++/* 微软 Automatic Stream Routing、Recovering from an Invalid-Device Error。
++ * 普通流只认原 UID。自动流在两个设备之间可以暂时没有单元，等下一次通知。 */
++static void route_stream(struct coreaudio_stream *stream, struct route_params *p)
++{
++    const char *name;
++    AudioDeviceID id;
++    UINT i;
++
++    if (stream->invalid) return;
++    if (stream->flags & (CA_FOLLOW_DEFAULT | CA_FOLLOW_VOICE))
++        i = stream->flags & CA_FOLLOW_VOICE ? p->voice : p->media;
++    else
++        for (i = 0; i < p->count; ++i)
++            if (!strcmp(stream->uid, route_name(p, i))) break;
++
++    if (i < p->count)
++    {
++        name = route_name(p, i);
++        id = dev_id_from_device(name);
++        if (stream->uid && id == stream->dev_id && !strcmp(stream->uid, name)) return;
++        if (stream->flags & (CA_FOLLOW_DEFAULT | CA_FOLLOW_VOICE))
++        {
++            if (SUCCEEDED(bind_unit(stream, name, id))) return;
++            /* 设备已列出，单元还开不了。先停旧单元，短暂等候后重读设备表。 */
++            if (!p->final_try)
++            {
++                detach_unit(stream);
++                p->retry = TRUE;
++                return;
++            }
++        }
++    }
++    detach_unit(stream);
++    if (i >= p->count && (stream->flags & (CA_FOLLOW_DEFAULT | CA_FOLLOW_VOICE))) return;
++    os_unfair_lock_lock(&stream->lock);
++    stream->invalid = TRUE;
++    os_unfair_lock_unlock(&stream->lock);
++}
++
++static NTSTATUS unix_route_streams(void *args)
++{
++    struct route_params *p = args;
++    struct coreaudio_stream *s;
++
++    pthread_mutex_lock(&streams_lock);
++    ++generation;
++    for (;;)
++    {
++        for (s = streams; s; s = s->next)
++            if (s->flow == p->flow && s->visited != generation) break;
++        if (!s) break;
++        s->visited = generation;
++        s->routing = TRUE;
++        pthread_mutex_unlock(&streams_lock);
++        route_stream(s, p);
++        pthread_mutex_lock(&streams_lock);
++        s->routing = FALSE;
++        pthread_cond_broadcast(&returned);
++    }
++    pthread_mutex_unlock(&streams_lock);
++    return STATUS_SUCCESS;
++}
++
+ static NTSTATUS unix_create_stream(void *args)
+ {
+     struct create_stream_params *params = args;
+     struct coreaudio_stream *stream;
+-    AURenderCallbackStruct input;
+-    OSStatus sc;
++    UINT64 epoch;
++    BOOL rescan;
++    UINT i;
+     SIZE_T size;
+ 
++    pthread_mutex_lock(&streams_lock);
++    epoch = generation;
++    pthread_mutex_unlock(&streams_lock);
+     params->result = S_OK;
+ 
+     if (!(stream = calloc(1, sizeof(*stream)))) {
+@@ -810,7 +997,7 @@
+ 
+     stream->period = params->period;
+     stream->period_frames = muldiv(params->period, stream->fmt->nSamplesPerSec, 10000000);
+-    stream->dev_id = dev_id_from_device(params->device);
++    stream->duration = params->duration;
+     stream->flow = params->flow;
+     stream->flags = params->flags;
+     stream->share = params->share;
+@@ -819,30 +1006,13 @@
+     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
+         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
+ 
+-    if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id))){
+-        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    stream->gain = calloc(stream->fmt->nChannels, sizeof(float));
++    if (!stream->gain)
++    {
++        params->result = E_OUTOFMEMORY;
+         goto end;
+     }
+-
+-    params->result = ca_setup_audiounit(stream->flow, stream->unit, stream->fmt, &stream->dev_desc, &stream->converter);
+-    if(FAILED(params->result)) goto end;
+-
+-    input.inputProcRefCon = stream;
+-    if(stream->flow == eCapture){
+-        input.inputProc = ca_capture_cb;
+-        sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
+-                                  kAudioUnitScope_Output, 1, &input, sizeof(input));
+-    }else{
+-        input.inputProc = ca_render_cb;
+-        sc = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
+-                                  kAudioUnitScope_Input, 0, &input, sizeof(input));
+-    }
+-    if(sc != noErr){
+-        WARN("Couldn't set callback: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
++    for (i = 0; i < stream->fmt->nChannels; ++i) stream->gain[i] = 1;
+     if (stream->flow == eCapture) {
+         /* On 10.14 and later:
+          * Check the audio capture/microphone authorization status, and explicitly
+@@ -859,47 +1029,38 @@
+                            "This can be enabled under Security & Privacy in System Preferences.\n");
+     }
+ 
+-    sc = AudioUnitInitialize(stream->unit);
+-    if(sc != noErr){
+-        WARN("Couldn't initialize: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
+-    /* we play audio continuously because AudioOutputUnitStart sometimes takes
+-     * a while to return */
+-    sc = AudioOutputUnitStart(stream->unit);
+-    if(sc != noErr){
+-        WARN("Unit failed to start: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
+-    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
+-    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
+-                               &size, MEM_COMMIT, PAGE_READWRITE)){
++    size = (SIZE_T)stream->bufsize_frames * stream->fmt->nBlockAlign;
++    if (NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
++                                 &size, MEM_COMMIT, PAGE_READWRITE))
++    {
+         params->result = E_OUTOFMEMORY;
+         goto end;
+     }
+     silence_buffer(stream, stream->local_buffer, stream->bufsize_frames);
+-
+-    if(stream->flow == eCapture){
+-        stream->cap_bufsize_frames = muldiv(params->duration, stream->dev_desc.mSampleRate, 10000000);
+-        stream->cap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
+-    }
+-    params->result = S_OK;
+-
++    params->result = bind_unit(stream, params->device, dev_id_from_device(params->device));
+ end:
+-    if(FAILED(params->result)){
+-        if(stream->converter) AudioConverterDispose(stream->converter);
+-        if(stream->unit) AudioComponentInstanceDispose(stream->unit);
++    if (FAILED(params->result))
++    {
++        if (stream->local_buffer)
++        {
++            size = 0;
++            NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, &size, MEM_RELEASE);
++        }
++        free(stream->gain);
+         free(stream->fmt);
+         free(stream);
+-    } else {
++    }
++    else
++    {
++        pthread_mutex_lock(&streams_lock);
++        stream->next = streams;
++        streams = stream;
++        rescan = epoch != generation;
++        pthread_mutex_unlock(&streams_lock);
++        if (rescan) unix_wake(NULL);
+         *params->channel_count = params->fmt->nChannels;
+         *params->stream = (stream_handle)(UINT_PTR)stream;
+     }
+-
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -909,21 +1070,28 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+     SIZE_T size;
+ 
++    struct coreaudio_stream **link;
++
++    pthread_mutex_lock(&streams_lock);
++    for (link = &streams; *link; link = &(*link)->next)
++        if (*link == stream)
++        {
++            *link = stream->next;
++            break;
++        }
++    while (stream->routing) pthread_cond_wait(&returned, &streams_lock);
++    pthread_mutex_unlock(&streams_lock);
++
+     if(params->timer_thread){
+-        stream->please_quit = TRUE;
++        __atomic_store_n(&stream->please_quit, TRUE, __ATOMIC_RELEASE);
+         NtWaitForSingleObject(params->timer_thread, FALSE, NULL);
+         NtClose(params->timer_thread);
+     }
+ 
+-    if(stream->unit){
+-        AudioOutputUnitStop(stream->unit);
+-        AudioComponentInstanceDispose(stream->unit);
+-    }
+-
+-    if(stream->converter) AudioConverterDispose(stream->converter);
++    detach_unit(stream);
++    free(stream->gain);
+     free(stream->resamp_buffer);
+     free(stream->wrap_buffer);
+-    free(stream->cap_buffer);
+     if(stream->local_buffer){
+         size = 0;
+         NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
+@@ -1247,8 +1415,9 @@
+         UINT32 chunk_frames = stream->cap_bufsize_frames - stream->cap_offs_frames;
+ 
+         if(stream->wrap_bufsize_frames < *nframes){
+-            free(stream->wrap_buffer);
+-            stream->wrap_buffer = malloc(data->mBuffers[0].mDataByteSize);
++            BYTE *buffer = realloc(stream->wrap_buffer, data->mBuffers[0].mDataByteSize);
++            if (!buffer) return kAudio_MemFullError;
++            stream->wrap_buffer = buffer;
+             stream->wrap_bufsize_frames = *nframes;
+         }
+ 
+@@ -1280,7 +1449,7 @@
+     /* the resampling process often needs more source frames than we'd
+      * guess from a straight conversion using the sample rate ratio. so
+      * only convert if we have extra source data. */
+-    while(stream->cap_held_frames > resamp_period_frames * 2){
++    while(stream->converter && stream->cap_held_frames > resamp_period_frames * 2){
+         AudioBufferList converted_list;
+         UInt32 wanted_frames = stream->period_frames;
+ 
+@@ -1289,8 +1458,9 @@
+         converted_list.mBuffers[0].mDataByteSize = wanted_frames * stream->fmt->nBlockAlign;
+ 
+         if(stream->resamp_bufsize_frames < wanted_frames){
+-            free(stream->resamp_buffer);
+-            stream->resamp_buffer = malloc(converted_list.mBuffers[0].mDataByteSize);
++            BYTE *buffer = realloc(stream->resamp_buffer, converted_list.mBuffers[0].mDataByteSize);
++            if (!buffer) break;
++            stream->resamp_buffer = buffer;
+             stream->resamp_bufsize_frames = wanted_frames;
+         }
+ 
+@@ -1325,6 +1495,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+     *params->frames = stream->bufsize_frames;
+     os_unfair_lock_unlock(&stream->lock);
+     params->result = S_OK;
+@@ -1392,6 +1568,12 @@
+     OSStatus sc;
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     addr.mScope = get_scope(stream->flow);
+     addr.mSelector = kAudioDevicePropertyLatency;
+@@ -1434,6 +1616,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+     *params->padding = get_current_padding_nolock(stream);
+     os_unfair_lock_unlock(&stream->lock);
+     params->result = S_OK;
+@@ -1446,6 +1634,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if((stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && !stream->event)
+         params->result = AUDCLNT_E_EVENTHANDLE_NOT_SET;
+@@ -1467,6 +1661,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if(!stream->playing)
+         params->result = S_FALSE;
+@@ -1486,6 +1686,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if(stream->playing)
+         params->result = AUDCLNT_E_NOT_STOPPED;
+@@ -1519,7 +1725,7 @@
+     NtQueryPerformanceCounter(&last, NULL);
+     next.QuadPart = last.QuadPart + stream->period;
+ 
+-    while(!stream->please_quit){
++    while(!__atomic_load_n(&stream->please_quit, __ATOMIC_ACQUIRE)){
+         NtSetEvent(stream->event, NULL);
+         NtDelayExecution(FALSE, &delay);
+         NtQueryPerformanceCounter(&last, NULL);
+@@ -1545,6 +1751,12 @@
+     UINT32 pad;
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     pad = get_current_padding_nolock(stream);
+ 
+@@ -1601,6 +1813,12 @@
+     BYTE *buffer;
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if(!params->written_frames){
+         stream->getbuf_last = 0;
+@@ -1647,6 +1865,12 @@
+     SIZE_T size;
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if(stream->getbuf_last){
+         params->result = AUDCLNT_E_OUT_OF_ORDER;
+@@ -1700,6 +1924,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if(!params->done){
+         stream->getbuf_last = 0;
+@@ -1728,6 +1958,12 @@
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     capture_resample(stream);
+ 
+@@ -1755,6 +1991,12 @@
+     }
+ 
+     os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     *params->pos = stream->written_frames - stream->held_frames;
+ 
+@@ -1777,6 +2019,14 @@
+     struct get_frequency_params *params = args;
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
++    os_unfair_lock_lock(&stream->lock);
++    if (stream->invalid)
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    os_unfair_lock_unlock(&stream->lock);
+     if(stream->share == AUDCLNT_SHAREMODE_SHARED)
+         *params->freq = (UINT64)stream->fmt->nSamplesPerSec * stream->fmt->nBlockAlign;
+     else
+@@ -1791,10 +2041,9 @@
+     struct is_started_params *params = args;
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+ 
+-    if(stream->playing)
+-        params->result = S_OK;
+-    else
+-        params->result = S_FALSE;
++    os_unfair_lock_lock(&stream->lock);
++    params->result = stream->playing && !stream->invalid ? S_OK : S_FALSE;
++    os_unfair_lock_unlock(&stream->lock);
+ 
+     return STATUS_SUCCESS;
+ }
+@@ -1848,7 +2097,7 @@
+     HRESULT hr = S_OK;
+ 
+     os_unfair_lock_lock(&stream->lock);
+-    if(!stream->unit)
++    if(stream->invalid)
+         hr = AUDCLNT_E_DEVICE_INVALIDATED;
+     else if(!(stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK))
+         hr = AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;

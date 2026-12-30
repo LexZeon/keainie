@@ -1,0 +1,17 @@
+EventPair/empty_0	prev=0,1 woke=0 timeout=0 left=0,258
+EventPair/one_0	prev=0,0 woke=1 timeout=0 left=0,258
+EventPair/once_0	prev=0,-1 woke=1 timeout=1 left=258,258
+EventPair/spaced_0	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/manual_0	prev=0,-1 woke=2 timeout=0 left=0,0
+EventPair/immediate_1	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/twice_1	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/mixed_1	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/immediate_2	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/twice_2	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/mixed_2	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/immediate_3	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/twice_3	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/mixed_3	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/immediate_4	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/twice_4	prev=0,0 woke=2 timeout=0 left=258,258
+EventPair/mixed_4	prev=0,0 woke=2 timeout=0 left=258,258

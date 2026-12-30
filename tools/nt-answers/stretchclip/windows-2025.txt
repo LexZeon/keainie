@@ -1,0 +1,14 @@
+dc mirror ret=1 error=4660 changed=6 8=00000004 9=00000004 10=00000003 11=00000003 12=00000002 13=00000002
+dib mirror ret=3 error=4660 changed=6 8=0000000c 9=0000000c 10=0000000b 11=0000000b 12=0000000a 13=0000000a
+dc shrink ret=1 error=4660 changed=6 9=00000001 10=00000002 11=00000003 17=00000005 18=00000006 19=00000007
+dib shrink ret=3 error=4660 changed=6 9=00000001 10=00000003 11=00000004 17=00000009 18=0000000b 19=0000000c
+dc left ret=1 error=4660 changed=0
+dib left ret=0 error=4660 changed=0
+dc right ret=0 error=87 changed=0
+dib right ret=0 error=4660 changed=0
+dc below ret=1 error=4660 changed=0
+dib below ret=0 error=4660 changed=0
+dc same ret=1 error=4660 changed=0
+dib same ret=0 error=4660 changed=0
+dc negative ret=1 error=4660 changed=0
+dib negative ret=3 error=4660 changed=0

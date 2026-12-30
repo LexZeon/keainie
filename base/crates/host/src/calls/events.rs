@@ -82,6 +82,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         mask != 0 && crate::shared::events::includes(mask, event)
     }
 
+    /// 微软 IsWinEventHookInstalled 是报事前的提示，真正投递时仍要按进程、线程和跳过标志过滤。
+    /// 真机 Events/errors 的 there=0、Window/we_kinds 的 there=1 都保留原来的错误码。
+    pub(super) fn event_hook_installed(&self, event: u32) -> bool {
+        if self.has_event_hooks.load(Ordering::Acquire) && self.event_hooks().hooks.hears(event) {
+            return true;
+        }
+        crate::shared::events::may_hear_elsewhere(self.event_feed.get().map(|feed| feed.shared), event)
+    }
+
     fn subscriptions(&self, local: &mut Local, added: Option<u32>) {
         self.has_event_hooks.store(!local.hooks.is_empty(), Ordering::Release);
         let Some(feed) = self.event_feed.get() else { return };
@@ -148,7 +157,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         if let Some(worker) = feed.worker.get_or_init(&feed.start) {
                             worker.unpark();
                         } else {
-                            eprintln!("底座：没能开接收窗口事件的线程");
+                            diagnostic!("底座：没能开接收窗口事件的线程");
                         }
                     }
                 }
@@ -210,14 +219,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             return Status(0);
         }
-        let owner = match self.windows.with(hwnd.into(), |w| w.thread as u32) {
-            Some(thread) => Some((base_nt::process::this_id(), Some(thread))),
-            None if hwnd == DESKTOP => Some((0, Some(0))),
-            None => self
-                .owner_abroad(hwnd.into())
-                .map(|process| (process, self.windows.card(hwnd.into()).map(|w| w.thread))),
+        // 真机 Events/abroad 的 theirs：按窗口的 Windows 进程号筛选，不能拿共享表里的
+        // Mac 号直接比。notify_*_thread 的 desktop=other 也要和 GetWindowThreadProcessId 一致。
+        // 两卷 low 只有 32 位能查到本进程线程。这里只查归属，事件参数仍按调用者传入的交。
+        let owner = if base_nt::wow::is_on() && hwnd <= u16::MAX.into() {
+            self.windows.event_thread_from_low_word(hwnd as u16).map(|thread| (base_nt::process::this_id(), thread))
+        } else {
+            self.maker_of(hwnd.into())
         };
-        let Some((process, Some(thread))) = owner else {
+        let Some((process, thread)) = owner else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
@@ -285,5 +295,60 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn call_win_event(&self, hook: &Hook, what: &Happened) {
         let _ = crate::callback::user_callback(CALL_WIN_EVENT_HOOK, &params(hook, what));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::queue::{Filter, Window as Target};
+    use base_nt::window::Window;
+
+    // Events/abroad 的 theirs=0,1,777,them。双表的对端用 Mac 号 1，
+    // SetWinEventHook 给的是程序看见的号。只检查排好的事，不调用测试地址。
+    #[test]
+    fn reported_event_uses_window_owner() -> Result<(), &'static str> {
+        let [a, b] = family::tests::tables();
+        let me = Arc::new(base_nt::thread::Thread::new(0));
+        let _entered = me.enter();
+        let local = a.windows.add(Window { thread: me.id(), ..Window::default() }).ok_or("本地窗口")?;
+        let other = b.windows.add(Window { thread: 428, ..Window::default() }).ok_or("对端窗口")?;
+        let event = u64::from(EVENT_OBJECT_VALUECHANGE);
+        let listen = |pid: u32| {
+            let args = [event, event, 0, 0, 1, pid.into(), 0, 0];
+            a.set_win_event_hook(&Arguments::over(&args)).0
+        };
+        let mine = base_nt::process::this_id();
+        let theirs = base_nt::process::id_from_mac(1);
+        let all = listen(0);
+        let here = listen(mine);
+        let there = listen(theirs);
+        let raw = listen(1);
+        let desktop = base_nt::process::id_from_mac(crate::progman::DESKTOP_MAC);
+        let desk = listen(desktop);
+        assert!([all, here, there, raw, desk].iter().all(|&h| h != 0));
+        let report = |hwnd: u32| {
+            a.notify_win_event(&Arguments::over(&[event, hwnd.into(), OBJID_CLIENT as u64, 77]));
+        };
+        let any = Filter { window: Target::Any, first: 0, last: 0, kinds: 0 };
+        let take = || a.with_own_queue(|q| q.pop_event(Some(&any)));
+        report(other);
+        report(local);
+        report(DESKTOP);
+        assert!(b.windows.remove(other.into()).is_some());
+        report(other);
+        for (hwnd, process, thread, expected) in [
+            (other, theirs, 428, there),
+            (local, mine, me.id() as u32, here),
+            (DESKTOP, desktop, crate::progman::DESKTOP_THREAD, desk),
+        ] {
+            for want in [expected, all] {
+                let Some(Event::Happened { hook, what }) = take() else { return Err("漏报") };
+                assert_eq!((hook, what.hwnd, what.process, what.thread), (want, hwnd, process, thread));
+                assert_eq!((what.event, what.object, what.child), (event as u32, OBJID_CLIENT, 77));
+            }
+        }
+        assert!(take().is_none());
+        Ok(())
     }
 }

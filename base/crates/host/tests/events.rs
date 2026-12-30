@@ -6,9 +6,7 @@
 
 mod waits;
 
-use base_host::calls::Arguments;
 use base_nt::handles::Handle;
-use base_nt::Status;
 use std::path::Path;
 use waits::*;
 
@@ -52,16 +50,6 @@ fn answer(id: &str) -> String {
     });
     assert_eq!(a, b, "{id}：两个版本的答案不一样");
     a
-}
-
-/// 按名字问一次
-fn call(calls: &std::sync::Arc<TestCalls>, name: &str, arguments: &[u64]) -> Status {
-    const NUMBER: u32 = 0x60;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    Status(answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) }))
 }
 
 /// 用这个句柄做一次，写成题目的样子：状态、原来触发了没有（清掉没有这个参数，不写）

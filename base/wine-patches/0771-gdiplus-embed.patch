@@ -1,0 +1,319 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：录制按来源分辨率选区，回放 EMF+ 矩形和三点嵌图
+
+据微软 Graphics::DrawImage、Metafile::PlayRecord 和 [MS-EMFPLUS] EmfPlusBitmap、
+EmfPlusDrawImage、EmfPlusDrawImagePoints。见 docs/research/gdipembed.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -507,12 +507,6 @@
+         EmfPlusFont font;
+     } ObjectData;
+ } EmfPlusObject;
+-
+-typedef struct EmfPlusPointR7
+-{
+-    BYTE X;
+-    BYTE Y;
+-} EmfPlusPointR7;
+ 
+ typedef struct EmfPlusPoint
+ {
+@@ -520,32 +514,20 @@
+     short Y;
+ } EmfPlusPoint;
+ 
+-typedef struct EmfPlusDrawImage
++/* [MS-EMFPLUS] EmfPlusDrawImage 和 EmfPlusDrawImagePoints 的共同部分。 */
++typedef struct
+ {
+-    EmfPlusRecordHeader Header;
+     DWORD ImageAttributesID;
+     DWORD SrcUnit;
+     EmfPlusRectF SrcRect;
+-    union
+-    {
+-        EmfPlusRect rect;
+-        EmfPlusRectF rectF;
+-    } RectData;
+-} EmfPlusDrawImage;
++} EmfPlusImageSource;
+ 
+ typedef struct EmfPlusDrawImagePoints
+ {
+     EmfPlusRecordHeader Header;
+-    DWORD ImageAttributesID;
+-    DWORD SrcUnit;
+-    EmfPlusRectF SrcRect;
++    EmfPlusImageSource source;
+     DWORD count;
+-    union
+-    {
+-        EmfPlusPointR7 pointsR[3];
+-        EmfPlusPoint points[3];
+-        EmfPlusPointF pointsF[3];
+-    } PointData;
++    EmfPlusPointF points[3];
+ } EmfPlusDrawImagePoints;
+ 
+ typedef struct EmfPlusDrawPath
+@@ -2117,19 +2099,19 @@
+         case BitmapDataTypePixel:
+         {
+             ColorPalette *palette;
++            GpBitmap *bitmap;
+             BYTE *scan0;
++            UINT y, row;
+ 
+             if (bitmapdata->PixelFormat & PixelFormatIndexed)
+             {
+                 EmfPlusPalette *palette_obj = (EmfPlusPalette *)bitmapdata->BitmapData;
+                 UINT palette_size = FIELD_OFFSET(EmfPlusPalette, PaletteEntries);
+ 
+-                if (data_size <= palette_size)
++                if (data_size < palette_size || palette_obj->PaletteCount > 256 ||
++                        palette_obj->PaletteCount > (data_size - palette_size) / sizeof(EmfPlusARGB))
+                     return InvalidParameter;
+                 palette_size += palette_obj->PaletteCount * sizeof(EmfPlusARGB);
+-
+-                if (data_size < palette_size)
+-                    return InvalidParameter;
+                 data_size -= palette_size;
+ 
+                 palette = (ColorPalette *)bitmapdata->BitmapData;
+@@ -2141,12 +2123,23 @@
+                 scan0 = bitmapdata->BitmapData;
+             }
+ 
+-            if (data_size < bitmapdata->Height * bitmapdata->Stride)
++            /* 据 [MS-EMFPLUS] EmfPlusBitmap、EmfPlusObject。表里的图片能跨记录引用，
++             * PlayRecord 传来的数据只在本次调用有效。按来源行距取像素，目标自管内存。 */
++            if (!bitmapdata->Width || bitmapdata->Width > INT_MAX || !bitmapdata->Height ||
++                    bitmapdata->Height > INT_MAX || !bitmapdata->Stride || bitmapdata->Stride % 4 ||
++                    bitmapdata->Stride > data_size / bitmapdata->Height ||
++                    (ULONGLONG)bitmapdata->Width * PIXELFORMATBPP(bitmapdata->PixelFormat) >
++                    (ULONGLONG)bitmapdata->Stride * 8)
+                 return InvalidParameter;
+ 
+-            status = GdipCreateBitmapFromScan0(bitmapdata->Width, bitmapdata->Height, bitmapdata->Stride,
+-                bitmapdata->PixelFormat, scan0, (GpBitmap **)image);
+-            if (status == Ok && palette)
++            status = GdipCreateBitmapFromScan0(bitmapdata->Width, bitmapdata->Height, 0,
++                    bitmapdata->PixelFormat, NULL, &bitmap);
++            if (status != Ok) return status;
++            row = bitmap->stride;
++            for (y = 0; y < bitmapdata->Height; ++y)
++                memcpy(bitmap->bits + y * row, scan0 + y * bitmapdata->Stride, row);
++            *image = (GpImage *)bitmap;
++            if (palette)
+             {
+                 status = GdipSetImagePalette(*image, palette);
+                 if (status != Ok)
+@@ -3272,6 +3265,73 @@
+     }
+     if (solid) GdipDeleteBrush(brush);
+     free(points);
++    return status;
++}
++
++/* 据微软 [MS-EMFPLUS] EmfPlusDrawImage、EmfPlusDrawImagePoints 和
++ * Graphics::DrawImage。属性编号全为 1 表示没有属性。目标矩形的三个点
++ * 依次为左上、右上和左下，两种记录使用同一幅来源图和同一选区。 */
++static GpStatus metafile_play_image(GpMetafile *mf, EmfPlusRecordType type, UINT flags,
++        UINT size, const BYTE *data)
++{
++    GpImageAttributes *attrs = NULL;
++    GpPointF corners[3], *points = corners;
++    EmfPlusImageSource source;
++    UINT id = flags & 0xff;
++    GpStatus status;
++
++    if (size < sizeof(source) || id >= EmfPlusObjectTableSize || mf->objtable[id].type != ObjectTypeImage)
++        return InvalidParameter;
++    memcpy(&source, data, sizeof(source));
++    data += sizeof(source);
++    size -= sizeof(source);
++    if (!isfinite(source.SrcRect.X) || !isfinite(source.SrcRect.Y) ||
++            !isfinite(source.SrcRect.Width) || !isfinite(source.SrcRect.Height))
++        return InvalidParameter;
++    if (source.ImageAttributesID != MAXDWORD)
++    {
++        DWORD index = source.ImageAttributesID;
++        if (index >= EmfPlusObjectTableSize || mf->objtable[index].type != ObjectTypeImageAttributes)
++            return InvalidParameter;
++        attrs = mf->objtable[index].u.image_attributes;
++    }
++
++    if (type == EmfPlusRecordTypeDrawImage)
++    {
++        EmfPlusRectF dst;
++        if (flags & 0x4000)
++        {
++            EmfPlusRect rect;
++            if (size != sizeof(rect)) return InvalidParameter;
++            memcpy(&rect, data, sizeof(rect));
++            dst = (EmfPlusRectF){rect.X, rect.Y, rect.Width, rect.Height};
++        }
++        else
++        {
++            if (size != sizeof(dst)) return InvalidParameter;
++            memcpy(&dst, data, sizeof(dst));
++        }
++        corners[0] = (GpPointF){dst.X, dst.Y};
++        corners[1] = (GpPointF){dst.X + dst.Width, dst.Y};
++        corners[2] = (GpPointF){dst.X, dst.Y + dst.Height};
++        if (!isfinite(dst.X) || !isfinite(dst.Y) || !isfinite(corners[1].X) || !isfinite(corners[2].Y))
++            return InvalidParameter;
++    }
++    else
++    {
++        DWORD count;
++        if (size < sizeof(count)) return InvalidParameter;
++        memcpy(&count, data, sizeof(count));
++        if (count != 3) return InvalidParameter;
++        if (flags & 0x2000) FIXME("还不支持图片特效。\n");
++        status = metafile_read_points(data + sizeof(count), size - sizeof(count), flags, count, &points);
++        if (status != Ok) return status;
++    }
++
++    status = GdipDrawImagePointsRect(mf->playback_graphics, mf->objtable[id].u.image, points, 3,
++            source.SrcRect.X, source.SrcRect.Y, source.SrcRect.Width, source.SrcRect.Height,
++            source.SrcUnit, attrs, NULL, NULL);
++    if (points != corners) free(points);
+     return status;
+ }
+ 
+@@ -3731,107 +3791,8 @@
+             return METAFILE_PlaybackObject(real_metafile, flags, dataSize, data);
+         }
+         case EmfPlusRecordTypeDrawImage:
+-        {
+-            EmfPlusDrawImage *draw = (EmfPlusDrawImage *)header;
+-            BYTE image = flags & 0xff;
+-            GpPointF points[3];
+-
+-            if (image >= EmfPlusObjectTableSize || real_metafile->objtable[image].type != ObjectTypeImage)
+-                return InvalidParameter;
+-
+-            if (dataSize != FIELD_OFFSET(EmfPlusDrawImage, RectData) - sizeof(EmfPlusRecordHeader) +
+-                    (flags & 0x4000 ? sizeof(EmfPlusRect) : sizeof(EmfPlusRectF)))
+-                return InvalidParameter;
+-
+-            if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
+-                    real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
+-                return InvalidParameter;
+-
+-            if (flags & 0x4000) /* C */
+-            {
+-                points[0].X = draw->RectData.rect.X;
+-                points[0].Y = draw->RectData.rect.Y;
+-                points[1].X = points[0].X + draw->RectData.rect.Width;
+-                points[1].Y = points[0].Y;
+-                points[2].X = points[1].X;
+-                points[2].Y = points[1].Y + draw->RectData.rect.Height;
+-            }
+-            else
+-            {
+-                points[0].X = draw->RectData.rectF.X;
+-                points[0].Y = draw->RectData.rectF.Y;
+-                points[1].X = points[0].X + draw->RectData.rectF.Width;
+-                points[1].Y = points[0].Y;
+-                points[2].X = points[1].X;
+-                points[2].Y = points[1].Y + draw->RectData.rectF.Height;
+-            }
+-
+-            return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
+-                points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+-                real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+-        }
+         case EmfPlusRecordTypeDrawImagePoints:
+-        {
+-            EmfPlusDrawImagePoints *draw = (EmfPlusDrawImagePoints *)header;
+-            static const UINT fixed_part_size = FIELD_OFFSET(EmfPlusDrawImagePoints, PointData) -
+-                FIELD_OFFSET(EmfPlusDrawImagePoints, ImageAttributesID);
+-            BYTE image = flags & 0xff;
+-            GpPointF points[3];
+-            unsigned int i;
+-            UINT size;
+-
+-            if (image >= EmfPlusObjectTableSize || real_metafile->objtable[image].type != ObjectTypeImage)
+-                return InvalidParameter;
+-
+-            if (dataSize <= fixed_part_size)
+-                return InvalidParameter;
+-            dataSize -= fixed_part_size;
+-
+-            if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
+-                    real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
+-                return InvalidParameter;
+-
+-            if (draw->count != 3)
+-                return InvalidParameter;
+-
+-            if ((flags >> 13) & 1) /* E */
+-                FIXME("image effects are not supported.\n");
+-
+-            if ((flags >> 11) & 1) /* P */
+-                size = sizeof(EmfPlusPointR7) * draw->count;
+-            else if ((flags >> 14) & 1) /* C */
+-                size = sizeof(EmfPlusPoint) * draw->count;
+-            else
+-                size = sizeof(EmfPlusPointF) * draw->count;
+-
+-            if (dataSize != size)
+-                return InvalidParameter;
+-
+-            if ((flags >> 11) & 1) /* P */
+-            {
+-                points[0].X = draw->PointData.pointsR[0].X;
+-                points[0].Y = draw->PointData.pointsR[0].Y;
+-                for (i = 1; i < 3; i++)
+-                {
+-                    points[i].X = points[i-1].X + draw->PointData.pointsR[i].X;
+-                    points[i].Y = points[i-1].Y + draw->PointData.pointsR[i].Y;
+-                }
+-            }
+-            else if ((flags >> 14) & 1) /* C */
+-            {
+-                for (i = 0; i < 3; i++)
+-                {
+-                    points[i].X = draw->PointData.points[i].X;
+-                    points[i].Y = draw->PointData.points[i].Y;
+-                }
+-            }
+-            else
+-                memcpy(points, draw->PointData.pointsF, sizeof(points));
+-
+-            return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
+-                points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+-                real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+-        }
++            return metafile_play_image(real_metafile, recordType, flags, dataSize, data);
+         case EmfPlusRecordTypeFillPath:
+         {
+             EmfPlusFillPath *fill = (EmfPlusFillPath *)header;
+@@ -5403,14 +5364,16 @@
+     if (stat != Ok) return stat;
+ 
+     draw_image_record->Header.Flags = image_id;
+-    draw_image_record->ImageAttributesID = attributes_id;
+-    draw_image_record->SrcUnit = UnitPixel;
+-    draw_image_record->SrcRect.X = units_to_pixels(srcx, srcUnit, metafile->image.xres, metafile->printer_display);
+-    draw_image_record->SrcRect.Y = units_to_pixels(srcy, srcUnit, metafile->image.yres, metafile->printer_display);
+-    draw_image_record->SrcRect.Width = units_to_pixels(srcwidth, srcUnit, metafile->image.xres, metafile->printer_display);
+-    draw_image_record->SrcRect.Height = units_to_pixels(srcheight, srcUnit, metafile->image.yres, metafile->printer_display);
++    /* 据 Graphics::DrawImage，srcUnit 描述来源图上的选区。写成像素时
++     * 按来源图各轴的分辨率换算，不能用录制设备的分辨率。 */
++    draw_image_record->source.ImageAttributesID = attributes_id;
++    draw_image_record->source.SrcUnit = UnitPixel;
++    draw_image_record->source.SrcRect.X = units_to_pixels(srcx, srcUnit, image->xres, metafile->printer_display);
++    draw_image_record->source.SrcRect.Y = units_to_pixels(srcy, srcUnit, image->yres, metafile->printer_display);
++    draw_image_record->source.SrcRect.Width = units_to_pixels(srcwidth, srcUnit, image->xres, metafile->printer_display);
++    draw_image_record->source.SrcRect.Height = units_to_pixels(srcheight, srcUnit, image->yres, metafile->printer_display);
+     draw_image_record->count = 3;
+-    memcpy(draw_image_record->PointData.pointsF, points, 3 * sizeof(*points));
++    memcpy(draw_image_record->points, points, 3 * sizeof(*points));
+     METAFILE_WriteRecords(metafile);
+     return Ok;
+ }

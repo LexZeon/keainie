@@ -76,11 +76,16 @@ fn is_low_level(id: i32) -> bool {
 /// 一个进程的钩子，按装的先后放
 #[derive(Default)]
 pub struct Hooks {
+    objects: crate::gui::UserObjects,
     list: Vec<Hook>,
     next: u64,
 }
 
 impl Hooks {
+    pub fn counted(objects: crate::gui::UserObjects) -> Self {
+        Self { objects, ..Self::default() }
+    }
+
     /// 装（`hook_errors` 的次序）。`me` 是装的线程，`thread_alive` 问给的线程在不在
     pub fn install(&mut self, ask: Install, me: u64, thread_alive: impl Fn(u64) -> bool) -> Result<u64, Refused> {
         if !(WH_MSGFILTER..=WH_MOUSE_LL).contains(&ask.id) {
@@ -112,6 +117,7 @@ impl Hooks {
             procedure: ask.procedure,
             ansi: ask.ansi,
         });
+        self.objects.add();
         Ok(handle)
     }
 
@@ -119,6 +125,7 @@ impl Hooks {
     pub fn remove(&mut self, handle: u64) -> Result<(), u32> {
         let at = self.list.iter().position(|h| h.handle == handle).ok_or(ERROR_INVALID_HOOK_HANDLE)?;
         self.list.remove(at);
+        self.objects.remove();
         Ok(())
     }
 
@@ -128,7 +135,11 @@ impl Hooks {
     }
 
     pub fn forget_keyboard_hooks(&mut self, owner: u64) {
+        let old = self.list.len();
         self.list.retain(|h| h.id != WH_KEYBOARD_LL || h.owner != owner);
+        for _ in self.list.len()..old {
+            self.objects.remove();
+        }
     }
 
     pub fn is_empty(&self) -> bool {

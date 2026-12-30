@@ -1,0 +1,145 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：转换位图格式，修正 555 的绿色和预乘色转 RGB
+
+依据微软 Bitmap::ConvertFormat、Pixel Format Constants、BitmapData、ImageFlags
+和真机 wic2.c 的 BGR555、BGRA5551。见 docs/research/gdipformat.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdint.h>
+ #include <assert.h>
+ 
+ #include "windef.h"
+@@ -206,7 +207,9 @@
+ {
+     WORD pixel = *((const WORD*)(row)+x);
+     *r = (pixel>>7&0xf8)|(pixel>>12&0x7);
+-    *g = (pixel>>2&0xf8)|(pixel>>6&0x7);
++    /* 真机 wic2/16bppBGR555、BGRA5551 转 BGRA：绿在第 5～9 位，
++     * 扩到八位时补的是第 7～9 位。 */
++    *g = (pixel>>2&0xf8)|(pixel>>7&0x7);
+     *b = (pixel<<3&0xf8)|(pixel>>2&0x7);
+     *a = 255;
+ }
+@@ -224,14 +227,8 @@
+ static inline void getpixel_16bppARGB1555(BYTE *r, BYTE *g, BYTE *b, BYTE *a,
+     const BYTE *row, UINT x)
+ {
+-    WORD pixel = *((const WORD*)(row)+x);
+-    *r = (pixel>>7&0xf8)|(pixel>>12&0x7);
+-    *g = (pixel>>2&0xf8)|(pixel>>6&0x7);
+-    *b = (pixel<<3&0xf8)|(pixel>>2&0x7);
+-    if ((pixel&0x8000) == 0x8000)
+-        *a = 255;
+-    else
+-        *a = 0;
++    getpixel_16bppRGB555(r, g, b, a, row, x);
++    if (!(((const WORD *)row)[x] & 0x8000)) *a = 0;
+ }
+ 
+ static inline void getpixel_24bppRGB(BYTE *r, BYTE *g, BYTE *b, BYTE *a,
+@@ -273,10 +270,13 @@
+     }
+     else
+     {
+-        DWORD scaled_q = (255 << 15) / *a;
+-        *r = (row[x*4+2] > *a) ? 0xff : (row[x*4+2] * scaled_q) >> 15;
+-        *g = (row[x*4+1] > *a) ? 0xff : (row[x*4+1] * scaled_q) >> 15;
+-        *b = (row[x*4] > *a) ? 0xff : (row[x*4] * scaled_q) >> 15;
++        /* 微软 PixelFormat32bppPARGB：解除预乘。沿用向下取整，
++         * 倒数向上取，避免整除时少 1。误差 < 255/65536 < 1/255，
++         * 非整数也不会跨到下一个整数。 */
++        DWORD scaled_q = ((255 << 16) + *a - 1) / *a;
++        *r = (row[x*4+2] > *a) ? 0xff : (row[x*4+2] * scaled_q) >> 16;
++        *g = (row[x*4+1] > *a) ? 0xff : (row[x*4+1] * scaled_q) >> 16;
++        *b = (row[x*4] > *a) ? 0xff : (row[x*4] * scaled_q) >> 16;
+     }
+ }
+ 
+@@ -646,8 +646,10 @@
+         }
+         return Ok;
+     }
++    /* 微软 Pixel Format Constants：PARGB 先还原颜色才能丢掉透明度，
++     * CMYK 的四字节也不能直接当 RGB。 */
+     if (src_format == dst_format ||
+-        (dst_format == PixelFormat32bppRGB && PIXELFORMATBPP(src_format) == 32))
++        (dst_format == PixelFormat32bppRGB && src_format == PixelFormat32bppARGB))
+     {
+         SIZE_T widthbytes = (SIZE_T)width * (src_bpp / 8);
+         for (y=0; y<height; y++)
+@@ -6314,8 +6316,67 @@
+ GpStatus WINGDIPAPI GdipBitmapConvertFormat(GpBitmap *bitmap, PixelFormat format, DitherType dithertype,
+     PaletteType palettetype, ColorPalette *palette, REAL alphathreshold)
+ {
+-    FIXME("(%p, 0x%08x, %d, %d, %p, %f): stub\n", bitmap, format, dithertype, palettetype, palette, alphathreshold);
+-    return NotImplemented;
++    BYTE *bits = NULL;
++    ULONGLONG pitch, row;
++    INT stride, y;
++    GpStatus status;
++
++    if (!bitmap || bitmap->image.type != ImageTypeBitmap) return InvalidParameter;
++
++    /* 微软 Bitmap::ConvertFormat、DitherType：只做不抖动的真彩目标。
++     * 这里没有调色板，也没有把透明度降为一位，不用选色和透明阈值。 */
++    if (dithertype != DitherTypeNone && dithertype != DitherTypeSolid) return NotImplemented;
++    switch (format)
++    {
++    case PixelFormat16bppRGB555:
++    case PixelFormat16bppRGB565:
++    case PixelFormat24bppRGB:
++    case PixelFormat32bppRGB:
++    case PixelFormat32bppARGB:
++    case PixelFormat32bppPARGB:
++        break;
++    default:
++        return NotImplemented;
++    }
++
++    if (!image_lock(&bitmap->image)) return ObjectBusy;
++    /* BitmapData::Stride 必须容得下一行，负行距也要能表示最后一行的偏移。
++     * Bitmap::LockBits 借出的行到 UnlockBits 才能收回。 */
++    pitch = bitmap->stride < 0 ? -(LONGLONG)bitmap->stride : bitmap->stride;
++    row = ((ULONGLONG)bitmap->width * PIXELFORMATBPP(bitmap->format) + 7) / 8;
++    if (bitmap->lockmode) status = WrongState;
++    /* 扩展位深如何降到八位还待真机答卷。 */
++    else if (IsExtendedPixelFormat(bitmap->format)) status = NotImplemented;
++    else if (!row || row > pitch || pitch * (bitmap->height - 1) + row > INTPTR_MAX) status = InvalidParameter;
++    else if (bitmap->format == format) status = Ok;
++    else
++    {
++        /* BitmapData::Stride 有正负。单行转换，避免旧的预乘路径
++         * 用 INT 乘行号。全部成功后才换，保留解码器、属性和分辨率。 */
++        status = allocate_pixels(bitmap->width, bitmap->height, PIXELFORMATBPP(format), &stride, &bits);
++        for (y = 0; status == Ok && y < bitmap->height; ++y)
++            status = convert_pixels(bitmap->width, 1, stride, bits + (SIZE_T)y * stride, format, NULL,
++                    bitmap->stride, bitmap->bits + (INT_PTR)y * bitmap->stride, bitmap->format,
++                    bitmap->image.palette);
++        if (status == Ok)
++        {
++            /* 只有 own_bits 属于位图。外部 Scan0 仍归调用者。 */
++            free(bitmap->own_bits);
++            bitmap->bits = bitmap->own_bits = bits;
++            bitmap->stride = stride;
++            bitmap->format = format;
++            free(bitmap->image.palette);
++            bitmap->image.palette = NULL;
++            /* 微软 ImageFlags：真彩格式有无透明通道由新格式决定。 */
++            if (IsAlphaPixelFormat(format)) bitmap->image.flags |= ImageFlagsHasAlpha;
++            else bitmap->image.flags &= ~(ImageFlagsHasAlpha | ImageFlagsHasTranslucent);
++            if (bitmap->image.flags & ImageFlagsColorSpaceGRAY)
++                bitmap->image.flags = (bitmap->image.flags & ~ImageFlagsColorSpaceGRAY) | ImageFlagsColorSpaceRGB;
++        }
++        else free(bits);
++    }
++    image_unlock(&bitmap->image);
++    return status;
+ }
+ 
+ static void set_histogram_point_argb(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)

@@ -1,0 +1,2 @@
+PL/inherit_many	made=140 first_bad=-1 e=0 came=140
+PL/window_among_many	made=1 is=1 rect=1 width=123 set=1 text=changed destroyed=1

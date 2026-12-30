@@ -1,0 +1,230 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行编辑框插字通知里销毁时区分插入和回退
+
+真 Windows 2025 edit/nested 的 multi typeplain、sendlimit、pastelimit、
+typescroll 和 edit/around 32 位的 multi full：插字更新时销毁就停，
+截短后在改变通知里销毁还报超限。整次回退时仍报改变和超限。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -2738,18 +2738,24 @@
+ }
+ 
+ 
+-/*********************************************************************
+- *
+- *	EDIT_Changed
+- *
+- *	Draws a change and tells the parent, which hears of it to the end also when the window went
+- *	away with EN_UPDATE. FALSE when the window is gone.
+- *
+- */
+-static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent, BOOL line_changed)
++/* 真机 edit/nested 的 multi typeplain、sendlimit、typescroll、back 和
++ * edit/around 的 32 位 multi full：插入、限长截短、整次回退的收尾各不相同。
++ * 阶段放在调用栈上，通知里再改字不影响外层判断。 */
++enum change_step
+ {
++	STEP_EDIT,         /* 单行编辑或多行删字 */
++	STEP_SENT,         /* 单行 EM_REPLACESEL */
++	STEP_INSERT,
++	STEP_TRUNCATED,
++	STEP_ROLLBACK
++};
++
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, enum change_step step, BOOL line_changed)
++{
+ 	BOOL there = notify_parent(es, EN_UPDATE);
+ 
++	/* 插字的 EN_UPDATE 销毁了窗口就停。若到横滚通知才销毁，仍报 EN_CHANGE。 */
++	if (!there && (step == STEP_INSERT || step == STEP_TRUNCATED)) return FALSE;
+ 	if (there)
+ 	{
+ 		if (es->style & ES_MULTILINE)
+@@ -2757,7 +2763,7 @@
+ 		else
+ 			NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
+ 		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
+-		if (!sent || IsWindowVisible(es->hwndSelf))
++		if (step != STEP_SENT || IsWindowVisible(es->hwndSelf))
+ 		{
+ 			if (!line_changed) EDIT_EM_ScrollCaret(es);
+ 			else if (!EDIT_RefreshCaret(es)) return FALSE;
+@@ -2766,7 +2772,14 @@
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+ 	if (es->style & ES_MULTILINE) es->flags |= EF_MODIFIED;
+-	if (!notify_parent(es, EN_CHANGE)) return FALSE;
++	if (!notify_parent(es, EN_CHANGE))
++	{
++		/* nested 的 sendlimit、pastelimit 4 destroy 和 around 的 full：
++		 * 在改变通知中销毁，仍要报这次没放下的字。 */
++		if (step == STEP_TRUNCATED || step == STEP_ROLLBACK)
++			notify_parent(es, EN_MAXTEXT);
++		return FALSE;
++	}
+ 	EDIT_InvalidateUniscribeData(es);
+ 	/* Events/edit char：值在插入符重新显示之后报。 */
+ 	return !line_changed || EDIT_ValueChanged(es);
+@@ -2948,7 +2961,7 @@
+ 		EDIT_RecordInsert(es, s, n);
+ 		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 		es->flags |= EF_MODIFIED;
+-		ret = EDIT_Changed(es, hrgn, FALSE, FALSE);
++		ret = EDIT_Changed(es, hrgn, full ? STEP_ROLLBACK : n < strl ? STEP_TRUNCATED : STEP_INSERT, FALSE);
+ 		DeleteObject(hrgn);
+ 		if (!ret) return FALSE;
+ 		if (full)
+@@ -2997,7 +3010,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE, FALSE);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, STEP_EDIT, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -3023,7 +3036,7 @@
+ 			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+ 		}
+ 		else EDIT_EM_SetSel(es, last->caret, last->caret, FALSE);
+-		if (ret) ret = EDIT_Changed(es, 0, FALSE, TRUE);
++		if (ret) ret = EDIT_Changed(es, 0, STEP_EDIT, TRUE);
+ 	}
+ done:
+ 	HeapFree(GetProcessHeap(), 0, last);
+@@ -3092,7 +3105,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE, FALSE);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, STEP_EDIT, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (way == CHANGE_PASTED)
+@@ -3123,7 +3136,7 @@
+ 			ret = notify_parent(es, EN_MAXTEXT);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
+-			ret = EDIT_Changed(es, 0, way == CHANGE_SENT, cut || put);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT ? STEP_SENT : STEP_EDIT, cut || put);
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else HeapFree(GetProcessHeap(), 0, before);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -2573,18 +2573,37 @@
+ }
+ 
+ 
+-/*********************************************************************
+- *
+- *	EDIT_Changed
+- *
+- *	Draws a change and tells the parent, which hears of it to the end also when the window went
+- *	away with EN_UPDATE. FALSE when the window is gone.
+- *
+- */
+-static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent)
++/* 真机 edit/nested 的 multi typeplain、sendlimit、typescroll、back 和
++ * edit/around 的 32 位 multi full：插入、限长截短、整次回退的收尾各不相同。
++ * 阶段放在调用栈上，通知里再改字不影响外层判断。 */
++enum change_step
++{
++	STEP_EDIT,         /* 单行编辑或多行删字 */
++	STEP_SENT,         /* 单行 EM_REPLACESEL */
++	STEP_INSERT,
++	STEP_TRUNCATED,
++	STEP_ROLLBACK
++};
++
++/* 32 位 around 的 v6 multi full 1～4 destroy：放不下，原框销毁后
++ * 余下的通知仍带原窗口句柄，控件号为零。不要再从窗口读编号。 */
++static void EDIT_OverflowAfterDestroy(EDITSTATE *es, BOOL change)
++{
++	if (change) SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_CHANGE), (LPARAM)es->hwndSelf);
++	SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_MAXTEXT), (LPARAM)es->hwndSelf);
++}
++
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, enum change_step step)
+ {
+ 	BOOL there = notify_parent(es, EN_UPDATE);
+ 
++	/* 插字的 EN_UPDATE 销毁了窗口就停。若到横滚通知才销毁，仍报 EN_CHANGE。 */
++	if (!there && (step == STEP_INSERT || step == STEP_TRUNCATED)) return FALSE;
++	if (!there && step == STEP_ROLLBACK)
++	{
++		EDIT_OverflowAfterDestroy(es, TRUE);
++		return FALSE;
++	}
+ 	if (there)
+ 	{
+ 		if (es->style & ES_MULTILINE)
+@@ -2592,12 +2611,19 @@
+ 		else
+ 			InvalidateRect(es->hwndSelf, NULL, TRUE);
+ 		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
+-		if (!sent || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
++		if (step != STEP_SENT || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+ 	if (es->style & ES_MULTILINE) es->flags |= EF_MODIFIED;
+-	if (!notify_parent(es, EN_CHANGE)) return FALSE;
++	if (!notify_parent(es, EN_CHANGE))
++	{
++		/* nested 的 sendlimit、pastelimit 4 destroy 和 around 的 full：
++		 * 在改变通知中销毁，仍要报这次没放下的字。 */
++		if (step == STEP_TRUNCATED || step == STEP_ROLLBACK)
++			EDIT_OverflowAfterDestroy(es, FALSE);
++		return FALSE;
++	}
+ 	EDIT_InvalidateUniscribeData(es);
+ 	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
+ 	return EDIT_ComeBack(es);
+@@ -2754,7 +2780,7 @@
+ 		EDIT_RecordInsert(es, s, n);
+ 		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 		es->flags |= EF_MODIFIED;
+-		ret = EDIT_Changed(es, hrgn, FALSE);
++		ret = EDIT_Changed(es, hrgn, full ? STEP_ROLLBACK : n < strl ? STEP_TRUNCATED : STEP_INSERT);
+ 		DeleteObject(hrgn);
+ 		if (!ret) return FALSE;
+ 		if (full)
+@@ -2802,7 +2828,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, STEP_EDIT);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -2827,7 +2853,7 @@
+ 			if (EDIT_InsertLine(es, last->text, last->len) < last->len) ret = notify_parent(es, EN_MAXTEXT);
+ 			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+ 		}
+-		if (ret) ret = EDIT_Changed(es, 0, FALSE);
++		if (ret) ret = EDIT_Changed(es, 0, STEP_EDIT);
+ 	}
+ done:
+ 	Free(last);
+@@ -2893,7 +2919,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, STEP_EDIT);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (way == CHANGE_PASTED)
+@@ -2924,7 +2950,7 @@
+ 			ret = notify_parent(es, EN_MAXTEXT);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl)))
+-			ret = EDIT_Changed(es, 0, way == CHANGE_SENT);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT ? STEP_SENT : STEP_EDIT);
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else Free(before);

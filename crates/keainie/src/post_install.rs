@@ -169,12 +169,16 @@ fn run(
             }
             if let (true, false, Err(error)) = (failed, apps.is_empty(), &ended) {
                 eprintln!("{}", tr!("cli.warning", crate::texts::error_text(error)));
+                crate::recovery::warning(crate::Advice::Exit, error, events);
                 return Ok(apps);
             }
             apps
         }
         Err(e) => {
             eprintln!("{}", tr!("install.launcher_skipped", crate::texts::error_text(&e)));
+            if !failed {
+                crate::recovery::warning(crate::Advice::Launcher, &e, events);
+            }
             Vec::new()
         }
     };

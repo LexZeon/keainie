@@ -1,0 +1,92 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 处理负时长、高速起步和关闭时的板事件
+
+依据见 docs/research/uianimation3.md，第二卷行号指 tools/nt-answers/uianim2/windows-2025.tsv。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -115,6 +115,14 @@
+     double dx = t->target - p.x, d = t->duration, disc;
+     switch (t->kind)
+     {
++    /* 第二卷 1360～1375：线性 -1 报过非法输出后，实际时长为零。 */
++    case linear: d = fmax(0,d); break;
++    /* 第二卷 1410～1437：初速已达到峰速，去掉加速段，匀速和减速
++     * 仍按 (1-a-b):b 分配。速度图面积给出不超调的最长时长。 */
++    case accel:
++        if (p.v && dx/p.v > 0 && t->a < 1)
++            d = fmin(d,(dx/p.v)/(1-t->b/(2*(1-t->a))));
++        break;
+     case speed: d = fabs(dx) / t->a; break;
+     case smooth:
+         if (p.v && dx / p.v > 0 && 2 * dx / p.v <= d) d = 2 * dx / p.v;
+@@ -138,8 +146,8 @@
+ {
+     struct point p = { t->initial, t->velocity };
+     t->known = FALSE;
+-    /* 真机 1461 到 1463：线性 -1 可创建，未问到自然时长。 */
+-    if (t->duration == -1) return S_OK;
++    /* 第一卷 1461～1463 可创建。第二卷 1361～1365 设初值和初速均报错。 */
++    if (t->duration == -1) return UI_E_INVALID_OUTPUT;
+     if (t->kind == custom)
+     {
+         /* 真机 1060 到 1067、1077 到 1086：首次查询才问依赖。
+@@ -209,6 +217,7 @@
+ {
+     struct transition *t = (struct transition *)iface;
+     if (t->active) return UI_E_STORYBOARD_ACTIVE;
++    if (t->duration == -1) return UI_E_INVALID_OUTPUT;
+     if (t->ip && !t->queried) check(refresh(t));
+     return t->known ? S_OK : S_FALSE;
+ }
+@@ -218,6 +227,7 @@
+     /* 真机 uianim/windows-2025.tsv 29、289：失败也清空时长。 */
+     if (!d) return E_POINTER;
+     *d = 0;
++    if (t->duration == -1 && !t->active) return S_OK;
+     check(known(iface));
+     if (!t->known) return UI_E_VALUE_NOT_DETERMINED;
+     output(d,t->actual);
+@@ -243,7 +253,7 @@
+     t->iface.lpVtbl = &tr_vt; t->refs = 1;
+     t->kind = k; t->duration = d; t->target = y; t->a = a; t->b = b; t->c = c;
+     t->ip = ip; retain(ip);
+-    hr = ip ? S_OK : refresh(t);
++    hr = ip || d == -1 ? S_OK : refresh(t);
+     if (FAILED(hr)) { tr_release(&t->iface); return hr; }
+     *out = &t->iface;
+     return S_OK;
+@@ -256,6 +266,14 @@
+     double area = 1-(*a+*b)/2;
+     double disc = dx*dx - 2*area*(*a)*initial*(2*dx-initial);
+     double k, scale;
++    /* 第二卷 1427、1431：起步即峰速，前 1/3 匀速，余下匀减速。 */
++    if (*a < 1 && initial && dx/initial > 0 && dx/initial <= 1-*b/(2*(1-*a)))
++    {
++        *b /= 1-*a;
++        *a = 0;
++        *peak = dx/(1-*b/2);
++        return;
++    }
+     *peak = dx/area;
+     if (!initial || !*a || !dx || disc < 0) return;
+     k = (dx+copysign(sqrt(disc),dx))/(2*area);
+@@ -1685,6 +1703,15 @@
+     if (m->shutdown) return S_OK;
+     writable(m);
+     mgr_add(iface);
++    /* 第二卷 1509、1567：显式关闭时播放中的板直接就绪，
++     * 回调内仍按重入拒绝查询。活动队列持有板直到断开。 */
++    m->editing = TRUE;
++    {
++        struct board *b;
++        for (b = m->active; b; b = b->following)
++            if (b->status == UI_ANIMATION_STORYBOARD_PLAYING)
++                status_change(b,UI_ANIMATION_STORYBOARD_READY);
++    }
+     disconnect_manager(m);
+     mgr_release(iface);
+     return S_OK;

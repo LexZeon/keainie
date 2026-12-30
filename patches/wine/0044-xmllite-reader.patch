@@ -1,0 +1,1519 @@
+From: Keainie contributors
+Subject: [PATCH] xmllite: 同步流到尾不再空转，按真机交出节点和语法错误
+
+依据 tools/nt-answers/xmlcut.c 和 XML 1.0，见 docs/research/xmllite.md（B157）。
+docs/research/xmllite.md 的底座实测，20 MiB 文档读取中位数从 179.609 降到 107.179 毫秒（64 位），从 253.513 降到 105.921 毫秒（32 位）。
+接在 0043 后。同步读取返回零字节时已经到尾，继续要数据可能卡住。
+移自 base/wine-patches/0237-xmllite-reader.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/xmllite/reader.c
++++ b/dlls/xmllite/reader.c
+@@ -22,7 +22,6 @@
+ 
+ #include <stdio.h>
+ #include <stdarg.h>
+-#include <assert.h>
+ #include "windef.h"
+ #include "winbase.h"
+ #include "initguid.h"
+@@ -262,6 +261,7 @@
+     xmlreaderinput *input;
+     IMalloc *imalloc;
+     XmlReadState state;
++    HRESULT deferred;
+     HRESULT error; /* error set on XmlReadState_Error */
+     XmlReaderInternalState instate;
+     XmlReaderResumeState resumestate;
+@@ -291,6 +291,10 @@
+     encoded_buffer utf16;
+     encoded_buffer encoded;
+     UINT code_page;
++    BOOL eof;
++    HRESULT terminal; /* 已知这批字符之后没有更多输入 */
++    HRESULT fault;    /* 解析器已经碰到了出错的位置 */
++    UINT discarded;
+     xmlreaderinput *input;
+ };
+ 
+@@ -508,12 +512,13 @@
+     reader->is_empty_element = FALSE;
+ }
+ 
++/* Namespaces in XML §6.1：新声明压在表头，查找和离开作用域都从最近的一层开始。 */
+ static struct ns *reader_lookup_ns(xmlreader *reader, const strval *prefix)
+ {
+     struct list *nslist = prefix ? &reader->ns : &reader->nsdef;
+     struct ns *ns;
+ 
+-    LIST_FOR_EACH_ENTRY_REV(ns, nslist, struct ns, entry) {
++    LIST_FOR_EACH_ENTRY(ns, nslist, struct ns, entry) {
+         if (strval_eq(reader, prefix, &ns->prefix))
+             return ns;
+     }
+@@ -616,7 +621,7 @@
+ {
+     struct ns *ns, *ns2;
+ 
+-    LIST_FOR_EACH_ENTRY_SAFE_REV(ns, ns2, &reader->ns, struct ns, entry) {
++    LIST_FOR_EACH_ENTRY_SAFE(ns, ns2, &reader->ns, struct ns, entry) {
+         if (ns->element != element)
+             break;
+ 
+@@ -684,6 +689,12 @@
+         else
+         {
+             v->str = reader_alloc(reader, (value->len + 1)*sizeof(WCHAR));
++            if (!v->str)
++            {
++                *v = strval_empty;
++                reader->error = E_OUTOFMEMORY;
++                return;
++            }
+             memcpy(v->str, reader_get_strptr(reader, value), value->len*sizeof(WCHAR));
+             v->str[value->len] = 0;
+             v->len = value->len;
+@@ -769,6 +780,9 @@
+     if (!buffer) return E_OUTOFMEMORY;
+ 
+     buffer->input = input;
++    buffer->terminal = buffer->fault = S_OK;
++    buffer->eof = FALSE;
++    buffer->discarded = 0;
+     buffer->code_page = ~0; /* code page is unknown at this point */
+     hr = init_encoded_buffer(input, &buffer->utf16);
+     if (hr != S_OK) {
+@@ -816,233 +830,153 @@
+     return hr;
+ }
+ 
+-/* reads a chunk to raw buffer */
+-static HRESULT readerinput_growraw(xmlreaderinput *readerinput)
++/* ISequentialStream::Read、xmlcut 的 cut/003。同步读到零字节就停，
++ * 即使上一块还剩半个字符也不能再把它算作新输入。 */
++static HRESULT readerinput_growraw(xmlreaderinput *input)
+ {
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-    /* to make sure aligned length won't exceed allocated length */
+-    ULONG len = buffer->allocated - buffer->written - 4;
+-    ULONG read;
++    input_buffer *in = input->buffer;
++    encoded_buffer *raw = &in->encoded;
++    ULONG read = 0;
+     HRESULT hr;
+ 
+-    /* always try to get aligned to 4 bytes, so the only case we can get partially read characters is
+-       variable width encodings like UTF-8 */
+-    len = (len + 3) & ~3;
+-    /* try to use allocated space or grow */
+-    if (buffer->allocated - buffer->written < len)
+-    {
+-        buffer->allocated *= 2;
+-        buffer->data = readerinput_realloc(readerinput, buffer->data, buffer->allocated);
+-        len = buffer->allocated - buffer->written;
+-    }
+-
+-    read = 0;
+-    hr = ISequentialStream_Read(readerinput->stream, buffer->data + buffer->written, len, &read);
+-    TRACE("written=%d, alloc=%d, requested=%ld, read=%ld, ret=%#lx\n", buffer->written, buffer->allocated, len, read, hr);
+-    readerinput->pending = hr == E_PENDING;
++    if (in->eof) return MX_E_INPUTEND;
++    hr = ISequentialStream_Read(input->stream, raw->data + raw->written,
++            raw->allocated - raw->written, &read);
++    input->pending = hr == E_PENDING;
++    if (hr == MX_E_INPUTEND) in->eof = TRUE;
+     if (FAILED(hr)) return hr;
+-    buffer->written += read;
+-    if (!buffer->written)
+-        return MX_E_INPUTEND;
+-
+-    return hr;
++    if (read > raw->allocated - raw->written) return E_FAIL;
++    raw->written += read;
++    if (!read) in->eof = TRUE;
++    return read ? S_OK : MX_E_INPUTEND;
+ }
+ 
+-/* grows UTF-16 buffer so it has at least 'length' WCHAR chars free on return */
+-static void readerinput_grow(xmlreaderinput *readerinput, int length)
++/* XML 1.0 附录 F，xmlcut 的 set00/000、setca/000。只在签名处判字节序。 */
++static HRESULT readerinput_detectencoding(xmlreaderinput *input)
+ {
+-    encoded_buffer *buffer = &readerinput->buffer->utf16;
++    input_buffer *in = input->buffer;
++    encoded_buffer *raw = &in->encoded;
++    const BYTE *p = (BYTE *)raw->data;
++    HRESULT hr;
+ 
+-    length *= sizeof(WCHAR);
+-    /* grow if needed, plus 4 bytes to be sure null terminator will fit in */
+-    if (buffer->allocated < buffer->written + length + 4)
++    while (raw->written < 4 && !in->eof)
++        if (FAILED(hr = readerinput_growraw(input)) && hr != MX_E_INPUTEND) return hr;
++    if (!raw->written) return WC_E_ROOTELEMENT;
++    in->code_page = CP_UTF8;
++    if (raw->written >= 3 && !memcmp(p, "\xef\xbb\xbf", 3))
++        raw->cur = 3;
++    else if (raw->written >= 2 && ((p[0] == 0xff && p[1] == 0xfe) || (p[0] == 0xfe && p[1] == 0xff)))
+     {
+-        int grown_size = max(2*buffer->allocated, buffer->allocated + length);
+-        buffer->data = readerinput_realloc(readerinput, buffer->data, grown_size);
+-        buffer->allocated = grown_size;
++        in->code_page = p[0] == 0xff ? 1200 : 1201;
++        raw->cur = 2;
+     }
++    else if (raw->written >= 4 && !p[0] && p[1] == '<' && !p[2])
++        in->code_page = 1201;
++    else if (raw->written >= 4 && p[0] == '<' && !p[1] && !p[3])
++        in->code_page = 1200;
++    else if (!p[0] || p[0] >= 0x80)
++        return MX_E_ENCODINGSIGNATURE;
++    return S_OK;
+ }
+ 
+-static inline BOOL readerinput_is_utf8(xmlreaderinput *readerinput)
++static UINT read_word(const BYTE *p, UINT cp)
+ {
+-    static const char startA[] = {'<','?'};
+-    static const char commentA[] = {'<','!'};
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-    unsigned char *ptr = (unsigned char*)buffer->data;
+-
+-    return !memcmp(buffer->data, startA, sizeof(startA)) ||
+-           !memcmp(buffer->data, commentA, sizeof(commentA)) ||
+-           /* test start byte */
+-           (ptr[0] == '<' &&
+-            (
+-             (ptr[1] && (ptr[1] <= 0x7f)) ||
+-             (buffer->data[1] >> 5) == 0x6  || /* 2 bytes */
+-             (buffer->data[1] >> 4) == 0xe  || /* 3 bytes */
+-             (buffer->data[1] >> 3) == 0x1e)   /* 4 bytes */
+-           );
++    return cp == 1200 ? p[0] | (p[1] << 8) : (p[0] << 8) | p[1];
+ }
+ 
+-static HRESULT readerinput_detectencoding(xmlreaderinput *readerinput, xml_encoding *enc)
++/* Unicode 表 3-7、XML 1.0 §2.11。只留下未完的码点；坏字节前的内容仍可读。
++ * xmlcut 的 cut/165 和 setca/165 区分签名不全和非法序列。 */
++static HRESULT reader_decode(input_buffer *in)
+ {
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-    static const char utf8bom[] = {0xef,0xbb,0xbf};
+-    static const char utf16lebom[] = {0xff,0xfe};
+-    WCHAR *ptrW;
++    encoded_buffer *raw = &in->encoded, *buf = &in->utf16;
++    const BYTE *p = (BYTE *)raw->data + raw->cur, *end = (BYTE *)raw->data + raw->written;
++    UINT cp = in->code_page, size;
++    WCHAR *out, *start;
+ 
+-    *enc = XmlEncoding_Unknown;
+-
+-    if (buffer->written <= 3)
++    if (buf->written > INT_MAX - raw->allocated * 2 - 4) return E_OUTOFMEMORY;
++    size = buf->written + raw->written * 2 + 4;
++    if (size > buf->allocated)
+     {
+-        HRESULT hr = readerinput_growraw(readerinput);
+-        if (FAILED(hr)) return hr;
+-        if (buffer->written < 3) return MX_E_INPUTEND;
+-    }
+-
+-    ptrW = (WCHAR *)buffer->data;
+-    /* try start symbols if we have enough data to do that, input buffer should contain
+-       first chunk already */
+-    if (readerinput_is_utf8(readerinput))
+-        *enc = XmlEncoding_UTF8;
+-    else if (*ptrW == '<')
+-    {
+-        ptrW++;
+-        if (*ptrW == '?' || *ptrW == '!' || is_namestartchar(*ptrW))
+-            *enc = XmlEncoding_UTF16;
++        char *data;
++        if (buf->allocated <= INT_MAX / 2) size = max(size, buf->allocated * 2);
++        if (!(data = readerinput_realloc(in->input, buf->data, size))) return E_OUTOFMEMORY;
++        buf->data = data;
++        buf->allocated = size;
+     }
+-    /* try with BOM now */
+-    else if (!memcmp(buffer->data, utf8bom, sizeof(utf8bom)))
++    out = start = (WCHAR *)(buf->data + buf->written);
++    while (p < end)
+     {
+-        buffer->cur += sizeof(utf8bom);
+-        *enc = XmlEncoding_UTF8;
+-    }
+-    else if (!memcmp(buffer->data, utf16lebom, sizeof(utf16lebom)))
+-    {
+-        buffer->cur += sizeof(utf16lebom);
+-        *enc = XmlEncoding_UTF16;
+-    }
+-
+-    return S_OK;
+-}
+-
+-static int readerinput_get_utf8_convlen(xmlreaderinput *readerinput)
+-{
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-    int len = buffer->written;
+-
+-    assert(len);
+-
+-    /* complete single byte char */
+-    if (!(buffer->data[len-1] & 0x80)) return len;
+-
+-    /* find start byte of multibyte char */
+-    while (--len && !(buffer->data[len] & 0xc0))
+-        ;
+-
+-    return len;
+-}
+-
+-/* Returns byte length of complete char sequence for buffer code page,
+-   it's relative to current buffer position which is currently used for BOM handling
+-   only. */
+-static int readerinput_get_convlen(xmlreaderinput *readerinput)
+-{
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-    int len;
+-
+-    if (readerinput->buffer->code_page == CP_UTF8)
+-        len = readerinput_get_utf8_convlen(readerinput);
+-    else
+-        len = buffer->written;
+-
+-    TRACE("%d\n", len - buffer->cur);
+-    return len - buffer->cur;
+-}
+-
+-/* It's possible that raw buffer has some leftovers from last conversion - some char
+-   sequence that doesn't represent a full code point. Length argument should be calculated with
+-   readerinput_get_convlen(), if it's -1 it will be calculated here. */
+-static void readerinput_shrinkraw(xmlreaderinput *readerinput, int len)
+-{
+-    encoded_buffer *buffer = &readerinput->buffer->encoded;
+-
+-    if (len == -1)
+-        len = readerinput_get_convlen(readerinput);
+-
+-    assert(len >= 0);
+-    memmove(buffer->data, buffer->data + buffer->cur + (buffer->written - len), len);
+-    /* everything below cur is lost too */
+-    buffer->written -= len + buffer->cur;
+-    /* after this point we don't need cur offset really,
+-       it's used only to mark where actual data begins when first chunk is read */
+-    buffer->cur = 0;
+-}
+-
+-static void fixup_buffer_cr(encoded_buffer *buffer, int off)
+-{
+-    BOOL prev_cr = buffer->prev_cr;
+-    const WCHAR *src;
+-    WCHAR *dest;
+-
+-    src = dest = (WCHAR*)buffer->data + off;
+-    while ((const char*)src < buffer->data + buffer->written)
+-    {
+-        if (*src == '\r')
++        UINT ch, n;
++        if (cp == CP_UTF8)
+         {
+-            *dest++ = '\n';
+-            src++;
+-            prev_cr = TRUE;
+-            continue;
++            ch = *p;
++            n = 1;
++            if (ch >= 0x80)
++            {
++                UINT i;
++                n = ch < 0xe0 ? 2 : ch < 0xf0 ? 3 : 4;
++                /* xmlcut 的 setff/266-270：流尾不足五字节时，FF 报签名不全。 */
++                if (ch == 0xff && end - p <= 4) break;
++                if (ch < 0xc2 || ch > 0xf4) goto invalid;
++                ch &= 0x7f >> n;
++                for (i = 1; i < n && i < end - p; ++i)
++                {
++                    if ((p[i] & 0xc0) != 0x80) goto invalid;
++                    ch = (ch << 6) | (p[i] & 63);
++                }
++                if (i < n) break;
++                if ((n == 3 && ch < 0x800) || (n == 4 && ch < 0x10000) ||
++                    (ch >= 0xd800 && ch <= 0xdfff) || ch > 0x10ffff) goto invalid;
++            }
+         }
+-        if(prev_cr && *src == '\n')
+-            src++;
+         else
+-            *dest++ = *src++;
+-        prev_cr = FALSE;
++        {
++            if (end - p < 2) break;
++            ch = read_word(p, cp);
++            n = 2;
++            if (ch >= 0xd800 && ch <= 0xdfff)
++            {
++                UINT low;
++                if (ch >= 0xdc00) goto invalid;
++                if (end - p < 4) break;
++                low = read_word(p + 2, cp);
++                if (low < 0xdc00 || low > 0xdfff) goto invalid;
++                *out++ = ch;
++                ch = low;
++                n = 4;
++            }
++        }
++        p += n;
++        if (buf->prev_cr)
++        {
++            buf->prev_cr = FALSE;
++            if (ch == '\n') continue;
++        }
++        if (ch == '\r') buf->prev_cr = TRUE, ch = '\n';
++        /* XML 1.0 [2]：源文件里的零和缓冲区末尾的零要分得开。 */
++        if (!ch) ch = 0xffff;
++        if (ch > 0xffff)
++        {
++            ch -= 0x10000;
++            *out++ = 0xd800 + (ch >> 10);
++            ch = 0xdc00 + (ch & 1023);
++        }
++        *out++ = ch;
+     }
++    if (p < end && in->eof) in->terminal = MX_E_ENCODINGSIGNATURE;
++    goto finish;
+ 
+-    buffer->written = (char*)dest - buffer->data;
+-    buffer->prev_cr = prev_cr;
+-    *dest = 0;
++invalid:
++    in->terminal = WC_E_XMLCHARACTER;
++finish:
++    raw->cur = 0;
++    raw->written = end - p;
++    if (raw->written) memmove(raw->data, p, raw->written);
++    buf->written += (out - start) * sizeof(WCHAR);
++    out[0] = out[1] = 0;
++    return S_OK;
+ }
+ 
+-/* note that raw buffer content is kept */
+-static void readerinput_switchencoding(xmlreaderinput *readerinput, xml_encoding enc)
+-{
+-    encoded_buffer *src = &readerinput->buffer->encoded;
+-    encoded_buffer *dest = &readerinput->buffer->utf16;
+-    int len, dest_len;
+-    UINT cp = ~0u;
+-    HRESULT hr;
+-    WCHAR *ptr;
+-
+-    hr = get_code_page(enc, &cp);
+-    if (FAILED(hr)) return;
+-
+-    readerinput->buffer->code_page = cp;
+-    len = readerinput_get_convlen(readerinput);
+-
+-    TRACE("switching to cp %d\n", cp);
+-
+-    /* just copy in this case */
+-    if (enc == XmlEncoding_UTF16)
+-    {
+-        readerinput_grow(readerinput, len);
+-        memcpy(dest->data, src->data + src->cur, len);
+-        dest->written += len;
+-    }
+-    else
+-    {
+-        dest_len = MultiByteToWideChar(cp, 0, src->data + src->cur, len, NULL, 0);
+-        readerinput_grow(readerinput, dest_len);
+-        ptr = (WCHAR*)dest->data;
+-        MultiByteToWideChar(cp, 0, src->data + src->cur, len, ptr, dest_len);
+-        ptr[dest_len] = 0;
+-        dest->written += dest_len*sizeof(WCHAR);
+-    }
+-
+-    fixup_buffer_cr(dest, 0);
+-}
+-
+ /* shrinks parsed data a buffer begins with */
+ static void reader_shrink(xmlreader *reader)
+ {
+@@ -1051,6 +985,7 @@
+     /* avoid to move too often using threshold shrink length */
+     if (buffer->cur*sizeof(WCHAR) > buffer->written / 2)
+     {
++        reader->input->buffer->discarded += buffer->cur;
+         buffer->written -= buffer->cur*sizeof(WCHAR);
+         memmove(buffer->data, (WCHAR*)buffer->data + buffer->cur, buffer->written);
+         buffer->cur = 0;
+@@ -1058,46 +993,24 @@
+     }
+ }
+ 
+-/* This is a normal way for reader to get new data converted from raw buffer to utf16 buffer.
+-   It won't attempt to shrink but will grow destination buffer if needed */
++/* xmlcut：一次补读要么得到新字符，要么等异步流，要么交回终止原因。 */
+ static HRESULT reader_more(xmlreader *reader)
+ {
+-    xmlreaderinput *readerinput = reader->input;
+-    encoded_buffer *src = &readerinput->buffer->encoded;
+-    encoded_buffer *dest = &readerinput->buffer->utf16;
+-    UINT cp = readerinput->buffer->code_page;
+-    int len, dest_len, prev_len;
++    input_buffer *in = reader->input->buffer;
++    UINT before = in->utf16.written;
+     HRESULT hr;
+-    WCHAR *ptr;
+ 
+-    /* get some raw data from stream first */
+-    if (FAILED(hr = readerinput_growraw(readerinput)))
+-        return hr;
+-
+-    len = readerinput_get_convlen(readerinput);
+-    prev_len = dest->written / sizeof(WCHAR);
+-
+-    /* just copy for UTF-16 case */
+-    if (cp == 1200)
++    while (in->utf16.written == before && SUCCEEDED(in->terminal))
+     {
+-        readerinput_grow(readerinput, len);
+-        memcpy(dest->data + dest->written, src->data + src->cur, len);
+-        dest->written += len;
++        hr = readerinput_growraw(reader->input);
++        if (hr == E_PENDING) return hr;
++        if (FAILED(hr) && hr != MX_E_INPUTEND) in->terminal = hr;
++        else if (FAILED(hr = reader_decode(in))) in->terminal = hr;
++        else if (in->eof && SUCCEEDED(in->terminal)) in->terminal = MX_E_INPUTEND;
+     }
+-    else
+-    {
+-        dest_len = MultiByteToWideChar(cp, 0, src->data + src->cur, len, NULL, 0);
+-        readerinput_grow(readerinput, dest_len);
+-        ptr = (WCHAR*)(dest->data + dest->written);
+-        MultiByteToWideChar(cp, 0, src->data + src->cur, len, ptr, dest_len);
+-        ptr[dest_len] = 0;
+-        dest->written += dest_len*sizeof(WCHAR);
+-        /* get rid of processed data */
+-        readerinput_shrinkraw(readerinput, len);
+-    }
+-
+-    fixup_buffer_cr(dest, prev_len);
+-    return hr;
++    if (in->utf16.written != before) return S_OK;
++    if (in->terminal != MX_E_INPUTEND) in->fault = in->terminal;
++    return in->terminal;
+ }
+ 
+ static inline UINT reader_get_cur(xmlreader *reader)
+@@ -1113,6 +1026,15 @@
+     return (WCHAR*)buffer->data + buffer->cur;
+ }
+ 
++/* XML 1.0 的标记可能跨块。只看下一个字符，不保存补读前的地址。 */
++static WCHAR reader_peek(xmlreader *reader, UINT offset)
++{
++    encoded_buffer *buf = &reader->input->buffer->utf16;
++    while (buf->cur + offset >= buf->written / sizeof(WCHAR))
++        if (FAILED(reader_more(reader))) return 0;
++    return reader_get_ptr2(reader, buf->cur + offset)[0];
++}
++
+ static int reader_cmp(xmlreader *reader, const WCHAR *str)
+ {
+     int i=0;
+@@ -1150,7 +1072,7 @@
+     encoded_buffer *buffer = &reader->input->buffer->utf16;
+     const WCHAR *ptr;
+ 
+-    while (*(ptr = reader_get_ptr(reader)) && n--)
++    while (n-- && *(ptr = reader_get_ptr(reader)))
+     {
+         reader_update_position(reader, *ptr);
+         buffer->cur++;
+@@ -1175,7 +1097,7 @@
+ /* [26] VersionNum ::= '1.' [0-9]+ */
+ static HRESULT reader_parse_versionnum(xmlreader *reader, strval *val)
+ {
+-    WCHAR *ptr, *ptr2;
++    WCHAR *ptr;
+     UINT start;
+ 
+     if (reader_cmp(reader, L"1.")) return WC_E_XMLDECL;
+@@ -1184,14 +1106,14 @@
+     /* skip "1." */
+     reader_skipn(reader, 2);
+ 
+-    ptr2 = ptr = reader_get_ptr(reader);
++    ptr = reader_get_ptr(reader);
+     while (*ptr >= '0' && *ptr <= '9')
+     {
+         reader_skipn(reader, 1);
+         ptr = reader_get_ptr(reader);
+     }
+ 
+-    if (ptr2 == ptr) return WC_E_DIGIT;
++    if (reader_get_cur(reader) == start + 2 || (*ptr != '\'' && *ptr != '"')) return WC_E_XMLDECL;
+     reader_init_strvalue(start, reader_get_cur(reader)-start, val);
+     TRACE("version=%s\n", debug_strval(reader, val));
+     return S_OK;
+@@ -1218,29 +1140,33 @@
+ {
+     struct reader_position position;
+     strval val, name;
++    WCHAR quote;
+     HRESULT hr;
+ 
+     if (!reader_skipspaces(reader)) return WC_E_WHITESPACE;
+ 
+     position = reader->position;
++    /* xmlcut 的 cut/013、set78/013：整词才是声明中的属性。 */
+     if (reader_cmp(reader, L"version")) return WC_E_XMLDECL;
+     reader_init_strvalue(reader_get_cur(reader), 7, &name);
+     /* skip 'version' */
+     reader_skipn(reader, 7);
++    if (!*reader_get_ptr(reader) || is_namechar(*reader_get_ptr(reader))) return WC_E_XMLDECL;
+ 
+     hr = reader_parse_eq(reader);
+     if (FAILED(hr)) return hr;
+ 
++    if (!*reader_get_ptr(reader)) return WC_E_XMLDECL;
+     if (!reader_is_quote(reader))
+         return WC_E_QUOTE;
+     /* skip "'"|'"' */
++    quote = *reader_get_ptr(reader);
+     reader_skipn(reader, 1);
+ 
+     hr = reader_parse_versionnum(reader, &val);
+     if (FAILED(hr)) return hr;
+ 
+-    if (!reader_is_quote(reader))
+-        return WC_E_QUOTE;
++    if (*reader_get_ptr(reader) != quote) return WC_E_XMLDECL;
+ 
+     /* skip "'"|'"' */
+     reader_skipn(reader, 1);
+@@ -1261,30 +1187,29 @@
+ /* [81] EncName ::= [A-Za-z] ([A-Za-z0-9._] | '-')* */
+ static HRESULT reader_parse_encname(xmlreader *reader, strval *val)
+ {
+-    WCHAR *start = reader_get_ptr(reader), *ptr;
++    UINT start = reader_get_cur(reader), cp = reader->input->buffer->code_page;
+     xml_encoding enc;
+-    int len;
++    WCHAR quote = *reader_get_ptr2(reader, start - 1), ch;
++    BOOL valid = TRUE;
+ 
+-    if ((*start < 'A' || *start > 'Z') && (*start < 'a' || *start > 'z'))
+-        return WC_E_ENCNAME;
+-
+-    val->start = reader_get_cur(reader);
+-
+-    ptr = start;
+-    while (is_wchar_encname(*++ptr))
+-        ;
+-
+-    len = ptr - start;
+-    enc = parse_encoding_name(start, len);
+-    TRACE("encoding name %s\n", debugstr_wn(start, len));
+-    val->str = start;
+-    val->len = len;
+-
+-    if (enc == XmlEncoding_Unknown)
+-        return WC_E_ENCNAME;
+-
+-    /* skip encoding name */
+-    reader_skipn(reader, len);
++    /* XML 1.0 [81]、xmlcut 的 set20/030、set78/030、cut/035。
++     * 先确定声明里的引号配对，再区分名字不合法和不认识这种编码。 */
++    while ((ch = *reader_get_ptr(reader)) != quote)
++    {
++        if (!ch || ch == '?' || ch == '>' || ch == '<' || ch == '&' || !is_char(ch))
++            return WC_E_XMLDECL;
++        if (!is_wchar_encname(ch) || (reader_get_cur(reader) == start &&
++            !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')))) valid = FALSE;
++        reader_skipn(reader, 1);
++    }
++    reader_init_strvalue(start, reader_get_cur(reader) - start, val);
++    if (!valid || !val->len) return WC_E_ENCNAME;
++    ch = reader_peek(reader, 1);
++    if (ch != '?' && !is_wchar_space(ch)) return WC_E_XMLDECL;
++    enc = parse_encoding_name(reader_get_strptr(reader, val), val->len);
++    if (enc == XmlEncoding_Unknown || wcslen(get_encoding_name(enc)) != val->len ||
++        (enc == XmlEncoding_UTF16) != (cp == 1200 || cp == 1201))
++        return MX_E_ENCODINGSIGNATURE;
+     return S_OK;
+ }
+ 
+@@ -1299,15 +1224,15 @@
+ 
+     position = reader->position;
+     if (reader_cmp(reader, L"encoding")) return S_FALSE;
+-    name.str = reader_get_ptr(reader);
+-    name.start = reader_get_cur(reader);
+-    name.len = 8;
++    reader_init_strvalue(reader_get_cur(reader), 8, &name);
+     /* skip 'encoding' */
+     reader_skipn(reader, 8);
++    if (!*reader_get_ptr(reader) || is_namechar(*reader_get_ptr(reader))) return WC_E_XMLDECL;
+ 
+     hr = reader_parse_eq(reader);
+     if (FAILED(hr)) return hr;
+ 
++    if (!*reader_get_ptr(reader)) return WC_E_XMLDECL;
+     if (!reader_is_quote(reader))
+         return WC_E_QUOTE;
+     /* skip "'"|'"' */
+@@ -1374,7 +1299,7 @@
+     BOOL spaces;
+     HRESULT hr;
+ 
+-    if (reader_cmp(reader, L"<?xml "))
++    if (reader_cmp(reader, L"<?xml") || !is_wchar_space(reader_peek(reader, 5)))
+         return S_FALSE;
+ 
+     reader_skipn(reader, 2);
+@@ -1392,7 +1317,8 @@
+ 
+     reader_skipspaces(reader);
+     if (reader_cmp(reader, L"?>"))
+-        return WC_E_XMLDECL;
++        return !reader_cmp(reader, L"?") &&
++               reader_get_ptr(reader)[1] ? WC_E_GREATERTHAN : WC_E_XMLDECL;
+ 
+     /* skip '?>' */
+     reader_skipn(reader, 2);
+@@ -1405,62 +1331,60 @@
+     return S_OK;
+ }
+ 
+-/* [15] Comment ::= '<!--' ((Char - '-') | ('-' (Char - '-')))* '-->' */
+-static HRESULT reader_parse_comment(xmlreader *reader)
++/* xmlcut 的 cut/047、058、215：够一个结束符的长度以后，Read 已经能
++ * 交出节点，取值和下一次 Read 才报错。正文里非法的 XML 字符当场拒绝。 */
++static HRESULT reader_value_error(xmlreader *reader, HRESULT hr, BOOL have_node)
+ {
+-    WCHAR *ptr;
+-    UINT start;
++    HRESULT fault = reader->input->buffer->fault;
+ 
+-    if (reader->resumestate == XmlReadResumeState_Comment)
++    if (is_reader_pending(reader)) return E_PENDING;
++    if (FAILED(fault)) hr = fault;
++    if (!have_node) return hr;
++    reader->deferred = hr;
++    return S_OK;
++}
++
++/* XML 1.0 [15,16,18]。结束符可跨缓冲区，补读后旧指针可能已失效。 */
++static HRESULT reader_delimited(xmlreader *reader, const WCHAR *close, UINT len, HRESULT error)
++{
++    UINT start = reader->resume[XmlReadResume_Body];
++    WCHAR ch;
++
++    while ((ch = *reader_get_ptr(reader)))
+     {
+-        start = reader->resume[XmlReadResume_Body];
+-        ptr = reader_get_ptr(reader);
++        if (!is_char(ch)) return WC_E_XMLCHARACTER;
++        if (ch == *close)
++        {
++            if (!reader_cmp(reader, close))
++            {
++                strval value;
++                reader_init_strvalue(start, reader_get_cur(reader) - start, &value);
++                reader_skipn(reader, len);
++                reader_set_strvalue(reader, StringValue_Value, &value);
++                reader->resume[XmlReadResume_Body] = 0;
++                reader->resumestate = XmlReadResumeState_Initial;
++                return S_OK;
++            }
++            if (ch == '-' && !reader_cmp(reader, L"--") && reader_get_ptr(reader)[2])
++                return WC_E_COMMENT;
++        }
++        reader_skipn(reader, 1);
+     }
+-    else
++    return reader_value_error(reader, error, reader_get_cur(reader) - start >= len);
++}
++
++static HRESULT reader_parse_comment(xmlreader *reader)
++{
++    if (reader->resumestate != XmlReadResumeState_Comment)
+     {
+-        /* skip '<!--' */
+         reader_skipn(reader, 4);
+         reader_shrink(reader);
+-        ptr = reader_get_ptr(reader);
+-        start = reader_get_cur(reader);
+         reader->nodetype = XmlNodeType_Comment;
+-        reader->resume[XmlReadResume_Body] = start;
++        reader->resume[XmlReadResume_Body] = reader_get_cur(reader);
+         reader->resumestate = XmlReadResumeState_Comment;
+         reader_set_strvalue(reader, StringValue_Value, NULL);
+     }
+-
+-    while (*ptr)
+-    {
+-        if (ptr[0] == '-')
+-        {
+-            if (ptr[1] == '-')
+-            {
+-                if (ptr[2] == '>')
+-                {
+-                    strval value;
+-
+-                    reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
+-                    TRACE("%s\n", debug_strval(reader, &value));
+-
+-                    /* skip rest of markup '->' */
+-                    reader_skipn(reader, 3);
+-
+-                    reader_set_strvalue(reader, StringValue_Value, &value);
+-                    reader->resume[XmlReadResume_Body] = 0;
+-                    reader->resumestate = XmlReadResumeState_Initial;
+-                    return S_OK;
+-                }
+-                else
+-                    return WC_E_COMMENT;
+-            }
+-        }
+-
+-        reader_skipn(reader, 1);
+-        ptr = reader_get_ptr(reader);
+-    }
+-
+-    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
+-    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
++    return reader_delimited(reader, L"-->", 3, WC_E_COMMENT);
+ }
+ 
+ /* [13] PubidChar ::= #x20 | #xD | #xA | [a-zA-Z0-9] | [-'()+,./:=?;!*#@$_%] */
+@@ -1594,8 +1518,11 @@
+     if (FAILED(hr)) return is_reader_pending(reader) ? E_PENDING : WC_E_PI;
+ 
+     /* now that we got name check for illegal content */
++    /* xmlcut 的 cut/005、set00/005、set78/005。 */
++    if (!*reader_get_ptr(reader)) return WC_E_PI;
+     if (strval_eq(reader, &name, &xmlval))
+-        return WC_E_LEADINGXML;
++        return WC_E_TEXTXMLDECL;
++    if (!is_wchar_space(*reader_get_ptr(reader)) && reader_cmp(reader, L"?>")) return WC_E_PI;
+ 
+     /* PITarget can't be a qualified name */
+     ptr = reader_get_strptr(reader, &name);
+@@ -1612,8 +1539,6 @@
+ static HRESULT reader_parse_pi(xmlreader *reader)
+ {
+     strval target;
+-    WCHAR *ptr;
+-    UINT start;
+     HRESULT hr;
+ 
+     switch (reader->resumestate)
+@@ -1626,6 +1551,8 @@
+     case XmlReadResumeState_PITarget:
+         hr = reader_parse_pitarget(reader, &target);
+         if (FAILED(hr)) return hr;
++        reader_skipspaces(reader);
++        reader->nodetype = XmlNodeType_ProcessingInstruction;
+         reader_set_strvalue(reader, StringValue_LocalName, &target);
+         reader_set_strvalue(reader, StringValue_QualifiedName, &target);
+         reader_set_strvalue(reader, StringValue_Value, &strval_empty);
+@@ -1633,46 +1560,9 @@
+         reader->resume[XmlReadResume_Body] = reader_get_cur(reader);
+     default:
+         ;
+-    }
+-
+-    start = reader->resume[XmlReadResume_Body];
+-    ptr = reader_get_ptr(reader);
+-    while (*ptr)
+-    {
+-        if (ptr[0] == '?')
+-        {
+-            if (ptr[1] == '>')
+-            {
+-                UINT cur = reader_get_cur(reader);
+-                strval value;
+-
+-                /* strip all leading whitespace chars */
+-                while (start < cur)
+-                {
+-                    ptr = reader_get_ptr2(reader, start);
+-                    if (!is_wchar_space(*ptr)) break;
+-                    start++;
+-                }
+-
+-                reader_init_strvalue(start, cur-start, &value);
+-
+-                /* skip '?>' */
+-                reader_skipn(reader, 2);
+-                TRACE("%s\n", debug_strval(reader, &value));
+-                reader->nodetype = XmlNodeType_ProcessingInstruction;
+-                reader->resumestate = XmlReadResumeState_Initial;
+-                reader->resume[XmlReadResume_Body] = 0;
+-                reader_set_strvalue(reader, StringValue_Value, &value);
+-                return S_OK;
+-            }
+-        }
+-
+-        reader_skipn(reader, 1);
+-        ptr = reader_get_ptr(reader);
+     }
+ 
+-    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
+-    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
++    return reader_delimited(reader, L"?>", 2, WC_E_PI);
+ }
+ 
+ /* This one is used to parse significant whitespace nodes, like in Misc production */
+@@ -1695,7 +1585,11 @@
+         UINT start;
+ 
+         reader_skipspaces(reader);
+-        if (is_reader_pending(reader)) return S_OK;
++        if (is_reader_pending(reader)) return E_PENDING;
++        /* xmlcut 的 set00/040：根外的非标记字符和前面的空白一起拒绝。 */
++        if (*reader_get_ptr(reader) && *reader_get_ptr(reader) != '<') return WC_E_SYNTAX;
++        if (FAILED(reader->input->buffer->fault))
++            return reader_value_error(reader, WC_E_XMLCHARACTER, !reader->input->buffer->utf16.prev_cr);
+ 
+         start = reader->resume[XmlReadResume_Body];
+         reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
+@@ -1710,6 +1604,36 @@
+     return S_OK;
+ }
+ 
++/* XML 1.0 [15,18]、xmlcut 的 cut/042、043、206 和 set3c/206。 */
++static HRESULT reader_markup_error(xmlreader *reader)
++{
++    if (!reader_cmp(reader, L"<!-"))
++        return reader_peek(reader, 3) ? WC_E_COMMENT : MX_E_INPUTEND;
++    if (!reader_cmp(reader, L"<!["))
++    {
++        const WCHAR *open = L"<![CDATA[";
++        for (UINT i = 3; open[i]; ++i)
++        {
++            WCHAR ch = reader_peek(reader, i);
++            if (!ch) return MX_E_INPUTEND;
++            if (ch != open[i]) return WC_E_CDSECT;
++        }
++        return WC_E_CDSECT;
++    }
++    if (!reader_cmp(reader, L"<!"))
++        return reader_peek(reader, 2) ? WC_E_SYNTAX : MX_E_INPUTEND;
++    if (!reader_cmp(reader, L"<"))
++    {
++        WCHAR ch = reader_peek(reader, 1);
++        if (!ch) return MX_E_INPUTEND;
++        /* xmlcut 的 set00/001、041：开头的第二个字节还在辨认编码。 */
++        if (!is_char(ch) && reader->nodetype != XmlNodeType_None) return WC_E_XMLCHARACTER;
++        if (reader->instate == XmlReadInState_MiscEnd)
++            return ch == '/' ? NC_E_QNAMECHARACTER : WC_E_ROOTELEMENT;
++    }
++    return S_FALSE;
++}
++
+ /* [27] Misc ::= Comment | PI | S */
+ static HRESULT reader_parse_misc(xmlreader *reader)
+ {
+@@ -1961,7 +1885,7 @@
+         ptr = reader_get_ptr(reader);
+         start = reader_get_cur(reader);
+         reader->resume[XmlReadResume_Name] = start;
+-        if (!is_ncnamechar(*ptr)) return NC_E_QNAMECHARACTER;
++        if (!is_ncnamestartchar(*ptr)) return NC_E_QNAMECHARACTER;
+     }
+ 
+     if (reader->resume[XmlReadResume_Local])
+@@ -1991,6 +1915,8 @@
+ 
+             /* skip ':' */
+             reader_skipn(reader, 1);
++            /* Namespaces in XML [7-10]、xmlcut 的 cut/072。 */
++            if (!is_ncnamestartchar(*reader_get_ptr(reader))) return WC_E_NAME;
+             hr = reader_parse_local(reader, local, TRUE);
+             if (FAILED(hr)) return hr;
+         }
+@@ -2001,6 +1927,7 @@
+         }
+     }
+ 
++    if (!*reader_get_ptr(reader)) return NC_E_QNAMECHARACTER;
+     if (prefix->len)
+         TRACE("qname %s:%s\n", debug_strval(reader, prefix), debug_strval(reader, local));
+     else
+@@ -2053,105 +1980,67 @@
+ /* [66] CharRef ::= '&#' [0-9]+ ';' | '&#x' [0-9a-fA-F]+ ';'
+    [67] Reference ::= EntityRef | CharRef
+    [68] EntityRef ::= '&' Name ';' */
+-static HRESULT reader_parse_reference(xmlreader *reader)
+-{
+-    encoded_buffer *buffer = &reader->input->buffer->utf16;
+-    WCHAR *start = reader_get_ptr(reader), *ptr;
+-    UINT cur = reader_get_cur(reader);
+-    WCHAR ch = 0;
+-    int len;
+-
+-    /* skip '&' */
+-    reader_skipn(reader, 1);
+-    ptr = reader_get_ptr(reader);
++/* XML 1.0 [2,66-68]、xmlcut 的 cut/123、153-162 和 set26/086。
++ * 按码点检查，补读完了才取指针；引用本身一定比展开的 UTF-16 长。 */
++static HRESULT reader_parse_reference(xmlreader *reader, BOOL attribute)
++{
++    encoded_buffer *buf = &reader->input->buffer->utf16;
++    UINT cur = buf->cur, ch = 0, count, end;
++    WCHAR *start, c;
+ 
+-    if (*ptr == '#')
++    reader_skipn(reader, 1);
++    if (*reader_get_ptr(reader) == '#')
+     {
++        UINT radix = 10, digits;
+         reader_skipn(reader, 1);
+-        ptr = reader_get_ptr(reader);
+-
+-        /* hex char or decimal */
+-        if (*ptr == 'x')
++        if (!*reader_get_ptr(reader)) return WC_E_DIGIT;
++        if (*reader_get_ptr(reader) == 'x')
+         {
+             reader_skipn(reader, 1);
+-            ptr = reader_get_ptr(reader);
+-
+-            while (*ptr != ';')
+-            {
+-                if ((*ptr >= '0' && *ptr <= '9'))
+-                    ch = ch*16 + *ptr - '0';
+-                else if ((*ptr >= 'a' && *ptr <= 'f'))
+-                    ch = ch*16 + *ptr - 'a' + 10;
+-                else if ((*ptr >= 'A' && *ptr <= 'F'))
+-                    ch = ch*16 + *ptr - 'A' + 10;
+-                else
+-                    return ch ? WC_E_SEMICOLON : WC_E_HEXDIGIT;
+-                reader_skipn(reader, 1);
+-                ptr = reader_get_ptr(reader);
+-            }
++            radix = 16;
+         }
+-        else
++        digits = buf->cur;
++        while ((c = *reader_get_ptr(reader)) != ';')
+         {
+-            while (*ptr != ';')
+-            {
+-                if ((*ptr >= '0' && *ptr <= '9'))
+-                {
+-                    ch = ch*10 + *ptr - '0';
+-                    reader_skipn(reader, 1);
+-                    ptr = reader_get_ptr(reader);
+-                }
+-                else
+-                    return ch ? WC_E_SEMICOLON : WC_E_DIGIT;
+-            }
++            UINT digit;
++            if (c >= '0' && c <= '9') digit = c - '0';
++            else if (radix == 16 && c >= 'a' && c <= 'f') digit = c - 'a' + 10;
++            else if (radix == 16 && c >= 'A' && c <= 'F') digit = c - 'A' + 10;
++            else return WC_E_SEMICOLON;
++            ch = ch * radix + digit;
++            if (ch > 0x10ffff) return WC_E_XMLCHARACTER;
++            reader_skipn(reader, 1);
+         }
+-
+-        if (!is_char(ch)) return WC_E_XMLCHARACTER;
+-
+-        /* normalize */
+-        if (is_wchar_space(ch)) ch = ' ';
+-
+-        ptr = reader_get_ptr(reader);
+-        start = reader_get_ptr2(reader, cur);
+-        len = buffer->written - ((char *)ptr - buffer->data);
+-        memmove(start + 1, ptr + 1, len);
+-
+-        buffer->written -= (reader_get_cur(reader) - cur) * sizeof(WCHAR);
+-        *(WCHAR*)(buffer->data + buffer->written) = 0;
+-        buffer->cur = cur + 1;
+-
+-        *start = ch;
++        if (buf->cur == digits || (ch >= 0xd800 && ch <= 0xdfff) ||
++            (ch <= 0xffff && !is_char(ch))) return WC_E_XMLCHARACTER;
+     }
+     else
+     {
+         strval name;
+         HRESULT hr;
+-
+-        hr = reader_parse_name(reader, &name);
+-        if (FAILED(hr)) return hr;
+-
+-        ptr = reader_get_ptr(reader);
+-        if (*ptr != ';') return WC_E_SEMICOLON;
+-
+-        /* predefined entities resolve to a single character */
+-        ch = get_predefined_entity(reader, &name);
+-        if (ch)
+-        {
+-            len = buffer->written - ((char*)ptr - buffer->data) - sizeof(WCHAR);
+-            memmove(start+1, ptr+1, len);
+-            buffer->cur = cur + 1;
+-            buffer->written -= (ptr - start) * sizeof(WCHAR);
+-            *(WCHAR*)(buffer->data + buffer->written) = 0;
+-
+-            *start = ch;
+-        }
+-        else
+-        {
+-            FIXME("undeclared entity %s\n", debug_strval(reader, &name));
+-            return WC_E_UNDECLAREDENTITY;
+-        }
+-
++        if (attribute && !*reader_get_ptr(reader)) return MX_E_INPUTEND;
++        if (*reader_get_ptr(reader) == ':') return WC_E_NAMECHARACTER;
++        if (FAILED(hr = reader_parse_name(reader, &name))) return hr;
++        if (attribute && !*reader_get_ptr(reader)) return MX_E_INPUTEND;
++        for (UINT i = 0; i < name.len; i++)
++            if (reader_get_strptr(reader, &name)[i] == ':') return NC_E_NAMECOLON;
++        if (*reader_get_ptr(reader) != ';') return WC_E_SEMICOLON;
++        if (!(ch = get_predefined_entity(reader, &name))) return WC_E_UNDECLAREDENTITY;
+     }
+-
++    end = buf->cur + 1;
++    start = reader_get_ptr2(reader, cur);
++    count = ch > 0xffff ? 2 : 1;
++    if (count == 2)
++    {
++        ch -= 0x10000;
++        start[0] = 0xd800 + (ch >> 10);
++        start[1] = 0xdc00 + (ch & 1023);
++    }
++    else *start = ch;
++    memmove(start + count, reader_get_ptr2(reader, end), buf->written - end * sizeof(WCHAR));
++    buf->cur = cur + count;
++    buf->written -= (end - buf->cur) * sizeof(WCHAR);
++    *(WCHAR *)(buf->data + buf->written) = 0;
+     return S_OK;
+ }
+ 
+@@ -2172,6 +2061,7 @@
+     start = reader_get_cur(reader);
+     while (*ptr)
+     {
++        if (!is_char(*ptr)) return WC_E_XMLCHARACTER;
+         if (*ptr == '<') return WC_E_LESSTHAN;
+ 
+         if (*ptr == quote)
+@@ -2184,7 +2074,7 @@
+ 
+         if (*ptr == '&')
+         {
+-            HRESULT hr = reader_parse_reference(reader);
++            HRESULT hr = reader_parse_reference(reader, TRUE);
+             if (FAILED(hr)) return hr;
+         }
+         else
+@@ -2196,7 +2086,7 @@
+         ptr = reader_get_ptr(reader);
+     }
+ 
+-    return WC_E_QUOTE;
++    return MX_E_INPUTEND;
+ }
+ 
+ /* [1  NS] NSAttName ::= PrefixedAttName | DefaultAttName
+@@ -2224,9 +2114,14 @@
+ 
+     hr = reader_parse_attvalue(reader, &value);
+     if (FAILED(hr)) return hr;
++    /* Namespaces in XML §2，xmlcut 的 set27/086。 */
++    if ((flags & ATTRIBUTE_NS_DEFINITION) && !value.len) return NC_E_EMPTYURI;
+ 
+     if (flags & (ATTRIBUTE_NS_DEFINITION | ATTRIBUTE_DEFAULT_NS_DEFINITION))
+-        reader_push_ns(reader, &local, &value, !!(flags & ATTRIBUTE_DEFAULT_NS_DEFINITION));
++    {
++        hr = reader_push_ns(reader, &local, &value, !!(flags & ATTRIBUTE_DEFAULT_NS_DEFINITION));
++        if (FAILED(hr)) return hr;
++    }
+ 
+     TRACE("%s=%s\n", debug_strval(reader, &local), debug_strval(reader, &value));
+     return reader_add_attr(reader, &prefix, &local, &qname, &value, &position, flags);
+@@ -2244,22 +2139,24 @@
+ 
+     for (;;)
+     {
+-        reader_skipspaces(reader);
++        BOOL space = reader_skipspaces(reader);
+ 
+-        /* empty element */
+-        if ((reader->is_empty_element = !reader_cmp(reader, L"/>")))
++        /* XML 1.0 [40,44]，xmlcut 的 cut/171、set78/092。 */
++        if (!*reader_get_ptr(reader)) return MX_E_INPUTEND;
++        if (*reader_get_ptr(reader) == '/')
+         {
+             struct element *element = &reader->empty_element;
+ 
+-            /* skip '/>' */
++            if (reader_cmp(reader, L"/>")) return WC_E_GREATERTHAN;
++            reader->is_empty_element = TRUE;
+             reader_skipn(reader, 2);
+ 
+             reader_free_strvalued(reader, &element->qname);
+             reader_free_strvalued(reader, &element->localname);
+ 
+             element->prefix = *prefix;
+-            reader_strvaldup(reader, qname, &element->qname);
+-            reader_strvaldup(reader, local, &element->localname);
++            if (FAILED(hr = reader_strvaldup(reader, qname, &element->qname))) return hr;
++            if (FAILED(hr = reader_strvaldup(reader, local, &element->localname))) return hr;
+             element->position = position;
+             reader_mark_ns_nodes(reader, element);
+             return S_OK;
+@@ -2273,6 +2170,7 @@
+             return reader_push_element(reader, prefix, local, qname, &position);
+         }
+ 
++        if (!space) return reader->attr_count ? WC_E_WHITESPACE : NC_E_QNAMECHARACTER;
+         hr = reader_parse_attribute(reader);
+         if (FAILED(hr)) return hr;
+     }
+@@ -2288,6 +2186,7 @@
+     switch (reader->resumestate)
+     {
+     case XmlReadResumeState_Initial:
++        if ((hr = reader_markup_error(reader)) != S_FALSE) return hr;
+         /* check if we are really on element */
+         if (reader_cmp(reader, L"<")) return S_FALSE;
+ 
+@@ -2304,7 +2203,16 @@
+         hr = reader_parse_stag(reader, &prefix, &local, &qname);
+         if (FAILED(hr)) return hr;
+ 
+-        /* FIXME: need to check for defined namespace to reject invalid prefix */
++        /* Namespaces in XML §6，xmlcut 的 set78/070、113。声明可以在使用之后。 */
++        if (prefix.len && !strval_eq(reader, &prefix, &strval_xml) && !reader_lookup_ns(reader, &prefix))
++            return NC_E_UNDECLAREDPREFIX;
++        {
++            struct attribute *attr;
++            LIST_FOR_EACH_ENTRY(attr, &reader->attrs, struct attribute, entry)
++                if (attr->prefix.len && !(attr->flags & ATTRIBUTE_NS_DEFINITION) &&
++                    !strval_eq(reader, &attr->prefix, &strval_xml) && !reader_lookup_ns(reader, &attr->prefix))
++                    return NC_E_UNDECLAREDPREFIX;
++        }
+ 
+         /* if we got empty element and stack is empty go straight to Misc */
+         if (reader->is_empty_element && list_empty(&reader->elements))
+@@ -2337,10 +2245,15 @@
+     /* skip '</' */
+     reader_skipn(reader, 2);
+ 
++    if (!*reader_get_ptr(reader)) return NC_E_QNAMECHARACTER;
+     position = reader->position;
+     hr = reader_parse_qname(reader, &prefix, &local, &qname);
+     if (FAILED(hr)) return hr;
+ 
++    /* xmlcut 的 set3c/251：先比名字，再要右尖括号。 */
++    element = LIST_ENTRY(list_head(&reader->elements), struct element, entry);
++    if (!strval_eq(reader, &element->qname, &qname)) return WC_E_ELEMENTMATCH;
++
+     reader_skipspaces(reader);
+ 
+     if (reader_cmp(reader, L">")) return WC_E_GREATERTHAN;
+@@ -2348,11 +2261,6 @@
+     /* skip '>' */
+     reader_skipn(reader, 1);
+ 
+-    /* Element stack should never be empty at this point, cause we shouldn't get to
+-       content parsing if it's empty. */
+-    element = LIST_ENTRY(list_head(&reader->elements), struct element, entry);
+-    if (!strval_eq(reader, &element->qname, &qname)) return WC_E_ELEMENTMATCH;
+-
+     /* update position stored for start tag, we won't be using it */
+     element->position = position;
+ 
+@@ -2369,118 +2277,80 @@
+    [21] CDEnd ::= ']]>' */
+ static HRESULT reader_parse_cdata(xmlreader *reader)
+ {
+-    WCHAR *ptr;
+-    UINT start;
+-
+-    if (reader->resumestate == XmlReadResumeState_CDATA)
++    if (reader->resumestate != XmlReadResumeState_CDATA)
+     {
+-        start = reader->resume[XmlReadResume_Body];
+-        ptr = reader_get_ptr(reader);
+-    }
+-    else
+-    {
+-        /* skip markup '<![CDATA[' */
+         reader_skipn(reader, 9);
+         reader_shrink(reader);
+-        ptr = reader_get_ptr(reader);
+-        start = reader_get_cur(reader);
+         reader->nodetype = XmlNodeType_CDATA;
+-        reader->resume[XmlReadResume_Body] = start;
++        reader->resume[XmlReadResume_Body] = reader_get_cur(reader);
+         reader->resumestate = XmlReadResumeState_CDATA;
+         reader_set_strvalue(reader, StringValue_Value, NULL);
+     }
+-
+-    while (*ptr)
+-    {
+-        if (*ptr == ']' && *(ptr+1) == ']' && *(ptr+2) == '>')
+-        {
+-            strval value;
+-
+-            reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
+-
+-            /* skip ']]>' */
+-            reader_skipn(reader, 3);
+-            TRACE("%s\n", debug_strval(reader, &value));
+-
+-            reader_set_strvalue(reader, StringValue_Value, &value);
+-            reader->resume[XmlReadResume_Body] = 0;
+-            reader->resumestate = XmlReadResumeState_Initial;
+-            return S_OK;
+-        }
+-        else
+-        {
+-            reader_skipn(reader, 1);
+-            ptr = reader_get_ptr(reader);
+-        }
+-    }
+-
+-    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
+-    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
++    return reader_delimited(reader, L"]]>", 3, WC_E_CDSECT);
+ }
+ 
+ /* [14] CharData ::= [^<&]* - ([^<&]* ']]>' [^<&]*) */
+ static HRESULT reader_parse_chardata(xmlreader *reader)
+ {
+-    struct reader_position position;
+-    WCHAR *ptr;
++    encoded_buffer *buf = &reader->input->buffer->utf16;
++    struct reader_position position = reader->position;
+     UINT start;
++    strval value;
+ 
+-    if (reader->resumestate == XmlReadResumeState_CharData)
++    if (reader->resumestate != XmlReadResumeState_CharData)
+     {
+-        start = reader->resume[XmlReadResume_Body];
+-        ptr = reader_get_ptr(reader);
+-    }
+-    else
+-    {
+-        reader_shrink(reader);
+-        ptr = reader_get_ptr(reader);
+-        start = reader_get_cur(reader);
+-        /* There's no text */
+-        /* XML 1.0 [39]、[43]，元素内容还没闭合就到了流尾。
+-         * wicfuzz 的 JPEG 第 279 份：不能反复交回同一个节点。 */
+-        if (!*ptr) return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
+-        if (*ptr == '<') return S_OK;
+-        reader->nodetype = is_wchar_space(*ptr) ? XmlNodeType_Whitespace : XmlNodeType_Text;
+-        reader->resume[XmlReadResume_Body] = start;
++        reader->nodetype = XmlNodeType_Whitespace;
++        reader->resume[XmlReadResume_Body] = buf->cur;
+         reader->resumestate = XmlReadResumeState_CharData;
+         reader_set_strvalue(reader, StringValue_Value, NULL);
+     }
+-
+-    position = reader->position;
+-    while (*ptr)
++    start = reader->resume[XmlReadResume_Body];
++    for (;;)
+     {
+-        /* CDATA closing sequence ']]>' is not allowed */
+-        if (ptr[0] == ']' && ptr[1] == ']' && ptr[2] == '>')
+-            return WC_E_CDSECTEND;
+-
+-        /* Found next markup part */
+-        if (ptr[0] == '<')
++        WCHAR *ptr = reader_get_ptr(reader);
++        /* XML 1.0 [14]，普通文字只扫一遍。 */
++        while (*ptr && *ptr != '<' && *ptr != '&')
+         {
+-            strval value;
+-
+-            reader->empty_element.position = position;
+-            reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
+-            reader_set_strvalue(reader, StringValue_Value, &value);
+-            reader->resume[XmlReadResume_Body] = 0;
+-            reader->resumestate = XmlReadResumeState_Initial;
+-            return S_OK;
++            if (!is_char(*ptr)) return WC_E_XMLCHARACTER;
++            if (*ptr == ']')
++            {
++                if (!reader_cmp(reader, L"]]>")) return WC_E_CDSECTEND;
++                ptr = reader_get_ptr(reader);
++            }
++            if (!is_wchar_space(*ptr)) reader->nodetype = XmlNodeType_Text;
++            reader_update_position(reader, *ptr++);
++            buf->cur++;
+         }
+-
+-        /* this covers a case when text has leading whitespace chars */
+-        if (!is_wchar_space(*ptr)) reader->nodetype = XmlNodeType_Text;
+-
+-        if (!reader_cmp(reader, L"&"))
++        if (*ptr == '&')
+         {
+-            HRESULT hr = reader_parse_reference(reader);
+-            if (FAILED(hr)) return hr;
++            /* xmlcut 的 set26/147、148：有非空白正文才先交出文字节点。 */
++            BOOL text = reader->nodetype == XmlNodeType_Text;
++            UINT ref = buf->cur;
++            HRESULT hr = reader_parse_reference(reader, FALSE);
++            if (FAILED(hr))
++                return reader_value_error(reader, hr, text &&
++                    (FAILED(reader->input->buffer->fault) || !*reader_get_ptr(reader) ||
++                     hr == WC_E_NAMECHARACTER || hr == WC_E_UNDECLAREDENTITY ||
++                     (hr == WC_E_SEMICOLON && *reader_get_ptr2(reader, ref + 1) != '#')));
++            reader->nodetype = XmlNodeType_Text;
++            continue;
+         }
+-        else
+-            reader_skipn(reader, 1);
+-
+-        ptr = reader_get_ptr(reader);
++        if (!*ptr)
++        {
++            if (*reader_get_ptr(reader)) continue;
++            if (is_reader_pending(reader)) return E_PENDING;
++            if (FAILED(reader->input->buffer->fault))
++                return reader_value_error(reader, MX_E_INPUTEND, reader->nodetype == XmlNodeType_Text);
++            if (buf->cur == start) return MX_E_INPUTEND;
++        }
++        break;
+     }
+-
+-    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
++    reader->empty_element.position = position;
++    reader_init_strvalue(start, buf->cur - start, &value);
++    reader_set_strvalue(reader, StringValue_Value, &value);
++    reader->resume[XmlReadResume_Body] = 0;
++    reader->resumestate = XmlReadResumeState_Initial;
++    return S_OK;
+ }
+ 
+ /* [43] content ::= CharData? ((element | Reference | CDSect | PI | Comment) CharData?)* */
+@@ -2564,28 +2434,15 @@
+         /* if it's a first call for a new input we need to detect stream encoding */
+         case XmlReadInState_Initial:
+             {
+-                xml_encoding enc;
+-
+-                hr = readerinput_growraw(reader->input);
+-                if (FAILED(hr)) return hr;
+-
++                if (FAILED(hr = readerinput_detectencoding(reader->input))) return hr;
++                if (FAILED(hr = reader_decode(reader->input->buffer))) return hr;
+                 reader->position.line_number = 1;
+                 reader->position.line_position = 1;
+ 
+-                /* try to detect encoding by BOM or data and set input code page */
+-                hr = readerinput_detectencoding(reader->input, &enc);
+-                TRACE("detected encoding %s, %#lx.\n", enc == XmlEncoding_Unknown ? "(unknown)" :
+-                        debugstr_w(xml_encoding_map[enc].name), hr);
+-                if (FAILED(hr)) return hr;
+-
+-                /* always switch first time cause we have to put something in */
+-                readerinput_switchencoding(reader->input, enc);
+-
+                 /* parse xml declaration */
+                 hr = reader_parse_xmldecl(reader);
+                 if (FAILED(hr)) return hr;
+ 
+-                readerinput_shrinkraw(reader->input, -1);
+                 reader->instate = XmlReadInState_Misc_DTD;
+                 if (hr == S_OK) return hr;
+             }
+@@ -2630,6 +2487,7 @@
+ 
+             if (*reader_get_ptr(reader))
+             {
++                if ((hr = reader_markup_error(reader)) != S_FALSE) return hr;
+                 WARN("found garbage in the end of XML\n");
+                 return WC_E_SYNTAX;
+             }
+@@ -2706,6 +2564,7 @@
+     reader_clear_ns(reader);
+     reader_free_strvalues(reader);
+ 
++    reader->error = reader->deferred = S_OK;
+     reader->depth = 0;
+     reader->nodetype = XmlNodeType_None;
+     reader->resumestate = XmlReadResumeState_Initial;
+@@ -2869,6 +2728,26 @@
+     return S_OK;
+ }
+ 
++/* IXmlReader::Read、xmlcut：压缩缓冲区不算前进，读完根以后才准正常结束。
++ * 先让语法规则给出更具体的错误；到达坏编码的边界时保留解码错误。 */
++static HRESULT reader_read_node(xmlreader *reader)
++{
++    input_buffer *in = reader->input->buffer;
++    UINT before = in->discarded + in->utf16.cur;
++    XmlReaderInternalState state = reader->instate;
++    HRESULT hr;
++
++    if (FAILED(reader->deferred)) return reader->deferred;
++    hr = reader_parse_nextnode(reader);
++    if (FAILED(reader->error)) return reader->error;
++    if (hr == S_OK && before == in->discarded + in->utf16.cur && state == reader->instate)
++        hr = WC_E_SYNTAX;
++    if (hr != S_OK && FAILED(in->fault)) return in->fault;
++    if (hr == S_FALSE && reader->instate != XmlReadInState_Eof)
++        return *reader_get_ptr(reader) ? WC_E_SYNTAX : WC_E_ROOTELEMENT;
++    return hr;
++}
++
+ static HRESULT WINAPI xmlreader_Read(IXmlReader* iface, XmlNodeType *nodetype)
+ {
+     xmlreader *This = impl_from_IXmlReader(iface);
+@@ -2890,7 +2769,7 @@
+         hr = This->error;
+         break;
+     default:
+-        hr = reader_parse_nextnode(This);
++        hr = This->input ? reader_read_node(This) : S_FALSE;
+         if (SUCCEEDED(hr) && oldtype == XmlNodeType_None && This->nodetype != oldtype)
+             This->state = XmlReadState_Interactive;
+ 
+@@ -3361,7 +3240,8 @@
+ 
+     *value = NULL;
+ 
+-    if ((reader->nodetype == XmlNodeType_Comment && !val->str && !val->len) || is_reader_pending(reader))
++    if (FAILED(reader->deferred)) return reader->deferred;
++    if (is_reader_pending(reader))
+     {
+         XmlNodeType type;
+         HRESULT hr;
+@@ -3378,7 +3258,7 @@
+         return E_OUTOFMEMORY;
+ 
+     off = abs(reader->chunk_read_off);
+-    assert(off <= val->len);
++    if (off > val->len) return E_UNEXPECTED;
+     *value = val->str + off;
+     if (len) *len = val->len - off;
+     reader->chunk_read_off = -off;
+@@ -3393,12 +3273,13 @@
+ 
+     TRACE("%p, %p, %u, %p.\n", iface, buffer, chunk_size, read);
+ 
++    if (FAILED(reader->deferred)) return reader->deferred;
+     val = reader_get_value(reader, FALSE);
+ 
+     /* If value is already read by GetValue, chunk_read_off is negative and chunked reads are not possible. */
+     if (reader->chunk_read_off >= 0)
+     {
+-        assert(reader->chunk_read_off <= val->len);
++        if (reader->chunk_read_off > val->len) return E_UNEXPECTED;
+         len = min(val->len - reader->chunk_read_off, chunk_size);
+     }
+     if (read) *read = len;

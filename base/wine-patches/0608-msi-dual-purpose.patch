@@ -1,0 +1,117 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 ALLUSERS、MSIINSTALLPERUSER、Installation Context。复测见 docs/research/msi-dual.md（B208）。
+
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -464,4 +464,5 @@
+     UINT WordCount;
+     MSIINSTALLCONTEXT Context;
++    BOOL dual_purpose; /* 打开包时见到 ALLUSERS=2，安装命令行还可以改选 */
+
+     struct list subscriptions;
+@@ -928,5 +929,5 @@
+ extern LSTATUS msi_open_classes_root(MSIPACKAGE *, HKEY *);
+ extern UINT msi_set_context(MSIPACKAGE *);
+-extern void msi_adjust_privilege_properties(MSIPACKAGE *);
++extern UINT msi_adjust_privilege_properties(MSIPACKAGE *);
+ extern void msi_set_shell_folder_properties(MSIPACKAGE *);
+ extern void msi_remove_empty_folders(MSIPACKAGE *);
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -975,11 +975,17 @@
+ }
+
+-void msi_adjust_privilege_properties( MSIPACKAGE *package )
++UINT msi_adjust_privilege_properties( MSIPACKAGE *package )
+ {
+     /* FIXME: this should depend on the user's privileges */
+     if (msi_get_property_int( package->db, L"ALLUSERS", 0 ) == 2)
+     {
+-        TRACE("resetting ALLUSERS property from 2 to 1\n");
+-        msi_set_property( package->db, L"ALLUSERS", L"1", -1 );
++        /* 微软 MSIINSTALLPERUSER、ALLUSERS。只有双用途包按这个开关选，给自己装时清空 ALLUSERS。 */
++        WCHAR value[2];
++        DWORD len = ARRAY_SIZE(value);
++        BOOL user = !msi_get_property( package->db, L"MSIINSTALLPERUSER", value, &len ) && !wcscmp( value, L"1" );
++
++        UINT r = msi_set_property( package->db, L"ALLUSERS", user ? NULL : L"1", -1 );
++        if (r != ERROR_SUCCESS) return r;
++        package->dual_purpose = TRUE;
+     }
+     msi_set_property( package->db, L"AdminUser", L"1", -1 );
+@@ -987,4 +993,5 @@
+     msi_set_property( package->db, L"MsiRunningElevated", L"1", -1 );
+     msi_set_property( package->db, L"MsiTrueAdminUser", L"1", -1 );
++    return ERROR_SUCCESS;
+ }
+
+@@ -1012,5 +1019,9 @@
+         create_temp_property_table( package );
+         msi_clone_properties( package->db );
+-        msi_adjust_privilege_properties( package );
++        if (msi_adjust_privilege_properties( package ) != ERROR_SUCCESS)
++        {
++            msiobj_release( &package->hdr );
++            return NULL;
++        }
+
+         package->ProductCode = msi_dup_property( package->db, L"ProductCode" );
+@@ -1523,5 +1534,9 @@
+         index++;
+     }
+-    if (index) msi_adjust_privilege_properties( package );
++    if (index && (r = msi_adjust_privilege_properties( package )) != ERROR_SUCCESS)
++    {
++        msiobj_release( &package->hdr );
++        return r;
++    }
+
+     r = msi_set_original_database_property( package->db, szPackage );
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -8294,4 +8294,10 @@
+     }
+
++    /* 微软 MSIINSTALLPERUSER。打开包时算过一次默认值，先还原 2，再让命令行和变换表覆盖。 */
++    if (package->dual_purpose)
++    {
++        rc = msi_set_property( package->db, L"ALLUSERS", L"2", -1 );
++        if (rc != ERROR_SUCCESS) return rc;
++    }
+     rc = msi_parse_command_line( package, szCommandLine, FALSE );
+     if (rc != ERROR_SUCCESS)
+@@ -8307,8 +8313,11 @@
+
+     msi_set_original_database_property( package->db, szPackagePath );
+-    msi_parse_command_line( package, szCommandLine, FALSE );
+-    msi_adjust_privilege_properties( package );
+-    msi_set_shell_folder_properties( package );
+-    msi_set_context( package );
++    rc = msi_parse_command_line( package, szCommandLine, FALSE );
++    if (rc == ERROR_SUCCESS) rc = msi_adjust_privilege_properties( package );
++    if (rc != ERROR_SUCCESS)
++    {
++        free( action );
++        return rc;
++    }
+
+     productcode = msi_dup_property( package->db, L"ProductCode" );
+@@ -8321,4 +8330,18 @@
+     else free( productcode );
+
++    /* 微软 Installation Context。按变换后的产品号查原安装范围。修复和卸载时，
++     * Registry 表的根 -1、外壳目录都要跟已登记的范围走，不能再照包里的默认值。 */
++    msi_set_context( package );
++    if ((package->Context == MSIINSTALLCONTEXT_MACHINE) != (msi_get_property_int( package->db, L"ALLUSERS", 0 ) == 1))
++    {
++        rc = msi_set_property( package->db, L"ALLUSERS", package->Context == MSIINSTALLCONTEXT_MACHINE ? L"1" : NULL, -1 );
++        if (rc != ERROR_SUCCESS)
++        {
++            free( action );
++            return rc;
++        }
++    }
++    msi_set_shell_folder_properties( package );
++
+     if (msi_get_property_int( package->db, L"DISABLEROLLBACK", 0 ))
+     {

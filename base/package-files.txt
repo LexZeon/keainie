@@ -1,0 +1,225 @@
+# ADR 0322。目录和用途写在方括号里，下面逐一列名。both-windows 表示两种位数都要。
+# 系统库和工具取自 scripts/build-wine.sh 的 install-lib，自建和覆盖项单列。
+# 不随包发的本机登记、附件、调试文件、试验驱动和编译中间文件不在这里。
+
+[. 安装器认版本和入口]
+keainie-runtime.json
+
+[bin ADR 0246，入口和底座]
+keainie-base libbase_host.dylib
+
+[bin ADR 0235，Mac 库调用底座的替身]
+ntdll.so win32u.so winemac.so
+
+[bin ADR 0351，网页接系统 WebKit]
+webview.so
+
+[lib 手柄]
+libSDL2-2.0.0.dylib
+
+[lib 字体和 PNG 字形]
+libfreetype.6.dylib
+
+[lib TLS、证书和所需的计算库]
+libgmp.10.dylib libgnutls.30.dylib libhogweed.7.dylib libnettle.9.dylib
+
+[lib/wine/x86_64-unix wine.rs 核对借用的 Wine 版本]
+ntdll.so
+
+[lib/wine/x86_64-unix DXMT 接 Metal]
+winemetal.so
+
+[lib/wine/x86_64-unix base/media 接系统图像和声音解码]
+msauddecmft.so msmpeg2vdec.so
+
+[lib/wine/x86_64-unix 同名系统模块调用 Mac 的一半，包括选装组件的接口]
+avicap32.so bcrypt.so crypt32.so ctapi32.so dnsapi.so dwrite.so kerberos.so localspl.so mountmgr.so msv1_0.so
+netapi32.so nsiproxy.so odbc32.so opengl32.so qcap.so secur32.so winebth.so winebus.so winecoreaudio.so
+winedmo.so winegstreamer.so wineps.so winevulkan.so winspool.so ws2_32.so
+
+[lib/wine/x86_64-windows ADR 0330，两种位数共用的控制台窗口]
+keainie-console.exe
+
+[lib/wine/x86_64-windows base/media，H.264 接口]
+msmpeg2vdec.dll
+
+[lib/wine/x86_64-windows Wine 64 位系统组件及 WoW64 转接]
+conhost.exe plugplay.exe rpcss.exe services.exe spoolsv.exe termsv.exe vcruntime140_1.dll wineboot.exe
+wow64.dll wow64cpu.dll wow64win.dll wuauserv.exe
+
+[lib/wine/i386-windows Wine 32 位系统组件]
+msmpeg2vdec.dll twain_32.dll w32skrnl.dll wow32.dll
+
+[lib/wine/both-windows DXMT 的 Direct3D 和 Metal 接口]
+d3d10core.dll d3d11.dll dxgi.dll winemetal.dll
+
+[lib/wine/both-windows base/shell，按命令名和绝对路径转交 PowerShell 7]
+WindowsPowerShell/v1.0/powershell.exe powershell.exe
+
+[lib/wine/both-windows base/shell/systools，环境内的命令行工具]
+certutil.exe choice.exe clip.exe curl.exe icacls.exe netsh.exe powercfg.exe robocopy.exe tar.exe where.exe
+
+[lib/wine/both-windows base/media，AAC 接口]
+msauddecmft.dll
+
+[lib/wine/both-windows base/icu 和 base/dlls，国际化、编码和转发]
+icu.dll icuin.dll icuuc.dll
+
+[lib/wine/both-windows base/dlls，伪控制台]
+conpty.dll
+
+[lib/wine/both-windows base/dlls，HTTP 服务]
+httpapi.dll
+
+[lib/wine/both-windows base/dlls，键盘布局登记]
+kbdus.dll
+
+[lib/wine/both-windows base/dlls，网页控件入口]
+webview2loader.dll
+
+[lib/wine/both-windows base/dlls，智能卡接口]
+winscard.dll
+
+[lib/wine/both-windows 命令、安装、外壳和系统服务，程序可按名启动]
+arp.exe aspnet_regiis.exe attrib.exe cabarc.exe cacls.exe clock.exe cmd.exe control.exe
+cscript.exe dism.exe dllhost.exe dplaysvr.exe dpnsvr.exe dpvsetup.exe dxdiag.exe eject.exe expand.exe
+explorer.exe extrac32.exe fc.exe find.exe findstr.exe fsutil.exe hh.exe hostname.exe icinfo.exe
+iexplore.exe ipconfig.exe klist.exe lodctr.exe makecab.exe mofcomp.exe mshta.exe msidb.exe msiexec.exe
+msinfo32.exe net.exe netstat.exe ngen.exe notepad.exe ntoskrnl.exe oleview.exe ping.exe pnputil.exe
+presentationfontcache.exe progman.exe reg.exe regasm.exe regedit.exe regini.exe regsvcs.exe regsvr32.exe
+runas.exe rundll32.exe sc.exe schtasks.exe sdbinst.exe secedit.exe servicemodelreg.exe setx.exe
+shutdown.exe sort.exe start.exe subst.exe svchost.exe systeminfo.exe taskkill.exe tasklist.exe taskmgr.exe
+timeout.exe uninstaller.exe unlodctr.exe view.exe wevtutil.exe whoami.exe winebrowser.exe
+winecfg.exe wineconsole.exe winedbg.exe winedevice.exe winefile.exe winemsibuilder.exe winepath.exe
+winhlp32.exe winmgmt.exe winver.exe wmic.exe wmplayer.exe wordpad.exe write.exe wscript.exe wusa.exe xcopy.exe
+
+[lib/wine/both-windows Wine 设备与系统服务接口]
+cng.sys fltmgr.sys hidclass.sys hidparse.sys http.sys ksecdd.sys mouhid.sys mountmgr.sys ndis.sys netio.sys
+nsiproxy.sys scsiport.sys tdi.sys usbd.sys winebth.sys winebus.sys winehid.sys winexinput.sys wmilib.sys
+
+[lib/wine/both-windows 系统库，供程序导入、动态加载和登记组件]
+acledit.dll aclui.dll activeds.dll actxprxy.dll adsldp.dll adsldpc.dll advapi32.dll advpack.dll amsi.dll
+amstream.dll apisetschema.dll apphelp.dll appxdeploymentclient.dll atl.dll atl100.dll atl110.dll atl80.dll
+atl90.dll atlthunk.dll atmlib.dll authz.dll avicap32.dll avifil32.dll avrt.dll bcp47langs.dll bcrypt.dll
+bcryptprimitives.dll bluetoothapis.dll browseui.dll cabinet.dll cards.dll cdosys.dll cfgmgr32.dll clusapi.dll
+colorcnv.dll combase.dll comcat.dll comctl32.dll comctl32_v6.dll comdlg32.dll coml2.dll compstui.dll
+comsvcs.dll concrt140.dll connect.dll coremessaging.dll credui.dll crtdll.dll crypt32.dll cryptbase.dll
+cryptdlg.dll cryptdll.dll cryptext.dll cryptnet.dll cryptowinrt.dll cryptsp.dll cryptui.dll cryptxml.dll
+ctapi32.dll ctl3d32.dll d2d1.dll d3d10.dll d3d10_1.dll d3d12.dll d3d12core.dll d3d8.dll d3d8thk.dll d3d9.dll
+d3dcompiler_33.dll d3dcompiler_34.dll d3dcompiler_35.dll d3dcompiler_36.dll d3dcompiler_37.dll
+d3dcompiler_38.dll d3dcompiler_39.dll d3dcompiler_40.dll d3dcompiler_41.dll d3dcompiler_42.dll
+d3dcompiler_43.dll d3dcompiler_46.dll d3dcompiler_47.dll d3dim.dll d3dim700.dll d3drm.dll d3dx10_33.dll
+d3dx10_34.dll d3dx10_35.dll d3dx10_36.dll d3dx10_37.dll d3dx10_38.dll d3dx10_39.dll d3dx10_40.dll
+d3dx10_41.dll d3dx10_42.dll d3dx10_43.dll d3dx11_42.dll d3dx11_43.dll d3dx9_24.dll d3dx9_25.dll d3dx9_26.dll
+d3dx9_27.dll d3dx9_28.dll d3dx9_29.dll d3dx9_30.dll d3dx9_31.dll d3dx9_32.dll d3dx9_33.dll d3dx9_34.dll
+d3dx9_35.dll d3dx9_36.dll d3dx9_37.dll d3dx9_38.dll d3dx9_39.dll d3dx9_40.dll d3dx9_41.dll d3dx9_42.dll
+d3dx9_43.dll d3dxof.dll dataexchange.dll davclnt.dll dbgeng.dll dbghelp.dll dciman32.dll dcomp.dll ddraw.dll
+ddrawex.dll devenum.dll dhcpcsvc.dll dhcpcsvc6.dll diasymreader.dll difxapi.dll dinput.dll dinput8.dll
+directmanipulation.dll dispex.dll dmband.dll dmcompos.dll dmime.dll dmloader.dll dmscript.dll dmstyle.dll
+dmsynth.dll dmusic.dll dmusic32.dll dnsapi.dll dplay.dll dplayx.dll dpnaddr.dll dpnet.dll dpnhpast.dll
+dpnhupnp.dll dpnlobby.dll dpvoice.dll dpwsockx.dll drmclien.dll dsdmo.dll dsound.dll dsquery.dll dssenh.dll
+dsuiext.dll dswave.dll dwmapi.dll dwrite.dll dx8vb.dll dxcore.dll dxdiagn.dll dxtrans.dll dxva2.dll esent.dll
+evr.dll explorerframe.dll faultrep.dll feclient.dll fltlib.dll fntcache.dll fontsub.dll fusion.dll
+fwpuclnt.dll gameinput.dll gameux.dll gamingtcui.dll gdi32.dll gdiplus.dll geolocation.dll glu32.dll
+gpkcsp.dll graphicscapture.dll hal.dll hid.dll hlink.dll hnetcfg.dll hrtfapo.dll hvsimanagementapi.dll
+ia2comproxy.dll iccvid.dll icmp.dll icmui.dll ieframe.dll ieproxy.dll iertutil.dll imagehlp.dll imm32.dll
+inetcomm.dll inetmib1.dll infosoft.dll initpki.dll inkobj.dll inseng.dll iphlpapi.dll iprop.dll ir50_32.dll
+itircl.dll itss.dll jscript.dll jsproxy.dll kerberos.dll kernel32.dll kernelbase.dll ksuser.dll ktmw32.dll
+loadperf.dll localspl.dll localui.dll lz32.dll magnification.dll mapi32.dll mapistub.dll mciavi32.dll
+mcicda.dll mciqtz32.dll mciseq.dll mciwave.dll mf.dll mf3216.dll mfasfsrcsnk.dll mferror.dll mfh264enc.dll
+mfmediaengine.dll mfmp4srcsnk.dll mfplat.dll mfplay.dll mfreadwrite.dll mfsrcsnk.dll mgmtapi.dll midimap.dll
+mlang.dll mmcndmgr.dll mmdevapi.dll mp3dmod.dll mpr.dll mprapi.dll msacm32.dll msado15.dll msasn1.dll
+mscat32.dll mscms.dll mscoree.dll mscorwks.dll msctf.dll msctfmonitor.dll msctfp.dll msdaps.dll msdasql.dll
+msdelta.dll msdmo.dll msdrm.dll msftedit.dll mshtml.dll msi.dll msident.dll msimg32.dll msimsg.dll msimtf.dll
+msisip.dll msls31.dll msnet32.dll mspatcha.dll msports.dll msrle32.dll mssign32.dll
+mssip32.dll mstask.dll msttsengine.dll msv1_0.dll msvcirt.dll msvcm80.dll msvcm90.dll msvcp100.dll
+msvcp110.dll msvcp120.dll msvcp120_app.dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll msvcp140_atomic_wait.dll
+msvcp140_codecvt_ids.dll msvcp60.dll msvcp70.dll msvcp71.dll msvcp80.dll msvcp90.dll msvcp_win.dll
+msvcr100.dll msvcr110.dll msvcr120.dll msvcr120_app.dll msvcr70.dll msvcr71.dll msvcr80.dll msvcr90.dll
+msvcrt.dll msvcrt20.dll msvcrt40.dll msvcrtd.dll msvdsp.dll msvfw32.dll msvidc32.dll msvproc.dll mswsock.dll
+msxml.dll msxml2.dll msxml3.dll msxml4.dll msxml6.dll mtxdm.dll ncrypt.dll nddeapi.dll netapi32.dll
+netcfgx.dll netprofm.dll netutils.dll newdev.dll ninput.dll normaliz.dll npmshtml.dll npptools.dll nsi.dll
+ntdll.dll ntdsapi.dll ntprint.dll objsel.dll odbc32.dll odbcbcp.dll odbccp32.dll odbccu32.dll ole32.dll
+oleacc.dll oleaut32.dll olecli32.dll oledb32.dll oledlg.dll olepro32.dll olesvr32.dll olethk32.dll
+opcservices.dll opengl32.dll packager.dll pdh.dll photometadatahandler.dll pidgen.dll powrprof.dll printui.dll
+prntvpt.dll profapi.dll propsys.dll psapi.dll pstorec.dll pwrshplugin.dll qasf.dll qcap.dll qdvd.dll qedit.dll
+qmgr.dll qmgrprxy.dll quartz.dll query.dll qwave.dll rasapi32.dll rasdlg.dll regapi.dll resampledmo.dll
+resutils.dll riched20.dll riched32.dll rometadata.dll rpcrt4.dll rsabase.dll rsaenh.dll rstrtmgr.dll
+rtutils.dll rtworkq.dll samlib.dll sapi.dll sas.dll scarddlg.dll scardsvr.dll sccbase.dll schannel.dll
+schedsvc.dll scrobj.dll scrrun.dll sechost.dll secur32.dll security.dll sensapi.dll serialui.dll setupapi.dll
+sfc.dll sfc_os.dll shcore.dll shdoclc.dll shdocvw.dll shell32.dll shfolder.dll shlwapi.dll slbcsp.dll slc.dll
+snmpapi.dll softpub.dll spoolss.dll sppc.dll srclient.dll srvcli.dll srvsvc.dll sspicli.dll sti.dll
+strmdll.dll svrapi.dll sxs.dll t2embed.dll tapi32.dll taskschd.dll tbs.dll tdh.dll threadpoolwinrt.dll
+traffic.dll twaindsm.dll twinapi.appcore.dll tzres.dll ucrtbase.dll uianimation.dll uiautomationcore.dll
+uiribbon.dll unicows.dll updspapi.dll url.dll urlmon.dll user32.dll userenv.dll usp10.dll utildll.dll
+uxtheme.dll vbscript.dll vccorlib140.dll vcomp.dll vcomp100.dll vcomp110.dll vcomp120.dll vcomp140.dll
+vcomp90.dll vcruntime140.dll vdmdbg.dll version.dll vga.dll vidreszr.dll virtdisk.dll vssapi.dll vulkan-1.dll
+wbemdisp.dll wbemprox.dll wdscore.dll webservices.dll websocket.dll wer.dll wevtapi.dll wevtsvc.dll
+wiaservc.dll wimgapi.dll win32u.dll winbio.dll winbrand.dll windows.applicationmodel.dll
+windows.devices.bluetooth.dll windows.devices.enumeration.dll windows.devices.usb.dll windows.gaming.input.dll
+windows.gaming.ui.gamebar.dll windows.globalization.dll windows.media.devices.dll windows.media.dll
+windows.media.mediacontrol.dll windows.media.playback.backgroundmediaplayer.dll
+windows.media.playback.mediaplayer.dll windows.media.speech.dll windows.networking.connectivity.dll
+windows.networking.dll windows.networking.hostname.dll windows.perception.stub.dll
+windows.security.authentication.onlineid.dll windows.security.credentials.ui.userconsentverifier.dll
+windows.storage.applicationdata.dll windows.storage.dll windows.system.profile.systemid.dll
+windows.system.profile.systemmanufacturers.dll windows.ui.core.textinput.dll windows.ui.dll
+windows.ui.xaml.dll windows.web.dll windowscodecs.dll windowscodecsext.dll wined3d.dll winedmo.dll
+winegstreamer.dll winemapi.dll winevulkan.dll wing32.dll winhttp.dll wininet.dll winmm.dll winnls32.dll
+winprint.dll winsta.dll wintab32.dll wintrust.dll wintypes.dll winusb.dll wlanapi.dll wlanui.dll wldap32.dll
+wldp.dll wmadmod.dll wmasf.dll wmi.dll wmiutils.dll wmp.dll wmphoto.dll wmvcore.dll wmvdecod.dll wnaspi32.dll
+wofutil.dll wpc.dll ws2_32.dll wsdapi.dll wsnmp32.dll wsock32.dll wtsapi32.dll wuapi.dll wuaueng.dll
+x3daudio1_0.dll x3daudio1_1.dll x3daudio1_2.dll x3daudio1_3.dll x3daudio1_4.dll x3daudio1_5.dll
+x3daudio1_6.dll x3daudio1_7.dll xactengine2_0.dll xactengine2_4.dll xactengine2_7.dll xactengine2_9.dll
+xactengine3_0.dll xactengine3_1.dll xactengine3_2.dll xactengine3_3.dll xactengine3_4.dll xactengine3_5.dll
+xactengine3_6.dll xactengine3_7.dll xapofx1_1.dll xapofx1_2.dll xapofx1_3.dll xapofx1_4.dll xapofx1_5.dll
+xaudio2_0.dll xaudio2_1.dll xaudio2_2.dll xaudio2_3.dll xaudio2_4.dll xaudio2_5.dll xaudio2_6.dll
+xaudio2_7.dll xaudio2_8.dll xaudio2_9.dll xinput1_1.dll xinput1_2.dll xinput1_3.dll xinput1_4.dll
+xinput9_1_0.dll xinputuap.dll xmllite.dll xolehlp.dll xpsprint.dll xpssvcs.dll
+
+[lib/wine/both-windows 驱动、控件、类型库、编解码器、控制面板和外壳资源]
+activeds.tlb appwiz.cpl bthprops.cpl chcp.com desk.cpl dhtmled.ocx hhctrl.ocx imaadp32.acm inetcpl.cpl
+irprops.cpl joy.cpl ksproxy.ax l3codeca.acm l3codecx.ax light.msstyles msacm32.drv msadp32.acm msg711.acm
+msgsm32.acm mshtml.tlb msisys.ocx msscript.ocx stdole2.tlb stdole32.tlb winecoreaudio.drv winemac.drv
+wineps.drv winspool.drv wshom.ocx
+
+[share/wine/fonts Wine 字体，供系统字体回退]
+coue1255.fon coue1256.fon coue1257.fon coure.fon couree.fon coureg.fon courer.fon couret.fon cvgasys.fon
+hvgasys.fon jsmalle.fon jvgafix.fon jvgasys.fon marlett.ttf smae1255.fon smae1256.fon smae1257.fon smalle.fon
+smallee.fon smalleg.fon smaller.fon smallet.fon ssee1255.fon ssee1256.fon ssee1257.fon ssee874.fon
+ssef1255.fon ssef1256.fon ssef1257.fon ssef874.fon sserife.fon sserifee.fon sserifeg.fon sserifer.fon
+sserifet.fon sseriff.fon sseriffe.fon sseriffg.fon sseriffr.fon sserifft.fon svgasys.fon symbol.ttf tahoma.ttf
+tahomabd.ttf vgafix.fon vgas1255.fon vgas1256.fon vgas1257.fon vgas874.fon vgasys.fon vgasyse.fon vgasysg.fon
+vgasysr.fon vgasyst.fon webdings.ttf wingding.ttf
+
+[share/wine/winmd WinRT 接口元数据]
+windows.applicationmodel.winmd windows.globalization.winmd windows.graphics.winmd windows.media.winmd
+windows.networking.winmd windows.perception.winmd windows.storage.winmd windows.system.winmd windows.ui.winmd
+windows.ui.xaml.winmd
+
+[share/wine/nls 语言、编码和排序]
+c_037.nls c_10000.nls c_10001.nls c_10002.nls c_10003.nls c_10004.nls c_10005.nls c_10006.nls c_10007.nls
+c_10008.nls c_10010.nls c_10017.nls c_10021.nls c_10029.nls c_10079.nls c_10081.nls c_10082.nls c_1026.nls
+c_1250.nls c_1251.nls c_1252.nls c_1253.nls c_1254.nls c_1255.nls c_1256.nls c_1257.nls c_1258.nls c_1361.nls
+c_20127.nls c_20866.nls c_20932.nls c_20949.nls c_21866.nls c_28591.nls c_28592.nls c_28593.nls c_28594.nls
+c_28595.nls c_28596.nls c_28597.nls c_28598.nls c_28599.nls c_28603.nls c_28605.nls c_437.nls c_500.nls
+c_708.nls c_720.nls c_737.nls c_775.nls c_850.nls c_852.nls c_855.nls c_857.nls c_860.nls c_861.nls c_862.nls
+c_863.nls c_864.nls c_865.nls c_866.nls c_869.nls c_874.nls c_875.nls c_932.nls c_936.nls c_949.nls c_950.nls
+l_intl.nls locale.nls normidna.nls normnfc.nls normnfd.nls normnfkc.nls normnfkd.nls sortdefault.nls
+
+[share/wine 登记系统组件]
+wine.inf
+
+[share/icu 两种位数共用的 ICU 数据]
+icudt79l.dat
+
+[share/keainie 首次打开时补本机登记]
+firstopen.bin
+
+[share/doc/keainie-base 来源、许可和署名]
+COPYING.LIB LICENSE NOTICE SOURCE.txt dxmt-LICENSE dxmt-LICENSE-LLVM.txt dxmt-LICENSE.OLD
+dxmt-SOURCE.txt dxmt-THIRD-PARTY.txt rust.txt wine-AUTHORS wine-LICENSE wine-SOURCE.txt
+
+[share/doc/keainie-base/licenses 自建依赖、静态运行库和接口许可证]
+GPL-3.0.txt ICU.txt SDL2-Zlib.txt WebView2-SDK.txt freetype-FTL.txt gcc-runtime-exception.txt gmp-LGPL-3.0.txt
+gnutls-libtasn1-LGPL-2.1.txt libpng.txt mingw-w64-runtime.txt nettle-LGPL-3.0.txt winpthreads.txt

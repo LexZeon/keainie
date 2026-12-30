@@ -1,0 +1,43 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：控制台保留权限错误，区分截断和原生打开
+
+依据 tools/nt-answers/conopen.c 的 new 和 none 两组答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -104,6 +104,8 @@
+     case STATUS_SUCCESS:
+         if (read) *read = io.Information;
+         return TRUE;
++    /* conopen.c 的 *_of_read_only、mode_of_write_only：权限不够答 5。 */
++    case STATUS_ACCESS_DENIED:
+     case STATUS_INVALID_PARAMETER:
+         break;
+     default:
+@@ -2162,7 +2164,8 @@
+     TRACE( "(%p,%s,%ld,%p,%p)\n", handle, debugstr_an(buffer, length), length, written, reserved );
+ 
+     ret = console_ioctl( handle, IOCTL_CONDRV_WRITE_FILE, (void *)buffer, length, NULL, 0, NULL );
+-    if (written) *written = ret ? length : 0;
++    /* conopen.c 的 write_console_a_to_input：无效句柄时保留原计数。 */
++    if (written && (ret || GetLastError() != ERROR_INVALID_HANDLE)) *written = ret ? length : 0;
+     return ret;
+ }
+ 
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -932,6 +932,13 @@
+                            NULL, attributes & FILE_ATTRIBUTE_VALID_FLAGS, sharing,
+                            nt_disposition[creation - CREATE_NEW],
+                            get_nt_file_options( attributes, creation ), NULL, 0 );
++    /* conopen.c 的 native_4 成功，conout_truncate 却答 c0000010。先打开，
++     * 没有控制台时仍保留打开失败的错误（none/conout_truncate）。 */
++    if (!status && creation == TRUNCATE_EXISTING && GetFileType( ret ) == FILE_TYPE_CHAR && is_console_handle( ret ))
++    {
++        NtClose( ret );
++        status = STATUS_INVALID_DEVICE_REQUEST;
++    }
+     if (status)
+     {
+         if (vxd_name && vxd_name[0])

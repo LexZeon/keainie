@@ -1,0 +1,326 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Rollback Installation、FILE_ID_INFO、CopyProgressRoutine 和真机 M10 keep 第一段。
+MSI 撤销和提交前按卷号和文件号核对留底。见 docs/research/msi-backup.md（B137⑥、B208）。
+
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -70,6 +70,7 @@
+     BOOL in_use;      /* another program had the file open */
+     DWORD number;     /* attributes, or the type of a value */
+     DWORD size;
++    FILE_ID_INFORMATION backup_id; /* NOTE_FILE_KEPT：卷号和文件号 */
+     BYTE *data;
+     WCHAR *other;
+     WCHAR path[1];
+@@ -199,6 +200,78 @@
+ {
+     return GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES
+            && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
++}
++
++/* 微软 FILE_ID_INFO、CreateFileW，真机 FileByHandle/ex_id（ADR 0294）。
++ * 留底的名字能被复用。改名认链接本身，不跟着新换进来的链接走。 */
++static HANDLE open_backup( const WCHAR *path, DWORD access, DWORD share, FILE_ID_INFORMATION *id )
++{
++    HANDLE file = CreateFileW( path, FILE_READ_ATTRIBUTES | access, share, NULL,
++                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++    DWORD error;
++
++    if (file == INVALID_HANDLE_VALUE) return file;
++    if (GetFileInformationByHandleEx( file, FileIdInfo, id, sizeof(*id) )) return file;
++    error = GetLastError();
++    CloseHandle( file );
++    SetLastError( error );
++    return INVALID_HANDLE_VALUE;
++}
++
++static HANDLE checked_backup( const struct note *note, DWORD access, DWORD share )
++{
++    FILE_ID_INFORMATION id;
++    HANDLE file = open_backup( note->other, access, share, &id );
++
++    if (file == INVALID_HANDLE_VALUE || !memcmp( &id, &note->backup_id, sizeof(id) )) return file;
++    CloseHandle( file );
++    SetLastError( ERROR_FILE_NOT_FOUND );
++    return INVALID_HANDLE_VALUE;
++}
++
++static BOOL still_kept( const struct note *note )
++{
++    HANDLE file = checked_backup( note, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        WARN( "cannot verify backup %s for %s: %lu\n", debugstr_w(note->other), debugstr_w(note->path), GetLastError() );
++        return FALSE;
++    }
++    CloseHandle( file );
++    return TRUE;
++}
++
++/* 真机 dispose_ex_ignore_readonly（ADR 0249）。只删核过的这一名，不动其他硬链接的只读位。 */
++static BOOL discard_backup( const struct note *note )
++{
++    FILE_DISPOSITION_INFORMATION_EX remove = { FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
++                                               FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE };
++    HANDLE file = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    BOOL ret;
++
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    ret = SetFileInformationByHandle( file, FileDispositionInfoEx, &remove, sizeof(remove) );
++    CloseHandle( file );
++    return ret;
++}
++
++/* 微软 CopyProgressRoutine、MoveFileWithProgressW。跨卷和原地改写都是复制，
++ * 在第一次回调里记下真正写入的文件号。查不出就取消，不按猜的名字删残稿。 */
++struct destination
++{
++    BOOL known;
++    FILE_ID_INFORMATION id;
++};
++
++static DWORD CALLBACK record_destination( LARGE_INTEGER total, LARGE_INTEGER done,
++                                          LARGE_INTEGER size, LARGE_INTEGER copied,
++                                          DWORD stream, DWORD reason, HANDLE from, HANDLE to, void *context )
++{
++    struct destination *dest = context;
++
++    dest->known = GetFileInformationByHandleEx( to, FileIdInfo, &dest->id, sizeof(dest->id) );
++    return dest->known ? PROGRESS_QUIET : PROGRESS_CANCEL;
+ }
+
+ /* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
+@@ -206,17 +279,20 @@
+ BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
+ {
+     struct journal *journal = journal_of( package );
+-    WCHAR backup[MAX_PATH + 20];
++    struct destination dest = {0};
+     const WCHAR *folder;
+     static LONG number;
+     struct note *note;
+     unsigned int i;
+-    DWORD attrs, error;
+-    BOOL ret = FALSE, tried = FALSE, in_use, stays = FALSE;
++    DWORD attrs, error = ERROR_FILE_EXISTS;
++    size_t capacity;
++    BOOL ret = FALSE, in_use, stays = FALSE;
+
+     if (!journal) return TRUE;
+     if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
+     {
++        /* 微软 GetFileAttributesW：查不到属性也可能只是被拒，不能据此在撤销时删原件。 */
++        if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return FALSE;
+         if (!(note = add_note( journal, NOTE_FILE_CREATED, path ))) return FALSE;
+         note->plain = is_plain( package );
+         return TRUE;
+@@ -224,55 +300,79 @@
+     if (attrs & FILE_ATTRIBUTE_DIRECTORY) return TRUE;
+     if (copy)
+     {
+-        /* what it was like in the beginning is known already */
+         LIST_FOR_EACH_ENTRY( note, &journal->notes, struct note, entry )
+-            if (note->change <= NOTE_FILE_KEPT && !wcsicmp( note->path, path )) return TRUE;
++            if (note->change <= NOTE_FILE_KEPT && !wcsicmp( note->path, path ))
++                return note->change == NOTE_FILE_CREATED || still_kept( note );
+     }
+     if (!(folder = get_backup_folder())) return FALSE;
+     in_use = !copy && is_in_use( path );
++    /* 微软 Rollback Installation 和 M10 keep 第一段。先留出整条记录，
++     * 免得移走原件后内存不足，只好盲目覆盖后来占名的文件。 */
++    capacity = wcslen( folder ) + ARRAY_SIZE(L"\\ffffffff.rbf");
++    if (!(note = add_note( journal, NOTE_FILE_KEPT, path )) ||
++        !(note->other = malloc( capacity * sizeof(WCHAR) )))
++    {
++        if (note) free_note( journal, note );
++        SetLastError( ERROR_OUTOFMEMORY );
++        return FALSE;
++    }
++    if (!copy)
++    {
++        HANDLE file = open_backup( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &note->backup_id );
++        if (file == INVALID_HANDLE_VALUE)
++        {
++            error = GetLastError();
++            goto failed;
++        }
++        CloseHandle( file );
++    }
+     if (!number) number = GetTickCount() ^ (GetCurrentProcessId() << 16);
+-    for (i = 0; i < 1000 && !ret; i++)
++    for (i = 0; i < 1000; i++)
+     {
+-        swprintf( backup, ARRAY_SIZE(backup), L"%s\\%x.rbf", folder, InterlockedIncrement( &number ) );
+-        if (GetFileAttributesW( backup ) != INVALID_FILE_ATTRIBUTES) continue;
+-        if (!copy && !tried)
++        swprintf( note->other, capacity, L"%s\\%x.rbf", folder, InterlockedIncrement( &number ) );
++        if (!copy)
+         {
+-            tried = TRUE;
+-            if ((ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED )))
++            ret = MoveFileWithProgressW( path, note->other, record_destination, &dest, MOVEFILE_COPY_ALLOWED );
++            if (ret)
+             {
+-                /* on another volume it was copied, and the old one may only go when the program closes it */
+                 stays = !is_gone( path );
+                 break;
+             }
+-            /* what it may have left on the way to another volume is ours, not a name that is taken */
+-            if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) delete_file( backup );
++            error = GetLastError();
++            if (dest.known) break;
++            if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
++            if (error == ERROR_REQUEST_ABORTED) break;
+         }
+-        if ((ret = CopyFileW( path, backup, TRUE ))) break;
++        ret = CopyFileExW( path, note->other, record_destination, &dest, NULL, COPY_FILE_FAIL_IF_EXISTS );
++        if (ret) break;
+         error = GetLastError();
+-        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
+-        delete_file( backup );
+-        SetLastError( error );
+-        break;
++        if (dest.known || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)) break;
+     }
++    if (dest.known) note->backup_id = dest.id;
+     if (!ret)
+     {
+-        WARN( "cannot keep %s: %lu\n", debugstr_w(path), GetLastError() );
+-        return FALSE;
++        /* 微软 CopyFileExW：只认亲手新建的目标，碰到重名换号，别删占名文件。 */
++        if (dest.known) discard_backup( note );
++        goto failed;
+     }
+-    if (!(note = add_note( journal, NOTE_FILE_KEPT, path )) || !(note->other = wcsdup( backup )))
++    if ((copy && !dest.known) || !still_kept( note ))
+     {
+-        if (note) free_note( journal, note );
+-        MoveFileExW( backup, path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING );
+-        SetLastError( ERROR_OUTOFMEMORY );
+-        return FALSE;
++        error = ERROR_FILE_NOT_FOUND;
++        goto failed;
+     }
+     note->plain = is_plain( package );
+     note->copied = copy;
+     note->in_use = in_use;
+     note->number = attrs;
+-    TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(backup) );
++    TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(note->other) );
+     if (stays) SetLastError( ERROR_SHARING_VIOLATION );
+     return !stays;
++
++failed:
++    WARN( "cannot keep %s: %lu\n", debugstr_w(path), error );
++    free_note( journal, note );
++    SetLastError( error );
++    return FALSE;
+ }
+
+ void msi_journal_moved( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
+@@ -632,18 +732,52 @@
+     return TRUE;
+ }
+
+-/* The contents were changed where they are, so they go back there: the name may be a link to a file somewhere else. */
+-static BOOL write_back( const WCHAR *from, const WCHAR *to )
+-{
+-    DWORD attrs = GetFileAttributesW( to );
++/* 微软 CreateFileW 的共享方式。复制期间不共享删除，防止别的 Windows 程序换走留底。 */
++static BOOL copy_back( const struct note *note )
++{
++    HANDLE file = checked_backup( note, GENERIC_READ, FILE_SHARE_READ );
++    BOOL ret;
+
+-    if (attrs == INVALID_FILE_ATTRIBUTES) return FALSE;
+-    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( to, FILE_ATTRIBUTE_NORMAL );
+-    if (!CopyFileW( from, to, FALSE )) return FALSE;
+-    delete_file( from );
+-    return TRUE;
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    ret = CopyFileW( note->other, note->path, FALSE );
++    CloseHandle( file );
++    if (ret) discard_backup( note );
++    return ret;
+ }
+
++/* 微软 SetFileInformationByHandle、FILE_RENAME_INFO。还原同卷旧稿时，
++ * 核对和改名用同一把句柄。原地改的 ini 先写回，保留链接和其他打开者。 */
++static BOOL restore_backup( const struct note *note )
++{
++    DWORD attrs = GetFileAttributesW( note->path );
++    HANDLE file;
++    BOOL ret = FALSE;
++
++    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY))
++        SetFileAttributesW( note->path, FILE_ATTRIBUTE_NORMAL );
++    if (note->copied && attrs != INVALID_FILE_ATTRIBUTES && copy_back( note )) return TRUE;
++    file = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    if (file != INVALID_HANDLE_VALUE)
++    {
++        DWORD len = lstrlenW( note->path ) * sizeof(WCHAR);
++        DWORD size = sizeof(FILE_RENAME_INFO) + len;
++        FILE_RENAME_INFO *rename = calloc( 1, size );
++
++        if (rename)
++        {
++            rename->ReplaceIfExists = TRUE;
++            rename->FileNameLength = len;
++            memcpy( rename->FileName, note->path, len );
++            ret = SetFileInformationByHandle( file, FileRenameInfo, rename, size );
++            free( rename );
++        }
++        CloseHandle( file );
++        if (ret) return TRUE;
++    }
++    /* 跨卷或目标正在用时沿用原来的复制退路。 */
++    return copy_back( note );
++}
++
+ static void delete_empty_key( const WCHAR *path )
+ {
+     DWORD keys = 1, values = 1;
+@@ -687,8 +821,9 @@
+         if (!delete_file( note->path )) WARN( "%s stays: %lu\n", debugstr_w(note->path), GetLastError() );
+         break;
+     case NOTE_FILE_KEPT:
++        if (!still_kept( note )) break;
+         WritePrivateProfileStringW( NULL, NULL, NULL, note->path ); /* it may be known by its old contents */
+-        if ((note->copied && write_back( note->other, note->path )) || bring_back( note->other, note->path ))
++        if (restore_backup( note ))
+             SetFileAttributesW( note->path, note->number );
+         else if (GetFileAttributesW( note->other ) != INVALID_FILE_ATTRIBUTES)
+         {
+@@ -758,7 +893,7 @@
+     {
+         struct note *note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
+         if (note->change != NOTE_FILE_KEPT || !is_same_file( note->path, note->other )) break;
+-        delete_file( note->other );
++        discard_backup( note );
+         free_note( journal, note );
+     }
+     msi_journal_undo( package, position );
+@@ -810,8 +945,11 @@
+
+         if (is_pending( stuck->other )) continue;
+         if (stuck->plain) Wow64DisableWow64FsRedirection( &cookie );
+-        SetFileAttributesW( stuck->other, stuck->number );
+-        MoveFileExW( stuck->other, stuck->path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT );
++        if (still_kept( stuck ))
++        {
++            SetFileAttributesW( stuck->other, stuck->number );
++            MoveFileExW( stuck->other, stuck->path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT );
++        }
+         if (stuck->plain) Wow64RevertWow64FsRedirection( cookie );
+     }
+     recording = previous;
+@@ -830,7 +968,7 @@
+     if (recording == journal) recording = NULL;
+     LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->notes, struct note, entry )
+     {
+-        if (note->change == NOTE_FILE_KEPT && !delete_file( note->other ))
++        if (note->change == NOTE_FILE_KEPT && !discard_backup( note ) && still_kept( note ))
+         {
+             WARN( "%s stays: %lu\n", debugstr_w(note->other), GetLastError() );
+             MoveFileExW( note->other, NULL, MOVEFILE_DELAY_UNTIL_REBOOT );

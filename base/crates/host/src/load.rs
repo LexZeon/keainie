@@ -25,6 +25,8 @@ pub enum Error {
     Unsupported(&'static str),
     /// 读不了文件
     File(std::path::PathBuf, io::Error),
+    /// ADR 0391：运行时登记以外的启动都要接上共用账本。
+    Registry(io::Error),
     /// 系统调用的规则说不行
     Status(Status),
     /// 链接时没有把低地址留出来：那一段实际在哪，整个程序被挪了多少（PIE 会被挪）
@@ -34,21 +36,36 @@ pub enum Error {
     },
 }
 
+// ADR 0260：库的 Display 留原文，命令行报错时再按用户的语言取。成功路径只传键。
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message(crate::texts::original))
+    }
+}
+
+impl Error {
+    pub(crate) fn message(&self, text: fn(&str, &[String]) -> String) -> String {
+        use base_pe::Error as Pe;
+        // base_pe 的三个错误带的是静态原文。只在这些字段里查对照，路径和程序给的名字原样传。
+        let detail = |what: &str| crate::texts::pe_key(what).map_or_else(|| what.to_string(), |k| text(k, &[]));
         match self {
-            Error::Image(e) => write!(f, "{e}"),
-            Error::Memory(e) => write!(f, "内存：{e}"),
-            Error::Start(base_nt::start::Error::TooLong) => write!(f, "命令行或路径太长"),
-            Error::Start(base_nt::start::Error::ZeroInside) => write!(f, "命令行、路径或环境变量里有 0"),
-            Error::Missing(what) => write!(f, "没有程序要用的 {what}"),
-            Error::Unsupported(what) => write!(f, "还没做：{what}"),
-            Error::File(path, e) => write!(f, "读不了 {}：{e}", path.display()),
-            Error::Status(status) => write!(f, "{:08X}", status.0),
-            Error::NotLow { at, slide } => write!(
-                f,
-                "这个程序链接时没有留出低地址（见 base/crates/host/build.rs）：那一段在 {at:#x}，程序被挪了 {slide:#x}"
-            ),
+            Error::Image(e) => match e {
+                Pe::NotMz | Pe::NotPe => text("base.not_pe", &[]),
+                Pe::Truncated(what) => text("base.cut", &[detail(what)]),
+                Pe::Invalid(what) => text("base.invalid", &[detail(what)]),
+                Pe::Unsupported(what) => text("base.unsupported", &[detail(what)]),
+                Pe::RelocsStripped => text("base.relocations", &[]),
+                Pe::RelocPastTheEnd => text("base.invalid", &[text("base.pe.reloc", &[])]),
+            },
+            Error::Memory(e) => text("base.memory", &[e.to_string()]),
+            Error::Start(base_nt::start::Error::TooLong) => text("base.too_long", &[]),
+            Error::Start(base_nt::start::Error::ZeroInside) => text("base.nul", &[]),
+            Error::Missing(what) => text("base.missing", std::slice::from_ref(what)),
+            Error::Unsupported(key) => text("base.unsupported", &[text(key, &[])]),
+            Error::File(path, e) => text("base.read", &[path.display().to_string(), e.to_string()]),
+            Error::Registry(e) => text("base.registry.persist", &[e.to_string()]),
+            Error::Status(status) => format!("{:08X}", status.0),
+            Error::NotLow { at, slide } => text("base.address", &[format!("{at:#x}"), format!("{slide:#x}")]),
         }
     }
 }
@@ -117,7 +134,7 @@ pub fn map<H: Host<File = MacFile>, P: ThisProcess>(
     let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
     if status == Status::IMAGE_MACHINE_TYPE_MISMATCH && !any_width {
         let _ = calls.space.unmap_view(range.start);
-        return Err(Error::Unsupported("给别的处理器的映像（4000000E）"));
+        return Err(Error::Unsupported("base.machine"));
     }
     Ok(Placed { range, head })
 }
@@ -135,7 +152,7 @@ pub fn place<H: Host<File = MacFile>, P: ThisProcess>(
     let parsed = head.image()?;
     // 延迟导入要程序里的一段代码在第一次调用时去接，近路没有，先拒绝，别让它跳进没接好的地址（顾问 19:00）
     if parsed.dirs[DIR_DELAY_IMPORT].size != 0 {
-        return Err(Error::Unsupported("有延迟导入表的映像"));
+        return Err(Error::Unsupported("base.delay"));
     }
     let is_64 = parsed.is_64;
     let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
@@ -144,8 +161,8 @@ pub fn place<H: Host<File = MacFile>, P: ThisProcess>(
     let mut bind = || -> Result<(), Error> {
         match status {
             Status::SUCCESS => {}
-            Status::IMAGE_MACHINE_TYPE_MISMATCH => return Err(Error::Unsupported("给别的处理器的映像（4000000E）")),
-            _ => return Err(Error::Unsupported("放不回自己的地址、要自己改重定位的映像（40000003）")),
+            Status::IMAGE_MACHINE_TYPE_MISMATCH => return Err(Error::Unsupported("base.machine")),
+            _ => return Err(Error::Unsupported("base.rebase")),
         }
         let pointer = if is_64 { 8 } else { 4 };
         for import in placed.image().imports(placed.memory()?)? {
@@ -174,8 +191,10 @@ pub fn from_ntdll(ntdll: &Placed, import: &Import) -> Result<u64, Error> {
         return Err(Error::Missing(import.dll.clone()));
     }
     match &import.what {
-        Imported::Name(name) => ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("{name}（{}）", import.dll))),
-        Imported::Ordinal(_) => Err(Error::Unsupported("按序号导入")),
+        Imported::Name(name) => {
+            ntdll.export(name)?.ok_or_else(|| Error::Missing(crate::texts::say!("base.export", name, import.dll)))
+        }
+        Imported::Ordinal(_) => Err(Error::Unsupported("base.ordinal")),
     }
 }
 
@@ -203,7 +222,7 @@ impl Placed {
         match self.image().export(self.memory()?, name)? {
             None => Ok(None),
             Some(Export::Rva(rva)) => Ok((u64::from(rva) < self.size()).then(|| self.range.start + u64::from(rva))),
-            Some(Export::Forward(_)) => Err(Error::Unsupported("转给别的 dll 的导出")),
+            Some(Export::Forward(_)) => Err(Error::Unsupported("base.forward")),
         }
     }
 
@@ -216,7 +235,7 @@ impl Placed {
     fn memory(&self) -> Result<&[u8], Error> {
         // 有哪一节不让读，碰到就是整个进程崩掉，所以先拒绝
         if self.image().sections.iter().any(|s| !(s.readable() || s.writable() || s.executable())) {
-            return Err(Error::Unsupported("有不可读的节的映像"));
+            return Err(Error::Unsupported("base.unreadable"));
         }
         // 安全：程序还没开始执行，映像是刚放好的，各节都能读
         Ok(unsafe { std::slice::from_raw_parts(self.range.start as *const u8, self.size() as usize) })

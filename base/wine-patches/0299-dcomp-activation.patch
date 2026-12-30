@@ -1,0 +1,70 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：导出激活工厂并登记真机列出的可激活类
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,10 +1,11 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = user32 d2d1 dxguid uuid
++IMPORTS   = user32 combase ole32 d3d11 d2d1 dxguid uuid
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+ SOURCES = \
+ 	device.c \
++	winrt.c \
+ 	device3.idl \
+ 	scene.c \
+ 	surface.c \
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -19,7 +19,7 @@
+ @ stdcall DCompositionCreateSurfaceHandle(long ptr ptr)
+ @ stub DeserializeEffectDescription
+ @ stdcall -private DllCanUnloadNow()
+-@ stub DllGetActivationFactory
++@ stdcall -private DllGetActivationFactory(ptr ptr)
+ @ stub DllGetClassObject
+ @ stub DwmEnableMMCSS
+ @ stub DwmFlush
+--- a/dlls/dcomp/version.rc
++++ b/dlls/dcomp/version.rc
+@@ -21,3 +21,6 @@
+ #define WINE_FILEVERSION 10,0,14393,0
+ 
+ #include "wine/wine_common_ver.rc"
++
++/* wincomp registry：可激活类归本模块，普通视觉只从合成器取得。 */
++1 WINE_REGISTRY winrt.rgs
+--- /dev/null
++++ b/dlls/dcomp/winrt.rgs
+@@ -0,0 +1,27 @@
++HKLM
++{
++    NoRemove Software
++    {
++        NoRemove Microsoft
++        {
++            NoRemove WindowsRuntime
++            {
++                NoRemove ActivatableClassId
++                {
++                    ForceRemove 'Windows.UI.Composition.Compositor'
++                    {
++                        val 'DllPath' = s '%MODULE%'
++                        val 'Threading' = d '0'
++                        val 'TrustLevel' = d '0'
++                    }
++                    ForceRemove 'Windows.UI.Composition.ExpressionAnimation'
++                    {
++                        val 'DllPath' = s '%MODULE%'
++                        val 'Threading' = d '0'
++                        val 'TrustLevel' = d '0'
++                    }
++                }
++            }
++        }
++    }
++}

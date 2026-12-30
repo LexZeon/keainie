@@ -1,0 +1,71 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 系统图标位置、索引与尺寸，题 stubstock.c（B209）。
+
+--- a/dlls/shell32/iconcache.c
++++ b/dlls/shell32/iconcache.c
+@@ -1096,27 +1096,46 @@
+  */
+ HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID id, UINT flags, SHSTOCKICONINFO *sii)
+ {
+-    FIXME("(%d, 0x%x, %p) semi-stub\n", id, flags, sii);
+-    if ((id < 0) || (id >= SIID_MAX_ICONS) || !sii || (sii->cbSize != sizeof(SHSTOCKICONINFO))) {
+-        return E_INVALIDARG;
+-    }
+-
+-    GetSystemDirectoryW(sii->szPath, MAX_PATH);
+-
+-    /* no icons defined: use default */
+-    sii->iIcon = -IDI_SHELL_FILE;
+-    lstrcatW(sii->szPath, L"\\shell32.dll");
+-
+-    if (flags & ~SHGSI_ICON)
+-        FIXME("flags 0x%x not implemented\n", flags);
+-
++    /* 微软 SHGetStockIconInfo、SHSTOCKICONINFO。位置总要填，系统图像列表
++     * 索引和资源号分开。交给调用者的是可用 DestroyIcon 释放的图标。 */
++    int resource, index, list, cx, cy;
++    UINT style;
++    BOOL is_small = !!(flags & SHGSI_SMALLICON);
++    HICON icon;
++    SIZE size;
++
++    if (id < 0 || id >= SIID_MAX_ICONS || !sii || sii->cbSize != sizeof(*sii)) return E_INVALIDARG;
++    resource = stock_icon_id_to_resource_id(id);
++    if (resource < 0) resource = IDI_SHELL_FILE;
++    if (!GetModuleFileNameW(shell32_hInstance, sii->szPath, ARRAY_SIZE(sii->szPath)) ||
++        lstrlenW(sii->szPath) >= ARRAY_SIZE(sii->szPath) - 1) return E_FAIL;
++    sii->iIcon = -resource;
+     sii->hIcon = NULL;
+-    if (flags & SHGSI_ICON)
+-        sii->hIcon = LoadIconW(GetModuleHandleW(sii->szPath), MAKEINTRESOURCEW(stock_icon_id_to_resource_id(id)));
+     sii->iSysImageIndex = -1;
+-
+-    TRACE("%3d: returning %s (%d)\n", id, debugstr_w(sii->szPath), sii->iIcon);
+-
++    if (!(flags & (SHGSI_ICON | SHGSI_SYSICONINDEX))) return S_OK;
++
++    index = SIC_GetIconIndex(sii->szPath, sii->iIcon, (flags & SHGSI_LINKOVERLAY) ? GIL_FORSHORTCUT : 0);
++    if (index < 0) return E_FAIL;
++    if (flags & SHGSI_SYSICONINDEX) sii->iSysImageIndex = index;
++    if (!(flags & SHGSI_ICON)) return S_OK;
++
++    list = is_small ? SHIL_SMALL : SHIL_LARGE;
++    style = (flags & SHGSI_SELECTED) ? ILD_SELECTED : ILD_NORMAL;
++    if (!get_imagelist_icon_size(list, &size)) return E_FAIL;
++    if (!(icon = ImageList_GetIcon(shell_imagelists[list], index, style))) return E_FAIL;
++    if (!(flags & SHGSI_SHELLICONSIZE))
++    {
++        cx = GetSystemMetrics(is_small ? SM_CXSMICON : SM_CXICON);
++        cy = GetSystemMetrics(is_small ? SM_CYSMICON : SM_CYICON);
++        if (size.cx != cx || size.cy != cy)
++        {
++            HICON scaled = CopyImage(icon, IMAGE_ICON, cx, cy, 0);
++            DestroyIcon(icon);
++            if (!scaled) return E_FAIL;
++            icon = scaled;
++        }
++    }
++    sii->hIcon = icon;
+     return S_OK;
+ }
+ 

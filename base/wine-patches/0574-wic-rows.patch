@@ -1,0 +1,440 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 大幅顺序 PNG 和 JPEG 按扫描行取矩形
+
+依据和复测见 docs/research/wicleft.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/wincodecs_private.h b/dlls/windowscodecs/wincodecs_private.h
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -316,6 +316,8 @@
+ 
+ enum decoder_flags
+ {
++    /* 大图由 CopyPixels 在锁外按行读流。 */
++    DECODER_FLAGS_ROWS = 0x20000000,
+     DECODER_FLAGS_CAPABILITY_MASK = 0x1f,
+     DECODER_FLAGS_UNSUPPORTED_COLOR_CONTEXT = 0x80000000,
+     DECODER_FLAGS_METADATA_AT_DECODER = 0x40000000,
+diff --git a/dlls/windowscodecs/decoder.c b/dlls/windowscodecs/decoder.c
+--- a/dlls/windowscodecs/decoder.c
++++ b/dlls/windowscodecs/decoder.c
+@@ -217,9 +217,38 @@
+     struct decoder_info decoder_info;
+     struct decoder_stat file_info;
+     struct metadata_block_reader block_reader;
++    BOOL reading;
++    DWORD reader;
++    CONDITION_VARIABLE done;
+     WICDecodeOptions cache_options;
+ } CommonDecoder;
+ 
++/* 解码器在锁外读流，流的回调才能回来问尺寸。别的线程来要像素、取帧，等前一个读完，
++ * 和一直拿着锁一样。同一条线程从回调里再来，等就是等自己，由调用处答错。进出都拿着锁。 */
++static BOOL decoder_wait(CommonDecoder *decoder)
++{
++    while (decoder->reading)
++    {
++        if (decoder->reader == GetCurrentThreadId()) return FALSE;
++        SleepConditionVariableCS(&decoder->done, &decoder->lock, INFINITE);
++    }
++    return TRUE;
++}
++
++static void decoder_start(CommonDecoder *decoder)
++{
++    decoder->reader = GetCurrentThreadId();
++    decoder->reading = TRUE;
++    LeaveCriticalSection(&decoder->lock);
++}
++
++static void decoder_finish(CommonDecoder *decoder)
++{
++    EnterCriticalSection(&decoder->lock);
++    decoder->reading = FALSE;
++    WakeAllConditionVariable(&decoder->done);
++}
++
+ static void metadata_block_reader_initialize(struct metadata_block_reader *block_reader, CommonDecoder *decoder, UINT frame)
+ {
+     memset(block_reader, 0, sizeof(*block_reader));
+@@ -245,30 +274,34 @@
+ {
+     HRESULT hr = S_OK;
+ 
+-    if (block_reader->metadata_initialized)
+-        return S_OK;
++    CommonDecoder *decoder = block_reader->decoder;
+ 
+-    EnterCriticalSection(&block_reader->decoder->lock);
+-
++    EnterCriticalSection(&decoder->lock);
++    if (!block_reader->metadata_initialized && !decoder_wait(decoder))
++    {
++        LeaveCriticalSection(&decoder->lock);
++        return WINCODEC_ERR_WRONGSTATE;
++    }
+     if (!block_reader->metadata_initialized)
+     {
+-        hr = decoder_get_metadata_blocks(block_reader->decoder->decoder, block_reader->frame,
++        decoder_start(decoder);
++        hr = decoder_get_metadata_blocks(decoder->decoder, block_reader->frame,
+                 &block_reader->metadata_count, &block_reader->metadata_blocks);
++        decoder_finish(decoder);
+         if (SUCCEEDED(hr))
+-            block_reader->metadata_initialized = TRUE;
+-
+-        if (SUCCEEDED(hr))
+         {
+-            block_reader->readers = calloc(block_reader->metadata_count, sizeof(*block_reader->readers));
+-            if (!block_reader->readers)
++            if (block_reader->metadata_count && !(block_reader->readers =
++                    calloc(block_reader->metadata_count, sizeof(*block_reader->readers))))
+             {
+-                metadata_block_reader_cleanup(block_reader);
++                free(block_reader->metadata_blocks);
++                block_reader->metadata_blocks = NULL;
++                block_reader->metadata_count = 0;
+                 hr = E_OUTOFMEMORY;
+             }
++            else block_reader->metadata_initialized = TRUE;
+         }
+     }
+-
+-    LeaveCriticalSection(&block_reader->decoder->lock);
++    LeaveCriticalSection(&decoder->lock);
+ 
+     return hr;
+ }
+@@ -539,23 +572,23 @@
+ 
+     TRACE("(%p,%p,%x)\n", iface, pIStream, cacheOptions);
+ 
++    if (!pIStream) return E_INVALIDARG;
+     EnterCriticalSection(&This->lock);
+-
+-    if (This->stream)
+-        hr = WINCODEC_ERR_WRONGSTATE;
+-
+-    if (SUCCEEDED(hr))
+-        hr = decoder_initialize(This->decoder, pIStream, &This->file_info);
+-
++    if (!decoder_wait(This) || This->stream)
++    {
++        LeaveCriticalSection(&This->lock);
++        return WINCODEC_ERR_WRONGSTATE;
++    }
++    decoder_start(This);
++    hr = decoder_initialize(This->decoder, pIStream, &This->file_info);
++    if (SUCCEEDED(hr)) IStream_AddRef(pIStream);
++    decoder_finish(This);
+     if (SUCCEEDED(hr))
+     {
+         This->cache_options = cacheOptions;
+         This->stream = pIStream;
+-        IStream_AddRef(This->stream);
+     }
+-
+     LeaveCriticalSection(&This->lock);
+-
+     return hr;
+ }
+ 
+@@ -904,7 +937,7 @@
+ {
+     CommonDecoderFrame *This = impl_from_IWICBitmapFrameDecode(iface);
+     HRESULT hr;
+-    UINT bytesperrow;
++    ULONGLONG bytesperrow;
+     WICRect rect;
+ 
+     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(prc), cbStride, cbBufferSize, pbBuffer);
+@@ -923,24 +956,34 @@
+     else
+     {
+         if (prc->X < 0 || prc->Y < 0 ||
+-            prc->X+prc->Width > This->decoder_frame.width ||
+-            prc->Y+prc->Height > This->decoder_frame.height)
++            prc->Width <= 0 || prc->Height <= 0 ||
++            (UINT)prc->X + prc->Width > This->decoder_frame.width ||
++            (UINT)prc->Y + prc->Height > This->decoder_frame.height)
+             return E_INVALIDARG;
+     }
+ 
+-    bytesperrow = ((This->decoder_frame.bpp * prc->Width)+7)/8;
++    bytesperrow = (((ULONGLONG)This->decoder_frame.bpp * prc->Width)+7)/8;
+ 
+     if (cbStride < bytesperrow)
+         return E_INVALIDARG;
+ 
+-    if ((cbStride * (prc->Height-1)) + bytesperrow > cbBufferSize)
++    if (((ULONGLONG)cbStride * (prc->Height-1)) + bytesperrow > cbBufferSize)
+         return E_INVALIDARG;
+ 
+     EnterCriticalSection(&This->parent->lock);
+ 
++    if (!decoder_wait(This->parent))
++    {
++        LeaveCriticalSection(&This->parent->lock);
++        return WINCODEC_ERR_WRONGSTATE;
++    }
++    if (This->parent->file_info.flags & DECODER_FLAGS_ROWS)
++        decoder_start(This->parent);
+     hr = decoder_copy_pixels(This->parent->decoder, This->frame,
+         prc, cbStride, cbBufferSize, pbBuffer);
+ 
++    if (This->parent->file_info.flags & DECODER_FLAGS_ROWS)
++        decoder_finish(This->parent);
+     LeaveCriticalSection(&This->parent->lock);
+ 
+     return hr;
+@@ -989,6 +1032,7 @@
+         if (cCount >= This->decoder_frame.num_color_contexts)
+         {
+             EnterCriticalSection(&This->parent->lock);
++            decoder_wait(This->parent);
+ 
+             for (i=0; i<This->decoder_frame.num_color_contexts; i++)
+             {
+@@ -1121,7 +1165,7 @@
+ 
+     EnterCriticalSection(&This->lock);
+ 
+-    if (!This->stream || index >= This->file_info.frame_count)
++    if (!decoder_wait(This) || !This->stream || index >= This->file_info.frame_count)
+         hr = WINCODEC_ERR_FRAMEMISSING;
+ 
+     if (SUCCEEDED(hr))
+@@ -1143,7 +1187,11 @@
+         hr = decoder_get_frame_info(This->decoder, index, &result->decoder_frame);
+ 
+         if (SUCCEEDED(hr) && This->cache_options == WICDecodeMetadataCacheOnLoad)
++        {
++            LeaveCriticalSection(&This->lock);
+             hr = metadata_block_reader_initialize_metadata(&result->block_reader);
++            EnterCriticalSection(&This->lock);
++        }
+ 
+         if (SUCCEEDED(hr))
+             This->frame = result->frame;
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -40,6 +40,11 @@
+     struct decoder_frame decoder_frame;
+     UINT stride;
+     BYTE *image_bits;
++    png_structp rows;
++    png_infop header;
++    UINT next_row;
++    ULONGLONG position;
++    BOOL failed;
+     BYTE *color_profile;
+     DWORD color_profile_len;
+ };
+@@ -291,6 +296,41 @@
+     else
+     {
+         This->decoder_frame.num_colors = 0;
++    }
++
++    /* PNG 非隔行图逐行解滤波，CopyPixels 只需保留当前行。
++     * 本地限制整图展开 1 GiB，单行和小图仍按原预算。 */
++    if (This->decoder_frame.bpp >= 8 && !png_get_interlace_type(png_ptr, info_ptr) &&
++        fits_image(This->decoder_frame.width, 1, This->decoder_frame.bpp, 1) &&
++        (ULONGLONG)This->decoder_frame.width * This->decoder_frame.height *
++            (This->decoder_frame.bpp / 8) > 16u * 1024 * 1024)
++    {
++        This->stride = This->decoder_frame.width * (This->decoder_frame.bpp / 8);
++        if (This->decoder_frame.height > (1u << 30) / This->stride)
++        {
++            hr = E_OUTOFMEMORY;
++            goto end;
++        }
++        png_read_update_info(png_ptr, info_ptr);
++        if (png_get_rowbytes(png_ptr, info_ptr) != This->stride ||
++            FAILED(stream_seek(stream, 0, STREAM_SEEK_CUR, &This->position)))
++        {
++            hr = E_FAIL;
++            goto end;
++        }
++        if (!(This->image_bits = malloc(This->stride)))
++        {
++            hr = E_OUTOFMEMORY;
++            goto end;
++        }
++        This->rows = png_ptr;
++        This->header = info_ptr;
++        This->stream = stream;
++        st->flags = WICBitmapDecoderCapabilityCanDecodeAllImages |
++                    WICBitmapDecoderCapabilityCanDecodeSomeImages |
++                    WICBitmapDecoderCapabilityCanEnumerateMetadata | DECODER_FLAGS_ROWS;
++        st->frame_count = 1;
++        return S_OK;
+     }
+ 
+     /* PNG IHDR 的尺寸和变换后的像素位数共同决定实际行距。 */
+@@ -367,6 +407,47 @@
+ {
+     struct png_decoder *This = impl_from_decoder(iface);
+ 
++    if (This->rows)
++    {
++        UINT pixel = This->decoder_frame.bpp / 8;
++        if (This->failed) return WINCODEC_ERR_BADIMAGE;
++        if (prc->Y < This->next_row)
++        {
++            /* 回读时重新应用同一套颜色变换；流的内容可能已变，先核对布局。 */
++            struct png_decoder fresh = {0};
++            struct decoder_stat st;
++            HRESULT hr = png_decoder_initialize(&fresh.decoder, This->stream, &st);
++            if (FAILED(hr)) return hr;
++            free(fresh.color_profile);
++            free(fresh.image_bits);
++            if (!fresh.rows || fresh.stride != This->stride ||
++                fresh.decoder_frame.height != This->decoder_frame.height ||
++                !IsEqualGUID(&fresh.decoder_frame.pixel_format, &This->decoder_frame.pixel_format))
++            {
++                if (fresh.rows) png_destroy_read_struct(&fresh.rows, &fresh.header, NULL);
++                return WINCODEC_ERR_BADIMAGE;
++            }
++            png_destroy_read_struct(&This->rows, &This->header, NULL);
++            This->rows = fresh.rows;
++            This->header = fresh.header;
++            This->position = fresh.position;
++            This->next_row = 0;
++        }
++        if (FAILED(stream_seek(This->stream, This->position, STREAM_SEEK_SET, NULL))) return E_FAIL;
++        This->failed = TRUE;
++        if (setjmp(png_jmpbuf(This->rows))) return WINCODEC_ERR_BADIMAGE;
++        while (This->next_row < prc->Y + prc->Height)
++        {
++            png_read_row(This->rows, This->image_bits, NULL);
++            if (This->next_row >= prc->Y)
++                memcpy(buffer + (This->next_row - prc->Y) * stride, This->image_bits + prc->X * pixel,
++                       prc->Width * pixel);
++            This->next_row++;
++        }
++        if (FAILED(stream_seek(This->stream, 0, STREAM_SEEK_CUR, &This->position))) return E_FAIL;
++        This->failed = FALSE;
++        return S_OK;
++    }
+     return copy_pixels(This->decoder_frame.bpp, This->image_bits,
+         This->decoder_frame.width, This->decoder_frame.height, This->stride,
+         prc, stride, buffersize, buffer);
+@@ -464,6 +545,7 @@
+ {
+     struct png_decoder *This = impl_from_decoder(iface);
+ 
++    if (This->rows) png_destroy_read_struct(&This->rows, &This->header, NULL);
+     free(This->image_bits);
+     free(This->color_profile);
+     free(This);
+@@ -483,7 +565,7 @@
+ {
+     struct png_decoder *This;
+ 
+-    This = malloc(sizeof(*This));
++    This = calloc(1, sizeof(*This));
+ 
+     if (!This)
+     {
+diff --git a/dlls/windowscodecs/libjpeg.c b/dlls/windowscodecs/libjpeg.c
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -87,6 +87,8 @@
+     BYTE source_buffer[1024];
+     UINT stride;
+     BYTE *image_data;
++    BOOL rows, failed;
++    ULONGLONG position;
+ };
+ 
+ static inline struct jpeg_decoder *impl_from_decoder(struct decoder* iface)
+@@ -225,7 +227,12 @@
+     }
+ 
+     /* T.81 帧头给出宽高，开始解压前按输出位数核算。 */
+-    if (!fits_image(This->cinfo.image_width, This->cinfo.image_height, This->frame.bpp, 1))
++    /* T.81 单扫描顺序图不需要整帧系数。逐行路径的展开预算与 PNG 一致。 */
++    This->rows = !jpeg_has_multiple_scans(&This->cinfo) &&
++        (ULONGLONG)This->cinfo.image_width * This->cinfo.image_height * (This->frame.bpp / 8) > 16u * 1024 * 1024;
++    if (This->rows ? (ULONGLONG)This->cinfo.image_width * This->cinfo.image_height *
++                      (This->frame.bpp / 8) > (1u << 30) :
++        !fits_image(This->cinfo.image_width, This->cinfo.image_height, This->frame.bpp, 1))
+         return E_OUTOFMEMORY;
+ 
+     if (!jpeg_start_decompress(&This->cinfo))
+@@ -259,6 +266,17 @@
+     This->frame.num_colors = 0;
+ 
+     This->stride = (This->frame.bpp * This->cinfo.output_width + 7) / 8;
++    if (This->rows)
++    {
++        if (FAILED(stream_seek(stream, 0, STREAM_SEEK_CUR, &This->position))) return E_FAIL;
++        if (!(This->image_data = malloc(This->stride))) return E_OUTOFMEMORY;
++        st->frame_count = 1;
++        st->flags = WICBitmapDecoderCapabilityCanDecodeAllImages |
++                    WICBitmapDecoderCapabilityCanDecodeSomeImages |
++                    WICBitmapDecoderCapabilityCanEnumerateMetadata |
++                    DECODER_FLAGS_UNSUPPORTED_COLOR_CONTEXT | DECODER_FLAGS_ROWS;
++        return S_OK;
++    }
+     data_size = This->stride * This->cinfo.output_height;
+ 
+     if (data_size / This->stride < This->cinfo.output_height)
+@@ -328,6 +346,44 @@
+     const WICRect *prc, UINT stride, UINT buffersize, BYTE *buffer)
+ {
+     struct jpeg_decoder *This = impl_from_decoder(iface);
++    if (This->rows)
++    {
++        struct jpeg_decompress_struct *c = &This->cinfo;
++        UINT bytes = This->frame.bpp / 8;
++        jmp_buf jump;
++        if (This->failed) return WINCODEC_ERR_BADIMAGE;
++        This->failed = TRUE;
++        c->client_data = jump;
++        if (setjmp(jump)) return WINCODEC_ERR_BADIMAGE;
++        if (prc->Y < c->output_scanline)
++        {
++            J_COLOR_SPACE input = c->jpeg_color_space, output = c->out_color_space;
++            jpeg_abort_decompress(c);
++            if (FAILED(stream_seek(This->stream, 0, STREAM_SEEK_SET, NULL))) return E_FAIL;
++            This->source_mgr.bytes_in_buffer = 0;
++            if (jpeg_read_header(c, TRUE) != JPEG_HEADER_OK || c->jpeg_color_space != input ||
++                c->image_width != This->frame.width || c->image_height != This->frame.height ||
++                jpeg_has_multiple_scans(c)) return WINCODEC_ERR_BADIMAGE;
++            c->out_color_space = output;
++            if (!jpeg_start_decompress(c)) return WINCODEC_ERR_BADIMAGE;
++        }
++        else if (FAILED(stream_seek(This->stream, This->position, STREAM_SEEK_SET, NULL))) return E_FAIL;
++        while (c->output_scanline < prc->Y + prc->Height)
++        {
++            UINT y = c->output_scanline, i;
++            BYTE *dst;
++            if (jpeg_read_scanlines(c, &This->image_data, 1) != 1) return WINCODEC_ERR_BADIMAGE;
++            if (y < prc->Y) continue;
++            dst = buffer + (y - prc->Y) * stride;
++            memcpy(dst, This->image_data + prc->X * bytes, prc->Width * bytes);
++            if (bytes == 3) reverse_bgr8(3, dst, prc->Width, 1, stride);
++            if (bytes == 4 && c->saw_Adobe_marker)
++                for (i = 0; i < prc->Width * bytes; ++i) dst[i] ^= 0xff;
++        }
++        if (FAILED(stream_seek(This->stream, 0, STREAM_SEEK_CUR, &This->position))) return E_FAIL;
++        This->failed = FALSE;
++        return S_OK;
++    }
+     return copy_pixels(This->frame.bpp, This->image_data,
+         This->frame.width, This->frame.height, This->stride,
+         prc, stride, buffersize, buffer);
+@@ -463,7 +519,7 @@
+ {
+     struct jpeg_decoder *This;
+ 
+-    This = malloc(sizeof(struct jpeg_decoder));
++    This = calloc(1, sizeof(struct jpeg_decoder));
+     if (!This) return E_OUTOFMEMORY;
+ 
+     This->decoder.vtable = &jpeg_decoder_vtable;

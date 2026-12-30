@@ -81,7 +81,7 @@ impl Carets {
             caret.due = None;
             return None;
         }
-        caret.due = (blink != INFINITE).then(|| now + u64::from(blink.max(1)) * 10_000);
+        caret.due = (blink != INFINITE).then(|| now.saturating_add(u64::from(blink.max(1)) * 10_000));
         (!std::mem::replace(&mut caret.lit, true)).then_some(flip).flatten()
     }
 
@@ -168,12 +168,28 @@ impl Carets {
         self.light(now, blink)
     }
 
+    /// 「SetCaretBlinkTime」：恢复有限间隔时，原本不闪的没有到期时间。
+    /// 改成常亮时让所属线程自己补画灭着的那一笔，不在改设置的线程上画。
+    pub fn interval_changed(&mut self, now: u64, blink: u32) {
+        if let Some(c) = self.caret.as_mut().filter(|c| c.hidden == 0) {
+            c.due = if blink == INFINITE {
+                (!c.lit).then_some(now)
+            } else {
+                Some(now.saturating_add(u64::from(blink.max(1)) * 10_000))
+            };
+        }
+    }
+
     /// 到了该闪的时候：答要翻的那块，下一次从 `now` 算
     pub fn blink(&mut self, now: u64, blink: u32) -> Option<Flip> {
         let flip = self.flip();
         let caret = self.caret.as_mut().filter(|c| c.due.is_some_and(|due| due <= now))?;
+        // 「GetCaretBlinkTime」：停闪时保留亮着的一笔，不能把最后一次灭当成常亮。
+        if blink == INFINITE {
+            return self.light(now, blink);
+        }
         caret.lit = !caret.lit;
-        caret.due = (blink != INFINITE).then(|| now + u64::from(blink.max(1)) * 10_000);
+        caret.due = Some(now.saturating_add(u64::from(blink.max(1)) * 10_000));
         flip
     }
 
@@ -247,6 +263,34 @@ mod tests {
         c.hide(None).unwrap();
         assert_eq!(c.due(), None);
         c.show(None, 0, u32::MAX).unwrap();
+        assert_eq!(c.due(), None);
+    }
+
+    /// 「GetCaretBlinkTime」：间隔改成 INFINITE 后应该一直看得见，下一次到点不能反而灭掉。
+    #[test]
+    fn stop_blinking_while_lit() {
+        let mut c = Carets::default();
+        c.create(W, 1, 8, Look::Solid);
+        assert!(matches!(c.show(None, 0, 530), Ok(Some(_))));
+        assert_eq!(c.blink(5_300_000, INFINITE), None);
+        assert_eq!(c.due(), None);
+        assert!(matches!(c.hide(None), Ok(Some(_))));
+    }
+
+    /// 「SetCaretBlinkTime」：停闪后再给有限间隔，显示着的仍要能闪。
+    #[test]
+    fn resume_after_infinite() {
+        let mut c = Carets::default();
+        c.create(W, 1, 8, Look::Solid);
+        assert!(matches!(c.show(None, 0, INFINITE), Ok(Some(_))));
+        assert_eq!(c.due(), None);
+        c.interval_changed(100, 530);
+        assert!(c.blink(5_300_100, 530).is_some());
+        c.interval_changed(6_000_000, INFINITE);
+        assert!(c.blink(6_000_000, INFINITE).is_some());
+        assert_eq!(c.due(), None);
+        assert!(c.hide(None).is_ok());
+        c.interval_changed(8_000_000, 530);
         assert_eq!(c.due(), None);
     }
 

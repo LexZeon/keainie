@@ -76,7 +76,7 @@ pub fn place(from: Option<&From>, base: &Path, c: &Path, verbose: bool) {
     match place_all(from, base, &into, &list, &print) {
         Ok(count) if verbose => eprintln!("底座：摆好了 Microsoft.NET（{count} 个文件）"),
         Ok(_) => {}
-        Err(e) => eprintln!("底座：C:\\Windows\\Microsoft.NET 没摆成（{e}）：装软件时要找 .NET 小工具的会找不到"),
+        Err(e) => diagnostic!("底座：C:\\Windows\\Microsoft.NET 没摆成（{e}）：装软件时要找 .NET 小工具的会找不到"),
     }
 }
 

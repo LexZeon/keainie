@@ -37,7 +37,7 @@ pub(super) fn is_known(message: u32, wparam: u64) -> bool {
 }
 
 pub(super) fn is_temporary(lparam: u64) -> bool {
-    base_nt::wow::is_on() && lparam > u64::from(u32::MAX)
+    lparam > u64::from(u32::MAX) && base_nt::wow::is_on()
 }
 
 /// 64 位的结构有多大（文档各消息指着的结构）；0 是没做的
@@ -70,7 +70,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         how: How,
         me: u64,
     ) -> Letter {
-        let packed = self.narrow_packed(message, wparam, lparam, ansi);
+        // wparams.c 的 broadcast_notify_1a、1b：返回后才调用，不能留下发送方或跨进程参数块里的指针。
+        let mut packed = Vec::new();
+        if how == How::Notify && matches!(message, 0x1a | 0x1b) && lparam != 0 {
+            self.append_text(&mut packed, lparam, ansi);
+        } else {
+            packed = self.narrow_packed(message, wparam, lparam, ansi);
+        }
         let there = super::abroad::sent(message, wparam);
         Letter::new(hwnd, message, there, lparam, &packed, ansi, how, me)
     }
@@ -132,7 +138,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let step = if ansi { 1 } else { 2 };
         let mut letter = [0u8; 2];
         for i in 0..LONGEST {
-            if !self.memory.read(at + (i * step) as u64, &mut letter[..step]) || letter[..step] == [0u8; 2][..step] {
+            if !self.memory.read(at.saturating_add((i * step) as u64), &mut letter[..step])
+                || letter[..step] == [0u8; 2][..step]
+            {
                 break;
             }
             packed.extend(&letter[..step]);

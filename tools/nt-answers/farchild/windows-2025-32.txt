@@ -1,0 +1,136 @@
+ready/main A.NCCREATE A.CREATE A.size A.MOVE A.show A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED B.NCCREATE B.CREATE B.size B.MOVE B.show B.WINDOWPOSCHANGING B.WINDOWPOSCHANGING A.KILLFOCUS B.SETFOCUS B.ERASEBKGND B.WINDOWPOSCHANGED S.NCCREATE S.CREATE S.size S.MOVE A.notify-create S.show S.WINDOWPOSCHANGING S.ERASEBKGND S.WINDOWPOSCHANGED B.PAINT A.PAINT S.PAINT 
+ready/helper -
+create created=1 error=0
+create/main A.notify-create 
+create/helper C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+created/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=80,80,240,180
+created/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=80,80,240,180
+created/helper-tree/main -
+created/helper-tree/helper -
+green/main S.WINDOWPOSCHANGING 
+green/helper -
+clip/pixels 00ff00 ff0000 ff0000
+over/main -
+over/helper -
+no-siblings/pixels 00ff00 00ff00 ff0000
+no-children/pixels 0000ff 0000ff 0000ff
+click sent=2
+click/main A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED B.KILLFOCUS A.SETFOCUS A.notify-click A.MOUSEACTIVATE 
+click/helper C.MOUSEACTIVATE C.LBUTTONDOWN C.LBUTTONUP 
+click/input ok=1 focus=A A=1,A,A C=1,A,A
+focus ok=1 focus=C A=1,C,A C=1,C,A
+focus/main A.KILLFOCUS 
+focus/helper C.SETFOCUS 
+detach-input ok=1 focus=C A=1,-,A C=1,C,-
+detach-input/main -
+detach-input/helper -
+attach-input ok=1 focus=C A=1,C,A C=1,C,A
+attach-input/main -
+attach-input/helper -
+detach-again ok=1 focus=C A=1,-,A C=1,C,-
+detach-again/main -
+detach-again/helper -
+busy/before-pump completed=1
+busy move=1 at=85,85
+busy/main A.PAINT A.ERASEBKGND 
+busy/helper C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE 
+move/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=125,125,285,225
+move/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=125,125,285,225
+move/helper-tree/main A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED A.MOVE 
+move/helper-tree/helper -
+resize/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=125,125,285,225
+resize/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=125,125,285,225
+resize/helper-tree/main A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED A.size 
+resize/helper-tree/helper -
+hide/main-tree live=1 visible=0 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=? rect=125,125,285,225
+hide/helper-tree live=1 visible=0 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=? rect=125,125,285,225
+hide/helper-tree/main A.hide A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED B.WINDOWPOSCHANGING B.WINDOWPOSCHANGED B.SETFOCUS 
+hide/helper-tree/helper -
+show/main A.show A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING B.KILLFOCUS A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED A.PAINT S.PAINT S.ERASEBKGND 
+show/helper C.PAINT C.ERASEBKGND 
+minimize/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=- rect=-31975,-31975,-31815,-31875
+minimize/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=- rect=-31975,-31975,-31815,-31875
+minimize/helper-tree/main A.KILLFOCUS A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED A.MOVE A.min B.WINDOWPOSCHANGING B.SETFOCUS 
+minimize/helper-tree/helper -
+restore/main A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING B.KILLFOCUS A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED A.MOVE A.size A.PAINT S.PAINT S.ERASEBKGND 
+restore/helper C.PAINT C.ERASEBKGND 
+change old=A error=0 parent=B
+change/main A.KILLFOCUS A.PAINT A.ERASEBKGND S.PAINT S.ERASEBKGND B.PAINT 
+change/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+changed/main-tree live=1 visible=1 parent=B ancestor=B root=B A.child=0 B.child=1 A.enum=S A.first=S prev=- next=- hit=A rect=505,85,665,185
+changed/helper-tree live=1 visible=1 parent=B ancestor=B root=B A.child=0 B.child=1 A.enum=S A.first=S prev=- next=- hit=A rect=505,85,665,185
+changed/helper-tree/main -
+changed/helper-tree/helper -
+drop old=B error=0 parent=-
+drop/main B.PAINT B.ERASEBKGND B.WINDOWPOSCHANGING B.WINDOWPOSCHANGED B.SETFOCUS B.KILLFOCUS B.SETFOCUS 
+drop/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.KILLFOCUS C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+dropped/main-tree live=1 visible=1 parent=- ancestor=desktop root=C A.child=0 B.child=0 A.enum=S A.first=S prev=? next=? hit=A rect=25,25,185,125
+dropped/helper-tree live=1 visible=1 parent=- ancestor=desktop root=C A.child=0 B.child=0 A.enum=S A.first=S prev=? next=? hit=A rect=25,25,185,125
+dropped/helper-tree/main -
+dropped/helper-tree/helper -
+hang old=desktop error=0 parent=A
+hang/main A.PAINT A.ERASEBKGND S.PAINT 
+hang/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE C.show C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.PAINT C.ERASEBKGND 
+hung/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=CS A.first=C prev=- next=S hit=C rect=125,125,285,225
+hung/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=CS A.first=C prev=- next=S hit=C rect=125,125,285,225
+hung/helper-tree/main -
+hung/helper-tree/helper -
+destroy destroyed=1
+destroy/main A.notify-destroy A.PAINT A.ERASEBKGND S.PAINT S.ERASEBKGND 
+destroy/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.DESTROY C.NCDESTROY 
+recreate created=1 error=0
+recreate/main A.notify-create A.PAINT A.ERASEBKGND 
+recreate/helper C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.PAINT C.ERASEBKGND 
+close/main-tree live=1 visible=0 parent=A ancestor=A root=A A.child=0 B.child=0 A.enum= A.first=- prev=- next=- hit=? rect=120,120,280,220
+close/helper-tree live=0 visible=0 parent=- ancestor=- root=- A.child=0 B.child=0 A.enum= A.first=- prev=- next=- hit=? rect=0,0,0,0
+close/helper-tree/main A.CLOSE A.WINDOWPOSCHANGING A.WINDOWPOSCHANGED A.DESTROY S.DESTROY S.NCDESTROY A.NCDESTROY 
+close/helper-tree/helper C.DESTROY C.NCDESTROY 
+ordinary/top created=1 error=0
+ordinary/top/main B.KILLFOCUS 
+ordinary/top/helper C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.WINDOWPOSCHANGING C.SETFOCUS C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+ordinary/change old=desktop error=0 parent=B
+ordinary/change/main -
+ordinary/change/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+ordinary/kill-child/main B.PAINT B.ERASEBKGND 
+ordinary/kill-child/helper -
+ordinary/kill-child B.live=1 C.live=0 B.first=-
+ready/main A.NCCREATE A.CREATE A.size A.MOVE A.show A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED B.NCCREATE B.CREATE B.size B.MOVE B.show B.WINDOWPOSCHANGING B.WINDOWPOSCHANGING A.KILLFOCUS B.SETFOCUS B.ERASEBKGND B.WINDOWPOSCHANGED S.NCCREATE S.CREATE S.size S.MOVE A.notify-create S.show S.WINDOWPOSCHANGING S.ERASEBKGND S.WINDOWPOSCHANGED B.PAINT A.PAINT S.PAINT 
+ready/helper -
+dpi/top created=1 error=0
+dpi/top/main B.KILLFOCUS 
+dpi/top/helper C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.WINDOWPOSCHANGING C.SETFOCUS C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+dpi/before thread=0 A=2/96 C=0/96
+dpi/before/main -
+dpi/before/helper -
+dpi/hang old=desktop error=0 parent=A
+dpi/hang/main -
+dpi/hang/helper C.hide C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.WINDOWPOSCHANGING C.WINDOWPOSCHANGED C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+dpi/after thread=2 A=2/96 C=2/96
+dpi/after/main -
+dpi/after/helper -
+kill-child/main A.PAINT A.ERASEBKGND S.PAINT S.ERASEBKGND 
+kill-child/helper -
+kill-child A.live=1 C.live=0 A.first=S
+ready/main -
+ready/helper A.NCCREATE A.CREATE A.size A.MOVE A.show A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED B.NCCREATE B.CREATE B.size B.MOVE B.show B.WINDOWPOSCHANGING B.WINDOWPOSCHANGING A.KILLFOCUS B.SETFOCUS B.ERASEBKGND B.WINDOWPOSCHANGED S.NCCREATE S.CREATE S.size S.MOVE A.notify-create S.show S.WINDOWPOSCHANGING S.ERASEBKGND S.WINDOWPOSCHANGED B.PAINT A.PAINT S.PAINT 
+reverse created=1
+reverse/main C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+reverse/helper A.notify-create 
+kill-parent/main C.NCDESTROY 
+kill-parent/helper -
+kill-parent live=0 C.live=0 parent=- visible=0
+ready/main A.NCCREATE A.CREATE A.size A.MOVE A.show A.WINDOWPOSCHANGING A.WINDOWPOSCHANGING A.SETFOCUS A.ERASEBKGND A.WINDOWPOSCHANGED B.NCCREATE B.CREATE B.size B.MOVE B.show B.WINDOWPOSCHANGING B.WINDOWPOSCHANGING A.KILLFOCUS B.SETFOCUS B.ERASEBKGND B.WINDOWPOSCHANGED S.NCCREATE S.CREATE S.size S.MOVE A.notify-create S.show S.WINDOWPOSCHANGING S.ERASEBKGND S.WINDOWPOSCHANGED B.PAINT A.PAINT S.PAINT 
+ready/helper -
+dpi/before-create thread=0 A=2/96 C=-1/0
+dpi/before-create/main -
+dpi/before-create/helper -
+dpi/create created=1 error=0
+dpi/create/main A.notify-create 
+dpi/create/helper ?.WINDOWPOSCHANGING ?.WINDOWPOSCHANGED C.NCCREATE C.CREATE C.size C.MOVE C.show C.WINDOWPOSCHANGING C.ERASEBKGND C.WINDOWPOSCHANGED C.PAINT 
+dpi/after-create thread=2 A=2/96 C=2/96
+dpi/after-create/main -
+dpi/after-create/helper -
+dpi/created/main-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=80,80,240,180
+dpi/created/helper-tree live=1 visible=1 parent=A ancestor=A root=A A.child=1 B.child=0 A.enum=SC A.first=S prev=S next=- hit=C rect=80,80,240,180
+dpi/created/helper-tree/main -
+dpi/created/helper-tree/helper -

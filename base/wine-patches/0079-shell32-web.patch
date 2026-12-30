@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 打开网页交给 Mac 的默认浏览器
+
+文档「ShellExecuteExW」「SHELLEXECUTEINFOW」「NSWorkspace.openURL:」。
+只对普通的默认打开和 open 生效，不接管指定类、对象标识、提权或其他协议。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -1781,4 +1781,17 @@
+     sei->hProcess = sei_tmp.hProcess = NULL;
++    /* 和 0078 一样是底座进程内的同步请求。直接给原网址，不拼命令行。 */
++    if (!(sei_tmp.fMask & (SEE_MASK_IDLIST | SEE_MASK_CLASSKEY | SEE_MASK_INVOKEIDLIST)) &&
++        sei_tmp.lpFile && (!sei_tmp.lpVerb || !*sei_tmp.lpVerb || !lstrcmpiW( sei_tmp.lpVerb, L"open" )) &&
++        (!_wcsnicmp( sei_tmp.lpFile, L"http://", 7 ) || !_wcsnicmp( sei_tmp.lpFile, L"https://", 8 )))
++    {
++        struct { DWORD count, opened; ULONGLONG url; } req = { lstrlenW( sei_tmp.lpFile ), 0, (ULONG_PTR)sei_tmp.lpFile };
++        if (PostMessageW( 0, 0x4b55524c, (WPARAM)&req, sizeof(req) ) && req.opened)
++        {
++            sei->hInstApp = (HINSTANCE)33;
++            return TRUE;
++        }
++    }
++
+
+     /* make copies of all path/command strings */
+     if (!sei_tmp.lpFile)

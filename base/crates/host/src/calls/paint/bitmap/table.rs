@@ -38,6 +38,59 @@ impl Target {
     }
 }
 
+/// Window/dibpal_*：按颜色画时只给改过的点找最近色，其余点保留原号码，
+/// 即使表里还有相同的颜色。这里用的是快照，读写程序内存都在 edit 里做。
+pub(super) fn edit_colors(table: &[u32], surface: &mut Surface, at: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+    let color = |number: u32| table.get(number as usize).copied().unwrap_or(0);
+    let mut numbers = std::mem::take(&mut surface.pixels);
+    surface.pixels = numbers.iter().map(|&n| color(n)).collect();
+    f(surface, at);
+    let mut matcher = Matcher::new(table);
+    for (was, now) in numbers.iter_mut().zip(&surface.pixels) {
+        if now & 0x00ff_ffff != color(*was) {
+            *was = matcher.index(*now);
+        }
+    }
+    surface.pixels = numbers;
+}
+
+/// 文档「BitBlt」「Clipping Regions」、Window/stretch_rop、dibdraw_tile_*：
+/// 取来源期间缩窗，原来在画布里的矩形只会少右边和下边。
+/// 来源行距和画刷原点不变。来源本来就不够的仍不画。
+fn brush_after_shrink(s: &mut Surface, at: Rect, source: &[u32], brush: &Brush, from: (i32, i32), rop: u8) {
+    let have = intersect(&at, &s.bounds());
+    if is_empty(&have) || have == at || have.left != at.left || have.top != at.top {
+        return;
+    }
+    if !uses_source(rop) {
+        s.brush(have, &[], brush, from, rop);
+        return;
+    }
+    let stride = at.width() as usize;
+    if source.len() < stride * at.height() as usize {
+        return;
+    }
+    if rop == stretch::SRC_COPY {
+        s.paste(have, source, stride);
+    } else if have.right == at.right {
+        s.brush(have, source, brush, from, rop);
+    } else {
+        // Window/dibdraw_tile_*：和整块画时一样，先取图案里的起始行再逐行推进。
+        // 直接拿设备坐标逐行减去很远的原点，途中跨过 i32 边界会跳到别的行。
+        let first = match brush {
+            Brush::Tiled(tile, _, top) if tile.height > 0 => {
+                top.wrapping_add(from.1.wrapping_sub(*top).rem_euclid(tile.height))
+            }
+            _ => from.1,
+        };
+        for (y, row) in (have.top..have.bottom).zip(source.chunks_exact(stride)) {
+            let line = Rect { top: y, bottom: y + 1, ..have };
+            let origin = (from.0, first.wrapping_add(y - have.top));
+            s.brush(line, row, brush, origin, rop);
+        }
+    }
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 那块像素的颜色表；没有颜色表的（底座存的位图、16 位以上的、窗口）答 None
     pub(in crate::calls::paint) fn table_of(&self, target: &Target) -> Option<Table> {
@@ -88,14 +141,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `r` 的号码放进 `out`（先清空），一行行从上往下
-    fn numbers(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
+    fn numbers(&self, live: &LiveDib<'_>, r: Rect, out: &mut Vec<u32>) {
+        let dib = live.dib;
         out.clear();
         let width = r.width().max(0) as usize;
         let (from, bytes, skip) = dib::bytes_of(dib.bpp, r.left.max(0) as usize, width);
         out.reserve(width * r.height().max(0) as usize);
         let mut line = vec![0u8; bytes];
         for row in r.top..r.bottom {
-            if !self.memory.read(Self::dib_at(dib, row, 0) + from as u64, &mut line) {
+            if !self.memory.read(live.at(row, 0) + from as u64, &mut line) {
                 line.fill(0);
             }
             if dib.bpp == 8 {
@@ -107,12 +161,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 号码写回 `r`，一行行从上往下；一个字节里别的像素照内存里现在的
-    pub(super) fn put_numbers(&self, dib: &Dib, r: Rect, numbers: &[u32]) {
+    pub(super) fn put_numbers(&self, live: &LiveDib<'_>, r: Rect, numbers: &[u32]) {
+        let dib = live.dib;
         let width = r.width().max(0) as usize;
         let (from, bytes, skip) = dib::bytes_of(dib.bpp, r.left.max(0) as usize, width);
         let mut line = vec![0u8; bytes];
         for (n, row) in (r.top..r.bottom).enumerate() {
-            let at = Self::dib_at(dib, row, 0) + from as u64;
+            let at = live.at(row, 0) + from as u64;
             let fresh = &numbers[n * width..n * width + width];
             if dib.bpp == 8 {
                 line.iter_mut().zip(fresh).for_each(|(b, &number)| *b = number as u8);
@@ -128,39 +183,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `r` 的像素放进 `out`（先清空）：颜色，或者号码
-    pub(super) fn table_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
-        self.numbers(dib, r, out);
+    pub(super) fn table_read(&self, live: &LiveDib<'_>, r: Rect, out: &mut Vec<u32>) {
+        let dib = live.dib;
+        self.numbers(live, r, out);
         if dib.by_number {
             return;
         }
         if let Some(table) = self.table_of(&Target::Dib(*dib)) {
             out.iter_mut().for_each(|p| *p = table.get(*p as usize).copied().unwrap_or(0));
         }
-    }
-
-    /// 在 `r` 上画：`f` 看到的是颜色（没碰的像素号码不变）；`by_number` 的看到的是号码
-    pub(super) fn table_edit(&self, dib: &Dib, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
-        let mut before = Vec::new();
-        self.numbers(dib, r, &mut before);
-        let at = Rect { left: 0, top: 0, right: r.width(), bottom: r.height() };
-        let surface_of = |pixels| Surface { width: r.width(), height: r.height(), pixels, dirty: Rect::default() };
-        if dib.by_number {
-            let mut surface = surface_of(before);
-            f(&mut surface, at);
-            self.put_numbers(dib, r, &surface.pixels);
-            return;
-        }
-        let Some(table) = self.table_of(&Target::Dib(*dib)) else { return };
-        let color = |number: u32| table.get(number as usize).copied().unwrap_or(0);
-        let mut surface = surface_of(before.iter().map(|&n| color(n)).collect());
-        f(&mut surface, at);
-        let mut matcher = Matcher::new(&table);
-        for (was, now) in before.iter_mut().zip(&surface.pixels) {
-            if now & 0x00ff_ffff != color(*was) {
-                *was = matcher.index(*now);
-            }
-        }
-        self.put_numbers(dib, r, &before);
     }
 
     /// `from` 的像素拷到 `target` 上可以直接拷号码：两张的位数、颜色表都一样
@@ -196,8 +227,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         rop: u8,
     ) {
         let Some(table) = self.table_of(&target) else {
+            // Window/memdc_blt、draw_alpha_image：SRCCOPY 连最高字节一起覆盖。来源已读成快照，
+            // 自拷也一样。复杂裁剪仍要保留区域外的旧点，来源不足仍由 Surface::blt 判定。
+            if let (Target::Dib(dib), 0xcc) = (target, rop) {
+                if dib.standard32()
+                    && !is_empty(&r)
+                    && source.len() >= r.width() as usize * r.height() as usize
+                    && self.mask_of_dc(dst, r).is_none()
+                {
+                    let Some(live) = self.paint.dib_lives.access(&dib) else { return };
+                    return self.dib_write(&live, r, source);
+                }
+            }
             self.edit_clipped(dst, target, r, |s, at| {
-                s.brush(at, source, brush, from, rop);
+                if !s.brush(at, source, brush, from, rop) && matches!(target, Target::Canvas(_)) {
+                    brush_after_shrink(s, at, source, brush, from, rop);
+                }
             });
             return;
         };
@@ -239,5 +284,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         fresh[start..end].copy_from_slice(&given);
         self.keep_table(dc.bitmap, std::sync::Arc::new(fresh));
         Status((end - start) as u32)
+    }
+}
+
+// 文档「Ternary Raster Operations」：缩窗后能看见的点，应与画完再裁一样。
+// 逐项比对来源、目标和图案的组合，连脏区和来源少一个点时不画也查。
+#[test]
+fn all_rops_after_shrink() {
+    let at = Rect { left: 1, top: 1, right: 7, bottom: 5 };
+    let source: Vec<_> = (1u32..=24).map(|i| i.wrapping_mul(0x8723_4579)).collect();
+    let tile = Tile { width: 2, height: 3, pixels: vec![7, 0x2233, 0x4455, 0x6677, 0x8899, 0xabcd], holes: false };
+    let tile = std::sync::Arc::new(tile);
+    for top in [2, i32::MIN + 2] {
+        let brush = Brush::Tiled(tile.clone(), 3, top);
+        let from = (1, 1);
+        for rop in 0..=u8::MAX {
+            let pixels = if uses_source(rop) { &source[..] } else { &[] };
+            let mut full = Surface::blank(8, 6, 0x12_3456);
+            assert!(full.brush(at, pixels, &brush, from, rop));
+            for (w, h) in [(6, 6), (8, 3), (4, 4), (1, 6)] {
+                let mut small = Surface::blank(w, h, 0x12_3456);
+                let have = intersect(&at, &small.bounds());
+                if uses_source(rop) {
+                    brush_after_shrink(&mut small, at, &source[..23], &brush, from, rop);
+                    assert_eq!(small.take_dirty(), None);
+                }
+                brush_after_shrink(&mut small, at, pixels, &brush, from, rop);
+                assert_eq!(small.pixels, full.read(small.bounds()), "{rop:02x} {w}×{h} 原点 {top}");
+                assert_eq!(small.take_dirty(), (!is_empty(&have)).then_some(have));
+            }
+        }
     }
 }

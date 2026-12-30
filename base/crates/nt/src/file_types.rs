@@ -3,9 +3,9 @@
 //! 再看这一类的动词和命令（文档「File Types」「Verbs and File Associations」）。没有这些，快捷方式开不了：
 //! 外壳照 `lnkfile` 的 `shellex\ContextMenuHandlers` 找谁会开它，找不到就答没有关联（1155）。
 //!
-//! 每一格照真 Windows Server 2025 的答案（`tools/nt-answers/filetypes.c`）。只收开得了的：命令要的程序运行时里有。
-//! 没收的：`runasuser`（要一个我们没有的 COM 类）、别的右键菜单、字体（`fontview.exe`）、`.msc`（`mmc.exe`）、
-//! 文件夹和磁盘那几类（交给资源管理器的 COM 类，不走命令）。网页、图片的类由运行时自己登记（`crate::registrar`）。
+//! 每一格照真 Windows Server 2025 的答案（`tools/nt-answers/filetypes.c`）。只登记运行时里有的程序能开的命令。
+//! 没收的：`runasuser`（要一个我们没有的 COM 类）、别的右键菜单、字体预览（`fontview.exe`）、控制台文档的打开命令（`mmc.exe`）、
+//! 文件夹和磁盘交给资源管理器的 COM 类。网页、图片的类由运行时自己登记（`crate::registrar`）。
 
 use crate::system_keys::Cell::{Bytes, Number, Path, Text};
 use crate::system_keys::Table;
@@ -13,6 +13,48 @@ use crate::system_keys::Table;
 /// `HKEY_LOCAL_MACHINE\SOFTWARE\Classes` 下面的（`HKEY_CLASSES_ROOT` 就是它，再盖上用户自己的，文档「HKEY_CLASSES_ROOT Key」）
 #[rustfmt::skip]
 pub(crate) const CLASSES: Table = &[
+    // filetypes.c 的 Folder、Directory、Drive、Unknown 和 *。只登记类型、标志和已有的 shell32 图标。
+    ("Folder", &[("", Text("Folder")), ("EditFlags", Bytes(&[0xd2, 3, 0, 0]))]),
+    (r"Folder\DefaultIcon", &[("", Path(r"%SystemRoot%\System32\shell32.dll,3"))]),
+    ("Directory", &[("", Text("File Folder")), ("EditFlags", Bytes(&[0xd2, 1, 0, 0])), ("AlwaysShowExt", Text(""))]),
+    (r"Directory\DefaultIcon", &[("", Path(r"%SystemRoot%\System32\shell32.dll,3"))]),
+    ("Drive", &[("", Text("Drive")), ("EditFlags", Bytes(&[0xd2, 1, 0, 0]))]),
+    (r"Drive\DefaultIcon", &[("", Path(r"%SystemRoot%\System32\shell32.dll,8"))]),
+    ("*", &[("AlwaysShowExt", Text(""))]),
+    ("AllFilesystemObjects", &[]),
+    ("Unknown", &[("AlwaysShowExt", Text(""))]),
+    (r"Unknown\DefaultIcon", &[("", Path(r"%SystemRoot%\System32\shell32.dll,0"))]),
+    (".scf", &[("", Text("SHCmdFile"))]),
+    ("SHCmdFile", &[("", Text("File Explorer Command")), ("NeverShowExt", Text(""))]),
+    // filetypes.c 的 Content Type、PerceivedType。让程序能按内容分类，不替换运行时的打开方式。
+    (".cat", &[("Content Type", Text("application/vnd.ms-pki.seccat"))]),
+    (".cer", &[("Content Type", Text("application/x-x509-ca-cert"))]),
+    (".library-ms", &[("Content Type", Text("application/windows-library+xml"))]),
+    (".cab", &[("PerceivedType", Text("compressed"))]),
+    (".zip", &[("PerceivedType", Text("compressed"))]),
+    (".rtf", &[("PerceivedType", Text("document"))]),
+    (".xml", &[("PerceivedType", Text("text"))]),
+    (".htm", &[("PerceivedType", Text("text"))]),
+    (".html", &[("PerceivedType", Text("text"))]),
+    (".bmp", &[("PerceivedType", Text("image"))]),
+    (".png", &[("PerceivedType", Text("image"))]),
+    (".jpg", &[("PerceivedType", Text("image"))]),
+    (".gif", &[("PerceivedType", Text("image"))]),
+    ("InternetShortcut", &[("EditFlags", Number(2))]),
+    // filetypes.c 的 default、EditFlags。只给出文件类型和显示名，缺的查看器、图标资源不登记。
+    (".fon", &[("", Text("fonfile"))]),
+    (".ttf", &[("", Text("ttffile"))]),
+    (".ttc", &[("", Text("ttcfile"))]),
+    (".otf", &[("", Text("otffile"))]),
+    (".msc", &[("", Text("MSCFile"))]),
+    (".theme", &[("", Text("themefile"))]),
+    ("fonfile", &[("", Text("Font file"))]),
+    ("ttffile", &[("", Text("TrueType Font file"))]),
+    ("ttcfile", &[("", Text("TrueType Collection Font file"))]),
+    ("otffile", &[("", Text("OpenType Font file"))]),
+    ("MSCFile", &[("", Text("Microsoft Common Console Document")), ("EditFlags", Number(0x100000))]),
+    (r"MSCFile\DefaultIcon", &[("", Text("%1"))]),
+    ("themefile", &[("", Text("Windows Theme File"))]),
     (".lnk", &[("", Text("lnkfile"))]),
     (".exe", &[("", Text("exefile")), ("Content Type", Text("application/x-msdownload"))]),
     (".com", &[("", Text("comfile"))]),

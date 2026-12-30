@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] user32: CloseWindow 最小化时保留活动窗口
+
+真 Windows 2025 的 Window/zn_closewindow 和 zn_showmin 完全一样：
+先拿走焦点，窗口仍活动，摆的标志是 8160。state_close_window 只有一扇窗也一样。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -490,7 +490,7 @@
+ BOOL WINAPI CloseWindow( HWND hwnd )
+ {
+     if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD) return FALSE;
+-    NtUserShowWindow( hwnd, SW_MINIMIZE );
++    NtUserShowWindow( hwnd, SW_SHOWMINIMIZED );
+     return TRUE;
+ }
+ 

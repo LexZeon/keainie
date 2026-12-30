@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] winsock: 未连接的流套接字收发立即报错
+
+依据微软 send、recv 文档。Mac 上这些请求可能永远等不到就绪，未绑定的数据报接收也应立即失败。
+
+License: LGPL-2.1-or-later
+---
+--- a/server/sock.c	2026-12-25 16:19:40
++++ b/server/sock.c	2026-12-25 16:19:40
+@@ -3987,12 +3987,25 @@
+                                      unsigned int attr, const struct security_descriptor *sd )
+ {
+     return create_named_object( root, &socket_device_ops, name, attr, sd );
++}
++
++/* Winsock 的 send、recv 文档：未连接的流套接字立即答 WSAENOTCONN，
++ * 未绑定的数据报套接字接收时答 WSAEINVAL。在 Mac 上等轮询可能一直等不到，
++ * 连接被拒后还可能误报对端已关闭。这里先按套接字状态判断，
++ * 不把这些请求排进等待队列。 */
++static unsigned int get_unconnected_status( const struct sock *sock, int receiving )
++{
++    if (sock->type == WS_SOCK_STREAM && (sock->state == SOCK_UNCONNECTED || sock->state == SOCK_LISTENING))
++        return STATUS_INVALID_CONNECTION;
++    if (receiving && sock->type == WS_SOCK_DGRAM && !sock->bound)
++        return STATUS_INVALID_PARAMETER;
++    return STATUS_SUCCESS;
+ }
+ 
+ DECL_HANDLER(recv_socket)
+ {
+     struct sock *sock = (struct sock *)get_handle_obj( current->process, req->async.handle, 0, &sock_ops );
+-    unsigned int status = STATUS_PENDING;
++    unsigned int status = STATUS_PENDING, unconnected;
+     timeout_t timeout = 0;
+     struct async *async;
+     struct fd *fd;
+@@ -4003,7 +4016,9 @@
+     if (!req->force_async && !sock->nonblocking && is_fd_overlapped( fd ))
+         timeout = (timeout_t)sock->rcvtimeo * -10000;
+ 
+-    if (sock->rd_shutdown)
++    if ((unconnected = get_unconnected_status( sock, 1 )))
++        status = unconnected;
++    else if (sock->rd_shutdown)
+         status = STATUS_PIPE_DISCONNECTED;
+     else if (sock->reset)
+         status = STATUS_CONNECTION_RESET;
+@@ -4079,7 +4094,7 @@
+ DECL_HANDLER(send_socket)
+ {
+     struct sock *sock = (struct sock *)get_handle_obj( current->process, req->async.handle, 0, &sock_ops );
+-    unsigned int status = STATUS_PENDING;
++    unsigned int status = STATUS_PENDING, unconnected;
+     timeout_t timeout = 0;
+     struct async *async;
+     struct fd *fd;
+@@ -4111,6 +4126,7 @@
+         timeout = (timeout_t)sock->sndtimeo * -10000;
+ 
+     if (bind_errno) status = sock_get_ntstatus( bind_errno );
++    else if ((unconnected = get_unconnected_status( sock, 0 ))) status = unconnected;
+     else if (sock->wr_shutdown) status = STATUS_PIPE_DISCONNECTED;
+     else if (!async_queue_has_waiting_asyncs( &sock->write_q ))
+     {

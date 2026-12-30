@@ -72,13 +72,36 @@ impl PaintOrder for Windows {
     }
 
     fn within(&self, hwnd: u32, parent: u32) -> bool {
-        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let found = Windows::find(&slots, u64::from(hwnd)).zip(Windows::find(&slots, u64::from(parent)));
-        found.is_some_and(|(at, parent)| at != parent && path(&slots, at).contains(&parent))
+        self.is_child(parent.into(), hwnd.into())
     }
 }
 
 impl Windows {
+    /// 真 Windows 2025 的 repaint.c Mix/78、161、175：藏起中层后，里面窗口的
+    /// GetUpdateRgn 也答空。Window/paint_hidden、defproc_setredraw：再显示时才记新的。
+    /// 在同一份窗口表里认父子和清更新区，免得换了父窗口以后清到别的分支。
+    /// 只走本进程的孩子，返回要从各自队列撤下的窗口（含只欠内部重画的）。
+    pub fn clear_hidden_updates(&self, hwnd: u32) -> Vec<(u64, u32)> {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cleared = Vec::new();
+        let Some(root) = Self::find(&slots, hwnd.into()) else { return cleared };
+        if slots[root].window.as_ref().is_some_and(|w| w.style & WS_VISIBLE != 0) {
+            return cleared;
+        }
+        // 不按层递归。同进程窗口每个只有一个父窗口，最多走表长这么多步。
+        let mut todo = vec![root];
+        for _ in 0..slots.len() {
+            let Some(at) = todo.pop() else { break };
+            let Some(slot) = slots.get_mut(at) else { continue };
+            let handle = slot.handle();
+            let Some(w) = slot.window.as_mut() else { continue };
+            w.update.clear();
+            cleared.push((w.thread, handle));
+            todo.extend(slot.kids.iter().map(|&kid| kid as usize));
+        }
+        cleared
+    }
+
     /// 带 WS_EX_TRANSPARENT 的 `hwnd` 要不要等：同一条线程的、在它底下、不带的兄弟还有要画的
     pub fn paints_later(&self, hwnd: u32) -> bool {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -112,9 +135,90 @@ mod tests {
         (windows, [p, s, u, t, b, k, i])
     }
 
+    /// 微软《PeekMessageW》《GetMessageW》按 IsChild 取子孙，不能动前面别家的消息。
+    /// 跟宿主一样先看，写完 MSG 再取，第二步没有窗口表。
+    #[test]
+    fn parent_filter_removes_only_the_seen_descendant() {
+        use crate::queue::{Event, Filter, Message, Queue, Window as Which};
+        let (windows, [p, s, _, _, b, k, ..]) = scene();
+        let popup = windows.add(Window { style: WS_POPUP, owner: b, ..plain() }).unwrap();
+        let mut q = Queue::default();
+        let msg = |hwnd, message| Message { hwnd, message, wparam: 1, lparam: 0, time: 0, pt: (0, 0) };
+        let any = Filter { window: Which::Any, first: 0, last: 0, kinds: 0 };
+        let branch = Filter { window: Which::Only(b), first: 0x8001, last: 0x8001, kinds: 0 };
+        for h in [0, p, s, popup] {
+            q.post(msg(h, 0x8001));
+        }
+        q.post(msg(b, 0x8002));
+        q.post(msg(k, 0x8001));
+        // 此时只有子窗的投递符合范围。跟 Events/when 一样，延后的事不能抢在投递之前。
+        q.push_event(Event::Reframe(p));
+        assert!(!q.has_due_in(Some(&branch), &windows));
+        assert_eq!(q.pop_event_in(Some(&branch), &windows), None);
+        q.post(msg(b, 0x8001));
+        for h in [k, b] {
+            let seen = msg(h, 0x8001);
+            assert_eq!(q.take_marked(branch, false, &windows), Some((seen, false)));
+            assert_eq!(q.remove_seen(branch, &seen, false), Some((seen, false)));
+        }
+        assert_eq!(q.take_marked(branch, true, &windows), None);
+        assert_eq!(q.pop_event_in(Some(&branch), &windows), Some(Event::Reframe(p)));
+        for h in [0, p, s, popup] {
+            assert_eq!(q.take(any, true), Some(msg(h, 0x8001)));
+        }
+        assert_eq!(q.take(any, true), Some(msg(b, 0x8002)));
+        assert_eq!(q.take(any, true), None);
+    }
+
+    /// 微软《PeekMessageW》《SetParent》：换父窗后再看，同一批投递按现在的父链筛。
+    #[test]
+    fn posted_filter_follows_reparented_subtree() {
+        use crate::queue::{Filter, Message, Queue, Window as Which};
+        let (windows, [p, s, _, _, b, k, ..]) = scene();
+        let mut q = Queue::default();
+        let branch = Filter { window: Which::Only(s), first: 0, last: 0, kinds: 0 };
+        let msg = |wparam| Message { hwnd: k, message: 0x8001, wparam, lparam: 0, time: 0, pt: (0, 0) };
+        for i in 0..32 {
+            q.post(msg(i));
+        }
+        assert_eq!(q.take_marked(branch, false, &windows), None);
+        assert_eq!(windows.set_parent(b.into(), s), Some(p));
+        assert_eq!(q.take_marked(branch, false, &windows), Some((msg(0), false)));
+        assert_eq!(q.remove_seen(branch, &msg(0), false), Some((msg(0), false)));
+        assert_eq!(windows.set_parent(b.into(), p), Some(s));
+        assert_eq!(q.take_marked(branch, true, &windows), None);
+        assert_eq!(q.take_marked(Filter { window: Which::Only(p), ..branch }, true, &windows), Some((msg(1), false)));
+    }
+
+    /// 文档《GetMessageW》：按父窗等按键、鼠标或 WM_TIMER，孙窗也在范围里。
+    #[test]
+    fn parent_filter_takes_grandchild_input_and_timer() {
+        use crate::queue::{Filter, Message, Now, Queue, Window as Which, WM_TIMER};
+        let (windows, [p, _, _, _, _, k, ..]) = scene();
+        let outside = windows.add(plain()).unwrap();
+        let mut q = Queue::default();
+        let all = Filter { window: Which::Only(p), first: 0, last: 0, kinds: 0 };
+        for (message, key) in [(0x100, 0x41), (0x201, 1)] {
+            let input = |hwnd| Message { hwnd, message, wparam: key, lparam: 0, time: 0, pt: (0, 0) };
+            q.post_input(input(outside), key as u8);
+            q.post_input(input(k), key as u8);
+            let seen = input(k);
+            assert_eq!(q.take_marked(all, false, &windows), Some((seen, true)));
+            assert_eq!(q.remove_seen(all, &seen, true), Some((seen, true)));
+            assert_eq!(q.take(Filter { window: Which::Any, ..all }, true), Some(input(outside)));
+        }
+        q.set_timer(outside, 1, 10, 0);
+        q.set_timer(k, 2, 30, 0);
+        q.set_timer(p, 3, 60, 0);
+        let timer = Filter { first: WM_TIMER, last: WM_TIMER, ..all };
+        assert_eq!(q.due_for_message(timer, &windows), Some(300_000));
+        q.tick(Now { at: 300_000, ..Now::default() });
+        assert_eq!(q.take_marked(timer, true, &windows).map(|(m, _)| m.hwnd), Some(k));
+    }
+
     #[test]
     fn internal_paint_is_consumed_once_seen() {
-        use crate::queue::{Filter, Queue, Seen, Window as Which};
+        use crate::queue::{Filter, Queue, Window as Which};
         let (windows, [p, ..]) = scene();
         let any = Filter { window: Which::Any, first: 0, last: 0, kinds: 0 };
         let mut queue = Queue::default();
@@ -126,7 +230,7 @@ mod tests {
             queue.set_paint(p, true);
             let (seen, _) = queue.take_marked(any, false, &windows).unwrap();
             assert_eq!(seen.hwnd, p);
-            assert!(queue.take_marked(any, true, &Seen(&seen)).is_none());
+            assert!(queue.remove_seen(any, &seen, false).is_none());
             assert_eq!(windows.with(u64::from(p), |w| w.update.internal), Some(false));
             assert_eq!(queue.take_marked(any, true, &windows).is_some(), frame);
         }
@@ -135,7 +239,7 @@ mod tests {
     /// 看到一扇的内部重画、接着取它：别的窗口的、后面的定时器都还在（movepaint.c 的 `internal_plain_near`）
     #[test]
     fn taking_what_was_seen_leaves_the_rest() {
-        use crate::queue::{Filter, Queue, Seen, Window as Which};
+        use crate::queue::{Filter, Queue, Window as Which};
         let (windows, [p, s, u, ..]) = scene();
         let any = Filter { window: Which::Any, first: 0, last: 0, kinds: 0 };
         let mut queue = Queue::default();
@@ -145,10 +249,46 @@ mod tests {
         }
         let mut got = Vec::new();
         while let Some((seen, _)) = queue.take_marked(any, false, &windows) {
-            queue.take_marked(any, true, &Seen(&seen));
+            queue.remove_seen(any, &seen, false);
             got.push(seen.hwnd);
         }
         assert_eq!(got, [p, s, u]);
+    }
+
+    /// Mix/78、161、175：只撤掉藏起来的这支。另一线程的孩子仍在自己的队列，
+    /// 已经换到外面的、复用了旧格子的窗口都不能跟着清。
+    #[test]
+    fn hidden_branch_only_clears_current_children() -> Result<(), &'static str> {
+        let (windows, [p, s, _, t, b, k, i]) = scene();
+        let mark = |h: u32| {
+            windows.with(h.into(), |w| {
+                w.off_card().update.internal = true;
+                w.off_card().update.owe_whole_frame();
+            })
+        };
+        let pending = |h: u32| windows.with(h.into(), |w| w.update.pending());
+        for h in [p, s, t, b, k, i] {
+            mark(h);
+        }
+        assert!(windows.clear_hidden_updates(b).is_empty());
+        windows.set_parent(i.into(), b);
+        windows.set_parent(k.into(), t);
+        windows.with(i.into(), |w| w.thread = 77);
+        let thread = windows
+            .with(b.into(), |w| {
+                w.style &= !WS_VISIBLE;
+                w.thread
+            })
+            .ok_or("没有中层窗口")?;
+        assert_eq!(windows.clear_hidden_updates(b), [(thread, b), (77, i)]);
+        assert_eq!([b, i].map(pending), [Some(false); 2]);
+        assert_eq!([p, s, t, k].map(pending), [Some(true); 4]);
+        windows.remove(i.into());
+        let new = windows.add(Window { parent: b, style: WS_CHILD, ..plain() }).ok_or("没有新窗口")?;
+        mark(new);
+        assert!(windows.clear_hidden_updates(i).is_empty());
+        assert_eq!(pending(new), Some(true));
+        Ok(())
     }
 
     /// 照次序一个个画完

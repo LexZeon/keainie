@@ -1,0 +1,14 @@
+From: Keainie contributors
+Subject: [PATCH] start: 没有新进程就不用等
+
+ADR 0349，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/programs/start/start.c
++++ b/programs/start/start.c
+@@ -641,3 +641,4 @@
+ done:
+-	if (opts.sei.fMask & SEE_MASK_NOCLOSEPROCESS) {
++	/* 微软 SHELLEXECUTEINFOW：成功也可能没有新进程，/wait 只等真句柄。 */
++	if ((opts.sei.fMask & SEE_MASK_NOCLOSEPROCESS) && opts.sei.hProcess) {
+ 		DWORD exitcode;

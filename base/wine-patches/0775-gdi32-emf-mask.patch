@@ -1,0 +1,134 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 回放图元文件时按原始位读取单色掩码
+
+依据和复测见 docs/research/print-mask.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/enhmetafile.c
++++ b/dlls/gdi32/enhmetafile.c
+@@ -777,6 +777,38 @@
+     return handletable->objectHandle[i];
+ }
+ 
++/* 微软 [MS-EMF] EMR_MASKBLT、EMR_PLGBLT 和真机 Window/dibdraw_mask_*：
++ * 掩码用位值，与色表无关。DIB_PAL_INDICES 可以根本没有色表，不能让
++ * SetDIBits 按颜色重映射。CreateDIBSection 保留原行方向和双字边界。 */
++static BOOL emf_mask( const ENHMETARECORD *record, DWORD header, DWORD bmi, DWORD info,
++                      DWORD offset, DWORD length, HBITMAP *result )
++{
++    struct { BITMAPINFOHEADER h; RGBQUAD colors[2]; } mono = {0};
++    const BYTE *data = (const BYTE *)record;
++    ULONGLONG size;
++    void *bits;
++
++    *result = NULL;
++    if (!info && !length) return TRUE;
++    if (bmi < header || bmi > record->nSize || info < sizeof(mono.h) || info > record->nSize - bmi ||
++        offset < header || offset > record->nSize || length > record->nSize - offset ||
++        (offset < bmi + info && bmi < offset + length)) return FALSE;
++    memcpy( &mono.h, data + bmi, sizeof(mono.h) );
++    if (mono.h.biSize < sizeof(mono.h) || mono.h.biSize > info || mono.h.biPlanes != 1 ||
++        mono.h.biBitCount != 1 || mono.h.biCompression != BI_RGB ||
++        mono.h.biWidth <= 0 || !mono.h.biHeight) return FALSE;
++    size = ((mono.h.biWidth + 31ull) / 32) * 4 * llabs( (LONGLONG)mono.h.biHeight );
++    if (size > length) return FALSE;
++    mono.h.biSize = sizeof(mono.h);
++    mono.h.biSizeImage = size;
++    mono.h.biClrUsed = mono.h.biClrImportant = 2;
++    mono.colors[1].rgbRed = mono.colors[1].rgbGreen = mono.colors[1].rgbBlue = 255;
++    if (!(*result = CreateDIBSection( NULL, (BITMAPINFO *)&mono, DIB_RGB_COLORS, &bits, NULL, 0 )))
++        return FALSE;
++    memcpy( bits, data + offset, size );
++    return TRUE;
++}
++
+ /*****************************************************************************
+  *           PlayEnhMetaFileRecord  (GDI32.@)
+  *
+@@ -2016,11 +2048,19 @@
+     case EMR_MASKBLT:
+     {
+ 	const EMRMASKBLT *pMaskBlt = (const EMRMASKBLT *)mr;
+-	HDC hdcSrc = NtGdiCreateCompatibleDC( hdc );
++	HDC hdcSrc;
+ 	HBRUSH hBrush, hBrushOld;
+ 	HBITMAP hBmp, hBmpOld, hBmpMask;
+ 	const BITMAPINFO *pbi;
+ 
++        if (mr->nSize < sizeof(*pMaskBlt) ||
++            !emf_mask( mr, sizeof(*pMaskBlt), pMaskBlt->offBmiMask, pMaskBlt->cbBmiMask,
++                       pMaskBlt->offBitsMask, pMaskBlt->cbBitsMask, &hBmpMask )) return FALSE;
++        if (!(hdcSrc = NtGdiCreateCompatibleDC( hdc )))
++        {
++            if (hBmpMask) DeleteObject( hBmpMask );
++            return FALSE;
++        }
+         SetGraphicsMode(hdcSrc, GM_ADVANCED);
+ 	SetWorldTransform(hdcSrc, &pMaskBlt->xformSrc);
+ 
+@@ -2031,12 +2071,6 @@
+ 	       pMaskBlt->rclBounds.bottom - pMaskBlt->rclBounds.top, PATCOPY);
+ 	SelectObject(hdcSrc, hBrushOld);
+ 	DeleteObject(hBrush);
+-
+-	pbi = (const BITMAPINFO *)((const BYTE *)mr + pMaskBlt->offBmiMask);
+-	hBmpMask = CreateBitmap(pbi->bmiHeader.biWidth, pbi->bmiHeader.biHeight,
+-	             1, 1, NULL);
+-	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
+-	  (const BYTE *)mr + pMaskBlt->offBitsMask, pbi, pMaskBlt->iUsageMask);
+ 
+ 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pMaskBlt->offBmiSrc);
+ 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
+@@ -2056,7 +2090,7 @@
+ 	        pMaskBlt->dwRop);
+ 	SelectObject(hdcSrc, hBmpOld);
+ 	DeleteObject(hBmp);
+-	DeleteObject(hBmpMask);
++	if (hBmpMask) DeleteObject(hBmpMask);
+ 	DeleteDC(hdcSrc);
+ 	break;
+     }
+@@ -2064,12 +2098,20 @@
+     case EMR_PLGBLT:
+     {
+ 	const EMRPLGBLT *pPlgBlt = (const EMRPLGBLT *)mr;
+-	HDC hdcSrc = NtGdiCreateCompatibleDC( hdc );
++	HDC hdcSrc;
+ 	HBRUSH hBrush, hBrushOld;
+ 	HBITMAP hBmp, hBmpOld, hBmpMask;
+ 	const BITMAPINFO *pbi;
+ 	POINT pts[3];
+ 
++        if (mr->nSize < sizeof(*pPlgBlt) ||
++            !emf_mask( mr, sizeof(*pPlgBlt), pPlgBlt->offBmiMask, pPlgBlt->cbBmiMask,
++                       pPlgBlt->offBitsMask, pPlgBlt->cbBitsMask, &hBmpMask )) return FALSE;
++        if (!(hdcSrc = NtGdiCreateCompatibleDC( hdc )))
++        {
++            if (hBmpMask) DeleteObject( hBmpMask );
++            return FALSE;
++        }
+         SetGraphicsMode(hdcSrc, GM_ADVANCED);
+ 	SetWorldTransform(hdcSrc, &pPlgBlt->xformSrc);
+ 
+@@ -2084,12 +2126,6 @@
+ 	       pPlgBlt->rclBounds.bottom - pPlgBlt->rclBounds.top, PATCOPY);
+ 	SelectObject(hdcSrc, hBrushOld);
+ 	DeleteObject(hBrush);
+-
+-	pbi = (const BITMAPINFO *)((const BYTE *)mr + pPlgBlt->offBmiMask);
+-	hBmpMask = CreateBitmap(pbi->bmiHeader.biWidth, pbi->bmiHeader.biHeight,
+-	             1, 1, NULL);
+-	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
+-	  (const BYTE *)mr + pPlgBlt->offBitsMask, pbi, pPlgBlt->iUsageMask);
+ 
+ 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pPlgBlt->offBmiSrc);
+ 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
+@@ -2107,7 +2143,7 @@
+ 	       pPlgBlt->yMask);
+ 	SelectObject(hdcSrc, hBmpOld);
+ 	DeleteObject(hBmp);
+-	DeleteObject(hBmpMask);
++	if (hBmpMask) DeleteObject(hBmpMask);
+ 	DeleteDC(hdcSrc);
+ 	break;
+     }

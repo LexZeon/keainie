@@ -1,0 +1,15 @@
+CM/usual dpi=96 ret=1 0,0,0,0:100000 0,0,0,0:8000 -75,7,-51,31:0 -53,7,-29,31:0 0,0,0,0:8000 -31,7,-7,31:0
+CM/usual_hits 1:11 9:20 44:9 77:2 79:8 112:2
+CM/usual_icon 112:f063:740073
+CM/usual_right
+CM/gray dpi=96 ret=1 0,0,0,0:100000 0,0,0,0:8000 -75,7,-51,31:0 -53,7,-29,31:0 0,0,0,0:8000 -31,7,-7,31:1
+CM/gray_hits 1:11 9:20 44:9 77:2 79:8 112:2
+CM/gray_icon
+CM/gray_right
+CM/removed dpi=96 ret=1 0,0,0,0:100000 0,0,0,0:8000 -75,7,-51,31:0 -53,7,-29,31:0 0,0,0,0:8000 -31,7,-7,31:1
+CM/removed_hits 1:11 9:20 44:9 77:2 79:8 112:2
+CM/removed_icon
+CM/removed_right
+CM/child_8 size:0 down:8 released ret=0
+CM/child_9 size:0 down:9 released ret=0
+CM/child_20 size:0 down:20 released ret=0

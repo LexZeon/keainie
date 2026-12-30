@@ -263,14 +263,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 不分大小写时比的样子：每个字换成大写。换出来不止一个字、或者超出两个字节的不换：非 ASCII 的没问过
 pub fn key(part: &[u16]) -> Vec<u16> {
-    let upper = |unit: u16| {
-        let mut upper = char::from_u32(u32::from(unit))?.to_uppercase();
-        match (upper.next(), upper.next()) {
-            (Some(one), None) => u16::try_from(u32::from(one)).ok(),
-            _ => None,
-        }
-    };
-    part.iter().map(|&unit| upper(unit).unwrap_or(unit)).collect()
+    part.iter().copied().map(key_unit).collect()
+}
+
+/// 和 [`key`] 一样。注册表比两个名字时只换不一样的单元，不用为每个单元建一个数组。
+pub(crate) fn key_unit(unit: u16) -> u16 {
+    let Some(c) = char::from_u32(u32::from(unit)) else { return unit };
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => u16::try_from(u32::from(one)).unwrap_or(unit),
+        _ => unit,
+    }
 }
 
 impl Kind {
@@ -414,8 +417,9 @@ impl<H: Host> Default for Names<H> {
         ];
         for (path, open_to_programs, shared) in directories {
             let directory = Object::Directory(Arc::new(Directory::new(open_to_programs, shared)));
-            // 目录要什么权限都给：没问过
-            names.keep(&path, directory, u32::MAX).expect("一开始的目录");
+            // chromium/secdirs.c 的 knowndlls maximum：只能查、走过和读权限。别的目录沿用原来的范围。
+            let allowed = if path == r"\KnownDlls" { 0x2_0003 } else { u32::MAX };
+            names.keep(&path, directory, allowed).expect("一开始的目录");
         }
         // 盘符这些 MS-DOS 设备名（文档「Naming Files, Paths, and Namespaces」的 NT Namespaces）：`\??` 是目录，不是链接
         // （Window/drives_link_question）。真 Windows 上它是这次登录自己的，里面找不到的到 `\GLOBAL??` 里找，列出来也没有 C:
@@ -586,15 +590,16 @@ impl<H: Host> Names<H> {
 
     /// `directory` 是 `\Device`，`part` 是里面的设备
     fn is_a_device(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> bool {
-        let same = |device: &&str| {
-            let device: Vec<u16> = device.encode_utf16().collect();
-            if ignore_case {
-                key(part) == key(&device)
-            } else {
-                part == device
-            }
-        };
-        Arc::ptr_eq(directory, &self.devices) && DEVICES.iter().any(same)
+        Arc::ptr_eq(directory, &self.devices)
+            && DEVICES.iter().any(|device| Self::device_name(part, device, ignore_case))
+    }
+
+    fn device_name(part: &[u16], device: &str, ignore_case: bool) -> bool {
+        if ignore_case {
+            key(part) == key(&device.encode_utf16().collect::<Vec<_>>())
+        } else {
+            part.iter().copied().eq(device.encode_utf16())
+        }
     }
 
     /// `directory` 是不是放着盘符的那个（`\??`、`\GLOBAL??`）
@@ -628,6 +633,14 @@ impl<H: Host> Names<H> {
         let found = match place.last {
             // 给的目录本身、根目录本身。根目录是系统放的，权限照目录的给：没问过
             None => Found { object: Object::Directory(place.directory), allowed: u32::MAX, hold: None },
+            // devtype.c：\Device\PhysicalMemory 是受保护的区段。只答拒绝或类型不对，
+            // 不建区段，也不接触主机内存。按找到的父目录判断，别处同名的照常打开。
+            Some(ref part)
+                if Arc::ptr_eq(&place.directory, &self.devices)
+                    && Self::device_name(part, "PhysicalMemory", ignore_case) =>
+            {
+                return Err(if kind == Kind::Section { Status::ACCESS_DENIED } else { Status::OBJECT_TYPE_MISMATCH });
+            }
             // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing、Named/open_missing）
             Some(_) => place.found.ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
         };
@@ -763,7 +776,14 @@ impl<H: Host> Names<H> {
         made: Option<Source<H>>,
     ) -> Result<Found<H>, Status> {
         let lost = || {
-            eprintln!("底座：几个进程共用的 {} 有名字，里头的东西读不到", Kind::from(record.kind).type_name());
+            if crate::telling() {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "底座：几个进程共用的 {} 有名字，里头的东西读不到",
+                    Kind::from(record.kind).type_name()
+                );
+            }
             Status::INSUFFICIENT_RESOURCES
         };
         let object = match record.kind {
@@ -880,6 +900,21 @@ mod tests {
 
     type Os = Bare<NoProcess>;
     type Tree = (Names<Os>, Handles<Object<Os>>);
+
+    /// devtype.c：同一名字，用区段、目录、事件和符号链接四种方式打开。
+    #[test]
+    fn protected_section_cannot_be_opened() -> Result<(), Status> {
+        let (tree, handles) = Tree::default();
+        let path = Name::absolute(r"\Device\PhysicalMemory", OBJ_CASE_INSENSITIVE);
+        assert_eq!(tree.open(&handles, &path, Kind::Section, 1), Err(Status::ACCESS_DENIED));
+        for kind in [Kind::Directory, Kind::Event, Kind::Link] {
+            assert_eq!(tree.open(&handles, &path, kind, 1), Err(Status::OBJECT_TYPE_MISMATCH));
+        }
+        let path = named("PhysicalMemory", OBJ_CASE_INSENSITIVE);
+        tree.insert(&handles, &path, event(), 1)?;
+        tree.open(&handles, &path, Kind::Event, 1)?;
+        Ok(())
+    }
 
     /// 几个「进程」，各有各的名字树和句柄表，共用一张表
     fn processes<const N: usize>() -> [Tree; N] {

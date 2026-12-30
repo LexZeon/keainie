@@ -1,0 +1,25 @@
+From: Keainie contributors
+Subject: [PATCH] user32：没选图标的消息框只留一个静态控件
+
+真机 tools/nt-answers/procinner.c、staticimage.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -292,9 +292,13 @@
+     NtUserSetWindowPos( hwnd, 0, wleft, wtop, wwidth, wheight,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+ 
+-    /* Position the icon */
+-    NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDICON), 0, ileft, (tiheight - iheight) / 2, 0, 0,
+-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
++    /* 真机 procinner.c 的消息框_A、消息框_W：没选图标时，只有正文一个
++     * Static。先用模板的左边距排好版，再移除占位窗。带图标的见 staticimage.c。 */
++    if (!(lpmb->dwStyle & MB_ICONMASK))
++        NtUserDestroyWindow( GetDlgItem(hwnd, MSGBOX_IDICON) );
++    else
++        NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDICON), 0, ileft, (tiheight - iheight) / 2, 0, 0,
++                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW );
+ 
+     /* Position the text */
+     NtUserSetWindowPos( GetDlgItem(hwnd, MSGBOX_IDTEXT), 0, tleft, (tiheight - theight) / 2, twidth, theight,

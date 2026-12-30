@@ -1,0 +1,19 @@
+Subject: [PATCH] user32: DisableProcessWindowsGhosting 交给底座
+License: LGPL-2.1-or-later
+
+微软「DisableProcessWindowsGhosting」：关掉本进程的替身，进程内不能恢复。
+借已有的无参数调用，子号由底座约定（ADR 0355），两种位数走同一处。
+
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -389,9 +389,7 @@
+  */
+ VOID WINAPI DisableProcessWindowsGhosting(VOID)
+ {
+-  FIXME(": stub\n");
+-  SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-  return;
++    NtUserCallNoParam( 0x4b4e0001 );
+ }
+ 
+ /**********************************************************************

@@ -1,0 +1,132 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 平头虚线内侧折返时沿弦补两端截面
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -22,7 +22,7 @@
+ {
+     geom_pt a, b, dir, end;
+     unsigned int flags;
+-    BOOL dot;
++    BOOL dot, curved;
+ };
+ 
+ static geom_pt geom_normal(geom_pt d) { return gp(-d.y,d.x); }
+@@ -111,6 +111,68 @@
+     geom_pen_line(pen,gadd(p,b));
+ }
+ 
++/* d2dgeom2 pen3～5/0/widen8：平头虚线截出的短弧，内侧偏移后两端
++ * 沿弦的次序反了。此时沿弦描边，在两端把截面从切向转到弦向再转回。
++ * 转向决定哪一侧绕过中心；非零绕数下成对的回边也要交给接收器。 */
++static BOOL geom_fold(struct geom_pen *pen, const struct geom_piece *piece)
++{
++    geom_pt d, inside;
++    if (!pen->count || pen->dash != D2D1_CAP_STYLE_FLAT || !piece->curved) return FALSE;
++    d = gsub(piece->b,piece->a);
++    inside = gsub(d,geom_right(pen,gsub(piece->end,piece->dir)));
++    return inside.x*d.x+inside.y*d.y < 0;
++}
++
++static void geom_fold_turn(struct geom_pen *pen, geom_pt p, geom_pt u, geom_pt v, BOOL back)
++{
++    geom_pt a = geom_right(pen,u), b = geom_right(pen,v);
++    BOOL outer = gcross(u,v) > 0;
++    if (back)
++    {
++        if (outer) geom_pen_line(pen,p);
++        geom_pen_line(pen,gsub(p,a));
++        return;
++    }
++    if (outer)
++    {
++        geom_pen_line(pen,gadd(p,b));
++        geom_pen_line(pen,gsub(p,a));
++        geom_pen_line(pen,gsub(p,b));
++        geom_pen_line(pen,gsub(p,b));
++        geom_pen_line(pen,p);
++        geom_pen_line(pen,gsub(p,a));
++        geom_pen_line(pen,gadd(p,b));
++    }
++    else
++    {
++        geom_pen_line(pen,p);
++        geom_pen_line(pen,gadd(p,b));
++        geom_pen_line(pen,gadd(p,b));
++        geom_pen_line(pen,gadd(p,a));
++        geom_pen_line(pen,gadd(p,a));
++        geom_pen_line(pen,p);
++        geom_pen_line(pen,gadd(p,b));
++        geom_pen_line(pen,gadd(p,b));
++    }
++}
++
++static void geom_fold_piece(struct geom_pen *pen, const struct geom_piece *piece, BOOL back)
++{
++    geom_pt dir = geom_unit(gsub(piece->b,piece->a),piece->dir);
++    if (back)
++    {
++        geom_fold_turn(pen,piece->b,dir,piece->end,TRUE);
++        geom_pen_line(pen,gsub(piece->a,geom_right(pen,dir)));
++        geom_fold_turn(pen,piece->a,piece->dir,dir,TRUE);
++    }
++    else
++    {
++        geom_fold_turn(pen,piece->a,piece->dir,dir,FALSE);
++        geom_pen_line(pen,gadd(piece->b,geom_right(pen,dir)));
++        geom_fold_turn(pen,piece->b,dir,piece->end,FALSE);
++    }
++}
++
+ static void geom_run(struct geom_pen *pen, D2D1_CAP_STYLE start, D2D1_CAP_STYLE end,
+         const struct geom_piece *seam)
+ {
+@@ -121,7 +183,8 @@
+     for (i = 0; i < pen->n; ++i)
+     {
+         if (i) geom_join(pen,v[i].a,v[i-1].end,v[i].dir,v[i].flags,FALSE);
+-        if (!v[i].dot)
++        if (geom_fold(pen,v+i)) geom_fold_piece(pen,v+i,FALSE);
++        else if (!v[i].dot)
+         {
+             geom_pt p=gmap(pen->m,gadd(v[i].b,geom_right(pen,v[i].end)));
+             /* d2daa 平滑转/圆角框第 10～13 行：旋转后的外弧先落到子格。
+@@ -140,7 +203,8 @@
+     else geom_cap(pen,last->b,last->end,end);
+     for (i = pen->n; i; --i)
+     {
+-        if (!v[i-1].dot) geom_pen_line(pen,gsub(v[i-1].a,geom_right(pen,v[i-1].dir)));
++        if (geom_fold(pen,v+i-1)) geom_fold_piece(pen,v+i-1,TRUE);
++        else if (!v[i-1].dot) geom_pen_line(pen,gsub(v[i-1].a,geom_right(pen,v[i-1].dir)));
+         if (i > 1) geom_join(pen,v[i-1].a,gmul(v[i-1].dir,-1),gmul(v[i-2].end,-1),v[i-1].flags,TRUE);
+     }
+     geom_end(&pen->shape,FALSE);
+@@ -227,7 +291,7 @@
+                 if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                     return E_OUTOFMEMORY;
+                 pen->pieces[pen->n++] = (struct geom_piece){a,b,geom_tangent(v+i,pos/len,dir),
+-                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,!step && v[i].curved};
++                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,!step && v[i].curved,v[i].curved};
+                 /* hole、wind 的 widen8：实段恰好走到折点，线头前后保留重合端点。 */
+                 /* d2dgeom2 pen4/3/widen8：闭合末边和起段相切时也保留这两个点。 */
+                 if (finish && step == len-pos && !v[i].curved && pen->dash == D2D1_CAP_STYLE_FLAT
+@@ -236,7 +300,7 @@
+                 {
+                     if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                         return E_OUTOFMEMORY;
+-                    pen->pieces[pen->n++] = (struct geom_piece){b,b,dir,dir,v[i].flags,FALSE};
++                    pen->pieces[pen->n++] = (struct geom_piece){b,b,dir,dir,v[i].flags,FALSE,FALSE};
+                 }
+                 if (initial) { first = pen->pieces[0]; deferred = TRUE; }
+                 if (finish && (step < len-pos || i+1 < n))
+@@ -488,7 +552,7 @@
+             geom_pt dirs[] = {u,v,gmul(u,-1),gmul(v,-1)};
+             if (!(pen.pieces = malloc(4*sizeof(*pen.pieces)))) { hr = E_OUTOFMEMORY; goto done; }
+             for (i = 0; i < 4; ++i)
+-                pen.pieces[i] = (struct geom_piece){p,p,dirs[i],dirs[i],0,TRUE};
++                pen.pieces[i] = (struct geom_piece){p,p,dirs[i],dirs[i],0,TRUE,FALSE};
+             pen.n = 4;
+             geom_run(&pen,D2D1_CAP_STYLE_FLAT,D2D1_CAP_STYLE_FLAT,pen.pieces);
+             hr = pen.shape.hr;

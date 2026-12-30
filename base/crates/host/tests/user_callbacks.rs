@@ -170,7 +170,15 @@ fn answer(number: u32, a: Arguments) -> u32 {
             let id = a.get(0) as u32;
             // 跨着回调拿着的东西：回调以后放掉
             let _held = Held;
-            let open = || user_callback(id, &a.get(1).to_le_bytes());
+            let open = || {
+                if id == 20 && a.get(1) == 0xabc {
+                    let mut bytes = vec![0; 2 << 20];
+                    bytes[..8].copy_from_slice(&a.get(1).to_le_bytes());
+                    user_callback(id, &bytes)
+                } else {
+                    user_callback(id, &a.get(1).to_le_bytes())
+                }
+            };
             let free = EVEN_ARE_FREE.load(Ordering::SeqCst) && id.is_multiple_of(2);
             match if free { uncounted(open) } else { open() } {
                 Ok((status, data)) => {
@@ -274,6 +282,23 @@ fn a_callback_brings_back_what_the_program_returned() {
     assert_eq!(call(&thread, start, 0, 5), 0x100);
     assert_eq!(seen()[3], frame);
     take_log();
+}
+
+/// Wine 的 User32DragDropEnter 接到大于默认栈的图。分派应能按头里的
+/// 指针取到第一格和长度，再进 19 层普通回调，回到最外层后仍能重复。
+#[test]
+fn image_larger_than_the_stack() {
+    let _serial = one_at_a_time();
+    take_log();
+    let (process, [start, ..]) = ready();
+    let thread = Thread::new(&process).unwrap();
+    for _ in 0..2 {
+        assert_eq!(call(&thread, start, 20, 0xabc), 0x114);
+        let data = take_log();
+        assert_eq!(data.len(), 21);
+        let expected = 0xabcu64 + ((2u64 << 20) << 32) + 0x113 + 20;
+        assert_eq!(data[20].2, expected.to_le_bytes());
+    }
 }
 
 /// 套着：回调里再开回调，每层的结果回到开它的那一层；里层先回来

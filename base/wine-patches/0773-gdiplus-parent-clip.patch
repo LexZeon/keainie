@@ -1,0 +1,297 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：容器内改裁剪仍受父层限制，回放和可见区域按层求交
+
+据微软 Nested Graphics Containers、Graphics::GetVisibleClipBounds 和
+[MS-EMFPLUS] Clipping Record Types。见 docs/research/gdip-parent-clip.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -458,6 +458,8 @@
+ 
+     return stat;
+ }
++
++static GpStatus clone_drawing_clip(GpGraphics *graphics, GpRegion **clip);
+ 
+ static GpStatus get_clip_hrgn(GpGraphics *graphics, HRGN *hrgn)
+ {
+@@ -484,7 +486,7 @@
+         stat = GdipIsMatrixIdentity(&transform, &identity);
+ 
+     if (stat == Ok)
+-        stat = GdipCloneRegion(graphics->clip, &rgn);
++        stat = clone_drawing_clip(graphics, &rgn);
+ 
+     if (stat == Ok)
+     {
+@@ -2258,7 +2260,55 @@
+     GpRegion* clip;
+     INT origin_x, origin_y;
+ } GraphicsContainerItem;
++
++/* 据微软 Nested Graphics Containers，绘制和可见区域受各层裁剪的交集
++ * 限制。Save 只是快照。各份裁剪已经是设备坐标，不再乘当前世界变换。
++ * 区域转 HRGN 和释放都是递归的。深栈分半合并，避免每层加一级递归。 */
++static GpStatus intersect_parents(struct list **cursor, unsigned int count, GpRegion *clip)
++{
++    GraphicsContainerItem *item;
++    GpRegion *right;
++    GpStatus stat;
++
++    if (count > 8)
++    {
++        stat = intersect_parents(cursor, count / 2, clip);
++        if (stat != Ok) return stat;
++        stat = GdipCreateRegion(&right);
++        if (stat != Ok) return stat;
++        stat = intersect_parents(cursor, count - count / 2, right);
++        if (stat == Ok && right->node.type != RegionDataInfiniteRect)
++            stat = GdipCombineRegionRegion(clip, right, CombineModeIntersect);
++        GdipDeleteRegion(right);
++        return stat;
++    }
++    while (count--)
++    {
++        item = LIST_ENTRY(*cursor, GraphicsContainerItem, entry);
++        *cursor = item->entry.next;
++        if (item->type != BEGIN_CONTAINER || item->clip->node.type == RegionDataInfiniteRect)
++            continue;
++        stat = GdipCombineRegionRegion(clip, item->clip, CombineModeIntersect);
++        if (stat != Ok) return stat;
++    }
++    return Ok;
++}
+ 
++static GpStatus apply_parent_clips(GpGraphics *graphics, GpRegion *clip)
++{
++    struct list *cursor = graphics->containers.next;
++    return intersect_parents(&cursor, list_count(&graphics->containers), clip);
++}
++
++static GpStatus clone_drawing_clip(GpGraphics *graphics, GpRegion **clip)
++{
++    GpStatus stat = GdipCloneRegion(graphics->clip, clip);
++    if (stat != Ok) return stat;
++    stat = apply_parent_clips(graphics, *clip);
++    if (stat != Ok) GdipDeleteRegion(*clip);
++    return stat;
++}
++
+ static GpStatus init_container(GraphicsContainerItem** container,
+         GDIPCONST GpGraphics* graphics, GraphicsContainerType type){
+     GpStatus sts;
+@@ -2369,7 +2419,10 @@
+ 
+     /* Ignore graphics image bounds for metafiles */
+     if (is_metafile_graphics(graphics))
+-        return GdipCombineRegionRegion(rgn, graphics->clip, CombineModeReplace);
++    {
++        stat = GdipCombineRegionRegion(rgn, graphics->clip, CombineModeReplace);
++        return stat == Ok ? apply_parent_clips(graphics, rgn) : stat;
++    }
+ 
+     if((stat = get_graphics_bounds(graphics, &rectf)) != Ok)
+         return stat;
+@@ -2383,7 +2436,8 @@
+     if((stat = GdipCombineRegionRegion(tmp, graphics->clip, CombineModeIntersect)) != Ok)
+         goto end;
+ 
+-    stat = GdipCombineRegionRegion(rgn, tmp, CombineModeReplace);
++    stat = apply_parent_clips(graphics, tmp);
++    if (stat == Ok) stat = GdipCombineRegionRegion(rgn, tmp, CombineModeReplace);
+ 
+ end:
+     GdipDeleteRegion(tmp);
+@@ -3745,15 +3799,28 @@
+ static GpStatus draw_memory_path(GpGraphics *graphics, GpPath *path, GpPen *pen, GpBrush *brush)
+ {
+     GpGraphics local;
++    GpRegion *clip = NULL;
++    GpStatus stat;
+ 
+     if (!graphics->alpha_hdc && opaque_memory_ink(graphics, brush))
+     {
++        /* 临时画布不能照抄循环链表的表头。按 Nested Graphics Containers
++         * 先在原画布上合好裁剪，副本只画一次，不再带父层。 */
+         local = *graphics;
++        list_init(&local.containers);
++        if (!list_empty(&graphics->containers))
++        {
++            stat = clone_drawing_clip(graphics, &clip);
++            if (stat != Ok) return stat;
++            local.clip = clip;
++        }
+         local.alpha_hdc = TRUE;
+         graphics = &local;
+     }
+ 
+-    return pen ? GdipDrawPath(graphics, pen, path) : GdipFillPath(graphics, brush, path);
++    stat = pen ? GdipDrawPath(graphics, pen, path) : GdipFillPath(graphics, brush, path);
++    if (clip) GdipDeleteRegion(clip);
++    return stat;
+ }
+ 
+ GpStatus WINGDIPAPI GdipDrawLines(GpGraphics *graphics, GpPen *pen, GDIPCONST
+@@ -4915,17 +4982,20 @@
+         if (status == Ok)
+         {
+             if (gdi_identity)
++            {
+                 status = GdipCombineRegionRegion(device_region, graphics->clip, CombineModeIntersect);
++                if (status == Ok) status = apply_parent_clips(graphics, device_region);
++            }
+             else
+             {
+-                status = GdipCloneRegion(graphics->clip, &tmp_region);
++                status = clone_drawing_clip(graphics, &tmp_region);
+ 
+                 if (status == Ok)
+                 {
+                     status = GdipTransformRegion(tmp_region, &gdi_transform);
+ 
+                     if (status == Ok)
+-                        GdipCombineRegionRegion(device_region, tmp_region, CombineModeIntersect);
++                        status = GdipCombineRegionRegion(device_region, tmp_region, CombineModeIntersect);
+ 
+                     GdipDeleteRegion(tmp_region);
+                 }
+@@ -6482,6 +6552,9 @@
+         }
+     }
+ 
++    /* 据 Nested Graphics Containers 和 Graphics::ResetClip，新容器从无限区域
++     * 开始。父层已在栈上，替换、平移或重置只改本层。 */
++    if (type == BEGIN_CONTAINER) GdipSetInfinite(graphics->clip);
+     list_add_head(&graphics->containers, &container->entry);
+     graphics->worldtrans = world;
+     *state = graphics->contid = container->contid;
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -2030,12 +2030,26 @@
+     }
+ }
+ 
+-static GpStatus METAFILE_PlaybackUpdateClip(GpMetafile *metafile)
++/* 据微软 Nested Graphics Containers 和 [MS-EMFPLUS] Clipping Record Types。
++ * 外层画框已保存在绘图端的容器栈中。只有最外层需要把画框合到图内裁剪。
++ * 先备好实际绘制用的副本，再替换。 */
++static GpStatus METAFILE_PlaybackUpdateClip(GpMetafile *metafile, GpRegion *local)
+ {
+-    GpStatus stat;
+-    stat = GdipCombineRegionRegion(metafile->playback_graphics->clip, metafile->base_clip, CombineModeReplace);
++    container *cont;
++    GpRegion *clip;
++    GpStatus stat = GdipCloneRegion(local, &clip);
++
++    if (stat != Ok) return stat;
++    LIST_FOR_EACH_ENTRY(cont, &metafile->containers, container, entry)
++        if (cont->type == BEGIN_CONTAINER) break;
++    if (&cont->entry == &metafile->containers)
++        stat = GdipCombineRegionRegion(clip, metafile->base_clip, CombineModeIntersect);
+     if (stat == Ok)
+-        stat = GdipCombineRegionRegion(metafile->playback_graphics->clip, metafile->clip, CombineModeIntersect);
++    {
++        GdipDeleteRegion(metafile->playback_graphics->clip);
++        metafile->playback_graphics->clip = clip;
++    }
++    else GdipDeleteRegion(clip);
+     return stat;
+ }
+ 
+@@ -3091,14 +3105,40 @@
+ static GpStatus metafile_set_clip_region(GpMetafile *metafile, GpRegion *region, CombineMode mode)
+ {
+     GpMatrix world_to_device;
++    GpRegion *next;
+     GpStatus status;
+ 
+     if ((UINT)mode > CombineModeComplement) return InvalidParameter;
+-    status = get_graphics_transform(metafile->playback_graphics, CoordinateSpaceDevice,
+-            CoordinateSpaceWorld, &world_to_device);
+-    if (status == Ok) status = GdipTransformRegion(region, &world_to_device);
+-    if (status == Ok) status = GdipCombineRegionRegion(metafile->clip, region, mode);
+-    if (status == Ok) status = METAFILE_PlaybackUpdateClip(metafile);
++    if (region)
++    {
++        status = get_graphics_transform(metafile->playback_graphics, CoordinateSpaceDevice,
++                CoordinateSpaceWorld, &world_to_device);
++        if (status == Ok) status = GdipTransformRegion(region, &world_to_device);
++        if (status != Ok) return status;
++        if (mode == CombineModeReplace)
++        {
++            status = GdipCloneRegion(region, &next);
++            if (status != Ok) return status;
++        }
++        else
++        {
++            status = GdipCloneRegion(metafile->clip, &next);
++            if (status != Ok) return status;
++            status = GdipCombineRegionRegion(next, region, mode);
++        }
++    }
++    else
++    {
++        status = GdipCreateRegion(&next);
++        if (status != Ok) return status;
++    }
++    if (status == Ok) status = METAFILE_PlaybackUpdateClip(metafile, next);
++    if (status == Ok)
++    {
++        GdipDeleteRegion(metafile->clip);
++        metafile->clip = next;
++    }
++    else GdipDeleteRegion(next);
+     return status;
+ }
+ 
+@@ -3411,6 +3451,8 @@
+             free(cont);
+             return stat;
+         }
++        /* 与绘图端同步。不能把父层区域作为子层异或、差集等运算的起点。 */
++        if (cont->type == BEGIN_CONTAINER) GdipSetInfinite(metafile->clip);
+         list_add_head(&metafile->containers, &cont->entry);
+         break;
+     }
+@@ -3595,10 +3637,7 @@
+             /* [MS-EMFPLUS] EmfPlusResetClip 和 Graphics::ResetClip。
+              * 只重置图内裁剪，调用者原来的裁剪和目标平行四边形仍有效。 */
+             if (dataSize) return InvalidParameter;
+-            stat = GdipCombineRegionRegion(metafile->playback_graphics->clip,
+-                    metafile->base_clip, CombineModeReplace);
+-            if (stat == Ok) stat = GdipSetInfinite(metafile->clip);
+-            return stat;
++            return metafile_set_clip_region(real_metafile, NULL, CombineModeReplace);
+         case EmfPlusRecordTypeSetClipRect:
+         {
+             CombineMode mode = (CombineMode)((flags >> 8) & 0xf);
+@@ -4321,9 +4360,7 @@
+         if (stat == Ok)
+             stat = GdipCreateRegion(&real_metafile->base_clip);
+ 
+-        if (stat == Ok)
+-            stat = GdipGetClip(graphics, real_metafile->base_clip);
+-
++        /* 调用者的裁剪已在 GdipBeginContainer2 保存，画框单独留在本层。 */
+         if (stat == Ok)
+             stat = GdipCreateRegion(&real_metafile->clip);
+ 
+@@ -4345,7 +4382,7 @@
+             stat = GdipAddPathPolygon(dst_path, clip_points, 4);
+ 
+             if (stat == Ok)
+-                stat = GdipCombineRegionPath(real_metafile->base_clip, dst_path, CombineModeIntersect);
++                stat = GdipCombineRegionPath(real_metafile->base_clip, dst_path, CombineModeReplace);
+ 
+             GdipDeletePath(dst_path);
+         }
+@@ -4362,7 +4399,7 @@
+ 
+         if (stat == Ok)
+         {
+-            stat = METAFILE_PlaybackUpdateClip(real_metafile);
++            stat = METAFILE_PlaybackUpdateClip(real_metafile, real_metafile->clip);
+         }
+ 
+         if (stat == Ok)

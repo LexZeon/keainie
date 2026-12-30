@@ -1,0 +1,203 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：给对象挂属性集并实现八种数值的写入和查找
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -50,6 +50,8 @@
+     struct part parts[8];
+     const WCHAR *name;
+     struct rt *compositor, *link, *clip, *collection;
++    struct rt *properties;
++    struct entry *entries;
+     struct node *node;
+     struct target *target;
+     IDCompositionDevice *device;
+@@ -90,6 +92,7 @@
+ static HRESULT changed(struct rt *o);
+ static HRESULT notify(struct rt *controller);
+ static void clear_events(struct listener *list);
++static void free_entries(struct entry *list);
+ 
+ static struct rt *create_rt(struct rt *compositor, const WCHAR *name)
+ {
+@@ -296,6 +299,8 @@
+     if (o->device) IDCompositionDevice_Release(o->device);
+     if (o->source) IUnknown_Release(o->source);
+     if (o->queue) IDispatcherQueue_Release(o->queue);
++    free_entries(o->entries);
++    drop(o->properties);
+     drop(o->clip);
+     drop(o->link);
+     drop(o->compositor);
+@@ -308,8 +313,7 @@
+ { return query(owner(i)->compositor,&IID_ICompositor,(void **)out); }
+ static HRESULT WINAPI dispatcher_of(ICompositionObject *i, __x_ABI_CWindows_CUI_CCore_CICoreDispatcher **out)
+ { if (!out) return E_POINTER; *out = NULL; MISSING(Dispatcher); }
+-static HRESULT WINAPI properties(ICompositionObject *i, ICompositionPropertySet **out)
+-{ if (out) *out = NULL; MISSING(Properties); }
++static HRESULT WINAPI properties(ICompositionObject *i, ICompositionPropertySet **out);
+ static HRESULT WINAPI start(ICompositionObject *i, HSTRING property, ICompositionAnimation *anim)
+ { MISSING(StartAnimation); }
+ static HRESULT WINAPI stop(ICompositionObject *i, HSTRING property) { MISSING(StopAnimation); }
+@@ -375,6 +379,142 @@
+     scene_unlock();
+     drop(old);
+     return changed(o);
++}
++
++/* Learn：CompositionPropertySet、CompositionGetValueStatus。同名写入替换旧值，
++ * 查不到和类型不合分开答。键按 HSTRING 的长度保存，不能把中间的零当结尾。 */
++enum value_kind { VColor, VMatrix3x2, VMatrix4x4, VQuaternion, VScalar, VVector2, VVector3, VVector4, VReference };
++struct entry
++{
++    struct entry *next;
++    enum value_kind kind;
++    union { Matrix4x4 data; struct rt *reference; } value;
++    UINT32 length;
++    WCHAR name[];
++};
++
++static void free_entry(struct entry *e)
++{
++    if (!e) return;
++    if (e->kind == VReference) drop(e->value.reference);
++    free(e);
++}
++
++static void free_entries(struct entry *list)
++{
++    struct entry *next;
++    for (; list; list = next) { next = list->next; free_entry(list); }
++}
++
++static struct entry **lookup(struct rt *o, const WCHAR *name, UINT32 len)
++{
++    struct entry **p;
++    for (p = &o->entries; *p; p = &(*p)->next)
++        if ((*p)->length == len && !memcmp((*p)->name,name,len*sizeof(WCHAR))) break;
++    return p;
++}
++
++static HRESULT insert_value(struct rt *o, HSTRING key, enum value_kind kind, const void *data, size_t size)
++{
++    UINT32 len;
++    const WCHAR *name = WindowsGetStringRawBuffer(key,&len);
++    struct entry *e, *old, **p;
++    if (!len || size > sizeof(e->value)) return E_INVALIDARG;
++#ifndef _WIN64
++    if (len > (SIZE_MAX-sizeof(*e))/sizeof(WCHAR)) return E_OUTOFMEMORY;
++#endif
++    if (!(e = calloc(1,sizeof(*e)+len*sizeof(WCHAR)))) return E_OUTOFMEMORY;
++    memcpy(e->name,name,len*sizeof(WCHAR));
++    e->length = len;
++    e->kind = kind;
++    memcpy(&e->value,data,size);
++    if (kind == VReference) retain(e->value.reference);
++    scene_lock();
++    p = lookup(o,name,len);
++    old = *p;
++    e->next = old ? old->next : NULL;
++    *p = e;
++    scene_unlock();
++    free_entry(old);
++    return S_OK;
++}
++
++static HRESULT get_value(struct rt *o, HSTRING key, enum value_kind kind, void *out, size_t size,
++        CompositionGetValueStatus *status)
++{
++    UINT32 len;
++    const WCHAR *name = WindowsGetStringRawBuffer(key,&len);
++    struct entry *e;
++    if (!out || !status) return E_POINTER;
++    scene_lock();
++    e = *lookup(o,name,len);
++    if (!e) *status = CompositionGetValueStatus_NotFound;
++    else if (e->kind != kind) *status = CompositionGetValueStatus_TypeMismatch;
++    else
++    {
++        *status = CompositionGetValueStatus_Succeeded;
++        memcpy(out,&e->value,size);
++    }
++    scene_unlock();
++    return S_OK;
++}
++
++INSPECT(props,ICompositionPropertySet)
++#define VALUE(n,t) \
++static HRESULT WINAPI insert_##n(ICompositionPropertySet *i, HSTRING key, t v) \
++{ HRESULT hr = insert_value(owner(i),key,V##n,&v,sizeof(v)); return FAILED(hr) ? hr : changed(owner(i)); } \
++static HRESULT WINAPI read_##n(ICompositionPropertySet *i, HSTRING key, t *v, CompositionGetValueStatus *status) \
++{ return get_value(owner(i),key,V##n,v,sizeof(*v),status); }
++VALUE(Color,Color)
++VALUE(Matrix3x2,Matrix3x2)
++VALUE(Matrix4x4,Matrix4x4)
++VALUE(Quaternion,Quaternion)
++VALUE(Scalar,float)
++VALUE(Vector2,Vector2)
++VALUE(Vector3,Vector3)
++VALUE(Vector4,Vector4)
++#undef VALUE
++static const ICompositionPropertySetVtbl props_table =
++{
++    BASE(props),insert_Color,insert_Matrix3x2,insert_Matrix4x4,insert_Quaternion,insert_Scalar,
++    insert_Vector2,insert_Vector3,insert_Vector4,read_Color,read_Matrix3x2,read_Matrix4x4,
++    read_Quaternion,read_Scalar,read_Vector2,read_Vector3,read_Vector4
++};
++
++static HRESULT WINAPI new_properties(ICompositor *i, ICompositionPropertySet **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionPropertySet"))) return E_OUTOFMEMORY;
++    EXPOSE(o,ICompositionPropertySet,props);
++    return finish(o,(void **)out);
++}
++
++/* Learn：CompositionObject.Properties 是对象自带的一份属性集。并发首次访问只发布一份。 */
++static HRESULT WINAPI properties(ICompositionObject *i, ICompositionPropertySet **out)
++{
++    struct rt *o = owner(i), *current;
++    ICompositionPropertySet *fresh;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    scene_lock();
++    current = o->properties;
++    retain(current);
++    scene_unlock();
++    if (!current)
++    {
++        if (FAILED(hr = new_properties((ICompositor *)o->compositor->parts,&fresh))) return hr;
++        scene_lock();
++        if (!o->properties) { o->properties = owner(fresh); retain(o->properties); }
++        current = o->properties;
++        retain(current);
++        scene_unlock();
++        ICompositionPropertySet_Release(fresh);
++    }
++    *out = (ICompositionPropertySet *)current->parts;
++    return S_OK;
+ }
+ 
+ INSPECT(brush,ICompositionBrush)
+@@ -887,7 +1027,6 @@
+ STUB(CreateColorKeyFrameAnimation,IColorKeyFrameAnimation)
+ STUB(CreateExpressionAnimation,IExpressionAnimation)
+ STUB(CreateLinearEasingFunction,ILinearEasingFunction)
+-STUB(CreatePropertySet,ICompositionPropertySet)
+ STUB(CreateQuaternionKeyFrameAnimation,IQuaternionKeyFrameAnimation)
+ STUB(CreateScalarKeyFrameAnimation,IScalarKeyFrameAnimation)
+ STUB(CreateTargetForCurrentView,ICompositionTarget)
+@@ -911,7 +1050,7 @@
+ {
+     BASE(compositor),stub_CreateColorKeyFrameAnimation,empty_color,color_brush,new_container,
+     bezier,effects,effects_with,stub_CreateExpressionAnimation,expression,empty_inset,new_inset,
+-    stub_CreateLinearEasingFunction,stub_CreatePropertySet,stub_CreateQuaternionKeyFrameAnimation,
++    stub_CreateLinearEasingFunction,new_properties,stub_CreateQuaternionKeyFrameAnimation,
+     stub_CreateScalarKeyFrameAnimation,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
+     stub_CreateVector2KeyFrameAnimation,stub_CreateVector3KeyFrameAnimation,stub_CreateVector4KeyFrameAnimation,commit_batch
+ };

@@ -15,7 +15,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Machine {
             gpu_name: gpu.name.clone(),
             luid: gpu.luid,
-            monitors: crate::display::monitors().into_iter().map(|m| m.area).collect(),
+            monitors: crate::display::modes().into_iter().map(|m| m.area).collect(),
             hertz: crate::display::refresh_rates(),
         }
     }

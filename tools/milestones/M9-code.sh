@@ -21,6 +21,7 @@ base=$1 ntdll=$2 app=$3 shots=${4:-}
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$app/Code.exe" ] || { echo "没有 $app/Code.exe"; exit 2; }
 export KEAINIE_BASE_HEADLESS=1
+k=${KEAINIE_BASE_SCALE:-1} # 主屏几倍：下面写死的几十像素都按一倍写，用时乘它
 good=0 all=0
 say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
@@ -161,7 +162,7 @@ if wait_title '^project - Visual Studio Code$' 40; then
     window=$(frame)
     read -r x y w h <<<"$window"
     # 框别又扁又宽：1456 × 40 的一条 Vision 每次都认错，截一半就全对
-    menu="$x $y $((w / 2)) 40" upper="$x $y $((w / 2)) $h" middle="$((x + w / 4)) $y $((w / 2)) $((h / 2))" side="$((x + 48)) $y $((w / 5)) $h"
+    menu="$x $y $((w / 2)) $((40 * k))" upper="$x $y $((w / 2)) $h" middle="$((x + w / 4)) $y $((w / 2)) $((h / 2))" side="$((x + 48 * k)) $y $((w / 5)) $h"
     wait_reads 15 main "$side" 4 project hello.py sub Outline Timeline && ok "开出来了，左边列着文件夹里的文件（$taken 秒）" ||
         bad "开出来了，左边没认出$missed"
     wait_reads 5 main "$menu" 6 File Edit Selection View Go Run Terminal && ok "菜单栏" || bad "菜单栏：没认出$missed"

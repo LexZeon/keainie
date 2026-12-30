@@ -1,0 +1,38 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按实测范围重放默认的软边高斯模糊
+
+依据：真 Windows tools/nt-answers/d2dprops、d2dround2、print2d 和微软 Gaussian blur effect。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -179,6 +179,8 @@
+         hi = ceilf(3*sigma);
+     }
+     else if (mode == 1 && shadow && sigma == 2) { lo = 5; hi = 6; }
++    /* 真 Windows d2dprops 默认值、d2dround2/GaussianBlur/1：32×32 的边界是 -11 到 43。 */
++    else if (!shadow && mode == 1 && sigma == 3) { lo = hi = 11; }
+     else if (!shadow && sigma == 2.5f) { lo = mode ? 8 : 6; hi = lo+1; }
+     else return E_NOTIMPL;
+     *r = (D2D1_RECT_F){r->left-lo,r->top-lo,r->right+hi,r->bottom+hi};
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -267,7 +267,17 @@
+              * 之和小于 1/255，首个覆盖点落在第 10 行。只用于量过的
+              * 标准差、均衡模式和软边 8 位输出；半浮点仍走原来的核。 */
+             balanced = !shadow && !hard && mode == 1 && sigma == 2.5f && s->unorm8;
+-            if (balanced)
++            /* 真 Windows d2dprops 默认值、d2dround2/GaussianBlur/1 和 print2d case 5。
++             * 用两种目标的样点拟合对称核，中心加两侧共 1。只用于实测的软边均衡模式。 */
++            if (!shadow && !hard && mode == 1 && sigma == 3)
++            {
++                static const float tap[] = {.1326f,.1166f,.1001f,.0817f,.0618f,.0341f,
++                        .0185f,.0104f,.0050f,.0023f,.0018f,.0014f};
++                memcpy(weights,tap,sizeof(tap));
++                radius = ARRAY_SIZE(tap)-1;
++                sum = 1;
++            }
++            else if (balanced)
+             {
+                 static const float tap[] = {.1464f,.1424f,.1210f,.0782f,.0486f,.0269f,.0060f,.0035f,.0002f};
+                 memcpy(weights,tap,sizeof(tap));

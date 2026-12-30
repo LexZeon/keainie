@@ -244,7 +244,10 @@ static void listdir_info(void)
 {
     pNtQueryInformationFile = host->ntdll("NtQueryInformationFile");
     pNtCreateFile = host->ntdll("NtCreateFile");
-    if ((pNtQueryDirectoryFile = host->ntdll("NtQueryDirectoryFile")) && pNtQueryInformationFile && pNtCreateFile) q_listdir();
+    /* q_listdir.h 的 ld_quota 还要建、开管道。单独问目录时，不能靠前一组题留下的指针。 */
+    if ((pNtQueryDirectoryFile = host->ntdll("NtQueryDirectoryFile")) && pNtQueryInformationFile && pNtCreateFile &&
+        (pNtCreateNamedPipeFile = host->ntdll("NtCreateNamedPipeFile")) && (pNtOpenFile = host->ntdll("NtOpenFile")))
+        q_listdir();
 }
 #include "q_open.h"
 static void open_info(void)

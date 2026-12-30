@@ -1,0 +1,144 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按位拼大幅隔行 PNG，裁剪可从字节中间开始
+
+依据和复测见 docs/research/wicpacked.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -304,12 +304,16 @@
+      * 大图沿用 1 GiB 展开上限，单行仍受 WIC_DECODE_LIMIT 限制。 */
+     This->adam7 = png_get_interlace_type(png_ptr, info_ptr) == PNG_INTERLACE_ADAM7;
+     threshold = This->adam7 ? WIC_DECODE_LIMIT : 16u * 1024 * 1024;
+-    if (This->decoder_frame.bpp >= 8 &&
+-        fits_image(This->decoder_frame.width, 1, This->decoder_frame.bpp, 1) &&
+-        (ULONGLONG)This->decoder_frame.width * This->decoder_frame.height *
+-            (This->decoder_frame.bpp / 8) > threshold)
++    /* PNG 每条扫描线单独补齐字节。先核单行预算，再算整图，不能先把位数除以 8。 */
++    if (!fits_image(This->decoder_frame.width, 1, This->decoder_frame.bpp, 1))
+     {
+-        This->stride = This->decoder_frame.width * (This->decoder_frame.bpp / 8);
++        hr = E_OUTOFMEMORY;
++        goto end;
++    }
++    This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
++    if ((This->adam7 || This->decoder_frame.bpp >= 8) &&
++        This->decoder_frame.height > threshold / This->stride)
++    {
+         if (This->decoder_frame.height > (1u << 30) / This->stride)
+         {
+             hr = E_OUTOFMEMORY;
+@@ -344,7 +348,6 @@
+         hr = E_OUTOFMEMORY;
+         goto end;
+     }
+-    This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
+     image_size = This->stride * This->decoder_frame.height;
+ 
+     This->image_bits = malloc(image_size);
+@@ -406,13 +409,37 @@
+     return WINCODEC_ERR_PALETTEUNAVAILABLE;
+ }
+ 
++/* PNG 扫描线和 WIC 原生 1、2、4 位格式都是高位在前。CopyPixels 从矩形
++ * 第一个像素重新排起；最后不足一字节时不读到下一行，不带出右边的像素。 */
++static void png_packed_row(BYTE *dst, const BYTE *src, UINT offset, UINT bits)
++{
++    UINT i, bytes = (bits + 7) / 8, shift = offset % 8;
++    src += offset / 8;
++    if (!shift)
++        memcpy(dst, src, bytes);
++    else
++    {
++        for (i = 0; i < bytes; ++i)
++        {
++            dst[i] = src[i] << shift;
++            if ((i + 1) * 8 < shift + bits) dst[i] |= src[i + 1] >> (8 - shift);
++        }
++    }
++    if (bits % 8) dst[bytes - 1] &= 0xff << (8 - bits % 8);
++}
++
+ /* PNG Adam7 的每一遍都是一张小图。按 libpng 公开的 PNG_PASS_* 取原坐标，
+  * 不展开隔行，跳过不相交的行。CopyPixels 只写矩形里的点，不读目标或改行尾。 */
+ static void png_read_adam7(struct png_decoder *png, const WICRect *rect, UINT stride, BYTE *buffer)
+ {
+-    UINT pass, row, pixel = png->decoder_frame.bpp / 8;
++    UINT pass, row, bpp = png->decoder_frame.bpp, pixel = bpp / 8;
+     UINT left = rect->X, right = left + rect->Width, top = rect->Y, bottom = top + rect->Height;
+ 
++    /* 前六遍交错填偶数行，先清有效字节。奇数行由第七遍一次写完。 */
++    if (!pixel)
++        for (row = top % 2; row < rect->Height; row += 2)
++            memset(buffer + row * stride, 0, (rect->Width * bpp + 7) / 8);
++
+     for (pass = 0; pass < PNG_INTERLACE_ADAM7_PASSES; ++pass)
+     {
+         UINT rows = PNG_PASS_ROWS(png->decoder_frame.height, pass);
+@@ -432,7 +459,18 @@
+             }
+             dst = buffer + (y - top) * stride;
+             png_read_row(png->rows, png->image_bits, NULL);
+-            if (step == 1)
++            if (!pixel && step == 1)
++                png_packed_row(dst, png->image_bits, left * bpp, rect->Width * bpp);
++            else if (!pixel)
++            {
++                for (col = first, x = start + first * step; x < right; ++col, x += step)
++                {
++                    UINT from = col * bpp, to = (x - left) * bpp;
++                    UINT value = png->image_bits[from / 8] >> (8 - bpp - from % 8);
++                    dst[to / 8] |= (value & ((1u << bpp) - 1)) << (8 - bpp - to % 8);
++                }
++            }
++            else if (step == 1)
+                 memcpy(dst, png->image_bits + left * pixel, rect->Width * pixel);
+             else
+                 for (col = first, x = start + first * step; x < right; ++col, x += step)
+@@ -442,11 +480,23 @@
+     png->next_row = png->decoder_frame.height;
+ }
+ 
++/* CommonDecoderFrame::CopyPixels 已核对矩形、目标行距和末行大小。
++ * 整图和缓存的行距相同，裁剪到字节中间时不能走通用的整字节复制。 */
++static HRESULT png_copy_rect(struct png_decoder *png, const BYTE *src, UINT height,
++                             WICRect rect, UINT stride, UINT size, BYTE *buffer)
++{
++    UINT y, bpp = png->decoder_frame.bpp;
++    if (bpp >= 8)
++        return copy_pixels(bpp, src, png->decoder_frame.width, height, png->stride, &rect, stride, size, buffer);
++    for (y = 0; y < rect.Height; ++y)
++        png_packed_row(buffer + y * stride, src + (rect.Y + y) * png->stride, rect.X * bpp, rect.Width * bpp);
++    return S_OK;
++}
++
+ static HRESULT png_copy_band(struct png_decoder *png, WICRect rect, UINT stride, UINT size, BYTE *buffer)
+ {
+     rect.Y -= png->band_y;
+-    return copy_pixels(png->decoder_frame.bpp, png->band, png->decoder_frame.width, png->band_height,
+-                       png->stride, &rect, stride, size, buffer);
++    return png_copy_rect(png, png->band, png->band_height, rect, stride, size, buffer);
+ }
+ 
+ static HRESULT CDECL png_decoder_copy_pixels(struct decoder *iface, UINT frame,
+@@ -471,6 +521,7 @@
+             free(fresh.color_profile);
+             free(fresh.image_bits);
+             if (!fresh.rows || fresh.stride != This->stride || fresh.adam7 != This->adam7 ||
++                fresh.decoder_frame.width != This->decoder_frame.width ||
+                 fresh.decoder_frame.height != This->decoder_frame.height ||
+                 !IsEqualGUID(&fresh.decoder_frame.pixel_format, &This->decoder_frame.pixel_format))
+             {
+@@ -522,9 +573,7 @@
+         This->failed = FALSE;
+         return S_OK;
+     }
+-    return copy_pixels(This->decoder_frame.bpp, This->image_bits,
+-        This->decoder_frame.width, This->decoder_frame.height, This->stride,
+-        prc, stride, buffersize, buffer);
++    return png_copy_rect(This, This->image_bits, This->decoder_frame.height, *prc, stride, buffersize, buffer);
+ }
+ 
+ static HRESULT CDECL png_decoder_get_metadata_blocks(struct decoder* iface,

@@ -343,7 +343,7 @@ fn env_lines(e: &EnvConfig) -> String {
     if !e.env.is_empty() {
         let vars: Vec<String> =
             e.env.iter().map(|(k, v)| if show_var(k) { format!("{k}={v}") } else { format!("{k}={HIDDEN}") }).collect();
-        let _ = writeln!(s, "{}", tr!("diagnose.environment_variables", vars.join("、")));
+        let _ = writeln!(s, "{}", tr!("diagnose.environment_variables", vars.join(&tr!("doctor.list_separator"))));
     }
     if let Some(p) = &e.opened_from {
         let _ = writeln!(s, "{}", tr!("diagnose.opened_from", p.display()));
@@ -367,8 +367,8 @@ fn newest_logs(dir: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
 fn size(bytes: u64) -> String {
     match bytes {
         0..1024 => tr!("diagnose.bytes", bytes),
-        1024..1_048_576 => format!("{} KB", bytes / 1024),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        1024..1_048_576 => tr!("cli.size.kb", bytes / 1024),
+        _ => tr!("cli.size.mb", format!("{:.1}", bytes as f64 / 1_048_576.0)),
     }
 }
 

@@ -320,12 +320,16 @@ fn root_path(root: Root, user: &str) -> Vec<String> {
 struct Node {
     name: String,
     values: Vec<(String, u32, Vec<u8>)>,
-    children: BTreeMap<String, Node>,
+    // ADR 0262。很多键只有一个子键。BTreeMap 一次留好几格，每个空格只留指针，
+    // 不为它也留一整把键。仍按大写的名字排，写出的种子次序不变。
+    children: BTreeMap<Box<str>, Box<Node>>,
 }
 
 impl Node {
     fn child(&mut self, name: &str) -> &mut Node {
-        self.children.entry(name.to_uppercase()).or_insert_with(|| Node { name: name.to_string(), ..Node::default() })
+        self.children
+            .entry(name.to_uppercase().into_boxed_str())
+            .or_insert_with(|| Box::new(Node { name: name.to_string(), ..Node::default() }))
     }
 
     fn walk(&mut self, parts: &[String]) -> &mut Node {
@@ -336,12 +340,12 @@ impl Node {
         if let Some((last, parent)) = parts.split_last() {
             let mut node = self;
             for part in parent {
-                match node.children.get_mut(&part.to_uppercase()) {
+                match node.children.get_mut(part.to_uppercase().as_str()) {
                     Some(next) => node = next,
                     None => return,
                 }
             }
-            node.children.remove(&last.to_uppercase());
+            node.children.remove(last.to_uppercase().as_str());
         }
     }
 
@@ -349,8 +353,14 @@ impl Node {
         let (kind, bytes) = data.kind_and_bytes();
         let folded = name.to_uppercase();
         match self.values.iter_mut().find(|(n, _, _)| n.to_uppercase() == folded) {
-            Some(old) => *old = (old.0.clone(), kind, bytes),
-            None => self.values.push((name.to_string(), kind, bytes)),
+            Some(old) => (old.1, old.2) = (kind, bytes),
+            None => {
+                // ADR 0262。多数键只有一两个值，开头按个留位，再多才成倍长。
+                if self.values.len() < 2 {
+                    self.values.reserve_exact(1);
+                }
+                self.values.push((name.to_string(), kind, bytes));
+            }
         }
     }
 
@@ -409,16 +419,16 @@ impl Tree {
             let next = depth.checked_sub(1)?;
             let read = seed::read(bytes, at)?;
             let text = |name: &[u16]| String::from_utf16(name).ok();
-            let values = read.values.iter().map(|(name, kind, data)| Some((text(name)?, *kind, data.to_vec())));
+            // 备好的种子已给出值数，照实留位。
+            let mut values = Vec::with_capacity(read.values.len());
+            for (name, kind, data) in read.values {
+                values.push((text(&name)?, kind, data.to_vec()));
+            }
             let children = read.children.iter().map(|at| {
                 let child = load(bytes, *at, next)?;
-                Some((child.name.to_uppercase(), child))
+                Some((child.name.to_uppercase().into_boxed_str(), Box::new(child)))
             });
-            Some(Node {
-                name: text(&read.name)?,
-                values: values.collect::<Option<_>>()?,
-                children: children.collect::<Option<_>>()?,
-            })
+            Some(Node { name: text(&read.name)?, values, children: children.collect::<Option<_>>()? })
         }
         Some(Tree { root: load(bytes, 0, 128)?, user: user.to_string() })
     }

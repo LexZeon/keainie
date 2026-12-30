@@ -7,7 +7,7 @@
 //!   AppKit、QuartzCore 文档里的类和方法，CoreGraphics 的 `CGMainDisplayID`、`CGDisplayBounds`；
 //!   窗口画面（ADR 0277）用 CoreGraphics 文档里的 `CGDataProviderCreateWithData`、`CGImageCreate` 做成 CGImage，
 //!   交给 `CALayer.contents`（QuartzCore 文档写明可以是 CGImage），不直接给 IOSurface。
-//! - 一个 Windows 像素当一个 Mac 点（Retina、DPI 换算以后做）；Windows 的屏幕坐标从主屏左上角往下算，Mac 的从左下角往上算。
+//! - 窗口、视图用点，画面用 Windows 像素（ADR 0331）；Windows 的屏幕坐标从主屏左上角往下算，Mac 的从左下角往上算。
 
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::{Arc, OnceLock};
@@ -45,8 +45,8 @@ unsafe impl Send for Runtime {}
 unsafe impl Sync for Runtime {}
 
 /// 头一回要时装 AppKit（带上 Foundation、QuartzCore、CoreGraphics 和 Objective-C 运行时）。装不上答 None
+static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
 fn runtime() -> Option<&'static Runtime> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
             let appkit = c"/System/Library/Frameworks/AppKit.framework/AppKit";
@@ -267,6 +267,11 @@ fn on_main<R: Send + 'static>(f: impl FnOnce(&'static Runtime) -> R + Send + 'st
     }))
 }
 
+/// ADR 0331：只有过 AppKit 边界才换成点，奇数像素留下半点。
+fn pixels_per_point() -> f64 {
+    f64::from(crate::display::input_scale())
+}
+
 /// 主屏多高（Mac 的点）：Windows 的 y 往下长，换成 Mac 的往上长要它
 ///
 /// 安全：在主线程上（CoreGraphics 的这两个哪条线程都行）
@@ -278,9 +283,14 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
 /// Windows 的 (0, 0) 平常是主屏左上角，`KEAINIE_BASE_SHOW_ON` 时是另一块屏的（[`crate::display::shown_at`]，ADR 0295）
 ///
 /// 安全：同 [`main_screen_height`]
-unsafe fn mac_rect(runtime: &Runtime, left: f64, top: f64, width: f64, height: f64) -> Rect {
+unsafe fn mac_rect(runtime: &Runtime, left: f64, top: f64, width: f64, height: f64, s: f64) -> Rect {
     let (x, y) = crate::display::shown_at();
-    bounded(Rect { x: x + left, y: main_screen_height(runtime) - (y + top) - height, width, height })
+    bounded(Rect {
+        x: x + left / s,
+        y: main_screen_height(runtime) - (y + top / s) - height / s,
+        width: width / s,
+        height: height / s,
+    })
 }
 
 /// 视图跟着父视图改大小：AppKit 文档「NSView」的 NSViewWidthSizable、NSViewHeightSizable
@@ -303,13 +313,15 @@ fn bounded(rect: Rect) -> Rect {
 /// 安全：同 [`main_screen_height`]
 unsafe fn windows_point(runtime: &Runtime, at: Point) -> (f64, f64) {
     let (x, y) = crate::display::shown_at();
-    (at.x - x, main_screen_height(runtime) - at.y - y)
+    let s = pixels_per_point();
+    ((at.x - x) * s, (main_screen_height(runtime) - at.y - y) * s)
 }
 
 /// Windows 屏幕坐标的一点在 CoreGraphics 的全局坐标（主屏左上角是原点、往下是正）里是哪一点：造鼠标事件、摆光标用
 fn global_point(x: f64, y: f64) -> Point {
     let (left, top) = crate::display::shown_at();
-    Point { x: left + x, y: top + y }
+    let s = pixels_per_point();
+    Point { x: left + x / s, y: top + y / s }
 }
 
 /// `NSWindowStyleMask` 的 Titled：有标题栏
@@ -406,6 +418,7 @@ unsafe fn application_delegate(runtime: &Runtime) -> Option<Id> {
         }
         (runtime.add_method)(ours, sel(runtime, c"keainieTray:"), tray::clicked as *const c_void, c"v@:@".as_ptr());
         (runtime.add_method)(ours, sel(runtime, c"paste:"), paste::paste as *const c_void, c"v@:@".as_ptr());
+        dock::install(runtime, ours);
         // NSApplicationTerminateReply 是 NSUInteger（Q）
         let should_terminate: extern "C" fn(Id, Id, Id) -> u64 = should_terminate;
         (runtime.add_method)(
@@ -442,6 +455,7 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
         unsafe { apply_levels(runtime, true) }
     }
     let Some(runtime) = runtime() else { return };
+    media::active(true);
     // 键盘只给前面那个程序：这个程序在后面时按下、松开的，问 AppKit 此刻的（文档「modifierFlags」「pressedMouseButtons」：不看事件）
     // 安全：NSEvent 的两个类属性，都是 NSUInteger
     let now = |name: &CStr| unsafe {
@@ -456,7 +470,10 @@ use crate::mac_input::command;
 
 /// `applicationDidResignActive:`（[`application_delegate`]）
 extern "C" fn resigned_active(_delegate: Id, _selector: Id, _notification: Id) {
+    media::active(false);
     crate::calls::clipboard::paste::forget();
+    // Apple「applicationDidResignActive:」：不把组到一半的文字留给下一扇窗口。
+    unsafe { edit::keainie_edit_leave() };
     command::send(command::keyboard(|k| k.leave()));
     if let Some(runtime) = runtime() {
         // 安全：同上
@@ -613,6 +630,7 @@ pub fn headless() -> bool {
 /// 一个顶层窗口在 Mac 上的那一半：`NSWindow`，和铺满它内容的客户区视图（Wine 的 winemac.drv 也是这两层，T-265）。
 /// 两个都是我们持有的（+1），丢掉时在主线程上关窗口、放掉
 pub struct Window {
+    scale: std::sync::atomic::AtomicI32,
     window: usize,
     client: usize,
     /// 客户区最底下铺满的视图，自己托管一个 CALayer，程序画的画面放在它的 contents 上（ADR 0277）；Metal 视图在它上面
@@ -650,13 +668,13 @@ pub type ClientIn = (i32, i32, i32, i32);
 /// 客户区视图摆到画面的 `client` 那一块（视图不翻转：y 从下往上量）；`height` 是整个内容区多高
 ///
 /// 安全：在主线程上；`view` 是还在的视图
-unsafe fn put_client(runtime: &Runtime, view: Id, picture: usize, client: ClientIn, height: f64) {
+unsafe fn put_client(runtime: &Runtime, view: Id, picture: usize, client: ClientIn, height: f64, s: f64) {
     let (x, y, w, h) = client;
     let frame = Rect {
-        x: f64::from(x),
-        y: height - f64::from(y) - f64::from(h.max(1)),
-        width: f64::from(w.max(1)),
-        height: f64::from(h.max(1)),
+        x: f64::from(x) / s,
+        y: (height - f64::from(y) - f64::from(h.max(1))) / s,
+        width: f64::from(w.max(1)) / s,
+        height: f64::from(h.max(1)) / s,
     };
     send::<extern "C" fn(Id, Id, Rect)>(runtime)(view, sel(runtime, c"setFrame:"), frame);
     let mut all = CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -842,8 +860,31 @@ unsafe fn launch(runtime: &Runtime, regular: bool) -> Id {
 }
 
 impl Window {
+    fn scale(&self) -> f64 {
+        f64::from(self.scale.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// 真 Windows HiDpi/4～6：晚声明时保留 NSWindow，下一次放置按新倍数算。
+    pub(crate) fn set_scale(&self, scale: i32) {
+        self.scale.store(scale, std::sync::atomic::Ordering::Relaxed);
+        let client = self.client;
+        let picture = self.picture;
+        on_main(move |runtime| {
+            // 安全：在主线程上，窗口持有画面视图。苹果「CALayer.contentsScale」。
+            unsafe {
+                webview::scale(client as Id, scale);
+                let layer = object(runtime, picture as Id, c"layer");
+                send::<extern "C" fn(Id, Id, f64)>(runtime)(
+                    layer,
+                    sel(runtime, c"setContentsScale:"),
+                    f64::from(scale),
+                );
+            }
+        });
+    }
+
     /// 建一个还看不见的窗口：内容区（Windows 窗口去掉边框、标题栏的那块，菜单栏、客户区都在里面）在 Windows 的屏幕坐标
-    /// (`left`, `top`)，宽 `width` 高 `height`（像素当点），客户区在里面的 `client`。
+    /// (`left`, `top`)，宽 `width` 高 `height`（窗口像素），客户区在里面的 `client`。
     /// `style` 是 `NSWindowStyleMask`（[`style_mask`] 照 Windows 的样式换）。装不上 AppKit、主线程不在等活时答 None
     pub fn create(
         left: i32,
@@ -854,6 +895,22 @@ impl Window {
         title: &[u16],
         style: u64,
     ) -> Option<Arc<Window>> {
+        Self::create_at(left, top, width, height, client, title, style, base_nt::metrics::process_scale())
+    }
+
+    /// 苹果「NSWindow」「CALayer.contentsScale」：传到主线程的是该窗口的倍数。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_at(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        client: ClientIn,
+        title: &[u16],
+        style: u64,
+        scale: i32,
+    ) -> Option<Arc<Window>> {
+        let s = f64::from(scale);
         if headless() {
             return None;
         }
@@ -863,8 +920,11 @@ impl Window {
             // 安全：在主线程上，类和方法照 AppKit 文档，参数类型照方法的声明
             unsafe {
                 let _application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+                sleep::watch();
+                crate::calls::changes::watch();
+                macfeel::watch();
                 let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
-                let frame = mac_rect(runtime, f64::from(left), f64::from(top), width, height);
+                let frame = mac_rect(runtime, f64::from(left), f64::from(top), width, height, s);
                 let window = object(runtime, window_class(runtime), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect, u64, u64, bool) -> Id>(runtime);
                 let window = init(
@@ -890,6 +950,7 @@ impl Window {
                         false,
                     );
                 }
+                with_object(runtime, window, c"setAppearance:", std::ptr::null_mut());
                 // 关窗口时不要自己放掉：我们持有它，丢掉时再放
                 with_bool(runtime, window, c"setReleasedWhenClosed:", false);
                 // 光标在窗口上挪也要事件（WM_MOUSEMOVE，ADR 0272）；AppKit 默认不给
@@ -899,7 +960,7 @@ impl Window {
                 let text = init(text, sel(runtime, c"initWithCharacters:length:"), title.as_ptr(), title.len() as u64);
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
-                let bounds = Rect { width, height, ..Rect::default() };
+                let bounds = Rect { width: frame.width, height: frame.height, ..Rect::default() };
                 let content = file_drop::install(runtime, window, bounds);
                 watch_leaving(runtime, content);
                 let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
@@ -913,13 +974,15 @@ impl Window {
                 let picture = init(picture, sel(runtime, c"initWithFrame:"), bounds);
                 with_integer(runtime, picture, c"setAutoresizingMask:", FOLLOW_SIZE);
                 let layer = object(runtime, class(runtime, c"CALayer"), c"new");
+                // 苹果「CALayer.contentsScale」：CGImage 仍是一像素一个样本，视图的宽高已经换成点。
+                send::<extern "C" fn(Id, Id, f64)>(runtime)(layer, sel(runtime, c"setContentsScale:"), s);
                 with_bool(runtime, layer, c"setOpaque:", true);
                 with_object(runtime, picture, c"setLayer:", layer);
                 with_bool(runtime, picture, c"setWantsLayer:", true);
                 object(runtime, layer, c"release");
                 with_object(runtime, content, c"addSubview:", picture);
                 with_object(runtime, content, c"addSubview:", client_view);
-                put_client(runtime, client_view, picture as usize, client, height);
+                put_client(runtime, client_view, picture as usize, client, height, s);
                 let client = client_view;
                 PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(picture as usize);
                 (window as usize, client as usize, picture as usize)
@@ -927,6 +990,7 @@ impl Window {
         })?;
         (window != 0).then(|| {
             Arc::new(Window {
+                scale: std::sync::atomic::AtomicI32::new(scale),
                 window,
                 client,
                 picture,
@@ -964,6 +1028,10 @@ impl Window {
                     activate_app(runtime, application);
                 } else {
                     with_object(runtime, window as Id, c"orderFront:", std::ptr::null_mut());
+                }
+                if regular {
+                    media::active(answer_bool(runtime, application, c"isActive"));
+                    media::install();
                 }
             }
         });
@@ -1038,7 +1106,10 @@ impl Window {
             unsafe {
                 let now = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
                 if now != mask {
+                    // Apple NSWindow.styleMask。改标题栏也会改变内容区，和 setFrame 一样不回送。
+                    let previous = macfeel::PLACING.replace(true);
                     with_integer(runtime, window as Id, c"setStyleMask:", mask);
+                    macfeel::PLACING.set(previous);
                 }
             }
         });
@@ -1154,6 +1225,7 @@ impl Window {
     /// 内容区挪到 Windows 的屏幕坐标 (`left`, `top`)、改成 `width`×`height`（SetWindowPos，ADR 0259），客户区在里面的 `client`：
     /// 照内容区算出整个 Mac 窗口（`frameRectForContentRect:`）再摆（`setFrame:display:`），客户区视图再摆到它那块
     pub fn place(&self, left: i32, top: i32, width: i32, height: i32, client: ClientIn) {
+        let s = self.scale();
         let (window, client_view, picture) = (self.window, self.client, self.picture);
         let panels = self.panels.load(std::sync::atomic::Ordering::Relaxed);
         let above = self.above.load(std::sync::atomic::Ordering::Relaxed);
@@ -1161,17 +1233,19 @@ impl Window {
             // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
             unsafe {
                 let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
-                let content = mac_rect(runtime, f64::from(left), f64::from(top), width, height);
+                let content = mac_rect(runtime, f64::from(left), f64::from(top), width, height, s);
                 let frame = std::mem::transmute_copy::<*const c_void, extern "C" fn(Id, Id, Rect) -> Rect>(
                     &runtime.send_struct,
                 )(window as Id, sel(runtime, c"frameRectForContentRect:"), content);
+                let previous = macfeel::PLACING.replace(true);
                 send::<extern "C" fn(Id, Id, Rect, bool)>(runtime)(
                     window as Id,
                     sel(runtime, c"setFrame:display:"),
                     frame,
                     true,
                 );
-                put_client(runtime, client_view as Id, picture, client, height);
+                macfeel::PLACING.set(previous);
+                put_client(runtime, client_view as Id, picture, client, height, s);
                 for panels in [panels, above].into_iter().filter(|&v| v != 0) {
                     let frame = answer_rect(runtime, client_view as Id, c"frame");
                     send::<extern "C" fn(Id, Id, Rect)>(runtime)(panels as Id, sel(runtime, c"setFrame:"), frame);
@@ -1300,13 +1374,30 @@ impl Drop for Window {
 unsafe impl Send for Window {}
 unsafe impl Sync for Window {}
 
+/// NSView 给点，CAMetalLayer 要像素。留到最后才取整，半点还原成一像素（ADR 0331）。
+fn drawable(bounds: Rect, scale: f64) -> Point {
+    let pixels = |side: f64| (side * scale).round().max(1.0);
+    Point { x: pixels(bounds.width), y: pixels(bounds.height) }
+}
+
+/// VK_KHR_swapchain 的 imageExtent 已经是像素。建交换链时才改，Present 不等主线程。
+pub(crate) fn swap_size(view: Id, [w, h]: [u32; 2]) {
+    let view = view as usize;
+    // 安全：Surface 在销毁前持有视图，主线程上取它的图层。CGSize 和 CGPoint 都是两个 CGFloat。
+    on_main(move |r| unsafe {
+        let layer = object(r, view as Id, c"layer");
+        let size = Point { x: w.max(1).into(), y: h.max(1).into() };
+        send::<extern "C" fn(Id, Id, Point)>(r)(layer, sel(r, c"setDrawableSize:"), size);
+    });
+}
+
 /// 在 `parent` 下面建一个铺满它、带 CAMetalLayer 的子视图，图层用 `device` 画（DXMT 的 `macdrv_view_create_metal_view`）。
 /// 答的视图是调用方持有的（+1），用 [`release_metal_view`] 拆。建不了答空的
 pub fn create_metal_view(parent: Id, device: Id) -> Id {
-    create_view(parent, device, None)
+    create_view(parent, device, None, base_nt::metrics::process_scale())
 }
 
-pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool)>) -> Id {
+pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool)>, scale: i32) -> Id {
     if parent.is_null() {
         return std::ptr::null_mut();
     }
@@ -1321,7 +1412,7 @@ pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool
             let view = init(view, sel(runtime, c"initWithFrame:"), bounds);
             with_integer(runtime, view, c"setAutoresizingMask:", FOLLOW_SIZE);
             let layer = if let Some((hwnd, top)) = composition {
-                offscreen::create_for(hwnd, device as Id, Some(top))
+                offscreen::create_for(hwnd, device as Id, Some(top), scale)
             } else {
                 let layer = object(runtime, class(runtime, c"CAMetalLayer"), c"new");
                 with_object(runtime, layer, c"setDevice:", device as Id);
@@ -1331,14 +1422,12 @@ pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool
                 object(runtime, view, c"release");
                 return 0;
             }
-            // 图层的像素密度跟窗口所在的屏幕（Retina 是 2）
-            let window = object(runtime, parent, c"window");
-            let scale = if window.is_null() {
-                1.0
-            } else {
-                send::<extern "C" fn(Id, Id) -> f64>(runtime)(window, sel(runtime, c"backingScaleFactor"))
-            };
+            // 苹果「CAMetalLayer.drawableSize」「CALayer.contentsScale」：第一次照客户区的点数乘窗口倍数。
+            // DXMT 改成交换链大小后不再盖回去。拖动时 NSView 跟着父视图，旧帧让图层铺满。
+            let scale = f64::from(scale);
             send::<extern "C" fn(Id, Id, f64)>(runtime)(layer, sel(runtime, c"setContentsScale:"), scale);
+            let size = drawable(bounds, scale);
+            send::<extern "C" fn(Id, Id, Point)>(runtime)(layer, sel(runtime, c"setDrawableSize:"), size);
             // 先给图层再要图层：视图托管这个图层（AppKit 文档「wantsLayer」）
             with_object(runtime, view, c"setLayer:", layer);
             with_bool(runtime, view, c"setWantsLayer:", true);
@@ -1473,14 +1562,25 @@ const QUIT_KEY: u16 = 0x0C;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod console;
 pub mod cursor;
+mod dock;
+pub(crate) mod edit;
 mod file_drop;
 pub(crate) mod hotkey;
+mod incoming;
+pub(crate) mod macfeel;
+pub(crate) mod media;
 pub mod offscreen;
+pub(crate) mod outgoing;
 pub mod panel;
+pub(crate) mod panels;
 mod paste;
 pub mod pasteboard;
+pub mod relay;
+pub(crate) mod sleep;
 pub mod surfaces;
 pub(crate) mod tray;
+pub(crate) mod webview;
+pub(crate) mod workspace;
 
 /// `NSEvent.h` 的 NSEventType
 mod event_type {
@@ -1523,8 +1623,9 @@ fn pump() {
         while !crate::main_thread::finished() {
             let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
             // NSEventMaskAny 是 NSUIntegerMax
-            let event = next(application, next_event, u64::MAX, until, mode, true);
-            if !event.is_null() && take_event(runtime, event) {
+            let event = next(application, next_event, u64::MAX, cursor::until(runtime, until), mode, true);
+            // Apple NSApplication.sendEvent。文件面板的键鼠、输入法和快捷键都交给 AppKit。
+            if !event.is_null() && (panels::keainie_panel_active() || take_event(runtime, event)) {
                 with_object(runtime, application, c"sendEvent:", event);
             }
             object(runtime, pool, c"drain");
@@ -1572,21 +1673,40 @@ fn wake() {
 ///
 /// 安全：在主线程上，`event` 是取到的 NSEvent
 unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
-    use crate::mac_input::{deliver, MacInput, Modifiers, Wheel};
+    use crate::mac_input::{deliver, MacInput, Modifiers, Scroll};
     use base_nt::input::Button;
     use event_type::*;
-    use std::sync::Mutex;
-    // 只有主线程碰
-    static WHEEL: Mutex<[Option<Wheel>; 2]> = Mutex::new([None, None]);
     let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
     let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
     let kind = unsigned(c"type");
+    // Apple NSWindow.sheetParent：只有这张表单和它的父窗口由 AppKit 单独收键鼠。
+    if matches!(kind, KEY_DOWN | KEY_UP | FLAGS_CHANGED | 1..=7 | 25..=27 | SCROLL_WHEEL) && macfeel::hung_event(event)
+    {
+        return true;
+    }
+    if matches!(kind, KEY_DOWN | LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN | SCROLL_WHEEL) {
+        sleep::activity();
+    }
+    // NSDraggingSession 要用发起拖放的真实事件。
+    if matches!(kind, 1 | 2 | 6) {
+        outgoing::event(event);
+    }
+    // NSView.hitTest、NSResponder：网页接住的点击和滚动不能同时交给下层程序。
+    if matches!(kind, KEY_DOWN | KEY_UP | FLAGS_CHANGED | 1..=7 | 25..=27 | SCROLL_WHEEL) {
+        if let Some(send) = webview::key(event) {
+            return send;
+        }
+    }
     match kind {
         KEY_DOWN | KEY_UP => {
             let flags = unsigned(c"modifierFlags");
             let code = key_code();
             let up = kind == KEY_UP;
             // ADR 0328：只去掉 Carbon 也给过的物理组合。Command 换好以后由 Windows 侧认热键。
+            if up && edit::keainie_edit_key(event, true) {
+                crate::mac_input::deliver(crate::mac_input::MacInput::ImeRelease(code));
+                return false;
+            }
             if !Modifiers::command(flags) {
                 if !up && hotkey::registered(code, flags) {
                     return false;
@@ -1595,6 +1715,13 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
                 if console::key(event, up) {
                     return false;
                 }
+                if !up && edit::keainie_edit_key(event, false) {
+                    return false;
+                }
+            }
+            // Command 或 Control 加 Z、Y 撤销重做由文档处理，不让临时拼音占一步。
+            if !up && matches!(code, 0x06 | 0x10) && (Modifiers::command(flags) || flags & (1 << 18) != 0) {
+                edit::keainie_edit_cancel();
             }
             let (inputs, mac) = command::keyboard(|k| k.stroke(code, up, flags));
             // 先让 AppKit 处理原来的 Cmd-V，退出 paste: 后再让 Windows 程序取这一次的内容。
@@ -1608,6 +1735,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             // 没有菜单。照 AppKit 的 NSApplication、NSWindow 标准动作做（退出仍问委托，ADR 0279）。
             let app = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
             match code {
+                0x32 => {
+                    dock::cycle(runtime, app, flags & (1 << 17) != 0);
+                    return false;
+                }
                 QUIT_KEY => with_object(runtime, app, c"terminate:", std::ptr::null_mut()),
                 0x04 => with_object(runtime, app, c"hide:", std::ptr::null_mut()),
                 0x2e | 0x03 => {
@@ -1621,6 +1752,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
         }
         FLAGS_CHANGED => {
             let (code, flags) = (key_code(), unsigned(c"modifierFlags"));
+            // Apple「NSEvent.flagsChanged」、kVK_CapsLock。清组字，不改输入源或按键状态。
+            if code == 0x39 {
+                edit::keainie_edit_cancel();
+            }
             command::send(command::keyboard(|k| k.changed(code, flags)));
             false
         }
@@ -1646,6 +1781,8 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             match (kind, button) {
                 (LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN, Some(button)) => {
                     let flags = unsigned(c"modifierFlags");
+                    // NSTextInputContext.discardMarkedText：先撤旧标记，再让程序移动选区。
+                    edit::keainie_edit_click(event);
                     command::send(command::keyboard(|k| k.click(flags)));
                     deliver(MacInput::Button { button, up: false, x, y })
                 }
@@ -1677,16 +1814,16 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             true
         }
         SCROLL_WHEEL => {
-            // 横着的：Mac 的 deltaX 往左是正，Windows 往右是正（文档「WM_MOUSEHWHEEL」）
-            for (across, name, sign) in [(false, c"deltaY", 1.0), (true, c"deltaX", -1.0)] {
-                let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, name)) * sign;
-                let delta = WHEEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[usize::from(across)]
-                    .get_or_insert_with(Wheel::default)
-                    .turn(lines);
-                if delta != 0 {
-                    deliver(MacInput::Wheel { delta, across });
-                }
-            }
+            // NSEvent.scrollingDeltaX/Y 已按自然滚动开关换好方向，惯性和双轴整件交给输入线程。
+            let delta = send::<extern "C" fn(Id, Id) -> f64>(runtime);
+            deliver(MacInput::Scroll(Scroll {
+                x: -delta(event, sel(runtime, c"scrollingDeltaX")),
+                y: delta(event, sel(runtime, c"scrollingDeltaY")),
+                precise: answer_bool(runtime, event, c"hasPreciseScrollingDeltas"),
+                phase: unsigned(c"phase"),
+                momentum: unsigned(c"momentumPhase"),
+                pages: answer_bool(runtime, class(runtime, c"NSEvent"), c"isSwipeTrackingFromScrollEventsEnabled"),
+            }));
             true
         }
         _ => true,
@@ -2155,7 +2292,7 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String], commands: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bmp, bounded, style_mask, Rect, MOST};
+    use super::{bmp, bounded, drawable, style_mask, Rect, MOST};
 
     /// 3×2 的画面：文件头的大小、从下往上存、每行补齐到 4 字节、BGR 次序
     #[test]
@@ -2167,6 +2304,15 @@ mod tests {
         assert_eq!(&b[54..57], &[0xcc, 0xbb, 0xaa], "头一行存的是最下面那行");
         assert_eq!(&b[66..69], &[0x33, 0x22, 0x11]);
         assert_eq!(&b[63..66], &[0, 0, 0], "补齐的字节");
+    }
+
+    #[test]
+    fn metal_drawables_use_window_pixels() {
+        let area = Rect { width: 300.5, height: 199.5, ..Rect::default() };
+        let size = drawable(area, 2.0);
+        assert_eq!((size.x, size.y), (601.0, 399.0));
+        let old = drawable(Rect { width: 1280.0, height: 720.0, ..area }, 1.0);
+        assert_eq!((old.x, old.y), (1280.0, 720.0));
     }
 
     /// 7zFM 建窗口时给了 CW_USEDEFAULT，底座原样交过来，Mac 那边算出 x = -2147482360（ADR 0307）：AppKit 要求窗口框整个在

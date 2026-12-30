@@ -56,7 +56,7 @@ impl Clock {
     }
     fn mark(&self, step: &str) {
         if let Some(start) = self.0 {
-            eprintln!("底座的 OpenGL：{step} 累计 {:.3} 毫秒", start.elapsed().as_secs_f64() * 1000.);
+            diagnostic!("底座的 OpenGL：{step} 累计 {:.3} 毫秒", start.elapsed().as_secs_f64() * 1000.);
         }
     }
 }
@@ -155,7 +155,7 @@ impl Native {
         }
         if raw.is_null() {
             static TOLD: std::sync::Once = std::sync::Once::new();
-            TOLD.call_once(|| eprintln!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}"));
+            TOLD.call_once(|| diagnostic!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}"));
             return None;
         }
         Some(Box::into_raw(Box::new(Self { raw, egl: None, profile })))

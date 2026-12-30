@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 选中一个或多个磁盘项目交给访达
+
+ADR 0349，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlfolder.c
++++ b/dlls/shell32/shlfolder.c
+@@ -650,5 +650,44 @@
+     if (!pidlFolder)
+         return E_INVALIDARG;
+
++    /* 微软 SHOpenFolderAndSelectItems。零项给的是要选中的绝对对象，
++     * 多项给父目录和各个子项。只把能还原成文件路径的整批送给访达。 */
++    if (cidl && !apidl) return E_INVALIDARG;
++    if (!flags)
++    {
++        WCHAR *paths;
++        UINT used = 0, count = cidl ? cidl : 1;
++        if (count > 128) return E_INVALIDARG;
++        if (!(paths = malloc(count * MAX_PATH * sizeof(WCHAR)))) return E_OUTOFMEMORY;
++        for (i = 0; i < count; ++i)
++        {
++            ITEMIDLIST *joined = NULL;
++            const ITEMIDLIST *full = pidlFolder;
++            if (cidl)
++            {
++                if (!apidl[i] || _ILIsEmpty(apidl[i])) break;
++                if (ILIsParent(pidlFolder, apidl[i], TRUE)) full = apidl[i];
++                else
++                {
++                    if (!_ILIsEmpty(ILGetNext(apidl[i]))) break;
++                    if (!(joined = ILCombine(pidlFolder, apidl[i]))) break;
++                    full = joined;
++                }
++            }
++            ret = SHGetPathFromIDListW(full, paths + used);
++            ILFree(joined);
++            if (!ret) break;
++            used += lstrlenW(paths + used) + 1;
++        }
++        if (i == count)
++        {
++            DWORD reply = workspace_request(SELECT_ITEMS, paths, used);
++            free(paths);
++            return reply == 1 ? S_OK : E_FAIL;
++        }
++        free(paths);
++        if (cidl) return E_INVALIDARG;
++    }
++
+     if (flags & OFASI_OPENDESKTOP)
+         FIXME("Ignoring unsupported OFASI_OPENDESKTOP flag.\n");

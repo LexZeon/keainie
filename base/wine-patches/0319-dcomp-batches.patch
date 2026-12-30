@@ -1,0 +1,234 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：收集动画批次并在创建队列派送完成通知
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -72,7 +72,11 @@
+     Vector2 anchor, size, point1, point2;
+     struct keyframe *keys;
+     unsigned int key_count;
+-    double duration;
++    double duration, longest;
++    struct rt *batches, *next_batch;
++    struct part tick;
++    DWORD thread;
++    boolean active, ended, cycle, in_batch_list;
+     Vector3 center, offset, scale, axis;
+     Matrix4x4 matrix;
+     Quaternion orientation;
+@@ -100,6 +104,9 @@
+ static void retain(struct rt *o) { if (o) InterlockedIncrement(&o->refs); }
+ static ULONG drop(struct rt *o);
+ static HRESULT changed(struct rt *o);
++static HRESULT submit_compositor(struct rt *c);
++static void unlink_batch(struct rt *o);
++static void record_duration(struct rt *c, double duration);
+ static void refresh_expressions(struct rt *c);
+ static void unlink_expression(struct rt *o);
+ struct event_handler;
+@@ -236,7 +243,7 @@
+     scene_unlock();
+     if (c)
+     {
+-        hr = controller ? notify(controller,NULL) : IDCompositionDevice_Commit(c->device);
++        hr = controller ? notify(controller,NULL) : submit_compositor(c);
+         drop(controller);
+         drop(c);
+     }
+@@ -297,6 +304,7 @@
+     scene_lock();
+     if ((refs = InterlockedDecrement(&o->refs))) { scene_unlock(); return refs; }
+     unlink_expression(o);
++    unlink_batch(o);
+     if (o->weak) o->weak->object = NULL;
+     if (o->pending) o->pending->compositor = NULL;
+     if (o->compositor && o->compositor->controller == o) o->compositor->controller = NULL;
+@@ -1369,6 +1377,7 @@
+     o->expressions[0] = NULL;
+     if (!o->expressions[1]) unlink_expression(o);
+     node_number(o->node->effect,0,value,curve);
++    record_duration(o->compositor,duration);
+     scene_unlock();
+     drop(old);
+     return changed(o);
+@@ -1641,10 +1650,167 @@
+     return changed(o);
+ }
+ 
++/* Learn：CompositionScopedBatch 只收创建线程、未暂停时启动的动画。CommitBatch
++ * 收同一提交周期的动画。完成时间取最长一条，计时器和回调都在树锁外操作。 */
++typedef ITypedEventHandler_IInspectable_CompositionBatchCompletedEventArgs BatchHandler;
++typedef ITypedEventHandler_DispatcherQueueTimer_IInspectable BatchTick;
++INSPECT(scope,ICompositionScopedBatch)
++INSPECT(cycle,ICompositionCommitBatch)
++INSPECT(batch_args,ICompositionBatchCompletedEventArgs)
++static const ICompositionBatchCompletedEventArgsVtbl batch_args_table = {BASE(batch_args)};
++
++static void unlink_batch(struct rt *o)
++{
++    struct rt **p;
++    if (!o->in_batch_list) return;
++    for (p = &o->compositor->batches; *p && *p != o; p = &(*p)->next_batch) {}
++    if (*p) *p = o->next_batch;
++    o->in_batch_list = FALSE;
++}
++
++static void record_duration(struct rt *c, double duration)
++{
++    struct rt *b;
++    c->longest = fmax(c->longest,duration);
++    for (b = c->batches; b; b = b->next_batch)
++        if (b->active && !b->cycle && b->thread == GetCurrentThreadId())
++            b->longest = fmax(b->longest,duration);
++}
++
++/* Learn：IUnknown::QueryInterface。计时器拿到的是私有委托，不能借它查询批次。 */
++static ULONG WINAPI tick_add(BatchTick *i) { return InterlockedIncrement(&owner(i)->refs); }
++static ULONG WINAPI tick_drop(BatchTick *i) { return drop(owner(i)); }
++static HRESULT WINAPI tick_qi(BatchTick *i, REFIID id, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(id,&IID_IUnknown) && !IsEqualIID(id,owner(i)->tick.id)) return E_NOINTERFACE;
++    tick_add(i);
++    *out = i;
++    return S_OK;
++}
++static HRESULT WINAPI tick_invoke(BatchTick *i, IDispatcherQueueTimer *timer, IInspectable *unused)
++{
++    struct rt *o = owner(i), *args;
++    HRESULT hr;
++    if (!(args = create_rt(o->compositor,L"Windows.UI.Composition.CompositionBatchCompletedEventArgs")))
++        return E_OUTOFMEMORY;
++    EXPOSE(args,ICompositionBatchCompletedEventArgs,batch_args);
++    EXPOSE(args,ICompositionObject,common);
++    EXPOSE(args,IClosable,closable);
++    hr = notify(o,(IInspectable *)args->parts);
++    drop(args);
++    return hr;
++}
++static const ITypedEventHandler_DispatcherQueueTimer_IInspectableVtbl tick_table = {METHODS(tick),tick_invoke};
++
++static HRESULT schedule_batch(struct rt *o)
++{
++    IDispatcherQueueTimer *timer;
++    EventRegistrationToken token;
++    TimeSpan delay = {(INT64)ceil(o->longest*10000000)};
++    HRESULT hr;
++    if (FAILED(hr = IDispatcherQueue_CreateTimer(o->compositor->queue,&timer))) return hr;
++    if (SUCCEEDED(hr = IDispatcherQueueTimer_put_IsRepeating(timer,FALSE))
++            && SUCCEEDED(hr = IDispatcherQueueTimer_put_Interval(timer,delay))
++            && SUCCEEDED(hr = IDispatcherQueueTimer_add_Tick(timer,(BatchTick *)&o->tick,&token)))
++        hr = IDispatcherQueueTimer_Start(timer);
++    IDispatcherQueueTimer_Release(timer);
++    return hr;
++}
++
++static HRESULT submit_compositor(struct rt *c)
++{
++    struct rt *list = NULL, *b, *next;
++    HRESULT hr = IDCompositionDevice_Commit(c->device);
++    if (FAILED(hr)) return hr;
++    scene_lock();
++    for (b = c->batches; b; b = next)
++    {
++        next = b->next_batch;
++        if (b->cycle) { b->longest = c->longest; b->active = FALSE; b->ended = TRUE; }
++        if (!b->ended) continue;
++        retain(b);
++        unlink_batch(b);
++        b->next_batch = list;
++        list = b;
++    }
++    c->longest = 0;
++    scene_unlock();
++    while (list)
++    {
++        HRESULT result;
++        b = list;
++        list = b->next_batch;
++        result = schedule_batch(b);
++        if (FAILED(result)) hr = result;
++        drop(b);
++    }
++    return hr;
++}
++
++#define BATCH_METHODS(p,T) \
++GET(p##_active,T,boolean,active) \
++GET(p##_ended,T,boolean,ended) \
++static HRESULT WINAPI p##_on(T *i, BatchHandler *h, EventRegistrationToken *token) \
++{ return controller_add(owner(i),(struct event_handler *)h,token); } \
++static HRESULT WINAPI p##_off(T *i, EventRegistrationToken token) \
++{ return controller_remove(owner(i),token); }
++BATCH_METHODS(scope,ICompositionScopedBatch)
++BATCH_METHODS(cycle,ICompositionCommitBatch)
++
++static HRESULT scope_change(struct rt *b, BOOL active, BOOL ended)
++{
++    scene_lock();
++    if (b->ended) { scene_unlock(); MISSING(ClosedBatch); }
++    b->active = active;
++    b->ended = ended;
++    scene_unlock();
++    return ended ? changed(b) : S_OK;
++}
++static HRESULT WINAPI end_scope(ICompositionScopedBatch *i) { return scope_change(owner(i),FALSE,TRUE); }
++static HRESULT WINAPI resume_scope(ICompositionScopedBatch *i) { return scope_change(owner(i),TRUE,FALSE); }
++static HRESULT WINAPI suspend_scope(ICompositionScopedBatch *i) { return scope_change(owner(i),FALSE,FALSE); }
++static const ICompositionScopedBatchVtbl scope_table =
++{ BASE(scope),scope_active,scope_ended,end_scope,resume_scope,suspend_scope,scope_on,scope_off };
++static const ICompositionCommitBatchVtbl cycle_table =
++{ BASE(cycle),cycle_active,cycle_ended,cycle_on,cycle_off };
++
++static HRESULT make_batch(struct rt *c, CompositionBatchTypes types, BOOL cycle, void **out)
++{
++    struct rt *b, *existing;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (types != CompositionBatchTypes_Animation) MISSING(BatchType);
++    if (!(b = create_rt(c,cycle ? L"Windows.UI.Composition.CompositionCommitBatch" :
++            L"Windows.UI.Composition.CompositionScopedBatch"))) return E_OUTOFMEMORY;
++    if (cycle) EXPOSE(b,ICompositionCommitBatch,cycle);
++    else EXPOSE(b,ICompositionScopedBatch,scope);
++    finish(b,out);
++    b->tick = (struct part){&tick_table,b,&IID_ITypedEventHandler_DispatcherQueueTimer_IInspectable};
++    b->thread = GetCurrentThreadId();
++    b->active = TRUE;
++    b->cycle = cycle;
++    scene_lock();
++    if (cycle) for (existing = c->batches; existing; existing = existing->next_batch)
++        if (existing->cycle)
++        {
++            retain(existing);
++            *out = existing->parts;
++            scene_unlock();
++            drop(b);
++            return S_OK;
++        }
++    b->next_batch = c->batches;
++    b->in_batch_list = TRUE;
++    c->batches = b;
++    scene_unlock();
++    return S_OK;
++}
+ static HRESULT WINAPI batch(ICompositor *i, CompositionBatchTypes types, ICompositionScopedBatch **out)
+-{ if (out) *out = NULL; MISSING(CreateScopedBatch); }
++{ return make_batch(owner(i),types,FALSE,(void **)out); }
+ static HRESULT WINAPI commit_batch(ICompositor *i, CompositionBatchTypes types, ICompositionCommitBatch **out)
+-{ if (out) *out = NULL; MISSING(GetCommitBatch); }
++{ return make_batch(owner(i),types,TRUE,(void **)out); }
+ static const ICompositorVtbl compositor_table =
+ {
+     BASE(compositor),stub_CreateColorKeyFrameAnimation,empty_color,color_brush,new_container,
+@@ -1822,7 +1988,7 @@
+     if (c->pending) c->pending->compositor = NULL;
+     c->pending = NULL;
+     scene_unlock();
+-    if (FAILED(hr = IDCompositionDevice_Commit(c->device))) return hr;
++    if (FAILED(hr = submit_compositor(c))) return hr;
+     scene_lock();
+     o->committed = TRUE;
+     first = o->first_dirty;

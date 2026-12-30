@@ -1,0 +1,717 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：把命令列表按页写成 EMF，只有局部画法用透明位图，关闭时提交
+
+依据：微软 Print Document Package、Print Ticket API、ID2D1PrintControl、[MS-EMF] 和 ADR 0334。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1357,6 +1357,24 @@
+                 transformed = TRUE;
+                 break;
+             }
++            case D2D_COMMAND_FILL_MESH:
++            {
++                const struct d2d_mesh *mesh=d2d_closed_mesh(((const struct d2d_command_fill_mesh *)cmd)->mesh);
++                size_t j;
++                if (!mesh) return D2DERR_WRONG_STATE;
++                if (!mesh->count) continue;
++                b.left=b.right=mesh->triangles[0].point1.x;
++                b.top=b.bottom=mesh->triangles[0].point1.y;
++                for (j=0;j<mesh->count;++j)
++                {
++                    const D2D1_TRIANGLE *t=mesh->triangles+j;
++                    b.left=fminf(b.left,fminf(t->point1.x,fminf(t->point2.x,t->point3.x)));
++                    b.top=fminf(b.top,fminf(t->point1.y,fminf(t->point2.y,t->point3.y)));
++                    b.right=fmaxf(b.right,fmaxf(t->point1.x,fmaxf(t->point2.x,t->point3.x)));
++                    b.bottom=fmaxf(b.bottom,fmaxf(t->point1.y,fmaxf(t->point2.y,t->point3.y)));
++                }
++                break;
++            }
+             case D2D_COMMAND_FILL_RECTANGLE:
+                 b = ((const struct d2d_command_fill_rectangle *)cmd)->rect;
+                 break;
+@@ -1523,6 +1541,33 @@
+                 ID2D1DeviceContext6_DrawRectangle(dc,&c->rect,c->brush,c->stroke_width,c->stroke_style);
+                 break;
+             }
++            /* Learn ID2D1RenderTarget::FillMesh。把三角形一次填在局部目标上。 */
++            case D2D_COMMAND_FILL_MESH:
++            {
++                const struct d2d_command_fill_mesh *c=(const void *)cmd;
++                const struct d2d_mesh *mesh=d2d_closed_mesh(c->mesh);
++                ID2D1PathGeometry *path;
++                ID2D1GeometrySink *sink;
++                size_t j;
++                if (!mesh) { hr=D2DERR_WRONG_STATE; break; }
++                if (!mesh->count || FAILED(hr=ID2D1Factory_CreatePathGeometry(list->factory,&path))) break;
++                if (SUCCEEDED(hr=ID2D1PathGeometry_Open(path,&sink)))
++                {
++                    for (j=0;j<mesh->count;++j)
++                    {
++                        const D2D1_TRIANGLE *t=mesh->triangles+j;
++                        ID2D1GeometrySink_BeginFigure(sink,t->point1,D2D1_FIGURE_BEGIN_FILLED);
++                        ID2D1GeometrySink_AddLine(sink,t->point2);
++                        ID2D1GeometrySink_AddLine(sink,t->point3);
++                        ID2D1GeometrySink_EndFigure(sink,D2D1_FIGURE_END_CLOSED);
++                    }
++                    hr=ID2D1GeometrySink_Close(sink);
++                    ID2D1GeometrySink_Release(sink);
++                    if (SUCCEEDED(hr)) ID2D1DeviceContext6_FillGeometry(dc,(ID2D1Geometry *)path,c->brush,NULL);
++                }
++                ID2D1PathGeometry_Release(path);
++                break;
++            }
+             case D2D_COMMAND_FILL_RECTANGLE:
+             {
+                 const struct d2d_command_fill_rectangle *c = (const void *)cmd;
+@@ -1599,3 +1644,5 @@
+     ctx->replay_depth--;
+     return hr;
+ }
++
++#include "print_list.h"
+--- a/dlls/d2d1/mesh.c
++++ b/dlls/d2d1/mesh.c
+@@ -204,3 +204,12 @@
+     TRACE("Created mesh %p.\n", *mesh);
+     return S_OK;
+ }
++
++/* Learn ID2D1Mesh::Open、ID2D1TessellationSink::Close。只读本模块已关闭的三角形表。 */
++const struct d2d_mesh *d2d_closed_mesh(ID2D1Mesh *iface)
++{
++    struct d2d_mesh *m;
++    if (!iface || iface->lpVtbl!=&d2d_mesh_vtbl) return NULL;
++    m=impl_from_ID2D1Mesh(iface);
++    return m->state==D2D_MESH_STATE_CLOSED?m:NULL;
++}
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -483,6 +483,7 @@
+     size_t size;
+ };
+ 
++const struct d2d_mesh *d2d_closed_mesh(ID2D1Mesh *iface);
+ HRESULT d2d_mesh_create(ID2D1Factory *factory, struct d2d_mesh **mesh);
+ 
+ struct d2d_bitmap
+@@ -1085,6 +1086,15 @@
+ HRESULT d2d_mesh_bounds(ID2D1GradientMesh *mesh, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *r);
+ HRESULT d2d_glyph_bounds(ID2D1Factory *factory, D2D1_MATRIX_3X2_F m, D2D1_POINT_2F baseline_origin,
+         const DWRITE_GLYPH_RUN *glyph_run, DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds);
++struct print_page_data
++{
++    ID2D1Device6 *device;
++    struct d2d_command_list *list;
++    D2D_SIZE_F size;
++    float raster;
++    D2D1_TAG a,b;
++};
++HRESULT render_page(void *arg,UINT dpi,BYTE **bytes,DWORD *length);
+ BOOL d2d_list_closed(ID2D1CommandList *obj);
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -5276,6 +5276,7 @@
+         ID2D1PrintControl **print_control)
+ {
+     struct rest_print *v;
++    HRESULT hr;
+     if (!print_control) return E_POINTER;
+     *print_control = NULL;
+     if (!wic_factory || !document_target || (desc && (desc->fontSubset > D2D1_PRINT_FONT_SUBSET_MODE_NONE ||
+@@ -5284,6 +5285,20 @@
+     if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
+     v->refs = 1;
+     v->iface.lpVtbl = &print_vtbl;
++    if (FAILED(IUnknown_QueryInterface((IUnknown *)document_target,&package_iid,(void **)&v->target)))
++    {
++        free(v);
++        return D2DERR_PRINT_FORMAT_NOT_SUPPORTED;
++    }
++    if (FAILED(hr=v->target->ops->bind(v->target)))
++    {
++        v->target->ops->release(v->target);
++        free(v);
++        return hr;
++    }
++    v->raster=desc?desc->rasterDPI:150;
++    v->device=iface;
++    ID2D1Device6_AddRef(iface);
+     *print_control = &v->iface;
+     return S_OK;
+ }
+--- a/dlls/d2d1/rest_print.h
++++ b/dlls/d2d1/rest_print.h
+@@ -1,13 +1,15 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+- * Learn ID2D1PrintControl::AddPage、Close。仅保存已关闭的命令列表和纸张大小，不提交打印作业。 */
+-struct rest_page { ID2D1CommandList *list; D2D_SIZE_F size; };
++ * Learn ID2D1PrintControl::AddPage、Close。只接受本驱动的目标。页失败后不交残缺作业。 */
++#include "keainie_package.h"
+ struct rest_print
+ {
+     ID2D1PrintControl iface;
+-    LONG refs;
+-    BOOL closed;
+-    struct rest_page *pages;
+-    size_t count, capacity;
++    LONG refs,busy;
++    volatile LONG closed;
++    HRESULT error;
++    struct package *target;
++    ID2D1Device6 *device;
++    float raster;
+ };
+ static HRESULT WINAPI print_query(ID2D1PrintControl *obj, REFIID id, void **out)
+ {
+@@ -28,12 +30,9 @@
+     ULONG refs = InterlockedDecrement(&v->refs);
+     if (!refs)
+     {
+-        while (v->count)
+-        {
+-            --v->count;
+-            ID2D1CommandList_Release(v->pages[v->count].list);
+-        }
+-        free(v->pages);
++        if (!v->closed) v->target->ops->finish(v->target,FAILED(v->error)?v->error:E_ABORT);
++        v->target->ops->release(v->target);
++        ID2D1Device6_Release(v->device);
+         free(v);
+     }
+     return refs;
+@@ -41,23 +40,38 @@
+ static HRESULT WINAPI print_page(ID2D1PrintControl *obj, ID2D1CommandList *list, D2D_SIZE_F size,
+         IStream *ticket, D2D1_TAG *a, D2D1_TAG *b)
+ {
+-    struct rest_print *v = (struct rest_print *)obj;
+-    if (v->closed) return D2DERR_WRONG_STATE;
+-    if (!list || !isfinite(size.width) || !isfinite(size.height) || size.width<=0 || size.height<=0)
+-        return E_INVALIDARG;
+-    if (!d2d_list_closed(list)) return D2DERR_WRONG_STATE;
+-    if (!d2d_array_reserve((void **)&v->pages,&v->capacity,v->count+1,sizeof(*v->pages))) return E_OUTOFMEMORY;
+-    ID2D1CommandList_AddRef(list);
+-    v->pages[v->count++] = (struct rest_page){list,size};
+-    if (a) *a = 0;
+-    if (b) *b = 0;
+-    return S_OK;
++    struct rest_print *v=(void *)obj;
++    struct print_page_data page={v->device,(struct d2d_command_list *)list,size,v->raster};
++    HRESULT hr;
++    if (v->closed) return D2DERR_PRINT_JOB_CLOSED;
++    if (InterlockedCompareExchange(&v->busy,1,0)) return D2DERR_WRONG_STATE;
++    print_addref(obj);
++    if (FAILED(v->error)) hr=v->error;
++    else if (!list || !(size.width>0 && size.height>0 && size.width<=37795 && size.height<=37795)) hr=E_INVALIDARG;
++    else if (!d2d_list_closed(list)) hr=D2DERR_WRONG_STATE;
++    else
++    {
++        ID2D1CommandList_AddRef(list);
++        hr=v->target->ops->page(v->target,size.width,size.height,ticket,render_page,&page);
++        ID2D1CommandList_Release(list);
++    }
++    if (a) *a=FAILED(hr)?page.a:0;
++    if (b) *b=FAILED(hr)?page.b:0;
++    if (FAILED(hr)) v->error=hr;
++    InterlockedExchange(&v->busy,0);
++    print_release(obj);
++    return hr;
+ }
+ static HRESULT WINAPI print_close(ID2D1PrintControl *obj)
+ {
+-    struct rest_print *v = (struct rest_print *)obj;
+-    if (v->closed) return D2DERR_WRONG_STATE;
+-    v->closed = TRUE;
+-    return S_OK;
++    struct rest_print *v=(void *)obj;
++    HRESULT hr;
++    if (v->closed) return D2DERR_PRINT_JOB_CLOSED;
++    if (InterlockedCompareExchange(&v->busy,1,0)) return D2DERR_WRONG_STATE;
++    print_addref(obj);
++    v->closed=TRUE;
++    hr=v->target->ops->finish(v->target,v->error);
++    print_release(obj);
++    return hr;
+ }
+ static const ID2D1PrintControlVtbl print_vtbl = {print_query,print_addref,print_release,print_page,print_close};
+--- /dev/null
++++ b/dlls/d2d1/print_list.h
+@@ -0,0 +1,165 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 IDWriteGdiInterop::ConvertFontFaceToLOGFONT、ID2D1Geometry::Simplify。
++ * 在列表里保存的都是复制过的画刷。 */
++static DWORD rgb(D2D1_COLOR_F c);
++static BOOL solid_color(ID2D1Brush *brush,DWORD *out)
++{
++    struct d2d_brush *b=(struct d2d_brush *)brush;
++    if (!b || b->type!=D2D_BRUSH_TYPE_SOLID || b->opacity*b->u.solid.color.a!=1) return FALSE;
++    *out=rgb(b->u.solid.color);
++    return TRUE;
++}
++static void print_font(const struct d2d_command_draw_glyph_run *c,BYTE *p)
++{
++    IDWriteFactory *factory;
++    IDWriteGdiInterop *gdi;
++    LOGFONTW font={0};
++    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,&IID_IDWriteFactory,(IUnknown **)&factory))) return;
++    if (SUCCEEDED(IDWriteFactory_GetGdiInterop(factory,&gdi)))
++    {
++        if (SUCCEEDED(IDWriteGdiInterop_ConvertFontFaceToLOGFONT(gdi,c->run.fontFace,&font)))
++            memcpy(p,&font,sizeof(font));
++        IDWriteGdiInterop_Release(gdi);
++    }
++    IDWriteFactory_Release(factory);
++}
++#include "print_emf.h"
++
++struct path_sink
++{
++    ID2D1SimplifiedGeometrySink iface;
++    struct emf *e;
++    BOOL fill, skip, failed;
++};
++static HRESULT WINAPI path_query(ID2D1SimplifiedGeometrySink *s,REFIID id,void **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID2D1SimplifiedGeometrySink)) return E_NOINTERFACE;
++    *out=s;
++    return S_OK;
++}
++static ULONG WINAPI path_ref(ID2D1SimplifiedGeometrySink *s) { return 1; }
++static void WINAPI path_mode(ID2D1SimplifiedGeometrySink *s,D2D1_FILL_MODE mode)
++{
++    struct path_sink *v=(void *)s;
++    if (!state_record(v->e,19,mode+1)) v->failed=TRUE;
++}
++static void WINAPI path_flags(ID2D1SimplifiedGeometrySink *s,D2D1_PATH_SEGMENT flags)
++{
++    struct path_sink *v=(void *)s;
++    if (!v->fill && (flags&D2D1_PATH_SEGMENT_FORCE_UNSTROKED)) v->failed=TRUE;
++}
++static void WINAPI path_begin(ID2D1SimplifiedGeometrySink *s,D2D1_POINT_2F pt,D2D1_FIGURE_BEGIN begin)
++{
++    struct path_sink *v=(void *)s;
++    v->skip=v->fill && begin==D2D1_FIGURE_BEGIN_HOLLOW;
++    if (!v->skip && !point_record(v->e,27,pt)) v->failed=TRUE;
++}
++static void WINAPI path_lines(ID2D1SimplifiedGeometrySink *s,const D2D1_POINT_2F *pts,UINT n)
++{
++    struct path_sink *v=(void *)s;
++    while (n-- && !v->skip && !v->failed) if (!point_record(v->e,54,*pts++)) v->failed=TRUE;
++}
++static void WINAPI path_beziers(ID2D1SimplifiedGeometrySink *s,const D2D1_BEZIER_SEGMENT *curves,UINT n)
++{
++    struct path_sink *v=(void *)s;
++    while (n-- && !v->skip && !v->failed)
++    {
++        DWORD *p=record(v->e,5,13);
++        if (!p) { v->failed=TRUE; break; }
++        p[6]=3;
++        p[7]=pixel(v->e,curves->point1.x); p[8]=pixel(v->e,curves->point1.y);
++        p[9]=pixel(v->e,curves->point2.x); p[10]=pixel(v->e,curves->point2.y);
++        p[11]=pixel(v->e,curves->point3.x); p[12]=pixel(v->e,curves->point3.y);
++        ++curves;
++    }
++}
++static void WINAPI path_end(ID2D1SimplifiedGeometrySink *s,D2D1_FIGURE_END end)
++{
++    struct path_sink *v=(void *)s;
++    if (!v->skip && end==D2D1_FIGURE_END_CLOSED && !record(v->e,61,2)) v->failed=TRUE;
++}
++static HRESULT WINAPI path_close(ID2D1SimplifiedGeometrySink *s) { return ((struct path_sink *)s)->failed?E_FAIL:S_OK; }
++static const ID2D1SimplifiedGeometrySinkVtbl path_ops={
++    path_query,path_ref,path_ref,path_mode,path_flags,path_begin,path_lines,path_beziers,path_end,path_close};
++
++static HRESULT print_geometry(struct emf *e,const struct d2d_command *cmd)
++{
++    const struct d2d_command_fill_geometry *f=(const void *)cmd;
++    const struct d2d_command_draw_geometry *d=(const void *)cmd;
++    struct path_sink v={{&path_ops},e,cmd->op==D2D_COMMAND_FILL_GEOMETRY};
++    DWORD color;
++    HRESULT hr;
++    if ((v.fill ? f->opacity_brush!=NULL : d->stroke_style!=NULL) ||
++            !solid_color(v.fill?f->brush:d->brush,&color)) return S_FALSE;
++    if (!paint(e,color,v.fill,v.fill?0:d->stroke_width) || !record(e,59,2)) return E_OUTOFMEMORY;
++    hr=ID2D1Geometry_Simplify(v.fill?f->geometry:d->geometry,D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,
++            NULL,.1f,&v.iface);
++    if (FAILED(hr)) return hr;
++    if (v.failed || !record(e,60,2) || !record(e,v.fill?62:64,6)) return E_FAIL;
++    return S_OK;
++}
++
++/* Learn ID2D1PrintControl::AddPage、D2D1_PRINT_CONTROL_PROPERTIES。列表的这一段
++ * 借原来的对象和变长数据。只分配它的包围盒，用透明背景重放后读回预乘 BGRA。 */
++static HRESULT print_tile(struct print_page_data *page,struct emf *e,const struct d2d_command *cmd,size_t n)
++{
++    struct d2d_command_set_transform *first;
++    struct d2d_command_list list=*page->list;
++    ID2D1Image *image=(ID2D1Image *)&list;
++    ID2D1DeviceContext6 *dc=NULL;
++    ID2D1Bitmap1 *target=NULL,*cpu=NULL;
++    D2D1_BITMAP_PROPERTIES1 props={{DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},
++            page->raster,page->raster,D2D1_BITMAP_OPTIONS_TARGET,NULL};
++    D2D1_MAPPED_RECT map;
++    D2D1_RECT_F b;
++    D2D1_POINT_2F offset;
++    D2D1_SIZE_U size;
++    D2D1_COLOR_F clear={0};
++    double scale=page->raster/96.,w,h;
++    HRESULT hr,end;
++    if (n>268435456 || !(first=malloc(sizeof(*first)+n))) return E_OUTOFMEMORY;
++    first->c=(struct d2d_command){D2D_COMMAND_SET_TRANSFORM,sizeof(*first)};
++    first->transform=e->transform;
++    memcpy(first+1,cmd,n);
++    list.data=first;
++    list.size=sizeof(*first)+n;
++    if (FAILED(hr=d2d_list_bounds(image,&b,0))) goto done;
++    if (!isfinite(b.left+b.right+b.top+b.bottom)) { hr=E_FAIL; goto done; }
++    b.left=fmax(0,floor(b.left*scale-1)/scale);
++    b.top=fmax(0,floor(b.top*scale-1)/scale);
++    b.right=fmin(page->size.width,b.right+1/scale);
++    b.bottom=fmin(page->size.height,b.bottom+1/scale);
++    w=ceil((b.right-b.left)*scale);
++    h=ceil((b.bottom-b.top)*scale);
++    if (w<=0 || h<=0) goto done;
++    if (!(w<=16384 && h<=16384 && w*h<=32000000)) { hr=E_OUTOFMEMORY; goto done; }
++    size=(D2D1_SIZE_U){w,h};
++    b.right=b.left+w/scale; b.bottom=b.top+h/scale;
++    offset=(D2D1_POINT_2F){-b.left,-b.top};
++    if (FAILED(hr=ID2D1Device6_CreateDeviceContext(page->device,0,&dc))) goto done;
++    if (FAILED(hr=ID2D1DeviceContext6_CreateBitmap(dc,size,NULL,0,&props,&target))) goto done;
++    ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)target);
++    ID2D1DeviceContext6_SetDpi(dc,page->raster,page->raster);
++    ID2D1DeviceContext6_BeginDraw(dc);
++    ID2D1DeviceContext6_Clear(dc,&clear);
++    hr=d2d_replay((struct d2d_device_context *)dc,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    end=ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
++    ID2D1DeviceContext6_SetTarget(dc,NULL);
++    if (SUCCEEDED(hr)) hr=end;
++    if (FAILED(hr)) goto done;
++    props.bitmapOptions=D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
++    if (FAILED(hr=ID2D1DeviceContext6_CreateBitmap(dc,size,NULL,0,&props,&cpu))) goto done;
++    if (FAILED(hr=ID2D1Bitmap1_CopyFromBitmap(cpu,NULL,(ID2D1Bitmap *)target,NULL))) goto done;
++    if (FAILED(hr=ID2D1Bitmap1_Map(cpu,D2D1_MAP_OPTIONS_READ,&map))) goto done;
++    if (!tile_record(e,b,size.width,size.height,map.bits,map.pitch)) hr=E_OUTOFMEMORY;
++    end=ID2D1Bitmap1_Unmap(cpu);
++    if (SUCCEEDED(hr)) hr=end;
++done:
++    if (cpu) ID2D1Bitmap1_Release(cpu);
++    if (target) ID2D1Bitmap1_Release(target);
++    if (dc) ID2D1DeviceContext6_Release(dc);
++    free(first);
++    return hr;
++}
+--- /dev/null
++++ b/dlls/d2d1/print_emf.h
+@@ -0,0 +1,307 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * [MS-EMF]、[MS-EMFSPOOL]、ID2D1CommandList。页内逻辑坐标用打印机像素，
++ * 变换的平移项同样从 DIP 换算。只在碰到不能直接记录的画法时请求一块图。 */
++struct emf
++{
++    DWORD *words;
++    size_t used, capacity;
++    DWORD records;
++    BOOL invalid;
++    double scale;
++    D2D1_MATRIX_3X2_F transform;
++};
++static DWORD *record(struct emf *e,DWORD type,size_t count)
++{
++    DWORD *p;
++    size_t n=e->used+count, cap;
++    if (n>67108864) return NULL;
++    if (n>e->capacity)
++    {
++        cap=n<512?1024:n+n/4;
++        if (!(p=CoTaskMemRealloc(e->words,cap*4))) return NULL;
++        e->words=p;
++        e->capacity=cap;
++    }
++    p=e->words+e->used;
++    memset(p,0,count*4);
++    e->used=n;
++    ++e->records;
++    p[0]=type;
++    p[1]=count*4;
++    return p;
++}
++static BOOL state_record(struct emf *e,DWORD op,DWORD v)
++{
++    DWORD *p=record(e,op,3);
++    if (p) p[2]=v;
++    return !!p;
++}
++static BOOL world_record(struct emf *e,D2D1_MATRIX_3X2_F m)
++{
++    DWORD *p=record(e,35,8);
++    if (!p) return FALSE;
++    m._31*=e->scale;
++    m._32*=e->scale;
++    memcpy(p+2,&m,24);
++    return TRUE;
++}
++static int pixel(struct emf *e,float v)
++{
++    double n=round(e->scale*v);
++    if (!isfinite(n) || fabs(n)>=1e9) { e->invalid=TRUE; return 0; }
++    return (int)n;
++}
++static DWORD rgb(D2D1_COLOR_F c)
++{
++    return (DWORD)(255*fminf(1,fmaxf(c.r,0))+.5) |
++           ((DWORD)(255*fminf(1,fmaxf(c.g,0))+.5)<<8) |
++           ((DWORD)(255*fminf(1,fmaxf(c.b,0))+.5)<<16);
++}
++static BOOL paint(struct emf *e,DWORD color,BOOL fill,float width)
++{
++    DWORD *p;
++    if (!state_record(e,37,fill?0x80000008:0x80000005)) return FALSE;
++    if (fill)
++    {
++        if (!(p=record(e,39,6))) return FALSE;
++        p[4]=color;
++    }
++    else
++    {
++        if (!(p=record(e,95,13))) return FALSE;
++        p[7]=0x12200;
++        p[8]=pixel(e,width);
++        p[10]=color;
++    }
++    p[2]=1;
++    return state_record(e,37,1);
++}
++static BOOL box_record(struct emf *e,DWORD op,D2D1_RECT_F rect)
++{
++    DWORD *p=record(e,op,6);
++    if (!p) return FALSE;
++    p[2]=pixel(e,rect.left); p[3]=pixel(e,rect.top);
++    p[4]=pixel(e,rect.right); p[5]=pixel(e,rect.bottom);
++    return TRUE;
++}
++static BOOL point_record(struct emf *e,DWORD op,D2D1_POINT_2F pt)
++{
++    DWORD *p=record(e,op,4);
++    if (!p) return FALSE;
++    p[2]=pixel(e,pt.x); p[3]=pixel(e,pt.y);
++    return TRUE;
++}
++
++/* DWRITE_GLYPH_RUN_DESCRIPTION 保存应用的 UTF-16。简单的一对一字形保留推进量，
++ * 其余让 Core Text 重排整段。没有原文的字形交给局部重放。 */
++static BOOL text_record(struct emf *e,const struct d2d_command_draw_glyph_run *c,DWORD color)
++{
++    const DWRITE_GLYPH_RUN_DESCRIPTION *d=c->run_desc;
++    unsigned int i,n=d->stringLength, dx=19+(n+1)/2;
++    DWORD *p;
++    double advance=0;
++    BOOL offsets=c->run.glyphAdvances && c->run.glyphCount==n;
++    if (n>1000000 || !state_record(e,18,1) || !state_record(e,22,24) || !state_record(e,24,color)) return FALSE;
++    if (!(p=record(e,82,83))) return FALSE;
++    p[2]=2;
++    print_font(c,(BYTE *)(p+3));
++    p[3]=-pixel(e,c->run.fontEmSize);
++    if (!state_record(e,37,2)) return FALSE;
++    if (!(p=record(e,84,dx+(offsets?n:0)))) return FALSE;
++    p[6]=2;
++    p[9]=pixel(e,c->origin.x); p[10]=pixel(e,c->origin.y);
++    p[11]=n; p[12]=76;
++    memcpy(p+19,d->string,n*2);
++    if (offsets)
++    {
++        p[18]=4*dx;
++        for (i=0;i<n;++i)
++        {
++            int at=pixel(e,advance);
++            advance+=c->run.glyphAdvances[i];
++            p[dx+i]=pixel(e,advance)-at;
++        }
++    }
++    return TRUE;
++}
++
++/* [MS-EMF] EMR_ALPHABLEND。只嵌入图块，保留预乘透明度，目标坐标已经过变换。 */
++static BOOL tile_record(struct emf *e,D2D1_RECT_F box,UINT w,UINT h,const BYTE *bits,UINT pitch)
++{
++    DWORD *p;
++    UINT y;
++    D2D1_MATRIX_3X2_F unit={1,0,0,1,0,0};
++    if (!w || !h || w>32000000/h || pitch<w*4 || !world_record(e,unit)) return FALSE;
++    if (!(p=record(e,114,37+w*h))) return FALSE;
++    p[6]=pixel(e,box.left); p[7]=pixel(e,box.top);
++    p[8]=pixel(e,box.right)-p[6]; p[9]=pixel(e,box.bottom)-p[7];
++    p[10]=0x01ff0000; p[13]=p[16]=0x3f800000;
++    p[21]=108; p[22]=40; p[23]=148; p[24]=w*h*4; p[25]=w; p[26]=h;
++    p[27]=40; p[28]=w; p[29]=-h; p[30]=0x200001; p[32]=w*h*4;
++    for (y=0;y<h;++y) memcpy(p+37+w*y,bits+(size_t)y*pitch,w*4);
++    return world_record(e,e->transform);
++}
++
++static HRESULT print_tile(struct print_page_data *,struct emf *,const struct d2d_command *,size_t);
++static HRESULT print_geometry(struct emf *,const struct d2d_command *);
++static HRESULT replay_records(struct print_page_data *page,struct emf *e)
++{
++    const BYTE *data=page->list->data;
++    size_t pos=0, size=page->list->size;
++    D2D1_MATRIX_3X2_F unit={1,0,0,1,0,0};
++    D2D1_RECT_F paper={0,0,page->size.width,page->size.height};
++    unsigned int clips=0;
++    DWORD color;
++    HRESULT hr;
++    e->transform=unit;
++    if (!box_record(e,30,paper)) return E_OUTOFMEMORY;
++    while (pos<size)
++    {
++        const struct d2d_command *cmd=(const void *)(data+pos);
++        size_t start=pos;
++        if (size-pos<sizeof(*cmd) || cmd->size<sizeof(*cmd) || cmd->size>size-pos) return E_FAIL;
++        pos+=cmd->size;
++        switch (cmd->op)
++        {
++        case D2D_COMMAND_SET_TAGS:
++        {
++            const struct d2d_command_set_tags *c=(const void *)cmd;
++            page->a=c->tag1; page->b=c->tag2;
++            continue;
++        }
++        case D2D_COMMAND_SET_TRANSFORM:
++            e->transform=((const struct d2d_command_set_transform *)cmd)->transform;
++            if (!world_record(e,e->transform)) return E_OUTOFMEMORY;
++            continue;
++        case D2D_COMMAND_SET_UNIT_MODE:
++            if (((const struct d2d_command_set_unit_mode *)cmd)->mode) return E_NOTIMPL;
++            continue;
++        case D2D_COMMAND_SET_PRIMITIVE_BLEND:
++            if (((const struct d2d_command_set_primitive_blend *)cmd)->primitive_blend) return E_NOTIMPL;
++            continue;
++        case D2D_COMMAND_SET_ANTIALIAS_MODE:
++        case D2D_COMMAND_SET_TEXT_ANTIALIAS_MODE:
++        case D2D_COMMAND_SET_TEXT_RENDERING_PARAMS:
++            continue;
++        case D2D_COMMAND_CLEAR:
++        {
++            D2D1_COLOR_F c=((const struct d2d_command_clear *)cmd)->color;
++            c.r=1+(c.r-1)*c.a; c.g=1+(c.g-1)*c.a; c.b=1+(c.b-1)*c.a;
++            if (!world_record(e,unit) || !paint(e,rgb(c),TRUE,0) || !box_record(e,43,paper) ||
++                    !world_record(e,e->transform)) return E_OUTOFMEMORY;
++            continue;
++        }
++        case D2D_COMMAND_PUSH_CLIP:
++        {
++            const struct d2d_command_push_clip *c=(const void *)cmd;
++            D2D1_RECT_F r=d2d_graph_transform(c->rect,&e->transform);
++            if (++clips>128 || !record(e,33,2) || !world_record(e,unit) || !box_record(e,30,r) ||
++                    !world_record(e,e->transform)) return E_FAIL;
++            continue;
++        }
++        case D2D_COMMAND_POP_CLIP:
++            if (!clips) return D2DERR_PUSH_POP_UNBALANCED;
++            --clips;
++            if (!state_record(e,34,-1) || !world_record(e,e->transform)) return E_OUTOFMEMORY;
++            continue;
++        case D2D_COMMAND_DRAW_LINE:
++        {
++            const struct d2d_command_draw_line *c=(const void *)cmd;
++            if (c->stroke_style || !solid_color(c->brush,&color)) break;
++            if (!paint(e,color,FALSE,c->stroke_width) || !point_record(e,27,c->p0) || !point_record(e,54,c->p1))
++                return E_OUTOFMEMORY;
++            continue;
++        }
++        case D2D_COMMAND_DRAW_RECTANGLE:
++        {
++            const struct d2d_command_draw_rectangle *c=(const void *)cmd;
++            if (c->stroke_style || !solid_color(c->brush,&color)) break;
++            if (!paint(e,color,FALSE,c->stroke_width) || !box_record(e,43,c->rect)) return E_OUTOFMEMORY;
++            continue;
++        }
++        case D2D_COMMAND_FILL_RECTANGLE:
++        {
++            const struct d2d_command_fill_rectangle *c=(const void *)cmd;
++            if (!solid_color(c->brush,&color)) break;
++            if (!paint(e,color,TRUE,0) || !box_record(e,43,c->rect)) return E_OUTOFMEMORY;
++            continue;
++        }
++        case D2D_COMMAND_DRAW_GLYPH_RUN:
++        {
++            const struct d2d_command_draw_glyph_run *c=(const void *)cmd;
++            if (!c->run_desc || !c->run_desc->string || c->run.isSideways || !solid_color(c->brush,&color)) break;
++            if (!text_record(e,c,color)) return E_FAIL;
++            continue;
++        }
++        case D2D_COMMAND_DRAW_GEOMETRY:
++        case D2D_COMMAND_FILL_GEOMETRY:
++            hr=print_geometry(e,cmd);
++            if (hr==S_FALSE) break;
++            if (FAILED(hr)) return hr;
++            continue;
++        case D2D_COMMAND_PUSH_LAYER:
++        {
++            unsigned int depth=1;
++            while (depth && pos<size)
++            {
++                const struct d2d_command *part=(const void *)(data+pos);
++                if (size-pos<sizeof(*part) || part->size<sizeof(*part) || part->size>size-pos) return E_FAIL;
++                if (part->op==D2D_COMMAND_PUSH_LAYER) ++depth;
++                if (part->op==D2D_COMMAND_POP_LAYER) --depth;
++                pos+=part->size;
++            }
++            if (depth) return D2DERR_PUSH_POP_UNBALANCED;
++            break;
++        }
++        default: break;
++        }
++        if (FAILED(hr=print_tile(page,e,cmd,pos-start))) return hr;
++        /* PopLayer 不恢复绘图变换和标签。 */
++        if (cmd->op==D2D_COMMAND_PUSH_LAYER)
++        {
++            size_t at=start;
++            while (at<pos)
++            {
++                const struct d2d_command *part=(const void *)(data+at);
++                if (part->op==D2D_COMMAND_SET_TRANSFORM)
++                    e->transform=((const struct d2d_command_set_transform *)part)->transform;
++                if (part->op==D2D_COMMAND_SET_TAGS)
++                {
++                    page->a=((const struct d2d_command_set_tags *)part)->tag1;
++                    page->b=((const struct d2d_command_set_tags *)part)->tag2;
++                }
++                at+=part->size;
++            }
++            if (!world_record(e,e->transform)) return E_OUTOFMEMORY;
++        }
++    }
++    return clips?D2DERR_PUSH_POP_UNBALANCED:S_OK;
++}
++
++HRESULT render_page(void *arg,UINT dpi,BYTE **bytes,DWORD *length)
++{
++    struct print_page_data *page=arg;
++    struct emf e={0};
++    DWORD *p;
++    HRESULT hr=E_OUTOFMEMORY;
++    e.scale=dpi/96.;
++    if (!record(&e,12,2) || !(p=record(&e,1,22))) goto done;
++    p[10]=0x464d4520; p[11]=0x10000; p[14]=3;
++    p[18]=pixel(&e,page->size.width); p[19]=pixel(&e,page->size.height);
++    p[20]=round(page->size.width*25.4/96); p[21]=round(page->size.height*25.4/96);
++    if (FAILED(hr=replay_records(page,&e))) goto done;
++    if (e.invalid) { hr=E_FAIL; goto done; }
++    hr=E_OUTOFMEMORY;
++    if (!(p=record(&e,14,5))) goto done;
++    p[4]=20;
++    e.words[1]=e.words[14]=e.used*4-8;
++    e.words[15]=e.records-1;
++    if (!(p=record(&e,13,4))) goto done;
++    p[1]=8; p[2]=e.used*4-16;
++    *bytes=(BYTE *)e.words;
++    *length=e.used*4;
++    return S_OK;
++done:
++    CoTaskMemFree(e.words);
++    return hr;
++}

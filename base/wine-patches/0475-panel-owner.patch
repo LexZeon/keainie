@@ -1,0 +1,19 @@
+From: Keainie contributors
+Subject: [PATCH] 选择框不跨线程同步禁用和恢复主人
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/include/wine/keainie_panel.h
++++ b/include/wine/keainie_panel.h
+@@ -53,7 +53,9 @@
+ static DWORD kp_show(struct kp_request *req, HWND owner, WCHAR **output)
+ {
+     HWND focus = GetFocus(), root = owner ? GetAncestor(owner, GA_ROOT) : NULL;
+-    BOOL disable = root && IsWindowEnabled(root);
++    /* 微软 EnableWindow、SendMessage、GetWindowThreadProcessId。禁用和恢复都同步发消息。
++     * 别的线程可能在等这条线程结束，只看主人还在不在，不跨线程改它的启用状态和焦点。 */
++    BOOL disable = root && GetWindowThreadProcessId(root, NULL) == GetCurrentThreadId() && IsWindowEnabled(root);
+     MSG msg;
+     UINT i;
+     *output = NULL;

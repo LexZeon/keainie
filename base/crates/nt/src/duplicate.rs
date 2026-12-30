@@ -22,6 +22,13 @@ pub const DUPLICATE_SAME_ATTRIBUTES: u32 = 4;
 pub const PROCESS_ALL_ACCESS: u32 = 0x1F_FFFF;
 pub const THREAD_ALL_ACCESS: u32 = 0x1F_FFFF;
 
+/// ADR 0355。短问答复用连接，等窗口过程另开连接，收发共用调用方给的截止时刻。
+#[derive(Clone, Copy, Debug)]
+pub enum ReplyWait {
+    Quick,
+    Procedure(Option<std::time::Instant>),
+}
+
 /// 别的进程的句柄表，由宿主去说。结束了的进程都答 C000010A（XD/put_after_exit、take_after_exit、close_after_exit）。
 pub trait Elsewhere<H: Host>: Send + Sync {
     /// 从 `from` 拿 `source` 指着的对象，带着它的权限和标志、它占着的名字。`close` 时一起关掉那边的：关不掉的（保护着的）留着，照样拿得到
@@ -62,8 +69,12 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     fn with_windows(&self) -> Vec<u32> {
         Vec::new()
     }
-    /// 同 `run`，进程是 [`Elsewhere::window_owner`] 答的。`patient` 是可能要等很久的（发消息，等窗口过程答）
-    fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _patient: bool) -> Result<Outcome, Status> {
+    /// PostThreadMessageW、GetGUIThreadInfo 只要求有队列，线程所属进程不一定开过窗口。
+    fn queue_processes(&self, _thread: u32) -> Vec<u32> {
+        self.with_windows()
+    }
+    /// 同 `run`，进程是 [`Elsewhere::window_owner`] 答的。
+    fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _wait: ReplyWait) -> Result<Outcome, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 同 `run_in`，说一声就走：那边停住了（被挂起、正在调试）的不等，话留着，它接着跑时照次序做，这时答 None

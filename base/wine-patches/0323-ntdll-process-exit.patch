@@ -1,0 +1,152 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: 退出进程时别的线程已经没了：等它们的锁就地结束，exe 自己的 TLS 回调也说一声
+
+真 Windows（tools/nt-answers/exiting.c）：ExitProcess 先结束别的线程，再告诉每个模块。收尾里去拿死掉的线程拿着的
+临界区、SRW 锁，进程就在那里结束，退出码是头一次给的；以前临界区当成拿到了、接着往下跑，SRW 锁一直等。
+收尾时还能分配内存：结束别的线程以前先拿住进程的堆，不让谁带着堆的锁死掉；死掉的还算在等锁的人数里，没人拿着的照样给。
+按地址等的那张表里有死掉的线程栈上的格子，只剩一条线程以后不再碰它。
+exe 的 TLS 回调也收到 DLL_PROCESS_DETACH，以前只告诉 dll。它和各个 dll 的先后没有问过，放在最后。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/loader.c	2026-12-27 12:14:08
++++ b/dlls/ntdll/loader.c	2026-12-27 12:20:42
+@@ -91,6 +91,7 @@
+ static BOOL is_prefix_bootstrap;  /* are we bootstrapping the prefix? */
+ static BOOL wow64_using_32bit_prefix;  /* are we using a 32-bit-only prefix in wow64 mode? */
+ static BOOL imports_fixup_done = FALSE;  /* set once the imports have been fixed up, before attaching them */
++BOOL only_thread_left = FALSE;
+ static BOOL process_detaching = FALSE;  /* set on process detach to avoid deadlocks with thread detach */
+ static int free_lib_count;   /* recursion depth of LdrUnloadDll calls */
+ static LONG path_safe_mode;  /* path mode set by RtlSetSearchPathMode */
+@@ -4717,6 +4718,10 @@
+         RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );
+ 
+     process_detach();
++
++    /* Keainie: the exe is not in the initialization order list, but its TLS callbacks are told as well
++     * (tools/nt-answers/exiting.c); that is where Rust and MinGW programs run the destructors of the main thread. */
++    if (!detaching) call_tls_callbacks( NtCurrentTeb()->Peb->ImageBaseAddress, DLL_PROCESS_DETACH );
+ }
+ 
+ 
+@@ -4729,7 +4734,10 @@
+     RtlEnterCriticalSection( &loader_section );
+     RtlEnterCriticalSection( &modules_section );
+     RtlAcquirePebLock();
++    RtlLockHeap( GetProcessHeap() );
+     NtTerminateProcess( 0, status );
++    only_thread_left = TRUE;
++    RtlUnlockHeap( GetProcessHeap() );
+     LdrShutdownProcess();
+     for (;;) NtTerminateProcess( GetCurrentProcess(), status );
+ }
+--- a/dlls/ntdll/ntdll_misc.h	2026-12-27 12:20:42
++++ b/dlls/ntdll/ntdll_misc.h	2026-12-27 12:20:42
+@@ -51,6 +51,9 @@
+ 
+ static const UINT_PTR page_size = 0x1000;
+ 
++/* Keainie: the process is exiting and every other thread is gone (loader.c); their stacks are gone as well */
++extern BOOL only_thread_left;
++
+ /* exceptions */
+ extern NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *context );
+ extern NTSTATUS WINAPI dispatch_exception( EXCEPTION_RECORD *rec, CONTEXT *context );
+--- a/dlls/ntdll/sync.c	2026-12-27 12:14:08
++++ b/dlls/ntdll/sync.c	2026-12-27 12:20:42
+@@ -291,7 +291,16 @@
+     crit->LockSemaphore = 0;
+     return STATUS_SUCCESS;
+ }
++
+ 
++/* Keainie: a dead thread holds this lock and nobody will ever release it. Windows ends the process on the spot,
++ * with the exit code given first (tools/nt-answers/exiting.c). */
++static void leave_dying_process(void)
++{
++    if (!only_thread_left) return;
++    NtTerminateProcess( 0, 0 );
++    NtTerminateProcess( GetCurrentProcess(), 0 );
++}
+ 
+ /******************************************************************************
+  *      RtlpWaitForCriticalSection   (NTDLL.@)
+@@ -300,6 +309,13 @@
+ {
+     unsigned int timeout = 5;
+ 
++    if (only_thread_left)
++    {
++        /* threads that died waiting are still counted, but nobody holds it */
++        if (!crit->OwningThread) return STATUS_SUCCESS;
++        leave_dying_process();
++    }
++
+     /* Don't allow blocking on a critical section during process termination */
+     if (RtlDllShutdownInProgress())
+     {
+@@ -331,8 +347,10 @@
+ NTSTATUS WINAPI RtlpUnWaitCriticalSection( RTL_CRITICAL_SECTION *crit )
+ {
+     NTSTATUS ret;
+-    HANDLE sem = get_semaphore( crit );
++    HANDLE sem;
+ 
++    if (only_thread_left) return STATUS_SUCCESS;
++    sem = get_semaphore( crit );
+     if (sem) ret = NtReleaseSemaphore( sem, 1, NULL );
+     else
+     {
+@@ -543,6 +561,7 @@
+         } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
+ 
+         if (!wait) return;
++        leave_dying_process();
+         RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );
+     }
+ }
+@@ -582,6 +601,7 @@
+         } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
+ 
+         if (!wait) return;
++        leave_dying_process();
+         RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );
+     }
+ }
+@@ -887,6 +907,17 @@
+ 
+     if (size != 1 && size != 2 && size != 4 && size != 8)
+         return STATUS_INVALID_PARAMETER;
++
++    if (only_thread_left)
++    {
++        /* the queue may be locked by, or lead to the stack of, a thread that is gone; nobody will wake us anyway */
++        LARGE_INTEGER forever;
++
++        if (!compare_addr( addr, cmp, size )) return STATUS_SUCCESS;
++        forever.QuadPart = (ULONGLONG)1 << 63;
++        NtDelayExecution( FALSE, timeout ? timeout : &forever );
++        return STATUS_TIMEOUT;
++    }
+ 
+     entry.addr = addr;
+     entry.tid = GetCurrentThreadId();
+@@ -936,7 +967,7 @@
+ 
+     TRACE("%p\n", addr);
+ 
+-    if (!addr) return;
++    if (!addr || only_thread_left) return;
+ 
+     spin_lock( &queue->lock );
+ 
+@@ -976,7 +1007,7 @@
+ 
+     TRACE("%p\n", addr);
+ 
+-    if (!addr) return;
++    if (!addr || only_thread_left) return;
+ 
+     spin_lock( &queue->lock );
+ 

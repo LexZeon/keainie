@@ -1,0 +1,219 @@
+From: Keainie contributors
+Subject: [PATCH] winhttp: 分开机器默认代理和当前用户设置
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -1725,6 +1725,8 @@
+     return TRUE;
+ }
+ 
++static const WCHAR internet_settings[] =
++    L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+ static const WCHAR path_connections[] =
+     L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Connections";
+ 
+@@ -1759,7 +1761,7 @@
+     LONG l;
+     HKEY key;
+     BOOL got_from_reg = FALSE, direct = TRUE;
+-    WCHAR *envproxy;
++
+ 
+     TRACE("%p\n", info);
+ 
+@@ -1769,6 +1771,7 @@
+         DWORD type, size = 0;
+ 
+         l = RegQueryValueExW( key, L"WinHttpSettings", NULL, &type, NULL, &size );
++        if (!l) got_from_reg = TRUE;
+         if (!l && type == REG_BINARY &&
+             size >= sizeof(struct connection_settings_header) + 2 * sizeof(DWORD))
+         {
+@@ -1792,7 +1795,7 @@
+                        LPWSTR proxy_bypass = NULL;
+ 
+                         /* Sanity-check length of proxy string */
+-                        if ((BYTE *)len - buf + *len <= size)
++                        if (*len <= size - sizeof(*hdr) - 2 * sizeof(DWORD))
+                         {
+                             sane = TRUE;
+                             proxy = GlobalAlloc( 0, (*len + 1) * sizeof(WCHAR) );
+@@ -1803,7 +1806,7 @@
+                         if (sane)
+                         {
+                             /* Sanity-check length of proxy bypass string */
+-                            if ((BYTE *)len - buf + *len <= size)
++                            if (*len <= size - ((BYTE *)(len + 1) - buf))
+                             {
+                                 proxy_bypass = GlobalAlloc( 0, (*len + 1) * sizeof(WCHAR) );
+                                 if (proxy_bypass)
+@@ -1824,9 +1827,6 @@
+                             direct = FALSE;
+                             info->dwAccessType =
+                                 WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+-                            TRACE("http proxy (from registry) = %s, bypass = %s\n",
+-                                debugstr_w(info->lpszProxy),
+-                                debugstr_w(info->lpszProxyBypass));
+                         }
+                     }
+                 }
+@@ -1835,30 +1835,25 @@
+         }
+         RegCloseKey( key );
+     }
+-    if (!got_from_reg && (envproxy = _wgetenv( L"http_proxy" )))
+-    {
+-        WCHAR *colon, *http_proxy = NULL;
+-
+-        if (!(colon = wcschr( envproxy, ':' ))) http_proxy = envproxy;
+-        else
+-        {
+-            if (*(colon + 1) == '/' && *(colon + 2) == '/')
++    /* 微软 WinHttpGetDefaultProxyConfiguration 单独认机器配置，明确直连也优先。
++     * ADR 0347：只有没配置机器而且用户仍跟随 Mac 时，才借用静态代理。 */
++    if (!got_from_reg)
++    {
++        WINHTTP_CURRENT_USER_IE_PROXY_CONFIG ie;
++        DWORD marker, len = sizeof(marker);
++        if (!RegGetValueW( HKEY_CURRENT_USER, internet_settings, L"KeainieProxyDefault",
++                           RRF_RT_REG_DWORD, NULL, &marker, &len ) && marker &&
++            WinHttpGetIEProxyConfigForCurrentUser( &ie ))
++        {
++            GlobalFree( ie.lpszAutoConfigUrl );
++            if (ie.lpszProxy)
+             {
+-                /* It's a scheme, check that it's http */
+-                if (!wcsncmp( envproxy, L"http://", 7 )) http_proxy = envproxy + 7;
+-                else WARN("unsupported scheme in $http_proxy: %s\n", debugstr_w(envproxy));
++                info->dwAccessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
++                info->lpszProxy = ie.lpszProxy;
++                info->lpszProxyBypass = ie.lpszProxyBypass;
++                direct = FALSE;
+             }
+-            else http_proxy = envproxy;
+-        }
+-
+-        if (http_proxy && http_proxy[0])
+-        {
+-            direct = FALSE;
+-            info->dwAccessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+-            info->lpszProxy = GlobalAlloc( 0, (lstrlenW(http_proxy) + 1) * sizeof(WCHAR) );
+-            wcscpy( info->lpszProxy, http_proxy );
+-            info->lpszProxyBypass = NULL;
+-            TRACE("http proxy (from environment) = %s\n", debugstr_w(info->lpszProxy));
++            else GlobalFree( ie.lpszProxyBypass );
+         }
+     }
+     if (direct)
+@@ -1868,6 +1863,24 @@
+         info->lpszProxyBypass = NULL;
+     }
+     SetLastError( ERROR_SUCCESS );
++    return TRUE;
++}
++
++static BOOL read_proxy_string( HKEY key, const WCHAR *name, WCHAR **out )
++{
++    DWORD size = 0;
++    WCHAR *p;
++    LONG err = RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, NULL, &size );
++    if (err == ERROR_FILE_NOT_FOUND) return TRUE;
++    if (err || !size || size > 1024 * 1024 || !(p = GlobalAlloc( 0, size ))) return FALSE;
++    if (RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, p, &size ))
++    {
++        GlobalFree( p );
++        return FALSE;
++    }
++    GlobalFree( *out );
++    if (!*p) { GlobalFree( p ); p = NULL; }
++    *out = p;
+     return TRUE;
+ }
+ 
+@@ -1889,7 +1902,7 @@
+         return FALSE;
+     }
+     memset( config, 0, sizeof(*config) );
+-    config->fAutoDetect = TRUE;
++
+ 
+     if (RegOpenKeyExW( HKEY_CURRENT_USER, path_connections, 0, KEY_READ, &hkey ) ||
+         RegQueryValueExW( hkey, L"DefaultConnectionSettings", NULL, &type, NULL, &size ) ||
+@@ -1911,6 +1924,7 @@
+     if (offset + sizeof(DWORD) > size) goto done;
+     len = *(DWORD *)((char *)hdr + offset);
+     offset += sizeof(DWORD);
++    if (len > size - offset) goto done;
+     if (len && hdr->flags & PROXY_TYPE_PROXY)
+     {
+         if (!(config->lpszProxy = GlobalAlloc( 0, (len + 1) * sizeof(WCHAR) ))) goto done;
+@@ -1920,6 +1934,7 @@
+     if (offset + sizeof(DWORD) > size) goto done;
+     len = *(DWORD *)((char *)hdr + offset);
+     offset += sizeof(DWORD);
++    if (len > size - offset) goto done;
+     if (len && (hdr->flags & PROXY_TYPE_PROXY))
+     {
+         if (!(config->lpszProxyBypass = GlobalAlloc( 0, (len + 1) * sizeof(WCHAR) ))) goto done;
+@@ -1929,6 +1944,7 @@
+     if (offset + sizeof(DWORD) > size) goto done;
+     len = *(DWORD *)((char *)hdr + offset);
+     offset += sizeof(DWORD);
++    if (len > size - offset) goto done;
+     if (len && (hdr->flags & PROXY_USE_PAC_SCRIPT))
+     {
+         if (!(config->lpszAutoConfigUrl = GlobalAlloc( 0, (len + 1) * sizeof(WCHAR) ))) goto done;
+@@ -1939,6 +1955,31 @@
+ done:
+     RegCloseKey( hkey );
+     free( hdr );
++    /* 微软 WinHttpGetIEProxyConfigForCurrentUser：字符串由调用方 GlobalFree。
++     * 保留原来的连接设置解码，和 WinINet 一样再看用户的各个值。 */
++    if (ret && !RegOpenKeyExW( HKEY_CURRENT_USER, internet_settings, 0, KEY_READ, &hkey ))
++    {
++        DWORD enabled = 0, detect;
++        size = sizeof(detect);
++        if (!RegGetValueW( hkey, NULL, L"AutoDetect", RRF_RT_REG_DWORD, NULL, &detect, &size ))
++            config->fAutoDetect = !!detect;
++        size = sizeof(enabled);
++        if (!RegGetValueW( hkey, NULL, L"ProxyEnable", RRF_RT_REG_DWORD, NULL, &enabled, &size ) && !enabled)
++        {
++            GlobalFree( config->lpszProxy );
++            GlobalFree( config->lpszProxyBypass );
++            config->lpszProxy = config->lpszProxyBypass = NULL;
++        }
++        else if (enabled || config->lpszProxy)
++        {
++            ret = read_proxy_string( hkey, L"ProxyServer", &config->lpszProxy ) &&
++                  read_proxy_string( hkey, L"ProxyOverride", &config->lpszProxyBypass );
++        }
++        if (ret) ret = read_proxy_string( hkey, L"AutoConfigURL", &config->lpszAutoConfigUrl );
++        if (ret && !config->lpszProxyBypass && (config->lpszAutoConfigUrl || config->fAutoDetect))
++            ret = read_proxy_string( hkey, L"ProxyOverride", &config->lpszProxyBypass );
++        RegCloseKey( hkey );
++    }
+     if (!ret)
+     {
+         GlobalFree( config->lpszAutoConfigUrl );
+@@ -2270,7 +2311,7 @@
+         }
+         /* Only ASCII characters are allowed */
+         for (src = info->lpszProxy; *src; src++)
+-            if (*src > 0x7f)
++            if (*src > 0x7f || *src == '@')
+             {
+                 SetLastError( ERROR_INVALID_PARAMETER );
+                 return FALSE;
+@@ -2278,7 +2319,7 @@
+         if (info->lpszProxyBypass)
+         {
+             for (src = info->lpszProxyBypass; *src; src++)
+-                if (*src > 0x7f)
++                if (*src > 0x7f || *src == '@')
+                 {
+                     SetLastError( ERROR_INVALID_PARAMETER );
+                     return FALSE;

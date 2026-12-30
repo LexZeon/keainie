@@ -75,6 +75,41 @@ pub fn stop(thread: &Thread) {
     }
 }
 
+/// 文档「TerminateThread」：让 `thread` 结束。睡着的叫醒，同步读写管道的撤掉，跑着程序代码的发信号；它自己来收尾，这里不等
+pub fn end(thread: &Thread, code: u32) {
+    if thread.doom(code) {
+        crate::pipes::cancel_synchronous(thread.id(), None);
+        stop(thread);
+    }
+}
+
+/// 文档「ExitProcess」：除了叫的这一条，别的线程全结束，退出码都是 `code`；回来时它们都不再跑程序的代码，等它们的醒了，
+/// 拿着的互斥体放弃了，窗口没了（真 Windows 的 tools/nt-answers/exiting.c）。
+///
+/// 正在 Mac 的库里的（在等声音、画面）出不来，不等它；别的最多等 `MOST`，一般一两毫秒就都走完了。没走完的替它记下结束：
+/// 它从 Mac 那一侧回来以前先看见要它结束，不会再跑程序的代码
+pub fn end_others(code: u32) {
+    const MOST: std::time::Duration = std::time::Duration::from_millis(100);
+    let me = Thread::current().map(|me| me.id());
+    let others: Vec<_> = Thread::all().into_iter().filter(|thread| Some(thread.id()) != me).collect();
+    for thread in &others {
+        end(thread, code);
+    }
+    let until = std::time::Instant::now() + MOST;
+    loop {
+        let seen = base_nt::wait::generation();
+        let now = std::time::Instant::now();
+        if now >= until || others.iter().all(|thread| thread.exit_code().is_some() || thread.is_away()) {
+            break;
+        }
+        // 说自己在库里的是信号处理，它不能叫醒谁，隔一毫秒看一眼
+        base_nt::wait::wait_for_change(seen, Some(now + std::time::Duration::from_millis(1)));
+    }
+    for thread in &others {
+        thread.exit(code);
+    }
+}
+
 /// 底座自己的代码从哪到哪（装信号时问一次，[`ours`]）
 #[cfg(target_arch = "x86_64")]
 static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -158,7 +193,7 @@ fn entry() {
         let mut found: libc::Dl_info = std::mem::zeroed();
         let caller = CALLER.load(Ordering::Relaxed);
         if caller == 0 || libc::dladdr(caller as *const c_void, &mut found) == 0 || found.dli_saddr.is_null() {
-            eprintln!("底座：问不出 Mac 从哪里叫信号处理函数，正在出异常的线程这时被挂起会出错");
+            diagnostic!("底座：问不出 Mac 从哪里叫信号处理函数，正在出异常的线程这时被挂起会出错");
             return;
         }
         ENTRY.store(found.dli_saddr as u64, Ordering::Relaxed);
@@ -203,7 +238,7 @@ extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *m
     // 安全：here 记的，线程活着时一直在
     let me = unsafe { &*me };
     // 已经恢复了、信号才到。只是停在调用里时换过寄存器的，等那次调用回去才换，不在这里
-    if !me.is_suspended() && !me.has_special() {
+    if !me.is_suspended() && !me.has_special() && !me.is_doomed() {
         return;
     }
     stop_in_signal(me, context);
@@ -217,6 +252,9 @@ fn stop_in_signal(me: &Thread, context: *mut c_void) {
     let machine = unsafe { &mut *scene.uc_mcontext };
     let shift = crate::wow::float_shift(scene.uc_mcsize);
     if !crate::thread::in_windows_code() {
+        if me.is_doomed() && crate::thread::in_library() {
+            me.goes_away();
+        }
         // 文档「QueueUserAPC2」：不打断系统调用，回程序前再跑。这里可能正拿着锁。
         if !me.is_suspended() {
             return;

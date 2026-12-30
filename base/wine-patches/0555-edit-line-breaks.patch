@@ -1,0 +1,90 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行编辑框退回找折点时保留单独的换行和回车
+
+据 tools/nt-answers/edit/lines.windows-2025.txt，两版在单独换行后、
+回车前可以折行。第五版折点外带上换行时，另算后面的段尾。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -602,7 +602,7 @@
+ /* The line that starts at start has all characters to the end of its paragraph, of which the first fit (fewer than
+  * all) fit on it. attr says where text may be broken, NULL if that is not known. Returns how many go on the line. From
+  * what Windows Server 2025 answers (keainie tools/nt-answers/edit: wrap.c, break.c, ends.c, lines.c). */
+-static INT EDIT_WrapAt(EDITSTATE *es, INT start, INT all, INT fit, const SCRIPT_LOGATTR *attr)
++static INT EDIT_WrapAt(EDITSTATE *es, INT start, INT all, INT fit, const SCRIPT_LOGATTR *attr, BOOL *extra)
+ {
+     const WCHAR *text = es->text + start;
+     INT at = fit;
+@@ -636,16 +636,26 @@
+     else if (!EDIT_IsBlank(text[fit]) && !EDIT_IsBlank(text[fit - 1]) && !EDIT_BreaksAnywhere(text[fit]) &&
+              !EDIT_BreaksAnywhere(text[fit - 1]))
+     {
++        /* 真机 edit/lines 的 0、1、55、78：退回找折点时，单独的换行后、
++         * 回车前也能断，哪怕旁边的标点不让断词。 */
+         for (at = fit - 1; at > 0; at--)
+-            if (EDIT_IsBlank(text[at - 1]) || (attr && attr[at].fSoftBreak)) break;
++            if (EDIT_IsBlank(text[at - 1]) || text[at - 1] == '\n' || text[at] == '\r' ||
++                (attr && attr[at].fSoftBreak)) break;
+         if (!at) at = fit;
+     }
+ 
+     /* one blank may hang over the edge */
+     if (at < all && EDIT_IsBlank(text[at])) at++;
+-    /* and what is taken for a line break */
+-    if (at < all && text[at] == '\n') at++;
+-    else if (at < all && text[at] == '\r') at = min(at + 2, all);
++    /* 真机 edit/lines 第五版 4、75：折点外带上的换行或回车加一字
++     * 刚好用完本段时，后面的硬、软换行仍要单独占一行。
++     * 21 的 CR LF LF 和建行时的 END_RICH 一样，三个字都属本行。 */
++    if (at < all && (text[at] == '\n' || text[at] == '\r'))
++    {
++        *extra = !es->word_break_proc && !(es->style & ES_PASSWORD);
++        if (text[at] == '\n') at++;
++        else if (*extra && all - at == 3 && text[at + 1] == '\n' && text[at + 2] == '\n') at = all;
++        else at += min(2, all - at);
++    }
+     return at;
+ }
+ 
+@@ -657,6 +667,7 @@
+ {
+     INT all = line->net_length, part = min(all, 2 * (max(fw, 0) / max(es->char_width, 1)) + 16);
+     INT fit = 0, width = 0, i, *dx;
++    BOOL extra = FALSE;
+     UINT made = es->lines_made;
+     const WCHAR *text = es->text + line->index;
+     const SCRIPT_LOGATTR *attr = NULL;
+@@ -691,7 +702,7 @@
+     }
+ 
+     /* one character goes on a line however narrow */
+-    fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr, &extra) : 1;
+     if (es->lines_made != made) return TRUE; /* the line is no more */
+     line->net_length = fit;
+     if (fit != part)
+@@ -700,7 +711,7 @@
+         EDIT_UpdateUniscribeData_linedef(es, dc, line);
+         line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * fit;
+     }
+-    return fit == all;
++    return fit == all && !(extra && (line->ending == END_HARD || line->ending == END_SOFT));
+ }
+ 
+ /*********************************************************************
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -577,8 +577,11 @@
+     else if (!EDIT_IsBlank(text[fit]) && !EDIT_IsBlank(text[fit - 1]) && !EDIT_BreaksAnywhere(text[fit]) &&
+              !EDIT_BreaksAnywhere(text[fit - 1]))
+     {
++        /* 真机 edit/lines 的 0、1、55、78：退回找折点时，单独的换行后、
++         * 回车前也能断，哪怕旁边的标点不让断词。 */
+         for (at = fit - 1; at > 0; at--)
+-            if (EDIT_IsBlank(text[at - 1]) || (attr && attr[at].fSoftBreak)) break;
++            if (EDIT_IsBlank(text[at - 1]) || text[at - 1] == '\n' || text[at] == '\r' ||
++                (attr && attr[at].fSoftBreak)) break;
+         if (!at) at = fit;
+     }
+ 

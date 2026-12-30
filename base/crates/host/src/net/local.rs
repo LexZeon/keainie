@@ -39,6 +39,7 @@ pub(super) struct Endpoint {
     id: (u64, u64),
     path: PathBuf,
     _marker: OwnedFd,
+    _ticket: Option<crate::files::remains::Ticket>,
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
@@ -133,7 +134,8 @@ impl Socket {
             return Err(if e.kind() == std::io::ErrorKind::AddrInUse { status::IN_USE } else { Status::ACCESS_DENIED });
         }
         listeners().insert(id, self.me.clone());
-        state.local = Some(Box::new(Endpoint { id, path, _marker: kept }));
+        let _ticket = path.symlink_metadata().ok().and_then(|m| crate::files::remains::track(&path, &m));
+        state.local = Some(Box::new(Endpoint { id, path, _marker: kept, _ticket }));
         state.bound = true;
         Ok(())
     }

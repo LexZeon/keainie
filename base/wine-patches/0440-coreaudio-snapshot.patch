@@ -1,0 +1,120 @@
+From: Keainie contributors
+Subject: [PATCH] winecoreaudio: 换设备时重读不完整的设备表
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -170,7 +170,7 @@
+     return (flow == eRender) ? kAudioDevicePropertyScopeOutput : kAudioDevicePropertyScopeInput;
+ }
+ 
+-static BOOL device_has_channels(AudioDeviceID device, EDataFlow flow)
++static BOOL device_has_channels(AudioDeviceID device, EDataFlow flow, BOOL *partial)
+ {
+     AudioObjectPropertyAddress addr;
+     AudioBufferList *buffers;
+@@ -187,17 +187,23 @@
+     if(sc != noErr){
+         WARN("Unable to get _StreamConfiguration property size for device %u: %x\n",
+              (unsigned int)device, (int)sc);
++        *partial = TRUE;
+         return FALSE;
+     }
+ 
+     buffers = malloc(size);
+-    if(!buffers) return FALSE;
++    if (!buffers)
++    {
++        *partial = TRUE;
++        return FALSE;
++    }
+ 
+     sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, buffers);
+     if(sc != noErr){
+         WARN("Unable to get _StreamConfiguration property for device %u: %x\n",
+              (unsigned int)device, (int)sc);
+         free(buffers);
++        *partial = TRUE;
+         return FALSE;
+     }
+ 
+@@ -303,6 +309,10 @@
+     } *info;
+     OSStatus sc;
+     UniChar *ptr;
++    BOOL partial = FALSE;
++
++    /* Apple AudioObjectGetPropertyData：查询出错不等于成功读到 kAudioObjectUnknown。
++     * 换设备时默认项和列表也可能来自两次变化。用 S_FALSE 标出不完整的快照。 */
+ 
+     params->num = 0;
+     /* OnDefaultDeviceChanged 允许没有默认端点，不能拿第一个冒充。 */
+@@ -321,7 +331,8 @@
+     sc = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &default_id);
+     if(sc != noErr){
+         WARN("Getting _DefaultInputDevice property failed: %x\n", (int)sc);
+-        default_id = -1;
++        partial = TRUE;
++        default_id = kAudioObjectUnknown;
+     }
+ 
+     addr.mSelector = kAudioHardwarePropertyDevices;
+@@ -335,7 +346,7 @@
+     num_devices = devsize / sizeof(AudioDeviceID);
+     if (!num_devices)
+     {
+-        params->result = S_OK;
++        params->result = partial || default_id != kAudioObjectUnknown ? S_FALSE : S_OK;
+         return STATUS_SUCCESS;
+     }
+     devices = malloc(devsize);
+@@ -362,7 +373,7 @@
+     addr.mElement = 0;
+ 
+     for(i = 0; i < num_devices; i++){
+-        if(!device_has_channels(devices[i], params->flow)) continue;
++        if(!device_has_channels(devices[i], params->flow, &partial)) continue;
+ 
+         addr.mSelector = kAudioObjectPropertyName;
+         size = sizeof(CFStringRef);
+@@ -370,6 +381,7 @@
+         if(sc != noErr){
+             WARN("Unable to get _Name property for device %u: %x\n",
+                  (unsigned int)devices[i], (int)sc);
++            partial = TRUE;
+             continue;
+         }
+ 
+@@ -380,6 +392,7 @@
+             CFRelease(info[params->num].name);
+             WARN("Unable to get UID property for device %u: %x\n",
+                  (unsigned int)devices[i], (int)sc);
++            partial = TRUE;
+             continue;
+         }
+ 
+@@ -425,6 +438,8 @@
+         params->size = needed;
+         params->result = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+     }
++    else if (partial || (default_id != kAudioObjectUnknown && params->default_idx == UINT_MAX))
++        params->result = S_FALSE;
+     else params->result = S_OK;
+ 
+     return STATUS_SUCCESS;
+--- a/dlls/mmdevapi/devenum.c
++++ b/dlls/mmdevapi/devenum.c
+@@ -1383,7 +1383,9 @@
+         if (!(p.endpoints = malloc(p.size))) return FALSE;
+         wine_unix_call(get_endpoint_ids, &p);
+     } while (p.result == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+-    if (FAILED(p.result)) { route.retry = TRUE; goto done; }
++    /* ADR 0346：先按原来的间隔重读，别因瞬时缺项撤掉正在用的设备。
++     * 到最后一次仍缺项才发布能读到的部分，以免一只坏设备挡住其他设备。 */
++    if (FAILED(p.result) || (p.result == S_FALSE && !final_try)) { route.retry = TRUE; goto done; }
+     if (p.num && (!(active = calloc(p.num, sizeof(*active))) || !(ids = calloc(p.num, sizeof(*ids)))))
+         goto done;
+     for (i = 0; i < p.num; ++i)

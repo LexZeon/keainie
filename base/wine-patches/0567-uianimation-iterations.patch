@@ -1,0 +1,96 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 对齐整圈通知、估时和交替循环的结束方向
+
+依据见 docs/research/uianimation3.md，第二卷行号指 tools/nt-answers/uianim2/windows-2025.tsv。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -954,7 +954,9 @@
+     for (l = b->loops; l && t >= l->start; l = l->next)
+     {
+         double span = l->end-l->start;
+-        double index = t >= l->end+l->extra ? ceil(l->extra/span) : floor((t-l->start)/span);
++        /* 第二卷 29、70、266～273、466：从 UINT_MAX 进入第 0 圈，
++         * 整圈终点也计数，跳帧只通知最后到达的整圈。 */
++        double index = floor((fmin(t,l->end+l->extra)-l->start)/span);
+         UINT current = (UINT)fmin(UINT_MAX,fmax(0,index));
+         if (l->handler && current != l->iteration)
+             INVOKE(l->handler,OnLoopIterationChanged,&b->iface2,l->id,current,l->iteration);
+@@ -976,7 +978,10 @@
+         double add = l->extra;
+         if (isinf(add))
+         {
+-            add = fmax(-1,ceil((t-l->start)/span)-1)*span;
++            double index = fmax(-1,ceil((t-l->start)/span)-1);
++            /* 第二卷 540～566：交替播放在回程中 Conclude，须再走到正程终点。 */
++            if (l->alternate && index > 0 && fmod(index,2)) index++;
++            add = index*span;
+             if (apply) l->extra = add;
+         }
+         t -= add;
+@@ -998,7 +1003,7 @@
+         l->start = when(l->from); l->end = when(l->to);
+         if (l->end <= l->start) return UI_E_END_KEYFRAME_NOT_DETERMINED;
+         /* 真机 1567、1585、1600：两圈包含首次播放。 */
+-        l->iteration = 0;
++        l->iteration = UINT_MAX;
+         l->extra = l->count < 0 ? HUGE_VAL :
+                 (l->end-l->start)*(b->iface2.lpVtbl ? l->count-1 : fmax(0,l->count-1));
+         if (l->count >= 0 && !isfinite(l->extra)) return UI_E_FP_OVERFLOW;
+@@ -1170,7 +1175,19 @@
+     struct board *b = (struct board *)iface;
+     writable(b->owner);
+     if (!scheduled(b)) return UI_E_STORYBOARD_NOT_PLAYING;
+-    conclude(b);
++    if (isinf(b->duration))
++    {
++        /* 第二卷 541：和 Finish 同样，先通知曲线改变再返回。 */
++        struct manager *m = b->owner;
++        mgr_add(&m->iface);
++        board_add(iface);
++        m->editing = TRUE;
++        conclude(b);
++        curves_changed(b);
++        board_release(iface);
++        m->editing = FALSE;
++        mgr_release(&m->iface);
++    }
+     return S_OK;
+ }
+ static double ends(struct board *b)
+@@ -1496,7 +1513,6 @@
+     }
+     b->elapsed = now >= ends(b) ? b->duration : fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
+     time = timeline(b,b->elapsed,&reverse);
+-    loop_events(b);
+     for (s = b->head; s; s = s->next)
+     {
+         struct variable *v = s->var;
+@@ -1548,6 +1564,9 @@
+ static void board_updated(struct board *b, Result *result)
+ {
+     struct segment *s;
++    /* 第二卷 28～29、54～55、70～73：报开始后、更新前才通知圈号。 */
++    if (b->status == UI_ANIMATION_STORYBOARD_PLAYING || b->elapsed >= b->duration)
++        loop_events(b);
+     for (s = b->head; s; s = s->next)
+         if (s->var->writer == b && (s->reset || s->var->value != s->var->previous))
+         {
+diff --git a/dlls/uianimation/vector.h b/dlls/uianimation/vector.h
+--- a/dlls/uianimation/vector.h
++++ b/dlls/uianimation/vector.h
+@@ -504,8 +504,9 @@
+         /* Learn EstimateNextEventTime：只计入登记过的循环通知。 */
+         for (l = b->loops; l; l = l->next)
+         {
+-            double delta = (l->iteration+1.0)*(l->end-l->start);
+-            if (l->estimate && delta < l->end-l->start+l->extra)
++            /* 第二卷 58～68、266、319：整圈终点计入，半圈终点不计。 */
++            double delta = l->iteration == UINT_MAX ? 0 : (l->iteration+1.0)*(l->end-l->start);
++            if (l->estimate && delta <= l->end-l->start+l->extra)
+                 time = fmin(time,b->anchor+(shift+l->start+delta-b->offset)/b->rate);
+             shift += l->extra;
+         }

@@ -114,8 +114,10 @@ fn stock_objects_match_windows() {
             wrong.push(format!("默认位图：底座 {bitmap}，真 Windows {}", want["stock_21"]));
         }
         assert!(wrong.is_empty(), "{version}: {wrong:#?}");
-        assert_eq!(found(table, wine::FIRST_GDI_HANDLE + 9), None);
     }
+    // Window/stock_9：借来的 gdi32 在 GetStockObject(9) 入口就答空。
+    // 表里的第 9 格留给两倍的 OEM_FIXED_FONT（wine::SCALED_STOCK_FONTS）。
+    assert_eq!(found(table, wine::FIRST_GDI_HANDLE + 9).map(|(_, kind)| kind), Some(base_nt::gdi::OBJ_FONT));
 }
 
 /// 库存对象：每项的句柄带库存标志（gdi32 的 is_stock_object 看它），不带的是普通对象
@@ -197,4 +199,85 @@ fn nothing_without_the_checked_win32u() {
     assert!(calls.place_gdi().is_err());
     assert_eq!(sys_color_brush(&calls, 5), NOT_IMPLEMENTED);
     assert_eq!(sys_color_brush(&checked(), 5), 0);
+}
+
+/// 微软「DestroyCursor」释放光标占的内存，真机 Window/icon_after_destroy 不再认原句柄。
+/// ADR 0287 的分工：user32 成功交进来的是整批位图，步序可以重复，也可以跳过一帧。
+#[test]
+fn animated_cursor_releases_even_skipped_bitmaps() {
+    let calls = checked();
+    calls.place_gdi().unwrap();
+    let bitmap = |depth| {
+        let handle = ask(&calls, "NtGdiCreateBitmap", &[8, 8, 1, depth, 0]);
+        assert_ne!(handle, 0);
+        u64::from(handle)
+    };
+    // 对接 user32 的 cursoricon_frame（宽高、彩色、预乘、掩码、热点）和 cursoricon_desc。
+    let frames = [0; 3].map(|_| [8 | (8 << 32), bitmap(32), bitmap(32), bitmap(1), 0]);
+    let seq = [2u32, 0, 2];
+    let desc = [3u64 << 32, 3 | (6 << 32), frames.as_ptr() as u64, seq.as_ptr() as u64, 0, 0];
+    let cursor = u64::from(ask(&calls, "NtUserCallOneParam", &[0, u64::from(wine::ONE_PARAM_CREATE_CURSOR_ICON)]));
+    assert_ne!(cursor, 0);
+    let alive = || frames.map(|f| f[1..4].iter().filter(|&&h| get_object(&calls, h as u32, 0, 0) != 0).count());
+    assert_eq!(alive(), [3, 3, 3]);
+    assert_eq!(ask(&calls, "NtUserSetCursorIconData", &[cursor, 0, 0, desc.as_ptr() as u64]), 1);
+    let [first, _, last] = alive();
+    assert_eq!((first, last), (3, 3));
+    assert_eq!(ask(&calls, "NtUserDestroyCursor", &[cursor, 0]), 1);
+    assert_eq!(alive(), [0, 0, 0], "销毁后各帧剩下的位图数");
+}
+
+/// ADR 0287：交不进的整批仍由 user32 收回。4096 是底座原有的帧数上限。
+#[test]
+fn cursor_frames_transfer_all_or_none() {
+    let calls = checked();
+    calls.place_gdi().unwrap();
+    let cursor = u64::from(ask(&calls, "NtUserCallOneParam", &[0, u64::from(wine::ONE_PARAM_CREATE_CURSOR_ICON)]));
+    let mask = ask(&calls, "NtGdiCreateBitmap", &[8, 16, 1, 1, 0]);
+    assert_ne!(mask, 0);
+    // 省掉成千上万张真图，所有帧共用一张掩码。只能放掉没有任何一步要用的位图。
+    let frames = vec![[8 | (8 << 32), 0, 0, u64::from(mask), 0]; 4097];
+    let seq = [4095u32];
+    let set = |count| {
+        let desc = [1u64 << 32, count, frames.as_ptr() as u64, seq.as_ptr() as u64, 0, 0];
+        ask(&calls, "NtUserSetCursorIconData", &[cursor, 0, 0, desc.as_ptr() as u64])
+    };
+    assert_eq!(set(4097), 0);
+    assert_ne!(get_object(&calls, mask, 0, 0), 0);
+    assert_eq!(set(4096), 1);
+    assert_ne!(get_object(&calls, mask, 0, 0), 0);
+    assert_eq!(ask(&calls, "NtUserDestroyCursor", &[cursor, 0]), 1);
+    assert_eq!(get_object(&calls, mask, 0, 0), 0);
+}
+
+/// 文档「GetFontUnicodeRanges」「GLYPHSET」、Window/memfont_use、memfont_remove。
+/// KQone 只有空格、A、B。用同一把 HFONT 查三次，撤掉内存字体后不能沿用它的范围。
+#[test]
+fn font_ranges_follow_the_selected_face() {
+    let calls = checked();
+    calls.place_gdi().unwrap();
+    let dc = u64::from(ask(&calls, "NtGdiCreateCompatibleDC", &[0]));
+    let lf = base_nt::font::LogFont { height: -20, ..Default::default() }.with_face("KQone").to_bytes();
+    let font = ask(&calls, "NtGdiHfontCreate", &[lf.as_ptr() as u64, lf.len() as u64]);
+    assert_ne!(ask(&calls, "NtGdiSelectFont", &[dc, font.into()]), 0);
+    let ranges = |handle, dest| ask(&calls, "NtGdiGetFontUnicodeRanges", &[handle, dest]);
+    let before = ranges(dc, 0);
+    assert!(before > 24);
+
+    let bytes = include_bytes!("../src/fonts/kqone.ttf");
+    let mut count = 0u32;
+    let args = [bytes.as_ptr() as u64, bytes.len() as u64, 0, 0, &raw mut count as u64];
+    let added = ask(&calls, "NtGdiAddFontMemResourceEx", &args);
+    assert_ne!(added, 0);
+    assert_eq!(count, 1);
+    assert_eq!(ranges(dc, 0), 24);
+    let mut out = [u32::MAX; 8];
+    let dest = out[1..].as_mut_ptr() as u64;
+    assert_eq!(ranges(0, dest), 0);
+    assert_eq!(out, [u32::MAX; 8]);
+    assert_eq!(ranges(dc, 1), 0);
+    assert_eq!(ranges(dc, dest), 24);
+    assert_eq!(out, [u32::MAX, 24, 1, 3, 2, 0x10020, 0x20041, u32::MAX]);
+    assert_eq!(ask(&calls, "NtGdiRemoveFontMemResourceEx", &[added.into()]), 1);
+    assert_eq!(ranges(dc, 0), before);
 }

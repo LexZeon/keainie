@@ -1,0 +1,49 @@
+From: Keainie contributors
+Subject: [PATCH] explorer: 启动时指定的文件在访达里选中
+
+ADR 0349，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/programs/explorer/explorer.c
++++ b/programs/explorer/explorer.c
+@@ -923,7 +923,39 @@
+
+     memset(&parameters,0,sizeof(parameters));
+     explorer_hInstance = hinstance;
+-    parse_command_line(cmdline,&parameters);
++    /* 微软 Windows Explorer Command-Line Options。先限长，不能截成另一个文件。
++     * 只接启动参数里的定位和普通目录，窗口里的 BrowseToObject 不变。 */
++    if (!wcsnicmp(cmdline, L"\"/select,", 9))
++    {
++        /* CommandLineToArgvW：启动者可能把开关和带空格的路径一起引起来。 */
++        int argc;
++        WCHAR **args = CommandLineToArgvW(cmdline, &argc);
++        if (!args || argc != 1 || lstrlenW(args[0]) >= MAX_PATH)
++        {
++            LocalFree(args);
++            return EXIT_FAILURE;
++        }
++        lstrcpyW(parameters.selection, args[0] + 8);
++        LocalFree(args);
++    }
++    else
++    {
++        if (lstrlenW(cmdline) >= MAX_PATH && wcsnicmp(cmdline, L"/desktop", 8) &&
++            wcsnicmp(cmdline, L"\"/desktop", 9)) return EXIT_FAILURE;
++        parse_command_line(cmdline,&parameters);
++    }
++    if (parameters.selection[0] ||
++        (parameters.root[0] && *cmdline != '/' && PathIsDirectoryW(parameters.root)))
++    {
++        WCHAR path[MAX_PATH];
++        DWORD len = GetFullPathNameW(parameters.selection[0] ? parameters.selection : parameters.root,
++                                     MAX_PATH, path, NULL);
++        struct { DWORD count, reply; ULONGLONG paths; DWORD action, reserved; }
++            req = {len + 1, 0, (ULONG_PTR)path, parameters.selection[0] ? 3 : 2, 0};
++        if (!len || len >= MAX_PATH) return EXIT_FAILURE;
++        return PostMessageW(0, 0x4b4f504e, (WPARAM)&req, sizeof(req)) && req.reply == 1
++            ? EXIT_SUCCESS : EXIT_FAILURE;
++    }
+     hres = OleInitialize(NULL);
+     if(FAILED(hres))
+     {

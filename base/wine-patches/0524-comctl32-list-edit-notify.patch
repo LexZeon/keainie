@@ -1,0 +1,234 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: 列表改名通知返回后核对原列表和编辑框
+
+微软「LVN_BEGINLABELEDIT」「LVN_ENDLABELEDIT」「LVM_GETEDITCONTROL」「DestroyWindow」，
+真机 ansiold 的 Label。通知里能销毁列表，也能在另一次改名成功后才返回。
+先核对原列表，只清本次的编辑框，保留原来接受或拒绝文字的处理。复测见 labelagain.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -5908,8 +5908,33 @@
+     NotifyWinEvent( EVENT_OBJECT_DESTROY, infoPtr->hwndSelf, OBJID_CLIENT, nItem + 1 );
+ 
+     return TRUE;
++}
++
++
++/* 微软「DestroyWindow」「WM_NCDESTROY」：同步通知里能关掉列表。先查窗口的
++ * 那一格再碰原数据。LVM_GETEDITCONTROL 取的是当前编辑框，回调里可能已经换了一扇。 */
++static BOOL LISTVIEW_SameList(HWND list, const LISTVIEW_INFO *infoPtr)
++{
++    return (LISTVIEW_INFO *)GetWindowLongPtrW(list, 0) == infoPtr;
++}
++
++static void LISTVIEW_ForgetEdit(LISTVIEW_INFO *infoPtr, HWND edit)
++{
++    if (infoPtr->hwndEdit == edit)
++    {
++        infoPtr->nEditLabelItem = -1;
++        infoPtr->hwndEdit = NULL;
++    }
+ }
+ 
++/* 微软「LVM_GETEDITCONTROL」：列表还在、只关了编辑框时也不能留下死句柄。 */
++static BOOL LISTVIEW_CheckEdit(HWND list, LISTVIEW_INFO *infoPtr, HWND edit)
++{
++    if (!LISTVIEW_SameList(list, infoPtr) || infoPtr->hwndEdit != edit) return FALSE;
++    if (IsWindow(edit)) return TRUE;
++    LISTVIEW_ForgetEdit(infoPtr, edit);
++    return FALSE;
++}
+ 
+ /***
+  * DESCRIPTION:
+@@ -5930,21 +5955,29 @@
+     WCHAR szDispText[DISP_TEXT_SIZE] = { 0 };
+     NMLVDISPINFOW dispInfo;
+     INT editedItem = infoPtr->nEditLabelItem;
++    HWND edit = infoPtr->hwndEdit;
++    DWORD old_mask;
+     BOOL same;
+     WCHAR *pszText = NULL;
+     BOOL res;
+ 
+     if (storeText)
+     {
+-        DWORD len = (isW ? GetWindowTextLengthW(infoPtr->hwndEdit) : GetWindowTextLengthA(infoPtr->hwndEdit)) + 1;
++        DWORD len = (isW ? GetWindowTextLengthW(edit) : GetWindowTextLengthA(edit)) + 1;
+ 
++        if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return FALSE;
+         if (!(pszText = Alloc(len * (isW ? sizeof(WCHAR) : sizeof(CHAR)))))
+             return FALSE;
+ 
+         if (isW)
+-            GetWindowTextW(infoPtr->hwndEdit, pszText, len);
++            GetWindowTextW(edit, pszText, len);
+         else
+-            GetWindowTextA(infoPtr->hwndEdit, (CHAR*)pszText, len);
++            GetWindowTextA(edit, (CHAR*)pszText, len);
++        if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit))
++        {
++            Free(pszText);
++            return FALSE;
++        }
+     }
+ 
+     TRACE("(pszText=%s, isW=%d)\n", debugtext_t(pszText, isW), isW);
+@@ -5956,7 +5989,7 @@
+     dispInfo.item.stateMask = ~0;
+     dispInfo.item.pszText = szDispText;
+     dispInfo.item.cchTextMax = DISP_TEXT_SIZE;
+-    if (!LISTVIEW_GetItemT(infoPtr, &dispInfo.item, isW))
++    if (!LISTVIEW_GetItemT(infoPtr, &dispInfo.item, isW) || !LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit))
+     {
+        res = FALSE;
+        goto cleanup;
+@@ -5976,23 +6009,24 @@
+     dispInfo.item.pszText = same ? NULL : pszText;
+     dispInfo.item.cchTextMax = textlenT(dispInfo.item.pszText, isW);
+ 
++    old_mask = infoPtr->notify_mask & NOTIFY_MASK_END_LABEL_EDIT;
+     infoPtr->notify_mask &= ~NOTIFY_MASK_END_LABEL_EDIT;
+ 
+     /* Do we need to update the Item Text */
+     res = notify_dispinfoT(infoPtr, LVN_ENDLABELEDITW, &dispInfo, isW);
+ 
+-    infoPtr->notify_mask |= NOTIFY_MASK_END_LABEL_EDIT;
++    if (!LISTVIEW_SameList(hwndSelf, infoPtr))
++    {
++        res = FALSE;
++        goto cleanup;
++    }
++    infoPtr->notify_mask |= old_mask;
+ 
+-    infoPtr->nEditLabelItem = -1;
+-    infoPtr->hwndEdit = 0;
++    /* 微软「LVN_ENDLABELEDIT」：答复管本次提交的那一项。只收自己的框，
++     * 不能抹去回调里 LVM_EDITLABEL 已经成功打开的下一项。 */
++    LISTVIEW_ForgetEdit(infoPtr, edit);
+ 
+     if (!res) goto cleanup;
+-
+-    if (!IsWindow(hwndSelf))
+-    {
+-	res = FALSE;
+-	goto cleanup;
+-    }
+     if (!pszText) return TRUE;
+     if (same)
+     {
+@@ -6054,7 +6088,8 @@
+ static HWND CreateEditLabelT(LISTVIEW_INFO *infoPtr, LPCWSTR text, BOOL isW)
+ {
+     static const DWORD style = WS_CHILDWINDOW|WS_CLIPSIBLINGS|ES_LEFT|ES_AUTOHSCROLL|WS_BORDER|WS_VISIBLE;
+-    HINSTANCE hinst = (HINSTANCE)GetWindowLongPtrW(infoPtr->hwndSelf, GWLP_HINSTANCE);
++    HWND list = infoPtr->hwndSelf;
++    HINSTANCE hinst = (HINSTANCE)GetWindowLongPtrW(list, GWLP_HINSTANCE);
+     HWND hedit;
+ 
+     TRACE("(%p, text=%s, isW=%d)\n", infoPtr, debugtext_t(text, isW), isW);
+@@ -6065,9 +6100,9 @@
+     else
+ 	hedit = CreateWindowA(WC_EDITA, (LPCSTR)text, style, 0, 0, 0, 0, infoPtr->hwndSelf, 0, hinst, 0);
+ 
+-    if (!hedit) return 0;
++    if (!hedit || !LISTVIEW_SameList(list, infoPtr)) return NULL;
+ 
+-    if (!SetWindowSubclass(hedit, EditLblWndProc, (UINT_PTR)infoPtr->hwndSelf, isW))
++    if (!SetWindowSubclass(hedit, EditLblWndProc, (UINT_PTR)list, isW))
+     {
+         DestroyWindow(hedit);
+         return NULL;
+@@ -6085,6 +6120,8 @@
+     HWND hwndSelf = infoPtr->hwndSelf;
+     NMLVDISPINFOW dispInfo;
+     HFONT hOldFont = NULL;
++    HWND edit;
++    BOOL veto;
+     TEXTMETRICW tm;
+     RECT rect;
+     SIZE sz;
+@@ -6097,8 +6134,10 @@
+     /* remove existing edit box */
+     if (infoPtr->hwndEdit)
+     {
++        edit = infoPtr->hwndEdit;
+         SetFocus(hwndSelf);
+-        if (!IsWindow(hwndSelf)) return NULL;
++        if (!LISTVIEW_SameList(hwndSelf, infoPtr)) return NULL;
++        if (infoPtr->hwndEdit && infoPtr->hwndEdit != edit) return NULL;
+         infoPtr->hwndEdit = 0;
+     }
+ 
+@@ -6120,32 +6159,34 @@
+     dispInfo.item.stateMask = ~0;
+     dispInfo.item.pszText = disptextW;
+     dispInfo.item.cchTextMax = DISP_TEXT_SIZE;
+-    if (!LISTVIEW_GetItemT(infoPtr, &dispInfo.item, isW)) return 0;
++    if (!LISTVIEW_GetItemT(infoPtr, &dispInfo.item, isW) || !LISTVIEW_SameList(hwndSelf, infoPtr))
++        return NULL;
+ 
+-    infoPtr->hwndEdit = CreateEditLabelT(infoPtr, dispInfo.item.pszText, isW);
+-    if (!infoPtr->hwndEdit) return 0;
+-    
+-    if (notify_dispinfoT(infoPtr, LVN_BEGINLABELEDITW, &dispInfo, isW))
++    edit = CreateEditLabelT(infoPtr, dispInfo.item.pszText, isW);
++    if (!edit || !LISTVIEW_SameList(hwndSelf, infoPtr)) return NULL;
++    infoPtr->hwndEdit = edit;
++
++    /* 微软「LVN_BEGINLABELEDIT」：答允许和否决都可能先销毁列表。 */
++    veto = notify_dispinfoT(infoPtr, LVN_BEGINLABELEDITW, &dispInfo, isW);
++    if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return NULL;
++    if (veto)
+     {
+-	if (!IsWindow(hwndSelf))
+-	    return 0;
+-        SendMessageW(infoPtr->hwndEdit, WM_CLOSE, 0, 0);
+-        if (IsWindow(hwndSelf)) infoPtr->hwndEdit = 0;
+-	return 0;
++        SendMessageW(edit, WM_CLOSE, 0, 0);
++        if (LISTVIEW_SameList(hwndSelf, infoPtr)) LISTVIEW_ForgetEdit(infoPtr, edit);
++        return NULL;
+     }
+ 
+     TRACE("disp text=%s\n", debugtext_t(dispInfo.item.pszText, isW));
+ 
+-    /* position and display edit box */
+-    hdc = GetDC(infoPtr->hwndSelf);
++    /* LVN_BEGINLABELEDIT 里程序能换字、装子类。取字也会回到程序里。 */
++    GetWindowTextW(edit, disptextW, DISP_TEXT_SIZE);
++    if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return NULL;
++    TRACE("edit box text=%s\n", debugstr_w(disptextW));
++    hdc = GetDC(hwndSelf);
+ 
+     /* select the font to get appropriate metric dimensions */
+     if (infoPtr->hFont)
+         hOldFont = SelectObject(hdc, infoPtr->hFont);
+-
+-    /* use real edit box content, it could be altered during LVN_BEGINLABELEDIT notification */
+-    GetWindowTextW(infoPtr->hwndEdit, disptextW, DISP_TEXT_SIZE);
+-    TRACE("edit box text=%s\n", debugstr_w(disptextW));
+ 
+     /* get string length in pixels */
+     GetTextExtentPoint32W(hdc, disptextW, lstrlenW(disptextW), &sz);
+@@ -6163,11 +6204,14 @@
+     rect.left -= 2;
+     rect.top  -= 1;
+     TRACE("moving edit (%ld,%ld)-(%ld,%ld)\n", rect.left, rect.top, sz.cx, sz.cy);
+-    MoveWindow(infoPtr->hwndEdit, rect.left, rect.top, sz.cx, sz.cy, FALSE);
+-    ShowWindow(infoPtr->hwndEdit, SW_NORMAL);
+-    SetFocus(infoPtr->hwndEdit);
+-    SendMessageW(infoPtr->hwndEdit, EM_SETSEL, 0, -1);
+-    return infoPtr->hwndEdit;
++    MoveWindow(edit, rect.left, rect.top, sz.cx, sz.cy, FALSE);
++    if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return NULL;
++    ShowWindow(edit, SW_NORMAL);
++    if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return NULL;
++    SetFocus(edit);
++    if (!LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit)) return NULL;
++    SendMessageW(edit, EM_SETSEL, 0, -1);
++    return LISTVIEW_CheckEdit(hwndSelf, infoPtr, edit) ? edit : NULL;
+ }
+ 
+ 

@@ -39,8 +39,10 @@ fn mac_clock(clock: libc::clockid_t) -> (u64, u64) {
     (now.tv_sec as u64, now.tv_nsec as u64)
 }
 
-fn prepare() {
+/// 留着答的那个：没有登记过的线程在跑时底座把钟停了省电（clock.rs），这几条是在普通线程里直接读的
+fn prepare() -> impl Drop {
     base_host::low::prepare().unwrap();
+    base_host::clock::enter()
 }
 
 /// 转到 TickCount 变了（最多一秒），答变了以后的值
@@ -59,7 +61,7 @@ fn next_tick(from: u64) -> Option<u64> {
 /// 文档「GetTickCount」：开机以来的毫秒数，精度是系统时钟的一格（一般 10～16 毫秒）。底座默认 15.625 毫秒写一次
 #[test]
 fn the_tick_count_moves_one_tick_at_a_time() {
-    prepare();
+    let _running = prepare();
     let mut at = next_tick(tick()).expect("一秒内 TickCount 走了");
     let (mut low, mut high) = (u64::MAX, 0);
     for _ in 0..8 {
@@ -77,7 +79,7 @@ fn the_tick_count_moves_one_tick_at_a_time() {
 /// 系统时间是 1601 年起的 100 纳秒数。旧的那一格 TickCountLowDeprecated 和乘数照 Windows 的算法也算出毫秒
 #[test]
 fn the_clocks_agree() {
-    prepare();
+    let _running = prepare();
     next_tick(tick());
     let tick = tick();
     let interrupt = read_time(wine::SHARED_INTERRUPT_TIME);
@@ -101,7 +103,7 @@ fn the_clocks_agree() {
 /// 系统调用的那一格（ADR 0129）还在：ntdll.dll 的入口靠它走 syscall 还是间接调用
 #[test]
 fn the_system_call_flag_stays() {
-    prepare();
+    let _running = prepare();
     // 安全：共享数据页一直在、能读
     assert_eq!(unsafe { (base_nt::numbers::SYSTEM_CALL_FLAG as *const u8).read_volatile() }, 1);
 }
@@ -111,7 +113,7 @@ fn the_system_call_flag_stays() {
 /// SSE2 的转换函数，挑不到就调空指针
 #[test]
 fn processor_features_are_on_the_page() {
-    prepare();
+    let _running = prepare();
     let mut page = [0u8; base_nt::processor::COUNT];
     for (pf, value) in page.iter_mut().enumerate() {
         // 安全：共享数据页一直在、能读

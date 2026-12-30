@@ -1,0 +1,7 @@
+Files/sparse	e=0 attr=220
+Files/ranges	e=0 n=16 262144+1
+Files/priority	set=998 get=87 hint=2
+Files/allocation	eof=0 set=0 len=8
+size=0 alloc=0 status=00000000 bytes=16 win=0 compressed=0 format=0 shifts=0,0,0 same=1
+size=1000 alloc=4096 status=00000000 bytes=16 win=0 compressed=1000 format=0 shifts=0,0,0 same=1
+size=4097 alloc=16384 status=00000000 bytes=16 win=0 compressed=4097 format=0 shifts=0,0,0 same=1

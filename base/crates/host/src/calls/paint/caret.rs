@@ -83,7 +83,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (width, height) = (whole.width(), whole.height());
             look = Look::Bitmap(std::sync::Arc::new(pixels));
         }
-        let border = |given: i32, index| if given == 0 { self.metric(index) } else { given };
+        // 「CreateCaret」的尺寸是窗口逻辑单位，给位图时直接取位图尺寸。
+        let scale = self.window_scale(full.into());
+        let border = |given: i32, index| {
+            if given == 0 {
+                base_nt::metrics::system_metric_at(index, &self.screen_at(scale), 96 * scale as u32)
+            } else {
+                given
+            }
+        };
         let (width, height) = (border(width, SM_CXBORDER), border(height, SM_CYBORDER));
         let before = self.caret_before();
         let old = self.with_caret(|c| c.create(full, width, height, look));
@@ -93,10 +101,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.announce(EVENT_OBJECT_CREATE, full, OBJID_CARET, 0);
         Status(1)
-    }
-
-    fn metric(&self, index: i32) -> i32 {
-        base_nt::metrics::system_metric(index, self.screen.get_or_init(crate::display::screen))
     }
 
     /// `NtUserDestroyCaret()`（文档「DestroyCaret」）：没有的答 0、错误码 5
@@ -117,7 +121,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 动插入符以前是什么样，给 [`Self::announce_caret`]；没人装钩子的不看
     fn caret_before(&self) -> Option<(u32, bool, Rect)> {
-        if self.has_event_hooks.load(std::sync::atomic::Ordering::Relaxed) {
+        // ADR 0328：只在另一进程听 Events/edit 的显隐、位置和销毁，也要留旧状态。
+        // 和 announce 一样先看两边有没有人听，具体种类由它筛。
+        if self.has_event_hooks.load(Ordering::Acquire) || self.event_mask.load(Ordering::Acquire) != 0 {
             self.with_caret(|c| c.info())
         } else {
             None
@@ -189,6 +195,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(in crate::calls) fn set_caret_pos(&self, a: &Arguments) -> Status {
         let (x, y) = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
         let before = self.caret_before();
+        // 微软「SetCaretPos」「GetCaretPos」的 DPI 说明：用窗口客户区的逻辑坐标，
+        // 不随调用线程的 DPI 感知换算。事件钩子只决定要不要通知。
+        super::super::edit::changed();
         match self.with_caret(|c| c.place(x, y, counter(), Self::blink_time())) {
             Ok(flips) => {
                 self.flip_all(flips.into_iter().flatten());
@@ -221,6 +230,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 滚完放回来，挪 (`dx`, `dy`)：带着子窗口滚、碰得到滚动矩形的才跟着挪（[`base_nt::scroll_area::caret_follows`]）
     pub(super) fn caret_back(&self, hwnd: u32, (dx, dy): (i32, i32)) {
         if (dx, dy) != (0, 0) {
+            // ScrollWindowEx 进来时已换成窗口单位。
             let (x, y) = self.with_caret(|c| c.pos());
             if let Ok(flips) = self.with_caret(|c| c.place(x + dx, y + dy, counter(), Self::blink_time())) {
                 self.flip_all(flips.into_iter().flatten());

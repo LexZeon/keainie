@@ -4,6 +4,10 @@
 // 外面的界面答 IDCANCEL 就是取消），把装完以后盘上、登记项里的样子一行行打出来，和真 Windows 比。
 // 什么时候取消不看快慢：看到「该写的都写下了」才答 IDCANCEL。
 //   keep.exe [volume=另一个卷上的一个文件夹] [links=摆好了链接的文件夹] [只做哪几段的号…]
+//   keep.exe fixed-off / fixed-on  分开跑原卷第十二段，合起来仍是 keep.exe 12
+//   keep.exe transitive-off / transitive-on  第十二段的变体，另看文件、登记项和中途取消
+//   keep.exe scopes  只做第十五段前两组的装和卸，不开故意失败的子进程（base/tests/installs.sh）
+//   keep.exe dual / dual-user / dual-command / dual-fixed  第十五段换成双用途包或命令行选范围，另查 Root=-1
 // 只在 C:\Program Files\捏捏留底、C:\Users\Public\nienie-keep、HKLM\Software\NieNieKeep 和 Software\Classes 里名字带 nieniekeep 的几把键里动，
 // 都是自己建的。第十七段要另一个卷：没给就自己做一个 40 MB 的虚拟盘挂成 X:（只有 CI 上的真 Windows 这样）。
 // 库：-lmsi -ladvapi32
@@ -120,8 +124,21 @@ static const struct { const wchar_t *action, *condition; int at; } steps[] = {
     { L"BreakLate", L"FAIL = 2", 6500 }, { L"InstallFinalize", L"", 6600 }, { L"After", L"", 6700 }, { L"BreakAfter", L"FAIL = 3", 6710 },
 };
 
+// 微软 ALLUSERS、MSIINSTALLPERUSER。每组和第十五段一样，先装给所有人，再装给自己。
+static const struct scope_case {
+    const char *mode;
+    const wchar_t *all;
+    BOOL user_default;
+    const wchar_t *properties[2];
+} scope_cases[] = {
+    { "dual", L"2", FALSE, { L"", L"MSIINSTALLPERUSER=1" } },
+    { "dual-user", L"2", TRUE, { L"MSIINSTALLPERUSER=\"\"", L"" } },
+    { "dual-command", L"1", FALSE, { L"MSIINSTALLPERUSER=1", L"ALLUSERS=2 MSIINSTALLPERUSER=1" } },
+    { "dual-fixed", L"2", TRUE, { L"ALLUSERS=1", L"ALLUSERS=\"\"" } },
+};
+
 /// 第 `version` 版：a.txt、b.txt、更深一层的 d.txt（文件名后面写版本），第二版多一个 new.txt；两份 ini、三个登记项值
-static void package(int version)
+static void package(int version, const struct scope_case *scope, BOOL transitive)
 {
     wchar_t out[MAX_PATH], path[MAX_PATH];
     char text[100];
@@ -153,7 +170,9 @@ static void package(int version)
     run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'NieNie')");
     run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')");
     run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '%d.0.0')", version);
-    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ALLUSERS', '1')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ALLUSERS', '%ls')", scope ? scope->all : L"1");
+    if (scope && scope->user_default)
+        run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('MSIINSTALLPERUSER', '1')");
     run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ARPSYSTEMCOMPONENT', '1')");
     run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('SecureCustomProperties', 'OLDER;FAIL')");
     run(db, L"INSERT INTO `Directory` (`Directory`, `DefaultDir`) VALUES ('TARGETDIR', 'SourceDir')");
@@ -174,6 +193,12 @@ static void package(int version)
     run(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`) VALUES ('E', '{4E1E4E1E-0000-4D53-8000-000000000049}', 'BLANK', 256, 'EMPTY = 1')");
     run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', 'E')");
     run(db, L"INSERT INTO `CreateFolder` (`Directory_`, `Component_`) VALUES ('BLANK', 'E')");
+    if (transitive) {
+        // 微软 Component Table。部件 B（文件、登记值）和 E（空目录）同用一个条件，256 之外再带 64。
+        run(db, L"UPDATE `Component` SET `Attributes` = 320, `Condition` = 'EMPTY = 1' WHERE `Component` = 'B'");
+        run(db, L"UPDATE `Component` SET `Attributes` = 320 WHERE `Component` = 'E'");
+        run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('rb', 2, '" KEY L"', 'Switch', 'on', 'B')");
+    }
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r1', 2, '" KEY L"', 'Mine', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r2', 2, '" KEY L"', 'Fresh', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r3', 2, '" KEY L"\\Deep\\Deeper', 'Fresh', 'package %d', 'A')", version);
@@ -185,6 +210,9 @@ static void package(int version)
     run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', 'K')");
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('k1', 2, '" KEY L"\\ByValue', 'Fresh', 'package %d', 'K')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('k2', 2, '" KEY L"\\ByValue', 'Mine', 'package %d', 'K')", version);
+    // 微软 Registry Table、Formatted。根 -1 看安装范围，属性替换另看 ALLUSERS 到底已清空还是变成了 1。
+    if (scope)
+        run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('scope', -1, '" CLASSES L"nieniekeep.key', 'Scope', 'all=[ALLUSERS]', 'A')");
     // Root 写 0 的，和文件类型、COM 类那几张表：都写进 Software\\Classes，给所有人装时是 HKLM 的，给自己装时是 HKCU 的（文档「Registry Table」）
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c1', 0, 'nieniekeep.key', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c2', 0, 'nieniekeep.key\\deep', 'package %d', 'A')", version);
@@ -313,6 +341,39 @@ static void classes(const wchar_t *when)
     }
 }
 
+// 与 classes 一样读 64 位视图。卸载前后两边都查，免得另一边残留也当成过了。
+static void check_scope(int mine, BOOL installed)
+{
+    for (int side = 0; side < 2; side++) {
+        wchar_t value[40] = L"";
+        DWORD bytes = sizeof value;
+        LSTATUS code = RegGetValueW(side ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE, kinds[0].key, L"Scope",
+                                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, value, &bytes);
+        BOOL expected = installed && side == mine;
+        if (expected ? code || wcscmp(value, mine ? L"all=" : L"all=1") : code != ERROR_FILE_NOT_FOUND)
+            line(L"  Root=-1 %ls：%ld「%ls」", side ? L"HKCU" : L"HKLM", code, code ? L"" : value);
+    }
+}
+
+// 微软 Installation Context、REINSTALLMODE。删掉范围标记，修复时不给原先的命令行，仍要写回原处。
+static void repair_scope(int mine)
+{
+    HKEY key;
+    LSTATUS code = RegOpenKeyExW(mine ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE, kinds[0].key, 0,
+                                 KEY_SET_VALUE | KEY_WOW64_64KEY, &key);
+    if (!code) {
+        code = RegDeleteValueW(key, L"Scope");
+        RegCloseKey(key);
+    }
+    if (code) {
+        line(L"  删范围标记：%ld", code);
+        return;
+    }
+    UINT result = MsiConfigureProductExW(PRODUCT_1, 0, INSTALLSTATE_DEFAULT, L"REINSTALL=ALL REINSTALLMODE=mu");
+    if (result) line(L"  修范围标记：%u", result);
+    check_scope(mine, TRUE);
+}
+
 static void remove_classes(void)
 {
     for (int side = 0; side < 2; side++) for (int i = 0; i < (int)ARRAYSIZE(tops); i++) {
@@ -428,6 +489,7 @@ static BOOL ini_says(const wchar_t *folder, const wchar_t *value)
 
 static INT WINAPI handler(void *context, UINT type, LPCWSTR message)
 {
+    (void)context;
     BOOL now = FALSE;
     if (type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 && message && wcsstr(message, L": RemoveFiles.")) removing++;
     if (type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 || type >> 24 == INSTALLMESSAGE_ACTIONDATA >> 24 || type >> 24 == INSTALLMESSAGE_PROGRESS >> 24) {
@@ -503,7 +565,7 @@ static void set_value(const wchar_t *name, const wchar_t *text) { set_value_in(K
 static PROCESS_INFORMATION hold(void)
 {
     wchar_t me[MAX_PATH], command[MAX_PATH + 20];
-    STARTUPINFOW start = { sizeof start };
+    STARTUPINFOW start = { .cb = sizeof start };
     PROCESS_INFORMATION child = { 0 };
     HANDLE ready = CreateEventW(NULL, TRUE, FALSE, L"Local\\nienie-keep-holding");
     GetModuleFileNameW(NULL, me, MAX_PATH);
@@ -551,6 +613,17 @@ static void begin(const wchar_t *what, BOOL mine)
     set_value(L"User", L"user");
 }
 
+// 微软 Component Table、REINSTALL、REINSTALLMODE。普通部件 A 应当一直在，直到卸载。
+static void switched(void)
+{
+    wchar_t a[300], b[300], value[32] = L"";
+    DWORD size = sizeof value;
+    text_of(APP L"\\a.txt", a);
+    text_of(APP L"\\b.txt", b);
+    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, KEY, L"Switch", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, value, &size);
+    line(L"  a=%ls b=%ls 空=%d 值=%ld「%ls」", a, b, there(APP L"\\空"), code, value);
+}
+
 static int count;
 static char **words;
 
@@ -584,9 +657,15 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "after")) return after();
     count = argc;
     words = argv;
+    const struct scope_case *scope = NULL;
+    for (size_t i = 0; argc == 2 && i < ARRAYSIZE(scope_cases); i++)
+        if (!strcmp(argv[1], scope_cases[i].mode)) scope = &scope_cases[i];
+    BOOL scopes = scope || (argc == 2 && !strcmp(argv[1], "scopes"));
     CreateDirectoryW(ROOT, NULL);
-    package(1);
-    package(2);
+    BOOL start_off = argc == 2 && !strcmp(argv[1], "transitive-off");
+    BOOL start_on = argc == 2 && !strcmp(argv[1], "transitive-on");
+    package(1, scope, start_off || start_on);
+    package(2, NULL, FALSE);
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     MsiSetExternalUIW(handler, INSTALLLOGMODE_ACTIONSTART | INSTALLLOGMODE_ACTIONDATA | INSTALLLOGMODE_PROGRESS, NULL);
 
@@ -715,7 +794,31 @@ int main(int argc, char **argv)
         install(L"装", 1, L"EMPTY=1 FAIL=1", NEVER);
         folders(L"不成以后");
     }
-    if (wanted(12)) {
+    if (start_off) {
+        begin(L"起初条件不成立", FALSE);
+        install(L"先不装", 1, L"", NEVER);
+        switched();
+        install(L"补装", 1, L"REINSTALL=ALL REINSTALLMODE=omus EMPTY=1", NEVER);
+        switched();
+        uninstall(L"卸", 1, L"", NEVER);
+        switched();
+    }
+    if (start_on) {
+        begin(L"起初条件成立", FALSE);
+        install(L"装", 1, L"EMPTY=1", NEVER);
+        switched();
+        install(L"移除时取消", 1, L"REINSTALL=ALL REINSTALLMODE=omus", REMOVED);
+        switched();
+        install(L"移除", 1, L"REINSTALL=ALL REINSTALLMODE=omus", NEVER);
+        switched();
+        put(APP L"\\b.txt", "user b");
+        set_value(L"Switch", L"user");
+        install(L"仍不装", 1, L"REINSTALL=ALL REINSTALLMODE=omus", NEVER);
+        switched();
+        uninstall(L"卸", 1, L"", NEVER);
+        switched();
+    }
+    if (wanted(12) || (argc == 2 && !strcmp(argv[1], "fixed-off"))) {
         begin(L"十二、条件不成立的部件", FALSE);
         install(L"装", 1, L"", NEVER);
         part(L"装完");
@@ -725,6 +828,8 @@ int main(int argc, char **argv)
         part(L"修完");
         uninstall(L"卸", 1, L"", NEVER);
         part(L"卸完");
+    }
+    if (wanted(12) || (argc == 2 && !strcmp(argv[1], "fixed-on"))) {
         begin(L"十二、装的时候条件成立，后来不成立", FALSE);
         install(L"装", 1, L"EMPTY=1", NEVER);
         part(L"装完");
@@ -756,17 +861,24 @@ int main(int argc, char **argv)
         state(fails ? L"不成以后" : L"装完");
         line(L"  收着旧文件的夹 %d", there(L"C:\\Config.Msi"));
     }
-    for (int own = 0; wanted(15) && own < 2; own++) for (int mine = 0; mine < 2; mine++) {
+    int variants = scopes ? 1 : wanted(15) ? 2 : 0;
+    for (int own = 0; own < variants; own++) for (int mine = 0; mine < 2; mine++) {
         wchar_t what[200], properties[100];
         swprintf(what, 200, L"十五、写进 HKEY_CLASSES_ROOT 的，%ls，%ls", mine ? L"给自己装" : L"给所有人装", own ? L"用户自己先有同名的" : L"原来没有");
-        swprintf(properties, 100, L"%ls", mine ? L"ALLUSERS=\"\"" : L"");
+        swprintf(properties, 100, L"%ls", scope ? scope->properties[mine] : mine ? L"ALLUSERS=\"\"" : L"");
         begin(what, FALSE);
         if (own) own_classes();
         install(L"装", 1, properties, NEVER);
         classes(L"装完");
+        if (scope) {
+            check_scope(mine, TRUE);
+            repair_scope(mine);
+        }
         uninstall(L"卸", 1, L"", NEVER);
         classes(L"卸完");
+        if (scope) check_scope(mine, FALSE);
         remove_classes();
+        if (scopes) continue;
         if (own) own_classes();
         wcscat(properties, L" FAIL=1");
         install(L"装到一半不成", 1, properties, NEVER);

@@ -12,6 +12,7 @@
 
 use base_nt::region::{Region, COMPLEXREGION, ERROR, NULLREGION, RGN_AND, RGN_COPY, RGN_DIFF};
 use base_nt::window::Covering;
+use base_nt::xform::Xform;
 
 use super::bitmap::{Place, Target};
 use super::*;
@@ -27,6 +28,13 @@ const RDH_RECTANGLES: u32 = 1;
 /// 文档「GetLastError」
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
+/// send_border 借给窗口过程的区域由发消息的一方回收，换形状也不转手。
+#[derive(Default)]
+pub(super) struct StoredRegion {
+    shape: Region,
+    border: bool,
+}
+
 /// 一个 DC 的裁剪（设备坐标）和存起来的几份
 #[derive(Clone, Default)]
 pub(super) struct Clipping {
@@ -35,6 +43,10 @@ pub(super) struct Clipping {
     saved: Vec<Saved>,
     /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（从 DC 的原点算；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
     paint: Option<Region>,
+    /// GetDCEx 交给系统的区域和合并方式（屏幕坐标），独立于程序保存、恢复的裁剪。
+    dcx: Option<(Arc<Region>, u32)>,
+    /// 私有 DC 上重入 BeginPaint 或擦背景，只暂存外层的更新区，不动程序的裁剪。
+    outer: Vec<(Rect, Option<Region>)>,
 }
 
 /// SaveDC 存的：选着的对象、原点这些（[`Dc`]），裁剪，gdi32 自己读写的 DC 属性
@@ -53,8 +65,35 @@ fn rect_le(r: &Rect) -> [u8; 16] {
     rect_bytes(r)
 }
 
+/// Window/rgn_rect_limit：CreateRectRgn 能表示的坐标。变换前后也只接这个范围。
+fn in_region_range(r: Rect) -> bool {
+    [r.left, r.top, r.right, r.bottom].into_iter().all(|v| (-0x800_0000..=0x7ff_ffff).contains(&v))
+}
+
+/// 文档「ExtCreateRegion」「XFORM」：变换的是每一块，不能只变外框。横竖边仍平行于坐标轴时，
+/// 两个对角就够了。交换轴、镜像后重新排左右上下。边落在像素之间时怎么取整留给 extregion.c。
+fn mapped_rect(r: Rect, map: Xform) -> Option<Rect> {
+    if !in_region_range(r) {
+        return None;
+    }
+    // 28 位坐标乘 FLOAT 用 f64 能算准。平移后再倒扣，防止很小的尾数在相加时被吞掉。
+    let shift = |v: f64, d: f64| {
+        let sum = v + d;
+        (sum.fract() == 0.0 && sum - v == d && sum - d == v).then_some(sum as i32)
+    };
+    let linear = Xform { dx: 0.0, dy: 0.0, ..map };
+    let point = |x, y| {
+        let (x, y) = linear.apply((f64::from(x), f64::from(y)));
+        Some((shift(x, map.dx)?, shift(y, map.dy)?))
+    };
+    let (x, y) = point(r.left, r.top)?;
+    let (u, v) = point(r.right, r.bottom)?;
+    let out = Rect { left: x.min(u), top: y.min(v), right: x.max(u), bottom: y.max(v) };
+    in_region_range(out).then_some(out)
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    fn regions(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Region>> {
+    fn regions(&self) -> std::sync::MutexGuard<'_, HashMap<u32, StoredRegion>> {
         self.paint.regions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -62,17 +101,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint.clips.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 区域句柄的形状；不是区域答 None。WM_NCPAINT 临时建的那种只在表里记了矩形
+    /// 区域句柄的形状；不是区域答 None
     pub(crate) fn region_of(&self, handle: u32) -> Option<Region> {
         let (object, full) = self.object_of(handle)?;
         let GdiObject::Region { rect } = object else { return None };
-        Some(self.regions().get(&(full & 0xffff)).cloned().unwrap_or_else(|| Region::rect(rect)))
+        Some(self.regions().get(&(full & 0xffff)).map(|r| r.shape.clone()).unwrap_or_else(|| Region::rect(rect)))
     }
 
     /// 换掉区域句柄的形状；不是区域答 false
     fn set_region(&self, handle: u32, region: Region) -> bool {
         let Some((GdiObject::Region { .. }, full)) = self.object_of(handle) else { return false };
-        self.regions().insert(full & 0xffff, region);
+        self.regions().entry(full & 0xffff).or_default().shape = region;
         true
     }
 
@@ -83,13 +122,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 新建一个区域对象（别的模块用），答句柄
     pub(super) fn make_region(&self, region: Region) -> Option<u32> {
-        self.new_region(region)
+        self.store_region(region, false)
     }
 
     /// 新建一个区域对象，答句柄
-    fn new_region(&self, region: Region) -> Option<u32> {
+    pub(super) fn store_region(&self, region: Region, border: bool) -> Option<u32> {
         let handle = self.add_object(GdiObject::Region { rect: region.bounds() })?;
-        self.regions().insert(handle & 0xffff, region);
+        self.regions().insert(handle & 0xffff, StoredRegion { shape: region, border });
         Some(handle)
     }
 
@@ -98,9 +137,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.regions().remove(&(handle & 0xffff));
     }
 
+    /// 微软「GetDCEx」：带 DCX_INTERSECTRGN 或 DCX_EXCLUDERGN 取得 DC 后，区域归系统。
+    /// WM_NCPAINT 给的本来就归系统，保留到 send_border 返回。若提前还格，回调里反复建删
+    /// 区域可使代号绕回，返回时会误删新区域（dcxregion.c 的 kept）。
+    pub(super) fn take_dc_region(&self, hdc: u32, handle: u32, mode: u32) {
+        let Some((GdiObject::Region { .. }, full)) = self.object_of(handle) else { return };
+        let slot = full & 0xffff;
+        let mut shape = self.regions().get(&slot).filter(|r| r.border).map(|r| r.shape.clone());
+        if shape.is_none() {
+            self.leave_object(full, |object| {
+                if let GdiObject::Region { rect } = object {
+                    shape = Some(self.regions().remove(&slot).map_or_else(|| Region::rect(rect), |r| r.shape));
+                }
+            });
+        }
+        let Some(shape) = shape else { return };
+        let slot = hdc & 0xffff;
+        let dcs = self.dcs();
+        if dcs.get(&slot).is_some_and(|dc| dc.handle == hdc) {
+            self.clips().entry(slot).or_default().dcx = Some((Arc::new(shape), mode));
+        }
+    }
+
     /// BeginPaint 给的 DC 只画在 `region`（从 DC 的原点算）里
     pub(super) fn set_paint_region(&self, hdc: u32, region: Region) {
         self.clips().entry(hdc & 0xffff).or_default().paint = Some(region);
+    }
+
+    /// 文档「BeginPaint」「EndPaint」：进出更新区和 SaveDC、RestoreDC 各管各的。
+    /// 先锁 DC 表核对完整句柄，再改本格的裁剪。发 WM_ERASEBKGND 以前两把锁都已放开。
+    pub(super) fn push_paint(&self, hdc: u32, rect: Rect, shape: Option<&Region>) -> Option<Dc> {
+        let mut dcs = self.dcs();
+        let dc = dcs.get_mut(&(hdc & 0xffff)).filter(|d| d.handle == hdc)?;
+        let mut clips = self.clips();
+        let entry = clips.entry(hdc & 0xffff).or_default();
+        if let Some(previous) = dc.clip {
+            entry.outer.push((previous, entry.paint.take()));
+        }
+        dc.clip = Some(rect);
+        dc.painting = true;
+        entry.paint = shape.cloned();
+        Some(*dc)
+    }
+
+    pub(super) fn pop_paint(&self, hdc: u32) -> Option<Dc> {
+        let mut dcs = self.dcs();
+        let dc = dcs.get_mut(&(hdc & 0xffff)).filter(|d| d.handle == hdc && d.painting)?;
+        let mut clips = self.clips();
+        let entry = clips.get_mut(&(hdc & 0xffff))?;
+        let outer = entry.outer.pop();
+        dc.painting = outer.is_some();
+        dc.clip = outer.as_ref().map(|(r, _)| *r);
+        entry.paint = outer.and_then(|(_, shape)| shape);
+        Some(*dc)
     }
 
     /// DC 放掉时它的裁剪也不要了
@@ -118,8 +207,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     pub(super) fn set_clipping(&self, dc: &Dc, clip: Option<Region>, meta: Option<Region>) {
+        // 文档「DeleteDC」：算完裁剪时原来的 DC 可能已经还了。和 push_paint 一样，
+        // 先锁 DC 表核对整只句柄，写完才放开，不能把旧裁剪写进同格新 DC。
+        let slot = dc.handle & 0xffff;
+        let dcs = self.dcs();
+        if dcs.get(&slot).is_none_or(|kept| kept.handle != dc.handle) {
+            return;
+        }
         let mut clips = self.clips();
-        let entry = clips.entry(dc.handle & 0xffff).or_default();
+        let entry = clips.entry(slot).or_default();
         entry.clip = clip;
         entry.meta = meta;
     }
@@ -144,12 +240,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
-        const LOWEST: i32 = -0x800_0000;
-        const HIGHEST: i32 = 0x7FF_FFFF;
-        if [r.left, r.top, r.right, r.bottom].iter().any(|v| !(LOWEST..=HIGHEST).contains(v)) {
+        if !in_region_range(r) {
             return Status(0);
         }
-        Status(self.new_region(Region::rect(r)).unwrap_or(0))
+        Status(self.make_region(Region::rect(r)).unwrap_or(0))
     }
 
     /// `NtGdiCreateEllipticRgn(左, 上, 右, 下)`（文档「CreateEllipticRgn」）
@@ -160,7 +254,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
-        Status(self.new_region(Region::ellipse(r)).unwrap_or(0))
+        Status(self.make_region(Region::ellipse(r)).unwrap_or(0))
     }
 
     /// `NtGdiCreateRoundRectRgn(左, 上, 右, 下, 角宽, 角高)`（文档「CreateRoundRectRgn」）
@@ -171,34 +265,67 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
-        Status(self.new_region(Region::round_rect(r, Self::arg_i32(a, 4), Self::arg_i32(a, 5))).unwrap_or(0))
+        Status(self.make_region(Region::round_rect(r, Self::arg_i32(a, 4), Self::arg_i32(a, 5))).unwrap_or(0))
     }
 
     /// `NtGdiExtCreateRegion(变换, 字节数, RGNDATA)`（文档「ExtCreateRegion」）：矩形随便摆，合起来。
     /// 真 Windows（`Window/rgn_ext_bad_*`、`rgn_ext_create_bad`）：字节数不够放下头和那么多矩形、两个以上矩形时头不是
-    /// 32 个字节的答 0，都不设错误码；只有一个矩形时头的大小不看；种类是 0 也行。给了变换的还没做
+    /// 32 个字节的答 0，都不设错误码；只有一个矩形时头的大小不看；种类是 0 也行。
     pub(crate) fn ext_create_region(&self, a: &Arguments) -> Status {
         let (size, at) = (a.u32(1) as usize, a.get(2));
         let mut head = [0u8; RGNDATA_HEADER];
         if at == 0 || size < RGNDATA_HEADER || !self.memory.read(at, &mut head) {
             return Status(0);
         }
-        let word = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+        let word = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
         let (header, kind, count) = (word(0) as usize, word(4), word(8) as usize);
         let header_ok = header == RGNDATA_HEADER || count == 1;
         if !header_ok || !(kind == RDH_RECTANGLES || kind == 0) || count > (size - RGNDATA_HEADER) / 16 {
             return Status(0);
         }
-        if a.get(0) != 0 {
-            self.not_done("NtGdiExtCreateRegion", 1, Some("带变换的"));
-            return Status(0);
+        let map = if a.get(0) == 0 {
+            None
+        } else {
+            let mut raw = [0; Xform::SIZE];
+            if !self.memory.read(a.get(0), &mut raw) {
+                return Status(0);
+            }
+            let Some(m) = Xform::read(&raw) else { return Status(0) };
+            let straight = m.upright() && m.m11 != 0.0 && m.m22 != 0.0;
+            let swapped = m.m11 == 0.0 && m.m22 == 0.0 && m.m12 != 0.0 && m.m21 != 0.0;
+            if !straight && !swapped {
+                self.not_done("NtGdiExtCreateRegion", 1, Some("斜边或压扁的变换"));
+                return Status(0);
+            }
+            Some(m)
+        };
+        // RGNDATAHEADER.nCount 来自程序。分批读，不能照没读到的块数先清几 GB 内存。
+        let mut rects = Vec::new();
+        const BATCH: usize = 256;
+        let mut bytes = [0u8; BATCH * 16];
+        for start in (0..count).step_by(BATCH) {
+            let n = (count - start).min(BATCH);
+            let Some(pos) = at.checked_add((RGNDATA_HEADER + start * 16) as u64) else { return Status(0) };
+            let chunk = &mut bytes[..n * 16];
+            if !self.memory.read(pos, chunk) || rects.try_reserve(n).is_err() {
+                return Status(0);
+            }
+            for r in chunk.as_chunks::<16>().0.iter().map(rect_from) {
+                if let Some(m) = map {
+                    if is_empty(&r) {
+                        continue;
+                    }
+                    let Some(mapped) = mapped_rect(r, m) else {
+                        self.not_done("NtGdiExtCreateRegion", 2, Some("小数边或越界的变换"));
+                        return Status(0);
+                    };
+                    rects.push(mapped);
+                } else {
+                    rects.push(r);
+                }
+            }
         }
-        let mut bytes = vec![0u8; count * 16];
-        if !self.memory.read(at + RGNDATA_HEADER as u64, &mut bytes) {
-            return Status(0);
-        }
-        let rects: Vec<Rect> = bytes.as_chunks::<16>().0.iter().map(rect_from).collect();
-        Status(self.new_region(Region::from_rects(&rects)).unwrap_or(0))
+        Status(self.make_region(Region::from_vec(rects)).unwrap_or(0))
     }
 
     /// `NtGdiCombineRgn(放哪, 一, 二, 合法)`（文档「CombineRgn」）：答新区域的种类。合法不认得答 ERROR、错误码 87；
@@ -328,7 +455,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let there = self.rects_on_device(dc, rects, self.rows_of(dc));
             return self.paint_rects(&dc.flat(), there.rects(), brush, rop);
         }
-        let Some(Place { target, to, bounds, mask }) = self.place_of(dc) else { return };
+        let Some(place) = self.place_of(dc) else { return };
+        self.paint_rects_at(dc, place, rects, brush, rop);
+    }
+
+    /// 取完画布位置和裁剪以后，窗口还可能改变大小。
+    pub(super) fn paint_rects_at(&self, dc: &Dc, place: Place, rects: &[Rect], brush: &Brush, rop: u8) {
+        let Place { target, to, bounds, mask } = place;
         let mut pieces = Vec::with_capacity(rects.len());
         for r in rects {
             let r = intersect(&offset(r, to.0, to.1), &bounds);
@@ -340,6 +473,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(all) = pieces.iter().copied().reduce(|a, b| a.union(b)) else { return };
         self.note_pixels(dc, all);
+        if let (Target::Dib(dib), Brush::Color(color), 0xf0) = (target, brush, rop) {
+            if dib.standard32() {
+                return self.fill_dib32(&dib, &pieces, *color);
+            }
+        }
         // 有颜色表的按号码算
         let numbered = self.table_of(&target).map(|table| self.numbered(dc, &target, &table, brush));
         let brush = numbered.as_ref().unwrap_or(brush);
@@ -352,7 +490,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.edit(target.by_number(), *piece, |surface, at| paint(surface, at, piece));
             }
         } else {
-            self.edit(target, all, |surface, _| pieces.iter().for_each(|piece| paint(surface, *piece, piece)));
+            let draw = |surface: &mut Surface, _: Rect| {
+                // Window/rgn_draw_fill、clip_exclude：缩窗后跨过新边的块仍要涂里面那半。
+                // 画布从 (0,0) 起，只会裁掉右、下，图案的起点不变。
+                let now = surface.bounds();
+                for piece in &pieces {
+                    let at = intersect(piece, &now);
+                    if !is_empty(&at) {
+                        paint(surface, at, piece);
+                    }
+                }
+            };
+            if let Target::Afar(process, top) = target {
+                // XG/clipping_fill：外框里的孔可能已有主人新画的内容。只交区域和裁剪都允许的块。
+                self.edit_afar((process, top), all, Some(&pieces), draw);
+            } else {
+                self.edit(target, all, draw);
+            }
         }
         if let Target::Canvas(top) = target {
             if !dc.painting {
@@ -433,8 +587,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
-        if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
+        let (paint, dcx) =
+            self.clips().get(&(dc.handle & 0xffff)).map(|c| (c.paint.clone(), c.dcx.clone())).unwrap_or_default();
+        if let Some(paint) = paint {
             region = region.combine(&paint.offset(left, top), RGN_AND).unwrap_or(region);
+        }
+        // 真机 chromium/xdraw 的 dcx_region：屏幕 (0,0)-(7,9) 和 (100,100) 起的窗口不相交。
+        // WM_NCPAINT 的区域也在屏幕上。先裁，再照常扣掉盖住的部分。
+        if let Some((shape, mode)) = dcx {
+            region = region.combine(&shape, mode).unwrap_or_default();
         }
         if dc.window == 0 {
             return region;
@@ -518,7 +679,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn needs_region(&self, dc: &Dc) -> bool {
         use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE};
         if self.clips().get(&(dc.handle & 0xffff)).is_some_and(|c| {
-            c.clip.is_some() || c.meta.is_some() || c.paint.as_ref().is_some_and(|p| p.rects().len() > 1)
+            c.dcx.is_some()
+                || c.clip.is_some()
+                || c.meta.is_some()
+                || c.paint.as_ref().is_some_and(|p| p.rects().len() > 1)
         }) {
             return true;
         }
@@ -535,7 +699,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .clip_children
                 .or_else(|| self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0))
                 .unwrap_or(false)
-                && !self.windows.children(dc.window).is_empty())
+                && if self.has_family() {
+                    !self.windows.family(dc.window).is_empty()
+                } else {
+                    !self.windows.children(dc.window).is_empty()
+                })
     }
 
     /// 画的地方（[`Self::pixels_of`] 里用）：能画的那块（画面坐标）裁到真能画的那块的外框；
@@ -555,7 +723,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 DC 上改像素（同 [`Self::edit`]），区域外的像素画完放回去
     pub(super) fn edit_clipped(&self, dc: &Dc, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
-        self.edit_in(self.mask_of(dc).as_ref(), target, r, f);
+        self.edit_in(self.mask_of_dc(dc, r).as_ref(), target, r, f);
     }
 
     /// 同 [`Self::edit_clipped`]，区域是 [`Self::place_of`] 答过的
@@ -564,6 +732,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.edit(target, r, f);
             return;
         };
+        if mask.is_empty() {
+            return;
+        }
         let outside = Region::rect(r).combine(mask, RGN_DIFF).unwrap_or_default();
         if outside.is_empty() {
             self.edit(target, r, f);
@@ -571,7 +742,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 别的进程的：区域外的根本不写回去，不用放回原样
         if let Target::Afar(process, top) = target {
-            self.edit_afar((process, top), r, Some(mask), f);
+            self.edit_afar((process, top), r, Some(mask.rects()), f);
             return;
         }
         self.edit(target, r, |surface, at| {
@@ -580,7 +751,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .rects()
                 .iter()
                 .map(|q| {
-                    let local = offset(q, dx, dy);
+                    // Window/clip_exclude：缩窗后孔洞还在画布内的部分也不能改。
+                    // read 会裁到画布，blt 却要求整块放得下，保存和还原要用同一块。
+                    let local = intersect(&offset(q, dx, dy), &surface.bounds());
                     (local, surface.read(local))
                 })
                 .collect();
@@ -591,17 +764,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         });
     }
 
-    /// 画的时候要的区域（画面坐标）；只是一个矩形、不用裁的答 None
-    pub(super) fn mask_of_dc(&self, dc: &Dc) -> Option<Region> {
-        self.mask_of(dc)
-    }
-
-    fn mask_of(&self, dc: &Dc) -> Option<Region> {
+    /// Window/clip_intersect_simple_after_hole、clip_exclude_all：缩窗后，原来几块的区域
+    /// 可能只剩一个矩形，甚至空了。只有现在仍包得住先前取好的 r，才可以省去矩形裁剪。
+    pub(super) fn mask_of_dc(&self, dc: &Dc, r: Rect) -> Option<Region> {
         if !self.needs_region(dc) {
             return None;
         }
         let (_, device, base) = self.base_pixels(dc)?;
-        self.clip_target(dc, device, base).1
+        let (bounds, mask) = self.clip_target(dc, device, base);
+        mask.or_else(|| (intersect(&r, &bounds) != r).then(|| Region::rect(bounds)))
     }
 
     /// 整个 DC 那么大（设备坐标）：没有裁剪时 ExcludeClipRect、合法从它算起
@@ -615,41 +786,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.effective_region(dc).kind() as u32
     }
 
-    /// `NtGdiExtSelectClipRgn(DC, 区域, 合法)`（文档「ExtSelectClipRgn」「SelectClipRgn」）：区域是设备坐标，拷一份；
-    /// 区域是 0 的只有 RGN_COPY（去掉裁剪），别的答 ERROR、不设错误码。还没有裁剪的：RGN_AND 就是拷一份，别的拿整个 DC 当底
-    /// （真 Windows 的 `Window/clip_ext_fresh_*`）。合法不认得答 ERROR、错误码 87。答真能画的那块的种类
+    /// Window/clip_ext_fresh_*、path_clip_fresh：传进来的已经是设备坐标。第一次取交集和替换都
+    /// 保留图外部分，其余从整个 DC 算。答程序裁剪的种类，没算看得见的部分；合并方式不认得答 None。
+    pub(super) fn select_device_clip(&self, dc: &Dc, given: Region, mode: u32) -> Option<i32> {
+        let current = self.clipping(dc);
+        let clip = match current.clip {
+            _ if mode == RGN_COPY => given,
+            None if mode == RGN_AND => given,
+            prior => prior.unwrap_or_else(|| self.whole(dc)).combine(&given, mode)?,
+        };
+        let kind = clip.kind();
+        self.set_clipping(dc, Some(clip), current.meta);
+        Some(kind)
+    }
+
+    /// `NtGdiExtSelectClipRgn(DC, 区域, 合并方式)`（文档「ExtSelectClipRgn」「SelectClipRgn」）。
+    /// Window/clip_ext_null_*、clip_ext_bad_mode：只有 COPY 可用空句柄清除裁剪，其他方式给空句柄不设错误码。
     pub(crate) fn ext_select_clip_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
         let mode = a.get(2) as u32;
-        let current = self.clipping(&dc);
-        let clip = if a.get(1) == 0 {
+        if a.get(1) == 0 {
             if mode != RGN_COPY {
                 return Status(ERROR as u32);
             }
-            None
+            self.set_clipping(&dc, None, self.clipping(&dc).meta);
         } else {
             let Some(given) = self.region_of(a.get(1) as u32) else { return Status(ERROR as u32) };
             let given = self.mirrored_region(&dc, given);
-            if mode == RGN_COPY || (mode == RGN_AND && current.clip.is_none()) {
-                Some(given)
-            } else {
-                let base = current.clip.clone().unwrap_or_else(|| self.whole(&dc));
-                match base.combine(&given, mode) {
-                    Some(out) => Some(out),
-                    None => {
-                        self.set_last_error(ERROR_INVALID_PARAMETER);
-                        return Status(ERROR as u32);
-                    }
-                }
+            if self.select_device_clip(&dc, given, mode).is_none() {
+                self.set_last_error(ERROR_INVALID_PARAMETER);
+                return Status(ERROR as u32);
             }
-        };
-        self.set_clipping(&dc, clip, current.meta);
+        }
         Status(self.clip_kind(&dc))
     }
 
-    /// `NtGdiIntersectClipRect(DC, 左, 上, 右, 下)`（文档「IntersectClipRect」）：逻辑坐标；没有裁剪的从这个矩形起。
-    /// 真 Windows 不管交出来是什么都答 COMPLEXREGION（交成一个矩形、交成空的都是 3）
-    pub(crate) fn intersect_clip_rect(&self, a: &Arguments) -> Status {
+    /// 文档「IntersectClipRect」「ExcludeClipRect」：矩形给的是逻辑坐标。
+    /// Window/clip_intersect_to_empty、clip_exclude_all、clip_exclude_band：只有扣光了答 1，交成空的也答 3。
+    fn clip_rect(&self, a: &Arguments, mode: u32) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
         let r = Rect {
             left: Self::arg_i32(a, 1),
@@ -658,32 +832,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             bottom: Self::arg_i32(a, 4),
         };
         let given = dc.device_region(r, self.clip_rows(&dc));
-        let current = self.clipping(&dc);
-        let clip = match current.clip {
-            Some(c) => c.combine(&given, RGN_AND).unwrap_or_default(),
-            None => given,
+        let kind = match self.select_device_clip(&dc, given, mode) {
+            None => ERROR,
+            Some(NULLREGION) if mode == RGN_DIFF => NULLREGION,
+            Some(_) => COMPLEXREGION,
         };
-        self.set_clipping(&dc, Some(clip), current.meta);
-        Status(COMPLEXREGION as u32)
+        Status(kind as u32)
     }
 
-    /// `NtGdiExcludeClipRect(DC, 左, 上, 右, 下)`（文档「ExcludeClipRect」）：逻辑坐标；没有裁剪的从整个 DC 起。
-    /// 真 Windows 去光了答 NULLREGION，别的都答 COMPLEXREGION（剩一个矩形也是 3）
+    pub(crate) fn intersect_clip_rect(&self, a: &Arguments) -> Status {
+        self.clip_rect(a, RGN_AND)
+    }
+
     pub(crate) fn exclude_clip_rect(&self, a: &Arguments) -> Status {
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
-        let r = Rect {
-            left: Self::arg_i32(a, 1),
-            top: Self::arg_i32(a, 2),
-            right: Self::arg_i32(a, 3),
-            bottom: Self::arg_i32(a, 4),
-        };
-        let given = dc.device_region(r, self.clip_rows(&dc));
-        let current = self.clipping(&dc);
-        let base = current.clip.clone().unwrap_or_else(|| self.whole(&dc));
-        let clip = base.combine(&given, RGN_DIFF).unwrap_or_default();
-        let kind = if clip.is_empty() { NULLREGION } else { COMPLEXREGION };
-        self.set_clipping(&dc, Some(clip), current.meta);
-        Status(kind as u32)
+        self.clip_rect(a, RGN_DIFF)
     }
 
     /// `NtGdiOffsetClipRgn(DC, x, y)`（文档「OffsetClipRgn」）：挪程序的裁剪（逻辑单位）
@@ -696,28 +858,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.clip_kind(&dc))
     }
 
+    // 微软 GetClipBox、EnumDisplayMonitors：先取 DC 实际能画的外框，再换成逻辑坐标。
+    // 空区域即使挪过视口原点也要保留空框。
+    fn logical_clip_box(&self, dc: &Dc) -> (i32, Rect) {
+        let region = self.effective_region(dc);
+        let logical = if region.is_empty() { Rect::default() } else { dc.logical_rect(region.bounds()) };
+        (region.kind(), logical)
+    }
+
     /// EnumDisplayMonitors 给了 DC 时要的（ADR 0291）：DC 的原点在屏幕上哪里、真能画的那块的外框（逻辑坐标，空的答空矩形）。
     /// DC 不认得、内存 DC（真 Windows 的 `Window/dm_enum_memory_dc` 答 FALSE、不回调）答 None
-    pub(crate) fn dc_monitor_area(&self, hdc: u64) -> Option<((i32, i32), Rect)> {
+    pub(crate) fn dc_monitor_area(&self, hdc: u64) -> Option<((i64, i64), Rect, u32)> {
         let dc = self.find_dc(hdc).filter(|dc| !dc.memory)?;
-        let region = self.effective_region(&dc);
-        let logical = if region.is_empty() { Rect::default() } else { dc.logical_rect(region.bounds()) };
+        let (_, logical) = self.logical_clip_box(&dc);
         let (ox, oy) = self.device_origin(&dc);
-        Some(((ox + dc.shift.0, oy + dc.shift.1), logical))
+        let origin = (i64::from(ox) + i64::from(dc.shift.0), i64::from(oy) + i64::from(dc.shift.1));
+        Some((origin, logical, dc.window))
     }
 
     /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类。转过的 DC 上设过裁剪的，
     /// 整个盖住画面也答 COMPLEXREGION（真 Windows 2025 的 `Window/tn_clip_*`）
     pub(crate) fn get_app_clip_box(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
-        let region = self.effective_region(&dc);
-        let logical = if region.is_empty() { Rect::default() } else { dc.logical_rect(region.bounds()) };
+        let (kind, logical) = self.logical_clip_box(&dc);
+        let logical = if dc.window != 0 {
+            logical.in_scale(self.window_scale(dc.window.into()), self.client_units(dc.window.into()))
+        } else {
+            logical
+        };
         if !self.memory.write(a.get(1), &rect_le(&logical)) {
             return Status(ERROR as u32);
         }
         const SIMPLEREGION: i32 = 2;
         const COMPLEXREGION: i32 = 3;
-        let kind = match region.kind() {
+        let kind = match kind {
             SIMPLEREGION if dc.turned() && self.clipping(&dc).clip.is_some() => COMPLEXREGION,
             kind => kind,
         };
@@ -843,11 +1017,129 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             kept.justify = saved.dc.justify;
             kept.dash = saved.dc.dash;
         }
+        // RestoreDC 还原布局，窗口宽度取现在的，不能把改宽前的镜像轴也还原。
+        if saved.dc.mirrored && dc.window != 0 {
+            self.refresh_map(dc.handle);
+        }
         if dc.tracing != Default::default() || saved.path.is_some() {
             self.set_path(&dc, saved.dc.tracing, saved.path);
         }
         let left = self.clips().get(&(dc.handle & 0xffff)).map_or(0, |c| c.saved.len());
         self.write_save_level(&dc, left);
         Status(1)
+    }
+}
+
+#[cfg(test)]
+mod dcx_tests {
+    use super::*;
+    use crate::calls::objects::tests::{Alone, TestHost};
+    use base_nt::window::{Window, WS_VISIBLE};
+
+    type Test = Calls<TestHost, Alone>;
+    const CACHE: u32 = 2;
+
+    fn setup() -> Result<(Test, u32), &'static str> {
+        let c = Test::new(Alone, crate::pages::MacPages::without_low());
+        c.set_screen(base_nt::metrics::Screen::FALLBACK);
+        c.set_wine_checked(true);
+        c.place_gdi().map_err(|_| "建 GDI 表")?;
+        let w = c
+            .windows
+            .add(Window {
+                style: WS_VISIBLE,
+                window: rect(95, 90, 305, 225),
+                client: rect(100, 100, 300, 220),
+                ..Window::default()
+            })
+            .ok_or("建窗口")?;
+        Ok((c, w))
+    }
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect { left, top, right, bottom }
+    }
+
+    fn get(c: &Test, w: u32, region: u32, flags: u32) -> Result<Dc, &'static str> {
+        let h = c.get_dc(&Arguments::over(&[w.into(), region.into(), flags.into()])).0;
+        c.find_dc(h.into()).ok_or("取 DC")
+    }
+
+    // 真机 chromium/xdraw 的 dcx_region。GetPixel 和 GetClipBox 都看不到屏幕原点那一小块。
+    #[test]
+    fn outside_client_is_empty() -> Result<(), &'static str> {
+        let (c, w) = setup()?;
+        let r = c.make_region(Region::rect(rect(0, 0, 7, 9))).ok_or("建区域")?;
+        let dc = get(&c, w, r, CACHE | DCX_INTERSECTRGN)?;
+        assert_eq!(c.logical_clip_box(&dc), (NULLREGION, Rect::default()));
+        assert!(c.clipped_out(&dc, 5, 5));
+        assert!(c.free_dc(dc.handle.into()));
+        assert!(c.object_of(r).is_none());
+        Ok(())
+    }
+
+    // 微软 GetDCEx、GetRandomRgn：只从系统区域扣，不能靠清程序裁剪把洞填上。
+    #[test]
+    fn window_region_survives_app_clip_and_slot_reuse() -> Result<(), &'static str> {
+        let (c, w) = setup()?;
+        let hole = Region::rect(rect(99, 91, 104, 99));
+        let edge = Region::rect(rect(90, 80, 110, 105)).combine(&hole, RGN_DIFF).ok_or("挖孔")?;
+        for (flags, mode) in [(DCX_INTERSECTRGN, RGN_AND), (DCX_EXCLUDERGN, RGN_DIFF)] {
+            let r = c.make_region(edge.clone()).ok_or("建区域")?;
+            let dc = get(&c, w, r, flags | CACHE | DCX_WINDOW)?;
+            let expected = Region::rect(rect(95, 90, 305, 225)).combine(&edge, mode).ok_or("算可见区")?;
+            assert_eq!(c.system_region(&dc), expected);
+            assert_eq!(c.effective_region(&dc), expected.offset(-95, -90));
+            assert!(c.clipping(&dc).clip.is_none());
+            c.set_clipping(&dc, Some(hole.offset(-95, -90)), None);
+            assert_eq!(c.effective_region(&dc).is_empty(), mode == RGN_AND);
+            c.set_clipping(&dc, None, None);
+            assert_eq!(c.system_region(&dc), expected);
+            assert!(c.free_dc(dc.handle.into()));
+            assert!(c.object_of(r).is_none());
+            let plain = get(&c, w, 0, CACHE | DCX_WINDOW)?;
+            assert_eq!(c.system_region(&plain), Region::rect(rect(95, 90, 305, 225)));
+            assert!(c.free_dc(plain.handle.into()));
+        }
+        assert!(c.clips().is_empty());
+        assert!(c.regions().is_empty());
+        Ok(())
+    }
+
+    // WM_NCPAINT 借出的区域保留到消息返回，DC 上的形状也不依赖它继续存在。
+    #[test]
+    fn border_region_has_one_owner() -> Result<(), &'static str> {
+        let (c, w) = setup()?;
+        let shape = Region::rect(rect(96, 91, 100, 97));
+        let r = c.store_region(shape.clone(), true).ok_or("建边框区域")?;
+        let dc = get(&c, w, r, DCX_WINDOW | DCX_INTERSECTRGN)?;
+        assert!(c.region_of(r).is_some());
+        c.drop_region_object(r);
+        let next = c.make_region(Region::empty()).ok_or("复用区域格")?;
+        assert_eq!(next & 0xffff, r & 0xffff);
+        assert_eq!(c.system_region(&dc), shape);
+        assert!(c.free_dc(dc.handle.into()));
+        assert_eq!(c.region_of(next), Some(Region::empty()));
+        c.drop_region_object(next);
+        Ok(())
+    }
+
+    // GetDCEx 只在带区域标志且领到 DC 时接管。Window/show_detail 的 1 表示整个边框。
+    #[test]
+    fn only_a_successful_region_request_takes_ownership() -> Result<(), &'static str> {
+        let (c, w) = setup()?;
+        let r = c.make_region(Region::empty()).ok_or("建区域")?;
+        assert_eq!(c.get_dc(&Arguments::over(&[0xdeadbeef, r.into(), (CACHE | DCX_INTERSECTRGN).into()])).0, 0);
+        for (handle, flags) in [(r, CACHE), (1, DCX_WINDOW | DCX_INTERSECTRGN)] {
+            let dc = get(&c, w, handle, flags)?;
+            assert!(!c.system_region(&dc).is_empty());
+            assert!(c.free_dc(dc.handle.into()));
+            assert!(c.region_of(r).is_some());
+        }
+        let dc = get(&c, w, r, CACHE | DCX_EXCLUDERGN)?;
+        assert_eq!(c.system_region(&dc), Region::rect(rect(100, 100, 300, 220)));
+        assert!(c.free_dc(dc.handle.into()));
+        assert!(c.region_of(r).is_none());
+        Ok(())
     }
 }

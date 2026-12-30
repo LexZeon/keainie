@@ -1,0 +1,183 @@
+create-null 1 0
+create-v0-f0 0 87
+create-v0-f0 value -1
+create-v1-f0 0 87
+create-v1-f0 value -1
+create-v0-f1 1 0
+create-v0-f1 value ok
+create-v1-f1 0 87
+create-v1-f1 value -1
+display clear-first 0 50
+display set 1 0
+display set-again 1 0
+display other-clear 0 50
+display clear1 1 0
+display clear2 1 0
+display clear3 0 50
+system clear-first 0 50
+system set 1 0
+system set-again 1 0
+system other-clear 0 50
+system clear1 1 0
+system clear2 1 0
+system clear3 0 50
+away clear-first 0 50
+away set 1 0
+away set-again 1 0
+away other-clear 0 50
+away clear1 1 0
+away clear2 1 0
+away clear3 0 50
+execution clear-first 0 50
+execution set 1 0
+execution set-again 1 0
+execution other-clear 0 50
+execution clear1 1 0
+execution clear2 1 0
+execution clear3 0 50
+k4 clear-first 0 50
+k4 set 0 50
+k4 set-again 0 50
+k4 other-clear 0 50
+k4 clear1 0 50
+k4 clear2 0 50
+k4 clear3 0 50
+k5 clear-first 0 50
+k5 set 0 50
+k5 set-again 0 50
+k5 other-clear 0 50
+k5 clear1 0 50
+k5 clear2 0 50
+k5 clear3 0 50
+kind-minus 0 50
+handle-0 0 6
+handle-minus1 0 6
+handle-event 0 6
+duplicate 0 5
+copy-set 0 6
+original-clears-copy 0 50
+copy-clear 0 6
+wait 4294967295
+set-held 1 0
+close 1 0
+close-other 1 0
+set-closed 0 6
+execution 80000000 -> 80000000
+execution 80000002 -> 80000000
+execution 00000001 -> 80000002
+execution 80000001 -> 80000002
+execution 80000043 -> 80000001
+execution 00000000 -> 80000043
+execution 00000004 -> 00000000
+execution 00000040 -> 00000000
+execution 00000010 -> 00000000
+execution 80000000 -> 80000043
+front 1 focus 1
+press b3 eat 0
+  C command 14 device 0 keys 0 from-self
+  T command 14 device 0 keys 0 from-other
+  C key 100 vk b3 lp 01000001
+  C key 101 vk b3 lp c1000001
+press b0 eat 0
+  C command 11 device 0 keys 0 from-self
+  T command 11 device 0 keys 0 from-other
+  C key 100 vk b0 lp 01000001
+  C key 101 vk b0 lp c1000001
+press b1 eat 0
+  C command 12 device 0 keys 0 from-self
+  T command 12 device 0 keys 0 from-other
+  C key 100 vk b1 lp 01000001
+  C key 101 vk b1 lp c1000001
+press b2 eat 0
+  C command 13 device 0 keys 0 from-self
+  T command 13 device 0 keys 0 from-other
+  C key 100 vk b2 lp 01000001
+  C key 101 vk b2 lp c1000001
+press a6 eat 0
+  C command 1 device 0 keys 0 from-self
+  T command 1 device 0 keys 0 from-other
+  C key 100 vk a6 lp 01000001
+  C key 101 vk a6 lp c1000001
+press a7 eat 0
+  C command 2 device 0 keys 0 from-self
+  T command 2 device 0 keys 0 from-other
+  C key 100 vk a7 lp 01000001
+  C key 101 vk a7 lp c1000001
+press b3 eat 1
+  C command 14 device 0 keys 0 from-self
+  C key 100 vk b3 lp 01000001
+  C key 101 vk b3 lp c1000001
+press b0 eat 1
+  C command 11 device 0 keys 0 from-self
+  C key 100 vk b0 lp 01000001
+  C key 101 vk b0 lp c1000001
+press b1 eat 1
+  C command 12 device 0 keys 0 from-self
+  C key 100 vk b1 lp 01000001
+  C key 101 vk b1 lp c1000001
+press b2 eat 1
+  C command 13 device 0 keys 0 from-self
+  C key 100 vk b2 lp 01000001
+  C key 101 vk b2 lp c1000001
+press a6 eat 1
+  C command 1 device 0 keys 0 from-self
+  C key 100 vk a6 lp 01000001
+  C key 101 vk a6 lp c1000001
+press a7 eat 1
+  C command 2 device 0 keys 0 from-self
+  C key 100 vk a7 lp 01000001
+  C key 101 vk a7 lp c1000001
+press a8 eat 1
+  C command 3 device 0 keys 0 from-self
+  C key 100 vk a8 lp 01000001
+  C key 101 vk a8 lp c1000001
+press a9 eat 1
+  C command 4 device 0 keys 0 from-self
+  C key 100 vk a9 lp 01000001
+  C key 101 vk a9 lp c1000001
+press aa eat 1
+  C command 5 device 0 keys 0 from-self
+  C key 100 vk aa lp 01000001
+  C key 101 vk aa lp c1000001
+press ab eat 1
+  C command 6 device 0 keys 0 from-self
+  C key 100 vk ab lp 01000001
+  C key 101 vk ab lp c1000001
+press ac eat 1
+  C command 7 device 0 keys 0 from-self
+  C key 100 vk ac lp 01000001
+  C key 101 vk ac lp c1000001
+press ad eat 1
+  C key 100 vk ad lp 01000001
+  C key 101 vk ad lp c1000001
+press ae eat 1
+  C key 100 vk ae lp 01000001
+  C key 101 vk ae lp c1000001
+press af eat 1
+  C key 100 vk af lp 01000001
+  C key 101 vk af lp c1000001
+press b4 eat 1
+  C command 15 device 0 keys 0 from-self
+  C key 100 vk b4 lp 01000001
+  C key 101 vk b4 lp c1000001
+press b5 eat 1
+  C command 16 device 0 keys 0 from-self
+  C key 100 vk b5 lp 01000001
+  C key 101 vk b5 lp c1000001
+press b6 eat 1
+  C command 17 device 0 keys 0 from-self
+  C key 100 vk b6 lp 01000001
+  C key 101 vk b6 lp c1000001
+press b7 eat 1
+  C command 18 device 0 keys 0 from-self
+  C key 100 vk b7 lp 01000001
+  C key 101 vk b7 lp c1000001
+timer due a minute ago period 0 first 0 at once second 102
+timer due a minute ago period 100 first 0 at once second 0
+timer due now period 0 first 0 at once second 102
+timer due now period 100 first 0 at once second 0
+timer due soon period 0 first 0 on time second 102
+timer due soon period 100 first 0 on time second 0
+delay 0 status 0 at once
+delay 1 status 0 at once
+delay 2 status 0 on time

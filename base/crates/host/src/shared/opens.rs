@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 几个底座进程各开着哪些文件、经哪个名字开的，和哪些名字等着删。放在共用的表（[`super::Shared`]）最后。
+//! 几个底座进程各开着哪些文件、经哪个名字开的，和哪些名字等着删。放在共用的表（[`super::Shared`]）里。
 //!
 //! 真 Windows 上「开着没有」「正在删」是整个系统一份：别的进程开着的文件，MoveFileEx 盖不掉（答 5）；别的进程设了删除的，打不开、
 //! 改不了名（C0000056、C0000022），另一个进程能取消；谁最后关谁删（真 Windows Server 2025，tools/nt-answers/two-files）。
 //! 各记各的，别的进程正写着的文件就给盖掉、删掉了。
 //!
-//! - **开着的**（[`Shared::opens_add`]）：每个槽一段，经一个名字开着的一项，同一个进程经它开几次只有一项。只有槽的主人写，不拿锁：
+//! - **开着的**（[`Shared::opens_add`]）：每个槽一段，经一个名字开着的一项，同一个进程经它开几次只有一项。槽内登记不拿进程间的锁：
 //!   每开、每关一个文件都走这里，只是几次原子写。要问的（换掉一个文件、关一个等着删的）很少，问的时候才一段一段看。
-//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的（[`MOST`]）别的进程看不到，留个记号（[`OVER`]）：有这样的进程活着，
+//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的记到共用的续表（[`Shared::extend_opens`]），
+//!   还放不下就拒绝这次打开（ADR 0398）。旧版有漏记的会留个记号（[`OVER`]），有这样的进程活着，
 //!   就说不准没人开着，给结束了的进程没来得及删的谁也不替它删，记着的留给开着的人。最后 [`KEEP`] 项只给设了删除的：
 //!   别的进程看得到还有人拿着，才不会替它删，也取消得了。
 //! - **等着删的名字**（[`Going`]）：设了删除的，和带 FILE_DELETE_ON_CLOSE 开的、交给了别的进程、这边先关了的（带着那个文件对象的号）。
@@ -34,12 +35,18 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::PoisonError;
 
-/// 一个进程经多少个名字开着的记得下
+/// 一个进程自己的那段能放多少个名字
 const MOST: usize = 1024;
 /// 其中留给设了删除的
 pub(crate) const KEEP: usize = 64;
-/// 用到第几项了那一格的高位：有放不下的（放不下过的，到进程没了为止都算）
+/// 第 11 版旧进程用到第几项那一格的高位：有放不下的（到进程没了为止都算）
 const OVER: u64 = 1 << 32;
+/// 再往上是本槽在续表里占了几项。没占的不用查续表。
+const EXTRA: u64 = 1 << 33;
+/// 按文件号和进程槽分桶，同一文件在不同进程里开着也分开存。
+const BINS: usize = 256;
+const PER_BIN: usize = 256;
+const CAPACITY: usize = BINS * PER_BIN;
 /// 开着的一项几个字：除了号凭什么认（[`Mark::word`]，0 是没在用）、设备号、文件号、名字自己的号（0 是不知道，开的时候只有一个名字的也没有）
 const OPEN_WORDS: usize = 4;
 /// 等着删的名字记得下多少个
@@ -54,8 +61,10 @@ const GOING_WORDS: usize = PATH + libc::PATH_MAX as usize / 8;
 /// 每个槽几个字：用到第几项了、槽的主人是谁（[`who_is`]）、动过几次名字（单数是正在动）、在动哪两个文件（[`half`]，0 是说不出来）
 const HEAD_WORDS: usize = 4;
 const HEADS_AT: usize = super::OPENS_AT;
+/// 每个槽借续表时最多越过几个桶。原桶后来有了空位，仍要查到借出去的那一项。
+const REACH_AT: usize = HEADS_AT + SLOTS * HEAD_WORDS * 8;
 /// 一共有几个等着删的名字
-const COUNT_AT: usize = HEADS_AT + SLOTS * HEAD_WORDS * 8;
+const COUNT_AT: usize = REACH_AT + SLOTS * 8;
 /// 都算上动过几次名字；哪些槽正在动，一个槽一位。挨在一起，看一遍只碰一两条缓存线
 const MOVES_AT: usize = COUNT_AT + 8;
 const MOVERS_AT: usize = MOVES_AT + 8;
@@ -67,8 +76,67 @@ const GOING_AT: usize = USED_AT + GOINGS * 8;
 const PLACED_AT: usize = GOING_AT + GOINGS * GOING_WORDS * 8;
 const PLACES_AT: usize = PLACED_AT + 8;
 const SLOTS_AT: usize = (PLACES_AT + PLACES * 24).next_multiple_of(4096);
-/// 都算上占多少：大半是没人碰过的洞，盘上不占地方
-pub(super) const ROOM: usize = SLOTS_AT + SLOTS * MOST * OPEN_WORDS * 8 - super::OPENS_AT;
+/// 续表的主人（槽加一，0 是空），再后面是和各槽自己那段一样的四个字。
+const OWNERS_AT: usize = SLOTS_AT + SLOTS * MOST * OPEN_WORDS * 8;
+const EXTRA_AT: usize = OWNERS_AT + CAPACITY * 8;
+pub(super) const ROOM: usize = EXTRA_AT + CAPACITY * OPEN_WORDS * 8 - super::OPENS_AT;
+
+/// ADR 0244、two-files/save：打开的名字不能搬到别的项，别的进程可能正在查它、替它改名。
+/// 只在本进程记哪些项还在用，先填前面的空位。关了一大批后，后面空出的那段就不用看了。
+#[derive(Default)]
+pub(super) struct LocalOpens {
+    busy: [u64; MOST / 64],
+    count: usize,
+}
+
+impl LocalOpens {
+    fn reserve(&mut self, keep: usize) -> Option<usize> {
+        if self.count >= MOST - keep {
+            return None;
+        }
+        let (group, bits) = self.busy.iter_mut().enumerate().find(|(_, bits)| **bits != u64::MAX)?;
+        let bit = bits.trailing_ones();
+        *bits |= 1 << bit;
+        self.count += 1;
+        Some(group * 64 + bit as usize)
+    }
+
+    /// 整组空了才回看最后一个名字。头一组频繁开关，留着下次用。
+    fn release(&mut self, at: usize) -> Option<usize> {
+        let bits = &mut self.busy[at / 64];
+        let bit = 1 << (at % 64);
+        if *bits & bit == 0 {
+            return None;
+        }
+        *bits &= !bit;
+        self.count -= 1;
+        if at < 64 || *bits != 0 {
+            return None;
+        }
+        Some(
+            self.busy
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, bits)| **bits != 0)
+                .map_or(0, |(group, bits)| (group + 1) * 64 - bits.leading_zeros() as usize),
+        )
+    }
+}
+
+/// 项号跟着打开走。自己的从 0 数，续表的接在后面，所有槽用同一套编号。
+fn extra_entries(slot: usize, id: (u64, u64)) -> std::ops::Range<usize> {
+    let bin = (mix(id) >> 32) as usize ^ slot;
+    let first = MOST + bin % BINS * PER_BIN;
+    first..first + PER_BIN
+}
+
+/// 登记、查找和跟着改名都从同一个桶起，最多绕一圈。表里读出的桶数也要限住。
+fn extra_run(first: usize, bins: usize) -> [std::ops::Range<usize>; 2] {
+    let limit = MOST + CAPACITY;
+    let end = first + bins.min(BINS) * PER_BIN;
+    [first..end.min(limit), MOST..MOST + end.saturating_sub(limit)]
+}
 
 /// [`Going`] 的各项在第几个字
 const ID: usize = 0;
@@ -195,6 +263,8 @@ impl Drop for Moving<'_> {
 thread_local! {
     /// 测试里装作这条线程上只剩这么多项（[`Shared::opens_add`]）
     pub(crate) static ROOM_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MOST) };
+    /// 只让这条线程申请不到新的待删记录，别的单测仍用原来的表。
+    pub(crate) static GOINGS_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 一个 Mac 进程：进程号会给重新用（九万九千多个就转一圈，重启又从小的数起），连它几时起的一起算
@@ -216,6 +286,9 @@ impl Shared {
     fn opens_head(&self, slot: usize) -> &AtomicU64 {
         self.word(HEADS_AT + slot * HEAD_WORDS * 8)
     }
+    fn extra_reach(&self, slot: usize) -> &AtomicU64 {
+        self.word(REACH_AT + slot * 8)
+    }
     fn opens_owner(&self, slot: usize) -> &AtomicU64 {
         self.word(HEADS_AT + (slot * HEAD_WORDS + 1) * 8)
     }
@@ -228,8 +301,21 @@ impl Shared {
     fn movers(&self, slot: usize) -> &AtomicU64 {
         self.word(MOVERS_AT + slot / 64 * 8)
     }
-    fn open_word(&self, slot: usize, at: usize, word: usize) -> &AtomicU64 {
+    fn local_word(&self, slot: usize, at: usize, word: usize) -> &AtomicU64 {
         self.word(SLOTS_AT + ((slot * MOST + at) * OPEN_WORDS + word) * 8)
+    }
+    fn open_word(&self, slot: usize, at: usize, word: usize) -> &AtomicU64 {
+        if at < MOST {
+            self.local_word(slot, at, word)
+        } else {
+            self.extra_word(at, word)
+        }
+    }
+    fn extra_word(&self, at: usize, word: usize) -> &AtomicU64 {
+        self.word(EXTRA_AT + ((at - MOST) * OPEN_WORDS + word) * 8)
+    }
+    fn extra_owner(&self, at: usize) -> &AtomicU64 {
+        self.word(OWNERS_AT + (at - MOST) * 8)
     }
     fn hint(&self, at: usize) -> &AtomicU64 {
         self.word(HINTS_AT + at * 8)
@@ -241,7 +327,7 @@ impl Shared {
         self.word(GOING_AT + (at * GOING_WORDS + word) * 8)
     }
 
-    /// 经一个名字开了 `id`（头一个打开）：答第几项，关的时候要；没有槽的、放不下的 None，别的进程看不到。
+    /// 经一个名字开了 `id`（头一个打开）：答第几项，关的时候要。没有槽、放不下的答 None，不能交出新句柄。
     /// `goes`：设了删除的，最后 [`KEEP`] 项也用
     pub(crate) fn opens_add(&self, id: (u64, u64), name: Proof, goes: bool) -> Option<usize> {
         let keep = if goes { 0 } else { KEEP };
@@ -250,27 +336,86 @@ impl Shared {
             return None;
         }
         let slot = self.slot()?;
-        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
-        let used = self.opened_count(slot);
-        if MOST - used + free.len() <= keep {
-            self.opens_head(slot).fetch_or(OVER, SeqCst);
-            return None;
-        }
-        let at = free.pop().unwrap_or(used);
-        for (word, value) in [id.0, id.1, name.own.unwrap_or(0)].into_iter().enumerate() {
-            self.open_word(slot, at, word + 1).store(value, SeqCst);
-        }
-        self.open_word(slot, at, 0).store(name.mark.word(), SeqCst);
-        // 用到第几项了：写好了才算进去。没变多的不写：几个进程的这一格挨着，个个都写要互相等
-        if used <= at {
+        let mut local = self.local_opens.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(at) = local.reserve(keep) else {
+            // opens_quit 先拿共用的锁再还空位，不能反过来等。
+            drop(local);
+            return self.extend_opens(slot, id, name);
+        };
+        self.write_open(slot, at, id, name);
+        // 先填最前的空位，所以往外长每次只长一项。写好了才算进去。
+        // 没变多的不写：几个进程的这一格挨着，个个都写要互相等。
+        if self.opened_count(slot) <= at {
             self.opens_head(slot).fetch_add(1, SeqCst);
         }
         Some(at)
     }
 
+    fn write_open(&self, slot: usize, at: usize, id: (u64, u64), name: Proof) {
+        for (word, value) in [id.0, id.1, name.own.unwrap_or(0)].into_iter().enumerate() {
+            self.open_word(slot, at, word + 1).store(value, SeqCst);
+        }
+        self.open_word(slot, at, 0).store(name.mark.word(), SeqCst);
+    }
+
+    /// two-files/save 的 writing_7_MoveFileEx：还开着就不能盖。续表借空位和 name_follow
+    /// 共用一把锁，别让上个主人的改名落在新的一项上。先计数最后写主人，中间退出也清得掉。
+    fn extend_opens(&self, slot: usize, id: (u64, u64), name: Proof) -> Option<usize> {
+        self.opens_locked(|| {
+            let first = extra_entries(slot, id).start;
+            let free =
+                || extra_run(first, BINS).into_iter().flatten().find(|&at| self.extra_owner(at).load(SeqCst) == 0);
+            let at = free().or_else(|| {
+                // ADR 0244、0398：占槽也拿这把锁，确认 OFD 锁放了才可归还旧人的续表。
+                // 进程可能在加计数后、写主人前退出。收完一个槽还没空位才找下一个。
+                for old in 0..SLOTS {
+                    if self.opens_head(old).load(SeqCst) >= EXTRA && !self.slot_alive(old) {
+                        self.retire_opens(old);
+                        if let Some(at) = free() {
+                            return Some(at);
+                        }
+                    }
+                }
+                None
+            })?;
+            self.write_open(slot, at, id, name);
+            // writing_7_MoveFileEx：只要还有人写，就不能因原桶满了漏记。先扩大查找范围再写主人。
+            // 归还不拿这把锁，只有计数从零变成一时才肯定旧的一批全还了，可以从头算。
+            let skipped = ((at + CAPACITY - first) % CAPACITY / PER_BIN) as u64;
+            if self.opens_head(slot).fetch_add(EXTRA, SeqCst) < EXTRA {
+                self.extra_reach(slot).store(skipped, SeqCst);
+            } else if skipped != 0 {
+                self.extra_reach(slot).fetch_max(skipped, SeqCst);
+            }
+            self.extra_owner(at).store(slot as u64 + 1, SeqCst);
+            Some(at)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn opens_put(&self, id: (u64, u64), name: Proof) -> Option<usize> {
         self.opens_add(id, name, false)
+    }
+
+    /// 存盘题：用不同文件号填满目标所在的桶，不能让填进去的记录自己就挡住改名。
+    /// 把占到的项号交还给题目，写入者还在别的桶时就能关空原桶。
+    #[cfg(test)]
+    pub(crate) fn fill_extra_bin(&self, id: (u64, u64)) -> std::ops::Range<usize> {
+        let slot = self.slot().unwrap();
+        let bin = extra_entries(slot, id);
+        let mut files = (0..1_000_000).map(|n| (!id.0, n)).filter(|&file| extra_entries(slot, file) == bin);
+        for _ in 0..PER_BIN {
+            let at = self.opens_put(files.next().unwrap(), Proof::default()).unwrap();
+            assert!(bin.contains(&at));
+        }
+        bin
+    }
+
+    /// 在测试自己开的槽里占完普通位置，不必真开近千个文件描述符。
+    #[cfg(test)]
+    pub(crate) fn fill_regular_opens(&self) -> Vec<usize> {
+        let name = Proof { own: None, mark: Mark::Added(1) };
+        (0..(MOST - KEEP) as u64).map(|n| self.opens_put((1, n), name).unwrap()).collect()
     }
 
     /// 第 `at` 项的名字换了凭据（文件多了、少了名字，搬了家）
@@ -288,14 +433,28 @@ impl Shared {
 
     /// 槽 `slot` 的第 `at` 项开着哪个文件、经哪个名字；没在用的 None
     fn opened(&self, slot: usize, at: usize) -> Option<((u64, u64), Proof)> {
+        let mine = || at < MOST || self.extra_owner(at).load(SeqCst) == slot as u64 + 1;
+        if !mine() {
+            return None;
+        }
         let word = |word| self.open_word(slot, at, word).load(SeqCst);
         let mark = Some(word(0)).filter(|mark| *mark != 0)?;
-        Some(((word(1), word(2)), Proof { own: Some(word(3)).filter(|own| *own != 0), mark: Mark::read(mark) }))
+        let entry = ((word(1), word(2)), Proof { own: Some(word(3)).filter(|own| *own != 0), mark: Mark::read(mark) });
+        mine().then_some(entry)
     }
 
     /// 用到的有几项
     fn opened_count(&self, slot: usize) -> usize {
         (self.opens_head(slot).load(SeqCst) as u32 as usize).min(MOST)
+    }
+
+    /// 没用续表的不查，没借到别的桶的只看原桶。中间关空了也不能提前停。
+    fn extra_candidates(&self, slot: usize, id: (u64, u64)) -> [std::ops::Range<usize>; 2] {
+        if self.opens_head(slot).load(SeqCst) < EXTRA {
+            return [0..0, 0..0];
+        }
+        let bins = self.extra_reach(slot).load(SeqCst).saturating_add(1) as usize;
+        extra_run(extra_entries(slot, id).start, bins)
     }
 
     /// 有活着的进程开得太多、有的没放下：没看到谁开着的，不一定没人开着
@@ -306,8 +465,22 @@ impl Shared {
     /// 经那个名字开的都关了
     pub(crate) fn opens_take(&self, at: usize) {
         if let Some(&Some(slot)) = self.slot.get() {
+            if at >= MOST {
+                // 先还空位，之后只有本槽的计数要改。别的进程拿去用了也不碰它写的字。
+                self.extra_owner(at).store(0, SeqCst);
+                self.opens_head(slot).fetch_sub(EXTRA, SeqCst);
+                return;
+            }
             self.open_word(slot, at, 0).store(0, SeqCst);
-            self.free.lock().unwrap_or_else(PoisonError::into_inner).push(at);
+            let mut local = self.local_opens.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(end) = local.release(at) {
+                // 先擦凭据再缩短。和登记共用这把锁，低 32 位只有这两处改。
+                // 续表计数、放不下的记号可以同时变，只减低位。至少空半组才缩，免得跨界开关反复写。
+                let used = self.opened_count(slot);
+                if used >= end + 32 {
+                    self.opens_head(slot).fetch_sub((used - end) as u64, SeqCst);
+                }
+            }
         }
     }
 
@@ -352,18 +525,89 @@ impl Shared {
         });
     }
 
+    /// 只在文件号相同时核对主人、设备号和名字。把这一步放在扫描循环外，三段都用它。
+    #[inline(never)]
+    fn matches_open(&self, slot: usize, at: usize, id: (u64, u64), name: Option<&Proof>) -> bool {
+        self.opened(slot, at).is_some_and(|(file, there)| file == id && name.is_none_or(|name| name.same(&there)))
+    }
+
     /// 槽 `slot` 那一段里有没有经 `name` 那个名字开着 `id` 的（None：经哪个名字都算）
     fn opened_in(&self, slot: usize, id: (u64, u64), name: Option<&Proof>) -> bool {
-        let is = |(file, there): ((u64, u64), Proof)| file == id && name.is_none_or(|name| name.same(&there));
-        // 多半一个都不是：先只看 inode 那一格
-        let near = |at: &usize| self.open_word(slot, *at, 2).load(SeqCst) == id.1;
-        (0..self.opened_count(slot)).filter(near).any(|at| self.opened(slot, at).is_some_and(is))
+        // 多半一个都不是：先只看 inode 那一格。两段分开找，免得每项都要判断是哪段。
+        let here = |at| self.matches_open(slot, at, id, name);
+        if (0..self.opened_count(slot)).any(|at| self.local_word(slot, at, 2).load(SeqCst) == id.1 && here(at)) {
+            return true;
+        }
+        // 续表通常只查原桶。绕回去的部分单独扫，不让每一项都判断有没有到表尾。
+        let [mut first, mut wrapped] = self.extra_candidates(slot, id);
+        let matches = |at| self.extra_word(at, 2).load(SeqCst) == id.1 && here(at);
+        first.any(matches) || wrapped.any(matches)
     }
 
     fn slot_alive(&self, slot: usize) -> bool {
         // 自己的问不出来（OFD 锁不和自己冲突）；问不出来的当它还在
         Some(slot) == self.slot.get().copied().flatten()
             || held_elsewhere(self.raw(), SLOT_BYTE + slot as i64, 1, libc::F_WRLCK).unwrap_or(true)
+    }
+
+    /// 微软 RmGetList 和真机 deleting.c：装入映像后即使关了原文件，使用者仍能挡住删除。
+    /// ADR 0244：文件记录的位置和槽都会复用，在表锁内一起取槽和主人。查进程起时留到放锁后。
+    fn image_users(&self, id: (u64, u64), candidates: &mut Vec<(usize, u64)>) -> Option<()> {
+        self.with_table_lock(|held| {
+            if !held {
+                return None;
+            }
+            if let (Some(entry), _) = self.find(id, super::Kind::Image) {
+                for word in 0..super::WORDS {
+                    let mut bits = self.field(entry, super::MASK + word).load(SeqCst);
+                    while bits != 0 {
+                        let slot = word * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        candidates.push((slot, self.opens_owner(slot).load(SeqCst)));
+                    }
+                }
+            }
+            Some(())
+        })
+    }
+
+    /// 微软 RmGetList、RM_UNIQUE_PROCESS，ADR 0390。先查打开名再查映像，
+    /// 免得装载者刚登记好映像、关掉文件，两头都看漏。两头都在的同一槽主只报一次。
+    pub(crate) fn file_users(&self, id: (u64, u64)) -> Option<Vec<(u32, u64)>> {
+        // ADR 0398：旧进程的漏记位还在，不能把不完整的名单当作无人占用。
+        if self.unsure() {
+            return None;
+        }
+        let mut candidates = Vec::new();
+        for slot in 0..SLOTS {
+            if self.opens_head(slot).load(SeqCst) == 0 {
+                continue;
+            }
+            let owner = self.opens_owner(slot).load(SeqCst);
+            if self.opened_in(slot, id, None) {
+                candidates.push((slot, owner));
+            }
+        }
+        self.image_users(id, &mut candidates)?;
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut users = Vec::new();
+        for (slot, owner) in candidates {
+            if !self.slot_alive(slot) {
+                continue;
+            }
+            if owner == 0 {
+                return None;
+            }
+            let mac = self.slot_process(slot)?;
+            let started =
+                if mac == std::process::id() { crate::times::process_started() } else { crate::times::started(mac)? };
+            if owner != who_is(mac, started) || owner != self.opens_owner(slot).load(SeqCst) {
+                return None;
+            }
+            users.push((base_nt::process::id_from_mac(mac), started));
+        }
+        Some(users)
     }
 
     /// 别的还在的进程有没有经 `name` 那个名字开着 `id` 的（None：经哪个名字都算）
@@ -745,7 +989,8 @@ impl Shared {
                 self.going_write(at, &Going { loan: there.loan, ..new.clone() }, keep);
             }
             for slot in (0..SLOTS).filter(|&slot| Some(slot) != mine) {
-                for at in 0..self.opened_count(slot) {
+                let extra = self.extra_candidates(slot, old.id).into_iter().flatten();
+                for at in (0..self.opened_count(slot)).chain(extra) {
                     let Some((file, name)) = self.opened(slot, at) else { continue };
                     if file == old.id && name.same(&old.name) {
                         let (from, to) = (name.mark.word(), new.name.mark.word());
@@ -766,7 +1011,26 @@ impl Shared {
         // 占槽自己拿这把锁，要在外面
         self.slot();
         self.opens_locked(|| {
+            // DuplicateHandle 的副本共用关时删除的决定。先关的来留名时，另一边可能刚取消过。
+            // 没有固定文件号的盘上两边的 id 还可能不同，按交接号认。
+            if let Some(loan) = going.loan.filter(|_| self.going_any()) {
+                let notes = self.goings_lent(loan);
+                if going.kept && !notes.is_empty() {
+                    // 进程半途退出，收尾的人会逐条看。原地改全，满表也不用另找位置。
+                    for (at, _) in notes {
+                        self.going_word(at, FLAGS).fetch_or(KEPT, SeqCst);
+                    }
+                    return true;
+                }
+                if notes.iter().any(|(_, note)| note.kept) {
+                    return true;
+                }
+            }
             let old = self.goings(going.id).find(|(_, old)| old.is_note_of(going)).map(|(at, _)| at);
+            #[cfg(test)]
+            if old.is_none() && GOINGS_FULL.get() {
+                return false;
+            }
             let free = || (0..GOINGS).find(|&at| self.going_used(at).load(SeqCst) == 0);
             // 换掉旧的就写在原处：先擦再记，不拿锁只看计数的那一刻看不到它
             let Some(at) = old.or_else(free).or_else(|| {
@@ -805,14 +1069,34 @@ impl Shared {
         all.filter(|(_, going)| going.loan == Some(loan)).collect()
     }
 
-    /// 文件对象 `loan` 都关了：先关的那边留下的不要了
+    /// 第 64 类重新要求关时删除：撤掉交接号上的取消。
     pub(crate) fn going_loan_over(&self, loan: (u64, u64)) {
         self.opens_locked(|| self.goings_lent(loan).into_iter().for_each(|(at, _)| self.going_free(at)));
     }
 
-    /// 文件对象 `loan` 有哪个进程说过关了不删（[`Going::kept`]）
-    pub(crate) fn going_loan_kept(&self, loan: (u64, u64)) -> bool {
-        self.going_any() && self.opens_locked(|| self.goings_lent(loan).iter().any(|(_, going)| going.kept))
+    /// 真 Windows xgone 的 mine_first、theirs_first：最后关的删。先拿表锁再拿名字那段的锁，
+    /// 查取消、放手和擦掉交接记录一并做。否则两边都能当上最后一个，后来的已经看不到取消。
+    pub(crate) fn end_loan(&self, loan: (u64, u64)) -> bool {
+        let Some(&Some(slot)) = self.slot.get() else { return false };
+        self.locked(|| {
+            let Some(entry) = self.find(loan, super::Kind::Lent).0.filter(|&e| self.has(e, slot)) else {
+                return false;
+            };
+            self.opens_locked(|| {
+                self.field(entry, super::MASK + slot / 64).fetch_and(!(1 << (slot % 64)), SeqCst);
+                if self.alive_others(entry, Some(slot)) {
+                    return false;
+                }
+                let mut delete = true;
+                if self.going_any() {
+                    for (at, going) in self.goings_lent(loan) {
+                        delete &= !going.kept;
+                        self.going_free(at);
+                    }
+                }
+                delete
+            })
+        })
     }
 
     /// 账上的 `id` 有哪几个名字设了删除：给开着它的人看的，照记着的答
@@ -876,6 +1160,13 @@ impl Shared {
 
     /// 拿着这一段的锁：`slot` 换主人了。以前的主人没了、还没人替它收尾的先写在记着的名字上，再清掉它那一段
     pub(super) fn forget_opens(&self, slot: usize) {
+        self.retire_opens(slot);
+        self.opens_owner(slot).store(who_is(std::process::id(), crate::times::process_started()), SeqCst);
+    }
+
+    /// ADR 0398：满表时也能在名字锁内收回已退出者的记录。还没有新主人，保留原身份，
+    /// 转交的文件对象仍由 orphans_of 和下一次真正占槽时核对。先交接待删名，再归还位置。
+    fn retire_opens(&self, slot: usize) {
         let before = self.opens_owner(slot).load(SeqCst);
         if before != 0 && self.going_any() {
             for at in 0..GOINGS {
@@ -889,6 +1180,15 @@ impl Shared {
                 }
             }
         }
+        // 先认完谁的删除，再还续表。最后才清计数，中途退出下个占槽的会接着清。
+        if self.opens_head(slot).load(SeqCst) >= EXTRA {
+            for at in MOST..MOST + CAPACITY {
+                let owner = self.extra_owner(at);
+                if owner.load(SeqCst) == slot as u64 + 1 {
+                    owner.store(0, SeqCst);
+                }
+            }
+        }
         for at in 0..(self.opens_head(slot).swap(0, SeqCst) as u32 as usize).min(MOST) {
             self.open_word(slot, at, 0).store(0, SeqCst);
         }
@@ -896,7 +1196,6 @@ impl Shared {
         if self.opens_moves(slot).load(SeqCst) % 2 == 1 {
             self.moved(slot);
         }
-        self.opens_owner(slot).store(who_is(std::process::id(), crate::times::process_started()), SeqCst);
     }
 }
 
@@ -921,6 +1220,124 @@ mod tests {
 
     fn going(path: &str, added: u64) -> Going {
         Going { id: FILE, steady: true, loan: None, kept: false, folder: 7, name: named(added), path: path.into() }
+    }
+
+    /// 微软 RmGetList 和真机 deleting.c。映像挡删除，最后一个文件句柄关了也得认得主人。
+    #[test]
+    fn file_users_follow_the_image_after_close() -> std::io::Result<()> {
+        use super::super::Kind::{Image, Section};
+        let (path, writer) = table("rm-image");
+        let reader = Shared::open(&path)?;
+        let me = vec![(base_nt::process::this_id(), crate::times::process_started())];
+        let at = writer.opens_put(FILE, named(2)).ok_or(std::io::ErrorKind::Other)?;
+        assert!(writer.record_add(FILE, Image));
+        assert!(writer.record_add(FILE, Section));
+        assert_eq!(reader.file_users(FILE), Some(me.clone()));
+        writer.opens_take(at);
+        assert_eq!(reader.file_users(FILE), Some(me.clone()));
+        writer.record_remove(FILE, Section);
+        assert_eq!(writer.file_users(FILE), Some(me));
+        assert_eq!(reader.file_users((FILE.0 + 1, FILE.1)), Some(vec![]));
+        assert_eq!(reader.file_users((FILE.0, FILE.1 + 1)), Some(vec![]));
+        writer.record_remove(FILE, Image);
+        assert_eq!(reader.file_users(FILE), Some(vec![]));
+        std::fs::remove_file(&path)?;
+        std::fs::remove_dir(path.parent().ok_or(std::io::ErrorKind::Other)?)
+    }
+
+    /// ADR 0390：另一份打开占的槽还在时核对起时，放锁、复用后都不把旧映像算给新槽主。
+    #[test]
+    fn file_users_verify_image_holder() -> std::io::Result<()> {
+        use super::super::Kind::Image;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, reader) = table("rm-image-slot");
+        let writer = Shared::open(&path)?;
+        assert!(writer.record_add(FILE, Image));
+        let slot = writer.slot().ok_or(std::io::ErrorKind::Other)?;
+        let owner = writer.opens_owner(slot);
+        let old = owner.swap(who_is(std::process::id(), crate::times::process_started() + 1), SeqCst);
+        assert_eq!(reader.file_users(FILE), None);
+        owner.store(0, SeqCst);
+        assert_eq!(reader.file_users(FILE), None);
+        owner.store(old, SeqCst);
+        assert_eq!(reader.file_users(FILE).map(|v| v.len()), Some(1));
+        drop(writer);
+        assert_eq!(reader.file_users(FILE), Some(vec![]));
+        assert_eq!(reader.slot(), Some(slot));
+        assert_eq!(reader.file_users(FILE), Some(vec![]));
+        std::fs::remove_file(&path)?;
+        std::fs::remove_dir(path.parent().ok_or(std::io::ErrorKind::Other)?)
+    }
+
+    /// ADR 0244、0390。槽 0、1 和最后一槽都持有同一映像，查到第一人不能停。
+    /// 这里只有一个真进程，分三次打开表，直接对候选槽号，避免同一身份掩盖漏报。
+    #[test]
+    fn file_users_cover_all_image_slots() -> std::io::Result<()> {
+        use super::super::{ofd, Kind::Image};
+        let (path, first) = table("rm-image-bits");
+        let second = Shared::open(&path)?;
+        let last = Shared::open(&path)?;
+        assert!(first.record_add(FILE, Image));
+        assert!(second.record_add(FILE, Image));
+        for slot in 2..SLOTS - 1 {
+            ofd(first.raw(), SLOT_BYTE + slot as i64, libc::F_WRLCK, false)?;
+        }
+        assert!(last.record_add(FILE, Image));
+        assert_eq!(last.slot(), Some(SLOTS - 1));
+        let owner = who_is(std::process::id(), crate::times::process_started());
+        let mut found = Vec::new();
+        first.image_users(FILE, &mut found).ok_or(std::io::ErrorKind::Other)?;
+        assert_eq!(found, [(0, owner), (1, owner), (SLOTS - 1, owner)]);
+        first.record_remove(FILE, Image);
+        second.record_remove(FILE, Image);
+        assert_eq!(first.file_users(FILE), Some(vec![(base_nt::process::this_id(), crate::times::process_started())]));
+        last.record_remove(FILE, Image);
+        assert_eq!(first.file_users(FILE), Some(vec![]));
+        std::fs::remove_file(&path)?;
+        std::fs::remove_dir(path.parent().ok_or(std::io::ErrorKind::Other)?)
+    }
+
+    /// ADR 0390：两份映射读同一张表。名字不止一个，关掉最后一个才从名单去掉。
+    #[test]
+    fn file_users_follow_the_last_open() -> std::io::Result<()> {
+        let (path, a) = table("rm-users");
+        let b = Shared::open(&path)?;
+        let me = [(base_nt::process::this_id(), crate::times::process_started())];
+        let one = a.opens_put(FILE, named(1)).ok_or(std::io::ErrorKind::Other)?;
+        let two = a.opens_put(FILE, named(2)).ok_or(std::io::ErrorKind::Other)?;
+        assert_eq!(a.file_users(FILE).as_deref(), Some(me.as_slice()));
+        assert_eq!(b.file_users(FILE).as_deref(), Some(me.as_slice()));
+        assert!(b.file_users((FILE.0 + 1, FILE.1)).is_some_and(|v| v.is_empty()));
+        a.opens_take(one);
+        assert_eq!(b.file_users(FILE).as_deref(), Some(me.as_slice()));
+        a.opens_take(two);
+        assert_eq!(b.file_users(FILE), Some(vec![]));
+        std::fs::remove_file(&path)?;
+        std::fs::remove_dir(path.parent().ok_or(std::io::ErrorKind::Other)?)
+    }
+
+    /// 续表也算，主人起时不符、进程槽已放掉或被复用则不报旧记录。
+    #[test]
+    fn file_users_check_spill_owner() -> std::io::Result<()> {
+        let (path, a) = table("rm-owner");
+        let b = Shared::open(&path)?;
+        a.fill_regular_opens();
+        let at = a.opens_put(FILE, named(3)).ok_or(std::io::ErrorKind::Other)?;
+        assert!(at >= MOST);
+        let slot = a.slot().ok_or(std::io::ErrorKind::Other)?;
+        let owner = a.opens_owner(slot);
+        let old = owner.swap(who_is(std::process::id(), crate::times::process_started() + 10), SeqCst);
+        assert_eq!(b.file_users(FILE), None);
+        owner.store(old, SeqCst);
+        assert_eq!(b.file_users(FILE).map(|v| v.len()), Some(1));
+        a.opens_head(slot).fetch_or(OVER, SeqCst);
+        assert_eq!(b.file_users(FILE), None);
+        drop(a);
+        assert!(b.file_users(FILE).is_some_and(|v| v.is_empty()));
+        assert_eq!(b.slot(), Some(slot));
+        assert_eq!(b.file_users(FILE), Some(vec![]));
+        std::fs::remove_file(&path)?;
+        std::fs::remove_dir(path.parent().ok_or(std::io::ErrorKind::Other)?)
     }
 
     /// 认名字的规矩：对得上才是，不知道就不是。时间说得出的只看时间，号对不对得上都不管；写进表里再读出来一样
@@ -982,15 +1399,299 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 一个进程开得太多，放不下的答 None，别的照旧；都关了又放得下。设了删除的还有地方。
-    /// 有这样的进程活着，给结束了的那个设的删除没人替它删，记着的还在；这样的进程没了照旧
+    /// B141⑮：只量共用表。登记一批，另一次打开查不在表里的文件，再关到只剩头一个。
+    #[test]
+    #[ignore = "手动量登记和查找"]
+    fn measure_many_opens() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        use std::time::Instant;
+        let (path, a) = table("measure-opens");
+        let b = Shared::open(&path)?;
+        let slot = a.slot().unwrap();
+        let lookup = || {
+            let now = Instant::now();
+            for _ in 0..2000 {
+                assert!(!b.opened_elsewhere(std::hint::black_box(FILE), None));
+            }
+            now.elapsed().as_nanos() / 2000
+        };
+        for size in [960, 10_240] {
+            let mut all = Vec::with_capacity(size);
+            for _ in 0..7 {
+                let start = Instant::now();
+                for n in 0..size {
+                    all.push(a.opens_put((1, n as u64), named(1)).unwrap());
+                }
+                let add = start.elapsed().as_nanos() / size as u128;
+                let full = lookup();
+                for at in all.drain(1..) {
+                    a.opens_take(at);
+                }
+                let one = lookup();
+                let st = path.metadata()?;
+                eprintln!(
+                    "名字={size} 登记={add} 查缺={full} 剩一个={one} 纳秒 本槽查到第{}项 表={} 当时已分配={}",
+                    a.opened_count(slot),
+                    st.len(),
+                    st.blocks() * 512
+                );
+                a.opens_take(all.pop().unwrap());
+            }
+        }
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// two-files/save：低位和续表的名字一直开着，中间整批关掉再填，改名还得认准原来那一项。
+    #[test]
+    fn closing_a_batch_shortens_the_scan_without_moving_live_names() -> std::io::Result<()> {
+        let (path, a) = table("opens-trim");
+        let b = Shared::open(&path)?;
+        let slot = a.slot().unwrap();
+        let first = a.opens_put(FILE, named(7)).unwrap();
+        let mut rest = Vec::new();
+        for n in 1..MOST - KEEP {
+            rest.push(a.opens_put((1, n as u64), named(1)).unwrap());
+        }
+        let extra = a.opens_put(FILE, named(8)).unwrap();
+        assert!(extra >= MOST);
+        let last = a.opens_add(FILE, named(9), true).unwrap();
+        assert!(last < MOST);
+        for at in rest.drain(..) {
+            a.opens_take(at);
+        }
+        assert!(b.opened_elsewhere(FILE, Some(&named(9))));
+        a.opens_take(last);
+        let scan = a.opened_count(slot);
+        b.name_follow(&going("/old", 8), &going("/new", 10));
+        assert_eq!([first, extra].map(|at| a.opens_at(at)), [7, 10].map(|n| Some(named(n))));
+        assert!(b.opened_elsewhere(FILE, Some(&named(10))));
+        assert!(!b.opened_elsewhere(FILE, Some(&named(9))));
+        for n in 1..MOST - KEEP {
+            let at = a.opens_put((2, n as u64), named(n as u64)).unwrap();
+            assert!(at < MOST);
+            rest.push(at);
+        }
+        for (n, &at) in rest.iter().enumerate() {
+            assert_eq!(a.opened(slot, at), Some(((2, n as u64 + 1), named(n as u64 + 1))));
+        }
+        assert!(b.opened_elsewhere((2, (MOST - KEEP - 1) as u64), None));
+        for at in rest.into_iter().rev() {
+            a.opens_take(at);
+        }
+        a.opens_take(extra);
+        assert!(b.opened_elsewhere(FILE, Some(&named(7))));
+        assert!(!b.opened_elsewhere(FILE, Some(&named(10))));
+        let reverse = a.opened_count(slot);
+        a.opens_take(first);
+        std::fs::remove_dir_all(path.parent().unwrap())?;
+        assert!(scan <= 64 && reverse <= 64, "正序 {scan}，逆序 {reverse}");
+        Ok(())
+    }
+
+    /// ADR 0244：同一槽的两条线程分别关本槽和续表，不能把还活着的项或续表计数一并减掉。
+    #[test]
+    fn trimming_and_returning_extra_entries_keep_the_same_survivors() -> std::io::Result<()> {
+        let (path, a) = table("opens-trim-both");
+        let b = Shared::open(&path)?;
+        let slot = a.slot().unwrap();
+        for round in 1..=8 {
+            let mut local = Vec::new();
+            let mut extra = Vec::new();
+            for n in 0..MOST {
+                let at = a.opens_put((round, n as u64), named(1)).unwrap();
+                if at < MOST {
+                    local.push(at);
+                } else {
+                    extra.push(at);
+                }
+            }
+            assert_eq!(extra.len(), KEEP);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for at in extra.drain(1..) {
+                        a.opens_take(at);
+                    }
+                });
+                for at in local.drain(1..).rev() {
+                    a.opens_take(at);
+                }
+            });
+            assert_eq!(a.opens_head(slot).load(SeqCst) / EXTRA, 1);
+            assert!(b.opened_elsewhere((round, 0), None));
+            assert!(b.opened_elsewhere((round, (MOST - KEEP) as u64), None));
+            a.opens_take(local[0]);
+            a.opens_take(extra[0]);
+            assert!(a.opens_head(slot).load(SeqCst) <= 64);
+        }
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// B141⑮：两份独立打开并发登记，开到上万项，关掉前面 960 项后，后面的仍能查到。
+    #[test]
+    fn many_opens_remain_visible_after_the_first_batch_closes() -> std::io::Result<()> {
+        let (path, a) = table("extra-many");
+        let (b, reader) = (Shared::open(&path)?, Shared::open(&path)?);
+        let fill = |shared: &Shared, dev| {
+            (0..10_240).map(|n| shared.opens_put((dev, n), named(n + 1)).unwrap()).collect::<Vec<_>>()
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| fill(&a, 1));
+            let second = fill(&b, 2);
+            (first.join().unwrap(), second)
+        });
+        for (writer, dev, all) in [(&a, 1, first), (&b, 2, second)] {
+            for (n, at) in all.into_iter().enumerate() {
+                let id = (dev, n as u64);
+                if n % 127 == 0 || matches!(n, 959 | 960 | 1023 | 1024 | 10_239) {
+                    assert!(reader.opened_elsewhere(id, Some(&named(id.1 + 1))));
+                }
+                writer.opens_take(at);
+            }
+            assert!(!reader.opened_elsewhere((dev, 10_239), None));
+            assert_eq!(writer.opens_head(writer.slot().unwrap()).load(SeqCst), 0);
+        }
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// two-files/save 的 that_open_name_covered、other_open_name_covered：只保护开着的那个名字。
+    /// 续表也要跟着改名，两个槽占了同一个桶，关一个不影响另一个。
+    #[test]
+    fn extra_names_follow_moves_and_belong_to_one_slot() -> std::io::Result<()> {
+        let (path, a) = table("extra-links");
+        let (b, c) = (Shared::open(&path)?, Shared::open(&path)?);
+        a.fill_regular_opens();
+        b.fill_regular_opens();
+        let first = a.opens_put(FILE, named(8)).unwrap();
+        let second = a.opens_put(FILE, named(9)).unwrap();
+        let bucket = extra_entries(a.slot().unwrap(), FILE);
+        let other = (1..4096).map(|n| (2, n)).find(|&id| extra_entries(b.slot().unwrap(), id) == bucket).unwrap();
+        let third = b.opens_put(other, named(8)).unwrap();
+        assert!(bucket.contains(&third));
+        for n in 3..PER_BIN {
+            assert!(bucket.contains(&b.opens_put(other, named(n as u64 + 100)).unwrap()));
+        }
+        let beyond = b.opens_put(other, named(13)).unwrap();
+        assert!(!bucket.contains(&beyond));
+        assert_eq!(a.extra_candidates(a.slot().unwrap(), FILE)[0], bucket);
+        assert!(!a.opened_elsewhere(FILE, None) && !b.opened_elsewhere(other, None));
+        c.name_follow(&going("/old", 8), &going("/new", 10));
+        assert_eq!([a.opens_at(first), a.opens_at(second), b.opens_at(third)], [10, 9, 8].map(|n| Some(named(n))));
+        assert!(!c.opened_elsewhere(FILE, Some(&named(8))));
+        assert!(c.opened_elsewhere(FILE, Some(&named(10))));
+        a.opens_name(second, named(11));
+        a.opens_take(first);
+        assert_eq!(b.opens_put(other, named(12)), Some(first));
+        assert!(a.opened_elsewhere(other, Some(&named(13))));
+        assert!(c.opened_elsewhere(FILE, Some(&named(11))));
+        assert!(!c.opened_elsewhere(FILE, Some(&named(12))));
+        a.opens_take(second);
+        assert!(!c.opened_elsewhere(FILE, None) && c.opened_elsewhere(other, Some(&named(12))));
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// two-files/save 的两个硬链接名：从末桶绕回表头，原桶和中间桶都关空了，
+    /// 仍要找到后面的那一个名字，跟着改名。下一批没有跨桶的不多查。
+    #[test]
+    fn spilled_names_still_follow_after_earlier_bins_empty() -> std::io::Result<()> {
+        let (path, a) = table("extra-wrap");
+        let b = Shared::open(&path)?;
+        a.fill_regular_opens();
+        let slot = a.slot().unwrap();
+        let id = (0..4096).map(|n| (2, n)).find(|&id| extra_entries(slot, id).end == MOST + CAPACITY).unwrap();
+        let earlier: Vec<_> = (0..2 * PER_BIN).map(|n| a.opens_put(id, named(n as u64 + 100)).unwrap()).collect();
+        let old = Going { id, ..going("/old", 8) };
+        let new = Going { id, ..going("/new", 9) };
+        let last = a.opens_put(id, old.name).unwrap();
+        assert_eq!(last, MOST + PER_BIN);
+        for at in earlier {
+            a.opens_take(at);
+        }
+        let first = a.opens_put(id, named(10)).unwrap();
+        assert_eq!(first, extra_entries(slot, id).start);
+        b.name_follow(&old, &new);
+        assert_eq!([a.opens_at(first), a.opens_at(last)], [Some(named(10)), Some(new.name)]);
+        assert!(!b.opened_elsewhere(id, Some(&old.name)));
+        assert!(b.opened_elsewhere(id, Some(&new.name)));
+        a.opens_take(last);
+        assert!(!b.opened_elsewhere(id, Some(&new.name)));
+        a.opens_take(first);
+        assert_eq!(a.opens_put(id, old.name), Some(first));
+        assert_eq!(a.extra_candidates(slot, id), [extra_entries(slot, id), MOST..MOST]);
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// two-files/save 的 marked_closed_other_open_moved：另一个打开还在就不能当它关完了。
+    /// 续表里的最后一项也要交接删除，进程先走的换槽后仍找得到归谁收尾。
+    #[test]
+    fn extra_names_hold_deletions_until_the_last_close() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("extra-going");
+        let b = Shared::open(&path)?;
+        a.fill_regular_opens();
+        // 换槽时 forget_left 会清掉盘上已经没有的，真建一份。
+        let dir = path.parent().unwrap().canonicalize()?;
+        let doc = dir.join("doc");
+        std::fs::write(&doc, "x")?;
+        let st = doc.metadata()?;
+        let id = (st.dev(), st.ino());
+        let left =
+            Going { id, folder: dir.metadata()?.ino(), name: crate::files::proof_at(&doc), path: doc, ..going("", 8) };
+        a.fill_extra_bin(id);
+        let at = a.opens_put(id, left.name).unwrap();
+        assert!(!extra_entries(a.slot().unwrap(), id).contains(&at));
+        assert!(b.going_put(&left) && b.going_claim(id).is_empty());
+        let claim = a.opens_quit(Some(at), &left).unwrap();
+        assert!(a.going_mine(claim, id) && !b.opened_elsewhere(id, None));
+        a.going_done(claim, id);
+        assert_eq!(a.opens_put(id, left.name), Some(at));
+        assert!(a.going_put(&left));
+        a.die();
+        let c = Shared::open(&path)?;
+        assert_eq!(c.slot(), a.slot());
+        assert_eq!(c.extra_owner(at).load(SeqCst), 0);
+        assert_eq!(mine(&b), [left]);
+        assert!(mine(&b).is_empty());
+        std::fs::remove_dir_all(path.parent().unwrap())
+    }
+
+    /// ADR 0244：旧槽还没换主人，但锁已放。回收续表前要认清谁留下的待删名。
+    #[test]
+    fn reclaim_extra_before_slot_reuse() -> std::io::Result<()> {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("reclaim-extra");
+        let b = Shared::open(&path)?;
+        let c = Shared::open(&path)?;
+        let _local = a.fill_regular_opens();
+        let _second = b.fill_regular_opens();
+        let left = going("/left", 8);
+        let last = b.opens_put(FILE, left.name).unwrap();
+        assert!(b.going_put(&left));
+        for n in 1..CAPACITY {
+            assert!(a.opens_put((2, n as u64), named(2)).is_some());
+        }
+        assert!(c.opened_elsewhere(FILE, Some(&left.name)));
+        assert_eq!(a.opens_put((3, 1), named(3)), None);
+        drop(b);
+        assert_eq!(a.opens_put((3, 1), named(3)), Some(last));
+        assert_eq!(mine(&c), vec![left]);
+        assert!(mine(&c).is_empty());
+        let next = Shared::open(&path)?;
+        assert_eq!(next.slot(), Some(1));
+        for id in [(2, 1), (2, CAPACITY as u64 - 1), (3, 1)] {
+            assert!(next.opened_elsewhere(id, None));
+        }
+        std::fs::remove_dir_all(a.folder.clone())
+    }
+
+    /// 续表也满了答 None，设删除仍有预留。新版没有漏记，另模拟第 11 版旧进程漏记时的收尾。
     #[test]
     fn too_many_opens_are_left_out() {
         let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("opens-full");
         let b = Shared::open(&path).unwrap();
         let put = |n, goes| a.opens_add((1, n), named(1), goes);
-        let mut all: Vec<usize> = (0..(MOST - KEEP) as u64).map(|n| put(n, false).unwrap()).collect();
+        let mut all = a.fill_regular_opens();
         let killed = |shared: &Shared| {
             let dying = Shared::open(&path).unwrap();
             dying.opens_put(FILE, named(8)).unwrap();
@@ -999,10 +1700,22 @@ mod tests {
             mine(shared).len()
         };
         assert_eq!(killed(&b), 1);
+        all.extend((0..CAPACITY as u64).map(|n| a.opens_put((2, n), named(2)).unwrap()));
+        assert!(!a.unsure());
+        // 只空出从目标桶起最后才会查到的那一项。
+        let slot = a.slot().unwrap();
+        let first = extra_entries(slot, (1, 5000)).start;
+        let last = if first == MOST { MOST + CAPACITY - 1 } else { first - 1 };
+        a.opens_take(last);
+        assert_eq!(put(5000, false), Some(last));
+        assert!(b.opened_elsewhere((1, 5000), Some(&named(1))));
+        assert!(!a.unsure());
         assert_eq!(put(5000, false), None);
         all.extend((0..KEEP as u64).map(|n| put(6000 + n, true).unwrap()));
         assert_eq!(put(5000, true), None);
         assert!(b.opened_elsewhere((1, 0), None) && b.opened_elsewhere((1, 6000), None));
+        assert!(!a.unsure());
+        a.opens_head(slot).fetch_or(OVER, SeqCst);
         assert_eq!((killed(&b), b.going_of(FILE).len()), (0, 1));
         // 空出来一项，还是只给设了删除的
         a.opens_take(all.pop().unwrap());
@@ -1049,6 +1762,114 @@ mod tests {
         assert!(a.going_put(&going("/x", 8)));
         assert_eq!(a.going_of(FILE).len(), 1);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 真 Windows xgone 的 marked_here、unmarked_there：还有人开着就不能收走，允许取消。
+    /// 把待删表真填满，连一条无人认领的也没有。两边同时关，同一个名字只能归最后关的一边。
+    #[test]
+    fn a_full_table_keeps_live_names_and_the_last_claim() {
+        let (path, a) = table("full-goings");
+        let b = Shared::open(&path).unwrap();
+        let entries: Vec<_> = (0..GOINGS)
+            .map(|n| {
+                let item = Going { id: (1, n as u64 + 1), ..going("/held", 7) };
+                let open = a.opens_put(item.id, item.name).unwrap();
+                assert!(a.going_put(&item));
+                (item, open)
+            })
+            .collect();
+        let extra = going("/next", 9);
+        let extra_open = b.opens_put(extra.id, extra.name).unwrap();
+        assert!(!b.going_put(&extra));
+        let loan = (3, 8);
+        assert!(b.record_add(loan, super::super::Kind::Lent));
+        let cancel = Going { kept: true, loan: Some(loan), ..extra.clone() };
+        assert!(!b.going_put(&cancel));
+        assert!(a.going_of(extra.id).is_empty());
+        for (item, _) in &entries {
+            assert!(b.going_near(item.id));
+            assert_eq!(b.going_of(item.id), std::slice::from_ref(item));
+        }
+        let (last, open) = &entries[GOINGS - 1];
+        let other = b.opens_put(last.id, last.name).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let (left, right) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                start.wait();
+                a.opens_quit(Some(*open), last)
+            });
+            start.wait();
+            let second = b.opens_quit(Some(other), last);
+            (first.join().unwrap().unwrap(), second.unwrap())
+        });
+        assert_eq!(left, right);
+        assert_ne!(a.going_mine(left, last.id), b.going_mine(right, last.id));
+        assert!(!b.going_put(&extra), "收尾中的位置不能借给别人");
+        b.going_drop(last);
+        assert!(b.going_put(&cancel), "取消以后只空出这一格");
+        assert!(a.going_put(&cancel), "重复取消不另占位置");
+        assert!(!b.end_loan(loan));
+        assert!(b.going_put(&extra));
+        a.going_done(left, last.id);
+        b.going_done(right, last.id);
+        assert_eq!(a.going_here(extra.id), std::slice::from_ref(&extra));
+        b.opens_take(extra_open);
+        b.going_drop(&extra);
+        for (item, open) in entries.iter().take(GOINGS - 1) {
+            a.opens_take(*open);
+            a.going_drop(item);
+        }
+        assert!(!b.going_any());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// DuplicateHandle 的两端是同一个文件对象。先关的一端晚写了交接记录，不能盖掉另一端已登记的取消。
+    #[test]
+    fn a_late_close_cannot_overwrite_a_cancellation() {
+        let (path, a) = table("kept-loan");
+        let b = Shared::open(&path).unwrap();
+        let loan = (3, 7);
+        let item = Going { loan: Some(loan), ..going("/old", 8) };
+        assert!(a.record_add(loan, super::super::Kind::Lent));
+        assert!(b.record_add(loan, super::super::Kind::Lent));
+        assert!(a.going_put(&Going { kept: true, ..item.clone() }));
+        b.going_put(&item);
+        assert!(!a.end_loan(loan));
+        assert!(!b.end_loan(loan));
+        assert!(!b.going_any());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// xgone 的 mine_first、theirs_first。两边拿到同一交接号，同时关也只能有一边删，取消过的两边都不删。
+    #[test]
+    fn two_closes_obey_the_same_cancellation() {
+        let (path, a) = table("two-closes");
+        let b = Shared::open(&path).unwrap();
+        let loan = (4, 9);
+        let item = Going { loan: Some(loan), ..going("/x", 8) };
+        for (cancel, restore) in [(false, false), (true, false), (true, true)] {
+            assert!(a.record_add(loan, super::super::Kind::Lent));
+            assert!(b.record_add(loan, super::super::Kind::Lent));
+            assert!(a.going_put(&item));
+            if cancel {
+                assert!(b.going_put(&Going { id: (1, 2), kept: true, ..item.clone() }));
+            }
+            if restore {
+                a.going_loan_over(loan);
+            }
+            let start = std::sync::Barrier::new(2);
+            let deletes = std::thread::scope(|scope| {
+                let other = scope.spawn(|| {
+                    start.wait();
+                    b.end_loan(loan)
+                });
+                start.wait();
+                usize::from(a.end_loan(loan)) + usize::from(other.join().unwrap())
+            });
+            assert_eq!(deletes, usize::from(!cancel || restore));
+            assert!(!a.going_any());
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// 几个进程、每个进程几条线程同时记、同时擦：记下的别人看得到，不会两个写到一处；都擦了一个不剩

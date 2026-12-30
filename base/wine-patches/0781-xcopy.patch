@@ -1,0 +1,51 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。xcopy 无匹配答 1，传出子目录的错误，/L 不改目标的只读位。
+
+--- a/programs/xcopy/xcopy.c
++++ b/programs/xcopy/xcopy.c
+@@ -60,6 +60,8 @@
+ 
+ 
+ /* Global variables */
++/* 微软 xcopy 退出码表。没有匹配的文件才是 1；/D 跳过和 /L 模拟也算找到。 */
++static BOOL found_file;
+ static ULONG filesCopied           = 0;              /* Number of files copied  */
+ static EXCLUDELIST *excludeList    = NULL;           /* Excluded strings list   */
+ static FILETIME dateRange;                           /* Date range to copy after*/
+@@ -400,6 +402,7 @@
+             WINE_TRACE("Skipping directory, . or .. (%s)\n", wine_dbgstr_w(finddata->cFileName));
+         } else {
+ 
++            found_file = TRUE;
+             /* Get the filename information */
+             lstrcpyW(copyFrom, srcstem);
+             if (flags & OPT_SHORTNAME) {
+@@ -566,7 +569,7 @@
+ 
+                 /* If allowing overwriting of read only files, remove any
+                    write protection                                       */
+-                if ((destAttribs & FILE_ATTRIBUTE_READONLY) &&
++                if (!(flags & (OPT_SIMULATE | OPT_NOCOPY)) && (destAttribs & FILE_ATTRIBUTE_READONLY) &&
+                     (flags & OPT_REPLACEREAD)) {
+                     SetFileAttributesW(copyTo, destAttribs & ~FILE_ATTRIBUTE_READONLY);
+                 }
+@@ -653,7 +656,8 @@
+                     lstrcatW(outputpath, L"\\");
+                 }
+ 
+-                XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags);
++                ret = XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags);
++                if (ret) break;
+             }
+ 
+             /* Find next one */
+@@ -1161,6 +1165,6 @@
+     } else if (!(flags & OPT_NOCOPY)) {
+         XCOPY_wprintf(XCOPY_LoadMessage(STRING_COPY), filesCopied);
+     }
+-    return rc;
+-
+-}
++    return rc == RC_OK && !found_file && !(flags & OPT_NOCOPY) ? RC_NOFILES : rc;
++
++}

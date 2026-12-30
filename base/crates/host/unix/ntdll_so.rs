@@ -205,14 +205,43 @@ mod core_foundation {
     /// `kCFStringNormalizationFormC`（`CFStringNormalizationForm`：D、KD、C、KC 依次是 0～3）
     pub const NORMALIZATION_FORM_C: CFIndex = 2;
 
-    #[link(name = "CoreFoundation", kind = "framework")]
+    // ADR 0235、0266。替身也给不换字的 unix 库用，到第一次合成再装框架。
+    // 独立编的替身只用标准库。照苹果 dlfcn.h 的 RTLD_LAZY、RTLD_LOCAL 和 CFString.h。
     extern "C" {
-        pub fn CFStringCreateMutable(allocator: *const c_void, most: CFIndex) -> *mut c_void;
-        pub fn CFStringAppendCharacters(string: *mut c_void, characters: *const u16, count: CFIndex);
-        pub fn CFStringNormalize(string: *mut c_void, form: CFIndex);
-        pub fn CFStringGetLength(string: *const c_void) -> CFIndex;
-        pub fn CFStringGetCharacters(string: *const c_void, range: CFRange, buffer: *mut u16);
-        pub fn CFRelease(object: *const c_void);
+        fn dlopen(path: *const std::ffi::c_char, mode: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
+    }
+
+    pub struct Api {
+        pub create: unsafe extern "C" fn(*const c_void, CFIndex) -> *mut c_void,
+        pub append: unsafe extern "C" fn(*mut c_void, *const u16, CFIndex),
+        pub normalize: unsafe extern "C" fn(*mut c_void, CFIndex),
+        pub length: unsafe extern "C" fn(*const c_void) -> CFIndex,
+        pub characters: unsafe extern "C" fn(*const c_void, CFRange, *mut u16),
+        pub release: unsafe extern "C" fn(*const c_void),
+    }
+
+    pub fn api() -> Option<&'static Api> {
+        static API: std::sync::OnceLock<Option<Api>> = std::sync::OnceLock::new();
+        API.get_or_init(|| {
+            const RTLD_LAZY: i32 = 1;
+            const RTLD_LOCAL: i32 = 4;
+            let path = c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+            // 安全：路径和符号都有结尾 0，框架不卸。函数签名照公开声明，缺一个就不调。
+            unsafe {
+                let lib = std::ptr::NonNull::new(dlopen(path.as_ptr(), RTLD_LAZY | RTLD_LOCAL))?;
+                let find = |name: &std::ffi::CStr| std::ptr::NonNull::new(dlsym(lib.as_ptr(), name.as_ptr()));
+                Some(Api {
+                    create: std::mem::transmute(find(c"CFStringCreateMutable")?.as_ptr()),
+                    append: std::mem::transmute(find(c"CFStringAppendCharacters")?.as_ptr()),
+                    normalize: std::mem::transmute(find(c"CFStringNormalize")?.as_ptr()),
+                    length: std::mem::transmute(find(c"CFStringGetLength")?.as_ptr()),
+                    characters: std::mem::transmute(find(c"CFStringGetCharacters")?.as_ptr()),
+                    release: std::mem::transmute(find(c"CFRelease")?.as_ptr()),
+                })
+            }
+        })
+        .as_ref()
     }
 }
 
@@ -220,18 +249,19 @@ mod core_foundation {
 /// （Wine 在 Mac 上也这样做，`ntdll_umbstowcs` 的 `compose_string`）。合不了（CoreFoundation 答空）就原样
 fn composed(units: &[u16]) -> Vec<u16> {
     use core_foundation::*;
+    let Some(cf) = api() else { return units.to_vec() };
     // 安全：CFStringCreateMutable 给的串用完就放掉；字数、缓冲区大小都照 CFStringGetLength
     unsafe {
-        let string = CFStringCreateMutable(std::ptr::null(), 0);
+        let string = (cf.create)(std::ptr::null(), 0);
         if string.is_null() {
             return units.to_vec();
         }
-        CFStringAppendCharacters(string, units.as_ptr(), units.len() as CFIndex);
-        CFStringNormalize(string, NORMALIZATION_FORM_C);
-        let length = CFStringGetLength(string);
+        (cf.append)(string, units.as_ptr(), units.len() as CFIndex);
+        (cf.normalize)(string, NORMALIZATION_FORM_C);
+        let length = (cf.length)(string);
         let mut out = vec![0u16; length.max(0) as usize];
-        CFStringGetCharacters(string, CFRange { location: 0, length }, out.as_mut_ptr());
-        CFRelease(string);
+        (cf.characters)(string, CFRange { location: 0, length }, out.as_mut_ptr());
+        (cf.release)(string);
         out
     }
 }
@@ -292,7 +322,13 @@ pub unsafe extern "C" fn ntdll_umbstowcs(src: *const u8, src_length: u32, dst: *
 /// # Safety
 /// `src` 有 `src_length` 个 16 位单位读得到，`dst` 有 `dst_length` 个字节写得了
 #[no_mangle]
-pub unsafe extern "C" fn ntdll_wcstoumbs(src: *const u16, src_length: u32, dst: *mut u8, dst_length: u32, strict: i32) -> i32 {
+pub unsafe extern "C" fn ntdll_wcstoumbs(
+    src: *const u16,
+    src_length: u32,
+    dst: *mut u8,
+    dst_length: u32,
+    strict: i32,
+) -> i32 {
     // 安全：见上
     let (src, dst) = unsafe { (units(src, src_length), units_mut(dst, dst_length)) };
     match strings::utf16_to_utf8(src, dst) {

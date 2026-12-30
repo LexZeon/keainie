@@ -1,0 +1,92 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 按 KLID 向底座装入键盘布局
+
+依据见 ADR 0338。只用底座的私有约定，不改默认运行时。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -33,30 +33,6 @@
+ WINE_DECLARE_DEBUG_CHANNEL(keyboard);
+ 
+ /***********************************************************************
+- *           get_locale_kbd_layout
+- */
+-static HKL get_locale_kbd_layout(void)
+-{
+-    ULONG_PTR layout;
+-
+-    /* FIXME:
+-     *
+-     * layout = main_key_tab[kbd_layout].lcid;
+-     *
+-     * Winword uses return value of GetKeyboardLayout as a codepage
+-     * to translate ANSI keyboard messages to unicode. But we have
+-     * a problem with it: for instance Polish keyboard layout is
+-     * identical to the US one, and therefore instead of the Polish
+-     * locale id we return the US one.
+-     */
+-
+-    layout = GetUserDefaultLCID();
+-    layout = MAKELONG( layout, layout );
+-    return (HKL)layout;
+-}
+-
+-
+-/***********************************************************************
+  *		keybd_event (USER32.@)
+  */
+ void WINAPI keybd_event( BYTE bVk, BYTE bScan,
+@@ -378,38 +354,20 @@
+  */
+ HKL WINAPI LoadKeyboardLayoutW( const WCHAR *name, UINT flags )
+ {
+-    WCHAR layout_path[MAX_PATH], value[5];
+-    LCID locale = GetUserDefaultLCID();
+-    DWORD id, value_size, tmp;
+-    HKEY hkey;
+-    HKL layout;
+-
+-    FIXME_(keyboard)( "name %s, flags %x, semi-stub!\n", debugstr_w( name ), flags );
+-
+-    tmp = wcstoul( name, NULL, 16 );
+-    if (HIWORD( tmp )) layout = UlongToHandle( tmp );
+-    else layout = UlongToHandle( MAKELONG( LOWORD( tmp ), LOWORD( tmp ) ) );
+-
+-    if (!((UINT_PTR)layout >> 28)) id = LOWORD( tmp );
+-    else id = HIWORD( layout ); /* IME or aliased layout */
+-
+-    wcscpy( layout_path, L"System\\CurrentControlSet\\Control\\Keyboard Layouts\\" );
+-    wcscat( layout_path, name );
+-
+-    if (!RegOpenKeyW( HKEY_LOCAL_MACHINE, layout_path, &hkey ))
+-    {
+-        value_size = sizeof(value);
+-        if (!RegGetValueW( hkey, NULL, L"Layout Id", RRF_RT_REG_SZ, NULL, (void *)&value, &value_size ))
+-            id = 0xf000 | (wcstoul( value, NULL, 16 ) & 0xfff);
+-
+-        RegCloseKey( hkey );
+-    }
+-
+-    layout = UlongToHandle( MAKELONG( locale, id ) );
+-    if ((flags & KLF_ACTIVATE) && NtUserActivateKeyboardLayout( layout, 0 )) return layout;
+-
+-    /* FIXME: semi-stub: returning default layout */
+-    return get_locale_kbd_layout();
++    unsigned int i, id = 0;
++
++    /* ADR 0338：只交 KLID，底座从 Mac 只读地取表。装入和激活分开，不切系统输入源。 */
++    if (!name) return 0;
++    for (i = 0; i < 8; i++)
++    {
++        WCHAR c = name[i];
++        if (c >= '0' && c <= '9') id = 16 * id + (c - '0');
++        else if (c >= 'a' && c <= 'f') id = 16 * id + (c - 'a' + 10);
++        else if (c >= 'A' && c <= 'F') id = 16 * id + (c - 'A' + 10);
++        else return 0;
++    }
++    if (name[i] || id > 0xffff) return 0;
++    return NtUserActivateKeyboardLayout( UlongToHandle(id), flags | 0x80000000u );
+ }
+ 
+ /***********************************************************************

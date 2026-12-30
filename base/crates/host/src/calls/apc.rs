@@ -101,19 +101,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 有排给这条线程的，这次系统调用答完、回程序以前把它们一个个跑完（跑的时候又排进来的也跑）；答有没有
     pub(super) fn run_apcs() -> bool {
-        let Some(me) = Thread::current() else { return false };
-        if me.apcs().is_empty() {
-            // 特殊队列由回程序前的挂起检查单独处理，不能顺便拿走后来的普通调用。
-            return me.has_special();
-        }
-        AFTER_CALL.set(AfterCall { apcs: true, ..AFTER_CALL.get() });
-        true
+        Self::alerted(true).is_err()
     }
 
-    /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就不等了，答 STATUS_USER_APC，回去以前跑它们。
-    /// 等的东西好没好都不看、超时是 0 也先跑（真 Windows 的 Window/apc_ready、apc_auto、apc_zero）
-    pub(super) fn alerted(alertable: bool) -> Option<Status> {
-        (alertable && Self::run_apcs()).then_some(Status::USER_APC)
+    /// Window/apc_ready、apc_auto、apc_zero：排着的先跑。文档「SetWaitableTimer」：没到点的记下何时要醒，
+    /// 哪怕这次等待没带那个计时器。没有完成例程的等待沿用原来的截止时间。
+    #[inline]
+    pub(super) fn alerted(alertable: bool) -> Result<Option<std::time::Instant>, Status> {
+        if !alertable {
+            return Ok(None);
+        }
+        let Some(me) = Thread::current() else { return Ok(None) };
+        let (ready, due) = me.apcs().check();
+        if ready {
+            AFTER_CALL.set(AfterCall { apcs: true, ..AFTER_CALL.get() });
+        }
+        if ready || me.has_special() {
+            Err(Status::USER_APC)
+        } else {
+            Ok(due)
+        }
     }
 
     /// 能被叫醒地睡（SleepEx 第二个参数是真）：排着的先跑，不管睡多久；睡着时排进来的叫得醒。
@@ -126,9 +133,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let key = Thread::current().map(|me| me.apcs().key());
         loop {
             let seen = wait::generation();
-            if let Some(status) = Self::alerted(true) {
-                return status;
-            }
+            let apc = match Self::alerted(true) {
+                Ok(due) => due,
+                Err(status) => return status,
+            };
             let Some(until) = until else {
                 std::thread::yield_now();
                 return Status::NO_YIELD_PERFORMED;
@@ -136,7 +144,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if std::time::Instant::now() >= until {
                 return Status::SUCCESS;
             }
-            wait::wait_for_change_on(seen, Some(until), key.as_slice());
+            wait::wait_for_change_on(seen, wait::earlier(Some(until), apc), key.as_slice());
         }
     }
 

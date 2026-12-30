@@ -1,0 +1,15 @@
+context=1 open=0 conversion=1/1/8
+open=1/1
+composition=1/1/2/21/34
+candidate=1/1/80/51/60/72
+set=1 8=0/ 10=0/ 20=0/ 80=0 100=0
+msg=010d w=0000 l=00000000
+msg=010f w=006e l=00000800 800=4/6e006900
+msg=0286 w=006e l=00000001
+msg=0286 w=0069 l=00000001
+msg=010e w=0000 l=00000000
+notify=complete/1 8=0/ 800=4/6e006900
+set=1 8=0/ 10=0/ 20=0/ 80=0 100=0
+notify=cancel/1 8=0/ 800=4/6e006900
+off=1/0
+restore=1/1

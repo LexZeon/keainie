@@ -1,0 +1,187 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：整类选择图像调色设置，清除单项后保留类别，接单位矩阵
+
+据微软 ImageAttributes::Reset、ClearColorMatrix、SetToIdentity 和 SetNoOp。
+见 docs/research/gdipadjust.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -560,6 +560,8 @@
+     BOOL gamma_enabled[ColorAdjustTypeCount];
+     REAL gamma[ColorAdjustTypeCount];
+     enum imageattr_noop noop[ColorAdjustTypeCount];
++    /* 微软 ImageAttributes::ClearColorMatrix、Reset：清掉最后一项也不恢复继承。 */
++    BOOL customized[ColorAdjustTypeCount];
+ };
+ 
+ struct GpFont{
+--- a/dlls/gdiplus/imageattributes.c
++++ b/dlls/gdiplus/imageattributes.c
+@@ -139,6 +139,7 @@
+     if(!imageattr || !is_valid_ColorAdjustType(type))
+         return InvalidParameter;
+ 
++    if (enableFlag) imageattr->customized[type] = TRUE;
+     imageattr->colorkeys[type].enabled = enableFlag;
+     imageattr->colorkeys[type].low = colorLow;
+     imageattr->colorkeys[type].high = colorHigh;
+@@ -173,6 +174,7 @@
+         imageattr->colormatrices[type].flags = flags;
+     }
+ 
++    if (enableFlag) imageattr->customized[type] = TRUE;
+     imageattr->colormatrices[type].enabled = enableFlag;
+ 
+     return Ok;
+@@ -214,6 +216,7 @@
+     if (!imageAttr || (enableFlag && gamma <= 0.0) || !is_valid_ColorAdjustType(type))
+         return InvalidParameter;
+ 
++    if (enableFlag) imageAttr->customized[type] = TRUE;
+     imageAttr->gamma_enabled[type] = enableFlag;
+     imageAttr->gamma[type] = gamma;
+ 
+@@ -294,6 +297,7 @@
+         imageAttr->colorremaptables[type].colormap = NULL;
+     }
+ 
++    if (enableFlag) imageAttr->customized[type] = TRUE;
+     imageAttr->colorremaptables[type].enabled = enableFlag;
+ 
+     return Ok;
+@@ -315,14 +319,16 @@
+ GpStatus WINGDIPAPI GdipSetImageAttributesToIdentity(GpImageAttributes *imageAttr,
+     ColorAdjustType type)
+ {
+-    static int calls;
+-
+     TRACE("(%p,%u)\n", imageAttr, type);
+ 
+-    if(!(calls++))
+-        FIXME("not implemented\n");
++    if (!imageAttr || !is_valid_ColorAdjustType(type))
++        return InvalidParameter;
+ 
+-    return NotImplemented;
++    /* 微软 ImageAttributes::SetToIdentity：本类使用单位矩阵。绘制时直接跳过矩阵运算，
++     * 保留同类的其他调整，也不能再取默认矩阵。 */
++    imageAttr->customized[type] = TRUE;
++    memset(&imageAttr->colormatrices[type], 0, sizeof(imageAttr->colormatrices[type]));
++    return Ok;
+ }
+ 
+ GpStatus WINGDIPAPI GdipResetImageAttributes(GpImageAttributes *imageAttr,
+@@ -338,6 +344,7 @@
+     GdipSetImageAttributesRemapTable(imageAttr, type, FALSE, 0, NULL);
+     GdipSetImageAttributesGamma(imageAttr, type, FALSE, 0.0);
+     imageAttr->noop[type] = IMAGEATTR_NOOP_UNDEFINED;
++    imageAttr->customized[type] = FALSE;
+ 
+     return Ok;
+ }
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -960,26 +960,24 @@
+     UINT x, y;
+     INT i;
+ 
+-    if ((attributes->noop[type] == IMAGEATTR_NOOP_UNDEFINED &&
+-            attributes->noop[ColorAdjustTypeDefault] == IMAGEATTR_NOOP_SET) ||
+-            (attributes->noop[type] == IMAGEATTR_NOOP_SET))
++    /* 微软 ImageAttributes::Reset、ClearColorMatrix：一次选整套调色设置。
++     * SetNoOp 仅暂停，ClearNoOp 后原有设置仍在。探测像素格式时也要选同一套。 */
++    if (attributes->noop[type] == IMAGEATTR_NOOP_SET ||
++        (!attributes->customized[type] && attributes->noop[type] == IMAGEATTR_NOOP_UNDEFINED &&
++         attributes->noop[ColorAdjustTypeDefault] == IMAGEATTR_NOOP_SET))
+         return fmt;
+ 
+-    if (attributes->colorkeys[type].enabled ||
+-        attributes->colorkeys[ColorAdjustTypeDefault].enabled)
++    if (!attributes->customized[type]) type = ColorAdjustTypeDefault;
++
++    if (attributes->colorkeys[type].enabled)
+     {
+-        const struct color_key *key;
++        const struct color_key *key = &attributes->colorkeys[type];
+         BYTE min_blue, min_green, min_red;
+         BYTE max_blue, max_green, max_red;
+ 
+         if (!data || fmt != PixelFormat32bppARGB)
+             return PixelFormat32bppARGB;
+ 
+-        if (attributes->colorkeys[type].enabled)
+-            key = &attributes->colorkeys[type];
+-        else
+-            key = &attributes->colorkeys[ColorAdjustTypeDefault];
+-
+         min_blue = key->low&0xff;
+         min_green = (key->low>>8)&0xff;
+         min_red = (key->low>>16)&0xff;
+@@ -1003,18 +1001,12 @@
+             }
+     }
+ 
+-    if (attributes->colorremaptables[type].enabled ||
+-        attributes->colorremaptables[ColorAdjustTypeDefault].enabled)
++    if (attributes->colorremaptables[type].enabled)
+     {
+-        const struct color_remap_table *table;
++        const struct color_remap_table *table = &attributes->colorremaptables[type];
+ 
+         if (!data || fmt != PixelFormat32bppARGB)
+             return PixelFormat32bppARGB;
+-
+-        if (attributes->colorremaptables[type].enabled)
+-            table = &attributes->colorremaptables[type];
+-        else
+-            table = &attributes->colorremaptables[ColorAdjustTypeDefault];
+ 
+         for (y=0; y<height; y++)
+             for (x=0; x<width; x++)
+@@ -1032,21 +1024,15 @@
+             }
+     }
+ 
+-    if (attributes->colormatrices[type].enabled ||
+-        attributes->colormatrices[ColorAdjustTypeDefault].enabled)
++    if (attributes->colormatrices[type].enabled)
+     {
+-        const struct color_matrix *colormatrices;
++        const struct color_matrix *colormatrices = &attributes->colormatrices[type];
+         int color_matrix[5][5];
+         int gray_matrix[5][5];
+         BOOL identity;
+ 
+         if (!data || fmt != PixelFormat32bppARGB)
+             return PixelFormat32bppARGB;
+-
+-        if (attributes->colormatrices[type].enabled)
+-            colormatrices = &attributes->colormatrices[type];
+-        else
+-            colormatrices = &attributes->colormatrices[ColorAdjustTypeDefault];
+ 
+         identity = round_color_matrix(&colormatrices->colormatrix, color_matrix);
+ 
+@@ -1076,19 +1062,13 @@
+         }
+     }
+ 
+-    if (attributes->gamma_enabled[type] ||
+-        attributes->gamma_enabled[ColorAdjustTypeDefault])
++    if (attributes->gamma_enabled[type])
+     {
+-        REAL gamma;
++        REAL gamma = attributes->gamma[type];
+ 
+         if (!data || fmt != PixelFormat32bppARGB)
+             return PixelFormat32bppARGB;
+ 
+-        if (attributes->gamma_enabled[type])
+-            gamma = attributes->gamma[type];
+-        else
+-            gamma = attributes->gamma[ColorAdjustTypeDefault];
+-
+         for (y=0; y<height; y++)
+             for (x=0; x<width; x++)
+             {

@@ -3,7 +3,7 @@
 # 从源码编底座运行时要的几个外面的库：base/deps.sh <源码包放哪> <装到哪>
 # 借来的 Wine 只有三处要外面的库：bcrypt、crypt32、secur32 要 GnuTLS（它又要 nettle、hogweed、gmp），dwrite 要 FreeType，
 # winebus（手柄）要 SDL2。别人编好的那份为了它们带着 21 个库，多出来的 15 个是可选的功能（压缩、国际化域名、PKCS#11、翻译……），
-# 借来的 Wine 一样也用不到，这里都关掉，只剩 6 个。
+# 借来的 Wine 一样也用不到，这里都关掉，只剩 6 个动态库。libtasn1 和 libpng 静态并入，七份源码都保留。
 # 每个包钉死版本和 sha256，从官方的地方下；许可证原文一起装到 <装到哪>/licenses，源码地址写进 <装到哪>/SOURCE.txt。
 set -euo pipefail
 trap 'echo "deps.sh 停在第 $LINENO 行"' ERR
@@ -34,6 +34,8 @@ fetch() { # 名-版本 后缀 sha256 地址…：头一个下得到、摘要对�
         done
     fi
     [ "$(shasum -a 256 "$tars/$file" | cut -d' ' -f1)" = "$sum" ] || { echo "$file 的摘要不对"; exit 1; }
+    # 下载重试的残片不交给上传作业。镜像和首选地址必须对应同一份源码。
+    rm -f "$tars/$file.part"
     tar -xf "$tars/$file" -C "$work"
     echo "${name}：${1}（sha256 ${sum}）" >> "$to/SOURCE.txt"
 }
@@ -95,7 +97,9 @@ for lib in libgmp libnettle libhogweed libgnutls libfreetype libSDL2-2.0; do
     name=$(basename "$(otool -D "$real" | tail -1)")
     cp "$real" "$to/lib/$name"
 done
-for file in "$to"/lib/*.dylib; do
+# 按 pack.sh 和 SONAME 逐个核对，避免版本升级后装进包的名字和运行时找的不同。
+for file in "$to"/lib/{libgmp.10,libnettle.9,libhogweed.7,libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib; do
+    [ -s "$file" ] || { echo "缺 $file"; exit 1; }
     install_name_tool -id "@loader_path/$(basename "$file")" "$file" 2> /dev/null
     # 照第二行起的每一条看，里头也有它自己：先改名，再改别人的
     otool -L "$file" | awk -v root="$root/" 'index($1, root) == 1 { print $1 }' | while read -r dep; do
@@ -107,6 +111,9 @@ for file in "$to"/lib/*.dylib; do
     # 除了旁边的和系统的，谁也不许再要
     strange=$(otool -L "$file" | awk 'NR > 1 && $1 !~ "^(@loader_path/|/usr/lib/|/System/)" { print $1 }')
     [ -z "$strange" ] || { echo "$(basename "$file") 连着外面的库：$strange"; exit 1; }
+    while read -r dep; do
+        [ -s "$to/lib/$dep" ] || { echo "$file 还要 $dep"; exit 1; }
+    done < <(otool -L "$file" | awk '$1 ~ /^@loader_path\// { sub(/^@loader_path\//, "", $1); print $1 }')
     [[ $(otool -hv "$file") = *TWOLEVEL* ]] || { echo "$(basename "$file") 链成了扁平名字空间，自己的函数会被别的库里同名的顶掉"; exit 1; }
 done
 
@@ -118,8 +125,9 @@ codesign --force --sign - "$work/deps-check" 2> /dev/null
 cp "$work"/gmp-6.3.0/COPYING.LESSERv3 "$to/licenses/gmp-LGPL-3.0.txt"
 cp "$work"/gmp-6.3.0/COPYINGv3 "$to/licenses/GPL-3.0.txt"
 cp "$work"/nettle-4.0/COPYING.LESSERv3 "$to/licenses/nettle-LGPL-3.0.txt"
-cp "$work"/gnutls-3.8.14/COPYING.LESSERv2 "$to/licenses/gnutls-LGPL-2.1.txt"
-cp "$work"/libtasn1-4.21.0/COPYING.LESSERv2 "$to/licenses/libtasn1-LGPL-2.1.txt"
+# 这两个版本带的原文完全一样。以后若有变化，先更新清单再分开装。
+cmp "$work"/gnutls-3.8.14/COPYING.LESSERv2 "$work"/libtasn1-4.21.0/COPYING.LESSERv2
+cp "$work"/gnutls-3.8.14/COPYING.LESSERv2 "$to/licenses/gnutls-libtasn1-LGPL-2.1.txt"
 cp "$work"/libpng-1.6.59/LICENSE "$to/licenses/libpng.txt"
 cp "$work"/freetype-2.15.0/docs/FTL.TXT "$to/licenses/freetype-FTL.txt"
 cp "$work"/SDL2-2.32.10/LICENSE.txt "$to/licenses/SDL2-Zlib.txt"

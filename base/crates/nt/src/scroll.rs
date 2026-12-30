@@ -131,9 +131,10 @@ pub fn size_ok(size: u32) -> bool {
 }
 
 impl Bar {
-    /// 位置最大能到哪：max - 页 + 1，页是 0 的当 1
+    /// 微软 SetScrollInfo、SCROLLINFO：页是 UINT，位置是 int。先在无符号数里
+    /// 扣掉一格，再算最后一页的位置。跨零的范围能放下大于 i32::MAX 的页。
     fn top(&self) -> i32 {
-        self.max.saturating_sub(self.page.max(1) as i32 - 1).max(self.min)
+        (i64::from(self.max) - i64::from(self.page.saturating_sub(1))).max(i64::from(self.min)) as i32
     }
 
     /// SetScrollInfo 的那一份：答设完以后的位置（带 SIF_RETURNPREV 的答以前的）
@@ -193,9 +194,9 @@ impl Bar {
         let size = if self.page == 0 {
             ARROW
         } else {
-            rounded(i64::from(track), i64::from(self.page), range).max(LEAST_THUMB)
+            (rounded(i64::from(track), i64::from(self.page), range) as i32).max(LEAST_THUMB)
         };
-        let start = arrow + rounded(i64::from(track - size), self.offset(), self.span());
+        let start = arrow + rounded(i64::from(track - size), self.offset(), self.span()) as i32;
         Layout { length, arrow, start, end: start + size }
     }
 
@@ -211,10 +212,18 @@ impl Bar {
 
     /// 滑块从 `layout` 那里拖了 `moved` 个像素，位置该是多少（`ba_drag`：从 30 拖 20、40 个像素是 42、54）
     pub fn dragged(&self, layout: &Layout, moved: i32) -> i32 {
-        let room = layout.room();
-        let at = (layout.start - layout.arrow + moved).clamp(0, room.max(0));
-        let offset = if room <= 0 { 0 } else { rounded(i64::from(at), self.span(), i64::from(room)) };
-        self.min.saturating_add(offset)
+        // Window/ba_v_thumb_click：原地按下松开仍是原位置。长文档里一格像素
+        // 对应许多位置，把没动过的滑块从像素倒算一次就会跳行。
+        if moved == 0 {
+            return self.pos;
+        }
+        let room = i64::from(layout.room());
+        if room <= 0 {
+            return self.min;
+        }
+        // SCROLLINFO 的 nMin、nMax 都有符号，两者的差却不一定放得进 i32。
+        let at = (i64::from(layout.start - layout.arrow) + i64::from(moved)).clamp(0, room);
+        (i64::from(self.min) + rounded(at, self.span(), room)) as i32
     }
 
     /// `part` 能不能按：两头都禁用的整条不能按；只禁用一头的只有那个箭头不能按（`ba_disabled_*`）
@@ -254,7 +263,7 @@ impl Bar {
 }
 
 /// a 乘 b 除以 c，四舍五入（文档「MulDiv」：c 是 0 的答 -1）
-fn rounded(a: i64, b: i64, c: i64) -> i32 {
+fn rounded(a: i64, b: i64, c: i64) -> i64 {
     if c == 0 {
         return -1;
     }
@@ -265,7 +274,7 @@ fn rounded(a: i64, b: i64, c: i64) -> i32 {
     } else {
         product - half * i128::from(c.signum())
     };
-    (up / i128::from(c)) as i32
+    (up / i128::from(c)) as i64
 }
 
 /// 箭头按钮、页是 0 时的滑块多长（SM_CYVSCROLL、SM_CXHSCROLL、SM_CYVTHUMB、SM_CXHTHUMB 都是 17，`ba_metrics`）
@@ -415,6 +424,60 @@ mod tests {
             Layout { length: 204, arrow: 17, start: 16, end: 186 },
             "用不着的（`ba_noscroll`）"
         );
+    }
+
+    /// 微软 SCROLLINFO、SetScrollInfo：页是 UINT。最后一页从 max - (page - 1) 开始。
+    #[test]
+    fn large_pages_keep_the_last_position_in_range() {
+        let mut bar = Bar::default();
+        for (min, max, page, last) in [
+            (0, i32::MAX, 0x8000_0000, 0),
+            (i32::MIN, -1, 0x8000_0000, i32::MIN),
+            (i32::MIN, i32::MAX, 0x8000_0001, -1),
+            (i32::MIN, i32::MAX, u32::MAX, i32::MIN + 1),
+            (-100, i32::MAX, 0, i32::MAX),
+        ] {
+            assert_eq!(bar.set(&all(min, max, page, max)), last);
+            assert_eq!((bar.track, bar.page, bar.needed()), (last, page, last > min));
+            assert_eq!(bar.layout(204).end, if last > min { 187 } else { 186 });
+        }
+    }
+
+    /// Window/ba_v_thumb_click：只按住再松开，不从同一像素代表的一批行中另选一行。
+    #[test]
+    fn clicking_a_thumb_keeps_the_exact_position() {
+        let mut bar = Bar::default();
+        for pos in [1, 765432, 999999, 1999950] {
+            bar.set(&all(0, 2000000, 50, pos));
+            let layout = bar.layout(240);
+            assert_eq!(bar.dragged(&layout, 0), pos);
+            assert!(bar.dragged(&layout, -1) <= pos && bar.dragged(&layout, 1) >= pos);
+        }
+    }
+
+    /// 真机 Window/ba_drag 的两头和中间，按 SCROLLINFO 的有符号位置扩大范围。
+    #[test]
+    fn dragging_across_zero_does_not_wrap() {
+        let mut bar = Bar::default();
+        bar.set(&all(i32::MIN, i32::MAX, 1, i32::MIN));
+        let layout = bar.layout(204);
+        assert_eq!(bar.dragged(&layout, 81), 0);
+        assert_eq!(bar.dragged(&layout, 162), i32::MAX);
+        for page in [0, 1, 65537, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
+            bar.set(&all(i32::MIN, i32::MAX, page, 0));
+            let layout = bar.layout(1024);
+            if layout.room() > 0 {
+                let mut previous = bar.min;
+                for delta in -1024..=1024 {
+                    let pos = bar.dragged(&layout, delta);
+                    assert!((previous..=bar.top()).contains(&pos));
+                    previous = pos;
+                }
+                assert_eq!(previous, bar.top());
+                assert_eq!(bar.dragged(&layout, i32::MIN), bar.min);
+                assert_eq!(bar.dragged(&layout, i32::MAX), bar.top());
+            }
+        }
     }
 
     /// 拖滑块（`Window/ba_drag*`）：从 30 往下 20、40、50、30 个像素，过头的停在两头

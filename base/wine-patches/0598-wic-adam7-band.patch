@@ -1,0 +1,152 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 隔行 PNG 倒读向前留整行，窄长条按列缓存
+
+依据和复测见 docs/research/wicpan.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -47,5 +47,6 @@
+     BOOL failed, adam7;
+     BYTE *band;
+-    UINT band_y, band_height;
++    UINT band_capacity;
++    WICRect band_rect;
+     BYTE *color_profile;
+     DWORD color_profile_len;
+@@ -481,23 +482,67 @@
+ }
+ 
+-/* CommonDecoderFrame::CopyPixels 已核对矩形、目标行距和末行大小。
+- * 整图和缓存的行距相同，裁剪到字节中间时不能走通用的整字节复制。 */
+-static HRESULT png_copy_rect(struct png_decoder *png, const BYTE *src, UINT height,
+-                             WICRect rect, UINT stride, UINT size, BYTE *buffer)
++/* PNG 每行单独补到字节。初始化已核整行的位数，选区不会更宽。 */
++static UINT png_line_bytes(UINT width, UINT bpp)
+ {
+-    UINT y, bpp = png->decoder_frame.bpp;
+-    if (bpp >= 8)
+-        return copy_pixels(bpp, src, png->decoder_frame.width, height, png->stride, &rect, stride, size, buffer);
+-    for (y = 0; y < rect.Height; ++y)
+-        png_packed_row(buffer + y * stride, src + (rect.Y + y) * png->stride, rect.X * bpp, rect.Width * bpp);
+-    return S_OK;
++    return (width * bpp + 7) / 8;
+ }
+ 
+-static HRESULT png_copy_band(struct png_decoder *png, WICRect rect, UINT stride, UINT size, BYTE *buffer)
++/* WIC CopyPixels 允许从任意位置取矩形。Adam7 的七遍都要读完才能交图，
++ * 保留一块至多 16 MiB 的像素。整行能放下时，向上越界就改从请求末行往前留。
++ * 请求太高时只留所取的列，沿横移方向每行最多多拼 64 字节，避免为了一个点
++ * 展开几千列低位深图。行数、列数都先按整字节的预算算。 */
++static BOOL png_prepare_band(struct png_decoder *png, const WICRect *rect, WICRect *band)
+ {
+-    rect.Y -= png->band_y;
+-    return png_copy_rect(png, png->band, png->band_height, rect, stride, size, buffer);
++    const UINT limit = 16u * 1024 * 1024;
++    UINT lines = limit / png->stride, bpp = png->decoder_frame.bpp, bytes;
++
++    *band = *rect;
++    if (rect->Height <= lines)
++    {
++        band->X = 0;
++        band->Width = png->decoder_frame.width;
++        if (rect->Y < png->band_rect.Y)
++            band->Y = max(0, rect->Y + rect->Height - (INT)lines);
++        band->Height = min(lines, png->decoder_frame.height - band->Y);
++    }
++    else
++    {
++        /* 连整行都装不下，按每行能分到的完整字节数反推列数，必小于原图宽。 */
++        UINT columns = (limit / rect->Height) * 8 / bpp;
++        if (rect->Width > columns) return FALSE;
++        band->Width = min(columns, rect->Width + 64 * 8 / bpp);
++        if (rect->X < png->band_rect.X)
++            band->X = max(0, rect->X + rect->Width - band->Width);
++        else
++            band->X = min(rect->X, png->decoder_frame.width - band->Width);
++    }
++
++    /* 旧像素不再用，增长前先释放，不同时保留两块。 */
++    bytes = png_line_bytes(band->Width, bpp) * band->Height;
++    if (bytes > png->band_capacity)
++    {
++        free(png->band);
++        png->band = malloc(bytes);
++        png->band_capacity = png->band ? bytes : 0;
++    }
++    return png->band != NULL;
+ }
+ 
++/* CommonDecoderFrame::CopyPixels 已核对矩形、目标行距和末行大小。
++ * 先换成缓存内的坐标，低位深的首列从这一块的高位起算。 */
++static HRESULT png_copy_rect(UINT bpp, const BYTE *src, WICRect area, WICRect rect,
++                             UINT stride, UINT size, BYTE *buffer)
++{
++    UINT y, pitch = png_line_bytes(area.Width, bpp);
++
++    rect.X -= area.X;
++    rect.Y -= area.Y;
++    if (bpp >= 8)
++        return copy_pixels(bpp, src, area.Width, area.Height, pitch, &rect, stride, size, buffer);
++    for (y = 0; y < rect.Height; ++y)
++        png_packed_row(buffer + y * stride, src + (rect.Y + y) * pitch, rect.X * bpp, rect.Width * bpp);
++    return S_OK;
++}
++
+ static HRESULT CDECL png_decoder_copy_pixels(struct decoder *iface, UINT frame,
+     const WICRect *prc, UINT stride, UINT buffersize, BYTE *buffer)
+@@ -509,7 +554,8 @@
+         UINT bpp = This->decoder_frame.bpp, pixel = bpp / 8;
+         if (This->failed) return WINCODEC_ERR_BADIMAGE;
+-        if (This->adam7 && prc->Y >= This->band_y &&
+-            prc->Y + prc->Height <= This->band_y + This->band_height)
+-            return png_copy_band(This, *prc, stride, buffersize, buffer);
++        if (This->adam7 && prc->X >= This->band_rect.X && prc->Y >= This->band_rect.Y &&
++            prc->X + prc->Width <= This->band_rect.X + This->band_rect.Width &&
++            prc->Y + prc->Height <= This->band_rect.Y + This->band_rect.Height)
++            return png_copy_rect(bpp, This->band, This->band_rect, *prc, stride, buffersize, buffer);
+         if (prc->Y < This->next_row)
+         {
+@@ -550,21 +596,15 @@
+         if (This->adam7)
+         {
+-            /* WIC 转换器分批取行。顺带留最多 16 MiB 的整行，七遍读完才公布。
+-             * 超过预算或分配失败时直接拼到调用者的矩形。 */
+-            UINT lines = (16u * 1024 * 1024) / This->stride;
+-            This->band_height = 0;
+-            if (prc->Height <= lines)
++            WICRect band;
++            BOOL cache = png_prepare_band(This, prc, &band);
++
++            /* 先撤下旧矩形，七遍全读完才公布新矩形。超预算或分配失败直接拼到目标。 */
++            memset(&This->band_rect, 0, sizeof(This->band_rect));
++            if (cache)
+             {
+-                if (!This->band) This->band = malloc(lines * This->stride);
+-                if (This->band)
+-                {
+-                    WICRect band = {0, prc->Y, This->decoder_frame.width,
+-                                    min(lines, This->decoder_frame.height - prc->Y)};
+-                    png_read_adam7(This, &band, This->stride, This->band);
+-                    This->band_y = band.Y;
+-                    This->band_height = band.Height;
+-                    This->failed = FALSE;
+-                    return png_copy_band(This, *prc, stride, buffersize, buffer);
+-                }
++                png_read_adam7(This, &band, png_line_bytes(band.Width, bpp), This->band);
++                This->band_rect = band;
++                This->failed = FALSE;
++                return png_copy_rect(bpp, This->band, band, *prc, stride, buffersize, buffer);
+             }
+             png_read_adam7(This, prc, stride, buffer);
+@@ -591,5 +631,7 @@
+         return S_OK;
+     }
+-    return png_copy_rect(This, This->image_bits, This->decoder_frame.height, *prc, stride, buffersize, buffer);
++    return png_copy_rect(This->decoder_frame.bpp, This->image_bits,
++                         (WICRect){0, 0, This->decoder_frame.width, This->decoder_frame.height},
++                         *prc, stride, buffersize, buffer);
+ }
+ 

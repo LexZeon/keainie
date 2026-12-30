@@ -1,0 +1,71 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn SHRegSetPath，shlwapi 从 shcore 导入，题 stubshell.c（B209）。
+
+--- a/dlls/shcore/Makefile.in
++++ b/dlls/shcore/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = shcore.dll
+ IMPORTLIB = shcore
+-IMPORTS   = advapi32
++IMPORTS   = advapi32 kernelbase
+ DELAYIMPORTS = user32 ole32 win32u
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+--- a/dlls/shcore/main.c
++++ b/dlls/shcore/main.c
+@@ -2383,12 +2383,21 @@
+  */
+ DWORD WINAPI SHRegSetPathA(HKEY hkey, const char *subkey, const char *value, const char *path, DWORD flags)
+ {
+-    FIXME("%p, %s, %s, %s, %#lx - semi-stub\n", hkey, debugstr_a(subkey),
+-            debugstr_a(value), debugstr_a(path), flags);
+-
+-    /* FIXME: PathUnExpandEnvStringsA() */
+-
+-    return SHSetValueA(hkey, subkey, value, REG_SZ, path, lstrlenA(path));
++    /* 微软 SHRegSetPathA：只写已有子键，替换了环境变量才用 REG_EXPAND_SZ。 */
++    char compact[MAX_PATH];
++    DWORD type = REG_SZ, ret;
++    HKEY key = hkey;
++
++    if (!path) return ERROR_INVALID_PARAMETER;
++    if (subkey && *subkey && (ret = RegOpenKeyExA(hkey, subkey, 0, KEY_SET_VALUE, &key))) return ret;
++    if (PathUnExpandEnvStringsA(path, compact, ARRAY_SIZE(compact)))
++    {
++        path = compact;
++        type = REG_EXPAND_SZ;
++    }
++    ret = RegSetValueExA(key, value, 0, type, (const BYTE *)path, (lstrlenA(path) + 1) * sizeof(*path));
++    if (key != hkey) RegCloseKey(key);
++    return ret;
+ }
+ 
+ /*************************************************************************
+@@ -2396,12 +2405,21 @@
+  */
+ DWORD WINAPI SHRegSetPathW(HKEY hkey, const WCHAR *subkey, const WCHAR *value, const WCHAR *path, DWORD flags)
+ {
+-    FIXME("%p, %s, %s, %s, %#lx semi-stub\n", hkey, debugstr_w(subkey),
+-            debugstr_w(value), debugstr_w(path), flags);
+-
+-    /* FIXME: PathUnExpandEnvStringsW(); */
+-
+-    return SHSetValueW(hkey, subkey, value, REG_SZ, path, lstrlenW(path));
++    /* 微软 SHRegSetPathW：只写已有子键，替换了环境变量才用 REG_EXPAND_SZ。 */
++    WCHAR compact[MAX_PATH];
++    DWORD type = REG_SZ, ret;
++    HKEY key = hkey;
++
++    if (!path) return ERROR_INVALID_PARAMETER;
++    if (subkey && *subkey && (ret = RegOpenKeyExW(hkey, subkey, 0, KEY_SET_VALUE, &key))) return ret;
++    if (PathUnExpandEnvStringsW(path, compact, ARRAY_SIZE(compact)))
++    {
++        path = compact;
++        type = REG_EXPAND_SZ;
++    }
++    ret = RegSetValueExW(key, value, 0, type, (const BYTE *)path, (lstrlenW(path) + 1) * sizeof(*path));
++    if (key != hkey) RegCloseKey(key);
++    return ret;
+ }
+ 
+ /*************************************************************************

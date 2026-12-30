@@ -6,16 +6,16 @@
 [上轮末尾的两处失败](d2deffects.md)。ICC 按 ICC.1:2010 第 7 至 10 章。
 公开接口按 Microsoft Learn 的 Color management effect、ID2D1ColorContext1、
 DXGI_COLOR_SPACE_TYPE、D2D1_BUFFER_PRECISION、IsBufferPrecisionSupported 和
-Controlling precision and numerical clamping。离线工作，没有联网复核。本轮的新题还没有 Windows 答案。
+Controlling precision and numerical clamping。离线工作，没有联网复核。第四轮记录写下时还没有这份 Windows 答案，后来收到的[答卷](../../tools/nt-answers/d2dcolor2/windows-2025.tsv)见下文第五轮。
 
 **目前测到**两种位数的属性、格式选择、表的复用和着色器编译。硬件和 WARP 都没建成设备，
 没有测到新效果的 EndDraw、像素或 1080p 耗时。没有复测原先退出的软件。
 
 ## 怎样问真 Windows
 
-本工作区的 `target-cx/color/windows-d2dcolor2.zip` 解到空文件夹，运行 `d2dcolor2.cmd`，
+当时把本地生成的 `target-cx/color/windows-d2dcolor2.zip` 解到空文件夹，运行 `d2dcolor2.cmd`，
 回传目录里的 `d2dcolor2-*.tsv`，空文件和没到 END 的也留着。包里只有两种位数的题、基准和批处理。
-[批处理](../../tools/nt-answers/d2dcolor2.cmd) 每个来源单开进程，遇到异常继续下一段。
+包内批处理按[题目](../../tools/nt-answers/d2dcolor2.c)的来源分进程运行，遇到异常继续下一段。
 坏配置分别跟 sRGB 配对，输入输出各问一次。基准另运行 `d2dcolorspeed-64.exe` 和 `d2dcolorspeed-32.exe`。
 从源码编时，在 tools/nt-answers 里用 MinGW-w64，32 位把前缀换成 i686、输出名的 64 换成 32。
 

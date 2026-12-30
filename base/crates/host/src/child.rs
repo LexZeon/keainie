@@ -57,7 +57,7 @@ pub struct Launch {
     /// 父进程在 STARTUPINFO 里填的，原样给
     pub startup: Startup,
     /// 标准输入、输出、错误三个句柄的号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些），照 [`base_nt::console::Standards`]
-    /// 定好的：[`base_nt::console::ITS_CONSOLE`] 是它的控制台，底座上就是 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
+    /// 定好的：[`base_nt::console::ITS_CONSOLE`] 由子进程按控制台类型补上（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
     /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
     pub console: u64,
@@ -223,7 +223,7 @@ pub fn receive(from: &mut impl Read) -> std::io::Result<Option<(u8, Vec<u8>)>> {
     }
     let len = u32::from_le_bytes(head[1..].try_into().unwrap_or_default()) as usize;
     if len > MOST {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "消息太长"));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, crate::texts::say!("base.message.long")));
     }
     let mut body = vec![0u8; len];
     from.read_exact(&mut body)?;
@@ -394,6 +394,8 @@ fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static 
 
 /// 开另一个底座进程时，它的 Mac 环境变量里哪些和自己的不一样
 pub(crate) fn settle_environment(command: &mut std::process::Command) {
+    // ADR 0320：父进程给的环境块已经定好，另开的系统程序也不用管理器给首进程的设置。
+    command.env_remove(crate::configured::CONFIGURED);
     for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
         match value {
             Some(value) => command.env(name, value),
@@ -421,21 +423,26 @@ struct NotStarted {
     never_ran: bool,
 }
 
-/// 拿 `executable` 开一个底座跑 `programs`（ntdll.dll、程序），等它装好
-fn begin(
-    executable: &Path,
-    programs: [&Path; 2],
-    launch: &Launch,
-    inherited: &[BorrowedFd],
-) -> Result<Started, NotStarted> {
-    let failed = |status| NotStarted { status, never_ran: false };
-    let (mut parent, child_end) = UnixStream::pair().map_err(|_| failed(Status::INSUFFICIENT_RESOURCES))?;
-    let mut command = std::process::Command::new(executable);
-    command.arg("--child").args(programs);
-    settle_environment(&mut command);
-    // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
-    let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
-    moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));
+/// ADR 0211、0399。通道和继承的句柄连续摆在 3 号起，最后才放在途锁。另开的服务管理器只有最后一项。
+/// 父进程这份打开留到 spawn 回来，失败也随它放掉。没有共享表的单进程退路仍用原来的命令行。
+pub(crate) fn spawn(command: std::process::Command, moves: Vec<(i32, i32)>) -> io::Result<std::process::Child> {
+    let pending = crate::shared::already_open().map(|table| table.pending_child()).transpose()?;
+    spawn_with(command, moves, pending)
+}
+
+fn spawn_with(
+    mut command: std::process::Command,
+    mut moves: Vec<(i32, i32)>,
+    pending: Option<std::fs::File>,
+) -> io::Result<std::process::Child> {
+    command.env_remove(crate::shared::arrival::FLAG);
+    if let Some(file) = &pending {
+        command.env(crate::shared::arrival::FLAG, "1");
+        moves.push((file.as_raw_fd(), CHANNEL_FD + moves.len() as i32));
+    }
+    if moves.is_empty() {
+        return command.spawn();
+    }
     let above = moves.iter().map(|&(from, to)| from.max(to)).max().unwrap_or(CHANNEL_FD) + 1;
     let mut temporary = vec![0; moves.len()];
     // 安全：fork 以后、exec 以前只调 fcntl、dup2（异步信号安全），不分配内存（两个表在 fork 以前就备好了）。
@@ -457,8 +464,30 @@ fn begin(
             Ok(())
         });
     }
+    command.spawn()
+}
+
+/// 拿 `executable` 开一个底座跑 `programs`（ntdll.dll、程序），等它装好
+fn begin(
+    executable: &Path,
+    programs: [&Path; 2],
+    launch: &Launch,
+    inherited: &[BorrowedFd],
+) -> Result<Started, NotStarted> {
+    let failed = |status| NotStarted { status, never_ran: false };
+    let (mut parent, child_end) = UnixStream::pair().map_err(|_| failed(Status::INSUFFICIENT_RESOURCES))?;
+    let mut command = std::process::Command::new(executable);
+    command.arg("--child").args(programs);
+    settle_environment(&mut command);
+    // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
+    let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
+    moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));
+    // ADR 0356：孩子报到后，父程序才开的第一扇窗口也算。先留给它认亲的记号。
+    if let Some(table) = crate::shared::already_open() {
+        table.before_child(std::process::id());
+    }
     let mut process =
-        command.spawn().map_err(|_| NotStarted { status: Status::INSUFFICIENT_RESOURCES, never_ran: true })?;
+        spawn(command, moves).map_err(|_| NotStarted { status: Status::INSUFFICIENT_RESOURCES, never_ran: true })?;
     drop(child_end);
     let mut fail = |why: NotStarted| {
         let _ = process.kill();
@@ -637,7 +666,8 @@ pub fn take_channel() -> std::io::Result<(Launch, Vec<OwnedFd>)> {
         Some((START, body)) => Launch::decode(&body),
         _ => None,
     };
-    let launch = launch.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "没收到 START"))?;
+    let launch = launch
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, crate::texts::say!("base.child.start")))?;
     let fds = (FIRST_INHERITED_FD..).take(with_fds(&launch)).map(|fd| {
         // 安全：父进程在 exec 以前把它们放在这里，每个只拿一次；没开着的 fcntl 答 EBADF，不拿
         if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
@@ -690,6 +720,8 @@ pub fn status_of(error: &crate::load::Error) -> Status {
     match error {
         Error::Image(e) => base_nt::image::status_of(e.clone()),
         Error::Status(status) => *status,
+        // ADR 0318、0391：宿主账本故障，沿用同一环境记账失败的状态。
+        Error::Registry(_) => Status::REGISTRY_IO_FAILED,
         Error::File(_, e) if e.kind() == std::io::ErrorKind::NotFound => Status::OBJECT_NAME_NOT_FOUND,
         Error::File(..) => Status::ACCESS_DENIED,
         _ => Status::UNSUCCESSFUL,
@@ -744,6 +776,72 @@ pub(crate) fn last_words(code: u32, look: Look) -> [u8; 20] {
 mod tests {
     use super::*;
     use crate::carried::What;
+
+    // ADR 0399：真 exec 后再查。只在单独的验收家里运行，本进程没有进程号锁。
+    // 0 是服务入口，1 是只有通道，5 再带四份打开。用文件长度查每份都在原位。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "在沙盒外用临时家验跨进程的 fd 和在场锁"]
+    fn arrival_across_exec() -> io::Result<()> {
+        use crate::shared::{arrival, table_in, Shared};
+        let dir = std::env::temp_dir().join(format!("handoff-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let parent = Shared::open(&table_in(&dir))?;
+        for count in [0, 1, 5] {
+            let mut command = std::process::Command::new(std::env::current_exe()?);
+            command
+                .args(["--ignored", "--exact", "child::tests::arrival_received", "--test-threads=1"])
+                .env("KEAINIE_BASE_HOME", &dir)
+                .env("KEAINIE_TEST_FD_COUNT", count.to_string());
+            let files = (0..count)
+                .map(|i| {
+                    let file = std::fs::File::create_new(dir.join(format!("input-{count}-{i}")))?;
+                    file.set_len(i + 1)?;
+                    Ok(file)
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let moves = files.iter().rev().zip(CHANNEL_FD..).map(|(file, to)| (file.as_raw_fd(), to)).collect();
+            let mut child = spawn_with(command, moves, Some(parent.pending_child()?))?;
+            assert!(child.wait()?.success());
+            assert_eq!(std::fs::read(dir.join("received"))?, count.to_le_bytes());
+            std::fs::remove_file(dir.join("received"))?;
+            assert!(!arrival::busy(&dir, None)?);
+        }
+        let missing = std::process::Command::new(dir.join("missing"));
+        assert!(spawn_with(missing, Vec::new(), Some(parent.pending_child()?)).is_err());
+        assert!(!arrival::busy(&dir, None)?);
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "仅由 arrival_across_exec 调用"]
+    fn arrival_received() -> io::Result<()> {
+        use crate::shared::{arrival, shared, Present};
+        let Some(count) = std::env::var("KEAINIE_TEST_FD_COUNT").ok().and_then(|n| n.parse::<u64>().ok()) else {
+            return Ok(());
+        };
+        assert!(matches!(count, 0 | 1 | 5));
+        let dir = crate::run::base_folder().map_err(|_| io::ErrorKind::InvalidInput)?;
+        let fd = CHANNEL_FD + count as i32;
+        let reservation = arrival::take(fd)?.ok_or(io::ErrorKind::NotFound)?;
+        assert!(arrival::take(fd)?.is_none(), "再次启动不应再收");
+        // 安全：只查本次交来的描述符。
+        assert_eq!(unsafe { libc::fcntl(reservation.as_raw_fd(), libc::F_GETFD) }, libc::FD_CLOEXEC);
+        for i in 0..count {
+            let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // 安全：只询问文件长度，fstat 成功才读结果。
+            assert_eq!(unsafe { libc::fstat(CHANNEL_FD + i as i32, info.as_mut_ptr()) }, 0);
+            // 安全：上一句已确认填好。
+            assert_eq!(unsafe { info.assume_init() }.st_size as u64, count - i);
+        }
+        assert!(arrival::busy(&dir, None)?);
+        assert!(Present::at(&dir).everyone().is_empty());
+        shared().ok_or(io::ErrorKind::NotFound)?.here()?;
+        drop(reservation);
+        assert_eq!(Present::at(&dir).everyone(), [std::process::id()]);
+        std::fs::write(dir.join("received"), count.to_le_bytes())
+    }
 
     /// 在栈上拼的退出消息和 send 拼的一字不差，receive 读得回来
     #[test]

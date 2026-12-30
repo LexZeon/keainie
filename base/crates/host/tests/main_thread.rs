@@ -44,6 +44,21 @@ fn main() {
         if core_foundation_loaded() {
             return Err("还没要主线程做事就装了 CoreFoundation".into());
         }
+        // ADR 0344：没用回收时，Foundation 也不能跟着进来。
+        let foundation = c"/System/Library/Frameworks/Foundation.framework/Foundation";
+        if !unsafe { libc::dlopen(foundation.as_ptr(), libc::RTLD_NOLOAD | libc::RTLD_LAZY) }.is_null() {
+            return Err("还没回收就装了 Foundation".into());
+        }
+        // ADR 0334：只用打印机的库也不能在启动时进来。RTLD_NOLOAD 只问，不连接队列。
+        for name in [
+            c"/usr/lib/libcups.2.dylib",
+            c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+            c"/System/Library/Frameworks/CoreText.framework/CoreText",
+        ] {
+            if !unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOLOAD | libc::RTLD_LAZY) }.is_null() {
+                return Err(format!("还没打印就装了 {name:?}"));
+            }
+        }
         if !on_main(is_main) {
             return Err("交给主线程的没在主线程上做".into());
         }

@@ -1,0 +1,159 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：隐藏的多行编辑框保留线程插入符位置
+
+依据真机 edit/caret.c、breakproc.c、hidden.c。隐藏的多行编辑框
+即使拿到焦点也不重设位置。隐藏的单行框收 EM_REPLACESEL 不追着新字滚。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -1893,6 +1893,9 @@
+ 
+ 	if (es->flags & EF_FOCUSED)
+ 	{
++		/* 真机 edit/caret.c 的 multi vis0、breakproc.c 的 align：沿用线程原来的位置。 */
++		if ((es->style & ES_MULTILINE) && !IsWindowVisible(es->hwndSelf)) return;
++
+ 		res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+ 		TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+ 		x = (short)LOWORD(res);
+@@ -2695,7 +2698,7 @@
+  *	away with EN_UPDATE. FALSE when the window is gone.
+  *
+  */
+-static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent)
+ {
+ 	BOOL there = notify_parent(es, EN_UPDATE);
+ 
+@@ -2705,7 +2708,8 @@
+ 			NtUserInvalidateRgn(es->hwndSelf, hrgn, TRUE);
+ 		else
+ 			NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
+-		EDIT_EM_ScrollCaret(es);
++		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
++		if (!sent || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+@@ -2891,7 +2895,7 @@
+ 		EDIT_RecordInsert(es, s, n);
+ 		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 		es->flags |= EF_MODIFIED;
+-		ret = EDIT_Changed(es, hrgn);
++		ret = EDIT_Changed(es, hrgn, FALSE);
+ 		DeleteObject(hrgn);
+ 		if (!ret) return FALSE;
+ 		if (full)
+@@ -2940,7 +2944,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -2966,7 +2970,7 @@
+ 			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+ 		}
+ 		else EDIT_EM_SetSel(es, last->caret, last->caret, FALSE);
+-		if (ret) ret = EDIT_Changed(es, 0);
++		if (ret) ret = EDIT_Changed(es, 0, FALSE);
+ 	}
+ done:
+ 	HeapFree(GetProcessHeap(), 0, last);
+@@ -3020,7 +3024,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
+@@ -3034,7 +3038,7 @@
+ 			ret = notify_parent(es, EN_MAXTEXT);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
+-			ret = EDIT_Changed(es, 0);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT);
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else HeapFree(GetProcessHeap(), 0, before);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -1798,6 +1798,9 @@
+ 
+     if (es->flags & EF_FOCUSED)
+     {
++        /* 真机 edit/caret.c 的 multi vis0、breakproc.c 的 align：沿用线程原来的位置。 */
++        if ((es->style & ES_MULTILINE) && !IsWindowVisible(es->hwndSelf)) return;
++
+         res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+         TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+ 		x = (short)LOWORD(res);
+@@ -2572,7 +2575,7 @@
+  *	away with EN_UPDATE. FALSE when the window is gone.
+  *
+  */
+-static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent)
+ {
+ 	BOOL there = notify_parent(es, EN_UPDATE);
+ 
+@@ -2582,7 +2585,8 @@
+ 			InvalidateRgn(es->hwndSelf, hrgn, TRUE);
+ 		else
+ 			InvalidateRect(es->hwndSelf, NULL, TRUE);
+-		EDIT_EM_ScrollCaret(es);
++		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
++		if (!sent || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+@@ -2744,7 +2748,7 @@
+ 		EDIT_RecordInsert(es, s, n);
+ 		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 		es->flags |= EF_MODIFIED;
+-		ret = EDIT_Changed(es, hrgn);
++		ret = EDIT_Changed(es, hrgn, FALSE);
+ 		DeleteObject(hrgn);
+ 		if (!ret) return FALSE;
+ 		if (full)
+@@ -2792,7 +2796,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -2817,7 +2821,7 @@
+ 			if (EDIT_InsertLine(es, last->text, last->len) < last->len) ret = notify_parent(es, EN_MAXTEXT);
+ 			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+ 		}
+-		if (ret) ret = EDIT_Changed(es, 0);
++		if (ret) ret = EDIT_Changed(es, 0, FALSE);
+ 	}
+ done:
+ 	Free(last);
+@@ -2872,7 +2876,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
+@@ -2886,7 +2890,7 @@
+ 			ret = notify_parent(es, EN_MAXTEXT);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl)))
+-			ret = EDIT_Changed(es, 0);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT);
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else Free(before);

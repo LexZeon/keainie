@@ -2,8 +2,8 @@
 
 - 状态：已采纳
 - 日期：2026-12-15
-- 相关：[0258](0258-translate-message.md)（TranslateMessage 换字）、[0268](0268-precise-timed-waits.md)（每条线程一个 kqueue 等）、
-  [0272](0272-mac-keyboard-and-mouse.md)（Mac 的真键盘鼠标）、[0291](0291-first-real-game-displays-and-masked-dibs.md)、
+- 相关：[0258](0258-dispatch-and-translate.md)（TranslateMessage 换字）、[0268](0268-precise-timed-waits.md)（每条线程一个 kqueue 等）、
+  [0272](0272-mac-events-into-the-input-pipeline.md)（Mac 的真键盘鼠标）、[0291](0291-first-real-game-displays-and-masked-dibs.md)、
   [0292](0292-waitable-timers.md)（真游戏甲的前两轮）
 
 ## 背景

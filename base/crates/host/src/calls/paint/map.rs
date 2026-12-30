@@ -136,7 +136,7 @@ impl Dc {
     }
 
     /// 逻辑坐标的一块（起点和宽高，宽高能是负的）换成设备坐标的一块：翻过来的宽、高是负的，照
-    /// [`base_nt::stretch::normalize`] 摆正（`Window/sh_map_up` 的 blt、stretch）；转过的答 None
+    /// [`base_nt::stretch::Mapping`] 摆正（`Window/sh_map_up` 的 blt、stretch）；转过的答 None
     pub(super) fn device_block(&self, [x, y, w, h]: [i32; 4]) -> Option<[i32; 4]> {
         if self.turned() {
             return None;
@@ -241,7 +241,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 从右往左的区域照点翻，没有矩形的那 1 个像素（`Window/sc_rtl_0` 的 rgn）
             let edge = dc.edge();
             let there = |r: &Rect| offset(&dc.device_rect(*r), -edge, 0);
-            return Region::from_rects(&rects.iter().map(there).collect::<Vec<_>>());
+            return Region::from_vec(rects.iter().map(there).collect());
         }
         Region::union_all(rects.iter().map(|r| dc.device_region(*r, rows)).collect())
     }
@@ -262,10 +262,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !dc.mirrored {
             return region;
         }
+        base_nt::shape::mirrored(&region, self.mirror_span(dc))
+    }
+
+    /// Shape/mirror 的右 60 列在 GetClipBox 里是 0..60。横向翻转以完整客户区为准，
+    /// 裁去屏幕外的部分、窗口的孔和 BeginPaint 的更新区都不改变原点。
+    fn mirror_span(&self, dc: &Dc) -> i32 {
+        if dc.window != 0 {
+            if let Some(w) = self.windows.original(dc.window.into()) {
+                let r = if dc.whole { w.window } else { w.client };
+                return r.right.saturating_sub(r.left);
+            }
+        }
         let whole = self.whole(dc).bounds();
-        let sum = whole.left + whole.right;
-        let turned = region.rects().iter().map(|r| Rect { left: sum - r.right, right: sum - r.left, ..*r });
-        Region::from_rects(&turned.collect::<Vec<_>>())
+        whole.left.saturating_add(whole.right)
     }
 
     /// DC 属性里两个 LONG
@@ -294,8 +304,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.attr_color(dc, dc_attr::LAYOUT) & LAYOUT_RTL == 0 {
             return None;
         }
-        let whole = self.whole(dc).bounds();
-        Some(Xform { m11: -1.0, dx: f64::from(whole.left) + f64::from(whole.right) - 1.0, ..Xform::IDENTITY })
+        Some(Xform { m11: -1.0, dx: f64::from(self.mirror_span(dc)) - 1.0, ..Xform::IDENTITY })
     }
 
     /// 坐标怎么换重新算一遍：映射模式、原点范围、世界变换、布局、画的地方多宽改了以后都要。MM_ISOTROPIC 的视口范围
@@ -316,7 +325,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             map = map.then(mirror);
         }
         let shift = map.shift();
-        if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)) {
+        if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)).filter(|d| d.handle == dc.handle) {
             kept.shift = shift.unwrap_or((0, 0));
             kept.map = if shift.is_some() { None } else { Some(map) };
             kept.mirrored = mirror.is_some();
@@ -339,9 +348,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.memory.write(dc.attr + dc_attr::MAP_MODE as u64, &mode.to_le_bytes());
         let pixels = self.attr_pair(dc, dc_attr::VIRTUAL_RES);
         let size = self.attr_pair(dc, dc_attr::VIRTUAL_SIZE);
+        let unit = self.printer(dc).map_or_else(|| self.dc_scale(dc) * 96, |(_, page)| page.dpi);
         let dpi = |pixels: i32, size: i32| {
-            if size <= 0 || size == millimetres(pixels) {
-                96.0
+            if size <= 0 || size == millimetres_at(pixels, unit) {
+                f64::from(unit)
             } else {
                 f64::from(pixels) * 25.4 / f64::from(size)
             }
@@ -482,14 +492,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn set_layout(&self, a: &Arguments) -> Status {
         const GDI_ERROR: u32 = u32::MAX;
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(GDI_ERROR) };
-        let layout = a.get(2) as u32;
-        let old = self.attr_color(&dc, dc_attr::LAYOUT);
-        self.memory.write(dc.attr + dc_attr::LAYOUT as u64, &layout.to_le_bytes());
+        Status(self.change_layout(&dc, a.get(2) as u32))
+    }
+
+    /// 微软「Window Layout and Mirroring」和 Shape/mirror：客户区 DC 随窗口的布局。
+    /// 新建时设一次，私有 DC 再取时保留程序自己选的布局。
+    pub(super) fn initial_layout(&self, dc: &Dc) {
+        if dc.window != 0
+            && !dc.whole
+            && self.windows.see(dc.window.into(), |w| w.ex_style & base_nt::window::WS_EX_LAYOUTRTL != 0) == Some(true)
+        {
+            self.change_layout(dc, LAYOUT_RTL);
+        }
+    }
+
+    fn change_layout(&self, dc: &Dc, layout: u32) -> u32 {
+        let old = self.attr_color(dc, dc_attr::LAYOUT);
+        self.write_attr(dc, dc_attr::LAYOUT, &layout.to_le_bytes());
         if (old ^ layout) & LAYOUT_RTL != 0 {
-            self.memory.write(dc.attr + dc_attr::MAP_MODE as u64, &xform::MM_ANISOTROPIC.to_le_bytes());
+            self.write_attr(dc, dc_attr::MAP_MODE, &xform::MM_ANISOTROPIC.to_le_bytes());
             self.refresh_map(dc.handle);
         }
-        Status(old)
+        old
     }
 
     /// `NtGdiSetVirtualResolution(DC, 横的像素, 竖的像素, 横的毫米, 竖的毫米)`（文档「[MS-EMF]」的 HeaderExtension2：放图元文件的设备
@@ -498,8 +522,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let mut given = [1, 2, 3, 4].map(|i| a.get(i) as u32 as i32);
         if given == [0; 4] {
-            let screen = self.screen.get_or_init(crate::display::screen).primary;
-            given = [screen.width(), screen.height(), millimetres(screen.width()), millimetres(screen.height())];
+            let scale = self.dc_scale(&dc);
+            let screen = self.screen_at(scale).primary;
+            let mm = |v| millimetres_at(v, 96 * scale);
+            given = [screen.width(), screen.height(), mm(screen.width()), mm(screen.height())];
         } else if given.iter().any(|&v| v <= 0) {
             return Status(0);
         }
@@ -518,6 +544,7 @@ mod tests {
             handle: 0,
             window: 0,
             whole: false,
+            private: false,
             clip: None,
             clip_children: None,
             attr: 0,
@@ -528,6 +555,8 @@ mod tests {
             palette: 0,
             painting: false,
             memory: true,
+            printing: false,
+            recording: false,
             dash: 0,
             shift: (3, -2),
             map,

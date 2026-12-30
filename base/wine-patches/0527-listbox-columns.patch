@@ -1,0 +1,41 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多列列表框从建窗起就不占竖滚动条
+
+真机 edit/listcreate.c 的 s00200200 建子窗少一轮改大小，顶层窗口
+不等首条 WM_SIZE 就去掉竖滚动条。edit/top.c 的 LISTBOX_200 两版同宽。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/listbox.c
++++ b/dlls/user32/listbox.c
+@@ -2666,6 +2666,14 @@
+     if (!descr)
+     {
+         if (!IsWindow(hwnd)) return 0;
++
++        /* 真机 edit/listcreate.c、top.c：首轮算客户区就不留竖滚动条。 */
++        if (msg == WM_NCCREATE)
++        {
++            DWORD style = GetWindowLongW( hwnd, GWL_STYLE );
++            if ((style & (LBS_MULTICOLUMN | WS_VSCROLL)) == (LBS_MULTICOLUMN | WS_VSCROLL))
++                NtUserAlterWindowStyle( hwnd, WS_VSCROLL, 0 );
++        }
+ 
+         if (msg == WM_CREATE)
+         {
+--- a/dlls/comctl32_v6/listbox.c
++++ b/dlls/comctl32_v6/listbox.c
+@@ -2653,6 +2653,14 @@
+     if (!descr)
+     {
+         if (!IsWindow(hwnd)) return 0;
++
++        /* 真机 edit/listcreate.c、top.c：首轮算客户区就不留竖滚动条。 */
++        if (msg == WM_NCCREATE)
++        {
++            DWORD style = GetWindowLongW( hwnd, GWL_STYLE );
++            if ((style & (LBS_MULTICOLUMN | WS_VSCROLL)) == (LBS_MULTICOLUMN | WS_VSCROLL))
++                SetWindowLongW( hwnd, GWL_STYLE, style & ~WS_VSCROLL );
++        }
+ 
+         if (msg == WM_CREATE)
+         {

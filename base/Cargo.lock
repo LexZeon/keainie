@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "base-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base-nt",
  "base-pe",
@@ -13,14 +13,14 @@ dependencies = [
 
 [[package]]
 name = "base-nt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base-pe",
 ]
 
 [[package]]
 name = "base-pe"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "libc"

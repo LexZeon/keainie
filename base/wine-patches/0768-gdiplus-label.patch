@@ -1,0 +1,285 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：用 EMF+ 文字和格式对象录制、回放图表标签
+
+据微软 Graphics::DrawString 和 [MS-EMFPLUS] 2.2.1.9、2.2.2.44、2.3.4.14。
+见 docs/research/gdiplabel.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -108,6 +108,8 @@
+ extern GpStatus METAFILE_AddSimpleProperty(GpMetafile *metafile, SHORT prop, SHORT val);
+ extern GpStatus METAFILE_DrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path);
+ extern GpStatus METAFILE_FillPath(GpMetafile *metafile, GpBrush *brush, GpPath *path);
++extern GpStatus METAFILE_DrawString(GpMetafile *metafile, const WCHAR *text, INT length,
++    const GpFont *font, const RectF *rect, const GpStringFormat *format, const GpBrush *brush);
+ extern GpStatus METAFILE_DrawDriverString(GpMetafile *metafile, GDIPCONST UINT16 *text, INT length,
+     GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format, GDIPCONST GpBrush *brush,
+     GDIPCONST PointF *positions, INT flags, GDIPCONST GpMatrix *matrix);
+@@ -461,6 +463,7 @@
+         GpRegion *region;
+         GpImage *image;
+         GpFont *font;
++        GpStringFormat *format;
+         GpImageAttributes *image_attributes;
+         void *object;
+     } u;
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -6237,6 +6237,15 @@
+     if(graphics->busy)
+         return ObjectBusy;
+ 
++    /* [MS-EMFPLUS] EmfPlusDrawString 保留排版框，换行、对齐和裁剪在回放时做。 */
++    if (is_metafile_graphics(graphics))
++    {
++        GpMetafile *metafile = (GpMetafile *)graphics->image;
++
++        if (metafile->metafile_type == MetafileTypeEmfPlusOnly || metafile->metafile_type == MetafileTypeEmfPlusDual)
++            return METAFILE_DrawString(metafile, string, length, font, rect, format, brush);
++    }
++
+     if(has_gdi_dc(graphics))
+     {
+         status = gdi_dc_acquire(graphics, &hdc);
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -473,6 +473,25 @@
+     WCHAR FamilyName[1];
+ } EmfPlusFont;
+ 
++/* [MS-EMFPLUS] 2.2.1.9、2.2.2.44。固定部分之后依次是制表位和字符范围。 */
++typedef struct EmfPlusStringFormat
++{
++    DWORD Version, StringFormatFlags, Language, StringAlignment, LineAlign;
++    DWORD DigitSubstitution, DigitLanguage;
++    REAL FirstTabOffset;
++    INT HotkeyPrefix;
++    REAL LeadingMargin, TrailingMargin, Tracking;
++    DWORD Trimming;
++    INT TabStopCount, RangeCount;
++} EmfPlusStringFormat;
++
++/* 2.3.4.14。这里从记录正文开始，框后是 Length 个 UTF-16 码元。 */
++typedef struct EmfPlusDrawString
++{
++    DWORD BrushId, FormatID, Length;
++    RectF LayoutRect;
++} EmfPlusDrawString;
++
+ typedef struct EmfPlusObject
+ {
+     EmfPlusRecordHeader Header;
+@@ -484,6 +503,7 @@
+         EmfPlusRegion region;
+         EmfPlusImage image;
+         EmfPlusImageAttributes image_attributes;
++        EmfPlusStringFormat format;
+         EmfPlusFont font;
+     } ObjectData;
+ } EmfPlusObject;
+@@ -690,6 +710,9 @@
+         break;
+     case ObjectTypeFont:
+         GdipDeleteFont(object->u.font);
++        break;
++    case ObjectTypeStringFormat:
++        GdipDeleteStringFormat(object->u.format);
+         break;
+     case ObjectTypeImageAttributes:
+         GdipDisposeImageAttributes(object->u.image_attributes);
+@@ -2824,6 +2847,43 @@
+     return Ok;
+ }
+ 
++/* [MS-EMFPLUS] EmfPlusStringFormatData。两张表计数都带符号，先核总长，
++ * 再让 StringFormat 各自复制。失败时保留同编号的旧对象。 */
++static GpStatus metafile_read_format(const BYTE *record, UINT size, GpStringFormat **result)
++{
++    const EmfPlusStringFormat *data = (const EmfPlusStringFormat *)record;
++    const REAL *tabs;
++    GpStringFormat *format;
++    GpStatus status;
++
++    if (size < sizeof(*data) || data->TabStopCount < 0 || data->RangeCount < 0 ||
++            size != sizeof(*data) + (ULONGLONG)data->TabStopCount * sizeof(REAL) +
++                    (ULONGLONG)data->RangeCount * sizeof(CharacterRange))
++        return InvalidParameter;
++
++    status = GdipCreateStringFormat(data->StringFormatFlags, LOWORD(data->Language), &format);
++    if (status != Ok) return status;
++    format->align = data->StringAlignment;
++    format->line_align = data->LineAlign;
++    format->digitsub = data->DigitSubstitution;
++    format->digitlang = LOWORD(data->DigitLanguage);
++    format->hkprefix = data->HotkeyPrefix;
++    format->trimming = data->Trimming;
++    /* 2.2.1.9 的印刷排版两侧不留白。沿用 DrawString 已有的两种边距。 */
++    format->generic_typographic = !data->LeadingMargin && !data->TrailingMargin;
++    tabs = (const REAL *)(data + 1);
++    if (data->TabStopCount)
++        status = GdipSetStringFormatTabStops(format, data->FirstTabOffset, data->TabStopCount, tabs);
++    if (status == Ok && data->RangeCount)
++        status = GdipSetStringFormatMeasurableCharacterRanges(format, data->RangeCount,
++                (const CharacterRange *)(tabs + data->TabStopCount));
++    if (status == Ok)
++        *result = format;
++    else
++        GdipDeleteStringFormat(format);
++    return status;
++}
++
+ static GpStatus METAFILE_PlaybackObject(GpMetafile *metafile, UINT flags, UINT data_size, const BYTE *record_data)
+ {
+     BYTE type = (flags >> 8) & 0xff;
+@@ -2996,6 +3056,9 @@
+     case ObjectTypeImage:
+         status = metafile_deserialize_image(record_data, data_size, (GpImage **)&object);
+         break;
++    case ObjectTypeStringFormat:
++        status = metafile_read_format(record_data, data_size, (GpStringFormat **)&object);
++        break;
+     case ObjectTypeFont:
+     {
+         EmfPlusFont *data = (EmfPlusFont *)record_data;
+@@ -3935,6 +3998,40 @@
+             free(rects);
+             return stat;
+         }
++        case EmfPlusRecordTypeDrawString:
++        {
++            const EmfPlusDrawString *draw = (const EmfPlusDrawString *)data;
++            const struct emfplus_object *table = metafile->objtable;
++            BYTE font = flags & 0xff;
++            GpSolidFill *color = NULL;
++            GpBrush *brush;
++
++            /* [MS-EMFPLUS] 2.3.4.14。长度不含对齐字节，也不要求零结尾。
++             * 三种编号各按自己的类型取，只有 S 位能把画刷编号换成颜色。 */
++            if (dataSize < sizeof(*draw) || !draw->Length || draw->Length > INT_MAX ||
++                    dataSize != sizeof(*draw) + ((draw->Length + 1) & ~1u) * (ULONGLONG)sizeof(WCHAR) ||
++                    font >= EmfPlusObjectTableSize || table[font].type != ObjectTypeFont ||
++                    draw->FormatID >= EmfPlusObjectTableSize || table[draw->FormatID].type != ObjectTypeStringFormat)
++                return InvalidParameter;
++
++            if (flags & 0x8000)
++            {
++                stat = GdipCreateSolidFill(draw->BrushId, &color);
++                if (stat != Ok) return stat;
++                brush = (GpBrush *)color;
++            }
++            else
++            {
++                if (draw->BrushId >= EmfPlusObjectTableSize || table[draw->BrushId].type != ObjectTypeBrush)
++                    return InvalidParameter;
++                brush = table[draw->BrushId].u.brush;
++            }
++
++            stat = GdipDrawString(metafile->playback_graphics, (const WCHAR *)(draw + 1), draw->Length,
++                    table[font].u.font, &draw->LayoutRect, table[draw->FormatID].u.format, brush);
++            if (color) GdipDeleteBrush(brush);
++            return stat;
++        }
+         case EmfPlusRecordTypeDrawDriverString:
+         {
+             GpBrush *brush;
+@@ -5724,9 +5821,99 @@
+     memcpy(font_record->FamilyName, font->family->FamilyName,
+         fn_len * sizeof(*font->family->FamilyName));
+ 
++    return Ok;
++}
++
++/* [MS-EMFPLUS] 2.2.1.9、2.2.2.44。默认格式也明确写成对象。 */
++static GpStatus metafile_add_format(GpMetafile *metafile, const GpStringFormat *format, DWORD *id)
++{
++    EmfPlusObject *record;
++    EmfPlusStringFormat *data;
++    ULONGLONG size;
++    REAL *tabs;
++    GpStatus status;
++
++    if (format->tabcount < 0 || format->range_count < 0) return InvalidParameter;
++    size = FIELD_OFFSET(EmfPlusObject, ObjectData) + sizeof(*data) +
++            (ULONGLONG)format->tabcount * sizeof(REAL) + (ULONGLONG)format->range_count * sizeof(CharacterRange);
++    if (size > INT_MAX) return OutOfMemory;
++    status = METAFILE_AllocateRecord(metafile, EmfPlusRecordTypeObject, size, (void **)&record);
++    if (status != Ok) return status;
++    *id = METAFILE_AddObjectId(metafile);
++    record->Header.Flags = *id | ObjectTypeStringFormat << 8;
++    data = &record->ObjectData.format;
++    data->Version = VERSION_MAGIC2;
++    data->StringFormatFlags = format->attr;
++    data->Language = format->lang;
++    data->StringAlignment = format->align;
++    data->LineAlign = format->line_align;
++    data->DigitSubstitution = format->digitsub;
++    data->DigitLanguage = format->digitlang;
++    data->FirstTabOffset = format->firsttab;
++    data->HotkeyPrefix = format->hkprefix;
++    data->LeadingMargin = data->TrailingMargin = format->generic_typographic ? 0.0f : 1.0f / 6;
++    data->Tracking = format->generic_typographic ? 1.0f : 1.03f;
++    data->Trimming = format->trimming;
++    data->TabStopCount = format->tabcount;
++    data->RangeCount = format->range_count;
++    tabs = (REAL *)(data + 1);
++    if (format->tabcount)
++        memcpy(tabs, format->tabs, format->tabcount * sizeof(REAL));
++    if (format->range_count)
++        memcpy(tabs + format->tabcount, format->character_ranges, format->range_count * sizeof(CharacterRange));
+     return Ok;
+ }
+ 
++GpStatus METAFILE_DrawString(GpMetafile *metafile, const WCHAR *text, INT length,
++    const GpFont *font, const RectF *rect, const GpStringFormat *format, const GpBrush *brush)
++{
++    DWORD font_id, format_id, brush_id;
++    DWORD start = metafile->comment_data_length, next = metafile->next_object_id;
++    EmfPlusRecordHeader *record;
++    EmfPlusDrawString *draw;
++    ULONGLONG size;
++    GpStatus status;
++
++    /* Graphics::DrawString 的 -1 表示读到零。文件里用实际长度，末尾补到四字节。 */
++    if (length == -1) length = lstrlenW(text);
++    if (length < 0) return InvalidParameter;
++    if (!length) return Ok;
++    size = sizeof(*record) + sizeof(*draw) + ((length + 1u) & ~1u) * (ULONGLONG)sizeof(WCHAR);
++    if (size > INT_MAX) return OutOfMemory;
++
++    status = METAFILE_AddFontObject(metafile, font, &font_id);
++    if (status == Ok)
++        status = metafile_add_format(metafile, format ? format : &default_drawstring_format, &format_id);
++    if (status == Ok && brush->bt != BrushTypeSolidColor)
++        status = METAFILE_AddBrushObject(metafile, brush, &brush_id);
++    if (status == Ok)
++        status = METAFILE_AllocateRecord(metafile, EmfPlusRecordTypeDrawString, size, (void **)&record);
++    if (status != Ok)
++    {
++        /* 画刷或文字没能写完，不能给下一组留下孤立的字体和格式。 */
++        metafile->comment_data_length = start;
++        metafile->next_object_id = next;
++        return status;
++    }
++
++    record->Flags = font_id;
++    draw = (EmfPlusDrawString *)(record + 1);
++    if (brush->bt == BrushTypeSolidColor)
++    {
++        record->Flags |= 0x8000;
++        draw->BrushId = ((const GpSolidFill *)brush)->color;
++    }
++    else
++        draw->BrushId = brush_id;
++    draw->FormatID = format_id;
++    draw->Length = length;
++    draw->LayoutRect = *rect;
++    memcpy(draw + 1, text, length * sizeof(WCHAR));
++    if (length & 1) ((WCHAR *)(draw + 1))[length] = 0;
++    METAFILE_WriteRecords(metafile);
++    return metafile->record_failed ? GenericError : Ok;
++}
++
+ GpStatus METAFILE_DrawDriverString(GpMetafile *metafile, GDIPCONST UINT16 *text, INT length,
+     GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format, GDIPCONST GpBrush *brush,
+     GDIPCONST PointF *positions, INT flags, GDIPCONST GpMatrix *matrix)

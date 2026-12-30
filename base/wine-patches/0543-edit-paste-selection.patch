@@ -1,0 +1,179 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：单行编辑框延迟粘贴时保留重选的文字
+
+真 Windows 2025 edit/around 的 line paste sel、text 和 multi paste sel：
+单行框的剪贴板主人只改选区时，删原先选的字，在回来时的插入点粘贴。
+改写过文字就不能沿用旧下标。多行框照旧分两次通知。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -78,6 +78,7 @@
+ 	BOOL is_unicode;		/* 给程序的文字句柄和断词回调用哪种字 */
+ 	BOOL unicode_margins;		/* 字体边距沿用建窗时的过程版本 */
+ 	LPWSTR text;			/* the actual contents of the control */
++        UINT text_serial;               /* 回调中即使换成等长的字，原选区也不能再用 */
+         UINT text_length;               /* cached length of text buffer (in WCHARs) - use get_text_length() to retrieve */
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+ 	UINT buffer_limit;		/* the maximum size to which the buffer may grow in characters */
+@@ -1346,6 +1347,7 @@
+ 
+ static inline void text_buffer_changed(EDITSTATE *es)
+ {
++    es->text_serial++;
+     es->text_length = (UINT)-1;
+ 
+     HeapFree( GetProcessHeap(), 0, es->logAttr );
+@@ -3023,7 +3025,7 @@
+ 
+ /*********************************************************************
+  *
+- *	EDIT_EM_ReplaceSel
++ *	EDIT_ReplaceRange
+  *
+  *	The new text takes the place of the selection. Used for all that changes the text. The parent
+  *	may do what it wants when it is told of the first half: the new text goes in where the
+@@ -3031,9 +3033,11 @@
+  *	CHANGE_SET 单独答是否需要报单行框的值变化。
+  *
+  */
+-static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++static BOOL EDIT_ReplaceRange(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl,
++                              enum change_way way, UINT s, UINT e)
+ {
+-	UINT s = es->selection_start, e = es->selection_end, put = 0;
++	UINT put = 0, caret = es->selection_end;
++	BOOL moved = s != es->selection_start || e != es->selection_end;
+ 	struct change *before = NULL;
+ 	BOOL cut, ret = TRUE, scrolled;
+ 	HRGN hrgn;
+@@ -3079,6 +3083,9 @@
+ 	else
+ 	{
+ 		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
++		/* 真机 edit/around 的 line paste sel：删原选区，按 EM_SETSEL 的活动端插字。
++		 * 删后再用当前长度夹住插入点。两步合起来只报一次更新和改变。 */
++		if (moved) EDIT_EM_SetSel(es, caret, caret, FALSE);
+ 		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
+ 		{
+ 			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
+@@ -3093,6 +3100,11 @@
+ 	return ret;
+ }
+ 
++static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++{
++	return EDIT_ReplaceRange(es, can_undo, str, strl, way, es->selection_start, es->selection_end);
++}
++
+ 
+ /*********************************************************************
+  *
+@@ -3390,6 +3402,8 @@
+  */
+ static void EDIT_WM_Paste(EDITSTATE *es)
+ {
++	UINT serial = es->text_serial;
++	INT start = es->selection_start, end = es->selection_end;
+ 	HGLOBAL hsrc;
+ 	LPWSTR src, ptr, text = NULL;
+ 	BOOL open;
+@@ -3429,7 +3443,12 @@
+ 	/* A single line control shuts the clipboard before it changes anything, and with nothing to paste
+ 	 * the selection goes; a multi-line one shuts it at the end (keainie tools/nt-answers/edit/around.c) */
+ 	if (open && !(es->style & ES_MULTILINE)) NtUserCloseClipboard();
+-	if (text)
++	/* 真机 edit/around 的 paste sel、text：只有单行框重选时还删原选区。
++	 * WM_RENDERFORMAT 若改写了文字，或是多行框，就按回来时的选区换字。 */
++	if (text && !(es->style & ES_MULTILINE) && serial == es->text_serial &&
++	    start != end && es->selection_start != es->selection_end)
++		EDIT_ReplaceRange(es, TRUE, text, len, CHANGE_PASTED, start, end);
++	else if (text)
+ 		EDIT_EM_ReplaceSel(es, TRUE, text, len, CHANGE_PASTED);
+ 	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
+ 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -88,6 +88,7 @@
+ typedef struct
+ {
+ 	LPWSTR text;			/* the actual contents of the control */
++        UINT text_serial;               /* 回调中即使换成等长的字，原选区也不能再用 */
+         UINT text_length;               /* cached length of text buffer (in WCHARs) - use get_text_length() to retrieve */
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+ 	UINT buffer_limit;		/* the maximum size to which the buffer may grow in characters */
+@@ -1278,6 +1279,7 @@
+ 
+ static inline void text_buffer_changed(EDITSTATE *es)
+ {
++    es->text_serial++;
+     es->text_length = (UINT)-1;
+ 
+     Free(es->logAttr);
+@@ -2827,16 +2829,18 @@
+ 
+ /*********************************************************************
+  *
+- *	EDIT_EM_ReplaceSel
++ *	EDIT_ReplaceRange
+  *
+  *	The new text takes the place of the selection. Used for all that changes the text. The parent
+  *	may do what it wants when it is told of the first half: the new text goes in where the
+  *	caret is by then (keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
+  *
+  */
+-static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++static BOOL EDIT_ReplaceRange(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl,
++                              enum change_way way, UINT s, UINT e)
+ {
+-	UINT s = es->selection_start, e = es->selection_end, put = 0;
++	UINT put = 0, caret = es->selection_end;
++	BOOL moved = s != es->selection_start || e != es->selection_end;
+ 	struct change *before = NULL;
+ 	BOOL cut, ret = TRUE, scrolled;
+ 	HRGN hrgn;
+@@ -2880,6 +2884,9 @@
+ 	else
+ 	{
+ 		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
++		/* 真机 edit/around 的 line paste sel：删原选区，按 EM_SETSEL 的活动端插字。
++		 * 删后再用当前长度夹住插入点。两步合起来只报一次更新和改变。 */
++		if (moved) EDIT_EM_SetSel(es, caret, caret, FALSE);
+ 		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
+ 		{
+ 			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
+@@ -2894,6 +2901,11 @@
+ 	return ret;
+ }
+ 
++static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++{
++	return EDIT_ReplaceRange(es, can_undo, str, strl, way, es->selection_start, es->selection_end);
++}
++
+ 
+ /*********************************************************************
+  *
+@@ -3148,6 +3160,8 @@
+  */
+ static void EDIT_WM_Paste(EDITSTATE *es)
+ {
++	UINT serial = es->text_serial;
++	INT start = es->selection_start, end = es->selection_end;
+ 	HGLOBAL hsrc;
+ 	LPWSTR src, ptr, text = NULL;
+ 	BOOL open;
+@@ -3188,7 +3202,12 @@
+ 	/* A single line control shuts the clipboard before it changes anything, and with nothing to paste
+ 	 * the selection goes; a multi-line one shuts it at the end (keainie tools/nt-answers/edit/around.c) */
+ 	if (open && !(es->style & ES_MULTILINE)) CloseClipboard();
+-	if (text)
++	/* 真机 edit/around 的 paste sel、text：只有单行框重选时还删原选区。
++	 * WM_RENDERFORMAT 若改写了文字，或是多行框，就按回来时的选区换字。 */
++	if (text && !(es->style & ES_MULTILINE) && serial == es->text_serial &&
++	    start != end && es->selection_start != es->selection_end)
++		EDIT_ReplaceRange(es, TRUE, text, len, CHANGE_PASTED, start, end);
++	else if (text)
+ 		EDIT_EM_ReplaceSel(es, TRUE, text, len, CHANGE_PASTED);
+ 	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
+ 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);

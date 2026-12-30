@@ -1,0 +1,37 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 变步长曲线的虚线切向与闭合缝处的重合端点
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -243,6 +243,15 @@
+         else
+             geom_split(f,p,a,b,c,0);
+         if (!f->sink && SUCCEEDED(f->hr) && f->n > start) f->v[start].curve_start = TRUE;
++        /* d2dgeom2 pen0～2/2/widen8：同一三次段切换步长时，虚线切点
++         * 仍用上一子弧的末导数。浮点舍入会使共线的两向量叉积不严格为零。 */
++        if (f->metric && SUCCEEDED(f->hr))
++        {
++            size_t i;
++            for (i = start+1; i < f->n; ++i)
++                if (f->v[i-1].span != f->v[i].span)
++                    f->v[i].tangent0 = f->v[i-1].tangent1;
++        }
+         /* ellipse/0、3/widen4：从切点法线倒推，两端权重相对相邻子弦为
+          * 4/18、2/18。内部差分随步长缩放，端点直接取原控制向量的 1/18。 */
+         if (f->metric && SUCCEEDED(f->hr) && f->n > start)
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -229,7 +229,10 @@
+                 pen->pieces[pen->n++] = (struct geom_piece){a,b,geom_tangent(v+i,pos/len,dir),
+                         geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,!step && v[i].curved};
+                 /* hole、wind 的 widen8：实段恰好走到折点，线头前后保留重合端点。 */
+-                if (finish && step == len-pos && i+1 < n && !v[i].curved && pen->dash == D2D1_CAP_STYLE_FLAT)
++                /* d2dgeom2 pen4/3/widen8：闭合末边和起段相切时也保留这两个点。 */
++                if (finish && step == len-pos && !v[i].curved && pen->dash == D2D1_CAP_STYLE_FLAT
++                        && (i+1 < n || (closed && deferred && !gcross(dir,first.dir)
++                                && dir.x*first.dir.x+dir.y*first.dir.y > 0)))
+                 {
+                     if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                         return E_OUTOFMEMORY;

@@ -1,0 +1,6 @@
+TransMono/20_563412	ok=1 error=57005 bits=20
+TransMono/20_908070	ok=1 error=57005 bits=00
+TransMono/20_030201	ok=1 error=57005 bits=00
+TransMono/d0_563412	ok=1 error=57005 bits=40
+TransMono/d0_908070	ok=1 error=57005 bits=10
+TransMono/d0_030201	ok=1 error=57005 bits=00

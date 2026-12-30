@@ -1,0 +1,83 @@
+From: Keainie contributors
+Subject: [PATCH] winspool: EnumFormsW 用设备自己的纸和留白
+
+依据：微软 EnumForms、FORM_INFO_1。与 DeviceCapabilities 使用相同顺序。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/keainie.c
++++ b/dlls/winspool.drv/keainie.c
+@@ -197,6 +197,38 @@
+         return count;
+     default: return -1;
+     }
++}
++
++/* 微软 EnumForms、FORM_INFO_1：尺寸和可打印区用千分之一毫米，不能把实体纸的留白抹掉。 */
++BOOL WINAPI EnumFormsW(HANDLE h,DWORD level,BYTE *out,DWORD len,DWORD *needed,DWORD *returned)
++{
++    DWORD index=call(INDEX,PTR(h),0,0,0),j,count;
++    FORM_INFO_1W *forms=(FORM_INFO_1W *)out;
++    struct medium paper;
++    LONG size[6];
++    if (!needed || !returned) return error_code(ERROR_INVALID_PARAMETER);
++    *needed=*returned=0;
++    if (!index) return error_code(ERROR_INVALID_HANDLE);
++    if (level!=1) return error_code(ERROR_INVALID_LEVEL);
++    count=call(PAPER,index-1,0,0,0);
++    if (count>MAXDWORD/(sizeof(*forms)+sizeof(paper.name))) return error_code(ERROR_NOT_ENOUGH_MEMORY);
++    *needed=count*(sizeof(*forms)+sizeof(paper.name));
++    if (!out || len<*needed) return error_code(ERROR_INSUFFICIENT_BUFFER);
++    for (j=0;j<count;j++)
++    {
++        if (!call(PAPER,index-1,j,PTR(&paper),PTR(size))) return FALSE;
++        forms[j].Flags=paper.id< DMPAPER_USER ? FORM_BUILTIN : FORM_PRINTER;
++        forms[j].pName=(WCHAR *)(forms+count)+64*j;
++        memcpy(forms[j].pName,paper.name,sizeof(paper.name));
++        forms[j].Size.cx=size[0]*10;
++        forms[j].Size.cy=size[1]*10;
++        forms[j].ImageableArea.left=size[2]*10;
++        forms[j].ImageableArea.top=size[3]*10;
++        forms[j].ImageableArea.right=(size[0]-size[4])*10;
++        forms[j].ImageableArea.bottom=(size[1]-size[5])*10;
++    }
++    *returned=count;
++    return TRUE;
+ }
+ 
+ /* 微软 EnumPrinters、GetPrinter：指针都在调用者的缓冲区里，前面是连续的结构，后面是各自的字符串和 DEVMODE。 */
+--- a/dlls/winspool.drv/info.c
++++ b/dlls/winspool.drv/info.c
+@@ -6750,33 +6750,6 @@
+ /******************************************************************************
+  *      EnumFormsW (WINSPOOL.@)
+  */
+-BOOL WINAPI EnumFormsW( HANDLE printer, DWORD level, BYTE *form, DWORD size, DWORD *needed, DWORD *count )
+-{
+-    HANDLE handle = get_backend_handle( printer );
+-
+-    TRACE( "(%p, %ld, %p, %ld, %p, %p)\n", printer, level, form, size, needed, count );
+-
+-    if (!handle)
+-    {
+-        SetLastError( ERROR_INVALID_HANDLE );
+-        return FALSE;
+-    }
+-
+-    if (!needed || !count)
+-    {
+-        SetLastError( RPC_X_NULL_REF_POINTER );
+-        return FALSE;
+-    }
+-
+-    if (!form && size)
+-    {
+-        SetLastError( ERROR_INVALID_USER_BUFFER );
+-        return FALSE;
+-    }
+-
+-    return backend->fpEnumForms( handle, level, form, size, needed, count );
+-}
+-
+ /*****************************************************************************
+  *          EnumMonitorsA [WINSPOOL.@]
+  *

@@ -1,0 +1,57 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 OleGetIconOfFile、SHGetFileInfoW，题 stubicon.c（B209）。
+
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -680,6 +680,33 @@
+     picture = OleMetafilePictFromIconAndLabel(icon, label, path, index);
+     CoTaskMemFree(type);
+     DestroyIcon(icon);
++    return picture;
++}
++
++/* 微软 OleGetIconOfFile、GetClassFile。优先用登记的类图标，未关联时从外壳取图标。
++ * 用文件名作标签时去掉目录，否则无类名的文档用文档规定的 Document。 */
++HGLOBAL WINAPI OleGetIconOfFile(LPOLESTR path, BOOL use_file_as_label)
++{
++    WCHAR document[] = L"Document", *label, *type = NULL;
++    SHFILEINFOW info = {0};
++    HGLOBAL picture;
++    CLSID clsid;
++
++    if (!path) return NULL;
++    label = use_file_as_label ? PathFindFileNameW(path) : document;
++    if (SUCCEEDED(GetClassFile(path, &clsid)))
++    {
++        if ((picture = OleGetIconOfClass(&clsid, label, !use_file_as_label))) return picture;
++        if (!use_file_as_label && SUCCEEDED(OleRegGetUserType(&clsid, USERCLASSTYPE_FULL, &type)))
++            label = type;
++    }
++    picture = NULL;
++    if (SHGetFileInfoW(path, 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON) && info.hIcon)
++    {
++        picture = OleMetafilePictFromIconAndLabel(info.hIcon, label, NULL, 0);
++        DestroyIcon(info.hIcon);
++    }
++    CoTaskMemFree(type);
+     return picture;
+ }
+ 
+--- a/dlls/ole32/ole2stubs.c
++++ b/dlls/ole32/ole2stubs.c
+@@ -52,15 +52,6 @@
+ }
+ 
+ /***********************************************************************
+- *              OleGetIconOfFile        [OLE32.@]
+- */
+-HGLOBAL WINAPI OleGetIconOfFile(LPOLESTR path, BOOL use_file_as_label)
+-{
+-    FIXME("(%s, %d), stub!\n", debugstr_w(path), use_file_as_label);
+-    return NULL;
+-}
+-
+-/***********************************************************************
+  *           OleRegEnumFormatEtc    [OLE32.@]
+  */
+ HRESULT WINAPI DECLSPEC_HOTPATCH OleRegEnumFormatEtc (

@@ -8,6 +8,7 @@
  * Outer/<孙子的样式><g 爷爷、p 父亲带 WS_CLIPCHILDREN>_<怎么动>：三层窗口，外层欠着没画的时候动里层，取完消息以后里头有几点是爷爷的颜色：
  *   kid 孙子的客户区，frame 孙子的边框，parent 父亲的客户区。
  * Order/<g、p 同上>_<怎么动>：那时候的消息先后，双竖线以前是当场的，以后是取消息时的。
+ * 分段跑原卷：shape0 到 shape4、outer0 到 outer4、order。detail 另问边框区域和推迟擦背景。
  *
  * 库：-lgdi32 -luser32 */
 #include <stdio.h>
@@ -36,7 +37,8 @@ static HWND make(const WCHAR *class, HWND parent, int x, int y, int w, int h, DW
 
 static HDC page(DWORD **into)
 {
-    BITMAPINFO info = {{sizeof info.bmiHeader, WIDE, -TALL, 1, 32}};
+    BITMAPINFO info = {.bmiHeader = {.biSize = sizeof info.bmiHeader, .biWidth = WIDE,
+                                   .biHeight = -TALL, .biPlanes = 1, .biBitCount = 32}};
     HDC dc = CreateCompatibleDC(NULL);
     SelectObject(dc, CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)into, NULL, 0));
     return dc;
@@ -124,16 +126,17 @@ static void reshape(const char *name, DWORD from, DWORD to, DWORD ex, int how, i
 
 /* ---- Outer、Order ---- */
 static HWND g, p, c;
-static int follows, logs;
+static int follows, logs, detail;
 static char said[900];
 
 static void say(HWND h, const char *what, const RECT *r)
 {
-    if (!logs || strlen(said) > 820) return;
-    char *at = said + strlen(said);
-    if (h) at += sprintf(at, " %s.%s", h == g ? "g" : h == p ? "p" : "c", what);
-    else at += sprintf(at, " %s", what);
-    if (r) sprintf(at, "[%ld,%ld,%ld,%ld]", r->left, r->top, r->right, r->bottom);
+    if (!logs) return;
+    size_t n = strlen(said);
+    const char *prefix = !h ? "" : h == g ? "g." : h == p ? "p." : "c.";
+    snprintf(said + n, sizeof said - n, " %s%s", prefix, what);
+    n = strlen(said);
+    if (r) snprintf(said + n, sizeof said - n, "[%ld,%ld,%ld,%ld]", r->left, r->top, r->right, r->bottom);
 }
 
 static LRESULT CALLBACK nested(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -145,6 +148,17 @@ static LRESULT CALLBACK nested(HWND h, UINT m, WPARAM w, LPARAM l)
         GetRgnBox((HRGN)w, &r);
         OffsetRect(&r, -20, -20);
         say(h, "nc", &r);
+        /* 原卷只问外框。再看是实心、窄边还是分成几块，点都相对最外层的左上角。 */
+        if (detail && logs) {
+            char points[80];
+            HRGN region = (HRGN)w;
+            snprintf(points, sizeof points, "r%lu:%d%d%d%d%d",
+                     (unsigned long)GetRegionData(region, 0, NULL),
+                     !!PtInRegion(region, 25, 25), !!PtInRegion(region, 35, 35),
+                     !!PtInRegion(region, 40, 180), !!PtInRegion(region, 200, 180),
+                     !!PtInRegion(region, 399, 180));
+            say(NULL, points, NULL);
+        }
     } else if (m == WM_NCPAINT) {
         say(h, "nc1", NULL);
     }
@@ -237,23 +251,39 @@ static void order(DWORD over, DWORD parent, int how)
     case 1: InvalidateRect(g, NULL, FALSE), reframe(c); break;
     case 2: reframe(c); break;
     case 3: InvalidateRect(g, NULL, FALSE), size(c, 330, 240); break;
-    case 4: InvalidateRect(g, &corner, FALSE), reframe(c); break; /* 欠的那块碰不着里头的边框 */
-    case 5:
+    case 4: InvalidateRect(g, &corner, FALSE), reframe(c); break; /* 欠的角碰到内层的左边和上边 */
+    case 5: case 6: case 7: case 8:
         SetWindowPos(p, NULL, 20, 20, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOCOPYBITS | SWP_DEFERERASE);
+        if (how == 6) size(c, 330, 240);
+        else if (how == 7) SetWindowPos(c, NULL, 0, 0, 0, 0, KEEP | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_DEFERERASE);
+        else if (how == 8) ShowWindow(c, SW_HIDE);
+        else reframe(c);
+        break;
+    case 9: case 10: case 11:
+        if (how == 9) OffsetRect(&corner, 150, 100);
+        if (how == 10) SetRect(&corner, 0, 0, 15, 15);
+        InvalidateRect(g, &corner, FALSE);
         reframe(c);
+        if (how == 11) reframe(c);
         break;
     }
     say(NULL, "||", NULL);
     pump();
     follows = logs = 0;
-    printf("Order/%s%s_%d\t%s\n", over ? "g" : "", parent ? "p" : "", how, said + 1);
+    printf("%s/%s%s_%d\t%s\n", detail ? "Detail" : "Order", over ? "g" : "", parent ? "p" : "", how, said + 1);
     fflush(stdout);
     DestroyWindow(g);
     pump();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    const char *part = argc == 2 ? argv[1] : "";
+    int all = argc == 1;
+    detail = !strcmp(part, "detail");
+    if (!all && !detail && strcmp(part, "order") &&
+        (strlen(part) != 6 || (strncmp(part, "shape", 5) && strncmp(part, "outer", 5)) ||
+         part[5] < '0' || part[5] > '4')) return 2;
     WNDCLASSW k = {0};
     k.hInstance = GetModuleHandleW(NULL);
     k.lpfnWndProc = patterned;
@@ -270,6 +300,7 @@ int main(void)
     }
     static const DWORD own = WS_CHILD | WS_CLIPSIBLINGS;
     for (int i = 0; i < 5; i++) {
+        if (!all && (strncmp(part, "shape", 5) || part[5] != '0' + i)) continue;
         reshape("over_popup", WS_OVERLAPPEDWINDOW, WS_POPUP, 0, i, 0);
         reshape("popup_over", WS_POPUP, WS_OVERLAPPEDWINDOW, 0, i, 0);
         reshape("dlg_popup", WS_POPUP | WS_DLGFRAME, WS_POPUP, 0, i, 0);
@@ -279,16 +310,23 @@ int main(void)
         reshape("kid_none_caption", own, own | WS_CAPTION, 0, i, 0);
         reshape("kid_edge_none", own, own, WS_EX_CLIENTEDGE, i, 0);
     }
-    reshape("over_popup", WS_OVERLAPPEDWINDOW, WS_POPUP, 0, 0, 1);
-    reshape("over_popup", WS_OVERLAPPEDWINDOW, WS_POPUP, 0, 2, 1);
-    for (int how = 0; how < 10; how++)
+    if (all || !strcmp(part, "shape4")) {
+        reshape("over_popup", WS_OVERLAPPEDWINDOW, WS_POPUP, 0, 0, 1);
+        reshape("over_popup", WS_OVERLAPPEDWINDOW, WS_POPUP, 0, 2, 1);
+    }
+    for (int how = 0; how < 10; how++) {
+        if (!all && (strncmp(part, "outer", 5) || part[5] != '0' + how / 2)) continue;
         for (int i = 0; i < 4; i++) {
             DWORD over = i & 1 ? WS_CLIPCHILDREN : 0, parent = i & 2 ? WS_CLIPCHILDREN : 0;
             outer("plain", over, parent, 0, how);
             outer("border", over, parent, WS_BORDER | WS_VSCROLL, how);
             outer("caption", over, parent, WS_CAPTION, how);
         }
-    for (int i = 0; i < 4; i++)
-        for (int how = 0; how < 6; how++) order(i & 1 ? WS_CLIPCHILDREN : 0, i & 2 ? WS_CLIPCHILDREN : 0, how);
+    }
+    if (all || detail || !strcmp(part, "order")) {
+        for (int i = 0; i < 4; i++)
+            for (int how = detail ? 4 : 0; how < (detail ? 12 : 6); how++)
+                order(i & 1 ? WS_CLIPCHILDREN : 0, i & 2 ? WS_CLIPCHILDREN : 0, how);
+    }
     return 0;
 }

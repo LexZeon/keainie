@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 盘上的符号链接：删、改名、清空、设属性、建硬链接动的是哪一个。写错了丢的是用户的文件，所以从系统调用的入口测，
-//! 每一行的答案都是真 Windows Server 2025 上同样摆法问出来的。
+//! 依据真 Windows Server 2025 的答案和公开文档。Mac 属性记录损坏时，按 ADR 0251、0255 核对原件。
 //!
 //! 依据：文档「Symbolic Link Effects on File Systems Functions」「DeleteFileW」（路径是符号链接的，删的是链接，不是那头）、
 //! 「MoveFileExW」「CreateHardLinkW」；带 FILE_OPEN_REPARSE_POINT（CreateFile 的 FILE_FLAG_OPEN_REPARSE_POINT）打开的是链接自己。
@@ -85,7 +85,7 @@ impl Drive {
         const NUMBER: u32 = 0x33;
         let answer = self.calls.clone().by_number([(NUMBER, name.to_string())].into());
         let mut padded = arguments.to_vec();
-        padded.resize(12, 0);
+        padded.resize(arguments.len().max(12), 0);
         // 安全：参数在这次调用里一直在
         answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) })
     }
@@ -129,10 +129,14 @@ impl Drive {
 
     /// NtOpenFile
     fn open(&self, name: &str, access: u32, options: u32) -> Result<u64, u32> {
+        self.open_shared(name, access, options, ALL_SHARE)
+    }
+
+    fn open_shared(&self, name: &str, access: u32, options: u32, share: u32) -> Result<u64, u32> {
         let path = named(&format!(r"\??\D:\{name}"));
         let (mut handle, mut io) = (0u64, [0u64; 2]);
         let at = [&raw mut handle as u64, access.into(), path.attributes.as_ptr() as u64, io.as_mut_ptr() as u64];
-        match self.call("NtOpenFile", &[at[0], at[1], at[2], at[3], ALL_SHARE.into(), (options | SYNC).into()]) {
+        match self.call("NtOpenFile", &[at[0], at[1], at[2], at[3], share.into(), (options | SYNC).into()]) {
             0 => Ok(handle),
             status => Err(status),
         }
@@ -1201,6 +1205,15 @@ impl Drive {
         String::from_utf16_lossy(&text.collect::<Vec<_>>())
     }
 
+    /// fclasses.c、q_pipename.c：第 48 类拒绝和截断时，还要看状态块、缓冲区到底写了多少。
+    fn normalized(&self, handle: u64, room: usize) -> (u32, [u64; 2], [u8; 600]) {
+        let mut io = [0x5555u64; 2];
+        let mut out = [0xa5u8; 600];
+        assert!(room <= out.len());
+        let args = [handle, io.as_mut_ptr() as u64, out.as_mut_ptr() as u64, room as u64, 48];
+        (self.call("NtQueryInformationFile", &args), io, out)
+    }
+
     /// 第 5 类：几个链接、待删没有
     fn links(&self, handle: u64) -> (u32, bool) {
         let standard = self.query(handle, 5, 24);
@@ -1751,4 +1764,685 @@ fn renamed_there(drive: &Drive, kind: &str) {
     );
     assert_eq!(drive.rename("b", r"E\N", 0, true), 0, "{kind}");
     assert_eq!(drive.is("E/N"), "=other", "{kind}");
+}
+
+/// fclasses.c 的 set_10、11、65、72 给足结构但名字长度为零。四种操作都不能碰源和旁边的文件。
+#[test]
+fn files_edges_empty_target_keeps_both_names() {
+    let drive = Drive::new("no-target");
+    let file = drive.open("f.txt", READ_WRITE | DELETE, THERE).unwrap();
+    for class in [10, 11, 65, 72] {
+        let mut io = [0x5555u64; 2];
+        let input = [0u64; 3];
+        let status =
+            drive.call("NtSetInformationFile", &[file, io.as_mut_ptr() as u64, input.as_ptr() as u64, 24, class]);
+        assert_eq!((drive.is("f.txt"), drive.is("g.txt")), ("=target".into(), "=second!".into()));
+        assert_eq!(std::fs::metadata(drive.root.join("f.txt")).unwrap().nlink(), 1);
+        assert_eq!((status, io), (0xc000_000d, [0x5555; 2]), "第 {class} 类");
+    }
+    drive.close(file);
+}
+
+/// CreateFileW 文档的 CREATE_ALWAYS 加 FILE_ATTRIBUTE_NORMAL：已有的隐藏、系统文件不能清空。
+#[test]
+fn files_edges_normal_overwrite_preserves_hidden_and_system() {
+    for attr in [2u32, 4, 6] {
+        let drive = Drive::new("hidden-overwrite");
+        let mut basic = [0u8; 40];
+        basic[32..36].copy_from_slice(&attr.to_le_bytes());
+        assert_eq!(drive.change("f.txt", WRITE_ATTRIBUTES, THERE, 4, &basic), 0);
+        for name in ["f.txt", "lf"] {
+            let result = drive.create(name, READ_WRITE, 5, NOT_FOLDER);
+            assert_eq!(drive.is("f.txt"), "=target");
+            assert_eq!(drive.is("lf"), "->f.txt");
+            assert_eq!(drive.is("g.txt"), "=second!");
+            assert_eq!(drive.attributes("f.txt"), Ok(attr));
+            assert_eq!(result, Err(DENIED));
+        }
+        drive.close(drive.create("f.txt", READ_WRITE, 1, NOT_FOLDER).unwrap().0);
+        assert_eq!(drive.is("f.txt"), "=target");
+        drive.close(drive.create("g.txt", READ_WRITE, 5, NOT_FOLDER).unwrap().0);
+        assert_eq!(drive.is("g.txt"), "=");
+    }
+}
+
+/// 文档「CreateFileW」「Symbolic Link Effects on File Systems Functions」：
+/// 带 FILE_FLAG_OPEN_REPARSE_POINT 覆盖的是链接自己，CREATE_ALWAYS 加 NORMAL 要看它自己的隐藏、系统位。
+#[test]
+fn files_edges_normal_overwrite_preserves_protected_links() -> std::io::Result<()> {
+    let drive = Drive::new("protected-links");
+    for (link, to) in [("lf", "f.txt"), ("lb", "nowhere.txt")] {
+        let path = drive.root.join(link);
+        let original = path.symlink_metadata()?.ino();
+        for attr in [4u8, 2, 6] {
+            let mut basic = [0u8; 40];
+            basic[32] = attr;
+            assert_eq!(drive.change(link, WRITE_ATTRIBUTES, ITSELF, 4, &basic), 0);
+            let expected = Ok(0x400 | u32::from(attr));
+            assert_eq!(drive.attributes(link), expected);
+            let result = drive.create(link, READ_WRITE, 5, ITSELF | NOT_FOLDER);
+            if let Ok((handle, _)) = result {
+                drive.close(handle);
+            }
+            assert_eq!(drive.is(link), format!("->{to}"), "{link} 属性 {attr}，覆盖答 {result:?}");
+            assert_eq!(path.symlink_metadata()?.ino(), original);
+            assert_eq!(drive.attributes(link), expected);
+            assert_eq!(result, Err(DENIED));
+            assert_eq!(drive.is("f.txt"), "=target");
+            assert_eq!(drive.is("nowhere.txt"), "没有");
+        }
+    }
+    Ok(())
+}
+
+/// ADR 0251、0255：链接自身的系统位也在记录里。记录读坏时，从第二个名字覆盖也要留下两个名字。
+#[test]
+fn files_edges_normal_overwrite_keeps_a_link_with_a_short_record() -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let drive = Drive::new("short-link-record");
+    assert_eq!(drive.hard_link("lf", "alias", ITSELF, false), 0);
+    let link = std::fs::File::options().read(true).custom_flags(libc::O_SYMLINK).open(drive.root.join("lf"))?;
+    let original = link.metadata()?.ino();
+    let key = c"io.github.lexzeon.keainie.ntbasic";
+    let short = [1u8; 71];
+    // 安全：open(2) 的 O_SYMLINK 打开的是临时盘上的链接本身。名字以零结尾，长度取自切片。
+    let rc = unsafe { libc::fsetxattr(link.as_raw_fd(), key.as_ptr(), short.as_ptr().cast(), short.len(), 0, 0) };
+    assert_eq!(rc, 0);
+    drop(link);
+    assert_eq!(drive.create("alias", READ_WRITE, 5, ITSELF | NOT_FOLDER), Err(DENIED));
+    for name in ["lf", "alias"] {
+        assert_eq!(drive.is(name), "->f.txt");
+        assert_eq!(drive.root.join(name).symlink_metadata()?.ino(), original);
+    }
+    assert_eq!(drive.is("f.txt"), "=target");
+    Ok(())
+}
+
+/// CreateFileW 的 FILE_FLAG_OPEN_REPARSE_POINT。只有另一端有系统位时照常覆盖，不能把两份属性合在一起检查。
+#[test]
+fn files_edges_normal_overwrite_checks_only_the_opened_end() {
+    let drive = Drive::new("overwrite-end");
+    let mut basic = [0u8; 40];
+    basic[32] = 4;
+    assert_eq!(drive.change("lf", WRITE_ATTRIBUTES, ITSELF, 4, &basic), 0);
+    assert_eq!(drive.create("lf", READ_WRITE, 5, NOT_FOLDER).map(|(h, _)| drive.close(h)), Ok(()));
+    assert_eq!(drive.is("lf"), "->f.txt");
+    assert_eq!(drive.attributes("lf"), Ok(0x404));
+    assert_eq!(drive.is("f.txt"), "=");
+
+    assert_eq!(drive.change("g.txt", WRITE_ATTRIBUTES, THERE, 4, &basic), 0);
+    assert!(symlink("g.txt", drive.root.join("lg")).is_ok());
+    assert_eq!(drive.create("lg", READ_WRITE, 5, ITSELF | NOT_FOLDER).map(|(h, _)| drive.close(h)), Ok(()));
+    assert_eq!(drive.is("lg"), "=");
+    assert_eq!(drive.is("g.txt"), "=second!");
+    assert_eq!(drive.attributes("g.txt"), Ok(4));
+}
+
+/// CreateFileW 的普通覆盖不能清空系统文件。ADR 0251 的系统位记在 Mac 扩展属性里，
+/// 模拟拷回来的记录不完整或版本不同。即使先查过属性，也不能把读不懂当成没有。
+#[test]
+fn files_edges_normal_overwrite_needs_readable_attributes() -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let drive = Drive::new("overwrite-record");
+    let path = drive.root.join("f.txt");
+    std::fs::hard_link(&path, drive.root.join("copy"))?;
+    let mut basic = [0u8; 40];
+    basic[32] = 4;
+    assert_eq!(drive.change("f.txt", WRITE_ATTRIBUTES, THERE, 4, &basic), 0);
+    let file = std::fs::File::open(&path)?;
+    let fd = file.as_raw_fd();
+    let key = c"io.github.lexzeon.keainie.ntbasic";
+    let get = || {
+        let mut bytes = [0u8; 73];
+        // 安全：只读本题打开的文件，名字以零结尾，缓冲区在调用期间有效。
+        let size = unsafe { libc::fgetxattr(fd, key.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len(), 0, 0) };
+        (bytes, size)
+    };
+    let (record, size) = get();
+    assert_eq!(size, 72);
+    let set = |bytes: &[u8]| {
+        // 安全：同上，写入长度取自切片。
+        assert_eq!(unsafe { libc::fsetxattr(fd, key.as_ptr(), bytes.as_ptr().cast(), bytes.len(), 0, 0) }, 0);
+    };
+    let mut newer = record;
+    newer[0] = 2;
+    for bytes in [&record[..71], &record[..], &newer[..72]] {
+        set(bytes);
+        let read = drive.open("copy", READ, THERE).map_err(|s| std::io::Error::other(format!("打开读 {s:08x}")))?;
+        drive.close(read);
+        assert!(drive.attributes("copy").is_ok());
+        for name in ["copy", "lf", "f.txt"] {
+            let result = drive.create(name, READ_WRITE, 5, NOT_FOLDER);
+            assert_eq!(drive.is("f.txt"), "=target", "{name}，记录长 {}，覆盖答 {result:?}", bytes.len());
+            assert_eq!(result, Err(DENIED));
+            assert_eq!(drive.is("copy"), "=target");
+            assert_eq!(drive.is("lf"), "->f.txt");
+            assert_eq!(drive.is("g.txt"), "=second!");
+        }
+        let (after, size) = get();
+        assert_eq!(size, bytes.len() as isize);
+        assert_eq!(&after[..bytes.len()], bytes);
+    }
+    set(&record[..72]);
+    assert_eq!(drive.attributes("copy"), Ok(4));
+    assert_eq!(drive.create("copy", READ_WRITE, 5, NOT_FOLDER), Err(DENIED));
+    assert_eq!(drive.is("f.txt"), "=target");
+    Ok(())
+}
+
+/// 文档「File Streams」：冒号后面是流，不能把同名的 Mac 文件当成流读写、删掉或换掉。
+#[test]
+fn files_edges_streams_are_not_mac_siblings() {
+    let drive = Drive::new("stream-names");
+    let other = "f.txt:notes";
+    std::fs::write(drive.root.join(other), "neighbour").unwrap();
+    let result = drive.create(other, READ_WRITE, 5, NOT_FOLDER);
+    assert_eq!(drive.is(other), "=neighbour");
+    assert!(result.is_err());
+    assert!(drive.open(other, READ, THERE).is_err());
+    assert_ne!(drive.rename("g.txt", other, ITSELF, true), 0);
+    assert_ne!(drive.hard_link("g.txt", other, ITSELF, true), 0);
+    for class in [10, 11, 65, 72] {
+        let mut target = vec![0u8; 20];
+        target[0] = 1;
+        target[16..20].copy_from_slice(&(2 * other.len() as u32).to_le_bytes());
+        target.extend(other.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_ne!(drive.change("g.txt", DELETE, ITSELF, class, &target), 0);
+    }
+    assert_ne!(drive.change(other, DELETE, ITSELF, 13, &[1]), 0);
+    assert_eq!(drive.is(other), "=neighbour");
+    assert_eq!(drive.is("f.txt"), "=target");
+    assert_eq!(drive.is("g.txt"), "=second!");
+}
+
+/// ADR 0367：访达里能起带「/」的名字，在 Mac 接口里是冒号。列给程序的名字要能照着打开、改名、删掉，
+/// 不然连装着它的文件夹也删不掉。列出来的、句柄答的、按名字找的是同一个写法。
+#[test]
+fn names_with_a_colon_can_be_used_as_listed() {
+    let drive = Drive::new("colon-names");
+    let at = |name: &str| drive.root.join("q").join(name);
+    std::fs::create_dir_all(at("5:6")).unwrap();
+    for (name, text) in [("3:4.txt", "first"), ("5:6/a:b:c", "inner"), ("é:1", "wide"), ("plain", "p")] {
+        std::fs::write(at(name), text).unwrap();
+    }
+    let listed = |folder: &str| {
+        let handle = drive.open(folder, READ, FOLDER).unwrap();
+        let all = drive.list(handle);
+        drive.close(handle);
+        all.into_iter().map(|one| one.0).filter(|name| name != "." && name != "..").collect::<Vec<_>>()
+    };
+    let mut refused = Vec::new();
+    let mut todo = vec!["q".to_owned()];
+    let mut all = Vec::new();
+    while let Some(folder) = todo.pop() {
+        for name in listed(&folder) {
+            let path = format!(r"{folder}\{name}");
+            let folder = drive.attributes(&path).map(|bits| bits & 0x10 != 0);
+            match drive.open(&path, READ, THERE) {
+                Ok(handle) => {
+                    assert_eq!(drive.name_of(handle), format!(r"\{path}"));
+                    drive.close(handle);
+                }
+                Err(status) => refused.push(format!("打开 {path:?} 答 {status:08X}")),
+            }
+            if folder == Ok(true) {
+                todo.push(path.clone());
+            }
+            all.push(path);
+        }
+    }
+    // 改名：只给一段的、写全的都行，Mac 上还是冒号
+    if let Some(name) = all.iter().find(|name| name.ends_with("4.txt")).cloned() {
+        let to = name.replace("4.txt", "5.txt");
+        let last = to.rsplit('\\').next().unwrap();
+        let mut target = vec![0u8; 20];
+        target[16..20].copy_from_slice(&(2 * last.encode_utf16().count() as u32).to_le_bytes());
+        target.extend(last.encode_utf16().flat_map(u16::to_le_bytes));
+        for (from, to, status) in [
+            (&name, &to, drive.change(&name, DELETE, ITSELF, 10, &target)),
+            (&to, &name, drive.rename(&to, &name, ITSELF, false)),
+        ] {
+            if status != 0 {
+                refused.push(format!("{from:?} 改成 {to:?} 答 {status:08X}"));
+            }
+        }
+        assert_eq!(drive.is("q/3:4.txt"), "=first");
+    }
+    for path in all.iter().rev().map(String::as_str).chain(["q"]) {
+        let status = drive.change(path, DELETE, ITSELF, 13, &[1]);
+        if status != 0 {
+            refused.push(format!("删 {path:?} 答 {status:08X}"));
+        }
+    }
+    assert_eq!((refused, drive.is("q").as_str()), (Vec::new(), "没有"));
+}
+
+/// 文档「File Streams」：只读打开 ::$DATA 要读到同一个文件，不能被旁边恰好叫这个名字的文件截走。
+#[test]
+fn files_edges_default_stream_uses_the_original() {
+    let drive = Drive::new("stream-open");
+    let stream = "f.txt::$DATA";
+    std::fs::write(drive.root.join(stream), "neighbour").unwrap();
+    let original = drive.open("f.txt", READ, THERE).unwrap();
+    let id = drive.query(original, 6, 8);
+    for handle in [drive.open(stream, READ, THERE).unwrap(), drive.create(stream, READ, 1, NOT_FOLDER).unwrap().0] {
+        assert_eq!(drive.query(handle, 6, 8), id);
+        drive.close(handle);
+    }
+    drive.close(original);
+    assert!(drive.open("..::$DATA", READ, THERE).is_err());
+    assert!(drive.open("d::$DATA", READ, THERE).is_err());
+    assert!(drive.create(stream, READ_WRITE, 5, NOT_FOLDER).is_err());
+    assert_eq!(drive.is(stream), "=neighbour");
+    assert_eq!(drive.is("f.txt"), "=target");
+}
+
+/// q_share.h 的 NtOpenFile/share_dir_*，Server 2022、2025 两种位数相同。
+/// 第二次既查自己要的权限，也查自己允许共享的权限。第一次关了以后再试都能开。
+#[test]
+fn folder_sharing_matches_windows() -> Result<(), u32> {
+    use base_nt::file::{DELETE as REMOVE, FILE_LIST_DIRECTORY as LIST};
+    const ADD: u32 = 2; // FILE_ADD_FILE
+    const BUSY: u32 = 0xc000_0043;
+    let drive = Drive::new("share-dir");
+    let open = |access, share| drive.open_shared("d2", access | SYNCHRONIZE, FOLDER, share);
+    let mut differences = Vec::new();
+    for (a, first, b, second, expected) in [
+        (LIST, 0, LIST, 7, BUSY),
+        (LIST, 1, LIST, 7, 0),
+        (LIST, 7, LIST, 0, BUSY),
+        (LIST, 7, LIST, 7, 0),
+        (LIST, 1, ADD, 7, BUSY),
+        (LIST, 7, ADD, 7, 0),
+        (ADD, 7, LIST, 1, BUSY),
+        (ADD, 7, LIST, 7, 0),
+        (LIST, 3, REMOVE, 7, BUSY),
+        (LIST, 7, REMOVE, 7, 0),
+        (LIST, 0, 0, 0, 0),
+        (0, 0, LIST, 0, 0),
+    ] {
+        let held = open(a, first)?;
+        let status = open(b, second).map(|h| drive.close(h)).err().unwrap_or(0);
+        drive.close(held);
+        drive.close(open(b, second)?);
+        if status != expected {
+            differences.push((a, first, b, second, status, expected));
+        }
+    }
+    assert!(differences.is_empty(), "两次权限和共享、实答、真机：{differences:x?}");
+    Ok(())
+}
+
+/// NtCreateFile 的 ShareAccess、share_dir_list_none。新建的目录也要记，第二次开不用指定类型。
+#[test]
+fn folder_sharing_starts_at_creation() -> Result<(), u32> {
+    let drive = Drive::new("share-new");
+    let (held, _) = drive.create("new", SYNCHRONIZE | 1, NEW, FOLDER)?;
+    let again = || drive.open_shared("NEW", SYNCHRONIZE | 1, THERE, 0);
+    assert_eq!(again(), Err(0xc000_0043));
+    drive.close(held);
+    drive.close(again()?);
+    Ok(())
+}
+
+/// two-files/posix.c 的 folder_open3 和 q_share.h 的 share_kept_by_duplicate。
+/// 经链接打开目录，不许删除的副本还在时，关时删不能拿到句柄，也不该留下删除记号。
+#[test]
+fn folder_sharing_lasts_until_the_last_handle_closes() -> Result<(), u32> {
+    let drive = Drive::new("share-copy");
+    let held = drive.open_shared("le", SYNCHRONIZE | 1, FOLDER, 3)?;
+    let mut copy = 0u64;
+    let args = [u64::MAX, held, u64::MAX, &raw mut copy as u64, 0, 0, 2];
+    assert_eq!(drive.call("NtDuplicateObject", &args), 0);
+    drive.close(held);
+    assert_eq!(drive.open("d2", DELETE, FOLDER | ON_CLOSE), Err(0xc000_0043));
+    let (child, _) = drive.create(r"d2\new", READ_WRITE | DELETE, NEW, NOT_FOLDER | ON_CLOSE)?;
+    drive.close(child);
+    drive.close(copy);
+    drive.close(drive.open("d2", DELETE, FOLDER | ON_CLOSE)?);
+    assert!(!drive.root.join("d2").exists());
+    Ok(())
+}
+
+/// 文档「Maximum Path Length Limitation」、q_share.h 的 share_read_then_overwrite 和
+/// q_fileinfo.h 的 rename_case_only：NT 路径超过 260 个字符也要先查共享，只改大小写时保留内容。
+#[test]
+fn files_edges_deep_path_keeps_sharing_and_case() {
+    let drive = Drive::new("long-path");
+    let (a, b) = ("a".repeat(150), "b".repeat(150));
+    let folder = drive.root.join(&a).join(&b);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("doc"), "original").unwrap();
+    std::fs::write(folder.join("other"), "other").unwrap();
+    let path = format!(r"{a}\{b}\doc");
+    let upper = format!(r"{a}\{b}\DOC");
+    let held = drive.open_shared(&path, READ, THERE, 1).unwrap();
+    assert_eq!(drive.create(&upper, READ_WRITE, 4, NOT_FOLDER), Err(0xc000_0043));
+    assert_eq!(std::fs::read(folder.join("doc")).unwrap(), b"original");
+    drive.close(held);
+    assert_eq!(drive.rename(&path, &upper, ITSELF, false), 0);
+    assert!(std::fs::read_dir(&folder).unwrap().flatten().any(|e| e.file_name() == "DOC"));
+    assert_eq!(std::fs::read(folder.join("DOC")).unwrap(), b"original");
+    assert_eq!(std::fs::read(folder.join("other")).unwrap(), b"other");
+}
+
+/// [MS-FSCC] FileNormalizedNameInformation 用 FILE_NAME_INFORMATION 给卷内路径。
+/// 真机 fclasses.c 的 query_48、bad_handle_48：不到 8 字节先拒，放不下时只写完整的 UTF-16 单元。
+#[test]
+fn normalized_name_lengths_and_bad_handle() -> Result<(), u32> {
+    let drive = Drive::new("normalized-room");
+    // 两份真机 query_48 都在 98 字节处转为成功，造同样长的路径，避免依赖本机临时目录名。
+    let path = format!(r"d\{}.txt", "a".repeat(40));
+    let (file, _) = drive.create(&path, READ_WRITE, NEW, NOT_FOLDER)?;
+    let wide: Vec<u8> = format!(r"\{path}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut expected = (wide.len() as u32).to_le_bytes().to_vec();
+    expected.extend(wide);
+    assert_eq!(expected.len(), 98);
+    for handle in [file, 0x7770] {
+        for room in 0..=120 {
+            let (status, io, out) = drive.normalized(handle, room);
+            if room < 8 || handle != file {
+                assert_eq!(status, if room < 8 { 0xc000_0004 } else { 0xc000_0008 });
+                assert_eq!(io, [0x5555; 2]);
+                assert_eq!(out, [0xa5; 600]);
+            } else {
+                let written = (room & !1).min(expected.len());
+                assert_eq!(status, if room < expected.len() { 0x8000_0005 } else { 0 });
+                assert_eq!(io, [u64::from(status), written as u64]);
+                assert_eq!(out[..written], expected[..written]);
+                assert!(out[written..].iter().all(|&b| b == 0xa5));
+            }
+        }
+    }
+    drive.close(file);
+    Ok(())
+}
+
+/// 微软「GetFinalPathNameByHandleW」的规范路径、[MS-FSCC] FileNormalizedNameInformation：
+/// 普通打开跟到链接那头，按盘上的拼写答，不带盘符或 Mac 父目录。
+#[test]
+fn normalized_name_under_links() -> Result<(), u32> {
+    let drive = Drive::new("normalized-links");
+    let (made, _) = drive.create(r"d\草稿📄.txt", READ_WRITE, NEW, NOT_FOLDER)?;
+    drive.close(made);
+    for (path, flags, want) in [
+        ("ll", NOT_FOLDER, r"\f.txt"),
+        ("ld", FOLDER, r"\d"),
+        (r"ld\IN.TXT", NOT_FOLDER, r"\d\in.txt"),
+        (r"ld\草稿📄.txt", NOT_FOLDER, r"\d\草稿📄.txt"),
+    ] {
+        let handle = drive.open(path, READ, flags)?;
+        let bytes = drive.query(handle, 48, 256);
+        drive.close(handle);
+        let wide: Vec<u8> = want.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(word(&bytes, 0) as usize, wide.len(), "{path}");
+        assert_eq!(bytes[4..4 + wide.len()], wide, "{path}");
+    }
+    Ok(())
+}
+
+/// ADR 0075、0254：打开后改挂盘符，原来的文件已没有卷内路径，不能把 Mac 路径或单独的文件名当成规范名。
+#[test]
+fn normalized_name_needs_a_mapped_drive() -> Result<(), u32> {
+    let drive = Drive::new("normalized-away");
+    let file = drive.open(r"d\in.txt", READ, THERE)?;
+    drive.calls.drives.set(b'D', drive.root.join("d2"));
+    let (status, io, out) = drive.normalized(file, 600);
+    assert_ne!(status, 0);
+    assert_eq!((io, out), ([0x5555; 2], [0xa5; 600]));
+    assert_eq!(drive.name_of(file), r"\in.txt");
+    drive.close(file);
+    Ok(())
+}
+
+/// ADR 0254：原名换了文件，不能拿第 9 类记下的旧名字当成仍能通到原件的路径。
+#[test]
+fn normalized_name_does_not_reuse_a_stale_path() -> Result<(), u32> {
+    let drive = Drive::new("normalized-gone");
+    let file = drive.open("f.txt", READ | DELETE, THERE)?;
+    drive.rm("f.txt");
+    drive.mv("g.txt", "f.txt");
+    let (status, io, out) = drive.normalized(file, 600);
+    assert_ne!(status, 0);
+    assert_eq!((io, out), ([0x5555; 2], [0xa5; 600]));
+    drive.close(file);
+    assert_eq!(drive.is("f.txt"), "=second!");
+    Ok(())
+}
+
+/// q_pipename.c 的 Pipe/normalized_name：同一个管道第 9 类有名字，第 48 类拒绝，两块内存都不动。
+#[test]
+fn normalized_name_is_not_a_pipe_name() {
+    let drive = Drive::new("normalized-pipe");
+    let path = named(r"\??\pipe\KeainieName.A\b");
+    let (mut pipe, mut io, timeout) = (0u64, [0u64; 2], -500_000i64);
+    let at = [&raw mut pipe as u64, READ_WRITE.into(), path.attributes.as_ptr() as u64, io.as_mut_ptr() as u64];
+    let args = [at[0], at[1], at[2], at[3], 3, 3, SYNC.into(), 0, 0, 0, 2, 512, 512, &raw const timeout as u64];
+    assert_eq!(drive.call("NtCreateNamedPipeFile", &args), 0);
+    assert_eq!(drive.name_of(pipe), r"\KeainieName.A\b");
+    assert_eq!(drive.normalized(pipe, 600), (0xc000_000d, [0x5555; 2], [0xa5; 600]));
+    drive.close(pipe);
+}
+
+/// 两份 fclasses 的 query_54、bad_handle_54 和微软 FILE_STANDARD_LINK_INFORMATION。
+/// Information 是 12。只比有定义的字段和写入范围，不给两个补齐字节指定值。
+fn standard_link(drive: &Drive, handle: u64, room: usize, expected: Result<(u32, bool), u32>) {
+    link_counts(drive, handle, room, expected.map(|(links, folder)| (links, links, false, folder)));
+}
+
+/// 还能用的、一共的、经这个句柄的名字待删、是不是文件夹。前两样和第 5 类对得上
+fn link_counts(drive: &Drive, handle: u64, room: usize, expected: Result<(u32, u32, bool, bool), u32>) {
+    let (mut io, mut out) = ([0x5555u64; 2], [0xa5u8; 128]);
+    let args = [handle, io.as_mut_ptr() as u64, out.as_mut_ptr() as u64, room as u64, 54];
+    let status = drive.call("NtQueryInformationFile", &args);
+    match expected {
+        Err(error) => assert_eq!((status, io, out), (error, [0x5555; 2], [0xa5; 128]), "给 {room} 字节"),
+        Ok((usable, total, pending, folder)) => {
+            assert_eq!((status, io), (0, [0, 12]), "给 {room} 字节，答 {status:08X}");
+            assert_eq!((word(&out, 0), word(&out, 4)), (usable, total));
+            assert_eq!((out[8], out[9]), (u8::from(pending), u8::from(folder)));
+            assert!(out[12..].iter().all(|&b| b == 0xa5));
+            assert_eq!(drive.links(handle), (usable, pending));
+        }
+    }
+}
+
+#[test]
+fn standard_link_lengths() {
+    let drive = Drive::with("standard-link-lengths", "a", &[]);
+    let file = drive.open("a", READ_WRITE | DELETE, THERE).unwrap();
+    for room in 0..=120 {
+        standard_link(&drive, file, room, if room < 12 { Err(0xc000_0004) } else { Ok((1, false)) });
+    }
+    drive.close(file);
+    for room in 0..=9 {
+        standard_link(&drive, file, room, Err(0xc000_0004));
+    }
+    standard_link(&drive, file, 12, Err(0xc000_0008));
+}
+
+/// CreateHardLinkW、link_then_rename。改名不改链接数，旧名再用时按打开的文件查。
+#[test]
+fn standard_link_follows_the_handle() {
+    let drive = Drive::with("standard-link-names", "a", &[]);
+    let first = drive.open("a", READ, THERE).unwrap();
+    assert_eq!(drive.hard_link("a", "b", THERE, false), 0);
+    let second = drive.open("b", READ, THERE).unwrap();
+    assert_eq!(drive.rename("a", "c", THERE, false), 0);
+    put(&drive, "a", "new");
+    let new = drive.open("a", READ, THERE).unwrap();
+    standard_link(&drive, new, 12, Ok((1, false)));
+    for handle in [first, second] {
+        standard_link(&drive, handle, 12, Ok((2, false)));
+    }
+    drive.also("c", "fourth");
+    standard_link(&drive, first, 16, Ok((3, false)));
+    drive.rm("fourth");
+    drive.close(second);
+    drive.rm("b");
+    standard_link(&drive, first, 12, Ok((1, false)));
+    drive.close(first);
+    drive.close(new);
+    assert_eq!((drive.is("c"), drive.is("a")), ("=old".into(), "=new".into()));
+}
+
+/// 第 5 类 standard_dir 和文档 Hard Links and Junctions。目录里的子项不算它的硬链接。
+#[test]
+fn standard_link_directory() {
+    let drive = Drive::new("standard-link-folder");
+    let dir = drive.open("d", READ, FOLDER).unwrap();
+    standard_link(&drive, dir, 12, Ok((1, true)));
+    std::fs::create_dir(drive.root.join("d/child")).unwrap();
+    standard_link(&drive, dir, 32, Ok((1, true)));
+    drive.close(dir);
+}
+
+/// 真 Windows 的 LinkCount/pending_*、posix_*、cancel、left、last_pending（linkcount/windows-2025.txt）：
+/// 设了删除的名字从还能用的里扣掉，一共的不扣；关掉以后才都扣。文件夹待删、外面删光了的没问过
+#[test]
+fn standard_link_counts_pending_names() {
+    let drive = Drive::with("standard-link-pending", "a", &["b"]);
+    let a = drive.open("a", DELETE, THERE).unwrap();
+    let b = drive.open("b", DELETE, THERE).unwrap();
+    for flag in [1, 3] {
+        assert_eq!(drive.set(a, 64, &[flag, 0, 0, 0]), 0);
+        link_counts(&drive, a, 12, Ok((1, 2, true, false)));
+        link_counts(&drive, b, 12, Ok((1, 2, false, false)));
+        assert_eq!(drive.set(a, 13, &[0]), 0);
+        for handle in [a, b] {
+            standard_link(&drive, handle, 12, Ok((2, false)));
+        }
+    }
+    assert_eq!(drive.delete(a), 0);
+    drive.close(a);
+    standard_link(&drive, b, 12, Ok((1, false)));
+    assert_eq!(drive.is("b"), "=old");
+    assert_eq!(drive.set(b, 13, &[1]), 0);
+    link_counts(&drive, b, 12, Ok((0, 1, true, false)));
+    assert_eq!(drive.set(b, 13, &[0]), 0);
+    drive.rm("b");
+    put(&drive, "b", "new");
+    assert_eq!(drive.links(b), (0, true));
+    standard_link(&drive, b, 12, Err(0xc000_0002));
+    drive.close(b);
+    assert_eq!(drive.is("b"), "=new");
+}
+
+/// 只准同步、只准读内容的句柄也答（真 Windows 的 LinkCount/sync、data）；文件夹待删的、链接本身还没问过，不猜。
+/// 跟到目标的查目标（Symbolic Link Effects on File Systems Functions）
+#[test]
+fn standard_link_needs_no_access_and_skips_unverified_cases() {
+    let drive = Drive::new("standard-link-skip");
+    drive.also("f.txt", "other");
+    for access in [SYNCHRONIZE, SYNCHRONIZE | 1] {
+        let handle = drive.open("f.txt", access, THERE).unwrap();
+        standard_link(&drive, handle, 12, Ok((2, false)));
+        drive.close(handle);
+    }
+    for name in ["lf", "ld"] {
+        let handle = drive.open(name, READ, ITSELF).unwrap();
+        standard_link(&drive, handle, 12, Err(0xc000_0002));
+        drive.close(handle);
+    }
+    std::fs::create_dir(drive.root.join("empty")).unwrap();
+    let folder = drive.open("empty", READ | DELETE, FOLDER).unwrap();
+    assert_eq!(drive.set(folder, 13, &[1]), 0);
+    standard_link(&drive, folder, 12, Err(0xc000_0002));
+    assert_eq!(drive.set(folder, 13, &[0]), 0);
+    drive.close(folder);
+    let target = drive.open("lf", READ, THERE).unwrap();
+    standard_link(&drive, target, 12, Ok((2, false)));
+    drive.close(target);
+}
+
+/// 两份 fclasses 的 query_51、bad_handle_51 和 FileIsRemoteDeviceInformation。
+/// 成功只改一个字节，长度不足或句柄无效仍留着原来的 Information。
+fn remote_device(drive: &Drive, file: u64, room: usize, expected: Result<bool, u32>) {
+    let (mut io, mut out) = ([0x5555u64; 2], [0xa5u8; 128]);
+    let args = [file, io.as_mut_ptr() as u64, out.as_mut_ptr() as u64, room as u64, 51];
+    let status = drive.call("NtQueryInformationFile", &args);
+    let mut bytes = [0xa5; 128];
+    let (code, block) = match expected {
+        Ok(remote) => {
+            bytes[0] = u8::from(remote);
+            (0, [0, 1])
+        }
+        Err(error) => (error, [0x5555; 2]),
+    };
+    assert_eq!((status, io), (code, block), "给 {room} 字节，答 {status:08X}");
+    assert_eq!(out, bytes);
+}
+
+#[test]
+fn remote_device_lengths() {
+    let drive = Drive::with("remote-lengths", "a", &[]);
+    let file = drive.open("a", READ_WRITE | DELETE, THERE).unwrap();
+    remote_device(&drive, file, 0, Err(0xc000_0004));
+    for room in 1..=120 {
+        remote_device(&drive, file, room, Ok(false));
+    }
+    drive.close(file);
+    remote_device(&drive, file, 0, Err(0xc000_0004));
+    for room in 1..=9 {
+        remote_device(&drive, file, room, Err(0xc000_0008));
+    }
+}
+
+/// Apple fstatfs(2) 问打开的文件。换盘符、删掉原名之后也能问，不必找回路径。
+#[test]
+fn remote_device_follows_the_open_file() {
+    let drive = Drive::new("remote-open");
+    let file = drive.open("lf", READ, THERE).unwrap();
+    let dir = drive.open("d", READ, FOLDER).unwrap();
+    drive.rm("f.txt");
+    drive.calls.drives.set(b'D', drive.root.join("d2"));
+    for handle in [file, dir] {
+        remote_device(&drive, handle, 1, Ok(false));
+        drive.close(handle);
+    }
+}
+
+/// 同第 54 类，没问过的权限和链接本身留给真机。
+#[test]
+fn remote_device_skips_unverified_cases() {
+    let drive = Drive::new("remote-skip");
+    for (name, access, options) in [("lf", READ, ITSELF), ("ld", READ, ITSELF), ("f.txt", SYNCHRONIZE, THERE)] {
+        let handle = drive.open(name, access, options).unwrap();
+        remote_device(&drive, handle, 1, Err(0xc000_0002));
+        drive.close(handle);
+    }
+}
+
+/// ADR 0164、[MS-FSCC] FileFsDeviceInformation。D 盘根仍报本地固定盘。
+/// 第 51 类查挂在下面的文件时，要看挂上来的卷。
+fn check_mounted_device(drive: &Drive, folder: PathBuf, remote: bool) {
+    drive.calls.drives.mount_read_only(b'D', r"d2\mount", folder);
+    let root = drive.open("", READ, FOLDER).unwrap();
+    let (mut io, mut out) = ([0x5555u64; 2], [0u32; 2]);
+    let args = [root, io.as_mut_ptr() as u64, out.as_mut_ptr() as u64, 8, 4];
+    assert_eq!(drive.call("NtQueryVolumeInformationFile", &args), 0);
+    assert_eq!((io, out), ([0, 8], [8, 0x2_0020]));
+    remote_device(drive, root, 1, Ok(false));
+    drive.close(root);
+    for (name, options) in [(r"d2\mount", FOLDER), (r"d2\mount\in.txt", NOT_FOLDER)] {
+        let handle = drive.open(name, READ, options).unwrap();
+        remote_device(drive, handle, 8, Ok(remote));
+        drive.close(handle);
+    }
+}
+
+#[test]
+fn remote_device_local_mount() {
+    let drive = Drive::new("remote-local");
+    check_mounted_device(&drive, drive.root.join("d"), false);
+}
+
+#[test]
+#[ignore = "手动指定已挂载的网络测试目录，内有 in.txt"]
+fn remote_device_network_mount() -> Result<(), std::env::VarError> {
+    let folder = std::env::var("KEAINIE_TEST_REMOTE_DIR")?;
+    let drive = Drive::new("remote-network");
+    check_mounted_device(&drive, folder.into(), true);
+    Ok(())
 }

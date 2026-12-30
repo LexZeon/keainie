@@ -37,6 +37,12 @@ pub trait Source: Sized {
     fn memory(size: u64) -> Option<Self>;
     /// 打开着的文件。以后文件的句柄关了，这里还能用
     fn file(file: &Self::File) -> Result<Self, Status>;
+    /// 真机 deleting.c：SEC_IMAGE 只剩 section 也不能删原文件。占用跟着 section 和视图走，
+    /// 不跟摆好的映像走（Images 可能把最后一份留到下次用）。没有盘上文件的不用记。
+    /// ADR 0397：需要登记却记不上时返回错误，不交出其他进程看不见的映射。
+    fn hold_image(&self) -> Result<Option<Box<dyn Send + Sync>>, Status> {
+        Ok(None)
+    }
     fn size(&self) -> Result<u64, Status>;
     /// 把文件变长，多出来的是 0
     fn grow(&self, size: u64) -> Result<(), Status>;
@@ -180,7 +186,7 @@ enum Content<S> {
     /// 共享内存，或者照原样映射的文件
     Plain(S),
     /// `runs`：会不会执行。不会的整个只读
-    Image { image: Arc<Image<S>>, runs: bool },
+    Image { image: Arc<Image<S>>, runs: bool, _held: Option<Box<dyn Send + Sync>> },
 }
 
 /// 一个 section。
@@ -299,7 +305,7 @@ impl<S> Section<S> {
     }
     /// 会执行的映像才特意放到它自己的地址上（image_no_execute_dynamicbase、image_all_writable）
     pub fn wants_home(&self) -> bool {
-        matches!(&self.content, Content::Image { image, runs: true } if image.has_code())
+        matches!(&self.content, Content::Image { image, runs: true, .. } if image.has_code())
     }
     /// 映射时能不能要这种保护。
     pub fn check_view(&self, protect: u32) -> Result<(), Status> {
@@ -323,7 +329,7 @@ impl<S> Section<S> {
     pub fn pieces(&self, range: Range<u64>, protect: u32) -> Vec<(Range<u64>, u32)> {
         match &self.content {
             Content::Plain(_) => self.committed_in(range).into_iter().map(|piece| (piece, protect)).collect(),
-            Content::Image { image, runs } => {
+            Content::Image { image, runs, .. } => {
                 let only_read = |own| if *runs { own } else { space::PAGE_READONLY };
                 image.parts_in(&range).into_iter().map(|(part, own)| (part, only_read(own))).collect()
             }
@@ -451,7 +457,9 @@ pub fn build<H: Host>(
             if size > image.size() {
                 return Err(Status::SECTION_TOO_BIG);
             }
-            let content = Content::Image { image, runs };
+            // deleting.c 只问了 SEC_IMAGE。SEC_IMAGE_NO_EXECUTE 留待真机补问。
+            let held = if runs { source.hold_image()? } else { None };
+            let content = Content::Image { image, runs, _held: held };
             return Ok(Arc::new(Section {
                 content,
                 protect,

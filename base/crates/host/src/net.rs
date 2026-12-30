@@ -17,7 +17,9 @@ mod local;
 pub(crate) use local::remember_clients;
 mod mac;
 mod poll;
+mod ports;
 
+pub(crate) use leave::draining;
 pub use leave::finish;
 pub use poll::watch;
 
@@ -178,6 +180,7 @@ const KNOCKS: u8 = 4;
 #[derive(Debug)]
 struct State {
     local: Option<Box<local::Endpoint>>,
+    port: Option<ports::Claim<'static>>,
     peer_pid: Option<u32>,
     create: Option<Create>,
     phase: Phase,
@@ -199,6 +202,7 @@ struct State {
     connected_at: Option<Instant>,
     reads: VecDeque<Reading>,
     writes: VecDeque<Writing>,
+    tail: Option<leave::Tail>,
     accepts: VecDeque<Accepting>,
     connecting: Option<Connecting>,
     /// 被拒了多敲几回
@@ -284,6 +288,7 @@ impl Socket {
             fd,
             state: Mutex::new(State {
                 local: None,
+                port: None,
                 peer_pid: None,
                 create,
                 phase,
@@ -300,6 +305,7 @@ impl Socket {
                 connected_at: connected.then(Instant::now),
                 reads: VecDeque::new(),
                 writes: VecDeque::new(),
+                tail: None,
                 accepts: VecDeque::new(),
                 connecting: None,
                 knocks: KNOCKS,
@@ -411,6 +417,11 @@ impl Socket {
 
     /// BIND：答绑好以后的地址
     pub fn bind(&self, address: &Address) -> Result<Address, Status> {
+        self.bind_port(address, false)
+    }
+
+    /// httpd.c 的 taken、takes：只听本机的服务也占整个端口。只扩大保留的范围，绝不扩大监听范围。
+    pub(crate) fn bind_port(&self, address: &Address, reserve_all: bool) -> Result<Address, Status> {
         let (mut state, create) = self.made()?;
         // 绑过了（连过的也算）：10022（Net/bind_again）
         if state.bound {
@@ -422,12 +433,27 @@ impl Socket {
         }
         // 要了 SO_REUSEADDR 还是占着的：10013（Net/reuse_over_plain），没要的是 10048（Net/bind_in_use）
         let shares = state.options.get(&Opt::ReuseAddress).is_some_and(|v| v.iter().any(|b| *b != 0));
+        let exclusive = state.options.get(&Opt::ExclusiveAddress).is_some_and(|v| v.iter().any(|b| *b != 0));
+        let reserved = ports::reservation(*address, create.kind, exclusive, reserve_all)?;
+        let mut claim = ports::take(&reserved, create.kind, exclusive)?;
         mac::bind(self.fd, address).map_err(|status| match status {
             status::IN_USE if shares => Status::ACCESS_DENIED,
             status => status,
         })?;
+        let bound = mac::name(self.fd).unwrap_or(*address);
+        if address.no_port() {
+            // 要系统挑端口的，挑好才知道该占哪一格。冲突时换回没绑的套接字，程序还能重试。
+            claim = match ports::take(&bound, create.kind, exclusive) {
+                Ok(claim) => claim,
+                Err(error) => {
+                    self.renew(&mut state, create)?;
+                    return Err(error);
+                }
+            };
+        }
+        state.port = claim;
         state.bound = true;
-        Ok(mac::name(self.fd).unwrap_or(*address))
+        Ok(bound)
     }
 
     /// LISTEN。没绑过、连着的：10022（Net/listen_unbound）；再听一次只改队的长短（Net/listen）
@@ -458,8 +484,9 @@ impl Socket {
     /// FIONREAD
     pub fn available(&self) -> Result<u32, Status> {
         let (state, create) = self.made()?;
+        // Server 2025 NC/tcp_listening_fionread、tcp6_listening_fionread：监听端答零。待接的连接不是可读字节。
         if state.phase == Phase::Listening {
-            return Err(Status::INVALID_PARAMETER);
+            return Ok(0);
         }
         Ok(mac::available(self.fd, create.kind == SOCK_STREAM))
     }
@@ -902,6 +929,9 @@ impl Socket {
             // 前面挂着的发完再说「不发了」（[`Self::settle`]）
             if state.writes.is_empty() {
                 mac::shutdown(self.fd, libc::SHUT_WR);
+            } else if create.kind == SOCK_STREAM {
+                // Net/exit_sending_huge_shut：只关发送端也要送完，重复关只算一份。
+                state.tail.get_or_insert_with(leave::Tail::new);
             }
         }
         self.settle(&mut state);
@@ -927,7 +957,8 @@ impl Socket {
             Ok(made) => made,
             Err(status) => return status,
         };
-        if let Err(status) = state.may_receive(create) {
+        if let Err(status) = state.may_receive(create, call.recvfrom) {
+            self.after_receive(&mut state);
             return status;
         }
         // 只有阻塞的流能要收满：不阻塞的（重叠的收也是）、数据报的、一起要 MSG_PEEK 的答 10045，一个字节不动
@@ -937,6 +968,7 @@ impl Socket {
             && flags & socket::MSG_WAITALL != 0
             && (create.kind != SOCK_STREAM || state.nonblocking || flags & socket::MSG_PEEK != 0)
         {
+            self.after_receive(&mut state);
             return Status::NOT_SUPPORTED;
         }
         let nonblocking = state.nonblocking && !call.overlapped;
@@ -965,11 +997,12 @@ impl Socket {
             }
         }
         state.reads.push_back(Reading { request, ..reading });
+        state.record.enable(flag::READ | flag::OOB);
         self.settle(&mut state);
         status
     }
 
-    /// 收过了：FD_READ、FD_OOB 可以再说（文档「WSAEventSelect」的 re-enabling 表）
+    /// 文档「WSAEventSelect」的重新启用表：调用 recv 就重开 FD_READ、FD_OOB，失败和挂起也算。
     fn after_receive(self: &Arc<Self>, state: &mut State) {
         if state.record.mask() != 0 {
             state.record.enable(flag::READ | flag::OOB);
@@ -1339,6 +1372,7 @@ impl Socket {
             take_where(&mut state_ref.writes, |w| w.request.as_ref().is_some_and(wanted))
                 .filter_map(|w| Some((w.request?, w.sent))),
         );
+        state_ref.check_tail();
         found.extend(take_where(&mut state_ref.accepts, |a| wanted(&a.request)).map(|a| (a.request, 0)));
         if let Some(connecting) = &mut state_ref.connecting {
             found.extend(connecting.request.take_if(|r| wanted(r)).map(|r| (r, 0)));
@@ -1357,6 +1391,7 @@ impl Socket {
         let mut state = self.state();
         state.closed = true;
         let _local = state.local.take();
+        state.port = None;
         state.deferred.clear();
         state.knocking = None;
         engine::forget(self.id);
@@ -1403,6 +1438,7 @@ impl Socket {
     /// 不发了的才不要了。没说过不发了、还有没答的，真 Windows 不送了、硬断（Net/close_sending_many）；Mac 的硬断碰上路上还有
     /// 数据会丢（量过，六十次丢九次），对面就一直等下去，所以照样送完
     fn close_writes(&self, state: &mut State, connected: bool) {
+        let tail = state.tail.take();
         let mut writes = std::mem::take(&mut state.writes);
         let Some(create) = state.create.filter(|_| connected) else {
             for request in writes.into_iter().filter_map(|w| w.request) {
@@ -1417,12 +1453,14 @@ impl Socket {
         if writes.is_empty() {
             return;
         }
+        // Net/close_sending_one：还没答程序以前先记着这份，原来已关发送端的沿用原记号。
         let keep = !resets && state.broken.is_none() && writes.iter_mut().all(Writing::keep);
+        let sending = keep.then(|| tail.unwrap_or_else(leave::Tail::new));
         for request in writes.iter_mut().filter_map(|w| w.request.take()) {
             request.finish(if state.write_shut { status::CANCELLED } else { status::LOCAL_DISCONNECT }, 0);
         }
         // 送不完的不能让对面当是正常收尾
-        if !keep || !leave::leave(self.fd, create, writes, state.write_shut) {
+        if !sending.is_some_and(|tail| leave::leave(self.fd, create, writes, state.write_shut, tail)) {
             mac::reset_when_closed(self.fd, true);
         }
     }
@@ -1434,6 +1472,7 @@ impl Socket {
         // 答过「收下了」的不算
         let writing = state.writes.iter().position(|w| w.number == number && w.request.is_some());
         let writing = writing.and_then(|i| state.writes.remove(i));
+        state.check_tail();
         for request in reading.map(|r| r.request).into_iter().chain(writing.and_then(|w| w.request)) {
             request.finish(status::TIMED_OUT, 0);
         }
@@ -1503,6 +1542,7 @@ impl Socket {
                 }
             }
         }
+        state.check_tail();
         // 普通的一个等着，后面普通的也等着；带外的另算，谁也不挡谁
         let mut stuck = [false; 2];
         for mut reading in std::mem::take(&mut state.reads) {
@@ -1606,9 +1646,17 @@ impl Socket {
 }
 
 impl State {
+    fn check_tail(&mut self) {
+        if self.writes.is_empty() {
+            self.tail = None;
+        }
+    }
+
     /// 能不能收（Net/fresh、udp_recv_unbound、udp_shut_*、shut_receive）。数据报的说过不收了，排着的也不给
-    fn may_receive(&self, create: Create) -> Result<(), Status> {
-        if create.kind != SOCK_STREAM && !self.bound {
+    fn may_receive(&self, create: Create, recvfrom: bool) -> Result<(), Status> {
+        // Server 2025 NC/tcp{,6}_{fresh,nonblock}_{recvfrom,wsafrom}{,_addr}：没绑的 TCP 从 recvfrom、WSARecvFrom 来的
+        // 答 10022，取不取地址都是。普通 recv 和绑过的 tcp_{bound,listening,refused}_recvfrom 仍答 10057。
+        if !self.bound && (create.kind != SOCK_STREAM || recvfrom) {
             return Err(Status::INVALID_PARAMETER);
         }
         if create.kind == SOCK_STREAM && self.phase != Phase::Connected {

@@ -56,6 +56,16 @@ const NO_SUCH_CLASS_FROM: u32 = 0x200;
 /// 底座的父进程是 Mac，从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
 static HARD_ERROR_MODE: AtomicU32 = AtomicU32::new(0);
 
+/// 真 Windows joblimits.c 的 before、die 和 jobcpu.c 的「原来就在」：批处理宿主
+/// 让首进程在作业里启动，已设 SEM_NOGPFAULTERRORBOX。普通启动不强加这两项。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn batch_start() -> Result<(), Status> {
+    let outer = base_nt::job::Held::<crate::run::MacProcess>::new();
+    outer.job.assign(Arc::new(crate::run::MacProcess::This))?;
+    HARD_ERROR_MODE.fetch_or(2, Ordering::Relaxed);
+    Ok(())
+}
+
 pub(super) fn unknown_class(class: u32) -> Status {
     if class >= NO_SUCH_CLASS_FROM {
         Status::INVALID_INFO_CLASS
@@ -641,6 +651,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     out.extend_from_slice(&luid.to_le_bytes());
                     out.extend_from_slice(&attributes.to_le_bytes());
                 }
+                // chromium/toksec.c 的 removed_before：成功移掉一项时计数为零，
+                // 但 16 字节的旧状态整个清了。多项混合的空位没问过。
+                if adjusted.all_assigned
+                    && matches!(change.as_slice(), [(_, flags)] if flags & base_nt::token::SE_PRIVILEGE_REMOVED != 0)
+                {
+                    out.resize(16, 0);
+                }
                 self.memory.write(old_at, &out);
             }
             Ok(if adjusted.all_assigned { Status::SUCCESS } else { STATUS_NOT_ALL_ASSIGNED })
@@ -838,6 +855,65 @@ pub(super) fn mac_topology() -> &'static Topology {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// chromium/toksec.c 的 bytes_30_8：没有应用容器，长度包含对齐空隙，实际只写条数。
+    #[test]
+    fn token_buffer_capabilities() {
+        use crate::calls::objects::tests::{Alone, TestHost};
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let mut answer = [0xcccc_ccccu32; 3];
+        let mut need = 0u32;
+        let words =
+            [base_nt::token::CURRENT_PROCESS_TOKEN as u64, 30, answer.as_mut_ptr() as u64, 8, (&raw mut need) as u64];
+        assert_eq!(calls.query_token(&Arguments::over(&words)), Status::SUCCESS);
+        assert_eq!(need, 8);
+        assert_eq!(answer, [0, 0xcccc_cccc, 0xcccc_cccc]);
+    }
+
+    /// chromium/toksec.c 的 removed_before：删去一项，旧状态条数为零，第一项也清掉。只改测试令牌。
+    #[test]
+    fn token_buffer_removed() {
+        use crate::calls::objects::tests::{Alone, TestHost};
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let token = Object::Token(Arc::new(base_nt::token::Token::this_process()));
+        let handle = calls.handles.insert(token, base_nt::token::TOKEN_ALL_ACCESS);
+        let remove = [1u32, 23, 0, 4];
+        let mut previous = [0xcccc_ccccu32; 5];
+        let mut need = 0u32;
+        let words =
+            [handle as u64, 0, remove.as_ptr() as u64, 16, previous.as_mut_ptr() as u64, (&raw mut need) as u64];
+        assert_eq!(calls.adjust_privileges(&Arguments::over(&words)), Status::SUCCESS);
+        assert_eq!(need, 16);
+        assert_eq!(previous, [0, 0, 0, 0, 0xcccc_cccc]);
+    }
+
+    // joblimits.c：测真实的作业、嵌套和错误模式。作业是进程全局的，另起进程测。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn batch_job_limits() -> std::io::Result<()> {
+        if std::env::var_os("KEAINIE_TEST_BATCH").is_none() {
+            let out = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "calls::procinfo::tests::batch_job_limits"])
+                .env("KEAINIE_TEST_BATCH", "1")
+                .output()?;
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+            return Ok(());
+        }
+        use base_nt::job::{Held, CPU_RATE, EXTENDED_LIMITS};
+        assert!(!crate::jobs::here());
+        assert_eq!(batch_start(), Ok(()));
+        assert!(crate::jobs::here());
+        assert!(crate::jobs::current(EXTENDED_LIMITS, 144).is_ok());
+        assert_eq!(crate::jobs::current(CPU_RATE, 8), Ok((vec![0; 8], false)));
+        let inner = Held::new();
+        assert_eq!(inner.job.assign(Arc::new(crate::run::MacProcess::This)), Ok(()));
+        let mut limits = [0; 144];
+        limits[16..20].copy_from_slice(&0x400u32.to_le_bytes());
+        assert_eq!(HARD_ERROR_MODE.load(Ordering::Relaxed) & 2, 2);
+        assert!(inner.job.set(EXTENDED_LIMITS, &limits).is_ok());
+        assert_eq!(HARD_ERROR_MODE.load(Ordering::Relaxed) & 2, 2);
+        Ok(())
+    }
 
     /// 这台 Mac 读出来的拓扑：处理器个数和 available_parallelism 一样，记录走得通
     #[test]

@@ -36,6 +36,7 @@ pub mod file;
 mod file_types;
 pub mod font;
 pub mod gdi;
+pub mod gui;
 pub mod handles;
 pub mod hint;
 pub mod hook;
@@ -127,6 +128,16 @@ pub mod wow;
 pub mod xform;
 pub mod zone;
 pub mod zoom;
+
+/// 「这个还没做」「这一步没成」这类提示说不说。它们写进标准错误，程序的两路输出接到同一个文件时会掺进程序自己的话里，
+/// 所以平常在 Mac 终端里直接跑程序时不说。Keainie 接去记日志的（`KEAINIE_BASE_LOGGED`）、不开窗口跑测试的、
+/// 明说要看的（`KEAINIE_BASE_NOTES`、`KEAINIE_BASE_VERBOSE`）照说：找缺口的工具和测试都靠这几行。
+pub fn telling() -> bool {
+    static TELLING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const ASKED: [&str; 4] =
+        ["KEAINIE_BASE_VERBOSE", "KEAINIE_BASE_NOTES", "KEAINIE_BASE_LOGGED", "KEAINIE_BASE_HEADLESS"];
+    *TELLING.get_or_init(|| ASKED.iter().any(|name| std::env::var_os(name).is_some()))
+}
 
 pub use mutant::Mutant;
 
@@ -398,6 +409,8 @@ pub trait Memory {
 /// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），触发时叫醒等着的线程（[`wait::changed`]）。
 /// `default()` 是手动重置、没触发的。有名字、几个进程共用的（ADR 0288）状态和门在共享内存里（[`shared`]）。
 pub struct Event {
+    /// 底座补丁 0321 的请求句柄只借事件对象的生存期。
+    pub power_request: Option<Box<power::Request>>,
     /// [`SET`]：触发了；[`MOVED`]：搬到共享内存里去了，看 `moved`
     set: Word,
     /// SynchronizationEvent：等到一次就复原
@@ -434,6 +447,9 @@ impl std::fmt::Debug for Event {
 pub const EVENT_ALL_ACCESS: u32 = 0x1F_0003;
 
 impl Event {
+    pub fn power() -> Event {
+        Event { power_request: Some(Box::new(power::Request::new())), ..Event::default() }
+    }
     pub fn new(auto_reset: bool, set: bool) -> Event {
         Event {
             set: Word::Local(AtomicU64::new(set.into())),
@@ -441,6 +457,7 @@ impl Event {
             gate: Gate::local(),
             link: None,
             moved: Moved::default(),
+            power_request: None,
             pulses: pulse::Pulse::default(),
             security: Default::default(),
         }
@@ -453,6 +470,7 @@ impl Event {
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
             moved: Moved::default(),
+            power_request: None,
             pulses: pulse::Pulse::default(),
             security: security::Secured::shared(record),
         }
@@ -493,7 +511,14 @@ impl Event {
         if was & MOVED != 0 {
             was = self.moved.wait().set().into();
         }
-        changed(crate::wait::key_of(self), self.link.as_ref());
+        // 文档「SetEvent」：已经触发的再设一次没有效果。共用的照 ADR 0288 通知。
+        if self.auto_reset && !self.is_shared() {
+            if was & SET == 0 {
+                crate::wait::released(crate::wait::key_of(self));
+            }
+        } else {
+            changed(crate::wait::key_of(self), self.link.as_ref());
+        }
         was & SET != 0
     }
     /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
@@ -786,7 +811,12 @@ impl Semaphore {
                 was
             }
         };
-        changed(crate::wait::key_of(self), self.link.as_ref());
+        // 文档「ReleaseSemaphore」：增加几个就能多过几条。共用的照 ADR 0288 通知。
+        if self.is_shared() {
+            changed(crate::wait::key_of(self), self.link.as_ref());
+        } else {
+            crate::wait::semaphore_released(self, n as usize);
+        }
         Ok(was)
     }
     /// 等它：计数大于 0 就等到，减 1

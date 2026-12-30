@@ -1,0 +1,57 @@
+From: Keainie contributors
+Subject: [PATCH] wininet: 代理变更时隔开连接，隧道失败不能改走直连
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wininet/internet.h
++++ b/dlls/wininet/internet.h
+@@ -71,6 +71,7 @@
+     CtxtHandle ssl_ctx;
+     SecPkgContext_StreamSizes ssl_sizes;
+     server_t *server;
++    server_t *proxy;
+     char *ssl_buf;
+     char *extra_buf;
+     size_t extra_len;
+--- a/dlls/wininet/netconnection.c
++++ b/dlls/wininet/netconnection.c
+@@ -377,6 +377,7 @@
+ 
+ void free_netconn(netconn_t *netconn)
+ {
++    if (netconn->proxy) server_release(netconn->proxy);
+     server_release(netconn->server);
+ 
+     if (netconn->secure) {
+@@ -615,7 +616,8 @@
+ 
+     /* FIXME: when got version alert and FIN from server */
+     /* fallback to connect without TLSv1.1/TLSv1.2        */
+-    if (res == ERROR_INTERNET_SECURITY_CHANNEL_ERROR && have_compat_cred_handle)
++    /* RFC 9110 §9.3.6：重连目标站会绕开 CONNECT 隧道。 */
++    if (!connection->proxy && res == ERROR_INTERNET_SECURITY_CHANNEL_ERROR && have_compat_cred_handle)
+     {
+         closesocket(connection->socket);
+         res = create_netconn_socket(connection->server, connection, 500);
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -4983,7 +4983,8 @@
+         netconn = LIST_ENTRY(list_head(&request->server->conn_pool), netconn_t, pool_entry);
+         list_remove(&netconn->pool_entry);
+ 
+-        if(is_valid_netconn(netconn) && NETCON_is_alive(netconn))
++        /* RFC 9110 §9.3.6：隧道和直连都按目标站入池，还要核对代理。 */
++        if(netconn->proxy == request->proxy && is_valid_netconn(netconn) && NETCON_is_alive(netconn))
+             break;
+ 
+         TRACE("connection %p closed during idle\n", netconn);
+@@ -5016,6 +5017,7 @@
+         return res;
+     }
+ 
++    if ((netconn->proxy = request->proxy)) server_addref(netconn->proxy);
+     request->netconn = netconn;
+ 
+     INTERNET_SendCallback(&request->hdr, request->hdr.dwContext,

@@ -14,10 +14,10 @@
  * 「NtQueryDirectoryFile_8」：从头列一个有 8 个文件的文件夹（第 63 类，FindFirstFile 用的）。这三样量属性、时间怎么从 Mac 来（ADR 0251、0252）。
  * 「PeekMessageW_empty」：游戏每帧都调的 PeekMessageW（PM_REMOVE），队列是空的（ADR 0240）。user32 到量的时候才装，
  * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
- * 「BitBlt_dib_1080p」：软件渲染每帧的那一拷（ADR 0281）：1920×1080 的 32 位 DIB section 整块 SRCCOPY 到一样大的兼容位图，
+ * 「BitBlt_dib_1080p」：软件渲染每帧的那一拷（ADR 0281）：1920×1080 的 32 位 DIB section 整块 SRCCOPY 到一样大的单色兼容位图，
  * 都在内存 DC 里，不开窗口（上屏那一段 ADR 0277 量过）。gdi32 也是到量的时候才装；一次几毫秒，一批 20 次。
  * 「StretchDIBits_540to1080」：游戏把 960×540 的一帧画在自己的内存里、放大两倍上屏（ADR 0282）：32 位从上往下的 DIB，
- * StretchDIBits 到 1920×1080 的兼容位图（内存 DC，不开窗口），默认的缩放方式；一批 20 次。
+ * StretchDIBits 到 1920×1080 的单色兼容位图（内存 DC，不开窗口），默认的缩放方式；一批 20 次。
  * 「LineTo_dib_1080p」：软件渲染画框线、网格（ADR 0283）：1920×1080 的 32 位 DIB section 上 64 条从左边斜着画到右边的
  * 细线（最难的情形：每条盖住整张图），一次 64 条，一批 20 次。
  * 「TextOut_dib_1080p」：程序画一屏字（ADR 0284）：1920×1080 的 32 位 DIB section 上用 Arial 字高 -16（默认质量，抗锯齿）
@@ -197,6 +197,39 @@ static void text_dib(void)
         if (!pTextOutW(text_dc, 0, k * 18, text_line, 120)) last = -1;
 }
 
+/* ADR 0331：进程默认不感知，混合时只有建窗的线程切成每显示器第二版。
+ * 隐藏窗口。照 PeekMessageW 一样现找 user32 的入口，启动测试不装它。 */
+static HWND dpi_window;
+static BOOL (WINAPI *window_rect)(HWND, RECT *);
+static int (WINAPI *metric)(int);
+static LRESULT (WINAPI *send_message)(HWND, UINT, WPARAM, LPARAM);
+static void query_rect(void) { RECT r; window_rect(dpi_window, &r); }
+static void screen_width(void) { metric(SM_CXSCREEN); }
+static void send_null(void) { send_message(dpi_window, WM_NULL, 0, 0); }
+
+static int dpi_calls(int mixed)
+{
+    HMODULE u = LoadLibraryW(L"user32.dll");
+    if (!u) return 1;
+    HWND (WINAPI *create)(DWORD,LPCWSTR,LPCWSTR,DWORD,int,int,int,int,HWND,HMENU,HINSTANCE,LPVOID) =
+        (void *)GetProcAddress(u, "CreateWindowExW");
+    BOOL (WINAPI *destroy)(HWND) = (void *)GetProcAddress(u, "DestroyWindow");
+    HANDLE (WINAPI *set)(HANDLE) = (void *)GetProcAddress(u, "SetThreadDpiAwarenessContext");
+    window_rect = (void *)GetProcAddress(u, "GetWindowRect");
+    metric = (void *)GetProcAddress(u, "GetSystemMetrics");
+    send_message = (void *)GetProcAddress(u, "SendMessageW");
+    if (!create || !destroy || !window_rect || !metric || !send_message) return 1;
+    if (mixed && (!set || !set((HANDLE)(INT_PTR)-4))) return 1;
+    dpi_window = create(0, L"STATIC", L"", WS_POPUP, 11, 13, 320, 240, NULL, NULL, NULL, NULL);
+    if (!dpi_window) return 1;
+    measure("GetWindowRect", query_rect);
+    measure("GetSystemMetrics", screen_width);
+    measure("SendMessageW_null", send_null);
+    destroy(dpi_window);
+    printf("END\tok\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     HMODULE nt = GetModuleHandleA("ntdll.dll");
@@ -212,6 +245,11 @@ int main(int argc, char **argv)
     GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey); GET(NtReadFile); GET(NtOpenFile);
     GET(NtQueryAttributesFile); GET(NtWriteFile); GET(NtQueryDirectoryFile);
     if (!pNtQuerySystemTime || !pNtCreateEvent) { printf("ntdll 里找不到计时或建事件的入口\n"); return 1; }
+
+    if (argc == 2 && (!strcmp(argv[1], "dpi") || !strcmp(argv[1], "mixed"))) {
+        only_count = 0;
+        return dpi_calls(!strcmp(argv[1], "mixed"));
+    }
 
     /* 手动重置、一开始就有信号：等它马上返回 */
     if (pNtCreateEvent(&event, EVENT_ALL_ACCESS, NULL, 0 /* NotificationEvent */, TRUE)) { printf("建不了事件\n"); return 1; }
@@ -319,7 +357,7 @@ int main(int argc, char **argv)
             if (dib && bits && ddb) {
                 memset(bits, 0x5a, 1920 * 1080 * 4);
                 pSelectObject(blt_from, dib);
-                /* 跟屏幕一样的 DC 选兼容位图（blt_from 选进了 DIB，再建的兼容位图是 DIB；这张跟 NULL 建的是 32 位的） */
+                /* Window/memdc_bitmap：建 ddb 时 blt_from 还选着库存单色图，目标也是单色。 */
                 pSelectObject(blt_to, ddb);
                 measure_batch("BitBlt_dib_1080p", blt_dib, 20);
             } else printf("BitBlt_dib_1080p\t-\t建不了位图\n");

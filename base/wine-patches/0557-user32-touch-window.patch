@@ -1,0 +1,46 @@
+From: Keainie contributors
+Subject: [PATCH] user32：按窗口登记、查询和撤销触控标志
+License: LGPL-2.1-or-later
+
+微软 RegisterTouchWindow、IsTouchWindow 和 UnregisterTouchWindow。
+子号和底座约定，两种位数都只传窗口和数值，不生成触控输入。
+
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -624,8 +624,12 @@
+  */
+ BOOL WINAPI IsTouchWindow( HWND hwnd, ULONG *flags )
+ {
+-    FIXME( "hwnd %p, flags %p stub!\n", hwnd, flags );
+-    return FALSE;
++    /* 微软 IsTouchWindow。底座答标志加一，零标志登记和未登记分开。
++     * 输出格可省略，只在查到登记时写，地址不交给别的进程。 */
++    ULONG result = NtUserCallHwndParam( hwnd, 0, 0x4b4e0005 );
++    if (!result) return FALSE;
++    if (flags) *flags = result - 1;
++    return TRUE;
+ }
+ 
+ /*****************************************************************************
+@@ -633,8 +637,8 @@
+  */
+ BOOL WINAPI RegisterTouchWindow( HWND hwnd, ULONG flags )
+ {
+-    FIXME( "hwnd %p, flags %#lx stub!\n", hwnd, flags );
+-    return TRUE;
++    /* 微软 RegisterTouchWindow。底座查窗口归属，登记随窗口销毁。 */
++    return !!NtUserCallHwndParam( hwnd, flags, 0x4b4e0006 );
+ }
+ 
+ /*****************************************************************************
+@@ -642,8 +646,8 @@
+  */
+ BOOL WINAPI UnregisterTouchWindow( HWND hwnd )
+ {
+-    FIXME( "hwnd %p stub!\n", hwnd );
+-    return TRUE;
++    /* 微软 UnregisterTouchWindow。底座查窗口归属，登记随窗口销毁。 */
++    return !!NtUserCallHwndParam( hwnd, 0, 0x4b4e0007 );
+ }
+ 
+ /*****************************************************************************

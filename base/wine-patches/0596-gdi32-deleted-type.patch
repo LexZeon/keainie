@@ -1,0 +1,31 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: GetObjectType 识别刚删掉的内存 DC 和位图
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/objects.c b/dlls/gdi32/objects.c
+--- a/dlls/gdi32/objects.c
++++ b/dlls/gdi32/objects.c
+@@ -157,6 +157,20 @@
+     DWORD type = get_object_type( handle );
+ 
+     TRACE( "%p -> %lu\n", handle, type );
++
++    /* 真机 dcmem 的 after、ordinary_deleted 和 Window/memdc_delete_dc。
++     * 刚删的内存 DC 只报普通 DC，位图仍报位图。只读空槽里留下的完整代号，
++     * 不让 handle_entry 认它，也不取对象指针。屏幕 DC 释放后仍答 0。 */
++    if (!type && HIWORD(handle) && LOWORD(handle) < GDI_MAX_HANDLE_COUNT)
++    {
++        const GDI_HANDLE_ENTRY *entry = &get_gdi_shared()->Handles[LOWORD(handle)];
++        if (!entry->Type && entry->Unique == HIWORD(handle))
++        {
++            DWORD former = (DWORD)LOBYTE(HIWORD(handle)) << NTGDI_HANDLE_TYPE_SHIFT;
++            if (former == NTGDI_OBJ_MEMDC) return OBJ_DC;
++            if (former == NTGDI_OBJ_BITMAP) return OBJ_BITMAP;
++        }
++    }
+ 
+     switch (type)
+     {

@@ -13,6 +13,8 @@ mod launcher;
 mod mcp;
 mod open;
 mod post_install;
+mod recovery;
+use recovery::Advice;
 mod shortcuts;
 mod steam;
 
@@ -52,6 +54,7 @@ fn help() -> String {
         tr!("cli.help.env.runtime"),
         tr!("cli.help.env.share"),
         tr!("cli.help.env.unshare"),
+        tr!("cli.help.env.stop"),
         tr!("cli.help.env.delete"),
         tr!("cli.help.run"),
         tr!("cli.help.inspect"),
@@ -74,10 +77,12 @@ fn help() -> String {
 }
 
 fn main() -> ExitCode {
-    match real_main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match real_main(&args) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("{}", tr!("cli.cmd.error", crate::texts::error_text(&e)));
+            recovery::report(&e, &Parsed::new(&args));
             ExitCode::FAILURE
         }
     }
@@ -121,9 +126,8 @@ fn diagnose_options(rest: &[&str]) -> Result<(Option<std::path::PathBuf>, bool)>
     Ok((opts.value("--out").map(std::path::PathBuf::from), opts.has("--explain")))
 }
 
-fn real_main() -> Result<ExitCode> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Parsed { json, events, pos, rest: passthrough } = Parsed::new(&args);
+fn real_main(args: &[String]) -> Result<ExitCode> {
+    let Parsed { json, events, pos, rest: passthrough } = Parsed::new(args);
     if passthrough.is_some() && pos.first() != Some(&"run") {
         bail!(tr!("cli.cmd.passthrough_run_only"));
     }
@@ -167,7 +171,26 @@ fn real_main() -> Result<ExitCode> {
         }
         ["runtime", "list"] => {
             let host = keainie_core::HostInfo::probe(home.root());
-            let (rts, problems) = keainie_wine::discover_with(&home, host.rosetta, &texts::wine_words());
+            let words = texts::wine_words();
+            let (rts, mut problems) = keainie_wine::discover_with(&home, host.rosetta, &words);
+            // ADR 0395：后台补附件的进程可能早已结束。只列仍未齐的，不把正在下载说成失败。
+            // 重试命令只能用与安装目录相符、能原样作为单个参数的编号。
+            let mut incomplete = Vec::new();
+            for info in rts.iter().map(|r| r.info()) {
+                let id = info.id.as_str();
+                if info.kind != RuntimeKind::Base
+                    || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || !info.entry.starts_with(home.runtimes().join(id))
+                {
+                    continue;
+                }
+                match keainie_wine::addons::missing(&home, id, None, &words) {
+                    Ok(parts) if !parts.is_empty() => incomplete.push(id),
+                    Ok(_) => {}
+                    Err(e) => problems.push(texts::error_text(&e)),
+                }
+            }
             // 没装、可以下来试的：Keainie 自己写的最新那一版。文件夹在（哪怕是坏的）就不提，免得盖掉
             let available: Vec<_> = keainie_wine::pins::newest_base()
                 .filter(|pin| !home.runtimes().join(pin.id).exists())
@@ -179,7 +202,8 @@ fn real_main() -> Result<ExitCode> {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(
-                        &serde_json::json!({ "runtimes": infos, "problems": problems, "available": available })
+                        &serde_json::json!({ "runtimes": infos, "problems": problems, "available": available,
+                                             "incomplete_addons": incomplete })
                     )?
                 );
             } else {
@@ -214,9 +238,16 @@ fn real_main() -> Result<ExitCode> {
                         rosetta,
                         i.entry.display()
                     );
+                    if incomplete.contains(&i.id.as_str()) {
+                        let fix = format!("keainie runtime addons {}", i.id);
+                        println!("  {}  {fix}", tr!("recovery.addons"));
+                    }
                 }
                 for p in &problems {
                     println!("{}", tr!("cli.cmd.list_problem", p));
+                }
+                if !problems.is_empty() {
+                    eprintln!("{}", Advice::List.message());
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -242,14 +273,24 @@ fn real_main() -> Result<ExitCode> {
                     } else {
                         String::new()
                     };
-                    println!("{}{default}  {} MB  {}", p.id, p.size_bytes >> 20, texts::pin_note(p));
+                    println!(
+                        "{}",
+                        tr!(
+                            "cli.cmd.available",
+                            p.id,
+                            default,
+                            tr!("cli.size.mb", p.size_bytes >> 20),
+                            texts::pin_note(p)
+                        )
+                    );
                 }
             }
             Ok(ExitCode::SUCCESS)
         }
         ["runtime", "install", rest @ ..] if rest.len() <= 1 => {
             let id = rest.first().copied().unwrap_or(keainie_wine::pins::DEFAULT);
-            let pin = keainie_wine::pins::find(id).with_context(|| tr!("cli.cmd.runtime_unknown", id))?;
+            let pin = keainie_wine::pins::find(id)
+                .with_context(|| Advice::Component.reason(tr!("cli.cmd.runtime_unknown", id)))?;
             let present = home.runtimes().join(pin.id).join(keainie_core::runtime::MANIFEST_FILE).exists();
             if !json && !present {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
@@ -293,7 +334,7 @@ fn real_main() -> Result<ExitCode> {
                 [_, more, ..] => bail!(tr!("cli.cmd.unknown_command", more)),
             }
             let default = keainie_wine::pins::DEFAULT;
-            let chosen = choice::chosen(&home);
+            let chosen = choice::read_choice(&home)?;
             if json {
                 println!("{}", serde_json::json!({ "runtime": chosen, "default": default }));
             } else {
@@ -332,13 +373,23 @@ fn real_main() -> Result<ExitCode> {
                     } else {
                         String::new()
                     };
-                    println!("{}{mark}  {} MB  {}", p.id, p.size_bytes >> 20, texts::pin_note(p));
+                    println!(
+                        "{}",
+                        tr!(
+                            "cli.cmd.available",
+                            p.id,
+                            mark,
+                            tr!("cli.size.mb", p.size_bytes >> 20),
+                            texts::pin_note(p)
+                        )
+                    );
                 }
             }
             Ok(ExitCode::SUCCESS)
         }
         ["component", "install", id] => {
-            let pin = keainie_wine::components::find(id).with_context(|| tr!("cli.cmd.component_unknown", id))?;
+            let pin = keainie_wine::components::find(id)
+                .with_context(|| Advice::Component.reason(tr!("cli.cmd.component_unknown", id)))?;
             if !json && keainie_wine::components::installed(&home, pin).is_none() {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
@@ -353,8 +404,7 @@ fn real_main() -> Result<ExitCode> {
             }
             let dir = home.env_dir(name)?;
             let _lock = lock_env(&home, name)?;
-            let mut cfg = EnvConfig::load_with(&dir, &crate::texts::env_words())
-                .with_context(|| tr!("cli.cmd.env_missing", name))?;
+            let mut cfg = load_environment(&dir)?;
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match changes.runtime {
                 Some(id) => {
@@ -475,6 +525,45 @@ fn real_main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        ["env", "stop", name, rest @ ..] => {
+            Options::parse(rest, &[], &[])?;
+            let state = match env_stop(&home, name) {
+                Ok(state) => state,
+                Err(error) => {
+                    let open = error.downcast::<StillOpen>()?;
+                    if json {
+                        let reason = match open.why {
+                            Staying::Refused => "refused",
+                            Staying::Silent => "silent",
+                            Staying::Open => "open",
+                        };
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "name": name, "state": "still-open", "reason": reason, "programs": open.programs
+                            })
+                        );
+                    } else {
+                        let who = program_names(&open);
+                        let why = match open.why {
+                            Staying::Refused => tr!("cli.stop.refused", who),
+                            Staying::Silent => tr!("cli.stop.silent", who),
+                            Staying::Open => tr!("cli.stop.open", who),
+                        };
+                        eprintln!("{why}");
+                    }
+                    return Ok(ExitCode::from(STILL_OPEN));
+                }
+            };
+            if json {
+                println!("{}", serde_json::json!({"name": name, "state": state}));
+            } else if state == "absent" {
+                println!("{}", tr!("cli.stop.absent", name));
+            } else {
+                println!("{}", tr!("cli.stop.stopped", name));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         ["env", "delete", name, rest @ ..] => {
             let opts = Options::parse(rest, &[], &["--force", "--launchers"])?;
             let state = match env_delete(&home, name, opts.has("--force")) {
@@ -482,7 +571,7 @@ fn real_main() -> Result<ExitCode> {
                 Err(e) if e.is::<StillOpen>() => {
                     eprintln!("{}", tr!("cli.cmd.error", still_open(&e)));
                     println!("{}", tr!("cli.action.delete.force_hint"));
-                    return Ok(ExitCode::from(CAN_FORCE));
+                    return Ok(ExitCode::from(STILL_OPEN));
                 }
                 done => done?,
             };
@@ -542,6 +631,9 @@ fn real_main() -> Result<ExitCode> {
                 }
                 for p in &problems {
                     println!("{}", tr!("cli.cmd.list_problem", p));
+                }
+                if !problems.is_empty() {
+                    eprintln!("{}", Advice::List.message());
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -632,7 +724,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "list"] => {
-            let all = launcher::list(&launcher::dir()?);
+            let all = launcher::try_list(&launcher::dir()?)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else if all.is_empty() {
@@ -707,7 +799,7 @@ fn real_main() -> Result<ExitCode> {
             }
             // 现在的运行时都是 x64 的。没有 Rosetta 时说清楚要用户做什么，别去下载运行时、建环境，再报一个看不懂的错
             if !keainie_core::host::rosetta_installed() {
-                bail!(tr!("open.no_rosetta"));
+                bail!(Advice::Rosetta.reason(tr!("open.no_rosetta")));
             }
             let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
             if let Some(doc) = document {
@@ -735,7 +827,15 @@ fn real_main() -> Result<ExitCode> {
                     match disc::eject(m) {
                         Ok(()) if !json => println!("{}", tr!("cli.cmd.open_preview_ejected")),
                         Ok(()) => {}
-                        Err(e) => eprintln!("{}", tr!("cli.warning", crate::texts::error_text(&e))),
+                        Err(e) => {
+                            eprintln!("{}", tr!("cli.warning", crate::texts::error_text(&e)));
+                            // ADR 0057、0395：计划仍然可用。只提醒本人在用完后推出，不能强退。
+                            if dry_run && json && events {
+                                eprintln!("{}", event_line("disc_eject_failed", serde_json::json!({})));
+                            } else {
+                                eprintln!("{}", tr!("recovery.eject"));
+                            }
+                        }
                     }
                 }
             };
@@ -1065,6 +1165,11 @@ impl<'a> EnvArgs<'a> {
     }
 }
 
+/// ADR 0395：读不出配置时照原样说清楚原因，不能一概说没有这个环境。
+fn load_environment(dir: &Path) -> Result<EnvConfig> {
+    EnvConfig::load_with(dir, &texts::env_words()).map_err(|e| Advice::Environment.described(e))
+}
+
 /// 要用的运行时（没指定时优先用默认运行时，没装默认的就用第一个能用的）。只查它一个，不跑 `wine --version`：
 /// 每次启动程序都要经过这里，以前把装着的运行时都查一遍、各跑一次，占了 `keainie run` 自己的大半时间（ADR 0155）。
 fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineRuntime> {
@@ -1081,7 +1186,11 @@ fn pick_runtime_with(home: &Home, wanted: Option<&str>, run_version: bool) -> Re
         } else {
             tr!("cli.action.runtime.reasons", problems.join(&tr!("cli.action.runtime.reason_separator")))
         };
-        tr!("cli.action.runtime.unavailable", wanted.map(|w| format!(" {w}")).unwrap_or_default(), why)
+        Advice::Component.reason(tr!(
+            "cli.action.runtime.unavailable",
+            wanted.map(|w| format!(" {w}")).unwrap_or_default(),
+            why
+        ))
     })
 }
 
@@ -1119,7 +1228,8 @@ fn create_env(
     let dir = home.env_dir(name)?;
     let _lock = lock_env(home, name)?;
     if dir.join(env::CONFIG_FILE).try_exists()? {
-        if opened_from.is_some() && EnvConfig::load_with(&dir, &crate::texts::env_words())?.opened_from != opened_from {
+        let existing = load_environment(&dir)?;
+        if opened_from.is_some() && existing.opened_from != opened_from {
             bail!(tr!("cli.action.env.taken", name));
         }
         return Ok(None);
@@ -1148,18 +1258,22 @@ fn create_env(
     Ok(Some(rt.info().id.clone()))
 }
 
-/// `env delete` 的退出码：有程序不走（用户在里面点了「取消」、不理人、没法请），什么都没动；加 `--force` 强行结束它们再删
-const CAN_FORCE: u8 = 3;
+/// ADR 0320：有程序不走（用户取消、不理人、没法请）。只有删除命令另有强行结束的选项。
+const STILL_OPEN: u8 = 3;
+
+fn program_names(open: &StillOpen) -> String {
+    // 说不出名字的（停住了、又没在程序坞里的）
+    if open.programs.is_empty() {
+        tr!("cli.action.delete.some_program")
+    } else {
+        open.programs.join(&tr!("open.list_separator"))
+    }
+}
 
 /// 有程序没走，说给用户听
 fn still_open(error: &anyhow::Error) -> String {
     let Some(open) = error.downcast_ref::<StillOpen>() else { return crate::texts::error_text(error) };
-    // 说不出名字的（停住了、又没在程序坞里的）
-    let who = if open.programs.is_empty() {
-        tr!("cli.action.delete.some_program")
-    } else {
-        open.programs.join(&tr!("open.list_separator"))
-    };
+    let who = program_names(open);
     match open.why {
         Staying::Refused => tr!("cli.action.delete.refused", who),
         Staying::Silent => tr!("cli.action.delete.silent", who),
@@ -1167,21 +1281,40 @@ fn still_open(error: &anyhow::Error) -> String {
     }
 }
 
+/// ADR 0320：停止和删除都只认指定环境。和启动、换运行时用同一把文件锁，等到锁再看一次。
+fn lock_existing_env(home: &Home, name: &str, dir: &Path) -> Result<Option<std::fs::File>> {
+    keainie_core::paths::check_managed_path(home.root(), dir)?;
+    if !dir.try_exists()? {
+        return Ok(None);
+    }
+    let lock = lock_env(home, name)?;
+    keainie_core::paths::check_managed_path(home.root(), &EnvConfig::prefix_dir(dir))?;
+    keainie_core::paths::check_managed_path(home.root(), &dir.join(env::CONFIG_FILE))?;
+    Ok(dir.try_exists()?.then_some(lock))
+}
+
+/// ADR 0320：只请求程序退出，不进删除、强停或清理启动器的流程。
+fn env_stop(home: &Home, name: &str) -> Result<&'static str> {
+    let dir = home.env_dir(name)?;
+    let Some(_lock) = lock_existing_env(home, name, &dir)? else { return Ok("absent") };
+    let cfg = load_environment(&dir)?;
+    if cfg.name != name {
+        bail!(tr!("cli.stop.mismatch", name));
+    }
+    let prefix = EnvConfig::prefix_dir(&dir);
+    if !prefix.is_dir() {
+        bail!(tr!("core.winpath.not_folder", prefix.display()));
+    }
+    pick_runtime(home, Some(&cfg.runtime))?.stop_session(home, &cfg)?;
+    Ok("stopped")
+}
+
 /// 删除环境：先停掉环境里的程序，再把整个环境目录移到废纸篓（不直接删，装在里面的游戏可以找回来）。
 /// 有程序不走的什么都不动，答 [`StillOpen`]；`force` 时强行结束它们。
 /// 返回 "absent"（本来就没有）或 "trashed"。
 fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     let dir = home.env_dir(name)?;
-    keainie_core::paths::check_managed_path(home.root(), &dir)?;
-    if !dir.try_exists()? {
-        return Ok("absent");
-    }
-    let _lock = lock_env(home, name)?;
-    keainie_core::paths::check_managed_path(home.root(), &EnvConfig::prefix_dir(&dir))?;
-    keainie_core::paths::check_managed_path(home.root(), &dir.join(env::CONFIG_FILE))?;
-    if !dir.try_exists()? {
-        return Ok("absent");
-    }
+    let Some(_lock) = lock_existing_env(home, name, &dir)? else { return Ok("absent") };
     let config = EnvConfig::load_with(&dir, &crate::texts::env_words());
     if config.as_ref().is_ok_and(|cfg| cfg.name != name) {
         bail!(tr!("cli.action.delete.name_mismatch", name));
@@ -1209,7 +1342,7 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
 
 /// 底座的主包不带 .NET 那份（见 [`keainie_wine::addons`]），平常装好就在后台补。还没补到就开 .NET 程序的，先补齐这一样再开：
 /// 少了它，程序一定开不起来。环境、程序有不对的，这里不说，留给后面开的时候照平常那样说
-fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<()> {
+fn dotnet_first(home: &Home, env: &Path, program: &str, events: bool) -> Result<()> {
     let w = texts::wine_words();
     let Ok(cfg) = EnvConfig::load_with(env, &texts::env_words()) else { return Ok(()) };
     // 主包装坏了、清单读不了的，也留给后面说
@@ -1224,7 +1357,7 @@ fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<(
         return Ok(());
     }
     println!("{}", tr!("cli.cmd.addon_download", cfg.runtime, addon.name, addon.pin.size_bytes >> 20));
-    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, &waits(false), &w)
+    keainie_wine::addons::add_before_launch(home, &cfg.runtime, "mono", events, &waits(false), &w)
         .with_context(|| tr!("cli.action.run.dotnet_missing"))?;
     Ok(())
 }
@@ -1256,8 +1389,7 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
     // 拿锁以前：下载要一阵子，别让这个环境里的别的事等着
     dotnet_first(home, &dir, program, events)?;
     let lock = lock_env(home, name)?;
-    let mut cfg =
-        EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", name))?;
+    let mut cfg = load_environment(&dir)?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     // 旧环境缺的固定设置（比如关掉崩溃对话框）在启动前补上，只做一次。
     if rt.upgrade_env(home, &mut cfg)? {
@@ -1271,7 +1403,7 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
         log_words: texts::log_words(),
         ..req
     };
-    let graphics = rt.resolve_graphics(home, &cfg)?;
+    let graphics = rt.resolve_graphics(home, &cfg).map_err(|e| Advice::Component.described(e))?;
     // 环境里还没有会话时先起服务端，程序都退出后让它再留 cfg.linger 秒：这期间再启动快约 1 秒（ADR 0210）。
     // 只在这里（正常启动程序）做，初始化、写注册表、导入这些不留
     rt.keep_session(home, &cfg)?;
@@ -1282,7 +1414,7 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
     drop(lock); // 不持锁等程序退出
     println!("{}", tr!("cli.action.run.started", child.id(), graphics.id(), log.display()));
     if events {
-        let fields = serde_json::json!({ "pid": child.id(), "graphics": graphics.id(), "log": log });
+        let fields = serde_json::json!({ "pid": child.id(), "graphics": graphics.id(), "log": log, "runtime_kind": rt.info().kind });
         println!("{}", event_line("launched", fields));
     }
     // 输出可能接在管道上（Keainie.app、MCP）：马上送出去，别等程序结束
@@ -1297,7 +1429,7 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
     // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
     if status.code().is_none() && guard.is_some_and(|g| g.join().unwrap_or(false)) {
         end_log(&log, &tr!("cli.action.log.server_exit"), started);
-        bail!(tr!("cli.action.run.server_exit", name, log.display()));
+        bail!(Advice::Exit.reason(tr!("cli.action.run.server_exit", name, log.display())));
     }
     let stopped = was_stopped(rt.info().kind, status);
     if !status.success() && !stopped {
@@ -1449,8 +1581,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         bail!(tr!("cli.action.registry.file_changed"));
     }
     let lock = lock_env(home, &plan.env)?;
-    let mut cfg =
-        EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", plan.env))?;
+    let mut cfg = load_environment(&dir)?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     if rt.upgrade_env(home, &mut cfg)? {
         cfg.save_with(&dir, &crate::texts::env_words())?;

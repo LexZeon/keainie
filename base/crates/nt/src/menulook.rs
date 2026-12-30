@@ -51,7 +51,10 @@ fn from_frame(p: (f64, f64), (left, top, right, bottom): (f64, f64, f64, f64), r
 
 /// 记号在宽 `width` 的项里盖住的点（项的左上角起）
 pub fn mark(mark: Mark, width: i32) -> Vec<Patch> {
-    let right = f64::from(width - 22);
+    // ADR 0331：轮廓仍按 96 DPI 量，每个目标像素中心单独求覆盖率。
+    let span = 22 * crate::metrics::layout_scale();
+    let scale = f64::from(crate::metrics::layout_scale());
+    let right = f64::from(width - span) / scale;
     let lines = |points: [(f64, f64); 3], thick: f64| {
         move |p| thick / 2.0 - from_line(p, points[0], points[1]).min(from_line(p, points[1], points[2]))
     };
@@ -77,11 +80,11 @@ pub fn mark(mark: Mark, width: i32) -> Vec<Patch> {
         Mark::Maximize => Box::new(|p| 0.625 - from_frame(p, (7.1, 7.6, 13.9, 14.4), 0.9)),
         Mark::Minimize => Box::new(|p| 0.625 - from_line(p, (7.2, 10.6), (13.7, 10.6))),
     };
-    let from = if matches!(mark, Mark::Arrow | Mark::OldArrow) { width - 22 } else { 0 };
+    let from = if matches!(mark, Mark::Arrow | Mark::OldArrow) { width - span } else { 0 };
     let mut out = Vec::new();
-    for y in 0..22 {
-        for x in from..from + 22 {
-            let much = covered(shape((f64::from(x) + 0.5, f64::from(y) + 0.5)));
+    for y in 0..span {
+        for x in from..from + span {
+            let much = covered(shape(((f64::from(x) + 0.5) / scale, (f64::from(y) + 0.5) / scale)) * scale);
             // 太淡的看不出来
             if much > 10 {
                 out.push((x, y, 1, 1, much));

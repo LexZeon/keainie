@@ -1,0 +1,414 @@
+From: Keainie contributors
+Subject: [PATCH] wininet 和 winhttp: 分开站点和代理凭证，调试日志不打印请求头
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -563,21 +563,26 @@
+         req[n++] = L"\r";
+     req[n++] = L"\n";
+ 
+-    /* Append custom request headers */
++    /* RFC 9110 §9.3.6、§11.7.2：建隧道时不把站点凭证发给代理，
++     * 直连和隧道内都不能把代理凭证发给目标站。 */
+     for (i = 0; i < request->nCustHeaders; i++)
+     {
+         if (request->custHeaders[i].wFlags & HDR_ISREQUEST)
+         {
+-            req[n++] = request->custHeaders[i].lpszField;
++            LPCWSTR field = request->custHeaders[i].lpszField;
++            BOOL auth = (*field == 'P' || *field == 'p') && !wcsicmp(field, L"Proxy-Authorization");
++            if (request->proxy && !wcscmp(verb, L"CONNECT"))
++            {
++                if (!auth && wcsicmp(field, L"Host")) continue;
++            }
++            else if (auth && (!request->proxy || (request->hdr.dwFlags & INTERNET_FLAG_SECURE))) continue;
++            req[n++] = field;
+             req[n++] = L": ";
+             req[n++] = request->custHeaders[i].lpszValue;
+             if (use_cr)
+                 req[n++] = L"\r";
+             req[n++] = L"\n";
+ 
+-            TRACE("Adding custom header %s (%s)\n",
+-                   debugstr_w(request->custHeaders[i].lpszField),
+-                   debugstr_w(request->custHeaders[i].lpszValue));
+         }
+     }
+     if (use_cr)
+@@ -628,9 +633,6 @@
+                 req[n++] = L"\r";
+             req[n++] = L"\n";
+ 
+-            TRACE("Adding custom header %s (%s)\n",
+-                    debugstr_w(request->custHeaders[i].lpszField),
+-                    debugstr_w(request->custHeaders[i].lpszValue));
+         }
+     }
+     if(use_cr)
+@@ -788,7 +790,6 @@
+     struct list *cursor;
+     basicAuthorizationData* ad = NULL;
+ 
+-    TRACE("caching authorization for %s:%s = %s\n",debugstr_w(host),debugstr_w(realm),debugstr_an(auth_data,auth_data_len));
+ 
+     EnterCriticalSection(&authcache_cs);
+     LIST_FOR_EACH(cursor, &basicAuthorizationCache)
+@@ -1195,7 +1196,6 @@
+     LPWSTR buffer;
+     DWORD len, res = ERROR_HTTP_INVALID_HEADER;
+ 
+-    TRACE("copying header: %s\n", debugstr_wn(lpszHeader, dwHeaderLength));
+ 
+     if( dwHeaderLength == ~0U )
+         len = lstrlenW(lpszHeader);
+@@ -1227,7 +1227,6 @@
+             *lpszEnd = '\0';
+             lpszEnd++; /* Jump over newline */
+         }
+-        TRACE("interpreting header %s\n", debugstr_w(lpszStart));
+         if (*lpszStart == '\0')
+         {
+             /* Skip 0-length headers */
+@@ -1272,7 +1271,6 @@
+     http_request_t *request;
+     DWORD res = ERROR_INTERNET_INCORRECT_HANDLE_TYPE;
+ 
+-    TRACE("%p, %s, %lu, %08lx\n", hHttpRequest, debugstr_wn(lpszHeader, dwHeaderLength), dwHeaderLength, dwModifier);
+ 
+     if (!lpszHeader)
+       return TRUE;
+@@ -1304,7 +1302,6 @@
+     WCHAR *headers = NULL;
+     BOOL r;
+ 
+-    TRACE("%p, %s, %lu, %08lx\n", hHttpRequest, debugstr_an(lpszHeader, dwHeaderLength), dwHeaderLength, dwModifier);
+ 
+     if(lpszHeader)
+         headers = strndupAtoW(lpszHeader, dwHeaderLength, &dwHeaderLength);
+@@ -1585,7 +1582,6 @@
+             }
+         }
+ 
+-        TRACE("Inserting authorization: %s\n", debugstr_w(authorization));
+ 
+         HTTP_ProcessHeader(request, header, authorization,
+                            HTTP_ADDHDR_FLAG_REQ | HTTP_ADDREQ_FLAG_REPLACE | HTTP_ADDREQ_FLAG_ADD);
+@@ -1614,7 +1610,6 @@
+                 return FALSE;
+             }
+ 
+-            TRACE("Inserting authorization: %s\n", debugstr_w(authorization));
+ 
+             HTTP_ProcessHeader(request, header, authorization,
+                                HTTP_ADDHDR_FLAG_REQ | HTTP_ADDREQ_FLAG_REPLACE | HTTP_ADDREQ_FLAG_ADD);
+@@ -3788,7 +3783,6 @@
+             else if (lpBuffer)
+             {
+                 memcpy(lpBuffer, headers, len + sizeof(WCHAR));
+-                TRACE("returning data: %s\n", debugstr_wn(lpBuffer, len / sizeof(WCHAR)));
+                 res = ERROR_SUCCESS;
+             }
+             *lpdwBufferLength = len;
+@@ -3826,7 +3820,6 @@
+             {
+                 DWORD i;
+ 
+-                TRACE("returning data: %s\n", debugstr_wn(headers, len / sizeof(WCHAR)));
+ 
+                 for (i = 0; i < len / sizeof(WCHAR); i++)
+                 {
+@@ -3854,7 +3847,6 @@
+             if (lpBuffer)
+             {
+                 memcpy(lpBuffer, request->statusText, (len + 1) * sizeof(WCHAR));
+-                TRACE("returning data: %s\n", debugstr_wn(lpBuffer, len));
+             }
+             *lpdwBufferLength = len * sizeof(WCHAR);
+             LeaveCriticalSection( &request->headers_section );
+@@ -3874,7 +3866,6 @@
+             if (lpBuffer)
+             {
+                 memcpy(lpBuffer, request->version, (len + 1) * sizeof(WCHAR));
+-                TRACE("returning data: %s\n", debugstr_wn(lpBuffer, len));
+             }
+             *lpdwBufferLength = len * sizeof(WCHAR);
+             LeaveCriticalSection( &request->headers_section );
+@@ -3996,7 +3987,6 @@
+         if (lpBuffer)
+         {
+             memcpy(lpBuffer, lphttpHdr->lpszValue, len);
+-            TRACE("! returning string: %s\n", debugstr_w(lpBuffer));
+         }
+         *lpdwBufferLength = len - sizeof(WCHAR);
+     }
+@@ -4394,6 +4384,17 @@
+     }
+ 
+     if (!request->path && !(request->path = wcsdup(L"/"))) return ERROR_OUTOFMEMORY;
++    /* RFC 9110 §11.7.2：重定向会重选代理，不能沿用上一跳的认证。 */
++    EnterCriticalSection(&request->headers_section);
++    for (;;)
++    {
++        int index = HTTP_GetCustomHeaderIndex(request, L"Proxy-Authorization", 0, TRUE);
++        if (index < 0) break;
++        HTTP_DeleteCustomHeader(request, index);
++    }
++    LeaveCriticalSection(&request->headers_section);
++    destroy_authinfo(request->proxyAuthInfo);
++    request->proxyAuthInfo = NULL;
+     if (!HTTP_DealWithProxy(request)) return ERROR_INTERNET_INVALID_PROXY_REQUEST;
+ 
+     /* Remove custom content-type/length headers on redirects.  */
+@@ -5134,16 +5135,6 @@
+             request->bytesToWrite = 0;
+         }
+ 
+-        if (TRACE_ON(wininet))
+-        {
+-            HTTPHEADERW *host;
+-
+-            EnterCriticalSection( &request->headers_section );
+-            host = HTTP_GetHeader(request, L"Host");
+-            TRACE("Going to url %s %s\n", debugstr_w(host->lpszValue), debugstr_w(request->path));
+-            LeaveCriticalSection( &request->headers_section );
+-        }
+-
+         HTTP_FixURL(request);
+         if (request->hdr.dwFlags & INTERNET_FLAG_KEEP_CONNECTION)
+         {
+@@ -5197,7 +5188,6 @@
+             request_header = build_request_header(request, request->verb, request->path, request->version, TRUE);
+         }
+ 
+-        TRACE("Request header -> %s\n", debugstr_w(request_header) );
+ 
+         /* send the request as ASCII, tack on the optional data */
+         if (!lpOptional || redirected || secure_proxy_connect)
+@@ -5205,7 +5195,6 @@
+ 
+         ascii_req = build_ascii_request(request_header, lpOptional, data_len, &len);
+         free(request_header);
+-        TRACE("full request -> %s\n", debugstr_a(ascii_req) );
+ 
+         INTERNET_SendCallback(&request->hdr, request->hdr.dwContext,
+                               INTERNET_STATUS_SENDING_REQUEST, NULL, 0);
+@@ -5776,8 +5765,6 @@
+     appinfo_t *hIC = NULL;
+     DWORD res = ERROR_SUCCESS;
+ 
+-    TRACE("%p, %s, %li, %p, %li)\n", hHttpRequest,
+-            debugstr_wn(lpszHeaders, dwHeaderLength), dwHeaderLength, lpOptional, dwOptionalLength);
+ 
+     request = (http_request_t*) get_handle_object( hHttpRequest );
+     if (NULL == request || request->hdr.htype != WH_HHTTPREQ)
+@@ -6236,7 +6223,6 @@
+     strip_spaces(pTokenPair[0]);
+     strip_spaces(pTokenPair[1]);
+ 
+-    TRACE("field(%s) Value(%s)\n", debugstr_w(pTokenPair[0]), debugstr_w(pTokenPair[1]));
+     return pTokenPair;
+ }
+ 
+@@ -6256,7 +6242,6 @@
+     BOOL request_only = !!(dwModifier & HTTP_ADDHDR_FLAG_REQ);
+     DWORD res = ERROR_HTTP_INVALID_HEADER;
+ 
+-    TRACE("--> %s: %s - 0x%08lx\n", debugstr_w(field), debugstr_w(value), dwModifier);
+ 
+     EnterCriticalSection( &request->headers_section );
+ 
+@@ -6425,7 +6410,6 @@
+     INT count;
+     LPHTTPHEADERW lph = NULL;
+ 
+-    TRACE("--> %s: %s\n", debugstr_w(lpHdr->lpszField), debugstr_w(lpHdr->lpszValue));
+     count = request->nCustHeaders + 1;
+     lph = realloc(request->custHeaders, sizeof(HTTPHEADERW) * count);
+ 
+--- a/dlls/wininet/internet.c
++++ b/dlls/wininet/internet.c
+@@ -1633,7 +1633,6 @@
+ 
+ static BOOL set_url_component(WCHAR **component, DWORD *component_length, const WCHAR *value, DWORD len)
+ {
+-    TRACE("%s (%ld)\n", debugstr_wn(value, len), len);
+ 
+     if (!*component_length)
+         return TRUE;
+@@ -4070,8 +4069,6 @@
+     HINTERNET client = NULL, client1 = NULL;
+     DWORD res;
+     
+-    TRACE("(%p, %s, %s, %08lx, %08lx, %08Ix)\n", hIC, debugstr_w(lpszUrl), debugstr_w(lpszHeaders),
+-	  dwHeadersLength, dwFlags, dwContext);
+     
+     urlComponents.dwHostNameLength = 1;
+     urlComponents.dwUserNameLength = 1;
+@@ -4188,8 +4185,6 @@
+     appinfo_t *hIC = NULL;
+ 
+     if (TRACE_ON(wininet)) {
+-	TRACE("(%p, %s, %s, %08lx, %08lx, %08Ix)\n", hInternet, debugstr_w(lpszUrl), debugstr_w(lpszHeaders),
+-	      dwHeadersLength, dwFlags, dwContext);
+ 	TRACE("  flags :");
+ 	dump_INTERNET_FLAGS(dwFlags);
+     }
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -422,7 +422,6 @@
+     int index;
+     struct header hdr;
+ 
+-    TRACE( "%s: %s %#lx\n", debugstr_w(field), debugstr_w(value), flags );
+ 
+     if ((index = get_header_index( request, field, 0, request_only )) >= 0)
+     {
+@@ -519,7 +518,6 @@
+     DWORD ret;
+     struct request *request;
+ 
+-    TRACE( "%p, %s, %lu, %#lx\n", hrequest, debugstr_wn(headers, len), len, flags );
+ 
+     if (!headers || !len)
+     {
+@@ -660,7 +658,6 @@
+                     p++; /* skip '\n' */
+                 }
+             }
+-            TRACE("returning data: %s\n", debugstr_wn(buffer, len));
+             if (len) len--;
+             ret = ERROR_SUCCESS;
+         }
+@@ -687,7 +684,6 @@
+         else
+         {
+             memcpy( buffer, headers, len + sizeof(WCHAR) );
+-            TRACE("returning data: %s\n", debugstr_wn(buffer, len / sizeof(WCHAR)));
+             ret = ERROR_SUCCESS;
+         }
+         *buflen = len;
+@@ -704,7 +700,6 @@
+         else
+         {
+             lstrcpyW( buffer, request->version );
+-            TRACE("returning string: %s\n", debugstr_w(buffer));
+             ret = ERROR_SUCCESS;
+         }
+         *buflen = len;
+@@ -720,7 +715,6 @@
+         else
+         {
+             lstrcpyW( buffer, request->status_text );
+-            TRACE("returning string: %s\n", debugstr_w(buffer));
+             ret = ERROR_SUCCESS;
+         }
+         *buflen = len;
+@@ -736,7 +730,6 @@
+         else
+         {
+             lstrcpyW( buffer, request->verb );
+-            TRACE("returning string: %s\n", debugstr_w(buffer));
+             ret = ERROR_SUCCESS;
+         }
+         *buflen = len;
+@@ -795,7 +788,6 @@
+         else
+         {
+             lstrcpyW( buffer, header->value );
+-            TRACE("returning string: %s\n", debugstr_w(buffer));
+             ret = ERROR_SUCCESS;
+         }
+         *buflen = len;
+@@ -2170,6 +2162,16 @@
+     return ret;
+ }
+ 
++/* RFC 9110 §11.7.2：代理认证只给下一跳代理。HTTPS 在 CONNECT 时已经发过。 */
++static BOOL wire_header( const struct request *request, DWORD i )
++{
++    const WCHAR *field = request->headers[i].field;
++    if (!request->headers[i].is_request) return FALSE;
++    if (*field != 'P' && *field != 'p') return TRUE;
++    return (request->connect->proxied && !(request->hdr.flags & WINHTTP_FLAG_SECURE)) ||
++           wcsicmp( field, L"Proxy-Authorization" );
++}
++
+ static char *build_wire_request( struct request *request, DWORD *len )
+ {
+     char *path, *ptr, *ret;
+@@ -2183,7 +2185,7 @@
+ 
+     for (i = 0; i < request->num_headers; i++)
+     {
+-        if (request->headers[i].is_request)
++        if (wire_header( request, i ))
+         {
+             *len += str_to_wire( request->headers[i].field, -1, NULL, 0 ) + 2; /* ': ' */
+             *len += str_to_wire( request->headers[i].value, -1, NULL, 0 ) + 2; /* '\r\n' */
+@@ -2202,7 +2204,7 @@
+ 
+         for (i = 0; i < request->num_headers; i++)
+         {
+-            if (request->headers[i].is_request)
++            if (wire_header( request, i ))
+             {
+                 *ptr++ = '\r';
+                 *ptr++ = '\n';
+@@ -2331,7 +2333,6 @@
+         ret = ERROR_OUTOFMEMORY;
+         goto end;
+     }
+-    TRACE("full request: %s\n", debugstr_a(wire_req));
+ 
+     request->state = REQUEST_RESPONSE_STATE_SENDING_REQUEST;
+     send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_SENDING_REQUEST, NULL, 0 );
+@@ -2410,8 +2411,6 @@
+     DWORD ret;
+     struct request *request;
+ 
+-    TRACE( "%p, %s, %lu, %p, %lu, %lu, %Ix\n", hrequest, debugstr_wn(headers, headers_len), headers_len, optional,
+-          optional_len, total_len, context );
+ 
+     if (!(request = (struct request *)grab_object( hrequest )))
+     {
+@@ -2506,7 +2505,6 @@
+     DWORD ret;
+     struct request *request;
+ 
+-    TRACE( "%p, %lu, %#lx, %s, %p, %p\n", hrequest, target, scheme, debugstr_w(username), password, params );
+ 
+     if (!(request = (struct request *)grab_object( hrequest )))
+     {
+@@ -2886,6 +2884,12 @@
+         netconn_release( request->netconn );
+         request->netconn = NULL;
+     }
++    /* RFC 9110 §11.7.2：下一跳可能是另一个代理。 */
++    for (len = request->num_headers; len; --len)
++        if (request->headers[len - 1].is_request && !wcsicmp( request->headers[len - 1].field, L"Proxy-Authorization" ))
++            delete_header( request, len - 1 );
++    destroy_authinfo( request->proxy_authinfo );
++    request->proxy_authinfo = NULL;
+     if (status != HTTP_STATUS_REDIRECT_KEEP_VERB && status != HTTP_STATUS_PERMANENT_REDIRECT &&
+         !wcscmp( request->verb, L"POST" ))
+     {
+@@ -4977,7 +4981,6 @@
+     DWORD target, scheme = WINHTTP_AUTH_SCHEME_BASIC; /* FIXME: query supported schemes */
+     DWORD err = ERROR_SUCCESS;
+ 
+-    TRACE( "%p, %s, %p, %#lx\n", request, debugstr_w(username), password, flags );
+ 
+     EnterCriticalSection( &request->cs );
+     if (request->state < REQUEST_STATE_OPEN)
+@@ -5151,7 +5154,6 @@
+     DWORD len, err = ERROR_SUCCESS;
+     WCHAR *str;
+ 
+-    TRACE("%p, %s, %s\n", request, debugstr_w(header), debugstr_w(value));
+ 
+     if (!header) return E_INVALIDARG;
+ 

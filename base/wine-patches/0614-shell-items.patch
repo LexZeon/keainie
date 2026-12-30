@@ -1,0 +1,72 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 外壳子项和默认数据格式，题 stubshell.c（B209）。
+
+--- a/dlls/shell32/shellitem.c
++++ b/dlls/shell32/shellitem.c
+@@ -772,9 +772,18 @@
+ HRESULT WINAPI SHCreateItemWithParent(PCIDLIST_ABSOLUTE pidl_parent, IShellFolder *psf,
+                                 PCUITEMID_CHILD pidl, REFIID riid, void **ppv)
+ {
+-    FIXME("(%p, %p, %p, %s, %p)\n", pidl_parent, psf, pidl, debugstr_guid(riid), ppv);
+-
+-    return E_NOTIMPL;
++    /* 微软 SHCreateItemWithParent：父项可以由绝对 PIDL 或 IShellFolder 给出。
++     * SHCreateShellItem 负责合并，按调用者要求取接口。 */
++    IShellItem *item;
++    HRESULT hr;
++
++    if (!ppv) return E_POINTER;
++    *ppv = NULL;
++    if (!pidl_parent && !psf) return E_INVALIDARG;
++    if (FAILED(hr = SHCreateShellItem(pidl_parent, psf, pidl, &item))) return hr;
++    hr = IShellItem_QueryInterface(item, riid, ppv);
++    IShellItem_Release(item);
++    return hr;
+ }
+ 
+ HRESULT WINAPI SHCreateItemInKnownFolder(REFKNOWNFOLDERID rfid, DWORD flags,
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -1204,6 +1204,24 @@
+ HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE pidl_folder, UINT count, PCUITEMID_CHILD_ARRAY pidl_array,
+                                   IDataObject *object, REFIID riid, void **ppv)
+ {
+-    FIXME("%p %d %p %p %s %p: stub\n", pidl_folder, count, pidl_array, object, debugstr_guid(riid), ppv);
+-    return E_NOTIMPL;
+-}
++    /* 微软 SHCreateDataObject：没传内部对象时，用文件夹和相对子项生成默认格式。 */
++    IDataObject *data;
++    HRESULT hr;
++    UINT i;
++
++    if (!ppv) return E_POINTER;
++    *ppv = NULL;
++    if (object)
++    {
++        FIXME("Additional formats not implemented.\n");
++        return E_NOTIMPL;
++    }
++    if (!pidl_folder || !count || !pidl_array) return E_INVALIDARG;
++    for (i = 0; i < count; ++i)
++        if (!pidl_array[i]) return E_INVALIDARG;
++
++    if (!(data = IDataObject_Constructor(NULL, pidl_folder, pidl_array, count))) return E_OUTOFMEMORY;
++    hr = IDataObject_QueryInterface(data, riid, ppv);
++    IDataObject_Release(data);
++    return hr;
++}
+--- a/dlls/shell32/dataobject.c
++++ b/dlls/shell32/dataobject.c
+@@ -458,7 +458,11 @@
+ 
+     obj->ref = 1;
+     obj->IDataObject_iface.lpVtbl = &dtovt;
+-    obj->data = calloc(4, sizeof(*obj->data));
++    if (!(obj->data = calloc(4, sizeof(*obj->data))))
++    {
++        free(obj);
++        return NULL;
++    }
+     obj->data[0].cf = RegisterClipboardFormatW(CFSTR_SHELLIDLISTW);
+     obj->data[0].global = RenderSHELLIDLIST(root_pidl, pidls, pidl_count);
+     obj->data[1].cf = CF_HDROP;

@@ -4,7 +4,7 @@
 //! - 格式：苹果公开的 `.strings`（`"键" = "这句话";`，可以有注释）。这里只认它的一小部分：键和话都带引号，
 //!   转义只有 `\n` `\t` `\r` `\"` `\'` `\\` 和 `\U`（`\u` 也行，plutil 认）加正好 4 位十六进制（代理对要高低两半连着写）；`//` 注释到哪种换行都算完；
 //!   别的写法整个文件不要（测试拿 plutil 对过仓库里的两份）。
-//! - 包里的：编译时把仓库的 `locales/zh-Hans.lproj`、`locales/en.lproj` 的 `Localizable.strings` 放进程序，CLI 单独拿出来也有字。
+//! - 包里的：编译时把仓库的 `locales/zh-Hans.lproj`、`locales/en.lproj` 的 `Localizable.strings` 和 `locales/cli` 的补译放进程序。
 //!   设了 `KEAINIE_LOCALES` 就只读那个文件夹（同样的排法，不读用户的），测试和改翻译时用。
 //! - 用户自己的：`~/.keainie/languages/<语言>.strings`（跟着 `KEAINIE_HOME` 走），盖过包里的同一句，也能新加一种语言。
 //!   给 AI 助手看的说明（`mcp.agent.`、`mcp.desc.`、`mcp.param.` 开头的键）除外：只用包里的（[`BUNDLED_ONLY`]）。
@@ -29,6 +29,17 @@ const BUNDLED: [(&str, &str); 2] = [
     ("zh-Hans", include_str!("../../../locales/zh-Hans.lproj/Localizable.strings")),
     ("en", include_str!("../../../locales/en.lproj/Localizable.strings")),
 ];
+
+// ADR 0213：命令行只译了一部分的语言另放，不能让 App 以为整套界面都有译文。
+macro_rules! cli_translations {
+    ($($language:literal),*) => {
+        &[$(($language, include_str!(concat!("../../../locales/cli/", $language, ".strings")))),*]
+    };
+}
+const CLI: &[(&str, &str)] = cli_translations!(
+    "ar", "cs", "da", "de", "el", "es", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nb", "nl", "pl",
+    "pt", "ro", "ru", "sv", "th", "tr", "uk", "vi", "zh-Hant"
+);
 
 type Table = BTreeMap<String, String>;
 
@@ -94,6 +105,16 @@ pub fn wine_words() -> keainie_wine::Words {
 fn runtime_words(texts: &Texts) -> keainie_wine::Words {
     let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
     keainie_wine::Words {
+        cache: keainie_wine::shader_cache::Words {
+            create: say("wine.cache.create"),
+            write: say("wine.cache.write"),
+            link: say("wine.cache.link"),
+            copy: say("wine.cache.copy"),
+            open: say("wine.cache.open"),
+            missing: say("wine.cache.missing"),
+            memory: say("wine.cache.memory"),
+            empty: say("wine.cache.empty"),
+        },
         version_unverified: say("wine.version.unverified"),
         version_unknown_rosetta: say("wine.version.unknown_rosetta"),
         version_not_run: say("wine.version.not_run"),
@@ -132,6 +153,7 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         index_missing: say("wine.install.index_missing"),
         entry_missing: say("wine.start.entry_missing"),
         read_failed_why: say("wine.start.read_failed_why"),
+        dxmt_unsupported: say("wine.start.dxmt_unsupported"),
         dxmt_not_installed: say("wine.start.dxmt_not_installed"),
         graphics_unknown: say("wine.start.graphics_unknown"),
         log_open_failed: say("wine.start.log_open_failed"),
@@ -176,6 +198,7 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         runtime_in_use: say("wine.install.runtime_in_use"),
         trash_failed: say("wine.install.trash_failed"),
         download_failed: say("wine.install.download_failed"),
+        download_progress: display_template(say("wine.install.download_progress")),
         download_cut: say("wine.install.download_cut"),
         no_file_name: say("wine.install.no_file_name"),
         cleanup_failed: say("wine.install.cleanup_failed"),
@@ -408,12 +431,14 @@ fn shared() -> &'static Texts {
         }
         let preferences = preferences();
         if let Some(folder) = std::env::var_os("KEAINIE_LOCALES").filter(|v| !v.is_empty()) {
-            return Texts::make(read_bundled(Path::new(&folder)), BTreeMap::new(), &preferences);
+            let folder = Path::new(&folder);
+            return Texts::make(read_bundled(folder), BTreeMap::new(), &preferences)
+                .with_cli(&preferences, Some(folder));
         }
         let user = keainie_core::paths::Home::resolve()
             .map(|home| read_user(&home.root().join("languages")))
             .unwrap_or_default();
-        Texts::make(bundled(), user, &preferences)
+        Texts::make(bundled(), user, &preferences).with_cli(&preferences, None)
     })
 }
 
@@ -429,6 +454,56 @@ pub struct Texts {
 }
 
 impl Texts {
+    /// ADR 0213、0374：先照常选全本，再单独挑补译。只读命中的一份，同语言的用户译文优先。
+    /// 旧命令没补译的键仍走原来的顺序，不能因为有几句日文就让其余英文退成中文。
+    fn with_cli(mut self, preferences: &[String], folder: Option<&Path>) -> Self {
+        // ADR 0374、CLDR likelySubtags：没有明写文字的台湾、港澳地区用繁体。只影响补译。
+        let wanted: Vec<_> = preferences
+            .iter()
+            .map(|p| {
+                let language = tag(p);
+                match language.strip_prefix("zh-").and_then(|tail| tail.split('-').next()) {
+                    Some("tw" | "hk" | "mo") => tag("zh-Hant"),
+                    _ => language,
+                }
+            })
+            .collect();
+        let available = BUNDLED.iter().chain(CLI).map(|pair| pair.0);
+        let chosen = choose(available, &wanted);
+        let Some(&(lang, raw)) = CLI.iter().find(|(lang, _)| lang.eq_ignore_ascii_case(&chosen)) else {
+            return self;
+        };
+        let table = match folder {
+            Some(dir) => {
+                std::fs::read_to_string(dir.join("cli").join(format!("{lang}.strings"))).ok().as_deref().and_then(parse)
+            }
+            None => parse(raw),
+        };
+        // 只把补译涉及的键铺到当前表，不能把整张用户语言表插进回退顺序。
+        // 同语言的用户译文先于补译，用户的地区译文再优先一层。
+        if let (Some(table), Some(original), Some(active)) = (table, self.tables.get(&tag(SOURCE)), self.chain.first())
+        {
+            let mut extra = usable(&table, original);
+            if let Some(local) = self.tables.get(&chosen) {
+                for (key, value) in &mut extra {
+                    if let Some(custom) = local.get(key) {
+                        value.clone_from(custom);
+                    }
+                }
+            }
+            if let Some(current) = self.tables.get_mut(active) {
+                if active == "en" || active == &tag(SOURCE) {
+                    current.extend(extra);
+                } else {
+                    for (key, value) in extra {
+                        current.entry(key).or_insert(value);
+                    }
+                }
+            }
+        }
+        self
+    }
+
     /// 取一句话。哪里都没有就给键本身，免得什么都不说
     pub fn text(&self, key: &str, args: &[String]) -> String {
         self.template(key).map_or_else(|| key.to_string(), |template| fill(template, args))
@@ -801,7 +876,28 @@ fn slots(template: &str) -> Option<Vec<usize>> {
     ok.then_some(used)
 }
 
+fn has_rtl(template: &str) -> bool {
+    template.chars().any(|c| matches!(c, '\u{0590}'..='\u{08ff}' | '\u{fb1d}'..='\u{fefc}'))
+}
+
+/// 和下方 fill 一样按 Unicode UAX #9 隔开参数。下载进度交给运行时库稍后填值，保留占位符和转义的百分号。
+fn display_template(template: String) -> String {
+    if !has_rtl(&template) {
+        return template;
+    }
+    let mut out = String::new();
+    walk(&template, |token| match token {
+        Token::Literal("%") | Token::Bad => out.push_str("%%"),
+        Token::Literal(text) => out.push_str(text),
+        Token::Argument(None) => out.push_str("\u{2068}%@\u{2069}"),
+        Token::Argument(Some(i)) => out.push_str(&format!("\u{2068}%{i}$@\u{2069}")),
+    });
+    out
+}
+
 fn fill(template: &str, args: &[String]) -> String {
+    // Unicode UAX #9 的 FSI / PDI：从右往左的译文里，数字、路径的标点不和旁边的字串在一起。
+    let rtl = !args.is_empty() && has_rtl(template);
     let (mut out, mut next) = (String::new(), 0);
     walk(template, |token| match token {
         Token::Literal(text) => out.push_str(text),
@@ -810,7 +906,15 @@ fn fill(template: &str, args: &[String]) -> String {
             if index.is_none() {
                 next += 1;
             }
-            out.push_str(args.get(at).map_or("", String::as_str));
+            if let Some(value) = args.get(at) {
+                if rtl {
+                    out.push('\u{2068}');
+                    out.push_str(value);
+                    out.push('\u{2069}');
+                } else {
+                    out.push_str(value);
+                }
+            }
         }
         Token::Bad => out.push('%'),
     });
@@ -870,6 +974,68 @@ mod tests {
     }
 
     #[test]
+    fn cli_supplements_match_the_source_without_changing_other_commands() {
+        let tables = bundled();
+        let keys = |table: &Table| -> Table {
+            table
+                .iter()
+                .filter(|(k, _)| {
+                    k.starts_with("cli.stop.")
+                        || k.starts_with("recovery.")
+                        || matches!(
+                            k.as_str(),
+                            "cli.help.env.stop" | "cli.cmd.addon_waits" | "wine.install.download_progress"
+                        )
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let original = keys(&tables[SOURCE]);
+        assert_eq!(original.len(), 9 + 27);
+        let mut seen = std::collections::BTreeSet::new();
+        for (lang, raw) in BUNDLED.iter().chain(CLI) {
+            assert!(seen.insert(tag(lang)));
+            let table = parse(raw).unwrap();
+            let translations = if tables.contains_key(*lang) { keys(&table) } else { table };
+            assert_eq!(usable(&translations, &original).len(), original.len(), "{lang}");
+            assert_eq!(translations.len(), original.len(), "{lang}");
+            let prefs = [format!("{lang}_XX"), "en".into()];
+            let texts = Texts::make(tables.clone(), BTreeMap::new(), &prefs);
+            let old = texts.text("cli.help.env.delete", &[]);
+            let texts = texts.with_cli(&prefs, None);
+            assert_eq!(texts.text("cli.help.env.delete", &[]), old);
+            let words = runtime_words(&texts);
+            let line = keainie_core::runlog::fill(&words.download_progress, &["pkg-1", "37"]);
+            assert_eq!(line, texts.text("wine.install.download_progress", &["pkg-1".into(), "37".into()]));
+            assert!(line.contains("pkg-1") && line.contains("37") && line.contains(['%', '٪']), "{lang} {line}");
+            for (key, value) in translations {
+                assert_eq!(texts.template(&key), Some(value.as_str()), "{lang} {key}");
+            }
+        }
+        assert_eq!(seen.len(), 30);
+        let user = languages(&[("ja", table(&[("cli.stop.stopped", "利用者 %@")]))]);
+        let prefs = ["ja-JP".into()];
+        let texts = Texts::make(tables, user, &prefs).with_cli(&prefs, None);
+        assert_eq!(texts.text("cli.stop.stopped", &["a".into()]), "利用者 a");
+        assert!(texts.text("cli.stop.silent", &["a".into()]).contains("応答"));
+    }
+
+    #[test]
+    fn regional_user_tables_keep_the_previous_fallback_for_other_keys() {
+        let user = languages(&[
+            ("fr-CA", table(&[("cli.stop.stopped", "CA %@")])),
+            ("fr", table(&[("cli.stop.open", "FR %@"), ("cli.help.env.delete", "FR")])),
+        ]);
+        let prefs = ["fr-CA".into()];
+        let texts = Texts::make(bundled(), user, &prefs);
+        let previous = texts.text("cli.help.env.delete", &[]);
+        let texts = texts.with_cli(&prefs, None);
+        assert_eq!(texts.text("cli.stop.stopped", &["a".into()]), "CA a");
+        assert_eq!(texts.text("cli.stop.open", &["a".into()]), "FR a");
+        assert_eq!(texts.text("cli.help.env.delete", &[]), previous);
+    }
+
+    #[test]
     fn parse_rejects_what_it_does_not_know() {
         assert_eq!(
             parse("/* 注释 */ \"a\" = \"x\\n\\\"y\\\" \\U4e2d\"; // 行注释\n\"b\"=\"\";"),
@@ -884,6 +1050,12 @@ mod tests {
     fn placeholders_fill_and_count() {
         assert_eq!(fill("%1$@ 在 %2$@，100%%", &["A".into(), "B".into()]), "A 在 B，100%");
         assert_eq!(fill("%2$@ / %1$@ / %@", &["a".into(), "b".into()]), "b / a / a");
+        for template in ["א %@ %@%%", "א %%%2$@ %1$@", "%%%2$@ %1$@"] {
+            assert_eq!(
+                keainie_core::runlog::fill(&display_template(template.into()), &["pkg", "37"]),
+                fill(template, &["pkg".into(), "37".into()])
+            );
+        }
         assert_eq!(slots("%@ %@"), Some(vec![1, 2]));
         assert_eq!(slots("%2$@ %1$@"), Some(vec![1, 2]));
         for bad in ["%d", "%+1$@", "%0$@", "%1$s", "100%"] {
@@ -1186,6 +1358,7 @@ mod tests {
             (&zh.index_missing, &en.index_missing),
             (&zh.entry_missing, &en.entry_missing),
             (&zh.read_failed_why, &en.read_failed_why),
+            (&zh.dxmt_unsupported, &en.dxmt_unsupported),
             (&zh.dxmt_not_installed, &en.dxmt_not_installed),
             (&zh.graphics_unknown, &en.graphics_unknown),
             (&zh.log_open_failed, &en.log_open_failed),
@@ -1230,6 +1403,7 @@ mod tests {
             (&zh.runtime_in_use, &en.runtime_in_use),
             (&zh.trash_failed, &en.trash_failed),
             (&zh.download_failed, &en.download_failed),
+            (&zh.download_progress, &en.download_progress),
             (&zh.download_cut, &en.download_cut),
             (&zh.no_file_name, &en.no_file_name),
             (&zh.cleanup_failed, &en.cleanup_failed),
@@ -1445,6 +1619,17 @@ mod tests {
         let english = error_text_in(&keainie_core::pe::read(&missing).unwrap_err(), &texts("en"));
         assert!(english.starts_with(&format!("Can’t open {}: ", missing.display())), "{english}");
         assert!(english.contains("No such file or directory"), "{english}");
+    }
+
+    #[test]
+    fn long_rtl_titles_and_counts() {
+        let en = Texts::make(bundled(), BTreeMap::new(), &["en".into()]);
+        for n in [0, 1, 2, u64::MAX] {
+            assert_eq!(en.text("diagnose.bytes", &[n.to_string()]), format!("{n} B"));
+        }
+        let title = "مرحبا ".repeat(2048);
+        let name = r#"%1$@ "雪" 😀.exe"#;
+        assert_eq!(fill(&format!("{title}%@"), &[name.into()]), format!("{title}\u{2068}{name}\u{2069}"));
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

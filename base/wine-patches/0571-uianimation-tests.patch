@@ -1,0 +1,67 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 补两组时长和取样回归
+
+依据见 docs/research/uianimation3.md，第二卷行号指 tools/nt-answers/uianim2/windows-2025.tsv。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/tests/uianimation.c b/dlls/uianimation/tests/uianimation.c
+--- a/dlls/uianimation/tests/uianimation.c
++++ b/dlls/uianimation/tests/uianimation.c
+@@ -177,8 +177,9 @@
+  * 用非零初速区分匀加速和匀速，正反两个方向都查时长和中间点。 */
+ static void test_motion(IUIAnimationTransitionLibrary *library)
+ {
+-    static const double durations[] = {2, 2.24341649025, 3.7707614934};
+-    static const double samples[] = {4.53898537454, 3.75, 3};
++    /* 第二卷 1415、1431：同一过渡，初速从 3 提到 16，时长缩到 .75。 */
++    static const double durations[] = {2, 2.24341649025, 3.7707614934, .75};
++    static const double samples[] = {4.53898537454, 3.75, 3, 9};
+     IUIAnimationManager *m = NULL;
+     IUIAnimationVariable *v;
+     IUIAnimationTransition *t;
+@@ -196,7 +197,7 @@
+         hr = IUIAnimationManager_CreateAnimationVariable(m, 2, &v);
+         ok(hr == S_OK, "variable %#lx\n", hr);
+         if (FAILED(hr)) break;
+-        if (!i)
++        if (!i || i == 3)
+             hr = IUIAnimationTransitionLibrary_CreateAccelerateDecelerateTransition(library, 2, 10, .25, .5, &t);
+         else if (i == 1)
+             hr = IUIAnimationTransitionLibrary_CreateParabolicTransitionFromAcceleration(library, 10, 2, 2, &t);
+@@ -205,7 +206,7 @@
+         ok(hr == S_OK, "transition %u %#lx\n", i, hr);
+         if (SUCCEEDED(hr))
+         {
+-            IUIAnimationTransition_SetInitialVelocity(t, 3);
++            IUIAnimationTransition_SetInitialVelocity(t, i == 3 ? 16 : 3);
+             IUIAnimationTransition_SetInitialValue(t, 2);
+             d = x = -99;
+             hr = IUIAnimationTransition_GetDuration(t, &d);
+@@ -253,6 +254,26 @@
+         IUIAnimationTransition_Release(smooth);
+ 
+     test_motion(library);
++    /* 第二卷 1360～1365：IsDurationKnown 和 GetDuration 的结果不同。 */
++    {
++        IUIAnimationTransition *line;
++        double duration = -1;
++
++        hr = IUIAnimationTransitionLibrary_CreateLinearTransition(library, -1, 10, &line);
++        ok(hr == S_OK, "linear %#lx\n", hr);
++        if (SUCCEEDED(hr))
++        {
++            hr = IUIAnimationTransition_SetInitialValue(line, 2);
++            ok(hr == UI_E_INVALID_OUTPUT, "initial %#lx\n", hr);
++            hr = IUIAnimationTransition_IsDurationKnown(line);
++            ok(hr == UI_E_INVALID_OUTPUT, "known %#lx\n", hr);
++            hr = IUIAnimationTransition_SetInitialVelocity(line, 16);
++            ok(hr == UI_E_INVALID_OUTPUT, "velocity %#lx\n", hr);
++            hr = IUIAnimationTransition_GetDuration(line, &duration);
++            ok(hr == S_OK && duration == 0, "duration %#lx %g\n", hr, duration);
++            IUIAnimationTransition_Release(line);
++        }
++    }
+     IUIAnimationTransitionLibrary_Release(library);
+ }
+ 

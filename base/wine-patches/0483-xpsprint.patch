@@ -1,0 +1,47 @@
+From: Keainie contributors
+Subject: [PATCH] xpsprint：不能写 XPS 时让调用者拿到失败码
+
+依据：微软 Print Document Package、Print Ticket API、ID2D1PrintControl、[MS-EMF] 和 ADR 0334。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/xpsprint/Makefile.in
++++ b/dlls/xpsprint/Makefile.in
+@@ -3,4 +3,5 @@
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+ SOURCES = \
++	job.c \
+ 	xpsprint.rc
+--- a/dlls/xpsprint/xpsprint.spec
++++ b/dlls/xpsprint/xpsprint.spec
+@@ -2,5 +2,5 @@
+ 5 stub @
+ 
+ @ stub DllMain
+-@ stub StartXpsPrintJob1
+-@ stub StartXpsPrintJob
++@ stdcall StartXpsPrintJob1(wstr wstr wstr ptr ptr ptr ptr)
++@ stdcall StartXpsPrintJob(wstr wstr wstr ptr ptr ptr long ptr ptr ptr)
+--- /dev/null
++++ b/dlls/xpsprint/job.c
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 StartXpsPrintJob、StartXpsPrintJob1。没有 XPS 写入器，明确失败让调用者选择回退。 */
++#include <stdarg.h>
++#include "windef.h"
++#include "winerror.h"
++HRESULT WINAPI StartXpsPrintJob(const WCHAR *printer,const WCHAR *job,const WCHAR *path,HANDLE progress,
++        HANDLE done,BYTE *enabled,UINT32 count,void **result,void **document,void **ticket)
++{
++    if (result) *result=NULL;
++    if (document) *document=NULL;
++    if (ticket) *ticket=NULL;
++    return E_NOTIMPL;
++}
++HRESULT WINAPI StartXpsPrintJob1(const WCHAR *printer,const WCHAR *job,const WCHAR *path,HANDLE progress,
++        HANDLE done,void **result,void **target)
++{
++    if (result) *result=NULL;
++    if (target) *target=NULL;
++    return E_NOTIMPL;
++}

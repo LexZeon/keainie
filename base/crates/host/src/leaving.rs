@@ -251,7 +251,7 @@ impl<'a> Asking<'a> {
         }
     }
     /// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
-    /// 从来没有过窗口的不用说，连着它开的一起停住、一起结束（[`Stopped`]）；替有窗口的程序做事的先等一等，见 [`Families`]。
+    /// 从来没有过窗口的不用说，连着它开的一起停住、一起结束（[`Stopped`]）；替有窗口的程序做事的、还在替程序送收尾的先等一等，见 [`Families`]。
     ///
     /// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
     /// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问（[`Asking::ask`] 问过），到了点马上走。停在孩子上的，孩子没了再给它 5 秒收尾
@@ -269,6 +269,8 @@ impl<'a> Asking<'a> {
         }
         let began = Instant::now();
         let until = self.until;
+        // ADR 0320 第四条：从收后台程序起共用五秒，后来的连接不续时，硬停不越过原来的点。
+        let send_until = until.map_or(began + SILENT_AFTER, |at| at.min(began + SILENT_AFTER));
         let over = until.map(|until| until.max(began + SILENT_AFTER + AT_ONCE));
         // 问过的、还没走的有窗口的，等到什么时候：再说一声它马上就走
         let mut asked: HashMap<u32, Instant> =
@@ -282,12 +284,13 @@ impl<'a> Asking<'a> {
         let mut families = Families::default();
         let (except, me) = (self.except, std::process::id());
         let (mut first, mut came) = (None, 0);
+        let mut arriving_until = None;
         let mut glance = FIRST_GLANCE;
         loop {
             let all = others(self.folder, self.except);
             let first = first.get_or_insert_with(|| all.iter().map(|one| one.mac).collect::<HashSet<u32>>());
             let kind = |mac: u32| told.get(&mac).map(|&(kind, _)| kind);
-            let kin = families.kin(&all);
+            let kin = families.kin(&all, Instant::now() < send_until);
             // 说过的怎么样了；一家子的，谁在等谁
             let doing: Vec<_> = all
                 .iter()
@@ -350,9 +353,12 @@ impl<'a> Asking<'a> {
                     *at = over.unwrap_or(now) + SILENT_AFTER;
                 }
             }
+            // 在数新来的以前就挑出来：等它送完时不能每圈都把同一个程序算作新来的。
+            let sending = families.sending(&standings, now, send_until);
             // 没说过的，和上回还在开门、现在露了面的
             let new: Vec<_> = all
                 .iter()
+                .filter(|one| !sending.contains(&one.mac))
                 .filter(|one| !behind.contains(&one.mac) && asked.get(&one.mac).is_none_or(|&at| now >= at))
                 .filter(|one| !told.contains_key(&one.mac) || !one.starting && starting.remove(&one.mac))
                 .collect();
@@ -417,11 +423,26 @@ impl<'a> Asking<'a> {
                 Stopped::new(&late, |mac| later(mac) || apart(mac)).kill();
             }
             if all.is_empty() {
-                return Ending::Over;
+                // ADR 0399：先开了孩子，自己先走了。名单里没有可问的号，仍可能正在交接。
+                // 不对猜来的号动手。和收不到答复一样限时，开不出表、到点还没露面都不能报停完。
+                match crate::shared::arrival::busy(self.folder, self.except) {
+                    Ok(false) => return Ending::Over,
+                    Err(_) => return Ending::Stuck(1),
+                    Ok(true) => {}
+                }
+                let now = Instant::now();
+                let end = *arriving_until.get_or_insert_with(|| until.map_or(now + AT_ONCE, |t| t.min(now + AT_ONCE)));
+                if now >= end {
+                    return Ending::Stuck(1);
+                }
+                std::thread::sleep(FIRST_GLANCE.min(end - now));
+                continue;
             }
+            arriving_until = None;
             let one = all.iter().find(|one| !behind.contains(&one.mac)).unwrap_or(&all[0]);
             (self.waiting)(one);
-            one.wait(Some(now + if families.watching() { WATCHING } else { glance }));
+            let next = now + if families.watching() { WATCHING } else { glance };
+            one.wait(Some(if sending.is_empty() { next } else { next.min(send_until) }));
             glance = GLANCE.min(glance * 2);
         }
     }
@@ -445,38 +466,94 @@ pub(crate) enum Ending {
 /// 从它到最远的帮手都闲着（[`Watch`]），才接着说它这时候开着的那几个：停在它们身上的看满 1 秒，看不出来的 2 秒。以后再开的不说。
 ///
 /// 从来没有过窗口的（帮手）没有自己收尾的，看出来闲着就整串一起停住、再看一眼、一起结束（[`Stopped`]）。领头的走了也还记着谁是替它做事的。
-/// 从一开始就独自跑、没有窗口的命令行程序和它开的不在这里面，照真 Windows 马上收
+/// 从一开始就独自跑、没有窗口的命令行程序只看底座还在不在替它送收尾（[`Families::sending`]）
 #[derive(Default)]
 struct Families {
     /// 谁开的它。开它的走了也记着
     parents: HashMap<u32, u32>,
     /// 从来没有过窗口的，走了也记着
     helpers: HashSet<u32>,
+    /// ADR 0356：这回叫停之前领头的就走了，也认得出它开窗前后接过活的帮手。
+    marked: HashSet<u32>,
     /// 领头的说过了，从什么时候起看着这一家子：有这几个
-    watches: HashMap<u32, (Vec<u32>, Watch)>,
+    watches: HashMap<Head, (Vec<u32>, Watch)>,
     /// 轮到领头的开的了：说的是哪几个
     batches: HashMap<u32, Vec<u32>>,
     /// 下面的还没走完，领头的等到了什么时候
     waited: HashMap<u32, Instant>,
     /// 领头的走了、下面的还在，从什么时候起
-    alone: HashMap<u32, Instant>,
+    alone: HashMap<Head, Instant>,
+}
+
+/// 找不到原来领头的，用还在的最上层帮手分组。它自己也要算在帮手里，不能当成有窗口的。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Head {
+    Window(u32),
+    Helper(u32),
+}
+
+impl Head {
+    fn here(self, all: &[Running]) -> Option<u32> {
+        match self {
+            Self::Window(mac) if all.iter().any(|one| one.mac == mac) => Some(mac),
+            _ => None,
+        }
+    }
 }
 
 /// 看着一家子闲不闲的时候，隔这么久看一眼
 const WATCHING: Duration = Duration::from_millis(50);
 
 impl Families {
-    /// 记下谁开的谁，答有孩子的、有人开的
-    fn kin(&mut self, all: &[Running]) -> HashSet<u32> {
+    /// 记下谁开的谁，答有孩子的、有人开的和替开过窗口的程序接过活的。还来得及等发送收尾时，独自跑的也问。
+    fn kin(&mut self, all: &[Running], check_sends: bool) -> HashSet<u32> {
         let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
         self.parents.extend(all.iter().filter_map(|one| Some((one.mac, crate::times::parent(one.mac).filter(here)?))));
-        self.parents.iter().flat_map(|(&kid, &parent)| [kid, parent]).collect()
+        self.marked = all.iter().filter(|one| one.helps_window()).map(|one| one.mac).collect();
+        let alone = all.iter().filter(|one| check_sends && !one.starting && !one.windowed());
+        self.parents
+            .iter()
+            .flat_map(|(&kid, &parent)| [kid, parent])
+            .chain(self.marked.iter().copied())
+            .chain(alone.map(|one| one.mac))
+            .collect()
     }
 
-    /// 领头的：往上数头一个有过窗口的。一路都没有过窗口的 None，没有可等的
-    fn head(&self, mac: u32) -> Option<u32> {
+    /// Net/exit_sending_*：独自跑的只等已关的发送端。照 ADR 0320 整串一起收，单留下面的会被上面的一起带走，
+    /// 单留上面的又会让批处理接着走。窗口的帮手已由 behind 按 works 看，仍走原来的存盘规矩。
+    fn sending(&self, standings: &HashMap<u32, Standing>, now: Instant, until: Instant) -> HashSet<u32> {
+        if now >= until {
+            return HashSet::new();
+        }
+        let root = |mac: u32| {
+            std::iter::successors(self.parents.get(&mac), |parent| self.parents.get(parent))
+                .take(self.parents.len())
+                .last()
+                .copied()
+                .unwrap_or(mac)
+        };
+        let busy: HashSet<_> = standings
+            .iter()
+            .filter(|(mac, state)| state.draining && self.helpers.contains(mac) && self.head(**mac).is_none())
+            .map(|(&mac, _)| root(mac))
+            .collect();
+        if busy.is_empty() {
+            return busy;
+        }
+        self.helpers.iter().filter(|mac| busy.contains(&root(**mac))).copied().collect()
+    }
+
+    /// 先照这回看见过的亲子关系找。往上找不到开过窗口的，才靠帮手自己的记号。
+    fn head(&self, mac: u32) -> Option<Head> {
         let above = std::iter::successors(self.parents.get(&mac), |parent| self.parents.get(parent));
-        above.take(self.parents.len()).find(|mac| !self.helpers.contains(mac)).copied()
+        let mut marked = self.marked.get(&mac);
+        for parent in above.take(self.parents.len()) {
+            if !self.helpers.contains(parent) {
+                return Some(Head::Window(*parent));
+            }
+            marked = self.marked.get(parent).or(marked);
+        }
+        marked.filter(|_| self.helpers.contains(&mac)).copied().map(Head::Helper)
     }
 
     /// 一家子：`head`（还在的话）和下面没有过窗口的。问系统谁开了谁，正在开门、还没露面的也在里面
@@ -502,7 +579,7 @@ impl Families {
         for one in all {
             let _ = if one.windowed() { self.helpers.remove(&one.mac) } else { self.helpers.insert(one.mac) };
         }
-        let mut families: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut families: HashMap<Head, Vec<u32>> = HashMap::new();
         for one in all {
             if let Some(head) = self.head(one.mac) {
                 families.entry(head).or_default().push(one.mac);
@@ -511,22 +588,22 @@ impl Families {
         self.watches.retain(|head, _| families.contains_key(head));
         let mut behind = HashSet::new();
         for (head, kids) in families {
-            let here = all.iter().any(|one| one.mac == head);
-            let (told, mut turn) = (told(head), false);
+            let here = head.here(all);
+            let (told, mut turn) = (here.is_some_and(&told), false);
             // 领头的还在的只收一回，以后再开的不收
-            if told && !self.batches.contains_key(&head) || !here {
-                let family = self.family(here.then_some(head), &kids, apart);
+            if here.is_none_or(|mac| told && !self.batches.contains_key(&mac)) {
+                let family = self.family(here, &kids, apart);
                 let (was, watch) = self.watches.entry(head).or_insert_with(|| (Vec::new(), Watch::new()));
                 if watch.look(&family) || *was != family {
                     (*was, *watch) = (family.clone(), Watch::new());
                 }
                 let awaited = |one: &Standing| kids.iter().any(|kid| one.awaits.contains(kid));
-                let stopped = !here || family.iter().filter_map(|mac| standings.get(mac)).any(awaited);
+                let stopped = here.is_none() || family.iter().filter_map(|mac| standings.get(mac)).any(awaited);
                 if watch.proves(if stopped { Watch::LONG } else { Watch::LONG * 2 }) {
                     // 答不上来的（正在开门）、手上有事的，不算闲着
                     let idle = |mac: &u32| standings.get(mac).is_some_and(|standing| !standing.works);
                     let helpers: Vec<_> =
-                        all.iter().filter(|one| one.mac != head && family.contains(&one.mac)).collect();
+                        all.iter().filter(|one| Some(one.mac) != here && family.contains(&one.mac)).collect();
                     turn = family.iter().all(idle) && Stopped::idle(&helpers, &family, watch, apart);
                     *watch = Watch::new();
                 }
@@ -534,10 +611,12 @@ impl Families {
             if turn {
                 self.watches.remove(&head);
                 self.alone.remove(&head);
-                self.waited.insert(head, Instant::now());
-                self.batches.insert(head, kids.clone());
+                if let Some(mac) = here {
+                    self.waited.insert(mac, Instant::now());
+                    self.batches.insert(mac, kids.clone());
+                }
             }
-            let goes = |kid: &u32| !self.helpers.contains(kid) && (turn || !here || told && hurry);
+            let goes = |kid: &u32| !self.helpers.contains(kid) && (turn || here.is_none() || told && hurry);
             behind.extend(kids.iter().copied().filter(|kid| !goes(kid)));
         }
         behind
@@ -554,7 +633,7 @@ impl Families {
         }
         let spared = |mac: &u32| self.waited.get(mac).is_some_and(|&at| now - at < SILENT_AFTER);
         staying.retain(|mac, how| *how == Leaving::Refused || !spared(mac));
-        for (&head, (kids, _)) in self.watches.iter().filter(|(head, _)| !here(head)) {
+        for (&head, (kids, _)) in self.watches.iter().filter(|(head, _)| head.here(all).is_none()) {
             if now - *self.alone.entry(head).or_insert(now) >= SILENT_AFTER {
                 staying.extend(kids.iter().filter(|kid| behind.contains(kid)).map(|&kid| (kid, Leaving::Silent)));
             }
@@ -661,8 +740,8 @@ pub(crate) fn force(folder: &Path) -> Result<Left, usize> {
         one.wait(Some(until));
     }
     match others(folder, None).len() {
-        0 => Ok(Vec::new()),
-        n => Err(n),
+        0 if matches!(crate::shared::arrival::busy(folder, None), Ok(false)) => Ok(Vec::new()),
+        n => Err(n.max(1)),
     }
 }
 
@@ -681,6 +760,121 @@ pub(crate) fn end_together(these: &[&Running]) {
 mod tests {
     use super::*;
     use std::process::{Child, Command};
+
+    /// Net/exit_sending_big_closed 和 ADR 0320：独立命令行也要问，发送收尾以外的忙照旧不等。
+    #[test]
+    fn stop_checks_a_lone_sender() -> std::io::Result<()> {
+        use crate::shared::{table_in, Shared};
+        let me = std::process::id();
+        let folder = std::env::temp_dir().join(format!("keainie-stop-send-{me}"));
+        std::fs::create_dir_all(&folder)?;
+        let shared = Shared::open(&table_in(&folder))?;
+        shared.here_as(me);
+        let all = [Running::from_table(&folder, me)];
+        let mut families = Families::default();
+        assert!(families.kin(&all, true).contains(&me));
+        let now = Instant::now();
+        let until = now + SILENT_AFTER;
+        let busy = Standing { how: Leaving::NotAsked, works: true, draining: true, awaits: Default::default() };
+        let mut standings = HashMap::from([(me, busy)]);
+        assert!(families.behind(&all, &standings, |_| false, false, &|_| false).is_empty());
+        assert_eq!(families.sending(&standings, now, until), HashSet::from([me]));
+        standings.entry(me).and_modify(|s| s.draining = false);
+        assert!(families.sending(&standings, now, until).is_empty());
+        assert!(!families.kin(&all, false).contains(&me));
+        std::fs::remove_dir_all(folder)
+    }
+
+    /// ADR 0320：孙进程在送，父子和旁边的兄弟一起等到点。另一个命令行和窗口的帮手不归这里管。
+    #[test]
+    fn stop_limits_the_wait_for_a_sender_and_its_family() {
+        let families = Families {
+            parents: HashMap::from([(20, 10), (30, 20), (40, 10), (60, 50)]),
+            helpers: HashSet::from([10, 20, 30, 40, 60, 70, 80]),
+            marked: HashSet::from([80]),
+            ..Default::default()
+        };
+        let busy = Standing { how: Leaving::NotAsked, works: true, draining: true, awaits: Default::default() };
+        let standings = HashMap::from([(30, busy.clone()), (60, busy.clone()), (80, busy)]);
+        let now = Instant::now();
+        let family = HashSet::from([10, 20, 30, 40]);
+        for until in [now + Duration::from_secs(5), now + Duration::from_secs(1)] {
+            assert_eq!(families.sending(&standings, until - Duration::from_millis(1), until), family);
+            assert!(families.sending(&standings, until, until).is_empty());
+        }
+        assert!(families.sending(&standings, now, now).is_empty());
+    }
+
+    /// ADR 0320 第四条：开过窗口的已经走了，帮手还在写。叫停的人换了也要等，满五秒只报不理人。
+    #[test]
+    fn stopping_again_waits_for_a_busy_helper() -> std::io::Result<()> {
+        busy_helper(false)?;
+        busy_helper(true)
+    }
+
+    fn busy_helper(late: bool) -> std::io::Result<()> {
+        use crate::shared::{table_in, Shared};
+        let me = std::process::id();
+        let folder = std::env::temp_dir().join(format!("keainie-stop-again-{me}-{late}"));
+        std::fs::create_dir_all(&folder)?;
+        let path = table_in(&folder);
+        let parent = Shared::open(&path)?;
+        let child = Shared::open(&path)?;
+        parent.here_as(10);
+        if !late {
+            parent.windowed_as(10);
+        }
+        parent.before_child(10);
+        child.inherit_work(me, 10);
+        child.here_as(me);
+        if late {
+            parent.windowed_as(10);
+        }
+        drop(parent);
+        let busy = Standing { how: Leaving::NotAsked, works: true, draining: false, awaits: Default::default() };
+        let standings = HashMap::from([(me, busy)]);
+        for _ in 0..2 {
+            let all = [Running::from_table(&folder, me)];
+            let mut families = Families::default();
+            assert!(families.kin(&all, false).contains(&me), "要问它还在不在写");
+            let behind = families.behind(&all, &standings, |_| false, false, &|_| false);
+            assert_eq!(behind, HashSet::from([me]));
+            let (mut left, now) = (HashMap::new(), Instant::now());
+            families.spare(&mut left, &all, &behind, now);
+            assert!(left.is_empty());
+            families.spare(&mut left, &all, &behind, now + SILENT_AFTER);
+            assert_eq!(left.get(&me), Some(&Leaving::Silent));
+        }
+        // 这时自己也开过窗口了，不能再当作没有窗口的帮手。
+        child.windowed_as(me);
+        let all = [Running::from_table(&folder, me)];
+        let mut families = Families::default();
+        families.kin(&all, false);
+        assert!(families.behind(&all, &standings, |_| false, false, &|_| false).is_empty());
+        std::fs::remove_dir_all(folder)
+    }
+
+    /// ADR 0320 第四条：一串帮手要一起看，能认出原来的窗口就仍跟着它。旁边独自跑的命令行不算。
+    #[test]
+    fn helpers_stay_together_after_losing_the_window() {
+        let mut families = Families {
+            parents: HashMap::from([(30, 20), (40, 30), (60, 50)]),
+            helpers: HashSet::from([20, 30, 40, 50, 60, 70]),
+            marked: HashSet::from([20, 30, 40, 70]),
+            ..Default::default()
+        };
+        for mac in [20, 30, 40] {
+            assert_eq!(families.head(mac), Some(Head::Helper(20)));
+        }
+        assert_eq!(families.head(70), Some(Head::Helper(70)));
+        assert_eq!(families.head(50), None);
+        assert_eq!(families.head(60), None);
+        families.parents.insert(20, 10);
+        assert_eq!(families.head(40), Some(Head::Window(10)));
+        families.helpers.remove(&30);
+        assert_eq!(families.head(40), Some(Head::Window(30)));
+        assert_eq!(families.head(30), Some(Head::Window(10)));
+    }
 
     /// 跑 `script`，当它是家在自己的文件夹里、没有过窗口的底座进程。`$OUT` 是写东西的文件
     fn run(name: &str, script: &str) -> (std::path::PathBuf, Child, crate::shared::Shared) {

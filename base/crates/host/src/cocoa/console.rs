@@ -8,7 +8,7 @@ static EVENTS: OnceLock<PipeWriter> = OnceLock::new();
 
 unsafe extern "C" {
     fn keainie_console_install(parent: Id, unit: extern "C" fn(u16), size: extern "C" fn(u16, u16));
-    fn keainie_console_event(event: Id, up: bool) -> bool;
+    fn keainie_console_event(event: Id, up: bool, plain: bool) -> bool;
     fn keainie_console_picture(data: *const u8, size: usize, start: i32, end: i32);
 }
 
@@ -57,5 +57,6 @@ pub(crate) fn picture(bytes: &[u8], start: i32, end: i32) {
 }
 
 pub(super) unsafe fn key(event: Id, up: bool) -> bool {
-    EVENTS.get().is_some() && keainie_console_event(event, up)
+    EVENTS.get().is_some()
+        && keainie_console_event(event, up, crate::mac_layout::PLAIN.load(std::sync::atomic::Ordering::Acquire))
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 use super::*;
 use base_nt::completion::Completion;
-use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, MSG_WAITALL, SOCK_DGRAM};
+use base_nt::socket::{Connect, Receive, Watch, AF_INET, AF_INET6, MSG_PEEK, MSG_WAITALL, SOCK_DGRAM};
 
 /// 一个套接字和占着的 fd
 struct Made {
@@ -106,6 +106,77 @@ fn until(what: impl Fn() -> bool) {
 
 fn seen(socket: &Made, want: u32) -> u32 {
     socket.look(&mut socket.state(), want)
+}
+
+/// Server 2025 notconn.c 的 NC/tcp_*_recvfrom、recv、over_recv 和 udp_*，两种地址族、取不取来源地址都一样
+/// （askpack/tcp.windows-2025.txt）。只给收之前的状态，不开端口。
+#[test]
+fn notconn_receive_errors_are_immediate() {
+    for (kind, phase, bound, nonblocking, ordinary, from) in [
+        (SOCK_STREAM, Phase::Fresh, false, false, status::NOT_CONNECTED, Status::INVALID_PARAMETER),
+        (SOCK_STREAM, Phase::Fresh, false, true, status::NOT_CONNECTED, Status::INVALID_PARAMETER),
+        (SOCK_STREAM, Phase::Fresh, true, false, status::NOT_CONNECTED, status::NOT_CONNECTED),
+        (SOCK_STREAM, Phase::Listening, true, false, status::NOT_CONNECTED, status::NOT_CONNECTED),
+        (SOCK_STREAM, Phase::Failed, true, false, status::NOT_CONNECTED, status::NOT_CONNECTED),
+        (SOCK_DGRAM, Phase::Fresh, false, false, Status::INVALID_PARAMETER, Status::INVALID_PARAMETER),
+        (SOCK_DGRAM, Phase::Fresh, false, true, Status::INVALID_PARAMETER, Status::INVALID_PARAMETER),
+    ] {
+        for (family, address, is_recvfrom, overlapped, expected) in [
+            (AF_INET, 0, false, false, ordinary),
+            (AF_INET, 0, false, true, ordinary),
+            (AF_INET, 0, true, false, from),
+            (AF_INET, 16, true, false, from),
+            (AF_INET6, 0, false, false, ordinary),
+            (AF_INET6, 0, true, false, from),
+            (AF_INET6, 16, true, false, from),
+        ] {
+            let create = Create { family, kind, protocol: if kind == SOCK_STREAM { 6 } else { 17 } };
+            let socket = Socket::with(-1, Some(create), phase);
+            socket.state().bound = bound;
+            socket.set_nonblocking(nonblocking).unwrap();
+            let mut bytes = [0u8; 56];
+            bytes[8] = address;
+            bytes[16] = address;
+            bytes[32] = u8::from(overlapped);
+            bytes[36] = 1;
+            bytes[48..].copy_from_slice(b"recvfrom");
+            let call = Receive::read(&bytes[..if is_recvfrom { 56 } else { 48 }]).unwrap();
+            let mut out = Call::new(8);
+            let buffer = Buffer { at: out.data.as_mut_ptr() as u64, length: 8 };
+            let got = socket.receive(call, vec![buffer], 0, out.request());
+            assert_eq!(
+                got, expected,
+                "{family} {kind} {phase:?} bound={bound} nonblocking={nonblocking} recvfrom={is_recvfrom} address={address}"
+            );
+            assert!(socket.state().reads.is_empty());
+            assert!(!out.done.is_set());
+            assert_eq!(*out.iosb, [0x55; 2]);
+        }
+    }
+}
+
+/// Net/udp_empty 和 recvfrom 文档。绑过的数据报、已连接的流继续收，不因入口名拒绝。
+#[test]
+fn notconn_recvfrom_still_allows_data() {
+    for (kind, phase, protocol) in [(SOCK_DGRAM, Phase::Fresh, 17), (SOCK_STREAM, Phase::Connected, 6)] {
+        let create = Create { family: AF_INET, kind, protocol };
+        let socket = Socket::with(-1, Some(create), phase);
+        let mut state = socket.state();
+        state.bound = true;
+        assert_eq!(state.may_receive(create, true), Ok(()));
+    }
+}
+
+/// Server 2025 NC/tcp_listening_fionread、tcp6_listening_fionread。监听端没有可读的正文，查询成功。
+#[test]
+fn notconn_listener_has_no_bytes() {
+    for family in [AF_INET, AF_INET6] {
+        let create = Create { family, kind: SOCK_STREAM, protocol: 6 };
+        let socket = Socket::with(-1, Some(create), Phase::Listening);
+        socket.state().bound = true;
+        assert_eq!(socket.available(), Ok(0));
+    }
+    assert_eq!(Socket::new(-1).available(), Err(Status::INVALID_PARAMETER));
 }
 
 #[test]
@@ -603,6 +674,22 @@ fn an_event_is_told_once_until_the_program_reads() {
     assert_eq!(client.set_nonblocking(false), Err(Status::INVALID_PARAMETER));
 }
 
+/// WSAEventSelect 的重新启用表：recv 即使失败也重开 FD_READ，不能等下一批数据才通知。
+#[test]
+fn failed_receive_rearms_read_before_returning() {
+    let (client, server) = pair();
+    let event = Arc::new(Event::new(true, false));
+    client.event_select(Some(event.clone()), flag::READ | flag::HUP).unwrap();
+    sending(b"ab").send(&server, None);
+    until(|| event.is_set());
+    client.take_events(Some(&event)).unwrap();
+    assert_eq!(Call::new(2).receive(&client, false, MSG_WAITALL), Status::NOT_SUPPORTED);
+    assert!(event.is_set());
+    assert_eq!(client.take_events(Some(&event)).unwrap()[..4], flag::READ.to_le_bytes());
+    assert_eq!(Call::new(2).receive(&client, false, 0), Status::SUCCESS);
+    assert!(!event.is_set());
+}
+
 /// Net/opt_*、reuse_then_exclusive、reuse_over_plain
 #[test]
 fn options_know_their_kind_of_socket() {
@@ -858,5 +945,191 @@ fn queued_local_peer_survives_close() -> Result<(), Box<dyn std::error::Error>> 
     assert_eq!(incoming.peer_pid, Some(base_nt::process::this_id()));
     assert_eq!(incoming.peer, Some(Address::UnixUnnamed));
     assert_eq!(UnixStream::from(incoming.fd).read(&mut [0])?, 0);
+    Ok(())
+}
+
+/// 微软「WSAEnumNetworkEvents」、net.c 的 event_read：取走记录，同时复原传来的事件。
+/// 用本地连接占住 fd，直接记下一次可读，不需要监听端口。
+#[test]
+fn b144_enum_events() -> Result<(), Box<dyn std::error::Error>> {
+    let (fd, _other) = std::os::unix::net::UnixStream::pair()?;
+    let create = Create { family: socket::AF_UNIX, kind: SOCK_STREAM, protocol: 0 };
+    let socket = Socket::with(fd.as_raw_fd(), Some(create), Phase::Connected);
+    let event = Event::new(true, true);
+    {
+        let mut state = socket.state();
+        state.record.select(flag::READ);
+        state.record.raise(flag::READ, Status::SUCCESS);
+    }
+    let mut expected = [0; 56];
+    expected[..4].copy_from_slice(&flag::READ.to_le_bytes());
+    assert_eq!(socket.take_events(Some(&event)), Ok(expected));
+    assert!(!event.is_set());
+    assert_eq!(socket.take_events(None), Ok([0; 56]));
+    Ok(())
+}
+
+/// 微软「Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE」和 httpd.c 的 taken、takes。
+#[test]
+fn b144_exclusive_wildcard() -> Result<(), Status> {
+    for first in [true, false] {
+        let all = made(SOCK_STREAM);
+        let one = made(SOCK_STREAM);
+        all.set_option(Opt::ExclusiveAddress, &[1])?;
+        let (owner, later, at, ip, error) = if first {
+            (all, one, Address::any(AF_INET), [127, 0, 0, 1], Status::ACCESS_DENIED)
+        } else {
+            (one, all, LOCAL, [0; 4], status::IN_USE)
+        };
+        let Address::V4 { port, .. } = owner.bind(&at)? else { return Err(Status::INVALID_PARAMETER) };
+        let address = Address::V4 { port, ip };
+        let result = later.bind(&address);
+        eprintln!("先独占 {first} 再绑 {result:?}");
+        assert_eq!(result, Err(error));
+        drop(owner);
+        assert_eq!(later.bind(&address), Ok(address));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "只量时间"]
+fn b144_plain_bind() -> Result<(), Status> {
+    for _ in 0..7 {
+        let start = Instant::now();
+        for _ in 0..2000 {
+            made(SOCK_STREAM).bind(&LOCAL)?;
+        }
+        eprintln!("普通建绑关 2000 次 {:?}", start.elapsed());
+    }
+    Ok(())
+}
+
+/// httpd.c 的 taken、takes，不开网络。两个打开代表不共用句柄表的两个进程。
+#[test]
+fn b144_port_claims() -> Result<(), Status> {
+    use super::ports::Ports;
+    let path = std::env::temp_dir().join(format!("kn-ports-{}", std::process::id()));
+    let first = Ports::open(&path)?;
+    let second = Ports::open(&path)?;
+    let local = Address::V4 { port: [23, 45], ip: [127, 0, 0, 1] };
+    let all = Address::V4 { port: [23, 45], ip: [0; 4] };
+    let six = Address::V6 { port: [23, 45], ip: [0; 16], flow: [0; 4], scope: 0 };
+    // httpd.c 的 takes：本机服务留整个端口。传给 Mac 的地址不改，非回环不能用这条路。
+    assert_eq!(super::ports::reservation(local, SOCK_STREAM, true, true), Ok(all));
+    assert_eq!(super::ports::reservation(local, SOCK_STREAM, true, false), Ok(local));
+    for (a, kind, exclusive) in [(all, SOCK_STREAM, true), (local, SOCK_DGRAM, true), (local, SOCK_STREAM, false)] {
+        assert_eq!(super::ports::reservation(a, kind, exclusive, true), Err(Status::INVALID_PARAMETER));
+    }
+    for other in [&first, &second] {
+        let held = first.take(&all, SOCK_STREAM, true)?;
+        assert_eq!(other.take(&local, SOCK_STREAM, false).err(), Some(Status::ACCESS_DENIED));
+        let _udp = other.take(&local, SOCK_DGRAM, false)?;
+        let _v6 = other.take(&six, SOCK_STREAM, true)?;
+        drop(held);
+        let a = other.take(&local, SOCK_STREAM, false)?;
+        let b = other.take(&local, SOCK_STREAM, false)?;
+        drop(a);
+        assert_eq!(first.take(&all, SOCK_STREAM, true).err(), Some(status::IN_USE));
+        assert!(first.take(&all, SOCK_STREAM, false)?.is_none());
+        drop(b);
+        assert!(first.take(&all, SOCK_STREAM, true)?.is_some());
+    }
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+/// 单量锁的开销，不用套接字，不包含系统 bind。
+#[test]
+#[ignore = "只量时间"]
+fn b144_claim_cost() -> Result<(), Status> {
+    let local = Address::V4 { port: [23, 45], ip: [127, 0, 0, 1] };
+    for _ in 0..7 {
+        let start = Instant::now();
+        for _ in 0..10000 {
+            drop(std::hint::black_box(ports::take(&local, SOCK_STREAM, false)?));
+        }
+        eprintln!("具体地址登记、释放一万次 {:?}", start.elapsed());
+    }
+    Ok(())
+}
+
+/// 用同一进程的两端压住发送队列，不监听端口。
+fn local_stream() -> std::io::Result<(Made, std::os::unix::net::UnixStream)> {
+    let (fd, reader) = std::os::unix::net::UnixStream::pair()?;
+    reader.set_read_timeout(Some(Duration::from_secs(3)))?;
+    fd.set_nonblocking(true)?;
+    let create = Create { family: socket::AF_UNIX, kind: SOCK_STREAM, protocol: 0 };
+    let socket = Socket::with(fd.as_raw_fd(), Some(create), Phase::Connected);
+    Ok((Made { socket, _fd: fd.into() }, reader))
+}
+
+/// net.c 的 exit_sending_big_closed、exit_sending_huge_shut：把一整块交给底座以后关，
+/// 对面还没开始读，叫停的人这时要能看出没送完。用同一进程的两端，不监听端口。
+#[test]
+fn stop_sees_the_last_send() -> std::io::Result<()> {
+    use std::io::Read;
+
+    for (shut, close) in [(false, true), (true, false), (true, true)] {
+        let mut call = sending(&vec![7; BIG]);
+        let (client, mut reader) = local_stream()?;
+        assert_eq!(call.send(&client, None), Status::SUCCESS);
+        assert_eq!(call.end(), (Status::SUCCESS, BIG as u64));
+        assert!(!client.state().writes.is_empty());
+        assert!(client.state().tail.is_none());
+        if shut {
+            for _ in 0..2 {
+                assert_eq!(client.shutdown(1, Call::new(0).request()), Status::SUCCESS);
+                assert!(client.state().tail.is_some());
+            }
+        }
+        let held = (!close).then_some(client);
+        let answer = crate::calls::quiet_standing();
+        let mut data = Vec::new();
+        reader.read_to_end(&mut data)?;
+        assert_eq!(data.len(), BIG);
+        assert!(data.iter().all(|&byte| byte == 7));
+        assert!(answer.works && answer.draining, "还没送完，答了 {answer:?}，close={close}");
+        if let Some(client) = held {
+            assert!(client.state().tail.is_none());
+        }
+        // 同一进程还可能有别的测试在发，单跑时另看最后一列。
+        println!("shut={shut} close={close} 收到 {} 还在送={}", data.len(), draining());
+    }
+    Ok(())
+}
+
+/// net.c 的 shutdown、close_sending_hard：只关读仍能发，要了硬关也不留收尾。
+/// CancelIoEx 和 SO_SNDTIMEO 移走最后一笔以后，不用等下一次可写才放记号。
+#[test]
+fn stop_does_not_wait_for_a_cancelled_send() -> std::io::Result<()> {
+    for cancel in [true, false] {
+        let mut call = Call::new(BIG);
+        let (client, _reader) = local_stream()?;
+        assert_eq!(client.set_option(Opt::SendBuffer, &[0; 4]), Ok(()));
+        assert_eq!(call.send(&client, None), Status::PENDING);
+        assert_eq!(client.shutdown(0, Call::new(0).request()), Status::SUCCESS);
+        assert!(client.state().tail.is_none());
+        assert_eq!(client.shutdown(2, Call::new(0).request()), Status::SUCCESS);
+        assert!(client.state().tail.is_some());
+        if cancel {
+            assert_eq!(client.cancel(None, None), 1);
+            assert_eq!(call.end().0, status::CANCELLED);
+        } else {
+            let number = client.state().writes.front().map(|w| w.number).ok_or(std::io::ErrorKind::NotFound)?;
+            client.give_up(number);
+            assert_eq!(call.end().0, status::TIMED_OUT);
+        }
+        assert!(client.state().tail.is_none());
+    }
+    let mut call = Call::new(BIG);
+    let (client, mut reader) = local_stream()?;
+    assert_eq!(client.set_option(Opt::Linger, &[1, 0, 0, 0]), Ok(()));
+    assert_eq!(call.send(&client, None), Status::SUCCESS);
+    assert!(!client.state().writes.is_empty());
+    drop(client);
+    let mut received = Vec::new();
+    std::io::Read::read_to_end(&mut reader, &mut received)?;
+    assert!(received.len() < BIG);
     Ok(())
 }

@@ -105,8 +105,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (flags, steps, count, delay) = (u32_at(&desc, 0), u32_at(&desc, 4), u32_at(&desc, 8), u32_at(&desc, 12));
         let (frames_at, seq_at, rates_at, rsrc) =
             (u64_at(&desc, 16), u64_at(&desc, 24), u64_at(&desc, 32), u64_at(&desc, 40));
-        // 静的只有第一帧；动画的照几帧读（有上限，免得乱给的数要很多内存）
-        let count = if steps == 0 { 1 } else { count.clamp(1, 4096) } as usize;
+        // ADR 0287：user32 的静图报 0，实交一帧。成功就要接管整批，不能截掉尾部再报成功。
+        // 超过底座原有的帧数上限时整批退给 user32 清理。
+        if count > 4096 {
+            return Status(0);
+        }
+        let count = count.max(1) as usize;
         let mut raw = vec![0u8; FRAME_SIZE * count];
         if !self.memory.read(frames_at, &mut raw) {
             return Status(0);
@@ -145,11 +149,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .next()
             .is_some_and(|name| String::from_utf16_lossy(name).eq_ignore_ascii_case("user32.dll"));
         let system = match &resource {
-            Resource::Id(id) if from_user32 && flags & base_nt::cursor::LR_SHARED != 0 => Some(u32::from(*id)),
+            // 补丁 0520：显式从模块读的即使号码相同也不是系统光标（Window/cursor_infoex）。
+            Resource::Id(id) if from_user32 && rsrc == u64::from(*id) && flags & base_nt::cursor::LR_SHARED != 0 => {
+                Some(u32::from(*id))
+            }
             _ => None,
         };
         let data = Data { flags, delay, frames, steps, rsrc };
-        if self.icons.set_data(a.get(0), module, resource, data) {
+        if let Some(unused) = self.icons.set_data(a.get(0), module, resource, data) {
+            for bitmap in unused {
+                self.delete_bitmap(bitmap as u32);
+            }
             let is_cursor = self.icons.with(a.get(0), |i| !i.is_icon).unwrap_or(false);
             if let Some(id) = system.filter(|&id| is_cursor && self.pointer.system_cursor(id).is_none()) {
                 self.pointer.remember_system(id, a.get(0));
@@ -331,7 +341,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let thread = self.showing_thread();
         let flags = if self.pointer.of(thread).count >= 0 { CURSOR_SHOWING } else { 0 };
         let cursor = self.cursor_of(thread);
-        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (x, y) = self.caller_cursor();
         let mut out = [0u8; 20];
         out[0..4].copy_from_slice(&flags.to_le_bytes());
         out[4..12].copy_from_slice(&cursor.to_le_bytes());
@@ -354,7 +364,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let at = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
             Some(base_nt::metrics::Rect { left: at(0), top: at(1), right: at(2), bottom: at(3) })
         };
-        let screen = crate::display::screen().all;
+        let scale = crate::display::input_scale();
+        let rect = rect.map(|r| self.desktop_area_in(r, scale));
+        let screen = self.screen_at(scale).all;
         let clipped = self.pointer.set_clip(rect, screen, u64::from(std::process::id())).is_some();
         crate::cocoa::cursor::lock(clipped);
         if clipped {
@@ -378,7 +390,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserGetClipCursor(矩形)`（文档「GetClipCursor」）：关在哪，没关是整个虚拟屏幕；NULL 答 0、错误码 998
     /// （真 Windows 的 `Window/cursor_clip_edges` 的 get_null）
     pub(super) fn get_clip_cursor(&self, a: &Arguments) -> Status {
-        let r = self.pointer.clip().unwrap_or_else(|| crate::display::screen().all);
+        let scale = crate::display::input_scale();
+        let r = self.pointer.clip().map_or_else(|| self.caller_screen().all, |r| self.caller_area(r, scale));
         let mut b = [0u8; 16];
         for (i, v) in [r.left, r.top, r.right, r.bottom].into_iter().enumerate() {
             b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
@@ -440,7 +453,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => 1,
             Some(cursor) => cursor,
         };
-        if self.shown_cursor.swap(key, Ordering::Relaxed) == key {
+        // 「WM_SETCURSOR」：同一个图标换到另一种感知的窗口，热点也要换。
+        let scale = self
+            .under_cursor(self.buttons_held())
+            .map_or_else(|| self.caller_scale(), |(hwnd, ..)| self.window_scale(hwnd.into()));
+        let cache = key | (u64::from(scale == 2) << 63);
+        if self.shown_cursor.swap(cache, Ordering::Relaxed) == cache {
             return;
         }
         let native = |name: &'static std::ffi::CStr, resize: u64| (Some(name), resize);
@@ -462,7 +480,63 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             },
         };
         let picture = (key > 1).then(|| self.cursor_picture(key)).flatten();
-        set_look(key, Look { hidden: key == 0, resize, native, picture });
+        let animation = if key > 1 { self.cursor_animation(key) } else { None };
+        set_look(cache, Look { scale, hidden: key == 0, resize, native, picture, animation });
+    }
+
+    /// 「DrawIconEx」和 ADR 0287：ANI 的步序和帧是两张表。先取步序，再松开图标表读位图。
+    /// 只拷不同的帧，第一帧复用静态后备。额外的像素最多 16 MiB，过大或读不到退回首帧。
+    fn cursor_animation(&self, key: u64) -> Option<crate::cocoa::cursor::Animation> {
+        use base_nt::cursor::Body;
+        let steps = self.icons.with(key, |icon| match &icon.body {
+            Body::Animated { steps, .. } if steps.len() > 1 => Some(steps.clone()),
+            _ => None,
+        })??;
+        let mut indices = std::collections::HashMap::new();
+        let mut extra = Vec::new();
+        let mut sequence = Vec::new();
+        let mut room = 4 * 1024 * 1024usize;
+        for (handle, delay) in steps {
+            let next = indices.len();
+            let index = *indices.entry(handle).or_insert(next);
+            if index == next && next != 0 {
+                let frame = self.icons.frame(handle.into(), 0)?;
+                room = room.checked_sub((frame.width as usize).checked_mul(frame.height as usize)?)?;
+                extra.push(self.cursor_picture(handle.into())?);
+            }
+            sequence.push((index, delay));
+        }
+        (!extra.is_empty()).then_some(crate::cocoa::cursor::Animation { extra, sequence })
+    }
+
+    /// 真 Windows 2025 Window/defproc_icon_from_big：ICON_SMALL2 是另一个句柄。
+    /// 「WM_GETICON」「CopyImage」：按 SM_CXSMICON 取一个独立副本。回调 user32 时不能持有窗口锁。
+    pub(super) fn copy_small_icon(&self, hwnd: u64, big: u64) -> u64 {
+        if self.icons.frame(big, 0).is_none() {
+            return 0;
+        }
+        const IMAGE_ICON: u32 = 1;
+        let side = 16 * self.window_scale(hwnd);
+        let mut params = [0u8; 24];
+        params[..8].copy_from_slice(&big.to_le_bytes());
+        params[8..12].copy_from_slice(&IMAGE_ICON.to_le_bytes());
+        params[12..16].copy_from_slice(&side.to_le_bytes());
+        params[16..20].copy_from_slice(&side.to_le_bytes());
+        match crate::callback::user_callback(crate::wine::CALLBACK_COPY_IMAGE, &params) {
+            Ok((0, data)) if data.len() >= 8 => u64_at(&data, 0),
+            _ => 0,
+        }
+    }
+
+    /// 只释放窗口自己建的缩图，不动程序交进来的大、小图标。
+    pub(super) fn drop_icon_copy(&self, copy: u64) {
+        if copy != 0 {
+            if let Destroyed::Freed(bitmaps) = self.icons.destroy(copy) {
+                for bitmap in bitmaps {
+                    self.delete_bitmap(bitmap as u32);
+                }
+            }
+        }
     }
 
     /// 删光标（DestroyCursor、DestroyIcon）：位图一起删。共享的不删

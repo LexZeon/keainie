@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll：64 位进程按映像区段的标志区分 x86 和 AnyCPU 程序集
+
+依据 tools/nt-answers/anycpu.c 和 base/crates/nt/src/image.rs。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -2698,6 +2698,9 @@
+     /* support 32-bit IL-only images on 64-bit */
+     if (!info->ImageContainsCode) return TRUE;
+     if (info->ComPlusNativeReady) return TRUE;
++    /* ECMA-335 II.25.3.3.1、anycpu.c 的 image_dll_x86 和 load_dll_x86：
++     * 只有 IL 但区段没有标成位数无关，不能把要求 32 位的 DLL 改成 64 位。 */
++    if (info->ComPlusILOnly) return FALSE;
+     return is_com_ilonly( file, info );
+ }
+ 

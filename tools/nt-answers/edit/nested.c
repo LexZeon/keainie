@@ -26,9 +26,51 @@ enum { FIRST = (PART - 1) * 2320, LAST = PART * 2320 };
 #else
 enum { FIRST = 0, LAST = 9280 };
 #endif
+/* 传 pastecopy 在本进程单跑粘贴、限长粘贴中重选、撤销、复制或再粘贴。
+   两版单行和多行共 208 格，仍和原卷逐行比。不碰整卷的续跑标记。 */
+static int pastecopy, insertgone, delselect, replacegone, vertical;
+
+/* 真机 nested：删字、退格和清除的前三次通知，另取多行框撤销时
+   改宽、放不回去和撤销输入的横滚次序。两版共 864 格。 */
+static int delete_case(int op, int when, int a, int multiline)
+{
+    if (when > 3) return 0;
+    if (op == 14 || op == 15 || op == 17) return 1;
+    if (!multiline) return 0;
+    if (op == 11) return a == 10;
+    return (op == 5 || op == 9 || op == 18) && a == 18;
+}
+
+/* 真机 nested：只取多行框插字时的销毁和相邻的删字、滚动对照。
+   先删后插的操作从第三次通知起销毁，避开真机在删字阶段崩溃的格子。 */
+static int insert_case(int op, int when, int a)
+{
+    if (a != 0 && a != 14) return 0;
+    switch (op) {
+    case 0: case 2: case 3: case 5: case 7: case 8: case 19:
+        return !a || when >= 3;
+    case 1: case 4: case 6: case 11: case 14: case 15: case 17: case 18:
+        return 1;
+    default:
+        return 0;
+    }
+}
 static int from, now, act, at, seen, busy, multi, ready;
 static const char *const ops[] = { "type", "typeplain", "send", "paste", "back", "undo", "undotyped", "sendlimit", "pastelimit", "sendfull", "settext", "typescroll", "scrollcaret", "linescroll", "backscroll", "delscroll", "pair", "clear", "undodeleted", "enter" };
 static const char *const acts[] = { "none", "handle", "same", "abc", "empty", "sel14", "selend", "sel41", "send", "type", "undo", "forget", "readonly", "limit5", "destroy", "sethandle", "copy", "font", "size", "back", "unmodify", "clear5", "paste", "long" };
+/* 真机 nested：先删后插和单行超限。保留不干预、临时改限长和只删不插的对照。
+   第六版多行框和第五版回车在部分通知里销毁时真机崩溃，分卷不问这些格。 */
+static int replace_case(const char *v, const char *op, int when, const char *action)
+{
+    int destroy = !strcmp(action, "destroy");
+    if (!destroy && strcmp(action, "none") && strcmp(action, "limit5")) return 0;
+    if (!strcmp(op, "back") || !strcmp(op, "clear") || !strcmp(op, "undotyped")) return 1;
+    if (strcmp(op, "send") && strcmp(op, "paste") && strcmp(op, "undo") &&
+        strcmp(op, "sendlimit") && strcmp(op, "pastelimit") && strcmp(op, "sendfull") &&
+        strcmp(op, "enter")) return 0;
+    if (destroy && multi && when <= 2 && (!strcmp(v, "v6") || (when == 1 && !strcmp(op, "enter")))) return 0;
+    return 1;
+}
 static void put(const char *t) { if (strlen(said) + strlen(t) < sizeof said - 1) strcat(said, t); }
 static void text(const WCHAR *t, char *o) { char *s = o; for (; *t && o - s < 300; t++) *t == '\r' ? (void)(*o++ = '\\', *o++ = 'r') : *t == '\n' ? (void)(*o++ = '\\', *o++ = 'n') : (void)(o += sprintf(o, *t < 127 ? "%c" : "<%x>", *t)); *o = 0; }
 static void clip(const WCHAR *t) { HGLOBAL g; if (!OpenClipboard(p)) return; EmptyClipboard(); g = GlobalAlloc(GMEM_MOVEABLE, 2 * lstrlenW(t) + 2); lstrcpyW(GlobalLock(g), t); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); }
@@ -80,7 +122,7 @@ static void type(const char *t) { for (; *t; t++) SendMessageW(ed, WM_CHAR, *t, 
 static void one(const char *v, int op)
 {
     static const WCHAR lines[] = L"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix"; BOOL small = op == 11 || op == 14 || op == 15 || op == 13, tall = op == 12 || op == 13; LRESULT r = 0; ready = 0;
-    now++; { HANDLE m = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "Local\\nestedat"); int *k = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4) : 0; if (k) { *k = now; UnmapViewOfFile(k); } CloseHandle(m); }
+    now++; if (!pastecopy && !insertgone && !delselect && !replacegone && !vertical) { HANDLE m = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "Local\\nestedat"); int *k = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4) : 0; if (k) { *k = now; UnmapViewOfFile(k); } CloseHandle(m); }
     printf("%s %s %s %d %s:", v, multi ? "multi" : "line", ops[op], act ? at : 0, acts[act]); fflush(stdout);
     ed = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | (multi ? ES_MULTILINE | ES_AUTOVSCROLL : 0), 10, 10, small ? 60 : 300, multi ? tall ? 44 : 90 : 24, p, (HMENU)7, 0, 0);
     SendMessageW(ed, WM_SETFONT, (WPARAM)f, 0); SetWindowTextW(ed, tall ? lines : L"hello big world"); clip(L"PST"); SendMessageW(ed, EM_SETSEL, 6, 9); said[0] = 0; seen = 0; busy = 0;
@@ -122,6 +164,13 @@ static void body(const char *v)
     int op, when, a;
     for (multi = 0; multi < 2; multi++) for (op = 0; op < (int)(sizeof ops / sizeof *ops); op++) for (when = 1; when < 6; when++) for (a = 0; a < (int)(sizeof acts / sizeof *acts); a++) {
         if (!a && when > 1) continue;
+        /* 真机 scrollcaret 和 linescroll：滚到底、只滚两行各 116 格，含清除首行、换字和销毁。 */
+        if (vertical && (!multi || (op != 12 && op != 13))) continue;
+        if (replacegone && !replace_case(v, ops[op], when, acts[a])) continue;
+        if (delselect && !delete_case(op, when, a, multi)) continue;
+        if (insertgone && (!multi || !insert_case(op, when, a))) continue;
+        if (pastecopy && ((op != 3 && op != 8) ||
+            (a != 0 && a != 5 && a != 7 && a != 10 && a != 16 && a != 22))) continue;
         if (now >= LAST) return;
         if (now < from) { now++; continue; }
         act = a; at = when; one(v, op); }
@@ -132,6 +181,11 @@ int main(int argc, char **argv)
     if (argc < 2) { HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, 4, "Local\\nestedat"); int *k = MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4), i; *k = FIRST;
         for (i = 0; i < 900; i++) { STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char cmd[600], me[500]; DWORD code; GetModuleFileNameA(0, me, 500); sprintf(cmd, "\"%s\" %d", me, *k); fflush(stdout); if (!CreateProcessA(0, cmd, 0, 0, TRUE, 0, 0, 0, &si, &pi)) return 1; if (WaitForSingleObject(pi.hProcess, 600000)) TerminateProcess(pi.hProcess, 0xdead); WaitForSingleObject(pi.hProcess, 5000); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); if (!code) return 0; printf(" crash %lx\n", code); }
         return 0; }
+    vertical = !strcmp(argv[1], "vertical");
+    pastecopy = !strcmp(argv[1], "pastecopy");
+    insertgone = !strcmp(argv[1], "insertgone");
+    replacegone = !strcmp(argv[1], "replacegone");
+    delselect = !strcmp(argv[1], "delselect");
     SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS); from = atoi(argv[1]); p = CreateWindowW(L"nest", L"r", WS_POPUP | WS_VISIBLE, 0, 0, 500, 400, 0, 0, 0, 0);
     f = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Courier New"); big = CreateFontW(-24, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Courier New");
     body("v5"); if (six()) body("v6"); return 0;

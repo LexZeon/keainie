@@ -1,0 +1,386 @@
+From: Keainie contributors
+Subject: [PATCH] winhttp: 给发现、下载和现有脚本解释器限时
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -2113,16 +2113,17 @@
+     info->lpszProxy       = NULL;
+     info->lpszProxyBypass = NULL;
+ 
+-    TRACE("%s\n", debugstr_a( result ));
++    if (!result || strchr( result, '@' )) return FALSE;
+ 
+     p = result;
+     while (*p == ' ') p++;
+     len = strlen( p );
+-    if (len >= 5 && !_strnicmp( p, "PROXY", sizeof("PROXY") - 1 ))
++    if (!_strnicmp( p, "DIRECT", 6 ) && (!p[6] || p[6] == ';' || p[6] == ' ')) return TRUE;
++    if (len < 7 || _strnicmp( p, "PROXY ", 6 ) || strpbrk( p, "\r\n" )) return FALSE;
+     {
+         p += 5;
+         while (*p == ' ') p++;
+-        if (!*p || *p == ';') return TRUE;
++        if (!*p || *p == ';') return FALSE;
+         if (!(q = strdupAW( p ))) return FALSE;
+         len = wcslen( q );
+         info->lpszProxy = GlobalAlloc( 0, (len + 1) * sizeof(WCHAR) );
+@@ -2200,6 +2201,11 @@
+     DWORD status, size = sizeof(status), offset, to_read, bytes_read, flags = 0;
+     char *tmp, *buffer;
+ 
++    BOOL complete = FALSE;
++    ULONGLONG start = GetTickCount64();
++
++    *out_size = 0;
++    if (wcschr( url, '@' )) return NULL;
+     if (get_cached_script( url, &buffer, out_size ))
+     {
+         TRACE( "Returning cached result.\n" );
+@@ -2217,7 +2223,7 @@
+     hostname[uc.dwHostNameLength] = 0;
+ 
+     if (!(ses = WinHttpOpen( NULL, WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0 ))) goto done;
+-    WinHttpSetTimeouts( ses, 5000, 60000, 30000, 30000 );
++    WinHttpSetTimeouts( ses, 1500, 2000, 2000, 2000 );
+     if (!(con = WinHttpConnect( ses, hostname, uc.nPort, 0 ))) goto done;
+     if (uc.nScheme == INTERNET_SCHEME_HTTPS) flags |= WINHTTP_FLAG_SECURE;
+     if (!(req = WinHttpOpenRequest( con, NULL, uc.lpszUrlPath, NULL, NULL, acceptW, flags ))) goto done;
+@@ -2234,12 +2240,14 @@
+     for (;;)
+     {
+         if (!WinHttpReadData( req, buffer + offset, to_read, &bytes_read )) goto done;
+-        if (!bytes_read) break;
++        if (!bytes_read) { complete = offset != 0; break; }
++        if (GetTickCount64() - start >= 4000) goto done;
+         to_read -= bytes_read;
+         offset += bytes_read;
+         *out_size += bytes_read;
+         if (!to_read)
+         {
++            if (size >= 1024 * 1024) goto done;
+             to_read = size;
+             size *= 2;
+             if (!(tmp = realloc( buffer, size ))) goto done;
+@@ -2252,7 +2260,8 @@
+     WinHttpCloseHandle( con );
+     WinHttpCloseHandle( ses );
+     free( hostname );
+-    cache_script( url, buffer, *out_size );
++    if (!complete) { free( buffer ); buffer = NULL; *out_size = 0; }
++    else cache_script( url, buffer, *out_size );
+     if (!buffer) SetLastError( ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT );
+     return buffer;
+ }
+@@ -2286,6 +2295,7 @@
+     if (!WinHttpCrackUrl( url, 0, 0, &uc ))
+         return FALSE;
+ 
++    if (uc.dwSchemeLength > MAX_SCHEME_LENGTH || uc.dwHostNameLength > MAX_HOST_NAME_LENGTH) return FALSE;
+     memcpy( scheme, uc.lpszScheme, uc.dwSchemeLength * sizeof(WCHAR) );
+     scheme[uc.dwSchemeLength] = 0;
+     wcslwr( scheme );
+@@ -2336,19 +2346,104 @@
+     return ret;
+ }
+ 
++/* 微软 WinHttpGetProxyForUrl 和 WaitForSingleObject。发现、下载、解释一起限时。
++ * jsproxy 只存一份脚本，每进程只放一项进去。超时不杀线程，不留指向调用者的指针。 */
++struct pac_job
++{
++    LONG refs;
++    HMODULE module;
++    WCHAR *url, *pac;
++    DWORD flags, detect, error;
++    WINHTTP_PROXY_INFO result;
++};
++
++static LONG busy;
++
++static void drop_job( struct pac_job *job )
++{
++    if (InterlockedDecrement( &job->refs )) return;
++    GlobalFree( job->result.lpszProxy );
++    GlobalFree( job->result.lpszProxyBypass );
++    free( job->url );
++    free( job->pac );
++    free( job );
++}
++
++static DWORD WINAPI pac_worker( void *arg )
++{
++    struct pac_job *job = arg;
++    HMODULE module = job->module;
++    WCHAR *detected = NULL;
++    DWORD size;
++    char *script = NULL;
++
++    if (job->flags & WINHTTP_AUTOPROXY_AUTO_DETECT &&
++        WinHttpDetectAutoProxyConfigUrl( job->detect, &detected ))
++    {
++        script = download_script( detected, &size );
++        GlobalFree( detected );
++    }
++    if (!script && job->pac) script = download_script( job->pac, &size );
++    if (!script) job->error = job->pac ? ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT : ERROR_WINHTTP_AUTODETECTION_FAILED;
++    else if (!run_script( script, size, job->url, &job->result, job->flags ))
++        job->error = ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT;
++    free( script );
++    drop_job( job );
++    InterlockedExchange( &busy, 0 );
++    FreeLibraryAndExitThread( module, 0 );
++}
++
++static DWORD resolve_pac( const WCHAR *url, WINHTTP_AUTOPROXY_OPTIONS *opt, WINHTTP_PROXY_INFO *info )
++{
++    ULONGLONG start = GetTickCount64(), elapsed;
++    DWORD error = ERROR_OUTOFMEMORY;
++    HANDLE thread;
++    struct pac_job *job = calloc( 1, sizeof(*job) );
++    if (!job) return error;
++    job->refs = 1;
++    job->flags = opt->dwFlags;
++    job->detect = opt->dwAutoDetectFlags;
++    if (!(job->url = wcsdup( url ))) goto done;
++    if (job->flags & WINHTTP_AUTOPROXY_CONFIG_URL && !(job->pac = wcsdup( opt->lpszAutoConfigUrl ))) goto done;
++    while (InterlockedCompareExchange( &busy, 1, 0 ))
++    {
++        if (GetTickCount64() - start >= 5000) { error = ERROR_WINHTTP_TIMEOUT; goto done; }
++        Sleep( 10 );
++    }
++    if (!GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)pac_worker, &job->module ))
++    {
++        InterlockedExchange( &busy, 0 );
++        goto done;
++    }
++    job->refs++;
++    if (!(thread = CreateThread( NULL, 0, pac_worker, job, 0, NULL )))
++    {
++        FreeLibrary( job->module );
++        InterlockedExchange( &busy, 0 );
++        job->refs--;
++        goto done;
++    }
++    elapsed = GetTickCount64() - start;
++    error = ERROR_WINHTTP_TIMEOUT;
++    if (WaitForSingleObject( thread, elapsed < 5000 ? 5000 - elapsed : 0 ) == WAIT_OBJECT_0 && !(error = job->error))
++    {
++        *info = job->result;
++        memset( &job->result, 0, sizeof(job->result) );
++    }
++    CloseHandle( thread );
++done:
++    drop_job( job );
++    return error;
++}
++
+ /***********************************************************************
+  *          WinHttpGetProxyForUrl (winhttp.@)
+  */
+ BOOL WINAPI WinHttpGetProxyForUrl( HINTERNET hsession, LPCWSTR url, WINHTTP_AUTOPROXY_OPTIONS *options,
+                                    WINHTTP_PROXY_INFO *info )
+ {
+-    WCHAR *pac_url;
+     struct session *session;
+-    char *script = NULL;
+-    DWORD size;
+-    BOOL ret = FALSE;
+-
+-    TRACE("%p, %s, %p, %p\n", hsession, debugstr_w(url), options, info);
++    DWORD error;
+ 
+     if (!(session = (struct session *)grab_object( hsession )))
+     {
+@@ -2371,25 +2466,10 @@
+         return FALSE;
+     }
+ 
+-    if (options->dwFlags & WINHTTP_AUTOPROXY_AUTO_DETECT &&
+-        WinHttpDetectAutoProxyConfigUrl( options->dwAutoDetectFlags, &pac_url ))
+-    {
+-        script = download_script( pac_url, &size );
+-        GlobalFree( pac_url );
+-    }
+-
+-    if (!script && options->dwFlags & WINHTTP_AUTOPROXY_CONFIG_URL)
+-        script = download_script( options->lpszAutoConfigUrl, &size );
+-
+-    if (script)
+-    {
+-        ret = run_script( script, size, url, info, options->dwFlags );
+-        free( script );
+-    }
+-
+     release_object( &session->hdr );
+-    if (ret) SetLastError( ERROR_SUCCESS );
+-    return ret;
++    error = resolve_pac( url, options, info );
++    SetLastError( error );
++    return !error;
+ }
+ 
+ /***********************************************************************
+--- a/dlls/jsproxy/main.c
++++ b/dlls/jsproxy/main.c
+@@ -345,6 +345,34 @@
+ 
+ static IDispatchEx global_dispex = { &dispex_vtbl };
+ 
++/* 微软 IActiveScriptSiteInterruptPoll::QueryContinue。每次执行独立计时。 */
++struct pac_site
++{
++    IActiveScriptSite site;
++    IActiveScriptSiteInterruptPoll poll;
++    ULONGLONG end;
++};
++
++static HRESULT WINAPI poll_query( IActiveScriptSiteInterruptPoll *iface, REFIID iid, void **out )
++{
++    struct pac_site *s = CONTAINING_RECORD( iface, struct pac_site, poll );
++    return IActiveScriptSite_QueryInterface( &s->site, iid, out );
++}
++
++static ULONG WINAPI poll_add( IActiveScriptSiteInterruptPoll *iface ) { return 2; }
++static ULONG WINAPI poll_release( IActiveScriptSiteInterruptPoll *iface ) { return 1; }
++
++static HRESULT WINAPI poll_continue( IActiveScriptSiteInterruptPoll *iface )
++{
++    struct pac_site *s = CONTAINING_RECORD( iface, struct pac_site, poll );
++    return GetTickCount64() < s->end ? S_OK : S_FALSE;
++}
++
++static const IActiveScriptSiteInterruptPollVtbl poll_vtbl =
++{
++    poll_query, poll_add, poll_release, poll_continue
++};
++
+ static HRESULT WINAPI site_QueryInterface(
+     IActiveScriptSite *iface, REFIID riid, void **ppv )
+ {
+@@ -352,6 +380,8 @@
+ 
+     if (IsEqualGUID( &IID_IUnknown, riid ))
+         *ppv = iface;
++    else if (IsEqualGUID( &IID_IActiveScriptSiteInterruptPoll, riid ))
++        *ppv = &CONTAINING_RECORD( iface, struct pac_site, site )->poll;
+     else if (IsEqualGUID( &IID_IActiveScriptSite, riid ))
+         *ppv = iface;
+     else
+@@ -442,7 +472,7 @@
+     site_OnLeaveScript
+ };
+ 
+-static IActiveScriptSite script_site = { &site_vtbl };
++
+ 
+ static BSTR include_pac_utils( const WCHAR *script )
+ {
+@@ -478,6 +508,7 @@
+ {
+     IActiveScriptParse *parser = NULL;
+     IActiveScript *engine = NULL;
++    struct pac_site site = {{&site_vtbl}, {&poll_vtbl}, GetTickCount64() + 1000};
+     IDispatch *dispatch = NULL;
+     BOOL ret = FALSE;
+     CLSID clsid;
+@@ -501,7 +532,7 @@
+     hr = IActiveScriptParse_InitNew( parser );
+     if (hr != S_OK) goto done;
+ 
+-    hr = IActiveScript_SetScriptSite( engine, &script_site );
++    hr = IActiveScript_SetScriptSite( engine, &site.site );
+     if (hr != S_OK) goto done;
+ 
+     hr = IActiveScript_AddNamedItem( engine, L"global_funcs", SCRIPTITEM_GLOBALMEMBERS );
+@@ -553,7 +584,7 @@
+     SysFreeString( func );
+     if (dispatch) IDispatch_Release( dispatch );
+     if (parser) IActiveScriptParse_Release( parser );
+-    if (engine) IActiveScript_Release( engine );
++    if (engine) { IActiveScript_Close( engine ); IActiveScript_Release( engine ); }
+     if (SUCCEEDED( init )) CoUninitialize();
+     return ret;
+ }
+@@ -567,24 +598,20 @@
+     WCHAR *urlW = NULL, *hostnameW = NULL;
+     BOOL ret = FALSE;
+ 
+-    TRACE( "%s, %lu, %s, %lu, %p, %p\n", debugstr_a(url), len_url, hostname, len_hostname, proxy, len_proxy );
+-
++    WCHAR *script;
++    /* 不拿脚本锁回调解释器。 */
+     EnterCriticalSection( &cs_jsproxy );
+-
+-    if (!global_script->text)
+-    {
+-        SetLastError( ERROR_CAN_NOT_COMPLETE );
+-        goto done;
+-    }
++    script = global_script->text ? wcsdup( global_script->text ) : NULL;
++    LeaveCriticalSection( &cs_jsproxy );
++    if (!script) { SetLastError( ERROR_CAN_NOT_COMPLETE ); return FALSE; }
+     if (!(urlW = strdupAW( url, len_url ))) goto done;
+     if (hostname && !(hostnameW = strdupAW( hostname, len_hostname ))) goto done;
+ 
+-    TRACE( "%s\n", debugstr_w(global_script->text) );
+-    ret = run_script( global_script->text, urlW, hostnameW, proxy, len_proxy );
++    ret = run_script( script, urlW, hostnameW, proxy, len_proxy );
+ 
+ done:
++    free( script );
+     free( hostnameW );
+     free( urlW );
+-    LeaveCriticalSection( &cs_jsproxy );
+     return ret;
+ }
+--- a/dlls/jscript/engine.c
++++ b/dlls/jscript/engine.c
+@@ -3271,8 +3271,28 @@
+     return hres;
+ }
+ 
++/* 微软 IActiveScriptSiteInterruptPoll。中断直接退到解释器入口，脚本的 catch 不能吞掉。 */
++static HRESULT abort_script(script_ctx_t *ctx)
++{
++    DWORD flags;
++    do {
++        call_frame_t *frame = ctx->call_ctx;
++        flags = frame->flags;
++        while(frame->except_frame) {
++            except_frame_t *top = frame->except_frame;
++            frame->except_frame = top->next;
++            free(top);
++        }
++        while(frame->scope != frame->base_scope) scope_pop(&frame->scope);
++        stack_popn(ctx, ctx->stack_top - frame->stack_base);
++        pop_call_frame(ctx);
++    } while(flags & EXEC_RETURN_TO_INTERP);
++    return E_ABORT;
++}
++
+ static HRESULT enter_bytecode(script_ctx_t *ctx, jsval_t *r)
+ {
++    unsigned budget = 4096;
+     call_frame_t *frame;
+     jsop_t op;
+     HRESULT hres = S_OK;
+@@ -3281,6 +3301,16 @@
+ 
+     while(1) {
+         frame = ctx->call_ctx;
++        if (!--budget && ctx->site) {
++            IActiveScriptSiteInterruptPoll *poll;
++            if (SUCCEEDED(IActiveScriptSite_QueryInterface(ctx->site, &IID_IActiveScriptSiteInterruptPoll,
++                                                           (void **)&poll))) {
++                HRESULT status = IActiveScriptSiteInterruptPoll_QueryContinue(poll);
++                IActiveScriptSiteInterruptPoll_Release(poll);
++                if (status != S_OK) return abort_script(ctx);
++                budget = 4096;
++            }
++        }
+         op = frame->bytecode->instrs[frame->ip].op;
+         hres = op_funcs[op](ctx);
+         if(FAILED(hres)) {

@@ -53,7 +53,7 @@ fn scale(value: u32, by: u32) -> u32 {
 }
 
 /// 像素（0xAARRGGBB）的四格各自乘 `by` / 255
-fn scaled(pixel: u32, by: u8) -> u32 {
+pub fn scaled(pixel: u32, by: u8) -> u32 {
     (0..4).fold(0, |all, i| all | scale(pixel >> (i * 8) & 0xff, u32::from(by)) << (i * 8))
 }
 

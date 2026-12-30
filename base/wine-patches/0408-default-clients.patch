@@ -1,0 +1,368 @@
+From: Keainie contributors
+Subject: [PATCH] winmm、dsound: 区分默认接口和点名设备
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winmm/waveform.c
++++ b/dlls/winmm/waveform.c
+@@ -109,6 +109,7 @@
+     CRITICAL_SECTION lock;
+ 
+     WINMM_MMDevice *parent;
++    BOOL mapper;
+ } WINMM_Device;
+ 
+ struct _WINMM_MMDevice {
+@@ -301,6 +302,7 @@
+         if(!device->open){
+             device->handle = WINMM_MakeHWAVE(internal_index, is_out, i);
+             device->parent = parent;
++            device->mapper = internal_index == MAPPER_INDEX;
+             device->open = TRUE;
+ 
+             return device;
+@@ -574,7 +576,7 @@
+     }
+ 
+     if(*devcount > 0){
+-        UINT n, count = 1;
++        UINT n, count = 0;
+         IMMDevice *def_dev = NULL;
+ 
+         *devices = calloc(*devcount, sizeof(WINMM_MMDevice));
+@@ -599,12 +601,15 @@
+ 
+             hr = IMMDeviceCollection_Item(devcoll, n, &device);
+             if(SUCCEEDED(hr)){
+-                WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
+-
+-                if(device == def_dev)
+-                    (*map)[0] = &(*devices)[n];
+-                else{
+-                    (*map)[count] = &(*devices)[n];
++                /* OnDefaultDeviceChanged 允许默认项为空，也可能已不在这份快照里。 */
++                if (SUCCEEDED(WINMM_InitMMDevice(flow, device, &(*devices)[count], count)))
++                {
++                    (*map)[count] = &(*devices)[count];
++                    if (device == def_dev)
++                    {
++                        (*map)[count] = (*map)[0];
++                        (*map)[0] = &(*devices)[count];
++                    }
+                     ++count;
+                 }
+ 
+@@ -612,7 +617,7 @@
+             }
+         }
+ 
+-        IMMDevice_Release(def_dev);
++        if (def_dev) IMMDevice_Release(def_dev);
+ 
+         *devcount = count;
+     }
+@@ -660,153 +665,27 @@
+     return S_OK;
+ }
+ 
+-static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
+-        const WCHAR *default_id)
+-{
+-    WINMM_MMDevice *prev;
+-    UINT i;
+-
+-    prev = (*map)[0];
+-    for(i = 0; i < count; ++i){
+-        WINMM_MMDevice *tmp;
+-
+-        if(!wcscmp((*map)[i]->dev_id, default_id)){
+-            (*map)[0] = (*map)[i];
+-            (*map)[i] = prev;
+-
+-            return S_OK;
+-        }
+-
+-        tmp = (*map)[i];
+-        (*map)[i] = prev;
+-        prev = tmp;
+-    }
+-
+-    WARN("Couldn't find new default device! Rearranged map for no reason.\n");
+-    (*map)[0] = prev;
+-
+-    return S_FALSE;
+-}
+-
+-static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+-{
+-    WINMM_OpenInfo info;
+-    BOOL stopped;
+-    MMRESULT mr;
+-    HRESULT hr;
+-    UINT64 clock_freq, clock_pos;
+-
+-    TRACE("rerouting device %p\n", device->handle);
+-
+-    EnterCriticalSection(&device->lock);
+-
+-    if(!device->open || device->acm_handle){
+-        /* Windows 7 doesn't re-route ACM devices, so we don't either.
+-         * Seems to be because of the data waveXxxPrepareHeader allocates. */
+-        LeaveCriticalSection(&device->lock);
+-        return S_FALSE;
+-    }
+-
+-    stopped = device->stopped;
+-
+-    info.handle = 0;
+-    info.req_device = WAVE_MAPPER;
+-    info.format = device->orig_fmt;
+-    info.callback = device->cb_info.callback;
+-    info.cb_user = device->cb_info.user;
+-    /* We have to use direct here so that we don't suddenly introduce ACM
+-     * into a playing stream that hasn't been Prepared for it */
+-    info.flags = (device->cb_info.flags << 16) | WAVE_FORMAT_DIRECT_QUERY;
+-    info.reset = FALSE;
+-
+-    if(is_out)
+-        mr = WOD_Open(&info);
+-    else
+-        mr = WID_Open(&info);
+-
+-    if(mr != MMSYSERR_NOERROR){
+-        TRACE("New default device doesn't support this stream: %p\n", device->handle);
+-        LeaveCriticalSection(&device->lock);
+-        return S_FALSE;
+-    }
+-
+-    hr = IAudioClient_Stop(device->client);
+-    if(FAILED(hr))
+-        WARN("Stop failed: %08lx\n", hr);
+-
+-    hr = IAudioClock_GetFrequency(device->clock, &clock_freq);
+-    if(FAILED(hr)){
+-        WARN("GetFrequency failed: %08lx\n", hr);
+-        LeaveCriticalSection(&device->lock);
+-        return hr;
+-    }
+-
+-    hr = IAudioClock_GetPosition(device->clock, &clock_pos, NULL);
+-    if(FAILED(hr)){
+-        WARN("GetPosition failed: %08lx\n", hr);
+-        LeaveCriticalSection(&device->lock);
+-        return hr;
+-    }
+-
+-    device->remainder_frames = MulDiv(clock_pos, device->samples_per_sec, clock_freq) - device->last_clock_pos;
+-
+-    info.handle = device->handle;
+-    info.flags = (device->cb_info.flags << 16) | WAVE_FORMAT_DIRECT;
+-
+-    if(is_out){
+-        WOD_Close((HWAVEOUT)device->handle);
+-        device->parent = read_map(g_out_map, 0);
+-        mr = WOD_Open(&info);
+-    }else{
+-        WID_Close((HWAVEIN)device->handle);
+-        device->parent = read_map(g_in_map, 0);
+-        mr = WID_Open(&info);
+-    }
+-
+-    if(mr != MMSYSERR_NOERROR){
+-        ERR("Opening new default device failed! %u\n", mr);
+-        LeaveCriticalSection(&device->lock);
+-        return E_FAIL;
+-    }
+-
+-    free(info.format);
+-
+-    if(!stopped){
+-        if(is_out)
+-            WOD_PushData(device);
+-        WINMM_BeginPlaying(device);
+-    }
+-
+-    LeaveCriticalSection(&device->lock);
+-
+-    return S_OK;
+-}
+-
++/* Stream Routing：映射器的流由驱动接续，不能在通知里关掉重开。
++ * 旧编号表只在新默认项本来就在表里时调整。 */
+ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
+         EDataFlow flow, ERole role, const WCHAR *device_id)
+ {
+-    UINT i;
+-
+-    TRACE("%u %u %s\n", flow, role, wine_dbgstr_w(device_id));
+-
+-    if(role != eConsole)
+-        return S_OK;
+-
+-    EnterCriticalSection(&g_devthread_lock);
+-
+-    if(flow == eRender)
+-        update_mapping(&g_out_map, g_outmmdevices_count, device_id);
+-    else
+-        update_mapping(&g_in_map, g_inmmdevices_count, device_id);
+-
+-    for(i = 0; i < MAX_DEVICES && g_out_mapper_devices[i]; ++i)
+-        reroute_mapper_device(g_out_mapper_devices[i], TRUE);
+-
+-    for(i = 0; i < MAX_DEVICES && g_in_mapper_devices[i]; ++i)
+-        reroute_mapper_device(g_in_mapper_devices[i], FALSE);
+-
++    WINMM_MMDevice **map, *first;
++    UINT i, count;
++
++    if (role != eConsole || !device_id) return S_OK;
++    if (!TryEnterCriticalSection(&g_devthread_lock)) return S_OK;
++    map = flow == eRender ? g_out_map : g_in_map;
++    count = flow == eRender ? g_outmmdevices_count : g_inmmdevices_count;
++    for (i = 1; i < count; ++i)
++        if (!wcscmp(map[i]->dev_id, device_id))
++        {
++            first = map[0];
++            map[0] = map[i];
++            map[i] = first;
++            break;
++        }
+     LeaveCriticalSection(&g_devthread_lock);
+-
+     return S_OK;
+ }
+ 
+@@ -845,10 +724,6 @@
+     if(FAILED(hr))
+         goto exit;
+ 
+-    hr = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(devenum, &g_notif);
+-    if(FAILED(hr))
+-        WARN("RegisterEndpointNotificationCallback failed: %08lx\n", hr);
+-
+     hr = WINMM_EnumDevices(&g_out_mmdevices, &g_out_map, &g_outmmdevices_count,
+             eRender, devenum);
+     if(FAILED(hr)){
+@@ -862,6 +737,15 @@
+     if(FAILED(hr)){
+         g_inmmdevices_count = 0;
+         goto exit;
++    }
++
++    /* 注册不持有客户引用。表建好以后再登记，保持回调代码存活。 */
++    if (g_outmmdevices_count || g_inmmdevices_count)
++    {
++        HMODULE module;
++        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++                               (WCHAR *)&g_notif, &module))
++            IMMDeviceEnumerator_RegisterEndpointNotificationCallback(devenum, &g_notif);
+     }
+ 
+ exit:
+@@ -1065,8 +949,11 @@
+     LRESULT ret = MMSYSERR_NOMEM;
+     HRESULT hr;
+ 
+-    hr = IMMDeviceEnumerator_GetDevice(g_devenum, device->parent->dev_id,
+-            &device->device);
++    if (device->mapper)
++        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(g_devenum, is_out ? eRender : eCapture,
++                                                         eConsole, &device->device);
++    else
++        hr = IMMDeviceEnumerator_GetDevice(g_devenum, device->parent->dev_id, &device->device);
+     if(FAILED(hr)){
+         WARN("Device %s (%s) unavailable: %08lx\n",
+                 wine_dbgstr_w(device->parent->dev_id),
+@@ -1076,7 +963,7 @@
+     }
+ 
+     /* this is where winexyz.drv opens the audio device */
+-    hr = IMMDevice_Activate(device->device, &IID_IAudioClient,
++    hr = IMMDevice_Activate(device->device, device->mapper ? WINE_DEFAULT_CLIENT : &IID_IAudioClient,
+             CLSCTX_INPROC_SERVER, NULL, (void**)&device->client);
+     if(FAILED(hr)){
+         WARN("Activate failed: %08lx\n", hr);
+@@ -1235,10 +1122,9 @@
+         WINMM_MMDevice *mmdevice;
+ 
+         if(WINMM_IsMapper(info->req_device)){
+-            if (g_outmmdevices_count == 0)
+-                return MMSYSERR_BADDEVICEID;
++            static WINMM_MMDevice initial;
+             devices = g_out_mapper_devices;
+-            mmdevice = read_map(g_out_map, 0);
++            mmdevice = g_outmmdevices_count ? read_map(g_out_map, 0) : &initial;
+             lock = &g_devthread_lock;
+             internal_index = MAPPER_INDEX;
+         }else{
+@@ -1326,10 +1212,9 @@
+     HRESULT hr;
+ 
+     if(WINMM_IsMapper(info->req_device)){
+-        if (g_inmmdevices_count == 0)
+-            return MMSYSERR_BADDEVICEID;
++        static WINMM_MMDevice initial;
+         devices = g_in_mapper_devices;
+-        mmdevice = read_map(g_in_map, 0);
++        mmdevice = g_inmmdevices_count ? read_map(g_in_map, 0) : &initial;
+         lock = &g_devthread_lock;
+         internal_index = MAPPER_INDEX;
+     }else{
+--- a/dlls/dsound/dsound.c
++++ b/dlls/dsound/dsound.c
+@@ -305,7 +305,7 @@
+     EnterCriticalSection(&DSOUND_renderers_lock);
+ 
+     LIST_FOR_EACH_ENTRY(device, &DSOUND_renderers, DirectSoundDevice, entry){
+-        if(IsEqualGUID(&device->guid, &devGUID)){
++        if(IsEqualGUID(&device->guid, lpcGUID)){
+             IMMDevice_Release(mmdevice);
+             DirectSoundDevice_AddRef(device);
+             *ppDevice = device;
+@@ -323,7 +323,8 @@
+     }
+ 
+     device->mmdevice = mmdevice;
+-    device->guid = devGUID;
++    /* Stream Routing：默认和点名同一硬件的两个播放对象不能共用一条流。 */
++    device->guid = *lpcGUID;
+     device->sleepev = CreateEventW(0, 0, 0, 0);
+     device->buflen = ds_hel_buflen;
+ 
+--- a/dlls/dsound/primary.c
++++ b/dlls/dsound/primary.c
+@@ -270,7 +270,9 @@
+ 
+     TRACE("(%p, %d)\n", device, forcewave);
+ 
+-    hres = IMMDevice_Activate(device->mmdevice, &IID_IAudioClient,
++    hres = IMMDevice_Activate(device->mmdevice,
++            IsEqualGUID(&device->guid, &DSDEVID_DefaultPlayback) ? WINE_DEFAULT_CLIENT :
++            IsEqualGUID(&device->guid, &DSDEVID_DefaultVoicePlayback) ? WINE_VOICE_CLIENT : &IID_IAudioClient,
+             CLSCTX_INPROC_SERVER, NULL, (void **)&client);
+     if(FAILED(hres)){
+         WARN("Activate failed: %08lx\n", hres);
+--- a/dlls/dsound/capture.c
++++ b/dlls/dsound/capture.c
+@@ -733,7 +733,9 @@
+         This->IDirectSoundCaptureBuffer8_iface.lpVtbl = &dscbvt;
+         This->IDirectSoundNotify_iface.lpVtbl = &dscnvt;
+ 
+-        err = IMMDevice_Activate(device->mmdevice, &IID_IAudioClient,
++        err = IMMDevice_Activate(device->mmdevice,
++            IsEqualGUID(&device->guid, &DSDEVID_DefaultCapture) ? WINE_DEFAULT_CLIENT :
++            IsEqualGUID(&device->guid, &DSDEVID_DefaultVoiceCapture) ? WINE_VOICE_CLIENT : &IID_IAudioClient,
+                 CLSCTX_INPROC_SERVER, NULL, (void**)&device->client);
+         if(FAILED(err)){
+             WARN("Activate failed: %08lx\n", err);
+@@ -1012,7 +1014,7 @@
+         return hr;
+     }
+ 
+-    device->guid = devGUID;
++    device->guid = *lpcGUID;
+ 
+     device->mmdevice = mmdevice;
+ 

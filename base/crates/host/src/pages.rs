@@ -141,12 +141,18 @@ impl section::Source for MacSource {
         if fd < 0 {
             return Err(status_of(&io::Error::last_os_error()));
         }
+        // 安全：刚打开的，没有别人在用。登记失败时也要关掉。
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         let id = file.id();
         if let Some(id) = id {
-            crate::files::mapped_begin(id);
+            crate::files::mapped_begin(id)?;
         }
-        // 安全：刚打开的，没有别人在用
-        Ok(MacSource(unsafe { OwnedFd::from_raw_fd(fd) }, id))
+        Ok(MacSource(fd, id))
+    }
+
+    fn hold_image(&self) -> Result<Option<Box<dyn Send + Sync>>, Status> {
+        let Some(id) = self.1 else { return Ok(None) };
+        Ok(Some(Box::new(crate::files::ImageUse::begin(id)?)))
     }
 
     fn size(&self) -> Result<u64, Status> {
@@ -208,6 +214,12 @@ impl section::Source for MacSource {
     }
 
     fn grow(&self, size: u64) -> Result<(), Status> {
+        // q_section.h 的 file_grows、file_smaller：小映射不截文件。上次问大小以后，
+        // 另一把句柄可能已把文件加得更长。匿名共享内存没有原文件，不用登记。
+        let _length = self.1.map(crate::shared::lock_length).transpose().map_err(|e| status_of(&e))?;
+        if self.1.is_some() && self.size()? >= size {
+            return Ok(());
+        }
         // 安全：只和自己的 fd 有关
         if unsafe { libc::ftruncate(self.0.as_raw_fd(), size as libc::off_t) } != 0 {
             return Err(status_of(&io::Error::last_os_error()));
@@ -248,7 +260,7 @@ impl MacSource {
         if file {
             let stat = source.stat()?;
             let id = (stat.st_dev as u64, stat.st_ino);
-            crate::files::mapped_begin(id);
+            crate::files::mapped_begin(id)?;
             source.1 = Some(id);
         }
         Ok(source)

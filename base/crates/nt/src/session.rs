@@ -86,15 +86,18 @@ impl Leaving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub how: Leaving,
-    /// 有没做完的事，从外面看不出它忙：近 1 秒往文件里写过，在 WM_ENDSESSION 里，弹着框在问用户
+    /// 有没做完的事，从外面看不出它忙：近 1 秒往文件里写过，在 WM_ENDSESSION 里，弹着框在问用户，或还在替程序送数据
     pub works: bool,
+    /// Net/exit_sending_*：独自跑的命令行也要给已关的发送端留时间
+    pub draining: bool,
     /// 有过窗口的线程停在这几个进程上，等它们结束（Mac 的进程号）
     pub awaits: std::collections::BTreeSet<u32>,
 }
 
 impl Standing {
     pub fn encode(&self) -> Vec<u8> {
-        let head = [self.how as u8, self.works.into()];
+        // ADR 0320：沿用原来表示忙的字节，旧版看非零，新版还能分出发送收尾。
+        let head = [self.how as u8, u8::from(self.works) | (u8::from(self.draining) << 1)];
         head.into_iter().chain(self.awaits.iter().flat_map(|mac| mac.to_le_bytes())).collect()
     }
 
@@ -102,7 +105,7 @@ impl Standing {
         let (&[how, works], awaits) = bytes.split_first_chunk()?;
         let (awaits, rest) = awaits.as_chunks();
         let awaits = awaits.iter().map(|mac| u32::from_le_bytes(*mac)).collect();
-        let standing = Standing { how: Leaving::from_byte(how)?, works: works != 0, awaits };
+        let standing = Standing { how: Leaving::from_byte(how)?, works: works != 0, draining: works & 2 != 0, awaits };
         rest.is_empty().then_some(standing)
     }
 }
@@ -166,9 +169,11 @@ mod tests {
     #[test]
     fn a_standing_survives_the_way() {
         for (how, awaits) in [(Leaving::Asking, vec![]), (Leaving::Silent, vec![7, 0x1234_5678])] {
-            for works in [false, true] {
-                let standing = Standing { how, works, awaits: awaits.iter().copied().collect() };
+            for (works, draining) in [(false, false), (true, false), (true, true)] {
+                let standing = Standing { how, works, draining, awaits: awaits.iter().copied().collect() };
                 let bytes = standing.encode();
+                assert_eq!(bytes[1] != 0, works);
+                assert_eq!(bytes.len(), 2 + 4 * awaits.len());
                 assert_eq!(Standing::decode(&bytes), Some(standing));
                 assert_eq!(Standing::decode(&bytes[..bytes.len() - 1]), None);
             }

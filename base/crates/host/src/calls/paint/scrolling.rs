@@ -101,10 +101,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(998);
             return Status(0);
         };
+        // 「ScrollWindowEx」：位移和裁剪随调用线程，画面和待画区域随窗口。
+        let (from, to) = (self.client_units(hwnd.into()), self.window_scale(hwnd.into()));
+        let by = base_nt::metrics::point_in(by, from, to);
+        let part = if a.get(3) == 0 { part } else { part.in_scale(from, to) };
+        let clip = if a.get(4) == 0 { clip } else { clip.in_scale(from, to) };
         // 插入符先收起来，滚完再放（文档「ScrollWindowEx」）
         let caret = self.caret_away(hwnd);
         let done = self.scroll_canvas(hwnd, part, clip, by, children);
-        self.give_exposed(&done.exposed, a.get(5), a.get(6));
+        self.give_exposed(&done.exposed.in_scale(to, from), a.get(5), a.get(6));
         if children && by != (0, 0) {
             self.scroll_children(hwnd, (a.get(3) != 0).then_some(part), by);
         }
@@ -154,19 +159,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 子窗口（藏着的也算）跟着挪：给了滚动矩形的只挪碰得到它的，也不告诉它们；没给的都挪，每个收到 WM_MOVE
     /// （真 Windows 的 `Window/sx_kids`、`sx_kids_part`、`sx_kids_touch`、`sx_hidden_kid`）
     fn scroll_children(&self, hwnd: u32, part: Option<Rect>, (dx, dy): (i32, i32)) {
-        let Some(client) = self.windows.with(u64::from(hwnd), |w| w.client) else { return };
+        let Some((client, scale)) = self.windows.with(u64::from(hwnd), |w| (w.client, w.scale())) else { return };
         let part = part.map(|r| offset(&r, client.left, client.top));
         let mut moved = Vec::new();
         for child in self.windows.children(hwnd) {
             let hit = self.windows.with(u64::from(child), |w| {
-                let hit = part.is_none_or(|part| !is_empty(&intersect(&part, &w.window)));
-                if hit {
-                    (w.window, w.client) = (offset(&w.window, dx, dy), offset(&w.client, dx, dy));
+                // DPI_HOSTING_BEHAVIOR_MIXED：滚动量和相交区域先换到子窗口。
+                if part.is_some_and(|r| is_empty(&intersect(&r.in_scale(scale, w.scale()), &w.window))) {
+                    return None;
                 }
-                hit
+                let (dx, dy) = base_nt::metrics::point_in((dx, dy), scale, w.scale());
+                (w.window, w.client) = (offset(&w.window, dx, dy), offset(&w.client, dx, dy));
+                Some((dx, dy))
             });
-            if hit == Some(true) {
-                self.windows.shift_descendants(child, dx, dy);
+            if let Some(Some((dx, dy))) = hit {
+                self.shift_branch(child, dx, dy);
                 moved.push(child);
             }
         }

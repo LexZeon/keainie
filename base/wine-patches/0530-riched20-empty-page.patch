@@ -1,0 +1,24 @@
+From: Keainie contributors
+Subject: [PATCH] riched20：零高的编辑框不把负数交给竖滚动条
+
+真机 tools/nt-answers/richsmall.c 的 20_0_1、20_1_1、50_0_1、50_1_1。
+License: LGPL-2.1-or-later
+
+--- a/dlls/riched20/txthost.c
++++ b/dlls/riched20/txthost.c
+@@ -212,7 +212,14 @@
+     if (host->text_srv) /* This can be called during text services creation */
+     {
+         if (bar == SB_HORZ) ITextServices_TxGetHScroll( host->text_srv, NULL, NULL, NULL, (LONG *)&info.nPage, NULL );
+-        else ITextServices_TxGetVScroll( host->text_srv, NULL, NULL, NULL, (LONG *)&info.nPage, NULL );
++        else
++        {
++            /* 真机 richsmall.c 的 20_0_1、20_1_1：零高时竖条仍在，页为零。
++             * 格式矩形扣边后可能倒过来，负的高度不能直接当无符号页长。 */
++            LONG page = 0;
++            ITextServices_TxGetVScroll( host->text_srv, NULL, NULL, NULL, &page, NULL );
++            info.nPage = max( page, 0 );
++        }
+     }
+ 
+     info.nMin = min_pos;

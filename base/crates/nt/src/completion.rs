@@ -79,7 +79,8 @@ impl Port {
     /// 同上，装在一个预留里
     pub fn post_with(&self, packet: Packet, reserve: Option<InUse>) {
         self.packets.lock().unwrap_or_else(PoisonError::into_inner).push_back((packet, reserve));
-        crate::wait::changed_at(crate::wait::key_of(self));
+        // 文档「I/O Completion Ports」：包从头拿，取包的人从最后来的叫起。
+        crate::wait::packet(crate::wait::key_of(self));
     }
     /// 从头拿最多 `most` 个
     pub fn take(&self, most: usize) -> Vec<Packet> {

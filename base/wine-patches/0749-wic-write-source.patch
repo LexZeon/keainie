@@ -1,0 +1,243 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：分批取图写入帧，GIF 缺帧时不封尾
+
+据微软 IWICBitmapFrameEncode::WriteSource、WritePixels 和 Commit、
+IWICBitmapSource::CopyPixels、IWICBitmapEncoder::Commit，见 docs/research/wicsource.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/bmpencode.c
++++ b/dlls/windowscodecs/bmpencode.c
+@@ -340,7 +340,7 @@
+     {
+         hr = write_source(iface, pIBitmapSource, prc,
+             This->format->guid, This->format->bpp, !This->colors && This->format->colors,
+-            This->width, This->height);
++            This->width, This->height - This->lineswritten);
+     }
+ 
+     return hr;
+--- a/dlls/windowscodecs/encoder.c
++++ b/dlls/windowscodecs/encoder.c
+@@ -440,26 +440,44 @@
+     IWICBitmapSource *pIBitmapSource, WICRect *prc)
+ {
+     CommonEncoderFrame *This = impl_from_IWICBitmapFrameEncode(iface);
+-    HRESULT hr;
++    struct encoder_frame *frame = &This->encoder_frame;
++    WICPixelFormatGUID format;
++    UINT width, height, bpp;
++    double dpix, dpiy;
++    BOOL need_palette;
++    HRESULT hr;
++
+     TRACE("(%p,%p,%s)\n", iface, pIBitmapSource, debug_wic_rect(prc));
+ 
+-    if (!This->initialized)
++    if (!pIBitmapSource) return E_INVALIDARG;
++    EnterCriticalSection(&This->parent->lock);
++    if (!This->initialized || This->parent->writing || This->committed)
++    {
++        LeaveCriticalSection(&This->parent->lock);
+         return WINCODEC_ERR_WRONGSTATE;
+-
+-    hr = configure_write_source(iface, pIBitmapSource, prc,
+-        This->encoder_frame.bpp ? &This->encoder_frame.pixel_format : NULL,
+-        This->encoder_frame.width, This->encoder_frame.height,
+-        This->encoder_frame.dpix, This->encoder_frame.dpiy);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        hr = write_source(iface, pIBitmapSource, prc,
+-            &This->encoder_frame.pixel_format, This->encoder_frame.bpp,
+-            !This->encoder_frame.num_colors && This->encoder_frame.indexed,
+-            This->encoder_frame.width, This->encoder_frame.height);
+-    }
+-
+-    return hr;
++    }
++    width = frame->width;
++    height = frame->height;
++    dpix = frame->dpix;
++    dpiy = frame->dpiy;
++    bpp = frame->bpp;
++    format = frame->pixel_format;
++    LeaveCriticalSection(&This->parent->lock);
++
++    hr = configure_write_source(iface, pIBitmapSource, prc, bpp ? &format : NULL,
++            width, height, dpix, dpiy);
++    if (FAILED(hr)) return hr;
++
++    /* 自动设置尺寸、格式和分辨率会调用来源。回来再取本帧剩余行数。 */
++    EnterCriticalSection(&This->parent->lock);
++    width = frame->width;
++    height = frame->height - This->lines_written;
++    bpp = frame->bpp;
++    format = frame->pixel_format;
++    need_palette = !frame->num_colors && frame->indexed;
++    LeaveCriticalSection(&This->parent->lock);
++
++    return write_source(iface, pIBitmapSource, prc, &format, bpp, need_palette, width, height);
+ }
+ 
+ static HRESULT WINAPI CommonEncoderFrame_Commit(IWICBitmapFrameEncode *iface)
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -957,7 +957,7 @@
+     IStream *stream;
+     CRITICAL_SECTION lock;
+     BOOL initialized, info_written, committed, writing;
+-    UINT n_frames;
++    UINT pending_frames;
+     ULARGE_INTEGER origin;
+     HRESULT origin_hr, output_hr;
+     UINT width, height;
+@@ -1249,7 +1249,7 @@
+     if (FAILED(hr)) return hr;
+     EnterCriticalSection(&This->encoder->lock);
+     width = This->width;
+-    height = This->height;
++    height = This->height - This->lines;
+     need_palette = !This->colors;
+     LeaveCriticalSection(&This->encoder->lock);
+     return write_source(iface, source, rc, format, 8, need_palette, width, height);
+@@ -1689,7 +1689,11 @@
+         }
+         EnterCriticalSection(&This->encoder->lock);
+         This->encoder->writing = FALSE;
+-        if (hr == S_OK) This->committed = TRUE;
++        if (hr == S_OK)
++        {
++            This->committed = TRUE;
++            This->encoder->pending_frames--;
++        }
+         else This->encoder->output_hr = hr;
+     }
+     else
+@@ -1992,8 +1996,6 @@
+         GifFrameEncode *ret = calloc(1, sizeof(*ret));
+         if (ret)
+         {
+-            This->n_frames++;
+-
+             ret->IWICBitmapFrameEncode_iface.lpVtbl = &GifFrameEncode_Vtbl;
+             ret->IWICMetadataBlockWriter_iface.lpVtbl = &GifFrameEncode_BlockVtbl;
+             ret->metadata.lock = &This->lock;
+@@ -2025,6 +2027,7 @@
+                     *frame = NULL;
+                 }
+             }
++            if (hr == S_OK) This->pending_frames++;
+         }
+         else
+             hr = E_OUTOFMEMORY;
+@@ -2049,7 +2052,10 @@
+ 
+     if (FAILED(This->output_hr))
+         hr = This->output_hr;
+-    else if (This->initialized && !This->committed && !This->writing)
++    /* IWICBitmapEncoder::Commit 要求先提交所有帧。取图中途报错时，
++     * 不能只写一个结束符，或把缺了末帧的文件当作成功。 */
++    else if (This->initialized && !This->committed && !This->writing &&
++            This->info_written && !This->pending_frames)
+     {
+         char gif_trailer = 0x3b;
+ 
+@@ -2115,7 +2121,7 @@
+     This->info_written = FALSE;
+     This->output_hr = S_OK;
+     This->committed = FALSE;
+-    This->n_frames = 0;
++    This->pending_frames = 0;
+     This->colors = 0;
+ 
+     ret = IWICBitmapEncoder_QueryInterface(&This->IWICBitmapEncoder_iface, iid, ppv);
+--- a/dlls/windowscodecs/wincodecs_common.c
++++ b/dlls/windowscodecs/wincodecs_common.c
+@@ -89,28 +89,38 @@
+ HRESULT write_source(IWICBitmapFrameEncode *iface,
+     IWICBitmapSource *source, const WICRect *prc,
+     const WICPixelFormatGUID *format, UINT bpp, BOOL need_palette,
+-    INT width, INT height)
++    INT width, INT remaining)
+ {
+     IWICBitmapSource *converted_source;
+-    HRESULT hr=S_OK;
++    UINT src_width, src_height, stride, batch, left;
++    ULONGLONG row;
++    HRESULT hr;
+     WICRect rc;
+-    UINT stride;
+-    BYTE* pixeldata;
+-
++    BYTE *pixeldata;
++
++    /* 微软 IWICBitmapFrameEncode::WriteSource、WritePixels：按给定宽度追加整行。
++     * 分批前先验整个选区，不能写到一半才发现来源或目标放不下。 */
++    if (prc) rc = *prc;
++    hr = IWICBitmapSource_GetSize(source, &src_width, &src_height);
++    if (FAILED(hr)) return hr;
+     if (!prc)
+     {
+-        UINT src_width, src_height;
+-        hr = IWICBitmapSource_GetSize(source, &src_width, &src_height);
+-        if (FAILED(hr)) return hr;
+-        rc.X = 0;
+-        rc.Y = 0;
++        rc.X = rc.Y = 0;
+         rc.Width = src_width;
+         rc.Height = src_height;
+-        prc = &rc;
+-    }
+-
+-    if (prc->Width != width || prc->Height <= 0)
++    }
++    if (width <= 0 || rc.Width != width || rc.Height <= 0 || rc.Height > remaining ||
++        rc.X < 0 || rc.Y < 0 || rc.X > INT_MAX - rc.Width || rc.Y > INT_MAX - rc.Height ||
++        (UINT)(rc.X + rc.Width) > src_width || (UINT)(rc.Y + rc.Height) > src_height)
+         return E_INVALIDARG;
++
++    /* CopyPixels 的行距和缓冲长度都是 UINT。整图可以超过这个范围。
++     * 沿用 0573 的单行上限，每批至多 1 MiB，单行更宽就只取一行。 */
++    row = ((ULONGLONG)bpp * width + 7) / 8;
++    if (!row || row > WIC_DECODE_LIMIT) return E_INVALIDARG;
++    stride = row;
++    left = rc.Height;
++    batch = min(left, max(1u, (1024u * 1024u) / stride));
+ 
+     hr = WICConvertBitmapSource(format, source, &converted_source);
+     if (FAILED(hr))
+@@ -149,22 +159,24 @@
+         }
+     }
+ 
+-    stride = (bpp * width + 7)/8;
+-
+-    pixeldata = malloc(stride * prc->Height);
++    pixeldata = malloc(stride * batch);
+     if (!pixeldata)
+     {
+         IWICBitmapSource_Release(converted_source);
+         return E_OUTOFMEMORY;
+     }
+ 
+-    hr = IWICBitmapSource_CopyPixels(converted_source, prc, stride,
+-        stride*prc->Height, pixeldata);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        hr = IWICBitmapFrameEncode_WritePixels(iface, prc->Height, stride,
+-            stride*prc->Height, pixeldata);
++    /* 转换器和色表在各批之间不变。来源与编码器都可能回调，调用时不持锁。 */
++    while (left)
++    {
++        UINT lines = min(left, batch);
++        rc.Height = lines;
++        hr = IWICBitmapSource_CopyPixels(converted_source, &rc, stride, stride * lines, pixeldata);
++        if (FAILED(hr)) break;
++        hr = IWICBitmapFrameEncode_WritePixels(iface, lines, stride, stride * lines, pixeldata);
++        if (FAILED(hr)) break;
++        rc.Y += lines;
++        left -= lines;
+     }
+ 
+     free(pixeldata);

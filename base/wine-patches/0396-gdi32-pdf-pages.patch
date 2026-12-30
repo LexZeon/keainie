@@ -1,0 +1,196 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32：虚拟打印页的失败状态、重置和画图结果
+
+依据：真 Windows 2025 的 tools/nt-answers/print.c --reuse、--fresh。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -74,6 +74,9 @@
+     HANDLE printer;
+     WCHAR *output;
+     enum print_flags flags;
++    BOOL pdf;
++    enum { PDF_READY, PDF_ABORTED, PDF_IDLE_ERROR, PDF_BAD_PAGE, PDF_FAILED } state;
++    DWORD start_error;
+     DEVMODEW *devmode;
+ };
+ 
+@@ -256,6 +259,16 @@
+     return driver->entry_point;
+ }
+ 
++/* 底座 print.rs 的 INDEX，返回设备序号加一。真 Windows print.c 问的是虚拟 PDF，
++ * 它的失败状态和错误码不能套在实体打印机上。 */
++static BOOL virtual_pdf( HANDLE printer )
++{
++    ULONGLONG args[6] = {(ULONG_PTR)printer};
++    DWORD (WINAPI *dispatch)(ULONGLONG,UINT,void *);
++    dispatch = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "__wine_unix_call" );
++    return dispatch && dispatch( 0x4b505246, 5, args ) == 1;
++}
++
+ static BOOL print_copy_devmode( struct print *print, const DEVMODEW *devmode )
+ {
+     size_t size;
+@@ -385,6 +398,7 @@
+             port[output_str.Length / sizeof(WCHAR)] = 0;
+         }
+         print->printer = hspool;
++        print->pdf = virtual_pdf( hspool );
+         print->output = port;
+         dc_attr->print = (UINT_PTR)print;
+     }
+@@ -574,6 +588,15 @@
+     if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+     print = get_dc_print( dc_attr );
+     if (print && print->flags & CALL_END_PAGE) return 0;
++    /* 真 Windows print.c --reuse：取消作业又在空闲时开页失败，原 DC 不能再重置。
++     * --fresh 的新 DC 不受影响。单独取消是否足够，留待单测。 */
++    if (print && (print->state == PDF_IDLE_ERROR || print->state == PDF_FAILED))
++    {
++        print->state = PDF_FAILED;
++        print->start_error = sizeof(void *) == 8 ? ERROR_SUCCESS : ERROR_PRINT_CANCELLED;
++        SetLastError( sizeof(void *) == 8 ? ERROR_INVALID_HANDLE : ERROR_PRINT_CANCELLED );
++        return 0;
++    }
+     if (!NtGdiResetDC( hdc, devmode, NULL, NULL, NULL )) return 0;
+     if (print)
+     {
+@@ -586,6 +609,8 @@
+ 
+         if (!print_copy_devmode( print, devmode )) return 0;
+         ResetPrinterW( print->printer, &prn_defaults );
++        /* 真 Windows print.c --fresh 的 portrait_error。 */
++        if (print->pdf) SetLastError( ERROR_INSUFFICIENT_BUFFER );
+     }
+     return hdc;
+ }
+@@ -1480,6 +1505,9 @@
+  */
+ BOOL WINAPI SetPixelV( HDC hdc, INT x, INT y, COLORREF color )
+ {
++    /* 真 Windows print.c --fresh 的 SetPixelV：虚拟 PDF 不支持，不能把失败的点写进页。 */
++    DC_ATTR *attr = get_dc_attr( hdc );
++    if (attr && attr->print && get_dc_print( attr )->pdf) return FALSE;
+     return SetPixel( hdc, x, y, color ) != CLR_INVALID;
+ }
+ 
+@@ -1882,6 +1910,8 @@
+     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+     if (dc_attr->print) print_call_start_page( dc_attr );
+     if (dc_attr->emf && !EMFDC_ExtFloodFill( dc_attr, x, y, color, fill_type )) return FALSE;
++    /* 真 Windows print.c 的 Flood：已记入打印页，填色由重放完成，不在屏幕上再画一次。 */
++    if (dc_attr->print && dc_attr->emf && get_dc_print( dc_attr )->pdf) return TRUE;
+     return NtGdiExtFloodFill( hdc, x, y, color, fill_type );
+ }
+ 
+@@ -2096,7 +2126,12 @@
+     /* 微软 SetDIBitsToDevice：压缩图由打印驱动解码，记录成功后返回扫描行数。 */
+     if (dc_attr->print && dc_attr->emf && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER)
+         && bmi->bmiHeader.biCompression != BI_RGB && bmi->bmiHeader.biCompression != BI_BITFIELDS)
++    {
++        struct print *print = get_dc_print( dc_attr );
++        /* 真 Windows print.c 的 setRLE4 和 stretchRLE4 不同，后者可以结束这一页。 */
++        if (print->pdf && bmi->bmiHeader.biCompression == BI_RLE4) print->state = PDF_BAD_PAGE;
+         return lines;
++    }
+     return NtGdiSetDIBitsToDeviceInternal( hdc, x_dst, y_dst, cx, cy, x_src, y_src,
+                                            startscan, lines, bits, bmi, coloruse,
+                                            0, 0, FALSE, NULL );
+@@ -2481,8 +2516,22 @@
+     if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
+     if (dc_attr->print && dc_attr->emf) return SP_ERROR;
+ 
++    /* 真 Windows print.c 两种位数的 start_error_*、--reuse 的 abort_calls：
++     * 失败状态下不回调。32 位只在第一次交还上个错误。 */
++    print = get_dc_print( dc_attr );
++    if (print && print->state == PDF_FAILED)
++    {
++        SetLastError( print->start_error );
++        print->start_error = ERROR_SUCCESS;
++        return SP_ERROR;
++    }
+     proc = (ABORTPROC)(UINT_PTR)dc_attr->abort_proc;
+-    if (proc && !proc( hdc, 0 )) return 0;
++    if (proc)
++    {
++        if (!proc( hdc, 0 )) return 0;
++        /* 回调可能删掉 DC 或开了另一个作业。 */
++        if (!(dc_attr = get_dc_attr( hdc )) || (dc_attr->print && dc_attr->emf)) return SP_ERROR;
++    }
+ 
+     print = get_dc_print( dc_attr );
+     if (print)
+@@ -2503,6 +2552,7 @@
+             AbortPrinter( print->printer );
+             return SP_ERROR;
+         }
++        print->state = PDF_READY;
+         print->flags |= CALL_START_PAGE;
+         /* 真 Windows print/windows-2025.tsv 的 start、endpage、end、abort 和四条 idle。 */
+         SetLastError( sizeof(void *) == 8 ? ERROR_SUCCESS : ERROR_INSUFFICIENT_BUFFER );
+@@ -2570,6 +2620,7 @@
+     {
+         if (!dc_attr->emf)
+         {
++            if (print->state == PDF_ABORTED) print->state = PDF_IDLE_ERROR;
+             SetLastError( ERROR_INVALID_HANDLE );
+             return SP_ERROR;
+         }
+@@ -2596,6 +2647,15 @@
+         if (!(print->flags & CALL_END_PAGE) || !dc_attr->emf)
+         {
+             SetLastError( ERROR_INVALID_PARAMETER );
++            return SP_ERROR;
++        }
++        /* 真 Windows print.c --fresh：SetDIBitsToDevice 的 RLE4 到 EndPage 才报错。
++         * 不提交这页，交给 AbortDoc 清理，后续作业不得接着写。 */
++        if (print->state == PDF_FAILED) return SP_ERROR;
++        if (print->state == PDF_BAD_PAGE)
++        {
++            print->state = PDF_FAILED;
++            print->start_error = sizeof(void *) == 8 ? ERROR_SUCCESS : ERROR_SPL_NO_STARTDOC;
+             return SP_ERROR;
+         }
+         print->flags = (print->flags & ~(CALL_END_PAGE | WRITE_DEVMODE)) | CALL_START_PAGE;
+@@ -2653,6 +2713,7 @@
+         if (!dc_attr->emf) return 1;
+         {
+             INT ret = spool_abort_doc( dc_attr, print->printer );
++            if (print->pdf && ret > 0 && print->state != PDF_FAILED) print->state = PDF_ABORTED;
+             if (ret > 0) SetLastError( ERROR_SUCCESS );
+             return ret;
+         }
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -1079,9 +1079,14 @@
+  */
+ BOOL WINAPI PolyTextOutA( HDC hdc, const POLYTEXTA *pt, INT count )
+ {
++    /* 真 Windows print.c --fresh：整组成功保留原错误，单条 ExtTextOut 的清零不外传。 */
++    DWORD saved = GetLastError();
++    DC_ATTR *attr = get_dc_attr( hdc );
++    BOOL printing = attr && attr->print;
+     for (; count>0; count--, pt++)
+         if (!ExtTextOutA( hdc, pt->x, pt->y, pt->uiFlags, &pt->rcl, pt->lpstr, pt->n, pt->pdx ))
+             return FALSE;
++    if (printing) SetLastError( saved );
+     return TRUE;
+ }
+ 
+@@ -1090,9 +1095,14 @@
+  */
+ BOOL WINAPI PolyTextOutW( HDC hdc, const POLYTEXTW *pt, INT count )
+ {
++    /* 真 Windows print.c --fresh：整组成功保留原错误，单条 ExtTextOut 的清零不外传。 */
++    DWORD saved = GetLastError();
++    DC_ATTR *attr = get_dc_attr( hdc );
++    BOOL printing = attr && attr->print;
+     for (; count>0; count--, pt++)
+         if (!ExtTextOutW( hdc, pt->x, pt->y, pt->uiFlags, &pt->rcl, pt->lpstr, pt->n, pt->pdx ))
+             return FALSE;
++    if (printing) SetLastError( saved );
+     return TRUE;
+ }
+ 

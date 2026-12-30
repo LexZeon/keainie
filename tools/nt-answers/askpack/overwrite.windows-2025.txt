@@ -1,0 +1,10 @@
+Overwrite/0 0=0,0,20 1=5,3,1 2=5,3,2 3=5,3,3 4=5,3,4 5=5,3,5 6=5,3,6
+Overwrite/80 0=0,0,20 1=5,3,1 2=5,3,2 3=5,3,3 4=5,3,4 5=5,3,5 6=5,3,6
+Overwrite/2 0=0,0,22 1=5,3,1 2=0,0,22 3=5,3,3 4=5,3,4 5=5,3,5 6=5,3,6
+Overwrite/4 0=0,0,24 1=5,3,1 2=5,3,2 3=5,3,3 4=0,0,24 5=5,3,5 6=5,3,6
+Overwrite/6 0=0,0,26 1=5,3,1 2=0,0,26 3=5,3,3 4=0,0,26 5=5,3,5 6=0,0,26
+Files/default	3 3
+Files/named	e=0 base=3 type=3
+Files/streams	 ::$DATA=3 :notes:$DATA=3 end=38
+Files/case	e=0 base=3 notes=3
+Files/remove_stream	e=0 base=3

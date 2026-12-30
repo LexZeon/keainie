@@ -1,0 +1,82 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：编辑框横滚后删字通知中的重选和撤销
+
+据真 Windows 2025 edit/nested 的 delscroll、backscroll、typescroll、
+undo 和 sendfull。第五版单行框横滚后按 Delete，删字通知
+回来再处理新选区。第六版多行框撤销删除，放回文字前不抢先横滚。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -3859,6 +3859,29 @@
+       SendMessageW(hCombo, CB_SETEXTENDEDUI, TRUE, 0);
+ 
+    return TRUE;
++}
++
++
++/* 真机 edit/nested，v5 line delscroll 的 sel14、sel41、copy、undo：
++ * 横滚后按 Delete，删完一个字，两条通知都回来后再删
++ * 新选区一次。未横滚和原先有选区的情形待 edit/deleteagain 核对。 */
++static void EDIT_DeleteScrolled(EDITSTATE *es)
++{
++	INT pos = es->selection_end;
++	UINT serial = es->text_serial;
++	WCHAR removed = es->text[pos];
++
++	EDIT_EM_SetSel(es, pos, EDIT_After(es), FALSE);
++	EDIT_WM_Clear(es);
++	if (es->gone || es->selection_start == es->selection_end) return;
++
++	/* 删字本身改一次正文。回调又改过字时，只认撤销把原字放回
++	 * 并选中的情形，别拿这次按键再删程序换上的新正文。 */
++	if (es->text_serial == serial + 1 ||
++	    (es->text_serial == serial + 2 && es->undo_insert_count == 1 &&
++	     es->selection_start == pos && es->selection_end == pos + 1 &&
++	     es->text[pos] == removed))
++		EDIT_WM_Clear(es);
+ }
+ 
+ 
+@@ -3937,6 +3960,9 @@
+ 					EDIT_WM_Cut(es);
+ 				else
+ 					EDIT_WM_Clear(es);
++			} else if (!shift && !control && !(es->style & ES_MULTILINE) &&
++			           es->x_offset && es->text[es->selection_end]) {
++				EDIT_DeleteScrolled(es);
+ 			} else {
+ 				BOOL after_wrap = FALSE;
+ 				INT e;
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -2820,10 +2820,16 @@
+ 	count = min(last->count, get_text_length(es) - s);
+ 	if (es->style & ES_MULTILINE)
+ 	{
+-		EDIT_EM_SetSel(es, s, s + count, FALSE);
+-		EDIT_EM_ScrollCaret(es);
+-		s = min(last->s, get_text_length(es));
+-		count = min(last->count, get_text_length(es) - s);
++		/* 真机 edit/nested v6 multi：typescroll 1 undo 删新字前先滚。
++		 * delscroll、backscroll 1 undo 放回旧字时，先报更新再滚。
++		 * undo 2 size、sendfull 2/3 size 也没有插字前的横滚。 */
++		if (last->count)
++		{
++			EDIT_EM_SetSel(es, s, s + count, FALSE);
++			EDIT_EM_ScrollCaret(es);
++			s = min(last->s, get_text_length(es));
++			count = min(last->count, get_text_length(es) - s);
++		}
+ 		/* A read-only one keeps what came in, but what went out comes in again (around.c) */
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+@@ -2834,8 +2840,6 @@
+ 		if (ret && last->len)
+ 		{
+ 			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
+-			EDIT_EM_ScrollCaret(es);
+-			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
+ 			es->undo_insert_count = 0;
+ 			if ((ret = EDIT_InsertLines(es, last->text, last->len, NULL)))
+ 			{

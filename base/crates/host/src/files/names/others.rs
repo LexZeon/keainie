@@ -122,9 +122,11 @@ impl Table {
     }
 
     /// 共用的表里开着的那一项跟着第 `at` 条走：经它开着、名字还在才有，凭据换了的跟着换
-    pub(super) fn mark(&mut self, id: Id, at: usize) {
-        let Some((shared, name)) = shared().zip(self.proof(id, at)) else { return };
-        let Some((_, link)) = self.link_mut(id, at) else { return };
+    /// ADR 0398：共享表可用但登记失败时答 false，调用者不能交出新句柄。
+    pub(super) fn mark(&mut self, id: Id, at: usize) -> bool {
+        let Some(shared) = shared() else { return true };
+        let Some(name) = self.proof(id, at) else { return false };
+        let Some((_, link)) = self.link_mut(id, at) else { return false };
         let open = link.count != 0 && !link.gone;
         link.told.open = match link.told.open {
             None if open => shared.opens_add(id, name, link.doomed).map(|at| (at, name)),
@@ -138,6 +140,15 @@ impl Table {
             }
             same => same,
         };
+        !open || link.told.open.is_some()
+    }
+
+    /// 旧的满表删除题要从「已经开着但没有登记」起步。新版打开时就报错，测试单独撤掉那一项。
+    #[cfg(test)]
+    pub(in super::super) fn unlist_for_test(&mut self, id: Id, at: usize) {
+        let (_, link) = self.link_mut(id, at).unwrap();
+        let (open, _) = link.told.open.take().unwrap();
+        shared().unwrap().opens_take(open);
     }
 
     /// 第 `at` 条在共用的表里叫什么；没记名字的 None
@@ -262,31 +273,45 @@ impl Table {
         self.mark(id, at);
     }
 
-    /// 第 `at` 条还开着就设了删除：告诉别的进程。开得太多、共用的表里没放下的，设了删除就放得下了（[`Shared::opens_add`]）；
-    /// 连留着的都满了的不说：别的进程看不到这边开着，会当成拿着的没了，替它删掉，取消不了
-    /// （真 Windows Server 2025 取消得了、内容还在）
-    pub(super) fn tell_early(&mut self, id: Id, at: usize) {
-        let seen = |table: &mut Table| table.link_mut(id, at).is_some_and(|(_, link)| link.told.open.is_some());
-        if !seen(self) {
+    /// 真 Windows dispose2_cancel、xgone/unmarked_there：设了删除，另一边就得看得见、取消得了。
+    /// 打开名可用预留的格子（Shared::opens_add）。连它也满了、或待删表记不进的，不能只在这边
+    /// 等着删，否则另一边以为取消了，写进去的东西还会丢。底座资源不足照微软 NTSTATUS Values 答。
+    fn tell_early(&mut self, id: Id, at: usize) -> Result<(), Status> {
+        let (_, link) = self.link_mut(id, at).ok_or(Status::FILE_DELETED)?;
+        set_doomed(link, true);
+        if shared().is_none() || link.told.doomed {
+            return Ok(());
+        }
+        if link.told.open.is_none() {
             self.mark(id, at);
         }
-        if seen(self) {
-            self.tell(id, at);
+        if self.link_mut(id, at).is_some_and(|(_, link)| link.told.open.is_some()) {
+            if self.tell(id, at) {
+                return Ok(());
+            }
+            // names.rs 规矩 2、Apple kqueue(2)：有多个名字的符号链接可能只能靠本地的
+            // 监看认出。没有能写进表的凭据，和表满无关，照旧只在本地按原名收尾。
+            if self.proof(id, at) == Some(Proof::default()) {
+                return Ok(());
+            }
         }
+        if let Some((_, link)) = self.link_mut(id, at) {
+            set_doomed(link, false);
+        }
+        Err(Status::INSUFFICIENT_RESOURCES)
     }
 
     /// 设第 `at` 条关掉时删除、或者取消，别的进程马上看得到
-    pub(in super::super) fn doom(&mut self, id: Id, at: usize, doomed: bool) {
+    pub(in super::super) fn doom(&mut self, id: Id, at: usize, doomed: bool) -> Result<(), Status> {
         self.hear(id);
-        if !doomed {
-            self.untell(id, at);
-        }
-        if let Some((_, link)) = self.link_mut(id, at) {
-            set_doomed(link, doomed);
-        }
         if doomed {
-            self.tell_early(id, at);
+            return self.tell_early(id, at);
         }
+        self.untell(id, at);
+        if let Some((_, link)) = self.link_mut(id, at) {
+            set_doomed(link, false);
+        }
+        Ok(())
     }
 
     /// 第 `at` 条设了删除没有；设了删除、名字还在的有几个：查标准信息时链接数要减掉（/dispose2_doc_set_a 的 18:0:1、/dispose2_link_a 的 18:1）
@@ -306,26 +331,27 @@ impl Table {
     }
 
     /// `path` 上的名字是不是正在删，哪个进程设的都算。文件还有别的名字正在删的不算（/dispose2_link_a 的 held 只有 x）
-    pub(in super::super) fn doomed_at(&mut self, path: &Path) -> bool {
+    pub(in super::super) fn doomed_at<'a>(&mut self, path: impl Into<Spot<'a>>) -> bool {
+        let target = path.into();
         let far = shared().filter(|shared| shared.going_any());
         if DOOMED.load(Ordering::Acquire) == 0 && far.is_none() {
             return false;
         }
-        if let Some(id) = self.known_at(path) {
+        if let Some(id) = self.known_at(target) {
             self.hear(id);
             let pending = |opens: &Opens| opens.links.iter().any(|link| link.doomed && !link.gone);
             if self.files.get(&id).is_some_and(pending) {
-                let at = self.at(id, path);
+                let at = self.at(id, target);
                 if at.and_then(|at| self.link_mut(id, at)).is_some_and(|(_, link)| link.doomed) {
                     return true;
                 }
             }
         }
         // 这边没开着的
-        let Some((shared, seen)) = far.zip(glance(path)).filter(|(shared, seen)| shared.going_near(seen.file)) else {
+        let Some((shared, seen)) = far.zip(glance(target)).filter(|(shared, seen)| shared.going_near(seen.file)) else {
             return false;
         };
-        shared.going_here(seen.file).iter().any(|going| is_there(going, path, &seen))
+        shared.going_here(seen.file).iter().any(|going| is_there(going, target.path, &seen))
     }
 
     /// `path` 上的那个名字（`seen`）给同一个文件的另一个名字换掉了：别的进程给它设的删除不算了，和 [`Table::merge`] 一样
@@ -339,14 +365,15 @@ impl Table {
     /// `path` 上的名字有没有人开着，这个进程、别的进程都算；经文件的别的名字开的、说不准经哪个的不算（真 Windows Server 2025：
     /// 文件的另一个硬链接名开着，MoveFileEx 照样盖掉这个名字）。`steady` 是盘有没有固定的文件号，`there` 是刚在上面看到的
     /// （设备号、inode）：文件没人开着的不用再看是哪个名字
-    pub(in super::super) fn open_at(&mut self, path: &Path, steady: bool, there: (u64, u64)) -> bool {
+    pub(in super::super) fn open_at<'a>(&mut self, path: impl Into<Spot<'a>>, steady: bool, there: (u64, u64)) -> bool {
+        let target = path.into();
         let far = |id, name| shared().is_some_and(|shared| shared.opened_elsewhere(id, name));
         if steady && !self.files.contains_key(&there) && !far(there, None) {
             return false;
         }
-        let Some(seen) = glance(path) else { return false };
-        let name = seen.proof(path, steady);
-        if let Some(id) = self.known(path, seen.file) {
+        let Some(seen) = glance(target) else { return false };
+        let name = seen.proof(target.path, steady);
+        if let Some(id) = self.known(target, seen.file) {
             let open = |link: &Link| link.count != 0 && !link.gone;
             for at in 0..self.files.get(&id).map_or(0, |opens| opens.links.len()) {
                 let link = self.files.get(&id).and_then(|opens| opens.links.get(at)).filter(|link| open(link));
@@ -355,12 +382,12 @@ impl Table {
                     return true;
                 }
             }
-            let at = self.at(id, path);
+            let at = self.at(id, target);
             if at.and_then(|at| self.link_mut(id, at)).is_some_and(|(_, link)| open(link)) {
                 return true;
             }
         }
-        let id = if steady { Some(seen.file) } else { self.id_at(path, steady) };
+        let id = if steady { Some(seen.file) } else { self.id_at(target, steady) };
         id.is_some_and(|id| far(id, Some(&name)))
     }
 
@@ -457,40 +484,56 @@ impl Table {
         true
     }
 
+    fn leaving_mut(&mut self, id: Id, at: usize, fd: RawFd) -> Option<&mut Leaving> {
+        self.link_mut(id, at)?.1.leaving.iter_mut().find(|one| one.fd == fd)
+    }
+
     /// 这个打开要交给别的进程了：带了 FILE_DELETE_ON_CLOSE 的，答这个文件对象的号，头一回交出去时起一个；没带的 None。
     /// 号记不上的（没有共用的表、槽满了）答 [`lent::NOBODY`]，那边接不了，这边关的时候照样是最后一个
     pub(in super::super) fn lend(&mut self, id: Id, at: usize, fd: RawFd) -> Option<Loan> {
-        let (_, link) = self.link_mut(id, at)?;
-        let one = link.leaving.iter_mut().find(|one| one.fd == fd)?;
-        if one.loan.is_none() {
-            one.loan = Some(lent::fresh()).filter(|loan| lent::begin(*loan));
+        let one = self.leaving_mut(id, at, fd)?;
+        if let Some(loan) = one.loan {
+            return Some(loan);
         }
-        let (loan, kept) = (one.loan.unwrap_or(lent::NOBODY), one.kept);
-        self.keep_lent(id, at, fd, one_of(loan, kept));
+        let loan = lent::fresh();
+        if !lent::begin(loan) {
+            return Some(lent::NOBODY);
+        }
+        one.loan = Some(loan);
+        // 先取消、后交接：副本也得知道不删。记不进去就撤回这次交接，原件仍按本地的决定关。
+        if one.kept && !self.keep_lent(id, at, loan) {
+            lent::end(loan);
+            if let Some(one) = self.leaving_mut(id, at, fd) {
+                one.loan = None;
+            }
+            return Some(lent::NOBODY);
+        }
         Some(loan)
     }
 
-    /// 打开时带的 FILE_DELETE_ON_CLOSE 还算不算：`keep` 是不算了，关了文件留着。没带的答 false。
-    /// 交给过别的进程的，那边也不算了：是同一个文件对象
-    pub(in super::super) fn keep(&mut self, id: Id, at: usize, fd: RawFd, keep: bool) -> bool {
-        let Some((_, link)) = self.link_mut(id, at) else { return false };
-        let Some(one) = link.leaving.iter_mut().find(|one| one.fd == fd) else { return false };
-        one.kept = keep;
-        let loan = one.loan;
-        if let Some((shared, loan)) = shared().zip(loan) {
-            shared.going_loan_over(loan);
-            self.keep_lent(id, at, fd, one_of(loan, keep));
+    /// 微软 DuplicateHandle：副本共用同一个文件对象。交接后以共用表为准，不能让原句柄上旧的决定盖过副本的新决定。
+    /// 取消记不进去按 NTSTATUS Values 报资源不够。不能答成功以后在最后一个副本关掉时删文件。
+    pub(in super::super) fn keep(&mut self, id: Id, at: usize, fd: RawFd, keep: bool) -> Result<bool, Status> {
+        let Some(one) = self.leaving_mut(id, at, fd) else { return Ok(false) };
+        if let Some(loan) = one.loan {
+            if keep {
+                if !self.keep_lent(id, at, loan) {
+                    return Err(Status::INSUFFICIENT_RESOURCES);
+                }
+            } else {
+                shared().ok_or(Status::INSUFFICIENT_RESOURCES)?.going_loan_over(loan);
+            }
+        } else {
+            one.kept = keep;
         }
-        true
+        Ok(true)
     }
 
-    /// 记在共用的表里：文件对象 `loan` 都关了也不删
-    fn keep_lent(&mut self, id: Id, at: usize, fd: RawFd, loan: Option<Loan>) {
-        let Some((shared, loan)) = shared().zip(loan) else { return };
-        self.find_by(id, at, fd);
-        if let Some(going) = self.going(id, at, Some(loan)) {
-            shared.going_put(&Going { kept: true, ..going });
-        }
+    /// 不删只认文件对象的号。沿用账上的名字，不用再去盘上找。
+    fn keep_lent(&mut self, id: Id, at: usize, loan: Loan) -> bool {
+        shared()
+            .zip(self.going(id, at, Some(loan)))
+            .is_some_and(|(shared, going)| shared.going_put(&Going { kept: true, ..going }))
     }
 
     /// 要关的这个打开该不该设成删除：带了 FILE_DELETE_ON_CLOSE，别的进程又没拿着的。还拿着的归那边
@@ -498,26 +541,19 @@ impl Table {
         let Some((_, link)) = self.link_mut(id, at) else { return false };
         let Some(found) = link.leaving.iter().position(|one| one.fd == fd) else { return false };
         let one = link.leaving.swap_remove(found);
-        self.gives_up(id, at, one, lent::end) && !is_full(fd)
+        self.gives_up(id, at, one) && file_or_empty_folder(fd)
     }
 
-    /// 带 FILE_DELETE_ON_CLOSE 开的 `one` 关了（交给过别的进程的，这边照 `end` 放手）：答是不是归这边删
-    fn gives_up(&mut self, id: Id, at: usize, one: Leaving, end: fn(Loan) -> bool) -> bool {
+    /// 带 FILE_DELETE_ON_CLOSE 开的 `one` 关了：答是不是归这边删
+    fn gives_up(&mut self, id: Id, at: usize, one: Leaving) -> bool {
         let Leaving { fd, loan: Some(loan), .. } = one else { return !one.kept };
-        let Some(shared) = shared() else { return end(loan) && !one.kept };
-        // 都放手了的才擦：先看说没说过不删
-        let kept = one.kept || shared.going_loan_kept(loan);
-        // 那边还拿着的先留下名字再放手：那边没来得及关就没了的，等它结束的进程照着删（[`Table::remove_left`]）
-        if !kept && lent::elsewhere(loan) && self.find_by(id, at, fd).is_some() {
-            if let Some(going) = self.going(id, at, Some(loan)) {
+        // 先留名，给没来得及关就退出的另一端收尾。共用表里已经取消的不能改回要删。
+        if lent::elsewhere(loan) && self.find_by(id, at, fd).is_some() {
+            if let Some((shared, going)) = shared().zip(self.going(id, at, Some(loan))) {
                 shared.going_put(&going);
             }
         }
-        let last = end(loan);
-        if last && shared.going_any() {
-            shared.going_loan_over(loan);
-        }
-        last && !kept
+        lent::end(loan)
     }
 
     /// 拿着 `going` 的进程没来得及关就没了，归这边删：照名字再开一次、当它是那个带 FILE_DELETE_ON_CLOSE 的，马上关掉，
@@ -536,7 +572,12 @@ impl Table {
             let Some(path) = find(Live::from(fd, &stat, true)) else { return };
             let through = Through::real(path);
             let noted = note(self.ears, fd, (&stat, now()), true, &through, true);
-            let Some((id, at)) = noted.and_then(|noted| self.enter(noted, &through)) else { continue };
+            let Some(noted) = noted else { continue };
+            let (id, at) = match self.enter(noted, &through) {
+                Ok(Some(open)) => open,
+                Ok(None) => continue,
+                Err(_) => return,
+            };
             // 进了账、盯上了再认一遍：找到以后、盯上以前又变了的不算
             let there = Live::of(fd, true).and_then(find);
             if there.is_some_and(|there| self.at(id, &there) == Some(at)) {
@@ -561,7 +602,7 @@ impl Table {
             let leaving = self.link_mut(id, at).map(|(_, link)| std::mem::take(&mut link.leaving)).unwrap_or_default();
             let mut goes = false;
             for one in leaving {
-                goes |= self.gives_up(id, at, one, lent::end_all) && !is_full(fd);
+                goes |= self.gives_up(id, at, one) && file_or_empty_folder(fd);
             }
             if let Some((_, link)) = self.link_mut(id, at) {
                 link.count = 0;
@@ -617,17 +658,10 @@ fn is_there(going: &Going, path: &Path, seen: &Seen) -> bool {
     }
 }
 
-/// `fd` 是里面有东西的文件夹：带 FILE_DELETE_ON_CLOSE 开的关的时候这样，就不设成删除，别人照样开得了、以后空了也留着
-/// （真 Windows Server 2025，`tools/nt-answers/two-files/corners.c` 的 on_close_full_held）
-fn is_full(fd: RawFd) -> bool {
-    let folder = stat(fd).is_some_and(|stat| stat.st_mode & libc::S_IFMT == libc::S_IFDIR);
-    let inside = || fd_path(fd).ok()?.read_dir().ok()?.next();
-    folder && inside().is_some()
-}
-
-/// 要记「不删」的才有
-fn one_of(loan: Loan, kept: bool) -> Option<Loan> {
-    Some(loan).filter(|loan| kept && *loan != lent::NOBODY)
+/// 真 Windows Server 2025，corners.c 的 on_close_full_held：带 FILE_DELETE_ON_CLOSE 的关时目录不空，
+/// 以后空了也留着。看不清的不设删除（names 规矩 2）。
+fn file_or_empty_folder(fd: RawFd) -> bool {
+    stat(fd).is_some_and(|stat| stat.st_mode & libc::S_IFMT != libc::S_IFDIR || nolinks::empty(fd).unwrap_or(false))
 }
 
 /// 没来得及删的 `going` 那个名字还在盘上。不在了的、认不准的，[`Table::remove_left`] 也什么都不做

@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 法国的数和金额按 CLDR 49 用窄不换行空格分组
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -1178,6 +1178,9 @@
+ 
+     case LOCALE_STHOUSAND:
+         if ((ret = locale_return_reg_string( &entry_sthousand, type, buffer, len )) != -1) return ret;
++        /* CLDR 49 common/main/fr.xml，latn/group。制表时窄空格换成了普通不换行空格。
++         * 只恢复法国默认值，上面的用户自选值优先。 */
++        if (locale->ilanguage == 0x040c) return locale_return_data( L"\x202f", 2, type, buffer, len );
+         return locale_return_string( locale->sthousand, type, buffer, len );
+ 
+     case LOCALE_SGROUPING:
+@@ -1210,6 +1213,9 @@
+ 
+     case LOCALE_SMONTHOUSANDSEP:
+         if ((ret = locale_return_reg_string( &entry_smonthousandsep, type, buffer, len )) != -1) return ret;
++        /* CLDR 49 common/main/fr.xml，latn/group。制表时窄空格换成了普通不换行空格。
++         * 只恢复法国默认值，上面的用户自选值优先。 */
++        if (locale->ilanguage == 0x040c) return locale_return_data( L"\x202f", 2, type, buffer, len );
+         return locale_return_string( locale->smonthousandsep, type, buffer, len );
+ 
+     case LOCALE_SMONGROUPING:

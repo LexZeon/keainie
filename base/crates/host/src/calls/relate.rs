@@ -53,6 +53,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
+        let scale = self.window_scale(parent);
+        let (x, y) = base_nt::metrics::point_in((x, y), self.client_units(parent), scale);
         if x < 0 || y < 0 || x >= client.width() || y >= client.height() {
             return Status(0);
         }
@@ -62,7 +64,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let found = self.windows.children(full).into_iter().find(|&child| {
-            let hit = |w: &mut Held| w.has(x, y) && !skip(w.style, w.ex_style, w.class);
+            let hit = |w: &mut Held| {
+                let (x, y) = base_nt::metrics::point_in((x, y), scale, w.scale());
+                w.has(x, y) && !skip(w.style, w.ex_style, w.class)
+            };
             self.windows.with(u64::from(child), hit) == Some(true)
         });
         Status(found.unwrap_or(full))
@@ -90,6 +95,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    // 微软「GetTitleBarInfo」「WINDOWINFO」「DPI virtualization」：两处都是屏幕坐标。
+    // 物理桌面上的边框按窗口所在屏算，和 physical_rects 选同一块屏。
+    fn frame_units(&self, window: Rect, scale: i32) -> i32 {
+        if self.physical_desktop() {
+            let map = crate::display::layout();
+            map.scales[map.near(window, scale)]
+        } else {
+            self.caller_scale()
+        }
+    }
+
     /// `NtUserGetTitleBarInfo(窗口, TITLEBARINFO *)`（44 个字节：cbSize、rcTitleBar、6 格状态）：标题栏不算左边的图标；
     /// 6 格是标题栏、保留、最小化、最大化、问号、关闭，没有的是 STATE_SYSTEM_INVISIBLE。大小不对 87、窗口不在 1400
     pub(super) fn title_bar_info(&self, a: &Arguments) -> Status {
@@ -97,7 +113,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some((style, ex_style, window)) = self.windows.with(a.get(0), |w| (w.style, w.ex_style, w.window)) else {
+        let Some((style, ex_style, window, scale)) =
+            self.windows.with(a.get(0), |w| (w.style, w.ex_style, w.window, w.scale()))
+        else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
@@ -106,7 +124,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        let (rect, states) = title_bar(style, ex_style, window);
+        let _units = base_nt::metrics::layout_at(self.frame_units(window, scale));
+        let (rect, states) = title_bar(style, ex_style, self.caller_area(window, scale));
         let mut out = rect_bytes(rect).to_vec();
         for state in states {
             out.extend_from_slice(&state.to_le_bytes());
@@ -130,14 +149,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserCallHwndParam` 的 GetWindowInfo：WINDOWINFO 60 个字节（文档「WINDOWINFO」）
     pub(super) fn window_info(&self, hwnd: u64, at: u64) -> Status {
-        let Some((style, ex_style, window, client, class)) =
-            self.windows.with(hwnd, |w| (w.style, w.ex_style, w.window, w.client, w.class))
+        let Some((style, ex_style, window, client, class, scale, thread)) =
+            self.windows.with(hwnd, |w| (w.style, w.ex_style, w.window, w.client, w.class, w.scale(), w.thread))
         else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let thread = self.windows.with(hwnd, |w| w.thread).unwrap_or(0);
         let active = self.input.of(thread).active == hwnd as u32;
+        let _units = base_nt::metrics::layout_at(self.frame_units(window, scale));
+        let (window, client) = self.caller_rects(hwnd).unwrap_or((window, client));
         let (wide_border, high_border) = info_borders(style, ex_style);
         // cbSize 不对的照样答 TRUE，错误码 87（`as_info` 的 size0、size5），cbSize 不动
         let mut size = [0u8; 4];
@@ -170,7 +190,7 @@ fn info_borders(style: u32, ex_style: u32) -> (u32, u32) {
 }
 
 /// 标题栏在屏幕上哪（不算图标）、6 格状态（`mo_titlebar`：340 宽的窗口从 30 到 332、高 8 到 31）
-fn title_bar(style: u32, ex_style: u32, window: Rect) -> (Rect, [u32; 6]) {
+pub(super) fn title_bar(style: u32, ex_style: u32, window: Rect) -> (Rect, [u32; 6]) {
     const WS_SYSMENU: u32 = 0x0008_0000;
     const WS_MINIMIZEBOX: u32 = 0x0002_0000;
     const WS_MAXIMIZEBOX: u32 = 0x0001_0000;

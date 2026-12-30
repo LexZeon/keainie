@@ -1,0 +1,16 @@
+Reframe/plain_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/menu_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/drop_menu_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/border_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=8,8+404x314/1,1,1,1
+Reframe/dialog_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=8,8+404x314/1,1,1,1
+Reframe/popup_thick_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/popup_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=0,0+420x330/1,1,1,0 frame=0,0+420x330/1,1,1,0
+Reframe/add_thick_pump	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=3,26+414x301/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/plain_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
+Reframe/menu_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
+Reframe/drop_menu_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
+Reframe/border_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=8,8+404x314/1,1,1,1
+Reframe/dialog_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=8,8+404x314/1,1,1,1
+Reframe/popup_thick_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
+Reframe/popup_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=0,0+420x330/2,1,2,0 frame=0,0+420x330/1,1,1,0
+Reframe/add_thick_shift	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=3,26+414x301/1,0,1,0 frame=7,7+406x316/1,1,1,1

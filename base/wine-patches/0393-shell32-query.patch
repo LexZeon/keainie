@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 只读列出能核实的项目，不用总数冒充单卷结果
+
+微软「SHQueryRecycleBinW」「IShellFolder::EnumObjects」（ADR 0344）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/recyclebin.c
++++ b/dlls/shell32/recyclebin.c
+@@ -425,13 +425,22 @@
+     if (!list)
+         return E_OUTOFMEMORY;
+ 
+-    if (grfFlags & SHCONTF_NONFOLDERS)
++    if (grfFlags & (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS))
+     {
+         if (FAILED(ret = enum_trash_items(&pidls, &pidls_count)))
+             goto failed;
+         for (i=0; i<pidls_count; i++)
+-            if (!AddToEnumList(list, pidls[i]))
++        {
++            const WIN32_FIND_DATAW *data = get_trash_item_data(pidls[i]);
++            DWORD kind = data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? SHCONTF_FOLDERS : SHCONTF_NONFOLDERS;
++            if (!(grfFlags & kind)) ILFree(pidls[i]);
++            else if (!AddToEnumList(list, pidls[i]))
++            {
++                ret = E_OUTOFMEMORY;
+                 goto failed;
++            }
++        }
++        SHFree(pidls);
+     }
+ 
+     *ppenumIDList = &list->IEnumIDList_iface;
+@@ -783,7 +792,8 @@
+ HRESULT WINAPI SHQueryRecycleBinA(LPCSTR pszRootPath, LPSHQUERYRBINFO pSHQueryRBInfo)
+ {
+     WCHAR wszRootPath[MAX_PATH];
+-    MultiByteToWideChar(CP_ACP, 0, pszRootPath, -1, wszRootPath, MAX_PATH);
++    if (!pszRootPath) return SHQueryRecycleBinW(NULL, pSHQueryRBInfo);
++    if (!MultiByteToWideChar(CP_ACP, 0, pszRootPath, -1, wszRootPath, MAX_PATH)) return E_INVALIDARG;
+     return SHQueryRecycleBinW(wszRootPath, pSHQueryRBInfo);
+ }
+ 
+@@ -796,6 +806,9 @@
+ 
+     TRACE("(%s, %p)\n", debugstr_w(pszRootPath), pSHQueryRBInfo);
+ 
++    if (!pSHQueryRBInfo || pSHQueryRBInfo->cbSize != sizeof(*pSHQueryRBInfo)) return E_INVALIDARG;
++    /* 单个测试目录不记原来的卷，不能拿总数冒充某个卷。 */
++    if (pszRootPath && *pszRootPath) return E_NOTIMPL;
+     hr = enum_trash_items(&apidl, &cidl);
+     if (FAILED(hr))
+         return hr;

@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: 取工具栏按钮时清零全部保留字节
+
+依据 tools/nt-answers/toolbartext.c。64 位 TBBUTTON 有六个保留字节，漏清会让相同按钮比较起来不同。
+移自 base/wine-patches/0063-comctl32-clear-all-the-reserved-bytes.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -3414,8 +3414,7 @@
+     lpTbb->idCommand = btnPtr->idCommand;
+     lpTbb->fsState   = btnPtr->fsState;
+     lpTbb->fsStyle   = btnPtr->fsStyle;
+-    lpTbb->bReserved[0] = 0;
+-    lpTbb->bReserved[1] = 0;
++    memset(lpTbb->bReserved, 0, sizeof(lpTbb->bReserved));  /* toolbartext.c：32 位清两字节，64 位清六字节。 */
+     lpTbb->dwData    = btnPtr->dwData;
+     lpTbb->iString   = btnPtr->iString;
+ 

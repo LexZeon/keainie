@@ -49,7 +49,15 @@ impl<'a> Ink<'a> {
             at = at.saturating_add(*w);
         }
         let ppem = runs.iter().map(|r| chosen.picked(r.0).sized.ppem).max()?;
-        Some(Ink { chosen, runs, reach: glyphs::reach(ppem, width, chosen.sized().height()) })
+        // 真 Windows fontedge.c --raster 的点阵字格。替身的下伸笔画可能多出一行。
+        // 只按主字体自己的步长画时收在字格里，另给间距或借了别的字体时仍给轮廓留地方。
+        let height = chosen.sized().height();
+        let reach = if chosen.main.cells && laid.iter().zip(widths).all(|(l, &w)| l.0 == 0 && w == l.2) {
+            Rect { left: 0, top: 0, right: width, bottom: height }
+        } else {
+            glyphs::reach(ppem, width, height)
+        };
+        Some(Ink { chosen, runs, reach })
     }
 
     /// 画成透明度，只画 `visible`（字格左上角是 (0, 0)）里的：大字号的整个字比画布大得多，看不见的不占地方。
@@ -248,6 +256,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 函数都走它）：把 [`crate::fonts::enumerate`] 的一条条放进去，要多少字节写回第 7 个参数；放不下答 0，gdi32 照要的再来一回。
     /// 一条也没有也答 1。认不得的 DC 答 0、错误码 ERROR_INVALID_HANDLE（Window/fontlist_dc）
     pub(crate) fn enum_fonts(&self, a: &Arguments) -> Status {
+        // 补丁 0415。和 0373 一样用内部记号。WoW64 的这个入口原样传字节数和地址。
+        if a.get(0) == 0 && a.u32(1) == 0x4b44_5701 {
+            let key = base_nt::registry::FONTS_KEY.encode_utf16().collect::<Vec<_>>();
+            if !self.registry.open(None, &key, 0).is_ok_and(|k| k.untouched()) {
+                return Status(0);
+            }
+            return Status(crate::fonts::catalog::exchange(&self.memory, a.u32(2), a.get(6), a.get(7)).into());
+        }
         const ERROR_INVALID_HANDLE: u32 = 6;
         if self.find_dc(a.get(0)).is_none() {
             self.set_last_error(ERROR_INVALID_HANDLE);
@@ -265,7 +281,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 String::from_utf16_lossy(&units)
             }
         };
-        let entries = crate::fonts::enumerate(&name, a.get(5) as u8);
+        // 补丁 0373：只有借来的 gdi32 的两个老接口传这个内部记号。
+        let entries = if a.get(1) as u32 == 0x4b46_414d {
+            crate::fonts::family_list(&name)
+        } else {
+            crate::fonts::enumerate(&name, a.get(5) as u8)
+        };
         let fits = entries.len() <= u32::from_le_bytes(given) as usize;
         let done = self.memory.write(a.get(6), &(entries.len() as u32).to_le_bytes())
             && fits
@@ -315,7 +336,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !indices {
             Self::justified(&dc, &units, &mut widths);
         }
-        let (each, fit) = if let Some(turned) = &turned {
+        // Window/text_extent_ex：GetTextExtentPoint32W 只问总宽。没有变换时按原次序饱和累加，
+        // 不用再为每个字存一份累计宽度。
+        let total_only = turned.is_none() && dc.map.is_none() && a.get(4) == 0 && a.get(5) == 0;
+        let (each, fit) = if total_only {
+            (Vec::new(), 0)
+        } else if let Some(turned) = &turned {
             let each =
                 Self::turned_extents(turned, &self.turned_steps(&dc, turned, &laid, (!indices).then_some(&units)));
             let fit = each.iter().take_while(|&&to| to <= a.get(3) as u32 as i32).count();
@@ -334,7 +360,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             text::extents(&widths, a.get(3) as u32 as i32)
         };
-        let total = each.last().copied().unwrap_or(0);
+        let total = if total_only {
+            widths.into_iter().fold(0i32, i32::saturating_add)
+        } else {
+            each.last().copied().unwrap_or(0)
+        };
         let mut size = [0u8; 8];
         size[..4].copy_from_slice(&total.to_le_bytes());
         // 一个字也没有的高也是 0（真 Windows 的 Window/text_extent_ex）
@@ -448,7 +478,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         let lines = chosen.main.face.lines(&sized);
-        self.plot_on(&dc, bounds, 0xf0, |plot: &mut Plot| {
+        self.plot_with_text(&dc, bounds, 0xf0, |plot, direct| {
             if let Some(r) = rect.filter(|_| flags & text::ETO_OPAQUE != 0) {
                 plot.fill(r, back);
             }
@@ -462,14 +492,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if opaque && count > 0 {
                 plot.fill(cell, back);
             }
-            if let Some(m) = ink.as_ref().and_then(|ink| ink.mask(&visible_from(plot, left, top), smooth)) {
-                for (i, row) in m.alpha.chunks_exact(m.width).enumerate() {
-                    for (j, &cover) in row.iter().enumerate() {
-                        let cover = covered(cover, smooth);
-                        plot.cover(left + m.left + j as i32, top + m.top + i as i32, fore, cover);
-                    }
-                }
-            }
             let baseline = top + sized.ascent;
             if sized.underline && width > 0 {
                 let ((down, thick), _) = lines;
@@ -482,6 +504,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (_, (up, thick)) = lines;
                 plot.fill(Rect { left, top: baseline - up, right: left + width, bottom: baseline - up + thick }, fore);
             }
+            let m = ink.as_ref()?.mask(&visible_from(plot, left, top), smooth)?;
+            if direct && smooth {
+                // visible_from 已扣掉字格原点和 DC 偏移，三项加回来就是位图里的坐标。
+                let x = left.wrapping_add(m.left).wrapping_add(plot.shift.0);
+                let y = top.wrapping_add(m.top).wrapping_add(plot.shift.1);
+                return Some(line::Coverage { mask: m, at: (x, y), pixel: fore });
+            }
+            for (i, row) in m.alpha.chunks_exact(m.width).enumerate() {
+                for (j, &cover) in row.iter().enumerate() {
+                    let cover = covered(cover, smooth);
+                    plot.cover(left + m.left + j as i32, top + m.top + i as i32, fore, cover);
+                }
+            }
+            None
         });
         Status(1)
     }
@@ -514,6 +550,36 @@ mod tests {
         let chosen = crate::fonts::choose(&lf).unwrap();
         let laid = chosen.layout(&[0x48], false);
         f(&Ink::new(&chosen, &laid, &[laid[0].2], laid[0].2).unwrap());
+    }
+
+    /// 真 Windows fontedge.c --raster。用每条原样返回的 LOGFONT 选字，度量要一致，
+    /// 可打印西文的最大步长要真能达到，画 Wi@xgj 要有墨且不能溢出。
+    #[test]
+    fn raster_cells_round_trip() {
+        for (name, count) in [("Helv", 10), ("MS Sans Serif", 10), ("Courier", 6)] {
+            let entries = crate::fonts::family_list(name);
+            assert_eq!(entries.len(), count * text::ENUM_ENTRY_SIZE);
+            for entry in entries.as_chunks::<{ text::ENUM_ENTRY_SIZE }>().0 {
+                let lf = LogFont::from_bytes(&entry[4..4 + text::LOGFONT_SIZE]).unwrap();
+                let chosen = crate::fonts::choose(&lf).unwrap();
+                let sized = chosen.sized();
+                assert_eq!(&entry[352..352 + text::TEXTMETRIC_SIZE], &text::text_metrics(sized));
+                let ascii = chosen.layout(&(32..=126).collect::<Vec<_>>(), false);
+                assert_eq!(ascii.iter().map(|l| l.2).max(), Some(sized.widest));
+                if name == "Courier" {
+                    assert!(ascii.iter().all(|l| l.2 == lf.width));
+                }
+                let laid = chosen.layout(&"Wi@xgj".encode_utf16().collect::<Vec<_>>(), false);
+                let widths: Vec<_> = laid.iter().map(|l| l.2).collect();
+                let width = widths.iter().sum();
+                let ink = Ink::new(&chosen, &laid, &widths, width).unwrap();
+                for smooth in [false, true] {
+                    let m = ink.mask(&glyphs::reach(sized.ppem, width, lf.height), smooth).unwrap();
+                    assert!(m.alpha.iter().any(|&a| a != 0));
+                    assert_eq!((m.left, m.top, m.width as i32, m.height as i32), (0, 0, width, lf.height));
+                }
+            }
+        }
     }
 
     /// 字形和字宽、基线用的是同一个字号，多大都一样：真 Windows（2025）写 -1000、-4096、-12000、-16000 的「H」，

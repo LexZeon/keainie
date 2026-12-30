@@ -7,6 +7,7 @@
 //! 显示器的句柄是我们定的：主显示器是 [`FIRST`]，往后一个加一（真 Windows 的句柄也是一个小数，程序只能拿来比、拿来问）。
 
 use crate::metrics::Rect;
+use crate::paint::{intersect, is_empty};
 
 pub const MONITOR_DEFAULTTONULL: u32 = 0;
 pub const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
@@ -54,7 +55,7 @@ fn distance(a: Rect, b: Rect) -> i64 {
     };
     let dx = gap(a.left, a.right, b.left, b.right);
     let dy = gap(a.top, a.bottom, b.top, b.bottom);
-    dx * dx + dy * dy
+    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
 }
 
 /// 照矩形挑（`monitors` 的第 0 个是主显示器）：交得最多的；空的矩形当它左上角那一个点。一个也不交的照 `flags`
@@ -82,21 +83,57 @@ pub fn pick(monitors: &[Monitor], rect: Rect, flags: u32) -> Option<usize> {
     }
 }
 
+/// 文档「WINDOWPLACEMENT」：普通顶层窗口用工作区坐标。只扣任务栏等占去的部分，
+/// 副屏在虚拟桌面里的原点要保留（ADR 0339）。
+pub fn workspace_offset(m: Monitor) -> (i32, i32) {
+    (m.work.left.saturating_sub(m.area.left), m.work.top.saturating_sub(m.area.top))
+}
+
+/// 文档「SetWindowPlacement」和 dailyplace.c：普通位置整扇都在屏外才收回，
+/// 只剩一列也保留。用「MonitorFromRect」的最近屏规则，放不下的一轴只保证露出
+/// 工作区内尽可能多的部分，不缩小窗口。多屏和超大窗口的确切落点待问（ADR 0345）。
+pub fn restored(monitors: &[Monitor], r: Rect) -> Rect {
+    let Some(i) = pick(monitors, r, MONITOR_DEFAULTTONEAREST) else { return r };
+    let m = monitors[i];
+    let (dx, dy) = workspace_offset(m);
+    let screen = Rect {
+        left: r.left.saturating_add(dx),
+        right: r.right.saturating_add(dx),
+        top: r.top.saturating_add(dy),
+        bottom: r.bottom.saturating_add(dy),
+    };
+    if r.right <= r.left || r.bottom <= r.top || pick(monitors, screen, MONITOR_DEFAULTTONULL).is_some() {
+        return screen;
+    }
+    let axis = |start: i32, end: i32, low: i32, high: i32| {
+        let size = i64::from(end) - i64::from(start);
+        let (a, b) = (i64::from(low), i64::from(high) - size);
+        let pos = i64::from(start).clamp(a.min(b), a.max(b));
+        (pos as i32, (pos + size) as i32)
+    };
+    let (left, right) = axis(screen.left, screen.right, m.work.left, m.work.right);
+    let (top, bottom) = axis(screen.top, screen.bottom, m.work.top, m.work.bottom);
+    Rect { left, top, right, bottom }
+}
+
 /// EnumDisplayMonitors 回调哪几个、各交什么矩形（文档「EnumDisplayMonitors」，ADR 0291）：主显示器先，再照次序别的；
 /// 每个显示器的整块挪到 `origin` 为原点的坐标（给了 DC 的是 DC 左上角在屏幕上的位置，不给是 0,0），和 `limit` 交，
 /// 交不上的不回调。答（第几个，矩形）
-pub fn enumerate(monitors: &[Monitor], origin: (i32, i32), limit: Rect) -> Vec<(usize, Rect)> {
+/// 窗口位置加视口偏移可以超出 LONG。原点先保留宽值，只在取交集时把边限到 RECT 能表示的范围。
+pub fn enumerate(monitors: &[Monitor], origin: (i64, i64), limit: Rect) -> Vec<(usize, Rect)> {
+    let relative = |v: i32, o| i64::from(v).saturating_sub(o).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     monitors
         .iter()
         .enumerate()
         .filter_map(|(i, m)| {
-            let r = Rect {
-                left: (m.area.left - origin.0).max(limit.left),
-                top: (m.area.top - origin.1).max(limit.top),
-                right: (m.area.right - origin.0).min(limit.right),
-                bottom: (m.area.bottom - origin.1).min(limit.bottom),
+            let area = Rect {
+                left: relative(m.area.left, origin.0),
+                top: relative(m.area.top, origin.1),
+                right: relative(m.area.right, origin.0),
+                bottom: relative(m.area.bottom, origin.1),
             };
-            (r.right > r.left && r.bottom > r.top).then_some((i, r))
+            let r = intersect(&area, &limit);
+            (!is_empty(&r)).then_some((i, r))
         })
         .collect()
 }
@@ -318,11 +355,55 @@ mod tests {
         );
     }
 
+    // 微软 EnumDisplayMonitors、Window/dm_enum_offscreen_dc：在 DC 的坐标里裁剪。
+    // 用宽一位以上的坐标算交集作对照，不能让移过原点的屏从另一头绕回来。
+    #[test]
+    fn monitor_clips_at_coordinate_limits() {
+        let areas = [rect(0, 0, 1000, 800), rect(-800, 200, 0, 800), rect(400, -1200, 2000, 0)];
+        let monitors = areas.map(|area| Monitor { area, work: area });
+        let (lo, hi) = (i64::from(i32::MIN), i64::from(i32::MAX));
+        let positions = [lo - 50, lo, lo + 10, -1, 0, 1, hi - 10, hi, hi + 50];
+        for x in positions {
+            for y in positions {
+                for limit in [EVERYWHERE, rect(-5, -5, 5, 5), rect(0, 0, 0, 10)] {
+                    let mut expected = Vec::new();
+                    for (i, a) in areas.iter().enumerate() {
+                        let left = (i64::from(a.left) - x).max(i64::from(limit.left));
+                        let top = (i64::from(a.top) - y).max(i64::from(limit.top));
+                        let right = (i64::from(a.right) - x).min(i64::from(limit.right));
+                        let bottom = (i64::from(a.bottom) - y).min(i64::from(limit.bottom));
+                        if left < right && top < bottom {
+                            expected.push((i, rect(left as i32, top as i32, right as i32, bottom as i32)));
+                        }
+                    }
+                    assert_eq!(enumerate(&monitors, (x, y), limit), expected, "{x} {y} {limit:?}");
+                }
+            }
+        }
+    }
+
     /// 两块屏：主显示器 0,0 1920×1080，右边一块 1280×1024
     fn two() -> Vec<Monitor> {
         let a = rect(0, 0, 1920, 1080);
         let b = rect(1920, 0, 3200, 1024);
         vec![Monitor { area: a, work: rect(0, 0, 1920, 1040) }, Monitor { area: b, work: b }]
+    }
+
+    #[test]
+    fn restore_only_beyond_all_displays() {
+        let m = two();
+        let one = &m[..1];
+        let edge = rect(1919, 60, 2239, 260);
+        assert_eq!(restored(one, edge), edge);
+        assert_eq!(restored(one, rect(1920, 60, 2240, 260)), rect(1600, 60, 1920, 260));
+        assert_eq!(restored(one, rect(2000, 1160, 2320, 1360)), rect(1600, 840, 1920, 1040));
+        assert_eq!(restored(one, rect(60, -400, 380, -200)), rect(60, 0, 380, 200));
+        let second = rect(1920, 60, 2240, 260);
+        assert_eq!(restored(&m, second), second);
+        assert_eq!(restored(&m, rect(3400, 60, 3720, 260)), rect(2880, 60, 3200, 260));
+        let big = restored(one, rect(2500, 1600, 4700, 2800));
+        assert_eq!((big.width(), big.height()), (2200, 1200));
+        assert_eq!(overlap(big, m[0].work), 1920 * 1040);
     }
 
     #[test]

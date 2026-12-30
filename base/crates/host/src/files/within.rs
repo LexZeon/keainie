@@ -168,6 +168,15 @@ pub(super) fn locate(drives: &Drives, asked: Asked, last: Last) -> Result<Place,
     Walk { drives, from, parts, must_be_folder, guard, dont_reparse, last }.go()
 }
 
+/// rename_simple_name、link_simple_name：只给新名字，按源所在的目录句柄找，
+/// 和明给句柄的一样，查大小写、看目标、改名都在同一目录里做。
+pub(super) fn beside(drives: &Drives, folder: OwnedFd, name: &str) -> Result<Place, Status> {
+    let from = Within::Own(Arc::new(folder));
+    let parts = &[name.encode_utf16().collect()];
+    Walk { drives, from, parts, must_be_folder: false, guard: Guard::Nothing, dont_reparse: false, last: Last::Target }
+        .go()
+}
+
 /// 名字是空的：说的就是 `file`。开着链接自己的、没说要它自己的答 C0000278，什么都不动（真 Windows Server 2025，`linkroot.c`）
 fn itself(drives: &Drives, file: &Arc<File<MacFile>>, last: Last) -> Result<Place, Status> {
     let mac = file.storage();
@@ -230,8 +239,8 @@ impl Walk<'_> {
         let ours = self.guard == Guard::Everything || link.is_some_and(|link| crate::fonts::is_placed(&link));
         let dont_reparse = self.dont_reparse && !ours;
         let itself = self.last != Last::End && !read_only;
-        let mut folder = match middle {
-            [] => self.from.clone(),
+        let (mut folder, via_folder) = match middle {
+            [] => (self.from.clone(), false),
             _ => self.open(middle, dont_reparse)?,
         };
         let mut name = plain_part(end).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
@@ -301,6 +310,7 @@ impl Walk<'_> {
             let hung = if own.is_dir() { self.drives.hung_in(&name, own.file()) } else { Vec::new() };
             return Ok(Some(Place::Found(Found {
                 folder: is_folder,
+                via_folder,
                 through,
                 read_only,
                 hides_links: read_only,
@@ -311,19 +321,22 @@ impl Walk<'_> {
         }
     }
 
-    /// 从 `from` 起开到中间那几段的最里面一层
-    fn open(&self, middle: &[Vec<u16>], dont_reparse: bool) -> Result<Within, Status> {
+    /// 从 `from` 起开到中间那几段的最里面一层，并记下是否跟过链接。
+    fn open(&self, middle: &[Vec<u16>], dont_reparse: bool) -> Result<(Within, bool), Status> {
         let names: Option<PathBuf> = middle.iter().map(|part| plain_part(part)).collect();
         let names = names.ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
         let opened = match step(&self.from, &names, dont_reparse) {
             // 盘分大小写的，一段段照别的写法找
             Err(error) if is_missing(&error) && !ignores_case_in(&self.from) => {
-                names.iter().try_fold(self.from.clone(), |at, part| match step(&at, Path::new(part), dont_reparse) {
-                    Err(error) if is_missing(&error) => match other_case(&at, &part.to_string_lossy()) {
-                        Some(other) => step(&at, Path::new(&other), dont_reparse),
-                        None => Err(error),
-                    },
-                    done => done,
+                names.iter().try_fold((self.from.clone(), false), |(at, followed), part| {
+                    let (next, link) = match step(&at, Path::new(part), dont_reparse) {
+                        Err(error) if is_missing(&error) => match other_case(&at, &part.to_string_lossy()) {
+                            Some(other) => step(&at, Path::new(&other), dont_reparse),
+                            None => Err(error),
+                        },
+                        done => done,
+                    }?;
+                    Ok((next, followed || link))
                 })
             }
             done => done,
@@ -400,14 +413,14 @@ fn leads(folder: &Within, at: &Path, text: &Path) -> io::Result<Leads> {
 }
 
 /// 开着 `from` 里的 `names`（可以有几段）。路上有链接的跟过去，`dont_reparse` 时答 ELOOP
-fn step(from: &Within, names: &Path, dont_reparse: bool) -> io::Result<Within> {
-    let opened = match nolinks::folder_at(from.as_raw_fd(), names, true) {
+fn step(from: &Within, names: &Path, dont_reparse: bool) -> io::Result<(Within, bool)> {
+    let (folder, followed) = match nolinks::folder_at(from.as_raw_fd(), names, true) {
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) && !dont_reparse => {
-            nolinks::folder_at(from.as_raw_fd(), names, false)
+            (nolinks::folder_at(from.as_raw_fd(), names, false)?, true)
         }
-        done => done,
+        done => (done?, false),
     };
-    opened.map(|folder| Within::Own(Arc::new(folder)))
+    Ok((Within::Own(Arc::new(folder)), followed))
 }
 
 fn is_missing(error: &io::Error) -> bool {
@@ -425,25 +438,14 @@ fn other_case(folder: &Within, name: &str) -> Option<String> {
     if ignores_case_in(folder) {
         return None;
     }
-    let here = nolinks::to_list(folder.as_raw_fd()).ok()?;
-    let mut found = None;
-    // 安全：here 是打开的，fdopendir 成了才归它，closedir 一起关；readdir 答的到下一次叫以前都在
-    unsafe {
-        let all = libc::fdopendir(here.as_raw_fd());
-        if all.is_null() {
-            return None;
+    let mut contents = nolinks::Contents::open(folder.as_raw_fd()).ok()?;
+    while let Some(entry) = contents.next().ok()? {
+        let called = entry.to_string_lossy();
+        if called != name && same_name(&called, name) {
+            return Some(called.into_owned());
         }
-        std::mem::forget(here);
-        while let Some(entry) = Some(libc::readdir(all)).filter(|entry| !entry.is_null()) {
-            let called = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()).to_string_lossy();
-            if called != name && same_name(&called, name) {
-                found = Some(called.into_owned());
-                break;
-            }
-        }
-        libc::closedir(all);
     }
-    found
+    None
 }
 
 /// `below` 一层层往下，最后还在的那个文件夹
@@ -451,7 +453,7 @@ pub(super) fn deepest(below: &Below) -> Option<PathBuf> {
     let mut at = Within::Handle(Arc::clone(&below.root));
     for part in &below.parts {
         match plain_part(part).and_then(|name| step(&at, Path::new(&name), false).ok()) {
-            Some(next) => at = next,
+            Some((next, _)) => at = next,
             None => break,
         }
     }
@@ -538,6 +540,128 @@ mod tests {
         drop(made);
         assert!(!root.join("c/x/made").exists(), "关掉时删的也在它里面");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 真 Windows 的 rename_simple_name、link_simple_name 和 swap.c。找到目标后父目录换了位置，
+    /// 改名、建链接只能改原来那边的 doc；换过来的同名文件要原样留下。
+    fn swapped_beside(hard: bool, replace: bool) {
+        use super::super::{beside, link};
+        use base_nt::file::LinkHow;
+        let root = root(if hard { "beside-link" } else { "beside-rename" });
+        let c = root.join("c");
+        let drives = Drives::default();
+        drives.set(b'C', c.clone());
+        for (folder, text) in [("x", "稿子"), ("y", "邻居")] {
+            let dir = c.join(folder);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("tmp"), text).unwrap();
+            if replace {
+                std::fs::write(dir.join("doc"), "原文").unwrap();
+            }
+        }
+        let file = open(&drives, &dos(r"C:\x\tmp"), if hard { READ } else { DELETE }).unwrap();
+        let to = beside(&drives, &file, "doc").unwrap();
+        for (from, to) in [("x", "t"), ("y", "x"), ("t", "y")] {
+            std::fs::rename(c.join(from), c.join(to)).unwrap();
+        }
+        let how = LinkHow { replace, ..Default::default() };
+        let done = if hard {
+            link(&file, to, how)
+        } else {
+            rename(&drives, &file, to, &"doc".encode_utf16().collect::<Vec<_>>(), how)
+        };
+        let contents = ["x/tmp", "x/doc", "y/tmp", "y/doc"].map(|name| {
+            let path = c.join(name);
+            path.try_exists().unwrap().then(|| std::fs::read_to_string(path).unwrap())
+        });
+        let same_file = !hard
+            || Metadata::direct(&c.join("y/tmp")).unwrap().file() == Metadata::direct(&c.join("y/doc")).unwrap().file();
+        drop(file);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(done, Ok(()));
+        assert!(same_file, "两个名字要指向同一个文件");
+        assert_eq!(
+            contents,
+            [Some("邻居".into()), replace.then(|| "原文".into()), hard.then(|| "稿子".into()), Some("稿子".into())]
+        );
+    }
+
+    #[test]
+    fn swapped_rename_simple() {
+        swapped_beside(false, true);
+        swapped_beside(false, false);
+    }
+
+    #[test]
+    fn swapped_link_simple() {
+        swapped_beside(true, true);
+        swapped_beside(true, false);
+    }
+
+    /// swap.c 的 rename_across。源照整条路径开、目标照句柄给，改名那一下对换源的父目录。
+    /// Mac 的 renamex_np(RENAME_SWAP) 一步对换，不会有目录暂时不存在的时候。
+    #[test]
+    fn swapped_full_open_rename_into_handle() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = root("whole-into-handle");
+        let c = root.join("c");
+        let drives = Drives::default();
+        drives.set(b'C', c.clone());
+        for folder in ["x", "y", "out"] {
+            std::fs::create_dir(c.join(folder)).unwrap();
+        }
+        let target = open(&drives, &dos(r"C:\out"), READ).unwrap();
+        let x = nolinks::c_path(&c.join("x")).unwrap();
+        let y = nolinks::c_path(&c.join("y")).unwrap();
+        let mut wrong = 0;
+        let mut moved = 0;
+        for batch in 0..4 {
+            let mut opened = Vec::new();
+            for i in 0..32 {
+                let name = format!("{batch}-{i}");
+                std::fs::write(c.join("x").join(&name), "稿子").unwrap();
+                std::fs::write(c.join("y").join(&name), "邻居").unwrap();
+                let file = open(&drives, &dos(&format!(r"C:\x\{name}")), DELETE).unwrap();
+                opened.push((name, file));
+            }
+            let done = AtomicBool::new(false);
+            let mut answers = Vec::new();
+            std::thread::scope(|scope| {
+                let swaps = scope.spawn(|| {
+                    // 安全：两个路径以 0 结尾，线程结束前都在。成对换，结束时恢复原位。
+                    for _ in 0..1000 {
+                        if done.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        for _ in 0..2 {
+                            assert_eq!(unsafe { libc::renamex_np(x.as_ptr(), y.as_ptr(), libc::RENAME_SWAP) }, 0);
+                        }
+                    }
+                });
+                for (name, file) in &opened {
+                    let to = super::super::locate_target(&drives, &below(&target, name)).unwrap();
+                    let last = name.encode_utf16().collect::<Vec<_>>();
+                    answers.push(rename(&drives, file, to, &last, Default::default()).is_ok());
+                }
+                done.store(true, Ordering::Relaxed);
+                swaps.join().unwrap();
+            });
+            for ((name, _), success) in opened.iter().zip(answers) {
+                moved += usize::from(success);
+                // 认不准时可以失败，原件仍得在，目标不能多出一份。
+                let (there, absent) = if success { ("out", "x") } else { ("x", "out") };
+                let read = |folder| std::fs::read_to_string(c.join(folder).join(name)).ok();
+                wrong += usize::from(
+                    read(there).as_deref() != Some("稿子") || c.join(absent).join(name).try_exists().unwrap(),
+                );
+                wrong += usize::from(read("y").as_deref() != Some("邻居"));
+            }
+        }
+        drop(target);
+        std::fs::remove_dir_all(root).unwrap();
+        eprintln!("整路径源 128 次，成功 {moved}，核对不符 {wrong}");
+        assert!(moved > 0);
+        assert_eq!(wrong, 0, "改名成功 {moved} 次，核对目标和邻居");
     }
 
     /// 护着的跟着句柄走：从只读的地方开来的，照它再开、照它自己再开，一样不给写、不给删

@@ -122,16 +122,16 @@ fn wait_until(ready: impl Fn() -> bool, what: &str) -> bool {
     let folder = folder();
     while !ready() {
         if folder.as_deref().is_some_and(is_called_off) {
-            eprintln!("底座：{what}，可是这个环境停下来了，不开了");
+            diagnostic!("底座：{what}，可是这个环境停下来了，不开了");
             std::process::exit(126);
         }
         let waited = start.elapsed();
         if waited > patience() {
-            eprintln!("底座：{what}，等了 {} 秒还没完，不等了", waited.as_secs());
+            diagnostic!("底座：{what}，等了 {} 秒还没完，不等了", waited.as_secs());
             return false;
         }
         if waited > Duration::from_secs(2) && !told {
-            eprintln!("底座：{what}……");
+            diagnostic!("底座：{what}……");
             told = true;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -150,7 +150,7 @@ fn take_the_steps(ntdll: &Path) {
             let over = || !matches!(child.lock().unwrap_or_else(PoisonError::into_inner).try_wait(), Ok(None));
             wait_until(over, "正在跑留到这次登录的安装步骤");
         }
-        Err(error) => eprintln!("底座：上回留到这次开的安装步骤没跑起来（{error}）"),
+        Err(error) => diagnostic!("底座：上回留到这次开的安装步骤没跑起来（{error}）"),
     }
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn make_up_for_it(ntdll: &Path) {
         child.wait()
     });
     if let Err(error) = done {
-        eprintln!("底座：重启以后要换的文件没能先换（{error}）");
+        diagnostic!("底座：重启以后要换的文件没能先换（{error}）");
     }
 }
 
@@ -222,7 +222,7 @@ pub(crate) fn begin_day(
     if !steps && listed(registry).is_none() && absent(BOOK) {
         // ADR 0321：跑过一次步骤的这一趟没有看 RunOnce，不能替下回作证。
         if !absent(DRIVES) {
-            let _ = std::fs::remove_file(folder.join(DRIVES));
+            let _ = Record::read(&folder.join(DRIVES)).and_then(Record::remove_table);
         }
         if first {
             day.remember_empty();
@@ -236,7 +236,7 @@ pub(crate) fn begin_day(
             Ok(gate) if gate.close() => *held = Some(gate),
             Ok(_) if patient => return Next::Back,
             Ok(_) => {}
-            Err(error) => eprintln!("底座：正在重启的记号写不了（{error}）：这时另开的程序不会等"),
+            Err(error) => diagnostic!("底座：正在重启的记号写不了（{error}）：这时另开的程序不会等"),
         }
     }
     let moved = settle(registry, drives, folder, true);
@@ -258,7 +258,7 @@ pub(crate) fn look_again(next: Option<Next>, folder: &Path, exe: &Path, before: 
     let patient = !IMPATIENT.load(Ordering::Relaxed) || Gate::there(folder).is_some_and(|gate| gate.is_ending());
     let left = next.is_none() && (gate.is_some() && state().is_empty() || folder.join(BOOK).symlink_metadata().is_ok());
     if next.is_none() && left {
-        eprintln!("底座：还有程序没关，重启以后要换的文件、留到登录时的安装步骤这回没做，都关了再开时做");
+        diagnostic!("底座：还有程序没关，重启以后要换的文件、留到登录时的安装步骤这回没做，都关了再开时做");
     }
     let asked = gate.as_ref().map(Gate::is_being_asked);
     let shut = gate.is_none() && is_shut(folder);
@@ -309,7 +309,7 @@ pub(crate) fn seen(exe: &Path) -> Seen {
 fn start_again(gate: Option<&Gate>, steps: bool) {
     let times = std::env::var(AGAIN).ok().and_then(|times| times.parse().ok()).unwrap_or(0u32);
     if times >= MOST {
-        eprintln!("底座：为了重启从头再来了 {MOST} 回，还有要换的、要跑的，这回不等了，先开程序");
+        diagnostic!("底座：为了重启从头再来了 {MOST} 回，还有要换的、要跑的，这回不等了，先开程序");
         return;
     }
     let mut again = myself_again();
@@ -361,7 +361,7 @@ fn myself_again() -> Command {
 }
 fn become_it(mut other: Command) {
     let error = other.exec();
-    eprintln!("底座：没能从头再来（{error}）");
+    diagnostic!("底座：没能从头再来（{error}）");
 }
 
 /// 底座自己，从程序坞的壳里跑的也不带着壳（[`crate::shells`]）：不是那个程序
@@ -426,7 +426,7 @@ pub(crate) fn ask_everyone(after: After, ask: Ask) -> Status {
     let gate = match Gate::open(&folder) {
         Ok(gate) => gate,
         Err(error) => {
-            eprintln!("底座：程序要重启，可是正在重启的记号写不了（{error}）");
+            diagnostic!("底座：程序要重启，可是正在重启的记号写不了（{error}）");
             return Status::UNSUCCESSFUL;
         }
     };
@@ -451,7 +451,7 @@ pub(crate) fn ask_everyone(after: After, ask: Ask) -> Status {
             Status::SUCCESS
         }
         Err(error) => {
-            eprintln!("底座：程序要重启，可是没开起来（{error}）");
+            diagnostic!("底座：程序要重启，可是没开起来（{error}）");
             Status::UNSUCCESSFUL
         }
     }
@@ -488,12 +488,12 @@ pub(crate) fn end_session(what: &[String]) -> i32 {
         Ok(left) => {
             let left: Vec<_> = left.iter().map(|(one, _)| one).collect();
             let names = crate::peer::images(&left).into_iter().flatten().collect::<Vec<_>>().join("、");
-            eprintln!("底座：程序要重启、关机或者注销，有程序不走（{names}），这回算了");
+            diagnostic!("底座：程序要重启、关机或者注销，有程序不走（{names}），这回算了");
             return 2;
         }
         Err(0) => return 2,
         Err(_) => {
-            eprintln!("底座：程序要重启，可是还有程序结束不掉；都关了再开时才换文件");
+            diagnostic!("底座：程序要重启，可是还有程序结束不掉；都关了再开时才换文件");
             return 1;
         }
     }

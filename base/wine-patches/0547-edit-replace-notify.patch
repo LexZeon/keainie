@@ -1,0 +1,162 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：编辑框在替换中途销毁后补齐父窗口通知
+
+真 Windows 2025 edit/nested 的 send、paste、undo、enter 和限长组：
+第五版多行框删后还要插字，销毁后只报下一步的更新，完全放不下的
+EM_REPLACESEL 报超限。两版单行粘贴截短，超限时销毁仍报更新和改变。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -2700,6 +2700,7 @@
+ 	CHANGE_SET,		/* WM_SETTEXT: no limits, nobody is told and EM_UNDO forgets */
+ 	CHANGE_TYPED,		/* WM_CHAR, the input method and what only takes text out */
+ 	CHANGE_PASTED,		/* WM_PASTE */
++	CHANGE_RETURN,		/* 多行框输入换行 */
+ 	CHANGE_SENT		/* EM_REPLACESEL */
+ };
+ 
+@@ -2745,6 +2746,9 @@
+ {
+ 	STEP_EDIT,         /* 单行编辑或多行删字 */
+ 	STEP_SENT,         /* 单行 EM_REPLACESEL */
++	STEP_REPLACE,      /* 删后还要插字 */
++	STEP_NO_ROOM,      /* 删后仍然放不下 */
++	STEP_RETURN,       /* 用换行替换选区 */
+ 	STEP_INSERT,
+ 	STEP_TRUNCATED,
+ 	STEP_ROLLBACK
+@@ -2776,8 +2780,12 @@
+ 	{
+ 		/* nested 的 sendlimit、pastelimit 4 destroy 和 around 的 full：
+ 		 * 在改变通知中销毁，仍要报这次没放下的字。 */
+-		if (step == STEP_TRUNCATED || step == STEP_ROLLBACK)
++		if (step == STEP_TRUNCATED || step == STEP_ROLLBACK || step == STEP_NO_ROOM)
+ 			notify_parent(es, EN_MAXTEXT);
++		/* 真机 nested 的 multi send、paste、undo 1/2 destroy，enter 2 destroy。
++		 * 只报下一步的更新，不能再插字。回车在第一次通知里销毁真机会崩。 */
++		else if (step == STEP_REPLACE || (step == STEP_RETURN && there))
++			notify_parent(es, EN_UPDATE);
+ 		return FALSE;
+ 	}
+ 	EDIT_InvalidateUniscribeData(es);
+@@ -3010,7 +3018,9 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, STEP_EDIT, FALSE);
++			/* nested 的 undo 和 undotyped：只在还要放回原字时续报。 */
++			ret = !EDIT_CutText(es, s, s + count, hrgn) ||
++			      EDIT_Changed(es, hrgn, last->len ? STEP_REPLACE : STEP_EDIT, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -3044,6 +3054,15 @@
+ }
+ 
+ 
++/* 真机 edit/around 的 line paste destroy 和 edit/nested 的 line pastelimit
++ * 1 destroy：延迟交字或粘贴截短报超限时销毁，仍报更新、改变。 */
++static void EDIT_PasteAfterDestroy(EDITSTATE *es)
++{
++	notify_parent(es, EN_UPDATE);
++	notify_parent(es, EN_CHANGE);
++}
++
++
+ /*********************************************************************
+  *
+  *	EDIT_ReplaceRange
+@@ -3105,7 +3124,20 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, STEP_EDIT, FALSE);
++			ret = EDIT_CutText(es, s, e, hrgn);
++			if (ret)
++			{
++				/* nested 的 sendlimit、pastelimit 与 sendfull：删后还有空位就先报更新，
++				 * 一格也不剩才直接报超限。销毁时限长会清零，因此在通知前判。 */
++				enum change_step step = STEP_EDIT;
++				if (strl && (way == CHANGE_SENT || way == CHANGE_PASTED))
++				{
++					if (get_text_length(es) < es->buffer_limit) step = STEP_REPLACE;
++					else if (way == CHANGE_SENT) step = STEP_NO_ROOM;
++				}
++				else if (way == CHANGE_RETURN) step = STEP_RETURN;
++				ret = EDIT_Changed(es, hrgn, step, FALSE);
++			}
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (way == CHANGE_PASTED)
+@@ -3134,6 +3166,7 @@
+ 		{
+ 			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
+ 			ret = notify_parent(es, EN_MAXTEXT);
++			if (!ret && way == CHANGE_PASTED && put) EDIT_PasteAfterDestroy(es);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
+ 			ret = EDIT_Changed(es, 0, way == CHANGE_SENT ? STEP_SENT : STEP_EDIT, cut || put);
+@@ -3464,11 +3497,7 @@
+ 	 * 只有单行框还通知父窗口。Window/clip_left_open：销毁时已经关了。 */
+ 	if (!EDIT_ComeBack(es))
+ 	{
+-		if (open && !(es->style & ES_MULTILINE))
+-		{
+-			notify_parent(es, EN_UPDATE);
+-			notify_parent(es, EN_CHANGE);
+-		}
++		if (open && !(es->style & ES_MULTILINE)) EDIT_PasteAfterDestroy(es);
+ 		return;
+ 	}
+ 	if (hsrc && (src = GlobalLock(hsrc))) {
+@@ -3622,7 +3651,7 @@
+ 	case '\n':
+ 		/* Nothing moves in a read-only one (keainie tools/nt-answers/edit/around.c) */
+ 		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
+-			EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
++			EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_RETURN);
+ 		break;
+ 	case '\t':
+ 		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -2862,6 +2862,16 @@
+ done:
+ 	Free(last);
+ 	return ret;
++}
++
++
++/* 真机 edit/around 的 line paste destroy 和 edit/nested 的 line pastelimit
++ * 1 destroy：延迟交字或粘贴截短报超限时销毁，仍报更新、改变。 */
++static void EDIT_PasteAfterDestroy(EDITSTATE *es)
++{
++	/* 第六版这两条通知的控件号都为零。 */
++	SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_UPDATE), (LPARAM)es->hwndSelf);
++	SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_CHANGE), (LPARAM)es->hwndSelf);
+ }
+ 
+ 
+@@ -2952,6 +2962,7 @@
+ 		{
+ 			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
+ 			ret = notify_parent(es, EN_MAXTEXT);
++			if (!ret && way == CHANGE_PASTED && put) EDIT_PasteAfterDestroy(es);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl)))
+ 			ret = EDIT_Changed(es, 0, way == CHANGE_SENT ? STEP_SENT : STEP_EDIT);
+@@ -3239,12 +3250,7 @@
+ 	 * 只有单行框还通知父窗口。Window/clip_left_open：销毁时已经关了。 */
+ 	if (!EDIT_ComeBack(es))
+ 	{
+-		if (open && !(es->style & ES_MULTILINE))
+-		{
+-			/* 第六版这两条通知的控件号都为零。 */
+-			SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_UPDATE), (LPARAM)es->hwndSelf);
+-			SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(0, EN_CHANGE), (LPARAM)es->hwndSelf);
+-		}
++		if (open && !(es->style & ES_MULTILINE)) EDIT_PasteAfterDestroy(es);
+ 		return;
+ 	}
+ 	if (hsrc && (src = GlobalLock(hsrc))) {

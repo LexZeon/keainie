@@ -5,6 +5,7 @@ use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use keainie_core::{EnvConfig, Home};
 
@@ -151,4 +152,104 @@ fn what_another_is_downloading_is_waited_for_and_not_cleaned() {
     let said = keainie(&root, &home, &["cache", "clean"]);
     assert!(String::from_utf8_lossy(&said.stdout).contains("腾出 3 MB") && !part.exists());
     fs::remove_dir_all(root).unwrap();
+}
+
+fn wait_for_line(log: &Path, percent: &str) -> std::io::Result<()> {
+    let start = Instant::now();
+    while !fs::read_to_string(log)?.contains(percent) && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}
+
+/// B142⑳。一直拿着缓存锁，直接摆好组件，后来的人全程不用联网。等输出有上限，旧版没报进度也能收尾。
+#[test]
+fn waiting_shows_the_other_download_and_keeps_json_quiet() -> std::io::Result<()> {
+    use keainie_wine::components::{find, ComponentManifest, MANIFEST_FILE};
+
+    let root = std::env::temp_dir().join(format!("keainie-cli-progress-{}", std::process::id()));
+    let home = Home::at(root.join("kh"));
+    home.ensure().unwrap();
+    let pin = find("dxmt").unwrap();
+    let part = home.cache().join(format!("{}.part", pin.url.rsplit('/').next().unwrap()));
+    let held = fs::File::create(&part)?;
+    held.lock()?;
+    held.set_len(pin.size_bytes.div_ceil(4))?;
+    let log = root.join("progress");
+    let args = ["component", "install", "dxmt"];
+    let waiting = command(&root, &home, &args).stdout(Stdio::piped()).stderr(fs::File::create(&log)?).spawn()?;
+    let quiet = command(&root, &home, &args).arg("--json").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    wait_for_line(&log, "25%")?;
+    held.set_len(pin.size_bytes.div_ceil(2))?;
+    wait_for_line(&log, "50%")?;
+
+    let dir = home.components().join(pin.id);
+    fs::create_dir_all(dir.join("x86_64-windows"))?;
+    fs::write(dir.join("x86_64-windows/d3d11.dll"), b"MZ")?;
+    let manifest = ComponentManifest {
+        id: pin.id.into(),
+        version: pin.version.into(),
+        source: pin.url.into(),
+        sha256: pin.sha256.into(),
+    };
+    fs::write(dir.join(MANIFEST_FILE), serde_json::to_vec(&manifest)?)?;
+    let visible = waiting.wait_with_output()?;
+    let silent = quiet.wait_with_output()?;
+    let progress = fs::read_to_string(log)?;
+    let size = held.metadata()?.len();
+    drop(held);
+    fs::remove_dir_all(root)?;
+    assert!(visible.status.success() && silent.status.success());
+    assert_eq!(size, pin.size_bytes.div_ceil(2));
+    assert_eq!(String::from_utf8_lossy(&visible.stdout).matches("先等它做完").count(), 1);
+    assert!(silent.stderr.is_empty());
+    let answer: serde_json::Value = serde_json::from_slice(&silent.stdout)?;
+    assert_eq!(answer["state"], "already-installed");
+    let expected = format!("{} 已下载 25%\n{} 已下载 50%\n", pin.id, pin.id);
+    assert_eq!(progress, expected);
+    Ok(())
+}
+
+/// ADR 0079。和窗口一样收 --events。等的过程中撤下测试用的运行时清单，不会真的启动程序。
+#[test]
+fn waiting_for_mono_with_events_reports_progress_before_launch() -> std::io::Result<()> {
+    let root = std::env::temp_dir().join(format!("keainie-cli-progress-mono-{}", std::process::id()));
+    let home = Home::at(root.join("kh"));
+    home.ensure().unwrap();
+    let runtime = home.runtimes().join("own");
+    fs::create_dir_all(&runtime)?;
+    let manifest = runtime.join(keainie_core::runtime::MANIFEST_FILE);
+    fs::write(
+        &manifest,
+        r#"{"id":"own","kind":"base","version":"1","source":"t","sha256":"0","entry":"bin/keainie-base"}"#,
+    )?;
+    let env = home.env_dir("demo").unwrap();
+    EnvConfig::new("demo", "own").unwrap().save(&env).unwrap();
+    let exe = root.join("net.exe");
+    fs::write(&exe, program(true))?;
+    let pin = &keainie_wine::addons::ADDONS.iter().find(|a| a.sub == "mono").unwrap().pin;
+    let part = home.cache().join(format!("{}.part", pin.url.rsplit('/').next().unwrap()));
+    let held = fs::File::create(part)?;
+    held.lock()?;
+    held.set_len(pin.size_bytes.div_ceil(2))?;
+    let log = root.join("progress");
+    let waiting = command(&root, &home, &["run", "--events", "demo"])
+        .arg(&exe)
+        .env("KEAINIE_BASE_HEADLESS", "1")
+        .env("KEAINIE_BASE_ONE_DISPLAY", "1")
+        .env("KEAINIE_LANGUAGE", "ja")
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log)?)
+        .spawn()?;
+    wait_for_line(&log, "50%")?;
+    fs::remove_file(manifest)?;
+    let out = waiting.wait_with_output()?;
+    let progress = fs::read_to_string(log)?;
+    drop(held);
+    fs::remove_dir_all(root)?;
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("バックグラウンド") && !said.contains("launched"), "{said}");
+    assert!(progress.starts_with(&format!("{} を 50% ダウンロード済み\n", pin.id)), "{progress}");
+    Ok(())
 }

@@ -140,6 +140,22 @@ pub fn landing(seen: &Region, now: &Region, carried: Option<Carried>, pending: &
     Landing { kept, bare }
 }
 
+/// 真 Windows 2025 的 `Order/bottom_only`、`top_only` 和 `Window/zo_repaint_*_1`：
+/// 互相裁剪的兄弟只换次序，以前和现在只有一边看得见的地方要重画，连换次序的窗口一起交给 [`share`] 分。
+/// 一直被盖着的部分不算。混用裁剪或透明的还没有这组答案，答 None，留给原来的逐窗处理。
+pub fn restacked(hwnd: u32, before: &[Near], after: &[Near]) -> Option<Region> {
+    let visible = |order: &[Near]| {
+        let at = order.iter().position(|w| w.hwnd == hwnd)?;
+        let own = order.get(at)?.extent();
+        if order.iter().any(|w| (!w.clips || w.see_through) && own.touches(w.window)) {
+            return None;
+        }
+        let over = order.iter().take(at).filter(|w| own.touches(w.window)).map(Near::extent).collect();
+        own.combine(&Region::union_all(over), RGN_DIFF)
+    };
+    visible(before)?.combine(&visible(after)?, crate::region::RGN_XOR)
+}
+
 /// 窗口里要重画的 `bare` 分给它自己和看得见的子窗口 `children`（从上往下，[`crate::window::Windows::children_near`]），答它自己的、每个子窗口的。
 /// 它带 WS_CLIPCHILDREN（`clips`）的，带 WS_CLIPSIBLINGS 的子窗口把自己的拿走，下面的、它自己都不再画；别的重着画
 /// （真 Windows 2025 的 `Window/thr_uncover_two*`、`thr_uncover_deep*`）。
@@ -452,6 +468,28 @@ impl Surface {
         }
     }
 
+    /// 文档 SetWindowPos、真 Windows 的 MoveCut：从挪以前的快照直接贴留下的那块。
+    /// source 从这一块的左上角起，行距仍是原图的宽度。和 blt 的 SRCCOPY 一样，放不下就整块不画。
+    pub fn paste(&mut self, r: Rect, source: &[u32], stride: usize) -> bool {
+        if is_empty(&r) {
+            return true;
+        }
+        if intersect(&r, &self.bounds()) != r {
+            return false;
+        }
+        let (w, h) = (r.width() as usize, r.height() as usize);
+        if stride < w || source.len() < w || (source.len() - w) / stride < h - 1 {
+            return false;
+        }
+        let width = self.width as usize;
+        let start = r.top as usize * width + r.left as usize;
+        for (to, from) in self.pixels[start..].chunks_mut(width).zip(source.chunks(stride)).take(h) {
+            to[..w].copy_from_slice(&from[..w]);
+        }
+        self.dirty = bound(&self.dirty, &r);
+        true
+    }
+
     /// 在 `r`（画面坐标，要整个在画面里）照光栅操作 `rop` 画：来源是 `source`（`r` 那么大，一行行；不要来源的给空的），
     /// 图案是一个颜色的像素 `pattern`。记下画过的地方。`r` 出了画面、来源不够大的什么也不画、答 false
     pub fn blt(&mut self, r: Rect, source: &[u32], pattern: u32, rop: u8) -> bool {
@@ -730,6 +768,21 @@ mod tests {
         Rect { left, top, right, bottom }
     }
 
+    #[test]
+    fn carrying_a_slice_of_the_old_picture_keeps_the_stride() {
+        // MoveCut/over_clips：兄弟盖住的部分不动。来源每行五个点，落下的只有中间两个。
+        let mut s = Surface::blank(4, 4, 0);
+        let src: Vec<u32> = (1..=15).collect();
+        let to = rect(1, 1, 3, 4);
+        assert!(!s.paste(to, &src[4..], 5));
+        assert!(!s.paste(to, &src, 1));
+        assert!(!s.paste(rect(-1, 0, 1, 1), &src, 5));
+        assert_eq!(s.dirty, EMPTY);
+        assert!(s.paste(to, &src[2..], 5));
+        assert_eq!(s.pixels, [0, 0, 0, 0, 0, 3, 4, 0, 0, 8, 9, 0, 0, 13, 14, 0]);
+        assert_eq!(s.dirty, to);
+    }
+
     /// 窗口变大了、还没画第一笔：画面还是旧大小，要多少给多少，画面外的是补的
     #[test]
     fn reading_past_the_picture_fills_in() {
@@ -837,6 +890,48 @@ mod tests {
             change.bare(true, (vec![], over())).rects(),
             [rect(10, 20, 20, 50), rect(10, 50, 20, 100), rect(60, 50, 110, 100)]
         );
+    }
+
+    /// Window/zo_repaint_top_1、bottom_1：第三个提到最前，再放回最后。父窗口不裁，
+    /// 三个孩子的更新区都要交，第三个的坐标是 (0,0) 到 (70,60)。
+    #[test]
+    fn restacking_in_either_direction_changes_the_same_overlap() -> Result<(), &'static str> {
+        let child = |hwnd, window| Near { hwnd, window, shape: None, clips: true, see_through: false };
+        let a = child(1, rect(10, 10, 110, 90));
+        let b = child(2, rect(40, 30, 140, 110));
+        let c = child(3, rect(70, 50, 170, 130));
+        let back = [a.clone(), b.clone(), c.clone()];
+        let front = [c, a, b];
+        let overlap = rect(70, 50, 140, 110);
+        for (old, new) in [(&back, &front), (&front, &back)] {
+            let bare = restacked(3, old, new).ok_or("换序前后都能找到第三扇")?;
+            let (own, parts) = share(bare, false, new);
+            assert_eq!(own.rects(), [overlap]);
+            for (w, part) in new.iter().zip(parts) {
+                assert_eq!(part.rects(), [intersect(&w.window, &overlap)]);
+            }
+        }
+        assert_eq!(restacked(3, &back, &back), Some(Region::empty()));
+        assert_eq!(restacked(3, &back, &[]), None);
+        Ok(())
+    }
+
+    /// 文档 Window Styles 的 WS_CLIPSIBLINGS、SetWindowRgn：只换下面两扇，
+    /// 两次都被上面那扇挡住的地方不动，形状空出来的地方仍要画。
+    #[test]
+    fn restacking_under_a_shaped_sibling_leaves_its_pixels_alone() {
+        let window = rect(20, 30, 100, 90);
+        let child = |hwnd| Near { hwnd, window, shape: None, clips: true, see_through: false };
+        let mut cover = child(1);
+        cover.shape = Some(Arc::new(Region::rect(rect(30, 0, 50, 60))));
+        let before = [cover.clone(), child(2), child(3)];
+        let mut after = [cover, child(3), child(2)];
+        let sides = Region::from_rects(&[rect(20, 30, 50, 90), rect(70, 30, 100, 90)]);
+        assert_eq!(restacked(3, &before, &after), Some(sides));
+        after[0].shape = None;
+        assert_eq!(restacked(3, &[child(1), child(2), child(3)], &after), Some(Region::empty()));
+        after[0].clips = false;
+        assert_eq!(restacked(3, &before, &after), None);
     }
 
     /// `thr_uncover_two`、`thr_uncover_two_open`、`thr_uncover_plain`：带 WS_CLIPCHILDREN 的，上面带 WS_CLIPSIBLINGS 的子窗口先拿走

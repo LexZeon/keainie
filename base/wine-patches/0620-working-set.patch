@@ -1,0 +1,24 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 和真机 q_infoset.h，题 stubquota.c（B209）。
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1304,10 +1304,14 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH GetProcessWorkingSetSizeEx( HANDLE process, SIZE_T *minset,
+                                                           SIZE_T *maxset, DWORD *flags)
+ {
+-    FIXME( "(%p,%p,%p,%p): stub\n", process, minset, maxset, flags );
+-    /* 32 MB working set size */
+-    if (minset) *minset = 32*1024*1024;
+-    if (maxset) *maxset = 32*1024*1024;
++    /* 微软 GetProcessWorkingSetSizeEx，真机 q_infoset.h 的 quota、working_set。
++     * 短结构两种位数都能查，底座只记上下限，不硬留内存（flags=a）。 */
++    QUOTA_LIMITS limits;
++
++    if (!set_ntstatus( NtQueryInformationProcess( process, ProcessQuotaLimits,
++                                                  &limits, sizeof(limits), NULL ))) return FALSE;
++    if (minset) *minset = limits.MinimumWorkingSetSize;
++    if (maxset) *maxset = limits.MaximumWorkingSetSize;
+     if (flags) *flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE;
+     return TRUE;
+ }

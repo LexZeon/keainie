@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] dwmapi：工具窗口的可见外框扣去隐藏的边
+
+真机 tools/nt-answers/glass.c 的 framed、border、thick、dialog、caption、caption_menu。
+License: LGPL-2.1-or-later
+
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -191,6 +191,27 @@
+     return FALSE;
+ }
+ 
++/* 真机 glass.c 的六组 *_bounds：100% 缩放、正常显示的工具窗口。
++ * GetWindowRect 含看不见的边，DWMWA_EXTENDED_FRAME_BOUNDS 不含。
++ * 上边不动，左、右、下各减同一宽度。其他情形等 glassbounds.c。 */
++static void visible_tool_bounds(HWND hwnd, DWORD style, RECT *rect)
++{
++    BOOL caption = (style & WS_CAPTION) == WS_CAPTION;
++    int inset;
++
++    if (!(style & WS_VISIBLE) || (style & (WS_MINIMIZE | WS_MAXIMIZE))) return;
++    if (!(GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) || GetDpiForWindow(hwnd) != 96) return;
++
++    if (style & WS_THICKFRAME) inset = caption ? 7 : 6;
++    else if (caption) inset = 2;
++    else return;
++
++    if ((LONGLONG)rect->right - rect->left <= 2 * inset || (LONGLONG)rect->bottom - rect->top <= inset) return;
++    rect->left += inset;
++    rect->right -= inset;
++    rect->bottom -= inset;
++}
++
+ /**********************************************************************
+  *           DwmGetWindowAttribute         (DWMAPI.@)
+  */
+@@ -210,19 +231,24 @@
+     case DWMWA_EXTENDED_FRAME_BOUNDS:
+     {
+         RECT *rect = (RECT *)pv_attribute;
++        DWORD style;
+         DPI_AWARENESS_CONTEXT context;
+ 
+         if (!rect)
+             return E_INVALIDARG;
+         if (size < sizeof(*rect))
+             return E_NOT_SUFFICIENT_BUFFER;
+-        if (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD)
++        style = GetWindowLongW(hwnd, GWL_STYLE);
++        if (style & WS_CHILD)
+             return E_HANDLE;
+ 
+         /* DWM frame bounds are always in physical coords */
+         context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+         if (GetWindowRect(hwnd, rect))
++        {
++            visible_tool_bounds(hwnd, style, rect);
+             hr = S_OK;
++        }
+         else
+             hr = HRESULT_FROM_WIN32(GetLastError());
+ 

@@ -7,6 +7,11 @@
 #import <UserNotifications/UserNotifications.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+extern void *keainie_note_icon(const char *name);
+extern void keainie_finish_icon(void *icon);
 
 #define K(name) ((Class)objc_getClass(#name))
 
@@ -91,19 +96,20 @@ static void observe(NSString *key, unsigned attempts, BOOL shown) {
 static void skip(NSString *key) {
     if (listener.live[key]) {
         [listener.live removeObjectForKey:key];
-        fprintf(stderr, "底座：收到托盘气泡（NIF_INFO），没有打开 Mac 通知\n");
+        if (getenv("KEAINIE_BASE_VERBOSE")) fprintf(stderr, "底座：收到托盘气泡（NIF_INFO），没有打开 Mac 通知\n");
     }
 }
 
 static void submit(NSString *key, UNMutableNotificationContent *content, NSData *png, BOOL realtime) {
     if (!listener.live[key]) return;
     // UNNotificationAttachment 只接文件。授权后才写，名字由系统生成，提交完收走。
-    NSURL *file = nil;
+    void *icon = NULL;
     if (png) {
-        NSURL *url = [[[[K(NSFileManager) defaultManager] temporaryDirectory]
-            URLByAppendingPathComponent:[[K(NSUUID) UUID] UUIDString]] URLByAppendingPathExtension:string("png")];
+        NSString *uuid = [[[K(NSUUID) UUID] UUIDString] stringByReplacingOccurrencesOfString:string("-") withString:string("")];
+        NSString *name = [K(NSString) stringWithFormat:string("keainie-icon-%d-%@.png"), getpid(), uuid];
+        NSURL *url = [[[K(NSFileManager) defaultManager] temporaryDirectory] URLByAppendingPathComponent:name];
         if ([png writeToURL:url options:NSDataWritingWithoutOverwriting error:NULL]) {
-            file = url;
+            icon = keainie_note_icon(url.fileSystemRepresentation);
             UNNotificationAttachment *attachment = [K(UNNotificationAttachment)
                 attachmentWithIdentifier:string("icon") URL:url options:nil error:NULL];
             if (attachment) content.attachments = only(attachment);
@@ -112,7 +118,7 @@ static void submit(NSString *key, UNMutableNotificationContent *content, NSData 
     UNNotificationRequest *request = [K(UNNotificationRequest) requestWithIdentifier:key content:content trigger:nil];
     [center addNotificationRequest:request withCompletionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (file) [[K(NSFileManager) defaultManager] removeItemAtURL:file error:NULL];
+            keainie_finish_icon(icon);
             if (!listener.live[key]) withdraw(key);
             else if (error) skip(key);
             else observe(key, realtime ? 1 : 16, NO);

@@ -81,7 +81,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn change_hotkeys(&self, edit: impl FnOnce(&mut Hotkeys) -> Result<(), u32>) -> Result<(), u32> {
         let update = self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner).change(edit)?;
         if let Some(snapshot) = update {
-            crate::cocoa::hotkey::update(snapshot.revision, snapshot.entries);
+            self.sync_hotkeys(snapshot.revision, snapshot.entries);
             // Carbon 撤完才让别的进程接，否则对方登记时会误以为 Mac 占着。
             // 等主线程期间本进程重新登过的键仍要留着。
             if !snapshot.removed.is_empty() {
@@ -96,6 +96,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         Ok(())
+    }
+
+    // RegisterHotKey 登记的是虚拟键，Carbon 登记的是位置。换布局时重算，旧位置先撤。
+    fn sync_hotkeys(&self, revision: u64, mut entries: Vec<(u32, Hotkey)>) {
+        for (_, h) in &mut entries {
+            let t = self.selected(h.thread).unwrap_or_else(|| self.default_layout());
+            if let Some(pos) = (0..=255u8).find(|&v| u32::from(t.virtual_key(v)) == h.vk) {
+                // ADR 0338：Carbon 要 Mac 的键码，ISO 的两个位置和按下路径反向对换。
+                h.vk = t.mac_position(pos).into();
+            }
+        }
+        crate::cocoa::hotkey::update(revision, entries);
+    }
+
+    pub(super) fn rebind_hotkeys(&self) {
+        let (revision, entries) = {
+            let mut keys = self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner);
+            if keys.entries.is_empty() {
+                return;
+            }
+            keys.revision = keys.revision.wrapping_add(1);
+            (keys.revision, keys.entries.clone())
+        };
+        self.sync_hotkeys(revision, entries);
     }
 
     pub(super) fn release_hotkeys(&self, edit: impl FnOnce(&mut Hotkeys)) {
@@ -184,6 +208,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue.post(message);
         }
         drop(queues);
-        self.notify_queues();
+        self.notify_queue(hit.thread);
     }
 }

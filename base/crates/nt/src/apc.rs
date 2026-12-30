@@ -5,9 +5,11 @@
 //!
 //! 排队的一方先放进去再说「变了」（[`wait::changed_at`]），等的一方先记下代数再看队列（[`wait::generation`]）：不会漏。
 
+use crate::timer::Alarm;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Instant, SystemTime};
 
 use crate::context::{rip_of, rsp_of, RIP, RSP, SIZE};
 use crate::reserve::InUse;
@@ -31,12 +33,71 @@ pub struct Queue {
 #[derive(Debug, Default)]
 struct Waiting {
     /// 带着的是装它的预留（[`crate::reserve`]），拿走时放开
-    calls: VecDeque<(Apc, bool, Option<InUse>)>,
+    calls: VecDeque<(Apc, bool, Option<InUse>, usize)>,
+    timers: Vec<Alarm>,
     /// 线程结束了，不再收
     closed: bool,
 }
 
+impl Waiting {
+    /// 文档「SetWaitableTimer」：同一计时器最多排一个。普通调用进队前也结算，保留先后次序。
+    fn expire(&mut self) {
+        if self.timers.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        self.timers.sort_unstable_by_key(Alarm::due);
+        for alarm in &mut self.timers {
+            if let Some(apc) = alarm.expire(now, wall) {
+                let key = alarm.key();
+                if !self.calls.iter().any(|entry| entry.3 == key) {
+                    self.calls.push_back((apc, false, None, key));
+                }
+            }
+        }
+    }
+}
+
 impl Queue {
+    /// 没设带完成例程的计时器时，仍然只读原来的计数。
+    fn publish(&self, waiting: &Waiting) {
+        self.count.store(if waiting.timers.is_empty() { waiting.calls.len() } else { usize::MAX }, Ordering::Release);
+    }
+
+    pub(crate) fn arm(&self, alarm: Alarm) -> bool {
+        let mut waiting = self.lock();
+        if waiting.closed {
+            return false;
+        }
+        waiting.timers.push(alarm);
+        self.publish(&waiting);
+        true
+    }
+
+    pub(crate) fn withdraw(&self, key: usize) {
+        let mut waiting = self.lock();
+        waiting.timers.retain(|alarm| alarm.key() != key);
+        waiting.calls.retain(|entry| entry.3 != key);
+        self.publish(&waiting);
+    }
+
+    /// 有调用要跑吗，下一回最晚何时醒。只在可警醒的等待里问。
+    #[inline]
+    pub fn check(&self) -> (bool, Option<Instant>) {
+        match self.count.load(Ordering::Acquire) {
+            usize::MAX => self.check_timers(),
+            count => (count != 0, None),
+        }
+    }
+
+    #[cold]
+    fn check_timers(&self) -> (bool, Option<Instant>) {
+        let mut waiting = self.lock();
+        waiting.expire();
+        (!waiting.calls.is_empty(), waiting.timers.iter().filter_map(Alarm::due).min())
+    }
+
     fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -57,8 +118,9 @@ impl Queue {
         if waiting.closed {
             return false;
         }
-        waiting.calls.push_back((apc, data, reserve));
-        self.count.store(waiting.calls.len(), Ordering::Release);
+        waiting.expire();
+        waiting.calls.push_back((apc, data, reserve, 0));
+        self.publish(&waiting);
         drop(waiting);
         wait::changed_at(self.key());
         true
@@ -70,7 +132,12 @@ impl Queue {
         let mut waiting = self.lock();
         waiting.closed = true;
         waiting.calls.clear();
+        let timers = std::mem::take(&mut waiting.timers);
         self.count.store(0, Ordering::Release);
+        drop(waiting);
+        for timer in timers {
+            timer.thread_gone();
+        }
     }
 
     /// 拿走最前面的
@@ -83,13 +150,17 @@ impl Queue {
             return None;
         }
         let mut waiting = self.lock();
-        let first = waiting.calls.pop_front();
-        self.count.store(waiting.calls.len(), Ordering::Release);
-        first.map(|(apc, data, _)| (apc, data))
+        let (apc, data, _, key) = waiting.calls.pop_front()?;
+        if key != 0 {
+            waiting.timers.retain(|timer| timer.key() != key || timer.due().is_some());
+        }
+        self.publish(&waiting);
+        Some((apc, data))
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.count.load(Ordering::Acquire) == 0
+        !self.check().0
     }
 
     /// 睡着时等它变用的记号（[`wait::key_of`]）

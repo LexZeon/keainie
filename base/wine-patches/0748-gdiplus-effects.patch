@@ -1,0 +1,350 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：位图查表和颜色矩阵，支持局部修改、另出新图和绘制
+
+据微软 Bitmap::ApplyEffect、Graphics::DrawImage、ColorLUTParams、
+ColorMatrixEffect 和 Pixel Format Constants。见 docs/research/gdipeffect.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -398,6 +398,7 @@
+ 
+ typedef struct CGpEffect{
+     EffectType type;
++    BOOL has_params;
+     union {
+         BYTE data[1];
+         struct BlurParams blur;
+@@ -413,6 +414,12 @@
+     } params;
+ } CGpEffect;
+ 
++extern GpStatus check_color_effect(const CGpEffect *effect);
++extern BOOL round_color_matrix(const ColorMatrix *matrix, int values[5][5]);
++extern ARGB transform_color(ARGB color, int matrix[5][5]);
++extern void apply_color_effect(const CGpEffect *effect, BYTE *data, INT width, INT height, INT stride,
++        PixelFormat format);
++
+ struct GpImage{
+     IWICBitmapDecoder *decoder;
+     IWICBitmapEncoder *encoder;
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -154,27 +154,87 @@
+     return hr;
+ }
+ 
++/* 微软 Bitmap::ApplyEffect 两个重载：NULL 选整图，返回的选区只含图内部分。
++ * 先裁左右端再做减法，保留输入坐标，避免极端坐标相减溢出。 */
++static GpStatus effect_area(GpBitmap *bitmap, const CGpEffect *effect, const RECT *roi,
++        BOOL auxiliary, GpRect *area)
++{
++    RECT rect;
++    ULONGLONG pitch, row;
++
++    if (!bitmap || bitmap->image.type != ImageTypeBitmap || !effect) return InvalidParameter;
++    if (auxiliary || IsExtendedPixelFormat(bitmap->format)) return NotImplemented;
++    rect.left = rect.top = 0;
++    rect.right = bitmap->width;
++    rect.bottom = bitmap->height;
++    if (roi && !IntersectRect(&rect, &rect, roi)) return InvalidParameter;
++
++    /* BitmapData::Stride 有正负。旧格式转换有的用 INT 算行偏移。 */
++    pitch = bitmap->stride < 0 ? -(LONGLONG)bitmap->stride : bitmap->stride;
++    row = ((ULONGLONG)bitmap->width * PIXELFORMATBPP(bitmap->format) + 7) / 8;
++    if (!row || row > pitch || pitch * (bitmap->height - 1) + row > INT_MAX)
++        return InvalidParameter;
++
++    area->X = rect.left;
++    area->Y = rect.top;
++    area->Width = rect.right - rect.left;
++    area->Height = rect.bottom - rect.top;
++    return check_color_effect(effect);
++}
++
+ GpStatus WINGDIPAPI GdipBitmapApplyEffect(GpBitmap* bitmap, CGpEffect* effect,
+     RECT* roi, BOOL useAuxData, VOID** auxData, INT* auxDataSize)
+ {
+-    FIXME("(%p %p %p %d %p %p): stub\n", bitmap, effect, roi, useAuxData, auxData, auxDataSize);
+-    /*
+-     * Note: According to Jose Roca's GDI+ docs, this function is not
+-     * implemented in Windows's GDI+.
+-     */
+-    return NotImplemented;
++    BitmapData data;
++    GpRect area;
++    GpStatus status;
++
++    status = effect_area(bitmap, effect, roi, useAuxData, &area);
++    if (status != Ok) return status;
++    /* 微软 Pixel Format Constants：先去掉预乘，查表或变换后再按原格式写回。
++     * 索引图怎样选色、低位深怎样量化留待真机。 */
++    if (bitmap->format != PixelFormat24bppRGB && bitmap->format != PixelFormat32bppRGB &&
++        bitmap->format != PixelFormat32bppARGB && bitmap->format != PixelFormat32bppPARGB)
++        return NotImplemented;
++
++    status = GdipBitmapLockBits(bitmap, &area, ImageLockModeRead | ImageLockModeWrite,
++            bitmap->format, &data);
++    if (status != Ok) return status;
++    apply_color_effect(effect, data.Scan0, area.Width, area.Height, data.Stride, data.PixelFormat);
++    return GdipBitmapUnlockBits(bitmap, &data);
+ }
+ 
+ GpStatus WINGDIPAPI GdipBitmapCreateApplyEffect(GpBitmap** inputBitmaps,
+     INT numInputs, CGpEffect* effect, RECT* roi, RECT* outputRect,
+     GpBitmap** outputBitmap, BOOL useAuxData, VOID** auxData, INT* auxDataSize)
+ {
+-    FIXME("(%p %d %p %p %p %p %d %p %p): stub\n", inputBitmaps, numInputs, effect, roi, outputRect, outputBitmap, useAuxData, auxData, auxDataSize);
+-    /*
+-     * Note: According to Jose Roca's GDI+ docs, this function is not
+-     * implemented in Windows's GDI+.
+-     */
+-    return NotImplemented;
++    GpBitmap *src, *dst;
++    BitmapData data;
++    GpRect area;
++    GpStatus status;
++
++    if (!inputBitmaps || numInputs != 1 || !outputBitmap) return InvalidParameter;
++    src = inputBitmaps[0];
++    status = effect_area(src, effect, roi, useAuxData, &area);
++    if (status != Ok) return status;
++
++    /* Bitmap::LockBits 的 UserInputBuf 直接读进新图。成功后才交出图和选区。 */
++    status = GdipCreateBitmapFromScan0(area.Width, area.Height, 0, PixelFormat32bppARGB, NULL, &dst);
++    if (status != Ok) return status;
++    data.Scan0 = dst->bits;
++    data.Stride = dst->stride;
++    status = GdipBitmapLockBits(src, &area, ImageLockModeRead | ImageLockModeUserInputBuf,
++            PixelFormat32bppARGB, &data);
++    if (status == Ok) status = GdipBitmapUnlockBits(src, &data);
++    if (status != Ok)
++    {
++        GdipDisposeImage(&dst->image);
++        return status;
++    }
++    apply_color_effect(effect, dst->bits, area.Width, area.Height, dst->stride, dst->format);
++    if (outputRect) SetRect(outputRect, area.X, area.Y, area.X + area.Width, area.Y + area.Height);
++    *outputBitmap = dst;
++    return Ok;
+ }
+ 
+ static inline void getpixel_1bppIndexed(BYTE *index, const BYTE *row, UINT x)
+@@ -277,6 +337,62 @@
+         *r = (row[x*4+2] > *a) ? 0xff : (row[x*4+2] * scaled_q) >> 16;
+         *g = (row[x*4+1] > *a) ? 0xff : (row[x*4+1] * scaled_q) >> 16;
+         *b = (row[x*4] > *a) ? 0xff : (row[x*4] * scaled_q) >> 16;
++    }
++}
++
++/* 微软 ColorLUTParams：每个通道按原值查自己的表。ColorMatrixEffect 和
++ * ImageAttributes 共用 RGBA 行向量、平移和截色。Scan0 不要求按 DWORD 对齐。 */
++void apply_color_effect(const CGpEffect *effect, BYTE *data, INT width, INT height, INT stride,
++        PixelFormat format)
++{
++    int matrix[5][5], step = format == PixelFormat24bppRGB ? 3 : 4;
++    INT x, y;
++
++    if (effect->type == ColorMatrixEffect && round_color_matrix(&effect->params.matrix, matrix)) return;
++    for (y = 0; y < height; ++y)
++    {
++        BYTE *p = data + (INT_PTR)y * stride;
++        for (x = 0; x < width; ++x, p += step)
++        {
++            BYTE in[4], out[4];
++
++            if (format == PixelFormat32bppPARGB)
++                getpixel_32bppPARGB(&in[2], &in[1], &in[0], &in[3], p, 0);
++            else
++            {
++                memcpy(in, p, 3);
++                in[3] = format == PixelFormat32bppARGB ? p[3] : 255;
++            }
++
++            if (effect->type == ColorLUTEffect)
++            {
++                const struct ColorLUTParams *lut = &effect->params.lut;
++                out[0] = lut->lutB[in[0]];
++                out[1] = lut->lutG[in[1]];
++                out[2] = lut->lutR[in[2]];
++                out[3] = lut->lutA[in[3]];
++            }
++            else
++            {
++                ARGB color;
++                memcpy(&color, in, sizeof(color));
++                color = transform_color(color, matrix);
++                memcpy(out, &color, sizeof(color));
++            }
++
++            if (format == PixelFormat32bppPARGB)
++            {
++                /* 据 PixelFormat32bppPARGB，透明度和颜色都没变的通道已是
++                 * 要写的值，不能让解除预乘再预乘的取整误差改掉它。 */
++                INT c;
++                for (c = 0; c < 3; ++c)
++                    if (in[3] != out[3] || in[c] != out[c])
++                        p[c] = (out[c] * out[3] + 127) / 255;
++                p[3] = out[3];
++            }
++            else
++                memcpy(p, out, format == PixelFormat32bppARGB ? 4 : 3);
++        }
+     }
+ }
+ 
+@@ -6000,6 +6116,7 @@
+     param_size = get_effect_parameter_size(type);
+ 
+     ef = calloc(1, FIELD_OFFSET(CGpEffect, params.data[param_size]));
++    if (!ef) return OutOfMemory;
+     ef->type = type;
+     *effect = ef;
+ 
+@@ -6099,6 +6216,7 @@
+         return InvalidParameter;
+ 
+     memcpy(effect->params.data, params, size);
++    effect->has_params = TRUE;
+ 
+     return Ok;
+ }
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -840,7 +840,7 @@
+     }
+ }
+ 
+-static BOOL round_color_matrix(const ColorMatrix *matrix, int values[5][5])
++BOOL round_color_matrix(const ColorMatrix *matrix, int values[5][5])
+ {
+     /* Convert floating point color matrix to int[5][5], return TRUE if it's an identity */
+     BOOL identity = TRUE;
+@@ -857,7 +857,7 @@
+     return identity;
+ }
+ 
+-static ARGB transform_color(ARGB color, int matrix[5][5])
++ARGB transform_color(ARGB color, int matrix[5][5])
+ {
+     int val[5], res[4];
+     int i, j;
+@@ -883,6 +883,23 @@
+     b = min(max(res[2] / 256, 0), 255);
+ 
+     return (a << 24) | (r << 16) | (g << 8) | b;
++}
++
++/* 微软 ColorLUT::SetParameters 和 ColorMatrixEffect::SetParameters。
++ * 未给参数时不能把零填充的内存当成调用者要求把整张图清空。 */
++GpStatus check_color_effect(const CGpEffect *effect)
++{
++    int i, j;
++
++    if (!effect->has_params) return NotImplemented;
++    if (effect->type == ColorLUTEffect) return Ok;
++    if (effect->type != ColorMatrixEffect) return NotImplemented;
++    /* 共用上面的定点运算。每个结果最多累加五项，每项乘 255。 */
++    for (i = 0; i < 4; ++i)
++        for (j = 0; j < 5; ++j)
++            if (!(fabsf(effect->params.matrix.m[j][i]) <= INT_MAX / (5 * 255 * 256)))
++                return NotImplemented;
++    return Ok;
+ }
+ 
+ static BOOL color_is_gray(ARGB color)
+@@ -3096,6 +3113,11 @@
+     return GdipDrawImagePointRect(graphics, image, x, y,
+                                   0.0, 0.0, (REAL)width, (REAL)height, UnitPixel);
+ }
++
++static GpStatus draw_image_points_rect(GpGraphics *graphics, GpImage *image,
++     GDIPCONST GpPointF *points, INT count, REAL srcx, REAL srcy, REAL srcwidth,
++     REAL srcheight, GpUnit srcUnit, GDIPCONST GpImageAttributes* imageAttributes,
++     DrawImageAbort callback, VOID *callbackData, const CGpEffect *effect);
+ 
+ GpStatus WINGDIPAPI GdipDrawImageFX(GpGraphics *graphics, GpImage *image, GpRectF *src_rect,
+     GpMatrix *transform, CGpEffect *effect, GpImageAttributes *imageattr,
+@@ -3110,8 +3132,12 @@
+     if (!graphics || !image)
+         return InvalidParameter;
+ 
+-    if (effect)
++    if (effect && (image->type != ImageTypeBitmap || is_metafile_graphics(graphics) ||
++            check_color_effect(effect) != Ok))
++    {
+         FIXME("effect not implemented\n");
++        effect = NULL;
++    }
+ 
+     if (!src_rect)
+     {
+@@ -3136,10 +3162,8 @@
+     if (transform)
+         GdipTransformMatrixPoints(transform, points, 3);
+ 
+-    return GdipDrawImagePointsRect(graphics, image, points, 3,
+-                                   src_rect->X, src_rect->Y,
+-                                   src_rect->Width, src_rect->Height,
+-                                   src_unit, imageattr, NULL, NULL);
++    return draw_image_points_rect(graphics, image, points, 3, src_rect->X, src_rect->Y,
++            src_rect->Width, src_rect->Height, src_unit, imageattr, NULL, NULL, effect);
+ }
+ 
+ GpStatus WINGDIPAPI GdipDrawImageI(GpGraphics *graphics, GpImage *image, INT x,
+@@ -3233,6 +3257,15 @@
+      REAL srcheight, GpUnit srcUnit, GDIPCONST GpImageAttributes* imageAttributes,
+      DrawImageAbort callback, VOID * callbackData)
+ {
++    return draw_image_points_rect(graphics, image, points, count, srcx, srcy, srcwidth,
++            srcheight, srcUnit, imageAttributes, callback, callbackData, NULL);
++}
++
++static GpStatus draw_image_points_rect(GpGraphics *graphics, GpImage *image,
++     GDIPCONST GpPointF *points, INT count, REAL srcx, REAL srcy, REAL srcwidth,
++     REAL srcheight, GpUnit srcUnit, GDIPCONST GpImageAttributes* imageAttributes,
++     DrawImageAbort callback, VOID *callbackData, const CGpEffect *effect)
++{
+     GpPointF ptf[4];
+     POINT pti[4];
+     GpStatus stat;
+@@ -3316,7 +3349,7 @@
+             srcx + srcwidth > bitmap->width || srcy + srcheight > bitmap->height)
+             do_resampling = TRUE;
+ 
+-        if (imageAttributes || graphics->alpha_hdc || do_resampling ||
++        if (effect || imageAttributes || graphics->alpha_hdc || do_resampling ||
+             (graphics->image && graphics->image->type == ImageTypeBitmap))
+             use_software = TRUE;
+ 
+@@ -3373,6 +3406,10 @@
+ 
+             TRACE("src_area: %d x %d\n", src_area.Width, src_area.Height);
+ 
++            /* 图像属性按 INT 计算行偏移，先核对整块采样区能否表示。 */
++            if (src_area.Width < 0 || src_area.Height < 0 ||
++                (ULONGLONG)src_area.Width * src_area.Height > INT_MAX / sizeof(ARGB))
++                return OutOfMemory;
+             src_data = calloc(src_area.Width * src_area.Height, sizeof(ARGB));
+             if (!src_data)
+                 return OutOfMemory;
+@@ -3383,7 +3420,7 @@
+             lockeddata.Height = src_area.Height;
+             lockeddata.Stride = src_stride;
+             lockeddata.Scan0 = src_data;
+-            if (!do_resampling && bitmap->format == PixelFormat32bppPARGB)
++            if (!effect && !do_resampling && bitmap->format == PixelFormat32bppPARGB)
+                 lockeddata.PixelFormat = apply_image_attributes(imageAttributes, NULL, 0, 0, 0, ColorAdjustTypeBitmap, bitmap->format);
+             else
+                 lockeddata.PixelFormat = PixelFormat32bppARGB;
+@@ -3400,6 +3437,10 @@
+                 return stat;
+             }
+ 
++            /* 微软 Graphics::DrawImage：先对源图应用效果，再按绘制属性调色。
++             * 只改刚读出的采样区，不改源图，也不用另拷整幅。 */
++            if (effect)
++                apply_color_effect(effect, src_data, src_area.Width, src_area.Height, src_stride, PixelFormat32bppARGB);
+             apply_image_attributes(imageAttributes, src_data,
+                 src_area.Width, src_area.Height,
+                 src_stride, ColorAdjustTypeBitmap, lockeddata.PixelFormat);

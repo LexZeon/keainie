@@ -1,0 +1,212 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Rollback Installation、CreateFileW 和 M10 keep。还原和删除留底前核对内容。
+见 docs/research/msi-backup-content.md（B208）。
+
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -68,6 +68,14 @@
+     FILE_ID_INFORMATION id;
+ };
+ 
++/* 微软 FILE_BASIC_INFO、FILE_STANDARD_INFO。正文一动，ChangeTime 就跟着变，SetFileTime 改不回去。
++ * 只改属性、加减硬链接也会动它，另记这两样来分辨。 */
++struct stamp
++{
++    LARGE_INTEGER size, written, changed;
++    DWORD attrs, links;
++};
++
+ struct written_value
+ {
+     DWORD type, size;
+@@ -84,6 +92,9 @@
+     DWORD number;     /* attributes, or the type of a value */
+     BOOL ini;         /* 已写过配置，data 和 size 记最后一次成功写出的全文 */
+     DWORD size;
++    BOOL digested;
++    BYTE backup_digest[32]; /* 复制前所读的默认流 */
++    struct stamp moved; /* 没有 digested 的：留底是移过去的原件，记移完的样子，不读正文 */
+     FILE_ID_INFORMATION backup_id; /* NOTE_FILE_KEPT：卷号和文件号 */
+     struct destination target; /* 安装写入的目标，和留底分别核对 */
+     BYTE *data;
+@@ -362,14 +373,101 @@
+     return TRUE;
+ }
+ 
+-static HANDLE checked_backup( const struct note *note, DWORD access, DWORD share )
++/* 只为认出有没有人改过，不防伪造。四路各管八字节，每步都可逆，改一处必变。
++ * SHA-256 在 Rosetta 下每秒两百多兆，几个吉的安装包等不起。 */
++static void sum_data( ULONGLONG sum[4], const BYTE *data, DWORD size )
+ {
++    ULONGLONG word[4];
++    unsigned int i;
++
++    while (size)
++    {
++        DWORD len = min( size, sizeof(word) );
++
++        if (len < sizeof(word)) memset( word, 0, sizeof(word) );
++        memcpy( word, data, len );
++        for (i = 0; i < 4; i++)
++        {
++            sum[i] = (sum[i] ^ word[i]) * 0x9e3779b97f4a7c15ull + i + 1;
++            sum[i] = (sum[i] << 31) | (sum[i] >> 33);
++        }
++        data += len;
++        size -= len;
++    }
++}
++
++/* 微软 ReadFile。同号、等长、修改时间没变也可能是另一稿。按最初长度分块读完，读后再查长度。
++ * 还原 ini 要从头读，核对和还原用同一柄。 */
++static BOOL backup_digest( HANDLE file, BYTE digest[32] )
++{
++    LARGE_INTEGER size, after, start = {0};
++    ULONGLONG sum[4] = {0};
++    LONGLONG left;
++    BYTE block[16384];
++    DWORD want, got;
++
++    if (!GetFileSizeEx( file, &size ) || size.QuadPart < 0) return FALSE;
++    sum[0] = size.QuadPart;
++    for (left = size.QuadPart; left; left -= want)
++    {
++        want = min( left, sizeof(block) );
++        if (!ReadFile( file, block, want, &got, NULL ) || got != want) return FALSE;
++        sum_data( sum, block, got );
++    }
++    memcpy( digest, sum, sizeof(sum) );
++    return GetFileSizeEx( file, &after ) && after.QuadPart == size.QuadPart &&
++           SetFilePointerEx( file, start, NULL, FILE_BEGIN );
++}
++
++static HANDLE open_backup( const struct note *note, DWORD access, DWORD share )
++{
+     FILE_ID_INFORMATION id;
+     HANDLE file = open_identified( note->other, access, share, &id );
+ 
+     if (file == INVALID_HANDLE_VALUE || !memcmp( &id, &note->backup_id, sizeof(id) )) return file;
+     CloseHandle( file );
+     SetLastError( ERROR_FILE_NOT_FOUND );
++    return INVALID_HANDLE_VALUE;
++}
++
++static BOOL file_stamp( HANDLE file, struct stamp *stamp )
++{
++    FILE_STANDARD_INFO info;
++    FILE_BASIC_INFO basic;
++
++    if (!GetFileInformationByHandleEx( file, FileStandardInfo, &info, sizeof(info) ) ||
++        !GetFileInformationByHandleEx( file, FileBasicInfo, &basic, sizeof(basic) )) return FALSE;
++    stamp->size = info.EndOfFile;
++    stamp->links = info.NumberOfLinks;
++    stamp->written = basic.LastWriteTime;
++    stamp->changed = basic.ChangeTime;
++    stamp->attrs = basic.FileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
++    return TRUE;
++}
++
++static BOOL same_backup( const struct note *note, HANDLE file )
++{
++    struct stamp stamp;
++    BYTE digest[32];
++
++    if (!note->digested)
++        return file_stamp( file, &stamp ) && stamp.size.QuadPart == note->moved.size.QuadPart &&
++               stamp.written.QuadPart == note->moved.written.QuadPart &&
++               (stamp.changed.QuadPart == note->moved.changed.QuadPart ||
++                stamp.attrs != note->moved.attrs || stamp.links != note->moved.links);
++    return backup_digest( file, digest ) && !memcmp( digest, note->backup_digest, sizeof(digest) );
++}
++
++/* 微软 CreateFileW 的 FILE_SHARE_WRITE。还原、清理和登记重启操作都先查留底。
++ * 核过的句柄关掉前，不允许再从任何硬链接写入。 */
++static HANDLE checked_backup( const struct note *note, DWORD access, DWORD share )
++{
++    HANDLE file = open_backup( note, access | GENERIC_READ, share & ~FILE_SHARE_WRITE );
++
++    if (file == INVALID_HANDLE_VALUE) return file;
++    if (same_backup( note, file )) return file;
++    CloseHandle( file );
++    SetLastError( ERROR_INVALID_DATA );
+     return INVALID_HANDLE_VALUE;
+ }
+ 
+@@ -438,6 +536,7 @@
+     DWORD attrs, error = ERROR_FILE_EXISTS;
+     size_t capacity;
+     BOOL ret = FALSE, in_use, stays = FALSE;
++    HANDLE source;
+ 
+     if (!journal) return TRUE;
+     if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
+@@ -467,12 +566,16 @@
+         SetLastError( ERROR_OUTOFMEMORY );
+         return FALSE;
+     }
+-    remember_path( &note->target, path );
+-    if (!note->target.known)
++    /* 微软 Rollback Installation、CreateFileW 和 M10 keep 第一段。
++     * 同卷改名还是原件，不读正文，安装和卸载大文件才不会多等。要复制的先记原文，读不全就不动原件。
++     * 保留读柄直到改名或复制结束。 */
++    source = open_identified( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &note->target.id );
++    if (source == INVALID_HANDLE_VALUE)
+     {
+         error = GetLastError();
+         goto failed;
+     }
++    note->target.known = TRUE;
+     note->backup_id = note->target.id;
+     if (!number) number = GetTickCount() ^ (GetCurrentProcessId() << 16);
+     for (i = 0; i < 1000; i++)
+@@ -492,23 +595,46 @@
+             if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
+             if (error == ERROR_REQUEST_ABORTED) break;
+         }
++        if (!note->digested && !(note->digested = backup_digest( source, note->backup_digest )))
++        {
++            error = ERROR_READ_FAULT;
++            break;
++        }
+         ret = CopyFileExW( path, note->other, record_destination, &dest, NULL, COPY_FILE_FAIL_IF_EXISTS );
+         if (ret) break;
+         error = GetLastError();
+         if (dest.known || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)) break;
+     }
++    /* 跨卷的移动也是复制，原件的读柄还在，这时记也来得及。 */
++    if (dest.known && !note->digested) note->digested = backup_digest( source, note->backup_digest );
++    CloseHandle( source );
+     if (dest.known) note->backup_id = dest.id;
+     if (!ret)
+     {
+-        /* 微软 CopyFileExW：只认亲手新建的目标，碰到重名换号，别删占名文件。 */
++        /* 微软 CopyFileExW：只清理文件号和内容都对得上的那份。残稿来源不明就留下。 */
+         if (dest.known) discard_backup( note );
+         goto failed;
+     }
+-    if ((copy && !dest.known) || !still_kept( note ))
++    /* 同卷移动仍是原件，只查名字。复制出来的副本在覆盖原件前要读回。 */
++    if (dest.known)
+     {
+-        error = ERROR_FILE_NOT_FOUND;
+-        goto failed;
++        if (!still_kept( note ))
++        {
++            error = ERROR_INVALID_DATA;
++            goto failed;
++        }
+     }
++    else
++    {
++        HANDLE moved;
++        if (copy || (moved = open_backup( note, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE )) == INVALID_HANDLE_VALUE)
++        {
++            error = ERROR_FILE_NOT_FOUND;
++            goto failed;
++        }
++        if (!file_stamp( moved, &note->moved )) WARN( "cannot tell whether %s changes\n", debugstr_w(note->other) );
++        CloseHandle( moved );
++    }
+     note->plain = is_plain( package );
+     note->copied = copy;
+     note->in_use = in_use;

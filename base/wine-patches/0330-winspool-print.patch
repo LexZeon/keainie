@@ -1,0 +1,598 @@
+From: Keainie contributors
+Subject: [PATCH] winspool: 底座按需查 CUPS、提供存成 PDF 和 RAW 作业
+
+依据和实测见 ADR 0334、docs/research/print.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/winspool.rc
++++ b/dlls/winspool.drv/winspool.rc
+@@ -42,6 +42,24 @@
+     PUSHBUTTON "Cancel", IDCANCEL, 199, 27, 40, 14, WS_VISIBLE
+ END
+ 
++/* 微软 DocumentProperties，DM_IN_PROMPT。 */
++101 DIALOG 0, 0, 206, 130
++STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
++CAPTION "Printing Preferences"
++FONT 9, "MS Shell Dlg"
++BEGIN
++    LTEXT "&Paper", -1, 10, 12, 45, 12
++    COMBOBOX 201, 62, 10, 133, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
++    LTEXT "&Copies", -1, 10, 34, 45, 12
++    EDITTEXT 202, 62, 32, 50, 14, ES_NUMBER | WS_TABSTOP
++    AUTOCHECKBOX "&Landscape", 203, 10, 57, 90, 12, WS_TABSTOP
++    AUTOCHECKBOX "C&olor", 204, 106, 57, 90, 12, WS_TABSTOP
++    AUTOCHECKBOX "&Double-sided", 205, 10, 78, 90, 12, WS_TABSTOP
++    AUTOCHECKBOX "&Short edge", 206, 106, 78, 90, 12, WS_TABSTOP
++    DEFPUSHBUTTON "OK", IDOK, 91, 105, 50, 15, WS_TABSTOP
++    PUSHBUTTON "Cancel", IDCANCEL, 145, 105, 50, 15, WS_TABSTOP
++END
++
+ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+ 
+ /* @makedep: generic.ppd */
+--- a/dlls/winspool.drv/Makefile.in
++++ b/dlls/winspool.drv/Makefile.in
+@@ -7,6 +7,7 @@
+ 
+ SOURCES = \
+ 	cups.c \
++	keainie.c \
+ 	info.c \
+ 	winspool.drv.spec \
+ 	winspool.rc \
+--- a/dlls/winspool.drv/wspool.c
++++ b/dlls/winspool.drv/wspool.c
+@@ -109,25 +109,18 @@
+  */
+ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+ {
+-    static HMODULE hWineps;
+-
+     switch (reason)
+     {
+     case DLL_PROCESS_ATTACH:
+-        /* Hack to avoid loading/unloading wineps many times */
+-        hWineps = LoadLibraryA("WINEPS.DRV");
++        /* Keainie（ADR 0334）：不在加载器锁里装驱动或查队列，首次枚举再问底座。 */
+         WINSPOOL_hInstance = instance;
+         DisableThreadLibraryCalls( instance );
+-        if (!__wine_init_unix_call())
+-            UNIX_CALL( process_attach, NULL );
+-        WINSPOOL_LoadSystemPrinters();
+         break;
+ 
+     case DLL_PROCESS_DETACH:
+         if (reserved) break;
+         DeleteCriticalSection(&backend_cs);
+         FreeLibrary(hlocalspl);
+-        if(hWineps) FreeLibrary(hWineps);
+         break;
+     }
+ 
+--- a/dlls/winspool.drv/info.c
++++ b/dlls/winspool.drv/info.c
+@@ -52,6 +52,9 @@
+ #include "wspool.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winspool);
++
++/* Keainie（ADR 0334）：A 版沿用这里的转换，W 版和共用入口在 keainie.c。
++ * 原先走 localspl 的入口改成文件内的 legacy_*，避免改动上游函数内部。 */
+ 
+ /* ############################### */
+ 
+@@ -1749,7 +1752,7 @@
+  *          DeviceCapabilitiesW        [WINSPOOL.@]
+  *
+  */
+-INT WINAPI DeviceCapabilitiesW(LPCWSTR pDevice, LPCWSTR pPort,
++static __attribute__((unused)) INT WINAPI legacy_DeviceCapabilitiesW(LPCWSTR pDevice, LPCWSTR pPort,
+ 			       WORD fwCapability, LPWSTR pOutput,
+ 			       const DEVMODEW *pDevMode)
+ {
+@@ -1829,7 +1832,7 @@
+ /*****************************************************************************
+  *          DocumentPropertiesW (WINSPOOL.@)
+  */
+-LONG WINAPI DocumentPropertiesW(HWND hWnd, HANDLE hPrinter,
++static __attribute__((unused)) LONG WINAPI legacy_DocumentPropertiesW(HWND hWnd, HANDLE hPrinter,
+ 				LPWSTR pDeviceName,
+ 				LPDEVMODEW pDevModeOutput,
+ 				LPDEVMODEW pDevModeInput, DWORD fMode)
+@@ -2035,7 +2038,7 @@
+     return ret;
+ }
+ 
+-BOOL WINAPI OpenPrinter2W(LPWSTR name, HANDLE *printer,
++static __attribute__((unused)) BOOL WINAPI legacy_OpenPrinter2W(LPWSTR name, HANDLE *printer,
+     PRINTER_DEFAULTSW *defaults, PRINTER_OPTIONSW *options)
+ {
+     HKEY key;
+@@ -2342,7 +2345,7 @@
+ /******************************************************************************
+  *    WritePrinter  [WINSPOOL.@]
+  */
+-BOOL WINAPI WritePrinter(HANDLE printer, void *buf, DWORD size, DWORD *written)
++static __attribute__((unused)) BOOL WINAPI legacy_WritePrinter(HANDLE printer, void *buf, DWORD size, DWORD *written)
+ {
+     HANDLE handle = get_backend_handle(printer);
+ 
+@@ -2778,7 +2781,7 @@
+ /*****************************************************************************
+  *          ClosePrinter  [WINSPOOL.@]
+  */
+-BOOL WINAPI ClosePrinter(HANDLE hPrinter)
++static __attribute__((unused)) BOOL WINAPI legacy_ClosePrinter(HANDLE hPrinter)
+ {
+     UINT_PTR i = (UINT_PTR)hPrinter;
+     opened_printer_t *printer = NULL;
+@@ -3109,7 +3112,7 @@
+ /*****************************************************************************
+  *          EndDocPrinter  [WINSPOOL.@]
+  */
+-BOOL WINAPI EndDocPrinter(HANDLE printer)
++static __attribute__((unused)) BOOL WINAPI legacy_EndDocPrinter(HANDLE printer)
+ {
+     HANDLE handle = get_backend_handle(printer);
+ 
+@@ -3127,7 +3130,7 @@
+ /*****************************************************************************
+  *          EndPagePrinter  [WINSPOOL.@]
+  */
+-BOOL WINAPI EndPagePrinter(HANDLE hPrinter)
++static __attribute__((unused)) BOOL WINAPI legacy_EndPagePrinter(HANDLE hPrinter)
+ {
+     FIXME("(%p): stub\n", hPrinter);
+     return TRUE;
+@@ -3176,7 +3179,7 @@
+ /*****************************************************************************
+  *          StartDocPrinterW  [WINSPOOL.@]
+  */
+-DWORD WINAPI StartDocPrinterW(HANDLE printer, DWORD level, BYTE *doc_info)
++static __attribute__((unused)) DWORD WINAPI legacy_StartDocPrinterW(HANDLE printer, DWORD level, BYTE *doc_info)
+ {
+     HANDLE handle = get_backend_handle(printer);
+     DOC_INFO_1W *info = (DOC_INFO_1W *)doc_info;
+@@ -3197,7 +3200,7 @@
+ /*****************************************************************************
+  *          StartPagePrinter  [WINSPOOL.@]
+  */
+-BOOL WINAPI StartPagePrinter(HANDLE hPrinter)
++static __attribute__((unused)) BOOL WINAPI legacy_StartPagePrinter(HANDLE hPrinter)
+ {
+     FIXME("(%p): stub\n", hPrinter);
+     return TRUE;
+@@ -3299,7 +3302,7 @@
+ /*****************************************************************************
+  *          ResetPrinterW  [WINSPOOL.@]
+  */
+-BOOL WINAPI ResetPrinterW(HANDLE printer, PRINTER_DEFAULTSW *def)
++static __attribute__((unused)) BOOL WINAPI legacy_ResetPrinterW(HANDLE printer, PRINTER_DEFAULTSW *def)
+ {
+     HANDLE handle  = get_backend_handle(printer);
+ 
+@@ -3843,7 +3846,7 @@
+ /*****************************************************************************
+  *          GetPrinterW  [WINSPOOL.@]
+  */
+-BOOL WINAPI GetPrinterW(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter,
++static __attribute__((unused)) BOOL WINAPI legacy_GetPrinterW(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter,
+ 			DWORD cbBuf, LPDWORD pcbNeeded)
+ {
+     DWORD size, needed = 0, err;
+@@ -4236,7 +4239,7 @@
+  *    - In a regular Wine installation, no registry settings for printers
+  *      exist, which makes this function return an empty list.
+  */
+-BOOL  WINAPI EnumPrintersW(
++static __attribute__((unused)) BOOL  WINAPI legacy_EnumPrintersW(
+ 		DWORD dwType,        /* [in] Types of print objects to enumerate */
+                 LPWSTR lpszName,     /* [in] name of objects to enumerate */
+ 	        DWORD dwLevel,       /* [in] type of printer info structure */
+@@ -4545,7 +4548,7 @@
+ /*****************************************************************************
+  *          GetPrinterDriverW  [WINSPOOL.@]
+  */
+-BOOL WINAPI GetPrinterDriverW(HANDLE hPrinter, LPWSTR pEnvironment,
++static __attribute__((unused)) BOOL WINAPI legacy_GetPrinterDriverW(HANDLE hPrinter, LPWSTR pEnvironment,
+                                   DWORD Level, LPBYTE pDriverInfo,
+                                   DWORD cbBuf, LPDWORD pcbNeeded)
+ {
+@@ -5317,7 +5320,7 @@
+  *	This function must read the value from data 'device' of key
+  *	HCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows
+  */
+-BOOL WINAPI GetDefaultPrinterW(LPWSTR name, LPDWORD namesize)
++static __attribute__((unused)) BOOL WINAPI legacy_GetDefaultPrinterW(LPWSTR name, LPDWORD namesize)
+ {
+     BOOL  retval = TRUE;
+     DWORD insize, len;
+@@ -6054,7 +6057,7 @@
+ /******************************************************************************
+  *      AbortPrinter (WINSPOOL.@)
+  */
+-BOOL WINAPI AbortPrinter(HANDLE printer)
++static __attribute__((unused)) BOOL WINAPI legacy_AbortPrinter(HANDLE printer)
+ {
+     HANDLE handle = get_backend_handle(printer);
+ 
+@@ -7568,7 +7571,7 @@
+  *
+  * The caller should free the returned string from the process heap.
+  */
+-LPWSTR WINAPI StartDocDlgW( HANDLE hPrinter, DOCINFOW *doc )
++static __attribute__((unused)) LPWSTR WINAPI legacy_StartDocDlgW( HANDLE hPrinter, DOCINFOW *doc )
+ {
+     PRINTER_INFO_5W *pi5;
+     LPWSTR ret = NULL;
+--- a/dlls/winspool.drv/winspool.drv.spec
++++ b/dlls/winspool.drv/winspool.drv.spec
+@@ -187,3 +187,5 @@
+ @ stub WaitForPrinterChange
+ @ stdcall WritePrinter(long ptr long ptr)
+ @ stdcall XcvDataW(long wstr ptr long ptr long ptr ptr)
++
++@ cdecl wine_driver_open_dc(wstr ptr wstr)
+--- /dev/null
++++ b/dlls/winspool.drv/keainie.c
+@@ -0,0 +1,359 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软「Print Spooler API」「Printer Information Structures」「DeviceCapabilities」。
++ * 接口见底座 print.rs。句柄是进程内的号，不把指针交给另一边保管。 */
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include "windef.h"
++#include "winbase.h"
++#include "winerror.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "winspool.h"
++
++#define PRINT_HANDLE 0x4b505246
++#define PTR(p) ((ULONG_PTR)(p))
++enum operation { COUNT, NAME, MODE, PAPER, OPEN, INDEX, CLOSE, START, WRITE, END, CANCEL, PAGE, RESET };
++static DWORD call(enum operation op, ULONG_PTR key, ULONG_PTR x, ULONG_PTR y, ULONG_PTR z)
++{
++    ULONGLONG args[6] = {key,x,y,z};
++    DWORD (WINAPI *dispatch)(ULONGLONG,UINT,void *);
++    dispatch = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_call");
++    return dispatch ? dispatch(PRINT_HANDLE,op,args) : 0;
++}
++
++static BOOL error_code(DWORD code)
++{
++    SetLastError(code);
++    return FALSE;
++}
++
++static int lookup(const WCHAR *device)
++{
++    WCHAR name[256];
++    DWORD n = call(COUNT,0,0,0,0), k;
++    if (device) for (k=0;k<n;k++)
++        if (call(NAME,k,PTR(name),0,0) && !lstrcmpiW(name,device)) return k;
++    SetLastError(ERROR_INVALID_PRINTER_NAME);
++    return -1;
++}
++
++BOOL WINAPI GetDefaultPrinterW(WCHAR *out, DWORD *size)
++{
++    WCHAR name[256];
++    DWORD n = call(COUNT,0,0,0,0), k, len, given;
++    if (!size) return error_code(ERROR_INVALID_PARAMETER);
++    for (k=0;k<n;k++)
++    {
++        if (call(NAME,k,PTR(name),0,0)!=2) continue;
++        given=*size;
++        *size=len=lstrlenW(name)+1;
++        if (!out || given<len) return error_code(ERROR_INSUFFICIENT_BUFFER);
++        memcpy(out,name,len*sizeof(WCHAR));
++        return TRUE;
++    }
++    return error_code(ERROR_FILE_NOT_FOUND);
++}
++
++BOOL WINAPI OpenPrinter2W(WCHAR *name, HANDLE *out, PRINTER_DEFAULTSW *def, PRINTER_OPTIONSW *opts)
++{
++    int k;
++    if (!out) return error_code(ERROR_INVALID_PARAMETER);
++    *out=NULL;
++    if ((k=lookup(name))<0) return FALSE;
++    *out=(HANDLE)(ULONG_PTR)call(OPEN,k,def?PTR(def->pDevMode):0,0,0);
++    return *out!=NULL;
++}
++
++BOOL WINAPI ClosePrinter(HANDLE h)
++{
++    return call(CLOSE,PTR(h),0,0,0) || error_code(ERROR_INVALID_HANDLE);
++}
++
++BOOL WINAPI ResetPrinterW(HANDLE h, PRINTER_DEFAULTSW *def)
++{
++    return call(RESET,PTR(h),def?PTR(def->pDevMode):0,0,0) || error_code(ERROR_INVALID_HANDLE);
++}
++
++/* 微软 DocumentProperties、DialogBoxParam。对话框改一份临时的 DEVMODE，点取消不碰调用者的缓冲区。
++ * 纸的编号可能是队列自己定的，放在组合框每行的数据里。 */
++struct settings { int index; DEVMODEW mode; };
++struct medium { WCHAR name[64]; WORD id, width, height; };
++static INT_PTR CALLBACK properties(HWND window, UINT msg, WPARAM wp, LPARAM lp)
++{
++    struct settings *s=(struct settings *)GetWindowLongPtrW(window,DWLP_USER);
++    DEVMODEW *d;
++    if (msg==WM_INITDIALOG)
++    {
++        struct medium paper;
++        DWORD j,count;
++        LRESULT row;
++        s=(struct settings *)lp;
++        d=&s->mode;
++        SetWindowLongPtrW(window,DWLP_USER,lp);
++        count=call(PAPER,s->index,0,0,0);
++        for (j=0;j<count;j++)
++        {
++            if (!call(PAPER,s->index,j,PTR(&paper),0)) continue;
++            row=SendDlgItemMessageW(window,201,CB_ADDSTRING,0,(LPARAM)paper.name);
++            if (row<0) continue;
++            SendDlgItemMessageW(window,201,CB_SETITEMDATA,row,paper.id);
++            if (d->dmPaperSize==paper.id) SendDlgItemMessageW(window,201,CB_SETCURSEL,row,0);
++        }
++        SetDlgItemInt(window,202,d->dmCopies,FALSE);
++        CheckDlgButton(window,203,d->dmOrientation==DMORIENT_LANDSCAPE);
++        CheckDlgButton(window,204,d->dmColor==DMCOLOR_COLOR);
++        CheckDlgButton(window,205,d->dmDuplex!=DMDUP_SIMPLEX);
++        CheckDlgButton(window,206,d->dmDuplex==DMDUP_HORIZONTAL);
++        EnableWindow(GetDlgItem(window,204),!!(d->dmFields&DM_COLOR));
++        EnableWindow(GetDlgItem(window,205),!!(d->dmFields&DM_DUPLEX));
++        EnableWindow(GetDlgItem(window,206),d->dmDuplex!=DMDUP_SIMPLEX);
++        return TRUE;
++    }
++    if (msg!=WM_COMMAND || !s) return FALSE;
++    switch (LOWORD(wp))
++    {
++    case 205:
++        EnableWindow(GetDlgItem(window,206),IsDlgButtonChecked(window,205));
++        return TRUE;
++    case IDOK:
++    {
++        BOOL ok;
++        UINT copies=GetDlgItemInt(window,202,&ok,FALSE);
++        LRESULT row=SendDlgItemMessageW(window,201,CB_GETCURSEL,0,0);
++        if (!ok || copies<1 || copies>32767 || row<0) return TRUE;
++        d=&s->mode;
++        d->dmPaperSize=SendDlgItemMessageW(window,201,CB_GETITEMDATA,row,0);
++        d->dmCopies=copies;
++        d->dmOrientation=IsDlgButtonChecked(window,203)?DMORIENT_LANDSCAPE:DMORIENT_PORTRAIT;
++        d->dmColor=IsDlgButtonChecked(window,204)?DMCOLOR_COLOR:DMCOLOR_MONOCHROME;
++        d->dmDuplex=!IsDlgButtonChecked(window,205)?DMDUP_SIMPLEX:
++                    IsDlgButtonChecked(window,206)?DMDUP_HORIZONTAL:DMDUP_VERTICAL;
++        EndDialog(window,IDOK);
++        return TRUE;
++    }
++    case IDCANCEL: EndDialog(window,IDCANCEL); return TRUE;
++    }
++    return FALSE;
++}
++
++LONG WINAPI DocumentPropertiesW(HWND hwnd, HANDLE h, WCHAR *name, DEVMODEW *out, DEVMODEW *in, DWORD flags)
++{
++    int k=h?(int)call(INDEX,PTR(h),0,0,0)-1:lookup(name);
++    if (k<0) return -1;
++    if (!flags) return sizeof(DEVMODEW);
++    if ((flags & DM_OUT_BUFFER) && !out) return -1;
++    if (flags & DM_IN_PROMPT)
++    {
++        struct settings s;
++        INT_PTR answer;
++        s.index=k;
++        if (!call(MODE,k,(flags&DM_IN_BUFFER)?PTR(in):0,PTR(&s.mode),0)) return -1;
++        answer=DialogBoxParamW(GetModuleHandleW(L"winspool.drv"),MAKEINTRESOURCEW(101),hwnd,properties,(LPARAM)&s);
++        if (answer!=IDOK) return answer==IDCANCEL?IDCANCEL:-1;
++        return call(MODE,k,PTR(&s.mode),(flags&DM_OUT_BUFFER)?PTR(out):0,0)?IDOK:-1;
++    }
++    return call(MODE,k,(flags&DM_IN_BUFFER)?PTR(in):0,(flags&DM_OUT_BUFFER)?PTR(out):0,0)?IDOK:-1;
++}
++
++INT WINAPI DeviceCapabilitiesW(const WCHAR *name, const WCHAR *port, WORD cap, WCHAR *out, const DEVMODEW *in)
++{
++    struct medium paper;
++    DEVMODEW dm;
++    int k=lookup(name);
++    DWORD j, count, supported;
++    if (k<0 || !(supported=call(MODE,k,PTR(in),PTR(&dm),0))) return -1;
++    switch (cap)
++    {
++    case DC_FIELDS: return dm.dmFields;
++    case DC_SIZE: return dm.dmSize;
++    case DC_EXTRA: return dm.dmDriverExtra;
++    case DC_VERSION: return dm.dmSpecVersion;
++    case DC_DRIVER: return dm.dmDriverVersion;
++    case DC_DUPLEX: return !!(supported&2);
++    case DC_COLORDEVICE: return !!(supported&4);
++    case DC_COPIES: return 32767;
++    case DC_ORIENTATION: return 90;
++    case DC_BINS: if (out) *(WORD *)out=DMBIN_AUTO; return 1;
++    case DC_BINNAMES: if (out) lstrcpynW(out,L"Auto",24); return 1;
++    case DC_ENUMRESOLUTIONS:
++        if (out) { ((LONG *)out)[0]=dm.dmPrintQuality; ((LONG *)out)[1]=dm.dmYResolution; }
++        return 1;
++    case DC_PAPERS: case DC_PAPERNAMES: case DC_PAPERSIZE:
++        count=call(PAPER,k,0,0,0);
++        if (out) for (j=0;j<count;j++)
++        {
++            if (!call(PAPER,k,j,PTR(&paper),0)) return -1;
++            if (cap==DC_PAPERS) ((WORD *)out)[j]=paper.id;
++            else if (cap==DC_PAPERNAMES) memcpy(out+64*j,paper.name,sizeof(paper.name));
++            else { ((POINT *)out)[j].x=paper.width; ((POINT *)out)[j].y=paper.height; }
++        }
++        return count;
++    default: return -1;
++    }
++}
++
++/* 微软 EnumPrinters、GetPrinter：指针都在调用者的缓冲区里，前面是连续的结构，后面是各自的字符串和 DEVMODE。 */
++struct strings
++{
++    WCHAR name[256], description[256], port[16], driver[32], processor[16], type[8], empty[2];
++    DEVMODEW mode;
++};
++static BOOL printers(DWORD first,DWORD count,DWORD level,BYTE *out,DWORD len,DWORD *needed,DWORD *returned)
++{
++    static const DWORD stride[]={0,sizeof(PRINTER_INFO_1W),sizeof(PRINTER_INFO_2W),0,
++        sizeof(PRINTER_INFO_4W),sizeof(PRINTER_INFO_5W),sizeof(PRINTER_INFO_6),0,
++        sizeof(PRINTER_INFO_8W),sizeof(PRINTER_INFO_9W)};
++    DWORD k,attr=PRINTER_ATTRIBUTE_LOCAL;
++    struct strings *s;
++    if (!needed || !returned) return error_code(ERROR_INVALID_PARAMETER);
++    *needed=*returned=0;
++    if (level>=sizeof(stride)/sizeof(stride[0]) || !stride[level]) return error_code(ERROR_INVALID_LEVEL);
++    if (!count) return TRUE;
++    if (count>MAXDWORD/(stride[level]+sizeof(*s))) return error_code(ERROR_NOT_ENOUGH_MEMORY);
++    *needed=count*(stride[level]+sizeof(*s));
++    if (!out || len<*needed) return error_code(ERROR_INSUFFICIENT_BUFFER);
++    memset(out,0,*needed);
++    s=(struct strings *)(out+count*stride[level]);
++    for (k=first;k<first+count;k++,s++,out+=stride[level])
++    {
++        if (!call(NAME,k,PTR(s->name),0,0)) return FALSE;
++        if ((level==2 || level>=8) && !call(MODE,k,0,PTR(&s->mode),0)) return FALSE;
++        lstrcpyW(s->description,s->name);
++        lstrcpyW(s->port,k?L"CUPS:":L"PORTPROMPT:");
++        lstrcpyW(s->driver,L"winspool.drv");
++        lstrcpyW(s->processor,L"winprint");
++        lstrcpyW(s->type,L"RAW");
++        switch (level)
++        {
++        case 1:
++            ((PRINTER_INFO_1W *)out)->pName=s->name;
++            ((PRINTER_INFO_1W *)out)->pDescription=s->description;
++            ((PRINTER_INFO_1W *)out)->pComment=s->empty;
++            break;
++        case 2:{
++            PRINTER_INFO_2W *p=(PRINTER_INFO_2W *)out;
++            p->pPrinterName=s->name;
++            p->pDriverName=s->driver;
++            p->pPortName=s->port;
++            p->pPrintProcessor=s->processor;
++            p->pDatatype=s->type;
++            p->pComment=p->pLocation=s->empty;
++            p->pDevMode=&s->mode;
++            p->Attributes=attr;
++            p->Priority=p->DefaultPriority=1;
++            break;
++        }
++        case 4:
++            ((PRINTER_INFO_4W *)out)->pPrinterName=s->name;
++            ((PRINTER_INFO_4W *)out)->Attributes=attr;
++            break;
++        case 5:
++            ((PRINTER_INFO_5W *)out)->pPrinterName=s->name;
++            ((PRINTER_INFO_5W *)out)->pPortName=s->port;
++            ((PRINTER_INFO_5W *)out)->Attributes=attr;
++            break;
++        case 8: case 9: ((PRINTER_INFO_8W *)out)->pDevMode=&s->mode; break;
++        }
++    }
++    *returned=count;
++    return TRUE;
++}
++
++BOOL WINAPI EnumPrintersW(DWORD flags,WCHAR *name,DWORD level,BYTE *out,DWORD len,DWORD *needed,DWORD *returned)
++{
++    DWORD count=(flags&PRINTER_ENUM_LOCAL)?call(COUNT,0,0,0,0):0;
++    if (level!=1 && level!=2 && level!=4 && level!=5) return error_code(ERROR_INVALID_LEVEL);
++    return printers(0,count,level,out,len,needed,returned);
++}
++
++BOOL WINAPI GetPrinterW(HANDLE h,DWORD level,BYTE *out,DWORD len,DWORD *needed)
++{
++    DWORD k=call(INDEX,PTR(h),0,0,0), n;
++    if (!k) return error_code(ERROR_INVALID_HANDLE);
++    return printers(k-1,1,level,out,len,needed,&n);
++}
++
++BOOL WINAPI GetPrinterDriverW(HANDLE h,WCHAR *env,DWORD level,BYTE *out,DWORD len,DWORD *needed)
++{
++    struct driver { DRIVER_INFO_3W info; WCHAR name[32],path[32],arch[32],config[32],data[32],type[8]; } *p;
++    if (!call(INDEX,PTR(h),0,0,0)) return error_code(ERROR_INVALID_HANDLE);
++    if (!needed) return error_code(ERROR_INVALID_PARAMETER);
++    if (!level || level>3) return error_code(ERROR_INVALID_LEVEL);
++    *needed=sizeof(*p);
++    if (!out || len<*needed) return error_code(ERROR_INSUFFICIENT_BUFFER);
++    p=(struct driver *)out;
++    memset(p,0,sizeof(*p));
++    lstrcpyW(p->name,L"winspool.drv");
++    if (level==1) { ((DRIVER_INFO_1W *)out)->pName=p->name; return TRUE; }
++    p->info.cVersion=3;
++    p->info.pName=p->name;
++    p->info.pEnvironment=lstrcpyW(p->arch,sizeof(void *)==8?L"Windows x64":L"Windows NT x86");
++    p->info.pDriverPath=lstrcpyW(p->path,p->name);
++    p->info.pConfigFile=lstrcpyW(p->config,p->name);
++    p->info.pDataFile=lstrcpyW(p->data,p->name);
++    if (level==3) p->info.pDefaultDataType=lstrcpyW(p->type,L"RAW");
++    return TRUE;
++}
++
++/* Wine gdi32 的驱动入口。设备名只在本进程里查，底座拿序号和 DEVMODE 算纸的大小。 */
++HDC CDECL wine_driver_open_dc(const WCHAR *name,const DEVMODEW *dm,const WCHAR *output)
++{
++    HDC (WINAPI *create)(void *,const DEVMODEW *,void *,ULONG,BOOL,HANDLE,void *,void *);
++    int k=lookup(name);
++    create=(void *)GetProcAddress(GetModuleHandleW(L"win32u.dll"),"NtGdiOpenDCW");
++    if (k<0 || !create) return NULL;
++    return create(NULL,dm,NULL,PRINT_HANDLE,FALSE,(HANDLE)(ULONG_PTR)k,NULL,NULL);
++}
++
++/* 保存位置在 StartDocPrinterW 里一次决定。取消时不能再退到别的驱动。 */
++WCHAR * WINAPI StartDocDlgW(HANDLE h,DOCINFOW *doc) { return NULL; }
++
++DWORD WINAPI StartDocPrinterW(HANDLE h,DWORD level,BYTE *data)
++{
++    DOC_INFO_1W *info=(DOC_INFO_1W *)data;
++    const WCHAR *path;
++    WCHAR *full=NULL;
++    DWORD raw, len=0, id, saved=GetLastError();
++    if (level!=1 || !info) return error_code(ERROR_INVALID_PARAMETER);
++    raw=!info->pDatatype || !lstrcmpiW(info->pDatatype,L"RAW");
++    if (!raw && lstrcmpiW(info->pDatatype,L"NT EMF 1.003")) return error_code(ERROR_INVALID_DATATYPE);
++    path=info->pOutputFile;
++    if (path && (!*path || !lstrcmpiW(path,L"CUPS:") || !lstrcmpiW(path,L"PORTPROMPT:"))) path=NULL;
++    if (path && !lstrcmpiW(path,L"FILE:"))
++    {
++        if (raw) return error_code(ERROR_NOT_SUPPORTED);
++        raw=2;
++        path=NULL;
++    }
++    if (path)
++    {
++        DWORD size=GetFullPathNameW(path,0,NULL,NULL);
++        if (!size || size>32768 || !(full=malloc(size*sizeof(WCHAR)))) return error_code(ERROR_INVALID_NAME);
++        len=GetFullPathNameW(path,size,full,NULL);
++        if (!len || len>=size || (GetFileAttributesW(full)!=INVALID_FILE_ATTRIBUTES &&
++            (GetFileAttributesW(full)&FILE_ATTRIBUTE_DIRECTORY)))
++        {
++            free(full);
++            return error_code(ERROR_INVALID_NAME);
++        }
++    }
++    id=call(START,PTR(h),raw,PTR(full),len);
++    free(full);
++    if (id==MAXDWORD) return error_code(ERROR_CANCELLED);
++    if (id) SetLastError(saved);
++    return id;
++}
++
++BOOL WINAPI WritePrinter(HANDLE h,void *data,DWORD len,DWORD *written)
++{
++    if (!written) return error_code(ERROR_INVALID_PARAMETER);
++    *written=0;
++    if (!call(WRITE,PTR(h),PTR(data),len,0)) return FALSE;
++    *written=len;
++    return TRUE;
++}
++BOOL WINAPI StartPagePrinter(HANDLE h) { return call(PAGE,PTR(h),1,0,0); }
++BOOL WINAPI EndPagePrinter(HANDLE h) { return call(PAGE,PTR(h),0,0,0); }
++BOOL WINAPI EndDocPrinter(HANDLE h) { return call(END,PTR(h),0,0,0); }
++BOOL WINAPI AbortPrinter(HANDLE h) { return call(CANCEL,PTR(h),0,0,0); }

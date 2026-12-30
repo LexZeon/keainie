@@ -1,0 +1,66 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 UrlFixupW，题 stuburl.c，支持原地和另给缓冲区（B209）。
+
+--- a/dlls/kernelbase/path.c
++++ b/dlls/kernelbase/path.c
+@@ -4420,18 +4420,48 @@
+ 
+ HRESULT WINAPI UrlFixupW(const WCHAR *url, WCHAR *translatedUrl, DWORD maxChars)
+ {
+-    DWORD srcLen;
+-
+-    FIXME("%s, %p, %ld stub\n", wine_dbgstr_w(url), translatedUrl, maxChars);
+-
+-    if (!url)
+-        return E_FAIL;
+-
+-    srcLen = lstrlenW(url) + 1;
+-
+-    /* For now just copy the URL directly */
+-    lstrcpynW(translatedUrl, url, (maxChars < srcLen) ? maxChars : srcLen);
+-
++    /* 微软 UrlFixupW 的纠错例子和 URL_SCHEME。按第一个字母优先，htp 取 http。
++     * 只改协议名和它的分隔符，不解释后面的路径、查询或片段。 */
++    PARSEDURLW parsed = {sizeof(parsed)};
++    const WCHAR *prefix = NULL, *suffix;
++    size_t length, start, end;
++    DWORD scheme;
++
++    if (!url || !translatedUrl || !maxChars) return E_INVALIDARG;
++    length = wcsnlen(url, INTERNET_MAX_PATH_LENGTH);
++    if (length == INTERNET_MAX_PATH_LENGTH) return E_INVALIDARG;
++    if (ParseURLW(url, &parsed) != S_OK) return S_FALSE;
++    scheme = parsed.nScheme;
++    suffix = parsed.pszSuffix;
++    if (scheme == URL_SCHEME_UNKNOWN)
++    {
++        if (!wcsnicmp(url, L"htp:", 4) || !wcsnicmp(url, L"htttp:", 6) || !wcsnicmp(url, L"htpp:", 5))
++            scheme = URL_SCHEME_HTTP;
++        else if (!wcsnicmp(url, L"mail:", 5))
++            prefix = L"mailto:";
++        else
++            return S_FALSE;
++    }
++    if (scheme == URL_SCHEME_HTTP || scheme == URL_SCHEME_HTTPS)
++    {
++        if (parsed.nScheme == URL_SCHEME_UNKNOWN || suffix[0] != '/' || suffix[1] != '/')
++        {
++            prefix = scheme == URL_SCHEME_HTTP ? L"http://" : L"https://";
++            if (*suffix == '/' || *suffix == '\\') ++suffix;
++            if (*suffix == '/' || *suffix == '\\') ++suffix;
++        }
++    }
++    if (!prefix)
++    {
++        if (length >= maxChars) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++        if (translatedUrl != url) memcpy(translatedUrl, url, (length + 1) * sizeof(WCHAR));
++        return S_OK;
++    }
++    start = wcslen(prefix);
++    end = wcslen(suffix) + 1;
++    if (start + end > maxChars) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    memmove(translatedUrl + start, suffix, end * sizeof(WCHAR));
++    memcpy(translatedUrl, prefix, start * sizeof(WCHAR));
+     return S_OK;
+ }
+ 

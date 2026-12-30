@@ -1,0 +1,58 @@
+From: Keainie contributors
+Subject: [PATCH] prntvpt：票据转回设备设置时按驱动能力合并
+
+依据：真 Windows tools/nt-answers/print2d 两卷、print/windows-2025.tsv 和微软 DocumentPropertiesW。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/prntvpt/schema.c
++++ b/dlls/prntvpt/schema.c
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * 微软 Print Schema Framework、Print Schema Keywords、XmlLite、DEVMODEW。
+- * 默认值直接问 DocumentPropertiesW。转换保留请求值，交给设备时才合并设备限制。 */
++ * 默认值直接问 DocumentPropertiesW。从票据转回时也用驱动的合并结果。 */
+ #define COBJMACROS
+ #include <stdarg.h>
+ #include <stdio.h>
+@@ -192,30 +192,23 @@
+ HRESULT WINAPI PTConvertPrintTicketToDevMode(HPTPROVIDER h,IStream *s,EDefaultDevmodeType type,
+         EPrintTicketScope scope,ULONG *size,DEVMODEW **out,BSTR *error)
+ {
+-    DEVMODEW dm, *copy;
++    struct prn_provider *p=(struct prn_provider *)h;
++    DEVMODEW dm, actual, *copy;
+     HRESULT hr;
+     DWORD fields=0;
+     if (error) *error=NULL;
+     if (!size || !out || !s || (UINT)scope>2 || (UINT)type>1) return E_INVALIDARG;
+     *out=NULL; *size=0;
+-    if (FAILED(hr=defaults(h,&dm)) || FAILED(hr=read_ticket(s,scope,&dm,&fields))) return hr;
+-    if (fields & DM_PAPERSIZE)
+-    {
+-        struct media m;
+-        int j;
+-        if (FAILED(hr=media_table(h,&m))) return hr;
+-        for (j=0;j<m.count;++j) if (m.ids[j]==dm.dmPaperSize)
+-        {
+-            dm.dmPaperWidth=m.sizes[j].x;
+-            dm.dmPaperLength=m.sizes[j].y;
+-            break;
+-        }
+-        free(m.ids);
+-        dm.dmFields &= ~DM_FORMNAME;
+-        dm.dmFormName[0]=0;
+-    }
++    if (FAILED(hr=defaults(h,&dm))) return hr;
++    /* 真 Windows print2d/badPT：只有这个转换入口把坏票据报成 8007000e。 */
++    hr=read_ticket(s,scope,&dm,&fields);
++    if (hr==BAD) return E_OUTOFMEMORY;
++    if (FAILED(hr)) return hr;
++    /* print2d/mode 与 print/merged 一致。DC_COLORDEVICE 只说明能印彩色，
++     * 不能据此推断能切换黑白。由 DocumentPropertiesW 按同一份设备能力合并。 */
++    if (DocumentPropertiesW(NULL,p->hprn,p->name,&actual,&dm,DM_IN_BUFFER|DM_OUT_BUFFER)!=1) return E_FAIL;
+     if (!(copy=malloc(sizeof(dm)))) return E_OUTOFMEMORY;
+-    *copy=dm; *size=sizeof(dm); *out=copy;
++    *copy=actual; *size=sizeof(dm); *out=copy;
+     return S_OK;
+ }
+ 

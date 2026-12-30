@@ -175,6 +175,8 @@ pub(super) unsafe extern "C" fn create_swapchain(client: usize, info: &Swap, _: 
     let extent = info.extent.map(|side| side.max(1));
     if cocoa::headless() {
         cocoa::offscreen::size_for_vulkan(s.view, extent)
+    } else {
+        cocoa::swap_size(s.view, extent);
     }
     let arg = Swap { surface: s.obj.host, old: host(info.old), extent, ..*info };
     let mut raw = 0;

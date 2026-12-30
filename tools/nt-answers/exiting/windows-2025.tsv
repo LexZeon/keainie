@@ -1,0 +1,38 @@
+Exiting/nothing	reserved=0
+Exiting/nothing	got=0
+Exiting/nothing	wait=0 code=30
+Exiting/srw	reserved=0
+Exiting/srw	wait=0 code=30
+Exiting/srw_shared	reserved=0
+Exiting/srw_shared	wait=0 code=30
+Exiting/critical_section	reserved=0
+Exiting/critical_section	wait=0 code=30
+Exiting/wait_on_address	reserved=0
+Exiting/wait_on_address	wait=258 code=99
+Exiting/condition	reserved=0
+Exiting/condition	wait=258 code=99
+Exiting/mutex	reserved=0
+Exiting/mutex	got=128
+Exiting/mutex	wait=0 code=30
+Exiting/thread	reserved=0
+Exiting/thread	got=0
+Exiting/thread	got=30
+Exiting/thread	wait=0 code=30
+Exiting/event_short	reserved=0
+Exiting/event_short	got=258
+Exiting/event_short	wait=0 code=30
+Exiting/new_thread	reserved=0
+Exiting/new_thread	made=0
+Exiting/new_thread	ran=0
+Exiting/new_thread	got=0
+Exiting/new_thread	wait=0 code=30
+Exiting/window	reserved=0
+Exiting/window	is=0
+Exiting/window	got=0
+Exiting/window	wait=0 code=30
+Exiting/heap	reserved=0
+Exiting/heap	got=0
+Exiting/heap	wait=0 code=30
+Exiting/running	reserved=0
+Exiting/running	got=0
+Exiting/running	wait=0 code=30

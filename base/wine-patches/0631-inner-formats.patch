@@ -1,0 +1,227 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 SHCreateDataObject、IDataObject::GetData 和 QueryGetData，题 stubshell.c（B209）。
+
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -1197,31 +1197,3 @@
+     *state = QUNS_ACCEPTS_NOTIFICATIONS;
+     return S_OK;
+ }
+-
+-/***********************************************************************
+- *              SHCreateDataObject (SHELL32.@)
+- */
+-HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE pidl_folder, UINT count, PCUITEMID_CHILD_ARRAY pidl_array,
+-                                  IDataObject *object, REFIID riid, void **ppv)
+-{
+-    /* 微软 SHCreateDataObject：没传内部对象时，用文件夹和相对子项生成默认格式。 */
+-    IDataObject *data;
+-    HRESULT hr;
+-    UINT i;
+-
+-    if (!ppv) return E_POINTER;
+-    *ppv = NULL;
+-    if (object)
+-    {
+-        FIXME("Additional formats not implemented.\n");
+-        return E_NOTIMPL;
+-    }
+-    if (!pidl_folder || !count || !pidl_array) return E_INVALIDARG;
+-    for (i = 0; i < count; ++i)
+-        if (!pidl_array[i]) return E_INVALIDARG;
+-
+-    if (!(data = IDataObject_Constructor(NULL, pidl_folder, pidl_array, count))) return E_OUTOFMEMORY;
+-    hr = IDataObject_QueryInterface(data, riid, ppv);
+-    IDataObject_Release(data);
+-    return hr;
+-}
+--- a/dlls/shell32/dataobject.c
++++ b/dlls/shell32/dataobject.c
+@@ -179,12 +179,16 @@
+         ef->countFmt = cfmt;
+         ef->pFmt = SHAlloc (size);
+ 
+-        if (ef->pFmt)
+-            memcpy(ef->pFmt, afmt, size);
++        if (!ef->pFmt)
++        {
++            free(ef);
++            return NULL;
++        }
++        memcpy(ef->pFmt, afmt, size);
+     }
+ 
+     TRACE("(%p)->(%u,%p)\n",ef, cfmt, afmt);
+-    return &ef->IEnumFORMATETC_iface;
++    return ef ? &ef->IEnumFORMATETC_iface : NULL;
+ }
+ 
+ struct data
+@@ -200,6 +204,7 @@
+ 
+     struct data *data;
+     size_t data_count;
++    IDataObject *inner;
+ } IDataObjectImpl;
+ 
+ static inline IDataObjectImpl *impl_from_IDataObject(IDataObject *iface)
+@@ -260,6 +265,7 @@
+     {
+         for (size_t i = 0; i < obj->data_count; ++i)
+             GlobalFree(obj->data[i].global);
++        if (obj->inner) IDataObject_Release(obj->inner);
+         free(obj->data);
+         free(obj);
+     }
+@@ -277,6 +283,7 @@
+ 
+     if (!(format->tymed & TYMED_HGLOBAL))
+     {
++        if (obj->inner) return IDataObject_GetData(obj->inner, format, medium);
+         FIXME("Unrecognized tymed %#lx, returning DV_E_FORMATETC.\n", format->tymed);
+         return DV_E_FORMATETC;
+     }
+@@ -306,6 +313,7 @@
+         }
+     }
+ 
++    if (obj->inner) return IDataObject_GetData(obj->inner, format, medium);
+     return DV_E_FORMATETC;
+ }
+ 
+@@ -324,6 +332,7 @@
+ 
+     if (!(format->tymed & TYMED_HGLOBAL))
+     {
++        if (obj->inner) return IDataObject_QueryGetData(obj->inner, format);
+         FIXME("Unrecognized tymed %#lx, returning S_FALSE.\n", format->tymed);
+         return S_FALSE;
+     }
+@@ -334,6 +343,7 @@
+             return S_OK;
+     }
+ 
++    if (obj->inner) return IDataObject_QueryGetData(obj->inner, format);
+     return S_FALSE;
+ }
+ 
+@@ -392,22 +402,54 @@
+ static HRESULT WINAPI IDataObject_fnEnumFormatEtc(IDataObject *iface, DWORD direction, IEnumFORMATETC **out)
+ {
+     IDataObjectImpl *obj = impl_from_IDataObject(iface);
++    size_t count = obj->data_count, capacity = count;
++    IEnumFORMATETC *list;
+     FORMATETC *formats;
+ 
+-    TRACE("iface %p, direction %#lx, out %p.\n", iface, direction, out);
+-
+-    if (!(formats = calloc(obj->data_count, sizeof(*formats))))
+-        return E_OUTOFMEMORY;
+-    for (size_t i = 0; i < obj->data_count; ++i)
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(formats = calloc(count, sizeof(*formats)))) return E_OUTOFMEMORY;
++    for (size_t i = 0; i < count; ++i)
+         InitFormatEtc(formats[i], obj->data[i].cf, TYMED_HGLOBAL);
+ 
+-    if (!(*out = IEnumFORMATETC_Constructor(obj->data_count, formats)))
+-    {
+-        free(formats);
+-        return E_OUTOFMEMORY;
+-    }
++    /* 微软 IDataObject::EnumFormatEtc。先取自己的快照，再问内层对象，不跨回调保留数组指针。 */
++    if (obj->inner && direction == DATADIR_GET &&
++        IDataObject_EnumFormatEtc(obj->inner, direction, &list) == S_OK)
++    {
++        FORMATETC next;
++        while (IEnumFORMATETC_Next(list, 1, &next, NULL) == S_OK)
++        {
++            size_t i;
++            if (next.ptd)
++            {
++                /* 现有枚举器只浅拷贝 FORMATETC，不把设备专用的指针借给调用者。 */
++                CoTaskMemFree(next.ptd);
++                continue;
++            }
++            for (i = 0; i < count; i++)
++                if (formats[i].cfFormat == next.cfFormat && formats[i].tymed == next.tymed &&
++                    formats[i].dwAspect == next.dwAspect && formats[i].lindex == next.lindex) break;
++            if (i < count) continue;
++            if (count == capacity)
++            {
++                FORMATETC *tmp;
++                if (capacity > MAXDWORD / 2 / sizeof(*tmp) ||
++                    !(tmp = realloc(formats, capacity * 2 * sizeof(*tmp))))
++                {
++                    IEnumFORMATETC_Release(list);
++                    free(formats);
++                    return E_OUTOFMEMORY;
++                }
++                capacity *= 2;
++                formats = tmp;
++            }
++            formats[count++] = next;
++        }
++        IEnumFORMATETC_Release(list);
++    }
++    *out = IEnumFORMATETC_Constructor(count, formats);
+     free(formats);
+-    return S_OK;
++    return *out ? S_OK : E_OUTOFMEMORY;
+ }
+ 
+ static HRESULT WINAPI IDataObject_fnDAdvise(IDataObject *iface, FORMATETC *pformatetc, DWORD advf, IAdviseSink *pAdvSink, DWORD *pdwConnection)
+@@ -471,8 +513,39 @@
+     obj->data[2].global = RenderFILENAMEA(root_pidl, pidls, pidl_count);
+     obj->data[3].cf = RegisterClipboardFormatW(CFSTR_FILENAMEW);
+     obj->data[3].global = RenderFILENAMEW(root_pidl, pidls, pidl_count);
+-    obj->data_count = 4;
++    for (size_t i = 0; i < 4; ++i)
++        if (obj->data[i].global) obj->data[obj->data_count++] = obj->data[i];
++    if (!obj->data_count)
++    {
++        IDataObject_Release(&obj->IDataObject_iface);
++        return NULL;
++    }
+ 
+     TRACE("Created data object %p.\n", obj);
+     return &obj->IDataObject_iface;
+ }
++
++/* 微软 SHCreateDataObject、Shell Clipboard Formats。空的父 PIDL 指桌面。
++ * 外层负责默认格式及自己收到的 SetData，附加格式交给内层对象。 */
++HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE folder, UINT count, PCUITEMID_CHILD_ARRAY items,
++                                  IDataObject *inner, REFIID riid, void **ppv)
++{
++    static const ITEMIDLIST desktop = {0};
++    IDataObject *data;
++    UINT i;
++
++    if (!ppv) return E_POINTER;
++    *ppv = NULL;
++    if (!IsEqualIID(riid, &IID_IDataObject)) return E_NOINTERFACE;
++    if (!count || !items) return E_INVALIDARG;
++    for (i = 0; i < count; ++i)
++        if (!items[i]) return E_INVALIDARG;
++    if (!(data = IDataObject_Constructor(NULL, folder ? folder : &desktop, items, count))) return E_OUTOFMEMORY;
++    if (inner)
++    {
++        IDataObject_AddRef(inner);
++        impl_from_IDataObject(data)->inner = inner;
++    }
++    *ppv = data;
++    return S_OK;
++}
+--- a/dlls/shell32/clipboard.c
++++ b/dlls/shell32/clipboard.c
+@@ -70,8 +70,8 @@
+ 	/* get the size needed */
+ 	size = sizeof(DROPFILES);
+ 
+-	SHGetPathFromIDListW(pidlRoot, wszRootPath);
+-	PathAddBackslashW(wszRootPath);
++	if (!SHGetPathFromIDListW(pidlRoot, wszRootPath) || !PathAddBackslashW(wszRootPath))
++            return NULL;
+ 	rootlen = lstrlenW(wszRootPath);
+ 
+ 	for (i=0; i<cidl;i++)

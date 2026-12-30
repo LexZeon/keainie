@@ -1,0 +1,138 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn ParseNetworkString 的 IP 网络和无作用域输入，题 stubip.c（B209）。
+
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -4964,30 +4964,59 @@
+     if (!str)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    if (type & NET_STRING_IPV4_ADDRESS)
++    /* 微软 ParseNetworkString、NET_ADDRESS_INFO。网络必须带十进制前缀，
++     * 不含端口或作用域。让地址解析器给出停止位置，必须正好在斜杠处。 */
++    if (type & NET_STRING_IP_NETWORK)
++    {
++        const WCHAR *slash = wcschr(str, '/'), *end, *p;
++        unsigned int bits = 0;
++
++        if (slash && slash[1])
++        {
++            for (p = slash + 1; *p >= '0' && *p <= '9' && bits <= 128; ++p)
++                bits = bits * 10 + *p - '0';
++            if (!*p && bits <= 32 && (type & NET_STRING_IPV4_NETWORK)
++                && !RtlIpv4StringToAddressW(str, TRUE, &end, &temp_addr4) && end == slash)
++            {
++                if (info)
++                {
++                    info->Format = NET_ADDRESS_IPV4;
++                    memset(&info->Ipv4Address, 0, sizeof(info->Ipv4Address));
++                    info->Ipv4Address.sin_family = AF_INET;
++                    info->Ipv4Address.sin_addr = temp_addr4;
++                }
++                if (port) *port = 0;
++                if (prefix_len) *prefix_len = bits;
++                return ERROR_SUCCESS;
++            }
++            if (!*p && bits <= 128 && (type & NET_STRING_IPV6_NETWORK)
++                && !RtlIpv6StringToAddressW(str, &end, &temp_addr6) && end == slash)
++            {
++                if (info)
++                {
++                    info->Format = NET_ADDRESS_IPV6;
++                    memset(&info->Ipv6Address, 0, sizeof(info->Ipv6Address));
++                    info->Ipv6Address.sin6_family = AF_INET6;
++                    info->Ipv6Address.sin6_addr = temp_addr6;
++                }
++                if (port) *port = 0;
++                if (prefix_len) *prefix_len = bits;
++                return ERROR_SUCCESS;
++            }
++        }
++    }
++
++    /* 地址结构里的端口用网络序，单独返回的端口用主机序。 */
++    if (type & (NET_STRING_IPV4_ADDRESS | NET_STRING_IPV4_SERVICE))
+     {
+         status = RtlIpv4StringToAddressExW(str, TRUE, &temp_addr4, &temp_port);
+-        if (SUCCEEDED(status) && !temp_port)
++        if (!status && (type & (temp_port ? NET_STRING_IPV4_SERVICE : NET_STRING_IPV4_ADDRESS)))
+         {
+             if (info)
+             {
+                 info->Format = NET_ADDRESS_IPV4;
+-                info->Ipv4Address.sin_addr = temp_addr4;
+-                info->Ipv4Address.sin_port = 0;
+-            }
+-            if (port) *port = 0;
+-            if (prefix_len) *prefix_len = 255;
+-            return ERROR_SUCCESS;
+-        }
+-    }
+-    if (type & NET_STRING_IPV4_SERVICE)
+-    {
+-        status = RtlIpv4StringToAddressExW(str, TRUE, &temp_addr4, &temp_port);
+-        if (SUCCEEDED(status) && temp_port)
+-        {
+-            if (info)
+-            {
+-                info->Format = NET_ADDRESS_IPV4;
++                memset(&info->Ipv4Address, 0, sizeof(info->Ipv4Address));
++                info->Ipv4Address.sin_family = AF_INET;
+                 info->Ipv4Address.sin_addr = temp_addr4;
+                 info->Ipv4Address.sin_port = temp_port;
+             }
+@@ -4996,31 +5025,24 @@
+             return ERROR_SUCCESS;
+         }
+     }
+-    if (type & NET_STRING_IPV6_ADDRESS)
+-    {
++    if (type & (NET_STRING_IPV6_ADDRESS | NET_STRING_IPV6_ADDRESS_NO_SCOPE |
++                NET_STRING_IPV6_SERVICE | NET_STRING_IPV6_SERVICE_NO_SCOPE))
++    {
++        DWORD allowed = type;
++
++        if (!wcschr(str, '%'))
++        {
++            if (type & NET_STRING_IPV6_ADDRESS_NO_SCOPE) allowed |= NET_STRING_IPV6_ADDRESS;
++            if (type & NET_STRING_IPV6_SERVICE_NO_SCOPE) allowed |= NET_STRING_IPV6_SERVICE;
++        }
+         status = RtlIpv6StringToAddressExW(str, &temp_addr6, &temp_scope, &temp_port);
+-        if (SUCCEEDED(status) && !temp_port)
++        if (!status && (allowed & (temp_port ? NET_STRING_IPV6_SERVICE : NET_STRING_IPV6_ADDRESS)))
+         {
+             if (info)
+             {
+                 info->Format = NET_ADDRESS_IPV6;
+-                info->Ipv6Address.sin6_addr = temp_addr6;
+-                info->Ipv6Address.sin6_scope_id = temp_scope;
+-                info->Ipv6Address.sin6_port = 0;
+-            }
+-            if (port) *port = 0;
+-            if (prefix_len) *prefix_len = 255;
+-            return ERROR_SUCCESS;
+-        }
+-    }
+-    if (type & NET_STRING_IPV6_SERVICE)
+-    {
+-        status = RtlIpv6StringToAddressExW(str, &temp_addr6, &temp_scope, &temp_port);
+-        if (SUCCEEDED(status) && temp_port)
+-        {
+-            if (info)
+-            {
+-                info->Format = NET_ADDRESS_IPV6;
++                memset(&info->Ipv6Address, 0, sizeof(info->Ipv6Address));
++                info->Ipv6Address.sin6_family = AF_INET6;
+                 info->Ipv6Address.sin6_addr = temp_addr6;
+                 info->Ipv6Address.sin6_scope_id = temp_scope;
+                 info->Ipv6Address.sin6_port = temp_port;
+@@ -5033,7 +5055,8 @@
+ 
+     if (info) info->Format = NET_ADDRESS_FORMAT_UNSPECIFIED;
+ 
+-    if (type & ~(NET_STRING_IPV4_ADDRESS|NET_STRING_IPV4_SERVICE|NET_STRING_IPV6_ADDRESS|NET_STRING_IPV6_SERVICE))
++    if (type & ~(NET_STRING_IP_ADDRESS | NET_STRING_IP_SERVICE | NET_STRING_IP_NETWORK |
++                 NET_STRING_IPV6_ADDRESS_NO_SCOPE | NET_STRING_IPV6_SERVICE_NO_SCOPE))
+     {
+         FIXME("Unimplemented type 0x%lx\n", type);
+         return ERROR_NOT_SUPPORTED;

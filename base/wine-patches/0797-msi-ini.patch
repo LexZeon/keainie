@@ -1,0 +1,209 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Rollback Installation、WritePrivateProfileStringW、ReadFile、SetEndOfFile 和 M10 keep。
+撤销 MSI 时核对最后写出的配置，内容有变就保留两份。见 docs/research/msi-ini.md（B208）。
+
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -4622,7 +4622,7 @@
+     WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
+     if (!msi_journal_file( package, filename, TRUE )) return FALSE;
+     if (!WritePrivateProfileStringW( section, key, value, filename )) return FALSE;
+-    msi_journal_written( package, filename, NULL );
++    msi_journal_ini( package, filename );
+     return TRUE;
+ }
+
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -75,6 +75,7 @@
+     BOOL copied;      /* the contents stayed where they were, to be changed there */
+     BOOL in_use;      /* another program had the file open */
+     DWORD number;     /* attributes, or the type of a value */
++    BOOL ini;         /* 已写过配置，data 和 size 记最后一次成功写出的全文 */
+     DWORD size;
+     FILE_ID_INFORMATION backup_id; /* NOTE_FILE_KEPT：卷号和文件号 */
+     struct destination target; /* 安装写入的目标，和留底分别核对 */
+@@ -88,6 +89,7 @@
+     struct list notes;
+     struct list stuck; /* files that could not be brought back yet */
+     unsigned int count;
++    DWORD ini_bytes;
+ };
+
+ /* the one that registry changes go to; there is one installation at a time */
+@@ -112,6 +114,7 @@
+ {
+     list_remove( &note->entry );
+     journal->count--;
++    if (note->ini) journal->ini_bytes -= note->size;
+     free( note->data );
+     free( note->other );
+     free( note );
+@@ -257,6 +260,78 @@
+
+     if (file == INVALID_HANDLE_VALUE) return file;
+     if (note->target.known && !memcmp( &id, &note->target.id, sizeof(id) )) return file;
++    CloseHandle( file );
++    SetLastError( ERROR_FILE_EXISTS );
++    return INVALID_HANDLE_VALUE;
++}
++
++/* 微软 Rollback Installation、WritePrivateProfileStringW，真机 M10 keep 第一段。
++ * 文件号不能识别原地改写。每次成功写键后更新整份配置，连注释和其他节也算。
++ * 本地日志共用 16 MiB 额度。取不到全文就留下冲突，不能退回只认文件号。 */
++void msi_journal_ini( MSIPACKAGE *package, const WCHAR *path )
++{
++    struct journal *journal = journal_of( package );
++    struct note *note = last_file( package, path );
++    DWORD error = GetLastError(), read;
++    LARGE_INTEGER size;
++    HANDLE file;
++
++    if (!note) return;
++    if (!note->target.known) remember_path( &note->target, path );
++    journal->ini_bytes -= note->size;
++    free( note->data );
++    note->data = NULL;
++    note->size = 0;
++    note->ini = TRUE;
++    file = checked_target( note, path, GENERIC_READ, FILE_SHARE_READ );
++    if (file != INVALID_HANDLE_VALUE)
++    {
++        if (GetFileSizeEx( file, &size ) && size.QuadPart >= 0 && size.QuadPart <= 16 * 1024 * 1024 - journal->ini_bytes &&
++            (note->data = malloc( size.LowPart ? size.LowPart : 1 )))
++        {
++            if (!size.LowPart || (ReadFile( file, note->data, size.LowPart, &read, NULL ) && read == size.LowPart))
++            {
++                note->size = size.LowPart;
++                journal->ini_bytes += note->size;
++            }
++            else
++            {
++                free( note->data );
++                note->data = NULL;
++            }
++        }
++        CloseHandle( file );
++    }
++    if (!note->data) WARN( "cannot record ini %s\n", debugstr_w(path) );
++    SetLastError( error );
++}
++
++/* 微软 GetFileSizeEx、ReadFile、SetFileTime。等长、同时间也逐字节比。
++ * 查不到全文不能假定文件消失，比较失败一律保留现稿。 */
++static BOOL same_ini( const struct note *note, HANDLE file )
++{
++    DWORD pos = 0, len, read;
++    LARGE_INTEGER size;
++    BYTE buffer[4096];
++
++    if (!note->data || !GetFileSizeEx( file, &size ) || size.QuadPart != note->size) return FALSE;
++    while (pos < note->size)
++    {
++        len = min( sizeof(buffer), note->size - pos );
++        if (!ReadFile( file, buffer, len, &read, NULL ) || read != len ||
++            memcmp( note->data + pos, buffer, len )) return FALSE;
++        pos += len;
++    }
++    return TRUE;
++}
++
++static HANDLE checked_contents( const struct note *note, DWORD access, DWORD share )
++{
++    HANDLE file;
++
++    if (!note->ini) return checked_target( note, note->path, access, share );
++    file = checked_target( note, note->path, access | GENERIC_READ, share & ~FILE_SHARE_WRITE );
++    if (file == INVALID_HANDLE_VALUE || same_ini( note, file )) return file;
+     CloseHandle( file );
+     SetLastError( ERROR_FILE_EXISTS );
+     return INVALID_HANDLE_VALUE;
+@@ -266,7 +341,7 @@
+  * 原处和留底都不动，也不把覆盖推到重启后。 */
+ static BOOL can_restore( const struct note *note, BOOL *present )
+ {
+-    HANDLE file = checked_target( note, note->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    HANDLE file = checked_contents( note, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
+
+     *present = file != INVALID_HANDLE_VALUE;
+     if (*present) CloseHandle( file );
+@@ -840,7 +915,42 @@
+     {
+         note->target = dest;
+         discard_backup( note );
++    }
++    return ret;
++}
++
++/* 微软 CreateFileW、SetFilePointerEx、ReadFile、WriteFile 和 SetEndOfFile。
++ * 已有配置的最后核对和写回共用一个句柄，期间不共享写和删除。
++ * 不能覆盖就留底，不能按名另换一份，否则别的硬链接还会指着安装后的内容。 */
++static BOOL restore_ini( const struct note *note )
++{
++    HANDLE from, to;
++    LARGE_INTEGER start = {0};
++    FILETIME created, accessed, written;
++    DWORD read, done, pos;
++    BOOL ret = FALSE;
++    BYTE buffer[4096];
++
++    from = checked_backup( note, GENERIC_READ, FILE_SHARE_READ );
++    if (from == INVALID_HANDLE_VALUE) return FALSE;
++    to = checked_contents( note, GENERIC_WRITE, FILE_SHARE_READ );
++    if (to == INVALID_HANDLE_VALUE) goto end;
++    if (!GetFileTime( from, &created, &accessed, &written ) ||
++        !SetFilePointerEx( to, start, NULL, FILE_BEGIN )) goto end;
++    while (ReadFile( from, buffer, sizeof(buffer), &read, NULL ))
++    {
++        if (!read)
++        {
++            if ((ret = SetEndOfFile( to ))) SetFileTime( to, &created, &accessed, &written );
++            break;
++        }
++        for (pos = 0; pos < read; pos += done)
++            if (!WriteFile( to, buffer + pos, read - pos, &done, NULL ) || !done) goto end;
+     }
++end:
++    if (to != INVALID_HANDLE_VALUE) CloseHandle( to );
++    CloseHandle( from );
++    if (ret) discard_backup( note );
+     return ret;
+ }
+
+@@ -853,6 +963,7 @@
+     if (!can_restore( note, &present )) return FALSE;
+     if (present && (GetFileAttributesW( note->path ) & FILE_ATTRIBUTE_READONLY))
+         set_attributes( note, FILE_ATTRIBUTE_NORMAL );
++    if (note->ini && note->copied && present) return restore_ini( note );
+     if (note->copied && present && copy_back( note )) return TRUE;
+     file = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
+     if (file != INVALID_HANDLE_VALUE)
+@@ -914,7 +1025,7 @@
+     {
+     case NOTE_FILE_CREATED:
+         if (note->target.known)
+-            discard_file( checked_target( note, note->path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
++            discard_file( checked_contents( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
+         break;
+     case NOTE_FILE_KEPT:
+         if (!still_kept( note ) || !can_restore( note, &present )) break;
+@@ -924,7 +1035,8 @@
+         else if (GetFileAttributesW( note->other ) != INVALID_FILE_ATTRIBUTES)
+         {
+             ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
+-            ret = FALSE;
++            /* 配置可能再改。重启时无法凭本次日志重新核对，留下原稿供找回。 */
++            ret = note->ini;
+         }
+         break;
+     case NOTE_FILE_MOVED:
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -1135,6 +1135,7 @@
+ extern unsigned int msi_journal_position( MSIPACKAGE * );
+ extern BOOL msi_journal_created( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_journal_file( MSIPACKAGE *, const WCHAR *, BOOL copy );
++extern void msi_journal_ini( MSIPACKAGE *, const WCHAR * );
+ extern void msi_journal_written( MSIPACKAGE *, const WCHAR *, HANDLE );
+ extern BOOL msi_journal_copy( MSIPACKAGE *, const WCHAR *, const WCHAR *, BOOL );
+ extern void msi_journal_moved( MSIPACKAGE *, const WCHAR *, const WCHAR * );

@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] winspool: 虚拟设备的属性和查询后的错误码
+
+依据：真 Windows tools/nt-answers/print/windows-2025.tsv（打印 DC 和虚拟设备）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winspool.drv/keainie.c
++++ b/dlls/winspool.drv/keainie.c
+@@ -50,6 +50,8 @@
+         *size=len=lstrlenW(name)+1;
+         if (!out || given<len) return error_code(ERROR_INSUFFICIENT_BUFFER);
+         memcpy(out,name,len*sizeof(WCHAR));
++        /* 真 Windows print/windows-2025.tsv 的 default、open、properties、papers。 */
++        if (!k) SetLastError(ERROR_SUCCESS);
+         return TRUE;
+     }
+     return error_code(ERROR_FILE_NOT_FOUND);
+@@ -62,6 +64,7 @@
+     *out=NULL;
+     if ((k=lookup(name))<0) return FALSE;
+     *out=(HANDLE)(ULONG_PTR)call(OPEN,k,def?PTR(def->pDevMode):0,0,0);
++    if (*out && !k) SetLastError(ERROR_SUCCESS);
+     return *out!=NULL;
+ }
+ 
+@@ -153,7 +156,9 @@
+         if (answer!=IDOK) return answer==IDCANCEL?IDCANCEL:-1;
+         return call(MODE,k,PTR(&s.mode),(flags&DM_OUT_BUFFER)?PTR(out):0,0)?IDOK:-1;
+     }
+-    return call(MODE,k,(flags&DM_IN_BUFFER)?PTR(in):0,(flags&DM_OUT_BUFFER)?PTR(out):0,0)?IDOK:-1;
++    if (!call(MODE,k,(flags&DM_IN_BUFFER)?PTR(in):0,(flags&DM_OUT_BUFFER)?PTR(out):0,0)) return -1;
++    if (!k && (flags&DM_OUT_BUFFER)) SetLastError(ERROR_INSUFFICIENT_BUFFER);
++    return IDOK;
+ }
+ 
+ INT WINAPI DeviceCapabilitiesW(const WCHAR *name, const WCHAR *port, WORD cap, WCHAR *out, const DEVMODEW *in)
+@@ -174,7 +179,7 @@
+     case DC_COLORDEVICE: return !!(supported&4);
+     case DC_COPIES: return 32767;
+     case DC_ORIENTATION: return 90;
+-    case DC_BINS: if (out) *(WORD *)out=DMBIN_AUTO; return 1;
++    case DC_BINS: if (out) *(WORD *)out=dm.dmDefaultSource; return 1;
+     case DC_BINNAMES: if (out) lstrcpynW(out,L"Auto",24); return 1;
+     case DC_ENUMRESOLUTIONS:
+         if (out) { ((LONG *)out)[0]=dm.dmPrintQuality; ((LONG *)out)[1]=dm.dmYResolution; }
+@@ -188,6 +193,7 @@
+             else if (cap==DC_PAPERNAMES) memcpy(out+64*j,paper.name,sizeof(paper.name));
+             else { ((POINT *)out)[j].x=paper.width; ((POINT *)out)[j].y=paper.height; }
+         }
++        if (!k && cap==DC_PAPERS && !out) SetLastError(ERROR_INSUFFICIENT_BUFFER);
+         return count;
+     default: return -1;
+     }
+@@ -219,6 +225,8 @@
+     {
+         if (!call(NAME,k,PTR(s->name),0,0)) return FALSE;
+         if ((level==2 || level>=8) && !call(MODE,k,0,PTR(&s->mode),0)) return FALSE;
++        /* 真机 pdf 行：LOCAL | DO_COMPLETE_FIRST，只给存成 PDF。 */
++        attr=PRINTER_ATTRIBUTE_LOCAL | (k ? 0 : PRINTER_ATTRIBUTE_DO_COMPLETE_FIRST);
+         lstrcpyW(s->description,s->name);
+         lstrcpyW(s->port,k?L"CUPS:":L"PORTPROMPT:");
+         lstrcpyW(s->driver,L"winspool.drv");

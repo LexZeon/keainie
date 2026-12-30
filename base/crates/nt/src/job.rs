@@ -26,6 +26,7 @@ const LIMIT_ACTIVE_PROCESS: u32 = 0x8;
 const LIMIT_AFFINITY: u32 = 0x10;
 const LIMIT_PRIORITY_CLASS: u32 = 0x20;
 const LIMIT_PRESERVE_JOB_TIME: u32 = 0x40;
+// 文档「JOBOBJECT_BASIC_LIMIT_INFORMATION」：底座对未处理异常本来就不弹框。
 const LIMIT_DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x400;
 const LIMIT_BREAKAWAY_OK: u32 = 0x800;
 const LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x1000;
@@ -50,21 +51,115 @@ const SECURITY_LIMITS: u32 = 5;
 const END_OF_JOB: u32 = 6;
 pub const PORT: u32 = 7;
 const ACCOUNTING_AND_IO: u32 = 8;
-const EXTENDED_LIMITS: u32 = 9;
+pub const EXTENDED_LIMITS: u32 = 9;
 pub const CPU_RATE: u32 = 15;
 
-/// 文档「JOBOBJECT_CPU_RATE_CONTROL_INFORMATION」：没开启 CPU 限制，ControlFlags 是 0。
-/// 还不能设置这种限额，所有作业都一样。真 Windows 的 CL/job_15（两种位数）只收 8 字节。
-pub fn cpu_rate(length: u32) -> Result<Vec<u8>, Status> {
-    if length != 8 {
-        return Err(Status::INFO_LENGTH_MISMATCH);
+/// 文档「JOBOBJECT_CPU_RATE_CONTROL_INFORMATION」：按万分比、权重或上下限三种方式解释第二格。
+/// 越界时的错误码、关闭时的回读值照真 Windows 的 joblimits.c
+fn cpu_rate(flags: u32, value: u32) -> Result<(), Status> {
+    const ENABLE: u32 = 1;
+    const WEIGHT: u32 = 2;
+    const HARD_CAP: u32 = 4;
+    const RANGE: u32 = 16;
+    let valid = if flags == 0 {
+        value == 0
+    } else if flags & !31 != 0 || flags & ENABLE == 0 {
+        false
+    } else if flags & RANGE != 0 {
+        let (low, high) = (value & 0xffff, value >> 16);
+        flags & (WEIGHT | HARD_CAP) == 0 && low <= high && high <= 10000
+    } else if flags & WEIGHT != 0 {
+        (1..=9).contains(&value)
+    } else {
+        (1..=10000).contains(&value)
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(Status::INVALID_PARAMETER)
     }
-    Ok(vec![0; 8])
 }
-/// 文档里最后一个是 JobObjectNetRateControlInformation（32）；中间、后面没有公开的真 Windows 2025 也认（tools/nt-answers/nolen.c 的 job_*）
-const LAST_CLASS: u32 = 52;
+
+/// 真 Windows classes.c 的 CL/job_* 与 nolen.c 的 NL/job_*：先验结构长度，
+/// 再看是否支持查询。通过了长度检查、还不知该填什么的类仍报未实现。
+fn query_error(class: u32, length: u32) -> Status {
+    let fits = match class {
+        SECURITY_LIMITS => length >= 40,
+        PORT | 18 | 32 | 36 | 40 | 44 | 45 | 51 => length == 16,
+        10 | 16 | 41 => length == 4,
+        11 => length >= 2,
+        12 => matches!(length, 48 | 56),
+        13 => matches!(length, 80 | 88),
+        14 => true,
+        17 | 24 | 26 | 29 | 46 | 48 | 49 => length == 8,
+        19 | 39 => false,
+        20 => matches!(length, 40 | 64),
+        21..=23 | 43 | 47 | 52 => length == 1,
+        25 | 27 | 35 => length == 0,
+        28 => matches!(length, 16 | 40),
+        30 => matches!(length, 16 | 36),
+        31 => length >= 144,
+        33 | 42 => length == 72,
+        34 => length == 104,
+        37 => length >= 16,
+        38 => matches!(length, 32 | 40),
+        50 => length == 52,
+        _ => return Status::INVALID_INFO_CLASS,
+    };
+    if !fits {
+        return Status::INFO_LENGTH_MISMATCH;
+    }
+    match class {
+        PORT | 22..=25 | 27 | 35 | 40 | 41 | 45 => Status::INVALID_INFO_CLASS,
+        11 if !length.is_multiple_of(2) => Status::INVALID_PARAMETER,
+        14 if length == 0 => Status::BUFFER_TOO_SMALL,
+        14 if !length.is_multiple_of(16) => Status::INVALID_PARAMETER,
+        36..=38 | 50 => Status(0xc000_0509),
+        42 => Status::NOT_FOUND,
+        _ => Status::NOT_IMPLEMENTED,
+    }
+}
+
+/// NL/set_job_*：只查的也要先看长度。零输入只能说明这组参数的结果，不能据此接受任意设置。
+fn set_error(class: u32, given: &[u8]) -> Status {
+    let length = given.len();
+    let fits = match class {
+        ACCOUNTING => length == 48,
+        PROCESS_LIST | 18 | 28 | 32 | 36 | 37 | 40 | 44 | 45 | 51 => length == 16,
+        SECURITY_LIMITS | 38 => length == 40,
+        ACCOUNTING_AND_IO => length == 96,
+        10 | 16 | 41 => length == 4,
+        11 => length >= 2 && length.is_multiple_of(2),
+        12 => matches!(length, 48 | 56),
+        13 | 20 | 25 | 27 | 30 | 35 => length == 0,
+        14 => length.is_multiple_of(16),
+        17 | 24 | 26 | 29 | 43 | 46 | 48 | 49 | 52 => length == 8,
+        19 | 39 => false,
+        21..=23 | 47 => length == 1,
+        31 => matches!(length, 48 | 96 | 144),
+        33 | 42 => length == 72,
+        34 => length == 104,
+        50 => length == 52,
+        _ => return Status::INVALID_INFO_CLASS,
+    };
+    if !fits {
+        return Status::INFO_LENGTH_MISMATCH;
+    }
+    match class {
+        ACCOUNTING | PROCESS_LIST | ACCOUNTING_AND_IO | 10 | 13 | 17 | 20 | 26 | 28..=30 | 34 | 36 | 38 | 50 | 51 => {
+            Status::INVALID_INFO_CLASS
+        }
+        SECURITY_LIMITS => Status::NOT_SUPPORTED,
+        37 | 40 => Status::PRIVILEGE_NOT_HELD,
+        45 => Status(0xc000_0509),
+        43 | 52 if given.iter().all(|&b| b == 0) => Status::INVALID_HANDLE,
+        18 | 21..=24 | 32 | 35 | 41 | 42 | 47 if given.iter().all(|&b| b == 0) => Status::INVALID_PARAMETER,
+        _ => Status::NOT_IMPLEMENTED,
+    }
+}
 
 /// 文档「JOBOBJECT_ASSOCIATE_COMPLETION_PORT」：发给完成端口的几种
+const ACTIVE_PROCESS_LIMIT: u32 = 3;
 const ACTIVE_PROCESS_ZERO: u32 = 4;
 const NEW_PROCESS: u32 = 6;
 const EXIT_PROCESS: u32 = 7;
@@ -91,7 +186,7 @@ pub type Tie = Box<dyn Fn(bool) + Send + Sync>;
 
 struct Member<P> {
     process: Arc<P>,
-    tie: Tie,
+    tie: Arc<Tie>,
     /// 作业被结束时它在里面：数个数、列单子时马上不算了（PL/job_ended 的 at_once、active），真走掉以前作业不收新的
     ended: bool,
 }
@@ -107,6 +202,7 @@ struct State<P> {
     /// 走了的用过多少 CPU
     gone: Times,
     limits: [u8; EXTENDED_SIZE],
+    cpu: [u8; 8],
     ui: u32,
     end_of_job: u32,
     port: Option<(Arc<Port>, u64)>,
@@ -124,6 +220,18 @@ fn number(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
+/// 文档「Nested Jobs」：从最里层往外走，碰到第一层不准出去的，连它和它的上层一起继承。
+/// 只在最里层就被拒绝时，显式要求脱离才失败（JB/break_no）。
+pub fn inherited(chain: &[u32], explicit: bool) -> Result<usize, Status> {
+    let allowed = LIMIT_SILENT_BREAKAWAY_OK | if explicit { LIMIT_BREAKAWAY_OK } else { 0 };
+    let keep = chain.iter().rposition(|flags| flags & allowed == 0).map_or(0, |i| i + 1);
+    if explicit && keep != 0 && keep == chain.len() {
+        Err(Status::ACCESS_DENIED)
+    } else {
+        Ok(keep)
+    }
+}
+
 impl<P: Process> Job<P> {
     fn new() -> Job<P> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -137,6 +245,7 @@ impl<P: Process> Job<P> {
             total: 0,
             gone: Times::default(),
             limits,
+            cpu: [0; 8],
             ui: 0,
             // JOB_OBJECT_TERMINATE_AT_END_OF_JOB
             end_of_job: 0,
@@ -167,7 +276,7 @@ impl<P: Process> Job<P> {
         }
         // 告诉那边时不拿着锁。要不要跟着结束一起说：答完再补一条的话，这个进程正好夹在中间没了，那边就不知道要跟着（PL/job_owner_exits）
         let together = self.state().flags() & LIMIT_KILL_ON_JOB_CLOSE != 0;
-        let tie = process.join_job(self.serial, together)?;
+        let tie = Arc::new(process.join_job(self.serial, together)?);
         let mut state = self.state();
         let limit = number(&state.limits, 40);
         // 和放进来在同一把锁里看：不会夹在 [`Job::terminate`] 抄名单的后面
@@ -176,19 +285,39 @@ impl<P: Process> Job<P> {
         let refused = match () {
             _ if inside(&state) => Some(Ok(())),
             _ if ending => Some(Err(Status::PROCESS_IS_TERMINATING)),
-            _ if full => Some(Err(Status::QUOTA_EXCEEDED)),
+            _ if full => {
+                state.tell(ACTIVE_PROCESS_LIMIT, 0);
+                Some(Err(Status::QUOTA_EXCEEDED))
+            }
             _ => None,
         };
         if let Some(answer) = refused {
             // 这一次不算：丢掉 `tie` 是断开，先收回「跟着结束」（PL/job_full）
+            drop(state);
             tie(false);
             return answer;
         }
-        tie(state.flags() & LIMIT_KILL_ON_JOB_CLOSE != 0);
-        state.members.push(Member { process, tie, ended: false });
+        let changed = (state.flags() & LIMIT_KILL_ON_JOB_CLOSE != 0) != together;
+        state.members.push(Member { process, tie: tie.clone(), ended: false });
         state.total += 1;
         state.tell(NEW_PROCESS, id);
+        drop(state);
+        if changed {
+            self.update_tie(&tie);
+        }
         Ok(())
+    }
+
+    /// 不拿着作业的锁通知那边。两次改限额撞在一起，后送到的那次再核对，不能留下旧值。
+    fn update_tie(&self, tie: &Tie) {
+        let together = || self.state().flags() & LIMIT_KILL_ON_JOB_CLOSE != 0;
+        loop {
+            let on = together();
+            tie(on);
+            if together() == on {
+                break;
+            }
+        }
     }
 
     /// 里面的一个进程开了子进程，进不进来：说了要出去的（CREATE_BREAKAWAY_FROM_JOB），作业准才行，不准 C0000022（JB/break_no）；
@@ -254,7 +383,7 @@ impl<P: Process> Job<P> {
         let state = self.state();
         let exactly = |size: usize| if length as usize == size { Ok(()) } else { Err(Status::INFO_LENGTH_MISMATCH) };
         Ok(match class {
-            CPU_RATE => cpu_rate(length)?,
+            CPU_RATE => exactly(8).map(|()| state.cpu.to_vec())?,
             ACCOUNTING => exactly(48).map(|()| state.accounting())?,
             // 后面的 IO_COUNTERS 没数，是 0
             ACCOUNTING_AND_IO => exactly(96).map(|()| [state.accounting(), vec![0; 48]].concat())?,
@@ -275,21 +404,36 @@ impl<P: Process> Job<P> {
                 out.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
                 out
             }
-            0 | PORT => return Err(Status::INVALID_INFO_CLASS),
-            SECURITY_LIMITS..=LAST_CLASS => return Err(Status::NOT_IMPLEMENTED),
-            _ => return Err(Status::INVALID_INFO_CLASS),
+            // CL/job_11、JB/query_11_2：空作业没有处理器组号，返回的数组长 0。
+            11 if length >= 2 && length.is_multiple_of(2) && state.staying().next().is_none() => Vec::new(),
+            _ => return Err(query_error(class, length)),
         })
     }
 
-    /// 查进程号的单子时放不下全部
-    pub fn list_is_short(&self, class: u32, length: u32) -> bool {
-        class == PROCESS_LIST && (length as usize - 8) / 8 < self.state().staying().count()
+    /// 名单上的两个个数来自同一次查询，不能在进程退出后重新数（文档「JOBOBJECT_BASIC_PROCESS_ID_LIST」）。
+    pub fn answer(&self, class: u32, length: u32) -> Result<(Vec<u8>, bool), Status> {
+        let bytes = self.query(class, length)?;
+        let short = class == PROCESS_LIST && number(&bytes, 0) > number(&bytes, 4);
+        Ok((bytes, short))
     }
 
     /// 设一类（完成端口的是 [`Job::set_port`]）。`Ok` 里是只记着、不照着办的限额
     pub fn set(&self, class: u32, given: &[u8]) -> Result<u32, Status> {
         let exactly = |size: usize| if given.len() == size { Ok(()) } else { Err(Status::INFO_LENGTH_MISMATCH) };
         match class {
+            CPU_RATE => {
+                // CL/job_15：两种位数都是 8 字节。只记，调度器不据此限速。
+                exactly(8)?;
+                let flags = number(given, 0);
+                cpu_rate(flags, number(given, 4))?;
+                // NL/set_job_15：新作业不能直接清零。joblimits.c 的 rate_0_0：已有控制时可以撤掉。
+                let mut state = self.state();
+                if flags == 0 && state.cpu == [0; 8] {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                state.cpu.copy_from_slice(given);
+                return Ok(flags);
+            }
             LIMITS => exactly(BASIC_SIZE)?,
             EXTENDED_LIMITS => exactly(EXTENDED_SIZE)?,
             UI => {
@@ -307,9 +451,7 @@ impl<P: Process> Job<P> {
                 self.state().end_of_job = end;
                 return Ok(0);
             }
-            0 | ACCOUNTING | PROCESS_LIST | ACCOUNTING_AND_IO => return Err(Status::INVALID_INFO_CLASS),
-            _ if class <= LAST_CLASS => return Err(Status::NOT_IMPLEMENTED),
-            _ => return Err(Status::INVALID_INFO_CLASS),
+            _ => return Err(set_error(class, given)),
         }
         let flags = number(given, 16);
         let known = if class == LIMITS { BASIC_LIMITS } else { ALL_LIMITS };
@@ -332,8 +474,10 @@ impl<P: Process> Job<P> {
         } else {
             state.limits[..BASIC_SIZE].copy_from_slice(given);
         }
-        for member in &state.members {
-            (member.tie)(flags & LIMIT_KILL_ON_JOB_CLOSE != 0);
+        let ties: Vec<_> = state.members.iter().map(|member| member.tie.clone()).collect();
+        drop(state);
+        for tie in ties {
+            self.update_tie(&tie);
         }
         Ok(flags & !KEPT)
     }
@@ -345,6 +489,12 @@ impl<P: Process> Job<P> {
             return Err(Status::INVALID_PARAMETER);
         }
         state.port = port;
+        // 文档「JOBOBJECT_ASSOCIATE_COMPLETION_PORT」的 NEW_PROCESS：关联时已经在里面的也要报。
+        if state.port.is_some() {
+            for member in state.staying() {
+                state.tell(NEW_PROCESS, member.process.id());
+            }
+        }
         Ok(())
     }
 
@@ -475,6 +625,46 @@ mod tests {
         (number(&a, 36), number(&a, 40), job.query(PROCESS_LIST, 8 + 8 * 4).unwrap())
     }
 
+    /// joblimits.c 的 memory：基本和扩展两种查询看到同一组标志，扩展的两个内存限额照答。
+    #[test]
+    fn extended_memory_limits_round_trip() {
+        let job = Job::<Fake>::new();
+        let mut limits = extended(0x300, 0);
+        limits[112..120].copy_from_slice(&(64u64 << 20).to_le_bytes());
+        limits[120..128].copy_from_slice(&(128u64 << 20).to_le_bytes());
+        assert_eq!(job.set(EXTENDED_LIMITS, &limits), Ok(0x300));
+        assert_eq!(job.query(EXTENDED_LIMITS, 144).unwrap(), limits);
+        assert_eq!(job.query(LIMITS, 64).unwrap(), limits[..64]);
+    }
+
+    /// 文档「JOBOBJECT_CPU_RATE_CONTROL_INFORMATION」和 joblimits.c：失败不覆盖上回的设置。
+    #[test]
+    fn cpu_rate_is_local_and_checked_before_replacing() {
+        let job = Job::<Fake>::new();
+        let set = |flags: u32, value: u32| job.set(CPU_RATE, &[flags.to_le_bytes(), value.to_le_bytes()].concat());
+        assert_eq!(set(0, 0), Err(Status::INVALID_PARAMETER));
+        for (flags, value) in [(5, 7500), (3, 9), (17, (9000 << 16) | 1000), (0, 0)] {
+            assert_eq!(set(flags, value), Ok(flags));
+            for (bad, data) in [(5, 0), (5, 10001), (3, 11), (4, 1), (17, 100), (21, 2 << 16)] {
+                assert_eq!(set(bad, data), Err(Status::INVALID_PARAMETER));
+            }
+            assert_eq!(job.query(CPU_RATE, 8).unwrap(), [flags.to_le_bytes(), value.to_le_bytes()].concat());
+        }
+        assert_eq!(job.set(CPU_RATE, &[0; 7]), Err(Status::INFO_LENGTH_MISMATCH));
+    }
+
+    #[test]
+    fn port_hears_existing_members_and_full_job() {
+        let job = Job::<Fake>::new();
+        job.set(EXTENDED_LIMITS, &extended(LIMIT_ACTIVE_PROCESS, 1)).unwrap();
+        job.assign(fake(4)).unwrap();
+        let port = Arc::new(Port::default());
+        job.set_port(Some((port.clone(), 99))).unwrap();
+        assert_eq!(job.assign(fake(8)), Err(Status::QUOTA_EXCEEDED));
+        let got: Vec<_> = port.take(3).iter().map(|p| (p.key, p.information, p.value)).collect();
+        assert_eq!(got, [(99, 6, 4), (99, 3, 0)]);
+    }
+
     /// JB/one、message_*、after_quit、assign_exited、assign_again
     #[test]
     fn processes_come_and_go_and_the_port_hears() {
@@ -501,6 +691,15 @@ mod tests {
         two.end(0xC000_0005).unwrap();
         job.settle();
         assert_eq!(port.take(9)[1].information, 8, "没接住的异常");
+    }
+
+    #[test]
+    fn nested_breakaway_stops_at_the_first_refusal() {
+        let silent = LIMIT_SILENT_BREAKAWAY_OK;
+        assert_eq!(inherited(&[silent, 0], false), Ok(2));
+        assert_eq!(inherited(&[silent, 0], true), Err(Status::ACCESS_DENIED));
+        assert_eq!(inherited(&[silent, 0, LIMIT_BREAKAWAY_OK], true), Ok(2));
+        assert_eq!(inherited(&[silent, silent], false), Ok(0));
     }
 
     /// JB/limit_*、break_*
@@ -536,7 +735,7 @@ mod tests {
         job.terminate(9);
         assert_eq!((quick.exit_code(), slow.exit_code()), (Some(9), None));
         assert_eq!(counts(job), (2, 0, vec![0; 8]));
-        assert!(!job.list_is_short(PROCESS_LIST, 16));
+        assert!(!job.answer(PROCESS_LIST, 16).unwrap().1);
         let late = fake(12);
         assert_eq!(job.admit(Arc::clone(&late), false), Err(Status::PROCESS_IS_TERMINATING));
         assert_eq!(job.assign(Arc::clone(&late)), Err(Status::PROCESS_IS_TERMINATING));
@@ -600,9 +799,22 @@ mod tests {
             assert_eq!(query(class, size + 1), Err(Status::INFO_LENGTH_MISMATCH));
         }
         assert_eq!((query(3, 16), query(3, 8)), (Ok(8), Err(Status::INFO_LENGTH_MISMATCH)));
-        for class in [0, 7, 99] {
+        for class in [0, 99] {
             assert_eq!(query(class, 8), Err(Status::INVALID_INFO_CLASS));
         }
+        // JB/query_7_size、JB/query_7_16：先看长度，再答不能查。
+        assert_eq!(query(7, 8), Err(Status::INFO_LENGTH_MISMATCH));
+        assert_eq!(query(7, 16), Err(Status::INVALID_INFO_CLASS));
+        assert_eq!(query(11, 2), Ok(0));
+        assert_eq!(query(11, 3), Err(Status::INVALID_PARAMETER));
+        assert_eq!(query(14, 0), Err(Status::BUFFER_TOO_SMALL));
+        assert_eq!(query(14, 17), Err(Status::INVALID_PARAMETER));
+        assert_eq!(query(38, 32), Err(Status(0xc000_0509)));
+        assert_eq!(query(38, 36), Err(Status::INFO_LENGTH_MISMATCH));
+        assert_eq!(job.set(1, &[0; 47]), Err(Status::INFO_LENGTH_MISMATCH));
+        assert_eq!(job.set(5, &[0; 40]), Err(Status::NOT_SUPPORTED));
+        assert_eq!(job.set(37, &[0; 16]), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(job.set(43, &[0; 8]), Err(Status::INVALID_HANDLE));
         let fresh = job.query(9, 144).unwrap();
         assert_eq!((number(&fresh, 16), number(&fresh, 40), number(&fresh, 56), number(&fresh, 60)), (0, 0, 32, 5));
         let set = |class, given: &[u8]| job.set(class, given).map(drop);

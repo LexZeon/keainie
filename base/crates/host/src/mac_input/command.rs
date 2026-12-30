@@ -17,6 +17,8 @@ const END: u16 = 0x77;
 #[derive(Clone, Copy, Default)]
 struct Settings {
     windows: u64,
+    // VkKeyScanExW：右 Alt 的换档值是 Ctrl+Alt。默认保留左 Option 给菜单键。
+    right_alt_only: bool,
     console: bool,
 }
 
@@ -34,7 +36,9 @@ fn read(registry: &base_nt::registry::Registry, user: &str, console: bool) -> Se
             windows |= 1 << code;
         }
     }
-    Settings { windows, console }
+    let right_alt_only =
+        key.and_then(|k| k.text(&wide("RightOptionIsAltGr"))).is_some_and(|s| s.eq_ignore_ascii_case("n"));
+    Settings { windows, console, right_alt_only }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -106,9 +110,23 @@ impl Keyboard {
         held
     }
 
+    /// 文档「WM_MOUSEWHEEL」的 MK_CONTROL。沿用左右 Ctrl 的已发送状态，
+    /// 真按的、给 Command 借的都不动。没有的只借这一回。
+    pub(crate) fn zoom(&self, delta: i32) -> Vec<MacInput> {
+        let wheel = MacInput::Wheel { delta, across: false };
+        if self.sent & CONTROLS != 0 {
+            vec![wheel]
+        } else {
+            vec![key(0x3b, false), wheel, key(0x3b, true)]
+        }
+    }
+
     fn wanted(&mut self) -> u64 {
         self.used &= self.physical.down;
         let mut want = self.physical.down & CONTROLS;
+        if !self.settings.right_alt_only && self.physical.down & (1 << 0x3d) != 0 {
+            want |= 1 << 0x3b;
+        }
         for (cmd, ctrl) in [(LEFT, 0x3b), (RIGHT, 0x3e)] {
             if self.used & 1 << cmd != 0 {
                 want |= if self.settings.windows & 1 << cmd != 0 { 1 << cmd } else { 1 << ctrl };
@@ -136,7 +154,12 @@ impl Keyboard {
                 out.push(key(c, up));
             }
         }
+        // 按下时先 Ctrl 后 Alt，松开倒过来。和 Command 借用同一个 Ctrl。
+        let before = out.len();
         self.sync(&mut out);
+        if code == 0x3d && self.physical.down & (1 << code) != 0 {
+            out.rotate_left(before);
+        }
         out
     }
 
@@ -298,6 +321,42 @@ mod tests {
     const CTRL: u16 = 0x3b;
     const V: u16 = 9;
 
+    // Apple《Mac 键盘快捷键》、微软 Virtual-Key Codes。表格、编辑器连续借键时，
+    // Shift 选区不松开，行首行尾不用 Ctrl，文档首尾和常用命令再借回来。
+    #[test]
+    fn fourth_select_copy_find_and_save() {
+        let mut k = Keyboard::default();
+        assert!(k.stage(LEFT, false).is_empty());
+        for code in [0, 8, 9, 7, 6, 0x10, 3, 1] {
+            let mut expected = vec![key(code, false)];
+            if code == 0 {
+                expected.insert(0, key(CTRL, false));
+            }
+            assert_eq!(k.stage(code, false), expected);
+            assert_eq!(k.stage(code, true), [key(code, true)]);
+        }
+        assert_eq!(k.stage(0x38, false), [key(0x38, false)]);
+        for (code, mapped, up) in [(0x7b, HOME, true), (0x7d, END, false), (0x7c, END, true), (0x7e, HOME, false)] {
+            assert_eq!(k.stage(code, false), [key(CTRL, up), key(mapped, false)]);
+            assert_eq!(k.stage(code, true), [key(mapped, true)]);
+        }
+        assert_eq!(k.stage(LEFT, true), [key(CTRL, true)]);
+        assert_eq!(k.stage(0x38, true), [key(0x38, true)]);
+        assert!(k.leave().is_empty());
+    }
+
+    #[test]
+    fn pinch_keeps_either_control() {
+        let mut k = Keyboard::default();
+        let wheel = MacInput::Wheel { delta: 120, across: false };
+        assert_eq!(k.zoom(120), vec![key(0x3b, false), wheel.clone(), key(0x3b, true)]);
+        for code in [0x3b, 0x3e] {
+            k.sent = 1 << code;
+            assert_eq!(k.zoom(120), vec![wheel.clone()]);
+            assert_eq!(k.sent, 1 << code);
+        }
+    }
+
     #[test]
     fn system_shortcuts_never_borrow_control() {
         let mut k = Keyboard::default();
@@ -373,6 +432,9 @@ mod tests {
         assert_eq!(read(&reg, "test", false).windows, 0);
         let (wine, _) = reg.create(None, &wide(r"\REGISTRY\USER\test\Software\Wine"), &[], 0, 0)?;
         let (mac, _) = reg.create(Some(&wine), &wide("Mac Driver"), &[], 0, 0)?;
+        assert!(!read(&reg, "test", false).right_alt_only);
+        mac.set_value(&wide("RightOptionIsAltGr"), 1, &[b'n', 0, 0, 0])?;
+        assert!(read(&reg, "test", false).right_alt_only);
         mac.set_value(&wide("RightCommandIsCtrl"), 1, &[b'N', 0, 0, 0])?;
         let mut k = Keyboard { settings: read(&reg, "test", false), ..Keyboard::default() };
         assert_eq!(k.click(COMMAND | 16), [key(RIGHT, false)]);
@@ -383,6 +445,19 @@ mod tests {
         mac.set_value(&wide("LeftCommandIsCtrl"), 1, &[b'n', 0, 0, 0])?;
         assert_eq!(read(&reg, "test", false).windows, COMMANDS);
         Ok(())
+    }
+
+    #[test]
+    fn right_option_shares_control() {
+        let mut k = Keyboard::default();
+        assert_eq!(k.stage(0x3a, false), [key(0x3a, false)]);
+        assert_eq!(k.stage(0x3a, true), [key(0x3a, true)]);
+        assert_eq!(k.stage(0x3d, false), [key(0x3b, false), key(0x3d, false)]);
+        assert!(k.stage(0x3b, false).is_empty());
+        assert_eq!(k.stage(0x3d, true), [key(0x3d, true)]);
+        assert_eq!(k.stage(0x3b, true), [key(0x3b, true)]);
+        k.settings.right_alt_only = true;
+        assert_eq!(k.stage(0x3d, false), [key(0x3d, false)]);
     }
 
     #[test]

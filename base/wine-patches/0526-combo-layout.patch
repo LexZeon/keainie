@@ -1,0 +1,181 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：组合框按外框排文字和按钮
+
+依据 tools/nt-answers/edit/top.c、comboitem.c 两种位数的 Windows 2025 答案。
+第 5 版在底座的私有控件表单列一种，建好时去掉凸边；第 6 版收起时
+按文字定高。两版按钮靠左的条件不同，实际编辑框、点击和查询用同一份布局。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/combo.c
++++ b/dlls/user32/combo.c
+@@ -109,6 +109,8 @@
+ /***********************************************************************
+  *           COMBO_NCCreate
+  */
++/* 真机 edit/top.c：第 5 版建好时不留凸边。与底座 window::FNID_COMBO 配对。 */
++#define FNID_KIND_COMBO 5
+ static LRESULT COMBO_NCCreate(HWND hwnd, LONG style)
+ {
+     LPHEADCOMBO lphc;
+@@ -116,7 +118,7 @@
+     if( COMBO_Init() && (lphc = calloc( 1, sizeof(HEADCOMBO) )) )
+     {
+         lphc->self = hwnd;
+-        NtUserSetWindowFNID( hwnd, MAKE_FNID(FNID_KIND_CLOSED, sizeof(lphc)) );
++        NtUserSetWindowFNID( hwnd, MAKE_FNID(FNID_KIND_COMBO, sizeof(lphc)) );
+         NtUserSetPrivateData( hwnd, 0, sizeof(lphc), (LONG_PTR)lphc );
+ 
+        /* some braindead apps do try to use scrollbar/border flags */
+@@ -309,8 +311,14 @@
+  */
+ static void CBCalcPlacement(HEADCOMBO *combo)
+ {
+-    /* Start with the client rectangle. */
+-    GetClientRect(combo->self, &combo->textRect);
++    /* 真机 edit/top.c、comboitem.c：按整个窗口排，按钮靠左时仍给弹出列表留足整宽。 */
++    RECT window = {0};
++    LONG width;
++    BOOL left = GetWindowLongW(combo->self, GWL_EXSTYLE) & WS_EX_RIGHT;
++
++    GetWindowRect(combo->self, &window);
++    width = window.right - window.left;
++    SetRect(&combo->textRect, 0, 0, width, window.bottom - window.top);
+ 
+     /* Remove the borders */
+     InflateRect(&combo->textRect, -COMBO_XBORDERSIZE(), -COMBO_YBORDERSIZE());
+@@ -324,6 +332,13 @@
+     /* If the combobox is "simple" there is no button. */
+     if (CB_GETTYPE(combo) == CBS_SIMPLE)
+         combo->buttonRect.left = combo->buttonRect.right = combo->buttonRect.bottom = 0;
++    else if (left)
++    {
++        combo->buttonRect.left += EDIT_CONTROL_PADDING();
++        combo->buttonRect.right = combo->buttonRect.left + GetSystemMetrics(SM_CXVSCROLL);
++        combo->textRect.left = combo->buttonRect.right;
++        combo->textRect.right += EDIT_CONTROL_PADDING();
++    }
+     else
+     {
+         /*
+@@ -352,9 +367,9 @@
+     else
+     {
+         /* Make sure the dropped width is as large as the combobox itself. */
+-        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_XBORDERSIZE()))
++        if (combo->droppedWidth < width)
+         {
+-            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_XBORDERSIZE());
++            combo->droppedRect.right = combo->droppedRect.left + width;
+ 
+             /* In the case of a dropdown, the popup listbox is offset to the right. We want to make sure it's flush
+                with the right side of the combobox. */
+@@ -1670,8 +1685,14 @@
+     if (!pcbi || (pcbi->cbSize < sizeof(COMBOBOXINFO)))
+         return FALSE;
+ 
+-    /* keainie tools/nt-answers/edit/comboitem.c */
++    /* 真机 edit/comboitem.c：简单组合框报告原始右边，实际子窗仍夹到非负宽。 */
+     pcbi->rcItem = lphc->textRect;
++    if (CB_GETTYPE(lphc) == CBS_SIMPLE && pcbi->rcItem.left == pcbi->rcItem.right)
++    {
++        RECT window = {0};
++        GetWindowRect(lphc->self, &window);
++        pcbi->rcItem.right = window.right - window.left - COMBO_XBORDERSIZE() - EDIT_CONTROL_PADDING();
++    }
+     if (CB_GETTYPE(lphc) == CBS_DROPDOWNLIST)
+     {
+         InflateRect(&pcbi->rcItem, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -317,8 +317,14 @@
+  */
+ static void CBCalcPlacement(HEADCOMBO *combo)
+ {
+-    /* Start with the client rectangle. */
+-    GetClientRect(combo->self, &combo->textRect);
++    /* 真机 edit/top.c、comboitem.c：按整个窗口排，按钮靠左时仍给弹出列表留足整宽。 */
++    RECT window = {0};
++    LONG width;
++    BOOL left = GetWindowLongW(combo->self, GWL_EXSTYLE) & (WS_EX_RIGHT | WS_EX_LEFTSCROLLBAR);
++
++    GetWindowRect(combo->self, &window);
++    width = window.right - window.left;
++    SetRect(&combo->textRect, 0, 0, width, window.bottom - window.top);
+ 
+     /* Remove the borders */
+     InflateRect(&combo->textRect, -COMBO_XBORDERSIZE(), -COMBO_YBORDERSIZE());
+@@ -332,6 +338,13 @@
+     /* If the combobox is "simple" there is no button. */
+     if (CB_GETTYPE(combo) == CBS_SIMPLE)
+         combo->buttonRect.left = combo->buttonRect.right = combo->buttonRect.bottom = 0;
++    else if (left)
++    {
++        combo->buttonRect.left += EDIT_CONTROL_PADDING();
++        combo->buttonRect.right = combo->buttonRect.left + GetSystemMetrics(SM_CXVSCROLL);
++        combo->textRect.left = combo->buttonRect.right;
++        combo->textRect.right += EDIT_CONTROL_PADDING();
++    }
+     else
+     {
+         /*
+@@ -360,9 +373,9 @@
+     else
+     {
+         /* Make sure the dropped width is as large as the combobox itself. */
+-        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_XBORDERSIZE()))
++        if (combo->droppedWidth < width)
+         {
+-            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_XBORDERSIZE());
++            combo->droppedRect.right = combo->droppedRect.left + width;
+ 
+             /* In the case of a dropdown, the popup listbox is offset to the right. We want to make sure it's flush
+                with the right side of the combobox */
+@@ -1645,8 +1658,14 @@
+     if (!pcbi || (pcbi->cbSize < sizeof(COMBOBOXINFO)))
+         return FALSE;
+ 
+-    /* keainie tools/nt-answers/edit/comboitem.c */
++    /* 真机 edit/comboitem.c：简单组合框报告原始右边，实际子窗仍夹到非负宽。 */
+     pcbi->rcItem = lphc->textRect;
++    if (CB_GETTYPE(lphc) == CBS_SIMPLE && pcbi->rcItem.left == pcbi->rcItem.right)
++    {
++        RECT window = {0};
++        GetWindowRect(lphc->self, &window);
++        pcbi->rcItem.right = window.right - window.left - COMBO_XBORDERSIZE() - EDIT_CONTROL_PADDING();
++    }
+     if (CB_GETTYPE(lphc) == CBS_DROPDOWNLIST)
+     {
+         InflateRect(&pcbi->rcItem, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
+@@ -1656,8 +1675,14 @@
+     SetRectEmpty(&pcbi->rcButton);
+     if (!IsRectEmpty(&lphc->buttonRect))
+     {
+-        GetClientRect(lphc->self, &pcbi->rcButton);
+-        pcbi->rcButton.left = lphc->buttonRect.right - GetSystemMetrics(SM_CXVSCROLL) + 2;
++        /* 真机 edit/top.c、comboitem.c：主题按钮从窗口边算，最后四边各缩一格。 */
++        RECT window = {0};
++        LONG x;
++        GetWindowRect(lphc->self, &window);
++        x = lphc->buttonRect.left + COMBO_XBORDERSIZE();
++        if (GetWindowLongW(lphc->self, GWL_EXSTYLE) & (WS_EX_RIGHT | WS_EX_LEFTSCROLLBAR))
++            x = 0;
++        SetRect(&pcbi->rcButton, x, 0, x + GetSystemMetrics(SM_CXVSCROLL), window.bottom - window.top);
+     }
+     InflateRect(&pcbi->rcButton, -1, -1);
+     pcbi->stateButton = 0;
+@@ -1760,6 +1785,15 @@
+         }
+         return  result;
+     }
++
++    case WM_GETMINMAXINFO:
++        /* 真机 edit/top.c：第 6 版收起时即便有标题栏也只要文字和边的高度。 */
++        if (lParam && (lphc->wState & CBF_NORESIZE))
++        {
++            ((MINMAXINFO *)lParam)->ptMinTrackSize.y = 0;
++            return 0;
++        }
++        break;
+ 
+     case WM_SIZE:
+         COMBO_Size( lphc );

@@ -1,0 +1,6 @@
+WordLife/v5_W_line tested=36 stale=0
+WordLife/v5_W_multi tested=36 stale=0
+WordLife/v5_A_line tested=36 stale=0
+WordLife/v5_A_multi tested=36 stale=0
+WordLife/v6_W_line tested=36 stale=0
+WordLife/v6_W_multi tested=36 stale=0

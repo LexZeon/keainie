@@ -3,12 +3,16 @@
 //! `in`，多一行做一行（整份重写、删掉再建、换成另一份的从头做，内容一样也算），结果一行行写进 `out`。给自动试软件用：
 //! 好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
 //! - `windows`：顶层窗口按 Z 序从上往下，一行一个：`window <句柄> <左> <上> <宽> <高> <看得见吗> <类名> <标题>`；`tree`：连子窗口一起，缩进
+//! - `compose <文字> [光标]`（UTF-16 下标）、`commit <文字>`、`uncompose`：模拟 NSTextInputClient
+//! - `segments <光标> <粗:文字|细:文字|生:文字>`：每段一条下划线和一个子句号
+//! - `ime <句柄>`：候选框、组字或插入符矩形，按台子的屏幕坐标给
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
 //! - `frames <秒>`：有 Metal 图层的窗口最近这么久画得多快，一行一个：`frames <进程号> <句柄> <张数> <每秒几张> <最长隔几毫秒> <一百次里最慢的一次>`
 //! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `command left|right down|up`：按着再送 key 或点击，和 Mac 窗口走同一套转换
 //! - `inactive`：像 applicationDidResignActive: 一样松开按着的普通键和借的 Ctrl
+//! - `screens 1,2|2,1|wide|2|left-up`：换显示器替身；`resume`：模拟睡去、自动恢复和屏幕醒来
 //! - `hotkey <修饰> <vk>`：两个十六进制数，模拟系统发来的快捷键
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `close <句柄>`：点那个窗口标题栏上的关闭按钮（Mac 画的，不在图里），和真的点它走同一条路
@@ -21,14 +25,15 @@
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，先试关窗口（ADR 0324）；`logout`：和 Mac 注销一样
 //!
 //! 子进程和它的父进程用同一个文件夹。键盘鼠标只给一个进程，和 Mac 上一样（[`lead`]）；别的命令每个进程都做。头一个进程、有看得见的
-//! 窗口的子进程每条都答；没有看得见的窗口的子进程只答托盘命令。子进程的 `shot` 存成 `<文件>.<进程号>.bmp`，不盖掉父进程的。
+//! 窗口的子进程每条都答；没有看得见的窗口的子进程只答托盘命令。`shot` 由带头的合成一张，缺的部分在 `out` 里列为 missing。
 //!
 //! 键鼠走真的那条路（[`crate::mac_input::deliver`]）。只在不开窗口时管用：开着窗口的用 `KEAINIE_BASE_FAKE_INPUT`。
-//! 程序看到的是一台 1920×1080 的显示器
+//! 没指定显示器替身时程序看到的是一台 1920×1080 的显示器
 
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
 mod lead;
+mod shot;
 
 use std::io::Write;
 use std::time::Duration;
@@ -302,6 +307,16 @@ impl Script {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// ADR 0331：台子的图、鼠标、窗口列表共用可见顶层窗口中最细的单位，保住奇数像素。
+    fn stage_scale(&self) -> i32 {
+        self.windows
+            .seen()
+            .into_iter()
+            .filter_map(|w| self.windows.with(u64::from(w.hwnd), |w| w.scale()))
+            .max()
+            .unwrap_or_else(base_nt::metrics::process_scale)
+    }
+
     fn stage_line(&self, line: &str) -> String {
         self.stage_words(line).unwrap_or_else(|| "不认识\n".into())
     }
@@ -309,10 +324,72 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 不认识的答 None，什么也不做
     fn stage_words(&self, line: &str) -> Option<String> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let point = |x: &str, y: &str| Some((x.parse().ok()?, y.parse().ok()?));
+        // 台子的鼠标指令与截图同单位，进输入队列换成后备像素。
+        let point = |x: &str, y: &str| {
+            let p = (x.parse().ok()?, y.parse().ok()?);
+            let s = crate::display::input_scale();
+            Some(if crate::display::dynamic() {
+                crate::display::layout().mouse(p, s, false)
+            } else {
+                base_nt::metrics::point_in(p, self.stage_scale(), s)
+            })
+        };
         Some(match words.as_slice() {
+            ["resume"] => {
+                crate::cocoa::sleep::stage_resume();
+                String::new()
+            }
+            ["screens", config] => {
+                crate::display::stage_layout(config)?;
+                self.displays_changed();
+                String::new()
+            }
             ["windows"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_window(w, 0)).collect(),
             ["tree"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_tree(w, 0)).collect(),
+            ["segments", cursor, parts] => {
+                let mut text = String::new();
+                let mut attrs = Vec::new();
+                for clause in parts.split('|') {
+                    let (style, s) = clause.split_once(':')?;
+                    let attr = match style {
+                        "粗" => 1,
+                        "细" => 2,
+                        "生" => 0,
+                        _ => return None,
+                    };
+                    if s.is_empty() {
+                        return None;
+                    }
+                    text.push_str(s);
+                    attrs.push(128 | attr);
+                    attrs.extend(std::iter::repeat_n(attr, s.encode_utf16().count() - 1));
+                }
+                if let (hwnd @ 1.., None) = self.key_home() {
+                    if let Some(himc) = self.ime_context(hwnd) {
+                        crate::cocoa::edit::stage(hwnd, himc, "compose", &text, cursor.parse().ok()?, &attrs);
+                    }
+                }
+                String::new()
+            }
+            [kind @ ("compose" | "commit" | "uncompose"), ..] => {
+                let text = line.trim_start().strip_prefix(kind)?.strip_prefix(' ').unwrap_or("");
+                let (text, pos) = if *kind == "compose" {
+                    text.rsplit_once(' ')
+                        .and_then(|(t, n)| Some((t, n.parse::<usize>().ok()?)))
+                        .unwrap_or((text, usize::MAX))
+                } else {
+                    (text, usize::MAX)
+                };
+                if *kind == "uncompose" && !text.is_empty() || *kind != "uncompose" && text.is_empty() {
+                    return None;
+                }
+                if let (hwnd @ 1.., None) = self.key_home() {
+                    if let Some(himc) = self.ime_context(hwnd) {
+                        crate::cocoa::edit::stage(hwnd, himc, kind, text, pos, &[]);
+                    }
+                }
+                String::new()
+            }
             ["say", ..] => {
                 for c in line.trim_start().strip_prefix("say ").unwrap_or("").encode_utf16() {
                     for up in [false, true] {
@@ -321,16 +398,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 String::new()
-            }
-            ["shot", path] => {
-                // 几个进程看同一个文件夹时各写各的
-                let path = path.replace("%p", &base_nt::process::this_id().to_string());
-                // 先写在旁边再换名字：看的人碰不到写了一半的图
-                let half = format!("{path}.part");
-                match std::fs::write(&half, self.stage_picture()).and_then(|()| std::fs::rename(&half, &path)) {
-                    Ok(()) => format!("shot {path}\n"),
-                    Err(e) => format!("没写成 {path}：{e}\n"),
-                }
             }
             ["dragleave"] => {
                 file_drop::ask(None);
@@ -353,6 +420,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let effect = file_drop::ask(Some(file_drop::Files {
                     at,
                     paths,
+                    content: None,
                     window: None,
                     allowed: 7,
                     keys: None,
@@ -433,6 +501,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
                 String::new()
             }
+            ["ime", hwnd] => {
+                let handle = u64::from(u32::from_str_radix(hwnd, 16).ok()?);
+                let scale = self.stage_scale();
+                let rect = self.ime_rect(handle, scale)?;
+                format!("ime {} {} {} {}\n", rect.left, rect.top, rect.right, rect.bottom)
+            }
             ["attention", hwnd] => {
                 self.windows.full(u64::from(u32::from_str_radix(hwnd, 16).ok()?))?;
                 format!("attention {}\n", crate::cocoa::ASKED_ATTENTION.load(Ordering::Relaxed))
@@ -476,8 +550,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn stage_window(&self, hwnd: u32, depth: usize) -> String {
-        let read = |w: &mut base_nt::window::Held| (w.window, w.style & WS_VISIBLE != 0, w.class, w.text.clone());
+        let scale = self.stage_scale();
+        let read = |w: &mut base_nt::window::Held| {
+            (w.window.in_scale(w.scale(), scale), w.style & WS_VISIBLE != 0, w.class, w.text.clone())
+        };
         let Some((r, visible, class, text)) = self.windows.with(u64::from(hwnd), read) else { return String::new() };
+        let r = if crate::display::dynamic() {
+            self.physical_rects(hwnd.into()).map_or(r, |(window, _)| window)
+        } else {
+            r
+        };
         let class = self.user_atoms.basic(class).map(|b| String::from_utf16_lossy(&b.name)).unwrap_or_default();
         let text = String::from_utf16_lossy(&text).replace('\n', " ");
         let (w, h, v) = (r.width(), r.height(), u8::from(visible));
@@ -487,19 +569,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn stage_tree(&self, hwnd: u32, depth: usize) -> String {
         let below = self.windows.children(hwnd).into_iter().map(|child| self.stage_tree(child, depth + 2));
         self.stage_window(hwnd, depth) + &below.collect::<String>()
-    }
-
-    /// 主显示器上这个程序的窗口（[`Calls::screen_pixels`]），存成一张图
-    fn stage_picture(&self) -> Vec<u8> {
-        let screen =
-            crate::display::monitors().first().map_or(Rect { left: 0, top: 0, right: 1920, bottom: 1080 }, |m| m.area);
-        let (width, height) = (screen.width().max(1) as usize, screen.height().max(1) as usize);
-        let out = self.screen_pixels(Rect {
-            right: screen.left + width as i32,
-            bottom: screen.top + height as i32,
-            ..screen
-        });
-        crate::cocoa::bmp(width, height, &out)
     }
 }
 

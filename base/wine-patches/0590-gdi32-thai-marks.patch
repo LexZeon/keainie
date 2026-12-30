@@ -1,0 +1,128 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 泰文开头的附标各补一个虚线圆
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -1596,6 +1596,50 @@
+     }
+ }
+ 
++/* shapemarks 的两组 thai，shaperoom 的 0e33。没有辅音可附的附标各有一个虚线圆。
++ * 已有辅音时，同层的第二个附标还能和前一个同簇（两组的 12）。 */
++static BOOL thai_attached(WCHAR ch, BOOL attached)
++{
++    if (ch == 0x200d) return attached;
++    if (combining_lexical_Thai(ch)) return attached && ch != 0x0e33;
++    return ch >= 0x0e01 && ch <= 0x0e2e;
++}
++
++static void thai_bases(HDC hdc, const WCHAR *text, int count, WORD *glyphs, int *length,
++        int *room, WORD *clusters)
++{
++    WCHAR circle = 0x25cc;
++    WORD glyph;
++    int i, extra = 0;
++    BOOL attached = FALSE;
++
++    /* 先数再从尾端挪。簇号暂时指向附标，让字体的 ccmp 继续拆 ำ。 */
++    for (i = 0; i < count; ++i)
++    {
++        if (!attached && combining_lexical_Thai(text[i])) ++extra;
++        attached = thai_attached(text[i], attached);
++        if (extra > *room - count)
++        {
++            *room = -1;
++            return;
++        }
++        clusters[i] = i + extra;
++    }
++    if (!extra) return;
++    if (NtGdiGetGlyphIndicesW(hdc, &circle, 1, &glyph, 0) == GDI_ERROR)
++    {
++        for (i = 0; i < count; ++i) clusters[i] = i;
++        return;
++    }
++    for (i = count - 1; i >= 0; --i)
++    {
++        int pos = clusters[i];
++        glyphs[pos] = glyphs[i];
++        if (pos > (i ? clusters[i-1] + 1 : 0)) glyphs[pos-1] = glyph;
++    }
++    *length += extra;
++}
++
+ static void ContextualShape_Thai(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT dirL;
+@@ -1611,7 +1655,11 @@
+     else
+         dirL = 1;
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Thai);
++    /* 簇号是 WORD，每字最多多一个圈。更长的段保留原路。 */
++    if (dirL > 0 && cChars <= 0x8000)
++        thai_bases(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, pwLogClust);
++    else
++        mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Thai);
+ }
+ 
+ static int combining_lexical_Lao(WCHAR c)
+@@ -3241,6 +3289,32 @@
+             pGlyphProp[i].sva.fClusterStart = 0;
+     }
+ 
++    /* shapemarks 的 thai 0～6、12。字体缺少 GDEF 也要认出附标。
++     * 虚线圆没有自己的输入字符，GDEF 不会替它标簇首。 */
++    if (psa->eScript == Script_Thai && dirL > 0 && cChars <= 0x8000)
++    {
++        BOOL attached = FALSE;
++        for (i = 0; i < cChars; ++i)
++        {
++            int pos = pwLogClust[i];
++            BOOL needs_base = !attached;
++            attached = thai_attached(pwcChars[i], attached);
++            if (!combining_lexical_Thai(pwcChars[i]) || pos >= cGlyphs ||
++                    (i && pos <= pwLogClust[i-1])) continue;
++            if (needs_base && pos > (i ? pwLogClust[i-1] + 1 : 0))
++            {
++                pGlyphProp[pos-1].sva.fClusterStart = 1;
++                pwLogClust[i] = pos-1;
++            }
++            if (pwcChars[i] != 0x0e33)
++            {
++                pGlyphProp[pos].sva.fClusterStart = 0;
++                pGlyphProp[pos].sva.fDiacritic = 1;
++                pGlyphProp[pos].sva.fZeroWidth = 1;
++            }
++        }
++    }
++
+     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
+ 
+     /* Do not allow justification between marks and their base */
+diff --git a/dlls/gdi32/uniscribe/breaking.c b/dlls/gdi32/uniscribe/breaking.c
+--- a/dlls/gdi32/uniscribe/breaking.c
++++ b/dlls/gdi32/uniscribe/breaking.c
+@@ -198,5 +198,15 @@
+         la[i].fSoftBreak = la[i].fWordStop = may_break;
+         la[i].fWhiteSpace = space;
+         la[i].fCharStop = kind != kind_mark;
+-    }
+-}
++        /* shapemarks，thai 和 thai leelawadee 的 4、6、12。附在辅音上的
++         * 元音、声调处不停，独立的附标可以停。 */
++        if (sa->eScript == Script_Thai && i &&
++                ((chars[i] >= 0xe34 && chars[i] <= 0xe37) ||
++                 (chars[i] >= 0xe48 && chars[i] <= 0xe4b)))
++        {
++            if ((chars[i-1] >= 0xe01 && chars[i-1] <= 0xe2e) || chars[i-1] == ' ' ||
++                    (chars[i] >= 0xe48 && chars[i-1] == chars[i] && !la[i-1].fCharStop))
++                la[i].fCharStop = 0;
++        }
++    }
++}

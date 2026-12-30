@@ -1,0 +1,158 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行编辑框插字时保留已成行的换行符，重问段内断词
+
+据真 Windows 2025 edit/sequence 的 sc4 r2、r10、s4 r12 和 edit/ends，
+整串重设和在行末 LF 之后接着输入走不同的重排范围。
+据 edit/breakproc 的 proc_word 和 proc_never 等，程序按新全文断词，
+旧行首再次对上不能提前结束。每次回调回来都核对行表是否已换。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -595,8 +595,12 @@
+         INT count = get_text_length(es), word;
+         UINT made = es->lines_made;
+ 
++        /* edit/nestedanywhere：回调中可能重排行表或销毁控件。
++         * 每次回来都先看行表是否仍是这一份，避免接着拿旧位置问新文本。 */
+         if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
+-            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
++            es->lines_made == made &&
++            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER) &&
++            es->lines_made == made)
+         {
+             word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
+             if (word > start) at = min(word - start, all);
+@@ -731,6 +735,7 @@
+ 	INT line_index = 0, nstart_line, nstart_index;
+ 	INT line_count = es->line_count;
+ 	INT orig_net_length;
++	BOOL inserting, revisit;
+ 	RECT rc;
+ 	INT vlc;
+ 	HDC dc;
+@@ -770,12 +775,25 @@
+ 	/* Remember start of modifications in order to calculate update region */
+ 	nstart_line = line_index;
+ 	nstart_index = current_line->index;
++	fw = es->format_rect.right - es->format_rect.left;
+ 
+-	/* What goes on a line depends on the start of the next one, so the line before the
+-	 * modifications may take more or less now. That next line may be a single character long,
+-	 * and then the line before it looks at the modifications as well. How a line ends depends
+-	 * on what follows the line feed. */
+-	if (line_index > 0)
++	/* 真机 edit/sequence 的 sc4 r10、s4 r12：末尾 LF 已经另起一行，
++	 * 接着打字不能把这两行并回去。整串排版仍按 edit/ends 的 s1、s7。
++	 * 普通折行受下一行开头影响，仍往前重排，下一行只有一个字时还要多看一行。 */
++	inserting = delta > 0 && iend - istart == delta;
++	revisit = previous_line != NULL;
++	if (inserting && previous_line)
++	{
++		/* sc4 r2：在已有 CRLF 后另插 LF 也保留前一行。
++		 * edit/breakproc 的 proc_*_40：在排满的下一行开头插字时，
++		 * 第五版从本行问断词，第六版还要问上一行。 */
++		if (previous_line->ending == END_RICH || previous_line->ending == END_HARD)
++			revisit = FALSE;
++		else if (es->word_break_proc && previous_line->ending == END_WRAP &&
++		         istart == current_line->index && previous_line->width == fw)
++			revisit = FALSE;
++	}
++	if (revisit)
+ 	{
+ 		line_index--;
+ 		current_line = previous_line;
+@@ -787,8 +805,6 @@
+ 		}
+ 	}
+ 	start_line = current_line;
+-
+-	fw = es->format_rect.right - es->format_rect.left;
+ 	text = es->text;
+ 	current_position = text + current_line->index;
+ 	made = ++es->lines_made;
+@@ -819,9 +835,11 @@
+ 			}
+ 			else /* current_line->index + delta == current_position */
+ 			{
+-				if (current_position - es->text > iend)
+-					break; /* We reached end of line modifications */
+-				/* else recalculate this line */
++				/* 真机 edit/breakproc 的 proc_word_40、64、88：插字后即使
++				 * 下一行的位置又对上了，仍用新全文问完这一段的折点。 */
++				if (current_position - es->text > iend &&
++				    !(inserting && es->word_break_proc && previous_line->ending == END_WRAP))
++					break;
+ 			}
+ 		}
+ 
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -537,8 +537,12 @@
+         INT count = get_text_length(es), word;
+         UINT made = es->lines_made;
+ 
++        /* edit/nestedanywhere：回调中可能重排行表或销毁控件。
++         * 每次回来都先看行表是否仍是这一份，避免接着拿旧位置问新文本。 */
+         if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
+-            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
++            es->lines_made == made &&
++            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER) &&
++            es->lines_made == made)
+         {
+             word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
+             if (word > start) at = min(word - start, all);
+@@ -669,6 +673,7 @@
+ 	INT line_index = 0, nstart_line, nstart_index;
+ 	INT line_count = es->line_count;
+ 	INT orig_net_length;
++	BOOL inserting, revisit;
+ 	RECT rc;
+ 	INT vlc;
+ 	HDC dc;
+@@ -708,12 +713,16 @@
+ 	/* Remember start of modifications in order to calculate update region */
+ 	nstart_line = line_index;
+ 	nstart_index = current_line->index;
++	fw = es->format_rect.right - es->format_rect.left;
+ 
+-	/* What goes on a line depends on the start of the next one, so the line before the
+-	 * modifications may take more or less now. That next line may be a single character long,
+-	 * and then the line before it looks at the modifications as well. How a line ends depends
+-	 * on what follows the line feed. */
+-	if (line_index > 0)
++	/* 真机 edit/sequence 的 sc4 r10、s4 r12：末尾 LF 已经另起一行，
++	 * 接着打字不能把这两行并回去。整串排版仍按 edit/ends 的 s1、s7。
++	 * 普通折行受下一行开头影响，仍往前重排，下一行只有一个字时还要多看一行。 */
++	inserting = delta > 0 && iend - istart == delta;
++	revisit = previous_line != NULL;
++	if (inserting && previous_line && previous_line->ending == END_RICH)
++		revisit = FALSE;
++	if (revisit)
+ 	{
+ 		line_index--;
+ 		current_line = previous_line;
+@@ -725,8 +734,6 @@
+ 		}
+ 	}
+ 	start_line = current_line;
+-
+-	fw = es->format_rect.right - es->format_rect.left;
+ 	text = es->text;
+ 	current_position = text + current_line->index;
+ 	made = ++es->lines_made;
+@@ -757,9 +764,11 @@
+ 			}
+ 			else /* current_line->index + delta == current_position */
+ 			{
+-				if (current_position - es->text > iend)
+-					break; /* We reached end of line modifications */
+-				/* else recalculate this line */
++				/* 真机 edit/breakproc 的 proc_word_40、64、88：插字后即使
++				 * 下一行的位置又对上了，仍用新全文问完这一段的折点。 */
++				if (current_position - es->text > iend &&
++				    !(inserting && es->word_break_proc && previous_line->ending == END_WRAP))
++					break;
+ 			}
+ 		}
+ 

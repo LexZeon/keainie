@@ -6,10 +6,11 @@
 //! 状态用到时才算（[`State::catch_up`]），没有一条线程专门数时间：到点的时刻记成 Mac 的 [`Instant`]，等它的线程把下一次到点
 //! 当醒来的时刻（[`Timer::due`]）；设的时候叫醒等着的重新算（[`crate::wait::changed`]）。有周期的错过了几次只算触发一次，
 //! 下一次推到现在以后（文档「SetWaitableTimer」：周期性的计时器每到一次就触发，等的人没来拿，触发状态也只是一个）。
-//! 完成例程（APC）还没做：底座还没有用户 APC。
+//! 完成例程另在设它的线程的 APC 队列里记一份到期时间（ADR 0335），取走计时器的信号不影响它。
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use crate::{apc::Apc, thread::Thread};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::shared::Gate;
 
@@ -31,18 +32,99 @@ pub struct Timer {
     pub(crate) security: crate::security::Secured,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone)]
 struct State {
+    owner: Option<Weak<Thread>>,
     signaled: bool,
     /// 下一次到点；没设、取消了、一次性的已经到过是 `None`
     due: Option<Instant>,
+    // 微软 SetWaitableTimer：绝对时刻跟系统时间，Windows 8 起相对间隔不算睡眠。
+    wall: Option<SystemTime>,
     /// 周期，`None` 是只到一次
     period: Option<Duration>,
+    // ADR 0333：哪一轮设的，有没有一条只要一个的线程在看钟。
+    round: u64,
+    watched: bool,
+}
+
+/// 文档「SetWaitableTimer」「TimerAPCProc」：到点时间独立于信号有没有被取走。
+/// 队列拿着计时器，计时器只弱引用线程。持队列锁时不去锁计时器。
+pub(crate) struct Alarm {
+    timer: Arc<Timer>,
+    clock: State,
+    function: u64,
+    context: u64,
+}
+
+impl std::fmt::Debug for Alarm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Alarm").field(&self.clock.due).finish()
+    }
+}
+
+impl Alarm {
+    pub(crate) fn key(&self) -> usize {
+        crate::wait::key_of(&*self.timer)
+    }
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.clock.due
+    }
+    pub(crate) fn expire(&mut self, now: Instant, wall: SystemTime) -> Option<Apc> {
+        let due = self.clock.due?;
+        self.clock.catch_up(now);
+        if !std::mem::take(&mut self.clock.signaled) {
+            return None;
+        }
+        // 文档「TimerAPCProc」：到点的 FILETIME，低位在前。真 Windows（timerapc.c）：错过了几拍的给第一拍；
+        // 设的时候绝对时刻已经过去的，给设的那一刻，不给原值
+        let time = wall.checked_sub(now.saturating_duration_since(due)).unwrap_or(wall);
+        let ticks = crate::info::system_time(time);
+        Some(Apc { function: self.function, arguments: [self.context, ticks & 0xffff_ffff, ticks >> 32] })
+    }
+    pub(crate) fn thread_gone(self) {
+        let _gate = self.timer.gate.lock();
+        let mut state = self.timer.state();
+        if state.round == self.clock.round {
+            state.catch_up(Instant::now());
+            state.stop();
+        }
+    }
 }
 
 impl State {
+    fn stop(&mut self) {
+        self.owner = None;
+        self.due = None;
+        self.wall = None;
+        self.period = None;
+    }
+    fn withdraw(&mut self, timer: &Timer) {
+        if let Some(owner) = self.owner.take().and_then(|owner| owner.upgrade()) {
+            owner.apcs().withdraw(crate::wait::key_of(timer));
+        }
+    }
+    fn rebase(&mut self, now: Instant, clock: SystemTime, wall: SystemTime) {
+        if let Ok(left) = wall.duration_since(clock) {
+            self.due = now.checked_add(left);
+            if !left.is_zero() {
+                return;
+            }
+        }
+        // 错过若干周期只触发一次，下一次仍对齐原时刻。
+        self.signaled = true;
+        let late = clock.duration_since(wall).unwrap_or_default();
+        self.due = self.period.and_then(|period| {
+            let left = period.as_nanos() - late.as_nanos() % period.as_nanos().max(1);
+            now.checked_add(Duration::from_nanos(u64::try_from(left).ok()?))
+        });
+        self.wall = None;
+    }
+
     /// 到点了就触发；有周期的推到现在以后的那一次，错过的几次不另算
     fn catch_up(&mut self, now: Instant) {
+        if let Some(wall) = self.wall {
+            self.rebase(now, SystemTime::now(), wall);
+        }
         let Some(due) = self.due.filter(|due| *due <= now) else { return };
         self.signaled = true;
         self.due = self.period.and_then(|period| {
@@ -73,15 +155,68 @@ impl Timer {
 
     /// 设（文档「ZwSetTimer」）：先复原，`due` 到点，以后每 `period` 一次；答以前触发了没有。放开锁以后叫醒等着的，让它们重新算什么时候醒
     pub fn set(&self, due: Instant, period: Option<Duration>, now: Instant) -> bool {
+        self.schedule(due, None, period, now)
+    }
+
+    pub fn schedule(&self, due: Instant, wall: Option<SystemTime>, period: Option<Duration>, now: Instant) -> bool {
+        self.arm(due, wall, period, now, None)
+    }
+
+    /// 文档「SetWaitableTimer」：重设时连还没跑的完成例程也撤掉。只在带完成例程时进线程队列。
+    pub fn schedule_apc(
+        self: &Arc<Self>,
+        due: Instant,
+        wall: Option<SystemTime>,
+        period: Option<Duration>,
+        now: Instant,
+        thread: &Arc<Thread>,
+        apc: Apc,
+    ) -> bool {
+        self.arm(due, wall, period, now, Some((self, thread, apc)))
+    }
+
+    fn arm(
+        &self,
+        due: Instant,
+        wall: Option<SystemTime>,
+        period: Option<Duration>,
+        now: Instant,
+        completion: Option<(&Arc<Self>, &Arc<Thread>, Apc)>,
+    ) -> bool {
         let was = {
             let _gate = self.gate.lock();
             let mut state = self.state();
             state.catch_up(now);
             let was = state.signaled;
-            *state = State { signaled: false, due: Some(due), period: period.filter(|p| !p.is_zero()) };
+            state.withdraw(self);
+            *state = State {
+                due: Some(due),
+                wall,
+                period: period.filter(|p| !p.is_zero()),
+                round: state.round.wrapping_add(1),
+                ..State::default()
+            };
+            if let Some((timer, thread, apc)) = completion {
+                let alarm = Alarm {
+                    timer: timer.clone(),
+                    clock: state.clone(),
+                    function: apc.function,
+                    context: apc.arguments[0],
+                };
+                if thread.apcs().arm(alarm) {
+                    state.owner = Some(Arc::downgrade(thread));
+                } else {
+                    state.stop();
+                }
+            }
             was
         };
-        crate::wait::changed_at(crate::wait::key_of(self));
+        // 文档「Waitable Timer Objects」：自动的一次只能拿走一份，只叫一条起来看钟。
+        if self.auto_reset {
+            crate::wait::released(crate::wait::key_of(self));
+        } else {
+            crate::wait::changed_at(crate::wait::key_of(self));
+        }
         was
     }
     /// 取消（文档「ZwCancelTimer」）：不再到点，已经触发的照样触发着；答现在触发了没有
@@ -89,8 +224,8 @@ impl Timer {
         let _gate = self.gate.lock();
         let mut state = self.state();
         state.catch_up(now);
-        state.due = None;
-        state.period = None;
+        state.withdraw(self);
+        state.stop();
         state.signaled
     }
     /// 触发了没有，不拿走（全都要的 `ready` 里用，不锁 `gate`）
@@ -107,7 +242,15 @@ impl Timer {
         let _gate = self.gate.lock();
         let mut state = self.state();
         state.catch_up(now);
-        std::mem::take(&mut state.signaled)
+        let got = std::mem::take(&mut state.signaled);
+        // 设了马上到点，点名的线程还没来得及登记看钟就拿到了。周期性的下一次还得有人看。
+        let next = got && !state.watched && state.due.is_some();
+        drop(state);
+        drop(_gate);
+        if next {
+            crate::wait::released(crate::wait::key_of(self));
+        }
+        got
     }
     /// 全都要的一起拿走：锁着 `gate`、看过触发了才调
     pub(crate) fn consume(&self) {
@@ -132,11 +275,151 @@ impl Timer {
     }
 }
 
+/// ADR 0292、0333：没有后台线程，等的人自己定闹钟。等一个或任意一个的，每个自动计时器只由一条线程定；
+/// 全都要、等消息和不知道键的照旧各定各的，免得先到的一样还要等别的。
+#[derive(Default)]
+pub struct Alarms(Vec<(Arc<Timer>, u64)>);
+
+impl Alarms {
+    pub(crate) fn due(&mut self, timer: &Arc<Timer>) -> Option<Instant> {
+        if !timer.auto_reset {
+            return timer.due();
+        }
+        let mut state = timer.state();
+        // 查完到登记之间别人读过时间，已经算成到点了，回去再拿一次。
+        if state.signaled {
+            return Some(Instant::now());
+        }
+        let due = state.due?;
+        let mine = self.0.iter_mut().find(|(other, _)| Arc::ptr_eq(timer, other));
+        if state.watched {
+            return mine.is_some_and(|(_, round)| *round == state.round).then_some(due);
+        }
+        state.watched = true;
+        match mine {
+            Some((_, round)) => *round = state.round,
+            None => self.0.push((timer.clone(), state.round)),
+        }
+        Some(due)
+    }
+}
+
+impl Drop for Alarms {
+    fn drop(&mut self) {
+        for (timer, round) in &self.0 {
+            let mut state = timer.state();
+            if state.round == *round {
+                state.watched = false;
+                if state.signaled || state.due.is_some() {
+                    drop(state);
+                    crate::wait::released(crate::wait::key_of(&**timer));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 文档「SetWaitableTimer」：重设改由新线程接收，原线程退出不影响新一轮。
+    #[test]
+    fn resetting_moves_the_completion_to_the_new_owner() {
+        let timer = Arc::new(Timer::new(true));
+        let old = Arc::new(Thread::new(0));
+        let new = Arc::new(Thread::new(0));
+        let now = Instant::now();
+        let apc = Apc { function: 11, arguments: [22, 0, 0] };
+        timer.schedule_apc(now, None, None, now, &old, apc);
+        assert!(!old.apcs().is_empty());
+        timer.schedule_apc(now, Some(SystemTime::UNIX_EPOCH), None, now, &new, apc);
+        assert!(old.apcs().is_empty());
+        old.apcs().close();
+        assert!(timer.take(now));
+        let got = new.apcs().pop().unwrap();
+        assert_eq!(got.arguments[0], 22);
+        assert!(got.arguments[1] | (got.arguments[2] << 32) > crate::info::system_time(SystemTime::UNIX_EPOCH));
+        assert!(new.apcs().is_empty());
+    }
+
+    /// timerapc.c：拿走信号不拿走完成例程，重设、取消都撤掉已排的那一个。
+    #[test]
+    fn timer_apcs_are_independent_and_retractable() {
+        let timer = Arc::new(Timer::new(true));
+        let owner = Arc::new(Thread::new(0));
+        let queue = owner.apcs();
+        let now = Instant::now();
+        let apc = Apc { function: 11, arguments: [22, 0, 0] };
+        let arm = || timer.schedule_apc(now, None, None, now, &owner, apc);
+        arm();
+        assert!(timer.take(now));
+        assert!(!queue.is_empty());
+        let got = queue.pop().unwrap();
+        assert_eq!((got.function, got.arguments[0]), (11, 22));
+        assert_ne!(got.arguments[2], 0);
+        assert!(queue.is_empty());
+        arm();
+        queue.push(apc);
+        timer.cancel(now);
+        assert_eq!(queue.pop(), Some(apc));
+        assert!(queue.is_empty());
+        arm();
+        assert!(!queue.is_empty());
+        timer.set(now + MS, None, now);
+        assert!(queue.is_empty());
+        timer.schedule_apc(now, None, Some(Duration::from_secs(60)), now, &owner, apc);
+        assert!(queue.pop().is_some());
+        assert!(queue.pop().is_none());
+        queue.close();
+        assert_eq!(timer.basic(now).0, None);
+    }
+
     const MS: Duration = Duration::from_millis(1);
+
+    // 文档「Waitable Timer Objects」：自动的一次只过一条。先超时的、拿了别的和拿到了周期计时器的都得有人接班。
+    #[test]
+    fn one_alarm_per_auto_timer_and_a_replacement_when_it_leaves() {
+        let now = Instant::now();
+        let timer = Arc::new(Timer::new(true));
+        let mut a = Alarms::default();
+        let mut b = Alarms::default();
+        timer.set(now + MS, Some(MS), now);
+        assert_eq!(a.due(&timer), Some(now + MS));
+        assert_eq!(b.due(&timer), None);
+        drop(a);
+        assert_eq!(b.due(&timer), Some(now + MS));
+        assert!(timer.take(now + MS));
+        drop(b);
+        let mut c = Alarms::default();
+        assert_eq!(c.due(&timer), Some(now + 2 * MS));
+        // 重设后，上一轮的人走了不能把这一轮的也撤掉。
+        timer.set(now + 3 * MS, None, now + MS);
+        let mut d = Alarms::default();
+        assert_eq!(d.due(&timer), Some(now + 3 * MS));
+        drop(c);
+        assert_eq!(Alarms::default().due(&timer), None);
+        assert!(timer.take(now + 3 * MS));
+        drop(d);
+        assert_eq!(Alarms::default().due(&timer), None);
+        let manual = Arc::new(Timer::new(false));
+        manual.set(now + MS, None, now);
+        assert_eq!(Alarms::default().due(&manual), Some(now + MS));
+        assert_eq!(Alarms::default().due(&manual), Some(now + MS));
+    }
+
+    #[test]
+    fn sleep_only_advances_wall_deadlines() {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let mut s = State { wall: Some(wall), due: Some(now + MS * 30), period: Some(MS * 10), ..State::default() };
+        s.rebase(now, wall + MS * 25, wall);
+        assert!(s.signaled);
+        assert_eq!(s.due, Some(now + MS * 5));
+        let relative = Timer::new(false);
+        relative.set(now + MS * 30, None, now);
+        assert!(!relative.is_set(now + MS * 5));
+    }
 
     #[test]
     fn notification_timers_stay_signaled() {

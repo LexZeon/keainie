@@ -142,6 +142,54 @@ fn both_ends_of_a_named_pipe_answer_standard_information() {
     assert_eq!(client.storage().standard(), Ok(at(0)));
 }
 
+/// Pipes/anon_write_3、full_shape_other、disconnect_loses_data。每个方向只算送出去尚未读走的字节。
+/// 旧客户端迟关、同名实例重连、只留下 End 而 fd 已关，都不能把另一条连接的数据算进来。
+#[test]
+fn byte_pipe_quota_follows_the_connection() {
+    let pair = listening_pipe("quota", &duplex());
+    let server = pair.end();
+    let instance = server.instance().unwrap();
+    let old = pair.open().unwrap();
+    assert_eq!(write(server, b"first"), Status::SUCCESS);
+    assert_eq!(write(end(&old), b"abc"), Status::SUCCESS);
+    assert_eq!((server.unread_by_peer(), end(&old).unread_by_peer()), (5, 3));
+    assert_eq!(read(server, 1), (Status::SUCCESS, b"a".to_vec()));
+    assert_eq!((server.unread_by_peer(), end(&old).unread_by_peer()), (5, 2));
+    assert_eq!(instance.disconnect(server), Status::SUCCESS);
+    assert_eq!(server.unread_by_peer(), 0);
+    let call = Call::new();
+    assert_eq!(instance.listen(server, call.request(), false), Status::PENDING);
+    let new = pair.open().unwrap();
+    assert_eq!(call.wait().0, Status::SUCCESS);
+    assert_eq!(write(end(&new), b"x"), Status::SUCCESS);
+    assert_eq!(end(&old).unread_by_peer(), 0);
+    drop(old);
+    assert_eq!(write(server, b"next"), Status::SUCCESS);
+    assert_eq!((server.unread_by_peer(), end(&new).unread_by_peer()), (4, 1));
+    let held = end(&new).clone();
+    drop(new);
+    assert!(instance.state().client.upgrade().is_none());
+    assert_eq!(server.unread_by_peer(), 0);
+    drop(held);
+}
+
+/// ADR 0211 交出去的是同一个打开。只剩别处拿着一端时，不借已经收掉的本地 fd 查余量。
+#[test]
+fn byte_pipe_quota_needs_a_local_reader() {
+    let pair = listening_pipe("quota handed", &duplex());
+    let client = pair.open().unwrap();
+    let there = hand_over(&pair);
+    assert_eq!(write(end(&client), b"abc"), Status::SUCCESS);
+    assert_eq!(end(&client).unread_by_peer(), 3);
+    assert_eq!(read(end(&there), 1), (Status::SUCCESS, b"a".to_vec()));
+    assert_eq!(end(&client).unread_by_peer(), 2);
+    let held = pair.end().clone();
+    drop(pair);
+    assert_eq!(end(&client).unread_by_peer(), 0);
+    assert_eq!(read(end(&there), 2), (Status::SUCCESS, b"bc".to_vec()));
+    drop(held);
+}
+
 /// 在另一条线程上同步等连接
 fn listen(pair: &Pair) -> std::sync::mpsc::Receiver<Status> {
     let (tell, answer) = std::sync::mpsc::channel();
@@ -875,6 +923,52 @@ fn peeking_while_reading_sees_whole_messages() {
     });
 }
 
+/// pipewait.c 的 nowait_room、nowait_room_again、nowait_reader、nowait_message。
+/// 接收端没有读请求时，差一个字节也不能留下前缀。有读请求时看它真正收到了多少。
+#[test]
+fn nowait_respects_the_pipe_quota() -> Result<(), Status> {
+    let call = pipe::Create { inbound: 4096, outbound: 8192, ..duplex() };
+    let pair = listening_pipe("nowait quota", &call);
+    let client = pair.open()?;
+    let (server, client) = (pair.end(), end(&client));
+    let data = [0x56u8; 8192];
+    let put = |end: &Arc<End>, length| {
+        let io = Call::new();
+        let status = end.write(data.as_ptr() as u64, length, io.request(), true);
+        assert_eq!(status, Status::SUCCESS);
+        io.iosb[1]
+    };
+    client.set_mode(0, 1)?;
+    server.set_mode(0, 1)?;
+    assert_eq!([4000, 200, 96, 1].map(|n| put(client, n)), [4000, 0, 96, 0]);
+    assert_eq!(put(server, 5000), 5000);
+    let mut got = [0u8; 1000];
+    let read = Call::new();
+    assert_eq!(server.read(got.as_mut_ptr() as u64, 1000, read.request(), true), Status::SUCCESS);
+    assert_eq!(read.iosb[1], 1000);
+    assert_eq!(got, [0x56; 1000]);
+    assert_eq!([1001, 1000].map(|n| put(client, n)), [0, 1000]);
+    assert_eq!(client.unread_by_peer(), 4096);
+
+    let pair = listening_pipe("nowait waiting", &call);
+    let client = pair.open()?;
+    let client = end(&client);
+    client.set_mode(0, 1)?;
+    let read = Call::new();
+    assert_eq!(read.read(pair.end(), 32), Status::PENDING);
+    assert_eq!(put(client, 6000), 32);
+    assert_eq!(read.wait(), (Status::SUCCESS, vec![0x56; 32]));
+    assert_eq!(client.unread_by_peer(), 0);
+
+    let call = pipe::Create { inbound: 4096, outbound: 4096, ..messages() };
+    let pair = listening_pipe("nowait one message", &call);
+    let client = pair.open()?;
+    let client = end(&client);
+    client.set_mode(0, 1)?;
+    assert_eq!([100, 5000].map(|n| put(client, n)), [100, 0]);
+    Ok(())
+}
+
 /// Wait/big_200000、nowait_huge、nowait_room：说好不等的，大消息读到一半不丢；写不下的马上答，放得进缓冲的要么整个进去要么不进
 #[test]
 fn not_waiting_loses_nothing_and_never_blocks() {
@@ -898,7 +992,7 @@ fn not_waiting_loses_nothing_and_never_blocks() {
         }
     });
 
-    let pair = listening_pipe("nowait bytes", &duplex());
+    let pair = listening_pipe("nowait bytes", &pipe::Create { outbound: 16384, ..duplex() });
     let client = pair.open().unwrap();
     pair.end().set_mode(0, 1).unwrap();
     let put = |length: usize| {
@@ -907,10 +1001,9 @@ fn not_waiting_loses_nothing_and_never_blocks() {
         assert_eq!(status, Status::SUCCESS);
         call.iosb[1] as usize
     };
-    let first = put(data.len());
-    assert!(first < data.len(), "只进去一部分：{first}");
-    let mut whole = vec![0u8; first];
-    client.storage().read_here(whole.as_mut_ptr() as u64, first as u32).unwrap();
+    // Pipes/nowait_write_big：没有人在等，超配额写入 0。不能读 0 个字节，那要等到有数据。
+    assert_eq!(put(data.len()), 0);
+    assert_eq!(end(&client).look().0, 0);
     let mut all = 0;
     let last = loop {
         // 最后剩两千多个地方，比平时的低水位多
@@ -919,7 +1012,7 @@ fn not_waiting_loses_nothing_and_never_blocks() {
             other => break other,
         }
     };
-    assert_eq!((last, end(&client).look().0), (0, all));
+    assert_eq!((last, all, end(&client).look().0), (0, 14000, 14000));
 }
 
 /// Handed/wait_keep、wait_orphan：实例在别的进程里的，隔着连接等人来连；那个进程没了，在这边接着等。两份 [`Pipes`] 当两个进程
@@ -1397,3 +1490,5 @@ fn the_maker_remembers_who_came_after_letting_go() {
     let known: Vec<u32> = homes.iter().map(|&home| pipes.client_for(&[], home)).collect();
     assert_eq!((&known[..3], known.last()), (&[0, 0, 3][..], Some(&(PARTED as u32 + 2))));
 }
+
+mod quota;

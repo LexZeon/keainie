@@ -1,0 +1,159 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 终端服务会话，题 stubsession.c（B209）。
+
+--- a/dlls/wtsapi32/wtsapi32.c
++++ b/dlls/wtsapi32/wtsapi32.c
+@@ -265,24 +265,89 @@
+     return FALSE;
+ }
+ 
+-/************************************************************
+- *                WTSEnumerateEnumerateSessionsExW  (WTSAPI32.@)
+- */
+-BOOL WINAPI WTSEnumerateSessionsExW(HANDLE server, DWORD *level, DWORD filter, WTS_SESSION_INFO_1W* info, DWORD *count)
+-{
+-    FIXME("Stub %p %p %ld %p %p\n", server, level, filter, info, count);
+-    if (count) *count = 0;
+-    return FALSE;
+-}
+-
+-/************************************************************
+- *                WTSEnumerateEnumerateSessionsExA  (WTSAPI32.@)
+- */
+-BOOL WINAPI WTSEnumerateSessionsExA(HANDLE server, DWORD *level, DWORD filter, WTS_SESSION_INFO_1A* info, DWORD *count)
+-{
+-    FIXME("Stub %p %p %ld %p %p\n", server, level, filter, info, count);
+-    if (count) *count = 0;
+-    return FALSE;
++/* 微软 WTSEnumerateSessionsEx、WTS_SESSION_INFO_1 和 WTSFreeMemoryEx。
++ * 底座只列本机的一个控制台会话，和 WTSSessionInfo 用同一份数据。
++ * 会话号在这份列表内唯一。名字随数组一起释放。 */
++BOOL WINAPI WTSEnumerateSessionsExW(HANDLE server, DWORD *level, DWORD filter,
++        WTS_SESSION_INFO_1W **info, DWORD *count)
++{
++    WTS_SESSION_INFO_1W *entry;
++    WTSINFOW *session, *copy;
++    DWORD size;
++
++    if (!level || *level != 1 || filter || !info || !count)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (server != WTS_CURRENT_SERVER_HANDLE)
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++    if (!WTSQuerySessionInformationW(server, WTS_CURRENT_SESSION, WTSSessionInfo, (WCHAR **)&session, &size))
++        return FALSE;
++    if (!(entry = calloc(1, sizeof(*entry) + sizeof(*copy))))
++    {
++        WTSFreeMemory(session);
++        SetLastError(ERROR_OUTOFMEMORY);
++        return FALSE;
++    }
++    copy = (WTSINFOW *)(entry + 1);
++    *copy = *session;
++    WTSFreeMemory(session);
++    entry->ExecEnvId = entry->SessionId = copy->SessionId;
++    entry->State = copy->State;
++    entry->pSessionName = copy->WinStationName;
++    if (copy->UserName[0])
++    {
++        entry->pUserName = copy->UserName;
++        entry->pDomainName = copy->Domain;
++    }
++    *info = entry;
++    *count = 1;
++    return TRUE;
++}
++
++BOOL WINAPI WTSEnumerateSessionsExA(HANDLE server, DWORD *level, DWORD filter,
++        WTS_SESSION_INFO_1A **info, DWORD *count)
++{
++    WTS_SESSION_INFO_1A *entry;
++    WTSINFOA *session, *copy;
++    DWORD size;
++
++    if (!level || *level != 1 || filter || !info || !count)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (server != WTS_CURRENT_SERVER_HANDLE)
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++    if (!WTSQuerySessionInformationA(server, WTS_CURRENT_SESSION, WTSSessionInfo, (char **)&session, &size))
++        return FALSE;
++    if (!(entry = calloc(1, sizeof(*entry) + sizeof(*copy))))
++    {
++        WTSFreeMemory(session);
++        SetLastError(ERROR_OUTOFMEMORY);
++        return FALSE;
++    }
++    copy = (WTSINFOA *)(entry + 1);
++    *copy = *session;
++    WTSFreeMemory(session);
++    entry->ExecEnvId = entry->SessionId = copy->SessionId;
++    entry->State = copy->State;
++    entry->pSessionName = copy->WinStationName;
++    if (copy->UserName[0])
++    {
++        entry->pUserName = copy->UserName;
++        entry->pDomainName = copy->Domain;
++    }
++    *info = entry;
++    *count = 1;
++    return TRUE;
+ }
+ 
+ /************************************************************
+@@ -467,7 +532,7 @@
+         return FALSE;
+     }
+ 
+-    if (class == WTSClientProtocolType || class == WTSConnectState)
++    if (class == WTSClientProtocolType || class == WTSConnectState || class == WTSSessionId)
+         return WTSQuerySessionInformationW(server, session_id, class, (WCHAR **)buffer, count);
+ 
+     if (class == WTSSessionInfo)
+@@ -553,6 +618,36 @@
+     {
+         SetLastError(ERROR_INVALID_USER_BUFFER);
+         return FALSE;
++    }
++
++    /* 微软 WTS_INFO_CLASS：会话号是 ULONG，名称含末尾零。旧的时间、
++     * 字节和帧数查询明确返回 ERROR_NOT_SUPPORTED。 */
++    if (class == WTSIdleTime || class == WTSLogonTime || class == WTSIncomingBytes ||
++        class == WTSOutgoingBytes || class == WTSIncomingFrames || class == WTSOutgoingFrames)
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++    if (class == WTSSessionId || class == WTSWinStationName)
++    {
++        static const WCHAR console[] = L"Console";
++        DWORD id, size = class == WTSSessionId ? sizeof(id) : sizeof(console);
++
++        if (!ProcessIdToSessionId(GetCurrentProcessId(), &id)) return FALSE;
++        if (server != WTS_CURRENT_SERVER_HANDLE || (session_id != WTS_CURRENT_SESSION && session_id != id))
++        {
++            SetLastError(ERROR_NOT_SUPPORTED);
++            return FALSE;
++        }
++        if (!(*buffer = malloc(size)))
++        {
++            SetLastError(ERROR_OUTOFMEMORY);
++            return FALSE;
++        }
++        if (class == WTSSessionId) memcpy(*buffer, &id, size);
++        else memcpy(*buffer, console, size);
++        *count = size;
++        return TRUE;
+     }
+ 
+     if (class == WTSConnectState)

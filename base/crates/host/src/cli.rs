@@ -5,6 +5,7 @@
 //! 可执行文件（src/main.rs）只占住低地址、打开 `libbase_host.dylib`、叫 [`keainie_base_main`]。底座的代码都在 dylib 里：
 //! 可执行文件里有占住前面 8 GB 的空段，Rosetta 不预先翻译它，里面的代码每走到一段新的都要现翻；dylib 是预先翻译的。
 
+use crate::texts::say;
 use base_nt::start::{command_line, Start, Startup};
 use std::io::Write as _;
 use std::path::Path;
@@ -27,7 +28,8 @@ pub extern "C" fn keainie_base_main() -> i32 {
     let Ok(Err(error)) = std::panic::catch_unwind(start) else {
         return 101;
     };
-    eprintln!("没能运行：{error}");
+    let why = error.downcast_ref::<crate::Error>().map_or_else(|| error.to_string(), |e| e.message(crate::texts::text));
+    eprintln!("{}", say!("base.failed", why));
     126
 }
 
@@ -85,18 +87,34 @@ fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::
         [] => None,
         [seconds] if what != "--list" => {
             let seconds = seconds.parse::<f64>().ok().and_then(|s| Duration::try_from_secs_f64(s).ok());
-            Some(seconds.ok_or("要写几秒")?)
+            Some(seconds.ok_or_else(|| crate::texts::say!("base.seconds"))?)
         }
-        _ => return Err("用法：keainie-base --list | --wait [秒] | --stop [秒]".into()),
+        _ => return Err(crate::texts::say!("base.session_usage").into()),
     };
     let folder = crate::run::base_folder()?;
     let until = |within: Duration| Instant::now().checked_add(within);
+    // ADR 0244、0320。两版的打开记录互不可见，不能替旧版判定存盘已经结束。
+    if what == "--stop" && crate::shared::previous_busy(&folder) {
+        let old = crate::shared::previous_processes(&folder);
+        if within.is_some() || old.is_empty() {
+            return Ok(Some(1));
+        }
+        for mac in old {
+            println!("silent\t{mac}\t"); // 不是界面文字
+        }
+        return Ok(Some(2));
+    }
     let done = match what {
         "--list" => {
             let all = crate::peer::running(&folder);
             let images = crate::peer::images(&all.iter().collect::<Vec<_>>());
+            let mut old = crate::shared::previous_processes(&folder);
             for (one, image) in all.iter().zip(images) {
+                old.remove(&one.mac);
                 println!("{}\t{}", one.mac, image.unwrap_or_default());
+            }
+            for mac in old {
+                println!("{mac}\t");
             }
             true
         }
@@ -109,7 +127,20 @@ fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::
 /// 等到一个都没有。一个个等它结束，不隔一阵看一眼：等着的时候不费电，最后一个一走马上知道
 fn wait(folder: &Path, until: Option<Instant>) -> bool {
     loop {
-        let Some(one) = crate::peer::running(folder).pop() else { return true };
+        let Some(one) = crate::peer::running(folder).pop() else {
+            // ADR 0320。只看得到旧表的锁时和 Running::wait 连不上时一样等。
+            match crate::shared::arrival::busy(folder, None) {
+                Ok(false) if !crate::shared::previous_busy(folder) => return true,
+                Err(_) => return false,
+                _ => {}
+            }
+            let left = until.map_or(Duration::MAX, |end| end.saturating_duration_since(Instant::now()));
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(50)));
+            continue;
+        };
         if !one.wait(until) {
             return false;
         }
@@ -158,16 +189,18 @@ fn stop(folder: &Path, within: Option<Duration>) -> i32 {
 
 fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     let arguments = std::env::args_os().skip(1).map(|a| a.into_string());
-    let mut arguments = arguments.collect::<Result<Vec<String>, _>>().map_err(|a| format!("参数不是 UTF-8：{a:?}"))?;
+    let mut arguments =
+        arguments.collect::<Result<Vec<String>, _>>().map_err(|a| say!("base.argument", format!("{a:?}")))?;
     // 别的底座开的子进程（ADR 0211）：程序看到的东西从通道拿
     if arguments.first().is_some_and(|a| a == "--child") {
         let [_, ntdll, exe] = &arguments[..] else {
-            return Err("用法：keainie-base --child <ntdll.dll> <程序.exe>".into());
+            return Err(crate::texts::say!("base.child_usage").into());
         };
         let (mut launch, mut fds) = crate::child::take_channel()?;
+        let arrival = crate::shared::arrival::take(crate::child::FIRST_INHERITED_FD + fds.len() as i32)?;
         crate::conpty::arrive(launch.pseudo, &mut fds, ntdll.as_ref(), launch.oem)?;
         let view = if launch.pseudo == crate::conpty::VIEW {
-            let fd = fds.pop().ok_or("窗口没有收到通道")?;
+            let fd = fds.pop().ok_or_else(|| crate::texts::say!("base.channel"))?;
             let pipes = crate::conpty::view(fd, ntdll.as_ref(), launch.oem, &launch.startup)?;
             launch.image = r"C:\windows\system32\keainie-console.exe".into();
             launch.command_line = launch.image.clone();
@@ -189,9 +222,10 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             startup: &launch.startup,
         };
         base_nt::process::set_parent_id(launch.parent);
-        let token = base_nt::token::Token::decode(&launch.token).ok_or("父进程交过来的令牌不对")?;
+        let token = base_nt::token::Token::decode(&launch.token).ok_or_else(|| crate::texts::say!("base.token"))?;
         token.is_mine();
         let parent = crate::run::FromParent {
+            arrival,
             view,
             inherited: launch.handles.clone(),
             fds,
@@ -221,8 +255,10 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     // 没有服务管理器时底座自己开的那个（[`crate::services`]）
     if arguments.first().is_some_and(|a| a == crate::services::FLAG) {
         let [_, ntdll] = &arguments[..] else {
-            return Err("用法：keainie-base --services <ntdll.dll>".into());
+            return Err(crate::texts::say!("base.services_usage").into());
         };
+        let arrival = crate::shared::arrival::take(crate::child::CHANNEL_FD)?;
+        let parent = crate::run::FromParent { arrival, ..Default::default() };
         let image = r"C:\windows\system32\services.exe";
         let start = Start {
             image,
@@ -235,19 +271,23 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             startup: &Startup::of_the_first(image),
         };
         let program = crate::services::program(ntdll.as_ref());
-        match crate::run::run_in_ntdll(ntdll.as_ref(), &program, start, Default::default())? {}
+        match crate::run::run_in_ntdll(ntdll.as_ref(), &program, start, parent)? {}
     }
     let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
     if in_ntdll {
         arguments.remove(0);
     }
     let [ntdll, exe, rest @ ..] = &arguments[..] else {
-        return Err("用法：keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]".into());
+        return Err(crate::texts::say!("base.usage").into());
     };
+    // ADR 0244。切换前要先退出旧版，不能在另一张表上开始重启、替换文件。
+    if crate::shared::previous_busy(&crate::run::base_folder()?) {
+        return Err(std::io::Error::from_raw_os_error(libc::EBUSY).into());
+    }
     let places = crate::run::Places::of(ntdll.as_ref())?;
     let nameless = |path: &std::path::Path| match crate::run::windows_name(path) {
-        None => format!("路径里有 Windows 不许用的字：{}", path.display()),
-        Some(_) => format!("这个环境没有哪个盘够得着 {}", path.display()),
+        None => say!("base.path", path.display()),
+        Some(_) => say!("base.drive", path.display()),
     };
     // 找不到文件时在这里就说清楚（以前先读文件，说的是「读不了」）
     if in_ntdll {
@@ -260,7 +300,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         }
         found => found,
     };
-    let exe = &path.map_err(|e| format!("读不了 {exe}：{e}"))?;
+    let exe = &path.map_err(|e| say!("base.read", exe, e))?;
     if in_ntdll {
         let program = exe.to_str().ok_or_else(|| nameless(exe))?.to_string();
         crate::shells::move_in(exe, ["--ntdll-start".to_string(), ntdll.clone(), program].iter().chain(rest));
@@ -284,7 +324,91 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         startup: &Startup::of_the_first(&image),
     };
     if in_ntdll {
+        // 只在首进程还原答题宿主，子进程照常按 Nested Jobs 继承。
+        if std::env::var_os("KEAINIE_BASE_BATCH").is_some() {
+            crate::calls::procinfo::batch_start().map_err(crate::Error::Status)?;
+        }
         match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Default::default())? {}
     }
     match crate::run::run(ntdll.as_ref(), exe.as_ref(), start)? {}
+}
+
+#[cfg(test)]
+mod arrivals {
+    use super::*;
+    use crate::shared::{table_in, Present, Shared};
+
+    // ADR 0320、fcntl(2)：复制给孩子的打开还在，父程序的在场锁已放。名单里不能编一个进程号。
+    fn between(name: &str) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+        let folder = std::env::temp_dir().join(format!("arrival-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let path = table_in(&folder);
+        let parent = Shared::open(&path)?;
+        parent.here_as(10);
+        let pending = parent.pending_child()?;
+        let inherited = pending.try_clone()?;
+        drop((parent, pending));
+        assert!(Present::at(&folder).everyone().is_empty());
+        Ok((folder, inherited))
+    }
+
+    #[test]
+    fn wait_in_the_gap() -> std::io::Result<()> {
+        let (folder, inherited) = between("wait")?;
+        let before = wait(&folder, Some(Instant::now()));
+        drop(inherited);
+        assert!(wait(&folder, Some(Instant::now() + Duration::from_secs(1))));
+        std::fs::remove_dir_all(folder)?;
+        assert!(!before, "孩子还没有登记");
+        Ok(())
+    }
+
+    #[test]
+    fn stop_in_the_gap() -> std::io::Result<()> {
+        use crate::leaving::{Asking, Ending};
+        let (folder, inherited) = between("stop")?;
+        let mut pending = Some(inherited);
+        let mut looks = 0;
+        let done = Asking::new(&folder, None, None)
+            .when_stuck(|_, _| {
+                looks += 1;
+                if looks == 2 {
+                    drop(pending.take());
+                }
+                true
+            })
+            .end();
+        std::fs::remove_dir_all(folder)?;
+        assert!(matches!(done, Ending::Over));
+        assert!(looks >= 2, "看了一次就说停完了");
+        Ok(())
+    }
+
+    // ADR 0399：有时限的等和停都不能在还没登记时答成功。没有进程号的记号不交给强停。
+    #[test]
+    fn no_process_number_at_the_deadline() -> std::io::Result<()> {
+        let (folder, inherited) = between("deadline")?;
+        assert!(!wait(&folder, Some(Instant::now() + Duration::from_millis(10))));
+        assert_eq!(stop(&folder, Some(Duration::ZERO)), 1);
+        drop(inherited);
+        assert_eq!(stop(&folder, None), 0);
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn wait_until_the_last_copy_closes() -> std::io::Result<()> {
+        let (folder, inherited) = between("last")?;
+        let closed = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let mark = &closed;
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                mark.store(true, std::sync::atomic::Ordering::Release);
+                drop(inherited);
+            });
+            assert!(wait(&folder, Some(Instant::now() + Duration::from_secs(2))));
+            assert!(closed.load(std::sync::atomic::Ordering::Acquire));
+        });
+        std::fs::remove_dir_all(folder)
+    }
 }

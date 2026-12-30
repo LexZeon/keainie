@@ -1,0 +1,454 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：支持带标量和对象参数的透明度及位置表达式
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -43,8 +43,15 @@
+     const IID *id;
+ };
+ 
++struct weak_source { LONG refs; struct rt *object; };
++static void weak_drop(struct weak_source *w)
++{ if (w && !InterlockedDecrement(&w->refs)) free(w); }
+ struct rt
+ {
++    struct weak_source *weak;
++    HSTRING text;
++    struct rt *expressions[2], *animated, *next_anim;
++    BOOL linked;
+     LONG refs;
+     unsigned int count;
+     struct part parts[8];
+@@ -90,6 +97,8 @@
+ static void retain(struct rt *o) { if (o) InterlockedIncrement(&o->refs); }
+ static ULONG drop(struct rt *o);
+ static HRESULT changed(struct rt *o);
++static void refresh_expressions(struct rt *c);
++static void unlink_expression(struct rt *o);
+ struct event_handler;
+ static HRESULT notify(struct rt *controller, IInspectable *args);
+ static HRESULT controller_add(struct rt *o, struct event_handler *handler, EventRegistrationToken *token);
+@@ -240,6 +249,7 @@
+     HRESULT hr;
+     scene_lock();
+     if (c->closed || o->closed) { scene_unlock(); return RO_E_CLOSED; }
++    refresh_expressions(c);
+     /* controller.txt：首次 Commit 以前即使泵消息也无通知，首次提交后交付一次。
+      * 后续提交可以撤销尚未派送的通知。普通合成器仍自动提交。 */
+     if (c->controller && !c->controller->committed)
+@@ -283,6 +293,8 @@
+     if (!o) return 0;
+     scene_lock();
+     if ((refs = InterlockedDecrement(&o->refs))) { scene_unlock(); return refs; }
++    unlink_expression(o);
++    if (o->weak) o->weak->object = NULL;
+     if (o->pending) o->pending->compositor = NULL;
+     if (o->compositor && o->compositor->controller == o) o->compositor->controller = NULL;
+     if (o->link && o->link->active_draw == o) o->link->active_draw = NULL;
+@@ -304,6 +316,10 @@
+     if (o->source) IUnknown_Release(o->source);
+     if (o->queue) IDispatcherQueue_Release(o->queue);
+     free_entries(o->entries);
++    weak_drop(o->weak);
++    WindowsDeleteString(o->text);
++    drop(o->expressions[0]);
++    drop(o->expressions[1]);
+     drop(o->properties);
+     drop(o->clip);
+     drop(o->link);
+@@ -318,9 +334,8 @@
+ static HRESULT WINAPI dispatcher_of(ICompositionObject *i, __x_ABI_CWindows_CUI_CCore_CICoreDispatcher **out)
+ { if (!out) return E_POINTER; *out = NULL; MISSING(Dispatcher); }
+ static HRESULT WINAPI properties(ICompositionObject *i, ICompositionPropertySet **out);
+-static HRESULT WINAPI start(ICompositionObject *i, HSTRING property, ICompositionAnimation *anim)
+-{ MISSING(StartAnimation); }
+-static HRESULT WINAPI stop(ICompositionObject *i, HSTRING property) { MISSING(StopAnimation); }
++static HRESULT WINAPI start(ICompositionObject *i, HSTRING property, ICompositionAnimation *anim);
++static HRESULT WINAPI stop(ICompositionObject *i, HSTRING property);
+ static const ICompositionObjectVtbl common_table =
+ { BASE(common),compositor_of,dispatcher_of,properties,start,stop };
+ 
+@@ -392,7 +407,7 @@
+ {
+     struct entry *next;
+     enum value_kind kind;
+-    union { Matrix4x4 data; struct rt *reference; } value;
++    union { Matrix4x4 data; struct weak_source *reference; } value;
+     UINT32 length;
+     WCHAR name[];
+ };
+@@ -400,7 +415,7 @@
+ static void free_entry(struct entry *e)
+ {
+     if (!e) return;
+-    if (e->kind == VReference) drop(e->value.reference);
++    if (e->kind == VReference) weak_drop(e->value.reference);
+     free(e);
+ }
+ 
+@@ -432,7 +447,7 @@
+     e->length = len;
+     e->kind = kind;
+     memcpy(&e->value,data,size);
+-    if (kind == VReference) retain(e->value.reference);
++    if (kind == VReference) InterlockedIncrement(&e->value.reference->refs);
+     scene_lock();
+     p = lookup(o,name,len);
+     old = *p;
+@@ -1143,7 +1158,6 @@
+ #define STUB(name,T) \
+ static HRESULT WINAPI stub_##name(ICompositor *i, T **out) { if (out) *out = NULL; MISSING(name); }
+ STUB(CreateColorKeyFrameAnimation,IColorKeyFrameAnimation)
+-STUB(CreateExpressionAnimation,IExpressionAnimation)
+ STUB(CreateLinearEasingFunction,ILinearEasingFunction)
+ STUB(CreateQuaternionKeyFrameAnimation,IQuaternionKeyFrameAnimation)
+ STUB(CreateScalarKeyFrameAnimation,IScalarKeyFrameAnimation)
+@@ -1158,8 +1172,336 @@
+ static HRESULT WINAPI effects_with(ICompositor *i, IGraphicsEffect *e, __FIIterable_1_HSTRING *props,
+         ICompositionEffectFactory **out)
+ { if (out) *out = NULL; MISSING(CreateEffectFactoryWithProperties); }
++/* Learn：CompositionAnimation 的参数按名字保存。引用参数弱指同一合成器的对象，
++ * 避免子视觉的表达式反过来持有父视觉。销毁时在树锁内清掉弱指针。 */
++INSPECT(animation,ICompositionAnimation)
++INSPECT(anim_base,ICompositionAnimationBase)
++static const ICompositionAnimationBaseVtbl anim_base_table = {BASE(anim_base)};
++
++static HRESULT WINAPI clear_all(ICompositionAnimation *i)
++{
++    struct entry *entries;
++    scene_lock();
++    entries = owner(i)->entries;
++    owner(i)->entries = NULL;
++    scene_unlock();
++    free_entries(entries);
++    return S_OK;
++}
++static HRESULT WINAPI clear_one(ICompositionAnimation *i, HSTRING key)
++{
++    UINT32 len;
++    const WCHAR *name = WindowsGetStringRawBuffer(key,&len);
++    struct entry **p, *e;
++    scene_lock();
++    p = lookup(owner(i),name,len);
++    if ((e = *p)) *p = e->next;
++    scene_unlock();
++    free_entry(e);
++    return S_OK;
++}
++#define PARAM(n,t) \
++static HRESULT WINAPI param_##n(ICompositionAnimation *i, HSTRING key, t v) \
++{ return insert_value(owner(i),key,V##n,&v,sizeof(v)); }
++PARAM(Color,Color)
++PARAM(Matrix3x2,Matrix3x2)
++PARAM(Matrix4x4,Matrix4x4)
++PARAM(Quaternion,Quaternion)
++PARAM(Scalar,float)
++PARAM(Vector2,Vector2)
++PARAM(Vector3,Vector3)
++PARAM(Vector4,Vector4)
++#undef PARAM
++
++static HRESULT WINAPI reference(ICompositionAnimation *i, HSTRING key, ICompositionObject *v)
++{
++    struct rt *source = local(owner(i),v,&common_table);
++    struct weak_source *w;
++    if (!source) return E_INVALIDARG;
++    scene_lock();
++    if (!(w = source->weak) && (w = calloc(1,sizeof(*w))))
++    {
++        w->object = source;
++        w->refs = 1;
++        source->weak = w;
++    }
++    scene_unlock();
++    if (!w) return E_OUTOFMEMORY;
++    return insert_value(owner(i),key,VReference,&w,sizeof(w));
++}
++static const ICompositionAnimationVtbl animation_table =
++{
++    BASE(animation),clear_all,clear_one,param_Color,param_Matrix3x2,param_Matrix4x4,param_Quaternion,
++    reference,param_Scalar,param_Vector2,param_Vector3,param_Vector4
++};
++
++static HRESULT finish_animation(struct rt *o, void **out)
++{
++    EXPOSE(o,ICompositionAnimation,animation);
++    EXPOSE(o,ICompositionAnimationBase,anim_base);
++    return finish(o,out);
++}
++
++INSPECT(expr,IExpressionAnimation)
++static HRESULT WINAPI get_expression(IExpressionAnimation *i, HSTRING *out)
++{
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    scene_lock();
++    hr = WindowsDuplicateString(owner(i)->text,out);
++    scene_unlock();
++    return hr;
++}
++static HRESULT WINAPI put_expression(IExpressionAnimation *i, HSTRING s)
++{
++    HSTRING copy, old;
++    HRESULT hr = WindowsDuplicateString(s,&copy);
++    if (FAILED(hr)) return hr;
++    scene_lock();
++    old = owner(i)->text;
++    owner(i)->text = copy;
++    scene_unlock();
++    WindowsDeleteString(old);
++    return S_OK;
++}
++static const IExpressionAnimationVtbl expr_table = {BASE(expr),get_expression,put_expression};
+ static HRESULT WINAPI expression(ICompositor *i, HSTRING s, IExpressionAnimation **out)
+-{ if (out) *out = NULL; MISSING(CreateExpressionAnimationWithExpression); }
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.ExpressionAnimation"))) return E_OUTOFMEMORY;
++    if (FAILED(hr = WindowsDuplicateString(s,&o->text))) { drop(o); return hr; }
++    EXPOSE(o,IExpressionAnimation,expr);
++    return finish_animation(o,(void **)out);
++}
++static HRESULT WINAPI new_expression(ICompositor *i, IExpressionAnimation **out)
++{ return expression(i,NULL,out); }
++
++/* Learn：ExpressionAnimation、Expression syntax。按 wincomp 的 animation 段支持标量算术、
++ * Clamp 和 Vector3。解析有长度、深度限制，剩余文本或非有限结果都不能写进视觉树。 */
++struct parser { struct rt *params; const WCHAR *p, *end; };
++static void space(struct parser *s)
++{
++    while (s->p < s->end && (*s->p == ' ' || *s->p == '\t' || *s->p == '\n' || *s->p == '\r')) ++s->p;
++}
++static BOOL take(struct parser *s, WCHAR ch)
++{
++    space(s);
++    if (s->p == s->end || *s->p != ch) return FALSE;
++    ++s->p;
++    return TRUE;
++}
++static BOOL word(struct parser *s, const WCHAR *text)
++{
++    size_t n = wcslen(text);
++    space(s);
++    if (s->end-s->p < n || memcmp(s->p,text,n*sizeof(WCHAR))) return FALSE;
++    s->p += n;
++    return TRUE;
++}
++static BOOL digit(WCHAR c) { return c >= '0' && c <= '9'; }
++static struct entry *parameter(struct parser *s, struct rt *o)
++{
++    const WCHAR *p;
++    space(s);
++    p = s->p;
++    while (s->p < s->end && ((*s->p >= 'a' && *s->p <= 'z') || (*s->p >= 'A' && *s->p <= 'Z')
++            || *s->p == '_' || digit(*s->p))) ++s->p;
++    return p == s->p ? NULL : *lookup(o,p,s->p-p);
++}
++static BOOL number(struct parser *s, float *out)
++{
++    double value = 0, weight = .1;
++    BOOL any = FALSE;
++    while (s->p < s->end && digit(*s->p)) { any = TRUE; value = 10*value+(*s->p++-'0'); }
++    if (s->p < s->end && *s->p == '.')
++    {
++        ++s->p;
++        while (s->p < s->end && digit(*s->p))
++        { any = TRUE; value += weight*(*s->p++-'0'); weight *= .1; }
++    }
++    *out = value;
++    return any && isfinite(*out);
++}
++static BOOL argument(struct parser *s, float *v)
++{
++    struct entry *e = parameter(s,s->params);
++    struct rt *o;
++    if (e && e->kind == VReference)
++    {
++        if (!(o = e->value.reference->object) || !take(s,'.')) return FALSE;
++        if (o->node && o->node->kind == VISUAL)
++        {
++            if (word(s,L"Opacity")) *v = o->opacity;
++            else if (word(s,L"Size.X")) *v = o->size.X;
++            else if (word(s,L"Size.Y")) *v = o->size.Y;
++            else if (word(s,L"Offset.X")) *v = o->offset.X;
++            else if (word(s,L"Offset.Y")) *v = o->offset.Y;
++            else if (word(s,L"Offset.Z")) *v = o->offset.Z;
++            else return FALSE;
++            return TRUE;
++        }
++        e = parameter(s,o);
++    }
++    if (!e || e->kind != VScalar) return FALSE;
++    memcpy(v,&e->value,sizeof(*v));
++    return isfinite(*v);
++}
++static BOOL scalar(struct parser *s, unsigned int depth, unsigned int priority, float *v)
++{
++    float a,b;
++    if (depth > 32) return FALSE;
++    space(s);
++    if (s->p == s->end) return FALSE;
++    if (take(s,'-'))
++    {
++        if (!scalar(s,depth+1,3,v)) return FALSE;
++        *v = -*v;
++    }
++    else if (take(s,'('))
++    {
++        if (!scalar(s,depth+1,0,v) || !take(s,')')) return FALSE;
++    }
++    else if (word(s,L"Clamp"))
++    {
++        if (!take(s,'(') || !scalar(s,depth+1,0,v) || !take(s,',') || !scalar(s,depth+1,0,&a)
++                || !take(s,',') || !scalar(s,depth+1,0,&b) || !take(s,')')) return FALSE;
++        *v = fmaxf(a,fminf(*v,b));
++    }
++    else if (digit(*s->p) || *s->p == '.')
++    {
++        if (!number(s,v)) return FALSE;
++    }
++    else if (!argument(s,v)) return FALSE;
++    for (;;)
++    {
++        WCHAR op;
++        unsigned int level;
++        space(s);
++        if (s->p == s->end) return TRUE;
++        op = *s->p;
++        level = op == '+' || op == '-' ? 1 : op == '*' || op == '/' ? 2 : 0;
++        if (level <= priority) return TRUE;
++        ++s->p;
++        if (!scalar(s,depth+1,level,&a) || (op == '/' && !a)) return FALSE;
++        *v = op == '+' ? *v+a : op == '-' ? *v-a : op == '*' ? *v*a : *v/a;
++        if (!isfinite(*v)) return FALSE;
++    }
++}
++
++static BOOL evaluate(struct rt *o, unsigned int index, struct rt *a)
++{
++    UINT32 length;
++    const WCHAR *text = WindowsGetStringRawBuffer(a->text,&length);
++    struct parser s = {a,text,text+length};
++    Vector3 offset;
++    float value;
++    if (!length || length > 4096) return FALSE;
++    if (index)
++    {
++        if (!word(&s,L"Vector3") || !take(&s,'(') || !scalar(&s,0,0,&offset.X)
++                || !take(&s,',') || !scalar(&s,0,0,&offset.Y) || !take(&s,',')
++                || !scalar(&s,0,0,&offset.Z) || !take(&s,')')) return FALSE;
++    }
++    else if (!scalar(&s,0,0,&value)) return FALSE;
++    space(&s);
++    if (s.p != s.end) return FALSE;
++    if (index) o->offset = offset;
++    else o->opacity = value;
++    layout(o);
++    return TRUE;
++}
++
++static void unlink_expression(struct rt *o)
++{
++    struct rt **p;
++    if (!o->linked) return;
++    for (p = &o->compositor->animated; *p && *p != o; p = &(*p)->next_anim) {}
++    if (*p) *p = o->next_anim;
++    o->linked = FALSE;
++}
++
++static void refresh_expressions(struct rt *c)
++{
++    struct rt *o;
++    unsigned int k;
++    for (o = c->animated; o; o = o->next_anim)
++        for (k = 0; k < 2; ++k) if (o->expressions[k]) evaluate(o,k,o->expressions[k]);
++}
++
++/* Learn：StartAnimation 启动时复制参数。后续改模板不影响已有动画，
++ * 引用指向的属性变化后，下一次提交前重新求值。 */
++static HRESULT copy_expression(struct rt *a, struct rt **out)
++{
++    struct rt *copy = create_rt(NULL,NULL);
++    struct entry *e;
++    HRESULT hr;
++    if (!copy) return E_OUTOFMEMORY;
++    scene_lock();
++    hr = WindowsDuplicateString(a->text,&copy->text);
++    for (e = a->entries; SUCCEEDED(hr) && e; e = e->next)
++    {
++        size_t size = sizeof(*e)+e->length*sizeof(WCHAR);
++        struct entry *v = malloc(size);
++        if (!v) { hr = E_OUTOFMEMORY; break; }
++        memcpy(v,e,size);
++        if (v->kind == VReference) InterlockedIncrement(&v->value.reference->refs);
++        v->next = copy->entries;
++        copy->entries = v;
++    }
++    scene_unlock();
++    if (FAILED(hr)) { drop(copy); return hr; }
++    *out = copy;
++    return S_OK;
++}
++
++static int property_index(HSTRING property)
++{
++    UINT32 len;
++    const WCHAR *p = WindowsGetStringRawBuffer(property,&len);
++    if (len == 7 && !memcmp(p,L"Opacity",7*sizeof(WCHAR))) return 0;
++    if (len == 6 && !memcmp(p,L"Offset",6*sizeof(WCHAR))) return 1;
++    return -1;
++}
++static HRESULT WINAPI start(ICompositionObject *i, HSTRING property, ICompositionAnimation *anim)
++{
++    struct rt *o = owner(i), *a = local(o,anim,&animation_table), *copy, *old;
++    int index = property_index(property);
++    HRESULT hr;
++    if (!a) return E_INVALIDARG;
++    if (index < 0 || !o->node || o->node->kind != VISUAL) MISSING(AnimationTarget);
++    if (!find(a,&IID_IExpressionAnimation)) MISSING(AnimationType);
++    if (FAILED(hr = copy_expression(a,&copy))) return hr;
++    scene_lock();
++    if (!evaluate(o,index,copy)) { scene_unlock(); drop(copy); MISSING(Expression); }
++    old = o->expressions[index];
++    o->expressions[index] = copy;
++    if (!o->linked)
++    {
++        o->linked = TRUE;
++        o->next_anim = o->compositor->animated;
++        o->compositor->animated = o;
++    }
++    scene_unlock();
++    drop(old);
++    return changed(o);
++}
++static HRESULT WINAPI stop(ICompositionObject *i, HSTRING property)
++{
++    struct rt *o = owner(i), *old;
++    int index = property_index(property);
++    if (index < 0 || !o->node || o->node->kind != VISUAL) MISSING(AnimationTarget);
++    scene_lock();
++    old = o->expressions[index];
++    o->expressions[index] = NULL;
++    if (!o->expressions[!index]) unlink_expression(o);
++    scene_unlock();
++    drop(old);
++    return changed(o);
++}
++
+ static HRESULT WINAPI batch(ICompositor *i, CompositionBatchTypes types, ICompositionScopedBatch **out)
+ { if (out) *out = NULL; MISSING(CreateScopedBatch); }
+ static HRESULT WINAPI commit_batch(ICompositor *i, CompositionBatchTypes types, ICompositionCommitBatch **out)
+@@ -1167,7 +1509,7 @@
+ static const ICompositorVtbl compositor_table =
+ {
+     BASE(compositor),stub_CreateColorKeyFrameAnimation,empty_color,color_brush,new_container,
+-    bezier,effects,effects_with,stub_CreateExpressionAnimation,expression,empty_inset,new_inset,
++    bezier,effects,effects_with,new_expression,expression,empty_inset,new_inset,
+     stub_CreateLinearEasingFunction,new_properties,stub_CreateQuaternionKeyFrameAnimation,
+     stub_CreateScalarKeyFrameAnimation,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
+     stub_CreateVector2KeyFrameAnimation,stub_CreateVector3KeyFrameAnimation,stub_CreateVector4KeyFrameAnimation,commit_batch

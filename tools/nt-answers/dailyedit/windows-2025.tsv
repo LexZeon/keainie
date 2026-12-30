@@ -1,0 +1,6 @@
+DailyEdit/start	capture=1 first=0 sel=1,1
+DailyEdit/move	capture=1 first=0 sel=1,45
+DailyEdit/still250	capture=1 first=0 sel=1,45
+DailyEdit/still1000	capture=1 first=0 sel=1,45
+DailyEdit/again	capture=1 first=0 sel=1,45
+DailyEdit/up	capture=0 first=0 sel=1,45

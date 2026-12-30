@@ -1,0 +1,333 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：直方图按行计数，保留预乘图的原始色阶
+
+据微软 Bitmap::GetHistogram、HistogramFormat、BitmapData 和 ColorPalette。
+见 docs/research/gdiphist.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -428,19 +428,11 @@
+     }
+ }
+ 
+-GpStatus WINGDIPAPI GdipBitmapGetPixel(GpBitmap* bitmap, INT x, INT y,
+-    ARGB *color)
++static GpStatus bitmap_get_pixel(const GpBitmap *bitmap, const BYTE *row, UINT x, ARGB *color)
+ {
+     BYTE r, g, b, a;
+     BYTE index;
+-    BYTE *row;
+-
+-    if(!bitmap || !color ||
+-       x < 0 || y < 0 || x >= bitmap->width || y >= bitmap->height)
+-        return InvalidParameter;
+ 
+-    row = bitmap->bits+bitmap->stride*y;
+-
+     switch (bitmap->format)
+     {
+         case PixelFormat1bppIndexed:
+@@ -491,13 +483,28 @@
+     }
+ 
+     if (bitmap->format & PixelFormatIndexed)
++    {
++        /* 微软 ColorPalette::Count 只保证这些表项存在。 */
++        if (!bitmap->image.palette || index >= bitmap->image.palette->Count) return InvalidParameter;
+         *color = bitmap->image.palette->Entries[index];
++    }
+     else
+         *color = a<<24|r<<16|g<<8|b;
+ 
+     return Ok;
+ }
+ 
++GpStatus WINGDIPAPI GdipBitmapGetPixel(GpBitmap* bitmap, INT x, INT y,
++    ARGB *color)
++{
++    if(!bitmap || !color ||
++       x < 0 || y < 0 || x >= bitmap->width || y >= bitmap->height)
++        return InvalidParameter;
++
++    /* 据微软 BitmapData::Stride，行距有正负，按指针宽度计算行首。 */
++    return bitmap_get_pixel(bitmap, bitmap->bits + (INT_PTR)y * bitmap->stride, x, color);
++}
++
+ static unsigned int absdiff(unsigned int x, unsigned int y)
+ {
+     return x > y ? x - y : y - x;
+@@ -6662,54 +6669,150 @@
+     return status;
+ }
+ 
+-static void set_histogram_point_argb(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
++/* 据微软 Bitmap::GetHistogram 和 HistogramFormat，各通道按颜色值计数。
++ * 灰度系数和从直色转预乘色的舍入沿用原算法。索引图可把同一项合并计数。 */
++static inline void histogram_add(UINT **bins, HistogramFormat format, BYTE a, BYTE r, BYTE g, BYTE b, UINT n)
+ {
+-    ch0[ color >> 24        ]++;
+-    ch1[(color >> 16) & 0xff]++;
+-    ch2[(color >>  8) & 0xff]++;
+-    ch3[ color        & 0xff]++;
++    switch (format)
++    {
++    case HistogramFormatPARGB:
++        r = r * a / 255;
++        g = g * a / 255;
++        b = b * a / 255;
++        /* 继续处理颜色通道 */
++    case HistogramFormatARGB:
++        bins[0][a] += n;
++        ++bins;
++        /* 继续处理颜色通道 */
++    case HistogramFormatRGB:
++        bins[0][r] += n;
++        bins[1][g] += n;
++        bins[2][b] += n;
++        break;
++    case HistogramFormatGray:
++        bins[0][(76 * r + 150 * g + 29 * b) / 255] += n;
++        break;
++    case HistogramFormatB: bins[0][b] += n; break;
++    case HistogramFormatG: bins[0][g] += n; break;
++    case HistogramFormatR: bins[0][r] += n; break;
++    case HistogramFormatA: bins[0][a] += n; break;
++    }
+ }
+ 
+-static void set_histogram_point_pargb(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
++/* 据微软 ColorPalette 和 [MS-WMF] BitmapBitCount，按有效列数取索引，
++ * 行末没用的半字节、位和对齐字节都不算。多项可以指向同一颜色。 */
++static GpStatus histogram_indexed(const GpBitmap *bitmap, HistogramFormat format, UINT **bins)
+ {
+-    BYTE alpha = color >> 24;
++    const ColorPalette *palette = bitmap->image.palette;
++    UINT counts[256] = {0}, i;
++    INT x, y;
+ 
+-    ch0[alpha]++;
+-    ch1[(((color >> 16) & 0xff) * alpha) / 0xff]++;
+-    ch2[(((color >>  8) & 0xff) * alpha) / 0xff]++;
+-    ch3[(( color        & 0xff) * alpha) / 0xff]++;
+-}
++    if (!palette) return InvalidParameter;
++    for (y = 0; y < bitmap->height; ++y)
++    {
++        const BYTE *row = bitmap->bits + (INT_PTR)y * bitmap->stride;
++        BYTE index;
+ 
+-static void set_histogram_point_rgb(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+-{
+-    ch0[(color >> 16) & 0xff]++;
+-    ch1[(color >>  8) & 0xff]++;
+-    ch2[ color        & 0xff]++;
+-}
++        switch (bitmap->format)
++        {
++        case PixelFormat1bppIndexed:
++            for (x = 0; x < bitmap->width; ++x)
++            {
++                getpixel_1bppIndexed(&index, row, x);
++                ++counts[index];
++            }
++            break;
++        case PixelFormat4bppIndexed:
++            for (x = 0; x < bitmap->width; ++x)
++            {
++                getpixel_4bppIndexed(&index, row, x);
++                ++counts[index];
++            }
++            break;
++        case PixelFormat8bppIndexed:
++            for (x = 0; x < bitmap->width; ++x) ++counts[row[x]];
++            break;
++        default:
++            return NotImplemented;
++        }
++    }
++    for (i = 0; i < ARRAY_SIZE(counts); ++i)
++    {
++        ARGB color;
+ 
+-static void set_histogram_point_gray(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+-{
+-    ch0[(76 * ((color >> 16) & 0xff) + 150 * ((color >> 8) & 0xff) + 29 * (color & 0xff)) / 0xff]++;
++        if (!counts[i]) continue;
++        if (i >= palette->Count) return InvalidParameter;
++        color = palette->Entries[i];
++        histogram_add(bins, format, color >> 24, color >> 16, color >> 8, color, counts[i]);
++    }
++    return Ok;
+ }
+ 
+-static void set_histogram_point_b(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
++static GpStatus histogram_bitmap(GpBitmap *bitmap, HistogramFormat format, UINT **bins)
+ {
+-    ch0[color & 0xff]++;
+-}
++    PixelFormat source = bitmap->format;
++    UINT step = PIXELFORMATBPP(source) / 8;
++    ULONGLONG pitch, bytes;
++    INT x, y;
+ 
+-static void set_histogram_point_g(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+-{
+-    ch0[(color >> 8) & 0xff]++;
+-}
+-
+-static void set_histogram_point_r(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+-{
+-    ch0[(color >> 16) & 0xff]++;
+-}
++    /* 据微软 BitmapData::Stride，负行距的 Scan0 也指向逻辑首行。 */
++    pitch = bitmap->stride < 0 ? -(LONGLONG)bitmap->stride : bitmap->stride;
++    bytes = ((ULONGLONG)bitmap->width * PIXELFORMATBPP(bitmap->format) + 7) / 8;
++    if (!bitmap->bits || !bytes || bytes > pitch || pitch * (bitmap->height - 1) + bytes > INTPTR_MAX)
++        return InvalidParameter;
++    if (IsIndexedPixelFormat(bitmap->format)) return histogram_indexed(bitmap, format, bins);
+ 
+-static void set_histogram_point_a(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+-{
+-    ch0[(color >> 24) & 0xff]++;
++    /* 微软 PixelFormat32bppPARGB 和 HistogramFormatPARGB 的三个颜色通道
++     * 都已预乘。直接统计存下来的字节，避免先除再乘把色阶降一档。 */
++    for (y = 0; y < bitmap->height; ++y)
++    {
++        const BYTE *p = bitmap->bits + (INT_PTR)y * bitmap->stride;
++
++        if ((source == PixelFormat32bppPARGB && format == HistogramFormatPARGB) ||
++            (source == PixelFormat32bppARGB && format == HistogramFormatARGB))
++        {
++            for (x = 0; x < bitmap->width; ++x, p += 4)
++                histogram_add(bins, HistogramFormatARGB, p[3], p[2], p[1], p[0], 1);
++            continue;
++        }
++        if (format == HistogramFormatRGB && (source == PixelFormat24bppRGB ||
++                source == PixelFormat32bppRGB || source == PixelFormat32bppARGB))
++        {
++            for (x = 0; x < bitmap->width; ++x, p += step)
++                histogram_add(bins, HistogramFormatRGB, 255, p[2], p[1], p[0], 1);
++            continue;
++        }
++        switch (source)
++        {
++        case PixelFormat32bppPARGB:
++            for (x = 0; x < bitmap->width; ++x, p += 4)
++            {
++                BYTE a, r, g, b;
++                getpixel_32bppPARGB(&r, &g, &b, &a, p, 0);
++                histogram_add(bins, format, a, r, g, b, 1);
++            }
++            break;
++        case PixelFormat32bppARGB:
++            for (x = 0; x < bitmap->width; ++x, p += 4)
++                histogram_add(bins, format, p[3], p[2], p[1], p[0], 1);
++            break;
++        case PixelFormat32bppRGB:
++        case PixelFormat24bppRGB:
++            for (x = 0; x < bitmap->width; ++x, p += step)
++                histogram_add(bins, format, 255, p[2], p[1], p[0], 1);
++            break;
++        default:
++            for (x = 0; x < bitmap->width; ++x)
++            {
++                ARGB color;
++                GpStatus status = bitmap_get_pixel(bitmap, p, x, &color);
++
++                if (status != Ok) return status;
++                histogram_add(bins, format, color >> 24, color >> 16, color >> 8, color, 1);
++            }
++        }
++    }
++    return Ok;
+ }
+ 
+ /*****************************************************************************
+@@ -6718,71 +6821,28 @@
+ GpStatus WINGDIPAPI GdipBitmapGetHistogram(GpBitmap *bitmap, HistogramFormat format, UINT num_of_entries,
+     UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3)
+ {
+-    static void (* const set_histogram_point[])(ARGB color, UINT *ch0, UINT *ch1, UINT *ch2, UINT *ch3) =
+-    {
+-        set_histogram_point_argb,
+-        set_histogram_point_pargb,
+-        set_histogram_point_rgb,
+-        set_histogram_point_gray,
+-        set_histogram_point_b,
+-        set_histogram_point_g,
+-        set_histogram_point_r,
+-        set_histogram_point_a,
+-    };
+-    UINT width, height, x, y;
++    UINT *bins[] = {ch0, ch1, ch2, ch3};
++    UINT i, channels;
++    GpStatus status;
+ 
+     TRACE("(%p, %d, %u, %p, %p, %p, %p)\n", bitmap, format, num_of_entries,
+         ch0, ch1, ch2, ch3);
+ 
+-    if (!bitmap || num_of_entries != 256)
++    if (!bitmap || bitmap->image.type != ImageTypeBitmap || num_of_entries != 256 ||
++        (UINT)format > HistogramFormatA)
+         return InvalidParameter;
+ 
+-    /* Make sure passed channel pointers match requested format */
+-    switch (format)
+-    {
+-    case HistogramFormatARGB:
+-    case HistogramFormatPARGB:
+-        if (!ch0 || !ch1 || !ch2 || !ch3)
+-            return InvalidParameter;
+-        memset(ch0, 0, num_of_entries * sizeof(UINT));
+-        memset(ch1, 0, num_of_entries * sizeof(UINT));
+-        memset(ch2, 0, num_of_entries * sizeof(UINT));
+-        memset(ch3, 0, num_of_entries * sizeof(UINT));
+-        break;
+-    case HistogramFormatRGB:
+-        if (!ch0 || !ch1 || !ch2 || ch3)
+-            return InvalidParameter;
+-        memset(ch0, 0, num_of_entries * sizeof(UINT));
+-        memset(ch1, 0, num_of_entries * sizeof(UINT));
+-        memset(ch2, 0, num_of_entries * sizeof(UINT));
+-        break;
+-    case HistogramFormatGray:
+-    case HistogramFormatB:
+-    case HistogramFormatG:
+-    case HistogramFormatR:
+-    case HistogramFormatA:
+-        if (!ch0 || ch1 || ch2 || ch3)
+-            return InvalidParameter;
+-        memset(ch0, 0, num_of_entries * sizeof(UINT));
+-        break;
+-    default:
+-        WARN("Invalid histogram format requested, %d\n", format);
+-        return InvalidParameter;
+-    }
++    channels = format == HistogramFormatARGB || format == HistogramFormatPARGB ? 4 :
++               format == HistogramFormatRGB ? 3 : 1;
++    for (i = 0; i < ARRAY_SIZE(bins); ++i)
++        if (!!bins[i] != (i < channels)) return InvalidParameter;
+ 
+-    GdipGetImageWidth(&bitmap->image, &width);
+-    GdipGetImageHeight(&bitmap->image, &height);
+-
+-    for (y = 0; y < height; y++)
+-        for (x = 0; x < width; x++)
+-        {
+-            ARGB color;
+-
+-            GdipBitmapGetPixel(bitmap, x, y, &color);
+-            set_histogram_point[format](color, ch0, ch1, ch2, ch3);
+-        }
+-
+-    return Ok;
++    /* Bitmap::ConvertFormat 会换掉像素缓冲区，取完最后一行才放开。 */
++    if (!image_lock(&bitmap->image)) return ObjectBusy;
++    for (i = 0; i < channels; ++i) memset(bins[i], 0, num_of_entries * sizeof(UINT));
++    status = histogram_bitmap(bitmap, format, bins);
++    image_unlock(&bitmap->image);
++    return status;
+ }
+ 
+ /*****************************************************************************

@@ -265,5 +265,5 @@ x86_64 1579 822
 本地 git add 被沙盒拒绝，停在这一步。没有暂存、提交或推送。
 
 ```text
-fatal: Unable to create '/private/tmp/claude-501/s/818295191470/scratchpad/ag/cx/a/.git/index.lock': Operation not permitted
+fatal: Unable to create '<草稿夹>/ag/cx/a/.git/index.lock': Operation not permitted
 ```

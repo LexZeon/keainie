@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite: 点阵字体不交出替身的字体面
+
+依据：真 Windows 的 FullName/made_helv/face，见 docs/research/font-list.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/gdiinterop.c
++++ b/dlls/dwrite/gdiinterop.c
+@@ -789,6 +789,11 @@
+         return E_FAIL;
+     }
+ 
++    /* FullName/made_helv/face：点阵字体没有 DirectWrite 字体面。
++     * Wine 的 include/ntgdi.h 里 flags 为 1 的是点阵。 */
++    if (info.flags == 1)
++        return DWRITE_E_FILEFORMAT;
++
+     needed = 0;
+     GetFontFileInfo(info.instance_id, 0, NULL, 0, &needed);
+     if (needed == 0) {

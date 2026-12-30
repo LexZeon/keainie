@@ -1,0 +1,580 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：按两端矩形映射图形容器，回放时核对层号和载荷
+
+据微软 Graphics::BeginContainer、EndContainer、Restore、Metafile::PlayRecord
+和 [MS-EMFPLUS] State Record Types。见 docs/research/gdipcontainer.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -94,6 +94,8 @@
+ extern GpStatus METAFILE_RotateWorldTransform(GpMetafile* metafile, REAL angle, MatrixOrder order);
+ extern GpStatus METAFILE_TranslateWorldTransform(GpMetafile* metafile, REAL dx, REAL dy, MatrixOrder order);
+ extern GpStatus METAFILE_ResetWorldTransform(GpMetafile* metafile);
++extern GpStatus container_transform(GpMatrix *world, const GpRectF *dst, const GpRectF *src,
++        GpUnit unit, REAL dpi_x, REAL dpi_y);
+ extern GpStatus METAFILE_BeginContainer(GpMetafile* metafile, GDIPCONST GpRectF *dstrect,
+     GDIPCONST GpRectF *srcrect, GpUnit unit, DWORD StackIndex);
+ extern GpStatus METAFILE_BeginContainerNoParams(GpMetafile* metafile, DWORD StackIndex);
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -2298,19 +2298,16 @@
+     GdipDeleteRegion(container->clip);
+     free(container);
+ }
+-
+-static GpStatus restore_container(GpGraphics* graphics,
+-        GDIPCONST GraphicsContainerItem* container){
+-    GpStatus sts;
+-    GpRegion *newClip;
+ 
+-    sts = GdipCloneRegion(container->clip, &newClip);
+-    if(sts != Ok) return sts;
++/* 据 Graphics::EndContainer、Restore，恢复后该层就从栈中删除。
++ * 交换两份独立裁剪，随栈项释放旧的那份，出栈不用再分配。 */
++static void restore_container(GpGraphics *graphics, GraphicsContainerItem *container)
++{
++    GpRegion *old = graphics->clip;
+ 
+     graphics->worldtrans = container->worldtrans;
+-
+-    GdipDeleteRegion(graphics->clip);
+-    graphics->clip = newClip;
++    graphics->clip = container->clip;
++    container->clip = old;
+ 
+     graphics->contid = container->contid - 1;
+ 
+@@ -2325,8 +2322,6 @@
+     graphics->pixeloffset = container->pixeloffset;
+     graphics->origin_x = container->origin_x;
+     graphics->origin_y = container->origin_y;
+-
+-    return Ok;
+ }
+ 
+ static GpStatus get_graphics_bounds(GpGraphics* graphics, GpRectF* rect)
+@@ -6423,86 +6418,95 @@
+     return GdipRotateMatrix(&graphics->worldtrans, angle, order);
+ }
+ 
+-static GpStatus begin_container(GpGraphics *graphics,
+-    GraphicsContainerType type, GraphicsContainer *state)
++/* 据微软 Graphics::BeginContainer 和 [MS-EMFPLUS] EmfPlusBeginContainer。
++ * 源矩形先从指定单位换成像素，再映到父层的目标矩形。每轴都是
++ * dst起点 + (坐标 - src起点) × 比例，平移项也要乘上源坐标的比例。
++ * 在临时矩阵中组合，避免无效记录留下半个变换。 */
++GpStatus container_transform(GpMatrix *world, const GpRectF *dst, const GpRectF *src,
++        GpUnit unit, REAL dpi_x, REAL dpi_y)
+ {
+-    GraphicsContainerItem *container;
+-    GpStatus sts;
++    REAL sx, sy, width, height;
++    GpMatrix map;
++    unsigned int i;
+ 
+-    if(!graphics || !state)
+-        return InvalidParameter;
+-
+-    sts = init_container(&container, graphics, type);
+-    if(sts != Ok)
+-        return sts;
+-
+-    list_add_head(&graphics->containers, &container->entry);
+-    *state = graphics->contid = container->contid;
++    if (unit < UnitPixel || unit > UnitMillimeter) return InvalidParameter;
++    sx = units_to_pixels(1.0, unit, dpi_x, FALSE);
++    sy = units_to_pixels(1.0, unit, dpi_y, FALSE);
++    width = src->Width * sx;
++    height = src->Height * sy;
++    if (!width || !height || !isfinite(width) || !isfinite(height)) return InvalidParameter;
+ 
+-    if (is_metafile_graphics(graphics)) {
+-        if (type == BEGIN_CONTAINER)
+-            METAFILE_BeginContainerNoParams((GpMetafile*)graphics->image, container->contid);
++    map.matrix[0] = dst->Width / width;
++    map.matrix[1] = map.matrix[2] = 0;
++    map.matrix[3] = dst->Height / height;
++    map.matrix[4] = dst->X - src->X * sx * map.matrix[0];
++    map.matrix[5] = dst->Y - src->Y * sy * map.matrix[3];
++    GdipMultiplyMatrix(world, &map, MatrixOrderPrepend);
++    for (i = 0; i < 6; i++)
++        if (!isfinite(world->matrix[i])) return InvalidParameter;
++    return Ok;
++}
++
++static GpStatus begin_container(GpGraphics *graphics, GraphicsContainerType type,
++        const GpRectF *dst, const GpRectF *src, GpUnit unit, GraphicsContainer *state)
++{
++    GraphicsContainerItem *container;
++    GpStatus stat;
++    GpMatrix world;
++
++    if (!graphics || !state) return InvalidParameter;
++    world = graphics->worldtrans;
++    if (dst)
++    {
++        stat = container_transform(&world, dst, src, unit, graphics->xres, graphics->yres);
++        if (stat != Ok) return stat;
++    }
++
++    stat = init_container(&container, graphics, type);
++    if (stat != Ok) return stat;
++
++    /* 据 [MS-EMFPLUS] State Record Types，先记下层号，再提交新状态。 */
++    if (is_metafile_graphics(graphics))
++    {
++        GpMetafile *mf = (GpMetafile *)graphics->image;
++        if (dst)
++            stat = METAFILE_BeginContainer(mf, dst, src, unit, container->contid);
++        else if (type == BEGIN_CONTAINER)
++            stat = METAFILE_BeginContainerNoParams(mf, container->contid);
+         else
+-            METAFILE_SaveGraphics((GpMetafile*)graphics->image, container->contid);
++            stat = METAFILE_SaveGraphics(mf, container->contid);
++        if (stat != Ok)
++        {
++            delete_container(container);
++            return stat;
++        }
+     }
+ 
++    list_add_head(&graphics->containers, &container->entry);
++    graphics->worldtrans = world;
++    *state = graphics->contid = container->contid;
+     return Ok;
+ }
+ 
+ GpStatus WINGDIPAPI GdipSaveGraphics(GpGraphics *graphics, GraphicsState *state)
+ {
+     TRACE("(%p, %p)\n", graphics, state);
+-    return begin_container(graphics, SAVE_GRAPHICS, state);
++    return begin_container(graphics, SAVE_GRAPHICS, NULL, NULL, UnitPixel, state);
+ }
+ 
+ GpStatus WINGDIPAPI GdipBeginContainer2(GpGraphics *graphics,
+         GraphicsContainer *state)
+ {
+     TRACE("(%p, %p)\n", graphics, state);
+-    return begin_container(graphics, BEGIN_CONTAINER, state);
++    return begin_container(graphics, BEGIN_CONTAINER, NULL, NULL, UnitPixel, state);
+ }
+ 
+ GpStatus WINGDIPAPI GdipBeginContainer(GpGraphics *graphics, GDIPCONST GpRectF *dstrect, GDIPCONST GpRectF *srcrect, GpUnit unit, GraphicsContainer *state)
+ {
+-    GraphicsContainerItem *container;
+-    GpMatrix transform;
+-    GpStatus stat;
+-    GpRectF scaled_srcrect;
+-    REAL scale_x, scale_y;
+-
+     TRACE("(%p, %s, %s, %d, %p)\n", graphics, debugstr_rectf(dstrect), debugstr_rectf(srcrect), unit, state);
+ 
+-    if(!graphics || !dstrect || !srcrect || unit < UnitPixel || unit > UnitMillimeter || !state)
+-        return InvalidParameter;
+-
+-    stat = init_container(&container, graphics, BEGIN_CONTAINER);
+-    if(stat != Ok)
+-        return stat;
+-
+-    list_add_head(&graphics->containers, &container->entry);
+-    *state = graphics->contid = container->contid;
+-
+-    scale_x = units_to_pixels(1.0, unit, graphics->xres, graphics->printer_display);
+-    scale_y = units_to_pixels(1.0, unit, graphics->yres, graphics->printer_display);
+-
+-    scaled_srcrect.X = scale_x * srcrect->X;
+-    scaled_srcrect.Y = scale_y * srcrect->Y;
+-    scaled_srcrect.Width = scale_x * srcrect->Width;
+-    scaled_srcrect.Height = scale_y * srcrect->Height;
+-
+-    transform.matrix[0] = dstrect->Width / scaled_srcrect.Width;
+-    transform.matrix[1] = 0.0;
+-    transform.matrix[2] = 0.0;
+-    transform.matrix[3] = dstrect->Height / scaled_srcrect.Height;
+-    transform.matrix[4] = dstrect->X - scaled_srcrect.X;
+-    transform.matrix[5] = dstrect->Y - scaled_srcrect.Y;
+-
+-    GdipMultiplyMatrix(&graphics->worldtrans, &transform, MatrixOrderPrepend);
+-
+-    if (is_metafile_graphics(graphics))
+-        METAFILE_BeginContainer((GpMetafile*)graphics->image, dstrect, srcrect, unit, container->contid);
+-
+-    return Ok;
++    if (!dstrect || !srcrect) return InvalidParameter;
++    return begin_container(graphics, BEGIN_CONTAINER, dstrect, srcrect, unit, state);
+ }
+ 
+ GpStatus WINGDIPAPI GdipBeginContainerI(GpGraphics *graphics, GDIPCONST GpRect *dstrect, GDIPCONST GpRect *srcrect, GpUnit unit, GraphicsContainer *state)
+@@ -6551,9 +6555,15 @@
+     if(&container->entry == &graphics->containers)
+         return Ok;
+ 
+-    sts = restore_container(graphics, container);
+-    if(sts != Ok)
+-        return sts;
++    if (is_metafile_graphics(graphics))
++    {
++        if (type == BEGIN_CONTAINER)
++            sts = METAFILE_EndContainer((GpMetafile *)graphics->image, state);
++        else
++            sts = METAFILE_RestoreGraphics((GpMetafile *)graphics->image, state);
++        if (sts != Ok) return sts;
++    }
++    restore_container(graphics, container);
+ 
+     /* remove all of the containers on top of the found container */
+     LIST_FOR_EACH_ENTRY_SAFE(container, container2, &graphics->containers, GraphicsContainerItem, entry){
+@@ -6566,13 +6576,6 @@
+     list_remove(&container->entry);
+     delete_container(container);
+ 
+-    if (is_metafile_graphics(graphics)) {
+-        if (type == BEGIN_CONTAINER)
+-            METAFILE_EndContainer((GpMetafile*)graphics->image, state);
+-        else
+-            METAFILE_RestoreGraphics((GpMetafile*)graphics->image, state);
+-    }
+-
+     return Ok;
+ }
+ 
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -1790,6 +1790,7 @@
+         record->StackIndex = StackIndex;
+ 
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+ 
+     return Ok;
+@@ -1810,6 +1811,7 @@
+         record->StackIndex = StackIndex;
+ 
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+ 
+     return Ok;
+@@ -1830,6 +1832,7 @@
+         record->StackIndex = StackIndex;
+ 
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+ 
+     return Ok;
+@@ -1850,6 +1853,7 @@
+         record->StackIndex = StackIndex;
+ 
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+ 
+     return Ok;
+@@ -1870,6 +1874,7 @@
+         record->StackIndex = StackIndex;
+ 
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+ 
+     return Ok;
+@@ -3335,6 +3340,124 @@
+     return status;
+ }
+ 
++static GpStatus metafile_play_state(GpMetafile *metafile, EmfPlusRecordType type_id,
++        UINT flags, UINT size, const BYTE *data)
++{
++    GpStatus stat;
++
++    switch (type_id)
++    {
++    case EmfPlusRecordTypeBeginContainer:
++    case EmfPlusRecordTypeBeginContainerNoParams:
++    case EmfPlusRecordTypeSave:
++    {
++        /* 据 [MS-EMFPLUS] State Record Types 和 Metafile::PlayRecord。
++         * 载荷不含头，不能往前读 Flags。矩形和层号都读全才允许入栈。 */
++        GpMatrix world = *metafile->world_transform;
++        container *cont;
++        DWORD id;
++
++        if (type_id == EmfPlusRecordTypeBeginContainer)
++        {
++            GpRectF dst, src;
++
++            if (size != sizeof(dst) + sizeof(src) + sizeof(id)) return InvalidParameter;
++            memcpy(&dst, data, sizeof(dst));
++            memcpy(&src, data + sizeof(dst), sizeof(src));
++            memcpy(&id, data + sizeof(dst) + sizeof(src), sizeof(id));
++            /* EmfPlusHeader 的逻辑分辨率和录制 Graphics 用的是同一对轴。 */
++            stat = container_transform(&world, &dst, &src, flags & 0xff,
++                    metafile->logical_dpix, metafile->logical_dpiy);
++            if (stat != Ok) return stat;
++        }
++        else
++        {
++            if (size != sizeof(id)) return InvalidParameter;
++            memcpy(&id, data, sizeof(id));
++        }
++
++        cont = calloc(1, sizeof(*cont));
++        if (!cont) return OutOfMemory;
++        stat = GdipCloneRegion(metafile->clip, &cont->clip);
++        if (stat != Ok)
++        {
++            free(cont);
++            return stat;
++        }
++
++        cont->id = id;
++        cont->type = type_id == EmfPlusRecordTypeSave ? SAVE_GRAPHICS : BEGIN_CONTAINER;
++        cont->world_transform = *metafile->world_transform;
++        cont->page_unit = metafile->page_unit;
++        cont->page_scale = metafile->page_scale;
++
++        if (cont->type == SAVE_GRAPHICS)
++            stat = GdipSaveGraphics(metafile->playback_graphics, &cont->state);
++        else
++            stat = GdipBeginContainer2(metafile->playback_graphics, &cont->state);
++        if (stat == Ok && type_id == EmfPlusRecordTypeBeginContainer)
++        {
++            *metafile->world_transform = world;
++            stat = METAFILE_PlaybackUpdateWorldTransform(metafile);
++            if (stat != Ok)
++            {
++                *metafile->world_transform = cont->world_transform;
++                GdipEndContainer(metafile->playback_graphics, cont->state);
++            }
++        }
++        if (stat != Ok)
++        {
++            GdipDeleteRegion(cont->clip);
++            free(cont);
++            return stat;
++        }
++        list_add_head(&metafile->containers, &cont->entry);
++        break;
++    }
++    case EmfPlusRecordTypeEndContainer:
++    case EmfPlusRecordTypeRestore:
++    {
++        enum container_type type = type_id == EmfPlusRecordTypeRestore ? SAVE_GRAPHICS : BEGIN_CONTAINER;
++        container *cont, *top;
++        DWORD id;
++
++        if (size != sizeof(id)) return InvalidParameter;
++        memcpy(&id, data, sizeof(id));
++        LIST_FOR_EACH_ENTRY(cont, &metafile->containers, container, entry)
++        {
++            if (cont->id != id || cont->type != type) continue;
++
++            /* 据 EndContainer、Restore，一并丢掉目标上方的层。先让绘图端
++             * 出栈，成功才交还图内裁剪和变换，防止两边的层号错开。 */
++            if (type == BEGIN_CONTAINER)
++                stat = GdipEndContainer(metafile->playback_graphics, cont->state);
++            else
++                stat = GdipRestoreGraphics(metafile->playback_graphics, cont->state);
++            if (stat != Ok) return stat;
++
++            while ((top = LIST_ENTRY(list_head(&metafile->containers), container, entry)) != cont)
++            {
++                list_remove(&top->entry);
++                GdipDeleteRegion(top->clip);
++                free(top);
++            }
++            *metafile->world_transform = cont->world_transform;
++            metafile->page_unit = cont->page_unit;
++            metafile->page_scale = cont->page_scale;
++            GdipDeleteRegion(metafile->clip);
++            metafile->clip = cont->clip;
++            list_remove(&cont->entry);
++            free(cont);
++            break;
++        }
++        break;
++    }
++    default:
++        return InvalidParameter;
++    }
++    return Ok;
++}
++
+ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
+     EmfPlusRecordType recordType, UINT flags, UINT dataSize, GDIPCONST BYTE *data)
+ {
+@@ -3374,10 +3497,13 @@
+     }
+     else
+     {
+-        EmfPlusRecordHeader *header = (EmfPlusRecordHeader*)(data)-1;
++        EmfPlusRecordHeader *header;
+ 
+-        METAFILE_PlaybackReleaseDC((GpMetafile*)metafile);
++        METAFILE_PlaybackReleaseDC(real_metafile);
++        if (recordType >= EmfPlusRecordTypeSave && recordType <= EmfPlusRecordTypeEndContainer)
++            return metafile_play_state(real_metafile, recordType, flags, dataSize, data);
+ 
++        header = (EmfPlusRecordHeader *)data - 1;
+         switch(recordType)
+         {
+         case EmfPlusRecordTypeHeader:
+@@ -3613,155 +3739,6 @@
+ 
+             return METAFILE_PlaybackUpdateWorldTransform(real_metafile);
+         }
+-        case EmfPlusRecordTypeBeginContainer:
+-        {
+-            EmfPlusBeginContainer *record = (EmfPlusBeginContainer*)header;
+-            container* cont;
+-            GpUnit unit;
+-            REAL scale_x, scale_y;
+-            GpRectF scaled_srcrect;
+-            GpMatrix transform;
+-
+-            cont = calloc(1, sizeof(*cont));
+-            if (!cont)
+-                return OutOfMemory;
+-
+-            stat = GdipCloneRegion(metafile->clip, &cont->clip);
+-            if (stat != Ok)
+-            {
+-                free(cont);
+-                return stat;
+-            }
+-
+-            stat = GdipBeginContainer2(metafile->playback_graphics, &cont->state);
+-
+-            if (stat != Ok)
+-            {
+-                GdipDeleteRegion(cont->clip);
+-                free(cont);
+-                return stat;
+-            }
+-
+-            cont->id = record->StackIndex;
+-            cont->type = BEGIN_CONTAINER;
+-            cont->world_transform = *metafile->world_transform;
+-            cont->page_unit = metafile->page_unit;
+-            cont->page_scale = metafile->page_scale;
+-            list_add_head(&real_metafile->containers, &cont->entry);
+-
+-            unit = record->Header.Flags & 0xff;
+-
+-            scale_x = units_to_pixels(1.0, unit, metafile->image.xres, metafile->printer_display);
+-            scale_y = units_to_pixels(1.0, unit, metafile->image.yres, metafile->printer_display);
+-
+-            scaled_srcrect.X = scale_x * record->SrcRect.X;
+-            scaled_srcrect.Y = scale_y * record->SrcRect.Y;
+-            scaled_srcrect.Width = scale_x * record->SrcRect.Width;
+-            scaled_srcrect.Height = scale_y * record->SrcRect.Height;
+-
+-            transform.matrix[0] = record->DestRect.Width / scaled_srcrect.Width;
+-            transform.matrix[1] = 0.0;
+-            transform.matrix[2] = 0.0;
+-            transform.matrix[3] = record->DestRect.Height / scaled_srcrect.Height;
+-            transform.matrix[4] = record->DestRect.X - scaled_srcrect.X;
+-            transform.matrix[5] = record->DestRect.Y - scaled_srcrect.Y;
+-
+-            GdipMultiplyMatrix(real_metafile->world_transform, &transform, MatrixOrderPrepend);
+-
+-            return METAFILE_PlaybackUpdateWorldTransform(real_metafile);
+-        }
+-        case EmfPlusRecordTypeBeginContainerNoParams:
+-        case EmfPlusRecordTypeSave:
+-        {
+-            EmfPlusContainerRecord *record = (EmfPlusContainerRecord*)header;
+-            container* cont;
+-
+-            cont = calloc(1, sizeof(*cont));
+-            if (!cont)
+-                return OutOfMemory;
+-
+-            stat = GdipCloneRegion(metafile->clip, &cont->clip);
+-            if (stat != Ok)
+-            {
+-                free(cont);
+-                return stat;
+-            }
+-
+-            if (recordType == EmfPlusRecordTypeBeginContainerNoParams)
+-                stat = GdipBeginContainer2(metafile->playback_graphics, &cont->state);
+-            else
+-                stat = GdipSaveGraphics(metafile->playback_graphics, &cont->state);
+-
+-            if (stat != Ok)
+-            {
+-                GdipDeleteRegion(cont->clip);
+-                free(cont);
+-                return stat;
+-            }
+-
+-            cont->id = record->StackIndex;
+-            if (recordType == EmfPlusRecordTypeBeginContainerNoParams)
+-                cont->type = BEGIN_CONTAINER;
+-            else
+-                cont->type = SAVE_GRAPHICS;
+-            cont->world_transform = *metafile->world_transform;
+-            cont->page_unit = metafile->page_unit;
+-            cont->page_scale = metafile->page_scale;
+-            list_add_head(&real_metafile->containers, &cont->entry);
+-
+-            break;
+-        }
+-        case EmfPlusRecordTypeEndContainer:
+-        case EmfPlusRecordTypeRestore:
+-        {
+-            EmfPlusContainerRecord *record = (EmfPlusContainerRecord*)header;
+-            container* cont;
+-            enum container_type type;
+-            BOOL found=FALSE;
+-
+-            if (recordType == EmfPlusRecordTypeEndContainer)
+-                type = BEGIN_CONTAINER;
+-            else
+-                type = SAVE_GRAPHICS;
+-
+-            LIST_FOR_EACH_ENTRY(cont, &real_metafile->containers, container, entry)
+-            {
+-                if (cont->id == record->StackIndex && cont->type == type)
+-                {
+-                    found = TRUE;
+-                    break;
+-                }
+-            }
+-
+-            if (found)
+-            {
+-                container* cont2;
+-
+-                /* pop any newer items on the stack */
+-                while ((cont2 = LIST_ENTRY(list_head(&real_metafile->containers), container, entry)) != cont)
+-                {
+-                    list_remove(&cont2->entry);
+-                    GdipDeleteRegion(cont2->clip);
+-                    free(cont2);
+-                }
+-
+-                if (type == BEGIN_CONTAINER)
+-                    GdipEndContainer(real_metafile->playback_graphics, cont->state);
+-                else
+-                    GdipRestoreGraphics(real_metafile->playback_graphics, cont->state);
+-
+-                *real_metafile->world_transform = cont->world_transform;
+-                real_metafile->page_unit = cont->page_unit;
+-                real_metafile->page_scale = cont->page_scale;
+-                GdipCombineRegionRegion(real_metafile->clip, cont->clip, CombineModeReplace);
+-
+-                list_remove(&cont->entry);
+-                GdipDeleteRegion(cont->clip);
+-                free(cont);
+-            }
+-
+-            break;
+-        }
+         case EmfPlusRecordTypeSetPixelOffsetMode:
+         {
+             return GdipSetPixelOffsetMode(real_metafile->playback_graphics, flags & 0xff);

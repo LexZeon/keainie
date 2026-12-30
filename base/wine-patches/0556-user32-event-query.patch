@@ -1,0 +1,25 @@
+From: Keainie contributors
+Subject: [PATCH] user32：报窗口事件前查是否有人订阅
+License: LGPL-2.1-or-later
+
+微软 IsWinEventHookInstalled、真机 Events/errors 和 Window/we_kinds。
+两种位数交同一个事件号给底座，未跟踪的仍答真。
+
+--- a/dlls/user32/hook.c
++++ b/dlls/user32/hook.c
+@@ -563,13 +563,9 @@
+  * RETURNS
+  *  TRUE,  If there are any hooks installed for the event.
+  *  FALSE, Otherwise.
+- *
+- * BUGS
+- *  Not implemented.
+  */
+ BOOL WINAPI IsWinEventHookInstalled(DWORD dwEvent)
+ {
+-    /* FIXME: Needed by Office 2007 installer */
+-    WARN("(%ld)-stub!\n", dwEvent);
+-    return TRUE;
++    /* 真机 Events/errors。子号和底座 call_one_param 约定。 */
++    return !!NtUserCallOneParam( dwEvent, 0x4b4e0004 );
+ }

@@ -1,0 +1,132 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 导出线性循环和速度正弦，先重置所有向量分量
+
+依据见 docs/research/uianimation3.md，第二卷行号指 tools/nt-answers/uianim2/windows-2025.tsv。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/composition.h b/dlls/uianimation/composition.h
+--- a/dlls/uianimation/composition.h
++++ b/dlls/uianimation/composition.h
+@@ -19,6 +19,15 @@
+     double cuts[4], k = 0;
+     unsigned int n = 0, i;
+     if (begin >= s->end) return S_OK;
++    /* 第二卷 685～709、Learn AddSinusoidal：频率用赫兹，相位用度。 */
++    if (t->kind == wave)
++    {
++        double amplitude = v*a/6.2831853071795864769;
++        double phase = 360*((begin-s->start)/a);
++        if (!(fabs(s->initial.x) <= FLT_MAX && fabs(amplitude) <= FLT_MAX &&
++              rate/a <= FLT_MAX && phase <= FLT_MAX)) return UI_E_FP_OVERFLOW;
++        return INVOKE(out,AddSinusoidal,(begin-now)/rate,s->initial.x,amplitude,rate/a,phase);
++    }
+     if (t->kind == accel)
+     {
+         ramps(dx,d*v,&a,&b,&k);
+@@ -61,36 +70,73 @@
+     return S_OK;
+ }
+ 
++/* 第二卷 43～47、212～239、416～421、497～524：中途导出先写本周期
++ * 剩余部分。交替时一来一回才是完整周期。至多再写一个周期，其后
++ * 用 AddRepeat；分数圈由 End 截断，无限循环不发 End。 */
++static HRESULT write_linear_loop(IDCompositionAnimation *out, struct board *b, struct segment *s, double now)
++{
++    double span = b->loops->end, cycle = b->loops->alternate ? 2*span : span;
++    double phase = fmod(now,cycle), left = b->duration-now, at = 0;
++    double velocity = (s->final.x-s->initial.x)/span;
++    double x = final_value(s->var);
++    unsigned int pass;
++    if (!isfinite(cycle) || !(fabs(x) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
++    for (pass = phase ? 0 : 1; pass < 2 && at < left; ++pass)
++    {
++        if (phase < span)
++        {
++            check(polynomial(out,at/b->rate,s->initial.x+phase*velocity,velocity*b->rate,0,0));
++            at += span-phase;
++            phase = span;
++        }
++        if (b->loops->alternate && at < left)
++        {
++            check(polynomial(out,at/b->rate,s->final.x-(phase-span)*velocity,-velocity*b->rate,0,-0.0));
++            at += cycle-phase;
++        }
++        phase = 0;
++    }
++    if (at < left) check(INVOKE(out,AddRepeat,at/b->rate,cycle/b->rate));
++    if (!isfinite(left)) return S_OK;
++    return INVOKE(out,End,left/b->rate,x);
++}
++
+ static HRESULT export_component(struct variable *v, IDCompositionAnimation *out, BOOL write)
+ {
+     struct board *b, *owner = NULL;
+     struct segment *s;
+     double now, cursor, x = v->value;
++    BOOL linear_loop = FALSE;
+     for (b = v->owner->active; b; b = b->following)
+         if (occupied(b,v))
+         {
+-            /* 复合排程、循环及非多项式的拆段方式待 uianim2.c 核对。 */
+-            if (b->loops && (b->loops->next || b->loops->alternate || b->loops->start ||
+-                b->elapsed || b->offset || b->loops->end <= 0 || !isfinite(b->duration) ||
+-                b->duration < b->loops->end || b->duration != b->loops->end+b->loops->extra ||
+-                last_for(b,v)->end != b->loops->end)) return E_NOTIMPL;
++            if (b->loops)
++            {
++                s = last_for(b,v);
++                if (b->loops->next || b->loops->start || b->loops->end <= 0 ||
++                    b->duration != b->loops->end+b->loops->extra || s->end != b->loops->end)
++                    return E_NOTIMPL;
++                linear_loop = !s->prev && !s->start && s->tr && s->tr->kind == linear;
++                if (!linear_loop && (b->loops->alternate || b->elapsed || b->offset ||
++                    !isfinite(b->duration) || b->duration < b->loops->end)) return E_NOTIMPL;
++            }
+             if (owner || b->delayed || v->lower != -DBL_MAX ||
+                 v->upper != DBL_MAX) return E_NOTIMPL;
+             owner = b;
+             for (s = b->head; s; s = s->next)
+             {
+                 if (s->var != v || !s->tr) continue;
+-                if (s->tr->kind == wave || s->tr->kind == range_wave ||
++                if (s->tr->kind == range_wave ||
+                     s->tr->kind == bezier || s->tr->kind == custom ||
+                     (s->prev && s->prev->end > s->start)) return E_NOTIMPL;
+             }
+         }
+     if (!(fabs(x) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
+     if (!write) return S_OK;
+-    check(INVOKE(out,Reset));
+     if (!owner) return INVOKE(out,End,0,x);
+     b = owner;
+     now = fmax(b->offset,b->elapsed);
++    if (linear_loop) return write_linear_loop(out,b,last_for(b,v),now);
+     cursor = now;
+     for (s = b->head; s; s = s->next)
+     {
+@@ -132,6 +178,9 @@
+     vec_add(iface);
+     editing = m->editing;
+     m->editing = TRUE;
++    /* 第二卷 1043～1050、1077～1080：所有分量先 Reset，再逐一写入。 */
++    for (i = 0; i < n && SUCCEEDED(hr); i++)
++        hr = INVOKE(animations[i],Reset);
+     for (i = 0; i < n && SUCCEEDED(hr); i++)
+         hr = export_component((struct variable *)vec->items[i],animations[i],TRUE);
+     vec_release(iface);
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -304,8 +304,9 @@
+         p->x = x + dx*u; p->v = d ? dx/d : 0;
+         break;
+     case wave:
+-        w = tau/a;
+-        p->x = x + v*sin(w*z)/w; p->v = v*cos(w*z);
++        /* 第二卷 693～739：先用周期求振幅，再乘正弦，避免末位改变更新判定。 */
++        phase = tau*z/a;
++        p->x = x + (v*a/tau)*sin(phase); p->v = v*cos(phase);
+         break;
+     case range_wave:
+         w = tau/b; h = (y-a)/2;

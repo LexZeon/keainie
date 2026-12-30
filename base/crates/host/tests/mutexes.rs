@@ -7,7 +7,6 @@ mod waits;
 
 use std::sync::Arc;
 
-use base_host::calls::Arguments;
 use base_nt::handles::Handle;
 use base_nt::names::{Name, OBJ_CASE_INSENSITIVE, OBJ_OPENIF};
 use base_nt::thread::Thread;
@@ -18,16 +17,6 @@ const MUTANT_ALL_ACCESS: u32 = 0x1F_0001;
 const SEMAPHORE_ALL_ACCESS: u32 = 0x1F_0003;
 const MARK: u32 = 0x5A5A_5A5A;
 const ABANDONED: Status = Status(0x80);
-
-/// 按名字问一次
-fn call(calls: &Arc<TestCalls>, name: &str, arguments: &[u64]) -> Status {
-    const NUMBER: u32 = 0x61;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    Status(answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) }))
-}
 
 /// 这条测试线程当一个 Windows 线程（拥有者认的是它）
 fn as_thread() -> (Arc<Thread>, base_nt::thread::Entered) {
@@ -70,11 +59,6 @@ fn release(calls: &Arc<TestCalls>, handle: Handle) -> (Status, i32) {
     let mut previous = MARK as i32;
     let status = call(calls, "NtReleaseMutant", &[handle as u64, &raw mut previous as u64]);
     (status, previous)
-}
-
-fn wait_one(calls: &Arc<TestCalls>, handle: Handle, timeout: i64) -> Status {
-    let timeout = Box::new(timeout);
-    call(calls, "NtWaitForSingleObject", &[handle as u64, 0, &*timeout as *const i64 as u64])
 }
 
 fn semaphore(calls: &Arc<TestCalls>, initial: u32) -> Handle {

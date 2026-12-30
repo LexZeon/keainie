@@ -1,0 +1,903 @@
+From: Keainie contributors
+Subject: [PATCH] prntvpt：用 XmlLite 读票据，登记目标工厂并按页通知作业状态
+
+依据：微软 Print Document Package、Print Ticket API、ID2D1PrintControl、[MS-EMF] 和 ADR 0334。
+License: LGPL-2.1-or-later
+---
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -417,6 +417,7 @@
+ 	ivectorchangedeventargs.idl \
+ 	kbd.h \
+ 	keainie_icc.h \
++	keainie_package.h \
+ 	knownfolders.h \
+ 	ks.h \
+ 	ksguid.h \
+--- /dev/null
++++ b/include/keainie_package.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * ADR 0334。只在两只 DLL 之间传一页，不把私有 EMF 接口冒充成 XPS。 */
++static const GUID package_iid = {0xdd037fe0,0xc345,0x47fd,{0xa4,0x6a,0x78,0x52,0x6d,0x25,0x3b,0xd3}};
++struct package;
++typedef HRESULT (*package_render)(void *, UINT, BYTE **, DWORD *);
++struct package_ops
++{
++    HRESULT (WINAPI *query)(struct package *, REFIID, void **);
++    ULONG (WINAPI *retain)(struct package *);
++    ULONG (WINAPI *release)(struct package *);
++    HRESULT (WINAPI *bind)(struct package *);
++    HRESULT (WINAPI *page)(struct package *, float, float, IStream *, package_render, void *);
++    HRESULT (WINAPI *finish)(struct package *, HRESULT);
++};
++struct package { const struct package_ops *ops; };
+--- a/dlls/prntvpt/Makefile.in
++++ b/dlls/prntvpt/Makefile.in
+@@ -1,8 +1,9 @@
+ MODULE    = prntvpt.dll
+ IMPORTLIB = prntvpt
+-IMPORTS   = gdi32 winspool ole32 oleaut32
++IMPORTS   = gdi32 winspool ole32 oleaut32 xmllite uuid
+ 
+ SOURCES = \
+ 	main.c \
+ 	prntvpt.rc \
+-	ticket.c
++	schema.c \
++	package.c
+--- a/dlls/prntvpt/prntvpt.rc
++++ b/dlls/prntvpt/prntvpt.rc
+@@ -22,3 +22,6 @@
+ #define WINE_FILEVERSION 10,0,19041,3636
+ 
+ #include "wine/wine_common_ver.rc"
++
++/* @makedep: package.rgs */
++1 WINE_REGISTRY package.rgs
+--- a/dlls/prntvpt/main.c
++++ b/dlls/prntvpt/main.c
+@@ -78,7 +78,7 @@
+ 
+     TRACE("%s, %ld, %ld, %p, %p\n", debugstr_w(printer), max_version, pref_version, provider, used_version);
+ 
+-    if (!max_version || !provider || !used_version)
++    if (!printer || !*printer || !max_version || !provider || !used_version)
+         return E_INVALIDARG;
+ 
+     prov = malloc(sizeof(*prov));
+@@ -90,7 +90,12 @@
+         return HRESULT_FROM_WIN32(GetLastError());
+     }
+ 
+-    prov->name = wcsdup(printer);
++    if (!(prov->name = wcsdup(printer)))
++    {
++        ClosePrinter(prov->hprn);
++        free(prov);
++        return E_OUTOFMEMORY;
++    }
+     prov->owner = GetCurrentThreadId();
+     *provider = (HPTPROVIDER)prov;
+     *used_version = 1;
+--- a/dlls/prntvpt/prntvpt.spec
++++ b/dlls/prntvpt/prntvpt.spec
+@@ -13,7 +13,7 @@
+ @ stdcall ConvertPrintTicketToDevModeThunk2(ptr ptr long long long ptr ptr ptr)
+ @ stub ConvertPrintTicketToDevModeThunk
+ @ stdcall -private DllCanUnloadNow()
+-@ stub DllGetClassObject
++@ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllMain(long long ptr)
+ @ stdcall -private DllRegisterServer()
+ @ stdcall -private DllUnregisterServer()
+--- /dev/null
++++ b/dlls/prntvpt/schema.c
+@@ -0,0 +1,399 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 Print Schema Framework、Print Schema Keywords、XmlLite、DEVMODEW。
++ * 默认值直接问 DocumentPropertiesW。转换保留请求值，交给设备时才合并设备限制。 */
++#define COBJMACROS
++#include <stdarg.h>
++#include <stdio.h>
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winspool.h"
++#include "objbase.h"
++#include "prntvpt.h"
++#include "initguid.h"
++#include "xmllite.h"
++#include "prntvpt_private.h"
++
++#define PSF "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework"
++#define PSK "http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords"
++#define XMLNS " xmlns:psf=\"" PSF "\" xmlns:psk=\"" PSK "\"" \
++    " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"" \
++    " xmlns:k=\"urn:keainie:paper\" version=\"1\">"
++#define BAD ((HRESULT)E_PRINTTICKET_FORMAT)
++
++static const struct { WORD id; const char *name; } papers[] =
++{
++    {1,"NorthAmericaLetter"},{3,"NorthAmericaTabloid"},{5,"NorthAmericaLegal"},
++    {6,"NorthAmericaStatement"},{7,"NorthAmericaExecutive"},{8,"ISOA3"},{9,"ISOA4"},
++    {11,"ISOA5"},{12,"JISB4"},{13,"JISB5"},{19,"NorthAmericaNumber9Envelope"},
++    {20,"NorthAmericaNumber10Envelope"},{27,"ISODLEnvelope"},{28,"ISOC5Envelope"},
++    {30,"ISOC4Envelope"},{34,"ISOB5Envelope"},{37,"NorthAmericaMonarchEnvelope"},
++    {43,"JapanHagakiPostcard"},{66,"ISOA2"},{70,"ISOA6"}
++};
++static const char *const orient[] = {"Portrait","Landscape"};
++static const char *const color[] = {"Monochrome","Color"};
++static const char *const duplex[] = {"OneSided","TwoSidedLongEdge","TwoSidedShortEdge"};
++
++static int number(const WCHAR *p)
++{
++    int n = 0;
++    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
++    while (*p >= '0' && *p <= '9')
++    {
++        n = n * 10 + *p++ - '0';
++        if (n > 32767) return 0;
++    }
++    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
++    return *p ? 0 : n;
++}
++
++static BOOL same(const WCHAR *value, const char *s)
++{
++    while (*s && *value == *s) ++value, ++s;
++    return !*s && !*value;
++}
++
++static const WCHAR *attribute(IXmlReader *r, const WCHAR *key)
++{
++    const WCHAR *v = NULL;
++    if (IXmlReader_MoveToAttributeByName(r,key,NULL) == S_OK)
++    {
++        IXmlReader_GetValue(r,&v,NULL);
++        IXmlReader_MoveToElement(r);
++    }
++    return v;
++}
++
++enum feature { OTHER, PAPER, ORIENT, COLOR, SIDES, COPIES };
++static HRESULT option(enum feature f, const WCHAR *v, DEVMODEW *dm, DWORD *fields)
++{
++    unsigned int i;
++    if (f == PAPER)
++    {
++        int id = !wcsncmp(v,L"Paper",5) ? number(v+5) : 0;
++        for (i=0; i<ARRAY_SIZE(papers); ++i)
++            if (same(v,papers[i].name)) id=papers[i].id;
++        if (!id) return BAD;
++        dm->dmPaperSize=id;
++        *fields |= DM_PAPERSIZE;
++    }
++    else if (f == ORIENT || f == COLOR || f == SIDES)
++    {
++        const char *const *names = f==ORIENT ? orient : f==COLOR ? color : duplex;
++        int n = f==SIDES ? 3 : 2;
++        for (i=0;i<n;++i) if (same(v,names[i])) break;
++        if (f==COLOR && same(v,"Grayscale")) i=0;
++        if (i==n) return BAD;
++        if (f==ORIENT) { dm->dmOrientation=i+1; *fields |= DM_ORIENTATION; }
++        if (f==COLOR) { dm->dmColor=i+1; *fields |= DM_COLOR; }
++        if (f==SIDES) { dm->dmDuplex=i+1; *fields |= DM_DUPLEX; }
++    }
++    return S_OK;
++}
++
++/* PrintTicket 的页级覆盖只碰本页。拒绝 DTD、坏根、缺值和同一层重复的选项。 */
++HRESULT read_ticket(IStream *s, EPrintTicketScope scope, DEVMODEW *dm, DWORD *fields)
++{
++    IXmlReader *r;
++    XmlNodeType type;
++    HRESULT hr;
++    UINT depth, seen=0;
++    enum feature f=OTHER;
++    BOOL root=FALSE, got=FALSE, value=FALSE;
++    if (FAILED(hr=CreateXmlReader(&IID_IXmlReader,(void **)&r,NULL))) return hr;
++    hr=IXmlReader_SetProperty(r,XmlReaderProperty_DtdProcessing,DtdProcessing_Prohibit);
++    if (SUCCEEDED(hr)) hr=IXmlReader_SetInput(r,(IUnknown *)s);
++    while (hr==S_OK && (hr=IXmlReader_Read(r,&type))==S_OK)
++    {
++        const WCHAR *local, *uri, *name, *p;
++        IXmlReader_GetDepth(r,&depth);
++        if (depth>64) { hr=BAD; break; }
++        if (type==XmlNodeType_EndElement)
++        {
++            if (depth==1 && f && !got) { hr=BAD; break; }
++            if (depth==1) f=OTHER;
++            if (depth==2) value=FALSE;
++        }
++        if (type==XmlNodeType_Text || type==XmlNodeType_CDATA)
++        {
++            if (value && f==COPIES)
++            {
++                int n;
++                if (got || FAILED(IXmlReader_GetValue(r,&p,NULL)) || !(n=number(p))) { hr=BAD; break; }
++                dm->dmCopies=n;
++                *fields |= DM_COPIES;
++                got=TRUE;
++            }
++            else if (depth==1) { hr=BAD; break; }
++        }
++        if (type!=XmlNodeType_Element) continue;
++        if (FAILED(IXmlReader_GetNamespaceUri(r,&uri,NULL)) || !uri || !same(uri,PSF) ||
++                FAILED(IXmlReader_GetLocalName(r,&local,NULL))) { hr=BAD; break; }
++        if (!depth)
++        {
++            if (root || wcscmp(local,L"PrintTicket") || !(p=attribute(r,L"version")) || wcscmp(p,L"1"))
++            { hr=BAD; break; }
++            root=TRUE;
++        }
++        else if (depth==1)
++        {
++            BOOL feature=!wcscmp(local,L"Feature"), parameter=!wcscmp(local,L"ParameterInit");
++            f=OTHER;
++            got=value=FALSE;
++            if (!feature && !parameter && wcscmp(local,L"Property")) { hr=BAD; break; }
++            if (!(name=attribute(r,L"name"))) { hr=BAD; break; }
++            if ((p=wcschr(name,':'))) name=p+1;
++            if (feature && !wcscmp(name,L"PageMediaSize")) f=PAPER;
++            if (feature && !wcscmp(name,L"PageOrientation")) f=ORIENT;
++            if (feature && !wcscmp(name,L"PageOutputColor")) f=COLOR;
++            if (scope==kPTJobScope && feature && !wcscmp(name,L"JobDuplexAllDocumentsContiguously")) f=SIDES;
++            if (scope==kPTJobScope && parameter && !wcscmp(name,L"JobCopiesAllDocuments")) f=COPIES;
++            if (f && ((seen & (1u<<f)) || IXmlReader_IsEmptyElement(r))) { hr=BAD; break; }
++            seen |= 1u<<f;
++        }
++        else if (depth==2 && f==COPIES) value=!wcscmp(local,L"Value");
++        else if (depth==2 && f && !wcscmp(local,L"Option"))
++        {
++            if (got || !(name=attribute(r,L"name"))) { hr=BAD; break; }
++            if ((p=wcschr(name,':'))) name=p+1;
++            hr=option(f,name,dm,fields);
++            got=TRUE;
++        }
++    }
++    IXmlReader_Release(r);
++    if (hr!=S_FALSE || !root || f) return BAD;
++    dm->dmFields |= *fields;
++    return S_OK;
++}
++
++static HRESULT defaults(HPTPROVIDER h, DEVMODEW *dm)
++{
++    struct prn_provider *p=(struct prn_provider *)h;
++    if (!is_valid_provider(h)) return E_HANDLE;
++    return DocumentPropertiesW(NULL,p->hprn,p->name,dm,NULL,DM_OUT_BUFFER)==1 ? S_OK : E_FAIL;
++}
++
++/* DeviceCapabilitiesW 的纸号和宽高是两张同序的表。Print Schema 用微米。 */
++struct media { WORD *ids; POINT *sizes; int count; };
++static HRESULT media_table(HPTPROVIDER h, struct media *m)
++{
++    const WCHAR *name=((struct prn_provider *)h)->name;
++    int n=DeviceCapabilitiesW(name,NULL,DC_PAPERS,NULL,NULL);
++    if (n<=0 || n>65535 || DeviceCapabilitiesW(name,NULL,DC_PAPERSIZE,NULL,NULL)!=n) return E_FAIL;
++    if (!(m->ids=malloc(n*(sizeof(WORD)+sizeof(POINT))+4))) return E_OUTOFMEMORY;
++    m->sizes=(POINT *)(m->ids+((n+1)&~1));
++    if (DeviceCapabilitiesW(name,NULL,DC_PAPERS,(WCHAR *)m->ids,NULL)!=n ||
++            DeviceCapabilitiesW(name,NULL,DC_PAPERSIZE,(WCHAR *)m->sizes,NULL)!=n)
++    { free(m->ids); return E_FAIL; }
++    m->count=n;
++    return S_OK;
++}
++
++HRESULT WINAPI PTConvertPrintTicketToDevMode(HPTPROVIDER h,IStream *s,EDefaultDevmodeType type,
++        EPrintTicketScope scope,ULONG *size,DEVMODEW **out,BSTR *error)
++{
++    DEVMODEW dm, *copy;
++    HRESULT hr;
++    DWORD fields=0;
++    if (error) *error=NULL;
++    if (!size || !out || !s || (UINT)scope>2 || (UINT)type>1) return E_INVALIDARG;
++    *out=NULL; *size=0;
++    if (FAILED(hr=defaults(h,&dm)) || FAILED(hr=read_ticket(s,scope,&dm,&fields))) return hr;
++    if (fields & DM_PAPERSIZE)
++    {
++        struct media m;
++        int j;
++        if (FAILED(hr=media_table(h,&m))) return hr;
++        for (j=0;j<m.count;++j) if (m.ids[j]==dm.dmPaperSize)
++        {
++            dm.dmPaperWidth=m.sizes[j].x;
++            dm.dmPaperLength=m.sizes[j].y;
++            break;
++        }
++        free(m.ids);
++        dm.dmFields &= ~DM_FORMNAME;
++        dm.dmFormName[0]=0;
++    }
++    if (!(copy=malloc(sizeof(dm)))) return E_OUTOFMEMORY;
++    *copy=dm; *size=sizeof(dm); *out=copy;
++    return S_OK;
++}
++
++struct xml { IStream *stream; HRESULT hr; };
++static void emit(struct xml *x,const char *format,...)
++{
++    char buf[1024];
++    ULONG written=0;
++    va_list args;
++    int n;
++    if (FAILED(x->hr)) return;
++    va_start(args,format);
++    n=vsnprintf(buf,sizeof(buf),format,args);
++    va_end(args);
++    if (n<0 || n>=sizeof(buf)) { x->hr=E_FAIL; return; }
++    x->hr=IStream_Write(x->stream,buf,n,&written);
++    if (SUCCEEDED(x->hr) && written!=n) x->hr=STG_E_WRITEFAULT;
++}
++static void feature(struct xml *x,const char *name,const char *const *values,int count,int selected)
++{
++    int i;
++    emit(x,"<psf:Feature name=\"psk:%s\">",name);
++    for (i=1;i<=count;++i) if (!selected || i==selected)
++        emit(x,"<psf:Option name=\"psk:%s\"/>",values[i-1]);
++    emit(x,"</psf:Feature>");
++}
++#define INT_VALUE "<psf:Value xsi:type=\"xsd:integer\">%d</psf:Value>"
++static void medium(struct xml *x,WORD id,POINT size)
++{
++    unsigned int i;
++    for (i=0;i<ARRAY_SIZE(papers);++i) if (papers[i].id==id) break;
++    if (i<ARRAY_SIZE(papers)) emit(x,"<psf:Option name=\"psk:%s\">",papers[i].name);
++    else emit(x,"<psf:Option name=\"k:Paper%u\">",id);
++    if (size.x>0 && size.y>0)
++    {
++        emit(x,"<psf:ScoredProperty name=\"psk:MediaSizeWidth\">" INT_VALUE "</psf:ScoredProperty>",(int)size.x*100);
++        emit(x,"<psf:ScoredProperty name=\"psk:MediaSizeHeight\">" INT_VALUE "</psf:ScoredProperty>",(int)size.y*100);
++    }
++    emit(x,"</psf:Option>");
++}
++static HRESULT write_schema(HPTPROVIDER h,DEVMODEW *dm,EPrintTicketScope scope,IStream *s,BOOL caps)
++{
++    struct xml x={s,S_OK};
++    struct media m;
++    HRESULT hr;
++    int j;
++    const char *root=caps?"PrintCapabilities":"PrintTicket";
++    const WCHAR *name=((struct prn_provider *)h)->name;
++    if (dm->dmOrientation<1 || dm->dmOrientation>2 || dm->dmColor<1 || dm->dmColor>2 ||
++            dm->dmDuplex<1 || dm->dmDuplex>3 || dm->dmCopies<1 || dm->dmPaperSize<=0) return E_INVALIDARG;
++    if (FAILED(hr=media_table(h,&m))) return hr;
++    emit(&x,"<psf:%s" XMLNS,root);
++    emit(&x,"<psf:Feature name=\"psk:PageMediaSize\">");
++    for (j=0;j<m.count;++j) if (caps || m.ids[j]==dm->dmPaperSize)
++    {
++        medium(&x,m.ids[j],m.sizes[j]);
++        if (!caps) break;
++    }
++    if (!caps && j==m.count) medium(&x,dm->dmPaperSize,(POINT){0});
++    free(m.ids);
++    emit(&x,"</psf:Feature>");
++    feature(&x,"PageOrientation",orient,2,caps?0:dm->dmOrientation);
++    feature(&x,"PageOutputColor",color,!caps || DeviceCapabilitiesW(name,NULL,DC_COLORDEVICE,NULL,NULL)>0?2:1,
++            caps?0:dm->dmColor);
++    if (scope==kPTJobScope)
++    {
++        feature(&x,"JobDuplexAllDocumentsContiguously",duplex,
++                !caps || DeviceCapabilitiesW(name,NULL,DC_DUPLEX,NULL,NULL)>0?3:1,caps?0:dm->dmDuplex);
++        if (!caps) emit(&x,"<psf:ParameterInit name=\"psk:JobCopiesAllDocuments\">" INT_VALUE "</psf:ParameterInit>",dm->dmCopies);
++        else emit(&x,"<psf:ParameterDef name=\"psk:JobCopiesAllDocuments\">"
++                "<psf:Property name=\"psf:DataType\"><psf:Value xsi:type=\"xsd:QName\">xsd:integer</psf:Value></psf:Property>"
++                "<psf:Property name=\"psf:DefaultValue\">" INT_VALUE "</psf:Property>"
++                "<psf:Property name=\"psf:MinValue\">" INT_VALUE "</psf:Property>"
++                "<psf:Property name=\"psf:MaxValue\">" INT_VALUE "</psf:Property></psf:ParameterDef>",
++                1,1,DeviceCapabilitiesW(name,NULL,DC_COPIES,NULL,NULL));
++    }
++    emit(&x,"</psf:%s>",root);
++    return x.hr;
++}
++
++HRESULT WINAPI PTConvertDevModeToPrintTicket(HPTPROVIDER h,ULONG n,DEVMODEW *in,EPrintTicketScope scope,IStream *s)
++{
++    DEVMODEW dm;
++    HRESULT hr;
++    if (!s || !in || (UINT)scope>2 || n<sizeof(*in) || in->dmSize<sizeof(*in) ||
++            n<in->dmSize+in->dmDriverExtra) return E_INVALIDARG;
++    if (FAILED(hr=defaults(h,&dm))) return hr;
++    if (in->dmFields & DM_PAPERSIZE) dm.dmPaperSize=in->dmPaperSize;
++    if (in->dmFields & DM_ORIENTATION) dm.dmOrientation=in->dmOrientation;
++    if (in->dmFields & DM_COLOR) dm.dmColor=in->dmColor;
++    if (in->dmFields & DM_DUPLEX) dm.dmDuplex=in->dmDuplex;
++    if (in->dmFields & DM_COPIES) dm.dmCopies=in->dmCopies;
++    return write_schema(h,&dm,scope,s,FALSE);
++}
++HRESULT WINAPI PTGetPrintCapabilities(HPTPROVIDER h,IStream *s,IStream *out,BSTR *error)
++{
++    DWORD fields=0;
++    DEVMODEW dm;
++    HRESULT hr;
++    if (error) *error=NULL;
++    if (!out) return E_INVALIDARG;
++    if (FAILED(hr=defaults(h,&dm)) || (s && FAILED(hr=read_ticket(s,kPTJobScope,&dm,&fields)))) return hr;
++    return write_schema(h,&dm,kPTJobScope,out,TRUE);
++}
++HRESULT WINAPI PTMergeAndValidatePrintTicket(HPTPROVIDER h,IStream *base,IStream *delta,EPrintTicketScope scope,
++        IStream *out,BSTR *error)
++{
++    DWORD fields=0;
++    DEVMODEW dm;
++    HRESULT hr;
++    if (error) *error=NULL;
++    if (!base || !out || (UINT)scope>2) return E_INVALIDARG;
++    if (FAILED(hr=defaults(h,&dm)) || FAILED(hr=read_ticket(base,scope,&dm,&fields)) ||
++            (delta && FAILED(hr=read_ticket(delta,scope,&dm,&fields))) ||
++            FAILED(hr=write_schema(h,&dm,scope,out,FALSE))) return hr;
++    return S_PT_NO_CONFLICT;
++}
++
++/* IStream::Stat 给的是实际长度，不能把 HGLOBAL 尾部的空闲空间当成票据。 */
++static HRESULT input_stream(BYTE *buf,ULONG size,IStream **stream)
++{
++    LARGE_INTEGER zero={0};
++    ULONG n=0;
++    HRESULT hr;
++    if (!buf || !size) return E_INVALIDARG;
++    if (FAILED(hr=CreateStreamOnHGlobal(NULL,TRUE,stream))) return hr;
++    hr=IStream_Write(*stream,buf,size,&n);
++    if (FAILED(hr) || n!=size) return STG_E_WRITEFAULT;
++    return IStream_Seek(*stream,zero,STREAM_SEEK_SET,NULL);
++}
++static HRESULT output_stream(IStream *s,BYTE **out,INT *size)
++{
++    LARGE_INTEGER zero={0};
++    STATSTG stat;
++    ULONG n;
++    HRESULT hr;
++    BYTE *buf;
++    if (FAILED(hr=IStream_Stat(s,&stat,STATFLAG_NONAME)) ||
++        FAILED(hr=IStream_Seek(s,zero,STREAM_SEEK_SET,NULL))) return hr;
++    if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart>0x7fffffff) return E_FAIL;
++    if (!(buf=CoTaskMemAlloc(stat.cbSize.LowPart))) return E_OUTOFMEMORY;
++    hr=IStream_Read(s,buf,stat.cbSize.LowPart,&n);
++    if (FAILED(hr) || n!=stat.cbSize.LowPart) { CoTaskMemFree(buf); return STG_E_READFAULT; }
++    *out=buf;
++    *size=n;
++    return S_OK;
++}
++HRESULT WINAPI ConvertPrintTicketToDevModeThunk2(HPTPROVIDER h,BYTE *buf,ULONG size,EDefaultDevmodeType type,
++        EPrintTicketScope scope,BYTE **dm,ULONG *len,BSTR *error)
++{
++    IStream *s=NULL;
++    HRESULT hr=input_stream(buf,size,&s);
++    if (SUCCEEDED(hr)) hr=PTConvertPrintTicketToDevMode(h,s,type,scope,len,(DEVMODEW **)dm,error);
++    if (s) IStream_Release(s);
++    return hr;
++}
++HRESULT WINAPI ConvertDevModeToPrintTicketThunk2(HPTPROVIDER h,BYTE *dm,ULONG size,EPrintTicketScope scope,
++        BYTE **out,INT *len)
++{
++    IStream *s;
++    HRESULT hr;
++    if (!out || !len) return E_INVALIDARG;
++    if (FAILED(hr=CreateStreamOnHGlobal(NULL,TRUE,&s))) return hr;
++    hr=PTConvertDevModeToPrintTicket(h,size,(DEVMODEW *)dm,scope,s);
++    if (SUCCEEDED(hr)) hr=output_stream(s,out,len);
++    IStream_Release(s);
++    return hr;
++}
++HRESULT WINAPI GetPrintCapabilitiesThunk2(HPTPROVIDER h,BYTE *buf,INT size,BYTE **out,INT *len,BSTR *error)
++{
++    IStream *s=NULL,*caps=NULL;
++    HRESULT hr=S_OK;
++    if (!out || !len || size<0) return E_INVALIDARG;
++    if (buf || size) hr=input_stream(buf,size,&s);
++    if (SUCCEEDED(hr)) hr=CreateStreamOnHGlobal(NULL,TRUE,&caps);
++    if (SUCCEEDED(hr)) hr=PTGetPrintCapabilities(h,s,caps,error);
++    if (SUCCEEDED(hr)) hr=output_stream(caps,out,len);
++    if (s) IStream_Release(s);
++    if (caps) IStream_Release(caps);
++    return hr;
++}
+--- /dev/null
++++ b/dlls/prntvpt/package.c
+@@ -0,0 +1,392 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 IPrintDocumentPackageTargetFactory、PrintDocumentPackageStatus、
++ * IConnectionPoint 和 StartDocPrinter。每个目标只有一份作业，页写进内存，Close 才发布。 */
++#define COBJMACROS
++#include <stdarg.h>
++#include <math.h>
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winspool.h"
++#include "objbase.h"
++#include "ocidl.h"
++#include "olectl.h"
++#include "prntvpt.h"
++#include "initguid.h"
++#include "documenttarget.h"
++#include "keainie_package.h"
++
++HRESULT read_ticket(IStream *,EPrintTicketScope,DEVMODEW *,DWORD *);
++DWORD WINAPI KeainiePackage(HANDLE,DWORD,ULONG_PTR,ULONG_PTR);
++
++#define CANCELLED HRESULT_FROM_WIN32(ERROR_CANCELLED)
++struct subscription
++{
++    LONG refs;
++    DWORD cookie;
++    IPrintDocumentPackageStatusEvent *event;
++};
++struct target
++{
++    IPrintDocumentPackageTarget iface;
++    IConnectionPointContainer container;
++    IConnectionPoint point;
++    struct package package;
++    LONG refs, busy, bound;
++    /* 只有正在写页或发布的一方改状态。取消只抢在发布前，通知在解锁后。 */
++    volatile LONG phase; /* 0 收页，1 要取消，2 发布中，3 已结束 */
++    HANDLE printer;
++    IStream *stream;
++    WCHAR *name;
++    DEVMODEW mode;
++    DWORD fields;
++    PrintDocumentPackageStatus status;
++    SRWLOCK lock;
++    DWORD serial;
++    struct subscription *sinks[16];
++};
++
++static void drop_sink(struct subscription *s)
++{
++    if (s && !InterlockedDecrement(&s->refs))
++    {
++        IPrintDocumentPackageStatusEvent_Release(s->event);
++        free(s);
++    }
++}
++
++/* IConnectionPoint::Unadvise 可以在回调里调用。锁内只计自己节点的引用。 */
++static void notify(struct target *t)
++{
++    struct subscription *copy[ARRAY_SIZE(t->sinks)];
++    unsigned int i;
++    AcquireSRWLockShared(&t->lock);
++    for (i=0;i<ARRAY_SIZE(copy);++i)
++        if ((copy[i]=t->sinks[i])) InterlockedIncrement(&copy[i]->refs);
++    ReleaseSRWLockShared(&t->lock);
++    for (i=0;i<ARRAY_SIZE(copy);++i) if (copy[i])
++    {
++        PrintDocumentPackageStatus status=t->status;
++        IPrintDocumentPackageStatusEvent_PackageStatusUpdated(copy[i]->event,&status);
++        drop_sink(copy[i]);
++    }
++}
++
++static ULONG WINAPI retain(IPrintDocumentPackageTarget *p)
++{
++    return InterlockedIncrement(&((struct target *)p)->refs);
++}
++static ULONG WINAPI release(IPrintDocumentPackageTarget *p)
++{
++    struct target *t=(struct target *)p;
++    LONG refs=InterlockedDecrement(&t->refs);
++    if (!refs)
++    {
++        unsigned int i;
++        ClosePrinter(t->printer);
++        for (i=0;i<ARRAY_SIZE(t->sinks);++i) drop_sink(t->sinks[i]);
++        if (t->stream) IStream_Release(t->stream);
++        free(t->name);
++        free(t);
++    }
++    return refs;
++}
++static HRESULT WINAPI query(IPrintDocumentPackageTarget *p,REFIID id,void **out)
++{
++    struct target *t=(struct target *)p;
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (IsEqualGUID(id,&IID_IUnknown) || IsEqualGUID(id,&IID_IPrintDocumentPackageTarget)) *out=p;
++    else if (IsEqualGUID(id,&IID_IConnectionPointContainer)) *out=&t->container;
++    else if (IsEqualGUID(id,&package_iid)) *out=&t->package;
++    else return E_NOINTERFACE;
++    retain(p);
++    return S_OK;
++}
++static HRESULT WINAPI types(IPrintDocumentPackageTarget *p,UINT32 *n,GUID **ids)
++{
++    if (!n || !ids) return E_POINTER;
++    *n=0; *ids=NULL;
++    return S_OK;
++}
++static HRESULT WINAPI get_target(IPrintDocumentPackageTarget *p,REFGUID type,REFIID iid,void **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    return E_NOINTERFACE;
++}
++
++static HRESULT complete(struct target *t,HRESULT hr)
++{
++    if (FAILED(hr) && t->status.JobId) AbortPrinter(t->printer);
++    t->status.PackageStatus=hr;
++    t->status.Completion=SUCCEEDED(hr)?PrintDocumentPackageCompletion_Completed:
++            hr==CANCELLED?PrintDocumentPackageCompletion_Canceled:PrintDocumentPackageCompletion_Failed;
++    InterlockedExchange(&t->phase,3);
++    notify(t);
++    return hr;
++}
++static HRESULT WINAPI cancel(IPrintDocumentPackageTarget *p)
++{
++    struct target *t=(struct target *)p;
++    LONG old=InterlockedCompareExchange(&t->phase,1,0);
++    if (old>=2) return D2DERR_PRINT_JOB_CLOSED;
++    if (!InterlockedCompareExchange(&t->busy,1,0))
++    {
++        retain(p);
++        if (t->phase==1) complete(t,CANCELLED);
++        InterlockedExchange(&t->busy,0);
++        release(p);
++    }
++    return S_OK;
++}
++static const IPrintDocumentPackageTargetVtbl target_vtbl={query,retain,release,types,get_target,cancel};
++
++#define OWNER(p,m) CONTAINING_RECORD(p,struct target,m)
++#define DELEGATE(T,m) \
++static HRESULT WINAPI m##_query(T *p,REFIID id,void **out) { return query(&OWNER(p,m)->iface,id,out); } \
++static ULONG WINAPI m##_retain(T *p) { return retain(&OWNER(p,m)->iface); } \
++static ULONG WINAPI m##_release(T *p) { return release(&OWNER(p,m)->iface); }
++DELEGATE(IConnectionPointContainer,container)
++DELEGATE(struct package,package)
++static HRESULT WINAPI enum_points(IConnectionPointContainer *p,IEnumConnectionPoints **out)
++{
++    if (out) *out=NULL;
++    return E_NOTIMPL;
++}
++static HRESULT WINAPI find_point(IConnectionPointContainer *p,REFIID id,IConnectionPoint **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(id,&IID_IPrintDocumentPackageStatusEvent)) return CONNECT_E_NOCONNECTION;
++    *out=&OWNER(p,container)->point;
++    container_retain(p);
++    return S_OK;
++}
++static const IConnectionPointContainerVtbl container_vtbl={
++    container_query,container_retain,container_release,enum_points,find_point};
++static ULONG WINAPI point_retain(IConnectionPoint *p) { return retain(&OWNER(p,point)->iface); }
++static ULONG WINAPI point_release(IConnectionPoint *p) { return release(&OWNER(p,point)->iface); }
++static HRESULT WINAPI point_query(IConnectionPoint *p,REFIID id,void **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_IConnectionPoint)) return E_NOINTERFACE;
++    *out=p; point_retain(p);
++    return S_OK;
++}
++static HRESULT WINAPI get_iid(IConnectionPoint *p,IID *out)
++{
++    if (!out) return E_POINTER;
++    *out=IID_IPrintDocumentPackageStatusEvent;
++    return S_OK;
++}
++static HRESULT WINAPI get_container(IConnectionPoint *p,IConnectionPointContainer **out)
++{
++    if (!out) return E_POINTER;
++    *out=&OWNER(p,point)->container;
++    point_retain(p);
++    return S_OK;
++}
++static HRESULT WINAPI advise(IConnectionPoint *p,IUnknown *sink,DWORD *cookie)
++{
++    struct target *t=OWNER(p,point);
++    struct subscription *s;
++    unsigned int i;
++    if (!sink || !cookie) return E_POINTER;
++    *cookie=0;
++    if (!(s=malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    s->refs=1;
++    if (FAILED(IUnknown_QueryInterface(sink,&IID_IPrintDocumentPackageStatusEvent,(void **)&s->event)))
++    { free(s); return CONNECT_E_CANNOTCONNECT; }
++    AcquireSRWLockExclusive(&t->lock);
++    for (i=0;i<ARRAY_SIZE(t->sinks);++i) if (!t->sinks[i])
++    {
++        t->sinks[i]=s;
++        if (!++t->serial) ++t->serial;
++        *cookie=s->cookie=t->serial;
++        break;
++    }
++    ReleaseSRWLockExclusive(&t->lock);
++    if (i==ARRAY_SIZE(t->sinks)) { drop_sink(s); return CONNECT_E_ADVISELIMIT; }
++    return S_OK;
++}
++static HRESULT WINAPI unadvise(IConnectionPoint *p,DWORD cookie)
++{
++    struct target *t=OWNER(p,point);
++    struct subscription *s=NULL;
++    unsigned int i;
++    AcquireSRWLockExclusive(&t->lock);
++    for (i=0;i<ARRAY_SIZE(t->sinks);++i) if (t->sinks[i] && t->sinks[i]->cookie==cookie)
++    {
++        s=t->sinks[i]; t->sinks[i]=NULL;
++        break;
++    }
++    ReleaseSRWLockExclusive(&t->lock);
++    if (!s) return CONNECT_E_NOCONNECTION;
++    drop_sink(s);
++    return S_OK;
++}
++static HRESULT WINAPI enum_sinks(IConnectionPoint *p,IEnumConnections **out)
++{
++    if (out) *out=NULL;
++    return E_NOTIMPL;
++}
++static const IConnectionPointVtbl point_vtbl={
++    point_query,point_retain,point_release,get_iid,get_container,advise,unadvise,enum_sinks};
++
++/* [MS-EMFSPOOL] 头只写一次。AddPage 的大小已经是 DIP，显式票据选纸时用那张纸。 */
++static HRESULT append(struct target *t,float w,float h,IStream *ticket,package_render render,void *arg)
++{
++    DEVMODEW dm=t->mode,actual;
++    PRINTER_DEFAULTSW defaults={NULL,&dm,0};
++    DWORD fields=t->fields, written, len;
++    BYTE *bytes=NULL;
++    HRESULT hr;
++    if (ticket && FAILED(hr=read_ticket(ticket,kPTPageScope,&dm,&fields))) return hr;
++    if (!(fields & DM_ORIENTATION)) dm.dmOrientation=w>h ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
++    else if ((w>h)!=(dm.dmOrientation==DMORIENT_LANDSCAPE)) { float tmp=w; w=h; h=tmp; }
++    /* DocumentPropertiesW 合并设备能力。不能把不认识的票据纸号默默换成默认纸。 */
++    if (DocumentPropertiesW(NULL,t->printer,NULL,&actual,&dm,DM_IN_BUFFER|DM_OUT_BUFFER)!=1) return E_FAIL;
++    if ((fields&DM_PAPERSIZE) && actual.dmPaperSize!=dm.dmPaperSize) return E_PRINTTICKET_FORMAT;
++    if (!ResetPrinterW(t->printer,&defaults)) return E_FAIL;
++    if (!t->status.JobId)
++    {
++        static const DWORD header[]={0x10000,16,0,0};
++        DOC_INFO_1W info={t->name,NULL,(WCHAR *)L"NT EMF 1.003"};
++        t->status.JobId=t->stream ? KeainiePackage(t->printer,0,0,0) :
++                StartDocPrinterW(t->printer,1,(BYTE *)&info);
++        if (!t->status.JobId) return !t->stream && GetLastError()==ERROR_CANCELLED ? CANCELLED : E_FAIL;
++        t->status.CurrentDocument=1;
++        if (!WritePrinter(t->printer,(void *)header,sizeof(header),&written) || written!=sizeof(header)) return E_FAIL;
++        notify(t);
++    }
++    if (t->phase==1) return CANCELLED;
++    if (FAILED(hr=render(arg,dm.dmPrintQuality,&bytes,&len))) return hr;
++    if (t->phase==1) hr=CANCELLED;
++    else if (!(fields & DM_PAPERSIZE ?
++            StartPagePrinter(t->printer) : KeainiePackage(t->printer,1,(DWORD)(w*2540./96+.5),(DWORD)(h*2540./96+.5))) ||
++            !WritePrinter(t->printer,bytes,len,&written) || written!=len || !EndPagePrinter(t->printer)) hr=E_FAIL;
++    CoTaskMemFree(bytes);
++    if (FAILED(hr)) return hr;
++    ++t->status.CurrentPage;
++    ++t->status.CurrentPageTotal;
++    notify(t);
++    return S_OK;
++}
++static HRESULT WINAPI add_page(struct package *p,float w,float h,IStream *ticket,package_render render,void *arg)
++{
++    struct target *t=OWNER(p,package);
++    HRESULT hr;
++    if (InterlockedCompareExchange(&t->busy,1,0)) return D2DERR_WRONG_STATE;
++    if (t->phase==3) hr=FAILED(t->status.PackageStatus)?t->status.PackageStatus:D2DERR_PRINT_JOB_CLOSED;
++    else
++    {
++        hr=t->phase==1?CANCELLED:append(t,w,h,ticket,render,arg);
++        if (FAILED(hr) || t->phase==1)
++        {
++            if (InterlockedCompareExchange(&t->phase,2,0)==1) hr=CANCELLED;
++            complete(t,hr);
++        }
++    }
++    InterlockedExchange(&t->busy,0);
++    if (t->phase==1) { cancel(&t->iface); return CANCELLED; }
++    return hr;
++}
++static HRESULT publish(struct target *t)
++{
++    DWORD len,written=0;
++    BYTE *pdf;
++    HRESULT hr;
++    if (!t->stream) return EndDocPrinter(t->printer)?S_OK:E_FAIL;
++    if (!(len=KeainiePackage(t->printer,2,0,0))) return E_FAIL;
++    if (!(pdf=malloc(len))) return E_OUTOFMEMORY;
++    hr=KeainiePackage(t->printer,3,(ULONG_PTR)pdf,len)?IStream_Write(t->stream,pdf,len,&written):E_FAIL;
++    free(pdf);
++    if (FAILED(hr)) return hr;
++    if (written!=len) return STG_E_WRITEFAULT;
++    return IStream_Commit(t->stream,STGC_DEFAULT);
++}
++static HRESULT WINAPI finish(struct package *p,HRESULT hr)
++{
++    struct target *t=OWNER(p,package);
++    LONG old;
++    if (InterlockedCompareExchange(&t->busy,1,0)) return D2DERR_WRONG_STATE;
++    old=InterlockedCompareExchange(&t->phase,2,0);
++    if (old==3) hr=FAILED(t->status.PackageStatus)?t->status.PackageStatus:D2DERR_PRINT_JOB_CLOSED;
++    else
++    {
++        if (old==1) hr=CANCELLED;
++        if (SUCCEEDED(hr)) hr=t->status.CurrentPage?publish(t):E_FAIL;
++        complete(t,hr);
++    }
++    InterlockedExchange(&t->busy,0);
++    return hr;
++}
++/* 一份目标只让一个控制器写，防止两份作业交错。 */
++static HRESULT WINAPI bind_control(struct package *p)
++{
++    struct target *t=OWNER(p,package);
++    if (t->phase) return CANCELLED;
++    return InterlockedCompareExchange(&t->bound,1,0)?D2DERR_WRONG_STATE:S_OK;
++}
++static const struct package_ops package_ops={package_query,package_retain,package_release,bind_control,add_page,finish};
++
++static HRESULT WINAPI create(IPrintDocumentPackageTargetFactory *p,const WCHAR *name,const WCHAR *job,
++        IStream *output,IStream *ticket,IPrintDocumentPackageTarget **out)
++{
++    struct target *t;
++    HRESULT hr=S_OK;
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!name || !*name || !job) return E_INVALIDARG;
++    if (!(t=calloc(1,sizeof(*t)))) return E_OUTOFMEMORY;
++    t->iface.lpVtbl=&target_vtbl;
++    t->container.lpVtbl=&container_vtbl;
++    t->point.lpVtbl=&point_vtbl;
++    t->package.ops=&package_ops;
++    t->refs=1;
++    if (!OpenPrinterW((WCHAR *)name,&t->printer,NULL)) { free(t); return HRESULT_FROM_WIN32(ERROR_INVALID_PRINTER_NAME); }
++    if (!(t->name=wcsdup(job))) hr=E_OUTOFMEMORY;
++    else if (DocumentPropertiesW(NULL,t->printer,(WCHAR *)name,&t->mode,NULL,DM_OUT_BUFFER)!=1) hr=E_FAIL;
++    else if (ticket) hr=read_ticket(ticket,kPTJobScope,&t->mode,&t->fields);
++    if (FAILED(hr)) { release(&t->iface); return hr; }
++    if ((t->stream=output)) IStream_AddRef(output);
++    *out=&t->iface;
++    return S_OK;
++}
++
++/* COM 类工厂和目标工厂不带状态，DllCanUnloadNow 不报告可卸载。 */
++static ULONG WINAPI factory_ref(IPrintDocumentPackageTargetFactory *p) { return 2; }
++static HRESULT WINAPI factory_query(IPrintDocumentPackageTargetFactory *p,REFIID id,void **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_IPrintDocumentPackageTargetFactory)) return E_NOINTERFACE;
++    *out=p;
++    return S_OK;
++}
++static const IPrintDocumentPackageTargetFactoryVtbl factory_vtbl={factory_query,factory_ref,factory_ref,create};
++static IPrintDocumentPackageTargetFactory factory={&factory_vtbl};
++static HRESULT WINAPI instance(IClassFactory *p,IUnknown *outer,REFIID id,void **out)
++{
++    if (outer) return CLASS_E_NOAGGREGATION;
++    return factory_query(&factory,id,out);
++}
++static HRESULT WINAPI class_query(IClassFactory *p,REFIID id,void **out)
++{
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_IClassFactory)) return E_NOINTERFACE;
++    *out=p;
++    return S_OK;
++}
++static ULONG WINAPI class_ref(IClassFactory *p) { return 2; }
++static HRESULT WINAPI lock_server(IClassFactory *p,BOOL lock) { return S_OK; }
++static const IClassFactoryVtbl class_vtbl={class_query,class_ref,class_ref,instance,lock_server};
++static IClassFactory class_factory={&class_vtbl};
++HRESULT WINAPI DllGetClassObject(REFCLSID cls,REFIID id,void **out)
++{
++    if (!IsEqualGUID(cls,&CLSID_PrintDocumentPackageTargetFactory)) return CLASS_E_CLASSNOTAVAILABLE;
++    return class_query(&class_factory,id,out);
++}
+--- /dev/null
++++ b/dlls/prntvpt/package.rgs
+@@ -0,0 +1,10 @@
++HKCR
++{
++    NoRemove CLSID
++    {
++        '{348ef17d-6c81-4982-92b4-ee188a43867a}' = s 'PrintDocumentPackageTargetFactory'
++        {
++            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
++        }
++    }
++}

@@ -1,0 +1,73 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：仿射和缩放按坐标导数各向异性采样
+
+依据：Learn「2D affine transform effect」「Scale effect」「D3D11_FILTER」、d2ddraw。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -161,6 +161,16 @@
+     }
+     else
+     {
++        /* Learn「2D affine transform effect」和 ID3D11DeviceContext::GenerateMips。
++         * 复用自定义效果的临时纹理，所有出口都由 fx_unbind 释放。 */
++        if (s->anisotropic && in[0].bitmap)
++        {
++            sd.Filter = D3D11_FILTER_ANISOTROPIC;
++            sd.MaxAnisotropy = D3D11_MAX_MAXANISOTROPY;
++            sd.MaxLOD = D3D11_FLOAT32_MAX;
++            if (FAILED(hr = fx_mips(ctx,in[0].bitmap,D3D11_REQ_MIP_LEVELS,&bindings.mips[0]))) goto done;
++            srv[0] = bindings.mips[0];
++        }
+         if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&bindings.states[0]))) goto done;
+         samplers[0] = bindings.states[0];
+         if (s->color)
+@@ -368,6 +378,12 @@
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             /* d2ddraw/Scale/1：高质量缩小要保留两倍采样区。 */
+             radius = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
++            /* GenerateMips 的格点相对输入原点固定，裁成不同小块会使层级错位。 */
++            if (radius == 4)
++            {
++                *r = bounds;
++                break;
++            }
+             radius = radius == 5 ? 4 : radius >= 2 ? 2 : 1;
+             *r = fx_pad(d2d_graph_transform(out,&inv),radius,radius);
+             break;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -34,7 +34,7 @@
+     float c[256][4];
+     unsigned int next;
+     D3D11_TEXTURE_ADDRESS_MODE x, y;
+-    BOOL point, unorm8;
++    BOOL point, unorm8, anisotropic;
+     struct cm_tables *color;
+ };
+ 
+@@ -193,14 +193,21 @@
+             D2D1_MATRIX_3X2_F m = fx_matrix(e), inv;
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             mode = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
+-            if (mode > 5 || mode == 4 || (mode == 5 && (e->kind != FX_Scale ||
++            if (mode > 5 || (mode == 5 && (e->kind != FX_Scale ||
+                     m._11 < .5f || m._22 < .5f))) return E_NOTIMPL;
+             s->point = !mode;
+             if (fx_uint(e,e->kind == FX_Scale ? 3 : 1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = inv._11; v[0][1] = inv._21; v[0][2] = inv._31;
+             v[1][0] = inv._12; v[1][1] = inv._22; v[1][2] = inv._32;
+             if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z);"))) return hr;
+-            if (mode == 3)
++            if (mode == 4)
++            {
++                /* Learn「2D affine transform effect」「Scale effect」与 d2ddraw/2DAffineTransform/4。
++                 * 由逆变换后的坐标导数决定采样方向与层级，不能用固定第零层的 readA。 */
++                s->anisotropic = TRUE;
++                code = "a=A.Sample(sam,(q-c[0].xy)/c[0].zw);";
++            }
++            else if (mode == 3)
+             {
+                 /* Learn「D3D11_STANDARD_MULTISAMPLE_PATTERN」的四个位置。
+                  * d2ddraw/2DAffineTransform/3 证实要在输出空间取偏移再逆变换。 */

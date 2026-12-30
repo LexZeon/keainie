@@ -1,0 +1,21 @@
+From: Keainie contributors
+Subject: [PATCH] wow64win: 转换 CURSORINFO 前检查大小
+
+微软「CURSORINFO」「GetCursorInfo」，真 Windows Window/cursor_info。
+License: LGPL-2.1-or-later
+
+--- a/dlls/wow64win/user.c
++++ b/dlls/wow64win/user.c
+@@ -2504,6 +2504,12 @@
+     CURSORINFO info;
+ 
+     if (!info32) return FALSE;
++    /* 「CURSORINFO」：必须是调用方结构的大小，不能先换成 64 位的大小。 */
++    if (info32->cbSize != sizeof(*info32))
++    {
++        set_last_error32( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
+     info.cbSize = sizeof(info);
+     if (!NtUserGetCursorInfo( &info )) return FALSE;
+     info32->flags = info.flags;

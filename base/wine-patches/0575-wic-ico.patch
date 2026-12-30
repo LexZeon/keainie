@@ -1,0 +1,236 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 核对 ICO 内嵌 PNG 的尺寸、目录范围和输出长度
+
+依据和复测见 docs/research/wicleft.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/icoformat.c b/dlls/windowscodecs/icoformat.c
+--- a/dlls/windowscodecs/icoformat.c
++++ b/dlls/windowscodecs/icoformat.c
+@@ -56,7 +56,9 @@
+ typedef struct {
+     IWICBitmapDecoder IWICBitmapDecoder_iface;
+     LONG ref;
+-    BOOL initialized;
++    BOOL initialized, reading;
++    DWORD reader;
++    CONDITION_VARIABLE done;
+     IStream *stream;
+     ICONHEADER header;
+     CRITICAL_SECTION lock; /* must be held when accessing stream */
+@@ -176,6 +178,8 @@
+     IcoFrameDecode *This = impl_from_IWICBitmapFrameDecode(iface);
+     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(prc), cbStride, cbBufferSize, pbBuffer);
+ 
++    /* WIC CopyPixels：最后一行只计有效字节。 */
++    if (!pbBuffer) return E_POINTER;
+     return copy_pixels(32, This->bits, This->width, This->height, This->width * 4,
+         prc, cbStride, cbBufferSize, pbBuffer);
+ }
+@@ -245,6 +249,8 @@
+         {
+             hr = IWICBitmapFrameDecode_GetSize(framedecode, &result->width, &result->height);
+ 
++            if (SUCCEEDED(hr) && !fits_image(result->width, result->height, 32, 1))
++                hr = E_OUTOFMEMORY;
+             if (SUCCEEDED(hr))
+             {
+                 result->bits = malloc(result->width * result->height * 4);
+@@ -254,6 +260,12 @@
+             if (SUCCEEDED(hr))
+                 hr = IWICBitmapFrameDecode_GetPixelFormat(framedecode, &pixelformat);
+ 
++            if (FAILED(hr))
++            {
++                IWICBitmapFrameDecode_Release(framedecode);
++                IWICBitmapDecoder_Release(decoder);
++                return hr;
++            }
+             if (IsEqualGUID(&pixelformat, &GUID_WICPixelFormat32bppBGR) ||
+                 IsEqualGUID(&pixelformat, &GUID_WICPixelFormat32bppBGRA))
+             {
+@@ -394,6 +406,18 @@
+     WICRect rect;
+     HRESULT hr;
+ 
++    /* 目录的宽高只有一个字节，尺寸以 PNG IHDR 为准，512、1024 的图标也有。
++     * 展开前先核一遍，坏条目不会白占内存。 */
++    BYTE header[24];
++    ULONG got;
++    LARGE_INTEGER start = {0};
++    if (FAILED(IStream_Seek(stream, start, STREAM_SEEK_SET, NULL)) ||
++        FAILED(IStream_Read(stream, header, sizeof(header), &got)) || got != sizeof(header) ||
++        memcmp(header + 12, "IHDR", 4) ||
++        !fits_image(header[16] << 24 | header[17] << 16 | header[18] << 8 | header[19],
++                    header[20] << 24 | header[21] << 16 | header[22] << 8 | header[23], 32, 1))
++        return WINCODEC_ERR_BADIMAGE;
++
+     hr = PngDecoder_CreateInstance(&IID_IWICBitmapDecoder, (void**)&decoder);
+     if (FAILED(hr))
+         goto end;
+@@ -412,6 +436,11 @@
+     hr = IWICBitmapFrameDecode_GetResolution(sourceFrame, &result->dpiX, &result->dpiY);
+     if (FAILED(hr))
+         goto end;
++    if (!fits_image(result->width, result->height, 32, 1))
++    {
++        hr = E_OUTOFMEMORY;
++        goto end;
++    }
+     result->bits = malloc(4 * result->width * result->height);
+     if (result->bits == NULL)
+     {
+@@ -502,6 +531,17 @@
+     return S_OK;
+ }
+ 
++/* 流在锁外读。别的线程等前一个读完；同一条线程从流的回调里再来不能等自己。进出都拿着锁。 */
++static BOOL ico_wait(IcoDecoder *ico)
++{
++    while (ico->reading)
++    {
++        if (ico->reader == GetCurrentThreadId()) return FALSE;
++        SleepConditionVariableCS(&ico->done, &ico->lock, INFINITE);
++    }
++    return TRUE;
++}
++
+ static HRESULT WINAPI IcoDecoder_Initialize(IWICBitmapDecoder *iface, IStream *pIStream,
+     WICDecodeOptions cacheOptions)
+ {
+@@ -516,11 +556,14 @@
+ 
+     EnterCriticalSection(&This->lock);
+ 
+-    if (This->initialized)
++    if (!pIStream || !ico_wait(This) || This->initialized)
+     {
+-        hr = WINCODEC_ERR_WRONGSTATE;
+-        goto end;
++        LeaveCriticalSection(&This->lock);
++        return !pIStream ? E_INVALIDARG : WINCODEC_ERR_WRONGSTATE;
+     }
++    This->reader = GetCurrentThreadId();
++    This->reading = TRUE;
++    LeaveCriticalSection(&This->lock);
+ 
+     seek.QuadPart = 0;
+     hr = IStream_Seek(pIStream, seek, STREAM_SEEK_SET, NULL);
+@@ -556,19 +599,26 @@
+         hr = IStream_Read(pIStream, &direntry, sizeof(direntry), &bytesread);
+         if (FAILED(hr)) goto end;
+ 
+-        if (bytesread != sizeof(direntry) || (direntry.dwDIBSize + direntry.dwDIBOffset > statstg.cbSize.QuadPart))
++        if (bytesread != sizeof(direntry) || direntry.dwDIBSize < 4 ||
++            direntry.dwDIBOffset < sizeof(ICONHEADER) + This->header.idCount * sizeof(direntry) ||
++            (ULONGLONG)direntry.dwDIBSize + direntry.dwDIBOffset > statstg.cbSize.QuadPart)
+         {
+             hr = WINCODEC_ERR_BADIMAGE;
+             goto end;
+         }
+     }
+ 
+-    This->initialized = TRUE;
+-    This->stream = pIStream;
+     IStream_AddRef(pIStream);
+-
++    hr = S_OK;
+ end:
+-
++    EnterCriticalSection(&This->lock);
++    This->reading = FALSE;
++    WakeAllConditionVariable(&This->done);
++    if (hr == S_OK)
++    {
++        This->initialized = TRUE;
++        This->stream = pIStream;
++    }
+     LeaveCriticalSection(&This->lock);
+ 
+     return hr;
+@@ -654,20 +704,19 @@
+     DWORD magic;
+     TRACE("(%p,%u,%p)\n", iface, index, ppIBitmapFrame);
+ 
++    if (!ppIBitmapFrame) return E_INVALIDARG;
++    *ppIBitmapFrame = NULL;
+     EnterCriticalSection(&This->lock);
+-
+-    if (!This->initialized)
++    if (!ico_wait(This) || !This->initialized || This->header.idCount <= index)
+     {
+-        hr = WINCODEC_ERR_FRAMEMISSING;
+-        goto fail;
++        hr = This->reading ? WINCODEC_ERR_WRONGSTATE : WINCODEC_ERR_FRAMEMISSING;
++        LeaveCriticalSection(&This->lock);
++        return hr;
+     }
++    This->reader = GetCurrentThreadId();
++    This->reading = TRUE;
++    LeaveCriticalSection(&This->lock);
+ 
+-    if (This->header.idCount <= index)
+-    {
+-        hr = WINCODEC_ERR_FRAMEMISSING;
+-        goto fail;
+-    }
+-
+     result = malloc(sizeof(IcoFrameDecode));
+     if (!result)
+     {
+@@ -722,6 +771,9 @@
+ 
+     *ppIBitmapFrame = &result->IWICBitmapFrameDecode_iface;
+ 
++    EnterCriticalSection(&This->lock);
++    This->reading = FALSE;
++    WakeAllConditionVariable(&This->done);
+     LeaveCriticalSection(&This->lock);
+ 
+     IWICStream_Release(substream);
+@@ -729,7 +781,11 @@
+     return S_OK;
+ 
+ fail:
++    EnterCriticalSection(&This->lock);
++    This->reading = FALSE;
++    WakeAllConditionVariable(&This->done);
+     LeaveCriticalSection(&This->lock);
++    if (result) free(result->bits);
+     free(result);
+     if (substream) IWICStream_Release(substream);
+     if (SUCCEEDED(hr)) hr = E_FAIL;
+@@ -769,7 +825,8 @@
+     This->IWICBitmapDecoder_iface.lpVtbl = &IcoDecoder_Vtbl;
+     This->ref = 1;
+     This->stream = NULL;
+-    This->initialized = FALSE;
++    This->initialized = This->reading = FALSE;
++    InitializeConditionVariable(&This->done);
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": IcoDecoder.lock");
+ 
+diff --git a/dlls/windowscodecs/wincodecs_common.h b/dlls/windowscodecs/wincodecs_common.h
+--- a/dlls/windowscodecs/wincodecs_common.h
++++ b/dlls/windowscodecs/wincodecs_common.h
+@@ -106,7 +106,9 @@
+     }
+     else
+     {
+-        if (rc->X < 0 || rc->Y < 0 || rc->X+rc->Width > srcwidth || rc->Y+rc->Height > srcheight)
++        /* WICRect 是有符号数，拒绝空矩形后用无符号数算右、下界。 */
++        if (rc->X < 0 || rc->Y < 0 || rc->Width <= 0 || rc->Height <= 0 ||
++            (UINT)rc->X + rc->Width > srcwidth || (UINT)rc->Y + rc->Height > srcheight)
+             return E_INVALIDARG;
+     }
+ 
+@@ -115,7 +117,7 @@
+     if (dststride < bytesperrow)
+         return E_INVALIDARG;
+ 
+-    if ((dststride * (rc->Height-1)) + bytesperrow > dstbuffersize)
++    if (((ULONGLONG)dststride * (rc->Height-1)) + bytesperrow > dstbuffersize)
+         return E_INVALIDARG;
+ 
+     /* if the whole bitmap is copied and the buffer format matches then it's a matter of a single memcpy */

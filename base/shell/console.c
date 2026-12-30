@@ -332,7 +332,9 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         key(wp, 0, lp, TRUE);
         return 0;
     case WM_CHAR: {
-        WORD vk = MapVirtualKeyW((lp >> 16) & 255, MAPVK_VSC_TO_VK);
+        /* KEYBDINPUT 的 Unicode 包扫描码为零，代理对分两条 WM_CHAR 传来。 */
+        WORD scan = (lp >> 16) & 255;
+        WORD vk = scan ? MapVirtualKeyW(scan, MAPVK_VSC_TO_VK) : VK_PACKET;
         if (vk < 256) chars[vk] = wp;
         key(vk, wp, lp, TRUE);
         return 0;
@@ -367,7 +369,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *args, int sho
     tell(READY, (DWORD)(uintptr_t)w);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) {
-        if (m.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0) {
+        if (m.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 && GetKeyState(VK_MENU) >= 0) {
             if (m.wParam == 'C') { copy_text(w); continue; }
             if (m.wParam == 'V') { paste(w); continue; }
         }

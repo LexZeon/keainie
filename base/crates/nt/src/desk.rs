@@ -59,6 +59,9 @@ const FACE: usize = 15;
 const SECOND: usize = 16;
 /// 最后一个字：这一格的窗口句柄高 16 位用到几了（[`Desk::used`]）
 const USED: usize = SECOND + FACE;
+// ADR 0352：代数只有低 16 位。高位记挂进来的外进程孩子有几个。
+// 只作提示，进程没来得及减回去的换代才清，没走跨进程那条路的父窗口不查别的进程是否活着。
+const GUEST: u64 = 1 << 16;
 /// 一份里程序自己放的一格（GWLP_USERDATA）是第几个字（[`Card::to_words`]）
 const USER_DATA: usize = 10;
 const _: () = assert!(USED < CARD && FACE < SECOND);
@@ -103,6 +106,10 @@ impl Default for Desk {
 /// 一扇窗口别的进程常问的那几样
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Card {
+    /// ADR 0331：创建者给的上下文。用原来留空的一格，不改共享表的宽度。
+    pub dpi_context: u32,
+    /// ADR 0331：写牌的进程一个点画几个像素。旧牌留零。
+    pub scale: i32,
     pub hwnd: u32,
     pub thread: u32,
     pub style: u32,
@@ -119,10 +126,12 @@ pub struct Card {
     pub last_popup: u32,
     pub message: bool,
     pub ansi: bool,
+    pub mixed_host: bool,
 }
 
 const MESSAGE: u32 = 1;
 const ANSI: u32 = 2;
+const MIXED_HOST: u32 = 4;
 
 fn pair(low: u32, high: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)
@@ -132,6 +141,17 @@ fn apart(word: u64) -> (u32, u32) {
 }
 
 impl Card {
+    /// 文档「DPI virtualization」：只换读出的副本，原牌仍能给另一种倍数的进程看。
+    pub fn viewed(mut self, scale: i32) -> Self {
+        let from = if self.scale == 2 { 2 } else { 1 };
+        if from != scale {
+            self.window = self.window.in_scale(from, scale);
+            self.client = self.client.in_scale(from, scale);
+            self.scale = scale;
+        }
+        self
+    }
+
     /// 排 Z 序用，同窗口表里的（置顶的顶层窗口一层，在不置顶的上面）
     pub fn rank(&self) -> crate::window::Rank {
         (self.parent == 0 && self.ex_style & crate::window::WS_EX_TOPMOST != 0, self.z)
@@ -139,7 +159,9 @@ impl Card {
 
     fn to_words(self) -> [u64; FACE] {
         let corner = |x: i32, y: i32| pair(x as u32, y as u32);
-        let flags = if self.message { MESSAGE } else { 0 } | if self.ansi { ANSI } else { 0 };
+        let flags = if self.message { MESSAGE } else { 0 }
+            | if self.ansi { ANSI } else { 0 }
+            | if self.mixed_host { MIXED_HOST } else { 0 };
         [
             pair(self.hwnd, self.thread),
             pair(self.style, self.ex_style),
@@ -154,7 +176,7 @@ impl Card {
             self.user_data,
             self.instance,
             pair(self.last_popup, flags),
-            0,
+            pair(self.dpi_context, self.scale as u32),
             0,
         ]
     }
@@ -168,6 +190,8 @@ impl Card {
         let (last_popup, flags) = apart(w[12]);
         Card {
             hwnd,
+            dpi_context: w[13] as u32,
+            scale: (w[13] >> 32) as i32,
             thread,
             style,
             ex_style,
@@ -183,6 +207,7 @@ impl Card {
             last_popup,
             message: flags & MESSAGE != 0,
             ansi: flags & ANSI != 0,
+            mixed_host: flags & MIXED_HOST != 0,
         }
     }
 }
@@ -402,22 +427,35 @@ impl Desk {
     /// 窗口表第 `index` 格现在是 `card`（[`Card::default`] 是空的）。只有占着那一段的进程写，写的人自己排好队；
     /// 没变的不写：读的人不用从头再读
     pub fn show(&self, index: usize, card: Card) {
+        self.publish(index, card, false);
+    }
+
+    /// ADR 0352。占一段时 clear_block 已把前一个进程留下的半张牌修好。
+    /// 本进程建窗、拆窗时两份牌一定一致，句柄一定变，不必先读两遍整张牌。
+    pub(crate) fn replace_slot(&self, index: usize, card: Card) {
+        self.publish(index, card, true);
+    }
+
+    fn publish(&self, index: usize, card: Card, replacing: bool) {
         let Some(place) = self.card(index) else { return };
         let new = card.to_words();
         // 先记：写到一半被杀，这个句柄也算用过了
-        if card.hwnd != 0 && place[USED].load(Ordering::Relaxed) != u64::from(card.hwnd >> 16) {
+        if card.hwnd != 0 && place[USED].load(Ordering::Relaxed) & 0xffff != u64::from(card.hwnd >> 16) {
             place[USED].store((card.hwnd >> 16).into(), Ordering::Relaxed);
         }
         let (first, second) = (&place[1..=FACE], &place[SECOND..SECOND + FACE]);
         // `first`、`second` 都是 `new`；两份一不一样
-        let (mut same, mut whole) = (true, true);
-        for ((first, second), new) in first.iter().zip(second).zip(new) {
-            let (first, second) = (first.load(Ordering::Relaxed), second.load(Ordering::Relaxed));
-            same &= first == new && second == new;
-            whole &= first == second;
-        }
-        if same {
-            return;
+        let mut whole = true;
+        if !replacing {
+            let mut same = true;
+            for ((first, second), new) in first.iter().zip(second).zip(new) {
+                let (first, second) = (first.load(Ordering::Relaxed), second.load(Ordering::Relaxed));
+                same &= first == new && second == new;
+                whole &= first == second;
+            }
+            if same {
+                return;
+            }
         }
         let mut step = place[0].load(Ordering::Relaxed);
         let write = |to: &[AtomicU64], words: [u64; FACE]| {
@@ -486,6 +524,27 @@ impl Desk {
     /// 同一格开关两百回以后进程没了，下一个进程的窗口一个也不和它的重）
     pub fn used(&self, index: usize) -> u16 {
         self.card(index).map_or(0, |place| place[USED].load(Ordering::Relaxed) as u16)
+    }
+
+    pub(crate) fn guest(&self, parent: u32, enter: bool) -> Option<()> {
+        let word = &self.card(index_of(parent.into())?)?[USED];
+        let mut old = word.load(Ordering::Acquire);
+        while old & 0xffff == u64::from(parent >> 16) {
+            let new = if enter { old.checked_add(GUEST)? } else { old.checked_sub(GUEST)? };
+            match word.compare_exchange_weak(old, new, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(()),
+                Err(now) => old = now,
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn guests(&self, parent: u32) -> bool {
+        index_of(parent.into()).and_then(|i| self.card(i)).is_some_and(|place| {
+            let used = place[USED].load(Ordering::Acquire);
+            used >= GUEST && used & 0xffff == u64::from(parent >> 16)
+        })
     }
 
     /// 第 `block` 段上的牌都收掉
@@ -755,6 +814,8 @@ pub(crate) mod tests {
         let rect = |by: i32| Rect { left: -side, top: by, right: side, bottom: side + by };
         Card {
             hwnd,
+            dpi_context: 0x22,
+            scale: 2,
             thread: 0x8_0004,
             style: 0x94c0_0000,
             ex_style: 8,
@@ -770,6 +831,7 @@ pub(crate) mod tests {
             last_popup: 0x26,
             message: true,
             ansi: false,
+            mixed_host: true,
         }
     }
 

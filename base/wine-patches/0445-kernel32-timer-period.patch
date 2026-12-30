@@ -1,0 +1,94 @@
+From: Keainie contributors
+Subject: [PATCH] kernel32: 把进程要的最细精度交给底座
+
+微软 timeBeginPeriod、timeEndPeriod 和真 Windows TimerResolution，见 ADR 0269、B172。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/sync.c
++++ b/dlls/kernel32/sync.c
+@@ -832,32 +832,62 @@
+     return 0;
+ }
+ 
+-/******************************************************************************
+- *		timeBeginPeriod (KERNEL32.@)
+- */
+-MMRESULT WINAPI timeBeginPeriod(UINT period)
+-{
++/* 微软 timeBeginPeriod、timeEndPeriod：按毫秒数成对，最小的生效。
++ * 真 Windows TimerResolution/query：16 毫秒起不会比系统的一格更细。
++ * NtSetTimerResolution 只算一份，所以最后一对撤完才撤。 */
++static MMRESULT change_period( UINT period, BOOL begin )
++{
++    static RTL_SRWLOCK lock = RTL_SRWLOCK_INIT;
++    static ULONG requests[16];
++    static UINT current;
++    ULONG actual;
++    UINT next;
++    MMRESULT result = 0;
++
+     if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
+         return TIMERR_NOCANDO;
+-
+-    if (period > MMSYSTIME_MININTERVAL)
+-        WARN("Stub; we set our timer resolution at minimum\n");
+-
+-    return 0;
+-}
+-
+-/******************************************************************************
+- *		timeEndPeriod (KERNEL32.@)
+- */
++    if (period >= ARRAY_SIZE(requests)) return 0;
++
++    RtlAcquireSRWLockExclusive( &lock );
++    if (begin)
++    {
++        if (requests[period] == ~(ULONG)0)
++        {
++            result = TIMERR_NOCANDO;
++            goto done;
++        }
++        requests[period]++;
++    }
++    else if (requests[period]) requests[period]--;
++
++    for (next = 1; next < ARRAY_SIZE(requests) && !requests[next]; next++) {}
++    if (next == ARRAY_SIZE(requests)) next = 0;
++    if (current != next)
++    {
++        /* 直接调用系统服务，不执行应用回调。程序自己撤过的，最后一次撤仍算成功。 */
++        if (next && NtSetTimerResolution( next * 10000, TRUE, &actual ))
++        {
++            if (begin) requests[period]--;
++            else requests[period]++;
++            result = TIMERR_NOCANDO;
++            goto done;
++        }
++        if (!next) NtSetTimerResolution( 0, FALSE, &actual );
++        current = next;
++    }
++done:
++    RtlReleaseSRWLockExclusive( &lock );
++    return result;
++}
++
++MMRESULT WINAPI timeBeginPeriod(UINT period)
++{
++    return change_period( period, TRUE );
++}
++
+ MMRESULT WINAPI timeEndPeriod(UINT period)
+ {
+-    if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
+-        return TIMERR_NOCANDO;
+-
+-    if (period > MMSYSTIME_MININTERVAL)
+-        WARN("Stub; we set our timer resolution at minimum\n");
+-
+-    return 0;
++    return change_period( period, FALSE );
+ }
+ 
+ 

@@ -1,0 +1,44 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 建窗时保留双字节标题末尾的半个字所占的位置
+
+tools/nt-answers/langtype.c 的 tail_create、tail_Edit、tail_Static、tail_Button
+和三组长度。真机核过字数，替代字符按同页 tail_convert。只改普通的 A 版
+建窗标题，资源号仍走原路，见 docs/research/ansi-title.md。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -401,8 +401,22 @@
+             name_buf[2] = 0;
+             RtlInitUnicodeString( &window_name, name_buf );
+         }
+-        else if (!RtlCreateUnicodeStringFromAsciiz( &window_name, (const char *)cs->lpszName ))
+-            return 0;
++        else
++        {
++            /* 真机 langtype.c 的 tail_create、tail_Edit 等保留末字的位置。
++             * 按 tail_convert 用 MultiByteToWideChar 连结尾的零一起换，
++             * 半个字用代码页的替代字符。UNICODE_STRING 的字节数也要装得下零。 */
++            int count = MultiByteToWideChar( CP_ACP, 0, nameA, -1, NULL, 0 );
++            if (!count || count > 0xffff / sizeof(WCHAR)) return 0;
++            window_name.MaximumLength = count * sizeof(WCHAR);
++            window_name.Length = (count - 1) * sizeof(WCHAR);
++            if (!(window_name.Buffer = HeapAlloc( GetProcessHeap(), 0, window_name.MaximumLength ))) return 0;
++            if (MultiByteToWideChar( CP_ACP, 0, nameA, -1, window_name.Buffer, count ) != count)
++            {
++                HeapFree( GetProcessHeap(), 0, window_name.Buffer );
++                return 0;
++            }
++        }
+     }
+     else RtlInitUnicodeString( &window_name, cs->lpszName );
+ 
+@@ -414,7 +428,7 @@
+                                  cs->x, cs->y, cs->cx, cs->cy, cs->hwndParent, menu, module,
+                                  cs->lpCreateParams, 0, cs->hInstance, className, !unicode );
+     if (!hwnd && menu && menu != cs->hMenu) NtUserDestroyMenu( menu );
+-    if (!unicode && window_name.Buffer != name_buf) RtlFreeUnicodeString( &window_name );
++    if (!unicode && window_name.Buffer && window_name.Buffer != name_buf) HeapFree( GetProcessHeap(), 0, window_name.Buffer );
+     return hwnd;
+ }
+ 

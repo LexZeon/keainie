@@ -5,7 +5,7 @@
 use base_nt::blend::{self as mix, Vertex};
 use base_nt::class::ERROR_INVALID_PARAMETER;
 use base_nt::region::Region;
-use base_nt::stretch::{self as fit, Axis};
+use base_nt::stretch::Axis;
 
 use super::line::MOST_POINTS;
 use super::*;
@@ -14,6 +14,49 @@ const ERROR_INVALID_HANDLE: u32 = 6;
 
 /// 拷贝的来源：在哪块像素上、那块多大、挪多少
 type From = (Target, (i32, i32), Rect);
+
+/// Window/be_alpha_stretch：按裁好的宽度取第 row 行。普通贴图不需要逐行判断是否缩放。
+trait Lines {
+    fn line(&mut self, row: i32, width: usize) -> &[u32];
+}
+
+impl Lines for &[u32] {
+    fn line(&mut self, row: i32, width: usize) -> &[u32] {
+        let start = row as usize * width;
+        &self[start..start + width]
+    }
+}
+
+/// Window/be_alpha_stretch、be_transparent_down：中点取样只用来源的一行。
+/// 宽度不变时借原行，横向缩放只存一行，纵向重复取它时复用。
+struct SampledRows<'a> {
+    source: &'a [u32],
+    stride: usize,
+    part: Rect,
+    y: Axis,
+    columns: Vec<usize>,
+    sampled: Vec<u32>,
+    last: Option<i32>,
+}
+
+impl Lines for SampledRows<'_> {
+    #[inline]
+    fn line(&mut self, row: i32, _: usize) -> &[u32] {
+        let index = self.y.pick(self.part.top + row);
+        let start = index as usize * self.stride;
+        let line = &self.source[start..start + self.stride];
+        if self.columns.is_empty() {
+            return &line[self.part.left as usize..self.part.right as usize];
+        }
+        if self.last != Some(index) {
+            for (p, &x) in self.sampled.iter_mut().zip(&self.columns) {
+                *p = line[x];
+            }
+            self.last = Some(index);
+        }
+        &self.sampled
+    }
+}
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 失败的答法：错误码 `code`、答 0
@@ -49,7 +92,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 把来源缩放到 `place`（目标像素坐标）那么大（取中间那点，`Window/be_alpha_stretch`、`be_transparent_down`），看得见的每一点
     /// 用 `f(来源, 目标)` 合起来
     #[allow(clippy::too_many_arguments)]
-    fn blend_block(
+    pub(super) fn blend_block(
         &self,
         dst: &Dc,
         target: Target,
@@ -63,30 +106,72 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&visible) {
             return;
         }
+        let (Some(width), Some(height)) = (place.right.checked_sub(place.left), place.bottom.checked_sub(place.top))
+        else {
+            return;
+        };
+        // Window/be_alpha_stretch：同尺寸取中点就是原点。完整可见时直接用已读好的来源快照。
+        if visible == place && size == (width, height) {
+            return self.put_block(dst, target, visible, source, f);
+        }
+        if size.0 <= 0 || size.1 <= 0 || source.len() < size.0 as usize * size.1 as usize {
+            return;
+        }
         let axis = |from: i32, to: i32| Axis { from, to, flip: false, middle: true };
-        let (x, y) = (axis(size.0, place.width()), axis(size.1, place.height()));
-        let mut pixels = Vec::new();
-        let part = offset(&visible, -place.left, -place.top);
-        fit::stretch(source, x, y, fit::COLORONCOLOR, part, &mut pixels);
-        self.put_block(dst, target, visible, &pixels, f);
+        let (x, y) = (axis(size.0, width), axis(size.1, height));
+        // Window/sc_draw_half：即使只缩一列也取中点。裁剪不改变原图的比例。
+        let part = Rect {
+            left: visible.left - place.left,
+            right: visible.right - place.left,
+            top: visible.top - place.top,
+            bottom: visible.bottom - place.top,
+        };
+        let columns =
+            if width == size.0 { Vec::new() } else { (part.left..part.right).map(|i| x.pick(i) as usize).collect() };
+        let rows = SampledRows {
+            source,
+            stride: size.0 as usize,
+            part,
+            y,
+            sampled: vec![0; columns.len()],
+            columns,
+            last: None,
+        };
+        self.put_lines(dst, target, visible, rows, f);
     }
 
     /// `r`（目标像素坐标）每一点用 `f(给的, 原来的)` 换掉，裁剪照算，窗口的上屏
     pub(super) fn put_block(&self, dst: &Dc, target: Target, r: Rect, pixels: &[u32], f: impl Fn(u32, u32) -> u32) {
-        let w = r.width().max(0) as usize;
-        if w == 0 || pixels.len() < w * r.height().max(0) as usize {
+        if is_empty(&r) {
             return;
         }
+        let w = r.width() as usize;
+        if pixels.len() < w * r.height() as usize {
+            return;
+        }
+        self.put_lines(dst, target, r, pixels, f);
+    }
+
+    fn put_lines(&self, dst: &Dc, target: Target, r: Rect, mut lines: impl Lines, f: impl Fn(u32, u32) -> u32) {
         self.note_pixels(dst, r);
         self.edit_clipped(dst, target, r, |surface, at| {
+            // 文档「Clipping Regions」、Window/be_alpha_stretch：窗口可能在取来源时缩小。
+            // 按拿到的画布再裁一次，只截掉看不见的点，不能把整行来源缩到新宽度里。
+            let visible = intersect(&at, &surface.bounds());
+            if is_empty(&visible) {
+                return;
+            }
+            let x = (visible.left - at.left) as usize;
+            let width = visible.width() as usize;
             let stride = surface.width as usize;
-            for (n, line) in pixels.chunks_exact(w).enumerate() {
-                let from = (at.top as usize + n) * stride + at.left as usize;
-                for (d, &s) in surface.pixels[from..from + w].iter_mut().zip(line) {
+            for row in visible.top..visible.bottom {
+                let line = lines.line(row - at.top, r.width() as usize);
+                let from = row as usize * stride + visible.left as usize;
+                for (d, &s) in surface.pixels[from..from + width].iter_mut().zip(&line[x..x + width]) {
                     *d = f(s, *d);
                 }
             }
-            surface.touch(at);
+            surface.touch(visible);
         });
         if let Target::Canvas(top) = target {
             if !dst.painting {
@@ -199,6 +284,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done("NtGdiAlphaBlend", 0, Some("坐标转过的 DC"));
             return Status(0);
         };
+        // 坐标缩小以后一边成了 0：什么也不画，答 1（`BlendEmpty/alpha/*/1x4`、`8x1`、`1x1`）
+        if is_empty(&to) || is_empty(&r) {
+            return Status(1);
+        }
         to = offset(&to, back, 0);
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
@@ -234,6 +323,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        // 来源缩成 0 宽或 0 高：目标那块全是 0（`BlendEmpty/key/*/1x4`、`8x1`、`1x1`）
+        if is_empty(&r) {
+            let place = offset(&to, dx, dy);
+            self.blend_block(&dst, target, bounds, place, (1, 1), &[0], |s, _| s);
+            return Status(1);
+        }
         let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
         let Some(mut source) = self.source_block(&from, r) else {
             return self.refuse(ERROR_INVALID_PARAMETER);
@@ -241,10 +336,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const COLORS: u32 = 0x00ff_ffff;
         const SKIP: u32 = 0xff00_0000;
         let key = if Self::is_mono(&from.0) { mono_pixel(key) } else { key };
-        let skip: Vec<bool> = source.iter().map(|p| p & COLORS == key).collect();
-        self.convert_source(&dst, &src, &from.0, &target, &mut source);
-        // 画上去的最高字节都是 0，不画的拿它记着
-        source.iter_mut().zip(skip).for_each(|(p, skip)| *p = if skip { SKIP } else { *p & COLORS });
+        // Window/be_transparent、ro_mono：画上的最高字节都是 0，借它标出不画的点，不另存一张表。
+        // 透明色只比原来的 RGB；需要换成单色时仍把没去掉最高字节的原值交给换色。
+        if let Some(convert) = self.mono_conversion(&dst, &src, &from.0, &target) {
+            for p in &mut source {
+                *p = if *p & COLORS == key { SKIP } else { convert(*p) & COLORS };
+            }
+        } else {
+            for p in &mut source {
+                let rgb = *p & COLORS;
+                *p = if rgb == key { SKIP } else { rgb };
+            }
+        }
         self.blend_block(&dst, target, bounds, offset(&to, dx, dy), (r.width(), r.height()), &source, |s, d| {
             if s == SKIP {
                 d
@@ -362,7 +465,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Err(code) => return self.refuse(code),
         };
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
-        let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
         let corners = [0, 1, 2].map(|i| (points[i].0.saturating_add(dx), points[i].1.saturating_add(dy)));
         let fourth = |a: i32, b: i32, c: i32| {
             (i64::from(b) + i64::from(c) - i64::from(a)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
@@ -376,27 +478,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             bottom: all.map(|p| p.1).max().unwrap_or(0).saturating_add(1),
         };
         let visible = intersect(&whole, &bounds);
-        // 来源有多少读多少，外面的不画
-        let have = intersect(&offset(&r, sx, sy), &from_bounds);
-        if is_empty(&visible) || is_empty(&have) {
-            return Status(1);
-        }
-        let mut source = self.read_pixels(from, have);
-        self.convert_source(&dst, &src, &from, &target, &mut source);
-        let (left, top) = (have.left - sx - r.left, have.top - sy - r.top);
-        let pick = |x: i32, y: i32| {
-            let (u, v) = mix::skewed(&corners, (r.width(), r.height()), x, y)?;
-            if mask.as_ref().is_some_and(|m| !m[(v * r.width() + u) as usize]) {
-                return None;
+        if !is_empty(&visible) {
+            if let Some(source) = self.skew_source(&dst, target, &src, r) {
+                self.put_skew(&dst, target, visible, stretch::SRC_COPY, |x, y| {
+                    source.pick(&corners, x, y, mask.as_deref())
+                });
             }
-            let (u, v) = (u - left, v - top);
-            let inside = u >= 0 && v >= 0 && u < have.width() && v < have.height();
-            inside.then(|| source[(v * have.width() + u) as usize])
-        };
-        let old = self.read_pixels(target, visible);
-        let spots = (visible.top..visible.bottom).flat_map(|y| (visible.left..visible.right).map(move |x| (x, y)));
-        let pixels: Vec<u32> = spots.zip(old).map(|((x, y), old)| pick(x, y).unwrap_or(old)).collect();
-        self.put_block(&dst, target, visible, &pixels, |new, _| new);
+        }
         Status(1)
     }
 
@@ -532,7 +620,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let pixels = self.read_pixels(target, bounds);
-        let mask = self.mask_of_dc(&dc);
+        let mask = self.mask_of_dc(&dc, bounds);
         let w = bounds.width();
         let open = |x: i32, y: i32| {
             let same = pixels[(y * w + x) as usize] & 0x00ff_ffff == color;

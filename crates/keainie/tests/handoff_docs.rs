@@ -1,6 +1,7 @@
 //! 接手用的文档（B65）：llms.txt、docs/ai-loop.md 里的相对链接都要指向真实存在的文件，PR 模板和 AGENTS.md
 //! 都指向同一个一键检查 scripts/check.sh，免得文档说的和仓库里有的对不上。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -78,18 +79,93 @@ fn docs_name_the_current_default_runtime() {
     );
 }
 
+fn first_cell(line: &str) -> Option<&str> {
+    let (cell, _) = line.strip_prefix('|')?.split_once('|')?;
+    Some(cell.trim())
+}
+
+/// 据 ADR 0007 和待办表头，做完移到表下。只数首列和完成项开头的编号，不数正文提到的别项。
+/// 完成项有「B9b、B9c」合写，也有「B85：」和「B76（…）」。
+fn backlog_rows(text: &str) -> BTreeMap<&str, Vec<usize>> {
+    let mut rows = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        let first = if let Some(cell) = first_cell(line) {
+            cell
+        } else if let Some(item) = line.strip_prefix("- ") {
+            item.trim_start().split(|c: char| !c.is_ascii_alphanumeric() && c != '、').next().unwrap_or_default()
+        } else {
+            continue;
+        };
+        for id in first.split('、') {
+            if matches!(id.as_bytes(), [b'B', b'0'..=b'9', ..]) {
+                rows.entry(id).or_insert_with(Vec::new).push(i + 1);
+            }
+        }
+    }
+    rows
+}
+
+#[test]
+fn backlog_numbers_distinguish_subtasks_and_references() {
+    let rows =
+        backlog_rows("| B9 | 见 B9b |\n- B9b、B9c 组件\n  - B9 旧记录\n- B9c：重复\n- B9（已做）\n|B9| 又一行 |");
+    assert_eq!(rows, BTreeMap::from([("B9", vec![1, 5, 6]), ("B9b", vec![2]), ("B9c", vec![2, 4])]));
+}
+
+#[test]
+fn each_backlog_number_has_one_entry() {
+    assert_links_exist("BACKLOG.md");
+    let text = read("BACKLOG.md");
+    let mut rows = backlog_rows(&text);
+    assert!(!rows.is_empty(), "BACKLOG.md 没找到编号");
+    rows.retain(|_, lines| lines.len() > 1);
+    assert!(rows.is_empty(), "BACKLOG.md 同一编号有多条记录，请核对各行再合并：{rows:?}");
+}
+
+fn assert_index_complete(dir: &str, listed: &[String]) -> std::io::Result<()> {
+    assert_links_exist(&format!("{dir}/README.md"));
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(root().join(dir))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".md") && name != "README.md" && !listed.contains(&name) {
+            missing.push(name);
+        }
+    }
+    missing.sort();
+    assert!(missing.is_empty(), "{dir}/README.md 没列出：{missing:?}");
+    Ok(())
+}
+
 /// 试过的路（成的、没成的）都要能从索引找到，免得后来的人重走一遍（ADR 0117）
 #[test]
-fn every_research_note_is_in_the_index() {
-    assert_links_exist("docs/research/README.md");
-    let listed = relative_links(&read("docs/research/README.md"));
-    let mut missing: Vec<String> = std::fs::read_dir(root().join("docs/research"))
-        .expect("读不到 docs/research")
-        .map(|e| e.expect("读目录出错").file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".md") && n != "README.md" && !listed.contains(n))
-        .collect();
-    missing.sort();
-    assert!(missing.is_empty(), "docs/research/README.md 没列出：{missing:?}");
+fn every_research_note_is_in_the_index() -> std::io::Result<()> {
+    assert_index_complete("docs/research", &relative_links(&read("docs/research/README.md")))
+}
+
+/// docs/adr/README.md 约定每个决定占一个递增编号。各线预留的号可以有空档。
+#[test]
+fn every_decision_has_one_matching_index_entry() -> std::io::Result<()> {
+    let text = read("docs/adr/README.md");
+    let mut listed = Vec::new();
+    let mut previous = "";
+    for (i, line) in text.lines().enumerate() {
+        let Some(cell) = first_cell(line) else { continue };
+        let Some(link) = cell.strip_prefix('[') else { continue };
+        let (id, name) = link.split_once("](").unwrap_or_default();
+        let name = name.strip_suffix(')').unwrap_or_default();
+        assert!(
+            id.len() == 4
+                && id.bytes().all(|b| b.is_ascii_digit())
+                && name.starts_with(&format!("{id}-"))
+                && name.ends_with(".md"),
+            "docs/adr/README.md 第 {} 行编号和文件名不符：{cell}",
+            i + 1
+        );
+        assert!(id > previous, "docs/adr/README.md 第 {} 行编号重复或倒序：{previous}、{id}", i + 1);
+        previous = id;
+        listed.push(name.to_owned());
+    }
+    assert_index_complete("docs/adr", &listed)
 }
 
 #[test]

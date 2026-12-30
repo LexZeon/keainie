@@ -10,7 +10,8 @@ use super::*;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
 const ERROR_INVALID_PARAMETER: u32 = 87;
-pub(super) const ERROR_INVALID_FLAGS: u32 = 1004;
+const ERROR_INVALID_FLAGS: u32 = 1004;
+pub(super) const ERROR_NO_MORE_USER_HANDLES: u32 = 1158;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口在：答完整的句柄。不在的设 1400 答 Err(Status(0))。别的线程的窗口一样摆，消息由 [`Calls::ask`] 送过去
@@ -37,20 +38,67 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(full) => full,
             Err(status) => return status,
         };
-        let int = |i: usize| a.get(i) as u32 as i32;
+        let int = |i: usize| a.get(i) as i32;
         let redraw = if a.get(5) as u32 == 0 { SWP_NOREDRAW } else { 0 };
-        self.place(full, 0, int(1), int(2), int(3), int(4), SWP_NOZORDER | SWP_NOACTIVATE | redraw);
+        self.place_all(&[self.placement(WindowPos {
+            hwnd: full.into(),
+            after: 0,
+            x: int(1),
+            y: int(2),
+            cx: int(3),
+            cy: int(4),
+            flags: SWP_NOZORDER | SWP_NOACTIVATE | redraw,
+        })]);
         Status(1)
     }
 
-    /// `NtUserBeginDeferWindowPos(预计几个)`：负数设 87 答 0，别的开一份答句柄（[`base_nt::window::Deferred`]）
+    /// 微软「SetWindowPos」「DeferWindowPos」和真机 Window/out_bits。批量摆窗在最前面多一个
+    /// HDWP。先由各自的入口查窗口，再按相同的次序读位置，区分两种不收的标志。
+    pub(super) fn position_args<const DEFER: bool>(
+        &self,
+        full: u32,
+        a: &Arguments,
+    ) -> Result<base_nt::window::WindowPos, Status> {
+        use base_nt::window::*;
+        let start = usize::from(DEFER);
+        let flags = a.u32(start + 6);
+        if flags & !SWP_ACCEPTED != 0 {
+            self.set_last_error(ERROR_INVALID_FLAGS);
+            return Err(Status(0));
+        }
+        if DEFER && flags & SWP_NOT_DEFERRED != 0 {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Err(Status(0));
+        }
+        Ok(self.placement(WindowPos {
+            hwnd: full.into(),
+            after: a.get(start + 1),
+            x: a.u32(start + 2) as i32,
+            y: a.u32(start + 3) as i32,
+            cx: a.u32(start + 4) as i32,
+            cy: a.u32(start + 5) as i32,
+            flags,
+        }))
+    }
+
+    fn deferred(&self) -> std::sync::MutexGuard<'_, base_nt::window::Deferred> {
+        self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `NtUserBeginDeferWindowPos(预计几个)`：负数设 87 答 0，成功答句柄（[`base_nt::window::Deferred`]）
     pub(super) fn begin_defer_window_pos(&self, a: &Arguments) -> Status {
-        let count = a.get(0) as u32 as i32;
+        let count = a.u32(0) as i32;
         if count < 0 {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        Status(self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).begin(count as usize))
+        let handle = self.deferred().begin(count as usize);
+        if handle == 0 {
+            // 微软「System Error Codes」1158：本进程的窗口管理器句柄用完。这里只报底座
+            // 自己的表满，不把这个数目当成 Windows 的限额。
+            self.set_last_error(ERROR_NO_MORE_USER_HANDLES);
+        }
+        Status(handle)
     }
 
     /// `NtUserDeferWindowPosAndBand(句柄, 窗口, 放在谁后面, x, y, 宽, 高, 标志, 0, 0)`：攒一条，答同一个句柄。
@@ -62,28 +110,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(full) => full,
             Err(status) => return status,
         };
-        let int = |i: usize| a.get(i) as u32 as i32;
-        let pos = base_nt::window::WindowPos {
-            hwnd: u64::from(full),
-            after: a.get(2),
-            x: int(3),
-            y: int(4),
-            cx: int(5),
-            cy: int(6),
-            flags: a.get(7) as u32,
+        let pos = match self.position_args::<true>(full, a) {
+            Ok(pos) => pos,
+            Err(status) => return status,
         };
-        let bad = if pos.flags & !base_nt::window::SWP_ACCEPTED != 0 {
-            ERROR_INVALID_FLAGS
-        } else if pos.flags & base_nt::window::SWP_NOT_DEFERRED != 0 {
-            ERROR_INVALID_PARAMETER
-        } else {
-            0
-        };
-        if bad != 0 {
-            self.set_last_error(bad);
-            return Status(0);
-        }
-        if !self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(handle, pos) {
+        if !self.deferred().add(handle, pos) {
             self.set_last_error(ERROR_INVALID_DWP_HANDLE);
             return Status(0);
         }
@@ -94,8 +125,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 句柄不对设 1405 答 FALSE。父窗口不都一样的整批不摆，照样答 TRUE（文档：一批里的窗口要有同一个父窗口；
     /// 真 Windows 的 `Window/layout_defer_more` 一个也没动）
     pub(super) fn end_defer_window_pos(&self, a: &Arguments) -> Status {
-        let Some(list) = self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take(a.get(0) as u32)
-        else {
+        // Window/layout_defer_two：摆窗会问窗口过程。先拿走这一份、放开锁，回调里才能再开一批。
+        let batch = self.deferred().take(a.u32(0));
+        let Some(list) = batch else {
             self.set_last_error(ERROR_INVALID_DWP_HANDLE);
             return Status(0);
         };
@@ -122,7 +154,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let parent = match a.get(1) as u32 {
             0 | DESKTOP => 0,
-            _ => match self.windows.full(a.get(1)) {
+            _ => match self.windows.see(a.get(1), |w| w.hwnd) {
                 Some(parent) => parent,
                 None => {
                     self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -134,11 +166,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
+        // 「SetParent」Windows 10 1703 起：同进程不能换到不同感知的父窗口。
+        // 「DPI_HOSTING_BEHAVIOR_MIXED」允许混合。进程默认的标志不属于感知本身。
+        if parent != 0 {
+            let mask = !base_nt::monitor::DPI_CONTEXT_PROCESS;
+            let child = self.windows.with(full.into(), |w| w.dpi_context & mask);
+            let host = self.windows.with(parent.into(), |w| (w.dpi_context & mask, w.mixed_host));
+            if matches!((child,host),(Some(a),Some((b,false))) if a!=b) {
+                const ERROR_INVALID_STATE: u32 = 5023;
+                self.set_last_error(ERROR_INVALID_STATE);
+                return Status(0);
+            }
+        }
         // 别的线程的窗口藏着的，父窗口当场就换好，不等那条线程（真 Windows 2025 的 `Window/out_parent_gone_hidden`：它忙着的时候新父窗口
         // 没了，这个窗口跟着没）；剩下的摆一下、发消息还是请它做
         let far = self.windows.with(u64::from(full), |w| w.thread != Self::thread_id() && w.style & WS_VISIBLE == 0);
         let changed = if far == Some(true) { self.windows.set_parent(u64::from(full), parent) } else { None };
         let old = if let Some(old) = changed {
+            self.inherit_dpi(full, parent);
             self.join_input(full);
             self.by_owner(full, base_nt::letter::Act::Parented(old));
             if old == 0 {
@@ -158,7 +203,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(0)
             }
             // 换上了，旧的父窗口这时也没了（`thr_ends_unparent`）：答 0，错误码不动
-            old if old != DESKTOP && self.windows.full(old.into()).is_none() => Status(0),
+            old if old != DESKTOP && self.windows.peek(old.into()).is_none() => Status(0),
             old => Status(old),
         }
     }
@@ -170,7 +215,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (style, old_parent) = self.windows.with(hwnd, |w| (w.style, w.parent))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
-            send::before_more(true, || self.show_here(full, style, SW_HIDE, asker));
+            if old_parent != 0 && parent != 0 && old_parent != parent && self.has_family() {
+                self.before_family_change(full, old_parent, parent);
+            }
+            send::before_more(true, || self.hide(full, style, asker, Some(parent)));
         }
         let changed = self.windows.set_parent(hwnd, parent).is_some();
         if !changed {
@@ -181,6 +229,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let old = if old_parent == 0 { DESKTOP } else { old_parent };
         send::promise(Some(old.into()));
+        self.inherit_dpi(full, parent);
         self.join_input(full);
         send::before_more(visible, || self.move_in(full, old_parent, asker));
         if visible {
@@ -196,10 +245,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::window::*;
         let hwnd = u64::from(full);
         let Some((window, parent)) = self.windows.with(hwnd, |w| (w.window, w.parent)) else { return };
+        if old_parent != 0 && !self.windows.has_block(old_parent.into()) {
+            self.leave_panel(full);
+        }
         self.announce_window(base_nt::win_event::EVENT_OBJECT_PARENTCHANGE, full);
+        let scale = self.window_scale(hwnd);
         let origin = |p: u32| match p {
             0 => Some((0, 0)),
-            p => self.windows.with(u64::from(p), |w| (w.client.left, w.client.top)),
+            p => self.windows.rects_at(p.into(), scale).map(|(_, r)| (r.left, r.top)),
         };
         let (x, y) =
             origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
@@ -214,8 +267,69 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算）；边框跟着显示器的 DPI 画的程序重算边框，别的不算
         // （[`base_nt::monitor::scales_frames`]，谁来换的都一样：真 Windows 的 `Window/layout_parent`、`xact_set_parent`、`out_reparent_plain`）
-        let framed = base_nt::monitor::scales_frames(self.dpi_context.load(Ordering::Relaxed));
+        let framed = self.windows.with(hwnd, |w| base_nt::monitor::scales_frames(w.dpi_context)).unwrap_or(false);
         let flags = SWP_NOSIZE | SWP_NOZORDER | if framed { SWP_FRAMECHANGED } else { 0 };
         self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, Activation::Usual, asker);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::objects::tests::{Alone, TestHost};
+    use base_nt::window::*;
+
+    // 微软「BeginDeferWindowPos」「System Error Codes」和 Window/layout_defer_negative、end_twice。
+    // 用代办调用的错误槽读回错误码，不需要真的另开进程。
+    #[test]
+    fn full_batch_table_can_still_end_and_reopen() {
+        let c = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let begin = |n| abroad::for_another(1, || c.begin_defer_window_pos(&Arguments::over(&[n])));
+        let end = |h| abroad::for_another(1, || c.end_defer_window_pos(&Arguments::over(&[h, 0])));
+        let (first, error) = begin(0);
+        assert_ne!(first, Status(0));
+        assert_eq!(error, None);
+        for _ in 1..32768 {
+            assert_ne!(begin(0).0, Status(0));
+        }
+        assert_eq!(begin(u64::MAX), (Status(0), Some(87)));
+        assert_eq!(begin(1), (Status(0), Some(1158)));
+        assert_eq!(end(first.0.into()), (Status(1), None));
+        assert_eq!(end(first.0.into()), (Status(0), Some(1405)));
+        assert_eq!(begin(0), (first, None));
+    }
+
+    // 真 Windows 2025 的 Window/out_bits、layout_move_negative、layout_defer_two。
+    // x64 调用约定允许窄参数的高位有旧值，带 HDWP 的所有下标都要往后挪一格。
+    #[test]
+    fn direct_and_deferred_position_arguments() {
+        let c = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let junk = 0x1234_5678_0000_0000;
+        let base = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        for bit in 10..32 {
+            let flags = base | (1 << bit);
+            let args = [
+                0x7fff_0001,
+                0x20,
+                0x22,
+                junk | 0xffff_fffb,
+                junk | 6,
+                junk | 25,
+                junk | 35,
+                junk | u64::from(flags),
+                0,
+                0,
+            ];
+            let direct = abroad::for_another(1, || c.position_args::<false>(0x20, &Arguments::over(&args[1..])));
+            let batch = abroad::for_another(1, || c.position_args::<true>(0x20, &Arguments::over(&args)));
+            let yes = (Ok(WindowPos { hwnd: 0x20, after: 0x22, x: -5, y: 6, cx: 25, cy: 35, flags }), None);
+            let no = (Err(Status(0)), Some(1004));
+            let want = match bit {
+                10 | 13 | 14 | 17 => (yes, (Err(Status(0)), Some(87))),
+                16 => (yes, yes),
+                _ => (no, no),
+            };
+            assert_eq!((direct, batch), want, "第 {bit} 位");
+        }
     }
 }

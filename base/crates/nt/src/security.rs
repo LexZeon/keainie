@@ -76,6 +76,7 @@ pub(crate) const SECTION: Class = class("Section", [0x2_0005, 0x2_0002, 0x2_0008
 // 文件、登记项的执行、全部只知道比 GENERIC_READ 开的多（SM/file_20000000、key_20000000）；照文档「File Access Rights
 // Constants」「Registry Key Security and Access Rights」
 const FILE: Class = Class { never_more: true, ..class("File", [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF]) };
+const KEY: Class = Class { never_more: true, ..class("Key", [0x2_0019, 0x2_0006, 0x2_0039, 0xF_003F]) };
 const JOB: Class = class("Job", [0x2_0004, 0x2_000B, 0x12_0000, 0x1F_003F]);
 const DIRECTORY: Class = class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]);
 /// 目录的权限（文档「Directory Object Access Rights」）：在里头建对象、建目录
@@ -104,7 +105,7 @@ impl Class {
             Object::Thread(_) => class("Thread", [0x2_0848, 0x2_1437, 0x12_1800, 0x1F_FFFF]),
             Object::Token(_) => class("Token", crate::token::GENERIC),
             Object::File(_) => FILE,
-            Object::Key(_) => Class { never_more: true, ..class("Key", [0x2_0019, 0x2_0006, 0x2_0039, 0xF_003F]) },
+            Object::Key(_) => KEY,
             Object::User(user) => user_class(user.kind()),
             // 目录、链接问过（NtCreateDirectoryObject/generic_*、NtCreateSymbolicLinkObject/generic_*），键控事件没问过
             Object::Directory(_) => DIRECTORY,
@@ -343,6 +344,10 @@ pub struct Given {
 }
 
 impl Given {
+    /// 文档「ZwCreateKey」「OBJECT_ATTRIBUTES」：按键的权限展开通用位，本地和记账用同一份。
+    pub(crate) fn for_key(self) -> Vec<u8> {
+        Descriptor::new(self, KEY).whole()
+    }
     /// 空的 DACL：谁都不准（测试用）
     #[cfg(test)]
     pub(crate) fn nobody() -> Given {
@@ -455,10 +460,9 @@ pub struct Descriptor {
 const GENERIC_ALL: u32 = 0x1000_0000;
 
 /// 没说 DACL、目录也没往下传的（`Global\` 里的、没名字的）照令牌的 TokenDefaultDacl（文档「TOKEN_DEFAULT_DACL」）：
-/// 用户和 SYSTEM 全部，这次登录的能读能执行
+/// chromium/secdirs.c 的 token_default_dacl、in_global、inside_null 三处都是用户、管理员、SYSTEM。
 fn default_dacl() -> Acl {
-    let me = crate::token::identity();
-    Acl::allowing(&[(GENERIC_ALL, &me.user), (GENERIC_ALL, &Sid::new(5, &[18])), (0xA000_0000, &me.logon)])
+    crate::token::default_dacl(&crate::token::identity().user)
 }
 
 /// 会话的 BaseNamedObjects 往下传的（chromium/secdirs.c 的 `session_directory`）：SYSTEM、建它的人、这次登录都是全部，
@@ -901,7 +905,7 @@ impl<H: Host> Object<H> {
 }
 
 /// 交过来的描述符也照程序内存里的那样读：地址就是第几个字节
-struct Handed<'a>(&'a [u8]);
+pub(crate) struct Handed<'a>(pub(crate) &'a [u8]);
 
 impl Memory for Handed<'_> {
     fn read_i64(&self, at: u64) -> Option<i64> {
@@ -977,14 +981,21 @@ fn medium(mask: u32) -> Acl {
 /// WRITE_OWNER。标签不能比程序自己的（`integrity`）高（C0000446，`TS/set_token_up`）。对象没有描述符的 C00000D7（SM/bad_none）。改了以后的看新的，已经有的句柄不变（SD/after_set_full）
 pub fn set<H: Host>(
     memory: &impl Memory,
-    opened: impl FnOnce() -> Result<(Object<H>, u32), Status>,
+    opened: Result<(Object<H>, u32), Status>,
     what: u32,
     at: u64,
     integrity: u32,
+    registry: &crate::registry::Registry,
 ) -> Status {
     let set = || {
-        let given = Given::read(memory, at)?;
-        let (object, access) = opened()?;
+        // ADR 0318、regshare.c 的 gone_guard：取程序给的字节不占账锁。已删的键仍先报错。
+        let given = Given::read(memory, at);
+        let edit = match &opened {
+            Ok((Object::Key(open), _)) => Some(registry.prepare_security(open.key())?),
+            _ => None,
+        };
+        let given = given?;
+        let (object, access) = opened.as_ref().map_err(|error| *error)?;
         let needs = if what & DACL != 0 { WRITE_DAC } else { 0 }
             | if what & (OWNER | GROUP | LABEL) != 0 { WRITE_OWNER } else { 0 }
             | if what & SACL != 0 { ACCESS_SYSTEM_SECURITY } else { 0 };
@@ -992,13 +1003,21 @@ pub fn set<H: Host>(
             return Err(Status::ACCESS_DENIED);
         }
         given.label_fits(what, integrity)?;
-        let change = Change::new(Class::of(&object), what, given)?;
-        match (&object, object.secured()) {
+        let change = Change::new(Class::of(object), what, given)?;
+        match (object, object.secured()) {
             (Object::File(file), None) => {
                 let old = object.descriptor()?.ok_or(Status::NO_SECURITY_ON_OBJECT)?;
                 crate::file::Storage::set_security(file.storage(), &change.apply(&old).whole())
             }
             (_, Some(place)) => {
+                if let Some(mut edit) = edit {
+                    // 登记项的描述符只在本地和账上。先把副本写全，再替换，期间不放账锁。
+                    let old = object.descriptor()?.ok_or(Status::NO_SECURITY_ON_OBJECT)?;
+                    let new = change.apply(&old);
+                    edit.record(new.whole())?;
+                    *place.lock() = Place::Here(Some(Arc::new(new)));
+                    return Ok(());
+                }
                 object.descriptor()?;
                 place.change(&change, object.usual())
             }
@@ -1382,7 +1401,14 @@ mod tests {
         fn set_dacl(&self, handle: Handle, dacl: Option<Acl>) -> Status {
             let object = self.handles.get(handle).unwrap().object;
             let new = Descriptor::new(Given { dacl: Some(dacl), ..Given::default() }, Class::of(&object));
-            set(&Handed(&new.bytes(DACL)), || Ok((object, u32::MAX)), DACL, 0, 0x2000)
+            set(
+                &Handed(&new.bytes(DACL)),
+                Ok((object, u32::MAX)),
+                DACL,
+                0,
+                0x2000,
+                &crate::registry::Registry::new("S-1-5-21-1"),
+            )
         }
     }
     /// 程序的一页内存
@@ -1422,10 +1448,8 @@ mod tests {
         let system = Sid::new(5, &[18]);
         for (what, kind, all) in KINDS {
             let one = One::default();
-            let class = Class::of(&One::fresh(kind, None));
             let session = vec![(0, all, system.clone()), (0, all, me.user.clone()), (0, all, me.logon.clone())];
-            let some = class.generic[0] | class.generic[2];
-            let token = vec![(0, all, me.user.clone()), (0, all, system.clone()), (0, some, me.logon.clone())];
+            let token = vec![(0, all, me.user.clone()), (0, all, Sid::new(5, &[32, 544])), (0, all, system.clone())];
             let no_dacl = || Some(Given::default());
             for (given, path, dacl) in [
                 (None, format!("{SESSION}none"), &session),
@@ -1685,6 +1709,8 @@ timer deny2 80000000:20001 40000000:err5 20000000:120000 10000000:err5 2000000:1
     #[test]
     fn known_dlls_grant_only_what_they_allow() {
         let one = One::default();
+        // chromium/secdirs.c 的 knowndlls maximum 是目录本身，下面的节另外算。
+        assert_eq!(one.open(Kind::Directory, r"\KnownDlls", MAXIMUM_ALLOWED), Ok(0x2_0003));
         one.names.keep("\\KnownDlls\\ntdll.dll", One::fresh(Kind::Section, None), 0x2_000F).unwrap();
         for (ask, got) in [
             (0x0200_0000, Some(0x2_000F)),

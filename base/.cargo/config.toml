@@ -1,0 +1,5 @@
+# 测试拿真 Windows 一倍（96 DPI）的答案比，不能跟着跑测试那台机器的屏幕变（ADR 0331）。
+[env]
+KEAINIE_BASE_SCALE = { value = "1", force = false }
+# 测试拿「底座还没做……」这几行查缺口，平常在终端里直接跑程序时不说（base_nt::telling）。
+KEAINIE_BASE_NOTES = { value = "1", force = false }

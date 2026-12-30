@@ -1,0 +1,158 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 cfgmgr32 的逻辑配置和资源描述符，题 stubresources.c，第二档只补错误返回（B209）。
+
+--- a/dlls/setupapi/stubs.c
++++ b/dlls/setupapi/stubs.c
+@@ -442,3 +442,68 @@
+     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+     return FALSE;
+ }
++
++/* 微软 Learn 各入口的返回值：Windows 8 起 WOW64 查询硬件资源时返回
++ * CR_CALL_NOT_IMPLEMENTED。底座没有硬件资源分配器，64 位也明确报告未实现，
++ * 让程序能处理错误，不制造配置或资源描述符句柄。 */
++CONFIGRET WINAPI CM_Get_First_Log_Conf(ULONG_PTR *config, DEVINST node, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_First_Log_Conf_Ex(ULONG_PTR *config, DEVINST node, ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Next_Log_Conf(ULONG_PTR *next, ULONG_PTR config, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Next_Log_Conf_Ex(ULONG_PTR *next, ULONG_PTR config, ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Log_Conf_Priority(ULONG_PTR config, ULONG *priority, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Log_Conf_Priority_Ex(ULONG_PTR config, ULONG *priority, ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Next_Res_Des(ULONG_PTR *next, ULONG_PTR current, ULONG kind, ULONG *id, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Next_Res_Des_Ex(ULONG_PTR *next, ULONG_PTR current, ULONG kind, ULONG *id,
++        ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Res_Des_Data_Size(ULONG *size, ULONG_PTR descriptor, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Res_Des_Data_Size_Ex(ULONG *size, ULONG_PTR descriptor, ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Res_Des_Data(ULONG_PTR descriptor, void *data, ULONG size, ULONG flags)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
++
++CONFIGRET WINAPI CM_Get_Res_Des_Data_Ex(ULONG_PTR descriptor, void *data, ULONG size,
++        ULONG flags, HMACHINE machine)
++{
++    return CR_CALL_NOT_IMPLEMENTED;
++}
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -101,8 +101,8 @@
+ @ stdcall CM_Get_Device_Interface_List_SizeW(ptr ptr wstr long)
+ @ stdcall CM_Get_Device_Interface_List_Size_ExA(ptr ptr str long ptr)
+ @ stdcall CM_Get_Device_Interface_List_Size_ExW(ptr ptr wstr long ptr)
+-@ stub CM_Get_First_Log_Conf
+-@ stub CM_Get_First_Log_Conf_Ex
++@ stdcall CM_Get_First_Log_Conf(ptr long long)
++@ stdcall CM_Get_First_Log_Conf_Ex(ptr long long ptr)
+ @ stub CM_Get_Global_State
+ @ stub CM_Get_Global_State_Ex
+ @ stub CM_Get_HW_Prof_FlagsA
+@@ -113,18 +113,18 @@
+ @ stub CM_Get_Hardware_Profile_InfoW
+ @ stub CM_Get_Hardware_Profile_Info_ExA
+ @ stub CM_Get_Hardware_Profile_Info_ExW
+-@ stub CM_Get_Log_Conf_Priority
+-@ stub CM_Get_Log_Conf_Priority_Ex
+-@ stub CM_Get_Next_Log_Conf
+-@ stub CM_Get_Next_Log_Conf_Ex
+-@ stub CM_Get_Next_Res_Des
+-@ stub CM_Get_Next_Res_Des_Ex
++@ stdcall CM_Get_Log_Conf_Priority(ptr ptr long)
++@ stdcall CM_Get_Log_Conf_Priority_Ex(ptr ptr long ptr)
++@ stdcall CM_Get_Next_Log_Conf(ptr ptr long)
++@ stdcall CM_Get_Next_Log_Conf_Ex(ptr ptr long ptr)
++@ stdcall CM_Get_Next_Res_Des(ptr ptr long ptr long)
++@ stdcall CM_Get_Next_Res_Des_Ex(ptr ptr long ptr long ptr)
+ @ stdcall CM_Get_Parent(ptr long long)
+ @ stdcall CM_Get_Parent_Ex(ptr long long ptr)
+-@ stub CM_Get_Res_Des_Data
+-@ stub CM_Get_Res_Des_Data_Ex
+-@ stub CM_Get_Res_Des_Data_Size
+-@ stub CM_Get_Res_Des_Data_Size_Ex
++@ stdcall CM_Get_Res_Des_Data(ptr ptr long long)
++@ stdcall CM_Get_Res_Des_Data_Ex(ptr ptr long long ptr)
++@ stdcall CM_Get_Res_Des_Data_Size(ptr ptr long)
++@ stdcall CM_Get_Res_Des_Data_Size_Ex(ptr ptr long ptr)
+ @ stdcall CM_Get_Sibling(ptr long long)
+ @ stdcall CM_Get_Sibling_Ex(ptr long long ptr)
+ @ stdcall CM_Get_Version()
+--- a/dlls/cfgmgr32/cfgmgr32.spec
++++ b/dlls/cfgmgr32/cfgmgr32.spec
+@@ -92,8 +92,8 @@
+ @ stdcall CM_Get_Device_Interface_List_Size_ExA(ptr ptr str long ptr) setupapi.CM_Get_Device_Interface_List_Size_ExA
+ @ stdcall CM_Get_Device_Interface_List_Size_ExW(ptr ptr wstr long ptr) setupapi.CM_Get_Device_Interface_List_Size_ExW
+ @ stdcall CM_Get_Device_Interface_PropertyW(wstr ptr ptr ptr ptr long)
+-@ stub CM_Get_First_Log_Conf
+-@ stub CM_Get_First_Log_Conf_Ex
++@ stdcall CM_Get_First_Log_Conf(ptr long long) setupapi.CM_Get_First_Log_Conf
++@ stdcall CM_Get_First_Log_Conf_Ex(ptr long long ptr) setupapi.CM_Get_First_Log_Conf_Ex
+ @ stub CM_Get_Global_State
+ @ stub CM_Get_Global_State_Ex
+ @ stub CM_Get_HW_Prof_FlagsA
+@@ -104,18 +104,18 @@
+ @ stub CM_Get_Hardware_Profile_InfoW
+ @ stub CM_Get_Hardware_Profile_Info_ExA
+ @ stub CM_Get_Hardware_Profile_Info_ExW
+-@ stub CM_Get_Log_Conf_Priority
+-@ stub CM_Get_Log_Conf_Priority_Ex
+-@ stub CM_Get_Next_Log_Conf
+-@ stub CM_Get_Next_Log_Conf_Ex
+-@ stub CM_Get_Next_Res_Des
+-@ stub CM_Get_Next_Res_Des_Ex
++@ stdcall CM_Get_Log_Conf_Priority(ptr ptr long) setupapi.CM_Get_Log_Conf_Priority
++@ stdcall CM_Get_Log_Conf_Priority_Ex(ptr ptr long ptr) setupapi.CM_Get_Log_Conf_Priority_Ex
++@ stdcall CM_Get_Next_Log_Conf(ptr ptr long) setupapi.CM_Get_Next_Log_Conf
++@ stdcall CM_Get_Next_Log_Conf_Ex(ptr ptr long ptr) setupapi.CM_Get_Next_Log_Conf_Ex
++@ stdcall CM_Get_Next_Res_Des(ptr ptr long ptr long) setupapi.CM_Get_Next_Res_Des
++@ stdcall CM_Get_Next_Res_Des_Ex(ptr ptr long ptr long ptr) setupapi.CM_Get_Next_Res_Des_Ex
+ @ stdcall CM_Get_Parent(ptr long long) setupapi.CM_Get_Parent
+ @ stdcall CM_Get_Parent_Ex(ptr long long ptr) setupapi.CM_Get_Parent_Ex
+-@ stub CM_Get_Res_Des_Data
+-@ stub CM_Get_Res_Des_Data_Ex
+-@ stub CM_Get_Res_Des_Data_Size
+-@ stub CM_Get_Res_Des_Data_Size_Ex
++@ stdcall CM_Get_Res_Des_Data(ptr ptr long long) setupapi.CM_Get_Res_Des_Data
++@ stdcall CM_Get_Res_Des_Data_Ex(ptr ptr long long ptr) setupapi.CM_Get_Res_Des_Data_Ex
++@ stdcall CM_Get_Res_Des_Data_Size(ptr ptr long) setupapi.CM_Get_Res_Des_Data_Size
++@ stdcall CM_Get_Res_Des_Data_Size_Ex(ptr ptr long ptr) setupapi.CM_Get_Res_Des_Data_Size_Ex
+ @ stdcall CM_Get_Sibling(ptr long long) setupapi.CM_Get_Sibling
+ @ stdcall CM_Get_Sibling_Ex(ptr long long ptr) setupapi.CM_Get_Sibling_Ex
+ @ stdcall CM_Get_Version() setupapi.CM_Get_Version

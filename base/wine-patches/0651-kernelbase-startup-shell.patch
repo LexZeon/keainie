@@ -1,0 +1,82 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase、kernel32：传递启动字符串，忽略空地址的运行库数据
+
+依据 tools/nt-answers/startup.c 的 reserved、reserved_raw、blob_no_pointer。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -142,7 +142,7 @@
+                                                            const STARTUPINFOW *startup )
+ {
+     RTL_USER_PROCESS_PARAMETERS *params;
+-    UNICODE_STRING imageW, curdirW, cmdlineW, titleW, desktopW, runtimeW, newdirW;
++    UNICODE_STRING imageW, curdirW, cmdlineW, titleW, desktopW, shellW, runtimeW, newdirW;
+     WCHAR imagepath[MAX_PATH];
+     WCHAR *envW = env;
+ 
+@@ -174,11 +174,14 @@
+     RtlInitUnicodeString( &cmdlineW, cmdline );
+     RtlInitUnicodeString( &titleW, startup->lpTitle ? startup->lpTitle : imagepath );
+     RtlInitUnicodeString( &desktopW, startup->lpDesktop );
++    /* Startup/reserved_raw：ShellInfo 和后面的运行库数据是两段各自独立的内容。 */
++    RtlInitUnicodeString( &shellW, startup->lpReserved );
+     runtimeW.Buffer = (WCHAR *)startup->lpReserved2;
+-    runtimeW.Length = runtimeW.MaximumLength = startup->cbReserved2;
++    /* Startup/blob_no_pointer：只给了长度时子进程看到空数据，父进程不能读空地址。 */
++    runtimeW.Length = runtimeW.MaximumLength = runtimeW.Buffer ? startup->cbReserved2 : 0;
+     if (RtlCreateProcessParametersEx( &params, &imageW, NULL, cur_dir ? &curdirW : NULL,
+                                       &cmdlineW, envW, &titleW, &desktopW,
+-                                      NULL, &runtimeW, PROCESS_PARAMS_FLAG_NORMALIZED ))
++                                      &shellW, &runtimeW, PROCESS_PARAMS_FLAG_NORMALIZED ))
+     {
+         RtlFreeUnicodeString( &newdirW );
+         if (envW != env) RtlFreeHeap( GetProcessHeap(), 0, envW );
+@@ -471,7 +474,7 @@
+ {
+     BOOL ret = FALSE;
+     WCHAR *app_nameW = NULL, *cmd_lineW = NULL, *cur_dirW = NULL;
+-    UNICODE_STRING desktopW, titleW;
++    UNICODE_STRING desktopW, titleW, shellW = {0};
+     STARTUPINFOEXW infoW;
+ 
+     desktopW.Buffer = NULL;
+@@ -483,7 +486,9 @@
+     if (startup_info->lpDesktop) RtlCreateUnicodeStringFromAsciiz( &desktopW, startup_info->lpDesktop );
+     if (startup_info->lpTitle) RtlCreateUnicodeStringFromAsciiz( &titleW, startup_info->lpTitle );
+ 
++    if (startup_info->lpReserved) RtlCreateUnicodeStringFromAsciiz( &shellW, startup_info->lpReserved );
+     memcpy( &infoW.StartupInfo, startup_info, sizeof(infoW.StartupInfo) );
++    infoW.StartupInfo.lpReserved = shellW.Buffer;
+     infoW.StartupInfo.lpDesktop = desktopW.Buffer;
+     infoW.StartupInfo.lpTitle = titleW.Buffer;
+ 
+@@ -498,6 +503,7 @@
+     RtlFreeHeap( GetProcessHeap(), 0, cur_dirW );
+     RtlFreeUnicodeString( &desktopW );
+     RtlFreeUnicodeString( &titleW );
++    RtlFreeUnicodeString( &shellW );
+     return ret;
+ }
+ 
+@@ -1774,7 +1780,7 @@
+     params = RtlGetCurrentPeb()->ProcessParameters;
+ 
+     info->cb              = sizeof(*info);
+-    info->lpReserved      = NULL;
++    info->lpReserved      = params->ShellInfo.Buffer;
+     info->lpDesktop       = params->Desktop.Buffer;
+     info->lpTitle         = params->WindowTitle.Buffer;
+     info->dwX             = params->dwX;
+--- a/dlls/kernel32/kernel_main.c
++++ b/dlls/kernel32/kernel_main.c
+@@ -94,7 +94,8 @@
+     rupp = NtCurrentTeb()->Peb->ProcessParameters;
+ 
+     startup_infoA.cb                   = sizeof(startup_infoA);
+-    startup_infoA.lpReserved           = NULL;
++    /* Startup/reserved：和标题一样，窄字入口不能直接传宽字指针。 */
++    startup_infoA.lpReserved = !RtlUnicodeStringToAnsiString( &ansi, &rupp->ShellInfo, TRUE ) ? ansi.Buffer : NULL;
+     startup_infoA.lpDesktop = !RtlUnicodeStringToAnsiString( &ansi, &rupp->Desktop, TRUE ) ? ansi.Buffer : NULL;
+     startup_infoA.lpTitle = !RtlUnicodeStringToAnsiString( &ansi, &rupp->WindowTitle, TRUE ) ? ansi.Buffer : NULL;
+     startup_infoA.dwX                  = rupp->dwX;

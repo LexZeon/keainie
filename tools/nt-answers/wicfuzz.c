@@ -23,6 +23,8 @@
 static const BYTE tiff[] = TIFF;
 static const BYTE png[] = "\211PNG\r\n\32\n\0\0\0\15IHDR\0\0\0\1\0\0\0\1\10" Z4 Z4
     "\0\0\0\7tEXtNote\0ok" Z4 "\0\0\0\15IDAT\170\1\1\2\0\375\377\0\0\0\2\0\1" Z4 Z4 "IEND" Z4;
+/* ICONDIR、ICONDIRENTRY，接上前面的 PNG，长度和偏移是小端。 */
+static BYTE ico[22 + sizeof png - 1] = {0,0,1,0,1,0,1,1,0,0,1,0,32,0,sizeof png-1,0,0,0,22};
 #define FRAME "\41\371\4\1\7\0\1\0,\0\0\0\0\1\0\1\0\0\2\2\104\1\0"
 static const BYTE gif[] = "GIF89a\1\0\1\0\200\0\0\0\0\0\377\377\377"
     "\41\377\13NETSCAPE2.0\3\1\0\0\0\41\376\2ok\0" FRAME FRAME ";";
@@ -43,6 +45,7 @@ static const struct sample {
     const CLSID *decoder;
 } samples[] = {
     {"png", png, sizeof png-1, {8,33,52,77}, 4, &CLSID_WICPngDecoder},
+    {"ico", ico, sizeof ico, {14,18,30,38,42,55,74,99}, 4, &CLSID_WICIcoDecoder},
     {"gif", gif, sizeof gif-1, {21,33,40,46,63,69,86}, 1, &CLSID_WICGifDecoder},
     {"tiff", tiff, sizeof tiff-1, {14,26,38,50,62,74,86,98,110,122,134,152,170}, 4, &CLSID_WICTiffDecoder},
     {"jpeg", jpeg, sizeof jpeg-1, {4,197,sizeof(XMP)+200,sizeof(XMP)+269,sizeof(XMP)+282,sizeof(XMP)+322}, 2, &CLSID_WICJpegDecoder},
@@ -93,6 +96,7 @@ static UINT mutate(const struct sample *s, BYTE *p, UINT index)
         }
     }
     if (s->data == png) crc(p, n);
+    if (s->data == ico && n >= 22) crc(p + 22, n - 22);
     return n;
 }
 
@@ -210,11 +214,12 @@ int main(int argc, char **argv)
     HANDLE thread = CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
     if (!thread) return 2;
     CloseHandle(thread);
+    memcpy(ico + 22, png, sizeof png - 1);
     jpeg[5] = sizeof tiff + 7;
     jpeg[197] = (sizeof(XMP) + 1) >> 8;
     jpeg[198] = (sizeof(XMP) + 1) & 255;
     if (argc > 2 && strcmp(argv[2],"png") && strcmp(argv[2],"gif") && strcmp(argv[2],"jpeg") &&
-        strcmp(argv[2],"bmp") && strcmp(argv[2],"tiff")) return 2;
+        strcmp(argv[2],"ico") && strcmp(argv[2],"bmp") && strcmp(argv[2],"tiff")) return 2;
     if (FAILED(CoInitialize(NULL))) return 2;
     for (UINT k = 0; k < ARRAYSIZE(samples); k++) {
         const struct sample *s = samples+k;

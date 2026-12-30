@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt：_setmode 拒绝没有打开的文件描述符
+
+依据微软文档 _setmode 和 tools/nt-answers/startup.c 的 fd_short、fd_pipe、fd_text。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -3160,7 +3160,10 @@
+         return -1;
+     }
+ 
+-    if(info == &MSVCRT___badioinfo) {
++    /* Startup/fd_short：描述符表没传全，分到了槽位也不等于已经打开。
++     * get_ioinfo 只有在槽位存在时才上锁，release_ioinfo 对占位项不做事。 */
++    if(info == &MSVCRT___badioinfo || !(info->wxflag & WX_OPEN)) {
++        release_ioinfo(info);
+         *_errno() = EBADF;
+         return EOF;
+     }

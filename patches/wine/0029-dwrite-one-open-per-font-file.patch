@@ -1,0 +1,193 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite: 列系统字体时复用文件流和字形属性
+
+依据 IDWriteFactory::GetSystemFontCollection 和 IDWriteFontFile::Analyze。
+按文件共用流，建集合时接手已经读到的属性，查名字直接比较。底座 0058 记录
+353 个文件、369 个字体家族的枚举从 215 毫秒到 128 毫秒，逐项结果相同。
+移自 base/wine-patches/0058-dwrite-one-open-per-font-file.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -503,6 +503,8 @@
+     DWRITE_FONT_FACE_TYPE face_type;
+     unsigned int face_index;
+     unsigned int simulations;
++    /* IDWriteFontFile::Analyze：趁文件开着读出属性，交给第一个集合。 */
++    struct dwrite_font_data *font_data;
+     IDWriteLocalizedStrings *props[DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME + 1];
+ };
+ 
+@@ -3425,17 +3427,8 @@
+ 
+     for (i = 0; i < collection->count; ++i)
+     {
+-        IDWriteLocalizedStrings *family_name = collection->family_data[i]->familyname;
+-        UINT32 j, count = IDWriteLocalizedStrings_GetCount(family_name);
+-        HRESULT hr;
+-
+-        for (j = 0; j < count; j++)
+-        {
+-            WCHAR buffer[255];
+-            hr = IDWriteLocalizedStrings_GetString(family_name, j, buffer, ARRAY_SIZE(buffer));
+-            if (SUCCEEDED(hr) && !wcsicmp(buffer, name))
+-                return i;
+-        }
++        if (localizedstrings_contains(collection->family_data[i]->familyname, name))
++            return i;
+     }
+ 
+     return ~0u;
+@@ -4857,16 +4850,12 @@
+     return hr;
+ }
+ 
+-static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collection, const struct fontface_desc *desc)
++static HRESULT collection_add_font_data(struct dwrite_fontcollection *collection, struct dwrite_font_data *font_data)
+ {
+-    struct dwrite_font_data *font_data;
+     WCHAR familyW[255];
+     UINT32 index;
+     HRESULT hr;
+ 
+-    if (FAILED(hr = init_font_data(desc, collection->family_model, &font_data)))
+-        return hr;
+-
+     fontstrings_get_en_string(font_data->family_names, familyW, ARRAY_SIZE(familyW));
+ 
+     /* ignore dot named faces */
+@@ -4904,11 +4893,24 @@
+     return hr;
+ }
+ 
++static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collection, const struct fontface_desc *desc)
++{
++    struct dwrite_font_data *font_data;
++    HRESULT hr;
++
++    if (FAILED(hr = init_font_data(desc, collection->family_model, &font_data)))
++        return hr;
++
++    return collection_add_font_data(collection, font_data);
++}
++
+ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *fontset,
+         DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret)
+ {
+     struct dwrite_fontset *set = unsafe_impl_from_IDWriteFontSet(fontset);
+     struct dwrite_fontcollection *collection;
++    IDWriteFontFileStream *stream = NULL;
++    IDWriteFontFile *file = NULL;
+     HRESULT hr = S_OK;
+     size_t i;
+ 
+@@ -4928,14 +4930,32 @@
+     collection->set.count = set->count;
+     for (i = 0; i < set->count; ++i)
+     {
+-        const struct dwrite_fontset_entry *entry = set->entries[i];
+-        IDWriteFontFileStream *stream;
++        struct dwrite_fontset_entry *entry = set->entries[i];
++        struct dwrite_font_data *font_data;
+         struct fontface_desc desc;
+ 
+         collection->set.entries[i] = addref_fontset_entry(set->entries[i]);
+ 
+-        if (FAILED(get_filestream_from_file(entry->file, &stream)))
++        if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE
++                && (font_data = InterlockedExchangePointer((void **)&entry->font_data, NULL)))
+         {
++            if (FAILED(hr = collection_add_font_data(collection, font_data)))
++                WARN("Failed to add font collection element, hr %#lx.\n", hr);
++            continue;
++        }
++
++        /* 同一文件的字体排在一起，只打开一次。 */
++        if (entry->file != file)
++        {
++            if (stream)
++                IDWriteFontFileStream_Release(stream);
++            file = entry->file;
++            if (FAILED(get_filestream_from_file(file, &stream)))
++                stream = NULL;
++        }
++
++        if (!stream)
++        {
+             WARN("Failed to get file stream.\n");
+             continue;
+         }
+@@ -4950,9 +4970,10 @@
+ 
+         if (FAILED(hr = collection_add_font_entry(collection, &desc)))
+             WARN("Failed to add font collection element, hr %#lx.\n", hr);
++    }
+ 
++    if (stream)
+         IDWriteFontFileStream_Release(stream);
+-    }
+ 
+     if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE)
+     {
+@@ -7586,6 +7607,8 @@
+     if (InterlockedDecrement(&entry->refcount) > 0)
+         return;
+     IDWriteFontFile_Release(entry->file);
++    if (entry->font_data)
++        release_font_data(entry->font_data);
+     for (i = 0; i < ARRAY_SIZE(entry->props); ++i)
+     {
+         if (entry->props[i] && entry->props[i] != MISSING_SET_PROP)
+@@ -8204,25 +8227,49 @@
+ static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, IDWriteFontFile *file)
+ {
+     struct dwrite_fontset_entry_desc desc = { 0 };
++    IDWriteFontFileStream *stream = NULL;
+     DWRITE_FONT_FILE_TYPE filetype;
+     unsigned int i, face_count;
+     BOOL supported = FALSE;
+     HRESULT hr;
+ 
++    /* GetSystemFontCollection 会用到这批属性。
++       先留住流，免得重复打开几百个文件。 */
++    if (builder->is_system && FAILED(hr = get_filestream_from_file(file, &stream)))
++        return hr;
++
+     desc.file = file;
+     if (FAILED(hr = IDWriteFontFile_Analyze(desc.file, &supported, &filetype, &desc.face_type, &face_count)))
+-        return hr;
++        goto done;
+ 
+     if (!supported)
+-        return DWRITE_E_FILEFORMAT;
++    {
++        hr = DWRITE_E_FILEFORMAT;
++        goto done;
++    }
+ 
+     for (i = 0; i < face_count; ++i)
+     {
+         desc.face_index = i;
+         if (FAILED(hr = fontset_builder_add_entry(builder, &desc)))
+             break;
++
++        if (stream)
++        {
++            struct fontface_desc face = { 0 };
++
++            face.factory = builder->factory;
++            face.face_type = desc.face_type;
++            face.file = desc.file;
++            face.stream = stream;
++            face.index = i;
++            init_font_data(&face, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &builder->entries[builder->count - 1]->font_data);
++        }
+     }
+ 
++done:
++    if (stream)
++        IDWriteFontFileStream_Release(stream);
+     return hr;
+ }
+ 

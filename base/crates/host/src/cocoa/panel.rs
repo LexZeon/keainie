@@ -20,6 +20,7 @@ pub(super) type Only = (u64, Option<((i32, i32), Vec<Area>)>);
 /// 摆在哪
 #[derive(Clone, Default)]
 pub struct Spot {
+    pub scale: i32,
     /// 哪个顶层窗口的；没有（顶层窗口还没有 Mac 那一半）就先不挂
     pub window: Weak<Window>,
     /// 子窗口的客户区，从顶层窗口的客户区左上角量
@@ -32,7 +33,8 @@ pub struct Spot {
 
 impl PartialEq for Spot {
     fn eq(&self, other: &Self) -> bool {
-        self.window.ptr_eq(&other.window)
+        self.scale == other.scale
+            && self.window.ptr_eq(&other.window)
             && (self.area, self.depth) == (other.area, other.depth)
             && self.seen == other.seen
     }
@@ -135,19 +137,27 @@ impl Panel {
         let Some(edge) = around(&spot.seen) else { return };
         let height = answer_rect(runtime, layer, c"bounds").height;
         let set_frame = send::<extern "C" fn(Id, Id, Rect)>(runtime);
-        let place = |area: &Area, left: i32, bottom: f64| Rect {
-            x: f64::from(area.left) - f64::from(left),
-            y: bottom - f64::from(area.bottom),
-            width: f64::from(area.width().max(1)),
-            height: f64::from(area.height().max(1)),
-        };
+        let s = f64::from(spot.scale.max(1));
+        let place = |area: &Area, left: i32, bottom: f64| in_points(area, left, bottom, s);
         set_frame(frame, sel(runtime, c"setFrame:"), place(&edge, 0, height));
-        let inside = |area: &Area| place(area, edge.left, edge.bottom.into());
+        let inside = |area: &Area| place(area, edge.left, f64::from(edge.bottom) / s);
         set_frame(client, sel(runtime, c"setFrame:"), inside(&spot.area));
+        webview::scale(client, spot.scale);
         let pieces: Vec<Rect> =
             if let [_] = spot.seen[..] { Vec::new() } else { spot.seen.iter().map(inside).collect() };
         let mask = if pieces.is_empty() { std::ptr::null_mut() } else { mask(runtime, inside(&edge), &pieces) };
         with_object(runtime, object(runtime, frame, c"layer"), c"setMask:", mask);
+    }
+}
+
+/// 苹果「NSView.frame」「CALayer.mask」：遮罩和子视图用同一个坐标系。
+/// bottom 是父视图里的点，其他输入是窗口像素。
+fn in_points(area: &Area, left: i32, bottom: f64, scale: f64) -> Rect {
+    Rect {
+        x: (f64::from(area.left) - f64::from(left)) / scale,
+        y: bottom - f64::from(area.bottom) / scale,
+        width: f64::from(area.width().max(1)) / scale,
+        height: f64::from(area.height().max(1)) / scale,
     }
 }
 
@@ -219,13 +229,10 @@ impl Window {
                     with_object(runtime, object(runtime, client, c"layer"), c"setMask:", std::ptr::null_mut());
                     return;
                 };
-                let place = |area: &Area| Rect {
-                    x: area.left.into(),
-                    y: f64::from(height - area.bottom),
-                    width: area.width().into(),
-                    height: area.height().into(),
-                };
-                let whole = Rect { x: 0.0, y: 0.0, width: width.into(), height: height.into() };
+                let s = window.scale();
+                let high = f64::from(height) / s;
+                let place = |area: &Area| in_points(area, 0, high, s);
+                let whole = Rect { x: 0.0, y: 0.0, width: f64::from(width) / s, height: high };
                 with_bool(runtime, client, c"setWantsLayer:", true);
                 let mask = mask(runtime, whole, &seen.iter().map(place).collect::<Vec<_>>());
                 with_object(runtime, object(runtime, client, c"layer"), c"setMask:", mask);
@@ -291,5 +298,17 @@ impl Drop for Panel {
                 object(runtime, frame as Id, c"release");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipping_keeps_odd_edges() {
+        let r = Area { left: -3, top: 7, right: 98, bottom: 20 };
+        assert_eq!(in_points(&r, 2, 30.0, 2.0), Rect { x: -2.5, y: 20.0, width: 50.5, height: 6.5 });
+        assert_eq!(in_points(&r, 2, 60.0, 1.0), Rect { x: -5.0, y: 40.0, width: 101.0, height: 13.0 });
     }
 }

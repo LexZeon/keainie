@@ -14,6 +14,7 @@ use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
+use base_nt::console;
 use base_nt::handles::{Handle, HandleFlags, Lent, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::registry::Registry;
@@ -132,6 +133,8 @@ impl process::Process for MacProcess {
             // 结束了的问不到了
             gone if gone.exit_code().is_some() => Err(Status::NOT_IMPLEMENTED),
             other if crate::jobs::mac_of(other) == crate::progman::MAC => crate::progman::token(),
+            // nofront.c 只问映像名。桌面的主人是底座造的，不能拿同号的 Mac 进程当它。
+            other if crate::jobs::mac_of(other) == crate::progman::DESKTOP_MAC => Err(Status::NOT_IMPLEMENTED),
             other => crate::peer::token(crate::jobs::mac_of(other)),
         }
     }
@@ -143,6 +146,9 @@ impl process::Process for MacProcess {
     fn in_a_job(&self) -> Result<bool, Status> {
         crate::jobs::in_any(self)
     }
+    fn current_job(class: u32, length: u32) -> Result<(Vec<u8>, bool), Status> {
+        crate::jobs::current(class, length)
+    }
     fn keep_job(job: &Arc<base_nt::job::Job<Self>>) {
         crate::jobs::keep(job);
     }
@@ -150,8 +156,20 @@ impl process::Process for MacProcess {
 
 struct Current;
 
+// Apple NSSystemClockDidChangeNotification：建窗口才订阅。回调不延长进程寿命。
+static CLOCK_TARGET: std::sync::OnceLock<std::sync::Weak<Calls<Mac, Current>>> = std::sync::OnceLock::new();
+
+pub(crate) fn clock_changed() {
+    if let Some(calls) = CLOCK_TARGET.get().and_then(std::sync::Weak::upgrade) {
+        calls.clock_changed();
+    }
+}
+
 /// 别的进程往这个进程的句柄表里放、从里面拿
 impl crate::peer::Owner for Calls<Mac, Current> {
+    fn registry(&self) -> Option<&base_nt::registry::Registry> {
+        Some(&self.registry)
+    }
     fn handles(&self) -> &base_nt::handles::Handles<Object<Mac>> {
         &self.handles
     }
@@ -194,6 +212,15 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
     }
+    fn frames(&self, hwnd: u32, line: std::os::unix::net::UnixStream) {
+        if crate::cocoa::headless() {
+            return;
+        }
+        let Some((port, key)) = crate::cocoa::relay::Port::listen() else { return };
+        if crate::peer::send(&line, &key, None).is_ok() {
+            self.receive_frames(hwnd, &line, port);
+        }
+    }
     fn look(&self, window: u32, whole: bool) -> Option<base_nt::view::View> {
         Calls::look(self, window, whole)
     }
@@ -212,8 +239,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
 }
 
 impl ThisProcess for Current {
-    /// 结束别的线程还没做（ADR 0194）：它们接着跑，到进程退出时和进程一起结束
-    fn end_other_threads(&self, _: u32) {}
+    fn end_other_threads(&self, code: u32) {
+        crate::suspend::end_others(code);
+    }
 
     fn exit(&self, code: u32) -> ! {
         exit_now(code)
@@ -231,6 +259,7 @@ pub fn exit_now(code: u32) -> ! {
 /// 进程要没了：该告诉别人的都告诉，该收拾的收拾掉
 pub(crate) fn finish(code: u32) {
     crate::calls::stage::stamp("程序退出");
+    crate::calls::file_drop::content::finish();
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
     // 前台交给别的进程，自己的窗口从桌面上收掉
@@ -250,13 +279,17 @@ pub(crate) fn finish(code: u32) {
 ///
 /// 只有没能开始才返回；开始以后，这个 Mac 进程和程序一起结束，退出码也是它的（只留低 8 位，见 [`mac_exit_code`]）。
 pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
+    if let Ok(folder) = base_folder() {
+        files::remains::sweep(&folder);
+        crate::pipes::sweep_names(&folder);
+    }
     let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
     let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
-        return Err(Error::Unsupported("直接执行 dll"));
+        return Err(Error::Unsupported("base.dll"));
     }
     if image.dirs[DIR_TLS].size != 0 {
-        return Err(Error::Unsupported("有线程局部变量（TLS）的程序"));
+        return Err(Error::Unsupported("base.tls"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
@@ -265,6 +298,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     }
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
+    let _ = CLOCK_TARGET.set(weak.clone());
     crate::mac_input::set_sink(move |input| {
         if let Some(calls) = weak.upgrade() {
             calls.mac_input(input);
@@ -274,12 +308,12 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     crate::calls::clipboard::start(&calls);
     calls.watch_faults();
     let ntdll_path = ntdll;
-    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("base.imports")))?;
     calls.space.follow_exe(image.high_entropy(), image.large_address_aware());
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
-    let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
+    let entry = module.entry().ok_or(Error::Unsupported("base.no_entry"))?;
 
-    standard_handles(&calls, &mut start, Some(base_nt::console::SUBSYSTEM_CONSOLE))?;
+    standard_handles(&calls, &mut start, Some(console::SUBSYSTEM_CONSOLE), console::Start::Terminal)?;
     let (numbers, checked) = system_calls(ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
@@ -327,7 +361,7 @@ fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: 
             Ok(unpacked) => unpacked,
             // 接不了的说一句、跳过：为一个句柄整个进程开不成，比少一个句柄糟
             Err(status) => {
-                eprintln!("底座：父进程交过来的句柄 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
+                diagnostic!("底座：父进程交过来的句柄 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
                 continue;
             }
         };
@@ -338,26 +372,45 @@ fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: 
     Ok(())
 }
 
-/// `start` 里的三个句柄。子进程的（`first` 是 None）父进程定好了，只有说「它的控制台」的用这个 Mac 进程自己的标准输入、输出、错误。
+// stdgui 的「没有、不能继承的文件、文件」和 conptystd 的 quiet/inherit：
+// 接到号码却没接到对象的那一格，补别的标准句柄时不能占用。
+fn reserve_standard(calls: &Calls<Mac, Current>, start: &Start, console: console::Start) {
+    if console == console::Start::Hidden || crate::conpty::attached() {
+        for h in [start.input, start.output, start.error] {
+            if h > 0 && calls.handles.get(h).is_err() {
+                calls.handles.leave_empty(h);
+            }
+        }
+    }
+}
+
+/// `start` 里的三个句柄。子进程的（`first` 是 None）父进程定好了，只补「它的控制台」。
 /// 从 Mac 这边开的第一个（`first` 是它的 Subsystem）用 Mac 的；窗口程序没有控制台，终端、Keainie 接去记日志的不给它
 /// （[`files::is_console_of_mac`]），终端里 `>` 转走的照给：真 Windows 上双击、在 cmd 里敲都是这样（stdgui.c）
-fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, first: Option<u16>) -> Result<(), Error> {
+fn standard_handles(
+    calls: &Calls<Mac, Current>,
+    start: &mut Start,
+    first: Option<u16>,
+    console: console::Start,
+) -> Result<(), Error> {
     use base_nt::console::{ITS_CONSOLE, SUBSYSTEM_CONSOLE};
     for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
         if first.is_none() && *handle as u64 != ITS_CONSOLE {
             continue;
         }
-        // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
-        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
-        if first.is_some_and(|subsystem| subsystem != SUBSYSTEM_CONSOLE) && files::is_console_of_mac(fd) {
-            *handle = 0;
-            continue;
-        }
-        let file = if crate::conpty::attached() {
-            use base_nt::console::End;
-            let end = if std::os::fd::AsRawFd::as_raw_fd(&fd) == 0 { End::Input } else { End::Output };
-            Some(crate::conpty::standard(end).map_err(Error::Status)?)
+        // stdgui、stdinherit 的「看不见的控制台」：三端能问模式、能继承。
+        // 和 conopen 的 no_window 共用控制台，不读写 Mac 的终端、管道或日志。
+        let hidden = console == console::Start::Hidden;
+        let file = if hidden || crate::conpty::attached() {
+            let end = if fd == 0 { console::End::Input } else { console::End::Output };
+            Some(crate::conpty::standard(end, hidden).map_err(Error::Status)?)
         } else {
+            // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
+            let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+            if first.is_some_and(|subsystem| subsystem != SUBSYSTEM_CONSOLE) && files::is_console_of_mac(fd) {
+                *handle = 0;
+                continue;
+            }
             files::standard(fd).map_err(Error::Memory)?
         };
         // 能继承：真 Windows 上哪种开法开出来的都是（tools/nt-answers/stdinherit.c）。不能的话，再开的子进程里号码会换，
@@ -384,8 +437,7 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
 /// 单独用底座时是 Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
 /// 不放 Mac 的临时文件夹：系统会定期清掉好几天没碰的文件，一清电脑名就变了、C: 盘上的东西也没了（ADR 0215「后来」，顾问审 f36997b）。
 pub fn base_folder() -> Result<std::path::PathBuf, Error> {
-    base_folder_from(|name| std::env::var_os(name))
-        .ok_or(Error::Unsupported("不知道底座的文件夹放在哪：KEAINIE_BASE_HOME 要写绝对路径，不写的话要有 HOME"))
+    base_folder_from(|name| std::env::var_os(name)).ok_or(Error::Unsupported("base.home"))
 }
 
 /// Mac 上的路径换成 Windows 的写法：在底座的 C 盘（[`base_folder`] 里的 `drive_c`）里的写成 `C:\…`，别的是 `Z:\…`
@@ -444,10 +496,16 @@ fn kept_in<const N: usize>(
 /// win32u.dll 的调用表，加同一个运行时里 `../x86_64-unix/ntdll.so` 的版本串；没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
 fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTreeMap<u32, String>, bool), Error> {
     let path = ntdll.with_file_name("win32u.dll");
-    let Ok(file) = std::fs::read(&path) else { return Ok((numbers, true)) };
-    let window = base_nt::numbers::read_file(&file)?;
+    // ADR 0214、man mmap：两份只为查对接表的文件都借用只读页，仍按原规则验入口和版本。
+    let read = std::fs::File::open(&path)
+        .and_then(|f| crate::runtime_registry::Mapped::inspect(&f, base_nt::numbers::read_file));
+    let Ok(window) = read else { return Ok((numbers, true)) };
+    let window = window?;
     let unix = ntdll.parent().and_then(Path::parent).map(|lib| lib.join("x86_64-unix").join("ntdll.so"));
-    let build = unix.and_then(|path| std::fs::read(path).ok()).and_then(|file| crate::wine::build_of(&file));
+    let build = unix.and_then(|path| {
+        let file = std::fs::File::open(path).ok()?;
+        crate::runtime_registry::Mapped::inspect(&file, crate::wine::build_of).ok()?
+    });
     let table = crate::wine::fingerprint(
         // 指纹只算 Nt 开头的（Wine 自己加的后来才收进表里）
         window.iter().filter(|(_, name)| !base_nt::numbers::is_own_extra(name)).map(|(n, name)| (*n, name.as_str())),
@@ -455,7 +513,7 @@ fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTr
     let checked = crate::wine::check(table, build.as_deref());
     for (number, name) in window {
         if numbers.insert(number, name).is_some() {
-            return Err(Error::Unsupported("win32u.dll 和 ntdll.dll 的系统调用编号撞了"));
+            return Err(Error::Unsupported("base.conflict"));
         }
     }
     Ok((numbers, checked))
@@ -512,14 +570,15 @@ fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) ->
     if crate::verbose() {
         eprintln!("底座[{}]：32 位的 ntdll.dll 在 {:#x}", std::process::id(), ntdll.base());
     }
-    let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("32 位 ntdll.dll 里的 {name}")));
+    let export =
+        |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(crate::texts::say!("base.export32", name)));
     let mut addresses = [0; 8];
     for ((name, _), address) in base_nt::wow::INIT_BLOCK_EXPORTS.iter().zip(&mut addresses) {
         // 有的运行时不带的那几个（查调试信息的、改时间差的）：没有就是 0，没人叫
         *address = ntdll.export(name)?.unwrap_or(0);
     }
     if addresses[..5].contains(&0) {
-        return Err(Error::Missing("32 位 ntdll.dll 里的入口".into()));
+        return Err(Error::Missing(crate::texts::say!("base.entry32")));
     }
     let bytes = base_nt::wow::init_block(addresses, ntdll.base());
     for at in [block, export("LdrSystemDllInitBlock")?] {
@@ -533,7 +592,7 @@ fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) ->
 
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
     let path = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
-    Ok(path.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf())
+    Ok(path.parent().ok_or(Error::Unsupported("base.folder"))?.to_path_buf())
 }
 
 /// 在 `c`（C: 盘的根）下面建好 `folders`（反斜杠分段的）
@@ -601,7 +660,18 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
 /// [`set_drives`] 里和找路径有关的：有哪些盘、上面挂着哪两个 dll 文件夹。答有没有 32 位的那个
 fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bool, Error> {
     let c = base.join("drive_c");
-    std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
+    // chromium/objtype.c 的 OT/file、secmap.c 的 SM/file：新环境的 win.ini 是可读的普通文件。
+    // 文档「GetProfileStringW」：老程序把设置放在这里。只在初建目录时给空文件，不覆盖用户设置，也不重建删掉的文件。
+    let windows = c.join("windows");
+    if !windows.is_dir() {
+        std::fs::create_dir_all(&windows).map_err(|e| Error::File(c.clone(), e))?;
+        let ini = windows.join("win.ini");
+        if let Err(e) = std::fs::File::create_new(&ini) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(Error::File(ini, e));
+            }
+        }
+    }
     match crate::dosdevices::folder_in(base) {
         Some(links) => drives.give(c, links),
         None => {
@@ -657,7 +727,7 @@ impl Places {
     pub fn name(&self, path: &Path) -> Option<String> {
         let whole = windows_name(path)?;
         if self.0.are_given() {
-            return self.0.windows_path(path);
+            return self.0.launch_path(path);
         }
         Some(whole)
     }
@@ -671,6 +741,8 @@ impl Places {
 /// 别的底座开的子进程：那边交过来的东西。不是子进程的都是空的
 #[derive(Default)]
 pub struct FromParent {
+    /// ADR 0399：这份打开在自己登记后就关掉。
+    pub(crate) arrival: Option<std::fs::File>,
     pub inherited: Vec<Inherited>,
     pub view: Option<[OwnedFd; 2]>,
     pub fds: Vec<OwnedFd>,
@@ -707,8 +779,12 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     crate::shells::running(exe);
     // 从外面看得出它在（[`crate::peer::running`]），停住了也是。要在开门最花时间的几步以前：不然停环境的说都停了，它接着开起来
     if let Some(shared) = crate::shared::shared() {
-        shared.here();
+        let registered = shared.here();
+        if parent.arrival.is_some() {
+            registered.map_err(|_| Error::Status(base_nt::Status::INSUFFICIENT_RESOURCES))?;
+        }
     }
+    drop(parent.arrival);
     crate::reboot::started_with(ntdll);
     let before = crate::reboot::seen(exe);
     let head = load::Head::read(exe).map_err(|e| {
@@ -719,7 +795,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     })?;
     let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
-        return Err(Error::Unsupported("直接执行 dll"));
+        return Err(Error::Unsupported("base.dll"));
     }
     // 32 位程序：从这里起底座照 WOW64 的样子摆（[`base_nt::wow`]）
     // 不挑处理器的 .NET 程序文件头写的也是 32 位，开成 64 位的（[`base_pe::Clr`]）
@@ -755,6 +831,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.start_on_desktop(&parent.desktop);
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
+    let _ = CLOCK_TARGET.set(weak.clone());
     crate::mac_input::set_sink(move |input| {
         if let Some(calls) = weak.upgrade() {
             calls.mac_input(input);
@@ -764,6 +841,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
     crate::calls::file_drop::start(&calls);
+    crate::calls::dock::start(&calls);
     crate::calls::stage::start(&calls);
     place_inherited(&calls, parent.inherited, parent.fds)?;
     let console_view = parent.view.is_some();
@@ -776,13 +854,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         start.input = insert(input, 0x80000000)?;
         start.output = insert(output, 0x40000000)?;
     }
-    if crate::conpty::attached() {
-        for h in [start.input, start.output, start.error] {
-            if h > 0 && calls.handles.get(h).is_err() {
-                calls.handles.leave_empty(h);
-            }
-        }
-    }
+    let console = base_nt::console::at_start(image.subsystem, parent.console);
+    reserve_standard(&calls, &start, console);
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
@@ -794,7 +867,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     // 没有 Mono 时借来的 mscoree 只往调试输出里写一句，程序拿着 255 就退了。在这里拦下：底座说的话 App 看得到，
     // 开它的程序也马上知道没开成，不用等它自己退
     if image.is_managed() && bundled.mono.is_none() {
-        return Err(Error::Missing(".NET：这是 .NET 程序，运行时里没有 Mono（share/wine/mono）".into()));
+        return Err(Error::Missing(crate::texts::say!("base.mono")));
     }
     for letter in calls.drives.letters() {
         calls.names.add_drive(letter);
@@ -802,6 +875,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
     let user = calls.token.user().to_string();
     let folder = base_folder()?;
+    if !crate::child::is_child() {
+        files::remains::sweep(&folder);
+        crate::pipes::sweep_names(&folder);
+    }
     let cache = folder.join("runtime-registry.seed");
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
     calls.set_host_name(&computer);
@@ -874,25 +951,40 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             Ok(next) => crate::reboot::look_again(next, &folder, exe, before),
             Err(error) => {
                 crate::reboot::give_up();
-                eprintln!("底座：注册表的账本开不了（{error}）：程序写的别的进程看不到，关了就没了")
+                // ADR 0318、0391，regshare.c 的 child_writes：没有共用账本就不能让程序
+                // 在种子上写成功，退出后别的进程读到的却还是旧值。
+                return Err(Error::Registry(error));
             }
         }
     }
+    if !crate::runtime_registry::is_registering() {
+        crate::cocoa::macfeel::prepare(&calls.registry, &user, made);
+    }
     // keainie-wine 的 add_modifier_keys 写在 HKCU，账本接上以后才看得到。
     crate::mac_input::command::configure(&calls.registry, &user, console_view);
-    if let Some(count) = built.filter(|c| c.failed != 0) {
-        eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
+    if let Some(count) = built {
+        if count.failed != 0 {
+            diagnostic!("{}", crate::texts::say!("base.registry.scripts", crate::nls::format::count(count.failed)));
+        }
+        // 苹果公开的 <malloc/malloc.h>：建种子的树和打包缓冲已经放掉，趁还没装程序，
+        // 请分配器归还空页。命中种子的平常启动不扫堆。
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+        }
+        // 安全：空指针表示所有区，0 表示尽量归还。只影响已经空出的内存。
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     }
     // 照 Wine 的 unix 侧：找不到就说一句，接着跑（ntdll.dll 初始化语言时会出错）
     match crate::nls::folder_next_to(ntdll) {
         Some(folder) => calls.set_nls_folder(folder),
-        None => eprintln!("底座：没找到 NLS 表的文件夹（ntdll.dll 往上三层的 share/wine/nls）"),
+        None => diagnostic!("{}", crate::texts::say!("base.nls")),
     }
+    crate::zone::prepare();
     crate::calls::stage::stamp("开始映射");
     // 系统启动时放进 \KnownDlls 的 ntdll.dll（ADR 0184）：真 Windows 上程序打得开（NtOpenSection/known_dll 这些）
     let opened = std::fs::File::open(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
-    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("base.imports")))?;
     // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
     // 不挑处理器的 .NET 程序头上没写也用得到高处（tools/nt-answers/anycpu.c 的 `run_exe_anycpu`）
     let any_width = !narrow && clr.is_some_and(|clr| clr.starts_wide());
@@ -907,12 +999,13 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let il_only = clr.is_some_and(|clr| clr.il_only());
     let entry = match module.entry() {
         None if il_only => module.base(),
-        entry => entry.ok_or(Error::Unsupported("没有入口的程序"))?,
+        entry => entry.ok_or(Error::Unsupported("base.no_entry"))?,
     };
     if crate::verbose() {
         eprintln!("底座[{}]：ntdll.dll 在 {:#x}，exe 在 {:#x}", std::process::id(), ntdll.base(), module.base());
     }
-    let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("ntdll.dll 里的 {name}")));
+    let export =
+        |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(crate::texts::say!("base.export64", name)));
     let (init, thread_start) = (export("LdrInitializeThunk")?, export("RtlUserThreadStart")?);
     // Wine 的 unix 侧在 load_ntdll_functions 里填的两个（ADR 0162 第 2 条）
     let unix = crate::entry::unix_call_dispatcher().to_le_bytes();
@@ -924,7 +1017,6 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         (0, ntdll.export("__wine_ctrl_routine")?.unwrap_or_default())
     };
 
-    let console = base_nt::console::at_start(image.subsystem, parent.console);
     let first = !crate::child::is_child();
     // 文档「Creation of a Console」。只有真要另开时才问 Mac 的标准输出是不是终端。
     let allocate = base_nt::console::needs_window(console, parent.console, start.output as u64, first && files::logged())
@@ -938,7 +1030,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             }
         }
     } else {
-        standard_handles(&calls, &mut start, first.then_some(image.subsystem))?;
+        standard_handles(&calls, &mut start, first.then_some(image.subsystem), console)?;
     }
     let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
@@ -955,24 +1047,18 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     process.set_callback_dispatcher(export("KiUserCallbackDispatcher")?);
     // 排给线程的调用从这里进
     process.set_apc_dispatcher(export("KiUserApcDispatcher")?);
+    process.set_end_thread(export("NtTerminateThread")?);
+    let leaving = Arc::clone(&calls);
+    process.set_leaving(move || leaving.thread_leaves());
     process.set_narrow_start(narrow_start);
     calls.set_peb(process.peb() as u64);
     // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
-    // 从 Mac 这边开的第一个：装过的软件往环境里加的（登记项里写着）也算上；子进程的由开它的给
-    let kept = if crate::child::is_child() {
-        None
-    } else {
-        kept_environment(&calls.registry, &user, start.environment, bundled.powershell)
-    };
-    let environment = kept.as_deref().unwrap_or(start.environment);
-    // 32 位进程的环境变量是另一套说法；32 位程序开的 64 位子进程，换回来
-    let environment = match narrow {
-        true => base_nt::wow::environment(environment),
-        false => base_nt::wow::native_environment(environment),
-    };
-    let environment = base_nt::start::with_user(environment);
+    let environment = crate::configured::environment(start.environment, first, narrow, || {
+        let registry = kept_environment(&calls.registry, &user, start.environment, bundled.powershell);
+        (registry, std::env::var(crate::configured::CONFIGURED).ok())
+    });
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
     calls.start_console(console, allocate).map_err(Error::Status)?;
@@ -986,13 +1072,13 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
                 .and_then(|()| patch_narrow_peb(&calls, peb, base_nt::wow::PEB_API_SET_MAP, table))
                 .map_err(Error::Status)?
         }
-        Err(e) => eprintln!("底座：没放 API 集合表：{e}"),
+        Err(e) => diagnostic!("底座：没放 API 集合表：{e}"),
     }
 
     // 别的线程也要用，跟进程一样长（进程结束时整个 Mac 进程退出）
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
-    calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
+    calls.set_elsewhere(Box::new(crate::peer::Peers::with_owner(Arc::downgrade(&calls))));
     calls.set_window_ranges(Box::new(crate::shared::claim_windows));
     calls.on_first_window(Box::new(|| _ = crate::shared::shared().inspect(|shared| shared.windowed())));
     if let Some(shared) = crate::shared::shared() {
@@ -1012,6 +1098,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, Lent { opened, flags, .. }) in &inheritable {
+            // 子进程接继承句柄时注册表还没有接上流水账，这里只让 DuplicateHandle 传键。
+            if matches!(opened.object, Object::Key(_)) {
+                continue;
+            }
             let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
                 Ok(packed) => packed,
                 // 这一种还交不过去：子进程里没有这个句柄，照旧开
@@ -1046,6 +1136,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     }));
 
     let subsystem = image.subsystem;
+    // ADR 0237：交接后不回来。放掉读头、查导出用的三份副本，程序里的映像由内存表持有（ADR 0139）。
+    drop(image);
+    drop((head, module, ntdll));
     // Windows 的主线程另开一条 Mac 线程跑，Mac 的主线程留给 Mac 的框架（ADR 0237）
     crate::main_thread::hand_off(move || {
         let thread = Thread::new(process)?;
@@ -1069,7 +1162,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             let owner = Arc::downgrade(&calls);
             crate::peer::serve(&folder, owner).map_err(|e| e.to_string())
         }) {
-            eprintln!("底座：别的进程往这个进程放不了句柄：{e}");
+            diagnostic!("底座：别的进程往这个进程放不了句柄：{e}");
         }
         crate::reboot::may_stay().map_err(Error::Status)?;
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
@@ -1128,7 +1221,57 @@ impl Control {
 }
 
 #[cfg(test)]
+mod hidden;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn initial_profile_is_only_created_once() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kn-profile-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let ini = root.join("drive_c/windows/win.ini");
+        let place = || super::place_drives(&super::files::Drives::default(), &root, &root.join("system32"));
+        assert!(place().is_ok());
+        assert!(std::fs::read(&ini)?.is_empty());
+        std::fs::write(&ini, b"[local]")?;
+        assert!(place().is_ok());
+        assert_eq!(std::fs::read(&ini)?, b"[local]");
+        std::fs::remove_file(&ini)?;
+        assert!(place().is_ok());
+        assert!(!ini.exists());
+        std::fs::remove_dir_all(root)
+    }
+
+    // ADR 0075：旧盘符还给原来的路径用。用户另外把软件自身那层给了一个盘符时才用它启动。
+    #[test]
+    fn b145_nested_program_drive() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kn-bin-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let soft = root.join("tool");
+        let bin = soft.join("bin/64bit");
+        let links = root.join("dosdevices");
+        std::fs::create_dir_all(&bin)?;
+        std::fs::create_dir_all(&links)?;
+        let root = root.canonicalize()?;
+        let bin = bin.canonicalize()?;
+        let exe = bin.join("tool.exe");
+        let places = super::Places(super::files::Drives::default());
+        places.0.give(root.join("drive_c"), links);
+        places.0.set(b'Y', bin.clone());
+        assert_eq!(places.name(&exe).as_deref(), Some(r"Y:\tool.exe"));
+        places.0.set(b'S', soft.canonicalize()?);
+        assert_eq!(places.name(&exe).as_deref(), Some(r"S:\bin\64bit\tool.exe"));
+        assert_eq!(places.directory(&bin).as_deref(), Some(r"S:\bin\64bit"));
+        assert_eq!(places.0.windows_path(&exe).as_deref(), Some(r"Y:\tool.exe"));
+        places.0.set(b'Y', soft.join("bin").canonicalize()?);
+        assert_eq!(places.name(&exe).as_deref(), Some(r"S:\bin\64bit\tool.exe"));
+        assert_eq!(places.directory(&bin).as_deref(), Some(r"S:\bin\64bit"));
+        assert_eq!(places.0.windows_path(&exe).as_deref(), Some(r"Y:\64bit\tool.exe"));
+        assert_eq!(places.name(&root.join("private/a.exe")), None);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     fn powershell_at_start_and_after_an_installer_edits_path() {
         use base_nt::registrar::{Data, Root, Step, Tree};
@@ -1192,6 +1335,25 @@ mod tests {
             let real = super::base_folder().unwrap();
             assert!(!real.starts_with(std::env::temp_dir()), "{} 在临时文件夹里", real.display());
         }
+    }
+
+    /// 家是经链接到的（`~/.keainie` 链接到外接盘）也照用：给出来的路径一路没有链接，还没建的那节也在
+    #[test]
+    fn base_folder_is_reached_without_links() -> std::io::Result<()> {
+        use std::os::unix::fs::{symlink, OpenOptionsExt};
+        let root = crate::temp_dir().join(format!("kn-linked-home-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("disk/.keainie"))?;
+        symlink(root.join("disk/.keainie"), root.join("link"))?;
+        for name in ["KEAINIE_HOME", "KEAINIE_BASE_HOME"] {
+            let folder = super::base_folder_from(|asked| (asked == name).then(|| root.join("link").into())).unwrap();
+            let wanted = if name == "KEAINIE_HOME" { "disk/.keainie/base" } else { "disk/.keainie" };
+            assert_eq!(folder, root.join(wanted));
+            std::fs::create_dir_all(&folder)?;
+            let mut options = std::fs::File::options();
+            options.write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW_ANY);
+            options.open(folder.join("ledger"))?;
+        }
+        std::fs::remove_dir_all(root)
     }
 
     /// 三种写法都到同一个盘符目录，里面的盘符是链接，指着设备的名字（题 Window/drives_*）

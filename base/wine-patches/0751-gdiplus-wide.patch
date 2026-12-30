@@ -1,0 +1,135 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：读写 48 位图保留红蓝顺序，浮点灰度和两种 64 位图交 WIC 转色
+
+据微软 Native Pixel Formats Overview、BitmapData 和 wic2 真机的逐通道答案。
+读写按行换两个 WORD，保存不改原图。见 docs/research/gdipwide.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -43,6 +43,9 @@
+ 
+ #define WMF_PLACEABLE_KEY 0x9ac6cdd7
+ 
++/* 微软 Native Pixel Formats Overview、wic2 真机的 64bppRGBA、
++ * 64bppCMYK、32bppGrayFloat 转 BGRA：前两种每点八字节，后一种是
++ * 浮点灰度，都不能直接交给六字节 RGB 或四字节 ARGB。让 WIC 转色。 */
+ static const struct
+ {
+     const WICPixelFormatGUID *wic_format;
+@@ -61,11 +64,8 @@
+     { &GUID_WICPixelFormat32bppBGR, PixelFormat32bppRGB, 0 },
+     { &GUID_WICPixelFormat32bppBGRA, PixelFormat32bppARGB, 0 },
+     { &GUID_WICPixelFormat32bppCMYK, PixelFormat32bppCMYK, 0 },
+-    { &GUID_WICPixelFormat32bppGrayFloat, PixelFormat32bppARGB, 0 },
+     { &GUID_WICPixelFormat32bppPBGRA, PixelFormat32bppPARGB, 0 },
+     { &GUID_WICPixelFormat48bppRGB, PixelFormat48bppRGB, 0 },
+-    { &GUID_WICPixelFormat64bppCMYK, PixelFormat48bppRGB, 0 },
+-    { &GUID_WICPixelFormat64bppRGBA, PixelFormat48bppRGB, 0 },
+     { NULL }
+ };
+ 
+@@ -4057,7 +4057,25 @@
+ }
+ 
+ typedef void (*metadata_reader_func)(GpBitmap *bitmap, IWICBitmapDecoder *decoder, UINT frame);
++
++/* 据微软 Pixel Format Constants、wic2 真机 48bppRGB 与 BGRA 互转：
++ * WIC 的三个 WORD 依次为红绿蓝，本库的 getpixel_48bppRGB 按蓝绿红取。
++ * 保留两个字节。解码时原地换，写文件时另用一行，不改调用方的 Scan0。 */
++static void swap_rgb48(BYTE *dst, const BYTE *src, UINT width)
++{
++    UINT x;
+ 
++    for (x = 0; x < width; ++x, src += 6, dst += 6)
++    {
++        BYTE pixel[6];
++
++        memcpy(pixel, src, 6);
++        memcpy(dst, pixel + 4, 2);
++        memcpy(dst + 2, pixel + 2, 2);
++        memcpy(dst + 4, pixel, 2);
++    }
++}
++
+ static GpStatus decode_frame_wic(IWICBitmapDecoder *decoder, BOOL force_conversion,
+     UINT active_frame, metadata_reader_func metadata_reader, GpImage **image)
+ {
+@@ -4128,10 +4146,13 @@
+                     wrc.Height = 1;
+                     for (i=0; i<height; i++)
+                     {
++                        BYTE *row = (BYTE *)lockeddata.Scan0 + (INT_PTR)lockeddata.Stride * i;
++
+                         wrc.Y = i;
+                         hr = IWICBitmapSource_CopyPixels(source, &wrc, abs(lockeddata.Stride),
+-                            abs(lockeddata.Stride), (BYTE*)lockeddata.Scan0+lockeddata.Stride*i);
++                            abs(lockeddata.Stride), row);
+                         if (FAILED(hr)) break;
++                        if (gdip_format == PixelFormat48bppRGB) swap_rgb48(row, row, width);
+                     }
+ 
+                     GdipBitmapUnlockBits(bitmap, &lockeddata);
+@@ -4516,8 +4537,7 @@
+         hr = IWICBitmapFrameDecode_GetPixelFormat(frame, &format);
+         if (hr == S_OK)
+         {
+-            if (IsEqualGUID(&format, &GUID_WICPixelFormat8bppGray) ||
+-                IsEqualGUID(&format, &GUID_WICPixelFormat64bppRGBA))
++            if (IsEqualGUID(&format, &GUID_WICPixelFormat8bppGray))
+                 force_conversion = TRUE;
+             else if ((IsEqualGUID(&format, &GUID_WICPixelFormat8bppIndexed) ||
+                       IsEqualGUID(&format, &GUID_WICPixelFormat4bppIndexed) ||
+@@ -5170,6 +5190,32 @@
+     return S_OK;
+ }
+ 
++/* 据 BitmapData::Stride 和 IWICBitmapFrameEncode::WritePixels，
++ * 行距可以为负，逐行交有用字节。先用宽整数核对行宽和最后一行。 */
++static HRESULT write_bitmap_rows(IWICBitmapFrameEncode *frame, const BitmapData *data)
++{
++    ULONGLONG pitch = data->Stride < 0 ? -(LONGLONG)data->Stride : data->Stride;
++    ULONGLONG size = ((ULONGLONG)data->Width * PIXELFORMATBPP(data->PixelFormat) + 7) / 8;
++    HRESULT hr = S_OK;
++    BYTE *rgb = NULL;
++    UINT i;
++
++    if (!size || !data->Height || size > pitch || pitch * (data->Height - 1) + size > INTPTR_MAX)
++        return E_INVALIDARG;
++    if (data->PixelFormat == PixelFormat48bppRGB && !(rgb = malloc(size))) return E_OUTOFMEMORY;
++
++    for (i = 0; i < data->Height; ++i)
++    {
++        BYTE *row = (BYTE *)data->Scan0 + (INT_PTR)i * data->Stride;
++
++        if (rgb) swap_rgb48(rgb, row, data->Width);
++        hr = IWICBitmapFrameEncode_WritePixels(frame, 1, size, size, rgb ? rgb : row);
++        if (FAILED(hr)) break;
++    }
++    free(rgb);
++    return hr;
++}
++
+ static GpStatus encode_frame_wic(IWICBitmapEncoder *encoder, GpImage *image, GDIPCONST EncoderParameters *params)
+ {
+     GpStatus stat;
+@@ -5281,18 +5327,7 @@
+ 
+             if (stat == Ok)
+             {
+-                UINT row_size = (lockeddata.Width * PIXELFORMATBPP(gdipformat) + 7)/8;
+-                BYTE *row;
+-
+-                /* write one row at a time in case stride is negative */
+-                row = lockeddata.Scan0;
+-                for (i=0; i<lockeddata.Height; i++)
+-                {
+-                    hr = IWICBitmapFrameEncode_WritePixels(frameencode, 1, row_size, row_size, row);
+-                    if (FAILED(hr)) break;
+-                    row += lockeddata.Stride;
+-                }
+-
++                hr = write_bitmap_rows(frameencode, &lockeddata);
+                 GdipBitmapUnlockBits(bitmap, &lockeddata);
+             }
+             else

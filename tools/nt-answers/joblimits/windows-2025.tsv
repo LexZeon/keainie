@@ -1,0 +1,21 @@
+Limits/before	1 0
+Limits/memory	1 1 300 67108864 134217728
+Limits/ui	1 1 1
+Limits/rate_5_1d4c	0 1 5 7500
+Limits/rate_5_0	87 1 5 7500
+Limits/rate_5_2711	87 1 5 7500
+Limits/rate_3_9	0 1 3 9
+Limits/rate_3_a	87 1 3 9
+Limits/rate_3_b	87 1 3 9
+Limits/rate_7_3	0 1 7 3
+Limits/rate_11_232803e8	0 1 11 589825000
+Limits/rate_11_3e82328	87 1 11 589825000
+Limits/rate_0_0	0 1 0 0
+Limits/rate_5_1388	0 1 5 5000
+Limits/level0	0 1 0 0
+Limits/link0	0
+Limits/level1	0 1 5 5000
+Limits/link1	0
+Limits/die	1 1 1
+Limits/msg0	1 6 1
+Limits/msg1	2 6 1

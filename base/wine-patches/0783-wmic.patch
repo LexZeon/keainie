@@ -1,0 +1,93 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Windows Commands，B240。微软 WMIC GET /VALUE，按属性逐行输出。
+
+--- a/programs/wmic/main.c
++++ b/programs/wmic/main.c
+@@ -134,7 +134,8 @@
+     UINT i, len = 0;
+     HRESULT hr;
+ 
+-    for (i = 0; i < argc; i++) len += wcslen( argv[i] );
++    /* 属性分在几个参数时，给中间补的逗号留空间。 */
++    for (i = 0; i < argc; i++) len += wcslen( argv[i] ) + 1;
+     if (!(stripped = malloc( (len + 1) * sizeof(*stripped) ))) return E_OUTOFMEMORY;
+     *stripped = 0;
+ 
+@@ -202,6 +203,11 @@
+         len += count * 2 + 2;
+         if (count) len += 2 * (count - 1);
+         out = SysAllocStringLen( NULL, len );
++        if (!out)
++        {
++            SafeArrayUnaccessData( V_ARRAY(v) );
++            goto done;
++        }
+         ptr = out;
+         *ptr++ = '{';
+         for (i = 0; i < count; ++i)
+@@ -241,6 +247,7 @@
+     int len, ret = -1;
+     IWbemClassObject *obj;
+     ULONG count, width = 0;
++    BOOL values = argc > 0 && !wcsicmp( argv[argc - 1], L"/value" );
+     VARIANT v;
+     int i;
+ 
+@@ -270,7 +277,10 @@
+     }
+ 
+     /* Check that this class supports all requested properties. */
+-    hr = process_property_list( obj, argc, argv, &proplist );
++    if (values) argc--;
++    /* 微软 WMIC 的 path ... get /value 示例不列属性，WQL 用 SELECT *。 */
++    if (!argc && values) hr = (proplist = wcsdup( L"*" )) ? S_OK : E_OUTOFMEMORY;
++    else hr = process_property_list( obj, argc, argv, &proplist );
+     IWbemClassObject_Release( obj );
+     if (FAILED(hr))
+     {
+@@ -286,9 +296,11 @@
+     hr = IWbemServices_ExecQuery( services, wql, query, flags, NULL, &result );
+     if (hr != S_OK) goto done;
+ 
++    /* 微软 WMIC GET /VALUE。每个属性单独一行，不用表头和列宽。 */
++    if (values) goto rows;
+     for (;;) /* get column width */
+     {
+-        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
++        if (FAILED(IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count ))) goto done;
+         if (!count) break;
+ 
+         IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
+@@ -306,7 +318,7 @@
+ 
+     /* Header */
+     IEnumWbemClassObject_Reset( result );
+-    IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
++    if (FAILED(IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count ))) goto done;
+     if (count)
+     {
+         IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
+@@ -319,17 +331,19 @@
+         IWbemClassObject_Release( obj );
+     }
+ 
+-    /* Values */
+     IEnumWbemClassObject_Reset( result );
++rows:
+     for (;;)
+     {
+-        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
++        if (FAILED(IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count ))) goto done;
+         if (!count) break;
+         IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
+-        while (IWbemClassObject_Next( obj, 0, NULL, &v, NULL, NULL ) == S_OK)
++        while (IWbemClassObject_Next( obj, 0, &name, &v, NULL, NULL ) == S_OK)
+         {
+             convert_to_bstr( &v );
+-            output_text( V_BSTR( &v ), width );
++            if (values) output_string( L"%s=%s\n", name, V_BSTR(&v) ? V_BSTR(&v) : L"" );
++            else output_text( V_BSTR( &v ), width );
++            SysFreeString( name );
+             VariantClear( &v );
+         }
+         output_newline();

@@ -160,7 +160,7 @@ mac=0
 - `cargo test -p base-nt -p base-pe --no-fail-fast` 在原生和 `--target x86_64-apple-darwin` 各过 982，失败 0，各有 3 个要求指定外部运行时的测试标了忽略。两边没有把这些重复加进 host。
 - base-host 只跑库测试。x86_64 另单跑了手动计时和 400 个线程抢着接手未做完的那一例，后者原文是 `test hive::tests::one_of_many_goes_on_with_what_was_left ... ok`。没有运行整个仓库的全部测试。
 - 为遵守目录、无窗口和沙盒限制，host 过滤了 `net::tests`、`watch::tests`、`peer::tests`、`leaving::tests`、`cocoa::pasteboard`、`adapters::tests`、`calls::system::tests::the_mac_answers_make_sense`、`times::tests::another_process_is_measured_in_the_same_units`。过滤项是未验证，不能说它们都会失败。尤其 `peer::tests::nobody_is_ended_while_someone_stays`、挂起进程和帮手一家子的题需要补验。
-- 这里的 .git 索引只读。第一次尝试三方合并报 `fatal: Unable to create '/private/tmp/claude-501/s/818295191470/scratchpad/ag/cx/a/.git/index.lock': Operation not permitted`。只在工作树里按共同父版本、旧改动、当前版本合并，没有写索引、提交或推送。
+- 这里的 .git 索引只读。第一次尝试三方合并报 `fatal: Unable to create '<草稿夹>/a/.git/index.lock': Operation not permitted`。只在工作树里按共同父版本、旧改动、当前版本合并，没有写索引、提交或推送。
 
 ## 沙盒内外
 

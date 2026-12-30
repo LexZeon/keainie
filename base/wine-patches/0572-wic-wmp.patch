@@ -1,0 +1,464 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 接入 JPEG XR 单帧编码和目录查界
+
+依据和复测见 docs/research/wicleft.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/wmphoto/jxrlib.c b/dlls/wmphoto/jxrlib.c
+--- a/dlls/wmphoto/jxrlib.c
++++ b/dlls/wmphoto/jxrlib.c
+@@ -18,6 +18,7 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#define COBJMACROS
+ #include <stdarg.h>
+ 
+ #include "ntstatus.h"
+@@ -117,7 +118,7 @@
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
+     ULONG count;
+-    if (FAILED(stream_read(This->stream, buf, len, &count)) || count != len)
++    if (len > MAXDWORD || FAILED(stream_read(This->stream, buf, len, &count)) || count != len)
+     {
+         WARN("Failed to read data!\n");
+         return WMP_errFileIO;
+@@ -129,7 +130,7 @@
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
+     ULONG count;
+-    if (FAILED(stream_write(This->stream, buf, len, &count)) || count != len)
++    if (len > MAXDWORD || FAILED(stream_write(This->stream, buf, len, &count)) || count != len)
+     {
+         WARN("Failed to write data!\n");
+         return WMP_errFileIO;
+@@ -159,6 +160,24 @@
+     }
+     *pos = ofs;
+     return WMP_errSuccess;
++}
++
++/* T.832 附录 A：文件头给出首个图像目录的位置，目录项长 12 字节。
++ * 把越界的目录挡在库外，不能让残缺的目录读到图像数据。 */
++static HRESULT check_directory(IStream *stream)
++{
++    ULONGLONG size;
++    DWORD header[2];
++    ULONG got;
++    USHORT count;
++    if (FAILED(stream_getsize(stream, &size))) return S_OK;
++    if (FAILED(stream_read(stream, header, sizeof(header), &got)) || got != sizeof(header) ||
++        header[1] < 8 || (ULONGLONG)header[1] + 6 > size ||
++        FAILED(stream_seek(stream, header[1], STREAM_SEEK_SET, NULL)) ||
++        FAILED(stream_read(stream, &count, sizeof(count), &got)) || got != sizeof(count) ||
++        !count || (ULONGLONG)header[1] + 6 + 12 * count > size)
++        return WINCODEC_ERR_BADIMAGE;
++    return stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+ }
+ 
+ static HRESULT CDECL wmp_decoder_initialize(struct decoder *iface, IStream *stream, struct decoder_stat *st)
+@@ -177,6 +196,7 @@
+     This->stream = stream;
+     if (FAILED(hr = stream_seek(This->stream, 0, STREAM_SEEK_SET, NULL)))
+         return hr;
++    if (FAILED(hr = check_directory(stream))) return hr;
+     if (This->decoder->Initialize(This->decoder, &This->WMPStream_iface))
+     {
+         ERR("Failed to initialize jxrlib decoder!\n");
+@@ -222,6 +242,9 @@
+     }
+ 
+     if (!(This->frame.bpp = pixel_format_get_bpp(&This->frame.pixel_format))) return E_FAIL;
++    /* WIC CopyPixels：内部整帧和调用方的矩形各有自己的行距。 */
++    if (width <= 0 || height <= 0 || !fits_image(width, height, This->frame.bpp, 1) ||
++        count > WIC_METADATA_LIMIT) return WINCODEC_ERR_BADIMAGE;
+     This->frame.width = width;
+     This->frame.height = height;
+     This->frame.dpix = dpix;
+@@ -277,7 +300,7 @@
+         This->frame_stride = (This->frame.width * This->frame.bpp + 7) / 8;
+         if (!(frame_data = calloc(This->frame.height, This->frame_stride)))
+             return E_FAIL;
+-        if (This->decoder->Copy(This->decoder, &pkrect, frame_data, stride))
++        if (This->decoder->Copy(This->decoder, &pkrect, frame_data, This->frame_stride))
+         {
+             ERR("Failed to copy frame data!\n");
+             free(frame_data);
+@@ -317,6 +340,7 @@
+         ERR("Failed to get frame color context size!\n");
+         return E_FAIL;
+     }
++    if (count > WIC_METADATA_LIMIT) return E_OUTOFMEMORY;
+     *datasize = count;
+ 
+     bytes = malloc(count);
+@@ -385,4 +409,297 @@
+     info->clsid = CLSID_WICWmpDecoder;
+ 
+     return S_OK;
++}
++
++/* wic/windows-2025.tsv 的 encoder_wmp、encoder_{ac4ce3cb…} 和 Learn
++ * IWICBitmapFrameEncode：一帧，逐行收齐后交给同一份 JPEG XR 库。 */
++struct wmp_output
++{
++    IWICBitmapEncoder encoder;
++    IWICBitmapFrameEncode frame;
++    LONG refs;
++    struct wmp_decoder io;
++    GUID format;
++    UINT width, height, row, stride;
++    double xdpi, ydpi;
++    BYTE *bits;
++    BOOL created, initialized, writing, finished, committed;
++};
++
++static struct wmp_output *output(IWICBitmapEncoder *iface)
++{
++    return CONTAINING_RECORD(iface, struct wmp_output, encoder);
+ }
++
++static struct wmp_output *frame_output(IWICBitmapFrameEncode *iface)
++{
++    return CONTAINING_RECORD(iface, struct wmp_output, frame);
++}
++
++static ULONG WINAPI output_add(IWICBitmapEncoder *iface)
++{
++    return InterlockedIncrement(&output(iface)->refs);
++}
++
++static ULONG WINAPI output_release(IWICBitmapEncoder *iface)
++{
++    struct wmp_output *o = output(iface);
++    ULONG refs = InterlockedDecrement(&o->refs);
++    if (!refs)
++    {
++        if (o->io.stream) IStream_Release(o->io.stream);
++        free(o->bits);
++        free(o);
++    }
++    return refs;
++}
++
++static HRESULT WINAPI output_query(IWICBitmapEncoder *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IWICBitmapEncoder)) return E_NOINTERFACE;
++    *out = iface;
++    output_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI output_init(IWICBitmapEncoder *iface, IStream *stream, WICBitmapEncoderCacheOption option)
++{
++    struct wmp_output *o = output(iface);
++    if (!stream) return E_INVALIDARG;
++    if (o->io.stream) return WINCODEC_ERR_WRONGSTATE;
++    o->io.stream = stream;
++    IStream_AddRef(stream);
++    return S_OK;
++}
++
++static HRESULT WINAPI output_format(IWICBitmapEncoder *iface, GUID *guid)
++{
++    if (!guid) return E_INVALIDARG;
++    *guid = GUID_ContainerFormatWmp;
++    return S_OK;
++}
++
++static HRESULT WINAPI output_info(IWICBitmapEncoder *iface, IWICBitmapEncoderInfo **info)
++{
++    IWICImagingFactory *factory;
++    IWICComponentInfo *component;
++    HRESULT hr;
++    if (!info) return E_INVALIDARG;
++    hr = create_instance(&CLSID_WICImagingFactory, &IID_IWICImagingFactory, (void **)&factory);
++    if (FAILED(hr)) return hr;
++    hr = IWICImagingFactory_CreateComponentInfo(factory, &CLSID_WICWmpEncoder, &component);
++    if (SUCCEEDED(hr))
++    {
++        hr = IWICComponentInfo_QueryInterface(component, &IID_IWICBitmapEncoderInfo, (void **)info);
++        IWICComponentInfo_Release(component);
++    }
++    IWICImagingFactory_Release(factory);
++    return hr;
++}
++
++static HRESULT WINAPI output_frame(IWICBitmapEncoder *iface, IWICBitmapFrameEncode **frame, IPropertyBag2 **bag)
++{
++    struct wmp_output *o = output(iface);
++    if (!frame) return E_INVALIDARG;
++    if (o->created || !o->io.stream) return WINCODEC_ERR_WRONGSTATE;
++    if (bag)
++    {
++        IWICComponentFactory *factory;
++        HRESULT hr = create_instance(&CLSID_WICImagingFactory, &IID_IWICComponentFactory, (void **)&factory);
++        if (FAILED(hr)) return hr;
++        hr = IWICComponentFactory_CreateEncoderPropertyBag(factory, NULL, 0, bag);
++        IWICComponentFactory_Release(factory);
++        if (FAILED(hr)) return hr;
++    }
++    o->created = TRUE;
++    *frame = &o->frame;
++    output_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI output_commit(IWICBitmapEncoder *iface)
++{
++    struct wmp_output *o = output(iface);
++    if (!o->finished || o->committed) return WINCODEC_ERR_WRONGSTATE;
++    o->committed = TRUE;
++    return S_OK;
++}
++
++static ULONG WINAPI frame_add(IWICBitmapFrameEncode *iface)
++{
++    return output_add(&frame_output(iface)->encoder);
++}
++
++static ULONG WINAPI frame_release(IWICBitmapFrameEncode *iface)
++{
++    return output_release(&frame_output(iface)->encoder);
++}
++
++static HRESULT WINAPI frame_query(IWICBitmapFrameEncode *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IWICBitmapFrameEncode)) return E_NOINTERFACE;
++    *out = iface;
++    frame_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_init(IWICBitmapFrameEncode *iface, IPropertyBag2 *bag)
++{
++    struct wmp_output *o = frame_output(iface);
++    if (o->initialized) return WINCODEC_ERR_WRONGSTATE;
++    o->initialized = TRUE;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_size(IWICBitmapFrameEncode *iface, UINT width, UINT height)
++{
++    struct wmp_output *o = frame_output(iface);
++    if (!o->initialized || o->bits) return WINCODEC_ERR_WRONGSTATE;
++    if (!width || !height || width > 65535 || height > 65535) return E_INVALIDARG;
++    o->width = width;
++    o->height = height;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_dpi(IWICBitmapFrameEncode *iface, double x, double y)
++{
++    struct wmp_output *o = frame_output(iface);
++    if (!o->initialized || o->bits) return WINCODEC_ERR_WRONGSTATE;
++    if (!(x > 0 && x <= 65535 && y > 0 && y <= 65535)) return E_INVALIDARG;
++    o->xdpi = x;
++    o->ydpi = y;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_format(IWICBitmapFrameEncode *iface, GUID *format)
++{
++    struct wmp_output *o = frame_output(iface);
++    if (!format) return E_INVALIDARG;
++    if (!o->initialized || o->bits) return WINCODEC_ERR_WRONGSTATE;
++    if (!IsEqualGUID(format, &GUID_WICPixelFormat8bppGray) && !IsEqualGUID(format, &GUID_WICPixelFormat24bppRGB))
++        *format = GUID_WICPixelFormat24bppBGR;
++    o->format = *format;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_pixels(IWICBitmapFrameEncode *iface, UINT lines, UINT stride, UINT size, BYTE *data)
++{
++    struct wmp_output *o = frame_output(iface);
++    UINT bpp = pixel_format_get_bpp(&o->format), i;
++    if (!o->width || !bpp || o->finished || o->writing) return WINCODEC_ERR_WRONGSTATE;
++    if (!fits_image(o->width, o->height, bpp, 1)) return E_OUTOFMEMORY;
++    o->stride = o->width * (bpp / 8);
++    if (!data || !lines || lines > o->height - o->row || stride < o->stride ||
++        (ULONGLONG)(lines - 1) * stride + o->stride > size) return E_INVALIDARG;
++    if (!o->bits && !(o->bits = malloc(o->stride * o->height))) return E_OUTOFMEMORY;
++    for (i = 0; i < lines; ++i) memcpy(o->bits + o->stride * o->row++, data + stride * i, o->stride);
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_source(IWICBitmapFrameEncode *iface, IWICBitmapSource *src, WICRect *rect)
++{
++    struct wmp_output *o = frame_output(iface);
++    IWICBitmapSource *converted;
++    UINT w, h, stride;
++    GUID fmt;
++    BYTE *bits;
++    HRESULT hr;
++    if (!src) return E_INVALIDARG;
++    if (!o->initialized || o->bits) return WINCODEC_ERR_WRONGSTATE;
++    if (FAILED(hr = IWICBitmapSource_GetSize(src, &w, &h))) return hr;
++    if (rect)
++    {
++        if (rect->X < 0 || rect->Y < 0 || rect->Width <= 0 || rect->Height <= 0 ||
++            (UINT)rect->X + rect->Width > w || (UINT)rect->Y + rect->Height > h) return E_INVALIDARG;
++        w = rect->Width;
++        h = rect->Height;
++    }
++    if (!o->width && FAILED(hr = frame_size(iface, w, h))) return hr;
++    if (o->width != w || o->height != h) return E_INVALIDARG;
++    if (!pixel_format_get_bpp(&o->format))
++    {
++        if (FAILED(hr = IWICBitmapSource_GetPixelFormat(src, &fmt))) return hr;
++        if (FAILED(hr = frame_format(iface, &fmt))) return hr;
++    }
++    stride = w * (pixel_format_get_bpp(&o->format) / 8);
++    if (stride > WIC_DECODE_LIMIT / h) return E_OUTOFMEMORY;
++    if (FAILED(hr = WICConvertBitmapSource(&o->format, src, &converted))) return hr;
++    if ((bits = malloc(stride * h)))
++    {
++        hr = IWICBitmapSource_CopyPixels(converted, rect, stride, stride * h, bits);
++        if (SUCCEEDED(hr)) hr = frame_pixels(iface, h, stride, stride * h, bits);
++        free(bits);
++    }
++    else hr = E_OUTOFMEMORY;
++    IWICBitmapSource_Release(converted);
++    return hr;
++}
++
++static HRESULT WINAPI frame_commit(IWICBitmapFrameEncode *iface)
++{
++    struct wmp_output *o = frame_output(iface);
++    CWMIStrCodecParam params = {0};
++    PKImageEncode *enc;
++    JXR_ERR err;
++    if (!o->bits || o->row != o->height || o->writing || o->finished) return WINCODEC_ERR_WRONGSTATE;
++    if (PKImageEncode_Create_WMP(&enc)) return E_FAIL;
++    o->writing = TRUE;
++    /* ITU-T T.832：无损量化，保留全部色度样点。 */
++    params.uiDefaultQPIndex = 1;
++    params.cfColorFormat = IsEqualGUID(&o->format, &GUID_WICPixelFormat8bppGray) ? Y_ONLY : YUV_444;
++    params.bdBitDepth = BD_LONG;
++    params.bfBitstreamFormat = SPATIAL;
++    params.sbSubband = SB_ALL;
++    err = enc->Initialize(enc, &o->io.WMPStream_iface, &params, sizeof(params));
++    if (!err) err = enc->SetPixelFormat(enc, o->format);
++    if (!err) err = enc->SetSize(enc, o->width, o->height);
++    if (!err) err = enc->SetResolution(enc, o->xdpi, o->ydpi);
++    if (!err) err = enc->WritePixels(enc, o->height, o->bits, o->stride);
++    enc->Release(&enc);
++    o->writing = FALSE;
++    if (err) return E_FAIL;
++    o->finished = TRUE;
++    return S_OK;
++}
++
++static HRESULT WINAPI output_colors(IWICBitmapEncoder *i, UINT n, IWICColorContext **c) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI output_palette(IWICBitmapEncoder *i, IWICPalette *p) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI output_thumb(IWICBitmapEncoder *i, IWICBitmapSource *s) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI output_metadata(IWICBitmapEncoder *i, IWICMetadataQueryWriter **q) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI frame_colors(IWICBitmapFrameEncode *i, UINT n, IWICColorContext **c) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI frame_palette(IWICBitmapFrameEncode *i, IWICPalette *p) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI frame_thumb(IWICBitmapFrameEncode *i, IWICBitmapSource *s) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++static HRESULT WINAPI frame_metadata(IWICBitmapFrameEncode *i, IWICMetadataQueryWriter **q) { return WINCODEC_ERR_UNSUPPORTEDOPERATION; }
++
++static const IWICBitmapEncoderVtbl output_vtbl = {
++    output_query, output_add, output_release, output_init, output_format, output_info, output_colors,
++    output_palette, output_thumb, output_thumb, output_frame, output_commit, output_metadata
++};
++static const IWICBitmapFrameEncodeVtbl frame_vtbl = {
++    frame_query, frame_add, frame_release, frame_init, frame_size, frame_dpi, frame_format, frame_colors,
++    frame_palette, frame_thumb, frame_pixels, frame_source, frame_commit, frame_metadata
++};
++
++HRESULT wmp_encoder_create(REFIID iid, void **out)
++{
++    struct wmp_output *o = calloc(1, sizeof(*o));
++    HRESULT hr;
++    if (!o) return E_OUTOFMEMORY;
++    o->encoder.lpVtbl = &output_vtbl;
++    o->frame.lpVtbl = &frame_vtbl;
++    o->refs = 1;
++    o->xdpi = o->ydpi = 96;
++    o->io.WMPStream_iface.Close = wmp_stream_Close;
++    o->io.WMPStream_iface.EOS = wmp_stream_EOS;
++    o->io.WMPStream_iface.Read = wmp_stream_Read;
++    o->io.WMPStream_iface.Write = wmp_stream_Write;
++    o->io.WMPStream_iface.SetPos = wmp_stream_SetPos;
++    o->io.WMPStream_iface.GetPos = wmp_stream_GetPos;
++    hr = output_query(&o->encoder, iid, out);
++    output_release(&o->encoder);
++    return hr;
++}
+diff --git a/dlls/wmphoto/main.c b/dlls/wmphoto/main.c
+--- a/dlls/wmphoto/main.c
++++ b/dlls/wmphoto/main.c
+@@ -64,9 +64,12 @@
+     return hr;
+ }
+ 
++extern HRESULT wmp_encoder_create(REFIID iid, void **out);
++
+ struct class_factory
+ {
+     IClassFactory IClassFactory_iface;
++    BOOL encode;
+ };
+ 
+ static HRESULT WINAPI wmp_class_factory_QueryInterface(IClassFactory *iface, REFIID iid, void **out)
+@@ -100,6 +103,9 @@
+     *out = NULL;
+     if (outer) return CLASS_E_NOAGGREGATION;
+ 
++    if (CONTAINING_RECORD(iface, struct class_factory, IClassFactory_iface)->encode)
++        return wmp_encoder_create(iid, out);
++
+     hr = wmp_decoder_create(&decoder_info, &decoder);
+ 
+     if (SUCCEEDED(hr))
+@@ -125,6 +131,8 @@
+ 
+ static struct class_factory wmp_class_factory = {{&wmp_class_factory_vtbl}};
+ 
++static struct class_factory wmp_encoder_factory = {{&wmp_class_factory_vtbl}, TRUE};
++
+ HMODULE windowscodecs_module = 0;
+ 
+ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+@@ -149,6 +157,7 @@
+     TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
+ 
+     if (IsEqualGUID(clsid, &CLSID_WICWmpDecoder)) factory = &wmp_class_factory;
++    else if (IsEqualGUID(clsid, &CLSID_WICWmpEncoder)) factory = &wmp_encoder_factory;
+     else
+     {
+         FIXME("%s not implemented.\n", debugstr_guid(clsid));
+diff --git a/dlls/windowscodecs/regsvr.c b/dlls/windowscodecs/regsvr.c
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -1645,6 +1645,11 @@
+     &GUID_WICPixelFormat64bppRGBA,
+     &GUID_WICPixelFormat64bppPRGBA,
+     NULL
++};
++
++/* wic.c info 的 WMPhoto Encoder，只列已接通的像素格式。 */
++static const GUID * const wmp_encode_formats[] = {
++    &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat24bppBGR, &GUID_WICPixelFormat24bppRGB, NULL
+ };
+ 
+ static struct regsvr_encoder const encoder_list[] = {
+@@ -1668,6 +1673,11 @@
+ 	".gif",
+ 	gif_formats
+     },
++    {   &CLSID_WICWmpEncoder,
++        "The Wine Project", "WMPhoto Encoder", "1.0.0.0",
++        &GUID_VendorMicrosoft, &GUID_ContainerFormatWmp,
++        "image/vnd.ms-photo", ".wdp,.jxr", wmp_encode_formats
++    },
+     {   &CLSID_WICJpegEncoder,
+         "The Wine Project",
+         "JPEG Encoder",

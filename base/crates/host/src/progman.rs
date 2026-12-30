@@ -15,6 +15,22 @@ use std::time::{Duration, Instant};
 
 /// 当它的 Mac 进程号用：开机时系统自己用掉的，进程号数到头以后从 100 再来，不会轮到底座的进程
 pub(crate) const MAC: u32 = 22;
+/// nofront.c 的 desktop：桌面窗口由系统的客户服务器运行时子系统持有，和外壳分开。
+/// 号码由底座分配，和外壳一样避开真正的进程、线程。
+pub(crate) const DESKTOP_MAC: u32 = 24;
+pub(crate) const DESKTOP_THREAD: u32 = 0x64;
+pub(crate) const DESKTOP_IMAGE: &str = r"C:\Windows\System32\csrss.exe";
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn system(mac: u32) -> bool {
+    matches!(mac, MAC | DESKTOP_MAC)
+}
+
+pub(crate) fn desktop() -> Listed {
+    let name = DESKTOP_IMAGE.rsplit('\\').next().unwrap_or_default().encode_utf16().collect();
+    Listed { id: id_from_mac(DESKTOP_MAC), parent: 0, name, threads: vec![DESKTOP_THREAD.into()] }
+}
+
 /// 它的线程号，在发给线程的（从 0x80000 起）以外
 pub(crate) const THREAD: u32 = 0x5c;
 /// 开它的（userinit.exe）早走了：有这个号、没有这个进程
@@ -48,6 +64,7 @@ fn area() -> Rect {
 pub(crate) fn card() -> Card {
     let all = area();
     Card {
+        scale: base_nt::metrics::process_scale(),
         hwnd: base_nt::window::SHELL,
         thread: THREAD,
         style: STYLE,

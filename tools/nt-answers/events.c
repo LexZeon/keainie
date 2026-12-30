@@ -11,7 +11,7 @@
 
 static HWND top, kid, other, far_top;
 static char logs[8000];
-static int used, hooks_seen;
+static int used, hooks_seen, show_order;
 static DWORD me;
 static HWINEVENTHOOK last_hook;
 static DWORD last_time;
@@ -66,6 +66,12 @@ static void step(const char *name)
 {
     pump();
     printf(" %s:%s", name, used ? logs : " -");
+    /* Events/top_state 的 hide、gone。用 GetWindow 看两窗前后，用 GetWindowLongW 查置顶位。 */
+    if (show_order && IsWindow(other)) {
+        HWND above = GetWindow(other, GW_HWNDPREV);
+        while (above && above != top) above = GetWindow(above, GW_HWNDPREV);
+        printf(" [%s%s]", above ? "to" : "ot", GetWindowLongW(other, GWL_EXSTYLE) & WS_EX_TOPMOST ? "+" : "");
+    }
     used = 0, logs[0] = 0;
 }
 static HWND make(DWORD ex, const WCHAR *class, const WCHAR *name, DWORD style, int x, int y, int cx, int cy, HWND parent)
@@ -132,6 +138,11 @@ static void windows(void)
     DestroyWindow(other);
     step("gone");
     other = NULL;
+    if (show_order) {
+        puts("");
+        UnhookWinEvent(h);
+        return;
+    }
     printf("\nEvents/kid\t");
     SetForegroundWindow(top);
     SetFocus(top);
@@ -211,12 +222,24 @@ static HWND control(const WCHAR *class, DWORD style)
     step("focus");
     return w;
 }
-static void controls(void)
+/* 另可单跑这一行，逐项对真机 Events/edit，不让别的组补上漏报的分。 */
+static void edit_events(void)
 {
-    HWINEVENTHOOK h = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
-    HMENU menu, sub;
-    pump();
-    used = 0, logs[0] = 0;
+    printf("Events/edit\t");
+    kid = control(L"Edit", 0);
+    SendMessageW(kid, WM_SETTEXT, 0, (LPARAM)L"abc");
+    step("text");
+    SendMessageW(kid, WM_CHAR, 'x', 0);
+    step("char");
+    SendMessageW(kid, EM_SETSEL, 0, 2);
+    step("select");
+    DestroyWindow(kid);
+    step("gone");
+    kid = NULL;
+}
+
+static void button_events(void)
+{
     printf("Events/button\t");
     other = NULL;
     kid = control(L"Button", BS_AUTOCHECKBOX);
@@ -230,6 +253,15 @@ static void controls(void)
     step("push");
     DestroyWindow(kid);
     step("gone");
+}
+
+static void controls(void)
+{
+    HWINEVENTHOOK h = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+    HMENU menu, sub;
+    pump();
+    used = 0, logs[0] = 0;
+    button_events();
     printf("\nEvents/listbox\t");
     kid = control(L"ListBox", LBS_NOTIFY);
     SendMessageW(kid, LB_ADDSTRING, 0, (LPARAM)L"a");
@@ -242,17 +274,8 @@ static void controls(void)
     step("delete");
     DestroyWindow(kid);
     step("gone");
-    printf("\nEvents/edit\t");
-    kid = control(L"Edit", 0);
-    SendMessageW(kid, WM_SETTEXT, 0, (LPARAM)L"abc");
-    step("text");
-    SendMessageW(kid, WM_CHAR, 'x', 0);
-    step("char");
-    SendMessageW(kid, EM_SETSEL, 0, 2);
-    step("select");
-    DestroyWindow(kid);
-    step("gone");
-    kid = NULL;
+    printf("\n");
+    edit_events();
     printf("\nEvents/menubar\t");
     menu = CreateMenu(), sub = CreatePopupMenu();
     AppendMenuW(sub, MF_STRING, 7, L"one");
@@ -281,11 +304,24 @@ static INT_PTR CALLBACK box(HWND w, UINT m, WPARAM a, LPARAM b)
     if (m == WM_USER + 8) { EndDialog(w, 3); return TRUE; }
     return FALSE;
 }
+static void loop_menu(void)
+{
+    HMENU menu;
+    printf("Events/loop_menu\t");
+    menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 7, L"one");
+    AppendMenuW(menu, MF_STRING, 8, L"two");
+    PostMessageW(top, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageW(top, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageW(top, WM_KEYDOWN, VK_ESCAPE, 0);
+    TrackPopupMenu(menu, 0, 200, 200, 0, top, NULL);
+    step("popup");
+    DestroyMenu(menu);
+}
 static void loops(void)
 {
     static const struct { DLGTEMPLATE t; WORD menu, class, title; } plain = { { WS_POPUP | WS_CAPTION | WS_VISIBLE, 0, 0, 10, 10, 60, 40 }, 0, 0, 0 };
     HWINEVENTHOOK h = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
-    HMENU menu;
     pump();
     used = 0, logs[0] = 0;
     printf("Events/tree\t");
@@ -302,16 +338,8 @@ static void loops(void)
     DestroyWindow(other);
     step("destroy");
     other = far_top = NULL;
-    printf("\nEvents/loop_menu\t");
-    menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 7, L"one");
-    AppendMenuW(menu, MF_STRING, 8, L"two");
-    PostMessageW(top, WM_KEYDOWN, VK_DOWN, 0);
-    PostMessageW(top, WM_KEYDOWN, VK_DOWN, 0);
-    PostMessageW(top, WM_KEYDOWN, VK_ESCAPE, 0);
-    TrackPopupMenu(menu, 0, 200, 200, 0, top, NULL);
-    step("popup");
-    DestroyMenu(menu);
+    printf("\n");
+    loop_menu();
     printf("\nEvents/loop_move\t");
     PostMessageW(top, WM_KEYDOWN, VK_RIGHT, 0);
     PostMessageW(top, WM_KEYDOWN, VK_RETURN, 0);
@@ -682,6 +710,50 @@ int main(int c, char **v)
     top = make(0, CLASS, L"t", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 300, 200, NULL);
     SetForegroundWindow(top);
     pump();
+    if (c == 2 && !strcmp(v[1], "order")) {
+        show_order = 1;
+        windows();
+        return 0;
+    }
+    /* 单跑 Events/button，核对从建窗到销毁的整行。 */
+    if (c == 2 && !strcmp(v[1], "button")) {
+        HWINEVENTHOOK hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+        if (!hook) return 1;
+        button_events();
+        puts("");
+        return !UnhookWinEvent(hook);
+    }
+    /* 单跑菜单，不起子进程。按两份 Events/loop_menu 原卷核对整条事件序列。 */
+    if (c == 2 && !strcmp(v[1], "menu")) {
+        HWINEVENTHOOK hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+        if (!hook) return 1;
+        loop_menu();
+        puts("");
+        return !UnhookWinEvent(hook);
+    }
+    /* 单跑 Events/errors，末项是撤掉所有订阅后查名称变化。 */
+    if (c == 2 && !strcmp(v[1], "errors"))
+    {
+        errors();
+        return 0;
+    }
+    if (c == 2 && !strcmp(v[1], "edit"))
+    {
+        HWINEVENTHOOK hook;
+        /* 原卷 Events/kid 留在线程里的位置（Window/mo_caret）。从原点起步就少一次移动。 */
+        if (!CreateCaret(top, NULL, 1, 10) || !SetCaretPos(5, 3) || !DestroyCaret()) return 1;
+        hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, event, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+        if (!hook) return 1;
+        edit_events();
+        printf("\n");
+        return !UnhookWinEvent(hook);
+    }
+    /* 单跑本进程撤订和代报，和两种位数原卷的末六条同进程答案对照。 */
+    if (c == 2 && !strcmp(v[1], "notify"))
+    {
+        inside();
+        return 0;
+    }
     windows();
     controls();
     loops();
@@ -689,7 +761,7 @@ int main(int c, char **v)
     errors();
     in_context();
     inside();
-    elsewhere();
+    if (c != 2 || strcmp(v[1], "local")) elsewhere();
     fflush(stdout);
     return 0;
 }

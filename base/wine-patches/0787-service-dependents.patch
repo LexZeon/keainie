@@ -1,0 +1,315 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+依据与范围见 docs/research/service-dependents.md（B207）。
+
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -1315,4 +1315,64 @@
+ }
+
++/* svcctl.idl 的 enum_service_status 用两个 32 位偏移。按调用方的指针宽度
++ * 另算 ENUM_SERVICE_STATUSW 的大小，先检查整批名字，再写调用方的缓冲区。 */
++static DWORD unpack_dependents(const BYTE *buf, DWORD length, DWORD count, ENUM_SERVICE_STATUSW *out,
++                               DWORD size, DWORD *needed, DWORD *returned)
++{
++    const struct enum_service_status *rows = (const struct enum_service_status *)buf;
++    DWORD start, end, i, bytes;
++    WCHAR *names;
++
++    if (count > length / sizeof(*rows)) return ERROR_INVALID_DATA;
++    start = end = count * sizeof(*rows);
++    for (i = 0; i < count; i++)
++    {
++        DWORD field;
++        for (field = 0; field < 2; field++)
++        {
++            DWORD offset = field ? rows[i].display_name : rows[i].service_name;
++            if (offset != end) return ERROR_INVALID_DATA;
++            do
++            {
++                if (length - end < sizeof(WCHAR)) return ERROR_INVALID_DATA;
++                end += sizeof(WCHAR);
++            } while (((const WCHAR *)buf)[end / sizeof(WCHAR) - 1]);
++        }
++    }
++    bytes = count * sizeof(*out) + end - start;
++    if (bytes > size)
++    {
++        *needed = bytes;
++        return ERROR_MORE_DATA;
++    }
++    if (!count) return ERROR_SUCCESS;
++    names = (WCHAR *)(out + count);
++    memcpy(names, buf + start, end - start);
++    for (i = 0; i < count; i++)
++    {
++        out[i].lpServiceName = names + (rows[i].service_name - start) / sizeof(WCHAR);
++        out[i].lpDisplayName = names + (rows[i].display_name - start) / sizeof(WCHAR);
++        out[i].ServiceStatus = rows[i].service_status;
++    }
++    *returned = count;
++    return ERROR_SUCCESS;
++}
++
++static DWORD query_dependents(SC_HANDLE service, DWORD state, BYTE *buf, DWORD length,
++                              DWORD *needed, DWORD *count)
++{
++    DWORD err;
++    __TRY
++    {
++        err = svcctl_EnumDependentServicesW(service, state, buf, length, needed, count);
++    }
++    __EXCEPT(rpc_filter)
++    {
++        err = map_exception_code(GetExceptionCode());
++    }
++    __ENDTRY
++    return err;
++}
++
+ /******************************************************************************
+  *     EnumDependentServicesW   (sechost.@)
+@@ -1322,9 +1382,29 @@
+                                     LPDWORD pcbBytesNeeded, LPDWORD lpServicesReturned )
+ {
+-    FIXME("%p 0x%08lx %p 0x%08lx %p %p - stub\n", hService, dwServiceState,
+-          lpServices, cbBufSize, pcbBytesNeeded, lpServicesReturned);
+-
+-    *lpServicesReturned = 0;
+-    return TRUE;
++    BYTE *buf;
++    DWORD err, length = 4096, needed, count;
++
++    if (!hService) return set_error(ERROR_INVALID_HANDLE);
++    if (!pcbBytesNeeded || !lpServicesReturned || (!lpServices && cbBufSize)) return set_error(ERROR_INVALID_ADDRESS);
++    *pcbBytesNeeded = *lpServicesReturned = 0;
++    /* 微软 EnumDependentServicesW。先取一次完整快照，短答也按本机布局算。
++     * 公开缓冲上限 64 KiB，内部还要容纳 ANSI 入口转码前的宽名。 */
++    for (;;)
++    {
++        if (!(buf = malloc(length))) return set_error(ERROR_OUTOFMEMORY);
++        err = query_dependents(hService, dwServiceState, buf, length, &needed, &count);
++        if (err != ERROR_MORE_DATA) break;
++        free(buf);
++        if (needed <= length || needed > 131072)
++        {
++            *pcbBytesNeeded = needed;
++            return set_error(ERROR_MORE_DATA);
++        }
++        length = max(needed, length * 2);
++        if (length > 131072) length = 131072;
++    }
++    if (!err) err = unpack_dependents(buf, length, count, lpServices, cbBufSize, pcbBytesNeeded, lpServicesReturned);
++    free(buf);
++    return set_error(err);
+ }
+
+--- a/dlls/advapi32/service.c
++++ b/dlls/advapi32/service.c
+@@ -418,8 +418,60 @@
+         LPDWORD pcbBytesNeeded, LPDWORD lpServicesReturned )
+ {
+-    FIXME("%p 0x%08lx %p 0x%08lx %p %p - stub\n", hService, dwServiceState,
+-          lpServices, cbBufSize, pcbBytesNeeded, lpServicesReturned);
+-
+-    *lpServicesReturned = 0;
+-    return TRUE;
+-}
++    ENUM_SERVICE_STATUSW *wide;
++    DWORD count, needed, i, bytes, err = ERROR_SUCCESS;
++    char *p;
++
++    /* 微软 EnumDependentServicesA、WideCharToMultiByte。宽版取同一批状态，
++     * 按当前代码页逐个计入终止符，不能把宽版的所需字节数直接减半。 */
++    if (!hService) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
++    if (!pcbBytesNeeded || !lpServicesReturned || (!lpServices && cbBufSize))
++    {
++        SetLastError(ERROR_INVALID_ADDRESS);
++        return FALSE;
++    }
++    *pcbBytesNeeded = *lpServicesReturned = 0;
++    if (!(wide = malloc(131072))) { SetLastError(ERROR_OUTOFMEMORY); return FALSE; }
++    if (!EnumDependentServicesW(hService, dwServiceState, wide, 131072, &needed, &count))
++    {
++        err = GetLastError();
++        if (err == ERROR_MORE_DATA) *pcbBytesNeeded = needed;
++        goto done;
++    }
++
++    bytes = count * sizeof(*lpServices);
++    for (i = 0; i < count; i++)
++    {
++        int n = WideCharToMultiByte(CP_ACP, 0, wide[i].lpServiceName, -1, NULL, 0, NULL, NULL);
++        int d = WideCharToMultiByte(CP_ACP, 0, wide[i].lpDisplayName, -1, NULL, 0, NULL, NULL);
++        if (!n || !d) { err = GetLastError(); goto done; }
++        bytes += n + d;
++    }
++    if (bytes > cbBufSize)
++    {
++        *pcbBytesNeeded = bytes;
++        err = ERROR_MORE_DATA;
++        goto done;
++    }
++    if (!count) goto done;
++    p = (char *)(lpServices + count);
++    bytes -= count * sizeof(*lpServices);
++    for (i = 0; i < count; i++)
++    {
++        int n = WideCharToMultiByte(CP_ACP, 0, wide[i].lpServiceName, -1, p, bytes, NULL, NULL);
++        if (!n) { err = GetLastError(); goto done; }
++        lpServices[i].lpServiceName = p;
++        p += n;
++        bytes -= n;
++        n = WideCharToMultiByte(CP_ACP, 0, wide[i].lpDisplayName, -1, p, bytes, NULL, NULL);
++        if (!n) { err = GetLastError(); goto done; }
++        lpServices[i].lpDisplayName = p;
++        p += n;
++        bytes -= n;
++        lpServices[i].ServiceStatus = wide[i].ServiceStatus;
++    }
++    *lpServicesReturned = count;
++done:
++    free(wide);
++    if (err) SetLastError(err);
++    return !err;
++}
+--- a/programs/services/rpc.c
++++ b/programs/services/rpc.c
+@@ -1412,4 +1412,14 @@
+ }
+
++/* 微软 EnumDependentServicesW、Service Dependencies。按 DependOnService 的名字
++ * 查直接依赖，与 ControlService 拒停用同一条件。组不是服务名。 */
++static BOOL depends_on(const struct service_entry *entry, const WCHAR *name)
++{
++    const WCHAR *p;
++    for (p = entry->dependOnServices; p && *p; p += wcslen(p) + 1)
++        if (!wcsicmp(p, name)) return TRUE;
++    return FALSE;
++}
++
+ DWORD __cdecl svcctl_ControlService(
+     SC_RPC_HANDLE hService,
+@@ -1483,12 +1493,9 @@
+         LIST_FOR_EACH_ENTRY(other, &service->service_entry->db->services, struct service_entry, entry)
+         {
+-            const WCHAR *p;
+-            if (other->status.dwCurrentState == SERVICE_STOPPED) continue;
+-            for (p = other->dependOnServices; p && *p; p += wcslen(p) + 1)
+-                if (!wcsicmp(p, service->service_entry->name))
+-                {
+-                    service_unlock(service->service_entry);
+-                    return ERROR_DEPENDENT_SERVICES_RUNNING;
+-                }
++            if (other->status.dwCurrentState != SERVICE_STOPPED && depends_on(other, service->service_entry->name))
++            {
++                service_unlock(service->service_entry);
++                return ERROR_DEPENDENT_SERVICES_RUNNING;
++            }
+         }
+     }
+@@ -2078,4 +2085,85 @@
+ }
+
++/* EnumDependentServicesW 要求按启动的逆序返回。直接依赖项之间也可能
++ * 互有先后。显式栈先列出依赖当前项的服务，退栈时再按状态筛选。 */
++struct dependent
++{
++    struct service_entry *entry;
++    DWORD next, parent;
++    BOOL visiting, done;
++};
++
++static DWORD pack_dependents(struct service_entry *root, DWORD state, BYTE *buffer, DWORD size,
++                             DWORD *needed, DWORD *returned)
++{
++    struct enum_service_status *rows = (struct enum_service_status *)buffer;
++    struct service_entry *entry;
++    struct dependent *items;
++    DWORD n = 0, i = 0, start, top, offset = 0, count = 0, err = ERROR_SUCCESS;
++    ULONGLONG total = 0;
++
++    LIST_FOR_EACH_ENTRY(entry, &root->db->services, struct service_entry, entry)
++    {
++        if (entry == root || !depends_on(entry, root->name)) continue;
++        n++;
++        if (!map_state(entry->status.dwCurrentState, state)) continue;
++        total += sizeof(*rows) + (wcslen(entry->name) + wcslen(get_display_name(entry)) + 2) * sizeof(WCHAR);
++        offset += sizeof(*rows);
++    }
++    if (!total) return ERROR_SUCCESS;
++    if (total > MAXDWORD) return ERROR_ARITHMETIC_OVERFLOW;
++    if (total > size)
++    {
++        *needed = total;
++        return ERROR_MORE_DATA;
++    }
++
++    if (!(items = calloc(n, sizeof(*items)))) return ERROR_OUTOFMEMORY;
++    LIST_FOR_EACH_ENTRY(entry, &root->db->services, struct service_entry, entry)
++        if (entry != root && depends_on(entry, root->name)) items[i++].entry = entry;
++
++    for (start = 0; start < n; start++)
++    {
++        if (items[start].done) continue;
++        top = start;
++        items[top].visiting = TRUE;
++        for (;;)
++        {
++            struct dependent *item = &items[top];
++            entry = item->entry;
++            if (item->next < n)
++            {
++                i = item->next++;
++                if (items[i].done || !depends_on(items[i].entry, entry->name)) continue;
++                if (items[i].visiting) { err = ERROR_CIRCULAR_DEPENDENCY; goto done; }
++                items[i].parent = top;
++                items[i].visiting = TRUE;
++                top = i;
++                continue;
++            }
++            item->done = TRUE;
++            if (map_state(entry->status.dwCurrentState, state))
++            {
++                const WCHAR *display = get_display_name(entry);
++                DWORD bytes = (wcslen(entry->name) + 1) * sizeof(WCHAR);
++                rows[count].service_status = entry->status;
++                rows[count].service_name = offset;
++                memcpy(buffer + offset, entry->name, bytes);
++                offset += bytes;
++                bytes = (wcslen(display) + 1) * sizeof(WCHAR);
++                rows[count++].display_name = offset;
++                memcpy(buffer + offset, display, bytes);
++                offset += bytes;
++            }
++            if (top == start) break;
++            top = item->parent;
++        }
++    }
++    *returned = count;
++done:
++    free(items);
++    return err;
++}
++
+ DWORD __cdecl svcctl_EnumDependentServicesW(
+     SC_RPC_HANDLE service,
+@@ -2086,7 +2174,17 @@
+     DWORD *services_ret)
+ {
+-    WINE_FIXME("\n");
+-    return ERROR_CALL_NOT_IMPLEMENTED;
++    struct sc_service_handle *handle;
++    DWORD err;
++
++    /* svcctl.idl 的 out 数组整块回传，未用的尾部也须清零。 */
++    if (buf_size) memset(services, 0, buf_size);
++    *needed_size = *services_ret = 0;
++    if (!state || (state & ~SERVICE_STATE_ALL)) return ERROR_INVALID_PARAMETER;
++    if ((err = validate_service_handle(service, SERVICE_ENUMERATE_DEPENDENTS, &handle))) return err;
++    service_lock(handle->service_entry);
++    err = pack_dependents(handle->service_entry, state, services, buf_size, needed_size, services_ret);
++    service_unlock(handle->service_entry);
++    return err;
+ }
+
+ DWORD __cdecl svcctl_QueryServiceLockStatusW(

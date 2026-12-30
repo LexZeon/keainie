@@ -1,0 +1,281 @@
+Subject: [PATCH] 从显示属性枚举标记串的各段和对应的原子
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -73,6 +73,7 @@
+     DWORD epoch;
+     HWND target;
+     HIMC himc;
++    ITfProperty attribute;
+     ITfCompositionView mark_view;
+     LONG mark_start, mark_end;
+
+@@ -468,12 +469,19 @@
+     return S_OK;
+ }
+
++static const ITfPropertyVtbl attribute_methods;
++
+ static HRESULT WINAPI Context_GetProperty (ITfContext *iface,
+         REFGUID guidProp, ITfProperty **ppProp)
+ {
+     Context *This = impl_from_ITfContext(iface);
+-    FIXME("STUB:(%p)\n",This);
+-    return E_NOTIMPL;
++    if (!ppProp || !guidProp) return E_POINTER;
++    *ppProp = NULL;
++    if (!IsEqualGUID(guidProp,&GUID_PROP_ATTRIBUTE)) return E_NOTIMPL;
++    This->attribute.lpVtbl = &attribute_methods;
++    *ppProp = &This->attribute;
++    ITfContext_AddRef(iface);
++    return S_OK;
+ }
+
+ static HRESULT WINAPI Context_GetAppProperty (ITfContext *iface,
+@@ -1000,6 +1008,244 @@
+     return NULL;
+ }
+
++/* 微软「ITfContext::GetProperty」「ITfReadOnlyProperty::EnumRanges」「GetValue」。
++ * 属性随上下文变化，枚举器只保存当时的 ACP 区间，不能借用异步队列的内存。 */
++struct spans
++{
++    IEnumTfRanges iface;
++    LONG refs;
++    ITfContext *context;
++    ULONG index, count;
++    struct { LONG start, end; } ranges[];
++};
++
++static ULONG WINAPI spans_add(IEnumTfRanges *iface)
++{
++    return InterlockedIncrement(&((struct spans *)iface)->refs);
++}
++
++static ULONG WINAPI spans_release(IEnumTfRanges *iface)
++{
++    struct spans *s = (struct spans *)iface;
++    ULONG n = InterlockedDecrement(&s->refs);
++    if (!n)
++    {
++        ITfContext_Release(s->context);
++        free(s);
++    }
++    return n;
++}
++
++static HRESULT WINAPI spans_query(IEnumTfRanges *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IEnumTfRanges)) return E_NOINTERFACE;
++    *out = iface;
++    spans_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI spans_clone(IEnumTfRanges *iface, IEnumTfRanges **out)
++{
++    struct spans *s = (struct spans *)iface, *copy;
++    SIZE_T bytes = sizeof(*s) + s->count * sizeof(*s->ranges);
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(copy = malloc(bytes))) return E_OUTOFMEMORY;
++    memcpy(copy,s,bytes);
++    copy->refs = 1;
++    ITfContext_AddRef(s->context);
++    *out = &copy->iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI spans_next(IEnumTfRanges *iface, ULONG count, ITfRange **out, ULONG *got)
++{
++    struct spans *s = (struct spans *)iface;
++    ULONG n = 0;
++    if (!out || (!got && count != 1)) return E_INVALIDARG;
++    if (got) *got = 0;
++    while (n < count && s->index < s->count)
++    {
++        HRESULT hr = Range_Constructor(s->context,s->ranges[s->index].start,s->ranges[s->index].end,out+n);
++        if (FAILED(hr))
++        {
++            s->index -= n;
++            while (n) ITfRange_Release(out[--n]);
++            return hr;
++        }
++        n++;
++        s->index++;
++    }
++    if (got) *got = n;
++    return n == count ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI spans_reset(IEnumTfRanges *iface)
++{
++    ((struct spans *)iface)->index = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI spans_skip(IEnumTfRanges *iface, ULONG count)
++{
++    struct spans *s = (struct spans *)iface;
++    ULONG n = min(count,s->count - s->index);
++    s->index += n;
++    return n == count ? S_OK : S_FALSE;
++}
++
++static const IEnumTfRangesVtbl spans_methods =
++{
++    spans_query, spans_add, spans_release, spans_clone, spans_next, spans_reset, spans_skip
++};
++
++static struct spans *new_spans(Context *ctx, ULONG cap)
++{
++    struct spans *s = calloc(1,sizeof(*s) + cap * sizeof(*s->ranges));
++    if (!s) return NULL;
++    s->iface.lpVtbl = &spans_methods;
++    s->refs = 1;
++    s->context = &ctx->ITfContext_iface;
++    ITfContext_AddRef(s->context);
++    return s;
++}
++
++static Context *property_context(ITfProperty *iface)
++{
++    return CONTAINING_RECORD(iface,Context,attribute);
++}
++
++static ULONG WINAPI prop_add(ITfProperty *iface)
++{
++    return ITfContext_AddRef(&property_context(iface)->ITfContext_iface);
++}
++
++static ULONG WINAPI prop_release(ITfProperty *iface)
++{
++    return ITfContext_Release(&property_context(iface)->ITfContext_iface);
++}
++
++static HRESULT WINAPI prop_query(ITfProperty *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ITfReadOnlyProperty) &&
++        !IsEqualIID(iid,&IID_ITfProperty)) return E_NOINTERFACE;
++    *out = iface;
++    prop_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI prop_type(ITfProperty *iface, GUID *out)
++{
++    if (!out) return E_POINTER;
++    *out = GUID_PROP_ATTRIBUTE;
++    return S_OK;
++}
++
++static HRESULT prop_extent(Context *ctx, TfEditCookie ec, ITfRange *range, LONG *a, LONG *b)
++{
++    ITfRangeACP *acp;
++    ITfContext *owner = NULL;
++    LONG n;
++    EditCookie *cookie;
++    HRESULT hr;
++    if (!ctx->connected) return TF_E_DISCONNECTED;
++    if (get_Cookie_magic(ec) != COOKIE_MAGIC_EDITCOOKIE ||
++        !(cookie = get_Cookie_data(ec)) || cookie->pOwningContext != ctx) return TF_E_NOLOCK;
++    *a = 0;
++    *b = MAXLONG;
++    if (!range) return S_OK;
++    if (FAILED(ITfRange_GetContext(range,&owner)) || !owner) return E_INVALIDARG;
++    ITfContext_Release(owner);
++    if (owner != &ctx->ITfContext_iface ||
++        FAILED(ITfRange_QueryInterface(range,&IID_ITfRangeACP,(void **)&acp))) return E_INVALIDARG;
++    hr = ITfRangeACP_GetExtent(acp,a,&n);
++    ITfRangeACP_Release(acp);
++    if (FAILED(hr) || *a < 0 || n < 0 || n > MAXLONG - *a) return E_INVALIDARG;
++    *b = *a + n;
++    return S_OK;
++}
++
++static HRESULT WINAPI prop_enum(ITfProperty *iface, TfEditCookie ec, IEnumTfRanges **out, ITfRange *limit)
++{
++    Context *ctx = property_context(iface);
++    struct mac_edit *e;
++    struct spans *s;
++    LONG a,b;
++    DWORD i;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (FAILED(hr = prop_extent(ctx,ec,limit,&a,&b))) return hr;
++    e = ctx->marked;
++    if (!(s = new_spans(ctx,e ? e->clauses : 0))) return E_OUTOFMEMORY;
++    for (i = 0; e && i < e->clauses; i++)
++    {
++        LONG start = ctx->mark_start + (LONG)e->bounds[i];
++        LONG end = ctx->mark_start + (LONG)e->bounds[i+1];
++        if (max(start,a) >= min(end,b)) continue;
++        s->ranges[s->count].start = max(start,a);
++        s->ranges[s->count++].end = min(end,b);
++    }
++    *out = &s->iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI prop_value(ITfProperty *iface, TfEditCookie ec, ITfRange *range, VARIANT *out)
++{
++    Context *ctx = property_context(iface);
++    TfGuidAtom atom;
++    HRESULT hr;
++    LONG a,b;
++    if (!out || !range) return E_INVALIDARG;
++    VariantInit(out);
++    if (FAILED(hr = prop_extent(ctx,ec,range,&a,&b))) return hr;
++    if (!ctx->marked || a < ctx->mark_start || a >= ctx->mark_end || b > ctx->mark_end ||
++        a - ctx->mark_start >= ctx->marked->length) return S_FALSE;
++    if (FAILED(hr = mark_atom(ctx->marked->attrs[a-ctx->mark_start],&atom))) return hr;
++    V_VT(out) = VT_I4;
++    V_I4(out) = atom;
++    return S_OK;
++}
++
++static HRESULT WINAPI prop_context(ITfProperty *iface, ITfContext **out)
++{
++    if (!out) return E_POINTER;
++    *out = &property_context(iface)->ITfContext_iface;
++    prop_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI prop_find(ITfProperty *iface, TfEditCookie ec, ITfRange *r, ITfRange **out, TfAnchor anchor)
++{
++    if (out) *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI prop_store(ITfProperty *iface, TfEditCookie ec, ITfRange *r, ITfPropertyStore *store)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI prop_set(ITfProperty *iface, TfEditCookie ec, ITfRange *r, const VARIANT *value)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI prop_clear(ITfProperty *iface, TfEditCookie ec, ITfRange *r)
++{
++    return E_NOTIMPL;
++}
++
++static const ITfPropertyVtbl attribute_methods =
++{
++    prop_query, prop_add, prop_release, prop_type, prop_enum, prop_value, prop_context,
++    prop_find, prop_store, prop_set, prop_clear
++};
++
+ static ITfContext *focused_context(void)
+ {
+     ITfThreadMgr *mgr = NULL;

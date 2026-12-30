@@ -21,7 +21,7 @@ impl Region {
     /// 申请清零、能读能写的内存，起点按 64 KB 对齐。
     pub(crate) fn new(size: usize) -> Result<Region, Error> {
         // mmap 只保证按页对齐：多要一些，再把两头还回去
-        let total = size.checked_add(ALLOCATION_GRANULARITY).ok_or(Error::Unsupported("这么大的映像"))?;
+        let total = size.checked_add(ALLOCATION_GRANULARITY).ok_or(Error::Unsupported("base.large"))?;
         // 安全：不指定地址，系统挑没人用的
         let raw = unsafe {
             libc::mmap(
@@ -76,7 +76,7 @@ pub struct Module<'a> {
 impl<'a> Module<'a> {
     /// 把 64 位映像放进内存，改好重定位，按节设好权限。不执行入口。要从别的 dll 导入东西的先拒绝。
     pub fn map(file: &'a [u8]) -> Result<Module<'a>, Error> {
-        Module::map_with(file, |_| Err(Error::Unsupported("要从别的 dll 导入东西的映像")))
+        Module::map_with(file, |_| Err(Error::Unsupported("base.dependencies")))
     }
 
     /// 同上，要导入的每个东西用 `find` 找地址。
@@ -86,7 +86,7 @@ impl<'a> Module<'a> {
     ) -> Result<Module<'a>, Error> {
         let image = Image::parse(file)?;
         if image.machine != MACHINE_AMD64 || !image.is_64 {
-            return Err(Error::Unsupported("64 位以外的映像"));
+            return Err(Error::Unsupported("base.bits"));
         }
         let region = Region::new(image.size_of_image as usize)?;
         // 安全：刚申请的内存，大小对得上，还没有别人知道它的地址
@@ -99,7 +99,7 @@ impl<'a> Module<'a> {
         region.protect(0, region.size, libc::PROT_READ)?;
         for s in &image.sections {
             let access = match (s.readable(), s.writable(), s.executable()) {
-                (_, true, true) => return Err(Error::Unsupported("又能写又能执行的节")),
+                (_, true, true) => return Err(Error::Unsupported("base.permissions")),
                 (_, true, false) => libc::PROT_READ | libc::PROT_WRITE,
                 (_, false, true) => libc::PROT_READ | libc::PROT_EXEC,
                 (true, false, false) => libc::PROT_READ,
@@ -124,7 +124,7 @@ impl<'a> Module<'a> {
         match self.image.export(self.memory()?, name)? {
             None => Ok(None),
             Some(Export::Rva(rva)) => Ok(self.at(rva)),
-            Some(Export::Forward(_)) => Err(Error::Unsupported("转给别的 dll 的导出")),
+            Some(Export::Forward(_)) => Err(Error::Unsupported("base.forward")),
         }
     }
 
@@ -137,7 +137,7 @@ impl<'a> Module<'a> {
     fn memory(&self) -> Result<&[u8], Error> {
         // 有哪一节不让读，碰到就是整个进程崩掉，所以先拒绝
         if self.image.sections.iter().any(|s| !(s.readable() || s.writable() || s.executable())) {
-            return Err(Error::Unsupported("有不可读的节的映像"));
+            return Err(Error::Unsupported("base.unreadable"));
         }
         // 安全：整段内存自己还拿着。Windows 代码可能正在改可写的节，所以只在没有代码执行时查
         Ok(unsafe { std::slice::from_raw_parts(self.region.base, self.region.size) })

@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] 选普通文件夹返回绝对标识符
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/brsfolder.c
++++ b/dlls/shell32/brsfolder.c
+@@ -32,6 +32,7 @@
+ #include "shellapi.h"
+ #include "shresdef.h"
+ #include "shellfolder.h"
++#include "wine/keainie_panel.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+
+@@ -1194,7 +1195,7 @@
+     lpid = SHBrowseForFolderW( &bi );
+     if (bi.pszDisplayName)
+     {
+-        WideCharToMultiByte( CP_ACP, 0, bi.pszDisplayName, -1,
++        if (lpid) WideCharToMultiByte( CP_ACP, 0, bi.pszDisplayName, -1,
+                              lpbi->pszDisplayName, MAX_PATH, 0, NULL);
+         free( bi.pszDisplayName );
+     }
+@@ -1217,6 +1218,36 @@
+     HRESULT hr;
+     const WCHAR * templateName;
+     INITCOMMONCONTROLSEX icex;
++
++    /* 微软 BROWSEINFO、SHBrowseForFolder。带根或回调要保留原来的树和消息。 */
++    if (!lpbi->pidlRoot && !lpbi->lpfn &&
++        !(lpbi->ulFlags & ~(BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX | BIF_NONEWFOLDERBUTTON)))
++    {
++        struct kp_request req;
++        DWORD flags = KP_FOLDER | (lpbi->ulFlags & BIF_NONEWFOLDERBUTTON ? KP_NOCREATE : 0);
++        if (kp_init(&req, flags, 0))
++        {
++            WCHAR *names = NULL;
++            DWORD status = 0;
++            if (kp_add(&req, lpbi->lpszTitle) && kp_add(&req, NULL) && kp_add(&req, NULL) &&
++                kp_add(&req, NULL) && kp_add(&req, NULL))
++                status = kp_show(&req, lpbi->hwndOwner, &names);
++            free((void *)(ULONG_PTR)req.input);
++            if (status)
++            {
++                LPITEMIDLIST pidl = names ? ILCreateFromPathW(names) : NULL;
++                SHFILEINFOW file;
++                if (pidl && lpbi->pszDisplayName) lpbi->pszDisplayName[0] = 0;
++                if (pidl && SHGetFileInfoW(names, 0, &file, sizeof(file), SHGFI_DISPLAYNAME | SHGFI_SYSICONINDEX))
++                {
++                    if (lpbi->pszDisplayName) lstrcpynW(lpbi->pszDisplayName, file.szDisplayName, MAX_PATH);
++                    lpbi->iImage = file.iIcon;
++                }
++                free(names);
++                return pidl;
++            }
++        }
++    }
+
+     info.hWnd = 0;
+     info.pidlRet = NULL;

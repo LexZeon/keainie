@@ -1,0 +1,41 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按两卷的名称和掩码登记深度与增益格式
+
+依据 tools/nt-answers/wic.c、wic2.c 和 wicfuzz.c，见 docs/research/wic.md（B154）。
+查询深度图和增益图的像素布局时，需要登记各自的位数和通道掩码。
+移自 base/wine-patches/0194-wic-depth-gain.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -2327,7 +2327,29 @@
+ static BYTE const * const channel_masks_BGR565[] = { channel_mask_5bit,
+     channel_mask_BGR565_2, channel_mask_BGR565_3 };
+ 
++/* wic.c 的 pixel_* 给名称，wic2 的 format_* 给位深、通道数和掩码。 */
++static const GUID pixel_8bpp_depth =
++    {0x4c9c9f45,0x1d89,0x4e31,{0x9b,0xc7,0x69,0x34,0x3a,0x0d,0xca,0x69}};
++static const GUID pixel_8bpp_gain =
++    {0xa884022a,0xaf13,0x4c16,{0xb7,0x46,0x61,0x9b,0xf6,0x18,0xb8,0x78}};
++static const GUID pixel_24bpp_gain =
++    {0xa5022b24,0x7109,0x443b,{0x99,0x48,0x25,0xb6,0xed,0x8f,0x39,0xfd}};
++static const GUID pixel_32bpp_gain =
++    {0x837d6738,0x208a,0x43e0,{0x89,0x95,0x79,0xab,0x74,0x40,0x74,0x02}};
++
+ static struct regsvr_pixelformat const pixelformat_list[] = {
++    {   &pixel_8bpp_depth, "Microsoft", "8bpp Depth", NULL, &GUID_VendorMicrosoft,
++        8, 1, channel_masks_8bit, WICPixelFormatNumericRepresentationUnsignedInteger, 0
++    },
++    {   &pixel_8bpp_gain, "Microsoft", "8bpp Gain", NULL, &GUID_VendorMicrosoft,
++        8, 1, channel_masks_8bit, WICPixelFormatNumericRepresentationUnsignedInteger, 0
++    },
++    {   &pixel_24bpp_gain, "Microsoft", "24bpp Gain", NULL, &GUID_VendorMicrosoft,
++        24, 3, channel_masks_8bit, WICPixelFormatNumericRepresentationUnsignedInteger, 0
++    },
++    {   &pixel_32bpp_gain, "Microsoft", "32bpp Gain", NULL, &GUID_VendorMicrosoft,
++        32, 3, channel_masks_8bit, WICPixelFormatNumericRepresentationUnsignedInteger, 0
++    },
+     {   &GUID_WICPixelFormat1bppIndexed,
+         "The Wine Project",
+         "1bpp Indexed",

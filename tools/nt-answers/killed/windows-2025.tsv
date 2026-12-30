@@ -1,0 +1,36 @@
+Killed/sleep	kill=1 wait=0 code=77 detached=0 stack=10000
+Killed/sleep_alertable	kill=1 wait=0 code=77 detached=0
+Killed/event	kill=1 wait=0 code=77 detached=0
+Killed/all	kill=1 wait=0 code=77 detached=0
+Killed/mutex	kill=1 wait=0 code=77 detached=0
+Killed/srw	kill=1 wait=0 code=77 detached=0
+Killed/critical_section	kill=1 wait=0 code=77 detached=0
+Killed/wait_on_address	kill=1 wait=0 code=77 detached=0
+Killed/condition	kill=1 wait=0 code=77 detached=0
+Killed/pipe_read	kill=1 wait=0 code=77 detached=0
+Killed/pipe_connect	kill=1 wait=0 code=77 detached=0
+Killed/overlapped	kill=1 wait=0 code=77 detached=0
+Killed/port	kill=1 wait=0 code=77 detached=0
+Killed/get_message	kill=1 wait=0 code=77 detached=0
+Killed/msg_wait	kill=1 wait=0 code=77 detached=0
+Killed/send_message	kill=1 wait=0 code=77 detached=0
+Killed/spin	kill=1 wait=0 code=77 detached=0 stopped=1
+Killed/spin_call	kill=1 wait=0 code=77 detached=0 stopped=1
+Killed/in_window_proc	kill=1 wait=0 code=77 detached=0 window=0
+Killed/in_enum_callback	kill=1 wait=0 code=77 detached=0
+Killed/owns_mutex	kill=1 wait=0 code=77 detached=0 mutex=80
+Killed/window_owner	kill=1 wait=0 code=77 detached=0 window=0
+Killed/fls	kill=1 wait=0 code=77 detached=0 fls=0
+Killed/self	kill=1 wait=0 code=77 detached=0
+Killed/never_started	kill=1 wait=0 code=78 ran=0
+Killed/already_dead	kill=1 error=0 code=78
+Killed/suspend_dead	count=-1 error=5
+Killed/suspended_spin	kill=1 wait=0 code=80
+Killed/suspended_event	kill=1 wait=0 code=80
+Killed/suspended_msg_wait	kill=1 wait=0 code=80
+Killed/suspended_get_message	kill=1 wait=0 code=80
+Killed/no_right	kill=0 error=5 wait=258
+Killed/code_259	kill=1 wait=0 code=259
+Killed/main_thread	kill=1 wait=0 code=11
+Killed/exit_process	others=stopped
+Killed/exit_code	code=21

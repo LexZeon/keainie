@@ -1,0 +1,6 @@
+Service/none	start=0 running=1
+Service/rpcss	create=1072
+Service/tcpip_afd	start=0 running=1
+Service/network	start=0 running=1
+Service/sound	start=0 running=1
+Service/missing	start=1075 running=0

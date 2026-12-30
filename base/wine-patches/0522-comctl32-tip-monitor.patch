@@ -1,0 +1,141 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: 提示跟着定位点所在屏，负延时恢复默认
+
+微软「TTM_SETDELAYTIME」「TTM_TRACKPOSITION」「Positioning Objects on Multiple Display Monitors」
+「MonitorFromPoint」「GetMonitorInfoW」。负屏幕坐标和负的低字保留符号，原有避让算法用该屏工作区。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/tooltips.c
++++ b/dlls/comctl32/tooltips.c
+@@ -575,7 +575,7 @@
+ {
+     TTTOOL_INFO *toolPtr;
+     HMONITOR monitor;
+-    MONITORINFO mon_info;
++    MONITORINFO mon_info = { sizeof(mon_info) };
+     RECT rect;
+     SIZE size;
+     NMHDR  hdr;
+@@ -624,6 +624,10 @@
+ 
+     if (track_activate && (toolPtr->uFlags & TTF_TRACK))
+     {
++        /* 「TTM_TRACKPOSITION」给的是屏幕坐标。跨屏时照跟踪点所在屏幕的工作区摆。 */
++        POINT anchor = { infoPtr->xTrackPos, infoPtr->yTrackPos };
++        monitor = MonitorFromPoint( anchor, MONITOR_DEFAULTTONEAREST );
++        if (!GetMonitorInfoW( monitor, &mon_info )) return;
+         rect.left = infoPtr->xTrackPos;
+         rect.top  = infoPtr->yTrackPos;
+         ptfx = rect.left;
+@@ -634,7 +638,7 @@
+             if (!(style & TTS_BALLOON))
+                 rect.top  -= (size.cy / 2);
+         }
+-        if (!(infoPtr->bToolBelow = (infoPtr->yTrackPos + size.cy <= GetSystemMetrics(SM_CYSCREEN))))
++        if (!(infoPtr->bToolBelow = (infoPtr->yTrackPos + size.cy <= mon_info.rcWork.bottom)))
+             rect.top -= size.cy;
+ 
+         if (!(toolPtr->uFlags & TTF_ABSOLUTE))
+@@ -672,6 +676,8 @@
+                 rc = toolPtr->rect;
+                 MapWindowPoints (toolPtr->hwnd, NULL, (LPPOINT)&rc, 2);
+             }
++            monitor = MonitorFromRect( &rc, MONITOR_DEFAULTTONEAREST );
++            if (!GetMonitorInfoW( monitor, &mon_info )) return;
+             rect.left = (rc.left + rc.right - size.cx) / 2;
+             if (style & TTS_BALLOON)
+             {
+@@ -679,7 +685,7 @@
+ 
+                 /* CENTERTIP ballon tooltips default to below the field
+                  * if they fit on the screen */
+-                if (rc.bottom + size.cy > GetSystemMetrics(SM_CYSCREEN))
++                if (rc.bottom + size.cy > mon_info.rcWork.bottom)
+                 {
+                     rect.top = rc.top - size.cy;
+                     infoPtr->bToolBelow = FALSE;
+@@ -689,7 +695,7 @@
+                     infoPtr->bToolBelow = TRUE;
+                     rect.top = rc.bottom;
+                 }
+-                rect.left = max(0, rect.left - BALLOON_STEMINDENT);
++                rect.left = max(mon_info.rcWork.left, rect.left - BALLOON_STEMINDENT);
+             }
+             else
+             {
+@@ -699,11 +705,16 @@
+         }
+         else
+         {
+-            GetCursorPos ((LPPOINT)&rect);
++            POINT anchor;
++            if (!GetCursorPos( &anchor )) return;
++            monitor = MonitorFromPoint( anchor, MONITOR_DEFAULTTONEAREST );
++            if (!GetMonitorInfoW( monitor, &mon_info )) return;
++            rect.left = anchor.x;
++            rect.top = anchor.y;
+             if (style & TTS_BALLOON)
+             {
+                 ptfx = rect.left;
+-                if(rect.top - size.cy >= 0)
++                if(rect.top - size.cy >= mon_info.rcWork.top)
+                 {
+                     rect.top -= size.cy;
+                     infoPtr->bToolBelow = FALSE;
+@@ -713,7 +724,7 @@
+                     infoPtr->bToolBelow = TRUE;
+                     rect.top += 20;
+                 }
+-                rect.left = max(0, rect.left - BALLOON_STEMINDENT);
++                rect.left = max(mon_info.rcWork.left, rect.left - BALLOON_STEMINDENT);
+             }
+             else
+             {
+@@ -730,15 +741,12 @@
+ 
+     /* check position */
+ 
+-    monitor = MonitorFromRect( &rect, MONITOR_DEFAULTTOPRIMARY );
+-    mon_info.cbSize = sizeof(mon_info);
+-    GetMonitorInfoW( monitor, &mon_info );
+-
+     if( rect.right > mon_info.rcWork.right ) {
+         rect.left -= rect.right - mon_info.rcWork.right + 2;
+         rect.right = mon_info.rcWork.right - 2;
+     }
+-    if (rect.left < mon_info.rcWork.left) rect.left = mon_info.rcWork.left;
++    rect.left = max( rect.left, mon_info.rcWork.left );
++    rect.right = rect.left + size.cx;
+ 
+     if( rect.bottom > mon_info.rcWork.bottom ) {
+         RECT rc;
+@@ -752,6 +760,9 @@
+ 	rect.bottom = rc.top - 2;
+     	rect.top = rect.bottom - size.cy;
+     }
++
++    rect.top = max( mon_info.rcWork.top, min( rect.top, mon_info.rcWork.bottom - size.cy ) );
++    rect.bottom = rect.top + size.cy;
+ 
+     AdjustWindowRectEx (&rect, GetWindowLongW (infoPtr->hwndSelf, GWL_STYLE),
+ 			FALSE, GetWindowLongW (infoPtr->hwndSelf, GWL_EXSTYLE));
+@@ -1768,8 +1779,8 @@
+ static LRESULT
+ TOOLTIPS_TrackPosition (TOOLTIPS_INFO *infoPtr, LPARAM coord)
+ {
+-    infoPtr->xTrackPos = (INT)LOWORD(coord);
+-    infoPtr->yTrackPos = (INT)HIWORD(coord);
++    infoPtr->xTrackPos = (SHORT)LOWORD(coord);
++    infoPtr->yTrackPos = (SHORT)HIWORD(coord);
+ 
+     if (infoPtr->bTrackActive) {
+ 	TRACE("[%d %d]\n",
+@@ -2198,7 +2209,7 @@
+ 	    return TOOLTIPS_RelayEvent (infoPtr, (LPMSG)lParam);
+ 
+ 	case TTM_SETDELAYTIME:
+-	    return TOOLTIPS_SetDelayTime (infoPtr, (DWORD)wParam, (INT)LOWORD(lParam));
++	    return TOOLTIPS_SetDelayTime (infoPtr, (DWORD)wParam, (SHORT)LOWORD(lParam));
+ 
+ 	case TTM_SETMARGIN:
+ 	    return TOOLTIPS_SetMargin (infoPtr, (LPRECT)lParam);

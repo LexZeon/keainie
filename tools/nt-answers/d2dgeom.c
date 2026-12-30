@@ -27,6 +27,22 @@ static size_t used;
 static int silent;
 static P origin,prev;
 
+// d2dgeom2 cut、clip：一个回调能跨过多个细分点。压力模式先用 Simplify
+// 记下两个单图输入的折线，再沿原分点算布尔输出的鞋带面积。
+struct polyline { P v[8192]; unsigned segment[8192],flags; int n; };
+static struct polyline inputs[2],*recording;
+static int combining;
+
+static void record_point(P p)
+{
+    if ((size_t)recording->n>=sizeof(recording->v)/sizeof(P)) exit(3);
+    int i=recording->n++;
+    recording->v[i]=p;
+    // curve/0/lines、arc/0/lines：首弦之后的弦带强制圆角标记。
+    unsigned next=!(recording->flags&D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN);
+    recording->segment[i]=i ? recording->segment[i-1]+next : 0;
+}
+
 static void logpart(const char *format,...)
 {
     va_list ap;
@@ -51,23 +67,27 @@ static void WINAPI mode(void *s,UINT n)
 }
 static void WINAPI flags(void *s,UINT n)
 {
+    if (recording) { recording->flags=n; return; }
     (void)s; logpart(" S%u",n);
     if (copy) ID2D1GeometrySink_SetSegmentFlags(copy,n);
 }
 static void WINAPI begin(void *s,P p,UINT n)
 {
+    if (recording) { record_point(p); return; }
     if (silent) origin=prev=p;
     (void)s; logpart(" M%u",n); point(p);
     if (copy) ID2D1GeometrySink_BeginFigure(copy,p,n);
 }
 static void WINAPI end(void *s,UINT n)
 {
+    if (recording) return;
     if (silent) area+=((double)prev.x*origin.y-(double)prev.y*origin.x)*.5;
     (void)s; logpart(" E%u",n); count+=!!n;
     if (copy) ID2D1GeometrySink_EndFigure(copy,n);
 }
 static void WINAPI line(void *s,P p)
 {
+    if (recording) { record_point(p); return; }
     if (silent) { area+=((double)prev.x*p.y-(double)prev.y*p.x)*.5; prev=p; }
     (void)s; logpart(" L"); point(p); ++count;
     if (copy) ID2D1GeometrySink_AddLine(copy,p);
@@ -76,10 +96,38 @@ static void WINAPI lines(void *s,const P *p,UINT n)
 {
     for (UINT i=0;i<n;i++) line(s,p[i]);
 }
+static void trace_arc(void *s,P end_point)
+{
+    int chord=0;
+    for (int k=0;k<2;k++)
+    {
+        const struct polyline *path=inputs+k;
+        for (int i=0;i<path->n;i++)
+        {
+            if (path->v[i].x!=prev.x || path->v[i].y!=prev.y) continue;
+            for (int j=0;j<path->n;j++)
+            {
+                if (i==j || path->v[j].x!=end_point.x || path->v[j].y!=end_point.y) continue;
+                // 自交时同一点会出现多次，合并的子弧只来自同一段。
+                if (path->segment[min(i,j)+1]!=path->segment[max(i,j)]) continue;
+                // 两端恰有一条直线相连时，优先取曲线上带分点的区间。
+                if (abs(i-j)==1) { chord=1; continue; }
+                while (i!=j)
+                {
+                    i+=i<j?1:-1;
+                    line(s,path->v[i]);
+                }
+                return;
+            }
+        }
+    }
+    if (chord) line(s,end_point);
+    else area=NAN;
+}
+
 static void WINAPI cubic(void *s,const D2D1_BEZIER_SEGMENT *p)
 {
-    // arc/0/outline、ellipse/0/intersect 保留了三次段。压力模式和输入的
-    // 折线面积比，按子弧的弦累计；漏掉终点会把下一条边接错。主卷仍回读曲线。
+    if (combining) { trace_arc(s,p->point3); return; }
     if (silent) { line(s,p->point3); return; }
     (void)s; logpart(" C"); point(p->point1); point(p->point2); point(p->point3); ++count;
     if (copy) ID2D1GeometrySink_AddBezier(copy,p);
@@ -450,11 +498,34 @@ static unsigned long long heap_bytes(void)
     HeapUnlock(heap);
     return bytes;
 }
+// Learn 的 Tessellate 和 ComputeArea 描述同一填充。随机网格第 415 例：
+// 自交后的小圈套在大圈里，奇偶填充要挖掉它。用共线三次段走曲线网格。
+static int nested_mesh(void)
+{
+    S *s;
+    Path *path=open_path(&s);
+    P p={20,2},q={15,-12},rest[]={{8,3},{15,-9},{-12,0},{-15,18}};
+    D2D1_BEZIER_SEGMENT c={p,q,q};
+    float filled=0;
+    ID2D1GeometrySink_BeginFigure(s,p,0);
+    ID2D1GeometrySink_AddBezier(s,&c);
+    ID2D1GeometrySink_AddLines(s,rest,4);
+    ID2D1GeometrySink_EndFigure(s,1);
+    HRESULT hr=finish(s);
+    reset(0);
+    if (SUCCEEDED(hr)) hr=ID2D1Geometry_ComputeArea((G *)path,NULL,100,&filled);
+    if (SUCCEEDED(hr)) hr=ID2D1Geometry_Tessellate((G *)path,NULL,100,(ID2D1TessellationSink *)&mesh);
+    DROP(path);
+    printf("nested %08lx area=%.6g mesh=%.6g\n",hr,filled,area);
+    return FAILED(hr) || !count || !isfinite(area) || !isfinite(filled) || fabs(area-filled)>.001;
+}
+
 static int stress(void)
 {
     double worst=0;
     unsigned bad=0;
     silent=1;
+    if (nested_mesh()) return 1;
     for (int pass=0;pass<3;pass++)
     {
         seed=0x151d2d;
@@ -467,12 +538,21 @@ static int stress(void)
             if (!a || !b) { printf("create %d\n",n); return 2; }
             hr=ID2D1Geometry_ComputeArea(a,NULL,.25f,&x);
             hr|=ID2D1Geometry_ComputeArea(b,NULL,.25f,&y);
+            for (int k=0;k<2;k++)
+            {
+                recording=inputs+k;
+                recording->n=recording->flags=0;
+                hr|=ID2D1Geometry_Simplify((k?b:a),D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES,NULL,.25f,DEST);
+            }
+            recording=NULL;
+            combining=1;
             reset(0);
             hr|=ID2D1Geometry_CombineWithGeometry(a,b,0,NULL,.25f,DEST);
             u=fabs(area);
             reset(0);
             hr|=ID2D1Geometry_CombineWithGeometry(a,b,1,NULL,.25f,DEST);
             v=fabs(area);
+            combining=0;
             reset(0);
             hr|=ID2D1Geometry_Widen(a,1+n%5,NULL,NULL,.25f,DEST);
             err=fabs(u+v-(double)x-y);

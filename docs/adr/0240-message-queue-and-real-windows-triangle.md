@@ -26,7 +26,7 @@
    不然底座答错新题会连带一道以前对的题变错。
 3. **底座的消息队列，先做投递的那一半**（`base_nt::queue`，host 的 5 个调用）：
    - NtUserPostMessage：放进建这个窗口的线程的队列；窗口给 0 投给自己这条线程；窗口不在答 FALSE、错误码 1400。
-   - NtUserPeekMessage：照窗口（0 全要、-1 只要线程消息、别的只要这个窗口）和消息号范围（两头都是 0 是全要）取先来的那条，
+   - NtUserPeekMessage：照窗口（0 全要、-1 只要线程消息、别的取这个窗口及[各级子窗口](../research/child-filter.md)，B133⑥ 补）和消息号范围（两头都是 0 是全要）取先来的那条，
      范围外的留着；PM_REMOVE 取走、PM_NOREMOVE 留着；高 16 位给了种类又不含投递的不取。写不进程序给的 MSG 的不取走。
    - NtUserGetMessage：同上，没有就等（有人投递时叫醒）；WM_QUIT 答 0，别的答 1，窗口不在答 -1。
    - NtUserPostQuitMessage：只记一笔退出码，投递的都取完了才给 WM_QUIT，不管给的消息号范围（文档「GetMessageW」）。

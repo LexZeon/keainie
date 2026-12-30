@@ -111,7 +111,7 @@ pub(crate) fn driver(version: u32) -> usize {
         let loaded = unsafe { load(&runtime.path) };
         let missing = loaded.is_none();
         if ICD.set(loaded).is_ok() && missing {
-            eprintln!("底座的 Vulkan：用不了 {}，不给驱动表", runtime.path.display());
+            diagnostic!("底座的 Vulkan：用不了 {}，不给驱动表", runtime.path.display());
         }
     }
     ICD.get().and_then(Option::as_ref).map_or(0, |d| (&raw const d.table) as usize)

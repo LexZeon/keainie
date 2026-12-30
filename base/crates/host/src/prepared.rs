@@ -8,12 +8,12 @@
 //!
 //! 文件只读着打开，谁写都会出错、改不到别人的；程序写自己的映像走写时复制，和一个进程里的两个视图一样。先在临时名字上摆好
 //! 再改名，别人看不到摆到一半的。改过内容、换过的文件是另一个名字。机器突然没电时盘上可能是没写完的，所以按开机分文件夹，
-//! 重启以后不认以前的。没有别的底座进程时收拾：以前开机的、总共超过 [`MOST`] 的都删掉。
+//! 重启以后不认以前的。没有别的底座进程时收拾：按本版命名的映像，清掉以前开机的、总共超过 [`MOST`] 的。
 
 use base_nt::Status;
 use std::fs::File;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -35,7 +35,16 @@ fn folder() -> Option<&'static Path> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     let find = || {
         let folder = crate::base_folder_from(|name| std::env::var_os(name))?.join(FOLDER).join(this_boot()?);
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
+        // ADR 0320、Apple open(2)。不能顺着换进来的 images-1 链接在别处建开机目录。
+        for dir in [folder.parent()?, &folder] {
+            match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+                Ok(()) => {}
+                Err(e)
+                    if e.kind() == io::ErrorKind::AlreadyExists
+                        && crate::files::Metadata::direct(dir).ok()?.is_dir() => {}
+                Err(_) => return None,
+            }
+        }
         Some(folder)
     };
     FOUND.get_or_init(find).as_deref()
@@ -64,31 +73,40 @@ fn open_in(
     }
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let draft = folder.join(format!("{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let done = make(&draft, size, fill);
-    // 几个进程同时摆的，后改名的盖掉先改名的：内容一样，先打开的照样用着原来那个
-    if matches!(done, Ok(true)) && std::fs::rename(&draft, &ready).is_ok() {
-        return Ok(open_ready(&ready, size));
+    // Apple open(2)、renameatx_np(2)。只用空名。即使进程号一样，也不认领以前的草稿。
+    let mut options = File::options();
+    options.read(true).write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW_ANY);
+    let Ok(file) = options.open(&draft) else { return Ok(None) };
+    let Ok(own) = file.metadata() else { return Ok(None) };
+    let done = make(&file, size, fill);
+    let publish = || {
+        let dir = File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY).open(folder)?;
+        if crate::files::Metadata::direct(&draft)?.file() != (own.dev(), own.ino()) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        crate::files::move_beside(dir.as_fd(), &draft, &ready)
+    };
+    if !matches!(done, Ok(true)) || publish().is_err() {
+        crate::files::remains::discard_note(&draft, &own);
+        if !done? {
+            return Ok(None);
+        }
     }
-    let _ = std::fs::remove_file(&draft);
-    done.map(|_| None)
+    // 另一进程抢先摆好时也可共用。名字被不合格的文件占着就退回本进程的映像。
+    Ok(open_ready(&ready, size))
 }
 
 fn open_ready(path: &Path, size: u64) -> Option<File> {
-    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW).open(path).ok()?;
+    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK).open(path).ok()?;
     let found = file.metadata().ok()?;
     // 安全：geteuid 总是成功
-    let mine = found.uid() == unsafe { libc::geteuid() } && found.is_file();
+    let mine = found.uid() == unsafe { libc::geteuid() } && found.is_file() && found.nlink() == 1;
     (mine && found.len() == size).then_some(file)
 }
 
-/// 在 `draft` 上摆好。答 false：不能共用，或者文件建不了、写不下
-fn make(draft: &Path, size: u64, fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>) -> Result<bool, Status> {
-    // 同名的是编号一样的旧进程没来得及收的
-    let _ = std::fs::remove_file(draft);
-    let mut options = File::options();
-    options.read(true).write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    let sized = |file: File| file.set_len(size).map(|()| file);
-    let (Ok(file), Ok(length)) = (options.open(draft).and_then(sized), usize::try_from(size)) else { return Ok(false) };
+/// 在独占新建的文件上摆好。答 false：不能共用，或者文件写不下
+fn make(file: &File, size: u64, fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>) -> Result<bool, Status> {
+    let (Ok(()), Ok(length)) = (file.set_len(size), usize::try_from(size)) else { return Ok(false) };
     let both = libc::PROT_READ | libc::PROT_WRITE;
     // 安全：系统另外挑一个地方；文件刚建好、够长，别人还不知道有它；用完就还
     unsafe {
@@ -110,30 +128,71 @@ pub(crate) fn tidy(base: &Path) {
     }
 }
 
+// MacSource::identity 的七个数加装入地址。只收 open_in 写得出的十六进制名字。
+fn image_name(name: &str) -> bool {
+    let mut fields = name.split('-');
+    (0..8).all(|_| {
+        fields.next().is_some_and(|s| {
+            (1..=16).contains(&s.len())
+                && (s == "0" || !s.starts_with('0'))
+                && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }) && fields.next().is_none()
+}
+
+fn draft_name(name: &str) -> bool {
+    let number = |s: &str| s.parse::<u32>().is_ok_and(|n| n.to_string() == s);
+    name.strip_suffix(".new").and_then(|s| s.split_once('-')).is_some_and(|(pid, id)| number(pid) && number(id))
+}
+
 fn tidy_in(images: &Path, boot: &str, most: u64) -> io::Result<()> {
+    // ADR 0320、Apple stat(2)、unlinkat(2)。开机号之外的目录、目录里的其他文件都不收。
+    if !crate::files::Metadata::direct(images)?.is_dir() {
+        return Ok(());
+    }
     for entry in std::fs::read_dir(images)? {
         let entry = entry?;
-        if entry.file_name() != boot && entry.file_type()?.is_dir() {
-            std::fs::remove_dir_all(entry.path())?;
+        if !entry.file_type()?.is_dir() {
+            continue;
         }
-    }
-    let mut all = Vec::new();
-    for entry in std::fs::read_dir(images.join(boot))? {
-        let (entry, unfinished) = entry.map(|e| (e.path(), e.path().extension().is_some()))?;
-        if unfinished {
-            std::fs::remove_file(&entry)?;
-        } else {
-            let found = entry.symlink_metadata()?;
-            all.push((found.atime().max(found.mtime()), found.blocks() * 512, entry));
+        let name = entry.file_name();
+        let current = name == boot;
+        if !current
+            && !name.to_str().is_some_and(|s| {
+                s.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
+            })
+        {
+            continue;
         }
-    }
-    // 最近用过的留着
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    let mut total = 0;
-    for (_, size, path) in all {
-        total += size;
-        if total > most {
-            std::fs::remove_file(path)?;
+        let folder = entry.path();
+        let mut all = Vec::new();
+        for item in std::fs::read_dir(&folder)? {
+            let item = item?;
+            let name = item.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let path = item.path();
+            let found = path.symlink_metadata()?;
+            if !found.is_file() || found.nlink() != 1 {
+                continue;
+            }
+            if draft_name(name) || (!current && image_name(name)) {
+                crate::files::remains::discard_note(&path, &found);
+            } else if current && image_name(name) {
+                all.push((found.atime().max(found.mtime()), path, found));
+            }
+        }
+        if !current {
+            let _ = std::fs::remove_dir(folder);
+            continue;
+        }
+        // 最近用过的留着
+        all.sort_unstable_by_key(|(time, _, _)| std::cmp::Reverse(*time));
+        let mut total = 0u64;
+        for (_, path, found) in all {
+            total = total.saturating_add(found.blocks().saturating_mul(512));
+            if total > most {
+                crate::files::remains::discard_note(&path, &found);
+            }
         }
     }
     Ok(())
@@ -145,7 +204,8 @@ mod tests {
     use std::io::Read;
 
     fn folder_for(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("keainie-prepared-{name}-{}", std::process::id()));
+        let folder =
+            crate::temp_dir().join(format!("keainie-prepared-{name}-{}-{}", std::process::id(), crate::test_number()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder
@@ -182,10 +242,10 @@ mod tests {
             Status::ACCESS_VIOLATION
         );
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3, "没摆成的不留");
-        // 大小不对的不认，重摆
+        // 大小不对的不认，也不盖。交回 image.rs 在本进程重摆。
         std::fs::write(folder.join("9-0"), b"short").unwrap();
-        let remade = open_in(&folder, &[9], 0, 0x1000, fill_ones).unwrap().unwrap();
-        assert_eq!(content(remade), vec![1; 0x1000]);
+        assert!(open_in(&folder, &[9], 0, 0x1000, fill_ones).unwrap().is_none());
+        assert_eq!(std::fs::read(folder.join("9-0")).unwrap(), b"short");
         std::fs::remove_dir_all(&folder).unwrap();
     }
     fn fill_ones(memory: &mut [u8]) -> Result<bool, Status> {
@@ -193,11 +253,71 @@ mod tests {
         Ok(true)
     }
 
+    // Apple lstat(2)、unlinkat(2)。旧开机目录里也可能混有文稿，不能递归删，更不能顺着链接清。
+    #[test]
+    fn review_image_cleanup() -> io::Result<()> {
+        use std::fs;
+        let root = folder_for("mixed");
+        let images = root.join(FOLDER);
+        let outside = root.join("外面");
+        for dir in [&images, &outside] {
+            fs::create_dir_all(dir.join("文稿"))?;
+            fs::write(dir.join("文稿/原件"), b"keep")?;
+            fs::write(dir.join("笔记.txt"), b"keep")?;
+        }
+        std::os::unix::fs::symlink(&outside, images.join("now"))?;
+        let _ = tidy_in(&images, "now", 0);
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&outside, &alias)?;
+        let _ = tidy_in(&alias, "now", 0);
+        fs::remove_file(images.join("now"))?;
+        fs::create_dir(images.join("now"))?;
+        fs::write(images.join("now/图.png"), b"keep")?;
+        tidy_in(&images, "now", 0)?;
+        let kept =
+            [images.join("文稿/原件"), outside.join("文稿/原件"), outside.join("笔记.txt"), images.join("now/图.png")]
+                .map(|p| fs::read(p).is_ok_and(|b| b == b"keep"));
+        fs::remove_dir_all(root)?;
+        assert_eq!(kept, [true; 4]);
+        Ok(())
+    }
+
+    // Apple renameatx_np(2)：摆到一半，临时名字或成品名字被换成别人的，发布和收尾都得留原件。
+    #[test]
+    fn review_image_exchange() -> io::Result<()> {
+        use std::fs;
+        let folder = folder_for("exchange");
+        let ready = folder.join("9-0");
+        let file = open_in(&folder, &[9], 0, 4096, |_| {
+            fs::write(&ready, b"keep").map_err(|_| Status::ACCESS_DENIED)?;
+            Ok(true)
+        })
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+        let kept = file.is_none() && fs::read(&ready)? == b"keep";
+        fs::remove_file(&ready)?;
+        let _ = open_in(&folder, &[9], 0, 4096, |_| {
+            let draft =
+                fs::read_dir(&folder).ok().and_then(|mut i| i.next()?.ok()).ok_or(Status::ACCESS_DENIED)?.path();
+            fs::remove_file(&draft).and_then(|()| fs::write(draft, b"keep")).map_err(|_| Status::ACCESS_DENIED)?;
+            Ok(false)
+        });
+        let left = fs::read_dir(&folder)?.flatten().any(|e| fs::read(e.path()).is_ok_and(|b| b == b"keep"));
+        fs::remove_dir_all(folder)?;
+        assert_eq!([kept, left], [true; 2]);
+        Ok(())
+    }
+
     /// 收拾：以前开机的、摆到一半的都删；太多了留最近的
     #[test]
     fn old_boots_and_leftovers_are_removed() {
         let images = folder_for("tidy");
-        for name in ["old/1-0", "now/5-1.new", "now/1-0", "now/2-0", "now/3-0"] {
+        for name in [
+            "01234567-89AB-CDEF-0123-456789ABCDEF/1-0-0-0-0-0-0-0",
+            "now/5-1.new",
+            "now/1-0-0-0-0-0-0-0",
+            "now/2-0-0-0-0-0-0-0",
+            "now/3-0-0-0-0-0-0-0",
+        ] {
             let path = images.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, vec![1; 0x10000]).unwrap();
@@ -211,13 +331,13 @@ mod tests {
             names
         };
         tidy_in(&images, "now", MOST).unwrap();
-        assert!(!images.join("old").exists());
-        assert_eq!(left(), ["1-0", "2-0", "3-0"]);
+        assert!(!images.join("01234567-89AB-CDEF-0123-456789ABCDEF").exists());
+        assert_eq!(left(), ["1-0-0-0-0-0-0-0", "2-0-0-0-0-0-0-0", "3-0-0-0-0-0-0-0"]);
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
         let times = std::fs::FileTimes::new().set_accessed(long_ago).set_modified(long_ago);
-        File::options().write(true).open(images.join("now/2-0")).unwrap().set_times(times).unwrap();
+        File::options().write(true).open(images.join("now/2-0-0-0-0-0-0-0")).unwrap().set_times(times).unwrap();
         tidy_in(&images, "now", 0x20000).unwrap();
-        assert_eq!(left(), ["1-0", "3-0"]);
+        assert_eq!(left(), ["1-0-0-0-0-0-0-0", "3-0-0-0-0-0-0-0"]);
         std::fs::remove_dir_all(&images).unwrap();
     }
 }

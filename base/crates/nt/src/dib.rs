@@ -147,9 +147,6 @@ pub struct Decoder {
     masks: [u32; 3],
     /// 颜色表（1、4、8 位），已经是底座的像素
     palette: Vec<u32>,
-    /// 32 位、红绿蓝在平常位置上的，最高字节（alpha）原样留着（ADR 0287）：BI_BITFIELDS 的、V4 头里没说有 alpha 的也留
-    /// （真 Windows 的 `Window/al_setdi_*`、`al_stretchdi_*`）；别的格式没有这个字节，是 0
-    alpha: bool,
 }
 
 impl Decoder {
@@ -160,8 +157,8 @@ impl Decoder {
                 let m = |i: usize| Some(u32::from_le_bytes(masks.get(i..i + 4)?.try_into().ok()?));
                 [m(0)?, m(4)?, m(8)?]
             }
-            (_, 16) => [0x7c00, 0x03e0, 0x001f],
-            _ => [0x00ff_0000, 0x0000_ff00, 0x0000_00ff],
+            (_, 16) => RGB555,
+            _ => STANDARD,
         };
         let palette = table
             .as_chunks::<4>()
@@ -173,43 +170,39 @@ impl Decoder {
         if palette.len() < info.colors as usize {
             return None;
         }
-        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && masks == STANDARD })
+        Some(Decoder { bpp: info.bpp, masks, palette })
+    }
+
+    /// 32 位且颜色在标准位置。高字节在不在用还要看调用方的透明度约定。
+    pub fn is_bgra(&self) -> bool {
+        self.bpp == 32 && self.masks == STANDARD
     }
 
     /// 一行（`line` 是内存里的那一行）从第 `left` 个像素起的 `count` 个，接在 `out` 后面
     pub fn row(&self, line: &[u8], left: usize, count: usize, out: &mut Vec<u32>) {
         let entry = |i: usize| self.palette.get(i).copied().unwrap_or(0);
         match self.bpp {
-            32 if self.masks == [0x00ff_0000, 0x0000_ff00, 0x0000_00ff] => {
-                out.extend(
-                    line[left * 4..(left + count) * 4]
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], if self.alpha { c[3] } else { 0 }])),
-                );
-            }
-            24 => out.extend(
-                line[left * 3..(left + count) * 3]
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
-            ),
-            16 | 32 => {
+            16 | 24 | 32 => {
                 let size = usize::from(self.bpp / 8);
-                out.extend(line[left * size..(left + count) * size].chunks_exact(size).map(|c| {
-                    let v = if size == 2 {
-                        u32::from(u16::from_le_bytes([c[0], c[1]]))
-                    } else {
-                        u32::from_le_bytes([c[0], c[1], c[2], c[3]])
-                    };
-                    channel(v, self.masks[0]) << 16 | channel(v, self.masks[1]) << 8 | channel(v, self.masks[2])
-                }));
+                decode_colors(self.bpp, &self.masks, &line[left * size..(left + count) * size], out);
             }
             8 => out.extend(line[left..left + count].iter().map(|&b| entry(usize::from(b)))),
             bpp => out.extend((left..left + count).map(|x| entry(index_at(bpp, line, x) as usize))),
         }
+    }
+}
+
+/// 据 Window/dm_bitfields_*、al_setdi_* 和 al_stretchdi_*：DIB section 和直接给的扫描线
+/// 共用颜色解码。只传要读的整像素，不含行尾填充。标准 32 位即使没声明 alpha 也留最高字节（ADR 0287）。
+pub fn decode_colors(bpp: u16, masks: &[u32; 3], bytes: &[u8], out: &mut Vec<u32>) {
+    match bpp {
+        16 => out.extend(bytes.as_chunks::<2>().0.iter().map(|&c| unpack(u32::from(u16::from_le_bytes(c)), masks))),
+        24 => out.extend(
+            bytes.as_chunks::<3>().0.iter().map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
+        ),
+        32 if *masks == STANDARD => out.extend(bytes.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes)),
+        32 => out.extend(bytes.as_chunks::<4>().0.iter().map(|&c| unpack(u32::from_le_bytes(c), masks))),
+        _ => {}
     }
 }
 
@@ -233,7 +226,7 @@ pub fn pack(p: u32, masks: &[u32; 3]) -> u32 {
 }
 
 /// 掩码选出来的那一段放大到 8 位（不到 8 位的高位补到低位，超过 8 位的取高 8 位）
-fn channel(v: u32, mask: u32) -> u32 {
+pub(crate) fn channel(v: u32, mask: u32) -> u32 {
     if mask == 0 {
         return 0;
     }
@@ -414,10 +407,14 @@ pub fn put_index(bpp: u16, line: &mut [u8], x: usize, index: u32) {
     }
 }
 
-/// 1、4、8 位的一行里从第 `left` 个起 `count` 个像素占着哪几个字节：从第几个字节起、几个字节、第 `left` 个是这几个字节里的第几个像素。
+/// 据 BITMAPINFOHEADER，一行里从第 `left` 个起 `count` 个像素占着哪几个字节：从第几个字节起、几个字节、第 `left` 个是这几个字节里的第几个像素。
 /// 只读写这几个字节：别的线程同时画同一行别的地方，不能把它画的盖回去（真 Windows 的 `Window/dibdraw_race_*`）
 pub fn bytes_of(bpp: u16, left: usize, count: usize) -> (usize, usize, usize) {
     let bpp = usize::from(bpp);
+    if bpp >= 8 {
+        let size = bpp / 8;
+        return (left * size, count * size, 0);
+    }
     let from = left * bpp / 8;
     let to = if count == 0 { from } else { ((left + count) * bpp).div_ceil(8) };
     (from, to - from, left - from * 8 / bpp)
@@ -474,7 +471,11 @@ mod tests {
     /// 占着哪几个字节：这几个像素都在里面，两头的字节都至少有一个是它的
     #[test]
     fn a_run_owns_only_its_bytes() {
-        assert_eq!(bytes_of(8, 3, 5), (3, 5, 0));
+        assert_eq!(bytes_of(1, 16381, 9), (2047, 2, 5));
+        assert_eq!(bytes_of(4, 16381, 9), (8190, 5, 1));
+        for size in 1..=4 {
+            assert_eq!(bytes_of((8 * size) as u16, 3, 5), (3 * size, 5 * size, 0));
+        }
         assert_eq!(bytes_of(4, 3, 4), (1, 3, 1), "第 3 到 6 个：第 1 到 3 个字节");
         assert_eq!(bytes_of(4, 2, 2), (1, 1, 0));
         assert_eq!(bytes_of(1, 9, 14), (1, 2, 1));

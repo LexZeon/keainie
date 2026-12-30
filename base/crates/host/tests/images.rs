@@ -37,6 +37,7 @@ fn images_are_placed_like_real_windows() {
     #[cfg(target_arch = "x86_64")]
     an_image_put_elsewhere_says_where_it_is(true);
     the_last_image_is_kept_until_another_comes();
+    image_sections_prevent_deletion();
     #[cfg(target_arch = "x86_64")]
     a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
     #[cfg(target_arch = "aarch64")]
@@ -45,11 +46,70 @@ fn images_are_placed_like_real_windows() {
 
 /// 打开一个映像文件，建好 section。
 fn image_section(images: &Images<MacSource>, path: &std::path::Path) -> Arc<Section<MacSource>> {
+    try_image_section(images, path).unwrap()
+}
+
+fn try_image_section(images: &Images<MacSource>, path: &std::path::Path) -> Result<Arc<Section<MacSource>>, Status> {
     let handles = Handles::<Object<TestHost>>::default();
     let file = std::fs::File::open(path).unwrap();
     let file = handles.insert(Object::File(Arc::new(files::wrap(file.into(), true).unwrap())), 0x0012_00a9);
     let call = Create { access: section::SECTION_ALL_ACCESS, size: None, protect: 0x20, attributes: 0x100_0000, file };
-    section::find(&handles, section::create(&handles, images, call).unwrap(), 0).unwrap()
+    section::find(&handles, section::create(&handles, images, call)?, 0)
+}
+
+/// 真机 deleting.c 的「映像只有 section」「映射着的映像」都删不掉。再验两个 section 共用映像时，
+/// 最后一个视图撤掉才放开原文件。缓存留着的那一份不用原文件，不能跟着占住。
+fn image_sections_prevent_deletion() {
+    use base_nt::file::{Dispose, Storage};
+
+    let path = std::env::temp_dir().join(format!("keainie-image-delete-{}.dll", std::process::id()));
+    let bytes = small_64_bit_dll(0x1_8000_0000);
+    std::fs::write(&path, &bytes).unwrap();
+    let images = Images::default();
+    let space = Space::new(MacPages::without_low());
+    let delete = |posix| {
+        let file = files::wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        let result = file.storage().dispose(Dispose { delete: true, posix, ignore_read_only: false });
+        if result.is_err() {
+            assert!(!file.storage().standard().unwrap().delete_pending);
+        }
+        result
+    };
+    let held = || {
+        assert_eq!(delete(true), Err(Status::CANNOT_DELETE));
+        assert_eq!(delete(false), Err(Status::CANNOT_DELETE));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    };
+    let first = image_section(&images, &path);
+    held();
+    // 同一个文件还映射成数据（/dispose2_posix_sec），不让它掩盖或延长映像的占用。
+    let data = {
+        use base_nt::section::Source;
+        let file = files::wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        MacSource::file(file.storage()).unwrap()
+    };
+    let second = image_section(&images, &path);
+    let cached = Arc::downgrade(second.image().unwrap());
+    assert!(Arc::ptr_eq(first.image().unwrap(), second.image().unwrap()));
+    drop(first);
+    held();
+    let view = MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+    let (range, _) = space.map_view(&second, view).unwrap();
+    held();
+    drop(second);
+    held();
+    space.unmap_view(range.start).unwrap();
+    assert!(cached.upgrade().is_some());
+    assert_eq!(delete(false), Err(Status::CANNOT_DELETE));
+    assert_eq!(delete(true), Ok(()));
+    assert!(!path.exists());
+    drop(data);
+
+    // NtCreateSection/image_*：映像没建成，原文件也不能留下占用。
+    std::fs::write(&path, [0; 512]).unwrap();
+    assert_eq!(try_image_section(&images, &path).err(), Some(Status::INVALID_IMAGE_NOT_MZ));
+    assert_eq!(delete(true), Ok(()));
+    assert!(!path.exists());
 }
 
 /// 程序常把同一个 dll 装了又放、放了又装：最近一份没人用了也留着，下一次不用重摆。别的来了就扔；

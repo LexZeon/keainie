@@ -54,16 +54,31 @@ static unsigned int pixel(const struct drawing *d, float x, float y)
     {
         const struct paint *c = &d->commands[i];
         const float *m = c->matrix;
-        if (!c->image) continue;
+        if (!c->image && !c->fill.solid) continue;
         float det=m[0]*m[3]-m[1]*m[2];
         if (!det) continue;
         float a=((x-m[4])*m[3]-(y-m[5])*m[2])/det;
         float b=((y-m[5])*m[0]-(x-m[4])*m[1])/det;
-        if (!(a>=0 && b>=0 && a<64 && b<64) || (c->clipped && !inside(c->clip,a,b))) continue;
-        struct tile *t=c->image->data;
-        unsigned int src=t->pixel[(int)b][(int)a], result=0;
+        if (c->clipped && !inside(c->clip,a,b)) continue;
+        if (c->fill.width && !(a>=0 && b>=0 && a<c->fill.width && b<c->fill.height)) continue;
+        unsigned int src=c->fill.argb, result=0;
+        float opacity=c->opacity;
+        if (c->fill.solid) opacity*=(src>>24)/255.f;
+        else
+        {
+            struct tile *t=c->image->data;
+            if (c->fill.width)
+            {
+                float bounds[4];
+                CHECK(scene_bitmap_rect(&c->fill,c->image->width,c->image->height,bounds));
+                a=(a-bounds[0])*64/(bounds[2]-bounds[0]);
+                b=(b-bounds[1])*64/(bounds[3]-bounds[1]);
+            }
+            if (!(a>=0 && b>=0 && a<64 && b<64)) continue;
+            src=t->pixel[(int)b][(int)a];
+        }
         for (int k=0; k<24; k+=8)
-            result |= (unsigned int)roundf(((src>>k)&255)*c->opacity+((rgb>>k)&255)*(1-c->opacity))<<k;
+            result |= (unsigned int)roundf(((src>>k)&255)*opacity+((rgb>>k)&255)*(1-opacity))<<k;
         rgb=result;
     }
     return rgb;
@@ -86,6 +101,60 @@ static void frame(struct node *root, const char *name, double t)
     free(d);
     scene_lock();
     plan_drop(p);
+}
+
+/* wincomp 的 tree、clip 和 surface。故意先改写画刷，再取旧快照。 */
+static void wincomp(void)
+{
+    float rect[4];
+    struct fill f={.width=80,.height=40,.x=.5f,.y=.5f,.stretch=2};
+    CHECK(scene_bitmap_rect(&f,64,64,rect) && rect[0]==20 && rect[2]==60);
+    f.stretch=3;
+    CHECK(scene_bitmap_rect(&f,64,64,rect) && rect[1]==-20 && rect[3]==60);
+    f.stretch=1;
+    CHECK(scene_bitmap_rect(&f,64,64,rect) && rect[2]==80 && rect[3]==40);
+    f.stretch=0;
+    CHECK(scene_bitmap_rect(&f,64,64,rect) && rect[0]==8 && rect[1]==-12);
+    CHECK(!scene_bitmap_rect(&f,0,64,rect));
+    f.x=NAN;
+    CHECK(!scene_bitmap_rect(&f,64,64,rect));
+    scene_lock();
+    struct node *root=node_new(VISUAL), *v=node_new(VISUAL), *color=node_new(SOLID);
+    CHECK(root && v && color && node_insert(root,v,0,NULL));
+    v->values.f[0]=v->values.f[1]=8;
+    v->fill.width=v->fill.height=64;
+    v->content=color;
+    color->fill.argb=0xffff0000;
+    puts("== wincomp.tree");
+    frame(root,"red",0);
+    struct plan *old=scene_snapshot(root,1);
+    CHECK(old);
+    puts("== wincomp.clip");
+    frame(root,"red",0);
+    v->clip=node_new(INSET);
+    CHECK(v->clip);
+    v->clip->values.f[0]=16;
+    frame(root,"clip",0);
+    node_set(&v->clip,NULL);
+    puts("== wincomp.surface");
+    frame(root,"red",0);
+    color->fill.argb=0xff00ff00;
+    node_drop(color);
+    struct node *brush=v->content=node_new(BITMAP_BRUSH);
+    CHECK(brush && (brush->content=node_new(SWAP)));
+    brush->fill=(struct fill){.stretch=2,.x=.5f,.y=.5f};
+    brush->content->image=texture(0x0000ff);
+    brush->content->image->swap=1;
+    frame(root,"chain",0);
+    node_drop(v);
+    node_drop(root);
+    scene_unlock();
+    struct drawing *d=scene_evaluate(old,2);
+    CHECK(d && !d->animated && pixel(d,17,24)==0xff0000);
+    free(d);
+    scene_lock();
+    plan_drop(old);
+    scene_unlock();
 }
 
 static struct node *group(enum kind kind, struct node *first, struct node *second)
@@ -289,9 +358,50 @@ static void *writer(void *arg)
     return NULL;
 }
 
+/* Learn：3D transform effect。子节点的深度先经过父投影，绕 X、Y 轴和
+ * 四元数旋转都应保留深度，不能提前压扁成 3×2。 */
+static void projection(void)
+{
+    struct node *root=node_new(VISUAL), *child=node_new(VISUAL);
+    struct plan *p;
+    struct drawing *d;
+    float x,y;
+    CHECK(root && child);
+    root->transform=node_new(MATRIX3);
+    child->transform=node_new(ROTATE3);
+    CHECK(root->transform && child->transform && node_insert(root,child,1,NULL));
+    root->transform->values.f[11]=.125f;
+    child->values.f[2]=8;
+    for (int k=0;k<3;++k)
+    {
+        float *v=child->transform->values.f;
+        v[0]=90; v[1]=k==0; v[2]=k==1; v[3]=0;
+        if (k==2)
+        {
+            child->transform->kind=ORIENT;
+            v[0]=v[1]=0; v[2]=v[3]=.70710678f;
+        }
+        CHECK((p=scene_snapshot(root,1)) && (d=scene_evaluate(p,2)));
+        const struct paint *item=&d->commands[1];
+        CHECK(item->perspective && item->world[14]==8);
+        CHECK(scene_project(item->world,4,8,&x,&y));
+        if (!k) CHECK(fabsf(x-4.f/3)<.001 && fabsf(y)<.001);
+        if (k==1) CHECK(fabsf(x)<.001 && fabsf(y-8.f/1.5f)<.001);
+        if (k==2) CHECK(fabsf(x+4)<.001 && fabsf(y-2)<.001);
+        if (k==1) CHECK(!scene_project(item->world,32,0,&x,&y));
+        free(d);
+        plan_drop(p);
+    }
+    node_drop(child);
+    node_drop(root);
+    fprintf(stderr,"projection=x,y,quaternion,depth,w\n");
+}
+
 int main(void)
 {
+    projection();
     sample_cases();
+    wincomp();
     retained_frame();
     invalid_transform();
     scene_lock();

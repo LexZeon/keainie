@@ -8,6 +8,10 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/../target}/base"
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --all --locked
+clang -Wall -Werror -fobjc-arc -fblocks -framework Foundation tests/drag-receipt.m -o "$CARGO_TARGET_DIR/drag-receipt"
+"$CARGO_TARGET_DIR/drag-receipt"
+clang -Wall -Werror -fobjc-arc -fblocks -framework Foundation tests/drag-formats.m -o "$CARGO_TARGET_DIR/drag-formats"
+"$CARGO_TARGET_DIR/drag-formats"
 
 # 真的执行 Windows 代码的部分只能是 x86_64 进程，在 Apple 芯片上经 Rosetta 跑
 target=x86_64-apple-darwin
@@ -20,7 +24,7 @@ if grep -qx "$target" < <(rustup target list --installed 2>/dev/null); then
     # keainie-base-static），这里同一次编出这一对，不带参数跑一次：dylib 打开了、命令的代码在跑，才会说「用法」
     cargo build --locked --target "$target" -p base-host
     pair=$CARGO_TARGET_DIR/$target/debug/keainie-base
-    said=$("$pair" 2>&1) && { echo "keainie-base 不带参数不该成功" >&2; exit 1; }
+    said=$(KEAINIE_LANGUAGE=zh-Hans "$pair" 2>&1) && { echo "keainie-base 不带参数不该成功" >&2; exit 1; }
     case $said in
         *用法*) echo "keainie-base 和 libbase_host.dylib 合起来能跑" ;;
         *) echo "keainie-base 没跑到命令的代码：$said" >&2; exit 1 ;;

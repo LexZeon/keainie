@@ -80,7 +80,7 @@ pub fn in_any(process: &MacProcess) -> Result<bool, Status> {
         MacProcess::This => Ok(here()),
         // 已经结束的：在这个进程的作业里走掉了，别人的问不到了
         gone if gone.exit_code().is_some() => Ok(false),
-        other if mac_of(other) == crate::progman::MAC => Ok(false),
+        other if crate::progman::system(mac_of(other)) => Ok(false),
         other => crate::peer::in_a_job(mac_of(other)),
     }
 }
@@ -99,20 +99,49 @@ pub fn join(process: &MacProcess, job: u64, together: bool) -> Result<Tie, Statu
     Ok(Box::new(move |on| crate::peer::together(&line, on)))
 }
 
+/// 文档「QueryInformationJobObject」：按加入的次序，最后一个是直接所属作业。
+pub fn current(class: u32, length: u32) -> Result<(Vec<u8>, bool), Status> {
+    let (owner, job, _) = lock(&IN).last().cloned().ok_or(Status::INVALID_HANDLE)?;
+    query(owner, job, class, length)
+}
+
+pub fn query(owner: u32, job: u64, class: u32, length: u32) -> Result<(Vec<u8>, bool), Status> {
+    if owner != std::process::id() {
+        return crate::peer::query_job(owner, job, class, length);
+    }
+    let job = lock(&JOBS).iter().find(|j| j.serial() == job).cloned().ok_or(Status::INVALID_HANDLE)?;
+    job.answer(class, length)
+}
+
 /// 别的进程问：它开的 `mac` 进不进这里的第 `job` 个作业。没有这个作业（没用了）的不用进
-pub fn admit(job: u64, mac: u32, breakaway: bool) -> Result<(), Status> {
+pub fn admit(job: u64, mac: u32, breakaway: bool, inherited: bool) -> Result<(), Status> {
     let Some(job) = lock(&JOBS).iter().find(|j| j.serial() == job).cloned() else { return Ok(()) };
     let process = crate::peer::process(mac, None).ok_or(Status::PROCESS_IS_TERMINATING)?;
-    job.admit(Arc::new(process), breakaway)
+    if inherited {
+        job.assign(Arc::new(process))
+    } else {
+        job.admit(Arc::new(process), breakaway)
+    }
 }
 
 /// 刚开好、还没跑的子进程该进的作业：这个进程在的那些，和程序另外给的
 pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacProcess>) -> Result<(), Status> {
     let (me, mac) = (std::process::id(), mac_of(process));
-    let mine = lock(&IN).clone();
+    let mut mine = lock(&IN).clone();
+    // 文档「Nested Jobs」：先从里到外判断能脱离哪几层，再从外到里加入。单层仍只问一次。
+    let nested = mine.len() > 1;
+    if nested {
+        let mut flags = Vec::new();
+        for &(owner, job, _) in &mine {
+            let (bytes, _) = query(owner, job, base_nt::job::EXTENDED_LIMITS, 144)?;
+            let field = bytes.get(16..20).and_then(|b| b.try_into().ok()).ok_or(Status::UNSUCCESSFUL)?;
+            flags.push(u32::from_le_bytes(field));
+        }
+        mine.truncate(base_nt::job::inherited(&flags, into.breakaway)?);
+    }
     for (owner, job, together) in mine {
         if owner != me {
-            match crate::peer::admit(owner, job, mac, into.breakaway) {
+            match crate::peer::admit(owner, job, mac, into.breakaway, nested) {
                 Some(answer) => answer?,
                 // 没问到，建作业的多半没了。说过跟着结束的，这个进程自己也马上结束，再放一个出去就没人管了（PL/job_owner_exits）
                 None if together.load(Ordering::Acquire) => return Err(Status::PROCESS_IS_TERMINATING),
@@ -122,7 +151,11 @@ pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacPro
             // 先放开锁再放进去
             let job = lock(&JOBS).iter().find(|j| j.serial() == job).cloned();
             if let Some(job) = job {
-                job.admit(Arc::clone(process), into.breakaway)?;
+                if nested {
+                    job.assign(Arc::clone(process))?;
+                } else {
+                    job.admit(Arc::clone(process), into.breakaway)?;
+                }
             }
         }
     }

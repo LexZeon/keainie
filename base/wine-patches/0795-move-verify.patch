@@ -1,0 +1,79 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 MoveFileWithProgressW、ReadFile、FILE_ID_INFO，真机 basic_nomtime_then_write。
+跨卷移动删源前比对两份正文。见 docs/research/move-verify.md（B141⑩）。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -602,13 +602,54 @@
+                         (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)));
+     CloseHandle( current );
+     return matches;
++}
++
++/* 微软 ReadFile、SetFilePointerEx、FILE_ID_INFO。目标写句柄没有读权限，另开读句柄先认卷号和
++ * 文件号。ADR 0251：写入时间能改回去。复用复制缓冲区，两边各读一半，不能光看时间和长度。
++ * 读回期间再有变动，或无法核对，就按不能安全删除处理。 */
++static BOOL move_data_matches( const WCHAR *dest, HANDLE in, HANDLE out, LONGLONG left,
++                               char *buffer, DWORD capacity )
++{
++    FILE_BASIC_INFORMATION source, target, now;
++    LARGE_INTEGER zero = {0};
++    IO_STATUS_BLOCK io;
++    HANDLE check;
++    BOOL equal = FALSE;
++
++    if (GetFileType( in ) != FILE_TYPE_DISK || GetFileType( out ) != FILE_TYPE_DISK) return FALSE;
++    check = CreateFileW( dest, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                         NULL, OPEN_EXISTING, 0, NULL );
++    if (check == INVALID_HANDLE_VALUE) return FALSE;
++    if (!is_same_file( check, out ) ||
++        NtQueryInformationFile( in, &io, &source, sizeof(source), FileBasicInformation ) ||
++        NtQueryInformationFile( check, &io, &target, sizeof(target), FileBasicInformation ) ||
++        !SetFilePointerEx( in, zero, NULL, FILE_BEGIN )) goto done;
++
++    while (left)
++    {
++        DWORD n, size = min( left, capacity / 2 );
++
++        if (!ReadFile( in, buffer, size, &n, NULL ) || n != size ||
++            !ReadFile( check, buffer + size, size, &n, NULL ) || n != size ||
++            memcmp( buffer, buffer + size, size )) goto done;
++        left -= size;
++    }
++    equal = !NtQueryInformationFile( in, &io, &now, sizeof(now), FileBasicInformation ) &&
++            source.LastWriteTime.QuadPart == now.LastWriteTime.QuadPart &&
++            source.ChangeTime.QuadPart == now.ChangeTime.QuadPart &&
++            !NtQueryInformationFile( check, &io, &now, sizeof(now), FileBasicInformation ) &&
++            target.LastWriteTime.QuadPart == now.LastWriteTime.QuadPart &&
++            target.ChangeTime.QuadPart == now.ChangeTime.QuadPart;
++done:
++    CloseHandle( check );
++    return equal;
+ }
+
+ /* 微软 MoveFileWithProgressW、真机 keep.c 第十七组。复制成功后删不掉也算成功。读跟着链接走，
+  * 改名和删除认链接本身。两头和读到的文件都要还在原处，不能按旧路径删掉后来存的新稿。
+  * 真机 dispose_ex_ignore_readonly（ADR 0249）：只读也按原句柄删，不临时改属性。 */
+ static void finish_copy_move( const WCHAR *source, const WCHAR *dest, HANDLE original, HANDLE in, HANDLE out,
+-                              const FILE_BASIC_INFORMATION *before, LONGLONG copied )
++                              const FILE_BASIC_INFORMATION *before, LONGLONG copied, char *buffer, DWORD capacity )
+ {
+     FILE_DISPOSITION_INFORMATION_EX remove = { FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
+                                                FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE };
+@@ -616,6 +657,7 @@
+     LARGE_INTEGER size;
+     IO_STATUS_BLOCK io;
+
++    if (copied && !move_data_matches( dest, in, out, copied, buffer, capacity )) return;
+     if (!GetFileSizeEx( in, &size ) || size.QuadPart != copied ||
+         !GetFileSizeEx( out, &size ) || size.QuadPart != copied) return;
+     if (NtQueryInformationFile( in, &io, &after, sizeof(after), FileBasicInformation ) ||
+@@ -950,7 +992,7 @@
+             error = GetLastError();
+             ret = FALSE;
+         }
+-        else finish_copy_move( source, dest, move->source, h1, h2, &info, copied.QuadPart );
++        else finish_copy_move( source, dest, move->source, h1, h2, &info, copied.QuadPart, buffer, buffer_size );
+     }
+ close_files:
+     CloseHandle( h2 );

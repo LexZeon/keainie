@@ -1,0 +1,9 @@
+KeyShare/alone writer=0 keys=0 char=0 outside=0
+KeyShare/pair writer=0 keys=0 char=0 outside=0
+KeyShare/pair writer=1 keys=0 char=0 outside=0
+KeyShare/chain writer=0 keys=0 char=0 outside=0
+KeyShare/chain writer=1 keys=0 char=0 outside=0
+KeyShare/chain writer=2 keys=0 char=0 outside=0
+KeyShare/split writer=2 keys=0 char=0 outside=0
+KeyShare/split writer=0 keys=0 char=0 outside=0
+KeyShare/apart writer=1 keys=0 char=0 outside=0

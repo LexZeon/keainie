@@ -1,0 +1,286 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：TIFF 保存核对末页和目录，释放时不再写流
+
+依据和复测见 docs/research/wictiff.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -19,6 +19,7 @@
+ 
+ #include <stdarg.h>
+ #include <math.h>
++#include <fcntl.h>
+ #include <sys/types.h>
+ #include <tiffio.h>
+ 
+@@ -50,35 +51,52 @@
+         __wine_dbg_output( "\n" );
+ }
+ 
++/* ISequentialStream::Read/Write、IStream::Seek，TIFF 6.0 的多页目录链。
++ * 写文件时还会读回目录、定位回填。任一步失败后位置和内容都不再可靠，
++ * 即使库继续调用也不再碰流。解码时短读可能只是探测到末尾。 */
++struct tiff_stream
++{
++    IStream *stream;
++    BOOL encoding;
++    HRESULT error;
++};
++
+ static tsize_t tiff_stream_read(thandle_t client_data, tdata_t data, tsize_t size)
+ {
+-    IStream *stream = (IStream*)client_data;
+-    ULONG bytes_read;
++    struct tiff_stream *io = (struct tiff_stream *)client_data;
++    ULONG count = 0;
+     HRESULT hr;
+ 
+-    hr = stream_read(stream, data, size, &bytes_read);
+-    if (FAILED(hr)) bytes_read = 0;
+-    return bytes_read;
++    if (FAILED(io->error)) return 0;
++    if ((uint64_t)size > ULONG_MAX) hr = STG_E_READFAULT;
++    else hr = stream_read(io->stream, data, size, &count);
++    if (io->encoding && (FAILED(hr) || count != size))
++        io->error = FAILED(hr) ? hr : STG_E_READFAULT;
++    return FAILED(hr) || FAILED(io->error) ? 0 : count;
+ }
+ 
+ static tsize_t tiff_stream_write(thandle_t client_data, tdata_t data, tsize_t size)
+ {
+-    IStream *stream = (IStream*)client_data;
+-    ULONG bytes_written;
++    struct tiff_stream *io = (struct tiff_stream *)client_data;
++    ULONG count = 0;
+     HRESULT hr;
+ 
+-    hr = stream_write(stream, data, size, &bytes_written);
+-    if (FAILED(hr)) bytes_written = 0;
+-    return bytes_written;
++    if (FAILED(io->error)) return 0;
++    if ((uint64_t)size > ULONG_MAX) hr = STG_E_WRITEFAULT;
++    else hr = stream_write(io->stream, data, size, &count);
++    if (FAILED(hr) || count != size)
++        io->error = FAILED(hr) ? hr : STG_E_WRITEFAULT;
++    return FAILED(io->error) ? 0 : count;
+ }
+ 
+ static toff_t tiff_stream_seek(thandle_t client_data, toff_t offset, int whence)
+ {
+-    IStream *stream = (IStream*)client_data;
++    struct tiff_stream *io = (struct tiff_stream *)client_data;
+     DWORD origin;
+     ULONGLONG new_position;
+     HRESULT hr;
+ 
++    if (FAILED(io->error)) return -1;
+     switch (whence)
+     {
+         case SEEK_SET:
+@@ -95,7 +113,8 @@
+             return -1;
+     }
+ 
+-    hr = stream_seek(stream, offset, origin, &new_position);
++    hr = stream_seek(io->stream, offset, origin, &new_position);
++    if (io->encoding && FAILED(hr)) io->error = hr;
+     if (SUCCEEDED(hr)) return new_position;
+     else return -1;
+ }
+@@ -108,11 +127,13 @@
+ 
+ static toff_t tiff_stream_size(thandle_t client_data)
+ {
+-    IStream *stream = (IStream*)client_data;
++    struct tiff_stream *io = (struct tiff_stream *)client_data;
+     ULONGLONG size;
+     HRESULT hr;
+ 
+-    hr = stream_getsize(stream, &size);
++    if (FAILED(io->error)) return -1;
++    hr = stream_getsize(io->stream, &size);
++    if (io->encoding && FAILED(hr)) io->error = hr;
+ 
+     if (SUCCEEDED(hr)) return size;
+     else return -1;
+@@ -129,16 +150,20 @@
+     /* No need to ever do this, since we can't map things. */
+ }
+ 
+-static TIFF* tiff_open_stream(IStream *stream, const char *mode)
++static TIFF* tiff_open_stream(struct tiff_stream *io, IStream *stream, const char *mode)
+ {
+     TIFFOpenOptions *opts;
+     TIFF *tiff;
+ 
++    io->stream = stream;
++    io->encoding = *mode == 'w';
++    io->error = stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
++    if (!io->encoding) io->error = S_OK;
++    else if (FAILED(io->error)) return NULL;
+     /* libtiff 的 TIFFClientOpenExt 在读第一个目录时也执行分配限制。 */
+     if (!(opts = TIFFOpenOptionsAlloc())) return NULL;
+     if (*mode == 'r') TIFFOpenOptionsSetMaxSingleMemAlloc(opts, WIC_DECODE_LIMIT);
+-    stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+-    tiff = TIFFClientOpenExt("<IStream object>", mode, stream, tiff_stream_read,
++    tiff = TIFFClientOpenExt("<IStream object>", mode, (thandle_t)io, tiff_stream_read,
+         tiff_stream_write, (void *)tiff_stream_seek, tiff_stream_close,
+         (void *)tiff_stream_size, (void *)tiff_stream_map, (void *)tiff_stream_unmap, opts);
+     TIFFOpenOptionsFree(opts);
+@@ -165,7 +190,7 @@
+ struct tiff_decoder
+ {
+     struct decoder decoder;
+-    IStream *stream;
++    struct tiff_stream io;
+     TIFF *tiff;
+     DWORD frame_count;
+     unsigned int *frame_map;
+@@ -645,7 +670,7 @@
+     struct tiff_decoder *This = impl_from_decoder(iface);
+     HRESULT hr;
+ 
+-    This->tiff = tiff_open_stream(stream, "r");
++    This->tiff = tiff_open_stream(&This->io, stream, "r");
+     /* wic.c sniff_tiff_ii、sniff_tiff_mm：字节序和标志不够构成 TIFF。 */
+     if (!This->tiff)
+         return WINCODEC_ERR_COMPONENTNOTFOUND;
+@@ -1271,6 +1296,7 @@
+ 
+ typedef struct tiff_encoder {
+     struct encoder encoder;
++    struct tiff_stream io;
+     TIFF *tiff;
+     const struct tiff_encode_format *format;
+     struct encoder_frame encoder_frame;
+@@ -1281,20 +1307,35 @@
+ static inline struct tiff_encoder *impl_from_encoder(struct encoder* iface)
+ {
+     return CONTAINING_RECORD(iface, struct tiff_encoder, encoder);
++}
++
++/* 据 libtiff TIFFFlush、TIFFClose 和 COM 的引用计数规则。Close 不返回
++ * 写入结果，还可能再次刷出目录。只在显式提交时刷一次，放弃时不再
++ * 调用输出流（CommonEncoder 释放时可能已经归还最后一个引用）。 */
++static void tiff_encoder_close(struct tiff_encoder *encoder)
++{
++    if (!encoder->tiff) return;
++    TIFFSetMode(encoder->tiff, O_RDONLY);
++    TIFFClose(encoder->tiff);
++    encoder->tiff = NULL;
+ }
+ 
++static HRESULT tiff_encoder_failed(struct tiff_encoder *encoder)
++{
++    if (SUCCEEDED(encoder->io.error)) encoder->io.error = E_FAIL;
++    return encoder->io.error;
++}
++
+ static HRESULT CDECL tiff_encoder_initialize(struct encoder* iface, IStream *stream)
+ {
+     struct tiff_encoder* This = impl_from_encoder(iface);
+-    TIFF *tiff;
+ 
+-    tiff = tiff_open_stream(stream, "w");
+-
+-    if (!tiff)
+-        return E_FAIL;
+-
+-    This->tiff = tiff;
+-
++    This->tiff = tiff_open_stream(&This->io, stream, "w");
++    if (!This->tiff || FAILED(This->io.error))
++    {
++        tiff_encoder_close(This);
++        return tiff_encoder_failed(This);
++    }
+     return S_OK;
+ }
+ 
+@@ -1330,21 +1371,24 @@
+     BOOL exif = FALSE;
+     uint64_t offset;
+ 
+-    if (This->num_frames && !TIFFWriteDirectory(This->tiff)) return E_FAIL;
++    if (FAILED(This->io.error)) return This->io.error;
++    if (This->num_frames && (!TIFFWriteDirectory(This->tiff) || FAILED(This->io.error)))
++        return tiff_encoder_failed(This);
+     for (i = 0; i < frame->metadata.count; ++i)
+     {
+         const struct frame_property *item = &frame->metadata.items[i];
+         if (item->tag != 36867 && item->tag != 36868) continue;
+         if (!exif) TIFFCreateEXIFDirectory(This->tiff);
+         exif = TRUE;
+-        if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return E_FAIL;
++        if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return tiff_encoder_failed(This);
+     }
+     if (exif)
+     {
+-        if (!TIFFWriteCustomDirectory(This->tiff, &offset)) return E_FAIL;
++        if (!TIFFWriteCustomDirectory(This->tiff, &offset) || FAILED(This->io.error))
++            return tiff_encoder_failed(This);
+         TIFFFreeDirectory(This->tiff);
+         TIFFCreateDirectory(This->tiff);
+-        if (!TIFFSetField(This->tiff, TIFFTAG_EXIFIFD, offset)) return E_FAIL;
++        if (!TIFFSetField(This->tiff, TIFFTAG_EXIFIFD, offset)) return tiff_encoder_failed(This);
+     }
+ 
+     This->num_frames++;
+@@ -1379,9 +1423,9 @@
+         if (item->tag == 36867 || item->tag == 36868) continue;
+         if (item->tag == TIFFTAG_ORIENTATION)
+         {
+-            if (!TIFFSetField(This->tiff, item->tag, item->value.uiVal)) return E_FAIL;
++            if (!TIFFSetField(This->tiff, item->tag, item->value.uiVal)) return tiff_encoder_failed(This);
+         }
+-        else if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return E_FAIL;
++        else if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return tiff_encoder_failed(This);
+     }
+     TIFFSetField(This->tiff, TIFFTAG_IMAGEWIDTH, (uint32_t)frame->width);
+     TIFFSetField(This->tiff, TIFFTAG_IMAGELENGTH, (uint32_t)frame->height);
+@@ -1418,6 +1462,7 @@
+     BYTE *row_data, *swapped_data = NULL;
+     UINT i, j, line_size;
+ 
++    if (FAILED(This->io.error)) return This->io.error;
+     line_size = ((This->encoder_frame.width * This->format->bpp)+7)/8;
+ 
+     if (This->format->reverse_bgr)
+@@ -1444,10 +1489,10 @@
+             row_data = swapped_data;
+         }
+ 
+-        if (TIFFWriteScanline(This->tiff, (tdata_t)row_data, i+This->lines_written, 0) < 0)
++        if (TIFFWriteScanline(This->tiff, (tdata_t)row_data, i+This->lines_written, 0) < 0 || FAILED(This->io.error))
+         {
+             free(swapped_data);
+-            return E_FAIL;
++            return tiff_encoder_failed(This);
+         }
+     }
+ 
+@@ -1466,17 +1511,18 @@
+ {
+     struct tiff_encoder* This = impl_from_encoder(iface);
+ 
+-    TIFFClose(This->tiff);
+-    This->tiff = NULL;
+-
+-    return S_OK;
++    /* IWICBitmapEncoder::Commit 要等最后一页的像素和目录都写完。 */
++    if (FAILED(This->io.error)) return This->io.error;
++    if (!TIFFFlush(This->tiff)) tiff_encoder_failed(This);
++    tiff_encoder_close(This);
++    return This->io.error;
+ }
+ 
+ static void CDECL tiff_encoder_destroy(struct encoder* iface)
+ {
+     struct tiff_encoder *This = impl_from_encoder(iface);
+ 
+-    if (This->tiff) TIFFClose(This->tiff);
++    tiff_encoder_close(This);
+     free(This);
+ }
+ 

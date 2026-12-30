@@ -13,6 +13,82 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// 文档「Setting the default DPI awareness for a process」：只作无窗口时的默认值。
+static RETINA: AtomicBool = AtomicBool::new(false);
+
+pub fn set_process_scale(scale: i32) {
+    RETINA.store(scale == 2, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn process_scale() -> i32 {
+    if RETINA.load(Ordering::Relaxed) {
+        2
+    } else {
+        1
+    }
+}
+
+#[inline]
+pub fn process_dpi() -> u32 {
+    96 * process_scale() as u32
+}
+
+// 「Mixed-Mode DPI Scaling and DPI-aware APIs」：一组布局函数共用同一扇窗口的单位。
+// 只管底座画的边框、菜单等，不能从这里推断调用线程或别的窗口的感知。
+thread_local! {static LAYOUT: std::cell::Cell<i32>=const { std::cell::Cell::new(0) };}
+
+#[must_use]
+pub struct Layout(i32, std::marker::PhantomData<*const ()>);
+
+impl Drop for Layout {
+    fn drop(&mut self) {
+        LAYOUT.set(self.0);
+    }
+}
+
+pub fn layout_at(scale: i32) -> Layout {
+    Layout(LAYOUT.replace(scale), std::marker::PhantomData)
+}
+
+pub fn layout_scale() -> i32 {
+    match LAYOUT.get() {
+        1 => 1,
+        2 => 2,
+        _ => process_scale(),
+    }
+}
+
+pub fn layout_dpi() -> u32 {
+    96 * layout_scale() as u32
+}
+
+/// 文档「DPI virtualization」「MulDiv」：一倍和两倍之间换算，半个单位向远离零的一侧取整。
+/// 超过坐标范围时留在边上，不能绕到另一块屏幕。
+#[inline]
+pub fn in_scale(value: i32, from: i32, to: i32) -> i32 {
+    match (from, to) {
+        (1, 2) => value.saturating_mul(2),
+        (2, 1) => value / 2 + value % 2,
+        _ => value,
+    }
+}
+
+/// 「DPI virtualization」：点的两轴用相同单位。窗口的原点和尺寸分开换。
+#[inline]
+pub fn point_in((x, y): (i32, i32), from: i32, to: i32) -> (i32, i32) {
+    (in_scale(x, from, to), in_scale(y, from, to))
+}
+
+/// 「WINDOWPLACEMENT」和真 Windows Window/zm_max：没指定的位置留作标志。
+pub fn position_in(pt: (i32, i32), from: i32, to: i32) -> (i32, i32) {
+    if pt == (-1, -1) {
+        pt
+    } else {
+        point_in(pt, from, to)
+    }
+}
+
 /// 主程序是不是新程序（见模块说明）；没定过的当老程序（探路的题都是老程序）
 static NEW_PROGRAM: AtomicBool = AtomicBool::new(false);
 
@@ -44,6 +120,21 @@ impl Rect {
         self.bottom - self.top
     }
 
+    /// ADR 0331：显示器的位置和大小一起换，副屏可能在原点左边。
+    pub fn scaled(self, scale: i32) -> Rect {
+        let times = |v: i32| v.saturating_mul(scale);
+        Rect { left: times(self.left), top: times(self.top), right: times(self.right), bottom: times(self.bottom) }
+    }
+
+    /// 文档「GetWindowRect」：四条边按看窗口的人的单位给。
+    pub fn in_scale(self, from: i32, to: i32) -> Self {
+        if from == to {
+            return self;
+        }
+        let at = |v| in_scale(v, from, to);
+        Self { left: at(self.left), top: at(self.top), right: at(self.right), bottom: at(self.bottom) }
+    }
+
     /// 两个矩形都包进去的最小矩形
     pub fn union(self, other: Rect) -> Rect {
         Rect {
@@ -65,6 +156,15 @@ pub struct Screen {
 }
 
 impl Screen {
+    pub fn scaled(self, scale: i32) -> Screen {
+        Screen {
+            primary: self.primary.scaled(scale),
+            all: self.all.scaled(scale),
+            work: self.work.scaled(scale),
+            ..self
+        }
+    }
+
     /// 问不到显示器时：一台 1024×768 的（没有显示器的 Windows 默认就是这么大，GitHub 上的真 Windows 答的也是）
     pub const FALLBACK: Screen = {
         let r = Rect { left: 0, top: 0, right: 1024, bottom: 768 };
@@ -108,7 +208,27 @@ pub const SHUTTING_DOWN: i32 = 0x2000;
 /// - 59、60 号（拖大小能拖到多大，文档：「指整个桌面」）：虚拟屏幕加 20
 /// - 76～79 号：虚拟屏幕的左、上、宽、高；80 号：几台显示器
 pub fn system_metric(index: i32, screen: &Screen) -> i32 {
-    metric_for(index, screen, new_program())
+    system_metric_at(index, screen, layout_dpi())
+}
+
+/// 文档「GetSystemMetrics」：屏幕和固定尺寸都用当前线程的单位。
+pub fn system_metric_at(index: i32, screen: &Screen, dpi: u32) -> i32 {
+    if dpi == 96 {
+        return metric_for(index, screen, new_program());
+    }
+    // Window/bits_metric_*、spi_subsystem：旧程序把加宽边框并在一起。屏幕已经换过单位。
+    let metric = |i| metric_for_dpi(i, screen, dpi);
+    let frame = || metric(32) + metric(92);
+    match index {
+        32 | 33 if !new_program() => frame(),
+        92 if !new_program() => 0,
+        17 => screen.work.height() - metric(4),
+        59 => screen.all.width() + 4 + 2 * frame(),
+        60 => screen.all.height() + 4 + 2 * frame(),
+        61 => screen.work.width() + 2 * frame(),
+        62 => screen.work.height() + 2 * frame(),
+        _ => metric(index),
+    }
 }
 
 /// 同 [`system_metric`]，新老程序（见模块说明）由 `new` 给：32、33 号（SM_CXFRAME、SM_CYFRAME）新程序 4、老程序 8，
@@ -204,6 +324,19 @@ pub fn set_system_color(index: i32, color: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn screen_scales_negative_positions_and_keeps_monitor_count() {
+        let mut points = Screen::FALLBACK;
+        points.all.left = -701;
+        points.monitors = 2;
+        assert_eq!(points.scaled(1), points);
+        let pixels = points.scaled(2);
+        assert_eq!(
+            (pixels.all.left, pixels.work.width(), pixels.primary.height(), pixels.monitors),
+            (-1402, 2048, 1536, 2)
+        );
+    }
+
     use super::*;
 
     /// 只碰 25 号（文档没有、别的题不看的那个），换完换回来：颜色是整个进程一份，别的单测同时在看

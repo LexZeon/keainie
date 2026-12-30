@@ -9,6 +9,18 @@ HKLM
                 NoRemove 'Keyboard Layouts'
                 {
                     00000409 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'US' }
+                    00000406 { val 'Layout Text' = s 'Danish' }
+                    00000407 { val 'Layout Text' = s 'German' }
+                    0000040A { val 'Layout Text' = s 'Spanish' }
+                    0000040B { val 'Layout Text' = s 'Finnish' }
+                    0000040C { val 'Layout Text' = s 'French' }
+                    00000410 { val 'Layout Text' = s 'Italian' }
+                    00000411 { val 'Layout Text' = s 'Japanese' }
+                    00000414 { val 'Layout Text' = s 'Norwegian' }
+                    00000816 { val 'Layout Text' = s 'Portuguese' }
+                    00000419 { val 'Layout Text' = s 'Russian' }
+                    0000041D { val 'Layout Text' = s 'Swedish' }
+                    00000809 { val 'Layout Text' = s 'United Kingdom' }
                     00000804 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Simplified) - US Keyboard' }
                     00000404 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Traditional) - US Keyboard' }
                     00000c04 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Traditional, Hong Kong S.A.R.) - US Keyboard' }

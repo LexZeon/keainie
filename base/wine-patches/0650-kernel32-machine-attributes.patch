@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] kernel32：导出两种机器类型查询
+
+依据 tools/nt-answers/chromium/objtype.c 的两份真机卷。沿用系统第 181 类，不再维护一张表。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1025,6 +1025,8 @@
+ @ stdcall -import IsValidLocaleName(wstr)
+ @ stdcall -import IsValidNLSVersion(long wstr ptr)
+ # @ stub IsValidUILanguage
++@ stdcall GetMachineTypeAttributes(long ptr)
++@ stdcall IsWow64GuestMachineSupported(long ptr)
+ @ stdcall -import IsWow64Process(ptr ptr)
+ @ stdcall -import IsWow64Process2(ptr ptr ptr)
+ @ stdcall -import K32EmptyWorkingSet(long)
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -40,6 +40,42 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(process);
+ 
++/* 微软文档 MACHINE_ATTRIBUTES、GetMachineTypeAttributes 和 chromium/objtype.c 的
++ * OT/attributes_*：问客体能运行的架构。未知机器也成功，属性为零。 */
++HRESULT WINAPI GetMachineTypeAttributes( USHORT machine, DWORD *attributes )
++{
++    SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES_INFORMATION list[8];
++    HANDLE process = NULL;
++    NTSTATUS status;
++    unsigned int i;
++
++    if (!attributes) return E_POINTER;
++    status = NtQuerySystemInformationEx( SystemSupportedProcessorArchitectures, &process, sizeof(process),
++                                         list, sizeof(list), NULL );
++    if (status) return HRESULT_FROM_NT( status );
++    *attributes = 0;
++    for (i = 0; i < ARRAY_SIZE(list) && list[i].Machine; i++)
++    {
++        if (list[i].Machine != machine) continue;
++        *attributes = list[i].UserMode | (list[i].KernelMode << 1) | (list[i].WoW64Container << 2);
++        break;
++    }
++    return S_OK;
++}
++
++/* OT/guest_*：原生的不是客体。底层写 BOOLEAN，调用方要整个 BOOL。 */
++HRESULT WINAPI IsWow64GuestMachineSupported( USHORT machine, BOOL *supported )
++{
++    BOOLEAN guest;
++    NTSTATUS status;
++
++    if (!supported) return E_POINTER;
++    status = RtlWow64IsWowGuestMachineSupported( machine, &guest );
++    if (status) return HRESULT_FROM_NT( status );
++    *supported = guest;
++    return S_OK;
++}
++
+ static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
+ 
+ typedef struct

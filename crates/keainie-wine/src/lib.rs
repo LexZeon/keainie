@@ -280,6 +280,7 @@ pub struct WineRuntime {
 /// 键是 `wine.version.*`、`wine.notice.*`、装组件出错的 `wine.install.*`（ADR 0213 第二十六轮）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Words {
+    pub cache: shader_cache::Words,
     /// %@ 是说明文件里的版本
     pub version_unverified: String,
     pub version_unknown_rosetta: String,
@@ -347,6 +348,7 @@ pub struct Words {
     pub entry_missing: String,
     /// %1$@ 是文件夹，%2$@ 是出的错
     pub read_failed_why: String,
+    pub dxmt_unsupported: String,
     pub dxmt_not_installed: String,
     /// 这份 Keainie 没带自己写的 D3D12
     pub own_d3d12_missing: String,
@@ -439,6 +441,8 @@ pub struct Words {
     pub download_failed: String,
     /// 下到一半断了：%1$@、%2$@ 同上，%3$@ 是留着的有多少 MB
     pub download_cut: String,
+    /// %1$@ 是包名，%2$@ 是已下载的整数百分比
+    pub download_progress: String,
     pub no_file_name: String,
     /// %@ 是没下完的文件
     pub cleanup_failed: String,
@@ -464,6 +468,7 @@ impl Default for Words {
     fn default() -> Self {
         let owned = |s: &str| s.to_string();
         Self {
+            cache: shader_cache::Words::default(),
             version_unverified: owned("%@（未运行验证：缺 Rosetta 2）"),
             version_unknown_rosetta: owned("未知（缺 Rosetta 2）"),
             version_not_run: owned("%@（没有运行它查）"),
@@ -499,6 +504,7 @@ impl Default for Words {
             index_missing: owned("gst-inspect 运行完了，但没有生成 %@"),
             entry_missing: owned("找不到 Wine 程序 %@"),
             read_failed_why: owned("读取 %1$@ 失败：%2$@"),
+            dxmt_unsupported: owned("运行时 %@ 不支持 DXMT：需要 Keainie 从 CrossOver 源码自建的 Wine（导出 macdrv_functions、支持 WINEDLLPATH_PREPEND）"),
             dxmt_not_installed: owned("还没装 DXMT，先运行 keainie component install dxmt"),
             own_d3d12_missing: owned("这份 Keainie 没带自己写的 D3D12，用不了 keainie-d3d12 这个图形后端：把图形改回 auto 就能开（keainie env set <环境> --graphics auto）；从源码构建的先装 mingw-w64（brew install mingw-w64），再重跑 scripts/build-app.sh --install"),
             own_d3d12_override_bad: owned("KEAINIE_D3D12 指的文件夹里没有编好的 D3D12：%@"),
@@ -549,6 +555,7 @@ impl Default for Words {
             trash_failed: owned("把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）"),
             download_failed: owned("下载 %1$@ 失败（curl 退出码 %2$@）"),
             download_cut: owned("下载 %1$@ 断在半路（curl 退出码 %2$@）。下到的 %3$@ MB 留着，再来一次会接着下"),
+            download_progress: owned("%1$@ 已下载 %2$@%%"),
             no_file_name: owned("下载地址里没有文件名"),
             cleanup_failed: owned("清理 %@ 失败"),
             verify_failed: owned("下载的文件没通过校验"),
@@ -782,6 +789,24 @@ impl WineRuntime {
         (self.info.kind == RuntimeKind::Base).then(|| Base { entry: &self.info.entry, words: &self.words })
     }
 
+    /// ADR 0320、微软 WM_QUERYENDSESSION：保留环境，底座先问有窗口的程序能不能走。
+    /// Wine 的 -k 不问，只按 ADR 0210、0212 收连续确认空闲的会话，不走删除前的直接结束。
+    pub fn stop_session(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
+        if self.base().is_some() {
+            return self.stop_env(home, cfg, false);
+        }
+        Self::check_programs(&EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?))?;
+        self.wait_idle(home, cfg, Duration::from_secs(15))
+    }
+
+    fn check_programs(prefix: &Path) -> Result<()> {
+        let programs = procs::programs(prefix);
+        if !programs.is_empty() {
+            return Err(keainie_core::runtime::StillOpen { why: keainie_core::runtime::Staying::Open, programs }.into());
+        }
+        Ok(())
+    }
+
     /// 刚装好、刚选用的先备一遍，头一回打开软件不用等（[`Base::prepare`]）。Wine 的没有要备的
     pub fn prepare(&self) -> Result<()> {
         self.base().map_or(Ok(()), |base| base.prepare())
@@ -832,11 +857,7 @@ impl WineRuntime {
             // 自己写的 D3D12 要的和 DXMT 一样（窗口上的 Metal 层、按环境换 dll），D3D10/11 也还是交给 DXMT
             asked @ (GraphicsBackend::Dxmt | GraphicsBackend::KeainieD3d12) => {
                 if !self.info.features.dxmt() {
-                    bail!(
-                        "运行时 {} 不支持 DXMT：需要 Keainie 从 CrossOver 源码自建的 Wine（导出 macdrv_functions、\
-                         支持 WINEDLLPATH_PREPEND）",
-                        self.info.id
-                    );
+                    bail!(fill(&self.words.dxmt_unsupported, &[&self.info.id]));
                 }
                 if !dxmt_ready {
                     bail!(self.words.dxmt_not_installed.clone());
@@ -873,7 +894,8 @@ impl WineRuntime {
                 if let Some(req) = req {
                     let user = |name: &str| cfg.env.get(name).cloned().or_else(|| std::env::var(name).ok());
                     let old = self.shader_cache_old.as_deref();
-                    let prepared = shader_cache::prepare(&env_dir, &prefix, &req.program, user, old);
+                    let prepared =
+                        shader_cache::prepare_with(&env_dir, &prefix, &req.program, user, old, &self.words.cache);
                     let words = &req.log_words;
                     match &prepared.outcome {
                         shader_cache::Outcome::Copied { programs, entries } => eprintln!(
@@ -1124,6 +1146,9 @@ impl WineRuntime {
             let why = match why {
                 chromium::Why::Listed => fill(&self.words.chromium_listed, &[]),
                 chromium::Why::Files(files) => fill(&self.words.chromium_files, &[files]),
+                chromium::Why::Pair(a, b) => {
+                    fill(&self.words.chromium_files, &[&[a, b].join(&self.words.install_list_separator)])
+                }
                 chromium::Why::Exports(function) => fill(&self.words.chromium_exports, &[function]),
             };
             eprintln!("{}", fill(&self.words.chromium_switch, &[name, &why, chromium::SWITCH]));
@@ -1353,9 +1378,8 @@ impl Runtime for WineRuntime {
             return base.stop(&prefix, force);
         }
         // wineserver -k 一声不问就结束它们：没存的就没了，所以还开着的先告诉用户
-        let programs = if force { Vec::new() } else { procs::programs(&prefix) };
-        if !programs.is_empty() {
-            return Err(keainie_core::runtime::StillOpen { why: keainie_core::runtime::Staying::Open, programs }.into());
+        if !force {
+            Self::check_programs(&prefix)?;
         }
         let server = self.info.entry.with_file_name("wineserver");
         // -k：结束这个环境的 wineserver 和它管的所有进程。没有在运行时它返回非零，不算错。
@@ -1439,8 +1463,7 @@ impl Runtime for WineRuntime {
             Some(base) => {
                 self.resolve_graphics(home, cfg)?;
                 let mut cmd = base.program(&prefix, &req.program, &req.args)?;
-                // 程序看不到 Mac 的环境变量（ADR 0133），给环境设的只有底座自己的开关（`KEAINIE_BASE_LANG` 这些）有用
-                cmd.envs(cfg.env.iter().filter(|(name, _)| *name != base::HOME));
+                base::configure(&mut cmd, &cfg.env)?;
                 cmd
             }
             None => self.wine_program(home, cfg, &prefix, &mut req)?,
@@ -1822,13 +1845,17 @@ mod tests {
         while procs::programs(&prefix).is_empty() && since.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let error = rt.stop_env(&home, &cfg, false).unwrap_err();
-        let open = error.downcast_ref::<StillOpen>().expect("说得出是谁");
-        assert_eq!((open.why, &open.programs[..]), (Staying::Open, &["Game.exe".to_string()][..]));
+        for error in [rt.stop_session(&home, &cfg).unwrap_err(), rt.stop_env(&home, &cfg, false).unwrap_err()] {
+            let open = error.downcast_ref::<StillOpen>().expect("说得出是谁");
+            assert_eq!((open.why, &open.programs[..]), (Staying::Open, &["Game.exe".to_string()][..]));
+        }
         assert!(!asked.exists() && game.try_wait().unwrap().is_none(), "什么也没动");
-        // 别的环境里没有程序：不用问
+        // ADR 0210：另一环境连服务端也没有。单独停止不必发 -k，删除前的旧入口照旧。
+        let other = EnvConfig::new("other", "test").unwrap();
         std::fs::create_dir_all(EnvConfig::prefix_dir(&home.env_dir("other").unwrap())).unwrap();
-        rt.stop_env(&home, &EnvConfig::new("other", "test").unwrap(), false).unwrap();
+        rt.stop_session(&home, &other).unwrap();
+        assert!(!asked.exists() && game.try_wait().unwrap().is_none());
+        rt.stop_env(&home, &other, false).unwrap();
         assert!(std::fs::read_to_string(&asked).unwrap().ends_with("envs/other/prefix -k\n"));
 
         rt.stop_env(&home, &cfg, true).unwrap();
@@ -1844,7 +1871,19 @@ mod tests {
     #[test]
     fn only_folders_the_user_gave_become_drives() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let root = std::env::temp_dir().join(format!("keainie-given-{}", std::process::id()));
+        // ADR 0075：不能向上共享主目录的 .keainie。临时目录本身可能在里面，给这道题单独的主目录。
+        let temp = std::env::temp_dir();
+        if std::env::var_os("HOME").as_deref() != Some(temp.as_os_str()) {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::only_folders_the_user_gave_become_drives"])
+                .env("HOME", &temp)
+                .env("TMPDIR", &temp)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let root = temp.join(format!("keainie-given-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = Home::at(root.join(".keainie"));
         let cfg = EnvConfig::new("game", "fixture").unwrap();

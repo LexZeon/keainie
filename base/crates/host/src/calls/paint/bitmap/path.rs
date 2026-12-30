@@ -58,14 +58,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 换掉 DC 的路径：`None` 是没有了
     pub(in crate::calls::paint) fn set_path(&self, dc: &Dc, tracing: Tracing, path: Option<Traced>) {
-        let slot = dc.handle & 0xffff;
-        if let Some(kept) = self.dcs().get_mut(&slot) {
-            kept.tracing = tracing;
-        }
+        // DeleteDC、BeginPath：先锁 DC 再锁路径，整只句柄对上才一起换。路径也按整只句柄找，
+        // 画到一半被删的 DC 不能把剩下几笔接到新路径里。
+        let mut dcs = self.dcs();
+        let Some(kept) = dcs.get_mut(&(dc.handle & 0xffff)).filter(|k| k.handle == dc.handle) else { return };
+        kept.tracing = tracing;
         match path {
-            Some(path) => self.paths().insert(slot, path),
-            None => self.paths().remove(&slot),
+            Some(path) => self.paths().insert(dc.handle, path),
+            None => self.paths().remove(&dc.handle),
         };
+    }
+
+    pub(in crate::calls::paint) fn forget_path(&self, dc: &Dc) {
+        self.paths().remove(&dc.handle);
     }
 
     /// DC 的路径（SaveDC 存一份用）；没开过的答 None，不碰锁
@@ -73,13 +78,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.tracing == Tracing::None {
             return None;
         }
-        self.paths().get(&(dc.handle & 0xffff)).cloned()
+        self.paths().get(&dc.handle).cloned()
     }
 
     /// 把画的 `path`（设备坐标）记进 DC 开着的路径
     pub(super) fn trace(&self, dc: &Dc, path: Path) {
         let mut paths = self.paths();
-        let Some(traced) = paths.get_mut(&(dc.handle & 0xffff)) else { return };
+        let Some(traced) = paths.get_mut(&dc.handle) else { return };
         let under = Some((dc.shift, dc.map, dc.mirrored));
         if traced.under != under {
             traced.path.lift();
@@ -91,7 +96,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 当前位置挪开了（MoveToEx）：开着的路径后面另起一个图形
     pub(super) fn lift_path(&self, dc: &Dc) {
         if dc.tracing == Tracing::Open {
-            if let Some(traced) = self.paths().get_mut(&(dc.handle & 0xffff)) {
+            if let Some(traced) = self.paths().get_mut(&dc.handle) {
                 traced.path.lift();
             }
         }
@@ -192,7 +197,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_CAN_NOT_COMPLETE);
             return Status(0);
         }
-        if let Some(traced) = self.paths().get_mut(&(dc.handle & 0xffff)) {
+        if let Some(traced) = self.paths().get_mut(&dc.handle) {
             traced.path.close();
         }
         Status(1)
@@ -315,13 +320,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some((dc, path)) = self.take_path(a) else { return Status(0) };
         let Some(given) = self.inside_path(&dc, &path) else { return Status(0) };
-        let current = self.clipping(&dc);
-        let clip = match current.clip {
-            _ if mode == RGN_COPY => Some(given),
-            None if mode == RGN_AND => Some(given),
-            clip => clip.unwrap_or_else(|| self.whole(&dc)).combine(&given, mode),
-        };
-        self.set_clipping(&dc, clip, current.meta);
-        Status(1)
+        Status(u32::from(self.select_device_clip(&dc, given, mode).is_some()))
     }
 }

@@ -1,0 +1,254 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 支持第二版分数次数、交替播放和循环通知
+
+依据 RepeatBetweenKeyframes 和 OnLoopIterationChanged。最后一程可能反向或只播放一部分。
+待对照 tools/nt-answers/uianim2/windows-2025.tsv 第4～580 行，见 docs/research/uianimation.md。
+移自 base/wine-patches/0127-uianimation-repeat.patch。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/animation2.h b/dlls/uianimation/animation2.h
+--- a/dlls/uianimation/animation2.h
++++ b/dlls/uianimation/animation2.h
+@@ -19,6 +19,8 @@
+ typedef struct Priority2 { const struct Priority2Vtbl *lpVtbl; } Priority2;
+ typedef struct Change2 { const struct Change2Vtbl *lpVtbl; } Change2;
+ typedef struct Integer2 { const struct Integer2Vtbl *lpVtbl; } Integer2;
++
++typedef struct LoopEvents2 { const struct LoopEvents2Vtbl *lpVtbl; } LoopEvents2;
+ 
+ struct Manager2Vtbl
+ {
+@@ -57,7 +59,7 @@
+     HRESULT (WINAPI *AddKeyframeAfterTransition)(Board2 *, Trans2*, Key*);
+     HRESULT (WINAPI *AddTransitionAtKeyframe)(Board2 *, Var2*, Trans2*, Key);
+     HRESULT (WINAPI *AddTransitionBetweenKeyframes)(Board2 *, Var2*, Trans2*, Key, Key);
+-    HRESULT (WINAPI *RepeatBetweenKeyframes)(Board2 *, Key, Key, double, int, IUnknown*, UINT_PTR, LONG);
++    HRESULT (WINAPI *RepeatBetweenKeyframes)(Board2 *, Key, Key, double, int, LoopEvents2*, UINT_PTR, LONG);
+     HRESULT (WINAPI *HoldVariable)(Board2 *, Var2*);
+     HRESULT (WINAPI *SetLongestAcceptableDelay)(Board2 *, double);
+     HRESULT (WINAPI *SetSkipDuration)(Board2 *, double);
+@@ -177,3 +179,12 @@
+     ULONG (WINAPI *Release)(Integer2 *);
+     HRESULT (WINAPI *OnIntegerValueChanged)(Integer2 *, Board2*, Var2*, int*, int*, UINT);
+ };
++
++/* Learn IUIAnimationLoopIterationChangeHandler2。 */
++struct LoopEvents2Vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(LoopEvents2 *, REFIID, void **);
++    ULONG (WINAPI *AddRef)(LoopEvents2 *);
++    ULONG (WINAPI *Release)(LoopEvents2 *);
++    HRESULT (WINAPI *OnLoopIterationChanged)(LoopEvents2 *, Board2 *, UINT_PTR, UINT, UINT);
++};
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -449,8 +449,11 @@
+ {
+     struct loop *next;
+     struct frame *from, *to;
+-    INT32 count;
+-    double start, end, extra;
++    double count, start, end, extra;
++    BOOL alternate, estimate;
++    LoopEvents2 *handler;
++    UINT_PTR id;
++    UINT iteration;
+ };
+ struct board
+ {
+@@ -523,7 +526,7 @@
+         INVOKE(&s->var->iface,Release);
+         free(s);
+     }
+-    while ((l = b->loops)) { b->loops = l->next; free(l); }
++    while ((l = b->loops)) { b->loops = l->next; drop(l->handler); free(l); }
+     while ((f = b->frames)) { b->frames = f->next; free(f); }
+     replace(b->events,NULL);
+     replace(b->events2,NULL);
+@@ -685,13 +688,28 @@
+     struct segment *s = last_for(b,v);
+     return s && !s->done ? s : NULL;
+ }
++static double timeline(struct board *b, double elapsed, BOOL *reverse);
+ static double final_value(struct variable *v)
+ {
+     struct board *b;
+     struct segment *s;
+     double x = v->raw;
+     for (b = v->owner->active; b; b = b->following)
+-        if ((s = occupied(b,v))) x = s->final.x;
++        if ((s = occupied(b,v)))
++        {
++            x = s->final.x;
++            /* Learn GetFinalValue：第二版最后一程可能反向或不完整。 */
++            if (b->iface2.lpVtbl && b->loops && isfinite(b->duration))
++            {
++                BOOL reverse;
++                struct point p;
++                double t = timeline(b,b->duration,&reverse);
++                while (s->prev && t < s->start) s = s->prev;
++                if (t < s->start) x = s->initial.x;
++                else if (t >= s->end) x = s->final.x;
++                else if (s->tr && SUCCEEDED(evaluate(s,t,&p))) x = p.x;
++            }
++        }
+     return bound(v,x);
+ }
+ #define getters(name,expr) \
+@@ -854,7 +872,7 @@
+ static HRESULT WINAPI hold(Board *b, Var *v)
+ { return append(b,v,NULL,NULL,NULL); }
+ 
+-static HRESULT WINAPI repeat_frames(Board *iface, Key start, Key end, INT32 count)
++static HRESULT add_loop(Board *iface, Key start, Key end, double count)
+ {
+     struct board *b = (struct board *)iface;
+     struct frame *from, *to;
+@@ -875,20 +893,56 @@
+     return S_OK;
+ }
+ 
++static HRESULT WINAPI repeat_frames(Board *iface, Key start, Key end, INT32 count)
++{
++    return add_loop(iface,start,end,count);
++}
++
++/* Learn IUIAnimationStoryboard2::RepeatBetweenKeyframes、UI_ANIMATION_REPEAT_MODE。
++ * 交替时奇数下标的一程沿原曲线倒走。末尾若不够一程，就停在分数指定处。 */
++static double loop_time(struct loop *l, double delta, BOOL terminal, BOOL *reverse)
++{
++    double span = l->end-l->start;
++    double phase = fmod(delta,span);
++    double index = floor(delta/span);
++    if (terminal && !phase && index > 0) { index--; phase = span; }
++    *reverse = l->alternate && fmod(index,2) != 0;
++    return *reverse ? l->end-phase : l->start+phase;
++}
++
+ /* Learn RepeatBetweenKeyframes、Conclude。把播放时间折回原段，
+  * 一次跳过任意多圈。结束无限循环只播完这一圈，再接后面的段。 */
+-static double timeline(struct board *b, double elapsed)
++static double timeline(struct board *b, double elapsed, BOOL *reverse)
+ {
+     struct loop *l;
++    *reverse = FALSE;
+     for (l = b->loops; l; l = l->next)
+     {
+         if (elapsed < l->start) break;
+-        if (elapsed < l->end + l->extra)
+-            return l->start + fmod(elapsed-l->start,l->end-l->start);
++        if (elapsed <= l->end + l->extra)
++            return loop_time(l,elapsed-l->start,elapsed == l->end+l->extra,reverse);
+         elapsed -= l->extra;
+     }
+     return elapsed;
+ }
++/* Learn OnLoopIterationChanged：用前后两次所在的圈号，一次 Update
++ * 跳过很多圈时也不按圈数分配内存。 */
++static void loop_events(struct board *b)
++{
++    struct loop *l;
++    double t = b->elapsed;
++    for (l = b->loops; l && t >= l->start; l = l->next)
++    {
++        double span = l->end-l->start;
++        double index = t >= l->end+l->extra ? ceil(l->extra/span) : floor((t-l->start)/span);
++        UINT current = (UINT)fmin(UINT_MAX,fmax(0,index));
++        if (l->handler && current != l->iteration)
++            INVOKE(l->handler,OnLoopIterationChanged,&b->iface2,l->id,current,l->iteration);
++        l->iteration = current;
++        t -= l->extra;
++    }
++}
++
+ static double concluded_duration(struct board *b, BOOL apply)
+ {
+     struct loop *l;
+@@ -924,7 +978,10 @@
+         l->start = when(l->from); l->end = when(l->to);
+         if (l->end <= l->start) return UI_E_END_KEYFRAME_NOT_DETERMINED;
+         /* 真机 1567、1585、1600：两圈包含首次播放。 */
+-        l->extra = l->count < 0 ? HUGE_VAL : (l->end-l->start)*fmax(0,l->count-1);
++        l->iteration = 0;
++        l->extra = l->count < 0 ? HUGE_VAL :
++                (l->end-l->start)*(b->iface2.lpVtbl ? l->count-1 : fmax(0,l->count-1));
++        if (l->count >= 0 && !isfinite(l->extra)) return UI_E_FP_OVERFLOW;
+         b->duration = fmax(b->duration,l->end);
+         extra += l->extra;
+     }
+@@ -1343,6 +1400,7 @@
+ {
+     struct segment *s, *next;
+     double time;
++    BOOL reverse;
+     if (b->owner->mode == UI_ANIMATION_MODE_DISABLED) compress_board(b,now,0);
+     if (now < b->start) return S_OK;
+     if (b->status == UI_ANIMATION_STORYBOARD_SCHEDULED)
+@@ -1364,7 +1422,8 @@
+         b->entering = now < ends(b);
+     }
+     b->elapsed = fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
+-    time = timeline(b,b->elapsed);
++    time = timeline(b,b->elapsed,&reverse);
++    loop_events(b);
+     for (s = b->head; s; s = s->next)
+     {
+         struct variable *v = s->var;
+@@ -1402,7 +1461,7 @@
+         }
+         else if (time >= s->end) p = s->final;
+         else check(evaluate(s,time,&p));
+-        v->velocity = time > s->end ? 0 : p.v;
++        v->velocity = time > s->end ? 0 : reverse ? -p.v : p.v;
+         v->raw = p.x;
+         v->value = bound(v,p.x);
+         v->writer = b;
+diff --git a/dlls/uianimation/vector.h b/dlls/uianimation/vector.h
+--- a/dlls/uianimation/vector.h
++++ b/dlls/uianimation/vector.h
+@@ -401,12 +401,21 @@
+ { return t && a ? append_vector(iface,v,t,a,NULL) : E_INVALIDARG; }
+ static HRESULT WINAPI between2(Board2 *iface, Var2 *v, Trans2 *t, Key a, Key z)
+ { return t && a && z ? append_vector(iface,v,t,a,z) : E_INVALIDARG; }
+-static HRESULT WINAPI repeat2(Board2 *iface, Key a, Key z, double count, int mode, IUnknown *handler,
++static HRESULT WINAPI repeat2(Board2 *iface, Key a, Key z, double count, int mode, LoopEvents2 *handler,
+                              UINT_PTR id, LONG next)
+ {
+-    if (mode || handler || count != floor(count)) return E_NOTIMPL;
+-    if (count < -1 || count > INT_MAX) return E_INVALIDARG;
+-    return repeat_frames(board1(iface),a,z,count);
++    struct board *b = (struct board *)board1(iface);
++    struct loop *l;
++    /* Learn RepeatBetweenKeyframes：允许小数，-1 表示无限。 */
++    if (!isfinite(count) || (count < 0 && count != -1) || (unsigned int)mode > 1) return E_INVALIDARG;
++    check(add_loop(&b->iface,a,z,count));
++    l = b->loops;
++    l->alternate = mode;
++    l->id = id;
++    l->estimate = handler && next;
++    l->handler = handler;
++    retain(handler);
++    return S_OK;
+ }
+ static HRESULT WINAPI hold2(Board2 *iface, Var2 *v) { return append_vector(iface,v,NULL,NULL,NULL); }
+ static HRESULT WINAPI delay2(Board2 *iface, double d) { return board_delay(board1(iface),d); }
+@@ -492,7 +501,17 @@
+     for (b = m->active; b; b = b->following)
+     {
+         struct segment *s;
++        struct loop *l;
++        double shift = 0;
+         idle = fmax(idle,ends(b));
++        /* Learn EstimateNextEventTime：只计入登记过的循环通知。 */
++        for (l = b->loops; l; l = l->next)
++        {
++            double delta = (l->iteration+1.0)*(l->end-l->start);
++            if (l->estimate && delta < l->end-l->start+l->extra)
++                time = fmin(time,b->anchor+(shift+l->start+delta-b->offset)/b->rate);
++            shift += l->extra;
++        }
+         if (b->estimate_status)
+             time = fmin(time,b->status == UI_ANIMATION_STORYBOARD_SCHEDULED ? b->start : ends(b));
+         if (b->estimate_update) time = fmin(time,b->start);

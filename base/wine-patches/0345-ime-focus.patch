@@ -1,0 +1,61 @@
+Subject: [PATCH] 窗口或文档切走时撤回等待中的输入
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/imm.c
++++ b/dlls/imm32/imm.c
+@@ -3274,6 +3274,14 @@
+     switch (wparam)
+     {
+     /* 「WM_IME_SETCONTEXT」：底座已经在换焦点时发过，不再重发。 */
++    case 0x22:
++    {
++        /* WM_KILLFOCUS：包括已提交、仍在等文本库授权的那一笔。 */
++        HMODULE mod = GetModuleHandleW(L"msctf.dll");
++        void (WINAPI *blur)(HWND);
++        if (mod && (blur = (void *)GetProcAddress(mod, "__wine_ime_blur"))) blur((HWND)lparam);
++        return 1;
++    }
+     case 0x21:
+     {
+         INPUTCONTEXT *ctx;
+--- a/dlls/msctf/threadmgr.c
++++ b/dlls/msctf/threadmgr.c
+@@ -560,6 +560,17 @@
+     else if (FAILED(ITfDocumentMgr_QueryInterface(pdimFocus,&IID_ITfDocumentMgr,(LPVOID*) &check)))
+         return E_INVALIDARG;
+
++    /* ITfThreadMgr::SetFocus：失焦以后再切回同一文档也要撤销旧请求。 */
++    if (This->focus && This->focus != check)
++    {
++        ITfContext *top = NULL;
++        ITfDocumentMgr_GetTop(This->focus,&top);
++        if (top)
++        {
++            Context_Blur(top);
++            ITfContext_Release(top);
++        }
++    }
+     ITfThreadMgrEventSink_OnSetFocus(&This->ITfThreadMgrEventSink_iface, check, This->focus);
+
+     if (This->focus)
+--- a/dlls/msctf/documentmgr.c
++++ b/dlls/msctf/documentmgr.c
+@@ -173,6 +173,7 @@
+     if (This->contextStack[0] == NULL)
+         ITfThreadMgrEventSink_OnInitDocumentMgr(This->ThreadMgrSink,iface);
+
++    Context_Blur(This->contextStack[0]);
+     This->contextStack[1] = This->contextStack[0];
+     This->contextStack[0] = check;
+
+--- a/dlls/msctf/msctf_internal.h
++++ b/dlls/msctf/msctf_internal.h
+@@ -51,6 +51,7 @@
+ extern HRESULT DisplayAttributeMgr_Constructor(IUnknown *pUnkOuter, IUnknown **ppOut);
+
+ extern HRESULT Context_Initialize(ITfContext *cxt, ITfDocumentMgr *manager);
++extern void Context_Blur(ITfContext *iface);
+ extern HRESULT Context_Uninitialize(ITfContext *cxt);
+ extern void    ThreadMgr_OnDocumentMgrDestruction(ITfThreadMgr *tm, ITfDocumentMgr *mgr);
+ extern HRESULT TF_SELECTION_to_TS_SELECTION_ACP(const TF_SELECTION *tf, TS_SELECTION_ACP *tsAcp);

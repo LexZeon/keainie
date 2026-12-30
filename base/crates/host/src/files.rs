@@ -5,7 +5,12 @@ mod lent;
 mod moves;
 mod names;
 mod nolinks;
+mod output;
+mod places;
+pub(crate) mod remains;
+pub(crate) mod trash;
 mod within;
+pub(crate) mod workspace;
 
 pub(crate) use moves::{is_aside, is_holding, own_name_of, spelled};
 #[cfg(test)]
@@ -18,16 +23,25 @@ use base_nt::control::Peeked;
 use base_nt::file::{
     Capacity, Dispose, File, Kind, LinkHow, Standard, Storage, Stream, DELETE, FILE_APPEND_DATA, FILE_WRITE_DATA,
 };
+use base_nt::listing::Filter;
 use base_nt::Status;
-use moves::{Mover, Onto};
+use moves::{Mover, Onto, Target};
 use names::{open_files, Name, Ready, Through, DOOMED, GONE};
 use nolinks::real_path;
 pub use nolinks::Metadata;
+pub(crate) use output::Output;
+pub(crate) use places::DriveLinks;
 use std::ffi::c_void;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
 pub use within::{Asked, Below, From, Within};
+
+/// Apple renameatx_np(2)：在打开的目录内换到空名，重名时让调用者另选。
+pub(crate) fn move_beside(folder: BorrowedFd<'_>, from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    let at = nolinks::Spot { folder: folder.as_raw_fd(), path: from };
+    moves::move_to_new(at, at.beside(to))
+}
 
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
 pub(crate) const MOST_AT_ONCE: usize = 0x4000_0000;
@@ -114,7 +128,8 @@ pub(crate) struct Sharing {
 
 impl Sharing {
     /// `entry` 是刚打开的文件：`access`（换过的文件权限）、`share` 和这个进程、别的还在的进程开着的合不来就是 C0000043，什么都不记。
-    /// 读、写、删都不要的打开（只要属性这些，/share_none_then_attributes）、不是普通文件的不查不记。文件夹的还没问过
+    /// 真机 NtOpenFile/share_dir_*：列目录算读，添文件算写，删目录也要查共享删除（two-files/posix.c 的 folder_open3）。
+    /// 权限位和普通文件相同，只要同步、属性这些的仍不查不记。
     fn take(entry: &Entry, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
         let Some(id) = entry.booked.as_ref().map(|booked| booked.id) else { return Ok(None) };
         Sharing::take_of(id, u32::from(entry.stat.st_mode), access, share)
@@ -124,20 +139,26 @@ impl Sharing {
     fn take_of(id: Id, mode: u32, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
         let Some(opening) = base_nt::share::Opening::new(access, share) else { return Ok(None) };
         // 符号链接自己和那头各算各的（真 Windows Server 2025：独占开着链接自己，那头照样能开，再开链接自己答 32）
-        if !matches!(mode as libc::mode_t & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK) {
+        if !matches!(mode as libc::mode_t & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK | libc::S_IFDIR) {
             return Ok(None);
         }
         let mut all = shares();
         let counts = all.entry(id).or_default();
         let here = counts.flags();
         let add = base_nt::share::Flags(opening.flags().0 & !here.0);
-        let fits =
-            opening.fits(here) && crate::shared::shared().is_none_or(|shared| shared.share_take(id, opening, add));
-        if !fits {
+        // q_share.h：共享冲突时不能清空旧文件。ADR 0397：登记不全也在清空前退出。
+        let result = if !opening.fits(here) {
+            Err(Status::SHARING_VIOLATION)
+        } else if let Some(shared) = crate::shared::shared() {
+            shared.share_take(id, opening, add)
+        } else {
+            Ok(())
+        };
+        if let Err(status) = result {
             if counts.is_empty() {
                 all.remove(&id);
             }
-            return Err(Status::SHARING_VIOLATION);
+            return Err(status);
         }
         counts.add(opening);
         Ok(Some(Sharing { id, opening }))
@@ -214,7 +235,7 @@ fn still_there<'a>(
     let at = settled.as_ref().map_or(at, |path| path.into());
     let mut open = open_files();
     let now = Metadata::direct(at).map_err(|_| Status::OBJECT_NAME_NOT_FOUND)?;
-    if open.doomed_at(at.path) {
+    if open.doomed_at(at) {
         return Err(Status::DELETE_PENDING);
     }
     Ok(now)
@@ -254,43 +275,84 @@ fn real_name(at: &std::path::Path) -> std::path::PathBuf {
     links.then(|| real_path(at)).flatten().unwrap_or_else(|| at.to_path_buf())
 }
 
-/// 这个进程里还在的文件 section 各有几个（ADR 0243）：[`Id`] → 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
-/// 有的时候文件不能截短（NtSetInformationFile/eof_mapped_shrink、/eof_section_no_view_shrink：没有视图、只剩 section 也不行）。
-/// 第一个建了、最后一个没了的时候在几个进程共用的表里记上、擦掉（ADR 0244），别的进程也就不能截短了
-static MAPPED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// 据 deleting.c 和第五十三批 dispose2_posix_sec：照 POSIX 删时映像仍占用原文件，数据映射不拦。
+/// ADR 0244：同一文件的各个进程共用一项，各记一位。本地两份计数独立，摆好映像释放原文件的
+/// 数据映射时，不能一并撤掉映像占用，也不能让映像缓存继续占着原文件。
+struct SectionUses {
+    kind: crate::shared::Kind,
+    counts: std::sync::Mutex<std::collections::BTreeMap<Id, usize>>,
+}
 
-fn mapped() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), usize>> {
-    MAPPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-/// 这个进程或者别的还在的底座进程有没有这个文件的 section（截短、普通删除都不许，ADR 0243、0244，第五十三批）
-fn has_sections(id: (u64, u64)) -> bool {
-    mapped().contains_key(&id)
-        || crate::shared::shared().is_some_and(|shared| shared.others_have(id, crate::shared::Kind::Section))
-}
-/// 建了一个这个文件的 section（[`crate::pages::MacSource`]）
-pub(crate) fn mapped_begin(id: (u64, u64)) {
-    let mut all = mapped();
-    let count = all.entry(id).or_insert(0);
-    *count += 1;
-    if *count == 1 {
-        if let Some(shared) = crate::shared::shared() {
-            shared.record_add(id, crate::shared::Kind::Section);
-        }
+static MAPPED: SectionUses = SectionUses::new(crate::shared::Kind::Section);
+static IMAGES: SectionUses = SectionUses::new(crate::shared::Kind::Image);
+
+impl SectionUses {
+    const fn new(kind: crate::shared::Kind) -> Self {
+        Self { kind, counts: std::sync::Mutex::new(std::collections::BTreeMap::new()) }
     }
-}
-/// 这个文件的一个 section 没了
-pub(crate) fn mapped_end(id: (u64, u64)) {
-    let mut all = mapped();
-    if let Some(count) = all.get_mut(&id) {
-        *count -= 1;
-        if *count == 0 {
-            all.remove(&id);
-            if let Some(shared) = crate::shared::shared() {
-                shared.record_remove(id, crate::shared::Kind::Section);
+
+    fn local(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<Id, usize>> {
+        self.counts.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn contains(&self, id: Id) -> bool {
+        self.local().contains_key(&id)
+            || crate::shared::shared().is_some_and(|shared| shared.others_have(id, self.kind))
+    }
+
+    /// ADR 0397：第一份记不上就不能交出映射，也不留本地计数，否则下次重试会跳过登记。
+    fn begin(&self, id: Id) -> Result<(), Status> {
+        match self.local().entry(id) {
+            std::collections::btree_map::Entry::Occupied(mut count) => *count.get_mut() += 1,
+            std::collections::btree_map::Entry::Vacant(first) => {
+                if crate::shared::shared().is_some_and(|shared| !shared.record_add(id, self.kind)) {
+                    return Err(Status::INSUFFICIENT_RESOURCES);
+                }
+                first.insert(1);
+            }
+        }
+        Ok(())
+    }
+
+    fn end(&self, id: Id) {
+        let mut all = self.local();
+        if let Some(count) = all.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                all.remove(&id);
+                if let Some(shared) = crate::shared::shared() {
+                    shared.record_remove(id, self.kind);
+                }
             }
         }
     }
+}
+
+/// 真机 deleting.c：SEC_IMAGE 只有 section 也删不掉。最后一份 section 和视图都放掉才撤。
+pub(crate) struct ImageUse(Id);
+
+impl ImageUse {
+    pub(crate) fn begin(id: Id) -> Result<Self, Status> {
+        IMAGES.begin(id)?;
+        Ok(Self(id))
+    }
+}
+
+impl Drop for ImageUse {
+    fn drop(&mut self) {
+        IMAGES.end(self.0);
+    }
+}
+
+/// 文件映射从取大小前到最后一个视图和句柄都放掉，不能截短（ADR 0243、0377）。
+pub(crate) fn mapped_begin(id: Id) -> Result<(), Status> {
+    // /eof_section_no_view_shrink：登记后才取文件大小。已经过了占用检查的截短要先做完。
+    let _length = crate::shared::lock_length(id).map_err(|e| status_of(&e))?;
+    MAPPED.begin(id)
+}
+
+pub(crate) fn mapped_end(id: Id) {
+    MAPPED.end(id);
 }
 
 impl Drop for MacFile {
@@ -427,7 +489,7 @@ fn enter_seen(
     }
     let steady = names::steady(raw, stat.st_dev as u64);
     let Some(noted) = names::note(&names::EARS, raw, (&stat, then), steady, through, deletes) else { return Ok(None) };
-    let booked = open_files().enter(noted, through).map(|(id, link)| Booked { fd: raw, id, link });
+    let booked = open_files().enter(noted, through)?.map(|(id, link)| Booked { fd: raw, id, link });
     Ok(booked.map(|booked| Entry { stat, steady, booked: Some(booked), apart: None }))
 }
 
@@ -787,8 +849,9 @@ struct Over {
 /// 位置变了、文件夹也不是那一个的不认，答得和盘外的一样
 #[derive(Clone)]
 struct Granted {
-    /// 盘符的链接上写着什么；换了就是用户另给了一个
+    /// 盘符链接指向哪里。固定共享取第二段登记的绝对路径，换了就是用户另给了一个
     says: std::path::PathBuf,
+    fixed: bool,
     /// 真正的位置，和那时候上面是哪个文件夹
     real: std::path::PathBuf,
     id: Id,
@@ -798,7 +861,7 @@ impl Granted {
     fn new(says: &std::path::Path, at: &std::path::Path) -> Option<Granted> {
         let real = at.canonicalize().ok()?;
         let id = Metadata::direct(&real).ok()?.file();
-        Some(Granted { says: says.to_path_buf(), real, id })
+        Some(Granted { says: says.to_path_buf(), fixed: false, real, id })
     }
     /// 现在真正的位置是 `now`，还是给的那个文件夹：没动过地方的（外接盘重插过，号会变），或者用户挪走了、原处留了个链接
     fn covers(&self, now: &Granted) -> bool {
@@ -821,7 +884,8 @@ struct Spot {
 /// 盘符是环境给的（[`crate::dosdevices`]，ADR 0320）：C: 以外的照这个文件夹里的链接，别的 Mac 文件夹程序看不到
 struct Given {
     links: std::path::PathBuf,
-    stamp: Option<(i64, i64)>,
+    stamp: Option<crate::dosdevices::Stamp>,
+    records: Option<places::Records>,
     looked: std::time::Instant,
 }
 
@@ -872,7 +936,7 @@ impl Drives {
     pub fn give(&self, c: std::path::PathBuf, links: std::path::PathBuf) {
         let mut table = self.table();
         table.settle(b'C', &c, &c);
-        table.given = Some(Given { links, stamp: None, looked: std::time::Instant::now() });
+        table.given = Some(Given { links, stamp: None, records: None, looked: std::time::Instant::now() });
         table.changed();
         table.look(std::time::Duration::ZERO);
     }
@@ -894,15 +958,54 @@ impl Drives {
         self.drive_and_name(mac).map(|(letter, name)| format!("{}:{name}", char::from(letter)))
     }
 
+    /// ADR 0075、微软「GetModuleFileNameW」：从哪个盘开，程序就按哪个路径找旁边的资料。
+    /// 旧的 bin 盘符不改。只有用户也给软件目录配了盘符，启动路径和工作目录才选它。
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn launch_path(&self, mac: &std::path::Path) -> Option<String> {
+        let usual = self.windows_path(mac)?;
+        let rest = usual.get(3..)?;
+        if !matches!(usual.as_bytes().first(), Some(b'G'..=b'Y')) {
+            return Some(usual);
+        }
+        // 旧盘指向 bin，程序还可能在它下面的 64bit 里。
+        let depth = if rest.is_empty() { 0 } else { rest.split('\\').count() };
+        let Some(mut root) = mac.ancestors().nth(depth) else { return Some(usual) };
+        let old = root;
+        // 同 keainie_core::share::software_folder。底座是单独的工作区，不引用管理器。
+        const INNER: &[&str] = &[
+            "bin", "bin32", "bin64", "program", "binaries", "x86", "x64", "x86_64", "amd64", "win32", "win64", "32bit",
+            "64bit",
+        ];
+        while root.file_name().is_some_and(|name| INNER.iter().any(|part| name.eq_ignore_ascii_case(part))) {
+            root = root.parent()?;
+        }
+        if root != old {
+            let spots = self.spots();
+            let whole = spots.iter().find(|s| s.at == root && s.name.is_empty() && (b'G'..=b'Y').contains(&s.letter));
+            if let Some(spot) = whole {
+                let suffix = shown(mac.strip_prefix(root).ok()?.to_str()?).replace('/', r"\");
+                return Some(format!(r"{}:\{suffix}", char::from(spot.letter)));
+            }
+        }
+        Some(usual)
+    }
+
     fn drive_and_name(&self, mac: &std::path::Path) -> Option<(u8, String)> {
-        let find = |spots: &[Spot]| {
-            let (spot, rest) = spots.iter().find_map(|spot| Some((spot, mac.strip_prefix(&spot.at).ok()?)))?;
+        self.on_drive(mac, |spot, rest| {
             let mut name = spot.name.clone();
             for part in rest.components() {
                 name.push('\\');
-                name.push_str(&part.as_os_str().to_string_lossy());
+                name.push_str(&shown(&part.as_os_str().to_string_lossy()));
             }
-            Some((spot.letter, if name.is_empty() { "\\".to_string() } else { name }))
+            (spot.letter, if name.is_empty() { "\\".to_string() } else { name })
+        })
+    }
+
+    /// 和第 9 类共用从深到浅的盘符选择。找到了盘以后才取名字，问盘时不拿盘符表的锁。
+    fn on_drive<T>(&self, mac: &std::path::Path, make: impl Fn(&Spot, &std::path::Path) -> T) -> Option<T> {
+        let find = |spots: &[Spot]| {
+            let (spot, rest) = spots.iter().find_map(|spot| Some((spot, mac.strip_prefix(&spot.at).ok()?)))?;
+            Some(make(spot, rest))
         };
         let spots = self.spots();
         find(&spots).or_else(|| {
@@ -924,7 +1027,9 @@ impl Drives {
     /// 盘变了才再问系统，问的时候不拿着锁，别的线程照开文件
     fn spots(&self) -> std::sync::Arc<[Spot]> {
         let (changes, own, granted) = {
-            let table = self.table();
+            // 真机 drives/removed_*、ADR 0320。只反查名字时也要到期看盘，旧名命中不会走下面的重问。
+            let mut table = self.table();
+            table.look(OFTEN);
             if let Some(spots) = &table.spots {
                 return std::sync::Arc::clone(spots);
             }
@@ -1128,17 +1233,18 @@ impl DriveTable {
             return;
         }
         given.looked = std::time::Instant::now();
-        // 先看时间再读：读的时候又变了，下回还会读
+        // 先看目录号和时间再读：读的时候又变了，下回还会读
         let stamp = crate::dosdevices::stamp(&given.links);
         if stamp.is_some() && stamp == given.stamp {
             // 那头以前没有的盘记的是链接自己（[`DriveTable::settle`]）：插上了不会改那个文件夹的时间，有了就换成真正的位置
             let waiting = |folder: &std::path::PathBuf| folder.parent() == Some(&given.links) && folder.exists();
-            if !self.folders.values().any(waiting) {
+            if !self.folders.values().any(waiting) && !given.records.as_ref().is_some_and(places::Records::changed) {
                 return;
             }
         }
         given.stamp = stamp;
         let now = crate::dosdevices::read(&given.links);
+        given.records = None;
         self.folders.retain(|&letter, _| letter == b'C');
         for (letter, link) in now {
             self.settle(letter, &link.says, &link.at);
@@ -1149,10 +1255,18 @@ impl DriveTable {
     /// 盘 `letter` 的文件夹在 `at`（盘符的链接，写着 `says`）：记真正的位置，那头现在没有的记链接自己。
     /// 换成了别的文件夹的（[`Granted::covers`]）照旧记原来的位置
     fn settle(&mut self, letter: u8, says: &std::path::Path, at: &std::path::Path) {
-        let now = Granted::new(says, at);
         let was = self.granted.get(&letter);
+        // ADR 0332。固定共享的第一段只写盘符。登记失效时不留旧目录，也不借断链反查名字。
+        let now = if let Some(given) = self.given.as_mut().filter(|_| says.starts_with("../../.keainie-shares")) {
+            let records = given.records.get_or_insert_with(|| places::Records::new(&given.links));
+            let Some(grant) = records.resolve(letter, says, at, was) else { return };
+            Some(grant)
+        } else {
+            Granted::new(says, at)
+        };
         let folder = match (now, was) {
-            (Some(now), Some(was)) if !was.covers(&now) => was.real.clone(),
+            // 固定盘已按登记核过。原处挪走后重新共享同一路径时，不能退回到挪走的目录。
+            (Some(now), Some(was)) if !now.fixed && !was.covers(&now) => was.real.clone(),
             (Some(now), _) => {
                 let real = now.real.clone();
                 self.granted.insert(letter, now);
@@ -1165,15 +1279,17 @@ impl DriveTable {
 }
 
 /// 找到的文件或文件夹。
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Found {
     pub path: std::path::PathBuf,
     pub metadata: Metadata,
     /// 盘符是环境给的（ADR 0320），`path` 一路上没有符号链接（找的是链接自己的，它前面没有）：一定还在程序的盘上。
     /// 程序给的路经过链接的，`path` 是真正的位置。接着动它的也带着不许走链接的标志（[`nolinks`]），找到以后才被换成链接的走不过去
     pub direct: bool,
-    /// 最后一段是符号链接、换成了那头真正的位置的（只有盘符是环境给的才换）：那个链接在哪
+    /// 换成了那头真正的位置时，原来的链接在哪。普通盘符在固定父目录时也记下原路径。
     through: Option<std::path::PathBuf>,
+    /// 找到这里时经过目录链接。只剩解开后的路径或父目录句柄，不能据此判断链接是否换向。
+    via_folder: bool,
     /// 盘的根
     pub root: bool,
     /// 在挂上的只读文件夹里（ADR 0164）
@@ -1197,6 +1313,17 @@ pub struct Found {
 pub type Hung = (Vec<u16>, std::path::PathBuf);
 
 impl Found {
+    /// ADR 0390、0398：查文件占用用登记时的号。只借父目录问卷能力，
+    /// 没有固定文件号的盘照改名覆盖时的办法查本地账和共用的改名记录。
+    pub(crate) fn registered_id(&self) -> Result<Id, Status> {
+        let (folder, _) = nolinks::inside(self.spot(), self.direct).map_err(mac_error)?;
+        if names::steady(folder.as_raw_fd(), self.metadata.dev()) {
+            Ok(self.metadata.file())
+        } else {
+            open_files().id_at(self.spot(), false).ok_or(Status::ACCESS_DENIED)
+        }
+    }
+
     /// 找到的是符号链接自己时它指着什么
     fn points(&self) -> Option<Points> {
         self.symlink.then(|| Points::to(self.folder))
@@ -1227,6 +1354,19 @@ impl Found {
         nolinks::Spot { folder, path: &self.path }
     }
 
+    /// Server 2025 的 NtCreateFile/overwrite_empties、overwrite_missing 和 Swap/open。
+    /// Apple fstatat(2)、ftruncate(2)：Mac 程序改名不经过底座的名字表，原描述符仍能清空
+    /// 已经搬到备份名的稿件。截短前按打开时的目录和走链接的规矩再认一次，换件就从查名重来。
+    fn still_here(&self, before: Id) -> Result<bool, Status> {
+        let at = self.spot();
+        let current = if self.direct { Metadata::direct(at) } else { Metadata::of(at) };
+        match current {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ELOOP | libc::ENOTDIR)) => Ok(false),
+            Err(e) => Err(mac_error(e)),
+            Ok(now) => Ok(now.is_file() && now.file() == before),
+        }
+    }
+
     /// 经什么开的
     fn through(&self) -> Through {
         match (&self.within, self.path.file_name()) {
@@ -1243,6 +1383,7 @@ impl Found {
             metadata,
             direct,
             through: None,
+            via_folder: false,
             root: false,
             read_only: false,
             folder,
@@ -1257,9 +1398,15 @@ impl Found {
     /// `path` 上的，`itself` 时是符号链接的不跟过去。`fenced`（盘符是环境给的）时先当一路上没有链接去问：平常就是没有，
     /// 问这一次就够。有的换成真正的位置再问，信息和位置说的是同一个东西；还在不在程序的盘上由 [`locate_as_it_is`] 看
     fn at(path: std::path::PathBuf, itself: bool, fenced: bool) -> io::Result<Found> {
+        Self::probe(path, itself, fenced)?.ok_or_else(|| io::Error::from_raw_os_error(libc::ENOENT))
+    }
+
+    /// man 2 stat、ADR 0320：第一次 fstatat 禁止经过链接，最后一段是断链也能看见它。
+    /// 只有这一步的 ENOENT 能直接说明名字不在。解链接后才找不到的仍报错，交给调用者分辨。
+    fn probe(path: std::path::PathBuf, itself: bool, fenced: bool) -> io::Result<Option<Found>> {
         if !fenced {
             let metadata = if itself { Metadata::of_itself(&path) } else { Metadata::of(&path) }?;
-            return Ok(Found::of(path, metadata, false));
+            return Ok(Some(Found::of(path, metadata, false)));
         }
         let looped = |e: &io::Error| e.raw_os_error() == Some(libc::ELOOP);
         // 那头没有的、转着圈的：错误码照旧
@@ -1268,15 +1415,16 @@ impl Found {
         let (mut at, mut direct) = (path.clone(), true);
         for _ in 0..8 {
             match Metadata::direct(&at) {
-                Ok(own) if itself || !own.is_symlink() => return Ok(Found::of(at, own, direct)),
+                Ok(own) if itself || !own.is_symlink() => return Ok(Some(Found::of(at, own, direct))),
                 Ok(_) => {
                     let real = real_path(&at).ok_or_else(|| lost(&at))?;
                     match Metadata::direct(&real) {
-                        Ok(own) => return Ok(Found { through: Some(at), ..Found::of(real, own, false) }),
+                        Ok(own) => return Ok(Some(Found { through: Some(at), ..Found::of(real, own, false) })),
                         Err(e) if looped(&e) => {}
                         Err(e) => return Err(e),
                     }
                 }
+                Err(e) if direct && e.raw_os_error() == Some(libc::ENOENT) => return Ok(None),
                 Err(e) if looped(&e) => {
                     let above = path.parent().and_then(real_path).zip(path.file_name());
                     (at, direct) = (above.map(|(above, name)| above.join(name)).ok_or_else(|| lost(&path))?, false);
@@ -1303,6 +1451,22 @@ pub fn find<'a>(drives: &Drives, path: impl Into<Asked<'a>>) -> Result<Found, St
 pub fn find_itself<'a>(drives: &Drives, path: impl Into<Asked<'a>>) -> Result<Found, Status> {
     match locate_itself(drives, path)? {
         Place::Found(found) => Ok(found),
+        Place::Missing { .. } => Err(Status::OBJECT_NAME_NOT_FOUND),
+    }
+}
+
+/// 文档「NtQueryAttributesFile」「NtQueryFullAttributesFile」：只给文件的信息，不会用它列目录。
+/// 照 find_itself 找（断链也有属性），不用为子挂载点再锁一次盘符表。
+pub(crate) fn for_attributes(drives: &Drives, asked: Asked) -> Result<Found, Status> {
+    match locate_last(drives, asked, Last::Attributes)? {
+        Place::Found(found) => {
+            // Window/watch_move_tree、NtQueryAttributesFile/other_case_sensitive。按打开的父目录
+            // 问盘上的写法，程序给的名字可能只对得上大小写折叠后的结果。
+            if found.metadata.is_file() && found.metadata.nlink() == 1 {
+                crate::watch::looked_up(&found.metadata.0, || real_path(found.spot()));
+            }
+            Ok(found)
+        }
         Place::Missing { .. } => Err(Status::OBJECT_NAME_NOT_FOUND),
     }
 }
@@ -1396,6 +1560,39 @@ impl Place {
         (self, Some(own.file()))
     }
 
+    /// Server 2025 的 Swap/rename_across、hard_link，Apple openat(2)、renameatx_np(2)、linkat(2)。
+    /// 整路径先核对 settled 认出的卷号和目录号。重查、换稿重试、收尾和通知都用同一个目录。
+    /// 两种操作打开父目录的错误相同，已有目录句柄就沿用。
+    fn hold_target_folder(&mut self, expected: Option<Id>) -> Result<bool, Status> {
+        if self.within().is_some() {
+            return Ok(true);
+        }
+        let path = self.folder().ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+        let parent = nolinks::folder_at(libc::AT_FDCWD, path, true).map_err(link_error)?;
+        // settled 没认到目录，后来才开成的也不能借用。先 openat，以便照常报告缺目录等错误。
+        if expected.is_none_or(|id| names::stat(parent.as_raw_fd()).is_none_or(|s| Metadata(s).file() != id)) {
+            // 和改到空名一样，只准重认原目录，沿用 NAME_ATTEMPTS 的上限。
+            return Ok(false);
+        }
+        let within = match self {
+            Place::Found(found) => &mut found.within,
+            Place::Missing { within, .. } => within,
+        };
+        *within = Some(Within::Own(Arc::new(parent)));
+        Ok(true)
+    }
+
+    /// ADR 0375。查共享也用了目录句柄，但登记的路径、非固定号盘上的共享凭据还要认路径。
+    /// 路径已经指向别处，重试会从句柄更新路径。
+    fn checked_in(&self, folder: Option<Id>) -> bool {
+        match self {
+            Place::Missing { .. } => true,
+            Place::Found(found) => {
+                found.path.parent().and_then(|p| Metadata::direct(p).ok()).is_some_and(|now| Some(now.file()) == folder)
+            }
+        }
+    }
+
     /// 改名、建链接的目标（[`Place::settled`] 过的），动手前再看一眼：找的时候有的现在没了、没有的现在有了，照现在的算。
     /// 路上这时给人换成了链接的当没有，动手的时候 Mac 答 ELOOP
     fn again(self) -> Place {
@@ -1458,11 +1655,27 @@ enum Last {
     End,
     /// 是符号链接的要它自己
     Itself,
+    /// 同上，只查属性
+    Attributes,
     /// 同上，正在删的也要
     Target,
 }
 
 fn locate_last(drives: &Drives, asked: Asked, last: Last) -> Result<Place, Status> {
+    // 文档「File Streams」：盘符已拆掉，余下的冒号分隔流，不能把它当 Mac 上另一个文件名。
+    // 只读打开普通文件的默认流已经去掉了后缀。命名流还没做。
+    let parts = match asked.from {
+        From::Drive(path) => &path.parts,
+        From::Open(below) => &below.parts,
+    };
+    // relopen.c 的 drive_name：有根句柄时，不能又在相对路径里写盘符。
+    // devnames.c 的 HERE\CON: 等：只有分隔符而没有流名答 123，别把它当默认流。
+    if parts.iter().any(|part| part.last() == Some(&u16::from(b':'))) {
+        return Err(Status::OBJECT_NAME_INVALID);
+    }
+    if parts.iter().any(|part| part.contains(&u16::from(b':'))) {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
     let once = || match asked {
         Asked { from: From::Drive(path), dont_reparse: false } => locate_as_it_is(drives, path, last),
         _ => within::locate(drives, asked, last),
@@ -1497,7 +1710,7 @@ fn locate_last(drives: &Drives, asked: Asked, last: Last) -> Result<Place, Statu
 fn deepest(drives: &Drives, path: &base_nt::dos::FilePath) -> Option<std::path::PathBuf> {
     let Start { folder: mut at, skip, .. } = drives.start(path)?;
     for part in path.parts.get(skip..)? {
-        match String::from_utf16(part).ok().and_then(|name| entry(&at, &name)).filter(|next| next.is_dir()) {
+        match mac_name(part).and_then(|name| entry(&at, &name)).filter(|next| next.is_dir()) {
             Some(next) => at = next,
             None => break,
         }
@@ -1509,14 +1722,17 @@ fn locate_as_it_is(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -
     let itself = last != Last::End;
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
     let Start { folder: mut at, skip, guard, fenced } = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
-    let link = path.parts.get(skip).filter(|_| guard == Guard::Links).and_then(|name| link_in(&at, name));
-    let read_only = guard == Guard::Everything || link.is_some();
+    let (link, placed) = match path.parts.get(skip).filter(|_| guard == Guard::Links) {
+        Some(name) => link_in(&at, name),
+        None => (false, false),
+    };
+    let read_only = guard == Guard::Everything || link;
     // 底座自己摆的链接不当链接：照旧跟过去，只读
     let hides_links = read_only || guard == Guard::Links && path.parts.len() == skip;
     let itself = itself && !read_only;
     // 经符号链接走出了环境给的盘（用户的文件夹里、解开的压缩包里都会有链接）：程序看着和那头没有一样（[`Drives::holds`]）。
     // 底座自己挂的、自己摆的链接不拦，程序从别处挪进 Fonts 的照样拦。这不是沙盒，拦的是程序顺手看到用户没给它的文件（ADR 0075、0320）
-    let ours = guard == Guard::Everything || link.is_some_and(|link| crate::fonts::is_placed(&link));
+    let ours = guard == Guard::Everything || placed;
     let fenced = fenced && !ours;
     let root = path.parts.is_empty();
     let checked = |found: Found| {
@@ -1530,8 +1746,10 @@ fn locate_as_it_is(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -
             Last::Target => found.metadata,
             _ => still_there(found.spot(), found.metadata, found.symlink, fenced, before)?,
         };
-        let hung = drives.hung_under(path);
-        Ok(Place::Found(Found { metadata, root, read_only, hides_links, hung, direct: fenced, ..found }))
+        let hung = if last == Last::Attributes { Vec::new() } else { drives.hung_under(path) };
+        // Found::probe 在环境盘上解过上层链接时 direct 为假，最后一段另记在 through。
+        let via_folder = fenced && !found.direct && found.through.is_none();
+        Ok(Place::Found(Found { metadata, root, read_only, hides_links, hung, direct: fenced, via_folder, ..found }))
     };
     let missing_in = |folder: std::path::PathBuf, direct: bool, name, dangling| {
         if fenced && !direct {
@@ -1553,7 +1771,7 @@ fn locate_as_it_is(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -
             return Err(Status::OBJECT_PATH_NOT_FOUND);
         }
         // Mac 的名字里不能有的（不成对的 UTF-16）：没问过，找不到
-        let name = String::from_utf16(part).map_err(|_| missing)?;
+        let name = mac_name(part).ok_or(missing)?;
         match entry(&at, &name) {
             Some(next) => at = next,
             None if last => {
@@ -1665,15 +1883,16 @@ fn locate_at_once(
     }
     let name = plain_part(last)?;
     let at = folder.join(&name);
-    match Found::at(at.clone(), itself, fenced) {
-        Ok(found) => Some(Ok(found)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound && at.symlink_metadata().is_err() => {
-            let parent = Found::at(folder, false, fenced).ok()?;
-            let whole = parent.metadata.is_dir() && ignores_case(&parent.path);
-            whole.then_some(Err((parent, name)))
-        }
-        Err(_) => None,
+    match Found::probe(at.clone(), itself, fenced) {
+        Ok(Some(found)) => return Some(Ok(found)),
+        Ok(None) => {}
+        // ADR 0157、0320：跟过链接才找不到的，另问 lstat 排除断链。找链接自己时已经问过。
+        Err(e) if e.kind() == io::ErrorKind::NotFound && (itself || at.symlink_metadata().is_err()) => {}
+        Err(_) => return None,
     }
+    let parent = Found::at(folder, false, fenced).ok()?;
+    let whole = parent.metadata.is_dir() && ignores_case(&parent.path);
+    whole.then_some(Err((parent, name)))
 }
 
 /// 列文件夹时，挂在里面的 Mac 文件夹 `folder` 那一项；没有了答 None
@@ -1692,16 +1911,55 @@ fn hung_entry(name: &[u16], folder: &std::path::Path) -> Option<base_nt::listing
     Some(base_nt::listing::Entry { name: name.to_vec(), times, end_of_file: 0, allocation: 0, attributes, id })
 }
 
-/// `folder` 里叫 `name` 的符号链接在哪；不是链接的 None
-fn link_in(folder: &std::path::Path, name: &[u16]) -> Option<std::path::PathBuf> {
-    let found = plain_part(name).and_then(|name| entry(folder, &name));
-    found.filter(|at| at.symlink_metadata().is_ok_and(|m| m.is_symlink()))
+/// ADR 0320：是不是链接、是不是自己摆的。man 2 readlink 成功就知道它是链接，
+/// 查字体时间时省去两次 lstat。不是自己的仍逐个核对，大小写不同时照旧找。
+fn link_in(folder: &std::path::Path, name: &[u16]) -> (bool, bool) {
+    let Some(name) = plain_part(name) else { return (false, false) };
+    let exact = folder.join(&name);
+    if crate::fonts::is_placed(&exact) {
+        return (true, true);
+    }
+    if let Ok(meta) = exact.symlink_metadata() {
+        return (meta.is_symlink(), false);
+    }
+    let link = entry(folder, &name).filter(|at| at.symlink_metadata().is_ok_and(|m| m.is_symlink()));
+    (link.is_some(), link.is_some_and(|at| crate::fonts::is_placed(&at)))
 }
 
-/// 能原样当 Mac 名字一段用的：成对的 UTF-16、不空、没有 `/` 和 0、不是 `.`、`..`
+/// 能当 Mac 名字一段用的：成对的 UTF-16、不空、没有 `/`、冒号和 0、不是 `.`、`..`
 fn plain_part(part: &[u16]) -> Option<String> {
-    let name = String::from_utf16(part).ok()?;
+    let plain = !part.contains(&b':'.into());
+    let name = mac_name(part).filter(|_| plain)?;
     (!name.is_empty() && !name.contains(['/', '\0']) && name != "." && name != "..").then_some(name)
+}
+
+/// [`base_nt::listing::COLON`]，一个码元就是一个字
+const COLON: char = match char::from_u32(base_nt::listing::COLON as u32) {
+    Some(colon) => colon,
+    None => unreachable!(),
+};
+
+/// Mac 上的名字（路径）给程序看怎么写：冒号换掉，和列文件夹给的一样（ADR 0367）
+pub(crate) fn shown(mac: &str) -> std::borrow::Cow<'_, str> {
+    if mac.contains(':') {
+        mac.replace(':', COLON.encode_utf8(&mut [0; 4])).into()
+    } else {
+        mac.into()
+    }
+}
+
+/// [`shown`] 换回来
+pub(crate) fn unshown(name: String) -> String {
+    if name.contains(COLON) {
+        name.replace(COLON, ":")
+    } else {
+        name
+    }
+}
+
+/// 程序给的一段在 Mac 上叫什么；不成对的 UTF-16 没有
+fn mac_name(part: &[u16]) -> Option<String> {
+    String::from_utf16(part).ok().map(unshown)
 }
 
 /// 文件夹 `folder` 里叫 `name` 的（不分大小写）。先按原样试，不成再一个一个比
@@ -1807,11 +2065,12 @@ pub fn open_once(
 ) -> Result<Option<File<MacFile>>, Status> {
     if !remove && how.access != 0 && how.access & CHANGES == 0 && how.want != base_nt::file::Want::Folder {
         if let Some((found, opened)) = read_direct(drives, asked) {
-            return finish_open(&found, how, false, false, opened);
+            return finish_open(&found, how, OnOpen::default(), opened, &found, None);
         }
     }
     let found = find_to_open(drives, asked, how, itself)?;
-    open_existing(&found, how, false, remove)
+    let name = OpenName { drives, asked, itself };
+    open_existing_with(&found, how, false, remove, false, Some(name))
 }
 
 /// man 2 open、fstat：只读已有的，先带 O_NOFOLLOW_ANY 开，一路没有链接才成。
@@ -1846,7 +2105,14 @@ fn read_direct(drives: &Drives, asked: Asked) -> Option<(Found, Opened)> {
         return None;
     }
     let read_only = guard == Guard::Everything || placed.is_some();
-    let found = Found { read_only, hides_links: read_only, ..Found::plain(folder, metadata, placed.is_none()) };
+    // ADR 0254、0320：记的是打开的那一头。O_NOFOLLOW_ANY 已经核对过它一路都没有链接，
+    // 不必让 names::named 再从 Fonts 解一次。开的时候有人动了名字，仍按给的路重查。
+    let mut found = match placed {
+        Some(target) => Found { through: Some(folder), ..Found::plain(target, metadata, true) },
+        None => Found::plain(folder, metadata, true),
+    };
+    found.read_only = read_only;
+    found.hides_links = read_only;
     Some((found, opened))
 }
 
@@ -1885,6 +2151,64 @@ pub fn open_existing(
     empty: bool,
     remove: bool,
 ) -> Result<Option<File<MacFile>>, Status> {
+    open_existing_with(found, how, empty, remove, false, None)
+}
+
+/// 微软 OBJECT_ATTRIBUTES、Server 2025 的 Swap/open。重查时借用程序原来的请求，
+/// 相对路径仍从原句柄出发，不把当时的目录路径当成整路径。
+#[derive(Clone, Copy)]
+pub(crate) struct OpenName<'a> {
+    pub drives: &'a Drives,
+    pub asked: Asked<'a>,
+    pub itself: bool,
+}
+
+impl OpenName<'_> {
+    /// Server 2025 的 Linkroot/whole_delete_file_link、below_delete_mid 和 ADR 0254。
+    /// 只换上游链接时原文件仍在原处。按原来的盘符、目录和跟链接的规矩再找一次，
+    /// 只用来核对，不能拿新找到的路径写。关时删还要分清同一文件的不同硬链接名。
+    fn unchanged(self, found: &Found, how: base_nt::file::Open, remove: bool) -> bool {
+        if !found.via_folder && found.through.is_none() {
+            return true;
+        }
+        let Ok(now) = find_to_open(self.drives, self.asked, how, self.itself) else { return false };
+        if !now.metadata.is_file() || now.metadata.file() != found.metadata.file() || now.is_kept() {
+            return false;
+        }
+        if !remove {
+            return true;
+        }
+        // 普通盘符查名时还没有解开链接，和打开前固定父目录的做法一致。
+        let real;
+        let at = if now.direct {
+            now.spot()
+        } else {
+            real = real_name(&now.path);
+            nolinks::Spot::from(&real)
+        };
+        // ADR 0375、open_parent::through_link_or_itself：整路径解出来仍是同一路径、
+        // 同一文件，可能只有父目录换了。继续按固定的目录删，重开反会删掉换进来的硬链接。
+        // RootDirectory 的路径可能已给别的目录用，只有目录号能认。
+        if matches!(self.asked.from, From::Drive(_)) && found.path == at.path {
+            return true;
+        }
+        let Some(parent) = found.spot().folder_now() else { return false };
+        found.path.file_name() == at.path.file_name()
+            && at.folder_now().is_some_and(|here| here.file() == parent.file())
+    }
+}
+
+/// CreateFileW 文档的 CREATE_ALWAYS 加 FILE_ATTRIBUTE_NORMAL，遇到已有的隐藏或系统文件不能清空。
+/// 拿到 fd 才查属性，和后面要清空的是同一份。普通打开、另有明确属性的打开不走这条。
+/// NtCreateFile 和 NtDeleteFile 给原请求 name，只有文件本身的内部调用传 None。
+pub(crate) fn open_existing_with(
+    found: &Found,
+    how: base_nt::file::Open,
+    empty: bool,
+    remove: bool,
+    normal_overwrite: bool,
+    name: Option<OpenName>,
+) -> Result<Option<File<MacFile>>, Status> {
     use base_nt::file::Want;
     // 挂上的只读文件夹里不给改（ADR 0164）。和「要文件给的是文件夹」谁先没问过
     let changes = how.access & CHANGES != 0 || empty || remove;
@@ -1907,6 +2231,33 @@ pub fn open_existing(
     if found.symlink && !folder && writes && found.metadata.mode() & 0o222 == 0 {
         return Err(Status::ACCESS_DENIED);
     }
+    // Server 2025 的 Swap/open、delete、link_then_rename，Apple openat(2)。
+    // 打开后到登记前，原目录可能换成另一个也有同名硬链接的目录。两个名字的文件号相同，
+    // 不能从旧路径认。要按名字动的从打开到登记都用同一个目录，哪怕现在还只有一个名字。
+    let by_name = (remove || how.access & DELETE != 0) && (found.metadata.is_file() || found.symlink);
+    let replace_link = empty && found.symlink;
+    let original = found;
+    let mut pinned;
+    let found = if (by_name || replace_link) && found.within.is_none() {
+        pinned = found.clone();
+        if !found.direct {
+            // 普通盘符也可能经过链接。按链接自己开时只解上层，否则固定那头的目录和名字。
+            pinned.path = if found.symlink { nolinks::settled(&found.path) } else { real_name(&found.path) };
+            if !found.symlink && pinned.path != found.path {
+                pinned.through = Some(found.path.clone());
+            }
+            pinned.direct = true;
+        }
+        let parent = match nolinks::inside(&pinned.path, true) {
+            Ok((parent, _)) => parent,
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ELOOP)) => return Ok(None),
+            Err(e) => return Err(mac_error(e)),
+        };
+        pinned.within = Some(Within::Own(std::sync::Arc::new(parent)));
+        &pinned
+    } else {
+        found
+    };
     // 关时删的是哪个名字：经符号链接跟过来的是那头的，不是链接的
     if remove {
         let real = (!found.symlink && !found.direct).then(|| real_name(&found.path));
@@ -1916,7 +2267,6 @@ pub fn open_existing(
         }
     }
     // 清空要能写：程序能不能写还是看句柄的权限
-    let writes = how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 || empty;
     let flags = nolinks::when(found.direct)
         | match (found.symlink, folder, writes) {
             (true, ..) => libc::O_RDONLY | libc::O_SYMLINK,
@@ -1930,22 +2280,39 @@ pub fn open_existing(
         Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ELOOP)) => return Ok(None),
         Err(error) => return Err(mac_error(error)),
     };
-    finish_open(found, how, empty, remove, opened)
+    #[cfg(test)]
+    tests::open_parent::shift().map_err(mac_error)?;
+    #[cfg(test)]
+    tests::orphan::change(false).map_err(mac_error)?;
+    let action = OnOpen { empty, remove, normal: empty && normal_overwrite };
+    // Server 2025 的 Linkroot/whole_delete_read_only 和 below_delete_read_only。
+    // 查名时的只读位和种类只说明当时那一份。openat 换了件（O_SYMLINK 也能开到普通文件），
+    // 要清空、关时删或写链接的从查名重来，让新稿自己过一遍检查。
+    if action.recheck(found, how) && Metadata(opened.stat).file() != found.metadata.file() {
+        return Ok(None);
+    }
+    // CreateFileW 的 FILE_FLAG_OPEN_REPARSE_POINT：换掉的是链接自己。用 O_SYMLINK
+    // 开到的 fd 查它自己的隐藏和系统位，跟过去开的仍只查那头。
+    if action.normal && matches!(opened.stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK) {
+        crate::winmeta::check_normal_overwrite(opened.fd.as_raw_fd(), &opened.stat)?;
+    }
+    finish_open(found, how, action, opened, original, name)
 }
 
 /// 两条路从这里起一样：记名字、查共享、等正在动的名字，最后才交出句柄。
 fn finish_open(
     found: &Found,
     how: base_nt::file::Open,
-    empty: bool,
-    remove: bool,
+    action: OnOpen,
     opened: Opened,
+    original: &Found,
+    name: Option<OpenName>,
 ) -> Result<Option<File<MacFile>>, Status> {
+    let OnOpen { empty, remove, .. } = action;
     let Opened { mut fd, moves, then, stat } = opened;
     if found.same && Metadata(stat).file() != found.metadata.file() {
         return Ok(None);
     }
-    let folder = found.folder;
     let deletes = remove || how.access & DELETE != 0;
     let through = found.through();
     let entry = enter_seen(&fd, &through, deletes, then, stat).map_err(mac_error)?;
@@ -1958,33 +2325,96 @@ fn finish_open(
         return Ok(None);
     }
     // 共享方式合得来才清空：不让开的时候文件不动（NtCreateFile/share_read_then_overwrite、/share_read_then_supersede，ADR 0245）
-    let mut sharing = if folder { None } else { Sharing::take(&entry, how.access, how.share)? };
+    let mut sharing = Sharing::take(&entry, how.access, how.share)?;
+    #[cfg(test)]
+    tests::orphan::change(true).map_err(mac_error)?;
     // 开和记上账中间，有人（别的线程、别的进程）正好把它换掉、删掉、改了名的：当没开过，重新找（[`names::moved_since`]）
-    if names::moved_since(moves, entry.file()) && !names::leads_to(&through, fd.as_raw_fd(), entry.steady) {
+    if names::moved_since(moves, entry.file()) {
+        let link = found.through.as_ref().filter(|_| found.read_only && found.hides_links);
+        let original = link.map(|path| Through::Path { path: path.clone(), direct: false });
+        if !names::leads_to(original.as_ref().unwrap_or(&through), fd.as_raw_fd(), entry.steady) {
+            return Ok(None);
+        }
+    }
+    // Server 2025 的 RC/opened_while_deleted、opened_while_replaced、NtCreateFile/open_if_keeps。
+    // Apple unlink(2)、fstat(2)：
+    // 外面的改名不记在 moved_since 里。写开、追加还没交出句柄，最后一个名字已没了，
+    // 写入仍会成功却留不下来。照规矩 4 重找。清空另有查名，不能清空后再重来一次。
+    if !empty
+        && how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0
+        && Metadata(stat).is_file()
+        && stat_of(&fd).map_err(mac_error)?.st_nlink == 0
+    {
         return Ok(None);
     }
+    // 登记名字、查共享可能要等。普通文件在截短或登记关时删前复核，换链接还要等临时文件建好。
+    // Apple open(2)、rename(2)：替换链接时新建的文件已经是空的。换名后新写进去的要留着。
     if empty && found.symlink {
         // 旧的那笔账先销，再关旧的 fd
-        let settled = (!found.direct).then(|| nolinks::settled(&found.path));
-        let link = settled.as_ref().map_or(found.spot(), |link| link.into());
-        let Some(new) = empty_instead_of(link, found.metadata.file())? else { return Ok(None) };
-        let made = match &found.within {
-            Some(folder) => made_in(folder, link.path),
-            None => Through::Made { path: link.path.to_path_buf(), direct: true },
+        let link = found.spot();
+        let Some(new) = empty_instead_of(link, &fd, how, action)? else { return Ok(None) };
+        entry = match new.entry {
+            Some(registered) => registered,
+            None => {
+                let made = match &found.within {
+                    Some(folder) => made_in(folder, link.path),
+                    None => Through::Made { path: link.path.to_path_buf(), direct: true },
+                };
+                enter_as_it_is(&new.fd, made, deletes).map_err(mac_error)?
+            }
         };
-        entry = enter_as_it_is(&new, made, deletes).map_err(mac_error)?;
-        fd = new;
-        sharing = Sharing::take(&entry, how.access, how.share)?;
-    }
-    // 安全：fd 是打开的
-    if empty && unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
-        return Err(mac_error(io::Error::last_os_error()));
+        fd = new.fd;
+        sharing = match new.sharing {
+            Some(held) => Some(held),
+            None => Sharing::take(&entry, how.access, how.share)?,
+        };
+    } else if !found.folder && action.recheck(found, how) {
+        #[cfg(test)]
+        if empty {
+            tests::overwrite_name::exchange().map_err(mac_error)?;
+        }
+        #[cfg(test)]
+        tests::redirect::switch().map_err(mac_error)?;
+        // Apple ftruncate(2)、unlinkat(2)：描述符和原名字都可能还有效，链接已指向别处。
+        // 先重走链接，随后仍要按打开的描述符复核属性和被清空的名字。
+        if Metadata(stat).is_file() && name.is_some_and(|name| !name.unchanged(found, how, remove)) {
+            return Ok(None);
+        }
+        let before = action.check(&fd)?;
+        if empty && Metadata(stat).is_file() {
+            // ADR 0375：程序给的目录句柄跟着原目录。为 DELETE 临时固定了目录的整路径，
+            // 还得认原路径，免得把整个搬走的备份目录当成正本。文件号不固定时照
+            // names::Live::look 的办法，查名前后两次问原描述符，号相同才算。
+            let pinned = original.within.is_none() && found.within.is_some();
+            if !found.still_here(before)?
+                || pinned && !original.still_here(before)?
+                || !entry.steady && Metadata(stat_of(&fd).map_err(mac_error)?).file() != before
+            {
+                return Ok(None);
+            }
+        }
+        // 安全：fd 是打开的
+        if empty && unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
+            return Err(mac_error(io::Error::last_os_error()));
+        }
     }
     let (access, guarded, hides_links, hung) =
         (Some(how.access), found.read_only, found.hides_links, found.hung.clone());
-    let within = found.within.as_ref().filter(|_| deletes).and_then(Within::keep);
+    // moves 规矩 5、7：快速删除可能直接用登记的名字，要留着目录。普通读写即使
+    // 同时要了 DELETE，整路径也只借目录记名，不让每个打开长期多占一个 fd。
+    let keep = if empty && found.symlink || moves::Untold::quiet(how.access) { found } else { original };
+    let within = keep.within.as_ref().filter(|_| deletes).and_then(Within::keep);
     let known = Known { entry, sharing, access, guarded, hides_links, hung, loan: None, within };
     let file = wrap_removing(fd, how.keeps_position, remove, found.root, Some(known)).map_err(mac_error)?;
+    // Window/watch_delete_tree、watch_rename。成功打开后、还没把句柄交给程序时，
+    // 给刚开始的递归监看核对原件。只读打开另计，不挤占带删除权的名额。
+    if !empty && Metadata(stat).is_file() && stat.st_nlink == 1 {
+        if deletes {
+            crate::watch::opened(file.storage().raw(), Metadata(stat).file());
+        } else if how.access & CHANGES == 0 {
+            crate::watch::looked_up(&stat, || fd_path(file.storage().raw()).ok());
+        }
+    }
     if found.same {
         // 开的是哪个，叫的人早就知道
         file.storage().untold.asked();
@@ -2027,9 +2457,51 @@ fn deletable<'a>(at: impl Into<nolinks::Spot<'a>>, direct: bool) -> Result<(), S
     nolinks::may(at, DELETE_OK, direct).map_err(mac_error)
 }
 
+/// ADR 0398：替换符号链接用的新文件。未交出去就丢掉的，先撤登记再关 fd。
+struct ReplacementFile {
+    entry: Option<Entry>,
+    sharing: Option<Sharing>,
+    fd: OwnedFd,
+}
+
+/// Server 2025 的 basic_readonly_write_data、basic_via_delete_readonly 和 CreateFileW 文档。
+/// Mac 上已打开的写描述符改成只读后仍可截短，删名字又看父目录权限。按 fstat(2) 复核同一份文件，
+/// 不再按路径查属性。只管这次打开会做的事，不收回已经交给程序的句柄的权限。
+#[derive(Clone, Copy, Default)]
+struct OnOpen {
+    empty: bool,
+    remove: bool,
+    /// CREATE_ALWAYS 加 FILE_ATTRIBUTE_NORMAL
+    normal: bool,
+}
+
+impl OnOpen {
+    fn recheck(self, found: &Found, how: base_nt::file::Open) -> bool {
+        self.empty || self.remove || found.symlink && how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0
+    }
+
+    fn check(self, fd: &OwnedFd) -> Result<Id, Status> {
+        let now = Metadata(stat_of(fd).map_err(mac_error)?);
+        if now.is_file() || now.is_symlink() {
+            if now.mode() & 0o222 == 0 {
+                return Err(if self.remove { Status::CANNOT_DELETE } else { Status::ACCESS_DENIED });
+            }
+            if self.normal {
+                crate::winmeta::check_normal_overwrite(fd.as_raw_fd(), &now.0)?;
+            }
+        }
+        Ok(now.file())
+    }
+}
+
 /// 把符号链接 `link`（真正的位置）换成一个空的普通文件，返回打开的（读写）。先在旁边建好再改名盖过去：中途出错链接还在，
-/// 那头从头到尾不碰。上面已经不是 `old`（设备号、inode）了的、路上给人换成了链接的答 None，要从头找
-fn empty_instead_of(link: nolinks::Spot, old: (u64, u64)) -> Result<Option<OwnedFd>, Status> {
+/// 那头从头到尾不碰。上面已经不是打开的链接（设备号、inode）了的、路上给人换成了链接的答 None，要从头找
+fn empty_instead_of(
+    link: nolinks::Spot,
+    original: &OwnedFd,
+    how: base_nt::file::Open,
+    action: OnOpen,
+) -> Result<Option<ReplacementFile>, Status> {
     let beside = moves::unused_beside(link.path, false).map_err(mac_error)?;
     let beside = link.beside(&beside);
     let changed = |e: &io::Error| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ELOOP));
@@ -2037,13 +2509,36 @@ fn empty_instead_of(link: nolinks::Spot, old: (u64, u64)) -> Result<Option<Owned
         Err(error) if changed(&error) => return Ok(None),
         file => file.map_err(mac_error)?,
     };
-    let still = Metadata::direct(link).is_ok_and(|now| now.file() == old);
+    // ADR 0397、0398：新文件要另占打开名和共享记录。有固定文件号的盘在盖掉链接前
+    // 先登记，改名后沿用同一笔。没有固定号的盘要等改完名，按最终位置查账。
+    let stat = stat_of(&file).map_err(mac_error)?;
+    let id = Metadata(stat).file();
+    let cleanup = |_: &Status| moves::discard_blank(beside, id);
+    let (entry, sharing) = if names::steady(file.as_raw_fd(), id.0) {
+        let entry = enter_as_it_is(&file, Through::Only, true).map_err(mac_error).inspect_err(cleanup)?;
+        let sharing = Sharing::take(&entry, how.access, how.share).inspect_err(cleanup)?;
+        (Some(entry), sharing)
+    } else {
+        (None, None)
+    };
+    #[cfg(test)]
+    tests::empty_link::prepared(beside.path, link.path).map_err(mac_error)?;
+    let old = action.check(original).inspect_err(cleanup)?;
+    let still =
+        moves::still_blank(beside, id) && Metadata::direct(link).is_ok_and(|now| now.file() == old && now.is_symlink());
+    #[cfg(test)]
+    tests::empty_link::checked(beside.path, link.path).map_err(mac_error)?;
     let done = still.then(|| nolinks::rename(beside, link, 0));
-    if !matches!(done, Some(Ok(()))) {
-        let _ = nolinks::remove_file(beside);
+    if let Some(Ok(())) = done {
+        #[cfg(test)]
+        tests::empty_link::published(link.path).map_err(mac_error)?;
+        if let Some(booked) = entry.as_ref().and_then(|entry| entry.booked.as_ref()) {
+            open_files().renamed(booked.id, booked.link, link);
+        }
+        return Ok(Some(ReplacementFile { entry, sharing, fd: file }));
     }
+    moves::discard_blank(beside, id);
     match done {
-        Some(Ok(())) => Ok(Some(file)),
         Some(Err(error)) if !changed(&error) => Err(mac_error(error)),
         _ => Ok(None),
     }
@@ -2064,9 +2559,23 @@ pub fn make<'a>(
     if how.access == 0 || read_only {
         return Err(Status::ACCESS_DENIED);
     }
+    // Swap/create、link_then_rename，Apple openat(2)。刚建的文件在记名以前也可能多出
+    // 同名硬链接。和打开已有文件一样，整路径只有快速删除才把目录留到关。
+    let deletes = remove || how.access & DELETE != 0;
+    let pin = if deletes
+        && within.is_none()
+        && how.want != base_nt::file::Want::Folder
+        && std::path::Path::new(name).file_name().is_some_and(|last| last == name)
+    {
+        Some(Within::Own(Arc::new(nolinks::folder_at(libc::AT_FDCWD, folder, direct).map_err(mac_error)?)))
+    } else {
+        None
+    };
+    let parent = within.or(pin.as_ref());
     let path = folder.join(name);
-    let at = nolinks::Spot { folder: within.map_or(libc::AT_FDCWD, |within| within.as_raw_fd()), path: &path };
+    let at = nolinks::Spot { folder: parent.map_or(libc::AT_FDCWD, |within| within.as_raw_fd()), path: &path };
     let moves = names::moves();
+    let started = crate::watch::saving();
     let made = if how.want == base_nt::file::Want::Folder {
         nolinks::make_folder(at, direct)
     } else {
@@ -2076,19 +2585,32 @@ pub fn make<'a>(
         io::ErrorKind::AlreadyExists => Status::OBJECT_NAME_COLLISION,
         _ => mac_error(e),
     })?;
+    #[cfg(test)]
+    tests::open_parent::shift().map_err(mac_error)?;
+    #[cfg(test)]
+    tests::orphan::change(false).map_err(mac_error)?;
     // 带上程序给的属性（ADR 0251）：只读的先建好、打开了再去掉写权限，这个打开照样能写
     crate::winmeta::set_new(fd.as_raw_fd(), attributes)?;
     crate::watch::made(fd.as_raw_fd());
     // 刚建的也记上共享方式：之后再开的要和它比（别的进程刚好同时开了它才会不让，那时建好的文件留着）
-    let deletes = remove || how.access & DELETE != 0;
-    let through = within.map(|folder| made_in(folder, &path)).unwrap_or(Through::Made { path, direct });
+    let through = parent.map(|folder| made_in(folder, &path)).unwrap_or(Through::Made { path, direct });
     let entry = enter_as_it_is(&fd, through, deletes).map_err(mac_error)?;
-    let sharing =
-        if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&entry, how.access, how.share)? };
-    // 刚建好，还没记上账，就给别人盖掉、删掉了的：当成没建成、名字上又有了别的，从头再找
-    if names::moved_since(moves, entry.file()) && stat_of(&fd).map_err(mac_error)?.st_nlink == 0 {
+    let sharing = Sharing::take(&entry, how.access, how.share)?;
+    #[cfg(test)]
+    tests::orphan::change(true).map_err(mac_error)?;
+    // NtCreateFile/create、create_again。仍等底座正在动的名字。Mac 端也能直接删掉
+    // 刚建的文件，没动过底座的账也要看。只改名或仍有硬链接，不重复新建。
+    let moved = names::moved_since(moves, entry.file());
+    if (moved || Metadata(entry.stat).is_file()) && stat_of(&fd).map_err(mac_error)?.st_nlink == 0 {
         return Err(Status::OBJECT_NAME_COLLISION);
     }
+    // Window/watch_create、watch_between。只有同进程单层监看要核对预建稿的次序。
+    if let (Some(started), Some(id)) = (started, entry.file()) {
+        if Metadata(entry.stat).is_file() && entry.stat.st_nlink == 1 {
+            crate::watch::prepared(fd.as_raw_fd(), name, id, started);
+        }
+    }
+    let keep = if moves::Untold::quiet(how.access) { parent } else { within };
     let known = Known {
         entry,
         sharing,
@@ -2097,7 +2619,7 @@ pub fn make<'a>(
         hides_links: false,
         hung: Vec::new(),
         loan: None,
-        within: within.filter(|_| deletes).and_then(Within::keep),
+        within: keep.filter(|_| deletes).and_then(Within::keep),
     };
     wrap_removing(fd, how.keeps_position, remove, false, Some(known)).map_err(mac_error)
 }
@@ -2209,6 +2731,8 @@ pub fn open_pipe_root(how: base_nt::file::Open, which: PipeRoot) -> Result<File<
 fn mac_error(e: io::Error) -> Status {
     match e.kind() {
         io::ErrorKind::PermissionDenied => Status::ACCESS_DENIED,
+        // ADR 0398、微软 NTSTATUS Values：打开名登记用尽。
+        io::ErrorKind::OutOfMemory => Status::INSUFFICIENT_RESOURCES,
         io::ErrorKind::NotFound => Status::OBJECT_NAME_NOT_FOUND,
         _ if e.raw_os_error() == Some(libc::ELOOP) => Status::OBJECT_PATH_NOT_FOUND,
         // 盘满了建不出来的是 C000007F，程序看到的是 112「磁盘空间不足」
@@ -2267,25 +2791,114 @@ pub fn network_open_information(found: &Found) -> [u8; 56] {
 /// 开着的时候给人在 Mac 上挪到了盘外的（盘符是环境给的），答 C000003A，和写全路径一样：盘外的文件夹没给过它，不在里面建名字、
 /// 不盖里面的文件（ADR 0320 的第 3 条）。真 Windows 上 `subst` 出来的盘挪到外面照样改得成（Server 2025 答 0），这里有意不给
 pub fn beside(drives: &Drives, file: &File<MacFile>, name: &str) -> Result<Place, Status> {
-    let here = file.storage().some_name().ok_or(Status::ACCESS_DENIED)?;
-    let folder = here.parent().ok_or(Status::ACCESS_DENIED)?;
-    // 底座自己摆的字体那头也在盘外，它们本来就不给改名、不给第二个名字：照旧答 C0000022
-    drives.within(folder).map_err(|gone| if file.storage().guarded { Status::ACCESS_DENIED } else { gone })?;
-    match entry(folder, name) {
-        Some(path) => {
-            let own = Metadata::direct(&path).map_err(mac_error)?;
-            Ok(Place::Found(Found::of(path, own, true)))
-        }
-        None => Ok(Place::Missing {
-            folder: folder.to_path_buf(),
-            name: name.to_string(),
-            read_only: false,
-            dangling: false,
-            direct: true,
-            within: None,
-        }),
+    // 单段改名和建硬链接不经过 locate_last，也要排除流名。
+    if name.contains(':') {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
+    let mac = file.storage();
+    mac.untold.asked();
+    let id = mac.id.ok_or(Status::ACCESS_DENIED)?;
+    let folder = open_files().parent_of(id, mac.link, mac.raw()).ok_or(Status::ACCESS_DENIED)?;
+    // 底座自己摆的字体那头也在盘外，照旧答 C0000022。
+    match within::beside(drives, folder, name) {
+        Err(Status::OBJECT_PATH_NOT_FOUND) if mac.guarded => Err(Status::ACCESS_DENIED),
+        done => done,
     }
 }
+
+/// 真机 Rename/over_folder_*、folder_over_*，硬链接见 ADR 0254、0256。
+/// 改名还要看两头是不是文件夹、里面有没有挂盘；硬链接只能在同一盘上建。
+enum ReplaceBy<'a> {
+    Rename { folder: bool, drives: &'a Drives },
+    HardLink { device: u64 },
+}
+
+impl Found {
+    /// 真机 Rename/open_1、open_no_delete_3、readonly_41 和 link2_ex_open_target_*。
+    /// 普通替换按名字查有没有人开着，POSIX 按文件查让不让删。换稿重来时两样都要照新稿重查。
+    /// 返回的共享占用要留到这次改名或建链接结束，不能在查完这里就放。
+    fn replacement(
+        &self,
+        table: &mut names::Table,
+        how: LinkHow,
+        steady: bool,
+        by: ReplaceBy<'_>,
+    ) -> Result<Option<(Target, Option<Sharing>)>, Status> {
+        let checked = self.check_replacement(table, how, steady, by);
+        // Rename/open_1、link_pending_target_replace。允许覆盖的动手前还会核对；
+        // 拒绝的也要核对，免得刚好查到临时占了这个名字的另一份稿。换过就从头认。
+        if matches!(checked, Err(Status::DELETE_PENDING | Status::ACCESS_DENIED | Status::SHARING_VIOLATION))
+            && matches!(Target::of(self.metadata).unchanged(self.spot()), Ok(false))
+        {
+            return Ok(None);
+        }
+        checked.map(Some)
+    }
+
+    fn check_replacement(
+        &self,
+        table: &mut names::Table,
+        how: LinkHow,
+        steady: bool,
+        by: ReplaceBy<'_>,
+    ) -> Result<(Target, Option<Sharing>), Status> {
+        #[cfg(test)]
+        let _swap = tests::cover_check::swap().map_err(rename_error)?;
+        // dispose2_target_simple_replace、link_pending_target_replace：已经在删的先答 C0000056。
+        // Swap/rename_across、hard_link，Apple getattrlistat(2)。父目录可能在查占用
+        // 期间被换走又换回，事后核对路径看不出来。待删、打开和实际覆盖都认同一个目录。
+        let target = self.spot();
+        if table.doomed_at(target) {
+            return Err(Status::DELETE_PENDING);
+        }
+        match by {
+            ReplaceBy::Rename { folder, drives } => {
+                if self.is_kept() || self.folder && drives.holds_a_mount(self.metadata.file()) {
+                    return Err(Status::ACCESS_DENIED);
+                }
+                if how.posix && folder != self.folder {
+                    return Err(if self.folder { Status::FILE_IS_A_DIRECTORY } else { Status::NOT_A_DIRECTORY });
+                }
+            }
+            ReplaceBy::HardLink { .. } => {
+                if how.posix && self.folder {
+                    return Err(Status::FILE_IS_A_DIRECTORY);
+                }
+                if self.folder || self.is_kept() {
+                    return Err(Status::ACCESS_DENIED);
+                }
+            }
+        }
+        let old = Target::of(self.metadata);
+        if !self.folder && old.read_only && !how.ignore_read_only {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !how.posix && (self.folder || table.open_at(target, steady, self.metadata.file())) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if let ReplaceBy::HardLink { device } = by {
+            if device != self.metadata.dev() {
+                return Err(Status::NOT_SAME_DEVICE);
+            }
+        }
+        let deleting = if how.posix {
+            // swap.c 的 rename_across、ADR 0375：父目录可能已挪走。文件号固定的盘上，
+            // 用刚在目录句柄下查到、覆盖前还会核对的号，不能另照旧路径查到别人。
+            let there =
+                if steady { self.metadata.file() } else { table.id_at(target, false).ok_or(Status::ACCESS_DENIED)? };
+            Sharing::take_of(there, self.metadata.mode(), DELETE, 7)?
+        } else {
+            None
+        };
+        Ok((old, deleting))
+    }
+}
+
+// ADR 0375：改名和建硬链接遇到换稿都要从头认，不能一直拿着名字表等。沿用两处原有的次数，含首次。
+const NAME_ATTEMPTS: usize = 16;
+
+#[cfg(test)]
+use tests::rename_retry::{shift as shift_target, At as ShiftAt};
 
 /// 改名（NtSetInformationFile 第 10 类，ADR 0241）：`file` 改成 `to`，`last` 是程序给的最后一段（只改大小写时要用它）。
 /// 目标已经有了：是这个文件自己（只改大小写）照改；不替换的答 C0000035；是文件夹、开着的答 C0000022
@@ -2316,6 +2929,9 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
         return Err(Status::ACCESS_DENIED);
     }
     let (mut to, folder) = to.settled();
+    // Window/watch_replace。只给单层监看留普通文件的改名凭据，晚于这里才开始盯的不算。
+    let saving =
+        if how.replace && Metadata(here).is_file() && here.st_nlink == 1 { crate::watch::saving() } else { None };
     // 从认名字到改完都拿着锁：中间不会有别的线程删它、开到一半
     let mut table = open_files();
     // 动的是哪两个文件，说得出来别的进程才不用白等：文件夹改了名，里头的都跟着变，说不出来
@@ -2325,7 +2941,7 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
     if table.dooms(id, mac.link).0 {
         return Err(Status::ACCESS_DENIED);
     }
-    for round in 0..16 {
+    for round in 0..NAME_ATTEMPTS {
         let first = (round == 0).then_some(&mac.untold);
         let ready = table.ready((id, mac.link, mac.raw()), folder, first);
         let Ready { path: from, seen, mut others, _lock } = ready.ok_or(Status::ACCESS_DENIED)?;
@@ -2339,6 +2955,13 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
         }
         // 照 POSIX 换掉的目标：改完名才放
         let mut _deleting = None;
+        #[cfg(test)]
+        shift_target(ShiftAt::BeforeHold).map_err(rename_error)?;
+        // ADR 0371、0375。名字锁按目录号拿。若只在动手那一轮开目录，重试时旧路径
+        // 可能已指向锁外的另一目录，甚至有同号的硬链接。核对不过就不能在里面改名。
+        if !to.hold_target_folder(folder)? {
+            continue;
+        }
         // 找目标的时候还没拿锁：再看一眼上面现在是什么。占着的（[`moves::is_holding`]）这时没人在改，收掉
         to = to.again();
         let held = |to: &Place| match to {
@@ -2349,15 +2972,17 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
             moves::clear_holding(to.spot(&path));
             to = to.again();
         }
+        #[cfg(test)]
+        shift_target(ShiftAt::BeforeSharing).map_err(rename_error)?;
         moving.on(known.then_some([id, to.file().unwrap_or(id)]));
         let (target, onto, there) = match &to {
             Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
             Place::Missing { folder, name, .. } => (folder.join(name), Onto::New, None),
-            Place::Found(found) if table.holds(id, &found.path, found.metadata.file()) => {
-                let name = String::from_utf16(last).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+            Place::Found(found) if table.holds(id, found.spot(), found.metadata.file()) => {
+                let name = mac_name(last).ok_or(Status::OBJECT_NAME_INVALID)?;
                 let folder = found.path.parent().ok_or(Status::ACCESS_DENIED)?;
                 let target = folder.join(name);
-                match table.one_entry(id, &from, &found.path) {
+                match table.one_entry(id, &from, found.spot()) {
                     // 只改大小写。分大小写的盘上，换了写法就是另一个名字，中间别人建了的不能盖
                     Some(true) => {
                         let new = target != found.path && !ignores_case(folder);
@@ -2369,39 +2994,32 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
                 }
             }
             Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
-            // 目标正在删，替换答 C0000056（/dispose2_target_simple_replace）
-            Place::Found(found) if table.doomed_at(&found.path) => return Err(Status::DELETE_PENDING),
             Place::Found(found) => {
-                let read_only = !found.folder && found.metadata.mode() & 0o222 == 0 && !how.ignore_read_only;
-                let mounted = || drives.holds_a_mount(found.metadata.file());
-                if found.is_kept() || found.folder && mounted() {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                if how.posix {
-                    match (file.is_folder(), found.folder) {
-                        (false, true) => return Err(Status::FILE_IS_A_DIRECTORY),
-                        (true, false) => return Err(Status::NOT_A_DIRECTORY),
-                        _ if read_only => return Err(Status::ACCESS_DENIED),
-                        _ => {}
-                    }
-                    let steady = names::steady(mac.raw(), id.0);
-                    let there = table.id_at(&found.path, steady).ok_or(Status::ACCESS_DENIED)?;
-                    _deleting = Sharing::take_of(there, found.metadata.mode(), DELETE, 7)?;
-                } else if found.folder
-                    || read_only
-                    || table.open_at(&found.path, names::steady(mac.raw(), id.0), found.metadata.file())
-                {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                let onto =
-                    if found.folder && !found.symlink { Onto::Folder } else { Onto::File(found.metadata.file()) };
+                let by = ReplaceBy::Rename { folder: file.is_folder(), drives };
+                let steady = if file.is_folder() { names::steady(mac.raw(), id.0) } else { known };
+                let Some((old, held)) = found.replacement(&mut table, how, steady, by)? else { continue };
+                _deleting = held;
+                let onto = if found.folder && !found.symlink { Onto::Folder(old) } else { Onto::File(old) };
                 (found.path.clone(), onto, None)
             }
         };
+        #[cfg(test)]
+        shift_target(ShiftAt::AfterLookup).map_err(rename_error)?;
+        if !to.checked_in(folder) {
+            continue;
+        }
         let (mut other, mut replaced) = (None, None);
         let stood = table.stands(id, mac.raw());
-        // 两头都照开着的文件夹说，说得出的话（[`moves`] 的规矩 7）
-        let (from, new) = (mac.untold.spot(&from, &seen), to.spot(&target));
+        // swap.c 的 rename_across：目标照句柄给，源即使照全路径开的也要固定父目录。
+        // 同一目录直接用目标的 fd；否则开着源的父目录核对，直到 Mac 改完才关。
+        let new = to.spot(&target);
+        let mut from = mac.untold.spot(&from, &seen);
+        let _source;
+        if !from.is_inside() {
+            let Some(checked) = moves::checked_source(&live, &seen, from, new) else { continue };
+            (from, _source) = checked;
+        }
+        let mut after = moves::After::default();
         let done = match &there {
             // 改成同一个文件的另一个名字：原来经那个名字开的从此和 `file` 是同一个名字，设过的删除不算了（真 Windows Server 2025）
             Some(there) => {
@@ -2411,25 +3029,30 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
                     continue;
                 }
                 allowed?;
-                other = table.at(id, there.path);
+                other = table.at(id, there);
                 let Some(before) = live.look(there) else { continue };
                 let who =
                     Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || table.moved(id, mac.link) };
-                let done = moves::take_place_of(who, from, (there, &before), new);
+                let done = moves::take_place_of(who, from, (there, &before), new, &mut after.parent);
                 replaced = Some((there.path, before));
                 done
             }
             None => {
                 // 有记录的挪过去以前，给那边的文件夹打上记号（ADR 0251）
-                crate::winmeta::before_moving(mac.raw(), new.is_inside().then_some(new.folder), &target)?;
+                crate::winmeta::before_moving(mac.raw(), Some(new.folder), &target)?;
                 let who =
                     Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || table.moved(id, mac.link) };
-                moves::rename(who, from, new, onto)
+                moves::rename_and_keep_parent(who, from, new, onto, how.posix, folder, &mut after)
             }
         };
+        let mut destination = new;
+        if let Some(ref folder) = after.parent {
+            destination.folder = folder.as_raw_fd();
+        }
         if let Ok(Some(())) = done {
             table.moved_on(id, mac.raw(), stood);
-            table.renamed(id, mac.link, new);
+            // 见 moves::rename_and_keep_parent。跨目录改名后，硬链接自己的号也可能换了。
+            table.renamed(id, mac.link, destination);
             if let Some(other) = other {
                 table.merge(id, other, mac.link);
                 others.retain(|(at, _)| *at != other);
@@ -2438,8 +3061,28 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
                 table.replaced(id, there, seen);
             }
         }
-        table.resettle(id, others);
+        table.resettle(id, others, None);
         if let Some(()) = done.map_err(rename_error)? {
+            // WD/save_over。只认这一次成功覆盖的两端。整路径也照改名时固定的目录句柄核对，
+            // 不能在放锁后按路径重找。先放所有文件锁再碰监看。
+            drop((_deleting, _lock, moving, table));
+            if let (Some(started), Onto::File(_), Place::Found(old)) = (saving, onto, &to) {
+                if known && old.metadata.is_file() && old.metadata.nlink() == 1 && destination.is_inside() {
+                    if let Some(dir) = destination.folder_now().filter(|dir| seen.is_in(dir)) {
+                        let born = i128::from(here.st_birthtime) * 1_000_000_000 + i128::from(here.st_birthtime_nsec);
+                        crate::watch::saved(
+                            dir.file(),
+                            from.path,
+                            destination.path,
+                            id.1,
+                            old.metadata.ino(),
+                            started,
+                            born,
+                        );
+                    }
+                }
+            }
+            after.finish(new);
             return Ok(());
         }
     }
@@ -2486,8 +3129,8 @@ pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status>
     let mut table = open_files();
     let known = names::steady(mac.raw(), id.0);
     let moving = how.replace.then(|| names::moving(known.then_some([id, id])));
-    let (mut to, _) = to.settled();
-    for _ in 0..16 {
+    let (mut to, folder) = to.settled();
+    for _ in 0..NAME_ATTEMPTS {
         let from = table.find(id, mac.link).or_else(|| table.any(id, mac.raw())).ok_or(Status::ACCESS_DENIED)?;
         // 名字全在删的，再给一个也不行，目标是什么都一样；还有名字没在删的可以（真 Windows Server 2025）
         if u64::from(table.dooms(id, mac.link).1) >= u64::from(mac.stat()?.st_nlink) {
@@ -2495,68 +3138,70 @@ pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status>
         }
         // 照 POSIX 换掉的目标：换完才放
         let mut _deleting = None;
+        if !to.hold_target_folder(folder)? {
+            continue;
+        }
         to = to.again();
+        #[cfg(test)]
+        shift_target(ShiftAt::BeforeSharing).map_err(link_error)?;
         if let Some(moving) = &moving {
             moving.on(known.then_some([id, to.file().unwrap_or(id)]));
         }
         let (target, replaces) = match &to {
             Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
-            Place::Missing { folder, name, .. } => (folder.join(name), false),
+            Place::Missing { folder, name, .. } => (folder.join(name), None),
             Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
             // 自己的一个名字，哪怕正在删：别的都不变，大小写照新写的（真 Windows Server 2025，corners.c 的 link_own_case）
-            Place::Found(found) if table.holds(id, &found.path, found.metadata.file()) => {
+            Place::Found(found) if table.holds(id, found.spot(), found.metadata.file()) => {
                 if !found.read_only {
                     moves::spell(found.spot());
                 }
                 return Ok(());
             }
-            Place::Found(found) if table.doomed_at(&found.path) => return Err(Status::DELETE_PENDING),
             Place::Found(found) => {
-                // 只读的、开着的不换，除非第 72 类说了忽略只读、照 POSIX（ADR 0256）。Mac 上删名字不碍着开着的 fd，
-                // 开着的句柄照旧读原来的
-                // 只读是 Mac 上谁都没有写的权限（ADR 0251）；挂上的只读文件夹里的怎么都不换
-                let read_only = found.metadata.mode() & 0o222 == 0;
-                if how.posix && found.folder {
-                    return Err(Status::FILE_IS_A_DIRECTORY);
-                }
-                if found.folder || found.is_kept() || read_only && !how.ignore_read_only {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                let steady = names::steady(mac.raw(), id.0);
-                if !how.posix && table.open_at(&found.path, steady, found.metadata.file()) {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                // 不在同一个盘上的建不成
-                if id.0 != found.metadata.dev() {
-                    return Err(Status::NOT_SAME_DEVICE);
-                }
-                // 照 POSIX 换算一次删除：有不许删的打开就不行（真 Windows Server 2025 答 C0000043）
-                if how.posix {
-                    let there = table.id_at(&found.path, steady).ok_or(Status::ACCESS_DENIED)?;
-                    _deleting = Sharing::take_of(there, found.metadata.mode(), DELETE, 7)?;
-                }
-                (found.path.clone(), true)
+                let by = ReplaceBy::HardLink { device: id.0 };
+                let Some((old, held)) = found.replacement(&mut table, how, known, by)? else { continue };
+                _deleting = held;
+                (found.path.clone(), Some(old))
             }
         };
+        if !to.checked_in(folder) {
+            continue;
+        }
         let new = to.spot(&target);
-        crate::winmeta::before_moving(mac.raw(), new.is_inside().then_some(new.folder), &target)?;
+        crate::winmeta::before_moving(mac.raw(), Some(new.folder), &target)?;
         let single = mac.stat()?.st_nlink <= 1;
-        let opens = table.settle(id, None, single.then_some(&from));
         let live = table.live(id, mac.raw()).ok_or(Status::ACCESS_DENIED)?;
-        let made = moves::link(&live, &from, new, replaces);
-        table.resettle(id, opens);
-        let made = made.map_err(|error| match error.raw_os_error() {
-            Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
-            Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
-            Some(libc::ENOENT | libc::ELOOP) => Status::OBJECT_PATH_NOT_FOUND,
-            Some(libc::EACCES | libc::EPERM) => Status::ACCESS_DENIED,
-            _ => status_of(&error),
-        })?;
+        // Swap/hard_link。取源和收回错建的名字时也不能转到刚换进来的目录。
+        let Some(source) = live.parent(&from, None) else { continue };
+        let at = nolinks::Spot { path: &from, folder: source.as_raw_fd() };
+        let opens = table.settle(id, None, single.then_some(&from));
+        // CreateHardLinkW：只有原来空着的名字才是新增。记下动手时间，不能告诉后来才开始盯的。
+        let started = crate::watch::linking();
+        let mut after = moves::After::default();
+        let made = moves::link_and_keep_parent(&live, at, new, replaces, how.posix, &mut after);
+        table.resettle(id, opens, Some(at));
+        let made = made.map_err(link_error)?;
         if let Some(()) = made {
+            drop((_deleting, moving, table));
+            if let Some(started) = started.filter(|_| replaces.is_none()) {
+                crate::watch::linked(&target, to.within().map(AsRawFd::as_raw_fd), id, started);
+            }
+            after.finish(new);
             return Ok(());
         }
     }
     Err(Status::ACCESS_DENIED)
+}
+
+fn link_error(error: io::Error) -> Status {
+    match error.raw_os_error() {
+        Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
+        Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
+        Some(libc::ENOENT | libc::ELOOP) => Status::OBJECT_PATH_NOT_FOUND,
+        Some(libc::EACCES | libc::EPERM) => Status::ACCESS_DENIED,
+        _ => status_of(&error),
+    }
 }
 
 /// Keainie 把这个环境里程序的输出接去记日志了（双击开的）：没有终端，Mac 这边的标准输入输出只顶替控制台
@@ -2645,6 +3290,19 @@ fn volume_created(fd: RawFd, device: u64) -> i64 {
     created
 }
 
+/// Apple fcntl(2)、fsync(2)，ADR 0242。普通文件所在的卷不认 F_FULLFSYNC 时才退到 fsync。
+fn after_full_sync_error(fd: BorrowedFd<'_>, error: io::Error) -> Result<(), Status> {
+    // fcntl 不认这条命令或文件系统不支持它。别的错（尤其 EIO、ENOSPC）必须交回写入者。
+    if !matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP)) {
+        return Err(status_of(&error));
+    }
+    // 安全：借着打开的文件，调用期间不会关闭。
+    if unsafe { libc::fsync(fd.as_raw_fd()) } != 0 {
+        return Err(status_of(&io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
 /// 数值见 [MS-ERREF] 2.3.1。
 pub(crate) fn status_of(error: &io::Error) -> Status {
     match error.raw_os_error() {
@@ -2655,6 +3313,13 @@ pub(crate) fn status_of(error: &io::Error) -> Status {
         Some(libc::EIO) => Status::IO_DEVICE_ERROR,
         _ => Status::UNSUCCESSFUL,
     }
+}
+
+#[derive(Clone, Copy)]
+enum FileOffset {
+    Current,
+    At(u64),
+    End,
 }
 
 impl MacFile {
@@ -2689,14 +3354,18 @@ impl MacFile {
     /// 这个文件的桶里有别的进程的位才问 Mac 这一段有没有别人的 OFD 锁（F_OFD_GETLK）。
     /// 这个进程里别的文件对象的锁 Mac 也会答，那些这个进程的表都已经算过（Mac 上的锁只会比表里的弱），不会多挡。
     /// 都没有时是几次原子读；`at` 要问 Mac 的（当前位置、文件尾），要查的时候才问
-    fn check_locks(&self, at: impl FnOnce() -> u64, len: u32, write: bool) -> Result<(), Status> {
+    fn check_locks(&self, at: FileOffset, len: u32, write: bool) -> Result<(), Status> {
         let Some(id) = self.id.filter(|_| len != 0) else { return Ok(()) };
         let here = LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0;
         let others = crate::shared::shared().is_some_and(|shared| shared.others_may_lock(id));
         if !here && !others {
             return Ok(());
         }
-        let at = at();
+        let at = match at {
+            FileOffset::Current => self.position(),
+            FileOffset::At(offset) => offset,
+            FileOffset::End => self.stat()?.st_size as u64,
+        };
         if here && locks().get(&id).is_some_and(|table| table.blocks(self.owner, at, u64::from(len), write)) {
             return Err(Status::FILE_LOCK_CONFLICT);
         }
@@ -2787,21 +3456,63 @@ impl MacFile {
         open_files().dooms(id, self.link)
     }
 
-    fn stat(&self) -> Result<libc::stat, Status> {
-        // 安全：fd 是打开的，stat 是自己的内存
-        unsafe {
-            let mut stat: libc::stat = std::mem::zeroed();
-            if libc::fstat(self.raw(), &mut stat) != 0 {
-                return Err(status_of(&io::Error::last_os_error()));
-            }
-            Ok(stat)
-        }
+    /// 第 5、54 类共用一次 fstat 和一次删除记录查询（ADR 0254）。另带回仍有名字的待删数。
+    fn disk_standard(&self) -> Result<(Standard, u32), Status> {
+        let stat = self.stat()?;
+        let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {
+            libc::S_IFREG => (stat.st_blocks as u64 * 512, stat.st_size as u64, u32::from(stat.st_nlink), false),
+            libc::S_IFDIR => (0, 0, 1, true),
+            // 符号链接自己：大小都是 0，指着文件夹的算文件夹（真 Windows Server 2025）
+            libc::S_IFLNK => (0, 0, u32::from(stat.st_nlink), self.symlink == Some(Points::Folder)),
+            _ => return Err(Status::NOT_IMPLEMENTED),
+        };
+        let (delete_pending, pending) = self.doom();
+        // 设了删除、名字还在的不算链接（第五十三批 /dispose2_doc_set_a 的 18:0:1，/dispose2_link_a 的 18:1，两边都是）；
+        // 待删看的是经这个打开的名字（/dispose2_link_a 的 b=18:1:0）。文件夹没问过
+        let links = if directory { links } else { links.saturating_sub(pending) };
+        // 在外面被删了、换掉了，一个名字都没有的：0 个链接、待删；文件夹也是（真 Windows Server 2025）。
+        // Mac 上删了的文件夹 st_nlink 还是 2，没有固定文件号的盘上删了的文件还是 1，要看名字
+        let counted = !directory && names::steady(self.raw(), stat.st_dev as u64);
+        let nameless = if counted { stat.st_nlink == 0 } else { self.some_name().is_none() };
+        let (links, delete_pending) = if nameless { (0, true) } else { (links, delete_pending) };
+        Ok((Standard { allocation, end_of_file, links, delete_pending, directory }, pending))
     }
 
-    /// 一段一段写完。`once` 写一次：从哪、多少、前面已经写了多少。
+    pub(crate) fn stat(&self) -> Result<libc::stat, Status> {
+        stat_of(&self.fd).map_err(|e| status_of(&e))
+    }
+
+    /// q_write.h 的 end_of_file、past_end_fills_zero 和 q_section.h 的 file_smaller：
+    /// 三种写法都能加长文件。不能插在映射扩容查完长度和 ftruncate 之间（ADR 0377、0396）。
+    /// 先排队再查区间锁，尤其是追加要按轮到它时的文件尾查。设备和管道不占长度锁。
+    fn write_data(&self, data: u64, len: u32, at: FileOffset) -> Result<(), Status> {
+        let writing =
+            self.id.filter(|_| self.regular).map(crate::shared::lock_write).transpose().map_err(|e| status_of(&e))?;
+        self.check_locks(at, len, true)?;
+        if matches!(at, FileOffset::End) && !self.always_appends {
+            // fcntl(2)、write(2)：O_APPEND 让 Mac 在写时找末尾，设不上就不能照当前位置写。
+            // 安全：fd 在整个调用期间开着。写失败也先还原标志，再让其他写入进来。
+            let flags = unsafe { libc::fcntl(self.raw(), libc::F_GETFL) };
+            if flags < 0 || unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags | libc::O_APPEND) } < 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            let result = self.write_all(data, len, at);
+            let restored = unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags) };
+            result?;
+            if restored < 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+        } else {
+            self.write_all(data, len, at)?;
+        }
+        drop(writing);
+        self.after_write()
+    }
+
+    /// 一段一段写完。
     ///
     /// 中途出错就算没写成，哪怕已经写了一部分：只说「写少了」的话，不检查长度的程序会以为写好了。
-    fn write_all(&self, data: u64, len: u32, once: impl Fn(*const c_void, usize, u64) -> isize) -> Result<(), Status> {
+    fn write_all(&self, data: u64, len: u32, at: FileOffset) -> Result<(), Status> {
         // 往符号链接自己里写：Mac 的链接放不了数据。真 Windows 收下（写在链接这个文件里，谁也读不到，那头不动），
         // 这里做不到，照实说写不了，不能说写好了
         if self.symlink.is_some() {
@@ -2810,7 +3521,14 @@ impl MacFile {
         let mut done = 0;
         loop {
             let part = (len - done).min(MOST_AT_ONCE as u32);
-            let wrote = once((data + u64::from(done)) as *const c_void, part as usize, done.into());
+            let from = (data + u64::from(done)) as *const c_void;
+            // 安全：只把程序给的地址交给系统调用，坏地址由内核查。
+            let wrote = match at {
+                FileOffset::At(offset) => unsafe {
+                    libc::pwrite(self.raw(), from, part as usize, (offset + u64::from(done)) as libc::off_t)
+                },
+                _ => unsafe { libc::write(self.raw(), from, part as usize) },
+            };
             if wrote < 0 {
                 let error = io::Error::last_os_error();
                 match error.raw_os_error() {
@@ -2967,6 +3685,35 @@ impl MacFile {
         crate::winmeta::after_write(self.raw(), &frozen)
     }
 
+    /// q_eof.h 的 eof_mapped_shrink_back、alloc_mapped_shrink、alloc_grow。
+    /// 先和映射登记、映射扩容排好先后再看大小。等的工夫别人已经截得更短的，改分配量不能把它加长。
+    fn resize(&self, end: u64, allocation: bool) -> Result<(), Status> {
+        let id = self.id.ok_or(Status::NOT_IMPLEMENTED)?;
+        let _length = crate::shared::lock_length(id).map_err(|e| status_of(&e))?;
+        let now = self.stat()?.st_size as u64;
+        if allocation && end >= now {
+            return Ok(());
+        }
+        if end < now && MAPPED.contains(id) {
+            return Err(Status::USER_MAPPED_FILE);
+        }
+        if end > now {
+            // ADR 0250：按这个句柄查卷，和 GetDiskFreeSpaceExW 一样按簇数。只算新添的簇，
+            // 原来最后一簇没用完的也能接着用。APFS 的 ftruncate 能留洞，这一步不替以后写入预留空间。
+            let capacity = self.capacity()?;
+            let unit = u64::from(capacity.sectors_per_unit) * u64::from(capacity.bytes_per_sector);
+            if end.div_ceil(unit) - now.div_ceil(unit) > capacity.caller_free {
+                return Err(Status::DISK_FULL);
+            }
+        }
+        // 安全：fd 是打开的；end 不超过 16 TB（base_nt::file::set_end 查过），放得进 off_t
+        if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        self.wrote.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
     /// 盘上的文件、文件夹是哪个（设备号、inode），别的是 None
     pub(crate) fn id(&self) -> Option<(u64, u64)> {
         self.id
@@ -2976,7 +3723,7 @@ impl MacFile {
 // 下面几处 unsafe 都一样：地址是程序给的，可能是坏的，macOS 自己会查，坏了报 EFAULT，不会崩
 impl MacFile {
     /// 开着的是指着文件夹的符号链接自己：`.` 是链接自己，`..` 是它在的文件夹
-    fn entries_of_a_link(&self, keep: &dyn Fn(&[u16]) -> bool) -> Result<Vec<base_nt::listing::Entry>, Status> {
+    fn entries_of_a_link(&self, keep: &Filter<'_>) -> Result<Vec<base_nt::listing::Entry>, Status> {
         let one = |name: &str, basic: [u8; 40], id: u64| base_nt::listing::Entry {
             name: name.encode_utf16().collect(),
             times: std::array::from_fn(|i| i64::from_le_bytes(std::array::from_fn(|b| basic[i * 8 + b]))),
@@ -2986,10 +3733,10 @@ impl MacFile {
             id: u128::from(id),
         };
         let mut entries = Vec::new();
-        if keep(&[b'.'.into()]) {
+        if keep.matches(&[b'.'.into()]) {
             entries.push(one(".", self.basic()?, self.stat()?.st_ino));
         }
-        if keep(&[b'.'.into(); 2]) {
+        if keep.matches(&[b'.'.into(); 2]) {
             let folder = self.mac_path()?.parent().ok_or(Status::UNSUCCESSFUL)?.to_path_buf();
             let own = Metadata::direct(&folder).map_err(mac_error)?;
             let folder = Found::of(folder, own, true);
@@ -3018,28 +3765,50 @@ impl MacFile {
     }
 }
 
-impl Storage for MacFile {
-    /// 哪一种盘看 Mac 上那个卷（`man statfs`）：光盘的几种文件系统（装上的 ISO 也是，真 Windows 装上的 ISO 也当光盘），
-    /// 没有 MNT_LOCAL 的在网络上
-    fn drive_root(&self) -> Option<base_nt::file::Drive> {
-        use base_nt::file::Drive;
-        if !self.root {
-            return None;
-        }
-        // 安全：fd 是打开的，stat 是自己的内存；名字以 0 结尾
-        let (kind, local) = unsafe {
+/// Apple statfs(2) 的 MNT_LOCAL。照盘根原来的规矩，光盘（含挂上的 ISO）先认文件系统。
+fn drive_kind(kind: &[u8], flags: u32) -> base_nt::file::Drive {
+    use base_nt::file::Drive;
+    match kind {
+        b"cd9660" | b"udf" | b"cddafs" => Drive::Optical,
+        _ if flags & libc::MNT_LOCAL as u32 == 0 => Drive::Remote,
+        _ => Drive::Fixed,
+    }
+}
+
+impl MacFile {
+    /// Apple fstatfs(2) 问句柄所在的卷。盘符下面可以另挂一个卷，不能拿盘根代答。
+    fn volume_kind(&self) -> Result<base_nt::file::Drive, Status> {
+        // 安全：fd 是打开的，stat 是自己的内存；成功时文件系统名以 0 结尾。
+        unsafe {
             let mut stat: libc::statfs = std::mem::zeroed();
             if libc::fstatfs(self.raw(), &mut stat) != 0 {
-                return Some(Drive::Fixed);
+                return Err(status_of(&io::Error::last_os_error()));
             }
-            let kind = std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()).to_bytes().to_vec();
-            (kind, stat.f_flags & libc::MNT_LOCAL as u32 != 0)
-        };
-        Some(match kind.as_slice() {
-            b"cd9660" | b"udf" | b"cddafs" => Drive::Optical,
-            _ if !local => Drive::Remote,
-            _ => Drive::Fixed,
-        })
+            let kind = std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()).to_bytes();
+            Ok(drive_kind(kind, stat.f_flags))
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    // q_eof.h：只给本线程下一次查卷设上限，不用填满测试机的盘。
+    pub(crate) static FREE_UNITS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+impl Storage for MacFile {
+    fn is_pipe_device(&self) -> bool {
+        self.pipe_root == Some(PipeRoot::Device)
+    }
+
+    fn drive_root(&self) -> Option<base_nt::file::Drive> {
+        self.root.then(|| self.volume_kind().unwrap_or(base_nt::file::Drive::Fixed))
+    }
+    fn is_remote(&self) -> Result<bool, Status> {
+        if !self.is_on_a_disk() || self.symlink.is_some() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        Ok(self.volume_kind()? == base_nt::file::Drive::Remote)
     }
     fn security(&self) -> Option<Vec<u8>> {
         let name = FILE_SECURITY.as_ptr();
@@ -3084,33 +3853,15 @@ impl Storage for MacFile {
         if let Some(end) = &self.pipe {
             return end.now(1, data, len).map(drop);
         }
-        self.check_locks(|| self.position(), len, true)?;
-        self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })?;
-        self.after_write()
+        self.write_data(data, len, if self.always_appends { FileOffset::End } else { FileOffset::Current })
     }
 
     fn write_at(&self, data: u64, len: u32, at: u64) -> Result<(), Status> {
-        self.check_locks(|| at, len, true)?;
-        self.write_all(data, len, |from, part, done| unsafe {
-            libc::pwrite(self.raw(), from, part, (at + done) as libc::off_t)
-        })?;
-        self.after_write()
+        self.write_data(data, len, FileOffset::At(at))
     }
 
     fn append(&self, data: u64, len: u32) -> Result<(), Status> {
-        self.check_locks(|| self.stat().map_or(0, |stat| stat.st_size as u64), len, true)?;
-        let write = |from, part, _| unsafe { libc::write(self.raw(), from, part) };
-        if self.always_appends {
-            self.write_all(data, len, write)?;
-            return self.after_write();
-        }
-        // 先问末尾再写不行：中间别的程序可能也写在那里，就盖掉了。借 O_APPEND 让 macOS 一步做完，写完还原
-        let flags = unsafe { libc::fcntl(self.raw(), libc::F_GETFL) };
-        unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags | libc::O_APPEND) };
-        let result = self.write_all(data, len, write);
-        unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags) };
-        result?;
-        self.after_write()
+        self.write_data(data, len, FileOffset::End)
     }
 
     fn set_position(&self, at: u64) {
@@ -3141,12 +3892,12 @@ impl Storage for MacFile {
                 .now(0, into, len)
                 .or_else(|status| if status == Status::PIPE_BROKEN { Ok(0) } else { Err(status) });
         }
-        self.check_locks(|| self.position(), len, false)?;
+        self.check_locks(FileOffset::Current, len, false)?;
         self.read_some(into, len, |to, part, _| unsafe { libc::read(self.raw(), to, part) })
     }
 
     fn read_at(&self, into: u64, len: u32, at: u64) -> Result<u32, Status> {
-        self.check_locks(|| at, len, false)?;
+        self.check_locks(FileOffset::At(at), len, false)?;
         self.read_some(into, len, |to, part, done| unsafe {
             libc::pread(self.raw(), to, part, (at + done) as libc::off_t)
         })
@@ -3154,6 +3905,11 @@ impl Storage for MacFile {
 
     fn peek(&self, into: u64, len: u32) -> Result<Peeked, Status> {
         self.pipe.as_ref().ok_or(Status::NOT_IMPLEMENTED)?.peek(into, len)
+    }
+
+    fn before_peek(&self, iosb: u64) -> Result<(), Status> {
+        let end = self.pipe.as_ref().ok_or(Status::NOT_IMPLEMENTED)?;
+        end.before_peek(crate::request::program_block(iosb))
     }
 
     /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，
@@ -3170,24 +3926,25 @@ impl Storage for MacFile {
         if matches!(self.device.as_deref(), Some(Device::Changes(_) | Device::Parked(_))) {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
-        let stat = self.stat()?;
-        let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {
-            libc::S_IFREG => (stat.st_blocks as u64 * 512, stat.st_size as u64, u32::from(stat.st_nlink), false),
-            libc::S_IFDIR => (0, 0, 1, true),
-            // 符号链接自己：大小都是 0，指着文件夹的算文件夹（真 Windows Server 2025）
-            libc::S_IFLNK => (0, 0, u32::from(stat.st_nlink), self.symlink == Some(Points::Folder)),
-            _ => return Err(Status::NOT_IMPLEMENTED),
-        };
-        let (delete_pending, pending) = self.doom();
-        // 设了删除、名字还在的不算链接（第五十三批 /dispose2_doc_set_a 的 18:0:1，/dispose2_link_a 的 18:1，两边都是）；
-        // 待删看的是经这个打开的名字（/dispose2_link_a 的 b=18:1:0）。文件夹没问过
-        let links = if directory { links } else { links.saturating_sub(pending) };
-        // 在外面被删了、换掉了，一个名字都没有的：0 个链接、待删；文件夹也是（真 Windows Server 2025）。
-        // Mac 上删了的文件夹 st_nlink 还是 2，没有固定文件号的盘上删了的文件还是 1，要看名字
-        let counted = !directory && names::steady(self.raw(), stat.st_dev as u64);
-        let nameless = if counted { stat.st_nlink == 0 } else { self.some_name().is_none() };
-        let (links, delete_pending) = if nameless { (0, true) } else { (links, delete_pending) };
-        Ok(Standard { allocation, end_of_file, links, delete_pending, directory })
+        Ok(self.disk_standard()?.0)
+    }
+
+    /// 真 Windows 的 LinkCount/*（tools/nt-answers/linkcount）：设了删除的名字只从还能用的里扣，一共的照算；管道答 C000000D。
+    /// 链接本身、文件夹待删、外面删光了的没问过
+    fn standard_link(&self) -> Result<(Standard, u32), Status> {
+        if self.pipe.is_some() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if !self.is_on_a_disk() || self.symlink.is_some() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        self.untold.asked();
+        let (standard, pending) = self.disk_standard()?;
+        let total = if standard.directory { standard.links } else { standard.links + pending };
+        if total == 0 || (standard.directory && standard.delete_pending) {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        Ok((standard, total))
     }
 
     /// 文件号和卷（ADR 0294）：文件号是 Mac 的 inode（列文件夹答的文件号也是它），卷序列号由设备号算出来（[`volume_serial`]），
@@ -3226,13 +3983,10 @@ impl Storage for MacFile {
             if block >= SECTOR && block % SECTOR == 0 { (block / SECTOR, SECTOR) } else { (1, block.max(1)) };
         let total = stat.f_blocks;
         let actual_free = stat.f_bfree.min(total);
-        Ok(Capacity {
-            total,
-            caller_free: stat.f_bavail.min(actual_free),
-            actual_free,
-            sectors_per_unit,
-            bytes_per_sector,
-        })
+        let caller_free = stat.f_bavail.min(actual_free);
+        #[cfg(test)]
+        let caller_free = FREE_UNITS.take().map_or(caller_free, |limit| limit.min(caller_free));
+        Ok(Capacity { total, caller_free, actual_free, sectors_per_unit, bytes_per_sector })
     }
 
     /// 设成关掉时删除、或者取消（ADR 0249）。删的话：只读的文件（Mac 上谁都没有写的权限，`chmod a-w`）答 C0000121，
@@ -3256,18 +4010,25 @@ impl Storage for MacFile {
             if file && self.stat()?.st_mode & 0o222 == 0 && !how.ignore_read_only {
                 return Err(Status::CANNOT_DELETE);
             }
-            // 有 section 或视图的：普通删除 C0000121，照 POSIX 删可以（第五十三批 /dispose2_sec、_view、/dispose2_posix_sec）
-            if self.regular && !how.posix && has_sections(id) {
+            // 真机 deleting.c、补丁 0032：DeleteFileW 照 POSIX 删，映像仍答 5（FILE_DISPOSITION_INFORMATION_EX
+            // 的 C0000121）。数据映射只拦普通删除（第五十三批 /dispose2_sec、_view、/dispose2_posix_sec）。
+            if self.regular && (IMAGES.contains(id) || !how.posix && MAPPED.contains(id)) {
                 return Err(Status::CANNOT_DELETE);
             }
-            let allowed = |path: &std::path::Path| {
-                if !file && self.symlink.is_none() && std::fs::read_dir(path).map_err(mac_error)?.next().is_some() {
+            let folder = !file && self.symlink.is_none();
+            let allowed = |table: &names::Table, path: &std::path::Path| {
+                if folder && !nolinks::empty(self.raw()).map_err(mac_error)? {
                     return Err(Status::DIRECTORY_NOT_EMPTY);
                 }
-                deletable(path, true)
+                let result = deletable(path, true);
+                // swap.c：判空认句柄，权限还得照路径问。问到别的目录上的，按改名重找。
+                if folder && table.live(id, self.raw()).and_then(|live| live.look(path)).is_none() {
+                    return Err(Status::OBJECT_NAME_NOT_FOUND);
+                }
+                result
             };
             let mut again = 0;
-            while let Err(error) = allowed(&path) {
+            while let Err(error) = allowed(&table, &path) {
                 // 认到名字以后别的进程正好又改了名：照新名字再问（真 Windows Server 2025：一边改名一边设，6000 回都成）
                 // 答没有的一律再问：这时候去看一眼路径，可能又改回来了
                 again += 1;
@@ -3277,7 +4038,7 @@ impl Storage for MacFile {
                 path = table.find(id, self.link).ok_or(lost)?;
             }
         }
-        table.doom(id, self.link, how.delete);
+        table.doom(id, self.link, how.delete)?;
         drop(table);
         if how.delete && !self.regular {
             crate::watch::doomed(id);
@@ -3288,7 +4049,8 @@ impl Storage for MacFile {
 
     /// 打开时带的 FILE_DELETE_ON_CLOSE 还算不算（真 Windows Server 2025：带了的设、不算都成功，不算的关了文件留着；没带的见 trait）
     fn delete_on_close(&self, delete: bool) -> Result<(), Status> {
-        let opened_so = self.id.is_some_and(|id| open_files().keep(id, self.link, self.raw(), !delete));
+        let opened_so =
+            self.id.map(|id| open_files().keep(id, self.link, self.raw(), !delete)).transpose()?.unwrap_or(false);
         if opened_so || !delete {
             Ok(())
         } else {
@@ -3380,7 +4142,7 @@ impl Storage for MacFile {
 
     /// 改文件尾（ADR 0243）：`ftruncate`，变长的部分读出来是 0（/eof_grow_bytes），当前位置不动（/eof_shrink）。
     /// 变短时这个进程（[`MAPPED`]）或者别的还在的进程（几个进程共用的表，ADR 0244，NtSetInformationFile/killed_child_section）
-    /// 有这个文件的 section 答 C0000243。APFS 变长不先占盘（稀疏），NTFS 先占；盘不够时答什么还没做（/eof_beyond_free_space）
+    /// 有这个文件的 section 答 C0000243。变长超过调用者能用的空间答 C000007F（/eof_beyond_free_space，ADR 0244）。
     ///
     /// 符号链接自己本来就是 0：设成 0 的成功，别的 Mac 做不到
     fn set_end(&self, end: u64) -> Result<(), Status> {
@@ -3390,16 +4152,7 @@ impl Storage for MacFile {
         if !self.regular {
             return Err(Status::NOT_IMPLEMENTED);
         }
-        let now = self.stat()?.st_size as u64;
-        if self.id.filter(|_| end < now).is_some_and(has_sections) {
-            return Err(Status::USER_MAPPED_FILE);
-        }
-        // 安全：fd 是打开的；end 不超过 16 TB（base_nt::file::set_end 查过），放得进 off_t
-        if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
-            return Err(status_of(&io::Error::last_os_error()));
-        }
-        self.wrote.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
+        self.resize(end, false)
     }
 
     /// 改分配量（ADR 0243）：照这个盘的块大小（`statfs` 的 f_bsize，查标准信息时的分配量也是按它占的）往上取整，
@@ -3421,10 +4174,7 @@ impl Storage for MacFile {
             u64::from(fs.f_bsize).max(1)
         };
         let rounded = size.div_ceil(block) * block;
-        if rounded < self.stat()?.st_size as u64 {
-            return self.set_end(rounded);
-        }
-        Ok(())
+        self.resize(rounded, true)
     }
 
     /// 写到盘上（ADR 0242）：`man fcntl` 的 F_FULLFSYNC，连硬盘自己的缓存也写下去，和 Windows 的 FlushFileBuffers 一样保证断电不丢；
@@ -3443,8 +4193,8 @@ impl Storage for MacFile {
             return Err(Status::NOT_IMPLEMENTED);
         }
         // 安全：fd 是打开的
-        if unsafe { libc::fcntl(self.raw(), libc::F_FULLFSYNC) } != 0 && unsafe { libc::fsync(self.raw()) } != 0 {
-            return Err(status_of(&io::Error::last_os_error()));
+        if unsafe { libc::fcntl(self.raw(), libc::F_FULLFSYNC) } != 0 {
+            after_full_sync_error(self.fd.as_fd(), io::Error::last_os_error())?;
         }
         if self.wrote.swap(false, std::sync::atomic::Ordering::Relaxed) {
             if let Ok(stat) = self.stat() {
@@ -3473,7 +4223,7 @@ impl Storage for MacFile {
     /// 盘不分大小写（`fpathconf` 的 `_PC_CASE_SENSITIVE` 是 0）时按原样 `fstatat` 找不到，就是没有（和 [`locate`] 同一个道理，ADR 0306）。
     /// 名字里有 `/`、`.`、`..`、不成对的 UTF-16 的不说
     fn surely_missing(&self, name: &[u16]) -> bool {
-        let Ok(text) = String::from_utf16(name) else { return false };
+        let Some(text) = mac_name(name) else { return false };
         if text.contains('/') || text.contains('\0') || text == "." || text == ".." {
             return false;
         }
@@ -3498,20 +4248,26 @@ impl Storage for MacFile {
     /// 整棵删的程序看到这一位就不往里走，只删链接；以前跟过去，`rd /s` 把链接那头的文件夹也删空了。
     /// 底座自己摆的（[`Found::hides_links`]）照旧跟过去，坏了就看链接本身。
     /// 开着的就是指着文件夹的链接自己的，只有 `.`（它自己）、`..`，不列那头的（真 Windows Server 2025）
-    fn entries(&self, keep: &dyn Fn(&[u16]) -> bool) -> Result<Vec<base_nt::listing::Entry>, Status> {
+    fn entries(&self, keep: &Filter<'_>) -> Result<Vec<base_nt::listing::Entry>, Status> {
         use std::ffi::CStr;
         use std::os::unix::ffi::OsStrExt;
         // 文件夹自己的路径：只有要按路径读记录时才问（记过的不用，ADR 0255）
         let here = std::cell::OnceCell::new();
         let here = || here.get_or_init(|| self.mac_path().ok()).as_ref();
+        #[cfg(test)]
+        if let Some(root) = tests::aside_names::SWAP.take() {
+            // 模拟前一项已取过路径，读下一项前目录换了位置（Server 2025，Swap/list）。
+            let _ = here();
+            tests::aside_names::swap(&root).map_err(|e| status_of(&e))?;
+        }
         // 文件夹自己记的（`.`）和里面有没有存过记录的，一次问完（ADR 0251），记过、没改过的不问（ADR 0255）
-        let (own, children) = crate::winmeta::lookup(
-            crate::winmeta::Where::Fd(self.raw()),
-            crate::winmeta::Identity::of_stat(&self.stat()?),
-        );
+        let folder = self.stat()?;
+        let (own, children) =
+            crate::winmeta::lookup(crate::winmeta::Where::Fd(self.raw()), crate::winmeta::Identity::of_stat(&folder));
         if self.symlink.is_some() {
             return self.entries_of_a_link(keep);
         }
+        let mut listing = crate::watch::Listing::start(self.raw(), &folder);
         // 安全：复制出来的 fd 交给 fdopendir，之后只经 closedir 关；带 CLOEXEC，这时起的子进程拿不到
         let dir = unsafe {
             let fd = libc::fcntl(self.raw(), libc::F_DUPFD_CLOEXEC, 0);
@@ -3529,6 +4285,8 @@ impl Storage for MacFile {
         };
         let mut entries = Vec::new();
         let mut back = false;
+        // ADR 0306：先按名字筛。落选时留下 UTF-16 缓冲给下一条，入选才把名字交给目录项。
+        let mut wide = Vec::new();
         loop {
             // 安全：dir 是开着的；读到的这一条在下一次 readdir 之前有效
             let one = unsafe { libc::readdir(dir) };
@@ -3540,15 +4298,13 @@ impl Storage for MacFile {
                 continue;
             }
             // 先比名字，对不上的不取信息（ADR 0306）：按确切名字查一个文件时，几百项的文件夹只取一项
-            let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
-            let wide: Vec<u16> = text.encode_utf16().collect();
-            if !keep(&wide) {
+            if !keep.select(name.to_bytes(), &mut wide) {
                 continue;
             }
             // 底座删东西时搁一下的，程序不该看见；半路断了留下的放回去
             let bytes = std::ffi::OsStr::from_bytes(name.to_bytes());
-            if is_aside(bytes) {
-                match here().map_or(moves::Leftover::Stays, |folder| moves::put_back(folder, bytes)) {
+            if let Some(item) = moves::temporary(bytes) {
+                match moves::put_back(self.fd.as_fd(), item) {
                     moves::Leftover::Busy => continue,
                     moves::Leftover::Back => {
                         back = true;
@@ -3573,13 +4329,18 @@ impl Storage for MacFile {
                 let there = look(&mut there, 0).then_some(there);
                 if self.hides_links {
                     stat = there.unwrap_or(stat);
-                } else if let Some(path) = here().map(|here| here.join(bytes)).filter(|path| moves::is_holding(path)) {
-                    // 正在改过去的新名字：原来的名字还在，列那一个就行
-                    moves::settle_holding(&path, true);
-                    continue;
                 } else {
+                    // Server 2025，Swap/list。和上面的 fstatat 看同一个目录，不能沿旧路径收掉别处的链接。
+                    let at = nolinks::Spot { folder: self.raw(), path: bytes.as_ref() };
+                    if nolinks::read_link(at).is_ok_and(|link| moves::holds_a_name(&link)) {
+                        moves::settle_holding(at, true);
+                        continue;
+                    }
                     symlink = Some(Points::to(there.is_some_and(|there| is(&there, libc::S_IFDIR))));
                 }
+            } else if let Some(listing) = &mut listing {
+                // Window/watch_delete_tree。只借本次 fstatat，链接即使对程序隐藏也不跟到那一头。
+                listing.observe(entries.len(), bytes, &stat);
             }
             let empty = is(&stat, libc::S_IFDIR) || symlink.is_some();
             // 属性、时间和按名字查的一样（ADR 0251）。别的按 Mac 的路径读，文件夹没有记号的就都没有记录；
@@ -3602,7 +4363,7 @@ impl Storage for MacFile {
             let facts = crate::winmeta::Facts::of_stat(&stat).pointing(symlink);
             let (times, attributes) = crate::winmeta::answer(&facts, record.as_ref(), false);
             entries.push(base_nt::listing::Entry {
-                name: wide,
+                name: std::mem::take(&mut wide),
                 times,
                 end_of_file: if empty { 0 } else { stat.st_size as u64 },
                 allocation: if empty { 0 } else { stat.st_blocks as u64 * 512 },
@@ -3615,9 +4376,12 @@ impl Storage for MacFile {
         if back {
             return self.entries(keep);
         }
+        if let Some(listing) = listing {
+            listing.finish(self.raw(), &entries);
+        }
         // 挂在下面的（ADR 0164）：盘上已经有同名的（Fonts 就是盘上那个）不列两遍
         for (name, folder) in &self.hung {
-            if keep(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
+            if keep.matches(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
                 entries.extend(hung_entry(name, folder));
             }
         }
@@ -3632,9 +4396,72 @@ impl AsRawFd for MacFile {
 }
 
 #[cfg(test)]
+pub(crate) use tests::orphan::remove_during_open;
+
+#[cfg(test)]
 mod tests {
+    pub(super) mod aside_names;
+    pub(super) mod cover_check;
+    pub(super) mod cross_volume;
+    pub(super) mod empty_link;
+    mod fixed_share;
+    mod full_delete_table;
+    mod image_use;
+    pub(super) mod link_parent;
+    pub(super) mod open_parent;
+    mod open_writer;
+    pub(super) mod orphan;
+    pub(super) mod overwrite_name;
+    mod protect_open;
+    pub(super) mod redirect;
+    pub(super) mod rename_retry;
+    mod replace_retry;
+    mod section_size;
+
+    /// ADR 0242。让完整刷盘报错，普通刷盘用真的可写文件，能成功也不能盖掉盘满和设备错。
+    #[test]
+    fn full_sync_errors_survive_a_working_fsync() -> io::Result<()> {
+        let root = empty_folder("full-sync");
+        let path = root.join("doc");
+        let mut file = std::fs::File::create_new(&path)?;
+        std::io::Write::write_all(&mut file, b"draft")?;
+        let after = |code| after_full_sync_error(file.as_fd(), io::Error::from_raw_os_error(code));
+        assert_eq!(after(libc::ENOTSUP), Ok(()));
+        assert_eq!(after(libc::EOPNOTSUPP), Ok(()));
+        assert_eq!(after(libc::EINVAL), Ok(()));
+        assert_eq!(after(libc::EIO), Err(Status::IO_DEVICE_ERROR));
+        assert_eq!(after(libc::ENOSPC), Err(Status::DISK_FULL));
+        assert_eq!(after(libc::EDQUOT), Err(Status::DISK_FULL));
+        assert_eq!(after(libc::EBADF), Err(Status::UNSUCCESSFUL));
+        let opened = wrap(file.into(), true)?;
+        assert_eq!(opened.storage().flush(), Ok(()));
+        drop(opened);
+        assert_eq!(std::fs::read(path)?, b"draft");
+        std::fs::remove_dir_all(root)
+    }
+
+    fn matching(pattern: &str) -> Vec<u16> {
+        pattern.encode_utf16().collect()
+    }
     use super::*;
     use base_nt::file::FILE_READ_DATA;
+    use std::collections::VecDeque;
+
+    /// statfs(2) 按挂载标志分本地和远程，光盘沿用 GetDriveTypeW 的判法。
+    #[test]
+    fn remote_device_uses_mount_flags() {
+        use base_nt::file::Drive;
+        let local = libc::MNT_LOCAL as u32;
+        let other = libc::MNT_RDONLY as u32;
+        assert_eq!(drive_kind(b"unknown", local), Drive::Fixed);
+        assert_eq!(drive_kind(b"unknown", local | other), Drive::Fixed);
+        assert_eq!(drive_kind(b"unknown", other), Drive::Remote);
+        assert_eq!(drive_kind(b"unknown", 0), Drive::Remote);
+        for kind in [b"cd9660".as_slice(), b"udf", b"cddafs"] {
+            assert_eq!(drive_kind(kind, other), Drive::Optical);
+            assert_eq!(drive_kind(kind, local | other), Drive::Optical);
+        }
+    }
 
     /// 经 `path` 开的，带 FILE_DELETE_ON_CLOSE
     pub(super) fn opened_to_go(fd: OwnedFd, path: &std::path::Path) -> File<MacFile> {
@@ -3825,20 +4652,23 @@ mod tests {
     }
 
     /// 自己的空文件夹
-    fn empty_folder(test: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("keainie-{test}-{}", std::process::id()));
+    pub(super) fn empty_folder(test: &str) -> std::path::PathBuf {
+        let root = crate::temp_dir().join(format!("keainie-{test}-{}-{}", std::process::id(), crate::test_number()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root.canonicalize().unwrap()
     }
     /// 程序开着 `from` 的句柄（要了 DELETE）
-    fn opened(from: &std::path::Path) -> File<MacFile> {
+    pub(super) fn opened(from: &std::path::Path) -> File<MacFile> {
         opened_as_programs_do(std::fs::File::open(from).unwrap().into(), from, false)
     }
-    /// 经 `file` 改成 `to`
-    fn rename_to(file: &File<MacFile>, to: &std::path::Path, replace: bool) -> Result<(), Status> {
-        let last: Vec<u16> = to.file_name().unwrap().to_str().unwrap().encode_utf16().collect();
-        let place = match Found::at(to.to_path_buf(), true, false) {
+    fn identity(path: &std::path::Path) -> io::Result<(Id, u64)> {
+        let m = Metadata::direct(path)?;
+        Ok((m.file(), m.nlink()))
+    }
+
+    fn target_at(to: &std::path::Path) -> Place {
+        match Found::at(to.to_path_buf(), true, false) {
             Ok(found) => Place::Found(found),
             Err(_) => Place::Missing {
                 folder: to.parent().unwrap().to_path_buf(),
@@ -3848,9 +4678,248 @@ mod tests {
                 direct: false,
                 within: None,
             },
-        };
-        rename(&Drives::default(), file, place, &last, LinkHow { replace, ..LinkHow::default() })
+        }
     }
+
+    /// 经 `file` 改成 `to`
+    pub(super) fn rename_to(file: &File<MacFile>, to: &std::path::Path, replace: bool) -> Result<(), Status> {
+        let last: Vec<u16> = to.file_name().unwrap().to_str().unwrap().encode_utf16().collect();
+        rename(&Drives::default(), file, target_at(to), &last, LinkHow { replace, ..LinkHow::default() })
+    }
+
+    // 每次核对前只用本线程预排的一项。此时拿着文件表的锁，只做指定的文件操作，不调用程序。
+    struct Change {
+        path: std::path::PathBuf,
+        read_only: bool,
+    }
+
+    thread_local! {
+        static BEFORE_REPLACE: std::cell::Cell<VecDeque<Change>> =
+            const { std::cell::Cell::new(VecDeque::new()) };
+    }
+
+    pub(super) fn change_before_replace(to: &std::path::Path) -> io::Result<()> {
+        cover_check::exchange(to)?;
+        shift_target(ShiftAt::Replace)?;
+        let mut changes = BEFORE_REPLACE.take();
+        let Some(Change { path, read_only }) = changes.pop_front() else { return Ok(()) };
+        BEFORE_REPLACE.set(changes);
+        if read_only {
+            let mut permissions = path.metadata()?.permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&path, permissions)?;
+        }
+        if path != to {
+            std::fs::rename(path, to)?;
+        }
+        Ok(())
+    }
+
+    // 同一批换稿题分别走 NtSetInformationFile 第 65、72 类，目标名都是 doc。
+    fn replace_doc(source: &File<MacFile>, target: Place, hard_link: bool, flags: u32) -> Result<(), Status> {
+        use base_nt::file::{LINK_FLAGS, RENAME_FLAGS};
+        if hard_link {
+            link(source, target, LinkHow::from_flags(flags, LINK_FLAGS))
+        } else {
+            rename(&Drives::default(), source, target, &matching("doc"), LinkHow::from_flags(flags, RENAME_FLAGS))
+        }
+    }
+
+    /// 真 Windows Rename/readonly_1、link2_ex_readonly_target：没说忽略只读，两头都得在。
+    /// Mac 这边把时机固定在查完目标、还没盖上去之间。旧稿另有一个名字，单看旧句柄还有几个名字不够。
+    fn protect_target(test: &str, link_instead: bool, replace_file: bool) {
+        let root = empty_folder(test);
+        let (tmp, doc, backup, new) = (root.join("tmp"), root.join("doc"), root.join("bak"), root.join("new"));
+        std::fs::write(&tmp, "ours").unwrap();
+        std::fs::write(&doc, "old").unwrap();
+        std::fs::hard_link(&doc, &backup).unwrap();
+        let protect = if replace_file {
+            std::fs::write(&new, "newest").unwrap();
+            new
+        } else {
+            doc.clone()
+        };
+        let file = opened(&tmp);
+        BEFORE_REPLACE.set([Change { path: protect, read_only: true }].into());
+        let result = replace_doc(&file, target_at(&doc), link_instead, 1);
+        drop(file);
+        assert!(BEFORE_REPLACE.take().is_empty());
+        let contents = [&tmp, &doc, &backup].map(|path| std::fs::read_to_string(path).unwrap_or_default());
+        let count = root.read_dir().unwrap().count();
+        std::fs::remove_dir_all(&root).unwrap();
+        let expected = ["ours", if replace_file { "newest" } else { "old" }, "old"];
+        assert_eq!((result, contents, count), (Err(Status::ACCESS_DENIED), expected.map(String::from), 3));
+    }
+
+    #[test]
+    fn rename_rechecks_replaced_target() {
+        protect_target("rename-replaced", false, true);
+    }
+
+    #[test]
+    fn rename_rechecks_protected_target() {
+        protect_target("rename-protected", false, false);
+    }
+
+    #[test]
+    fn link_rechecks_replaced_target() {
+        protect_target("link-replaced", true, true);
+    }
+
+    #[test]
+    fn link_rechecks_protected_target() {
+        protect_target("link-protected", true, false);
+    }
+
+    /// swap.c 的 rename_across、ADR 0375：目标按目录句柄给出。父目录被换走以后，
+    /// POSIX 覆盖查共享也得认句柄里的目标，不能占用旧路径下碰巧同名的另一项。
+    #[test]
+    fn folder_replace_rechecks_parent() -> io::Result<()> {
+        let root = empty_folder("folder-target-parent");
+        let parent = root.join("in");
+        let to = parent.join("to");
+        std::fs::create_dir_all(&to)?;
+        let mut found = Found::at(to.clone(), true, true)?;
+        found.within = Some(Within::Own(std::sync::Arc::new(std::fs::File::open(&parent)?.into())));
+        std::fs::rename(&parent, root.join("aside"))?;
+        std::fs::create_dir_all(&to)?;
+        let expected = Metadata::direct(found.spot())?.file();
+        let other = Metadata::direct(&to)?.file();
+        let by = ReplaceBy::Rename { folder: true, drives: &Drives::default() };
+        let how = LinkHow { replace: true, posix: true, ..LinkHow::default() };
+        let taken = found.replacement(&mut open_files(), how, true, by);
+        let taken = taken.map(|r| r.and_then(|(_, held)| held.map(|h| h.id)));
+        std::fs::remove_dir_all(root)?;
+        assert_ne!(expected, other);
+        assert_eq!(taken, Ok(Some(expected)), "旧路径上的是 {other:?}");
+        Ok(())
+    }
+
+    /// 真机 Rename/folder_over_open_folder_3、NtOpenFile/share_dir_rw_delete。
+    /// 目标中途换成已打开的目录，要和一开始就是这个目录得到同样的结果。
+    /// 不共享删除时第 65 类的具体状态码仍待 dirshare.c 核对。
+    #[test]
+    fn folder_replace_rechecks_target() -> io::Result<()> {
+        use base_nt::file::{Open, Want};
+        use std::os::unix::fs::MetadataExt;
+        for share in [3, 7] {
+            let attempt = |during| -> io::Result<_> {
+                let root = empty_folder(&format!("folder-target-{share}-{during}"));
+                let [from, to, new] = ["from", "to", "new"].map(|name| root.join(name));
+                for dir in [&from, &to, &new] {
+                    std::fs::create_dir(dir)?;
+                }
+                std::fs::write(from.join("ours"), b"ours")?;
+                let source = opened(&from);
+                let open = Open {
+                    access: FILE_READ_DATA | 0x10_0000,
+                    keeps_position: true,
+                    want: Want::Folder,
+                    share,
+                    mode: 0x20,
+                };
+                let held = open_found(&Found::at(new.clone(), true, false)?, open)
+                    .map_err(|e| io::Error::other(format!("{e:?}")))?;
+                let id = new.metadata()?.ino();
+                if during {
+                    BEFORE_REPLACE.set([Change { path: new, read_only: false }].into());
+                } else {
+                    std::fs::rename(new, &to)?;
+                }
+                let target = Place::Found(Found::at(to.clone(), true, false)?);
+                let how = LinkHow { replace: true, posix: true, ..LinkHow::default() };
+                let result = rename(&Drives::default(), &source, target, &"to".encode_utf16().collect::<Vec<_>>(), how);
+                assert!(BEFORE_REPLACE.take().is_empty());
+                drop((source, held));
+                let left = (from.join("ours").exists(), to.join("ours").exists(), to.metadata()?.ino() == id);
+                std::fs::remove_dir_all(root)?;
+                Ok((result, left))
+            };
+            let before = attempt(false)?;
+            assert_eq!(attempt(true)?, before, "共享 {share}");
+            assert_eq!(before.0.is_ok(), share == 7);
+            assert_eq!(before.1, (share == 3, share == 7, share == 3));
+        }
+        Ok(())
+    }
+
+    /// 真机 Rename/open_1、open_3、open_no_delete_3，link2_ex_open_target_replace、_posix。
+    /// 硬链接不共享删除一项沿用 link_flags_replace_open_and_read_only_targets 的预期，待 openlink.c 核对。
+    /// Mac 在第一次查完共享后把开着的新稿移到 doc。两稿都可写，旧稿还有 bak 这个名字。
+    /// 只看只读位、旧稿的链接数，或只在第一轮查共享，都会认错。
+    fn replace_open_draft(hard_link: bool) -> io::Result<()> {
+        use base_nt::file::{Open, Want};
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        let cases = [(1, 7, Err(Status::ACCESS_DENIED)), (3, 3, Err(Status::SHARING_VIOLATION)), (3, 7, Ok(()))];
+        for (flags, share, expected) in cases {
+            let case = format!("open-target-{hard_link}-{flags}-{share}");
+            let root = empty_folder(&case);
+            let [tmp, doc, backup, new] = ["tmp", "doc", "bak", "new"].map(|name| root.join(name));
+            std::fs::write(&tmp, "ours")?;
+            std::fs::write(&doc, "old")?;
+            std::fs::hard_link(&doc, &backup)?;
+            std::fs::write(&new, "next")?;
+            let source = opened(&tmp);
+            let open =
+                Open { access: FILE_READ_DATA | 0x10_0000, keeps_position: true, want: Want::File, share, mode: 0x20 };
+            let held = open_found(&Found::at(new.clone(), true, false)?, open)
+                .map_err(|e| io::Error::other(format!("{case} {e:?}")))?;
+            let target = Place::Found(Found::at(doc.clone(), true, false)?);
+            BEFORE_REPLACE.set([Change { path: new, read_only: false }].into());
+            let result = replace_doc(&source, target, hard_link, flags);
+            assert!(BEFORE_REPLACE.take().is_empty(), "{case}");
+            assert_eq!(result, expected, "{case}");
+            let mut bytes = [0; 4];
+            std::fs::File::from(held.storage().fd.try_clone()?).read_exact_at(&mut bytes, 0)?;
+            assert_eq!(&bytes, b"next", "{case}");
+            let id = held.storage().id;
+            // POSIX 第一次查的是旧稿，重来前必须放掉它的删除占用。bak 还在，文件号不会换人。
+            let old = backup.metadata()?;
+            assert!(!shares().contains_key(&(old.dev(), old.ino())), "{case}");
+            drop((held, source));
+            assert!(id.is_some_and(|id| !shares().contains_key(&id)), "{case}");
+            assert_eq!(std::fs::read(&backup)?, b"old", "{case}");
+            assert_eq!(std::fs::read(&doc)?, if expected.is_ok() { b"ours" } else { b"next" }, "{case}");
+            let keep_source = hard_link || expected.is_err();
+            if keep_source {
+                assert_eq!(std::fs::read(&tmp)?, b"ours", "{case}");
+                assert_eq!(tmp.metadata()?.ino() == doc.metadata()?.ino(), expected.is_ok(), "{case}");
+            }
+            assert_eq!(root.read_dir()?.count(), 2 + usize::from(keep_source), "{case}");
+            std::fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rename_rechecks_open_draft() -> io::Result<()> {
+        replace_open_draft(false)
+    }
+
+    #[test]
+    fn link_rechecks_open_draft() -> io::Result<()> {
+        replace_open_draft(true)
+    }
+
+    /// 微软「MoveFileExW」的 MOVEFILE_REPLACE_EXISTING。反复把旧配置移到备份，再把临时文件改成正名。
+    #[test]
+    fn b144_rotate_settings() -> std::io::Result<()> {
+        let root = empty_folder("rotate-settings");
+        let folder = root.join("basic");
+        std::fs::create_dir(&folder)?;
+        let (name, backup, new) =
+            (folder.join("settings.json"), folder.join("settings.json.bak"), folder.join("settings.json.tmp"));
+        std::fs::write(&name, 0u32.to_le_bytes())?;
+        for i in 1..=500u32 {
+            std::fs::write(&new, i.to_le_bytes())?;
+            assert_eq!(rename_to(&opened(&name), &backup, true), Ok(()));
+            assert_eq!(rename_to(&opened(&new), &name, true), Ok(()));
+            assert_eq!(std::fs::read(&name)?, i.to_le_bytes());
+            assert_eq!(std::fs::read(&backup)?, (i - 1).to_le_bytes());
+        }
+        std::fs::remove_dir_all(root)
+    }
+
     /// 一边做 `work`，一边一直问 `watched` 现在叫什么：叫过的里头有没有底座搁东西的怪名字
     fn never_aside(watched: &std::path::Path, work: impl FnOnce()) {
         let fd = std::fs::File::open(watched).unwrap();
@@ -3924,7 +4993,7 @@ mod tests {
     }
 
     /// 注定改不成的，文件、文件夹一下都没离开过原处（真 Windows Server 2025：目标只读，一直改不成，另一个进程从头到尾开得到）：
-    /// 目标锁着、照 POSIX 换一个有东西的文件夹、在另一个盘上
+    /// 目标锁着、照 POSIX 换一个有东西的文件夹。跨盘另见 cross_volume
     #[test]
     fn a_rename_that_cannot_be_done_moves_nothing() {
         let root = empty_folder("cannot-rename");
@@ -3955,9 +5024,6 @@ mod tests {
                 assert_eq!(done, Err(Status::DIRECTORY_NOT_EMPTY));
             }
         });
-        // /dev 是另一个盘，谁都写不进去
-        let other = std::path::Path::new("/dev/keainie-other-disk");
-        stays(&a, &|| (0..300).for_each(|_| assert!(rename_to(&file, other, false).is_err())));
         lock(0);
         assert_eq!(std::fs::read_to_string(&locked).unwrap(), "locked");
         drop((file, folder));
@@ -4237,75 +5303,32 @@ mod tests {
         crate::shared::Proof { own: None, mark: crate::shared::Mark::Alone(names::now()) }
     }
 
-    /// 别的进程开着的文件，不照 POSIX 的改名、建硬链接盖不掉（真 Windows Server 2025：MoveFileEx 答 5，那边接着写的都在）；
-    /// 那边经文件的另一个名字开着的照样盖得掉；关了就盖得掉
+    /// 普通项占满后，同槽依次测续表、跨桶、原桶关空后复用。避免几道满桶题同时抢同一桶。
     #[test]
-    fn a_file_open_in_another_process_is_not_replaced() {
-        let Some(there) = another_process() else { return };
-        let root = empty_folder("open-there");
-        let (new, doc, other) = (root.join("new"), root.join("doc"), root.join("other"));
-        std::fs::write(&new, "new").unwrap();
-        std::fs::write(&doc, "doc").unwrap();
-        let file = opened(&new);
-        let open = there.opens_put(name_of(&doc).id, just_opened()).unwrap();
-        assert_eq!(rename_to(&file, &doc, true), Err(Status::ACCESS_DENIED));
-        let target = || Place::Found(Found::at(doc.clone(), true, false).unwrap());
-        let replace = LinkHow { replace: true, ..LinkHow::default() };
-        assert_eq!(link(&file, target(), replace), Err(Status::ACCESS_DENIED));
-        // 它开的时候还没有的名字，不是它开着的：盖得掉（拿硬链接留底的存盘，真 Windows Server 2025）
-        std::fs::hard_link(&doc, &other).unwrap();
-        assert_eq!(rename_to(&file, &doc, true), Err(Status::ACCESS_DENIED));
-        rename_to(&file, &other, true).unwrap();
-        there.opens_take(open);
-        drop(file);
-        // 经另一个名字开着的，和说不出经哪个的
-        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
-        for unknown in [false, true] {
-            std::fs::write(&new, "new").unwrap();
-            std::fs::write(&doc, "doc").unwrap();
-            let _ = std::fs::remove_file(&other);
-            std::fs::hard_link(&doc, &other).unwrap();
-            let file = opened(&new);
-            let name = if unknown { crate::shared::Proof::default() } else { name_of(&other).name };
-            let open = there.opens_put(name_of(&doc).id, name).unwrap();
-            rename_to(&file, &doc, true).unwrap();
-            there.opens_take(open);
-            assert_eq!((read(&doc), read(&other)), ("new".into(), "doc".into()));
+    fn a_late_writer_keeps_its_name() -> io::Result<()> {
+        let there = another_process().ok_or(io::ErrorKind::NotFound)?;
+        let local = there.fill_regular_opens();
+        open_writer::late_writer(&there, false)?;
+        open_writer::late_writer(&there, true)?;
+        for early_last in [true, false] {
+            open_writer::moved_writer(&there, true, early_last)?;
         }
-        std::fs::remove_dir_all(&root).unwrap();
+        local.into_iter().for_each(|at| there.opens_take(at));
+        Ok(())
     }
 
-    /// 搬到别的文件夹里，凭据就换了：别的进程开着的、等着删的都替它们换，开着的照样盖不掉；开着的是另一个硬链接名的不动
     #[test]
-    fn a_move_takes_along_what_other_processes_have() {
-        let Some(there) = another_process() else { return };
-        let root = empty_folder("along");
-        let (x, y, d) = (root.join("x"), root.join("y"), root.join("d"));
-        std::fs::create_dir(&d).unwrap();
-        std::fs::write(&x, "x").unwrap();
-        let mut old = name_of(&x);
-        let unnamed = there.opens_put(old.id, just_opened()).unwrap();
-        std::fs::hard_link(&x, &y).unwrap();
-        let file = opened(&x);
-        old.name = name_of(&x).name;
-        let (named, other) =
-            (there.opens_put(old.id, old.name).unwrap(), there.opens_put(old.id, name_of(&y).name).unwrap());
-        assert!(there.going_put(&crate::shared::Going { loan: Some((5, 5)), ..old.clone() }));
-        let to = d.join("x");
-        rename_to(&file, &to, false).unwrap();
-        let now = name_of(&to);
-        assert_ne!(now.name, old.name);
-        assert!([unnamed, named].iter().all(|&at| there.opens_at(at).unwrap().same(&now.name)));
-        assert_eq!(there.opens_at(other).unwrap().mark, name_of(&y).name.mark);
-        drop(file);
-        std::fs::write(&x, "new").unwrap();
-        let file = opened(&x);
-        there.opens_take(named);
-        assert_eq!(rename_to(&file, &to, true), Err(Status::ACCESS_DENIED));
-        drop(file);
-        [unnamed, other].into_iter().for_each(|at| there.opens_take(at));
-        there.going_loan_over((5, 5));
-        std::fs::remove_dir_all(&root).unwrap();
+    fn a_move_takes_along_what_other_processes_have() -> io::Result<()> {
+        let there = another_process().ok_or(io::ErrorKind::NotFound)?;
+        for early_last in [true, false] {
+            open_writer::moved_writer(&there, false, early_last)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_open_in_another_process_is_not_replaced() -> io::Result<()> {
+        open_writer::other_names()
     }
 
     /// 盖过去的时候说了盖掉的是哪个文件：不说的话，别的进程正在开那个文件的不知道要等，拿着的就是一个早没了名字的，写进去的都丢
@@ -4354,7 +5377,8 @@ mod tests {
         let live = open_files().live(mac.id.unwrap(), mac.raw()).unwrap();
         let seen = live.look(&d).unwrap();
         let who = Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || None };
-        assert_eq!(moves::rename(who, &d, &g, Onto::File(mac.id.unwrap())).unwrap(), None);
+        let wrong = Target::of(Metadata::direct(&d).unwrap());
+        assert_eq!(moves::rename(who, &d, &g, Onto::File(wrong)).unwrap(), None);
         assert_eq!((std::fs::read(&g).unwrap(), root.read_dir().unwrap().count()), (b"g".to_vec(), 2));
         rename_to(&folder, &g, true).unwrap();
         assert_eq!(std::fs::read(g.join("f")).unwrap(), b"f");
@@ -4778,6 +5802,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// q_attributes.h 的 missing、missing_folder，真 Windows Server 2025 的断链（ADR 0320）。
+    /// Mac 上直接换掉最后一段，下一次得查到新名字，不能把断链和缺名字混在一起。
+    #[test]
+    fn looking_up_the_link_itself_tracks_outside_changes() -> std::io::Result<()> {
+        let (root, drives) = dispose_drive("lookup-itself");
+        let item = root.join("item");
+        let ask = |path| {
+            let path = dos(path);
+            let direct = for_attributes(&drives, (&path).into()).map(|found| found.symlink);
+            assert_eq!(direct, find_itself(&drives, &path).map(|found| found.symlink));
+            direct
+        };
+        assert_eq!(ask(r"C:\item"), Err(Status::OBJECT_NAME_NOT_FOUND));
+        assert_eq!(ask(r"C:\item\below"), Err(Status::OBJECT_PATH_NOT_FOUND));
+        std::os::unix::fs::symlink("absent", &item)?;
+        assert_eq!(ask(r"C:\item"), Ok(true));
+        assert_eq!(find(&drives, &dos(r"C:\item")).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
+        std::fs::write(root.join("new"), b"x")?;
+        std::fs::rename(root.join("new"), &item)?;
+        assert_eq!(ask(r"C:\ITEM"), Ok(false));
+        std::fs::remove_file(&item)?;
+        assert_eq!(ask(r"C:\ITEM"), Err(Status::OBJECT_NAME_NOT_FOUND));
+        std::fs::remove_dir_all(root)
+    }
+
+    /// 真 Windows Server 2025：穿过断链新建，建在那头；找链接自己时仍能找到它。
+    /// ADR 0320：环境给的盘要连上层链接一起核对，不能把断链当成可直接新建的空位。
+    #[test]
+    fn missing_name_and_broken_link_on_a_given_drive() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let (root, drives) = given("missing");
+        let dir = root.join("game/in");
+        symlink("in", root.join("game/via"))?;
+        symlink("absent", dir.join("link"))?;
+        for parent in ["in", "via"] {
+            let link = dos(&format!(r"D:\{parent}\link"));
+            assert!(matches!(locate_itself(&drives, &link), Ok(Place::Found(found)) if found.symlink));
+            assert!(matches!(locate(&drives, &link),
+                Ok(Place::Missing { folder, name, dangling: true, .. }) if folder == dir && name == "absent"));
+            let fresh = dos(&format!(r"D:\{parent}\fresh"));
+            assert!(matches!(locate(&drives, &fresh),
+                Ok(Place::Missing { folder, name, dangling: false, .. }) if folder == dir && name == "fresh"));
+        }
+        std::fs::remove_dir_all(root)
+    }
+
     /// 按确切的名字查文件夹：盘不分大小写、名字没有，才肯定没有；有的、大小写不同的、名字特别的都不说
     #[test]
     fn a_folder_knows_when_an_exact_name_is_surely_missing() {
@@ -4806,17 +5876,55 @@ mod tests {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let folder = wrap(std::fs::File::open(&dir).unwrap().into(), false).unwrap();
-        let names = |keep: &dyn Fn(&[u16]) -> bool| {
+        let names = |mask: &str| {
+            let mask = matching(mask);
+            let keep = &Filter::from_upper(&mask);
             let mut names: Vec<String> =
                 folder.storage().entries(keep).unwrap().iter().map(|e| String::from_utf16(&e.name).unwrap()).collect();
             names.sort();
             names
         };
-        let wanted: Vec<u16> = "中文.txt".encode_utf16().collect();
-        assert_eq!(names(&|n| n == wanted.as_slice()), ["中文.txt"]);
-        assert_eq!(names(&|_| true), [".", "..", "a.txt", "b.txt", "中文.txt"]);
+        assert_eq!(names("中文.TXT"), ["中文.txt"]);
+        assert_eq!(names("*"), [".", "..", "a.txt", "b.txt", "中文.txt"]);
         drop(folder);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// ADR 0306、q_listdir.h：宿主交给游标的原名必须已经筛过。用全列再筛作对照，
+    /// 同时核对 readdir、另挂的目录和打开链接本身时合成的两个点名。
+    #[test]
+    fn listing_filters_every_source_before_returning() -> std::io::Result<()> {
+        use base_nt::file::{Open, Want};
+        let (root, drives) = dispose_drive("list-filter");
+        std::fs::create_dir(root.join("dir"))?;
+        std::fs::create_dir(root.join("extra"))?;
+        for name in ["A1.txt", "B1.tXt", "B2.txt", "资料😀.dat"] {
+            std::fs::write(root.join("dir").join(name), b"x")?;
+        }
+        std::os::unix::fs::symlink("dir", root.join("alias"))?;
+        drives.mount_read_only(b'C', r"dir\extra", root.join("extra"));
+
+        for (path, count) in [(r"C:\dir", 7), (r"C:\alias", 2)] {
+            let found = find_itself(&drives, &dos(path)).unwrap();
+            let how = Open { access: FILE_READ_DATA, keeps_position: true, want: Want::Folder, share: 7, mode: 0x21 };
+            let folder = open_found(&found, how).unwrap();
+            let names = |pattern: &str| {
+                let mask = matching(pattern);
+                let entries = folder.storage().entries(&Filter::from_upper(&mask)).unwrap();
+                let mut names: Vec<_> = entries.into_iter().map(|entry| entry.name).collect();
+                names.sort();
+                names
+            };
+            let all = names("*");
+            assert_eq!(all.len(), count, "{path}");
+            for pattern in [".", "..", "B*", "*1*T*", "<.TXT", "资料??.DAT", "E*RA", "*.BIN"] {
+                let mask = matching(pattern);
+                let filter = Filter::from_upper(&mask);
+                let expected: Vec<_> = all.iter().filter(|name| filter.matches(name)).cloned().collect();
+                assert_eq!(names(pattern), expected, "{path} {pattern}");
+            }
+        }
+        std::fs::remove_dir_all(root)
     }
 
     /// Codex T-224：命名管道没人连的那一端在实例里等着，这时开的子进程不能继承它（不然对面关了也等不到断开）
@@ -5064,7 +6172,7 @@ mod tests {
                 false,
             );
             let opened = opened.unwrap().unwrap();
-            let entries = opened.storage().entries(&|_| true).unwrap();
+            let entries = opened.storage().entries(&Filter::from_upper(&matching("*"))).unwrap();
             entries
                 .iter()
                 .map(|e| (String::from_utf16(&e.name).unwrap(), e.attributes))
@@ -5097,8 +6205,16 @@ mod tests {
     /// 只读的带 FILE_DELETE_ON_CLOSE 打开是 C0000121（DeleteFileW，/basic_via_delete_readonly）
     #[test]
     fn new_files_take_the_given_attributes() {
+        use base_nt::file::{Open, Want};
         let (root, drives) = dispose_drive("basic-new");
         let how = base_nt::file::open_options(0x0012_0116 | 0x1_0000, 7, 0x20).unwrap();
+        // Server 2025，NtQueryInformationFile/basic_file、basic_folder。普通文件默认有存档位，目录没有。
+        for (name, want, given, expected) in
+            [("plain", Want::File, 0, 0x20), ("normal", Want::File, 0x80, 0x20), ("folder", Want::Folder, 0, 0x10)]
+        {
+            let file = make((&root, false), name, false, Open { want, ..how }, false, given).unwrap();
+            assert_eq!(u32::from_le_bytes(file.storage().basic().unwrap()[32..36].try_into().unwrap()), expected);
+        }
         let made = make((&root, false), "n.dat", false, how, false, 0x1).unwrap();
         assert_eq!(u32::from_le_bytes(made.storage().basic().unwrap()[32..36].try_into().unwrap()), 0x21);
         made.storage().write_at(b"x".as_ptr() as u64, 1, 0).unwrap();
@@ -5189,7 +6305,7 @@ mod tests {
 
         let mapped_file = open("m.dat");
         let id = mapped_file.storage().id.unwrap();
-        mapped_begin(id);
+        mapped_begin(id).unwrap();
         assert_eq!(mapped_file.storage().dispose(delete), Err(Status::CANNOT_DELETE));
         assert!(!mapped_file.storage().standard().unwrap().delete_pending);
         mapped_file.storage().dispose(Dispose { posix: true, ..delete }).unwrap();
@@ -5303,7 +6419,7 @@ mod tests {
     #[test]
     fn link_flags_replace_open_and_read_only_targets() {
         use base_nt::file::{LinkHow, Want};
-        use std::io::Read;
+        use std::os::unix::fs::FileExt;
         let (root, drives) = dispose_drive("link-72");
         std::fs::write(root.join("x.dat"), b"X").unwrap();
         std::fs::write(root.join("y.dat"), b"Y").unwrap();
@@ -5332,9 +6448,9 @@ mod tests {
         assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(3)), Err(Status::SHARING_VIOLATION), "不许删的");
         drop(guarded);
         assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(3)), Ok(()), "POSIX");
-        let mut old = String::new();
-        std::fs::File::open(format!("/dev/fd/{}", b.storage().raw())).unwrap().read_to_string(&mut old).unwrap();
-        assert_eq!((old.as_str(), std::fs::read(root.join("y.dat")).unwrap()), ("Y", b"X".to_vec()), "开着的读原来的");
+        let mut old = [0];
+        std::fs::File::from(b.storage().fd.try_clone().unwrap()).read_exact_at(&mut old, 0).unwrap();
+        assert_eq!((&old, std::fs::read(root.join("y.dat")).unwrap()), (b"Y", b"X".to_vec()), "开着的读原来的");
 
         let mut perms = std::fs::metadata(root.join("r.dat")).unwrap().permissions();
         perms.set_readonly(true);
@@ -5467,6 +6583,77 @@ mod tests {
         );
     }
 
+    thread_local! {
+        // 只在本线程判空前换一次。此时拿着文件表锁，只做两次改名。
+        static BEFORE_CHECK: std::cell::Cell<Option<std::path::PathBuf>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn move_before_check() -> io::Result<()> {
+        if let Some(root) = BEFORE_CHECK.take() {
+            std::fs::rename(root.join("old"), root.join("moved"))?;
+            std::fs::rename(root.join("new"), root.join("old"))?;
+        }
+        Ok(())
+    }
+
+    /// swap.c 的 dispose、第五十一批 dispose_folder、dispose_folder_not_empty 和 corners.c 的
+    /// on_close_full_held、on_close_empty_held。拿到路径以后原目录改了名，旧路径上正好相反。
+    /// 有内容的先关一个再清空，另一个关时目录也得留着。
+    fn check_moved_folder(full: bool, on_close: bool) -> io::Result<()> {
+        let (root, drives) = dispose_drive(&format!("dispose-moved-{full}-{on_close}"));
+        let [old, new, moved] = ["old", "new", "moved"].map(|name| root.join(name));
+        std::fs::create_dir(&old)?;
+        std::fs::create_dir(&new)?;
+        std::fs::write(if full { &old } else { &new }.join("keep"), b"KEEP")?;
+        let original = Metadata::direct(&old)?.file();
+        let replacement = Metadata::direct(&new)?.file();
+        let held = opened(&old);
+        let other = opened_as_programs_do(std::fs::File::open(&old)?.into(), &old, on_close);
+        BEFORE_CHECK.set(Some(root.clone()));
+        let result = if on_close { Ok(()) } else { other.storage().dispose(DELETE) };
+        drop(other);
+        assert!(BEFORE_CHECK.take().is_none());
+        assert_eq!(Metadata::direct(&moved)?.file(), original);
+        let pending = status_of_name(&drives, "moved");
+        let untouched = status_of_name(&drives, "old");
+        if full {
+            assert_eq!(std::fs::read(moved.join("keep"))?, b"KEEP");
+            std::fs::remove_file(moved.join("keep"))?;
+        }
+        let after = status_of_name(&drives, "moved");
+        drop(held);
+        let left = moved.try_exists()?;
+        assert_eq!(Metadata::direct(&old)?.file(), replacement);
+        if !full {
+            assert_eq!(std::fs::read(old.join("keep"))?, b"KEEP");
+        }
+        std::fs::remove_dir_all(root)?;
+        let want = (!full).then_some(Status::DELETE_PENDING.0);
+        assert_eq!(result, if full && !on_close { Err(Status::DIRECTORY_NOT_EMPTY) } else { Ok(()) });
+        assert_eq!((pending, after, untouched, left), (want, want, None, full));
+        Ok(())
+    }
+
+    #[test]
+    fn dispose_moved_full_folder() -> io::Result<()> {
+        check_moved_folder(true, false)
+    }
+
+    #[test]
+    fn dispose_moved_empty_folder() -> io::Result<()> {
+        check_moved_folder(false, false)
+    }
+
+    #[test]
+    fn dispose_moved_full_folder_on_close() -> io::Result<()> {
+        check_moved_folder(true, true)
+    }
+
+    #[test]
+    fn dispose_moved_empty_folder_on_close() -> io::Result<()> {
+        check_moved_folder(false, true)
+    }
+
     /// 别人正来回改它的名字，设删除、不删了每回都成（真 Windows Server 2025 也是），不会因为认到的名字刚好旧了答「没有」
     #[test]
     fn deleting_is_set_while_the_name_keeps_changing() {
@@ -5474,22 +6661,27 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         std::fs::write(&a, b"KEEP").unwrap();
         let file = opened_as_programs_do(std::fs::File::open(&a).unwrap().into(), &a, false);
-        let mut failed = 0;
+        let mut failed = Vec::new();
         let away_and_back = || {
             std::fs::rename(&a, &b).unwrap();
             std::fs::rename(&b, &a).is_err()
         };
         while_looking(away_and_back, || {
-            let one = |_: &i32| file.storage().dispose(DELETE).is_err() | file.storage().dispose(KEEP).is_err();
             let most = names::MISSES.replace(1);
             // 设的这边排到慢的核上：来回改的那边快得多，像 GitHub 的机器那样。安全：只改自己这条线程的
             unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };
-            failed = (0..3000).filter(one).count();
+            for round in 1..=3000 {
+                let set = file.storage().dispose(DELETE);
+                let undo = file.storage().dispose(KEEP);
+                if set.is_err() || undo.is_err() {
+                    failed.push((round, set, undo));
+                }
+            }
             names::MISSES.set(most);
             // 安全：同上
             unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_DEFAULT, 0) };
         });
-        assert_eq!(failed, 0);
+        assert!(failed.is_empty(), "轮次、设删除、取消删除：{failed:x?}");
         drop(file);
         assert_eq!(std::fs::read(&a).unwrap(), b"KEEP");
         std::fs::remove_dir_all(&root).unwrap();
@@ -5705,6 +6897,84 @@ mod tests {
         let mut parts = path.split('\\').map(|p| p.encode_utf16().collect());
         let _: Option<Vec<u16>> = parts.next();
         base_nt::dos::FilePath { drive: path.as_bytes()[0], parts: parts.collect(), must_be_folder: false }
+    }
+
+    /// relopen.c 的 drive_name、devnames.c 的 HERE\CON:。盘符已拆掉，不能退到 Mac 文件名。
+    #[test]
+    fn empty_stream_names_are_invalid() -> std::io::Result<()> {
+        let (root, drives) = given("empty-stream");
+        let status = |path: &str| locate_last(&drives, (&dos(path)).into(), Last::Attributes).err();
+        assert_eq!(status(r"D:\in\CON:"), Some(Status::OBJECT_NAME_INVALID));
+        assert_eq!(status(r"D:\C:\Windows"), Some(Status::OBJECT_NAME_INVALID));
+        assert_eq!(status(r"D:\in\CON:x"), Some(Status::NOT_IMPLEMENTED));
+        assert_eq!(status(r"D:\in\a.txt"), None);
+        std::fs::remove_dir_all(root)
+    }
+
+    // ADR 0320、0344、0349。用户撤掉盘符后，不能趁旧映射还在交给 Mac 或移走原件。
+    #[test]
+    fn workspace_revoked_drive() -> std::io::Result<()> {
+        let (root, drives) = given("workspace-revoke");
+        let file = dos(r"D:\in\one.pdf");
+        std::fs::write(root.join("game/in/one.pdf"), b"%PDF-")?;
+        let check = || workspace::checked(&drives, &file, workspace::Action::Document);
+        assert!(check().is_some());
+        std::fs::remove_file(root.join("dosdevices/d:"))?;
+        assert!(check().is_none());
+        std::fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn trash_revoked_drive() -> std::io::Result<()> {
+        let (root, drives) = given("trash-revoke");
+        std::fs::remove_file(root.join("dosdevices/d:"))?;
+        assert!(trash::recycle(&drives, &dos(r"D:\in\a.txt")).is_none());
+        assert!(drives.start(&dos(r"D:\in\a.txt")).is_none());
+        assert!(root.join("game/in/a.txt").is_file());
+        std::fs::remove_dir_all(root)
+    }
+
+    // 真机 Drives/removed_type、win_removed_inside，Apple stat(2)、futimens(2)。
+    // 同名目录保留了旧修改时间，里面却只有新盘。不能交出或移走旧盘里的原件。
+    #[test]
+    fn replaced_drives_with_same_mtime() -> io::Result<()> {
+        use std::fs;
+        let (root, drives) = given("replaced-drives");
+        let links = root.join("dosdevices");
+        let before = links.metadata()?.modified()?;
+        let file = dos(r"D:\in\one.pdf");
+        let original = root.join("game/in/one.pdf");
+        fs::write(&original, b"%PDF-")?;
+        let check = || workspace::checked(&drives, &file, workspace::Action::Document);
+        assert!(check().is_some());
+        // 两个入口各用一份旧表，避免前一个刷新后，后一个没查也过关。
+        let recycle = Drives::default();
+        recycle.give(root.join("drive_c"), links.clone());
+        assert!(recycle.has(b'D'));
+        fs::rename(&links, root.join("old"))?;
+        fs::create_dir(&links)?;
+        std::os::unix::fs::symlink(root.join("secret"), links.join("t:"))?;
+        fs::File::open(&links)?.set_modified(before)?;
+        assert_eq!(links.metadata()?.modified()?, before);
+        let allowed = check().is_some();
+        let moved = trash::recycle(&recycle, &file).is_some();
+        let left = original.is_file();
+        let letters = drives.letters();
+        fs::remove_dir_all(root)?;
+        assert_eq!((allowed, moved, left, letters), (false, false, true, vec![b'C', b'T']));
+        Ok(())
+    }
+
+    // ADR 0349。不能靠把包里的子目录挂成新盘符跳过包检查。
+    #[test]
+    fn workspace_mapped_package() -> std::io::Result<()> {
+        let (root, drives) = given("workspace-package");
+        let folder = root.join("game/one.app/Contents");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("one.pdf"), b"%PDF-")?;
+        drives.set(b'S', folder);
+        assert!(workspace::checked(&drives, &dos(r"S:\one.pdf"), workspace::Action::Document).is_none());
+        std::fs::remove_dir_all(root)
     }
 
     /// 共享按文件算（ADR 0245），正在删的名字打不开（ADR 0249），带末尾反斜杠的要文件夹。
@@ -6092,16 +7362,25 @@ mod tests {
         let (real, soft) = (root.join("real"), root.join("real/soft"));
         std::fs::write(real.join("file"), "x").unwrap();
         std::os::unix::fs::symlink("file", &soft).unwrap();
-        let old = Metadata::direct(&soft).unwrap().file();
+        let original = nolinks::open_itself(&soft).unwrap().into();
+        let other = std::fs::File::open(real.join("file")).unwrap().into();
+        let action = OnOpen { empty: true, ..OnOpen::default() };
         let same = |what: &str| {
             assert!(soft.symlink_metadata().unwrap().is_symlink(), "{what}");
             assert_eq!(real.read_dir().unwrap().count(), 2, "{what}");
         };
-        assert!(empty_instead_of((&soft).into(), (old.0, old.1 + 1)).unwrap().is_none());
+        let how = base_nt::file::Open {
+            access: 2,
+            keeps_position: true,
+            want: base_nt::file::Want::Either,
+            share: 7,
+            mode: 0x20,
+        };
+        assert!(empty_instead_of((&soft).into(), &other, how, action).unwrap().is_none());
         same("换了别的");
-        assert!(empty_instead_of((&root.join("link/soft")).into(), old).unwrap().is_none());
+        assert!(empty_instead_of((&root.join("link/soft")).into(), &original, how, action).unwrap().is_none());
         same("路上有链接");
-        assert!(empty_instead_of((&soft).into(), old).unwrap().is_some());
+        assert!(empty_instead_of((&soft).into(), &original, how, action).unwrap().is_some());
         assert!(Metadata::direct(&soft).unwrap().is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -6282,6 +7561,16 @@ mod tests {
             mode: 0x20,
         };
         let near = open_found(&find(&drives, &dos(r"C:\windows\Fonts\near")).unwrap(), read).unwrap();
+        // ADR 0320、0245：认过的字体用原文件记账，别漏了只读和共享，也不能把下一次换来的链接当成原文件。
+        let ours = dos(r"C:\windows\Fonts\ours.ttf");
+        let opened = open_once(&drives, (&ours).into(), read, false, false).unwrap().unwrap();
+        assert!(opened.storage().guarded);
+        let exclusive = base_nt::file::Open { share: 0, ..read };
+        assert_eq!(open_once(&drives, (&ours).into(), exclusive, false, false).err(), Some(Status::SHARING_VIOLATION));
+        drop(opened);
+        std::fs::remove_file(fonts.join("ours.ttf")).unwrap();
+        symlink(root.join("secret/a.txt"), fonts.join("ours.ttf")).unwrap();
+        assert_eq!(open_once(&drives, (&ours).into(), read, false, false).err(), Some(Status::OBJECT_PATH_NOT_FOUND));
         std::fs::rename(root.join("game/in/a.txt"), root.join("secret/b.txt")).unwrap();
         assert_eq!(beside(&drives, &near, "again.ttf").err(), Some(Status::ACCESS_DENIED));
         for out in ["one", "all", r"all\a.txt", r"all\none.txt"] {
@@ -6383,7 +7672,9 @@ mod tests {
         assert!(!ini.read_only);
 
         // 列上一层的时候有它，按名字找也有（文档「FindFirstFile」）；盘上本来就有的 Fonts 只列一遍，别的文件夹里没有
-        let names = |parts: &[&str], keep: &dyn Fn(&[u16]) -> bool| {
+        let names = |parts: &[&str], mask: &str| {
+            let mask = matching(mask);
+            let keep = &Filter::from_upper(&mask);
             let want = Open { access: FILE_READ_DATA, keeps_position: true, want: Want::Folder, share: 7, mode: 0x21 };
             let folder = open_found(&find(&drives, &path(parts, true)).unwrap(), want).unwrap();
             let listed = folder.storage().entries(keep).unwrap();
@@ -6396,9 +7687,9 @@ mod tests {
         std::fs::create_dir_all(c.join("windows").join("Fonts")).unwrap();
         drives.guard_links(b'C', r"windows\Fonts", c.join("windows").join("Fonts"));
         let all = [("Fonts", 0x10), ("system32", 0x10), ("win.ini", 0x20)].map(|(n, a)| (n.to_string(), a)).to_vec();
-        assert_eq!(names(&["WINDOWS"], &|_| true), (all, false));
-        assert_eq!(names(&["windows"], &|n| n.len() == 8), (vec![("system32".to_string(), 0x10)], false));
-        assert!(names(&[], &|_| true).0.iter().all(|(n, _)| n != "system32"));
+        assert_eq!(names(&["WINDOWS"], "*"), (all, false));
+        assert_eq!(names(&["windows"], "????????"), (vec![("system32".to_string(), 0x10)], false));
+        assert!(names(&[], "*").0.iter().all(|(n, _)| n != "system32"));
 
         // 读可以；要写、改属性、删的权限都不给（文档「Windows Resource Protection」：系统文件只有 TrustedInstaller 能改）
         let open = |access| Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 };
@@ -6520,26 +7811,9 @@ mod tests {
         let own = child(&open_place(&drives, r"windows\Fonts\own.ttf", SYNCHRONIZE).unwrap());
         assert_eq!(link(&own, place_of(&drives, r"temp\own.ttf"), how(0)), Ok(()));
         let fonts = child(&open_place(&drives, r"windows\Fonts", 1).unwrap());
-        let foo: Vec<u16> = "Foo.ttf".encode_utf16().collect();
-        let listed = fonts.storage().entries(&|name| name == foo).unwrap();
+        let listed = fonts.storage().entries(&Filter::from_upper(&matching("FOO.TTF"))).unwrap();
         assert_eq!((listed.len(), listed[0].attributes, listed[0].end_of_file), (1, 0x20, 3));
         drop((own, fonts));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// 建硬链接替换目标：不在同一个盘上的先答 C00000D4，目标还在（以前先删了目标才发现建不成）
-    #[test]
-    fn a_link_across_disks_keeps_the_target() {
-        let (root, drives) = dispose_drive("link-across");
-        std::fs::write(root.join("a.dat"), b"a").unwrap();
-        let file = open_place(&drives, "a.dat", 0x10_0000).unwrap();
-        // /dev 是另一个盘，普通用户往里建不了东西
-        let there = Found::at("/dev/null".into(), true, true).unwrap();
-        let how = LinkHow { replace: true, ..Default::default() };
-        assert!(how.replace);
-        assert_eq!(link(&file, Place::Found(there), how), Err(Status::NOT_SAME_DEVICE));
-        assert!(std::path::Path::new("/dev/null").exists());
-        drop(file);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -6701,7 +7975,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .storage()
-                .entries(&|_| true)
+                .entries(&Filter::from_upper(&matching("*")))
                 .unwrap()
                 .iter()
                 .map(|e| String::from_utf16(&e.name).unwrap())

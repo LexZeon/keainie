@@ -1,0 +1,55 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：按各角半径生成椭圆裁剪的边界
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -44,11 +44,24 @@
+     return hr;
+ }
+ 
+-static void corner(ID2D1GeometrySink *sink, float x, float y, float rx, float ry)
+-{
+-    D2D1_ARC_SEGMENT arc = {{x,y},{rx,ry},0,D2D1_SWEEP_DIRECTION_CLOCKWISE,D2D1_ARC_SIZE_SMALL};
+-    if (rx > 0 && ry > 0) ID2D1GeometrySink_AddArc(sink,&arc);
+-    else ID2D1GeometrySink_AddLine(sink,arc.point);
++/* Learn：IDCompositionRectangleClip 的四个椭圆角。transform 的 (15,15)
++ * 在左上圆角外。把四分之一椭圆展开成折线，避免遮罩只收到圆弧的终点。 */
++static void corner(ID2D1GeometrySink *sink, float x, float y, float rx, float ry, unsigned int quadrant)
++{
++    static const int dx[] = {0,1,0,-1}, dy[] = {-1,0,1,0};
++    unsigned int j, steps;
++    if (rx > 0 && ry > 0)
++    {
++        double cx = x - rx * dx[(quadrant+1)%4], cy = y - ry * dy[(quadrant+1)%4];
++        steps = (unsigned int)fmin(256,ceil(2*sqrt(fmax(rx,ry))));
++        for (j = 1; j < steps; ++j)
++        {
++            double angle = (quadrant-1.0+(double)j/steps)*1.5707963267948966;
++            D2D1_POINT_2F point = {cx+rx*cos(angle),cy+ry*sin(angle)};
++            ID2D1GeometrySink_AddLine(sink,point);
++        }
++    }
++    ID2D1GeometrySink_AddLine(sink,((D2D1_POINT_2F){x,y}));
+ }
+ 
+ static HRESULT mask(ID2D1DeviceContext *dc, const float *v, ID2D1Geometry **out)
+@@ -66,13 +79,13 @@
+         D2D1_POINT_2F start = {v[0]+v[4],v[1]};
+         ID2D1GeometrySink_BeginFigure(s,start,D2D1_FIGURE_BEGIN_FILLED);
+         ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2]-v[6],v[1]}));
+-        corner(s,v[2],v[1]+v[7],v[6],v[7]);
++        corner(s,v[2],v[1]+v[7],v[6],v[7],0);
+         ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2],v[3]-v[11]}));
+-        corner(s,v[2]-v[10],v[3],v[10],v[11]);
++        corner(s,v[2]-v[10],v[3],v[10],v[11],1);
+         ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0]+v[8],v[3]}));
+-        corner(s,v[0],v[3]-v[9],v[8],v[9]);
++        corner(s,v[0],v[3]-v[9],v[8],v[9],2);
+         ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0],v[1]+v[5]}));
+-        corner(s,start.x,start.y,v[4],v[5]);
++        corner(s,start.x,start.y,v[4],v[5],3);
+         ID2D1GeometrySink_EndFigure(s,D2D1_FIGURE_END_CLOSED);
+         hr = ID2D1GeometrySink_Close(s);
+         ID2D1GeometrySink_Release(s);

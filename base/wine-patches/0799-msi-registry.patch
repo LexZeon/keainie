@@ -1,0 +1,244 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Rollback Installation、Registry Table 和真机 M10 keep。撤销前核对注册表值。
+见 docs/research/msi-registry.md（B208）。
+
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -55,6 +55,7 @@
+     NOTE_FOLDER_CREATED,
+     NOTE_FOLDER_REMOVED,   /* path had these attributes */
+     NOTE_VALUE_CHANGED,    /* the value called other in the key path was like this, or not there without data */
++    NOTE_VALUE_REMOVED,    /* 只有仍缺值时才还原 */
+     NOTE_KEY_CREATED,      /* path was not there; goes when it is empty again */
+     NOTE_KEY_REMOVED,
+     NOTE_TREE_CREATED,     /* path was not there; somebody else writes it */
+@@ -67,6 +68,12 @@
+     FILE_ID_INFORMATION id;
+ };
+ 
++struct written_value
++{
++    DWORD type, size;
++    BYTE data[];
++};
++
+ struct note
+ {
+     struct list entry;
+@@ -80,6 +87,7 @@
+     FILE_ID_INFORMATION backup_id; /* NOTE_FILE_KEPT：卷号和文件号 */
+     struct destination target; /* 安装写入的目标，和留底分别核对 */
+     BYTE *data;
++    struct written_value *written;
+     WCHAR *other;
+     WCHAR path[1];
+ };
+@@ -115,6 +123,7 @@
+     list_remove( &note->entry );
+     journal->count--;
+     if (note->ini) journal->ini_bytes -= note->size;
++    free( note->written );
+     free( note->data );
+     free( note->other );
+     free( note );
+@@ -658,30 +667,52 @@
+     return ret;
+ }
+ 
+-static void note_value( struct journal *journal, const WCHAR *path, const WCHAR *name )
++/* 微软 RegQueryValueExW 和 M10 keep 第一段。缺值、零字节和没读到是三件事。
++ * 没读全就不留这条，免得撤销时把原有的值当作新建的删掉。 */
++static struct note *note_value( struct journal *journal, const WCHAR *path, const WCHAR *name )
+ {
+     struct note *note;
++    LSTATUS status;
+     HKEY key;
+ 
+-    if (!(note = add_note( journal, NOTE_VALUE_CHANGED, path ))) return;
+-    if (name && *name && !(note->other = wcsdup( name )))
++    if (!(note = add_note( journal, NOTE_VALUE_CHANGED, path ))) return NULL;
++    if (name && *name && !(note->other = wcsdup( name ))) goto failed;
++    if (!(key = open_key_path( path, KEY_QUERY_VALUE ))) goto failed;
++    status = RegQueryValueExW( key, name, NULL, &note->number, NULL, &note->size );
++    if (!status)
+     {
+-        free_note( journal, note );
+-        return;
++        if (note->size > MAXDWORD - sizeof(WCHAR) ||
++            !(note->data = calloc( 1, note->size + sizeof(WCHAR) ))) status = ERROR_OUTOFMEMORY;
++        else status = RegQueryValueExW( key, name, NULL, &note->number, note->data, &note->size );
+     }
+-    if (!(key = open_key_path( path, KEY_QUERY_VALUE ))) return;
+-    if (!RegQueryValueExW( key, name, NULL, &note->number, NULL, &note->size )
+-        && (note->data = malloc( note->size + sizeof(WCHAR) )))
+-    {
+-        if (RegQueryValueExW( key, name, NULL, &note->number, note->data, &note->size ))
+-        {
+-            free( note->data );
+-            note->data = NULL;
+-        }
+-    }
++    else if (status == ERROR_FILE_NOT_FOUND) status = ERROR_SUCCESS;
+     RegCloseKey( key );
++    if (!status) return note;
++failed:
++    free_note( journal, note );
++    return NULL;
+ }
+ 
++/* 微软 RegQueryValueExW、RegDeleteValueW。不展开、不按字符串截断。
++ * 查不到内容不能当作相同。只用缺值错误确认删除仍然有效。 */
++static BOOL matches_value( HKEY key, const struct note *note )
++{
++    const struct written_value *value = note->written;
++    DWORD size, type;
++    BYTE *data;
++    BOOL same;
++
++    if (note->change == NOTE_VALUE_REMOVED)
++        return RegQueryValueExW( key, note->other, NULL, NULL, NULL, NULL ) == ERROR_FILE_NOT_FOUND;
++    if (!value) return TRUE; /* 由别的接口写入，仍用原来的整树或延后换件记录 */
++    size = value->size;
++    if (!(data = malloc( size ? size : 1 ))) return FALSE;
++    same = !RegQueryValueExW( key, note->other, NULL, &type, data, &size ) &&
++           type == value->type && size == value->size && !memcmp( data, value->data, size );
++    free( data );
++    return same;
++}
++
+ /* notes what a key and everything below look like */
+ static void note_tree( struct journal *journal, const WCHAR *path, BOOL removed )
+ {
+@@ -705,8 +736,10 @@
+         for (i = 0;; i++)
+         {
+             DWORD size = len;
++            struct note *note;
+             if (RegEnumValueW( key, i, name, &size, NULL, NULL, NULL, NULL )) break;
+-            note_value( journal, path, name );
++            note = note_value( journal, path, name );
++            if (removed && note) note->change = NOTE_VALUE_REMOVED;
+         }
+         free( name );
+     }
+@@ -740,13 +773,13 @@
+     free( parent );
+ }
+ 
+-static void note_values( HKEY key, const WCHAR *name )
++static void note_values( HKEY key, const WCHAR *name, struct note **notes )
+ {
+     WCHAR *path, *other;
+ 
+     if (!(path = get_key_path( key ))) return;
+-    note_value( recording, path, name );
+-    if ((other = get_other_classes( key, path ))) note_value( recording, other, name );
++    notes[0] = note_value( recording, path, name );
++    if ((other = get_other_classes( key, path ))) notes[1] = note_value( recording, other, name );
+     free( other );
+     free( path );
+ }
+@@ -754,10 +787,11 @@
+ /* somebody else is about to change a value */
+ void msi_journal_value( HKEY root, const WCHAR *sub, const WCHAR *name )
+ {
++    struct note *notes[2];
+     HKEY key;
+ 
+     if (!recording || RegOpenKeyExW( root, sub, 0, KEY_READ, &key )) return;
+-    note_values( key, name );
++    note_values( key, name, notes );
+     RegCloseKey( key );
+ }
+ 
+@@ -777,16 +811,63 @@
+     RegCloseKey( opened );
+ }
+ 
++/* 微软 Rollback Installation、Registry Table、RegSetValueExW 和 M10 keep 第一、六段。
++ * 只认安装器交给系统的字节。合并视图可能记了两边，写完核实改到哪一边。
++ * 失败、没有改动和核不清的都不撤，免得盖掉后来写的设置。 */
++static void finish_value( struct note *note, LSTATUS status, BOOL remove, DWORD type, const BYTE *data, DWORD size )
++{
++    HKEY key;
++    BOOL same;
++
++    if (!note) return;
++    if (status) goto skip;
++    if (remove)
++    {
++        if (!note->data) goto skip;
++        note->change = NOTE_VALUE_REMOVED;
++    }
++    else
++    {
++        if (note->data && note->number == type && note->size == size &&
++            (!size || !memcmp( note->data, data, size ))) goto skip;
++        if (size > MAXDWORD - sizeof(*note->written) ||
++            !(note->written = malloc( sizeof(*note->written) + size ))) goto skip;
++        note->written->type = type;
++        note->written->size = size;
++        if (size) memcpy( note->written->data, data, size );
++    }
++    if (!(key = open_key_path( note->path, KEY_QUERY_VALUE ))) goto skip;
++    same = matches_value( key, note );
++    RegCloseKey( key );
++    if (same) return;
++skip:
++    free_note( recording, note );
++}
++
+ LSTATUS msi_RegSetValueExW( HKEY key, const WCHAR *name, DWORD reserved, DWORD type, const BYTE *data, DWORD size )
+ {
+-    if (recording) note_values( key, name );
+-    return RegSetValueExW( key, name, reserved, type, data, size );
++    struct note *notes[2] = {0};
++    LSTATUS status;
++
++    if (!recording) return RegSetValueExW( key, name, reserved, type, data, size );
++    note_values( key, name, notes );
++    status = RegSetValueExW( key, name, reserved, type, data, size );
++    finish_value( notes[0], status, FALSE, type, data, size );
++    finish_value( notes[1], status, FALSE, type, data, size );
++    return status;
+ }
+ 
+ LSTATUS msi_RegDeleteValueW( HKEY key, const WCHAR *name )
+ {
+-    if (recording) note_values( key, name );
+-    return RegDeleteValueW( key, name );
++    struct note *notes[2] = {0};
++    LSTATUS status;
++
++    if (!recording) return RegDeleteValueW( key, name );
++    note_values( key, name, notes );
++    status = RegDeleteValueW( key, name );
++    finish_value( notes[0], status, TRUE, 0, NULL, 0 );
++    finish_value( notes[1], status, TRUE, 0, NULL, 0 );
++    return status;
+ }
+ 
+ LSTATUS msi_RegDeleteKeyExW( HKEY key, const WCHAR *sub, REGSAM view, DWORD reserved )
+@@ -1054,12 +1135,19 @@
+         if (CreateDirectoryW( note->path, NULL ) && note->number != INVALID_FILE_ATTRIBUTES)
+             SetFileAttributesW( note->path, note->number );
+         break;
++    case NOTE_VALUE_REMOVED:
+     case NOTE_VALUE_CHANGED:
+-        if (note->data) key = create_key_path( note->path );
++        /* 微软 RegOpenKeyExW。查和改用同一把键，用户已删的键不因核对而重建。 */
++        if (note->written || note->change == NOTE_VALUE_REMOVED)
++            key = open_key_path( note->path, KEY_QUERY_VALUE | KEY_SET_VALUE );
++        else if (note->data) key = create_key_path( note->path );
+         else key = open_key_path( note->path, KEY_SET_VALUE );
+         if (!key) break;
+-        if (note->data) RegSetValueExW( key, note->other, 0, note->number, note->data, note->size );
+-        else RegDeleteValueW( key, note->other );
++        if (matches_value( key, note ))
++        {
++            if (note->data) RegSetValueExW( key, note->other, 0, note->number, note->data, note->size );
++            else RegDeleteValueW( key, note->other );
++        }
+         RegCloseKey( key );
+         break;
+     case NOTE_KEY_CREATED:

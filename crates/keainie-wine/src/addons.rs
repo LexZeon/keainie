@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use keainie_core::runlog::fill;
 use keainie_core::{Home, RuntimeKind, RuntimeManifest};
 
-use crate::download::{download, once, turn, Package, Turn};
+use crate::download::{download, turn, Package, Turn, Wait};
 use crate::install::{install_lock, share_dir, Staging};
 use crate::pins::Pin;
 use crate::Words;
@@ -111,7 +111,20 @@ pub fn add(
     waits: &dyn Fn(),
     w: &Words,
 ) -> Result<Vec<&'static str>> {
-    add_from(choices(sub), home, id, sub, &|part, pin| download(part, pin, quiet, w), waits, w)
+    add_from(choices(sub), home, id, sub, &|part, pin| download(part, pin, quiet, w), Wait::new(quiet, waits), w)
+}
+
+/// ADR 0079。启动时窗口和 MCP 按行收消息。--events 收等候进度，仍关掉 curl 的回车进度条。
+pub fn add_before_launch(
+    home: &Home,
+    id: &str,
+    sub: &str,
+    events: bool,
+    waits: &dyn Fn(),
+    w: &Words,
+) -> Result<Vec<&'static str>> {
+    let get = |part: &Path, pin: &Pin| download(part, pin, events, w);
+    add_from(choices(Some(sub)), home, id, Some(sub), &get, Wait::new(false, waits), w)
 }
 
 pub(crate) fn add_from(
@@ -120,17 +133,16 @@ pub(crate) fn add_from(
     id: &str,
     sub: Option<&str>,
     get: &dyn Fn(&Path, &Pin) -> Result<()>,
-    waits: &dyn Fn(),
+    wait: Wait<'_>,
     w: &Words,
 ) -> Result<Vec<&'static str>> {
-    let waits = &once(waits);
     let mut added = Vec::new();
     for addon in missing_of(all, home, id, sub, w)? {
         let there =
             || Ok(missing_of(all, home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name).then_some(()));
-        let Turn::Ours(mut package) = turn(home, &addon.pin, there, waits, w)? else { continue };
+        let Turn::Ours(mut package) = turn(home, &addon.pin, there, &wait, w)? else { continue };
         package.fetch(&addon.pin, get, w)?;
-        place(home, id, addon, &package, waits, w)?;
+        place(home, id, addon, &package, &|| wait.say(), w)?;
         package.done();
         added.push(addon.name);
     }
@@ -259,7 +271,7 @@ mod tests {
             asked.borrow_mut().push(pin.id);
             copy(&home, part, pin)
         };
-        let add = |sub| add_from(&all, &home, "base", sub, &get, &|| (), &w).unwrap();
+        let add = |sub| add_from(&all, &home, "base", sub, &get, Wait::new(true, &|| ()), &w).unwrap();
         // 开 .NET 程序时只等它要的那一样
         assert_eq!(add(Some("mono")), ["wine-mono-10.4.1"]);
         let share = base.join("share/wine");
@@ -293,7 +305,7 @@ mod tests {
                         std::thread::sleep(std::time::Duration::from_millis(100));
                         copy(&home, part, pin)
                     };
-                    add_from(&all, &home, "base", Some("mono"), &get, &waits, &w).unwrap();
+                    add_from(&all, &home, "base", Some("mono"), &get, Wait::new(true, &waits), &w).unwrap();
                     assert!(base.join("share/wine/mono/wine-mono-10.4.1/inside").is_file());
                 });
             }
@@ -304,21 +316,25 @@ mod tests {
 
     /// 要的已经摆进去了，前头那个还拿着包没放手：看见它到了就走
     #[test]
-    fn who_waits_for_an_addon_leaves_as_soon_as_it_is_there() {
+    fn who_waits_for_an_addon_leaves_as_soon_as_it_is_there() -> Result<()> {
         let home = home();
         let w = Words::default();
         let base = runtime(&home, "base", "base");
         let mono = &ADDONS[0];
-        let Turn::Ours(held) = turn::<()>(&home, &mono.pin, || Ok(None), &|| (), &w).unwrap() else { panic!() };
-        let get = |_: &Path, pin: &Pin| panic!("不该自己下 {}", pin.id);
+        let Turn::Ours(held) = turn::<()>(&home, &mono.pin, || Ok(None), &Wait::new(true, &|| ()), &w)? else {
+            bail!("新建的运行时不该有附件")
+        };
+        let get = |_: &Path, pin: &Pin| bail!("不该自己下 {}", pin.id);
         std::thread::scope(|s| {
-            let waits = s.spawn(|| add_from(&ADDONS[..1], &home, "base", Some("mono"), &get, &|| (), &w));
+            let waits =
+                s.spawn(|| add_from(&ADDONS[..1], &home, "base", Some("mono"), &get, Wait::new(true, &|| ()), &w));
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(!waits.is_finished());
             std::fs::create_dir_all(base.join("share/wine/mono").join(mono.name)).unwrap();
             assert!(waits.join().unwrap().unwrap().is_empty());
         });
         drop(held);
+        Ok(())
     }
 
     /// 附件下好了，别的运行时正在装：先说一声在等，那边放手就接着
@@ -353,7 +369,7 @@ mod tests {
         let copied = |part: &Path, pin: &Pin| copy(&home, part, pin);
         let add = |change: &dyn Fn(&Path), get: &dyn Fn(&Path, &Pin) -> Result<()>| {
             let _ = crate::download::clean_cache(&home).unwrap();
-            add_from(&[made(&home, &ADDONS[0], change)], &home, "base", Some("mono"), get, &|| (), &w)
+            add_from(&[made(&home, &ADDONS[0], change)], &home, "base", Some("mono"), get, Wait::new(true, &|| ()), &w)
         };
         assert!(add(&|archive| std::fs::write(archive, "not a package").unwrap(), &copied).is_err());
         assert!(!base.join("share/wine/mono").exists());
@@ -399,7 +415,8 @@ mod tests {
         };
         let addons = [Addon { pin, ..POWERSHELL }];
         let get = |part: &Path, _: &Pin| Ok(std::fs::write(part, std::fs::read(&archive)?)?);
-        let install = || add_from(&addons, &home, "base", Some("powershell"), &get, &|| (), &w).unwrap();
+        let install =
+            || add_from(&addons, &home, "base", Some("powershell"), &get, Wait::new(true, &|| ()), &w).unwrap();
         assert_eq!(install(), [POWERSHELL.name]);
         assert!(install().is_empty());
         let exe = base.join("share/wine/powershell").join(POWERSHELL.name).join("pwsh.exe");

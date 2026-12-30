@@ -14,6 +14,7 @@
 //! 盘的根没有这两条（由读文件夹的那一边不交）。查找条件的通配符照文档「FsRtlIsNameInExpression」，见 [`wildcard`]。
 
 use crate::Status;
+use std::collections::VecDeque;
 
 /// 文档「FILE_INFORMATION_CLASS」里列文件夹的几类
 pub const FILE_DIRECTORY_INFORMATION: u32 = 1;
@@ -24,6 +25,9 @@ pub const FILE_ID_BOTH_DIRECTORY_INFORMATION: u32 = 37;
 pub const FILE_ID_FULL_DIRECTORY_INFORMATION: u32 = 38;
 pub const FILE_ID_EXTD_DIRECTORY_INFORMATION: u32 = 60;
 pub const FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION: u32 = 63;
+/// Mac 的名字里可以有冒号（访达里显示成「/」），Windows 上冒号隔的是流名（ADR 0367）。给程序看的写成这个字，
+/// macOS 连 Windows 共享时也这样换（Samba 的 string_replace.c 记着整张表）
+pub const COLON: u16 = 0xF022;
 /// 名字类一条的固定部分有多长（名字从这里开始）
 const NAMES_FIXED: usize = 12;
 
@@ -46,9 +50,8 @@ pub struct Cursor {
     asked: bool,
     /// 记下的查找条件（大写），None 是全部
     mask: Option<Vec<u16>>,
-    /// 按条件筛过、排好的
-    entries: Vec<Entry>,
-    next: usize,
+    /// 按条件筛过、排好且还没交出的。重来要重读，不用保留交过的名字。
+    entries: VecDeque<Entry>,
 }
 
 /// 一次查询要的
@@ -69,44 +72,45 @@ pub struct Listed {
     pub information: u64,
 }
 
-const NOT_ASKED: [u32; 3] = [32, 33, 50];
-/// 对象编号（29）：文档列着，普通文件夹上真 Windows 答 C0000003，但和 4、20 不一样，IO_STATUS_BLOCK 的 Information
-/// 写成 0（/not_listing 的 info=0；Status 那一半没问）。像是过了参数检查、由文件夹那边拒的，所以在句柄之后答。
-pub fn refused_by_the_folder(class: u32) -> bool {
-    class == FILE_OBJECT_ID_INFORMATION
+/// fclasses.c 的 list 和 list_long：对象编号、配额、重解析点先查长度（文档 FILE_OBJECTID_INFORMATION、
+/// FILE_QUOTA_INFORMATION、FILE_REPARSE_POINT_INFORMATION），普通目录再拒绝。前两种写 Information 0，第三种不写。
+pub fn check_directory_class(class: u32, length: u32) -> Result<bool, Status> {
+    let need = match class {
+        29 => 72,
+        32 => 56,
+        33 => 16,
+        _ => fixed_size(class)? as u32,
+    };
+    if length < need {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    if class == 33 {
+        return Err(Status::INVALID_INFO_CLASS);
+    }
+    Ok(matches!(class, 29 | 32))
 }
-const FILE_OBJECT_ID_INFORMATION: u32 = 29;
 
 /// 这一类做了没有、一条的固定部分多长。
 pub fn fixed_size(class: u32) -> Result<usize, Status> {
-    if class == FILE_NAMES_INFORMATION {
-        return Ok(NAMES_FIXED);
-    }
-    if let Some(shape) = Shape::of(class) {
-        return Ok(shape.fixed);
-    }
-    // 文档还列了配额、重解析点、事务（32、33、50），没问过、没做
-    if NOT_ASKED.contains(&class) {
-        return Err(Status::NOT_IMPLEMENTED);
-    }
-    // 别的都答 C0000003：文件的基本信息（4）、文件尾（20），连文档列着的对象编号（29，普通文件夹上）也是
-    // （第五十四批 /not_listing，64 位两台一样；32 位经 WOW64 的 4、20 答 C0000002，底座只跑 64 位）
-    Err(Status::INVALID_INFO_CLASS)
+    Ok(Shape::of(class)?.fixed)
 }
 
-/// 带时间、大小、属性的几类一条怎么排。各类的文档（FILE_DIRECTORY_INFORMATION、FILE_FULL_DIR_INFORMATION、
+/// 文档「FILE_NAMES_INFORMATION」的第 12 类只列名字。带时间、大小、属性的几类
+/// 见文档（FILE_DIRECTORY_INFORMATION、FILE_FULL_DIR_INFORMATION、
 /// FILE_BOTH_DIR_INFORMATION、FILE_ID_BOTH_DIR_INFORMATION、FILE_ID_FULL_DIR_INFORMATION、FILE_ID_EXTD_DIR_INFORMATION、
 /// FILE_ID_EXTD_BOTH_DIR_INFORMATION）前面都一样：下一条、索引、4 个时间、文件尾、分配量、属性、名字长度（到 64）；
 /// 后面各有各的：EA 长度、短名（长度 1 字节、补 1 字节、12 个 WCHAR）、编号（64 位的照 8 字节对齐，128 位的）、重解析标记
 struct Shape {
+    class: u32,
     fixed: usize,
     /// 编号在哪、几字节
     id: Option<(usize, usize)>,
 }
 
 impl Shape {
-    fn of(class: u32) -> Option<Shape> {
+    fn of(class: u32) -> Result<Shape, Status> {
         let (fixed, id) = match class {
+            FILE_NAMES_INFORMATION => (NAMES_FIXED, None),
             FILE_DIRECTORY_INFORMATION => (64, None),
             FILE_FULL_DIRECTORY_INFORMATION => (68, None),
             FILE_BOTH_DIRECTORY_INFORMATION => (94, None),
@@ -114,23 +118,45 @@ impl Shape {
             FILE_ID_FULL_DIRECTORY_INFORMATION => (80, Some((72, 8))),
             FILE_ID_EXTD_DIRECTORY_INFORMATION => (88, Some((72, 16))),
             FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => (114, Some((72, 16))),
-            _ => return None,
+            // FILE_ID_GLOBAL_TX_DIR_INFORMATION：编号、事务 GUID、事务标志。底座没有事务。
+            50 => (92, Some((64, 8))),
+            // FILE_ID_64_EXTD_DIR_INFORMATION、FILE_ID_ALL_EXTD_DIR_INFORMATION 及各自的 BOTH 版本。
+            // fclasses.c 的 list_long_78～81：加上名字「.」的两个字节共 82、108、98、124。
+            78 => (80, Some((72, 8))),
+            79 => (106, Some((72, 8))),
+            80 => (96, Some((80, 16))),
+            81 => (122, Some((80, 16))),
+            _ => return Err(Status::INVALID_INFO_CLASS),
         };
-        Some(Shape { fixed, id })
+        Ok(Shape { class, fixed, id })
     }
 }
 
 impl Cursor {
     /// 查一次。`read` 读出文件夹里现在有的（第一次和重来时才读），交给它的是「这个名字要不要」：
-    /// 对不上条件的可以不取信息、不交（ADR 0306），交了也会再筛一遍。
+    /// 可以交回整份目录。已经按条件筛过的用 [`Self::ask_filtered`]。
     pub fn ask(
         &mut self,
         ask: &Ask,
-        read: impl FnOnce(&dyn Fn(&[u16]) -> bool) -> Result<Vec<Entry>, Status>,
+        read: impl FnOnce(&Filter<'_>) -> Result<Vec<Entry>, Status>,
     ) -> Result<Listed, Status> {
-        let fixed = fixed_size(ask.class)?;
+        self.ask_filtered(ask, |filter| {
+            let mut entries = read(filter)?;
+            entries.retain(|entry| filter.matches(&entry.name));
+            Ok(entries)
+        })
+    }
+
+    /// ADR 0306、q_listdir.h：读目录时已经用本次条件筛过，游标只排序、分页。
+    /// 和 [`crate::file::Storage::entries`] 一样，所有来源都必须只交回匹配的原名。
+    pub fn ask_filtered(
+        &mut self,
+        ask: &Ask,
+        read: impl FnOnce(&Filter<'_>) -> Result<Vec<Entry>, Status>,
+    ) -> Result<Listed, Status> {
+        let shape = Shape::of(ask.class)?;
         // 连固定部分都放不下：没问过，照别的查询答长度不对
-        if (ask.length as usize) < fixed {
+        if (ask.length as usize) < shape.fixed {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }
         let first = !self.asked;
@@ -138,56 +164,180 @@ impl Cursor {
             if first || ask.mask.is_some() {
                 self.mask = ask.mask.as_ref().map(|m| upper(m)).filter(|m| !is_everything(m));
             }
-            let read = read(&|name| self.matches(name))?;
-            let mut entries: Vec<Entry> = read.into_iter().filter(|e| self.matches(&e.name)).collect();
-            entries.sort_by_cached_key(|e| order(&e.name));
-            self.entries = entries;
-            self.next = 0;
+            let filter = Filter::from_upper(self.mask.as_deref().unwrap_or(&[STAR]));
+            let mut entries = read(&filter)?;
+            sort_entries(&mut entries);
+            self.entries = if entries.is_empty() { VecDeque::new() } else { entries.into() };
         }
         self.asked = true;
-        if self.next >= self.entries.len() {
+        if self.entries.is_empty() {
             return if first { Err(Status::NO_SUCH_FILE) } else { Ok(Listed::nothing()) };
         }
+
+        // q_listdir.h 的 c63_chain：条目之间补齐，末尾不补。先只看名字长度，
+        // 按实际能交出的字节分配，不能照调用方给的上限分配。
         let length = ask.length as usize;
-        let mut out = Vec::new();
-        let mut last = None;
-        while let Some(entry) = self.entries.get(self.next) {
-            let one = layout(ask.class, entry);
-            let start = last.map_or(0, |_| out.len().next_multiple_of(8));
-            if start + one.len() > length {
-                if last.is_none() {
-                    out.extend_from_slice(&one[..length]);
-                    return Ok(Listed { status: Status::BUFFER_OVERFLOW, bytes: out, information: length as u64 });
+        let mut used: usize = 0;
+        let mut count = 0;
+        // 队列从整张表建成，此后只去掉前缀，始终连续。借着原项写完一页再一起释放。
+        let entries = self.entries.make_contiguous();
+        for entry in entries.iter() {
+            let end = used.next_multiple_of(8) + shape.size(entry);
+            if end > length {
+                if count == 0 {
+                    // c63_one_short：首条只交出前一截，名字长度照写全长，下次仍从它开始。
+                    let mut bytes = vec![0; length];
+                    shape.write(entry, &mut bytes);
+                    return Ok(Listed { status: Status::BUFFER_OVERFLOW, bytes, information: length as u64 });
                 }
                 break;
             }
-            if let Some(previous) = last {
-                let step = (start - previous) as u32;
-                out[previous..previous + 4].copy_from_slice(&step.to_le_bytes());
-                out.resize(start, 0);
-            }
-            out.extend_from_slice(&one);
-            last = Some(start);
-            self.next += 1;
+            used = end;
+            count += 1;
             if ask.single {
                 break;
             }
         }
-        let information = out.len() as u64;
-        Ok(Listed { status: Status::SUCCESS, bytes: out, information })
+
+        let mut bytes = vec![0; used];
+        let mut start = 0;
+        for entry in &entries[..count] {
+            let end = start + shape.size(entry);
+            shape.write(entry, &mut bytes[start..end]);
+            if end < used {
+                let next = end.next_multiple_of(8);
+                bytes[start..start + 4].copy_from_slice(&((next - start) as u32).to_le_bytes());
+                start = next;
+            }
+        }
+        self.entries.drain(..count);
+        if self.entries.is_empty() {
+            self.entries = VecDeque::new();
+        } else if self.entries.capacity() >= 1024 && self.entries.len() <= (self.entries.capacity() / 4).min(4096) {
+            // q_listdir.h 的 c63_chain、end：续查只用还没交出的项。大目录每剩四分之一
+            // 才收一次，每次至多搬 4096 条，避免大目录某一页等太久。小数组留到读完再放。
+            self.entries.shrink_to_fit();
+        }
+        Ok(Listed { status: Status::SUCCESS, bytes, information: used as u64 })
+    }
+}
+
+/// 依据 FsRtlIsNameInExpression 和 ADR 0306。每次读目录只拆一次条件，宿主和游标共用。
+pub struct Filter<'a> {
+    prefix: &'a [u16],
+    middle: &'a [u16],
+    suffix: &'a [u16],
+    star_words: bool,
+}
+
+impl<'a> Filter<'a> {
+    /// 条件已经按单个 UTF-16 码元换成大写。
+    pub fn from_upper(mask: &'a [u16]) -> Self {
+        let first = mask.iter().position(|c| WILDCARDS.contains(c)).unwrap_or(mask.len());
+        let (prefix, rest) = mask.split_at(first);
+        let end = rest.iter().rposition(|c| WILDCARDS.contains(c)).map_or(0, |i| i + 1);
+        let (middle, suffix) = rest.split_at(end);
+        // FsRtlIsNameInExpression：DOS_DOT 在名字末尾可以跳过。若后面没有固定
+        // 后缀，第一颗星就能吃完余下的名字，第二颗星也可以不吃字。
+        let middle: &[u16] = if middle == [STAR, DOS_DOT, STAR] && suffix.is_empty() { &[STAR] } else { middle };
+        let star_words = matches!(middle, [STAR, .., STAR])
+            && !middle.iter().any(|&c| matches!(c, ONE | DOS_STAR | DOS_QM | DOS_DOT));
+        Self { prefix, middle, suffix, star_words }
     }
 
-    fn matches(&self, name: &[u16]) -> bool {
-        match &self.mask {
-            None => true,
-            // 没有通配符就是这一个名字（不分大小写）。[`upper`] 一个字换一个字、长度不变，长度不同的先不要，
-            // 免得每一项都大写、填表（ADR 0306：7-Zip 解出每个文件前按名字查一次，几百项的文件夹每次都比一遍）
-            Some(mask) if !mask.iter().any(|&c| WILDCARDS.contains(&c)) => {
-                mask.len() == name.len() && upper(name) == *mask
+    /// 目录项按原来的有损 UTF-8 规则转成 UTF-16，冒号换成 [`COLON`]。选中时，buffer 里是保留大小写的原名。
+    pub fn select(&self, bytes: &[u8], buffer: &mut Vec<u16>) -> bool {
+        // ADR 0306：固定部分必须逐码元相等。UTF-8 的两端只要还是 ASCII，
+        // 每字节就恰好占一个码元。任一端遇到非 ASCII 就停比这一端，交给原来的
+        // 转码和大写规则（如 ſ 大写是 S）。坏字节换成的 U+FFFD 也不多占码元。
+        fn differs<'b>(pairs: impl Iterator<Item = (&'b u8, &'b u16)>) -> bool {
+            for (&byte, &unit) in pairs {
+                if !byte.is_ascii() || byte == b':' {
+                    break;
+                }
+                if u16::from(byte.to_ascii_uppercase()) != unit {
+                    return true;
+                }
             }
-            Some(mask) => wildcard(mask, &upper(name)),
+            false
+        }
+        // FsRtlIsNameInExpression：单独的 DOS_STAR 不能越过最后一个点。
+        // ASCII 的点在 UTF-8 中一定独占一个字节，坏序列也不会吞掉它。
+        if self.prefix.is_empty() && self.middle == [DOS_STAR] && self.suffix.is_empty() && bytes.contains(&b'.') {
+            return false;
+        }
+        if bytes.len() < self.prefix.len() + self.suffix.len()
+            || (!self.prefix.is_empty() && differs(bytes.iter().zip(self.prefix)))
+            || (!self.suffix.is_empty() && differs(bytes.iter().rev().zip(self.suffix.iter().rev())))
+        {
+            return false;
+        }
+        buffer.clear();
+        // q_listdir.h 的第 12 类要交出原名。宿主每命中一次就取走缓冲，避免逐个名字反复扩容。
+        // ASCII 一字节正好一个码元。其余按有损转换后的字符计长，补充平面占两个码元。
+        if bytes.is_ascii() {
+            buffer.extend(bytes.iter().map(|&byte| if byte == b':' { COLON } else { byte.into() }));
+        } else {
+            let name = String::from_utf8_lossy(bytes);
+            // 连续落选时沿用上次的空间，别为每个名字多走一遍。
+            if buffer.capacity() == 0 {
+                buffer.reserve_exact(name.chars().map(char::len_utf16).sum());
+            }
+            buffer.extend(name.encode_utf16().map(|unit| if unit == u16::from(b':') { COLON } else { unit }));
+        }
+        self.matches(buffer)
+    }
+
+    /// 前后固定部分不能重叠。只有一个星号时，中间任意长都合格。
+    pub fn matches(&self, name: &[u16]) -> bool {
+        let Self { prefix, middle, suffix, star_words } = *self;
+        if prefix.is_empty() && middle == [STAR] && suffix.is_empty() {
+            return true;
+        }
+        let same = |name: &[u16], text: &[u16]| name.iter().copied().map(upper_unit).eq(text.iter().copied());
+        if middle.is_empty() {
+            return name.len() == prefix.len() && same(name, prefix);
+        }
+        if name.len() < prefix.len() + suffix.len() || !same(&name[..prefix.len()], prefix) {
+            return false;
+        }
+        let tail = &name[prefix.len()..];
+        let (body, end) = tail.split_at(tail.len() - suffix.len());
+        if !same(end, suffix) {
+            return false;
+        }
+        // FsRtlIsNameInExpression：固定后缀只能整段对上。最后一个点在后缀里时，
+        // DOS_STAR 能吃完整个中段，否则中段不能带点。
+        match middle {
+            [STAR] => true,
+            [DOS_STAR] => suffix.contains(&DOT) || !body.contains(&DOT),
+            _ if star_words && body.len() <= WORD_BUFFER => contains_words(middle, body),
+            _ => wildcard(middle, body, suffix),
         }
     }
+}
+
+// ADR 0306：一个码元换一个。相邻的候选位置可能重叠，只换一遍大写。
+// 更长的中段仍逐行匹配，不按名字长度另分配。
+const WORD_BUFFER: usize = 256;
+
+// FsRtlIsNameInExpression：普通星号能跨过任意多个码元。两端都是星号、
+// 词长固定时，每个词取最早的一处，留给下一词的只会更多。不能重用已匹配的字。
+fn contains_words(mask: &[u16], body: &[u16]) -> bool {
+    let mut units = [0; WORD_BUFFER];
+    for (unit, &c) in units.iter_mut().zip(body) {
+        *unit = upper_unit(c);
+    }
+    let mut rest = &units[..body.len()];
+    for word in mask.split(|&c| c == STAR) {
+        let Some(last) = word.last() else { continue };
+        // 先比末字，连续同字、只差词尾时不用反复比较整段。
+        let Some(start) = rest.windows(word.len()).position(|part| part.last() == Some(last) && part == word) else {
+            return false;
+        };
+        rest = &rest[start + word.len()..];
+    }
+    true
 }
 
 impl Listed {
@@ -196,66 +346,137 @@ impl Listed {
     }
 }
 
-/// 一条的字节（名字写全，不补齐）
-fn layout(class: u32, entry: &Entry) -> Vec<u8> {
-    let name_bytes: Vec<u8> = entry.name.iter().flat_map(|c| c.to_le_bytes()).collect();
-    let mut out = match class {
-        // 文档「FILE_NAMES_INFORMATION」：下一条、索引、名字长度、名字
-        FILE_NAMES_INFORMATION => vec![0u8; NAMES_FIXED],
-        // 别的见 [`Shape`]。索引是 0（/c63_wide 的 index=0），没有短名、EA。符号链接的重解析标记：有单独一格的（60、63）放那一格，
-        // 别的放在 EA 长度那一格（[MS-FSCC] 2.4.8 这些：有 FILE_ATTRIBUTE_REPARSE_POINT 时 EaSize 是标记；真 Windows Server 2025 一样）
-        _ => {
-            let shape = Shape::of(class).expect("fixed_size 先查过");
-            let mut fixed = vec![0u8; shape.fixed];
-            for (i, time) in entry.times.iter().enumerate() {
-                fixed[8 + i * 8..16 + i * 8].copy_from_slice(&time.to_le_bytes());
-            }
-            fixed[40..48].copy_from_slice(&entry.end_of_file.to_le_bytes());
-            fixed[48..56].copy_from_slice(&entry.allocation.to_le_bytes());
-            fixed[56..60].copy_from_slice(&entry.attributes.to_le_bytes());
-            let tag_at = match class {
-                FILE_DIRECTORY_INFORMATION => None,
-                FILE_ID_EXTD_DIRECTORY_INFORMATION | FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => Some(68),
-                _ => Some(64),
-            };
-            if let Some(at) = tag_at {
-                fixed[at..at + 4].copy_from_slice(&crate::file::reparse_tag(entry.attributes).to_le_bytes());
-            }
-            if let Some((at, size)) = shape.id {
-                fixed[at..at + size].copy_from_slice(&entry.id.to_le_bytes()[..size]);
-            }
-            fixed
+impl Shape {
+    fn size(&self, entry: &Entry) -> usize {
+        self.fixed + entry.name.len() * 2
+    }
+
+    /// q_listdir.h：固定部分总能放下。直接写进这一页，索引、短名、填充和最后一条的偏移沿用初值 0。
+    fn write(&self, entry: &Entry, out: &mut [u8]) {
+        let (fixed, name) = out.split_at_mut(self.fixed);
+        let length_at = if self.class == FILE_NAMES_INFORMATION { 8 } else { 60 };
+        fixed[length_at..length_at + 4].copy_from_slice(&((entry.name.len() * 2) as u32).to_le_bytes());
+        let (pairs, tail) = name.as_chunks_mut::<2>();
+        for (pair, unit) in pairs.iter_mut().zip(&entry.name) {
+            *pair = unit.to_le_bytes();
         }
-    };
-    let length_at = if class == FILE_NAMES_INFORMATION { 8 } else { 60 };
-    out[length_at..length_at + 4].copy_from_slice(&(name_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&name_bytes);
-    out
+        // 沿用原来按字节截取的做法。差一个字节时的真机答案待 listpage.c 核对。
+        if let ([low], Some(unit)) = (tail, entry.name.get(pairs.len())) {
+            *low = *unit as u8;
+        }
+        if self.class == FILE_NAMES_INFORMATION {
+            return;
+        }
+
+        // [MS-FSCC] 2.4.8 和真 Windows Server 2025：符号链接的重解析标记有专门一格时放那一格，
+        // 没有时借 EA 长度的位置。没有 EA 时仍留 0。
+        for (i, time) in entry.times.iter().enumerate() {
+            fixed[8 + i * 8..16 + i * 8].copy_from_slice(&time.to_le_bytes());
+        }
+        fixed[40..48].copy_from_slice(&entry.end_of_file.to_le_bytes());
+        fixed[48..56].copy_from_slice(&entry.allocation.to_le_bytes());
+        fixed[56..60].copy_from_slice(&entry.attributes.to_le_bytes());
+        let tag_at = match self.class {
+            FILE_DIRECTORY_INFORMATION | 50 => None,
+            FILE_ID_EXTD_DIRECTORY_INFORMATION | FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION | 78..=81 => Some(68),
+            _ => Some(64),
+        };
+        if let Some(at) = tag_at {
+            fixed[at..at + 4].copy_from_slice(&crate::file::reparse_tag(entry.attributes).to_le_bytes());
+        }
+        // ALL 同时给 64 位编号和 128 位编号。
+        if matches!(self.class, 80 | 81) {
+            fixed[72..80].copy_from_slice(&entry.id.to_le_bytes()[..8]);
+        }
+        if let Some((at, size)) = self.id {
+            fixed[at..at + size].copy_from_slice(&entry.id.to_le_bytes()[..size]);
+        }
+    }
 }
 
-/// 排序用的：`.`、`..` 最前，别的按大写后的 UTF-16
-fn order(name: &[u16]) -> (u8, Vec<u16>) {
+// NtQueryDirectoryFile/c63_chain、ADR 0306：沿用原来的次序，先 . 和 ..，其余按大写 UTF-16。
+fn rank(name: &[u16]) -> u16 {
     match name {
-        [0x2e] => (0, Vec::new()),
-        [0x2e, 0x2e] => (1, Vec::new()),
-        _ => (2, upper(name)),
+        [DOT] => 0,
+        [DOT, DOT] => 1,
+        _ => 2,
+    }
+}
+
+// 读来已经有序就不用存排序键。只给不同的码元换大小写，折合后相同还得往后比。
+fn in_order(a: &[u16], b: &[u16]) -> bool {
+    if rank(a) != rank(b) {
+        return rank(a) < rank(b);
+    }
+    for (&x, &y) in a.iter().zip(b) {
+        if x != y {
+            let order = upper_unit(x).cmp(&upper_unit(y));
+            if !order.is_eq() {
+                return order.is_lt();
+            }
+        }
+    }
+    a.len() <= b.len()
+}
+
+fn sort_entries(entries: &mut [Entry]) {
+    if entries.is_sorted_by(|a, b| in_order(&a.name, &b.name)) {
+        return;
+    }
+    // 所有键放在一块，每个名字前加一格区分点名。一个码元仍换一个，照原长切开。
+    let mut names = Vec::with_capacity(entries.iter().map(|e| 1 + e.name.len()).sum());
+    for e in entries.iter() {
+        names.push(rank(&e.name));
+        names.extend(e.name.iter().copied().map(upper_unit));
+    }
+    // 相同的键再比原下标，保持读到的先后。只排借来的切片和下标。
+    let mut rest = names.as_slice();
+    let mut indices = Vec::with_capacity(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        let (name, next) = rest.split_at(1 + e.name.len());
+        indices.push((name, i));
+        rest = next;
+    }
+    indices.sort_unstable();
+
+    // 每个位置记着应从哪里取。沿环换到起点，换好的位置标回自己，不再搬第二遍。
+    for start in 0..indices.len() {
+        let mut i = start;
+        loop {
+            let next = std::mem::replace(&mut indices[i].1, i);
+            if next == start {
+                break;
+            }
+            entries.swap(i, next);
+            i = next;
+        }
     }
 }
 
 fn upper(name: &[u16]) -> Vec<u16> {
-    name.iter()
-        .map(|&c| {
-            let mut upper = char::from_u32(c.into()).map(char::to_uppercase);
-            match (upper.as_mut().and_then(Iterator::next), upper.as_mut().and_then(Iterator::next)) {
-                (Some(one), None) if (one as u32) <= 0xffff => one as u16,
-                _ => c,
-            }
-        })
-        .collect()
+    name.iter().copied().map(upper_unit).collect()
 }
 
+fn upper_unit(c: u16) -> u16 {
+    if c <= 0x7f {
+        return u16::from((c as u8).to_ascii_uppercase());
+    }
+    let mut upper = char::from_u32(c.into()).map(char::to_uppercase);
+    match (upper.as_mut().and_then(Iterator::next), upper.as_mut().and_then(Iterator::next)) {
+        (Some(one), None) if (one as u32) <= 0xffff => one as u16,
+        _ => c,
+    }
+}
+
+const STAR: u16 = b'*' as u16;
+const ONE: u16 = b'?' as u16;
+const DOS_STAR: u16 = b'<' as u16;
+const DOS_QM: u16 = b'>' as u16;
+const DOS_DOT: u16 = b'"' as u16;
+const DOT: u16 = b'.' as u16;
+
 /// 条件里算通配符的字：`*`、`?`、`<`、`>`、`"`（见 [`wildcard`]）
-const WILDCARDS: [u16; 5] = [b'*' as u16, b'?' as u16, b'<' as u16, b'>' as u16, b'"' as u16];
+const WILDCARDS: [u16; 5] = [STAR, ONE, DOS_STAR, DOS_QM, DOS_DOT];
 
 /// 条件是不是一个确切的名字：不空、不是 `*`、没有通配符（这样的条件只对得上不分大小写一样的那一个名字）
 pub fn is_exact(mask: &[u16]) -> bool {
@@ -263,47 +484,55 @@ pub fn is_exact(mask: &[u16]) -> bool {
 }
 
 fn is_everything(mask: &[u16]) -> bool {
-    mask == [u16::from(b'*')] || mask.is_empty()
+    mask == [STAR] || mask.is_empty()
 }
 
-/// 名字合不合条件（两边都已经大写）。文档「FsRtlIsNameInExpression」：`*` 任意多个、`?` 一个；
+/// 名字合不合条件（条件已大写）。文档「FsRtlIsNameInExpression」：`*` 任意多个、`?` 一个；
 /// `<`（DOS_STAR）任意多个，但不越过名字里最后一个点；`>`（DOS_QM）一个字，碰到点或者名字完了就跳过连着的这几个、不吃字；
 /// `"`（DOS_DOT）是一个点，或者名字后面的零个字。别的字照原样比。
-/// 从后往前填一张表（`可以[i][j]`：条件从第 i 个起能不能对上名字从第 j 个起），不会因为好几个 `*` 越试越慢。
-fn wildcard(mask: &[u16], name: &[u16]) -> bool {
-    const STAR: u16 = b'*' as u16;
-    const ONE: u16 = b'?' as u16;
-    const DOS_STAR: u16 = b'<' as u16;
-    const DOS_QM: u16 = b'>' as u16;
-    const DOS_DOT: u16 = b'"' as u16;
-    const DOT: u16 = b'.' as u16;
-    let (m, n) = (mask.len(), name.len());
-    let width = n + 1;
-    let mut can = vec![false; (m + 1) * width];
-    can[m * width + n] = true;
+/// 从名字末尾往前走，can[i] 表示条件从 i 起能否匹配当前后缀。更新只用上一行和本行右边一格。
+fn wildcard(mask: &[u16], name: &[u16], suffix: &[u16]) -> bool {
+    let m = mask.len();
+    // 常见的条件在栈上放得下，长条件也只按条件长度分配，不截短。
+    let mut small = [false; 256];
+    let mut large;
+    let can = if m < small.len() {
+        &mut small[..=m]
+    } else {
+        large = vec![false; m + 1];
+        &mut large[..]
+    };
+    // 中段用完，已经对上的固定后缀一个字也不能再吃。星号能跳过，
+    // DOS_QM 还得在点前或名字末尾，DOS_DOT 只能在名字末尾跳过。
+    can[m] = true;
     for i in (0..m).rev() {
-        for j in (0..=n).rev() {
-            let at = |i: usize, j: usize| can[i * width + j];
-            let here = name.get(j).copied();
-            can[i * width + j] = match mask[i] {
-                STAR => at(i + 1, j) || (j < n && at(i, j + 1)),
-                ONE => j < n && at(i + 1, j + 1),
-                DOS_STAR => {
-                    let last_dot = name[j..].iter().rposition(|&c| c == DOT).map_or(n, |k| j + k);
-                    (j..=last_dot).any(|k| at(i + 1, k))
-                }
-                DOS_QM if here.is_none() || here == Some(DOT) => {
-                    let after = mask[i..].iter().position(|&c| c != DOS_QM).map_or(m, |k| i + k);
-                    at(after, j)
-                }
-                DOS_QM => at(i + 1, j + 1),
-                DOS_DOT => match here {
-                    Some(DOT) => at(i + 1, j + 1),
-                    None => at(i + 1, j),
-                    Some(_) => false,
-                },
-                c => here == Some(c) && at(i + 1, j + 1),
+        can[i] = can[i + 1]
+            && match mask[i] {
+                STAR | DOS_STAR => true,
+                DOS_QM => suffix.is_empty() || suffix.first() == Some(&DOT),
+                DOS_DOT => suffix.is_empty(),
+                _ => false,
             };
+    }
+    let mut saw_dot = suffix.contains(&DOT);
+    for c in name.iter().rev().copied().map(upper_unit) {
+        let last_dot = c == DOT && !saw_dot;
+        saw_dot |= c == DOT;
+        // diagonal 是吃掉当前字、条件也前进一格时的旧值，覆盖前先留给左边。
+        let mut diagonal = can[m];
+        can[m] = false;
+        for i in (0..m).rev() {
+            let previous = can[i];
+            can[i] = match mask[i] {
+                STAR => can[i + 1] || previous,
+                DOS_STAR => can[i + 1] || (!last_dot && previous),
+                // 遇点时右边相邻的 DOS_QM 也已跳过，不用再找这一串的末尾。
+                DOS_QM if c == DOT => can[i + 1],
+                ONE | DOS_QM => diagonal,
+                DOS_DOT => c == DOT && diagonal,
+                literal => c == literal && diagonal,
+            };
+            diagonal = previous;
         }
     }
     can[0]
@@ -311,8 +540,14 @@ fn wildcard(mask: &[u16], name: &[u16]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod order;
+    mod raw;
     use super::*;
 
+    // 不拆两端，整串从名字末尾开始匹配，和拆开后的结果对照。
+    fn whole(mask: &[u16], name: &[u16]) -> bool {
+        wildcard(mask, name, &[])
+    }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }
@@ -333,6 +568,130 @@ mod tests {
         String::from_utf16(&units).unwrap()
     }
 
+    /// q_listdir.h 的 c63_chain、c63_next_short。各类逐字节挪动页尾，对照单条结果。
+    /// 奇数字节沿用原来的截断方式，只检查这次改动没改答案。
+    #[test]
+    fn every_page_boundary_preserves_the_next_name() {
+        for class in [1, 2, 3, 12, 37, 38, 50, 60, 63, 78, 79, 80, 81] {
+            let entries = [file("A中😀", 7), file("B", 8), file("C.txt", 9)];
+            let singles = entries.each_ref().map(|entry| {
+                Cursor::default().ask(&ask(class, 4096, true, None, false), |_| Ok(vec![entry.clone()])).unwrap().bytes
+            });
+            let fixed = fixed_size(class).unwrap();
+            for (entry, bytes) in entries.iter().zip(&singles) {
+                let name: Vec<_> = entry.name.iter().flat_map(|c| c.to_le_bytes()).collect();
+                assert_eq!(&bytes[fixed..], name);
+            }
+            let mut chain = Vec::new();
+            let mut ends = Vec::new();
+            for bytes in &singles {
+                let start = chain.len();
+                chain.extend_from_slice(bytes);
+                ends.push(chain.len());
+                let step = bytes.len().next_multiple_of(8);
+                chain[start..start + 4].copy_from_slice(&(step as u32).to_le_bytes());
+                chain.resize(start + step, 0);
+            }
+            for length in fixed..=chain.len() {
+                let mut cursor = Cursor::default();
+                let page =
+                    cursor.ask(&ask(class, length as u32, false, None, false), |_| Ok(entries.to_vec())).unwrap();
+                let consumed = ends.iter().take_while(|&&end| end <= length).count();
+                let mut expected = chain[..ends[..consumed].last().copied().unwrap_or(length)].to_vec();
+                let last = if consumed < 2 { 0 } else { ends[consumed - 2].next_multiple_of(8) };
+                expected[last..last + 4].fill(0);
+                assert_eq!(page.status, if consumed == 0 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS });
+                assert_eq!(page.information, expected.len() as u64);
+                assert_eq!(page.bytes, expected, "第 {class} 类，长度 {length}");
+                let single = ask(class, u32::MAX, true, None, false);
+                for bytes in &singles[consumed..] {
+                    assert_eq!(&cursor.ask(&single, |_| unreachable!()).unwrap().bytes, bytes);
+                }
+                assert_eq!(cursor.ask(&single, |_| unreachable!()).unwrap(), Listed::nothing());
+            }
+        }
+    }
+
+    /// q_listdir.h 的 c63_chain、c63_next_short：留下的条目须能按原序交出，首条放不下时不前进。
+    /// 模拟一次取一页就停很久的目录浏览，按实际容量数还留着多少字节。
+    #[test]
+    fn partial_pages_release_the_large_array() {
+        let mut cursor = Cursor::default();
+        let entries: Vec<_> = (0..8192).rev().map(|i| file(&format!("item{i:04}"), i)).collect();
+        let page = ask(12, 4096, false, None, false);
+        let mut input = Some(entries);
+        let mut sizes = Vec::new();
+        for p in 0..64 {
+            let result = cursor.ask(&page, |_| input.take().ok_or(Status::NO_SUCH_FILE)).unwrap();
+            assert_eq!(result.status, Status::SUCCESS);
+            assert_eq!(result.information, 4092);
+            for j in 0..128 {
+                assert_eq!(name_at(&result.bytes, j * 32, 8, 12), format!("item{:04}", p * 128 + j));
+            }
+            if [0, 31, 47, 55, 62, 63].contains(&p) {
+                let array = cursor.entries.capacity() * size_of::<Entry>();
+                let names: usize = cursor.entries.iter().map(|e| e.name.capacity() * size_of::<u16>()).sum();
+                sizes.push(array);
+                eprintln!("余 {} 条，数组 {array} 字节，名字 {names} 字节", cursor.entries.len());
+                if !cursor.entries.is_empty() {
+                    let short = ask(63, 128, true, None, false);
+                    let got = cursor.ask(&short, |_| Err(Status::NO_SUCH_FILE)).unwrap();
+                    assert_eq!(got.status, Status::BUFFER_OVERFLOW);
+                    assert_eq!(u64::from_le_bytes(got.bytes[40..48].try_into().unwrap()), (p as u64 + 1) * 128);
+                }
+            }
+        }
+        assert_eq!(sizes[5], 0);
+        assert!(sizes[3] <= sizes[0] / 2);
+        assert!(sizes[4] < sizes[3]);
+    }
+
+    /// 大目录中途不搬超过 4096 项。q_listdir.h 的 replace_restart：回收后换条件仍要重读。
+    #[test]
+    fn large_pages_limit_moves_and_restart() {
+        let mut cursor = Cursor::default();
+        let entries: Vec<_> = (0..20480).map(|i| file(&format!("{i:08}"), i)).collect();
+        let original = entries.capacity();
+        let page = ask(12, 32 * 15360, false, None, false);
+        cursor.ask(&page, |_| Ok(entries)).unwrap();
+        assert_eq!(cursor.entries.len(), 5120);
+        assert_eq!(cursor.entries.capacity(), original);
+        let next = ask(12, 32 * 1024, false, None, false);
+        let result = cursor.ask(&next, |_| Err(Status::NO_SUCH_FILE)).unwrap();
+        assert_eq!(name_at(&result.bytes, 0, 8, 12), "00015360");
+        assert_eq!(cursor.entries.len(), 4096);
+        assert!(cursor.entries.capacity() <= original / 4);
+        let restart = ask(12, 4096, false, Some("B2.*"), true);
+        let again = cursor.ask(&restart, |_| Ok(folder())).unwrap();
+        assert_eq!(name_at(&again.bytes, 0, 8, 12), "B2.txt");
+        assert_eq!(cursor.entries.capacity(), 0);
+    }
+
+    /// /end、/replace_restart：列完须重读，句柄开着也无需再留目录项。
+    #[test]
+    fn finished_pages_release_entries_before_close() {
+        let mut cursor = Cursor::default();
+        let retained = |c: &Cursor| {
+            let names: usize = c.entries.iter().map(|e| e.name.capacity() * size_of::<u16>()).sum();
+            c.entries.capacity() * size_of::<Entry>() + names
+        };
+        let page = ask(12, 4096, false, None, false);
+        let first = cursor.ask(&page, |_| Ok((0..8192).map(|i| file(&format!("item{i:04}"), i)).collect())).unwrap();
+        let after_first = retained(&cursor);
+        // 头 12 字节加 16 字节名字，对齐后每页 128 条。
+        assert_eq!(first.status, Status::SUCCESS);
+        assert_eq!(cursor.entries.len(), 8192 - 128);
+        for _ in 1..64 {
+            let result = cursor.ask(&page, |_| unreachable!()).unwrap();
+            assert_eq!(result.status, Status::SUCCESS);
+        }
+        eprintln!("第一页后 {after_first} 字节，读完后 {} 字节", retained(&cursor));
+        assert_eq!(retained(&cursor), 0);
+        assert_eq!(cursor.ask(&page, |_| unreachable!()).unwrap(), Listed::nothing());
+        let again = cursor.ask(&Ask { restart: true, ..page }, |_| Ok(vec![file("新", 1)])).unwrap();
+        assert_eq!(name_at(&again.bytes, 0, 8, 12), "新");
+    }
+
     /// 读文件夹的那一边被告知要哪些名字（ADR 0306）：按确切的名字查（`FindFirstFile` 查一个文件在不在）时，
     /// 别的名字不用取大小、时间、属性。条件不分大小写，`*.TXT` 这种通配符也一样告诉它；没给条件就全要。
     #[test]
@@ -340,9 +699,9 @@ mod tests {
         let kept = |mask: Option<&str>| {
             let mut cursor = Cursor::default();
             let mut kept = Vec::new();
-            let _ = cursor.ask(&ask(12, 4096, false, mask, false), |keep: &dyn Fn(&[u16]) -> bool| {
+            let _ = cursor.ask(&ask(12, 4096, false, mask, false), |keep: &Filter<'_>| {
                 for name in ["A1.txt", "b1.TXT", "B2.txt", "c.dat", ".", ".."] {
-                    if keep(&wide(name)) {
+                    if keep.matches(&wide(name)) {
                         kept.push(name);
                     }
                 }
@@ -426,6 +785,11 @@ mod tests {
             (38, 80, Some((72, 8))),
             (60, 88, Some((72, 16))),
             (63, 114, Some((72, 16))),
+            (50, 92, Some((64, 8))),
+            (78, 80, Some((72, 8))),
+            (79, 106, Some((72, 8))),
+            (80, 96, Some((80, 16))),
+            (81, 122, Some((80, 16))),
         ] {
             assert_eq!(fixed_size(class), Ok(fixed), "第 {class} 类");
             let mut cursor = Cursor::default();
@@ -441,6 +805,9 @@ mod tests {
             assert_eq!(u64::from_le_bytes(b[40..48].try_into().unwrap()), 8);
             assert_eq!(u64::from_le_bytes(b[48..56].try_into().unwrap()), 0x1000);
             assert_eq!(u32::from_le_bytes(b[56..60].try_into().unwrap()), 0x20);
+            if matches!(class, 80 | 81) {
+                assert_eq!(&b[72..80], &b[80..88]);
+            }
             match id {
                 Some((at, 8)) => {
                     assert_eq!(u64::from_le_bytes(b[at..at + 8].try_into().unwrap()), 0x5555_6666_7777_8888)
@@ -452,8 +819,11 @@ mod tests {
         for other in [0, 4, 20, 29, 84, 1000] {
             assert_eq!(fixed_size(other), Err(Status::INVALID_INFO_CLASS), "第 {other} 类");
         }
-        assert!(refused_by_the_folder(29) && !refused_by_the_folder(4) && !refused_by_the_folder(20));
-        assert_eq!(fixed_size(32), Err(Status::NOT_IMPLEMENTED));
+        for class in [29, 32, 33] {
+            assert_eq!(check_directory_class(class, 9), Err(Status::INFO_LENGTH_MISMATCH));
+            let long = if class == 33 { Err(Status::INVALID_INFO_CLASS) } else { Ok(true) };
+            assert_eq!(check_directory_class(class, 4096), long);
+        }
     }
 
     #[test]
@@ -509,12 +879,200 @@ mod tests {
         assert_eq!(restart.status, Status::NO_MORE_FILES, "重来没给条件，照旧 Z*");
     }
 
+    /// FsRtlIsNameInExpression 和 q_listdir.h。短条件按定义试遍每个星号能吃的长度，
+    /// 同时检查交给宿主的筛子；只比较原先的规则，真机待答的短名等不在这里加。
+    #[test]
+    fn short_masks_agree_with_trying_each_split() {
+        fn accepts(mask: &[u8], name: &[u8]) -> bool {
+            let Some((&c, rest)) = mask.split_first() else { return name.is_empty() };
+            match c {
+                b'*' | b'<' => {
+                    let end = if c == b'<' { name.iter().rposition(|&b| b == b'.') } else { None };
+                    (0..=end.unwrap_or(name.len())).any(|k| accepts(rest, &name[k..]))
+                }
+                b'>' if name.is_empty() || name[0] == b'.' => {
+                    let skip = rest.iter().take_while(|&&b| b == b'>').count();
+                    accepts(&rest[skip..], name)
+                }
+                b'"' if name.is_empty() => accepts(rest, name),
+                _ => name.split_first().is_some_and(|(&first, tail)| {
+                    (matches!(c, b'?' | b'>')
+                        || if c == b'"' { first == b'.' } else { c == first.to_ascii_uppercase() })
+                        && accepts(rest, tail)
+                }),
+            }
+        }
+        fn words(alphabet: &str) -> Vec<String> {
+            let mut all = vec![String::new()];
+            let mut start = 0;
+            for _ in 0..4 {
+                let end = all.len();
+                for i in start..end {
+                    for c in alphabet.chars() {
+                        all.push(format!("{}{c}", all[i]));
+                    }
+                }
+                start = end;
+            }
+            all
+        }
+        let names: Vec<_> = words("ab.").into_iter().map(|n| (wide(&n), n)).collect();
+        for mask in words("A.*?<>\"") {
+            let result = Cursor::default().ask(&ask(12, 4096, false, Some(&mask), false), |keep| {
+                for (units, name) in &names {
+                    let expected = mask.is_empty() || accepts(mask.as_bytes(), name.as_bytes());
+                    assert_eq!(keep.matches(units), expected, "{mask:?} / {name:?}");
+                }
+                Ok(Vec::new())
+            });
+            assert_eq!(result, Err(Status::NO_SUCH_FILE));
+        }
+    }
+
+    #[test]
+    fn words_between_stars_agree_with_the_whole_pattern() {
+        // FsRtlIsNameInExpression：星号能跨点、也能不吃字。拿没拆开的整行核对
+        // 重叠、重复、两端已占用和大小写折合同一字。混进 DOS 符号也要照原规则。
+        for pattern in [
+            "*A*A*",
+            "*ABA*BA*",
+            "**ABA**BA***",
+            "AB*AB*BA",
+            "*BA*A.TXT",
+            "*.*.*",
+            "*S*I*",
+            "*ß*Σ*",
+            "*😀*文*",
+            "文*É*文",
+            "*?*A*",
+            "*<*A*",
+            "*>*.*",
+            "*\"*",
+            "*\"*A",
+            "A*\"*.TXT",
+        ] {
+            let mask = wide(pattern);
+            let keep = Filter::from_upper(&mask);
+            for name in [
+                "", ".", "..", "a", "ababa", "aba", "abba", "a.ba", "ab.ab.ba", "AbaA.txt", "aba.txt", "ſ.ı", "ßς",
+                "SSΣ", "😀文", "文é文", "文É", "a文.txt",
+            ] {
+                let units = wide(name);
+                let expected = whole(&mask, &units);
+                assert_eq!(keep.matches(&units), expected, "{pattern} / {name}");
+                let mut buffer = Vec::new();
+                assert_eq!(keep.select(name.as_bytes(), &mut buffer), expected, "{pattern} / {name}");
+                if expected {
+                    assert_eq!(buffer, units);
+                }
+            }
+        }
+        // ADR 0367：Mac 名字里的冒号列出来是 COLON，照列出来的写法找得到，照冒号找不到
+        for (name, seen) in [("3:4.txt", "3\u{f022}4.TXT"), ("é:1", "É\u{f022}1"), (":", "\u{f022}")] {
+            for (pattern, found) in [(seen, true), (&*name.to_uppercase(), false), ("*", true), ("*:*", false)] {
+                let (mask, mut buffer) = (wide(pattern), Vec::new());
+                assert_eq!(Filter::from_upper(&mask).select(name.as_bytes(), &mut buffer), found, "{pattern} / {name}");
+                assert!(!found || buffer == wide(&name.replace(':', "\u{f022}")));
+            }
+        }
+        // 沿用 ADR 0306 的逐码元比较。星号间可以只夹半个代理对。
+        let mask = [STAR, 0xd800, STAR, 0xdc00, STAR];
+        for name in [[0xd800, 0xdc00], [0xdc00, 0xd800]] {
+            assert_eq!(Filter::from_upper(&mask).matches(&name), whole(&mask, &name));
+        }
+        // 缓冲边界左右各验一次。词尾相同也得核对中间，找到了还要给下一词留字。
+        for len in [255, 256, 257] {
+            for pattern in ["*文É文*", "*文文*文*", "*É*文文*"] {
+                let mask = wide(pattern);
+                for end in ["文文", "é文", "文é"] {
+                    let name = wide(&format!("{}{end}", "文".repeat(len - 2)));
+                    assert_eq!(Filter::from_upper(&mask).matches(&name), whole(&mask, &name));
+                }
+            }
+        }
+        for len in [254, 255, 256, 257, 1024] {
+            let mask = wide(&format!("*{}B**B*", "A".repeat(len)));
+            for end in ["b", "bb"] {
+                let name = wide(&format!("{}{end}", "a".repeat(len + 1)));
+                assert_eq!(Filter::from_upper(&mask).matches(&name), whole(&mask, &name));
+            }
+        }
+    }
+
+    /// ADR 0306：按码元大写再比较。快路和先把整个名字大写再逐格匹配必须一致，
+    /// 包括大写会变长的字、代理对、不成对的码元，以及低字节碰巧是星号的字。
+    #[test]
+    fn fixed_parts_use_the_same_case_as_sorting() {
+        for name in [wide("文档.éß"), wide("Ī.😀"), vec![0xd800, DOT, 0xdc00]] {
+            let upper_name = upper(&name);
+            let mut masks = vec![upper_name.clone(), wide("*.Éß"), wide("*.ÉSS"), wide("Ī*"), wide("文*ß")];
+            masks.push([&upper_name[..1], &[STAR], &upper_name[1..]].concat());
+            for mask in masks {
+                let keep = Filter::from_upper(&mask);
+                assert_eq!(keep.matches(&name), whole(&mask, &upper_name), "{mask:?} {name:?}");
+            }
+        }
+    }
+
+    /// FsRtlIsNameInExpression：固定后缀的首字和最后一个点都会影响前面的 DOS 通配符。
+    /// 对照不拆条件的整行，既测中段为空，也测后缀里的点不在开头、连续跳过和跨栈长条件。
+    #[test]
+    fn fixed_suffix_keeps_dos_boundaries() {
+        for middle in ["<", ">", ">>", "\"", "<>>", "<\"", "*>\"", "?>", "<<", "*->>>>", "*>*>"] {
+            for suffix in ["", ".", ".TxT", "文", "ß.é", "😀", "A..B", "A.B.", "-snapshot.txt"] {
+                let mask = upper(&wide(&format!("项{middle}{suffix}")));
+                let filter = Filter::from_upper(&mask);
+                for body in ["", ".", "..", "a", "a.", ".a", "a.b", "😀", "文-12", "A-1234"] {
+                    let name = wide(&format!("项{body}{suffix}"));
+                    assert_eq!(filter.matches(&name), whole(&mask, &name), "{middle} / {body} / {suffix}");
+                }
+            }
+        }
+        for len in [254, 255, 256, 257] {
+            let mask = wide(&format!("{}A.TXT", ">".repeat(len)));
+            let filter = Filter::from_upper(&mask);
+            // 紧跟着的是 A，不能把这里当作名字末尾跳过剩下的问号。
+            assert!(!filter.matches(&wide("a.txt")));
+            assert!(filter.matches(&wide(&format!("{}a.txt", "b".repeat(len)))));
+        }
+    }
+
+    /// ADR 0306：一次只大写一个 UTF-16 码元。多字展开、代理项和星号两头重叠都不能多吃或少吃。
+    #[test]
+    fn mask_edges_count_utf16_units() {
+        for (mask, name, expected) in [
+            ("ß*Σ", "ß文件ς", true),
+            ("*ß", "文件ss", false),
+            ("*ß", "文件ß", true),
+            ("a*a", "A", false),
+            ("ab*bc", "abc", false),
+            ("ab*bc", "abbc", true),
+            ("📁*é", "📁É", true),
+            ("?é", "📁É", false),
+            ("??é", "📁É", true),
+        ] {
+            let got = Cursor::default().ask(&ask(12, 4096, false, Some(mask), false), |_| Ok(vec![file(name, 0)]));
+            assert_eq!(got.is_ok(), expected, "{mask:?} / {name:?}");
+        }
+    }
+
+    /// FsRtlIsNameInExpression：连续 DOS_QM 在点前可以一起跳过。栈上和堆上的表都要比到最后一个字。
+    #[test]
+    fn long_masks_keep_their_last_unit() {
+        for len in [255, 256, 257, 4096] {
+            let mask = wide(&format!("{}.TXT", ">".repeat(len - 4)));
+            assert!(whole(&mask, &wide("a.txt")));
+            assert!(!whole(&mask, &wide("a.tx")));
+            assert!(!whole(&mask, &wide("a.txz")));
+        }
+    }
+
     /// 文档「FsRtlIsNameInExpression」：`<`（DOS_STAR）到名字里最后一个点为止，`>`（DOS_QM）一个字、碰到点或名字完了就跳过连着的这几个，
     /// `"`（DOS_DOT）是一个点或者名字后面的零个字。借来的 kernelbase 把 `*.*` 换成 `*"*`、`*.` 换成 `<`、`?` 换成 `>`
     /// （对接：Wine `dlls/kernelbase/file.c` 的 `fixup_mask`），所以 `dir *.*` 要列出没扩展名的文件和文件夹
     #[test]
     fn dos_wildcards_follow_the_documentation() {
-        let yes = |mask: &str, name: &str| wildcard(&wide(mask), &wide(name));
+        let yes = |mask: &str, name: &str| whole(&wide(mask), &wide(name));
         for name in ["A1.TXT", "NOEXT", "SUB", ".", ".."] {
             assert!(yes("*\"*", name), "*.* 是全部：{name}");
         }
@@ -531,10 +1089,10 @@ mod tests {
 
     #[test]
     fn masks_ignore_case_and_dots_come_first() {
-        assert!(wildcard(&upper(&wide("a?.TXT")), &upper(&wide("A1.txt"))));
-        assert!(wildcard(&wide("*.TXT"), &wide("B2.TXT")));
-        assert!(!wildcard(&wide("*.TXT"), &wide("B2.TX")));
-        assert!(wildcard(&wide("*1*"), &wide("A1.TXT")));
+        assert!(whole(&upper(&wide("a?.TXT")), &upper(&wide("A1.txt"))));
+        assert!(whole(&wide("*.TXT"), &wide("B2.TXT")));
+        assert!(!whole(&wide("*.TXT"), &wide("B2.TX")));
+        assert!(whole(&wide("*1*"), &wide("A1.TXT")));
         let mut cursor = Cursor::default();
         let mut entries = folder();
         entries.push(file("..", 0));

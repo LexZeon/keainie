@@ -30,12 +30,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const WM_NCXBUTTONUP: u32 = 0x00AC;
         const WM_SHOWWINDOW: u32 = 0x0018;
         let full = u64::from(hwnd);
-        let parent = self.windows.with(full, |w| if w.style & WS_CHILD != 0 { w.parent } else { 0 }).unwrap_or(0);
+        // 文档「WM_CONTEXTMENU」等要转交的才查父窗口。普通鼠标挪动不用再取窗口表。
+        let parent = || self.windows.with(full, |w| if w.style & WS_CHILD != 0 { w.parent } else { 0 }).unwrap_or(0);
         if goes_to_the_parent(message) {
+            let parent = parent();
             // 右键菜单带的是这个窗口自己，不管收到的是什么（`defproc_zero_007b`）
             let wparam = if message == WM_CONTEXTMENU { full } else { wparam };
             if parent != 0 {
                 let _ = self.send(parent, message, wparam, lparam);
+            } else if message == WM_CONTEXTMENU && lparam as u32 != u32::MAX {
+                // 文档「WM_CONTEXTMENU」：在标题栏上才弹窗口菜单，客户区照旧。
+                let (x, y) = self.inside_point(hwnd, (lparam as i16 as i32, (lparam >> 16) as i16 as i32));
+                let _units = base_nt::metrics::layout_at(self.window_scale(full));
+                if self.windows.with(full, |w| {
+                    w.style & WS_SYSMENU != 0 && y < w.client.top && hit_edges(w.style, w.ex_style, w.window, x, y) == 2
+                }) == Some(true)
+                {
+                    self.caption_menu(hwnd, lparam);
+                }
             }
             return 0;
         }
@@ -48,6 +60,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let _ = self.send(hwnd, WM_CONTEXTMENU, full, low_high(x + left, y + top));
                 }
             }
+            // 文档「WM_NCRBUTTONUP」「WM_CONTEXTMENU」：标题栏右键，程序可以接走菜单。
+            // Window/defproc_ncrbuttonup、ncrbuttonup_kid 的边框、滚动条都没有。
+            // 真 Windows captionmore.c 的 *_right：隐藏的标题栏不发 WM_CONTEXTMENU。
+            0x00A5 if wparam == 2 && self.visible(full) => {
+                let _ = self.send(hwnd, WM_CONTEXTMENU, full, lparam);
+            }
             WM_XBUTTONUP | WM_NCXBUTTONUP if matches!(wparam >> 16 & 0xffff, 1 | 2) => {
                 let _ = self.send(hwnd, WM_APPCOMMAND, full, app_command(wparam, message == WM_XBUTTONUP));
             }
@@ -56,36 +74,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 去掉的时候还没画的也不画了（`defproc_setredraw`）
             WM_SETREDRAW => {
                 let on = wparam as u32 != 0;
-                if !on {
-                    self.forget_updates(hwnd);
-                }
                 self.windows.with(full, |w| if on { w.style |= WS_VISIBLE } else { w.style &= !WS_VISIBLE });
-                self.sync_paint_tree(hwnd);
+                if on {
+                    self.sync_paint_tree(hwnd);
+                } else {
+                    self.forget_hidden_paint(hwnd);
+                }
             }
             // 答原来的；别的种类答 0（`defproc_icon_*`）。标题栏上的跟着换
             WM_SETICON => {
-                let old = self.windows.with(full, |w| match wparam {
-                    ICON_BIG => std::mem::replace(&mut w.kept.icon_big, lparam),
-                    ICON_SMALL => std::mem::replace(&mut w.kept.icon_small, lparam),
-                    _ => 0,
+                if !matches!(wparam, ICON_BIG | ICON_SMALL) {
+                    return 0;
+                }
+                let mut copy = if wparam == ICON_BIG { self.copy_small_icon(full, lparam) } else { 0 };
+                let old = self.windows.with(full, |w| {
+                    let kept = &mut w.kept;
+                    if wparam == ICON_BIG {
+                        std::mem::swap(&mut kept.icon_copy, &mut copy);
+                        std::mem::replace(&mut kept.icon_big, lparam)
+                    } else {
+                        std::mem::replace(&mut kept.icon_small, lparam)
+                    }
                 });
+                // 回调期间窗口也可能没了，这时收回刚做的那张。
+                self.drop_icon_copy(copy);
                 self.draw_frame_in(hwnd, || self.frame_part(hwnd, 1));
                 return old.unwrap_or(0) as i64;
             }
-            // ICON_SMALL2：没有小的时真 Windows 从大的另做一个小的（`defproc_icon_from_big`，句柄和大的不一样），这里就给大的
+            // Window/defproc_icon_small、defproc_icon_from_big：只有 SMALL2 才用缩图。
             WM_GETICON => {
-                let (big, small) = self.windows.with(full, |w| (w.kept.icon_big, w.kept.icon_small)).unwrap_or((0, 0));
-                return match wparam {
-                    ICON_BIG => big,
-                    ICON_SMALL => small,
-                    ICON_SMALL2 if small != 0 => small,
-                    ICON_SMALL2 => big,
-                    _ => 0,
-                } as i64;
+                return self
+                    .windows
+                    .with(full, |w| match wparam {
+                        ICON_BIG => w.kept.icon_big,
+                        ICON_SMALL => w.kept.icon_small,
+                        ICON_SMALL2 if w.kept.icon_small != 0 => w.kept.icon_small,
+                        ICON_SMALL2 => w.kept.icon_copy,
+                        _ => 0,
+                    })
+                    .unwrap_or(0) as i64;
             }
             // 存着，问的时候答（`defproc_hotkey`）；子窗口不能有（文档，`defproc_zero_0032`）；按了激活窗口的那一半还没做
             WM_SETHOTKEY => {
-                if parent != 0 {
+                if parent() != 0 {
                     return 0;
                 }
                 self.windows.with(full, |w| w.kept.hotkey = wparam as u32 & 0xffff);
@@ -103,6 +134,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             WM_CHANGEUISTATE if matches!(wparam & 0xffff, 1..=3) => {
+                let parent = parent();
                 if parent != 0 {
                     let _ = self.send(parent, message, wparam, lparam);
                 } else if let Some(update) =
@@ -190,7 +222,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return;
         };
-        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (x, y) = self.window_point(hwnd, pt);
         let mut info = [0u8; 40];
         let mut put = |at: usize, bytes: &[u8]| info[at..at + bytes.len()].copy_from_slice(bytes);
         put(0, &40u32.to_le_bytes());

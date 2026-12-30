@@ -14,6 +14,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+// B138。沿用系统调用的嵌套计时：回调再进来的调用算自己的，剩下的才是回调往返。
+// 单独编，免得改了 ADR 0297 的口径。用名字的斜线区分这些段和真正的系统调用。
+#[cfg(feature = "window-count")]
+pub(crate) static CALLBACK: std::sync::LazyLock<Counter> = std::sync::LazyLock::new(|| Counter::new("window/callback"));
+#[cfg(feature = "window-count")]
+pub(crate) static MAC: std::sync::LazyLock<Counter> = std::sync::LazyLock::new(|| Counter::new("window/mac"));
+#[cfg(feature = "window-count")]
+pub(crate) struct Scope<'a>(&'a Counter, Instant);
+
+#[cfg(feature = "window-count")]
+impl Counter {
+    pub(crate) fn scope(&self) -> Scope<'_> {
+        Scope(self, enter())
+    }
+}
+
+#[cfg(feature = "window-count")]
+impl Drop for Scope<'_> {
+    fn drop(&mut self) {
+        leave(self.0, self.1);
+    }
+}
+
 /// 一种系统调用的账
 pub struct Counter {
     name: String,
@@ -73,7 +96,10 @@ pub fn start(counters: Arc<Vec<Arc<Counter>>>) {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
             let mut block = format!("@ {}\n", start.elapsed().as_nanos());
-            for c in counters.iter() {
+            let all = counters.iter().map(Arc::as_ref);
+            #[cfg(feature = "window-count")]
+            let all = all.chain([&*CALLBACK, &*MAC]);
+            for c in all {
                 let calls = c.calls.load(Ordering::Relaxed);
                 if calls > 0 {
                     block.push_str(&format!("{}\t{}\t{}\n", c.name, calls, c.nanos.load(Ordering::Relaxed)));
@@ -92,6 +118,22 @@ pub fn start(counters: Arc<Vec<Arc<Counter>>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "window-count")]
+    #[test]
+    fn separate_callback_returns_to_the_callers_clock() {
+        let outside = Counter::new("outside");
+        let start = enter();
+        {
+            let _part = CALLBACK.scope();
+            let inside = enter();
+            leave(&Counter::new("inside"), inside);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        leave(&outside, start);
+        assert!(CALLBACK.nanos.load(Ordering::Relaxed) >= 10_000_000);
+        assert!(outside.nanos.load(Ordering::Relaxed) < 5_000_000);
+    }
 
     #[test]
     fn inner_calls_are_not_counted_twice() {

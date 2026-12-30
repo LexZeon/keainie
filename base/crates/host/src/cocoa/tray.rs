@@ -60,7 +60,7 @@ pub(crate) fn show(revision: u64, items: Vec<Item>) {
                     let status = make(bar, sel(runtime, c"statusItemWithLength:"), -2.);
                     let button = object(runtime, status, c"button");
                     if button.is_null() {
-                        eprintln!("底座：没能建菜单栏按钮");
+                        diagnostic!("底座：没能建菜单栏按钮");
                         continue;
                     }
                     object(runtime, status, c"retain");

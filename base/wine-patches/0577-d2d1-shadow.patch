@@ -1,0 +1,54 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：默认阴影沿用均衡模糊的透明度核
+
+依据：Learn「Shadow effect」、真 Windows d2dround2 与 d2ddraw。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -165,7 +165,7 @@
+ 
+ /* Learn「Gaussian blur effect」「Shadow effect」和 d2ddraw 的两种格式。
+  * 质量模式按三倍标准差。优化模式的软边不能由三倍标准差推出，只开放有实测
+- * 的参数。graph 的两个默认节点共扩 22、23 像素，不能拆作两个 11、12。 */
++ * 的参数。d2ddraw/graph 串联的右、下界还差一格，待测奇数坐标。 */
+ static HRESULT fx_blur_bounds(struct d2d_effect *e, D2D1_RECT_F *r)
+ {
+     BOOL shadow = e->kind == FX_Shadow;
+@@ -179,8 +179,8 @@
+         hi = ceilf(3*sigma);
+     }
+     else if (mode == 1 && shadow && sigma == 2) { lo = 5; hi = 6; }
+-    /* 真 Windows d2dprops 默认值、d2dround2/GaussianBlur/1：32×32 的边界是 -11 到 43。 */
+-    else if (!shadow && mode == 1 && sigma == 3) { lo = hi = 11; }
++    /* d2dround2 的 GaussianBlur/1、Shadow/1：两者单独画时边界都是 -11 到 43。 */
++    else if (mode == 1 && sigma == 3) { lo = hi = 11; }
+     else if (!shadow && sigma == 2.5f) { lo = mode ? 8 : 6; hi = lo+1; }
+     else return E_NOTIMPL;
+     *r = (D2D1_RECT_F){r->left-lo,r->top-lo,r->right+hi,r->bottom+hi};
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -395,7 +395,9 @@
+         case FX_DirectionalBlur:
+         case FX_Shadow: case FX_GaussianBlur:
+             radius = ceilf(3*fx_float(e,0));
+-            if (e->kind == FX_GaussianBlur && fx_uint(e,1)!=2) radius += 2;
++            /* d2dround2/Shadow/1：上游也要提供均衡核最外两圈。 */
++            if ((e->kind == FX_GaussianBlur && fx_uint(e,1)!=2) ||
++                    (e->kind == FX_Shadow && fx_uint(e,2)==1 && fx_float(e,0)==3)) radius += 2;
+             *r = fx_pad(out,radius,radius);
+             break;
+         default: break;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -269,7 +269,9 @@
+             balanced = !shadow && !hard && mode == 1 && sigma == 2.5f && s->unorm8;
+             /* 真 Windows d2dprops 默认值、d2dround2/GaussianBlur/1 和 print2d case 5。
+              * 用两种目标的样点拟合对称核，中心加两侧共 1。只用于实测的软边均衡模式。 */
+-            if (!shadow && !hard && mode == 1 && sigma == 3)
++            /* Learn「Shadow effect」、d2dround2/Shadow/1 和 d2ddraw/graph：
++             * 同一核滤 alpha，再按阴影颜色预乘。串联时仍分两次滤波。 */
++            if (!hard && mode == 1 && sigma == 3)
+             {
+                 static const float tap[] = {.1326f,.1166f,.1001f,.0817f,.0618f,.0341f,
+                         .0185f,.0104f,.0050f,.0023f,.0018f,.0014f};

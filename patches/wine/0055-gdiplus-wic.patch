@@ -1,0 +1,102 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus: 真彩图存成 GIF 时写入调色板和对应的索引
+
+依据 tools/nt-answers/wic.c 的 plus_encoder 和 Learn 的 WIC 像素格式说明（B154）。
+真彩图不能直接当作 GIF 的索引数据写出，像素索引要和调色板匹配。
+移自 base/wine-patches/0159-gdiplus-wic.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -4671,6 +4671,69 @@
+     }
+ }
+ 
++/* wic.c plus_encoder_GIF：无调色板的 RGB 图也写索引和颜色表。
++ * 三原色和 804020 → 662b00 与 FixedHalftone252 在线性空间取最近色一致。
++ * 各通道独立找最近一级，不改原图调色板。 */
++static float gif_linear(BYTE v)
++{
++    float f = v / 255.f;
++    return f <= .04045f ? f / 12.92f : powf((f + .055f) / 1.055f, 2.4f);
++}
++
++static void gif_levels(BYTE *map, const WICColor *colors, UINT step, UINT levels, UINT shift)
++{
++    UINT i, level = 0;
++    for (i = 0; i < 256; i++)
++    {
++        if (level + 1 < levels && 2 * gif_linear(i) >
++                gif_linear(colors[step * level] >> shift) + gif_linear(colors[step * (level + 1)] >> shift))
++            level++;
++        map[i] = step * level;
++    }
++}
++
++static HRESULT write_rgb_gif(IWICBitmapFrameEncode *frame, GpBitmap *bitmap, GpRect *rc)
++{
++    IWICImagingFactory *factory;
++    IWICPalette *palette;
++    BitmapData data;
++    WICColor colors[256];
++    BYTE r[256], g[256], b[256], *row;
++    UINT x, y, count;
++    HRESULT hr;
++
++    if (FAILED(hr = WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION, &factory))) return hr;
++    hr = IWICImagingFactory_CreatePalette(factory, &palette);
++    IWICImagingFactory_Release(factory);
++    if (FAILED(hr)) return hr;
++    hr = IWICPalette_InitializePredefined(palette, WICBitmapPaletteTypeFixedHalftone252, TRUE);
++    if (SUCCEEDED(hr)) hr = IWICPalette_GetColors(palette, 256, colors, &count);
++    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetPalette(frame, palette);
++    IWICPalette_Release(palette);
++    if (FAILED(hr)) return hr;
++    if (count != 253) return E_FAIL;
++    gif_levels(r, colors, 42, 6, 16);
++    gif_levels(g, colors, 6, 7, 8);
++    gif_levels(b, colors, 1, 6, 0);
++    if (rc->Width <= 0 || rc->Height <= 0 || (UINT)rc->Width > UINT_MAX / rc->Height)
++        return E_INVALIDARG;
++    if (!(row = malloc((UINT)rc->Width * rc->Height))) return E_OUTOFMEMORY;
++    if (GdipBitmapLockBits(bitmap, rc, ImageLockModeRead, PixelFormat32bppARGB, &data) == Ok)
++    {
++        for (y = 0; y < data.Height; y++)
++        {
++            const BYTE *p = (const BYTE *)data.Scan0 + (INT_PTR)y * data.Stride;
++            for (x = 0; x < data.Width; x++, p += 4)
++                row[y * data.Width + x] = p[3] ? r[p[2]] + g[p[1]] + b[p[0]] : count - 1;
++        }
++        GdipBitmapUnlockBits(bitmap, &data);
++        hr = IWICBitmapFrameEncode_WritePixels(frame, rc->Height, rc->Width, (UINT)rc->Width * rc->Height, row);
++    }
++    else hr = E_FAIL;
++    free(row);
++    return hr;
++}
++
+ static GpStatus encode_frame_wic(IWICBitmapEncoder *encoder, GpImage *image)
+ {
+     GpStatus stat;
+@@ -4768,7 +4831,9 @@
+         if (SUCCEEDED(hr) && IsIndexedPixelFormat(gdipformat) && image->palette)
+             hr = set_palette(frameencode, image->palette);
+ 
+-        if (SUCCEEDED(hr))
++        if (SUCCEEDED(hr) && !image->palette && IsEqualGUID(&container_format, &GUID_ContainerFormatGif))
++            hr = write_rgb_gif(frameencode, bitmap, &rc);
++        else if (SUCCEEDED(hr))
+         {
+             stat = GdipBitmapLockBits(bitmap, &rc, ImageLockModeRead, gdipformat,
+                 &lockeddata);
+@@ -5037,7 +5102,8 @@
+ static const BYTE gif_sig_mask[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+ 
+ static const WCHAR tiff_codecname[] = L"Built-in TIFF";
+-static const WCHAR tiff_extension[] = L"*.TIFF;*.TIF";
++/* wic.c plus_encoder_TIFF 的扩展名次序。 */
++static const WCHAR tiff_extension[] = L"*.TIF;*.TIFF";
+ static const WCHAR tiff_mimetype[] = L"image/tiff";
+ static const WCHAR tiff_format[] = L"TIFF";
+ static const BYTE tiff_sig_pattern[] = {0x49,0x49,42,0,0x4d,0x4d,0,42};

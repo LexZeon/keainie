@@ -6,14 +6,17 @@
 //! 分清「新的」和「本来就有的」：盯着的文件夹这一层，开始的时候列一遍名字（[`Watcher::has`]，只列名字，不看里面）；子文件夹里头的
 //! 不去走（可能很大，还会碰到 Mac 要问用户的地方），看建的时间在不在开始盯以后。复制、解压会把建的时间抄成以前的，
 //! 所以盘上给文件的号只增不减的，看号比开始盯那一刻的大不大（[`Watcher::numbered_from`]）；别的盘再看 Mac 说没说「建过」、
-//! 是不是底座自己刚建的（[`Watcher::made`]）。
+//! 是不是底座自己刚建的（[`Watcher::made`]）。硬链接的新名字沿用旧文件的号和时间，另记建成的名字和号（[`Watcher::linked`]）。
 //!
 //! 依据：上面的文档和 tools/nt-answers/w_watch.h 的题（题目名写在规则旁边）。
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::Status;
 use std::time::Duration;
+
+mod arrivals;
 
 /// 文档「ReadDirectoryChangesW」的 dwNotifyFilter
 pub const FILE_NAME: u32 = 0x1;
@@ -34,6 +37,8 @@ const MOST_GONE: usize = 64;
 const MOST_HALVES: usize = 4096;
 /// 开始的时候最多记这一层的这么多个名字，再多当没列过
 pub const MOST_LISTED: usize = 20_000;
+/// 共用队列上复查一次要列完这一层；大目录留给原流按变动的名字查。
+pub const MOST_RECHECKED: usize = 1024;
 /// Mac 说的「建过」会在后来的事上接着挂一会儿：量过，建好 5 秒以后改它还带着，20 秒以后就没有了。
 /// 开始盯了这么久，再听到的「建过」就不会是盯以前的
 pub const FLAGS_LAST: Duration = Duration::from_secs(20);
@@ -155,17 +160,148 @@ struct Known {
     fresh: bool,
 }
 
+impl Known {
+    /// Window/watch_write、watch_attributes_tree。和上回看到的比，记下这次的样子，答需不需要报修改。
+    fn update(&mut self, one: &Happened, now: Now, since: i128, filter: u32) -> bool {
+        let (written, described) = match self.looked {
+            Some(was) => {
+                let described = one.described && was.changed != now.changed;
+                ((was.size, was.written) != (now.size, now.written), described || was.mode != now.mode)
+            }
+            // 没看过以前的样子：信 Mac 说的，开始盯以前的事说晚了的不算
+            None if now.changed < since => (false, false),
+            // 底座刷盘以后照原样再设一次改的时间（host 的 `MacFile::flush`），Mac 只说属性改过。
+            // 说写过，改的时间却比开始盯还早：以前写的，这回只是改了名；写完又把时间设回去的，属性也说改过
+            None if now.written < since => (one.written && one.described, one.described),
+            None => (one.written || one.described && !one.folder, one.described),
+        };
+        let modified = written && filter & (SIZE | LAST_WRITE) != 0
+            || described && filter & (ATTRIBUTES | SECURITY) != 0
+            || self.retimed(one, now, since, filter);
+        self.id = now.id;
+        self.folder = one.folder;
+        self.looked = Some(now);
+        self.fresh &= !written;
+        modified
+    }
+
+    /// 本来就在的，建立时间、看过的时间改过没有，程序又要听（tools/nt-answers/firefox/watchtime.c 的 `creation_*`、`access_*`：
+    /// 别的时间、内容、属性改了不算）。没看过以前的样子的不知道改了哪一样，同属性一样信 Mac 说的，宁可多报
+    fn retimed(&self, one: &Happened, now: Now, since: i128, filter: u32) -> bool {
+        let (created, accessed) = match self.looked {
+            Some(was) => (was.created != now.created, was.accessed != now.accessed),
+            None => {
+                let told = one.described && now.changed >= since;
+                (told, told)
+            }
+        };
+        filter & CREATION != 0 && created || filter & LAST_ACCESS != 0 && accessed
+    }
+}
+
 fn known(id: u64, folder: bool, looked: Option<Now>) -> Known {
     Known { id, folder, looked, unsure: false, fresh: false }
 }
 
-/// 只差大小写的两个名字
+/// Window/watch_case。仍按整串转大写的结果比，碰到不同就停，不另存两份名字。
 fn differ_in_case(a: &[u16], b: &[u16]) -> bool {
-    a != b && String::from_utf16_lossy(a).to_uppercase() == String::from_utf16_lossy(b).to_uppercase()
+    fn upper(name: &[u16]) -> impl Iterator<Item = char> + '_ {
+        char::decode_utf16(name.iter().copied()).flat_map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER).to_uppercase())
+    }
+    a != b && upper(a).eq(upper(b))
 }
 
 /// 列出来的一个名字：名字、号、是不是文件夹
 pub type Listed = (Vec<u16>, u64, bool);
+
+/// Window/watch_replace、WD/save_over。宿主在这一层成功把普通文件改名盖到另一件上。
+/// 名单本身分不出改名、删除再建链接，只有两边都对上这次操作才能提前交付。
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub from: Vec<u16>,
+    to: Vec<u16>,
+    pub file: u64,
+    replaced: u64,
+}
+
+impl Saved {
+    pub fn new(from: Vec<u16>, to: Vec<u16>, file: u64, replaced: u64) -> Self {
+        Self { from, to, file, replaced }
+    }
+
+    /// WD/save_over、Window/watch_between。同一正名可以每次另取临时名。不同正名不能借用彼此的名字。
+    /// 上一稿的文件号可以是这次被盖掉的号，不能又当成新稿。
+    fn follows(&self, earlier: &[Self]) -> bool {
+        if earlier.len() >= MOST_GONE || self.from == self.to || self.file == self.replaced || self.file >> 63 != 0 {
+            return false;
+        }
+        let mut previous = None;
+        for old in earlier {
+            if self.file == old.file || self.file == old.replaced {
+                return false;
+            }
+            if self.to == old.to {
+                previous = Some(old.file);
+            } else if old.conflicts(self) || old.file == self.replaced || old.replaced == self.replaced {
+                return false;
+            }
+        }
+        previous.is_none_or(|file| self.replaced == file)
+    }
+
+    fn conflicts(&self, other: &Self) -> bool {
+        self.from == other.from || self.from == other.to || self.to == other.from || self.to == other.to
+    }
+}
+
+/// Window/watch_create、watch_between。记录本次复查前同层独占新建的名字、文件号，
+/// 以及建成前已完成几次覆盖。文件号只认身份，不能拿它或改名顺序排新增。
+#[derive(Default)]
+pub struct Drafts(Vec<(Vec<u16>, u64, usize)>);
+
+impl Drafts {
+    pub fn record(&mut self, name: Vec<u16>, file: u64, after: usize) {
+        if self.0.len() < MOST_GONE {
+            self.0.push((name, file, after));
+        }
+    }
+
+    pub fn includes(&self, name: &[u16], file: u64) -> bool {
+        self.0.iter().any(|(draft, id, _)| *id == file && draft == name)
+    }
+
+    /// WD/save_over。要把新增提到别稿的改名前，夹在其间的每份新稿都得知道先后。
+    /// 名单已见过的只略过第一次，临时名再用时必须先改走前稿。
+    fn additions<'a>(&self, watcher: &Watcher, saves: &'a [Saved]) -> Option<Vec<(usize, &'a Saved)>> {
+        // 每稿都在上一次覆盖后才新建时，仍交给 moved 在改名前补新增。
+        let crosses = self.0.iter().any(|(name, file, after)| {
+            saves.iter().skip(after.saturating_add(1)).any(|s| s.file == *file && s.from == *name)
+        });
+        if !crosses {
+            return Some(Vec::new());
+        }
+        let unseen = |s: &Saved| watcher.known.get(&s.from).is_none_or(|old| old.id != s.file);
+        let mut additions = Vec::new();
+        let mut seen = HashSet::new();
+        for (name, file, after) in &self.0 {
+            let i = saves.iter().position(|s| s.file == *file && s.from == *name)?;
+            if !seen.insert(*file)
+                || *after > i
+                || saves[*after..i].iter().any(|s| s.from == *name)
+                || additions.last().is_some_and(|(step, _)| step > after)
+            {
+                return None;
+            }
+            if unseen(&saves[i]) {
+                additions.push((*after, &saves[i]));
+            }
+        }
+        if saves.iter().any(|s| unseen(s) && !seen.contains(&s.file)) {
+            return None;
+        }
+        Some(additions)
+    }
+}
 
 /// 名字在哪个文件夹里，和最后一段之前的部分
 fn folder_of(name: &[u16]) -> &[u16] {
@@ -175,6 +311,16 @@ fn folder_of(name: &[u16]) -> &[u16] {
 /// `name` 在文件夹 `folder` 里头，隔几层都算
 fn is_inside(name: &[u16], folder: &[u16]) -> bool {
     name.strip_prefix(folder).is_some_and(|rest| rest.first() == Some(&u16::from(b'\\')))
+}
+
+/// Window/watch_rename、watch_between。名单先报过同一个文件的几次改名，
+/// 原流才从第一个名字说起。只留一串不重复的名字，最多留到刚走的名字还能查到的数量。
+#[derive(Debug)]
+struct EarlyRenames {
+    /// WD/save_over。原流还没确认的连续覆盖次数。普通改名是 0。
+    saves: usize,
+    file: u64,
+    names: VecDeque<Vec<u16>>,
 }
 
 /// 一次盯：头一回要时给的条件一直用到句柄关掉（文档「ReadDirectoryChangesW」）
@@ -190,23 +336,36 @@ pub struct Watcher {
     most: usize,
     /// 照名字排着：一个文件夹里头的挨在一起（[`Watcher::inside`]）
     known: BTreeMap<Vec<u16>, Known>,
+    /// 起始时借打开的句柄补看了多少个原件。沿用单次复查的上限。
+    opened_count: usize,
+    /// Window/watch_delete_tree。程序列目录时顺带见到的，不能用掉为删除而打开的名额。
+    scanned_count: usize,
+    /// Window/watch_delete_tree。只读打开和按名查属性另外计数。同一单名原件不必再向盘问名字。
+    looked_up: HashSet<u64>,
     /// 这一层开始的时候有什么都在 `known` 里：不在的就是新来的
     listed: bool,
-    /// 底座自己在子文件夹里刚建的，还没听 Mac 说到
-    made: HashSet<Vec<u16>>,
+    /// Window/watch_between。各正名单独等确认，普通改名仍只跟一串。
+    early: Vec<EarlyRenames>,
+    /// WD/save_over。已报过、又确实被下一稿覆盖的文件。只认那两个名字，沿用 gone 的上限。
+    retired: VecDeque<EarlyRenames>,
+    /// 底座自己在子文件夹里刚建的，还没听 Mac 说到。硬链接还要对上文件号
+    made: HashMap<Vec<u16>, Option<u64>>,
     /// 刚说过没了的（走了的）：哪个名字上的哪个文件。Mac 同一件会再说一遍（本机量过），不说两次
     gone: VecDeque<(Vec<u16>, u64)>,
     /// 跟着文件夹走了的，开始盯以后才建的：哪个文件，原来在哪个文件夹里头、里头的哪儿。文件夹回来了，说到它不算新来的
     away: HashMap<u64, (u64, Vec<u16>)>,
     /// 改名走了、新名字还没说到的（[`Happened::around`]）
     halves: Vec<Happened>,
+    /// Window/watch_rename。反过来，先听到新名、还在等旧名的。
+    arrivals: Vec<arrivals::Arrival>,
     /// 说完一批，记着的在不在和刚才看的不一样的名字，和等过一回收拾没有（[`Watcher::tidy`]）
     doubts: HashMap<Vec<u16>, (Happened, bool)>,
     /// 开始盯过了 [`FLAGS_LAST`]
     settled: bool,
-    changes: Vec<(Action, Vec<u16>)>,
-    /// 攒的那些写出来几个字节
-    bytes: usize,
+    /// FILE_NOTIFY_INFORMATION 串。下一条来了才补齐上一条的尾巴。
+    changes: Vec<u8>,
+    /// 末条的起点，交给程序时把这里的 NextEntryOffset 清零
+    last: usize,
     lost: bool,
 }
 
@@ -231,15 +390,21 @@ impl Watcher {
             first: None,
             most,
             known: BTreeMap::new(),
+            opened_count: 0,
+            scanned_count: 0,
+            looked_up: HashSet::new(),
             listed: false,
-            made: HashSet::new(),
+            early: Vec::new(),
+            retired: VecDeque::new(),
+            made: HashMap::new(),
             gone: VecDeque::new(),
             away: HashMap::new(),
             halves: Vec::new(),
+            arrivals: Vec::new(),
             doubts: HashMap::new(),
             settled: false,
             changes: Vec::new(),
-            bytes: 0,
+            last: 0,
             lost: false,
         }
     }
@@ -270,32 +435,529 @@ impl Watcher {
         gone
     }
 
+    /// Window/watch_write_names_only、watch_inside。只看这一层的名字，且起初列全、
+    /// 文件号能认出原件的盘才补报。子目录、写入和时间都不能靠这一层的名单判断。
+    pub fn can_check_names(&self) -> bool {
+        !self.subtree
+            && self.filter != 0
+            && self.filter & !(FILE_NAME | DIR_NAME) == 0
+            && self.listed
+            && self.first.is_some()
+            && self.early.iter().all(|early| early.names.len() <= MOST_GONE)
+            && self.known.len() <= MOST_RECHECKED
+    }
+
+    /// 原流还欠名单报过的改名。旧事到达时不能撤掉下一次改名的 vnode 提示。
+    pub fn waiting_for_rename(&self) -> bool {
+        !self.early.is_empty()
+    }
+
+    /// Window/watch_between、WD/save_over。换临时名时要有新建次序的凭据，
+    /// 或者名单已经见过这份稿，不用再补新增。
+    pub fn can_queue_save(&self, earlier: &[Saved], save: &Saved, creation_known: bool) -> bool {
+        if !save.follows(earlier) {
+            return false;
+        }
+        if !creation_known
+            && earlier.last().is_some_and(|old| old.from != save.from)
+            && !self.known.get(&save.from).is_some_and(|old| old.id == save.file && !old.folder)
+        {
+            return false;
+        }
+        earlier.iter().any(|old| old.to == save.to)
+            || self.known.get(&save.to).is_some_and(|old| old.id == save.replaced && !old.folder)
+    }
+
+    /// Window/watch_replace、watch_write_names_only。已经收到的改名不能再报；
+    /// 唯一可消解的疑点是见过临时稿建成，去看时已经改名。
+    pub fn can_check_saves(&self, saves: &[Saved]) -> bool {
+        !saves.is_empty()
+            && self.can_check_names()
+            && self.names(false)
+            && self.halves.is_empty()
+            && !self.lost
+            && self.early.iter().map(|early| early.saves).sum::<usize>() + saves.len() <= MOST_GONE
+            && self.doubts.len() <= saves.len()
+            && self.doubts.iter().all(|(name, (one, _))| {
+                one.created
+                    && one.now.is_none()
+                    && !one.renamed
+                    && !one.removed
+                    && saves.iter().any(|save| save.from == *name && Some(save.file) == one.file)
+            })
+    }
+
+    /// WD/save_over、Window/watch_between。先核每次改名的前身，再核整层末稿。
+    /// 名单只能证实结果，次序来自宿主交来的成功操作。任一件存疑，整批等原流。
+    fn matches_saves(&self, saves: &[Saved], names: &[Listed]) -> bool {
+        let mut last = HashMap::new();
+        let mut drafts = HashSet::new();
+        let mut ids = HashSet::new();
+        let mut known_drafts = 0;
+        for (i, save) in saves.iter().enumerate() {
+            let Saved { from, to, file, replaced } = save;
+            if !save.follows(&saves[..i]) || !self.covers(from) || !self.covers(to) {
+                return false;
+            }
+            // WD/save_over。旧号换了临时名，原流里的正名仍会撞号。这次等原流确认。
+            if self.retired.iter().any(|old| old.file == *file) {
+                return false;
+            }
+            ids.insert(*file);
+            ids.insert(*replaced);
+            let first = last.insert(to, *file).is_none();
+            if first && !self.known.get(to).is_some_and(|old| !old.folder && old.id == *replaced) {
+                return false;
+            }
+            // WD/save_over。各稿都要避开别件尚未确认的名字和文件号。
+            // 接上上一批的末稿时，第一步须盖掉它，以后各步已由 follows 逐一核过。
+            for early in &self.early {
+                if early.saves == 0 || early.file == *file {
+                    return false;
+                }
+                if early.names.back() == Some(to) {
+                    if first && early.file != *replaced {
+                        return false;
+                    }
+                } else if early.file == *replaced || early.names.contains(from) || early.names.contains(to) {
+                    return false;
+                }
+            }
+            // Window/watch_between。正名第一次出现和临时名第一次出现不一定是同一步。
+            // 名单里的临时名只消耗一次，再用这个名字须核对新号。
+            if drafts.insert(from) {
+                if let Some(old) = self.known.get(from) {
+                    if old.folder || old.id != *file {
+                        return false;
+                    }
+                    known_drafts += 1;
+                    continue;
+                }
+            }
+            if self.first.is_none_or(|start| *file <= start)
+                || self.gone.iter().any(|(name, id)| name == from && id == file)
+            {
+                return false;
+            }
+        }
+        if names.len() + known_drafts != self.known.len() {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        for (name, id, folder) in names {
+            if !seen.insert(name) || drafts.contains(name) {
+                return false;
+            }
+            if let Some(end) = last.remove(name) {
+                if *id != end || *folder {
+                    return false;
+                }
+            } else if ids.contains(id)
+                || !self.known.get(name).is_some_and(|old| (old.id, old.folder) == (*id, *folder))
+            {
+                return false;
+            }
+        }
+        last.is_empty()
+    }
+
+    /// Window/watch_replace、WD/save_over。临时稿还没报过就先报新增，再删旧稿、报改名。
+    pub fn check_saves(&mut self, saves: &[Saved], names: &[Listed]) {
+        self.check_prepared(saves, names, &Drafts::default());
+    }
+
+    /// Window/watch_between、watch_replace。新增和覆盖各按成功操作的次序交，核不全就一条也不交。
+    pub fn check_prepared(&mut self, saves: &[Saved], names: &[Listed], drafts: &Drafts) {
+        if !self.can_check_saves(saves) || !self.matches_saves(saves, names) {
+            return;
+        }
+        let Some(additions) = drafts.additions(self, saves) else { return };
+        let mut additions = additions.into_iter().peekable();
+        // Window/watch_room_1。中途溢出会清空待确认的改名，仍要把后续中间稿记全，
+        // 否则取走重扫通知后，迟到的旧稿会再次占住正名。
+        let mut waiting = std::mem::take(&mut self.early);
+        for (i, Saved { from, to, file, replaced }) in saves.iter().enumerate() {
+            while let Some((_, draft)) = additions.next_if(|(step, _)| *step == i) {
+                self.push(Action::Added, &draft.from);
+                self.remember(&draft.from, Known { fresh: true, ..known(draft.file, false, None) });
+            }
+            self.doubts.remove(from);
+            let mut count = 1;
+            if let Some(index) = waiting.iter().position(|early| early.file == *replaced) {
+                // WD/save_over。迟到的改名从上一稿自己的临时名出发，不能套用这一稿的名字。
+                let previous = waiting.swap_remove(index);
+                count += previous.saves;
+                if self.retired.len() == MOST_GONE {
+                    self.retired.pop_front();
+                }
+                self.retired.push_back(previous);
+            }
+            // Window/watch_room_1。写不下就交重扫，仍把名单推进到末稿。
+            let left = Happened {
+                name: from.clone(),
+                file: Some(*file),
+                created: !self.known.contains_key(from),
+                ..Default::default()
+            };
+            let came = Happened { name: to.clone(), file: Some(*file), ..Default::default() };
+            self.moved(&left, &came, *file, None);
+            waiting.push(EarlyRenames { saves: count, file: *file, names: VecDeque::from([from.clone(), to.clone()]) });
+        }
+        if !self.lost {
+            self.early = waiting;
+        }
+    }
+
+    /// Window/watch_create、watch_delete、watch_rename、watch_case。事件流迟到时再列一次，
+    /// 只认单个名字进出或同一文件的一对改名。没有改名凭据的替换和多步操作等原流说。
+    /// 和原流共用 known、gone，后来收到同一件时不再报。
+    pub fn check_names(&mut self, names: Vec<Listed>) {
+        if !self.can_check_names() || self.has_doubts() || self.lost || self.known.len().abs_diff(names.len()) > 1 {
+            return;
+        }
+        let mut came = None;
+        let mut seen = HashSet::new();
+        for (name, id, folder) in &names {
+            if !seen.insert(name) || !self.covers(name) {
+                return;
+            }
+            match self.known.get(name) {
+                Some(old) if (old.id, old.folder) == (*id, *folder) => {}
+                None if came.is_none() => came = Some((name, *id, *folder)),
+                _ => return,
+            }
+        }
+        let mut missing = self.known.iter().filter(|(name, _)| !seen.contains(*name));
+        let left = missing.next().map(|(name, old)| Happened {
+            name: name.clone(),
+            file: Some(old.id),
+            folder: old.folder,
+            ..Default::default()
+        });
+        if missing.next().is_some() {
+            return;
+        }
+        match (left, came) {
+            (None, Some((name, id, folder))) if self.early.is_empty() => {
+                self.remember(name, known(id, folder, None));
+                if self.names(folder) {
+                    self.push(Action::Added, name);
+                }
+            }
+            (Some(old), None) if self.early.is_empty() => self.unpaired(&Happened { removed: true, ..old }),
+            (Some(old), Some((name, id, folder))) if old.file == Some(id) && old.folder == folder => {
+                // 留在原地的其他硬链接名也有这个号，光看号配不准。
+                if names.iter().filter(|(_, file, _)| *file == id).count() != 1 {
+                    return;
+                }
+                // 只续上一次的新名字。折回旧名、另一个文件和同时进出几件都等原流定序。
+                let new = Happened { name: name.clone(), file: Some(id), folder, ..Default::default() };
+                match self.early.as_mut_slice() {
+                    [] => self.early.push(EarlyRenames {
+                        saves: 0,
+                        file: id,
+                        names: VecDeque::from([old.name.clone(), name.clone()]),
+                    }),
+                    [early]
+                        if early.file == id && early.names.back() == Some(&old.name) && !early.names.contains(name) =>
+                    {
+                        early.saves = 0;
+                        early.names.push_back(name.clone());
+                    }
+                    _ => return,
+                }
+                // 缓冲不足时 moved 里的 lose 会一并清掉这串名字。
+                self.moved(&old, &new, id, None);
+            }
+            _ => {}
+        }
+    }
+
     /// 这个盘给文件的号只增不减，开始盯那一刻给到 `id`：比它大的都是后来建的
     pub fn numbered_from(&mut self, id: u64) {
         self.first = Some(id);
     }
 
+    /// Window/watch_delete_tree、watch_move_tree。只查还没见过的旧号，不能抢掉新建通知，
+    /// 也不能用打开或列目录时的大小和时间盖掉尚未交付的写入。
+    fn learning(&self) -> bool {
+        self.subtree && self.names(false) && !self.lost && !self.settled && self.first.is_some()
+    }
+
+    fn old_number(&self, id: u64) -> bool {
+        self.first.is_some_and(|first| id != 0 && id >> 63 == 0 && id <= first)
+    }
+
+    fn can_be_original(&self, name: &[u16], id: u64) -> bool {
+        self.old_number(id)
+            && !folder_of(name).is_empty()
+            && !self.made.contains_key(name)
+            && !self.gone.iter().any(|(gone, _)| gone == name)
+            && !self.doubts.contains_key(name)
+    }
+
+    pub fn needs_original(&self, name: &[u16], id: u64) -> bool {
+        self.learning()
+            && self.opened_count < MOST_RECHECKED
+            && self.known.len() < MOST_KNOWN
+            && !self.known.contains_key(name)
+            && self.can_be_original(name, id)
+    }
+
+    fn predates_watch(&self, now: Now) -> bool {
+        now.links == 1 && now.changed > 0 && now.changed < self.since
+    }
+
+    /// Window/watch_delete_tree、watch_rename。子目录不预先列。开始盯以后，底座为改名或删除
+    /// 打开了老文件，且状态从起始前就没变过，才当作在原处见过它。打开本身不报。
+    pub fn opened(&mut self, name: Vec<u16>, now: Now) {
+        if self.predates_watch(now) && self.needs_original(&name, now.id) {
+            self.known.insert(name, known(now.id, false, Some(now)));
+            self.opened_count += 1;
+        }
+    }
+
+    /// Window/watch_stale、watch_rename。按名查得很勤，先用文件号和改动时间筛一遍。
+    /// 名单还要装得下列目录和带删除权打开的两批原件，才接新的查名。
+    pub fn needs_lookup(&self, id: u64, changed: i128) -> bool {
+        self.learning()
+            && self.old_number(id)
+            && changed > 0
+            && changed < self.since
+            && self.known.len() < MOST_HALVES - 2 * MOST_RECHECKED
+            && self.looked_up.len() < MOST_RECHECKED
+            && !self.looked_up.contains(&id)
+    }
+
+    /// Window/watch_delete_tree、watch_move_tree。查到路径后再核一次，不能盖掉期间到的消息。
+    pub fn saw_lookup(&mut self, name: Vec<u16>, now: Now) {
+        if now.links != 1 || !self.needs_lookup(now.id, now.changed) || !self.can_be_original(&name, now.id) {
+            return;
+        }
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.known.entry(name) {
+            slot.insert(known(now.id, false, Some(now)));
+            self.looked_up.insert(now.id);
+        }
+    }
+
+    /// Window/watch_rename。新名先到时要在名单里找原件，给带删除权的打开留出一批位置。
+    pub fn can_learn_from_listing(&self) -> bool {
+        self.learning() && self.scanned_count < MOST_RECHECKED && self.known.len() < MOST_HALVES - MOST_RECHECKED
+    }
+
+    /// Window/watch_stale、watch_delete_tree。只记程序实际查到的老文件，不能把未命中的当作不存在。
+    pub fn saw_listed_file(&mut self, name: &[u16], now: Now) {
+        if !self.can_learn_from_listing() || !self.predates_watch(now) || !self.can_be_original(name, now.id) {
+            return;
+        }
+        // 一次可能有上千项，查到空位就在原处记，不按同一个名字走两遍树。
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.known.entry(name.to_vec()) {
+            slot.insert(known(now.id, false, Some(now)));
+            self.scanned_count += 1;
+        }
+    }
+
     /// 底座自己刚建了这个名字：在没列过的地方，Mac 说到它时知道是新的
     pub fn made(&mut self, name: Vec<u16>) {
         if self.covers(&name) && !self.surely_new(&name) {
-            if self.made.len() >= MOST_KNOWN {
-                self.made.clear();
+            self.note_made(name, None);
+        }
+    }
+
+    /// 文档「CreateHardLinkW」「ReadDirectoryChangesW」：给已有文件加的是新名字。等 Mac 按次序说到它，
+    /// 不把源名也报成新来的。Mac 抢先说过、当时认不准的，现在补上。答是不是有新通知要交。
+    pub fn linked(&mut self, name: Vec<u16>, id: u64) -> bool {
+        if !self.names(false) || !self.covers(&name) || self.surely_new(&name) {
+            return false;
+        }
+        if let Some(seen) = self.known.get_mut(&name).filter(|seen| seen.id == id) {
+            if !seen.unsure {
+                return false;
             }
-            self.made.insert(name);
+            seen.unsure = false;
+            self.push(Action::Added, &name);
+            return true;
+        }
+        self.note_made(name, Some(id));
+        false
+    }
+
+    fn note_made(&mut self, name: Vec<u16>, link: Option<u64>) {
+        if self.made.len() >= MOST_KNOWN {
+            self.made.clear();
+        }
+        self.made.insert(name, link);
+    }
+
+    /// 同名旧文件的消息不能用掉新链接的记号。
+    fn made_here(&self, name: &[u16], file: Option<u64>) -> bool {
+        self.made.get(name).is_some_and(|link| link.is_none() || *link == file)
+    }
+
+    fn linked_here(&self, name: &[u16], id: u64) -> bool {
+        self.made.get(name) == Some(&Some(id))
+    }
+
+    fn forget_made(&mut self, name: &[u16], file: Option<u64>) {
+        if self.made_here(name, file) {
+            self.made.remove(name);
         }
     }
 
     /// 开始盯过了 [`FLAGS_LAST`]
     pub fn settle(&mut self) {
         self.settled = true;
+        if !self.looked_up.is_empty() {
+            self.looked_up = HashSet::new();
+        }
     }
 
-    /// Mac 说的一件，编号比开始盯时放的记号还小：看盘上，看得出是开始以后的，答该怎么说；看不出才信编号，答 None。
+    /// Window/watch_rename、watch_move_tree、watch_case_names。起始记号编号偏大时，
+    /// 只放回能对上原件的一对改名。按文件号记住旧处的大小和写入时间，免得再报旧的写入。
+    fn marked_moves(&self, held: &[(u64, Happened)], cut: u64) -> HashMap<u64, (u64, i128)> {
+        #[derive(Default)]
+        struct Ends<'a> {
+            from: Option<&'a Happened>,
+            to: Option<&'a Happened>,
+            uncertain: bool,
+        }
+        impl Ends<'_> {
+            fn original(self, seen: &HashMap<&[u16], Option<(Now, bool)>>, since: i128) -> Option<Now> {
+                let old = self.from.filter(|_| !self.uncertain)?;
+                let (was, folder) = (*seen.get(&old.name[..])?)?;
+                if old.file != Some(was.id) || old.folder != folder || !folder && was.links != 1 {
+                    return None;
+                }
+                // 只有旧名时先由宿主核对原件仍在树里，再沿用等另一头的期限。
+                let Some(new) = self.to else { return old.around.then_some(was) };
+                let now = new.now?;
+                (new.name != old.name
+                    && new.folder == folder
+                    && now.id == was.id
+                    && (folder || now.links == 1)
+                    && now.changed >= since.max(was.changed))
+                .then_some(was)
+            }
+        }
+        let mut moves = HashMap::new();
+        let mut keep = HashMap::new();
+        if !self.subtree {
+            return keep;
+        }
+        for (id, one) in held {
+            if *id <= cut && one.renamed && !one.passing() {
+                if let Some(file) = one.file.filter(|&file| file != 0) {
+                    moves.insert(file, Ends::default());
+                    if moves.len() > MOST_HALVES {
+                        return keep;
+                    }
+                }
+            }
+        }
+        if moves.is_empty() {
+            return keep;
+        }
+        // 上一批留下的旧名也算。只认一头空了，另一头查到了同号同类的原件。多次改名不猜次序。
+        let events = self.halves.iter().chain(held.iter().map(|(_, one)| one));
+        for one in events.clone().filter(|one| one.renamed) {
+            let Some(ends) = one.file.and_then(|file| moves.get_mut(&file)) else { continue };
+            if one.leaves() && one.now.is_none() && !folder_of(&one.name).is_empty() {
+                ends.uncertain |= ends.from.replace(one).is_some();
+            } else if !one.removed && !one.left() {
+                ends.uncertain |= ends.to.replace(one).is_some();
+            } else {
+                ends.uncertain = true;
+            }
+        }
+        // 只记这些旧名。等记号时攒下的现状也算，但必须在两头中先到的那条以前看到。
+        let mut seen = HashMap::new();
+        for old in moves.values().filter(|ends| !ends.uncertain).filter_map(|ends| ends.from) {
+            let prior = self.known.get(&old.name).and_then(|k| k.looked.map(|now| (now, k.folder)));
+            seen.insert(&old.name[..], prior);
+        }
+        for one in events {
+            let pair = one.file.filter(|_| one.renamed).and_then(|id| moves.remove(&id));
+            if let Some(was) = pair.and_then(|ends| ends.original(&seen, self.since)) {
+                keep.insert(was.id, (was.size, was.written));
+            }
+            if let Some(last) = seen.get_mut(&one.name[..]) {
+                if let Some(now) = one.now {
+                    *last = Some((now, one.folder));
+                } else if (one.removed || one.renamed) && last.is_some_and(|(now, _)| Some(now.id) == one.file) {
+                    *last = None;
+                }
+            }
+        }
+        keep
+    }
+
+    /// Window/watch_write_tree、watch_delete_tree。等起始记号时攒下的也按听到的次序看。
+    /// 子目录没有起始名单，但盯上后见过原件，再听到同名同号的删除，就知道它是在盯着时没的。
+    /// 只给编号颠倒的删除记上次看到了谁，不遍历子目录。改名先核对两头，临时号和已经换人的留给原来的判断。
+    pub fn after_mark(&self, held: Vec<(u64, Happened)>, cut: u64) -> Vec<Happened> {
+        if held.iter().all(|(id, _)| *id > cut) {
+            return held.into_iter().map(|(_, one)| one).collect();
+        }
+        let moves = self.marked_moves(&held, cut);
+        let candidate = |id: u64, one: &Happened| {
+            id <= cut
+                && one.removed
+                && !one.renamed
+                && one.now.is_none()
+                && one.file.is_some_and(|file| file != 0)
+                && !one.passing()
+                && !folder_of(&one.name).is_empty()
+        };
+        let mut seen = HashMap::new();
+        if self.subtree {
+            for (id, one) in &held {
+                if seen.len() == MOST_KNOWN {
+                    break;
+                }
+                if candidate(*id, one) {
+                    let before = self.known.get(&one.name).and_then(|k| k.looked.map(|now| (now.id, k.folder)));
+                    seen.insert(one.name.clone(), before);
+                }
+            }
+        }
+        let after = |(id, mut one): (u64, Happened)| {
+            if let Some(last) = seen.get_mut(&one.name) {
+                if let Some(now) = one.now {
+                    *last = Some((now.id, one.folder));
+                } else if (one.removed || one.renamed)
+                    && last.is_some()
+                    && *last == one.file.map(|file| (file, one.folder))
+                {
+                    // 同名旧号迟到，不能用掉现有的记录。对上号也只能证明删除，不能拿旧标志再报一次新增。
+                    *last = None;
+                    if candidate(id, &one) {
+                        one.created &= self.is_later(&one) || self.made_here(&one.name, one.file);
+                        return Some(one);
+                    }
+                }
+            }
+            if let Some(was) = one.file.filter(|_| one.renamed).and_then(|file| moves.get(&file)) {
+                // Window/watch_move_tree。原流可能还带着上一次写入、创建的标志。
+                if let Some(now) = one.now {
+                    one.written &= (now.size, now.written) != *was;
+                    one.created = false;
+                }
+                Some(one)
+            } else if id > cut {
+                Some(one)
+            } else {
+                self.after_all(&one)
+            }
+        };
+        held.into_iter().filter_map(after).collect()
+    }
+
+    /// Mac 说的一件，编号不比开始盯时放的记号大：看盘上，看得出是开始以后的，答该怎么说；看不出才信编号，答 None。
     /// 编号不一定照先后：忙的时候先放记号、马上写一个文件，四万六千对里反过来二十二对，差着几十到一千多号（本机量过）。
-    /// 看不出的只有子文件夹里本来就有的文件删了、改了名：没有名单，猜的话会把开始以前删的也说出来
+    /// 子目录没见过的旧名不猜，免得把开始以前删的也说出来。
     pub fn after_all(&self, one: &Happened) -> Option<Happened> {
-        // 开始以后才建的文件
-        if self.is_later(one) {
+        // 开始以后才建的文件或硬链接名
+        if self.is_later(one) || one.file.is_some_and(|id| self.linked_here(&one.name, id)) {
             return Some(one.clone());
         }
         let listed = self.surely_new(&one.name).then(|| self.known.get(&one.name).map(|known| known.id));
@@ -341,19 +1003,37 @@ impl Watcher {
         if self.lost {
             return;
         }
-        self.bytes += record_size(name);
-        if self.bytes > self.most {
+        // Server 2025 Window/watch_between、watch_pending：记录按 DWORD 排，末条只交到名字末尾。
+        // 和原来一样，存下和取出时都按补齐后的长度判满。只给实际收到的记录扩容。
+        let start = self.changes.len().next_multiple_of(4);
+        let size = record_size(name);
+        if size > self.most.saturating_sub(start) {
             self.lose();
             return;
         }
-        self.changes.push((action, name.to_vec()));
+        let end = start + size;
+        let capacity = self.changes.capacity();
+        if end > capacity {
+            let target = (capacity * 2).max(end).min(self.most);
+            if self.changes.try_reserve_exact(target - self.changes.len()).is_err() {
+                self.lose();
+                return;
+            }
+        }
+        self.changes.resize(start, 0);
+        self.last = start;
+        for word in [size as u32, action as u32, (name.len() * 2) as u32] {
+            self.changes.extend_from_slice(&word.to_le_bytes());
+        }
+        self.changes.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
     }
 
     /// 变得太多、Mac 那边说漏了：以前攒的也不要了，程序自己从头看（[`Status::NOTIFY_ENUM_DIR`]）
     pub fn lose(&mut self) {
         self.lost = true;
-        self.changes.clear();
-        self.bytes = 0;
+        self.early.clear();
+        self.arrivals.clear();
+        self.changes = Vec::new();
     }
 
     /// 名字出现、没了、改名，程序要不要听
@@ -363,38 +1043,84 @@ impl Watcher {
 
     /// Mac 说的一批，照先后
     pub fn saw(&mut self, batch: &[Happened]) {
-        // 上一批留下的一头排在前面
+        // WD/save_over、Window/watch_between。补报后又被覆盖的中间稿，原流可能只剩
+        // 临时名、正名其中一头。配对前剔除，免得旧号重新占住正名。看见原件仍在则交原规则。
+        let retired = |one: &Happened| {
+            let Some(id) = one.file else { return false };
+            !one.folder
+                && one.now.is_none_or(|now| now.id != id)
+                && self.retired.iter().any(|old| old.file == id && old.names.contains(&one.name))
+        };
+        let filtered;
+        let batch = if !self.retired.is_empty() && batch.iter().any(retired) {
+            filtered = batch.iter().filter(|one| !retired(one)).cloned().collect::<Vec<_>>();
+            &filtered[..]
+        } else {
+            batch
+        };
+        // 真机 Window/watch_rename 和 watch_write。没有改名也没有等另一头的，直接用原来那批，
+        // 不复制名字、不按文件号配对。有上批留下的一头时，普通写入也可能改变同一文件最后一件事。
+        if !self.halves.is_empty() || batch.iter().any(|one| one.renamed) {
+            self.saw_renames(batch);
+        } else {
+            for one in batch {
+                self.unpaired(one);
+            }
+            self.check_batch(batch);
+        }
+    }
+
+    fn saw_renames(&mut self, batch: &[Happened]) {
+        // WD/two_folders_renaming。两头都在这一批时借原件，只有拼上批旧名、合并重报才要自己的一份。
         let replayed = self.halves.len();
-        let mut batch: Vec<Happened> = self.halves.drain(..).chain(batch.iter().cloned()).collect();
-        // 同一个名字接连说了两遍的（留下的那一头这一批又说了），照后一遍
+        let mut batch = if replayed == 0 {
+            Cow::Borrowed(batch)
+        } else {
+            Cow::Owned(self.halves.drain(..).chain(batch.iter().cloned()).collect())
+        };
+        // 同一个文件的同一个名字接连说了两遍（留下的那一头这一批又说了），现状照后一遍。
+        // watched.c 的 contents_save_over：只听写入也要收到临时稿改过。前一遍的「建过、写过」
+        // 都要留下，交给 came 照是否已经报过决定要不要说。
         let (renames, again): (Vec<Rename>, Vec<Rename>) =
             renames_in(&batch).into_iter().partition(|one| batch[one.from].name != batch[one.to].name);
         for one in &again {
+            let batch = batch.to_mut();
             batch[one.to].created |= batch[one.from].created;
+            batch[one.to].written |= batch[one.from].written;
         }
+        let batch = batch.as_ref();
         // 两个名字对换过，换到旧名字上的那个又没了：是别的程序用对换来盖掉人（Windows 没有对换），不是它自己改过名。
         // 两个名字都空了的分不出给盖掉的是哪个，各说各的没了
-        let crossed: HashSet<(&[u16], &[u16])> =
-            renames.iter().map(|one| (&batch[one.from].name[..], &batch[one.to].name[..])).collect();
-        let is_over = |one: &Rename| {
-            batch[one.to].left() && crossed.contains(&(&batch[one.to].name[..], &batch[one.from].name[..]))
+        let (swapped, renames): (Vec<Rename>, Vec<Rename>) = if renames.iter().any(|one| batch[one.to].left()) {
+            let crossed: HashSet<(&[u16], &[u16])> =
+                renames.iter().map(|one| (&batch[one.from].name[..], &batch[one.to].name[..])).collect();
+            renames.into_iter().partition(|one| {
+                batch[one.to].left() && crossed.contains(&(&batch[one.to].name[..], &batch[one.from].name[..]))
+            })
+        } else {
+            (Vec::new(), renames)
         };
-        let (swapped, renames): (Vec<Rename>, Vec<Rename>) = renames.into_iter().partition(is_over);
-        let paired: HashSet<usize> = renames.iter().chain(&again).map(|one| one.from).collect();
-        let mut last: HashMap<u64, usize> = HashMap::new();
-        for (at, file) in batch.iter().enumerate().filter_map(|(at, one)| Some((at, one.file?))) {
-            last.insert(file, at);
+        let mut paired = vec![false; batch.len()];
+        for one in renames.iter().chain(&again) {
+            paired[one.from] = true;
         }
-        // 另一头还没说到的，这一批先不说它走了
-        let mut halves: Vec<usize> = last.into_values().filter(|at| !paired.contains(at)).collect();
-        halves.retain(|&at| batch[at].leaves() && batch[at].around);
-        halves.sort_unstable();
-        halves.truncate(MOST_HALVES);
+        // 另一头还没说到的，这一批先不说它走了。只在有这种旧名时倒查，
+        // 同一文件最后一件也可能是写入，仍要算进去。超上限时照旧留最早的。
+        let mut halves = Vec::new();
+        if batch.iter().any(|one| one.around && one.leaves()) {
+            let mut seen = HashSet::new();
+            for (at, one) in batch.iter().enumerate().rev() {
+                if one.file.is_some_and(|id| seen.insert(id)) && !paired[at] && one.around && one.leaves() {
+                    halves.push(at);
+                }
+            }
+            halves.reverse();
+            halves.truncate(MOST_HALVES);
+        }
         self.halves = halves.iter().map(|&at| batch[at].clone()).collect();
-        let batch = &batch[..];
         // 每件是第几次改名的走了那一头；名字上现在的是第几次改名来的
-        let mut leaving: HashMap<usize, usize> = HashMap::new();
-        let mut arrived: HashMap<&[u16], usize> = HashMap::new();
+        let mut leaving = HashMap::with_capacity(renames.len());
+        let mut arrived: HashMap<&[u16], usize> = HashMap::with_capacity(renames.len());
         for (at, one) in renames.iter().enumerate() {
             leaving.insert(one.from, at);
             if !batch[one.to].left() {
@@ -404,7 +1130,7 @@ impl Watcher {
         // 走了、又不是改名的：给改名过来的盖掉了
         let mut over: HashMap<&[u16], Vec<usize>> = HashMap::new();
         for (at, one) in batch.iter().enumerate().filter(|_| !renames.is_empty()) {
-            if one.renamed && one.left() && !paired.contains(&at) {
+            if one.renamed && one.left() && !paired[at] {
                 over.entry(&one.name).or_default().push(at);
             }
         }
@@ -440,39 +1166,72 @@ impl Watcher {
                         done[old] = true;
                         &batch[old]
                     });
-                    self.moved(&batch[from], &batch[to], file, old);
+                    self.stream_move(&batch[from], &batch[to], file, old);
                 }
             }
             if std::mem::replace(&mut done[at], true) {
                 continue;
             }
-            let before = self.take_known(one);
-            match one.now.filter(|_| !one.left()) {
-                Some(now) => {
-                    let known = self.here(one, now, before);
-                    self.remember(&one.name, known);
-                }
-                // 名字上已经是后来的那个了，换人的时候说过
-                None if before.is_none() && self.known.contains_key(&one.name) => {}
-                None if before.is_none() && !one.removed && !one.renamed && self.awaited(one) => {}
-                None => match one.file.filter(|_| !one.removed && !one.renamed) {
-                    // 后面才走的，走的那一下 Mac 会另说
-                    Some(file) => {
-                        // 说建过、又说不准是不是盯以前的事
-                        let unsure = one.created && !self.surely_made(one);
-                        let fresh = self.came(one, before);
-                        let new = Known { unsure, ..known(file, one.folder, None) };
-                        let before = before.unwrap_or(new);
-                        self.remember(&one.name, Known { fresh, ..before });
-                    }
-                    None => self.gone(one, before),
-                },
-            }
+            self.unpaired(one);
         }
-        for one in &batch[replayed..] {
+        self.check_batch(&batch[replayed..]);
+    }
+
+    /// 一件没有配成改名对的事，普通批次和改名中夹着的都照同一套规则。
+    fn unpaired(&mut self, one: &Happened) {
+        if let Some(now) = one.now.filter(|_| !one.left()) {
+            // Window/watch_write、watch_write_tree。认准是原件时直接改记录，满表也不占新位置。
+            // 改名可能还要核对子目录，换号和来历没定的也交回 here 判。
+            // 搬家后补列的名字可能让名单暂时超限，此时仍由 remember 清掉旧名单。
+            let within_limit = self.known.len() <= MOST_KNOWN;
+            let before = match self.known.get_mut(&one.name) {
+                Some(seen) if within_limit && !seen.unsure && seen.id == now.id && !one.renamed => {
+                    if seen.update(one, now, self.since, self.filter) {
+                        self.push(Action::Modified, &one.name);
+                    }
+                    self.forget_notices(&one.name, now.id);
+                    return;
+                }
+                Some(_) => self.known.remove(&one.name),
+                None => None,
+            };
+            let known = self.here(one, now, before);
+            self.remember(&one.name, known);
+            return;
+        }
+        let before = self.take_known(one);
+        // 名字上已经是后来的那个了，换人的时候说过
+        if before.is_none() && self.known.contains_key(&one.name) {
+            return;
+        }
+        if before.is_none() && !one.removed && !one.renamed && self.awaited(one) {
+            return;
+        }
+        // 后面才走的，走的那一下 Mac 会另说
+        if let Some(file) = one.file.filter(|_| !one.removed && !one.renamed) {
+            // 说建过、又说不准是不是盯以前的事
+            let unsure = one.created && !self.surely_made(one);
+            let fresh = self.came(one, before);
+            let new = Known { unsure, ..known(file, one.folder, None) };
+            self.remember(&one.name, Known { fresh, ..before.unwrap_or(new) });
+        } else {
+            self.gone(one, before);
+        }
+    }
+
+    /// 要等这一批全处理完再比，后面的事可能又换了同一个名字上的文件。
+    fn check_batch(&mut self, batch: &[Happened]) {
+        // WD/renamed_then_gone。最后的名字已经没了或换人，不能一直等原件的改名。
+        self.early.retain(|early| {
+            early.names.back().and_then(|name| self.known.get(name)).is_some_and(|known| known.id == early.file)
+        });
+        for one in batch {
             if self.doubts.contains_key(&one.name) || self.is_off(one) {
                 self.doubts.entry(one.name.clone()).or_default().0 = one.clone();
             }
+        }
+        if self.doubts.is_empty() && self.halves.is_empty() {
+            return;
         }
         let mut doubts = std::mem::take(&mut self.doubts);
         // 留着等的那一头，是那时看的：名字后来又说到的，记的是后来看的
@@ -494,13 +1253,14 @@ impl Watcher {
 
     /// 还有说不准、等着下文的
     pub fn has_doubts(&self) -> bool {
-        !self.doubts.is_empty()
+        !self.doubts.is_empty() || !self.arrivals.is_empty()
     }
 
     /// 过一会儿来收拾一次。一批在哪里断开、去看的时候又过了几下都不一定，照先后猜的会猜错：上回就说不准、到现在还没有下文的，
     /// 用 `look` 再看一眼现在什么样，照看见的补上。不照说到时看见的：上面的文件夹动了，Mac 不单说里头的，
     /// 那时正好搬走、现在又回来了的，看见的早就不对了
     pub fn tidy(&mut self, look: impl Fn(&[u16]) -> Option<Now>) {
+        self.tidy_arrivals();
         let late = |_: &Vec<u16>, (_, waited): &mut (Happened, bool)| std::mem::replace(waited, true);
         let mut late: Vec<Happened> = self.doubts.extract_if(late).map(|(_, (one, _))| one).collect();
         late.iter_mut().for_each(|one| one.now = look(&one.name));
@@ -524,6 +1284,34 @@ impl Watcher {
                 _ => {}
             }
         }
+    }
+
+    /// Window/watch_rename、watch_case_names。原流可能合并中间名，也可能分批送来。
+    /// 对上时不再把中间名写回 known，否则会把后一次改名再报一遍。
+    fn stream_move(&mut self, left: &Happened, came: &Happened, file: u64, over: Option<&Happened>) {
+        let Some(index) = self.early.iter().position(|early| early.file == file) else {
+            return self.moved(left, came, file, over);
+        };
+        let mut early = self.early.swap_remove(index);
+        if let Some(start) = early.names.iter().position(|name| *name == left.name) {
+            // 名单已报 a → b → c，原流只说 a → d，或折回 b 后只说 a → b。
+            // 和宿主 is_around 一样，只在新名确是原件且没有另一硬链接名时，才能从 c 接上。
+            let end = early.names.iter().position(|name| *name == came.name);
+            let only = came.now.is_some_and(|now| now.id == file && (came.folder || now.links == 1));
+            if only && early.names.back() != Some(&came.name) {
+                if let Some(name) = early.names.pop_back().filter(|name| *name != left.name) {
+                    let last = Happened { name, file: Some(file), folder: left.folder, ..Default::default() };
+                    return self.moved(&last, came, file, over);
+                }
+            } else if let Some(end) = end.filter(|&end| end > start) {
+                early.names.drain(..end);
+                if early.names.len() > 1 {
+                    self.early.push(early);
+                }
+                return;
+            }
+        }
+        self.moved(left, came, file, over);
     }
 
     /// `file` 从 `left` 改名成 `came`，那以后可能又走了；`over` 是原来叫这个名字、给盖掉的
@@ -643,7 +1431,7 @@ impl Watcher {
     /// `one` 说的那个文件已经不在这个名字上了：没说过它来的先说来了，没说过写了东西的说改了。答是不是说过来了、还没说写过
     fn came(&mut self, one: &Happened, before: Option<Known>) -> bool {
         let sure = self.surely_made(one);
-        self.made.remove(&one.name);
+        self.forget_made(&one.name, one.file);
         let fresh = match before {
             Some(before) => before.fresh,
             None => {
@@ -668,14 +1456,14 @@ impl Watcher {
     /// 改名走的，Mac 把以前建它的那一件也合在里面（Window/watch_move_tree）：早知道不在的、底座自己刚建的、看号就知道的才说得准
     fn surely_made(&self, one: &Happened) -> bool {
         self.known_gone(&one.name)
-            || self.made.contains(&one.name)
+            || self.made_here(&one.name, one.file)
             || self.is_later(one)
             || (one.removed || !one.renamed) && self.settled
     }
 
     /// 没见过的 `one`，知道不是本来就有的，不能当成在：早说过它走了，或者 Mac 先说了属性，建它的那件晚一批才说（本机量过，忙时有）
     fn awaited(&self, one: &Happened) -> bool {
-        (self.known_gone(&one.name) || self.made.contains(&one.name)) && (!one.created || self.told_gone(one))
+        (self.known_gone(&one.name) || self.made_here(&one.name, one.file)) && (!one.created || self.told_gone(one))
     }
 
     /// 刚说过 `one` 走了
@@ -692,9 +1480,13 @@ impl Watcher {
         self.gone.push_back((one.name.clone(), file));
     }
 
-    fn remember(&mut self, name: &[u16], known: Known) {
-        self.made.remove(name);
+    fn forget_notices(&mut self, name: &[u16], id: u64) {
+        self.forget_made(name, Some(id));
         self.gone.retain(|(gone, _)| gone != name);
+    }
+
+    fn remember(&mut self, name: &[u16], known: Known) {
+        self.forget_notices(name, known.id);
         if self.known.len() >= MOST_KNOWN {
             self.known.clear();
             self.listed = false;
@@ -741,12 +1533,17 @@ impl Watcher {
     /// 没列过的地方，头一回见到的名字是不是新来的（Window/watch_copy_tree、watch_write_tree）。不知道号的盘上：建的时间在开始盯以后；
     /// 底座自己刚建的；说建过、建的时间却早得多，是抄来的。说建过、建的时间早不了多少的说不准，当成本来就有的
     fn is_new(&self, one: &Happened, now: Now) -> bool {
+        if self.linked_here(&one.name, now.id) {
+            return true;
+        }
         if let Some(first) = self.first {
             // 说建过、又有别的硬链接名：在外面删了，回来以后在原来的名字上重新建的链接
             let linked = one.created && !one.folder && now.links > 1;
             return now.id > first && (linked || !self.is_back(one, now.id));
         }
-        now.created >= self.since || self.made.contains(&one.name) || one.created && now.created < self.since - COPIED
+        now.created >= self.since
+            || self.made_here(&one.name, Some(now.id))
+            || one.created && now.created < self.since - COPIED
     }
 
     /// 现在在的：新来的、换成了另一个、还是原来那个改过。答记成什么样
@@ -764,26 +1561,14 @@ impl Watcher {
             None => !self.known_gone(&one.name) && !one.renamed && !self.is_new(one, now),
         };
         if was_here {
-            let (written, described) = match before.and_then(|before| before.looked) {
-                Some(was) => {
-                    let described = one.described && was.changed != now.changed;
-                    ((was.size, was.written) != (now.size, now.written), described || was.mode != now.mode)
-                }
-                // 没看过以前的样子：信 Mac 说的，开始盯以前的事说晚了的不算
-                None if now.changed < self.since => (false, false),
-                // 底座刷盘以后照原样再设一次改的时间（host 的 `MacFile::flush`），Mac 只说属性改过。
-                // 说写过，改的时间却比开始盯还早：以前写的，这回只是改了名；写完又把时间设回去的，属性也说改过
-                None if now.written < self.since => (one.written && one.described, one.described),
-                None => (one.written || one.described && !one.folder, one.described),
-            };
-            if contents && written || description && described || self.retimed(one, now, before) {
+            let mut seen = before.unwrap_or_else(|| known(None, true, false));
+            if seen.update(one, now, self.since, self.filter) {
                 self.push(Action::Modified, &one.name);
             }
             if one.folder && one.renamed {
                 self.doubt_gone_inside(&one.name, now);
             }
-            let fresh = before.is_some_and(|before| before.fresh) && !written;
-            return known(Some(now), before.is_none_or(|before| before.unsure), fresh);
+            return seen;
         }
         if one.folder {
             self.forget_gone_inside(&one.name);
@@ -808,19 +1593,6 @@ impl Watcher {
         known((!writing).then_some(now), false, one.created && !(one.written && now.size > 0))
     }
 
-    /// 本来就在的，建立时间、看过的时间改过没有，程序又要听（tools/nt-answers/firefox/watchtime.c 的 `creation_*`、`access_*`：
-    /// 别的时间、内容、属性改了不算）。没看过以前的样子的不知道改了哪一样，同属性一样信 Mac 说的，宁可多报
-    fn retimed(&self, one: &Happened, now: Now, before: Option<Known>) -> bool {
-        let (created, accessed) = match before.and_then(|before| before.looked) {
-            Some(was) => (was.created != now.created, was.accessed != now.accessed),
-            None => {
-                let told = one.described && now.changed >= self.since;
-                (told, told)
-            }
-        };
-        self.filter & CREATION != 0 && created || self.filter & LAST_ACCESS != 0 && accessed
-    }
-
     /// 有没有能给程序的
     pub fn is_ready(&self) -> bool {
         self.lost || !self.changes.is_empty()
@@ -832,24 +1604,12 @@ impl Watcher {
         if !self.is_ready() {
             return None;
         }
-        let changes = std::mem::take(&mut self.changes);
-        let fits = !std::mem::take(&mut self.lost) && self.bytes <= room;
-        self.bytes = 0;
-        if !fits {
+        let mut bytes = std::mem::take(&mut self.changes);
+        if std::mem::take(&mut self.lost) || bytes.len().next_multiple_of(4) > room {
             return Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: Vec::new() });
         }
-        let mut bytes = Vec::new();
-        for (i, (action, name)) in changes.iter().enumerate() {
-            let next = if i + 1 < changes.len() { record_size(name) } else { 0 };
-            for word in [next, *action as usize, name.len() * 2] {
-                bytes.extend((word as u32).to_le_bytes());
-            }
-            bytes.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
-            // 对齐补的 0：最后一条后面不补
-            if next != 0 {
-                bytes.resize(bytes.len().next_multiple_of(4), 0);
-            }
-        }
+        // FILE_NOTIFY_INFORMATION：只有末条不指向下一条。直接交出这一串，不再逐条复制名字。
+        bytes.get_mut(self.last..)?.first_chunk_mut::<4>()?.fill(0);
         Some(Taken { status: Status::SUCCESS, bytes })
     }
 }
@@ -857,6 +1617,11 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod chain;
+    mod mark;
+    mod save;
+    mod watched;
 
     const ALL: u32 = FILE_NAME | DIR_NAME | ATTRIBUTES | SIZE | LAST_WRITE;
     const START: i128 = 1000;
@@ -886,7 +1651,11 @@ mod tests {
 
     /// 拿出来的打成「号:名字」
     fn read(watcher: &mut Watcher) -> Vec<String> {
-        let Some(taken) = watcher.take(4096) else { return Vec::new() };
+        read_up_to(watcher, 4096)
+    }
+
+    fn read_up_to(watcher: &mut Watcher, room: usize) -> Vec<String> {
+        let Some(taken) = watcher.take(room) else { return Vec::new() };
         assert_eq!(taken.status, Status::SUCCESS);
         unpack(&taken.bytes)
     }
@@ -1125,6 +1894,18 @@ mod tests {
         assert_eq!(read(&mut watcher), ["2:s\\d"]);
     }
 
+    /// WD/two_folders_renaming 的旧名先到。底座等下文的上限不变，照来时次序留前面那些。
+    /// 第一件后面又听到同一文件写入，最后一件已经不是离开，不占等候的位置。
+    #[test]
+    fn pending_renames_keep_the_first_unmatched_names() {
+        let mut batch: Vec<_> =
+            (1..=MOST_HALVES + 2).map(|id| Happened { around: true, ..left(&format!("旧{id}"), id as u64) }).collect();
+        batch.push(wrote_to("旧1", 1));
+        let mut watcher = Watcher::new(FILE_NAME, false, START, 4096);
+        watcher.saw(&batch);
+        assert_eq!(watcher.halves, batch[1..=MOST_HALVES]);
+    }
+
     /// 刚建就没了的说来过：这一层的、底座自己在子文件夹里建的，删掉、搬走都一样
     #[test]
     fn a_short_lived_name_comes_and_goes() {
@@ -1294,6 +2075,72 @@ mod tests {
         assert_eq!(read(&mut watcher), ["1:in\\moved"], "搬来的号是老的");
     }
 
+    /// 文档「CreateHardLinkW」「FILE_NOTIFY_INFORMATION」：同号的几个名字各管各的。盘上报来的
+    /// 「建过」可能是开始盯以前的，不能把老名字也当成刚来的。
+    #[test]
+    fn a_hard_link_is_new_even_when_its_number_is_old() {
+        for first in [None, Some(50)] {
+            let mut watcher = Watcher::new(FILE_NAME, true, START, 4096);
+            if let Some(first) = first {
+                watcher.numbered_from(first);
+            }
+            let old = Now { links: 3, ..now(7, 3, 990, 1001) };
+            let link = |name| Happened { created: true, ..event(name, Some(old)) };
+            let a = link("in\\a");
+            let b = link("in\\b");
+            assert!(!watcher.linked(a.name.clone(), 7));
+            assert!(!watcher.linked(b.name.clone(), 7));
+            assert!(!watcher.is_ready());
+            watcher.saw(&[link("in\\old"), b.clone(), a.clone(), a.clone()]);
+            assert_eq!(read(&mut watcher), ["1:in\\b", "1:in\\a"]);
+            // Mac 先说到，底座核对完才知道是刚建的。两头都只补一次。
+            let c = link("in\\c");
+            watcher.saw(std::slice::from_ref(&c));
+            assert!(!watcher.is_ready());
+            assert!(watcher.linked(c.name.clone(), 7));
+            assert!(!watcher.linked(c.name.clone(), 7));
+            watcher.saw(&[a, b, c]);
+            assert_eq!(read(&mut watcher), ["1:in\\c"]);
+        }
+    }
+
+    /// 同名的上一份删了，紧接着给老文件建的硬链接也删了。两份都已不在，要对号，不能把记号给前一份。
+    #[test]
+    fn a_short_lived_hard_link_has_its_own_number() {
+        let mut watcher = Watcher::new(FILE_NAME, true, START, 4096);
+        watcher.numbered_from(50);
+        let gone = |file| Happened { file: Some(file), created: true, removed: true, ..event("in\\x", None) };
+        watcher.linked(gone(7).name, 7);
+        assert_eq!(watcher.after_all(&gone(6)), None);
+        watcher.saw(&[gone(6)]);
+        assert_eq!(read(&mut watcher), ["2:in\\x"]);
+        assert_eq!(watcher.after_all(&gone(7)), Some(gone(7)));
+        watcher.saw(&[gone(7), gone(7)]);
+        assert_eq!(read(&mut watcher), ["1:in\\x", "2:in\\x"]);
+        assert_eq!(watcher.after_all(&gone(7)), None);
+    }
+
+    /// ReadDirectoryChangesW 的 bWatchSubtree、dwNotifyFilter 和缓冲区上限也管新名字。
+    #[test]
+    fn a_hard_link_obeys_the_watch_request() {
+        let link = Happened { created: true, ..event("in\\x", Some(now(7, 0, 900, 1001))) };
+        for (filter, subtree) in [(FILE_NAME, false), (DIR_NAME, true), (LAST_WRITE, true)] {
+            let mut watcher = Watcher::new(filter, subtree, START, 4096);
+            watcher.numbered_from(50);
+            assert!(!watcher.linked(link.name.clone(), 7));
+            assert!(watcher.made.is_empty());
+            if subtree {
+                watcher.saw(std::slice::from_ref(&link));
+            }
+            assert!(!watcher.is_ready());
+        }
+        let mut small = Watcher::new(FILE_NAME, true, START, 16);
+        small.numbered_from(50);
+        small.linked(link.name.clone(), 7);
+        small.saw(&[link]);
+        assert_eq!(small.take(16), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
+    }
+
     /// 子文件夹里刚建不久的文件被删：「建过」是盯以前的事还挂着，只说没了；自己刚建的、盯了很久的才两样都说
     #[test]
     fn a_young_file_in_a_subfolder_only_goes() {
@@ -1340,6 +2187,22 @@ mod tests {
         assert!(differ_in_case(&event("é.txt", None).name, &event("É.TXT", None).name));
     }
 
+    /// Window/watch_case。只换大小写要多一条删除；和原来整串转大写的判法对照，
+    /// 包括大写展开为多个字符、代理对和转码时遇到的残缺单元。
+    #[test]
+    fn case_comparison_matches_whole_names() {
+        let names =
+            ["文档😀.txt", "文档😀.TXT", "文档😀.TXT2", "straße", "STRASSE", "ﬃ", "FFI", "𐐀", "𐐨", "Σ", "ς", "�", ""];
+        let mut names: Vec<Vec<u16>> = names.iter().map(|s| s.encode_utf16().collect()).collect();
+        names.extend([vec![0xd800], vec![0xdc00]]);
+        for a in &names {
+            for b in &names {
+                let upper = |s: &[u16]| String::from_utf16_lossy(s).to_uppercase();
+                assert_eq!(differ_in_case(a, b), a != b && upper(a) == upper(b), "{a:?} {b:?}");
+            }
+        }
+    }
+
     /// 刷盘：底座照原样再设一次改的时间，Mac 只说属性改过；内容改过才报，关掉时不再报一次
     #[test]
     fn a_flush_tells_that_the_contents_changed() {
@@ -1376,6 +2239,129 @@ mod tests {
             [(name("c"), Some(9), false), (name("b"), None, false), (name("n"), None, true)],
             "少了的、换了号的、多出来的"
         );
+    }
+
+    fn names_at_start(filter: u32, names: Vec<Listed>) -> Watcher {
+        let mut watcher = Watcher::new(filter, false, START, 4096);
+        watcher.has(names);
+        watcher.numbered_from(10);
+        watcher
+    }
+
+    /// Window/watch_case_names、watch_rename。名单先说了，迟到的改名两头合着说、分着说都不重复。
+    #[test]
+    fn late_renames_do_not_repeat_the_list() {
+        for split in [false, true] {
+            let mut watcher = names_at_start(FILE_NAME, vec![file("a", 7)]);
+            watcher.check_names(vec![file("A", 7)]);
+            assert_eq!(read(&mut watcher), ["2:a", "4:a", "5:A"]);
+            let from = Happened { around: true, created: true, ..left("a", 7) };
+            if split {
+                watcher.saw(&[from]);
+                watcher.check_names(vec![file("b", 7)]);
+                assert!(read(&mut watcher).is_empty());
+                watcher.saw(&[came("A", 7)]);
+            } else {
+                watcher.saw(&[from, came("A", 7)]);
+            }
+            assert!(!watcher.has_doubts());
+            assert!(read(&mut watcher).is_empty());
+            watcher.saw(&[left("A", 7), came("b", 7)]);
+            assert_eq!(read(&mut watcher), ["4:A", "5:b"]);
+        }
+    }
+
+    /// Window/watch_rename、watch_between。同一文件连改两次，原流最后才到，两对各报一次。
+    #[test]
+    fn two_renames_before_the_stream_arrives() {
+        for split in 1..=3 {
+            let mut watcher = names_at_start(FILE_NAME, vec![file("a", 7), file("x", 8)]);
+            watcher.check_names(vec![file("b", 7), file("x", 8)]);
+            assert_eq!(read(&mut watcher), ["4:a", "5:b"]);
+            watcher.saw(&[left("x", 8), came("y", 8)]);
+            assert_eq!(read(&mut watcher), ["4:x", "5:y"]);
+            watcher.check_names(vec![file("c", 7), file("y", 8)]);
+            assert_eq!(read(&mut watcher), ["4:b", "5:c"], "原流未到");
+            let away = |name| Happened { around: true, ..left(name, 7) };
+            let batch = [away("a"), away("b"), came("c", 7)];
+            for part in batch.chunks(split) {
+                watcher.saw(part);
+            }
+            assert!(read(&mut watcher).is_empty(), "原流到后不重报");
+            watcher.check_names(vec![file("d", 7), file("y", 8)]);
+            assert_eq!(read(&mut watcher), ["4:c", "5:d"]);
+            watcher.lose();
+            assert_eq!(watcher.take(4096).unwrap().status, Status::NOTIFY_ENUM_DIR);
+            assert!(watcher.can_check_names());
+        }
+    }
+
+    /// Window/watch_folder_files_only、watch_folder、watch_room_1。先说也要照筛选位、缓冲区。
+    #[test]
+    fn a_checked_name_uses_the_same_filter_and_buffer() {
+        let dir = (file("d", 8).0, 8, true);
+        for filter in [FILE_NAME, DIR_NAME, FILE_NAME | DIR_NAME] {
+            let mut watcher = names_at_start(filter, vec![]);
+            watcher.check_names(vec![dir.clone()]);
+            assert_eq!(read(&mut watcher), if filter == FILE_NAME { vec![] } else { vec!["1:d"] });
+            watcher.check_names(vec![]);
+            assert_eq!(read(&mut watcher), if filter == FILE_NAME { vec![] } else { vec!["2:d"] });
+            watcher.check_names(vec![file("x", 9)]);
+            assert_eq!(read(&mut watcher), if filter == DIR_NAME { vec![] } else { vec!["1:x"] });
+        }
+        let mut watcher = names_at_start(FILE_NAME, vec![]);
+        watcher.check_names(vec![file("x", 11)]);
+        assert_eq!(watcher.take(1), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
+        watcher.saw(&[Happened { created: true, ..event("x", Some(now(11, 0, 1001, 1001))) }]);
+        assert!(read(&mut watcher).is_empty());
+    }
+
+    /// Window/watch_replace、watch_between。名单给不出次序的，原流到以前不能先报其中一条。
+    #[test]
+    fn ambiguous_lists_leave_the_stream_in_charge() {
+        let mut watcher = names_at_start(FILE_NAME, vec![file("a", 7), file("b", 8)]);
+        for names in [
+            vec![],
+            vec![file("b", 7)],
+            vec![file("a", 7), file("b", 9)],
+            vec![file("c", 9), file("b", 8)],
+            vec![file("a", 7), file("b", 8), file("c", 9), file("d", 10)],
+            vec![file("a", 7), file("a", 7)],
+            vec![file("a", 7), file("b", 8), file("in\\x", 9)],
+        ] {
+            watcher.check_names(names);
+            assert!(read(&mut watcher).is_empty());
+        }
+        watcher.saw(&[left("a", 7), came("b", 7)]);
+        assert_eq!(read(&mut watcher), ["2:b", "4:a", "5:b"]);
+        let mut links = names_at_start(FILE_NAME, vec![file("a", 7), file("b", 7)]);
+        links.check_names(vec![file("a", 7), file("c", 7)]);
+        assert!(read(&mut links).is_empty());
+    }
+
+    /// Window/watch_inside_tree、watch_create_full。只看这一层会漏掉树里的记录或写入，继续等原流。
+    #[test]
+    fn only_complete_name_lists_can_go_first() {
+        let many = (0..=MOST_RECHECKED).map(|i| file(&i.to_string(), i as u64)).collect();
+        assert!(!names_at_start(FILE_NAME, many).can_check_names());
+        for (filter, deep, listed, steady) in [
+            (FILE_NAME, true, true, true),
+            (FILE_NAME | SIZE, false, true, true),
+            (LAST_WRITE, false, true, true),
+            (DIR_NAME, false, false, true),
+            (DIR_NAME, false, true, false),
+        ] {
+            let mut watcher = Watcher::new(filter, deep, START, 4096);
+            if listed {
+                watcher.has([]);
+            }
+            if steady {
+                watcher.numbered_from(10);
+            }
+            assert!(!watcher.can_check_names());
+            watcher.check_names(vec![file("x", 11)]);
+            assert!(watcher.known.is_empty());
+        }
     }
 
     fn folder(one: Happened) -> Happened {
@@ -1631,6 +2617,106 @@ mod tests {
         };
         assert_eq!((arrives(1001, false), arrives(10, true)), (nothing.clone(), nothing));
         assert_eq!(arrives(10, false), ["3:b"]);
+    }
+
+    /// 真机 two-files/watched 的 delete_then_write_back，加上 Window/watch_rename。
+    /// 删后重建、改名各拆成两批，中间同文件夹有一笔普通写入。程序最后才取，顺序和对齐不能变。
+    #[test]
+    fn changes_accumulate_across_plain_and_rename_batches() {
+        let mut watcher = Watcher::new(ALL, false, START, 4096);
+        watcher.has([file("文", 7), file("旁", 8)]);
+        watcher.saw(&[Happened { removed: true, file: Some(7), ..event("文", None) }]);
+        watcher.saw(&[Happened { created: true, ..wrote_to("文", 9) }]);
+        watcher.saw(&[Happened { around: true, ..left("文", 9) }]);
+        watcher.saw(&[wrote_to("旁", 8)]);
+        assert!(watcher.has_doubts());
+        watcher.saw(&[came("新", 9)]);
+        assert!(!watcher.has_doubts());
+        assert_eq!(read(&mut watcher), ["2:文", "1:文", "3:文", "3:旁", "4:文", "5:新"]);
+        assert!(!watcher.is_ready());
+    }
+
+    /// Server 2025 Window/watch_between、watch_pending，文档 FILE_NOTIFY_INFORMATION。
+    /// 两次来拿之间攒了三条。前两条各补两个零，末条的偏移是零，名字后就结束。
+    #[test]
+    fn records_between_requests() -> Result<(), &'static str> {
+        let mut watcher = Watcher::new(ALL, false, START, 80);
+        let two: Vec<_> = "two.txt".encode_utf16().collect();
+        let three: Vec<_> = "three".encode_utf16().collect();
+        let batch = |watcher: &mut Watcher| {
+            watcher.push(Action::Added, &two);
+            watcher.push(Action::Added, &three);
+            watcher.push(Action::Removed, &two);
+        };
+        batch(&mut watcher);
+        let got = watcher.take(80).ok_or("漏了两次请求之间的通知")?;
+        assert_eq!(got.status, Status::SUCCESS);
+        let mut expected = Vec::new();
+        for (header, name) in [([28u32, 1, 14], "two.txt\0"), ([24, 1, 10], "three\0"), ([0, 2, 14], "two.txt")] {
+            expected.extend(header.into_iter().flat_map(u32::to_le_bytes));
+            expected.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        }
+        assert_eq!(got.bytes, expected);
+
+        // 旧版的容量核算含末条对齐。Window/watch_room_*：放不下就整批重扫，重问时不重放。
+        batch(&mut watcher);
+        assert_eq!(watcher.take(79), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
+        assert_eq!(watcher.take(80), None);
+        watcher.push(Action::Added, &two);
+        let single = watcher.take(80).ok_or("重扫后漏了新通知")?;
+        assert_eq!(single.bytes.len(), 26);
+        assert_eq!(unpack(&single.bytes), ["1:two.txt"]);
+        Ok(())
+    }
+
+    /// B141㉑ 的内部用量。按 FILE_NOTIFY_INFORMATION，每条 18 字节，连对齐算 20。
+    /// 第 65 条要扩容，不能按翻倍留到 128 条。交出时沿用原缓冲，溢出时立即归还。
+    #[test]
+    fn packed_records_use_one_bounded_buffer() -> Result<(), &'static str> {
+        let name: Vec<_> = "稿📁".encode_utf16().collect();
+        let mut watcher = Watcher::new(ALL, false, START, 1300);
+        for overflow in [false, true] {
+            for _ in 0..65 {
+                watcher.push(Action::Modified, &name);
+            }
+            assert!(watcher.changes.capacity() <= 1300);
+            let buffer = watcher.changes.as_ptr();
+            if overflow {
+                watcher.push(Action::Modified, &name);
+                assert_eq!(watcher.changes.capacity(), 0);
+            }
+            let got = watcher.take(1300).ok_or("漏了整批通知")?;
+            assert_eq!(watcher.changes.capacity(), 0);
+            if overflow {
+                assert_eq!(got, Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] });
+            } else {
+                assert_eq!(got.status, Status::SUCCESS);
+                assert_eq!(got.bytes.as_ptr(), buffer);
+                assert_eq!(got.bytes.len(), 1298);
+                assert_eq!(unpack(&got.bytes), ["3:稿📁"; 65]);
+            }
+        }
+        Ok(())
+    }
+
+    /// 文档 FILE_NOTIFY_INFORMATION 和 Window/watch_room_*。每条按四字节计，末条交出去时不带补齐的零。
+    #[test]
+    fn odd_names_at_the_buffer_limit() -> Result<(), &'static str> {
+        let mut watcher = Watcher::new(FILE_NAME, false, START, 32);
+        watcher.has([]);
+        let add = |name: &str, id| Happened { created: true, ..event(name, Some(now(id, 0, 1001, 1001))) };
+        watcher.saw(&[add("甲", 1), add("乙", 2)]);
+        let got = watcher.take(32).ok_or("刚好放下时漏了通知")?;
+        assert_eq!(got.status, Status::SUCCESS);
+        assert_eq!(got.bytes.len(), 30);
+        assert_eq!(unpack(&got.bytes), ["1:甲", "1:乙"]);
+
+        watcher.saw(&[add("丙", 3), add("丁", 4)]);
+        watcher.saw(&[add("戊", 5)]);
+        assert_eq!(watcher.take(4096), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
+        watcher.saw(&[add("己", 6), add("庚", 7)]);
+        assert_eq!(read(&mut watcher), ["1:己", "1:庚"]);
+        Ok(())
     }
 
     #[test]

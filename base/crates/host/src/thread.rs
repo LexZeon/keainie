@@ -115,7 +115,7 @@ fn keep_keys() {
         unsafe { libc::pthread_key_delete(key) };
     }
     if ours != TLS_SLOT_COUNT + 1 {
-        eprintln!("底座：线程本地存储的 {} 格只占住了 {ours} 格", TLS_SLOT_COUNT + 1);
+        diagnostic!("底座：线程本地存储的 {} 格只占住了 {ours} 格", TLS_SLOT_COUNT + 1);
     }
 }
 
@@ -466,6 +466,18 @@ thread_local! {
     static CALL: Cell<Call> = const { Cell::new(None) };
     /// 这条 Mac 线程的 `Thread`（生命期抹掉了），信号里在 Mac 这一侧时靠它找
     static HOST: Cell<*const c_void> = const { Cell::new(std::ptr::null()) };
+    /// 正在运行时里 Mac 那一半的库里（它们是 C，不能从中间退出来）
+    static IN_LIBRARY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 要这条线程结束时，现在能不能从等的地方直接退到进系统调用那里（[`base_nt::wait::may_leave`]）
+fn may_leave() -> bool {
+    CALL.get().is_some() && !IN_LIBRARY.get()
+}
+
+/// 这条线程正在 Mac 的库里（信号处理里问的）
+pub(crate) fn in_library() -> bool {
+    IN_LIBRARY.get()
 }
 
 /// 开着的一层回调，放在开它的那一层的 Mac 栈上：从哪里接着执行、外面一层、程序带回来的
@@ -643,6 +655,10 @@ pub struct Process {
     exception_dispatcher: u64,
     /// 排给线程的调用从这里开始执行（ntdll.dll 的 `KiUserApcDispatcher`）。0 是跑不了
     apc_dispatcher: u64,
+    /// ntdll.dll 的 `NtTerminateThread`（[`Thread::to_end`]）
+    end_thread: u64,
+    /// 线程要没了，记下退出码以前先叫（[`Process::set_leaving`]）
+    on_leaving: Option<Box<dyn Fn() + Send + Sync>>,
     /// 在 Rosetta 里：信号现场里的 MXCSR 不对，要用信号处理里读到的（见 [`deliver_exception`]）
     translated: bool,
     /// 开用户态回调时从这里开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。0 是开不了
@@ -669,12 +685,15 @@ impl Process {
         blocks: Arc<dyn Blocks>,
     ) -> Result<Process, Error> {
         low::prepare()?;
+        base_nt::wait::may_leave(may_leave);
         Ok(Process {
             blocks: ProcessBlocks::new(blocks, BLOCK_SIZE)?,
             on_call: Box::new(on_call),
             on_unix_call: None,
             exception_dispatcher: 0,
             apc_dispatcher: 0,
+            end_thread: 0,
+            on_leaving: None,
             translated: false,
             callback_dispatcher: 0,
             narrow_start: 0,
@@ -716,6 +735,14 @@ impl Process {
     /// 排给线程的调用从 `dispatcher` 开始执行（ntdll.dll 的 `KiUserApcDispatcher`）。不设就跑不了。`&mut`：还没有线程的时候才能设。
     pub fn set_apc_dispatcher(&mut self, dispatcher: u64) {
         self.apc_dispatcher = dispatcher;
+    }
+    /// 线程不管怎么没的，记下退出码、叫醒等它的以前先在它自己这里叫 `f`：没走 DllMain 那一套的（TerminateThread），窗口也要收
+    pub fn set_leaving(&mut self, f: impl Fn() + Send + Sync + 'static) {
+        self.on_leaving = Some(Box::new(f));
+    }
+    /// 要别的线程结束时，它从 `entry`（ntdll.dll 的 `NtTerminateThread`）走，和结束自己是一条路
+    pub fn set_end_thread(&mut self, entry: u64) {
+        self.end_thread = entry;
     }
 }
 
@@ -865,6 +892,9 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
             now = next;
         }
         let wanted = me.stop_in_program(Box::new(now));
+        if me.doomed().is_some_and(|code| thread.end_from_signal(machine, code)) {
+            return;
+        }
         // 文档「QueueUserAPC2」：正在执行程序时当场打断。只摆好现场；信号返回、锁都放掉后才进程序。
         let back = wanted.as_deref().unwrap_or(&now);
         if let Some(next) = thread.special(me, &Context(*back)) {
@@ -1151,14 +1181,64 @@ impl<'p> Thread<'p> {
         HOST.set(std::ptr::null());
     }
 
+    /// 别的线程要这条结束（[`base_nt::thread::Thread::doom`]）：退出码
+    fn doomed(&self) -> Option<u32> {
+        self.me().filter(|me| me.pending())?.doomed()
+    }
+
+    /// 要这条结束的，就在这里结束：在回调里的先回到开回调的那一层，同 [`Thread::system_call`]。在 Mac 这一侧、什么也没拿着时叫
+    fn end_if_doomed(&self) {
+        if let Some(code) = self.doomed() {
+            self.exiting.set(Some(code));
+            if self.callback.get().is_null() {
+                self.end(code);
+            }
+            self.close_callback(None);
+        }
+    }
+
+    /// 要它结束时正在跑程序的代码：不在信号里收尾，让它从 ntdll.dll 的 `NtTerminateThread` 接着走，和自己结束自己一样
+    /// （文档「TerminateThread」：用户态的代码没有机会再跑）。答做了没有：开着回调、栈顶又指到别处去了的，等它下一回进系统调用
+    fn end_from_signal(&self, machine: &mut libc::__darwin_mcontext64, code: u32) -> bool {
+        const GAP: u64 = 0x2000;
+        let (entry, wide) = (self.process.end_thread, segments().cs);
+        let ss = &mut machine.__ss;
+        // 32 位代码：64 位那边的栈用到哪在 r14 里，同 [`Thread::deliver`]
+        let used = if self.narrow.is_some() && ss.__cs as u16 != wide { ss.__r14 } else { ss.__rsp };
+        let mine = self.stack.bottom() as u64 + 2 * GAP..=self.stack.top() as u64;
+        // 进函数时栈顶是返回地址：离 16 的倍数差 8（文档「x64 stack usage」）
+        let place = |from: u64| ((from - GAP) & !15) - 8;
+        let at = if mine.contains(&used) && self.room_on_stack(place(used), used) {
+            place(used)
+        } else if self.callback.get().is_null() {
+            // 程序那一侧的几层都不要了，从头用
+            place(self.top())
+        } else {
+            return false;
+        };
+        if entry == 0 {
+            return false;
+        }
+        ss.__cs = wide.into();
+        (ss.__rip, ss.__rsp) = (entry, at);
+        (ss.__rcx, ss.__rdx) = (base_nt::handles::CURRENT_THREAD as u64, code.into());
+        ss.__rflags &= !base_nt::exception::EFLAGS_CLEARED;
+        true
+    }
+
     /// 这条线程结束自己（`NtTerminateThread`，ADR 0194）：记下退出码、叫醒等它的；最后一条线程结束整个进程。
     /// 新开的线程跳回 [`Thread::run_until_exit`]，主线程没有出口，就在 Mac 这一侧一直睡，别的线程接着跑。
     /// 在 Mac 这一侧、Mac 的栈上叫；中间那几层不再回去。
     fn end(&self, code: u32) -> ! {
+        if let Some(leaving) = &self.process.on_leaving {
+            leaving();
+        }
         let none_left = base_nt::thread::Thread::current().is_some_and(|me| me.exit(code));
         if none_left {
             crate::run::exit_now(code);
         }
+        // ADR 0336：直接跳走，不经过 windows 栈上的析构。
+        crate::clock::leave();
         match self.exit_point.get() {
             // 安全：run_until_exit 记下的，那几层还在 Mac 的栈上；这时已经在 Mac 这一侧，什么锁也没拿着
             exit if exit != 0 => unsafe { keainie_base_leave_thread(exit) },
@@ -1182,6 +1262,7 @@ impl<'p> Thread<'p> {
             self.pending.set(pending);
             self.teb.base().add(PENDING).cast::<*const u8>().write(pending);
         }
+        let _reader = crate::clock::enter();
         self.at.set(0);
         HOST.set((self as *const Thread).cast());
         self.enter();
@@ -1347,12 +1428,19 @@ impl<'p> Thread<'p> {
         self.at.set(at);
         let (status, resume) = self.mac(|| {
             let outer = CALL.replace(Some(((self as *const Thread).cast(), at)));
-            let status = (self.process.on_call)(number, arguments);
+            // 在等东西时别的线程要它结束的，从等的地方直接退到这里（[`base_nt::wait::Doomed`]）
+            let on_call = std::panic::AssertUnwindSafe(|| (self.process.on_call)(number, arguments));
+            let (status, doomed) = match std::panic::catch_unwind(on_call) {
+                Ok(status) => (status, false),
+                Err(why) if why.is::<base_nt::wait::Doomed>() => (Status::THREAD_IS_TERMINATING.0, true),
+                Err(why) => std::panic::resume_unwind(why),
+            };
             CALL.set(outer);
             // 答的值：win32u 有的调用答 64 位的，高 32 位另外放（[`crate::calls::take_after_call`]，ADR 0280），别的高位是 0
             let after = crate::calls::take_after_call();
             let status = u64::from(after.high) << 32 | u64::from(status);
-            if let Some(code) = after.exit {
+            // 没在等东西时要它结束的不在这里问：回程序的最后几条指令看得见，走 [`Thread::end_if_doomed`]
+            if let Some(code) = after.exit.or_else(|| doomed.then(|| self.doomed()).flatten()) {
                 self.exiting.set(Some(code));
             }
             if let Some(code) = self.exiting.get() {
@@ -1468,11 +1556,13 @@ impl<'p> Thread<'p> {
             return true;
         }
         self.mac(|| {
+            self.end_if_doomed();
             if let Some(next) = self.stop_in_call(at, answer) {
                 let context = *next;
                 drop(next);
                 self.drop_and_go(context)
             }
+            self.end_if_doomed();
             if self.me().is_some_and(|me| me.has_special()) {
                 self.special_only.set(true);
                 self.before_queued(at);
@@ -1513,20 +1603,35 @@ impl<'p> Thread<'p> {
         let rip = unsafe { ((at - 0x10) as *const u64).read() } - SYSTEM_CALL_RIP_BACK;
         let rsp = at - 8;
         let used = self.windows_stack.get().min(rsp);
-        let frame = used.checked_sub((CALLBACK_HEAD + arguments.len()) as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
+        // Wine 的 User32DragDropEnter（ADR 0327）：照片的几个格式合起来常比整条栈还大。
+        let picture = id == 20 && arguments.len() > 32768;
+        let inline = if picture { &[][..] } else { arguments };
+        let frame = used.checked_sub((CALLBACK_HEAD + inline.len()) as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
         if !self.room_on_stack(frame, used) {
             return Err(Status::STACK_OVERFLOW);
         }
-        let head = callback_head(frame, length, id, rip, rsp);
-        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在程序正用着的地方下面
-        unsafe {
-            std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
-            std::ptr::copy_nonoverlapping(arguments.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), arguments.len());
+        let mut head = callback_head(frame, length, id, rip, rsp);
+        let mut enter = |address: Option<u64>| {
+            if let Some(address) = address {
+                head[0x20..0x28].copy_from_slice(&address.to_le_bytes());
+            }
+            // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在程序正用着的地方下面
+            unsafe {
+                std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
+                std::ptr::copy_nonoverlapping(inline.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), inline.len());
+            }
+            let counted = crate::callback::count_from_here();
+            #[cfg(feature = "window-count")]
+            let _callback = crate::count::CALLBACK.scope();
+            let back = self.run_in_windows(frame, dispatcher, counted);
+            crate::callback::counted_again(counted);
+            back
+        };
+        if picture {
+            self.process.blocks.with_drag_bytes(arguments, |at| enter(Some(at))).ok_or(Status::NO_MEMORY)?
+        } else {
+            enter(None)
         }
-        let counted = crate::callback::count_from_here();
-        let back = self.run_in_windows(frame, dispatcher, counted);
-        crate::callback::counted_again(counted);
-        back
     }
 
     /// 参数从 `at` 起的这次系统调用回去时先绕到 keainie_base_queued：换掉入口压的返回地址，原来的放在留给被调的函数存第一个参数的
@@ -1587,7 +1692,7 @@ impl<'p> Thread<'p> {
         let next = base_nt::thread::Thread::current().and_then(|me| me.apcs().pop_user());
         let start = next.map(|(apc, data)| self.place_queued(&apc, &back, data, false));
         if matches!(start, Some(None)) {
-            eprintln!("底座：排给线程的调用没跑成：没接 KiUserApcDispatcher，或者程序的栈放不下");
+            diagnostic!("底座：排给线程的调用没跑成：没接 KiUserApcDispatcher，或者程序的栈放不下");
         }
         self.go(start.flatten().unwrap_or(back), outer)
     }
@@ -1607,7 +1712,7 @@ impl<'p> Thread<'p> {
         drop((context, record));
         let (at, dispatcher) = (frame_at(rsp), self.process.exception_dispatcher);
         if dispatcher == 0 || !self.room_on_stack(at, rsp) {
-            eprintln!("底座：程序抛的异常 {code:08X} 交不出去（栈放不下，或者没接 KiUserExceptionDispatcher）");
+            diagnostic!("底座：程序抛的异常 {code:08X} 交不出去（栈放不下，或者没接 KiUserExceptionDispatcher）");
             crate::run::exit_now(code);
         }
         // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在接着执行时的栈顶下面，没有人用
@@ -1675,6 +1780,7 @@ impl<'p> Thread<'p> {
                     next = Context(*changed);
                 }
             }
+            self.end_if_doomed();
             // 文档「QueueUserAPC2」允许嵌套。同一次等待里排好的先交队首，先后顺序待 specialapc.c 核对。
             // 不把队列倒过来一口气全压在栈上。下次回程序（包括 NtContinueEx）再看，挂起仍然每次都看。
             if check == u8::MAX {
@@ -1710,6 +1816,7 @@ impl<'p> Thread<'p> {
                 if let Some(wanted) = thread.me().and_then(|me| me.stop_in_call(opened.at, &x87_now(), || {})) {
                     opened.aside.set(Some(wanted));
                 }
+                thread.end_if_doomed();
             }
         }
         let mut opened = Opened {
@@ -1727,9 +1834,11 @@ impl<'p> Thread<'p> {
         opened.aside.set(self.leave_call(opened.at, 0));
         let (mac, windows) = (self.mac_stack.get(), self.windows_stack.get());
         self.callback.set(&raw mut opened);
+        let in_library = IN_LIBRARY.replace(false);
         // 安全：open 不返回，只会被 close_callback 用 keainie_base_leave_thread 带回来；这时在 Mac 这一侧，什么锁也没拿着
         unsafe { keainie_base_run_thread(open, (&raw mut opened).cast(), &raw mut opened.point) };
         self.callback.set(opened.outer);
+        IN_LIBRARY.set(in_library);
         self.mac_stack.set(mac);
         self.windows_stack.set(windows);
         if let (Some(me), Some(wanted)) = (self.me(), opened.aside.take()) {
@@ -1791,7 +1900,13 @@ impl<'p> Thread<'p> {
     pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64, at: u64) -> u32 {
         self.at.set(at);
         // 回去以前要停的，入口的最后几条指令看得到，和系统调用一样
-        self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
+        self.mac(|| {
+            let outer = IN_LIBRARY.replace(true);
+            let f = self.process.on_unix_call.as_ref();
+            let status = f.map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args));
+            IN_LIBRARY.set(outer);
+            status
+        })
     }
 
     /// 32 位程序的线程：摆好 32 位那边从哪起、带什么参数。别的线程拿得到它以前叫：刚建好、还没跑就取它的寄存器、
@@ -1837,6 +1952,7 @@ impl<'p> Thread<'p> {
         if let Some(me) = me {
             me.begin(first);
         }
+        self.end_if_doomed();
         self.windows(|| loop {
             if self.narrow.is_some() {
                 // 32 位程序的线程不从上面那一份接着跑，wow64.dll 头一件事是取 32 位的现场，浮点是这时寄存器里的
@@ -1850,6 +1966,7 @@ impl<'p> Thread<'p> {
                 if let Some(changed) = me.and_then(|me| me.stop_in_program(Box::new(*first))) {
                     *first = *changed;
                 }
+                self.end_if_doomed();
             });
         })
     }

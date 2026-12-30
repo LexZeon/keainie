@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] user32：给画在外进程窗口上的交换链认接口
+
+只给底座。微软「IsWindow」，ADR 0352。原来的 Wine 没有接画面的一端。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -801,6 +801,8 @@
+ @ stdcall IsTouchWindow(long ptr)
+ @ stdcall IsValidDpiAwarenessContext(long)
+ @ stdcall IsWinEventHookInstalled(long)
++# ADR 0352：DXMT 0014 只对带这项的底座试跨进程画面。仍由 IsWindow 核对整只句柄。
++@ stdcall -private __wine_keainie_frame(long) IsWindow
+ @ stdcall IsWindow(long)
+ @ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)

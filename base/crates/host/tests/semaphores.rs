@@ -5,7 +5,6 @@
 
 mod waits;
 
-use base_host::calls::Arguments;
 use base_nt::handles::Handle;
 use base_nt::names::{Name, OBJ_CASE_INSENSITIVE, OBJ_OPENIF};
 use base_nt::{Object, Status};
@@ -13,16 +12,6 @@ use waits::*;
 
 const SEMAPHORE_ALL_ACCESS: u32 = 0x1F_0003;
 const MARK: u32 = 0x5A5A_5A5A;
-
-/// 按名字问一次
-fn call(calls: &std::sync::Arc<TestCalls>, name: &str, arguments: &[u64]) -> Status {
-    const NUMBER: u32 = 0x60;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    Status(answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) }))
-}
 
 /// 建一个无名的：答案和句柄（没建成是 0）
 fn create(calls: &std::sync::Arc<TestCalls>, initial: i32, max: i32) -> (Status, Handle) {
@@ -72,11 +61,6 @@ fn now(calls: &std::sync::Arc<TestCalls>, handle: Handle) -> (u32, u32) {
     let (status, _, count, max) = query(calls, handle, 0, 8);
     assert_eq!(status, Status::SUCCESS);
     (count, max)
-}
-
-fn wait_one(calls: &std::sync::Arc<TestCalls>, handle: Handle, timeout: i64) -> Status {
-    let timeout = Box::new(timeout);
-    call(calls, "NtWaitForSingleObject", &[handle as u64, 0, &*timeout as *const i64 as u64])
 }
 
 /// /empty、/full、/negative_initial、/above_max、/zero_max、/negative_max、/max_long

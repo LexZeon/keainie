@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
@@ -90,6 +90,8 @@ pub struct Thread {
     /// 回程序以前要停一停：挂起着（[`SUSPENDED`]），或者停在系统调用里时别人换过寄存器、恢复了还没回去（[`CHANGED`]）。
     /// 系统调用回去以前看一眼，不用拿锁
     pending: AtomicU8,
+    /// 要它结束时它正在宿主的库里，什么时候出来说不准（[`Thread::goes_away`]）
+    away: AtomicBool,
     /// 挂起时停在系统调用里：这次系统调用的参数从哪里起（宿主照它找回到哪、栈顶在哪）。还不知道停在哪、停在别处的是
     /// [`UNTOLD`]、[`LOOK`]、[`AGAIN`]
     call_at: AtomicU64,
@@ -98,6 +100,8 @@ pub struct Thread {
     stopped: Condvar,
     /// 别的进程等着它结束（[`Thread::watched_from_elsewhere`]）
     watched: AtomicBool,
+    /// 等东西时睡在哪（[`Thread::sleeps_with`]）
+    sleeper: OnceLock<Weak<dyn crate::wait::Sleeper>>,
 }
 
 /// 别的进程在等的线程结束了，去说一声：线程号、退出码
@@ -130,6 +134,8 @@ const AGAIN: u64 = 2;
 pub const SUSPENDED: u8 = 1;
 const CHANGED: u8 = 2;
 pub const SPECIAL: u8 = 4;
+/// 别的线程要它结束（[`Thread::doom`]）：不再回程序，停着的也不用恢复
+const DOOMED: u8 = 8;
 
 type Registers = Box<[u8; crate::context::SIZE]>;
 
@@ -191,6 +197,8 @@ struct State {
     /// 拥有的互斥体（拿到时记、放完时去掉），结束时一个个放弃（ADR 0216）
     owned: Vec<Owned>,
     stop: Stop,
+    /// 别的线程要它结束，用什么退出码（[`Thread::doom`]）
+    doomed: Option<u32>,
     /// 调试寄存器 Dr0～Dr3、Dr6、Dr7：只记着给再取的看，处理器里没有真设
     debug: [u64; 6],
 }
@@ -199,6 +207,10 @@ impl State {
     /// 不能跑程序的代码：挂起着，或者有人在取、换它的寄存器
     fn halted(&self) -> bool {
         self.suspended > 0 || self.held > 0
+    }
+    /// 该停在这里等：要它结束的不停，走出去结束
+    fn waits(&self) -> bool {
+        self.halted() && self.doomed.is_none()
     }
 }
 
@@ -295,10 +307,12 @@ impl Thread {
             security: crate::security::Secured::default(),
             host: AtomicU64::new(0),
             pending: AtomicU8::new(if times > 0 { SUSPENDED } else { 0 }),
+            away: AtomicBool::new(false),
             call_at: AtomicU64::new(0),
             call_x87: Default::default(),
             stopped: Condvar::new(),
             watched: AtomicBool::new(false),
+            sleeper: OnceLock::new(),
         }
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
@@ -491,9 +505,27 @@ impl Thread {
         if before >= 127 {
             return Err(Status::SUSPEND_COUNT_EXCEEDED);
         }
-        self.halt(&state);
+        let fresh = self.halt(&state);
         state.suspended = before + 1;
+        drop(state);
+        if fresh {
+            self.step_aside();
+        }
         Ok(before)
+    }
+    /// 它在等东西时睡在哪（[`crate::wait::Waiting`] 要睡以前说）
+    pub(crate) fn sleeps_with(&self, sleeper: &Arc<dyn crate::wait::Sleeper>) {
+        self.sleeper.get_or_init(|| Arc::downgrade(sleeper));
+    }
+    /// 刚被叫停：正在等的让出队（[`crate::wait::Sleeper::step_aside`]）
+    fn step_aside(&self) {
+        if let Some(sleeper) = self.sleeper.get().and_then(Weak::upgrade) {
+            sleeper.step_aside();
+        }
+    }
+    /// 等到一半被叫停的，停在这里等放开。停在系统调用里的寄存器照旧由信号说（[`Thread::in_call`]）
+    pub(crate) fn rest(&self) {
+        drop(self.wait_let_go(self.state()));
     }
     /// 要取、换它的寄存器：让它停着，做完叫 [`Thread::release`]。答是不是这一下才要它停（宿主要去叫它停）。已经结束的答错。
     /// 它结束自己要等都放开了（[`Thread::exit`]）：读到一半，它的数据块、栈不会没了
@@ -504,6 +536,10 @@ impl Thread {
         }
         let fresh = self.halt(&state);
         state.held += 1;
+        drop(state);
+        if fresh {
+            self.step_aside();
+        }
         Ok(fresh)
     }
     /// [`Thread::hold`] 的做完了
@@ -541,9 +577,11 @@ impl Thread {
         Some((apc, data))
     }
 
-    /// 只在拿着 state 的锁时改这三位。
+    /// 只在拿着 state 的锁时改这几位。
     fn mark_stop(&self, state: &State, stop: u8) {
-        self.pending.store(if state.special.is_empty() { stop } else { stop | SPECIAL }, Ordering::Release);
+        let special = if state.special.is_empty() { 0 } else { SPECIAL };
+        let doomed = if state.doomed.is_some() { DOOMED } else { 0 };
+        self.pending.store(stop | special | doomed, Ordering::Release);
     }
 
     /// 要它停了（数还没加）：本来就要它停着的不动，答 false
@@ -578,9 +616,48 @@ impl Thread {
     pub fn pending_at(&self) -> *const u8 {
         self.pending.as_ptr()
     }
+    /// 文档「TerminateThread」：别的线程要它结束。只记第一回的退出码；已经结束的答 false。
+    ///
+    /// 它自己来收尾：停着的、在等东西的叫起来，在跑程序代码的由宿主发信号（答 true 时去叫）。正在做 Mac 那边的活的
+    /// （拿着锁、写着文件）做完这一步才走，不会断在半路
+    pub fn doom(&self, code: u32) -> bool {
+        let mut state = self.state();
+        if state.exit.is_some() {
+            return false;
+        }
+        state.doomed.get_or_insert(code);
+        self.pending.fetch_or(DOOMED, Ordering::Release);
+        self.resumed.notify_all();
+        drop(state);
+        self.step_aside();
+        if let Some(sleeper) = self.sleeper.get().and_then(Weak::upgrade) {
+            sleeper.wake();
+        }
+        self.alert.nudge();
+        true
+    }
+    /// 要它结束了没有（不拿锁）
+    pub fn is_doomed(&self) -> bool {
+        self.pending.load(Ordering::Acquire) & DOOMED != 0
+    }
+    /// 要它结束，可它正在宿主的库里（在等声音、画面），出不来：它自己的信号处理里说，等它结束的不用等了
+    pub fn goes_away(&self) {
+        self.away.store(true, Ordering::Release);
+    }
+    pub fn is_away(&self) -> bool {
+        self.away.load(Ordering::Acquire)
+    }
+    /// 要它结束的退出码
+    pub fn doomed(&self) -> Option<u32> {
+        if self.is_doomed() {
+            self.state().doomed
+        } else {
+            None
+        }
+    }
     /// 等到不用再停着
     fn wait_let_go<'a>(&self, mut state: std::sync::MutexGuard<'a, State>) -> std::sync::MutexGuard<'a, State> {
-        while state.halted() {
+        while state.waits() {
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         state
@@ -645,7 +722,7 @@ impl Thread {
             // 醒过来以前恢复了又挂起的，头一回说的已经擦掉，再说一回
             self.in_call(at, x87);
             self.stopped.notify_all();
-            if !state.halted() {
+            if !state.waits() {
                 return self.leave_stop(state, left);
             }
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -664,7 +741,7 @@ impl Thread {
         }
         let mut state = self.state();
         // 醒过来以前恢复了又挂起的，说过的已经擦掉：不用再等
-        while state.halted() && self.call_at() == at {
+        while state.waits() && self.call_at() == at {
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         state.stop.narrow_float = false;
@@ -777,7 +854,7 @@ impl Thread {
     /// 挂起着就等到恢复。线程自己开始跑以前叫。
     pub fn wait_until_resumed(&self) {
         let mut state = self.state();
-        while state.suspended > 0 {
+        while state.suspended > 0 && state.doomed.is_none() {
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
@@ -865,6 +942,11 @@ impl Thread {
     pub fn enter(self: &Arc<Self>) -> Entered {
         Entered(CURRENT.replace(Some(self.clone())), PhantomData)
     }
+    /// 文档「GetCurrentThreadId」。消息队列只要号，不用把 Arc 带出线程局部变量。宿主自己的线程仍用 0。
+    pub fn current_id() -> u64 {
+        CURRENT.with_borrow(|thread| thread.as_deref().map_or(0, Thread::id))
+    }
+
     /// 这条 Mac 线程正在当的 Windows 线程；不是底座开的（比如测试自己的线程）时没有。
     pub fn current() -> Option<Arc<Thread>> {
         CURRENT.with_borrow(Option::clone)
@@ -1555,17 +1637,22 @@ mod tests {
     fn entered_thread_is_current_until_dropped() {
         assert!(Thread::current().is_none());
         let main = Arc::new(Thread::new(0x1000));
+        assert_eq!(Thread::current_id(), 0);
         let outer = main.enter();
+        assert_eq!(Thread::current_id(), main.id());
         assert_eq!(Thread::current().map(|t| t.start()), Some(0x1000));
         {
             let other = Arc::new(Thread::new(0x2000));
             let _inner = other.enter();
+            assert_eq!(Thread::current_id(), other.id());
             assert_eq!(Thread::current().map(|t| t.start()), Some(0x2000));
             // 别的 Mac 线程不受影响
             std::thread::spawn(|| assert!(Thread::current().is_none())).join().unwrap();
         }
         assert_eq!(Thread::current().map(|t| t.start()), Some(0x1000), "里面那个丢了，换回外面的");
+        assert_eq!(Thread::current_id(), main.id());
         drop(outer);
+        assert_eq!(Thread::current_id(), 0);
         assert!(Thread::current().is_none());
     }
 }

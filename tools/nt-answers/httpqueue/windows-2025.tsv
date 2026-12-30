@@ -1,0 +1,9 @@
+parent open 0
+set 0
+before query 0 size 4 value 321
+child open 0
+child query 0 size 4 value 321
+child close 0
+child exit 0
+after query 0 size 4 value 321
+parent close 0

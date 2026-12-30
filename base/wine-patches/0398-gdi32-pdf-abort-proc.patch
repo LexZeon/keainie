@@ -1,0 +1,58 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32：虚拟打印在登记后的首次有效启动询问是否取消
+
+依据：真 Windows 2025 的 tools/nt-answers/print.c --trace、--fresh、--abort-only、--idle-only、--rle-first。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/dc.c
++++ b/dlls/gdi32/dc.c
+@@ -75,6 +75,7 @@
+     WCHAR *output;
+     enum print_flags flags;
+     BOOL pdf;
++    BOOL abort_checked;
+     enum { PDF_READY, PDF_ABORTED, PDF_IDLE_ERROR, PDF_BAD_PAGE, PDF_FAILED } state;
+     DWORD start_error;
+     DEVMODEW *devmode;
+@@ -2527,14 +2528,25 @@
+         return SP_ERROR;
+     }
+     proc = (ABORTPROC)(UINT_PTR)dc_attr->abort_proc;
+-    if (proc)
+-    {
+-        if (!proc( hdc, 0 )) return 0;
+-        /* 回调可能删掉 DC 或开了另一个作业。 */
+-        if (!(dc_attr = get_dc_attr( hdc )) || (dc_attr->print && dc_attr->emf)) return SP_ERROR;
+-    }
+-
+-    print = get_dc_print( dc_attr );
++    /* 真 Windows print.c --trace：登记后第一次有效 StartDoc 就问，开页、画图、
++     * 结束页和结束作业都没再问。32 位全程一次，64 位后来还会问，触发条件待查。
++     * 只在虚拟 PDF 合并重复询问，先记再回调，避免重入 StartDoc 时递归。 */
++    if (proc && !(print && print->pdf && print->abort_checked))
++    {
++        BOOL proceed;
++        if (print && print->pdf) print->abort_checked = TRUE;
++        proceed = proc( hdc, 0 );
++        /* 回调可能删掉 DC、另开作业或重置失败。重新取状态，不能沿用回调前的指针。 */
++        if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
++        print = get_dc_print( dc_attr );
++        if (!proceed)
++        {
++            if (print && print->pdf) print->abort_checked = FALSE;
++            return 0;
++        }
++        if (print && (dc_attr->emf || print->state == PDF_FAILED)) return SP_ERROR;
++    }
++
+     if (print)
+     {
+         if (!info.lpszOutput) info.lpszOutput = print->output;
+@@ -2731,6 +2743,7 @@
+ 
+     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+     dc_attr->abort_proc = (UINT_PTR)abrtprc;
++    if (dc_attr->print) get_dc_print( dc_attr )->abort_checked = FALSE;
+     return TRUE;
+ }
+ 

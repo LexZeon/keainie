@@ -1,0 +1,332 @@
+Subject: [PATCH] 支持用只读属性跟踪组字各段的显示属性
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -74,6 +74,7 @@
+     HWND target;
+     HIMC himc;
+     ITfProperty attribute;
++    ITfReadOnlyProperty tracked;
+     ITfCompositionView mark_view;
+     LONG mark_start, mark_end;
+
+@@ -493,13 +494,21 @@
+     return E_NOTIMPL;
+ }
+
++static const ITfReadOnlyPropertyVtbl track_methods;
++
+ static HRESULT WINAPI Context_TrackProperties (ITfContext *iface,
+         const GUID **prgProp, ULONG cProp, const GUID **prgAppProp,
+         ULONG cAppProp, ITfReadOnlyProperty **ppProperty)
+ {
+     Context *This = impl_from_ITfContext(iface);
+-    FIXME("STUB:(%p)\n",This);
+-    return E_NOTIMPL;
++    if (!ppProperty) return E_POINTER;
++    *ppProperty = NULL;
++    if (cProp != 1 || !prgProp || !prgProp[0] || cAppProp ||
++        !IsEqualGUID(prgProp[0],&GUID_PROP_ATTRIBUTE)) return E_NOTIMPL;
++    This->tracked.lpVtbl = &track_methods;
++    *ppProperty = &This->tracked;
++    ITfContext_AddRef(iface);
++    return S_OK;
+ }
+
+ static HRESULT WINAPI Context_EnumProperties (ITfContext *iface,
+@@ -1244,6 +1253,258 @@
+     prop_find, prop_store, prop_set, prop_clear
+ };
+
++/* 微软「ITfContext::TrackProperties」「IEnumTfPropertyValue」。单独跟踪
++ * GUID_PROP_ATTRIBUTE 时，GetValue 返回枚举器，里面的一项才是显示属性 atom。 */
++struct style_values
++{
++    IEnumTfPropertyValue iface;
++    LONG refs;
++    LONG atom;
++    BOOL done;
++};
++
++static ULONG WINAPI values_add(IEnumTfPropertyValue *iface)
++{
++    return InterlockedIncrement(&((struct style_values *)iface)->refs);
++}
++
++static ULONG WINAPI values_release(IEnumTfPropertyValue *iface)
++{
++    ULONG n = InterlockedDecrement(&((struct style_values *)iface)->refs);
++    if (!n) free(iface);
++    return n;
++}
++
++static HRESULT WINAPI values_query(IEnumTfPropertyValue *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IEnumTfPropertyValue)) return E_NOINTERFACE;
++    *out = iface;
++    values_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI values_clone(IEnumTfPropertyValue *iface, IEnumTfPropertyValue **out)
++{
++    struct style_values *v;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(v = malloc(sizeof(*v)))) return E_OUTOFMEMORY;
++    *v = *(struct style_values *)iface;
++    v->refs = 1;
++    *out = &v->iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI values_next(IEnumTfPropertyValue *iface, ULONG n, TF_PROPERTYVAL *out, ULONG *got)
++{
++    struct style_values *v = (struct style_values *)iface;
++    if (!out || (!got && n != 1)) return E_INVALIDARG;
++    if (got) *got = 0;
++    if (!n) return S_OK;
++    if (v->done) return S_FALSE;
++    out->guidId = GUID_PROP_ATTRIBUTE;
++    VariantInit(&out->varValue);
++    V_VT(&out->varValue) = VT_I4;
++    V_I4(&out->varValue) = v->atom;
++    v->done = TRUE;
++    if (got) *got = 1;
++    return n == 1 ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI values_reset(IEnumTfPropertyValue *iface)
++{
++    ((struct style_values *)iface)->done = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI values_skip(IEnumTfPropertyValue *iface, ULONG n)
++{
++    struct style_values *v = (struct style_values *)iface;
++    BOOL done = v->done;
++    if (!n) return S_OK;
++    v->done = TRUE;
++    return n == 1 && !done ? S_OK : S_FALSE;
++}
++
++static const IEnumTfPropertyValueVtbl values_methods =
++{
++    values_query, values_add, values_release, values_clone, values_next, values_reset, values_skip
++};
++
++static Context *track_context(ITfReadOnlyProperty *iface)
++{
++    return CONTAINING_RECORD(iface,Context,tracked);
++}
++
++static ULONG WINAPI track_add(ITfReadOnlyProperty *iface)
++{
++    return ITfContext_AddRef(&track_context(iface)->ITfContext_iface);
++}
++
++static ULONG WINAPI track_release(ITfReadOnlyProperty *iface)
++{
++    return ITfContext_Release(&track_context(iface)->ITfContext_iface);
++}
++
++static HRESULT WINAPI track_query(ITfReadOnlyProperty *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ITfReadOnlyProperty)) return E_NOINTERFACE;
++    *out = iface;
++    track_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI track_type(ITfReadOnlyProperty *iface, GUID *out)
++{
++    if (!out) return E_POINTER;
++    *out = GUID_NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI track_enum(ITfReadOnlyProperty *iface, TfEditCookie ec, IEnumTfRanges **out, ITfRange *limit)
++{
++    return prop_enum(&track_context(iface)->attribute,ec,out,limit);
++}
++
++static HRESULT WINAPI track_value(ITfReadOnlyProperty *iface, TfEditCookie ec, ITfRange *r, VARIANT *out)
++{
++    struct style_values *v;
++    HRESULT hr = prop_value(&track_context(iface)->attribute,ec,r,out);
++    if (hr != S_OK) return hr;
++    if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
++    v->iface.lpVtbl = &values_methods;
++    v->refs = 1;
++    v->atom = V_I4(out);
++    V_VT(out) = VT_UNKNOWN;
++    V_UNKNOWN(out) = (IUnknown *)&v->iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI track_owner(ITfReadOnlyProperty *iface, ITfContext **out)
++{
++    return prop_context(&track_context(iface)->attribute,out);
++}
++
++static const ITfReadOnlyPropertyVtbl track_methods =
++{
++    track_query, track_add, track_release, track_type, track_enum, track_value, track_owner
++};
++
++/* 微软「ITfTextEditSink::OnEndEdit」「ITfEditRecord」。
++ * 编辑器可在只读通知里重取显示属性。通知前另存接收器，允许在通知中退订。 */
++struct mark_record
++{
++    ITfEditRecord iface;
++    LONG refs;
++    Context *ctx;
++    LONG start, end;
++    BOOL selection, text;
++};
++
++static ULONG WINAPI record_add(ITfEditRecord *iface)
++{
++    return InterlockedIncrement(&((struct mark_record *)iface)->refs);
++}
++
++static ULONG WINAPI record_release(ITfEditRecord *iface)
++{
++    struct mark_record *rec = (struct mark_record *)iface;
++    ULONG n = InterlockedDecrement(&rec->refs);
++    if (!n)
++    {
++        ITfContext_Release(&rec->ctx->ITfContext_iface);
++        free(rec);
++    }
++    return n;
++}
++
++static HRESULT WINAPI record_query(ITfEditRecord *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ITfEditRecord)) return E_NOINTERFACE;
++    *out = iface;
++    record_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI record_selection(ITfEditRecord *iface, BOOL *out)
++{
++    if (!out) return E_POINTER;
++    *out = ((struct mark_record *)iface)->selection;
++    return S_OK;
++}
++
++static HRESULT WINAPI record_updates(ITfEditRecord *iface, DWORD flags, const GUID **props,
++                                     ULONG count, IEnumTfRanges **out)
++{
++    struct mark_record *rec = (struct mark_record *)iface;
++    struct spans *s;
++    ULONG i;
++    if (!out || (count && !props)) return E_INVALIDARG;
++    *out = NULL;
++    for (i = 0; i < count; i++)
++        if (props[i] && IsEqualGUID(props[i],&GUID_PROP_ATTRIBUTE)) break;
++    if (!(s = new_spans(rec->ctx,1))) return E_OUTOFMEMORY;
++    if (i < count || ((flags & TF_GTP_INCL_TEXT) && rec->text))
++    {
++        s->ranges[0].start = rec->start;
++        s->ranges[0].end = rec->end;
++        s->count = 1;
++    }
++    *out = &s->iface;
++    return S_OK;
++}
++
++static const ITfEditRecordVtbl record_methods =
++{
++    record_query, record_add, record_release, record_selection, record_updates
++};
++
++static void notify_edit(Context *ctx, BOOL selection, BOOL text)
++{
++    struct list *cursor;
++    struct mark_record *rec;
++    ITfTextEditSink **sinks, *sink;
++    ULONG i, count = 0;
++    EditCookie cookie = {TS_LF_READ,ctx};
++    TfEditCookie ec;
++
++    if (list_empty(&ctx->pTextEditSink)) return;
++    if (!(rec = malloc(sizeof(*rec)))) return;
++    if (!(sinks = calloc(list_count(&ctx->pTextEditSink),sizeof(*sinks))))
++    {
++        free(rec);
++        return;
++    }
++    rec->iface.lpVtbl = &record_methods;
++    rec->refs = 1;
++    rec->ctx = ctx;
++    rec->start = ctx->mark_start;
++    rec->end = ctx->mark_end;
++    rec->selection = selection;
++    rec->text = text;
++    ITfContext_AddRef(&ctx->ITfContext_iface);
++    SINK_FOR_EACH(cursor,&ctx->pTextEditSink,ITfTextEditSink,sink)
++    {
++        ITfTextEditSink_AddRef(sink);
++        sinks[count++] = sink;
++    }
++    if ((ec = generate_Cookie(COOKIE_MAGIC_EDITCOOKIE,&cookie)))
++    {
++        for (i = 0; i < count && ctx->connected; i++)
++            ITfTextEditSink_OnEndEdit(sinks[i],&ctx->ITfContext_iface,ec,&rec->iface);
++        remove_Cookie(ec);
++    }
++    for (i = 0; i < count; i++) ITfTextEditSink_Release(sinks[i]);
++    free(sinks);
++    record_release(&rec->iface);
++}
++
+ static ITfContext *focused_context(void)
+ {
+     ITfThreadMgr *mgr = NULL;
+@@ -1398,6 +1659,8 @@
+     TS_SELECTION_ACP sel = {0};
+     TS_TEXTCHANGE change;
+     BOOL start = !ctx->marked, cancel = !e || !e->length;
++    BOOL changed = TRUE, tracking = !list_empty(&ctx->pTextEditSink);
++    TS_SELECTION_ACP before = {0};
+     BOOL finish = cancel || e->result, accepted = TRUE;
+     TsViewCookie active;
+     ITfRange *range;
+@@ -1413,6 +1676,8 @@
+         FAILED(ITextStoreACP_GetStatus(store,&status)) || (status.dwDynamicFlags & TS_SD_READONLY) ||
+         FAILED(ITextStoreACP_GetActiveView(store,&active)) ||
+         FAILED(ITextStoreACP_GetWnd(store,active,&hwnd)) || hwnd != ctx->target) return E_FAIL;
++    if (tracking && (FAILED(ITextStoreACP_GetSelection(store,TS_DEFAULT_SELECTION,1,&before,&count)) ||
++                     count != 1)) tracking = FALSE;
+     if (start && !finish)
+     {
+         if (FAILED(ITextStoreACP_GetSelection(store,TS_DEFAULT_SELECTION,1,&sel,&count)) || count != 1 ||
+@@ -1452,6 +1717,7 @@
+              !memcmp(e->text,ctx->marked->text,e->length * sizeof(WCHAR)))
+     {
+         /* 光标、分段或确认状态单独变化时不能多记一次正文替换。 */
++        changed = FALSE;
+         change.acpStart = ctx->mark_start;
+         change.acpNewEnd = ctx->mark_end;
+         hr = S_OK;
+@@ -1492,6 +1758,8 @@
+             ITfRange_Release(range);
+         }
+     }
++    if (tracking && ctx->connected && epoch == ctx->epoch)
++        notify_edit(ctx,before.acpStart != sel.acpStart || before.acpEnd != sel.acpEnd,changed);
+     return S_OK;
+ }
+

@@ -1,0 +1,57 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: 树控件取消改名时不因失焦再提交一次
+
+微软「TVM_ENDEDITLABELNOW」「TVN_ENDLABELEDIT」：取消时放弃更改。
+0523 的编辑框过程只在按键和失焦入口防止重复结束。把保护移到所有
+入口共用的函数，通知返回后先核对原树。复测见 tools/nt-answers/treeend.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/treeview.c
++++ b/dlls/comctl32/treeview.c
+@@ -3839,14 +3839,8 @@
+         return DefSubclassProc(hwnd, uMsg, wParam, lParam);
+     if (uMsg == WM_KILLFOCUS && infoPtr->bIgnoreEditKillFocus) return TRUE;
+     bCancel = uMsg == WM_KEYDOWN && wParam == VK_ESCAPE;
+-
+-    /* Processing TVN_ENDLABELEDIT message could kill the focus       */
+-    /* eg. Using a messagebox                                         */
+
+-    infoPtr->bIgnoreEditKillFocus = TRUE;
+     TREEVIEW_EndEditLabelNow(infoPtr, bCancel || !infoPtr->bLabelChanged);
+-    if (TREEVIEW_GetInfoPtr((HWND)id) == infoPtr) infoPtr->bIgnoreEditKillFocus = FALSE;
+-
+     return 0;
+ }
+
+@@ -4047,7 +4041,7 @@
+
+
+ static LRESULT
+-TREEVIEW_EndEditLabelNow(TREEVIEW_INFO *infoPtr, BOOL bCancel)
++TREEVIEW_FinishEditLabel(TREEVIEW_INFO *infoPtr, BOOL bCancel)
+ {
+     TREEVIEW_ITEM *editedItem = infoPtr->editItem;
+     HWND tree = infoPtr->hwnd, edit = infoPtr->hwndEdit;
+@@ -4121,6 +4115,22 @@
+     ShowWindow(edit, SW_HIDE);
+     TREEVIEW_CloseEditor(tree, infoPtr, edit);
+     return TRUE;
++}
++
++/* 微软 TVM_ENDEDITLABELNOW、TVN_ENDLABELEDIT：一次改名只结束一次。
++ * 通知父窗或隐藏编辑框时能收到 WM_KILLFOCUS。所有入口都要防止再提交，
++ * 尤其是程序发消息取消时。父窗也可能在通知里销毁树。 */
++static LRESULT
++TREEVIEW_EndEditLabelNow(TREEVIEW_INFO *infoPtr, BOOL bCancel)
++{
++    HWND tree = infoPtr->hwnd;
++    BOOL previous = infoPtr->bIgnoreEditKillFocus;
++    LRESULT result;
++
++    infoPtr->bIgnoreEditKillFocus = TRUE;
++    result = TREEVIEW_FinishEditLabel(infoPtr, bCancel);
++    if (TREEVIEW_GetInfoPtr(tree) == infoPtr) infoPtr->bIgnoreEditKillFocus = previous;
++    return result;
+ }
+
+ static LRESULT

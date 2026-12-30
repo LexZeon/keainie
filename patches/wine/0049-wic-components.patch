@@ -1,0 +1,256 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 给三组转换器接上实现并枚举各自的格式
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+高色深、多通道和 WMPhoto 转换器需要各自的格式表，不能只列出默认转换器的格式。
+移自 base/wine-patches/0153-wic-components.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -1663,7 +1663,8 @@
+     { NULL }			/* list terminator */
+ };
+ 
+-static GUID const * const converter_formats[] = {
++/* wic.c info 的四组单平面格式共用 0150 的转换路径，枚举顺序也按组保留。 */
++static GUID const *const DefaultFormatConverter_formats[] = {
+     &GUID_WICPixelFormat1bppIndexed,
+     &GUID_WICPixelFormat2bppIndexed,
+     &GUID_WICPixelFormat4bppIndexed,
+@@ -1672,40 +1673,120 @@
+     &GUID_WICPixelFormat2bppGray,
+     &GUID_WICPixelFormat4bppGray,
+     &GUID_WICPixelFormat8bppGray,
+-    &GUID_WICPixelFormat16bppGray,
+-    &GUID_WICPixelFormat16bppGrayHalf,
++    &GUID_WICPixelFormat8bppAlpha,
+     &GUID_WICPixelFormat16bppBGR555,
+     &GUID_WICPixelFormat16bppBGR565,
+     &GUID_WICPixelFormat16bppBGRA5551,
++    &GUID_WICPixelFormat16bppGray,
+     &GUID_WICPixelFormat24bppBGR,
+     &GUID_WICPixelFormat24bppRGB,
+     &GUID_WICPixelFormat32bppBGR,
+     &GUID_WICPixelFormat32bppRGB,
+     &GUID_WICPixelFormat32bppBGRA,
++    &GUID_WICPixelFormat32bppPBGRA,
+     &GUID_WICPixelFormat32bppRGBA,
+-    &GUID_WICPixelFormat32bppPBGRA,
+     &GUID_WICPixelFormat32bppPRGBA,
+     &GUID_WICPixelFormat32bppGrayFloat,
++    &GUID_WICPixelFormat32bppBGR101010,
+     &GUID_WICPixelFormat48bppRGB,
++    &GUID_WICPixelFormat48bppBGR,
++    &GUID_WICPixelFormat64bppRGB,
++    &GUID_WICPixelFormat64bppRGBA,
++    &GUID_WICPixelFormat64bppBGRA,
++    &GUID_WICPixelFormat64bppPRGBA,
++    &GUID_WICPixelFormat64bppPBGRA,
++    &GUID_WICPixelFormat96bppRGBFloat,
++    &GUID_WICPixelFormat128bppRGBAFloat,
++    &GUID_WICPixelFormat128bppPRGBAFloat,
++    &GUID_WICPixelFormat128bppRGBFloat,
++    NULL
++};
++
++static GUID const *const FormatConverterHighColor_formats[] = {
++    &GUID_WICPixelFormat32bppRGBA1010102XR,
++    &GUID_WICPixelFormat32bppRGBA1010102,
++    NULL
++};
++
++static GUID const *const FormatConverterNChannel_formats[] = {
++    &GUID_WICPixelFormat32bppCMYK,
++    &GUID_WICPixelFormat64bppCMYK,
++    &GUID_WICPixelFormat24bpp3Channels,
++    &GUID_WICPixelFormat32bpp4Channels,
++    &GUID_WICPixelFormat40bpp5Channels,
++    &GUID_WICPixelFormat48bpp6Channels,
++    &GUID_WICPixelFormat56bpp7Channels,
++    &GUID_WICPixelFormat64bpp8Channels,
++    &GUID_WICPixelFormat48bpp3Channels,
++    &GUID_WICPixelFormat64bpp4Channels,
++    &GUID_WICPixelFormat80bpp5Channels,
++    &GUID_WICPixelFormat96bpp6Channels,
++    &GUID_WICPixelFormat112bpp7Channels,
++    &GUID_WICPixelFormat128bpp8Channels,
++    &GUID_WICPixelFormat40bppCMYKAlpha,
++    &GUID_WICPixelFormat80bppCMYKAlpha,
++    &GUID_WICPixelFormat32bpp3ChannelsAlpha,
++    &GUID_WICPixelFormat40bpp4ChannelsAlpha,
++    &GUID_WICPixelFormat48bpp5ChannelsAlpha,
++    &GUID_WICPixelFormat56bpp6ChannelsAlpha,
++    &GUID_WICPixelFormat64bpp7ChannelsAlpha,
++    &GUID_WICPixelFormat72bpp8ChannelsAlpha,
++    &GUID_WICPixelFormat64bpp3ChannelsAlpha,
++    &GUID_WICPixelFormat80bpp4ChannelsAlpha,
++    &GUID_WICPixelFormat96bpp5ChannelsAlpha,
++    &GUID_WICPixelFormat112bpp6ChannelsAlpha,
++    &GUID_WICPixelFormat128bpp7ChannelsAlpha,
++    &GUID_WICPixelFormat144bpp8ChannelsAlpha,
++    NULL
++};
++
++static GUID const *const FormatConverterWMPhoto_formats[] = {
++    &GUID_WICPixelFormat48bppRGBFixedPoint,
++    &GUID_WICPixelFormat48bppBGRFixedPoint,
++    &GUID_WICPixelFormat16bppGrayFixedPoint,
++    &GUID_WICPixelFormat96bppRGBFixedPoint,
++    &GUID_WICPixelFormat64bppRGBAFixedPoint,
++    &GUID_WICPixelFormat64bppBGRAFixedPoint,
++    &GUID_WICPixelFormat128bppRGBAFixedPoint,
++    &GUID_WICPixelFormat64bppRGBAHalf,
+     &GUID_WICPixelFormat48bppRGBHalf,
+-    &GUID_WICPixelFormat64bppRGBA,
+-    &GUID_WICPixelFormat32bppCMYK,
+-    &GUID_WICPixelFormat96bppRGBFloat,
+-    &GUID_WICPixelFormat128bppRGBFloat,
+-    &GUID_WICPixelFormat128bppRGBAFloat,
++    &GUID_WICPixelFormat32bppRGBE,
++    &GUID_WICPixelFormat16bppGrayHalf,
++    &GUID_WICPixelFormat32bppGrayFixedPoint,
++    &GUID_WICPixelFormat64bppRGBFixedPoint,
++    &GUID_WICPixelFormat128bppRGBFixedPoint,
++    &GUID_WICPixelFormat64bppRGBHalf,
++    &GUID_WICPixelFormat64bppPRGBAHalf,
+     NULL
+ };
+ 
+-static struct regsvr_converter const converter_list[] = {
+-    {   &CLSID_WICDefaultFormatConverter,
+-	"The Wine Project",
+-	"Default Pixel Format Converter",
+-	"1.0.0.0",
+-	&GUID_VendorMicrosoft,
+-	converter_formats
+-    },
+-    { NULL }			/* list terminator */
+-};
++static const struct regsvr_converter converter_list[] = {
++    { &CLSID_WICDefaultFormatConverter, "The Wine Project", "Default Format Converter",
++      "1.0.0.0", &GUID_VendorMicrosoft, DefaultFormatConverter_formats },
++    { &CLSID_WICFormatConverterHighColor, "The Wine Project", "High Color Format Converter",
++      "1.0.0.0", &GUID_VendorMicrosoft, FormatConverterHighColor_formats },
++    { &CLSID_WICFormatConverterNChannel, "The Wine Project", "N-Channel Format Converter",
++      "1.0.0.0", &GUID_VendorMicrosoft, FormatConverterNChannel_formats },
++    { &CLSID_WICFormatConverterWMPhoto, "The Wine Project", "Microsoft Windows Media Photo Pixel Format Converter",
++      "1.0.0.0", &GUID_VendorMicrosoft, FormatConverterWMPhoto_formats },
++    { NULL }
++};
++
++HRESULT builtin_converter_formats(REFCLSID id, UINT size, GUID *formats, UINT *actual)
++{
++    const struct regsvr_converter *p;
++    UINT i;
++    if (!actual) return E_INVALIDARG;
++    for (p = converter_list; p->clsid; p++)
++    {
++        if (!IsEqualGUID(id, p->clsid)) continue;
++        for (i = 0; p->formats[i]; i++)
++            if (formats && i < size) formats[i] = *p->formats[i];
++        *actual = i;
++        return formats && i > size ? WINCODEC_ERR_INSUFFICIENTBUFFER : S_OK;
++    }
++    return S_FALSE;
++}
+ 
+ static const BYTE no_magic[1] = { 0 };
+ static const BYTE no_mask[1] = { 0 };
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -1108,8 +1108,10 @@
+ static HRESULT WINAPI FormatConverterInfo_GetPixelFormats(IWICFormatConverterInfo *iface,
+     UINT cFormats, GUID *pguidPixelFormats, UINT *pcActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cFormats, pguidPixelFormats, pcActual);
+-    return E_NOTIMPL;
++    FormatConverterInfo *info = impl_from_IWICFormatConverterInfo(iface);
++    HRESULT hr = builtin_converter_formats(&info->base.clsid, cFormats, pguidPixelFormats, pcActual);
++    if (hr != S_FALSE) return hr;
++    return ComponentInfo_GetGuidList(&info->base, L"PixelFormats", cFormats, pguidPixelFormats, pcActual);
+ }
+ 
+ static HRESULT WINAPI FormatConverterInfo_CreateInstance(IWICFormatConverterInfo *iface,
+@@ -1131,6 +1133,9 @@
+ 
+     /* Avoid testing using IWICFormatConverter_GetPixelFormats because that
+         would be O(n). A registry test should do better. */
++
++    /* wic.c converts_*：默认转换器能跨组，交给 CanConvert 判断。 */
++    if (IsEqualGUID(&This->base.clsid, &CLSID_WICDefaultFormatConverter)) return TRUE;
+ 
+     res = RegOpenKeyExW(This->base.classkey, L"PixelFormats", 0, KEY_READ, &formats_key);
+     if (res != ERROR_SUCCESS) return FALSE;
+@@ -2688,12 +2693,6 @@
+     return hr;
+ }
+ 
+-static BOOL is_1bpp_format(const WICPixelFormatGUID *format)
+-{
+-    return IsEqualGUID(format, &GUID_WICPixelFormatBlackWhite) ||
+-           IsEqualGUID(format, &GUID_WICPixelFormat1bppIndexed);
+-}
+-
+ HRESULT WINAPI WICConvertBitmapSource(REFWICPixelFormatGUID dstFormat, IWICBitmapSource *pISrc, IWICBitmapSource **ppIDst)
+ {
+     HRESULT res;
+@@ -2711,7 +2710,7 @@
+     res = IWICBitmapSource_GetPixelFormat(pISrc, &srcFormat);
+     if (FAILED(res)) return res;
+ 
+-    if (IsEqualGUID(&srcFormat, dstFormat) || (is_1bpp_format(&srcFormat) && is_1bpp_format(dstFormat)))
++    if (IsEqualGUID(&srcFormat, dstFormat))
+     {
+         IWICBitmapSource_AddRef(pISrc);
+         *ppIDst = pISrc;
+--- a/dlls/windowscodecs/clsfactory.c
++++ b/dlls/windowscodecs/clsfactory.c
+@@ -60,6 +60,9 @@
+     {&CLSID_WICDdsDecoder, DdsDecoder_CreateInstance},
+     {&CLSID_WICDdsEncoder, DdsEncoder_CreateInstance},
+     {&CLSID_WICDefaultFormatConverter, FormatConverter_CreateInstance},
++    {&CLSID_WICFormatConverterHighColor, FormatConverter_CreateInstance},
++    {&CLSID_WICFormatConverterNChannel, FormatConverter_CreateInstance},
++    {&CLSID_WICFormatConverterWMPhoto, FormatConverter_CreateInstance},
+     {&CLSID_WICUnknownMetadataReader, UnknownMetadataReader_CreateInstance},
+     {&CLSID_WICUnknownMetadataWriter, UnknownMetadataWriter_CreateInstance},
+     {&CLSID_WICIfdMetadataReader, IfdMetadataReader_CreateInstance},
+--- a/dlls/windowscodecs/windowscodecs_wincodec.idl
++++ b/dlls/windowscodecs/windowscodecs_wincodec.idl
+@@ -140,6 +140,24 @@
+ coclass WICDefaultFormatConverter { interface IWICFormatConverter; }
+ 
+ [
++    threading(both),
++    uuid(ac75d454-9f37-48f8-b972-4e19bc856011)
++]
++coclass WICFormatConverterHighColor { interface IWICFormatConverter; }
++
++[
++    threading(both),
++    uuid(c17cabb2-d4a3-47d7-a557-339b2efbd4f1)
++]
++coclass WICFormatConverterNChannel { interface IWICFormatConverter; }
++
++[
++    threading(both),
++    uuid(9cb5172b-d600-46ba-ab77-77bb7e3a00d9)
++]
++coclass WICFormatConverterWMPhoto { interface IWICFormatConverter; }
++
++[
+     helpstring("WIC Unknown Metadata Reader"),
+     threading(both),
+     uuid(699745c2-5066-4b82-a8e3-d40478dbec8c)
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -129,6 +129,7 @@
+ 
+ typedef HRESULT(*class_constructor)(REFIID,void**);
+ extern HRESULT FormatConverter_CreateInstance(REFIID riid, void** ppv);
++extern HRESULT builtin_converter_formats(REFCLSID, UINT, GUID *, UINT *);
+ extern HRESULT ImagingFactory_CreateInstance(REFIID riid, void** ppv);
+ extern HRESULT BmpDecoder_CreateInstance(REFIID riid, void** ppv);
+ extern HRESULT PngDecoder_CreateInstance(REFIID iid, void** ppv);

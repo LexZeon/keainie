@@ -27,6 +27,7 @@ pub enum Why {
     Listed,
     /// exe 旁边有这个文件（或者这一对文件）。
     Files(&'static str),
+    Pair(&'static str, &'static str),
     /// exe 自己导出了这个函数。
     Exports(&'static str),
 }
@@ -57,13 +58,11 @@ pub fn needs_switch(prefix: &Path, program: &str, args: &[String]) -> Option<Why
     if !path.is_absolute() || !path.is_file() {
         return None;
     }
-    by_files(path.parent()?)
-        .map(Why::Files)
-        .or_else(|| keainie_core::pe::exports(&path, EXPORT).then_some(Why::Exports(EXPORT)))
+    by_files(path.parent()?).or_else(|| keainie_core::pe::exports(&path, EXPORT).then_some(Why::Exports(EXPORT)))
 }
 
 /// 照 Windows 的规矩，文件名不分大小写（Mac 的盘也可能是分大小写的）。文件夹只读一遍。
-fn by_files(dir: &Path) -> Option<&'static str> {
+fn by_files(dir: &Path) -> Option<Why> {
     let same = |entry: &std::fs::DirEntry, name: &str| {
         entry.file_name().as_encoded_bytes().eq_ignore_ascii_case(name.as_bytes())
     };
@@ -78,16 +77,16 @@ fn by_files(dir: &Path) -> Option<&'static str> {
         }
     }
     if cef {
-        return Some("libcef.dll");
+        return Some(Why::Files("libcef.dll"));
     }
     if elf {
-        return Some("chrome_elf.dll");
+        return Some(Why::Files("chrome_elf.dll"));
     }
     let asar = |r: &Path| std::fs::read_dir(r).is_ok_and(|rd| rd.flatten().any(|e| same(&e, "app.asar")));
     if resources.as_deref().is_some_and(asar) {
-        return Some(r"resources\app.asar");
+        return Some(Why::Files(r"resources\app.asar"));
     }
-    (pak && icu).then_some("resources.pak、icudtl.dat")
+    (pak && icu).then_some(Why::Pair("resources.pak", "icudtl.dat"))
 }
 
 /// 环境的 `user.reg` 里这个程序登记的值：非 0 是 true，0 是 false，没登记（或者不是 DWORD）是 None。
@@ -266,7 +265,7 @@ mod tests {
             (&["libcef.dll"][..], Some(Why::Files("libcef.dll"))),
             (&["chrome_elf.dll"], Some(Why::Files("chrome_elf.dll"))),
             (&["resources/app.asar"], Some(Why::Files(r"resources\app.asar"))),
-            (&["resources.pak", "icudtl.dat"], Some(Why::Files("resources.pak、icudtl.dat"))),
+            (&["resources.pak", "icudtl.dat"], Some(Why::Pair("resources.pak", "icudtl.dat"))),
             // 大小写不同也认
             (&["LibCef.DLL"], Some(Why::Files("libcef.dll"))),
             (&["Resources/App.asar"], Some(Why::Files(r"resources\app.asar"))),

@@ -19,6 +19,7 @@
 //   restart.exe steps <0|1>   登记登录时跑 step
 //   restart.exe shell         登记几条要靠外壳才开得了的：App Paths 里的名字、文档、脚本，还有一条谁都开不了的
 //   restart.exe later         只登记登录时该跑的几条
+//   restart.exe stage [once]  约好下回换文件，带 once 再登记续装；只退出，不要求关机
 //   restart.exe slow          登记睡 5 秒的一步
 //   restart.exe swap <新的>   登记拿新的换掉正跑着的自己
 //   restart.exe far <新的> <几组> 同上，先删掉自己，中间夹着 list 那么多组，最后才换上新的
@@ -312,6 +313,14 @@ static int others(int argc, wchar_t **argv)
         who = "看门狗";
         leaves = watches = TRUE;
         stay();
+    } else if (!wcscmp(argv[1], L"stage")) {
+        // 微软「MoveFileExW」「Run and RunOnce Registry Keys」和 ADR 0321。
+        // 新旧都得留下给脚本核对，文件换好以后才能接着装。
+        text_file(ROOT L"\\held.txt", "old");
+        if (!replace_held("new")) return 1;
+        // runonce.c 和 ADR 0321 第六条：机器键等它跑完，用户键和首开程序的先后没有保证。
+        if (argc == 3 && !wcscmp(argv[2], L"once"))
+            leave_step(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"RunOnce", L"NieNieResume", L"mark 续装");
     } else if (!wcscmp(argv[1], L"later")) {
         later();
     } else if (!wcscmp(argv[1], L"leave")) {

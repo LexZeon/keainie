@@ -5,7 +5,6 @@
 
 mod waits;
 
-use base_host::calls::Arguments;
 use base_nt::handles::Handle;
 use base_nt::{Object, Status};
 use std::time::{Duration, Instant};
@@ -13,15 +12,6 @@ use waits::*;
 
 const TIMER_ALL_ACCESS: u32 = 0x1F_0003;
 const MARK: u8 = 0xA5;
-
-fn call(calls: &std::sync::Arc<TestCalls>, name: &str, arguments: &[u64]) -> Status {
-    const NUMBER: u32 = 0x61;
-    let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
-    let mut padded = arguments.to_vec();
-    padded.resize(8, 0);
-    // 安全：参数在这次调用里一直在
-    Status(answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) }))
-}
 
 /// 建一个无名的：答案和句柄（没建成是 0）
 fn create(calls: &std::sync::Arc<TestCalls>, kind: u32) -> (Status, Handle) {
@@ -84,12 +74,6 @@ fn not_running(answer: (Status, u32, i64, u8), state: u8) {
     let (status, size, left, got) = answer;
     assert_eq!((status, size, got), (Status::SUCCESS, 16, state));
     assert!(left < -10_000_000, "负的开机时长：{left}");
-}
-
-fn wait_one(calls: &std::sync::Arc<TestCalls>, handle: Handle, timeout: Option<i64>) -> Status {
-    let timeout = timeout.map(Box::new);
-    let at = timeout.as_ref().map_or(0, |t| &**t as *const i64 as u64);
-    call(calls, "NtWaitForSingleObject", &[handle as u64, 0, at])
 }
 
 const MS: i64 = 10_000;

@@ -1,0 +1,47 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 备用关联没找到时保留缺文件的错误
+
+依据 ShellExecuteExW 和 SHELLEXECUTEINFOW。真 Windows 2025 的答案见 tools/nt-answers/shellmissing.c。
+查备用关联会改写最后错误，调用方因而分不清文件不存在和没有关联。
+移自 base/wine-patches/0068-shell32-missing-file.patch。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -1770,6 +1770,7 @@
+     WCHAR wszKeyname[256];
+     LPCWSTR lpFile;
+     UINT_PTR retval = SE_ERR_NOASSOC;
++    DWORD missing = 0;
+ 
+     /* make a local copy of the LPSHELLEXECUTEINFO structure and work with this from now on */
+     sei_tmp = *sei;
+@@ -2055,7 +2056,14 @@
+     else
+     {
+         WCHAR wCmdFormat[1024];
++        /* 文档「ShellExecuteExW」「SHELLEXECUTEINFOW」：找不到文件或路径要把原因交给调用者。
++         * 备用关联自己也没找到时，不能让它查环境变量留下的错误码盖掉原来的。 */
++        if (retval == SE_ERR_FNF) missing = ERROR_FILE_NOT_FOUND;  /* 连文件夹都没有时也是这个 */
+         retval=SHELL_NativeFallback(lpFile, sei_tmp.lpVerb, wCmdFormat, sizeof(wCmdFormat), retval);
++        if (retval == SE_ERR_NOASSOC && missing)
++            retval = missing;
++        else
++            missing = 0;
+         if (retval > 32)
+         {
+ 
+@@ -2092,8 +2100,12 @@
+ 
+     sei->hInstApp = (HINSTANCE)(retval > 32 ? 33 : retval);
+ 
++    if (missing) SetLastError(missing);
+     if (retval <= 32 && !(sei_tmp.fMask & SEE_MASK_FLAG_NO_UI))
++    {
+         do_error_dialog(retval, sei_tmp.hwnd);
++        if (missing) SetLastError(missing);
++    }
+     return retval > 32;
+ }
+ 

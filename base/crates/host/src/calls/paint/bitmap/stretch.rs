@@ -14,7 +14,7 @@
 use base_nt::dib::{self, Decoder, Info};
 use base_nt::gdi::Object as GdiObject;
 use base_nt::paint::uses_source;
-use base_nt::stretch::{self as fit, Axis, Span};
+use base_nt::stretch::{self as fit, Axis, Mapping};
 
 use super::*;
 
@@ -26,7 +26,7 @@ thread_local! {
 /// 文档「CreateDIBitmap」的 CBM_INIT
 const CBM_INIT: u32 = 4;
 /// SRCCOPY 的三元光栅操作
-const SRC_COPY: u8 = 0xcc;
+pub(super) const SRC_COPY: u8 = 0xcc;
 
 /// 程序内存里的一张 DIB：头、怎么换成像素、像素从哪起、给了哪几条扫描线（从 `start` 起 `lines` 条）
 pub(super) struct Source {
@@ -37,12 +37,43 @@ pub(super) struct Source {
     pub(super) lines: u32,
 }
 
+// 微软 Bitmap Compression。和 pdf-bitmap.inc 的 rle_crop 一致，选区从左上角数。
+#[repr(C)]
+struct RleCrop {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    colors: usize,
+}
+
+unsafe extern "C" {
+    fn keainie_dib_rle(
+        data: *const u8,
+        len: usize,
+        indices: *mut u8,
+        capacity: usize,
+        width: usize,
+        height: usize,
+        four: bool,
+        crop: &RleCrop,
+    ) -> bool;
+}
+
+enum StretchInput {
+    Rows(Source),
+    Runs { bits: u64, len: usize, palette: Vec<u32> },
+}
+
 impl Source {
     /// 图里第 `row` 行（从上往下数）在程序内存里的地址；这一条没给答 None
     fn address(&self, row: i32) -> Option<u64> {
-        let scan = if self.info.top_down { row } else { self.info.height - 1 - row };
+        let scan = self.info.line(row);
         let k = u32::try_from(scan).ok()?.checked_sub(self.start)?;
-        (k < self.lines).then(|| self.bits + u64::from(k) * self.info.stride() as u64)
+        if k >= self.lines {
+            return None;
+        }
+        self.bits.checked_add(u64::from(k) * self.info.stride() as u64)
     }
 
     /// 给了的扫描线是图里哪几行 [头, 尾)
@@ -58,9 +89,78 @@ impl Source {
     }
 }
 
-/// 一个方向摆正好的一段换成矩形的一边
-fn rect(x: Span, y: Span) -> Rect {
-    Rect { left: x.start, top: y.start, right: x.end(), bottom: y.end() }
+/// 文档「PlgBlt」「StretchBlt」「StretchDIBits」：三个角对应整个来源矩形，
+/// 快照只存读得到的那块。掩码按原宽寻址，像素按快照宽寻址。
+pub(super) struct SkewSource {
+    size: (i32, i32),
+    have: Rect,
+    pixels: Vec<u32>,
+}
+
+impl SkewSource {
+    fn new(r: Rect, (dx, dy): (i32, i32), have: Rect, pixels: Vec<u32>) -> Option<Self> {
+        // 先扣掉设备原点和来源起点，不能单独对程序给的坐标取负。
+        let relative = |x, by, start| i32::try_from(i64::from(x) - i64::from(by) - i64::from(start)).ok();
+        let have = Rect {
+            left: relative(have.left, dx, r.left)?,
+            right: relative(have.right, dx, r.left)?,
+            top: relative(have.top, dy, r.top)?,
+            bottom: relative(have.bottom, dy, r.top)?,
+        };
+        let size = (r.right.checked_sub(r.left)?, r.bottom.checked_sub(r.top)?);
+        Some(Self { size, have, pixels })
+    }
+
+    /// Window/be_plgblt、sh_map_turned、sc_draw_turned。三个角和要查的点用同一单位：
+    /// PlgBlt 用整像素，变换过的矩形用 1/16 像素。
+    pub(super) fn pick(&self, corners: &[(i32, i32); 3], x: i32, y: i32, mask: Option<&[bool]>) -> Option<u32> {
+        let (u, v) = base_nt::blend::skewed(corners, self.size, x, y)?;
+        let r = self.have;
+        if u < r.left || u >= r.right || v < r.top || v >= r.bottom {
+            return None;
+        }
+        if let Some(bits) = mask {
+            if !*bits.get(v as usize * self.size.0 as usize + u as usize)? {
+                return None;
+            }
+        }
+        let i = (v - r.top) as usize * r.width() as usize + (u - r.left) as usize;
+        self.pixels.get(i).copied()
+    }
+}
+
+/// Window/memdc_create_bitmap、bitmap_bits、draw_mono 和 draw_alpha_image：建图和改图共用
+/// 同一种行序、黑白表和最高字节。这里只借 DIB 的解码，行距按 BITMAP 算，不能用 DIB 的四字节对齐。
+pub(super) fn decode_ddb(width: i32, bpp: u16, data: &[u8]) -> Option<Vec<u32>> {
+    let row = base_nt::gdi::ddb_stride(width, bpp);
+    let rows = data.len().checked_div(row)?;
+    if rows * row != data.len() || !matches!(bpp, 1 | 16 | 24 | 32) {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(width as usize * rows);
+    if bpp == 1 {
+        // Window/memdc_create_bitmap：单色设备相关位图的 1 总是白，和 encode_ddb 一样不用查表。
+        for line in data.chunks_exact(row) {
+            for x in 0..width as usize {
+                pixels.push(if line[x / 8] & (0x80 >> (x % 8)) != 0 { 0xffffff } else { 0 });
+            }
+        }
+        return Some(pixels);
+    }
+    let info = Info {
+        header_size: dib::INFO_HEADER,
+        width,
+        height: rows as i32,
+        top_down: true,
+        bpp,
+        compression: dib::BI_RGB,
+        colors: 0,
+    };
+    let decoder = Decoder::new(&info, &[], &[])?;
+    for line in data.chunks_exact(row) {
+        decoder.row(line, 0, width as usize, &mut pixels);
+    }
+    Some(pixels)
 }
 
 /// 设备相关位图的一行（一行对齐到 2 个字节）：1 位的 1 是白，16、24、32 位照 DIB 的 BI_RGB
@@ -96,8 +196,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if at == 0 || !self.memory.read(at, &mut header) {
             return None;
         }
-        let Some(info) = Info::parse(&header) else {
-            let compression = u32::from_le_bytes(header[16..20].try_into().unwrap());
+        self.dib_from_header(call, at, usage, hdc, &header)
+    }
+
+    fn dib_from_header(
+        &self,
+        call: &'static str,
+        at: u64,
+        usage: u32,
+        hdc: u64,
+        header: &[u8; 40],
+    ) -> Option<(Info, Decoder)> {
+        let Some(info) = Info::parse(header) else {
+            let compression = u32::from_le_bytes(header[16..20].try_into().ok()?);
             if !matches!(compression, dib::BI_RGB | dib::BI_BITFIELDS) {
                 self.not_done(call, compression, Some("压缩的 DIB"));
             }
@@ -119,29 +230,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 程序内存里那张 DIB 的 `r`（图里的坐标，从上往下）换成像素放进 `out`（先清空）；读不了的那几行当黑
     pub(super) fn read_source(&self, source: &Source, r: Rect, out: &mut Vec<u32>) {
+        let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
+        // Window/al_stretchdi_fields、al_stretchdi_rgb：标准掩码下直接读进来源快照。
+        // 每次都重读程序给的扫描线，不能边读边画，来源和目标可能重叠。
+        if source.decoder.is_bgra() {
+            out.resize(w * h, 0);
+            for (n, row) in (r.top..r.bottom).enumerate() {
+                let at = source.address(row).and_then(|a| a.checked_add(r.left as u64 * 4));
+                self.read_row32(at, &mut out[n * w..n * w + w]);
+            }
+            return;
+        }
+        // Window/stretch_dibits、dibpal_stretch_*：只取来源的几列。和 DIB section 一样，
+        // 1、4 位从含首像素的字节起读，解码时跳过同一字节里更靠左的点。
+        let (from, bytes, skip) = dib::bytes_of(source.info.bpp, r.left as usize, w);
         out.clear();
-        let (w, bpp) = (r.width().max(0) as usize, usize::from(source.info.bpp));
-        out.reserve(w * r.height().max(0) as usize);
-        let mut line = Vec::new();
+        out.reserve(w * h);
+        let mut line = vec![0; bytes];
         for row in r.top..r.bottom {
-            let before = out.len();
-            let Some(at) = source.address(row) else {
-                out.resize(before + w, 0);
-                continue;
-            };
-            let read = if bpp >= 8 {
-                line.resize(w * bpp / 8, 0);
-                let ok = self.memory.read(at + r.left as u64 * (bpp / 8) as u64, &mut line);
-                source.decoder.row(&line, 0, w, out);
-                ok
+            let at = source.address(row).and_then(|a| a.checked_add(from as u64));
+            if at.is_some_and(|address| self.memory.read(address, &mut line)) {
+                source.decoder.row(&line, skip, w, out);
             } else {
-                line.resize(source.info.stride(), 0);
-                let ok = self.memory.read(at, &mut line);
-                source.decoder.row(&line, r.left as usize, w, out);
-                ok
-            };
-            if !read {
-                out[before..].fill(0);
+                out.resize(out.len() + w, 0);
             }
         }
     }
@@ -149,7 +260,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 把来源（`x.from × y.from` 个点）缩放画到 `place`（目标像素坐标里摆正、裁好来源的那块）上，裁到能画的那块里。
     /// 不要来源的光栅操作 `source` 给空的
     #[allow(clippy::too_many_arguments)]
-    fn draw_stretched(
+    pub(super) fn draw_stretched(
         &self,
         dst: &Dc,
         target: Target,
@@ -165,17 +276,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.note_pixels(dst, visible);
         let part = offset(&visible, -place.left, -place.top);
-        let (brush, from) = self.pattern_for(dst, rop, &visible);
         let same = x.from == x.to && y.from == y.to && !x.flip && !y.flip && visible == place;
-        STRETCHED.with_borrow_mut(|out| {
-            let pixels: &[u32] = if !uses_source(rop) || same {
-                source
-            } else {
-                fit::stretch(source, x, y, self.stretch_mode(dst), part, out);
-                out
-            };
-            self.draw_rop(dst, target, visible, pixels, false, (&brush, from), rop);
-        });
+        // Window/stretch_dibits、clip_exclude：底座自己存像素的画面能整行覆盖。
+        // 来源在借画面前已经读完，仍由 edit_clipped 保留裁剪区外的点，
+        // 单色位图仍由 draw_in 在画完后换成黑白（Window/memdc_mono）。
+        let direct = match (target, rop) {
+            (Target::Bitmap { .. } | Target::Canvas(_), SRC_COPY) if !same => fit::Enlargement::new(source, x, y, part),
+            _ => None,
+        };
+        if let Some(copy) = direct {
+            self.edit_clipped(dst, target, visible, |s, at| {
+                // Window/stretch_wide、clip_exclude：取来源期间窗口可能缩小。
+                // 按原来的比例和起点取样，只缩短要写的那一段，不能整块丢掉。
+                let have = intersect(&at, &s.bounds());
+                if have == at {
+                    copy.draw(s, at);
+                } else if !is_empty(&have) {
+                    let part = offset(&have, -place.left, -place.top);
+                    if let Some(short) = fit::Enlargement::new(source, x, y, part) {
+                        short.draw(s, have);
+                    }
+                }
+            });
+        } else {
+            let (brush, from) = self.pattern_for(dst, rop, &visible);
+            STRETCHED.with_borrow_mut(|out| {
+                let pixels: &[u32] = if !uses_source(rop) || same {
+                    source
+                } else {
+                    fit::stretch(source, x, y, self.stretch_mode(dst), part, out);
+                    out
+                };
+                self.draw_rop(dst, target, visible, pixels, false, (&brush, from), rop);
+            });
+        }
         if let Target::Canvas(top) = target {
             if !dst.painting {
                 self.present(top);
@@ -187,26 +321,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 来源那块缩放到目标那块。要来源的没给来源答 0；宽高有一个是 0 什么也不画、答 1（真 Windows 的 Window/stretch_rop）。
     /// 一样大、不翻的和 BitBlt 一样
     pub(crate) fn stretch_blt(&self, a: &Arguments) -> Status {
+        self.dc_blt(a, a.u32(8) as i32, a.u32(9) as i32, a.u32(10))
+    }
+
+    /// 文档「BitBlt」「StretchBlt」：前八个参数相同。只在光栅操作用到来源时查来源 DC。
+    pub(super) fn dc_blt(&self, a: &Arguments, width: i32, height: i32, operation: u32) -> Status {
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
-        let at = |i: usize| a.get(i) as u32 as i32;
-        let rop = (a.get(10) as u32 >> 16) as u8;
+        let at = |i: usize| a.u32(i) as i32;
+        let to = [at(1), at(2), at(3), at(4)];
+        let rop = (operation >> 16) as u8;
         let src = if uses_source(rop) {
             let Some(src) = self.find_dc(a.get(5)) else { return Status(0) };
-            Some(src)
+            Some((src, [at(6), at(7), width, height]))
         } else {
             None
         };
-        if dst.map.is_some() || src.is_some_and(|s| s.map.is_some()) {
-            let from = src.map(|s| (s, [at(6), at(7), at(8), at(9)]));
-            return self.stretch_mapped(&dst, [at(1), at(2), at(3), at(4)], from, a.get(10) as u32);
+        if dst.map.is_some() || src.is_some_and(|(s, _)| s.map.is_some()) {
+            return self.stretch_mapped(&dst, to, src, operation);
         }
-        let given = [at(1), at(2), at(3), at(4)];
-        self.stretch_block(&dst, given, src.map(|s| (s, [at(6), at(7), at(8), at(9)])), rop)
+        self.stretch_block(&dst, to, src, rop)
     }
 
     /// 有一边的坐标不只是挪了整数个像素的 BitBlt、StretchBlt：两边都先换成设备坐标的一块（宽高带正负，翻过来的画出来也翻过来）
     /// 再缩放；目标转过的画进平行四边形（[`base_nt::blend::skewed`]），来源转过的答 0（文档「BitBlt」「StretchBlt」）
-    pub(super) fn stretch_mapped(&self, dst: &Dc, to: [i32; 4], src: Option<(Dc, [i32; 4])>, rop: u32) -> Status {
+    fn stretch_mapped(&self, dst: &Dc, to: [i32; 4], src: Option<(Dc, [i32; 4])>, rop: u32) -> Status {
         /// 文档「BitBlt」：从右往左的 DC 里位图不翻
         const NOMIRRORBITMAP: u32 = 0x8000_0000;
         let keep =
@@ -247,29 +385,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Status(1);
         };
-        let Some((from_target, (fx, fy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
-        let r = Rect {
-            left: from[0].min(from[0] + from[2]),
-            top: from[1].min(from[1] + from[3]),
-            right: from[0].max(from[0] + from[2]),
-            bottom: from[1].max(from[1] + from[3]),
-        };
-        let have = intersect(&offset(&r, fx, fy), &from_bounds);
-        if is_empty(&have) {
-            return Status(1);
+        let [x, y, w, h] = from;
+        let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+        let r = Rect { left: x.min(right), top: y.min(bottom), right: x.max(right), bottom: y.max(bottom) };
+        if let Some(place) = self.place_of(&dst.flat()) {
+            if let Some(source) = self.skew_source(dst, place.target, &src, r) {
+                self.skew_block(dst, place, to, &source, rop);
+            }
         }
-        let mut source = self.read_pixels(from_target, have);
-        let flat = dst.flat();
-        if let Some((target, ..)) = self.pixels_of(&flat) {
-            self.convert_source(dst, &src, &from_target, &target, &mut source);
-        }
-        let place = offset(&have, -fx - r.left, -fy - r.top);
-        self.skew_block(dst, to, (r.width(), r.height()), place, &source, rop);
         Status(1)
     }
 
-    /// 转过的目标：来源（一共 `size` 大，`source` 是里面 `have` 那块）画进 `to`（逻辑坐标的左、上、宽、高）换过去的平行四边形里
-    fn skew_block(&self, dst: &Dc, to: [i32; 4], size: (i32, i32), have: Rect, source: &[u32], rop: u8) {
+    /// Window/be_plgblt、sh_map_turned：从 DC 拷进平行四边形，先读来源再画，单色照 BitBlt 换色。
+    pub(super) fn skew_source(&self, dst: &Dc, target: Target, src: &Dc, r: Rect) -> Option<SkewSource> {
+        let (from, shift, bounds) = self.source_pixels_of(src)?;
+        let have = intersect(&offset(&r, shift.0, shift.1), &bounds);
+        if is_empty(&have) {
+            return None;
+        }
+        let mut pixels = self.read_pixels(from, have);
+        self.convert_source(dst, src, &from, &target, &mut pixels);
+        SkewSource::new(r, shift, have, pixels)
+    }
+
+    /// 转过的目标：画进 `to`（逻辑坐标的左、上、宽、高）换过去的平行四边形里
+    fn skew_block(&self, dst: &Dc, place: Place, to: [i32; 4], source: &SkewSource, rop: u8) {
         let [x, y, w, h] = to;
         let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
         let corners = [(x, y), (right, y), (x, bottom)].map(|p| {
@@ -286,22 +426,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: whole.right.saturating_add(1),
             bottom: whole.bottom.saturating_add(1),
         };
-        let Some((target, (dx, dy), bounds)) = self.pixels_of(&flat) else { return };
+        let Place { target, to: (dx, dy), bounds, .. } = place;
         let visible = intersect(&offset(&whole, dx, dy), &bounds);
         if is_empty(&visible) {
             return;
         }
+        self.put_skew(&flat, target, visible, rop, |x, y| {
+            let fixed = |at: i32, shift| at.checked_sub(shift)?.checked_mul(16);
+            source.pick(&corners, fixed(x, dx)?, fixed(y, dy)?, None)
+        });
+    }
+
+    /// Window/be_plgblt_skew 和文档「Ternary Raster Operations」：没取到来源的地方留原色，
+    /// 不能拿原色代替来源做异或。画刷仍对齐整个目标矩形。
+    pub(super) fn put_skew(
+        &self,
+        dst: &Dc,
+        target: Target,
+        visible: Rect,
+        rop: u8,
+        pick: impl Fn(i32, i32) -> Option<u32>,
+    ) {
         let old = self.read_pixels(target, visible);
-        let (width, brush) = (visible.width() as usize, self.pattern_for(&flat, rop, &visible));
+        if rop == SRC_COPY {
+            let mut pixels = old;
+            let rows = pixels.chunks_exact_mut(visible.width() as usize);
+            for (y, row) in (visible.top..visible.bottom).zip(rows) {
+                for (x, pixel) in (visible.left..visible.right).zip(row) {
+                    if let Some(new) = pick(x, y) {
+                        *pixel = new;
+                    }
+                }
+            }
+            return self.put_block(dst, target, visible, &pixels, |new, _| new);
+        }
+        let brush = self.pattern_for(dst, rop, &visible);
         let mut drawn = Vec::with_capacity(old.len());
         let mut inside = Vec::with_capacity(old.len());
-        for (i, &p) in old.iter().enumerate() {
-            let (x, y) = (visible.left - dx + (i % width) as i32, visible.top - dy + (i / width) as i32);
-            let found = base_nt::blend::skewed(&corners, size, x * 16, y * 16)
-                .filter(|&(u, v)| u >= have.left && v >= have.top && u < have.right && v < have.bottom)
-                .map(|(u, v)| source[((v - have.top) * have.width() + u - have.left) as usize]);
-            inside.push(found.is_some());
-            drawn.push(found.unwrap_or(p));
+        for y in visible.top..visible.bottom {
+            for x in visible.left..visible.right {
+                let found = pick(x, y);
+                inside.push(found.is_some());
+                drawn.push(found.unwrap_or(0));
+            }
         }
         let mut surface =
             Surface { width: visible.width(), height: visible.height(), pixels: old.clone(), dirty: Rect::default() };
@@ -311,48 +478,113 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 *new = *old;
             }
         }
-        self.put_block(&flat, target, visible, &surface.pixels, |new, _| new);
+        self.put_block(dst, target, visible, &surface.pixels, |new, _| new);
     }
 
     /// 缩放拷贝：`to` 是目标那块（左、上、宽、高，宽高能是负的），来源是哪个 DC 的哪一块
     fn stretch_block(&self, dst: &Dc, to: [i32; 4], src: Option<(Dc, [i32; 4])>, rop: u8) -> Status {
-        let from = src.map_or(to, |(_, from)| from);
-        let src = src.map(|(dc, _)| dc);
-        let dst = *dst;
-        let (Some((dx, sx, flip_x)), Some((dy, sy, flip_y))) =
-            (fit::normalize(to[0], to[2], from[0], from[2]), fit::normalize(to[1], to[3], from[1], from[3]))
-        else {
+        let Some((target, origin, bounds)) = self.pixels_of(dst) else { return Status(1) };
+        let Some(map) = Mapping::new(to, src.map_or(to, |(_, from)| from), origin) else { return Status(1) };
+        let Some((src, _)) = src else {
+            self.blt_with(dst, target, bounds, map.place(), None, rop, &mut Vec::new(), None);
             return Status(1);
         };
-        let Some((target, (ox, oy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
-        let place = offset(&rect(dx, dy), ox, oy);
-        let Some(src) = src else {
-            let one = Axis { from: 1, to: 1, flip: false, middle: false };
-            self.draw_stretched(&dst, target, bounds, place, (one, one), rop, &[]);
-            return Status(1);
-        };
-        if !flip_x && !flip_y && dx.len == sx.len && dy.len == sy.len {
+        if let Some((x, y)) = map.copy_origin() {
             SCRATCH.with_borrow_mut(|source| {
-                self.blt_with(&dst, target, bounds, place, Some((src, sx.start, sy.start)), rop, source, None)
+                self.blt_with(dst, target, bounds, map.place(), Some((src, x, y)), rop, source, None)
             });
             return Status(1);
         }
-        let Some((from, (fx, fy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
-        let shift = |s: Span, by: i32| Span { start: s.start + by, len: s.len };
-        let (Some((dx, sx)), Some((dy, sy))) = (
-            fit::clip_source(dx, shift(sx, fx), from_bounds.left, from_bounds.right),
-            fit::clip_source(dy, shift(sy, fy), from_bounds.top, from_bounds.bottom),
-        ) else {
-            return Status(1);
-        };
-        let axis = |from: Span, to: Span, flip| Axis { from: from.len, to: to.len, flip, middle: false };
-        let axes = (axis(sx, dx, flip_x), axis(sy, dy, flip_y));
+        let Some((from, shift, from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
+        let Some(block) = map.clip_dc(shift, from_bounds) else { return Status(1) };
         SCRATCH.with_borrow_mut(|source| {
-            self.read_pixels_into(from, rect(sx, sy), source);
-            self.convert_source(&dst, &src, &from, &target, source);
-            self.draw_stretched(&dst, target, bounds, offset(&rect(dx, dy), ox, oy), axes, rop, source);
+            self.read_pixels_into(from, block.read, source);
+            self.convert_source(dst, &src, &from, &target, source);
+            self.draw_stretched(dst, target, bounds, block.place, block.axes, rop, source);
         });
         Status(1)
+    }
+
+    /// 微软 BITMAPINFOHEADER、Bitmap Compression 和 Print/sample_stretchRLE4、stretchRLE8。
+    /// 只在 StretchDIBits 接正高度的游程。其他入口仍按原格式核头，不能拿压缩流当等长行。
+    fn stretch_input(&self, a: &Arguments) -> Option<(Info, StretchInput)> {
+        let (hdc, bits, at, usage) = (a.get(0), a.get(9), a.get(10), a.u32(11));
+        let mut header = [0u8; 40];
+        if at == 0 || !self.memory.read(at, &mut header) {
+            return None;
+        }
+        let depth = match u32::from_le_bytes(header[16..20].try_into().ok()?) {
+            1 => 8, // BI_RLE8
+            2 => 4, // BI_RLE4
+            _ => {
+                let (info, decoder) = self.dib_from_header("NtGdiStretchDIBitsInternal", at, usage, hdc, &header)?;
+                return Some((
+                    info,
+                    StretchInput::Rows(Source { info, decoder, bits, start: 0, lines: info.height as u32 }),
+                ));
+            }
+        };
+        // 只有压缩方式不同，宽高、平面和表偏移仍照 BI_RGB 的规矩核对。
+        header[16..20].fill(0);
+        let info = Info::parse(&header)?;
+        let len = u32::from_le_bytes(header[20..24].try_into().ok()?) as usize;
+        let used = u32::from_le_bytes(header[32..36].try_into().ok()?);
+        if info.top_down
+            || info.bpp != depth
+            || used > info.colors
+            || usage > table::DIB_PAL_COLORS
+            || info.width > 65536
+            || info.height > 65536
+            || i64::from(info.width) * i64::from(info.height) > 64_000_000
+            || !(2..=256 * 1024 * 1024).contains(&len)
+        {
+            return None;
+        }
+        let start = at.checked_add(u64::from(info.table_offset()))?;
+        let palette = self.read_table(start, usage, info.colors as usize, self.palette_of(hdc))?;
+        Some((info, StretchInput::Runs { bits, len, palette }))
+    }
+
+    /// Window/stretch_dibits。先取来源快照再画，程序可以拿目标图作来源。
+    /// 游程要读完整条流，选区外只检查格式和短表。拒绝跳点或截断，不画半幅。
+    fn read_stretch(&self, info: Info, input: &StretchInput, r: Rect, out: &mut Vec<u32>) -> bool {
+        let (bits, len, palette) = match input {
+            StretchInput::Rows(source) => {
+                self.read_source(source, r, out);
+                return true;
+            }
+            StretchInput::Runs { bits, len, palette } => (*bits, *len, palette),
+        };
+        let crop = RleCrop {
+            x: r.left as usize,
+            y: r.top as usize,
+            width: r.width() as usize,
+            height: r.height() as usize,
+            colors: palette.len(),
+        };
+        let mut data = vec![0; len];
+        if !self.memory.read(bits, &mut data) {
+            return false;
+        }
+        let mut indices = vec![0; crop.width * crop.height];
+        // SAFETY：传的是两个独立快照的地址和实际长度。函数核对尺寸，只在调用期间写 indices。
+        let ok = unsafe {
+            keainie_dib_rle(
+                data.as_ptr(),
+                data.len(),
+                indices.as_mut_ptr(),
+                indices.len(),
+                info.width as usize,
+                info.height as usize,
+                info.bpp == 4,
+                &crop,
+            )
+        };
+        if ok {
+            out.clear();
+            out.extend(indices.into_iter().map(|i| palette.get(usize::from(i)).copied().unwrap_or(0)));
+        }
+        ok
     }
 
     /// `NtGdiStretchDIBitsInternal(DC, x, y, 宽, 高, 来源 x, 来源 y, 来源宽, 来源高, 像素, BITMAPINFO *, 颜色用法, 光栅操作,
@@ -361,7 +593,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn stretch_dibits(&self, a: &Arguments) -> Status {
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
         let rop = (a.get(12) as u32 >> 16) as u8;
-        let Some((info, decoder)) = self.dib_info("NtGdiStretchDIBitsInternal", a.get(10), a.u32(11), a.get(0)) else {
+        let Some((info, input)) = self.stretch_input(a) else {
             return Status(0);
         };
         let bits = a.get(9);
@@ -378,10 +610,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let r = Rect { left: at(5), top: bottom.saturating_sub(at(8)), right: at(5).saturating_add(at(7)), bottom };
             let have = intersect(&r, &whole);
             if !is_empty(&have) && uses_source(rop) {
-                let source = Source { info, decoder, bits, start: 0, lines: info.height as u32 };
                 let mut pixels = Vec::new();
-                self.read_source(&source, have, &mut pixels);
-                self.skew_block(&dst, to, (r.width(), r.height()), offset(&have, -r.left, -r.top), &pixels, rop);
+                if !self.read_stretch(info, &input, have, &mut pixels) {
+                    return Status(0);
+                }
+                if let (Some(place), Some(source)) =
+                    (self.place_of(&dst.flat()), SkewSource::new(r, (0, 0), have, pixels))
+                {
+                    self.skew_block(&dst, place, to, &source, rop);
+                }
             } else if !uses_source(rop) {
                 return Status(if self.stretch_mapped(&dst, to, None, a.get(12) as u32) == Status(1) {
                     lines.0
@@ -394,31 +631,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let dst = if dst.map.is_some() { dst.flat() } else { dst };
         // 没有 `map` 的 `device_block` 已经加了 `shift`，`flat` 掉免得加两遍
         let dst = Dc { shift: (0, 0), ..dst };
-        let (Some((dx, sx, flip_x)), Some((dy, sy, flip_y))) =
-            (fit::normalize(place[0], place[2], at(5), at(7)), fit::normalize(place[1], place[3], at(6), at(8)))
-        else {
-            return lines;
-        };
-        let sy = Span { start: info.height - sy.end(), len: sy.len };
-        let Some((target, (ox, oy), bounds)) = self.pixels_of(&dst) else { return lines };
+        let Some((target, origin, bounds)) = self.pixels_of(&dst) else { return lines };
+        let Some(map) = Mapping::new(place, [at(5), at(6), at(7), at(8)], origin) else { return lines };
         if !uses_source(rop) {
-            let one = Axis { from: 1, to: 1, flip: false, middle: false };
-            self.draw_stretched(&dst, target, bounds, offset(&rect(dx, dy), ox, oy), (one, one), rop, &[]);
+            self.blt_with(&dst, target, bounds, map.place(), None, rop, &mut Vec::new(), None);
             return lines;
         }
-        let (Some((dx, sx)), Some((dy, sy))) =
-            (fit::clip_source(dx, sx, 0, info.width), fit::clip_source(dy, sy, 0, info.height))
-        else {
-            return lines;
-        };
-        let source = Source { info, decoder, bits, start: 0, lines: info.height as u32 };
-        let axis = |from: Span, to: Span, flip| Axis { from: from.len, to: to.len, flip, middle: true };
-        let axes = (axis(sx, dx, flip_x), axis(sy, dy, flip_y));
+        let Some(block) = map.clip_dib(info.width, info.height) else { return lines };
         SCRATCH.with_borrow_mut(|pixels| {
-            self.read_source(&source, rect(sx, sy), pixels);
-            self.draw_stretched(&dst, target, bounds, offset(&rect(dx, dy), ox, oy), axes, rop, pixels);
-        });
-        lines
+            if !self.read_stretch(info, &input, block.read, pixels) {
+                return Status(0);
+            }
+            self.draw_stretched(&dst, target, bounds, block.place, block.axes, rop, pixels);
+            lines
+        })
     }
 
     /// `NtGdiSetDIBitsToDeviceInternal(DC, x, y, 宽, 高, 来源 x, 来源 y, 起始扫描线, 几条, 像素, BITMAPINFO *, 颜色用法,
@@ -461,25 +687,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 目标第一行对着来源那块的上边：来源的纵坐标从图的下边往上数
         let (first, end) = source.rows();
         let given = Rect { left: 0, top: first, right: info.width, bottom: end };
-        let (shift_x, shift_y) =
-            (xs.saturating_sub(place.left), h.saturating_sub(ys).saturating_sub(cy).saturating_sub(place.top));
-        let visible = intersect(&intersect(&place, &bounds), &offset(&given, -shift_x, -shift_y));
-        if is_empty(&visible) {
+        // Window/dib_to_device：先算完两种坐标的差。中途截断会把图外的行挪回图里。
+        let shift_x = i64::from(xs) - i64::from(place.left);
+        let shift_y = i64::from(h) - i64::from(ys) - i64::from(cy) - i64::from(place.top);
+        let Some((visible, read)) = fit::copy_rects(place, bounds, given, shift_x, shift_y) else {
             return Status(count);
-        }
-        SCRATCH.with_borrow_mut(|pixels| {
-            self.read_source(&source, offset(&visible, shift_x, shift_y), pixels);
-            self.note_pixels(&dst, visible);
-            self.edit_clipped(&dst, target, visible, |s, at| {
-                s.blt(at, pixels, 0, SRC_COPY);
-            });
-        });
+        };
+        self.draw_scans(&dst, target, visible, &source, read);
         if let Target::Canvas(top) = target {
             if !dst.painting {
                 self.present(top);
             }
         }
         Status(count)
+    }
+
+    /// Window/dib_to_device：按先前裁好的目标范围取程序给的扫描线，来源和目标可能重叠。
+    pub(super) fn draw_scans(&self, dst: &Dc, target: Target, visible: Rect, source: &Source, read: Rect) {
+        SCRATCH.with_borrow_mut(|pixels| {
+            self.read_source(source, read, pixels);
+            self.note_pixels(dst, visible);
+            self.edit_clipped(dst, target, visible, |s, at| {
+                // Window/al_setdev_rgb、clip_exclude：缩窗只裁右边和下边，仍按快照原宽取下一行。
+                s.paste(intersect(&at, &s.bounds()), pixels, visible.width() as usize);
+            });
+        });
     }
 
     /// SetDIBits（文档「SetDIBits」）：给的扫描线写进位图，答写了几条。从下往上的图从位图的下边往上数
@@ -515,9 +747,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return Status(0);
         };
-        let Some((GdiObject::Bitmap { width, height, bpp, bits: own, .. }, _)) = self.object_of(handle) else {
-            return Status(0);
-        };
+        let Some(BitmapInfo { target, bounds, bpp, .. }) = self.bitmap_info(handle) else { return Status(0) };
+        let (width, height) = (bounds.width(), bounds.height());
+        let is_dib = matches!(target, Target::Dib(_));
         let mut header = [0u8; 40];
         if at == 0 || !self.memory.read(at, &mut header) {
             return Status(0);
@@ -529,7 +761,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let want = u16::from_le_bytes([header[14], header[15]]);
         if want == 0 {
-            let compression = if bpp == 32 && own == 0 { dib::BI_BITFIELDS } else { dib::BI_RGB };
+            let compression = if bpp == 32 && !is_dib { dib::BI_BITFIELDS } else { dib::BI_RGB };
             let size = dib::stride(width, bpp) * height as usize;
             header[4..8].copy_from_slice(&width.to_le_bytes());
             header[8..12].copy_from_slice(&height.to_le_bytes());
@@ -539,7 +771,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             header[20..24].copy_from_slice(&(size as u32).to_le_bytes());
             header[24..40].fill(0);
             // DIB section 的说颜色表有几项，表不写（Window/dibpal_query_*）
-            if own != 0 && bpp <= 8 {
+            if is_dib && bpp <= 8 {
                 header[32..36].copy_from_slice(&(1u32 << bpp).to_le_bytes());
                 header[36..40].copy_from_slice(&(1u32 << bpp).to_le_bytes());
             }
@@ -562,7 +794,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done(CALL, u32::from(want) | compression << 16, Some("这种格式"));
             return Status(0);
         }
-        let target = self.bitmap_target(handle).map(|(target, _)| target);
         // 1、4、8 位的：位数一样的 DIB section 给它自己的颜色表和号码，别的给系统的表、找最近的（Window/dibpal_read_*_as_*）；
         // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）。
         // DIB_PAL_COLORS 要的是这个 DC 选着的调色板里最近的那一项，位数一样的 DIB section 也不给自己的号码（`PalUse/read_*`）
@@ -571,7 +802,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if by_palette {
                 return (std::sync::Arc::new(self.table_colors(palette, 0..1u16 << want)), false);
             }
-            let own = target.as_ref().filter(|_| bpp == want).and_then(|target| self.table_of(target));
+            let own = if bpp == want { self.table_of(&target) } else { None };
             let same = own.is_some();
             (own.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(want))), same)
         });
@@ -586,7 +817,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if bits == 0 || lines == 0 {
             return Status(1);
         }
-        let Some(target) = target else { return Status(0) };
         let count = lines.min((height as u32).saturating_sub(start));
         if count == 0 {
             return Status(0);
@@ -624,14 +854,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 设备相关位图的像素：(位图画在哪, 宽, 高, 每像素位数, 一行几个字节)；还不会的位数说一次、答 None。
     /// DIB section 拷的是它自己的字节，什么位数都行
     fn ddb_of(&self, call: &'static str, handle: u32) -> Option<(Target, i32, i32, u16, usize)> {
-        let (GdiObject::Bitmap { width, height, bpp, bits, .. }, _) = self.object_of(handle)? else { return None };
-        if bits == 0 && !matches!(bpp, 1 | 16 | 24 | 32) {
+        // dcmem/bits_*：程序借给 DC 的那张不给读写，连大小也答 0。
+        let BitmapInfo { target, bounds, bpp, lent: false } = self.bitmap_info(handle)? else { return None };
+        let (width, height) = (bounds.width(), bounds.height());
+        if !matches!(target, Target::Dib(_)) && !matches!(bpp, 1 | 16 | 24 | 32) {
             self.not_done(call, u32::from(bpp), Some("这种位数"));
             return None;
         }
-        let row = GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
-            .row_bytes() as usize;
-        Some((self.bitmap_target(handle)?.0, width, height, bpp, row))
+        let row = base_nt::gdi::ddb_stride(width, bpp);
+        Some((target, width, height, bpp, row))
     }
 
     /// 位图前 `rows` 行写成设备相关位图的样子。DIB section 的照图从上往下一行行原样拷：不换颜色，一行末尾对齐的那个字节也在
@@ -639,8 +870,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn ddb_bytes(&self, target: Target, width: i32, rows: usize, bpp: u16, row: usize) -> Vec<u8> {
         let mut data = vec![0u8; rows * row];
         if let Target::Dib(dib) = target {
+            let Some(live) = self.paint.dib_lives.access(&dib) else { return data };
             for (y, line) in data.chunks_exact_mut(row).enumerate() {
-                if !self.memory.read(Self::dib_at(&dib, y as i32, 0), line) {
+                if !self.memory.read(live.at(y as i32, 0), line) {
                     line.fill(0);
                 }
             }
@@ -658,10 +890,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetBitmapBits(位图, 几个字节, 像素)`（文档「GetBitmapBits」）：像素给 NULL 答整张图几个字节；不然从上往下
     /// 一行接一行（一行对齐到 2 个字节）拷前那么多个字节，答拷了几个（真 Windows 的 Window/bitmap_bits）
     pub(crate) fn get_bitmap_bits(&self, a: &Arguments) -> Status {
-        // 拿程序内存建的那种不给读、不给写，答 0（真 Windows 2025，dcmem.c 的 bits_*）
-        if self.is_lent(a.get(0) as u32) {
-            return Status(0);
-        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiGetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };
@@ -682,9 +910,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiSetBitmapBits(位图, 几个字节, 像素)`（文档「SetBitmapBits」）：同 GetBitmapBits 的样子写进位图，答写了几个字节；
     /// DIB section 的也是原样写，最后一行只给了一部分的只写那几个字节
     pub(crate) fn set_bitmap_bits(&self, a: &Arguments) -> Status {
-        if self.is_lent(a.get(0) as u32) {
-            return Status(0);
-        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiSetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };
@@ -697,8 +922,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(a.get(2), &mut data) {
                 return Status(0);
             }
+            let Some(live) = self.paint.dib_lives.access(&dib) else { return Status(0) };
             for (y, line) in data.chunks(row).enumerate() {
-                self.memory.write(Self::dib_at(&dib, y as i32, 0), line);
+                self.memory.write(live.at(y as i32, 0), line);
             }
             return Status(count as u32);
         }
@@ -708,20 +934,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.read(a.get(2), &mut data[..count]) {
             return Status(0);
         }
-        let info = Info {
-            header_size: dib::INFO_HEADER,
-            width,
-            height: rows as i32,
-            top_down: true,
-            bpp,
-            compression: dib::BI_RGB,
-            colors: if bpp == 1 { 2 } else { 0 },
-        };
-        let Some(decoder) = Decoder::new(&info, &[], &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0]) else { return Status(0) };
-        let mut pixels = Vec::with_capacity(width as usize * rows);
-        for line in data.chunks_exact(row) {
-            decoder.row(line, 0, width as usize, &mut pixels);
-        }
+        let Some(pixels) = decode_ddb(width, bpp, &data) else { return Status(0) };
         self.edit(target, Rect { left: 0, top: 0, right: width, bottom: rows as i32 }, |s, at| {
             s.blt(at, &pixels, 0, SRC_COPY);
         });

@@ -1,0 +1,29 @@
+## 简体中文
+
+这是 Keainie 可选的试验运行时，适用于装有 Rosetta 2 的 Apple 芯片 Mac，需 macOS 15 或更新版本。默认运行时和已有环境的选择不变。
+
+- 第一次打开新环境时，可直接用包里预先登记好的系统组件，再补上这台 Mac 的信息。
+- 双击命令行程序时有了控制台窗口。终端程序也能通过伪控制台收发文字、调整窗口大小。
+- 改进了子窗口里显示的 DirectX 画面、程序间拖放、托盘图标和部分安装程序的重启步骤。这里的重启只在 Windows 环境里进行。
+- 试做了部分 WebView2 接口，网页交给 Mac 的 WebKit 显示。只接动态加载的 WebView2Loader，退出后网站数据可能丢失。依赖完整 Edge 功能的程序仍可能打不开。
+
+包里的 powershell.exe 只转交命令，使用它需要另装 PowerShell 7。Mono 和 Gecko 仍按需下载。主包不含试验中的 Mesa 驱动。游戏兼容性因程序而异，不支持需要内核反作弊驱动的游戏。
+
+请用已列出 0.1.1 的 Keainie 版本安装。先在新环境试用。要换已有环境，请先退出其中的程序，备份环境和存档，保留 0.1.0。换回旧运行时不会撤销软件对文件和设置的修改。
+
+本页的 `sizes.tsv` 列出与 0.1.0 相比每个文件解压后的字节数和用途。`SHA256SUMS` 列出下载文件的摘要。对应源码见本页附件，构建脚本和补丁见本版本的仓库标签，许可与鸣谢见包内 `share/doc/keainie-base/`。
+
+## English
+
+This is an optional experimental runtime for Keainie on Apple silicon Macs running macOS 15 or later with Rosetta 2. Your default runtime and existing environments keep their current selections.
+
+- New environments can start with system components registered in advance. Keainie fills in details specific to your Mac on first use.
+- Command-line programs get a console window when opened by double-clicking. Terminal apps can use a pseudoconsole for text input, output and resizing.
+- This version improves DirectX drawing in child windows, drag and drop between programs, tray icons and restart steps in some installers. These restarts take place inside the Windows environment.
+- Some WebView2 calls now use WebKit on your Mac. This experiment only works with a dynamically loaded WebView2Loader. Website data may be lost on exit. Apps that need the full Edge feature set may still fail to open.
+
+The bundled powershell.exe forwards commands to a separate PowerShell 7 installation. Mono and Gecko are still downloaded on demand. The experimental Mesa driver is excluded. Game compatibility varies. Games requiring kernel anti-cheat drivers are unsupported.
+
+Install with a version of Keainie that lists 0.1.1. Try a fresh environment first. Before switching an existing environment, quit its programs, back up the environment and your saves, and keep 0.1.0 installed. Switching back cannot undo changes an app made to your files or settings.
+
+See `sizes.tsv` for each file’s purpose and unpacked size compared with 0.1.0, and `SHA256SUMS` for download checksums. Corresponding sources are attached to this release. The repository tag contains the build scripts and patches. See `share/doc/keainie-base/` in the package for licenses and credits.

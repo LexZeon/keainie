@@ -1,0 +1,314 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：登记控制器，按创建线程派送提交事件并接上桌面目标
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/version.rc
++++ b/dlls/dcomp/version.rc
+@@ -22,5 +22,6 @@
+ 
+ #include "wine/wine_common_ver.rc"
+ 
+-/* wincomp registry：可激活类归本模块，普通视觉只从合成器取得。 */
++/* wincomp registry：可激活类归本模块，普通视觉只从合成器取得。
++ * controller.txt：控制器可直接激活，与合成器共用工厂入口。 */
+ 1 WINE_REGISTRY winrt.rgs
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -20,8 +20,10 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+ /* Learn：ICompositorDesktopInterop、DesktopWindowTarget.IsTopmost。
+- * 桌面互操作的编号见 wincomp.c。tree 的 window 没标明默认 IID，另问 SDK。 */
++ * 桌面互操作的编号见 wincomp.c。控制器和桌面目标的编号、槽号见 wincomp/controller.txt、abi.txt。 */
+ static const IID desktop_iid = {0x29e691fa,0x4567,0x4dca,{0xb3,0x19,0xd0,0xf2,0x07,0xeb,0x68,0x07}};
++static const IID window_iid = {0x6329d6ca,0x3366,0x490e,{0x9d,0xb3,0x25,0x31,0x29,0x29,0xac,0x51}};
++static const IID controller_iid = {0x2d75f35a,0x70a7,0x4395,{0xba,0x2d,0xce,0xf0,0xb1,0x83,0x99,0xf9}};
+ struct desktop_table
+ {
+     IUnknownVtbl base;
+@@ -79,7 +81,7 @@
+     HRESULT result;
+     UINT64 serial;
+     UINT32 action_id, readers;
+-    BOOL assigned;
++    BOOL assigned, first_dirty, committed;
+ };
+ 
+ static struct rt *owner(void *iface) { return ((struct part *)iface)->owner; }
+@@ -159,8 +161,11 @@
+ {
+     IDispatcherQueueHandler iface;
+     LONG refs;
+-    struct rt *compositor;
++    struct rt *compositor, *action;
+ };
++
++static DWORD WINAPI wait_previous(void *param);
++static void complete_action(struct rt *a, HRESULT hr);
+ 
+ static ULONG WINAPI job_add(IDispatcherQueueHandler *i)
+ { return InterlockedIncrement(&((struct dispatch *)i)->refs); }
+@@ -172,7 +177,7 @@
+     if (!(refs = InterlockedDecrement(&job->refs)) && job->compositor)
+         job->compositor->pending = NULL;
+     scene_unlock();
+-    if (!refs) free(job);
++    if (!refs) { drop(job->action); free(job); }
+     return refs;
+ }
+ static HRESULT WINAPI job_qi(IDispatcherQueueHandler *i, REFIID id, void **out)
+@@ -190,6 +195,17 @@
+     struct dispatch *job = (struct dispatch *)i;
+     struct rt *c, *controller = NULL;
+     HRESULT hr = S_OK;
++    /* controller.txt：previous 先是 Started，派送首轮通知后才完成。
++     * 在创建线程排过这一轮后交给工作线程，绘制等待不占消息泵。 */
++    if (job->action)
++    {
++        retain(job->action);
++        if (!QueueUserWorkItem(wait_previous,job->action,WT_EXECUTEDEFAULT))
++        {
++            complete_action(job->action,E_OUTOFMEMORY);
++        }
++        return S_OK;
++    }
+     scene_lock();
+     if ((c = job->compositor))
+     {
+@@ -218,6 +234,14 @@
+     HRESULT hr;
+     scene_lock();
+     if (c->closed || o->closed) { scene_unlock(); return RO_E_CLOSED; }
++    /* controller.txt：首次 Commit 以前即使泵消息也无通知，首次提交后交付一次。
++     * 后续提交可以撤销尚未派送的通知。普通合成器仍自动提交。 */
++    if (c->controller && !c->controller->committed)
++    {
++        c->controller->first_dirty = TRUE;
++        scene_unlock();
++        return S_OK;
++    }
+     if (c->pending) { scene_unlock(); return S_OK; }
+     if (!(job = calloc(1,sizeof(*job)))) { scene_unlock(); return E_OUTOFMEMORY; }
+     job->iface.lpVtbl = &job_table;
+@@ -658,7 +682,7 @@
+     scene_lock();
+     o->target->winrt = TRUE;
+     scene_unlock();
+-    expose(o,NULL,&window_table);
++    expose(o,&window_iid,&window_table);
+     EXPOSE(o,ICompositionTarget,target);
+     return finish(o,(void **)out);
+ }
+@@ -893,6 +917,8 @@
+ };
+ 
+ static const WCHAR compositor_class[] = L"Windows.UI.Composition.Compositor";
++static HRESULT controller_create(struct rt **out);
++static const WCHAR controller_class[] = L"Windows.UI.Composition.Core.CompositorController";
+ static const WCHAR expression_class[] = L"Windows.UI.Composition.ExpressionAnimation";
+ 
+ /* noqueue：没有当前队列时激活返回 E_ACCESSDENIED。tree：纯色场景无需程序提供 GPU。 */
+@@ -929,7 +955,8 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (owner(i)->name == expression_class) MISSING(ExpressionAnimation);
+-    if (FAILED(hr = new_compositor(&o))) return hr;
++    hr = owner(i)->name == controller_class ? controller_create(&o) : new_compositor(&o);
++    if (FAILED(hr)) return hr;
+     *out = (IInspectable *)o->parts;
+     return S_OK;
+ }
+@@ -947,6 +974,8 @@
+         name = compositor_class;
+     else if (length == ARRAY_SIZE(expression_class)-1 && !memcmp(text,expression_class,length*sizeof(WCHAR)))
+         name = expression_class;
++    else if (length == ARRAY_SIZE(controller_class)-1 && !memcmp(text,controller_class,length*sizeof(WCHAR)))
++        name = controller_class;
+     else return CLASS_E_CLASSNOTAVAILABLE;
+     if (!(o = create_rt(NULL,name))) return E_OUTOFMEMORY;
+     EXPOSE(o,IActivationFactory,factory);
+@@ -955,7 +984,7 @@
+ }
+ 
+ /* Learn：Core.CompositorController.CommitNeeded。事件按登记号走，回调中可以撤销自己。
+- * 这里只写按名字调用的操作。wincomp 旧题没有控制器的 IID 和槽号，等新题再接激活。 */
++ * wincomp/controller.txt：由创建线程派送，参数为空。 */
+ struct event_handler;
+ struct event_table
+ {
+@@ -1011,7 +1040,7 @@
+     return S_OK;
+ }
+ 
+-HRESULT controller_add(struct rt *o, struct event_handler *handler, EventRegistrationToken *token)
++static HRESULT controller_add(struct rt *o, struct event_handler *handler, EventRegistrationToken *token)
+ {
+     struct listener *entry, **p;
+     if (!handler || !token) return E_POINTER;
+@@ -1033,7 +1062,7 @@
+     return S_OK;
+ }
+ 
+-HRESULT controller_remove(struct rt *o, EventRegistrationToken token)
++static HRESULT controller_remove(struct rt *o, EventRegistrationToken token)
+ {
+     struct listener *entry, **p;
+     scene_lock();
+@@ -1044,32 +1073,24 @@
+     return S_OK;
+ }
+ 
+-HRESULT controller_create(struct rt **out)
+-{
+-    struct rt *c, *o;
++/* Learn：Commit 提交自上次以来的修改。已在队列上但尚未发出的通知失效。 */
++static HRESULT controller_commit(struct rt *o)
++{
++    struct rt *c = o->compositor;
++    BOOL first;
+     HRESULT hr;
+-    if (!out) return E_POINTER;
+-    *out = NULL;
+-    if (FAILED(hr = new_compositor(&c))) return hr;
+-    o = create_rt(c,L"Windows.UI.Composition.Core.CompositorController");
+-    drop(c);
+-    if (!o) return E_OUTOFMEMORY;
+-    EXPOSE(o,IClosable,closable);
+-    o->compositor->controller = o;
+-    *out = o;
+-    return S_OK;
+-}
+-
+-/* Learn：Commit 提交自上次以来的修改。已在队列上但尚未发出的通知失效。 */
+-HRESULT controller_commit(struct rt *o)
+-{
+-    struct rt *c = o->compositor;
+     scene_lock();
+     if (o->closed || c->closed) { scene_unlock(); return RO_E_CLOSED; }
+     if (c->pending) c->pending->compositor = NULL;
+     c->pending = NULL;
+     scene_unlock();
+-    return IDCompositionDevice_Commit(c->device);
++    if (FAILED(hr = IDCompositionDevice_Commit(c->device))) return hr;
++    scene_lock();
++    o->committed = TRUE;
++    first = o->first_dirty;
++    o->first_dirty = FALSE;
++    scene_unlock();
++    return first ? changed(o) : S_OK;
+ }
+ 
+ /* Learn：IAsyncAction.Completed 只能设置一次，完成后设置也要调一次。
+@@ -1170,11 +1191,9 @@
+ }
+ static const IAsyncActionVtbl action_table = {BASE(action),put_completed,get_completed,results};
+ 
+-static DWORD WINAPI wait_previous(void *param)
+-{
+-    struct rt *a = param;
++static void complete_action(struct rt *a, HRESULT hr)
++{
+     IAsyncActionCompletedHandler *handler;
+-    HRESULT hr = wait_for_serial((struct device *)a->device,a->serial);
+     BOOL release;
+     scene_lock();
+     if (a->result == E_ABORT) a->status = Canceled;
+@@ -1197,10 +1216,16 @@
+         if (release) IAsyncActionCompletedHandler_Release(handler);
+     }
+     drop(a);
++}
++
++static DWORD WINAPI wait_previous(void *param)
++{
++    struct rt *a = param;
++    complete_action(a,wait_for_serial((struct device *)a->device,a->serial));
+     return 0;
+ }
+ 
+-HRESULT controller_ensure(struct rt *o, IAsyncAction **out)
++static HRESULT controller_ensure(struct rt *o, IAsyncAction **out)
+ {
+     static LONG next_id;
+     struct rt *a;
+@@ -1216,13 +1241,58 @@
+     if (o->closed) { scene_unlock(); drop(a); return RO_E_CLOSED; }
+     a->serial = ((struct device *)a->device)->submitted;
+     scene_unlock();
+-    retain(a);
+-    if (!QueueUserWorkItem(wait_previous,a,WT_EXECUTEDEFAULT))
+-    {
+-        drop(a);
+-        drop(a);
+-        return E_OUTOFMEMORY;
++    /* controller.txt：无前次提交，等五秒仍为 Started。没有工作项，也不占线程。 */
++    if (a->serial)
++    {
++        struct dispatch *job = calloc(1,sizeof(*job));
++        boolean accepted = FALSE;
++        HRESULT hr;
++        if (!job) { drop(a); return E_OUTOFMEMORY; }
++        job->iface.lpVtbl = &job_table;
++        job->refs = 1;
++        job->action = a;
++        retain(a);
++        hr = IDispatcherQueue_TryEnqueue(o->compositor->queue,&job->iface,&accepted);
++        job_drop(&job->iface);
++        if (FAILED(hr) || !accepted) { drop(a); return FAILED(hr) ? hr : RO_E_CLOSED; }
+     }
+     *out = (IAsyncAction *)a->parts;
+     return S_OK;
+ }
++
++/* wincomp/abi.txt：IInspectable 以后依次是第 6 到 10 槽。 */
++INSPECT(control,IInspectable)
++static HRESULT WINAPI associated(IInspectable *i, ICompositor **out)
++{ return query(owner(i)->compositor,&IID_ICompositor,(void **)out); }
++static HRESULT WINAPI commit(IInspectable *i) { return controller_commit(owner(i)); }
++static HRESULT WINAPI ensure(IInspectable *i, IAsyncAction **out) { return controller_ensure(owner(i),out); }
++static HRESULT WINAPI subscribe(IInspectable *i, struct event_handler *h, EventRegistrationToken *t)
++{ return controller_add(owner(i),h,t); }
++static HRESULT WINAPI unsubscribe(IInspectable *i, EventRegistrationToken t)
++{ return controller_remove(owner(i),t); }
++static const struct
++{
++    IInspectableVtbl base;
++    HRESULT (WINAPI *get)(IInspectable *, ICompositor **);
++    HRESULT (WINAPI *commit)(IInspectable *);
++    HRESULT (WINAPI *ensure)(IInspectable *, IAsyncAction **);
++    HRESULT (WINAPI *add)(IInspectable *, struct event_handler *, EventRegistrationToken *);
++    HRESULT (WINAPI *remove)(IInspectable *, EventRegistrationToken);
++} controller_table = {{BASE(control)},associated,commit,ensure,subscribe,unsubscribe};
++
++static HRESULT controller_create(struct rt **out)
++{
++    struct rt *c, *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (FAILED(hr = new_compositor(&c))) return hr;
++    o = create_rt(c,controller_class);
++    drop(c);
++    if (!o) return E_OUTOFMEMORY;
++    expose(o,&controller_iid,&controller_table);
++    EXPOSE(o,IClosable,closable);
++    o->compositor->controller = o;
++    *out = o;
++    return S_OK;
++}
+--- a/dlls/dcomp/winrt.rgs
++++ b/dlls/dcomp/winrt.rgs
+@@ -14,6 +14,12 @@
+                         val 'Threading' = d '0'
+                         val 'TrustLevel' = d '0'
+                     }
++                    ForceRemove 'Windows.UI.Composition.Core.CompositorController'
++                    {
++                        val 'DllPath' = s '%MODULE%'
++                        val 'Threading' = d '0'
++                        val 'TrustLevel' = d '0'
++                    }
+                     ForceRemove 'Windows.UI.Composition.ExpressionAnimation'
+                     {
+                         val 'DllPath' = s '%MODULE%'

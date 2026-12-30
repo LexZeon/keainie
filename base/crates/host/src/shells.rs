@@ -37,11 +37,6 @@ const RUNTIME: &str = "runtime";
 const LIBRARY: &str = "libbase_host.dylib";
 /// 包 ID 的开头：一律用自己的，冒充不了别人
 const IDENTIFIER: &str = "io.github.lexzeon.keainie.windows.";
-/// 开不了时给用户看的话（可执行文件自己弹，见 main.rs），跟着壳走：那时候 dylib 可能已经打不开了
-const WORDS: [(&str, &str); 2] = [
-    ("en.lproj", include_str!("../locales/en.lproj/Localizable.strings")),
-    ("zh-Hans.lproj", include_str!("../locales/zh-Hans.lproj/Localizable.strings")),
-];
 /// 换进壳里的那一回带着自己的进程号（exec 不变）：换过一回就不再换，壳再怎么不对也不会没完没了地重开自己
 const MOVED: &str = "KEAINIE_BASE_MOVED";
 /// 换下来的留多久才删：别的进程可能正从那里起步，这时删掉，系统就把它当场杀掉（没有底座的小程序也一样，实测）
@@ -102,19 +97,19 @@ pub(crate) fn pinned() -> Option<Result<(PathBuf, [PathBuf; 2]), String>> {
 }
 
 fn opened_by_hand(shell: &Shell) -> Result<(PathBuf, [PathBuf; 2]), String> {
-    let gone = |what: &str, path: &Path| Err(format!("{what}不在了：{}", path.display()));
+    let gone = |key: &str, path: &Path| Err(crate::texts::say!(key, path.display()));
     if !shell.home.join("dosdevices").is_dir() {
-        return gone("环境", &shell.home);
+        return gone("shell.env_missing", &shell.home);
     }
     let program = std::fs::read_link(shell.resources.join("program")).unwrap_or_default();
     if !program.is_file() {
-        return gone("程序", &program);
+        return gone("shell.exe_missing", &program);
     }
     // 运行时里借来的 dll 放在哪（keainie-wine 的 base.rs 的 `ntdll` 照同一个摆法）
     let ntdll = shell.base.parent().and_then(Path::parent).map(|root| root.join("lib/wine/x86_64-windows/ntdll.dll"));
     match ntdll {
         Some(ntdll) if ntdll.is_file() => Ok((shell.home.clone(), [ntdll, program])),
-        _ => gone("运行时", &shell.base),
+        _ => gone("shell.runtime_missing", &shell.base),
     }
 }
 
@@ -147,7 +142,7 @@ pub(crate) fn move_in<'a>(program: &Path, arguments: impl IntoIterator<Item = &'
     // 环境从现在起归这个运行时
     if let (true, Some(bin)) = (wanted.folder.is_dir(), base.parent()) {
         if let Err(error) = point(&wanted.folder, bin) {
-            return eprintln!("底座：没能把程序坞的壳换到这个运行时：{error}");
+            return diagnostic!("{}", crate::texts::say!("shell.switch_failed", error));
         }
     }
     // 就在这一版的壳里（不管用户把它挪到了哪）
@@ -315,7 +310,10 @@ impl Wanted<'_> {
         // 等到的时候别人可能已经摆好了
         let made =
             alone(&self.folder).and_then(|_only| found().map_or_else(|| self.make(&own, &ready, &version, &image), Ok));
-        made.inspect_err(|error| eprintln!("底座：没能给 {} 摆程序坞的壳：{error}", self.program.display())).ok()
+        made.inspect_err(|error| {
+            diagnostic!("{}", crate::texts::say!("shell.create_failed", self.program.display(), error))
+        })
+        .ok()
     }
 
     /// 真是照 `version` 摆全了的：壳会被用户拖走，换新的换到一半被杀的话链接和壳对不上（交出去就在壳里没完没了地重开自己），
@@ -354,9 +352,10 @@ impl Wanted<'_> {
             {
                 symlink(to, resources.join(link))?;
             }
-            for (language, words) in WORDS {
-                std::fs::create_dir(resources.join(language))?;
-                std::fs::write(resources.join(language).join("Localizable.strings"), words)?;
+            for (language, words) in crate::texts::BUNDLED {
+                let folder = resources.join(format!("{language}.lproj"));
+                std::fs::create_dir(&folder)?;
+                std::fs::write(folder.join("Localizable.strings"), words)?;
             }
             let icon = icon_of(image);
             if let Some(icon) = &icon {
@@ -960,8 +959,8 @@ mod tests {
             let lines = words.lines().filter(|line| line.starts_with('"'));
             lines.map(|line| line.split('"').nth(1).unwrap().to_string()).collect()
         };
-        for (language, words) in WORDS {
-            assert_eq!(keys(words), ["shell.open_again", "shell.program_gone"], "{language}");
+        for (language, words) in crate::texts::BUNDLED {
+            assert_eq!(keys(words), keys(crate::texts::BUNDLED[0].1), "{language}");
         }
     }
 }

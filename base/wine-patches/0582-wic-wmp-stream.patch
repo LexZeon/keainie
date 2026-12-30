@@ -1,0 +1,127 @@
+From: Keainie contributors
+Subject: [PATCH] wmphoto: 写流出错后别把残缺的 JPEG XR 报成成功
+
+依据和复测见 docs/research/wmpfail.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/wmphoto/jxrlib.c b/dlls/wmphoto/jxrlib.c
+--- a/dlls/wmphoto/jxrlib.c
++++ b/dlls/wmphoto/jxrlib.c
+@@ -90,6 +90,7 @@
+     struct decoder_frame frame;
+     UINT frame_stride;
+     BYTE *frame_data;
++    enum { WMP_IDLE, WMP_WRITING, WMP_WRITE_FAILED } write_state;
+ };
+ 
+ static inline struct wmp_decoder *impl_from_decoder(struct decoder *iface)
+@@ -114,14 +115,24 @@
+     return FALSE;
+ }
+ 
++/* Learn ISequentialStream::Write、IStream::Seek 和 IWICBitmapFrameEncode::Commit。
++ * wmpfail.c：库可能在流报错后继续回填目录，最后还答成功。只在本次编码中
++ * 记住错误，后面的回调不再碰调用者的流。解码仍由各次读和定位自己报错。 */
++static JXR_ERR wmp_stream_error(struct wmp_decoder *io)
++{
++    if (io->write_state == WMP_WRITING) io->write_state = WMP_WRITE_FAILED;
++    return WMP_errFileIO;
++}
++
+ static JXR_ERR wmp_stream_Read(struct WMPStream *iface, void *buf, size_t len)
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
+-    ULONG count;
++    ULONG count = 0;
++    if (This->write_state == WMP_WRITE_FAILED) return WMP_errFileIO;
+     if (len > MAXDWORD || FAILED(stream_read(This->stream, buf, len, &count)) || count != len)
+     {
+         WARN("Failed to read data!\n");
+-        return WMP_errFileIO;
++        return wmp_stream_error(This);
+     }
+     return WMP_errSuccess;
+ }
+@@ -129,11 +140,12 @@
+ static JXR_ERR wmp_stream_Write(struct WMPStream *iface, const void *buf, size_t len)
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
+-    ULONG count;
++    ULONG count = 0;
++    if (This->write_state == WMP_WRITE_FAILED) return WMP_errFileIO;
+     if (len > MAXDWORD || FAILED(stream_write(This->stream, buf, len, &count)) || count != len)
+     {
+         WARN("Failed to write data!\n");
+-        return WMP_errFileIO;
++        return wmp_stream_error(This);
+     }
+     return WMP_errSuccess;
+ }
+@@ -141,10 +153,11 @@
+ static JXR_ERR wmp_stream_SetPos(struct WMPStream *iface, size_t pos)
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
++    if (This->write_state == WMP_WRITE_FAILED) return WMP_errFileIO;
+     if (FAILED(stream_seek(This->stream, pos, STREAM_SEEK_SET, NULL)))
+     {
+         WARN("Failed to set stream pos!\n");
+-        return WMP_errFileIO;
++        return wmp_stream_error(This);
+     }
+     return WMP_errSuccess;
+ }
+@@ -153,10 +166,12 @@
+ {
+     struct wmp_decoder *This = impl_from_WMPStream(iface);
+     ULONGLONG ofs;
++    if (This->write_state != WMP_IDLE) *pos = 0;
++    if (This->write_state == WMP_WRITE_FAILED) return WMP_errFileIO;
+     if (FAILED(stream_seek(This->stream, 0, STREAM_SEEK_CUR, &ofs)))
+     {
+         WARN("Failed to get stream pos!\n");
+-        return WMP_errFileIO;
++        return wmp_stream_error(This);
+     }
+     *pos = ofs;
+     return WMP_errSuccess;
+@@ -423,7 +438,7 @@
+     UINT width, height, row, stride;
+     double xdpi, ydpi;
+     BYTE *bits;
+-    BOOL created, initialized, writing, finished, committed;
++    BOOL created, initialized, finished, committed;
+ };
+ 
+ static struct wmp_output *output(IWICBitmapEncoder *iface)
+@@ -590,7 +605,7 @@
+ {
+     struct wmp_output *o = frame_output(iface);
+     UINT bpp = pixel_format_get_bpp(&o->format), i;
+-    if (!o->width || !bpp || o->finished || o->writing) return WINCODEC_ERR_WRONGSTATE;
++    if (!o->width || !bpp || o->finished || o->io.write_state != WMP_IDLE) return WINCODEC_ERR_WRONGSTATE;
+     if (!fits_image(o->width, o->height, bpp, 1)) return E_OUTOFMEMORY;
+     o->stride = o->width * (bpp / 8);
+     if (!data || !lines || lines > o->height - o->row || stride < o->stride ||
+@@ -645,9 +660,9 @@
+     CWMIStrCodecParam params = {0};
+     PKImageEncode *enc;
+     JXR_ERR err;
+-    if (!o->bits || o->row != o->height || o->writing || o->finished) return WINCODEC_ERR_WRONGSTATE;
++    if (!o->bits || o->row != o->height || o->io.write_state != WMP_IDLE || o->finished) return WINCODEC_ERR_WRONGSTATE;
+     if (PKImageEncode_Create_WMP(&enc)) return E_FAIL;
+-    o->writing = TRUE;
++    o->io.write_state = WMP_WRITING;
+     /* ITU-T T.832：无损量化，保留全部色度样点。 */
+     params.uiDefaultQPIndex = 1;
+     params.cfColorFormat = IsEqualGUID(&o->format, &GUID_WICPixelFormat8bppGray) ? Y_ONLY : YUV_444;
+@@ -660,7 +675,8 @@
+     if (!err) err = enc->SetResolution(enc, o->xdpi, o->ydpi);
+     if (!err) err = enc->WritePixels(enc, o->height, o->bits, o->stride);
+     enc->Release(&enc);
+-    o->writing = FALSE;
++    if (o->io.write_state == WMP_WRITE_FAILED) err = WMP_errFileIO;
++    o->io.write_state = WMP_IDLE;
+     if (err) return E_FAIL;
+     o->finished = TRUE;
+     return S_OK;

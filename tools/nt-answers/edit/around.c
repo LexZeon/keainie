@@ -19,6 +19,7 @@ static BOOL six(void)
     m = LoadLibraryW(L"comctl32.dll"); init = (void *)GetProcAddress(m, "InitCommonControls"); if (!init) return FALSE;
     init(); return TRUE;
 }
+static int focus_only, clipboard_only, full_only, color_only;
 static char said[3000]; static HWND p, ed, other; static HFONT f; static int from, now, act, multi, busy, on, seen, at; static const char *v;
 static const char *const acts[] = { "none", "text", "sel", "handle", "font", "size", "away", "clip", "destroy" };
 static void put(const char *t) { if (strlen(said) + strlen(t) < sizeof said - 1) strcat(said, t); }
@@ -70,7 +71,7 @@ static BOOL begin(const char *what, DWORD style, int w, int h, const WCHAR *t)
 {
     HANDLE m; int *k;
     if (now < from) { now++; return FALSE; }
-    now++; m = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "Local\\aroundat"); k = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4) : 0; if (k) { *k = now; UnmapViewOfFile(k); } CloseHandle(m);
+    now++; m = focus_only || clipboard_only || full_only || color_only ? NULL : OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "Local\\aroundat"); k = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4) : 0; if (k) { *k = now; UnmapViewOfFile(k); } if (m) CloseHandle(m);
     printf("%s %s %s:", v, multi ? "multi" : "line", what); fflush(stdout); on = busy = seen = 0; at = 99; said[0] = 0;
     ed = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | style | (multi ? ES_MULTILINE : 0), 10, 10, w, h, p, (HMENU)7, 0, 0); SendMessageW(ed, WM_SETFONT, (WPARAM)f, 0); SetWindowTextW(ed, t); SetFocus(other); return TRUE;
 }
@@ -81,24 +82,131 @@ static int dark(void)
     SendMessageW(ed, WM_PRINTCLIENT, (WPARAM)d, PRF_CLIENT); for (x = 299; x >= 0; x--) for (y = 0; y < 100; y++) if (GetPixel(d, x, y) == 0) { DeleteDC(d); DeleteObject(b); return x; }
     DeleteDC(d); DeleteObject(b); return -1;
 }
+/* 单独核对获焦时问颜色、插入符和通知的次序。沿用原卷的 96 行，
+   参数 focus 不起子进程，也不操作剪贴板。 */
+static void focus_cases(void)
+{
+    static const char *const names[] = { "focus", "unfocus", "focuscolor" };
+    char name[100];
+    for (int i = 0; i < 9; i++) if (i != 7) for (int j = 0; j < 3; j++) {
+        GUITHREADINFO g = { sizeof g };
+        sprintf(name, "%s %s", names[j], acts[i]);
+        if (!begin(name, ES_AUTOHSCROLL, 200, 60, L"hello big world")) continue;
+        if (j == 1) SetFocus(ed);
+        act = i;
+        at = j == 2 ? 99 : 1;
+        on = j == 2 ? 2 : 1;
+        SetFocus(j == 1 ? other : ed);
+        GetGUIThreadInfo(GetCurrentThreadId(), &g);
+        sprintf(name, " focus %s caret %s", !g.hwndFocus ? "none" : g.hwndFocus == other ? "other" : "edit",
+                !g.hwndCaret ? "none" : g.hwndCaret == other ? "other" : "edit");
+        put(name);
+        on = 0;
+        SetFocus(other);
+        end(0);
+    }
+}
+
+/* 真机原卷 cut、paste、pasteclip。参数 clipboard 只在隔离的桌面用，
+   不起子进程，仍会清空剪贴板。 */
+static void clipboard_cases(const WCHAR *base)
+{
+    char n[100];
+    int i;
+    LRESULT r;
+    for (i = 0; i < 9; i++) {
+        if (i == 6 || i == 7) continue;
+        sprintf(n, "cut %s", acts[i]);
+        if (!begin(n, ES_AUTOHSCROLL, 200, 60, base)) continue;
+        clip(L"OLD");
+        SendMessageW(ed, EM_SETSEL, 6, 9);
+        act = i; on = 3;
+        r = SendMessageW(ed, WM_CUT, 0, 0);
+        on = 0;
+        if (OpenClipboard(p)) {
+            HANDLE h = GetClipboardData(CF_UNICODETEXT);
+            const WCHAR *t = h ? GlobalLock(h) : NULL;
+            if (t) {
+                char o[300];
+                text(t, o);
+                GlobalUnlock(h);
+                put(" clip="); put(o);
+            } else if (h) put(" lock failed");
+            CloseClipboard();
+        }
+        end(r);
+    }
+    for (i = 0; i < 9; i++) {
+        if (i == 6 || i == 7) continue;
+        sprintf(n, "paste %s", acts[i]);
+        if (!begin(n, ES_AUTOHSCROLL, 200, 60, base)) continue;
+        clip(0);
+        SendMessageW(ed, EM_SETSEL, 6, 9);
+        act = i; on = 3;
+        r = SendMessageW(ed, WM_PASTE, 0, 0);
+        end(r);
+    }
+    for (i = 1; i < 5; i++) {
+        sprintf(n, "pasteclip %d", i);
+        if (!begin(n, ES_AUTOHSCROLL, 200, 60, base)) continue;
+        clip(L"OLD");
+        SendMessageW(ed, EM_SETSEL, 6, 9);
+        act = 7; at = i; on = 1;
+        r = SendMessageW(ed, WM_PASTE, 0, 0);
+        end(r);
+    }
+}
+
+/* 真机 around 32 位卷的 full。多行框正好装满，回车放不下。
+   full 参数单跑两版的 70 格，含通知里销毁时的控件号。 */
+static void full_cases(void)
+{
+    char n[100];
+    int i, j;
+    for (i = 0; i < 9; i++) {
+        if (i == 6 || i == 7) continue;
+        for (j = 1; j < 6; j++) {
+            sprintf(n, "full %d %s", j, acts[i]);
+            if (!begin(n, ES_AUTOHSCROLL, 200, 44, L"one\r\ntwo")) continue;
+            SendMessageW(ed, EM_SETSEL, 1, j > 2 ? 2 : 1);
+            act = i; at = j; on = 1;
+            end(SendMessageW(ed, WM_CHAR, '\r', 1));
+        }
+    }
+}
+
+/* 真机原卷的 color 组。单跑时也保留换字、改大小和销毁作对照。 */
+static void color_cases(const WCHAR *base)
+{
+    char name[64];
+    for (int i = 0; i < 9; ++i) {
+        if (i == 6 || i == 7) continue;
+        sprintf(name, "color %s", acts[i]);
+        if (!begin(name, ES_AUTOHSCROLL, 200, 60, base)) continue;
+        act = i;
+        on = 2;
+        sprintf(name, " right %d", dark());
+        put(name);
+        end(0);
+    }
+}
+
 static void body(void)
 {
     static const WCHAR base[] = L"hello big world", lines[] = L"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix"; char n[100]; int i, j; LRESULT r; WCHAR t[400];
     for (multi = 0; multi < 2; multi++) {
+        if (color_only) { color_cases(base); continue; }
+        if (full_only) { if (multi) full_cases(); continue; }
+        if (focus_only) { focus_cases(); continue; }
+        if (clipboard_only) { clipboard_cases(base); continue; }
         /* 送来的一个字 */
         for (i = 0; i < 4; i++) { static const int c[] = { 'q', 0x20ac, 0x1f600, UNICODE_NOCHAR }; sprintf(n, "unichar %x", c[i]); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) { on = 1; r = SendMessageW(ed, WM_UNICHAR, c[i], 1); put(" /"); pump(); end(r); } }
         /* 改过的标记哪时候设 */
         for (i = 0; i < 4; i++) { static const char *const o[] = { "type", "back", "send", "undo" }; sprintf(n, "modified %s", o[i]); if (begin(n, ES_AUTOHSCROLL | ES_AUTOVSCROLL, 200, 60, base)) {
             SendMessageW(ed, EM_SETSEL, 2, 4); if (i == 3) { SendMessageW(ed, WM_CHAR, 'x', 1); SendMessageW(ed, EM_SETMODIFY, 0, 0); } on = 1; r = i == 0 ? SendMessageW(ed, WM_CHAR, 'x', 1) : i == 1 ? SendMessageW(ed, WM_CHAR, 8, 1) : i == 2 ? SendMessageW(ed, EM_REPLACESEL, 1, (LPARAM)L"new") : SendMessageW(ed, EM_UNDO, 0, 0); end(r); } }
-        /* 剪贴板的主人 */
-        for (i = 0; i < 9; i++) if (i != 6 && i != 7) { sprintf(n, "cut %s", acts[i]); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) { clip(L"OLD"); SendMessageW(ed, EM_SETSEL, 6, 9); act = i; on = 3; r = SendMessageW(ed, WM_CUT, 0, 0); on = 0; if (OpenClipboard(p)) { HANDLE h = GetClipboardData(CF_UNICODETEXT); char o[300]; if (h) { text(GlobalLock(h), o); GlobalUnlock(h); put(" clip="); put(o); } CloseClipboard(); } end(r); } }
-        for (i = 0; i < 9; i++) if (i != 6 && i != 7) { sprintf(n, "paste %s", acts[i]); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) { clip(0); SendMessageW(ed, EM_SETSEL, 6, 9); act = i; on = 3; r = SendMessageW(ed, WM_PASTE, 0, 0); end(r); } }
-        for (i = 1; i < 5; i++) { sprintf(n, "pasteclip %d", i); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) { clip(L"OLD"); SendMessageW(ed, EM_SETSEL, 6, 9); act = 7; at = i; on = 1; r = SendMessageW(ed, WM_PASTE, 0, 0); end(r); } }
-        /* 上色 */
-        for (i = 0; i < 9; i++) if (i != 6 && i != 7) { sprintf(n, "color %s", acts[i]); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) { act = i; on = 2; r = dark(); sprintf(n, " right %d", (int)r); put(n); end(0); } }
-        /* 焦点 */
-        for (i = 0; i < 9; i++) if (i != 7) for (j = 0; j < 3; j++) { static const char *const o[] = { "focus", "unfocus", "focuscolor" }; sprintf(n, "%s %s", o[j], acts[i]); if (begin(n, ES_AUTOHSCROLL, 200, 60, base)) {
-            GUITHREADINFO g = { sizeof g }; if (j == 1) SetFocus(ed); act = i; at = j == 2 ? 99 : 1; on = j == 2 ? 2 : 1; SetFocus(j == 1 ? other : ed); GetGUIThreadInfo(GetCurrentThreadId(), &g); sprintf(n, " focus %s caret %s", !g.hwndFocus ? "none" : g.hwndFocus == other ? "other" : "edit", !g.hwndCaret ? "none" : g.hwndCaret == other ? "other" : "edit"); put(n); on = 0; SetFocus(other); end(0); } }
+        clipboard_cases(base);
+        color_cases(base);
+        focus_cases();
         /* 换字以后滚到哪里 */
         for (i = 0; i < 6; i++) { sprintf(n, "settext %d", i); if (begin(n, ES_AUTOHSCROLL | (i & 1 ? 0 : ES_AUTOVSCROLL) | (multi && i > 3 ? WS_VSCROLL | WS_HSCROLL : 0), 60, 44, multi ? lines : base)) {
             for (j = 0; j < 390; j++) t[j] = i < 2 ? 'a' + j % 26 : j % 9 == 7 ? '\r' : j % 9 == 8 ? '\n' : 'a'; t[387] = 0; SendMessageW(ed, EM_SETSEL, 900, 900); SendMessageW(ed, EM_SCROLLCARET, 0, 0); if (multi) SendMessageW(ed, EM_LINESCROLL, 3, 0); sprintf(n, " pos %x first %d", (int)SendMessageW(ed, EM_POSFROMCHAR, 0, 0), (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0)); put(n);
@@ -119,8 +227,7 @@ static void body(void)
             BOOL end_ = i == 1; if (!end_) { SendMessageW(ed, EM_SETSEL, 900, 900); SendMessageW(ed, EM_SCROLLCARET, 0, 0); } SendMessageW(ed, EM_SETSEL, end_ ? 900 : i == 2 ? 2 : 0, end_ ? 900 : i == 2 ? 2 : 0); on = 1;
             r = i == 0 || i == 2 ? SendMessageW(ed, WM_CHAR, 8, 1) : i == 1 || i == 3 ? SendMessageW(ed, WM_KEYDOWN, VK_DELETE, 1) : i == 4 ? SendMessageW(ed, WM_CHAR, 'x', 1) : SendMessageW(ed, WM_SETTEXT, 0, (LPARAM)L""); on = 0; sprintf(n, " pos %x first %d", (int)SendMessageW(ed, EM_POSFROMCHAR, 0, 0), (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0)); put(n); end(r); } }
         if (begin("undo after settext empty", ES_AUTOHSCROLL, 200, 60, base)) { SendMessageW(ed, EM_SETSEL, 0, -1); SendMessageW(ed, WM_CLEAR, 0, 0); on = 1; r = SendMessageW(ed, WM_SETTEXT, 0, (LPARAM)L""); end(r); }
-        /* 装满的多行框，不往下滚 */
-        if (multi) for (i = 0; i < 9; i++) if (i != 6 && i != 7) for (j = 1; j < 6; j++) { sprintf(n, "full %d %s", j, acts[i]); if (begin(n, ES_AUTOHSCROLL, 200, 44, L"one\r\ntwo")) { SendMessageW(ed, EM_SETSEL, 1, j > 2 ? 2 : 1); act = i; at = j; on = 1; r = SendMessageW(ed, WM_CHAR, '\r', 1); end(r); } }
+        if (multi) full_cases();
         /* 一个字都放不下，又没选中 */
         for (i = 0; i < 5; i++) for (j = 10; j < 17; j++) { static const char *const o[] = { "type", "paste", "send", "send no undo", "send some" }; sprintf(n, "nofit %s %d", o[i], j); if (begin(n, ES_AUTOHSCROLL | ES_AUTOVSCROLL, 200, 60, L"hello")) {
             clip(L"PST"); SendMessageW(ed, EM_SETSEL, 5, 5); SendMessageW(ed, WM_CHAR, 'X', 1); SendMessageW(ed, EM_SETLIMITTEXT, i == 4 ? 7 : 6, 0); SendMessageW(ed, EM_SETMODIFY, 0, 0); act = j == 16 ? 1 : j; at = i != 4 ? 1 : multi ? 3 : 1; on = 1;
@@ -131,10 +238,14 @@ static void body(void)
 }
 int main(int argc, char **argv)
 {
+    color_only = argc == 2 && !strcmp(argv[1], "color");
+    full_only = argc == 2 && !strcmp(argv[1], "full");
+    clipboard_only = argc == 2 && !strcmp(argv[1], "clipboard");
+    focus_only = argc == 2 && !strcmp(argv[1], "focus");
     WNDCLASSW c = { 0 }; c.lpfnWndProc = proc; c.lpszClassName = L"around"; RegisterClassW(&c);
     if (argc < 2) { HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, 4, "Local\\aroundat"); int *k = MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 4), i;
         for (i = 0; i < 600; i++) { STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char cmd[600], me[500]; DWORD code; GetModuleFileNameA(0, me, 500); sprintf(cmd, "\"%s\" %d", me, *k); fflush(stdout); if (!CreateProcessA(0, cmd, 0, 0, TRUE, 0, 0, 0, &si, &pi)) return 1; if (WaitForSingleObject(pi.hProcess, 600000)) TerminateProcess(pi.hProcess, 0xdead); WaitForSingleObject(pi.hProcess, 5000); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); if (!code) return 0; printf(" crash %lx\n", code); }
         return 0; }
-    SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS); from = atoi(argv[1]); p = CreateWindowW(L"around", L"r", WS_POPUP | WS_VISIBLE, 0, 0, 500, 400, 0, 0, 0, 0); other = CreateWindowW(L"BUTTON", L"o", WS_CHILD | WS_VISIBLE, 300, 300, 40, 20, p, 0, 0, 0);
+    SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS); from = focus_only || clipboard_only || full_only || color_only ? 0 : atoi(argv[1]); p = CreateWindowW(L"around", L"r", WS_POPUP | WS_VISIBLE, 0, 0, 500, 400, 0, 0, 0, 0); other = CreateWindowW(L"BUTTON", L"o", WS_CHILD | WS_VISIBLE, 300, 300, 40, 20, p, 0, 0, 0);
     f = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Courier New"); v = "v5"; body(); if (six()) { v = "v6"; body(); } return 0;
 }

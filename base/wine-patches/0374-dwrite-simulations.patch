@@ -1,0 +1,21 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite: 字体面报出硬加粗和硬斜
+
+依据：真 Windows 的 FullName/own_made_up、own_file，见 docs/research/font-list.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -5428,6 +5428,12 @@
+ 
+     fontface->weight = font_data->weight;
+     fontface->style = font_data->style;
++    /* FullName/own_made_up、own_file：从 DC 拿到的字体面要算上模拟位。
++     * 只改这个面，文件的名字和共享的字体资料不变。 */
++    if (desc->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
++        fontface->weight = DWRITE_FONT_WEIGHT_BOLD;
++    if (desc->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
++        fontface->style = DWRITE_FONT_STYLE_OBLIQUE;
+     fontface->stretch = font_data->stretch;
+     fontface->panose = font_data->panose;
+     fontface->fontsig = font_data->fontsig;

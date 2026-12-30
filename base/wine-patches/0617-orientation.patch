@@ -1,0 +1,38 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 进程方向偏好，题 stuborient.c（B209）。
+
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -1032,13 +1032,21 @@
+     return TRUE;
+ }
+ 
++/* 微软 Get/SetDisplayAutoRotationPreferences：偏好属于当前进程。
++ * 底座没有旋转传感器，只保存偏好，不改变宿主屏幕。 */
++static ORIENTATION_PREFERENCE orientation_preference = ORIENTATION_PREFERENCE_NONE;
++
+ /**********************************************************************
+  *              GetDisplayAutoRotationPreferences (USER32.@)
+  */
+ BOOL WINAPI GetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE *orientation )
+ {
+-    FIXME("(%p): stub\n", orientation);
+-    *orientation = ORIENTATION_PREFERENCE_NONE;
++    if (!orientation)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *orientation = __atomic_load_n( &orientation_preference, __ATOMIC_RELAXED );
+     return TRUE;
+ }
+ 
+@@ -1047,7 +1055,7 @@
+  */
+ BOOL WINAPI SetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE orientation )
+ {
+-    FIXME("(%d): stub\n", orientation);
++    __atomic_store_n( &orientation_preference, orientation, __ATOMIC_RELAXED );
+     return TRUE;
+ }
+ 

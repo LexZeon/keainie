@@ -85,6 +85,47 @@ pub fn prepare(
     user: impl Fn(&str) -> Option<String>,
     old_root: Option<&Path>,
 ) -> Prepared {
+    prepare_with(env_dir, prefix, program, user, old_root, &Words::default())
+}
+
+// ADR 0213：底层的文件、SQLite 错误保留原话，提示由启动它的命令交进来。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub create: String,
+    pub write: String,
+    pub link: String,
+    pub copy: String,
+    pub open: String,
+    pub missing: String,
+    pub memory: String,
+    pub empty: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        Self {
+            create: "创建文件夹 %1$@ 失败：%2$@".into(),
+            write: "写入 %1$@ 失败：%2$@".into(),
+            link: "建立硬链接 %1$@ 失败：%2$@".into(),
+            copy: "复制 %1$@ 失败：%2$@".into(),
+            open: "打开 %1$@ 失败：%2$@".into(),
+            missing: "复制后 %1$@ 里少了 %2$@ 条".into(),
+            memory: "内存不足".into(),
+            empty: "查询没有返回记录：%@".into(),
+        }
+    }
+}
+
+use keainie_core::runlog::fill;
+
+pub(crate) fn prepare_with(
+    env_dir: &Path,
+    prefix: &Path,
+    program: &str,
+    user: impl Fn(&str) -> Option<String>,
+    old_root: Option<&Path>,
+    words: &Words,
+) -> Prepared {
     let keep = |outcome| Prepared { value: None, outcome };
     if user(VAR).is_some() {
         return keep(Outcome::UserChoice);
@@ -103,7 +144,7 @@ pub fn prepare(
     if dir.join(MARK).exists() {
         return ready(Outcome::Ready);
     }
-    match copy_old(&dir, prefix, program, old_root) {
+    match copy_old(&dir, prefix, program, old_root, words) {
         Ok(None) => ready(Outcome::Ready),
         Ok(Some((programs, entries))) => ready(Outcome::Copied { programs, entries }),
         Err(e) => keep(Outcome::Failed(e)),
@@ -111,9 +152,15 @@ pub fn prepare(
 }
 
 /// 把旧位置里这个环境有的程序的缓存复制进 `dir`，记下复制过了。没有要复制的答 `None`
-fn copy_old(dir: &Path, prefix: &Path, program: &str, old_root: Option<&Path>) -> Result<Option<(usize, u64)>, String> {
-    let io = |what: &str, p: &Path, e: std::io::Error| format!("{what} {}: {e}", p.display());
-    std::fs::create_dir_all(dir).map_err(|e| io("create", dir, e))?;
+fn copy_old(
+    dir: &Path,
+    prefix: &Path,
+    program: &str,
+    old_root: Option<&Path>,
+    words: &Words,
+) -> Result<Option<(usize, u64)>, String> {
+    let io = |what: &str, p: &Path, e: std::io::Error| fill(what, &[&p.display().to_string(), &e.to_string()]);
+    std::fs::create_dir_all(dir).map_err(|e| io(&words.create, dir, e))?;
     let sources = old_root.map(|root| sources(root, prefix, program)).unwrap_or_default();
     // 同一个 Metal 版本的几个旧库并进一个新库（DXMT 用给的位置时一个环境的程序共用一个库）
     let mut versions: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
@@ -125,12 +172,12 @@ fn copy_old(dir: &Path, prefix: &Path, program: &str, old_root: Option<&Path>) -
     }
     let mut entries = 0;
     for (name, files) in &versions {
-        entries += copy_version(dir, name, files)?;
+        entries += copy_version(dir, name, files, words)?;
     }
     let programs: Vec<&str> = sources.iter().map(|(n, _)| n.as_str()).collect();
     let mark = dir.join(MARK);
     std::fs::write(&mark, format!("programs={}\nentries={entries}\n", programs.join(",")))
-        .map_err(|e| io("write", &mark, e))?;
+        .map_err(|e| io(&words.write, &mark, e))?;
     Ok((!sources.is_empty()).then_some((sources.len(), entries)))
 }
 
@@ -214,7 +261,7 @@ fn find_files(top: &Path, wanted: &BTreeSet<&String>, found: &mut BTreeSet<Strin
 }
 
 /// 把几个旧库 `files` 并成 `dir/name`：先写临时文件，核对过才挪成正式的名字（有了就不盖）。答新库里一共几条
-fn copy_version(dir: &Path, name: &str, files: &[PathBuf]) -> Result<u64, String> {
+fn copy_version(dir: &Path, name: &str, files: &[PathBuf], words: &Words) -> Result<u64, String> {
     let staging = dir.join(format!(".{name}.{}.part", std::process::id()));
     let target = dir.join(name);
     let clean = || {
@@ -223,20 +270,20 @@ fn copy_version(dir: &Path, name: &str, files: &[PathBuf]) -> Result<u64, String
         }
     };
     clean();
-    let result = merge_into(&staging, files);
+    let result = merge_into(&staging, files, words);
     let result = result.and_then(|entries| match std::fs::hard_link(&staging, &target) {
         Ok(()) => Ok(entries),
         // 已经有了（用户自己放的，或者别的启动先放了）：留着它
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(entries),
-        Err(e) => Err(format!("link {}: {e}", target.display())),
+        Err(e) => Err(fill(&words.link, &[&target.display().to_string(), &e.to_string()])),
     });
     clean();
     result
 }
 
-fn merge_into(staging: &Path, files: &[PathBuf]) -> Result<u64, String> {
+fn merge_into(staging: &Path, files: &[PathBuf], words: &Words) -> Result<u64, String> {
     {
-        let db = Db::open(staging, OPEN_READWRITE | OPEN_CREATE)?;
+        let db = Db::open(staging, OPEN_READWRITE | OPEN_CREATE, words)?;
         for file in files {
             let Err(first) = copy_from(&db, &read_only_uri(file)) else { continue };
             // 只读打不开 WAL 方式的库、旁边又没有 -wal、-shm 时（苹果的 SQLite 关库时留着它们，DXMT 的库一般都有）：
@@ -247,7 +294,7 @@ fn merge_into(staging: &Path, files: &[PathBuf]) -> Result<u64, String> {
             }
             let copy = PathBuf::from(format!("{}.source", staging.display()));
             let copied = std::fs::copy(file, &copy)
-                .map_err(|e| format!("copy {}: {e}", file.display()))
+                .map_err(|e| fill(&words.copy, &[&file.display().to_string(), &e.to_string()]))
                 .and_then(|_| copy_from(&db, &copy.display().to_string()));
             for end in ["", "-wal", "-shm", "-journal"] {
                 let _ = std::fs::remove_file(format!("{}{end}", copy.display()));
@@ -256,7 +303,7 @@ fn merge_into(staging: &Path, files: &[PathBuf]) -> Result<u64, String> {
         }
     }
     // 关掉写的那头再只读打开一次：完整，读得出来
-    let check = Db::open(staging, OPEN_READONLY)?;
+    let check = Db::open(staging, OPEN_READONLY, words)?;
     let verdict = check.texts("PRAGMA integrity_check")?;
     if verdict != ["ok"] {
         return Err(format!("integrity_check: {}", verdict.join("; ")));
@@ -297,7 +344,7 @@ fn copy_tables(db: &Db) -> Result<(), String> {
             "SELECT count(*) FROM old.\"{table}\" AS o WHERE NOT EXISTS (SELECT 1 FROM main.\"{table}\" AS m WHERE m.key = o.key)"
         ))?;
         if missing != 0 {
-            return Err(format!("{missing} keys of {table} missing after copy"));
+            return Err(fill(&db.1.missing, &[&table, &missing.to_string()]));
         }
     }
     db.exec("COMMIT")
@@ -353,18 +400,18 @@ extern "C" {
 }
 
 /// 一个 SQLite 连接（只在一条线程上用）
-struct Db(*mut c_void);
+struct Db<'a>(*mut c_void, &'a Words);
 
-impl Db {
-    fn open(path: &Path, flags: c_int) -> Result<Db, String> {
+impl<'a> Db<'a> {
+    fn open(path: &Path, flags: c_int, words: &'a Words) -> Result<Self, String> {
         use std::os::unix::ffi::OsStrExt;
         let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
         let mut db = std::ptr::null_mut();
         // 安全：名字以 0 结尾；不管成不成 db 都要关（Drop）
         let rc = unsafe { sqlite3_open_v2(name.as_ptr(), &mut db, flags | OPEN_URI | OPEN_NOMUTEX, std::ptr::null()) };
-        let db = Db(db);
+        let db = Db(db, words);
         if rc != SQLITE_OK {
-            return Err(format!("open {}: {}", path.display(), db.error()));
+            return Err(fill(&words.open, &[&path.display().to_string(), &db.error()]));
         }
         // 旧库正被写着（锁住）时等一会儿，不马上算失败
         // 安全：连接开着
@@ -374,7 +421,7 @@ impl Db {
 
     fn error(&self) -> String {
         if self.0.is_null() {
-            return "out of memory".into();
+            return fill(&self.1.memory, &[]);
         }
         // 安全：连接还在；返回的字符串归 SQLite 管，马上拷出来
         unsafe { CStr::from_ptr(sqlite3_errmsg(self.0)) }.to_string_lossy().into_owned()
@@ -423,11 +470,11 @@ impl Db {
         let mut out = None;
         // 安全：语句停在一行上
         self.each(sql, |stmt| out = out.or(Some(unsafe { sqlite3_column_int64(stmt, 0) })))?;
-        out.ok_or_else(|| format!("{sql}: no rows"))
+        out.ok_or_else(|| fill(&self.1.empty, &[sql]))
     }
 }
 
-impl Drop for Db {
+impl Drop for Db<'_> {
     fn drop(&mut self) {
         // 安全：连接是我们开的，只关一次；空指针 SQLite 也认
         unsafe { sqlite3_close_v2(self.0) };
@@ -437,6 +484,8 @@ impl Drop for Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static TEST_WORDS: std::sync::LazyLock<Words> = std::sync::LazyLock::new(Words::default);
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("keainie-shader-cache-{tag}-{}", std::process::id()));
@@ -448,7 +497,7 @@ mod tests {
     /// 照 DXMT 的样子建一个库：表 cache_<table>，几条 (key, value)，十六进制
     fn database(path: &Path, table: u32, rows: &[(&str, &str)]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let db = Db::open(path, OPEN_READWRITE | OPEN_CREATE).unwrap();
+        let db = Db::open(path, OPEN_READWRITE | OPEN_CREATE, &TEST_WORDS).unwrap();
         db.exec(&format!("CREATE TABLE cache_{table} (key BLOB PRIMARY KEY, value BLOB NOT NULL)")).unwrap();
         for (k, v) in rows {
             db.exec(&format!("INSERT INTO cache_{table} VALUES (x'{k}', x'{v}')")).unwrap();
@@ -456,7 +505,7 @@ mod tests {
     }
 
     fn rows(path: &Path, table: u32) -> Vec<String> {
-        let db = Db::open(path, OPEN_READONLY).unwrap();
+        let db = Db::open(path, OPEN_READONLY, &TEST_WORDS).unwrap();
         db.texts(&format!("SELECT hex(key) || '=' || hex(value) FROM cache_{table} ORDER BY key")).unwrap()
     }
 
@@ -546,14 +595,14 @@ mod tests {
         let (old, env) = (root.join("old"), root.join("env"));
         let file = old.join("game.exe/shaders_7.db");
         database(&file, 32, &[]);
-        let writer = Db::open(&file, OPEN_READWRITE).unwrap();
+        let writer = Db::open(&file, OPEN_READWRITE, &TEST_WORDS).unwrap();
         assert_eq!(writer.texts("PRAGMA journal_mode=WAL").unwrap(), ["wal"]);
         writer.exec("INSERT INTO cache_32 VALUES (x'01', x'aa')").unwrap();
         writer.exec("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
         writer.exec("INSERT INTO cache_32 VALUES (x'02', x'bb')").unwrap();
         // 只拷主文件：少一条（WAL 方式的库没有 -shm 只读打不开，读写打开）
         std::fs::copy(&file, root.join("plain.db")).unwrap();
-        let plain = Db::open(&root.join("plain.db"), OPEN_READWRITE).unwrap();
+        let plain = Db::open(&root.join("plain.db"), OPEN_READWRITE, &TEST_WORDS).unwrap();
         assert_eq!(plain.texts("SELECT hex(key) FROM cache_32").unwrap(), ["01"]);
         drop(plain);
         let got = prepare(&env, &env.join("prefix"), "game.exe", nobody, Some(&old));
@@ -579,6 +628,17 @@ mod tests {
             .collect();
         made.sort();
         assert_eq!(made, [MARK, "shaders_7.db"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_copy_uses_the_supplied_words() {
+        let root = temp("words");
+        let path = root.join("100% %2$@ 雪😀");
+        std::fs::write(&path, b"").unwrap();
+        let words = Words { create: "%2$@ / %1$@".into(), ..Words::default() };
+        let got = prepare_with(&path, &root, "a.exe", nobody, None, &words);
+        assert!(matches!(got.outcome, Outcome::Failed(s) if s.ends_with(&format!(" / {}", folder(&path).display()))));
         let _ = std::fs::remove_dir_all(root);
     }
 

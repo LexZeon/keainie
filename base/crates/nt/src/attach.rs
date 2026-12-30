@@ -71,6 +71,24 @@ impl Activated {
     }
 }
 
+/// Window/capture_same、capture_switch、capture_release：同一窗口也能重新取得捕获。
+/// 拖动回调回来只认原来那一次，不能替程序释放后来取得的捕获。
+#[derive(Clone, Copy, Debug)]
+pub struct Capture {
+    hwnd: u32,
+    serial: u64,
+}
+
+impl Capture {
+    pub fn window(self) -> u32 {
+        self.hwnd
+    }
+
+    fn matches(self, share: &Share) -> bool {
+        self.hwnd != 0 && share.focus.capture == self.hwnd && share.capture_serial == self.serial
+    }
+}
+
 /// 一份输入状态，合用它的线程
 #[derive(Default)]
 struct Share {
@@ -80,6 +98,7 @@ struct Share {
     previous: u32,
     /// 换过几回焦点（[`Input::focus_changes`]）
     focus_changes: u64,
+    capture_serial: u64,
 }
 
 #[derive(Default)]
@@ -88,6 +107,8 @@ struct State {
     came_from: u64,
     /// 先用到的线程在前面
     shares: Vec<Share>,
+    // 合组、拆组都能认出原来那次捕获，序号不能各组从头数。
+    next_capture: u64,
     /// 两条线程（小的在前）连了几回
     links: BTreeMap<(u64, u64), u32>,
     /// 到前台来的那一回用掉了的线程（见模块说明）
@@ -133,7 +154,13 @@ impl State {
             let its = |hwnd: u32| owner(hwnd).is_some_and(|t| part.contains(&t));
             let focus = share.focus.only(its);
             let previous = if its(share.previous) { share.previous } else { 0 };
-            parts.push(Share { threads: part, focus, previous, focus_changes: share.focus_changes });
+            parts.push(Share {
+                threads: part,
+                focus,
+                previous,
+                focus_changes: share.focus_changes,
+                capture_serial: share.capture_serial,
+            });
         }
         self.shares.splice(at..at, parts);
     }
@@ -265,12 +292,6 @@ impl Input {
         state.at(thread).map_or(Focus::default(), |at| state.shares[at].focus)
     }
 
-    fn change(&self, thread: u64, field: impl Fn(&mut Focus) -> &mut u32, hwnd: u32) -> u32 {
-        let mut state = self.lock();
-        let at = state.entry(thread);
-        std::mem::replace(field(&mut state.shares[at].focus), hwnd)
-    }
-
     /// 换 `thread` 的活动窗口，答原来的
     pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
         let mut state = self.lock();
@@ -308,7 +329,35 @@ impl Input {
 
     /// 换 `thread` 抓着鼠标的窗口，答原来的
     pub fn set_capture(&self, thread: u64, hwnd: u32) -> u32 {
-        self.change(thread, |f| &mut f.capture, hwnd)
+        self.begin_capture(thread, hwnd).0
+    }
+
+    /// 和 set_capture 一样，另答这次捕获的凭据。离开锁才通知丢掉捕获的窗口。
+    pub fn begin_capture(&self, thread: u64, hwnd: u32) -> (u32, Capture) {
+        let mut state = self.lock();
+        let at = state.entry(thread);
+        state.next_capture = state.next_capture.wrapping_add(1);
+        let serial = state.next_capture;
+        let share = &mut state.shares[at];
+        share.capture_serial = serial;
+        (std::mem::replace(&mut share.focus.capture, hwnd), Capture { hwnd, serial })
+    }
+
+    pub fn still_captured(&self, thread: u64, capture: Capture) -> bool {
+        let state = self.lock();
+        state.at(thread).is_some_and(|at| capture.matches(&state.shares[at]))
+    }
+
+    /// 连着输入的另一条线程也能换捕获，核对和放开必须在同一把锁下。
+    pub fn release_if_captured(&self, thread: u64, capture: Capture) -> bool {
+        let mut state = self.lock();
+        let Some(at) = state.at(thread) else { return false };
+        let share = &mut state.shares[at];
+        if !capture.matches(share) {
+            return false;
+        }
+        share.focus.capture = 0;
+        true
     }
 
     /// 和 `thread` 合用一份的线程，连它自己
@@ -343,6 +392,9 @@ impl Input {
         }
         if focus.capture == 0 {
             focus.capture = lost.capture;
+        }
+        if focus.capture != kept.focus.capture {
+            kept.capture_serial = gone.capture_serial;
         }
         kept.focus = focus;
         if lost.active == 0 {
@@ -409,6 +461,50 @@ mod tests {
 
     fn focus(active: u32, focus: u32, capture: u32) -> Focus {
         Focus { active, focus, capture }
+    }
+
+    // Window/capture_same、capture_destroy。原窗、别窗再转回、销毁重建都不能误放。
+    #[test]
+    fn capture_belongs_to_one_grab() {
+        let input = Input::new();
+        let (_, first) = input.begin_capture(1, 0x101);
+        assert_eq!(input.set_capture(1, 0x101), 0x101);
+        assert!(!input.release_if_captured(1, first));
+        let (_, second) = input.begin_capture(1, 0x101);
+        input.set_capture(1, 0x102);
+        let (_, third) = input.begin_capture(1, 0x101);
+        assert!(!input.still_captured(1, second));
+        assert!(!input.release_if_captured(1, second));
+        assert!(input.still_captured(1, third));
+        input.forget(0x101);
+        assert!(!input.still_captured(1, third));
+        input.set_capture(1, 0x101);
+        assert!(!input.release_if_captured(1, third));
+        assert_eq!(input.of(1).capture, 0x101);
+    }
+
+    // Window/out_link_capture、link_swapped：合组后共用，拆开时跟着所属线程。
+    #[test]
+    fn capture_follows_its_window_across_input_groups() {
+        for holder in [1, 2] {
+            let input = Input::new();
+            input.set_active(1, 0x101);
+            input.set_active(2, 0x201);
+            let hwnd = (holder << 8) as u32 + 1;
+            let (_, grab) = input.begin_capture(holder, hwnd);
+            input.link(1, 2);
+            for thread in [1, 2] {
+                assert!(input.still_captured(thread, grab));
+            }
+            assert!(input.unlink(1, 2, &owner));
+            assert!(!input.release_if_captured(3 - holder, grab));
+            assert!(input.release_if_captured(holder, grab));
+            assert!(!input.release_if_captured(holder, grab));
+            input.link(1, 2);
+            let (_, grab) = input.begin_capture(holder, hwnd);
+            input.set_capture(3 - holder, hwnd);
+            assert!(!input.release_if_captured(holder, grab));
+        }
     }
 
     /// 真 Windows 2025 的 `Activating/*`：窗口自己接了 WM_ACTIVATE 以后焦点归谁

@@ -13,7 +13,7 @@
 //! 从高往低一个挨一个（tools/nt-answers/homes32/homes32.c 的 `dlls_in_room`、`own_order`），下面留出一大片整的给程序。
 //!
 //! 重启以后表还在，照用。拿着表的进程都锁着它（`man 2 flock`，共享的）；没有别人时，快满了就清空重来。
-//! 打不开、满了：答没有，照以前那样各挑各的。那一处在某个进程里有人占着，那个进程自己另挑。
+//! 表或地址段用完了：按映像的散列挑候选。打不开或那一处在某个进程里有人占着，那个进程自己另挑。
 
 use std::io;
 use std::ops::Range;
@@ -59,8 +59,6 @@ const LOW: Area =
 const ENTRIES: usize = 4096;
 /// 这么多项以后，没有别人在用时清空
 const CROWDED: u64 = ENTRIES as u64 / 4 * 3;
-/// 从散列到的那一项往后最多看几项
-const PROBES: usize = 64;
 /// 头两个字：用掉了多少字节（从 [`Area::room`] 的一头起）、有几项；后面一项两个字
 const WORDS: usize = 2 + 2 * ENTRIES;
 
@@ -85,7 +83,7 @@ pub(crate) fn place(identity: &[i64], size: u64, low: bool) -> Option<u64> {
         };
         opened.inspect_err(told).ok()
     });
-    place_in(homes.as_ref()?.words, key_of(identity), size, area)
+    choice(homes.as_ref()?.words, key_of(identity), size, area)
 }
 
 fn open(path: &std::path::Path, area: &Area) -> io::Result<Homes> {
@@ -132,11 +130,40 @@ fn key_of(identity: &[i64]) -> u64 {
     (hash ^ hash >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15).max(1)
 }
 
+/// imgbase.c、homes32.c：各进程先试同一处。表或地方用完又不能清时，
+/// 从原来那段里挑一个装得下的候选，不动已有的项。和表里的地址一样，只是建议，
+/// 真占用还得过 Space 的检查，压着本进程别的映像时照旧另挑。
+fn choice(words: &[AtomicU64], key: u64, size: u64, area: &Area) -> Option<u64> {
+    place_in(words, key, size, area).or_else(|| {
+        let room = area.room.end - area.room.start;
+        let left = room.checked_sub(size.max(1))?;
+        let used = words[0].load(Ordering::Relaxed);
+        let count = words[1].load(Ordering::Relaxed);
+        if used > room || count > ENTRIES as u64 || (used <= left && count < ENTRIES as u64) {
+            return None;
+        }
+        Some(area.room.start + key % (left / GRANULARITY + 1) * GRANULARITY)
+    })
+}
+
 fn place_in(words: &[AtomicU64], key: u64, size: u64, area: &Area) -> Option<u64> {
     let room = &area.room;
     let (head, entries) = words.split_at(2);
     let first = (key >> 32) as usize % ENTRIES;
-    let entry = (0..PROBES).map(|i| (first + i) % ENTRIES * 2).find(|&at| {
+    // 常见的是第一格就有，直接读。和下面一样先核对文件里的地址。
+    let head_at = first * 2;
+    if entries[head_at].load(Ordering::Relaxed) == key {
+        let at = entries[head_at + 1].load(Ordering::Relaxed);
+        if at != 0 {
+            return valid(at, size, room);
+        }
+    }
+    // 只要还有位置就继续找。已经有主的格子只读，免得多个进程每次都争写同一页。
+    let entry = (0..ENTRIES).map(|i| (first + i) % ENTRIES * 2).find(|&at| {
+        let found = entries[at].load(Ordering::Relaxed);
+        if found != 0 {
+            return found == key;
+        }
         match entries[at].compare_exchange(0, key, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => {
                 head[1].fetch_add(1, Ordering::Relaxed);
@@ -164,6 +191,10 @@ fn place_in(words: &[AtomicU64], key: u64, size: u64, area: &Area) -> Option<u64
         }
         at => at,
     };
+    valid(at, size, room)
+}
+
+fn valid(at: u64, size: u64, room: &Range<u64>) -> Option<u64> {
     // 表是盘上的文件，里面的数不能信
     let fits = at.is_multiple_of(GRANULARITY) && room.contains(&at) && size <= room.end - at;
     fits.then_some(at)
@@ -175,6 +206,56 @@ mod tests {
 
     fn table() -> Vec<AtomicU64> {
         std::iter::repeat_with(AtomicU64::default).take(WORDS).collect()
+    }
+
+    // imgbase.c、homes32.c：同一个映像换一个进程还是同一个地方。故意让前 64 项撞在一起。
+    #[test]
+    fn b144_collisions_do_not_split_processes() {
+        let words = table();
+        for key in 1..=100 {
+            let wanted = Some(HIGH.room.start + (key - 1) * GRANULARITY);
+            assert_eq!(place_in(&words, key, GRANULARITY, &HIGH), wanted);
+            assert_eq!(place_in(&words, key, GRANULARITY, &HIGH), wanted);
+        }
+    }
+
+    #[test]
+    #[ignore = "只量时间"]
+    fn b144_image_cost() {
+        let words = table();
+        for key in 0..1000 {
+            place_in(&words, key_of(&[key]), GRANULARITY, &HIGH);
+        }
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for key in (0..1000).cycle().take(100000) {
+                std::hint::black_box(choice(&words, key_of(&[key]), GRANULARITY, &HIGH));
+            }
+            eprintln!("查十万次 {:?}", start.elapsed());
+        }
+    }
+
+    // 还有别的进程拿着表，不能清。最后一格和整段地址都用过了也有一致的候选。
+    #[test]
+    fn b144_full_table_still_has_a_shared_choice() {
+        for area in [&HIGH, &LOW] {
+            let words = table();
+            let key = key_of(&[3, 4]);
+            let size = 2 * GRANULARITY + 1;
+            for full in [true, false] {
+                words[0].store(if full { 0 } else { area.room.end - area.room.start }, Ordering::Relaxed);
+                words[1].store(if full { ENTRIES as u64 } else { 0 }, Ordering::Relaxed);
+                for entry in words[2..].as_chunks::<2>().0 {
+                    entry[0].store(if full { 7 } else { 0 }, Ordering::Relaxed);
+                }
+                let first = choice(&words, key, size, area);
+                assert!(first
+                    .is_some_and(|at| area.room.contains(&at) && at % GRANULARITY == 0 && at + size <= area.room.end));
+                assert_eq!(choice(&words, key, size, area), first);
+                assert_eq!(choice(&words, key, u64::MAX, area), None);
+                assert_eq!(choice(&words, key, area.room.end - area.room.start + 1, area), None);
+            }
+        }
     }
 
     #[test]

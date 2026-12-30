@@ -1,0 +1,1236 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：把 WinRT 视觉树、互操作和提交控制接到已有场景
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/dcomp/winrt.c
+@@ -0,0 +1,1228 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：Windows.UI.Composition，接口布局用 Wine 的 windows.ui.composition.idl。
++ * 默认值、引用和队列要求见 wincomp/windows-2025.tsv 的 tree、clip、surface、noqueue。
++ * 只在这里管 WinRT 身份。父子、内容、快照、提交和绘制都走 DirectComposition。 */
++#include "private.h"
++#include "initguid.h"
++#include "activation.h"
++#include "roapi.h"
++#include "winstring.h"
++#define WIDL_using_Windows_UI_Composition
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Foundation_Numerics
++#define WIDL_using_Windows_System
++#define WIDL_using_Windows_UI
++#define WIDL_using_Windows_Graphics_DirectX
++#define WIDL_using_Windows_Graphics_Effects
++#include "windows.ui.composition.interop.h"
++#include "windows.system.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
++
++/* Learn：ICompositorDesktopInterop、DesktopWindowTarget.IsTopmost。
++ * 桌面互操作的编号见 wincomp.c。tree 的 window 没标明默认 IID，另问 SDK。 */
++static const IID desktop_iid = {0x29e691fa,0x4567,0x4dca,{0xb3,0x19,0xd0,0xf2,0x07,0xeb,0x68,0x07}};
++struct desktop_table
++{
++    IUnknownVtbl base;
++    HRESULT (WINAPI *create)(IUnknown *, HWND, BOOL, IInspectable **);
++    HRESULT (WINAPI *thread)(IUnknown *, DWORD);
++};
++struct window_table
++{
++    IInspectableVtbl base;
++    HRESULT (WINAPI *top)(IInspectable *, boolean *);
++};
++
++struct part
++{
++    const void *vtbl;
++    struct rt *owner;
++    const IID *id;
++};
++
++struct rt
++{
++    LONG refs;
++    unsigned int count;
++    struct part parts[8];
++    const WCHAR *name;
++    struct rt *compositor, *link, *clip, *collection;
++    struct node *node;
++    struct target *target;
++    IDCompositionDevice *device;
++    IDCompositionVirtualSurface *drawing;
++    IUnknown *source;
++    Size pixels;
++    DirectXPixelFormat format;
++    DirectXAlphaMode alpha;
++    IDispatcherQueue *queue;
++    struct dispatch *pending;
++    Vector2 anchor, size;
++    Vector3 center, offset, scale, axis;
++    Matrix4x4 matrix;
++    Quaternion orientation;
++    float angle, opacity;
++    boolean visible;
++    CompositionBackfaceVisibility back;
++    CompositionBorderMode border;
++    CompositionCompositeMode composite;
++    CompositionBitmapInterpolationMode interpolation;
++    CompositionStretch stretch;
++    Color color;
++    BOOL closed;
++    struct rt *controller; /* 弱引用，最后释放时在树锁内清掉。 */
++    struct listener *events;
++    INT64 token;
++    IAsyncActionCompletedHandler *completion;
++    AsyncStatus status;
++    HRESULT result;
++    UINT64 serial;
++    UINT32 action_id, readers;
++    BOOL assigned;
++};
++
++static struct rt *owner(void *iface) { return ((struct part *)iface)->owner; }
++static void retain(struct rt *o) { if (o) InterlockedIncrement(&o->refs); }
++static ULONG drop(struct rt *o);
++static HRESULT changed(struct rt *o);
++static HRESULT notify(struct rt *controller);
++static void clear_events(struct listener *list);
++
++static struct rt *create_rt(struct rt *compositor, const WCHAR *name)
++{
++    struct rt *o = calloc(1,sizeof(*o));
++    if (!o) return NULL;
++    o->refs = 1;
++    o->name = name;
++    o->compositor = compositor;
++    retain(compositor);
++    return o;
++}
++
++static void expose(struct rt *o, const IID *id, const void *vtbl)
++{
++    o->parts[o->count++] = (struct part){vtbl,o,id};
++}
++#define EXPOSE(o,T,p) expose(o,&IID_##T,&p##_table)
++
++static struct part *find(struct rt *o, REFIID id)
++{
++    unsigned int i;
++    for (i = 0; i < o->count; ++i)
++        if (o->parts[i].id && IsEqualIID(o->parts[i].id,id)) return &o->parts[i];
++    /* Learn：CompositionObject 和 Compositor 标有 MarshalingBehavior.Agile。 */
++    if (IsEqualIID(id,&IID_IUnknown) || IsEqualIID(id,&IID_IInspectable)
++            || IsEqualIID(id,&IID_IAgileObject)) return o->parts;
++    return NULL;
++}
++
++static HRESULT query(struct rt *o, REFIID id, void **out)
++{
++    if (!out) return E_POINTER;
++    if (!(*out = find(o,id))) return E_NOINTERFACE;
++    retain(o);
++    return S_OK;
++}
++
++/* wincomp 的 GetIids 也列出 IUnknown 和 IInspectable。只列有完整方法表的接口。 */
++static HRESULT ids(struct rt *o, ULONG *count, IID **out)
++{
++    unsigned int i, n = 0;
++    if (!count || !out) return E_POINTER;
++    *count = 0;
++    if (!(*out = CoTaskMemAlloc(sizeof(IID)*(o->count+2)))) return E_OUTOFMEMORY;
++    for (i = 0; i < o->count; ++i)
++        if (o->parts[i].id) (*out)[n++] = *o->parts[i].id;
++    (*out)[n++] = IID_IUnknown;
++    (*out)[n++] = IID_IInspectable;
++    *count = n;
++    return S_OK;
++}
++
++#define UNKNOWN(p,T) \
++static HRESULT WINAPI p##_qi(T *i, REFIID id, void **out) { return query(owner(i),id,out); } \
++static ULONG WINAPI p##_add(T *i) { return InterlockedIncrement(&owner(i)->refs); } \
++static ULONG WINAPI p##_drop(T *i) { return drop(owner(i)); }
++#define INSPECT(p,T) \
++UNKNOWN(p,T) \
++static HRESULT WINAPI p##_ids(T *i, ULONG *n, IID **out) { return ids(owner(i),n,out); } \
++static HRESULT WINAPI p##_name(T *i, HSTRING *out) \
++{ const WCHAR *name = owner(i)->name; return WindowsCreateString(name,wcslen(name),out); } \
++static HRESULT WINAPI p##_trust(T *i, TrustLevel *v) \
++{ if (!v) return E_POINTER; *v = BaseTrust; return S_OK; }
++#define BASE(p) METHODS(p),p##_ids,p##_name,p##_trust
++
++/* Learn：DispatcherQueue.TryEnqueue。每轮至多排一次，空闲时没有计时器。
++ * 队列持有工作项，工作项只弱指合成器。最后一次 Release 和取强引用共用树锁。 */
++struct dispatch
++{
++    IDispatcherQueueHandler iface;
++    LONG refs;
++    struct rt *compositor;
++};
++
++static ULONG WINAPI job_add(IDispatcherQueueHandler *i)
++{ return InterlockedIncrement(&((struct dispatch *)i)->refs); }
++static ULONG WINAPI job_drop(IDispatcherQueueHandler *i)
++{
++    struct dispatch *job = (struct dispatch *)i;
++    ULONG refs;
++    scene_lock();
++    if (!(refs = InterlockedDecrement(&job->refs)) && job->compositor)
++        job->compositor->pending = NULL;
++    scene_unlock();
++    if (!refs) free(job);
++    return refs;
++}
++static HRESULT WINAPI job_qi(IDispatcherQueueHandler *i, REFIID id, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(id,&IID_IUnknown) && !IsEqualIID(id,&IID_IAgileObject)
++            && !IsEqualIID(id,&IID_IDispatcherQueueHandler)) return E_NOINTERFACE;
++    *out = i;
++    job_add(i);
++    return S_OK;
++}
++static HRESULT WINAPI invoke(IDispatcherQueueHandler *i)
++{
++    struct dispatch *job = (struct dispatch *)i;
++    struct rt *c, *controller = NULL;
++    HRESULT hr = S_OK;
++    scene_lock();
++    if ((c = job->compositor))
++    {
++        retain(c);
++        controller = c->controller;
++        retain(controller);
++        c->pending = NULL;
++        job->compositor = NULL;
++    }
++    scene_unlock();
++    if (c)
++    {
++        hr = controller ? notify(controller) : IDCompositionDevice_Commit(c->device);
++        drop(controller);
++        drop(c);
++    }
++    return hr;
++}
++static const IDispatcherQueueHandlerVtbl job_table = {METHODS(job),invoke};
++
++static HRESULT changed(struct rt *o)
++{
++    struct rt *c = o->compositor;
++    struct dispatch *job;
++    boolean accepted = FALSE;
++    HRESULT hr;
++    scene_lock();
++    if (c->closed || o->closed) { scene_unlock(); return RO_E_CLOSED; }
++    if (c->pending) { scene_unlock(); return S_OK; }
++    if (!(job = calloc(1,sizeof(*job)))) { scene_unlock(); return E_OUTOFMEMORY; }
++    job->iface.lpVtbl = &job_table;
++    job->refs = 1;
++    job->compositor = c;
++    c->pending = job;
++    scene_unlock();
++    hr = IDispatcherQueue_TryEnqueue(c->queue,&job->iface,&accepted);
++    job_drop(&job->iface);
++    return FAILED(hr) ? hr : accepted ? S_OK : RO_E_CLOSED;
++}
++
++/* tree：集合持有子视觉，视觉持有画刷和裁剪。只在锁里拆关系，锁外归还引用。 */
++static void clear_children(struct rt *o)
++{
++    struct node *n;
++    struct rt *child;
++    for (;;)
++    {
++        scene_lock();
++        n = o->node->first;
++        if (!n) { scene_unlock(); break; }
++        child = n->owner;
++        node_remove(o->node,n);
++        scene_unlock();
++        drop(child);
++    }
++}
++
++static ULONG drop(struct rt *o)
++{
++    ULONG refs;
++    if (!o) return 0;
++    scene_lock();
++    if ((refs = InterlockedDecrement(&o->refs))) { scene_unlock(); return refs; }
++    if (o->pending) o->pending->compositor = NULL;
++    if (o->compositor && o->compositor->controller == o) o->compositor->controller = NULL;
++    if (o->link && o->link->collection == o) o->link->collection = NULL;
++    if (o->node) o->node->owner = NULL;
++    scene_unlock();
++    if (o->node)
++    {
++        if (o->node->kind == VISUAL) clear_children(o);
++        scene_lock();
++        node_drop(o->node);
++        scene_unlock();
++    }
++    clear_events(o->events);
++    if (o->completion) IAsyncActionCompletedHandler_Release(o->completion);
++    if (o->target) IDCompositionTarget_Release(&o->target->iface);
++    if (o->drawing) IDCompositionVirtualSurface_Release(o->drawing);
++    if (o->device) IDCompositionDevice_Release(o->device);
++    if (o->source) IUnknown_Release(o->source);
++    if (o->queue) IDispatcherQueue_Release(o->queue);
++    drop(o->clip);
++    drop(o->link);
++    drop(o->compositor);
++    free(o);
++    return 0;
++}
++
++INSPECT(common,ICompositionObject)
++static HRESULT WINAPI compositor_of(ICompositionObject *i, ICompositor **out)
++{ return query(owner(i)->compositor,&IID_ICompositor,(void **)out); }
++static HRESULT WINAPI dispatcher_of(ICompositionObject *i, __x_ABI_CWindows_CUI_CCore_CICoreDispatcher **out)
++{ if (!out) return E_POINTER; *out = NULL; MISSING(Dispatcher); }
++static HRESULT WINAPI properties(ICompositionObject *i, ICompositionPropertySet **out)
++{ if (out) *out = NULL; MISSING(Properties); }
++static HRESULT WINAPI start(ICompositionObject *i, HSTRING property, ICompositionAnimation *anim)
++{ MISSING(StartAnimation); }
++static HRESULT WINAPI stop(ICompositionObject *i, HSTRING property) { MISSING(StopAnimation); }
++static const ICompositionObjectVtbl common_table =
++{ BASE(common),compositor_of,dispatcher_of,properties,start,stop };
++
++/* Learn：IClosable.Close。摘下失效的队列工作项，锁外还委托。 */
++INSPECT(closable,IClosable)
++static HRESULT WINAPI close_object(IClosable *i)
++{
++    struct rt *o = owner(i);
++    struct listener *events;
++    scene_lock();
++    o->closed = TRUE;
++    events = o->events;
++    o->events = NULL;
++    if (o->pending) o->pending->compositor = NULL;
++    o->pending = NULL;
++    if (o->compositor && o->compositor->controller == o) o->compositor->controller = NULL;
++    scene_unlock();
++    clear_events(events);
++    return S_OK;
++}
++static const IClosableVtbl closable_table = {BASE(closable),close_object};
++
++static HRESULT finish(struct rt *o, void **out)
++{
++    EXPOSE(o,ICompositionObject,common);
++    EXPOSE(o,IClosable,closable);
++    *out = o->parts;
++    return S_OK;
++}
++
++/* Learn：同一 Compositor 的对象才能互挂。只解开自己的接口，不把外部指针强转成节点。 */
++static struct rt *local(struct rt *o, void *iface, const void *table)
++{
++    struct rt *other;
++    if (!iface || ((struct part *)iface)->vtbl != table) return NULL;
++    other = owner(iface);
++    return other->compositor == o->compositor ? other : NULL;
++}
++
++static HRESULT get_link(struct rt **slot, REFIID id, void **out)
++{
++    HRESULT hr = S_OK;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    scene_lock();
++    if (*slot) hr = query(*slot,id,out);
++    scene_unlock();
++    return hr;
++}
++
++static HRESULT set_link(struct rt *o, void *iface, const void *table, struct rt **slot, struct node **node)
++{
++    struct rt *other = local(o,iface,table), *old;
++    if (iface && !other) return E_INVALIDARG;
++    retain(other);
++    scene_lock();
++    old = *slot;
++    *slot = other;
++    node_set(node,other ? other->node : NULL);
++    scene_unlock();
++    drop(old);
++    return changed(o);
++}
++
++INSPECT(brush,ICompositionBrush)
++INSPECT(clip,ICompositionClip)
++INSPECT(surface,ICompositionSurface)
++static const ICompositionBrushVtbl brush_table = {BASE(brush)};
++static const ICompositionClipVtbl clip_table = {BASE(clip)};
++static const ICompositionSurfaceVtbl surface_table = {BASE(surface)};
++
++#define GET(p,T,t,field) \
++static HRESULT WINAPI p(T *i, t *out) \
++{ if (!out) return E_POINTER; scene_lock(); *out = owner(i)->field; scene_unlock(); return S_OK; }
++
++INSPECT(solid,ICompositionColorBrush)
++GET(get_color,ICompositionColorBrush,Color,color)
++static void set_color(struct rt *o, Color color)
++{
++    o->color = color;
++    o->node->fill.argb = ((unsigned int)color.A<<24) | (color.R<<16) | (color.G<<8) | color.B;
++}
++static HRESULT WINAPI put_color(ICompositionColorBrush *i, Color color)
++{
++    struct rt *o = owner(i);
++    scene_lock();
++    set_color(o,color);
++    scene_unlock();
++    return changed(o);
++}
++static const ICompositionColorBrushVtbl solid_table = {BASE(solid),get_color,put_color};
++
++static HRESULT WINAPI color_brush(ICompositor *i, Color color, ICompositionColorBrush **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionColorBrush"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(SOLID))) { drop(o); return E_OUTOFMEMORY; }
++    EXPOSE(o,ICompositionColorBrush,solid);
++    EXPOSE(o,ICompositionBrush,brush);
++    set_color(o,color);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI empty_color(ICompositor *i, ICompositionColorBrush **out)
++{ return color_brush(i,(Color){0},out); }
++
++INSPECT(inset,IInsetClip)
++#define NUMBER(p,T,field) \
++GET(p##_get,T,float,field) \
++static HRESULT WINAPI p##_put(T *i, float value) \
++{ struct rt *o = owner(i); if (!isfinite(value)) return E_INVALIDARG; \
++  scene_lock(); o->field = value; scene_unlock(); return changed(o); }
++NUMBER(left,IInsetClip,node->values.f[0])
++NUMBER(top,IInsetClip,node->values.f[1])
++NUMBER(right,IInsetClip,node->values.f[2])
++NUMBER(bottom,IInsetClip,node->values.f[3])
++#define BOTH(p) p##_get,p##_put
++static const IInsetClipVtbl inset_table = {BASE(inset),BOTH(bottom),BOTH(left),BOTH(right),BOTH(top)};
++
++static HRESULT WINAPI new_inset(ICompositor *i, float l, float t, float r, float b, IInsetClip **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!isfinite(l) || !isfinite(t) || !isfinite(r) || !isfinite(b)) return E_INVALIDARG;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.InsetClip"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(INSET))) { drop(o); return E_OUTOFMEMORY; }
++    o->node->values.f[0] = l;
++    o->node->values.f[1] = t;
++    o->node->values.f[2] = r;
++    o->node->values.f[3] = b;
++    EXPOSE(o,IInsetClip,inset);
++    EXPOSE(o,ICompositionClip,clip);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI empty_inset(ICompositor *i, IInsetClip **out)
++{ return new_inset(i,0,0,0,0,out); }
++
++/* Learn：Visual 的平面变换。缩放和角度绕中心，锚点按大小折算，最后加 Offset。
++ * 直接写入同一棵树，由 scene_evaluate 叠加到父坐标系。 */
++static void layout(struct rt *o)
++{
++    struct node *n = o->node;
++    struct node *rotate = n->effect->transform, *scale = rotate->transform;
++    n->fill.width = o->size.X;
++    n->fill.height = o->size.Y;
++    n->values.f[0] = o->offset.X-o->anchor.X*o->size.X;
++    n->values.f[1] = o->offset.Y-o->anchor.Y*o->size.Y;
++    n->effect->values.f[0] = o->visible ? o->opacity : 0;
++    scale->values.f[0] = o->scale.X;
++    scale->values.f[1] = o->scale.Y;
++    scale->values.f[3] = rotate->values.f[4] = o->center.X;
++    scale->values.f[4] = rotate->values.f[5] = o->center.Y;
++    rotate->values.f[0] = o->angle * (o->axis.Z < 0 ? -1 : 1);
++    memcpy(n->transform->values.f,&o->matrix,sizeof(o->matrix));
++}
++
++static BOOL finite_vector(const void *value, size_t size)
++{
++    const float *v = value;
++    size_t j;
++    for (j = 0; j < size/sizeof(float); ++j) if (!isfinite(v[j])) return FALSE;
++    return TRUE;
++}
++
++INSPECT(visual,IVisual)
++#define PROPERTY(field,t,check) \
++GET(field##_get,IVisual,t,field) \
++static HRESULT WINAPI field##_put(IVisual *i, t v) \
++{ struct rt *o = owner(i); if (!(check)) return E_INVALIDARG; \
++  scene_lock(); o->field = v; layout(o); scene_unlock(); return changed(o); }
++#define VECTOR(field,t) PROPERTY(field,t,finite_vector(&v,sizeof(v)))
++VECTOR(anchor,Vector2)
++VECTOR(center,Vector3)
++VECTOR(offset,Vector3)
++VECTOR(scale,Vector3)
++VECTOR(size,Vector2)
++PROPERTY(opacity,float,isfinite(v))
++PROPERTY(visible,boolean,TRUE)
++PROPERTY(angle,float,isfinite(v))
++#define LIMITED(field,t,check) \
++GET(field##_get,IVisual,t,field) \
++static HRESULT WINAPI field##_put(IVisual *i, t v) \
++{ struct rt *o = owner(i); if (!(check)) MISSING(field); \
++  scene_lock(); o->field = v; layout(o); scene_unlock(); return changed(o); }
++LIMITED(back,CompositionBackfaceVisibility,!v)
++LIMITED(border,CompositionBorderMode,!v || v == CompositionBorderMode_Hard)
++LIMITED(composite,CompositionCompositeMode,!v || v == CompositionCompositeMode_SourceOver)
++LIMITED(orientation,Quaternion,!v.X && !v.Y && !v.Z && v.W == 1)
++LIMITED(axis,Vector3,!v.X && !v.Y && isfinite(v.Z) && v.Z)
++LIMITED(matrix,Matrix4x4,finite_vector(&v,sizeof(v)) && !v.M14 && !v.M24 && !v.M34 && v.M44 == 1)
++static HRESULT WINAPI radians_get(IVisual *i, float *out)
++{
++    if (!out) return E_POINTER;
++    scene_lock();
++    *out = owner(i)->angle * 0.017453292519943295;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI radians_put(IVisual *i, float v) { return angle_put(i,v*57.29577951308232); }
++static HRESULT WINAPI clip_get(IVisual *i, ICompositionClip **out)
++{ return get_link(&owner(i)->clip,&IID_ICompositionClip,(void **)out); }
++static HRESULT WINAPI clip_put(IVisual *i, ICompositionClip *clip)
++{
++    struct rt *o = owner(i);
++    return set_link(o,clip,&clip_table,&o->clip,&o->node->clip);
++}
++static HRESULT WINAPI parent_get(IVisual *i, IContainerVisual **out)
++{
++    struct node *parent;
++    HRESULT hr = S_OK;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    scene_lock();
++    if ((parent = owner(i)->node->parent) && parent->owner)
++        hr = query(parent->owner,&IID_IContainerVisual,(void **)out);
++    scene_unlock();
++    return hr;
++}
++static const IVisualVtbl visual_table =
++{
++    BASE(visual),BOTH(anchor),BOTH(back),BOTH(border),BOTH(center),BOTH(clip),BOTH(composite),
++    BOTH(visible),BOTH(offset),BOTH(opacity),BOTH(orientation),parent_get,BOTH(radians),BOTH(angle),
++    BOTH(axis),BOTH(scale),BOTH(size),BOTH(matrix)
++};
++
++INSPECT(collection,IVisualCollection)
++static HRESULT WINAPI count(IVisualCollection *i, INT32 *out)
++{
++    struct node *child;
++    if (!out) return E_POINTER;
++    *out = 0;
++    scene_lock();
++    for (child = owner(i)->link->node->first; child; child = child->next) ++*out;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT insert(IVisualCollection *i, IVisual *child, BOOL above, IVisual *sibling)
++{
++    struct rt *o = owner(i)->link, *v = local(o,child,&visual_table), *s = local(o,sibling,&visual_table);
++    BOOL ok;
++    if (!v || (sibling && !s)) return E_INVALIDARG;
++    scene_lock();
++    ok = node_insert(o->node,v->node,above,s ? s->node : NULL);
++    if (ok) retain(v);
++    scene_unlock();
++    return ok ? changed(o) : E_INVALIDARG;
++}
++static HRESULT WINAPI above(IVisualCollection *i, IVisual *v, IVisual *s)
++{ return s ? insert(i,v,TRUE,s) : E_INVALIDARG; }
++static HRESULT WINAPI below(IVisualCollection *i, IVisual *v, IVisual *s)
++{ return s ? insert(i,v,FALSE,s) : E_INVALIDARG; }
++/* dcomp tree 的空参照 TRUE 在最底，FALSE 在最上。 */
++static HRESULT WINAPI at_bottom(IVisualCollection *i, IVisual *v) { return insert(i,v,TRUE,NULL); }
++static HRESULT WINAPI at_top(IVisualCollection *i, IVisual *v) { return insert(i,v,FALSE,NULL); }
++static HRESULT WINAPI remove_one(IVisualCollection *i, IVisual *child)
++{
++    struct rt *o = owner(i)->link, *v = local(o,child,&visual_table);
++    BOOL ok;
++    if (!v) return E_INVALIDARG;
++    scene_lock();
++    ok = node_remove(o->node,v->node);
++    scene_unlock();
++    if (!ok) return E_INVALIDARG;
++    drop(v);
++    return changed(o);
++}
++static HRESULT WINAPI remove_all(IVisualCollection *i)
++{
++    struct rt *o = owner(i)->link;
++    clear_children(o);
++    return changed(o);
++}
++static const IVisualCollectionVtbl collection_table =
++{ BASE(collection),count,above,at_bottom,at_top,below,remove_one,remove_all };
++
++INSPECT(container,IContainerVisual)
++static HRESULT WINAPI children(IContainerVisual *i, IVisualCollection **out)
++{
++    struct rt *parent = owner(i), *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    /* Learn：Children 是只读集合。集合留住父，父只弱指当前外壳。 */
++    scene_lock();
++    if (parent->collection)
++        hr = query(parent->collection,&IID_IVisualCollection,(void **)out);
++    else if (!(o = create_rt(parent->compositor,L"Windows.UI.Composition.VisualCollection"))) hr = E_OUTOFMEMORY;
++    else
++    {
++        EXPOSE(o,IVisualCollection,collection);
++        retain(parent);
++        o->link = parent;
++        parent->collection = o;
++        hr = finish(o,(void **)out);
++    }
++    scene_unlock();
++    return hr;
++}
++static const IContainerVisualVtbl container_table = {BASE(container),children};
++
++INSPECT(sprite,ISpriteVisual)
++static HRESULT WINAPI brush_get(ISpriteVisual *i, ICompositionBrush **out)
++{ return get_link(&owner(i)->link,&IID_ICompositionBrush,(void **)out); }
++static HRESULT WINAPI brush_put(ISpriteVisual *i, ICompositionBrush *brush)
++{
++    struct rt *o = owner(i);
++    return set_link(o,brush,&brush_table,&o->link,&o->node->content);
++}
++static const ISpriteVisualVtbl sprite_table = {BASE(sprite),BOTH(brush)};
++
++static HRESULT new_visual(ICompositor *i, BOOL sprite, void **out)
++{
++    struct rt *o;
++    struct node *n;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),sprite ? L"Windows.UI.Composition.SpriteVisual" :
++            L"Windows.UI.Composition.ContainerVisual"))) return E_OUTOFMEMORY;
++    if (!(n = o->node = node_new(VISUAL)) || !(n->transform = node_new(MATRIX3))
++            || !(n->effect = node_new(EFFECT)) || !(n->effect->transform = node_new(ROTATE))
++            || !(n->effect->transform->transform = node_new(SCALE)))
++    { drop(o); return E_OUTOFMEMORY; }
++    n->owner = o;
++    o->visible = TRUE;
++    o->scale = (Vector3){1,1,1};
++    o->opacity = o->axis.Z = o->orientation.W = 1;
++    o->matrix.M11 = o->matrix.M22 = o->matrix.M33 = o->matrix.M44 = 1;
++    layout(o);
++    if (sprite) EXPOSE(o,ISpriteVisual,sprite);
++    EXPOSE(o,IContainerVisual,container);
++    EXPOSE(o,IVisual,visual);
++    return finish(o,out);
++}
++static HRESULT WINAPI new_container(ICompositor *i, IContainerVisual **out)
++{ return new_visual(i,FALSE,(void **)out); }
++static HRESULT WINAPI new_sprite(ICompositor *i, ISpriteVisual **out)
++{ return new_visual(i,TRUE,(void **)out); }
++
++INSPECT(window,IInspectable)
++GET(is_top,IInspectable,boolean,target->top)
++static const struct window_table window_table = {{BASE(window)},is_top};
++
++INSPECT(target,ICompositionTarget)
++static HRESULT WINAPI root_get(ICompositionTarget *i, IVisual **out)
++{ return get_link(&owner(i)->link,&IID_IVisual,(void **)out); }
++static HRESULT WINAPI root_put(ICompositionTarget *i, IVisual *v)
++{
++    struct rt *o = owner(i);
++    return set_link(o,v,&visual_table,&o->link,&o->target->root);
++}
++static const ICompositionTargetVtbl target_table = {BASE(target),BOTH(root)};
++
++UNKNOWN(desktop,IUnknown)
++static HRESULT WINAPI new_window(IUnknown *i, HWND hwnd, BOOL topmost, IInspectable **out)
++{
++    struct rt *c = owner(i), *o;
++    IDCompositionTarget *target;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(c,L"Windows.UI.Composition.Desktop.DesktopWindowTarget"))) return E_OUTOFMEMORY;
++    hr = IDCompositionDevice_CreateTargetForHwnd(c->device,hwnd,topmost,&target);
++    if (FAILED(hr)) { drop(o); return hr; }
++    o->target = (struct target *)target;
++    scene_lock();
++    o->target->winrt = TRUE;
++    scene_unlock();
++    expose(o,NULL,&window_table);
++    EXPOSE(o,ICompositionTarget,target);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI ensure_thread(IUnknown *i, DWORD tid) { MISSING(EnsureOnThread); }
++static const struct desktop_table desktop_table = {{METHODS(desktop)},new_window,ensure_thread};
++
++INSPECT(bitmap,ICompositionSurfaceBrush)
++NUMBER(horizontal,ICompositionSurfaceBrush,node->fill.x)
++NUMBER(vertical,ICompositionSurfaceBrush,node->fill.y)
++GET(interpolation_get,ICompositionSurfaceBrush,CompositionBitmapInterpolationMode,interpolation)
++static HRESULT WINAPI interpolation_put(ICompositionSurfaceBrush *i, CompositionBitmapInterpolationMode v)
++{
++    struct rt *o = owner(i);
++    if (v != CompositionBitmapInterpolationMode_NearestNeighbor && v != CompositionBitmapInterpolationMode_Linear)
++        MISSING(BitmapInterpolationMode);
++    scene_lock();
++    o->interpolation = v;
++    o->node->nearest = v == CompositionBitmapInterpolationMode_NearestNeighbor;
++    scene_unlock();
++    return changed(o);
++}
++GET(stretch_get,ICompositionSurfaceBrush,CompositionStretch,stretch)
++static HRESULT WINAPI stretch_put(ICompositionSurfaceBrush *i, CompositionStretch v)
++{
++    struct rt *o = owner(i);
++    if ((unsigned int)v > CompositionStretch_UniformToFill) return E_INVALIDARG;
++    scene_lock();
++    o->node->fill.stretch = o->stretch = v;
++    scene_unlock();
++    return changed(o);
++}
++static HRESULT WINAPI surface_get(ICompositionSurfaceBrush *i, ICompositionSurface **out)
++{ return get_link(&owner(i)->link,&IID_ICompositionSurface,(void **)out); }
++static HRESULT WINAPI surface_put(ICompositionSurfaceBrush *i, ICompositionSurface *v)
++{
++    struct rt *o = owner(i);
++    return set_link(o,v,&surface_table,&o->link,&o->node->content);
++}
++static const ICompositionSurfaceBrushVtbl bitmap_table =
++{ BASE(bitmap),BOTH(interpolation),BOTH(horizontal),BOTH(stretch),BOTH(surface),BOTH(vertical) };
++
++static HRESULT WINAPI surface_brush(ICompositor *i, ICompositionSurface *v, ICompositionSurfaceBrush **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionSurfaceBrush"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(BITMAP_BRUSH))) { drop(o); return E_OUTOFMEMORY; }
++    o->node->fill.x = o->node->fill.y = 0.5f;
++    o->node->fill.stretch = o->stretch = CompositionStretch_Uniform;
++    o->interpolation = CompositionBitmapInterpolationMode_Linear;
++    EXPOSE(o,ICompositionSurfaceBrush,bitmap);
++    EXPOSE(o,ICompositionBrush,brush);
++    if (v && FAILED(hr = surface_put((ICompositionSurfaceBrush *)o->parts,v))) { drop(o); return hr; }
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI empty_bitmap(ICompositor *i, ICompositionSurfaceBrush **out)
++{ return surface_brush(i,NULL,out); }
++
++/* Learn：ICompositionDrawingSurfaceInterop。BeginDraw 和 EndDraw 用同一份更新区。
++ * 画完和滚动后只通知合成器，等 Commit 才换可见的图。 */
++static const IID drawing_iid = {0xfd04e6e3,0xfe0c,0x4c3c,{0xab,0x19,0xa0,0x76,1,0xa5,0x76,0xee}};
++struct drawing_table
++{
++    IUnknownVtbl base;
++    HRESULT (WINAPI *begin)(IUnknown *, const RECT *, REFIID, void **, POINT *);
++    HRESULT (WINAPI *end)(IUnknown *);
++    HRESULT (WINAPI *resize)(IUnknown *, SIZE);
++    HRESULT (WINAPI *scroll)(IUnknown *, const RECT *, const RECT *, int, int);
++    HRESULT (WINAPI *resume)(IUnknown *);
++    HRESULT (WINAPI *suspend)(IUnknown *);
++};
++
++UNKNOWN(draw,IUnknown)
++static HRESULT WINAPI begin_draw(IUnknown *i, const RECT *r, REFIID id, void **out, POINT *point)
++{ return IDCompositionVirtualSurface_BeginDraw(owner(i)->drawing,r,id,out,point); }
++static HRESULT WINAPI end_draw(IUnknown *i)
++{
++    struct rt *o = owner(i);
++    HRESULT hr = IDCompositionVirtualSurface_EndDraw(o->drawing);
++    return FAILED(hr) ? hr : changed(o);
++}
++static HRESULT WINAPI resize_draw(IUnknown *i, SIZE size)
++{
++    struct rt *o = owner(i);
++    HRESULT hr = IDCompositionVirtualSurface_Resize(o->drawing,size.cx,size.cy);
++    if (FAILED(hr)) return hr;
++    scene_lock();
++    o->pixels = (Size){size.cx,size.cy};
++    scene_unlock();
++    return changed(o);
++}
++static HRESULT WINAPI scroll_draw(IUnknown *i, const RECT *r, const RECT *clip, int x, int y)
++{
++    struct rt *o = owner(i);
++    HRESULT hr = IDCompositionVirtualSurface_Scroll(o->drawing,r,clip,x,y);
++    return FAILED(hr) ? hr : changed(o);
++}
++static HRESULT WINAPI resume_draw(IUnknown *i)
++{ return IDCompositionVirtualSurface_ResumeDraw(owner(i)->drawing); }
++static HRESULT WINAPI suspend_draw(IUnknown *i)
++{ return IDCompositionVirtualSurface_SuspendDraw(owner(i)->drawing); }
++static const struct drawing_table draw_table =
++{ {METHODS(draw)},begin_draw,end_draw,resize_draw,scroll_draw,resume_draw,suspend_draw };
++
++INSPECT(drawing,ICompositionDrawingSurface)
++GET(alpha,ICompositionDrawingSurface,DirectXAlphaMode,alpha)
++GET(format,ICompositionDrawingSurface,DirectXPixelFormat,format)
++GET(pixels,ICompositionDrawingSurface,Size,pixels)
++static const ICompositionDrawingSurfaceVtbl drawing_table = {BASE(drawing),alpha,format,pixels};
++
++INSPECT(graphics,ICompositionGraphicsDevice)
++static HRESULT WINAPI create_drawing(ICompositionGraphicsDevice *i, Size pixels, DirectXPixelFormat format,
++        DirectXAlphaMode alpha, ICompositionDrawingSurface **out)
++{
++    struct rt *device = owner(i), *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(pixels.Width >= 1 && pixels.Width <= 16384 && pixels.Height >= 1 && pixels.Height <= 16384))
++        return E_INVALIDARG;
++    if (pixels.Width != floorf(pixels.Width) || pixels.Height != floorf(pixels.Height)) MISSING(FractionalSize);
++    if (!(o = create_rt(device->compositor,L"Windows.UI.Composition.CompositionDrawingSurface"))) return E_OUTOFMEMORY;
++    hr = IDCompositionDevice_CreateVirtualSurface(device->device,pixels.Width,pixels.Height,
++            (DXGI_FORMAT)format,(DXGI_ALPHA_MODE)alpha,&o->drawing);
++    if (FAILED(hr)) { drop(o); return hr; }
++    o->pixels = pixels;
++    o->format = format;
++    o->alpha = alpha;
++    scene_lock();
++    node_set(&o->node,((struct object *)o->drawing)->node);
++    scene_unlock();
++    EXPOSE(o,ICompositionDrawingSurface,drawing);
++    EXPOSE(o,ICompositionSurface,surface);
++    expose(o,&drawing_iid,&draw_table);
++    return finish(o,(void **)out);
++}
++typedef ITypedEventHandler_CompositionGraphicsDevice_RenderingDeviceReplacedEventArgs Replaced;
++static HRESULT WINAPI watch_device(ICompositionGraphicsDevice *i, Replaced *handler, EventRegistrationToken *token)
++{ MISSING(add_RenderingDeviceReplaced); }
++static HRESULT WINAPI unwatch_device(ICompositionGraphicsDevice *i, EventRegistrationToken token)
++{ MISSING(remove_RenderingDeviceReplaced); }
++static const ICompositionGraphicsDeviceVtbl graphics_table =
++{ BASE(graphics),create_drawing,watch_device,unwatch_device };
++
++/* Learn：ICompositionGraphicsDeviceInterop，编号见 surface 中的 device。 */
++static const IID graphics_iid = {0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
++struct graphics_interop
++{
++    IUnknownVtbl base;
++    HRESULT (WINAPI *get)(IUnknown *, IUnknown **);
++    HRESULT (WINAPI *set)(IUnknown *, IUnknown *);
++};
++UNKNOWN(rendering,IUnknown)
++static HRESULT WINAPI get_rendering(IUnknown *i, IUnknown **out)
++{
++    if (!out) return E_POINTER;
++    *out = owner(i)->source;
++    IUnknown_AddRef(*out);
++    return S_OK;
++}
++static HRESULT WINAPI set_rendering(IUnknown *i, IUnknown *v) { MISSING(SetRenderingDevice); }
++static const struct graphics_interop rendering_table = {{METHODS(rendering)},get_rendering,set_rendering};
++
++UNKNOWN(interop,ICompositorInterop)
++static HRESULT WINAPI from_handle(ICompositorInterop *i, HANDLE h, ICompositionSurface **out)
++{ if (out) *out = NULL; MISSING(CreateCompositionSurfaceForHandle); }
++static HRESULT WINAPI from_swap(ICompositorInterop *i, IUnknown *v, ICompositionSurface **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!v) return E_INVALIDARG;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionSurface"))) return E_OUTOFMEMORY;
++    if (FAILED(hr = swap_node(v,&o->node))) { drop(o); return hr; }
++    EXPOSE(o,ICompositionSurface,surface);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI from_device(ICompositorInterop *i, IUnknown *v, ICompositionGraphicsDevice **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!v) return E_INVALIDARG;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionGraphicsDevice"))) return E_OUTOFMEMORY;
++    hr = DCompositionCreateDevice2(v,&IID_IDCompositionDevice,(void **)&o->device);
++    if (FAILED(hr)) { drop(o); return hr; }
++    o->source = v;
++    IUnknown_AddRef(v);
++    EXPOSE(o,ICompositionGraphicsDevice,graphics);
++    expose(o,&graphics_iid,&rendering_table);
++    return finish(o,(void **)out);
++}
++static const ICompositorInteropVtbl interop_table = {METHODS(interop),from_handle,from_swap,from_device};
++
++INSPECT(compositor,ICompositor)
++#define STUB(name,T) \
++static HRESULT WINAPI stub_##name(ICompositor *i, T **out) { if (out) *out = NULL; MISSING(name); }
++STUB(CreateColorKeyFrameAnimation,IColorKeyFrameAnimation)
++STUB(CreateExpressionAnimation,IExpressionAnimation)
++STUB(CreateLinearEasingFunction,ILinearEasingFunction)
++STUB(CreatePropertySet,ICompositionPropertySet)
++STUB(CreateQuaternionKeyFrameAnimation,IQuaternionKeyFrameAnimation)
++STUB(CreateScalarKeyFrameAnimation,IScalarKeyFrameAnimation)
++STUB(CreateTargetForCurrentView,ICompositionTarget)
++STUB(CreateVector2KeyFrameAnimation,IVector2KeyFrameAnimation)
++STUB(CreateVector3KeyFrameAnimation,IVector3KeyFrameAnimation)
++STUB(CreateVector4KeyFrameAnimation,IVector4KeyFrameAnimation)
++static HRESULT WINAPI bezier(ICompositor *i, Vector2 a, Vector2 b, ICubicBezierEasingFunction **out)
++{ if (out) *out = NULL; MISSING(CreateCubicBezierEasingFunction); }
++static HRESULT WINAPI effects(ICompositor *i, IGraphicsEffect *e, ICompositionEffectFactory **out)
++{ if (out) *out = NULL; MISSING(CreateEffectFactory); }
++static HRESULT WINAPI effects_with(ICompositor *i, IGraphicsEffect *e, __FIIterable_1_HSTRING *props,
++        ICompositionEffectFactory **out)
++{ if (out) *out = NULL; MISSING(CreateEffectFactoryWithProperties); }
++static HRESULT WINAPI expression(ICompositor *i, HSTRING s, IExpressionAnimation **out)
++{ if (out) *out = NULL; MISSING(CreateExpressionAnimationWithExpression); }
++static HRESULT WINAPI batch(ICompositor *i, CompositionBatchTypes types, ICompositionScopedBatch **out)
++{ if (out) *out = NULL; MISSING(CreateScopedBatch); }
++static HRESULT WINAPI commit_batch(ICompositor *i, CompositionBatchTypes types, ICompositionCommitBatch **out)
++{ if (out) *out = NULL; MISSING(GetCommitBatch); }
++static const ICompositorVtbl compositor_table =
++{
++    BASE(compositor),stub_CreateColorKeyFrameAnimation,empty_color,color_brush,new_container,
++    bezier,effects,effects_with,stub_CreateExpressionAnimation,expression,empty_inset,new_inset,
++    stub_CreateLinearEasingFunction,stub_CreatePropertySet,stub_CreateQuaternionKeyFrameAnimation,
++    stub_CreateScalarKeyFrameAnimation,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
++    stub_CreateVector2KeyFrameAnimation,stub_CreateVector3KeyFrameAnimation,stub_CreateVector4KeyFrameAnimation,commit_batch
++};
++
++static const WCHAR compositor_class[] = L"Windows.UI.Composition.Compositor";
++static const WCHAR expression_class[] = L"Windows.UI.Composition.ExpressionAnimation";
++
++/* noqueue：没有当前队列时激活返回 E_ACCESSDENIED。tree：纯色场景无需程序提供 GPU。 */
++static HRESULT new_compositor(struct rt **out)
++{
++    static const WCHAR queue_name[] = L"Windows.System.DispatcherQueue";
++    IDispatcherQueueStatics *statics;
++    struct rt *o;
++    HSTRING cls;
++    HRESULT hr;
++    if (FAILED(hr = WindowsCreateString(queue_name,ARRAY_SIZE(queue_name)-1,&cls))) return hr;
++    hr = RoGetActivationFactory(cls,&IID_IDispatcherQueueStatics,(void **)&statics);
++    WindowsDeleteString(cls);
++    if (FAILED(hr)) return hr;
++    if (!(o = create_rt(NULL,compositor_class))) { IDispatcherQueueStatics_Release(statics); return E_OUTOFMEMORY; }
++    hr = IDispatcherQueueStatics_GetForCurrentThread(statics,&o->queue);
++    IDispatcherQueueStatics_Release(statics);
++    if (SUCCEEDED(hr) && !o->queue) hr = E_ACCESSDENIED;
++    if (SUCCEEDED(hr)) hr = DCompositionCreateDevice2(NULL,&IID_IDCompositionDevice,(void **)&o->device);
++    if (FAILED(hr)) { drop(o); return hr; }
++    EXPOSE(o,ICompositor,compositor);
++    EXPOSE(o,ICompositorInterop,interop);
++    expose(o,&desktop_iid,&desktop_table);
++    EXPOSE(o,IClosable,closable);
++    *out = o;
++    return S_OK;
++}
++
++INSPECT(factory,IActivationFactory)
++static HRESULT WINAPI activate(IActivationFactory *i, IInspectable **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (owner(i)->name == expression_class) MISSING(ExpressionAnimation);
++    if (FAILED(hr = new_compositor(&o))) return hr;
++    *out = (IInspectable *)o->parts;
++    return S_OK;
++}
++static const IActivationFactoryVtbl factory_table = {BASE(factory),activate};
++
++HRESULT WINAPI DllGetActivationFactory(HSTRING class, IActivationFactory **out)
++{
++    struct rt *o;
++    const WCHAR *name, *text;
++    UINT32 length;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    text = WindowsGetStringRawBuffer(class,&length);
++    if (length == ARRAY_SIZE(compositor_class)-1 && !memcmp(text,compositor_class,length*sizeof(WCHAR)))
++        name = compositor_class;
++    else if (length == ARRAY_SIZE(expression_class)-1 && !memcmp(text,expression_class,length*sizeof(WCHAR)))
++        name = expression_class;
++    else return CLASS_E_CLASSNOTAVAILABLE;
++    if (!(o = create_rt(NULL,name))) return E_OUTOFMEMORY;
++    EXPOSE(o,IActivationFactory,factory);
++    *out = (IActivationFactory *)o->parts;
++    return S_OK;
++}
++
++/* Learn：Core.CompositorController.CommitNeeded。事件按登记号走，回调中可以撤销自己。
++ * 这里只写按名字调用的操作。wincomp 旧题没有控制器的 IID 和槽号，等新题再接激活。 */
++struct event_handler;
++struct event_table
++{
++    IUnknownVtbl base;
++    HRESULT (WINAPI *invoke)(struct event_handler *, IInspectable *, IInspectable *);
++};
++struct event_handler { const struct event_table *vtbl; };
++struct listener
++{
++    struct listener *next;
++    LONG refs;
++    INT64 token;
++    struct event_handler *handler;
++};
++
++static void listener_drop(struct listener *entry)
++{
++    if (!InterlockedDecrement(&entry->refs))
++    {
++        IUnknown_Release((IUnknown *)entry->handler);
++        free(entry);
++    }
++}
++
++static void clear_events(struct listener *list)
++{
++    struct listener *next;
++    for (; list; list = next)
++    {
++        next = list->next;
++        listener_drop(list);
++    }
++}
++
++static HRESULT notify(struct rt *o)
++{
++    INT64 current = 0, limit;
++    scene_lock();
++    limit = o->token;
++    for (;;)
++    {
++        struct listener *p;
++        for (p = o->events; p && p->token <= current; p = p->next) {}
++        if (!p || p->token > limit) break;
++        InterlockedIncrement(&p->refs);
++        current = p->token;
++        scene_unlock();
++        p->handler->vtbl->invoke(p->handler,(IInspectable *)o->parts,NULL);
++        listener_drop(p);
++        scene_lock();
++    }
++    scene_unlock();
++    return S_OK;
++}
++
++HRESULT controller_add(struct rt *o, struct event_handler *handler, EventRegistrationToken *token)
++{
++    struct listener *entry, **p;
++    if (!handler || !token) return E_POINTER;
++    if (!(entry = calloc(1,sizeof(*entry)))) return E_OUTOFMEMORY;
++    IUnknown_AddRef((IUnknown *)handler);
++    entry->handler = handler;
++    entry->refs = 1;
++    scene_lock();
++    if (o->closed || o->token == MAXLONGLONG)
++    {
++        scene_unlock();
++        listener_drop(entry);
++        return RO_E_CLOSED;
++    }
++    for (p = &o->events; *p; p = &(*p)->next) {}
++    *p = entry;
++    token->value = entry->token = ++o->token;
++    scene_unlock();
++    return S_OK;
++}
++
++HRESULT controller_remove(struct rt *o, EventRegistrationToken token)
++{
++    struct listener *entry, **p;
++    scene_lock();
++    for (p = &o->events; *p && (*p)->token != token.value; p = &(*p)->next) {}
++    if ((entry = *p)) *p = entry->next;
++    scene_unlock();
++    if (entry) listener_drop(entry);
++    return S_OK;
++}
++
++HRESULT controller_create(struct rt **out)
++{
++    struct rt *c, *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (FAILED(hr = new_compositor(&c))) return hr;
++    o = create_rt(c,L"Windows.UI.Composition.Core.CompositorController");
++    drop(c);
++    if (!o) return E_OUTOFMEMORY;
++    EXPOSE(o,IClosable,closable);
++    o->compositor->controller = o;
++    *out = o;
++    return S_OK;
++}
++
++/* Learn：Commit 提交自上次以来的修改。已在队列上但尚未发出的通知失效。 */
++HRESULT controller_commit(struct rt *o)
++{
++    struct rt *c = o->compositor;
++    scene_lock();
++    if (o->closed || c->closed) { scene_unlock(); return RO_E_CLOSED; }
++    if (c->pending) c->pending->compositor = NULL;
++    c->pending = NULL;
++    scene_unlock();
++    return IDCompositionDevice_Commit(c->device);
++}
++
++/* Learn：IAsyncAction.Completed 只能设置一次，完成后设置也要调一次。
++ * 持锁时只操作本地状态。工作项有独立的强引用，调用者可以立即放掉操作和控制器。 */
++INSPECT(action,IAsyncAction)
++INSPECT(info,IAsyncInfo)
++GET(action_id,IAsyncInfo,UINT32,action_id)
++static HRESULT WINAPI status(IAsyncInfo *i, AsyncStatus *out)
++{
++    struct rt *a = owner(i);
++    if (!out) return E_POINTER;
++    scene_lock();
++    if (a->closed) { scene_unlock(); return E_ILLEGAL_METHOD_CALL; }
++    *out = a->status;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI error_code(IAsyncInfo *i, HRESULT *out)
++{
++    struct rt *a = owner(i);
++    if (!out) return E_POINTER;
++    scene_lock();
++    if (a->closed) { scene_unlock(); return E_ILLEGAL_METHOD_CALL; }
++    *out = a->result;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI cancel(IAsyncInfo *i)
++{
++    struct rt *a = owner(i);
++    scene_lock();
++    if (a->closed) { scene_unlock(); return E_ILLEGAL_METHOD_CALL; }
++    if (a->status == Started) a->result = E_ABORT;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI close_action(IAsyncInfo *i)
++{
++    struct rt *a = owner(i);
++    scene_lock();
++    if (a->status == Started) { scene_unlock(); return E_ILLEGAL_STATE_CHANGE; }
++    a->closed = TRUE;
++    scene_unlock();
++    return S_OK;
++}
++static const IAsyncInfoVtbl info_table = {BASE(info),action_id,status,error_code,cancel,close_action};
++
++static HRESULT WINAPI put_completed(IAsyncAction *i, IAsyncActionCompletedHandler *v)
++{
++    struct rt *a = owner(i);
++    HRESULT hr = S_OK;
++    AsyncStatus state;
++    if (!v) return E_POINTER;
++    IAsyncActionCompletedHandler_AddRef(v);
++    scene_lock();
++    state = a->status;
++    if (a->closed) hr = E_ILLEGAL_METHOD_CALL;
++    else if (a->assigned) hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    else
++    {
++        a->assigned = TRUE;
++        if (state == Started) a->completion = v;
++    }
++    scene_unlock();
++    if (SUCCEEDED(hr) && state != Started) IAsyncActionCompletedHandler_Invoke(v,i,state);
++    if (FAILED(hr) || state != Started) IAsyncActionCompletedHandler_Release(v);
++    return hr;
++}
++static HRESULT WINAPI get_completed(IAsyncAction *i, IAsyncActionCompletedHandler **out)
++{
++    struct rt *a = owner(i);
++    if (!out) return E_POINTER;
++    *out = NULL;
++    scene_lock();
++    if (a->closed) { scene_unlock(); return E_ILLEGAL_METHOD_CALL; }
++    *out = a->completion;
++    if (*out) ++a->readers;
++    scene_unlock();
++    if (*out)
++    {
++        BOOL retired;
++        IAsyncActionCompletedHandler_AddRef(*out);
++        scene_lock();
++        retired = !--a->readers && !a->completion;
++        scene_unlock();
++        if (retired) IAsyncActionCompletedHandler_Release(*out);
++    }
++    return S_OK;
++}
++static HRESULT WINAPI results(IAsyncAction *i)
++{
++    struct rt *a = owner(i);
++    HRESULT hr;
++    scene_lock();
++    hr = a->closed || a->status == Started ? E_ILLEGAL_METHOD_CALL : a->result;
++    scene_unlock();
++    return hr;
++}
++static const IAsyncActionVtbl action_table = {BASE(action),put_completed,get_completed,results};
++
++static DWORD WINAPI wait_previous(void *param)
++{
++    struct rt *a = param;
++    IAsyncActionCompletedHandler *handler;
++    HRESULT hr = wait_for_serial((struct device *)a->device,a->serial);
++    BOOL release;
++    scene_lock();
++    if (a->result == E_ABORT) a->status = Canceled;
++    else
++    {
++        a->result = hr;
++        a->status = FAILED(hr) ? Error : Completed;
++    }
++    handler = a->completion;
++    a->completion = NULL;
++    /* 调用期间也保留一份读者引用，和 get_Completed 一起由最后离开的那一方归还。 */
++    if (handler) ++a->readers;
++    scene_unlock();
++    if (handler)
++    {
++        IAsyncActionCompletedHandler_Invoke(handler,(IAsyncAction *)a->parts,a->status);
++        scene_lock();
++        release = !--a->readers;
++        scene_unlock();
++        if (release) IAsyncActionCompletedHandler_Release(handler);
++    }
++    drop(a);
++    return 0;
++}
++
++HRESULT controller_ensure(struct rt *o, IAsyncAction **out)
++{
++    static LONG next_id;
++    struct rt *a;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(a = create_rt(NULL,L"Windows.Foundation.IAsyncAction"))) return E_OUTOFMEMORY;
++    EXPOSE(a,IAsyncAction,action);
++    EXPOSE(a,IAsyncInfo,info);
++    a->action_id = InterlockedIncrement(&next_id);
++    a->device = o->compositor->device;
++    IDCompositionDevice_AddRef(a->device);
++    scene_lock();
++    if (o->closed) { scene_unlock(); drop(a); return RO_E_CLOSED; }
++    a->serial = ((struct device *)a->device)->submitted;
++    scene_unlock();
++    retain(a);
++    if (!QueueUserWorkItem(wait_previous,a,WT_EXECUTEDEFAULT))
++    {
++        drop(a);
++        drop(a);
++        return E_OUTOFMEMORY;
++    }
++    *out = (IAsyncAction *)a->parts;
++    return S_OK;
++}

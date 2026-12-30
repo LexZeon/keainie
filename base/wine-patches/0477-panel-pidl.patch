@@ -1,0 +1,35 @@
+From: Keainie contributors
+Subject: [PATCH] 拦住转成 Shell 项时会截短的文件名和目录名
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2531,7 +2531,13 @@
+     UINT n = 0, i;
+     WCHAR *p;
+     HRESULT hr = E_FAIL;
+-    for (p = names; *p; p += lstrlenW(p) + 1) ++n;
++    /* 微软 SHGetPathFromIDListW。借来的 shell32 在 GetNextElementW 里只抄到
++     * MAX_PATH，多选里有一个可能丢掉后缀就整批退回，不把短名字交给 OnFileOk。 */
++    for (p = names; *p; p += lstrlenW(p) + 1)
++    {
++        if (lstrlenW(p) >= MAX_PATH) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
++        ++n;
++    }
+     if (!n || !(ids = calloc(n, sizeof(*ids)))) return E_OUTOFMEMORY;
+     for (i = 0, p = names; i < n; i++, p += lstrlenW(p) + 1)
+         if (!(ids[i] = SHSimpleIDListFromPath(p))) break;
+--- a/dlls/shell32/brsfolder.c
++++ b/dlls/shell32/brsfolder.c
+@@ -1235,7 +1235,8 @@
+             free((void *)(ULONG_PTR)req.input);
+             if (status)
+             {
+-                LPITEMIDLIST pidl = names ? ILCreateFromPathW(names) : NULL;
++                /* 微软 SHGetPathFromIDListW。和项目框一样，不给截短的目录造标识符。 */
++                LPITEMIDLIST pidl = names && lstrlenW(names) < MAX_PATH ? ILCreateFromPathW(names) : NULL;
+                 SHFILEINFOW file;
+                 if (pidl && lpbi->pszDisplayName) lpbi->pszDisplayName[0] = 0;
+                 if (pidl && SHGetFileInfoW(names, 0, &file, sizeof(file), SHGFI_DISPLAYNAME | SHGFI_SYSICONINDEX))

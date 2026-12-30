@@ -47,6 +47,10 @@ static TOLD: [AtomicBool; NAMES.len() + 2] = [const { AtomicBool::new(false) }; 
 impl<H: Host, P> Calls<H, P> {
     /// 一次 unix 调用，返回状态码。还没做的返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次（和系统调用一样）。
     pub fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
+        // winspool.drv 的打印接口（ADR 0334），只在程序问打印机时才装 CUPS。
+        if handle == crate::print::HANDLE {
+            return crate::print::call(&self.memory, &self.drives, code, args).unwrap_or(0);
+        }
         let narrow = handle == NARROW_HANDLE;
         if handle != HANDLE && !narrow {
             // 别的 dll 的 unix 库（ADR 0235）
@@ -54,7 +58,7 @@ impl<H: Host, P> Calls<H, P> {
                 return status;
             }
             if !TOLD[NAMES.len() + 1].swap(true, Ordering::Relaxed) {
-                eprintln!("底座不认得这个 unix 库：{handle:#x}（第一次是 {code} 号调用）");
+                diagnostic!("底座不认得这个 unix 库：{handle:#x}（第一次是 {code} 号调用）");
             }
             return Status::NOT_IMPLEMENTED.0;
         }
@@ -81,7 +85,7 @@ impl<H: Host, P> Calls<H, P> {
             let which = (code as usize).min(NAMES.len());
             if !TOLD[which].swap(true, Ordering::Relaxed) {
                 let name = NAMES.get(code as usize).unwrap_or(&"不认得的编号");
-                eprintln!("底座还没做这个 unix 调用：{name}（{code}）");
+                diagnostic!("底座还没做这个 unix 调用：{name}（{code}）");
             }
         }
         status.0
@@ -194,7 +198,7 @@ where
             // 安全：替身把这个调用的参数都排在 arguments 里，调用结束以前一直在
             let status = handler(&calls, &unsafe { Arguments::new(arguments) });
             if status == Status::NOT_IMPLEMENTED && !told[index].swap(true, Ordering::Relaxed) {
-                eprintln!("底座还没做这个系统调用的这种用法：{}（unix 库经替身调的）", names[index]);
+                diagnostic!("底座还没做这个系统调用的这种用法：{}（unix 库经替身调的）", names[index]);
             }
             u64::from(status.0)
         }));
@@ -202,7 +206,7 @@ where
         let calls = std::sync::Arc::downgrade(self);
         crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.mac_half(hwnd)));
         let calls = std::sync::Arc::downgrade(self);
-        crate::macdrv::serve_composition(Box::new(move |hwnd| calls.upgrade()?.composition_side(hwnd)));
+        crate::macdrv::serve_composition(Box::new(move |hwnd| Some(calls.upgrade()?.composition_side(hwnd))));
         crate::opengl::serve(Box::new(OpenGl(std::sync::Arc::downgrade(self))));
     }
 }

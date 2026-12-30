@@ -1,0 +1,318 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：GIF 写不完整时不再封尾或报告保存成功
+
+依据和复测见 docs/research/wicgif.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -959,7 +959,7 @@
+     BOOL initialized, info_written, committed, writing;
+     UINT n_frames;
+     ULARGE_INTEGER origin;
+-    HRESULT origin_hr;
++    HRESULT origin_hr, output_hr;
+     UINT width, height;
+     WICColor palette[256];
+     UINT colors;
+@@ -1287,6 +1287,7 @@
+         char data[255];
+     } gif_block;
+     IStream *out;
++    HRESULT hr;
+ };
+
+ static int lzw_output_code(struct lzw_state *state, short code)
+@@ -1401,15 +1402,27 @@
+     return -1;
+ }
+
+-static inline int write_byte(struct output_stream *out, char byte)
++/* 据 ISequentialStream::Write，成功码还要核实实际写入量。GIF89a 第 15、
++ * 16、22、27 节：子块长度、数据和两个终止标记都不能少。调用流时不持锁。 */
++static HRESULT gif_write(IStream *stream, const void *data, ULONG size)
+ {
+-    if (out->gif_block.len == 255)
+-    {
+-        if (IStream_Write(out->out, &out->gif_block, sizeof(out->gif_block), NULL) != S_OK)
+-            return 0;
++    ULONG written = 0;
++    HRESULT hr = IStream_Write(stream, data, size, &written);
+
+-        out->gif_block.len = 0;
+-    }
++    if (FAILED(hr)) return hr;
++    return hr == S_OK && written == size ? S_OK : STG_E_WRITEFAULT;
++}
++
++static HRESULT gif_write_block(struct output_stream *out)
++{
++    out->hr = gif_write(out->out, &out->gif_block, sizeof(out->gif_block.len) + out->gif_block.len);
++    out->gif_block.len = 0;
++    return out->hr;
++}
++
++static inline int write_byte(struct output_stream *out, char byte)
++{
++    if (out->gif_block.len == 255 && FAILED(gif_write_block(out))) return 0;
+
+     out->gif_block.data[out->gif_block.len++] = byte;
+
+@@ -1430,21 +1443,6 @@
+     return length;
+ }
+
+-static int flush_output_data(void *user_ptr)
+-{
+-    struct output_stream *out = user_ptr;
+-
+-    if (out->gif_block.len)
+-    {
+-        if (IStream_Write(out->out, &out->gif_block, out->gif_block.len + sizeof(out->gif_block.len), NULL) != S_OK)
+-            return 0;
+-    }
+-
+-    /* write GIF block terminator */
+-    out->gif_block.len = 0;
+-    return IStream_Write(out->out, &out->gif_block, sizeof(out->gif_block.len), NULL) == S_OK;
+-}
+-
+ static inline int read_byte(struct input_stream *in, unsigned char *byte)
+ {
+     if (in->len)
+@@ -1472,13 +1470,13 @@
+     out.out = out_stream;
+
+     init_code_bits = suffix = 8;
+-    if (IStream_Write(out.out, &suffix, sizeof(suffix), NULL) != S_OK)
+-        return E_FAIL;
++    out.hr = gif_write(out.out, &suffix, sizeof(suffix));
++    if (FAILED(out.hr)) return out.hr;
+
+     lzw_state_init(&state, init_code_bits, write_data, &out);
+
+     if (!lzw_output_clear_code(&state))
+-        return E_FAIL;
++        return out.hr;
+
+     if (read_byte(&in, &suffix))
+     {
+@@ -1490,12 +1488,12 @@
+             if (code == -1)
+             {
+                 if (!lzw_output_code(&state, prefix))
+-                    return E_FAIL;
++                    return out.hr;
+
+                 if (lzw_dict_add(&state, prefix, suffix) == -1)
+                 {
+                     if (!lzw_output_clear_code(&state))
+-                        return E_FAIL;
++                        return out.hr;
+                     lzw_dict_reset(&state);
+                 }
+
+@@ -1506,14 +1504,15 @@
+         }
+
+         if (!lzw_output_code(&state, prefix))
+-            return E_FAIL;
++            return out.hr;
+         if (!lzw_output_eof_code(&state))
+-            return E_FAIL;
++            return out.hr;
+         if (!lzw_flush_bits(&state))
+-            return E_FAIL;
++            return out.hr;
+     }
+
+-    return flush_output_data(&out) ? S_OK : E_FAIL;
++    if (out.gif_block.len && FAILED(gif_write_block(&out))) return out.hr;
++    return gif_write_block(&out); /* 长度为零的结束块 */
+ }
+
+ /* GIF89a 第 18、20 节：图像矩形必须完全落在逻辑屏幕里。帧的大小不含
+@@ -1525,10 +1524,8 @@
+     LARGE_INTEGER pos = {0};
+     ULARGE_INTEGER end;
+     USHORT size[2];
+-    ULONG written = 0;
+     HRESULT hr, restore;
+
+-    if (width > 65535 || height > 65535) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+     if (!encoder->info_written)
+     {
+         encoder->origin_hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_CUR, &encoder->origin);
+@@ -1543,11 +1540,10 @@
+     if (FAILED(hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_SET, NULL))) return hr;
+     size[0] = max(width, encoder->width);
+     size[1] = max(height, encoder->height);
+-    hr = IStream_Write(encoder->stream, size, sizeof(size), &written);
++    hr = gif_write(encoder->stream, size, sizeof(size));
+     pos.QuadPart = end.QuadPart;
+     restore = IStream_Seek(encoder->stream, pos, STREAM_SEEK_SET, NULL);
+     if (FAILED(hr)) return hr;
+-    if (written != sizeof(size)) return STG_E_WRITEFAULT;
+     if (FAILED(restore)) return restore;
+     encoder->width = size[0];
+     encoder->height = size[1];
+@@ -1563,7 +1559,11 @@
+
+     EnterCriticalSection(&This->encoder->lock);
+
+-    if (This->image_data && This->lines == This->height && !This->committed &&
++    /* 据 IWICBitmapFrameEncode::Commit 和 IWICBitmapEncoder::Commit，
++     * 文件只写了一部分就不能宣告完成。流不一定支持回滚，不在残片后重写帧或封尾。 */
++    if (FAILED(This->encoder->output_hr))
++        hr = This->encoder->output_hr;
++    else if (This->image_data && This->lines == This->height && !This->committed &&
+             !This->encoder->writing && !This->encoder->committed)
+     {
+         BYTE gif_palette[256][3], control[] = {0x21, 0xf9, 4, 0, 0, 0, 0, 0};
+@@ -1573,7 +1573,6 @@
+         const WICColor *palette = This->colors ? This->palette : This->encoder->palette;
+
+         /* GIF89a 第 18、23 节：控制扩展仅作用于紧跟它的图像。 */
+-        This->metadata.frozen = TRUE;
+         for (index = 0; index < count; ++index)
+             if (!(palette[index] >> 24))
+             {
+@@ -1598,6 +1597,12 @@
+             case GIF_TOP: top = v->uiVal; break;
+             }
+         }
++        if (left + This->width > 65535 || top + This->height > 65535)
++        {
++            LeaveCriticalSection(&This->encoder->lock);
++            return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++        }
++        This->metadata.frozen = TRUE;
+         /* 输出流可以重入。写出期间冻结本帧和调色板，锁外调用流。 */
+         This->encoder->writing = TRUE;
+         LeaveCriticalSection(&This->encoder->lock);
+@@ -1619,7 +1624,7 @@
+             lsd.packed |= 0x07; /* global color table size */
+             lsd.background_color_index = 0; /* FIXME */
+             lsd.pixel_aspect_ratio = 0;
+-            hr = IStream_Write(This->encoder->stream, &lsd, sizeof(lsd), NULL);
++            hr = gif_write(This->encoder->stream, &lsd, sizeof(lsd));
+             if (hr == S_OK && This->encoder->colors)
+             {
+                 UINT i;
+@@ -1632,7 +1637,7 @@
+                     gif_palette[i][1] = (This->encoder->palette[i] >> 8) & 0xff;
+                     gif_palette[i][2] = This->encoder->palette[i] & 0xff;
+                 }
+-                hr = IStream_Write(This->encoder->stream, gif_palette, sizeof(gif_palette), NULL);
++                hr = gif_write(This->encoder->stream, gif_palette, sizeof(gif_palette));
+             }
+
+
+@@ -1641,12 +1646,12 @@
+         }
+
+         if (hr == S_OK && has_control)
+-            hr = IStream_Write(This->encoder->stream, control, sizeof(control), NULL);
++            hr = gif_write(This->encoder->stream, control, sizeof(control));
+         if (hr == S_OK)
+         {
+             char image_separator = 0x2c;
+
+-            hr = IStream_Write(This->encoder->stream, &image_separator, sizeof(image_separator), NULL);
++            hr = gif_write(This->encoder->stream, &image_separator, sizeof(image_separator));
+             if (hr == S_OK)
+             {
+                 struct image_descriptor imd;
+@@ -1663,7 +1668,7 @@
+                     imd.packed |= 0x07; /* local color table size */
+                 }
+                 /* FIXME: interlace flag */
+-                hr = IStream_Write(This->encoder->stream, &imd, sizeof(imd), NULL);
++                hr = gif_write(This->encoder->stream, &imd, sizeof(imd));
+                 if (hr == S_OK && This->colors)
+                 {
+                     UINT i;
+@@ -1676,7 +1681,7 @@
+                         gif_palette[i][1] = (This->palette[i] >> 8) & 0xff;
+                         gif_palette[i][2] = This->palette[i] & 0xff;
+                     }
+-                    hr = IStream_Write(This->encoder->stream, gif_palette, sizeof(gif_palette), NULL);
++                    hr = gif_write(This->encoder->stream, gif_palette, sizeof(gif_palette));
+                 }
+                 if (hr == S_OK)
+                     hr = gif_compress(This->encoder->stream, This->image_data, This->width * This->height);
+@@ -1685,6 +1690,7 @@
+         EnterCriticalSection(&This->encoder->lock);
+         This->encoder->writing = FALSE;
+         if (hr == S_OK) This->committed = TRUE;
++        else This->encoder->output_hr = hr;
+     }
+     else
+         hr = WINCODEC_ERR_WRONGSTATE;
+@@ -1780,11 +1786,12 @@
+
+     if (!stream) return E_INVALIDARG;
+
++    /* 据 IUnknown::AddRef，流由调用者提供，取还引用也可能重入。 */
++    IStream_AddRef(stream);
+     EnterCriticalSection(&This->lock);
+
+     if (!This->initialized)
+     {
+-        IStream_AddRef(stream);
+         This->stream = stream;
+         This->initialized = TRUE;
+         hr = S_OK;
+@@ -1793,6 +1800,7 @@
+         hr = WINCODEC_ERR_WRONGSTATE;
+
+     LeaveCriticalSection(&This->lock);
++    if (FAILED(hr)) IStream_Release(stream);
+
+     return hr;
+ }
+@@ -1977,7 +1985,9 @@
+
+     EnterCriticalSection(&This->lock);
+
+-    if (This->initialized && !This->committed && !This->writing)
++    if (FAILED(This->output_hr))
++        hr = This->output_hr;
++    else if (This->initialized && !This->committed && !This->writing)
+     {
+         GifFrameEncode *ret = calloc(1, sizeof(*ret));
+         if (ret)
+@@ -2037,7 +2047,9 @@
+
+     EnterCriticalSection(&This->lock);
+
+-    if (This->initialized && !This->committed && !This->writing)
++    if (FAILED(This->output_hr))
++        hr = This->output_hr;
++    else if (This->initialized && !This->committed && !This->writing)
+     {
+         char gif_trailer = 0x3b;
+
+@@ -2045,11 +2057,11 @@
+
+         This->writing = TRUE;
+         LeaveCriticalSection(&This->lock);
+-        hr = IStream_Write(This->stream, &gif_trailer, sizeof(gif_trailer), NULL);
++        hr = gif_write(This->stream, &gif_trailer, sizeof(gif_trailer));
+         EnterCriticalSection(&This->lock);
+         This->writing = FALSE;
+-        if (hr == S_OK)
+-            This->committed = TRUE;
++        if (hr == S_OK) This->committed = TRUE;
++        else This->output_hr = hr;
+     }
+     else
+         hr = WINCODEC_ERR_WRONGSTATE;
+@@ -2101,6 +2113,7 @@
+     This->initialized = FALSE;
+     This->writing = FALSE;
+     This->info_written = FALSE;
++    This->output_hr = S_OK;
+     This->committed = FALSE;
+     This->n_frames = 0;
+     This->colors = 0;

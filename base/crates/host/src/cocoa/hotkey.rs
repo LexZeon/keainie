@@ -122,7 +122,9 @@ pub(crate) fn update(revision: u64, entries: Vec<(u32, Hotkey)>) {
         });
         let mut keys = KEYS.take();
         keys.retain(|k| {
-            if entries.iter().any(|(token, _)| *token == k.token) {
+            if entries.iter().any(|(token, h)| {
+                *token == k.token && crate::mac_input::key(k.code).is_some_and(|(pos, ..)| u32::from(pos) == h.vk)
+            }) {
                 return true;
             }
             if let Some(api) = api.filter(|_| !k.reference.is_null()) {

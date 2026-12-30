@@ -1,0 +1,24 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 取对象的指针以后再核对一遍句柄
+
+别的线程正好在这时删掉它、那一格又给了别的对象，以前会拿着别的对象的数当指针用，整个程序没掉。
+依据：文档「DeleteObject」「DeleteDC」，删掉以后句柄不再有效，用它的调用答失败。tools/base-bench/gdilife.c 照得出来。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/objects.c
++++ b/dlls/gdi32/objects.c
+@@ -120,9 +120,13 @@
+ void *get_gdi_client_ptr( HGDIOBJ obj, DWORD type )
+ {
+     GDI_HANDLE_ENTRY *entry = handle_entry( obj );
++    void *ptr;
++
+     if (!entry || (type && entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT != type))
+         return NULL;
+-    return (void *)(UINT_PTR)entry->UserPointer;
++    ptr = (void *)(UINT_PTR)__atomic_load_n( &entry->UserPointer, __ATOMIC_ACQUIRE );
++    /* 查过句柄、还没取指针时，别的线程可能删了它，这一格又给了别的对象。取完再核对一遍，变了就当没有这个句柄。 */
++    return handle_entry( obj ) == entry ? ptr : NULL;
+ }
+ 
+ HGDIOBJ get_full_gdi_handle( HGDIOBJ obj )

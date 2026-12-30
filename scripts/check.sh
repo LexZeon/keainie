@@ -81,6 +81,7 @@ if command -v actionlint >/dev/null; then
 else
     skip "没装 actionlint（brew install actionlint）"
 fi
+if [ "${1:-}" = --static ]; then exit 0; fi # 夜验后续按工作区和架构分包，避开真窗口
 run "bench.sh 的去隐私自测" scripts/bench.sh --self-test
 run "人流统计脚本的自测" tools/nt-traffic/traffic.sh --self-test
 run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
@@ -91,7 +92,7 @@ run "开真游戏那一套的自测（假游戏、假键鼠，不开窗口）" t
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh
 run "打包 Keainie.app 的自测" scripts/test-package-app.sh
-run "代码里没有写死的中文句子（ADR 0213）" python3 -I tools/locale-move/left.py --check
+run "界面文字都从语言文件取（ADR 0213）" python3 -I tools/locale-move/left.py --check
 run "cargo fmt" cargo fmt --all --check
 run "cargo clippy" cargo clippy --all-targets -- -D warnings
 run "cargo test" cargo test --all

@@ -1,0 +1,145 @@
+Subject: [PATCH] 通过分类管理器和显示属性管理器提供组字的三种线型
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/categorymgr.c
++++ b/dlls/msctf/categorymgr.c
+@@ -332,7 +332,7 @@
+         }
+     } while(id);
+
+-    checkguid = malloc(sizeof(GUID));
++    if (!(checkguid = malloc(sizeof(GUID)))) return E_OUTOFMEMORY;
+     *checkguid = *rguid;
+     id = generate_Cookie(COOKIE_MAGIC_GUIDATOM,checkguid);
+
+--- a/dlls/msctf/displayattributemgr.c
++++ b/dlls/msctf/displayattributemgr.c
+@@ -106,12 +106,112 @@
+     return E_NOTIMPL;
+ }
+
+-static HRESULT WINAPI DisplayAttributeMgr_GetDisplayAttributeInfo(ITfDisplayAttributeMgr *iface, REFGUID guid, ITfDisplayAttributeInfo **ppInfo, CLSID *pclsidOwner)
+-{
+-    DisplayAttributeMgr *This = impl_from_ITfDisplayAttributeMgr(iface);
+-
+-    FIXME("STUB:(%p)\n",This);
++/* 微软「TF_DISPLAYATTRIBUTE」「ITfDisplayAttributeMgr::GetDisplayAttributeInfo」。
++ * 这三个 GUID 是本服务的样式标识，通过 ITfCategoryMgr 在进程内换成 atom。
++ * TF_ATTR_INPUT 生串、TF_ATTR_TARGET_CONVERTED 目标段、TF_ATTR_CONVERTED 已转换。 */
++static const GUID styles[] = {
++    {0x64a49862,0xc3c4,0x4b02,{0x96,0x22,0xa6,0xed,0x66,0xba,0xca,0x40}},
++    {0x64a49862,0xc3c4,0x4b02,{0x96,0x22,0xa6,0xed,0x66,0xba,0xca,0x41}},
++    {0x64a49862,0xc3c4,0x4b02,{0x96,0x22,0xa6,0xed,0x66,0xba,0xca,0x42}}
++};
++
++HRESULT mark_atom(BYTE style, TfGuidAtom *atom)
++{
++    ITfCategoryMgr *cat;
++    HRESULT hr;
++    if (style >= ARRAY_SIZE(styles)) return E_INVALIDARG;
++    hr = CategoryMgr_Constructor(NULL,(IUnknown **)&cat);
++    if (FAILED(hr)) return hr;
++    hr = ITfCategoryMgr_RegisterGUID(cat,&styles[style],atom);
++    ITfCategoryMgr_Release(cat);
++    return hr;
++}
++
++struct mark_style
++{
++    ITfDisplayAttributeInfo iface;
++    LONG refs;
++    DWORD index;
++};
++
++static ULONG WINAPI style_add(ITfDisplayAttributeInfo *iface)
++{
++    return InterlockedIncrement(&((struct mark_style *)iface)->refs);
++}
++
++static ULONG WINAPI style_release(ITfDisplayAttributeInfo *iface)
++{
++    ULONG n = InterlockedDecrement(&((struct mark_style *)iface)->refs);
++    if (!n) free(iface);
++    return n;
++}
++
++static HRESULT WINAPI style_query(ITfDisplayAttributeInfo *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ITfDisplayAttributeInfo)) return E_NOINTERFACE;
++    *out = iface;
++    style_add(iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI style_guid(ITfDisplayAttributeInfo *iface, GUID *out)
++{
++    if (!out) return E_POINTER;
++    *out = styles[((struct mark_style *)iface)->index];
++    return S_OK;
++}
++
++static HRESULT WINAPI style_name(ITfDisplayAttributeInfo *iface, BSTR *out)
++{
++    if (!out) return E_POINTER;
++    *out = SysAllocString(L"Keainie");
++    return *out ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT WINAPI style_read(ITfDisplayAttributeInfo *iface, TF_DISPLAYATTRIBUTE *out)
++{
++    if (!out) return E_POINTER;
++    memset(out,0,sizeof(*out));
++    out->bAttr = ((struct mark_style *)iface)->index;
++    out->lsStyle = TF_LS_SOLID;
++    out->fBoldLine = out->bAttr == TF_ATTR_TARGET_CONVERTED;
++    return S_OK;
++}
++
++static HRESULT WINAPI style_set(ITfDisplayAttributeInfo *iface, const TF_DISPLAYATTRIBUTE *attr)
++{
+     return E_NOTIMPL;
++}
++
++static HRESULT WINAPI style_reset(ITfDisplayAttributeInfo *iface)
++{
++    return S_OK;
++}
++
++static const ITfDisplayAttributeInfoVtbl style_methods =
++{
++    style_query, style_add, style_release, style_guid, style_name, style_read, style_set, style_reset
++};
++
++static HRESULT WINAPI DisplayAttributeMgr_GetDisplayAttributeInfo(ITfDisplayAttributeMgr *iface,
++        REFGUID guid, ITfDisplayAttributeInfo **out, CLSID *owner)
++{
++    struct mark_style *style;
++    DWORD i;
++    if (!guid || !out) return E_POINTER;
++    *out = NULL;
++    for (i = 0; i < ARRAY_SIZE(styles); i++)
++        if (IsEqualGUID(guid,&styles[i])) break;
++    if (i == ARRAY_SIZE(styles)) return E_INVALIDARG;
++    if (!(style = malloc(sizeof(*style)))) return E_OUTOFMEMORY;
++    style->iface.lpVtbl = &style_methods;
++    style->refs = 1;
++    style->index = i;
++    *out = &style->iface;
++    if (owner) *owner = CLSID_NULL;
++    return S_OK;
+ }
+
+ static const ITfDisplayAttributeMgrVtbl DisplayAttributeMgrVtbl =
+--- a/dlls/msctf/msctf_internal.h
++++ b/dlls/msctf/msctf_internal.h
+@@ -51,6 +51,7 @@
+ extern HRESULT DisplayAttributeMgr_Constructor(IUnknown *pUnkOuter, IUnknown **ppOut);
+
+ extern HRESULT Context_Initialize(ITfContext *cxt, ITfDocumentMgr *manager);
++extern HRESULT mark_atom(BYTE style, TfGuidAtom *atom);
+ extern void Context_Blur(ITfContext *iface);
+ extern HRESULT Context_Uninitialize(ITfContext *cxt);
+ extern void    ThreadMgr_OnDocumentMgrDestruction(ITfThreadMgr *tm, ITfDocumentMgr *mgr);

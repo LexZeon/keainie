@@ -1,0 +1,350 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：录制和回放 EMF+ 路径渐变画刷与笔
+
+据微软 PathGradientBrush::SetInterpolationColors、SetBlend
+和 [MS-EMFPLUS] 的 EmfPlusPathGradientBrushData、EmfPlusBlendColors、EmfPlusBlendFactors。
+见 docs/research/gdipradial.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -272,6 +272,24 @@
+     float Width;
+     float Height;
+ } EmfPlusRectF;
++
++/* [MS-EMFPLUS] 2.2.2.29。边界色之后依次是边界、矩阵、混合表和焦点。 */
++typedef struct EmfPlusPathGradientBrushData
++{
++    DWORD BrushDataFlags;
++    INT WrapMode;
++    EmfPlusARGB CenterColor;
++    GpPointF CenterPointF;
++    DWORD SurroundingColorCount;
++    EmfPlusARGB SurroundingColor[1];
++} EmfPlusPathGradientBrushData;
++
++typedef struct EmfPlusFocusScaleData
++{
++    DWORD FocusScaleCount;
++    REAL FocusScaleX;
++    REAL FocusScaleY;
++} EmfPlusFocusScaleData;
+ 
+ typedef struct EmfPlusLinearGradientBrushData
+ {
+@@ -293,6 +311,7 @@
+         EmfPlusSolidBrushData solid;
+         EmfPlusHatchBrushData hatch;
+         EmfPlusTextureBrushData texture;
++        EmfPlusPathGradientBrushData pathgradient;
+         EmfPlusLinearGradientBrushData lineargradient;
+     } BrushData;
+ } EmfPlusBrush;
+@@ -994,9 +1013,134 @@
+     if (rect->X != (REAL)x || rect->Y != (REAL)y ||
+         rect->Width != (REAL)width || rect->Height != (REAL)height)
+         return FALSE;
++    return TRUE;
++}
++
++/* 微软 PathGradientBrush::SetInterpolationColors、SetBlend 从边界往中心量位置，
++ * [MS-EMFPLUS] 2.2.2.4、5 从中心往边界量。颜色或中心色比例跟着位置一起换序。
++ * 只在记录或新画刷的副本上原地换，不动调用方的数据。 */
++static BOOL invert_path_blend(REAL *positions, ARGB *colors, REAL *factors, DWORD count)
++{
++    DWORD i, j;
++
++    for (i = 0; i < count; i++)
++    {
++        if (!(positions[i] >= 0 && positions[i] <= 1)) return FALSE;
++        if (factors && !(factors[i] >= 0 && factors[i] <= 1)) return FALSE;
++    }
++    for (i = 0; i < (count + 1) / 2; i++)
++    {
++        REAL pos = positions[i];
++        j = count - 1 - i;
++        positions[i] = 1.0f - positions[j];
++        positions[j] = 1.0f - pos;
++        if (colors)
++        {
++            ARGB color = colors[i];
++            colors[i] = colors[j];
++            colors[j] = color;
++        }
++        else
++        {
++            REAL factor = factors[i];
++            factors[i] = factors[j];
++            factors[j] = factor;
++        }
++    }
+     return TRUE;
+ }
+ 
++/* [MS-EMFPLUS] 2.2.2.6、29、30。沿用独立路径的短整数或浮点写法。
++ * 估大小和实际写共用一次布局计算，独立画刷和笔里的画刷也一样。 */
++static GpStatus metafile_write_path_gradient(const GpPathGradient *grad, EmfPlusBrush *brush, DWORD *size)
++{
++    DWORD flags = BrushDataPath, count = 0, path_size;
++    DWORD colors = grad->surroundcolorcount;
++    EmfPlusPathGradientBrushData *data;
++    INT points = grad->path->pathdata.Count;
++    ULONGLONG bytes;
++    BOOL identity;
++    BYTE *cursor;
++
++    /* write_path_data 返回 DWORD，先按最长的浮点坐标加类型和补齐字节算。 */
++    if (points < 2 || !colors || colors > points) return InvalidParameter;
++    if (points > (INT_MAX - FIELD_OFFSET(EmfPlusPath, data) - 3) / (sizeof(GpPointF) + 1))
++        return OutOfMemory;
++    path_size = write_path_data(grad->path, NULL);
++    bytes = FIELD_OFFSET(EmfPlusBrush, BrushData.pathgradient.SurroundingColor)
++            + (ULONGLONG)colors * sizeof(ARGB) + sizeof(DWORD) + path_size;
++    if (grad->gamma) flags |= BrushDataIsGammaCorrected;
++    GdipIsMatrixIdentity(&grad->transform, &identity);
++    if (!identity)
++    {
++        flags |= BrushDataTransform;
++        bytes += sizeof(grad->transform);
++    }
++    /* 两类表不能同时写。真机如何取舍待核，仍报未实现。 */
++    if (grad->pblendcount && grad->blendcount > 1) return NotImplemented;
++    if (grad->pblendcount || grad->blendcount > 1)
++    {
++        flags |= grad->pblendcount ? BrushDataPresetColors : BrushDataBlendFactorsH;
++        count = grad->pblendcount ? grad->pblendcount : grad->blendcount;
++        bytes += sizeof(DWORD) + (ULONGLONG)count * 2 * sizeof(REAL);
++    }
++    if (grad->focus.X || grad->focus.Y)
++    {
++        /* [MS-EMFPLUS] 2.2.2.18 限定两个比例都在开区间内。 */
++        if (!(grad->focus.X > 0 && grad->focus.X < 1 && grad->focus.Y > 0 && grad->focus.Y < 1))
++            return NotImplemented;
++        flags |= BrushDataFocusScales;
++        bytes += sizeof(EmfPlusFocusScaleData);
++    }
++    if (bytes > INT_MAX) return OutOfMemory;
++    if (!brush)
++    {
++        *size = bytes;
++        return Ok;
++    }
++
++    data = &brush->BrushData.pathgradient;
++    data->BrushDataFlags = flags;
++    data->WrapMode = grad->wrap;
++    data->CenterColor = grad->centercolor;
++    data->CenterPointF = grad->center;
++    data->SurroundingColorCount = colors;
++    memcpy(data->SurroundingColor, grad->surroundcolors, colors * sizeof(ARGB));
++    cursor = (BYTE *)(data->SurroundingColor + colors);
++    memcpy(cursor, &path_size, sizeof(path_size));
++    cursor += sizeof(path_size);
++    write_path_data(grad->path, cursor);
++    cursor += path_size;
++    if (flags & BrushDataTransform)
++    {
++        memcpy(cursor, &grad->transform, sizeof(grad->transform));
++        cursor += sizeof(grad->transform);
++    }
++    if (count)
++    {
++        REAL *positions;
++
++        memcpy(cursor, &count, sizeof(count));
++        cursor += sizeof(count);
++        positions = (REAL *)cursor;
++        memcpy(cursor, grad->pblendcount ? grad->pblendpos : grad->blendpos, count * sizeof(REAL));
++        cursor += count * sizeof(REAL);
++        if (grad->pblendcount) memcpy(cursor, grad->pblendcolor, count * sizeof(ARGB));
++        else memcpy(cursor, grad->blendfac, count * sizeof(REAL));
++        if (!invert_path_blend(positions, grad->pblendcount ? (ARGB *)cursor : NULL,
++                               grad->pblendcount ? NULL : (REAL *)cursor, count)) return InvalidParameter;
++        cursor += count * sizeof(REAL);
++    }
++    if (flags & BrushDataFocusScales)
++    {
++        EmfPlusFocusScaleData *focus = (EmfPlusFocusScaleData *)cursor;
++        focus->FocusScaleCount = 2;
++        focus->FocusScaleX = grad->focus.X;
++        focus->FocusScaleY = grad->focus.Y;
++    }
++    return Ok;
++}
++
+ static GpStatus METAFILE_PrepareBrushData(GDIPCONST GpBrush *brush, DWORD *size)
+ {
+     switch (brush->bt)
+@@ -1028,6 +1172,8 @@
+         *size += pixels * sizeof(ARGB);
+         break;
+     }
++    case BrushTypePathGradient:
++        return metafile_write_path_gradient((const GpPathGradient *)brush, NULL, size);
+     case BrushTypeLinearGradient:
+     {
+         BOOL ignore_xform;
+@@ -1108,6 +1254,8 @@
+         bits->Type = BitmapDataTypePixel;
+         return texture_copy_pixels(texture, bits->BitmapData);
+     }
++    case BrushTypePathGradient:
++        return metafile_write_path_gradient((const GpPathGradient *)brush, data, NULL);
+     case BrushTypeLinearGradient:
+     {
+         BYTE *cursor;
+@@ -2088,19 +2236,19 @@
+         else
+             size = sizeof(EmfPlusPointF);
+         size += sizeof(BYTE); /* EmfPlusPathPointType */
+-        size *= data->PathPointCount;
++        if (data->PathPointCount > data_size / size || data->PathPointCount > INT_MAX / sizeof(GpPointF))
++            return InvalidParameter;
+     }
+ 
+-    if (data_size < size)
+-        return InvalidParameter;
+-
+     if (data->PathPointCount)
+     {
+         if (data->PathPointFlags & 0x4000) /* C */
+         {
+             EmfPlusPoint *points = (EmfPlusPoint *)data->data;
+             GpPointF *temp = malloc(sizeof(GpPointF) * data->PathPointCount);
++            GpStatus status;
+ 
++            if (!temp) return OutOfMemory;
+             for (i = 0; i < data->PathPointCount; i++)
+             {
+                 temp[i].X = points[i].X;
+@@ -2108,8 +2256,9 @@
+             }
+ 
+             types = (BYTE *)(points + i);
+-            GdipCreatePath2(temp, types, data->PathPointCount, FillModeAlternate, path);
++            status = GdipCreatePath2(temp, types, data->PathPointCount, FillModeAlternate, path);
+             free(temp);
++            return status;
+         }
+         else
+         {
+@@ -2118,12 +2267,7 @@
+             return GdipCreatePath2((GpPointF*)points, types, data->PathPointCount, FillModeAlternate, path);
+         }
+     }
+-    else
+-    {
+-        return GdipCreatePath(FillModeAlternate, path);
+-    }
+-
+-    return Ok;
++    return GdipCreatePath(FillModeAlternate, path);
+ }
+ 
+ static GpStatus metafile_read_region_node(struct memory_buffer *mbuf, GpRegion *region, region_element *node, UINT *count)
+@@ -2252,6 +2396,95 @@
+     return status;
+ }
+ 
++/* [MS-EMFPLUS] 2.2.2.29、30。先按各段自己的长度取完，再建画刷。
++ * 只接 EmfPlusBoundaryPathData，不把另一路闭合样条当折线。 */
++static GpStatus metafile_read_path_gradient(const BYTE *record, UINT size, GpBrush **brush)
++{
++    const EmfPlusPathGradientBrushData *data;
++    const EmfPlusFocusScaleData *focus = NULL;
++    const GpMatrix *transform = NULL;
++    const DWORD *path_size, *count = NULL;
++    const REAL *positions = NULL;
++    const BYTE *boundary;
++    struct memory_buffer buf;
++    GpPathGradient *grad;
++    GpStatus status;
++    GpPath *path;
++    DWORD flags;
++    INT colors;
++
++    if (size > INT_MAX) return InvalidParameter;
++    init_memory_buffer(&buf, record, size);
++    data = buffer_read(&buf, FIELD_OFFSET(EmfPlusPathGradientBrushData, SurroundingColor));
++    if (!data) return InvalidParameter;
++    flags = data->BrushDataFlags;
++    if (!(flags & BrushDataPath) || (flags & ~(BrushDataPath | BrushDataTransform |
++        BrushDataPresetColors | BrushDataBlendFactorsH | BrushDataFocusScales | BrushDataIsGammaCorrected)))
++        return NotImplemented;
++    if ((flags & BrushDataPresetColors) && (flags & BrushDataBlendFactorsH)) return InvalidParameter;
++    if (!data->SurroundingColorCount || data->SurroundingColorCount > (buf.size - buf.pos) / sizeof(ARGB))
++        return InvalidParameter;
++    colors = data->SurroundingColorCount;
++    buffer_read(&buf, colors * sizeof(ARGB));
++    path_size = buffer_read(&buf, sizeof(*path_size));
++    if (!path_size || *path_size > buf.size - buf.pos || (*path_size & 3)) return InvalidParameter;
++    boundary = buffer_read(&buf, *path_size);
++
++    if (flags & BrushDataTransform)
++    {
++        transform = buffer_read(&buf, sizeof(*transform));
++        if (!transform) return InvalidParameter;
++    }
++    if (flags & (BrushDataPresetColors | BrushDataBlendFactorsH))
++    {
++        count = buffer_read(&buf, sizeof(*count));
++        if (!count || *count < 2 || *count > (buf.size - buf.pos) / (2 * sizeof(REAL)))
++            return InvalidParameter;
++        positions = buffer_read(&buf, *count * 2 * sizeof(REAL));
++    }
++    if (flags & BrushDataFocusScales)
++    {
++        focus = buffer_read(&buf, sizeof(*focus));
++        if (!focus || focus->FocusScaleCount != 2 ||
++            !(focus->FocusScaleX > 0 && focus->FocusScaleX < 1 &&
++              focus->FocusScaleY > 0 && focus->FocusScaleY < 1)) return InvalidParameter;
++    }
++    if (buf.pos != buf.size) return InvalidParameter;
++
++    status = metafile_deserialize_path(boundary, *path_size, &path);
++    if (status != Ok) return status;
++    status = GdipCreatePathGradientFromPath(path, &grad);
++    GdipDeletePath(path);
++    if (status != Ok) return status;
++
++    status = GdipSetPathGradientSurroundColorsWithCount(grad, data->SurroundingColor, &colors);
++    grad->centercolor = data->CenterColor;
++    grad->center = data->CenterPointF;
++    grad->wrap = data->WrapMode;
++    grad->gamma = !!(flags & BrushDataIsGammaCorrected);
++    if (transform) grad->transform = *transform;
++    if (status == Ok && count)
++    {
++        if (flags & BrushDataPresetColors)
++        {
++            status = GdipSetPathGradientPresetBlend(grad, (const ARGB *)(positions + *count), positions, *count);
++            if (status == Ok && !invert_path_blend(grad->pblendpos, grad->pblendcolor, NULL, *count))
++                status = InvalidParameter;
++        }
++        else
++        {
++            status = GdipSetPathGradientBlend(grad, positions + *count, positions, *count);
++            if (status == Ok && !invert_path_blend(grad->blendpos, NULL, grad->blendfac, *count))
++                status = InvalidParameter;
++        }
++    }
++    if (status == Ok && focus)
++        status = GdipSetPathGradientFocusScales(grad, focus->FocusScaleX, focus->FocusScaleY);
++    if (status == Ok) *brush = &grad->brush;
++    else GdipDeleteBrush(&grad->brush);
++    return status;
++}
++
+ static GpStatus metafile_deserialize_brush(const BYTE *record_data, UINT data_size, GpBrush **brush)
+ {
+     static const UINT header_size = FIELD_OFFSET(EmfPlusBrush, BrushData);
+@@ -2309,6 +2542,8 @@
+         GdipDisposeImage(image);
+         break;
+     }
++    case BrushTypePathGradient:
++        return metafile_read_path_gradient(record_data + header_size, data_size - header_size, brush);
+     case BrushTypeLinearGradient:
+     {
+         GpLineGradient *gradient = NULL;

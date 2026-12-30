@@ -37,7 +37,7 @@ const WS_TABSTOP: u32 = 0x0001_0000;
 const ACROSS: i32 = 17;
 
 /// 槽、滑块、箭头的颜色：照现在 Windows 的平的那种；按着的深一些，禁用的箭头浅一些
-pub(super) const TRACK: u32 = 0x00f0_f0f0;
+pub(in crate::calls) const TRACK: u32 = 0x00f0_f0f0;
 const THUMB: u32 = 0x00cd_cdcd;
 const THUMB_HELD: u32 = 0x0060_6060;
 const ARROW: u32 = 0x0060_6060;
@@ -49,6 +49,8 @@ const ARROW_OFF: u32 = 0x00bf_bfbf;
 pub(in crate::calls) struct Live {
     /// 滚动条控件 → 它的范围、位置（窗口自己的两条在窗口表里）
     controls: HashMap<u32, Bar>,
+    /// 控件上次画槽的颜色。只记色值，父窗口的画刷不能留。
+    tracks: HashMap<u32, u32>,
     /// 线程 → 正按着的那条
     held: HashMap<u64, Held>,
 }
@@ -56,21 +58,33 @@ pub(in crate::calls) struct Live {
 /// 按着的一条
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Held {
-    hwnd: u32,
-    vertical: bool,
+    which: Which,
     part: Part,
     /// 光标还在按下的那一格上（箭头、槽），或者离条不远（滑块）
     inside: bool,
-    /// 拖着滑块时它在哪（从条头算起）
-    thumb: Option<(i32, i32)>,
+    thumb: Option<Thumb>,
+}
+
+impl Held {
+    pub(super) fn position(self) -> Option<i32> {
+        self.thumb.map(|t| t.pos)
+    }
+}
+
+/// 微软 SCROLLINFO：nTrackPos 是滑块拖到的位置。画出来的像素和交给程序的
+/// 32 位位置一起记，不能从像素或 WM_VSCROLL 的高字还原。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Thumb {
+    pixels: (i32, i32),
+    pos: i32,
 }
 
 /// 哪一条：窗口、是不是竖的、是不是控件
-#[derive(Clone, Copy)]
-struct Which {
-    hwnd: u32,
-    vertical: bool,
-    control: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Which {
+    pub(super) hwnd: u32,
+    pub(super) vertical: bool,
+    pub(super) control: bool,
 }
 
 /// DefWindowProc 收到 WM_NCLBUTTONDOWN、WM_NCLBUTTONDBLCLK，点在滚动条上（`hit` 是 HTHSCROLL 6、HTVSCROLL 7）：WM_SYSCOMMAND 的 wParam。
@@ -88,9 +102,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.scrolls.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// 正按着 `hwnd` 的横的、竖的那条吗
-    pub(super) fn scroll_held(&self, hwnd: u32, vertical: bool) -> Option<Held> {
-        self.live().held.values().find(|h| h.hwnd == hwnd && h.vertical == vertical).copied()
+    /// 微软 GetScrollInfo：SB_CTL 和窗口自己的 SB_HORZ、SB_VERT 分开。
+    pub(super) fn scroll_held(&self, which: Which) -> Option<Held> {
+        self.live().held.values().find(|h| h.which == which).copied()
     }
 
     /// 一条现在的范围、位置
@@ -170,9 +184,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if which.control && !self.enabled(which.hwnd) {
                     bar.disabled = ESB_DISABLE_BOTH;
                 }
-                let held = self.scroll_held(which.hwnd, which.vertical);
+                let held = self.scroll_held(which);
                 let layout = bar.layout(if which.vertical { r.height() } else { r.width() });
-                let (start, end) = held.and_then(|h| h.thumb).unwrap_or((layout.start, layout.end));
+                let (start, end) = held.and_then(|h| h.thumb).map(|t| t.pixels).unwrap_or((layout.start, layout.end));
                 for (word, value) in
                     words.iter_mut().zip([r.left, r.top, r.right, r.bottom, layout.arrow, start, end, 0])
                 {
@@ -326,7 +340,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return if size_ok(size) { self.set_control(which, &info, wparam as u32 != 0).1 } else { 0 };
             }
             SBM_GETSCROLLINFO => {
-                return i64::from(self.fill_scroll_info(&self.bar_of(which).unwrap_or(Bar::CONTROL), lparam))
+                return i64::from(self.fill_scroll_info(which, &self.bar_of(which).unwrap_or(Bar::CONTROL), lparam))
             }
             SBM_GETSCROLLBARINFO => return i64::from(self.fill_bar_info(which, lparam)),
             _ => {}
@@ -336,14 +350,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// DefWindowProc 的 WM_NCHITTEST：带 SBS_SIZEGRIP 的滚动条控件整个是右下角（文档「Scroll Bar Control Styles」，`ba_ctl_align_7`；
     /// 借来的 user32 把这条直接交给 DefWindowProc）
-    pub(in crate::calls) fn is_size_grip(&self, hwnd: u32) -> bool {
-        self.live().controls.contains_key(&hwnd)
-            && self.windows.with(u64::from(hwnd), |w| w.style & SBS_SIZEGRIP != 0) == Some(true)
+    pub(in crate::calls) fn is_size_grip(&self, hwnd: u32, style: u32) -> bool {
+        style & SBS_SIZEGRIP != 0 && self.live().controls.contains_key(&hwnd)
     }
 
     /// 窗口没了：控件的范围、位置不留着
     pub(in crate::calls) fn forget_scroll_bar(&self, hwnd: u32) {
-        self.live().controls.remove(&hwnd);
+        let mut live = self.live();
+        live.controls.remove(&hwnd);
+        live.tracks.remove(&hwnd);
     }
 
     /// 改控件的范围、位置：答（以前的位置，SetScrollInfo 答的）；要重画的当场画
@@ -379,6 +394,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 画滚动条控件：父窗口对 WM_CTLCOLORSCROLLBAR 答了自己的画刷的，槽用它的颜色（文档「WM_CTLCOLORSCROLLBAR」）
     fn draw_control(&self, hwnd: u32) {
+        self.paint_control(hwnd, true);
+    }
+
+    /// Window/ba_ctl_right、ba_ctl_page、ba_ctl_tabstop：按下、放开只换按压样子，
+    /// 不能多问一次父窗口。程序在滚动通知里改位置要求重画的，照常问。
+    fn draw_pressed(&self, which: Which) {
+        if which.control {
+            self.paint_control(which.hwnd, false);
+        } else {
+            self.draw_bar(which);
+        }
+    }
+
+    fn paint_control(&self, hwnd: u32, ask: bool) {
         let Some((style, window, client)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.window, w.client))
         else {
             return;
@@ -387,7 +416,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         let r = offset(&client, -window.left, -window.top);
-        let track = self.ask_control_color(hwnd, WM_CTLCOLORSCROLLBAR).unwrap_or(TRACK);
+        let track = if ask {
+            let color = self.ask_control_color(hwnd, WM_CTLCOLORSCROLLBAR).unwrap_or(TRACK);
+            if self.windows.full(hwnd.into()).is_none() {
+                return;
+            }
+            self.live().tracks.insert(hwnd, color);
+            color
+        } else {
+            self.live().tracks.get(&hwnd).copied().unwrap_or(TRACK)
+        };
         let mut out = vec![(r, track)];
         if style & (SBS_SIZEBOX | SBS_SIZEGRIP) != 0 {
             // 右下角的几道斜点
@@ -403,7 +441,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.enabled(hwnd) {
                 bar.disabled = ESB_DISABLE_BOTH;
             }
-            out.extend(pieces(&bar, r, which.vertical, self.scroll_held(hwnd, which.vertical).as_ref()));
+            out.extend(pieces(&bar, r, which.vertical, self.scroll_held(which).as_ref()));
         }
         self.fill_window(hwnd, None, &out);
     }
@@ -442,13 +480,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !bar.usable(part) || self.live().held.contains_key(&me) {
             return;
         }
-        let thumb = (part == Part::Thumb).then_some((layout.start, layout.end));
-        let held = Held { hwnd: which.hwnd, vertical: which.vertical, part, inside: true, thumb };
+        let thumb = (part == Part::Thumb).then_some(Thumb { pixels: (layout.start, layout.end), pos: bar.pos });
+        let held = Held { which, part, inside: true, thumb };
         self.live().held.insert(me, held);
         self.capture(which.hwnd);
-        self.draw_bar(which);
+        self.draw_pressed(which);
         let mut sent = bar.pos;
         if part == Part::Thumb {
+            // Window/ba_v_thumb_click、ba_drag：首条和移动后的通知所报的位置
+            // 都要能从 SIF_TRACKPOS 取回。上次松手时程序未必改过 nPos。
+            self.track_pos(which, sent);
             self.say_scroll(which, SB_THUMBTRACK, sent);
             if self.windows.full(u64::from(which.hwnd)).is_none() {
                 self.live().held.remove(&me);
@@ -502,10 +543,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     sent = pos;
                     let size = layout.end - layout.start;
                     let room = (layout.length - 2 * layout.arrow - size).max(0);
-                    let start = (layout.start + moved).clamp(layout.arrow, layout.arrow + room);
+                    let start = layout.start.saturating_add(moved).clamp(layout.arrow, layout.arrow + room);
                     self.track_pos(which, pos);
-                    self.keep_held(which, near, Some((start, start + size)));
+                    self.keep_held(which, near, Some(Thumb { pixels: (start, start + size), pos }));
                     self.say_scroll(which, SB_THUMBTRACK, pos);
+                    // ba_ctl_drag：每个新位置先通知，之后再问颜色，开始的原位置不问。
+                    if which.control && self.input.of(me).capture == which.hwnd {
+                        self.draw_bar(which);
+                    }
                 }
             } else {
                 let length = if which.vertical { now.height() } else { now.width() };
@@ -531,9 +576,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.capture(0);
         if let Some(pos) = thumb {
             self.say_scroll(which, SB_THUMBPOSITION, pos);
+            // ba_ctl_drag 的最后几条：报位置、重画，再报结束。
+            if which.control {
+                self.draw_bar(which);
+            }
         }
         self.say_scroll(which, SB_ENDSCROLL, 0);
-        self.draw_bar(which);
+        if !which.control || thumb.is_none() {
+            self.draw_pressed(which);
+        }
     }
 
     /// 左键还按着，或者松开了、这条线程还没取走那一条
@@ -550,7 +601,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 记下正按着的那条变成什么样，变了就重画
-    fn keep_held(&self, which: Which, inside: bool, thumb: Option<(i32, i32)>) {
+    fn keep_held(&self, which: Which, inside: bool, thumb: Option<Thumb>) {
         let changed = {
             let mut live = self.live();
             let Some(held) = live.held.get_mut(&Self::thread_id()) else { return };
@@ -559,15 +610,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             held.thumb = thumb.or(held.thumb);
             before != (held.inside, held.thumb)
         };
-        if changed {
-            self.draw_bar(which);
+        if changed && !(which.control && thumb.is_some()) {
+            self.draw_pressed(which);
         }
     }
 
-    /// 拖着滑块时 GetScrollInfo 的 nTrackPos（文档「SCROLLINFO」）
+    /// 记下这次通知的位置。程序若在回调里另设 nPos，拖动中的读数仍以 Held 为准。
     fn track_pos(&self, which: Which, pos: i32) {
         if which.control {
-            self.live().controls.entry(which.hwnd).or_insert(Bar::CONTROL).track = pos;
+            if let Some(bar) = self.live().controls.get_mut(&which.hwnd) {
+                bar.track = pos;
+            }
         } else {
             self.windows.with(u64::from(which.hwnd), |w| {
                 w.scroll.get_or_insert_with(Default::default)[usize::from(which.vertical)].track = pos;
@@ -596,8 +649,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some((m, _)) = queue.take_marked(filter, true, &self.windows) {
                 drop(queues);
                 return Some(match m.message {
-                    0x0200 | 0x00A0 => HeldEvent::Pointer(m.pt.0, m.pt.1, false),
-                    0x0202 | 0x00A2 => HeldEvent::Pointer(m.pt.0, m.pt.1, true),
+                    0x0200 | 0x00A0 => {
+                        let (x, y) = self.window_point(m.hwnd, m.pt);
+                        HeldEvent::Pointer(x, y, false)
+                    }
+                    0x0202 | 0x00A2 => {
+                        let (x, y) = self.window_point(m.hwnd, m.pt);
+                        HeldEvent::Pointer(x, y, true)
+                    }
                     // 别的键按下、松开：不管
                     0x0201..=0x0209 | 0x00A1..=0x00A9 => continue,
                     base_nt::keyboard::WM_KEYDOWN if m.wparam == VK_ESCAPE => HeldEvent::Cancel,
@@ -624,12 +683,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 left = Some(left.map_or(until, |l| l.min(until)));
             }
             queue.sleep(Look::ALL);
-            match left {
-                Some(left) => drop(
-                    self.queue_changed.wait_timeout(queues, left).unwrap_or_else(std::sync::PoisonError::into_inner),
-                ),
-                None => drop(self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner)),
-            }
+            Self::sleep_on_queues(queues, left);
         }
     }
 }
@@ -692,7 +746,7 @@ pub(super) fn pieces(bar: &Bar, r: Rect, vertical: bool, held: Option<&Held>) ->
         }
     };
     if layout.shows_thumb() && bar.disabled & ESB_DISABLE_BOTH != ESB_DISABLE_BOTH {
-        let (start, end) = held.and_then(|h| h.thumb).unwrap_or((layout.start, layout.end));
+        let (start, end) = held.and_then(|h| h.thumb).map(|t| t.pixels).unwrap_or((layout.start, layout.end));
         let color = if held.is_some_and(|h| h.part == Part::Thumb) { THUMB_HELD } else { THUMB };
         out.push((strip(start, end, 2), color));
     }

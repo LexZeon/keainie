@@ -1,0 +1,522 @@
+From: Keainie contributors
+Subject: [PATCH] winhttp: 重定向、接收超时、证书错误通知和流式解压
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+--- a/dlls/winhttp/Makefile.in
++++ b/dlls/winhttp/Makefile.in
+@@ -1,7 +1,8 @@
+ EXTRADEFS = -D_WINHTTP_INTERNAL_
+ MODULE    = winhttp.dll
+ IMPORTLIB = winhttp
+-IMPORTS   = uuid jsproxy user32 advapi32 ws2_32
++EXTRAINCL = $(ZLIB_PE_CFLAGS)
++IMPORTS   = $(ZLIB_PE_LIBS) uuid jsproxy user32 advapi32 ws2_32
+ DELAYIMPORTS = oleaut32 crypt32 secur32 iphlpapi dhcpcsvc
+ 
+ SOURCES = \
+--- a/dlls/winhttp/winhttp_private.h
++++ b/dlls/winhttp/winhttp_private.h
+@@ -45,6 +45,7 @@
+     DWORD disable_flags;
+     DWORD logon_policy;
+     DWORD redirect_policy;
++    DWORD decompression;
+     DWORD error;
+     DWORD_PTR context;
+     LONG refs;
+@@ -214,6 +215,8 @@
+     int send_timeout;
+     int receive_timeout;
+     int receive_response_timeout;
++    struct decoder *decoder;
++    BOOL auto_encoding;
+     DWORD max_redirects;
+     DWORD redirect_count; /* total number of redirects during this request */
+     WCHAR *status_text;
+@@ -403,6 +406,7 @@
+ 
+ void send_callback( struct object_header *, DWORD, LPVOID, DWORD );
+ void close_connection( struct request * );
++void free_decoder( struct request * );
+ void init_queue( struct queue *queue );
+ void stop_queue( struct queue * );
+ 
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -101,6 +101,12 @@
+ 
+     switch (option)
+     {
++    case WINHTTP_OPTION_DECOMPRESSION:
++        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
++        *(DWORD *)buffer = hdr->decompression;
++        *buflen = sizeof(DWORD);
++        return TRUE;
++
+     case WINHTTP_OPTION_REDIRECT_POLICY:
+     {
+         if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
+@@ -204,6 +210,16 @@
+         LeaveCriticalSection( &session->cs );
+         return ok;
+     }
++    /* WinHTTP Option Flags：会话和请求均可指定 gzip、deflate。 */
++    case WINHTTP_OPTION_DECOMPRESSION:
++        if (buflen != sizeof(DWORD) || (*(DWORD *)buffer & ~WINHTTP_DECOMPRESSION_FLAG_ALL))
++        {
++            SetLastError( ERROR_INVALID_PARAMETER );
++            return FALSE;
++        }
++        hdr->decompression = *(DWORD *)buffer;
++        return TRUE;
++
+     case WINHTTP_OPTION_REDIRECT_POLICY:
+     {
+         DWORD policy;
+@@ -778,6 +794,7 @@
+         }
+     }
+ 
++    free_decoder( request );
+     free( request );
+ }
+ 
+@@ -1014,6 +1031,12 @@
+     case WINHTTP_OPTION_PROXY_PASSWORD:
+         return return_string_option( buffer, request->connect->session->proxy_password, buflen );
+ 
++    case WINHTTP_OPTION_DECOMPRESSION:
++        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
++        *(DWORD *)buffer = hdr->decompression;
++        *buflen = sizeof(DWORD);
++        return TRUE;
++
+     case WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS:
+         if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
+ 
+@@ -1118,6 +1141,16 @@
+         hdr->logon_policy = policy;
+         return TRUE;
+     }
++    /* WinHTTP Option Flags：会话和请求均可指定 gzip、deflate。 */
++    case WINHTTP_OPTION_DECOMPRESSION:
++        if (buflen != sizeof(DWORD) || (*(DWORD *)buffer & ~WINHTTP_DECOMPRESSION_FLAG_ALL))
++        {
++            SetLastError( ERROR_INVALID_PARAMETER );
++            return FALSE;
++        }
++        hdr->decompression = *(DWORD *)buffer;
++        return TRUE;
++
+     case WINHTTP_OPTION_REDIRECT_POLICY:
+     {
+         DWORD policy;
+@@ -1408,6 +1441,7 @@
+     request->hdr.notify_mask = connect->hdr.notify_mask;
+     request->hdr.context = connect->hdr.context;
+     request->hdr.redirect_policy = connect->hdr.redirect_policy;
++    request->hdr.decompression = connect->session->hdr.decompression;
+     init_queue( &request->queue );
+ 
+     /* 同一个连接句柄能同时开不同协议、不同 PAC 结果的请求。父句柄一直保留。 */
+--- a/dlls/winhttp/net.c
++++ b/dlls/winhttp/net.c
+@@ -376,6 +376,7 @@
+ 
+         size = sock_recv(conn->socket, read_buf+in_bufs[0].cbBuffer, read_buf_size-in_bufs[0].cbBuffer, 0);
+         if(size < 1) {
++            if (size < 0 && WSAGetLastError() == WSAETIMEDOUT) res = ERROR_WINHTTP_TIMEOUT;
+             status = ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
+             break;
+         }
+@@ -433,7 +434,8 @@
+         free(conn->ssl_write_buf);
+         conn->ssl_write_buf = NULL;
+         DeleteSecurityContext(&ctx);
+-        return ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
++        /* WINHTTP_STATUS_CALLBACK：保留验证失败的具体原因给上层。 */
++        return res ? res : ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
+     }
+ 
+ 
+@@ -567,7 +569,7 @@
+             assert(buf_len < ssl_buf_size);
+ 
+             if ((size = sock_recv( conn->socket, conn->ssl_read_buf + buf_len, ssl_buf_size - buf_len, 0 )) < 1)
+-                return SEC_E_INCOMPLETE_MESSAGE;
++                return size < 0 ? WSAGetLastError() : SEC_E_INCOMPLETE_MESSAGE;
+ 
+             buf_len += size;
+             continue;
+@@ -661,7 +663,11 @@
+         return ERROR_SUCCESS;
+     }
+ 
+-    if ((*recvd = sock_recv( conn->socket, buf, len, flags )) < 0) return WSAGetLastError();
++    if ((*recvd = sock_recv( conn->socket, buf, len, flags )) < 0)
++    {
++        *recvd = 0;
++        return WSAGetLastError();
++    }
+     return ERROR_SUCCESS;
+ }
+ 
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -38,6 +38,7 @@
+ 
+ #include "wine/debug.h"
+ #include "winhttp_private.h"
++#include <zlib.h>
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winhttp);
+ 
+@@ -47,8 +48,11 @@
+ 
+ static int request_receive_response_timeout( struct request *req )
+ {
+-    if (req->receive_response_timeout == -1) return ACTUAL_DEFAULT_RECEIVE_RESPONSE_TIMEOUT;
+-    return req->receive_response_timeout;
++    /* WinHttpSetTimeouts：等响应头同样受接收超时限制，0 表示不限制。 */
++    int limit = req->receive_response_timeout;
++    if (limit == -1) limit = ACTUAL_DEFAULT_RECEIVE_RESPONSE_TIMEOUT;
++    if (!limit || (req->receive_timeout > 0 && req->receive_timeout < limit)) return req->receive_timeout;
++    return limit;
+ }
+ 
+ static const WCHAR *attribute_table[] =
+@@ -1554,6 +1558,27 @@
+     return ERROR_SUCCESS;
+ }
+ 
++/* WINHTTP_STATUS_CALLBACK 和 Error Messages：回调给细分标志，调用者收到 SECURE_FAILURE。 */
++static DWORD secure_failure( struct request *request, DWORD error )
++{
++    DWORD flag;
++
++    switch (error)
++    {
++    case ERROR_WINHTTP_SECURE_CERT_REV_FAILED: flag = WINHTTP_CALLBACK_STATUS_FLAG_CERT_REV_FAILED; break;
++    case ERROR_WINHTTP_SECURE_INVALID_CERT: flag = WINHTTP_CALLBACK_STATUS_FLAG_INVALID_CERT; break;
++    case ERROR_WINHTTP_SECURE_CERT_REVOKED: flag = WINHTTP_CALLBACK_STATUS_FLAG_CERT_REVOKED; break;
++    case ERROR_WINHTTP_SECURE_INVALID_CA: flag = WINHTTP_CALLBACK_STATUS_FLAG_INVALID_CA; break;
++    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID: flag = WINHTTP_CALLBACK_STATUS_FLAG_CERT_CN_INVALID; break;
++    case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID: flag = WINHTTP_CALLBACK_STATUS_FLAG_CERT_DATE_INVALID; break;
++    case ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE: flag = WINHTTP_CALLBACK_STATUS_FLAG_CERT_WRONG_USAGE; break;
++    case ERROR_WINHTTP_SECURE_CHANNEL_ERROR: flag = WINHTTP_CALLBACK_STATUS_FLAG_SECURITY_CHANNEL_ERROR; break;
++    default: return error;
++    }
++    send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_SECURE_FAILURE, &flag, sizeof(flag) );
++    return ERROR_WINHTTP_SECURE_FAILURE;
++}
++
+ static DWORD open_connection( struct request *request )
+ {
+     BOOL is_secure = request->hdr.flags & WINHTTP_FLAG_SECURE;
+@@ -1696,7 +1721,7 @@
+                 request->netconn = NULL;
+                 free( addressW );
+                 netconn_release( netconn );
+-                return ret;
++                return secure_failure( request, ret );
+             }
+         }
+ 
+@@ -1802,7 +1827,7 @@
+     request->read_reply_len += len;
+ 
+     request->read_size += len;
+-    return ret;
++    return ret == WSAETIMEDOUT ? ERROR_WINHTTP_TIMEOUT : ret;
+ }
+ 
+ /* discard data contents until we reach end of line */
+@@ -1881,9 +1906,10 @@
+                 else request->content_length += chunk_size;
+ 
+                 request->read_chunked_size = chunk_size;
+-                if (!chunk_size) request->read_chunked_eof = TRUE;
+-
+-                return discard_eol( request, notify );
++                /* RFC 9112 §7.1：末块行的 CR 和 LF 也可能分两次到。 */
++                ret = discard_eol( request, notify );
++                if (!chunk_size && !ret) request->read_chunked_eof = TRUE;
++                return ret;
+             }
+             update_value_from_digit( &chunk_size, ch );
+             remove_data( request, 1 );
+@@ -1977,10 +2003,121 @@
+     return (request->content_length == request->content_read);
+ }
+ 
++/* WinHTTP Option Flags、RFC 9110 §8.4、zlib 手册。先拆 HTTP 分块，再按内容编码解压。
++ * 原来的位置和长度仍数线上字节。查询和读取共用一块定长输出，不按解压后大小分配。 */
++struct decoder
++{
++    z_stream z;
++    BYTE data[8192];
++    DWORD pos, count, error;
++    BOOL done;
++};
++
++static voidpf decoder_alloc( voidpf opaque, uInt items, uInt size )
++{
++    return calloc( items, size );
++}
++
++static void decoder_free( voidpf opaque, voidpf addr )
++{
++    free( addr );
++}
++
++void free_decoder( struct request *request )
++{
++    if (!request->decoder) return;
++    inflateEnd( &request->decoder->z );
++    free( request->decoder );
++    request->decoder = NULL;
++}
++
++static DWORD start_decoder( struct request *request )
++{
++    DWORD flags = request->hdr.decompression;
++    struct decoder *d;
++    const WCHAR *encoding;
++    int i, bits;
++
++    if (!flags || !request->content_length) return ERROR_SUCCESS;
++    if ((i = get_header_index( request, L"Content-Encoding", 0, FALSE )) < 0) return ERROR_SUCCESS;
++    encoding = request->headers[i].value;
++    if ((flags & WINHTTP_DECOMPRESSION_FLAG_GZIP) && !wcsicmp( encoding, L"gzip" )) bits = 15 + 16;
++    else if ((flags & WINHTTP_DECOMPRESSION_FLAG_DEFLATE) && !wcsicmp( encoding, L"deflate" )) bits = 15;
++    else return ERROR_SUCCESS;
++
++    if (!(d = calloc( 1, sizeof(*d) ))) return ERROR_OUTOFMEMORY;
++    d->z.zalloc = decoder_alloc;
++    d->z.zfree = decoder_free;
++    if (inflateInit2( &d->z, bits ) != Z_OK)
++    {
++        free( d );
++        return ERROR_OUTOFMEMORY;
++    }
++    request->decoder = d;
++    return ERROR_SUCCESS;
++}
++
++static DWORD decode_available( struct request *request, BOOL notify )
++{
++    struct decoder *d = request->decoder;
++    DWORD count, used, ret;
++    int code;
++
++    while (!d->count && !d->done && !d->error)
++    {
++        if (request->read_chunked && request->read_chunked_size == ~0u)
++        {
++            if ((ret = start_next_chunk( request, notify ))) return d->error = ret;
++        }
++        count = get_available_data( request );
++        if (!request->read_chunked)
++            count = min( count, request->content_length - request->content_read );
++        d->z.next_in = (BYTE *)request->read_buf + request->read_pos;
++        d->z.avail_in = count;
++        d->z.next_out = d->data;
++        d->z.avail_out = sizeof(d->data);
++        code = inflate( &d->z, Z_NO_FLUSH );
++        used = count - d->z.avail_in;
++        remove_data( request, used );
++        if (request->read_chunked) request->read_chunked_size -= used;
++        request->content_read += used;
++        d->pos = 0;
++        d->count = sizeof(d->data) - d->z.avail_out;
++        if (code == Z_STREAM_END)
++        {
++            d->done = TRUE;
++            /* 只把已经完整读到 HTTP 消息末尾的连接还给连接池。 */
++            if (end_of_read_data( request )) finished_reading( request );
++            else close_connection( request );
++        }
++        else if (code != Z_OK && code != Z_BUF_ERROR)
++            d->error = code == Z_MEM_ERROR ? ERROR_OUTOFMEMORY : ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
++        else if (!used && !d->count)
++        {
++            if (count || end_of_read_data( request )) d->error = ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
++            else if ((ret = refill_buffer( request, notify ))) d->error = ret;
++        }
++    }
++    return d->error;
++}
++
+ static DWORD read_data( struct request *request, void *buffer, DWORD size, DWORD *read, BOOL async )
+ {
+     int count, bytes_read = 0;
+     DWORD ret = ERROR_SUCCESS;
++
++    if (request->decoder)
++    {
++        struct decoder *d = request->decoder;
++        if (size && !(ret = decode_available( request, async )))
++        {
++            bytes_read = min( size, d->count );
++            memcpy( buffer, d->data + d->pos, bytes_read );
++            d->pos += bytes_read;
++            d->count -= bytes_read;
++        }
++        goto done;
++    }
+ 
+     if (request->read_chunked && request->read_chunked_size == ~0u
+         && (ret = start_next_chunk( request, async ))) goto done;
+@@ -2007,7 +2144,7 @@
+ 
+ done:
+     TRACE( "retrieved %u bytes (%I64u/%I64u)\n", bytes_read, request->content_read, request->content_length );
+-    if (end_of_read_data( request )) finished_reading( request );
++    if (!request->decoder && end_of_read_data( request )) finished_reading( request );
+     if (async)
+     {
+         if (!ret) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_READ_COMPLETE, buffer, bytes_read );
+@@ -2266,7 +2403,13 @@
+         goto end;
+     }
+ 
+-    drain_content( request );
++    if (request->decoder)
++    {
++        free_decoder( request );
++        if (request->netconn) close_connection( request );
++        request->content_length = request->content_read = 0;
++    }
++    else drain_content( request );
+     clear_response_headers( request );
+ 
+     if (session->agent)
+@@ -2305,11 +2448,26 @@
+         process_header( request, L"Pragma", L"no-cache", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+         process_header( request, L"Cache-Control", L"no-cache", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+     }
++    /* 同一句柄再次发请求时，先移掉上次自动加的编码，再处理调用方这次的头。 */
++    if (request->auto_encoding)
++    {
++        process_header( request, L"Accept-Encoding", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
++        request->auto_encoding = FALSE;
++    }
+     if (headers && (ret = add_request_headers( request, headers, headers_len,
+                                                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE )))
+     {
+         TRACE( "failed to add request headers: %lu\n", ret );
+         return ret;
++    }
++    if (request->hdr.decompression)
++    {
++        DWORD flags = request->hdr.decompression;
++        const WCHAR *value = flags == WINHTTP_DECOMPRESSION_FLAG_ALL ? L"gzip, deflate" :
++                             flags == WINHTTP_DECOMPRESSION_FLAG_GZIP ? L"gzip" : L"deflate";
++        if ((ret = process_header( request, L"Accept-Encoding", value,
++                                   WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE, TRUE ))) goto end;
++        request->auto_encoding = TRUE;
+     }
+     if (!(request->hdr.disable_flags & WINHTTP_DISABLE_COOKIES) && (ret = add_cookie_headers( request )))
+     {
+@@ -2375,6 +2533,7 @@
+     }
+ 
+ end:
++    if (ret == WSAETIMEDOUT) ret = ERROR_WINHTTP_TIMEOUT;
+     if (async)
+     {
+         if (!ret) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, NULL, 0 );
+@@ -2424,6 +2583,7 @@
+         return FALSE;
+     }
+ 
++    request->redirect_count = 0;
+     if (headers && !headers_len) headers_len = lstrlenW( headers );
+ 
+     if (request->connect->hdr.flags & WINHTTP_FLAG_ASYNC)
+@@ -2884,19 +3044,29 @@
+         netconn_release( request->netconn );
+         request->netconn = NULL;
+     }
++    /* RFC 9110 §15.4：新请求不能再读已关闭连接上重定向响应的正文。 */
++    request->content_length = request->content_read = 0;
++    request->read_pos = request->read_size = 0;
++    request->read_chunked = request->read_chunked_eof = FALSE;
+     /* RFC 9110 §11.7.2：下一跳可能是另一个代理。 */
+     for (len = request->num_headers; len; --len)
+         if (request->headers[len - 1].is_request && !wcsicmp( request->headers[len - 1].field, L"Proxy-Authorization" ))
+             delete_header( request, len - 1 );
+     destroy_authinfo( request->proxy_authinfo );
+     request->proxy_authinfo = NULL;
+-    if (status != HTTP_STATUS_REDIRECT_KEEP_VERB && status != HTTP_STATUS_PERMANENT_REDIRECT &&
+-        !wcscmp( request->verb, L"POST" ))
+-    {
++    if ((status == HTTP_STATUS_REDIRECT_METHOD && wcscmp( request->verb, L"HEAD" )) ||
++        (status != HTTP_STATUS_REDIRECT_KEEP_VERB && status != HTTP_STATUS_PERMANENT_REDIRECT &&
++         !wcscmp( request->verb, L"POST" )))
++    {
++        WCHAR *verb = wcsdup( L"GET" );
++        if (!verb) { ret = ERROR_OUTOFMEMORY; goto end; }
+         free( request->verb );
+-        request->verb = wcsdup( L"GET" );
++        request->verb = verb;
+         request->optional = NULL;
+         request->optional_len = 0;
++        process_header( request, L"Content-Length", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
++        process_header( request, L"Content-Type", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
++        process_header( request, L"Transfer-Encoding", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
+     }
+ 
+ end:
+@@ -3022,7 +3192,8 @@
+         ret = handle_passport_redirect( request );
+         goto done;
+     }
+-    if (status == HTTP_STATUS_MOVED || status == HTTP_STATUS_REDIRECT ||
++    /* RFC 9110 §15.4.4：303 指向另一个资源，POST 改 GET。 */
++    if (status == HTTP_STATUS_MOVED || status == HTTP_STATUS_REDIRECT || status == HTTP_STATUS_REDIRECT_METHOD ||
+         status == HTTP_STATUS_REDIRECT_KEEP_VERB || status == HTTP_STATUS_PERMANENT_REDIRECT)
+     {
+         if (request->hdr.disable_flags & WINHTTP_DISABLE_REDIRECTS ||
+@@ -3050,6 +3221,7 @@
+ done:
+     if (!ret)
+     {
++        ret = start_decoder( request );
+         request->state = REQUEST_RESPONSE_STATE_RESPONSE_RECEIVED;
+         if (request->netconn) netconn_set_timeout( request->netconn, FALSE, request->receive_timeout );
+     }
+@@ -3120,6 +3292,11 @@
+ 
+ static BOOL skip_async_queue( struct request *request, BOOL *wont_block, DWORD to_read )
+ {
++    if (request->decoder)
++    {
++        *wont_block = request->decoder->done || request->decoder->count || request->decoder->error;
++        return request->hdr.recursion_count < 3 && *wont_block;
++    }
+     if (!request->read_chunked)
+         to_read = min( to_read, request->content_length - request->content_read );
+     *wont_block = end_of_read_data( request ) || query_data_ready( request ) >= to_read;
+@@ -3130,6 +3307,12 @@
+ {
+     DWORD ret = ERROR_SUCCESS, count = 0;
+ 
++    if (request->decoder)
++    {
++        ret = decode_available( request, async );
++        count = request->decoder->count;
++        goto done;
++    }
+     if (end_of_read_data( request )) goto done;
+ 
+     if (!(count = query_data_ready( request )))
+@@ -3355,6 +3538,7 @@
+     int num_bytes;
+ 
+     ret = netconn_send( request->netconn, buffer, to_write, &num_bytes, NULL );
++    if (ret == WSAETIMEDOUT) ret = ERROR_WINHTTP_TIMEOUT;
+ 
+     if (async)
+     {

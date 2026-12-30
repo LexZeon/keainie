@@ -2,6 +2,7 @@
  * 拿着两个文件夹的句柄，照句柄在里面开、建、删、改名、建链接、问、列，另一边不停地把这两个文件夹的名字对换：
  * 句柄说的是哪个文件夹，不是它这时叫什么，所以一回都不该弄到另一个里去、一回都不该说没有。
  *   swap.exe [文件夹，写成 Z:\…\ 那样，默认在 swap_work\ 里] [每样几秒，默认 5]
+ *   swap.exe 2 names（另在空目录问单段目标、整路径源；names-thread 只问线程，不起子进程）
  * 对换的先是同一个程序里的另一条线程，再是另一个程序。每行一个答案：Swap/<谁在换>/<做什么>\t错了几回，错了的后面跟头一回是什么样子。
  * x\l、y\l 是指着旁边 k 的符号链接，有就用现成的（底座上由 swap.links 先摆好），没有的自己建。库：-lntdll */
 #include <windows.h>
@@ -20,8 +21,11 @@ static list_t pNtQueryDirectoryFile;
 #define MISSING ((NTSTATUS)0xC0000034)
 #define EXISTS ((NTSTATUS)0xC0000035)
 
-enum { OPEN, DEEPER, LINK, MAKE, REMOVE, FOLDER, RENAME, ACROSS, HARD, ASK, LIST, KINDS };
-static const char *const kinds[] = {"open", "open_deeper", "open_a_link", "create", "delete", "folder", "rename", "rename_across", "hard_link", "attributes", "list"};
+enum { OPEN, DEEPER, LINK, MAKE, REMOVE, FOLDER, RENAME, ACROSS, HARD, ASK, LIST, SIMPLE, LINK_SIMPLE, FULL, KINDS };
+static const char *const kinds[] = {"open", "open_deeper", "open_a_link", "create", "delete", "folder", "rename", "rename_across", "hard_link", "attributes", "list",
+    "rename_simple", "link_simple", "full_open_rename_into_handle"};
+static int more;
+static long tried[KINDS];
 static struct { long wrong; char first[160]; } bad[KINDS];
 static volatile LONG stop, swaps;
 
@@ -145,6 +149,45 @@ static HANDLE folder(const WCHAR *name)
     return CreateFileW(name, GENERIC_READ | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
 }
 
+/* B141⑳：两个目录都有 tmp。只给新名字时，在源旁边改名或建链接；
+ * 给了目标目录时，源按全路径开，读一字节才知道刚才开到哪个。改成的必须是那份。 */
+static void names(HANDLE x, HANDLE y, int kind)
+{
+    HANDLE h = NULL, from = x, other = y, to;
+    NTSTATUS s;
+    char text[40], tag = 'X';
+    DWORD n;
+    s = put(x, L"tmp", "X", kind == FULL ? NULL : &h);
+    if (!s) s = put(y, L"tmp", "Y", NULL);
+    if (s) { check(kind, 0, "put", s, NULL); goto out; }
+    if (kind == FULL) {
+        h = CreateFileW(L"x\\tmp", GENERIC_READ | DELETE, 7, NULL, OPEN_EXISTING, 0, NULL);
+        /* 对换的三步之间可以没有 x。没开到的不算尝试，另报开到几回。 */
+        if (h == INVALID_HANDLE_VALUE) goto out;
+        if (!ReadFile(h, &tag, 1, &n, NULL) || n != 1 || (tag != 'X' && tag != 'Y')) {
+            check(kind, 0, "read", 0, NULL);
+            goto out;
+        }
+        if (tag == 'Y') from = y, other = x;
+    }
+    tried[kind]++;
+    to = kind == FULL ? other : from;
+    s = name_it(h, kind == FULL ? to : NULL, L"doc", kind == LINK_SIMPLE ? 11 : 10);
+    check(kind, !s, "set", s, NULL);
+    s = get(to, L"doc", text);
+    check(kind, !s && text[0] == tag && !text[1], "doc", s, text);
+    s = get(to == x ? y : x, L"doc", text);
+    check(kind, s == MISSING, "other doc", s, text);
+    s = get(other, L"tmp", text);
+    check(kind, !s && text[0] == (tag == 'X' ? 'Y' : 'X') && !text[1], "other tmp", s, text);
+    s = get(from, L"tmp", text);
+    check(kind, kind == LINK_SIMPLE ? !s && !strcmp(text, "X") : s == MISSING, "tmp", s, text);
+out:
+    if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    remove_it(x, L"doc"); remove_it(y, L"doc");
+    remove_it(x, L"tmp"); remove_it(y, L"tmp");
+}
+
 static void work(HANDLE x, HANDLE y, DWORD ms)
 {
     DWORD start = GetTickCount();
@@ -153,6 +196,10 @@ static void work(HANDLE x, HANDLE y, DWORD ms)
     HANDLE h;
     struct { LARGE_INTEGER times[4]; ULONG attributes; } about;
     while (GetTickCount() - start < ms) {
+        if (more) {
+            for (int i = SIMPLE; i < KINDS; i++) names(x, y, i);
+            continue;
+        }
         s = get(x, L"k", text), check(OPEN, !s && !strcmp(text, "X"), "x k", s, text);
         s = get(y, L"k", text), check(OPEN, !s && !strcmp(text, "Y"), "y k", s, text);
         s = get(x, L"only", text), check(OPEN, s == MISSING, "x only", s, text);
@@ -208,7 +255,12 @@ static void work(HANDLE x, HANDLE y, DWORD ms)
 static void answer(const char *who, long swapped)
 {
     int i;
-    for (i = 0; i < KINDS; i++) fprintf(i == LINK ? stderr : stdout, "Swap/%s/%s\t%ld%s\n", who, kinds[i], bad[i].wrong, bad[i].first);
+    if (more) for (i = SIMPLE; i < KINDS; i++) {
+        check(i, tried[i] > 0, "no attempts", 0, NULL);
+        fprintf(stderr, "%s %s 试了 %ld 回\n", who, kinds[i], tried[i]);
+        tried[i] = 0;
+    }
+    for (i = more ? SIMPLE : 0; i < (more ? KINDS : SIMPLE); i++) fprintf(i == LINK ? stderr : stdout, "Swap/%s/%s\t%ld%s\n", who, kinds[i], bad[i].wrong, bad[i].first);
     printf("Swap/%s/swapped\t%d\n", who, swapped > 20);
     fprintf(stderr, "%s 对换了 %ld 回\n", who, swapped);
     memset(bad, 0, sizeof bad);
@@ -239,12 +291,19 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && argv[1][1] == ':') { SetCurrentDirectoryA(argv[1]); argc--; argv++; }
     if (argc > 1) seconds = atoi(argv[1]);
-    CreateDirectoryA("swap_work", NULL);
-    SetCurrentDirectoryA("swap_work");
+    more = argc > 2 && (!strcmp(argv[2], "names") || !strcmp(argv[2], "names-thread"));
+    if (more) {
+        if (!CreateDirectoryA("swap_names_work", NULL) || !SetCurrentDirectoryA("swap_names_work")) return 2;
+    } else {
+        CreateDirectoryA("swap_work", NULL);
+        SetCurrentDirectoryA("swap_work");
+    }
     CreateDirectoryA("x", NULL); CreateDirectoryA("y", NULL); CreateDirectoryA("x\\s", NULL); CreateDirectoryA("y\\s", NULL);
-    plain(L"x\\k", "X"); plain(L"y\\k", "Y"); plain(L"x\\s\\k", "Xs"); plain(L"y\\s\\k", "Ys"); plain(L"y\\only", "V");
-    if (GetFileAttributesW(L"x\\l") == INVALID_FILE_ATTRIBUTES) CreateSymbolicLinkW(L"x\\l", L"k", 2);
-    if (GetFileAttributesW(L"y\\l") == INVALID_FILE_ATTRIBUTES) CreateSymbolicLinkW(L"y\\l", L"k", 2);
+    if (!more) {
+        plain(L"x\\k", "X"); plain(L"y\\k", "Y"); plain(L"x\\s\\k", "Xs"); plain(L"y\\s\\k", "Ys"); plain(L"y\\only", "V");
+        if (GetFileAttributesW(L"x\\l") == INVALID_FILE_ATTRIBUTES) CreateSymbolicLinkW(L"x\\l", L"k", 2);
+        if (GetFileAttributesW(L"y\\l") == INVALID_FILE_ATTRIBUTES) CreateSymbolicLinkW(L"y\\l", L"k", 2);
+    }
     x = folder(L"x"), y = folder(L"y");
 
     t = CreateThread(NULL, 0, swapping, NULL, 0, NULL);
@@ -252,6 +311,7 @@ int main(int argc, char **argv)
     stop = 1;
     WaitForSingleObject(t, INFINITE);
     answer("a_thread", swaps);
+    if (more && !strcmp(argv[2], "names-thread")) return 0;
 
     map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 8, "Local\\swap-counts");
     shared = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 8);

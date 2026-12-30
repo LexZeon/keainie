@@ -1,0 +1,3 @@
+Exclude/plain	failed=0
+Exclude/own	failed=0
+Exclude/scroll	failed=0

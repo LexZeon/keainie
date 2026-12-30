@@ -1,0 +1,478 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：保留父子深度，用四元数和四阶矩阵计算旋转及透视
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -3,6 +3,8 @@
+  * dcomp 的 transform、tree：一个节点的透明层包住自己的内容和所有子节点。 */
+ #include "private.h"
+ #include <float.h>
++#include "initguid.h"
++#include "d2d1effects.h"
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+ static HRESULT output_chain(struct target *t, IDXGIDevice *dx, UINT w, UINT h)
+@@ -46,7 +48,12 @@
+ 
+ /* Learn：IDCompositionRectangleClip 的四个椭圆角。transform 的 (15,15)
+  * 在左上圆角外。把四分之一椭圆展开成折线，避免遮罩只收到圆弧的终点。 */
+-static void corner(ID2D1GeometrySink *sink, float x, float y, float rx, float ry, unsigned int quadrant)
++static void line_to(ID2D1GeometrySink *s, const float *m, D2D1_POINT_2F p)
++{
++    if (!m || scene_project(m,p.x,p.y,&p.x,&p.y)) ID2D1GeometrySink_AddLine(s,p);
++}
++
++static void corner(ID2D1GeometrySink *sink, const float *m, float x, float y, float rx, float ry, unsigned int quadrant)
+ {
+     static const int dx[] = {0,1,0,-1}, dy[] = {-1,0,1,0};
+     unsigned int j, steps;
+@@ -58,13 +65,13 @@
+         {
+             double angle = (quadrant-1.0+(double)j/steps)*1.5707963267948966;
+             D2D1_POINT_2F point = {cx+rx*cos(angle),cy+ry*sin(angle)};
+-            ID2D1GeometrySink_AddLine(sink,point);
+-        }
+-    }
+-    ID2D1GeometrySink_AddLine(sink,((D2D1_POINT_2F){x,y}));
+-}
+-
+-static HRESULT mask(ID2D1DeviceContext *dc, const float *v, ID2D1Geometry **out)
++            line_to(sink,m,point);
++        }
++    }
++    line_to(sink,m,((D2D1_POINT_2F){x,y}));
++}
++
++static HRESULT mask(ID2D1DeviceContext *dc, const float *v, const float *m, ID2D1Geometry **out)
+ {
+     ID2D1Factory *factory;
+     ID2D1PathGeometry *path;
+@@ -77,15 +84,22 @@
+     if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path,&s)))
+     {
+         D2D1_POINT_2F start = {v[0]+v[4],v[1]};
+-        ID2D1GeometrySink_BeginFigure(s,start,D2D1_FIGURE_BEGIN_FILLED);
+-        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2]-v[6],v[1]}));
+-        corner(s,v[2],v[1]+v[7],v[6],v[7],0);
+-        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2],v[3]-v[11]}));
+-        corner(s,v[2]-v[10],v[3],v[10],v[11],1);
+-        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0]+v[8],v[3]}));
+-        corner(s,v[0],v[3]-v[9],v[8],v[9],2);
+-        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0],v[1]+v[5]}));
+-        corner(s,start.x,start.y,v[4],v[5],3);
++        D2D1_POINT_2F first = start;
++        if (m && !scene_project(m,start.x,start.y,&first.x,&first.y))
++        {
++            ID2D1GeometrySink_Release(s);
++            ID2D1PathGeometry_Release(path);
++            return E_INVALIDARG;
++        }
++        ID2D1GeometrySink_BeginFigure(s,first,D2D1_FIGURE_BEGIN_FILLED);
++        line_to(s,m,((D2D1_POINT_2F){v[2]-v[6],v[1]}));
++        corner(s,m,v[2],v[1]+v[7],v[6],v[7],0);
++        line_to(s,m,((D2D1_POINT_2F){v[2],v[3]-v[11]}));
++        corner(s,m,v[2]-v[10],v[3],v[10],v[11],1);
++        line_to(s,m,((D2D1_POINT_2F){v[0]+v[8],v[3]}));
++        corner(s,m,v[0],v[3]-v[9],v[8],v[9],2);
++        line_to(s,m,((D2D1_POINT_2F){v[0],v[1]+v[5]}));
++        corner(s,m,start.x,start.y,v[4],v[5],3);
+         ID2D1GeometrySink_EndFigure(s,D2D1_FIGURE_END_CLOSED);
+         hr = ID2D1GeometrySink_Close(s);
+         ID2D1GeometrySink_Release(s);
+@@ -156,6 +170,62 @@
+     return hr;
+ }
+ 
++/* Learn：3D transform effect。把画刷的像素坐标先变到目标矩形再做透视。
++ * 使用底座已有的逆投影采样，普通 DrawBitmap 的末参在当前 D2D 里还不起作用。 */
++static HRESULT project_bitmap(ID2D1DeviceContext *dc, const struct paint *c, ID2D1Bitmap1 *bitmap)
++{
++    ID2D1Effect *effect;
++    ID2D1Image *output;
++    ID2D1Geometry *clip = NULL;
++    D2D1_LAYER_PARAMETERS1 layer = {0};
++    float m[16];
++    UINT32 mode = c->nearest ? 0 : 1;
++    HRESULT hr;
++    memcpy(m,c->world,sizeof(m));
++    if (c->fill.width)
++    {
++        D2D1_SIZE_U size;
++        float bounds[4], box[12] = {0,0,c->fill.width,c->fill.height};
++        unsigned int j;
++        size = ID2D1Bitmap1_GetPixelSize(bitmap);
++        if (!scene_bitmap_rect(&c->fill,size.width,size.height,bounds)) return E_INVALIDARG;
++        for (j = 0; j < 4; ++j)
++        {
++            m[12+j] += bounds[0]*m[j]+bounds[1]*m[4+j];
++            m[j] *= (bounds[2]-bounds[0])/size.width;
++            m[4+j] *= (bounds[3]-bounds[1])/size.height;
++        }
++        if (FAILED(hr = mask(dc,box,c->world,&clip))) return hr;
++    }
++    if (SUCCEEDED(hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D13DTransform,&effect)))
++    {
++        ID2D1Effect_SetInput(effect,0,(ID2D1Image *)bitmap,TRUE);
++        if (SUCCEEDED(hr = ID2D1Effect_SetValueByName(effect,L"TransformMatrix",D2D1_PROPERTY_TYPE_MATRIX_4X4,
++                (const BYTE *)m,sizeof(m))) && SUCCEEDED(hr = ID2D1Effect_SetValueByName(effect,L"InterpolationMode",
++                D2D1_PROPERTY_TYPE_ENUM,(const BYTE *)&mode,sizeof(mode))))
++        {
++            if (clip)
++            {
++                layer.contentBounds = (D2D1_RECT_F){-FLT_MAX,-FLT_MAX,FLT_MAX,FLT_MAX};
++                layer.maskTransform._11 = layer.maskTransform._22 = layer.opacity = 1;
++                layer.geometricMask = clip;
++                ID2D1DeviceContext_PushLayer(dc,&layer,NULL);
++            }
++            ID2D1Effect_GetOutput(effect,&output);
++            if (output)
++            {
++                ID2D1DeviceContext_DrawImage(dc,output,NULL,NULL,D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++                ID2D1Image_Release(output);
++            }
++            else hr = E_FAIL;
++            if (clip) ID2D1DeviceContext_PopLayer(dc);
++        }
++        ID2D1Effect_Release(effect);
++    }
++    if (clip) ID2D1Geometry_Release(clip);
++    return hr;
++}
++
+ static HRESULT draw_image(ID2D1DeviceContext *dc, const struct paint *command)
+ {
+     struct image *image = command->image;
+@@ -167,9 +237,10 @@
+     {
+         hr = window_bitmap(dc,image->hwnd,&bitmap);
+         if (hr != S_OK) return hr;
+-        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        if (command->perspective) hr = project_bitmap(dc,command,bitmap);
++        else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+         ID2D1Bitmap1_Release(bitmap);
+-        return S_OK;
++        return hr;
+     }
+     if (image->swap)
+     {
+@@ -186,7 +257,8 @@
+     props.dpiX = props.dpiY = 96;
+     hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,src,&props,&bitmap);
+     if (FAILED(hr)) { IDXGISurface_Release(src); return hr; }
+-    if (command->fill.width)
++    if (command->perspective) hr = project_bitmap(dc,command,bitmap);
++    else if (command->fill.width)
+     {
+         D2D1_RECT_F dst, clip = {0,0,command->fill.width,command->fill.height};
+         DXGI_SURFACE_DESC size;
+@@ -209,7 +281,7 @@
+             command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+     IDXGISurface_Release(src);
+     ID2D1Bitmap1_Release(bitmap);
+-    return S_OK;
++    return hr;
+ }
+ 
+ static HRESULT draw(ID2D1DeviceContext *dc, struct drawing *drawing)
+@@ -237,7 +309,7 @@
+             layer.maskTransform._11 = layer.maskTransform._22 = 1;
+             layer.maskAntialiasMode = D2D1_ANTIALIAS_MODE_ALIASED;
+             layer.opacity = c->opacity;
+-            if (c->clipped && FAILED(hr = mask(dc,c->clip,&layer.geometricMask))) break;
++            if (c->clipped && FAILED(hr = mask(dc,c->clip,c->perspective ? c->world : NULL,&layer.geometricMask))) break;
+             ID2D1DeviceContext_PushLayer(dc,&layer,NULL);
+             if (layer.geometricMask) ID2D1Geometry_Release(layer.geometricMask);
+         }
+@@ -250,8 +322,19 @@
+             D2D1_RECT_F rect = {0,0,c->fill.width,c->fill.height};
+             ID2D1SolidColorBrush *brush;
+             if (FAILED(hr = ID2D1DeviceContext_CreateSolidColorBrush(dc,&color,NULL,&brush))) break;
+-            ID2D1DeviceContext_FillRectangle(dc,&rect,(ID2D1Brush *)brush);
++            if (c->perspective)
++            {
++                ID2D1Geometry *path;
++                float box[12] = {0,0,c->fill.width,c->fill.height};
++                if (SUCCEEDED(hr = mask(dc,box,c->world,&path)))
++                {
++                    ID2D1DeviceContext_FillGeometry(dc,path,(ID2D1Brush *)brush,NULL);
++                    ID2D1Geometry_Release(path);
++                }
++            }
++            else ID2D1DeviceContext_FillRectangle(dc,&rect,(ID2D1Brush *)brush);
+             ID2D1SolidColorBrush_Release(brush);
++            if (FAILED(hr)) break;
+         }
+         if (c->image && FAILED(hr = draw_image(dc,c))) break;
+     }
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -360,71 +360,109 @@
+     free(p);
+ }
+ 
+-/* Direct2D 的行向量：先效果、本地变换、偏移，再乘父坐标系。 */
++/* Learn：Direct3D transforms、Visual.RotationAxis、Orientation。行向量，
++ * 先乘本地变换，最后乘父矩阵。不要在遇到父辈的透视矩阵之前丢掉 Z。 */
+ static const float identity[6] = {1,0,0,1,0,0};
++static const float unit[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+ 
+ static void multiply(float *a, const float *b)
+ {
+-    float r[] = {a[0]*b[0]+a[1]*b[2], a[0]*b[1]+a[1]*b[3],
+-                 a[2]*b[0]+a[3]*b[2], a[2]*b[1]+a[3]*b[3],
+-                 a[4]*b[0]+a[5]*b[2]+b[4], a[4]*b[1]+a[5]*b[3]+b[5]};
+-    memcpy(a, r, sizeof(r));
++    float result[16];
++    unsigned int i, j, k;
++    for (i = 0; i < 16; i += 4) for (j = 0; j < 4; ++j)
++    {
++        double sum = 0;
++        for (k = 0; k < 4; ++k) sum += (double)a[i+k]*b[4*k+j];
++        result[i+j] = sum;
++    }
++    memcpy(a,result,sizeof(result));
++}
++
++static int rotation(float *a, double x, double y, double z, double w)
++{
++    double norm = x*x+y*y+z*z+w*w, s;
++    if (!norm) return 0;
++    s = 2/norm;
++    a[0] = 1-s*(y*y+z*z); a[1] = s*(x*y+z*w); a[2] = s*(x*z-y*w);
++    a[4] = s*(x*y-z*w); a[5] = 1-s*(x*x+z*z); a[6] = s*(y*z+x*w);
++    a[8] = s*(x*z+y*w); a[9] = s*(y*z-x*w); a[10] = 1-s*(x*x+y*y);
++    return 1;
+ }
+ 
+ static int transform(float *m, enum kind kind, const float *v)
+ {
+     const double radians = 0.017453292519943295;
+-    float a[6] = {1,0,0,1,0,0}, x = 0, y = 0;
++    float a[16];
++    double x = 0, y = 0, z = 0;
++    memcpy(a,unit,sizeof(a));
+     switch (kind)
+     {
+     case VISUAL:
+     case TRANSLATE:
+     case TRANSLATE3:
+-        a[4] = v[0]; a[5] = v[1];
++        a[12] = v[0]; a[13] = v[1]; a[14] = v[2];
+         break;
+     case SCALE:
+     case SCALE3:
+-        a[0] = v[0]; a[3] = v[1];
+-        x = v[3]; y = v[4];
++        a[0] = v[0]; a[5] = v[1]; a[10] = v[2];
++        x = v[3]; y = v[4]; z = v[5];
++        break;
++    case ORIENT:
++        if (!rotation(a,v[0],v[1],v[2],v[3])) return 0;
++        x = v[4]; y = v[5]; z = v[6];
+         break;
+     case ROTATE3:
+-        if (v[1] || v[2] || !v[3]) return 0;
+-        /* 只有绕 Z 轴可直接交给二维画布。 */
+-        /* 继续按平面旋转处理。 */
+-        __attribute__((fallthrough));
++    {
++        double angle = v[0]*radians*.5, length = hypot(hypot(v[1],v[2]),v[3]), scale;
++        if (!length) return 0;
++        scale = sin(angle)/length;
++        if (!rotation(a,v[1]*scale,v[2]*scale,v[3]*scale,cos(angle))) return 0;
++        x = v[4]; y = v[5]; z = v[6];
++        break;
++    }
+     case ROTATE:
+-        a[0] = a[3] = cos(v[0]*radians);
+-        a[1] = sin(v[0]*radians) * (kind == ROTATE3 && v[3] < 0 ? -1 : 1);
+-        a[2] = -a[1];
++        a[0] = a[5] = cos(v[0]*radians);
++        a[1] = sin(v[0]*radians);
++        a[4] = -a[1];
+         x = v[4]; y = v[5];
+         break;
+     case SKEW:
+-        a[1] = tan(v[1]*radians); a[2] = tan(v[0]*radians);
++        a[1] = tan(v[1]*radians); a[4] = tan(v[0]*radians);
+         x = v[2]; y = v[3];
+         break;
+-    case MATRIX: memcpy(a, v, sizeof(a)); break;
+-    case MATRIX3:
+-        if (v[3] || v[7] || v[11] || v[15] != 1) return 0;
+-        a[0] = v[0]; a[1] = v[1]; a[2] = v[4]; a[3] = v[5]; a[4] = v[12]; a[5] = v[13];
+-        break;
++    case MATRIX:
++        a[0]=v[0]; a[1]=v[1]; a[4]=v[2]; a[5]=v[3]; a[12]=v[4]; a[13]=v[5];
++        break;
++    case MATRIX3: memcpy(a,v,sizeof(a)); break;
+     default: return 0;
+     }
+-    a[4] += x - x*a[0] - y*a[2];
+-    a[5] += y - x*a[1] - y*a[3];
+-    multiply(m, a);
+-    return 1;
++    a[12] += x - x*a[0] - y*a[4] - z*a[8];
++    a[13] += y - x*a[1] - y*a[5] - z*a[9];
++    a[14] += z - x*a[2] - y*a[6] - z*a[10];
++    multiply(m,a);
++    return 1;
++}
++
++/* Learn：3D transform effect。在本地 z=0 的内容平面做齐次除法。 */
++int scene_project(const float *m, double x, double y, float *px, float *py)
++{
++    double w = x*m[3]+y*m[7]+m[15];
++    if (!(w > 0)) return 0;
++    *px = (x*m[0]+y*m[4]+m[12])/w;
++    *py = (x*m[1]+y*m[5]+m[13])/w;
++    return isfinite(*px) && isfinite(*py);
+ }
+ 
+ struct drawing *scene_evaluate(const struct plan *p, double now)
+ {
+     struct drawing *d;
+     struct paint item = {.opacity = 1};
+-    float stack[SCENE_DEPTH+1][6], v[16];
++    float stack[SCENE_DEPTH+1][16], v[16];
+     unsigned int i, j, depth = 0;
+     if (!p || !isfinite(now) || p->count > SCENE_LIMIT) return NULL;
+     if (!(d = calloc(1, sizeof(*d) + p->count * sizeof(*d->commands)))) return NULL;
+-    memcpy(stack[0], identity, sizeof(identity));
+-    memcpy(item.matrix, identity, sizeof(identity));
++    memcpy(stack[0],unit,sizeof(unit));
++    memcpy(item.world,unit,sizeof(unit));
+     for (i = 0; i < p->count; ++i)
+     {
+         const struct operation *op = &p->ops[i];
+@@ -443,22 +481,26 @@
+             break;
+         case DRAW:
+             if (depth == SCENE_DEPTH) goto fail;
+-            multiply(item.matrix, stack[depth]);
+-            for (j = 0; j < 6; ++j) if (!isfinite(item.matrix[j])) goto fail;
+-            memcpy(stack[++depth], item.matrix, sizeof(identity));
++            multiply(item.world,stack[depth]);
++            for (j = 0; j < 16; ++j) if (!isfinite(item.world[j])) goto fail;
++            memcpy(stack[++depth],item.world,sizeof(unit));
++            item.perspective = item.world[3] || item.world[7] || item.world[15] != 1;
++            if (item.perspective) memcpy(item.matrix,identity,sizeof(identity));
++            else for (j = 0; j < 6; ++j)
++                item.matrix[j] = item.world[j < 2 ? j : j < 4 ? j+2 : j+8];
+             item.fill = op->fill;
+             item.image = op->image;
+             item.nearest = op->nearest;
+             d->commands[d->count++] = item;
+             item = (struct paint){.opacity = 1};
+-            memcpy(item.matrix, identity, sizeof(identity));
++            memcpy(item.world,unit,sizeof(unit));
+             break;
+         case LEAVE:
+             if (!depth) goto fail;
+             --depth;
+             d->commands[d->count++].leave = 1;
+             break;
+-        default: if (!transform(item.matrix, op->kind, v)) goto fail;
++        default: if (!transform(item.world, op->kind, v)) goto fail;
+         }
+     }
+     if (!depth) return d;
+@@ -477,7 +519,7 @@
+     {
+         const struct paint *c = &d->commands[i];
+         if (c->leave) continue;
+-        if (c->fill.width || c->clipped || c->opacity != 1 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
++        if (c->perspective || c->fill.width || c->clipped || c->opacity != 1 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
+         if (!c->image) continue;
+         if (image || !c->image->swap || !c->image->opaque || c->image->width != w || c->image->height != h) return NULL;
+         image = c->image;
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -12,7 +12,7 @@
+ {
+     VISUAL, SURFACE, VIRTUAL_SURFACE, SWAP, CLIP, EFFECT, MOTION,
+     TRANSLATE, SCALE, ROTATE, SKEW, MATRIX, GROUP,
+-    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET
++    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET, ORIENT
+ };
+ enum segment_kind { CUBIC, SINE, REPEAT, END_VALUE };
+ struct segment { enum segment_kind kind; double start, duration; float c[4]; };
+@@ -70,6 +70,8 @@
+ struct paint
+ {
+     struct fill fill;
++    float world[16];
++    int perspective;
+     float matrix[6], clip[12], opacity;
+     int clipped, leave, nearest;
+     struct image *image;
+@@ -81,6 +83,7 @@
+     struct paint commands[];
+ };
+ 
++int scene_project(const float *m, double x, double y, float *px, float *py);
+ int scene_bitmap_rect(const struct fill *f, unsigned int w, unsigned int h, float *dest);
+ void scene_lock(void);
+ void scene_unlock(void);
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -596,22 +596,25 @@
+ static HRESULT WINAPI empty_inset(ICompositor *i, IInsetClip **out)
+ { return new_inset(i,0,0,0,0,out); }
+ 
+-/* Learn：Visual 的平面变换。缩放和角度绕中心，锚点按大小折算，最后加 Offset。
++/* Learn：Visual 的三维变换。缩放和角度绕中心，锚点按大小折算，最后加 Offset。
+  * 直接写入同一棵树，由 scene_evaluate 叠加到父坐标系。 */
+ static void layout(struct rt *o)
+ {
+     struct node *n = o->node;
+-    struct node *rotate = n->effect->transform, *scale = rotate->transform;
++    struct node *rotate = n->effect->transform, *orient = rotate->transform, *scale = orient->transform;
+     n->fill.width = o->size.X;
+     n->fill.height = o->size.Y;
+     n->values.f[0] = o->offset.X-o->anchor.X*o->size.X;
+     n->values.f[1] = o->offset.Y-o->anchor.Y*o->size.Y;
+     n->effect->values.f[0] = o->visible ? o->opacity : 0;
+-    scale->values.f[0] = o->scale.X;
+-    scale->values.f[1] = o->scale.Y;
+-    scale->values.f[3] = rotate->values.f[4] = o->center.X;
+-    scale->values.f[4] = rotate->values.f[5] = o->center.Y;
+-    rotate->values.f[0] = o->angle * (o->axis.Z < 0 ? -1 : 1);
++    n->values.f[2] = o->offset.Z;
++    memcpy(scale->values.f,&o->scale,sizeof(o->scale));
++    memcpy(orient->values.f,&o->orientation,sizeof(o->orientation));
++    memcpy(rotate->values.f+1,&o->axis,sizeof(o->axis));
++    memcpy(scale->values.f+3,&o->center,sizeof(o->center));
++    memcpy(orient->values.f+4,&o->center,sizeof(o->center));
++    memcpy(rotate->values.f+4,&o->center,sizeof(o->center));
++    rotate->values.f[0] = o->angle;
+     memcpy(n->transform->values.f,&o->matrix,sizeof(o->matrix));
+ }
+ 
+@@ -646,9 +649,9 @@
+ LIMITED(back,CompositionBackfaceVisibility,!v)
+ LIMITED(border,CompositionBorderMode,!v || v == CompositionBorderMode_Hard)
+ LIMITED(composite,CompositionCompositeMode,!v || v == CompositionCompositeMode_SourceOver)
+-LIMITED(orientation,Quaternion,!v.X && !v.Y && !v.Z && v.W == 1)
+-LIMITED(axis,Vector3,!v.X && !v.Y && isfinite(v.Z) && v.Z)
+-LIMITED(matrix,Matrix4x4,finite_vector(&v,sizeof(v)) && !v.M14 && !v.M24 && !v.M34 && v.M44 == 1)
++PROPERTY(orientation,Quaternion,finite_vector(&v,sizeof(v)) && (v.X || v.Y || v.Z || v.W))
++PROPERTY(axis,Vector3,finite_vector(&v,sizeof(v)) && (v.X || v.Y || v.Z))
++VECTOR(matrix,Matrix4x4)
+ static HRESULT WINAPI radians_get(IVisual *i, float *out)
+ {
+     if (!out) return E_POINTER;
+@@ -778,8 +781,9 @@
+     if (!(o = create_rt(owner(i),sprite ? L"Windows.UI.Composition.SpriteVisual" :
+             L"Windows.UI.Composition.ContainerVisual"))) return E_OUTOFMEMORY;
+     if (!(n = o->node = node_new(VISUAL)) || !(n->transform = node_new(MATRIX3))
+-            || !(n->effect = node_new(EFFECT)) || !(n->effect->transform = node_new(ROTATE))
+-            || !(n->effect->transform->transform = node_new(SCALE)))
++            || !(n->effect = node_new(EFFECT)) || !(n->effect->transform = node_new(ROTATE3))
++            || !(n->effect->transform->transform = node_new(ORIENT))
++            || !(n->effect->transform->transform->transform = node_new(SCALE3)))
+     { drop(o); return E_OUTOFMEMORY; }
+     n->owner = o;
+     o->visible = TRUE;

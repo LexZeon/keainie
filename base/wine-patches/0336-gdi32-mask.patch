@@ -1,0 +1,48 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 记录掩码时直接读单色位图
+
+依据：微软 MaskBlt、PlgBlt、GetDIBits，见 docs/research/print.md 的采样。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/emfdc.c
++++ b/dlls/gdi32/emfdc.c
+@@ -1765,12 +1765,16 @@
+     {
+         mask_dc = hdc_src;
+         mask_bitmap = mask;
+-        if (!(mask_info_size = get_bitmap_info( &mask_dc, &mask_bitmap, &mask_info ))) goto err;
+-        if (mask_info.bmiHeader.biBitCount == 1)
+-            mask_info_size = sizeof(BITMAPINFOHEADER); /* don't include colors */
++        /* 微软 MaskBlt、PlgBlt、GetDIBits：掩码是单独的单色位图。
++         * 从源 DC 做 BitBlt 会拷到源图。直接问掩码格式，记录只带头，不带调色板。 */
++        if (!GetDIBits( hdc_src, mask, 0, 0, NULL, &mask_info, DIB_RGB_COLORS ) ||
++            mask_info.bmiHeader.biBitCount != 1) goto err;
++        mask_info_size = sizeof(BITMAPINFOHEADER);
+     }
+     else mask_info.bmiHeader.biSizeImage = 0;
+ 
++    if ((ULONGLONG)sizeof(*emr) + bmi_size + src_info.bmiHeader.biSizeImage +
++        mask_info_size + mask_info.bmiHeader.biSizeImage > 256 * 1024 * 1024) goto err;
+     size = sizeof(*emr) + bmi_size + src_info.bmiHeader.biSizeImage +
+         mask_info_size + mask_info.bmiHeader.biSizeImage;
+ 
+@@ -1859,12 +1863,16 @@
+     {
+         mask_dc = hdc_src;
+         mask_bitmap = mask;
+-        if (!(mask_info_size = get_bitmap_info( &mask_dc, &mask_bitmap, &mask_info ))) goto err;
+-        if (mask_info.bmiHeader.biBitCount == 1)
+-            mask_info_size = sizeof(BITMAPINFOHEADER); /* don't include colors */
++        /* 微软 MaskBlt、PlgBlt、GetDIBits：掩码是单独的单色位图。
++         * 从源 DC 做 BitBlt 会拷到源图。直接问掩码格式，记录只带头，不带调色板。 */
++        if (!GetDIBits( hdc_src, mask, 0, 0, NULL, &mask_info, DIB_RGB_COLORS ) ||
++            mask_info.bmiHeader.biBitCount != 1) goto err;
++        mask_info_size = sizeof(BITMAPINFOHEADER);
+     }
+     else mask_info.bmiHeader.biSizeImage = 0;
+ 
++    if ((ULONGLONG)sizeof(*emr) + bmi_size + src_info.bmiHeader.biSizeImage +
++        mask_info_size + mask_info.bmiHeader.biSizeImage > 256 * 1024 * 1024) goto err;
+     size = sizeof(*emr) + bmi_size + src_info.bmiHeader.biSizeImage +
+         mask_info_size + mask_info.bmiHeader.biSizeImage;
+ 

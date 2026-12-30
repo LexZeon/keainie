@@ -1,0 +1,37 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 补拉丁组合符的零宽和簇首属性
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -3087,6 +3087,26 @@
+     }
+ 
+     OpenType_GDEF_UpdateGlyphProps(psc, pwGlyphs, cGlyphs, pwLogClust, cChars, pGlyphProp);
++    /* shapemarks 的 latin 0～6、10。字体没标出组合符时，按原字符补属性。
++     * 只碰顺排且一字一形的段，合字不能把整个簇的宽抹掉。 */
++    if (psa->eScript == Script_Diacritical && cChars == cGlyphs)
++    {
++        for (i = 0; i < cChars && pwLogClust[i] == i; ++i) {}
++        if (i == cChars)
++        {
++            for (i = 0; i < cChars; ++i)
++            {
++                WORD type;
++                if (pwcChars[i] < 0x0300 || pwcChars[i] > 0x036f ||
++                        !GetStringTypeW(CT_CTYPE3, pwcChars + i, 1, &type) || !(type & C3_NONSPACING))
++                    continue;
++                pGlyphProp[i].sva.fClusterStart = !i;
++                pGlyphProp[i].sva.fDiacritic = 1;
++                pGlyphProp[i].sva.fZeroWidth = 1;
++                pGlyphProp[i].sva.uJustification = i ? SCRIPT_JUSTIFY_NONE : SCRIPT_JUSTIFY_CHARACTER;
++            }
++        }
++    }
+     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
+ }
+ 

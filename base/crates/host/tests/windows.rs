@@ -22,6 +22,9 @@ use waits::*;
 /// 32 位的参数高半截没定（文档「x64 calling convention」的 Parameter passing），程序给的可能是这样的
 const RUBBISH: u64 = 0xDEAD_BEEF << 32;
 
+const POWER: u32 = 0x50;
+const CLOSE: u32 = 0x51;
+const EXECUTION: u32 = 0x52;
 const REGISTER: u32 = 0x60;
 const CREATE: u32 = 0x61;
 const RETURN: u32 = 0x62;
@@ -48,6 +51,9 @@ const UPDATE_RECT: u32 = 0x77;
 const BEGIN_PAINT: u32 = 0x78;
 const END_PAINT: u32 = 0x79;
 const DEVICE_CAPS: u32 = 0x7a;
+const GET_MESSAGE: u32 = 0x300;
+const SET_TIMER: u32 = 0x301;
+const SET_SCROLL_INFO: u32 = 0x302;
 const PEEK: u32 = 0x7b;
 const SET_LONG: u32 = 0x7c;
 const SET_LONG_PTR: u32 = 0x7d;
@@ -155,6 +161,7 @@ const UNREGISTER_HOT_KEY: u32 = 0xe2;
 const SET_HOOK: u32 = 0xe3;
 const ASYNC_STATE: u32 = 0xe4;
 const RAW_DATA: u32 = 0xe5;
+const SET_WINDOW_RGN: u32 = 0xe6;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -183,7 +190,13 @@ static FUNC: AtomicU64 = AtomicU64::new(0);
 static CREATE_SEEN: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 static NAME: [AtomicU32; 20] = [const { AtomicU32::new(0) }; 20];
 static CLASS: [AtomicU32; 20] = [const { AtomicU32::new(0) }; 20];
-/// 窗口过程改答什么：WM_NCCREATE、WM_CREATE（0 是照 DefWindowProc 答的）
+/// WM_NCCREATE 要改成的 lpCreateParams（0 不改）和 WM_CREATE 实际收到的值。
+static CHANGE_PARAMS: AtomicU64 = AtomicU64::new(0);
+static CREATE_PARAMS: AtomicU64 = AtomicU64::new(0);
+/// 窗口过程改答什么：WM_NCCALCSIZE、WM_NCCREATE、WM_CREATE（0 是照 DefWindowProc 答的）
+static NCCALCSIZE_ANSWER: AtomicI64 = AtomicI64::new(0);
+/// ncclip.c 的 bare：重算时自己留下整个窗口，不调用默认过程。
+static FULL_CLIENT: AtomicU32 = AtomicU32::new(0);
 static NCCREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
 static CREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
 /// WM_QUERYENDSESSION 改答什么（ADR 0279）；`QUERY_WINDOW` 不是 0 时只有那个窗口改答
@@ -319,13 +332,20 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
                 }
                 keep_text(buffer.add(0x38).cast::<u64>().read(), &NAME);
                 keep_text(buffer.add(0x40).cast::<u64>().read(), &CLASS);
+                let change = CHANGE_PARAMS.load(Ordering::Relaxed);
+                if change != 0 {
+                    buffer.cast::<u64>().write(change);
+                }
+            } else {
+                CREATE_PARAMS.store(buffer.cast::<u64>().read(), Ordering::Relaxed);
             }
         }
         // 程序的窗口过程：交给 DefWindowProcW（经 NtUserMessageCall），有的改答
         type Call = extern "win64" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
         let def: Call = std::mem::transmute(MESSAGE_STUB.load(Ordering::Relaxed));
         let wparam = params.add(0x18).cast::<u64>().read();
-        let kept = message == WM_ACTIVATE && KEEPS_ACTIVATE.load(Ordering::Relaxed) == hwnd as u32;
+        let kept = message == WM_ACTIVATE && KEEPS_ACTIVATE.load(Ordering::Relaxed) == hwnd as u32
+            || message == WM_NCCALCSIZE && wparam != 0 && FULL_CLIENT.load(Ordering::Relaxed) == hwnd as u32;
         // 接着的不叫 DefWindowProc：发一条它不认得的（WM_NULL）
         let mut result = def(
             hwnd,
@@ -337,6 +357,7 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
             0,
         ) as u32 as i32 as i64;
         let instead = match message {
+            WM_NCCALCSIZE if wparam != 0 => NCCALCSIZE_ANSWER.load(Ordering::Relaxed),
             WM_NCCREATE => NCCREATE_ANSWER.load(Ordering::Relaxed),
             WM_CREATE => CREATE_ANSWER.load(Ordering::Relaxed),
             base_nt::session::WM_QUERYENDSESSION
@@ -415,6 +436,10 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (SET_HOOK, "NtUserSetWindowsHookEx"),
         (ASYNC_STATE, "NtUserGetAsyncKeyState"),
         (RAW_DATA, "NtUserGetRawInputData"),
+        (SET_WINDOW_RGN, "NtUserSetWindowRgn"),
+        (POWER, "NtPowerInformation"),
+        (CLOSE, "NtClose"),
+        (EXECUTION, "NtSetThreadExecutionState"),
         (REGISTER, "NtUserRegisterClassExWOW"),
         (CREATE, "NtUserCreateWindowEx"),
         (RETURN, "NtCallbackReturn"),
@@ -444,6 +469,9 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (END_PAINT, "NtUserEndPaint"),
         (DEVICE_CAPS, "NtGdiGetDeviceCaps"),
         (PEEK, "NtUserPeekMessage"),
+        (GET_MESSAGE, "NtUserGetMessage"),
+        (SET_TIMER, "NtUserSetTimer"),
+        (SET_SCROLL_INFO, "NtUserSetScrollInfo"),
         (SET_LONG, "NtUserSetWindowLong"),
         (SET_LONG_PTR, "NtUserSetWindowLongPtr"),
         (GET_PLACEMENT, "NtUserGetWindowPlacement"),
@@ -559,6 +587,7 @@ struct Probe {
     show_stub: u64,
     redraw_stub: u64,
     set_pos_stub: u64,
+    peek_stub: u64,
     destroy_stub: u64,
     /// EnableWindow（ADR 0290）：发 WM_CANCELMODE、WM_ENABLE，要能开回调
     enable_stub: u64,
@@ -571,9 +600,13 @@ struct Probe {
 
 impl Probe {
     fn new() -> Probe {
+        Self::with_class_style(0)
+    }
+
+    fn with_class_style(style: u32) -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY, ENABLE, ENUM_MONITORS]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY, ENABLE, ENUM_MONITORS, PEEK]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -591,6 +624,7 @@ impl Probe {
             show_stub,
             redraw_stub,
             set_pos_stub,
+            peek_stub: stubs[9],
             destroy_stub,
             enable_stub,
             monitors_stub,
@@ -601,6 +635,7 @@ impl Probe {
         // 文档「WNDCLASSEXW」：cbSize 80、窗口过程、实例
         let mut wc = [0u8; 80];
         wc[0..4].copy_from_slice(&80u32.to_le_bytes());
+        wc[4..8].copy_from_slice(&style.to_le_bytes());
         wc[8..16].copy_from_slice(&PROCEDURE.to_le_bytes());
         wc[24..32].copy_from_slice(&SELF.to_le_bytes());
         let atom = probe.ask(REGISTER, &[wc.as_ptr() as u64, probe.class.at(), 0, 0, 0, 0, 0]);
@@ -631,6 +666,10 @@ impl Probe {
 
     /// 从 Windows 那一侧建窗口：样式、x、y、宽、高、父窗口、类名
     fn create(&self, style: u64, place: [i32; 4], parent: u64) -> u32 {
+        self.create_ex(0, style, place, parent)
+    }
+
+    fn create_ex(&self, ex_style: u64, style: u64, place: [i32; 4], parent: u64) -> u32 {
         COUNT.store(0, Ordering::Relaxed);
         let title = text("Keainie");
         let _in = self.nt.enter();
@@ -659,7 +698,25 @@ impl Probe {
         let [x, y, cx, cy] = place.map(|v| v as u32 as u64);
         let (class, class_chars) = (self.class.at(), self.class.chars_at());
         let hwnd = thread.windows(|| {
-            create(0, class, 0, title.at(), style, x, y, cx, cy, parent, 0, SELF, PARAMS, 0, SELF, class_chars, 0)
+            create(
+                ex_style,
+                class,
+                0,
+                title.at(),
+                style,
+                x,
+                y,
+                cx,
+                cy,
+                parent,
+                0,
+                SELF,
+                PARAMS,
+                0,
+                SELF,
+                class_chars,
+                0,
+            )
         });
         hwnd as u32
     }
@@ -692,6 +749,39 @@ impl Probe {
         let call: Call = unsafe { std::mem::transmute(self.set_pos_stub) };
         let [x, y, cx, cy] = [x, y, cx, cy].map(|v| v as u32 as u64);
         thread.windows(|| call(u64::from(hwnd), after, x, y, cx, cy, u64::from(flags))) as u32
+    }
+
+    /// PeekMessageW 不拿走消息，先办完等这条线程取消息时才做的事。
+    fn peek(&self) -> Result<(), &'static str> {
+        COUNT.store(0, Ordering::Relaxed);
+        // 安全：同 stage_macfeel_broadcasts_and_media，入口是测试的 NtUserPeekMessage。
+        let peek: extern "win64" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(self.peek_stub) };
+        let _in = self.nt.enter();
+        let thread = Thread::new(&self.process).map_err(|_| "没有取消息的线程")?;
+        let mut msg = [0u64; 6];
+        thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 0));
+        Ok(())
+    }
+
+    fn blacken_child(&self, kid: u32, width: u64, height: u64) -> Result<(), &'static str> {
+        const DCX_WINDOW: u64 = 1;
+        const PATCOPY: u64 = 0x00F0_0021;
+        let brush = wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).ok_or("没有画刷")?;
+        let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, brush);
+        let hdc = u64::from(self.ask(GET_DC, &[kid.into(), 0, DCX_WINDOW]));
+        self.ask(SELECT_BRUSH, &[hdc, black.into()]);
+        assert_eq!(self.ask(PAT_BLT, &[hdc, 0, 0, width, height, PATCOPY]), 1);
+        self.ask(RELEASE_DC, &[kid.into(), hdc]);
+        Ok(())
+    }
+
+    /// 走一次 BeginPaint、EndPaint，留下这次收到的边框、背景消息。
+    fn paint_once(&self, begin: u64, h: u32) -> [i32; 4] {
+        // 文档 PAINTSTRUCT：64 位 HDC 和 fErase 后面是 rcPaint。
+        let mut ps = [0i32; 18];
+        assert_ne!(self.call(begin, [h.into(), ps.as_mut_ptr() as u64, 0, 0]), 0);
+        assert_eq!(self.ask(END_PAINT, &[h.into(), ps.as_ptr() as u64]), 1);
+        [ps[3], ps[4], ps[5], ps[6]]
     }
 
     /// 窗口过程看到的：消息、wParam、lParam（WINDOWPOS 的记标志）
@@ -763,7 +853,7 @@ impl Probe {
         let thread = Thread::new(&self.process).unwrap();
         type Call = extern "win64" fn(u64, u64, u64, u64, u64) -> u64;
         // 安全：入口是和 ntdll.dll 一样的那段
-        let peek: Call = unsafe { std::mem::transmute(stubs(&[PEEK])[0]) };
+        let peek: Call = unsafe { std::mem::transmute(self.peek_stub) };
         let mut msg = [0u64; 6];
         while !session.is_finished() {
             // PM_REMOVE
@@ -779,11 +869,15 @@ impl Probe {
 }
 
 fn reset_answers() {
+    CHANGE_PARAMS.store(0, Ordering::Relaxed);
+    CREATE_PARAMS.store(0, Ordering::Relaxed);
+    NCCALCSIZE_ANSWER.store(0, Ordering::Relaxed);
     NCCREATE_ANSWER.store(0, Ordering::Relaxed);
     CREATE_ANSWER.store(0, Ordering::Relaxed);
     QUERY_ANSWER.store(0, Ordering::Relaxed);
     QUERY_WINDOW.store(0, Ordering::Relaxed);
     KEEPS_ACTIVATE.store(0, Ordering::Relaxed);
+    FULL_CLIENT.store(0, Ordering::Relaxed);
 }
 
 fn read_text(slots: &[AtomicU32]) -> String {
@@ -805,6 +899,7 @@ fn a_window_is_created_after_four_messages() {
 
     let cs: Vec<u64> = CREATE_SEEN.iter().map(|s| s.load(Ordering::Relaxed)).collect();
     assert_eq!(cs[0], PARAMS, "lpCreateParams");
+    assert_eq!(CREATE_PARAMS.load(Ordering::Relaxed), PARAMS);
     assert_eq!(cs[1], SELF, "hInstance");
     assert_eq!((cs[2], cs[3]), (0, 0), "hMenu、hwndParent");
     assert_eq!(cs[4], 240 | 320 << 32, "cy、cx");
@@ -844,6 +939,19 @@ fn a_window_knows_its_thread_and_process() {
     assert_eq!(probe.owner(hwnd, false), (thread, None));
     assert_eq!(probe.owner(hwnd ^ 0x1_0000, true), (0, Some(UNTOUCHED)));
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// ADR 0230 的回调带回 CREATESTRUCT。核对复用参数前后都把改过的字段交给下一次回调。
+#[test]
+fn create_repackages_a_changed_parameter() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    CHANGE_PARAMS.store(PARAMS + 1, Ordering::Relaxed);
+    assert_ne!(probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0), 0);
+    assert_eq!(CREATE_SEEN[0].load(Ordering::Relaxed), PARAMS);
+    assert_eq!(CREATE_PARAMS.load(Ordering::Relaxed), PARAMS + 1);
+    reset_answers();
 }
 
 /// 文档「WM_NCCREATE」：答 FALSE 就不建了，CreateWindowEx 答 NULL
@@ -890,6 +998,57 @@ fn a_child_window_sits_in_its_parent() {
     let code = u64::from(wine::CALL_HWND_PARAM_CLIENT_TO_SCREEN);
     assert_eq!(probe.ask(HWND_PARAM, &[u64::from(child), point.as_mut_ptr() as u64, code]), 1);
     assert_eq!(point, [123, 147]);
+}
+
+/// Shape/mirror 的客户原点、微软 MapWindowPoints 的两点矩形、edit/comboitem 的编辑子窗。
+#[test]
+fn mirrored_points_and_child_rectangles() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let parent = probe.create_ex(WS_EX_LAYOUTRTL.into(), WS_POPUP.into(), [350, 100, 200, 100], 0);
+    let screen = |hwnd: u32, point: &mut [i32; 2]| {
+        probe.ask(HWND_PARAM, &[hwnd.into(), point.as_mut_ptr() as u64, wine::CALL_HWND_PARAM_CLIENT_TO_SCREEN.into()])
+    };
+    let map = |from: u32, to: u32, pts: &mut [[i32; 2]]| {
+        let params = [to as u64, pts.as_mut_ptr() as u64, pts.len() as u64];
+        probe.ask(HWND_PARAM, &[from.into(), params.as_ptr() as u64, wine::CALL_HWND_PARAM_MAP_WINDOW_POINTS.into()])
+    };
+    let mut zero = [0, 0];
+    assert_eq!(screen(parent, &mut zero), 1);
+    assert_eq!(zero, [550, 100]);
+    let mut points = [[3, 2], [180, 9], [-5, -6]];
+    let original = points;
+    assert_eq!(map(parent, 0, &mut points), (100 << 16) | u32::from(-550i16 as u16));
+    assert_eq!(points, [[547, 102], [370, 109], [555, 94]]);
+    map(DESKTOP, parent, &mut points);
+    assert_eq!(points, original);
+    let child = probe.create(WS_CHILD.into(), [3, 3, 177, 18], parent.into());
+    let rect = || probe.rect(child, wine::CALL_HWND_PARAM_GET_WINDOW_RECT).ok_or("取子窗位置");
+    assert_eq!(rect()?, [370, 103, 547, 121]);
+    let mut inherited = [0, 0];
+    assert_eq!(screen(child, &mut inherited), 1);
+    assert_eq!(inherited, [547, 103]);
+    let mut corners = [[370, 103], [547, 121]];
+    map(0, parent, &mut corners);
+    assert_eq!(corners, [[3, 3], [180, 21]]);
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    assert_eq!(probe.set_pos(child, 0, 7, 4, 60, 12, flags), 1);
+    assert_eq!(rect()?, [483, 104, 543, 116]);
+    assert_eq!(probe.set_pos(parent, 0, 350, 100, 240, 100, flags), 1);
+    assert_eq!(rect()?, [523, 104, 583, 116]);
+    let other = probe.create_ex(WS_EX_LAYOUTRTL.into(), WS_POPUP.into(), [100, 80, 200, 100], 0);
+    let mut two = [[20, 1], [5, 7]];
+    map(parent, other, &mut two);
+    assert_eq!(two, [[-270, 21], [-285, 27]]);
+    // Extended Window Styles 的 WS_EX_NOINHERITLAYOUT。父仍从右摆孩子，孩子自己的零点在左边。
+    let plain = probe.create_ex((WS_EX_LAYOUTRTL | 0x0010_0000).into(), WS_POPUP.into(), [350, 100, 200, 100], 0);
+    let kid = probe.create(WS_CHILD.into(), [3, 3, 177, 18], plain.into());
+    let mut left = [0, 0];
+    assert_eq!(screen(kid, &mut left), 1);
+    assert_eq!(left, [370, 103]);
+    Ok(())
 }
 
 /// 父窗口给的是桌面（GetDesktopWindow）：弹窗、普通窗口没有主人，子窗口是桌面的孩子，位置都从屏幕左上角算
@@ -1291,6 +1450,27 @@ fn set_window_pos_resizes() {
     assert_eq!(probe.last_error(), 1400);
 }
 
+/// 真机 Window/resize、Window/resize_detail。用 Mac 内容区进队列，走窗口过程，读回客户区。
+#[test]
+fn first_hour_frame_reaches_window() -> Result<(), &'static str> {
+    use base_nt::metrics::Rect;
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let h = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [h.into(), 1, 0, 0]);
+    for (width, height) in [(384, 261), (304, 201)] {
+        let frame = Rect { left: 108, top: 131, right: 108 + width, bottom: 131 + height };
+        probe.calls.queue_native_frame(h, frame.scaled(2));
+        probe.peek()?;
+        let messages = probe.messages();
+        assert!(messages.contains(&(WM_SIZE, 0, (width | height << 16) as u64)), "{messages:?}");
+        assert_eq!(probe.rect(h, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some([0, 0, width, height]));
+    }
+    Ok(())
+}
+
 /// 画好了的窗口只是挪了地方，画面跟着走，什么也不用重画（文档「SetWindowPos」；真 Windows 2025 的 `MovePaint/clean_plain_near`、
 /// `MoveKid/clean_plain_near`、`clean_plain_grow`、`clean_plain_move_nocopy`，tools/nt-answers/movepaint.c）：顶层窗口里的控件还在；
 /// 子窗口的画面搬到新的地方，原来那里露出父窗口；变大的只画多出来的；带 SWP_NOCOPYBITS 的整个重画
@@ -1361,6 +1541,295 @@ fn a_moved_window_keeps_its_picture() {
     assert_eq!(owed(top), client());
 }
 
+/// 真机 MovePaint/clean_calc100_taller 和 clean_calc300_shrink_move。前者 b.nc 的区域减过
+/// GetWindowRect，左上角是 (-130,-100)。后者 a 左上角露不出来，b 露出 57×47。
+#[test]
+fn redraw_answer_anchors_children_at_the_old_frame() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let begin = *stubs(&[BEGIN_PAINT]).first().ok_or("没有 BeginPaint 入口")?;
+    let owed = |hwnd: u32| {
+        let mut rect = [0i32; 4];
+        let some = probe.ask(UPDATE_RECT, &[u64::from(hwnd), rect.as_mut_ptr() as u64, 0]) != 0;
+        some.then_some(rect)
+    };
+    for (answer, [x, y, cx, cy], first, last) in [
+        (0, [200, 150, 200, 190], None, [0, 54, 64, 80]),
+        (0x200, [200, 150, 240, 160], None, [0, 0, 100, 57]),
+        (0x100, [200, 150, 200, 190], None, [0, 0, 67, 80]),
+        (0x300, [230, 170, 160, 130], Some([22, 12, 58, 38]), [0, 0, 57, 47]),
+    ] {
+        let top = probe.create(u64::from(WS_POPUP | WS_DLGFRAME), [200, 150, 200, 160], 0);
+        let a = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_BORDER), [10, 10, 60, 40], top.into());
+        let b = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [130, 100, 100, 80], top.into());
+        probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+        for h in [top, a, b] {
+            probe.paint_once(begin, h);
+            assert_eq!(owed(h), None);
+        }
+        // 在 a 左上角画一小块。只改子窗坐标、不搬像素会读到白色。
+        probe.blacken_child(a, 3, 3)?;
+        let position = || probe.rect(b, wine::CALL_HWND_PARAM_GET_WINDOW_RECT);
+        assert_eq!(position(), Some([333, 253, 433, 333]));
+        NCCALCSIZE_ANSWER.store(answer, Ordering::Relaxed);
+        assert_eq!(probe.set_pos(top, 0, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE), 1);
+        NCCALCSIZE_ANSWER.store(0, Ordering::Relaxed);
+        let expected = if answer == 0 { [333, 253, 433, 333] } else { [330, 250, 430, 330] };
+        assert_eq!(position(), Some(expected));
+        // 真机卷的 paint[...] 是客户区。GetUpdateRect 还算没画的边框。
+        if let Some(rect) = first {
+            assert_eq!(probe.paint_once(begin, a), rect);
+        } else {
+            assert_eq!(owed(a), None);
+        }
+        assert_eq!(probe.paint_once(begin, b), last);
+        if first.is_none() {
+            let dc = probe.ask(GET_DC, &[a.into(), 0, 0]);
+            assert_eq!(probe.ask(GET_PIXEL, &[dc.into(), 0, 0]), 0);
+            probe.ask(RELEASE_DC, &[a.into(), dc.into()]);
+        }
+        assert_eq!(probe.call(probe.destroy_stub, [top.into(), 0, 0, 0]), 1);
+    }
+    Ok(())
+}
+
+/// 真机 movepaint.c 的 MovePaint/fresh_{plain,clip}_none、MoveKid{,Clip}/fresh_plain_none。
+/// 两种显示次序都留着客户区的 WM_PAINT，只有裁掉子窗的父窗让孩子提前画边框、擦背景。
+#[test]
+fn first_show_pays_clipped_children_before_paint() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let begin = *stubs(&[BEGIN_PAINT]).first().ok_or("没有 BeginPaint 入口")?;
+    for (nested, clips) in [(false, false), (true, false), (false, true), (true, true)] {
+        let style = WS_POPUP | if clips { WS_CLIPCHILDREN } else { 0 };
+        let parent = probe.create(style.into(), [0, 0, 640, 480], 0);
+        let show = |h: u32| probe.call(probe.show_stub, [h.into(), SW_SHOWNA.into(), 0, 0]);
+        if nested {
+            show(parent);
+        }
+        let style = WS_CHILD | WS_DLGFRAME | if nested { 0 } else { WS_VISIBLE };
+        let kid = probe.create(style.into(), [200, 150, 200, 160], parent.into());
+        let inner = probe.create((WS_CHILD | WS_VISIBLE | WS_BORDER).into(), [10, 10, 60, 40], kid.into());
+        let hidden = probe.create(WS_CHILD.into(), [40, 50, 80, 80], parent.into());
+        let edges = |h| {
+            probe
+                .messages_to()
+                .into_iter()
+                .filter(|&(w, m, _, _)| w == h && matches!(m, WM_NCPAINT | WM_ERASEBKGND))
+                .map(|(_, m, _, _)| m)
+                .collect::<Vec<_>>()
+        };
+        show(if nested { kid } else { parent });
+        let pair = [WM_NCPAINT, WM_ERASEBKGND];
+        assert_eq!(edges(kid), if clips { &pair[..] } else { &[] }, "单独显示 {nested}，裁子窗 {clips}");
+        assert!(edges(inner).is_empty() && edges(hidden).is_empty());
+        for (h, rect) in [(kid, [0, 0, 194, 154]), (inner, [0, 0, 58, 38])] {
+            let mut update = [0i32; 4];
+            assert_ne!(probe.ask(UPDATE_RECT, &[h.into(), update.as_mut_ptr() as u64, 0]), 0);
+            assert_eq!(update, rect);
+            probe.paint_once(begin, h);
+            assert_eq!(edges(h), if clips && h == kid { &[] } else { &pair[..] });
+        }
+    }
+    Ok(())
+}
+
+/// 真机 reshape.c 的 Order/{,g,p,gp}_5：中层推迟擦背景后，重新算内层的边框。
+/// 外层裁孩子才当场画中层，中层也裁孩子才接着画内层。同一条边框消息不能取消息时再发。
+#[test]
+fn reframing_after_deferred_parent_move() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let begin = *stubs(&[BEGIN_PAINT]).first().ok_or("没有 BeginPaint 入口")?;
+    let child = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE;
+    let edges = || {
+        probe
+            .messages_to()
+            .into_iter()
+            .filter(|&(_, m, ..)| matches!(m, WM_NCPAINT | WM_ERASEBKGND))
+            .map(|(w, m, wp, _)| (w, m, m == WM_NCPAINT && wp == 1))
+            .collect::<Vec<_>>()
+    };
+    let pair = |w| [(w, WM_NCPAINT, true), (w, WM_ERASEBKGND, false)];
+    for outer in [0, WS_CLIPCHILDREN] {
+        for inner in [0, WS_CLIPCHILDREN] {
+            let g = probe.create((WS_POPUP | outer).into(), [20, 20, 400, 300], 0);
+            let p = probe.create((child | inner).into(), [10, 10, 380, 280], g.into());
+            let c = probe.create((child | WS_BORDER).into(), [10, 10, 360, 260], p.into());
+            probe.call(probe.show_stub, [g.into(), SW_SHOWNA.into(), 0, 0]);
+            for h in [g, p, c] {
+                probe.paint_once(begin, h);
+            }
+            assert_eq!(probe.set_pos(p, 0, 20, 20, 0, 0, flags | SWP_NOCOPYBITS | SWP_DEFERERASE), 1);
+            assert!(edges().is_empty());
+            assert_eq!(probe.set_pos(c, 0, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_FRAMECHANGED), 1);
+            let mut now = Vec::new();
+            if outer != 0 {
+                now.extend(pair(p));
+                if inner != 0 {
+                    now.extend(pair(c));
+                }
+            }
+            assert_eq!(edges(), now, "外层 {outer}，中层 {inner}");
+            probe.paint_once(begin, g);
+            for h in [p, c] {
+                probe.paint_once(begin, h);
+                let expected = pair(h);
+                assert_eq!(edges(), if now.contains(&expected[0]) { &[] } else { &expected[..] });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 真机 Shape/grow：挪动并放大后，原来在右下角的那块有一部分落进新窗口的孔里，不欠画。
+#[test]
+fn shaped_window_grows_over_its_old_location() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let top = probe.create(WS_POPUP.into(), [100, 100, 200, 150], 0);
+    probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+    let [begin, set] = *stubs(&[BEGIN_PAINT, SET_WINDOW_RGN]).first_chunk().ok_or("没有入口")?;
+    let a = probe.ask(RECT_RGN, &[(-20i32) as u64, (-20i32) as u64, 50, 50]).into();
+    let b = probe.ask(RECT_RGN, &[150, 100, 400, 300]).into();
+    assert_eq!(probe.ask(COMBINE_RGN, &[a, a, b, 2]), 3);
+    probe.ask(DELETE_OBJECT, &[b]);
+    assert_eq!(probe.call(set, [top.into(), a, 1, 0]), 1);
+    probe.paint_once(begin, top);
+    assert_eq!(probe.set_pos(top, 0, 120, 110, 260, 180, SWP_NOZORDER | SWP_NOACTIVATE), 1);
+    let mut owed = [0i32; 4];
+    assert_ne!(probe.ask(UPDATE_RECT, &[top.into(), owed.as_mut_ptr() as u64, 0]), 0);
+    assert_eq!(owed, [150, 100, 260, 180]);
+    Ok(())
+}
+
+/// 真机 Shape/kid_order：两次换序都在 46 和 47 之间擦父窗。两次中间不取 WM_PAINT。
+#[test]
+fn shaped_siblings_erase_the_parent_on_each_restack() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let top = probe.create(WS_POPUP.into(), [100, 100, 200, 150], 0);
+    let style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
+    let kid = probe.create((style | WS_BORDER).into(), [45, 35, 80, 60], top.into());
+    let other = probe.create(style.into(), [90, 60, 80, 60], top.into());
+    let [begin, set] = *stubs(&[BEGIN_PAINT, SET_WINDOW_RGN]).first_chunk().ok_or("没有入口")?;
+    let a = probe.ask(RECT_RGN, &[0, 0, 20, 60]).into();
+    let b = probe.ask(RECT_RGN, &[60, 0, 80, 60]).into();
+    assert_eq!(probe.ask(COMBINE_RGN, &[a, a, b, 2]), 3);
+    probe.ask(DELETE_OBJECT, &[b]);
+    assert_eq!(probe.call(set, [kid.into(), a, 1, 0]), 1);
+    probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+    for h in [top, kid, other] {
+        probe.paint_once(begin, h);
+    }
+    let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
+    for (h, after) in [(kid, other), (other, kid)] {
+        assert_eq!(probe.set_pos(h, after.into(), 0, 0, 0, 0, flags), 1);
+        let seen: Vec<_> = probe.messages_to().into_iter().map(|(w, m, ..)| (w, m)).collect();
+        assert_eq!(seen, [(h, WM_WINDOWPOSCHANGING), (top, WM_ERASEBKGND), (h, WM_WINDOWPOSCHANGED)]);
+    }
+    for (h, expected) in [(kid, [59, 24, 78, 58]), (other, [15, 0, 35, 35])] {
+        let mut owed = [0i32; 4];
+        assert_ne!(probe.ask(UPDATE_RECT, &[h.into(), owed.as_mut_ptr() as u64, 0]), 0);
+        assert_eq!(owed, expected);
+    }
+    Ok(())
+}
+
+/// 真机 movepaint.c 的 clean_plain_partly_off、clean_plain_partly_off_back。
+/// 左边移出 60，客户区少 57，回来以后子窗也只欠新露出的 46 列。
+#[test]
+fn a_moved_window_repaints_the_strip_outside_the_desktop() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let top = probe.create((WS_POPUP | WS_DLGFRAME).into(), [200, 150, 200, 160], 0);
+    let kid = probe.create((WS_CHILD | WS_VISIBLE | WS_BORDER).into(), [10, 10, 60, 40], top.into());
+    probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+    // 真机题的 clean 先取完消息，子窗首次显示欠的边框也已画完。
+    let begin = *stubs(&[BEGIN_PAINT]).first().ok_or("没有 BeginPaint 入口")?;
+    for h in [top, kid] {
+        probe.paint_once(begin, h);
+    }
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE;
+    let edge = base_host::display::screen().all.left;
+    assert_eq!(probe.set_pos(top, 0, edge.saturating_sub(60), 150, 0, 0, flags), 1);
+    for h in [top, kid] {
+        let dc = probe.ask(GET_DC, &[h.into(), 0, 0]);
+        assert_eq!(probe.ask(GET_PIXEL, &[dc.into(), 1, 1]), u32::MAX);
+        probe.ask(RELEASE_DC, &[h.into(), dc.into()]);
+    }
+    assert_eq!(probe.set_pos(top, 0, 200, 150, 0, 0, flags), 1);
+    for (h, expected) in [(top, [0, 0, 57, 154]), (kid, [0, 0, 46, 38])] {
+        let mut owed = [0i32; 4];
+        assert_ne!(probe.ask(UPDATE_RECT, &[h.into(), owed.as_mut_ptr() as u64, 0]), 0);
+        assert_eq!(owed, expected);
+    }
+    // MovePaint/kid_plain_partly_off_back：子窗本来就欠整个客户区，再露出
+    // 同样的 46 列，BeginPaint 收到的 WM_NCPAINT 是 1，不是那一条的区域句柄。
+    for h in [top, kid] {
+        probe.paint_once(begin, h);
+    }
+    assert_eq!(probe.ask(INVALIDATE, &[kid.into(), 0, 1]), 1);
+    assert_eq!(probe.set_pos(top, 0, edge.saturating_sub(60), 150, 0, 0, flags), 1);
+    assert_eq!(probe.set_pos(top, 0, 200, 150, 0, 0, flags), 1);
+    probe.paint_once(begin, kid);
+    let border = probe.messages().into_iter().find(|m| m.0 == WM_NCPAINT);
+    assert_eq!(border.map(|m| m.1), Some(1));
+    Ok(())
+}
+
+/// 真 Windows 2025 的 Restyle/nocaption_pump、shift、frame 和 popup_pump。
+/// 去掉标题栏后只取消息或平移，留下粗边框的仍用旧客户区。改成无边框弹窗的取消息时就用满整窗。
+#[test]
+fn removing_the_caption_with_and_without_a_sizing_border() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let set_long = stubs(&[SET_LONG])[0];
+    let framed = WS_OVERLAPPEDWINDOW as u32 & !WS_SYSMENU;
+    let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE;
+    for (style, shift, width, height) in
+        [(WS_POPUP, false, 420, 330), (framed & !WS_CAPTION, false, 404, 291), (framed & !WS_CAPTION, true, 404, 291)]
+    {
+        let h = probe.create(framed.into(), [100, 80, 420, 330], 0);
+        probe.call(probe.show_stub, [h.into(), SW_SHOWNA.into(), 0, 0]);
+        let client = || probe.rect(h, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
+        probe.call(set_long, [h.into(), base_nt::long::GWL_STYLE as u32 as u64, (style | WS_VISIBLE).into(), 0]);
+        assert_eq!(client(), Some([0, 0, 404, 291]));
+        if shift {
+            assert_eq!(probe.set_pos(h, 0, 160, 110, 0, 0, flags), 1);
+        }
+        probe.peek()?;
+        assert_eq!(client(), Some([0, 0, width, height]), "样式 {style:x}，平移 {shift}");
+        if style & WS_THICKFRAME != 0 {
+            assert_eq!(probe.set_pos(h, 0, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_FRAMECHANGED), 1);
+            assert_eq!(client(), Some([0, 0, 406, 316]));
+        }
+        probe.call(probe.destroy_stub, [h.into(), 0, 0, 0]);
+    }
+    Ok(())
+}
+
 /// 显示着的顶层窗口改了样式（无边框全屏就是这样切的）：Mac 画的边框、标题栏那几圈归了客户区，画好的内容留在客户区原来的地方，不跟着
 /// 错位（真 Windows 2025 的 `Restyle/*`，tools/nt-answers/repaint.c）；改完先画一笔再摆的也是
 #[test]
@@ -1408,30 +1877,21 @@ fn a_restyled_window_keeps_its_picture() {
     }
 }
 
-/// DefWindowProc 的 WM_NCPAINT 只画边框里、wParam 那个区域里头的：改了样式还没重算边框的、程序让客户区铺满整个窗口的，客户区不碰
+/// 只换样式还没重算，默认过程不碰旧客户区。按默认样式重算后只画给的区域。
 /// （真 Windows 2025 的 `Clip/*`、`Keep/kid_caption_3`，tools/nt-answers/ncclip.c）
 #[test]
-fn the_border_stays_out_of_the_client_area() {
+fn the_border_stays_out_of_the_client_area() -> Result<(), &'static str> {
     use base_nt::window::*;
-    const PATCOPY: u64 = 0x00F0_0021;
     const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
     const BLACK: Option<u32> = Some(0);
     let _serial = one_at_a_time();
     reset_answers();
     let probe = Probe::new();
-    probe.calls.place_gdi().unwrap();
+    probe.calls.place_gdi().map_err(|_| "没有 GDI")?;
     let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
-    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
     let top = probe.create(u64::from(WS_POPUP), [100, 100, 300, 200], 0);
     let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [20, 20, 200, 120], u64::from(top));
     probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
-    let blacken = || {
-        const DCX_WINDOW: u64 = 1;
-        let hdc = u64::from(probe.ask(GET_DC, &[u64::from(kid), 0, DCX_WINDOW]));
-        probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
-        assert_eq!(probe.ask(PAT_BLT, &[hdc, 0, 0, 200, 120, PATCOPY]), 1);
-        probe.ask(RELEASE_DC, &[u64::from(kid), hdc]);
-    };
     let border = |region: u32| {
         let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
         probe.ask(MESSAGE, &[u64::from(kid), u64::from(WM_NCPAINT), u64::from(region), 0, 0, kind, 0]);
@@ -1441,7 +1901,7 @@ fn the_border_stays_out_of_the_client_area() {
         [(20, 80), (120, 20), (219, 80), (120, 139), (120, 30), (120, 80)]
             .map(|(x, y)| probe.calls.canvas_color(top, x, y) == BLACK)
     };
-    blacken();
+    probe.blacken_child(kid, 200, 120)?;
     probe.call(
         set_long,
         [u64::from(kid), base_nt::long::GWL_STYLE as u32 as u64, u64::from(WS_CHILD | WS_VISIBLE | WS_CAPTION), 0],
@@ -1449,14 +1909,256 @@ fn the_border_stays_out_of_the_client_area() {
     border(1);
     assert_eq!(colors(), [true; 6], "客户区还是整个窗口");
     assert_eq!(probe.set_pos(kid, 0, 0, 0, 0, 0, STILL | SWP_FRAMECHANGED), 1);
-    blacken();
+    probe.blacken_child(kid, 200, 120)?;
     border(1);
     assert_eq!(colors(), [false, false, false, false, false, true]);
-    blacken();
+    probe.blacken_child(kid, 200, 120)?;
     let left = probe.ask(RECT_RGN, &[120, 120, 130, 240]);
     border(left);
     assert_eq!(colors(), [false, true, true, true, true, true], "只画给的那块");
     probe.ask(DELETE_OBJECT, &[u64::from(left)]);
+    Ok(())
+}
+
+/// 真机 Clip/bare_bars_all、bare_bars_two、bare_borderbar_corner 和 bare_caption_all。
+/// 整窗客户区仍画交角、细边和标题栏。平移保留原答，下一回按默认重算后两条都要画。
+#[test]
+fn nonclient_over_full_client() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE;
+    let _serial = one_at_a_time();
+    for (style, expected) in [
+        (WS_VSCROLL | WS_HSCROLL, [false, false, false, true, false, false]),
+        (WS_VSCROLL | WS_BORDER, [true, false, false, false, false, false]),
+        (WS_CAPTION, [true, false, false, false, false, true]),
+        (WS_THICKFRAME, [false; 6]),
+    ] {
+        reset_answers();
+        let probe = Probe::new();
+        probe.calls.place_gdi().map_err(|_| "没有 GDI")?;
+        let top = probe.create(WS_POPUP.into(), [100, 100, 300, 200], 0);
+        let kid = probe.create((WS_CHILD | WS_VISIBLE | style).into(), [20, 20, 180, 140], top.into());
+        probe.call(probe.show_stub, [top.into(), SW_SHOWNORMAL.into(), 0, 0]);
+        let reframe = || probe.set_pos(kid, 0, 0, 0, 0, 0, STILL | SWP_NOMOVE | SWP_FRAMECHANGED);
+        FULL_CLIENT.store(kid, Ordering::Relaxed);
+        assert_eq!(reframe(), 1);
+        FULL_CLIENT.store(0, Ordering::Relaxed);
+        assert_eq!(probe.set_pos(kid, 0, 30, 25, 0, 0, STILL), 1);
+        let paint = |region: u32| -> Result<_, &'static str> {
+            probe.blacken_child(kid, 180, 140)?;
+            let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
+            probe.ask(MESSAGE, &[kid.into(), WM_NCPAINT.into(), region.into(), 0, 0, kind, 0]);
+            Ok([(0, 70), (170, 70), (90, 130), (170, 130), (90, 70), (80, 10)]
+                .map(|(x, y)| probe.calls.canvas_color(top, x + 30, y + 25) != Some(0)))
+        };
+        assert_eq!(paint(1)?, expected, "整窗 {style:x}");
+        let left = probe.ask(RECT_RGN, &[130, 125, 220, 175]);
+        assert_eq!(paint(left)?, [false, false, false, false, false, expected[5]], "左上 {style:x}");
+        probe.ask(DELETE_OBJECT, &[left.into()]);
+        assert_eq!(reframe(), 1);
+        if style == WS_VSCROLL | WS_HSCROLL {
+            assert_eq!(paint(1)?, [false, true, true, true, false, false]);
+        }
+    }
+    Ok(())
+}
+
+/// 真机 ncclip.c 的 `Clip/*_activate`。涂黑整个子窗，检查这次动了哪些地方。
+#[test]
+fn nonclient_redraw_on_activation() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    for (style, expected) in [
+        (WS_BORDER, [false; 5]),
+        (WS_DLGFRAME, [false; 5]),
+        (WS_THICKFRAME, [true, false, false, false, false]),
+        (WS_CAPTION, [true, false, false, false, false]),
+        (WS_VSCROLL | WS_HSCROLL, [false, true, true, true, false]),
+        (WS_VSCROLL | WS_BORDER, [true, true, false, true, false]),
+    ] {
+        reset_answers();
+        let probe = Probe::new();
+        probe.calls.place_gdi().map_err(|_| "没有 GDI")?;
+        let top = probe.create(u64::from(WS_POPUP), [100, 100, 300, 200], 0);
+        let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE | style), [20, 20, 180, 140], u64::from(top));
+        probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+        probe.blacken_child(kid, 180, 140)?;
+        // 同窗口过程里调 DefWindowProc，WM_GETICON 可以回到程序。
+        type Call = extern "win64" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
+        // 安全：MESSAGE_STUB 是本题登记的 NtUserMessageCall 入口。
+        let def: Call = unsafe { std::mem::transmute(MESSAGE_STUB.load(Ordering::Relaxed)) };
+        let activate = |active, l| -> Result<(), &'static str> {
+            let _in = probe.nt.enter();
+            let thread = Thread::new(&probe.process).map_err(|_| "没有窗口线程")?;
+            let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
+            assert_eq!(thread.windows(|| def(kid.into(), WM_NCACTIVATE.into(), active, l, 0, kind, 0)), 1);
+            Ok(())
+        };
+        // 左边框、竖条、横条、右下角和客户区。
+        let sample = || {
+            [(0, 70), (170, 70), (90, 130), (170, 130), (90, 70)]
+                .map(|(x, y)| probe.calls.canvas_color(top, x + 20, y + 20) != Some(0))
+        };
+        assert_eq!(sample(), [false; 5]);
+        activate(1, 0)?;
+        assert_eq!(sample(), expected, "样式 {style:x}");
+        // 文档「WM_NCACTIVATE」的 -1，含 wow64win 传来的零扩展值。
+        for quiet in [u64::MAX, u64::from(u32::MAX)] {
+            probe.blacken_child(kid, 180, 140)?;
+            activate(0, quiet)?;
+            assert_eq!(sample(), [false; 5], "取消激活但不重画，样式 {style:x}");
+            activate(1, 0)?;
+            assert_eq!(sample(), expected, "重新激活，样式 {style:x}");
+        }
+    }
+    Ok(())
+}
+
+/// 真机 Clip/bars_bar 的 1513 点是两头按钮之间的 17×89。另一条和交角也得保留。
+#[test]
+fn nonclient_redraw_when_the_thumb_moves() -> Result<(), &'static str> {
+    use base_nt::scroll::*;
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有 GDI")?;
+    let top = probe.create(u64::from(WS_POPUP), [100, 100, 300, 200], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_HSCROLL | WS_VSCROLL), [20, 20, 180, 140], top.into());
+    probe.call(probe.show_stub, [top.into(), SW_SHOWNORMAL.into(), 0, 0]);
+    let stub = *stubs(&[SET_SCROLL_INFO]).first().ok_or("没有滚动条入口")?;
+    let set = |bar: u32, pos, redraw| {
+        let info = [SCROLL_INFO_SIZE as u32, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS, 0, 100, 10, pos, 0];
+        assert_eq!(probe.call(stub, [kid.into(), bar.into(), info.as_ptr() as u64, redraw]), pos);
+    };
+    for bar in [SB_VERT, SB_HORZ] {
+        probe.blacken_child(kid, 180, 140)?;
+        set(bar, 40, 0);
+        let painted = |x, y| probe.calls.canvas_color(top, x + 20, y + 20) != Some(0);
+        assert!(!painted(170, 70) && !painted(90, 130));
+        set(bar, 70, 1);
+        for (x, y) in [(90, 70), (170, 130), (170, 16), (170, 106), (16, 130), (146, 130)] {
+            assert!(!painted(x, y), "条 {bar} 越界到 {x},{y}");
+        }
+        for y in 17..106 {
+            assert_eq!(painted(170, y), bar == SB_VERT, "竖条 {y}");
+        }
+        for x in 17..146 {
+            assert_eq!(painted(x, 130), bar == SB_HORZ, "横条 {x}");
+        }
+    }
+    Ok(())
+}
+
+/// 真机 repaint.c Mix/186、203：父窗裁掉孩子，前窗又裁兄弟。后窗没裁兄弟，
+/// 加宽时新露出的条带仍要让前窗先拿。Mix/187 连改两次，第一次欠的那块仍归它。
+#[test]
+fn moving_child_shares_new_damage_with_front_siblings() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().map_err(|_| "没有放好 GDI 表")?;
+    let begin = *stubs(&[BEGIN_PAINT]).first().ok_or("没有 BeginPaint 入口")?;
+    let style = WS_CHILD | WS_VISIBLE;
+    let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+    for (parent, front, behind, right) in [
+        (WS_CLIPCHILDREN, WS_CLIPSIBLINGS, true, 60),
+        (0, WS_CLIPSIBLINGS, true, 100),
+        (WS_CLIPCHILDREN, 0, true, 100),
+        (WS_CLIPCHILDREN, WS_CLIPSIBLINGS, false, 100),
+    ] {
+        let top = probe.create((WS_POPUP | parent).into(), [40, 40, 300, 200], 0);
+        let cover = probe.create((style | front).into(), [80, 20, 80, 80], top.into());
+        let kid = probe.create(style.into(), [20, 20, 40, 80], top.into());
+        probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+        if !behind {
+            assert_eq!(probe.set_pos(kid, HWND_TOP.into(), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE), 1);
+        }
+        for h in [top, cover, kid] {
+            probe.paint_once(begin, h);
+        }
+        assert_eq!(probe.set_pos(kid, 0, 20, 20, 100, 80, flags), 1);
+        if !behind {
+            // 先在最前面加宽，没取消息就放到最后再加宽。旧的 40..100 不得截掉。
+            assert_eq!(probe.set_pos(kid, HWND_BOTTOM.into(), 20, 20, 120, 80, SWP_NOACTIVATE), 1);
+        }
+        assert_eq!(probe.paint_once(begin, kid), [40, 0, right, 80]);
+    }
+    Ok(())
+}
+
+/// 真 Windows 2025 的 Order/{bottom,top}_only{,_clip,_open} 和 Window/zo_repaint_*：
+/// 三个兄弟只换次序。依次问父窗口和三个孩子，矩形用各自的客户区坐标。
+#[test]
+fn restacking_children_shares_the_changed_area() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    let none = [0; 4];
+    let overlap = [0, 0, 80, 80];
+    for (parent, siblings) in [(0, WS_CLIPSIBLINGS), (WS_CLIPCHILDREN, WS_CLIPSIBLINGS), (0, 0)] {
+        for bottom in [true, false] {
+            reset_answers();
+            let probe = Probe::new();
+            let top = probe.create(u64::from(WS_POPUP | parent), [40, 40, 400, 300], 0);
+            let [a, b, c] = [0, 1, 2].map(|i| {
+                probe.create(
+                    u64::from(WS_CHILD | WS_VISIBLE | siblings),
+                    [40 + i * 40, 40 + i * 20, 120, 100],
+                    u64::from(top),
+                )
+            });
+            probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+            let windows = [top, a, b, c];
+            for w in windows {
+                probe.ask(VALIDATE, &[u64::from(w), 0]);
+            }
+            let (child, after) = if bottom { (a, HWND_BOTTOM) } else { (c, HWND_TOP) };
+            let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+            assert_eq!(probe.set_pos(child, after.into(), 0, 0, 0, 0, flags), 1);
+            let owed = windows.map(|w| {
+                let mut rect = none;
+                probe.ask(UPDATE_RECT, &[u64::from(w), rect.as_mut_ptr() as u64, 0]);
+                rect
+            });
+            let expected = match (siblings, parent, bottom) {
+                (0, _, _) => [none; 4],
+                (_, WS_CLIPCHILDREN, true) => [none, none, overlap, none],
+                (_, WS_CLIPCHILDREN, false) => [none, none, none, overlap],
+                (_, _, true) => [[80, 60, 160, 140], [40, 20, 120, 100], overlap, [0, 0, 40, 60]],
+                (_, _, false) => [[120, 80, 200, 160], [80, 40, 120, 100], [40, 20, 120, 100], overlap],
+            };
+            assert_eq!(owed, expected, "父样式 {parent:x}，兄弟样式 {siblings:x}，放到底下 {bottom}");
+        }
+    }
+}
+
+/// 真 Windows 2025 的 repaint.c Mix/78、161、175：先欠重画，再藏起中层，
+/// 子孙没有旧更新区。同层的另一支还欠着，重新显示后从头画（Window/paint_hidden）。
+#[test]
+fn hiding_a_branch_drops_its_pending_paint() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let top = probe.create((WS_POPUP | WS_CLIPCHILDREN).into(), [20, 20, 480, 320], 0);
+    let style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
+    let mid = probe.create((style | WS_CLIPCHILDREN).into(), [10, 10, 200, 160], top.into());
+    let side = probe.create(style.into(), [250, 20, 100, 100], top.into());
+    let kid = probe.create((style | WS_BORDER).into(), [10, 10, 150, 120], mid.into());
+    let inner = probe.create(style.into(), [5, 5, 80, 60], kid.into());
+    let owed = |h: u32| probe.ask(UPDATE_RECT, &[h.into(), 0, 0]) != 0;
+    let branch = [mid, kid, inner];
+    probe.call(probe.show_stub, [top.into(), SW_SHOWNA.into(), 0, 0]);
+    for extra in [SWP_NOMOVE | SWP_NOSIZE, SWP_NOCOPYBITS, SWP_NOSIZE] {
+        assert_eq!(branch.map(owed), [true; 3]);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | extra;
+        assert_eq!(probe.set_pos(mid, 0, 25, 30, 190, 150, flags), 1);
+        assert_eq!(branch.map(owed), [false; 3]);
+        assert!(owed(side));
+        probe.call(probe.show_stub, [mid.into(), SW_SHOWNA.into(), 0, 0]);
+        assert_eq!(branch.map(owed), [true; 3]);
+    }
 }
 
 /// 带 WS_CLIPCHILDREN 的窗口整个重画，欠的是整个客户区，子窗口占的也在里头：WM_SIZE 里不重画地挪开子窗口，它让出来的那块照样
@@ -1597,6 +2299,49 @@ fn painting_lands_in_the_window_picture() {
     assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0), "要画的那块外面不动");
     assert_eq!(probe.ask(END_PAINT, &[u64::from(hwnd), ps.as_ptr() as u64]), 1);
     assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0, "EndPaint 放掉了 DC");
+}
+
+/// 微软「Private Display Device Contexts」「BeginPaint」：建类时给 CS_OWNDC，放回后仍用原画刷。
+/// 和 tools/nt-answers/owndc.c 一样，隔开两块重画，读回中间没涂的点，再验画完后能涂。
+#[test]
+fn private_dc_keeps_the_brush_across_paints() -> Result<(), &'static str> {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::with_class_style(CS_OWNDC);
+    probe.calls.place_gdi().map_err(|_| "建 GDI 表")?;
+    let hwnd = probe.create(WS_POPUP.into(), [100, 100, 96, 96], 0);
+    let w = u64::from(hwnd);
+    probe.call(probe.show_stub, [w, SW_SHOWNORMAL.into(), 0, 0]);
+    let h = probe.ask(GET_DC, &[w, 0, 0]);
+    assert_ne!(h, 0);
+    let black = wine::gdi_handle(
+        wine::FIRST_GDI_HANDLE + 4,
+        wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).ok_or("库存画刷")?,
+    );
+    const WHITENESS: u64 = 0x00ff_0062;
+    const PATCOPY: u64 = 0x00f0_0021;
+    let draw = |rop| probe.ask(PAT_BLT, &[h.into(), 0, 0, 96, 96, rop]);
+    assert_eq!(draw(WHITENESS), 1);
+    assert_ne!(probe.ask(SELECT_BRUSH, &[h.into(), black.into()]), 0);
+    assert_eq!(probe.ask(RELEASE_DC, &[w, h.into()]), 1);
+    assert_eq!(probe.ask(VALIDATE, &[w, 0]), 1);
+    for x in [2i32, 32] {
+        let part = [x, x, x + 10, x + 10];
+        assert_eq!(probe.ask(INVALIDATE, &[w, part.as_ptr() as u64, 1]), 1);
+    }
+    let mut ps = [0u8; 72];
+    assert_eq!(probe.call(stubs(&[BEGIN_PAINT])[0], [w, ps.as_mut_ptr() as u64, 0, 0]), h);
+    assert_eq!(draw(PATCOPY), 1);
+    assert_eq!(probe.ask(END_PAINT, &[w, ps.as_ptr() as u64]), 1);
+    let pixels = || [5, 20, 35].map(|x| probe.calls.canvas_color(hwnd, x, x));
+    assert_eq!(pixels(), [Some(0), Some(0xff_ffff), Some(0)]);
+    assert_eq!(probe.ask(GET_DC, &[w, 0, 0]), h);
+    assert_eq!(draw(PATCOPY), 1);
+    assert_eq!(pixels(), [Some(0); 3]);
+    assert_eq!(probe.call(probe.destroy_stub, [w, 0, 0, 0]), 1);
+    assert_eq!(draw(PATCOPY), 0);
+    Ok(())
 }
 
 /// 滚一块画面时画面不够大的：整窗 DC 伸到 Mac 画的边框上、窗口刚变大还没人画过，都不越界，拷得到的照拷（真 Windows 2025 的
@@ -3730,5 +4475,292 @@ fn stage_command_reaches_hook_hotkey_state_and_raw_input() -> Result<(), &'stati
             (0x101, 0xa2, 128)
         ]
     );
+    Ok(())
+}
+
+/// 微软 WM_POWERBROADCAST、WM_SETTINGCHANGE、WM_APPCOMMAND。台子代替 Mac 发事件，
+/// 窗口过程要在取消息的线程上接到，隐藏的顶层窗口也有，子窗口没有。
+#[test]
+fn stage_macfeel_broadcasts_and_media() -> Result<(), &'static str> {
+    use base_host::mac_input::MacInput;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let a = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    let b = probe.create(WS_OVERLAPPEDWINDOW, [200, 200, 320, 240], 0);
+    let child = probe.create(0x4000_0000, [5, 5, 130, 80], a.into());
+    assert!(a != 0 && b != 0 && child != 0);
+    probe.call(probe.show_stub, [a.into(), 1, 0, 0]);
+    COUNT.store(0, Ordering::Relaxed);
+    let calls = probe.calls.clone();
+    std::thread::Builder::new()
+        .spawn(move || {
+            for code in [4, 18, 7] {
+                calls.mac_input(MacInput::Power(code));
+            }
+            calls.mac_input(MacInput::Appearance);
+            calls.mac_input(MacInput::Media { vk: 0xb0, playing: false });
+            calls.mac_input(MacInput::Media { vk: 0xb3, playing: true });
+        })
+        .map_err(|_| "开不了输入线程")?
+        .join()
+        .map_err(|_| "输入线程没做完")?;
+    let entry = stubs(&[PEEK])[0];
+    // 安全：同 stage_command，PeekMessage 通过测试台上的 win32u 入口调。
+    let peek: extern "win64" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(entry) };
+    let _in = probe.nt.enter();
+    let thread = Thread::new(&probe.process).map_err(|_| "开不了取消息的线程")?;
+    let mut keys = vec![];
+    for _ in 0..12 {
+        let mut msg = [0u64; 6];
+        if thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0x100, 0x101, 1)) == 0 {
+            break;
+        }
+        keys.push((msg[1] as u32, msg[2]));
+    }
+    let messages = probe.messages_to();
+    for hwnd in [a, b, child] {
+        let seen: Vec<_> = messages
+            .iter()
+            .filter(|&&(h, m, _, _)| h == hwnd && matches!(m, 0x218 | 0x1a))
+            .map(|&(_, m, w, l)| (m, w, l != 0))
+            .collect();
+        if hwnd == child {
+            assert!(seen.is_empty())
+        } else {
+            assert_eq!(seen, [(0x218, 4, false), (0x218, 18, false), (0x218, 7, false), (0x1a, 0, true)]);
+        }
+    }
+    assert_eq!(keys, [(0x100, 0xb3), (0x101, 0xb3)]);
+    assert_eq!(messages.iter().filter(|m| m.1 == 0x319).map(|m| m.3 >> 16).collect::<Vec<_>>(), [14]);
+    Ok(())
+}
+
+/// 微软 PowerCreateRequest、PowerSetRequest、PowerClearRequest、CloseHandle、SetThreadExecutionState。
+/// 从补丁 0321 的记录走系统调用。无窗口模式只查合起来的标志，不向 Mac 要断言。
+#[test]
+fn stage_power_request_ends_with_the_handle() {
+    use base_nt::power::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let mut h = 0u32;
+    let args = [0u32; 3];
+    let mut old = 0u32;
+    let continuous = |flags: u32, old: &mut u32| {
+        probe.ask(EXECUTION, &[(ES_CONTINUOUS | flags).into(), std::ptr::from_mut(old) as u64])
+    };
+    assert_eq!(continuous(ES_SYSTEM_REQUIRED, &mut old), 0);
+    assert_eq!(probe.ask(POWER, &[0x4b505752, args.as_ptr() as u64, 12, std::ptr::from_mut(&mut h) as u64, 4]), 0);
+    assert_ne!(h, 0);
+    let change = |op: u32| {
+        let input = [op, h, 0];
+        probe.ask(POWER, &[0x4b505752, input.as_ptr() as u64, 12, 0, 0])
+    };
+    assert_eq!([1, 1, 2].map(change), [0; 3]);
+    assert_eq!(wanted(), ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    assert_eq!(probe.ask(CLOSE, &[h.into()]), 0);
+    assert_eq!(wanted(), ES_SYSTEM_REQUIRED);
+    assert_ne!(change(1), 0);
+    assert_eq!(continuous(0, &mut old), 0);
+    assert_eq!(old, ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    assert_eq!(wanted(), 0);
+}
+
+/// ADR 0345：同一个隐藏窗口反复还原位置，和只问隐藏各量一遍。计入系统调用入口和回调。
+#[test]
+#[ignore]
+fn placement_cost() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let o = u64::from(probe.create(WS_OVERLAPPEDWINDOW, [60, 60, 320, 200], 0));
+    assert_ne!(o, 0);
+    let set = stubs(&[SET_PLACEMENT])[0];
+    for (name, stub, x) in [("SetWindowPlacement", set, 60i32), ("屏外", set, -600), ("ShowWindow", probe.show_stub, 0)]
+    {
+        let p = [44, 0, 0, -1, -1, -1, -1, x, 60, x + 320, 260];
+        let arg = if stub == set { p.as_ptr() as u64 } else { 0 };
+        let mut times = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for _ in 0..2000 {
+                assert_eq!(probe.call(stub, [o, arg, 0, 0]), u32::from(stub == set));
+            }
+            times.push(start.elapsed().as_nanos() / 2000);
+        }
+        times.sort_unstable();
+        println!("{name} 中位数 {} ns/次 {times:?}", times[3]);
+    }
+}
+
+/// dailyplace.c 的 top_left。建窗、SetWindowPos 照原样放，只有还原位置才拉回。
+#[test]
+fn only_placement_recovers_a_lost_window() {
+    use base_nt::zoom::{SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let screen = base_host::display::screen();
+    // dailyplace.c 的答案是单屏。多屏布局另在 monitor 和 display 里构造。
+    if screen.monitors != 1 {
+        return;
+    }
+    let o = probe.create(WS_OVERLAPPEDWINDOW, [-600, 60, 320, 200], 0);
+    let rect = || probe.rect(o, wine::CALL_HWND_PARAM_GET_WINDOW_RECT);
+    assert_eq!(rect(), Some([-600, 60, -280, 260]));
+    assert_eq!(probe.set_pos(o, 0, -700, 60, 320, 200, 0x14), 1);
+    assert_eq!(rect(), Some([-700, 60, -380, 260]));
+    let set = stubs(&[SET_PLACEMENT])[0];
+    let place = |show: u32| {
+        let p = [44, 0, show as i32, -1, -1, -1, -1, -600, 60, -280, 260];
+        assert_eq!(probe.call(set, [o.into(), p.as_ptr() as u64, 0, 0]), 1);
+        let mut got = [0i32; 11];
+        assert_eq!(probe.ask(GET_PLACEMENT, &[o.into(), got.as_mut_ptr() as u64]), 1);
+        assert_eq!(got[7..], [0, 60, 320, 260]);
+    };
+    place(0);
+    assert_eq!(rect(), Some([0, 60, 320, 260]));
+    // Window/zm_placement_normal：已经最大化或最小化时看记住的矩形。
+    for cmd in [SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED] {
+        assert_eq!(probe.set_pos(o, 0, 110, 70, 320, 200, 0x14), 1);
+        probe.call(probe.show_stub, [o.into(), cmd.into(), 0, 0]);
+        let before = rect();
+        place(cmd);
+        assert_eq!(rect(), before);
+        probe.call(probe.show_stub, [o.into(), 1, 0, 0]);
+        assert_eq!(rect(), Some([0, 60, 320, 260]));
+    }
+
+    // dailyplace.c 的十二个位置。输入跟着整屏的边走，收回的右下角跟着工作区走。
+    let (right, bottom) = (screen.all.right, screen.all.bottom);
+    let (x, y) = (screen.work.right - 320, screen.work.bottom - 200);
+    for tool in [false, true] {
+        if tool {
+            let offset = base_nt::long::GWL_EXSTYLE as u32 as u64;
+            let style = u64::from(base_nt::window::WS_EX_TOOLWINDOW);
+            probe.call(stubs(&[SET_LONG])[0], [o.into(), offset, style, 0]);
+        }
+        for (asked, fixed) in [
+            ((50, 50), (50, 50)),
+            ((-600, 60), (0, 60)),
+            ((right - 1, 60), (right - 1, 60)),
+            ((right + 80, 60), (x, 60)),
+            ((60, -400), (60, 0)),
+            ((right + 80, bottom + 80), (x, y)),
+        ] {
+            let (a, b) = asked;
+            let p = [44, 0, 0, -1, -1, -1, -1, a, b, a + 320, b + 200];
+            assert_eq!(probe.call(set, [o.into(), p.as_ptr() as u64, 0, 0]), 1);
+            let (left, top) = if tool { asked } else { fixed };
+            let expected = [left, top, left + 320, top + 200];
+            assert_eq!(rect(), Some(expected));
+            let mut got = [0i32; 11];
+            assert_eq!(probe.ask(GET_PLACEMENT, &[o.into(), got.as_mut_ptr() as u64]), 1);
+            assert_eq!(got[7..], expected);
+        }
+    }
+}
+
+/// ADR 0231、苹果 proc_pid_rusage：单起一份，免得同进程别的测试也算进账。
+/// GetMessage 只等最后一条 WM_TIMER。直接读共享页，醒来第一眼时间就得走过这五秒。
+#[test]
+fn idle_window() {
+    const CHILD: &str = "KEAINIE_TEST_IDLE_WINDOW";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "idle_window", "--nocapture"])
+            .env(CHILD, "1")
+            .env("KEAINIE_BASE_HEADLESS", "1")
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                return;
+            }
+            if start.elapsed().as_secs() > 20 {
+                let _ = child.kill();
+                let _ = child.wait();
+                assert!(start.elapsed().as_secs() <= 20, "计时器没叫醒窗口");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    fn usage() -> libc::rusage_info_v0 {
+        // 安全：公开接口按版本 0 填同样大小的结构。
+        unsafe {
+            let mut info = std::mem::zeroed::<libc::rusage_info_v0>();
+            assert_eq!(libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V0, (&raw mut info).cast()), 0);
+            info
+        }
+    }
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_ne!(hwnd, 0);
+    let get = stubs(&[GET_MESSAGE])[0];
+    let mut msg = [0u64; 6];
+    let tick = || {
+        // 安全：Process::new 已经备好 ADR 0231 的只读共享页。
+        unsafe { ((0x7ffe_0000 + wine::SHARED_TICK_COUNT) as *const u32).read_volatile() }
+    };
+    let before = usage();
+    let t = tick();
+    let start = std::time::Instant::now();
+    assert_eq!(probe.ask(SET_TIMER, &[hwnd.into(), 1, 5000, 0, 0]), 1);
+    assert_eq!(probe.call(get, [msg.as_mut_ptr() as u64, 0, 0, 0]), 1);
+    let advanced = tick().wrapping_sub(t);
+    let after = usage();
+    let idle = after.ri_pkg_idle_wkups - before.ri_pkg_idle_wkups;
+    let interrupts = after.ri_interrupt_wkups - before.ri_interrupt_wkups;
+    eprintln!("空窗口 {:?}，共享页走了 {advanced} 毫秒，空闲唤醒 {idle}，中断唤醒 {interrupts}", start.elapsed());
+    assert_eq!(msg[1] as u32, 0x113);
+    assert!(advanced >= 4900 && start.elapsed().as_millis() >= 4990);
+    assert!(idle <= 20 && interrupts <= 20);
+}
+
+// Apple NSEvent.phase、momentumPhase，微软 WM_MOUSEWHEEL、WM_MOUSEHWHEEL。
+// 手指离板前光标到了邻窗。惯性和之前的半格合起来，两轴都还给原窗，新手势给邻窗。
+#[test]
+fn fourth_momentum_reaches_the_original_window() -> Result<(), &'static str> {
+    use base_host::mac_input::{MacInput, Scroll};
+    use base_nt::input::{WM_MOUSEHWHEEL, WM_MOUSEWHEEL};
+    use base_nt::window::SW_SHOWNORMAL;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let open = |x| {
+        let hwnd = probe.create(0x9000_0000, [x, 100, 200, 200], 0);
+        probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]);
+        hwnd
+    };
+    let (a, b) = (open(100), open(400));
+    let scroll = |x, y, phase, momentum| {
+        probe.calls.mac_input(MacInput::Scroll(Scroll { x, y, precise: true, pages: false, phase, momentum }));
+    };
+    probe.calls.mac_input(MacInput::Move { x: 150, y: 150 });
+    scroll(-24., 24., 1, 0);
+    probe.calls.mac_input(MacInput::Move { x: 450, y: 150 });
+    scroll(0., 0., 8, 0);
+    scroll(-24., 24., 0, 1);
+    scroll(0., 0., 0, 8);
+    scroll(48., 0., 1, 0);
+    let _in = probe.nt.enter();
+    let thread = Thread::new(&probe.process).map_err(|_| "开不了取消息的线程")?;
+    // 安全：同 moves_know_where_they_came_from，入口是本题的 PeekMessage 桩。
+    let peek: extern "win64" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(stubs(&[PEEK])[0]) };
+    let mut wheels = vec![];
+    for _ in 0..200 {
+        let mut msg = [0u64; 6];
+        if thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1)) == 0 {
+            break;
+        }
+        if matches!(msg[1] as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+            wheels.push((msg[0] as u32, msg[1] as u32, (msg[2] >> 16) as i16));
+        }
+    }
+    assert_eq!(wheels, [(a, WM_MOUSEWHEEL, 120), (a, WM_MOUSEHWHEEL, -120), (b, WM_MOUSEHWHEEL, 120)]);
     Ok(())
 }

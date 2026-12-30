@@ -47,7 +47,7 @@ fn segment(key: u32, descriptor: u64) -> Result<u16, Status> {
     }
     let index = FIRST + segments.len();
     if index >= MOST || !install(index, descriptor) {
-        eprintln!("底座：32 位程序要的段装不上（第 {index} 格）");
+        diagnostic!("底座：32 位程序要的段装不上（第 {index} 格）");
         return Err(Status::NO_MEMORY);
     }
     segments.insert(key, selector(index));

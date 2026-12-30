@@ -93,22 +93,38 @@ static void wholes(void)
         whole("nocopy_frame", L"Plain", k & 1, clip, 0, 0, SWP_NOCOPYBITS | SWP_NOSIZE | SWP_FRAMECHANGED, m); whole("grow", L"Plain", k & 1, clip, 240, 180, 0, m); whole("grow_defer", L"Plain", k & 1, clip, 240, 180, SWP_DEFERERASE, m); whole("shrink", L"Plain", k & 1, clip, 180, 130, 0, m);
     }
 }
-/* 三个互相盖着的兄弟，0 在最上面 */
-static void order(const char *name, DWORD clip, DWORD siblings, int which, int after, int x, int y, int cx, int cy, UINT flags)
+/* 三个互相盖着的兄弟，0 在最上面。siblings 的第 i 位说第 i 个带不带 WS_CLIPSIBLINGS。 */
+static void order(const char *name, DWORD clip, unsigned siblings, int which, int after, int x, int y, int cx, int cy, UINT flags)
 {
     HWND host = make(L"Plain", WS_POPUP | clip, 40, 40, 400, 300, NULL), k[3]; int i; for (i = 0; i < 3; i++) k[i] = NULL;
-    for (i = 0; i < 3; i++) k[i] = make(L"Plain", WS_CHILD | WS_VISIBLE | siblings, 40 + i * 40, 40 + i * 20, 120, 100, host);
+    for (i = 0; i < 3; i++) {
+        DWORD style = WS_CHILD | WS_VISIBLE | ((siblings & (1u << i)) ? WS_CLIPSIBLINGS : 0);
+        k[i] = make(L"Plain", style, 40 + i * 40, 40 + i * 20, 120, 100, host);
+    }
     ShowWindow(host, SW_SHOWNA); pump(); SetWindowPos(k[which], after == -1 ? HWND_TOP : after == -2 ? HWND_BOTTOM : k[after], x, y, cx, cy, flags | SWP_NOACTIVATE);
     printf("Order/%s%s%s\t", name, clip ? "_clip" : "", siblings ? "" : "_open"); owed(host); for (i = 0; i < 3; i++) owed(k[i]); pump(); printf(" ; wrong %d\n", bad(host, 2)); fflush(stdout); done();
 }
 static void orders(void)
 {
     int i; for (i = 0; i < 3; i++) {
-        DWORD c = i == 1 ? WS_CLIPCHILDREN : 0, s = i == 2 ? 0 : WS_CLIPSIBLINGS;
+        DWORD c = i == 1 ? WS_CLIPCHILDREN : 0, s = i == 2 ? 0 : 7;
         order("bottom_move", c, s, 0, -2, 20, 130, 0, 0, SWP_NOSIZE); order("bottom_near", c, s, 0, -2, 50, 50, 0, 0, SWP_NOSIZE); order("bottom_size", c, s, 0, -2, 0, 0, 70, 90, SWP_NOMOVE); order("bottom_grow", c, s, 0, -2, 0, 0, 200, 150, SWP_NOMOVE);
         order("mid_bottom", c, s, 1, -2, 200, 150, 0, 0, SWP_NOSIZE); order("mid_top", c, s, 1, -1, 60, 90, 0, 0, SWP_NOSIZE); order("top_away", c, s, 2, -1, 250, 170, 0, 0, SWP_NOSIZE); order("top_near", c, s, 2, -1, 90, 60, 0, 0, SWP_NOSIZE);
         order("bottom_nocopy", c, s, 0, -2, 20, 130, 0, 0, SWP_NOSIZE | SWP_NOCOPYBITS); order("under_mid", c, s, 0, 1, 70, 70, 0, 0, SWP_NOSIZE); order("bottom_only", c, s, 0, -2, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); order("top_only", c, s, 2, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         order("bottom_hide", c, s, 0, -2, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW); order("bottom_frame", c, s, 0, -2, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED); order("move_only", c, s, 0, 0, 70, 90, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
+}
+/* 微软 Window Styles 没细说兄弟混用裁剪时谁要重画。0 和 7 对照原来的 Order/bottom_only、top_only 几行。 */
+static void mixed_orders(void)
+{
+    unsigned mask, clip;
+    char name[32];
+    for (clip = 0; clip < 2; clip++) for (mask = 0; mask < 8; mask++) {
+        DWORD parent = clip ? WS_CLIPCHILDREN : 0;
+        sprintf(name, "mixed_%u_bottom", mask);
+        order(name, parent, mask, 0, -2, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        sprintf(name, "mixed_%u_top", mask);
+        order(name, parent, mask, 2, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     }
 }
 /* 子窗口伸到边框、滚动条底下：那里没画上几点（露着底下窗口的颜色） */
@@ -144,6 +160,7 @@ int main(int argc, char **argv)
 {
     WNDCLASSW c = {0}; BITMAPINFO info = {0}; int i, from = argc > 1 ? atoi(argv[1]) : 0, most = argc > 2 ? atoi(argv[2]) : 300; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(NULL); c.lpszClassName = L"Plain"; RegisterClassW(&c); c.lpszClassName = L"Redraw"; c.style = CS_HREDRAW | CS_VREDRAW; RegisterClassW(&c);
     info.bmiHeader.biSize = sizeof info.bmiHeader; info.bmiHeader.biWidth = wide; info.bmiHeader.biHeight = -tall; info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; memory = CreateCompatibleDC(NULL); map = CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0); SelectObject(memory, map);
+    if (argc == 2 && !strcmp(argv[1], "--mixed")) { mixed_orders(); return 0; }
     if (!from) { restyles(); wholes(); orders(); edges(); } for (i = from; i < from + most; i++) mix(i);
     printf("Repaint/END\tok\n"); return 0;
 }

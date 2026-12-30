@@ -1,0 +1,264 @@
+Subject: [PATCH] 文本库接过的组字只收尾一次，光标移动不重写正文
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -28,6 +28,7 @@
+     BOOL in_composition;
+     DWORD pending_bytes;
+     BOOL deferred;
++    BOOL tsf;
+     HFONT hfont;
+ };
+
+@@ -367,12 +368,18 @@
+     INPUTCONTEXT *ctx;
+     COMPOSITIONSTRING *comp, *copy = NULL;
+     DWORD size;
+-    BOOL handled;
++    BOOL handled, previous = FALSE;
++    struct ime_private *priv;
+     HWND hwnd;
+
+     if (!module || !(send = (void *)GetProcAddress(module, "__wine_ime_send"))) return FALSE;
+     if (!(ctx = ImmLockIMC(himc))) return FALSE;
+     hwnd = ctx->hWnd;
++    if ((priv = ImmLockIMCC(ctx->hPrivate)))
++    {
++        previous = priv->tsf;
++        ImmUnlockIMCC(ctx->hPrivate);
++    }
+     size = ImmGetIMCCSize(ctx->hCompStr);
+     if ((comp = ImmLockIMCC(ctx->hCompStr)))
+     {
+@@ -383,7 +390,19 @@
+     }
+     ImmUnlockIMC(himc);
+     if (!copy) return FALSE;
++    /* WM_IME_ENDCOMPOSITION 不能单独漏给没收到 START 的窗口。失焦时
++     * 0x22 已撤销旧文档，接下来的空串只清 IMC 自己的状态。 */
+     handled = send(hwnd, himc, copy);
++    if (previous && !copy->dwCompStrLen && !copy->dwResultStrLen) handled = TRUE;
++    if ((ctx = ImmLockIMC(himc)))
++    {
++        if ((priv = ImmLockIMCC(ctx->hPrivate)))
++        {
++            priv->tsf = handled && copy->dwCompStrLen;
++            ImmUnlockIMCC(ctx->hPrivate);
++        }
++        ImmUnlockIMC(himc);
++    }
+     free(copy);
+     return handled;
+ }
+@@ -806,9 +825,14 @@
+             }
+             break;
+         case IMC_SETOPENSTATUS:
+-            if (!ctx->fOpen) ImmNotifyIME( himc, NI_COMPOSITIONSTR, CPS_COMPLETE, 0 );
+-            NtUserNotifyIMEStatus( ctx->hWnd, ctx->fOpen );
+-            break;
++        {
++            HWND hwnd = ctx->hWnd;
++            BOOL open = ctx->fOpen;
++            ImmUnlockIMC(himc);
++            if (!open) ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
++            NtUserNotifyIMEStatus(hwnd, open);
++            return TRUE;
++        }
+         }
+         break;
+
+@@ -817,10 +841,11 @@
+         if (index == CPS_CANCEL || index == CPS_COMPLETE)
+         {
+             struct ime_driver_call_params params = {.himc = himc};
+-            BOOL pending = FALSE;
++            BOOL pending = FALSE, tsf = FALSE;
+             if ((priv = ImmLockIMCC(ctx->hPrivate)))
+             {
+                 pending = priv->deferred;
++                tsf = priv->tsf;
+                 ImmUnlockIMCC(ctx->hPrivate);
+             }
+             if (pending)
+@@ -837,6 +862,25 @@
+                 return ok;
+             }
+             NtUserMessageCall(ctx->hWnd, 4, index, 0, &params, NtUserImeDriverCall, FALSE);
++            /* ImmNotifyIME：程序要求完成或取消，仍交给已经接手这一串的文本库。 */
++            if (tsf)
++            {
++                COMPOSITIONSTRING *comp = ImmLockIMCC(ctx->hCompStr);
++                BOOL ok;
++                if (!comp) { ImmUnlockIMC(himc); return FALSE; }
++                if (index == CPS_COMPLETE)
++                {
++                    comp->dwResultStrLen = comp->dwCompStrLen;
++                    comp->dwResultStrOffset = comp->dwCompStrOffset;
++                }
++                comp->dwCompStrLen = 0;
++                comp->dwCompStrOffset = 0;
++                ImmUnlockIMCC(ctx->hCompStr);
++                ImmUnlockIMC(himc);
++                ime_set_composition_status(himc,FALSE);
++                ok = update_store(himc);
++                return ok;
++            }
+         }
+         switch (index)
+         {
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -128,6 +128,7 @@
+
+ static void reset_input(Context *);
+ static BOOL request_input(Context *);
++static void layout_changed(Context *,TsLayoutCode);
+
+ static void Context_Destructor(Context *This)
+ {
+@@ -874,13 +875,9 @@
+ {
+     Context *This = impl_from_ITextStoreACPSink(iface);
+     /* ITextStoreACPSink::OnLayoutChange：滚动后即使没有下一键也要取新位置。 */
+-    if (This->target && This->connected && !This->currentEditSession && !This->draining)
+-    {
+-        ITfContext_AddRef(&This->ITfContext_iface);
+-        This->layout = TRUE;
+-        request_input(This);
+-        ITfContext_Release(&This->ITfContext_iface);
+-    }
++    ITfContext_AddRef(&This->ITfContext_iface);
++    layout_changed(This,lcode);
++    ITfContext_Release(&This->ITfContext_iface);
+     return S_OK;
+ }
+
+@@ -898,6 +895,7 @@
+         return E_NOTIMPL;
+     }
+
++    if (This->waiting || This->draining) return S_OK;
+     hr = ITextStoreACP_RequestLock(This->pITextStoreACP, TS_LF_READ, &hrSession);
+
+     if(SUCCEEDED(hr) && SUCCEEDED(hrSession))
+@@ -1072,7 +1070,7 @@
+         if (FAILED(hr))
+         {
+             s->index -= n;
+-            while (n) ITfRange_Release(out[--n]);
++            while (n) { n--; ITfRange_Release(out[n]); }
+             return hr;
+         }
+         n++;
+@@ -1279,6 +1277,49 @@
+     return ok && ctx->connected && ctx->epoch == epoch && position(ctx->target, ctx->himc, NULL);
+ }
+
++/* 微软「OnLayoutChange」「ImmGetContext」「ImmReleaseContext」。程序先报告布局时，
++ * 不必等到第一键才问位置。只接焦点文档，授权后还会核对视图窗口和输入上下文。 */
++static void layout_changed(Context *ctx, TsLayoutCode code)
++{
++    ITfContext *top;
++    HMODULE module;
++    HIMC (WINAPI *get)(HWND);
++    BOOL (WINAPI *release)(HWND,HIMC);
++    HWND hwnd;
++    HIMC himc;
++    DWORD epoch = ctx->epoch;
++    if (!ctx->connected || !ctx->pITextStoreACP || ctx->currentEditSession || ctx->draining) return;
++    top = focused_context();
++    if (!top) return;
++    if (top != &ctx->ITfContext_iface)
++    {
++        ITfContext_Release(top);
++        return;
++    }
++    ITfContext_Release(top);
++    if (code == TS_LC_DESTROY)
++    {
++        RECT empty = {0};
++        ctx->layout = FALSE;
++        if (ctx->target) position(ctx->target,ctx->himc,&empty);
++        return;
++    }
++    if (!ctx->target)
++    {
++        if (!(hwnd = GetFocus()) || !(module = GetModuleHandleW(L"imm32.dll")) ||
++            !(get = (void *)GetProcAddress(module,"ImmGetContext")) ||
++            !(release = (void *)GetProcAddress(module,"ImmReleaseContext")) ||
++            !(himc = get(hwnd))) return;
++        release(hwnd,himc);
++        if (!ctx->connected || ctx->epoch != epoch || ctx->target || !position(hwnd,himc,NULL)) return;
++        ctx->target = hwnd;
++        ctx->himc = himc;
++    }
++    if (!current(ctx,epoch)) return;
++    ctx->layout = TRUE;
++    request_input(ctx);
++}
++
+ static void clear_queue(Context *ctx)
+ {
+     struct mac_edit *e;
+@@ -1398,11 +1439,26 @@
+     if (!ctx->connected || ctx->epoch != epoch || (e && !current(ctx,epoch))) hr = E_FAIL;
+     else if (start)
+         hr = ITextStoreACP_InsertTextAtSelection(store,0,e->text,e->length,&a,&b,&change);
+-    else
+-        hr = ITextStoreACP_SetText(store,0,ctx->mark_start,ctx->mark_end,
+-            cancel ? ctx->original : e->text,
+-            cancel ? ctx->selection.acpEnd - ctx->selection.acpStart : e->length,&change);
+-    if (FAILED(hr) || !ctx->connected)
++    else if (cancel)
++    {
++        /* SetText 可以重入 Pop。交给文本库的缓冲区要活到调用返回。 */
++        WCHAR *original = ctx->original;
++        ctx->original = NULL;
++        hr = ITextStoreACP_SetText(store,0,ctx->mark_start,ctx->mark_end,original,
++                                   ctx->selection.acpEnd - ctx->selection.acpStart,&change);
++        free(original);
++    }
++    else if (e->length == ctx->marked->length &&
++             !memcmp(e->text,ctx->marked->text,e->length * sizeof(WCHAR)))
++    {
++        /* 光标、分段或确认状态单独变化时不能多记一次正文替换。 */
++        change.acpStart = ctx->mark_start;
++        change.acpNewEnd = ctx->mark_end;
++        hr = S_OK;
++    }
++    else hr = ITextStoreACP_SetText(store,0,ctx->mark_start,ctx->mark_end,e->text,e->length,&change);
++    if (FAILED(hr) || !ctx->connected || change.acpStart < 0 || change.acpNewEnd < change.acpStart ||
++        (!finish && change.acpNewEnd - change.acpStart != e->length))
+     {
+         if (sink && start && !finish && ctx->connected) ITfContextOwnerCompositionSink_OnEndComposition(sink,view);
+         free(saved);
+@@ -1442,7 +1498,8 @@
+ static HRESULT grant_input(Context *ctx, DWORD flags)
+ {
+     HRESULT hr = S_OK;
+-    if (ctx->draining || (flags & TS_LF_READWRITE) != TS_LF_READWRITE) return E_FAIL;
++    if (ctx->draining) return E_FAIL;
++    if ((flags & TS_LF_READWRITE) != TS_LF_READWRITE) return TS_E_NOLOCK;
+     ITfContext_AddRef(&ctx->ITfContext_iface);
+     ctx->waiting = FALSE;
+     ctx->draining = TRUE;
+@@ -1483,7 +1540,7 @@
+     if (ctx->waiting || ctx->draining) return TRUE;
+     ctx->waiting = TRUE;
+     hr = ITextStoreACP_RequestLock(ctx->pITextStoreACP, TS_LF_READWRITE, &session);
+-    if (!ctx->waiting) return SUCCEEDED(session);
++    if (!ctx->waiting) return !ctx->connected || SUCCEEDED(session);
+     if (SUCCEEDED(hr) && session == TS_S_ASYNC) return TRUE;
+     ctx->waiting = FALSE;
+     clear_queue(ctx);
+@@ -1785,7 +1842,6 @@
+     reset_input(This);
+     if (This->pITextStoreACP)
+         ITextStoreACP_UnadviseSink(This->pITextStoreACP, (IUnknown*)&This->ITextStoreACPSink_iface);
+-    This->connected = FALSE;
+     This->manager = NULL;
+     return S_OK;
+ }

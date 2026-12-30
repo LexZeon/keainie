@@ -1,0 +1,349 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 SHGetPropertyStoreForWindow、IPropertyStore。按窗口保留应用标识等属性（B209）。
+
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -676,13 +676,97 @@
+ {
+     FIXME("(%p, %p) stub!\n", hClassPidl, hwnd);
+ } 
++
++/* 微软 SHGetPropertyStoreForWindow、Application User Model IDs：应用标识等跟着窗口，
++ * 放掉最后一个接口后仍在。SetPropW 只放序号，不能把窗口上的值当成本进程地址。
++ * GetPropW、SetPropW、RemovePropW 在底座直接查窗口表（calls/find.rs），不调窗口过程。 */
++static const WCHAR window_store_name[] = L"Keainie.Shell.WindowStore";
++static SRWLOCK window_store_lock = SRWLOCK_INIT;
++static ULONG_PTR window_store_serial;
++static struct window_prop_store *window_stores;
+ 
++struct window_value
++{
++    struct window_value *next;
++    LONG ref;
++    PROPERTYKEY key;
++    PROPVARIANT value;
++};
++
+ struct window_prop_store
+ {
+     IPropertyStore IPropertyStore_iface;
+-    LONG           ref;
++    LONG ref;
++    HWND hwnd;
++    HANDLE serial;
++    struct window_value *values;
++    struct window_prop_store *next;
+ };
++
++/* 微软 IPropertyStore::SetValue、GetValue 和 PropVariantClear。只收可独立复制的值。
++ * 变长的另配 COM 内存，失败时输出仍为空，旧值不变。 */
++static HRESULT copy_window_value(PROPVARIANT *out, const PROPVARIANT *in)
++{
++    PROPVARIANT copy = *in;
++    size_t size;
++
++    switch (in->vt)
++    {
++    case VT_LPWSTR:
++        if (!in->pwszVal) return E_INVALIDARG;
++        size = (wcslen(in->pwszVal) + 1) * sizeof(WCHAR);
++        if (!(copy.pwszVal = CoTaskMemAlloc(size))) return E_OUTOFMEMORY;
++        memcpy(copy.pwszVal, in->pwszVal, size);
++        break;
++    case VT_CLSID:
++        if (!in->puuid) return E_INVALIDARG;
++        if (!(copy.puuid = CoTaskMemAlloc(sizeof(CLSID)))) return E_OUTOFMEMORY;
++        *copy.puuid = *in->puuid;
++        break;
++    case VT_BOOL:
++    case VT_I4:
++    case VT_UI4:
++    case VT_I8:
++    case VT_UI8:
++    case VT_FILETIME:
++        break;
++    default:
++        return E_NOTIMPL;
++    }
++    *out = copy;
++    return S_OK;
++}
+ 
++static void release_window_value(struct window_value *entry)
++{
++    if (entry && !InterlockedDecrement(&entry->ref))
++    {
++        PropVariantClear(&entry->value);
++        free(entry);
++    }
++}
++
++static void free_window_store(struct window_prop_store *store)
++{
++    struct window_value *entry;
++
++    while ((entry = store->values))
++    {
++        store->values = entry->next;
++        release_window_value(entry);
++    }
++    free(store);
++}
++
++static struct window_value **find_window_value(struct window_prop_store *store, const PROPERTYKEY *key)
++{
++    struct window_value **p = &store->values;
++
++    while (*p && ((*p)->key.pid != key->pid || !IsEqualGUID(&(*p)->key.fmtid, &key->fmtid)))
++        p = &(*p)->next;
++    return p;
++}
++
+ static inline struct window_prop_store *impl_from_IPropertyStore(IPropertyStore *iface)
+ {
+     return CONTAINING_RECORD(iface, struct window_prop_store, IPropertyStore_iface);
+@@ -691,17 +775,37 @@
+ static ULONG WINAPI window_prop_store_AddRef(IPropertyStore *iface)
+ {
+     struct window_prop_store *store = impl_from_IPropertyStore(iface);
+-    LONG ref = InterlockedIncrement(&store->ref);
+-    TRACE("returning %ld\n", ref);
++    LONG ref;
++
++    AcquireSRWLockExclusive(&window_store_lock);
++    ref = ++store->ref;
++    ReleaseSRWLockExclusive(&window_store_lock);
+     return ref;
+ }
+ 
+ static ULONG WINAPI window_prop_store_Release(IPropertyStore *iface)
+ {
+-    struct window_prop_store *store = impl_from_IPropertyStore(iface);
+-    LONG ref = InterlockedDecrement(&store->ref);
+-    if (!ref) free(store);
+-    TRACE("returning %ld\n", ref);
++    struct window_prop_store *store = impl_from_IPropertyStore(iface), **p;
++    BOOL discard = FALSE;
++    LONG ref;
++
++    /* 文档 SHGetPropertyStoreForWindow 要求关窗前清空。清空后不留登记，
++     * 还拿着接口就关了窗的，最后一次放手时一起回收。 */
++    AcquireSRWLockExclusive(&window_store_lock);
++    ref = --store->ref;
++    if (!ref)
++    {
++        BOOL attached = GetPropW(store->hwnd, window_store_name) == store->serial;
++        if (!attached || !store->values)
++        {
++            if (attached) RemovePropW(store->hwnd, window_store_name);
++            for (p = &window_stores; *p != store; p = &(*p)->next) {}
++            *p = store->next;
++            discard = TRUE;
++        }
++    }
++    ReleaseSRWLockExclusive(&window_store_lock);
++    if (discard) free_window_store(store);
+     return ref;
+ }
+ 
+@@ -726,33 +830,96 @@
+     return S_OK;
+ }
+ 
++/* 微软 IPropertyStore::GetCount、GetAt：按同一份键表数和取，替换不增项。 */
+ static HRESULT WINAPI window_prop_store_GetCount(IPropertyStore *iface, DWORD *count)
+ {
+-    FIXME("%p, %p\n", iface, count);
+-    return E_NOTIMPL;
++    struct window_value *entry;
++    DWORD n = 0;
++
++    if (!count) return E_POINTER;
++    AcquireSRWLockShared(&window_store_lock);
++    for (entry = impl_from_IPropertyStore(iface)->values; entry; entry = entry->next) n++;
++    ReleaseSRWLockShared(&window_store_lock);
++    *count = n;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI window_prop_store_GetAt(IPropertyStore *iface, DWORD prop, PROPERTYKEY *key)
+ {
+-    FIXME("%p, %lu,%p\n", iface, prop, key);
+-    return E_NOTIMPL;
++    struct window_value *entry;
++    HRESULT hr = E_INVALIDARG;
++
++    if (!key) return E_POINTER;
++    AcquireSRWLockShared(&window_store_lock);
++    entry = impl_from_IPropertyStore(iface)->values;
++    while (entry && prop)
++    {
++        entry = entry->next;
++        prop--;
++    }
++    if (entry)
++    {
++        *key = entry->key;
++        hr = S_OK;
++    }
++    ReleaseSRWLockShared(&window_store_lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI window_prop_store_GetValue(IPropertyStore *iface, const PROPERTYKEY *key, PROPVARIANT *var)
+ {
+-    FIXME("%p, {%s,%lu}, %p\n", iface, debugstr_guid(&key->fmtid), key->pid, var);
+-    return E_NOTIMPL;
++    struct window_value *entry;
++    HRESULT hr;
++
++    if (!key || !var) return E_POINTER;
++    memset(var, 0, sizeof(*var));
++    /* 微软 IPropertyStore::GetValue：缺键给 VT_EMPTY。只在锁里留住这一版，
++     * COM 分配器和释放都在锁外，其他线程可以同时换值或删键。 */
++    AcquireSRWLockShared(&window_store_lock);
++    entry = *find_window_value(impl_from_IPropertyStore(iface), key);
++    if (entry) InterlockedIncrement(&entry->ref);
++    ReleaseSRWLockShared(&window_store_lock);
++    if (!entry) return S_OK;
++    hr = copy_window_value(var, &entry->value);
++    release_window_value(entry);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI window_prop_store_SetValue(IPropertyStore *iface, const PROPERTYKEY *key, const PROPVARIANT *var)
+ {
+-    FIXME("%p, {%s,%lu}, %p\n", iface, debugstr_guid(&key->fmtid), key->pid, var);
++    struct window_value *old, **p, *entry = NULL;
++    HRESULT hr;
++
++    if (!key || !var) return E_POINTER;
++    /* 微软 IPropertyStore::SetValue：VT_EMPTY 删键。先备好副本，再一次换入。 */
++    if (var->vt != VT_EMPTY)
++    {
++        if (!(entry = malloc(sizeof(*entry)))) return E_OUTOFMEMORY;
++        if (FAILED(hr = copy_window_value(&entry->value, var)))
++        {
++            free(entry);
++            return hr;
++        }
++        entry->key = *key;
++        entry->ref = 1;
++    }
++    AcquireSRWLockExclusive(&window_store_lock);
++    p = find_window_value(impl_from_IPropertyStore(iface), key);
++    old = *p;
++    if (old) *p = old->next;
++    if (entry)
++    {
++        entry->next = *p;
++        *p = entry;
++    }
++    ReleaseSRWLockExclusive(&window_store_lock);
++    release_window_value(old);
+     return S_OK;
+ }
+ 
+ static HRESULT WINAPI window_prop_store_Commit(IPropertyStore *iface)
+ {
+-    FIXME("%p\n", iface);
++    /* 微软 SHGetPropertyStoreForWindow：属性只在窗口存续期间有效，无须写文件。 */
+     return S_OK;
+ }
+ 
+@@ -768,31 +935,77 @@
+     window_prop_store_Commit
+ };
+ 
+-static HRESULT create_window_prop_store(IPropertyStore **obj)
+-{
+-    struct window_prop_store *store;
+-
+-    if (!(store = malloc(sizeof(*store)))) return E_OUTOFMEMORY;
+-    store->IPropertyStore_iface.lpVtbl = &window_prop_store_vtbl;
+-    store->ref = 1;
+-
+-    *obj = &store->IPropertyStore_iface;
+-    return S_OK;
+-}
+-
+ /*************************************************************************
+  * SHGetPropertyStoreForWindow [SHELL32.@]
+  */
+ HRESULT WINAPI SHGetPropertyStoreForWindow(HWND hwnd, REFIID riid, void **ppv)
+ {
+-    IPropertyStore *store;
+-    HRESULT hr;
++    struct window_prop_store *store, **p, *dead = NULL;
++    DWORD pid = 0;
++    HRESULT hr = S_OK;
+ 
+-    FIXME("(%p %p %p) stub!\n", hwnd, riid, ppv);
++    if (!ppv) return E_POINTER;
++    *ppv = NULL;
++    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IPropertyStore)) return E_NOINTERFACE;
++    /* 本进程的表只管本进程的窗口，跨进程未做。 */
++    if (!GetWindowThreadProcessId(hwnd, &pid) || pid != GetCurrentProcessId()) return E_NOTIMPL;
+ 
+-    if ((hr = create_window_prop_store( &store )) != S_OK) return hr;
+-    hr = IPropertyStore_QueryInterface( store, riid, ppv );
+-    IPropertyStore_Release( store );
++    AcquireSRWLockExclusive(&window_store_lock);
++    /* 防止旧窗口没清空就关了，后来者即使拿到相同的 HWND 也没有那个序号。
++     * 未清空且已经没有调用者的旧表，在下一次取接口时收掉。 */
++    p = &window_stores;
++    while ((store = *p))
++    {
++        if (store->hwnd == hwnd || !store->ref)
++        {
++            if (GetPropW(store->hwnd, window_store_name) == store->serial)
++            {
++                if (store->hwnd == hwnd) break;
++            }
++            else if (!store->ref)
++            {
++                *p = store->next;
++                store->next = dead;
++                dead = store;
++                continue;
++            }
++        }
++        p = &store->next;
++    }
++    /* 只认表里登记过的序号，不覆盖程序已有的同名属性。 */
++    if (!store && GetPropW(hwnd, window_store_name)) hr = E_FAIL;
++    else if (!store)
++    {
++        if (!(store = calloc(1, sizeof(*store)))) hr = E_OUTOFMEMORY;
++        else
++        {
++            store->IPropertyStore_iface.lpVtbl = &window_prop_store_vtbl;
++            store->hwnd = hwnd;
++            if (!++window_store_serial) ++window_store_serial;
++            store->serial = (HANDLE)window_store_serial;
++            if (SetPropW(hwnd, window_store_name, store->serial))
++            {
++                store->next = window_stores;
++                window_stores = store;
++            }
++            else
++            {
++                free(store);
++                hr = E_FAIL;
++            }
++        }
++    }
++    if (SUCCEEDED(hr))
++    {
++        ++store->ref;
++        *ppv = &store->IPropertyStore_iface;
++    }
++    ReleaseSRWLockExclusive(&window_store_lock);
++    while ((store = dead))
++    {
++        dead = dead->next;
++        free_window_store(store);
++    }
+     return hr;
+ }
+ 

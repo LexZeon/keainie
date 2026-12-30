@@ -18,10 +18,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn hover_under(&self) -> Under {
         let (hwnd, x, y) = self.under_cursor(self.buttons_held())?;
         let above = self.windows.with(u64::from(hwnd), |w| w.client)?;
+        let scale = self.window_scale(hwnd.into());
         // 盖在上面、答「透过去」的不算，算底下收到消息的那个（[`Calls::hardware_mouse`]）
         let hwnd = self.passed_to(hwnd);
         let (client, thread) = self.windows.with(u64::from(hwnd), |w| (w.client, w.thread))?;
-        let (x, y) = (x + above.left - client.left, y + above.top - client.top);
+        let (x, y) = base_nt::metrics::point_in((x + above.left, y + above.top), scale, self.window_scale(hwnd.into()));
+        let (x, y) = (x - client.left, y - client.top);
         let told = {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             queues.get(&thread).and_then(|q| q.hover.hit(hwnd))
@@ -35,7 +37,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn hover_moved(&self, told: Option<u64>) {
         {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !queues.values().any(|q| q.hover.is_on()) {
+            if !queues.iter().any(|(&thread, q)| q.hover.is_on() || (q.hot_caption.is_some() && Some(thread) != told)) {
                 return;
             }
         }
@@ -45,13 +47,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 这条线程取走了一条给 `hwnd` 的鼠标消息，`inside` 是它答的在不在客户区里：它盯着的看看是不是离开了
     pub(super) fn hover_taken(&self, hwnd: u32, inside: bool) {
         let me = Self::thread_id();
+        let mut left = None;
         let on = {
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             queues.get_mut(&me).is_some_and(|q| {
+                if q.hot_caption.is_some_and(|h| h != hwnd || inside) {
+                    left = q.hot_caption.take();
+                }
                 q.hover.landed(hwnd, inside);
                 q.hover.is_on()
             })
         };
+        if let Some(old) = left {
+            self.light_caption(old, 0, false);
+        }
         if on {
             self.hover_now(self.hover_under(), |thread| thread == me);
         }
@@ -67,17 +76,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `whose` 的那几条线程盯着的，鼠标此刻给 `under`
     fn hover_now(&self, under: Under, whose: impl Fn(u64) -> bool) {
         let now = self.queue_now();
-        let mut said = false;
-        for (_, queue) in
+        let mut said = Vec::new();
+        for (&thread, queue) in
             self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().filter(|(&t, _)| whose(t))
         {
+            // 文档「WM_NCMOUSELEAVE」：离开本线程管的窗口，回原线程撤高亮，不替程序登记跟踪。
+            if queue.hot_caption.is_some_and(|h| under != Some((h, false))) {
+                if let Some(h) = queue.hot_caption.take() {
+                    queue.push_event(base_nt::queue::Event::LeaveCaption(h));
+                    said.push(thread);
+                }
+            }
             if let Some((hwnd, message)) = queue.hover.moved(under, now.pt, now.at) {
                 queue.post(base_nt::queue::Message { hwnd, message, wparam: 0, lparam: 0, time: now.tick, pt: now.pt });
-                said = true;
+                said.push(thread);
             }
         }
-        if said {
-            self.notify_queues();
+        for thread in said {
+            self.notify_queue(thread);
         }
     }
 
@@ -134,8 +150,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 gone
             }
         };
-        if posted.is_some() {
-            self.notify_queues();
+        // 盯的是别的线程的窗口：它可能正睡着，要照新的到点时间重新算睡多久
+        if posted.is_some() || thread != me {
+            self.notify_queue(thread);
         }
         Status(1)
     }
@@ -166,6 +183,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some((hwnd, message)) = rested else { return };
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (x, y) = self.window_point(hwnd, (x, y));
         let (wparam, lparam) = if message == WM_MOUSEHOVER {
             let client = self.windows.with(u64::from(hwnd), |w| w.client).unwrap_or_default();
             let keys = self.desk().mouse_flags();

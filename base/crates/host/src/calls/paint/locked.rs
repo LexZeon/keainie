@@ -88,10 +88,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (update, client) = self.windows.with(a.get(1), |w| (w.update.region.clone(), w.client)).unwrap_or_default();
         if !update.is_empty() {
             let (x, y) = self.device_origin(&dc);
-            let now = self.clipping(&dc);
-            let from = now.clip.clone().unwrap_or_else(|| self.whole(&dc));
-            let left = from.combine(&update.offset(client.left - x, client.top - y), RGN_DIFF);
-            self.set_clipping(&dc, left, now.meta);
+            let given = update.offset(client.left - x, client.top - y);
+            if self.select_device_clip(&dc, given, RGN_DIFF).is_none() {
+                return Status(0);
+            }
         }
         Status(self.effective_region(&dc).kind() as u32)
     }

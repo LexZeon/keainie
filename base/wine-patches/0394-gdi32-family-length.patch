@@ -1,0 +1,17 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32：列家族时拒绝放不进 LOGFONT 的名字
+
+依据：真 Windows 2025 的 tools/nt-answers/fontedge.c 的 list05、09、13。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -2312,6 +2312,8 @@
+     if (family)
+     {
+         if (!*family) return 1;
++        /* 真 Windows fontedge.c 的 list05、09、13：超出 LOGFONT 的家族名不截短后再列。 */
++        if (lstrlenW( family ) >= LF_FACESIZE) return 0;
+         lstrcpynW( lf.lfFaceName, family, LF_FACESIZE );
+         lf.lfCharSet = DEFAULT_CHARSET;
+         lf.lfPitchAndFamily = 0;

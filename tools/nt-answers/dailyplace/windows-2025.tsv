@@ -1,0 +1,13 @@
+DailyPlace/desktop	0,0,1024,768 work=0,0,1024,720 screens=1
+DailyPlace/top_inside	set=1 get=1 visible=0 rect=50,50,370,250 normal=50,50,370,250
+DailyPlace/top_left	set=1 get=1 visible=0 rect=0,60,320,260 normal=0,60,320,260
+DailyPlace/top_edge	set=1 get=1 visible=0 rect=1023,60,1343,260 normal=1023,60,1343,260
+DailyPlace/top_right	set=1 get=1 visible=0 rect=704,60,1024,260 normal=704,60,1024,260
+DailyPlace/top_above	set=1 get=1 visible=0 rect=60,0,380,200 normal=60,0,380,200
+DailyPlace/top_corner	set=1 get=1 visible=0 rect=704,520,1024,720 normal=704,520,1024,720
+DailyPlace/tool_inside	set=1 get=1 visible=0 rect=50,50,370,250 normal=50,50,370,250
+DailyPlace/tool_left	set=1 get=1 visible=0 rect=-600,60,-280,260 normal=-600,60,-280,260
+DailyPlace/tool_edge	set=1 get=1 visible=0 rect=1023,60,1343,260 normal=1023,60,1343,260
+DailyPlace/tool_right	set=1 get=1 visible=0 rect=1104,60,1424,260 normal=1104,60,1424,260
+DailyPlace/tool_above	set=1 get=1 visible=0 rect=60,-400,380,-200 normal=60,-400,380,-200
+DailyPlace/tool_corner	set=1 get=1 visible=0 rect=1104,848,1424,1048 normal=1104,848,1424,1048

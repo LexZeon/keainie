@@ -1,0 +1,41 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32_v6：单行编辑框获焦时先让父窗口上色
+
+依据真 Windows 2025 edit/around.c 的 focuscolor。画完再按当前选区和
+字体建插入符，回调里销毁了窗口仍按原控件号通知父窗口。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -3928,9 +3928,28 @@
+     if (!(es->style & ES_NOHIDESEL))
+         EDIT_InvalidateText(es, es->selection_start, es->selection_end);
+ 
+-    CreateCaret(es->hwndSelf, 0, 1, es->line_height);
+-    EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+-    ShowCaret(es->hwndSelf);
++    /* 真机 edit/around.c 的 focuscolor：可见单行框在 EN_SETFOCUS 前
++     * 同步问父窗口颜色。直接取 DC 画，保留尚未处理的 WM_PAINT。
++     * 父窗口可以重选、换字、改字体、挪走焦点，甚至销毁编辑框。 */
++    if (!(es->style & ES_MULTILINE) && IsWindowVisible(es->hwndSelf))
++    {
++        HWND hwnd = es->hwndSelf;
++        HDC dc = GetDC(hwnd);
++
++        if (dc)
++        {
++            EDIT_WM_Paint(es, dc);
++            ReleaseDC(hwnd, dc);
++        }
++    }
++
++    /* focuscolor away、destroy：挪走焦点仍建插入符，销毁后只补通知。
++     * CreateCaret、SetCaretPos 也能同步通知程序，回来再取当前选区。 */
++    if (EDIT_ComeBack(es) && CreateCaret(es->hwndSelf, 0, 1, es->line_height) && EDIT_ComeBack(es))
++    {
++        EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
++        if (EDIT_ComeBack(es)) ShowCaret(es->hwndSelf);
++    }
+     if (!notify_parent(es, EN_SETFOCUS)) return;
+ 
+     if (theme)

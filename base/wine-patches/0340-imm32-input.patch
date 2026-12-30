@@ -1,0 +1,129 @@
+Subject: [PATCH] imm32：把输入上下文的开关、候选位置和结束组字交给底座，先问活动文本库
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/imm32/imm.c
++++ b/dlls/imm32/imm.c
+@@ -2428,4 +2428,12 @@
+
+     ctx->cfCandForm[candidate->dwIndex] = *candidate;
++    /* 「ImmSetCandidateWindow」「CANDIDATEFORM」：原样交出客户区单位。 */
++    if (!candidate->dwIndex)
++    {
++        struct ime_driver_call_params params = {.himc = himc, .state = (const BYTE *)candidate};
++        HWND hwnd = GetFocus();
++        if (!hwnd || NtUserGetWindowInputContext(hwnd) != himc) hwnd = ctx->hWnd;
++        NtUserMessageCall(hwnd, 5, 0, 0, &params, NtUserImeDriverCall, FALSE);
++    }
+
+     ImmNotifyIME( himc, NI_CONTEXTUPDATED, 0, IMC_SETCANDIDATEPOS );
+@@ -2715,4 +2723,9 @@
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+
++    /* 「ImmSetOpenStatus」：初值也是关，程序明确要求关闭时一样要告诉底座。 */
++    {
++        struct ime_driver_call_params params = {.himc = himc};
++        NtUserMessageCall(ctx->hWnd, 6, status, 0, &params, NtUserImeDriverCall, FALSE);
++    }
+     if (status != ctx->fOpen)
+     {
+@@ -3256,4 +3269,17 @@
+     switch (wparam)
+     {
++    /* 「WM_IME_SETCONTEXT」：底座已经在换焦点时发过，不再重发。 */
++    case 0x21:
++    {
++        INPUTCONTEXT *ctx;
++        hwnd = (HWND)lparam;
++        if (hwnd != GetFocus() || !(himc = NtUserGetWindowInputContext(hwnd))) return 0;
++        if (!(ctx = ImmLockIMC(himc))) return 0;
++        ctx->hWnd = hwnd;
++        ctx->fOpen = TRUE;
++        ImmUnlockIMC(himc);
++        set_ime_ui_window_himc(himc);
++        return 1;
++    }
+     case IME_INTERNAL_ACTIVATE:
+         hwnd = (HWND)lparam;
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -347,4 +347,44 @@
+ }
+
++/* 「ITextStoreACP」「ImmGetCompositionStringW」：锁着的字串不交给程序。
++ * 活动文本库已接下才跳过这一次 IMM，免得默认过程再插一次。 */
++static BOOL update_store(HIMC himc)
++{
++    BOOL (WINAPI *update)(HWND,const WCHAR *,ULONG,ULONG,BOOL,RECT *);
++    HMODULE module = GetModuleHandleW(L"msctf.dll");
++    struct ime_driver_call_params params = {.himc = himc};
++    RECT rect = {0};
++    INPUTCONTEXT *ctx;
++    COMPOSITIONSTRING *comp;
++    UINT len = 0, cursor;
++    BOOL result, handled;
++    HWND hwnd;
++    WCHAR *text;
++
++    if (!module || !(update = (void *)GetProcAddress(module, "__wine_ime_update"))) return FALSE;
++    if (!(ctx = ImmLockIMC(himc))) return FALSE;
++    hwnd = ctx->hWnd;
++    if (!(comp = ImmLockIMCC(ctx->hCompStr)))
++    {
++        ImmUnlockIMC(himc);
++        return FALSE;
++    }
++    result = comp->dwResultStrLen != 0;
++    cursor = comp->dwCursorPos;
++    len = result ? comp->dwResultStrLen : comp->dwCompStrLen;
++    ImmUnlockIMCC(ctx->hCompStr);
++    text = input_context_get_comp_str(ctx, result, &len);
++    ImmUnlockIMC(himc);
++    if (!text && len) return FALSE;
++    handled = update(hwnd, text ? text : L"", len, cursor, result, &rect);
++    free(text);
++    if (handled)
++    {
++        params.state = (const BYTE *)&rect;
++        NtUserMessageCall(hwnd, 5, 1, 0, &params, NtUserImeDriverCall, FALSE);
++    }
++    return handled;
++}
++
+ static UINT ime_set_comp_string( HIMC himc, LPARAM lparam )
+ {
+@@ -368,4 +408,7 @@
+
+     count = ImeToAsciiEx( VK_PROCESSKEY, lparam, NULL, &buffer.list, 0, himc );
++    ImmUnlockIMC(himc);
++    if (count && update_store(himc)) return count;
++    if (!(ctx = ImmLockIMC(himc))) return 0;
+     if (!count)
+         TRACE( "ImeToAsciiEx returned no messages\n" );
+@@ -492,5 +535,6 @@
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+
+-    ImmSetOpenStatus( himc, FALSE );
++    /* 「ImmSetOpenStatus」：选中布局时的初值，不是应用要求关闭。 */
++    ctx->fOpen = FALSE;
+
+     if ((priv = ImmLockIMCC( ctx->hPrivate )))
+@@ -639,4 +683,7 @@
+         UINT msg, flags = GCS_COMPSTR | GCS_COMPCLAUSE | GCS_COMPATTR | GCS_DELTASTART | GCS_CURSORPOS;
+         WCHAR wparam = comp && comp_len >= sizeof(WCHAR) ? *(WCHAR *)comp : 0;
++        /* 「ImmSetCompositionStringW」：底座自己发 SETCONTEXT，先找活动窗口。 */
++        HWND focus = GetFocus();
++        if (focus && NtUserGetWindowInputContext(focus) == himc) ctx->hWnd = focus;
+         input_context_set_comp_str( ctx, comp, comp_len / sizeof(WCHAR) );
+         if ((msg = ime_set_composition_status( himc, TRUE ))) ime_send_message( himc, msg, 0, 0 );
+@@ -680,4 +727,10 @@
+
+     case NI_COMPOSITIONSTR:
++        /* 「ImmNotifyIME」：由程序收掉的标记串也要从 NSTextInputContext 撤掉。 */
++        if (index == CPS_CANCEL || index == CPS_COMPLETE)
++        {
++            struct ime_driver_call_params params = {.himc = himc};
++            NtUserMessageCall(ctx->hWnd, 4, index, 0, &params, NtUserImeDriverCall, FALSE);
++        }
+         switch (index)
+         {

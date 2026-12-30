@@ -83,8 +83,8 @@ impl Mode {
 impl Shape {
     /// 第 24 类（[MS-FSCC]「FilePipeLocalInformation」）。方向按建的那端说：只许对面写是进来 0，只许对面读是出去 1，
     /// 都许是 2；两个配额两端答得一样，能写多少是这一端往外写的那个（Pipes/msg_server、msg_client、listening）。
-    /// 对面还没读走的不从能写多少里减（真 Windows 减，Pipes/anon_write_3 答 4093）：Mac 的套接字问不到对面攒着多少
-    pub fn local(&self, server: bool, instances: u32, readable: u32, state: State) -> [u8; 40] {
+    /// Pipes/anon_write_3、full_shape：扣掉对面未读的字节，超过配额答 0。
+    pub fn local(&self, server: bool, instances: u32, readable: u32, unread: u32, state: State) -> [u8; 40] {
         let way = match self.share & (FILE_SHARE_READ | FILE_SHARE_WRITE) {
             FILE_SHARE_WRITE => 0,
             FILE_SHARE_READ => 1,
@@ -99,7 +99,7 @@ impl Shape {
             self.inbound,
             readable,
             self.outbound,
-            room,
+            room.saturating_sub(unread),
             state as u32,
             server.into(),
         ];
@@ -130,8 +130,9 @@ pub fn query_target<H: Host>(
         FILE_PIPE_LOCAL_INFORMATION => Some(40),
         _ => None,
     };
-    let file = file::information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
-    match handles.get(call.file)?.access & file::FILE_READ_ATTRIBUTES {
+    let (file, access) =
+        file::information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
+    match access & file::FILE_READ_ATTRIBUTES {
         0 => Err(Status::ACCESS_DENIED),
         _ => Ok(file),
     }
@@ -145,8 +146,9 @@ pub fn set_target<H: Host>(
     call: FileInformation,
 ) -> Result<(PipeFile<H>, [u32; 2]), Status> {
     let size = |class| (class == FILE_PIPE_INFORMATION).then_some(8);
-    let file = file::information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
-    if handles.get(call.file)?.access & file::FILE_WRITE_ATTRIBUTES == 0 {
+    let (file, access) =
+        file::information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
+    if access & file::FILE_WRITE_ATTRIBUTES == 0 {
         return Err(Status::ACCESS_DENIED);
     }
     let given = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)? as u64;
@@ -332,12 +334,16 @@ mod tests {
         let numbers =
             |bytes: [u8; 40]| -> Vec<u32> { bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect() };
         let duplex = Shape { share: 3, most: 4, message: true, inbound: 1024, outbound: 512 };
-        assert_eq!(numbers(duplex.local(true, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
-        assert_eq!(numbers(duplex.local(false, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);
+        assert_eq!(numbers(duplex.local(true, 1, 0, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
+        assert_eq!(numbers(duplex.local(false, 1, 0, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);
+        // Pipes/anon_write_3、full_shape：扣的是写方向的配额，超出也不会绕回大数。
+        let bytes = Shape { message: false, ..duplex };
+        assert_eq!(numbers(bytes.local(true, 1, 3, 513, State::Connected))[7], 0);
+        assert_eq!(numbers(bytes.local(false, 1, 513, 3, State::Connected))[7], 1021);
         let inbound = Shape { share: 2, most: u32::MAX, message: true, inbound: 0, outbound: 0 };
-        assert_eq!(numbers(inbound.local(true, 1, 0, State::Listening)), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
+        assert_eq!(numbers(inbound.local(true, 1, 0, 0, State::Listening)), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
         let outbound = Shape { share: 1, message: false, ..inbound };
-        assert_eq!(numbers(outbound.local(false, 0, 7, State::Closing))[..6], [0, 1, u32::MAX, 0, 0, 7]);
+        assert_eq!(numbers(outbound.local(false, 0, 7, 0, State::Closing))[..6], [0, 1, u32::MAX, 0, 0, 7]);
     }
 
     #[test]

@@ -1,0 +1,44 @@
+From: Keainie contributors
+Subject: [PATCH] wow64：句柄快照的最小长度、保留格和查询错误
+
+依据 tools/nt-answers/small32 的 classes、htable。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -776,15 +776,24 @@
+             struct { ULONG count, reserved; struct { ULONG handle, handles, pointers, rest[4]; } entry[1]; } *info32 = ptr;
+             ULONG i, count, size;
+ 
+-            if (len < offsetof( typeof(*info32), entry )) return STATUS_INFO_LENGTH_MISMATCH;
++            /* small32/classes 的 CL/process_51、htable 的 HT/snapshot_size_*：
++             * 连一项也放不下时，回写头加一项的大小，不碰缓冲区。 */
++            if (len < sizeof(*info32))
++            {
++                if (retlen) *retlen = sizeof(*info32);
++                return STATUS_INFO_LENGTH_MISMATCH;
++            }
+             count = (len - offsetof( typeof(*info32), entry )) / sizeof(info32->entry[0]);
++            if (count > (~(ULONG)0 - offsetof( typeof(*info), entry )) / sizeof(info->entry[0]))
++                return STATUS_MARSHALL_OVERFLOW;
+             size = offsetof( typeof(*info), entry[count] );
+             info = Wow64AllocateTemp( size );
++            if (!info) return STATUS_NO_MEMORY;
+             status = NtQueryInformationProcess( handle, class, info, size, &size );
+             if (!status)
+             {
+                 info32->count = info->count;
+-                info32->reserved = info->reserved;
++                /* HT/snapshot_head：保留格不写，临时缓冲区的内容也不能带出去。 */
+                 for (i = 0; i < info->count; i++)
+                 {
+                     info32->entry[i].handle   = info->entry[i].handle;
+@@ -798,6 +807,8 @@
+                 count = (size - offsetof( typeof(*info), entry )) / sizeof(info->entry[0]);
+                 *retlen = offsetof( typeof(*info32), entry[count] );
+             }
++            /* HT/snapshot_bad_handle、snapshot_access_*。 */
++            if (status == STATUS_INVALID_HANDLE || status == STATUS_ACCESS_DENIED) return STATUS_MARSHALL_OVERFLOW;
+             return status;
+         }
+ 

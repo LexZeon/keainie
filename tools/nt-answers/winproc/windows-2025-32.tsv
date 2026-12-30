@@ -1,0 +1,44 @@
+WinProc/in	parent 1 0081 dpi=2 style=80000000 pos=1,2,100,80 parent=0 title=1 param=1
+WinProc/out	parent 1 0081 dpi=2 result=1
+WinProc/in	parent 1 0083 dpi=2 rect=1,2,101,82
+WinProc/out	parent 1 0083 dpi=2 result=0
+WinProc/in	parent 1 0001 dpi=2 style=80000000 pos=1,2,100,80 parent=0 title=1 param=1
+WinProc/in	child 2 0081 dpi=2 style=40000000 pos=4,5,40,20 parent=1 title=1 param=2
+WinProc/out	child 2 0081 dpi=2 result=1
+WinProc/in	child 2 0083 dpi=2 rect=5,7,45,27
+WinProc/out	child 2 0083 dpi=2 result=0
+WinProc/in	child 2 0001 dpi=2 style=40000000 pos=4,5,40,20 parent=1 title=1 param=2
+WinProc/out	child 2 0001 dpi=2 result=0
+WinProc/in	child 2 0005 dpi=2 wp=0 lp=140028
+WinProc/out	child 2 0005 dpi=2 result=0
+WinProc/in	child 2 0003 dpi=2 wp=0 lp=50004
+WinProc/out	child 2 0003 dpi=2 result=0
+WinProc/in	parent 2 0210 dpi=2
+WinProc/out	parent 2 0210 dpi=2 result=0
+WinProc/child	1
+WinProc/out	parent 1 0001 dpi=2 result=0
+WinProc/in	parent 1 0005 dpi=2 wp=0 lp=500064
+WinProc/out	parent 1 0005 dpi=2 result=0
+WinProc/in	parent 1 0003 dpi=2 wp=0 lp=20001
+WinProc/out	parent 1 0003 dpi=2 result=0
+WinProc/in	child 1 8000 dpi=2 wp=b lp=16
+WinProc/in	parent 2 8001 dpi=2 wp=c lp=18
+WinProc/out	parent 2 8001 dpi=2 result=36
+WinProc/out	child 1 8000 dpi=1 result=39
+WinProc/back	39 dpi=2
+WinProc/in	child 1 8000 dpi=2 wp=29 lp=34
+WinProc/in	parent 2 8001 dpi=2 wp=2a lp=36
+WinProc/out	parent 2 8001 dpi=2 result=96
+WinProc/out	child 1 8000 dpi=1 result=99
+WinProc/restored	99 dpi=1
+WinProc/in	parent 1 0090 dpi=2
+WinProc/out	parent 1 0090 dpi=2 result=0
+WinProc/in	parent 1 0002 dpi=2
+WinProc/out	parent 1 0002 dpi=2 result=0
+WinProc/in	child 1 0002 dpi=2
+WinProc/out	child 1 0002 dpi=2 result=0
+WinProc/in	child 1 0082 dpi=2
+WinProc/out	child 1 0082 dpi=2 result=0
+WinProc/in	parent 1 0082 dpi=2
+WinProc/out	parent 1 0082 dpi=2 result=0
+WinProc/end	child=0 dpi=1

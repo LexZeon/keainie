@@ -1,0 +1,856 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按帧写 GIF 控制块、PNG 文本和伽马、JPEG 和 TIFF 的 Exif，修正 CMYK
+
+依据和复测见 docs/research/wicleft.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/windowscodecs/wincodecs_private.h b/dlls/windowscodecs/wincodecs_private.h
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -429,8 +429,31 @@
+     DWORD encoder_options[7];
+ };
+ 
++/* Learn 的 WIC 元数据查询表。帧开始写入后只读，随帧释放。 */
++enum gif_property { GIF_DISPOSAL, GIF_DELAY, GIF_TRANSPARENT, GIF_INDEX, GIF_INPUT, GIF_LEFT, GIF_TOP };
++
++struct frame_property
++{
++    UINT tag;
++    char key[80];
++    PROPVARIANT value;
++};
++
++struct frame_metadata
++{
++    CRITICAL_SECTION *lock;
++    const GUID *container;
++    BOOL frozen;
++    UINT count, bytes;
++    struct frame_property items[32];
++};
++
++void frame_metadata_clear(struct frame_metadata *);
++HRESULT frame_query_writer(IWICMetadataBlockWriter *, struct frame_metadata *, IWICMetadataQueryWriter **);
++
+ struct encoder_frame
+ {
++    struct frame_metadata metadata;
+     GUID pixel_format;
+     UINT width, height;
+     UINT bpp;
+diff --git a/dlls/windowscodecs/metadataquery.c b/dlls/windowscodecs/metadataquery.c
+--- a/dlls/windowscodecs/metadataquery.c
++++ b/dlls/windowscodecs/metadataquery.c
+@@ -56,6 +56,7 @@
+     } object;
+     enum metadata_object_type object_type;
+     WCHAR *root;
++    struct frame_metadata *meta;
+ };
+ 
+ static bool is_writer_handler(const struct query_handler *handler)
+@@ -126,6 +127,12 @@
+ 
+     TRACE("(%p,%p)\n", iface, format);
+ 
++    if (handler->meta)
++    {
++        if (!format) return E_INVALIDARG;
++        *format = *handler->meta->container;
++        return S_OK;
++    }
+     return is_block_handler(handler) ? IWICMetadataBlockReader_GetContainerFormat(handler->object.block_reader, format):
+             IWICMetadataReader_GetMetadataFormat(handler->object.reader, format);
+ }
+@@ -694,7 +701,156 @@
+ 
+ static HRESULT create_query_handler(IUnknown *block_handler, enum metadata_object_type object_type,
+         const WCHAR *location, IWICMetadataQueryWriter **ret);
++
++/* Learn「Native Image Format Metadata Queries」给出路径、标签号和类型。
++ * 编码器和所有查询对象共享帧上的值。只接受能写进文件的标量和字符串。 */
++static HRESULT metadata_key(REFGUID container, const WCHAR *name, struct frame_property *item, VARTYPE *type)
++{
++    static const struct { const WCHAR *name; VARTYPE type; unsigned int id; } gif[] = {
++        {L"/grctlext/Disposal", VT_UI1, GIF_DISPOSAL}, {L"/grctlext/Delay", VT_UI2, GIF_DELAY},
++        {L"/grctlext/TransparencyFlag", VT_BOOL, GIF_TRANSPARENT},
++        {L"/grctlext/TransparentColorIndex", VT_UI1, GIF_INDEX},
++        {L"/grctlext/UserInputFlag", VT_BOOL, GIF_INPUT},
++        {L"/imgdesc/Left", VT_UI2, GIF_LEFT}, {L"/imgdesc/Top", VT_UI2, GIF_TOP}
++    };
++    unsigned int i;
++    size_t len;
++
++    if (!name) return E_INVALIDARG;
++    if (IsEqualGUID(container, &GUID_ContainerFormatGif))
++    {
++        for (i = 0; i < ARRAY_SIZE(gif); ++i)
++            if (!wcscmp(name, gif[i].name))
++            {
++                item->tag = gif[i].id;
++                *type = gif[i].type;
++                return S_OK;
++            }
++    }
++    else if (IsEqualGUID(container, &GUID_ContainerFormatPng))
++    {
++        /* PNG 11.3.2、Learn 的 gAMA/ImageGamma：实际值乘十万。 */
++        if (!wcscmp(name, L"/gAMA/ImageGamma"))
++        {
++            item->tag = 1;
++            *type = VT_UI4;
++            return S_OK;
++        }
++        /* PNG 规范 11.3.3：键为 1～79 个可打印 Latin-1 字节，空格不能连续或在两头。 */
++        if (wcsncmp(name, L"/tEXt/{str=", 11)) return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
++        name += 11;
++        len = wcslen(name);
++        if (len < 2 || len > 80 || name[len-1] != '}' || name[0] == ' ' || name[len-2] == ' ')
++            return E_INVALIDARG;
++        for (i = 0; i < len - 1; i++)
++        {
++            if (name[i] < 32 || (name[i] > 126 && name[i] < 161) || name[i] > 255 ||
++                (name[i] == ' ' && name[i+1] == ' ')) return E_INVALIDARG;
++            item->key[i] = name[i];
++        }
++        *type = VT_LPSTR;
++        return S_OK;
++    }
++    else
++    {
++        if (IsEqualGUID(container, &GUID_ContainerFormatJpeg))
++        {
++            if (wcsncmp(name, L"/app1", 5)) return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
++            name += 5;
++        }
++        else if (!IsEqualGUID(container, &GUID_ContainerFormatTiff)) return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
++        /* CIPA Exif：DateTimeOriginal、DateTimeDigitized 在 Exif 子目录。 */
++        if (!wcscmp(name, L"/ifd/exif/{ushort=36867}") || !wcscmp(name, L"/ifd/exif/{ushort=36868}"))
++        {
++            item->tag = !wcscmp(name, L"/ifd/exif/{ushort=36867}") ? 36867 : 36868;
++            *type = VT_LPSTR;
++            return S_OK;
++        }
++        if (wcsncmp(name, L"/ifd/{ushort=", 13)) return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
++        name += 13;
++        for (i = 0; i < 5 && name[i] >= '0' && name[i] <= '9'; ++i)
++            item->tag = item->tag * 10 + name[i] - '0';
++        if (wcscmp(name + i, L"}")) return E_INVALIDARG;
++        /* TIFF 6.0 的 Orientation 以及描述、设备、软件、时间、作者和版权。 */
++        switch (item->tag)
++        {
++        case 274: *type = VT_UI2; return S_OK;
++        case 270: case 271: case 272: case 305: case 306: case 315: case 33432:
++            *type = VT_LPSTR;
++            return S_OK;
++        }
++    }
++    return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
++}
+ 
++static HRESULT frame_property_access(struct frame_metadata *meta, const WCHAR *name,
++        const PROPVARIANT *value, PROPVARIANT *out, BOOL read)
++{
++    struct frame_property item = {0}, *slot;
++    unsigned int i, len = 0;
++    VARTYPE type;
++    HRESULT hr;
++    if (FAILED(hr = metadata_key(meta->container, name, &item, &type))) return hr;
++    if (value)
++    {
++        if (type != value->vt) return WINCODEC_ERR_PROPERTYUNEXPECTEDTYPE;
++        if (type == VT_LPSTR)
++        {
++            if (!value->pszVal) return E_INVALIDARG;
++            len = strnlen(value->pszVal, 60000) + 1;
++            if (len > 60000) return E_INVALIDARG;
++            if ((item.tag == 306 || item.tag == 36867 || item.tag == 36868) && len != 20) return E_INVALIDARG;
++        }
++        if (type == VT_UI4 && (!value->ulVal || value->ulVal > 0x7fffffff)) return E_INVALIDARG;
++        if (type == VT_UI2 && item.tag == 274 && (!value->uiVal || value->uiVal > 8)) return E_INVALIDARG;
++        if (type == VT_UI1 && item.tag == GIF_DISPOSAL && value->bVal > 7) return E_INVALIDARG;
++        if (FAILED(hr = PropVariantCopy(&item.value, value))) return hr;
++    }
++    EnterCriticalSection(meta->lock);
++    for (i = 0; i < meta->count; ++i)
++        if (meta->items[i].tag == item.tag && !strcmp(meta->items[i].key, item.key)) break;
++    slot = &meta->items[i];
++    if (read)
++    {
++        if (i == meta->count) hr = WINCODEC_ERR_PROPERTYNOTFOUND;
++        else if (out) hr = PropVariantCopy(out, &slot->value);
++    }
++    else if (meta->frozen) hr = WINCODEC_ERR_WRONGSTATE;
++    else if (!value && i == meta->count) hr = WINCODEC_ERR_PROPERTYNOTFOUND;
++    else if (i == ARRAY_SIZE(meta->items)) hr = E_OUTOFMEMORY;
++    else
++    {
++        UINT old = i < meta->count && type == VT_LPSTR ? strlen(slot->value.pszVal) + 1 : 0;
++        /* APP1 的长度为 16 位，给目录和对齐留出余量。 */
++        if (meta->bytes - old + len > 60000) hr = E_OUTOFMEMORY;
++        else
++        {
++            meta->bytes = meta->bytes - old + len;
++            if (i < meta->count) PropVariantClear(&slot->value);
++            if (value)
++            {
++                *slot = item;
++                PropVariantInit(&item.value);
++                if (i == meta->count) ++meta->count;
++            }
++            else
++            {
++                --meta->count;
++                memmove(slot, slot + 1, (meta->count - i) * sizeof(*slot));
++                memset(&meta->items[meta->count], 0, sizeof(*slot));
++            }
++        }
++    }
++    LeaveCriticalSection(meta->lock);
++    PropVariantClear(&item.value);
++    return hr;
++}
++
++void frame_metadata_clear(struct frame_metadata *meta)
++{
++    while (meta->count) PropVariantClear(&meta->items[--meta->count].value);
++}
++
+ static HRESULT WINAPI query_handler_GetMetadataByName(IWICMetadataQueryWriter *iface, LPCWSTR query, PROPVARIANT *value)
+ {
+     struct query_handler *handler = impl_from_IWICMetadataQueryWriter(iface);
+@@ -704,6 +860,7 @@
+ 
+     TRACE("(%p,%s,%p)\n", iface, wine_dbgstr_w(query), value);
+ 
++    if (handler->meta) return frame_property_access(handler->meta, query, NULL, value, TRUE);
+     if (SUCCEEDED(hr = parse_query(handler, query, &parser)))
+     {
+         last = parser.last;
+@@ -1216,6 +1373,9 @@
+ 
+ static HRESULT WINAPI query_handler_SetMetadataByName(IWICMetadataQueryWriter *iface, LPCWSTR name, const PROPVARIANT *value)
+ {
++    struct query_handler *handler = impl_from_IWICMetadataQueryWriter(iface);
++    if (!value || !name) return E_INVALIDARG;
++    if (handler->meta) return frame_property_access(handler->meta, name, value, NULL, FALSE);
+     FIXME("iface %p, name %s, value %p stub.\n", iface, debugstr_w(name), value);
+ 
+     return S_OK;
+@@ -1230,6 +1390,7 @@
+ 
+     TRACE("iface %p, name %s.\n", iface, debugstr_w(query));
+ 
++    if (handler->meta) return frame_property_access(handler->meta, query, NULL, NULL, FALSE);
+     if (!query)
+         return E_INVALIDARG;
+ 
+@@ -1561,3 +1722,10 @@
+ 
+     return WINCODEC_ERR_PROPERTYNOTFOUND;
+ }
++
++HRESULT frame_query_writer(IWICMetadataBlockWriter *writer, struct frame_metadata *meta, IWICMetadataQueryWriter **out)
++{
++    HRESULT hr = MetadataQueryWriter_CreateInstanceFromBlockWriter(writer, out);
++    if (SUCCEEDED(hr)) impl_from_IWICMetadataQueryWriter(*out)->meta = meta;
++    return hr;
++}
+diff --git a/dlls/windowscodecs/metadatahandler.c b/dlls/windowscodecs/metadatahandler.c
+--- a/dlls/windowscodecs/metadatahandler.c
++++ b/dlls/windowscodecs/metadatahandler.c
+@@ -1115,6 +1115,10 @@
+     SWAP_ULONG(count);
+     type = entry->type;
+     SWAP_USHORT(type);
++    /* TIFF Technical Note 1 定义类型 13。单个目录偏移和 LONG 同宽，
++     * Exif、GPS 也可这样指向子目录，偏移相对 TIFF 文件头。 */
++    if (type == IFD_IFD && count == 1 && (item->id.uiVal == IFD_EXIF_TAG || item->id.uiVal == IFD_GPS_TAG))
++        type = IFD_LONG;
+     /* TIFF 6.0 的 Count 是元素数。按类型查字节数，避免向量长度相乘溢出。 */
+     if (type >= IFD_BYTE && type <= IFD_DOUBLE)
+     {
+diff --git a/dlls/windowscodecs/encoder.c b/dlls/windowscodecs/encoder.c
+--- a/dlls/windowscodecs/encoder.c
++++ b/dlls/windowscodecs/encoder.c
+@@ -51,6 +51,7 @@
+     struct encoder *encoder;
+     struct encoder_info encoder_info;
+     UINT frame_count;
++    BOOL writing;
+     BOOL uncommitted_frame;
+     BOOL committed;
+ } CommonEncoder;
+@@ -129,6 +130,7 @@
+ 
+     if (ref == 0)
+     {
++        frame_metadata_clear(&This->encoder_frame.metadata);
+         IWICBitmapEncoder_Release(&This->parent->IWICBitmapEncoder_iface);
+         free(This);
+     }
+@@ -198,6 +200,8 @@
+     else
+     {
+         This->encoder_frame = options;
++        This->encoder_frame.metadata.lock = &This->parent->lock;
++        This->encoder_frame.metadata.container = &This->parent->encoder_info.container_format;
+         This->initialized = TRUE;
+     }
+ 
+@@ -241,7 +245,7 @@
+         }
+     }
+ 
+-    if (!This->initialized || This->frame_created)
++    if (!This->initialized || This->parent->writing || This->frame_created)
+     {
+         hr = WINCODEC_ERR_WRONGSTATE;
+     }
+@@ -268,7 +272,7 @@
+ 
+     EnterCriticalSection(&This->parent->lock);
+ 
+-    if (!This->initialized || This->frame_created)
++    if (!This->initialized || This->parent->writing || This->frame_created)
+     {
+         hr = WINCODEC_ERR_WRONGSTATE;
+     }
+@@ -297,7 +301,7 @@
+ 
+     EnterCriticalSection(&This->parent->lock);
+ 
+-    if (!This->initialized || This->frame_created)
++    if (!This->initialized || This->parent->writing || This->frame_created)
+     {
+         hr = WINCODEC_ERR_WRONGSTATE;
+     }
+@@ -333,22 +337,27 @@
+ {
+     CommonEncoderFrame *This = impl_from_IWICBitmapFrameEncode(iface);
+     HRESULT hr;
++    WICColor colors[256];
++    UINT count;
+ 
+     TRACE("(%p,%p)\n", iface, palette);
+ 
+     if (!palette)
+         return E_INVALIDARG;
+ 
++    hr = IWICPalette_GetColors(palette, ARRAY_SIZE(colors), colors, &count);
++    if (FAILED(hr)) return hr;
++    if (count > ARRAY_SIZE(colors)) return E_INVALIDARG;
+     EnterCriticalSection(&This->parent->lock);
+-
+     if (!This->initialized)
+         hr = WINCODEC_ERR_NOTINITIALIZED;
+-    else if (This->frame_created)
++    else if (This->frame_created || This->parent->writing)
+         hr = WINCODEC_ERR_WRONGSTATE;
+     else
+-        hr = IWICPalette_GetColors(palette, 256, This->encoder_frame.palette,
+-            &This->encoder_frame.num_colors);
+-
++    {
++        memcpy(This->encoder_frame.palette, colors, count * sizeof(*colors));
++        This->encoder_frame.num_colors = count;
++    }
+     LeaveCriticalSection(&This->parent->lock);
+ 
+     return hr;
+@@ -366,42 +375,46 @@
+ {
+     CommonEncoderFrame *This = impl_from_IWICBitmapFrameEncode(iface);
+     HRESULT hr=S_OK;
+-    DWORD required_stride;
++    ULONGLONG required_stride;
+ 
+     TRACE("(%p,%u,%u,%u,%p)\n", iface, lineCount, cbStride, cbBufferSize, pbPixels);
+ 
+     EnterCriticalSection(&This->parent->lock);
+ 
+-    if (!This->initialized || !This->encoder_frame.height || !This->encoder_frame.width ||
++    if (!This->initialized || This->parent->writing || !This->encoder_frame.height || !This->encoder_frame.width ||
+         !This->encoder_frame.bpp)
+     {
+         LeaveCriticalSection(&This->parent->lock);
+         return WINCODEC_ERR_WRONGSTATE;
+     }
+ 
+-    required_stride = (This->encoder_frame.width * This->encoder_frame.bpp + 7)/8;
++    required_stride = ((ULONGLONG)This->encoder_frame.width * This->encoder_frame.bpp + 7)/8;
+ 
+-    if (lineCount == 0 || This->encoder_frame.height - This->lines_written < lineCount ||
+-        cbStride < required_stride || cbBufferSize < cbStride * (lineCount - 1) + required_stride ||
++    if (required_stride > WIC_DECODE_LIMIT || lineCount == 0 || This->encoder_frame.height - This->lines_written < lineCount ||
++        cbStride < required_stride || cbBufferSize < (ULONGLONG)cbStride * (lineCount - 1) + required_stride ||
+         !pbPixels)
+     {
+         LeaveCriticalSection(&This->parent->lock);
+         return E_INVALIDARG;
+     }
+ 
++    /* IStream 可以重入。先冻结本帧，锁外调用编码库。 */
++    This->parent->writing = TRUE;
++    This->encoder_frame.metadata.frozen = TRUE;
++    LeaveCriticalSection(&This->parent->lock);
+     if (!This->frame_created)
+     {
+         hr = encoder_create_frame(This->parent->encoder, &This->encoder_frame);
+-        if (SUCCEEDED(hr))
+-            This->frame_created = TRUE;
++        EnterCriticalSection(&This->parent->lock);
++        if (SUCCEEDED(hr)) This->frame_created = TRUE;
++        LeaveCriticalSection(&This->parent->lock);
+     }
+ 
+     if (SUCCEEDED(hr))
+-    {
+         hr = encoder_write_lines(This->parent->encoder, pbPixels, lineCount, cbStride);
+-        if (SUCCEEDED(hr))
+-            This->lines_written += lineCount;
+-    }
++    EnterCriticalSection(&This->parent->lock);
++    This->parent->writing = FALSE;
++    if (SUCCEEDED(hr)) This->lines_written += lineCount;
+ 
+     LeaveCriticalSection(&This->parent->lock);
+ 
+@@ -443,14 +456,18 @@
+ 
+     EnterCriticalSection(&This->parent->lock);
+ 
+-    if (!This->frame_created || This->lines_written != This->encoder_frame.height ||
++    if (This->parent->writing || !This->frame_created || This->lines_written != This->encoder_frame.height ||
+         This->committed)
+     {
+         hr = WINCODEC_ERR_WRONGSTATE;
+     }
+     else
+     {
++        This->parent->writing = TRUE;
++        LeaveCriticalSection(&This->parent->lock);
+         hr = encoder_commit_frame(This->parent->encoder);
++        EnterCriticalSection(&This->parent->lock);
++        This->parent->writing = FALSE;
+         if (SUCCEEDED(hr))
+         {
+             This->committed = TRUE;
+@@ -479,7 +496,7 @@
+     if (!(encoder->parent->encoder_info.flags & ENCODER_FLAGS_SUPPORTS_METADATA))
+         return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+ 
+-    return MetadataQueryWriter_CreateInstanceFromBlockWriter(&encoder->IWICMetadataBlockWriter_iface, ppIMetadataQueryWriter);
++    return frame_query_writer(&encoder->IWICMetadataBlockWriter_iface, &encoder->encoder_frame.metadata, ppIMetadataQueryWriter);
+ }
+ 
+ static const IWICBitmapFrameEncodeVtbl CommonEncoderFrame_Vtbl = {
+@@ -565,23 +582,20 @@
+ 
+     EnterCriticalSection(&This->lock);
+ 
+-    if (This->stream)
++    if (This->stream || This->writing)
+     {
+         LeaveCriticalSection(&This->lock);
+         return WINCODEC_ERR_WRONGSTATE;
+     }
+-
++    This->writing = TRUE;
++    LeaveCriticalSection(&This->lock);
+     hr = encoder_initialize(This->encoder, pIStream);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        This->stream = pIStream;
+-        IStream_AddRef(This->stream);
+-    }
+-
++    if (SUCCEEDED(hr)) IStream_AddRef(pIStream);
++    EnterCriticalSection(&This->lock);
++    if (SUCCEEDED(hr)) This->stream = pIStream;
++    This->writing = FALSE;
+     LeaveCriticalSection(&This->lock);
+-
+-    return S_OK;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI CommonEncoder_GetContainerFormat(IWICBitmapEncoder *iface, GUID *format)
+@@ -773,7 +787,7 @@
+         return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+     }
+ 
+-    if (!This->stream || This->committed || This->uncommitted_frame)
++    if (!This->stream || This->writing || This->committed || This->uncommitted_frame)
+     {
+         LeaveCriticalSection(&This->lock);
+         return WINCODEC_ERR_NOTINITIALIZED;
+@@ -827,11 +841,15 @@
+ 
+     EnterCriticalSection(&This->lock);
+ 
+-    if (This->committed || This->uncommitted_frame)
++    if (!This->stream || This->writing || This->committed || This->uncommitted_frame)
+         hr = WINCODEC_ERR_WRONGSTATE;
+     else
+     {
++        This->writing = TRUE;
++        LeaveCriticalSection(&This->lock);
+         hr = encoder_commit_file(This->encoder);
++        EnterCriticalSection(&This->lock);
++        This->writing = FALSE;
+         if (SUCCEEDED(hr))
+             This->committed = TRUE;
+     }
+@@ -874,7 +892,7 @@
+ 
+     *ppv = NULL;
+ 
+-    This = malloc(sizeof(CommonEncoder));
++    This = calloc(1, sizeof(CommonEncoder));
+     if (!This)
+     {
+         encoder_destroy(encoder);
+diff --git a/dlls/windowscodecs/gifformat.c b/dlls/windowscodecs/gifformat.c
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -973,6 +973,7 @@
+     IWICMetadataBlockWriter IWICMetadataBlockWriter_iface;
+     LONG ref;
+     GifEncoder *encoder;
++    struct frame_metadata metadata;
+     BOOL initialized, interlace, committed;
+     UINT width, height, lines;
+     double xres, yres;
+@@ -1037,6 +1038,7 @@
+     if (!ref)
+     {
+         IWICBitmapEncoder_Release(&This->encoder->IWICBitmapEncoder_iface);
++        frame_metadata_clear(&This->metadata);
+         free(This->image_data);
+         free(This);
+     }
+@@ -1523,10 +1525,38 @@
+     if (This->image_data && This->lines == This->height && !This->committed &&
+             !This->encoder->writing && !This->encoder->committed)
+     {
+-        BYTE gif_palette[256][3];
++        BYTE gif_palette[256][3], control[] = {0x21, 0xf9, 4, 0, 0, 0, 0, 0};
++        USHORT left = 0, top = 0;
++        BOOL has_control = FALSE;
+         UINT index, count = This->colors ? This->colors : This->encoder->colors;
+         const WICColor *palette = This->colors ? This->palette : This->encoder->palette;
+ 
++        /* GIF89a 第 18、23 节：控制扩展仅作用于紧跟它的图像。 */
++        This->metadata.frozen = TRUE;
++        for (index = 0; index < count; ++index)
++            if (!(palette[index] >> 24))
++            {
++                has_control = TRUE;
++                control[3] = 1;
++                control[6] = index;
++                break;
++            }
++        for (index = 0; index < This->metadata.count; ++index)
++        {
++            const struct frame_property *item = &This->metadata.items[index];
++            const PROPVARIANT *v = &item->value;
++            if (item->tag < GIF_LEFT) has_control = TRUE;
++            switch (item->tag)
++            {
++            case GIF_DISPOSAL: control[3] |= v->bVal << 2; break;
++            case GIF_DELAY: control[4] = v->uiVal; control[5] = v->uiVal >> 8; break;
++            case GIF_TRANSPARENT: control[3] = (control[3] & ~1) | !!v->boolVal; break;
++            case GIF_INPUT: control[3] |= !!v->boolVal << 1; break;
++            case GIF_INDEX: control[6] = v->bVal; break;
++            case GIF_LEFT: left = v->uiVal; break;
++            case GIF_TOP: top = v->uiVal; break;
++            }
++        }
+         /* 输出流可以重入。写出期间冻结本帧和调色板，锁外调用流。 */
+         This->encoder->writing = TRUE;
+         LeaveCriticalSection(&This->encoder->lock);
+@@ -1569,17 +1599,8 @@
+                 This->encoder->info_written = TRUE;
+         }
+ 
+-        if (hr == S_OK)
+-        {
+-            /* wic.c load_gif_*、reader_ 的 21 f9 04：透明索引属于该帧。 */
+-            for (index = 0; index < count; index++)
+-                if (!(palette[index] >> 24))
+-                {
+-                    BYTE control[] = {0x21, 0xf9, 4, 1, 0, 0, index, 0};
+-                    hr = IStream_Write(This->encoder->stream, control, sizeof(control), NULL);
+-                    break;
+-                }
+-        }
++        if (hr == S_OK && has_control)
++            hr = IStream_Write(This->encoder->stream, control, sizeof(control), NULL);
+         if (hr == S_OK)
+         {
+             char image_separator = 0x2c;
+@@ -1590,8 +1611,8 @@
+                 struct image_descriptor imd;
+ 
+                 /* Image Descriptor */
+-                imd.left = 0;
+-                imd.top = 0;
++                imd.left = left;
++                imd.top = top;
+                 imd.width = This->width;
+                 imd.height = This->height;
+                 imd.packed = 0;
+@@ -1643,7 +1664,7 @@
+     if (!encode->initialized)
+         return WINCODEC_ERR_NOTINITIALIZED;
+ 
+-    return MetadataQueryWriter_CreateInstanceFromBlockWriter(&encode->IWICMetadataBlockWriter_iface, writer);
++    return frame_query_writer(&encode->IWICMetadataBlockWriter_iface, &encode->metadata, writer);
+ }
+ 
+ static const IWICBitmapFrameEncodeVtbl GifFrameEncode_Vtbl =
+@@ -1917,13 +1938,15 @@
+ 
+     if (This->initialized && !This->committed && !This->writing)
+     {
+-        GifFrameEncode *ret = malloc(sizeof(*ret));
++        GifFrameEncode *ret = calloc(1, sizeof(*ret));
+         if (ret)
+         {
+             This->n_frames++;
+ 
+             ret->IWICBitmapFrameEncode_iface.lpVtbl = &GifFrameEncode_Vtbl;
+             ret->IWICMetadataBlockWriter_iface.lpVtbl = &GifFrameEncode_BlockVtbl;
++            ret->metadata.lock = &This->lock;
++            ret->metadata.container = &GUID_ContainerFormatGif;
+ 
+             ret->ref = 1;
+             ret->encoder = This;
+diff --git a/dlls/windowscodecs/libjpeg.c b/dlls/windowscodecs/libjpeg.c
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -613,6 +613,74 @@
+     *bpp = compress_formats[i].bpp;
+     *indexed = FALSE;
+ 
++    return S_OK;
++}
++
++/* CIPA Exif 2.3、TIFF 6.0：APP1 的偏移相对 II，短值内联，其余按字对齐。
++ * 用库的内存池，写流失败跳回时由 jpeg_destroy_compress 一起回收。 */
++static HRESULT write_exif(j_compress_ptr jpeg, const struct frame_metadata *meta)
++{
++    UINT order[32], i, j, offset = 8 + 2 + 12 * meta->count + 4;
++    UINT capacity = 6 + offset + meta->bytes + meta->count + 18;
++    UINT main_count = meta->count;
++    BYTE *entries;
++    BYTE *data, *tiff;
++    if (capacity > 65533) return E_INVALIDARG;
++    data = jpeg->mem->alloc_large((j_common_ptr)jpeg, JPOOL_IMAGE, capacity);
++    memset(data, 0, capacity);
++    memcpy(data, "Exif\0\0II\052\0\010", 11);
++    tiff = data + 6;
++    entries = tiff + 10;
++    for (i = 0; i < meta->count; ++i)
++    {
++        if (meta->items[i].tag > 34665) --main_count;
++        for (j = i; j && meta->items[order[j-1]].tag > meta->items[i].tag; --j)
++            order[j] = order[j-1];
++        order[j] = i;
++    }
++    tiff[8] = main_count;
++    /* ExifIFDPointer 是主目录最后一个标签。时间项进子目录，偏移仍相对 II。 */
++    if (main_count < meta->count)
++    {
++        UINT sub = 8 + 2 + 12 * (main_count + 1) + 4;
++        BYTE *link = entries + 12 * main_count;
++        link[0] = 0x69;
++        link[1] = 0x87;
++        link[2] = 4;
++        link[4] = 1;
++        memcpy(link + 8, &sub, 4);
++        ++tiff[8];
++        tiff[sub] = meta->count - main_count;
++        offset += 18;
++    }
++    for (i = 0; i < meta->count; ++i)
++    {
++        const struct frame_property *p = &meta->items[order[i]];
++        BYTE *entry = entries + 12 * i + (i >= main_count ? 18 : 0);
++        entry[0] = p->tag;
++        entry[1] = p->tag >> 8;
++        if (p->value.vt == VT_UI2)
++        {
++            entry[2] = 3;
++            entry[4] = 1;
++            entry[8] = p->value.uiVal;
++            entry[9] = p->value.uiVal >> 8;
++        }
++        else
++        {
++            UINT len = strlen(p->value.pszVal) + 1;
++            entry[2] = 2;
++            memcpy(entry + 4, &len, 4);
++            if (len <= 4) memcpy(entry + 8, p->value.pszVal, len);
++            else
++            {
++                memcpy(entry + 8, &offset, 4);
++                memcpy(tiff + offset, p->value.pszVal, len);
++                offset += len + (len & 1);
++            }
++        }
++    }
++    jpeg_write_marker(jpeg, JPEG_APP0 + 1, data, 6 + offset);
+     return S_OK;
+ }
+ 
+@@ -651,6 +719,7 @@
+     }
+ 
+     jpeg_start_compress(&This->cinfo, TRUE);
++    if (frame->metadata.count) return write_exif(&This->cinfo, &frame->metadata);
+ 
+     return S_OK;
+ }
+@@ -660,7 +729,10 @@
+ {
+     struct jpeg_encoder *This = impl_from_encoder(iface);
+     jmp_buf jmpbuf;
+-    BYTE *swapped_data = NULL, *current_row;
++    BYTE *volatile swapped_data = NULL;
++    BYTE *current_row;
++    /* libjpeg 的 CMYK 约定：写 Adobe APP14 时存反相的四个分量，与读端配对。 */
++    BOOL invert = This->format->color_space == JCS_CMYK && This->cinfo.write_Adobe_marker;
+     UINT line;
+     int row_size;
+ 
+@@ -674,7 +746,7 @@
+ 
+     row_size = This->format->bpp / 8 * This->encoder_frame.width;
+ 
+-    if (This->format->swap_rgb)
++    if (This->format->swap_rgb || invert)
+     {
+         swapped_data = malloc(row_size);
+         if (!swapped_data)
+@@ -683,9 +755,15 @@
+ 
+     for (line=0; line < line_count; line++)
+     {
+-        if (This->format->swap_rgb)
++        if (invert)
+         {
+             UINT x;
++            for (x = 0; x < row_size; ++x) swapped_data[x] = data[stride * line + x] ^ 0xff;
++            current_row = swapped_data;
++        }
++        else if (This->format->swap_rgb)
++        {
++            UINT x;
+ 
+             memcpy(swapped_data, data + (stride * line), row_size);
+ 
+diff --git a/dlls/windowscodecs/libpng.c b/dlls/windowscodecs/libpng.c
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -651,6 +651,8 @@
+     if (encoder_frame->interlace)
+     {
+         /* libpng requires us to write all data multiple times in this case. */
++        if (!fits_image(encoder_frame->width, encoder_frame->height, This->format->bpp, 1))
++            return E_OUTOFMEMORY;
+         This->stride = (This->format->bpp * encoder_frame->width + 7)/8;
+         This->data = malloc(encoder_frame->height * This->stride);
+         if (!This->data)
+@@ -695,6 +697,21 @@
+             png_set_tRNS(This->png_ptr, This->info_ptr, trans, num_trans, NULL);
+     }
+ 
++    /* PNG 11.3.3：一个键值对一个 tEXt，必须在写头前放入。 */
++    for (i = 0; i < encoder_frame->metadata.count; ++i)
++    {
++        const struct frame_property *item = &encoder_frame->metadata.items[i];
++        png_text text = {0};
++        if (item->value.vt == VT_UI4)
++        {
++            png_set_gAMA_fixed(This->png_ptr, This->info_ptr, item->value.ulVal);
++            continue;
++        }
++        text.compression = PNG_TEXT_COMPRESSION_NONE;
++        text.key = (char *)item->key;
++        text.text = item->value.pszVal;
++        png_set_text(This->png_ptr, This->info_ptr, &text, 1);
++    }
+     png_write_info(This->png_ptr, This->info_ptr);
+ 
+     if (This->format->bit_depth > 8)
+diff --git a/dlls/windowscodecs/libtiff.c b/dlls/windowscodecs/libtiff.c
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -1326,8 +1326,26 @@
+     struct tiff_encoder* This = impl_from_encoder(iface);
+     int i;
+ 
+-    if (This->num_frames != 0)
+-        TIFFWriteDirectory(This->tiff);
++    /* ExifIFDPointer：先独立写子目录，再把偏移放进当前页的 IFD。 */
++    BOOL exif = FALSE;
++    uint64_t offset;
++
++    if (This->num_frames && !TIFFWriteDirectory(This->tiff)) return E_FAIL;
++    for (i = 0; i < frame->metadata.count; ++i)
++    {
++        const struct frame_property *item = &frame->metadata.items[i];
++        if (item->tag != 36867 && item->tag != 36868) continue;
++        if (!exif) TIFFCreateEXIFDirectory(This->tiff);
++        exif = TRUE;
++        if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return E_FAIL;
++    }
++    if (exif)
++    {
++        if (!TIFFWriteCustomDirectory(This->tiff, &offset)) return E_FAIL;
++        TIFFFreeDirectory(This->tiff);
++        TIFFCreateDirectory(This->tiff);
++        if (!TIFFSetField(This->tiff, TIFFTAG_EXIFIFD, offset)) return E_FAIL;
++    }
+ 
+     This->num_frames++;
+     This->lines_written = 0;
+@@ -1354,6 +1372,17 @@
+         TIFFSetField(This->tiff, TIFFTAG_EXTRASAMPLES, (uint16_t)1, &extra_samples);
+     }
+ 
++    /* TIFF 6.0 基线标签。每个目录只带本帧的属性。 */
++    for (i = 0; i < frame->metadata.count; ++i)
++    {
++        const struct frame_property *item = &frame->metadata.items[i];
++        if (item->tag == 36867 || item->tag == 36868) continue;
++        if (item->tag == TIFFTAG_ORIENTATION)
++        {
++            if (!TIFFSetField(This->tiff, item->tag, item->value.uiVal)) return E_FAIL;
++        }
++        else if (!TIFFSetField(This->tiff, item->tag, item->value.pszVal)) return E_FAIL;
++    }
+     TIFFSetField(This->tiff, TIFFTAG_IMAGEWIDTH, (uint32_t)frame->width);
+     TIFFSetField(This->tiff, TIFFTAG_IMAGELENGTH, (uint32_t)frame->height);
+ 
+@@ -1415,9 +1444,14 @@
+             row_data = swapped_data;
+         }
+ 
+-        TIFFWriteScanline(This->tiff, (tdata_t)row_data, i+This->lines_written, 0);
++        if (TIFFWriteScanline(This->tiff, (tdata_t)row_data, i+This->lines_written, 0) < 0)
++        {
++            free(swapped_data);
++            return E_FAIL;
++        }
+     }
+ 
++    free(swapped_data);
+     This->lines_written += line_count;
+ 
+     return S_OK;

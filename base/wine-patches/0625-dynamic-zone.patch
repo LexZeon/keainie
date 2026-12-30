@@ -1,0 +1,107 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 按年份换算本地和 UTC 时间，题 stubzone.c（B209）。
+
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1644,7 +1644,7 @@
+ @ stdcall SwitchToThread()
+ @ stdcall SystemTimeToFileTime(ptr ptr)
+ @ stdcall SystemTimeToTzSpecificLocalTime(ptr ptr ptr)
+-@ stub SystemTimeToTzSpecificLocalTimeEx
++@ stdcall SystemTimeToTzSpecificLocalTimeEx(ptr ptr ptr)
+ @ stdcall TerminateProcess(long long)
+ # @ stub TerminateProcessOnMemoryExhaustion
+ @ stdcall TerminateThread(long long)
+@@ -1662,7 +1662,7 @@
+ @ stdcall TryEnterCriticalSection(ptr) ntdll.RtlTryEnterCriticalSection
+ @ stdcall TrySubmitThreadpoolCallback(ptr ptr ptr)
+ @ stdcall TzSpecificLocalTimeToSystemTime(ptr ptr ptr)
+-@ stub TzSpecificLocalTimeToSystemTimeEx
++@ stdcall TzSpecificLocalTimeToSystemTimeEx(ptr ptr ptr)
+ @ stdcall UnhandledExceptionFilter(ptr)
+ @ stdcall UnlockFile(long long long long long)
+ @ stdcall UnlockFileEx(long long long long ptr)
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1541,7 +1541,7 @@
+ @ stdcall -import SwitchToThread()
+ @ stdcall -import SystemTimeToFileTime(ptr ptr)
+ @ stdcall -import SystemTimeToTzSpecificLocalTime (ptr ptr ptr)
+-# @ stub SystemTimeToTzSpecificLocalTimeEx
++@ stdcall -import SystemTimeToTzSpecificLocalTimeEx(ptr ptr ptr)
+ @ stdcall TerminateJobObject(long long)
+ @ stdcall -import TerminateProcess(long long)
+ @ stdcall -import TerminateThread(long long)
+@@ -1564,7 +1564,7 @@
+ @ stdcall TryEnterCriticalSection(ptr) NTDLL.RtlTryEnterCriticalSection
+ @ stdcall -import TrySubmitThreadpoolCallback(ptr ptr ptr)
+ @ stdcall -import TzSpecificLocalTimeToSystemTime(ptr ptr ptr)
+-# @ stub TzSpecificLocalTimeToSystemTimeEx
++@ stdcall -import TzSpecificLocalTimeToSystemTimeEx(ptr ptr ptr)
+ # @ stub -arch=x86_64 uaw_lstrcmpW
+ # @ stub -arch=x86_64 uaw_lstrcmpiW
+ # @ stub -arch=x86_64 uaw_lstrlenW
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -7352,6 +7352,61 @@
+ }
+ 
+ 
++/* 微软 DYNAMIC_TIME_ZONE_INFORMATION、GetTimeZoneInformationForYear。
++ * 禁用动态规则时用传入的固定切换日期，否则按本地年份取规则。 */
++static BOOL zone_for_year( const DYNAMIC_TIME_ZONE_INFORMATION *zone, USHORT year,
++                           TIME_ZONE_INFORMATION *rule )
++{
++    DYNAMIC_TIME_ZONE_INFORMATION copy;
++
++    if (zone) copy = *zone;
++    else if (GetDynamicTimeZoneInformation( &copy ) == TIME_ZONE_ID_INVALID) return FALSE;
++
++    if (!copy.DynamicDaylightTimeDisabled)
++        return GetTimeZoneInformationForYear( year, &copy, rule );
++    memcpy( rule, &copy, sizeof(*rule) );
++    return TRUE;
++}
++
++/* 微软 SystemTimeToTzSpecificLocalTimeEx。若换算后跨年，用本地年份的规则重算。 */
++BOOL WINAPI SystemTimeToTzSpecificLocalTimeEx( const DYNAMIC_TIME_ZONE_INFORMATION *zone,
++                                              const SYSTEMTIME *utc, SYSTEMTIME *local )
++{
++    TIME_ZONE_INFORMATION rule;
++    SYSTEMTIME result;
++
++    if (!zone_for_year( zone, utc->wYear, &rule ) ||
++        !SystemTimeToTzSpecificLocalTime( &rule, utc, &result )) return FALSE;
++    if (result.wYear != utc->wYear)
++    {
++        if (!zone_for_year( zone, result.wYear, &rule ) ||
++            !SystemTimeToTzSpecificLocalTime( &rule, utc, &result )) return FALSE;
++    }
++    *local = result;
++    return TRUE;
++}
++
++/* 微软 TzSpecificLocalTimeToSystemTimeEx：重复的一小时取夏令时，跳过的取标准时。
++ * 先按夏令时倒推 UTC，若那个时刻确实在夏令时就用它，否则用标准时。 */
++BOOL WINAPI TzSpecificLocalTimeToSystemTimeEx( const DYNAMIC_TIME_ZONE_INFORMATION *zone,
++                                              const SYSTEMTIME *local, SYSTEMTIME *utc )
++{
++    TIME_ZONE_INFORMATION rule;
++    LARGE_INTEGER time, daylight;
++    DWORD id;
++
++    if (!zone_for_year( zone, local->wYear, &rule )) return FALSE;
++    if (!rule.DaylightDate.wMonth) return TzSpecificLocalTimeToSystemTime( &rule, local, utc );
++    if (!SystemTimeToFileTime( local, (FILETIME *)&time )) return FALSE;
++    daylight.QuadPart = (ULONGLONG)time.QuadPart + ((LONGLONG)rule.Bias + rule.DaylightBias) * 600000000;
++    id = get_timezone_id( &rule, daylight, FALSE );
++    if (id == TIME_ZONE_ID_INVALID) return FALSE;
++    if (id == TIME_ZONE_ID_DAYLIGHT) time = daylight;
++    else time.QuadPart = (ULONGLONG)time.QuadPart + ((LONGLONG)rule.Bias + rule.StandardBias) * 600000000;
++    return FileTimeToSystemTime( (FILETIME *)&time, utc );
++}
++
++
+ /***********************************************************************
+  *	VerLanguageNameA   (kernelbase.@)
+  */

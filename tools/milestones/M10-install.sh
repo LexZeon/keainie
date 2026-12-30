@@ -332,7 +332,8 @@ keeps() {
         ln -sf "../${x}的/solo.ini" "$things/links/$x/solo.ini"
     done
     hdiutil create -size 40m -fs APFS -volname "nienie-keep$bits" -quiet "$things/volume.dmg" && hdiutil attach "$things/volume.dmg" -nobrowse -quiet -mountpoint "$things/volume"
-    (cd "$make" && run 300 "keep$bits.exe" "volume=$(windows_path "$things/volume")" "links=$(windows_path "$things/links")") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
+    # 题里认英文的安装消息（「: After.」），答案也是英文系统上的
+    (cd "$make" && KEAINIE_BASE_LANG=en-US run 300 "keep$bits.exe" "volume=$(windows_path "$things/volume")" "links=$(windows_path "$things/links")") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
     hdiutil detach "$things/volume" -quiet -force
     if diff <(same_order "$real") <(same_order "$work/keep$bits.txt") >"$work/keep$bits.diff"; then
         ok "MSI 半路取消、不成、换新版、修、卸，$bits 位的 msi.dll：盘上和登记项 $(wc -l <"$real" | tr -d ' ') 行和真 Windows 一样"
@@ -551,6 +552,7 @@ restart_part() {
     run 60 restart.exe list 50 >/dev/null 2>&1
     quiet
     for p in 1 2 3 4 5 6 7 8; do (cd "$make" && timeout 60 "$base" --ntdll-start "$ntdll" restart.exe check 50 </dev/null >"$work/race.$p" 2>/dev/null) & done
+    # shellcheck disable=SC2046 # 故意拆开
     wait $(jobs -p) 2>/dev/null
     after=$(cat "$work"/race.? | tr -d '\r' | sort | uniq -c | tr -s ' ')
     [ "$after" = " 8 不对的 0 个，单子空了" ] && ok "八个程序一起开：单子只做一遍，每个看到的都是换好了的" || bad "八个程序一起开：$(printf '%s\n' "$after" | head -5 | tr '\n' ' ')"
@@ -661,6 +663,7 @@ steps_part() {
         clean
         run 60 restart.exe open 1 >/dev/null 2>&1 &
         seen 开着
+        # shellcheck disable=SC2046 # 故意拆开
         run 60 $([ -z "$how" ] && echo restart.exe || echo older.exe) boss $how >/dev/null 2>&1 &
         seen 用户
         wait
@@ -872,15 +875,15 @@ steps_part() {
         clean
         run 60 restart.exe list 800 >/dev/null 2>&1
         quiet
-        after=()
+        started=()
         for p in $(seq $how); do
             (cd "$make" && exec "$base" --ntdll-start "$ntdll" restart.exe check 800 </dev/null >"$work/stop.$p" 2>/dev/null) &
-            after+=($!)
+            started+=($!)
         done
         # 只在刚开起来的这几个里认拿着单子的那个。
         p=
         for _ in $(seq 300); do
-            for candidate in "${after[@]}"; do
+            for candidate in "${started[@]}"; do
                 if lsof -a -p "$candidate" "$state/reboot.todo" >/dev/null 2>&1; then p=$candidate; break 2; fi
             done
             sleep 0.01
@@ -888,7 +891,7 @@ steps_part() {
         sleep 0.3
         tries=0
         if [ -z "$p" ]; then bad "没认出拿着单子的进程"; drop; continue; fi
-        for halted in "${after[@]}"; do [ "$halted" != "$p" ] && halt STOP "$halted" && break; done
+        for halted in "${started[@]}"; do [ "$halted" != "$p" ] && halt STOP "$halted" && break; done
         halt KILL "$p" && [ -s "$state/reboot.todo" ] || tries=没停在半路
         run 40 restart.exe check 800 >"$work/stop.0" 2>/dev/null
         for _ in $(seq 100); do [ "$(mine | wc -l)" -le 1 ] && break; sleep 0.1; done

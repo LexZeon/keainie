@@ -1,0 +1,201 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 排队删除单项、整批，执行时照回收标志处理
+
+微软「IFileOperation::DeleteItem、DeleteItems、SetOperationFlags、PerformOperations」（ADR 0344）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -1992,6 +1992,7 @@
+ 
+ enum copy_engine_opcode
+ {
++    COPY_ENGINE_DELETE,
+     COPY_ENGINE_MOVE,
+     COPY_ENGINE_REMOVE_DIRECTORY_SILENT,
+ };
+@@ -2024,6 +2025,7 @@
+     DWORD next_cookie;
+     struct list ops;
+     DWORD flags;
++    HWND owner;
+     BOOL aborted;
+     unsigned int progress_total, progress_sofar;
+ };
+@@ -2138,7 +2140,7 @@
+ static HRESULT notify_finish_operations(IFileOperationProgressSink *sink, struct file_operation *operations,
+         struct copy_engine_operation *op, void *context)
+ {
+-    return IFileOperationProgressSink_FinishOperations(sink, S_OK);
++    return IFileOperationProgressSink_FinishOperations(sink, context ? *(HRESULT *)context : S_OK);
+ }
+ 
+ static HRESULT notify_update_progress(IFileOperationProgressSink *sink, struct file_operation *operations,
+@@ -2298,6 +2300,55 @@
+     return COPYENGINE_S_NOT_HANDLED;
+ }
+ 
++/* 微软「IFileOperationProgressSink::PreDeleteItem / PostDeleteItem」。
++ * 排队时不碰文件，执行时取绝对路径，只交一个名字和两个结尾的零。 */
++static HRESULT notify_delete_item(IFileOperationProgressSink *sink, struct file_operation *operation,
++        struct copy_engine_operation *op, void *context)
++{
++    struct notify_move_item_param *p = context;
++    if (p->result == E_PENDING)
++        return IFileOperationProgressSink_PreDeleteItem(sink, op->tsf, p->item);
++    return IFileOperationProgressSink_PostDeleteItem(sink, op->tsf, p->item, p->result, NULL);
++}
++
++static HRESULT delete_item(struct file_operation *operation, struct copy_engine_operation *op)
++{
++    struct notify_move_item_param p = {NULL, NULL, E_PENDING};
++    SHFILEOPSTRUCTW request = {0};
++    WCHAR *path, from[MAX_PATH + 1] = {0};
++    HRESULT hr;
++    int rc;
++
++    request.hwnd = operation->owner;
++    request.wFunc = FO_DELETE;
++    request.fFlags = operation->flags;
++    if (operation->flags & (FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD)) request.fFlags |= FOF_ALLOWUNDO;
++    if (request.fFlags & FOF_ALLOWUNDO) op->tsf = TSF_DELETE_RECYCLE_IF_POSSIBLE;
++    if (FAILED(hr = SHCreateItemFromIDList(op->item_pidl, &IID_IShellItem, (void **)&p.item))) return hr;
++    hr = file_operation_notify(operation, op, FALSE, &p, notify_delete_item);
++    if (SUCCEEDED(hr))
++    {
++        p.result = IShellItem_GetDisplayName(p.item, SIGDN_FILESYSPATH, &path);
++        if (SUCCEEDED(p.result))
++        {
++            if (!*path || wcslen(path) >= MAX_PATH || has_wildcard(path) || PathIsRelativeW(path) || PathIsRootW(path))
++                p.result = E_INVALIDARG;
++            else
++            {
++                request.pFrom = lstrcpyW(from, path);
++                rc = SHFileOperationW(&request);
++                if (request.fAnyOperationsAborted) p.result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++                else if (rc) p.result = E_FAIL;
++            }
++            CoTaskMemFree(path);
++        }
++        hr = file_operation_notify(operation, op, TRUE, &p, notify_delete_item);
++        if (SUCCEEDED(hr)) hr = p.result;
++    }
++    IShellItem_Release(p.item);
++    return hr;
++}
++
+ static HRESULT perform_file_operations(struct file_operation *operation)
+ {
+     struct copy_engine_operation *op;
+@@ -2313,6 +2364,16 @@
+         hr = E_FAIL;
+         switch (op->opcode)
+         {
++            case COPY_ENGINE_DELETE:
++                hr = delete_item(operation, op);
++                if (FAILED(hr))
++                {
++                    operation->aborted = TRUE;
++                    file_operation_notify(operation, NULL, FALSE, &hr, notify_finish_operations);
++                    return hr;
++                }
++                break;
++
+             case COPY_ENGINE_REMOVE_DIRECTORY_SILENT:
+             {
+                 WCHAR *path;
+@@ -2494,9 +2555,8 @@
+ 
+ static HRESULT WINAPI file_operation_SetOwnerWindow(IFileOperation *iface, HWND owner)
+ {
+-    FIXME("(%p, %p): stub.\n", iface, owner);
+-
+-    return E_NOTIMPL;
++    impl_from_IFileOperation(iface)->owner = owner;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI file_operation_ApplyPropertiesToItem(IFileOperation *iface, IShellItem *item)
+@@ -2565,16 +2625,55 @@
+ static HRESULT WINAPI file_operation_DeleteItem(IFileOperation *iface, IShellItem *item,
+         IFileOperationProgressSink *sink)
+ {
+-    FIXME("(%p, %p, %p): stub.\n", iface, item, sink);
+-
+-    return E_NOTIMPL;
+-}
+-
++    if (!item) return E_INVALIDARG;
++    return add_operation(impl_from_IFileOperation(iface), COPY_ENGINE_DELETE, item, NULL, NULL, sink, 0, NULL);
++}
++
++/* 微软「IFileOperation::DeleteItems」。一批全收下才接到队尾，准备失败不能留下一半。 */
+ static HRESULT WINAPI file_operation_DeleteItems(IFileOperation *iface, IUnknown *items)
+ {
+-    FIXME("(%p, %p): stub.\n", iface, items);
+-
+-    return E_NOTIMPL;
++    struct file_operation batch = {0};
++    IShellItemArray *array;
++    IEnumShellItems *iter = NULL;
++    IDataObject *data;
++    DWORD i, count;
++    HRESULT hr;
++
++    if (!items) return E_INVALIDARG;
++    list_init(&batch.ops);
++    hr = IUnknown_QueryInterface(items, &IID_IShellItemArray, (void **)&array);
++    if (FAILED(hr) && SUCCEEDED(IUnknown_QueryInterface(items, &IID_IDataObject, (void **)&data)))
++    {
++        hr = SHCreateShellItemArrayFromDataObject(data, &IID_IShellItemArray, (void **)&array);
++        IDataObject_Release(data);
++    }
++    if (SUCCEEDED(hr))
++    {
++        hr = IShellItemArray_GetCount(array, &count);
++        for (i = 0; SUCCEEDED(hr) && i < count; ++i)
++        {
++            IShellItem *item;
++            if (FAILED(hr = IShellItemArray_GetItemAt(array, i, &item))) break;
++            hr = add_operation(&batch, COPY_ENGINE_DELETE, item, NULL, NULL, NULL, 0, NULL);
++            IShellItem_Release(item);
++        }
++        IShellItemArray_Release(array);
++    }
++    else if (SUCCEEDED(hr = IUnknown_QueryInterface(items, &IID_IEnumShellItems, (void **)&iter)))
++    {
++        IShellItem *item;
++        while ((hr = IEnumShellItems_Next(iter, 1, &item, NULL)) == S_OK)
++        {
++            hr = add_operation(&batch, COPY_ENGINE_DELETE, item, NULL, NULL, NULL, 0, NULL);
++            IShellItem_Release(item);
++            if (FAILED(hr)) break;
++        }
++        if (hr == S_FALSE) hr = S_OK;
++        IEnumShellItems_Release(iter);
++    }
++    if (FAILED(hr)) free_file_operation_ops(&batch);
++    else list_move_tail(&impl_from_IFileOperation(iface)->ops, &batch.ops);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI file_operation_NewItem(IFileOperation *iface, IShellItem *folder, DWORD attributes,
+@@ -2596,8 +2695,7 @@
+     if (list_empty(&operation->ops))
+         return E_UNEXPECTED;
+ 
+-    if (operation->flags != FOF_NO_UI)
+-        FIXME("Unhandled flags %#lx.\n", operation->flags);
++    operation->aborted = FALSE;
+     hr = perform_file_operations(operation);
+     free_file_operation_ops(operation);
+     return hr;
+@@ -2652,6 +2750,8 @@
+     if (!object)
+         return E_OUTOFMEMORY;
+ 
++    /* 微软「IFileOperation::SetOperationFlags」的默认值。 */
++    object->flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+     object->IFileOperation_iface.lpVtbl = &file_operation_vtbl;
+     list_init(&object->sinks);
+     list_init(&object->ops);

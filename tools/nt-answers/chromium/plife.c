@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * 进程正在来、正在走的时候，别的进程看到什么：退出码、继承和复制正在结束的进程的句柄、没人放的互斥体、
  * 一边开子进程一边结束作业（文档「OpenProcess」「GetExitCodeProcess」「Handle Inheritance」「Mutex Objects」「Job Objects」）。
- * 每行一个答案：PL/<题>\t<答案>。参数是哪一组：codes、mutex、inherit、ended、owner、many（开一百多个进程的），不给就都做。
+ * 每行一个答案：PL/<题>\t<答案>。参数是哪一组：codes、mutex、inherit、ended、owner、many（开一百多个进程的），front 是前四组，不给就都做。
+ * 全做光空等就要五十多秒，题单里分三段跑。
  * 库：-luser32 */
 #include <windows.h>
 #include <stdio.h>
@@ -239,10 +240,10 @@ int main(int argc, char **argv)
     if (!strcmp(w, "poll")) { poll(n, strtoul(argv[3], 0, 10)); return 0; }
     if (!strcmp(w, "mutexkid")) { mutexkid(); return 0; }
     if (!strcmp(w, "window")) { window(); return 0; }
-    if (!*w || !strcmp(w, "codes")) codes();
-    if (!*w || !strcmp(w, "mutex")) mutex();
-    if (!*w || !strcmp(w, "inherit")) inherit();
-    if (!*w || !strcmp(w, "ended")) ended();
+    if (!*w || !strcmp(w, "front") || !strcmp(w, "codes")) codes();
+    if (!*w || !strcmp(w, "front") || !strcmp(w, "mutex")) mutex();
+    if (!*w || !strcmp(w, "front") || !strcmp(w, "inherit")) inherit();
+    if (!*w || !strcmp(w, "front") || !strcmp(w, "ended")) ended();
     if (!*w || !strcmp(w, "owner")) owner();
     if (!*w || !strcmp(w, "many")) many(140);
     return 0;

@@ -882,6 +882,8 @@ int main(void)
         if (!wcscmp(only, L"Keyed")) q_keyed();
         if (!wcscmp(only, L"Stat")) q_stat();
         if (!wcscmp(only, L"Share")) q_share();
+        /* q_share.h 第二批，单独核对目录和同步权限，不起子进程。 */
+        if (!wcscmp(only, L"ShareMore")) { known = 1; share_more(); }
         if (!wcscmp(only, L"Flush")) q_flush();
         if (!wcscmp(only, L"Capacity")) q_capacity();
         if (!wcscmp(only, L"Dispose")) q_dispose();

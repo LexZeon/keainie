@@ -81,9 +81,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::INVALID_PARAMETER;
         }
         let long = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
-        let dc = Some(long(0)).filter(|&dc| self.find_dc(dc).is_some_and(|dc| dc.memory && self.is_lent(dc.bitmap)));
-        let bitmap = Some(long(8) as u32).filter(|&bitmap| self.is_lent(bitmap));
-        let doomed = bitmap.is_some_and(|b| self.bitmaps().get(&(b & 0xffff)).is_some_and(|held| held.doomed));
+        // dcmem/delete_bitmap、DeleteDC：查到时就记整只句柄。两条线程都来收尾，
+        // 后到的即使碰到同一格也不能撤掉新对象的选入记录。
+        let dc = self.find_dc(long(0)).filter(|dc| dc.memory && self.is_lent(dc.bitmap)).map(|dc| dc.handle.into());
+        let bitmap = self
+            .object_of(long(8) as u32)
+            .and_then(|(obj, full)| matches!(obj, GdiObject::Bitmap { pitch, .. } if pitch != 0).then_some(full));
+        let doomed = bitmap.is_some_and(|b| held_in(&mut self.bitmaps(), b).is_some_and(|held| held.doomed));
         self.forget_lent(dc, bitmap);
         if dc.is_none() || bitmap.is_none() || doomed {
             return Status::INVALID_PARAMETER;
@@ -91,12 +95,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    fn forget_lent(&self, dc: Option<u64>, bitmap: Option<u32>) {
+    pub(super) fn forget_lent(&self, dc: Option<u64>, bitmap: Option<u32>) {
         if let Some(dc) = dc {
             self.free_dc(dc);
         }
         if let Some(bitmap) = bitmap {
-            if let Some(held) = self.bitmaps().get_mut(&(bitmap & 0xffff)) {
+            if let Some(held) = held_in(&mut self.bitmaps(), bitmap) {
                 held.selected = None;
             }
             self.delete_bitmap(bitmap);

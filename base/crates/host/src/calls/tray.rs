@@ -240,7 +240,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             && data.word(296) & 0xffff != 0
             && (crate::cocoa::headless() || !crate::shells::bundled())
         {
-            eprintln!("底座：收到托盘气泡（NIF_INFO），没有打开 Mac 通知");
+            diagnostic!("底座：收到托盘气泡（NIF_INFO），没有打开 Mac 通知");
         }
         self.tray.refresh();
         true

@@ -1,0 +1,335 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：回放 EMF+ 折线、多边形、贝塞尔曲线和样条
+
+据微软 [MS-EMFPLUS] Drawing Record Types、EmfPlusPointR 和 GraphicsPath::AddCurve。
+见 docs/research/gdippoints.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -608,20 +608,6 @@
+         EmfPlusARGB Color;
+     } data;
+ } EmfPlusFillPath;
+-
+-typedef struct EmfPlusFillClosedCurve
+-{
+-    EmfPlusRecordHeader Header;
+-    DWORD BrushId;
+-    float Tension;
+-    DWORD Count;
+-    union
+-    {
+-        EmfPlusPointR7 pointsR[1];
+-        EmfPlusPoint points[1];
+-        EmfPlusPointF pointsF[1];
+-    } PointData;
+-} EmfPlusFillClosedCurve;
+ 
+ typedef struct EmfPlusFillEllipse
+ {
+@@ -3132,6 +3118,177 @@
+     GdipCombineRegionRegion(metafile->clip, region, mode);
+ 
+     return METAFILE_PlaybackUpdateClip(metafile);
++}
++
++/* 据微软 [MS-EMFPLUS] EmfPlusPointF、EmfPlusPoint 和 EmfPlusPointR。
++ * P 优先于 C。相对坐标从原点开始，每个 Integer7 单独作符号扩展。
++ * 暂不接 Integer15，不能把它的第二个字节当成另一个坐标。 */
++static GpStatus metafile_read_points(const BYTE *data, UINT size, UINT flags, UINT count, GpPointF **result)
++{
++    GpPointF *points;
++    UINT i, stride;
++
++    if (flags & 0x800) stride = 2;
++    else if (flags & 0x4000) stride = sizeof(EmfPlusPoint);
++    else stride = sizeof(*points);
++
++    if (size != ((count * stride + 3) & ~3u)) return InvalidParameter;
++    points = malloc(count * sizeof(*points));
++    if (!points) return OutOfMemory;
++
++    if (flags & 0x800)
++    {
++        LONGLONG x = 0, y = 0;
++        for (i = 0; i < count; ++i, data += 2)
++        {
++            if ((data[0] | data[1]) & 0x80)
++            {
++                free(points);
++                return NotImplemented;
++            }
++            x += (data[0] ^ 0x40) - 0x40;
++            y += (data[1] ^ 0x40) - 0x40;
++            points[i].X = x;
++            points[i].Y = y;
++        }
++    }
++    else if (flags & 0x4000)
++    {
++        EmfPlusPoint pt;
++        for (i = 0; i < count; ++i, data += sizeof(pt))
++        {
++            memcpy(&pt, data, sizeof(pt));
++            points[i].X = pt.X;
++            points[i].Y = pt.Y;
++        }
++    }
++    else
++    {
++        memcpy(points, data, size);
++        for (i = 0; i < count; ++i)
++            if (!isfinite(points[i].X) || !isfinite(points[i].Y))
++            {
++                free(points);
++                return InvalidParameter;
++            }
++    }
++    *result = points;
++    return Ok;
++}
++
++/* PlayRecord 接受调用方给的字节串，不要求起点对齐。 */
++static BOOL metafile_read_dword(struct memory_buffer *buf, void *value)
++{
++    const void *data = buffer_read(buf, sizeof(DWORD));
++    if (!data) return FALSE;
++    memcpy(value, data, sizeof(DWORD));
++    return TRUE;
++}
++
++/* 微软 [MS-EMFPLUS] 的六种点列绘图记录，固定字段最后一项都是 Count。
++ * DrawCurve 的 Offset 和 NumSegments 指定要画的段，保留两侧的点供
++ * GraphicsPath::AddCurve 算端点切线。DrawLines 的 L 位表示首尾相连。 */
++static GpStatus metafile_play_points(GpMetafile *mf, EmfPlusRecordType type, UINT flags,
++        UINT size, const BYTE *data)
++{
++    GpGraphics *graphics = mf->playback_graphics;
++    GpBrush *brush = NULL;
++    GpSolidFill *solid = NULL;
++    GpPen *pen = NULL;
++    GpPointF *points;
++    GpStatus status;
++    struct memory_buffer buf;
++    DWORD count, offset = 0, segments = 0, brush_id = 0;
++    UINT id = flags & 0xff;
++    REAL tension = 0;
++    BOOL fill = type == EmfPlusRecordTypeFillPolygon || type == EmfPlusRecordTypeFillClosedCurve;
++    BOOL spline = type == EmfPlusRecordTypeDrawCurve || type == EmfPlusRecordTypeDrawClosedCurve ||
++            type == EmfPlusRecordTypeFillClosedCurve;
++
++    /* 依次取可选的画刷或颜色、张力、选段，再取点数。 */
++    if (size > INT_MAX) return InvalidParameter;
++    init_memory_buffer(&buf, data, size);
++    if (fill && !metafile_read_dword(&buf, &brush_id)) return InvalidParameter;
++    if (spline && (!metafile_read_dword(&buf, &tension) || !isfinite(tension))) return InvalidParameter;
++    if (type == EmfPlusRecordTypeDrawCurve &&
++            (!metafile_read_dword(&buf, &offset) || !metafile_read_dword(&buf, &segments)))
++        return InvalidParameter;
++    if (!metafile_read_dword(&buf, &count)) return InvalidParameter;
++
++    /* 路径接口收 INT。闭合样条展开成 3 * Count + 1 个点。 */
++    if (count < 2 || count > INT_MAX / sizeof(*points)) return InvalidParameter;
++    if (spline && count > (INT_MAX / sizeof(*points) - 1) / 3) return InvalidParameter;
++    if (type == EmfPlusRecordTypeDrawCurve && (offset >= count || !segments || segments >= count - offset))
++        return InvalidParameter;
++    if (type == EmfPlusRecordTypeDrawBeziers && (count - 1) % 3) return InvalidParameter;
++    if (type == EmfPlusRecordTypeFillPolygon && count < 3) return InvalidParameter;
++
++    if (!fill)
++    {
++        if (id >= EmfPlusObjectTableSize || mf->objtable[id].type != ObjectTypePen)
++            return InvalidParameter;
++        pen = mf->objtable[id].u.pen;
++    }
++    else if (!(flags & 0x8000))
++    {
++        id = brush_id;
++        if (id >= EmfPlusObjectTableSize || mf->objtable[id].type != ObjectTypeBrush)
++            return InvalidParameter;
++        brush = mf->objtable[id].u.brush;
++    }
++
++    status = metafile_read_points(data + buf.pos, size - buf.pos, flags, count, &points);
++    if (status != Ok) return status;
++    if (fill && (flags & 0x8000))
++    {
++        status = GdipCreateSolidFill(brush_id, &solid);
++        if (status != Ok)
++        {
++            free(points);
++            return status;
++        }
++        brush = (GpBrush *)solid;
++    }
++
++    switch (type)
++    {
++    case EmfPlusRecordTypeDrawLines:
++        if (flags & 0x2000)
++            status = GdipDrawPolygon(graphics, pen, points, count);
++        else
++            status = GdipDrawLines(graphics, pen, points, count);
++        break;
++    case EmfPlusRecordTypeDrawBeziers:
++        status = GdipDrawBeziers(graphics, pen, points, count);
++        break;
++    case EmfPlusRecordTypeDrawClosedCurve:
++        status = GdipDrawClosedCurve2(graphics, pen, points, count, tension);
++        break;
++    case EmfPlusRecordTypeDrawCurve:
++    {
++        GpPath *path;
++        status = GdipCreatePath(FillModeAlternate, &path);
++        if (status == Ok)
++        {
++            status = GdipAddPathCurve3(path, points, count, offset, segments, tension);
++            if (status == Ok) status = GdipDrawPath(graphics, pen, path);
++            GdipDeletePath(path);
++        }
++        break;
++    }
++    case EmfPlusRecordTypeFillPolygon:
++        status = GdipFillPolygon(graphics, brush, points, count, FillModeAlternate);
++        break;
++    case EmfPlusRecordTypeFillClosedCurve:
++        status = GdipFillClosedCurve2(graphics, brush, points, count, tension,
++                flags & 0x200 ? FillModeWinding : FillModeAlternate);
++        break;
++    default:
++        status = InvalidParameter;
++    }
++    if (solid) GdipDeleteBrush(brush);
++    free(points);
++    return status;
+ }
+ 
+ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
+@@ -3718,88 +3875,13 @@
+             GdipDeleteBrush((GpBrush *)solidfill);
+             return stat;
+         }
++        case EmfPlusRecordTypeDrawLines:
++        case EmfPlusRecordTypeDrawBeziers:
++        case EmfPlusRecordTypeDrawCurve:
++        case EmfPlusRecordTypeDrawClosedCurve:
++        case EmfPlusRecordTypeFillPolygon:
+         case EmfPlusRecordTypeFillClosedCurve:
+-        {
+-            static const UINT fixed_part_size = FIELD_OFFSET(EmfPlusFillClosedCurve, PointData) -
+-                sizeof(EmfPlusRecordHeader);
+-            EmfPlusFillClosedCurve *fill = (EmfPlusFillClosedCurve *)header;
+-            GpSolidFill *solidfill = NULL;
+-            GpFillMode mode;
+-            GpBrush *brush;
+-            UINT size, i;
+-
+-            if (dataSize <= fixed_part_size)
+-                return InvalidParameter;
+-
+-            if (fill->Count == 0)
+-                return InvalidParameter;
+-
+-            if (flags & 0x800) /* P */
+-                size = (fixed_part_size + sizeof(EmfPlusPointR7) * fill->Count + 3) & ~3;
+-            else if (flags & 0x4000) /* C */
+-                size = fixed_part_size + sizeof(EmfPlusPoint) * fill->Count;
+-            else
+-                size = fixed_part_size + sizeof(EmfPlusPointF) * fill->Count;
+-
+-            if (dataSize != size)
+-                return InvalidParameter;
+-
+-            mode = flags & 0x200 ? FillModeWinding : FillModeAlternate; /* W */
+-
+-            if (flags & 0x8000) /* S */
+-            {
+-                stat = GdipCreateSolidFill(fill->BrushId, &solidfill);
+-                if (stat != Ok)
+-                    return stat;
+-                brush = (GpBrush *)solidfill;
+-            }
+-            else
+-            {
+-                if (fill->BrushId >= EmfPlusObjectTableSize ||
+-                        real_metafile->objtable[fill->BrushId].type != ObjectTypeBrush)
+-                    return InvalidParameter;
+-
+-                brush = real_metafile->objtable[fill->BrushId].u.brush;
+-            }
+-
+-            if (flags & (0x800 | 0x4000))
+-            {
+-                GpPointF *points = malloc(fill->Count * sizeof(*points));
+-                if (points)
+-                {
+-                    if (flags & 0x800) /* P */
+-                    {
+-                        points[0].X = 0;
+-                        points[0].Y = 0;
+-                        for (i = 1; i < fill->Count; i++)
+-                        {
+-                            points[i].X = points[i - 1].X + fill->PointData.pointsR[i].X;
+-                            points[i].Y = points[i - 1].Y + fill->PointData.pointsR[i].Y;
+-                        }
+-                    }
+-                    else
+-                    {
+-                        for (i = 0; i < fill->Count; i++)
+-                        {
+-                            points[i].X = fill->PointData.points[i].X;
+-                            points[i].Y = fill->PointData.points[i].Y;
+-                        }
+-                    }
+-
+-                    stat = GdipFillClosedCurve2(real_metafile->playback_graphics, brush,
+-                        points, fill->Count, fill->Tension, mode);
+-                    free(points);
+-                }
+-                else
+-                    stat = OutOfMemory;
+-            }
+-            else
+-                stat = GdipFillClosedCurve2(real_metafile->playback_graphics, brush,
+-                    (const GpPointF *)fill->PointData.pointsF, fill->Count, fill->Tension, mode);
+-
+-            GdipDeleteBrush((GpBrush *)solidfill);
+-            return stat;
+-        }
++            return metafile_play_points(real_metafile, recordType, flags, dataSize, data);
+         case EmfPlusRecordTypeFillEllipse:
+         {
+             EmfPlusFillEllipse *fill = (EmfPlusFillEllipse *)header;
+@@ -4198,12 +4280,21 @@
+ 
+         if (comment->cbData >= 4 && memcmp(comment->Data, "EMF+", 4) == 0)
+         {
+-            int offset = 4;
++            UINT offset = 4, size = min(comment->cbData, lpEMFR->nSize - FIELD_OFFSET(EMRGDICOMMENT, Data));
+ 
+-            while (offset + sizeof(EmfPlusRecordHeader) <= comment->cbData)
++            while (size >= offset && size - offset >= sizeof(EmfPlusRecordHeader))
+             {
+                 const EmfPlusRecordHeader *record = (const EmfPlusRecordHeader*)&comment->Data[offset];
++                UINT left = size - offset;
+ 
++                /* [MS-EMFPLUS]：Size 连头在内，DataSize 是后面的数据。写坏的不能原地打转，
++                 * 也不能让各条记录照假长度读出注释。余下的不认，后面的普通记录照画。 */
++                if (record->Size < sizeof(*record) || record->DataSize > left - sizeof(*record))
++                {
++                    WARN("bad record %#x, size %lu, data %lu\n", record->Type, record->Size, record->DataSize);
++                    break;
++                }
++
+                 if (record->DataSize)
+                     pStr = (const BYTE*)(record+1);
+                 else
+@@ -4215,6 +4306,7 @@
+                 if (!ret)
+                     return 0;
+ 
++                if (record->Size > left) break;
+                 offset += record->Size;
+             }
+ 

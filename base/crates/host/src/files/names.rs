@@ -359,6 +359,20 @@ impl Live {
         None
     }
 
+    /// swap.c、Mac 的 openat。认完名字以后父目录可能已被对换，开着它再从里面核对，
+    /// 改名要对上那一项，建硬链接只需对上文件。核对不过就从头认，不能退回旧路径。
+    pub(super) fn parent(&self, path: &Path, seen: Option<&Seen>) -> Option<OwnedFd> {
+        let folder = nolinks::folder_at(libc::AT_FDCWD, path.parent()?, true).ok()?;
+        let at = Spot { folder: folder.as_raw_fd(), path };
+        let now = self.look(at)?;
+        seen.is_none_or(|before| now.same(before) && now.folder == before.folder).then_some(folder)
+    }
+
+    /// Apple kqueue(2)。覆盖时借源描述符听改名，不能另按名字开到后来换入的稿件。
+    pub(super) fn source_fd(&self) -> RawFd {
+        self.fd
+    }
+
     /// 在的盘有没有固定的文件号
     pub(super) fn is_steady(&self) -> bool {
         self.steady
@@ -421,7 +435,7 @@ impl Live {
     }
 
     /// 两条路径上的（都是这个文件）是不是同一项；说不准的 None
-    fn same_entry(a: (&Path, &Seen), b: (&Path, &Seen)) -> Option<bool> {
+    fn same_entry(a: (&Path, &Seen), b: (Spot, &Seen)) -> Option<bool> {
         if let Some(same) = told_apart(a.1.telling().zip(b.1.telling()), a.1.own.zip(b.1.own)) {
             return Some(same);
         }
@@ -436,7 +450,7 @@ impl Live {
             return Some(false);
         }
         let folder = a.0.parent()?;
-        let (a, b) = (a.0.file_name()?.to_str()?, b.0.file_name()?.to_str()?);
+        let (a, b) = (a.0.file_name()?.to_str()?, b.0.path.file_name()?.to_str()?);
         if a == b {
             return Some(true);
         }
@@ -835,12 +849,13 @@ impl Table {
     }
 
     /// `path` 上现在的是账上的哪个文件；没开着的 None
-    pub(super) fn known_at(&mut self, path: &Path) -> Option<Id> {
+    pub(super) fn known_at<'a>(&mut self, path: impl Into<Spot<'a>>) -> Option<Id> {
+        let path = path.into();
         self.known(path, look(path)?.file)
     }
 
     /// [`Table::known_at`]，`file` 是刚在 `path` 上看到的
-    fn known(&mut self, path: &Path, file: (u64, u64)) -> Option<Id> {
+    fn known(&mut self, path: Spot, file: (u64, u64)) -> Option<Id> {
         if self.files.get(&file).is_some_and(|opens| opens.steady) {
             return Some(file);
         }
@@ -854,7 +869,32 @@ impl Table {
 
     /// 记上一个打开，返回是账上的哪个文件、经哪个名字开的（[`Opens::links`] 里的第几条，ADR 0254）。
     /// 看过名字以后又变了的重看一次；路径上已经不是它的答 None，要重新打开（规矩 4）
-    pub(super) fn enter(&mut self, noted: Noted, through: &Through) -> Option<(Id, usize)> {
+    pub(super) fn enter(&mut self, noted: Noted, through: &Through) -> io::Result<Option<(Id, usize)>> {
+        let fd = noted.fd;
+        let Some((id, at, added)) = self.enter_local(noted, through) else { return Ok(None) };
+        if !self.mark(id, at) {
+            // Server 2025 writing_7_MoveFileEx：不能交出别的进程看不见的打开。还没交出句柄，
+            // 只撤这一次的计数和监看，不走关时删除，也不接手别人的待删名（ADR 0398）。
+            if let Some(opens) = self.files.get_mut(&id) {
+                // 还有别的硬链接开着时整笔账不会删。撤回刚添的末项，不能留下空的别名。
+                if added {
+                    if at == 0 {
+                        opens.links.first = None;
+                    } else {
+                        opens.links.more.pop();
+                    }
+                } else if let Some(link) = opens.links.get_mut(at) {
+                    link.count = link.count.saturating_sub(1);
+                }
+            }
+            self.untrack(id, fd);
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(Some((id, at)))
+    }
+
+    /// 返回文件、名字下标和这次有没有添一条新名字。到共享登记结束一直拿着本地账的锁。
+    fn enter_local(&mut self, noted: Noted, through: &Through) -> Option<(Id, usize, bool)> {
         let Noted { fd, file, steady, folder, place, mut names, mut kept, told, deletes } = noted;
         // 要和账上的比：别的打开早就盯着的，以前说过的先收下
         if told || !steady || names > 1 || self.files.get(&file).is_some_and(|opens| opens.watching != 0) {
@@ -893,6 +933,7 @@ impl Table {
             self.unwatched(id);
         }
         let at = self.same_name(id, fd, &kept, names);
+        let added = at.is_none();
         let opens = self.files.get_mut(&id)?;
         let at = match at.and_then(|at| Some((at, opens.links.get_mut(at)?))) {
             Some((at, link)) => {
@@ -921,8 +962,7 @@ impl Table {
         if let Some(link) = opens.links.get_mut(at) {
             link.count += 1;
         }
-        self.mark(id, at);
-        Some((id, at))
+        Some((id, at, added))
     }
 
     /// 账上哪一条和刚开的是同一个名字（规矩 6）。`names` 是刚开的有几个名字
@@ -946,7 +986,7 @@ impl Table {
                     let old = self.find_by(id, at, fd);
                     let new = self.live(id, fd).and_then(|live| live.look(&new.path)).map(|seen| (&new.path, seen));
                     let same = |((a, old), (b, new)): ((PathBuf, Seen), (&PathBuf, Seen))| {
-                        Live::same_entry((&a, &old), (b, &new)) == Some(true)
+                        Live::same_entry((&a, &old), (b.into(), &new)) == Some(true)
                     };
                     old.zip(new).is_some_and(same)
                 }),
@@ -975,25 +1015,36 @@ impl Table {
         if let Some((at, link)) = self.link_mut(id, at) {
             link.count = link.count.saturating_sub(1);
             last = link.count == 0;
-            if goes {
-                set_doomed(link, true);
-            }
             if last {
+                if goes {
+                    set_doomed(link, true);
+                    waiting = true;
+                }
                 self.quit(id, at);
             } else if goes && self.find_by(id, at, fd).is_some() {
                 // 这个进程还有别的打开：从这一刻起正在删，别的进程马上看得到，不会写进去再丢（真 Windows Server 2025）。
                 // 名字已经没了的不说：说了会认到文件别的名字头上
-                self.tell_early(id, at);
+                // 关句柄时已经没法回报给设删除的人。记不进就留文件，也不通知目录正在删。
+                waiting = self.doom(id, at, true).is_ok();
             }
             if last || posix {
                 self.go(id, at, fd, posix, untold);
             }
-            waiting = goes && self.link_mut(id, at).is_some_and(|(_, link)| !link.gone);
+            waiting = waiting && self.link_mut(id, at).is_some_and(|(_, link)| !link.gone);
         }
+        self.untrack(id, fd);
+        if last {
+            self.leftovers(id);
+        }
+        waiting
+    }
+
+    /// 正常关闭和打开中途撤回都要移走 fd，仍有人开着的要把监看交给它。
+    fn untrack(&mut self, id: Id, fd: RawFd) {
         let told = self.watched.get(&fd) == Some(&id);
         let Some(opens) = self.files.get_mut(&id) else {
             self.watched.remove(&fd);
-            return waiting;
+            return;
         };
         opens.fds.remove(fd);
         let next = opens.fds.first;
@@ -1017,10 +1068,6 @@ impl Table {
         if next.is_none() {
             self.files.remove(&id);
         }
-        if last {
-            self.leftovers(id);
-        }
-        waiting
     }
 
     /// 没人盯着了：以前没听到什么也不能再当没动过，位置也说不准
@@ -1056,6 +1103,38 @@ impl Table {
     pub(super) fn find(&mut self, id: Id, at: usize) -> Option<PathBuf> {
         let fd = self.files.get(&id)?.fds.first?;
         self.find_by(id, at, fd).map(|(path, _)| path)
+    }
+
+    /// 只给新名字时，留下源的父目录（rename_simple_name、link_simple_name）。
+    /// 和 MacFile::some_name 一样，没记经哪个名字开的才能用别的名字。
+    pub(super) fn parent_of(&mut self, id: Id, at: usize, fd: RawFd) -> Option<OwnedFd> {
+        let unnamed = self.called(id, at).is_none();
+        for _ in 0..16 {
+            let live = self.live(id, fd)?;
+            let folder = if unnamed {
+                live.parent(&self.any(id, fd)?, None)
+            } else {
+                let (path, seen) = self.find_by(id, at, fd)?;
+                live.parent(&path, Some(&seen))
+            };
+            if folder.is_some() {
+                return folder;
+            }
+        }
+        None
+    }
+
+    /// [MS-FSA] 第 48 类从 Open.Link 起算，不能换成另一个硬链接。
+    /// 打开时没记名字的，核对这一项当时就有。后来新加了链接又删了原名的，如今也只有一个名字。
+    pub(super) fn for_query(&mut self, id: Id, at: usize, fd: RawFd) -> Option<PathBuf> {
+        if !matches!(self.link_mut(id, at)?.1.kept, Kept::Unnamed(_)) {
+            return self.find(id, at);
+        }
+        let opened = self.proof(id, at)?;
+        let live = self.live(id, fd)?;
+        let path = fd_path(fd).ok()?;
+        let seen = live.look(&path)?;
+        (live.folder || opened.same(&seen.proof(&path, live.steady))).then_some(path)
     }
 
     /// [`Table::find`]，谁都不知道开到了哪个的（`untold`，[`super::moves`] 的规矩 5）：打开时看过的就算，不再看一眼。
@@ -1226,7 +1305,9 @@ impl Table {
         }
         match old {
             Some(old) => self.follow(id, at, &old),
-            None => self.mark(id, at),
+            None => {
+                self.mark(id, at);
+            }
         }
     }
 
@@ -1254,15 +1335,22 @@ impl Table {
 
     /// 动完了：[`Table::settle`] 认过的还在原来的地方，重新记一遍。它在的文件夹这一会儿给人改了名的，到那个文件夹里看：
     /// 这一眼没看到，刚才惹出来的就会算到它头上，HFS+ 上再也认不出（`swap.c`）
-    pub(super) fn resettle(&mut self, id: Id, found: Vec<(usize, PathBuf)>) {
+    ///
+    /// Server 2025 的 link_then_rename、dispose2_link_a。建链接时源的目录还开着，
+    /// 连原先没记名的单名句柄也能从这里认回原名。其余名字要查目录号，不能只查文件号。
+    pub(super) fn resettle(&mut self, id: Id, found: Vec<(usize, PathBuf)>, source: Option<Spot>) {
         for (at, path) in found {
             self.again(id, at, path.clone(), |live, before| {
                 let name = before.filter(|name| name.path == path);
+                let spot = source.filter(|at| at.path == path).unwrap_or_else(|| Spot::from(&path));
                 let there = |name: &Name| Some((name.folder, name.in_its_folder(live)?));
-                match (live.look(&path), name) {
-                    // 说得准在哪个文件夹里的，或者只有路径可看的
-                    (Some(seen), name) if name.is_none() || seen.told_folder().is_some() => {
-                        Some((seen.folder_of(&path), path, seen))
+                // 只在有固定文件号的盘比目录号。不能按号找的盘仍按原来的路径认。
+                let same_folder = |old: &Name, seen: &Seen| {
+                    seen.told_folder().is_some_and(|folder| !live.steady || folder == old.folder)
+                };
+                match (live.look(spot), name) {
+                    (Some(seen), name) if name.is_none_or(|old| same_folder(old, &seen)) => {
+                        Some((seen.folder_of(spot), path, seen))
                     }
                     (_, name) => name.and_then(there).map(|(folder, (path, seen))| (folder, path, seen)),
                 }
@@ -1271,7 +1359,8 @@ impl Table {
     }
 
     /// 哪一条的名字就是 `path` 上的这一项
-    pub(super) fn at(&mut self, id: Id, path: &Path) -> Option<usize> {
+    pub(super) fn at<'a>(&mut self, id: Id, path: impl Into<Spot<'a>>) -> Option<usize> {
+        let path = path.into();
         let opens = self.files.get(&id)?;
         let fd = opens.fds.first?;
         let links = opens.links.iter().enumerate().filter(|(_, link)| !link.gone && link.into.is_none());
@@ -1310,21 +1399,21 @@ impl Table {
     }
 
     /// 两条路径上的（都是账上的 `id`）是不是同一项；说不准的 None
-    pub(super) fn one_entry(&self, id: Id, a: &Path, b: &Path) -> Option<bool> {
+    pub(super) fn one_entry(&self, id: Id, a: &Path, b: Spot) -> Option<bool> {
         let live = self.live(id, self.files.get(&id)?.fds.first?)?;
         // 两眼中间别人动了另一个名字的，再看一次
         (0..3).find_map(|_| Live::same_entry((a, &live.look(a)?), (b, &live.look(b)?)))
     }
 
     /// `path` 上的就是账上的 `id`；`there` 是刚在上面看到的（设备号、inode），有固定文件号的盘上比它就行
-    pub(super) fn holds(&self, id: Id, path: &Path, there: (u64, u64)) -> bool {
+    pub(super) fn holds(&self, id: Id, path: Spot, there: (u64, u64)) -> bool {
         if self.files.get(&id).is_some_and(|opens| opens.steady) {
             return there == id;
         }
         self.holds_now(id, path)
     }
 
-    fn holds_now(&self, id: Id, path: &Path) -> bool {
+    fn holds_now(&self, id: Id, path: Spot) -> bool {
         let fd = self.files.get(&id).and_then(|opens| opens.fds.first);
         fd.and_then(|fd| self.live(id, fd)).is_some_and(|live| live.holds(path))
     }
@@ -1376,7 +1465,8 @@ impl Table {
 /// 改名、换掉别的文件以前要问账的
 impl Table {
     /// `path` 上现在的文件在几个进程共用的表里、这个进程的几张表里用的号：开着的是账上的那个，没开着的是一开就会记的那个
-    pub(super) fn id_at(&mut self, path: &Path, steady: bool) -> Option<Id> {
+    pub(super) fn id_at<'a>(&mut self, path: impl Into<Spot<'a>>, steady: bool) -> Option<Id> {
+        let path = path.into();
         let file = look(path)?.file;
         if let Some(id) = self.known(path, file) {
             return Some(id);
@@ -1475,7 +1565,15 @@ pub(super) fn steady(fd: RawFd, device: u64) -> bool {
         let folder = std::fs::File::open(at).ok()?;
         persistent(folder.as_raw_fd()).then_some(folder.metadata().ok()?.dev())
     };
-    BOOT.get_or_init(|| ["/", "/System/Volumes/Data"].map(ask)).contains(&Some(device)) || persistent(fd)
+    let boot = BOOT.get_or_init(|| {
+        // 只在单测里按需略过系统卷缓存，照 getattrlist(2) 直接问手上这一个 fd。
+        #[cfg(test)]
+        if std::env::var_os("KEAINIE_BASE_TEST_LOCAL_VOLUME").is_some() {
+            return [None; 2];
+        }
+        ["/", "/System/Volumes/Data"].map(ask)
+    });
+    boot.contains(&Some(device)) || persistent(fd)
 }
 
 fn persistent(fd: RawFd) -> bool {
@@ -1556,7 +1654,7 @@ fn look<'a>(path: impl Into<Spot<'a>>) -> Option<Seen> {
 }
 
 /// [`look`]，手里没有它的 fd、没法核对号的：只有时间精确到纳秒的盘才信它的号（[`Live::sure`]）
-fn glance(path: &Path) -> Option<Seen> {
+fn glance<'a>(path: impl Into<Spot<'a>>) -> Option<Seen> {
     look(path).map(|seen| Seen { own: seen.own.filter(|_| seen.telling().is_some()), ..seen })
 }
 
@@ -1627,7 +1725,15 @@ fn now_at(device: u64, path: &Path, born: Time) -> u64 {
 }
 
 /// 没有固定文件号的盘上，现在打开 `path` 会记在账上的哪个位置（[`now_at`]）
-fn number_at(path: &Path) -> Option<u64> {
+fn number_at(at: Spot) -> Option<u64> {
+    // Apple fstatat(2)、fcntl(2) 的 F_GETPATH。已经打开父目录的，建立时间和路径
+    // 都从这个目录取。没有固定文件号的盘仍照原来的规矩用路径和建立时间算号。
+    if at.is_inside() {
+        let there = Metadata::direct(at).ok()?;
+        let path = fd_path(at.folder).ok()?.join(at.path.file_name()?);
+        return Some(now_at(there.dev(), &path, (there.0.st_birthtime, there.0.st_birthtime_nsec)));
+    }
+    let path = at.path;
     let there = path.symlink_metadata().ok()?;
     let path = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
     Some(now_at(there.dev(), &path, (there.st_birthtime(), there.st_birthtime_nsec())))
@@ -1686,10 +1792,7 @@ mod tests {
     use crate::files::moves::{self, Mover, Onto};
 
     fn folder(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("keainie-names-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        root.canonicalize().unwrap()
+        crate::files::tests::empty_folder(&format!("names-{name}"))
     }
 
     /// 文件夹没有「几个名字」可答，时间照样答得出：认它靠这个
@@ -1833,7 +1936,7 @@ mod tests {
         moved: &mut dyn FnMut() -> Option<bool>,
     ) -> Option<()> {
         let who = Mover { live, seen, untold: &Untold::new(None), moved };
-        moves::take_place_of(who, from, there, there.0).unwrap()
+        moves::take_place_of(who, from, there, there.0, &mut None).unwrap()
     }
 
     fn table() -> Table {
@@ -1846,11 +1949,14 @@ mod tests {
     }
 
     fn add(table: &mut Table, path: &Path, steady: bool) -> (std::fs::File, Id, usize) {
-        let file = std::fs::File::open(path).unwrap();
+        register(table, path, steady, std::fs::File::open(path).unwrap())
+    }
+
+    fn register(table: &mut Table, path: &Path, steady: bool, file: std::fs::File) -> (std::fs::File, Id, usize) {
         let fd = file.as_raw_fd();
         let through = Through::Path { path: path.to_path_buf(), direct: false };
         let noted = note(table.ears, fd, (&stat(fd).unwrap(), now()), steady, &through, true).unwrap();
-        let (id, at) = table.enter(noted, &through).unwrap();
+        let (id, at) = table.enter(noted, &through).unwrap().unwrap();
         (file, id, at)
     }
 
@@ -1859,6 +1965,163 @@ mod tests {
             table.leaves(id, at, file.as_raw_fd(), None);
         }
         table.close(id, at, file.as_raw_fd(), false, None);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Delete {
+        BeforeCopy,
+        AfterCopy,
+        OnClose,
+    }
+
+    /// DuplicateHandle 的两头指着同一个打开。照 chromium/xgone.c，先让另一槽拿住名字和借号，再关原件。
+    /// 不起子进程：等本地这份账退干净，用复制的 fd 接手，接好才撤掉代管的槽。两头只能靠共用的表传删除标记。
+    fn pass_and_close(
+        table: &mut Table,
+        path: &Path,
+        (file, id, at): (std::fs::File, Id, usize),
+        delete: Delete,
+    ) -> (std::fs::File, Id, usize) {
+        use crate::shared::Kind::Lent;
+        let peer = crate::shared::shared().unwrap().another();
+        if delete == Delete::BeforeCopy {
+            table.doom(id, at, true).unwrap();
+        }
+        let copy = file.try_clone().unwrap();
+        let loan = table.lend(id, at, file.as_raw_fd());
+        assert_eq!(loan.is_some(), delete == Delete::OnClose);
+        let open = peer.opens_put(id, table.proof(id, at).unwrap()).unwrap();
+        if let Some(loan) = loan {
+            assert_ne!(loan, crate::files::lent::NOBODY);
+            assert!(peer.record_add(loan, Lent));
+        }
+        if delete == Delete::AfterCopy {
+            table.doom(id, at, true).unwrap();
+        }
+        close(table, (id, at), &file, false);
+        drop(file);
+        assert!(table.files.is_empty() && table.watched.is_empty());
+        assert_eq!(std::fs::read(path).unwrap(), b"abc", "原件先关，副本还在");
+        assert_eq!(table.doomed_at(path), delete != Delete::OnClose, "设了删除才挡住按名打开");
+
+        let (copy, same, next) = register(table, path, true, copy);
+        assert_eq!(same, id);
+        if let Some(loan) = loan {
+            assert!(table.leaves(id, next, copy.as_raw_fd(), Some(loan)));
+            peer.record_remove(loan, Lent);
+        }
+        peer.opens_take(open);
+        (copy, id, next)
+    }
+
+    /// Server 2025 两种位数的 XO/marked_before、marked_here、unmarked_there。原件关了，副本能读，
+    /// 不取消的最后关掉才删。取消的连内容一起保留，不能只看取消那一步答成功。
+    #[test]
+    fn xgone_cancel_after_the_sender_closed() {
+        use std::os::unix::fs::FileExt;
+        let root = folder("xgone-mark");
+        let mut table = table();
+        for (case, delete, cancel) in [
+            ("marked_before", Delete::BeforeCopy, false),
+            ("marked_here", Delete::AfterCopy, false),
+            ("unmarked_there", Delete::BeforeCopy, true),
+        ] {
+            let path = root.join(case);
+            std::fs::write(&path, b"abc").unwrap();
+            let original = add(&mut table, &path, true);
+            let (copy, id, at) = pass_and_close(&mut table, &path, original, delete);
+            let mut data = [0; 3];
+            copy.read_exact_at(&mut data, 0).unwrap();
+            assert_eq!(&data, b"abc", "{case}");
+            // 接手以后直接取消或关掉。先查待删状态会顺手把别人的标记抄进本地。
+            if cancel {
+                table.doom(id, at, false).unwrap();
+                assert!(!table.doomed_at(&path), "{case}");
+            }
+            close(&mut table, (id, at), &copy, false);
+            assert!(crate::shared::shared().unwrap().going_of(id).is_empty(), "{case}");
+            if cancel {
+                assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+            } else {
+                assert!(!path.try_exists().unwrap(), "{case}");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 另一槽先关，这边还拿着。照 Table::quit 和 left_to_others 交出收尾责任。
+    fn leave_mark(peer: &crate::shared::Shared, open: usize, name: &crate::shared::Going) {
+        let claimed = peer.opens_quit(Some(open), name).unwrap();
+        peer.going_leave(claimed, name.id);
+    }
+
+    /// XO/marked_there：接收方设删除再先关，原方的账还在，下一次看要认出对方留下的标记。
+    #[test]
+    fn xgone_receiver_marked_and_closed_first() {
+        let root = folder("xgone-peer");
+        let path = root.join("marked_there");
+        std::fs::write(&path, b"abc").unwrap();
+        let mut table = table();
+        let (file, id, at) = add(&mut table, &path, true);
+        let peer = crate::shared::shared().unwrap().another();
+        let name = table.going(id, at, None).unwrap();
+        let open = peer.opens_put(id, name.name).unwrap();
+        assert!(peer.going_put(&name));
+        leave_mark(&peer, open, &name);
+        assert_eq!(table.dooms(id, at), (true, 1));
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        close(&mut table, (id, at), &file, false);
+        assert!(!path.try_exists().unwrap() && peer.going_of(id).is_empty());
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    /// XO/unmarked_on_close、back：打开时带的 FILE_DELETE_ON_CLOSE 跟着文件对象走，
+    /// 普通 FileDispositionInfo 取消不了，交还给原方也要等最后一份关了才删。
+    #[test]
+    fn xgone_on_close_survives_unmark_and_round_trip() {
+        let root = folder("xgone-close");
+        let mut table = table();
+        for (case, back) in [("unmarked_on_close", false), ("back", true)] {
+            let path = root.join(case);
+            std::fs::write(&path, b"abc").unwrap();
+            let (file, id, at) = add(&mut table, &path, true);
+            assert!(table.leaves(id, at, file.as_raw_fd(), None));
+            let copy = pass_and_close(&mut table, &path, (file, id, at), Delete::OnClose);
+            let (last, id, at) = if back {
+                pass_and_close(&mut table, &path, copy, Delete::OnClose)
+            } else {
+                table.doom(copy.1, copy.2, false).unwrap();
+                copy
+            };
+            assert!(!table.doomed_at(&path), "{case}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"abc", "{case}");
+            close(&mut table, (id, at), &last, false);
+            assert!(!path.try_exists().unwrap(), "{case}");
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    /// Apple fstatat(2)、F_GETPATH。只验按路径和建立时间算号这一步，模拟没有固定号的盘。
+    /// 已开目录换了名字，算出来的号要和从新位置查的一样，不能取到旧位置的新文件。
+    #[test]
+    fn number_in_moved_parent() -> io::Result<()> {
+        use std::fs;
+        let root = folder("number-parent");
+        let [old, moved] = ["old", "moved"].map(|n| root.join(n));
+        fs::create_dir(&old)?;
+        let path = old.join("doc");
+        fs::write(&path, "first")?;
+        let dir = fs::File::open(&old)?;
+        let at = Spot { folder: dir.as_raw_fd(), path: &path };
+        let mut table = table();
+        assert_eq!(table.id_at(at, false), table.id_at(&path, false));
+        fs::rename(&old, &moved)?;
+        fs::create_dir(&old)?;
+        fs::write(&path, "second")?;
+        let expected = table.id_at(&moved.join("doc"), false).ok_or(io::ErrorKind::NotFound)?;
+        assert_ne!(Some(expected), table.id_at(&path, false));
+        assert_eq!(Some(expected), table.id_at(at, false));
+        fs::remove_dir_all(root)
     }
 
     /// 没有固定文件号的盘，账不按号记：同一个文件改了名、从别处再开还是那一条，原处后来的文件是另一条，删也只删自己的。
@@ -1927,7 +2190,7 @@ mod tests {
             std::fs::write(&x, "x").unwrap();
             let mut table = table();
             let (file, id, at) = add(&mut table, &x, true);
-            table.doom(id, at, true);
+            table.doom(id, at, true).unwrap();
             let going = shared.going_of(id).pop().unwrap();
             let open = there.opens_put(id, going.name);
             table.link_mut(id, at).unwrap().1.count = 0;
@@ -1952,6 +2215,106 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Server 2025 的 chromium/xgone.c：marked_there 最后删，unmarked_there 取消后留。
+    /// 同时占完另一槽留给删除的所有位置。打开记录能复用时，原来的待删名还得留给最后关的人。
+    #[test]
+    fn reusing_a_reserved_open_keeps_both_deletions_separate() {
+        use crate::shared::KEEP;
+        let root = folder("reserved");
+        let mut table = table();
+        let shared = crate::shared::shared().unwrap();
+        let peer = shared.another();
+        let fillers = peer.fill_regular_opens();
+        let mut held: Vec<(_, _, _, Option<usize>)> = Vec::new();
+        for n in 0..KEEP + 2 {
+            let path = root.join(n.to_string());
+            std::fs::write(&path, [n as u8]).unwrap();
+            let (file, id, at) = add(&mut table, &path, true);
+            let name = table.going(id, at, None).unwrap();
+            // 续表还有空位。普通打开应去续表，只有设了删除的才能复用槽内刚空出的那一格。
+            let extra = fillers.len() + KEEP;
+            let expected = if n >= KEEP {
+                let spill = peer.opens_add(id, name.name, true).unwrap();
+                assert!(spill >= extra);
+                peer.opens_take(spill);
+                let (_, _, first, open) = &mut held[n - KEEP];
+                let released = open.take().unwrap();
+                leave_mark(&peer, released, first);
+                assert!(table.doomed_at(&first.path));
+                released
+            } else {
+                fillers.len() + n
+            };
+            let regular = peer.opens_put(id, name.name).unwrap();
+            assert!(regular >= extra);
+            peer.opens_take(regular);
+            let open = peer.opens_add(id, name.name, true).unwrap();
+            assert_eq!(open, expected);
+            assert!(peer.going_put(&name));
+            assert!(shared.opened_elsewhere(id, Some(&name.name)));
+            held.push((file, at, name, Some(open)));
+        }
+        // 倒着关。第一对旧删新留，第二对旧留新删。光数剩几份查不出删错了谁。
+        for (n, (file, at, name, open)) in held.into_iter().enumerate().rev() {
+            let id = name.id;
+            if let Some(open) = open {
+                leave_mark(&peer, open, &name);
+            }
+            assert!(!shared.opened_elsewhere(id, None));
+            assert!(peer.going_claim(id).is_empty());
+            assert_eq!(peer.going_of(id).as_slice(), std::slice::from_ref(&name));
+            assert_eq!(std::fs::read(&name.path).unwrap(), [n as u8]);
+            let cancel = if n >= KEEP { n == KEEP } else { n % 2 == 1 };
+            if cancel {
+                table.doom(id, at, false).unwrap();
+            }
+            close(&mut table, (id, at), &file, false);
+            assert!(peer.going_of(id).is_empty());
+            assert_eq!(name.path.try_exists().unwrap(), cancel, "第 {n} 号");
+            if cancel {
+                assert_eq!(std::fs::read(&name.path).unwrap(), [n as u8]);
+            }
+        }
+        assert!(table.files.is_empty() && table.watched.is_empty());
+        fillers.into_iter().for_each(|open| peer.opens_take(open));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// writing_7_MoveFileEx、other_open_name_covered：已打开的名字和另一名分开记。
+    /// 反复开另一名失败不能堆积本地记录，不能影响原来的 fd、监看和登记。
+    #[test]
+    fn failed_alias_does_not_keep_a_local_name() -> io::Result<()> {
+        let shared = crate::shared::shared().ok_or(io::ErrorKind::NotFound)?;
+        let there = shared.another();
+        let root = folder("failed-alias");
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::write(&a, "original")?;
+        std::fs::hard_link(&a, &b)?;
+        let mut table = table();
+        let (file, id, at) = add(&mut table, &a, true);
+        let through = Through::real(b.clone());
+        let watch = table.watched.len();
+        for _ in 0..8 {
+            let other = std::fs::File::open(&b)?;
+            let fd = other.as_raw_fd();
+            let noted = note(table.ears, fd, (&stat(fd).unwrap(), now()), true, &through, true).unwrap();
+            let old = crate::shared::ROOM_LEFT.replace(0);
+            let result = table.enter(noted, &through);
+            crate::shared::ROOM_LEFT.set(old);
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::OutOfMemory);
+            let opens = &table.files[&id];
+            assert_eq!((opens.links.len(), opens.fds.len(), table.watched.len()), (1, 1, watch));
+            assert!(there.opened_elsewhere(id, Some(&proof_at(&a))));
+            assert!(!there.opened_elsewhere(id, Some(&proof_at(&b))));
+        }
+        let (again, _, alias) = add(&mut table, &b, true);
+        assert!(there.opened_elsewhere(id, Some(&proof_at(&b))));
+        close(&mut table, (id, alias), &again, false);
+        close(&mut table, (id, at), &file, false);
+        assert!(table.files.is_empty() && table.watched.is_empty());
+        std::fs::remove_dir_all(root)
+    }
+
     /// 一个进程开得太多、共用的表里放不下的：设了删除，别的进程就看得到它拿着，不替它删，谁都取消得了
     /// （真 Windows Server 2025：开着一千一百个文件，再设一个删除）
     #[test]
@@ -1962,17 +2325,18 @@ mod tests {
         for who in ["自己取消", "别人取消", "没人取消"] {
             std::fs::write(&x, "precious").unwrap();
             let mut table = table();
-            crate::shared::ROOM_LEFT.set(crate::shared::KEEP);
             let (file, id, at) = add(&mut table, &x, true);
+            table.unlist_for_test(id, at);
+            crate::shared::ROOM_LEFT.set(crate::shared::KEEP);
             assert!(!there.opened_elsewhere(id, None));
-            table.doom(id, at, true);
+            table.doom(id, at, true).unwrap();
             crate::shared::ROOM_LEFT.set(usize::MAX);
             assert!(there.opened_elsewhere(id, None) && there.going_claim(id).is_empty());
             // 来看过的擦掉没人拿着的，这个还记着
             there.going_here(id);
             assert_eq!(there.going_of(id).len(), 1, "{who}");
             match who {
-                "自己取消" => table.doom(id, at, false),
+                "自己取消" => table.doom(id, at, false).unwrap(),
                 "别人取消" => there.going_drop(&there.going_of(id)[0]),
                 _ => {}
             }
@@ -1982,38 +2346,41 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 连留着的都满了的：别的进程看不到它开着。它设的删除别的进程不替它删，自己取消得了；别的进程来看过，也照样删得掉
+    /// 预留的打开名也满了，不能留下别人取消不了的删除。等到有空位再设，取消和交给最后关的人都照常。
     #[test]
-    fn a_delete_nobody_else_can_see_stays_with_its_owner() {
+    fn a_delete_can_be_retried_when_a_reserved_open_is_free() {
         let Some(shared) = crate::shared::shared() else { return };
         let (root, there) = (folder("crowded"), shared.another());
         let x = root.join("x");
         for (cancelled, still_there) in [(true, false), (false, false), (false, true)] {
             std::fs::write(&x, "precious").unwrap();
             let mut table = table();
-            crate::shared::ROOM_LEFT.set(0);
             let (file, id, at) = add(&mut table, &x, true);
-            crate::shared::ROOM_LEFT.set(usize::MAX);
-            let open = there.opens_put(id, proof_at(&x)).unwrap();
-            crate::shared::ROOM_LEFT.set(0);
-            table.doom(id, at, true);
-            assert_eq!(table.dooms(id, at), (true, 1), "自己看得到");
-            assert!(there.going_of(id).is_empty());
-            // 又开了一个带关时删的，先关
             let (again, _, same) = add(&mut table, &x, true);
             assert_eq!(same, at);
+            table.unlist_for_test(id, at);
+            let open = there.opens_put(id, proof_at(&x)).unwrap();
+            crate::shared::ROOM_LEFT.set(0);
+            assert_eq!(table.doom(id, at, true), Err(Status::INSUFFICIENT_RESOURCES));
+            assert_eq!(table.dooms(id, at), (false, 0));
+            assert!(there.going_of(id).is_empty());
+            // 带关时删的那一个先关
             close(&mut table, (id, at), &again, true);
             assert!(x.exists() && there.going_of(id).is_empty());
             if !still_there {
                 there.opens_take(open);
             }
             assert!(there.going_claim(id).is_empty(), "那边关了，不替这边删");
+            assert_eq!(table.dooms(id, at), (false, 0));
+            crate::shared::ROOM_LEFT.set(1);
+            table.doom(id, at, true).unwrap();
+            assert_eq!(there.going_of(id).len(), 1);
             if cancelled {
-                table.doom(id, at, false);
+                table.doom(id, at, false).unwrap();
             }
             close(&mut table, (id, at), &file, false);
             assert_eq!(x.exists(), cancelled || still_there);
-            // 那边还开着的，这边关的时候才说，归那边删
+            // 那边还开着的，归那边删
             assert_eq!(shared.going_of(id).len(), usize::from(still_there));
             if still_there {
                 there.opens_take(open);
@@ -2040,7 +2407,7 @@ mod tests {
             let (file, id, at) = add(&mut table, &k, true);
             let rest = still_open.then(|| add(&mut table, &k, true));
             if doomed {
-                table.doom(id, at, true);
+                table.doom(id, at, true).unwrap();
             }
             std::fs::remove_file(&k).unwrap();
             assert_eq!(table.dooms(id, at).1, 0, "没了的不算在正在删的里头");
@@ -2081,7 +2448,7 @@ mod tests {
             let mut table = table();
             let (file, id, at) = add(&mut table, &x, true);
             let open = there.opens_put(id, proof_at(&x)).unwrap();
-            table.doom(id, at, true);
+            table.doom(id, at, true).unwrap();
             let now = match what {
                 "more" => std::fs::hard_link(&x, &y).map(|()| x.clone()),
                 "fewer" => std::fs::remove_file(&y).map(|()| x.clone()),
@@ -2117,7 +2484,7 @@ mod tests {
             let file = std::fs::File::open(&x).unwrap();
             let (fd, through) = (file.as_raw_fd(), Through::Path { path: x.clone(), direct: false });
             let noted = note(table.ears, fd, (&stat(fd).unwrap(), now()), true, &through, deletes).unwrap();
-            let (id, at) = table.enter(noted, &through).unwrap();
+            let (id, at) = table.enter(noted, &through).unwrap().unwrap();
             std::fs::hard_link(&x, &y).unwrap();
             let going = |path: &Path| crate::shared::Going {
                 id,
@@ -2143,7 +2510,7 @@ mod tests {
             assert!(table.open_at(&to, true, id) && !table.open_at(&y, true, id));
             if deletes {
                 assert_eq!(table.find(id, at).unwrap(), to);
-                table.doom(id, at, true);
+                table.doom(id, at, true).unwrap();
                 assert!(table.doomed_at(&to) && !table.doomed_at(&y));
             }
             close(&mut table, (id, at), &file, false);
@@ -2306,7 +2673,7 @@ mod tests {
             } else {
                 let noted = noted(&file, &seen, &through).unwrap();
                 std::fs::rename(&s, &z).unwrap();
-                assert!(table.enter(noted, &through).is_none());
+                assert!(table.enter(noted, &through).unwrap().is_none());
             }
         }
         for step in 0..3 {
@@ -2323,7 +2690,7 @@ mod tests {
             if step == 1 {
                 gone();
             }
-            let (id, at) = table.enter(noted, &through).unwrap();
+            let (id, at) = table.enter(noted, &through).unwrap().unwrap();
             if step == 2 {
                 gone();
             }
@@ -2339,7 +2706,7 @@ mod tests {
         let file = open(&s);
         let seen = stat(&file);
         std::fs::rename(&s, &z).unwrap();
-        let (id, at) = table.enter(noted(&file, &seen, &through).unwrap(), &through).unwrap();
+        let (id, at) = table.enter(noted(&file, &seen, &through).unwrap(), &through).unwrap().unwrap();
         assert_eq!(table.find(id, at), Some(z.clone()));
         close(&mut table, (id, at), &file, false);
         // 剩下的是后来加的硬链接：不是建的那个名字
@@ -2348,7 +2715,7 @@ mod tests {
         std::fs::remove_file(&z).unwrap();
         // Mac 从此当它叫 k
         assert!(look(&k).is_some_and(|seen| seen.names == 1) && fd_path(file.as_raw_fd()) == Ok(k.clone()));
-        let (id, at) = table.enter(noted(&file, &stat(&file), &through).unwrap(), &through).unwrap();
+        let (id, at) = table.enter(noted(&file, &stat(&file), &through).unwrap(), &through).unwrap().unwrap();
         assert_eq!(table.find(id, at), None);
         close(&mut table, (id, at), &file, true);
         assert!(k.exists() && table.files.is_empty() && table.watched.is_empty());
@@ -2400,7 +2767,7 @@ mod tests {
             let Ok(file) = std::fs::File::open(from) else { return };
             let fd = file.as_raw_fd();
             let Some(noted) = note(table.ears, fd, (&stat(fd).unwrap(), now()), true, &through, true) else { return };
-            let Some((id, at)) = table.enter(noted, &through) else { return };
+            let Some((id, at)) = table.enter(noted, &through).unwrap() else { return };
             for _ in 0..16 {
                 let Some(ready) = table.ready((id, at, fd), None, None) else { break };
                 let live = table.live(id, fd).unwrap();
@@ -2435,8 +2802,16 @@ mod tests {
             let file = std::fs::File::open(&s).unwrap();
             let live = Live::of(file.as_raw_fd(), true).unwrap();
             std::fs::write(&t, "NEW").unwrap();
+            let target = replaces.then(|| {
+                std::fs::write(&k, "KEEP").unwrap();
+                moves::Target::of(Metadata::direct(&k).unwrap())
+            });
             std::fs::rename(&t, &s).unwrap();
-            assert!(moves::link(&live, &s, &k, replaces).unwrap().is_none());
+            assert!(moves::link(&live, &s, &k, target, false).unwrap().is_none());
+            if replaces {
+                assert_eq!(std::fs::read(&k).unwrap(), b"KEEP");
+                std::fs::remove_file(&k).unwrap();
+            }
             assert_eq!((left(), std::fs::read_to_string(&s).unwrap()), (vec!["s".into()], "NEW".into()));
             std::fs::remove_file(&s).unwrap();
         }
@@ -2489,7 +2864,7 @@ mod tests {
             let through = Through::Path { path: path.to_path_buf(), direct: false };
             let fd = file.as_raw_fd();
             let noted = note(table.ears, fd, (&stat(fd).unwrap(), now()), true, &through, deletes).unwrap();
-            let (id, at) = table.enter(noted, &through).unwrap();
+            let (id, at) = table.enter(noted, &through).unwrap().unwrap();
             (file, id, at)
         };
         let (watching, reading, again) = (open(&s, true), open(&k, false), open(&k, true));
@@ -2500,7 +2875,7 @@ mod tests {
         let (known, seen) = (Untold::new(None), live.look(&k).unwrap());
         let who = Mover { live: &live, seen: &seen, untold: &known, moved: &mut || None };
         assert_eq!(crate::files::moves::rename(who, &k, &k, Onto::Itself).unwrap(), Some(()));
-        assert_eq!(crate::files::moves::link(&live, &k, &root.join("z"), false).unwrap(), Some(()));
+        assert_eq!(crate::files::moves::link(&live, &k, &root.join("z"), None, false).unwrap(), Some(()));
         assert_eq!(table.find(watching.1, watching.2), Some(s.clone()));
         // 经 k 开的还有一个，最后一个关了才删
         close(&mut table, (again.1, again.2), &again.0, true);

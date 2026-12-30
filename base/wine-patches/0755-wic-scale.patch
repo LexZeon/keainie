@@ -1,0 +1,431 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：大图缩放按来源分块，保留选区的取样位置
+
+据微软 IWICBitmapScaler、WICBitmapInterpolationMode 和 IWICBitmapSource::CopyPixels。
+最近邻取样沿用原有原点和取整。见 docs/research/wicscale.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/scaler.c
++++ b/dlls/windowscodecs/scaler.c
+@@ -38,10 +38,7 @@
+     IWICBitmapSource *source;
+     UINT width, height;
+     UINT src_width, src_height;
+-    WICBitmapInterpolationMode mode;
+     UINT bpp;
+-    void (*fn_get_required_source_rect)(struct BitmapScaler*,UINT,UINT,WICRect*);
+-    void (*fn_copy_scanline)(struct BitmapScaler*,UINT,UINT,UINT,BYTE**,UINT,UINT,BYTE*);
+     CRITICAL_SECTION lock; /* must be held when initialized */
+ } BitmapScaler;
+ 
+@@ -112,13 +109,25 @@
+     return ref;
+ }
+ 
++/* 初始化成功后尺寸、格式和来源一直不变，直到最后一次 Release。
++ * 读者只需在锁内确认初始化已完成。 */
++static BOOL scaler_ready(BitmapScaler *scaler)
++{
++    BOOL ready;
++
++    EnterCriticalSection(&scaler->lock);
++    ready = !!scaler->source;
++    LeaveCriticalSection(&scaler->lock);
++    return ready;
++}
++
+ static HRESULT WINAPI BitmapScaler_GetSize(IWICBitmapScaler *iface,
+     UINT *puiWidth, UINT *puiHeight)
+ {
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
+     TRACE("(%p,%p,%p)\n", iface, puiWidth, puiHeight);
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+         return WINCODEC_ERR_NOTINITIALIZED;
+ 
+     if (!puiWidth || !puiHeight)
+@@ -139,7 +148,7 @@
+     if (!pPixelFormat)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+     {
+         memcpy(pPixelFormat, &GUID_WICPixelFormatDontCare, sizeof(*pPixelFormat));
+         return S_OK;
+@@ -154,7 +163,7 @@
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
+     TRACE("(%p,%p,%p)\n", iface, pDpiX, pDpiY);
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+         return WINCODEC_ERR_NOTINITIALIZED;
+ 
+     if (!pDpiX || !pDpiY)
+@@ -172,143 +181,136 @@
+     if (!pIPalette)
+         return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+         return WINCODEC_ERR_PALETTEUNAVAILABLE;
+ 
+     return IWICBitmapSource_CopyPalette(This->source, pIPalette);
+ }
+ 
+-static void NearestNeighbor_GetRequiredSourceRect(BitmapScaler *This,
+-    UINT x, UINT y, WICRect *src_rect)
++/* 微软 WICBitmapInterpolationMode 的最近邻只取一个来源点。
++ * 保留原来的取样原点和取整，裁剪和换块不重置它。 */
++static UINT sample_at(UINT pos, UINT src, UINT dst)
+ {
+-    src_rect->X = x * This->src_width / This->width;
+-    src_rect->Y = y * This->src_height / This->height;
+-    src_rect->Width = src_rect->Height = 1;
++    return (ULONGLONG)pos * src / dst;
+ }
+ 
+-static void NearestNeighbor_CopyScanline(BitmapScaler *This,
+-    UINT dst_x, UINT dst_y, UINT dst_width,
+-    BYTE **src_data, UINT src_data_x, UINT src_data_y, BYTE *pbBuffer)
++/* 找到第一个取样位置不在本块内的目标点。向上取整，放大时同一个
++ * 来源点的所有副本都在同一块。跨得远时，下一块直接从下个样点开始。 */
++static UINT block_end(UINT first, UINT capacity, UINT src, UINT dst, UINT end)
+ {
+-    UINT i;
+-    UINT bytesperpixel = This->bpp/8;
+-    UINT src_x, src_y;
++    ULONGLONG limit = (ULONGLONG)first + capacity;
+ 
+-    src_y = dst_y * This->src_height / This->height - src_data_y;
++    if (limit >= src) return end;
++    limit = (limit * dst + src - 1) / src;
++    return min(limit, end);
++}
+ 
+-    for (i=0; i<dst_width; i++)
++static void copy_line(const BitmapScaler *scaler, UINT x, UINT end, const BYTE *in, BYTE *out)
++{
++    UINT bytes = scaler->bpp / 8, width = scaler->width;
++    UINT step = scaler->src_width / width, extra = scaler->src_width % width;
++    UINT offset = 0;
++    ULONGLONG fraction = (ULONGLONG)x * scaler->src_width % width;
++
++    if (scaler->src_width == width)
+     {
+-        src_x = (dst_x + i) * This->src_width / This->width - src_data_x;
+-        memcpy(pbBuffer + bytesperpixel * i, src_data[src_y] + bytesperpixel * src_x, bytesperpixel);
++        memcpy(out, in, (end - x) * bytes);
++        return;
+     }
++
++    /* 横向每次加商，余数攒够一个点再进位，等同于逐点做 64 位除法。 */
++    for (; x < end; ++x)
++    {
++        if (bytes == 4) memcpy(out, in + offset * 4, 4);
++        else memcpy(out, in + offset * bytes, bytes);
++        out += bytes;
++        offset += step;
++        fraction += extra;
++        if (fraction >= width)
++        {
++            fraction -= width;
++            ++offset;
++        }
++    }
+ }
+ 
++#define SCALER_BUFFER_SIZE (1024u * 1024)
++
+ static HRESULT WINAPI BitmapScaler_CopyPixels(IWICBitmapScaler *iface,
+     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
+ {
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
+-    HRESULT hr;
+-    WICRect dest_rect;
+-    WICRect src_rect_ul, src_rect_br, src_rect;
+-    BYTE **src_rows;
+-    BYTE *src_bits;
+-    ULONG bytesperrow;
+-    ULONG src_bytesperrow;
+-    ULONG buffer_size;
+-    UINT y;
++    UINT left, top, right, bottom, x, y, dx, dy, i, bytes, cols, rows;
++    UINT sx, sy, last_x, last_y, span, stride;
++    ULONGLONG used;
++    WICRect block;
++    BYTE *buffer;
++    HRESULT hr = S_OK;
+ 
+     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(prc), cbStride, cbBufferSize, pbBuffer);
+ 
+-    EnterCriticalSection(&This->lock);
++    if (!scaler_ready(This)) return WINCODEC_ERR_NOTINITIALIZED;
+ 
+-    if (!This->source)
+-    {
+-        hr = WINCODEC_ERR_NOTINITIALIZED;
+-        goto end;
+-    }
+-
++    /* 据 IWICBitmapSource::CopyPixels 和 WICRect，先核整块和末行。
++     * 来源、目标都是 UINT 尺寸，传给来源的矩形各项仍须能用 INT 表示。 */
++    if (!pbBuffer) return E_INVALIDARG;
++    left = top = 0;
++    right = This->width;
++    bottom = This->height;
+     if (prc)
+-        dest_rect = *prc;
+-    else
+     {
+-        dest_rect.X = dest_rect.Y = 0;
+-        dest_rect.Width = This->width;
+-        dest_rect.Height = This->height;
++        if (prc->X < 0 || prc->Y < 0 || prc->Width <= 0 || prc->Height <= 0)
++            return E_INVALIDARG;
++        left = prc->X;
++        top = prc->Y;
++        right = left + prc->Width;
++        bottom = top + prc->Height;
++        if (right > This->width || bottom > This->height) return E_INVALIDARG;
+     }
+ 
+-    if (dest_rect.X < 0 || dest_rect.Y < 0 ||
+-        dest_rect.X+dest_rect.Width > This->width|| dest_rect.Y+dest_rect.Height > This->height)
+-    {
+-        hr = E_INVALIDARG;
+-        goto end;
+-    }
++    bytes = This->bpp / 8;
++    used = (ULONGLONG)(right - left) * bytes;
++    if (used > cbStride || (ULONGLONG)(bottom - top - 1) * cbStride + used > cbBufferSize)
++        return E_INVALIDARG;
+ 
+-    bytesperrow = ((This->bpp * dest_rect.Width)+7)/8;
++    last_x = sample_at(right - 1, This->src_width, This->width);
++    last_y = sample_at(bottom - 1, This->src_height, This->height);
++    if (last_x >= INT_MAX || last_y >= INT_MAX) return E_INVALIDARG;
+ 
+-    if (cbStride < bytesperrow)
+-    {
+-        hr = E_INVALIDARG;
+-        goto end;
+-    }
++    /* 按来源行序取样，临时像素至多一 MiB。行过宽就横切，缩得多时只取
++     * 需要的行，避免为一张缩略图复制整张原图。 */
++    span = last_x - sample_at(left, This->src_width, This->width) + 1;
++    cols = min(span, SCALER_BUFFER_SIZE / bytes);
++    if (This->src_width / This->width >= cols) cols = 1;
++    stride = cols * bytes;
++    rows = min(last_y - sample_at(top, This->src_height, This->height) + 1, SCALER_BUFFER_SIZE / stride);
++    if (This->src_height / This->height >= 2 || cols < span) rows = 1;
+ 
+-    if (cbStride * (dest_rect.Height - 1) + bytesperrow > cbBufferSize)
++    if (!(buffer = malloc(stride * rows))) return E_OUTOFMEMORY;
++    for (y = top; y < bottom; y = dy)
+     {
+-        hr = E_INVALIDARG;
+-        goto end;
+-    }
++        block.Y = sy = sample_at(y, This->src_height, This->height);
++        dy = block_end(sy, rows, This->src_height, This->height, bottom);
++        block.Height = sample_at(dy - 1, This->src_height, This->height) - sy + 1;
++        for (x = left; x < right; x = dx)
++        {
++            block.X = sx = sample_at(x, This->src_width, This->width);
++            dx = block_end(sx, cols, This->src_width, This->width, right);
++            block.Width = sample_at(dx - 1, This->src_width, This->width) - sx + 1;
++            stride = block.Width * bytes;
++            hr = IWICBitmapSource_CopyPixels(This->source, &block, stride, stride * block.Height, buffer);
++            if (FAILED(hr)) goto done;
++            for (i = y; i < dy; ++i)
++            {
++                UINT row = sample_at(i, This->src_height, This->height) - sy;
++                BYTE *out = pbBuffer + (i - top) * cbStride + (x - left) * bytes;
+ 
+-    /* MSDN recommends calling CopyPixels once for each scanline from top to
+-     * bottom, and claims codecs optimize for this. Ideally, when called in this
+-     * way, we should avoid requesting a scanline from the source more than
+-     * once, by saving the data that will be useful for the next scanline after
+-     * the call returns. The GetRequiredSourceRect/CopyScanline functions are
+-     * designed to make it possible to do this in a generic way, but for now we
+-     * just grab all the data we need in each call. */
+-
+-    This->fn_get_required_source_rect(This, dest_rect.X, dest_rect.Y, &src_rect_ul);
+-    This->fn_get_required_source_rect(This, dest_rect.X+dest_rect.Width-1,
+-        dest_rect.Y+dest_rect.Height-1, &src_rect_br);
+-
+-    src_rect.X = src_rect_ul.X;
+-    src_rect.Y = src_rect_ul.Y;
+-    src_rect.Width = src_rect_br.Width + src_rect_br.X - src_rect_ul.X;
+-    src_rect.Height = src_rect_br.Height + src_rect_br.Y - src_rect_ul.Y;
+-
+-    src_bytesperrow = (src_rect.Width * This->bpp + 7)/8;
+-    buffer_size = src_bytesperrow * src_rect.Height;
+-
+-    src_rows = malloc(sizeof(BYTE*) * src_rect.Height);
+-    src_bits = malloc(buffer_size);
+-
+-    if (!src_rows || !src_bits)
+-    {
+-        free(src_rows);
+-        free(src_bits);
+-        hr = E_OUTOFMEMORY;
+-        goto end;
+-    }
+-
+-    for (y=0; y<src_rect.Height; y++)
+-        src_rows[y] = src_bits + y * src_bytesperrow;
+-
+-    hr = IWICBitmapSource_CopyPixels(This->source, &src_rect, src_bytesperrow,
+-        buffer_size, src_bits);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        for (y=0; y < dest_rect.Height; y++)
+-        {
+-            This->fn_copy_scanline(This, dest_rect.X, dest_rect.Y+y, dest_rect.Width,
+-                src_rows, src_rect.X, src_rect.Y, pbBuffer + cbStride * y);
++                copy_line(This, x, dx, buffer + row * stride, out);
++            }
+         }
+     }
+-
+-    free(src_rows);
+-    free(src_bits);
+-
+-end:
+-    LeaveCriticalSection(&This->lock);
+-
++done:
++    free(buffer);
+     return hr;
+ }
+ 
+@@ -317,65 +319,54 @@
+     WICBitmapInterpolationMode mode)
+ {
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
++    IWICBitmapSource *source;
++    UINT width, height, bpp;
++    GUID format;
+     HRESULT hr;
+-    GUID src_pixelformat;
+ 
+     TRACE("(%p,%p,%u,%u,%u)\n", iface, pISource, uiWidth, uiHeight, mode);
+ 
+-    if (!pISource || !uiWidth || !uiHeight)
+-        return E_INVALIDARG;
++    if (!pISource || !uiWidth || !uiHeight) return E_INVALIDARG;
++    if (scaler_ready(This)) return WINCODEC_ERR_WRONGSTATE;
+ 
+-    EnterCriticalSection(&This->lock);
++    /* 据 IWICBitmapScaler::Initialize，来源决定尺寸和格式。询问来源、
++     * 转换和取放引用均在锁外，重入后只交付先准备好的那一份。 */
++    hr = IWICBitmapSource_GetSize(pISource, &width, &height);
++    if (FAILED(hr)) return hr;
++    if (!width || !height) return E_INVALIDARG;
++    hr = IWICBitmapSource_GetPixelFormat(pISource, &format);
++    if (SUCCEEDED(hr)) hr = get_pixelformat_bpp(&format, &bpp);
++    if (FAILED(hr)) return hr;
++    if (!bpp || bpp / 8 > SCALER_BUFFER_SIZE) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++    if (mode != WICBitmapInterpolationModeNearestNeighbor) FIXME("unsupported mode %i\n", mode);
+ 
+-    if (This->source)
++    if (bpp % 8)
+     {
+-        hr = WINCODEC_ERR_WRONGSTATE;
+-        goto end;
++        hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, pISource, &source);
++        if (FAILED(hr)) return hr;
++        bpp = 32;
+     }
+-
+-    This->width = uiWidth;
+-    This->height = uiHeight;
+-    This->mode = mode;
+-
+-    hr = IWICBitmapSource_GetSize(pISource, &This->src_width, &This->src_height);
+-
+-    if (SUCCEEDED(hr))
+-        hr = IWICBitmapSource_GetPixelFormat(pISource, &src_pixelformat);
+-
+-    if (SUCCEEDED(hr))
++    else
+     {
+-        hr = get_pixelformat_bpp(&src_pixelformat, &This->bpp);
++        IWICBitmapSource_AddRef(pISource);
++        source = pISource;
+     }
+ 
+-    if (SUCCEEDED(hr))
++    EnterCriticalSection(&This->lock);
++    if (This->source)
+     {
+-        switch (mode)
+-        {
+-        default:
+-            FIXME("unsupported mode %i\n", mode);
+-            /* fall-through */
+-        case WICBitmapInterpolationModeNearestNeighbor:
+-            if ((This->bpp % 8) == 0)
+-            {
+-                IWICBitmapSource_AddRef(pISource);
+-                This->source = pISource;
+-            }
+-            else
+-            {
+-                hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA,
+-                    pISource, &This->source);
+-                This->bpp = 32;
+-            }
+-            This->fn_get_required_source_rect = NearestNeighbor_GetRequiredSourceRect;
+-            This->fn_copy_scanline = NearestNeighbor_CopyScanline;
+-            break;
+-        }
++        LeaveCriticalSection(&This->lock);
++        IWICBitmapSource_Release(source);
++        return WINCODEC_ERR_WRONGSTATE;
+     }
+-
+-end:
++    This->width = uiWidth;
++    This->height = uiHeight;
++    This->src_width = width;
++    This->src_height = height;
++    This->bpp = bpp;
++    This->source = source;
+     LeaveCriticalSection(&This->lock);
+-
+-    return hr;
++    return S_OK;
+ }
+ 
+ static const IWICBitmapScalerVtbl BitmapScaler_Vtbl = {
+@@ -429,7 +420,7 @@
+ 
+     if (!format) return E_INVALIDARG;
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+         return WINCODEC_ERR_NOTINITIALIZED;
+ 
+     hr = IWICBitmapSource_QueryInterface(This->source, &IID_IMILBitmapSource, (void **)&source);
+@@ -456,7 +447,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, palette);
+ 
+-    if (!This->source)
++    if (!scaler_ready(This))
+         return WINCODEC_ERR_NOTINITIALIZED;
+ 
+     return IWICBitmapScaler_CopyPalette(&This->IWICBitmapScaler_iface, palette);
+@@ -525,7 +516,6 @@
+     This->height = 0;
+     This->src_width = 0;
+     This->src_height = 0;
+-    This->mode = 0;
+     This->bpp = 0;
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": BitmapScaler.lock");

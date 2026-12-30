@@ -2,7 +2,7 @@
  * 窗口的形状（文档「SetWindowRgn」「GetWindowRgn」「GetWindowRgnBox」）：发什么消息、画到哪、点到谁、别的线程和别的进程问得到什么、
  * 和分层窗口、从右往左的窗口叠在一起。每行 Shape/<题>\t<答案>，跟着机器走的放 info_ 开头的行。
  * 画面从屏幕上一点点读（底下垫一扇绿的）：g 垫底的，t 顶层窗口（红），k 子窗口（蓝），o 兄弟（黄），x 顶层的子窗口露出来还没画的。
- * 参数是 child 时是子进程。库：-lgdi32 -luser32 */
+ * 参数是 child 时是子进程，--local 只跑原题的前 30 行，--edges 另问兄弟的边框和换序。库：-lgdi32 -luser32 */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <stdio.h>
@@ -701,6 +701,53 @@ static void elsewhere(void)
     printf("\n");
 }
 
+/* 原题 kid_off、kid_order 里两个孩子都裁兄弟，父窗不裁孩子。
+ * 换成普通矩形、父窗裁孩子、原来已欠一块、推迟擦背景时，边框区域和擦背景的次序待真机。 */
+static int edges(int clips, int pending, int shaped, int defer)
+{
+    DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
+    UINT flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | (defer ? SWP_DEFERERASE : 0);
+    /* 原题 kid_off 的交集只到 (35,35)。旧的一块要放在交集外面，才能认出有没有并进去。 */
+    RECT outside = {60, 40, 68, 48}, corner = {1, 1, 9, 9};
+    top = make(0, WS_POPUP | WS_VISIBLE | (clips ? WS_CLIPCHILDREN : 0), 100, 100, 200, 150, NULL, L"t");
+    if (!top) return 1;
+    kid = make(0, style | WS_BORDER, 45, 35, 80, 60, top, L"k");
+    other = make(0, style, 90, 60, 80, 60, top, L"o");
+    if (!kid || !other) return 2;
+    pump();
+    looking = 1;
+    if (!shaped && !defer) {
+        if (!SetWindowRgn(kid, two(0, 0, 20, 60, 60, 0, 80, 60), TRUE)) return 3;
+        pump();
+        if (pending && !InvalidateRect(other, &outside, TRUE)) return 7;
+        start();
+        if (!SetWindowRgn(kid, NULL, TRUE)) return 4;
+        printf("Edge/off_%d%d\tmsgs:%s", clips, pending, stop());
+        update("other", other);
+        start();
+        pump();
+        printf(" later:%s\n", stop());
+    }
+    if (shaped) {
+        if (!SetWindowRgn(kid, two(0, 0, 20, 60, 60, 0, 80, 60), TRUE)) return 5;
+        pump();
+    }
+    if (pending && !InvalidateRect(top, &corner, TRUE)) return 8;
+    start();
+    if (!SetWindowPos(kid, other, 0, 0, 0, 0, flags) || !SetWindowPos(other, kid, 0, 0, 0, 0, flags)) return 6;
+    printf("Edge/order_%d%d%d%d\tmsgs:%s", clips, pending, shaped, defer, stop());
+    update("top", top);
+    update("kid", kid);
+    update("other", other);
+    start();
+    pump();
+    printf(" later:%s\n", stop());
+    looking = 0;
+    DestroyWindow(top);
+    top = kid = other = NULL;
+    return 0;
+}
+
 int main(int c, char **v)
 {
     WNDCLASSW wc;
@@ -714,6 +761,13 @@ int main(int c, char **v)
     RegisterClassW(&wc);
     back = make(WS_EX_TOOLWINDOW, WS_POPUP | WS_VISIBLE, 80, 80, 600, 300, NULL, L"g");
     pump();
+    if (c == 2 && !strcmp(v[1], "--edges")) {
+        for (int i = 0; i < 16; i++) {
+            int result = edges(i & 1, (i >> 1) & 1, (i >> 2) & 1, i >> 3);
+            if (result) return result;
+        }
+        return 0;
+    }
     plain_popup();
     sizes();
     children();
@@ -721,7 +775,7 @@ int main(int c, char **v)
     mirrored();
     layered();
     framed();
-    elsewhere();
+    if (c != 2 || strcmp(v[1], "--local")) elsewhere();
     fflush(stdout);
     return 0;
 }

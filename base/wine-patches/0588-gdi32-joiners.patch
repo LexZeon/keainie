@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 零宽连接符不占对齐间距
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -1358,6 +1358,11 @@
+ 
+     for (i = 0; i < cInChars; i++)
+     {
++        /* shapemarks 的 latin 7、10。段首的连接符也能随右侧的拉丁字或组合符。 */
++        if (!i && cInChars > 1 && pwcInChars[0] == ZWJ &&
++                (scripts[1] == Script_Latin || scripts[1] == Script_Diacritical))
++            scripts[0] = scripts[1];
++
+         /* Joiners get merged preferencially right */
+         if (i > 0 && (pwcInChars[i] == ZWJ || pwcInChars[i] == ZWNJ || pwcInChars[i] == ZWSP))
+         {
+@@ -3275,6 +3280,11 @@
+             {
+                 pwOutGlyphs[pwLogClust[i]] = ((ScriptCache *)*psc)->sfp.wgBlank;
+                 pOutGlyphProps[pwLogClust[i]].sva.fZeroWidth = 1;
++                /* shapemarks/windows-2025.txt 的各组 9、latin 7～11。连接符不参与两端对齐。 */
++                if ((pwcChars[i] == ZWNJ || pwcChars[i] == ZWJ) &&
++                        (psa->eScript == Script_Control || psa->eScript == Script_Latin ||
++                         psa->eScript == Script_Diacritical))
++                    pOutGlyphProps[pwLogClust[i]].sva.uJustification = SCRIPT_JUSTIFY_NONE;
+             }
+         }
+         free(rChars);

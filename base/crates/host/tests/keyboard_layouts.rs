@@ -83,3 +83,35 @@ fn to_unicode_and_key_names_write_like_windows() {
     assert_eq!(call(&calls, "NtUserVkKeyScanEx", &[u64::from(b'A'), US]), 0x141);
     assert_eq!(call(&calls, "NtUserVkKeyScanEx", &[0x4E2D, US]), 0xFFFF);
 }
+
+/// layouts.c 的 0407/key/dd、dead/dd.0/45、scan/20。无窗口时也能单独问装过的表。
+#[test]
+fn headless_standard_layouts() {
+    let calls = calls();
+    let load = |id| call(&calls, "NtUserActivateKeyboardLayout", &[id, 0x80000000]);
+    for id in [0x407, 0x40c, 0x40a, 0x419, 0x411, 0x407] {
+        assert_eq!(load(id), id as u32 * 0x10001);
+    }
+    assert_eq!(call(&calls, "NtUserGetKeyboardLayout", &[0]), US as u32);
+    assert_eq!(call(&calls, "NtUserGetKeyboardLayoutList", &[0, 0]), 6);
+    let mut list = [0u64; 7];
+    assert_eq!(call(&calls, "NtUserGetKeyboardLayoutList", &[6, list.as_mut_ptr() as u64]), 6);
+    list.sort();
+    assert_eq!(list, [0, 0x4070407, US, 0x40a040a, 0x40c040c, 0x4110411, 0x4190419]);
+    let de = 0x04070407;
+    assert_eq!(call(&calls, "NtUserVkKeyScanEx", &[0x20ac, de]), 0x645);
+    let state = [0u8; 256];
+    let type_key = |vk, scan, flags, hkl| {
+        let mut text = [0u16; 4];
+        let n = call(
+            &calls,
+            "NtUserToUnicodeEx",
+            &[vk, scan, state.as_ptr() as u64, text.as_mut_ptr() as u64, 4, flags, hkl],
+        );
+        (n as i32, text[0])
+    };
+    assert_eq!(type_key(0xdd, 13, 0, de), (-1, 180));
+    assert_eq!(type_key(69, 18, 0, US), (1, 101));
+    assert_eq!(type_key(69, 18, 4, de), (1, 233));
+    assert_eq!(type_key(69, 18, 0, de), (1, 233));
+}

@@ -225,6 +225,18 @@ impl ProcessBlocks {
         Ok(ProcessBlocks { blocks, peb, peb_room, teb_size, main_taken, parameters, parameters_32, spare, stack })
     }
 
+    #[cfg(target_arch = "x86_64")]
+    /// Wine 的 callback_stack_layout 里参数另有指针。给大图单独要一块，
+    /// 进 user32 前放开内存表的锁，回调回来再还。WOW64 同样能寻址。
+    pub(crate) fn with_drag_bytes<R>(&self, bytes: &[u8], call: impl FnOnce(u64) -> R) -> Option<R> {
+        let at = self.blocks.take(bytes.len()).ok()?;
+        // 安全：刚要到的整块，长 bytes.len()。
+        unsafe { at.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
+        let result = call(at as u64);
+        self.blocks.give(at, bytes.len());
+        Some(result)
+    }
+
     pub fn peb(&self) -> *mut u8 {
         self.peb
     }
@@ -234,7 +246,7 @@ impl ProcessBlocks {
     /// `stack` 是 exe 文件头里的（SizeOfStackReserve，SizeOfStackCommit），以后每条线程的栈默认照它要。
     pub fn set_start(&mut self, start: &Start, image_base: u64, stack: (u64, u64)) -> Result<(), Error> {
         if self.parameters.is_some() {
-            return Err(Error::Unsupported("备两次启动参数"));
+            return Err(Error::Unsupported("base.twice"));
         }
         let stack = stack_sizes(stack.0, stack.1)?;
         // 多大和放在哪儿无关

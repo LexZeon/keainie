@@ -1,0 +1,185 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn 本机工作组和共享资源，题 stublocal.c（B209）。
+
+--- a/dlls/netapi32/netapi32.c
++++ b/dlls/netapi32/netapi32.c
+@@ -347,6 +347,32 @@
+ 
+ }
+ 
++/* 微软 NetSessionEnum、NetFileEnum、NetSessionGetInfo、NetFileGetInfo。
++ * 环境没有向外共享的文件或会话。不访问宿主或远程服务器。
++ * 枚举写回空表，按名称或编号直接查则报告没有对应项。 */
++static BOOL session_level(DWORD level)
++{
++    return level == 0 || level == 1 || level == 2 || level == 10 || level == 502;
++}
++
++NET_API_STATUS WINAPI NetSessionGetInfo(LMSTR server, LMSTR client, LMSTR user, DWORD level, BYTE **buf)
++{
++    if (!client || !user || !buf) return ERROR_INVALID_PARAMETER;
++    if (!session_level(level)) return ERROR_INVALID_LEVEL;
++    if (!NETAPI_IsLocalComputer(server)) return ERROR_ACCESS_DENIED;
++    *buf = NULL;
++    return NERR_ClientNameNotFound;
++}
++
++NET_API_STATUS WINAPI NetFileGetInfo(LMSTR server, DWORD id, DWORD level, BYTE **buf)
++{
++    if (!buf) return ERROR_INVALID_PARAMETER;
++    if (level != 2 && level != 3) return ERROR_INVALID_LEVEL;
++    if (!NETAPI_IsLocalComputer(server)) return ERROR_ACCESS_DENIED;
++    *buf = NULL;
++    return ERROR_FILE_NOT_FOUND;
++}
++
+ /************************************************************
+  * NetSessionEnum  (NETAPI32.@)
+  *
+@@ -377,10 +403,13 @@
+     LMSTR username, DWORD level, LPBYTE* bufptr, DWORD prefmaxlen, LPDWORD entriesread,
+     LPDWORD totalentries, LPDWORD resume_handle)
+ {
+-    FIXME("Stub (%s %s %s %ld %p %ld %p %p %p)\n", debugstr_w(servername),
+-        debugstr_w(UncClientName), debugstr_w(username),
+-        level, bufptr, prefmaxlen, entriesread, totalentries, resume_handle);
+-
++    if (!bufptr || !entriesread || !totalentries) return ERROR_INVALID_PARAMETER;
++    if (!session_level(level)) return ERROR_INVALID_LEVEL;
++    if (!NETAPI_IsLocalComputer(servername)) return ERROR_ACCESS_DENIED;
++    if (UncClientName && *UncClientName) return NERR_ClientNameNotFound;
++    if (username && *username) return NERR_UserNotFound;
++    *bufptr = NULL;
++    *entriesread = *totalentries = 0;
+     return NERR_Success;
+ }
+ 
+@@ -496,9 +525,12 @@
+     DWORD Level, LPBYTE* BufPtr, DWORD PrefMaxLen,
+     LPDWORD EntriesRead, LPDWORD TotalEntries, PDWORD_PTR ResumeHandle)
+ {
+-    FIXME("(%s, %s, %s, %lu): stub\n", debugstr_w(ServerName), debugstr_w(BasePath),
+-        debugstr_w(UserName), Level);
+-    return ERROR_NOT_SUPPORTED;
++    if (!BufPtr || !EntriesRead || !TotalEntries) return ERROR_INVALID_PARAMETER;
++    if (Level != 2 && Level != 3) return ERROR_INVALID_LEVEL;
++    if (!NETAPI_IsLocalComputer(ServerName)) return ERROR_ACCESS_DENIED;
++    *BufPtr = NULL;
++    *EntriesRead = *TotalEntries = 0;
++    return NERR_Success;
+ }
+ 
+ static void wprint_mac(WCHAR* buffer, int len, const MIB_IFROW *ifRow)
+@@ -964,55 +996,36 @@
+             static const WCHAR lanroot[] = L"c:\\lanman";  /* FIXME */
+             DWORD computerNameLen, domainNameLen, size;
+             WCHAR computerName[MAX_COMPUTERNAME_LENGTH + 1];
+-            LSA_OBJECT_ATTRIBUTES ObjectAttributes;
+-            LSA_HANDLE PolicyHandle;
+-            NTSTATUS NtStatus;
+-
+-            computerNameLen = MAX_COMPUTERNAME_LENGTH + 1;
+-            GetComputerNameW(computerName, &computerNameLen);
+-            computerNameLen++; /* include NULL terminator */
+-
+-            ZeroMemory(&ObjectAttributes, sizeof(ObjectAttributes));
+-            NtStatus = LsaOpenPolicy(NULL, &ObjectAttributes,
+-             POLICY_VIEW_LOCAL_INFORMATION, &PolicyHandle);
+-            if (NtStatus != STATUS_SUCCESS)
+-                ret = LsaNtStatusToWinError(NtStatus);
+-            else
++            NETSETUP_JOIN_STATUS kind;
++            WCHAR *group;
++            OSVERSIONINFOW ver = {sizeof(ver)};
++            WKSTA_INFO_102 *info;
++
++            /* 微软 WKSTA_INFO_100/101/102、NetGetJoinInformation。
++             * langroup 是本机加入的域或工作组。用于本机账号的域名可能只是计算机名。 */
++            computerNameLen = ARRAY_SIZE(computerName);
++            if (!GetComputerNameW(computerName, &computerNameLen)) return GetLastError();
++            computerNameLen++;
++            if ((ret = NetGetJoinInformation(NULL, &group, &kind))) return ret;
++            domainNameLen = lstrlenW(group) + 1;
++            size = sizeof(*info) + (computerNameLen + domainNameLen) * sizeof(WCHAR) + sizeof(lanroot);
++            ret = NetApiBufferAllocate(size, (void **)bufptr);
++            if (ret == NERR_Success)
+             {
+-                PPOLICY_ACCOUNT_DOMAIN_INFO DomainInfo;
+-
+-                LsaQueryInformationPolicy(PolicyHandle,
+-                 PolicyAccountDomainInformation, (PVOID*)&DomainInfo);
+-                domainNameLen = lstrlenW(DomainInfo->DomainName.Buffer) + 1;
+-                size = sizeof(WKSTA_INFO_102) + computerNameLen * sizeof(WCHAR)
+-                    + domainNameLen * sizeof(WCHAR) + sizeof(lanroot);
+-                ret = NetApiBufferAllocate(size, (LPVOID *)bufptr);
+-                if (ret == NERR_Success)
+-                {
+-                    /* INFO_100 and INFO_101 structures are subsets of INFO_102 */
+-                    PWKSTA_INFO_102 info = (PWKSTA_INFO_102)*bufptr;
+-                    OSVERSIONINFOW verInfo;
+-
+-                    info->wki102_platform_id = PLATFORM_ID_NT;
+-                    info->wki102_computername = (LMSTR)(*bufptr +
+-                     sizeof(WKSTA_INFO_102));
+-                    memcpy(info->wki102_computername, computerName,
+-                     computerNameLen * sizeof(WCHAR));
+-                    info->wki102_langroup = info->wki102_computername + computerNameLen;
+-                    memcpy(info->wki102_langroup, DomainInfo->DomainName.Buffer,
+-                     domainNameLen * sizeof(WCHAR));
+-                    info->wki102_lanroot = info->wki102_langroup + domainNameLen;
+-                    memcpy(info->wki102_lanroot, lanroot, sizeof(lanroot));
+-                    memset(&verInfo, 0, sizeof(verInfo));
+-                    verInfo.dwOSVersionInfoSize = sizeof(verInfo);
+-                    GetVersionExW(&verInfo);
+-                    info->wki102_ver_major = verInfo.dwMajorVersion;
+-                    info->wki102_ver_minor = verInfo.dwMinorVersion;
+-                    info->wki102_logged_on_users = 1;
+-                }
+-                LsaFreeMemory(DomainInfo);
+-                LsaClose(PolicyHandle);
++                info = (WKSTA_INFO_102 *)*bufptr;
++                info->wki102_platform_id = PLATFORM_ID_NT;
++                info->wki102_computername = (WCHAR *)(info + 1);
++                memcpy(info->wki102_computername, computerName, computerNameLen * sizeof(WCHAR));
++                info->wki102_langroup = info->wki102_computername + computerNameLen;
++                memcpy(info->wki102_langroup, group, domainNameLen * sizeof(WCHAR));
++                info->wki102_lanroot = info->wki102_langroup + domainNameLen;
++                memcpy(info->wki102_lanroot, lanroot, sizeof(lanroot));
++                GetVersionExW(&ver);
++                info->wki102_ver_major = ver.dwMajorVersion;
++                info->wki102_ver_minor = ver.dwMinorVersion;
++                info->wki102_logged_on_users = 1;
+             }
++            NetApiBufferFree(group);
+             break;
+         }
+ 
+@@ -1038,7 +1051,7 @@
+     if (!Name || !type)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    NetApiBufferAllocate(sizeof(workgroupW), (LPVOID *)Name);
++    if (NetApiBufferAllocate(sizeof(workgroupW), (LPVOID *)Name)) return ERROR_NOT_ENOUGH_MEMORY;
+     lstrcpyW(*Name, workgroupW);
+     *type = NetSetupWorkgroupName;
+ 
+--- a/dlls/netapi32/netapi32.spec
++++ b/dlls/netapi32/netapi32.spec
+@@ -93,7 +93,7 @@
+ @ stub NetErrorLogWrite
+ @ stub NetFileClose
+ @ stdcall NetFileEnum(wstr wstr wstr long ptr long ptr ptr ptr)
+-@ stub NetFileGetInfo
++@ stdcall NetFileGetInfo(wstr long long ptr)
+ @ stdcall NetFreeAadJoinInformation(ptr)
+ @ stdcall NetGetAadJoinInformation(wstr ptr)
+ @ stdcall NetGetAnyDCName(wstr wstr ptr)
+@@ -193,7 +193,7 @@
+ @ stub NetServiceInstall
+ @ stub NetSessionDel
+ @ stdcall NetSessionEnum(wstr wstr wstr long ptr long ptr ptr ptr)
+-@ stub NetSessionGetInfo
++@ stdcall NetSessionGetInfo(wstr wstr wstr long ptr)
+ @ stdcall NetShareAdd(wstr long ptr ptr)
+ @ stub NetShareCheck
+ @ stdcall NetShareDel(wstr wstr long)

@@ -4,7 +4,7 @@
 //!
 //! 图层是 `CAMetalLayer` 的子类，只多记一件事：`nextDrawable` 给出去的是哪一张（QuartzCore 文档「CAMetalLayer」：图层自己管着
 //! 几张轮着用的画面，没挂到屏幕上的也照给）。DXMT 每上屏一次要一张，画进去、交回来，所以最后给出去的就是最新的一帧。
-//! 读它走 Metal 文档里的办法：从贴图拷进共享的缓冲，等做完再读。正画到一半时读到的可能是半张，拿来看画面够用。
+//! 读它走 Metal 文档里的办法：从贴图拷进共享的缓冲，等做完再读。台子单独登记取图方法，等 MTLDrawable 回报呈现后才记。
 
 use super::*;
 use std::collections::VecDeque;
@@ -18,6 +18,7 @@ struct Layer {
     /// None 是普通画面，Some 是子窗口下面或上面的合成层。
     above: Option<bool>,
     drawn: Option<Arc<Texture>>,
+    relay: Option<Arc<relay::Sender>>,
     /// 每张是什么时候给出去的（台子的 `frames`），只留最近 [`KEPT_FRAMES`] 张
     times: VecDeque<Instant>,
 }
@@ -90,6 +91,9 @@ static ORIGINAL: OnceLock<Next> = OnceLock::new();
 /// 子类的 `nextDrawable`：要到以后记下它的贴图
 extern "C" fn next_drawable(layer: Id, selector: Id) -> Id {
     let (Some(original), Some(runtime)) = (ORIGINAL.get(), runtime()) else { return std::ptr::null_mut() };
+    if relayed(layer) {
+        return stage_drawable(layer, selector);
+    }
     let drawable = original(layer, selector);
     if drawable.is_null() {
         return drawable;
@@ -115,31 +119,97 @@ extern "C" fn next_drawable(layer: Id, selector: Id) -> Id {
     drawable
 }
 
-/// 子类，头一回用时登记
+/// 台子走苹果的 MTLDrawable.addPresentedHandler:，不把刚借走还没画的贴图交出去。
+/// 读取线程持有 Arc，归还和装回调都在图层表锁外。
+extern "C" fn presented(layer: Id, texture: Id) {
+    let Some(runtime) = runtime() else { return };
+    // 安全：shot.m 在回调期间强持有图层和贴图。
+    let texture = Arc::new(Texture(unsafe { object(runtime, texture, c"retain") } as usize));
+    let mut all = layers();
+    if let Some(entry) = all.iter_mut().find(|l| l.layer == layer as usize) {
+        // farswap 的 GetPixel 在画图的一边问。与台子一样，留住已经呈现的那一帧。
+        let relay = entry.relay.clone();
+        let old = entry.drawn.replace(texture.clone());
+        drop(all);
+        drop(old);
+        if let Some(sender) = relay {
+            // 安全：在呈现回调期间持有贴图，等 GPU 拷完才交发送权，不拿图层锁。
+            if let Some(frame) = unsafe { surfaces::Surface::copy_frame(texture.0 as Id) } {
+                sender.submit(&frame);
+            }
+        }
+    }
+}
+
+extern "C" fn stage_drawable(layer: Id, selector: Id) -> Id {
+    extern "C" {
+        fn keainie_after_present(drawable: Id, done: extern "C" fn(Id, Id));
+    }
+    let (Some(original), Some(runtime)) = (ORIGINAL.get(), runtime()) else { return std::ptr::null_mut() };
+    // 安全：读回用 blit，必须在借 drawable 前关掉 framebufferOnly。
+    unsafe { with_bool(runtime, layer, c"setFramebufferOnly:", false) };
+    let drawable = original(layer, selector);
+    if drawable.is_null() {
+        return drawable;
+    }
+    // 安全：nextDrawable 返回的对象在交给调用者前仍有效。
+    let texture = unsafe { object(runtime, drawable, c"texture") };
+    let mut all = layers();
+    if let Some(entry) = all.iter_mut().find(|l| l.layer == layer as usize) {
+        let transparent = entry.above.is_some();
+        if entry.times.len() == KEPT_FRAMES {
+            entry.times.pop_front();
+        }
+        entry.times.push_back(Instant::now());
+        // 轮到重画的正好是上一张：不能再拿它当已经交完的。
+        let old = if entry.drawn.as_ref().is_some_and(|t| t.0 == texture as usize) { entry.drawn.take() } else { None };
+        drop(all);
+        drop(old);
+        // 安全：同 next_drawable，回调不持表锁。
+        unsafe {
+            if transparent {
+                with_bool(runtime, layer, c"setOpaque:", false);
+            }
+            keainie_after_present(drawable, presented);
+        }
+    }
+    drawable
+}
+
+static CLASS: OnceLock<usize> = OnceLock::new();
+
+/// 只在台子启动、程序还没开始建交换链时登记。平常的 nextDrawable 不查开关。
+pub(crate) fn prepare_stage() {
+    if let Some(runtime) = runtime() {
+        CLASS.get_or_init(|| register(runtime, stage_drawable));
+    }
+}
+
 fn layer_class(runtime: &'static Runtime) -> Id {
-    static CLASS: OnceLock<usize> = OnceLock::new();
-    *CLASS.get_or_init(|| {
-        let parent = class(runtime, c"CAMetalLayer");
-        let next = sel(runtime, c"nextDrawable");
-        // 安全：<objc/runtime.h> 的 class_getMethodImplementation，名字以 0 结尾
-        let find = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"class_getMethodImplementation".as_ptr()) };
-        if parent.is_null() || find.is_null() {
+    *CLASS.get_or_init(|| register(runtime, next_drawable)) as Id
+}
+
+fn register(runtime: &'static Runtime, method: Next) -> usize {
+    let parent = class(runtime, c"CAMetalLayer");
+    let next = sel(runtime, c"nextDrawable");
+    // 安全：<objc/runtime.h> 的 class_getMethodImplementation，名字以 0 结尾
+    let find = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"class_getMethodImplementation".as_ptr()) };
+    if parent.is_null() || find.is_null() {
+        return 0;
+    }
+    // 安全：类型照头文件；答的是父类那个方法的实现，照它的声明不带参数、答一个对象
+    unsafe {
+        let find = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id, Id) -> *const c_void>(find);
+        let original = std::mem::transmute::<*const c_void, Next>(find(parent, next));
+        let _ = ORIGINAL.set(original);
+        let ours = (runtime.allocate_class)(parent, c"KeainieOffscreenLayer".as_ptr(), 0);
+        if ours.is_null() {
             return 0;
         }
-        // 安全：类型照头文件；答的是父类那个方法的实现，照它的声明不带参数、答一个对象
-        unsafe {
-            let find = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id, Id) -> *const c_void>(find);
-            let original = std::mem::transmute::<*const c_void, Next>(find(parent, next));
-            let _ = ORIGINAL.set(original);
-            let ours = (runtime.allocate_class)(parent, c"KeainieOffscreenLayer".as_ptr(), 0);
-            if ours.is_null() {
-                return 0;
-            }
-            (runtime.add_method)(ours, next, next_drawable as Next as *const c_void, c"@@:".as_ptr());
-            (runtime.register_class)(ours);
-            ours as usize
-        }
-    }) as Id
+        (runtime.add_method)(ours, next, method as *const c_void, c"@@:".as_ptr());
+        (runtime.register_class)(ours);
+        ours as usize
+    }
 }
 
 /// 改过的图层交上去（QuartzCore 文档「CATransaction」的 flush）。改图层会自动开一笔事务，有 run loop 的线程转一圈就提交；
@@ -155,11 +225,11 @@ unsafe fn commit(runtime: &'static Runtime) {
 /// # Safety
 /// `device` 是还活着的 Metal 设备（`id<MTLDevice>`）
 pub unsafe fn create(hwnd: u32, device: Id) -> Id {
-    create_for(hwnd, device, None)
+    create_for(hwnd, device, None, base_nt::metrics::process_scale())
 }
 
 /// 同 create。DirectComposition 两个图层显示时也留最后的纹理，读屏幕、打印时才拷。
-pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>) -> Id {
+pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>, scale: i32) -> Id {
     let Some(runtime) = runtime() else { return std::ptr::null_mut() };
     let ours = layer_class(runtime);
     if ours.is_null() || hwnd == 0 {
@@ -174,14 +244,36 @@ pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>) -> I
                 with_bool(runtime, layer, c"setOpaque:", false);
                 with_bool(runtime, layer, c"setFramebufferOnly:", false);
             }
+            // 和窗口上的 CALayer 一致（ADR 0331）。drawableSize 仍由各自的交换链按像素给。
+            send::<extern "C" fn(Id, Id, f64)>(runtime)(layer, sel(runtime, c"setContentsScale:"), f64::from(scale));
             commit(runtime);
             layer
         };
         if !layer.is_null() {
-            layers().push(Layer { layer: layer as usize, hwnd, above, drawn: None, times: VecDeque::new() });
+            layers().push(Layer {
+                layer: layer as usize,
+                hwnd,
+                above,
+                relay: None,
+                drawn: None,
+                times: VecDeque::new(),
+            });
         }
         layer
     })
+}
+
+pub(crate) fn relayed(layer: Id) -> bool {
+    layers().iter().any(|l| l.layer == layer as usize && l.relay.is_some())
+}
+
+/// ADR 0352：画图的进程只建离屏图层。设备仍由 DXMT 持有。
+pub(crate) unsafe fn for_peer(hwnd: u32, device: Id, scale: i32, sender: Arc<relay::Sender>) -> Id {
+    let layer = create_for(hwnd, device, None, scale);
+    if let Some(entry) = layers().iter_mut().find(|l| l.layer == layer as usize) {
+        entry.relay = Some(sender);
+    }
+    layer
 }
 
 /// QuartzCore 的 CAMetalLayer.drawableSize：离屏图层没有视图替它设大小。
@@ -218,6 +310,42 @@ pub fn release(layer: Id) {
 /// 存的透明度不算数）。没有 Metal 图层的、还没画过的、格式不认得的答 None
 pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
     picture_of(hwnd, None)
+}
+
+/// 台子问所有进程，包括没有自己窗口、只给别人的 HWND 画图的。
+/// Metal 的 CAMetalDrawable 只在本进程读，答的是窗口和层次，不交对象地址。
+pub(crate) fn stage_layers() -> Vec<(u32, Option<bool>)> {
+    let mut keys = Vec::new();
+    for l in layers().iter() {
+        let key = (l.hwnd, l.above);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// 新交换链还没交过图时不能退回同 HWND 的旧链。读回期间已经拆掉、换了链的也不算。
+pub(crate) fn stage_picture(hwnd: u32, above: Option<bool>) -> Option<(usize, usize, Vec<u32>)> {
+    let current = || {
+        let all = layers();
+        let l = all.iter().rev().find(|l| l.hwnd == hwnd && l.above == above)?;
+        Some((l.layer, l.drawn.clone()?))
+    };
+    let (layer, texture) = current()?;
+    let runtime = runtime()?;
+    // 安全：锁外读；贴图由 Arc 持有，MTLTexture.framebufferOnly 不允许用 blit 读。
+    let picture = pooled(runtime, || unsafe {
+        let texture = texture.0 as Id;
+        extern "C" {
+            fn keainie_can_read(texture: Id) -> bool;
+        }
+        if !keainie_can_read(texture) {
+            return None;
+        }
+        read(runtime, texture, above.is_some())
+    })?;
+    (current()?.0 == layer).then_some(picture)
 }
 
 pub(crate) fn has_picture() -> bool {

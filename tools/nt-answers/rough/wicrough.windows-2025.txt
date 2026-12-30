@@ -1,0 +1,36 @@
+Rough/tile_1bit	asked=8232 fail=0 wrong=0 over=0
+Rough/tile_4bit	asked=8232 fail=0 wrong=0 over=0
+Rough/tile_8bit	asked=8232 fail=0 wrong=0 over=0
+Rough/icon_256	open=00000000 size=256x256 copy=00000000 same=1
+Rough/icon_257	open=00000000 size=257x257 copy=00000000 same=1
+Rough/icon_512	open=00000000 size=512x512 copy=00000000 same=1
+Rough/png_pixels_then_pixels	first=00000000 second=00000000 waited=1
+Rough/png_pixels_inside_pixels	first=00000000 returned=1
+Rough/jpeg_pixels_then_pixels	first=00000000 second=00000000 waited=1
+Rough/jpeg_pixels_inside_pixels	first=88982f61 returned=1
+Rough/png_pixels_then_frame	first=00000000 second=00000000 waited=1
+Rough/png_frame_inside_pixels	first=00000000 returned=1
+Rough/jpeg_pixels_then_frame	first=00000000 second=00000000 waited=1
+Rough/jpeg_frame_inside_pixels	first=00000000 returned=1
+Rough/png_pixels_then_metadata	first=00000000 second=00000000 waited=1
+Rough/png_metadata_inside_pixels	first=00000000 returned=1
+Rough/jpeg_pixels_then_metadata	first=00000000 second=00000000 waited=1
+Rough/jpeg_metadata_inside_pixels	first=00000000 returned=1
+Rough/ico_frame_then_frame	first=00000000 second=00000000 waited=0
+Rough/ico_frame_inside_frame	first=00000000 returned=0
+Rough/png_flip_copy	hr=00000000 same=1 times=1
+Rough/png_flip_bitmap	hr=00000000 same=1 times=1
+Rough/png_flip_palette	hr=8003001e same=1 times=8
+Rough/png_half_copy	hr=00000000 same=1 times=1
+Rough/png_half_bitmap	hr=00000000 same=1 times=1
+Rough/png_right_copy	hr=00000000 same=1 times=1
+Rough/png_right_bitmap	hr=00000000 same=1 times=1
+Rough/png_right_palette	hr=8003001e same=1 times=8
+Rough/jpeg_flip_copy	hr=00000000 same=1 times=1
+Rough/jpeg_flip_bitmap	hr=00000000 same=1 times=1
+Rough/jpeg_flip_palette	hr=00000000 same=1 times=1
+Rough/jpeg_half_copy	hr=00000000 same=1 times=1
+Rough/jpeg_half_bitmap	hr=00000000 same=1 times=1
+Rough/jpeg_right_copy	hr=00000000 same=1 times=1
+Rough/jpeg_right_bitmap	hr=00000000 same=1 times=1
+Rough/jpeg_right_palette	hr=00000000 same=1 times=1

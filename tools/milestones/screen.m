@@ -58,10 +58,16 @@ static NSArray<VNRecognizedText *> *recognize(CGImageRef image)
     ask.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     ask.recognitionLanguages = @[ @"zh-Hans", @"en-US" ];
     ask.usesLanguageCorrection = NO;
-    NSError *error = nil;
-    if (![[[VNImageRequestHandler alloc] initWithCGImage:image options:@{}] performRequests:@[ ask ] error:&error]) {
-        fprintf(stderr, "认不了字：%s\n", error.localizedDescription.UTF8String);
-        exit(2);
+    // 机器忙时系统的认字偶尔自己出错（不是没认出字），重认几回；一直出错才算认不了
+    for (int tries = 1;; tries++) {
+        NSError *error = nil;
+        if ([[[VNImageRequestHandler alloc] initWithCGImage:image options:@{}] performRequests:@[ ask ] error:&error])
+            break;
+        if (tries == 4) {
+            fprintf(stderr, "认不了字：%s\n", error.localizedDescription.UTF8String);
+            exit(2);
+        }
+        usleep(300000);
     }
     NSMutableArray *all = [NSMutableArray array];
     for (VNRecognizedTextObservation *one in ask.results)

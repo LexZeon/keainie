@@ -1,0 +1,40 @@
+From: Keainie contributors
+Subject: [PATCH] msctf: 上字失败核对后撤回拼音，焦点切走不再回送
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -1786,14 +1786,31 @@
+                 e->next = NULL;
+             }
+             hr = edit_store(ctx,&e,epoch);
+-            free(e);
+             if (FAILED(hr))
+             {
++                /* 微软 ITextStoreACP::SetText、OnLockGranted。替换失败时仍在写锁内，
++                 * 走取消的原文核对，不能把上一笔拼音留在选区里再退给 IMM。 */
++                struct mac_edit *undo = NULL;
++                if (e && e->length && ctx->marked && ctx->original && ctx->connected)
++                    edit_store(ctx,&undo,ctx->epoch);
++                free(e);
+                 if (ctx->marked && ctx->connected && ctx->pITfContextOwnerCompositionSink)
+                     ITfContextOwnerCompositionSink_OnEndComposition(ctx->pITfContextOwnerCompositionSink,&ctx->mark_view);
++                /* ADR 0337：回调里已切走的输入到此为止，不再向新焦点回送。 */
++                if (ctx->epoch != epoch || !ctx->connected)
++                {
++                    hr = S_OK;
++                    /* 失焦已清过旧队列。回调里切回来新排的字还要逐个核对窗口。 */
++                    if (ctx->connected && ctx->head)
++                    {
++                        clear_mark(ctx);
++                        continue;
++                    }
++                }
+                 reset_input(ctx);
+                 break;
+             }
++            free(e);
+         }
+         if (!ctx->head && !ctx->rollback && ctx->target) refresh_position(ctx,epoch);
+     }

@@ -18,6 +18,7 @@ use keainie_core::{env, msi, winpath, EnvConfig, GraphicsBackend, Home, Runtime}
 
 use crate::archive::{self, Unpacked};
 use crate::disc::{self, Disc};
+use crate::recovery::Advice;
 use serde::Serialize;
 
 /// 文件类型，决定怎么运行。
@@ -143,11 +144,12 @@ pub struct Launch {
 /// 看文件、选环境，不改任何东西。例外：光盘映像要先只读挂载，才能看光盘上有什么；
 /// 压缩包在 `unpack` 时解压（`--dry-run` 只看目录）。`env` 是用户指定的环境（只用于 .reg）。
 pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result<Plan> {
-    let program = path.canonicalize().with_context(|| tr!("open.plan.not_found", path.display()))?;
+    let program =
+        path.canonicalize().with_context(|| Advice::File.reason(tr!("open.plan.not_found", path.display())))?;
     if !program.is_file() {
-        bail!(tr!("open.plan.not_file", program.display()));
+        bail!(Advice::File.reason(tr!("open.plan.not_file", program.display())));
     }
-    let kind = kind_of(&program)?;
+    let kind = kind_of(&program).map_err(|e| Advice::File.described(e))?;
     if env.is_some() && kind != Kind::Reg {
         bail!(tr!("open.plan.env_for_reg"));
     }
@@ -177,18 +179,26 @@ fn plan_file(
     let inspection = match kind {
         Kind::Exe => {
             if is_dos_com(&program) {
-                bail!(tr!("open.plan.dos_com"));
+                bail!(Advice::Arch.reason(tr!("open.plan.dos_com")));
             }
             Some(pe::inspect(&program)?)
         }
         Kind::Lnk => {
-            let s = lnk::read(&program)?;
+            let mut s = lnk::read(&program)?;
             let Some(cfg) = &inside else {
                 match s.target.as_deref() {
                     Some(t) => bail!(tr!("open.plan.shortcut_outside_target", t)),
                     None => bail!(tr!("open.plan.shortcut_outside")),
                 }
             };
+            // ADR 0353、[MS-SHLLINK] EnvironmentVariableDataBlock。仅底座使用固定的用户目录。
+            // 与自动建图标共用路径规则；参数原样交给程序，不展开其中的变量。
+            let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+            if keainie_wine::base::made_by(&prefix) == Some(keainie_core::RuntimeKind::Base) {
+                for path in [&mut s.target, &mut s.working_dir].into_iter().flatten() {
+                    *path = crate::shortcuts::expanded(path);
+                }
+            }
             let t = shortcut_target(home, cfg, &program, &s)?;
             if kind_of(&t).ok() != Some(Kind::Exe) {
                 bail!(tr!("open.plan.shortcut_not_program", t.display()));
@@ -200,8 +210,8 @@ fn plan_file(
         Kind::Msi => {
             match msi::state(&program)? {
                 msi::State::Whole => {}
-                msi::State::Cut => bail!(tr!("open.plan.cut")),
-                msi::State::Other => bail!(tr!("open.plan.not_msi")),
+                msi::State::Cut => bail!(Advice::Verify.reason(tr!("open.plan.cut"))),
+                msi::State::Other => bail!(Advice::File.reason(tr!("open.plan.not_msi"))),
             }
             notes.push(tr!("open.plan.msi"));
             None
@@ -370,7 +380,7 @@ fn plan_file(
             let installed =
                 chosen.is_some() || home.runtimes().join(default).join(keainie_core::runtime::MANIFEST_FILE).exists();
             if !installed && !host.rosetta {
-                bail!(tr!("open.plan.rosetta_required"));
+                bail!(Advice::Rosetta.reason(tr!("open.plan.rosetta_required")));
             }
             match (&chosen, crate::choice::chosen(home)) {
                 (Some((id, _)), _) if on_base => notes.push(tr!("open.plan.on_base", id)),
@@ -572,7 +582,8 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.runtime", id, keainie_wine::pins::download_bytes(pin) >> 20));
         }
-        keainie_wine::install::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
+        keainie_wine::install::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())
+            .with_context(|| Advice::Install.reason(pin.id.into()))?;
         super::addons_later(home, pin.id);
         plan.install_runtime = None;
     }
@@ -582,7 +593,8 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.dxmt", pin.size_bytes >> 20));
         }
-        keainie_wine::components::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
+        keainie_wine::components::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())
+            .with_context(|| Advice::Install.reason(pin.id.into()))?;
         plan.install_dxmt = false;
     }
     if plan.env_state == "create" {
@@ -596,7 +608,8 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if plan.runtime != keainie_wine::pins::DEFAULT {
             settings.extend(["--runtime", &plan.runtime]);
         }
-        super::create_env(home, &plan.env, &settings, from)?;
+        super::create_env(home, &plan.env, &settings, from)
+            .with_context(|| Advice::Install.reason(tr!("open.install.environment", plan.env)))?;
         plan.env_state = "created";
     }
     Ok(())
@@ -682,8 +695,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
     let notes = Vec::new();
     let (cfg, reason) = match env {
         Some(name) => {
-            let cfg = EnvConfig::load_with(&home.env_dir(name)?, &crate::texts::env_words())
-                .with_context(|| tr!("open.registry.no_environment", name))?;
+            let cfg = crate::load_environment(&home.env_dir(name)?)?;
             (Some(cfg), "chosen")
         }
         None => match env_containing(home, &program)? {
@@ -794,21 +806,21 @@ fn installer_name(kind: &str) -> &str {
 /// 不能打开的程序：说清楚为什么。能打开时返回 PE 信息。
 pub(crate) fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
     let Some(pe) = i.pe() else {
-        bail!(tr!("open.refuse.legacy", describe(i)));
+        bail!(Advice::Arch.reason(tr!("open.refuse.legacy", describe(i))));
     };
     if pe.dll {
-        bail!(tr!("open.plan.dll"));
+        bail!(Advice::File.reason(tr!("open.plan.dll")));
     }
     if !pe.complete {
-        bail!(tr!("open.plan.cut"));
+        bail!(Advice::Verify.reason(tr!("open.plan.cut")));
     }
     match pe.arch.as_str() {
         "i386" | "x86_64" => {}
-        "arm64" | "arm" => bail!(tr!("open.refuse.arm")),
-        other => bail!(tr!("open.refuse.cpu", other)),
+        "arm64" | "arm" => bail!(Advice::Arch.reason(tr!("open.refuse.arm"))),
+        other => bail!(Advice::Arch.reason(tr!("open.refuse.cpu", other))),
     }
     if !i.anti_cheat.is_empty() {
-        bail!(tr!("open.refuse.anti_cheat", i.anti_cheat.join(&tr!("open.list_separator"))));
+        bail!(Advice::File.reason(tr!("open.refuse.anti_cheat", i.anti_cheat.join(&tr!("open.list_separator")))));
     }
     Ok(pe)
 }
@@ -830,7 +842,7 @@ fn env_containing(home: &Home, program: &Path) -> Result<Option<EnvConfig>> {
     // 直接放在 envs 下的文件没有所属环境。
     let Some(parent) = relative.parent() else { return Ok(None) };
     let Some(name) = parent.iter().next().and_then(|n| n.to_str()) else { return Ok(None) };
-    EnvConfig::load_with(&home.env_dir(name)?, &crate::texts::env_words()).map(Some)
+    crate::load_environment(&home.env_dir(name)?).map(Some)
 }
 
 /// 新环境的名字：产品名或文件名，去掉 setup、版本号这类词，只留字母、数字和 -；重名时加 -2、-3。

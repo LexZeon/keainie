@@ -49,6 +49,9 @@ pub const ONE_PARAM: [&str; 16] = [
     "GetDeskPattern",
 ];
 
+/// 借来的 dlls/win32u/win32syscalls.h 两张表里 0x133e 都是系统调用号。
+/// user32/win.c 的 set_dialog_proc（SetWindowLongPtrW 改 DWLP_DLGPROC）和 winproc.c 的 WINPROC_AllocProc
+/// 直接调子号 9。真 Windows（twoparam.c）：换过程以后用另一种字符集问，只交回句柄。
 /// `NtUserCallTwoParam` 的子号（第三个参数），照 `include/ntuser.h:1230-1238` 的次序，0 起
 pub const TWO_PARAM: [&str; 10] = [
     "GetDialogProc",
@@ -75,6 +78,8 @@ pub const MESSAGE_CALL_SPY_GET_MSG_NAME: u32 = 0x3002;
 pub const TWO_PARAM_ADJUST_WINDOW_RECT: u32 = 7;
 /// `NtUserCallTwoParam(SM_ 的号, DPI, 3)`：GetSystemMetricsForDpi，答的是值本身
 pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
+/// 借来的 imm32 在 ImmSetCompositionWindow 之后交给驱动的客户区矩形。
+pub const TWO_PARAM_IME_RECT: u32 = 6;
 /// `NtUserCallTwoParam(显示器, MONITORINFO 在哪, 2)`：GetMonitorInfo（ADR 0280）
 pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
@@ -86,6 +91,9 @@ pub const ONE_PARAM_CREATE_CURSOR_ICON: u32 = 0;
 /// user32 的回调表里 EnumDisplayMonitors 的回调是第几个（`include/ntuser.h` 的 `NtUserCallEnumDisplayMonitor`）：
 /// 参数是 `struct enum_display_monitor_params`（回调、显示器、DC、矩形、参数，48 字节），答回调答的 BOOL（ADR 0291）
 pub const CALLBACK_ENUM_DISPLAY_MONITOR: u32 = 1;
+
+/// Wine 的 ALL_USER32_CALLBACKS，CopyImage 用 struct copy_image_params，返回新句柄。
+pub const CALLBACK_COPY_IMAGE: u32 = 6;
 
 /// user32 的回调表里 LoadImage 是第几个（`include/ntuser.h` 的 ALL_USER32_CALLBACKS，0 起；CallWinProc 是 4）：
 /// 参数是 `struct load_image_params`（实例、名字、类型、宽、高、标志），答一个句柄（ADR 0287）
@@ -223,6 +231,14 @@ const WMCHAR_MAP_CALLWINDOWPROC: u32 = 5;
 /// 文档「Setting the default DPI awareness for a process」：不声明的程序默认不感知
 pub const DPI_UNAWARE: u32 = 0x6010;
 
+/// 文档「High DPI Desktop Application Development on Windows」和 Wine 的 win_proc_params：
+/// user32 进窗口过程时切到这个窗口的感知，出来时还原。
+pub fn window_context(block: &mut [u8; WIN_PROC_PARAMS], context: u32) {
+    if context != 0 {
+        block[0x34..0x38].copy_from_slice(&context.to_le_bytes());
+    }
+}
+
 /// 摆好调窗口过程的那一块（[`WIN_PROC_PARAMS`]）。消息按 W 版给；类是 A 版注册的，user32 换成 A 版再调。
 /// A、W 两个过程都填注册类时给的那个（Wine 的 win32u 也这样回退）
 pub fn win_proc_params(
@@ -303,15 +319,23 @@ pub fn call_window_proc_params(
 pub fn pack_create_struct(cs: &base_nt::window::CreateStruct, title: Option<&[u16]>, class: Option<&[u16]>) -> Vec<u8> {
     const INLINE: u64 = 0xffff_ffff;
     let mut cs = *cs;
-    let mut tail = Vec::new();
-    for (text, field) in [(title, &mut cs.name), (class, &mut cs.class)] {
-        if let Some(text) = text {
-            *field = INLINE;
-            tail.extend(text.iter().chain([&0]).flat_map(|c| c.to_le_bytes()));
-        }
+    if title.is_some() {
+        cs.name = INLINE;
     }
-    let mut packed = cs.to_bytes().to_vec();
-    packed.extend(tail);
+    if class.is_some() {
+        cs.class = INLINE;
+    }
+    // 按 UNICODE_STRING 的长度一次留好，空串也要结尾的零。
+    let bytes = |text: &[u16]| (text.len() + 1) * 2;
+    let len = base_nt::window::CREATE_STRUCT_SIZE + title.map_or(0, bytes) + class.map_or(0, bytes);
+    let mut packed = Vec::with_capacity(len);
+    packed.extend_from_slice(&cs.to_bytes());
+    for text in [title, class].into_iter().flatten() {
+        for c in text {
+            packed.extend_from_slice(&c.to_le_bytes());
+        }
+        packed.extend_from_slice(&[0, 0]);
+    }
     packed
 }
 
@@ -402,6 +426,9 @@ pub const CALL_HWND_GET_FULL_WINDOW_HANDLE: u32 = 15;
 /// 是这个进程（这条线程）的窗口答完整的句柄，不是答 0。user32 的 DefWindowProc 先问这个
 pub const CALL_HWND_IS_CURRENT_PROCESS_WINDOW: u32 = 16;
 pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
+/// 底座和 user32 补丁 0539 约定的子号（KEDI），不占 Wine 的顺序编号。
+/// 多行编辑框按建窗版本交出文字。1 是 A，2 是 W，0 表示本进程查不到或旧底座不认识。
+pub const CALL_HWND_EDIT_ENCODING: u32 = 0x4b45_4449;
 
 /// `NtUserCallHwndParam(窗口, 参数, 子号)` 的子号：参数指着 `struct get_window_rects_params`（0 放矩形的地方、8 DPI）
 /// 参数指着一个 POINT，换成屏幕坐标、换回客户区坐标（ClientToScreen、ScreenToClient）
@@ -411,6 +438,10 @@ pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
 /// 参数是放进程号的地方（`DWORD *`，可以是 0），答线程号（`NtUserGetWindowThread`，GetWindowThreadProcessId 用）
 pub const CALL_HWND_PARAM_GET_WINDOW_THREAD: u32 = 17;
+/// 补丁 0557 与底座约定。IsTouchWindow 回传标志加一，零留给未登记。
+pub const CALL_HWND_PARAM_TOUCH_QUERY: u32 = 0x4b4e_0005;
+pub const CALL_HWND_PARAM_TOUCH_REGISTER: u32 = 0x4b4e_0006;
+pub const CALL_HWND_PARAM_TOUCH_UNREGISTER: u32 = 0x4b4e_0007;
 /// GetWindow（NtUserCallHwndParam_GetWindowRelative，ADR 0286）
 pub const CALL_HWND_PARAM_GET_WINDOW_RELATIVE: u32 = 16;
 /// MapWindowPoints（参数指着 `{ HWND 到哪; POINT *点; UINT 几个; UINT DPI }`，ADR 0286）
@@ -450,6 +481,11 @@ pub const CALL_HWND_PARAM_ALLOW_FOREGROUND: u32 = 0x1002;
 pub const CALL_HWND_PARAM_LOCK_FOREGROUND: u32 = 0x1003;
 pub const CALL_HWND_PARAM_SET_DISPLAY_AFFINITY: u32 = 0x1004;
 
+/// base/wine-patches/0300：两个线程入口不用窗口句柄，第三个查父窗口建好时的托管方式。
+pub const GET_THREAD_HOSTING: u32 = 0x1005;
+pub const SET_THREAD_HOSTING: u32 = 0x1006;
+pub const GET_WINDOW_HOSTING: u32 = 0x1007;
+
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
 pub const THREAD_STATE_ACTIVE_WINDOW: u32 = 1;
@@ -474,6 +510,8 @@ pub const CLIENT_INFO_MESSAGE_TIME: u64 = 8;
 pub const CLIENT_INFO_MESSAGE_POS: u64 = 12;
 /// 正在做的是谁发来的（`receive_flags`）：user32 的 InSendMessageEx 直接读它
 pub const CLIENT_INFO_RECEIVE_FLAGS: u64 = 36;
+/// Wine 的 `ntuser_thread_info.dpi_context`，在 default_imc 前一个 UINT。
+pub const CLIENT_INFO_DPI_CONTEXT: u64 = 48;
 
 /// 共享数据页（0x7ffe0000）里时间的几格（ADR 0231）。程序不进系统调用、直接读：借来的 kernelbase 的 GetTickCount、GetTickCount64、
 /// QueryInterruptTime（Wine 11.0 `dlls/kernelbase/sync.c` 185–219 行）、ntdll 的 NtGetTickCount、RtlQueryUnbiasedInterruptTime
@@ -515,11 +553,14 @@ pub const FIRST_GDI_HANDLE: u32 = 32;
 /// 1×1 的默认位图放在库存的 STOCK_LAST + 1（20）：gdi32 的 GetStockObject(20) 给它、21 答 0。
 /// 真 Windows 的 20 是别的（类型 14、GetObject 答 0），21 才是它（Window/stock_20、stock_21）：这一处是借来的 gdi32 定的，底座改不了
 pub const DEFAULT_BITMAP_STOCK: u32 = 20;
+/// 系统 DPI 不是 96 时（ADR 0331），感知 DPI 的程序要系统字体，gdi32 改从这几格取放大过的那份：
+/// (GetStockObject 的号, 放在第几格)，`dlls/gdi32/objects.c` 的 GetStockObject 照这个换
+pub const SCALED_STOCK_FONTS: [(u32, u32); 4] = [(10, 9), (13, 21), (16, 22), (17, 23)];
 /// 句柄里的库存标志（`NTGDI_HANDLE_STOCK_OBJECT`：Unique 低字节的最高位，gdi32 的 is_stock_object 看它）
 pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
 
 /// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
-pub const GDI_TYPES: [(u32, u8); 12] = [
+pub const GDI_TYPES: [(u32, u8); 13] = [
     (base_nt::gdi::OBJ_PEN, 0x30),
     (base_nt::gdi::OBJ_BRUSH, 0x10),
     (base_nt::gdi::OBJ_PAL, 0x08),
@@ -533,6 +574,7 @@ pub const GDI_TYPES: [(u32, u8); 12] = [
     (base_nt::gdi::OBJ_EXTPEN, 0x50),
     (base_nt::gdi::OBJ_METAFILE, 0x26),
     (base_nt::gdi::OBJ_ENHMETAFILE, 0x46),
+    (base_nt::gdi::OBJ_ENHMETADC, 0x21),
     (base_nt::gdi::OBJ_METADC, 0x66),
 ];
 
@@ -726,7 +768,7 @@ pub fn check(win32u: u64, build: Option<&str>) -> bool {
     let same = matches(win32u, build);
     if !same {
         let build = build.unwrap_or("（找不到）");
-        eprintln!(
+        diagnostic!(
             "借来的 Wine 不是对接表认得的那一版（{VERSION}）：win32u.dll 系统调用表的指纹是 {win32u:#018x}、版本串 {build}，\
              认得的是 {WIN32U_FINGERPRINT:#018x}、{WINE_BUILD}。照 Wine 私有约定答的那些（NtUserCallOneParam 的子号这些）先都不答，免得答错"
         );
@@ -737,6 +779,18 @@ pub fn check(win32u: u64, build: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 文档 CREATESTRUCTW 和 Wine 的 unpack_message：空标题也带一个零，资源号不占尾巴。
+    #[test]
+    fn creation_names_follow_the_struct() {
+        use base_nt::window::{CreateStruct, CREATE_STRUCT_SIZE};
+        let cs = CreateStruct { name: 17, class: 23, ..Default::default() };
+        assert_eq!(pack_create_struct(&cs, None, None), cs.to_bytes());
+        let bytes = pack_create_struct(&cs, Some(&[]), Some(&[0x4e2d, 0x6587]));
+        let marked = CreateStruct { name: 0xffff_ffff, class: 0xffff_ffff, ..cs };
+        assert_eq!(CreateStruct::from_bytes(&bytes), Some(marked));
+        assert_eq!(bytes[CREATE_STRUCT_SIZE..], [0, 0, 0x2d, 0x4e, 0x87, 0x65, 0, 0]);
+    }
 
     #[test]
     fn fingerprint_looks_at_numbers_and_names_not_order() {
@@ -808,9 +862,11 @@ mod tests {
 
     #[test]
     fn two_param_names_follow_the_header() {
+        assert_eq!(two_param(TWO_PARAM_IME_RECT), Some("SetIMECompositionRect"));
         assert_eq!(two_param(TWO_PARAM_ADJUST_WINDOW_RECT), Some("AdjustWindowRect"));
         assert_eq!(two_param(0), Some("GetDialogProc"));
         assert_eq!(two_param(TWO_PARAM_ALLOC_WIN_PROC), Some("AllocWinProc"));
         assert_eq!(two_param(10), None);
+        assert_eq!(two_param(0x133e), None);
     }
 }

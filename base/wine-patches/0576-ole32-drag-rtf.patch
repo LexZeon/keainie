@@ -1,0 +1,17 @@
+From: Keainie contributors
+Subject: [PATCH] ole32: 拖出文字时也取富文本
+
+微软 Rich Edit 的 CF_RTF、RegisterClipboardFormatW 和 IDataObject::GetData。
+沿用 0078 的源线程和 TYMED_HGLOBAL，仍然优先拿文件。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -2272,6 +2272,7 @@
+         host_drag_offer( obj, RegisterClipboardFormatW( L"PNG" ));
+         if (!host_drag_offer( obj, CF_DIBV5 )) host_drag_offer( obj, CF_DIB );
+         host_drag_offer( obj, CF_UNICODETEXT );
++        host_drag_offer( obj, RegisterClipboardFormatW( L"Rich Text Format" ));
+         host_drag_offer( obj, RegisterClipboardFormatW( L"HTML Format" ));
+     }
+     if (!host_drag_request( 3, 0, NULL, 0 )) return FALSE;

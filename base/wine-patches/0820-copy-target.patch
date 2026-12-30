@@ -1,0 +1,89 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 CreateFileW、FILE_ID_INFO、SetEndOfFile，真机 FileByHandle/ex_id。
+接 0792。写打开前若换了另一份稿，保留两份。见 docs/research/copy-target.md（B141⑩）。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -733,16 +733,19 @@
+ static HANDLE open_copy_target( const WCHAR *dest, HANDLE source, DWORD flags, DWORD share, DWORD attrs,
+                                 volatile BOOL *cancel )
+ {
++    FILE_ID_INFORMATION from, target, actual;
+     FILE_BASIC_INFO info;
+     DWORD error, type;
+-    HANDLE out;
+-    BOOL same;
++    HANDLE seen, out;
+
+     if (flags & COPY_FILE_FAIL_IF_EXISTS)
+         return CreateFileW( dest, GENERIC_WRITE, share, NULL, CREATE_NEW, attrs, source );
+
+-    out = CreateFileW( dest, GENERIC_WRITE, share, NULL, OPEN_EXISTING, attrs, source );
+-    if (out == INVALID_HANDLE_VALUE)
++    /* 微软 FILE_ID_INFO、真机 FileByHandle/ex_id（ADR 0294）。先留住第一次看到的目标，
++     * 防止文件号复用。写打开前换进的另一份稿也不能清空。 */
++    seen = CreateFileW( dest, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                        NULL, OPEN_EXISTING, 0, NULL );
++    if (seen == INVALID_HANDLE_VALUE)
+     {
+         if (GetLastError() != ERROR_FILE_NOT_FOUND) return INVALID_HANDLE_VALUE;
+         if (cancel && *cancel)
+@@ -753,11 +756,17 @@
+         return CreateFileW( dest, GENERIC_WRITE, share, NULL, CREATE_NEW, attrs, source );
+     }
+
++    out = CreateFileW( dest, GENERIC_WRITE, share, NULL, OPEN_EXISTING, attrs, source );
++    if (out == INVALID_HANDLE_VALUE) goto failed;
++
+     /* 微软 GetFileType。字符设备和管道没有磁盘文件的末尾。 */
+     type = GetFileType( out );
+-    if (type == FILE_TYPE_CHAR || type == FILE_TYPE_PIPE) return out;
+-    if (type == FILE_TYPE_UNKNOWN || !query_same_file( source, out, &same )) goto failed;
+-    if (same)
++    if (type == FILE_TYPE_CHAR || type == FILE_TYPE_PIPE) goto ready;
++    if (type == FILE_TYPE_UNKNOWN ||
++        !GetFileInformationByHandleEx( source, FileIdInfo, &from, sizeof(from) ) ||
++        !GetFileInformationByHandleEx( seen, FileIdInfo, &target, sizeof(target) ) ||
++        !GetFileInformationByHandleEx( out, FileIdInfo, &actual, sizeof(actual) )) goto failed;
++    if (!memcmp( &from, &actual, sizeof(actual) ) || memcmp( &target, &actual, sizeof(actual) ))
+     {
+         SetLastError( ERROR_SHARING_VIOLATION );
+         goto failed;
+@@ -773,13 +782,18 @@
+     }
+     /* 微软 CopyFileExW 的 pbCancel。核对期间取消，还没有写入的旧稿不能随残稿删。 */
+     if (cancel && *cancel) SetLastError( ERROR_REQUEST_ABORTED );
+-    else if (SetEndOfFile( out )) return out;
++    else if (SetEndOfFile( out )) goto ready;
+
+ failed:
+     error = GetLastError();
+-    CloseHandle( out );
++    if (out != INVALID_HANDLE_VALUE) CloseHandle( out );
++    CloseHandle( seen );
+     SetLastError( error );
+     return INVALID_HANDLE_VALUE;
++
++ready:
++    CloseHandle( seen );
++    return out;
+ }
+
+ /* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
+@@ -853,13 +867,11 @@
+     if (progress || cancel || copy2) share |= FILE_SHARE_DELETE;
+     if ((h2 = open_copy_target( dest, h1, flags, share, info.FileAttributes, cancel )) == INVALID_HANDLE_VALUE)
+     {
+-        if (GetLastError() == ERROR_REQUEST_ABORTED && cancel && *cancel)
+-        {
+-            error = ERROR_REQUEST_ABORTED;
+-            goto close_source;
+-        }
++        error = GetLastError();
++        if (error == ERROR_REQUEST_ABORTED && cancel && *cancel) goto close_source;
+         WARN("Unable to open dest %s\n", debugstr_w(dest));
++        SetLastError( error );
+         goto prepare_failed;
+     }
+
+     if (copy2)

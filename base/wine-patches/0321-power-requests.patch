@@ -1,0 +1,83 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase、kernel32、wow64: 程序说「别睡」，Mac 就不睡
+
+PowerCreateRequest、PowerSetRequest、PowerClearRequest 交给底座，照 Windows 计数；关掉句柄就撤。
+真答案见 tools/nt-answers/feel.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1830,3 +1830,6 @@
+ @ stdcall lstrlenW(wstr) KERNELBASE_lstrlenW
+ # @ stub time
+ # @ stub wprintf
++@ stdcall PowerCreateRequest(ptr) KeainiePowerCreateRequest
++@ stdcall PowerSetRequest(long long) KeainiePowerSetRequest
++@ stdcall PowerClearRequest(long long) KeainiePowerClearRequest
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -1882,3 +1882,37 @@
+ 
+     return RtlBarrier( barrier, flags & SYNCHRONIZATION_BARRIER_FLAGS_NO_DELETE ? 0 : 0x10000 );
+ }
++
++/* Keainie，微软 PowerCreateRequest、PowerSetRequest、PowerClearRequest。请求对象留在底座，正常 CloseHandle。
++ * 不读取原因里的用户文字。自定的 NtPowerInformation 编号只在底座用。 */
++static BOOL keainie_request(DWORD op, HANDLE handle, DWORD kind, DWORD *result)
++{
++    DWORD args[] = {op, HandleToUlong(handle), kind};
++    NTSTATUS status = NtPowerInformation(0x4b505752, args, sizeof(args), result, result ? sizeof(*result) : 0);
++    if (status) SetLastError(RtlNtStatusToDosError(status));
++    return !status;
++}
++
++/* 微软 REASON_CONTEXT。只读公共的前两个 DWORD，简单和详细原因的后半段都不留。 */
++struct keainie_reason { DWORD Version, Flags; };
++HANDLE WINAPI KeainiePowerCreateRequest(struct keainie_reason *reason)
++{
++    DWORD h;
++    /* 真 Windows 收空的原因（tools/nt-answers/feel.c） */
++    if (reason && (reason->Version != 0 || (reason->Flags != 1 && reason->Flags != 2)))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return INVALID_HANDLE_VALUE;
++    }
++    return keainie_request(0,NULL,0,&h) ? UlongToHandle(h) : INVALID_HANDLE_VALUE;
++}
++
++BOOL WINAPI KeainiePowerSetRequest(HANDLE handle, DWORD kind)
++{
++    return keainie_request(1,handle,kind,NULL);
++}
++
++BOOL WINAPI KeainiePowerClearRequest(HANDLE handle, DWORD kind)
++{
++    return keainie_request(2,handle,kind,NULL);
++}
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1175,9 +1175,9 @@
+ @ stdcall -import PeekNamedPipe(long ptr long ptr ptr ptr)
+ @ stdcall -import PostQueuedCompletionStatus(long long ptr ptr)
+ @ stdcall -import PackageIdFromFullName(wstr long ptr ptr)
+-@ stdcall PowerClearRequest(long long)
+-@ stdcall PowerCreateRequest(ptr)
+-@ stdcall PowerSetRequest(long long)
++@ stdcall PowerClearRequest(long long) kernelbase.PowerClearRequest
++@ stdcall PowerCreateRequest(ptr) kernelbase.PowerCreateRequest
++@ stdcall PowerSetRequest(long long) kernelbase.PowerSetRequest
+ @ stdcall -import PrefetchVirtualMemory(ptr ptr ptr long)
+ @ stdcall PrepareTape(ptr long long)
+ @ stub PrivCopyFileExW
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -239,6 +239,9 @@
+     void *out_buf = get_ptr( &args );
+     ULONG out_len = get_ulong( &args );
+ 
++    /* Keainie: PowerCreateRequest 那三个，见 kernelbase/sync.c，全是 32 位的数 */
++    if (level == 0x4b505752) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
++
+     switch (level)
+     {
+     case SystemPowerCapabilities:   /* SYSTEM_POWER_CAPABILITIES */

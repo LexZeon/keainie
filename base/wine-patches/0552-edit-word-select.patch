@@ -1,0 +1,210 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：编辑框在断词回调中销毁后停止选词
+
+据微软 EM_SETWORDBREAKPROC、EditWordBreakProc 和 WM_NCDESTROY，
+窗口销毁后不再问原窗口的断词函数。把窗口是否仍在和断词答复分开，
+双击、按词移动和折行都先检查前者。见 tools/nt-answers/edit/wordselect.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -389,10 +389,13 @@
+  *		the string under examination (we can decide this for ourselves).
+  *
+  */
+-static INT EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action)
++/* 微软 EM_SETWORDBREAKPROC、WM_NCDESTROY：断词过程属于原控件。
++ * 回调里销毁了它，先收好临时行表，再通知调用方停止。词界 0 也是有效答复。 */
++static BOOL EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action, INT *result)
+ {
+ 	INT ret, len = get_text_length(es);
+ 	struct lines_shown shown;
++	BOOL alive = TRUE;
+ 
+ 	/* The one asked before may have changed the text */
+ 	start = min(start, len);
+@@ -431,13 +434,14 @@
+ 		HeapFree(GetProcessHeap(), 0, textA);
+ 		TRACE_(relay)("\1Ret wordbreakA %p retval=%d\n", es->word_break_proc, ret );
+ 	    }
+-	    EDIT_ComeBack(es);
++	    alive = EDIT_ComeBack(es);
+ 	    EDIT_HideLines(es, &shown);
+         }
+ 	else
+             ret = EDIT_WordBreakProc(es, es->text, index+start, count+start, action) - start;
+ 
+-	return ret;
++	if (alive) *result = ret;
++	return alive;
+ }
+ 
+ static inline void EDIT_InvalidateUniscribeData_linedef(LINEDEF *line_def)
+@@ -607,20 +611,24 @@
+     {
+         /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
+          * the character before it one, and if neither is, where does the word start. */
+-        INT count = get_text_length(es), word;
++        INT count = get_text_length(es), delimiter, word;
+         UINT made = es->lines_made;
+ 
+         /* edit/nestedanywhere：回调中可能重排行表或销毁控件。
+          * 每次回来都先看行表是否仍是这一份，避免接着拿旧位置问新文本。 */
+-        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
+-            es->lines_made == made &&
+-            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER) &&
+-            es->lines_made == made)
++        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER, &delimiter) ||
++            es->lines_made != made) return fit;
++        if (!delimiter)
+         {
+-            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
++            if (!EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER, &delimiter) ||
++                es->lines_made != made) return fit;
++        }
++        if (!delimiter)
++        {
++            if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT, &word) ||
++                es->lines_made != made) return fit;
+             if (word > start) at = min(word - start, all);
+         }
+-        if (es->lines_made != made) return fit; /* the procedure changed the text, see EDIT_BuildLineDefs_ML */
+         text = es->text + start;
+     }
+     else if (es->style & ES_PASSWORD) ; /* there are no words in what is shown */
+@@ -2271,7 +2279,8 @@
+ 			e = li + EDIT_EM_LineLength(es, li);
+ 		}
+ 	} else {
+-		e = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT);
++		if (!EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT, &e)) return;
++		e += li;
+ 	}
+ 	if (!extend)
+ 		s = e;
+@@ -2300,8 +2309,8 @@
+ 		if ((es->style & ES_MULTILINE) && (l != es->line_count - 1))
+ 			e = EDIT_EM_LineIndex(es, l + 1);
+ 	} else {
+-		e = li + EDIT_CallWordBreakProc(es,
+-				li, e - li + 1, ll, WB_RIGHT);
++		if (!EDIT_CallWordBreakProc(es, li, e - li + 1, ll, WB_RIGHT, &e)) return;
++		e += li;
+ 	}
+ 	if (!extend)
+ 		s = e;
+@@ -4120,9 +4129,10 @@
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+ 	ll = EDIT_EM_LineLength(es, e);
+-	s = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT);
+-	e = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_RIGHT);
+-	EDIT_EM_SetSel(es, s, e, FALSE);
++	/* edit/wordselect：内层双击也能销毁外层正在问的编辑框。 */
++	if (!EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT, &s) ||
++	    !EDIT_CallWordBreakProc(es, li, e - li, ll, WB_RIGHT, &e)) return 0;
++	EDIT_EM_SetSel(es, li + s, li + e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ 	return 0;
+ }
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -360,10 +360,13 @@
+  *		the string under examination (we can decide this for ourselves).
+  *
+  */
+-static INT EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action)
++/* 微软 EM_SETWORDBREAKPROC、WM_NCDESTROY：断词过程属于原控件。
++ * 回调里销毁了它，先收好临时行表，再通知调用方停止。词界 0 也是有效答复。 */
++static BOOL EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action, INT *result)
+ {
+     INT ret, len = get_text_length(es);
+     struct lines_shown shown;
++    BOOL alive = TRUE;
+ 
+     /* The one asked before may have changed the text */
+     start = min(start, len);
+@@ -374,13 +377,14 @@
+     {
+         EDIT_ShowLines(es, &shown);
+         ret = es->word_break_proc(es->text + start, index, count, action);
+-        EDIT_ComeBack(es);
++        alive = EDIT_ComeBack(es);
+         EDIT_HideLines(es, &shown);
+     }
+     else
+         ret = EDIT_WordBreakProc(es, es->text, index + start, count + start, action) - start;
+ 
+-    return ret;
++    if (alive) *result = ret;
++    return alive;
+ }
+ 
+ static inline void EDIT_InvalidateUniscribeData_linedef(LINEDEF *line_def)
+@@ -549,20 +553,24 @@
+     {
+         /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
+          * the character before it one, and if neither is, where does the word start. */
+-        INT count = get_text_length(es), word;
++        INT count = get_text_length(es), delimiter, word;
+         UINT made = es->lines_made;
+ 
+         /* edit/nestedanywhere：回调中可能重排行表或销毁控件。
+          * 每次回来都先看行表是否仍是这一份，避免接着拿旧位置问新文本。 */
+-        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
+-            es->lines_made == made &&
+-            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER) &&
+-            es->lines_made == made)
++        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER, &delimiter) ||
++            es->lines_made != made) return fit;
++        if (!delimiter)
+         {
+-            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
++            if (!EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER, &delimiter) ||
++                es->lines_made != made) return fit;
++        }
++        if (!delimiter)
++        {
++            if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT, &word) ||
++                es->lines_made != made) return fit;
+             if (word > start) at = min(word - start, all);
+         }
+-        if (es->lines_made != made) return fit; /* the procedure changed the text, see EDIT_BuildLineDefs_ML */
+         text = es->text + start;
+     }
+     else if (fit > 1 && text[fit - 1] == '\r' && !EDIT_IsBlank(text[fit])) at = fit - 1;
+@@ -2134,7 +2142,8 @@
+ 			e = li + EDIT_EM_LineLength(es, li);
+ 		}
+ 	} else {
+-		e = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT);
++		if (!EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT, &e)) return;
++		e += li;
+ 	}
+ 	if (!extend)
+ 		s = e;
+@@ -2163,8 +2172,8 @@
+ 		if ((es->style & ES_MULTILINE) && (l != es->line_count - 1))
+ 			e = EDIT_EM_LineIndex(es, l + 1);
+ 	} else {
+-		e = li + EDIT_CallWordBreakProc(es,
+-				li, e - li + 1, ll, WB_RIGHT);
++		if (!EDIT_CallWordBreakProc(es, li, e - li + 1, ll, WB_RIGHT, &e)) return;
++		e += li;
+ 	}
+ 	if (!extend)
+ 		s = e;
+@@ -3844,9 +3853,10 @@
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+ 	ll = EDIT_EM_LineLength(es, e);
+-	s = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT);
+-	e = li + EDIT_CallWordBreakProc(es, li, e - li, ll, WB_RIGHT);
+-	EDIT_EM_SetSel(es, s, e, FALSE);
++	/* edit/wordselect：内层双击也能销毁外层正在问的编辑框。 */
++	if (!EDIT_CallWordBreakProc(es, li, e - li, ll, WB_LEFT, &s) ||
++	    !EDIT_CallWordBreakProc(es, li, e - li, ll, WB_RIGHT, &e)) return 0;
++	EDIT_EM_SetSel(es, li + s, li + e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ 	return 0;
+ }

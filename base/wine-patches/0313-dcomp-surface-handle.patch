@@ -1,0 +1,214 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：按同进程表面句柄给两套合成接口取交换链
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -26,3 +26,4 @@
+ @ stub DwmpEnableDDASupport
+ @ stub SerializeEffectDescription
+ @ stdcall __wine_dcomp_present(ptr)
++@ stdcall __wine_dcomp_bind(ptr ptr)
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -300,7 +300,7 @@
+ static HRESULT WINAPI p##_target(T *i, HWND hwnd, BOOL top, IDCompositionTarget **out) \
+ { return make_target(from_##p(i),hwnd,top,out); } \
+ static HRESULT WINAPI p##_handle(T *i, HANDLE h, IUnknown **out) \
+-{ if (out) *out = NULL; MISSING(CreateSurfaceFromHandle); } \
++{ return external_content(from_##p(i),h,FALSE,out); } \
+ static HRESULT WINAPI p##_window(T *i, HWND h, IUnknown **out) \
+ { if (out) *out = NULL; MISSING(CreateSurfaceFromHwnd); }
+ 
+@@ -428,8 +428,87 @@
+     scene_unlock();
+ }
+ 
++/* Learn：DCompositionCreateSurfaceHandle、CreateSurfaceFromHandle。handle 和
++ * wincomp 的 surface 先建链再取内容。只接同进程，句柄可重复和关闭，映射里只放编号。
++ * 不按句柄的数值认关联，不把程序能改写的内存当成指针。 */
++struct binding
++{
++    GUID id;
++    IDXGISwapChain1 *chain;
++    struct node *node;
++    struct binding *next;
++};
++static struct binding *bindings;
++
+ HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *attrs, HANDLE *out)
+ {
+-    if (out) *out = NULL;
+-    MISSING(DCompositionCreateSurfaceHandle);
+-}
++    GUID *id;
++    HANDLE h;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (access != COMPOSITIONOBJECT_ALL_ACCESS) MISSING(SurfaceAccess);
++    h = CreateFileMappingW(INVALID_HANDLE_VALUE,attrs,PAGE_READWRITE,0,sizeof(GUID),NULL);
++    if (!h) return HRESULT_FROM_WIN32(GetLastError());
++    if ((id = MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(*id))))
++    {
++        hr = CoCreateGuid(id);
++        UnmapViewOfFile(id);
++    }
++    else hr = HRESULT_FROM_WIN32(GetLastError());
++    if (SUCCEEDED(hr)) *out = h;
++    else CloseHandle(h);
++    return hr;
++}
++
++static BOOL surface_id(HANDLE h, GUID *id)
++{
++    void *p;
++    if (!h || !(p = MapViewOfFile(h,FILE_MAP_READ,0,0,sizeof(*id)))) return FALSE;
++    memcpy(id,p,sizeof(*id));
++    UnmapViewOfFile(p);
++    return TRUE;
++}
++
++/* DXMT 0013：绑定期间留一份内部引用，交换链最后一次公开 Release 时解绑。
++ * 先取私有引用再入锁，已经挂在视觉上的节点另留一份。 */
++HRESULT WINAPI __wine_dcomp_bind(HANDLE h, IDXGISwapChain1 *chain)
++{
++    struct binding **p, *b;
++    HRESULT hr;
++    if (!chain) return E_INVALIDARG;
++    if (!h)
++    {
++        scene_lock();
++        for (p = &bindings; *p && (*p)->chain != chain; p = &(*p)->next) {}
++        if ((b = *p)) { *p = b->next; node_drop(b->node); }
++        scene_unlock();
++        free(b);
++        return S_OK;
++    }
++    if (!(b = calloc(1,sizeof(*b)))) return E_OUTOFMEMORY;
++    if (!surface_id(h,&b->id)) { free(b); return E_INVALIDARG; }
++    if (FAILED(hr = swap_node((IUnknown *)chain,&b->node))) { free(b); return hr; }
++    b->chain = chain;
++    scene_lock();
++    for (p = &bindings; *p && !IsEqualGUID(&(*p)->id,&b->id); p = &(*p)->next) {}
++    if (*p) { node_drop(b->node); hr = E_INVALIDARG; }
++    else *p = b;
++    scene_unlock();
++    if (FAILED(hr)) free(b);
++    return hr;
++}
++
++HRESULT handle_node(HANDLE h, struct node **out)
++{
++    struct binding *b;
++    GUID id;
++    *out = NULL;
++    if (!surface_id(h,&id)) return E_INVALIDARG;
++    scene_lock();
++    for (b = bindings; b && !IsEqualGUID(&b->id,&id); b = b->next) {}
++    if (b) node_set(out,b->node);
++    scene_unlock();
++    if (!*out) MISSING(UnboundSurface);
++    return S_OK;
++}
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -80,6 +80,8 @@
+                      DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out);
+ HRESULT make_factory(struct device *device, IUnknown *gpu, IDCompositionSurfaceFactory **out);
+ HRESULT wait_for_serial(struct device *d, UINT64 serial);
++HRESULT handle_node(HANDLE h, struct node **out);
++HRESULT external_content(struct device *d, HANDLE h, BOOL window, IUnknown **out);
+ HRESULT swap_node(IUnknown *value, struct node **out);
+ HRESULT get_gpu(IUnknown *source, ID3D11Device **out);
+ HRESULT make_drawing(struct device *d, UINT w, UINT h, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha,
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -55,6 +55,7 @@
+     /* DXMT 0012。私有引用的寿命覆盖所有快照，不能在树锁里取还。 */
+     static const GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
+     IUnknown *keep = NULL;
++    HRESULT hr;
+     IDXGISwapChain1 *sc;
+     DXGI_SWAP_CHAIN_DESC1 desc;
+     if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
+@@ -70,12 +71,44 @@
+         return E_OUTOFMEMORY;
+     }
+     *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL};
+-    if (IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep) == S_OK && keep)
++    /* DXMT 0012 和 0013：私有引用分配失败时不能改用公开引用。
++     * 否则最后一次公开 Release 依赖解绑，解绑又依赖最后一次 Release。 */
++    hr = IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep);
++    if (hr == E_OUTOFMEMORY)
++    {
++        scene_lock();
++        node_drop(n);
++        scene_unlock();
++        return hr;
++    }
++    if (hr == S_OK && keep)
+     {
+         n->image->lease = keep;
+         IDXGISwapChain1_Release(sc);
+     }
+     *out = n;
++    return S_OK;
++}
++
++/* dcomp 的 handle、hwnd：内容只答 IUnknown，SetContent 前后公开引用数不变。 */
++OBJECT_METHODS(external,IUnknown)
++static const IUnknownVtbl external_table = {METHODS(external)};
++
++HRESULT external_content(struct device *d, HANDLE h, BOOL window, IUnknown **out)
++{
++    struct object *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = calloc(1,sizeof(*o)))) return E_OUTOFMEMORY;
++    hr = handle_node(h,&o->node);
++    if (FAILED(hr)) { free(o); return hr; }
++    o->vtbl = &external_table;
++    o->refs = 1;
++    o->iid = &IID_IUnknown;
++    o->device = d;
++    IDCompositionDevice_AddRef(&d->first);
++    *out = (IUnknown *)o;
+     return S_OK;
+ }
+ 
+@@ -84,6 +117,12 @@
+     struct object *s = as_surface(o->device, value);
+     struct node *n = s ? s->node : NULL;
+     HRESULT hr;
++    if (value && value->lpVtbl == &external_table)
++    {
++        s = (struct object *)value;
++        if (s->device != o->device) return E_INVALIDARG;
++        n = s->node;
++    }
+     if (!s && value && FAILED(hr = swap_node(value,&n))) return hr;
+     scene_lock();
+     node_set(&o->node->content,n);
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -1097,7 +1097,16 @@
+ 
+ UNKNOWN(interop,ICompositorInterop)
+ static HRESULT WINAPI from_handle(ICompositorInterop *i, HANDLE h, ICompositionSurface **out)
+-{ if (out) *out = NULL; MISSING(CreateCompositionSurfaceForHandle); }
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionSurface"))) return E_OUTOFMEMORY;
++    if (FAILED(hr = handle_node(h,&o->node))) { drop(o); return hr; }
++    EXPOSE(o,ICompositionSurface,surface);
++    return finish(o,(void **)out);
++}
+ static HRESULT WINAPI from_swap(ICompositorInterop *i, IUnknown *v, ICompositionSurface **out)
+ {
+     struct rt *o;

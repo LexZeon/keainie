@@ -10,12 +10,12 @@
 //!   主人走了，没给的就没了，和真 Windows 一样（`clip_owing`、`clip_child_late`）。
 //! - 同一时刻只有一个程序打开着：共用表文件上的一个字节的锁（[`crate::shared::Shared::open_clipboard`]）。
 //!
-//! 两把锁：[`State::board`] 只在查、改时拿，拿着时不等主线程、不调窗口过程；[`State::publishing`] 一次只有一条线程往 Mac 上放。
-//! 主线程上做的事（放好了记回数、Mac 来要）只拿前一把。
+//! [`State::board`] 只在查、改时拿，拿着时不等主线程、不调窗口过程。重入时记下还要再放一次。
+//! 主线程放好了只记回数。Mac 来要时由工作线程问主人。
 
 pub(crate) mod paste;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ use base_nt::clipboard::{WM_DRAWCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT}
 use base_nt::letter::Letter;
 use base_nt::window::DESKTOP;
 
+use super::file_drop::windows_can_open;
 use super::*;
 use crate::cocoa::pasteboard::{self, Offer, Word};
 
@@ -56,14 +57,15 @@ const ERROR_NOACCESS: u32 = 998;
 
 /// 注册的格式里，Mac 上也有对应的几种（文档「HTML Clipboard Format」；RTF 是 RICHEDIT.H 的 CF_RTF；PNG 是各家程序通用的叫法）
 const HTML_FORMAT: &str = "HTML Format";
-const RTF_FORMAT: &str = "Rich Text Format";
+pub(super) const RTF_FORMAT: &str = "Rich Text Format";
 const PNG_FORMAT: &str = "PNG";
 
 /// 这个进程的剪贴板
 #[derive(Default)]
 pub(super) struct State {
     board: Mutex<Board>,
-    publishing: Mutex<()>,
+    publishing: std::sync::atomic::AtomicU8,
+    published: std::sync::atomic::AtomicI64,
 }
 
 #[derive(Default)]
@@ -132,7 +134,13 @@ impl Board {
 
 impl State {
     fn board(&self) -> MutexGuard<'_, Board> {
-        self.board.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut board = self.board.lock().unwrap_or_else(PoisonError::into_inner);
+        // NSPasteboard.changeCount：写完先记编号，接着谁先拿锁谁负责合进来。
+        let count = self.published.swap(0, Ordering::Acquire);
+        if count != 0 {
+            board.seen.is_ours(count);
+        }
+        board
     }
 }
 
@@ -147,6 +155,7 @@ enum ReadAs {
     Html,
     Rtf,
     Png,
+    TiffAsPng,
     /// 一张图，换成 CF_DIB、CF_DIBV5
     Dib(String),
     DibV5(String),
@@ -224,6 +233,11 @@ fn formats_of(kinds: &[String]) -> (Vec<(Format, ReadAs)>, By) {
             }
         }
     }
+    // Apple NSPasteboardTypeTIFF、微软 RegisterClipboardFormatW。和拖图时一样提供
+    // 注册的 PNG 格式。排在原生格式后面，有原图即沿用，不让 TIFF 抢先。
+    if kinds.iter().any(|k| k == pasteboard::TIFF) && !kinds.iter().any(|k| k == pasteboard::PNG) {
+        out.push((Format::name(PNG_FORMAT), ReadAs::TiffAsPng));
+    }
     (out, By::Mac)
 }
 
@@ -243,17 +257,12 @@ fn raw_offers(entries: &[Entry], name: impl Fn(u32) -> String) -> Vec<Offer> {
 }
 
 /// `C:\a\b` 这样的完整路径拆开；不是文件的路径、名字不合规矩的答 None
-fn dos_path(path: impl IntoIterator<Item = u16>) -> Option<base_nt::dos::FilePath> {
+pub(super) fn dos_path(path: impl IntoIterator<Item = u16>) -> Option<base_nt::dos::FilePath> {
     let text = r"\??\".encode_utf16().chain(path).collect();
     match base_nt::dos::parse(&Name { root: 0, text: Some(text), flags: 0 }) {
         Ok(base_nt::dos::Target::File(path)) => Some(path),
         _ => None,
     }
-}
-
-/// Mac 上的文件名里有 `?`、`:` 这些的（访达里写 `/`，存的是 `:`），Windows 的程序怎么也打不开
-pub(super) fn windows_can_open(path: &str) -> bool {
-    path.get(2..).is_some_and(|rest| !rest.contains(':')) && dos_path(path.encode_utf16()).is_some()
 }
 
 /// 起来时给一次：Mac 的程序来要、隔一会儿看一眼，都找这个进程的剪贴板
@@ -267,9 +276,11 @@ where
     let weak = Arc::downgrade(calls);
     pasteboard::set_provide(Box::new(move |kind| weak.upgrade()?.provide(kind)));
     let weak = Arc::downgrade(calls);
+    let _ = WATCHED.set(Box::new(move || weak.upgrade().is_some_and(|calls| calls.clipboard_is_watched())));
+    let weak = Arc::downgrade(calls);
     let _ = LOOK.set(Box::new(move || {
         if let Some(calls) = weak.upgrade().filter(|calls| calls.clipboard_is_watched()) {
-            // 先问 Mac 再拿锁：放完的那一刻 Mac 的主线程也要拿这把锁（[`Calls::publish`]），拿着锁等它就都不动了
+            // 先问 Mac 再拿锁。主线程在兑现内容时，可能正在等工作线程读板。
             let count = pasteboard::change_count();
             if calls.clipboard.board().seen.count != count {
                 std::thread::sleep(LET_THEM_FINISH);
@@ -293,34 +304,45 @@ where
 }
 
 type Job = Box<dyn Fn() + Send + Sync>;
+static WATCHED: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
 static LOOK: OnceLock<Job> = OnceLock::new();
 static EMPTIED: OnceLock<Job> = OnceLock::new();
 static GIVE_FILES: OnceLock<Job> = OnceLock::new();
 
-/// 头一回有窗口要盯着剪贴板、当了主人时开一条线程，以后一直在：听着别的底座程序说的，隔一会儿看一眼 Mac 的剪贴板。
-/// 回来时已经听着了
+/// 微软 RemoveClipboardFormatListener、真 Windows Window/clip_viewer_chain、clip_owing。
+/// 没有听者、查看链和主人就不用看 Mac。留着通知的 fd，下一回登记先叫醒，不能漏掉别的进程清空。
+/// park 前已经 unpark 也会留下凭据。查板和等通知时都不拿初始化的锁。
 fn keep_looking() {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    let (Some(look), Some(emptied)) = (LOOK.get(), EMPTIED.get()) else { return };
-    if STARTED.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let ears = pasteboard::Ears::new();
-    let started = std::thread::Builder::new().name("keainie-clipboard".into()).spawn(move || loop {
-        let heard = match &ears {
-            Some(ears) => ears.wait(LOOK_EVERY),
-            None => {
-                std::thread::sleep(LOOK_EVERY);
+    static WATCHER: OnceLock<Option<std::thread::Thread>> = OnceLock::new();
+    let (Some(watched), Some(look), Some(emptied)) = (WATCHED.get(), LOOK.get(), EMPTIED.get()) else { return };
+    let thread = WATCHER.get_or_init(|| {
+        let ears = pasteboard::Ears::new();
+        let started = std::thread::Builder::new().name("keainie-clipboard".into()).spawn(move || loop {
+            while !watched() {
+                std::thread::park();
+            }
+            let heard = match &ears {
+                Some(ears) => ears.wait(LOOK_EVERY),
+                None => {
+                    std::thread::sleep(LOOK_EVERY);
+                    None
+                }
+            };
+            match heard {
+                Some(Word::Emptied) => emptied(),
+                _ => look(),
+            }
+        });
+        match started {
+            Ok(handle) => Some(handle.thread().clone()),
+            Err(error) => {
+                diagnostic!("底座：看着剪贴板的线程开不了，别的程序复制了东西，盯着剪贴板的窗口收不到通知：{error}");
                 None
             }
-        };
-        match heard {
-            Some(Word::Emptied) => emptied(),
-            _ => look(),
         }
     });
-    if let Err(error) = started {
-        eprintln!("底座：看着剪贴板的线程开不了，别的程序复制了东西，盯着剪贴板的窗口收不到通知：{error}");
+    if let Some(thread) = thread {
+        thread.unpark();
     }
 }
 
@@ -418,6 +440,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(u32::from(atom))
             }
         }
+    }
+
+    /// RegisterClipboardFormatW 的号和剪贴板、OLE 共用同一张表。
+    pub(super) fn named_format(&self, name: &str) -> Option<u32> {
+        self.format_number(Format::name(name))
     }
 
     /// 一种格式在 Mac 的剪贴板上叫什么
@@ -520,6 +547,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `thread` 开着的关上：改过的放到 Mac 上，再告诉盯着的
     fn finish_clipboard(&self, thread: u64) -> Result<(), u32> {
         let changed = self.clipboard.board().rules.close(thread, Self::clipboard_language())?;
+        self.after_clipboard_close(changed);
+        Ok(())
+    }
+
+    /// 关上和销毁窗口共用收尾，放开表锁以后再发布和通知。
+    fn after_clipboard_close(&self, changed: bool) {
         if changed {
             self.publish();
         }
@@ -528,7 +561,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pasteboard::say(Word::Changed);
             self.clipboard_changed();
         }
-        Ok(())
     }
 
     /// 放好了，别的程序可以打开了；这个进程别的线程已经又打开了的，由它关的时候放开
@@ -606,17 +638,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserEmptyClipboard()`（文档「EmptyClipboard」）：原来的主人先收 WM_DESTROYCLIPBOARD，自己清空自己的也收
     pub(super) fn empty_clipboard(&self, _: &Arguments) -> Status {
         let me = Self::thread_id();
-        let owner = {
-            let board = self.clipboard.board();
-            board.rules.check_open(me).map(|()| board.rules.owner())
-        };
-        let done = owner.and_then(|owner| {
+        let pending = self.clipboard.board().rules.begin_empty(me);
+        let done = pending.and_then(|(owner, id)| {
             if owner != 0 {
                 self.send_within(owner, WM_DESTROYCLIPBOARD, 0, PATIENCE);
             } else {
                 self.tell_owner_elsewhere();
             }
-            self.clipboard.board().rules.empty(me)
+            self.clipboard.board().rules.finish_empty(me, id)
         });
         if self.clipboard.board().rules.owner() != 0 {
             keep_looking();
@@ -685,7 +714,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 程序内存里的一段；太长、读不到答 None
-    fn program_bytes(&self, at: u64, size: usize) -> Option<Arc<[u8]>> {
+    pub(super) fn program_bytes(&self, at: u64, size: usize) -> Option<Arc<[u8]>> {
         if size == 0 {
             return Some(Arc::from([]));
         }
@@ -782,7 +811,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 把剪贴板上的放到 Mac 的剪贴板上：放的几种原样，加上 Mac 的程序认的
     fn publish(&self) {
-        let _one = self.clipboard.publishing.lock().unwrap_or_else(PoisonError::into_inner);
+        // NSPasteboard 放数据时可以要求兑现，也可能连带让程序重写。跨回调不持锁。
+        // 0 空闲，1 正在放，2 放完后再读一次最新的内容。
+        let state = &self.clipboard.publishing;
+        if state.swap(2, Ordering::AcqRel) != 0 {
+            return;
+        }
+        loop {
+            state.swap(1, Ordering::AcqRel);
+            self.publish_once();
+            if state.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                break;
+            }
+        }
+    }
+
+    fn publish_once(&self) {
         // 没清空、往别的程序放的上面加：下面要整个重放，原来那几种先读过来
         let far: Vec<(u32, u32)> = {
             let board = self.clipboard.board();
@@ -815,7 +859,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let state = Arc::clone(&self.clipboard);
         pasteboard::write(offers, files, move |count| {
-            state.board().seen.is_ours(count);
+            state.published.store(count, Ordering::Release);
         });
     }
 
@@ -838,7 +882,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 换成 Mac 的一种；看不懂的答 None
-    fn for_mac(&self, kind: &str, format: u32, data: &[u8], entries: &[Entry]) -> Option<Vec<u8>> {
+    pub(super) fn for_mac(&self, kind: &str, format: u32, data: &[u8], entries: &[Entry]) -> Option<Vec<u8>> {
         let to_zero = |data: &[u8]| data.iter().position(|&b| b == 0).map_or(data.to_vec(), |end| data[..end].to_vec());
         match (kind, format) {
             (pasteboard::TEXT, CF_UNICODETEXT) => Some(convert::mac_text(data).into_bytes()),
@@ -850,10 +894,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.code_page(page).map(|page| convert::mac_lines(&page.decode(&to_zero(data))).into_bytes())
             }
             (pasteboard::HTML, _) => Some(convert::mac_html(data).into_bytes()),
-            (pasteboard::RTF, _) => Some(to_zero(data)),
+            (pasteboard::RTF, _) => convert::mac_rtf(data).map(<[u8]>::to_vec),
             (pasteboard::PNG, _) => Some(data.to_vec()),
             (pasteboard::TIFF, CF_BITMAP) => convert::from_bitmap(data).map(|picture| convert::to_tiff(&picture)),
-            (pasteboard::TIFF, _) => convert::from_dib(data).map(|picture| convert::to_tiff(&picture)),
+            (pasteboard::TIFF, _) => convert::dib_to_tiff(data),
             _ => None,
         }
     }
@@ -872,7 +916,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「DROPFILES」。Windows 原样格式仍留着，换成文件网址时和反方向一样整批交。
-    fn mac_paths(&self, data: &[u8]) -> Vec<PathBuf> {
+    pub(super) fn mac_paths(&self, data: &[u8]) -> Vec<PathBuf> {
         let names = match convert::from_drop(data) {
             Some(Dropped::Wide(names)) => names,
             Some(Dropped::Ansi(names)) => {
@@ -888,7 +932,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         names.into_iter().map(find).collect::<Option<_>>().unwrap_or_default()
     }
 
-    /// 别的程序来要说好要了才给的一种（Mac 的主线程上）：问主人的窗口，换成它要的
+    /// 别的程序来要说好要了才给的一种：工作线程问主人的窗口，换成它要的
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn provide(&self, kind: &str) -> Option<Vec<u8>> {
         let entries = self.clipboard.board().rules.entries().to_vec();
@@ -903,7 +947,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => self.source_of(kind, &entries)?.format,
         };
         let data = self.given(format, true, |owner| {
-            self.send_from_main(owner, WM_RENDERFORMAT, u64::from(format), MAC_PATIENCE, RENDER_PATIENCE)
+            self.send_for_pasteboard(owner, WM_RENDERFORMAT, u64::from(format), MAC_PATIENCE, RENDER_PATIENCE)
         })?;
         match raw {
             Some(_) => Some(data.to_vec()),
@@ -973,9 +1017,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口没了（[`Calls::forget_window`]）：它开着的关上，不再盯着，不再是主人
     pub(super) fn clipboard_window_gone(&self, hwnd: u32) {
         self.clipboard_owner_gone(hwnd);
-        let opened = self.clipboard.board().rules.window_gone(hwnd);
-        if let Some(thread) = opened {
-            let _ = self.finish_clipboard(thread);
+        let closed = {
+            let mut board = self.clipboard.board();
+            let closed = board.rules.window_gone(hwnd, Self::clipboard_language());
+            if closed == Some(true) {
+                board.show_owner();
+            }
+            closed
+        };
+        if let Some(changed) = closed {
+            self.after_clipboard_close(changed);
         }
     }
 
@@ -990,7 +1041,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 进程要走了：开着的替它关上，放的照样放到 Mac 上（`Window/clip_leave_*`）；说好要了才给、还没给的没了，不问主人
     /// （`clip_child_late`）。别的线程可能停在拿着锁的地方，拿不到就算了
     pub(super) fn clipboard_leave(&self) {
-        if self.clipboard.publishing.try_lock().is_err() {
+        if self.clipboard.publishing.load(Ordering::Acquire) != 0 {
             return;
         }
         let left = self.clipboard.board.try_lock().map(|mut board| board.rules.leave(Self::clipboard_language()));
@@ -1121,7 +1172,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if first == 0 {
             return Status(0);
         }
-        let answer = self.send_as(first, WM_CHANGECBCHAIN, window.into(), next.into(), false);
+        let answer = self.send(first, WM_CHANGECBCHAIN, window.into(), next.into());
         Status(answer.is_some_and(|answer| answer != 0).into())
     }
 
@@ -1231,6 +1282,10 @@ mod tests {
     #[test]
     fn only_paths_windows_can_open_are_files() {
         let good = windows_can_open;
+        assert!(good(r"d:\资料\"));
+        for path in [r"1:\a", r"C:a", r"C:\\a", r"C:\a\\", r"C:\a\..\b", r"C:\.\b", r"C:\a/b"] {
+            assert!(!good(path), "{path}");
+        }
         assert!(good(r"C:\图 1%.txt") && good(r"Z:\a\b") && good(r"C:\"));
         assert!(!good(r"C:\b#?.txt") && !good(r"Z:\a:b") && !good("") && !good("a.txt") && !good("NUL"));
     }
@@ -1278,5 +1333,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod matrix;
+#[cfg(any(test, feature = "named-board"))]
+pub(super) mod matrix;

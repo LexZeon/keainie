@@ -1,0 +1,26 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按图像坐标与源透明度做溶解混合
+
+依据：Learn「Blend effect」Dissolve、真 Windows d2ddraw/Blend/4。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -513,6 +513,17 @@
+             break;
+         case FX_Blend:
+             mode = fx_uint(e,0);
++            /* Learn「Blend effect」Dissolve：以图像坐标生成均匀阈值。d2ddraw/Blend/4
++             * 的每一点或保留底色，或取完全不透明的源色。文档未规定随机序列。
++             * 奇数乘法与异或移位在 32 位上可逆，取高 24 位，阈值严格小于 1。 */
++            if (mode == 4)
++            {
++                code = "uint2 xy=asuint(int2(floor(p)));"
++                       "uint h=xy.x*2654435761u+xy.y*2246822519u+1u;"
++                       "h=(h^(h>>16))*3266489917u;h=(h^(h>>13))*2654435761u;"
++                       "if(float(h>>8)<saturate(b.a)*16777216.0)a=float4(straight(b).rgb,1);";
++                break;
++            }
+             if (mode >= ARRAY_SIZE(fx_blend) || !fx_blend[mode]) return E_NOTIMPL;
+             sprintf(buf,"float3 x=straight(a).rgb,y=straight(b).rgb;"
+                     "float3 mixColor=%s;a=float4((1-b.a)*a.rgb+(1-a.a)*b.rgb+a.a*b.a*mixColor,a.a+b.a-a.a*b.a);",

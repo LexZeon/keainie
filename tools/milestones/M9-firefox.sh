@@ -36,6 +36,7 @@ case ${FIREFOX_TERMS:-} in
     *) echo "FIREFOX_TERMS 只认 agreed：我同意 Firefox 的使用条款和隐私声明"; exit 2 ;;
 esac
 good=0 all=0
+k=${KEAINIE_BASE_SCALE:-1} # 主屏几倍：下面写死的几十像素都按一倍写，用时乘它
 say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
 bad() { say "  没过 $*"; all=$((all + 1)); }
@@ -94,6 +95,7 @@ user_pref("extensions.update.enabled", false);
 user_pref("extensions.systemAddon.update.enabled", false);
 user_pref("browser.search.update", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.couldRestoreSession.count", -1);
 user_pref("browser.region.network.url", "");
 user_pref("browser.safebrowsing.malware.enabled", false);
 user_pref("browser.safebrowsing.phishing.enabled", false);
@@ -156,11 +158,10 @@ wait_place() {
     done
     return 1
 }
-# 截图存成 $1.bmp：子进程的存成「名字.进程号.bmp」，没有窗口的那个存的是空桌面，不要
+# 截图存成 $1.bmp：台子把各个进程画的拼成一张
 shot() {
-    local one
-    stage "shot $work/$1-by" >/dev/null
-    for one in "$work/$1-by".*.bmp; do [ -f "$one" ] && mv "$one" "$work/$1.bmp"; done
+    rm -f "$work/$1.bmp"
+    stage "shot $work/$1.bmp" >/dev/null
     [ -f "$work/$1.bmp" ]
 }
 keep() { [ -n "$shots" ] && "$work/screen" save "$work/$1.bmp" "$shots/$1.png" $2; }
@@ -221,24 +222,24 @@ fi
 read -r x y _ <<<"$window"
 wait_terms 60 || say "  条款页一直没画出来"
 keep terms "$window"
-reads terms "$x $y 700 90" 底座验收页 && ok "标签上的字对" || bad "标签上没认出$missed"
-reads terms "$((x + 250)) $((y + 44)) 200 44" file && ok "地址栏上是那个文件" || bad "地址栏上没认出$missed"
+reads terms "$x $y $((700 * k)) $((90 * k))" 底座验收页 && ok "标签上的字对" || bad "标签上没认出$missed"
+reads terms "$((x + 250 * k)) $((y + 44 * k)) $((200 * k)) $((44 * k))" file && ok "地址栏上是那个文件" || bad "地址栏上没认出$missed"
 reads terms "$window" "Welcome to Firefox" "you agree to the Firefox Terms of Use" "Privacy" Continue \
     "Read our Terms of Use" "Read our Privacy Notice" "Manage diagnostic and interaction data" &&
     ok "条款页的字和按钮都对" || bad "条款页没认出$missed"
 
 # 二、条款页后面的网页（压暗了一层）是另一个进程画的：颜色、字、脚本写的字
-left=$((x + 8)) top=$((y + 85))
-read -r r1 g1 b1 <<<"$(dot terms $((left + 70)) $((top + 60)))"
-read -r r2 g2 b2 <<<"$(dot terms $((left + 180)) $((top + 60)))"
-colors=$("$work/screen" colors "$work/terms.bmp" $((left + 245)) $((top + 40)) 90 30)
+left=$((x + 8 * k)) top=$((y + 85 * k))
+read -r r1 g1 b1 <<<"$(dot terms $((left + 70 * k)) $((top + 60 * k)))"
+read -r r2 g2 b2 <<<"$(dot terms $((left + 180 * k)) $((top + 60 * k)))"
+colors=$("$work/screen" colors "$work/terms.bmp" $((left + 245 * k)) $((top + 40 * k)) $((90 * k)) $((30 * k)))
 if [ "$r1" -gt $((g1 * 3)) ] && [ "$r1" -gt $((b1 * 3)) ] && [ "$g2" -gt $((r2 * 3)) ] && [ "$g2" -gt $((b2 * 3)) ] &&
     [ "$colors" -ge 20 ]; then
     ok "网页的颜色对，渐变有 $colors 种"
 else
     bad "网页的颜色：红块 $r1 $g1 ${b1}，绿块 $r2 $g2 ${b2}，渐变 $colors 种"
 fi
-reads terms "$left $top 350 560" "Hello Keainie 12345" "网页里的中文字" "Script 9 and 16" && ok "网页的字、脚本写的字都对" || bad "网页上没认出$missed"
+reads terms "$left $top $((350 * k)) $((560 * k))" "Hello Keainie 12345" "网页里的中文字" "Script 9 and 16" && ok "网页的字、脚本写的字都对" || bad "网页上没认出$missed"
 
 # 三、进程：起得来、不反复重开
 count=$(alive | wc -l | tr -d ' ')

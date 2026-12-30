@@ -169,7 +169,7 @@ pub(crate) fn view(
     let screen = service::window::new(ntdll, oem, start)?;
     std::thread::Builder::new().name("keainie-console-view".into()).spawn(move || {
         if let Err(error) = service::window::run(channel.into(), read, write, screen) {
-            eprintln!("底座：控制台窗口断开：{error}");
+            diagnostic!("底座：控制台窗口断开：{error}");
         }
     })?;
     Ok([pictures.into(), events.into()])

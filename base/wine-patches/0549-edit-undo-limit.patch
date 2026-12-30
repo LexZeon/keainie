@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行撤销放不回旧字时保留回调里的插入记录
+
+真 Windows 2025 edit/nestedrandom 第 2 段第 479 步，删换入的字后父窗口
+又插入、改限长。EN_MAXTEXT 时 EM_CANUNDO 仍答真。能插入时仍按
+edit/nested 的 multi undo 1 type、send，从原位置另记放回的字。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -3049,7 +3049,9 @@
+ 			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
+ 			EDIT_EM_ScrollCaret(es);
+ 			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
+-			es->undo_insert_count = 0;
++			/* 真机 edit/nestedrandom 的 multi 2 step 479：删字通知里又插字、
++			 * 改限长，已无空位时在 EN_MAXTEXT 里问 EM_CANUNDO 仍答真。 */
++			if (get_text_length(es) < es->buffer_limit) es->undo_insert_count = 0;
+ 			if ((ret = EDIT_InsertLines(es, last->text, last->len, NULL)))
+ 			{
+ 				EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -2861,7 +2861,9 @@
+ 		if (ret && last->len)
+ 		{
+ 			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
+-			es->undo_insert_count = 0;
++			/* 真机 edit/nestedrandom 的 multi 2 step 479：删字通知里又插字、
++			 * 改限长，已无空位时在 EN_MAXTEXT 里问 EM_CANUNDO 仍答真。 */
++			if (get_text_length(es) < es->buffer_limit) es->undo_insert_count = 0;
+ 			if ((ret = EDIT_InsertLines(es, last->text, last->len, NULL)))
+ 			{
+ 				EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);

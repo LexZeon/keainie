@@ -22,53 +22,67 @@ pub const LINK_VALUE: &str = "SymbolicLinkValue";
 const NODE: &str = "Wow6432Node";
 /// `Classes` 下面的那把，真 Windows 上全是大写
 const CLASSES_NODE: &str = "WOW6432Node";
-/// `Software` 下面两边是同一把的
-const SHARED: [&str; 45] = [
-    r"Clients",
-    r"Policies",
-    r"RegisteredApplications",
-    r"Microsoft\COM3",
-    r"Microsoft\Cryptography\Calais\Current",
-    r"Microsoft\Cryptography\Calais\Readers",
-    r"Microsoft\Cryptography\Services",
-    r"Microsoft\CTF\SystemShared",
-    r"Microsoft\CTF\TIP",
-    r"Microsoft\DFS",
-    r"Microsoft\Driver Signing",
-    r"Microsoft\EnterpriseCertificates",
-    r"Microsoft\EventSystem",
-    r"Microsoft\MSMQ",
-    r"Microsoft\Non-Driver Signing",
-    r"Microsoft\Notepad\DefaultFonts",
-    r"Microsoft\OLE",
-    r"Microsoft\RAS",
-    r"Microsoft\RPC",
-    r"Microsoft\SystemCertificates",
-    r"Microsoft\TermServLicensing",
-    r"Microsoft\Windows\CurrentVersion\App Paths",
-    r"Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes",
-    r"Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers",
-    r"Microsoft\Windows\CurrentVersion\Explorer\DriveIcons",
-    r"Microsoft\Windows\CurrentVersion\Explorer\KindMap",
-    r"Microsoft\Windows\CurrentVersion\Group Policy",
-    r"Microsoft\Windows\CurrentVersion\Policies",
-    r"Microsoft\Windows\CurrentVersion\PreviewHandlers",
-    r"Microsoft\Windows\CurrentVersion\Setup",
-    r"Microsoft\Windows\CurrentVersion\Telephony\Locations",
-    r"Microsoft\Windows NT\CurrentVersion\Console",
-    r"Microsoft\Windows NT\CurrentVersion\FontDpi",
-    r"Microsoft\Windows NT\CurrentVersion\FontLink",
-    r"Microsoft\Windows NT\CurrentVersion\FontMapper",
-    r"Microsoft\Windows NT\CurrentVersion\Fonts",
-    r"Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
-    r"Microsoft\Windows NT\CurrentVersion\Gre_Initialize",
-    r"Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
-    r"Microsoft\Windows NT\CurrentVersion\NetworkCards",
-    r"Microsoft\Windows NT\CurrentVersion\Perflib",
-    r"Microsoft\Windows NT\CurrentVersion\Ports",
-    r"Microsoft\Windows NT\CurrentVersion\Print",
-    r"Microsoft\Windows NT\CurrentVersion\ProfileList",
-    r"Microsoft\Windows NT\CurrentVersion\Time Zones",
+/// wowreg.c 的 LM 各项。共用的键按相同的前几段放在一起，开键时每组只比一次前缀。
+/// 建种子里的链接也用这张表，顺序不变。
+const SHARED: &[(&[&str], &[&str])] = &[
+    (&[], &[r"Clients", r"Policies", r"RegisteredApplications"]),
+    (
+        &["Microsoft"],
+        &[
+            r"COM3",
+            r"Cryptography\Calais\Current",
+            r"Cryptography\Calais\Readers",
+            r"Cryptography\Services",
+            r"CTF\SystemShared",
+            r"CTF\TIP",
+            r"DFS",
+            r"Driver Signing",
+            r"EnterpriseCertificates",
+            r"EventSystem",
+            r"MSMQ",
+            r"Non-Driver Signing",
+            r"Notepad\DefaultFonts",
+            r"OLE",
+            r"RAS",
+            r"RPC",
+            r"SystemCertificates",
+            r"TermServLicensing",
+        ],
+    ),
+    (
+        &["Microsoft", "Windows", "CurrentVersion"],
+        &[
+            r"App Paths",
+            r"Control Panel\Cursors\Schemes",
+            r"Explorer\AutoplayHandlers",
+            r"Explorer\DriveIcons",
+            r"Explorer\KindMap",
+            r"Group Policy",
+            r"Policies",
+            r"PreviewHandlers",
+            r"Setup",
+            r"Telephony\Locations",
+        ],
+    ),
+    (
+        &["Microsoft", "Windows NT", "CurrentVersion"],
+        &[
+            r"Console",
+            r"FontDpi",
+            r"FontLink",
+            r"FontMapper",
+            r"Fonts",
+            r"FontSubstitutes",
+            r"Gre_Initialize",
+            r"Image File Execution Options",
+            r"NetworkCards",
+            r"Perflib",
+            r"Ports",
+            r"Print",
+            r"ProfileList",
+            r"Time Zones",
+        ],
+    ),
 ];
 /// `Classes` 下面各有一份的，别的都是同一把
 const OWN_CLASSES: [&str; 5] = ["CLSID", "DirectShow", "Interface", "Media Type", "MediaFoundation"];
@@ -77,7 +91,12 @@ const OWN_CLASSES: [&str; 5] = ["CLSID", "DirectShow", "Interface", "Media Type"
 /// 64 位那边的眼睛看 `Wow6432Node\…\Fonts`，名字答的也是没有 Wow6432Node 的那把）。答链接在哪、指着哪，都从 `\REGISTRY` 写起
 pub fn links() -> Vec<(String, String)> {
     let software = r"\REGISTRY\MACHINE\SOFTWARE";
-    let shared = SHARED.iter().map(|name| (format!(r"{software}\{NODE}\{name}"), format!(r"{software}\{name}")));
+    let shared = SHARED.iter().flat_map(|&(head, names)| {
+        let prefix = head.iter().map(|part| format!(r"\{part}")).collect::<String>();
+        names
+            .iter()
+            .map(move |name| (format!(r"{software}\{NODE}{prefix}\{name}"), format!(r"{software}{prefix}\{name}")))
+    });
     shared.chain([(format!(r"{software}\{NODE}\Classes"), format!(r"{software}\Classes\{CLASSES_NODE}"))]).collect()
 }
 
@@ -107,40 +126,72 @@ fn under(path: &[&[u16]], head: &str) -> bool {
     head.split('\\').all(|name| parts.next().is_some_and(|part| is(part, name)))
 }
 
+fn shared(path: &[&[u16]]) -> bool {
+    SHARED.iter().any(|&(head, names)| {
+        let Some((prefix, rest)) = path.split_at_checked(head.len()) else { return false };
+        !rest.is_empty()
+            && prefix.iter().zip(head).all(|(part, name)| is(part, name))
+            && names.iter().any(|name| under(rest, name))
+    })
+}
+
 /// 从根起的整条路径（`\REGISTRY\MACHINE\…`）在 32 位那一边是哪一把。两边一样的是 None
 pub fn narrow(path: &[u16]) -> Option<Vec<u16>> {
-    let parts: Vec<&[u16]> = path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).collect();
-    let (machine, user) = (parts.get(1).is_some_and(|p| is(p, "MACHINE")), parts.get(1).is_some_and(|p| is(p, "USER")));
-    let [node, classes_node] = [NODE, CLASSES_NODE].map(|name| name.encode_utf16().collect::<Vec<u16>>());
-    let strip = |rest: &[&'_ [u16]]| usize::from(rest.first().is_some_and(|part| is(part, NODE)));
-    let (keep, rest) = if machine && parts.get(2).is_some_and(|p| is(p, "SOFTWARE")) {
-        let rest = &parts[3 + strip(&parts[3..])..];
-        if !rest.first().is_some_and(|p| is(p, "Classes")) {
-            let shared = SHARED.iter().any(|head| under(rest, head));
-            return join(path, &parts[..3], (!shared).then_some(&node[..]), rest);
-        }
-        ([&parts[..3], &rest[..1]].concat(), &rest[1..])
-    } else if user && parts.get(3).is_some_and(|p| is(p, "Software")) && parts.get(4).is_some_and(|p| is(p, "Classes"))
-    {
-        (parts[..5].to_vec(), &parts[5..])
-    } else if user && parts.get(2).is_some_and(|p| of_classes(p)) {
-        (parts[..3].to_vec(), &parts[3..])
+    // wowmark.c 的 native_twice_root、native_end_twice_whole：跳过空段。常见路径只在栈上借用各段。
+    let mut parts = path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty());
+    let mut short = [&[][..]; 12];
+    for (i, slot) in short.iter_mut().enumerate() {
+        let Some(part) = parts.next() else { return redirect(path, &short[..i]) };
+        *slot = part;
+    }
+    let Some(next) = parts.next() else { return redirect(path, &short) };
+    let long: Vec<_> = short.into_iter().chain([next]).chain(parts).collect();
+    redirect(path, &long)
+}
+
+fn redirect(path: &[u16], parts: &[&[u16]]) -> Option<Vec<u16>> {
+    let [root, hive, first, tail @ ..] = parts else { return None };
+    let strip = |rest: &[&[u16]]| usize::from(rest.first().is_some_and(|part| is(part, NODE)));
+    let classes;
+    let (keep, rest) = if is(hive, "MACHINE") && is(first, "SOFTWARE") {
+        let rest = &tail[strip(tail)..];
+        let Some((class, inner)) = rest.split_first().filter(|(part, _)| is(part, "Classes")) else {
+            return join(path, &parts[..3], (!shared(rest)).then_some(NODE), rest);
+        };
+        classes = [*root, *hive, *first, *class];
+        (&classes[..], inner)
+    } else if is(hive, "USER") && matches!(tail, [soft, class, ..] if is(soft, "Software") && is(class, "Classes")) {
+        parts.split_at(5)
+    } else if is(hive, "USER") && of_classes(first) {
+        parts.split_at(3)
     } else {
         return None;
     };
     // `Classes\Wow6432Node` 自己照原样
     let inner = &rest[if rest.len() > 1 { strip(rest) } else { 0 }..];
     let own = inner.first().is_some_and(|part| OWN_CLASSES.iter().any(|name| is(part, name)));
-    join(path, &keep, own.then_some(&classes_node[..]), inner)
+    join(path, keep, own.then_some(CLASSES_NODE), inner)
 }
 
-fn join(old: &[u16], keep: &[&[u16]], node: Option<&[u16]>, rest: &[&[u16]]) -> Option<Vec<u16>> {
-    let parts = keep.iter().copied().chain(node).chain(rest.iter().copied());
-    let new: Vec<u16> = parts.flat_map(|part| std::iter::once(BACKSLASH).chain(part.iter().copied())).collect();
+fn join(old: &[u16], keep: &[&[u16]], node: Option<&str>, rest: &[&[u16]]) -> Option<Vec<u16>> {
+    let mut new = Vec::with_capacity(old.len() + NODE.len() + 1);
+    let append = |out: &mut Vec<u16>, parts: &[&[u16]]| {
+        for part in parts {
+            out.push(BACKSLASH);
+            out.extend_from_slice(part);
+        }
+    };
+    append(&mut new, keep);
+    if let Some(node) = node {
+        new.push(BACKSLASH);
+        new.extend(node.encode_utf16());
+    }
+    append(&mut new, rest);
     (!same_name(&new, old)).then_some(new)
 }
 
-/// 开键、建键时给的标志说看哪一边。`from` 是从哪把键往下开（没有的是空的，`name` 就是整条路径），`low` 是 32 位程序。
+/// 开键、建键时给的标志说看哪一边。`from` 是从哪把键往下开（没有的是空的，`name` 就是整条路径）。
+/// `low` 是 32 位程序，或父键选了 32 位视图且这次没给标志（wowmark.c 的 root_low_none）。
 /// `high` 是 `from` 那一次是看着 64 位那边开的。要看 32 位那边、又不是同一把的，答该开的整条路径；照原样开的是 None
 pub fn look(from: &[u16], name: &[u16], access: u32, low: bool, high: bool) -> Result<Option<Vec<u16>>, Status> {
     match (access & KEY_WOW64_32KEY != 0, access & KEY_WOW64_64KEY != 0) {
@@ -148,17 +199,118 @@ pub fn look(from: &[u16], name: &[u16], access: u32, low: bool, high: bool) -> R
         (true, true) if low => return Err(Status::INVALID_PARAMETER),
         (true, true) | (false, true) => return Ok(None),
         (true, false) => {}
-        // 没说的：32 位程序看自己那边；拿着 64 位那边的键往下开的，还在那边
-        (false, false) if !low || high || narrow(from).is_some() => return Ok(None),
+        // 没说的：父键选过视图的沿用那边，否则看程序自己的那边。
+        (false, false) if !low || high || (!from.is_empty() && narrow(from).is_some()) => return Ok(None),
         (false, false) => {}
     }
     // 从一把键往下开的，开头不能有「\」：交给找键的去拒绝（slash_lead_*）
     if !from.is_empty() && name.first() == Some(&BACKSLASH) {
         return Ok(None);
     }
-    let whole =
-        if from.is_empty() || name.is_empty() { [from, name].concat() } else { [from, &[BACKSLASH], name].concat() };
-    Ok(narrow(&whole))
+    if from.is_empty() {
+        return Ok(narrow(name));
+    }
+    if name.is_empty() {
+        return Ok(narrow(from));
+    }
+    Ok(narrow(&[from, &[BACKSLASH], name].concat()))
+}
+
+/// regshare.c 的 gone_create、back、rename：句柄跟着原键，不能按旧名重新找父键。
+/// wowmark.c 的 classes_none_low 转完还在原键下面，microsoft_none_low 却换了分支。
+/// 按 NtOpenKey/other_case 忽略大小写，必须正好隔着一条反斜线。没给根句柄时仍用全名。
+pub fn relative<'a>(from: &[u16], whole: &'a [u16]) -> Option<&'a [u16]> {
+    let (prefix, rest) = whole.split_at_checked(from.len())?;
+    let child = rest.strip_prefix(&[BACKSLASH])?;
+    (!from.is_empty() && same_name(prefix, from)).then_some(child)
+}
+
+/// wowmark.c 两卷的 tags_*。只给第 7 类用，绝不能拿这些位作权限或选下一把键的视图。
+/// 记号跟着那一次打开，不能等查的时候再看键名（可能已改名）或查的人是哪种位数。
+#[derive(Clone, Copy, Default)]
+pub struct Origin {
+    parent: u32,
+    in_node: bool,
+}
+
+const CLASSES: u32 = 1;
+const SHARED_KEY: u32 = 0x400;
+const BELOW_NODE: u32 = 0x800;
+
+/// wowmark.c 第 7 类出现过的位。跨进程只传这几位，和权限分开。
+pub const HANDLE_TAGS: u32 = super::KEY_WOW64_VIEWS | CLASSES | SHARED_KEY | BELOW_NODE;
+
+impl Origin {
+    /// wowmark.c 的 microsoft_low_none、made_classes_none_next：从已经分开的那一支往下。
+    /// 只认视图所在的层次，中间正好有个同名的普通键不算。
+    pub fn new(parent: u32, from: &[u16]) -> Self {
+        let mut parts = from.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).skip(1);
+        let in_node = match (parts.next(), parts.next()) {
+            (Some(root), Some(first)) if is(root, "MACHINE") && is(first, "SOFTWARE") => {
+                let next = parts.next().unwrap_or_default();
+                is(next, NODE) || (is(next, "Classes") && parts.next().is_some_and(|p| is(p, NODE)))
+            }
+            (Some(root), Some(first)) if is(root, "USER") && of_classes(first) => {
+                parts.next().is_some_and(|p| is(p, NODE))
+            }
+            _ => false,
+        };
+        Self { parent, in_node }
+    }
+
+    pub(super) fn has_low_parent(self) -> bool {
+        self.parent & KEY_WOW64_32KEY != 0
+    }
+
+    pub(super) fn tags(self, path: &[u16], view: u32, wow: bool, create: bool) -> u32 {
+        // 最深只看 REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT。
+        let mut head = [&[][..]; 6];
+        let mut count = 0;
+        for (slot, part) in head.iter_mut().zip(path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty())) {
+            *slot = part;
+            count += 1;
+        }
+        let parts = &head[..count];
+        let machine = under(parts, r"REGISTRY\MACHINE");
+        let classes = under(parts, r"REGISTRY\MACHINE\SOFTWARE\Classes")
+            || matches!(parts, [_, root, first, ..] if is(root, "USER") && of_classes(first));
+        let system = under(parts, r"REGISTRY\MACHINE\SYSTEM");
+        // tags_classes_low_high、system_low_high：换回宽视图时还带着原来那一位。
+        // system_high_high 不在重定向区，第二次打开没有记号。
+        if view == KEY_WOW64_64KEY {
+            if system && self.parent == KEY_WOW64_64KEY {
+                return 0;
+            }
+            return view | (self.parent & (CLASSES | SHARED_KEY));
+        }
+        let low = view & KEY_WOW64_32KEY;
+        let class = if classes { CLASSES } else { 0 };
+        // tags_microsoft_low_none、tags_made_microsoft_low_next。64 位程序在共用的根或
+        // Classes 下省掉标志，再建子键时没有这些位（made_root_low_next、made_classes_low_next）。
+        if self.parent & BELOW_NODE != 0 || (self.in_node && (wow || self.has_low_parent())) {
+            if create {
+                return BELOW_NODE | KEY_WOW64_32KEY | SHARED_KEY | class;
+            }
+            if !classes && under(parts, r"REGISTRY\MACHINE\SOFTWARE\Wow6432Node") {
+                return BELOW_NODE | KEY_WOW64_32KEY;
+            }
+        }
+        // made_system、made_user_mid_classes、made_own_classes_prog、made_machine_mid_classes。
+        if create && wow && parts.len() > 2 && !(parts.len() == 3 && under(parts, r"REGISTRY\USER") && !classes) {
+            return SHARED_KEY | class | low;
+        }
+        if (low == 0 && !wow) || (self.parent != 0 && (low == 0 || self.parent & low != 0)) {
+            return 0;
+        }
+        // classes_none_low、system_none_low、fonts_none_low、slash_end_system_low。
+        // Windows NT 这一级和它下面的 Fonts 同样带 0x400，Microsoft 自己没有。
+        let software = machine && parts.get(2).is_some_and(|p| is(p, "SOFTWARE"));
+        let shared = system
+            || (software
+                && (under(&parts[3..], r"Wow6432Node\Microsoft\Windows NT")
+                    || under(&parts[3..], r"Microsoft\Windows NT")));
+        low | class | if shared { SHARED_KEY } else { 0 }
+    }
 }
 
 /// 从看着 64 位那边开的键往下，不带标志开的 `path` 还算不算那边的：`Software`、用户的 `Classes` 里面的才算（wowmark.c 的
@@ -219,6 +371,21 @@ mod tests {
         ANSWERS[usize::from(low)].lines().find_map(|l| line(&l)).unwrap_or_else(|| panic!("没有 {name}"))
     }
 
+    /// NtOpenKey/other_case、wowmark.c 的 classes_none_low、microsoft_none_low。
+    /// 父键的拼写可以不同，少一段、多一段或只有一段的开头相同都不能当父键。
+    #[test]
+    fn only_a_whole_parent_can_be_reused() {
+        let child = wide(r"\REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID");
+        let parent = wide(r"\Registry\Machine\Software\classes");
+        assert_eq!(relative(&parent, &child), Some(wide(r"WOW6432Node\CLSID").as_slice()));
+        assert_eq!(relative(&[], &child), None);
+        assert_eq!(relative(&parent, &parent), None);
+        assert_eq!(relative(&child, &parent), None);
+        assert_eq!(relative(&wide(r"\REGISTRY\MACHINE\SOFTWARE\Class"), &child), None);
+        let other = wide(r"\REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion");
+        assert_eq!(relative(&wide(r"\REGISTRY\MACHINE\SOFTWARE\Microsoft"), &other), None);
+    }
+
     /// 哪几把各有一份：照真 Windows 答的一把一把对
     #[test]
     fn the_same_keys_are_apart() {
@@ -243,6 +410,49 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 70);
+    }
+
+    /// wowreg.c 的 node_fonts、node_classes、node_classes_prog：已有的节点可能要拿掉或换位置。
+    /// wowmark.c 的 native_twice_root、native_end_twice_whole 允许中间或结尾多出分隔符。
+    #[test]
+    fn moving_a_node_keeps_the_tail() {
+        let root = r"\REGISTRY\MACHINE\SOFTWARE";
+        let node = format!(r"{root}\Wow6432Node");
+        for (name, rest) in [
+            ("node_fonts", r"Microsoft\Windows NT\CurrentVersion\Fonts"),
+            ("node_classes", r"Classes\CLSID"),
+            ("node_classes_prog", r"Classes\.txt"),
+        ] {
+            let path = wide(&format!(r"{node}\{rest}"));
+            for low in [false, true] {
+                let expected = answer(low, &format!("{name}_1")).strip_prefix("0 ").unwrap();
+                let target = wide(expected);
+                assert_eq!(look(&[], &path, KEY_WOW64_32KEY, low, false), Ok(Some(target.clone())));
+                assert_eq!(narrow(&target), None);
+            }
+        }
+        let tail = r"\子键\a\b\c\d\e\f\g\h\i\j\k\l";
+        let double = wide(&format!(r"{node}\\Classes\\CLSID{tail}\\"));
+        let expected = wide(&format!(r"{root}\Classes\WOW6432Node\CLSID{tail}"));
+        assert_eq!(narrow(&double), Some(expected.clone()));
+        assert_eq!(narrow(&expected), None);
+    }
+
+    /// wowreg.c 的 LM 各项。种子里的共享链接和开键的判断必须一致，末段只多一个字就不能误认。
+    #[test]
+    fn shared_links_match_whole_components() {
+        let links = links();
+        assert_eq!(links.len(), 46);
+        for (from, to) in links.iter().take(45) {
+            let from = from.to_ascii_lowercase();
+            let to = to.to_ascii_lowercase();
+            for suffix in ["", r"\KeainieProbe"] {
+                let target = wide(&format!("{to}{suffix}"));
+                assert_eq!(narrow(&wide(&format!("{from}{suffix}"))), Some(target.clone()), "{from}");
+                assert_eq!(narrow(&target), None, "{to}");
+            }
+            assert!(narrow(&wide(&format!("{to}X"))).is_some(), "{to}");
+        }
     }
 
     /// 从哪把键、带什么标志开，落在哪
@@ -284,6 +494,45 @@ mod tests {
                 assert_eq!(both, if low { Err(Status::INVALID_PARAMETER) } else { Ok(None) });
             }
         }
+    }
+
+    /// wowmark.c 的 tags_classes_*、tags_system_*、tags_microsoft_low_none。
+    /// 同一把键同时留几种打开，查第 7 类时不能互相覆盖，也不能改变视图。
+    #[test]
+    fn tags_belong_to_the_open() -> Result<(), Status> {
+        use crate::registry::{OpenKey, Registry};
+        let registry = Registry::new("S-1");
+        let machine = registry.open(None, &wide(r"\REGISTRY\MACHINE"), 0)?;
+        let make = |above: &_, name: &str| registry.create(Some(above), &wide(name), &[], 0, 0).map(|pair| pair.0);
+        let software = make(&machine, "SOFTWARE")?;
+        let classes = make(&software, "Classes")?;
+        let system = make(&machine, "SYSTEM")?;
+        let node = make(&software, "Wow6432Node")?;
+        let microsoft = make(&node, "Microsoft")?;
+        let child = make(&microsoft, "Windows")?;
+        for wow in [false, true] {
+            for (key, shared) in [(&classes, 1u32), (&system, 0x400)] {
+                let open = |view| OpenKey::new(key.clone(), view).marked(Origin::default(), wow, false);
+                let plain = open(0);
+                let low = open(KEY_WOW64_32KEY);
+                let high = open(KEY_WOW64_64KEY);
+                assert_eq!(plain.tags(), if wow { shared } else { 0 });
+                assert_eq!(high.tags(), 0x100);
+                assert_eq!(low.view_flags(), KEY_WOW64_32KEY);
+                let answer = low.query_key_for_buffer(7, 3)?;
+                assert_eq!(answer.need, 4);
+                assert_eq!(answer.for_buffer(3), (&[][..], Status::BUFFER_TOO_SMALL));
+                assert_eq!(low.query_key(7)?.bytes, (0x200 | shared).to_le_bytes());
+                assert_eq!(low.query_key(6)?.bytes, [0; 4]);
+                let from = Origin::new(low.tags(), &key.path());
+                assert_eq!(from.tags(&key.path(), KEY_WOW64_64KEY, wow, false), shared | 0x100);
+            }
+            let from = Origin::new(KEY_WOW64_32KEY, &microsoft.path());
+            let open = OpenKey::new(child.clone(), 0).marked(from, wow, false);
+            assert_eq!(open.tags(), 0xa00);
+            assert_eq!(open.view_flags(), 0);
+        }
+        Ok(())
     }
 
     /// 两边是同一把的键：带 64 位那边的标志打开以后，往下开、往里写都还是那边的（tools/nt-answers/wowmark.c，32 位程序）；

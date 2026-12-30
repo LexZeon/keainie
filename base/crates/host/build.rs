@@ -11,12 +11,38 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     unix_side();
+    webview();
     cocoa_part("notifications");
+    cocoa_part("changes");
     cocoa_part("console");
+    cocoa_part("drag");
+    cocoa_part("macfeel");
+    cocoa_part("media");
+    cocoa_part("edit");
+    cocoa_part("shot");
+    cocoa_part("relay");
+    cocoa_part("print");
+    cocoa_part("trash");
+    cocoa_part("workspace");
+    cocoa_part("panels");
+    cocoa_part("formats");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-dash.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-palette.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-bitmap.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-triangle.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-plus.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-plus-clip.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-plus-image.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-plus-gradient.inc");
+    println!("cargo:rerun-if-changed=src/cocoa/pdf-plus-text.inc");
+    cocoa_part("pdf");
     let target = ["CARGO_CFG_TARGET_OS", "CARGO_CFG_TARGET_ARCH"].map(|v| std::env::var(v).unwrap_or_default());
     if target != ["macos", "x86_64"] {
         return;
     }
+    // ld(1) 的 -dead_strip_dylibs：只删没有引用的依赖。壳和宿主都得做，空程序才不用带入转码库。
+    println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
+    println!("cargo:rustc-link-arg-cdylib=-Wl,-dead_strip_dylibs");
     let low = low_segment();
     println!("cargo:rustc-link-arg-tests={}", low.display());
     println!("cargo:rustc-link-arg-bins={}", low.display());
@@ -131,4 +157,39 @@ fn cocoa_part(name: &str) {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={name}");
     println!("cargo:rustc-link-lib=objc");
+}
+
+// WebKit、AppKit 都由这份库链接，普通程序连它也不装（ADR 0351）。
+fn webview() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let (Ok(target), Some(out)) = (std::env::var("TARGET"), std::env::var_os("OUT_DIR")) else { return };
+    println!("cargo:rerun-if-changed=src/cocoa/webview.m");
+    println!("cargo:rerun-if-changed=../../dlls/webview/wire.h");
+    let built = Command::new("clang")
+        .args([
+            "-target",
+            &target,
+            "-mmacosx-version-min=15.0",
+            "-fobjc-arc",
+            "-fblocks",
+            "-Wall",
+            "-Werror",
+            "-dynamiclib",
+            "-framework",
+            "WebKit",
+            "-framework",
+            "AppKit",
+            "-framework",
+            "Foundation",
+            "-Wl,-install_name,@rpath/webview.so",
+            "src/cocoa/webview.m",
+            "-o",
+        ])
+        .arg(PathBuf::from(out).join("webview.so"))
+        .status();
+    if !built.is_ok_and(|s| s.success()) {
+        println!("cargo::error=编译网页视图失败");
+    }
 }

@@ -7,8 +7,8 @@
 //! 把硬件的输入分给各个线程的队列。
 //!
 //! 键：Mac 的键码（苹果 SDK 公开的 `HIToolbox/Events.h` 的 `kVK_*`，按键的位置，不看键盘布局）先按美式键盘的位置换成
-//! Windows 的虚拟键，扫描码照 [`base_nt::input::scan_code`]（文档的扫描码表）。键盘布局（法式、德式这些）以后照布局换虚拟键。
-//! Option 当 Alt；Command 组合键由 [`command`] 分给 Mac 或程序。
+//! Windows 的虚拟键，扫描码照 [`base_nt::input::scan_code`]（文档的扫描码表）。实际虚拟键照焦点线程的布局换，扫描码不动（ADR 0338）。
+//! 左 Option 当 Alt，右 Option 默认当 AltGr；Command 组合键由 [`command`] 分给 Mac 或程序。
 
 pub(crate) mod command;
 pub use crate::calls::stage::stage_keys;
@@ -25,9 +25,38 @@ pub enum TrayButton {
     Double,
 }
 
-/// 换好的一次输入
+/// NSEvent 的两轴和两套阶段，阶段结束时位移可以是零。
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    pub x: f64,
+    pub y: f64,
+    pub precise: bool,
+    pub pages: bool,
+    pub phase: u64,
+    pub momentum: u64,
+}
+
+/// 换好的一次输入
+#[derive(Clone, Debug, PartialEq)]
 pub enum MacInput {
+    Ime(base_nt::imc::Stroke, Option<(u16, bool)>),
+    ImeRelease(u16),
+    /// TIS 的布局变了，在输入线程上处理，主线程不等窗口。
+    Layout,
+    Edit(base_nt::queue::Replacement),
+    Power(u32),
+    TimeChanged,
+    Appearance,
+    Displays,
+    Frame {
+        window: usize,
+        area: base_nt::metrics::Rect,
+    },
+    Choose(u32),
+    Media {
+        vk: u8,
+        playing: bool,
+    },
     /// Carbon 的登记号。台子也按本次登记送，撤了以后排着的作废。
     Hotkey {
         token: u32,
@@ -87,12 +116,19 @@ pub enum MacInput {
         y: i32,
     },
     /// 滚轮：往前正，一格 120（文档「WM_MOUSEWHEEL」的 WHEEL_DELTA）
+    Scroll(Scroll),
     Wheel {
         delta: i32,
         across: bool,
     },
     /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
     Close {
+        window: usize,
+    },
+    /// ADR 0355：只在用户明确选择结束后送来，窗口和停顿都要复核。
+    EndHung {
+        hwnd: u32,
+        since: u64,
         window: usize,
     },
     /// Cmd-Q、Dock 的「退出」先试关窗口（ADR 0324），注销、重启、关机照结束会话的规矩问（ADR 0279）
@@ -110,6 +146,7 @@ impl MacInput {
         let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || matches!(vk, VK_CAPITAL | 0x5b | 0x5c);
         match *self {
             MacInput::ConsoleEdit { .. } | MacInput::Tray { .. } | MacInput::Hotkey { held: false, .. } => true,
+            MacInput::Ime(_, Some((_, false))) => true,
             MacInput::Key { code, up: false } => key(code).is_some_and(|(vk, ..)| !modifier(vk) && !keys.down(vk)),
             MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
             _ => false,

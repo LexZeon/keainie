@@ -1,0 +1,95 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 文件操作的回调登记交还号码，回调里退订不再用到放掉的内存
+
+依据：微软 IFileOperation::Advise、IFileOperation::Unadvise。测试 base/tests/trash-sink.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -2050,6 +2050,7 @@
+     DWORD flags;
+     HWND owner;
+     BOOL aborted, performing;
++    unsigned int notifying;
+     unsigned int progress_total, progress_sofar;
+ };
+ 
+@@ -2126,9 +2127,11 @@
+         void *context,
+         HRESULT (*callback)(IFileOperationProgressSink *, struct file_operation *, struct copy_engine_operation *op, void *))
+ {
+-    struct file_operation_sink *op_sink;
++    struct file_operation_sink *op_sink, *next;
+     HRESULT hr = S_OK;
+ 
++    /* 微软 IFileOperation::Unadvise。回调里可以退订自己或别人：正在走这张表时只摘下接收者，走完再收节点。 */
++    ++operation->notifying;
+     if (op && op->sink && post_notif)
+     {
+         if (FAILED(hr = callback(op->sink, operation, op, context)))
+@@ -2136,13 +2139,30 @@
+     }
+     LIST_FOR_EACH_ENTRY(op_sink, &operation->sinks, struct file_operation_sink, entry)
+     {
+-        if (FAILED(hr = callback(op_sink->sink, operation, op, context)))
++        IFileOperationProgressSink *sink = op_sink->sink;
++
++        if (!sink)
++            continue;
++        IFileOperationProgressSink_AddRef(sink);
++        hr = callback(sink, operation, op, context);
++        IFileOperationProgressSink_Release(sink);
++        if (FAILED(hr))
+             goto done;
+     }
+     if (op && op->sink && !post_notif)
+         hr = callback(op->sink, operation, op, context);
+ 
+ done:
++    if (!--operation->notifying)
++    {
++        LIST_FOR_EACH_ENTRY_SAFE(op_sink, next, &operation->sinks, struct file_operation_sink, entry)
++        {
++            if (op_sink->sink)
++                continue;
++            list_remove(&op_sink->entry);
++            free(op_sink);
++        }
++    }
+     if (FAILED(hr))
+         WARN("sink returned %#lx.\n", hr);
+     return hr;
+@@ -2523,6 +2543,9 @@
+     IFileOperationProgressSink_AddRef(sink);
+     op_sink->sink = sink;
+     list_add_tail(&operation->sinks, &op_sink->entry);
++    /* 微软 IFileOperation::Advise 的 pdwCookie：不交还这个号，程序就退订不了。 */
++    if (cookie)
++        *cookie = op_sink->cookie;
+     return S_OK;
+ }
+ 
+@@ -2534,11 +2557,18 @@
+     TRACE("(%p, %lx).\n", iface, cookie);
+     LIST_FOR_EACH_ENTRY(sink, &operation->sinks, struct file_operation_sink, entry)
+     {
+-        if (sink->cookie == cookie)
++        if (sink->sink && sink->cookie == cookie)
+         {
+-            IFileOperationProgressSink_Release(sink->sink);
+-            list_remove(&sink->entry);
+-            free(sink);
++            IFileOperationProgressSink *old = sink->sink;
++
++            sink->sink = NULL;
++            if (!operation->notifying)
++            {
++                list_remove(&sink->entry);
++                free(sink);
++            }
++            /* 最后放手：Release 也可能叫回来。 */
++            IFileOperationProgressSink_Release(old);
+             return S_OK;
+         }
+     }

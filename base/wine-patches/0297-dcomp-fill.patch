@@ -1,0 +1,410 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：冻结颜色、表面画刷和内缩裁剪，按内容选择绘制设备
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -12,7 +12,7 @@
+ {
+     VISUAL, SURFACE, VIRTUAL_SURFACE, SWAP, CLIP, EFFECT, MOTION,
+     TRANSLATE, SCALE, ROTATE, SKEW, MATRIX, GROUP,
+-    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE
++    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET
+ };
+ enum segment_kind { CUBIC, SINE, REPEAT, END_VALUE };
+ struct segment { enum segment_kind kind; double start, duration; float c[4]; };
+@@ -31,10 +31,19 @@
+     struct image *next;
+     void *lease; /* DXMT 0012 的私有引用，空时直接持有 data。 */
+ };
++/* Learn：SpriteVisual.Brush、CompositionSurfaceBrush。冻结后不再访问画刷对象。 */
++struct fill
++{
++    float width, height, x, y;
++    unsigned int argb;
++    int solid, stretch;
++};
+ struct node
+ {
+     enum kind kind;
+     unsigned int refs;
++    void *owner; /* WinRT 父子关系的弱反查，只在树锁内用。 */
++    struct fill fill;
+     struct node *parent, *first, *last, *prev, *next;
+     struct node *content, *transform, *effect, *clip;
+     struct node **elements;
+@@ -46,6 +55,7 @@
+ };
+ struct operation
+ {
++    struct fill fill;
+     enum kind kind;
+     struct values values;
+     struct image *image;
+@@ -58,6 +68,7 @@
+ };
+ struct paint
+ {
++    struct fill fill;
+     float matrix[6], clip[12], opacity;
+     int clipped, leave, nearest;
+     struct image *image;
+@@ -69,6 +80,7 @@
+     struct paint commands[];
+ };
+ 
++int scene_bitmap_rect(const struct fill *f, unsigned int w, unsigned int h, float *dest);
+ void scene_lock(void);
+ void scene_unlock(void);
+ void image_destroy(struct image *image);
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -285,7 +285,21 @@
+         }
+         op->values = n->values;
+         op->nearest = n->nearest;
+-        if (kind == DRAW && n->content) op->image = image_keep(n->content->image);
++        if (kind == DRAW && n->content)
++        {
++            struct node *brush = n->content;
++            if (brush->kind == SOLID || brush->kind == BITMAP_BRUSH)
++            {
++                if (n->fill.width <= 0 || n->fill.height <= 0) return 1;
++                op->fill = brush->fill;
++                op->fill.width = n->fill.width;
++                op->fill.height = n->fill.height;
++                op->fill.solid = brush->kind == SOLID;
++                op->nearest = brush->nearest;
++                brush = brush->content;
++            }
++            if (brush) op->image = image_keep(brush->image);
++        }
+     }
+     return 1;
+ }
+@@ -307,8 +321,17 @@
+     if (!flatten(p, n->effect, now, depth+1)) return 0;
+     if (!flatten(p, n->transform, now, depth+1) || !append(p, n, n->kind, now)) return 0;
+     if (n->kind != VISUAL) return 1;
+-    if (!flatten(p, n->clip, now, depth+1)
+-            || !append(p, n, DRAW, now)) return 0;
++    /* Learn：InsetClip 的右、下相对各自视觉的大小，共用裁剪时也不能改写原值。 */
++    if (n->clip && n->clip->kind == INSET)
++    {
++        float *v;
++        if (!append(p, n->clip, CLIP, now)) return 0;
++        v = p->ops[p->count-1].values.f;
++        v[2] = fmaxf(v[0], n->fill.width - v[2]);
++        v[3] = fmaxf(v[1], n->fill.height - v[3]);
++    }
++    else if (!flatten(p, n->clip, now, depth+1)) return 0;
++    if (!append(p, n, DRAW, now)) return 0;
+     for (child = n->first; child; child = child->next)
+         if (!flatten(p, child, now, depth+1)) return 0;
+     return append(p, NULL, LEAVE, now);
+@@ -423,6 +446,7 @@
+             multiply(item.matrix, stack[depth]);
+             for (j = 0; j < 6; ++j) if (!isfinite(item.matrix[j])) goto fail;
+             memcpy(stack[++depth], item.matrix, sizeof(identity));
++            item.fill = op->fill;
+             item.image = op->image;
+             item.nearest = op->nearest;
+             d->commands[d->count++] = item;
+@@ -453,10 +477,32 @@
+     {
+         const struct paint *c = &d->commands[i];
+         if (c->leave) continue;
+-        if (c->clipped || c->opacity != 1 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
++        if (c->fill.width || c->clipped || c->opacity != 1 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
+         if (!c->image) continue;
+         if (image || !c->image->swap || !c->image->opaque || c->image->width != w || c->image->height != h) return NULL;
+         image = c->image;
+     }
+     return image;
+ }
++
++/* Learn：CompositionStretch 和两个 AlignmentRatio。只剪画刷，子视觉可以超出父的大小。 */
++int scene_bitmap_rect(const struct fill *f, unsigned int w, unsigned int h, float *dest)
++{
++    double x, y, width = w, height = h, a, b;
++    if (!w || !h || !(f->width > 0 && f->height > 0)) return 0;
++    a = (double)f->width / w;
++    b = (double)f->height / h;
++    switch (f->stretch)
++    {
++    case 0: break;
++    case 1: width = f->width; height = f->height; break;
++    case 2: width *= fmin(a,b); height *= fmin(a,b); break;
++    case 3: width *= fmax(a,b); height *= fmax(a,b); break;
++    default: return 0;
++    }
++    x = (f->width-width)*f->x;
++    y = (f->height-height)*f->y;
++    dest[0] = x; dest[1] = y;
++    dest[2] = x+width; dest[3] = y+height;
++    return isfinite(dest[0]) && isfinite(dest[1]) && isfinite(dest[2]) && isfinite(dest[3]);
++}
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -49,36 +49,42 @@
+     return S_OK;
+ }
+ 
++HRESULT swap_node(IUnknown *value, struct node **out)
++{
++    struct node *n;
++    /* DXMT 0012。私有引用的寿命覆盖所有快照，不能在树锁里取还。 */
++    static const GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
++    IUnknown *keep = NULL;
++    IDXGISwapChain1 *sc;
++    DXGI_SWAP_CHAIN_DESC1 desc;
++    if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
++    if (FAILED(IDXGISwapChain1_GetDesc1(sc,&desc)))
++    {
++        IDXGISwapChain1_Release(sc);
++        return E_INVALIDARG;
++    }
++    if (!(n = node_new(SWAP)) || !(n->image = calloc(1,sizeof(*n->image))))
++    {
++        free(n);
++        IDXGISwapChain1_Release(sc);
++        return E_OUTOFMEMORY;
++    }
++    *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL};
++    if (IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep) == S_OK && keep)
++    {
++        n->image->lease = keep;
++        IDXGISwapChain1_Release(sc);
++    }
++    *out = n;
++    return S_OK;
++}
++
+ static HRESULT content(struct object *o, IUnknown *value)
+ {
+     struct object *s = as_surface(o->device, value);
+     struct node *n = s ? s->node : NULL;
+-    if (!s && value)
+-    {
+-        /* DXMT 0012。私有引用的寿命覆盖所有快照，不能在树锁里取还。 */
+-        static const GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
+-        IUnknown *keep = NULL;
+-        IDXGISwapChain1 *sc;
+-        DXGI_SWAP_CHAIN_DESC1 desc;
+-        if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
+-        if (FAILED(IDXGISwapChain1_GetDesc1(sc,&desc)))
+-        {
+-            IDXGISwapChain1_Release(sc);
+-            return E_INVALIDARG;
+-        }
+-        if (!(n = node_new(SWAP)) || !(n->image = calloc(1,sizeof(*n->image))))
+-        {
+-            free(n);
+-            IDXGISwapChain1_Release(sc);
+-            return E_OUTOFMEMORY;
+-        }
+-        *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL};
+-        if (IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep) == S_OK && keep)
+-        {
+-            n->image->lease = keep;
+-            IDXGISwapChain1_Release(sc);
+-        }
+-    }
++    HRESULT hr;
++    if (!s && value && FAILED(hr = swap_node(value,&n))) return hr;
+     scene_lock();
+     node_set(&o->node->content,n);
+     if (!s) node_drop(n);
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -37,7 +37,7 @@
+         IDXGIFactory2_Release(factory);
+         return E_FAIL;
+     }
+-    hr = IDXGIFactory2_CreateSwapChainForHwnd(factory,(IUnknown *)t->device->gpu,t->hwnd,
++    hr = IDXGIFactory2_CreateSwapChainForHwnd(factory,(IUnknown *)t->renderer,t->hwnd,
+             &desc,NULL,NULL,&t->output);
+     RemovePropW(t->hwnd,slot);
+     IDXGIFactory2_Release(factory);
+@@ -103,10 +103,29 @@
+     props.pixelFormat.alphaMode = image->opaque ? D2D1_ALPHA_MODE_IGNORE : D2D1_ALPHA_MODE_PREMULTIPLIED;
+     props.dpiX = props.dpiY = 96;
+     hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,src,&props,&bitmap);
++    if (FAILED(hr)) { IDXGISurface_Release(src); return hr; }
++    if (command->fill.width)
++    {
++        D2D1_RECT_F dst, clip = {0,0,command->fill.width,command->fill.height};
++        DXGI_SURFACE_DESC size;
++        float bounds[4];
++        /* Learn：SurfaceBrush 按当前表面大小伸缩。交换链 ResizeBuffers 后要重取。 */
++        if (FAILED(hr = IDXGISurface_GetDesc(src,&size))
++                || !scene_bitmap_rect(&command->fill,size.Width,size.Height,bounds))
++        {
++            ID2D1Bitmap1_Release(bitmap);
++            IDXGISurface_Release(src);
++            return FAILED(hr) ? hr : E_INVALIDARG;
++        }
++        memcpy(&dst,bounds,sizeof(dst));
++        ID2D1DeviceContext_PushAxisAlignedClip(dc,&clip,D2D1_ANTIALIAS_MODE_ALIASED);
++        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,&dst,1,
++                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        ID2D1DeviceContext_PopAxisAlignedClip(dc);
++    }
++    else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,
++            command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+     IDXGISurface_Release(src);
+-    if (FAILED(hr)) return hr;
+-    ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,
+-            command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+     ID2D1Bitmap1_Release(bitmap);
+     return S_OK;
+ }
+@@ -141,10 +160,72 @@
+             if (layer.geometricMask) ID2D1Geometry_Release(layer.geometricMask);
+         }
+         ++depth;
++        /* Learn：ColorBrush.Color 是直通道，预乘由 Direct2D 完成。 */
++        if (c->fill.solid)
++        {
++            unsigned int a = c->fill.argb;
++            D2D1_COLOR_F color = {((a>>16)&255)/255.f,((a>>8)&255)/255.f,(a&255)/255.f,(a>>24)/255.f};
++            D2D1_RECT_F rect = {0,0,c->fill.width,c->fill.height};
++            ID2D1SolidColorBrush *brush;
++            if (FAILED(hr = ID2D1DeviceContext_CreateSolidColorBrush(dc,&color,NULL,&brush))) break;
++            ID2D1DeviceContext_FillRectangle(dc,&rect,(ID2D1Brush *)brush);
++            ID2D1SolidColorBrush_Release(brush);
++        }
+         if (c->image && FAILED(hr = draw_image(dc,c))) break;
+     }
+     while (depth) if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
+     return hr;
++}
++
++/* Learn：CreateBitmapFromDxgiSurface 要求同一 D3D 设备。WinRT 可以先挂纯色，
++ * 再交来程序的交换链。只在第一次真正要画时建设备，换源时重建输出链。 */
++static HRESULT select_renderer(struct target *t, struct drawing *drawing)
++{
++    ID3D11Device *gpu = t->device->gpu;
++    unsigned int i;
++    HRESULT hr;
++    if (!t->winrt)
++    {
++        if (!gpu) MISSING(ID3D11Device);
++        t->renderer = gpu; /* 普通目标由 device 持有，不再加引用。 */
++        return S_OK;
++    }
++    else
++    {
++        for (i = 0; i < drawing->count; ++i)
++        {
++            struct image *image = drawing->commands[i].image;
++            ID3D11Device *source = NULL;
++            if (!image) continue;
++            if (image->swap)
++            {
++                if (FAILED(hr = IDXGISwapChain1_GetDevice((IDXGISwapChain1 *)image->data,
++                        &IID_ID3D11Device,(void **)&source)))
++                {
++                    if (gpu) ID3D11Device_Release(gpu);
++                    return hr;
++                }
++            }
++            else ID3D11Texture2D_GetDevice((ID3D11Texture2D *)image->data,&source);
++            if (!gpu) gpu = source;
++            else
++            {
++                ID3D11Device_Release(source);
++                if (source != gpu) { ID3D11Device_Release(gpu); MISSING(SharedTexture); }
++            }
++        }
++        if (!gpu && t->renderer) return S_OK;
++        if (!gpu && FAILED(hr = D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,
++                D3D11_CREATE_DEVICE_BGRA_SUPPORT,NULL,0,D3D11_SDK_VERSION,&gpu,NULL,NULL))) return hr;
++    }
++    if (gpu != t->renderer && t->output)
++    {
++        IDXGISwapChain1_Release(t->output);
++        t->output = NULL;
++    }
++    if (t->renderer) ID3D11Device_Release(t->renderer);
++    t->renderer = gpu;
++    return S_OK;
+ }
+ 
+ HRESULT paint_target(struct target *t, struct drawing *drawing)
+@@ -161,10 +242,10 @@
+     if (!GetClientRect(t->hwnd,&r)) return E_INVALIDARG;
+     if (!r.right || !r.bottom) return S_OK;
+     if (!scene_size(r.right,r.bottom)) return E_INVALIDARG;
+-    if (!t->device->gpu) MISSING(ID3D11Device);
++    if (FAILED(hr = select_renderer(t,drawing))) return hr;
+     if (scene_direct(drawing,r.right,r.bottom))
+         TRACE("单链满足几何条件，待呈现端确认独占和读回。\n");
+-    if (FAILED(hr = ID3D11Device_QueryInterface(t->device->gpu,&IID_IDXGIDevice,(void **)&dx))) return hr;
++    if (FAILED(hr = ID3D11Device_QueryInterface(t->renderer,&IID_IDXGIDevice,(void **)&dx))) return hr;
+     if (FAILED(hr = output_chain(t,dx,r.right,r.bottom))) goto done;
+     if (FAILED(hr = D2D1CreateDevice(dx,NULL,&device))) goto done;
+     if (FAILED(hr = ID2D1Device_CreateDeviceContext(device,0,&dc))) goto done;
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -50,6 +50,8 @@
+     struct plan *plan, *next_plan;
+     struct target *next;
+     IDXGISwapChain1 *output;
++    BOOL winrt;
++    ID3D11Device *renderer; /* 只由本设备的绘制工作项切换。 */
+ };
+ 
+ static inline double timestamp(void)
+@@ -77,6 +79,8 @@
+ HRESULT make_surface(struct device *device, ID3D11Device *gpu, BOOL virt, UINT w, UINT h,
+                      DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out);
+ HRESULT make_factory(struct device *device, IUnknown *gpu, IDCompositionSurfaceFactory **out);
++HRESULT wait_for_serial(struct device *d, UINT64 serial);
++HRESULT swap_node(IUnknown *value, struct node **out);
+ HRESULT get_gpu(IUnknown *source, ID3D11Device **out);
+ void surface_cleanup(struct object *o);
+ HRESULT paint_target(struct target *target, struct drawing *drawing);
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -83,6 +83,7 @@
+     if (!ref)
+     {
+         if (t->output) IDXGISwapChain1_Release(t->output);
++        if (t->winrt && t->renderer) ID3D11Device_Release(t->renderer);
+         release_device(t->device);
+         free(t);
+     }
+@@ -228,12 +229,11 @@
+     return hr;
+ }
+ 
+-static HRESULT wait_commit(struct device *d)
+-{
+-    UINT64 serial;
++/* Learn：EnsurePreviousCommitCompletedAsync 以调用当时的提交为准，工作线程不能重取序号。 */
++HRESULT wait_for_serial(struct device *d, UINT64 serial)
++{
+     HRESULT hr;
+     scene_lock();
+-    serial = d->submitted;
+     while (d->completed < serial)
+     {
+         if (d->painting == GetCurrentThreadId()) { scene_unlock(); return E_UNEXPECTED; }
+@@ -245,6 +245,15 @@
+     hr = d->result;
+     scene_unlock();
+     return hr;
++}
++
++static HRESULT wait_commit(struct device *d)
++{
++    UINT64 serial;
++    scene_lock();
++    serial = d->submitted;
++    scene_unlock();
++    return wait_for_serial(d,serial);
+ }
+ 
+ static HRESULT statistics(DCOMPOSITION_FRAME_STATISTICS *s)

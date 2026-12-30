@@ -1,0 +1,228 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine，删除见 ADR 0249、0294。
+按块报告缺省流的进度，取消或停止后不删移动源件。见 docs/research/copy-progress.md（B209、B141⑩）。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -594,33 +594,47 @@
+     NtSetInformationFile( original, &io, &remove, sizeof(remove), FileDispositionInformationEx );
+ }
+
+-/******************************************************************************
+- *  copy_file
+- */
+-static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params,
+-                       HANDLE move_source )
+-{
+-    DWORD flags = params ? params->dwCopyFlags : 0;
+-    BOOL *cancel_ptr = params ? params->pfCancel : NULL;
+-    PCOPYFILE2_PROGRESS_ROUTINE progress = params ? params->pProgressRoutine : NULL;
+-
++/* 微软 CopyProgressRoutine、FILE_ID_INFO，ADR 0249。回调期间目标可能已换成新稿。
++ * 只删还在原名下的输出文件，不跟着符号链接走，核对或删除失败就留着。 */
++static void cancel_copy( const WCHAR *dest, HANDLE out, LONGLONG copied )
++{
++    FILE_DISPOSITION_INFORMATION_EX remove = { FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
++                                               FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE };
++    IO_STATUS_BLOCK io;
++    LARGE_INTEGER size;
++    HANDLE current;
++
++    current = CreateFileW( dest, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++    if (current == INVALID_HANDLE_VALUE) return;
++    /* 和 finish_copy_move 一样，原地改过长度的目标也要保住。 */
++    if (is_same_file( out, current ) && GetFileSizeEx( out, &size ) && size.QuadPart == copied)
++        NtSetInformationFile( current, &io, &remove, sizeof(remove), FileDispositionInformationEx );
++    CloseHandle( current );
++}
++
++/* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
++ * 每次写完整块再报进度，最后一块也能取消。QUIET 后继续查调用者的取消标志。 */
++static BOOL copy_file( const WCHAR *source, const WCHAR *dest, DWORD flags, LPPROGRESS_ROUTINE progress,
++                       void *context, volatile BOOL *cancel, HANDLE move_source )
++{
+     static const int buffer_size = 65536;
+     HANDLE h1, h2;
+     FILE_BASIC_INFORMATION info;
+     IO_STATUS_BLOCK io;
+-    DWORD count, error;
+-    LONGLONG copied = 0;
++    DWORD count, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
++    LARGE_INTEGER total, copied = {0};
+     BOOL ret = FALSE;
+     char *buffer;
+
+-    if (cancel_ptr)
+-        FIXME("pfCancel is not supported\n");
+-    if (progress)
+-        FIXME("PCOPYFILE2_PROGRESS_ROUTINE is not supported\n");
+-
+     if (!source || !dest)
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (cancel && *cancel)
++    {
++        SetLastError( ERROR_REQUEST_ABORTED );
+         return FALSE;
+     }
+     if (!(buffer = HeapAlloc( GetProcessHeap(), 0, buffer_size )))
+@@ -672,7 +686,18 @@
+         return FALSE;
+     }
+
+-    if ((h2 = CreateFileW( dest, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
++    if (progress && !GetFileSizeEx( h1, &total )) error = GetLastError();
++    else if (cancel && *cancel) error = ERROR_REQUEST_ABORTED;
++    else error = ERROR_SUCCESS;
++    if (error)
++    {
++        HeapFree( GetProcessHeap(), 0, buffer );
++        CloseHandle( h1 );
++        SetLastError( error );
++        return FALSE;
++    }
++    if (progress || cancel) share |= FILE_SHARE_DELETE;
++    if ((h2 = CreateFileW( dest, GENERIC_WRITE, share, NULL,
+                            (flags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
+                            info.FileAttributes, h1 )) == INVALID_HANDLE_VALUE)
+     {
+@@ -686,9 +711,18 @@
+     for (;;)
+     {
+         char *p = buffer;
++        if (cancel && *cancel) goto cancelled;
++        if (progress)
++        {
++            action = progress( total, copied, total, copied, 1,
++                               copied.QuadPart ? CALLBACK_CHUNK_FINISHED : CALLBACK_STREAM_SWITCH,
++                               h1, h2, context );
++            if (action == PROGRESS_STOP) goto stopped;
++            if (action == PROGRESS_CANCEL || (cancel && *cancel)) goto cancelled;
++            if (action == PROGRESS_QUIET) progress = NULL;
++        }
+         if (!ReadFile( h1, buffer, buffer_size, &count, NULL )) goto done;
+         if (!count) break;
+-        copied += count;
+         while (count != 0)
+         {
+             DWORD res;
+@@ -698,22 +732,31 @@
+                 SetLastError( ERROR_WRITE_FAULT );
+                 goto done;
+             }
++            copied.QuadPart += res;
+             p += res;
+             count -= res;
+         }
+     }
++    if (cancel && *cancel) goto cancelled;
+     ret = TRUE;
+ done:
+     error = ret ? ERROR_SUCCESS : GetLastError();
+     /* Maintain the timestamp of source file to destination file and read-only attribute */
+     info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
+     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
+-    if (ret && move_source) finish_copy_move( source, dest, move_source, h1, h2, &info, copied );
++    if (ret && move_source) finish_copy_move( source, dest, move_source, h1, h2, &info, copied.QuadPart );
++close_files:
+     HeapFree( GetProcessHeap(), 0, buffer );
+     CloseHandle( h1 );
+     CloseHandle( h2 );
+     SetLastError( error );
+     return ret;
++
++cancelled:
++    cancel_copy( dest, h2, copied.QuadPart );
++stopped:
++    error = ERROR_REQUEST_ABORTED;
++    goto close_files;
+ }
+
+ /***********************************************************************
+@@ -721,7 +764,12 @@
+  */
+ HRESULT WINAPI CopyFile2( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params )
+ {
+-    return copy_file( source, dest, params, NULL ) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
++    if (params && params->pfCancel)
++        FIXME("pfCancel is not supported\n");
++    if (params && params->pProgressRoutine)
++        FIXME("PCOPYFILE2_PROGRESS_ROUTINE is not supported\n");
++    return copy_file( source, dest, params ? params->dwCopyFlags : 0, NULL, NULL, NULL, NULL )
++           ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+ }
+
+
+@@ -731,20 +779,7 @@
+ BOOL WINAPI CopyFileExW( const WCHAR *source, const WCHAR *dest, LPPROGRESS_ROUTINE progress,
+                          void *param, BOOL *cancel_ptr, DWORD flags )
+ {
+-    COPYFILE2_EXTENDED_PARAMETERS params;
+-
+-    if (progress)
+-        FIXME("LPPROGRESS_ROUTINE is not supported\n");
+-    if (cancel_ptr)
+-        FIXME("cancel_ptr is not supported\n");
+-
+-    params.dwSize = sizeof(params);
+-    params.dwCopyFlags = flags;
+-    params.pProgressRoutine = NULL;
+-    params.pvCallbackContext = NULL;
+-    params.pfCancel = NULL;
+-
+-    return copy_file( source, dest, &params, NULL );
++    return copy_file( source, dest, flags, progress, param, cancel_ptr, NULL );
+ }
+
+
+@@ -2898,13 +2933,11 @@
+     HeapFree( GetProcessHeap(), 0, rename_info );
+     if (status == STATUS_NOT_SAME_DEVICE && (flag & MOVEFILE_COPY_ALLOWED))
+     {
+-        COPYFILE2_EXTENDED_PARAMETERS params = { sizeof(params) };
+-        BOOL ret;
+-
+-        if (progress) FIXME("LPPROGRESS_ROUTINE is not supported\n");
+-        params.dwCopyFlags = flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS;
+-        ret = copy_file( source, dest, &params, source_handle );
++        DWORD flags = flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS;
++        BOOL ret = copy_file( source, dest, flags, progress, param, NULL, source_handle );
++        DWORD error = GetLastError();
+         NtClose( source_handle );
++        SetLastError( error );
+         return ret;
+     }
+
+--- a/dlls/kernel32/path.c
++++ b/dlls/kernel32/path.c
+@@ -287,18 +287,19 @@
+                                    LPPROGRESS_ROUTINE fnProgress,
+                                    LPVOID param, DWORD flag )
+ {
+-    WCHAR *sourceW, *destW;
++    WCHAR *sourceW, *destW = NULL;
+     BOOL ret;
+
+-    if (!(sourceW = FILE_name_AtoW( source, FALSE ))) return FALSE;
+-    if (dest)
+-    {
+-        if (!(destW = FILE_name_AtoW( dest, TRUE ))) return FALSE;
+-    }
+-    else
+-        destW = NULL;
++    /* 微软 CopyProgressRoutine。回调能再调用 A 版接口，源名不能借用线程的转换缓冲区。 */
++    if (!(sourceW = FILE_name_AtoW( source, fnProgress != NULL ))) return FALSE;
++    if (dest && !(destW = FILE_name_AtoW( dest, TRUE )))
++    {
++        if (fnProgress) HeapFree( GetProcessHeap(), 0, sourceW );
++        return FALSE;
++    }
+
+     ret = MoveFileWithProgressW( sourceW, destW, fnProgress, param, flag );
++    if (fnProgress) HeapFree( GetProcessHeap(), 0, sourceW );
+     HeapFree( GetProcessHeap(), 0, destW );
+     return ret;
+ }

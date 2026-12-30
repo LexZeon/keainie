@@ -1,0 +1,29 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：亮度效果移动黑点时保留浮点负值
+
+依据：Learn「Brightness effect」、真 Windows d2dround2/Brightness/0、2。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -338,13 +338,16 @@
+             v[0][0] = fx_float(e,0);
+             code = "a.rgb=lerp(dot(a.rgb,float3(0.213,0.715,0.072)),a.rgb,u.x);";
+             break;
+-        /* Learn 同名效果页及 d2dprops 的默认值。非默认曲线等逐级灰阶实测。
+-         * d2ddraw/Brightness 的浮点结果不符合简单直线。 */
++        /* Learn「Brightness effect」及 d2dround2/Brightness/0、2：只移动黑点
++         * 横坐标时，预乘域直接减去黑点乘透明度，再除以剩余区间。
++         * 浮点负值保留。移动白点的 /1、3 不符合这条直线，另等灰阶题。 */
+         case FX_Brightness:
+         {
+             D2D1_RECT_F white = fx_vector(e,0), black = fx_vector(e,1);
+-            if (white.left != 1 || white.top != 1 || black.left || black.top) return E_NOTIMPL;
+-            code = "";
++            if (white.left != 1 || white.top != 1 || black.top || !(black.left >= 0 && black.left < 1))
++                return E_NOTIMPL;
++            v[0][0] = black.left;
++            code = black.left ? "a.rgb=(a.rgb-a.aaa*u.x)/(1-u.x);" : "";
+             break;
+         }
+         case FX_Contrast:

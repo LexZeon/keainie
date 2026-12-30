@@ -1,0 +1,21 @@
+Rough/tiff_private_1m	open=0 size=4x4
+Rough/tiff_private_17m	open=0 size=4x4
+Rough/jpeg_exif	open=0 size=8x8
+Rough/jpeg_count	open=0 size=8x8
+Rough/new_turn	set=0 get=0 same=1
+Rough/new_artist	set=0 get=0 same=1
+Rough/new_delay	set=0 get=0 same=1
+Rough/new_saves	jpeg=0 tiff=0
+Rough/jpeg_gps	set=0 get=0 same=1
+Rough/jpeg_gps_ref	set=0 get=0 same=1
+Rough/jpeg_exposure	set=0 get=0 same=1
+Rough/jpeg_time_short	set=0 get=0 same=1
+Rough/jpeg_saves	jpeg=0 tiff=0
+Rough/turned	rotate=0
+Rough/turned_turn	set=0 get=0 same=1
+Rough/record_good	draw=0 pixel=ff000000
+Rough/record_data_long	draw=9 pixel=ffffffff
+Rough/object_data_long	draw=9 pixel=ffffffff
+Rough/record_size_long	draw=9 pixel=ffffffff
+Rough/record_size_0	draw=9 pixel=ffffffff
+Rough/record_size_4	draw=9 pixel=ffffffff

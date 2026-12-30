@@ -1,0 +1,218 @@
+From: Keainie contributors
+Subject: [PATCH] wininet: 分协议和例外，自动设置沿用 WinHTTP 解释路
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wininet/Makefile.in
++++ b/dlls/wininet/Makefile.in
+@@ -3,7 +3,7 @@
+ IMPORTLIB = wininet
+ IMPORTS   = $(ZLIB_PE_LIBS) mpr shlwapi shell32 user32 ws2_32 advapi32
+ EXTRAINCL = $(ZLIB_PE_CFLAGS)
+-DELAYIMPORTS = secur32 crypt32 cryptui dhcpcsvc iphlpapi
++DELAYIMPORTS = winhttp secur32 crypt32 cryptui dhcpcsvc iphlpapi
+ 
+ SOURCES = \
+ 	cookie.c \
+@@ -11,6 +11,7 @@
+ 	ftp.c \
+ 	gopher.c \
+ 	http.c \
++	pac.c \
+ 	internet.c \
+ 	netconnection.c \
+ 	urlcache.c \
+--- /dev/null
++++ b/dlls/wininet/pac.c
+@@ -0,0 +1,33 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* 微软 WinHttpGetProxyForUrl。两套头文件的协议编号不同，单独编。
++ * 用同一条有时限的解释路。没有自动设置的请求不载入 winhttp。 */
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++#include "winhttp.h"
++
++BOOL resolve_auto_proxy( const WCHAR *url, const WCHAR *pac, BOOL detect, WCHAR **proxy )
++{
++    WINHTTP_AUTOPROXY_OPTIONS opt = {0};
++    WINHTTP_PROXY_INFO info = {0};
++    HINTERNET session;
++    BOOL ok;
++
++    if (pac && *pac)
++    {
++        opt.dwFlags = WINHTTP_AUTOPROXY_CONFIG_URL;
++        opt.lpszAutoConfigUrl = pac;
++    }
++    if (detect)
++    {
++        opt.dwFlags |= WINHTTP_AUTOPROXY_AUTO_DETECT;
++        opt.dwAutoDetectFlags = WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A;
++    }
++    if (!opt.dwFlags || !(session = WinHttpOpen( NULL, WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0 )))
++        return FALSE;
++    ok = WinHttpGetProxyForUrl( session, url, &opt, &info );
++    WinHttpCloseHandle( session );
++    GlobalFree( info.lpszProxyBypass );
++    *proxy = info.lpszProxy;
++    return ok;
++}
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -1654,7 +1654,28 @@
+     const WCHAR *dot, *ptr;
+     int len;
+ 
+-    if(domain.len == ARRAY_SIZE(L"<local>")-1 && !wcsnicmp(domain.str, L"<local>", domain.len) && !wcschr(server, '.' ))
++    /* Apple 169.254/16 对应 Windows 代理例外 169.254.*，只匹配点分十进制。 */
++    if (domain.len == 9 && !wcsncmp( domain.str, L"169.254.*", 9 ))
++    {
++        const WCHAR *p = server;
++        int i;
++        if (wcsncmp( p, L"169.254.", 8 )) return FALSE;
++        p += 8;
++        for (i = 0; i < 2; i++)
++        {
++            int n = 0, digits = 0;
++            while (*p >= '0' && *p <= '9')
++            {
++                if (++digits > 3) return FALSE;
++                n = n * 10 + *p++ - '0';
++            }
++            if (!digits || n > 255 || (!i && *p++ != '.')) return FALSE;
++        }
++        return !*p;
++    }
++
++    if (domain.len == 1 && *domain.str == '*') return TRUE;
++    if(domain.len == ARRAY_SIZE(L"<local>")-1 && !wcsnicmp(domain.str, L"<local>", domain.len) && !wcschr(server, '.' ) && !wcschr(server, ':'))
+         return TRUE;
+ 
+     if(domain.len && *domain.str != '*')
+@@ -1691,13 +1712,13 @@
+     return len == domain.len-2 && !wcsnicmp(dot + 1, domain.str + 2, len);
+ }
+ 
+-static BOOL HTTP_ShouldBypassProxy(appinfo_t *lpwai, LPCWSTR server)
++static BOOL HTTP_ShouldBypassProxy(const WCHAR *bypass, LPCWSTR server)
+ {
+     LPCWSTR ptr;
+     BOOL ret = FALSE;
+ 
+-    if (!lpwai->proxyBypass) return FALSE;
+-    ptr = lpwai->proxyBypass;
++    if (!bypass) return FALSE;
++    ptr = bypass;
+     while(1) {
+         LPCWSTR tmp = ptr;
+ 
+@@ -1717,16 +1738,48 @@
+ /***********************************************************************
+  *           HTTP_DealWithProxy
+  */
+-static BOOL HTTP_DealWithProxy(appinfo_t *hIC, http_session_t *session, http_request_t *request)
+-{
+-    static WCHAR szNul[] = L"";
++static BOOL HTTP_DealWithProxy(http_request_t *request)
++{
++    appinfo_t *app = request->session->appInfo;
+     URL_COMPONENTSW UrlComponents = { sizeof(UrlComponents) };
+     server_t *new_server = NULL;
+-    WCHAR *proxy;
+-
+-    proxy = INTERNET_FindProxyForProtocol(hIC->proxy, L"http");
+-    if(!proxy)
+-        return FALSE;
++    proxyinfo_t settings = {0};
++    const WCHAR *list = app->proxy, *bypass = app->proxyBypass;
++    const WCHAR *scheme = request->hdr.dwFlags & INTERNET_FLAG_SECURE ? L"https" : L"http";
++    WCHAR *proxy = NULL, *resolved = NULL;
++    BOOL ok = FALSE;
++
++    if (request->proxy) { server_release(request->proxy); request->proxy = NULL; }
++    if (app->preconfigured)
++    {
++        if (INTERNET_GetProxySettings(&settings)) return FALSE;
++        list = settings.flags & PROXY_TYPE_PROXY ? settings.proxy : NULL;
++        bypass = settings.proxyBypass;
++    }
++    if (!HTTP_ShouldBypassProxy(bypass, request->server->name))
++    {
++        if (settings.flags & (PROXY_TYPE_AUTO_DETECT | PROXY_TYPE_AUTO_PROXY_URL))
++        {
++            WCHAR *url = build_proxy_path_url(request);
++            if (url)
++            {
++                ok = resolve_auto_proxy(url, settings.flags & PROXY_TYPE_AUTO_PROXY_URL ? settings.autoconf_url : NULL,
++                                        !!(settings.flags & PROXY_TYPE_AUTO_DETECT), &resolved);
++                free(url);
++            }
++        }
++        if (ok) list = resolved;
++        else if (!list && (settings.flags & PROXY_TYPE_AUTO_PROXY_URL) && settings.autoconf_url)
++        {
++            FreeProxyInfo(&settings);
++            return FALSE;
++        }
++        if (list) proxy = INTERNET_FindProxyForProtocol(list, scheme);
++    }
++    GlobalFree(resolved);
++    FreeProxyInfo(&settings);
++    if (!proxy) return TRUE;
++    if (wcschr(proxy, '@')) { free(proxy); return FALSE; }
+     if(CSTR_EQUAL != CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE,
+                                     proxy, lstrlenW(L"http://"), L"http://", lstrlenW(L"http://"))) {
+         WCHAR *proxy_url = malloc(wcslen(proxy) * sizeof(WCHAR) + sizeof(L"http://"));
+@@ -1742,9 +1795,6 @@
+ 
+     UrlComponents.dwHostNameLength = 1;
+     if(InternetCrackUrlW(proxy, 0, 0, &UrlComponents) && UrlComponents.dwHostNameLength) {
+-        if( !request->path )
+-            request->path = szNul;
+-
+         new_server = get_server(substr(UrlComponents.lpszHostName, UrlComponents.dwHostNameLength),
+                                 UrlComponents.nPort, UrlComponents.nScheme == INTERNET_SCHEME_HTTPS, TRUE);
+     }
+@@ -1754,7 +1804,6 @@
+ 
+     request->proxy = new_server;
+ 
+-    TRACE("proxy server=%s port=%d\n", debugstr_w(new_server->name), new_server->port);
+     return TRUE;
+ }
+ 
+@@ -3457,7 +3506,6 @@
+         LPCWSTR lpszReferrer , LPCWSTR *lpszAcceptTypes,
+         DWORD dwFlags, DWORD_PTR dwContext, HINTERNET *ret)
+ {
+-    appinfo_t *hIC = session->appInfo;
+     http_request_t *request;
+     DWORD port, len;
+ 
+@@ -3544,8 +3592,11 @@
+     request->verb = wcsdup(lpszVerb && *lpszVerb ? lpszVerb : L"GET");
+     request->version = wcsdup(lpszVersion && *lpszVersion ? lpszVersion : L"HTTP/1.1");
+ 
+-    if (hIC->proxy && hIC->proxy[0] && !HTTP_ShouldBypassProxy(hIC, session->hostName))
+-        HTTP_DealWithProxy( hIC, session, request );
++    if (!HTTP_DealWithProxy(request))
++    {
++        WININET_Release(&request->hdr);
++        return ERROR_INTERNET_INVALID_PROXY_REQUEST;
++    }
+ 
+     INTERNET_SendCallback(&session->hdr, dwContext,
+                           INTERNET_STATUS_HANDLE_CREATED, &request->hdr.hInternet,
+@@ -4342,6 +4393,9 @@
+         free(path);
+     }
+ 
++    if (!request->path && !(request->path = wcsdup(L"/"))) return ERROR_OUTOFMEMORY;
++    if (!HTTP_DealWithProxy(request)) return ERROR_INTERNET_INVALID_PROXY_REQUEST;
++
+     /* Remove custom content-type/length headers on redirects.  */
+     remove_header(request, L"Content-Type", TRUE);
+     remove_header(request, L"Content-Length", TRUE);

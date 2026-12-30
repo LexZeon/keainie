@@ -1,0 +1,76 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 Learn OLE 类图标，题 stubicon.c（B209）。
+
+--- a/dlls/ole32/Makefile.in
++++ b/dlls/ole32/Makefile.in
+@@ -2,7 +2,7 @@
+ MODULE    = ole32.dll
+ IMPORTLIB = ole32
+ IMPORTS   = uuid advapi32 user32 gdi32 combase rpcrt4 kernelbase coml2
+-DELAYIMPORTS = oleaut32
++DELAYIMPORTS = oleaut32 shell32
+ 
+ SOURCES = \
+ 	antimoniker.c \
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -40,7 +40,9 @@
+ #include "winreg.h"
+ #include "ole2.h"
+ #include "ole2ver.h"
++#include "shellapi.h"
+ #include "shlobj.h"
++#include "shlwapi.h"
+ 
+ #include "compobj_private.h"
+ #include "olestd.h"
+@@ -654,6 +656,31 @@
+   CloseHandle(map);
+ 
+   return hr;
++}
++
++/* 微软 OleGetIconOfClass、DefaultIcon、PathParseIconLocationW。
++ * 用已有的 OleMetafilePictFromIconAndLabel 画图元文件，取图标时不持有注册表键。 */
++HGLOBAL WINAPI OleGetIconOfClass(REFCLSID clsid, LPOLESTR label, BOOL use_type)
++{
++    WCHAR path[MAX_PATH], *type = NULL;
++    DWORD size = sizeof(path);
++    HKEY key;
++    HICON icon = NULL;
++    HGLOBAL picture;
++    LONG status;
++    int index;
++
++    if (FAILED(COM_OpenKeyForCLSID(clsid, L"DefaultIcon", KEY_QUERY_VALUE, &key))) return NULL;
++    status = RegGetValueW(key, NULL, NULL, RRF_RT_REG_SZ, NULL, path, &size);
++    RegCloseKey(key);
++    if (status || !size || !path[0]) return NULL;
++    index = PathParseIconLocationW(path);
++    if (ExtractIconExW(path, index, &icon, NULL, 1) != 1 || !icon) return NULL;
++    if (use_type && SUCCEEDED(OleRegGetUserType(clsid, USERCLASSTYPE_FULL, &type))) label = type;
++    picture = OleMetafilePictFromIconAndLabel(icon, label, path, index);
++    CoTaskMemFree(type);
++    DestroyIcon(icon);
++    return picture;
+ }
+ 
+ /***********************************************************************
+--- a/dlls/ole32/ole2stubs.c
++++ b/dlls/ole32/ole2stubs.c
+@@ -51,15 +51,6 @@
+   return E_NOTIMPL;
+ }
+ 
+-/******************************************************************************
+- *              OleGetIconOfClass        [OLE32.@]
+- */
+-HGLOBAL WINAPI OleGetIconOfClass(REFCLSID rclsid, LPOLESTR lpszLabel, BOOL fUseTypeAsLabel)
+-{
+-  FIXME("(%p,%p,%x), stub!\n", rclsid, lpszLabel, fUseTypeAsLabel);
+-  return NULL;
+-}
+-
+ /***********************************************************************
+  *              OleGetIconOfFile        [OLE32.@]
+  */

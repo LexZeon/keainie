@@ -1,0 +1,185 @@
+From: Keainie contributors
+Subject: [PATCH] 传统文件框的参数、选择和缓冲区
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/comdlg32/panel_ofn.h
+@@ -0,0 +1,176 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 OPENFILENAMEA/W、CommDlgExtendedError、GetOpenFileName。
++ * A 和 W 的结构布局相同。所有偏移、长度先按调用方的单位算好再往回写。 */
++#include "wine/keainie_panel.h"
++
++static BOOL kp_text(struct kp_request *req, const void *s, BOOL ansi)
++{
++    WCHAR *buffer = (WCHAR *)(ULONG_PTR)req->input;
++    int n;
++    if (!ansi || !s) return kp_add(req, s);
++    n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, s, -1, buffer + req->used, KP_LIMIT - req->used);
++    if (!n) return FALSE;
++    req->used += n;
++    return TRUE;
++}
++
++/* 微软 WideCharToMultiByte。名字不能用默认字符替换，否则可能覆盖另一个文件。 */
++static int kp_bytes(const WCHAR *s, int len, char *out, int capacity)
++{
++    BOOL lost = FALSE;
++    int n;
++    if (!len) return 0;
++    if (GetACP() == CP_UTF8)
++        return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s, len, out, capacity, NULL, NULL);
++    n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, s, len, out, capacity, NULL, &lost);
++    return lost ? 0 : n;
++}
++
++/* 微软 OPENFILENAME。资源管理器式多选给目录、各个短段和最后一个空串。
++ * 只选一个给全路径。没有 OFN_EXPLORER 的空格分隔短名仍由旧框处理。 */
++static UINT kp_pack(WCHAR *names, UINT *offset, UINT *ext, BOOL multi)
++{
++    WCHAR *next = names + lstrlenW(names) + 1, *p, *dest, *leaf = wcsrchr(names, '\\');
++    UINT prefix;
++    if (!leaf) return 0;
++    *offset = prefix = leaf + 1 - names;
++    *ext = 0;
++    if (!*next)
++    {
++        p = wcsrchr(leaf + 1, '.');
++        if (p) *ext = p + 1 - names;
++        return next - names + multi;
++    }
++    if (!multi) return 0;
++    if (prefix == 3)
++    {
++        /* 盘根要保留反斜杠，先把第一项右移一格。 */
++        UINT n = lstrlenW(leaf + 1) + 1;
++        WCHAR *end = next;
++        while (*end) end += lstrlenW(end) + 1;
++        if (end - names + 2 > KP_LIMIT) return 0;
++        memmove(leaf + 2, leaf + 1, (end - leaf) * sizeof(WCHAR));
++        next = leaf + 2 + n;
++        (*offset)++;
++    }
++    names[*offset - 1] = 0;
++    dest = next;
++    while (*next)
++    {
++        WCHAR *last = wcsrchr(next, '\\');
++        UINT n;
++        if (!last || last + 1 - next != prefix || wcsncmp(names, next, prefix - 1)) return 0;
++        n = lstrlenW(last + 1) + 1;
++        p = next + lstrlenW(next) + 1;
++        memmove(dest, last + 1, n * sizeof(WCHAR));
++        dest += n;
++        next = p;
++    }
++    *dest++ = 0;
++    return dest - names;
++}
++
++static BOOL kp_copy(OPENFILENAMEW *ofn, BOOL ansi, WCHAR *names, DWORD index, const WCHAR *def)
++{
++    UINT offset, ext, count, needed, title_len;
++    const WCHAR *leaf;
++    WORD word;
++    count = kp_pack(names, &offset, &ext, !!(ofn->Flags & OFN_ALLOWMULTISELECT));
++    if (!count) goto invalid;
++    leaf = names + offset;
++    needed = ansi ? kp_bytes(names, count, NULL, 0) : count;
++    if (!needed) goto invalid;
++    if (needed > ofn->nMaxFile)
++    {
++        word = min(needed, 0xffff);
++        if (ofn->nMaxFile >= (ansi ? 2 : 1)) memcpy(ofn->lpstrFile, &word, sizeof(word));
++        COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
++        return FALSE;
++    }
++    if (ansi)
++    {
++        if (!kp_bytes(names, count, (char *)ofn->lpstrFile, needed)) goto invalid;
++        ofn->nFileOffset = kp_bytes(names, offset, NULL, 0);
++        ofn->nFileExtension = kp_bytes(names, ext, NULL, 0);
++    }
++    else
++    {
++        memcpy(ofn->lpstrFile, names, count * sizeof(WCHAR));
++        ofn->nFileOffset = offset;
++        ofn->nFileExtension = ext;
++    }
++    if (*def)
++    {
++        ofn->Flags &= ~OFN_EXTENSIONDIFFERENT;
++        if (ext && lstrcmpiW(names + ext, def)) ofn->Flags |= OFN_EXTENSIONDIFFERENT;
++    }
++    if (index) ofn->nFilterIndex = index;
++    if (ofn->lpstrFileTitle && ofn->nMaxFileTitle)
++    {
++        title_len = lstrlenW(leaf) + 1;
++        if (ansi)
++        {
++            if (!kp_bytes(leaf, title_len, (char *)ofn->lpstrFileTitle, ofn->nMaxFileTitle))
++                *(char *)ofn->lpstrFileTitle = 0;
++        }
++        else lstrcpynW(ofn->lpstrFileTitle, leaf, ofn->nMaxFileTitle);
++    }
++    return TRUE;
++invalid:
++    COMDLG32_SetCommDlgExtendedError(FNERR_INVALIDFILENAME);
++    return FALSE;
++}
++
++static BOOL kp_ofn(void *data, BOOL ansi, BOOL save, BOOL *result)
++{
++    OPENFILENAMEW *ofn = data;
++    struct kp_request req;
++    DWORD f = ofn->Flags, flags = save ? KP_SAVE : KP_OPEN, status = 0;
++    const WCHAR *def, *w = ofn->lpstrFilter;
++    const char *a = (const char *)w;
++    WCHAR *names;
++    UINT i;
++    if ((f & ~(OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT |
++               OFN_EXTENSIONDIFFERENT | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOREADONLYRETURN |
++               OFN_NOTESTFILECREATE | OFN_EXPLORER | OFN_LONGNAMES | OFN_DONTADDTORECENT | OFN_FORCESHOWHIDDEN)) ||
++        (ofn->lStructSize == sizeof(*ofn) && ofn->FlagsEx) || ofn->lpstrCustomFilter ||
++        ofn->lpfnHook || ofn->lpTemplateName || !ofn->lpstrFile || !ofn->nMaxFile ||
++        ((f & OFN_ALLOWMULTISELECT) && (save || !(f & OFN_EXPLORER)))) return FALSE;
++    if (f & OFN_ALLOWMULTISELECT) flags |= KP_MULTI;
++    if (f & OFN_FILEMUSTEXIST) flags |= KP_EXIST;
++    if (f & OFN_OVERWRITEPROMPT) flags |= KP_OVERWRITE;
++    if (f & OFN_FORCESHOWHIDDEN) flags |= KP_HIDDEN;
++    if (f & OFN_NOREADONLYRETURN) flags |= KP_WRITABLE;
++    /* 微软 OPENFILENAME 的 nMaxFile 包含末尾零。不要越过传入缓冲区找初始名称。 */
++    for (i = 0; i < min(ofn->nMaxFile, KP_LIMIT); i++)
++        if (ansi ? !((char *)ofn->lpstrFile)[i] : !ofn->lpstrFile[i]) break;
++    if (i == min(ofn->nMaxFile, KP_LIMIT)) return FALSE;
++    if (!kp_init(&req, flags, ofn->nFilterIndex)) return FALSE;
++    if (!kp_text(&req, ofn->lpstrTitle, ansi) || !kp_text(&req, ofn->lpstrInitialDir, ansi) ||
++        !kp_text(&req, ofn->lpstrFile, ansi)) goto out;
++    def = (WCHAR *)(ULONG_PTR)req.input + req.used;
++    if (!kp_text(&req, ofn->lpstrDefExt, ansi) || !kp_add(&req, NULL)) goto out;
++    if (ansi)
++    {
++        while (a && *a)
++        {
++            if (!kp_text(&req, a, TRUE)) goto out;
++            a += lstrlenA(a) + 1;
++        }
++    }
++    else while (w && *w)
++    {
++        if (!kp_add(&req, w)) goto out;
++        w += lstrlenW(w) + 1;
++    }
++    status = kp_show(&req, ofn->hwndOwner, &names);
++    if (status)
++    {
++        COMDLG32_SetCommDlgExtendedError(0);
++        *result = status == 3 && kp_copy(ofn, ansi, names, req.index, def);
++        free(names);
++    }
++out:
++    free((void *)(ULONG_PTR)req.input);
++    return !!status;
++}

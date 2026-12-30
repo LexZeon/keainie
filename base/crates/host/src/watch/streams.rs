@@ -45,7 +45,7 @@ pub(super) const GROUP: usize = 64;
 /// 一个进程攒几百条，别的程序就一条也起不来
 const MOST_LEAVING: usize = 2 * GROUP;
 /// 放记号的文件夹叫什么（在 Mac 的临时文件夹里，每个进程、每条流各一个小文件夹）。盯着整个盘的程序也会听到它们，一律不报
-const MARKS: &str = "keainie-watch-marks";
+pub(super) const MARKS: &str = "keainie-watch-marks";
 /// 让一条流说「前面的都说完了」的记号。编号不一定照发生的先后（[`Watcher::after_all`](base_nt::notify::Watcher::after_all)），
 /// 排到它后面的，新的流也听得到（忙时四万六千对里八件，都听到了；本机量过）
 const OVER: &str = "over";
@@ -630,6 +630,36 @@ fn plain(mut batch: Vec<Heard>) -> Vec<Heard> {
         });
     }
     batch
+}
+
+// Server 2025，Window/watch_delete。只有底座中间那次删除才要折进原名。
+#[test]
+fn aside_names_keep_user_events() {
+    let event = |id, name: &str| Heard { path: name.into(), flags: super::REMOVED, id, file: Some(id) };
+    let batch = plain(vec![
+        event(1, ".keainie-12-ab-0-稿.tmp"),
+        event(2, ".keainie-12-ab-00-稿.tmp"),
+        event(3, "._.keainie-12-ab-0-稿.tmp"),
+        event(4, "._.keainie-12-ab-00-稿.tmp"),
+    ]);
+    assert_eq!(batch.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 4]);
+}
+
+// Server 2025，Window/watch_create。占位的创建不交给程序，同前缀的用户链接照常报。
+#[test]
+fn holding_prefix_keeps_user_events() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("holding-watch-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let mut batch = Vec::new();
+    for (id, tail) in [(1, "稿"), (2, "./稿"), (3, "../../稿"), (4, "目录/../稿")] {
+        let path = dir.join(id.to_string());
+        std::os::unix::fs::symlink(format!(".//.//./{tail}"), &path)?;
+        batch.push(Heard { path, flags: super::CREATED | 0x4_0000, id, file: None });
+    }
+    let kept: Vec<_> = plain(batch).into_iter().map(|e| e.id).collect();
+    std::fs::remove_dir_all(dir)?;
+    assert_eq!(kept, [2, 4]);
+    Ok(())
 }
 
 /// 一批分给各个监看

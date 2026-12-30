@@ -44,3 +44,7 @@ pub(crate) mod threads {
         None
     }
 }
+
+pub(crate) fn frame_line(_: u32, _: u32) -> Option<(UnixStream, [u8; 16])> {
+    None
+}

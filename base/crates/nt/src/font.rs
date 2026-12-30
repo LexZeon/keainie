@@ -288,54 +288,48 @@ pub struct Naming {
     pub italic: bool,
 }
 
-/// name 表里的一条：平台、语言、哪一项、字
-fn names(name: &[u8]) -> Vec<(u16, u16, u16, String)> {
-    let (Some(count), Some(base)) = (u16_at(name, 2), u16_at(name, 4)) else { return Vec::new() };
-    let mut out = Vec::new();
-    for i in 0..usize::from(count) {
-        let at = 6 + i * 12;
-        let (Some(platform), Some(encoding), Some(language), Some(id), Some(length), Some(offset)) = (
-            u16_at(name, at),
-            u16_at(name, at + 2),
-            u16_at(name, at + 4),
-            u16_at(name, at + 6),
-            u16_at(name, at + 8),
-            u16_at(name, at + 10),
-        ) else {
-            break;
-        };
-        let start = usize::from(base) + usize::from(offset);
-        let Some(bytes) = name.get(start..start + usize::from(length)) else { continue };
-        let text = match (platform, encoding) {
-            (0, _) | (3, 0 | 1 | 10) => {
-                let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c)).collect();
-                String::from_utf16_lossy(&units)
-            }
-            // Mac 平台 Roman：只要 ASCII 的
-            (1, 0) if bytes.is_ascii() => String::from_utf8_lossy(bytes).into_owned(),
-            _ => continue,
-        };
-        out.push((platform, language, id, text));
+/// name 表里认得的一条，字还没解
+struct Name<'a> {
+    platform: u16,
+    language: u16,
+    id: u16,
+    bytes: &'a [u8],
+}
+
+impl Name<'_> {
+    fn text(&self) -> String {
+        if self.platform == 1 {
+            return String::from_utf8_lossy(self.bytes).into_owned();
+        }
+        let units = self.bytes.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c));
+        char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
     }
-    out
+}
+
+/// 一个字体能有几百条（苹果的几十种语言各一份），用得到的往往只有一条：先只认，挑中了再解
+fn names(name: &[u8]) -> impl Iterator<Item = Name<'_>> {
+    let (count, base) = (u16_at(name, 2).unwrap_or(0), usize::from(u16_at(name, 4).unwrap_or(0)));
+    let rows = name.get(6..).unwrap_or_default().as_chunks::<12>().0;
+    rows.iter().take(count.into()).filter_map(move |row| {
+        let [platform, encoding, language, id, length, offset] =
+            [0, 2, 4, 6, 8, 10].map(|at| u16::from_be_bytes([row[at], row[at + 1]]));
+        let start = base + usize::from(offset);
+        let bytes = name.get(start..start + usize::from(length))?;
+        // Mac 平台 Roman：只要 ASCII 的
+        let known =
+            matches!((platform, encoding), (0, _) | (3, 0 | 1 | 10) | (1, 0)) && (platform != 1 || bytes.is_ascii());
+        known.then_some(Name { platform, language, id, bytes })
+    })
 }
 
 /// 由 name、OS/2、head 表认字体
 pub fn naming(name: &[u8], os2: Option<&[u8]>, head: Option<&[u8]>) -> Option<Naming> {
-    let all = names(name);
-    let pick = |id: u16| {
-        all.iter()
-            .find(|n| n.0 == 3 && n.1 == 0x409 && n.2 == id)
-            .or_else(|| all.iter().find(|n| n.0 == 3 && n.2 == id))
-            .or_else(|| all.iter().find(|n| n.2 == id))
-            .map(|n| n.3.clone())
-    };
-    let family = pick(1)?;
+    let family = name_string(name, 1)?;
     let every = |id: u16| {
         let mut found: Vec<String> = Vec::new();
-        for n in all.iter().filter(|n| n.2 == id) {
-            if !found.iter().any(|f| f == &n.3) {
-                found.push(n.3.clone());
+        for text in names(name).filter(|n| n.id == id).map(|n| n.text()) {
+            if !found.contains(&text) {
+                found.push(text);
             }
         }
         found
@@ -350,7 +344,7 @@ pub fn naming(name: &[u8], os2: Option<&[u8]>, head: Option<&[u8]>) -> Option<Na
     };
     let italic = os2.and_then(|o| u16_at(o, 62)).map(|s| s & 1 != 0).unwrap_or(false)
         || head.and_then(|h| u16_at(h, 44)).unwrap_or(0) & 2 != 0;
-    Some(Naming { families, typographic, family, postscript: pick(6).unwrap_or_default(), weight, italic })
+    Some(Naming { families, typographic, family, postscript: name_string(name, 6).unwrap_or_default(), weight, italic })
 }
 
 /// cmap 表里挑出来的一张：字（Unicode）→ 字形号
@@ -417,13 +411,18 @@ impl Cmap {
     }
 
     fn format4(t: &[u8]) -> Option<Cmap> {
-        let length = usize::from(u16_at(t, 2)?).min(t.len());
-        let t = &t[..length];
-        let count = usize::from(u16_at(t, 6)?) / 2;
+        // OpenType cmap 格式 4：length 包括表头，segCountX2 是每排 WORD 占的字节数。
+        let t = t.get(..usize::from(u16_at(t, 2)?))?;
+        let twice = usize::from(u16_at(t, 6)?);
+        if twice == 0 || twice % 2 != 0 {
+            return None;
+        }
+        let count = twice / 2;
         let ends = 14;
-        let starts = ends + count * 2 + 2;
-        let deltas = starts + count * 2;
-        let ranges = deltas + count * 2;
+        let starts = ends + twice + 2;
+        let deltas = starts + twice;
+        let ranges = deltas + twice;
+        let array = t.get(ranges + twice..)?;
         let mut segments = Vec::with_capacity(count);
         for i in 0..count {
             segments.push((
@@ -433,17 +432,20 @@ impl Cmap {
                 u16_at(t, ranges + i * 2)?,
             ));
         }
-        let array = ranges + count * 2;
-        let glyph_ids =
-            t.get(array..).unwrap_or(&[]).as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c)).collect();
+        let glyph_ids = array.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c)).collect();
         Some(Cmap { segments, glyph_ids, ..Cmap::default() })
     }
 
     fn format12(t: &[u8]) -> Option<Cmap> {
-        let count = (u32_at(t, 12)? as usize).min(t.len() / 12);
-        let groups = (0..count)
-            .map_while(|i| Some((u32_at(t, 16 + i * 12)?, u32_at(t, 20 + i * 12)?, u32_at(t, 24 + i * 12)?)))
-            .collect();
+        // OpenType cmap 格式 12：只在 length 以内读完整的 nGroups 组。残表交回 parse 继续选。
+        let t = t.get(..u32_at(t, 4)? as usize)?;
+        let count = u32_at(t, 12)? as usize;
+        let records = t.get(16..)?.as_chunks::<12>().0;
+        let groups = records
+            .get(..count)?
+            .iter()
+            .map(|g| Some((u32_at(g, 0)?, u32_at(g, 4)?, u32_at(g, 8)?)))
+            .collect::<Option<_>>()?;
         Some(Cmap { groups, ..Cmap::default() })
     }
 
@@ -460,7 +462,7 @@ impl Cmap {
         if !self.groups.is_empty() {
             let i = self.groups.partition_point(|g| g.1 < c);
             return match self.groups.get(i) {
-                Some(&(start, _, first)) if start <= c => (first + (c - start)) as u16,
+                Some(&(start, _, first)) if start <= c => Self::group_glyph(first, c - start),
                 _ => 0,
             };
         }
@@ -470,10 +472,22 @@ impl Cmap {
         if start > c {
             return 0;
         }
+        self.segment_glyph(i, start, delta, range, c)
+    }
+
+    // OpenType cmap 格式 12：起始号加上组内偏移，坏表不能绕回另一个字形。
+    fn group_glyph(first: u32, offset: u32) -> u16 {
+        first.checked_add(offset).and_then(|g| u16::try_from(g).ok()).unwrap_or(0)
+    }
+
+    fn segment_glyph(&self, i: usize, start: u16, delta: i16, range: u16, c: u16) -> u16 {
         if range == 0 {
             return c.wrapping_add(delta as u16);
         }
-        // idRangeOffset 是从它自己那一格往后数的字节：落在后面的 glyphIdArray 里
+        // OpenType cmap 格式 4：idRangeOffset 从自己这一格往后数字节，必须落在 WORD 边界。
+        if !range.is_multiple_of(2) {
+            return 0;
+        }
         let at = i + usize::from(range / 2) + usize::from(c - start);
         match at.checked_sub(self.segments.len()).and_then(|j| self.glyph_ids.get(j)) {
             Some(&0) | None => 0,
@@ -541,6 +555,10 @@ pub struct Face {
 struct Stand {
     /// 每个字形自己有多宽
     natural: Vec<u16>,
+    /// 被顶替的字体明确没有的码点
+    missing: Vec<u32>,
+    /// 真机有字宽，主替身没有字形或和另一个宽度不同的字共用字形
+    need: Vec<u32>,
     widest: i32,
     pitch_and_family: Option<u8>,
     /// 字号、字形号、多宽：和照比例的不一样的，从小到大排
@@ -692,7 +710,11 @@ impl Face {
         (face.win_ascent, face.win_descent) = m.win;
         face.vdmx.clone_from(&m.heights);
         let mut stand = Stand { widest: m.widest, ..Stand::default() };
+        stand.missing.clone_from(&m.missing);
         if m.same {
+            // glyphs/standin 的 Tahoma 常规、粗体 M 行和 W 行。旧版末字不同，也少了一些标点。
+            face.last = m.characters[1];
+            stand.need = m.characters_wide().filter_map(|(c, _)| (self.glyph(c) == 0).then_some(c)).collect();
             face.stand = Some(stand);
             return face;
         }
@@ -712,15 +734,18 @@ impl Face {
         if m.other != 0 {
             face.advances.iter_mut().filter(|w| **w != 0).for_each(|w| *w = m.other);
         }
-        // 两个字用同一个字形的（「-」和软连字符）照前一个
+        // glyphs/standin 的 W 2010 行。两个字共用一个字形，先照前一个的宽；
+        // 后一个宽不同的和缺字一起找单独的轮廓，找不到仍能画原字。
         let mut given = HashSet::new();
         for (c, wide) in m.characters_wide() {
-            let glyph = face.cmap.glyph(c);
+            let glyph = face.glyph(c);
             if let Some(w) = face.advances.get_mut(usize::from(glyph)).filter(|_| glyph != 0 && given.insert(glyph)) {
                 *w = wide;
+            } else if glyph == 0 || face.units_wide(glyph) != wide {
+                stand.need.push(c);
             }
         }
-        let odd = m.odd.iter().map(|(&(ppem, c), &w)| (ppem, face.cmap.glyph(c), w));
+        let odd = m.odd.iter().map(|(&(ppem, c), &w)| (ppem, face.glyph(c), w));
         stand.odd = odd.filter(|odd| odd.1 != 0).collect();
         stand.odd.sort_unstable();
         face.stand = Some(stand);
@@ -730,6 +755,11 @@ impl Face {
     /// 顶着别的字体用的，字宽照那个字体
     pub fn stands(&self) -> bool {
         self.stand.as_ref().is_some_and(|stand| !stand.natural.is_empty())
+    }
+
+    /// 要从本机别的字体补的码点，顺序同度量表。
+    pub fn needed_glyphs(&self) -> &[u32] {
+        self.stand.as_ref().map_or(&[], |s| &s.need)
     }
 
     /// 顶替别的字体时，字形 `glyph` 横着拉多少、再往右挪多少（字体单位）：自己比给的格子宽的拉窄，窄的在格子里居中。
@@ -871,9 +901,57 @@ impl Face {
         }
     }
 
-    /// 字 `c` 的字形号；没有答 0
+    /// OpenType maxp 的 numGlyphs 是个数。给替身的字形接着编号前，先在各自字体里检查，缺字答 0。
     pub fn glyph(&self, c: u32) -> u16 {
-        self.cmap.glyph(c)
+        self.checked_glyph(self.cmap.glyph(c))
+    }
+
+    /// 真 Windows 的 glyphs/standin 用 GetGlyphIndicesW 问选中的字体有没有这个字。
+    /// 没有的字仍可以借本机字形来画，不能据此说原字体有。
+    pub fn listed_glyph(&self, c: u32) -> u16 {
+        self.listed_index(c, self.cmap.glyph(c))
+    }
+
+    fn listed_index(&self, c: u32, glyph: u16) -> u16 {
+        if self.stand.as_ref().is_some_and(|s| s.missing.binary_search(&c).is_ok()) {
+            return 0;
+        }
+        self.checked_glyph(glyph)
+    }
+
+    fn checked_glyph(&self, glyph: u16) -> u16 {
+        if glyph < self.glyphs {
+            glyph
+        } else {
+            0
+        }
+    }
+
+    /// OpenType cmap 格式 4、12 的段按码点排好，列 GLYPHSET 时只走有段的地方。
+    /// 符号表有低位别名，乱序、重叠的表也仍按逐字查询的结果列。
+    pub fn glyph_set(&self) -> Vec<u8> {
+        let map = &self.cmap;
+        let slow = || glyph_set(|c| self.listed_glyph(c));
+        if map.symbol {
+            return slow();
+        }
+        if !map.groups.is_empty() {
+            let groups = &map.groups;
+            if groups.iter().any(|g| g.0 > g.1) || groups.windows(2).any(|w| w[0].1 >= w[1].0) {
+                return slow();
+            }
+            return mapped_set(groups.iter().flat_map(|&(start, end, first)| {
+                (start..=end.min(0xffff)).map(move |c| (c, self.listed_index(c, Cmap::group_glyph(first, c - start))))
+            }));
+        }
+        let segments = &map.segments;
+        if segments.iter().any(|s| s.1 > s.0) || segments.windows(2).any(|w| w[0].0 >= w[1].1) {
+            return slow();
+        }
+        mapped_set(segments.iter().enumerate().flat_map(|(i, &(end, start, delta, range))| {
+            (start..=end)
+                .map(move |c| (u32::from(c), self.listed_index(c.into(), map.segment_glyph(i, start, delta, range, c))))
+        }))
     }
 
     /// `hdmx` 里这个字号的那一条从第几个字节起
@@ -1059,7 +1137,7 @@ fn vdmx(t: &[u8]) -> Vec<(u16, i16, i16)> {
     out
 }
 
-/// TEXTMETRICW 的字节：`sized` 加上内部行距（字高减字号）、横竖分辨率 96
+/// TEXTMETRICW 的字节：`sized` 加上内部行距（字高减字号）、横竖分辨率和 DC 一样（文档「TEXTMETRICW」）
 pub fn text_metrics(sized: &Sized) -> [u8; TEXTMETRIC_SIZE] {
     let mut b = [0u8; TEXTMETRIC_SIZE];
     let longs = [
@@ -1072,8 +1150,8 @@ pub fn text_metrics(sized: &Sized) -> [u8; TEXTMETRIC_SIZE] {
         sized.widest,
         sized.weight,
         0,
-        96,
-        96,
+        crate::metrics::process_dpi() as i32,
+        crate::metrics::process_dpi() as i32,
     ];
     for (i, v) in longs.iter().enumerate() {
         b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
@@ -1152,18 +1230,18 @@ pub fn extents(widths: &[i32], max: i32) -> (Vec<i32>, usize) {
 /// 从结构开头数的字节数），按 8 个字节对齐
 pub const OUTLINE_METRICS_SIZE: usize = 232;
 
-/// name 表里第 `id` 项（先要英语的 Windows 平台的）
+/// name 表里第 `id` 项：先要英语的 Windows 平台的，再要 Windows 平台别的语言的，再要别的平台的。
+/// GetOutlineTextMetrics 每问一次要四项，编辑器、Uniscribe 一句话问好几回，只解挑中的那一条
 pub fn name_string(name: &[u8], id: u16) -> Option<String> {
-    let all = names(name);
-    all.iter()
-        .find(|n| n.0 == 3 && n.1 == 0x409 && n.2 == id)
-        .or_else(|| all.iter().find(|n| n.0 == 3 && n.2 == id))
-        .or_else(|| all.iter().find(|n| n.2 == id))
-        .map(|n| n.3.clone())
+    let all = || names(name).filter(|n| n.id == id);
+    let windows = || all().filter(|n| n.platform == 3);
+    windows().find(|n| n.language == 0x409).or_else(|| windows().next()).or_else(|| all().next()).map(|n| n.text())
 }
 
 /// 算轮廓字体度量要的几张表（没有的给 None）和四个名字：家族、字体、样式、全名
 pub struct OutlineSource<'a> {
+    /// 顶替字体的行度量，单位可以和文件里的不同
+    pub stand: Option<&'a Face>,
     pub os2: Option<&'a [u8]>,
     pub head: Option<&'a [u8]>,
     pub hhea: Option<&'a [u8]>,
@@ -1201,9 +1279,15 @@ pub fn outline_text_metrics(sized: &Sized, units: i32, src: &OutlineSource) -> V
     put(124, s(i16_of(src.head, 42)));
     put(128, s(i16_of(src.head, 40)));
     put(132, s(i16_of(src.head, 38)));
-    put(136, s(i16_of(src.hhea, 4)));
-    put(140, s(i16_of(src.hhea, 6)));
-    put(144, s(i16_of(src.hhea, 8)));
+    // 真 Windows 的 glyphs/standin 的 H 行。三项行度量照被顶替的字体缩放，
+    // 轮廓、斜度和 EM 方格还是实际字形的，不能连它们的单位一起换。
+    let lines = match src.stand {
+        Some(face) => [face.ascender, face.descender, face.line_gap].map(|n| scale(n, sized.ppem, face.units)),
+        None => [4, 6, 8].map(|at| s(i16_of(src.hhea, at))),
+    };
+    for (i, value) in lines.into_iter().enumerate() {
+        put(136 + i * 4, value);
+    }
     put(148, u16_of(src.head, 46) as i32);
     for (i, at) in [10, 12, 14, 16, 18, 20, 22, 24].iter().enumerate() {
         put(152 + i * 4, s(i16_of(src.os2, *at)));
@@ -1243,6 +1327,46 @@ pub const ABC_INT: u32 = 0x01;
 pub const ABC_INDICES: u32 = 0x02;
 pub const WIDTH_INT: u32 = 0x02;
 pub const WIDTH_INDICES: u32 = 0x08;
+
+/// 文档「GetFontUnicodeRanges」「GLYPHSET」「WCRANGE」：四个 DWORD 后面每段是起点和长度，
+/// 都是 16 位。只收单个 WCHAR 能表示的 Unicode 字符。字形号 0 是 OpenType 的 .notdef。
+pub fn glyph_set(glyph: impl Fn(u32) -> u16) -> Vec<u8> {
+    mapped_set((0..0xd800).chain(0xe000..0x10000).map(|c| (c, glyph(c))))
+}
+
+// 输入按码点递增，限于基本多文种平面。相邻两段可以接成一段，段内也可能有缺字。
+fn mapped_set(mapped: impl Iterator<Item = (u32, u16)>) -> Vec<u8> {
+    const GS_8BIT_INDICES: u32 = 1;
+    let mut out = vec![0; 16];
+    let mut flags = GS_8BIT_INDICES;
+    let mut total = 0u32;
+    let mut append = |start: u32, next: u32| {
+        if start < next {
+            out.extend_from_slice(&(start as u16).to_le_bytes());
+            out.extend_from_slice(&((next - start) as u16).to_le_bytes());
+        }
+    };
+    let (mut start, mut next) = (0, 0);
+    for (c, id) in mapped {
+        if id == 0 || (0xd800..0xe000).contains(&c) {
+            continue;
+        }
+        if c != next {
+            append(start, next);
+            start = c;
+        }
+        next = c + 1;
+        total += 1;
+        if id > 255 {
+            flags = 0;
+        }
+    }
+    append(start, next);
+    let bytes = out.len() as u32;
+    let header = [bytes, flags, total, (bytes - 16) / 4].map(u32::to_le_bytes);
+    out[..16].copy_from_slice(header.as_flattened());
+    out
+}
 
 /// 文档「FONTSIGNATURE」：OS/2 表的 ulUnicodeRange1～4（第 42 个字节起）、ulCodePageRange1～2（第 78 个字节起，版本 1 起才有）。
 /// 没有 OS/2 表的全 0
@@ -1428,6 +1552,46 @@ pub fn font_data_part(size: u64, offset: u32, wanted: u32) -> Result<u32, u32> {
 mod tests {
     use super::*;
 
+    /// OpenType「name — Naming Table」。挑哪一条、认不得的跳过、写坏的长度不越界
+    #[test]
+    fn one_name_is_picked_without_reading_the_rest() {
+        let wide = |t: &str| t.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        let table = |rows: &[(u16, u16, u16, u16, Vec<u8>)]| {
+            let (mut head, mut text) = (Vec::<u8>::new(), Vec::<u8>::new());
+            for n in [0, rows.len() as u16, 6 + 12 * rows.len() as u16] {
+                head.extend(n.to_be_bytes());
+            }
+            for (platform, encoding, language, id, bytes) in rows {
+                for n in [*platform, *encoding, *language, *id, bytes.len() as u16, text.len() as u16] {
+                    head.extend(n.to_be_bytes());
+                }
+                text.extend(bytes);
+            }
+            head.extend(text);
+            head
+        };
+        let rows = [
+            (3, 5, 0x409, 1, wide("认不得的编码")),
+            (1, 0, 0, 1, b"Mac".to_vec()),
+            (1, 0, 0, 2, vec![0x80]),
+            (3, 1, 0x804, 1, wide("宋体")),
+            (3, 1, 0x409, 1, wide("Sim😀Sun")),
+            (0, 3, 0, 4, wide("Full")),
+            (3, 10, 0x411, 6, vec![0xd8, 0, 0, 0x41]),
+        ];
+        let all = table(&rows);
+        let named = |id| name_string(&all, id);
+        assert_eq!(named(1).as_deref(), Some("Sim😀Sun"));
+        assert_eq!((named(2), named(3)), (None, None));
+        assert_eq!((named(4).as_deref(), named(6).as_deref()), (Some("Full"), Some("\u{fffd}A")));
+        assert_eq!(name_string(&table(&rows[..4]), 1).as_deref(), Some("宋体"));
+        assert_eq!(name_string(&table(&rows[..3]), 1).as_deref(), Some("Mac"));
+        assert_eq!(naming(&all, None, None).unwrap().families, ["Mac", "宋体", "Sim😀Sun"]);
+        for cut in 0..all.len() {
+            let _ = (name_string(&all[..cut], 1), naming(&all[..cut], None, None));
+        }
+    }
+
     #[test]
     fn justification_spreads_like_windows() {
         // Window/sc_justify：「a b c d」每个字到哪（a 9、空格 4、b 9、c 8、d 9 像素），最后一个是一共多宽
@@ -1454,6 +1618,180 @@ mod tests {
         let mut widths = [9, 4, 9, 4, 8, 4, 9];
         justify(&units, &mut widths, 9, -1);
         assert_eq!(widths.iter().sum::<i32>(), 35, "空格最窄是 0");
+    }
+
+    // GLYPHSET 统计的是每段的字符数。同一个字形用在几个码点也要各算一个。
+    #[test]
+    fn glyph_set_keeps_gaps_and_singletons() {
+        let small = glyph_set(|c| match c {
+            32 => 1,
+            65 | 66 => 255,
+            _ => 0,
+        });
+        let want = [24u32, 1, 3, 2, 0x10020, 0x20041].map(u32::to_le_bytes);
+        assert_eq!(small, want.as_flattened());
+        let all = glyph_set(|c| if c == 0xffff { 256 } else { 1 });
+        let want = [24u32, 0, 0xf800, 2, 0xd800_0000, 0x2000_e000].map(u32::to_le_bytes);
+        assert_eq!(all, want.as_flattened());
+    }
+
+    /// glyphs/standin，Segoe UI 常规的 W 2010 行。2022 有，2023 没有，2027 没问。
+    #[test]
+    fn reported_coverage_distinguishes_missing_from_unmeasured() {
+        let m = standin::measures("Segoe UI", 400, false).unwrap();
+        for cmap in [
+            Cmap { groups: vec![(0x2022, 0x2027, 1)], ..Cmap::default() },
+            Cmap { segments: vec![(0x2027, 0x2022, 1 - 0x2022, 0)], ..Cmap::default() },
+        ] {
+            let face = Face { cmap, glyphs: 7, ..Face::default() }.standing_for(m);
+            assert_eq!(face.listed_glyph(0x2022), 1);
+            assert_eq!(face.listed_glyph(0x2023), 0);
+            assert_eq!(face.glyph(0x2023), 2);
+            assert_eq!(face.listed_glyph(0x2027), 6);
+            assert_eq!(face.glyph_set(), glyph_set(|c| face.listed_glyph(c)));
+        }
+    }
+
+    // OpenType cmap 4 的 glyphIdArray 中间可以有缺字，不能只看段的首尾。
+    #[test]
+    fn glyph_set_uses_the_mapped_indices() {
+        let map = Cmap {
+            segments: vec![(0x44, 0x41, 1, 4), (0x45, 0x45, -1, 0)],
+            glyph_ids: vec![2, 0, 3, 4],
+            ..Cmap::default()
+        };
+        let set = glyph_set(|c| map.glyph(c));
+        let want = [24u32, 1, 4, 2, 0x10041, 0x30043].map(u32::to_le_bytes);
+        assert_eq!(set, want.as_flattened());
+    }
+
+    #[test]
+    fn glyph_set_skips_overflow_and_supplementary_groups() {
+        let map = Cmap {
+            groups: vec![(1, 9, u32::MAX), (10, 11, 256), (12, 12, 65537), (0x10000, 0x10100, 1)],
+            ..Cmap::default()
+        };
+        let set = glyph_set(|c| map.glyph(c));
+        let want = [20u32, 0, 2, 1, 0x2000a].map(u32::to_le_bytes);
+        assert_eq!(set, want.as_flattened());
+    }
+
+    // 文档 GLYPHSET、WCRANGE。按 GetGlyphIndicesW 的办法逐字查，再把各段展开，
+    // 独立核对顺序、空洞、首尾、段数、字符数和 GS_8BIT_INDICES。
+    fn check_ranges(cmap: Cmap, glyphs: u16) {
+        let face = Face { cmap, glyphs, ..Face::default() };
+        let set = face.glyph_set();
+        let expected: Vec<_> = (0..=0xffff).filter(|&c| char::from_u32(c).is_some() && face.glyph(c) != 0).collect();
+        let small = expected.iter().all(|&c| face.glyph(c) <= 255);
+        let mut codes = Vec::new();
+        let (pairs, tail) = set[16..].as_chunks::<4>();
+        assert!(tail.is_empty());
+        for pair in pairs {
+            let start = u32::from(u16::from_le_bytes([pair[0], pair[1]]));
+            let count = u32::from(u16::from_le_bytes([pair[2], pair[3]]));
+            assert!(count > 0 && codes.last().is_none_or(|&c| c + 1 < start));
+            codes.extend(start..start + count);
+        }
+        assert_eq!(codes, expected);
+        let header = [set.len() as u32, u32::from(small), expected.len() as u32, (set.len() as u32 - 16) / 4];
+        assert_eq!(&set[..16], header.map(u32::to_le_bytes).as_flattened());
+        assert_eq!(set, glyph_set(|c| face.glyph(c)));
+    }
+
+    #[test]
+    fn glyph_set_walks_segments_and_groups() {
+        // cmap 4：头一个码点、相邻段、数组里的 0、奇偏移、短数组、回绕到 0 和最后一个码点。
+        let segments = vec![(2, 0, 1, 0), (6, 3, 1, 8), (9, 7, 0, 3), (14, 10, 0, 12), (65535, 65532, 3, 0)];
+        let glyph_ids = vec![254, 0, 255, 256, 1, 2];
+        let map = Cmap { segments, glyph_ids, ..Cmap::default() };
+        for limit in [0, 2, 256, 257, u16::MAX] {
+            check_ranges(map.clone(), limit);
+        }
+        // cmap 12：跨过代理区，组内溢出，跨出基本平面，补充平面的长组不能按组长循环。
+        let groups = vec![
+            (0, 0xd7ff, 1),
+            (0xd800, 0xe001, 1),
+            (0xe002, 0xe004, u32::MAX),
+            (0xfffe, 0x10010, 255),
+            (0x10020, u32::MAX, 1),
+        ];
+        check_ranges(Cmap { groups, ..Cmap::default() }, u16::MAX);
+        check_ranges(Cmap::default(), 8);
+    }
+
+    #[test]
+    fn glyph_set_preserves_aliases_and_lookup_order() {
+        let groups = vec![(0xf020, 0xf07e, 1)];
+        check_ranges(Cmap { groups, symbol: true, ..Cmap::default() }, 128);
+        for groups in [vec![(40, 60, 1), (60, 70, 0)], vec![(80, 90, 1), (40, 70, 2)], vec![(51, 50, 3)]] {
+            check_ranges(Cmap { groups, ..Cmap::default() }, 64);
+        }
+        for segments in [vec![(60, 40, 0, 0), (70, 60, -60, 0)], vec![(90, 80, 0, 0), (70, 40, 0, 0)]] {
+            check_ranges(Cmap { segments, ..Cmap::default() }, 128);
+        }
+    }
+
+    // OpenType cmap 格式 12 的 length 从格式号起算，nGroups 个组每个 12 字节。
+    // 第一张表不完整时仍能选第二张，不能借后面的字节拼出一个字形。
+    #[test]
+    fn cmap12_respects_its_own_length() {
+        let mut data = [2u32, 0x3000a, 20, 0x30001, 60, 12 << 16, 40, 0, 2, 65, 65, 2, 0x10000, 0x10001, 7]
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<_>>();
+        // 格式 4 只有 B 和结束段。
+        data.extend(
+            [4u16, 32, 0, 4, 4, 1, 0, 66, 65535, 0, 66, 65535, 3u16.wrapping_sub(66), 1, 0, 0]
+                .into_iter()
+                .flat_map(u16::to_be_bytes),
+        );
+        let ids = |bytes: &[u8]| {
+            let map = Cmap::parse(bytes);
+            [65, 66, 0x10000, 0x10001].map(|c| map.glyph(c))
+        };
+        assert_eq!(ids(&data), [2, 0, 7, 8]);
+        for length in (0u32..40).chain([73, u32::MAX]) {
+            data[24..28].copy_from_slice(&length.to_be_bytes());
+            assert_eq!(ids(&data), [0, 3, 0, 0], "length={length}");
+        }
+        data[24..28].copy_from_slice(&40u32.to_be_bytes());
+        for end in 20..60 {
+            assert_eq!(ids(&data[..end]), [0; 4], "截在 {end}");
+        }
+        for count in [3u32, u32::MAX] {
+            data[32..36].copy_from_slice(&count.to_be_bytes());
+            assert_eq!(ids(&data), [0, 3, 0, 0]);
+        }
+    }
+
+    // OpenType cmap 格式 4 的 segCountX2 是段数的两倍，idRangeOffset 按字节指到一个 WORD。
+    #[test]
+    fn cmap4_does_not_round_down_offsets_or_counts() {
+        let words = [4u16, 36, 0, 4, 4, 1, 0, 66, 65535, 0, 65, 65535, 0, 1, 4, 0, 2, 3];
+        let ids = |words: [u16; 18]| {
+            let bytes = words.map(u16::to_be_bytes);
+            let map = Cmap::format4(bytes.as_flattened()).unwrap_or_default();
+            [map.glyph(65), map.glyph(66)]
+        };
+        assert_eq!(ids(words), [2, 3]);
+        for (index, value) in [(1, 38), (3, 5), (14, 5)] {
+            let mut bad = words;
+            bad[index] = value;
+            assert_eq!(ids(bad), [0, 0], "第 {index} 个 WORD 改成 {value}");
+        }
+    }
+
+    // OpenType maxp.numGlyphs 包括 0 号字形。查一个字和列整张表都不能用到它以后的号。
+    #[test]
+    fn cmap_indices_fit_the_face() {
+        let groups = vec![(65, 66, 3), (67, 67, 65535), (68, 68, 2)];
+        let segments = vec![(66, 65, -62, 0), (67, 67, -68, 0), (68, 68, -66, 0)];
+        for cmap in [Cmap { groups, ..Cmap::default() }, Cmap { segments, ..Cmap::default() }] {
+            let face = Face { glyphs: 4, cmap, ..Face::default() };
+            assert_eq!([65, 66, 67, 68].map(|c| face.glyph(c)), [3, 0, 0, 2]);
+            let want = [24u32, 1, 2, 2, 0x10041, 0x10044].map(u32::to_le_bytes);
+            assert_eq!(glyph_set(|c| face.glyph(c)), want.as_flattened());
+        }
     }
 
     /// FONTSIGNATURE 照 OS/2 表的位置取；版本 0 的没有代码页那两格
@@ -1498,6 +1836,7 @@ mod tests {
         let mut head = vec![0u8; 54];
         head[42..44].copy_from_slice(&1854i16.to_be_bytes());
         let src = OutlineSource {
+            stand: None,
             os2: Some(&os2),
             head: Some(&head),
             hhea: None,
@@ -1519,6 +1858,35 @@ mod tests {
         assert_eq!(&b[family..family + 4], &[b'A', 0, b'r', 0]);
         let style = u64::from_le_bytes(b[216..224].try_into().unwrap()) as usize;
         assert_eq!(&b[style..style + 2], &[b'R', 0]);
+    }
+
+    /// glyphs/standin 的 Consolas 常规体，替身每 em 1000 单位，行度量每 em 2048 单位。
+    #[test]
+    fn outline_uses_the_stand_in_line_metrics_in_their_own_units() {
+        let face = Face { units: 1000, advances: vec![500], ..Face::default() };
+        let m = standin::measures("Consolas", 400, false).unwrap();
+        let stand = face.standing_for(m);
+        assert!(stand.stands());
+        let mut hhea = [0u8; 10];
+        hhea[4..6].copy_from_slice(&750i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-250i16).to_be_bytes());
+        let mut src = OutlineSource {
+            stand: Some(&stand),
+            os2: None,
+            head: None,
+            hhea: Some(&hhea),
+            post: None,
+            names: Default::default(),
+        };
+        let read = |src: &OutlineSource, ppem| {
+            let sized = Sized { ppem, ..Sized::default() };
+            let b = outline_text_metrics(&sized, face.units, src);
+            [96, 136, 140, 144].map(|i| i32::from_le_bytes(b[i..i + 4].try_into().unwrap()))
+        };
+        assert_eq!(read(&src, 2048), [1000, 1521, -527, 350]);
+        assert_eq!(read(&src, 16), [1000, 12, -4, 3]);
+        src.stand = None;
+        assert_eq!(read(&src, 16), [1000, 12, -4, 0]);
     }
 
     /// GetFontData：要多少、拷一部分、拷剩下的、起点在末尾以后

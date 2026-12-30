@@ -22,6 +22,25 @@ const WM_INITMENUPOPUP: u32 = 0x0117;
 /// 文档「System Error Codes」：参数不对
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
+/// 文档「TranslateAcceleratorW」：菜单外、菜单栏和窗口菜单分开。最小化只挡菜单栏的
+/// WM_COMMAND，窗口菜单走 WM_SYSCOMMAND。菜单句柄留到初始化以后核对。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Accelerator {
+    Plain,
+    Bar(u64),
+    System(u64),
+}
+
+impl Accelerator {
+    fn message(self, style: u32) -> Option<u32> {
+        match self {
+            Self::System(_) => Some(base_nt::window::WM_SYSCOMMAND),
+            Self::Bar(_) if style & base_nt::window::WS_MINIMIZE != 0 => None,
+            _ => Some(WM_COMMAND),
+        }
+    }
+}
+
 /// 窗口的菜单栏（[`Calls::menu_bar`]，屏幕坐标）；`texts` 是每项的字从项的左边多远写起，`look` 是整条的样子
 pub(super) struct MenuBar {
     pub menu: u64,
@@ -48,6 +67,7 @@ const MIM_BACKGROUND: u32 = 0x2;
 const MIM_HELPID: u32 = 0x4;
 const MIM_MENUDATA: u32 = 0x8;
 const MIM_STYLE: u32 = 0x10;
+const MIM_APPLYTOSUBMENUS: u32 = 0x8000_0000;
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().expect("4 个字节"))
@@ -156,14 +176,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserThunkedMenuInfo(菜单, MENUINFO)`（文档「SetMenuInfo」）：照 fMask 改；MIM_APPLYTOSUBMENUS 的连子菜单一起
     pub(super) fn set_menu_info(&self, a: &Arguments) -> Status {
-        const MIM_APPLYTOSUBMENUS: u32 = 0x8000_0000;
         let mut info = [0u8; MENU_INFO_SIZE];
         if !self.memory.read(a.get(1), &mut info) || u32_at(&info, 0) as usize != MENU_INFO_SIZE {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
         let mask = u32_at(&info, 4);
-        let set = |m: &mut menu::Menu| {
+        // 文档「MENUINFO」：MIM_APPLYTOSUBMENUS 改所有子菜单。固定次数截断会让同一棵
+        // 菜单里一部分按位置通知，另一部分仍发命令号。共享和回指只登记一遍，不递归。
+        let all = mask & MIM_APPLYTOSUBMENUS != 0;
+        let root = a.get(0);
+        let mut seen = std::collections::HashSet::new();
+        if all {
+            seen.insert(root as u32);
+        }
+        let mut below = Vec::new();
+        let mut set = |m: &mut menu::Menu, below: &mut Vec<u64>| {
             if mask & MIM_STYLE != 0 {
                 m.style = u32_at(&info, 8);
             }
@@ -179,14 +207,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if mask & MIM_MENUDATA != 0 {
                 m.menu_data = u64_at(&info, 32);
             }
-            m.items.iter().map(|i| i.sub).filter(|&sub| sub != 0).collect::<Vec<_>>()
+            if all {
+                for item in &m.items {
+                    if item.sub != 0 && seen.insert(item.sub as u32) {
+                        below.push(item.sub);
+                    }
+                }
+            }
         };
-        let Some(mut below) = self.icons.with_menu(a.get(0), set) else { return self.not_a_menu() };
-        // 子菜单可以自己套自己：一共改这么多张就停
-        let mut left = 1000;
-        while let Some(sub) = below.pop().filter(|_| mask & MIM_APPLYTOSUBMENUS != 0 && left > 0) {
-            below.extend(self.icons.with_menu(sub, set).unwrap_or_default());
-            left -= 1;
+        if self.icons.with_menu(root, |m| set(m, &mut below)).is_none() {
+            return self.not_a_menu();
+        }
+        while let Some(sub) = below.pop() {
+            self.icons.with_menu(sub, |m| set(m, &mut below));
         }
         Status(1)
     }
@@ -224,8 +257,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (x, y) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32);
         let count = self.icons.count(a.get(1)).unwrap_or(0);
         let bar = self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)).map(|bar| bar.items);
+        let scale = self.window_scale(a.get(0));
+
         let at = |i: usize| match &bar {
-            Some(items) => items.get(i).copied(),
+            Some(items) => items.get(i).map(|r| self.caller_area(*r, scale)),
             None => self.popup_item_rect(a.get(1), i),
         };
         let inside = |r: Rect| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
@@ -496,10 +531,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 菜单栏多高（[`menubar::height`]），不算下面空着的那一行
     pub(super) fn menu_bar_height(&self, menu: u64) -> i32 {
-        let Some(items) = self.icons.with_menu(menu, |m| m.items.clone()) else { return menubar::ROW };
+        let Some(items) = self.icons.with_menu(menu, |m| m.items.clone()) else { return menubar::row() };
         // 只有带图的会比一行高：平常的菜单不用一张张去量
         if items.iter().all(|item| item.bitmap == 0) {
-            return menubar::ROW;
+            return menubar::row();
         }
         let pictures = self.bar_pictures(&items);
         menubar::height(
@@ -511,6 +546,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 菜单的字量宽，两边各留字的平均宽）。窗口没挂菜单答 None。Mac 上没有 Segoe UI，字宽差一两个像素
     /// （真 Windows 的 `Window/menubar_items` 是 32、34、39，底座 33、35、39）
     pub(super) fn menu_bar(&self, hwnd: u64) -> Option<MenuBar> {
+        let _units = base_nt::metrics::layout_at(self.window_scale(hwnd));
         let menu = self.window_menu(hwnd)?;
         let (style, ex_style, window) = self.windows.with(hwnd, |w| (w.style, w.ex_style, w.window))?;
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
@@ -569,6 +605,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
     pub(super) fn draw_menu_items(&self, hwnd: u32, part: &base_nt::region::Region, only: Option<&[usize]>) {
+        let _units = base_nt::metrics::layout_at(self.window_scale(hwnd.into()));
         use base_nt::metrics::system_color;
         use base_nt::region::{Region, RGN_AND};
         /// 文档「GetSysColor」
@@ -629,7 +666,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let selected = lit == Some(i);
             if own(item) {
                 let action = if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE };
-                drawn.push(ownmenu::Drawn { item: item.clone(), origin: (0, 0), rect: r, selected, action });
+                drawn.push(ownmenu::Drawn { at: i, item: item.clone(), origin: (0, 0), rect: r, selected, action });
                 continue;
             }
             if only.is_some() || selected {
@@ -649,21 +686,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let top = middle(h) - r.top;
                     let rect = Rect { left: r.left, top, right: r.left + w, bottom: top + h };
                     let (item, origin, action) = (item.clone(), (r.left, r.top), ownmenu::ODA_DRAWENTIRE);
-                    drawn.push(ownmenu::Drawn { item, origin, rect, selected, action });
+                    drawn.push(ownmenu::Drawn { at: i, item, origin, rect, selected, action });
                 }
                 menu::HBMMENU_SYSTEM => {
                     let icon = self.windows.full(item.data).and_then(|window| self.small_icon(window));
-                    icons.extend(icon.map(|icon| (icon, (r.left + menubar::SIDE, middle(menubar::ICON)))));
+                    icons.extend(icon.map(|icon| (icon, (r.left + menubar::side(), middle(menubar::icon())))));
                 }
                 bitmap @ 1..=menu::HBMMENU_POPUP_MINIMIZE => {
+                    let s = base_nt::metrics::layout_scale();
                     let on = |x: i32, y: i32, w: i32, h: i32| {
-                        let (left, top) = (r.left + x, middle(menubar::ROW) + y);
+                        let (left, top) = (r.left + x, middle(menubar::row()) + y);
                         Rect { left, top, right: left + w, bottom: top + h }
                     };
                     let mark = menubar::button(bitmap);
                     if let Some(mark) = mark.filter(|_| bar.look.framed) {
                         pieces.extend(
-                            menubar::framed(mark).into_iter().map(|(x, y, w, h, color)| (on(x, y, w, h), color)),
+                            menubar::framed(mark)
+                                .into_iter()
+                                .map(|(x, y, w, h, color)| (on(x * s, y * s, w * s, h * s), color)),
                         );
                         continue;
                     }
@@ -678,12 +718,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let under = if selected { hot } else { plain };
                     let shape = menulook::mark(mark, 0).into_iter();
                     pieces.extend(
-                        shape.map(|(x, y, w, h, much)| (on(x - 5, y - 2, w, h), menulook::mix(under, ink, much))),
+                        shape.map(|(x, y, w, h, much)| {
+                            (on(x - 5 * s, y - 2 * s, w, h), menulook::mix(under, ink, much))
+                        }),
                     );
                 }
                 bitmap => {
                     let high = self.bitmap_size(bitmap as u32).map_or(0, |size| size.1);
-                    let at = (r.left + menubar::SIDE, middle(high));
+                    let at = (r.left + menubar::side(), middle(high));
                     let (bitmap, gray) = (bitmap as u32, gray(item));
                     pictures.push(track::Picture { at, bitmap, gray, classic: false, old_mark: false });
                 }
@@ -746,6 +788,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             return Status(0);
         };
+        let rect = self.caller_area(rect, self.window_scale(a.get(0)));
         for (i, v) in [rect.left, rect.top, rect.right, rect.bottom].iter().enumerate() {
             b[4 + i * 4..8 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
@@ -759,7 +802,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn get_menu_item_rect(&self, a: &Arguments) -> Status {
         let item = a.get(2) as u32 as usize;
         let found = match self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)) {
-            Some(bar) => bar.items.get(item).copied(),
+            Some(bar) => bar.items.get(item).map(|r| self.caller_area(*r, self.window_scale(a.get(0)))),
             None => self.popup_item_rect(a.get(1), item),
         };
         let Some(r) = found else { return Status(0) };
@@ -821,12 +864,75 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// `NtUserTranslateAccelerator(窗口, 表, MSG)`（文档「TranslateAccelerator」，真 Windows 的 `Window/accel_*`）：
-    /// 按下的键、出的字对上表里一项（[`menu::accel_command`]，修饰键看这条线程看到的）答 1，当场给传进来的窗口送
-    /// WM_COMMAND(命令, 1)、lParam 0（焦点在子窗口也送给它，`accel_child_focus`）。命令在窗口的菜单里的，先像要打开菜单那样送
-    /// WM_INITMENU(菜单栏)、一路的 WM_INITMENUPOPUP(子菜单, 第几项)（窗口禁用、有人抓着鼠标的不送）；那项变灰、禁用的不送命令，
-    /// 照样答 1（`accel_grayed`）。不是按下、对不上答 0；表不对答 0、错误码 ERROR_INVALID_ACCEL_HANDLE，窗口不对答 0、错误码不动
-    /// （`accel_bad`）
+    /// 真机 Window/sysmenu_overlapped、sysmenu_noclose 和 GetSystemMenu：没取过的窗口菜单
+    /// 只有系统自带的命令。碰到这些号才请 user32 装资源，仍按项查，不能只认号（例如类有
+    /// CS_NOCLOSE）。程序追加的项在窗口现有的那份里。沿用先查普通菜单的入口，同号次序待真机。
+    fn accelerator_target(&self, hwnd: u64, cmd: u32) -> Accelerator {
+        use base_nt::window::SC_CLOSE;
+        use base_nt::zoom::{SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE};
+
+        if let Some(bar) = self.window_menu(hwnd).filter(|&bar| self.icons.command_path(bar, cmd).is_some()) {
+            return Accelerator::Bar(bar);
+        }
+        let current = || self.windows.with(hwnd, |w| w.system_menu).unwrap_or(0);
+        let mut system = current();
+        if matches!(cmd, SC_CLOSE | SC_MOVE | SC_SIZE | SC_MINIMIZE | SC_MAXIMIZE | SC_RESTORE)
+            && !self.icons.is_menu(system)
+        {
+            let _ = self.system_menu(&Arguments::over(&[hwnd, 0]));
+            system = current();
+        }
+        if system != 0 && self.icons.command_path(system, cmd).is_some() {
+            Accelerator::System(system)
+        } else {
+            Accelerator::Plain
+        }
+    }
+
+    /// 文档「TranslateAcceleratorW」「WM_INITMENUPOPUP」和 Window/accel_grayed：
+    /// 窗口禁用、有人抓着鼠标时不初始化。窗口菜单本身就是弹出菜单，高字标明是系统菜单。
+    /// 回调可改灰色状态，GetSystemMenu(TRUE) 还会毁掉原菜单。每次取完资料才发消息。
+    fn accelerator_message(&self, hwnd: u32, cmd: u32, target: Accelerator) -> Option<u32> {
+        let (root, system) = match target {
+            Accelerator::Plain => return Some(WM_COMMAND),
+            Accelerator::Bar(menu) => (menu, false),
+            Accelerator::System(menu) => (menu, true),
+        };
+        let attached = || {
+            self.windows.with(hwnd.into(), |w| {
+                let menu = if system { w.system_menu } else { w.menu };
+                (menu == root).then_some(w.style)
+            })?
+        };
+        if attached()? & base_nt::window::WS_DISABLED == 0 && self.input.of(Self::thread_id()).capture == 0 {
+            let _ = self.send(hwnd, WM_INITMENU, root, 0);
+            if system {
+                attached()?;
+                self.icons.command_path(root, cmd)?;
+                let _ = self.send(hwnd, WM_INITMENUPOPUP, root, 1 << 16);
+            }
+            attached()?;
+            let (path, _) = self.icons.command_path(root, cmd)?;
+            let mut parent = root;
+            for (popup, i) in path {
+                let child = self.icons.with_menu(parent, |m| m.items.get(i).map(|item| item.sub))?;
+                if child != Some(popup) || !self.icons.is_menu(popup) {
+                    return None;
+                }
+                let _ = self.send(hwnd, WM_INITMENUPOPUP, popup, u64::from(i as u16));
+                parent = popup;
+            }
+        }
+        let style = attached()?;
+        let (_, state) = self.icons.command_path(root, cmd)?;
+        if state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
+            return None;
+        }
+        target.message(style)
+    }
+
+    /// 真机 Window/accel_bad、accel_child_focus、accel_grayed：匹配后即使灰项也答 1。
+    /// 文档「TranslateAcceleratorW」：同步送给指定的窗口，两种命令的高字都是 1。
     pub(super) fn translate_accelerator(&self, a: &Arguments) -> Status {
         let mut bytes = [0u8; base_nt::queue::MSG_SIZE];
         if !self.memory.read(a.get(2), &mut bytes) {
@@ -848,26 +954,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let held = menu::Modifiers { shift, control, alt };
         let Some(cmd) = menu::accel_command(&keys, m.message, m.wparam, m.lparam, held) else { return Status(0) };
         let cmd = u32::from(cmd);
-        let items_of = |h: u64| self.icons.with_menu(h, |m| m.items.clone());
-        if let Some(bar) = self.window_menu(u64::from(hwnd)) {
-            if menu::command_path(bar, cmd, &items_of).is_some() {
-                let disabled =
-                    self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_DISABLED != 0).unwrap_or(true);
-                if !disabled && self.input.of(Self::thread_id()).capture == 0 {
-                    let _ = self.send(hwnd, WM_INITMENU, bar, 0);
-                    // WM_INITMENU 里程序可能改了菜单：再找一次
-                    for (popup, i) in menu::command_path(bar, cmd, &items_of).map(|(p, _)| p).unwrap_or_default() {
-                        let _ = self.send(hwnd, WM_INITMENUPOPUP, popup, i as u64);
-                    }
-                }
-                // 程序在 WM_INITMENUPOPUP 里可能刚把它变灰或者打开（文档「WM_INITMENUPOPUP」）：送命令前看现在的状态
-                let state = menu::command_path(bar, cmd, &items_of).map_or(0, |(_, state)| state);
-                if state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
-                    return Status(1);
-                }
-            }
+        let target = self.accelerator_target(hwnd.into(), cmd);
+        if let Some(message) = self.accelerator_message(hwnd, cmd, target) {
+            let _ = self.send(hwnd, message, u64::from(cmd) | 1 << 16, 0);
         }
-        let _ = self.send(hwnd, WM_COMMAND, u64::from(cmd) | 1 << 16, 0);
         Status(1)
     }
 }
@@ -892,6 +982,68 @@ mod tests {
         };
         let hwnd = u64::from(windows.add(window).unwrap());
         (windows, Icons::new(), hwnd)
+    }
+
+    // MENUINFO 的 MIM_APPLYTOSUBMENUS 遍历所有子菜单，不能让一条重复的路径耗尽次数。
+    // 回指仅测底座遍历能收尾，不拿这张表推断 Windows 是否接受环。
+    #[test]
+    fn menu_style_reaches_each_branch_once() -> Result<(), &'static str> {
+        use objects::tests::{Alone, TestHost};
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let create = || calls.icons.create_menu(true).map(u64::from).ok_or("建菜单");
+        let (root, left, right, shared) = (create()?, create()?, create()?, create()?);
+        for (parent, sub) in [(root, left), (root, right), (right, shared), (left, shared), (shared, right)] {
+            let change = Change { mask: menu::MIIM_SUBMENU, sub, ..Change::default() };
+            assert!(calls.icons.insert(parent, u32::MAX, menu::MF_BYPOSITION, &change));
+        }
+        let set = |mask, style| {
+            let mut info = [0u32; MENU_INFO_SIZE / 4];
+            info[..3].copy_from_slice(&[MENU_INFO_SIZE as u32, mask, style]);
+            calls.set_menu_info(&Arguments::over(&[root, info.as_ptr() as u64])).0
+        };
+        let style = |m| calls.icons.with_menu(m, |menu| menu.style);
+        assert_eq!(set(MIM_STYLE | MIM_APPLYTOSUBMENUS, menu::MNS_NOTIFYBYPOS), 1);
+        assert_eq!(set(MIM_STYLE, 0), 1);
+        assert_eq!(style(root), Some(0));
+        for m in [left, right, shared] {
+            assert_eq!(style(m), Some(menu::MNS_NOTIFYBYPOS));
+        }
+        Ok(())
+    }
+
+    // TranslateAcceleratorW：同一命令号在不同窗口各看自己的菜单。Window/sysmenu_overlapped
+    // 的分隔线不算命令。GetSystemMenu(TRUE) 毁掉的那份即使还记得句柄也不能再用。
+    #[test]
+    fn accelerators_follow_the_owners_menu() -> Result<(), &'static str> {
+        use base_nt::window::{WM_SYSCOMMAND, WS_MINIMIZE};
+        use objects::tests::{Alone, TestHost};
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        let make = |popup| calls.icons.create_menu(popup).map(u64::from).ok_or("建菜单");
+        let (bar, sys) = (make(false)?, make(true)?);
+        let add = |menu, change| calls.icons.insert(menu, u32::MAX, menu::MF_BYPOSITION, &change);
+        let line = Change { mask: menu::MIIM_FTYPE, kind: menu::MFT_SEPARATOR, ..Change::default() };
+        assert!(add(sys, line));
+        let item =
+            || Change { mask: menu::MIIM_ID | menu::MIIM_STRING, id: 41, text: Some(vec![65]), ..Change::default() };
+        assert!(add(bar, item()));
+        assert!(add(sys, item()));
+        let window = |menu, system_menu| {
+            calls.windows.add(Window { menu, system_menu, style: WS_MINIMIZE, ..Window::default() }).ok_or("建窗口")
+        };
+        let (first, second) = (window(bar, 0)?, window(0, sys)?);
+        assert_eq!(calls.accelerator_target(first.into(), 41), Accelerator::Bar(bar));
+        assert_eq!(calls.accelerator_target(second.into(), 0), Accelerator::Plain);
+        let target = calls.accelerator_target(second.into(), 41);
+        assert_eq!(target, Accelerator::System(sys));
+        assert_eq!(target.message(WS_MINIMIZE), Some(WM_SYSCOMMAND));
+        assert_eq!(Accelerator::Bar(bar).message(WS_MINIMIZE), None);
+        assert_eq!(Accelerator::Bar(bar).message(0), Some(WM_COMMAND));
+        assert_eq!(Accelerator::Plain.message(WS_MINIMIZE), Some(WM_COMMAND));
+        drop_system_menu(&calls.windows, &calls.icons, second.into());
+        assert_eq!(calls.accelerator_message(second, 41, target), None);
+        assert_eq!(calls.accelerator_target(second.into(), 41), Accelerator::Plain);
+        assert_eq!(calls.accelerator_target(first.into(), 41), Accelerator::Bar(bar));
+        Ok(())
     }
 
     /// 两条线程都看到还没有、各装了一份：先放的那份算数，两边答的是同一个，后来的那份毁掉（真 Windows 错开 100 微秒的样子）

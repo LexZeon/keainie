@@ -1,0 +1,266 @@
+From: Keainie contributors
+Subject: [PATCH] user32：单行编辑框向辅助功能报告值和插入符变化
+
+依据真 Windows 2025 的 Events/edit。初值在建窗通知前报，换整串在移动
+插入符前报，打字在移动后报。同步回调返回后重新检查编辑框和插入符。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -115,6 +115,7 @@
+ 	 *	only for multi line controls
+ 	 */
+ 	INT lock_count;			/* how many messages the control is in */
++	UINT caret_serial;		/* 焦点和字体重建插入符时递增 */
+ 	BOOL gone;			/* the window is gone, but a message is not done yet: see EDIT_ComeBack */
+ 	UINT_PTR id;			/* what its identifier was */
+ 	WCHAR nothing[2];		/* its text then */
+@@ -1890,6 +1891,7 @@
+ {
+ 	LRESULT res;
+ 	INT x, y;
++	UINT serial = es->caret_serial;
+ 
+ 	if (es->flags & EF_FOCUSED)
+ 	{
+@@ -1909,6 +1911,9 @@
+ 		else
+ 			x = min(x, es->format_rect.right - 1);
+ 		NtUserSetCaretPos(x, y);
++		/* 位置通知也能同步销毁编辑框或转移焦点。 */
++		if (!EDIT_ComeBack(es) || !(es->flags & EF_FOCUSED)) return;
++		if (!(es->style & ES_MULTILINE) && (serial != es->caret_serial || pos != es->selection_end)) return;
+ 		EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
+ 	}
+ }
+@@ -1977,6 +1982,33 @@
+ 	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+ }
+ 
++/* 真 Windows 2025 Events/edit：单行框换字、打字和选区移动，先藏插入符，
++ * 挪好再显示。文档 HideCaret、ShowCaret 要成对调用。同步通知可改选区、
++ * 换焦点或字体，回来重新读位置，不能给新建的插入符多显示一次。 */
++static BOOL EDIT_RefreshCaret(EDITSTATE *es)
++{
++    UINT serial = es->caret_serial;
++    BOOL hidden = (es->flags & EF_FOCUSED) && NtUserHideCaret(es->hwndSelf);
++
++    if (hidden && !EDIT_ComeBack(es)) return FALSE;
++    EDIT_EM_ScrollCaret(es);
++    if (hidden && !es->gone && (es->flags & EF_FOCUSED) && serial == es->caret_serial)
++    {
++        NtUserShowCaret(es->hwndSelf);
++        return EDIT_ComeBack(es);
++    }
++    return !es->gone;
++}
++
++/* 文档 Event Constants 和 Events/edit：只报客户区值变化，不传文字。
++ * 同步回调可能取走缓冲区或销毁窗口。 */
++static BOOL EDIT_ValueChanged(EDITSTATE *es)
++{
++    if (es->gone) return FALSE;
++    NtUserNotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
++    return EDIT_ComeBack(es);
++}
++
+ 
+ /*********************************************************************
+  *
+@@ -2698,7 +2730,7 @@
+  *	away with EN_UPDATE. FALSE when the window is gone.
+  *
+  */
+-static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent)
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn, BOOL sent, BOOL line_changed)
+ {
+ 	BOOL there = notify_parent(es, EN_UPDATE);
+ 
+@@ -2709,14 +2741,19 @@
+ 		else
+ 			NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
+ 		/* 真机 edit/hidden.c 的 replace、append 与 type：隐藏的单行框只在打字时跟滚。 */
+-		if (!sent || IsWindowVisible(es->hwndSelf)) EDIT_EM_ScrollCaret(es);
++		if (!sent || IsWindowVisible(es->hwndSelf))
++		{
++			if (!line_changed) EDIT_EM_ScrollCaret(es);
++			else if (!EDIT_RefreshCaret(es)) return FALSE;
++		}
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+ 	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
+ 	if (es->style & ES_MULTILINE) es->flags |= EF_MODIFIED;
+ 	if (!notify_parent(es, EN_CHANGE)) return FALSE;
+ 	EDIT_InvalidateUniscribeData(es);
+-	return TRUE;
++	/* Events/edit char：值在插入符重新显示之后报。 */
++	return !line_changed || EDIT_ValueChanged(es);
+ }
+ 
+ 
+@@ -2895,7 +2932,7 @@
+ 		EDIT_RecordInsert(es, s, n);
+ 		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 		es->flags |= EF_MODIFIED;
+-		ret = EDIT_Changed(es, hrgn, FALSE);
++		ret = EDIT_Changed(es, hrgn, FALSE, FALSE);
+ 		DeleteObject(hrgn);
+ 		if (!ret) return FALSE;
+ 		if (full)
+@@ -2944,7 +2981,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, FALSE, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -2970,7 +3007,7 @@
+ 			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
+ 		}
+ 		else EDIT_EM_SetSel(es, last->caret, last->caret, FALSE);
+-		if (ret) ret = EDIT_Changed(es, 0, FALSE);
++		if (ret) ret = EDIT_Changed(es, 0, FALSE, TRUE);
+ 	}
+ done:
+ 	HeapFree(GetProcessHeap(), 0, last);
+@@ -2985,6 +3022,7 @@
+  *	The new text takes the place of the selection. Used for all that changes the text. The parent
+  *	may do what it wants when it is told of the first half: the new text goes in where the
+  *	caret is by then (keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
++ *	CHANGE_SET 单独答是否需要报单行框的值变化。
+  *
+  */
+ static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
+@@ -3004,7 +3042,9 @@
+ 	if (way == CHANGE_SET)
+ 	{
+ 		/* All of the text is another one: it is seen from its start, and nobody hears of that scrolling (around.c) */
+-		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return TRUE;
++		BOOL changed = !(es->style & ES_MULTILINE) &&
++		    (strl != e - s || (strl && memcmp(es->text + s, str, strl * sizeof(WCHAR))));
++		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return FALSE;
+ 		scrolled = es->x_offset || es->y_offset;
+ 		es->x_offset = es->y_offset = es->text_width = 0;
+ 		hrgn = CreateRectRgn(0, 0, 0, 0);
+@@ -3015,7 +3055,8 @@
+ 		DeleteObject(hrgn);
+ 		EDIT_UpdateScrollInfo(es);
+ 		EDIT_InvalidateUniscribeData(es);
+-		return !es->gone;
++		/* CHANGE_SET 的调用者只在确实换了字时通知。 */
++		return changed && !es->gone;
+ 	}
+ 
+ 	if (es->style & ES_MULTILINE)
+@@ -3024,7 +3065,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
+@@ -3038,7 +3079,7 @@
+ 			ret = notify_parent(es, EN_MAXTEXT);
+ 		}
+ 		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
+-			ret = EDIT_Changed(es, 0, way == CHANGE_SENT);
++			ret = EDIT_Changed(es, 0, way == CHANGE_SENT, cut || put);
+ 	}
+ 	if (ret && before) ret = EDIT_TakeBack(es, before);
+ 	else HeapFree(GetProcessHeap(), 0, before);
+@@ -4085,6 +4126,7 @@
+ 	/* The parent hears of the focus also when the window went away while it was painted (around.c) */
+ 	if (!es->gone)
+ 	{
++		es->caret_serial++;
+ 		NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
+ 		EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+ 		NtUserShowCaret( es->hwndSelf );
+@@ -4181,6 +4223,7 @@
+ 		EDIT_UpdateText(es, NULL, TRUE);
+ 	if (es->flags & EF_FOCUSED) {
+ 		NtUserDestroyCaret();
++		es->caret_serial++;
+ 		NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
+ 		EDIT_SetCaretPos(es, es->selection_end,
+ 				 es->flags & EF_AFTER_WRAP);
+@@ -4205,6 +4248,7 @@
+  */
+ static void EDIT_WM_SetText(EDITSTATE *es, LPCWSTR text, BOOL unicode)
+ {
++    BOOL changed;
+     LPWSTR textW = NULL;
+     if (!unicode && text)
+     {
+@@ -4220,14 +4264,14 @@
+     if (text) 
+     {
+ 	TRACE("%s\n", debugstr_w(text));
+-	EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), CHANGE_SET);
++	changed = EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), CHANGE_SET);
+ 	if(!unicode)
+ 	    HeapFree(GetProcessHeap(), 0, textW);
+     } 
+     else 
+     {
+ 	TRACE("<NULL>\n");
+-	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
++	changed = EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
+     }
+     es->flags &= ~EF_MODIFIED;
+     EDIT_EM_SetSel(es, 0, 0, FALSE);
+@@ -4241,8 +4285,13 @@
+         notify_parent(es, EN_UPDATE);
+         if (!notify_parent(es, EN_CHANGE)) return;
+     }
+-    EDIT_EM_ScrollCaret(es);
+-    EDIT_UpdateScrollInfo(es);    
++    /* Events/edit text：整串换字先报值，再调整插入符。 */
++    if (changed)
++    {
++        if (!EDIT_ValueChanged(es) || !EDIT_RefreshCaret(es)) return;
++    }
++    else EDIT_EM_ScrollCaret(es);
++    EDIT_UpdateScrollInfo(es);
+     EDIT_InvalidateUniscribeData(es);
+ }
+ 
+@@ -4766,6 +4815,7 @@
+  */
+ static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
+ {
++	BOOL changed = FALSE;
+ 	TRACE("%s\n", debugstr_w(name));
+        /*
+         *	To initialize some final structure members, we call some helper
+@@ -4781,7 +4831,7 @@
+         EDIT_SetRectNP(es, NULL);
+ 
+        if (name && *name) {
+-	   EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), CHANGE_SET);
++	   changed = EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), CHANGE_SET);
+ 	   /* if we insert text to the editline, the text scrolls out
+             * of the window, as the caret is placed after the insert
+             * pos normally; thus we reset es->selection... to 0 and
+@@ -4798,6 +4848,8 @@
+        }
+        /* force scroll info update */
+        EDIT_UpdateScrollInfo(es);
++       /* Events/edit create：有初值的单行框在窗口创建通知前报值。 */
++       if (changed) EDIT_ValueChanged(es);
+        /* The rule seems to return 1 here for success */
+        /* Power Builder masked edit controls will crash  */
+        /* if not. */
+@@ -4879,7 +4931,7 @@
+ 		if (es->style & ES_MULTILINE)
+ 			EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+ 		else
+-			EDIT_EM_ScrollCaret(es);
++			EDIT_RefreshCaret(es);
+ 		result = 1;
+ 		break;
+ 

@@ -1,0 +1,2260 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+依据与范围见 docs/research/services.md（B207）。
+
+--- a/dlls/taskschd/taskschd_private.h
++++ b/dlls/taskschd/taskschd_private.h
+@@ -25,7 +25,10 @@
+ HRESULT TaskFolderCollection_create(const WCHAR *path, ITaskFolderCollection **obj);
+ HRESULT RegisteredTask_create(const WCHAR *path, const WCHAR *name, ITaskDefinition *definition, LONG flags,
+                               TASK_LOGON_TYPE logon, IRegisteredTask **obj, BOOL create);
+-HRESULT RegisteredTaskCollection_create(const WCHAR *path, IRegisteredTaskCollection **obj);
++HRESULT task_names(const WCHAR *path, BOOL folders, BOOL hidden, DWORD *count, WCHAR ***names);
++HRESULT task_read(const WCHAR *path, ITaskDefinition **definition);
++HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags);
++HRESULT RegisteredTaskCollection_create(const WCHAR *path, LONG flags, IRegisteredTaskCollection **obj);
+ 
+ WCHAR *get_full_path(const WCHAR *parent, const WCHAR *path);
+ 
+--- a/dlls/taskschd/task.c
++++ b/dlls/taskschd/task.c
+@@ -133,9 +133,9 @@
+ 
+ static HRESULT WINAPI DailyTrigger_get_Type(IDailyTrigger *iface, TASK_TRIGGER_TYPE2 *type)
+ {
+-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
+-    FIXME("(%p)->(%p)\n", This, type);
+-    return E_NOTIMPL;
++    if (!type) return E_POINTER;
++    *type = TASK_TRIGGER_DAILY;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI DailyTrigger_get_Id(IDailyTrigger *iface, BSTR *id)
+@@ -274,7 +274,7 @@
+ 
+     TRACE("(%p)->(%d)\n", This, days);
+ 
+-    if(days <= 0)
++    if(days <= 0 || days > 365)
+         return E_INVALIDARG;
+ 
+     This->interval = days;
+@@ -435,9 +435,9 @@
+ 
+ static HRESULT WINAPI RegistrationTrigger_get_Type(IRegistrationTrigger *iface, TASK_TRIGGER_TYPE2 *type)
+ {
+-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
+-    FIXME("(%p)->(%p)\n", This, type);
+-    return E_NOTIMPL;
++    if (!type) return E_POINTER;
++    *type = TASK_TRIGGER_REGISTRATION;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI RegistrationTrigger_get_Id(IRegistrationTrigger *iface, BSTR *id)
+@@ -591,6 +591,9 @@
+ {
+     ITriggerCollection ITriggerCollection_iface;
+     LONG ref;
++    LONG count;
++    ITrigger *items[48]; /* 微软 Task Scheduler Schema 的 Actions、Triggers 数量上限 */
++    WCHAR *kept; /* 登录、定时这些还没做的触发器，原文存着，写回时照抄，不触发 */
+ } trigger_collection;
+ 
+ static inline trigger_collection *impl_from_ITriggerCollection(ITriggerCollection *iface)
+@@ -630,14 +633,14 @@
+ 
+ static ULONG WINAPI TriggerCollection_Release(ITriggerCollection *iface)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-    LONG ref = InterlockedDecrement(&This->ref);
+-
+-    TRACE("(%p) ref=%ld\n", This, ref);
+-
+-    if(!ref)
+-        free(This);
+-
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    LONG ref = InterlockedDecrement(&list->ref);
++    if (!ref)
++    {
++        while (list->count) ITrigger_Release(list->items[--list->count]);
++        free(list->kept);
++        free(list);
++    }
+     return ref;
+ }
+ 
+@@ -674,16 +677,21 @@
+ 
+ static HRESULT WINAPI TriggerCollection_get_Count(ITriggerCollection *iface, LONG *count)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-    FIXME("(%p)->(%p)\n", This, count);
+-    return E_NOTIMPL;
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    if (!count) return E_POINTER;
++    *count = list->count;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI TriggerCollection_get_Item(ITriggerCollection *iface, LONG index, ITrigger **trigger)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-    FIXME("(%p)->(%ld %p)\n", This, index, trigger);
+-    return E_NOTIMPL;
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    if (!trigger) return E_POINTER;
++    *trigger = NULL;
++    if (index < 1 || index > list->count) return E_INVALIDARG;
++    *trigger = list->items[index - 1];
++    ITrigger_AddRef(*trigger);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI TriggerCollection_get__NewEnum(ITriggerCollection *iface, IUnknown **penum)
+@@ -695,35 +703,46 @@
+ 
+ static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_TRIGGER_TYPE2 type, ITrigger **trigger)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-
+-    TRACE("(%p)->(%d %p)\n", This, type, trigger);
+-
+-    switch(type) {
+-    case TASK_TRIGGER_DAILY:
+-        return DailyTrigger_create(trigger);
+-    case TASK_TRIGGER_REGISTRATION:
+-        return RegistrationTrigger_create(trigger);
+-    default:
+-        FIXME("Unimplemented type %d\n", type);
+-        return E_NOTIMPL;
+-    }
+-
+-    return S_OK;
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    HRESULT hr;
++    if (!trigger) return E_POINTER;
++    *trigger = NULL;
++    if (list->count == ARRAY_SIZE(list->items)) return SCHED_E_TOO_MANY_NODES;
++    if (type == TASK_TRIGGER_DAILY) hr = DailyTrigger_create(trigger);
++    else if (type == TASK_TRIGGER_REGISTRATION) hr = RegistrationTrigger_create(trigger);
++    else return E_NOTIMPL;
++    if (SUCCEEDED(hr))
++    {
++        list->items[list->count++] = *trigger;
++        ITrigger_AddRef(*trigger);
++    }
++    return hr;
+ }
+ 
+ static HRESULT WINAPI TriggerCollection_Remove(ITriggerCollection *iface, VARIANT index)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-    FIXME("(%p)->(%s)\n", This, debugstr_variant(&index));
+-    return E_NOTIMPL;
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    VARIANT number;
++    LONG i;
++    ITrigger *old;
++    VariantInit(&number);
++    if (FAILED(VariantChangeType(&number, &index, 0, VT_I4))) return E_INVALIDARG;
++    i = V_I4(&number);
++    if (i < 1 || i > list->count) return E_INVALIDARG;
++    old = list->items[i - 1];
++    memmove(list->items + i - 1, list->items + i, (list->count - i) * sizeof(old));
++    list->count--;
++    ITrigger_Release(old);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI TriggerCollection_Clear(ITriggerCollection *iface)
+ {
+-    trigger_collection *This = impl_from_ITriggerCollection(iface);
+-    FIXME("(%p)\n", This);
+-    return E_NOTIMPL;
++    trigger_collection *list = impl_from_ITriggerCollection(iface);
++    while (list->count) ITrigger_Release(list->items[--list->count]);
++    free(list->kept);
++    list->kept = NULL;
++    return S_OK;
+ }
+ 
+ static const ITriggerCollectionVtbl TriggerCollection_vtbl = {
+@@ -1742,6 +1761,9 @@
+ {
+     IPrincipal IPrincipal_iface;
+     LONG ref;
++    TASK_LOGON_TYPE logon;
++    TASK_RUNLEVEL_TYPE level;
++    WCHAR *user, *group;
+ } Principal;
+ 
+ static inline Principal *impl_from_IPrincipal(IPrincipal *iface)
+@@ -1763,6 +1785,8 @@
+     if (!ref)
+     {
+         TRACE("destroying %p\n", iface);
++        free(principal->user);
++        free(principal->group);
+         free(principal);
+     }
+ 
+@@ -1840,51 +1864,70 @@
+     return E_NOTIMPL;
+ }
+ 
++/* 微软 IPrincipal。环境里只有当前用户，写了谁、要多高的权限都存着照样读回，运行时仍是当前用户。 */
++static HRESULT principal_text(const WCHAR *value, BSTR *out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (value && !(*out = SysAllocString(value))) return E_OUTOFMEMORY;
++    return S_OK;
++}
++
++static HRESULT set_principal_text(WCHAR **value, const WCHAR *text)
++{
++    WCHAR *copy = NULL;
++
++    if (text && *text && !(copy = wcsdup(text))) return E_OUTOFMEMORY;
++    free(*value);
++    *value = copy;
++    return S_OK;
++}
++
+ static HRESULT WINAPI Principal_get_UserId(IPrincipal *iface, BSTR *user_id)
+ {
+-    FIXME("%p,%p: stub\n", iface, user_id);
+-    return E_NOTIMPL;
++    return principal_text(impl_from_IPrincipal(iface)->user, user_id);
+ }
+ 
+ static HRESULT WINAPI Principal_put_UserId(IPrincipal *iface, BSTR user_id)
+ {
+-    FIXME("%p,%s: stub\n", iface, debugstr_w(user_id));
+-    return S_OK;
++    return set_principal_text(&impl_from_IPrincipal(iface)->user, user_id);
+ }
+ 
+ static HRESULT WINAPI Principal_get_LogonType(IPrincipal *iface, TASK_LOGON_TYPE *logon_type)
+ {
+-    FIXME("%p,%p: stub\n", iface, logon_type);
+-    return E_NOTIMPL;
++    if (!logon_type) return E_POINTER;
++    *logon_type = impl_from_IPrincipal(iface)->logon;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Principal_put_LogonType(IPrincipal *iface, TASK_LOGON_TYPE logon_type)
+ {
+-    FIXME("%p,%u: stub\n", iface, logon_type);
+-    return E_NOTIMPL;
++    if (logon_type < TASK_LOGON_NONE || logon_type > TASK_LOGON_INTERACTIVE_TOKEN_OR_PASSWORD) return E_INVALIDARG;
++    impl_from_IPrincipal(iface)->logon = logon_type;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Principal_get_GroupId(IPrincipal *iface, BSTR *group_id)
+ {
+-    FIXME("%p,%p: stub\n", iface, group_id);
+-    return E_NOTIMPL;
++    return principal_text(impl_from_IPrincipal(iface)->group, group_id);
+ }
+ 
+ static HRESULT WINAPI Principal_put_GroupId(IPrincipal *iface, BSTR group_id)
+ {
+-    FIXME("%p,%s: stub\n", iface, debugstr_w(group_id));
+-    return E_NOTIMPL;
++    return set_principal_text(&impl_from_IPrincipal(iface)->group, group_id);
+ }
+ 
+ static HRESULT WINAPI Principal_get_RunLevel(IPrincipal *iface, TASK_RUNLEVEL_TYPE *run_level)
+ {
+-    FIXME("%p,%p: stub\n", iface, run_level);
+-    return E_NOTIMPL;
++    if (!run_level) return E_POINTER;
++    *run_level = impl_from_IPrincipal(iface)->level;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Principal_put_RunLevel(IPrincipal *iface, TASK_RUNLEVEL_TYPE run_level)
+ {
+-    FIXME("%p,%u: stub\n", iface, run_level);
++    if (run_level != TASK_RUNLEVEL_LUA && run_level != TASK_RUNLEVEL_HIGHEST) return E_INVALIDARG;
++    impl_from_IPrincipal(iface)->level = run_level;
+     return S_OK;
+ }
+ 
+@@ -1915,7 +1958,7 @@
+ {
+     Principal *principal;
+ 
+-    principal = malloc(sizeof(*principal));
++    principal = calloc(1, sizeof(*principal));
+     if (!principal) return E_OUTOFMEMORY;
+ 
+     principal->IPrincipal_iface.lpVtbl = &Principal_vtbl;
+@@ -2183,6 +2226,8 @@
+ {
+     IActionCollection IActionCollection_iface;
+     LONG ref;
++    LONG count;
++    IAction *items[32]; /* 微软 Task Scheduler Schema 的 Actions、Triggers 数量上限 */
+ } Actions;
+ 
+ static inline Actions *impl_from_IActionCollection(IActionCollection *iface)
+@@ -2198,15 +2243,13 @@
+ 
+ static ULONG WINAPI Actions_Release(IActionCollection *iface)
+ {
+-    Actions *actions = impl_from_IActionCollection(iface);
+-    LONG ref = InterlockedDecrement(&actions->ref);
+-
++    Actions *list = impl_from_IActionCollection(iface);
++    LONG ref = InterlockedDecrement(&list->ref);
+     if (!ref)
+     {
+-        TRACE("destroying %p\n", iface);
+-        free(actions);
+-    }
+-
++        while (list->count) IAction_Release(list->items[--list->count]);
++        free(list);
++    }
+     return ref;
+ }
+ 
+@@ -2259,14 +2302,21 @@
+ 
+ static HRESULT WINAPI Actions_get_Count(IActionCollection *iface, LONG *count)
+ {
+-    FIXME("%p,%p: stub\n", iface, count);
+-    return E_NOTIMPL;
++    Actions *list = impl_from_IActionCollection(iface);
++    if (!count) return E_POINTER;
++    *count = list->count;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Actions_get_Item(IActionCollection *iface, LONG index, IAction **action)
+ {
+-    FIXME("%p,%ld,%p: stub\n", iface, index, action);
+-    return E_NOTIMPL;
++    Actions *list = impl_from_IActionCollection(iface);
++    if (!action) return E_POINTER;
++    *action = NULL;
++    if (index < 1 || index > list->count) return E_INVALIDARG;
++    *action = list->items[index - 1];
++    IAction_AddRef(*action);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Actions_get__NewEnum(IActionCollection *iface, IUnknown **penum)
+@@ -2289,29 +2339,43 @@
+ 
+ static HRESULT WINAPI Actions_Create(IActionCollection *iface, TASK_ACTION_TYPE type, IAction **action)
+ {
+-    TRACE("%p,%u,%p\n", iface, type, action);
+-
+-    switch (type)
+-    {
+-    case TASK_ACTION_EXEC:
+-        return ExecAction_create((IExecAction **)action);
+-
+-    default:
+-        FIXME("unimplemented type %u\n", type);
+-        return E_NOTIMPL;
+-    }
++    Actions *list = impl_from_IActionCollection(iface);
++    HRESULT hr;
++    if (!action) return E_POINTER;
++    *action = NULL;
++    if (list->count == ARRAY_SIZE(list->items)) return SCHED_E_TOO_MANY_NODES;
++    if (type != TASK_ACTION_EXEC) return E_NOTIMPL;
++    hr = ExecAction_create((IExecAction **)action);
++    if (SUCCEEDED(hr))
++    {
++        list->items[list->count++] = *action;
++        IAction_AddRef(*action);
++    }
++    return hr;
+ }
+ 
+ static HRESULT WINAPI Actions_Remove(IActionCollection *iface, VARIANT index)
+ {
+-    FIXME("%p,%s: stub\n", iface, debugstr_variant(&index));
+-    return E_NOTIMPL;
++    Actions *list = impl_from_IActionCollection(iface);
++    VARIANT number;
++    LONG i;
++    IAction *old;
++    VariantInit(&number);
++    if (FAILED(VariantChangeType(&number, &index, 0, VT_I4))) return E_INVALIDARG;
++    i = V_I4(&number);
++    if (i < 1 || i > list->count) return E_INVALIDARG;
++    old = list->items[i - 1];
++    memmove(list->items + i - 1, list->items + i, (list->count - i) * sizeof(old));
++    list->count--;
++    IAction_Release(old);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Actions_Clear(IActionCollection *iface)
+ {
+-    FIXME("%p: stub\n", iface);
+-    return E_NOTIMPL;
++    Actions *list = impl_from_IActionCollection(iface);
++    while (list->count) IAction_Release(list->items[--list->count]);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI Actions_get_Context(IActionCollection *iface, BSTR *ctx)
+@@ -2351,7 +2415,7 @@
+ {
+     Actions *actions;
+ 
+-    actions = malloc(sizeof(*actions));
++    actions = calloc(1, sizeof(*actions));
+     if (!actions) return E_OUTOFMEMORY;
+ 
+     actions->IActionCollection_iface.lpVtbl = &Actions_vtbl;
+@@ -2510,7 +2574,7 @@
+     {
+         trigger_collection *collection;
+ 
+-        collection = malloc(sizeof(*collection));
++        collection = calloc(1, sizeof(*collection));
+         if (!collection) return E_OUTOFMEMORY;
+ 
+         collection->ITriggerCollection_iface.lpVtbl = &TriggerCollection_vtbl;
+@@ -2692,33 +2756,13 @@
+     return S_OK;
+ }
+ 
+-static int xml_indent;
+-
+-static inline void push_indent(void)
+-{
+-    xml_indent += 2;
+-}
+-
+-static inline void pop_indent(void)
+-{
+-    xml_indent -= 2;
+-}
+-
+ static inline HRESULT write_stringW(IStream *stream, const WCHAR *str)
+ {
+     return IStream_Write(stream, str, lstrlenW(str) * sizeof(WCHAR), NULL);
+ }
+ 
+-static void write_indent(IStream *stream)
+-{
+-    int i;
+-    for (i = 0; i < xml_indent; i += 2)
+-        write_stringW(stream, L"  ");
+-}
+-
+ static inline HRESULT write_empty_element(IStream *stream, const WCHAR *name)
+ {
+-    write_indent(stream);
+     write_stringW(stream, L"<");
+     write_stringW(stream, name);
+     return write_stringW(stream, L"/>\n");
+@@ -2726,7 +2770,6 @@
+ 
+ static inline HRESULT write_element(IStream *stream, const WCHAR *name)
+ {
+-    write_indent(stream);
+     write_stringW(stream, L"<");
+     write_stringW(stream, name);
+     return write_stringW(stream, L">\n");
+@@ -2734,7 +2777,6 @@
+ 
+ static inline HRESULT write_element_end(IStream *stream, const WCHAR *name)
+ {
+-    write_indent(stream);
+     write_stringW(stream, L"</");
+     write_stringW(stream, name);
+     return write_stringW(stream, L">\n");
+@@ -2742,11 +2784,18 @@
+ 
+ static inline HRESULT write_text_value(IStream *stream, const WCHAR *name, const WCHAR *value)
+ {
+-    write_indent(stream);
+     write_stringW(stream, L"<");
+     write_stringW(stream, name);
+     write_stringW(stream, L">");
+-    write_stringW(stream, value);
++    /* XML 1.0 字符数据，命令行里的 & 和重定向不能变成标签。 */
++    while (value && *value)
++    {
++        if (*value == '&') write_stringW(stream, L"&amp;");
++        else if (*value == '<') write_stringW(stream, L"&lt;");
++        else if (*value == '>') write_stringW(stream, L"&gt;");
++        else IStream_Write(stream, value, sizeof(*value), NULL);
++        value++;
++    }
+     write_stringW(stream, L"</");
+     write_stringW(stream, name);
+     return write_stringW(stream, L">\n");
+@@ -2814,7 +2863,6 @@
+     hr = write_element(stream, L"RegistrationInfo");
+     if (hr != S_OK) return hr;
+ 
+-    push_indent();
+ 
+     hr = IRegistrationInfo_get_Source(reginfo, &bstr);
+     if (hr == S_OK && bstr)
+@@ -2878,7 +2926,6 @@
+             FIXME("SecurityInfo variant type %d is not supported\n", V_VT(&var));
+     }
+ 
+-    pop_indent();
+ 
+     return write_element_end(stream, L"RegistrationInfo");
+ }
+@@ -2896,12 +2943,10 @@
+     hr = write_element(stream, L"Principals");
+     if (hr != S_OK) return hr;
+ 
+-    push_indent();
+ 
+     hr = IPrincipal_get_Id(principal, &bstr);
+     if (hr == S_OK)
+     {
+-        write_indent(stream);
+         write_stringW(stream, L"<Principal id=\"");
+         write_stringW(stream, bstr);
+         write_stringW(stream, L"\">\n");
+@@ -2910,10 +2955,9 @@
+     else
+         write_element(stream, L"Principal");
+ 
+-    push_indent();
+ 
+     hr = IPrincipal_get_GroupId(principal, &bstr);
+-    if (hr == S_OK)
++    if (hr == S_OK && bstr)
+     {
+         hr = write_text_value(stream, L"GroupId", bstr);
+         SysFreeString(bstr);
+@@ -2927,7 +2971,7 @@
+         if (hr != S_OK) return hr;
+     }
+     hr = IPrincipal_get_UserId(principal, &bstr);
+-    if (hr == S_OK && lstrlenW(bstr))
++    if (hr == S_OK && bstr)
+     {
+         hr = write_text_value(stream, L"UserId", bstr);
+         SysFreeString(bstr);
+@@ -2973,6 +3017,13 @@
+         case TASK_LOGON_INTERACTIVE_TOKEN:
+             logon_str = L"InteractiveToken";
+             break;
++        case TASK_LOGON_INTERACTIVE_TOKEN_OR_PASSWORD:
++            logon_str = L"InteractiveTokenOrPassword";
++            break;
++        case TASK_LOGON_NONE:
++        case TASK_LOGON_GROUP:
++        case TASK_LOGON_SERVICE_ACCOUNT: /* 微软 LogonType 的 XML 没有这两种，看 GroupId、UserId */
++            break;
+         default:
+             FIXME("Principal logon type %d\n", logon);
+             break;
+@@ -2985,10 +3036,8 @@
+         }
+     }
+ 
+-    pop_indent();
+     write_element_end(stream, L"Principal");
+ 
+-    pop_indent();
+     return write_element_end(stream, L"Principals");
+ }
+ 
+@@ -3020,7 +3069,6 @@
+     if (FAILED(hr = write_element(stream, L"Settings")))
+         return hr;
+ 
+-    push_indent();
+ 
+ #define WRITE_BOOL_OPTION(name) \
+     { \
+@@ -3087,34 +3135,102 @@
+     WRITE_BOOL_OPTION(RunOnlyIfIdle);
+ #undef WRITE_BOOL_OPTION
+ 
+-    pop_indent();
+     write_element_end(stream, L"Settings");
+ 
+     return S_OK;
+ }
+ 
++/* 微软 Task Scheduler Schema：Exec、RegistrationTrigger、CalendarTrigger。 */
+ static HRESULT write_triggers(IStream *stream, ITriggerCollection *triggers)
+ {
+-    if (!triggers)
+-        return write_empty_element(stream, L"Triggers");
+-
+-    FIXME("stub\n");
+-    return S_OK;
++    LONG i, count;
++    HRESULT hr;
++    if (!triggers) return write_empty_element(stream, L"Triggers");
++    if (FAILED(hr = ITriggerCollection_get_Count(triggers, &count))) return hr;
++    write_element(stream, L"Triggers");
++    for (i = 1; i <= count; i++)
++    {
++        ITrigger *trigger;
++        TASK_TRIGGER_TYPE2 type;
++        VARIANT_BOOL enabled;
++        if (FAILED(hr = ITriggerCollection_get_Item(triggers, i, &trigger))) return hr;
++        hr = ITrigger_get_Type(trigger, &type);
++        if (SUCCEEDED(hr)) hr = ITrigger_get_Enabled(trigger, &enabled);
++        if (SUCCEEDED(hr) && type == TASK_TRIGGER_REGISTRATION)
++        {
++            write_element(stream, L"RegistrationTrigger");
++            write_bool_value(stream, L"Enabled", enabled);
++            write_element_end(stream, L"RegistrationTrigger");
++        }
++        else if (SUCCEEDED(hr) && type == TASK_TRIGGER_DAILY)
++        {
++            IDailyTrigger *daily;
++            short days;
++            BSTR start = NULL, end = NULL;
++            hr = ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, (void **)&daily);
++            if (SUCCEEDED(hr))
++            {
++                hr = IDailyTrigger_get_DaysInterval(daily, &days);
++                if (SUCCEEDED(hr)) hr = IDailyTrigger_get_StartBoundary(daily, &start);
++                if (SUCCEEDED(hr)) hr = IDailyTrigger_get_EndBoundary(daily, &end);
++                IDailyTrigger_Release(daily);
++            }
++            if (SUCCEEDED(hr))
++            {
++                write_element(stream, L"CalendarTrigger");
++                if (start) write_text_value(stream, L"StartBoundary", start);
++                if (end) write_text_value(stream, L"EndBoundary", end);
++                write_bool_value(stream, L"Enabled", enabled);
++                write_element(stream, L"ScheduleByDay");
++                write_int_value(stream, L"DaysInterval", days);
++                write_element_end(stream, L"ScheduleByDay");
++                write_element_end(stream, L"CalendarTrigger");
++            }
++            SysFreeString(start);
++            SysFreeString(end);
++        }
++        else if (SUCCEEDED(hr)) hr = E_NOTIMPL;
++        ITrigger_Release(trigger);
++        if (FAILED(hr)) return hr;
++    }
++    if (triggers->lpVtbl == &TriggerCollection_vtbl && impl_from_ITriggerCollection(triggers)->kept)
++        write_stringW(stream, impl_from_ITriggerCollection(triggers)->kept);
++    return write_element_end(stream, L"Triggers");
+ }
+ 
+ static HRESULT write_actions(IStream *stream, IActionCollection *actions)
+ {
+-    if (!actions)
+-    {
+-        write_element(stream, L"Actions");
+-        push_indent();
+-        write_empty_element(stream, L"Exec");
+-        pop_indent();
+-        return write_element_end(stream, L"Actions");
+-    }
+-
+-    FIXME("stub\n");
+-    return S_OK;
++    LONG i, count = 0;
++    HRESULT hr;
++    if (actions && FAILED(hr = IActionCollection_get_Count(actions, &count))) return hr;
++    write_element(stream, L"Actions");
++    for (i = 1; i <= count; i++)
++    {
++        IAction *action;
++        IExecAction *exec;
++        BSTR path = NULL, args = NULL, dir = NULL;
++        if (FAILED(hr = IActionCollection_get_Item(actions, i, &action))) return hr;
++        hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec);
++        IAction_Release(action);
++        if (FAILED(hr)) return hr;
++        hr = IExecAction_get_Path(exec, &path);
++        if (SUCCEEDED(hr)) hr = IExecAction_get_Arguments(exec, &args);
++        if (SUCCEEDED(hr)) hr = IExecAction_get_WorkingDirectory(exec, &dir);
++        IExecAction_Release(exec);
++        if (SUCCEEDED(hr))
++        {
++            write_element(stream, L"Exec");
++            if (path) write_text_value(stream, L"Command", path);
++            if (args && *args) write_text_value(stream, L"Arguments", args);
++            if (dir && *dir) write_text_value(stream, L"WorkingDirectory", dir);
++            write_element_end(stream, L"Exec");
++        }
++        SysFreeString(path);
++        SysFreeString(args);
++        SysFreeString(dir);
++        if (FAILED(hr)) return hr;
++    }
++    return write_element_end(stream, L"Actions");
+ }
+ 
+ static HRESULT WINAPI TaskDefinition_get_XmlText(ITaskDefinition *iface, BSTR *xml)
+@@ -3140,7 +3256,6 @@
+     hr = write_task_attributes(stream, &taskdef->ITaskDefinition_iface);
+     if (hr != S_OK) goto failed;
+ 
+-    push_indent();
+ 
+     hr = write_registration_info(stream, taskdef->reginfo);
+     if (hr != S_OK) goto failed;
+@@ -3163,7 +3278,6 @@
+         if (hr != S_OK) goto failed;
+     }
+ 
+-    pop_indent();
+ 
+     write_element_end(stream, L"Task");
+     IStream_Write(stream, "\0\0", 2, NULL);
+@@ -3243,10 +3357,181 @@
+     return S_OK;
+ }
+ 
++static void write_escaped(IStream *stream, const WCHAR *text)
++{
++    for (; *text; text++)
++    {
++        if (*text == '&') write_stringW(stream, L"&amp;");
++        else if (*text == '<') write_stringW(stream, L"&lt;");
++        else if (*text == '>') write_stringW(stream, L"&gt;");
++        else if (*text == '"') write_stringW(stream, L"&quot;");
++        else IStream_Write(stream, text, sizeof(*text), NULL);
++    }
++}
++
++/* 把读到的这个元素连里面的整段抄出来，读完停在它的末尾。 */
++static HRESULT copy_element(IXmlReader *reader, IStream *stream)
++{
++    const WCHAR *text;
++    XmlNodeType node;
++    UINT depth = 0;
++    HRESULT hr;
++
++    do
++    {
++        if (FAILED(hr = IXmlReader_GetNodeType(reader, &node))) return hr;
++        if (node == XmlNodeType_Element)
++        {
++            BOOL empty = IXmlReader_IsEmptyElement(reader);
++            if (FAILED(hr = IXmlReader_GetLocalName(reader, &text, NULL))) return hr;
++            write_stringW(stream, L"<");
++            write_stringW(stream, text);
++            for (hr = IXmlReader_MoveToFirstAttribute(reader); hr == S_OK; hr = IXmlReader_MoveToNextAttribute(reader))
++            {
++                if (FAILED(hr = IXmlReader_GetQualifiedName(reader, &text, NULL))) return hr;
++                write_stringW(stream, L" ");
++                write_stringW(stream, text);
++                write_stringW(stream, L"=\"");
++                if (FAILED(hr = IXmlReader_GetValue(reader, &text, NULL))) return hr;
++                write_escaped(stream, text);
++                write_stringW(stream, L"\"");
++            }
++            IXmlReader_MoveToElement(reader);
++            write_stringW(stream, empty ? L"/>" : L">");
++            if (!empty) depth++;
++        }
++        else if (node == XmlNodeType_EndElement)
++        {
++            if (FAILED(hr = IXmlReader_GetLocalName(reader, &text, NULL))) return hr;
++            write_stringW(stream, L"</");
++            write_stringW(stream, text);
++            write_stringW(stream, L">");
++            depth--;
++        }
++        else if (node == XmlNodeType_Text || node == XmlNodeType_CDATA || node == XmlNodeType_Whitespace)
++        {
++            if (FAILED(hr = IXmlReader_GetValue(reader, &text, NULL))) return hr;
++            write_escaped(stream, text);
++        }
++        if (!depth) return S_OK;
++    } while ((hr = IXmlReader_Read(reader, &node)) == S_OK);
++    return FAILED(hr) ? hr : SCHED_E_MALFORMEDXML;
++}
++
++/* 一个触发器的原文。认得全就建出来，有一处还没做就答 E_NOTIMPL，由调用处存原文。 */
++static HRESULT read_trigger(ITriggerCollection *list, IStream *stream)
++{
++    static const LARGE_INTEGER start_of_stream;
++    ITrigger *trigger = NULL;
++    IXmlReader *reader;
++    XmlNodeType node;
++    const WCHAR *name;
++    WCHAR *value;
++    VARIANT_BOOL enabled;
++    HRESULT hr;
++
++    if (FAILED(hr = CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL))) return hr;
++    hr = IStream_Seek(stream, start_of_stream, STREAM_SEEK_SET, NULL);
++    if (SUCCEEDED(hr)) hr = IXmlReader_SetInput(reader, (IUnknown *)stream);
++    while (SUCCEEDED(hr) && (hr = IXmlReader_Read(reader, &node)) == S_OK)
++    {
++        if (node != XmlNodeType_Element) continue;
++        if (FAILED(hr = IXmlReader_GetLocalName(reader, &name, NULL))) break;
++        if (!trigger)
++        {
++            if (!wcscmp(name, L"RegistrationTrigger")) hr = ITriggerCollection_Create(list, TASK_TRIGGER_REGISTRATION, &trigger);
++            else if (!wcscmp(name, L"CalendarTrigger")) hr = ITriggerCollection_Create(list, TASK_TRIGGER_DAILY, &trigger);
++            else hr = E_NOTIMPL;
++        }
++        else if (!wcscmp(name, L"Enabled"))
++        {
++            hr = read_variantbool_value(reader, &enabled);
++            if (SUCCEEDED(hr)) hr = ITrigger_put_Enabled(trigger, enabled);
++        }
++        else if (!wcscmp(name, L"DaysInterval"))
++        {
++            IDailyTrigger *daily;
++            int days = 0;
++            hr = read_int_value(reader, &days);
++            if (SUCCEEDED(hr) && (days < 1 || days > 365)) hr = SCHED_E_INVALIDVALUE;
++            if (SUCCEEDED(hr)) hr = ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, (void **)&daily);
++            if (SUCCEEDED(hr))
++            {
++                hr = IDailyTrigger_put_DaysInterval(daily, days);
++                IDailyTrigger_Release(daily);
++            }
++        }
++        else if (!wcscmp(name, L"StartBoundary") || !wcscmp(name, L"EndBoundary"))
++        {
++            BOOL start = *name == 'S';
++            hr = read_text_value(reader, &value);
++            if (SUCCEEDED(hr)) hr = start ? ITrigger_put_StartBoundary(trigger, value) :
++                                            ITrigger_put_EndBoundary(trigger, value);
++        }
++        else if (wcscmp(name, L"ScheduleByDay")) hr = E_NOTIMPL;
++    }
++    if (FAILED(hr) && trigger)
++    {
++        VARIANT last;
++        V_VT(&last) = VT_I4;
++        ITriggerCollection_get_Count(list, &V_I4(&last));
++        ITriggerCollection_Remove(list, last);
++    }
++    if (trigger) ITrigger_Release(trigger);
++    IXmlReader_Release(reader);
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT keep_trigger(ITriggerCollection *triggers, IStream *stream)
++{
++    trigger_collection *list = impl_from_ITriggerCollection(triggers);
++    size_t old = list->kept ? wcslen(list->kept) : 0, size;
++    HGLOBAL mem;
++    STATSTG stat;
++    WCHAR *text;
++    HRESULT hr;
++
++    if (FAILED(hr = IStream_Stat(stream, &stat, STATFLAG_NONAME))) return hr;
++    if (FAILED(hr = GetHGlobalFromStream(stream, &mem))) return hr;
++    size = stat.cbSize.QuadPart / sizeof(WCHAR);
++    if (!(text = realloc(list->kept, (old + size + 2) * sizeof(WCHAR)))) return E_OUTOFMEMORY;
++    memcpy(text + old, GlobalLock(mem), size * sizeof(WCHAR));
++    GlobalUnlock(mem);
++    wcscpy(text + old + size, L"\n");
++    list->kept = text;
++    return S_OK;
++}
++
+ static HRESULT read_triggers(IXmlReader *reader, ITaskDefinition *taskdef)
+ {
+-    FIXME("stub\n");
+-    return S_OK;
++    static const WCHAR *const later[] = {L"BootTrigger", L"CalendarTrigger", L"EventTrigger", L"IdleTrigger",
++        L"LogonTrigger", L"RegistrationTrigger", L"SessionStateChangeTrigger", L"TimeTrigger"};
++    ITriggerCollection *list;
++    XmlNodeType node;
++    const WCHAR *name;
++    HRESULT hr;
++
++    if (IXmlReader_IsEmptyElement(reader)) return S_OK;
++    if (FAILED(hr = ITaskDefinition_get_Triggers(taskdef, &list))) return hr;
++    while ((hr = IXmlReader_Read(reader, &node)) == S_OK)
++    {
++        IStream *stream;
++        BOOL known = FALSE;
++        UINT i;
++
++        if (node == XmlNodeType_EndElement) break; /* 里面的都由 copy_element 读完了 */
++        if (node != XmlNodeType_Element) continue;
++        if (FAILED(hr = IXmlReader_GetLocalName(reader, &name, NULL))) break;
++        for (i = 0; i < ARRAY_SIZE(later); i++) if (!wcscmp(name, later[i])) known = TRUE;
++        if (FAILED(hr = CreateStreamOnHGlobal(NULL, TRUE, &stream))) break;
++        hr = copy_element(reader, stream);
++        if (SUCCEEDED(hr)) hr = read_trigger(list, stream);
++        if (hr == E_NOTIMPL && known) hr = keep_trigger(list, stream);
++        IStream_Release(stream);
++        if (FAILED(hr)) break;
++    }
++    ITriggerCollection_Release(list);
++    return hr == S_FALSE ? SCHED_E_MALFORMEDXML : hr;
+ }
+ 
+ static HRESULT read_principal_attributes(IXmlReader *reader, IPrincipal *principal)
+@@ -3317,8 +3602,8 @@
+             if (!lstrcmpW(name, L"UserId"))
+             {
+                 hr = read_text_value(reader, &value);
+-                if (hr == S_OK)
+-                    IPrincipal_put_UserId(principal, value);
++                if (hr != S_OK) return hr;
++                if (FAILED(hr = IPrincipal_put_UserId(principal, value))) return hr;
+             }
+             else if (!lstrcmpW(name, L"LogonType"))
+             {
+@@ -3329,8 +3614,14 @@
+ 
+                     if (!lstrcmpW(value, L"InteractiveToken"))
+                         logon = TASK_LOGON_INTERACTIVE_TOKEN;
++                    else if (!lstrcmpW(value, L"InteractiveTokenOrPassword"))
++                        logon = TASK_LOGON_INTERACTIVE_TOKEN_OR_PASSWORD;
++                    else if (!lstrcmpW(value, L"Password"))
++                        logon = TASK_LOGON_PASSWORD;
++                    else if (!lstrcmpW(value, L"S4U"))
++                        logon = TASK_LOGON_S4U;
+                     else
+-                        FIXME("unhandled LogonType %s\n", debugstr_w(value));
++                        return SCHED_E_INVALIDVALUE;
+ 
+                     IPrincipal_put_LogonType(principal, logon);
+                 }
+@@ -3344,14 +3635,20 @@
+ 
+                     if (!lstrcmpW(value, L"LeastPrivilege"))
+                         level = TASK_RUNLEVEL_LUA;
++                    else if (!lstrcmpW(value, L"HighestAvailable"))
++                        level = TASK_RUNLEVEL_HIGHEST;
+                     else
+-                        FIXME("unhandled RunLevel %s\n", debugstr_w(value));
++                        return SCHED_E_INVALIDVALUE;
+ 
+                     IPrincipal_put_RunLevel(principal, level);
+                 }
+             }
+-            else
+-                FIXME("unhandled Principal element %s\n", debugstr_w(name));
++            else if (!lstrcmpW(name, L"GroupId"))
++            {
++                hr = read_text_value(reader, &value);
++                if (hr != S_OK) return hr;
++                if (FAILED(hr = IPrincipal_put_GroupId(principal, value))) return hr;
++            }
+ 
+             break;
+ 
+@@ -3410,6 +3707,7 @@
+                 if (hr != S_OK) return hr;
+                 hr = read_principal(reader, principal);
+                 IPrincipal_Release(principal);
++                if (FAILED(hr)) return hr;
+             }
+             else
+                 FIXME("unhandled Principals element %s\n", debugstr_w(name));
+@@ -3432,8 +3730,52 @@
+ 
+ static HRESULT read_actions(IXmlReader *reader, ITaskDefinition *taskdef)
+ {
+-    FIXME("stub\n");
+-    return S_OK;
++    IActionCollection *list;
++    IExecAction *exec = NULL;
++    XmlNodeType node;
++    const WCHAR *name;
++    WCHAR *value;
++    HRESULT hr;
++    if (IXmlReader_IsEmptyElement(reader)) return S_OK;
++    if (FAILED(hr = ITaskDefinition_get_Actions(taskdef, &list))) return hr;
++    while ((hr = IXmlReader_Read(reader, &node)) == S_OK)
++    {
++        WCHAR field;
++        if (node != XmlNodeType_Element && node != XmlNodeType_EndElement) continue;
++        if (FAILED(hr = IXmlReader_GetLocalName(reader, &name, NULL))) break;
++        if (node == XmlNodeType_EndElement)
++        {
++            if (!wcscmp(name, L"Actions")) break;
++            if (!wcscmp(name, L"Exec") && exec)
++            {
++                IExecAction_Release(exec);
++                exec = NULL;
++            }
++            continue;
++        }
++        if (!exec && !wcscmp(name, L"Exec"))
++        {
++            IAction *action;
++            if (IXmlReader_IsEmptyElement(reader)) { hr = SCHED_E_MISSINGNODE; break; }
++            if (FAILED(hr = IActionCollection_Create(list, TASK_ACTION_EXEC, &action))) break;
++            hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec);
++            IAction_Release(action);
++            if (FAILED(hr)) break;
++            continue;
++        }
++        if (!exec || (wcscmp(name, L"Command") && wcscmp(name, L"Arguments") && wcscmp(name, L"WorkingDirectory")))
++        { hr = E_NOTIMPL; break; }
++        if (IXmlReader_IsEmptyElement(reader)) continue;
++        field = *name;
++        if (FAILED(hr = read_text_value(reader, &value))) break;
++        if (field == 'C') hr = IExecAction_put_Path(exec, value);
++        else if (field == 'A') hr = IExecAction_put_Arguments(exec, value);
++        else hr = IExecAction_put_WorkingDirectory(exec, value);
++        if (FAILED(hr)) break;
++    }
++    if (exec) IExecAction_Release(exec);
++    IActionCollection_Release(list);
++    return hr == S_FALSE ? SCHED_E_MALFORMEDXML : hr;
+ }
+ 
+ static HRESULT read_idle_settings(IXmlReader *reader, ITaskSettings *taskset)
+@@ -4114,77 +4456,17 @@
+           (V_VT(var) == VT_BSTR && (V_BSTR(var) == NULL || !*V_BSTR(var)));
+ }
+ 
+-static HRESULT start_schedsvc(void)
+-{
+-    SC_HANDLE scm, service;
+-    SERVICE_STATUS_PROCESS status;
+-    ULONGLONG start_time;
+-    HRESULT hr = SCHED_E_SERVICE_NOT_RUNNING;
+-
+-    TRACE("Trying to start Schedule service\n");
+-
+-    scm = OpenSCManagerW(NULL, NULL, 0);
+-    if (!scm) return SCHED_E_SERVICE_NOT_INSTALLED;
+-
+-    service = OpenServiceW(scm, L"Schedule", SERVICE_START | SERVICE_QUERY_STATUS);
+-    if (service)
+-    {
+-        if (StartServiceW(service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
+-        {
+-            start_time = GetTickCount64();
+-            do
+-            {
+-                DWORD dummy;
+-
+-                if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &dummy))
+-                {
+-                    WARN("failed to query scheduler status (%lu)\n", GetLastError());
+-                    break;
+-                }
+-
+-                if (status.dwCurrentState == SERVICE_RUNNING)
+-                {
+-                    hr = S_OK;
+-                    break;
+-                }
+-
+-                if (GetTickCount64() - start_time > 30000) break;
+-                Sleep(1000);
+-
+-            } while (status.dwCurrentState == SERVICE_START_PENDING);
+-
+-            if (status.dwCurrentState != SERVICE_RUNNING)
+-                WARN("scheduler failed to start %lu\n", status.dwCurrentState);
+-        }
+-        else
+-            WARN("failed to start scheduler service (%lu)\n", GetLastError());
+-
+-        CloseServiceHandle(service);
+-    }
+-    else
+-        WARN("failed to open scheduler service (%lu)\n", GetLastError());
+-
+-    CloseServiceHandle(scm);
+-    return hr;
+-}
+-
+ static HRESULT WINAPI TaskService_Connect(ITaskService *iface, VARIANT server, VARIANT user, VARIANT domain, VARIANT password)
+ {
+-    static WCHAR ncalrpc[] = L"ncalrpc";
+     TaskService *task_svc = impl_from_ITaskService(iface);
+     WCHAR comp_name[MAX_COMPUTERNAME_LENGTH + 1];
+     WCHAR user_name[256];
+     WCHAR domain_name[256];
+     DWORD len;
+-    HRESULT hr;
+-    RPC_WSTR binding_str;
+-    extern handle_t schrpc_handle;
+-
+-    TRACE("%p,%s,%s,%s,%s\n", iface, debugstr_variant(&server), debugstr_variant(&user),
+-          debugstr_variant(&domain), debugstr_variant(&password));
+-
++
++    /* ITaskService::Connect：底座只接本地当前用户，不能忽略传入的身份。 */
+     if (!is_variant_null(&user) || !is_variant_null(&domain) || !is_variant_null(&password))
+-        FIXME("user/domain/password are ignored\n");
++        return E_NOTIMPL;
+ 
+     len = ARRAY_SIZE(comp_name);
+     if (!GetComputerNameW(comp_name, &len))
+@@ -4224,21 +4506,8 @@
+         }
+     }
+ 
+-    hr = start_schedsvc();
+-    if (hr != S_OK) return hr;
+-
+-    hr = RpcStringBindingComposeW(NULL, ncalrpc, NULL, NULL, NULL, &binding_str);
+-    if (hr != RPC_S_OK) return hr;
+-    hr = RpcBindingFromStringBindingW(binding_str, &schrpc_handle);
+-    RpcStringFreeW(&binding_str);
+-    if (hr != RPC_S_OK) return hr;
+-
+-    /* Make sure that the connection works */
+-    hr = SchRpcHighestVersion(&task_svc->version);
+-    if (hr != S_OK) return hr;
+-
+-    TRACE("server version %#lx\n", task_svc->version);
+-
++    /* 与运行时 schedsvc 的 SchRpcHighestVersion 保持一致。 */
++    task_svc->version = MAKELONG(3, 1);
+     lstrcpyW(task_svc->comp_name, comp_name);
+     lstrcpyW(task_svc->user_name, user_name);
+     lstrcpyW(task_svc->domain_name, domain_name);
+--- a/dlls/taskschd/folder.c
++++ b/dlls/taskschd/folder.c
+@@ -32,6 +32,187 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(taskschd);
+ 
++/* 微软 ITaskFolder、IRegisteredTask。底座没有常驻的 Schedule，目录是当前环境的
++ * 子键，每项任务一个 XML 值。两种位数共用；不把调用方的任务名拼成宿主路径。 */
++static HRESULT task_folder(const WCHAR *path, BOOL create, HKEY *key)
++{
++    HKEY root;
++    DWORD disposition, err;
++    const WCHAR *p;
++    while (*path == '\\') path++;
++    for (p = path; *p;)
++    {
++        size_t n = wcscspn(p, L"\\");
++        if (!n || (n == 1 && *p == '.') || (n == 2 && !wcsncmp(p, L"..", 2)))
++            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
++        p += n;
++        if (*p) p++;
++    }
++    err = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Keainie\\Tasks", 0, NULL, 0,
++                          KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, NULL, &root, NULL);
++    if (err) return HRESULT_FROM_WIN32(err);
++    if (!*path)
++    {
++        if (!create) { *key = root; return S_OK; }
++        RegCloseKey(root);
++        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
++    }
++    if (create)
++    {
++        err = RegCreateKeyExW(root, path, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, key, &disposition);
++        if (!err && disposition == REG_OPENED_EXISTING_KEY)
++        {
++            RegCloseKey(*key);
++            err = ERROR_ALREADY_EXISTS;
++        }
++    }
++    else err = RegOpenKeyExW(root, path, 0, KEY_READ | KEY_WRITE, key);
++    RegCloseKey(root);
++    return HRESULT_FROM_WIN32(err == ERROR_FILE_NOT_FOUND ? ERROR_PATH_NOT_FOUND : err);
++}
++
++static HRESULT task_parent(const WCHAR *path, HKEY *key, const WCHAR **name)
++{
++    WCHAR *copy;
++    HRESULT hr;
++    *name = wcsrchr(path, '\\');
++    if (!*name) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
++    (*name)++;
++    if (!**name || !wcscmp(*name, L".") || !wcscmp(*name, L"..") ||
++        wcspbrk(*name, L"/:*?\"<>|")) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
++    if (!(copy = wcsdup(path))) return E_OUTOFMEMORY;
++    copy[*name - path - 1] = 0;
++    hr = task_folder(copy, FALSE, key);
++    free(copy);
++    return hr;
++}
++
++static HRESULT task_delete(const WCHAR *path, BOOL folder)
++{
++    HKEY key, sub;
++    const WCHAR *name;
++    DWORD err, values, children;
++    HRESULT hr = task_parent(path, &key, &name);
++    if (FAILED(hr)) return hr;
++    if (!folder) err = RegDeleteValueW(key, name);
++    else if (!(err = RegOpenKeyExW(key, name, 0, KEY_READ, &sub)))
++    {
++        err = RegQueryInfoKeyW(sub, NULL, NULL, NULL, &children, NULL, NULL, &values, NULL, NULL, NULL, NULL);
++        RegCloseKey(sub);
++        if (!err) err = values || children ? ERROR_DIR_NOT_EMPTY : RegDeleteKeyW(key, name);
++    }
++    RegCloseKey(key);
++    return HRESULT_FROM_WIN32(err);
++}
++
++HRESULT task_write(const WCHAR *path, ITaskDefinition *definition, LONG flags)
++{
++    BSTR xml = NULL;
++    const WCHAR *name;
++    HKEY key;
++    DWORD err;
++    HRESULT hr = ITaskDefinition_get_XmlText(definition, &xml);
++    if (FAILED(hr)) return hr;
++    hr = task_parent(path, &key, &name);
++    if (SUCCEEDED(hr))
++    {
++        err = RegQueryValueExW(key, name, NULL, NULL, NULL, NULL);
++        if (!err && !(flags & TASK_UPDATE)) err = ERROR_ALREADY_EXISTS;
++        else if (!err || (err == ERROR_FILE_NOT_FOUND && (flags & TASK_CREATE)))
++            err = RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)xml, SysStringByteLen(xml) + sizeof(WCHAR));
++        RegCloseKey(key);
++        hr = HRESULT_FROM_WIN32(err);
++    }
++    SysFreeString(xml);
++    return hr;
++}
++
++static HRESULT read_definition(HKEY key, const WCHAR *name, ITaskDefinition **definition)
++{
++    DWORD bytes, err;
++    BSTR xml;
++    HRESULT hr;
++    *definition = NULL;
++    err = RegGetValueW(key, NULL, name, RRF_RT_REG_SZ, NULL, NULL, &bytes);
++    if (err) return HRESULT_FROM_WIN32(err);
++    if (bytes < sizeof(WCHAR) || bytes % sizeof(WCHAR)) return SCHED_E_MALFORMEDXML;
++    if (!(xml = SysAllocStringLen(NULL, bytes / sizeof(WCHAR) - 1))) return E_OUTOFMEMORY;
++    err = RegGetValueW(key, NULL, name, RRF_RT_REG_SZ, NULL, xml, &bytes);
++    if (!err && bytes != SysStringByteLen(xml) + sizeof(WCHAR)) err = ERROR_RETRY;
++    hr = HRESULT_FROM_WIN32(err);
++    if (SUCCEEDED(hr)) hr = TaskDefinition_create(definition);
++    if (SUCCEEDED(hr) && (hr = ITaskDefinition_put_XmlText(*definition, xml)) != S_OK)
++    {
++        ITaskDefinition_Release(*definition);
++        *definition = NULL;
++        if (SUCCEEDED(hr)) hr = SCHED_E_MALFORMEDXML;
++    }
++    SysFreeString(xml);
++    return hr;
++}
++
++HRESULT task_read(const WCHAR *path, ITaskDefinition **definition)
++{
++    HKEY key;
++    const WCHAR *name;
++    HRESULT hr = task_parent(path, &key, &name);
++    if (FAILED(hr)) return hr;
++    hr = read_definition(key, name, definition);
++    RegCloseKey(key);
++    return hr;
++}
++
++HRESULT task_names(const WCHAR *path, BOOL folders, BOOL hidden, DWORD *count, WCHAR ***names)
++{
++    DWORD nkeys, nvalues, maxkey, maxvalue, i, capacity, len, err;
++    HKEY key;
++    WCHAR *name;
++    HRESULT hr = task_folder(path, FALSE, &key);
++    *names = NULL;
++    *count = 0;
++    if (FAILED(hr)) return hr;
++    err = RegQueryInfoKeyW(key, NULL, NULL, NULL, &nkeys, &maxkey, NULL, &nvalues, &maxvalue, NULL, NULL, NULL);
++    if (err) { RegCloseKey(key); return HRESULT_FROM_WIN32(err); }
++    capacity = folders ? nkeys : nvalues;
++    len = (folders ? maxkey : maxvalue) + 1;
++    name = malloc(len * sizeof(WCHAR));
++    if (!name || (capacity && !(*names = calloc(capacity, sizeof(**names))))) hr = E_OUTOFMEMORY;
++    for (i = 0; SUCCEEDED(hr) && i < capacity; i++)
++    {
++        DWORD size = len;
++        if (folders) err = RegEnumKeyExW(key, i, name, &size, NULL, NULL, NULL, NULL);
++        else err = RegEnumValueW(key, i, name, &size, NULL, NULL, NULL, NULL);
++        if (err == ERROR_NO_MORE_ITEMS) break;
++        if (err) { hr = HRESULT_FROM_WIN32(err); break; }
++        if (!folders && !hidden)
++        {
++            ITaskDefinition *def;
++            ITaskSettings *settings;
++            VARIANT_BOOL hide;
++            if (FAILED(hr = read_definition(key, name, &def))) break;
++            hr = ITaskDefinition_get_Settings(def, &settings);
++            ITaskDefinition_Release(def);
++            if (FAILED(hr)) break;
++            hr = ITaskSettings_get_Hidden(settings, &hide);
++            ITaskSettings_Release(settings);
++            if (FAILED(hr)) break;
++            if (hide) continue;
++        }
++        if (!((*names)[*count] = wcsdup(name))) { hr = E_OUTOFMEMORY; break; }
++        (*count)++;
++    }
++    if (FAILED(hr))
++    {
++        while (*count) free((*names)[--*count]);
++        free(*names);
++        *names = NULL;
++    }
++    free(name);
++    RegCloseKey(key);
++    return hr;
++}
++
++
+ typedef struct
+ {
+     ITaskFolder ITaskFolder_iface;
+@@ -163,7 +344,7 @@
+ {
+     TaskFolder *folder = impl_from_ITaskFolder(iface);
+ 
+-    TRACE("%p,%lx,%p: stub\n", iface, flags, folders);
++    TRACE("%p,%lx,%p\n", iface, flags, folders);
+ 
+     if (!folders) return E_POINTER;
+ 
+@@ -191,8 +372,7 @@
+ 
+     if (!new_folder) new_folder = &tmp_folder;
+ 
+-    if (!is_variant_null(&sddl))
+-        FIXME("security descriptor %s is ignored\n", debugstr_variant(&sddl));
++    if (!is_variant_null(&sddl)) return E_NOTIMPL;
+ 
+     hr = TaskFolder_create(folder->path, path, new_folder, TRUE);
+     if (tmp_folder)
+@@ -208,6 +388,7 @@
+ 
+     if (path) len = lstrlenW(path);
+ 
++    if (path && *path == '\\') parent = NULL;
+     if (parent) len += lstrlenW(parent);
+ 
+     /* +1 if parent is not '\' terminated */
+@@ -252,7 +433,7 @@
+     folder_path = get_full_path(folder->path, name);
+     if (!folder_path) return E_OUTOFMEMORY;
+ 
+-    hr = SchRpcDelete(folder_path, 0);
++    hr = task_delete(folder_path, TRUE);
+     free(folder_path);
+     return hr;
+ }
+@@ -280,11 +461,11 @@
+ {
+     TaskFolder *folder = impl_from_ITaskFolder(iface);
+ 
+-    TRACE("%p,%lx,%p: stub\n", iface, flags, tasks);
++    TRACE("%p,%lx,%p\n", iface, flags, tasks);
+ 
+     if (!tasks) return E_POINTER;
+ 
+-    return RegisteredTaskCollection_create(folder->path, tasks);
++    return RegisteredTaskCollection_create(folder->path, flags, tasks);
+ }
+ 
+ static HRESULT WINAPI TaskFolder_DeleteTask(ITaskFolder *iface, BSTR name, LONG flags)
+@@ -303,7 +484,7 @@
+     folder_path = get_full_path(folder->path, name);
+     if (!folder_path) return E_OUTOFMEMORY;
+ 
+-    hr = SchRpcDelete(folder_path, 0);
++    hr = task_delete(folder_path, FALSE);
+     free(folder_path);
+     return hr;
+ }
+@@ -317,12 +498,13 @@
+     ITaskDefinition *taskdef;
+     HRESULT hr;
+ 
+-    TRACE("%p,%s,%s,%lx,%s,%s,%d,%s,%p\n", iface, debugstr_w(name), debugstr_w(xml), flags,
+-          debugstr_variant(&user), debugstr_variant(&password), logon, debugstr_variant(&sddl), task);
+-
+     if (!xml) return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
+ 
++    /* ADR 0368：环境里只有当前用户。别的用户名、密码和权限不用也不存，任务照样登记。 */
++    if (!is_variant_null(&password) || !is_variant_null(&user) || !is_variant_null(&sddl))
++        FIXME("user, password and security descriptor are ignored\n");
+     if (!task) task = &regtask;
++    *task = NULL;
+ 
+     hr = TaskDefinition_create(&taskdef);
+     if (hr != S_OK) return hr;
+@@ -348,17 +530,13 @@
+     IRegisteredTask *regtask = NULL;
+     HRESULT hr;
+ 
+-    FIXME("%p,%s,%p,%lx,%s,%s,%d,%s,%p: stub\n", iface, debugstr_w(name), definition, flags,
+-          debugstr_variant(&user), debugstr_variant(&password), logon, debugstr_variant(&sddl), task);
+-
+-    if (!is_variant_null(&sddl))
+-        FIXME("security descriptor %s is ignored\n", debugstr_variant(&sddl));
+-
+-    if (!is_variant_null(&user) || !is_variant_null(&password))
+-        FIXME("user/password are ignored\n");
+-
++    /* ADR 0368：环境里只有当前用户。别的用户名、密码和权限不用也不存，任务照样登记。 */
++    if (!is_variant_null(&password) || !is_variant_null(&user) || !is_variant_null(&sddl))
++        FIXME("user, password and security descriptor are ignored\n");
+     if (!task) task = &regtask;
+-
++    *task = NULL;
++
++    if (!definition) return E_POINTER;
+     ITaskDefinition_AddRef(definition);
+     hr = RegisteredTask_create(folder->path, name, definition, flags, logon, task, TRUE);
+     if (hr != S_OK)
+@@ -421,29 +599,10 @@
+     folder_path = get_full_path(parent, path);
+     if (!folder_path) return E_OUTOFMEMORY;
+ 
+-    if (create)
+-    {
+-        hr = SchRpcCreateFolder(folder_path, NULL, 0);
+-    }
+-    else
+-    {
+-        DWORD start_index, count, i;
+-        TASK_NAMES names;
+-
+-        start_index = 0;
+-        names = NULL;
+-        hr = SchRpcEnumFolders(folder_path, 0, &start_index, 0, &count, &names);
+-        if (hr == S_OK)
+-        {
+-            for (i = 0; i < count; i++)
+-                MIDL_user_free(names[i]);
+-            MIDL_user_free(names);
+-        }
+-        else
+-        {
+-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+-                hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+-        }
++    {
++        HKEY key;
++        hr = task_folder(folder_path, create, &key);
++        if (SUCCEEDED(hr)) RegCloseKey(key);
+     }
+ 
+     if (FAILED(hr))
+--- a/dlls/taskschd/folder_collection.c
++++ b/dlls/taskschd/folder_collection.c
+@@ -219,11 +219,10 @@
+     TaskFolderCollection *folders;
+     HRESULT hr;
+     TASK_NAMES list;
+-    DWORD start_index, count;
+-
+-    start_index = 0;
++    DWORD count;
++
+     list = NULL;
+-    hr = SchRpcEnumFolders(path, 0, &start_index, 0, &count, &list);
++    hr = task_names(path, TRUE, TRUE, &count, &list);
+     if (hr != S_OK) return hr;
+ 
+     folders = malloc(sizeof(*folders));
+--- a/dlls/taskschd/regtask.c
++++ b/dlls/taskschd/regtask.c
+@@ -37,7 +37,6 @@
+     IRegisteredTask IRegisteredTask_iface;
+     LONG ref;
+     WCHAR *path;
+-    ITaskDefinition *taskdef;
+ } RegisteredTask;
+ 
+ static inline RegisteredTask *impl_from_IRegisteredTask(IRegisteredTask *iface)
+@@ -59,7 +58,6 @@
+     if (!ref)
+     {
+         TRACE("destroying %p\n", iface);
+-        ITaskDefinition_Release(regtask->taskdef);
+         free(regtask->path);
+         free(regtask);
+     }
+@@ -151,49 +149,267 @@
+ 
+ static HRESULT WINAPI regtask_get_State(IRegisteredTask *iface, TASK_STATE *state)
+ {
+-    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+-    DWORD enabled;
+-
+-    TRACE("%p,%p\n", iface, state);
+-
++    VARIANT_BOOL enabled;
++    HRESULT hr;
+     if (!state) return E_POINTER;
+-
+-    return SchRpcGetTaskInfo(regtask->path, SCH_FLAG_STATE, &enabled, (DWORD *)state);
++    hr = IRegisteredTask_get_Enabled(iface, &enabled);
++    if (SUCCEEDED(hr)) *state = enabled ? TASK_STATE_READY : TASK_STATE_DISABLED;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI regtask_get_Enabled(IRegisteredTask *iface, VARIANT_BOOL *v_enabled)
+ {
+-    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+-    DWORD enabled, state;
++    ITaskDefinition *def;
++    ITaskSettings *settings;
+     HRESULT hr;
+-
+-    TRACE("%p,%p\n", iface, v_enabled);
+-
+     if (!v_enabled) return E_POINTER;
+-
+-    hr = SchRpcGetTaskInfo(regtask->path, 0, &enabled, &state);
+-    if (hr == S_OK)
+-        *v_enabled = enabled ? VARIANT_TRUE : VARIANT_FALSE;
++    if (FAILED(hr = IRegisteredTask_get_Definition(iface, &def))) return hr;
++    hr = ITaskDefinition_get_Settings(def, &settings);
++    ITaskDefinition_Release(def);
++    if (FAILED(hr)) return hr;
++    hr = ITaskSettings_get_Enabled(settings, v_enabled);
++    ITaskSettings_Release(settings);
+     return hr;
+ }
+ 
+ static HRESULT WINAPI regtask_put_Enabled(IRegisteredTask *iface, VARIANT_BOOL enabled)
+ {
+-    FIXME("%p,%d: stub\n", iface, enabled);
+-    return S_OK;
+-}
++    ITaskDefinition *def;
++    ITaskSettings *settings;
++    HRESULT hr;
++    if (FAILED(hr = IRegisteredTask_get_Definition(iface, &def))) return hr;
++    hr = ITaskDefinition_get_Settings(def, &settings);
++    if (SUCCEEDED(hr))
++    {
++        hr = ITaskSettings_put_Enabled(settings, enabled);
++        ITaskSettings_Release(settings);
++        if (SUCCEEDED(hr)) hr = task_write(impl_from_IRegisteredTask(iface)->path, def, TASK_UPDATE);
++    }
++    ITaskDefinition_Release(def);
++    return hr;
++}
++
++/* 微软 IRegisteredTask::Run、IRunningTask、ExecAction。只用当前交互用户，
++ * 单个 Exec，显式传应用路径，不经命令解释器。进程句柄跟着实例走。 */
++struct instance
++{
++    IRunningTask iface;
++    LONG refs;
++    IRegisteredTask *task;
++    HANDLE process;
++    WCHAR guid[40];
++};
++
++static struct instance *instance_from(IRunningTask *iface)
++{
++    return CONTAINING_RECORD(iface, struct instance, iface);
++}
++
++static HRESULT WINAPI instance_query(IRunningTask *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid, &IID_IRunningTask) && !IsEqualIID(iid, &IID_IDispatch) &&
++        !IsEqualIID(iid, &IID_IUnknown)) return E_NOINTERFACE;
++    *out = iface;
++    IRunningTask_AddRef(iface);
++    return S_OK;
++}
++
++static ULONG WINAPI instance_addref(IRunningTask *iface)
++{
++    return InterlockedIncrement(&instance_from(iface)->refs);
++}
++
++static ULONG WINAPI instance_release(IRunningTask *iface)
++{
++    struct instance *run = instance_from(iface);
++    ULONG refs = InterlockedDecrement(&run->refs);
++    if (!refs)
++    {
++        CloseHandle(run->process);
++        IRegisteredTask_Release(run->task);
++        free(run);
++    }
++    return refs;
++}
++
++static HRESULT WINAPI instance_count(IRunningTask *iface, UINT *count)
++{
++    if (!count) return E_POINTER;
++    *count = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI instance_type(IRunningTask *iface, UINT index, LCID lcid, ITypeInfo **info)
++{ return E_NOTIMPL; }
++static HRESULT WINAPI instance_ids(IRunningTask *iface, REFIID iid, LPOLESTR *names, UINT n, LCID l, DISPID *ids)
++{ return E_NOTIMPL; }
++static HRESULT WINAPI instance_invoke(IRunningTask *iface, DISPID id, REFIID iid, LCID l, WORD flags,
++                                      DISPPARAMS *args, VARIANT *value, EXCEPINFO *ex, UINT *err)
++{ return E_NOTIMPL; }
++
++static HRESULT WINAPI instance_name(IRunningTask *iface, BSTR *name)
++{
++    return IRegisteredTask_get_Name(instance_from(iface)->task, name);
++}
++
++static HRESULT WINAPI instance_guid(IRunningTask *iface, BSTR *guid)
++{
++    if (!guid) return E_POINTER;
++    return (*guid = SysAllocString(instance_from(iface)->guid)) ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT WINAPI instance_path(IRunningTask *iface, BSTR *path)
++{
++    return IRegisteredTask_get_Path(instance_from(iface)->task, path);
++}
++
++static HRESULT WINAPI instance_state(IRunningTask *iface, TASK_STATE *state)
++{
++    DWORD result;
++    if (!state) return E_POINTER;
++    result = WaitForSingleObject(instance_from(iface)->process, 0);
++    if (result == WAIT_FAILED) return HRESULT_FROM_WIN32(GetLastError());
++    *state = result == WAIT_TIMEOUT ? TASK_STATE_RUNNING : TASK_STATE_READY;
++    return S_OK;
++}
++
++static HRESULT WINAPI instance_action(IRunningTask *iface, BSTR *action) { return E_NOTIMPL; }
++static HRESULT WINAPI instance_stop(IRunningTask *iface) { return E_NOTIMPL; }
++static HRESULT WINAPI instance_refresh(IRunningTask *iface)
++{
++    TASK_STATE state;
++    return instance_state(iface, &state);
++}
++static HRESULT WINAPI instance_engine(IRunningTask *iface, DWORD *pid) { return E_NOTIMPL; }
++
++static const IRunningTaskVtbl instance_vtbl =
++{
++    instance_query, instance_addref, instance_release, instance_count, instance_type, instance_ids,
++    instance_invoke, instance_name, instance_guid, instance_path, instance_state, instance_action,
++    instance_stop, instance_refresh, instance_engine
++};
++
++static HRESULT launch_exec(IRegisteredTask *task, IExecAction *exec, IRunningTask **out)
++{
++    BSTR path = NULL, dir = NULL, args = NULL;
++    PROCESS_INFORMATION pi;
++    STARTUPINFOW si = {sizeof(si)};
++    WCHAR *cmd = NULL;
++    GUID guid;
++    struct instance *run = NULL;
++    size_t len;
++    HRESULT hr = IExecAction_get_Path(exec, &path);
++    if (SUCCEEDED(hr)) hr = IExecAction_get_Arguments(exec, &args);
++    if (SUCCEEDED(hr)) hr = IExecAction_get_WorkingDirectory(exec, &dir);
++    if (FAILED(hr)) goto done;
++    if (!path || !*path || wcschr(path, '"')) { hr = SCHED_E_INVALIDVALUE; goto done; }
++    len = wcslen(path) + (args ? wcslen(args) : 0) + 4;
++    if (len > 32767) { hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE); goto done; }
++    if (FAILED(hr = CoCreateGuid(&guid))) goto done;
++    if (!(cmd = malloc(len * sizeof(WCHAR))) || !(run = calloc(1, sizeof(*run))))
++    { hr = E_OUTOFMEMORY; goto done; }
++    swprintf(cmd, len, L"\"%ls\"%ls%ls", path, args ? L" " : L"", args ? args : L"");
++    if (!CreateProcessW(path, cmd, NULL, NULL, FALSE, 0, NULL, dir && *dir ? dir : NULL, &si, &pi))
++    { hr = HRESULT_FROM_WIN32(GetLastError()); goto done; }
++    CloseHandle(pi.hThread);
++    run->iface.lpVtbl = &instance_vtbl;
++    run->refs = 1;
++    run->process = pi.hProcess;
++    run->task = task;
++    IRegisteredTask_AddRef(task);
++    StringFromGUID2(&guid, run->guid, ARRAY_SIZE(run->guid));
++    *out = &run->iface;
++    run = NULL;
++done:
++    free(run);
++    free(cmd);
++    SysFreeString(path);
++    SysFreeString(dir);
++    SysFreeString(args);
++    return hr;
++}
++
++static HRESULT start_task(IRegisteredTask *task, ITaskDefinition *def, IRunningTask **out)
++{
++    BOOL demand = !def;
++    ITaskSettings *settings;
++    IActionCollection *actions;
++    IAction *action;
++    IExecAction *exec;
++    VARIANT_BOOL enabled, allowed;
++    LONG count;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (def) ITaskDefinition_AddRef(def);
++    else if (FAILED(hr = IRegisteredTask_get_Definition(task, &def))) return hr;
++    hr = ITaskDefinition_get_Settings(def, &settings);
++    if (SUCCEEDED(hr))
++    {
++        hr = ITaskSettings_get_Enabled(settings, &enabled);
++        if (SUCCEEDED(hr)) hr = ITaskSettings_get_AllowDemandStart(settings, &allowed);
++        ITaskSettings_Release(settings);
++        if (SUCCEEDED(hr) && !enabled) hr = SCHED_E_TASK_DISABLED;
++        if (SUCCEEDED(hr) && demand && !allowed) hr = SCHED_E_TASK_NOT_READY;
++    }
++    if (SUCCEEDED(hr)) hr = ITaskDefinition_get_Actions(def, &actions);
++    ITaskDefinition_Release(def);
++    if (FAILED(hr)) return hr;
++    hr = IActionCollection_get_Count(actions, &count);
++    if (SUCCEEDED(hr)) hr = count == 1 ? IActionCollection_get_Item(actions, 1, &action) : E_NOTIMPL;
++    IActionCollection_Release(actions);
++    if (FAILED(hr)) return hr;
++    hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec);
++    IAction_Release(action);
++    if (FAILED(hr)) return hr;
++    hr = launch_exec(task, exec, out);
++    IExecAction_Release(exec);
++    return hr;
++}
++
++/* 微软 RegistrationTrigger 和 TASK_IGNORE_REGISTRATION_TRIGGERS：只在成功登记或更新后触发。 */
++static void on_registration(IRegisteredTask *task, ITaskDefinition *def)
++{
++    ITriggerCollection *triggers;
++    LONG i, count;
++    if (FAILED(ITaskDefinition_get_Triggers(def, &triggers))) return;
++    if (SUCCEEDED(ITriggerCollection_get_Count(triggers, &count)))
++        for (i = 1; i <= count; i++)
++        {
++            TASK_TRIGGER_TYPE2 type;
++            VARIANT_BOOL enabled;
++            ITrigger *trigger;
++            BOOL fire;
++            if (FAILED(ITriggerCollection_get_Item(triggers, i, &trigger))) break;
++            fire = SUCCEEDED(ITrigger_get_Type(trigger, &type)) && type == TASK_TRIGGER_REGISTRATION &&
++                   SUCCEEDED(ITrigger_get_Enabled(trigger, &enabled)) && enabled;
++            ITrigger_Release(trigger);
++            if (fire)
++            {
++                IRunningTask *run;
++                HRESULT hr = start_task(task, def, &run);
++                if (SUCCEEDED(hr)) IRunningTask_Release(run);
++                else if (hr != SCHED_E_TASK_DISABLED) WARN("登记触发失败 %#lx\n", hr);
++                break;
++            }
++        }
++    ITriggerCollection_Release(triggers);
++}
++
+ 
+ static HRESULT WINAPI regtask_Run(IRegisteredTask *iface, VARIANT params, IRunningTask **task)
+ {
+-    FIXME("%p,%s,%p: stub\n", iface, debugstr_variant(&params), task);
+-    return E_NOTIMPL;
++    if (V_VT(&params) != VT_EMPTY && V_VT(&params) != VT_NULL) return E_NOTIMPL;
++    return start_task(iface, NULL, task);
+ }
+ 
+ static HRESULT WINAPI regtask_RunEx(IRegisteredTask *iface, VARIANT params, LONG flags,
+                                     LONG session_id, BSTR user, IRunningTask **task)
+ {
+-    FIXME("%p,%s,%lx,%lx,%s,%p: stub\n", iface, debugstr_variant(&params), flags, session_id, debugstr_w(user), task);
+-    return E_NOTIMPL;
++    if (flags || session_id || (user && *user)) return E_NOTIMPL;
++    return regtask_Run(iface, params, task);
+ }
+ 
+ static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, IRunningTaskCollection **tasks)
+@@ -228,27 +444,20 @@
+ 
+ static HRESULT WINAPI regtask_get_Definition(IRegisteredTask *iface, ITaskDefinition **task)
+ {
+-    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+-
+-    TRACE("%p,%p\n", iface, task);
+-
+     if (!task) return E_POINTER;
+-
+-    ITaskDefinition_AddRef(regtask->taskdef);
+-    *task = regtask->taskdef;
+-
+-    return S_OK;
++    *task = NULL;
++    return task_read(impl_from_IRegisteredTask(iface)->path, task);
+ }
+ 
+ static HRESULT WINAPI regtask_get_Xml(IRegisteredTask *iface, BSTR *xml)
+ {
+-    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+-
+-    TRACE("%p,%p\n", iface, xml);
+-
++    ITaskDefinition *def;
++    HRESULT hr;
+     if (!xml) return E_POINTER;
+-
+-    return ITaskDefinition_get_XmlText(regtask->taskdef, xml);
++    if (FAILED(hr = IRegisteredTask_get_Definition(iface, &def))) return hr;
++    hr = ITaskDefinition_get_XmlText(def, xml);
++    ITaskDefinition_Release(def);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI regtask_GetSecurityDescriptor(IRegisteredTask *iface, LONG info, BSTR *sddl)
+@@ -305,80 +514,97 @@
+     regtask_GetRunTimes
+ };
+ 
++/* Task Scheduler Schema：动作不可缺，Exec 必须有 Command。 */
++static HRESULT validate_actions(ITaskDefinition *def)
++{
++    IActionCollection *actions;
++    LONG count = 0, i;
++    HRESULT hr = ITaskDefinition_get_Actions(def, &actions);
++    if (FAILED(hr)) return hr;
++    hr = IActionCollection_get_Count(actions, &count);
++    if (SUCCEEDED(hr) && !count) hr = SCHED_E_MISSINGNODE;
++    for (i = 1; SUCCEEDED(hr) && i <= count; i++)
++    {
++        IAction *action;
++        IExecAction *exec;
++        BSTR path = NULL;
++        if (FAILED(hr = IActionCollection_get_Item(actions, i, &action))) break;
++        hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec);
++        IAction_Release(action);
++        if (FAILED(hr)) break;
++        hr = IExecAction_get_Path(exec, &path);
++        IExecAction_Release(exec);
++        if (SUCCEEDED(hr) && (!path || !*path)) hr = SCHED_E_MISSINGNODE;
++        SysFreeString(path);
++    }
++    IActionCollection_Release(actions);
++    return hr;
++}
++
+ HRESULT RegisteredTask_create(const WCHAR *path, const WCHAR *name, ITaskDefinition *definition, LONG flags,
+                               TASK_LOGON_TYPE logon, IRegisteredTask **obj, BOOL create)
+ {
+-    WCHAR *full_name;
+     RegisteredTask *regtask;
++    ITaskDefinition *stored;
++    GUID guid;
++    WCHAR generated[40];
+     HRESULT hr;
+-
+-    if (!name)
++    *obj = NULL;
++    if (!name || !*name)
+     {
+         if (!create) return E_INVALIDARG;
+-
+-        /* NULL task name is allowed only in the root folder */
+-        if (path[0] != '\\' || path[1])
+-            return E_INVALIDARG;
+-
+-        full_name = NULL;
+-    }
+-    else
+-    {
+-        full_name = get_full_path(path, name);
+-        if (!full_name) return E_OUTOFMEMORY;
+-    }
+-
+-    regtask = malloc(sizeof(*regtask));
+-    if (!regtask)
+-    {
+-        free(full_name);
+-        return E_OUTOFMEMORY;
+-    }
+-
++        if (FAILED(hr = CoCreateGuid(&guid))) return hr;
++        StringFromGUID2(&guid, generated, ARRAY_SIZE(generated));
++        name = generated;
++    }
++    if (create && (logon < TASK_LOGON_NONE || logon > TASK_LOGON_INTERACTIVE_TOKEN_OR_PASSWORD)) return E_INVALIDARG;
++    if (!(regtask = calloc(1, sizeof(*regtask)))) return E_OUTOFMEMORY;
++    if (!(regtask->path = get_full_path(path, name))) { free(regtask); return E_OUTOFMEMORY; }
++    regtask->IRegisteredTask_iface.lpVtbl = &RegisteredTask_vtbl;
++    regtask->ref = 1;
+     if (create)
+     {
+-        WCHAR *actual_path = NULL;
+-        TASK_XML_ERROR_INFO *error_info = NULL;
++        /* ITaskFolder::RegisterTaskDefinition：对定义副本应用 TASK_DISABLE，
++         * 只校验不写入。触发用本次登记的内容，不能重新按名字取另一项。 */
+         BSTR xml = NULL;
+-
++        stored = NULL;
+         hr = ITaskDefinition_get_XmlText(definition, &xml);
+-        if (hr != S_OK || (hr = SchRpcRegisterTask(full_name, xml, flags, NULL, logon, 0, NULL, &actual_path, &error_info)) != S_OK)
++        if (SUCCEEDED(hr)) hr = TaskDefinition_create(&stored);
++        if (SUCCEEDED(hr)) hr = ITaskDefinition_put_XmlText(stored, xml);
++        SysFreeString(xml);
++        if (hr == S_FALSE) hr = SCHED_E_MALFORMEDXML;
++        if (SUCCEEDED(hr)) hr = validate_actions(stored);
++        if (SUCCEEDED(hr) && flags == TASK_VALIDATE_ONLY)
+         {
+-            free(full_name);
+-            free(regtask);
+-            SysFreeString(xml);
+-            return hr;
++            IRegisteredTask_Release(&regtask->IRegisteredTask_iface);
++            ITaskDefinition_Release(stored);
++            ITaskDefinition_Release(definition);
++            return S_OK;
+         }
+-        SysFreeString(xml);
+-
+-        free(full_name);
+-        full_name = wcsdup(actual_path);
+-        MIDL_user_free(actual_path);
+-    }
+-    else
+-    {
+-        DWORD count = 0;
+-        WCHAR *xml = NULL;
+-
+-        hr = SchRpcRetrieveTask(full_name, L"", &count, &xml);
+-        if (hr != S_OK || (hr = ITaskDefinition_put_XmlText(definition, xml)) != S_OK)
++        if (SUCCEEDED(hr) && (flags & TASK_VALIDATE_ONLY)) hr = E_INVALIDARG;
++        if (SUCCEEDED(hr) && (flags & TASK_DISABLE))
+         {
+-            free(full_name);
+-            free(regtask);
+-            MIDL_user_free(xml);
+-            return hr;
++            ITaskSettings *settings;
++            hr = ITaskDefinition_get_Settings(stored, &settings);
++            if (SUCCEEDED(hr))
++            {
++                hr = ITaskSettings_put_Enabled(settings, VARIANT_FALSE);
++                ITaskSettings_Release(settings);
++            }
+         }
+-        MIDL_user_free(xml);
+-    }
+-
+-    regtask->IRegisteredTask_iface.lpVtbl = &RegisteredTask_vtbl;
+-    regtask->path = full_name;
+-    regtask->ref = 1;
+-    regtask->taskdef = definition;
++        if (SUCCEEDED(hr)) hr = task_write(regtask->path, stored, flags);
++        if (SUCCEEDED(hr) && !(flags & TASK_IGNORE_REGISTRATION_TRIGGERS))
++            on_registration(&regtask->IRegisteredTask_iface, stored);
++        if (stored) ITaskDefinition_Release(stored);
++    }
++    else if (SUCCEEDED(hr = task_read(regtask->path, &stored))) ITaskDefinition_Release(stored);
++    if (FAILED(hr))
++    {
++        IRegisteredTask_Release(&regtask->IRegisteredTask_iface);
++        return hr;
++    }
+     *obj = &regtask->IRegisteredTask_iface;
+-
+-    TRACE("created %p\n", *obj);
+-
++    ITaskDefinition_Release(definition);
+     return S_OK;
+ }
+ 
+@@ -387,6 +613,8 @@
+     IRegisteredTaskCollection IRegisteredTaskCollection_iface;
+     LONG ref;
+     WCHAR *path;
++    DWORD count;
++    WCHAR **names;
+ } RegisteredTaskCollection;
+ 
+ static inline RegisteredTaskCollection *impl_from_IRegisteredTaskCollection(IRegisteredTaskCollection *iface)
+@@ -408,6 +636,8 @@
+     if (!ref)
+     {
+         TRACE("destroying %p\n", iface);
++        while (regtasks->count) free(regtasks->names[--regtasks->count]);
++        free(regtasks->names);
+         free(regtasks->path);
+         free(regtasks);
+     }
+@@ -464,96 +694,156 @@
+ 
+ static HRESULT WINAPI regtasks_get_Count(IRegisteredTaskCollection *iface, LONG *count)
+ {
++    if (!count) return E_POINTER;
++    *count = impl_from_IRegisteredTaskCollection(iface)->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI regtasks_get_Item(IRegisteredTaskCollection *iface, VARIANT index, IRegisteredTask **regtask)
++{
++    RegisteredTaskCollection *collection = impl_from_IRegisteredTaskCollection(iface);
++    ITaskDefinition *definition;
++    VARIANT number;
++    DWORD i;
+     HRESULT hr;
+-    RegisteredTaskCollection *reg_tasks = NULL;
+-    TASK_NAMES task_names = NULL;
+-    DWORD start_index = 0, num_tasks;
+-
+-    reg_tasks = impl_from_IRegisteredTaskCollection(iface);
+-
+-    if (!count)
+-        return E_POINTER;
+-
+-    hr = SchRpcEnumTasks(reg_tasks->path, 0, &start_index, 0, &num_tasks, &task_names);
+-    if (FAILED(hr))
+-    {
+-        *count = 0;
+-        return hr;
+-    }
+-
+-    *count = num_tasks;
+-
+-    for (DWORD i = 0; i < num_tasks; i++)
+-        MIDL_user_free(task_names[i]);
+-    MIDL_user_free(task_names);
+-
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI regtasks_get_Item(IRegisteredTaskCollection *iface, VARIANT index, IRegisteredTask **regtask)
+-{
++    if (!regtask) return E_POINTER;
++    *regtask = NULL;
++    VariantInit(&number);
++    if (V_VT(&index) == VT_BSTR && V_BSTR(&index))
++    {
++        for (i = 0; i < collection->count; i++)
++            if (!wcsicmp(V_BSTR(&index), collection->names[i])) break;
++    }
++    else
++    {
++        if (FAILED(VariantChangeType(&number, &index, 0, VT_UI4))) return E_INVALIDARG;
++        i = V_UI4(&number) - 1;
++    }
++    if (i >= collection->count) return E_INVALIDARG;
++    if (FAILED(hr = TaskDefinition_create(&definition))) return hr;
++    hr = RegisteredTask_create(collection->path, collection->names[i], definition, 0, 0, regtask, FALSE);
++    if (FAILED(hr)) ITaskDefinition_Release(definition);
++    return hr;
++}
++
++/* 微软 IRegisteredTaskCollection::_NewEnum、IEnumVARIANT。枚举器持有集合，
++ * 克隆共享名字快照，各自保留位置。 */
++struct task_enum
++{
++    IEnumVARIANT iface;
++    LONG refs;
++    IRegisteredTaskCollection *list;
++    DWORD pos;
++};
++
++static struct task_enum *enum_from(IEnumVARIANT *iface)
++{
++    return CONTAINING_RECORD(iface, struct task_enum, iface);
++}
++
++static HRESULT WINAPI enum_query(IEnumVARIANT *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid, &IID_IEnumVARIANT) && !IsEqualIID(iid, &IID_IUnknown)) return E_NOINTERFACE;
++    *out = iface;
++    IEnumVARIANT_AddRef(iface);
++    return S_OK;
++}
++
++static ULONG WINAPI enum_addref(IEnumVARIANT *iface)
++{
++    return InterlockedIncrement(&enum_from(iface)->refs);
++}
++
++static ULONG WINAPI enum_release(IEnumVARIANT *iface)
++{
++    struct task_enum *e = enum_from(iface);
++    ULONG refs = InterlockedDecrement(&e->refs);
++    if (!refs)
++    {
++        IRegisteredTaskCollection_Release(e->list);
++        free(e);
++    }
++    return refs;
++}
++
++static HRESULT WINAPI enum_next(IEnumVARIANT *iface, ULONG n, VARIANT *items, ULONG *fetched)
++{
++    struct task_enum *e = enum_from(iface);
++    DWORD total = impl_from_IRegisteredTaskCollection(e->list)->count, i = 0;
+     HRESULT hr;
+-    VARIANT converted_index;
+-    TASK_NAMES task_names = NULL;
+-    ITaskDefinition *definition = NULL;
+-    RegisteredTaskCollection *collection = NULL;
+-    DWORD start_index = 0, num_tasks = 0;
+-
+-    collection = impl_from_IRegisteredTaskCollection(iface);
+-    if (!regtask)
+-        return E_POINTER;
+-    *regtask = NULL;
+-
+-    VariantInit(&converted_index);
+-    hr = VariantChangeType(&converted_index, &index, 0, VT_UI4);
+-    if (FAILED(hr))
+-        return hr;
+-
+-    start_index = V_UI4(&index);
+-    if (start_index == 0)
+-    {
+-        VariantClear(&converted_index);
+-        return E_INVALIDARG;
+-    }
+-    start_index -= 1;
+-
+-    hr = SchRpcEnumTasks(collection->path, 0, &start_index, 1, &num_tasks, &task_names);
+-    if (FAILED(hr))
+-    {
+-        VariantClear(&converted_index);
+-        return hr;
+-    }
+-    if (!task_names)
+-    {
+-        VariantClear(&converted_index);
+-        return E_INVALIDARG;
+-    }
+-
+-    hr = TaskDefinition_create(&definition);
+-    if (FAILED(hr))
+-    {
+-        if(hr != E_OUTOFMEMORY)
+-            ITaskDefinition_Release(definition);
+-        VariantClear(&converted_index);
+-        return hr;
+-    }
+-
+-    hr = RegisteredTask_create(collection->path, task_names[0], definition, TASK_VALIDATE_ONLY, TASK_LOGON_INTERACTIVE_TOKEN, regtask, FALSE);
+-
+-    VariantClear(&converted_index);
+-    MIDL_user_free(task_names[0]);
+-    MIDL_user_free(task_names);
+-
+-    if (hr != S_OK)
+-        ITaskDefinition_Release(definition);
+-
+-    return hr;
+-}
++    VARIANT index;
++    if (fetched) *fetched = 0;
++    if (!items || (!fetched && n != 1)) return E_POINTER;
++    VariantInit(&index);
++    V_VT(&index) = VT_UI4;
++    while (i < n && i < total - e->pos)
++    {
++        IRegisteredTask *task;
++        V_UI4(&index) = e->pos + i + 1;
++        hr = regtasks_get_Item(e->list, index, &task);
++        if (FAILED(hr))
++        {
++            while (i) VariantClear(items + --i);
++            return hr;
++        }
++        VariantInit(items + i);
++        V_VT(items + i) = VT_DISPATCH;
++        V_DISPATCH(items + i) = (IDispatch *)task;
++        i++;
++    }
++    e->pos += i;
++    if (fetched) *fetched = i;
++    return n == i ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI enum_skip(IEnumVARIANT *iface, ULONG n)
++{
++    struct task_enum *e = enum_from(iface);
++    DWORD left = impl_from_IRegisteredTaskCollection(e->list)->count - e->pos;
++    e->pos += min(n, left);
++    return n <= left ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI enum_reset(IEnumVARIANT *iface)
++{
++    enum_from(iface)->pos = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI enum_clone(IEnumVARIANT *iface, IEnumVARIANT **out);
++
++static const IEnumVARIANTVtbl enum_vtbl =
++{
++    enum_query, enum_addref, enum_release, enum_next, enum_skip, enum_reset, enum_clone
++};
++
++static HRESULT make_enum(IRegisteredTaskCollection *list, DWORD pos, IEnumVARIANT **out)
++{
++    struct task_enum *e;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(e = malloc(sizeof(*e)))) return E_OUTOFMEMORY;
++    e->iface.lpVtbl = &enum_vtbl;
++    e->refs = 1;
++    e->pos = pos;
++    e->list = list;
++    IRegisteredTaskCollection_AddRef(list);
++    *out = &e->iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI enum_clone(IEnumVARIANT *iface, IEnumVARIANT **out)
++{
++    struct task_enum *e = enum_from(iface);
++    return make_enum(e->list, e->pos, out);
++}
++
+ 
+ static HRESULT WINAPI regtasks_get__NewEnum(IRegisteredTaskCollection *iface, IUnknown **penum)
+ {
+-    FIXME("%p,%p: stub\n", iface, penum);
+-    return E_NOTIMPL;
++    return make_enum(iface, 0, (IEnumVARIANT **)penum);
+ }
+ 
+ static const IRegisteredTaskCollectionVtbl RegisteredTaskCollection_vtbl =
+@@ -570,19 +860,18 @@
+     regtasks_get__NewEnum
+ };
+ 
+-HRESULT RegisteredTaskCollection_create(const WCHAR *path, IRegisteredTaskCollection **obj)
+-{
+-    RegisteredTaskCollection *regtasks;
+-
+-    regtasks = malloc(sizeof(*regtasks));
+-    if (!regtasks) return E_OUTOFMEMORY;
+-
+-    regtasks->IRegisteredTaskCollection_iface.lpVtbl = &RegisteredTaskCollection_vtbl;
+-    regtasks->ref = 1;
+-    regtasks->path = wcsdup(path);
+-    *obj = &regtasks->IRegisteredTaskCollection_iface;
+-
+-    TRACE("created %p\n", *obj);
+-
+-    return S_OK;
+-}
++HRESULT RegisteredTaskCollection_create(const WCHAR *path, LONG flags, IRegisteredTaskCollection **obj)
++{
++    RegisteredTaskCollection *list;
++    HRESULT hr;
++    *obj = NULL;
++    if (flags & ~TASK_ENUM_HIDDEN) return E_INVALIDARG;
++    if (!(list = calloc(1, sizeof(*list)))) return E_OUTOFMEMORY;
++    list->IRegisteredTaskCollection_iface.lpVtbl = &RegisteredTaskCollection_vtbl;
++    list->ref = 1;
++    if (!(list->path = wcsdup(path))) { free(list); return E_OUTOFMEMORY; }
++    hr = task_names(path, FALSE, flags & TASK_ENUM_HIDDEN, &list->count, &list->names);
++    if (FAILED(hr)) IRegisteredTaskCollection_Release(&list->IRegisteredTaskCollection_iface);
++    else *obj = &list->IRegisteredTaskCollection_iface;
++    return hr;
++}

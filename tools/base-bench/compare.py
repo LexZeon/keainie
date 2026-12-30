@@ -4,6 +4,7 @@
 用法（python3 -I 跑）：
     compare.py <改以前的 keainie-base> <改以后的 keainie-base> <ntdll.dll> <轮数> <结果文件夹>
 
+环境变量 KEAINIE_BENCH_DPI=1 只量窗口调用，另设 KEAINIE_BENCH_MIXED=1 时切换建窗线程。
 和 run.py 一样：每轮先后对调，输出写文件不接管道，冷启动也量（两边都写文件）；
 等程序退出、无效的不算都在 timing.py（ADR 0207）。
 """
@@ -36,7 +37,10 @@ def main():
     homes = {side: str((out / f"home-{at}").resolve()) for at, side in enumerate(sides)}
 
     def run(side, label, *args):
-        return timing.timed([sides[side], "--ntdll-start", ntdll, str(exe), *args], runs / f"{label}.txt", cwd=out,
+        bench_args = args
+        if not args and os.environ.get("KEAINIE_BENCH_DPI") == "1":
+            bench_args = ("mixed" if os.environ.get("KEAINIE_BENCH_MIXED") == "1" else "dpi",)
+        return timing.timed([sides[side], "--ntdll-start", ntdll, str(exe), *bench_args], runs / f"{label}.txt", cwd=out,
                             env=dict(os.environ, KEAINIE_HOME=homes[side]), want_end=not args)
 
     for side in sides:

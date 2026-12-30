@@ -1,0 +1,164 @@
+From: Keainie contributors
+Subject: [PATCH] bcrypt: 照实测答算法属性和已有算法的伪句柄
+
+依据 tools/nt-answers/crypt3/windows-2025.tsv 的 properties、pseudo。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -94,5 +94,5 @@
+ #define MAX_HASH_BLOCK_BITS 1344
+
+-/* ordered by class, keep in sync with enum alg_id */
++/* crypt3.c 的 ObjectLength，单位是字节。对象仍由库分配，表的次序跟 enum alg_id 一致。 */
+ static const struct
+ {
+@@ -105,14 +105,14 @@
+ builtin_algorithms[] =
+ {
+-    {  BCRYPT_3DES_ALGORITHM,       BCRYPT_CIPHER_INTERFACE,                522,    0,    0 },
++    {  BCRYPT_3DES_ALGORITHM,       BCRYPT_CIPHER_INTERFACE,                558,    0,    0 },
+     {  BCRYPT_AES_ALGORITHM,        BCRYPT_CIPHER_INTERFACE,                654,    0,    0 },
+     {  BCRYPT_RC4_ALGORITHM,        BCRYPT_CIPHER_INTERFACE,                654,    0,    0 },
+-    {  BCRYPT_SHA256_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  286,   32,  512 },
+-    {  BCRYPT_SHA384_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  382,   48, 1024 },
+-    {  BCRYPT_SHA512_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  382,   64, 1024 },
+-    {  BCRYPT_SHA1_ALGORITHM,       BCRYPT_HASH_INTERFACE,                  278,   20,  512 },
+-    {  BCRYPT_MD5_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  274,   16,  512 },
+-    {  BCRYPT_MD4_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  270,   16,  512 },
+-    {  BCRYPT_MD2_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  270,   16,  128 },
++    {  BCRYPT_SHA256_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  326,   32,  512 },
++    {  BCRYPT_SHA384_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  422,   48, 1024 },
++    {  BCRYPT_SHA512_ALGORITHM,     BCRYPT_HASH_INTERFACE,                  422,   64, 1024 },
++    {  BCRYPT_SHA1_ALGORITHM,       BCRYPT_HASH_INTERFACE,                  326,   20,  512 },
++    {  BCRYPT_MD5_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  310,   16,  512 },
++    {  BCRYPT_MD4_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  310,   16,  512 },
++    {  BCRYPT_MD2_ALGORITHM,        BCRYPT_HASH_INTERFACE,                  310,   16,  128 },
+     {  BCRYPT_RSA_ALGORITHM,        BCRYPT_ASYMMETRIC_ENCRYPTION_INTERFACE, 0,      0,    0 },
+     {  BCRYPT_DH_ALGORITHM,         BCRYPT_SECRET_AGREEMENT_INTERFACE,      0,      0,    0 },
+@@ -128,24 +128,24 @@
+     {  BCRYPT_DSA_ALGORITHM,        BCRYPT_SIGNATURE_INTERFACE,             0,      0,    0 },
+     {  BCRYPT_RNG_ALGORITHM,        BCRYPT_RNG_INTERFACE,                   0,      0,    0 },
+-    {  BCRYPT_PBKDF2_ALGORITHM,     BCRYPT_KEY_DERIVATION_INTERFACE,      618,      0,    0 },
+-    /* FIPS 202、SP 800-185、RFC 4493。对象由库分配，未量过的对象大小留空。 */
+-    { L"SHA3-256", BCRYPT_HASH_INTERFACE, 0, 32, 1088 },
+-    { L"SHA3-384", BCRYPT_HASH_INTERFACE, 0, 48, 832 },
+-    { L"SHA3-512", BCRYPT_HASH_INTERFACE, 0, 64, 576 },
+-    { L"AES-CMAC", BCRYPT_HASH_INTERFACE, 0, 16, 128 },
+-    { L"SHAKE128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
+-    { L"SHAKE256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
+-    { L"CSHAKE128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
+-    { L"CSHAKE256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
+-    { L"KMAC128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
+-    { L"KMAC256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
+-    { L"DES", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
+-    { L"3DES_112", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
+-    { L"RC2", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
+-    { L"CHACHA20_POLY1305", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
+-    { L"HKDF", BCRYPT_KEY_DERIVATION_INTERFACE, 0, 0, 0 },
+-    { L"SP800_108_CTR_HMAC", BCRYPT_KEY_DERIVATION_INTERFACE, 0, 0, 0 },
+-    { L"XTS-AES", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
+-    { L"AES-GMAC", BCRYPT_HASH_INTERFACE, 0, 16, 128 },
++    {  BCRYPT_PBKDF2_ALGORITHM,     BCRYPT_KEY_DERIVATION_INTERFACE,      702,      0,    0 },
++    /* FIPS 202、SP 800-185、RFC 4493。 */
++    { L"SHA3-256", BCRYPT_HASH_INTERFACE, 438, 32, 1088 },
++    { L"SHA3-384", BCRYPT_HASH_INTERFACE, 438, 48, 832 },
++    { L"SHA3-512", BCRYPT_HASH_INTERFACE, 438, 64, 576 },
++    { L"AES-CMAC", BCRYPT_HASH_INTERFACE, 806, 16, 128 },
++    { L"SHAKE128", BCRYPT_HASH_INTERFACE, 438, 32, 1344 },
++    { L"SHAKE256", BCRYPT_HASH_INTERFACE, 438, 64, 1088 },
++    { L"CSHAKE128", BCRYPT_HASH_INTERFACE, 838, 32, 1344 },
++    { L"CSHAKE256", BCRYPT_HASH_INTERFACE, 838, 64, 1088 },
++    { L"KMAC128", BCRYPT_HASH_INTERFACE, 854, 32, 1344 },
++    { L"KMAC256", BCRYPT_HASH_INTERFACE, 854, 64, 1088 },
++    { L"DES", BCRYPT_CIPHER_INTERFACE, 542, 0, 0 },
++    { L"3DES_112", BCRYPT_CIPHER_INTERFACE, 542, 0, 0 },
++    { L"RC2", BCRYPT_CIPHER_INTERFACE, 414, 0, 0 },
++    { L"CHACHA20_POLY1305", BCRYPT_CIPHER_INTERFACE, 166, 0, 0 },
++    { L"HKDF", BCRYPT_KEY_DERIVATION_INTERFACE, 702, 0, 0 },
++    { L"SP800_108_CTR_HMAC", BCRYPT_KEY_DERIVATION_INTERFACE, 702, 0, 0 },
++    { L"XTS-AES", BCRYPT_CIPHER_INTERFACE, 1182, 0, 0 },
++    { L"AES-GMAC", BCRYPT_HASH_INTERFACE, 2918, 16, 128 },
+
+ };
+@@ -302,4 +302,6 @@
+     [0x38] = {{ MAGIC_ALG }, ALG_ID_XTS },
+     [0x39] = {{ MAGIC_ALG }, ALG_ID_HKDF },
++    /* crypt3.c 的 pseudo 58、69、70，沿用已有的算法。 */
++    [0x3a] = {{ MAGIC_ALG }, ALG_ID_CHACHA },
+     [0x3b] = {{ MAGIC_ALG }, ALG_ID_SHA3_256 },
+     {{ MAGIC_ALG }, ALG_ID_SHA3_384 },
+@@ -312,4 +314,6 @@
+     {{ MAGIC_ALG }, ALG_ID_KMAC128 },
+     {{ MAGIC_ALG }, ALG_ID_KMAC256 },
++    [0x45] = {{ MAGIC_ALG }, ALG_ID_SHAKE128 },
++    [0x46] = {{ MAGIC_ALG }, ALG_ID_SHAKE256 },
+ };
+
+@@ -1100,4 +1104,59 @@
+ }
+
++/* Learn「CNG Property Identifiers」、crypt3.c 的 properties、pseudo。这里只查算法句柄。
++ * 库内建密钥也会问 get_alg_property，不能把对外的长度表当成后端验证、截取密钥的规则。 */
++static NTSTATUS copy_alg_property( UCHAR *buf, ULONG size, ULONG *len, const void *data, ULONG bytes )
++{
++    *len = bytes;
++    if (buf && size < bytes) return STATUS_BUFFER_TOO_SMALL;
++    if (buf) memcpy( buf, data, bytes );
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS query_algorithm( const struct algorithm *alg, const WCHAR *prop, UCHAR *buf, ULONG size, ULONG *len )
++{
++    static const BCRYPT_KEY_LENGTHS_STRUCT lengths[] =
++    {
++        [ALG_ID_RSA] = {512,16384,8}, [ALG_ID_RSA_SIGN] = {512,16384,8},
++        [ALG_ID_DSA] = {512,3072,64}, [ALG_ID_DH] = {512,4096,8},
++        [ALG_ID_ECDH] = {112,528,1}, [ALG_ID_ECDSA] = {112,528,1},
++        [ALG_ID_ECDH_P256] = {256,256,0}, [ALG_ID_ECDSA_P256] = {256,256,0},
++        [ALG_ID_ECDH_P384] = {384,384,0}, [ALG_ID_ECDSA_P384] = {384,384,0},
++        [ALG_ID_ECDH_P521] = {521,521,0}, [ALG_ID_ECDSA_P521] = {521,521,0},
++        [ALG_ID_CHACHA] = {256,256,0}, [ALG_ID_RC2] = {16,128,8},
++        [ALG_ID_HKDF] = {0,16384,8}, [ALG_ID_COUNTER] = {0,16384,8}
++    };
++    enum alg_id id = alg->id;
++    NTSTATUS status;
++
++    if (!wcscmp( prop, L"PrimitiveType" ))
++        return copy_alg_property( buf, size, len, &builtin_algorithms[id].class, sizeof(ULONG) );
++    if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ) && id < ARRAY_SIZE(lengths) && lengths[id].dwMaxLength)
++        return copy_alg_property( buf, size, len, &lengths[id], sizeof(lengths[id]) );
++    if (id == ALG_ID_RSA_SIGN && !wcscmp( prop, BCRYPT_PADDING_SCHEMES ))
++    {
++        ULONG flags = BCRYPT_SUPPORTED_PAD_PKCS1_SIG | BCRYPT_SUPPORTED_PAD_PSS;
++        return copy_alg_property( buf, size, len, &flags, sizeof(flags) );
++    }
++    if (builtin_algorithms[id].class == BCRYPT_CIPHER_INTERFACE && !wcscmp( prop, BCRYPT_CHAINING_MODE ))
++    {
++        const WCHAR *mode;
++        if (id == ALG_ID_XTS || id == ALG_ID_CHACHA || id == ALG_ID_RC4) mode = BCRYPT_CHAIN_MODE_NA;
++        else switch (alg->mode)
++        {
++        case CHAIN_MODE_CBC: mode = BCRYPT_CHAIN_MODE_CBC; break;
++        case CHAIN_MODE_CFB: mode = BCRYPT_CHAIN_MODE_CFB; break;
++        case CHAIN_MODE_ECB: mode = BCRYPT_CHAIN_MODE_ECB; break;
++        case CHAIN_MODE_GCM: mode = BCRYPT_CHAIN_MODE_GCM; break;
++        case CHAIN_MODE_CCM: mode = BCRYPT_CHAIN_MODE_CCM; break;
++        default: return STATUS_NOT_SUPPORTED;
++        }
++        return copy_alg_property( buf, size, len, mode, (lstrlenW(mode) + 1) * sizeof(WCHAR) );
++    }
++    status = get_alg_property( alg, prop, buf, size, len );
++    /* crypt3.c 的 NotAProperty。内部的“继续找”不能直接交给程序。 */
++    return status == STATUS_NOT_IMPLEMENTED ? STATUS_NOT_SUPPORTED : status;
++}
++
+ NTSTATUS WINAPI BCryptGetProperty( BCRYPT_HANDLE handle, const WCHAR *prop, UCHAR *buffer, ULONG count, ULONG *res,
+                                    ULONG flags )
+@@ -1115,5 +1174,5 @@
+     {
+         const struct algorithm *alg = (const struct algorithm *)object;
+-        return get_alg_property( alg, prop, buffer, count, res );
++        return query_algorithm( alg, prop, buffer, count, res );
+     }
+     case MAGIC_KEY:

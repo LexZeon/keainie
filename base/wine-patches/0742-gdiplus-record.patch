@@ -1,0 +1,336 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：补整数矩形录制，图元文件和流写最终画框，核对写入量
+
+依据：微软 Metafile 构造函数、CreateEnhMetaFileW、GetEnhMetaFileBits、
+[MS-EMF]、[MS-EMFPLUS] 和 ISequentialStream::Write。实测见 docs/research/gdiprecord.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -472,6 +472,8 @@
+     DWORD comment_data_size;
+     DWORD comment_data_length;
+     IStream *record_stream;
++    BOOL record_file; /* 自己打开的文件流 */
++    BOOL record_failed; /* GdiComment 没能把一组 EMF+ 记录交给 GDI */
+     BOOL auto_frame; /* If true, determine the frame automatically */
+     GpPointF auto_frame_min, auto_frame_max;
+     DWORD next_object_id;
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -2673,7 +2673,7 @@
+ GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics)
+ {
+     GraphicsContainerItem *cont, *next;
+-    GpStatus stat;
++    GpStatus stat = Ok;
+     TRACE("(%p)\n", graphics);
+
+     if(!graphics) return InvalidParameter;
+@@ -2683,9 +2683,10 @@
+
+     if (is_metafile_graphics(graphics))
+     {
++        /* Graphics 析构时录制结束。流回调不能再次关闭同一个画布，
++         * 即使写失败，下面也要释放已经结束录制的画布。 */
++        graphics->busy = TRUE;
+         stat = METAFILE_GraphicsDeleted((GpMetafile*)graphics->image);
+-        if (stat != Ok)
+-            return stat;
+     }
+
+     if (graphics->temp_hdc)
+@@ -2713,7 +2714,7 @@
+
+     free(graphics);
+
+-    return Ok;
++    return stat;
+ }
+
+ GpStatus WINGDIPAPI GdipDrawArc(GpGraphics *graphics, GpPen *pen, REAL x,
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -2103,16 +2103,25 @@
+
+ GpStatus WINGDIPAPI GdipDisposeImage(GpImage *image)
+ {
+-    GpStatus status;
++    GpStatus status, finish = Ok;
+
+     TRACE("%p\n", image);
+
++    /* CloseEnhMetaFile、[MS-EMFPLUS]：文件录制即使没有取画布，也要像原先
++     * 关闭文件 DC 那样留下完整的头尾。只处理自己打开的文件。 */
++    if (image && image->type == ImageTypeMetafile)
++    {
++        GpMetafile *metafile = (GpMetafile *)image;
++
++        if (metafile->record_file && metafile->record_dc && !metafile->record_graphics)
++            finish = METAFILE_GraphicsDeleted(metafile);
++    }
+     status = free_image_data(image);
+     if (status != Ok) return status;
+     image->type = ~0;
+     free(image);
+
+-    return Ok;
++    return finish;
+ }
+
+ GpStatus WINGDIPAPI GdipFindFirstImageItem(GpImage *image, ImageItemData* item)
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -718,6 +718,9 @@
+     DWORD size_needed;
+     EmfPlusRecordHeader *record;
+
++    /* [MS-EMFPLUS]：一组记录前面还有四字节标记，不能让分配长度绕回。 */
++    if (metafile->record_failed) return GenericError;
++    if (size > (MAXDWORD - 4) / 2) return OutOfMemory;
+     if (!metafile->comment_data_size)
+     {
+         DWORD data_size = max(256, size * 2 + 4);
+@@ -732,6 +735,7 @@
+         metafile->comment_data_length = 4;
+     }
+
++    if (metafile->comment_data_length > MAXDWORD / 2 - size) return OutOfMemory;
+     size_needed = size + metafile->comment_data_length;
+
+     if (size_needed > metafile->comment_data_size)
+@@ -771,7 +775,9 @@
+ {
+     if (metafile->comment_data_length > 4)
+     {
+-        GdiComment(metafile->record_dc, metafile->comment_data_length, metafile->comment_data);
++        /* GdiComment 失败会丢掉整组记录，之后即使能写尾记录也不能交付。 */
++        if (!GdiComment(metafile->record_dc, metafile->comment_data_length, metafile->comment_data))
++            metafile->record_failed = TRUE;
+         metafile->comment_data_length = 4;
+     }
+ }
+@@ -802,6 +808,7 @@
+         header->LogicalDpiY = GetDeviceCaps(hdc, LOGPIXELSY);
+
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+
+     return Ok;
+@@ -820,6 +827,7 @@
+             return stat;
+
+         METAFILE_WriteRecords(metafile);
++        if (metafile->record_failed) return GenericError;
+     }
+
+     return Ok;
+@@ -1672,14 +1680,34 @@
+     return Ok;
+ }
+
++/* GetEnhMetaFileBits：第二次调用答实际复制量。改框和保存都要拿到完整记录。 */
++static GpStatus metafile_copy_bits(HENHMETAFILE hemf, BYTE **bits, UINT *size)
++{
++    *size = GetEnhMetaFileBits(hemf, 0, NULL);
++    if (*size < sizeof(ENHMETAHEADER)) return GenericError;
++    if (!(*bits = malloc(*size))) return OutOfMemory;
++    if (GetEnhMetaFileBits(hemf, *size, *bits) != *size)
++    {
++        free(*bits);
++        *bits = NULL;
++        return GenericError;
++    }
++    return Ok;
++}
++
+ GpStatus METAFILE_GraphicsDeleted(GpMetafile* metafile)
+ {
++    IStream *stream = metafile->record_stream;
++    BYTE *bits = NULL;
++    UINT size = 0;
+     GpStatus stat;
+
++    metafile->record_stream = NULL;
+     stat = METAFILE_WriteEndOfFile(metafile);
+     metafile->record_graphics = NULL;
+
+     metafile->hemf = CloseEnhMetaFile(metafile->record_dc);
++    if (!metafile->hemf) stat = GenericError;
+     metafile->record_dc = NULL;
+
+     free(metafile->comment_data);
+@@ -1697,8 +1725,6 @@
+             RECTL bounds_rc, gdi_bounds_rc;
+             REAL x_scale = 2540.0 / header.DpiX;
+             REAL y_scale = 2540.0 / header.DpiY;
+-            BYTE* buffer;
+-            UINT buffer_size;
+
+             gdi_bounds_rc = header.EmfHeader.rclBounds;
+             if (gdi_bounds_rc.right > gdi_bounds_rc.left &&
+@@ -1718,30 +1744,21 @@
+             bounds_rc.right = ceilf(metafile->auto_frame_max.X * x_scale);
+             bounds_rc.bottom = ceilf(metafile->auto_frame_max.Y * y_scale);
+
+-            buffer_size = GetEnhMetaFileBits(metafile->hemf, 0, NULL);
+-            buffer = malloc(buffer_size);
+-            if (buffer)
++            stat = metafile_copy_bits(metafile->hemf, &bits, &size);
++            if (stat == Ok)
+             {
+-                HENHMETAFILE new_hemf;
+-
+-                GetEnhMetaFileBits(metafile->hemf, buffer_size, buffer);
+-
+-                ((ENHMETAHEADER*)buffer)->rclFrame = bounds_rc;
+-
+-                new_hemf = SetEnhMetaFileBits(buffer_size, buffer);
+-
+-                if (new_hemf)
++                HENHMETAFILE updated;
++
++                ((ENHMETAHEADER *)bits)->rclFrame = bounds_rc;
++                updated = SetEnhMetaFileBits(size, bits);
++                if (updated)
+                 {
+                     DeleteEnhMetaFile(metafile->hemf);
+-                    metafile->hemf = new_hemf;
++                    metafile->hemf = updated;
+                 }
+                 else
+                     stat = OutOfMemory;
+-
+-                free(buffer);
+             }
+-            else
+-                stat = OutOfMemory;
+
+             if (stat == Ok)
+                 stat = GdipGetMetafileHeaderFromEmf(metafile->hemf, &header);
+@@ -1755,37 +1772,22 @@
+         }
+     }
+
+-    if (stat == Ok && metafile->record_stream)
+-    {
+-        BYTE *buffer;
+-        UINT buffer_size;
+-
+-        buffer_size = GetEnhMetaFileBits(metafile->hemf, 0, NULL);
+-
+-        buffer = malloc(buffer_size);
+-        if (buffer)
+-        {
+-            HRESULT hr;
+-
+-            GetEnhMetaFileBits(metafile->hemf, buffer_size, buffer);
+-
+-            hr = IStream_Write(metafile->record_stream, buffer, buffer_size, NULL);
+-
+-            if (FAILED(hr))
+-                stat = hresult_to_status(hr);
+-
+-            free(buffer);
+-        }
+-        else
+-            stat = OutOfMemory;
+-    }
+-
+-    if (metafile->record_stream)
+-    {
+-        IStream_Release(metafile->record_stream);
+-        metafile->record_stream = NULL;
+-    }
+-
++    /* ISequentialStream::Write：核实际写入量。文件和流都写最终的框。
++     * 流由调用方实现，进入 Write、Release 后不再碰图元文件。 */
++    if (stat == Ok && stream)
++    {
++        if (!bits) stat = metafile_copy_bits(metafile->hemf, &bits, &size);
++        if (stat == Ok)
++        {
++            ULONG written = 0;
++            HRESULT hr = IStream_Write(stream, bits, size, &written);
++
++            if (FAILED(hr)) stat = hresult_to_status(hr);
++            else if (written != size) stat = GenericError;
++        }
++    }
++    free(bits);
++    if (stream) IStream_Release(stream);
+     return stat;
+ }
+
+@@ -4537,6 +4539,7 @@
+                             GpMetafile **metafile)
+ {
+     HDC record_dc;
++    WCHAR *description = NULL;
+     REAL dpix, dpiy;
+     REAL framerect_factor_x, framerect_factor_y;
+     RECT rc, *lprc;
+@@ -4588,7 +4591,22 @@
+     else
+         lprc = NULL;
+
+-    record_dc = CreateEnhMetaFileW(hdc, fileName, lprc, desc);
++    /* Metafile 构造函数收一条说明。CreateEnhMetaFileW 要应用名、标题和末尾的零，
++     * 不可把调用方字符串结束后的内容当第二条读。 */
++    if (desc)
++    {
++        size_t len = lstrlenW(desc);
++
++        if (len > (MAXDWORD - sizeof(ENHMETAHEADER) - 3) / sizeof(WCHAR) - 3)
++            return OutOfMemory;
++        if (!(description = calloc(len + 3, sizeof(WCHAR)))) return OutOfMemory;
++        memcpy(description + 1, desc, len * sizeof(WCHAR));
++    }
++
++    /* ENHMETAHEADER.rclFrame：自动取框要等 EMF+ 录完。先在内存录，避免
++     * CloseEnhMetaFile 提前把仅含 GDI 范围的头写进文件。 */
++    record_dc = CreateEnhMetaFileW(hdc, NULL, lprc, description);
++    free(description);
+
+     if (!record_dc)
+         return GenericError;
+@@ -4630,13 +4648,16 @@
+     }
+
+     stat = METAFILE_WriteHeader(*metafile, hdc);
++    if (stat == Ok && fileName)
++    {
++        stat = GdipCreateStreamOnFile(fileName, GENERIC_WRITE, &(*metafile)->record_stream);
++        (*metafile)->record_file = stat == Ok;
++    }
+
+     if (stat != Ok)
+     {
+-        DeleteEnhMetaFile(CloseEnhMetaFile(record_dc));
+-        free(*metafile);
++        GdipDisposeImage(&(*metafile)->image);
+         *metafile = NULL;
+-        return OutOfMemory;
+     }
+
+     return stat;
+@@ -4646,10 +4667,14 @@
+                             GDIPCONST GpRect *pFrameRect, MetafileFrameUnit frameUnit,
+                             GDIPCONST WCHAR *desc, GpMetafile **metafile)
+ {
+-    FIXME("%s %p %d %p %d %s %p stub!\n", debugstr_w(fileName), hdc, type, pFrameRect,
+-                                 frameUnit, debugstr_w(desc), metafile);
+-
+-    return NotImplemented;
++    GpRectF frame;
++
++    /* Metafile 的 Rect 和 RectF 重载共用单位。没有矩形时都自动取框。 */
++    if (pFrameRect)
++        set_rect(&frame, pFrameRect->X, pFrameRect->Y, pFrameRect->Width, pFrameRect->Height);
++
++    return GdipRecordMetafileFileName(fileName, hdc, type, pFrameRect ? &frame : NULL,
++                                      frameUnit, desc, metafile);
+ }
+
+ /*****************************************************************************

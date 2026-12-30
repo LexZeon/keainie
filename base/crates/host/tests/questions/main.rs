@@ -1250,6 +1250,7 @@ fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }
 const INFO_CALLS: [&str; 24] = [
+    LISTING, // q_listdir.h 的配额题应能独立建、开管道，先跑它，免得借到后面两组的入口。
     "NtOpenProcess",
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
@@ -1266,7 +1267,6 @@ const INFO_CALLS: [&str; 24] = [
     "NtReadFile",
     "NtCreateNamedPipeFile",
     "NtQueryInformationFile",
-    LISTING,
     "NtSetInformationFile",
     "NtWaitForSingleObject",
     "NtFsControlFile",

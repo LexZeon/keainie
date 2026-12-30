@@ -243,7 +243,7 @@ impl Shared {
             None => None,
         };
         if bytes.is_none() {
-            eprintln!("底座：共用的对象（第 {record} 项）的安全描述符坏了，按名字打开它的都拒绝");
+            diagnostic!("底座：共用的对象（第 {record} 项）的安全描述符坏了，按名字打开它的都拒绝");
         }
         bytes
     }
@@ -348,7 +348,10 @@ impl Named {
         self.shared.named(r, SECURITY_LENGTH).store(0, Ordering::Release);
         if !self.shared.put_security(r, &fresh.security) {
             self.shared.named(r, SECURITY_LENGTH).store(0, Ordering::Release);
-            eprintln!("底座：共用的对象的安全描述符（{} 个字节）写不下，这个对象只在这个进程里", fresh.security.len());
+            diagnostic!(
+                "底座：共用的对象的安全描述符（{} 个字节）写不下，这个对象只在这个进程里",
+                fresh.security.len()
+            );
             return None;
         }
         if !ready(serial) {
@@ -397,14 +400,15 @@ impl Named {
     /// 第一次给出共用的对象时开看守线程（见本模块的说明）
     fn watch(&'static self) {
         self.watcher.call_once(|| {
+            // 开线程以前就记下，线程起得慢时中间来的也算
+            let generation = self.shared.generation();
+            let seen = generation.load(Ordering::Acquire);
             let spawned = std::thread::Builder::new().name("keainie-named".into()).spawn(move || {
-                let generation = self.shared.generation();
-                loop {
-                    let seen = generation.load(Ordering::Acquire);
-                    let tick = (self.mutants.load(Ordering::Relaxed) > 0).then_some(OWNER_CHECK);
-                    sleep_on(generation, seen, tick);
+                let tick = || (self.mutants.load(Ordering::Relaxed) > 0).then_some(OWNER_CHECK);
+                follow(generation, seen, tick, || {
                     base_nt::wait::changed();
-                }
+                    true
+                });
             });
             if spawned.is_err() && crate::verbose() {
                 eprintln!("几个进程共用的有名字的对象：开不了看守线程，等别的进程触发的对象等不到");
@@ -531,7 +535,7 @@ impl Shelf for Named {
         let written = new.open(&path).and_then(|mut file| file.write_all(note));
         if let Err(error) = &written {
             let _ = std::fs::remove_file(&path);
-            eprintln!("几个进程共用的有名字的链接：写不了 {}（{error}），只在这个进程里", path.display());
+            diagnostic!("几个进程共用的有名字的链接：写不了 {}（{error}），只在这个进程里", path.display());
         }
         written.is_ok()
     }
@@ -586,6 +590,18 @@ fn functions() -> Option<(WaitFn, WaitTimeoutFn, WakeFn)> {
             ))
         }
     })
+}
+
+/// 从 `seen` 那一版起，变了就叫一声 `told`，它答 false 就不看了。先记下看到哪一版、再叫：叫的时候又变了的，接着再叫一遍。
+/// 反过来的话那一下没人传，别的进程触发的事件要等下一次变动才看得见（two/order.c 偶尔一问等满 20 秒）
+fn follow(word: &AtomicU64, mut seen: u64, tick: impl Fn() -> Option<Duration>, mut told: impl FnMut() -> bool) {
+    loop {
+        sleep_on(word, seen, tick());
+        seen = word.load(Ordering::Acquire);
+        if !told() {
+            return;
+        }
+    }
 }
 
 /// 睡到 `word` 不是 `seen`，或者过了 `tick`（None 是一直睡）。可以早醒
@@ -999,6 +1015,36 @@ mod tests {
         assert_eq!(left(), 4);
         drop(trees);
         assert_eq!(left(), 0, "链接没了，写着它指谁的文件也没了");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    // 叫醒大家的当口别的进程又动了一下，这一下也要传到
+    #[test]
+    fn a_change_while_telling_is_told_too() {
+        let (path, a) = table("named-follow");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let generation = b.shared.generation();
+        let seen = generation.load(Ordering::Acquire);
+        let (say, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut times = 0;
+            follow(
+                generation,
+                seen,
+                || None,
+                || {
+                    times += 1;
+                    if times == 1 {
+                        a.changed();
+                    }
+                    let _ = say.send(times);
+                    times < 2
+                },
+            );
+        });
+        b.changed();
+        let limit = Duration::from_secs(3);
+        assert_eq!([heard.recv_timeout(limit), heard.recv_timeout(limit)], [Ok(1), Ok(2)]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

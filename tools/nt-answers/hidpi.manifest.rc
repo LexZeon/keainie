@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT
+// 文档「Application manifests」。旧项说系统感知，新项先说每显示器第二版。
+1 24 BEGIN
+"<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"">"
+"<application xmlns=""urn:schemas-microsoft-com:asm.v3""><windowsSettings>"
+"<dpiAware xmlns=""http://schemas.microsoft.com/SMI/2005/WindowsSettings"">true</dpiAware>"
+#ifndef OLD_ONLY
+"<dpiAwareness xmlns=""http://schemas.microsoft.com/SMI/2016/WindowsSettings"">PerMonitorV2, System</dpiAwareness>"
+#endif
+"</windowsSettings></application></assembly>"
+END

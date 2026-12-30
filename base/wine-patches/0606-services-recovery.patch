@@ -1,0 +1,1108 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+依据与范围见 docs/research/services.md（B207）。
+
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -982 +982,2 @@
+-	wine/keainie_panel.h \
++	wine/keainie_panel.h \
++	wine/keainie_recovery.h \
+--- /dev/null
++++ b/include/wine/keainie_recovery.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 微软 SERVICE_FAILURE_ACTIONS。底座内部用无指针格式，跨位数传递和存盘都用它。
++ * 后面依次是动作数组、两段含结尾零的宽字符串，长度按字节算，零表示没有。 */
++struct recovery
++{
++    DWORD reset, count, message, command;
++    SC_ACTION actions[];
++};
++
++#define RECOVERY_LIMIT 8192 /* 微软 QueryServiceConfig2 的缓冲上限 */
++
++static inline const WCHAR *recovery_message(const struct recovery *r)
++{
++    return r->message ? (const WCHAR *)(r->actions + r->count) : NULL;
++}
++
++static inline const WCHAR *recovery_command(const struct recovery *r)
++{
++    return r->command ? (const WCHAR *)((const BYTE *)(r->actions + r->count) + r->message) : NULL;
++}
++
++static inline BOOL recovery_valid(const struct recovery *r, DWORD size)
++{
++    if (size < sizeof(*r) || size > RECOVERY_LIMIT || r->count > (size - sizeof(*r)) / sizeof(SC_ACTION))
++        return FALSE;
++    size -= sizeof(*r) + r->count * sizeof(SC_ACTION);
++    if (r->message > size || r->command != size - r->message || (r->message | r->command) % sizeof(WCHAR))
++        return FALSE;
++    return (!r->message || !recovery_message(r)[r->message / sizeof(WCHAR) - 1]) &&
++           (!r->command || !recovery_command(r)[r->command / sizeof(WCHAR) - 1]);
++}
++
+--- a/programs/services/services.h
++++ b/programs/services/services.h
+@@ -22,6 +22,7 @@
+ #define WINE_PROGRAMS_UTILS_H_
+ 
+ #include "wine/list.h"
++#include "wine/keainie_recovery.h"
+ 
+ struct scmdatabase
+ {
+@@ -60,10 +61,13 @@
+     LPWSTR dependOnGroups;
+     struct process_entry *process;
+     BOOL shared_process;
+-    BOOL force_shutdown;
+     BOOL marked_for_delete;
+     BOOL is_wow64;
+     BOOL delayed_autostart;
++    struct recovery *recovery;
++    DWORD recovery_size, failures, serial;
++    BOOL failure_flag, active_failure_flag;
++    ULONGLONG last_failure;
+     struct list handles;
+ };
+ 
+@@ -93,6 +97,8 @@
+ void service_lock(struct service_entry *service);
+ void service_unlock(struct service_entry *service);
+ DWORD service_start(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv);
++DWORD service_order(struct service_entry *root, struct service_entry ***order, DWORD *count, BOOL check);
++void service_failed(struct service_entry *service, BOOL reported);
+ void notify_service_state(struct service_entry *service);
+ 
+ /* Process functions */
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -97,9 +97,11 @@
+ 
+ DWORD service_create(LPCWSTR name, struct service_entry **entry)
+ {
++    static LONG serial;
+     *entry = calloc(1, sizeof(**entry));
+     if (!*entry)
+         return ERROR_NOT_ENOUGH_SERVER_MEMORY;
++    (*entry)->serial = InterlockedIncrement(&serial);
+     (*entry)->name = wcsdup(name);
+     list_init(&(*entry)->handles);
+     if (!(*entry)->name)
+@@ -133,6 +135,7 @@
+     free(entry->config.lpServiceStartName);
+     free(entry->config.lpDisplayName);
+     free(entry->description);
++    free(entry->recovery);
+     free(entry->dependOnServices);
+     free(entry->dependOnGroups);
+     if (entry->process) release_process(entry->process);
+@@ -157,6 +160,23 @@
+     if ((err = load_reg_dword(hKey, L"Tag", &entry->config.dwTagId))) return err;
+     if ((err = load_reg_dword(hKey, L"PreshutdownTimeout", &entry->preshutdown_timeout))) return err;
+ 
++    /* 底座自用的服务恢复配置。坏值不能让服务消失或触发动作。 */
++    if (!load_reg_dword(hKey, L"FailureActionsOnNonCrashFailures", &value)) entry->failure_flag = !!value;
++    /* SERVICE_FAILURE_ACTIONS_FLAG 的更改在下一次系统启动后才用于恢复。 */
++    entry->active_failure_flag = entry->failure_flag;
++    if (!RegGetValueW(hKey, NULL, L"KeainieRecovery", RRF_RT_REG_BINARY, NULL, NULL, &value) &&
++        value && value <= RECOVERY_LIMIT)
++    {
++        struct recovery *r = malloc(value);
++        if (!r) return ERROR_OUTOFMEMORY;
++        if (!RegGetValueW(hKey, NULL, L"KeainieRecovery", RRF_RT_REG_BINARY, NULL, r, &value) &&
++            recovery_valid(r, value))
++        {
++            entry->recovery = r;
++            entry->recovery_size = value;
++        }
++        else free(r);
++    }
+     if (load_reg_dword(hKey, L"WOW64", &value) == 0 && value == 1)
+         entry->is_wow64 = TRUE;
+     if (load_reg_dword(hKey, L"DelayedAutoStart", &value) == 0 && value == 1)
+@@ -237,6 +257,11 @@
+     if ((err = reg_set_dword_value(hKey, L"Type", entry->config.dwServiceType))) goto cleanup;
+     if ((err = reg_set_dword_value(hKey, L"PreshutdownTimeout", entry->preshutdown_timeout))) goto cleanup;
+ 
++    if (entry->failure_flag)
++        err = reg_set_dword_value(hKey, L"FailureActionsOnNonCrashFailures", TRUE);
++    else err = RegDeleteValueW(hKey, L"FailureActionsOnNonCrashFailures");
++    if (err && err != ERROR_FILE_NOT_FOUND) goto cleanup;
++
+     if (entry->delayed_autostart)
+         err = reg_set_dword_value(hKey, L"DelayedAutoStart", entry->delayed_autostart);
+     else
+@@ -329,13 +354,18 @@
+     struct service_entry *service;
+     unsigned int i;
+     DWORD err;
++    BOOL start;
+ 
+     scmdatabase_lock_startup(active_database, INFINITE);
+ 
+     for (i = 0; i < params->count; i++)
+     {
+         service = params->services[i];
+-        if (service->status.dwCurrentState == SERVICE_STOPPED)
++        service_lock(service);
++        start = service->status.dwCurrentState == SERVICE_STOPPED &&
++              service->config.dwStartType == SERVICE_AUTO_START && !is_marked_for_delete(service);
++        service_unlock(service);
++        if (start)
+         {
+             TRACE("Starting delayed auto-start service %s\n", debugstr_w(service->name));
+             err = service_start(service, 0, NULL);
+@@ -457,7 +487,8 @@
+     {
+         DWORD err;
+         service = services_list[i];
+-        if (service->delayed_autostart)
++        /* SERVICE_DELAYED_AUTO_START_INFO 只影响自动启动。 */
++        if (service->delayed_autostart && service->config.dwStartType == SERVICE_AUTO_START)
+         {
+             TRACE("delayed starting %s\n", wine_dbgstr_w(service->name));
+             services_list[delayed_cnt++] = service;
+@@ -473,7 +504,10 @@
+     scmdatabase_unlock_startup(db);
+ 
+     if (!delayed_cnt || !schedule_delayed_autostart(services_list, delayed_cnt))
++    {
++        while (delayed_cnt) release_service(services_list[--delayed_cnt]);
+         free(services_list);
++    }
+     SetupDiDestroyDeviceInfoList(set);
+ }
+ 
+@@ -939,8 +973,6 @@
+         release_process(process);
+     }
+ 
+-    service_entry->force_shutdown = FALSE;
+-
+     if ((err = get_service_binary_path(service_entry, &path)))
+     {
+         service_unlock(service_entry);
+@@ -1066,11 +1098,14 @@
+         release_process(process);
+         return err;
+     }
++    /* 作业可能立刻报告退出，先让监视线程能按进程号认出这次启动。 */
++    service_lock(service_entry);
++    process->process_id = pi.dwProcessId;
++    process->process = pi.hProcess;
++    service_unlock(service_entry);
+     if (!AssignProcessToJobObject(job_object, pi.hProcess))
+         WINE_ERR("Could not add object to job.\n");
+ 
+-    process->process_id = pi.dwProcessId;
+-    process->process = pi.hProcess;
+     CloseHandle( pi.hThread );
+ 
+     *new_process = process;
+@@ -1155,7 +1190,153 @@
+     return result;
+ }
+ 
+-DWORD service_start(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv)
++/* 微软 Service Dependencies、StartService、ControlService。锁内按依赖后序取引用，
++ * 锁外启动和等状态。用显式栈，长链不递归；遇到栈上的名字才是环。 */
++struct start_frame
++{
++    struct service_entry *service;
++    const WCHAR *next;
++};
++
++/* 微软 Guidance on disabling system services、Service Dependencies。这些随 Windows 自带，
++ * 在 Windows 上总能起来，底座由 Mac 或别的部件顶着，没有登记成服务。程序写了依赖就当它
++ * 已经在运行，否则写着 RpcSs、Tcpip、Dnscache 的服务全都起不来。登记了同名的照登记走。 */
++static BOOL comes_with_windows(const WCHAR *name)
++{
++    static const WCHAR *const names[] =
++    {
++        /* 网络 */
++        L"Afd", L"BFE", L"BITS", L"Dhcp", L"Dnscache", L"dot3svc", L"EapHost", L"fdPHost", L"FDResPub",
++        L"HTTP", L"IKEEXT", L"iphlpsvc", L"LanmanServer", L"LanmanWorkstation", L"lmhosts", L"mpsdrv", L"MpsSvc",
++        L"mrxsmb", L"mrxsmb20", L"mup", L"NDIS", L"NetBIOS", L"NetBT", L"Netman", L"netprofm", L"NlaSvc", L"nsi",
++        L"nsiproxy", L"PolicyAgent", L"RasMan", L"rdbss",
++        L"RemoteAccess", L"RemoteRegistry", L"srv2", L"srvnet", L"SSDPSRV", L"SstpSvc", L"TapiSrv", L"Tcpip",
++        L"Tcpip6", L"tdx", L"upnphost", L"Wcmsvc", L"WinHttpAutoProxySvc", L"WinRM", L"WlanSvc",
++        /* 进程间通信、登录、密钥 */
++        L"Appinfo", L"BrokerInfrastructure", L"CertPropSvc", L"CNG", L"COMSysApp", L"CoreMessagingRegistrar",
++        L"CryptSvc", L"DcomLaunch", L"EFS", L"EventSystem", L"gpsvc", L"KeyIso", L"KSecDD", L"KSecPkg", L"LSM",
++        L"MSDTC", L"ProfSvc", L"RpcEptMapper", L"RpcSs", L"SamSs", L"SCardSvr", L"SCPolicySvc", L"seclogon", L"SENS",
++        L"SystemEventsBroker", L"TimeBrokerSvc", L"TokenBroker", L"UserManager", L"VaultSvc", L"wscsvc",
++        /* 设备、文件、声音 */
++        L"AudioEndpointBuilder", L"Audiosrv", L"Beep", L"bthserv", L"CSC", L"DeviceInstall", L"disk",
++        L"DsmSvc", L"DXGKrnl", L"FltMgr", L"Fs_Rec", L"HidServ", L"HidUsb", L"kbdclass", L"MMCSS", L"mouclass",
++        L"MountMgr", L"Msfs", L"Npfs", L"Null", L"partmgr", L"PlugPlay", L"ShellHWDetection", L"Spooler",
++        L"StiSvc", L"swprv", L"TabletInputService",
++        L"TrkWks", L"usbhub", L"USBHUB3", L"vds", L"volmgr", L"volsnap", L"VSS", L"Wdf01000", L"WbioSrvc",
++        L"WPDBusEnum", L"WudfPf",
++        /* 系统 */
++        L"DPS", L"EventLog", L"FontCache", L"FontCache3.0.0.0", L"MSIServer", L"Power", L"Schedule",
++        L"SessionEnv", L"SysMain", L"TermService", L"Themes", L"TrustedInstaller", L"UmRdpService", L"UxSms",
++        L"W32Time", L"WdiServiceHost", L"WdiSystemHost", L"WerSvc", L"Winmgmt", L"wmiApSrv", L"WSearch",
++        L"wuauserv",
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(names); i++) if (!wcsicmp(names[i], name)) return TRUE;
++    return FALSE;
++}
++
++DWORD service_order(struct service_entry *root, struct service_entry ***order, DWORD *count, BOOL check)
++{
++    struct scmdatabase *db = root->db;
++    struct service_entry *entry, **result;
++    struct start_frame *stack;
++    DWORD n = 1, top = 0, done = 0, err = ERROR_SUCCESS, i;
++    LIST_FOR_EACH_ENTRY(entry, &db->services, struct service_entry, entry) n++;
++    stack = calloc(n, sizeof(*stack));
++    result = calloc(n, sizeof(*result));
++    if (!stack || !result) { free(stack); free(result); return ERROR_OUTOFMEMORY; }
++    stack[0].service = root;
++    stack[0].next = root->dependOnServices;
++    for (;;)
++    {
++        const WCHAR *name = stack[top].next;
++        if (!name || !*name)
++        {
++            if (!top) break;
++            result[done++] = stack[top--].service;
++            continue;
++        }
++        stack[top].next += wcslen(name) + 1;
++        if (!wcsicmp(root->name, name)) { err = ERROR_CIRCULAR_DEPENDENCY; break; }
++        entry = scmdatabase_find_service(db, name);
++        if (!entry || is_marked_for_delete(entry))
++        {
++            if (check || (!entry && comes_with_windows(name))) continue;
++            err = ERROR_SERVICE_DEPENDENCY_DELETED;
++            break;
++        }
++        if (!check && entry->status.dwCurrentState == SERVICE_RUNNING) continue;
++        for (i = 0; i < done && result[i] != entry; i++);
++        if (i < done) continue;
++        for (i = 0; i <= top && stack[i].service != entry; i++);
++        if (i <= top) { err = ERROR_CIRCULAR_DEPENDENCY; break; }
++        stack[++top].service = entry;
++        stack[top].next = entry->dependOnServices;
++    }
++    free(stack);
++    if (check || err) free(result);
++    else
++    {
++        for (i = 0; i < done; i++) grab_service(result[i]);
++        *order = result;
++        *count = done;
++    }
++    return err;
++}
++
++static DWORD start_one(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv);
++
++static DWORD start_dependency(struct service_entry *dep)
++{
++    DWORD state, err = ERROR_SUCCESS;
++    ULONGLONG end;
++    service_lock(dep);
++    state = dep->status.dwCurrentState;
++    if (dep->config.dwStartType == SERVICE_DISABLED || is_marked_for_delete(dep))
++        err = ERROR_SERVICE_DEPENDENCY_FAIL;
++    service_unlock(dep);
++    if (!err && state == SERVICE_STOPPED) err = start_one(dep, 0, NULL);
++    if (err && err != ERROR_SERVICE_ALREADY_RUNNING) return ERROR_SERVICE_DEPENDENCY_FAIL;
++
++    end = GetTickCount64() + service_pipe_timeout;
++    for (;;)
++    {
++        ULONGLONG now;
++        service_lock(dep);
++        state = dep->status.dwCurrentState;
++        if (state == SERVICE_START_PENDING) ResetEvent(dep->status_changed_event);
++        service_unlock(dep);
++        if (state == SERVICE_RUNNING) return ERROR_SUCCESS;
++        now = GetTickCount64();
++        if (state != SERVICE_START_PENDING || now >= end ||
++            WaitForSingleObject(dep->status_changed_event, end - now) != WAIT_OBJECT_0)
++            return ERROR_SERVICE_DEPENDENCY_FAIL;
++    }
++}
++
++DWORD service_start(struct service_entry *service, DWORD argc, LPCWSTR *argv)
++{
++    struct service_entry **order = NULL;
++    DWORD count = 0, i, err;
++    service_lock(service);
++    if (service->config.dwStartType == SERVICE_DISABLED) err = ERROR_SERVICE_DISABLED;
++    else if (is_marked_for_delete(service)) err = ERROR_SERVICE_MARKED_FOR_DELETE;
++    else if (service->process && WaitForSingleObject(service->process->process, 0) == WAIT_TIMEOUT)
++        err = ERROR_SERVICE_ALREADY_RUNNING;
++    else err = service_order(service, &order, &count, FALSE);
++    service_unlock(service);
++    for (i = 0; i < count; i++)
++    {
++        if (!err) err = start_dependency(order[i]);
++        release_service(order[i]);
++    }
++    free(order);
++    if (!err) err = start_one(service, argc, argv);
++    return err;
++}
++
++static DWORD start_one(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv)
+ {
+     struct process_entry *process = NULL;
+     BOOL shared_process;
+@@ -1233,6 +1414,99 @@
+     RegCloseKey( key );
+ }
+ 
++/* 微软 SERVICE_FAILURE_ACTIONS、SERVICE_FAILURE_ACTIONS_FLAG。按复位期计数，
++ * 超过数组后重复末项。沿用服务进程监视线程和完成端口，不给每次失败开线程。 */
++struct pending_recovery
++{
++    struct pending_recovery *next;
++    ULONGLONG due;
++    DWORD serial;
++    WCHAR *name, *command;
++};
++
++static struct pending_recovery *recoveries;
++
++void service_failed(struct service_entry *service, BOOL reported)
++{
++    struct recovery *r = service->recovery;
++    struct pending_recovery **pos, *job;
++    ULONGLONG now = GetTickCount64();
++    SC_ACTION action;
++    if (!r || !r->count || is_marked_for_delete(service)) return;
++    if (reported && (!service->active_failure_flag || !service->status.dwWin32ExitCode)) return;
++    if (r->reset != INFINITE && now - service->last_failure >= (ULONGLONG)r->reset * 1000)
++        service->failures = 0;
++    service->last_failure = now;
++    action = r->actions[min(service->failures, r->count - 1)];
++    if (service->failures < MAXDWORD) service->failures++;
++    if (action.Type != SC_ACTION_RESTART && action.Type != SC_ACTION_RUN_COMMAND) return;
++    if (action.Type == SC_ACTION_RUN_COMMAND && !r->command) return;
++    if (!(job = calloc(1, sizeof(*job)))) return;
++    job->serial = service->serial;
++    job->name = wcsdup(service->name);
++    if (action.Type == SC_ACTION_RUN_COMMAND) job->command = wcsdup(recovery_command(r));
++    if (!job->name || (action.Type == SC_ACTION_RUN_COMMAND && !job->command))
++    {
++        free(job->name);
++        free(job->command);
++        free(job);
++        return;
++    }
++    job->due = now + action.Delay;
++    for (pos = &recoveries; *pos && (*pos)->due <= job->due; pos = &(*pos)->next);
++    job->next = *pos;
++    *pos = job;
++    PostQueuedCompletionStatus(job_completion_port, MAXDWORD, 0, NULL);
++}
++
++static DWORD next_recovery(struct scmdatabase *db, BOOL closing)
++{
++    for (;;)
++    {
++        struct pending_recovery *job;
++        struct service_entry *entry;
++        ULONGLONG now = GetTickCount64();
++        DWORD delay = INFINITE;
++        scmdatabase_lock(db);
++        job = recoveries;
++        if (!job || (!closing && job->due > now))
++        {
++            if (job) delay = min(job->due - now, INFINITE - 1);
++            scmdatabase_unlock(db);
++            return delay;
++        }
++        recoveries = job->next;
++        entry = closing ? NULL : scmdatabase_find_service(db, job->name);
++        if (entry && (entry->serial != job->serial || is_marked_for_delete(entry))) entry = NULL;
++        if (entry) grab_service(entry);
++        scmdatabase_unlock(db);
++        if (entry)
++        {
++            if (job->command)
++            {
++                STARTUPINFOW si = {sizeof(si)};
++                PROCESS_INFORMATION pi;
++                if (CreateProcessW(NULL, job->command, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS, environment, NULL, &si, &pi))
++                {
++                    CloseHandle(pi.hThread);
++                    CloseHandle(pi.hProcess);
++                }
++                else WARN("失败动作命令没有启动，错误 %lu\n", GetLastError());
++            }
++            else if (scmdatabase_lock_startup(db, service_pipe_timeout))
++            {
++                DWORD err = service_start(entry, 0, NULL);
++                scmdatabase_unlock_startup(db);
++                if (err) WARN("失败后服务没能重启，错误 %lu\n", err);
++            }
++            release_service(entry);
++        }
++        free(job->name);
++        free(job->command);
++        free(job);
++    }
++}
++
+ static DWORD WINAPI process_monitor_thread_proc( void *arg )
+ {
+     struct scmdatabase *db = active_database;
+@@ -1242,18 +1516,24 @@
+     ULONG_PTR value;
+     DWORD key, pid;
+ 
+-    while (GetQueuedCompletionStatus(job_completion_port, &key, &value, &overlapped, INFINITE))
+-    {
++    for (;;)
++    {
++        DWORD wait = next_recovery(db, FALSE);
++        if (!GetQueuedCompletionStatus(job_completion_port, &key, &value, &overlapped, wait))
++        {
++            if (GetLastError() == WAIT_TIMEOUT) continue;
++            break;
++        }
+         if (!key)
+             break;
+-        if (key != JOB_OBJECT_MSG_EXIT_PROCESS)
++        if (key != JOB_OBJECT_MSG_EXIT_PROCESS && key != JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS)
+             continue;
+         pid = (ULONG_PTR)overlapped;
+         WINE_TRACE("pid %04lx exited.\n", pid);
+         scmdatabase_lock(db);
+         LIST_FOR_EACH_ENTRY(service, &db->services, struct service_entry, entry)
+         {
+-            if (service->status.dwCurrentState != SERVICE_RUNNING || !service->process
++            if (service->status.dwCurrentState == SERVICE_STOPPED || !service->process
+                     || service->process->process_id != pid) continue;
+ 
+             WINE_TRACE("Stopping service %s.\n", debugstr_w(service->config.lpBinaryPathName));
+@@ -1269,6 +1549,7 @@
+             service->process = NULL;
+             process->use_count--;
+             release_process(process);
++            service_failed(service, FALSE);
+             notify_service_state(service);
+         }
+         scmdatabase_unlock(db);
+@@ -1331,6 +1612,7 @@
+             CloseThreadpoolCleanupGroup(delayed_autostart_cleanup);
+         }
+         RPC_Stop();
++        next_recovery(active_database, TRUE);
+     }
+     scmdatabase_destroy(active_database);
+     if (environment)
+--- a/programs/services/rpc.c
++++ b/programs/services/rpc.c
+@@ -629,7 +629,9 @@
+         return ERROR_DUPLICATE_SERVICE_NAME;
+     }
+ 
+-    err = scmdatabase_add_service(manager->db, entry);
++    entry->db = manager->db;
++    err = service_order(entry, NULL, NULL, TRUE);
++    if (!err) err = scmdatabase_add_service(manager->db, entry);
+     if (err != ERROR_SUCCESS)
+     {
+         scmdatabase_unlock(manager->db);
+@@ -686,6 +688,35 @@
+     return err;
+ }
+ 
++/* QUERY_SERVICE_CONFIGW：用每项的长度替换终止零，最后再补零。 */
++static WCHAR *pack_dependencies(struct service_entry *entry)
++{
++    const WCHAR *parts[] = {entry->dependOnServices, entry->dependOnGroups}, *s;
++    WCHAR *result, *p;
++    size_t size = 1, len;
++    int i;
++    for (i = 0; i < 2; i++)
++        for (s = parts[i]; s && *s; s += len + 1)
++        {
++            len = wcslen(s);
++            if (len + i > 65535) return NULL;
++            size += len + i + 1;
++        }
++    if (size == 1 || !(result = malloc(size * sizeof(WCHAR)))) return NULL;
++    p = result;
++    for (i = 0; i < 2; i++)
++        for (s = parts[i]; s && *s; s += len + 1)
++        {
++            len = wcslen(s);
++            *p++ = len + i;
++            if (i) *p++ = '+';
++            memcpy(p, s, len * sizeof(WCHAR));
++            p += len;
++        }
++    *p = 0;
++    return result;
++}
++
+ DWORD __cdecl svcctl_QueryServiceConfigW(
+         SC_RPC_HANDLE hService,
+         QUERY_SERVICE_CONFIGW *config,
+@@ -707,7 +738,8 @@
+     config->lpBinaryPathName = wcsdup(service->service_entry->config.lpBinaryPathName);
+     config->lpLoadOrderGroup = wcsdup(service->service_entry->config.lpLoadOrderGroup);
+     config->dwTagId = service->service_entry->config.dwTagId;
+-    config->lpDependencies = NULL; /* TODO */
++    /* 现有 RPC 传单串，客户端再还原成 MULTI_SZ。 */
++    config->lpDependencies = pack_dependencies(service->service_entry);
+     config->lpServiceStartName = wcsdup(service->service_entry->config.lpServiceStartName);
+     config->lpDisplayName = wcsdup(service->service_entry->config.lpDisplayName);
+     service_unlock(service->service_entry);
+@@ -788,15 +820,23 @@
+     if (lpDisplayName != NULL)
+         new_entry.config.lpDisplayName = (LPWSTR)lpDisplayName;
+ 
+-    err = parse_dependencies((LPCWSTR)lpDependencies, &new_entry);
++    /* ChangeServiceConfig：NULL 保留，空串才删除。 */
++    err = lpDependencies ? parse_dependencies((LPCWSTR)lpDependencies, &new_entry) : ERROR_SUCCESS;
+     if (err != ERROR_SUCCESS)
+     {
+         service_unlock(service->service_entry);
+         return err;
+     }
+ 
+-    if (!validate_service_config(&new_entry))
+-    {
++    if (lpDependencies) err = service_order(&new_entry, NULL, NULL, TRUE);
++    if (err || !validate_service_config(&new_entry))
++    {
++        if (lpDependencies)
++        {
++            free(new_entry.dependOnServices);
++            free(new_entry.dependOnGroups);
++        }
++        if (err) { service_unlock(service->service_entry); return err; }
+         WINE_ERR("The configuration after the change wouldn't be valid\n");
+         service_unlock(service->service_entry);
+         return ERROR_INVALID_PARAMETER;
+@@ -820,6 +860,7 @@
+     if (ERROR_SUCCESS == err)
+     {
+         free_service_strings(service->service_entry, &new_entry);
++        new_entry.status.dwServiceType = new_entry.config.dwServiceType;
+         *service->service_entry = new_entry;
+     }
+     else free_service_strings(&new_entry, service->service_entry);
+@@ -833,7 +874,8 @@
+     struct process_entry *process = service->process;
+     memcpy(status, &service->status, sizeof(service->status));
+     status->dwProcessId = 0;
+-    if (process && !(service->status.dwServiceType & SERVICE_DRIVER))
++    /* service/windows-2025.tsv 的 status_stopped、status_paused。 */
++    if (process && service->status.dwCurrentState != SERVICE_STOPPED && !(service->status.dwServiceType & SERVICE_DRIVER))
+         status->dwProcessId = process->process_id;
+     status->dwServiceFlags  = 0;
+ }
+@@ -916,6 +958,7 @@
+         status->dwCurrentState == SERVICE_STOPPED)
+     {
+         service->service_entry->process = NULL;
++        service_failed(service->service_entry, TRUE);
+         if (!--process->use_count)
+             terminate_after_timeout(process, service_kill_timeout);
+         if (service->service_entry->shared_process && process->use_count <= 1)
+@@ -927,6 +970,65 @@
+     service_unlock(service->service_entry);
+ 
+     return ERROR_SUCCESS;
++}
++
++/* 微软 ChangeServiceConfig2、SERVICE_FAILURE_ACTIONS：空指针保留旧项，
++ * 空字符串删除，给空数组则清动作和复位期。只在写入成功后换掉内存里的副本。 */
++static DWORD set_recovery(struct sc_service_handle *handle, const SERVICE_FAILURE_ACTIONSW *in)
++{
++    struct service_entry *service = handle->service_entry;
++    const struct recovery *old = service->recovery;
++    const WCHAR *msg = in->lpRebootMsg, *cmd = in->lpCommand;
++    const SC_ACTION *actions = in->lpsaActions;
++    DWORD count = in->cActions, reset = in->dwResetPeriod;
++    DWORD i, err, size;
++    size_t m, c;
++    struct recovery *r;
++    HKEY key;
++
++    if (!actions)
++    {
++        count = old ? old->count : 0;
++        reset = old ? old->reset : 0;
++        actions = old ? old->actions : NULL;
++    }
++    if (!msg && old) msg = recovery_message(old);
++    if (!cmd && old) cmd = recovery_command(old);
++    m = msg && *msg ? (wcslen(msg) + 1) * sizeof(WCHAR) : 0;
++    c = cmd && *cmd ? (wcslen(cmd) + 1) * sizeof(WCHAR) : 0;
++    if (count > RECOVERY_LIMIT / sizeof(SC_ACTION) ||
++        sizeof(*in) + count * sizeof(SC_ACTION) + m + c > RECOVERY_LIMIT) return ERROR_INVALID_PARAMETER;
++    for (i = 0; in->lpsaActions && i < count; i++)
++    {
++        if (actions[i].Type == SC_ACTION_RESTART && !(handle->hdr.access & SERVICE_START))
++            return ERROR_ACCESS_DENIED;
++        /* 底座没有整机重启语义，不能向宿主请求重启。 */
++        if (actions[i].Type == SC_ACTION_REBOOT) return ERROR_NOT_SUPPORTED;
++        if ((unsigned int)actions[i].Type > SC_ACTION_RUN_COMMAND) return ERROR_INVALID_PARAMETER;
++    }
++    size = sizeof(*r) + count * sizeof(SC_ACTION) + m + c;
++    if (!(r = malloc(size))) return ERROR_OUTOFMEMORY;
++    r->count = count;
++    r->reset = count ? reset : 0;
++    r->message = m;
++    r->command = c;
++    if (count) memcpy(r->actions, actions, count * sizeof(SC_ACTION));
++    if (m) memcpy(r->actions + count, msg, m);
++    if (c) memcpy((BYTE *)(r->actions + count) + m, cmd, c);
++    err = RegOpenKeyExW(service->db->root_key, service->name, 0, KEY_SET_VALUE, &key);
++    if (!err)
++    {
++        err = RegSetValueExW(key, L"KeainieRecovery", 0, REG_BINARY, (BYTE *)r, size);
++        RegCloseKey(key);
++    }
++    if (err) free(r);
++    else
++    {
++        free(service->recovery);
++        service->recovery = r;
++        service->recovery_size = size;
++    }
++    return err;
+ }
+ 
+ DWORD __cdecl svcctl_ChangeServiceConfig2W( SC_RPC_HANDLE hService, SC_RPC_CONFIG_INFOW config )
+@@ -961,11 +1063,22 @@
+         }
+         break;
+     case SERVICE_CONFIG_FAILURE_ACTIONS:
+-        WINE_FIXME( "SERVICE_CONFIG_FAILURE_ACTIONS not implemented: period %lu msg %s cmd %s\n",
+-                    config.actions->dwResetPeriod,
+-                    wine_dbgstr_w(config.actions->lpRebootMsg),
+-                    wine_dbgstr_w(config.actions->lpCommand) );
+-        break;
++        if (!config.actions) return ERROR_INVALID_PARAMETER;
++        service_lock(service->service_entry);
++        err = set_recovery(service, config.actions);
++        service_unlock(service->service_entry);
++        break;
++    case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
++    {
++        BOOL old;
++        if (!config.actionsflag) return ERROR_INVALID_PARAMETER;
++        service_lock(service->service_entry);
++        old = service->service_entry->failure_flag;
++        service->service_entry->failure_flag = !!config.actionsflag->fFailureActionsOnNonCrashFailures;
++        if ((err = save_service_config(service->service_entry))) service->service_entry->failure_flag = old;
++        service_unlock(service->service_entry);
++        break;
++    }
+     case SERVICE_CONFIG_PRESHUTDOWN_INFO:
+         WINE_TRACE( "changing service %p preshutdown timeout to %ld\n",
+                 service, config.preshutdown->dwPreshutdownTimeout );
+@@ -975,6 +1088,7 @@
+         service_unlock( service->service_entry );
+         break;
+     case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
++        if (!config.delayedstart) return ERROR_INVALID_PARAMETER;
+         WINE_TRACE( "SERVICE_CONFIG_DELAYED_AUTO_START_INFO: fDelayedAutostart %d\n",
+                     config.delayedstart->fDelayedAutostart);
+ 
+@@ -982,8 +1096,12 @@
+             return ERROR_INVALID_PARAMETER;
+ 
+         service_lock( service->service_entry );
+-        service->service_entry->delayed_autostart = config.delayedstart->fDelayedAutostart;
+-        save_service_config( service->service_entry );
++        if (service->service_entry->delayed_autostart != config.delayedstart->fDelayedAutostart)
++        {
++            service->service_entry->delayed_autostart = config.delayedstart->fDelayedAutostart;
++            if ((err = save_service_config(service->service_entry)))
++                service->service_entry->delayed_autostart = !config.delayedstart->fDelayedAutostart;
++        }
+         service_unlock( service->service_entry );
+         break;
+     case SERVICE_CONFIG_SERVICE_SID_INFO:
+@@ -1011,6 +1129,26 @@
+ 
+     switch (level)
+     {
++    case SERVICE_CONFIG_FAILURE_ACTIONS:
++    case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
++    {
++        struct service_entry *entry = service->service_entry;
++        service_lock(entry);
++        if (level == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG)
++        {
++            *needed = sizeof(SERVICE_FAILURE_ACTIONS_FLAG);
++            if (size < *needed) err = ERROR_INSUFFICIENT_BUFFER;
++            else ((SERVICE_FAILURE_ACTIONS_FLAG *)buffer)->fFailureActionsOnNonCrashFailures = entry->failure_flag;
++        }
++        else
++        {
++            *needed = entry->recovery ? entry->recovery_size : sizeof(struct recovery);
++            if (size < *needed) err = ERROR_INSUFFICIENT_BUFFER;
++            else if (entry->recovery) memcpy(buffer, entry->recovery, *needed);
++        }
++        service_unlock(entry);
++        break;
++    }
+     case SERVICE_CONFIG_DESCRIPTION:
+     {
+         struct service_description *desc = (struct service_description *)buffer;
+@@ -1144,8 +1282,7 @@
+     case SERVICE_CONTROL_NETBINDREMOVE:
+     case SERVICE_CONTROL_NETBINDENABLE:
+     case SERVICE_CONTROL_NETBINDDISABLE:
+-        if (a&SERVICE_ACCEPT_NETBINDCHANGE)
+-            return TRUE;
++        return !!(a & SERVICE_ACCEPT_NETBINDCHANGE);
+     case SERVICE_CONTROL_HARDWAREPROFILECHANGE:
+         if (a&SERVICE_ACCEPT_HARDWAREPROFILECHANGE)
+             return TRUE;
+@@ -1331,17 +1468,6 @@
+         break;
+     }
+ 
+-    if (result == ERROR_SUCCESS && service->service_entry->force_shutdown)
+-    {
+-        result = ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
+-        if ((process = service->service_entry->process))
+-        {
+-            service->service_entry->process = NULL;
+-            if (!--process->use_count) process_terminate(process);
+-            release_process(process);
+-        }
+-    }
+-
+     if (result != ERROR_SUCCESS)
+     {
+         if (lpServiceStatus) *lpServiceStatus = service->service_entry->status;
+@@ -1349,17 +1475,30 @@
+         return result;
+     }
+ 
++    /* ControlService：拒绝未接受的控制也返回当前状态（service 的 param_change_not_taken）。 */
++    if (lpServiceStatus) *lpServiceStatus = service->service_entry->status;
++    if (dwControl == SERVICE_CONTROL_STOP)
++    {
++        struct service_entry *other;
++        LIST_FOR_EACH_ENTRY(other, &service->service_entry->db->services, struct service_entry, entry)
++        {
++            const WCHAR *p;
++            if (other->status.dwCurrentState == SERVICE_STOPPED) continue;
++            for (p = other->dependOnServices; p && *p; p += wcslen(p) + 1)
++                if (!wcsicmp(p, service->service_entry->name))
++                {
++                    service_unlock(service->service_entry);
++                    return ERROR_DEPENDENT_SERVICES_RUNNING;
++                }
++        }
++    }
+     if (!service_accepts_control(service->service_entry, dwControl))
+     {
+         service_unlock(service->service_entry);
+         return ERROR_INVALID_SERVICE_CONTROL;
+     }
+ 
+-    /* Remember that we tried to shutdown this service. When the service is
+-     * still running on the second invocation, it will be forcefully killed. */
+-    if (dwControl == SERVICE_CONTROL_STOP)
+-        service->service_entry->force_shutdown = TRUE;
+-
++    /* ControlService 只传控制码。重复请求不能强杀进程。 */
+     /* Hold a reference to the process while sending the command. */
+     process = grab_process(service->service_entry->process);
+     shared_process = service->service_entry->shared_process;
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -34,6 +34,7 @@
+ #include "wine/list.h"
+ 
+ #include "svcctl.h"
++#include "wine/keainie_recovery.h"
+ #include "plugplay.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(service);
+@@ -473,6 +474,7 @@
+ 
+     TRACE( "%p %ld %p\n", service, level, info );
+ 
++    if (!info) return TRUE;
+     if (level == SERVICE_CONFIG_DESCRIPTION)
+     {
+         SERVICE_DESCRIPTIONA *sd = info;
+@@ -500,7 +502,8 @@
+         free( faw.lpRebootMsg );
+         free( faw.lpCommand );
+     }
+-    else if (level == SERVICE_CONFIG_PRESHUTDOWN_INFO || level == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
++    else if (level == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG ||
++             level == SERVICE_CONFIG_PRESHUTDOWN_INFO || level == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
+     {
+         r = ChangeServiceConfig2W( service, level, info );
+     }
+@@ -517,6 +520,8 @@
+ {
+     SERVICE_RPC_REQUIRED_PRIVILEGES_INFO rpc_privinfo;
+     DWORD err;
++
++    if (!info) return TRUE;
+ 
+     __TRY
+     {
+@@ -617,57 +622,54 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigA( SC_HANDLE service, QUERY_SERVICE_CONFIGA *config,
+                                                    DWORD size, DWORD *ret_size )
+ {
+-    DWORD n;
+-    char *p, *buffer;
+-    BOOL ret;
+-    QUERY_SERVICE_CONFIGW *configW;
+-
+-    TRACE( "%p %p %ld %p\n", service, config, size, ret_size );
+-
+-    if (!(buffer = malloc( 2 * size ))) return set_error( ERROR_NOT_ENOUGH_MEMORY );
+-    configW = (QUERY_SERVICE_CONFIGW *)buffer;
+-    ret = QueryServiceConfigW( service, configW, 2 * size, ret_size );
+-    if (!ret) goto done;
+-
+-    config->dwServiceType      = configW->dwServiceType;
+-    config->dwStartType        = configW->dwStartType;
+-    config->dwErrorControl     = configW->dwErrorControl;
+-    config->lpBinaryPathName   = NULL;
+-    config->lpLoadOrderGroup   = NULL;
+-    config->dwTagId            = configW->dwTagId;
+-    config->lpDependencies     = NULL;
+-    config->lpServiceStartName = NULL;
+-    config->lpDisplayName      = NULL;
+-
++    QUERY_SERVICE_CONFIGW *wide;
++    const WCHAR *strings[5];
++    char **dest[5], *p;
++    DWORD lengths[5], i, total = sizeof(*config), err = 0;
++    int counts[5];
++
++    /* QueryServiceConfig：一次取完整宽配置，依赖为多串。先算全部长度，短答不写结构。 */
++    if (!ret_size || (!config && size)) return set_error(ERROR_INVALID_ADDRESS);
++    if (!(wide = malloc(8192))) return set_error(ERROR_OUTOFMEMORY);
++    if (!QueryServiceConfigW(service, wide, 8192, ret_size))
++    {
++        free(wide);
++        return FALSE;
++    }
++    strings[0] = wide->lpBinaryPathName;
++    strings[1] = wide->lpLoadOrderGroup;
++    strings[2] = wide->lpDependencies;
++    strings[3] = wide->lpServiceStartName;
++    strings[4] = wide->lpDisplayName;
++    for (i = 0; i < ARRAY_SIZE(strings); i++)
++    {
++        counts[i] = i == 2 ? (int)(multisz_size(strings[i]) / sizeof(WCHAR)) : -1;
++        lengths[i] = WideCharToMultiByte(CP_ACP, 0, strings[i], counts[i], NULL, 0, NULL, NULL);
++        if (!lengths[i]) { err = GetLastError(); goto done; }
++        total += lengths[i];
++    }
++    *ret_size = total;
++    if (size < total) { err = ERROR_INSUFFICIENT_BUFFER; goto done; }
++    config->dwServiceType = wide->dwServiceType;
++    config->dwStartType = wide->dwStartType;
++    config->dwErrorControl = wide->dwErrorControl;
++    config->dwTagId = wide->dwTagId;
++    dest[0] = &config->lpBinaryPathName;
++    dest[1] = &config->lpLoadOrderGroup;
++    dest[2] = &config->lpDependencies;
++    dest[3] = &config->lpServiceStartName;
++    dest[4] = &config->lpDisplayName;
+     p = (char *)(config + 1);
+-    n = size - sizeof(*config);
+-    ret = FALSE;
+-
+-#define MAP_STR(str) \
+-    do { \
+-        if (configW->str) \
+-        { \
+-            DWORD sz = WideCharToMultiByte( CP_ACP, 0, configW->str, -1, p, n, NULL, NULL ); \
+-            if (!sz) goto done; \
+-            config->str = p; \
+-            p += sz; \
+-            n -= sz; \
+-        } \
+-    } while (0)
+-
+-    MAP_STR( lpBinaryPathName );
+-    MAP_STR( lpLoadOrderGroup );
+-    MAP_STR( lpDependencies );
+-    MAP_STR( lpServiceStartName );
+-    MAP_STR( lpDisplayName );
+-#undef MAP_STR
+-
+-    *ret_size = p - (char *)config;
+-    ret = TRUE;
+-
++    for (i = 0; i < ARRAY_SIZE(strings); i++)
++    {
++        if (!WideCharToMultiByte(CP_ACP, 0, strings[i], counts[i], p, lengths[i], NULL, NULL))
++        { err = GetLastError(); break; }
++        *dest[i] = p;
++        p += lengths[i];
++    }
+ done:
+-    free( buffer );
+-    return ret;
++    free(wide);
++    return set_error(err);
+ }
+ 
+ static DWORD move_string_to_buffer(BYTE **buf, WCHAR **string_ptr)
+@@ -750,7 +752,18 @@
+     bufpos = ((BYTE *)ret_config) + sizeof(QUERY_SERVICE_CONFIGW);
+     move_string_to_buffer( &bufpos, &ret_config->lpBinaryPathName );
+     move_string_to_buffer( &bufpos, &ret_config->lpLoadOrderGroup );
+-    move_string_to_buffer( &bufpos, &ret_config->lpDependencies );
++    {
++        DWORD bytes = move_string_to_buffer(&bufpos, &ret_config->lpDependencies);
++        WCHAR *p = ret_config->lpDependencies, *end = p + bytes / sizeof(WCHAR);
++        while (*p)
++        {
++            DWORD len = *p;
++            if (len >= end - p - 1) return set_error(ERROR_INVALID_DATA);
++            memmove(p, p + 1, len * sizeof(WCHAR));
++            p[len] = 0;
++            p += len + 1;
++        }
++    }
+     move_string_to_buffer( &bufpos, &ret_config->lpServiceStartName );
+     move_string_to_buffer( &bufpos, &ret_config->lpDisplayName );
+ 
+@@ -763,6 +776,71 @@
+     return TRUE;
+ }
+ 
++/* 微软 QueryServiceConfig2A/W：调用方的缓冲区包含结构、动作和字符串。
++ * RPC 两头的指针宽度可能不同，先验偏移再按调用方位数摆放。 */
++static DWORD unpack_recovery(const struct recovery *r, DWORD bytes, BOOL ansi,
++                             BYTE *buffer, DWORD size, DWORD *needed)
++{
++    SERVICE_FAILURE_ACTIONSW *w = (SERVICE_FAILURE_ACTIONSW *)buffer;
++    SERVICE_FAILURE_ACTIONSA *a = (SERVICE_FAILURE_ACTIONSA *)buffer;
++    DWORD m, c, len;
++    BYTE *p;
++    if (!recovery_valid(r, bytes)) return ERROR_INVALID_DATA;
++    m = r->message;
++    c = r->command;
++    if (ansi)
++    {
++        if (m && !(m = WideCharToMultiByte(CP_ACP, 0, recovery_message(r), -1, NULL, 0, NULL, NULL)))
++            return GetLastError();
++        if (c && !(c = WideCharToMultiByte(CP_ACP, 0, recovery_command(r), -1, NULL, 0, NULL, NULL)))
++            return GetLastError();
++    }
++    len = r->count * sizeof(SC_ACTION);
++    *needed = sizeof(*w) + len + m + c;
++    if (size < *needed) return ERROR_INSUFFICIENT_BUFFER;
++    p = buffer + sizeof(*w);
++    w->dwResetPeriod = r->reset;
++    w->cActions = r->count;
++    w->lpsaActions = len ? (SC_ACTION *)p : NULL;
++    memcpy(p, r->actions, len);
++    p += len;
++    if (ansi)
++    {
++        a->lpRebootMsg = m ? (char *)p : NULL;
++        a->lpCommand = c ? (char *)p + m : NULL;
++        if (m) WideCharToMultiByte(CP_ACP, 0, recovery_message(r), -1, a->lpRebootMsg, m, NULL, NULL);
++        if (c) WideCharToMultiByte(CP_ACP, 0, recovery_command(r), -1, a->lpCommand, c, NULL, NULL);
++    }
++    else
++    {
++        w->lpRebootMsg = m ? (WCHAR *)p : NULL;
++        w->lpCommand = c ? (WCHAR *)(p + m) : NULL;
++        if (m) memcpy(p, recovery_message(r), m);
++        if (c) memcpy(p + m, recovery_command(r), c);
++    }
++    return ERROR_SUCCESS;
++}
++
++static BOOL query_recovery(SC_HANDLE service, BYTE *buffer, DWORD size, DWORD *needed, BOOL ansi)
++{
++    DWORD err, bytes;
++    struct recovery *r;
++    if (!needed || (!buffer && size)) return set_error(ERROR_INVALID_ADDRESS);
++    if (!(r = malloc(RECOVERY_LIMIT))) return set_error(ERROR_OUTOFMEMORY);
++    __TRY
++    {
++        err = svcctl_QueryServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS, (BYTE *)r, RECOVERY_LIMIT, &bytes);
++    }
++    __EXCEPT(rpc_filter)
++    {
++        err = map_exception_code(GetExceptionCode());
++    }
++    __ENDTRY
++    if (!err) err = unpack_recovery(r, bytes, ansi, buffer, size, needed);
++    free(r);
++    return set_error(err);
++}
++
+ /******************************************************************************
+  *     QueryServiceConfig2A   (sechost.@)
+  */
+@@ -773,8 +851,8 @@
+ 
+     TRACE( "%p %lu %p %lu %p\n", service, level, buffer, size, ret_size );
+ 
+-    if (buffer && size)
+-        bufferW = malloc( size );
++    if (level == SERVICE_CONFIG_FAILURE_ACTIONS) return query_recovery(service, buffer, size, ret_size, TRUE);
++    if (buffer && size && !(bufferW = malloc(size))) return set_error(ERROR_OUTOFMEMORY);
+ 
+     if (!QueryServiceConfig2W( service, level, bufferW, size, ret_size ))
+     {
+@@ -798,6 +876,7 @@
+             }
+             break;
+         case SERVICE_CONFIG_PRESHUTDOWN_INFO:
++        case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
+         case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+             if (buffer && bufferW && *ret_size <= size)
+                 memcpy(buffer, bufferW, *ret_size);
+@@ -823,6 +902,7 @@
+ 
+     TRACE( "%p %lu %p %lu %p\n", service, level, buffer, size, ret_size );
+ 
++    if (level == SERVICE_CONFIG_FAILURE_ACTIONS) return query_recovery(service, buffer, size, ret_size, FALSE);
+     if (!buffer && size)
+     {
+         SetLastError(ERROR_INVALID_ADDRESS);
+@@ -840,6 +920,7 @@
+         break;
+ 
+     case SERVICE_CONFIG_PRESHUTDOWN_INFO:
++    case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
+     case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+         bufptr = buffer;
+         break;
+@@ -906,6 +987,7 @@
+         break;
+     }
+     case SERVICE_CONFIG_PRESHUTDOWN_INFO:
++    case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
+     case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+         return set_error( err );
+ 
+@@ -1110,6 +1192,8 @@
+     TRACE( "%p %d %p %ld %p\n", service, level, buffer, size, ret_size );
+ 
+     if (level != SC_STATUS_PROCESS_INFO) return set_error( ERROR_INVALID_LEVEL );
++    /* QueryServiceStatusEx：短缓冲通过 pcbBytesNeeded 返回固定结构的大小。 */
++    if (!ret_size || (!buffer && size >= sizeof(SERVICE_STATUS_PROCESS))) return set_error(ERROR_INVALID_ADDRESS);
+ 
+     if (size < sizeof(SERVICE_STATUS_PROCESS))
+     {

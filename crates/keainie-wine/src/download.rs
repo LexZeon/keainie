@@ -7,7 +7,7 @@
 //! 等锁一律隔一会儿试一回，不睡在锁上：睡在锁上的进程给 Ctrl-Z 停住，照样会拿到锁，别人就一直等它。
 
 use std::fs::{File, TryLockError};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -44,14 +44,61 @@ fn free(file: &File, w: &Words) -> Result<bool> {
     }
 }
 
-/// 一件事里要等好几回的，只说一声
-pub(crate) fn once(waits: &dyn Fn()) -> impl Fn() + '_ {
-    let said = std::cell::Cell::new(false);
-    move || {
-        if !said.replace(true) {
-            waits();
+/// 一次安装只提醒一次。--json 不输出进度，--events 可以收逐行的提示（ADR 0079）。
+pub(crate) struct Wait<'a> {
+    notice: &'a dyn Fn(),
+    said: std::cell::Cell<bool>,
+    quiet: bool,
+}
+
+impl<'a> Wait<'a> {
+    pub(crate) fn new(quiet: bool, notice: &'a dyn Fn()) -> Self {
+        Self { notice, said: std::cell::Cell::new(false), quiet }
+    }
+
+    pub(crate) fn say(&self) {
+        if !self.said.replace(true) {
+            (self.notice)();
         }
     }
+}
+
+/// B142⑳。按 Rust 标准库 File::metadata、Metadata::len 取刚试锁的那一份的字节数，
+/// 不按名字另开（.part 可能已改名）。只说下载量，验包和安装仍由原来的步骤判定。
+#[derive(Default)]
+struct Progress {
+    last: Option<(Instant, u8)>,
+}
+
+impl Progress {
+    fn update(&mut self, now: Instant, bytes: u64, total: u64) -> Option<u8> {
+        if total == 0 || bytes > total {
+            return None;
+        }
+        let percent = (u128::from(bytes) * 100 / u128::from(total)) as u8;
+        // 弃掉坏的半截会退回零。只要和上一条不同就可以说，最多每秒一条。
+        if self.last.is_some_and(|(at, old)| old == percent || now.duration_since(at) < Duration::from_secs(1)) {
+            return None;
+        }
+        self.last = Some((now, percent));
+        Some(percent)
+    }
+
+    fn report(&mut self, file: &File, pin: &Pin, w: &Words) {
+        let Ok(info) = file.metadata() else { return };
+        if !info.is_file() {
+            return;
+        }
+        if let Some(percent) = self.update(Instant::now(), info.len(), pin.size_bytes) {
+            // 和 curl 的进度一样走标准错误。读不到长度或进度窗口已关，都不影响等包。
+            let _ = writeln!(std::io::stderr(), "{}", fill(&w.download_progress, &[pin.id, &percent.to_string()]));
+        }
+    }
+}
+
+enum Claim {
+    Busy(File),
+    Held(Package),
 }
 
 /// 缓存里的一份包。拿着它的时候，别的进程不接着下、不拿去装，也不清它
@@ -75,11 +122,11 @@ pub(crate) fn turn<T>(
     home: &Home,
     pin: &Pin,
     there: impl Fn() -> Result<Option<T>>,
-    waits: &dyn Fn(),
+    wait: &Wait<'_>,
     w: &Words,
 ) -> Result<Turn<T>> {
     let archive = cache_path(home, pin, w)?;
-    let waits = once(waits);
+    let mut progress = Progress::default();
     loop {
         std::fs::create_dir_all(home.cache())?;
         let held = Package::take(&archive, w)?;
@@ -88,12 +135,15 @@ pub(crate) fn turn<T>(
             return Ok(Turn::There(there));
         }
         match held {
-            Some(p) if !p.is_whole() || verify(&p.path, pin, w).is_ok() => return Ok(Turn::Ours(p)),
+            Claim::Held(p) if !p.is_whole() || verify(&p.path, pin, w).is_ok() => return Ok(Turn::Ours(p)),
             // 坏的整份不留，从头下
-            Some(p) => std::fs::remove_file(&p.path)
-                .with_context(|| fill(&w.cleanup_failed, &[&p.path.display().to_string()]))?,
-            None => {
-                waits();
+            Claim::Held(p) => p.remove().with_context(|| fill(&w.cleanup_failed, &[&p.path.display().to_string()]))?,
+            Claim::Busy(file) => {
+                wait.say();
+                if !wait.quiet {
+                    progress.report(&file, pin, w);
+                }
+                drop(file);
                 std::thread::sleep(AGAIN);
             }
         }
@@ -117,7 +167,44 @@ fn part_of(archive: &Path) -> PathBuf {
 fn is_at(file: &File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     let same = |a: &std::fs::Metadata, b: &std::fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
-    matches!((file.metadata(), path.symlink_metadata()), (Ok(a), Ok(b)) if same(&a, &b))
+    matches!((file.metadata(), path.symlink_metadata()), (Ok(a), Ok(b)) if same(&a, &b) && b.is_file() && b.nlink() == 1)
+}
+
+// Apple lstat(2)、open(2)、ftruncate(2)。缓存包只有一个名字，不能向链接的另一头续写。
+// 先排除管道和链接，打开后还要核对，改名换过的不能拿来接着下。
+fn open_cache(path: &Path, append: bool) -> std::io::Result<File> {
+    use std::os::unix::fs::MetadataExt;
+    let info = path.symlink_metadata()?;
+    if info.nlink() == 0 {
+        return Err(ErrorKind::NotFound.into());
+    }
+    if !info.is_file() || info.nlink() != 1 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let file = File::options().read(true).append(append).open(path)?;
+    if !is_at(&file, path) {
+        return Err(ErrorKind::NotFound.into());
+    }
+    Ok(file)
+}
+
+// Apple renamex_np(2)、<stdio.h> 的 RENAME_EXCL。半包锁挡不住别人另建同名整包。
+// 目标已在或文件系统不支持独占换名时保留半包，下次还能接着验。
+fn publish(part: &Path, archive: &Path) -> std::io::Result<()> {
+    use std::ffi::{c_char, c_int, c_uint, CString};
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+    }
+    const RENAME_EXCL: c_uint = 4;
+    let from = CString::new(part.as_os_str().as_bytes())?;
+    let to = CString::new(archive.as_os_str().as_bytes())?;
+    // 安全：两个路径都是以零结尾的字节串，调用期间都在。
+    if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 fn size_of(path: &Path) -> u64 {
@@ -125,26 +212,34 @@ fn size_of(path: &Path) -> u64 {
 }
 
 impl Package {
-    /// 没人拿着就拿过来：先找整份的，再找半截，都没有就新开一个空的。有人拿着答 None
-    fn take(archive: &Path, w: &Words) -> Result<Option<Self>> {
+    /// 没人拿着就拿过来：先找整份的，再找半截，都没有就新开一个空的。有人拿着就留给进度显示用
+    fn take(archive: &Path, w: &Words) -> Result<Claim> {
         let part = part_of(archive);
         loop {
-            let (file, path) = match File::open(archive) {
+            let (file, path) = match open_cache(archive, false) {
                 Ok(file) => (file, archive),
                 Err(e) if e.kind() == ErrorKind::NotFound => {
-                    let file = File::options().read(true).append(true).create(true).open(&part);
+                    let file = match open_cache(&part, true) {
+                        Err(e) if e.kind() == ErrorKind::NotFound => {
+                            match File::options().read(true).append(true).create_new(true).open(&part) {
+                                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                                other => other,
+                            }
+                        }
+                        other => other,
+                    };
                     (file.with_context(|| fill(&w.write_failed, &[&part.display().to_string()]))?, &*part)
                 }
                 Err(e) => return Err(e).with_context(|| fill(&w.read_failed, &[&archive.display().to_string()])),
             };
             if !free(&file, w)? {
-                return Ok(None);
+                return Ok(Claim::Busy(file));
             }
             let held = Self { file, path: path.into(), archive: archive.into() };
             // 打开和拿到锁之间，名字可能换了主：别人下好改了名、装完删了、清掉了。先看整份的在不在，再看这个名字还是不是这个文件：
             // 半截只有拿着它的人才改得成整份，两样都对，往后就没人动得了
             if (held.is_whole() || !archive.exists()) && is_at(&held.file, &held.path) {
-                return Ok(Some(held));
+                return Ok(Claim::Held(held));
             }
         }
     }
@@ -173,9 +268,22 @@ impl Package {
         Ok(())
     }
 
+    // Apple stat(2)、unlink(2)。包锁跟着文件走，清空、改名、收尾前重新核对名字。
+    fn check(&self) -> std::io::Result<()> {
+        if !is_at(&self.file, &self.path) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+
+    fn remove(&self) -> std::io::Result<()> {
+        self.check()?;
+        std::fs::remove_file(&self.path)
+    }
+
     /// 用完了，删掉省地方
     pub(crate) fn done(self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = self.remove();
     }
 
     /// 下完、验过、换成正式的名字。没下成的半截留着，下回接着下；`get` 从半截的末尾往后接。
@@ -184,6 +292,7 @@ impl Package {
         if self.is_whole() {
             return Ok(());
         }
+        self.check()?;
         sweep(&self.path);
         if size_of(&self.path) > pin.size_bytes {
             self.empty()?;
@@ -199,19 +308,22 @@ impl Package {
                     return Err(e);
                 }
             }
+            self.check()?;
             let Err(e) = verify(&self.path, pin, w) else { break };
             self.empty()?;
             if !std::mem::take(&mut old) {
-                return Err(e.context(fill(&w.verify_failed, &[])));
+                return Err(e.context(Failure::Verification(fill(&w.verify_failed, &[]))));
             }
         }
-        std::fs::rename(&self.path, &self.archive).with_context(|| fill(&w.publish_failed, &[]))?;
+        self.check()?;
+        publish(&self.path, &self.archive).with_context(|| fill(&w.publish_failed, &[]))?;
         self.path = self.archive.clone();
         Ok(())
     }
 
     /// 清空，不删：锁在这个文件身上，换一个文件别人就插得进来
     fn empty(&self) -> Result<()> {
+        self.check()?;
         Ok(self.file.set_len(0)?)
     }
 }
@@ -227,6 +339,21 @@ impl Drop for Package {
 
 fn is_full(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded)
+}
+
+/// ADR 0395：和写盘、验包失败分开，让上层给出重连提示。原来的下载地址和进度仍留在本机。
+#[derive(Debug)]
+pub enum Failure {
+    Interrupted(String),
+    Verification(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Interrupted(s) | Self::Verification(s) => f.write_str(s),
+        }
+    }
 }
 
 /// 用 curl 接着 `part` 的末尾下。停住一分钟的（每秒不到 1 KB）当断了：对面不再送、连接也不断的，curl 自己会一直等下去，
@@ -254,7 +381,7 @@ pub(crate) fn download(part: &Path, pin: &Pin, quiet: bool, w: &Words) -> Result
                 curl.stderr(Stdio::null());
             }
             let began = Instant::now();
-            let mut file = File::options().append(true).open(part)?;
+            let mut file = open_cache(part, true)?;
             let mut curl = curl.spawn().with_context(|| fill(&w.run_failed, &["curl"]))?;
             let copied = curl.stdout.take().map_or(Ok(0), |mut from| std::io::copy(&mut from, &mut file));
             if copied.is_err() {
@@ -267,10 +394,10 @@ pub(crate) fn download(part: &Path, pin: &Pin, quiet: bool, w: &Words) -> Result
     )?;
     if !status.success() {
         let (kept, code) = (size_of(part) >> 20, code(&status));
-        bail!(match kept {
+        bail!(Failure::Interrupted(match kept {
             0 => fill(&w.download_failed, &[pin.url, &code]),
             _ => fill(&w.download_cut, &[pin.url, &code, &kept.to_string()]),
-        });
+        }));
     }
     Ok(())
 }
@@ -314,7 +441,7 @@ fn go_on(
             return Ok(status);
         }
         if status.code() == Some(NO_RANGE) {
-            File::options().write(true).open(part)?.set_len(0)?;
+            open_cache(part, true)?.set_len(0)?;
             // 清掉的是上回的半截，不拿它当这一趟的尺子
             if !moved {
                 most = 0;
@@ -434,7 +561,7 @@ mod tests {
     use crate::install::{install_from, install_lock, sha256_file, Outcome};
     use keainie_core::runtime::MANIFEST_FILE;
     use std::collections::{HashMap, HashSet};
-    use std::io::{Read as _, Write as _};
+    use std::io::Read as _;
     use std::net::{TcpListener, TcpStream};
     use std::process::Child;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -460,6 +587,156 @@ mod tests {
         let home = Home::at(&root);
         home.ensure().unwrap();
         Temporary(home)
+    }
+
+    // Apple link(2)、ftruncate(2)、unlink(2)。同一个文件的另一个名字也会跟着变短。
+    #[test]
+    fn review_package_names() -> Result<()> {
+        let home = home("package-names");
+        let archive = home.cache().join("p");
+        let part = part_of(&archive);
+        let saved = home.root().join("原件");
+        std::fs::write(&saved, b"keep")?;
+        std::fs::hard_link(&saved, &part)?;
+        let w = Words::default();
+        if let Ok(Claim::Held(p)) = Package::take(&archive, &w) {
+            let _ = p.empty();
+        }
+        let original = std::fs::read(&saved)? == b"keep";
+        if part.try_exists()? {
+            std::fs::remove_file(&part)?;
+        }
+        std::fs::write(&archive, b"package")?;
+        let Claim::Held(p) = Package::take(&archive, &w)? else { bail!("不该有人拿着") };
+        std::fs::rename(&archive, home.cache().join("other"))?;
+        std::fs::write(&archive, b"new")?;
+        p.done();
+        let replacement = std::fs::read(&archive).is_ok_and(|b| b == b"new");
+        assert_eq!([original, replacement], [true; 2]);
+        std::fs::remove_file(&archive)?;
+        std::os::unix::fs::symlink(&saved, &part)?;
+        let locked = File::open(&saved)?;
+        locked.lock()?;
+        assert!(Package::take(&archive, &w).is_err());
+        std::fs::remove_file(&part)?;
+        let Claim::Held(p) = Package::take(&archive, &w)? else { bail!("不该有人拿着") };
+        std::fs::write(&part, b"keep")?;
+        std::fs::hard_link(&part, home.root().join("别名"))?;
+        assert!(p.empty().is_err());
+        assert_eq!(std::fs::read(&part)?, b"keep");
+        Ok(())
+    }
+
+    // ADR 0395：同一个入口分别模拟断网、写不下和验包不通过。只看本地文件，不启动服务器。
+    #[test]
+    fn recovery_keeps_network_disk_and_verification_distinct() -> Result<()> {
+        let home = home("recovery");
+        let path = home.cache().join("p");
+        let w = Words::default();
+        let Claim::Held(mut package) = Package::take(&path, &w)? else { bail!("不该有人拿着") };
+        let pin = Pin { id: "p", version: "1", url: "p", sha256: "0", size_bytes: 10, note: "", deps_from: None };
+        let cut = package
+            .fetch(
+                &pin,
+                &|part, _| {
+                    std::fs::write(part, b"half")?;
+                    bail!(Failure::Interrupted("offline".into()))
+                },
+                &w,
+            )
+            .unwrap_err();
+        assert!(matches!(cut.downcast_ref::<Failure>(), Some(Failure::Interrupted(_))));
+        assert_eq!(size_of(&part_of(&path)), 4);
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let full = package
+                .fetch(
+                    &pin,
+                    &|part, _| {
+                        std::fs::write(part, b"abc")?;
+                        Err(std::io::Error::from(kind)).context("write")
+                    },
+                    &w,
+                )
+                .unwrap_err();
+            assert_eq!(full.downcast_ref::<std::io::Error>().map(|e| e.kind()), Some(kind));
+            assert_eq!(size_of(&part_of(&path)), 0);
+        }
+        let bad = package.fetch(&pin, &|part, _| Ok(std::fs::write(part, b"cut")?), &w).unwrap_err();
+        assert!(matches!(bad.downcast_ref::<Failure>(), Some(Failure::Verification(_))));
+        assert!(!path.exists());
+        assert_eq!(size_of(&part_of(&path)), 0);
+        Ok(())
+    }
+
+    // Apple renamex_np(2)。先拿半包锁，等下载结束前在整包的名字上放入另一份原件。
+    #[test]
+    fn review_package_publish() -> Result<()> {
+        let home = home("late-package");
+        let archive = home.cache().join("p");
+        let part = part_of(&archive);
+        let w = Words::default();
+        let Claim::Held(mut package) = Package::take(&archive, &w)? else { bail!("不该有人拿着") };
+        let pin = Pin {
+            id: "p",
+            version: "1",
+            url: "p",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            size_bytes: 3,
+            note: "",
+            deps_from: None,
+        };
+        let result = package.fetch(
+            &pin,
+            &|path, _| {
+                std::fs::write(path, b"abc")?;
+                std::fs::write(&archive, b"keep")?;
+                Ok(())
+            },
+            &w,
+        );
+        assert_eq!(std::fs::read(&archive)?, b"keep");
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&part)?, b"abc");
+        std::fs::remove_file(&archive)?;
+        package.fetch(&pin, &|_, _| bail!("整包已到齐"), &w)?;
+        assert_eq!(std::fs::read(&archive)?, b"abc");
+        assert!(!part.try_exists()?);
+        package.done();
+        Ok(())
+    }
+
+    #[test]
+    fn progress_follows_the_latest_size_even_after_a_restart() {
+        let mut progress = Progress::default();
+        let start = Instant::now();
+        let mut sample = |ms, size, total| progress.update(start + Duration::from_millis(ms), size, total);
+        assert_eq!(sample(0, 0, 0), None);
+        assert_eq!(sample(0, 11, 10), None);
+        assert_eq!(sample(0, 1, 3), Some(33));
+        assert_eq!(sample(999, 2, 3), None);
+        assert_eq!(sample(1000, 2, 3), Some(66));
+        assert_eq!(sample(2000, 669, 1000), None);
+        assert_eq!(sample(2001, 0, 1000), Some(0));
+        assert_eq!(sample(3001, u64::MAX - 1, u64::MAX), Some(99));
+        assert_eq!(sample(4001, u64::MAX, u64::MAX), Some(100));
+        assert_eq!(sample(5001, 3, 3), None);
+    }
+
+    #[test]
+    fn progress_keeps_the_file_that_was_busy() -> Result<()> {
+        let home = home("progress");
+        let archive = home.cache().join("p");
+        let part = part_of(&archive);
+        let held = File::create(&part)?;
+        held.lock()?;
+        held.set_len(25)?;
+        let Claim::Busy(file) = Package::take(&archive, &Words::default())? else { bail!("不该拿到锁") };
+        std::fs::rename(&part, &archive)?;
+        std::fs::write(&part, b"new")?;
+        held.set_len(100)?;
+        assert_eq!(file.metadata()?.len(), 100);
+        assert_eq!(size_of(&part), 3);
+        Ok(())
     }
 
     /// 压不小的字节，同一个种子每回一样
@@ -654,7 +931,7 @@ mod tests {
 
     fn runtime(home: &Home, pin: &Pin, waits: &dyn Fn()) -> Result<Outcome> {
         let w = Words::default();
-        install_from(home, pin, &|part, pin| download(part, pin, true, &w), waits, &w)
+        install_from(home, pin, &|part, pin| download(part, pin, true, &w), Wait::new(true, waits), &w)
     }
 
     fn component(home: &Home, pin: &Pin) -> Result<Outcome> {
@@ -668,7 +945,15 @@ mod tests {
 
     fn add(home: &Home, all: &[Addon], sub: Option<&str>) -> Result<Vec<&'static str>> {
         let w = Words::default();
-        crate::addons::add_from(all, home, "own", sub, &|part, pin| download(part, pin, true, &w), &|| (), &w)
+        crate::addons::add_from(
+            all,
+            home,
+            "own",
+            sub,
+            &|part, pin| download(part, pin, true, &w),
+            Wait::new(true, &|| ()),
+            &w,
+        )
     }
 
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -776,7 +1061,7 @@ mod tests {
                 s.spawn(move || {
                     let mut random = Random(seed * 99);
                     for _ in 0..4000 {
-                        let Some(package) = Package::take(archive, w).unwrap() else { continue };
+                        let Claim::Held(package) = Package::take(archive, w).unwrap() else { continue };
                         assert!(!held.swap(true, SeqCst), "两个人拿着同一份");
                         assert!(is_at(&package.file, &package.path) && (package.is_whole() || !archive.exists()));
                         taken.fetch_add(1, SeqCst);
@@ -1020,7 +1305,7 @@ mod tests {
                     None => anyhow::anyhow!(code),
                 })
             };
-            let error = install_from(&home, &pin, &get, &|| (), &w).unwrap_err();
+            let error = install_from(&home, &pin, &get, Wait::new(true, &|| ()), &w).unwrap_err();
             assert_eq!(error.to_string(), code);
         };
         half("disk", Some(ErrorKind::StorageFull));
@@ -1087,31 +1372,32 @@ mod tests {
             crate::install::remove(&home, dep.id, true)?;
             download(part, one, true, &w)
         };
-        assert_eq!(install_from(&home, &pin, &get, &|| (), &w).unwrap_err().to_string(), "没有网");
+        assert_eq!(install_from(&home, &pin, &get, Wait::new(true, &|| ()), &w).unwrap_err().to_string(), "没有网");
         assert_eq!(*asked.lock().unwrap(), ["a", dep.id]);
         assert!(!home.runtimes().join("a").exists());
         // 主包下好了，留着；依赖回来以后不用再下
         assert_eq!(cached(&home), ["a.tar.xz"]);
         put();
-        install_from(&home, &pin, &|_, _| panic!("下过了"), &|| (), &w).unwrap();
+        install_from(&home, &pin, &|_, _| bail!("下过了"), Wait::new(true, &|| ()), &w).unwrap();
         assert_eq!(std::fs::read(home.runtimes().join("a/top/lib/libz.dylib")).unwrap(), b"z");
     }
 
     /// 我们给强行结束了、解包的程序还在往预备文件夹里写：这一份等它走了才算放开，后来的不会和它写到一起
     #[test]
-    fn a_helper_that_outlives_us_keeps_the_package() {
+    fn a_helper_that_outlives_us_keeps_the_package() -> Result<()> {
         let home = home("helper");
         let (archive, w) = (home.cache().join("x.pkg"), Words::default());
-        let package = Package::take(&archive, &w).unwrap().unwrap();
+        let Claim::Held(package) = Package::take(&archive, &w)? else { bail!("新包不该有人拿着") };
         std::fs::write(&package.path, b"half").unwrap();
         let helper = Command::new("/bin/cat").stdin(Stdio::piped()).stdout(package.hold().unwrap()).spawn().unwrap();
         let mut helper = Running(helper);
         drop(package);
         std::thread::sleep(Duration::from_millis(300));
-        assert!(Package::take(&archive, &w).unwrap().is_none());
+        assert!(matches!(Package::take(&archive, &w).unwrap(), Claim::Busy(_)));
         drop(helper.stdin.take());
         helper.wait().unwrap();
-        until("它走了就放开", || Package::take(&archive, &w).unwrap().is_some());
+        until("它走了就放开", || matches!(Package::take(&archive, &w).unwrap(), Claim::Held(_)));
+        Ok(())
     }
 
     /// 等着锁的进程给停住（Ctrl-Z）：锁放开时它不能在停着的时候拿到，别人还装得了

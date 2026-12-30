@@ -1,0 +1,74 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 AssocGetPerceivedType、Perceived Types，题 stubassoc.c（B209）。
+
+--- a/dlls/shlwapi/assoc.c
++++ b/dlls/shlwapi/assoc.c
+@@ -121,19 +121,59 @@
+  *  lppszType is optional and it can be NULL.
+- *  if lpType or lpFlag are NULL, the function will crash.
+  *  if lpszExt is NULL, an error is returned.
+  *
+- * BUGS
+- *   Unimplemented.
+  */
+ HRESULT WINAPI AssocGetPerceivedType(LPCWSTR lpszExt, PERCEIVED *lpType,
+                                      INT *lpFlag, LPWSTR *lppszType)
+ {
+-  FIXME("(%s, %p, %p, %p) not supported\n", debugstr_w(lpszExt), lpType, lpFlag, lppszType);
+-
+-  if (lpszExt == NULL)
+-    return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+-
+-  return E_NOTIMPL;
++    /* 微软 Perceived Types 点名的四种图片，GDI+ 的 Using Image Encoders
++     * and Decoders 也列出这四种。其他内置扩展名和标志组合留给真机题。 */
++    static const WCHAR *const names[] =
++    {
++        L"folder", NULL, L"text", L"image", L"audio", L"video", L"compressed", L"document",
++        L"system", L"application", L"gamemedia", L"contacts"
++    };
++    DWORD size = 0;
++    WCHAR *value;
++    LONG status;
++    UINT i;
++
++    if (lppszType) *lppszType = NULL;
++    if (!lpType || !lpFlag) return E_INVALIDARG;
++    *lpType = PERCEIVED_TYPE_UNSPECIFIED;
++    *lpFlag = PERCEIVEDFLAG_UNDEFINED;
++    if (!lpszExt || *lpszExt != '.' || wcschr(lpszExt, '\\')) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
++
++    if (!wcsicmp(lpszExt, L".bmp") || !wcsicmp(lpszExt, L".png") ||
++        !wcsicmp(lpszExt, L".jpg") || !wcsicmp(lpszExt, L".gif"))
++    {
++        *lpType = PERCEIVED_TYPE_IMAGE;
++        *lpFlag = PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS;
++        return lppszType ? SHStrDupW(L"image", lppszType) : S_OK;
++    }
++
++    /* 微软 AssocGetPerceivedType、PERCEIVED。注册表没有关联时是 UNSPECIFIED，
++     * 有关联但名字不在标准类型里时是 CUSTOM。调用方用 CoTaskMemFree 释放。 */
++    status = RegGetValueW(HKEY_CLASSES_ROOT, lpszExt, L"PerceivedType", RRF_RT_REG_SZ, NULL, NULL, &size);
++    if (status) return HRESULT_FROM_WIN32(status);
++    if (size < sizeof(WCHAR) || size % sizeof(WCHAR)) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
++    if (!(value = CoTaskMemAlloc(size))) return E_OUTOFMEMORY;
++    status = RegGetValueW(HKEY_CLASSES_ROOT, lpszExt, L"PerceivedType", RRF_RT_REG_SZ, NULL, value, &size);
++    if (status || size < sizeof(WCHAR) || size % sizeof(WCHAR) || value[size / sizeof(WCHAR) - 1])
++    {
++        CoTaskMemFree(value);
++        return HRESULT_FROM_WIN32(status ? status : ERROR_INVALID_DATA);
++    }
++    *lpFlag = PERCEIVEDFLAG_SOFTCODED;
++    *lpType = PERCEIVED_TYPE_CUSTOM;
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++    {
++        if (!names[i] || wcsicmp(names[i], value)) continue;
++        *lpType = PERCEIVED_TYPE_FOLDER + (int)i;
++        break;
++    }
++    if (lppszType) *lppszType = value;
++    else CoTaskMemFree(value);
++    return S_OK;
+ }
+ 
+ /*************************************************************************

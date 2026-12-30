@@ -48,12 +48,13 @@ pub(crate) fn wake(folder: &Path, ntdll: &Path, there: &dyn Fn() -> bool) -> boo
         }
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(crate::shells::original()?);
-        command.arg(FLAG).arg(ntdll).process_group(0);
+        command.arg(FLAG).arg(ntdll).process_group(0).env_remove(crate::configured::CONFIGURED);
         // 键鼠脚本、截图台子是给开着窗口的程序的
         for name in ["KEAINIE_BASE_STAGE", "KEAINIE_BASE_FAKE_INPUT", "KEAINIE_BASE_FAKE_INPUT_CHILD"] {
             command.env_remove(name);
         }
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn()
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+        crate::child::spawn(command, Vec::new())
     })
 }
 
@@ -89,11 +90,11 @@ fn wake_with(
     match start() {
         Ok(true) => true,
         Ok(false) => {
-            eprintln!("底座：服务管理器没开起来，它说的话在 {}", folder.join("services.err").display());
+            diagnostic!("底座：服务管理器没开起来，它说的话在 {}", folder.join("services.err").display());
             false
         }
         Err(error) => {
-            eprintln!("底座：开不了服务管理器：{error}");
+            diagnostic!("底座：开不了服务管理器：{error}");
             false
         }
     }

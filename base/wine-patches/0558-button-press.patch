@@ -1,0 +1,312 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：按钮回调后核对窗口、捕获和禁用状态
+
+微软 BN_CLICKED、WM_CAPTURECHANGED、WM_NCDESTROY 和真机 Events/button。
+按下、弹起、换勾和释放捕获都可能回到程序。按钮被销毁后停止，
+别放掉别的窗口刚拿到的捕获。到发命令时再查按钮是否启用。
+见 tools/nt-answers/buttonpress.c 和 events.c。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -54,6 +54,7 @@
+ /* undocumented flags */
+ #define BUTTON_NSTATES         0x0F
+ #define BUTTON_BTNPRESSED      0x40
++#define BUTTON_DESTROYING      0x10000 /* 仅底座内部用，BM_GETSTATE 不带出 */
+ #define BUTTON_UNKNOWN2        0x20
+ #define BUTTON_UNKNOWN3        0x10
+ 
+@@ -240,6 +241,7 @@
+ 	if (wParam == VK_SPACE)
+ 	{
+ 	    SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
++            if (!IsWindow( hWnd )) break;
+             set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_BTNPRESSED );
+             NtUserSetCapture( hWnd );
+ 	}
+@@ -257,8 +259,10 @@
+         /* fall through */
+     case WM_LBUTTONDOWN:
+         NtUserSetCapture( hWnd );
++        if (!IsWindow( hWnd )) break;
+         set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_BTNPRESSED );
+         NtUserSetFocus( hWnd );
++        if (!IsWindow( hWnd )) break;
+         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+         break;
+ 
+@@ -273,10 +277,11 @@
+         set_button_state( hWnd, state );
+         if (!(state & BST_PUSHED))
+         {
+-            NtUserReleaseCapture();
++            if (GetCapture() == hWnd) NtUserReleaseCapture();
+             break;
+         }
+         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
++        if (!IsWindow( hWnd )) break;
+         GetClientRect( hWnd, &rect );
+ 	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+         {
+@@ -294,13 +299,15 @@
+                                 (state & BST_INDETERMINATE) ? 0 : ((state & 3) + 1), 0 );
+                 break;
+             }
++            /* 微软 WM_CAPTURECHANGED、ReleaseCapture：换勾时程序可能已把
++             * 鼠标交给另一扇窗。释放也会回调，BN_CLICKED 前再查是否启用。 */
++            if (!IsWindow( hWnd )) break;
++            if (GetCapture() == hWnd) NtUserReleaseCapture();
++            if (IsWindow( hWnd ) && IsWindowEnabled( hWnd ))
++                BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
++        }
++        else if (GetCapture() == hWnd)
+             NtUserReleaseCapture();
+-            BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
+-        }
+-        else
+-        {
+-            NtUserReleaseCapture();
+-        }
+         break;
+ 
+     case WM_CAPTURECHANGED:
+@@ -379,25 +386,46 @@
+         TRACE("WM_SETFOCUS %p\n",hWnd);
+         set_button_state( hWnd, get_button_state(hWnd) | BST_FOCUS );
+         paint_button( hWnd, btn_type, ODA_FOCUS );
++        if (!IsWindow( hWnd )) break;
+         if (style & BS_NOTIFY)
+             BUTTON_NOTIFY_PARENT(hWnd, BN_SETFOCUS);
+ 
++        /* 微软 BN_CLICKED：获焦通知也能禁用或销毁单选按钮。 */
+         if (((btn_type == BS_RADIOBUTTON) || (btn_type == BS_AUTORADIOBUTTON)) &&
++            IsWindow( hWnd ) && IsWindowEnabled( hWnd ) &&
+             !(get_button_state(hWnd) & (BST_CHECKED | BUTTON_BTNPRESSED)))
+         {
+             BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
+         }
+         break;
++
++    /* Window/destroy_detail、clip_child_window_alone_messages：直接销毁
++     * 子窗先收到 0090。只标记可见窗，普通隐藏、换焦都不借用销毁的答卷。 */
++    case 0x0090:
++        if (style & WS_VISIBLE)
++            set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_DESTROYING );
++        return unicode ? DefWindowProcW( hWnd, uMsg, wParam, lParam ) :
++                         DefWindowProcA( hWnd, uMsg, wParam, lParam );
+ 
+     case WM_KILLFOCUS:
+         TRACE("WM_KILLFOCUS %p\n",hWnd);
+         state = get_button_state( hWnd );
+-        set_button_state( hWnd, state & ~BST_FOCUS );
++        set_button_state( hWnd, state & ~(BST_FOCUS | BUTTON_DESTROYING) );
+ 	paint_button( hWnd, btn_type, ODA_FOCUS );
++        if (!IsWindow( hWnd )) break;
++
++        /* 真机 Events/button 的 gone：先隐藏，单独高亮的按钮交出焦点时
++         * 报一次客户区状态变化。实际按住时由 WM_CAPTURECHANGED 处理。 */
++        if ((state & BUTTON_DESTROYING) && !(style & WS_VISIBLE) &&
++            (state & (BST_PUSHED | BUTTON_BTNPRESSED)) == BST_PUSHED)
++        {
++            NtUserNotifyWinEvent( EVENT_OBJECT_STATECHANGE, hWnd, OBJID_CLIENT, 0 );
++            if (!IsWindow( hWnd )) break;
++        }
+ 
+         if ((state & BUTTON_BTNPRESSED) && GetCapture() == hWnd)
+             NtUserReleaseCapture();
+-        if (style & BS_NOTIFY)
++        if ((style & BS_NOTIFY) && IsWindow( hWnd ))
+             BUTTON_NOTIFY_PARENT(hWnd, BN_KILLFOCUS);
+ 
+         NtUserInvalidateRect( hWnd, NULL, FALSE );
+@@ -421,7 +449,7 @@
+ 
+     case BM_CLICK:
+ 	SendMessageW( hWnd, WM_LBUTTONDOWN, 0, 0 );
+-	SendMessageW( hWnd, WM_LBUTTONUP, 0, 0 );
++        if (IsWindow( hWnd )) SendMessageW( hWnd, WM_LBUTTONUP, 0, 0 );
+ 	break;
+ 
+     case BM_SETIMAGE:
+@@ -465,7 +493,7 @@
+         break;
+ 
+     case BM_GETSTATE:
+-        return get_button_state( hWnd );
++        return get_button_state( hWnd ) & ~BUTTON_DESTROYING;
+ 
+     case BM_SETSTATE:
+         state = get_button_state( hWnd );
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -452,6 +452,13 @@
+     }
+ }
+ 
++/* 微软 WM_NCDESTROY：程序在同步消息里可以销毁按钮。原数据已经释放，
++ * 回来先用原句柄查窗口上的指针，不能再从旧指针取句柄。 */
++static BOOL button_alive( HWND hwnd, const BUTTON_INFO *info )
++{
++    return (const BUTTON_INFO *)GetWindowLongPtrW( hwnd, 0 ) == info;
++}
++
+ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+ {
+     BUTTON_INFO *infoPtr = (BUTTON_INFO *)GetWindowLongPtrW(hWnd, 0);
+@@ -599,6 +606,7 @@
+ 	if (wParam == VK_SPACE)
+ 	{
+ 	    SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
++            if (!button_alive( hWnd, infoPtr )) break;
+             infoPtr->state |= BUTTON_BTNPRESSED;
+             SetCapture( hWnd );
+ 	}
+@@ -622,16 +630,18 @@
+     case WM_LBUTTONDOWN:
+         infoPtr->state |= BUTTON_BTNPRESSED;
+         SetFocus( hWnd );
++        if (!button_alive( hWnd, infoPtr )) break;
+ 
+         if ((btn_type == BS_SPLITBUTTON || btn_type == BS_DEFSPLITBUTTON) &&
+             !(infoPtr->split_style & BCSS_NOSPLIT) &&
+             notify_split_button_dropdown(infoPtr, &pt, hWnd))
+         {
+-            infoPtr->state &= ~BUTTON_BTNPRESSED;
++            if (button_alive( hWnd, infoPtr )) infoPtr->state &= ~BUTTON_BTNPRESSED;
+             break;
+         }
+ 
+         SetCapture( hWnd );
++        if (!button_alive( hWnd, infoPtr )) break;
+         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+         break;
+ 
+@@ -642,15 +652,19 @@
+     case WM_LBUTTONUP:
+         state = infoPtr->state;
+         if (state & BST_DROPDOWNPUSHED)
++        {
+             SendMessageW(hWnd, BCM_SETDROPDOWNSTATE, FALSE, 0);
++            if (!button_alive( hWnd, infoPtr )) break;
++        }
+         if (!(state & BUTTON_BTNPRESSED)) break;
+         infoPtr->state &= BUTTON_NSTATES | BST_HOT;
+         if (!(state & BST_PUSHED))
+         {
+-            ReleaseCapture();
++            if (GetCapture() == hWnd) ReleaseCapture();
+             break;
+         }
+         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
++        if (!button_alive( hWnd, infoPtr )) break;
+         GetClientRect( hWnd, &rect );
+ 	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+         {
+@@ -667,13 +681,15 @@
+                     ((infoPtr->state & 3) + 1), 0 );
+                 break;
+             }
++            /* 微软 WM_CAPTURECHANGED、ReleaseCapture：换勾时程序可能已把
++             * 鼠标交给另一扇窗。释放也会回调，BN_CLICKED 前再查是否启用。 */
++            if (!button_alive( hWnd, infoPtr )) break;
++            if (GetCapture() == hWnd) ReleaseCapture();
++            if (button_alive( hWnd, infoPtr ) && IsWindowEnabled( hWnd ))
++                BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
++        }
++        else if (GetCapture() == hWnd)
+             ReleaseCapture();
+-            BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
+-        }
+-        else
+-        {
+-            ReleaseCapture();
+-        }
+         break;
+ 
+     case WM_CAPTURECHANGED:
+@@ -856,14 +872,19 @@
+         infoPtr->state |= BST_FOCUS;
+ 
+         if (btn_type == BS_OWNERDRAW)
++        {
+             paint_button( infoPtr, btn_type, ODA_FOCUS );
++            if (!button_alive( hWnd, infoPtr )) break;
++        }
+         else
+             InvalidateRect(hWnd, NULL, FALSE);
+ 
+         if (style & BS_NOTIFY)
+             BUTTON_NOTIFY_PARENT(hWnd, BN_SETFOCUS);
+ 
++        /* 微软 BN_CLICKED：获焦通知也能禁用或销毁单选按钮。 */
+         if (((btn_type == BS_RADIOBUTTON) || (btn_type == BS_AUTORADIOBUTTON)) &&
++            button_alive( hWnd, infoPtr ) && IsWindowEnabled( hWnd ) &&
+             !(infoPtr->state & (BST_CHECKED | BUTTON_BTNPRESSED)))
+         {
+             BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
+@@ -876,7 +897,7 @@
+ 
+         if ((infoPtr->state & BUTTON_BTNPRESSED) && GetCapture() == hWnd)
+             ReleaseCapture();
+-        if (style & BS_NOTIFY)
++        if ((style & BS_NOTIFY) && button_alive( hWnd, infoPtr ))
+             BUTTON_NOTIFY_PARENT(hWnd, BN_KILLFOCUS);
+ 
+         InvalidateRect( hWnd, NULL, FALSE );
+@@ -912,7 +933,7 @@
+     }
+     case BM_CLICK:
+ 	SendMessageW( hWnd, WM_LBUTTONDOWN, 0, 0 );
+-	SendMessageW( hWnd, WM_LBUTTONUP, 0, 0 );
++        if (button_alive( hWnd, infoPtr )) SendMessageW( hWnd, WM_LBUTTONUP, 0, 0 );
+ 	break;
+ 
+     case BM_SETIMAGE:
+@@ -999,15 +1020,18 @@
+         {
+             style = wParam ? style | WS_TABSTOP : style & ~WS_TABSTOP;
+             SetWindowLongW( hWnd, GWL_STYLE, style );
++            if (!button_alive( hWnd, infoPtr )) break;
+         }
+         if ((infoPtr->state & 3) != wParam)
+         {
+             infoPtr->state = (infoPtr->state & ~3) | wParam;
+             InvalidateRect( hWnd, NULL, FALSE );
+             NotifyWinEvent( UIA_ToggleToggleStatePropertyId, hWnd, OBJID_CLIENT, 0 );
++            if (!button_alive( hWnd, infoPtr )) break;
+             NotifyWinEvent( EVENT_OBJECT_STATECHANGE, hWnd, OBJID_CLIENT, 0 );
+         }
+-        if ((btn_type == BS_AUTORADIOBUTTON) && (wParam == BST_CHECKED) && (style & WS_CHILD))
++        if ((btn_type == BS_AUTORADIOBUTTON) && (wParam == BST_CHECKED) && (style & WS_CHILD) &&
++            button_alive( hWnd, infoPtr ))
+             BUTTON_CheckAutoRadioButton( hWnd );
+         break;
+ 
+@@ -1026,7 +1050,10 @@
+                 state &= ~BST_PUSHED;
+ 
+             if (btn_type == BS_USERBUTTON)
++            {
+                 BUTTON_NOTIFY_PARENT( hWnd, (state & BST_PUSHED) ? BN_HILITE : BN_UNHILITE );
++                if (!button_alive( hWnd, infoPtr )) break;
++            }
+             infoPtr->state = state;
+ 
+             NotifyWinEvent( EVENT_OBJECT_STATECHANGE, hWnd, OBJID_CLIENT, 0 );
+@@ -2502,13 +2529,14 @@
+             return TRUE;
+     }
+     SendMessageW(hwnd, BCM_SETDROPDOWNSTATE, TRUE, 0);
++    if (!button_alive( hwnd, infoPtr )) return TRUE;
+ 
+     nmbcd.hdr.hwndFrom = hwnd;
+     nmbcd.hdr.idFrom   = GetWindowLongPtrW(hwnd, GWLP_ID);
+     nmbcd.hdr.code     = BCN_DROPDOWN;
+     SendMessageW(GetParent(hwnd), WM_NOTIFY, nmbcd.hdr.idFrom, (LPARAM)&nmbcd);
+ 
+-    SendMessageW(hwnd, BCM_SETDROPDOWNSTATE, FALSE, 0);
++    if (button_alive( hwnd, infoPtr )) SendMessageW(hwnd, BCM_SETDROPDOWNSTATE, FALSE, 0);
+     return TRUE;
+ }
+ 

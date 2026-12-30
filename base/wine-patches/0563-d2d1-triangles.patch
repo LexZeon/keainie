@@ -1,0 +1,198 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 沿曲线轮廓顶点划分三角形并保留自交点
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -1029,6 +1029,181 @@
+     return TRUE;
+ }
+ 
++/* d2dgeom2 cut0、cut1、cut4 和 shift0～8 的 mesh：按 y、x 降序扫顶点，
++ * 左边推进时先报旧左点，右边推进时先报新右点。只连已有的点，不水平切带。
++ * cut3、cut5、shift9～17：一个横穿交点分两圈，按同一次扫描的次序出三角形。 */
++struct geom_node
++{
++    geom_pt p;
++    struct geom_node *prev, *next, *left, *right;
++};
++
++static int __cdecl geom_compare_node(const void *a, const void *b)
++{
++    return geom_order((*(struct geom_node *const *)b)->p,(*(struct geom_node *const *)a)->p);
++}
++
++static double geom_turn_area(geom_pt a, geom_pt b, geom_pt c)
++{
++    return gcross(gsub(b,a),gsub(c,a));
++}
++
++static BOOL geom_ring(struct geom_node *v, size_t n, double *area)
++{
++    double sum = 0;
++    size_t i;
++    if (n < 3) return FALSE;
++    for (i = 2; i < n; ++i) sum += geom_turn_area(v->p,v[i-1].p,v[i].p);
++    if (!sum) return FALSE;
++    *area += fabs(sum);
++    for (i = 0; i < n; ++i)
++    {
++        v[i].prev = &v[(i+(sum > 0 ? n-1 : 1))%n];
++        v[i].next = &v[(i+(sum > 0 ? 1 : n-1))%n];
++    }
++    return TRUE;
++}
++
++static BOOL geom_curve_mesh(const struct geom_path *f, ID2D1TessellationSink *sink)
++{
++    struct geom_node *v, **order = NULL;
++    D2D1_TRIANGLE *tri = NULL;
++    size_t i, j, n = 0, count = 0, first = 0, last = 0, expected;
++    geom_pt cut = {0};
++    double area = 0, covered = 0;
++    BOOL ok = FALSE, curved = FALSE;
++    /* 限制两两求交的开销。多圈、多交点、重边或无法接上的轮廓仍走扫描带。
++     * 验完再回调，回退时不能重复送已经画过的三角形。 */
++    if (f->n < 3 || f->n > 1024 || f->v[0].hollow) return FALSE;
++    if (!(v = calloc(f->n+2,sizeof(*v)))) return FALSE;
++    for (i = 0; i < f->n; ++i)
++    {
++        if (i && f->v[i].begin) goto done;
++        if (f->v[i].curved) curved = TRUE;
++        if (!n || geom_order(v[n-1].p,f->v[i].p)) v[n++].p = f->v[i].p;
++    }
++    if (n && !geom_order(v[0].p,v[n-1].p)) --n;
++    if (!curved || n < 3) goto done;
++    for (i = 0; i < n; ++i)
++    {
++        geom_pt a = v[i].p, b = v[(i+1)%n].p, u = gsub(b,a);
++        for (j = i+2; j < n; ++j)
++        {
++            geom_pt c = v[j].p, d = v[(j+1)%n].p, w = gsub(d,c);
++            double det, t, r;
++            if (!i && j+1 == n) continue;
++            if (fmax(a.y,b.y) < fmin(c.y,d.y) || fmax(c.y,d.y) < fmin(a.y,b.y)
++                    || fmax(a.x,b.x) < fmin(c.x,d.x) || fmax(c.x,d.x) < fmin(a.x,b.x)) continue;
++            det = gcross(u,w);
++            if (!det)
++            {
++                if (!gcross(u,gsub(c,a))) goto done;
++                continue;
++            }
++            t = gcross(gsub(c,a),w)/det;
++            r = gcross(gsub(c,a),u)/det;
++            if (t < 0 || t > 1 || r < 0 || r > 1) continue;
++            if (last || !t || t == 1 || !r || r == 1) goto done;
++            first = i+1;
++            last = j+1;
++            cut = gadd(a,gmul(u,t));
++        }
++    }
++    if (last)
++    {
++        /* 交点不再对齐到 1/64。中间一圈和首尾拼成的一圈各持一份交点。 */
++        size_t len = last-first;
++        struct geom_node *middle = calloc(len+1,sizeof(*middle));
++        if (!middle) goto done;
++        memcpy(middle,v+first,len*sizeof(*v));
++        middle[len].p = cut;
++        memmove(v+first+1,v+last,(n-last)*sizeof(*v));
++        v[first].p = cut;
++        memcpy(v+n-len+1,middle,(len+1)*sizeof(*v));
++        free(middle);
++        if (!geom_ring(v,n-len+1,&area) || !geom_ring(v+n-len+1,len+1,&area)) goto done;
++        /* cut3、cut5 的两圈在交点处各占一个凸角。若有凹角，可能是一圈套在
++         * 另一圈里，必须按填充规则消去重叠，不能直接合并两个网格。 */
++        if (geom_turn_area(v[first].prev->p,cut,v[first].next->p) <= 0
++                || geom_turn_area(v[n+1].prev->p,cut,v[n+1].next->p) <= 0) goto done;
++        n += 2;
++    }
++    else if (!geom_ring(v,n,&area)) goto done;
++    expected = n - (last ? 4 : 2);
++    if (!(order = malloc(n*sizeof(*order))) || !(tri = malloc(expected*sizeof(*tri)))) goto done;
++    for (i = 0; i < n; ++i) order[i] = v+i;
++    qsort(order,n,sizeof(*order),geom_compare_node);
++    for (i = 0; i < n; ++i)
++    {
++        struct geom_node *p = order[i], *a = p->prev, *b = p->next;
++        BOOL left = geom_order(a->p,p->p) > 0, right = geom_order(b->p,p->p) > 0;
++        if (!left && !right && geom_turn_area(a->p,p->p,b->p) < 0)
++        {
++            /* cut3/0、cut3/3：凹口把前沿分成左右两段，先接最近推进的一边。 */
++            struct geom_node *u = NULL, *w;
++            for (j = 0; j < i; ++j)
++                if (order[j]->right)
++                {
++                    if (u) goto done;
++                    u = order[j];
++                }
++            if (!u || count == expected) goto done;
++            w = u->right;
++            if (geom_turn_area(u->p,p->p,w->p) <= 0) goto done;
++            tri[count++] = geom_order(w->p,u->p) < 0 ?
++                    (D2D1_TRIANGLE){gfloat(p->p),gfloat(w->p),gfloat(u->p)} :
++                    (D2D1_TRIANGLE){gfloat(u->p),gfloat(p->p),gfloat(w->p)};
++            u->right = w->left = p;
++            p->left = u;
++            p->right = w;
++            continue;
++        }
++        if (left)
++        {
++            while (a->right && geom_turn_area(a->p,p->p,a->right->p) > 0)
++            {
++                struct geom_node *w = a->right;
++                if (count == expected) goto done;
++                tri[count++] = (D2D1_TRIANGLE){gfloat(a->p),gfloat(p->p),gfloat(w->p)};
++                a->right = w->left = NULL;
++                a = w;
++            }
++            if (a == b) continue;
++            p->right = a;
++            a->left = p;
++        }
++        if (right)
++        {
++            while (b->left && geom_turn_area(p->p,b->p,b->left->p) > 0)
++            {
++                struct geom_node *w = b->left;
++                if (count == expected) goto done;
++                tri[count++] = (D2D1_TRIANGLE){gfloat(p->p),gfloat(b->p),gfloat(w->p)};
++                b->left = w->right = NULL;
++                b = w;
++            }
++            if (b != p)
++            {
++                p->left = b;
++                b->right = p;
++            }
++        }
++    }
++    if (count != expected) goto done;
++    for (i = 0; i < n; ++i)
++        if (v[i].left || v[i].right) goto done;
++    for (i = 0; i < count; ++i)
++        covered += geom_turn_area(gpt(tri[i].point1),gpt(tri[i].point2),gpt(tri[i].point3));
++    if (fabs(covered-area) > 8*FLT_EPSILON*area) goto done;
++    ID2D1TessellationSink_AddTriangles(sink,tri,count);
++    ok = TRUE;
++done:
++    free(v);
++    free(order);
++    free(tri);
++    return ok;
++}
++
+ static HRESULT geom_Tessellate(struct d2d_geometry *g, const geom_matrix *m, float tol, ID2D1TessellationSink *sink)
+ {
+     struct geom_scan s = {0};
+@@ -1043,7 +1218,7 @@
+     if (SUCCEEDED(hr) && !geom_quad_mesh(&f,sink))
+     {
+         for (i = 0; i < f.n; ++i) f.v[i].p = geom_snap(f.v[i].p);
+-        hr = geom_scan_paths(&s,&f,&empty,0);
++        if (!geom_curve_mesh(&f,sink)) hr = geom_scan_paths(&s,&f,&empty,0);
+     }
+     free(f.v);
+     return hr;

@@ -1,0 +1,798 @@
+From: Keainie contributors
+Subject: [PATCH] mmdevapi: 刷新输入输出快照，放锁后通知登记的客户
+
+依据和取舍见 ADR 0346。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/include/audiosessiontypes.h
++++ b/include/audiosessiontypes.h
+@@ -40,6 +40,13 @@
+ #define AUDCLNT_SESSIONFLAGS_DISPLAY_HIDEWHENEXPIRED 0x40000000
+ #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
+ 
++/* ADR 0346。只在配套模块之间传递默认设备的意图，不占用应用的 StreamFlags。
++ * 两个私有激活标识都返回原来的 IAudioClient。 */
++#ifdef __WINESRC__
++#define WINE_DEFAULT_CLIENT (&(const GUID){0x4710daca,0xa962,0x4fc9,{0x9e,0x39,0xe1,0x73,0x62,0x04,0xe3,0x50}})
++#define WINE_VOICE_CLIENT   (&(const GUID){0x4710daca,0xa962,0x4fc9,{0x9e,0x39,0xe1,0x73,0x62,0x04,0xe3,0x51}})
++#endif
++
+ typedef enum _AudioSessionState
+ {
+     AudioSessionStateInactive = 0,
+--- a/dlls/mmdevapi/devenum.c
++++ b/dlls/mmdevapi/devenum.c
+@@ -69,6 +69,8 @@
+ static const IMMEndpointVtbl MMEndpointVtbl;
+ 
+ static MMDevEnumImpl enumerator;
++/* IMMDeviceCollection 是快照。设备对象到模块卸载才释放，状态和列表一起发布。 */
++static SRWLOCK device_lock = SRWLOCK_INIT, cache_lock = SRWLOCK_INIT;
+ static struct list device_list = LIST_INIT(device_list);
+ 
+ typedef struct MMDevColImpl
+@@ -150,16 +152,21 @@
+     dev->guid = *guid;
+     dev->flow = flow;
+     strcpy( dev->name, name );
++    AcquireSRWLockExclusive(&cache_lock);
+     list_add_tail( &devices_cache, &dev->entry );
++    ReleaseSRWLockExclusive(&cache_lock);
+ }
+ 
+ static struct device *find_device_in_cache( const GUID *guid )
+ {
+     struct device *dev;
+ 
++    struct device *found = NULL;
++    AcquireSRWLockShared(&cache_lock);
+     LIST_FOR_EACH_ENTRY( dev, &devices_cache, struct device, entry )
+-        if (IsEqualGUID( guid, &dev->guid )) return dev;
+-    return NULL;
++        if (IsEqualGUID( guid, &dev->guid )) { found = dev; break; }
++    ReleaseSRWLockShared(&cache_lock);
++    return found;
+ }
+ 
+ BOOL get_device_name_from_guid( const GUID *guid, char **name, EDataFlow *flow )
+@@ -211,7 +218,7 @@
+     return FALSE;
+ }
+ 
+-static void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
++static BOOL get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
+ {
+     WCHAR name[512];
+     DWORD type, size = sizeof(*guid);
+@@ -221,22 +228,23 @@
+ 
+     len = swprintf( name, ARRAY_SIZE(name), L"Software\\Wine\\Drivers\\%s\\devices\\%u,",
+                     drvs.module_name, flow == eCapture );
+-    MultiByteToWideChar( CP_UNIXCP, 0, dev_name, -1, name + len, ARRAY_SIZE(name) - len );
++    if (!MultiByteToWideChar(CP_UNIXCP, 0, dev_name, -1, name + len, ARRAY_SIZE(name) - len)) return FALSE;
+     status = RegCreateKeyExW( HKEY_CURRENT_USER, name, 0, NULL, 0,
+                               KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, NULL, &key, NULL);
+     if (status)
+     {
+         ERR( "Failed to create key %s: %lu\n", debugstr_w(name), status );
+-        return;
++        return FALSE;
+     }
+     status = RegQueryValueExW( key, L"guid", 0, &type, (BYTE *)guid, &size );
+     if (status != ERROR_SUCCESS || type != REG_BINARY || size != sizeof(*guid))
+     {
+-        CoCreateGuid( guid );
++        if (FAILED(CoCreateGuid(guid))) { RegCloseKey(key); return FALSE; }
+         RegSetValueExW( key, L"guid", 0, REG_BINARY, (BYTE *)guid, sizeof(*guid) );
+     }
+     RegCloseKey( key );
+     if (!find_device_in_cache( guid )) add_device_to_cache( guid, dev_name, flow );
++    return TRUE;
+ }
+ 
+ static HRESULT MMDevPropStore_OpenPropKey(const GUID *guid, DWORD flow, HKEY *propkey)
+@@ -663,7 +671,7 @@
+     params.endpoints = NULL;
+     do {
+         free(params.endpoints);
+-        params.endpoints = malloc(params.size);
++        if (!(params.endpoints = malloc(params.size))) return E_OUTOFMEMORY;
+         __wine_unix_call(drvs.module_unixlib, get_endpoint_ids, &params);
+     } while (params.result == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+ 
+@@ -676,10 +684,10 @@
+         const WCHAR *name = (WCHAR *)((char *)params.endpoints + params.endpoints[i].name);
+         const char *dev_name = (char *)params.endpoints + params.endpoints[i].device;
+ 
+-        get_device_guid( flow, dev_name, &guid );
++        if (!get_device_guid(flow, dev_name, &guid)) continue;
+ 
+         dev = MMDevice_Create(name, &guid, flow, DEVICE_STATE_ACTIVE, params.default_idx == i);
+-        set_format(dev);
++        if (dev) set_format(dev);
+     }
+ 
+ end:
+@@ -753,7 +761,16 @@
+     if (!ppv)
+         return E_POINTER;
+ 
+-    if (IsEqualIID(riid, &IID_IAudioClient) ||
++    if (IsEqualIID(riid, WINE_DEFAULT_CLIENT) || IsEqualIID(riid, WINE_VOICE_CLIENT))
++    {
++        hr = AudioClient_Create(&This->devguid, iface, (IAudioClient **)ppv);
++        if (SUCCEEDED(hr))
++        {
++            struct audio_client *client = CONTAINING_RECORD(*ppv, struct audio_client, IAudioClient3_iface);
++            client->route = IsEqualIID(riid, WINE_VOICE_CLIENT) ? CA_FOLLOW_VOICE : CA_FOLLOW_DEFAULT;
++        }
++    }
++    else if (IsEqualIID(riid, &IID_IAudioClient) ||
+             IsEqualIID(riid, &IID_IAudioClient2) ||
+             IsEqualIID(riid, &IID_IAudioClient3)){
+         hr = AudioClient_Create(&This->devguid, iface, (IAudioClient**)ppv);
+@@ -871,7 +888,9 @@
+ 
+     if (!state)
+         return E_POINTER;
++    AcquireSRWLockShared(&device_lock);
+     *state = This->state;
++    ReleaseSRWLockShared(&device_lock);
+     return S_OK;
+ }
+ 
+@@ -955,8 +974,12 @@
+     if (This->devices_count)
+     {
+         This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
+-        if (!This->devices_count)
++        if (!This->devices)
++        {
++            *ppv = NULL;
++            free(This);
+             return E_OUTOFMEMORY;
++        }
+ 
+         LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
+         {
+@@ -1114,6 +1137,7 @@
+ static HRESULT WINAPI MMDevEnum_EnumAudioEndpoints(IMMDeviceEnumerator *iface, EDataFlow flow, DWORD mask, IMMDeviceCollection **devices)
+ {
+     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
++    HRESULT hr;
+     TRACE("(%p)->(%u,%lu,%p)\n", This, flow, mask, devices);
+     if (!devices)
+         return E_POINTER;
+@@ -1122,7 +1146,10 @@
+         return E_INVALIDARG;
+     if (mask & ~DEVICE_STATEMASK_ALL)
+         return E_INVALIDARG;
+-    return MMDevCol_Create(devices, flow, mask);
++    AcquireSRWLockShared(&device_lock);
++    hr = MMDevCol_Create(devices, flow, mask);
++    ReleaseSRWLockShared(&device_lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
+@@ -1177,6 +1204,9 @@
+                 }
+             }
+ 
++            if (*device) IMMDevice_Release(*device);
++            *device = NULL;
++            size = sizeof(def_id);
+             TRACE("Unable to find voice device %s\n", wine_dbgstr_w(def_id));
+         }
+ 
+@@ -1191,16 +1221,20 @@
+                 }
+             }
+ 
++            if (*device) IMMDevice_Release(*device);
++            *device = NULL;
+             TRACE("Unable to find device %s\n", wine_dbgstr_w(def_id));
+         }
+ 
+         RegCloseKey(key);
+     }
+ 
+-    if (flow == eRender)
++    AcquireSRWLockShared(&device_lock);
++    if (flow == eRender && MMDevice_def_play)
+         *device = &MMDevice_def_play->IMMDevice_iface;
+-    else
++    if (flow == eCapture && MMDevice_def_rec)
+         *device = &MMDevice_def_rec->IMMDevice_iface;
++    ReleaseSRWLockShared(&device_lock);
+ 
+     if (!*device)
+         return E_NOTFOUND;
+@@ -1219,6 +1253,7 @@
+     if(!name || !device)
+         return E_POINTER;
+ 
++    AcquireSRWLockShared(&device_lock);
+     LIST_FOR_EACH_ENTRY(impl, &device_list, MMDevice, entry)
+     {
+         HRESULT hr;
+@@ -1236,21 +1271,35 @@
+             CoTaskMemFree(str);
+             IMMDevice_AddRef(dev);
+             *device = dev;
++            ReleaseSRWLockShared(&device_lock);
+             return S_OK;
+         }
+         CoTaskMemFree(str);
+     }
++    ReleaseSRWLockShared(&device_lock);
+     TRACE("Could not find device %s\n", debugstr_w(name));
+     return E_INVALIDARG;
+ }
+ 
+ struct NotificationClientWrapper {
+     IMMNotificationClient *client;
++    UINT64 ticket;
++    BOOL busy;
+     struct list entry;
+ };
+ 
+ static struct list g_notif_clients = LIST_INIT(g_notif_clients);
+-static HANDLE g_notif_thread;
++static DWORD worker_id;
++static UINT64 tickets;
++static CONDITION_VARIABLE idle = CONDITION_VARIABLE_INIT;
++static BOOL listening;
++static HANDLE hardware_event;
++static LONG revision;
++
++LONG endpoint_revision(void)
++{
++    return InterlockedCompareExchange(&revision, 0, 0);
++}
+ 
+ static CRITICAL_SECTION g_notif_lock;
+ static CRITICAL_SECTION_DEBUG g_notif_lock_debug =
+@@ -1261,143 +1310,240 @@
+ };
+ static CRITICAL_SECTION g_notif_lock = { &g_notif_lock_debug, -1, 0, 0, 0, 0 };
+ 
+-static void notify_clients(EDataFlow flow, ERole role, const WCHAR *id)
+-{
+-    struct NotificationClientWrapper *wrapper;
+-    LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients,
+-            struct NotificationClientWrapper, entry)
+-        IMMNotificationClient_OnDefaultDeviceChanged(wrapper->client, flow,
+-                role, id);
+-
+-    /* Windows 7 treats changes to eConsole as changes to eMultimedia */
+-    if(role == eConsole)
+-        notify_clients(flow, eMultimedia, id);
+-}
+-
+-static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
+-                              const WCHAR *val_name, WCHAR *old_val, IMMDevice *def_dev)
+-{
+-    WCHAR new_val[64], *id;
+-    DWORD size;
+-    HRESULT hr;
+-
+-    size = sizeof(new_val);
+-    if(RegQueryValueExW(key, val_name, 0, NULL,
+-                (BYTE*)new_val, &size) != ERROR_SUCCESS){
+-        if(old_val[0] != 0){
+-            /* set by user -> system default */
+-            if(def_dev){
+-                hr = IMMDevice_GetId(def_dev, &id);
+-                if(FAILED(hr)){
+-                    ERR("GetId failed: %08lx\n", hr);
+-                    return FALSE;
+-                }
+-            }else
+-                id = NULL;
+-
+-            notify_clients(flow, role, id);
+-            old_val[0] = 0;
+-            CoTaskMemFree(id);
+-
+-            return TRUE;
+-        }
+-
+-        /* system default -> system default, noop */
+-        return FALSE;
+-    }
+-
+-    if(!lstrcmpW(old_val, new_val)){
+-        /* set by user -> same value */
+-        return FALSE;
+-    }
+-
+-    if(new_val[0] != 0){
+-        /* set by user -> different value */
+-        notify_clients(flow, role, new_val);
+-        memcpy(old_val, new_val, sizeof(new_val));
+-        return TRUE;
+-    }
+-
+-    /* set by user -> system default */
+-    if(def_dev){
+-        hr = IMMDevice_GetId(def_dev, &id);
+-        if(FAILED(hr)){
+-            ERR("GetId failed: %08lx\n", hr);
+-            return FALSE;
+-        }
+-    }else
+-        id = NULL;
+-
+-    notify_clients(flow, role, id);
+-    old_val[0] = 0;
++/* RegisterEndpointNotificationCallback 不代客户增减引用。一次只借一个，
++ * 注销先摘下再等在途回调。IMMNotificationClient 禁止在回调里登记或注销。 */
++enum notice { added, removed, changed, new_default };
++
++static void publish(enum notice kind, EDataFlow flow, ERole role, MMDevice *device)
++{
++    struct NotificationClientWrapper *w, *chosen;
++    UINT64 last = 0, limit;
++    WCHAR *id = NULL;
++
++    if (device && FAILED(MMDevice_GetId(&device->IMMDevice_iface, &id))) return;
++    EnterCriticalSection(&g_notif_lock);
++    limit = tickets;
++    for (;;)
++    {
++        chosen = NULL;
++        LIST_FOR_EACH_ENTRY(w, &g_notif_clients, struct NotificationClientWrapper, entry)
++            if (w->ticket > last && w->ticket <= limit) { chosen = w; break; }
++        if (!chosen) break;
++        last = chosen->ticket;
++        chosen->busy = TRUE;
++        LeaveCriticalSection(&g_notif_lock);
++        switch (kind)
++        {
++        case added: IMMNotificationClient_OnDeviceAdded(chosen->client, id); break;
++        case removed: IMMNotificationClient_OnDeviceRemoved(chosen->client, id); break;
++        case changed: IMMNotificationClient_OnDeviceStateChanged(chosen->client, id, device->state); break;
++        case new_default: IMMNotificationClient_OnDefaultDeviceChanged(chosen->client, flow, role, id); break;
++        }
++        EnterCriticalSection(&g_notif_lock);
++        chosen->busy = FALSE;
++        WakeAllConditionVariable(&idle);
++    }
++    LeaveCriticalSection(&g_notif_lock);
+     CoTaskMemFree(id);
+-
+-    return TRUE;
++}
++
++/* IMMDeviceEnumerator。按实际能取到的默认端点比较，保留 Wine 的逐角色设置。 */
++static MMDevice *defaults[2][3];
++
++static MMDevice *effective(EDataFlow flow, ERole role)
++{
++    IMMDevice *iface;
++    if (FAILED(MMDevEnum_GetDefaultAudioEndpoint(&enumerator.IMMDeviceEnumerator_iface,
++                                                flow, role, &iface))) return NULL;
++    IMMDevice_Release(iface);
++    return impl_from_IMMDevice(iface);
++}
++
++/* 激活到 Initialize 之间也可能换过设备。 */
++char *current_endpoint(EDataFlow flow, DWORD route)
++{
++    MMDevice *dev = effective(flow, route == CA_FOLLOW_VOICE ? eCommunications : eMultimedia);
++    char *name = NULL;
++    if (dev) get_device_name_from_guid(&dev->devguid, &name, &flow);
++    return name;
++}
++
++static BOOL refresh(EDataFlow flow, BOOL final_try)
++{
++    struct get_endpoint_ids_params p = { .flow = flow, .size = 1024 };
++    struct route_params route = { .flow = flow, .media = ~0u, .voice = ~0u, .final_try = final_try };
++    MMDevice **active = NULL, **delta = NULL, *dev, *next[3], *def = NULL;
++    GUID *ids = NULL;
++    UINT i, count = 0, capacity = 0;
++    ERole role;
++
++    do
++    {
++        free(p.endpoints);
++        if (!(p.endpoints = malloc(p.size))) return FALSE;
++        wine_unix_call(get_endpoint_ids, &p);
++    } while (p.result == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
++    if (FAILED(p.result)) { route.retry = TRUE; goto done; }
++    if (p.num && (!(active = calloc(p.num, sizeof(*active))) || !(ids = calloc(p.num, sizeof(*ids)))))
++        goto done;
++    for (i = 0; i < p.num; ++i)
++        if (!get_device_guid(flow, (char *)p.endpoints + p.endpoints[i].device, &ids[i])) goto done;
++
++    /* 只有这个线程增添设备。旧对象继续回答 GetState，不释放应用手里的指针。 */
++    AcquireSRWLockExclusive(&device_lock);
++    LIST_FOR_EACH_ENTRY(dev, &device_list, MMDevice, entry)
++        if (dev->flow == flow) ++capacity;
++    if (!(delta = calloc(capacity + p.num + 1, sizeof(*delta)))) goto unlock;
++    for (i = 0; i < p.num; ++i)
++    {
++        LIST_FOR_EACH_ENTRY(dev, &device_list, MMDevice, entry)
++            if (dev->flow == flow && IsEqualGUID(&dev->devguid, &ids[i])) { active[i] = dev; break; }
++        if (!active[i])
++        {
++            const WCHAR *name = (WCHAR *)((char *)p.endpoints + p.endpoints[i].name);
++            active[i] = MMDevice_Create(name, &ids[i], flow, DEVICE_STATE_NOTPRESENT, FALSE);
++            if (!active[i]) goto unlock;
++        }
++        if (i == p.default_idx) def = active[i];
++    }
++    LIST_FOR_EACH_ENTRY(dev, &device_list, MMDevice, entry)
++    {
++        DWORD state;
++        if (dev->flow != flow) continue;
++        for (i = 0; i < p.num && active[i] != dev; ++i) {}
++        state = i < p.num ? DEVICE_STATE_ACTIVE : DEVICE_STATE_NOTPRESENT;
++        if (state == dev->state) continue;
++        dev->state = state;
++        delta[count++] = dev;
++    }
++    if (flow == eRender) MMDevice_def_play = def;
++    else MMDevice_def_rec = def;
++    ReleaseSRWLockExclusive(&device_lock);
++
++    for (role = eConsole; role <= eCommunications; ++role) next[role] = effective(flow, role);
++    for (i = 0; i < p.num; ++i)
++    {
++        if (active[i] == next[eMultimedia]) route.media = i;
++        if (active[i] == next[eCommunications]) route.voice = i;
++    }
++    route.endpoints = (UINT_PTR)p.endpoints;
++    route.count = p.num;
++    InterlockedIncrement(&revision);
++    wine_unix_call(ca_route, &route);
++
++    for (i = 0; i < count; ++i)
++    {
++        HKEY key;
++        WCHAR guid[39];
++        dev = delta[i];
++        StringFromGUID2(&dev->devguid, guid, ARRAY_SIZE(guid));
++        if (!RegOpenKeyExW(flow == eRender ? key_render : key_capture, guid, 0,
++                           KEY_SET_VALUE | KEY_WOW64_64KEY, &key))
++        {
++            RegSetValueExW(key, L"DeviceState", 0, REG_DWORD, (BYTE *)&dev->state, sizeof(DWORD));
++            RegCloseKey(key);
++        }
++        if (dev->state == DEVICE_STATE_ACTIVE)
++        {
++            set_format(dev);
++            publish(added, flow, 0, dev);
++        }
++        publish(changed, flow, 0, dev);
++        if (dev->state != DEVICE_STATE_ACTIVE) publish(removed, flow, 0, dev);
++    }
++    for (role = eConsole; role <= eCommunications; ++role)
++        if (next[role] != defaults[flow][role])
++        {
++            defaults[flow][role] = next[role];
++            publish(new_default, flow, role, next[role]);
++        }
++    goto done;
++
++unlock:
++    ReleaseSRWLockExclusive(&device_lock);
++done:
++    free(ids);
++    free(delta);
++    free(active);
++    free(p.endpoints);
++    return route.retry;
++}
++
++/* 属性监听只发信号。由有 Windows 线程环境的线程过桥，和注册表变更串行处理。 */
++static DWORD WINAPI hardware_thread(void *arg)
++{
++    for (;;)
++    {
++        wine_unix_call(ca_wait, NULL);
++        if (!SetEvent(hardware_event)) return 1;
++    }
+ }
+ 
+ static DWORD WINAPI notif_thread_proc(void *user)
+ {
+-    HKEY key;
+-    WCHAR reg_key[256];
+-    WCHAR out_name[64], vout_name[64], in_name[64], vin_name[64];
+-    DWORD size;
+-
+-    SetThreadDescription(GetCurrentThread(), L"wine_mmdevapi_notification");
+-
+-    lstrcpyW(reg_key, drv_keyW);
+-    lstrcatW(reg_key, L"\\");
+-    lstrcatW(reg_key, drvs.module_name);
+-
+-    if(RegCreateKeyExW(HKEY_CURRENT_USER, reg_key, 0, NULL, 0,
+-                MAXIMUM_ALLOWED, NULL, &key, NULL) != ERROR_SUCCESS){
+-        ERR("RegCreateKeyEx failed: %lu\n", GetLastError());
+-        return 1;
+-    }
+-
+-    size = sizeof(out_name);
+-    if(RegQueryValueExW(key, L"DefaultOutput", 0, NULL, (BYTE*)out_name, &size) != ERROR_SUCCESS)
+-        out_name[0] = 0;
+-
+-    size = sizeof(vout_name);
+-    if(RegQueryValueExW(key, L"DefaultVoiceOutput", 0, NULL, (BYTE*)vout_name, &size) != ERROR_SUCCESS)
+-        vout_name[0] = 0;
+-
+-    size = sizeof(in_name);
+-    if(RegQueryValueExW(key, L"DefaultInput", 0, NULL, (BYTE*)in_name, &size) != ERROR_SUCCESS)
+-        in_name[0] = 0;
+-
+-    size = sizeof(vin_name);
+-    if(RegQueryValueExW(key, L"DefaultVoiceInput", 0, NULL, (BYTE*)vin_name, &size) != ERROR_SUCCESS)
+-        vin_name[0] = 0;
+-
+-    while(1){
+-        if(RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET,
+-                    NULL, FALSE) != ERROR_SUCCESS){
+-            ERR("RegNotifyChangeKeyValue failed: %lu\n", GetLastError());
++    WCHAR path[256];
++    HANDLE events[2] = {hardware_event, CreateEventW(NULL, FALSE, FALSE, NULL)};
++    HKEY key = NULL;
++    BOOL arm = TRUE, retry;
++    DWORD result, attempt = 0;
++    /* 只在列表读取或新单元失败后短暂重试。时限是底座的取舍，空闲时不轮询。 */
++    static const DWORD delays[] = {50, 150, 500, 1000};
++
++    CoInitializeEx(NULL, COINIT_MULTITHREADED);
++    lstrcpyW(path, drv_keyW);
++    lstrcatW(path, L"\\");
++    lstrcatW(path, drvs.module_name);
++    if (events[1] && RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_NOTIFY, NULL, &key, NULL))
++        key = NULL;
++    for (;;)
++    {
++        if (arm && key && RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, events[1], TRUE))
++        {
+             RegCloseKey(key);
+-            g_notif_thread = NULL;
+-            return 1;
+-        }
+-
+-        EnterCriticalSection(&g_notif_lock);
+-
+-        notify_if_changed(eRender, eConsole, key, L"DefaultOutput",
+-                out_name, &MMDevice_def_play->IMMDevice_iface);
+-        notify_if_changed(eRender, eCommunications, key, L"DefaultVoiceOutput",
+-                vout_name, &MMDevice_def_play->IMMDevice_iface);
+-        notify_if_changed(eCapture, eConsole, key, L"DefaultInput",
+-                in_name, &MMDevice_def_rec->IMMDevice_iface);
+-        notify_if_changed(eCapture, eCommunications, key, L"DefaultVoiceInput",
+-                vin_name, &MMDevice_def_rec->IMMDevice_iface);
+-
+-        LeaveCriticalSection(&g_notif_lock);
+-    }
+-
+-    RegCloseKey(key);
+-
+-    g_notif_thread = NULL;
+-
+-    return 0;
++            key = NULL;
++        }
++        retry = refresh(eRender, attempt == ARRAY_SIZE(delays));
++        retry |= refresh(eCapture, attempt == ARRAY_SIZE(delays));
++        result = WaitForMultipleObjects(key ? 2 : 1, events, FALSE,
++                retry && attempt < ARRAY_SIZE(delays) ? delays[attempt] : INFINITE);
++        attempt = result == WAIT_TIMEOUT ? attempt + 1 : 0;
++        if (result == WAIT_FAILED) break;
++        arm = result == WAIT_OBJECT_0 + 1;
++    }
++    if (key) RegCloseKey(key);
++    if (events[1]) CloseHandle(events[1]);
++    CoUninitialize();
++    return 1;
++}
++
++void watch_devices(void)
++{
++    EDataFlow flow;
++    ERole role;
++    HMODULE module;
++    HANDLE thread;
++
++    /* GetModuleHandleExW(PIN)：系统可随时回调，不能让模块先于监听卸载。
++     * 先装监听再拍快照，初次扫描中到达的变更由信号量记住。 */
++    if (!lstrcmpiW(drvs.module_name, L"winecoreaudio.drv") &&
++        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++                           (WCHAR *)watch_devices, &module) &&
++        (hardware_event = CreateEventW(NULL, FALSE, FALSE, NULL)) &&
++        !__wine_unix_call(drvs.module_unixlib, ca_listen, NULL))
++        listening = TRUE;
++    load_driver_devices(eRender);
++    load_driver_devices(eCapture);
++    if (!listening) return;
++    for (flow = eRender; flow <= eCapture; ++flow)
++        for (role = eConsole; role <= eCommunications; ++role)
++            defaults[flow][role] = effective(flow, role);
++    if (!(thread = CreateThread(NULL, 0, hardware_thread, NULL, 0, NULL))) goto fail;
++    CloseHandle(thread);
++    if (!(thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, &worker_id))) goto fail;
++    CloseHandle(thread);
++    return;
++fail:
++    listening = FALSE;
+ }
+ 
+ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
+@@ -1410,7 +1556,8 @@
+     if(!client)
+         return E_POINTER;
+ 
+-    wrapper = malloc(sizeof(*wrapper));
++    if (!listening) return E_FAIL;
++    wrapper = calloc(1, sizeof(*wrapper));
+     if(!wrapper)
+         return E_OUTOFMEMORY;
+ 
+@@ -1418,14 +1565,8 @@
+ 
+     EnterCriticalSection(&g_notif_lock);
+ 
++    wrapper->ticket = ++tickets;
+     list_add_tail(&g_notif_clients, &wrapper->entry);
+-
+-    if(!g_notif_thread){
+-        g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, NULL);
+-        if(!g_notif_thread)
+-            ERR("CreateThread failed: %lu\n", GetLastError());
+-    }
+-
+     LeaveCriticalSection(&g_notif_lock);
+ 
+     return S_OK;
+@@ -1445,7 +1586,13 @@
+ 
+     LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry){
+         if(wrapper->client == client){
++            if (wrapper->busy && GetCurrentThreadId() == worker_id)
++            {
++                LeaveCriticalSection(&g_notif_lock);
++                return E_FAIL;
++            }
+             list_remove(&wrapper->entry);
++            while (wrapper->busy) SleepConditionVariableCS(&idle, &g_notif_lock, INFINITE);
+             free(wrapper);
+             LeaveCriticalSection(&g_notif_lock);
+             return S_OK;
+--- a/dlls/mmdevapi/main.c
++++ b/dlls/mmdevapi/main.c
+@@ -187,8 +187,7 @@
+         else midi_driver = drvs;
+ 
+         load_devices_from_reg();
+-        load_driver_devices(eRender);
+-        load_driver_devices(eCapture);
++        watch_devices();
+     }
+ 
+     if (drvs.module == 0)
+@@ -565,7 +564,7 @@
+     return 0;
+ }
+ 
+-static HRESULT get_mmdevice_by_activatepath(const WCHAR *path, IMMDevice **mmdev)
++static HRESULT get_mmdevice_by_activatepath(const WCHAR *path, IMMDevice **mmdev, BOOL *follow)
+ {
+     IMMDeviceEnumerator *devenum;
+     HRESULT hr;
+@@ -574,6 +573,8 @@
+     static const WCHAR DEVINTERFACE_AUDIO_CAPTURE_WSTR[] = L"{2EEF81BE-33FA-4800-9670-1CD474972C3F}";
+     static const WCHAR MMDEV_PATH_PREFIX[] = L"\\\\?\\SWD#MMDEVAPI#";
+ 
++    *follow = TRUE;
++    InitOnceExecuteOnce(&init_once, init_driver, NULL, NULL);
+     hr = MMDevEnum_Create(&IID_IMMDeviceEnumerator, (void**)&devenum);
+     if (FAILED(hr)) {
+         WARN("Failed to create MMDeviceEnumerator: %08lx\n", hr);
+@@ -587,6 +588,7 @@
+     } else if (!memcmp(path, MMDEV_PATH_PREFIX, sizeof(MMDEV_PATH_PREFIX) - sizeof(WCHAR))) {
+         WCHAR device_id[56]; /* == strlen("{0.0.1.00000000}.{fd47d9cc-4218-4135-9ce2-0c195c87405b}") + 1 */
+ 
++        *follow = FALSE;
+         lstrcpynW(device_id, path + (ARRAY_SIZE(MMDEV_PATH_PREFIX) - 1), ARRAY_SIZE(device_id));
+ 
+         hr = IMMDeviceEnumerator_GetDevice(devenum, device_id, mmdev);
+@@ -616,6 +618,7 @@
+     struct activate_async_op *op;
+     HANDLE ht;
+     IMMDevice *mmdev;
++    BOOL follow;
+ 
+     TRACE("(%s, %s, %p, %p, %p)\n", debugstr_w(path), debugstr_guid(riid),
+             params, done_handler, op_out);
+@@ -629,9 +632,14 @@
+     op->callback = done_handler;
+     IActivateAudioInterfaceCompletionHandler_AddRef(done_handler);
+ 
+-    op->result_hr = get_mmdevice_by_activatepath(path, &mmdev);
++    op->result_hr = get_mmdevice_by_activatepath(path, &mmdev, &follow);
+     if (SUCCEEDED(op->result_hr)) {
+-        op->result_hr = IMMDevice_Activate(mmdev, riid, CLSCTX_INPROC_SERVER, params, (void**)&op->result_iface);
++        /* Automatic Stream Routing：具体路径仍绑定原端点。按 C11 6.5.2.5，
++         * 默认接口的复合字面量要和下面的调用在同一块里。 */
++        const IID *activate_iid = follow && (IsEqualIID(riid, &IID_IAudioClient) ||
++                IsEqualIID(riid, &IID_IAudioClient2) || IsEqualIID(riid, &IID_IAudioClient3))
++                ? WINE_DEFAULT_CLIENT : riid;
++        op->result_hr = IMMDevice_Activate(mmdev, activate_iid, CLSCTX_INPROC_SERVER, params, (void**)&op->result_iface);
+         IMMDevice_Release(mmdev);
+     }else
+         op->result_iface = NULL;
+--- a/dlls/mmdevapi/mmdevapi_private.h
++++ b/dlls/mmdevapi/mmdevapi_private.h
+@@ -82,6 +82,7 @@
+ 
+     struct list entry;
+     char *device_name;
++    DWORD route;
+ };
+ 
+ extern HRESULT MMDevEnum_Create(REFIID riid, void **ppv);
+@@ -127,6 +128,9 @@
+ 
+ extern BOOL get_device_name_from_guid( const GUID *guid, char **name, EDataFlow *flow );
+ extern HRESULT load_devices_from_reg(void);
++extern LONG endpoint_revision(void);
++extern char *current_endpoint(EDataFlow flow, DWORD route);
++extern void watch_devices(void);
+ extern HRESULT load_driver_devices(EDataFlow flow);
+ 
+ extern void main_loop_stop(void);
+--- a/dlls/mmdevapi/client.c
++++ b/dlls/mmdevapi/client.c
+@@ -489,6 +489,7 @@
+                            const WAVEFORMATEX *fmt, const GUID *sessionguid)
+ {
+     struct create_stream_params params;
++    LONG revision = 0;
+     UINT32 i, channel_count;
+     stream_handle stream;
+     WCHAR *name;
+@@ -574,11 +575,25 @@
+         return params.result;
+     }
+ 
++    /* Automatic Stream Routing。公开的 AUTOCONVERTPCM 只选转换方式。 */
++    if (client->route && mode == AUDCLNT_SHAREMODE_SHARED)
++    {
++        char *current;
++        revision = endpoint_revision();
++        current = current_endpoint(client->dataflow, client->route);
++        if (!current)
++        {
++            sessions_unlock();
++            return AUDCLNT_E_DEVICE_INVALIDATED;
++        }
++        free(client->device_name);
++        client->device_name = current;
++    }
+     params.name = name   = get_application_name();
+     params.device        = client->device_name;
+     params.flow          = client->dataflow;
+     params.share         = mode;
+-    params.flags         = flags;
++    params.flags         = flags | (mode == AUDCLNT_SHAREMODE_SHARED ? client->route : 0);
+     params.duration      = duration;
+     params.period        = period;
+     params.fmt           = fmt;
+@@ -586,6 +601,9 @@
+     params.stream        = &stream;
+ 
+     wine_unix_call(create_stream, &params);
++    /* 选默认到挂入流表之间若已换过，再核一次。 */
++    if (SUCCEEDED(params.result) && client->route && mode == AUDCLNT_SHAREMODE_SHARED &&
++        revision != endpoint_revision()) wine_unix_call(ca_wake, NULL);
+ 
+     free(name);
+ 

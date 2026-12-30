@@ -1,0 +1,274 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：按角度和局部矩阵绘制渐变，分块填充共用设备坐标
+
+据微软 LinearGradientBrush、PathGradientBrush、MatrixOrder 和 Types of Coordinate Systems。
+见 docs/research/gdipgradient.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/brush.c
++++ b/dlls/gdiplus/brush.c
+@@ -472,6 +472,7 @@
+     TRACE("(%p, %lx, %lx, %d, %d, %p)\n", rect, startcolor, endcolor, mode,
+           wrap, line);
+ 
++    if (!rect) return InvalidParameter;
+     set_rect(&rectF, rect->X, rect->Y, rect->Width, rect->Height);
+     return GdipCreateLineBrushFromRect(&rectF, startcolor, endcolor, mode, wrap, line);
+ }
+@@ -587,11 +588,15 @@
+     ARGB startcolor, ARGB endcolor, REAL angle, BOOL isAngleScalable, GpWrapMode wrap,
+     GpLineGradient **line)
+ {
++    GpRectF rectF;
++
+     TRACE("(%p, %lx, %lx, %.2f, %d, %d, %p)\n", rect, startcolor, endcolor, angle, isAngleScalable,
+           wrap, line);
+ 
+-    return GdipCreateLineBrushFromRectI(rect, startcolor, endcolor, LinearGradientModeForwardDiagonal,
+-                                        wrap, line);
++    /* 微软 LinearGradientBrush(Rect, ..., angle, isAngleScalable) 与 RectF 版的角度和缩放规则相同。 */
++    if (!rect) return InvalidParameter;
++    set_rect(&rectF, rect->X, rect->Y, rect->Width, rect->Height);
++    return GdipCreateLineBrushFromRectWithAngle(&rectF, startcolor, endcolor, angle, isAngleScalable, wrap, line);
+ }
+ 
+ static GpStatus create_path_gradient(GpPath *path, ARGB centercolor, GpPathGradient **grad)
+@@ -2222,15 +2227,11 @@
+ GpStatus WINGDIPAPI GdipRotateLineTransform(GpLineGradient* brush,
+     REAL angle, GpMatrixOrder order)
+ {
+-    static int calls;
+-
+     TRACE("(%p,%0.2f,%u)\n", brush, angle, order);
+ 
+-    if(!brush || brush->brush.bt != BrushTypeLinearGradient)
++    if (!brush || brush->brush.bt != BrushTypeLinearGradient)
+         return InvalidParameter;
+ 
+-    if(!(calls++))
+-        FIXME("(%p, %.2f, %d) stub\n", brush, angle, order);
+-
+-    return NotImplemented;
++    /* 微软 LinearGradientBrush::RotateTransform 按 MatrixOrder 在画刷矩阵前或后乘旋转。 */
++    return GdipRotateMatrix(&brush->transform, angle, order);
+ }
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -1255,6 +1255,15 @@
+     }
+ }
+ 
++/* 画刷大幅平移或拉伸后，交点可能超出 INT。微软 Graphics::SetClip 限制可绘范围，
++ * 先裁到当前填充块再取整。边界用双精度比较，避免把整数边界舍入到块外。 */
++static INT gradient_bound(REAL coord, INT origin, INT length)
++{
++    if (coord <= (double)origin) return origin;
++    if (coord >= (double)origin + length) return origin + length;
++    return (INT)ceil(coord);
++}
++
+ static REAL intersect_line_scanline(const GpPointF *p1, const GpPointF *p2, REAL y)
+ {
+     return (p1->X - p2->X) * (p2->Y - y) / (p2->Y - p1->Y) + p2->X;
+@@ -1428,49 +1437,30 @@
+     case BrushTypeLinearGradient:
+     {
+         GpLineGradient *fill = (GpLineGradient*)brush;
+-        GpPointF draw_points[3];
++        GpMatrix device_to_gradient, inverse = fill->transform;
++        const REAL *m = device_to_gradient.matrix;
+         GpStatus stat;
+         int x, y;
+ 
+-        draw_points[0].X = fill_area->X;
+-        draw_points[0].Y = fill_area->Y;
+-        draw_points[1].X = fill_area->X+1;
+-        draw_points[1].Y = fill_area->Y;
+-        draw_points[2].X = fill_area->X;
+-        draw_points[2].Y = fill_area->Y+1;
++        /* 据微软 Types of Coordinate Systems 和 LinearGradientBrush::GetTransform。
++         * 设备坐标先回到世界，再回到画刷。用绝对坐标取样，避免从裁剪块首两点相减推步长时丢精度。 */
++        stat = get_graphics_transform(graphics, CoordinateSpaceWorld,
++                WineCoordinateSpaceGdiDevice, &device_to_gradient);
++        if (stat == Ok) stat = GdipInvertMatrix(&inverse);
++        if (stat == Ok) stat = GdipMultiplyMatrix(&device_to_gradient, &inverse, MatrixOrderAppend);
++        if (stat != Ok) return stat;
+ 
+-        /* Transform the points to a co-ordinate space where X is the point's
+-         * position in the gradient, 0.0 being the start point and 1.0 the
+-         * end point. */
+-        stat = gdip_transform_points(graphics, CoordinateSpaceWorld,
+-            WineCoordinateSpaceGdiDevice, draw_points, 3);
+-
+-        if (stat == Ok)
++        for (y = 0; y < fill_area->Height; y++)
+         {
+-            GpMatrix world_to_gradient = fill->transform;
++            REAL row = (fill_area->Y + y) * m[2] + m[4];
+ 
+-            stat = GdipInvertMatrix(&world_to_gradient);
+-            if (stat == Ok)
+-                stat = GdipTransformMatrixPoints(&world_to_gradient, draw_points, 3);
+-        }
+-
+-        if (stat == Ok)
+-        {
+-            REAL x_delta = draw_points[1].X - draw_points[0].X;
+-            REAL y_delta = draw_points[2].X - draw_points[0].X;
+-
+-            for (y=0; y<fill_area->Height; y++)
++            for (x = 0; x < fill_area->Width; x++)
+             {
+-                for (x=0; x<fill_area->Width; x++)
+-                {
+-                    REAL pos = draw_points[0].X + x * x_delta + y * y_delta;
+-
+-                    argb_pixels[x + y*cdwStride] = blend_line_gradient(fill, pos);
+-                }
++                REAL pos = (fill_area->X + x) * m[0] + row;
++                argb_pixels[x + y*cdwStride] = blend_line_gradient(fill, pos);
+             }
+         }
+-
+-        return stat;
++        return Ok;
+     }
+     case BrushTypeTextureFill:
+     {
+@@ -1579,7 +1569,7 @@
+     {
+         GpPathGradient *fill = (GpPathGradient*)brush;
+         GpPath *flat_path;
+-        GpMatrix world_to_device;
++        GpMatrix brush_to_device;
+         GpStatus stat;
+         int i, figure_start=0;
+         GpPointF start_point, end_point, center_point;
+@@ -1588,7 +1578,6 @@
+         INT min_y, max_y, min_x, max_x;
+         INT x, y;
+         ARGB outer_color;
+-        static BOOL transform_fixme_once;
+ 
+         if (fill->focus.X != 0.0 || fill->focus.Y != 0.0)
+         {
+@@ -1618,37 +1607,34 @@
+                 FIXME("path gradient preset blend not implemented\n");
+         }
+ 
+-        if (!transform_fixme_once)
+-        {
+-            BOOL is_identity=TRUE;
+-            GdipIsMatrixIdentity(&fill->transform, &is_identity);
+-            if (!is_identity)
+-            {
+-                FIXME("path gradient transform not implemented\n");
+-                transform_fixme_once = TRUE;
+-            }
+-        }
+-
+         stat = GdipClonePath(fill->path, &flat_path);
+ 
+         if (stat != Ok)
+             return stat;
+ 
++        /* 微软 PathGradientBrush::SetTransform 改画刷的局部坐标。中心和边界一起变换，
++         * 再按设备像素展平曲线。只改路径副本，不影响后续绘制和 ResetTransform。 */
+         stat = get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice,
+-            CoordinateSpaceWorld, &world_to_device);
++                CoordinateSpaceWorld, &brush_to_device);
++        if (stat == Ok) stat = GdipMultiplyMatrix(&brush_to_device, &fill->transform, MatrixOrderPrepend);
++        center_point = fill->center;
++        if (stat == Ok) stat = GdipTransformMatrixPoints(&brush_to_device, &center_point, 1);
++        if (stat == Ok) stat = GdipTransformPath(flat_path, &brush_to_device);
+         if (stat == Ok)
+         {
+-            stat = GdipTransformPath(flat_path, &world_to_device);
+-
+-            if (stat == Ok)
++            /* 非有限坐标不能交给曲线细分和扫描线取整。 */
++            if (!isfinite(center_point.X) || !isfinite(center_point.Y)) stat = InvalidParameter;
++            for (i = 0; i < flat_path->pathdata.Count; ++i)
+             {
+-                center_point = fill->center;
+-                stat = GdipTransformMatrixPoints(&world_to_device, &center_point, 1);
++                GpPointF p = flat_path->pathdata.Points[i];
++                if (!isfinite(p.X) || !isfinite(p.Y))
++                {
++                    stat = InvalidParameter;
++                    break;
++                }
+             }
+-
+-            if (stat == Ok)
+-                stat = GdipFlattenPath(flat_path, NULL, 0.5);
+         }
++        if (stat == Ok) stat = GdipFlattenPath(flat_path, NULL, 0.5);
+ 
+         if (stat != Ok)
+         {
+@@ -1687,25 +1673,13 @@
+                 continue;
+ 
+             outer_color = start_color;
+-
+-            min_yf = center_point.Y;
+-            if (min_yf > start_point.Y) min_yf = start_point.Y;
+-            if (min_yf > end_point.Y) min_yf = end_point.Y;
+-
+-            if (min_yf < fill_area->Y)
+-                min_y = fill_area->Y;
+-            else
+-                min_y = (INT)ceil(min_yf);
+ 
+-            max_yf = center_point.Y;
+-            if (max_yf < start_point.Y) max_yf = start_point.Y;
+-            if (max_yf < end_point.Y) max_yf = end_point.Y;
++            min_yf = min(center_point.Y, min(start_point.Y, end_point.Y));
++            max_yf = max(center_point.Y, max(start_point.Y, end_point.Y));
++            min_y = gradient_bound(min_yf, fill_area->Y, fill_area->Height);
++            max_y = gradient_bound(max_yf, fill_area->Y, fill_area->Height);
++            if (min_y >= max_y) continue;
+ 
+-            if (max_yf > fill_area->Y + fill_area->Height)
+-                max_y = fill_area->Y + fill_area->Height;
+-            else
+-                max_y = (INT)ceil(max_yf);
+-
+             dy = end_point.Y - start_point.Y;
+             dx = end_point.X - start_point.X;
+ 
+@@ -1713,6 +1687,8 @@
+             center_distance = dy * (start_point.X - center_point.X) +
+                 dx * (center_point.Y - start_point.Y);
+ 
++            if (!center_distance || !isfinite(center_distance)) continue;
++
+             for (y=min_y; y<max_y; y++)
+             {
+                 REAL yf = (REAL)y;
+@@ -1744,21 +1720,9 @@
+                 else
+                     line2_xf = intersect_line_scanline(&start_point, &end_point, yf);
+ 
+-                if (line1_xf < line2_xf)
+-                {
+-                    min_x = (INT)ceil(line1_xf);
+-                    max_x = (INT)ceil(line2_xf);
+-                }
+-                else
+-                {
+-                    min_x = (INT)ceil(line2_xf);
+-                    max_x = (INT)ceil(line1_xf);
+-                }
+-
+-                if (min_x < fill_area->X)
+-                    min_x = fill_area->X;
+-                if (max_x > fill_area->X + fill_area->Width)
+-                    max_x = fill_area->X + fill_area->Width;
++                if (!isfinite(line1_xf) || !isfinite(line2_xf)) continue;
++                min_x = gradient_bound(min(line1_xf, line2_xf), fill_area->X, fill_area->Width);
++                max_x = gradient_bound(max(line1_xf, line2_xf), fill_area->X, fill_area->Width);
+ 
+                 for (x=min_x; x<max_x; x++)
+                 {

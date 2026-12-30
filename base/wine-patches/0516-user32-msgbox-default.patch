@@ -1,0 +1,36 @@
+From: Keainie contributors
+Subject: [PATCH] user32: 消息框告诉程序默认按钮的编号，只有确定时关闭也答确定
+
+真 Windows 2025 的 Window/msgbox_* 和微软「DM_SETDEFID」「MessageBoxW」。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -309,7 +309,8 @@
+ 	if (GetWindowLongW(hItem, GWL_STYLE) & WS_VISIBLE) {
+ 	    if (buttons++ == ((lpmb->dwStyle & MB_DEFMASK) >> 8)) {
+ 		NtUserSetFocus(hItem);
+-		SendMessageW( hItem, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
++		/* Window/msgbox_ync、msgbox_enter 和 DM_SETDEFID：外框、默认编号都要换。 */
++		SendMessageW( hwnd, DM_SETDEFID, buttonOrder[i], 0 );
+ 	    }
+ 	    NtUserSetWindowPos( hItem, 0, bpos, tiheight, bw, bh,
+                                 SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW );
+@@ -335,6 +336,9 @@
+        LPMSGBOXPARAMSW mbp = (LPMSGBOXPARAMSW)lParam;
+        NtUserSetWindowContextHelpId(hwnd, mbp->dwContextHelpId);
+        MSGBOX_OnInit(hwnd, mbp);
++       /* Window/msgbox_ok、msgbox_ok1：默认编号仍是 IDOK，唯一的确定按钮用 IDCANCEL。 */
++       if ((mbp->dwStyle & MB_TYPEMASK) == MB_OK)
++           SetWindowLongPtrW( GetDlgItem(hwnd, IDOK), GWLP_ID, IDCANCEL );
+        SetPropA(hwnd, "WINE_MSGBOX_HELPCALLBACK", mbp->lpfnMsgBoxCallback);
+        break;
+    }
+@@ -550,5 +554,7 @@
+             NtUserEnableWindow(threadWindows.handles[i], TRUE);
+         HeapFree(GetProcessHeap(), 0, threadWindows.handles);
+     }
++    /* Window/msgbox_ok、msgbox_long：按下或关框都答 IDOK。 */
++    if (ret == IDCANCEL && (msgbox->dwStyle & MB_TYPEMASK) == MB_OK) ret = IDOK;
+     return ret;
+ }

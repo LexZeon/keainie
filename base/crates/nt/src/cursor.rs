@@ -52,7 +52,8 @@ pub enum Body {
     Still(Frame),
     /// 动画光标：每一步是哪一帧（帧也是光标句柄，几步可以是同一帧）、一共几帧
     Animated {
-        steps: Vec<u32>,
+        // 「DrawIconEx」按步取图。借来的 user32 把 ANI 的 rate 按步交过来，同一张图可以有不同时长。
+        steps: Vec<(u32, u32)>,
         frames: u32,
     },
 }
@@ -82,6 +83,28 @@ pub struct Data {
     /// 动画的：每一步（帧号、停多久）；静的是空的
     pub steps: Vec<(u32, u32)>,
     pub rsrc: u64,
+}
+
+/// ADR 0287：静图只留第一帧，动画只给步序里出现的帧分子句柄。
+/// 同一张位图也可能给别的帧用。按宿主 GDI 表的格号（低 16 位）认，短句柄和完整句柄算一次。
+fn unused_bitmaps(frames: &[Frame], made: &[Option<u32>]) -> Vec<u64> {
+    if frames.len() == 1 || (!made.is_empty() && made.iter().all(Option::is_some)) {
+        return Vec::new();
+    }
+    let kept = |i: usize| made.get(i).map_or(i == 0, Option::is_some);
+    let mut seen = std::collections::HashSet::new();
+    for (i, frame) in frames.iter().enumerate() {
+        if kept(i) {
+            seen.extend(frame.bitmaps().map(|h| h as u16));
+        }
+    }
+    let mut unused = Vec::new();
+    for (i, frame) in frames.iter().enumerate() {
+        if !kept(i) {
+            unused.extend(frame.bitmaps().filter(|&h| seen.insert(h as u16)));
+        }
+    }
+    unused
 }
 
 /// 删的结果
@@ -123,24 +146,47 @@ pub(crate) fn index_of(handle: u64) -> Option<usize> {
 /// 光标表（菜单、快捷键表也在这儿拿句柄）
 #[derive(Default)]
 pub struct Icons {
+    pub(crate) objects: crate::gui::UserObjects,
     slots: Mutex<Vec<Slot>>,
 }
 
 impl Icons {
+    pub fn counted(objects: crate::gui::UserObjects) -> Self {
+        Self { objects, ..Self::default() }
+    }
+
     pub fn new() -> Icons {
         Icons::default()
+    }
+
+    /// LoadImage 的 LR_SHARED 和 ADR 0287。菜单、快捷键表和非共享图标要回收。
+    /// 静态共享图的位图交给无头题另查，放开这里的锁才查 GDI 表。
+    #[cfg(feature = "ui-audit")]
+    pub fn audit(&self) -> (usize, Vec<u32>) {
+        let slots = self.slots();
+        let mut owned = 0;
+        let mut images = Vec::new();
+        for slot in slots.iter().filter(|s| !s.empty()) {
+            if let Some(Icon { shared: true, body: Body::Still(frame), .. }) = &slot.icon {
+                images.extend(frame.bitmaps().map(|h| h as u32));
+            } else {
+                owned += 1;
+            }
+        }
+        (owned, images)
     }
 
     pub(crate) fn slots(&self) -> std::sync::MutexGuard<'_, Vec<Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn put(slots: &mut Vec<Slot>, icon: Icon) -> Option<u32> {
-        Self::put_slot(slots, Some(icon), None)
+    fn put(&self, slots: &mut Vec<Slot>, icon: Icon) -> Option<u32> {
+        self.put_slot(slots, Some(icon), None)
     }
 
     /// 占一个空格子，放光标或者别的（菜单、快捷键表）。满了答 None
     pub(crate) fn put_slot(
+        &self,
         slots: &mut Vec<Slot>,
         icon: Option<Icon>,
         other: Option<crate::menu::Other>,
@@ -150,12 +196,14 @@ impl Icons {
             slot.uses = slot.uses.wrapping_add(1).max(1);
             slot.icon = icon;
             slot.other = other;
+            self.objects.add();
             return Some(handle_of(index, slot.uses));
         }
         if slots.len() >= MOST {
             return None;
         }
         slots.push(Slot { uses: 1, icon, other });
+        self.objects.add();
         Some(handle_of(slots.len() - 1, 1))
     }
 
@@ -167,7 +215,7 @@ impl Icons {
 
     /// `NtUserCreateCursorIcon`：要一个空的句柄。满了答 None
     pub fn create(&self, is_icon: bool) -> Option<u32> {
-        Self::put(&mut self.slots(), Icon { is_icon, ..Icon::default() })
+        self.put(&mut self.slots(), Icon { is_icon, ..Icon::default() })
     }
 
     /// 有没有这个光标
@@ -182,23 +230,26 @@ impl Icons {
         slots[index].icon.as_ref().map(f)
     }
 
-    /// `NtUserSetCursorIconData`：交数据。已经交过、没有这个光标答 false（真 Windows 的错误码 ERROR_INVALID_CURSOR_HANDLE）。
+    /// `NtUserSetCursorIconData`：交数据。已经交过、没有这个光标答 None（真 Windows 的错误码 ERROR_INVALID_CURSOR_HANDLE）。
     /// 动画的每一帧建成自己的句柄（几步用同一帧时是同一个句柄）；帧号超了用最后一帧
-    pub fn set_data(&self, handle: u64, module: Vec<u16>, resource: Resource, data: Data) -> bool {
+    /// 微软「DestroyCursor」、ADR 0287：成功后整批位图归底座。返回没用上的位图，交宿主放锁后收回。
+    /// 失败时全部仍归 user32，不能提前删。
+    pub fn set_data(&self, handle: u64, module: Vec<u16>, resource: Resource, data: Data) -> Option<Vec<u64>> {
         let mut slots = self.slots();
-        let Some(index) = Self::find(&slots, handle) else { return false };
+        let index = Self::find(&slots, handle)?;
         let is_icon = {
-            let icon = slots[index].icon.as_ref().expect("找到的格子里有光标");
+            let icon = slots[index].icon.as_ref()?;
             if icon.body != Body::Empty || data.frames.is_empty() {
-                return false;
+                return None;
             }
             icon.is_icon
         };
+        let mut made: Vec<Option<u32>> = Vec::new();
         let body = if data.steps.is_empty() {
             Body::Still(data.frames[0])
         } else {
             let last = data.frames.len() - 1;
-            let mut made: Vec<Option<u32>> = vec![None; data.frames.len()];
+            made.resize(data.frames.len(), None);
             let mut steps = Vec::with_capacity(data.steps.len());
             for &(frame, delay) in &data.steps {
                 let frame = (frame as usize).min(last);
@@ -212,24 +263,34 @@ impl Icons {
                             part: true,
                             ..Icon::default()
                         };
-                        let Some(h) = Self::put(&mut slots, part) else { return false };
+                        let Some(h) = self.put(&mut slots, part) else {
+                            // 交不进来时位图仍由 user32 收回，撤销已分的帧句柄。
+                            for part in made.into_iter().flatten() {
+                                if let Some(slot) = Self::find(&slots, part.into()) {
+                                    slots[slot].icon = None;
+                                    self.objects.remove();
+                                }
+                            }
+                            return None;
+                        };
                         made[frame] = Some(h);
                         h
                     }
                 };
-                steps.push(step);
+                steps.push((step, delay));
             }
             Body::Animated { steps, frames: data.frames.len() as u32 }
         };
         let shared = data.flags & LR_SHARED != 0;
-        let icon = slots[index].icon.as_mut().expect("找到的格子里有光标");
+        let icon = slots[index].icon.as_mut()?;
         icon.delay = data.delay;
         icon.body = body;
         icon.shared = shared;
         icon.rsrc = if shared && !module.is_empty() { data.rsrc } else { 0 };
         icon.module = module;
         icon.resource = resource;
-        true
+        drop(slots);
+        Some(unused_bitmaps(&data.frames, &made))
     }
 
     /// `NtUserFindExistingCursorIcon`：共享的里面模块全名和资源都对得上的（不分大小写比模块名）；新建的先找到
@@ -260,7 +321,7 @@ impl Icons {
             Body::Empty => None,
             Body::Still(frame) => Some(*frame),
             Body::Animated { steps, .. } => {
-                let part = Self::find(&slots, u64::from(*steps.get(step as usize)?))?;
+                let part = Self::find(&slots, u64::from(steps.get(step as usize)?.0))?;
                 match &slots[part].icon.as_ref()?.body {
                     Body::Still(frame) => Some(*frame),
                     _ => None,
@@ -277,9 +338,7 @@ impl Icons {
         let icon = slots[index].icon.as_ref()?;
         match &icon.body {
             Body::Animated { steps, frames } if *frames > 1 => {
-                let part = *steps.get(step as usize)?;
-                let delay =
-                    Self::find(&slots, u64::from(part)).and_then(|i| slots[i].icon.as_ref()).map_or(0, |i| i.delay);
+                let &(part, delay) = steps.get(step as usize)?;
                 let count = if steps.len() == 1 { u32::MAX } else { steps.len() as u32 };
                 Some((part, delay, count))
             }
@@ -294,16 +353,20 @@ impl Icons {
         if slots[index].icon.as_ref().is_some_and(|i| i.shared) {
             return Destroyed::Shared;
         }
-        let icon = slots[index].icon.take().expect("找到的格子里有光标");
+        let Some(icon) = slots[index].icon.take() else { return Destroyed::Missing };
+        self.objects.remove();
         let mut bitmaps = Vec::new();
         match icon.body {
             Body::Empty => {}
             Body::Still(frame) => bitmaps.extend(frame.bitmaps()),
             Body::Animated { steps, .. } => {
-                for part in steps {
+                for (part, _) in steps {
                     if let Some(i) = Self::find(&slots, u64::from(part)) {
-                        if let Some(Icon { body: Body::Still(frame), .. }) = slots[i].icon.take() {
-                            bitmaps.extend(frame.bitmaps());
+                        if let Some(part) = slots[i].icon.take() {
+                            self.objects.remove();
+                            if let Body::Still(frame) = part.body {
+                                bitmaps.extend(frame.bitmaps());
+                            }
                         }
                     }
                 }
@@ -358,7 +421,7 @@ impl Pointer {
     pub fn show(&self, thread: u64, show: bool) -> i32 {
         let mut state = self.lock();
         let shown = state.threads.entry(thread).or_default();
-        shown.count += if show { 1 } else { -1 };
+        shown.count = shown.count.saturating_add(if show { 1 } else { -1 });
         shown.count
     }
 
@@ -431,8 +494,8 @@ pub fn clip_for(rect: Option<Rect>, screen: Rect) -> Option<Rect> {
 /// `p` 夹到 `r` 里：右边、下边不含（真 Windows 2022 的 `Window/cursor_clip`：关在 (10,20)-(110,220) 时 500,500 到 109,219），
 /// 空的那块夹到左上角
 pub fn clamp(p: (i32, i32), r: &Rect) -> (i32, i32) {
-    let x = p.0.min(r.right - 1).max(r.left);
-    let y = p.1.min(r.bottom - 1).max(r.top);
+    let x = p.0.min(r.right.saturating_sub(1)).max(r.left);
+    let y = p.1.min(r.bottom.saturating_sub(1)).max(r.top);
     (x, y)
 }
 
@@ -630,6 +693,8 @@ mod tests {
         assert_eq!(clip_for(Some(rect(200, 200, 100, 100)), screen), None, "reversed 放开");
         assert_eq!(clip_for(Some(rect(5000, 5000, 6000, 6000)), screen), None, "outside 放开");
         assert_eq!(clip_for(None, screen), None);
+        let corner = rect(i32::MIN, i32::MIN, i32::MIN, i32::MIN);
+        assert_eq!(clamp((0, 0), &corner), (i32::MIN, i32::MIN));
     }
 
     /// 真 Windows 的 `Window/cursor_show`、`cursor_show_thread`、`cursor_clip_child_take`
@@ -768,8 +833,8 @@ mod tests {
         assert_eq!(b & 0xffff, 0x23);
         assert_eq!(icons.frame(a.into(), 0), None);
         let data = Data { frames: vec![frame(10)], ..Data::default() };
-        assert!(icons.set_data(a.into(), Vec::new(), Resource::None, data.clone()));
-        assert!(!icons.set_data(a.into(), Vec::new(), Resource::None, data));
+        assert_eq!(icons.set_data(a.into(), Vec::new(), Resource::None, data.clone()), Some(vec![]));
+        assert_eq!(icons.set_data(a.into(), Vec::new(), Resource::None, data), None);
         assert_eq!(icons.frame(a.into(), 0), Some(frame(10)));
         assert_eq!(icons.frame(a.into(), 7), Some(frame(10)));
         assert_eq!(icons.frame_info(a.into(), 0), Some((a, 0, 1)));
@@ -788,7 +853,7 @@ mod tests {
         let module = wide("C:\\windows\\system32\\user32.dll");
         let a = icons.create(false).unwrap();
         let data = Data { flags: LR_SHARED, frames: vec![frame(10)], rsrc: 0x5000, ..Data::default() };
-        assert!(icons.set_data(a.into(), module.clone(), Resource::Id(32512), data));
+        assert_eq!(icons.set_data(a.into(), module.clone(), Resource::Id(32512), data), Some(vec![]));
         assert_eq!(icons.find_shared(&module, 0x5000), Some(a));
         assert_eq!(icons.find_shared(&wide("c:\\WINDOWS\\system32\\USER32.DLL"), 0x5000), Some(a));
         assert_eq!(icons.find_shared(&module, 0x5010), None);
@@ -797,8 +862,44 @@ mod tests {
         // 不带 LR_SHARED 的同一个资源找不到
         let b = icons.create(false).unwrap();
         let data = Data { frames: vec![frame(20)], rsrc: 0x5010, ..Data::default() };
-        assert!(icons.set_data(b.into(), module.clone(), Resource::Id(32513), data));
+        assert_eq!(icons.set_data(b.into(), module.clone(), Resource::Id(32513), data), Some(vec![]));
         assert_eq!(icons.find_shared(&module, 0x5010), None);
+    }
+
+    /// ADR 0287：即使共享光标不销毁，没用的帧也不必常驻。保留步序所需的掩码。
+    #[test]
+    fn skipped_frames_give_back_only_unused_bitmaps() {
+        let icons = Icons::new();
+        let a = icons.create(false).unwrap();
+        let data = Data {
+            flags: LR_SHARED,
+            frames: vec![frame(10), Frame { mask: 0x1_000b, ..frame(20) }, frame(30)],
+            steps: vec![(1, 6), (1, 12)],
+            ..Data::default()
+        };
+        assert_eq!(icons.set_data(a.into(), Vec::new(), Resource::None, data), Some(vec![10, 30, 31]));
+        assert_eq!(icons.destroy(a.into()), Destroyed::Shared);
+        assert_eq!(icons.frame(a.into(), 1).map(|f| f.mask), Some(0x1_000b));
+
+        let b = icons.create(false).unwrap();
+        let data = Data { frames: vec![frame(40), frame(50)], ..Data::default() };
+        assert_eq!(icons.set_data(b.into(), Vec::new(), Resource::None, data), Some(vec![50, 51]));
+        assert_eq!(icons.destroy(b.into()), Destroyed::Freed(vec![40, 41]));
+    }
+
+    /// ADR 0287：只够分第一帧时撤销它，既不接管任何位图，也不占住句柄。
+    #[test]
+    fn failed_animation_returns_the_frame_slot() {
+        let icons = Icons::new();
+        let a = icons.create(false).unwrap();
+        icons.slots().resize_with(MOST - 1, || Slot { uses: 1, icon: Some(Icon::default()), other: None });
+        let data =
+            Data { frames: vec![frame(10), frame(20), frame(30)], steps: vec![(0, 6), (2, 12)], ..Data::default() };
+        assert_eq!(icons.set_data(a.into(), Vec::new(), Resource::None, data), None);
+        assert_eq!(icons.frame(a.into(), 0), None);
+        assert_eq!(icons.objects.count(false), 1, "回滚不留下第一帧的计数");
+        assert!(icons.create(false).is_some());
+        assert_eq!(icons.destroy(a.into()), Destroyed::Freed(vec![]));
     }
 
     #[test]
@@ -808,19 +909,22 @@ mod tests {
         let data = Data {
             delay: 6,
             frames: vec![frame(10), frame(20)],
-            steps: vec![(0, 5), (1, 7), (0, 5), (9, 3)],
+            steps: vec![(0, 5), (1, 7), (0, 11), (9, 3)],
             ..Data::default()
         };
-        assert!(icons.set_data(a.into(), Vec::new(), Resource::None, data));
+        assert_eq!(icons.set_data(a.into(), Vec::new(), Resource::None, data), Some(vec![]));
         assert_eq!(icons.frame(a.into(), 0), Some(frame(10)));
         assert_eq!(icons.frame(a.into(), 1), Some(frame(20)));
         assert_eq!(icons.frame(a.into(), 3), Some(frame(20)));
         assert_eq!(icons.frame(a.into(), 4), None);
         let (step0, delay0, count) = icons.frame_info(a.into(), 0).unwrap();
-        let (step2, _, _) = icons.frame_info(a.into(), 2).unwrap();
+        let (step2, delay2, _) = icons.frame_info(a.into(), 2).unwrap();
         assert_eq!((delay0, count), (5, 4));
         assert_eq!(step0, step2);
+        assert_eq!(delay2, 11, "同一帧第二次出现，用这一步的时长");
         assert_eq!(icons.destroy(a.into()), Destroyed::Freed(vec![10, 11, 20, 21]));
         assert!(!icons.exists(step0.into()));
+        assert_eq!(icons.objects.count(false), 0);
+        assert_eq!(icons.objects.count(true), 3, "一份动画和两个不同的帧句柄");
     }
 }

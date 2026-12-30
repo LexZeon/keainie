@@ -1,0 +1,301 @@
+From: Keainie contributors
+Subject: [PATCH] user32：跨版本的消息按调用者给的空间换字
+
+真机 tools/nt-answers/ansimap.c、ansinote.c、ansilayer.c。窗口过程
+转交字符消息、问列表项的次序和只给一格的情形见各处注释。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -269,6 +269,53 @@
+ }
+ 
+ 
++/* 真机 ansimap.c 的 Item、ansinote.c 的 Item：正长度要先取一次核长度，
++ * 失败不再取；空指针也问长度，但不向空地址交付。两次都只交临时缓冲。 */
++static LRESULT get_list_item( winproc_callback_t callback, HWND hwnd, UINT msg, WPARAM index,
++                              LPARAM dst, LRESULT *result, void *arg, void *buf, UINT unit, BOOL probe )
++{
++    LRESULT ret = 0;
++
++    if (!IsWindow(hwnd) || !WINPROC_TestLBForStr(hwnd, msg)) { *result = LB_ERR; return 0; }
++    if (probe)
++    {
++        LRESULT length = 0;
++        ret = callback( hwnd, msg, index, (LPARAM)buf, &length, arg );
++        if (length < 0) { *result = length; return ret; }
++    }
++    if (!dst || !IsWindow(hwnd) || !WINPROC_TestLBForStr(hwnd, msg)) { *result = LB_ERR; return ret; }
++    memset( buf, 0, unit );
++    return callback( hwnd, msg, index, (LPARAM)buf, result, arg );
++}
++
++/* 真机 ansimap.c 的 Item/不存字的：按本程序指针宽度取数据，返回调用者的单位数。
++ * 空目标只问长度，32 位还会取进临时格。 */
++static LRESULT get_list_data( winproc_callback_t callback, HWND hwnd, UINT msg, WPARAM index,
++                              LPARAM dst, LRESULT *result, void *arg, UINT unit )
++{
++    ULONG_PTR data = 0;
++    LRESULT count = 0, ret;
++    BYTE buffer[1024], *ptr;
++
++    ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, index, 0, &count, arg );
++    *result = LB_ERR;
++    if (count < 0 || count >= 0x40000000 || (!dst && sizeof(data) == 8) ||
++        !IsWindow(hwnd) || WINPROC_TestLBForStr(hwnd, msg)) return ret;
++    /* 程序自己的过程也可能带着自绘样式，给它留出刚才报的大小。 */
++    if (!(ptr = get_buffer( buffer, sizeof(buffer), (count + 1) * sizeof(WCHAR) ))) return ret;
++    memset( ptr, 0, sizeof(data) );
++    ret = callback( hwnd, msg, index, (LPARAM)ptr, result, arg );
++    memcpy( &data, ptr, sizeof(data) );
++    free_buffer( buffer, ptr );
++    if (!dst) *result = LB_ERR;
++    else if (*result >= 0)
++    {
++        memcpy( (void *)dst, &data, sizeof(data) );
++        *result = sizeof(data) / unit;
++    }
++    return ret;
++}
++
+ /**********************************************************************
+  *	     WINPROC_CallProcAtoW
+  *
+@@ -375,6 +422,12 @@
+ 
+     case WM_GETTEXT:
+     case WM_ASKCBFORMATNAME:
++        /* 真机 ansimap.c 的 Out：不到两格不问，只有 W 版接收缓冲的一格清零。 */
++        if (msg == WM_ASKCBFORMATNAME && wParam < 2)
++        {
++            *result = 0;
++            break;
++        }
+         {
+             WCHAR *ptr, buffer[512];
+             LPSTR str = (LPSTR)lParam;
+@@ -387,6 +440,9 @@
+                 len = get_text_count( *result, room - 1 );
+                 RtlUnicodeToMultiByteN( str, min( wParam, 0x7fffffff ) - 1, &len, ptr, len * sizeof(WCHAR) );
+                 str[len] = 0;
++                /* 真机 ansimap.c 的 Out/AW_ASKCBFORMATNAME_60_说0、ansiold.c 的 Quiet/WA_30c：
++                 * 取格式名答零时清两个字节。前面已排除容量小于二的，WM_GETTEXT 只清一个。 */
++                if (msg == WM_ASKCBFORMATNAME && !*result) str[1] = 0;
+                 *result = len;
+             }
+             free_buffer( buffer, ptr );
+@@ -436,10 +492,11 @@
+     case CB_GETLBTEXT:
+         if (get_builtin_list_procA( callback, arg ))
+             ret = callback( hwnd, msg, wParam, lParam, result, get_builtin_list_procA( callback, arg ));
+-        else if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
++        else if (WINPROC_TestLBForStr( hwnd, msg ))
+         {
+             WCHAR *ptr, buffer[512];
+-            LRESULT count;
++            LRESULT count = 0;
++            BOOL probe;
+ 
+             /* ask how long the item is first, as Windows does */
+             ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
+@@ -447,10 +504,12 @@
+             if (count < 0) break;
+             *result = LB_ERR;
+             if (count >= 0x40000000) break;
++            probe = count > 0;
+             count = max( count, ARRAY_SIZE(buffer) - 1 );  /* a program may say too little */
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), (count + 1) * sizeof(WCHAR) ))) break;
+             ptr[0] = 0;
+-            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
++            ret = get_list_item( callback, hwnd, msg, wParam, lParam, result, arg, ptr, sizeof(*ptr), probe );
++            ptr[count] = 0;
+             if (*result >= 0)
+             {
+                 DWORD len;
+@@ -461,14 +520,22 @@
+             }
+             free_buffer( buffer, ptr );
+         }
+-        else ret = callback( hwnd, msg, wParam, lParam, result, arg );
++        else ret = get_list_data( callback, hwnd, msg, wParam, lParam, result, arg, sizeof(char) );
+         break;
+ 
+     case EM_GETLINE:
+         {
+             WCHAR *ptr, buffer[512];
+-            WORD len = *(WORD *)lParam;
+-
++            WORD len = lParam ? *(WORD *)lParam : 0;
++
++            /* 真机 ansimap.c 的 Line/AW_0、AW_1：程序的过程放不下长度字就不发。
++             * ansitext.c 的 Line/A_A_1、W_A_1：自带编辑框给一格仍能取一个字。 */
++            if (!len || (len == 1 && !(callback == call_window_proc && builtin_procsW &&
++                                      arg == builtin_procsW[NTUSER_WNDPROC_EDIT][0])))
++            {
++                *result = 0;
++                break;
++            }
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), len * sizeof(WCHAR) ))) break;
+             *((WORD *)ptr) = len;   /* store the length */
+             ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+@@ -484,11 +551,11 @@
+         break;
+ 
+     case WM_GETDLGCODE:
++        /* 真机 ansimap.c 的 Code：MSG 里的字符保持发来的值。仍给过程一份副本。 */
+         if (lParam)
+         {
+-            MSG newmsg = *(MSG *)lParam;
+-            if (map_wparam_AtoW( newmsg.message, &newmsg.wParam, WMCHAR_MAP_NOMAPPING ))
+-                ret = callback( hwnd, msg, wParam, (LPARAM)&newmsg, result, arg );
++            MSG copy = *(MSG *)lParam;
++            ret = callback( hwnd, msg, wParam, (LPARAM)&copy, result, arg );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;
+@@ -514,7 +581,13 @@
+             break;
+         }
+         ret = callback( hwnd, msg, wParam, lParam, result, arg );
+-        if (*result > 0 && *result < 0x40000000 && (msg == WM_GETTEXTLENGTH || WINPROC_TestLBForStr( hwnd, msg )))
++        /* 真机 ansimap.c 的 Len：自绘且不存字，正长度在两种位数都报八字节。 */
++        if (*result > 0 && msg != WM_GETTEXTLENGTH && !WINPROC_TestLBForStr( hwnd, msg ))
++        {
++            *result = sizeof(ULONG64);
++            break;
++        }
++        if (*result > 0 && *result < 0x40000000)
+         {
+             WCHAR *ptr, buffer[512];
+             LRESULT tmp;
+@@ -626,6 +699,13 @@
+ 
+     case WM_GETTEXT:
+     case WM_ASKCBFORMATNAME:
++        /* 真机 ansimap.c 的 Out：不到两格不问，只有 W 版接收缓冲的一格清零。 */
++        if (msg == WM_ASKCBFORMATNAME && wParam < 2)
++        {
++            if (wParam && lParam) *(WCHAR *)lParam = 0;
++            *result = 0;
++            break;
++        }
+         {
+             char *ptr, buffer[512];
+             DWORD len, room = get_text_room( callback, hwnd, msg, wParam, arg, FALSE );
+@@ -648,7 +728,13 @@
+     case CB_GETLBTEXTLEN:
+     case LB_GETTEXTLEN:
+         ret = callback( hwnd, msg, wParam, lParam, result, arg );
+-        if (*result > 0 && *result < 0x20000000 && (msg == WM_GETTEXTLENGTH || WINPROC_TestLBForStr( hwnd, msg )))
++        /* 真机 ansimap.c 的 Len：自绘且不存字，正长度在两种位数都报八字节。 */
++        if (*result > 0 && msg != WM_GETTEXTLENGTH && !WINPROC_TestLBForStr( hwnd, msg ))
++        {
++            *result = sizeof(ULONG64);
++            break;
++        }
++        if (*result > 0 && *result < 0x20000000)
+         {
+             /* the answer is in bytes, look at the text to count characters. Some programs answer in characters
+              * (a rich edit control does), so take room for as many bytes as that may be */
+@@ -705,9 +791,12 @@
+             DWORD lenA, lenW = (lstrlenW(strW) + 1) * sizeof(WCHAR);
+ 
+             RtlUnicodeToMultiByteSize( &lenA, strW, lenW );
+-            if ((ptr = get_buffer( buffer, sizeof(buffer), lenA )))
++            /* 真机 ansilayer.c 的 Lay/Edit_Wa：内层可能转交给 W 过程。
++             * 字节串后再补两个零，奇偶长度都能在这份临时缓冲内读到完整宽零。 */
++            if (lenA <= MAXDWORD - sizeof(WCHAR) && (ptr = get_buffer( buffer, sizeof(buffer), lenA + sizeof(WCHAR) )))
+             {
+                 RtlUnicodeToMultiByteN( ptr, lenA, NULL, strW, lenW );
++                memset( ptr + lenA, 0, sizeof(WCHAR) );
+                 ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+                 free_buffer( buffer, ptr );
+             }
+@@ -753,10 +842,11 @@
+ 
+     case LB_GETTEXT:
+     case CB_GETLBTEXT:
+-        if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
++        if (WINPROC_TestLBForStr( hwnd, msg ))
+         {
+             char *ptr, buffer[1024];
+-            LRESULT count;
++            LRESULT count = 0;
++            BOOL probe;
+ 
+             /* ask how long the item is first, as Windows does */
+             ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
+@@ -764,11 +854,13 @@
+             if (count < 0) break;
+             *result = LB_ERR;
+             if (count >= 0x40000000) break;
++            probe = count > 0;
+             /* a program may say too little, or count characters */
+             count = max( count * 2, ARRAY_SIZE(buffer) - 1 );
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), count + 1 ))) break;
+             ptr[0] = 0;
+-            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
++            ret = get_list_item( callback, hwnd, msg, wParam, lParam, result, arg, ptr, sizeof(*ptr), probe );
++            ptr[count] = 0;
+             if (*result >= 0)
+             {
+                 if (!*result) ptr[0] = 0;
+@@ -776,20 +868,27 @@
+             }
+             free_buffer( buffer, ptr );
+         }
+-        else ret = callback( hwnd, msg, wParam, lParam, result, arg );
++        else ret = get_list_data( callback, hwnd, msg, wParam, lParam, result, arg, sizeof(WCHAR) );
+         break;
+ 
+     case EM_GETLINE:
+         {
+             char *ptr, buffer[512];
+-            WORD len = *(WORD *)lParam;
+-
++            WORD len = lParam ? *(WORD *)lParam : 0;
++            CPINFO info;
++            WORD room;
++
++            /* 真机 ansimap.c 的 Line/WA：单字节页原数，0 不发，8000 发 0。
++             * 多字节页保留补丁 0034 的两倍空间。 */
++            if (!len) { *result = 0; break; }
++            room = len * 2;
++            if (len < 0x8000 && GetCPInfo( CP_ACP, &info ) && info.MaxCharSize == 1) room = len;
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), len * 2 ))) break;
+-            *((WORD *)ptr) = len * 2;   /* store the length */
++            *((WORD *)ptr) = room;
+             ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+             if (is_answered( callback, ret ))
+             {
+-                DWORD reslen = get_text_count( *result, len * 2 );
++                DWORD reslen = get_text_count( *result, room );
+                 RtlMultiByteToUnicodeN( (LPWSTR)lParam, len*sizeof(WCHAR), &reslen, ptr, reslen );
+                 *result = reslen / sizeof(WCHAR);
+                 if (*result < len) ((LPWSTR)lParam)[*result] = 0;
+@@ -799,22 +898,11 @@
+         break;
+ 
+     case WM_GETDLGCODE:
++        /* 真机 ansimap.c 的 Code：MSG 里的字符保持发来的值。仍给过程一份副本。 */
+         if (lParam)
+         {
+-            MSG newmsg = *(MSG *)lParam;
+-            switch(newmsg.message)
+-            {
+-            case WM_CHAR:
+-            case WM_DEADCHAR:
+-            case WM_SYSCHAR:
+-            case WM_SYSDEADCHAR:
+-                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, FALSE );
+-                break;
+-            case WM_IME_CHAR:
+-                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, TRUE );
+-                break;
+-            }
+-            ret = callback( hwnd, msg, wParam, (LPARAM)&newmsg, result, arg );
++            MSG copy = *(MSG *)lParam;
++            ret = callback( hwnd, msg, wParam, (LPARAM)&copy, result, arg );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;

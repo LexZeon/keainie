@@ -1,0 +1,212 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：按三点或源矩形枚举图元文件，按源单位回放
+
+依据：微软 Graphics Functions、Graphics::EnumerateMetafile、Unit 和 Metafile::PlayRecord。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus.spec
++++ b/dlls/gdiplus/gdiplus.spec
+@@ -194,10 +194,10 @@
+ 194 stdcall GdipEnumerateMetafileDestPointI(ptr ptr ptr ptr ptr ptr)
+-195 stub GdipEnumerateMetafileDestPoints
+-196 stub GdipEnumerateMetafileDestPointsI
++195 stdcall GdipEnumerateMetafileDestPoints(ptr ptr ptr long ptr ptr ptr)
++196 stdcall GdipEnumerateMetafileDestPointsI(ptr ptr ptr long ptr ptr ptr)
+ 197 stdcall GdipEnumerateMetafileDestRect(ptr ptr ptr ptr ptr ptr)
+ 198 stdcall GdipEnumerateMetafileDestRectI(ptr ptr ptr ptr ptr ptr)
+-199 stub GdipEnumerateMetafileSrcRectDestPoint
+-200 stub GdipEnumerateMetafileSrcRectDestPointI
++199 stdcall GdipEnumerateMetafileSrcRectDestPoint(ptr ptr ptr ptr long ptr ptr ptr)
++200 stdcall GdipEnumerateMetafileSrcRectDestPointI(ptr ptr ptr ptr long ptr ptr ptr)
+ 201 stdcall GdipEnumerateMetafileSrcRectDestPoints(ptr ptr ptr long ptr long ptr ptr ptr)
+-202 stub GdipEnumerateMetafileSrcRectDestPointsI
++202 stdcall GdipEnumerateMetafileSrcRectDestPointsI(ptr ptr ptr long ptr long ptr ptr ptr)
+ 203 stdcall GdipEnumerateMetafileSrcRectDestRect(ptr ptr ptr ptr long ptr ptr ptr)
+--- a/include/gdiplusflat.h
++++ b/include/gdiplusflat.h
+@@ -220,2 +220,17 @@
+     GDIPCONST GpRect*,EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
++GpStatus WINGDIPAPI GdipEnumerateMetafileDestPoints(GpGraphics*,GDIPCONST GpMetafile*,
++    GDIPCONST GpPointF*,INT,
++    EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
++GpStatus WINGDIPAPI GdipEnumerateMetafileDestPointsI(GpGraphics*,GDIPCONST GpMetafile*,
++    GDIPCONST GpPoint*,INT,
++    EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPoint(GpGraphics*,GDIPCONST GpMetafile*,
++    GDIPCONST GpPointF*,GDIPCONST GpRectF*,Unit,
++    EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPointI(GpGraphics*,GDIPCONST GpMetafile*,
++    GDIPCONST GpPoint*,GDIPCONST GpRect*,Unit,
++    EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPointsI(GpGraphics*,GDIPCONST GpMetafile*,
++    GDIPCONST GpPoint*,INT,GDIPCONST GpRect*,Unit,
++    EnumerateMetafileProc,VOID*,GDIPCONST GpImageAttributes*);
+ GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPoints(GpGraphics*,
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -3570,5 +3570,6 @@
+
++        /* DrawImagePointsRect 上面已将来源换成像素，枚举时不能再换一次。 */
+         set_rect(&rc, srcx, srcy, srcwidth, srcheight);
+         return GdipEnumerateMetafileSrcRectDestPoints(graphics, (GpMetafile*)image,
+-            points, count, &rc, srcUnit, play_metafile_proc, image, imageAttributes);
++            points, count, &rc, UnitPixel, play_metafile_proc, image, imageAttributes);
+     }
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -3826,2 +3826,13 @@
+         pStr, data->callback_data);
++}
++
++/* 微软 Graphics::EnumerateMetafile 的 srcUnit 指来源的单位。回放矩阵接收
++ * 像素，位置和宽高都按图元文件各自的横、纵分辨率换算（微软 Unit）。 */
++static void source_pixels(const GpMetafile *mf, const GpRectF *src, Unit unit, GpRectF *pixels)
++{
++    set_rect(pixels,
++        units_to_pixels(src->X, unit, mf->image.xres, mf->printer_display),
++        units_to_pixels(src->Y, unit, mf->image.yres, mf->printer_display),
++        units_to_pixels(src->Width, unit, mf->image.xres, mf->printer_display),
++        units_to_pixels(src->Height, unit, mf->image.yres, mf->printer_display));
+ }
+@@ -3844,3 +3855,3 @@
+
+-    if (!graphics || !metafile || !destPoints || count != 3 || !srcRect)
++    if (!graphics || !metafile || !destPoints || count != 3 || !srcRect || !callback)
+         return InvalidParameter;
+@@ -3863,3 +3874,6 @@
+     real_metafile->playback_dc = NULL;
+-    real_metafile->src_rect = *srcRect;
++    if (srcUnit == UnitPixel)
++        real_metafile->src_rect = *srcRect;
++    else
++        source_pixels(metafile, srcRect, srcUnit, &real_metafile->src_rect);
+
+@@ -3986,2 +4000,80 @@
+ }
++
++/* 微软 Graphics Functions 和 Graphics::EnumerateMetafile：目标平行四边形
++ * 给左上、右上、左下三点。先查点数再读数组，整数坐标先转浮点再算边长。 */
++static void destination_points(const GpPoint *points, GpPointF *out)
++{
++    int i;
++    for (i = 0; i < 3; ++i)
++    {
++        out[i].X = points[i].X;
++        out[i].Y = points[i].Y;
++    }
++}
++
++GpStatus WINGDIPAPI GdipEnumerateMetafileDestPoints(GpGraphics *graphics,
++    GDIPCONST GpMetafile *mf, GDIPCONST GpPointF *points, INT count,
++    EnumerateMetafileProc callback, VOID *data, GDIPCONST GpImageAttributes *attrs)
++{
++    if (!mf) return InvalidParameter;
++    return GdipEnumerateMetafileSrcRectDestPoints(graphics, mf, points, count,
++        &mf->bounds, mf->unit, callback, data, attrs);
++}
++
++GpStatus WINGDIPAPI GdipEnumerateMetafileDestPointsI(GpGraphics *graphics,
++    GDIPCONST GpMetafile *mf, GDIPCONST GpPoint *points, INT count,
++    EnumerateMetafileProc callback, VOID *data, GDIPCONST GpImageAttributes *attrs)
++{
++    GpPointF dest[3];
++
++    if (!points || count != 3) return InvalidParameter;
++    destination_points(points, dest);
++    return GdipEnumerateMetafileDestPoints(graphics, mf, dest, 3, callback, data, attrs);
++}
++
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPointsI(GpGraphics *graphics,
++    GDIPCONST GpMetafile *mf, GDIPCONST GpPoint *points, INT count,
++    GDIPCONST GpRect *src, Unit unit, EnumerateMetafileProc callback,
++    VOID *data, GDIPCONST GpImageAttributes *attrs)
++{
++    GpPointF dest[3];
++    GpRectF rect;
++
++    if (!points || count != 3 || !src) return InvalidParameter;
++    destination_points(points, dest);
++    set_rect(&rect, src->X, src->Y, src->Width, src->Height);
++    return GdipEnumerateMetafileSrcRectDestPoints(graphics, mf, dest, 3, &rect,
++        unit, callback, data, attrs);
++}
++
++/* 微软 Graphics::EnumerateMetafile 的单点是显示区域的左上角。
++ * 和整幅的 DestPoint 一样，取所选区域的像素宽高。 */
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPoint(GpGraphics *graphics,
++    GDIPCONST GpMetafile *mf, GDIPCONST GpPointF *point, GDIPCONST GpRectF *src,
++    Unit unit, EnumerateMetafileProc callback, VOID *data, GDIPCONST GpImageAttributes *attrs)
++{
++    GpRectF rect, dest;
++
++    if (!mf || !point || !src) return InvalidParameter;
++    source_pixels(mf, src, unit, &rect);
++    set_rect(&dest, point->X, point->Y, rect.Width, rect.Height);
++    return GdipEnumerateMetafileSrcRectDestRect(graphics, mf, &dest, &rect,
++        UnitPixel, callback, data, attrs);
++}
++
++GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPointI(GpGraphics *graphics,
++    GDIPCONST GpMetafile *mf, GDIPCONST GpPoint *point, GDIPCONST GpRect *src,
++    Unit unit, EnumerateMetafileProc callback, VOID *data, GDIPCONST GpImageAttributes *attrs)
++{
++    GpPointF dest;
++    GpRectF rect;
++
++    if (!point || !src) return InvalidParameter;
++    dest.X = point->X;
++    dest.Y = point->Y;
++    set_rect(&rect, src->X, src->Y, src->Width, src->Height);
++    return GdipEnumerateMetafileSrcRectDestPoint(graphics, mf, &dest, &rect,
++        unit, callback, data, attrs);
++}
++
+ GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestRectI( GpGraphics * graphics,
+@@ -3993,11 +4085,5 @@
+
+-    destRectF.X = destRect->X;
+-    destRectF.Y = destRect->Y;
+-    destRectF.Width = destRect->Width;
+-    destRectF.Height = destRect->Height;
+-
+-    srcRectF.X = srcRect->X;
+-    srcRectF.Y = srcRect->Y;
+-    srcRectF.Width = srcRect->Width;
+-    srcRectF.Height = srcRect->Height;
++    if (!destRect || !srcRect) return InvalidParameter;
++    set_rect(&destRectF, destRect->X, destRect->Y, destRect->Width, destRect->Height);
++    set_rect(&srcRectF, srcRect->X, srcRect->Y, srcRect->Width, srcRect->Height);
+
+@@ -4010,12 +4096,4 @@
+ {
+-    GpPointF points[3];
+-
+-    if (!graphics || !metafile || !dest) return InvalidParameter;
+-
+-    points[0].X = points[2].X = dest->X;
+-    points[0].Y = points[1].Y = dest->Y;
+-    points[1].X = dest->X + dest->Width;
+-    points[2].Y = dest->Y + dest->Height;
+-
+-    return GdipEnumerateMetafileSrcRectDestPoints(graphics, metafile, points, 3,
++    if (!metafile) return InvalidParameter;
++    return GdipEnumerateMetafileSrcRectDestRect(graphics, metafile, dest,
+         &metafile->bounds, metafile->unit, callback, cb_data, attrs);
+@@ -4043,14 +4121,5 @@
+ {
+-    GpRectF destf;
+-
+-    if (!graphics || !metafile || !dest) return InvalidParameter;
+-
+-    destf.X = dest->X;
+-    destf.Y = dest->Y;
+-    destf.Width = units_to_pixels(metafile->bounds.Width, metafile->unit,
+-                                  metafile->image.xres, metafile->printer_display);
+-    destf.Height = units_to_pixels(metafile->bounds.Height, metafile->unit,
+-                                   metafile->image.yres, metafile->printer_display);
+-
+-    return GdipEnumerateMetafileDestRect(graphics, metafile, &destf, callback, cb_data, attrs);
++    if (!metafile) return InvalidParameter;
++    return GdipEnumerateMetafileSrcRectDestPoint(graphics, metafile, dest,
++        &metafile->bounds, metafile->unit, callback, cb_data, attrs);
+ }

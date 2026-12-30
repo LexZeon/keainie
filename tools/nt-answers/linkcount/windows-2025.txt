@@ -1,0 +1,22 @@
+LinkCount/pipe	access=00000000:120189 five=00000000:1,1,0 room=12 s=c000000d io=55555555:55555555 fields=2779096485,2779096485,165,165 pad=a5a5 spare=1
+LinkCount/short	access=00000000:13019f five=00000000:1,0,0 room=11 s=c0000004 io=55555555:55555555 fields=2779096485,2779096485,165,165 pad=a5a5 spare=1
+LinkCount/one	access=00000000:13019f five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/long	access=00000000:13019f five=00000000:1,0,0 room=13 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/folder	access=00000000:120089 five=00000000:1,0,1 room=32 s=00000000 io=00000000:c fields=1,1,0,1 pad=0000 spare=1
+LinkCount/sync	access=00000000:100000 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/attributes	access=00000000:80 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/data	access=00000000:100001 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/pair_a	access=00000000:13019f five=00000000:2,0,0 room=12 s=00000000 io=00000000:c fields=2,2,0,0 pad=0000 spare=1
+LinkCount/pair_b	access=00000000:130089 five=00000000:2,0,0 room=12 s=00000000 io=00000000:c fields=2,2,0,0 pad=0000 spare=1
+LinkCount/delete	set=00000000
+LinkCount/pending_a	access=00000000:13019f five=00000000:1,1,0 room=12 s=00000000 io=00000000:c fields=1,2,1,0 pad=0000 spare=1
+LinkCount/pending_b	access=00000000:130089 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,2,0,0 pad=0000 spare=1
+LinkCount/cancel	set=00000000
+LinkCount/again_a	access=00000000:13019f five=00000000:2,0,0 room=12 s=00000000 io=00000000:c fields=2,2,0,0 pad=0000 spare=1
+LinkCount/again_b	access=00000000:130089 five=00000000:2,0,0 room=12 s=00000000 io=00000000:c fields=2,2,0,0 pad=0000 spare=1
+LinkCount/posix	set=00000000
+LinkCount/posix_a	access=00000000:13019f five=00000000:1,1,0 room=12 s=00000000 io=00000000:c fields=1,2,1,0 pad=0000 spare=1
+LinkCount/posix_b	access=00000000:130089 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,2,0,0 pad=0000 spare=1
+LinkCount/left	access=00000000:130089 five=00000000:1,0,0 room=12 s=00000000 io=00000000:c fields=1,1,0,0 pad=0000 spare=1
+LinkCount/last	set=00000000
+LinkCount/last_pending	access=00000000:130089 five=00000000:0,1,0 room=12 s=00000000 io=00000000:c fields=0,1,1,0 pad=0000 spare=1

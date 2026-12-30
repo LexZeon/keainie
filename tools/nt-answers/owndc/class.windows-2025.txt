@@ -1,0 +1,12 @@
+own release=1 same=1 brush=1 font=1 color=1 mode=1 clip=1
+own cache=1 default=1 other=1 inherited=0 owner=1
+own paint=1 erase=1 color=1 visible=101 pixels=000000,ffffff,000000 after=10 saved=1 restore=1 opaque=1
+own first_gone=1 second_same=1 both_gone=0
+common release=1 same=1 brush=0 font=0 color=0 mode=0 clip=0
+common cache=1 default=1 other=1 inherited=0 owner=1
+common paint=1 erase=1 color=0 visible=101 pixels=ffffff,ffffff,ffffff after=11 saved=0 restore=0 opaque=1
+common first_gone=1 second_same=1 both_gone=1
+class release=1 same=1 brush=1 font=1 color=1 mode=1 clip=1
+class cache=1 default=1 other=0 inherited=1 owner=1
+class paint=1 erase=1 color=1 visible=101 pixels=000000,ffffff,000000 after=10 saved=1 restore=1 opaque=1
+class first_gone=0 second_same=1 both_gone=0

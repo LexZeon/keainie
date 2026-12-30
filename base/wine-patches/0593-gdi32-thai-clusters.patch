@@ -1,0 +1,39 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 泰文拆字时跨过没有输入字符的虚线圆更新簇号
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -849,7 +849,27 @@
+                 nextIndex = OpenType_apply_GSUB_lookup(psc->GSUB_Table, feature->lookups[lookup_index], pwOutGlyphs, i, write_dir, pcGlyphs, room);
+                 if (*pcGlyphs != prevCount)
+                 {
+-                    UpdateClusters(nextIndex, *pcGlyphs - prevCount, write_dir, cChars, pwLogClust);
++                    /* shaperoom 的连续 ำ、shapemarks 的 thai 2。虚线圆没有自己的
++                     * 输入字符，下一格未必有簇号可查。拆字时把后面的下标全挪开，
++                     * 免得下一簇指回这个字的尾巴（文档 ScriptShape 的 pwLogClust）。 */
++                    if (psa->eScript == Script_Thai && write_dir > 0 && *pcGlyphs > prevCount)
++                    {
++                        int j;
++                        for (j = 0; j < cChars; ++j)
++                        {
++                            int delta = *pcGlyphs - prevCount;
++                            if (pwLogClust[j] <= i) continue;
++                            /* pwLogClust 是 WORD。拆字后连下标都放不下，沿用容量不足的出口。 */
++                            if (delta > 0xffff - pwLogClust[j])
++                            {
++                                *room = -1;
++                                return GSUB_E_NOGLYPH;
++                            }
++                            pwLogClust[j] += delta;
++                        }
++                    }
++                    else
++                        UpdateClusters(nextIndex, *pcGlyphs - prevCount, write_dir, cChars, pwLogClust);
+                     i = nextIndex;
+                 }
+                 else

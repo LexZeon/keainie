@@ -1,0 +1,251 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行编辑框粘贴中途复制时改用新文字
+
+真 Windows 2025 edit/nested 的 multi paste、pastelimit：
+删字通知里让同一个编辑框复制，它接着插入新复制的字。
+插字通知里才复制，不再改变这次插入。按微软 SetClipboardData，
+交给系统后不再借用剪贴板内存。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -72,12 +72,20 @@
+ 	SCRIPT_STRING_ANALYSIS ssa;	/* Uniscribe Data */
+ 	struct tagLINEDEF *next;
+ } LINEDEF;
++
++struct paste_copy
++{
++	LPWSTR text;
++	UINT len;
++	BOOL waiting;
++};
+ 
+ typedef struct
+ {
+ 	BOOL is_unicode;		/* 给程序的文字句柄和断词回调用哪种字 */
+ 	BOOL unicode_margins;		/* 字体边距沿用建窗时的过程版本 */
+ 	LPWSTR text;			/* the actual contents of the control */
++	struct paste_copy paste;	/* 多行粘贴删字通知期间，同框新复制的字 */
+         UINT text_serial;               /* 回调中即使换成等长的字，原选区也不能再用 */
+         UINT text_length;               /* cached length of text buffer (in WCHARs) - use get_text_length() to retrieve */
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+@@ -3071,14 +3079,37 @@
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+-		/* The selection goes first, and the parent hears of that too */
++		/* 真机 edit/nested 的 multi paste、pastelimit 1/2 copy：删选区时
++		 * 父窗口让本框复制，随后插入新复制的字。3/4 copy 已在插字，
++		 * 不再换。每层粘贴分开记，销毁后也收回自己的副本。 */
++		struct paste_copy outer = es->paste;
++
++		if (way == CHANGE_PASTED)
++		{
++			es->paste.text = NULL;
++			es->paste.waiting = cut;
++		}
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+ 			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE, FALSE);
+ 			DeleteObject(hrgn);
+ 		}
++		if (way == CHANGE_PASTED)
++		{
++			es->paste.waiting = FALSE;
++			if (es->paste.text)
++			{
++				str = es->paste.text;
++				strl = es->paste.len;
++			}
++		}
+ 		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
++		if (way == CHANGE_PASTED)
++		{
++			HeapFree(GetProcessHeap(), 0, es->paste.text);
++			es->paste = outer;
++		}
+ 	}
+ 	else
+ 	{
+@@ -3479,12 +3510,33 @@
+ 		s = min(es->selection_start, es->selection_end);
+ 		len = min(len, get_text_length(es) - s);
+ 		if ((hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR)))) {
+-			dst = GlobalLock(hdst);
++			LPWSTR copy = NULL;
++			SIZE_T bytes = (len + 1) * sizeof(WCHAR);
++
++			if (!(dst = GlobalLock(hdst)))
++			{
++				GlobalFree(hdst);
++				goto close;
++			}
+ 			memcpy(dst, es->text + s, len * sizeof(WCHAR));
+ 			dst[len] = 0; /* ensure 0 termination */
+ 			TRACE("%s\n", debugstr_w(dst));
++			/* 微软 SetClipboardData：成功后句柄归系统。交出前留副本，
++			 * 交出成功才改待插的字，不拿剪贴板指针跨过父窗口回调。 */
++			if (!cut && es->paste.waiting && (copy = HeapAlloc(GetProcessHeap(), 0, bytes)))
++				memcpy(copy, dst, bytes);
+ 			GlobalUnlock(hdst);
+-			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
++			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst)))
++			{
++				GlobalFree(hdst);
++				HeapFree(GetProcessHeap(), 0, copy);
++			}
++			else if (copy)
++			{
++				HeapFree(GetProcessHeap(), 0, es->paste.text);
++				es->paste.text = copy;
++				es->paste.len = len;
++			}
+ 		}
+ 	}
+ 	else
+@@ -3498,6 +3550,7 @@
+ 		}
+ 		return FALSE;
+ 	}
++close:
+ 	NtUserCloseClipboard();
+ 	return ret;
+ }
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -85,9 +85,17 @@
+ 	struct tagLINEDEF *next;
+ } LINEDEF;
+ 
++struct paste_copy
++{
++	LPWSTR text;
++	UINT len;
++	BOOL waiting;
++};
++
+ typedef struct
+ {
+ 	LPWSTR text;			/* the actual contents of the control */
++	struct paste_copy paste;	/* 多行粘贴删字通知期间，同框新复制的字 */
+         UINT text_serial;               /* 回调中即使换成等长的字，原选区也不能再用 */
+         UINT text_length;               /* cached length of text buffer (in WCHARs) - use get_text_length() to retrieve */
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+@@ -2872,14 +2880,37 @@
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+-		/* The selection goes first, and the parent hears of that too */
++		/* 真机 edit/nested 的 multi paste、pastelimit 1/2 copy：删选区时
++		 * 父窗口让本框复制，随后插入新复制的字。3/4 copy 已在插字，
++		 * 不再换。每层粘贴分开记，销毁后也收回自己的副本。 */
++		struct paste_copy outer = es->paste;
++
++		if (way == CHANGE_PASTED)
++		{
++			es->paste.text = NULL;
++			es->paste.waiting = cut;
++		}
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+ 			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, FALSE);
+ 			DeleteObject(hrgn);
++		}
++		if (way == CHANGE_PASTED)
++		{
++			es->paste.waiting = FALSE;
++			if (es->paste.text)
++			{
++				str = es->paste.text;
++				strl = es->paste.len;
++			}
+ 		}
+ 		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
++		if (way == CHANGE_PASTED)
++		{
++			Free(es->paste.text);
++			es->paste = outer;
++		}
+ 	}
+ 	else
+ 	{
+@@ -3221,7 +3252,7 @@
+  *	WM_COPY
+  *
+  */
+-static BOOL EDIT_WM_Copy(EDITSTATE *es)
++static BOOL EDIT_WM_Copy(EDITSTATE *es, BOOL cut)
+ {
+ 	UINT s = min(es->selection_start, es->selection_end);
+ 	UINT len = max(es->selection_start, es->selection_end) - s;
+@@ -3238,16 +3269,38 @@
+ 		s = min(es->selection_start, es->selection_end);
+ 		len = min(len, get_text_length(es) - s);
+ 		if ((hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR)))) {
+-			dst = GlobalLock(hdst);
++			LPWSTR copy = NULL;
++			SIZE_T bytes = (len + 1) * sizeof(WCHAR);
++
++			if (!(dst = GlobalLock(hdst)))
++			{
++				GlobalFree(hdst);
++				goto close;
++			}
+ 			memcpy(dst, es->text + s, len * sizeof(WCHAR));
+ 			dst[len] = 0; /* ensure 0 termination */
+ 			TRACE("%s\n", debugstr_w(dst));
++			/* 微软 SetClipboardData：成功后句柄归系统。交出前留副本，
++			 * 交出成功才改待插的字，不拿剪贴板指针跨过父窗口回调。 */
++			if (!cut && es->paste.waiting && (copy = Alloc(bytes)))
++				memcpy(copy, dst, bytes);
+ 			GlobalUnlock(hdst);
+-			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
++			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst)))
++			{
++				GlobalFree(hdst);
++				Free(copy);
++			}
++			else if (copy)
++			{
++				Free(es->paste.text);
++				es->paste.text = copy;
++				es->paste.len = len;
++			}
+ 		}
+ 	}
+ 	/* 真机 edit/around 的 cut destroy：第六版不再通知，也不再关。 */
+ 	else return FALSE;
++close:
+ 	CloseClipboard();
+ 	return ret;
+ }
+@@ -3276,7 +3329,7 @@
+ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ {
+ 	/* What did not get to the clipboard stays (keainie tools/nt-answers/edit/around.c) */
+-	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es)) EDIT_WM_Clear(es);
++	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es, TRUE)) EDIT_WM_Clear(es);
+ }
+ 
+ 
+@@ -3628,7 +3681,7 @@
+ 			if (!(es->style & ES_READONLY))
+ 				EDIT_WM_Paste(es);
+ 		} else if (control)
+-			EDIT_WM_Copy(es);
++			EDIT_WM_Copy(es, FALSE);
+ 		break;
+ 	case VK_RETURN:
+ 	    /* If the edit doesn't want the return send a message to the default object */
+@@ -5056,7 +5109,7 @@
+         break;
+ 
+     case WM_COPY:
+-        EDIT_WM_Copy(es);
++        EDIT_WM_Copy(es, FALSE);
+         break;
+ 
+     case WM_CREATE:

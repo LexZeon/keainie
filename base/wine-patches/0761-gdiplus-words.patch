@@ -1,0 +1,158 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：按完整分量读写预乘图，复制和锁图保留低字节
+
+据微软 Pixel Format Constants、BitmapData 和 wic2 真机答卷。
+见 docs/research/gdipwords.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -412,20 +412,31 @@
+     *g = row[x*8+3];
+     *b = row[x*8+1];
+     *a = row[x*8+7];
++}
++
++/* 据微软 PixelFormat64bppPARGB 及 wic2 真机的 64bppPBGRA → 32bppBGRA，
++ * 先在原位深解除预乘，再取高字节。两个 WORD 的积不超过 UINT_MAX。
++ * 透明度为零沿用原来的黑色，超出透明度的分量按真机答卷截到满值。 */
++static inline void read_pargb64(WORD *v, const BYTE *src)
++{
++    UINT c, alpha;
++
++    memcpy(v, src, 4 * sizeof(WORD));
++    alpha = v[3];
++    for (c = 0; c < 3; ++c)
++        v[c] = alpha ? min(v[c], alpha) * 65535u / alpha : 0;
+ }
+ 
+ static inline void getpixel_64bppPARGB(BYTE *r, BYTE *g, BYTE *b, BYTE *a,
+     const BYTE *row, UINT x)
+ {
+-    *a = row[x*8+7];
+-    if (*a == 0)
+-        *r = *g = *b = 0;
+-    else
+-    {
+-        *r = row[x*8+5] * 255 / *a;
+-        *g = row[x*8+3] * 255 / *a;
+-        *b = row[x*8+1] * 255 / *a;
+-    }
++    WORD v[4];
++
++    read_pargb64(v, row + (SIZE_T)x * 8);
++    *r = v[2] >> 8;
++    *g = v[1] >> 8;
++    *b = v[0] >> 8;
++    *a = v[3] >> 8;
+ }
+ 
+ static GpStatus bitmap_get_pixel(const GpBitmap *bitmap, const BYTE *row, UINT x, ARGB *color)
+@@ -638,12 +649,11 @@
+ static inline void setpixel_64bppPARGB(BYTE r, BYTE g, BYTE b, BYTE a,
+     BYTE *row, UINT x)
+ {
+-    UINT64 a64, r64, g64, b64;
+-    a64 = a * 257;
+-    r64 = r * a / 255;
+-    g64 = g * a / 255;
+-    b64 = b * a / 255;
+-    *((UINT64*)(row)+x) = (a64<<48)|(r64<<32)|(g64<<16)|b64;
++    /* 据 wic2 真机 32bppBGRA → 64bppPBGRA，扩满 16 位再预乘。
++     * 例如 80804020 对应四个 WORD 1020、2040、4080、8080。 */
++    WORD v[4] = {b * 257u * a / 255, g * 257u * a / 255, r * 257u * a / 255, a * 257u};
++
++    memcpy(row + (SIZE_T)x * 8, v, sizeof(v));
+ }
+ 
+ GpStatus WINGDIPAPI GdipBitmapSetPixel(GpBitmap* bitmap, INT x, INT y,
+@@ -660,7 +670,8 @@
+     g = color>>8;
+     b = color;
+ 
+-    row = bitmap->bits + bitmap->stride * y;
++    /* 据 BitmapData::Stride，与读点一样按有符号行距找行首。 */
++    row = bitmap->bits + (INT_PTR)bitmap->stride * y;
+ 
+     switch (bitmap->format)
+     {
+@@ -734,6 +745,45 @@
+     }
+ }
+ 
++/* 据微软 Bitmap::Clone、LockBits 和 Pixel Format Constants，48 位 RGB、
++ * 64 位 ARGB 的颜色分量都是 WORD。借行、写回和复制时只增减透明通道。
++ * 两边都预乘时按 wic2 的整数颜色降位，直接取高字节，不除再乘。 */
++static GpStatus convert_wide(INT width, INT height, INT dst_stride, BYTE *dst, PixelFormat dst_format,
++        INT src_stride, const BYTE *src, PixelFormat src_format)
++{
++    UINT in_size = PIXELFORMATBPP(src_format) / 8, out_size = PIXELFORMATBPP(dst_format) / 8;
++    INT x, y;
++
++    for (y = 0; y < height; ++y)
++    {
++        const BYTE *in = src + (INT_PTR)y * src_stride;
++        BYTE *out = dst + (INT_PTR)y * dst_stride;
++
++        for (x = 0; x < width; ++x, in += in_size, out += out_size)
++        {
++            WORD v[4];
++
++            if (dst_format == PixelFormat32bppPARGB)
++            {
++                out[0] = in[1];
++                out[1] = in[3];
++                out[2] = in[5];
++                out[3] = in[7];
++                continue;
++            }
++            if (src_format == PixelFormat64bppPARGB)
++                read_pargb64(v, in);
++            else
++            {
++                memcpy(v, in, 3 * sizeof(WORD));
++                v[3] = 65535;
++            }
++            memcpy(out, v, out_size);
++        }
++    }
++    return Ok;
++}
++
+ /* BitmapData 的 Scan0 从选区左上角开始。整字节格式先移指针，
+  * 一字节里放多个点的格式把列号带到取点、写点处。 */
+ static GpStatus convert_rect(INT width, INT height,
+@@ -1194,7 +1244,8 @@
+         case PixelFormat32bppPARGB:
+             convert_rgb_to_rgb(getpixel_48bppRGB, setpixel_32bppPARGB);
+         case PixelFormat64bppARGB:
+-            convert_rgb_to_rgb(getpixel_48bppRGB, setpixel_64bppARGB);
++            return convert_wide(width, height, dst_stride, dst_bits, dst_format,
++                    src_stride, src_bits, src_format);
+         default:
+             break;
+         }
+@@ -1225,7 +1276,8 @@
+         case PixelFormat32bppPARGB:
+             convert_rgb_to_rgb(getpixel_64bppARGB, setpixel_32bppPARGB);
+         case PixelFormat48bppRGB:
+-            convert_rgb_to_rgb(getpixel_64bppARGB, setpixel_48bppRGB);
++            return convert_wide(width, height, dst_stride, dst_bits, dst_format,
++                    src_stride, src_bits, src_format);
+         default:
+             break;
+         }
+@@ -1254,11 +1306,10 @@
+         case PixelFormat32bppARGB:
+             convert_rgb_to_rgb(getpixel_64bppPARGB, setpixel_32bppARGB);
+         case PixelFormat32bppPARGB:
+-            convert_rgb_to_rgb(getpixel_64bppPARGB, setpixel_32bppPARGB);
+         case PixelFormat48bppRGB:
+-            convert_rgb_to_rgb(getpixel_64bppPARGB, setpixel_48bppRGB);
+         case PixelFormat64bppARGB:
+-            convert_rgb_to_rgb(getpixel_64bppPARGB, setpixel_64bppARGB);
++            return convert_wide(width, height, dst_stride, dst_bits, dst_format,
++                    src_stride, src_bits, src_format);
+         default:
+             break;
+         }

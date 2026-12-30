@@ -51,6 +51,15 @@ use Cell::{Bytes, Number, Path, Text};
 pub(crate) type Table = &'static [(&'static str, &'static [(&'static str, Cell)])];
 
 const MACHINE: Table = &[
+    // wowmark.c 的 there_* 两边都能打开。拼写和是否共用按 wowreg.c 的 LM，
+    // 由 low 分出另一边；只建空键，不替用户添加自启动项或安装记录。
+    (r"SOFTWARE\Classes\Installer", &[]),
+    (r"SOFTWARE\Microsoft\Shared Tools\Msinfo", &[]),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", &[]),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", &[]),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDlls", &[]),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer", &[]),
+    (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32", &[]),
     (
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
         &[
@@ -212,6 +221,8 @@ const MACHINE: Table = &[
 ];
 
 const PERSON: Table = &[
+    // 微软「Internet Settings」、RegNotifyChangeKeyValue。只建空键，代理等问到才取（ADR 0347）。
+    (r"Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections", &[]),
     (
         r"Environment",
         &[("TEMP", Path(r"%USERPROFILE%\AppData\Local\Temp")), ("TMP", Path(r"%USERPROFILE%\AppData\Local\Temp"))],
@@ -353,7 +364,24 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         steps.push(Step::Value { root: Root::LocalMachine, path, name: String::new(), data });
     }
     steps.extend(low(&steps));
+    // 微软「Detect if a WebView2 Runtime is already installed」。只在文档点名的两个视图登记。
+    // SDK 的 FaultingModuleVersion 示例只作兼容号，能力还得问 QueryInterface（ADR 0351）。
+    let client = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    for (root, under) in [(Root::LocalMachine, r"SOFTWARE\WOW6432Node"), (Root::CurrentUser, "Software")] {
+        let path = parts(&format!(r"{under}\{client}"));
+        steps.push(Step::Key { root, path: path.clone(), replace: false, default: None });
+        steps.push(Step::Value { root, path, name: "pv".into(), data: Data::Text("128.0.2739.42".into()) });
+    }
     steps
+}
+
+/// filetypes.c 的 JSFile、VBSFile：脚本引擎登记 ScriptEngine 时会连原来的打开命令一起删掉。
+/// 建种子时把系统的文件类型值放在脚本之后写，只补值，保留脚本的引擎、COM 登记和别的动词。
+pub fn separate_file_types(steps: Vec<Step>) -> (Vec<Step>, Vec<Step>) {
+    steps.into_iter().partition(|step| {
+        !matches!(step, Step::Value { root: Root::LocalMachine, path, .. }
+            if matches!(path.as_slice(), [a, b, ..] if a == "SOFTWARE" && b == "Classes"))
+    })
 }
 
 /// 32 位程序看到的那一份（[`view`]）：两边共用的是链接，不共用的照抄；两个程序文件夹是 `(x86)` 的
@@ -471,7 +499,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x3509_2042_5927_40a1;
+pub const PRINT: u64 = 0x4c92_bde4_504c_8ecb;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {
@@ -553,7 +581,48 @@ mod tests {
         placed_with_shell(false)
     }
 
+    /// wowmark.c 的 there_* 和 wowreg.c 的 LM：两边都能开，只有 Classes 下的 Installer 共用。
+    #[test]
+    fn installer_keys_exist_in_both_views() -> Result<(), crate::Status> {
+        let registry = placed();
+        for path in [
+            r"Classes\Installer",
+            r"Microsoft\Shared Tools\Msinfo",
+            r"Microsoft\Windows\CurrentVersion\Uninstall",
+            r"Microsoft\Windows\CurrentVersion\Run",
+            r"Microsoft\Windows\CurrentVersion\SharedDlls",
+            r"Microsoft\Windows\CurrentVersion\Installer",
+            r"Microsoft\Windows NT\CurrentVersion\Drivers32",
+        ] {
+            let full = format!(r"\REGISTRY\MACHINE\SOFTWARE\{path}").encode_utf16().collect::<Vec<_>>();
+            let other = view::narrow(&full);
+            let a = registry.open(None, &full, 0)?;
+            let b = registry.open(None, other.as_deref().unwrap_or(&full), 0)?;
+            assert_eq!(std::sync::Arc::ptr_eq(&a, &b), path == r"Classes\Installer", "{path}");
+            assert_eq!(b.path(), other.unwrap_or(full));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_keys_are_empty() -> Result<(), crate::Status> {
+        let r = placed();
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        let key = r.open(
+            None,
+            &wide(r"\Registry\User\S-1-5-21-1\Software\Microsoft\Windows\CurrentVersion\Internet Settings"),
+            0,
+        )?;
+        r.open(Some(&key), &wide("Connections"), 0)?;
+        assert!(!key.has_proxy_settings());
+        Ok(())
+    }
+
     fn placed_with_shell(powershell: bool) -> Registry {
+        placed_with_scripts(powershell, &[])
+    }
+
+    fn placed_with_scripts(powershell: bool, scripts: &[Step]) -> Registry {
         let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
         let facts = Facts {
             machine: &machine,
@@ -567,10 +636,29 @@ mod tests {
             powershell,
         };
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
-        tree.register(&steps(&facts));
+        let (system, file_types) = separate_file_types(steps(&facts));
+        tree.register(&system);
+        tree.register(scripts);
+        tree.register(&file_types);
         let registry = Registry::new("S-1-5-21-1");
         assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
         registry
+    }
+
+    /// filetypes.c 的 JSFile、.js。脚本先清键再登记引擎，系统补上命令时保留引擎。
+    #[test]
+    fn script_engine_and_file_verbs_are_both_kept() -> Result<(), String> {
+        let script = crate::registrar::parse("HKCR { ForceRemove JSFile { ScriptEngine = s 'JScript' } }")?;
+        let registry = placed_with_scripts(false, &script);
+        let value =
+            |path: &str, name: &str| read(&registry, &format!(r"\Registry\Machine\Software\Classes\{path}"), name);
+        assert_eq!(value(r"JSFile\ScriptEngine", ""), Some((1, "JScript".into())));
+        assert_eq!(value(".js", "Content Type"), Some((1, "application/javascript".into())));
+        assert_eq!(
+            value(r"JSFile\shell\Open\command", ""),
+            Some((1, r#"C:\Windows\System32\WScript.exe "%1" %*"#.into()))
+        );
+        Ok(())
     }
 
     /// 种类和内容（字是去掉结尾 0 的，数写成十六进制）
@@ -594,6 +682,59 @@ mod tests {
                 _ => data.iter().map(|b| format!("{b:02x}")).collect(),
             },
         ))
+    }
+
+    /// wowmark.c 用 CurrentControlSet 打开，第 3 类给出的全名应当能原样再开，往下建也在同一处。
+    #[test]
+    fn control_set_name_opens_the_same_key() -> Result<(), crate::Status> {
+        use crate::registry::{KEY_NAME_INFORMATION, REG_CREATED_NEW_KEY, REG_OPENED_EXISTING_KEY};
+        use std::sync::Arc;
+        let r = placed();
+        let wide = |name: &str| name.encode_utf16().collect::<Vec<_>>();
+        let system = r.open(None, &wide(r"\Registry\Machine\System"), 0)?;
+        let current = r.open(Some(&system), &wide(r"currentCONTROLset\\"), 0)?;
+        let probe = wide("KeainieProbe");
+        let (child, how) = r.create(Some(&current), &probe, &[], 0, 0)?;
+        assert_eq!(how, REG_CREATED_NEW_KEY);
+        for (key, row, start) in
+            [(&current, "Mark/system_low_none", "0 "), (&child, "Mark/made_system_low_next", "0 how=1 ")]
+        {
+            let answer = key.query_key(KEY_NAME_INFORMATION)?;
+            for sheet in [
+                include_str!("../../../../tools/nt-answers/wowmark/windows-2025.tsv"),
+                include_str!("../../../../tools/nt-answers/wowmark32/windows-2025.tsv"),
+            ] {
+                let prefix = format!("{row}\t{start}");
+                let full =
+                    sheet.lines().find_map(|s| s.strip_prefix(&prefix)).ok_or(crate::Status::INVALID_PARAMETER)?;
+                let path = wide(full);
+                let data: Vec<_> = path.iter().copied().flat_map(u16::to_le_bytes).collect();
+                assert_eq!(answer.fixed, 4);
+                assert_eq!(answer.bytes[..4], (data.len() as u32).to_le_bytes());
+                assert_eq!(answer.bytes[4..], data, "{row}");
+                assert!(Arc::ptr_eq(key, &r.open(None, &path, 0)?));
+            }
+        }
+        let (again, how) = r.create(Some(&system), &wide(r"controlset001\\KeainieProbe"), &[], 0, 0)?;
+        assert_eq!(how, REG_OPENED_EXISTING_KEY);
+        assert!(Arc::ptr_eq(&child, &again));
+        r.delete(&again)?;
+        assert_eq!(r.open(Some(&current), &probe, 0).unwrap_err(), crate::Status::OBJECT_NAME_NOT_FOUND);
+        Ok(())
+    }
+
+    /// ADR 0318：时区、重启待办仍按原路径认。按编号找也要读到种子里的同一份值。
+    #[test]
+    fn control_set_opens_seeded_settings() -> Result<(), crate::Status> {
+        let r = placed();
+        for name in [ZONE, crate::reboot::KEY] {
+            let numbered = name.replace("CurrentControlSet", "ControlSet001");
+            let key = r.open(None, &numbered.encode_utf16().collect::<Vec<_>>(), 0)?;
+            assert!(key.is_at(name));
+        }
+        let path = r"\Registry\Machine\System\ControlSet001\Services\Tcpip\Parameters";
+        assert_eq!(read(&r, path, "Hostname"), Some((1, COMPUTER.into())));
+        Ok(())
     }
 
     #[test]

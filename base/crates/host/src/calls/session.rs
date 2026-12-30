@@ -47,7 +47,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserSetCaretBlinkTime(毫秒)`
     pub(super) fn set_caret_blink_time(&self, a: &Arguments) -> Status {
-        CARET_BLINK.store(a.get(0) as u32, Ordering::Relaxed);
+        // 「SetCaretBlinkTime」改变所有插入符的间隔。这里只动本进程自己的队列。
+        let interval = a.get(0) as u32;
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if CARET_BLINK.swap(interval, Ordering::Relaxed) != interval {
+            let now = counter();
+            for queue in queues.values_mut() {
+                queue.caret.interval_changed(now, interval);
+            }
+            drop(queues);
+            self.notify_all_queues();
+        }
         Status(1)
     }
 

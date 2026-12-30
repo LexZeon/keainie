@@ -141,7 +141,7 @@ void keainie_console_picture(const void *bytes, size_t size, int start, int end)
     v.needsDisplay = YES;
 }
 
-bool keainie_console_event(NSEvent *event, bool up) {
+bool keainie_console_event(NSEvent *event, bool up, bool plain) {
     NSTextView *t = editor;
     if (!t || event.window != t.window || event.keyCode >= 128) return false;
     uint64_t bit = 1ull << (event.keyCode%64);
@@ -153,6 +153,8 @@ bool keainie_console_event(NSEvent *event, bool up) {
     }
     if (event.modifierFlags & NSEventModifierFlagControl) return false;
     BOOL marked = t.hasMarkedText;
+    // ADR 0338：键盘布局直接走 TranslateMessage，输入法已有的组字仍由 AppKit 收尾。
+    if (!marked && plain) return false;
     if (!marked) {
         NSString *s = event.characters;
         if (!s.length) return false;

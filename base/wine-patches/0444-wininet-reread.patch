@@ -1,0 +1,85 @@
+From: Keainie contributors
+Subject: [PATCH] wininet: 读取中途例外表变长时重读整组代理设置
+
+依据和取舍见 ADR 0347。只用于底座配套的 Wine。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wininet/internet.c
++++ b/dlls/wininet/internet.c
+@@ -667,20 +667,24 @@
+     return ERROR_SUCCESS;
+ }
+ 
+-static BOOL load_string( HKEY key, const WCHAR *name, WCHAR **out )
++/* 微软 RegGetValueW：值变长答 ERROR_MORE_DATA。区分原来就没有和读到一半变化，
++ * 后者重读整组，不能带着缺了例外表的代理继续发请求。 */
++static LONG load_string( HKEY key, const WCHAR *name, WCHAR **out )
+ {
+     DWORD size = 0;
+     WCHAR *value;
+-    if (RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, NULL, &size ) ||
+-        !size || size > 1024 * 1024 || !(value = malloc( size ))) return FALSE;
+-    if (RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, value, &size ))
++    LONG ret = RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, NULL, &size );
++    if (ret) return ret;
++    if (size < sizeof(WCHAR) || size > 1024 * 1024) return ERROR_INVALID_DATA;
++    if (!(value = malloc( size ))) return ERROR_NOT_ENOUGH_MEMORY;
++    if ((ret = RegGetValueW( key, NULL, name, RRF_RT_REG_SZ, NULL, value, &size )))
+     {
+         free( value );
+-        return FALSE;
++        return ret == ERROR_FILE_NOT_FOUND ? ERROR_MORE_DATA : ret;
+     }
+     free( *out );
+     *out = value;
+-    return TRUE;
++    return ERROR_SUCCESS;
+ }
+ 
+ /***********************************************************************
+@@ -699,6 +703,9 @@
+     DWORD len, val;
+     HKEY key, con;
+     LONG ret;
++    unsigned int attempt = 0;
++
++retry:
+ 
+     memset( lpwpi, 0, sizeof(*lpwpi) );
+ 
+@@ -724,15 +731,27 @@
+         if (val) lpwpi->flags |= PROXY_TYPE_AUTO_DETECT;
+         else lpwpi->flags &= ~PROXY_TYPE_AUTO_DETECT;
+     }
+-    load_string( key, L"ProxyServer", &lpwpi->proxy );
+-    load_string( key, L"ProxyOverride", &lpwpi->proxyBypass );
+-    if (load_string( key, L"AutoConfigURL", &lpwpi->autoconf_url ))
+-    {
+-        if (*lpwpi->autoconf_url) lpwpi->flags |= PROXY_TYPE_AUTO_PROXY_URL;
+-        else lpwpi->flags &= ~PROXY_TYPE_AUTO_PROXY_URL;
++    ret = load_string( key, L"ProxyServer", &lpwpi->proxy );
++    if (!ret || ret == ERROR_FILE_NOT_FOUND)
++        ret = load_string( key, L"ProxyOverride", &lpwpi->proxyBypass );
++    if (!ret || ret == ERROR_FILE_NOT_FOUND)
++    {
++        ret = load_string( key, L"AutoConfigURL", &lpwpi->autoconf_url );
++        if (!ret)
++        {
++            if (*lpwpi->autoconf_url) lpwpi->flags |= PROXY_TYPE_AUTO_PROXY_URL;
++            else lpwpi->flags &= ~PROXY_TYPE_AUTO_PROXY_URL;
++        }
++    }
++    RegCloseKey( key );
++    if (ret && ret != ERROR_FILE_NOT_FOUND)
++    {
++        FreeProxyInfo( lpwpi );
++        memset( lpwpi, 0, sizeof(*lpwpi) );
++        if (ret == ERROR_MORE_DATA && ++attempt < 3) goto retry;
++        return ret;
+     }
+     if (!lpwpi->flags) lpwpi->flags = PROXY_TYPE_DIRECT;
+-    RegCloseKey( key );
+     return ERROR_SUCCESS;
+ }
+ 

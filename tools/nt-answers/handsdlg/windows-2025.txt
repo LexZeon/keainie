@@ -1,0 +1,12 @@
+HandsDlg/start	ok=1 focus=11 prev=15 next=14 def=11,1 style=1,0 click=0,0,0
+HandsDlg/tab_edit	ok=1 focus=14 prev=11 next=15 def=11,1 style=1,0 click=0,0,0
+HandsDlg/enter_edit	ok=1 focus=14 prev=11 next=15 def=11,1 style=1,0 click=1,11,1
+HandsDlg/tab_button	ok=1 focus=15 prev=14 next=11 def=11,1 style=0,1 click=0,0,0
+HandsDlg/enter_button	ok=1 focus=15 prev=14 next=11 def=11,1 style=0,1 click=1,15,1
+HandsDlg/wrap	ok=1 focus=11 prev=15 next=14 def=11,1 style=1,0 click=0,0,0
+HandsDlg/previous	ok=1 focus=15 prev=14 next=11 def=11,1 style=0,1 click=0,0,0
+HandsDlg/change	ok=1 focus=14 prev=11 next=15 def=15,1 style=0,1 click=0,0,0
+HandsDlg/enter_new	ok=1 focus=14 prev=11 next=15 def=15,1 style=0,1 click=1,15,1
+HandsDlg/disabled	ok=1 focus=14 prev=11 next=11 def=15,1 style=0,1 click=0,0,0
+HandsDlg/skip_disabled	ok=1 focus=11 prev=14 next=14 def=15,1 style=1,0 click=0,0,0
+END

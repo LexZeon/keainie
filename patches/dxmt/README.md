@@ -21,6 +21,9 @@
 | 0009-d3d11-skip-draws-without-a-pipeline | 着色器两头对不上（像素着色器要的输入，前一段没给）时，管线建不出来，这一笔不画，后面照画。以前没有管线也画，整个程序被 Metal 停掉。依据：D3D11 的画没有返回值，对不上时调试层报错、画面未定义，程序不会没。题：`tools/nt-answers/d2dcustom.c` 用 `D2D_COORDS=0` 编。 |
 | 0010-d3d11-surface-dc | 按微软文档给 GDI 兼容的贴图和交换链后备缓冲取还 DC。保留画面时提交并等待读回，归还时整张写回：真 Windows 也不理脏区。DIB 和读回贴图按需创建、随表面复用。题见 `tools/nt-answers/dxgidc.c`、`d2dflush.c`，返回码照真 Windows。 |
 | 0011-d3d11-dxgi-device4 | D3D11 设备支持查询 `IDXGIDevice4`。记着交没交出去、检查参数，未实际回收内存，取回答 `OK`。题见 `tools/nt-answers/dxgidc.c`，返回码照真 Windows。 |
+| 0014-d3d11-foreign-window | 外进程 HWND 需要底座 0470，交给 macdrv 按顶层窗口归属建视图。见 ADR 0352。窗口接口已单编 32、64 位，完整交换链和真窗口待验。 |
+| 0016-d3d11-stream-output | 按 D3D11.3 §14 把 VS、GS 的输出按完整图元写到缓冲，接上续写、DrawAuto 和查询。立即上下文每笔等 GPU，CPU 写回自测通过，完整编译和真机待测。题见 [streamout.c](../../tools/nt-answers/streamout.c)，[核对记录](../../docs/research/streamout.md)。 |
+| 0017-d3d11-stream-output-predicate | 照 Windows 2025 的 24 行结果拒绝流零、一的 CreatePredicate，写回段也挡住零步长。[CPU 重放](tests/streamout.py)由 65/89 到 89/89，两行像素没测。 |
 
 ## 只给测试版的补丁
 

@@ -8,7 +8,8 @@ use crate::wine::{
     SHARED_TICK_COUNT_MULTIPLIER,
 };
 use std::io;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// 多久写一次，100 纳秒为单位
@@ -20,6 +21,9 @@ static LAST_TICK: AtomicU64 = AtomicU64::new(0);
 
 /// 程序此刻读 GetTickCount 会读到的；共享页还没开始写时按这一刻现算（[`tick_count`]），那时才去问 `interrupt`
 pub fn shared_tick_count(interrupt: impl FnOnce() -> u64) -> u64 {
+    if PAUSED.load(Ordering::Relaxed) {
+        return tick_count(interrupt());
+    }
     match LAST_TICK.load(Ordering::Acquire) {
         0 => tick_count(interrupt()),
         tick => tick,
@@ -28,6 +32,9 @@ pub fn shared_tick_count(interrupt: impl FnOnce() -> u64) -> u64 {
 
 /// 此刻大概是第几毫秒，差一格以内：只读一个数，写文件每回都记它（[`base_nt::traffic::Saving`]）
 pub fn lately() -> u64 {
+    if PAUSED.load(Ordering::Relaxed) {
+        return tick_count(crate::calls::counter());
+    }
     match LAST_TICK.load(Ordering::Relaxed) {
         0 => tick_count(crate::calls::counter()),
         tick => tick,
@@ -127,6 +134,10 @@ impl Ticker {
             return None;
         }
         let ticker = Ticker(queue);
+        ticker.arm().then_some(ticker)
+    }
+
+    fn arm(&self) -> bool {
         let nanoseconds = PERIOD.load(Ordering::Relaxed) * 100;
         let timer = libc::kevent {
             ident: 1,
@@ -137,8 +148,19 @@ impl Ticker {
             udata: std::ptr::null_mut(),
         };
         // 安全：只交一个改动、不收事件
-        let added = unsafe { libc::kevent(queue, &timer, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-        (added == 0).then_some(ticker)
+        self.change(timer)
+    }
+
+    fn change(&self, change: libc::kevent) -> bool {
+        loop {
+            // 安全：这个队列由时钟线程和最后睡下、最先醒来的线程共用，寿命同进程。
+            if unsafe { libc::kevent(self.0, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) } == 0 {
+                return true;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return false;
+            }
+        }
     }
 
     /// 等下一下；kqueue 出了错答 false
@@ -148,12 +170,99 @@ impl Ticker {
         loop {
             // 安全：同上，一直等到有一下
             match unsafe { libc::kevent(self.0, std::ptr::null(), 0, &mut event, 1, std::ptr::null()) } {
-                1 => return true,
+                1 => return event.filter == libc::EVFILT_TIMER,
                 -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
                 _ => return false,
             }
         }
     }
+}
+
+// 真 Windows SharedTime/tick_moves、tick_step：只要还有一条线程能直接读页，时钟就得走。
+// 苹果 kqueue：删掉周期事件才不会有定时中断。队列仍在，重新登记就能叫醒原来的等者。
+// 绝对时刻和可等待计时器还靠时钟线程察觉校时，只有确定没有在等它们时才不算在跑。
+//
+// 睡下、醒来各只动一个计数：停钟由时钟线程在自己的下一格看到没人在跑时做，两条线程来回传话不会每次拆装定时器。
+// 停钟是「先说停了，再看有没有人」，醒来是「先算上自己，再看停没停」，两边都用 SeqCst，至少有一边看得见对方。
+struct Readers {
+    page: Page,
+    ticker: Option<std::sync::Arc<Ticker>>,
+}
+static READERS: Mutex<Option<Readers>> = Mutex::new(None);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static READING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn reading(active: bool) -> bool {
+    let old = READING.replace(active);
+    if old != active {
+        if !active {
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+        } else {
+            RUNNING.fetch_add(1, Ordering::SeqCst);
+            if PAUSED.load(Ordering::SeqCst) {
+                resume();
+            }
+        }
+    }
+    old
+}
+
+/// 停着的钟走起来。先补页，才让任何一条线程回程序；和定时写共用锁，不能拿旧值盖掉新值
+#[cold]
+fn resume() {
+    let state = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = state.as_ref().filter(|_| PAUSED.load(Ordering::SeqCst)) else { return };
+    let (interrupt, system) = now();
+    // 安全：start 的调用者保证这一页一直在。
+    unsafe { update(state.page.0, interrupt, system) };
+    PAUSED.store(false, Ordering::SeqCst);
+    if let Some(timer) = state.ticker.as_ref().filter(|timer| !timer.arm()) {
+        // 重新装不上周期事件，通知原来的线程改用标准库。
+        timer.change(event(2, libc::EVFILT_USER, libc::EV_ADD | libc::EV_ONESHOT, libc::NOTE_TRIGGER, 0));
+    }
+}
+
+impl Readers {
+    /// 没有线程在跑就停钟，答停了没有。时钟线程拿着锁叫
+    fn pause(&self) -> bool {
+        if RUNNING.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        PAUSED.store(true, Ordering::SeqCst);
+        let stop = |timer: &std::sync::Arc<Ticker>| timer.change(event(1, libc::EVFILT_TIMER, libc::EV_DELETE, 0, 0));
+        let stopped = RUNNING.load(Ordering::SeqCst) == 0 && self.ticker.as_ref().is_some_and(stop);
+        if !stopped {
+            PAUSED.store(false, Ordering::SeqCst);
+        }
+        stopped
+    }
+}
+
+/// 这条线程要跑程序代码了，留着答的那个的时候钟不停。Mac 的线程要直接读共享时间页的（只有测试）也得先叫它
+#[cfg(target_arch = "x86_64")]
+pub fn enter() -> impl Drop {
+    Restore(reading(true))
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn leave() {
+    reading(false);
+}
+
+struct Restore(bool);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        reading(self.0);
+    }
+}
+
+pub(crate) fn idle() -> impl Drop {
+    Restore(reading(false))
 }
 
 /// 睡一会儿（NtDelayExecution 用，ADR 0267）：kqueue 的一次性定时器带 NOTE_CRITICAL，macOS 不拿它和别的定时器合并。
@@ -167,7 +276,11 @@ pub fn sleep(time: Duration) {
     }
     let until = std::time::Instant::now() + time;
     let Some(me) = this_thread() else { return std::thread::sleep(time) };
+    base_nt::wait::sleeps_here(&(me.clone() as std::sync::Arc<dyn base_nt::wait::Sleeper>));
+    // ADR 0267：短于 5 毫秒的精确睡眠不来回拆装共享时钟。
+    let _idle = (time >= Duration::from_millis(5)).then(idle);
     while std::time::Instant::now() < until {
+        base_nt::wait::leave_if_doomed(None);
         if !me.wait(Some(until)) {
             std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
         }
@@ -175,9 +288,9 @@ pub fn sleep(time: Duration) {
 }
 
 /// 程序要了 1 毫秒或更细的时钟精度（NtSetTimerResolution，ADR 0269）
-static FINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FINE: AtomicBool = AtomicBool::new(false);
 /// 开着时间约束调度的线程有几条
-static URGENT_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static URGENT_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// 最多几条线程开（ADR 0269）：开着的线程算活时也先拿 CPU，一个程序开太多会挤着整台 Mac。
 /// 帧循环、声音、输入一般各一条，4 条够用
 const MOST_URGENT: usize = 4;
@@ -290,11 +403,48 @@ fn time_constraint(on: bool) -> bool {
     status == 0
 }
 
-/// 一条线程等待用的 kqueue（ADR 0268，`base_nt::wait::Sleeper`）：超时是一次性定时器带 NOTE_CRITICAL（和 [`sleep`] 一样不合并），
+/// ADR 0333：没有超时的等自己的地址，缺符号才也走 kqueue。带超时的照旧用每条线程的 kqueue（ADR 0268，`base_nt::wait::Sleeper`）：超时是一次性定时器带 NOTE_CRITICAL（和 [`sleep`] 一样不合并），
 /// 叫醒是用户事件（EVFILT_USER，EV_CLEAR：收到一次就复位；还没睡下就叫了的，睡下时马上收到）。
 /// 量过（经 Rosetta 的 x86_64 小程序，各 400 次等 1 毫秒没人叫）：条件变量的超时空闲 1.25、12 个核占满 1.46 毫秒，
 /// 这样等空闲 1.02、占满 1.19～1.23，CPU 一样；标准库的 `park_timeout`、`sleep` 和条件变量一样不准
-pub struct Waiting(libc::c_int);
+pub struct Waiting {
+    queue: libc::c_int,
+    notice: std::sync::Arc<base_nt::wait::Notice>,
+    state: AtomicU32,
+    address: Option<Address>,
+}
+
+const IDLE: u32 = 0;
+const CALLED: u32 = 1;
+const ADDRESS: u32 = 2;
+const QUEUE: u32 = 3;
+
+// 苹果公开头文件 <os/os_sync_wait_on_address.h>（macOS 14.4 起）。每个地址只有这条线程在等，进程内用，标志为 0。
+type WaitFn = unsafe extern "C" fn(*mut libc::c_void, u64, usize, u32) -> libc::c_int;
+type WakeFn = unsafe extern "C" fn(*mut libc::c_void, usize, u32) -> libc::c_int;
+#[derive(Clone, Copy)]
+struct Address {
+    wait: WaitFn,
+    wake: WakeFn,
+}
+
+fn address_functions() -> Option<Address> {
+    static FOUND: std::sync::OnceLock<Option<Address>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // 安全：和共享对象一样按公开名字查，两个都有才用。签名照头文件。
+        unsafe {
+            let wait = libc::dlsym(libc::RTLD_DEFAULT, c"os_sync_wait_on_address".as_ptr());
+            let wake = libc::dlsym(libc::RTLD_DEFAULT, c"os_sync_wake_by_address_any".as_ptr());
+            if wait.is_null() || wake.is_null() {
+                return None;
+            }
+            Some(Address {
+                wait: std::mem::transmute::<*mut libc::c_void, WaitFn>(wait),
+                wake: std::mem::transmute::<*mut libc::c_void, WakeFn>(wake),
+            })
+        }
+    })
+}
 
 const TIMER: usize = 1;
 const CALL: usize = 2;
@@ -310,7 +460,8 @@ impl Waiting {
         if queue < 0 {
             return None;
         }
-        let waiting = Waiting(queue);
+        let waiting =
+            Waiting { queue, notice: Default::default(), state: AtomicU32::new(IDLE), address: address_functions() };
         let call = event(CALL, libc::EVFILT_USER, libc::EV_ADD | libc::EV_CLEAR, 0, 0);
         // 安全：只交一个事件，不收
         let added = unsafe { libc::kevent(queue, &call, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
@@ -337,22 +488,43 @@ impl Waiting {
         let changes = timer.as_ref().map_or(std::ptr::null(), |timer| timer as *const libc::kevent);
         // 安全：交零或一个事件、往自己栈上的一个事件里收，一直等到定时器到或者被叫醒（被信号打断就回去，调用的人会再查）
         let mut got: libc::kevent = unsafe { std::mem::zeroed() };
-        let count = unsafe { libc::kevent(self.0, changes, i32::from(timer.is_some()), &mut got, 1, std::ptr::null()) };
+        let count =
+            unsafe { libc::kevent(self.queue, changes, i32::from(timer.is_some()), &mut got, 1, std::ptr::null()) };
         let failed = count < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted;
         // 叫醒先到、定时器还挂着：摘掉，免得下一次一直睡时被它叫醒（已经到过的一次性定时器没了，摘的时候答 ENOENT，不管）
         if timer.is_some() && !(count == 1 && got.filter == libc::EVFILT_TIMER) {
             let remove = event(TIMER, libc::EVFILT_TIMER, libc::EV_DELETE, 0, 0);
             // 安全：只交一个事件，不收
-            unsafe { libc::kevent(self.0, &remove, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+            unsafe { libc::kevent(self.queue, &remove, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
         }
         !failed
     }
 }
 
 impl base_nt::wait::Sleeper for Waiting {
+    fn notice(&self) -> &std::sync::Arc<base_nt::wait::Notice> {
+        &self.notice
+    }
     /// kqueue 出错（不是被信号打断）时睡最多 1 毫秒就回去，调用的人再查：不空转
     fn sleep(&self, until: Option<std::time::Instant>) {
-        if !self.wait(until) {
+        // ADR 0333：先宣布怎么睡。早到的叫醒留在 CALLED，再晚一点的由系统在入睡时比对地址，或留在 kqueue 里。
+        let _idle = until.is_none().then(idle);
+        let address = self.address.filter(|_| until.is_none());
+        let how = if address.is_some() { ADDRESS } else { QUEUE };
+        let ok = if self.state.swap(how, Ordering::AcqRel) == CALLED {
+            true
+        } else if let Some(address) = address {
+            // 安全：这条线程自己的一格对齐的 4 字节，等的时候一直在。值变了或收到信号都回去复查。
+            let result = unsafe { (address.wait)(self.state.as_ptr().cast(), u64::from(ADDRESS), 4, 0) };
+            result >= 0
+                || self.state.load(Ordering::Acquire) != ADDRESS
+                || io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+        } else {
+            self.wait(until)
+        };
+        // 要用交换：普通的写还压在写缓冲里时就先读了点名，正好叫在中间的那一下会被这个「空闲」盖掉，从此睡下去没人叫
+        self.state.swap(IDLE, Ordering::AcqRel);
+        if !ok {
             let most = Duration::from_millis(1);
             std::thread::sleep(
                 until.map_or(most, |until| until.saturating_duration_since(std::time::Instant::now()).min(most)),
@@ -361,16 +533,31 @@ impl base_nt::wait::Sleeper for Waiting {
     }
 
     fn wake(&self) {
-        let call = event(CALL, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER, 0);
-        // 安全：只交一个事件，不收
-        unsafe { libc::kevent(self.0, &call, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        match self.state.swap(CALLED, Ordering::AcqRel) {
+            ADDRESS => {
+                if let Some(address) = self.address {
+                    // 安全：同睡的那一格；还没进内核的也能看到 CALLED。
+                    unsafe { (address.wake)(self.state.as_ptr().cast(), 4, 0) };
+                }
+            }
+            QUEUE => {
+                let call = event(CALL, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER, 0);
+                // 安全：只交一个事件，不收；被信号打断时重交。
+                while unsafe { libc::kevent(self.queue, &call, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+                    if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
         // 安全：自己开的 kqueue
-        unsafe { libc::close(self.0) };
+        unsafe { libc::close(self.queue) };
     }
 }
 
@@ -394,24 +581,43 @@ impl Drop for Ticker {
     }
 }
 
-/// 开一条线程一直写，每隔 [`PERIOD`] 一次。kqueue 用不了时按时刻表睡：每一步不准，平均快慢还是对的
+/// 有线程能直接读页时，每隔 [`PERIOD`] 写一次。kqueue 用不了时按时刻表睡：每一步不准，平均快慢还是对的
 ///
 /// # Safety
 /// `page` 指着一直在、能读写的一页（这个 Mac 进程结束以前都在）
 pub unsafe fn start(page: *mut u8) -> io::Result<()> {
     // 等待带超时也用不合并的定时器（ADR 0268）
     base_nt::wait::use_sleeper(waiting);
-    let page = Page(page);
+    let ticker = Ticker::new().map(std::sync::Arc::new);
+    *READERS.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some(Readers { page: Page(page), ticker: ticker.clone() });
     std::thread::Builder::new().name("keainie-clock".into()).spawn(move || {
-        let page = page;
-        let write = || {
+        // Apple clock_gettime：系统钟在睡眠里继续，Instant 在 Mac 上按 uptime 走。
+        // 无窗口也有的共享页时钟。两钟相差跳过一秒（睡眠、校时）让等绝对时间的再查。
+        let mut anchor = (std::time::Instant::now(), now().1);
+        let mut write = || {
+            let state = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(readers) = state.as_ref() else { return };
+            if PAUSED.load(Ordering::SeqCst) || readers.pause() {
+                return;
+            }
             let (interrupt, system) = now();
-            // 安全：start 的调用者保证这一页一直在
-            unsafe { update(page.0, interrupt, system) };
+            // 安全：start 的调用者保证这一页一直在。
+            unsafe { update(readers.page.0, interrupt, system) };
+            drop(state);
+            let expected = anchor.1.saturating_add((anchor.0.elapsed().as_nanos() / 100) as u64);
+            if system.abs_diff(expected) > 10_000_000 {
+                anchor = (std::time::Instant::now(), system);
+                base_nt::wait::changed();
+            }
         };
-        if let Some(ticker) = Ticker::new() {
+        if let Some(ticker) = ticker {
             while ticker.wait() {
                 write();
+            }
+            if let Some(state) = READERS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                state.ticker = None;
+                PAUSED.store(false, Ordering::SeqCst);
             }
         }
         let mut due = std::time::Instant::now();
@@ -428,8 +634,8 @@ pub unsafe fn start(page: *mut u8) -> io::Result<()> {
 mod tests {
     use super::*;
     use base_nt::info::TICK;
-    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+    use AtomicBool;
 
     /// 一条线程一直写往上走、一再跨过低 32 位回绕的值，另一条照 GetTickCount64 的读法读：读到的每一个都是写过的、而且不往回走。
     ///
@@ -470,7 +676,12 @@ mod tests {
     #[test]
     fn a_broken_queue_neither_hangs_nor_spins_and_one_queue_serves_both() {
         use base_nt::wait::Sleeper;
-        let broken = std::mem::ManuallyDrop::new(Waiting(-1));
+        let broken = std::mem::ManuallyDrop::new(Waiting {
+            queue: -1,
+            notice: Default::default(),
+            state: AtomicU32::new(IDLE),
+            address: None,
+        });
         assert!(!broken.wait(Some(std::time::Instant::now() + Duration::from_millis(10))));
         let started = std::time::Instant::now();
         broken.sleep(None);
@@ -486,6 +697,39 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    // ADR 0333：同一个人轮流等地址和不合并的定时器。早到的叫醒两种都得收得到，找不到符号也一样。
+    #[test]
+    fn early_calls_survive_switching_between_timed_and_infinite_waits() {
+        use base_nt::wait::Sleeper;
+        use std::time::Instant;
+        for fallback in [false, true] {
+            let mut me = Waiting::new().unwrap();
+            if fallback {
+                me.address = None;
+            }
+            let me = Arc::new(me);
+            let (done, finished) = std::sync::mpsc::channel();
+            let waiter = {
+                let me = me.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..100 {
+                        me.wake();
+                        me.sleep(None);
+                        me.wake();
+                        me.sleep(Some(Instant::now() + Duration::from_secs(5)));
+                    }
+                    let _ = done.send(());
+                })
+            };
+            let completed = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+            if !completed {
+                me.wake();
+            }
+            assert!(completed, "换睡法时漏了叫醒，退回 kqueue：{fallback}");
+            waiter.join().unwrap();
+        }
     }
 
     /// 等待用的 kqueue（ADR 0268）：别的线程叫得醒；到时间回来、不早回；睡下以前先被叫过的，睡下马上回来（不漏）；
@@ -520,6 +764,109 @@ mod tests {
         me.sleep(None);
         assert!(started.elapsed() >= Duration::from_millis(50), "被上一次的定时器叫醒了：{:?}", started.elapsed());
         caller.join().unwrap();
+    }
+
+    /// 停钟和醒来抢着来：醒来的线程回去以前，钟一定是走着的
+    #[test]
+    fn a_thread_that_runs_never_sees_a_stopped_clock() {
+        // 别的测试开的线程也算在跑，和它们挤在一个进程里钟停不下来，考不到
+        if std::env::var_os("KEAINIE_TEST_CLOCK_ALONE").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "clock::tests::a_thread_that_runs_never_sees_a_stopped_clock"])
+                .env("KEAINIE_TEST_CLOCK_ALONE", "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let pauser = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut stopped = 0;
+                while !done.load(Ordering::Relaxed) {
+                    let state = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !PAUSED.load(Ordering::SeqCst) && state.as_ref().is_some_and(Readers::pause) {
+                        stopped += 1;
+                    }
+                    drop(state);
+                    std::thread::yield_now();
+                }
+                stopped
+            })
+        };
+        // 别的测试可能还要用这一页，不收
+        let page = Box::leak(vec![0u8; 0x1000].into_boxed_slice());
+        READERS.lock().unwrap().get_or_insert_with(|| Readers {
+            page: Page(page.as_mut_ptr()),
+            ticker: Ticker::new().map(std::sync::Arc::new),
+        });
+        let runners: Vec<_> = (0..3)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for turn in 0..20_000 {
+                        // 隔一阵都歇一下，钟才有机会停
+                        if turn % 64 == 0 {
+                            std::thread::sleep(Duration::from_micros(50));
+                        }
+                        let _reader = Restore(reading(true));
+                        // 拿着锁看：停钟说到一半又收回去的那一下不算
+                        let _whole = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+                        assert!(!PAUSED.load(Ordering::SeqCst));
+                    }
+                })
+            })
+            .collect();
+        let fine = runners.into_iter().map(|t| t.join().is_ok()).collect::<Vec<_>>();
+        done.store(true, Ordering::Relaxed);
+        assert!(pauser.join().unwrap() > 0, "一次都没停过，没考到");
+        assert_eq!(fine, [true; 3]);
+    }
+
+    // 真 Windows SharedTime/tick_moves、ADR 0231。独立进程里把页拨旧八小时，
+    // 不启动写钟线程，保证看到的第一下只能是醒来自己补的。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn first_read_after_a_long_pause() -> io::Result<()> {
+        const CHILD: &str = "KEAINIE_TEST_OLD_CLOCK";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "clock::tests::first_read_after_a_long_pause"])
+                .env(CHILD, "1")
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        }
+        let page = Box::leak(Box::new([0u64; 512])).as_mut_ptr().cast::<u8>();
+        let running = || RUNNING.load(Ordering::SeqCst);
+        let program = enter();
+        let waiting = idle();
+        drop(idle());
+        assert_eq!(running(), 0);
+        let (interrupt, system) = now();
+        let night = 8 * 3600 * 10_000_000;
+        // 安全：这页按八字节对齐，一直保留到子进程退出。
+        unsafe { update(page, interrupt.saturating_sub(night), system - night) };
+        *READERS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Readers { page: Page(page), ticker: None });
+        PAUSED.store(true, Ordering::SeqCst);
+        let callback = enter();
+        assert_eq!(running(), 1);
+        // 安全：同上。三个偏移都在这一页内。
+        unsafe {
+            let first = load(at(page, SHARED_INTERRUPT_TIME));
+            assert!(first >= interrupt);
+            assert_eq!(load(at(page, SHARED_TICK_COUNT)), tick_count(first));
+            assert!(load(at(page, SHARED_SYSTEM_TIME)) >= system);
+        }
+        drop(callback);
+        assert_eq!(running(), 0);
+        drop(waiting);
+        assert_eq!(running(), 1);
+        leave();
+        drop(program);
+        assert_eq!(running(), 0);
+        Ok(())
     }
 
     /// 睡（ADR 0267）：不会早醒；0 马上回来；几次连着睡也一样

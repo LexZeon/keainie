@@ -68,8 +68,14 @@ pub fn all(prefix: &Path) -> BTreeMap<(usize, PathBuf), Stamp> {
 }
 
 /// 快捷方式里常用的几个变量（文档「Recognized Environment Variables」）；别的原样留着，找不到文件就当没有
-fn expanded(path: &str) -> String {
-    const KNOWN: [(&str, &str); 7] = [
+pub(crate) fn expanded(path: &str) -> String {
+    // CreateProcess/env_default_user、KNOWNFOLDERID。这里只给底座用，用户名和
+    // base_nt::start::default_environment 一致。不能从运行管理器的 Mac 进程读。
+    const KNOWN: &[(&str, &str)] = &[
+        ("%USERPROFILE%", r"C:\Users\Keainie"),
+        ("%APPDATA%", r"C:\Users\Keainie\AppData\Roaming"),
+        ("%LOCALAPPDATA%", r"C:\Users\Keainie\AppData\Local"),
+        ("%PUBLIC%", r"C:\Users\Public"),
         ("%SystemRoot%", r"C:\windows"),
         ("%windir%", r"C:\windows"),
         ("%SystemDrive%", "C:"),
@@ -79,7 +85,7 @@ fn expanded(path: &str) -> String {
         ("%ProgramData%", r"C:\ProgramData"),
     ];
     let path = path.trim_matches('"');
-    for (name, value) in KNOWN {
+    for &(name, value) in KNOWN {
         if path.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name)) {
             return format!("{value}{}", &path[name.len()..]);
         }
@@ -254,7 +260,11 @@ pub fn uninstall_strings(exported: &[u8]) -> Vec<String> {
     // 十六进制写的长行，行尾的反斜杠接着下一行
     let text = String::from_utf16_lossy(&units).replace("\\\r\n  ", "");
     let value = |line: &str| {
-        let value = line.trim_end().strip_prefix("\"UninstallString\"=")?;
+        // Reg/spell_other、微软 Uninstall Registry Key。值名不分大小写，命令和参数保留原字。
+        let (name, value) = line.trim_end().split_once('=')?;
+        if !name.eq_ignore_ascii_case("\"UninstallString\"") {
+            return None;
+        }
         if let Some(quoted) = value.strip_prefix('"') {
             return Some(quoted.strip_suffix('"')?.replace(r"\\", "\\").replace("\\\"", "\""));
         }
@@ -558,6 +568,53 @@ pub(crate) mod tests {
         }
         assert!(p.installed(&[]).is_empty());
         assert!(p.list().is_empty());
+    }
+
+    #[test]
+    fn first_hour_user_install() -> Result<()> {
+        // [MS-SHLLINK] 2.5.4、CreateProcess/env_default_user。开始菜单只写了用户目录下的目标。
+        let p = Place::new("profile");
+        p.put("Users/Keainie/AppData/Local/图 片/view.exe", &program(2));
+        p.put("Users/Keainie/AppData/Roaming/资料/a", b"");
+        let mut bytes = link("", r#""a b""#, r"%appdata%\资料", "", 0);
+        let count = u32::from_le_bytes(bytes[0x4c..0x50].try_into()?) as usize;
+        bytes.drain(0x4c..0x4c + count);
+        bytes[0x14..0x18].copy_from_slice(&0x2b0u32.to_le_bytes());
+        let mut block = vec![0u8; 0x314];
+        block[..4].copy_from_slice(&0x314u32.to_le_bytes());
+        block[4..8].copy_from_slice(&0xa0000001u32.to_le_bytes());
+        let path = wide(r"%LocalAppData%\图 片\view.exe");
+        block[268..268 + path.len()].copy_from_slice(&path);
+        bytes.extend(block);
+        bytes.extend([0; 4]);
+        let name = format!("{MENU}/看图.lnk");
+        p.put(&name, &bytes);
+        let link = p.prefix.join("drive_c").join(name);
+        let found = app(&p.prefix, &link, &[]).ok_or_else(|| anyhow::anyhow!("没找到看图程序"))?;
+        assert_eq!(found.program, r"C:\Users\Keainie\AppData\Local\图 片\view.exe");
+        assert_eq!(found.folder.as_deref(), Some(r"C:\Users\Keainie\AppData\Roaming\资料"));
+        assert_eq!(found.args, ["a b"]);
+        assert!(file(&p.prefix, r"%UNKNOWN%\view.exe").is_none());
+        Ok(())
+    }
+
+    // 真机 Reg/spell_other，值名保留第一次的写法。卸载命令和普通启动可以共用一个 exe。
+    #[test]
+    fn first_hour_remover_is_not_an_app() -> Result<()> {
+        let p = Place::new("remover");
+        let target = r"C:\Tools\edit.exe";
+        p.put("Tools/edit.exe", &program(2));
+        let text = "\"uNiNsTaLlStRiNg\"=\"C:\\\\Tools\\\\edit.exe /remove\"\r\n\
+                    \"QuietUninstallString\"=\"skip\"\r\n";
+        let lines = uninstall_strings(&wide(text));
+        let removers: Vec<_> = lines.iter().filter_map(|s| uninstall(&p.prefix, s)).collect();
+        for args in ["/remove", ""] {
+            let name = format!("{MENU}/项目.lnk");
+            p.put(&name, &link(target, args, "", "", 0));
+            assert_eq!(app(&p.prefix, &p.prefix.join("drive_c").join(name), &removers).is_some(), args.is_empty());
+        }
+        assert_eq!(lines, [r"C:\Tools\edit.exe /remove"]);
+        Ok(())
     }
 
     #[test]

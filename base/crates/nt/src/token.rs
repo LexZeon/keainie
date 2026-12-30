@@ -253,7 +253,7 @@ fn next_id() -> u64 {
 /// 文档「TOKEN_PRIVILEGES」「LUID_AND_ATTRIBUTES」的状态位
 pub const SE_PRIVILEGE_ENABLED_BY_DEFAULT: u32 = 0x1;
 pub const SE_PRIVILEGE_ENABLED: u32 = 0x2;
-const SE_PRIVILEGE_REMOVED: u32 = 0x4;
+pub const SE_PRIVILEGE_REMOVED: u32 = 0x4;
 /// 文档「Privilege Constants」里的特权号从 2（SeCreateTokenPrivilege）到 36（SeDelegateSessionUserImpersonatePrivilege）
 const KNOWN_PRIVILEGES: std::ops::RangeInclusive<u64> = 2..=36;
 
@@ -887,7 +887,7 @@ impl Token {
 const GENERIC_ALL: u32 = 0x1000_0000;
 
 /// 建对象没给安全描述时用的：这个用户、管理员、SYSTEM 全部都行（`mine_6`、`TK/dacl`）
-fn default_dacl(user: &Sid) -> Acl {
+pub(crate) fn default_dacl(user: &Sid) -> Acl {
     let (admins, system) = (Sid::new(5, &[32, 544]), Sid::new(5, &[18]));
     Acl::allowing(&[(GENERIC_ALL, user), (GENERIC_ALL, &admins), (GENERIC_ALL, &system)])
 }
@@ -972,6 +972,11 @@ pub fn query<H: Host>(
     let token = find(handles, this, token, needs)?;
     if class == TOKEN_USER {
         return Ok(token_user(token.user(), token.user_state(), buffer));
+    }
+    // chromium/toksec.c 的 bytes_30_8：没有应用容器时 TokenCapabilities 要八字节，
+    // 只写 TOKEN_GROUPS 的 GroupCount，第二个 ULONG 是对齐空隙，保留原值。
+    if class == 30 && token.package.is_none() {
+        return Ok(Answer { size: 8, fields: vec![(0, 0, 4)], need_when_wrong: true });
     }
     // TOKEN_BNO_ISOLATION_INFORMATION：一个指针、一个字节，后面空着的不写（/mine_44）
     if class == 44 {

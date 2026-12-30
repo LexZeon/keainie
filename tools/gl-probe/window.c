@@ -11,6 +11,9 @@ static void block(int x, int y, int w, int h, float r, float g, float b) { glSci
 static unsigned at(int x, int y) { unsigned char p[4] = {0}; glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); return p[0] << 16 | p[1] << 8 | p[2]; }
 int main(int argc, char **argv) {
     int seconds = argc > 1 ? atoi(argv[1]) : 3; setvbuf(stdout, 0, _IONBF, 0);
+    /* ADR 0331：加 mixed 只切建窗线程。 */
+    if (argc > 2 && !strcmp(argv[2], "mixed") &&
+        !SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return 2;
     WNDCLASSA c = {CS_OWNDC, proc, 0, 0, GetModuleHandleA(0), 0, 0, 0, 0, "glw"}; RegisterClassA(&c);
     HWND w = CreateWindowA("glw", "gl window", WS_OVERLAPPEDWINDOW, 120, 120, 420, 340, 0, 0, c.hInstance, 0);
     ShowWindow(w, SW_SHOWNOACTIVATE); HDC dc = GetDC(w);

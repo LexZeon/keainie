@@ -37,7 +37,7 @@ pub(super) unsafe fn placed_alignment(f: &InstanceFns, gpu: usize, exts: &[Exten
     }
     let has = |name: &[u8]| exts.iter().any(|e| e.name() == name);
     if !has(b"VK_EXT_map_memory_placed") || !has(b"VK_KHR_map_memory2") {
-        eprintln!("底座的 Vulkan：32 位缺 VK_EXT_map_memory_placed 或 VK_KHR_map_memory2，只能用驱动给的低地址");
+        diagnostic!("底座的 Vulkan：32 位缺 VK_EXT_map_memory_placed 或 VK_KHR_map_memory2，只能用驱动给的低地址");
         return 0;
     }
     let mut features =
@@ -175,7 +175,7 @@ pub(super) unsafe extern "C" fn map2(client: usize, info: &Map, out: *mut u64) -
         let len = if arg.size == u64::MAX { mem.size.saturating_sub(arg.offset) } else { arg.size };
         if r.narrow && address.saturating_add(len) > 1 << 32 {
             unmap(client, info.memory);
-            eprintln!("底座的 Vulkan：映射超出低 4 GB，不能交给 32 位程序");
+            diagnostic!("底座的 Vulkan：映射超出低 4 GB，不能交给 32 位程序");
             return -5;
         }
     }

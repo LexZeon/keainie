@@ -111,9 +111,9 @@ fn ui_font(dpi: u32) -> LogFont {
         .with_face("Segoe UI")
 }
 
-/// 菜单的字（NONCLIENTMETRICSW 的 lfMenuFont，DPI 96）
+/// 菜单的字（NONCLIENTMETRICSW 的 lfMenuFont，照系统 DPI）
 pub fn menu_font() -> LogFont {
-    ui_font(96)
+    ui_font(crate::metrics::layout_dpi())
 }
 
 /// 文档「MulDiv」：乘了再除，四舍五入（一半往离 0 远的那边）
@@ -160,6 +160,11 @@ fn icon_metrics(dpi: u32) -> Vec<u8> {
 
 /// 问第 `action` 号；`size` 是程序给的结构头上的 cbSize（[`needs_size`] 的那些）
 pub fn get(action: u32, size: Option<u32>, cx: &Context) -> Answer {
+    get_at(action, size, cx, crate::metrics::process_dpi())
+}
+
+/// 文档「SystemParametersInfoW」：普通调用给当前线程看到的大小，ForDpi 仍用显式参数。
+pub fn get_at(action: u32, size: Option<u32>, cx: &Context, dpi: u32) -> Answer {
     let int = |v: u32| Answer::Write(v.to_le_bytes().to_vec());
     let sized = |want: u32, body: &[i32]| match size {
         Some(s) if s == want => {
@@ -175,14 +180,14 @@ pub fn get(action: u32, size: Option<u32>, cx: &Context) -> Answer {
     }
     match action {
         SPI_GETNONCLIENTMETRICS => match size {
-            Some(s @ (NCM_SIZE | NCM_OLD_SIZE)) => Answer::Write(nonclient(s, 96, cx.folded)),
+            Some(s @ (NCM_SIZE | NCM_OLD_SIZE)) => Answer::Write(nonclient(s, dpi, cx.folded)),
             _ => Answer::Fail(None),
         },
         SPI_GETICONMETRICS => match size {
-            Some(ICON_METRICS_SIZE) => Answer::Write(icon_metrics(96)),
+            Some(ICON_METRICS_SIZE) => Answer::Write(icon_metrics(dpi)),
             _ => Answer::Fail(None),
         },
-        SPI_GETICONTITLELOGFONT => Answer::Write(ui_font(96).to_bytes().to_vec()),
+        SPI_GETICONTITLELOGFONT => Answer::Write(ui_font(dpi).to_bytes().to_vec()),
         SPI_GETMOUSE => {
             let mut out = Vec::new();
             push(&mut out, &[6, 10, 1]);
@@ -212,7 +217,7 @@ pub fn get(action: u32, size: Option<u32>, cx: &Context) -> Answer {
             }
         }
         SPI_GETDEFAULTINPUTLANG => {
-            // 美式英文键盘（底座的 TranslateMessage 只有美式布局，ADR 0258）
+            // 没有宿主时沿用美式。宿主在 calls/params.rs 先答实际的默认布局（ADR 0338）
             let mut out = 0x0409_0409u64.to_le_bytes().to_vec();
             out.truncate(cx.pointer);
             Answer::Write(out)
@@ -281,7 +286,7 @@ mod tests {
         let v = ints(&b);
         assert_eq!(v[..6], [504, 5, 17, 17, 36, 22]);
         let message = LogFont::from_bytes(&b[NCM_MESSAGE_FONT..NCM_MESSAGE_FONT + LOGFONT_SIZE]).unwrap();
-        assert_eq!(message, ui_font(96));
+        assert_eq!(message, ui_font(crate::metrics::layout_dpi()));
         assert_eq!((message.height, message.weight, message.char_set, message.quality), (-12, 400, 1, 5));
         assert_eq!(message.face_name(), "Segoe UI");
         assert_eq!(i32::from_le_bytes(b[500..504].try_into().unwrap()), 0);

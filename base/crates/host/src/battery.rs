@@ -77,14 +77,18 @@ fn api() -> Option<&'static Api> {
 
 /// 问 Mac 现在的样子；问不出来的当插着电、没有电池（台式机就是这样）
 pub fn now() -> Battery {
-    let none = Battery { plugged: true, percent: None, charging: false, minutes: None };
-    let Some(api) = api() else { return none };
+    sample().unwrap_or(Battery { plugged: true, percent: None, charging: false, minutes: None })
+}
+
+// IOPSCopyPowerSourcesInfo：拿不到快照时不拿台式机的缺省值当成刚接上电。
+pub(crate) fn sample() -> Option<Battery> {
+    let api = api()?;
     let info = (api.info)();
     if info.is_null() {
-        return none;
+        return None;
     }
     let list = (api.list)(info);
-    let mut found = none;
+    let mut found = None;
     let count = if list.is_null() { 0 } else { (api.count)(list) };
     for i in 0..count {
         // 字典归 info 管，不用另放
@@ -93,7 +97,7 @@ pub fn now() -> Battery {
             continue;
         }
         if let Some(battery) = read(api, source) {
-            found = battery;
+            found = Some(battery);
             break;
         }
     }

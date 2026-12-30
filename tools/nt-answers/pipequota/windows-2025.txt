@@ -1,0 +1,10 @@
+Quota/bytes_empty	in=8192 out=4096 server=0,4096 client=0,8192
+Quota/bytes_both	in=8192 out=4096 server=3,4091 client=5,8189
+Quota/bytes_part	in=8192 out=4096 server=2,4091 client=5,8190
+Quota/bytes_one	in=8192 out=4096 server=0,4091 client=5,8192
+Quota/bytes_drained	in=8192 out=4096 server=0,4096 client=0,8192
+Quota/message_empty	in=8192 out=4096 server=0,4096 client=0,8192
+Quota/message_both	in=8192 out=4096 server=3,4091 client=5,8189
+Quota/message_part	in=8192 out=4096 server=2,4091 client=5,8190
+Quota/message_one	in=8192 out=4096 server=0,4091 client=5,8192
+Quota/message_drained	in=8192 out=4096 server=0,4096 client=0,8192

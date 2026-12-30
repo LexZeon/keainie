@@ -1,0 +1,29 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: 排僧伽罗文和它拿文前检查有没有字形
+
+依据和复测见 docs/research/gap-b.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -3257,6 +3257,18 @@
+         }
+         *pcGlyphs = g;
+ 
++        /* shaperoom/windows-2025.txt 的僧伽罗文和它拿文。整段都缺字时，先让调用者
++         * 换字体，不要拿缺字符去拆元音或插虚线圆。SCRIPT_UNDEFINED 重试不进这里。 */
++        if (psa->eScript == Script_Sinhala || psa->eScript == Script_Thaana)
++        {
++            for (i = 0; i < g && !pwOutGlyphs[i]; ++i) {}
++            if (g && i == g)
++            {
++                free(rChars);
++                return USP_E_SCRIPT_NOT_IN_FONT;
++            }
++        }
++
+         SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, pcGlyphs, &room, pwLogClust);
+         if (room >= 0)
+             SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, &room, cChars, pwLogClust);

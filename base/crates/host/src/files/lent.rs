@@ -4,8 +4,7 @@
 //! Windows 上两个进程的句柄指着同一个文件对象（文档「DuplicateHandle」），所有的都关了才删（文档「CreateFileW」的
 //! FILE_FLAG_DELETE_ON_CLOSE）。底座交过去的是 fd，两边各有一个 [`super::MacFile`]、各记各的账（[`super::names`]），谁也看不到
 //! 对方关了没有。所以头一回交出去时给这个文件对象起一个号（[`Loan`]），交到哪都带着，拿着它的进程在几个进程共用的表里记一笔
-//! （[`Kind::Lent`]）；关的时候先擦掉自己的，再看别人还有没有，没有了才归自己删。两边一起关，都先擦再看，至少有一边看到没人了；
-//! 两边都看到的，后删的那个认不出名字，什么都不删。
+//! （[`Kind::Lent`]）；最后一份关掉时一并核对别人还拿没拿着、有没有取消。两个进程一起关，也只让一边删。
 //! 号是这一次打开的，不是文件的：同一个文件经两个名字各开一次、都交了出去，各删各的名字；没有固定文件号的盘上几个进程的账对不上
 //! （[`super::names`] 的规矩 7），也不碍事。
 //!
@@ -78,30 +77,16 @@ pub(super) fn begin(loan: Loan) -> bool {
     told
 }
 
-/// 关了一个：答是不是最后一个，是的话归它删
+/// 关了一个：只有最后关的、没取消的才删。退出时也逐个算，同一个文件对象只收一次尾。
 pub(super) fn end(loan: Loan) -> bool {
     let mut all = lent();
-    match all.get_mut(&loan) {
-        Some(count) if *count > 1 => {
-            *count -= 1;
-            false
-        }
-        _ => gone(&mut all, loan),
+    let Some(count) = all.get_mut(&loan) else { return false };
+    if *count > 1 {
+        *count -= 1;
+        return false;
     }
-}
-
-/// 进程要结束了，有几个都算关了：答的同 [`end`]
-pub(super) fn end_all(loan: Loan) -> bool {
-    gone(&mut lent(), loan)
-}
-
-/// 这个进程里一个都没有了：擦掉自己的，看别的进程还有没有
-fn gone(all: &mut BTreeMap<Loan, usize>, loan: Loan) -> bool {
     all.remove(&loan);
-    shared().is_none_or(|shared| {
-        shared.record_remove(loan, Kind::Lent);
-        !shared.others_have(loan, Kind::Lent)
-    })
+    shared().is_some_and(|shared| shared.end_loan(loan))
 }
 
 /// 别的进程还拿着
@@ -179,6 +164,72 @@ mod tests {
         drop(only);
         assert!(!path.exists());
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    /// 微软 DuplicateHandle：副本指向同一文件对象。第 64 类取消关时删成功的，最后关的是副本也得留下原件。
+    #[test]
+    fn a_full_table_cannot_lose_a_cancellation() {
+        let (path, mine) = leaving("full-cancel");
+        let copy = hand(&mine, DELETE);
+        crate::shared::GOINGS_FULL.set(true);
+        let result = mine.storage().delete_on_close(false);
+        crate::shared::GOINGS_FULL.set(false);
+        assert_eq!(result, Err(Status::INSUFFICIENT_RESOURCES));
+        mine.storage().delete_on_close(false).unwrap();
+        crate::shared::GOINGS_FULL.set(true);
+        let repeated = copy.storage().delete_on_close(false);
+        crate::shared::GOINGS_FULL.set(false);
+        assert_eq!(repeated, Ok(()), "已经记着的不用再占一条");
+        drop(mine);
+        drop(copy);
+        assert!(path.exists(), "重试取消后，副本关掉时原件没了");
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// 先取消，后交出去。表写不进去时沿用交接失败的办法（NOBODY），原句柄的取消仍算数。
+    #[test]
+    fn a_full_table_cannot_pass_on_a_cancelled_delete_as_active() {
+        let (path, mine) = leaving("full-pass");
+        mine.storage().delete_on_close(false).unwrap();
+        crate::shared::GOINGS_FULL.set(true);
+        let (fd, passed) = to_inherit(&mine);
+        crate::shared::GOINGS_FULL.set(false);
+        let copy = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, DELETE);
+        assert_eq!(copy.err().and_then(|err| err.raw_os_error()), Some(libc::ENOMEM));
+        let retry = hand(&mine, DELETE);
+        drop(mine);
+        drop(retry);
+        assert!(path.exists(), "重试交接后，已取消删除的原件没了");
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// DuplicateHandle 共用一次打开。副本重设关时删除后，原件再交出去不能把旧决定写回去。
+    /// 一起退出时和逐个关时一样，取消的原件和内容都留下。
+    #[test]
+    fn a_returned_copy_uses_the_last_decision_even_at_exit() {
+        for exit in [false, true] {
+            for restore in [false, true] {
+                let (path, mine) = leaving("return");
+                mine.storage().delete_on_close(false).unwrap();
+                let copy = hand(&mine, DELETE);
+                if restore {
+                    copy.storage().delete_on_close(true).unwrap();
+                }
+                let back = hand(&mine, DELETE);
+                let id = mine.storage().id.unwrap();
+                if exit {
+                    finish_now(|file| file == id);
+                }
+                drop((copy, back, mine));
+                assert_eq!(path.exists(), !restore, "退出 {exit}，恢复删除 {restore}");
+                if !restore {
+                    assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+                }
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            }
+        }
     }
 
     /// 那边只有读的权限也记得要删的是哪个名字（xgone.c 的 read_only）：把这边记着的先拿走，和真的在另一个进程里一样

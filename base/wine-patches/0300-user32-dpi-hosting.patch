@@ -1,0 +1,38 @@
+Subject: [PATCH] user32：按线程记子窗口托管方式，保留旧 DPI 入口的错误码
+
+微软「DPI_HOSTING_BEHAVIOR」「GetWindowDpiHostingBehavior」。
+底座在建窗时取当前线程的选择。私有子号见 host/src/wine.rs。
+真 Windows 的 HiDpi/2_set2、3_set1、5_set2、6_set1，
+旧入口返回 TRUE 时保留调用前的错误码，另外两个入口不变。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -769,4 +769,5 @@
+ {
+-    TRACE("\n");
++    DWORD error = GetLastError();
+     NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
++    SetLastError( error );
+     return TRUE;
+@@ -825,4 +826,3 @@
+ {
+-    FIXME("(): stub\n");
+-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
++    return NtUserCallHwndParam( 0, 0, 0x1005 );
+ }
+@@ -834,4 +834,3 @@
+ {
+-    FIXME("(%d): stub\n", value);
+-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
++    return NtUserCallHwndParam( 0, value, 0x1006 );
+ }
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -620,4 +620,3 @@
+ {
+-    FIXME("(%p): stub\n", hwnd);
+-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
++    return NtUserCallHwndParam( hwnd, 0, 0x1007 );
+ }

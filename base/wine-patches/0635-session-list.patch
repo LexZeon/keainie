@@ -1,0 +1,122 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+微软 WTSEnumerateSessions、WTS_INFO_CLASS，题 stubsession.c（B209）。
+
+--- a/dlls/wtsapi32/wtsapi32.c
++++ b/dlls/wtsapi32/wtsapi32.c
+@@ -363,7 +363,11 @@
+ 
+     TRACE("%p 0x%08lx 0x%08lx %p %p.\n", server, reserved, version, session_info, count);
+ 
+-    if (!session_info || !count) return FALSE;
++    if (!session_info || !count)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
+ 
+     if (!WTSEnumerateSessionsW(server, reserved, version, &infoW, count)) return FALSE;
+ 
+@@ -399,6 +403,8 @@
+             ERR("WideCharToMultiByte failed.\n");
+             WTSFreeMemory(*session_info);
+             WTSFreeMemory(infoW);
++            *session_info = NULL;
++            return FALSE;
+         }
+         offset += len;
+     }
+@@ -413,27 +419,36 @@
++BOOL WINAPI WTSFreeMemoryExW(WTS_TYPE_CLASS type, void *ptr, ULONG nmemb);
++
+ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
+         PWTS_SESSION_INFOW *session_info, DWORD *count)
+ {
+-    static const WCHAR session_name[] = L"Console";
+-
+-    FIXME("%p 0x%08lx 0x%08lx %p %p semi-stub.\n", server, reserved, version, session_info, count);
+-
+-    if (!session_info || !count) return FALSE;
+-
+-    if (!(*session_info = malloc(sizeof(**session_info) + sizeof(session_name))))
+-    {
++    /* 微软 WTSEnumerateSessions，Reserved 固定为零，Version 固定为一。
++     * 和 Ex 共用会话资料。名称放在结果尾部，由 WTSFreeMemory 一次释放。 */
++    WTS_SESSION_INFO_1W *source;
++    WTS_SESSION_INFOW *entry;
++    DWORD level = 1, total;
++    size_t size;
++
++    if (reserved || version != 1 || !session_info || !count)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!WTSEnumerateSessionsExW(server, &level, 0, &source, &total)) return FALSE;
++    /* 底座只有一个本地控制台会话。 */
++    size = (wcslen(source->pSessionName) + 1) * sizeof(WCHAR);
++    if (!(entry = malloc(sizeof(*entry) + size)))
++    {
++        WTSFreeMemoryExW(WTSTypeSessionInfoLevel1, source, total);
+         SetLastError(ERROR_OUTOFMEMORY);
+         return FALSE;
+     }
+-    if (!ProcessIdToSessionId( GetCurrentProcessId(), &(*session_info)->SessionId))
+-    {
+-        WTSFreeMemory(*session_info);
+-        return FALSE;
+-    }
++    entry->SessionId = source->SessionId;
++    entry->State = source->State;
++    entry->pWinStationName = (WCHAR *)(entry + 1);
++    memcpy(entry->pWinStationName, source->pSessionName, size);
++    WTSFreeMemoryExW(WTSTypeSessionInfoLevel1, source, total);
++    *session_info = entry;
+     *count = 1;
+-    (*session_info)->State = WTSActive;
+-    (*session_info)->pWinStationName = (WCHAR *)((char *)*session_info + sizeof(**session_info));
+-    memcpy((*session_info)->pWinStationName, session_name, sizeof(session_name));
+-
+     return TRUE;
+ }
+ 
+@@ -532,7 +545,8 @@
+         return FALSE;
+     }
+ 
+-    if (class == WTSClientProtocolType || class == WTSConnectState || class == WTSSessionId)
++    if (class == WTSClientProtocolType || class == WTSConnectState || class == WTSSessionId ||
++        class == WTSClientHardwareId)
+         return WTSQuerySessionInformationW(server, session_id, class, (WCHAR **)buffer, count);
+ 
+     if (class == WTSSessionInfo)
+@@ -622,16 +636,17 @@
+ 
+     /* 微软 WTS_INFO_CLASS：会话号是 ULONG，名称含末尾零。旧的时间、
+      * 字节和帧数查询明确返回 ERROR_NOT_SUPPORTED。 */
+-    if (class == WTSIdleTime || class == WTSLogonTime || class == WTSIncomingBytes ||
++    /* 微软 WTS_INFO_CLASS：控制台没有分配虚拟 IP，硬件编号保留，恒为 ULONG 零。 */
++    if (class == WTSSessionAddressV4 || class == WTSIdleTime || class == WTSLogonTime || class == WTSIncomingBytes ||
+         class == WTSOutgoingBytes || class == WTSIncomingFrames || class == WTSOutgoingFrames)
+     {
+         SetLastError(ERROR_NOT_SUPPORTED);
+         return FALSE;
+     }
+-    if (class == WTSSessionId || class == WTSWinStationName)
++    if (class == WTSSessionId || class == WTSWinStationName || class == WTSClientHardwareId)
+     {
+         static const WCHAR console[] = L"Console";
+-        DWORD id, size = class == WTSSessionId ? sizeof(id) : sizeof(console);
++        DWORD id, size = class == WTSWinStationName ? sizeof(console) : sizeof(id);
+ 
+         if (!ProcessIdToSessionId(GetCurrentProcessId(), &id)) return FALSE;
+         if (server != WTS_CURRENT_SERVER_HANDLE || (session_id != WTS_CURRENT_SESSION && session_id != id))
+@@ -644,7 +659,8 @@
+             SetLastError(ERROR_OUTOFMEMORY);
+             return FALSE;
+         }
+-        if (class == WTSSessionId) memcpy(*buffer, &id, size);
++        if (class == WTSClientHardwareId) memset(*buffer, 0, size);
++        else if (class == WTSSessionId) memcpy(*buffer, &id, size);
+         else memcpy(*buffer, console, size);
+         *count = size;
+         return TRUE;

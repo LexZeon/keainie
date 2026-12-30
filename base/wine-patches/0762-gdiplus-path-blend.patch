@@ -1,0 +1,104 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：画路径渐变时按预设颜色或中心色比例分段插值
+
+据微软 PathGradientBrush 的 SetInterpolationColors、SetBlend、SetBlendTriangularShape
+和 SetBlendBellShape。见 docs/research/gdipstops.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -777,7 +777,47 @@
+         ((((start >> 8) & 0xff) * start_a + (((end >> 8) & 0xff) * end_a)) / final_a) << 8 |
+         (((start & 0xff) * start_a + ((end & 0xff) * end_a)) / final_a);
+ }
++
++/* 微软 PathGradientBrush::SetInterpolationColors 和 SetBlend：位置 0 在边界，1 在中心。
++ * 颜色表直接给出各处的颜色，比例表给出中心色的占比。三角形和钟形也已经生成了比例表。
++ * 只接单一、严格递增的表。两种表同时设置、位置重复等情况留待真机题，沿用原来的渐变。 */
++static const REAL *path_gradient_positions(const GpPathGradient *brush)
++{
++    const REAL *positions = brush->pblendcount ? brush->pblendpos : brush->blendpos;
++    INT i, count = brush->pblendcount ? brush->pblendcount : brush->blendcount;
+ 
++    if (count < 2 || (brush->pblendcount && brush->blendcount > 1)) return NULL;
++    for (i = 0; i < count; ++i)
++    {
++        if (i && !(positions[i] > positions[i - 1])) return NULL;
++        if (!brush->pblendcount && !(brush->blendfac[i] >= 0 && brush->blendfac[i] <= 1)) return NULL;
++    }
++    return positions;
++}
++
++static ARGB blend_path_gradient(const GpPathGradient *brush, const REAL *positions, ARGB outer, REAL distance)
++{
++    INT left = 0, right = (brush->pblendcount ? brush->pblendcount : brush->blendcount) - 1;
++    REAL t;
++
++    /* 三角形边上可能有舍入误差。两端是设表时核过的 0、1。 */
++    if (!(distance >= 0.0f)) distance = 0.0f;
++    else if (distance > 1.0f) distance = 1.0f;
++    if (!positions) return blend_colors(outer, brush->centercolor, distance);
++    while (right - left > 1)
++    {
++        INT mid = left + (right - left) / 2;
++        if (distance > positions[mid]) left = mid;
++        else right = mid;
++    }
++    t = (distance - positions[left]) / (positions[right] - positions[left]);
++    if (brush->pblendcount)
++        return blend_colors(brush->pblendcolor[left], brush->pblendcolor[right], t);
++
++    t = brush->blendfac[left] + t * (brush->blendfac[right] - brush->blendfac[left]);
++    return blend_colors(outer, brush->centercolor, t);
++}
++
+ static ARGB blend_line_gradient(GpLineGradient* brush, REAL position)
+ {
+     REAL blendfac;
+@@ -1568,6 +1608,7 @@
+     case BrushTypePathGradient:
+     {
+         GpPathGradient *fill = (GpPathGradient*)brush;
++        const REAL *positions = path_gradient_positions(fill);
+         GpPath *flat_path;
+         GpMatrix brush_to_device;
+         GpStatus stat;
+@@ -1593,20 +1634,6 @@
+                 FIXME("path gradient gamma correction not implemented\n");
+         }
+ 
+-        if (fill->blendcount)
+-        {
+-            static int once;
+-            if (!once++)
+-                FIXME("path gradient blend not implemented\n");
+-        }
+-
+-        if (fill->pblendcount)
+-        {
+-            static int once;
+-            if (!once++)
+-                FIXME("path gradient preset blend not implemented\n");
+-        }
+-
+         stat = GdipClonePath(fill->path, &flat_path);
+ 
+         if (stat != Ok)
+@@ -1729,7 +1756,7 @@
+                     REAL xf = (REAL)x;
+                     REAL distance;
+ 
+-                    if (start_color != end_color)
++                    if (start_color != end_color && !(positions && fill->pblendcount))
+                     {
+                         REAL blend_amount, pdy, pdx;
+                         pdy = yf - center_point.Y;
+@@ -1753,7 +1780,7 @@
+                     distance = distance / center_distance;
+ 
+                     argb_pixels[(x-fill_area->X) + (y-fill_area->Y)*cdwStride] =
+-                        blend_colors(outer_color, fill->centercolor, distance);
++                        blend_path_gradient(fill, positions, outer_color, distance);
+                 }
+             }
+         }

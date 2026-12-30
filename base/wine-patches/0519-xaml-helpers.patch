@@ -1,0 +1,490 @@
+From: Keainie contributors
+Subject: [PATCH] windows.ui.xaml：登记时长、边距、圆角和坐标静态类
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.ui.xaml/Makefile.in
++++ b/dlls/windows.ui.xaml/Makefile.in
+@@ -4,4 +4,5 @@
+ SOURCES = \
+ 	classes.idl \
+ 	color_helper.c \
++	helpers.c \
+ 	main.c
+--- a/dlls/windows.ui.xaml/private.h
++++ b/dlls/windows.ui.xaml/private.h
+@@ -37,6 +37,10 @@
+ #define WIDL_using_Windows_UI
+ #include "windows.ui.h"
+ 
++#define WIDL_using_Windows_UI_Xaml
++#include "windows.ui.xaml.h"
++
++extern HRESULT xaml_helper_factory( HSTRING name, IActivationFactory **out );
+ extern IActivationFactory *color_helper_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+--- a/dlls/windows.ui.xaml/main.c
++++ b/dlls/windows.ui.xaml/main.c
+@@ -31,8 +31,7 @@
+     *factory = NULL;
+ 
+     if (!wcscmp( buffer, RuntimeClass_Windows_UI_ColorHelper ))
+-        IActivationFactory_QueryInterface( color_helper_factory, &IID_IActivationFactory, (void **)factory );
++        return IActivationFactory_QueryInterface( color_helper_factory, &IID_IActivationFactory, (void **)factory );
+ 
+-    if (*factory) return S_OK;
+-    return CLASS_E_CLASSNOTAVAILABLE;
++    return xaml_helper_factory( classid, factory );
+ }
+--- a/dlls/windows.ui.xaml/classes.idl
++++ b/dlls/windows.ui.xaml/classes.idl
+@@ -22,7 +22,15 @@
+ #pragma winrt ns_prefix
+ 
+ import "windows.ui.idl";
++import "windows.ui.xaml.idl";
+ 
+ namespace Windows.UI {
+     runtimeclass ColorHelper;
+ }
++
++namespace Windows.UI.Xaml {
++    runtimeclass DurationHelper;
++    runtimeclass ThicknessHelper;
++    runtimeclass CornerRadiusHelper;
++    runtimeclass PointHelper;
++}
+--- /dev/null
++++ b/dlls/windows.ui.xaml/helpers.c
+@@ -0,0 +1,251 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * ADR 0359。Learn「RoGetActivationFactory」「Rules for Implementing QueryInterface」：
++ * 各静态类有自己的工厂，静态接口和工厂共用 IUnknown，不创建界面。 */
++#include "private.h"
++
++/* widl 的短名会盖住 TimeSpan.Duration 字段。 */
++typedef Duration XamlDuration;
++#undef Duration
++
++struct helper
++{
++    IActivationFactory factory;
++    union
++    {
++        IDurationHelperStatics duration;
++        IThicknessHelperStatics thickness;
++        ICornerRadiusHelperStatics corner;
++        IPointHelperStatics point;
++    } statics;
++    const WCHAR *name;
++    const IID *iid;
++    LONG ref;
++};
++
++static struct helper *from_factory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct helper, factory );
++}
++
++static HRESULT WINAPI factory_query( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct helper *helper = from_factory( iface );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (IsEqualIID( iid, &IID_IUnknown ) || IsEqualIID( iid, &IID_IInspectable ) ||
++        IsEqualIID( iid, &IID_IAgileObject ) || IsEqualIID( iid, &IID_IActivationFactory ))
++        *out = iface;
++    else if (IsEqualIID( iid, helper->iid ))
++        *out = &helper->statics;
++    else
++        return E_NOINTERFACE;
++    IActivationFactory_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_addref( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &from_factory( iface )->ref );
++}
++
++static ULONG WINAPI factory_release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &from_factory( iface )->ref );
++}
++
++/* Learn「IInspectable::GetIids」：调用方用 CoTaskMemFree 释放。 */
++static HRESULT WINAPI factory_ids( IActivationFactory *iface, ULONG *count, IID **ids )
++{
++    if (!count || !ids) return E_POINTER;
++    *count = 0;
++    if (!(*ids = CoTaskMemAlloc( 2 * sizeof(IID) ))) return E_OUTOFMEMORY;
++    (*ids)[0] = IID_IActivationFactory;
++    (*ids)[1] = *from_factory( iface )->iid;
++    *count = 2;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_name( IActivationFactory *iface, HSTRING *out )
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_trust( IActivationFactory *iface, TrustLevel *out )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_activate( IActivationFactory *iface, IInspectable **out )
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl factory_vtbl =
++{
++    factory_query, factory_addref, factory_release, factory_ids, factory_name, factory_trust, factory_activate
++};
++
++#define INSPECTABLE(prefix) prefix##_QueryInterface, prefix##_AddRef, prefix##_Release, \
++                            prefix##_GetIids, prefix##_GetRuntimeClassName, prefix##_GetTrustLevel
++
++/* Learn「DurationType」：只有 TimeSpan 的刻数有意义。特殊值的未用字段清零。 */
++DEFINE_IINSPECTABLE_( duration, IDurationHelperStatics, struct helper, from_duration, statics.duration, &impl->factory )
++
++static HRESULT WINAPI automatic( IDurationHelperStatics *iface, XamlDuration *out )
++{
++    if (!out) return E_POINTER;
++    *out = (XamlDuration){{0}, DurationType_Automatic};
++    return S_OK;
++}
++
++static HRESULT WINAPI forever( IDurationHelperStatics *iface, XamlDuration *out )
++{
++    if (!out) return E_POINTER;
++    *out = (XamlDuration){{0}, DurationType_Forever};
++    return S_OK;
++}
++
++/* Learn「DurationHelper.Compare」规定 Automatic 最小。有限时长只比大小，
++ * 不用两数的差，免得长时段截成 32 位变号。Forever 和有限值的次序待问。 */
++static HRESULT WINAPI compare( IDurationHelperStatics *iface, XamlDuration a, XamlDuration b, INT32 *out )
++{
++    if (!out) return E_POINTER;
++    if (a.Type == b.Type)
++    {
++        if (a.Type == DurationType_TimeSpan)
++            *out = (a.TimeSpan.Duration > b.TimeSpan.Duration) - (a.TimeSpan.Duration < b.TimeSpan.Duration);
++        else
++            *out = 0;
++    }
++    else if (a.Type == DurationType_Automatic) *out = -1;
++    else if (b.Type == DurationType_Automatic) *out = 1;
++    else return E_NOTIMPL;
++    return S_OK;
++}
++
++static HRESULT WINAPI from_span( IDurationHelperStatics *iface, TimeSpan span, XamlDuration *out )
++{
++    if (!out) return E_POINTER;
++    if (span.Duration < 0) return E_NOTIMPL;
++    *out = (XamlDuration){span, DurationType_TimeSpan};
++    return S_OK;
++}
++
++static HRESULT WINAPI has_span( IDurationHelperStatics *iface, XamlDuration value, boolean *out )
++{
++    if (!out) return E_POINTER;
++    *out = value.Type == DurationType_TimeSpan;
++    return S_OK;
++}
++
++/* Learn「DurationHelper.Add / Subtract」只说明两段时间的和差。
++ * 负数、溢出、特殊值组合留给 xamlvalues.c --edges，不做有符号溢出运算。 */
++static HRESULT WINAPI add( IDurationHelperStatics *iface, XamlDuration a, XamlDuration b, XamlDuration *out )
++{
++    if (!out) return E_POINTER;
++    if (a.Type != DurationType_TimeSpan || b.Type != DurationType_TimeSpan ||
++        a.TimeSpan.Duration < 0 || b.TimeSpan.Duration < 0 ||
++        a.TimeSpan.Duration > MAXLONGLONG - b.TimeSpan.Duration) return E_NOTIMPL;
++    a.TimeSpan.Duration += b.TimeSpan.Duration;
++    return from_span( iface, a.TimeSpan, out );
++}
++
++static HRESULT WINAPI equals( IDurationHelperStatics *iface, XamlDuration a, XamlDuration b, boolean *out )
++{
++    if (!out) return E_POINTER;
++    *out = a.Type == b.Type && (a.Type != DurationType_TimeSpan || a.TimeSpan.Duration == b.TimeSpan.Duration);
++    return S_OK;
++}
++
++static HRESULT WINAPI subtract( IDurationHelperStatics *iface, XamlDuration a, XamlDuration b, XamlDuration *out )
++{
++    if (!out) return E_POINTER;
++    if (a.Type != DurationType_TimeSpan || b.Type != DurationType_TimeSpan ||
++        b.TimeSpan.Duration < 0 || a.TimeSpan.Duration < b.TimeSpan.Duration) return E_NOTIMPL;
++    a.TimeSpan.Duration -= b.TimeSpan.Duration;
++    return from_span( iface, a.TimeSpan, out );
++}
++
++static const IDurationHelperStaticsVtbl duration_vtbl =
++{
++    INSPECTABLE(duration), automatic, forever, compare, from_span, has_span, add, equals, subtract
++};
++
++/* Learn「ThicknessHelper.FromLengths」「CornerRadiusHelper.FromRadii」：
++ * 边距从左边起，圆角从左上起，都顺时针。 */
++DEFINE_IINSPECTABLE_( thickness, IThicknessHelperStatics, struct helper, from_thickness, statics.thickness, &impl->factory )
++
++static HRESULT WINAPI lengths( IThicknessHelperStatics *iface, double left, double top,
++                               double right, double bottom, Thickness *out )
++{
++    if (!out) return E_POINTER;
++    *out = (Thickness){left, top, right, bottom};
++    return S_OK;
++}
++
++static HRESULT WINAPI uniform_length( IThicknessHelperStatics *iface, double n, Thickness *out )
++{
++    return lengths( iface, n, n, n, n, out );
++}
++
++static const IThicknessHelperStaticsVtbl thickness_vtbl = { INSPECTABLE(thickness), lengths, uniform_length };
++
++DEFINE_IINSPECTABLE_( corner, ICornerRadiusHelperStatics, struct helper, from_corner, statics.corner, &impl->factory )
++
++static HRESULT WINAPI radii( ICornerRadiusHelperStatics *iface, double tl, double tr,
++                             double br, double bl, CornerRadius *out )
++{
++    if (!out) return E_POINTER;
++    *out = (CornerRadius){tl, tr, br, bl};
++    return S_OK;
++}
++
++static HRESULT WINAPI uniform_radius( ICornerRadiusHelperStatics *iface, double n, CornerRadius *out )
++{
++    return radii( iface, n, n, n, n, out );
++}
++
++static const ICornerRadiusHelperStaticsVtbl corner_vtbl = { INSPECTABLE(corner), radii, uniform_radius };
++
++/* Learn「PointHelper.FromCoordinates」：两个单精度数。 */
++DEFINE_IINSPECTABLE_( point, IPointHelperStatics, struct helper, from_point, statics.point, &impl->factory )
++
++static HRESULT WINAPI coordinates( IPointHelperStatics *iface, float x, float y, Point *out )
++{
++    if (!out) return E_POINTER;
++    *out = (Point){x, y};
++    return S_OK;
++}
++
++static const IPointHelperStaticsVtbl point_vtbl = { INSPECTABLE(point), coordinates };
++
++#define HELPER(type,field) { {&factory_vtbl}, {.field = {&field##_vtbl}}, \
++                             RuntimeClass_Windows_UI_Xaml_##type##Helper, &IID_I##type##HelperStatics, 1 }
++
++HRESULT xaml_helper_factory( HSTRING name, IActivationFactory **out )
++{
++    static struct helper helpers[] =
++    {
++        HELPER(Duration,duration),
++        HELPER(Thickness,thickness),
++        HELPER(CornerRadius,corner),
++        HELPER(Point,point)
++    };
++    UINT32 len;
++    const WCHAR *buffer = WindowsGetStringRawBuffer( name, &len );
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(helpers); ++i)
++    {
++        if (len != wcslen( helpers[i].name ) || memcmp( buffer, helpers[i].name, len * sizeof(WCHAR) )) continue;
++        *out = &helpers[i].factory;
++        IActivationFactory_AddRef( *out );
++        return S_OK;
++    }
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
+--- a/include/windows.ui.xaml.idl
++++ b/include/windows.ui.xaml.idl
+@@ -254,3 +254,176 @@
+         [default] interface Windows.UI.Xaml.IPropertyMetadata;
+     }
+ }
++
++/* ADR 0359。Windows SDK 公开 WinRT 接口的编号和槽序，行为见 Learn 同名条目。 */
++namespace Windows.UI.Xaml {
++    typedef enum DurationType DurationType;
++    typedef struct Duration Duration;
++    typedef struct Thickness Thickness;
++    typedef struct CornerRadius CornerRadius;
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum DurationType { Automatic = 0, TimeSpan = 1, Forever = 2 };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    struct Duration
++    {
++        Windows.Foundation.TimeSpan TimeSpan;
++        DurationType Type;
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    struct Thickness
++    {
++        DOUBLE Left;
++        DOUBLE Top;
++        DOUBLE Right;
++        DOUBLE Bottom;
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    struct CornerRadius
++    {
++        DOUBLE TopLeft;
++        DOUBLE TopRight;
++        DOUBLE BottomRight;
++        DOUBLE BottomLeft;
++    };
++
++    runtimeclass DurationHelper;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.DurationHelper),
++        uuid(25c1659f-4497-4135-940f-ee96f4d6e934)
++    ]
++    interface IDurationHelper : IInspectable
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.DurationHelper),
++        uuid(bc88093e-3547-4ec0-b519-ffa8f9c4838c)
++    ]
++    interface IDurationHelperStatics : IInspectable
++    {
++        [propget] HRESULT Automatic([out, retval] Duration *out_value);
++        [propget] HRESULT Forever([out, retval] Duration *out_value);
++        HRESULT Compare([in] Duration a, [in] Duration b, [out, retval] INT32 *out_value);
++        HRESULT FromTimeSpan([in] Windows.Foundation.TimeSpan span, [out, retval] Duration *out_value);
++        HRESULT GetHasTimeSpan([in] Duration d, [out, retval] boolean *out_value);
++        HRESULT Add([in] Duration a, [in] Duration b, [out, retval] Duration *out_value);
++        HRESULT Equals([in] Duration a, [in] Duration b, [out, retval] boolean *out_value);
++        HRESULT Subtract([in] Duration a, [in] Duration b, [out, retval] Duration *out_value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.Xaml.IDurationHelperStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass DurationHelper
++    {
++        [default] interface IDurationHelper;
++    }
++
++    runtimeclass ThicknessHelper;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.ThicknessHelper),
++        uuid(a86bae4b-1e8f-4eeb-9013-0b2838a97b34)
++    ]
++    interface IThicknessHelper : IInspectable
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.ThicknessHelper),
++        uuid(c0991a7c-070c-4da6-8784-01ca800eb73a)
++    ]
++    interface IThicknessHelperStatics : IInspectable
++    {
++        HRESULT FromLengths([in] DOUBLE left, [in] DOUBLE top, [in] DOUBLE right, [in] DOUBLE bottom, [out, retval] Thickness *result);
++        HRESULT FromUniformLength([in] DOUBLE length, [out, retval] Thickness *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.Xaml.IThicknessHelperStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ThicknessHelper
++    {
++        [default] interface IThicknessHelper;
++    }
++
++    runtimeclass CornerRadiusHelper;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.CornerRadiusHelper),
++        uuid(fd7be182-1cdb-4288-b8c8-85ee79297bfc)
++    ]
++    interface ICornerRadiusHelper : IInspectable
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.CornerRadiusHelper),
++        uuid(f4a1f659-d4d4-451f-a387-d6bf4b2451d4)
++    ]
++    interface ICornerRadiusHelperStatics : IInspectable
++    {
++        HRESULT FromRadii([in] DOUBLE tl, [in] DOUBLE tr, [in] DOUBLE br, [in] DOUBLE bl, [out, retval] CornerRadius *result);
++        HRESULT FromUniformRadius([in] DOUBLE radius, [out, retval] CornerRadius *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.Xaml.ICornerRadiusHelperStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass CornerRadiusHelper
++    {
++        [default] interface ICornerRadiusHelper;
++    }
++
++    runtimeclass PointHelper;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.PointHelper),
++        uuid(727bdd92-64b0-49cf-a321-a9793e73e2e7)
++    ]
++    interface IPointHelper : IInspectable
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.UI.Xaml.PointHelper),
++        uuid(015aca75-76d8-4b7e-8a33-7d79204691ee)
++    ]
++    interface IPointHelperStatics : IInspectable
++    {
++        HRESULT FromCoordinates([in] FLOAT x, [in] FLOAT y, [out, retval] Windows.Foundation.Point *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.Xaml.IPointHelperStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass PointHelper
++    {
++        [default] interface IPointHelper;
++    }
++}

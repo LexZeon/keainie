@@ -68,7 +68,7 @@ fn fail(code: u32) -> i32 {
 
 /// 没做的用法说一次
 fn not_done(told: &'static std::sync::Once, what: &str) {
-    told.call_once(|| eprintln!("底座的 OpenGL 还没做：{what}"));
+    told.call_once(|| diagnostic!("底座的 OpenGL 还没做：{what}"));
 }
 
 // ---------------------------------------------------------------- 像素格式
@@ -506,7 +506,7 @@ impl Frames {
             let frame = Frame::pinned(width, height);
             if frame.is_none() {
                 static TOLD: std::sync::Once = std::sync::Once::new();
-                TOLD.call_once(|| eprintln!("底座的 OpenGL：Mesa 建不了上屏用的钉住缓冲（{width}x{height}）"));
+                TOLD.call_once(|| diagnostic!("底座的 OpenGL：Mesa 建不了上屏用的钉住缓冲（{width}x{height}）"));
             }
             return frame;
         }
@@ -529,7 +529,7 @@ impl Frames {
         glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_RECTANGLE, texture, 0);
         if status != 0 || glCheckFramebufferStatus(DRAW_FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
-            eprintln!("底座的 OpenGL：上屏用的画面（{width}x{height}）建不了：{status}");
+            diagnostic!("底座的 OpenGL：上屏用的画面（{width}x{height}）建不了：{status}");
             glDeleteFramebuffers(1, &fbo);
             glDeleteTextures(1, &texture);
             return None;
@@ -690,6 +690,7 @@ impl Drawable {
     ///
     /// 安全：上下文是当前的
     unsafe fn fit(&mut self) {
+        // ADR 0331：苹果和 Mesa 两路的帧缓冲都按客户区像素，不能再乘 CAMetalLayer.contentsScale。
         let Some((width, height)) = ask(|w| w.client_size(self.hwnd())).flatten() else { return };
         // 最小化的窗口客户区是 0：帧缓冲对象至少要 1 个像素才算齐。比一张贴图能有的还大的，超出的那一截不画
         let size = (width.clamp(1, MOST), height.clamp(1, MOST));
@@ -723,7 +724,7 @@ impl Drawable {
         }
         let status = glCheckFramebufferStatus(DRAW_FRAMEBUFFER);
         if status != FRAMEBUFFER_COMPLETE {
-            eprintln!("底座的 OpenGL：窗口的帧缓冲（{}x{}）没拼成：{status:#x}", size.0, size.1);
+            diagnostic!("底座的 OpenGL：窗口的帧缓冲（{}x{}）没拼成：{status:#x}", size.0, size.1);
         }
         attach(self.own.sources[0], COLOR_ATTACHMENT0, front);
         if f.double {
@@ -1254,7 +1255,7 @@ unsafe extern "C" fn context_reset(
         return fail(if shared.is_some() { ERROR_INVALID_OPERATION } else { ERROR_INVALID_VERSION_ARB });
     };
     if std::env::var_os("KEAINIE_BASE_GL_TIME").is_some() {
-        eprintln!("底座的 OpenGL：{} {:?}", if (*native).egl.is_some() { "Mesa" } else { "CGL" }, (*native).profile);
+        diagnostic!("底座的 OpenGL：{} {:?}", if (*native).egl.is_some() { "Mesa" } else { "CGL" }, (*native).profile);
     }
     take_apart(context);
     context.private = native;
@@ -1479,7 +1480,7 @@ unsafe fn swap_aside(mut turn: Turn, hwnd: u32, color: u32) -> i32 {
         (None, _) => {
             // 真 Windows 答成功；答失败的话，拿返回值当「窗口没了」的程序会停下来
             static TOLD: std::sync::Once = std::sync::Once::new();
-            TOLD.call_once(|| eprintln!("底座的 OpenGL：替别的线程换画面时拷不出来，这一帧没上屏"));
+            TOLD.call_once(|| diagnostic!("底座的 OpenGL：替别的线程换画面时拷不出来，这一帧没上屏"));
         }
         (_, None) => {}
     }
@@ -1677,7 +1678,7 @@ static TABLE: Table = [const { AtomicUsize::new(0) }; ENTRIES];
 /// `__wine_get_opengl_driver(版本)`
 pub fn driver(version: u32) -> *const c_void {
     if version != VERSION {
-        eprintln!("底座的 OpenGL：opengl32.so 要第 {version} 版的表，底座照第 {VERSION} 版做的，不给");
+        diagnostic!("底座的 OpenGL：opengl32.so 要第 {version} 版的表，底座照第 {VERSION} 版做的，不给");
         return std::ptr::null();
     }
     static FILLED: std::sync::Once = std::sync::Once::new();

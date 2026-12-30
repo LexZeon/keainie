@@ -1,0 +1,42 @@
+From: Keainie contributors
+Subject: [PATCH] wow64: 窗口过程正常返回时直接恢复分派器的寄存器
+
+依据见 B138 的分段计时、tools/nt-answers/nesting.c、stopping.c 和 Wine
+自己的 dlls/ntdll/signal_x86_64.c。正常的 NtCallbackReturn 没有异常要分派，
+从 wow64_NtCallbackReturn 到 cpu_simulate 只有 Wine 的桥，没有要执行的
+清理处理程序。给 _setjmpex 空的帧，Wine 的 longjmp 就走 longjmp_regs，
+省下每条消息一次 RtlUnwind 和 NtContinue。32 位的现场、回调栈、异常链
+仍由 Wow64KiUserCallbackDispatcher 原样恢复。其他回调和真正的异常照旧。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -27,6 +27,7 @@
+ #include "winbase.h"
+ #include "winnt.h"
+ #include "winternl.h"
++#include "ntuser.h"
+ #include "rtlsupportapi.h"
+ #include "wine/unixlib.h"
+ #include "wine/asm.h"
+@@ -1282,10 +1283,17 @@
+             ctx.Eip = pLdrSystemDllInitBlock->pKiUserCallbackDispatcher;
+             pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &ctx );
+ 
++#if defined(__x86_64__) && !__has_builtin(_setjmpex)
++            /* Wine 的 NTDLL_longjmp：窗口过程正常返回，只还原这层寄存器。 */
++            if (id == NtUserCallWinProc)
++            {
++                if (!_setjmpex( frame.jmpbuf, NULL )) cpu_simulate();
++            }
++            else
++#endif
+             if (!setjmp( frame.jmpbuf ))
+                 cpu_simulate();
+-            else
+-                pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &orig_ctx );
++            pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &orig_ctx );
+         }
+         break;
+ 

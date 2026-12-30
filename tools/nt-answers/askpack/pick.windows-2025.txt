@@ -1,0 +1,11 @@
+ChildFilter/peek	look=GG take=GC other=C left=TXOP
+ChildFilter/get	look=GG take=GC other=C left=TXOP
+ChildFilter/timer	got=G id=1 left=-
+END
+TimerPick/all	first=2 next=1 left=0 more=0 calls=1,1 bad=0 quick=1
+TimerPick/group	first=2 next=1 left=0 more=0 calls=1,1 bad=0 quick=1
+TimerPick/one	first=1 next=0 left=0 more=0 calls=1,0 bad=0 quick=1
+TimerPick/two	first=2 next=1 left=0 more=0 calls=1,1 bad=0 quick=1
+TimerPick/parent	first=2 next=1 left=0 more=0 calls=1,1 bad=0 quick=1
+TimerPick/posted	first=9 next=1 left=0 more=0 calls=1,0 bad=0 quick=1
+TimerPick/look	first=1 next=1 left=0 more=0 calls=1,0 bad=0 quick=1

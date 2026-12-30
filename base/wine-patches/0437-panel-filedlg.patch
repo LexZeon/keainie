@@ -1,0 +1,81 @@
+From: Keainie contributors
+Subject: [PATCH] 接住打开和另存为的 A、W 入口
+
+ADR 0350，只给底座。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -4117,6 +4117,8 @@
+             !(flags & OFN_EXPLORER));
+ }
+
++#include "panel_ofn.h"
++
+ /* ------------------ APIs ---------------------- */
+
+ /***********************************************************************
+@@ -4131,6 +4133,7 @@
+  */
+ BOOL WINAPI GetOpenFileNameA(OPENFILENAMEA *ofn)
+ {
++    BOOL result;
+     TRACE("flags 0x%08lx\n", ofn->Flags);
+
+     if (!valid_struct_size( ofn->lStructSize ))
+@@ -4143,6 +4146,8 @@
+     if (ofn->Flags & OFN_FILEMUSTEXIST)
+         ofn->Flags |= OFN_PATHMUSTEXIST;
+
++    if (kp_ofn(ofn, TRUE, FALSE, &result)) return result;
++
+     if (is_win16_looks(ofn->Flags))
+         return GetFileName31A(ofn, OPEN_DIALOG);
+     else
+@@ -4166,6 +4171,7 @@
+  */
+ BOOL WINAPI GetOpenFileNameW(OPENFILENAMEW *ofn)
+ {
++    BOOL result;
+     TRACE("flags 0x%08lx\n", ofn->Flags);
+
+     if (!valid_struct_size( ofn->lStructSize ))
+@@ -4178,6 +4184,8 @@
+     if (ofn->Flags & OFN_FILEMUSTEXIST)
+         ofn->Flags |= OFN_PATHMUSTEXIST;
+
++    if (kp_ofn(ofn, FALSE, FALSE, &result)) return result;
++
+     if (is_win16_looks(ofn->Flags))
+         return GetFileName31W(ofn, OPEN_DIALOG);
+     else
+@@ -4202,11 +4210,14 @@
+  */
+ BOOL WINAPI GetSaveFileNameA(OPENFILENAMEA *ofn)
+ {
++    BOOL result;
+     if (!valid_struct_size( ofn->lStructSize ))
+     {
+         COMDLG32_SetCommDlgExtendedError( CDERR_STRUCTSIZE );
+         return FALSE;
+     }
++
++    if (kp_ofn(ofn, TRUE, TRUE, &result)) return result;
+
+     if (is_win16_looks(ofn->Flags))
+         return GetFileName31A(ofn, SAVE_DIALOG);
+@@ -4232,11 +4243,14 @@
+ BOOL WINAPI GetSaveFileNameW(
+ 	LPOPENFILENAMEW ofn) /* [in/out] address of init structure */
+ {
++    BOOL result;
+     if (!valid_struct_size( ofn->lStructSize ))
+     {
+         COMDLG32_SetCommDlgExtendedError( CDERR_STRUCTSIZE );
+         return FALSE;
+     }
++
++    if (kp_ofn(ofn, FALSE, TRUE, &result)) return result;
+
+     if (is_win16_looks(ofn->Flags))
+         return GetFileName31W(ofn, SAVE_DIALOG);

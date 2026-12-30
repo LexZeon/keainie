@@ -5,6 +5,8 @@
 //! 照 Wine 的 `dlls/ntdll/unix/env.c`（LGPL，只为接口）：按种类和编号找到运行时 `share/wine/nls` 里的文件，
 //! 整个只读地映射进来。这些文件是 Wine 自己的数据。
 
+pub mod format;
+
 use base_nt::Status;
 use std::path::{Path, PathBuf};
 
@@ -40,17 +42,37 @@ fn settings() -> Option<PathBuf> {
 
 /// `settings` 从上回问过以后没改过，答记在 `stamp` 里的；改过、没记过的用 `ask` 问，记下来
 fn remembered(settings: &Path, stamp: &Path, ask: impl FnOnce() -> Option<String>) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let Ok(m) = std::fs::metadata(settings) else { return ask() };
     let now = format!("{}.{:09} ", m.mtime(), m.mtime_nsec());
-    if let Some(known) = std::fs::read_to_string(stamp).ok().and_then(|s| s.strip_prefix(&now).map(str::to_owned)) {
-        return Some(known);
+    // ADR 0320、Apple open(2)。本机语言最多取 64 字节。遇到管道或链接直接问，不等写端。
+    let mut options = std::fs::File::options();
+    options.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    match options.open(stamp) {
+        Ok(file) => {
+            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= 128) {
+                return ask();
+            }
+            if let Ok(text) = std::io::read_to_string(file.take(128)) {
+                if let Some(known) = text.strip_prefix(&now) {
+                    return Some(known.to_owned());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return ask(),
     }
     let found = ask()?;
-    // 几个程序一起写：先写到自己的文件再换上去，读的那头不会读到半份
-    let mine = stamp.with_extension(format!("{}", std::process::id()));
-    if std::fs::write(&mine, now + &found).is_ok() && std::fs::rename(&mine, stamp).is_err() {
-        let _ = std::fs::remove_file(&mine);
+    // Apple open(2)、rename(2)。临时名可能已给人用，不能跟着链接写，收尾也要认回刚建的文件。
+    let mine = stamp.with_extension(std::process::id().to_string());
+    if let Ok(mut file) = std::fs::File::create_new(&mine) {
+        if let Ok(own) = file.metadata() {
+            let same = || crate::files::Metadata::direct(&mine).is_ok_and(|m| m.file() == (own.dev(), own.ino()));
+            if write!(file, "{now}{found}").is_err() || !same() || std::fs::rename(&mine, stamp).is_err() {
+                crate::files::remains::discard_note(&mine, &own);
+            }
+        }
     }
     Some(found)
 }
@@ -394,10 +416,28 @@ mod code_page_tests {
 mod locale_tests {
     use super::*;
 
+    // ADR 0320、Apple open(2)。全用替身，预先把要写的临时名连到原件。
+    #[test]
+    fn review_language_stamp() -> std::io::Result<()> {
+        use std::fs;
+        let folder = crate::temp_dir().join(format!("keainie-stamp-{}", std::process::id()));
+        fs::create_dir(&folder)?;
+        let (settings, stamp, target) = (folder.join("settings"), folder.join("language.stamp"), folder.join("原件"));
+        fs::write(&settings, b"1")?;
+        fs::write(&target, b"keep")?;
+        let draft = stamp.with_extension(std::process::id().to_string());
+        std::os::unix::fs::symlink(&target, &draft)?;
+        assert_eq!(remembered(&settings, &stamp, || Some("en-US".into())).as_deref(), Some("en-US"));
+        let kept = fs::read(&target)? == b"keep" && draft.is_symlink() && !stamp.exists();
+        fs::remove_dir_all(&folder)?;
+        assert!(kept, "语言缓存改了原件或换走链接");
+        Ok(())
+    }
+
     /// 没设过答系统语言；用户的、系统的各记各的；设成 0 当没设过
     #[test]
     fn the_language_is_asked_again_only_after_the_settings_change() {
-        let folder = std::env::temp_dir().join(format!("keainie-language-{}", std::process::id()));
+        let folder = crate::temp_dir().join(format!("keainie-language-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (settings, stamp) = (folder.join("settings"), folder.join("stamp"));
         let say = |text: &'static str| move || Some(text.to_owned());

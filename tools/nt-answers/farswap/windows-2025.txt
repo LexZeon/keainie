@@ -1,0 +1,48 @@
+discard/device 00000000
+discard/before/GetClientRect 1 200x120
+discard/CreateSwapChain 00000000
+discard/before/buffer 200x120
+discard/before/Present 00000000
+discard/before/pixels 00ff00 cccccc
+discard/move 1
+discard/after/GetClientRect 1 240x160
+discard/ResizeBuffers 00000000
+discard/after/buffer 240x160
+discard/after/Present 00000000
+discard/after/pixels 0000ff 0000ff
+sequential/device 00000000
+sequential/before/GetClientRect 1 200x120
+sequential/CreateSwapChain 00000000
+sequential/before/buffer 200x120
+sequential/before/Present 00000000
+sequential/before/pixels 00ff00 cccccc
+sequential/move 1
+sequential/after/GetClientRect 1 240x160
+sequential/ResizeBuffers 00000000
+sequential/after/buffer 240x160
+sequential/after/Present 00000000
+sequential/after/pixels 0000ff 0000ff
+flip-sequential/device 00000000
+flip-sequential/before/GetClientRect 1 200x120
+flip-sequential/CreateSwapChain 00000000
+flip-sequential/before/buffer 200x120
+flip-sequential/before/Present 00000000
+flip-sequential/before/pixels 00ff00 cccccc
+flip-sequential/move 1
+flip-sequential/after/GetClientRect 1 240x160
+flip-sequential/ResizeBuffers 00000000
+flip-sequential/after/buffer 240x160
+flip-sequential/after/Present 00000000
+flip-sequential/after/pixels 0000ff 0000ff
+flip-discard/device 00000000
+flip-discard/before/GetClientRect 1 200x120
+flip-discard/CreateSwapChain 00000000
+flip-discard/before/buffer 200x120
+flip-discard/before/Present 00000000
+flip-discard/before/pixels 00ff00 cccccc
+flip-discard/move 1
+flip-discard/after/GetClientRect 1 240x160
+flip-discard/ResizeBuffers 00000000
+flip-discard/after/buffer 240x160
+flip-discard/after/Present 00000000
+flip-discard/after/pixels 0000ff 0000ff

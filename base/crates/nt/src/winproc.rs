@@ -14,7 +14,7 @@
 //! 装和拆用的不是同一版也就不会错。
 //!
 //! 对话框的过程例外，两版的地址各是各的：文档「DefDlgProcA」「DefDlgProcW」是导出的函数，程序拿它登记自己的对话框类，
-//! 它又把消息原样转给程序的对话框过程，字得是那一版的。窗口原来是哪一个，交回来就还是哪一个。
+//! 它又把消息原样转给程序的对话框过程，字得是那一版的。程序自己登记的类照登记的地址；系统对话框照建、换、叫的版本（ansidlg.c）。
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -105,8 +105,8 @@ impl Procedures {
         (address, if self.pair(address).is_some() { class.1 } else { ansi })
     }
 
-    /// 程序拿一个过程叫 CallWindowProcA 还是 W：真去叫哪个地址、它收哪一版的字，和程序给的字是不是 A 版的。`first`：窗口原来的过程，
-    /// 对话框的交来哪一版的地址都叫窗口原来那个，程序的对话框过程收到的字才是它要的那一版
+    /// 程序拿一个过程叫 CallWindowProcA 还是 W：真去叫哪个地址、它收哪一版的字，和程序给的字是不是 A 版的。`first`：单一版本的类原来的过程。
+    /// 真机 ansidlg.c 的 Back/*：系统对话框两版都能叫，子类转交哪一版的地址就收哪一版的字
     pub fn called(&self, value: u64, ansi: bool, first: impl FnOnce() -> Option<Procedure>) -> (Procedure, bool) {
         let Some(pair) = self.pair(value) else {
             return (self.runs(self.read(value, ansi)), ansi);
@@ -139,10 +139,26 @@ impl Procedures {
 
     /// 用 A 版还是 W 版的函数给窗口换过程时，答原来的是什么
     pub fn of_window(&self, w: &Window, ansi: bool) -> u64 {
-        match self.pair(w.procedure).filter(|_| w.both_versions && w.procedure == w.first.0) {
+        match self.pair(w.procedure).filter(|p| w.both_versions && (w.first.0 == p.ansi || w.first.0 == p.wide)) {
             None => self.shown((w.address, w.shown_ansi), ansi),
             Some(pair) if ansi => pair.ansi,
             Some(pair) => pair.wide,
+        }
+    }
+
+    /// 真 Windows twoparam.c 的 change、restore。Wine user32/win.c 的 set_dialog_proc
+    /// 存句柄，get_window_long_ptr 在找不到对应版本时原样交回句柄；winproc.c 再问另一版。
+    pub fn save_dialog(&self, value: u64, ansi: bool) -> u64 {
+        let given = self.read(value, ansi);
+        self.shown(given, !given.1)
+    }
+
+    pub fn dialog(&self, value: u64, ansi: bool) -> u64 {
+        let (address, version) = self.read(value, ansi);
+        if ansi == version {
+            address
+        } else {
+            0
         }
     }
 
@@ -177,6 +193,11 @@ impl Procedures {
             w.both_versions = !pair.edit && !w.scroll_ansi;
             w.shown_ansi = !pair.scroll && (class.1 || w.made_ansi);
             w.address = if w.shown_ansi { pair.ansi } else { pair.wide };
+            // 真机 ansidlg.c 的 Kind/Dialog、procways.c 的 DlgProc：系统对话框按建窗的版本转交。
+            if pair.dialog {
+                w.first = (w.address, w.shown_ansi);
+                (w.procedure, w.takes_ansi) = w.first;
+            }
         }
     }
 
@@ -184,10 +205,14 @@ impl Procedures {
     pub fn install(&self, w: &mut Window, value: u64, ansi: bool) -> u64 {
         let before = self.of_window(w, ansi);
         let given = self.read(value, ansi);
-        // 自带的那一对里哪个地址交回来，都是窗口原来那个
-        let own = self.pair(w.first.0).is_some_and(|p| given.0 == p.ansi || given.0 == p.wide);
-        (w.procedure, w.takes_ansi) = if own { w.first } else { self.runs(given) };
-        (w.address, w.shown_ansi) = (given.0, if own && w.both_versions { ansi } else { given.1 });
+        let own = self.pair(w.first.0).filter(|p| given.0 == p.ansi || given.0 == p.wide);
+        (w.procedure, w.takes_ansi) = match own {
+            // 真机 ansidlg.c 的 Back/*「拆了」：还原系统对话框时，按最后一次装的函数转交。
+            Some(p) if p.dialog && w.both_versions => (if ansi { p.ansi } else { p.wide }, ansi),
+            Some(_) => w.first,
+            None => self.runs(given),
+        };
+        (w.address, w.shown_ansi) = (given.0, if own.is_some() && w.both_versions { ansi } else { given.1 });
         before
     }
 }
@@ -333,7 +358,28 @@ mod tests {
         assert_eq!(p.of_class((0, false), false, true), 0);
     }
 
-    /// 对话框的两个地址各是各的；交回来的是窗口原来那个
+    /// 真机 ansidlg.c 的 Back/AAA 到 Back/WWW。装、拆各自决定转交的版本，下一次仍能问到两版地址。
+    #[test]
+    fn system_dialog_tracks_each_subclass_change() {
+        let p = procedures();
+        let address = |a: bool| if a { 0x100 + DIALOG } else { 0x200 + DIALOG };
+        for made in [true, false] {
+            for install in [true, false] {
+                let mut w = system(&p, DIALOG, made);
+                assert_eq!(now(&w), (address(made), made));
+                for restore in [false, true] {
+                    let old = p.install(&mut w, MINE, install);
+                    assert_eq!(old, address(install));
+                    assert_eq!(p.called(old, install, || None), ((old, install), install));
+                    p.install(&mut w, old, restore);
+                    assert_eq!(now(&w), (address(restore), restore));
+                    assert_eq!(w.shown_ansi, restore);
+                }
+            }
+        }
+    }
+
+    /// 程序自己登记的对话框，交回来的还是窗口原来那个
     #[test]
     fn dialog_procedures_keep_their_version() {
         let p = procedures();
@@ -350,8 +396,6 @@ mod tests {
             }
         }
         for (mut w, first) in [
-            (system(&p, DIALOG, true), (wide, false)),
-            (system(&p, DIALOG, false), (wide, false)),
             (window(&p, (wide, false), true), (wide, false)),
             (window(&p, (wide, true), true), (wide, false)),
             (window(&p, (ansi, true), true), (ansi, true)),

@@ -1,0 +1,22 @@
+WakeOne/semaphore_one	first=1 extra=258 total=4
+WakeOne/semaphore_two	first=2 extra=258 total=4
+WakeOne/semaphore_all	first=4 extra=258 total=4
+WakeOne/auto	first=1 extra=258 total=4
+WakeOne/manual	first=4 extra=258 total=4
+WakeOne/mutex	first=1 extra=258 total=4
+WakeOne/port_one	first=1 extra=258 total=4
+WakeOne/port_two	first=2 extra=258 total=4
+WakeOne/all_first_any_second	first=1 then=0 all=0 any=0 left=258,258
+WakeOne/timeout_release	bad=0
+WakeOne/ready_order	0 1 left=258
+WakeOne/packets	order=1234 extra=0
+WakeOne/auto_twice	0 258
+WakeOne/signal_wait	258 0 left=0,258
+WakeOne/suspended_auto	second=0 first=258 then=0,0
+WakeOne/suspended_semaphore	second=0 first=258 then=0,0
+WakeOne/suspended_port	second=0 first=258 then=0,0
+WakeOne/ended_auto	second=0 first=258 then=4294967295,0
+WakeOne/ended_semaphore	second=0 first=258 then=4294967295,0
+WakeOne/ended_port	second=0 first=258 then=4294967295,0
+WakeOne/suspended_barge	main=0 still=258 then=0
+WakeOne/suspended_past_timeout	unset=258 set=0

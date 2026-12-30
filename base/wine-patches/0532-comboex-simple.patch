@@ -1,0 +1,39 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32：简单扩展组合框保留编辑框和列表
+
+真机 tools/nt-answers/procinner.c 的 ComboBoxEx32.简单，两版控件都有三个子窗。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/comboex.c
++++ b/dlls/comctl32/comboex.c
+@@ -936,6 +936,7 @@
+ {
+     COMBOEX_INFO *infoPtr;
+     LOGFONTW mylogfont;
++    DWORD kind;
+     RECT win_rect;
+     INT i;
+ 
+@@ -969,16 +970,15 @@
+ 		wine_dbgstr_rect(&rect), wine_dbgstr_rect(&client));
+     }
+ 
+-    /* Native version of ComboEx creates the ComboBox with DROPDOWNLIST */
+-    /* specified. It then creates its own version of the EDIT control   */
+-    /* and makes the ComboBox the parent. This is because a normal      */
+-    /* DROPDOWNLIST does not have an EDIT control, but we need one.     */
+-    /* We also need to place the edit control at the proper location    */
+-    /* (allow space for the icons).                                     */
++    /* 真机 procinner.c 的 ComboBoxEx32.简单：A、W 建的两版都有常驻的
++     * ComboLBox 和编辑框，让 CBS_SIMPLE 的组合框自己建这两个子窗。 */
++    kind = (cs->style & CBS_DROPDOWNLIST) == CBS_SIMPLE ? CBS_SIMPLE : CBS_DROPDOWNLIST;
++
++    /* 下拉样式仍用只选框，另建编辑框给图标留地方。 */
+ 
+     infoPtr->hwndCombo = CreateWindowW (WC_COMBOBOXW, L"",
+                          WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_VSCROLL |
+-                         CBS_NOINTEGRALHEIGHT | CBS_DROPDOWNLIST |
++                         CBS_NOINTEGRALHEIGHT | kind |
+ 			 WS_CHILD | WS_VISIBLE | CBS_OWNERDRAWFIXED |
+ 			 GetWindowLongW (hwnd, GWL_STYLE),
+ 			 cs->y, cs->x, cs->cx, cs->cy, hwnd,

@@ -16,7 +16,8 @@ stage = Path(tempfile.mkdtemp(dir=home, prefix="drop-"))
 print(stage, flush=True)
 commands, out, log = (stage / name for name in ["in", "out", "log"])
 commands.touch()
-user = Path(tempfile.mkdtemp(dir=home.parent, prefix="drop-user-"))
+user_dir = tempfile.TemporaryDirectory(dir=home.parent, prefix="drop-user-")
+user = Path(user_dir.name)
 app = user / "bin" / "drop.exe"
 app.parent.mkdir()
 shutil.copyfile(exe, app)
@@ -32,8 +33,17 @@ two.touch()
 third = user / "more" / "third.txt"
 third.parent.mkdir()
 third.touch()
+# ADR 0327、真机 dragreal。先列深处的文件，再列上层的文件。两项从 Enter 起就该同盘。
+nested = third.parent / "子目录" / "图 1.txt"
+nested.parent.mkdir()
+nested.touch()
 bad = user / "private.txt"
 bad.touch()
+# ADR 0327，普通文件和链接混在一起，不能给链接指向的目录建盘。三处都只用这次的假家。
+shortcut = one.parent / "文件链接"
+shortcut.symlink_to(third)
+redirect = one.parent / "目录链接"
+redirect.symlink_to(third.parent)
 
 
 def wait_for(path, text, seconds=5):
@@ -55,9 +65,15 @@ wait_for(log, "ready", 45)
 commands.write_text(f'tree\ndrag 150 153 "{one}"\ndragleave\ndrop 150 153 "{one}" "{bad}"\n')
 wait_for(out, "effect 0\n.\n")
 assert sorted(p.name for p in links.iterdir()) == ["w:"]
+refused = [f'drag 505 140 "{shortcut}"', "dragleave", f'drop 150 153 "{one}" "{shortcut}"',
+           f'drop 150 153 "{redirect}"', f'drop 150 153 "{redirect / third.name}"']
+with commands.open("a") as stream:
+    print(*refused, sep="\n", file=stream)
+wait_for(out, refused[-1] + "\neffect ")
+after_links = sorted(p.name for p in links.iterdir())
 lines = [f'drop 150 153 "{one}" "{two}"', "key a2 down", "wait 100", f'drag 505 140 "{one}"',
          f'drag 510 150 "{one}"', f'drag 560 150 "{one}"', "dragleave", "key a2 up", "wait 100",
-         f'drop 333 165 "{one}" "{third}"', f'drop 660 260 "{one}"']
+         f'drop 333 165 "{one}" "{nested}" "{third}"', f'drop 660 260 "{one}"']
 with commands.open("a") as stream:
     print(*lines, sep="\n", file=stream)
 wait_for(out, lines[-1] + "\neffect 0\n.\n")
@@ -67,9 +83,11 @@ with commands.open("a") as stream:
     print("close", top, file=stream)
 assert child.wait(timeout=5) == 0
 print(log.read_text(), flush=True)
+assert after_links == ["w:"], after_links
 assert [s for s in out.read_text().splitlines() if s.startswith("effect")] == [
-    f"effect {n}" for n in [1, 0, 1, 1, 4, 0, 1, 0]]
+    f"effect {n}" for n in [1, 0, 0, 0, 0, 0, 1, 1, 4, 0, 1, 0]]
 first = r"[Y:\一 1.txt] open=1"
+inner = r"[X:\子目录\图 1.txt] open="
 last = r"[X:\third.txt] open="
 keys = 1 if stock else 9
 expected = [
@@ -80,11 +98,12 @@ expected = [
     f"over 510 150 keys={keys} effect=7->4",
     f"over 560 150 keys={keys} effect=7->0",
     "leave",
-    f"enter 333 165 keys=1 effect=7->1 files=2 {first} {last}0",
+    f"enter 333 165 keys=1 effect=7->1 files=3 {first} {inner}0 {last}0",
     "over 333 165 keys=1 effect=7->1",
-    f"drop 333 165 keys={int(stock)} effect=1->1 files=2 {first} {last}1",
+    f"drop 333 165 keys={int(stock)} effect=1->1 files=3 {first} {inner}1 {last}1",
 ] + (["leave"] if stock else [])
 got = log.read_text().splitlines()
 assert got == expected, (got, expected)
 assert (links / "y:").resolve() == one.parent and (links / "x:").resolve() == third.parent
+assert sorted(p.name for p in links.iterdir()) == ["w:", "x:", "y:"]
 print("drop-stage OK", "stock" if stock else "0069")

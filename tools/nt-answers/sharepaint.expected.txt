@@ -1,0 +1,3 @@
+Share/grow failures=0
+Share/move failures=0
+Share/again failures=0

@@ -1,0 +1,118 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：多行框删行后先把末页补齐，再报更新
+
+真 Windows 2025 edit/nested 的 multi scrollcaret 1 clear5 和
+linescroll 1 clear5。删行使最后一页空出位置才先滚，跟随选区
+仍在 EN_UPDATE 后。edit/around 的 unseen back、delete 没删行。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -1808,6 +1808,7 @@
+                                      NULL, &rc, NULL, NULL, SW_INVALIDATE);
+ 		/* force scroll info update */
+ 		EDIT_UpdateScrollInfo(es);
++		if (es->gone) return TRUE;
+ 	}
+ 	if (dx && !(es->flags & EF_HSCROLL_TRACK) && !notify_parent(es, EN_HSCROLL))
+ 		return TRUE;
+@@ -2794,6 +2795,26 @@
+ }
+ 
+ 
++/* 真机 edit/nested 的 multi scrollcaret 1 clear5：六行滚到底后删首行，
++ * 先滚回新的末页，报更新，再滚到选区。linescroll 1 clear5 只滚了两行，
++ * 余下的字还填得满，更新前不滚。只在多行删字后走这里。 */
++static BOOL EDIT_AfterCut(EDITSTATE *es, HRGN hrgn, enum change_step step)
++{
++	INT last = max(0, es->line_count - get_vertical_line_count(es));
++
++	if (es->gone) return FALSE;
++	if (es->y_offset > last)
++	{
++		EDIT_EM_LineScroll_internal(es, 0, last - es->y_offset);
++		if (es->gone) return FALSE;
++		/* 重排算的区域相对旧首行。父窗口也能在竖滚通知里重选、再改字，
++		 * 让更新按新画面重画，跟滚时再读选区。 */
++		hrgn = NULL;
++	}
++	return EDIT_Changed(es, hrgn, step, FALSE);
++}
++
++
+ /*********************************************************************
+  *
+  *	EDIT_CutText
+@@ -3020,7 +3041,7 @@
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+ 			/* nested 的 undo 和 undotyped：只在还要放回原字时续报。 */
+ 			ret = !EDIT_CutText(es, s, s + count, hrgn) ||
+-			      EDIT_Changed(es, hrgn, last->len ? STEP_REPLACE : STEP_EDIT, FALSE);
++			      EDIT_AfterCut(es, hrgn, last->len ? STEP_REPLACE : STEP_EDIT);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -3136,7 +3157,7 @@
+ 					else if (way == CHANGE_SENT) step = STEP_NO_ROOM;
+ 				}
+ 				else if (way == CHANGE_RETURN) step = STEP_RETURN;
+-				ret = EDIT_Changed(es, hrgn, step, FALSE);
++				ret = EDIT_AfterCut(es, hrgn, step);
+ 			}
+ 			DeleteObject(hrgn);
+ 		}
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -1702,6 +1702,7 @@
+ 				NULL, &rc, NULL, NULL, SW_INVALIDATE);
+ 		/* force scroll info update */
+ 		EDIT_UpdateScrollInfo(es);
++		if (es->gone) return TRUE;
+ 	}
+ 	if (dx && !(es->flags & EF_HSCROLL_TRACK) && !notify_parent(es, EN_HSCROLL))
+ 		return TRUE;
+@@ -2627,6 +2628,26 @@
+ 	EDIT_InvalidateUniscribeData(es);
+ 	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
+ 	return EDIT_ComeBack(es);
++}
++
++
++/* 真机 edit/nested 的 multi scrollcaret 1 clear5：六行滚到底后删首行，
++ * 先滚回新的末页，报更新，再滚到选区。linescroll 1 clear5 只滚了两行，
++ * 余下的字还填得满，更新前不滚。只在多行删字后走这里。 */
++static BOOL EDIT_AfterCut(EDITSTATE *es, HRGN hrgn)
++{
++	INT last = max(0, es->line_count - get_vertical_line_count(es));
++
++	if (es->gone) return FALSE;
++	if (es->y_offset > last)
++	{
++		EDIT_EM_LineScroll_internal(es, 0, last - es->y_offset);
++		if (es->gone) return FALSE;
++		/* 重排算的区域相对旧首行。父窗口也能在竖滚通知里重选、再改字，
++		 * 让更新按新画面重画，跟滚时再读选区。 */
++		hrgn = NULL;
++	}
++	return EDIT_Changed(es, hrgn, STEP_EDIT);
+ }
+ 
+ 
+@@ -2834,7 +2855,7 @@
+ 		if (count && !(es->style & ES_READONLY))
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn, STEP_EDIT);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_AfterCut(es, hrgn);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (ret && last->len)
+@@ -2933,7 +2954,7 @@
+ 		if (cut)
+ 		{
+ 			hrgn = CreateRectRgn(0, 0, 0, 0);
+-			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn, STEP_EDIT);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_AfterCut(es, hrgn);
+ 			DeleteObject(hrgn);
+ 		}
+ 		if (way == CHANGE_PASTED)

@@ -1,0 +1,63 @@
+edge/list01/old/all	 n=0 ret=1
+edge/add39	1
+edge/list02/old/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list03/ex/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list04/ex/KQ12345678901234567890123456789	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list05/old/KQ12345678901234567890123456789Extended	 n=0 ret=0
+edge/face/KQ12345678901234567890123456789Extended/400/0	40 KQ12345678901234567890123456789Extended 00000000 weight=400 style=0 simulations=0
+edge/add32	1
+edge/list06/old/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list07/ex/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list08/ex/KQ12345678901234567890123456789	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789A/0/4 n=2 ret=1
+edge/list09/old/KQ12345678901234567890123456789A	 n=0 ret=0
+edge/face/KQ12345678901234567890123456789A/400/0	40 KQ12345678901234567890123456789Extended 00000000 weight=400 style=0 simulations=0
+edge/add31	1
+edge/list10/old/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list11/ex/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 n=1 ret=1
+edge/list12/ex/KQ12345678901234567890123456789	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789A/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789/0/4 n=3 ret=1
+edge/list13/old/KQ12345678901234567890123456789	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789A/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789/0/4 n=3 ret=1
+edge/face/KQ12345678901234567890123456789/400/0	40 KQ12345678901234567890123456789Extended 00000000 weight=400 style=0 simulations=0
+edge/add30	1
+edge/list14/old/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ1234567890123456789012345678/KQ1234567890123456789012345678/0/4 n=2 ret=1
+edge/list15/ex/all	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ1234567890123456789012345678/KQ1234567890123456789012345678/0/4 n=2 ret=1
+edge/list16/ex/KQ12345678901234567890123456789	 | KQ12345678901234567890123456789/KQ12345678901234567890123456789Extended/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789A/0/4 | KQ12345678901234567890123456789/KQ12345678901234567890123456789/0/4 n=3 ret=1
+edge/list17/ex/KQ1234567890123456789012345678	 | KQ1234567890123456789012345678/KQ1234567890123456789012345678/0/4 n=1 ret=1
+edge/list18/old/KQ1234567890123456789012345678	 | KQ1234567890123456789012345678/KQ1234567890123456789012345678/0/4 n=1 ret=1
+edge/face/KQ1234567890123456789012345678/400/0	31 KQ1234567890123456789012345678 00000000 weight=400 style=0 simulations=0
+edge/face/KQ1234567890123456789012345678/700/0	31 KQ1234567890123456789012345678 00000000 weight=700 style=0 simulations=1
+edge/face/KQ1234567890123456789012345678/400/1	31 KQ1234567890123456789012345678 00000000 weight=400 style=1 simulations=2
+edge/face/KQ1234567890123456789012345678/700/1	31 KQ1234567890123456789012345678 00000000 weight=700 style=1 simulations=3
+edge/remove0	1 1
+edge/remove1	1 1
+edge/remove2	1 1
+edge/remove3	1 1
+edge/list19/old/all	 n=0 ret=1
+edge/list20/old/Arial	 | Arial/Arial/0/4 | Arabic Transparent/Arial/0/4 | Arial Baltic/Arial/186/4 | Arial CE/Arial/238/4 | Arial CYR/Arial/204/4 | Arial Greek/Arial/161/4 | Arial TUR/Arial/162/4 | Arial/Arial Bold/0/4 | Arabic Transparent/Arial Bold/0/4 | Arial Baltic/Arial Bold/186/4 | Arial CE/Arial Bold/238/4 | Arial CYR/Arial Bold/204/4 n=28 ret=1
+edge/face/Arial/400/0	6 Arial 00000000 weight=400 style=0 simulations=0
+edge/list21/old/Arial Bold	 | Arial/Arial Bold/0/4 | Arabic Transparent/Arial Bold/0/4 | Arial Baltic/Arial Bold/186/4 | Arial CE/Arial Bold/238/4 | Arial CYR/Arial Bold/204/4 | Arial Greek/Arial Bold/161/4 | Arial TUR/Arial Bold/162/4 n=7 ret=1
+edge/face/Arial Bold/400/0	11 Arial Bold 00000000 weight=700 style=0 simulations=0
+edge/list22/old/Arial CE	 | Arial CE/Arial/238/4 | Arial CE/Arial/0/4 | Arial CE/Arial/186/4 | Arial CE/Arial/238/4 | Arial CE/Arial/204/4 | Arial CE/Arial/161/4 | Arial CE/Arial/162/4 | Arial CE/Arial Bold/238/4 | Arial CE/Arial Bold/0/4 | Arial CE/Arial Bold/186/4 | Arial CE/Arial Bold/238/4 | Arial CE/Arial Bold/204/4 n=28 ret=1
+edge/face/Arial CE/400/0	6 Arial 00000000 weight=400 style=0 simulations=0
+edge/list23/old/Times New Roman	 | Times New Roman/Times New Roman/0/4 | Times New Roman Baltic/Times New Roman/186/4 | Times New Roman CE/Times New Roman/238/4 | Times New Roman CYR/Times New Roman/204/4 | Times New Roman Greek/Times New Roman/161/4 | Times New Roman TUR/Times New Roman/162/4 | Times New Roman/Times New Roman Bold/0/4 | Times New Roman Baltic/Times New Roman Bold/186/4 | Times New Roman CE/Times New Roman Bold/238/4 | Times New Roman CYR/Times New Roman Bold/204/4 | Times New Roman Greek/Times New Roman Bold/161/4 | Times New Roman TUR/Times New Roman Bold/162/4 n=24 ret=1
+edge/face/Times New Roman/400/0	16 Times New Roman 00000000 weight=400 style=0 simulations=0
+edge/list24/old/Courier New	 | Courier New/Courier New/0/4 | Courier New Baltic/Courier New/186/4 | Courier New CE/Courier New/238/4 | Courier New CYR/Courier New/204/4 | Courier New Greek/Courier New/161/4 | Courier New TUR/Courier New/162/4 | Courier New/Courier New Bold/0/4 | Courier New Baltic/Courier New Bold/186/4 | Courier New CE/Courier New Bold/238/4 | Courier New CYR/Courier New Bold/204/4 | Courier New Greek/Courier New Bold/161/4 | Courier New TUR/Courier New Bold/162/4 n=24 ret=1
+edge/face/Courier New/400/0	12 Courier New 00000000 weight=400 style=0 simulations=0
+edge/list25/old/Symbol	 | Symbol/Symbol/2/4 n=1 ret=1
+edge/face/Symbol/400/0	7 Symbol 00000000 weight=400 style=0 simulations=0
+edge/list26/old/SimSun	 | SimSun/SimSun/0/4 n=1 ret=1
+edge/face/SimSun/400/0	7 SimSun 00000000 weight=400 style=0 simulations=0
+edge/list27/old/Helv	 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 | Helv/MS Sans Serif/0/1 n=12 ret=1
+edge/face/Helv/400/0	5 Helv 88985000
+edge/list28/old/MS Sans Serif	 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 | MS Sans Serif/MS Sans Serif/0/1 n=12 ret=1
+edge/face/MS Sans Serif/400/0	14 MS Sans Serif 88985000
+edge/list29/old/System	 | System/System/0/1 n=1 ret=1
+edge/face/System/400/0	7 System 88985000
+edge/list30/old/Courier	 | Courier/Courier/0/1 | Courier/Courier/0/1 | Courier/Courier/0/1 | Courier/Courier/0/1 | Courier/Courier/0/1 | Courier/Courier/0/1 n=6 ret=1
+edge/face/Courier/400/0	8 Courier 88985000
+edge/list31/old/Fixedsys	 | Fixedsys/Fixedsys/0/1 n=1 ret=1
+edge/face/Fixedsys/400/0	9 Fixedsys 88985000
+edge/map/hi-IN/0	00000000 n=3 Nirmala UI
+edge/map/en-US/0	00000000 n=3 Nirmala UI
+edge/hindi27	Nirmala UI -> Nirmala UI GSUB=2 GPOS=2
+edge/hindi28	Nirmala Text -> Nirmala Text GSUB=2 GPOS=2
+edge/coverage	89/89 long=0 missing=0 hindi=2 both=2

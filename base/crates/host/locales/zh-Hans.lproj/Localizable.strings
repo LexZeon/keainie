@@ -1,7 +1,144 @@
-/* 底座自己给用户看的话：简体中文。格式和 Keainie 的一样（ADR 0213），两份的键要一样。
-   这两份编进底座，摆壳时放进壳的 Resources（src/shells.rs），由系统照用户的语言挑 */
+/* 底座自己给用户看的话：简体中文。格式和 Keainie 的一样（ADR 0213），30 份的键要一样。
+   各份编进底座和壳，第一次取字才读用户的覆盖文件（src/texts.rs）。壳的 Resources 也放一份 */
 
 /* 用户点了留在程序坞里的图标，没能开起来（换掉、搬走了运行时，环境挪了地方） */
 "shell.open_again" = "没能打开。请到 Keainie 里再打开一次，这个图标以后就能用了。";
 /* 同上，可是程序自己已经不在了（卸掉了） */
 "shell.program_gone" = "这个程序已经不在了，可能卸载了。可以把图标从程序坞里移走。";
+"printer.pdf" = "存成 PDF";
+
+"base.failed" = "没能运行：%@";
+"base.library" = "%1$@（libbase_host.dylib 要和 keainie-base 放在同一个文件夹）：%2$@";
+"base.library_open" = "打不开底座";
+"base.library_entry" = "底座里没有 keainie_base_main";
+"base.notice_failed" = "没能把这句话显示出来";
+"base.arch" = "只能编译成 Mac 的 x86_64 程序：Windows 程序是 x86_64 的，底座和它在同一个进程里";
+"base.seconds" = "要写几秒";
+"base.session_usage" = "用法：keainie-base --list | --wait [秒] | --stop [秒]";
+"base.argument" = "参数不是 UTF-8：%@";
+"base.child_usage" = "用法：keainie-base --child <ntdll.dll> <程序.exe>";
+"base.channel" = "窗口没有收到通道";
+"base.token" = "父进程交过来的令牌不对";
+"base.services_usage" = "用法：keainie-base --services <ntdll.dll>";
+"base.usage" = "用法：keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]";
+"base.path" = "路径里有 Windows 不许用的字：%@";
+"base.drive" = "这个环境没有哪个盘够得着 %@";
+"base.read" = "读不了 %1$@：%2$@";
+"base.system" = "找不到系统目录";
+"base.runtime_folder" = "ntdll.dll 不在运行时的文件夹里";
+"base.registration" = "没有登记程序或没有要登记的 dll：%@";
+"base.trial" = "试着开一次最小的程序没成（%1$@）：%2$@";
+"base.seed" = "登记项没备下来：%@";
+"shell.env_missing" = "环境不在了：%@";
+"shell.exe_missing" = "程序不在了：%@";
+"shell.runtime_missing" = "运行时不在了：%@";
+"base.paste" = "粘贴";
+"base.memory" = "内存：%@";
+"base.too_long" = "命令行或路径太长";
+"base.nul" = "命令行、路径或环境变量里有 0";
+"base.missing" = "没有程序要用的 %@";
+"base.unsupported" = "还没做：%@";
+"base.address" = "这个程序链接时没有留出低地址（见 base/crates/host/build.rs）：那一段在 %1$@，程序被挪了 %2$@";
+"base.export" = "%1$@（%2$@）";
+"base.export32" = "32 位 ntdll.dll 里的 %@";
+"base.entry32" = "32 位 ntdll.dll 里的入口";
+"base.export64" = "ntdll.dll 里的 %@";
+"base.mono" = ".NET：这是 .NET 程序，运行时里没有 Mono（share/wine/mono）";
+"base.not_pe" = "不是 Windows 的 exe 或 dll";
+"base.cut" = "文件不完整：%@";
+"base.invalid" = "文件内容不合规则：%@";
+"base.relocations" = "首选地址不能用，文件里又没有重定位信息";
+
+"base.dll" = "直接执行 dll";
+"base.tls" = "有线程局部变量（TLS）的程序";
+"base.imports" = "要从别的 dll 导入东西的 ntdll.dll";
+"base.no_entry" = "没有入口的程序";
+"base.home" = "不知道底座的文件夹放在哪：KEAINIE_BASE_HOME 要写绝对路径，不写的话要有 HOME";
+"base.conflict" = "win32u.dll 和 ntdll.dll 的系统调用编号撞了";
+"base.folder" = "ntdll.dll 不在文件夹里";
+"base.machine" = "给别的处理器的映像（4000000E）";
+"base.delay" = "有延迟导入表的映像";
+"base.rebase" = "放不回自己的地址、要自己改重定位的映像（40000003）";
+"base.ordinal" = "按序号导入";
+"base.forward" = "转给别的 dll 的导出";
+"base.unreadable" = "有不可读的节的映像";
+"base.twice" = "备两次启动参数";
+"base.apiset_missing" = "dll 里没有 .apiset 节";
+"base.apiset_short" = ".apiset 节不全在文件里";
+"base.apiset_version" = ".apiset 节的版本不是 6";
+"base.apiset_size" = ".apiset 节里的表比节还大";
+"base.apiset_map" = "API 集合表没有整个映射进来";
+"base.large" = "这么大的映像";
+"base.dependencies" = "要从别的 dll 导入东西的映像";
+"base.bits" = "64 位以外的映像";
+"base.permissions" = "又能写又能执行的节";
+
+"base.pe.reloc" = "重定位表";
+"base.pe.long" = "文件头太长";
+"base.pe.dos" = "DOS 头";
+"base.pe.signature" = "PE 签名";
+"base.pe.coff" = "COFF 头";
+"base.pe.machine" = "处理器的种类";
+"base.pe.link" = "链接时出过错";
+"base.pe.empty" = "没有节";
+"base.pe.optional" = "可选头";
+"base.pe.type" = "可选头的类型";
+"base.pe.mismatch" = "处理器的种类和可选头的类型对不上";
+"base.pe.alignment" = "对齐的大小";
+"base.pe.address" = "ImageBase 不是 64 KB 的整数倍";
+"base.pe.directory_size" = "数据目录超出可选头";
+"base.pe.directory" = "数据目录";
+"base.pe.sections" = "节表";
+"base.pe.section" = "空的节";
+"base.pe.gap" = "节的地址没有一个挨一个";
+"base.pe.size" = "节超出 SizeOfImage";
+"base.pe.contents" = "节的内容";
+"base.pe.offset" = "节的对齐小于 4 KB，内存里和文件里的位置又不一样";
+"base.pe.memory" = "给的内存大小不是 SizeOfImage";
+"base.pe.import" = "导入表";
+"base.pe.range" = "给 32 位映像的地址超过 4 GB";
+"base.pe.resource" = "资源";
+"base.pe.export" = "导出表";
+"base.pe.placement" = "32 位映像放到了 4 GB 以上";
+"base.pe.name" = "名字";
+"base.pe.resources" = "资源目录";
+
+"base.registry.timeout" = "%@ 秒还没完，停掉了";
+"base.registry.no_data" = "%1$@，没有交回登记项（%2$@）";
+"base.registry.empty" = "%@，交回来的登记项是空的";
+"base.registry.failed" = "底座：登记运行时的 dll 没成：%@";
+"base.registry.partial" = "底座：运行时的 %1$@ 个 dll 没登记上，它们的 COM 类（比如解 PNG 的）这回用不了，%2$@：%3$@";
+"base.registry.next" = "下次启动再试";
+"base.registry.tomorrow" = "过一天再试";
+"base.registry.narrow" = "%@（32 位）";
+"base.registry.separator" = "、";
+"base.registry.persist" = "注册表的账本开不了（%@）";
+"base.registry.scripts" = "底座：运行时的注册脚本有 %@ 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）";
+"base.nls" = "底座：没找到 NLS 表的文件夹（ntdll.dll 往上三层的 share/wine/nls）";
+"shell.switch_failed" = "底座：没能把程序坞的壳换到这个运行时：%@";
+"shell.create_failed" = "底座：没能给 %1$@ 摆程序坞的壳：%2$@";
+"base.panel.drive" = "前往 C 盘";
+"base.panel.save" = "保存";
+"base.panel.name" = "文件名";
+"base.panel.share" = "选择文件会让此环境读写所在文件夹。选择文件夹只共享它本身。";
+"base.panel.unavailable" = "请选普通文件或文件夹。云端文件请先下载，别名和链接请改选原件。";
+
+/* ADR 0213：进程间通信、启动和注册表。 */
+"base.child.start" = "没收到 START";
+"base.message.long" = "消息太长";
+"base.memory.shared" = "共享数据页放不到 0x7ffe0000";
+"base.registry.busy" = "别的版本的底座正用着它";
+"base.registry.check" = "一直没核对完";
+"base.message.fds" = "带的 fd 放不下";
+"base.message.fd" = "带的 fd 不对";
+
+/* ADR 0355 */
+"base.hung.title" = "窗口没有响应";
+"base.hung.detail" = "结束程序会关闭它的所有窗口，未保存的更改可能会丢失。";
+"base.hung.wait" = "等待";
+"base.hung.end" = "结束程序";
+
+"base.open.title" = "选择打开方式";
+"base.open.ok" = "打开";
+"base.ok" = "确定";
+"base.open.cancel" = "取消";

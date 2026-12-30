@@ -28,7 +28,7 @@ failed=0
 run() {
     name=$1
     shift
-    if ! xcrun swiftc -swift-version 5 -target arm64-apple-macos15 "$@" "$mac/tests/$name.swift" \
+    if ! xcrun swiftc -j "${KEAINIE_SWIFT_JOBS:-4}" -swift-version 5 -target arm64-apple-macos15 "$@" "$mac/tests/$name.swift" \
         -o "$work/$name" 2>"$work/$name.log"; then
         echo "FAIL ${name}：编译失败" >&2
         cat "$work/$name.log" >&2

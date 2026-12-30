@@ -37,6 +37,16 @@
 
 mod end;
 mod names;
+
+// 管道名字在同一张定长表里，收掉死进程占的格子；从没建过管道的环境不新建。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn sweep_names(folder: &std::path::Path) {
+    if folder.join("pipe-names-1").is_file() {
+        if let Some(table) = names::Table::shared() {
+            table.sweep_all();
+        }
+    }
+}
 mod sleep;
 
 pub use end::{End, Handed};
@@ -54,7 +64,7 @@ use end::Moving;
 use sleep::{Sleeping, Who};
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -78,6 +88,10 @@ pub struct Instance {
 #[derive(Debug)]
 struct State {
     phase: Phase,
+    /// 本地建实例的一端。只在连着、且它还没离开时借用，换号和收尾都要拿着这把锁。
+    server_fd: Option<RawFd>,
+    /// pipewait.c 的 nowait_reader：本地建的还要看到它的读队，不能让实例留住这头。
+    server: Weak<End>,
     /// 连着的那一端，在这个进程里的话
     client: Weak<End>,
     /// 连着的是哪个进程（Windows 的进程号）
@@ -180,7 +194,7 @@ const PARTED: usize = 512;
 
 impl Board {
     /// 收掉 `key` 名下留着、别的进程也不拿着了的实例。看这个名字以前都先扫一遍；没有人再看的，另一头没了的时候引擎来说
-    /// （[`Instance::leave`]），连着的客户端关的时候也扫（[`Instance::left_by`]）：名字不重样的不会越攒越多
+    /// （[`Instance::leave`]），连着的客户端关的时候也扫（[`Instance::tidy`]）：名字不重样的不会越攒越多
     fn sweep(&self, key: &[u16]) {
         let gone: Vec<Arc<Instance>> = {
             let mut entries = lock(&self.entries);
@@ -219,7 +233,15 @@ impl Board {
         let instance = Arc::new(Instance {
             number: engine::next_number(),
             phase: AtomicU32::new(phase.number()),
-            state: Mutex::new(State { phase, client: Weak::new(), client_id: 0, turn: 0, waiting: Vec::new() }),
+            state: Mutex::new(State {
+                phase,
+                server_fd: None,
+                server: Weak::new(),
+                client: Weak::new(),
+                client_id: 0,
+                turn: 0,
+                waiting: Vec::new(),
+            }),
             shape,
             group: entry.group.clone(),
             board: Arc::downgrade(self),
@@ -527,6 +549,10 @@ impl Instance {
         let mut state = self.state();
         if state.turn == turn {
             state.client = Arc::downgrade(client);
+            if let Some(server) = state.server.upgrade() {
+                server.local_writer(client);
+                client.local_writer(&server);
+            }
         } else {
             client.cut_off();
         }
@@ -633,15 +659,12 @@ impl Instance {
         self.retire();
     }
 
-    /// 连着留下来的实例的客户端关了：没有谁还用得着它的话就收
+    /// 客户端关 fd 前摘下它。旧连接关得晚的，不摘掉新连接。
     fn left_by(&self, client: &End) {
-        {
-            let mut state = self.state();
-            if std::ptr::eq(state.client.as_ptr(), client) {
-                state.client = Weak::new();
-            }
+        let mut state = self.state();
+        if std::ptr::eq(state.client.as_ptr(), client) {
+            state.client = Weak::new();
         }
-        self.tidy();
     }
     fn tidy(&self) {
         if let Some(board) = self.board.upgrade() {
@@ -848,8 +871,12 @@ impl Pipes {
         drop(entries);
         freed();
         let mode = if shape.message { call.mode() } else { Mode { message: false, ..call.mode() } };
-        let end = End::new(mine.as_raw_fd(), name, shape, mode, Server::Here(instance));
+        let end = End::new(mine.as_raw_fd(), name, shape, mode, Server::Here(instance.clone()));
+        let server = Arc::downgrade(&end);
         let file = files::wrap_pipe_end(mine, open.keeps_position, end).map_err(|_| Status::NO_MEMORY)?;
+        let mut state = instance.state();
+        state.server_fd = Some(file.storage().raw());
+        state.server = server;
         Ok((file, information))
     }
 
@@ -1038,8 +1065,10 @@ impl Pipes {
                 let whose = if left { Server::Kept(weak) } else { Server::ThereOf(weak) };
                 let end = End::new(fd.as_raw_fd(), name, shape, Mode::default(), whose);
                 end.met(my_id());
+                // 包成文件以后才让对端查这个 fd。若包装失败，没人会在关 fd 前叫 End::close。
+                let file = files::wrap_pipe_end(fd, open.keeps_position, end.clone()).map_err(|_| Status::NO_MEMORY)?;
                 instance.met(&end, turn);
-                return files::wrap_pipe_end(fd, open.keeps_position, end).map_err(|_| Status::NO_MEMORY);
+                return Ok(file);
             }
             Err(status) => status,
         };

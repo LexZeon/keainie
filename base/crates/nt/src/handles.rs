@@ -72,6 +72,8 @@ pub struct Described<T> {
     pub opened: Opened<T>,
     pub flags: HandleFlags,
     pub handles: u32,
+    /// 名字和句柄一起读，免得放锁后同一个号码已被重用。
+    pub named: bool,
 }
 
 struct Entry<T> {
@@ -222,9 +224,14 @@ impl<T: Clone> Handles<T> {
 
     /// 标了继承的句柄（文档「Handle Inheritance」：只有这些交给子进程），带着号码、权限和标志，按号码从小到大。
     pub fn inheritable(&self) -> Vec<(Handle, Lent<T>)> {
+        self.snapshot(true)
+    }
+
+    /// HT/snapshot_head：数量和每一项来自同一刻。锁内只复制表项，放锁以后再认对象和数重号。
+    pub(crate) fn snapshot(&self, inherited_only: bool) -> Vec<(Handle, Lent<T>)> {
         let slots = self.lock();
         let kept = slots.entries.iter().enumerate().filter_map(|(i, entry)| {
-            let entry = entry.as_ref().filter(|e| e.flags.inherit)?;
+            let entry = entry.as_ref().filter(|e| !inherited_only || e.flags.inherit)?;
             Some(((i as Handle + 1) << 2, entry.lent()))
         });
         kept.collect()
@@ -267,7 +274,12 @@ impl<T: Clone> Handles<T> {
         let slots = self.lock();
         let entry = index(handle).and_then(|i| slots.entries.get(i)?.as_ref()).ok_or(Status::INVALID_HANDLE)?;
         let count = slots.entries.iter().flatten().filter(|e| same(&e.opened.object, &entry.opened.object)).count();
-        Ok(Described { opened: entry.opened.clone(), flags: entry.flags, handles: count as u32 })
+        Ok(Described {
+            opened: entry.opened.clone(),
+            flags: entry.flags,
+            handles: count as u32,
+            named: entry.name.is_some(),
+        })
     }
 
     /// 改一个真句柄的两个标志（`NtSetInformationObject` 的第 4 类）。

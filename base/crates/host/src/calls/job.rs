@@ -13,10 +13,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 句柄放在哪、权限、OBJECT_ATTRIBUTES（文档「CreateJobObjectW」：名字和事件这些同一个名字空间）
     pub(super) fn create_job(&self, a: &Arguments) -> Status {
         let create = || {
-            let given = match a.get(2) {
-                0 => None,
-                at => Some(Name::read(&self.memory, at)?),
-            };
+            let given = self.optional_attributes(a)?;
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
             let name = given.filter(Self::has_name);
@@ -97,25 +94,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 作业、哪一类、放在哪、多大、实际多大放在哪（可以不要）。失败时什么都不写（JB/query_*）。
-    /// 文档「QueryInformationJobObject」：空句柄问自己所在的作业。目前只查 CPU 限额（含别的进程建的作业）。
+    /// 作业、哪一类、放在哪、多大、实际多大放在哪（可以不要）。长度不合时不写（JB/query_*）。
+    /// 文档「QueryInformationJobObject」：空句柄问自己所在的作业。嵌套时问最里层。
     pub(super) fn query_job(&self, a: &Arguments) -> Status {
         let (class, length) = (a.get(1) as u32, a.get(3) as u32);
         let query = || {
-            let (bytes, short) = if a.handle(0) == 0
-                && class == job::CPU_RATE
-                && H::Process::this().ok_or(Status::NOT_IMPLEMENTED)?.in_a_job()?
-            {
-                (job::cpu_rate(length)?, false)
+            // NL/job_11、14：处理器组数组要回报长度。类 11 先看装不装得下一个 WORD。
+            if a.get(4) == 0 && (class == 14 || class == 11 && length >= 2) {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let answer = if a.handle(0) == 0 {
+                H::Process::current_job(class, length)
             } else {
-                if a.handle(0) == 0 && class != job::CPU_RATE {
-                    return Err(Status::NOT_IMPLEMENTED);
-                }
-                // 只有在作业里的进程才能省略句柄。否则照 JB/bad_job 查句柄（空句柄的错误码待 jobcpu.c 核对）。
-                let job = self.job(a.handle(0), job::JOB_OBJECT_QUERY)?;
-                (job.query(class, length)?, job.list_is_short(class, length))
+                self.job(a.handle(0), job::JOB_OBJECT_QUERY)?.answer(class, length)
             };
-            let written = self.memory.write(a.get(2), &bytes)
+            // CL/job_*：通过结构长度检查后才发现类不可查，也回写传入的长度。空数组询长给一个组的大小。
+            let (bytes, short) = answer.map_err(|status| {
+                let size = match (class, status) {
+                    (14, Status::BUFFER_TOO_SMALL) => 16,
+                    (11 | 14, Status::INVALID_PARAMETER)
+                    | (7 | 22..=25 | 27 | 35 | 40 | 41 | 45, Status::INVALID_INFO_CLASS)
+                    | (31, Status::NOT_IMPLEMENTED)
+                    | (36..=38 | 50, Status(0xc000_0509))
+                    | (42, Status::NOT_FOUND) => length,
+                    _ => return status,
+                };
+                if a.get(4) == 0 || self.memory.write(a.get(4), &size.to_le_bytes()) {
+                    status
+                } else {
+                    Status::ACCESS_VIOLATION
+                }
+            })?;
+            let written = (bytes.is_empty() || self.memory.write(a.get(2), &bytes))
                 && (a.get(4) == 0 || self.memory.write(a.get(4), &(bytes.len() as u32).to_le_bytes()));
             match written {
                 false => Err(Status::ACCESS_VIOLATION),

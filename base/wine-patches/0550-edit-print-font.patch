@@ -1,0 +1,261 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32_v6：编辑框画进位图时，问颜色期间换的字体留给下次
+
+据真 Windows 2025 edit/around 的 color font，两版多行框和第六版单行框
+收到 WM_PRINTCLIENT 时，父窗回调里换字体，这一遍还用原字体。
+让 ScriptStringAnalyse 和输出用同一份 DC 上选的字体，画完丢掉旧字宽。
+第五版单行框、正常重画和获焦时的上色不改用原字体。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -464,7 +464,7 @@
+ 	}
+ }
+ 
+-static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HDC dc, LINEDEF *line_def)
++static SCRIPT_STRING_ANALYSIS EDIT_AnalyseLine(EDITSTATE *es, HDC dc, LINEDEF *line_def, HFONT font)
+ {
+ 	if (!line_def)
+ 		return NULL;
+@@ -479,8 +479,8 @@
+ 
+ 		if (!udc)
+ 			udc = NtUserGetDC(es->hwndSelf);
+-		if (es->font)
+-			old_font = SelectObject(udc, es->font);
++		if (font)
++			old_font = SelectObject(udc, font);
+ 
+ 		tabdef.cTabStops = es->tabs_count;
+ 		tabdef.iScale = GdiGetCharDimensions(udc, NULL, NULL);
+@@ -504,15 +504,21 @@
+ 			line_def->ssa = NULL;
+ 		}
+ 
+-		if (es->font)
++		if (old_font)
+ 			SelectObject(udc, old_font);
+ 		if (udc != dc)
+                     NtUserReleaseDC( es->hwndSelf, udc );
+ 	}
+ 
+ 	return line_def->ssa;
++}
++
++static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HDC dc, LINEDEF *line_def)
++{
++	return EDIT_AnalyseLine(es, dc, line_def, es->font);
+ }
+ 
++/* EDIT_WM_Paint 交来的 DC 已经选好这遍绘制的字体。量字另取 DC 时才选控件当前的字体。 */
+ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData(EDITSTATE *es, HDC dc, INT line)
+ {
+ 	LINEDEF *line_def;
+@@ -551,7 +557,7 @@
+ 			line--;
+ 		}
+ 
+-		return EDIT_UpdateUniscribeData_linedef(es,dc,line_def);
++		return EDIT_AnalyseLine(es, dc, line_def, dc ? NULL : es->font);
+ 	}
+ }
+ 
+@@ -4203,7 +4209,7 @@
+  *	WM_PAINT
+  *
+  */
+-static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
++static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc, BOOL print_client)
+ {
+ 	PAINTSTRUCT ps;
+ 	INT i;
+@@ -4217,6 +4223,8 @@
+ 	HBRUSH old_brush;
+ 	INT bw, bh;
+ 	BOOL rev;
++	HFONT original = print_client && (es->style & ES_MULTILINE) ? es->font : NULL;
++
+         dc = hdc ? hdc : NtUserBeginPaint( es->hwndSelf, &ps );
+ 
+ 	/* get the background brush; the parent may change anything meanwhile (keainie tools/nt-answers/edit/around.c) */
+@@ -4265,7 +4273,13 @@
+ 		rc = rcClient;
+ 		IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+ 	}
+-	if (es->font)
++
++	/* 真机 edit/around 的 color font：WM_PRINTCLIENT 问颜色时换字体，
++	 * 第五版只有多行框这遍还用原字体。color text、sel 仍取回调后的内容。
++	 * 据微软 SelectObject，旧字体选不进去就用现在的。 */
++	if (original && original != es->font)
++		old_font = SelectObject(dc, original);
++	if (!old_font && es->font)
+ 		old_font = SelectObject(dc, es->font);
+ 
+ 	if (!es->bEnableState)
+@@ -4285,7 +4299,10 @@
+ 		if (IntersectRect(&rc, &rcRgn, &rcLine))
+ 			EDIT_PaintLine(es, dc, 0, rev);
+ 	}
+-	if (es->font)
++	/* 据微软 ScriptStringAnalyse，分析用的是 DC 里的字体。
++	 * 不能让后面的 EM_POSFROMCHAR、EM_CHARFROMPOS 沿用旧字宽。 */
++	if (original && original != es->font) EDIT_InvalidateUniscribeData(es);
++	if (old_font)
+ 		SelectObject(dc, old_font);
+ 
+ done:
+@@ -4310,7 +4327,7 @@
+         if (IsWindowVisible(es->hwndSelf) && !(es->style & ES_MULTILINE))
+         {
+             HDC hdc = NtUserGetDC(es->hwndSelf);
+-            EDIT_WM_Paint(es, hdc);
++            EDIT_WM_Paint(es, hdc, FALSE);
+             NtUserReleaseDC( es->hwndSelf, hdc );
+         }
+ 
+@@ -5534,7 +5551,7 @@
+ 
+ 	case WM_PRINTCLIENT:
+ 	case WM_PAINT:
+-	        EDIT_WM_Paint(es, (HDC)wParam);
++	        EDIT_WM_Paint(es, (HDC)wParam, msg == WM_PRINTCLIENT);
+ 		break;
+ 
+ 	case WM_PASTE:
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -407,7 +407,7 @@
+ 	}
+ }
+ 
+-static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HDC dc, LINEDEF *line_def)
++static SCRIPT_STRING_ANALYSIS EDIT_AnalyseLine(EDITSTATE *es, HDC dc, LINEDEF *line_def, HFONT font)
+ {
+ 	if (!line_def)
+ 		return NULL;
+@@ -422,8 +422,8 @@
+ 
+ 		if (!udc)
+ 			udc = GetDC(es->hwndSelf);
+-		if (es->font)
+-			old_font = SelectObject(udc, es->font);
++		if (font)
++			old_font = SelectObject(udc, font);
+ 
+ 		tabdef.cTabStops = es->tabs_count;
+ 		tabdef.iScale = GdiGetCharDimensions(udc, NULL, NULL);
+@@ -446,15 +446,21 @@
+ 			line_def->ssa = NULL;
+ 		}
+ 
+-		if (es->font)
++		if (old_font)
+ 			SelectObject(udc, old_font);
+ 		if (udc != dc)
+ 			ReleaseDC(es->hwndSelf, udc);
+ 	}
+ 
+ 	return line_def->ssa;
++}
++
++static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HDC dc, LINEDEF *line_def)
++{
++	return EDIT_AnalyseLine(es, dc, line_def, es->font);
+ }
+ 
++/* EDIT_WM_Paint 交来的 DC 已经选好这遍绘制的字体。量字另取 DC 时才选控件当前的字体。 */
+ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData(EDITSTATE *es, HDC dc, INT line)
+ {
+ 	LINEDEF *line_def;
+@@ -469,7 +475,7 @@
+ 
+ 			if (!udc)
+ 				udc = GetDC(es->hwndSelf);
+-			if (es->font)
++			if (!dc && es->font)
+ 				old_font = SelectObject(udc, es->font);
+ 
+ 			if (es->style & ES_PASSWORD)
+@@ -477,7 +483,7 @@
+ 			else
+ 				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+ 
+-			if (es->font)
++			if (old_font)
+ 				SelectObject(udc, old_font);
+ 			if (udc != dc)
+ 				ReleaseDC(es->hwndSelf, udc);
+@@ -493,7 +499,7 @@
+ 			line--;
+ 		}
+ 
+-		return EDIT_UpdateUniscribeData_linedef(es,dc,line_def);
++		return EDIT_AnalyseLine(es, dc, line_def, dc ? NULL : es->font);
+ 	}
+ }
+ 
+@@ -3919,7 +3925,7 @@
+  *	WM_PAINT
+  *
+  */
+-static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
++static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc, BOOL print_client)
+ {
+ 	PAINTSTRUCT ps;
+ 	INT i;
+@@ -3933,6 +3939,8 @@
+ 	HBRUSH old_brush;
+ 	INT bw, bh;
+ 	BOOL rev;
++	HFONT original = print_client ? es->font : NULL;
++
+         dc = hdc ? hdc : BeginPaint(es->hwndSelf, &ps);
+ 
+ 	/* get the background brush; the parent may change anything meanwhile (keainie tools/nt-answers/edit/around.c) */
+@@ -3981,7 +3989,13 @@
+ 		rc = rcClient;
+ 		IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+ 	}
+-	if (es->font)
++
++	/* 真机 edit/around 的 color font：WM_PRINTCLIENT 问颜色时换字体，
++	 * 第六版单行和多行框这遍还用原字体。color text、sel 仍取回调后的内容。
++	 * 据微软 SelectObject，旧字体选不进去就用现在的。 */
++	if (original && original != es->font)
++		old_font = SelectObject(dc, original);
++	if (!old_font && es->font)
+ 		old_font = SelectObject(dc, es->font);
+ 
+ 	if (!es->bEnableState)
+@@ -4001,7 +4015,10 @@
+ 		if (IntersectRect(&rc, &rcRgn, &rcLine))
+ 			EDIT_PaintLine(es, dc, 0, rev);
+ 	}
+-	if (es->font)
++	/* 据微软 ScriptStringAnalyse，分析用的是 DC 里的字体。
++	 * 不能让后面的 EM_POSFROMCHAR、EM_CHARFROMPOS 沿用旧字宽。 */
++	if (original && original != es->font) EDIT_InvalidateUniscribeData(es);
++	if (old_font)
+ 		SelectObject(dc, old_font);
+ 
+ done:
+@@ -4079,7 +4096,7 @@
+ 
+         if (dc)
+         {
+-            EDIT_WM_Paint(es, dc);
++            EDIT_WM_Paint(es, dc, FALSE);
+             ReleaseDC(hwnd, dc);
+         }
+     }
+@@ -5242,7 +5259,7 @@
+ 
+     case WM_PRINTCLIENT:
+     case WM_PAINT:
+-        EDIT_WM_Paint(es, (HDC)wParam);
++        EDIT_WM_Paint(es, (HDC)wParam, msg == WM_PRINTCLIENT);
+         break;
+ 
+     case WM_NCPAINT:

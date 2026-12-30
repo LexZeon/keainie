@@ -1,0 +1,525 @@
+Print/default	1 00000000
+Print/enum_short	0 0000007a
+Print/count	1
+Print/pdf	default=1 attr=00000240 status=00000000 priority=1 typeRaw=1 processor=1
+Print/enum_mode	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=1 copies=1 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/open	1 00000000
+Print/mode_bytes	5428
+Print/properties	1 00000000
+Print/mode	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=1 copies=1 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/papers	84 deadbeef
+Print/merge	1 00000000
+Print/merged	spec=1025 driver=1539 size=220 extra=5208 fields=00012d03 paper=1 width=2159 length=2794 orientation=2 copies=3 color=2 duplex=1 dpi=600,600 scale=100 bin=15 collate=1 tt=3
+Print/landscape	6600 5100
+Print/dialog	1 00000000
+Print/dlgdc	1
+Print/dlgex	00000000 dc=1
+Print/dc	1
+Print/DRIVERVERSION	20481
+Print/TECHNOLOGY	2
+Print/HORZSIZE	216
+Print/VERTSIZE	279
+Print/HORZRES	5100
+Print/VERTRES	6600
+Print/BITSPIXEL	32
+Print/PLANES	1
+Print/NUMBRUSHES	-1
+Print/NUMPENS	40
+Print/NUMMARKERS	0
+Print/NUMFONTS	0
+Print/NUMCOLORS	8
+Print/PDEVICESIZE	0
+Print/CURVECAPS	511
+Print/LINECAPS	254
+Print/POLYGONALCAPS	255
+Print/TEXTCAPS	23863
+Print/CLIPCAPS	1
+Print/RASTERCAPS	28313
+Print/ASPECTX	600
+Print/ASPECTY	600
+Print/ASPECTXY	848
+Print/LOGPIXELSX	600
+Print/LOGPIXELSY	600
+Print/SIZEPALETTE	0
+Print/NUMRESERVED	20
+Print/COLORRES	0
+Print/PHYSICALWIDTH	5100
+Print/PHYSICALHEIGHT	6600
+Print/PHYSICALOFFSETX	0
+Print/PHYSICALOFFSETY	0
+Print/SCALINGFACTORX	0
+Print/SCALINGFACTORY	0
+Print/VREFRESH	0
+Print/DESKTOPVERTRES	6600
+Print/DESKTOPHORZRES	5100
+Print/BLTALIGNMENT	0
+Print/SHADEBLENDCAPS	0
+Print/COLORMGMTCAPS	0
+Print/start1	1 0000007a
+Print/startpage1_0	ok
+Print/text	1 00000000
+Print/rotate	1 00000000
+Print/line	1 deadbeef
+Print/rect	1 deadbeef
+Print/clip	3 deadbeef
+Print/clipped	1 deadbeef
+Print/gradient	1 deadbeef
+Print/alpha	1 deadbeef
+Print/endpage1_0	1 00000000
+Print/end1	1 00000000
+Print/one_open_error	00000002
+Print/one	absent
+Print/start2	1 0000007a
+Print/startpage2_0	ok
+Print/endpage2_0	1 00000000
+Print/reset	1 6600 5100
+Print/startpage2_1	ok
+Print/endpage2_1	1 00000000
+Print/end2	1 00000000
+Print/two_open_error	00000020
+Print/two	absent
+Print/start0	1 0000007a
+Print/startpage0_0	ok
+Print/abort	1 00000000
+Print/aborted_open_error	00000002
+Print/aborted	absent
+Print/endpage_idle	-1 00000057
+Print/enddoc_idle	1 deadbeef
+Print/abort_idle	1 deadbeef
+Print/startpage_idle	-1 00000006
+Print/mode_copy	1
+Print/forms_short	0 0000007a
+Print/forms	1 deadbeef
+Print/forms_count	174
+Print/form_000	1 215900 279400 0 0 215900 279400
+Print/form_001	1 215900 279400 0 0 215900 279400
+Print/form_002	1 279400 431800 0 0 279400 431800
+Print/form_003	1 431800 279400 0 0 431800 279400
+Print/form_004	1 215900 355600 0 0 215900 355600
+Print/form_005	1 139700 215900 0 0 139700 215900
+Print/form_006	1 184150 266700 0 0 184150 266700
+Print/form_007	1 297000 420000 0 0 297000 420000
+Print/form_008	1 210000 297000 0 0 210000 297000
+Print/form_009	1 210000 297000 0 0 210000 297000
+Print/form_010	1 148000 210000 0 0 148000 210000
+Print/form_011	1 257000 364000 0 0 257000 364000
+Print/form_012	1 182000 257000 0 0 182000 257000
+Print/form_013	1 215900 330200 0 0 215900 330200
+Print/form_014	1 215000 275000 0 0 215000 275000
+Print/form_015	1 254000 355600 0 0 254000 355600
+Print/form_016	1 279400 431800 0 0 279400 431800
+Print/form_017	1 215900 279400 0 0 215900 279400
+Print/form_018	1 98425 225425 0 0 98425 225425
+Print/form_019	1 104775 241300 0 0 104775 241300
+Print/form_020	1 114300 263525 0 0 114300 263525
+Print/form_021	1 120650 279400 0 0 120650 279400
+Print/form_022	1 127000 292100 0 0 127000 292100
+Print/form_023	1 431800 558800 0 0 431800 558800
+Print/form_024	1 558800 863600 0 0 558800 863600
+Print/form_025	1 863600 1117600 0 0 863600 1117600
+Print/form_026	1 110000 220000 0 0 110000 220000
+Print/form_027	1 162000 229000 0 0 162000 229000
+Print/form_028	1 324000 458000 0 0 324000 458000
+Print/form_029	1 229000 324000 0 0 229000 324000
+Print/form_030	1 114000 162000 0 0 114000 162000
+Print/form_031	1 114000 229000 0 0 114000 229000
+Print/form_032	1 250000 353000 0 0 250000 353000
+Print/form_033	1 176000 250000 0 0 176000 250000
+Print/form_034	1 176000 125000 0 0 176000 125000
+Print/form_035	1 110000 230000 0 0 110000 230000
+Print/form_036	1 98425 190500 0 0 98425 190500
+Print/form_037	1 92075 165100 0 0 92075 165100
+Print/form_038	1 377825 279400 0 0 377825 279400
+Print/form_039	1 215900 304800 0 0 215900 304800
+Print/form_040	1 215900 330200 0 0 215900 330200
+Print/form_041	1 250000 353000 0 0 250000 353000
+Print/form_042	1 100000 148000 0 0 100000 148000
+Print/form_043	1 228600 279400 0 0 228600 279400
+Print/form_044	1 254000 279400 0 0 254000 279400
+Print/form_045	1 381000 279400 0 0 381000 279400
+Print/form_046	1 220000 220000 0 0 220000 220000
+Print/form_047	1 1 1 0 0 1 1
+Print/form_048	1 1 1 0 0 1 1
+Print/form_049	1 241300 304800 0 0 241300 304800
+Print/form_050	1 241300 381000 0 0 241300 381000
+Print/form_051	1 304800 457200 0 0 304800 457200
+Print/form_052	1 235458 322326 0 0 235458 322326
+Print/form_053	1 215900 279400 0 0 215900 279400
+Print/form_054	1 210000 297000 0 0 210000 297000
+Print/form_055	1 241300 304800 0 0 241300 304800
+Print/form_056	1 227000 356000 0 0 227000 356000
+Print/form_057	1 305000 487000 0 0 305000 487000
+Print/form_058	1 215900 322326 0 0 215900 322326
+Print/form_059	1 210000 330000 0 0 210000 330000
+Print/form_060	1 148000 210000 0 0 148000 210000
+Print/form_061	1 182000 257000 0 0 182000 257000
+Print/form_062	1 322000 445000 0 0 322000 445000
+Print/form_063	1 174000 235000 0 0 174000 235000
+Print/form_064	1 201000 276000 0 0 201000 276000
+Print/form_065	1 420000 594000 0 0 420000 594000
+Print/form_066	1 297000 420000 0 0 297000 420000
+Print/form_067	1 322000 445000 0 0 322000 445000
+Print/form_068	1 200000 148000 0 0 200000 148000
+Print/form_069	1 105000 148000 0 0 105000 148000
+Print/form_070	1 240000 332000 0 0 240000 332000
+Print/form_071	1 216000 277000 0 0 216000 277000
+Print/form_072	1 120000 235000 0 0 120000 235000
+Print/form_073	1 90000 205000 0 0 90000 205000
+Print/form_074	1 279400 215900 0 0 279400 215900
+Print/form_075	1 420000 297000 0 0 420000 297000
+Print/form_076	1 297000 210000 0 0 297000 210000
+Print/form_077	1 210000 148000 0 0 210000 148000
+Print/form_078	1 364000 257000 0 0 364000 257000
+Print/form_079	1 257000 182000 0 0 257000 182000
+Print/form_080	1 148000 100000 0 0 148000 100000
+Print/form_081	1 148000 200000 0 0 148000 200000
+Print/form_082	1 148000 105000 0 0 148000 105000
+Print/form_083	1 332000 240000 0 0 332000 240000
+Print/form_084	1 277000 216000 0 0 277000 216000
+Print/form_085	1 235000 120000 0 0 235000 120000
+Print/form_086	1 205000 90000 0 0 205000 90000
+Print/form_087	1 128000 182000 0 0 128000 182000
+Print/form_088	1 182000 128000 0 0 182000 128000
+Print/form_089	1 304932 279521 0 0 304932 279521
+Print/form_090	1 105000 235000 0 0 105000 235000
+Print/form_091	1 235000 105000 0 0 235000 105000
+Print/form_092	1 188000 260000 0 0 188000 260000
+Print/form_093	1 130000 184000 0 0 130000 184000
+Print/form_094	1 140000 203000 0 0 140000 203000
+Print/form_095	1 102000 165000 0 0 102000 165000
+Print/form_096	1 102000 176000 0 0 102000 176000
+Print/form_097	1 125000 176000 0 0 125000 176000
+Print/form_098	1 110000 208000 0 0 110000 208000
+Print/form_099	1 110000 220000 0 0 110000 220000
+Print/form_100	1 120000 230000 0 0 120000 230000
+Print/form_101	1 160000 230000 0 0 160000 230000
+Print/form_102	1 120000 309000 0 0 120000 309000
+Print/form_103	1 229000 324000 0 0 229000 324000
+Print/form_104	1 324000 458000 0 0 324000 458000
+Print/form_105	1 260000 188000 0 0 260000 188000
+Print/form_106	1 184000 130000 0 0 184000 130000
+Print/form_107	1 203000 140000 0 0 203000 140000
+Print/form_108	1 165000 102000 0 0 165000 102000
+Print/form_109	1 176000 102000 0 0 176000 102000
+Print/form_110	1 176000 125000 0 0 176000 125000
+Print/form_111	1 208000 110000 0 0 208000 110000
+Print/form_112	1 220000 110000 0 0 220000 110000
+Print/form_113	1 230000 120000 0 0 230000 120000
+Print/form_114	1 230000 160000 0 0 230000 160000
+Print/form_115	1 309000 120000 0 0 309000 120000
+Print/form_116	1 324000 229000 0 0 324000 229000
+Print/form_117	1 458000 324000 0 0 458000 324000
+Print/form_118	2 711200 1016000 0 0 711200 1016000
+Print/form_119	2 228600 304800 0 0 228600 304800
+Print/form_120	2 304800 457200 0 0 304800 457200
+Print/form_121	2 457200 609600 0 0 457200 609600
+Print/form_122	2 609600 914400 0 0 609600 914400
+Print/form_123	2 762000 1066800 0 0 762000 1066800
+Print/form_124	2 914400 1219200 0 0 914400 1219200
+Print/form_125	2 50800 88900 0 0 50800 88900
+Print/form_126	2 55000 85000 0 0 55000 85000
+Print/form_127	2 55000 91000 0 0 55000 91000
+Print/form_128	2 355600 431800 0 0 355600 431800
+Print/form_129	2 88900 127000 0 0 88900 127000
+Print/form_130	2 90000 225000 0 0 90000 225000
+Print/form_131	2 197000 267000 0 0 197000 267000
+Print/form_132	2 190000 240000 0 0 190000 240000
+Print/form_133	2 119000 197000 0 0 119000 197000
+Print/form_134	2 89000 119000 0 0 89000 119000
+Print/form_135	2 76200 127000 0 0 76200 127000
+Print/form_136	2 127000 203200 0 0 127000 203200
+Print/form_137	2 330200 482600 0 0 330200 482600
+Print/form_138	2 254000 304800 0 0 254000 304800
+Print/form_139	2 101600 101600 0 0 101600 101600
+Print/form_140	2 127000 127000 0 0 127000 127000
+Print/form_141	2 89000 89000 0 0 89000 89000
+Print/form_142	2 254000 381000 0 0 254000 381000
+Print/form_143	2 114000 162000 0 0 114000 162000
+Print/form_144	2 120000 176000 0 0 120000 176000
+Print/form_145	2 304800 406400 0 0 304800 406400
+Print/form_146	2 330200 558800 0 0 330200 558800
+Print/form_147	2 142000 205000 0 0 142000 205000
+Print/form_148	2 406400 508000 0 0 406400 508000
+Print/form_149	2 431800 609600 0 0 431800 609600
+Print/form_150	2 457200 558800 0 0 457200 558800
+Print/form_151	2 508000 762000 0 0 508000 762000
+Print/form_152	2 215000 345000 0 0 215000 345000
+Print/form_153	2 250000 353000 0 0 250000 353000
+Print/form_154	2 257000 364000 0 0 257000 364000
+Print/form_155	2 300000 900000 0 0 300000 900000
+Print/form_156	2 762000 1016000 0 0 762000 1016000
+Print/form_157	2 324000 458000 0 0 324000 458000
+Print/form_158	2 353000 500000 0 0 353000 500000
+Print/form_159	2 364000 515000 0 0 364000 515000
+Print/form_160	2 458000 648000 0 0 458000 648000
+Print/form_161	2 500000 707000 0 0 500000 707000
+Print/form_162	2 515000 728000 0 0 515000 728000
+Print/form_163	2 648000 917000 0 0 648000 917000
+Print/form_164	2 707000 1000000 0 0 707000 1000000
+Print/form_165	2 917000 1297000 0 0 917000 1297000
+Print/form_166	2 98000 148000 0 0 98000 148000
+Print/form_167	2 54000 86000 0 0 54000 86000
+Print/form_168	2 841000 1189000 0 0 841000 1189000
+Print/form_169	2 594000 841000 0 0 594000 841000
+Print/form_170	2 98000 190000 0 0 98000 190000
+Print/form_171	2 101600 152400 0 0 101600 152400
+Print/form_172	2 127000 177800 0 0 127000 177800
+Print/form_173	2 203200 254000 0 0 203200 254000
+Print/cap_01	77059 deadbeef
+Print/cap_02	84 deadbeef
+Print/cap_03	84 deadbeef
+Print/cap_04	55706108 deadbeef
+Print/cap_05	850011090 deadbeef
+Print/cap_06	0 deadbeef
+Print/cap_07	0 deadbeef
+Print/cap_08	220 deadbeef
+Print/cap_09	5208 deadbeef
+Print/cap_10	1025 deadbeef
+Print/cap_11	1539 deadbeef
+Print/cap_12	0 deadbeef
+Print/cap_13	1 deadbeef
+Print/cap_14	0 deadbeef
+Print/cap_15	0 deadbeef
+Print/cap_16	84 deadbeef
+Print/cap_17	90 deadbeef
+Print/cap_18	1 deadbeef
+Print/cap_19	-1 deadbeef
+Print/cap_20	-1 deadbeef
+Print/cap_21	-1 deadbeef
+Print/cap_22	0 deadbeef
+Print/cap_23	-1 deadbeef
+Print/cap_24	-1 deadbeef
+Print/cap_25	0 deadbeef
+Print/cap_26	-1 deadbeef
+Print/cap_27	-1 deadbeef
+Print/cap_28	-1 deadbeef
+Print/cap_29	1 deadbeef
+Print/cap_30	0 deadbeef
+Print/cap_31	-1 deadbeef
+Print/cap_32	1 deadbeef
+Print/cap_33	0 deadbeef
+Print/cap_34	0 deadbeef
+Print/cap_35	0 deadbeef
+Print/paper_00	1 2159 2794
+Print/paper_01	3 2794 4318
+Print/paper_02	5 2159 3556
+Print/paper_03	6 1397 2159
+Print/paper_04	7 1841 2667
+Print/paper_05	8 2970 4200
+Print/paper_06	9 2100 2970
+Print/paper_07	11 1480 2100
+Print/paper_08	12 2570 3640
+Print/paper_09	13 1820 2570
+Print/paper_10	19 984 2254
+Print/paper_11	20 1047 2413
+Print/paper_12	24 4318 5588
+Print/paper_13	25 5588 8636
+Print/paper_14	26 8636 11176
+Print/paper_15	27 1100 2200
+Print/paper_16	28 1620 2290
+Print/paper_17	30 2290 3240
+Print/paper_18	34 1760 2500
+Print/paper_19	37 984 1905
+Print/paper_20	43 1000 1480
+Print/paper_21	66 4200 5940
+Print/paper_22	70 1050 1480
+Print/paper_23	71 2400 3320
+Print/paper_24	72 2160 2770
+Print/paper_25	73 1200 2350
+Print/paper_26	74 900 2050
+Print/paper_27	91 1050 2350
+Print/paper_28	119 7112 10160
+Print/paper_29	120 2286 3048
+Print/paper_30	121 3048 4572
+Print/paper_31	122 4572 6096
+Print/paper_32	123 6096 9144
+Print/paper_33	124 7620 10668
+Print/paper_34	125 9144 12192
+Print/paper_35	126 508 889
+Print/paper_36	127 550 850
+Print/paper_37	128 550 910
+Print/paper_38	129 3556 4318
+Print/paper_39	130 889 1270
+Print/paper_40	131 900 2250
+Print/paper_41	132 1970 2670
+Print/paper_42	133 1900 2400
+Print/paper_43	134 1190 1970
+Print/paper_44	135 890 1190
+Print/paper_45	136 762 1270
+Print/paper_46	137 1270 2032
+Print/paper_47	138 3302 4826
+Print/paper_48	139 2540 3048
+Print/paper_49	140 1016 1016
+Print/paper_50	141 1270 1270
+Print/paper_51	142 890 890
+Print/paper_52	143 2540 3810
+Print/paper_53	144 1140 1620
+Print/paper_54	145 1200 1760
+Print/paper_55	146 3048 4064
+Print/paper_56	147 3302 5588
+Print/paper_57	148 1420 2050
+Print/paper_58	149 4064 5080
+Print/paper_59	150 4318 6096
+Print/paper_60	151 4572 5588
+Print/paper_61	152 5080 7620
+Print/paper_62	153 2150 3450
+Print/paper_63	154 2500 3530
+Print/paper_64	155 2570 3640
+Print/paper_65	156 3000 9000
+Print/paper_66	157 7620 10160
+Print/paper_67	158 3240 4580
+Print/paper_68	159 3530 5000
+Print/paper_69	160 3640 5150
+Print/paper_70	161 4580 6480
+Print/paper_71	162 5000 7070
+Print/paper_72	163 5150 7280
+Print/paper_73	164 6480 9170
+Print/paper_74	165 7070 10000
+Print/paper_75	166 9170 12970
+Print/paper_76	167 980 1480
+Print/paper_77	168 540 860
+Print/paper_78	169 8410 11890
+Print/paper_79	170 5940 8410
+Print/paper_80	171 980 1900
+Print/paper_81	172 1016 1524
+Print/paper_82	173 1270 1778
+Print/paper_83	174 2032 2540
+Print/portrait_error	0000007a
+Print/portrait	1
+Print/setabort	1 deadbeef
+Print/queryband	1 deadbeef
+Print/sample_RoundRect	1 deadbeef page=1 end=1
+Print/sample_Arc	1 deadbeef page=1 end=1
+Print/sample_Chord	1 deadbeef page=1 end=1
+Print/sample_Pie	1 deadbeef page=1 end=1
+Print/sample_ArcTo	1 deadbeef page=1 end=1
+Print/sample_AngleArc	1 deadbeef page=1 end=1
+Print/sample_PolyDraw	1 deadbeef page=1 end=1
+Print/sample_FillRgn	1 deadbeef page=1 end=1
+Print/sample_FrameRgn	1 deadbeef page=1 end=1
+Print/sample_PaintRgn	1 deadbeef page=1 end=1
+Print/sample_InvertRgn	1 deadbeef page=1 end=1
+Print/sample_SetPixelV	0 deadbeef page=1 end=1
+Print/sample_Hatch	1 deadbeef page=1 end=1
+Print/sample_Pattern	1 deadbeef page=1 end=1
+Print/sample_MaskBlt	1 deadbeef page=1 end=1
+Print/sample_PlgBlt	1 deadbeef page=1 end=1
+Print/sample_TransparentBlt	1 deadbeef page=1 end=1
+Print/sample_SRCAND	1 deadbeef page=1 end=1
+Print/sample_SRCPAINT	1 deadbeef page=1 end=1
+Print/sample_SRCINVERT	1 deadbeef page=1 end=1
+Print/sample_NOTSRCCOPY	1 deadbeef page=1 end=1
+Print/sample_ExtTextOutA	1 00000000 page=1 end=1
+Print/sample_PolyTextOutW	1 deadbeef page=1 end=1
+Print/sample_PolyTextOutA	1 deadbeef page=1 end=1
+Print/sample_Justify	1 00000000 page=1 end=1
+Print/sample_SelectClipPath	1 deadbeef page=1 end=1
+Print/sample_StrokeAndFillPath	1 deadbeef page=1 end=1
+Print/sample_WidenPath	1 deadbeef page=1 end=1
+Print/sample_FlattenPath	1 deadbeef page=1 end=1
+Print/sample_AND	1 deadbeef page=1 end=1
+Print/sample_OR	1 deadbeef page=1 end=1
+Print/sample_XOR	1 deadbeef page=1 end=1
+Print/sample_DIFF	1 deadbeef page=1 end=1
+Print/sample_COPY	1 deadbeef page=1 end=1
+Print/sample_Flood	1 deadbeef page=1 end=1
+Print/sample_Pen	1 deadbeef page=1 end=1
+Print/sample_ROP2	1 deadbeef page=1 end=1
+Print/sample_stretch1	8 deadbeef page=1 end=1
+Print/sample_stretch4	8 deadbeef page=1 end=1
+Print/sample_stretch8	8 deadbeef page=1 end=1
+Print/sample_stretch16	8 deadbeef page=1 end=1
+Print/sample_stretch24	8 deadbeef page=1 end=1
+Print/sample_stretch32	8 deadbeef page=1 end=1
+Print/sample_stretch565	8 deadbeef page=1 end=1
+Print/sample_stretchRLE4	8 deadbeef page=1 end=1
+Print/sample_stretchRLE8	8 deadbeef page=1 end=1
+Print/sample_set1	8 deadbeef page=1 end=1
+Print/sample_set4	8 deadbeef page=1 end=1
+Print/sample_set8	8 deadbeef page=1 end=1
+Print/sample_set16	8 deadbeef page=1 end=1
+Print/sample_set24	8 deadbeef page=1 end=1
+Print/sample_set32	8 deadbeef page=1 end=1
+Print/sample_set565	8 deadbeef page=1 end=1
+Print/sample_setRLE4	8 deadbeef page=-1 end=0
+Print/start_error_54	-1 00000bbb
+Print/sample_54	start failed
+Print/start_error_55	-1 00000000
+Print/sample_55	start failed
+Print/start_error_56	-1 00000000
+Print/sample_56	start failed
+Print/start_error_57	-1 00000000
+Print/sample_57	start failed
+Print/start_error_58	-1 00000000
+Print/sample_58	start failed
+Print/start_error_59	-1 00000000
+Print/sample_59	start failed
+Print/start_error_60	-1 00000000
+Print/sample_60	start failed
+Print/start_error_61	-1 00000000
+Print/sample_61	start failed
+Print/abort_calls	1
+Print/calls_0	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_1	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_2	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_3	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_4	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_5	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_6	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_7	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_8	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_9	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_10	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_11	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_12	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_13	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_14	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_15	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_16	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_17	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_18	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_19	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_20	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_21	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_22	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_23	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_24	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_25	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_26	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_27	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_28	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_29	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_30	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_31	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_32	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_33	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_34	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_35	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_36	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_37	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_38	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_39	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_40	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_41	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_42	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_43	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_44	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_45	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_46	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_47	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_48	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_49	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_50	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_51	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_52	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_53	start=1 page=1 draw=1 endpage=1 done=1
+Print/calls_54	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_55	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_56	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_57	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_58	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_59	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_60	start=1 page=0 draw=0 endpage=0 done=0
+Print/calls_61	start=1 page=0 draw=0 endpage=0 done=0
+Print/later_one	pages=1 points=612.0x792.0
+Print/later_two	pages=2 points=612.0x792.0

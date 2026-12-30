@@ -1,0 +1,22 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：内存 DC 画字时保留排版框
+
+依据和复测见 docs/research/bigreview-d.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -6287,7 +6287,12 @@
+     {
+         /* FIXME: If only the width or only the height is 0, we should probably still clip */
+         rgn = CreatePolygonRgn(corners, 4, ALTERNATE);
+-        SelectClipRgn(hdc, rgn);
++        /* 文档 Graphics::DrawString、StringFormatFlagsNoClip、SetMetaRgn。
++         * 画字时 GDI 和软件混色都会重选 Graphics 的裁剪区。内存 DC 的排版框
++         * 先并入元区域，后面选的区域只能再缩小它。末尾 RestoreDC 一起还原。 */
++        if (SelectClipRgn(hdc, rgn) != ERROR && rgn && save_state && !temp_hdc &&
++            GetObjectType(hdc) == OBJ_MEMDC)
++            SetMetaRgn(hdc);
+     }
+
+     get_font_hfont(graphics, font, format, &gdifont, NULL, NULL);

@@ -1,0 +1,181 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：绘制时读取同进程分层窗口并处理颜色键和透明度
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = user32 combase ole32 d3d11 d2d1 dxguid uuid
++IMPORTS   = user32 gdi32 combase ole32 d3d11 d2d1 dxguid uuid
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -302,7 +302,7 @@
+ static HRESULT WINAPI p##_handle(T *i, HANDLE h, IUnknown **out) \
+ { return external_content(from_##p(i),h,FALSE,out); } \
+ static HRESULT WINAPI p##_window(T *i, HWND h, IUnknown **out) \
+-{ if (out) *out = NULL; MISSING(CreateSurfaceFromHwnd); }
++{ return external_content(from_##p(i),h,TRUE,out); }
+ 
+ #define DEVICE_FACTORY(p,T) \
+ static HRESULT WINAPI p##_factory(T *i, IUnknown *source, IDCompositionSurfaceFactory **out) \
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -95,6 +95,67 @@
+     return hr;
+ }
+ 
++/* Learn：CreateSurfaceFromHwnd、GetLayeredWindowAttributes、BitBlt。
++ * 每次绘制读窗口自己的 DC，避免读到盖住它的窗口。工作线程不向等提交的
++ * 窗口线程同步发 WM_PRINT。只取当前可见的同进程分层窗口。 */
++static HRESULT window_bitmap(ID2D1DeviceContext *dc, HWND hwnd, ID2D1Bitmap1 **out)
++{
++    BITMAPINFO info = {0};
++    D2D1_BITMAP_PROPERTIES1 props = {0};
++    D2D1_SIZE_U size;
++    HDC src, mem;
++    HBITMAP bitmap;
++    HGDIOBJ prev;
++    DWORD flags = 0, pid, *pixels;
++    COLORREF key = 0;
++    BYTE alpha = 255;
++    UINT i;
++    RECT rect;
++    HRESULT hr = E_FAIL;
++    if (!GetWindowThreadProcessId(hwnd,&pid) || pid != GetCurrentProcessId() || !IsWindowVisible(hwnd)
++            || !(GetWindowLongW(hwnd,GWL_EXSTYLE) & WS_EX_LAYERED)
++            || !GetWindowRect(hwnd,&rect) || !MonitorFromRect(&rect,MONITOR_DEFAULTTONULL)) return S_FALSE;
++    size.width = (UINT)rect.right - rect.left;
++    size.height = (UINT)rect.bottom - rect.top;
++    if (!scene_size(size.width,size.height)) return S_FALSE;
++    if (!(src = GetWindowDC(hwnd))) return S_FALSE;
++    info.bmiHeader.biSize = sizeof(info.bmiHeader);
++    info.bmiHeader.biWidth = size.width;
++    info.bmiHeader.biHeight = -(LONG)size.height;
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    mem = CreateCompatibleDC(src);
++    bitmap = CreateDIBSection(src,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
++    if (mem && bitmap && (prev = SelectObject(mem,bitmap)))
++    {
++        if (BitBlt(mem,0,0,size.width,size.height,src,0,0,SRCCOPY))
++        {
++            GdiFlush();
++            if (GetLayeredWindowAttributes(hwnd,&key,&alpha,&flags))
++            {
++                if (!(flags & LWA_ALPHA)) alpha = 255;
++                for (i = 0; i < size.width*size.height; ++i)
++                {
++                    DWORD p = pixels[i];
++                    UINT r = (p>>16)&255, g = (p>>8)&255, b = p&255;
++                    if ((flags & LWA_COLORKEY) && RGB(r,g,b) == key) pixels[i] = 0;
++                    else pixels[i] = ((DWORD)alpha<<24) | (((r*alpha+127)/255)<<16)
++                            | (((g*alpha+127)/255)<<8) | ((b*alpha+127)/255);
++                }
++            }
++            props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
++            props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
++            props.dpiX = props.dpiY = 96;
++            hr = ID2D1DeviceContext_CreateBitmap(dc,size,pixels,size.width*4,&props,out);
++        }
++        SelectObject(mem,prev);
++    }
++    if (bitmap) DeleteObject(bitmap);
++    if (mem) DeleteDC(mem);
++    ReleaseDC(hwnd,src);
++    return hr;
++}
++
+ static HRESULT draw_image(ID2D1DeviceContext *dc, const struct paint *command)
+ {
+     struct image *image = command->image;
+@@ -102,6 +163,14 @@
+     ID2D1Bitmap1 *bitmap;
+     D2D1_BITMAP_PROPERTIES1 props = {0};
+     HRESULT hr;
++    if (image->hwnd)
++    {
++        hr = window_bitmap(dc,image->hwnd,&bitmap);
++        if (hr != S_OK) return hr;
++        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        ID2D1Bitmap1_Release(bitmap);
++        return S_OK;
++    }
+     if (image->swap)
+     {
+         /* DXMT 0012：只读最近呈现的纹理。还没呈现时留空。 */
+@@ -209,7 +278,7 @@
+         {
+             struct image *image = drawing->commands[i].image;
+             ID3D11Device *source = NULL;
+-            if (!image) continue;
++            if (!image || image->hwnd) continue;
+             if (image->swap)
+             {
+                 if (FAILED(hr = IDXGISwapChain1_GetDevice((IDXGISwapChain1 *)image->data,
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -29,6 +29,7 @@
+     int swap, opaque;
+     void *data;
+     struct image *next;
++    void *hwnd;
+     void *lease; /* DXMT 0012 的私有引用，空时直接持有 data。 */
+ };
+ /* Learn：SpriteVisual.Brush、CompositionSurfaceBrush。冻结后不再访问画刷对象。 */
+--- a/dlls/dcomp/surface.c
++++ b/dlls/dcomp/surface.c
+@@ -20,7 +20,7 @@
+ 
+ void image_destroy(struct image *image)
+ {
+-    IUnknown_Release((IUnknown *)(image->lease ? image->lease : image->data));
++    if (!image->hwnd) IUnknown_Release((IUnknown *)(image->lease ? image->lease : image->data));
+     free(image);
+ }
+ 
+@@ -170,7 +170,7 @@
+         copy_rect(ctx,dest,s->update,r.left,r.top,x,y,x+r.right-r.left,y+r.bottom-r.top);
+     }
+     ID3D11DeviceContext_Release(ctx);
+-    *image = (struct image){1,width,height,0,s->alpha == DXGI_ALPHA_MODE_IGNORE,dest,NULL,NULL};
++    *image = (struct image){1,width,height,0,s->alpha == DXGI_ALPHA_MODE_IGNORE,dest,NULL,NULL,NULL};
+ done:
+     if (op == UPDATE && s->update) { ID3D11Texture2D_Release(s->update); s->update = NULL; }
+     if (FAILED(hr))
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -70,7 +70,7 @@
+         IDXGISwapChain1_Release(sc);
+         return E_OUTOFMEMORY;
+     }
+-    *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL};
++    *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL,NULL};
+     /* DXMT 0012 和 0013：私有引用分配失败时不能改用公开引用。
+      * 否则最后一次公开 Release 依赖解绑，解绑又依赖最后一次 Release。 */
+     hr = IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep);
+@@ -101,7 +101,19 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (!(o = calloc(1,sizeof(*o)))) return E_OUTOFMEMORY;
+-    hr = handle_node(h,&o->node);
++    if (window)
++    {
++        DWORD pid;
++        if (!GetWindowThreadProcessId(h,&pid) || !(GetWindowLongW(h,GWL_EXSTYLE) & WS_EX_LAYERED))
++        { free(o); return E_INVALIDARG; }
++        if (pid != GetCurrentProcessId()) { free(o); MISSING(ForeignWindow); }
++        if (!(o->node = node_new(SWAP)) || !(o->node->image = calloc(1,sizeof(struct image))))
++        { free(o->node); free(o); return E_OUTOFMEMORY; }
++        o->node->image->refs = 1;
++        o->node->image->hwnd = h;
++        hr = S_OK;
++    }
++    else hr = handle_node(h,&o->node);
+     if (FAILED(hr)) { free(o); return hr; }
+     o->vtbl = &external_table;
+     o->refs = 1;

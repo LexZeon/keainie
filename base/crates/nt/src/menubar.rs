@@ -15,6 +15,17 @@ pub const SIDE: i32 = 7;
 /// HBMMENU_SYSTEM 的图标多大
 pub const ICON: i32 = 16;
 
+/// 文档「GetSystemMetricsForDpi」：SM_CYMENU 减一行、SM_CXSMICON。程序交来的位图按原像素。
+pub fn row() -> i32 {
+    ROW * crate::metrics::layout_scale()
+}
+pub fn side() -> i32 {
+    SIDE * crate::metrics::layout_scale()
+}
+pub fn icon() -> i32 {
+    ICON * crate::metrics::layout_scale()
+}
+
 /// 新样式的底（COLORREF，真 Windows 的 `Window/barlook_*`）：白的，最下面一行深一点，再下面空着的那一行又深一点；选中的那项
 pub const BACK: u32 = 0xff_ffff;
 pub const LINE: u32 = 0xf2_f2f2;
@@ -61,20 +72,21 @@ pub fn button(bitmap: u64) -> Option<Mark> {
 /// 一项多宽：写出来的字宽 `text`（没有字是 0），图（位图的大小、窗口答 WM_MEASUREITEM 的）`picture`；`pad` 是只有字的两边各空多少
 pub fn cell(item: &Item, text: i32, picture: (i32, i32), pad: i32, look: Look) -> Cell {
     let after = |picture: i32, gap: i32| {
+        let gap = gap * crate::metrics::layout_scale();
         let more = if text > 0 { gap + text } else { 0 };
-        Cell { width: picture + more + 2 * SIDE, high: ROW, text_left: SIDE + picture + gap }
+        Cell { width: picture + more + 2 * side(), high: row(), text_left: side() + picture + gap }
     };
     match item.bitmap {
         // 自己画的：答的宽加 14，高不看（`ownmenu_bar_rects`）
-        _ if item.kind & MFT_OWNERDRAW != 0 => Cell { width: picture.0 + 2 * SIDE, high: ROW, text_left: SIDE },
-        0 => Cell { width: text + 2 * pad, high: ROW, text_left: pad },
+        _ if item.kind & MFT_OWNERDRAW != 0 => Cell { width: picture.0 + 2 * side(), high: row(), text_left: side() },
+        0 => Cell { width: text + 2 * pad, high: row(), text_left: pad },
         // 自己画的图比位图宽 2（`barpic_callback`）；没有字的，窗口答多宽就多宽（`OwnPicture/bar_bare`）
-        HBMMENU_CALLBACK if text == 0 => Cell { width: picture.0, high: picture.1, text_left: SIDE },
+        HBMMENU_CALLBACK if text == 0 => Cell { width: picture.0, high: picture.1, text_left: side() },
         HBMMENU_CALLBACK => Cell { high: picture.1, ..after(picture.0 + 2, 0) },
-        HBMMENU_SYSTEM => after(ICON - SIDE, 4),
+        HBMMENU_SYSTEM => after(icon() - side(), 4),
         // 没有图的 4 号总是方的
         b if b == 4 || look.classic && b <= HBMMENU_POPUP_MINIMIZE || look.framed && button(b).is_some() => {
-            after(ROW - 2 * SIDE, 4)
+            after(row() - 2 * side(), 4)
         }
         b if b <= HBMMENU_POPUP_MINIMIZE => after(0, 4),
         _ => Cell { high: picture.1, ..after(picture.0, 4) },
@@ -83,7 +95,7 @@ pub fn cell(item: &Item, text: i32, picture: (i32, i32), pad: i32, look: Look) -
 
 /// 菜单栏多高：最高的图多高就多高，最少一行（`barpic_40x30`）
 pub fn height(highs: impl Iterator<Item = i32>) -> i32 {
-    highs.max().unwrap_or(0).clamp(ROW, 0x7fff)
+    highs.max().unwrap_or(0).clamp(row(), 0x7fff)
 }
 
 /// 从菜单栏（左、上、右、下）左边起挨着排，都和它一样高（真 Windows 的 `Window/menubar_items`：File、Edit、Help 是 0-32、32-66、66-105，

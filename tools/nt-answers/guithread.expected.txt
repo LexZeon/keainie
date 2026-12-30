@@ -1,0 +1,9 @@
+GuiThread/quiet first=-1 after=-1 info=0 post=0 link=0 again=1 got=0 extra=0
+GuiThread/query first=0 after=0 info=0 post=0 link=0 again=1 got=0 extra=0
+GuiThread/convert first=1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/guarded first=0 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/peek first=-1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/self first=-1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/quit first=-1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/timer first=-1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
+GuiThread/window first=-1 after=1 info=1 post=2 link=1 again=1 got=2 extra=0
