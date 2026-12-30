@@ -342,9 +342,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 放不下的截断、后面一个 0，答放了几个字。桌面窗口是空的；窗口不在答 0、错误码 1400
     pub(super) fn internal_window_text(&self, a: &Arguments) -> Status {
         let (hwnd, at, count) = (a.get(0), a.get(1), a.get(2) as u32 as i32);
-        if count <= 0 {
-            return Status(0);
-        }
         let text = if hwnd as u32 == DESKTOP {
             Vec::new()
         } else if hwnd as u32 == SHELL && self.windows.card(hwnd).is_some() {
@@ -352,12 +349,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             match self.windows.with(hwnd, |w| w.text.clone()) {
                 Some(text) => text,
+                // 没了的窗口：放得下的给一个空串（deadwin.c 的 `gone/text_internal`、`text_internal_0`）
                 None => {
+                    if count > 0 {
+                        self.memory.write(at, &[0; 2]);
+                    }
                     self.set_last_error(1400);
                     return Status(0);
                 }
             }
         };
+        if count <= 0 {
+            return Status(0);
+        }
         let mut text: Vec<u16> = text.into_iter().take_while(|&c| c != 0).take(count as usize - 1).collect();
         let length = text.len();
         text.push(0);

@@ -138,3 +138,13 @@
 "base.open.ok" = "Åbn";
 "base.ok" = "Bekræft";
 "base.open.cancel" = "Annuller";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Systemfejl";
+"base.load.missing" = "%1$@ kan ikke åbnes: %2$@ mangler.";
+"base.load.runtime" = "%1$@ er en del af %2$@. Hent det fra Microsofts websted, installer det i dette miljø, og åbn programmet igen.";
+"base.load.reinstall" = "Det hjælper måske at geninstallere programmet.";
+"base.load.broken.title" = "%@ - Beskadiget fil";
+"base.load.broken" = "%1$@ kan ikke åbnes: %2$@ er beskadiget eller beregnet til en anden type processor (%3$@).";
+"base.load.start.title" = "%@ - Programfejl";
+"base.load.start" = "%1$@ kan ikke åbnes: %2$@ kunne ikke starte (%3$@).";

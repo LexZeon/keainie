@@ -1,46 +1,45 @@
-答 == x
-答 detached
-答   GetConsoleWindow                   0 error 6
-答   GetConsoleTitleW                   0 error 6
-答   SetConsoleTitleW                   0 error 6
-答   SetConsoleTitleA                   0 error 6
-答   GetConsoleCP                       0 error 6
-答   GetConsoleOutputCP                 0 error 6
-答   SetConsoleOutputCP                 0 error 6
-答   SetConsoleCtrlHandler              nonzero error 0
-答   CONOUT$ invalid error 6
-答   CONIN$ invalid error 6
-答   GetConsoleMode(pipe)               0 error 6
-答   GetConsoleScreenBufferInfo(pipe)   0 error 6
-答   GetNumberOfConsoleInputEvents      0 error 6
-答   GetConsoleProcessList              0 error 6
-答   GetConsoleDisplayMode              0 error 6
-答   GetCurrentConsoleFontEx            0 error 6
-答   FreeConsole                        nonzero error 0
-答   AttachConsole(parent)              nonzero error 187
-答 no-window
-答   GetConsoleWindow                   0 error 0
-答   GetConsoleTitleW                   nonzero error 0
-答   SetConsoleTitleW                   nonzero error 0
-答   SetConsoleTitleA                   nonzero error 0
-答   GetConsoleCP                       nonzero error 0
-答   GetConsoleOutputCP                 nonzero error 0
-答   SetConsoleOutputCP                 nonzero error 187
-答   SetConsoleCtrlHandler              nonzero error 0
-答   CONOUT$ ok error 0
-答   CONIN$ ok error 0
-答   GetConsoleMode(pipe)               0 error 6
-答   GetConsoleScreenBufferInfo(pipe)   0 error 6
-答   GetNumberOfConsoleInputEvents      0 error 6
-答   GetConsoleProcessList              nonzero error 0
-答   GetConsoleDisplayMode              nonzero error 0
-答   GetCurrentConsoleFontEx            0 error 6
-答   FreeConsole                        nonzero error 6
-答   AttachConsole(parent)              nonzero error 187
-答 mi.dll file 1 load 1
-答   MI_Application_InitializeV1 1 mi_clientFT_V1 1
-答 wmidcom.dll file 1 load 1
-答 miutils.dll file 1 load 1
-答 wsmsvc.dll file 1 load 1
-答 wbemprox.dll file 0 load 1
-答 wbemcomn.dll file 1 load 1
+detached
+  GetConsoleWindow                   0 error 6
+  GetConsoleTitleW                   0 error 6
+  SetConsoleTitleW                   0 error 6
+  SetConsoleTitleA                   0 error 6
+  GetConsoleCP                       0 error 6
+  GetConsoleOutputCP                 0 error 6
+  SetConsoleOutputCP                 0 error 6
+  SetConsoleCtrlHandler              nonzero error 0
+  CONOUT$ invalid error 6
+  CONIN$ invalid error 6
+  GetConsoleMode(pipe)               0 error 6
+  GetConsoleScreenBufferInfo(pipe)   0 error 6
+  GetNumberOfConsoleInputEvents      0 error 6
+  GetConsoleProcessList              0 error 6
+  GetConsoleDisplayMode              0 error 6
+  GetCurrentConsoleFontEx            0 error 6
+  FreeConsole                        nonzero error 0
+  AttachConsole(parent)              nonzero error 187
+no-window
+  GetConsoleWindow                   0 error 0
+  GetConsoleTitleW                   nonzero error 0
+  SetConsoleTitleW                   nonzero error 0
+  SetConsoleTitleA                   nonzero error 0
+  GetConsoleCP                       nonzero error 0
+  GetConsoleOutputCP                 nonzero error 0
+  SetConsoleOutputCP                 nonzero error 187
+  SetConsoleCtrlHandler              nonzero error 0
+  CONOUT$ ok error 0
+  CONIN$ ok error 0
+  GetConsoleMode(pipe)               0 error 6
+  GetConsoleScreenBufferInfo(pipe)   0 error 6
+  GetNumberOfConsoleInputEvents      0 error 6
+  GetConsoleProcessList              nonzero error 0
+  GetConsoleDisplayMode              nonzero error 0
+  GetCurrentConsoleFontEx            0 error 6
+  FreeConsole                        nonzero error 6
+  AttachConsole(parent)              nonzero error 187
+mi.dll file 1 load 1
+  MI_Application_InitializeV1 1 mi_clientFT_V1 1
+wmidcom.dll file 1 load 1
+miutils.dll file 1 load 1
+wsmsvc.dll file 1 load 1
+wbemprox.dll file 0 load 1
+wbemcomn.dll file 1 load 1

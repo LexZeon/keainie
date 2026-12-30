@@ -1,0 +1,1386 @@
+weights nearest bytes 30>4 x0 from 7 255
+weights nearest bytes 30>4 x1 from 14 255
+weights nearest bytes 30>4 x2 from 22 255
+weights nearest bytes 30>4 x3 from 29 255
+weights nearest bytes 20>5 x0 from 3 255
+weights nearest bytes 20>5 x1 from 7 255
+weights nearest bytes 20>5 x2 from 11 255
+weights nearest bytes 20>5 x3 from 15 255
+weights nearest bytes 20>5 x4 from 19 255
+weights nearest bytes 20>7 x0 from 2 255
+weights nearest bytes 20>7 x1 from 5 255
+weights nearest bytes 20>7 x2 from 8 255
+weights nearest bytes 20>7 x3 from 11 255
+weights nearest bytes 20>7 x4 from 14 255
+weights nearest bytes 20>7 x5 from 17 255
+weights nearest bytes 20>7 x6 from 19 255
+weights nearest bytes 20>10 x0 from 1 255
+weights nearest bytes 20>10 x1 from 3 255
+weights nearest bytes 20>10 x2 from 5 255
+weights nearest bytes 20>10 x3 from 7 255
+weights nearest bytes 20>10 x4 from 9 255
+weights nearest bytes 20>10 x5 from 11 255
+weights nearest bytes 20>10 x6 from 13 255
+weights nearest bytes 20>10 x7 from 15 255
+weights nearest bytes 20>10 x8 from 17 255
+weights nearest bytes 20>10 x9 from 19 255
+weights nearest bytes 20>13 x0 from 1 255
+weights nearest bytes 20>13 x1 from 3 255
+weights nearest bytes 20>13 x2 from 4 255
+weights nearest bytes 20>13 x3 from 6 255
+weights nearest bytes 20>13 x4 from 7 255
+weights nearest bytes 20>13 x5 from 9 255
+weights nearest bytes 20>13 x6 from 10 255
+weights nearest bytes 20>13 x7 from 12 255
+weights nearest bytes 20>13 x8 from 13 255
+weights nearest bytes 20>13 x9 from 15 255
+weights nearest bytes 20>13 x10 from 16 255
+weights nearest bytes 20>13 x11 from 18 255
+weights nearest bytes 20>13 x12 from 19 255
+weights nearest bytes 20>19 x0 from 1 255
+weights nearest bytes 20>19 x1 from 2 255
+weights nearest bytes 20>19 x2 from 3 255
+weights nearest bytes 20>19 x3 from 4 255
+weights nearest bytes 20>19 x4 from 5 255
+weights nearest bytes 20>19 x5 from 6 255
+weights nearest bytes 20>19 x6 from 7 255
+weights nearest bytes 20>19 x7 from 8 255
+weights nearest bytes 20>19 x8 from 9 255
+weights nearest bytes 20>19 x9 from 10 255
+weights nearest bytes 20>19 x10 from 11 255
+weights nearest bytes 20>19 x11 from 12 255
+weights nearest bytes 20>19 x12 from 13 255
+weights nearest bytes 20>19 x13 from 14 255
+weights nearest bytes 20>19 x14 from 15 255
+weights nearest bytes 20>19 x15 from 16 255
+weights nearest bytes 20>19 x16 from 17 255
+weights nearest bytes 20>19 x17 from 18 255
+weights nearest bytes 20>19 x18 from 19 255
+weights nearest bytes 6>6 x0 from 0 255
+weights nearest bytes 6>6 x1 from 1 255
+weights nearest bytes 6>6 x2 from 2 255
+weights nearest bytes 6>6 x3 from 3 255
+weights nearest bytes 6>6 x4 from 4 255
+weights nearest bytes 6>6 x5 from 5 255
+weights nearest bytes 5>13 x0 from 0 255
+weights nearest bytes 5>13 x1 from 0 255
+weights nearest bytes 5>13 x2 from 1 255
+weights nearest bytes 5>13 x3 from 1 255
+weights nearest bytes 5>13 x4 from 1 255
+weights nearest bytes 5>13 x5 from 2 255
+weights nearest bytes 5>13 x6 from 2 255
+weights nearest bytes 5>13 x7 from 3 255
+weights nearest bytes 5>13 x8 from 3 255
+weights nearest bytes 5>13 x9 from 3 255
+weights nearest bytes 5>13 x10 from 4 255
+weights nearest bytes 5>13 x11 from 4 255
+weights nearest bytes 5>13 x12 from 4 255
+weights nearest bytes 4>8 x0 from 0 255
+weights nearest bytes 4>8 x1 from 0 255
+weights nearest bytes 4>8 x2 from 1 255
+weights nearest bytes 4>8 x3 from 1 255
+weights nearest bytes 4>8 x4 from 2 255
+weights nearest bytes 4>8 x5 from 2 255
+weights nearest bytes 4>8 x6 from 3 255
+weights nearest bytes 4>8 x7 from 3 255
+weights nearest bytes 100>3 x0 from 33 255
+weights nearest bytes 100>3 x1 from 66 255
+weights nearest bytes 100>3 x2 from 99 255
+noise nearest kind 0 16x12>5x4 y0 00000000 ff41bb6d ff333d91 ff5e8f3e ffa864c7 ff67a2e3
+noise nearest kind 0 16x12>5x4 y1 00000000 ff0d159b ffb601da ff50d6e1 ffe90312 ff486b6d
+noise nearest kind 0 16x12>5x4 y2 00000000 ff0322d2 ff682ccf ff34f896 ffa2b192 ffe33711
+noise nearest kind 0 16x12>5x4 y3 00000000 ff642452 ff89ffb2 ff4b369c ff11b086 ff78470d
+noise nearest kind 1 16x12>5x4 y0 00000000 7141bb6c c0323d90 e65e8f3e dba764c7 2567a5e3
+noise nearest kind 1 16x12>5x4 y1 00000000 800d159b 93b601da 5650d5e1 e1e90312 144c6672
+noise nearest kind 1 16x12>5x4 y2 00000000 c90222d2 72662cd0 6932f796 dda1b092 0deb3a13
+noise nearest kind 1 16x12>5x4 y3 00000000 8b642452 a089ffb2 5d4a369c 0f11aa88 5079460c
+noise nearest kind 2 16x12>5x4 y0 00000000 711c5230 c0262d6d e6548037 db9055aa 250e1720
+noise nearest kind 2 16x12>5x4 y1 00000000 80060a4d 9368007d 561a484b e1cd020f 14050808
+noise nearest kind 2 16x12>5x4 y2 00000000 c9021aa5 722e135c 6915663d dd8c997e 0d0b0200
+noise nearest kind 2 16x12>5x4 y3 00000000 8b36132c a055a06f 5d1b1338 0f010a07 50251604
+noise nearest kind 0 40x30>6x4 y0 00000000 ff213728 ff7f3982 ff2ea594 ffe2c638 ff0e64c3 ffeedad0
+noise nearest kind 0 40x30>6x4 y1 00000000 ff232e11 ff786ef7 ffb60908 ff83dfa9 ff232a3a ff31837e
+noise nearest kind 0 40x30>6x4 y2 00000000 ffad9724 ffba1629 ff1e76e9 ff40640d ff4c9291 ffc8580b
+noise nearest kind 0 40x30>6x4 y3 00000000 ffd57096 ff2e5f05 ff042876 ffa2cb04 ffb718aa ffc57b8e
+noise nearest kind 1 40x30>6x4 y0 00000000 b2203628 897e3982 592da694 c2e2c638 370d65c2 32efdbd1
+noise nearest kind 1 40x30>6x4 y1 00000000 fb222d11 6c786ef7 4fb40906 6a81dfa8 36212a38 ad30837d
+noise nearest kind 1 40x30>6x4 y2 00000000 afad9724 03aa0000 00000000 00000000 f24b9291 6cc8570b
+noise nearest kind 1 40x30>6x4 y3 00000000 38d67196 3f2c5d04 18002a74 34a1c904 d6b717aa 16c57f8b
+noise nearest kind 2 40x30>6x4 y0 00000000 b217261b 89441e45 59103933 c2ab962a 3703152a 322e2a28
+noise nearest kind 2 40x30>6x4 y1 00000000 fb222d10 6c322e68 4f380202 6a365c46 3607080c ad215855
+noise nearest kind 2 40x30>6x4 y2 00000000 af766718 03020000 00000000 00000000 f2488a89 6c542504
+noise nearest kind 2 40x30>6x4 y3 00000000 382e1820 3f0b1701 1800030b 34212900 d699148e 16100a0c
+noise nearest kind 0 5x4>8x7 y0 00000000 ffc67e81 ff4bfbe2 ff4bfbe2 ff54f6bd ff7c1ce1 ff7c1ce1 ff01bf31 ff01bf31
+noise nearest kind 0 5x4>8x7 y1 00000000 ff56720f ff676687 ff676687 ffaa883c ffea5613 ffea5613 ffd285a1 ffd285a1
+noise nearest kind 0 5x4>8x7 y2 00000000 ff56720f ff676687 ff676687 ffaa883c ffea5613 ffea5613 ffd285a1 ffd285a1
+noise nearest kind 0 5x4>8x7 y3 00000000 ff3c5455 ff37ae65 ff37ae65 ffda0279 ffcce31a ffcce31a ff8e5fd9 ff8e5fd9
+noise nearest kind 0 5x4>8x7 y4 00000000 ff3c5455 ff37ae65 ff37ae65 ffda0279 ffcce31a ffcce31a ff8e5fd9 ff8e5fd9
+noise nearest kind 0 5x4>8x7 y5 00000000 ff8f1f3f ffee4378 ffee4378 ff0dfabe ffdae486 ffdae486 ffdc296d ffdc296d
+noise nearest kind 0 5x4>8x7 y6 00000000 ff8f1f3f ffee4378 ffee4378 ff0dfabe ffdae486 ffdae486 ffdc296d ffdc296d
+noise nearest kind 1 5x4>8x7 y0 00000000 6bc57e80 fb4bfae1 fb4bfae1 df53f5bc 877c1ce0 877c1ce0 de01be31 de01be31
+noise nearest kind 1 5x4>8x7 y1 00000000 4756720e 59676786 59676786 59a9863c 7bea5412 7bea5412 d8d285a0 d8d285a0
+noise nearest kind 1 5x4>8x7 y2 00000000 4756720e 59676786 59676786 59a9863c 7bea5412 7bea5412 d8d285a0 d8d285a0
+noise nearest kind 1 5x4>8x7 y3 00000000 2f3b5156 5b38ad64 5b38ad64 98da0178 76cbe219 76cbe219 998d5ed8 998d5ed8
+noise nearest kind 1 5x4>8x7 y4 00000000 2f3b5156 5b38ad64 5b38ad64 98da0178 76cbe219 76cbe219 998d5ed8 998d5ed8
+noise nearest kind 1 5x4>8x7 y5 00000000 368d213d 4dee4277 4dee4277 a60cfabe 8ed9e486 8ed9e486 4edb2a6b 4edb2a6b
+noise nearest kind 1 5x4>8x7 y6 00000000 368d213d 4dee4277 4dee4277 a60cfabe 8ed9e486 8ed9e486 4edb2a6b 4edb2a6b
+noise nearest kind 2 5x4>8x7 y0 00000000 6b533436 fb49f7de fb49f7de df49d7a5 87410e77 87410e77 de00a62a de00a62a
+noise nearest kind 2 5x4>8x7 y1 00000000 47171f04 5923232f 5923232f 593b2f14 7b702909 7b702909 d8b17088 d8b17088
+noise nearest kind 2 5x4>8x7 y2 00000000 47171f04 5923232f 5923232f 593b2f14 7b702909 7b702909 d8b17088 d8b17088
+noise nearest kind 2 5x4>8x7 y3 00000000 2f0b0f0f 5b133e24 5b133e24 98810148 765e690c 765e690c 99553982 99553982
+noise nearest kind 2 5x4>8x7 y4 00000000 2f0b0f0f 5b133e24 5b133e24 98810148 765e690c 765e690c 99553982 99553982
+noise nearest kind 2 5x4>8x7 y5 00000000 361e060d 4d471424 4d471424 a608a27b 8e797e4a 8e797e4a 4e430c21 4e430c21
+noise nearest kind 2 5x4>8x7 y6 00000000 361e060d 4d471424 4d471424 a608a27b 8e797e4a 8e797e4a 4e430c21 4e430c21
+noise nearest kind 0 12x10>9x7 y0 00000000 ffcce31a ff8e5fd9 ff8f1f3f ff0dfabe ffdae486 ffdc296d ff20fb8f ff580590 ff09dc53
+noise nearest kind 0 12x10>9x7 y1 00000000 ff52d352 ff069fea ffc20613 ffac3288 ff9c5246 ff71368f fffa8874 ff987c17 ff41bb6d
+noise nearest kind 0 12x10>9x7 y2 00000000 ffd562c5 ff4f7e2e ff6b949f ff0b4670 ffb6cf47 ffa6a52a ffb77924 ff239248 ffc5a6a7
+noise nearest kind 0 12x10>9x7 y3 00000000 ffe4ab63 ff5266e3 ff3325f9 ff5d4b71 ffbea98c ff1971c3 ffac8851 ffa17b75 ff649a69
+noise nearest kind 0 12x10>9x7 y4 00000000 ff69887c ffb601da ff17458b ff50d6e1 ffa4ad42 ff5cdd86 ff0f9bea ff2c61dc ff486b6d
+noise nearest kind 0 12x10>9x7 y5 00000000 ff7246da ffc87d1c ff053ee5 ff0305b3 ffb32035 ff7e6650 ff0fc938 ffe92919 ff5eb1d1
+noise nearest kind 0 12x10>9x7 y6 00000000 ff9f3fee ff25357b ff11af4c ff7fd816 ffe1a6ce ffc1ae62 ff3ac1b3 ff599947 ff5abd78
+noise nearest kind 1 12x10>9x7 y0 00000000 76cbe219 998d5ed8 368d213d a60cfabe 8ed9e486 4edb2a6b b11ffa8e c558058f cd08dc53
+noise nearest kind 1 12x10>9x7 y1 00000000 9d51d351 b5059fe9 98c20612 31ab3487 959b5246 5772348f f5f98873 5c987c16 7141bb6c
+noise nearest kind 1 12x10>9x7 y2 00000000 a8d462c5 09547138 b06b939f 800b456f 0cbfd43f d8a6a52a 72b77823 80239147 85c5a6a6
+noise nearest kind 1 12x10>9x7 y3 00000000 44e4ac61 9c5165e3 5e3325f9 7e5d4a71 57bea98c ca1971c2 66ac8750 67a07b74 ef649968
+noise nearest kind 1 12x10>9x7 y4 00000000 9f68887b 93b601da 121c468d 5650d5e1 4aa5ac41 615cdc86 260d9aea 622c60dd 144c6672
+noise nearest kind 1 12x10>9x7 y5 00000000 967145d9 d1c87c1c 92053de4 eb0305b3 4db22134 01000000 2e10c737 4fe82919 495eb2d1
+noise nearest kind 1 12x10>9x7 y6 00000000 259e3ef1 0d273a75 110fb44b 577ed817 7de0a5ce bfc1ad61 0c3fbfaa 58599948 7c5abd77
+noise nearest kind 2 12x10>9x7 y0 00000000 765e690c 99553982 361e060d a608a27b 8e797e4a 4e430c21 b116ae63 c543036f cd07b042
+noise nearest kind 2 12x10>9x7 y1 00000000 9d328132 b50470a6 9873030b 3121091a 955b2f28 57261230 f5f0826f 5c362c08 711c5230
+noise nearest kind 2 12x10>9x7 y2 00000000 a88c4081 09020401 b049666d 80052338 0c080903 d88c8b23 72513610 80114924 85665657
+noise nearest kind 2 12x10>9x7 y3 00000000 443c2d1a 9c323e8a 5e120d5b 7e2d2537 5740392f ca13599a 66443620 6741312f ef5d9062
+noise nearest kind 2 12x10>9x7 y4 00000000 9f41544d 9368007d 12010409 561a484b 4a2f3213 61225432 26021722 62102554 14050808
+noise nearest kind 2 12x10>9x7 y5 00000000 96432980 d1a36616 92022383 eb0204a4 4d360910 01000000 2e02240a 4f480c07 491a323b
+noise nearest kind 2 12x10>9x7 y6 00000000 25170922 0d010206 11010b05 572b4907 7d6e5164 bf908249 0c020908 581e3418 7c2b5b3a
+format 1bppIndexed nearest gives 32bppPBGRA 00000000
+pixels 1bppIndexed nearest 000000ff05130bff000000ff 000000ff05130bff000000ff
+format 2bppIndexed nearest gives 32bppPBGRA 00000000
+pixels 2bppIndexed nearest 05130bff0f3921ff0a2616ff 05130bff0f3921ff0a2616ff
+format 4bppIndexed nearest gives 32bppPBGRA 00000000
+pixels 4bppIndexed nearest 4b1da6ff41f78fff4b1da6ff 23854dff4b1da6ff23854dff
+format 8bppIndexed nearest gives 32bppPBGRA 00000000
+pixels 8bppIndexed nearest f5a31eff3a78eeff634612ff a950adff66ed86ffc7c2efff
+format BlackWhite nearest gives 8bppGray 00000000
+pixels BlackWhite nearest 00ff00 00ff00
+format 2bppGray nearest gives 8bppGray 00000000
+pixels 2bppGray nearest 55ffaa 55ffaa
+format 4bppGray nearest gives 8bppGray 00000000
+pixels 4bppGray nearest ffddff 77ff77
+format 8bppGray nearest gives 8bppGray 00000000
+pixels 8bppGray nearest 317247 55ae5b
+format 8bppAlpha nearest gives 32bppBGRA 00000000
+pixels 8bppAlpha nearest fefefe31fefefe72fefefe47 ffffff55fefefeaefefefe5b
+format 16bppBGR555 nearest gives 32bppPBGRA 00000000
+pixels 16bppBGR555 nearest 947308ffadd65aff29deb5ff 00cef7ff84638cff9c529cff
+format 16bppBGR565 nearest gives 32bppPBGRA 00000000
+pixels 16bppBGR565 nearest 94ba84ffadeb29ff296d5aff 0065ffff84b2c6ff9caaceff
+format 16bppBGRA5551 nearest gives 32bppPBGRA 00000000
+pixels 16bppBGRA5551 nearest 947308ff0000000000000000 00cef7ff84638cff9c529cff
+format 16bppGray nearest gives 32bppPBGRA 00000000
+pixels 16bppGray nearest 858585ff2f2f2fff5b5b5bff fafafaffc5c5c5ffcdcdcdff
+format 24bppBGR nearest gives 24bppBGR 00000000
+pixels 24bppBGR nearest 1a768e36ee43fabea6 8f57f6f5987cbb6d71
+format 24bppRGB nearest gives 24bppRGB 00000000
+pixels 24bppRGB nearest 1a768e36ee43fabea6 8f57f6f5987cbb6d71
+format 32bppBGR nearest gives 32bppBGR 00000000
+pixels 32bppBGR nearest dae4868e20fb8fb109dc53cd 6874a63acae060e167a2e325
+format 32bppBGRA nearest gives 32bppBGRA 00000000
+pixels 32bppBGRA nearest d9e4868e1ffa8eb108dc53cd 6972a73ac9e060e167a5e325
+format 32bppPBGRA nearest gives 32bppPBGRA 00000000
+pixels 32bppPBGRA nearest dae4868e20fb8fb109dc53cd 6874a63acae060e167a2e325
+format 32bppRGB nearest gives 32bppBGRA 00000000
+pixels 32bppRGB nearest 86e4daff8ffb20ff53dc09ff a67468ff60e0caffe3a267ff
+format 32bppRGBA nearest gives 32bppBGRA 00000000
+pixels 32bppRGBA nearest 86e4d98e8efa1fb153dc08cd a772693a60e0c9e1e3a56725
+format 32bppPRGBA nearest gives 32bppBGRA 00000000
+pixels 32bppPRGBA nearest f0fefe8ecefe2eb167fe0bcd fefefe3a6bfce3e1fefefe25
+format 32bppGrayFloat nearest gives 32bppBGRA 00000000
+pixels 32bppGrayFloat nearest f3f3f3fffdfdfdffefefefff b4b4b4fff1f1f1ffd1d1d1ff
+format 32bppBGR101010 nearest gives 32bppPBGRA 00000000
+pixels 32bppBGR101010 nearest 366e3affc7ffc5ff023d35ff 1a67eaff320e85ff993a97ff
+format 48bppRGB nearest gives 32bppPBGRA 00000000
+pixels 48bppRGB nearest b29806ff163957ff71bb5cff ba5e25ff33e5caffef9a67ff
+format 48bppBGR nearest gives 32bppPBGRA 00000000
+pixels 48bppBGR nearest 0698b2ff573916ff5cbb71ff 255ebaffcae533ff679aefff
+format 64bppRGB nearest gives 32bppBGRA 00000000
+pixels 64bppRGB nearest 01590fffc33a74ffa200bfff 88a483ffdd4aadff6b6261ff
+format 64bppRGBA nearest gives 32bppPBGRA 00000000
+pixels 64bppRGBA nearest 0010032f0d04081118001c25 5566529f541c426108080814
+format 64bppBGRA nearest gives 32bppPBGRA 00000000
+pixels 64bppBGRA nearest 0310002f08040d111c001825 5266559f421c546108080814
+format 64bppPRGBA nearest gives 32bppPBGRA 00000000
+pixels 64bppPRGBA nearest 022f0f2f1111111125002525 889f839f614a616114141414
+format 64bppPBGRA nearest gives 32bppPBGRA 00000000
+pixels 64bppPBGRA nearest 0f2f022f1111111125002525 839f889f614a616114141414
+format 16bppGrayFixedPoint nearest gives 32bppBGRA 00000000
+pixels 16bppGrayFixedPoint nearest 000000ffffffffffffffffff 000000ff000000ff000000ff
+format 16bppGrayHalf nearest gives 32bppPBGRA 00000000
+pixels 16bppGrayHalf nearest 767676fff5f5f5fff6f6f6ff f2f2f2ff747474ffd5d5d5ff
+format 48bppRGBFixedPoint nearest gives 32bppPBGRA 00000000
+pixels 48bppRGBFixedPoint nearest 00007fffd9ffffffff00ffff 00ffffffff0000ff0000ffff
+format 64bppRGBAHalf nearest gives 32bppPBGRA 00000000
+pixels 64bppRGBAHalf nearest 69bfdde21729122c17122f2f b8657aef2528262c22120f23
+format 64bppRGBHalf nearest gives 32bppPBGRA 00000000
+pixels 64bppRGBHalf nearest 76d7f9ff86eb68ff7c64feff c46c82ffd6e5dbfff58070ff
+format 96bppRGBFloat nearest gives 32bppBGRA 00000000
+pixels 96bppRGBFloat nearest fdd2e9ff94de6affccb9c1ff 4e348cfffcb236ff8194d0ff
+format 128bppRGBAFloat nearest gives 32bppPBGRA 00000000
+pixels 128bppRGBAFloat nearest 6143446f0534334546560e6b b5ecaafb301019303e233c47
+format 128bppPRGBAFloat nearest gives 32bppPBGRA 00000000
+pixels 128bppPRGBAFloat nearest 6f60636f0c454545666b176b b6edabfb30233030473e4747
+format 128bppRGBFloat nearest gives 32bppPBGRA 00000000
+pixels 128bppRGBFloat nearest df999dff13c1beffa6cc21ff b8f0adffff5785ffdf7dd8ff
+format 32bppCMYK nearest gives 32bppPBGRA 00000000
+pixels 32bppCMYK nearest 2f2531ff271f55ff252043ff 516c82ff1a161aff375d8bff
+format 64bppCMYK nearest gives 32bppBGRA 00000000
+pixels 64bppCMYK nearest ac95c3ff58968fff6b963eff 353848ff36604cff7a889cff
+format 40bppCMYKAlpha nearest gives 32bppBGRA 00000000
+pixels 40bppCMYKAlpha nearest 241b21532a2a2a0653487731 8d6d5f701b251b792a2c4385
+format 8bppY nearest gives 8bppY 00000000
+pixels 8bppY nearest 317247 55ae5b
+format 16bppCbCr nearest gives 16bppCbCr 00000000
+pixels 16bppCbCr nearest d285552f655b 20fb90c553cd
+weights linear bytes 30>4 x0 from 3 191 63
+weights linear bytes 30>4 x1 from 10 63 191
+weights linear bytes 30>4 x2 from 18 191 63
+weights linear bytes 30>4 x3 from 25 63 191
+weights linear bytes 20>5 x0 from 1 127 127
+weights linear bytes 20>5 x1 from 5 127 127
+weights linear bytes 20>5 x2 from 9 127 127
+weights linear bytes 20>5 x3 from 13 127 127
+weights linear bytes 20>5 x4 from 17 127 127
+weights linear bytes 20>7 x0 from 0 18 236
+weights linear bytes 20>7 x1 from 3 54 200
+weights linear bytes 20>7 x2 from 6 91 163
+weights linear bytes 20>7 x3 from 9 128 126
+weights linear bytes 20>7 x4 from 12 164 90
+weights linear bytes 20>7 x5 from 15 201 53
+weights linear bytes 20>7 x6 from 18 237 17
+weights linear bytes 20>10 x0 from 0 127 127
+weights linear bytes 20>10 x1 from 2 127 127
+weights linear bytes 20>10 x2 from 4 127 127
+weights linear bytes 20>10 x3 from 6 127 127
+weights linear bytes 20>10 x4 from 8 127 127
+weights linear bytes 20>10 x5 from 10 127 127
+weights linear bytes 20>10 x6 from 12 127 127
+weights linear bytes 20>10 x7 from 14 127 127
+weights linear bytes 20>10 x8 from 16 127 127
+weights linear bytes 20>10 x9 from 18 127 127
+weights linear bytes 20>13 x0 from 0 187 67
+weights linear bytes 20>13 x1 from 1 49 205
+weights linear bytes 20>13 x2 from 3 167 87
+weights linear bytes 20>13 x3 from 4 29 225
+weights linear bytes 20>13 x4 from 6 147 107
+weights linear bytes 20>13 x5 from 7 9 245
+weights linear bytes 20>13 x6 from 9 128 126
+weights linear bytes 20>13 x7 from 11 246 8
+weights linear bytes 20>13 x8 from 12 108 146
+weights linear bytes 20>13 x9 from 14 226 28
+weights linear bytes 20>13 x10 from 15 88 166
+weights linear bytes 20>13 x11 from 17 206 48
+weights linear bytes 20>13 x12 from 18 68 186
+weights linear bytes 20>19 x0 from 0 249 5
+weights linear bytes 20>19 x1 from 1 235 19
+weights linear bytes 20>19 x2 from 2 222 32
+weights linear bytes 20>19 x3 from 3 208 46
+weights linear bytes 20>19 x4 from 4 195 59
+weights linear bytes 20>19 x5 from 5 181 73
+weights linear bytes 20>19 x6 from 6 168 86
+weights linear bytes 20>19 x7 from 7 154 100
+weights linear bytes 20>19 x8 from 8 141 113
+weights linear bytes 20>19 x9 from 9 128 126
+weights linear bytes 20>19 x10 from 10 114 140
+weights linear bytes 20>19 x11 from 11 101 153
+weights linear bytes 20>19 x12 from 12 87 167
+weights linear bytes 20>19 x13 from 13 74 180
+weights linear bytes 20>19 x14 from 14 60 194
+weights linear bytes 20>19 x15 from 15 47 207
+weights linear bytes 20>19 x16 from 16 33 221
+weights linear bytes 20>19 x17 from 17 20 234
+weights linear bytes 20>19 x18 from 18 6 248
+weights linear bytes 6>6 x0 from 0 255
+weights linear bytes 6>6 x1 from 1 255
+weights linear bytes 6>6 x2 from 2 255
+weights linear bytes 6>6 x3 from 3 255
+weights linear bytes 6>6 x4 from 4 255
+weights linear bytes 6>6 x5 from 5 255
+weights linear bytes 5>13 x0 from 0 255
+weights linear bytes 5>13 x1 from 0 236 18
+weights linear bytes 5>13 x2 from 0 137 117
+weights linear bytes 5>13 x3 from 0 39 215
+weights linear bytes 5>13 x4 from 1 196 58
+weights linear bytes 5>13 x5 from 1 98 156
+weights linear bytes 5>13 x6 from 2 254
+weights linear bytes 5>13 x7 from 2 157 97
+weights linear bytes 5>13 x8 from 2 59 195
+weights linear bytes 5>13 x9 from 3 216 38
+weights linear bytes 5>13 x10 from 3 118 136
+weights linear bytes 5>13 x11 from 3 19 235
+weights linear bytes 5>13 x12 from 4 255
+weights linear bytes 4>8 x0 from 0 255
+weights linear bytes 4>8 x1 from 0 191 63
+weights linear bytes 4>8 x2 from 0 63 191
+weights linear bytes 4>8 x3 from 1 191 63
+weights linear bytes 4>8 x4 from 1 63 191
+weights linear bytes 4>8 x5 from 2 191 63
+weights linear bytes 4>8 x6 from 2 63 191
+weights linear bytes 4>8 x7 from 3 255
+weights linear bytes 100>3 x0 from 16 213 41
+weights linear bytes 100>3 x1 from 49 128 126
+weights linear bytes 100>3 x2 from 82 42 212
+noise linear kind 0 16x12>5x4 y0 00000000 ff21f7b8 ffbc86c8 ff588c4d ff893453 ff9d4e4c
+noise linear kind 0 16x12>5x4 y1 00000000 ff665473 ff75c935 ff697855 ffcf8535 ff810e8d
+noise linear kind 0 16x12>5x4 y2 00000000 ff88d327 ff1ed994 ff89863c ff85bfbb ff283c2d
+noise linear kind 0 16x12>5x4 y3 00000000 ffb0cce1 ff46aa71 ff7a76c1 ff87d473 ffd24d53
+noise linear kind 1 16x12>5x4 y0 00000000 a31df8ba 83a597c0 b34c974e a082395a 8a9d5148
+noise linear kind 1 16x12>5x4 y1 00000000 7a625172 427fb939 c7697e58 94c6781f 25820690
+noise linear kind 1 16x12>5x4 y2 00000000 5a8ad130 3916df86 b4977529 2486b8b8 e5283c2d
+noise linear kind 1 16x12>5x4 y3 00000000 6db1d2e5 f448a96d b77e76c1 4796c584 23985e3a
+noise linear kind 2 16x12>5x4 y0 00000000 a3139e76 83554d62 b3366a36 a0512339 8a552b26
+noise linear kind 2 16x12>5x4 y1 00000000 7a2e2636 42202f0f c7516245 94724612 25120114
+noise linear kind 2 16x12>5x4 y2 00000000 5a314910 3904311e b46a521d 24121919 e5243528
+noise linear kind 2 16x12>5x4 y3 00000000 6d4b5a62 f444a169 b75a548a 47293725 23140c08
+noise linear kind 0 40x30>6x4 y0 00000000 ff6d8fab ff88b3c5 ff2b7a62 ffc4405b ff83b169 ff797f5f
+noise linear kind 0 40x30>6x4 y1 00000000 ffab3b6c ff986e93 ff7791aa ffcf6440 ff99ac4f ff6e46c2
+noise linear kind 0 40x30>6x4 y2 00000000 ff5c46af ff7d78a8 ff8fd753 ff8f9177 ff7c424d ff67676a
+noise linear kind 0 40x30>6x4 y3 00000000 ff6133bd ff9b6d78 ff37c83d ffbca1b2 ffadaeb4 ff6674ac
+noise linear kind 1 40x30>6x4 y0 00000000 36546ca0 839dd2cc 5b407864 529247c7 887bbb4b 33648791
+noise linear kind 1 40x30>6x4 y1 00000000 7aa94772 a8a5717d a67988aa 89d26235 32b2478e 917b38bd
+noise linear kind 1 40x30>6x4 y2 00000000 ac5b2dba 676c6ca0 b89ce857 c8979f76 987f4349 59555b64
+noise linear kind 1 40x30>6x4 y3 00000000 776420c0 489b5f78 7c45b933 63c1b6c3 84af7fb5 766565bc
+noise linear kind 2 40x30>6x4 y0 00000000 36111622 83506c68 5b172b23 522f163f 88426328 33141b1c
+noise linear kind 2 40x30>6x4 y1 00000000 7a502137 a86d4a52 a64f586f 8971341c 32230d1c 9146206b
+noise linear kind 2 40x30>6x4 y2 00000000 ac3e1e7e 672b2b40 b870a83f c8777c5d 984b282c 591e1f23
+noise linear kind 2 40x30>6x4 y3 00000000 772f0f59 482c1b22 7c215918 634b474c 845b415d 762f2e56
+noise linear kind 0 5x4>8x7 y0 00000000 ffc67e81 ff90b4ab ff4bfadf ff51f7c8 ff60b1c8 ff7929de ff36777e ff01bf31
+noise linear kind 0 5x4>8x7 y1 00000000 ff9e7958 ff7d9a86 ff56c6bd ff69cb9e ff819c91 ff9f3a96 ff717474 ff4baa58
+noise linear kind 0 5x4>8x7 y2 00000000 ff5e7217 ff60714a ff687288 ff8f865b ffb77c3a ffdd5523 ffcf7064 ffc28998
+noise linear kind 0 5x4>8x7 y3 00000000 ff496331 ff4b734f ff568574 ff9d5a62 ffc96044 ffd99619 ffc28373 ffb072bc
+noise linear kind 0 5x4>8x7 y4 00000000 ff415053 ff41755b ff4c9d67 ffa14075 ffcb5460 ffccd526 ffac9584 ff935bd1
+noise linear kind 0 5x4>8x7 y5 00000000 ff713246 ff8a4958 ffa66c74 ff718e94 ff7db58e ffccde62 ffc9847c ffbf3c93
+noise linear kind 0 5x4>8x7 y6 00000000 ff8f1f3f ffb82e57 ffdf4e7c ff53c0a8 ff4df3ac ffcde589 ffdb7a77 ffdc296d
+noise linear kind 1 5x4>8x7 y0 00000000 6bc57e80 aa76cdbe f94afadf e750f8c8 c35bc6c4 8c7831dc b7288969 de01be31
+noise linear kind 1 5x4>8x7 y1 00000000 5ea87a61 8971baa5 c04fe1cf b45ce2b3 a071b4a2 849c3b9c b464826d db49ab58
+noise linear kind 1 5x4>8x7 y2 00000000 49617318 54617958 64638291 63859067 6ab27d3e 79dd5223 afcb7773 d8c18898
+noise linear kind 1 5x4>8x7 y3 00000000 3b496326 484a744d 5b568072 6ea64765 77cd5348 78d89217 9cc08181 b8b575b8
+noise linear kind 1 5x4>8x7 y4 00000000 2f414b51 413e815a 5d4c9668 84ad3277 8ec94964 79ccd228 86a79090 938f5bd5
+noise linear kind 1 5x4>8x7 y5 00000000 33732d46 408b4f5b 569a7073 87629a9c 9774b694 86c9de68 75c19282 68b244a4
+noise linear kind 1 5x4>8x7 y6 00000000 368d213d 40bf2f5b 52d3577f 8a33dab1 9e45f3ae 8fc9e68b 6ad8957a 4edb2a6b
+noise linear kind 2 5x4>8x7 y0 00000000 6b533436 aa4e897f f949f5da e749e1b6 c3469896 8c411a79 b71c634b de00a62a
+noise linear kind 2 5x4>8x7 y1 00000000 5e3d2c24 893c6359 c03baa9c b441a07f a0477166 84501f51 b4465c4c db3e924b
+noise linear kind 2 5x4>8x7 y2 00000000 491b2007 541f271d 64263239 63343827 6a4a3419 79682711 af8b514f d8a37481
+noise linear kind 2 5x4>8x7 y3 00000000 3b111709 48152116 5b1e2e29 6e481f2b 77602722 7866450b 9c764f4f b8835485
+noise linear kind 2 5x4>8x7 y4 00000000 2f0c0e0e 41102117 5d1b3726 84591a3e 8e702938 79616413 86584c4c 9353357b
+noise linear kind 2 5x4>8x7 y5 00000000 3317090d 40231417 56332627 87335252 97456b57 866a7536 7559433c 68491c43
+noise linear kind 2 5x4>8x7 y6 00000000 361e060d 402f0c17 52431c29 8a1b755f 9e2b966b 8f71804d 6a5a3d32 4e430c21
+noise linear kind 0 12x10>9x7 y0 00000000 ffb97b87 ff62e5bc ff7a3bbe ff35a03d ff62875c ffaa7550 ffe3614d ff76707f ff30a360
+noise linear kind 0 12x10>9x7 y1 00000000 ffb04254 ff5ab08f ff9a2242 ff81873d ff927f7c ff9b3f7b ffeb5467 ff95815f ff3ab25d
+noise linear kind 0 12x10>9x7 y2 00000000 ff980e60 ff7e2357 ff24922a ff994881 ff61816f ffa4b48e ffad7fb2 ffd6c934 ff81a5bb
+noise linear kind 0 12x10>9x7 y3 00000000 ffb27c66 ff967b8d ff4f5fc0 ff7c9f84 ff75816c ff6e9372 ff8bdd5d ff89834b ff8b9b81
+noise linear kind 0 12x10>9x7 y4 00000000 ff675e5a ff8a85aa ffbc7532 ff52b620 ff993272 ff876a94 ffb7a88b ff7e618f ff2b38a4
+noise linear kind 0 12x10>9x7 y5 00000000 ff6459b3 ff934e99 ff2c3ea7 ff892b59 ff6d8287 ff72a869 ff8f5634 ff3e7ca0 ff547a91
+noise linear kind 0 12x10>9x7 y6 00000000 ff9b3174 ff6e42a7 ff17886b ff7f48a4 ff9c9971 ffb89a6b ff1dd77a ff53a16a ff5faf7d
+noise linear kind 1 12x10>9x7 y0 00000000 85ac8691 d75aecc6 84754fcc ae17b237 5e61976c 58aa7951 86de6451 8f957b90 6c28ac5e
+noise linear kind 1 12x10>9x7 y1 00000000 96b04054 9c50ad98 7d9b2647 358b8160 76859779 5d9c4778 51dc7497 afa0806d 8e30b55d
+noise linear kind 1 12x10>9x7 y2 00000000 56940e61 7356307c 32325b7a 8b924d79 8a5c8653 229da570 daad80b2 71c2d85a 25759ece
+noise linear kind 1 12x10>9x7 y3 00000000 87b17a69 63a26ebc 7d576cbf 61789b83 57576375 b5658e73 89a0e67e 6f858247 ad819a7a
+noise linear kind 1 12x10>9x7 y4 00000000 85735d45 28d8ac99 9ebb7020 cf3dc713 26933572 a9877895 57c1af92 23651d48 731a2592
+noise linear kind 1 12x10>9x7 y5 00000000 874b69bc a295518f 504639b8 687a275d 6b4e6193 406bc773 c2a44922 414669a0 2f567ca8
+noise linear kind 1 12x10>9x7 y6 00000000 bc91365d 3a955388 2e265e95 b5813bb9 73908787 8fc5a96a 5c21d561 33648c46 6b5cb579
+noise linear kind 2 12x10>9x7 y0 00000000 8559454c d74cc7a7 843c286a ae0f7926 5e233728 583a291b 8674352b 8f534451 6c114928
+noise linear kind 2 12x10>9x7 y1 00000000 96672632 9c31695d 7d4b1223 351d1a14 763e4537 5d38192b 5146242f af6d574b 8e1a6434
+noise linear kind 2 12x10>9x7 y2 00000000 56310521 73261638 320a1217 8b502941 8a31492c 2214160e da946d98 71566028 2510171d
+noise linear kind 2 12x10>9x7 y3 00000000 875d4137 633f2b48 7d2a355d 612d3b31 571d2127 b5476452 89557c44 6f39391f ad576953
+noise linear kind 2 12x10>9x7 y4 00000000 853b3024 28211a17 9e734614 cf31a20f 26150810 a95a4f62 57413c31 230d0309 730b1041
+noise linear kind 2 12x10>9x7 y5 00000000 87273863 a25e345b 50151239 68320f26 6b20293e 401a321d c27c3719 41111b28 2f0f171e
+noise linear kind 2 12x10>9x7 y6 00000000 bc6a2745 3a21131f 2e07101b b55b2a84 73413c3c 8f6e5f3c 5c0b4c23 33131c0d 6b264b33
+format 1bppIndexed linear gives 32bppPBGRA 00000000
+pixels 1bppIndexed linear 040f09ff020905ff05130bff 000000ff000000ff000301ff
+format 2bppIndexed linear gives 32bppPBGRA 00000000
+pixels 2bppIndexed linear 000301ff0f3921ff0a2917ff 000000ff071c10ff0f3921ff
+format 4bppIndexed linear gives 32bppPBGRA 00000000
+pixels 4bppIndexed linear 31ba6cff3e6e89ff473a9eff 040f09ff2d2a64ff41d090ff
+format 8bppIndexed linear gives 32bppPBGRA 00000000
+pixels 8bppIndexed linear c644a3ff636381ff6f9abfff a9629eff405e33ff28cfdcff
+format BlackWhite linear gives 8bppGray 00000000
+pixels BlackWhite linear d47eff 000029
+format 2bppGray linear gives 8bppGray 00000000
+pixels 2bppGray linear 0effb7 007fff
+format 4bppGray linear gives 8bppGray 00000000
+pixels 4bppGray linear a7d4f3 0e99df
+format 8bppGray linear gives 8bppGray 00000000
+pixels 8bppGray linear daadd2 6ea6aa
+format 8bppAlpha linear gives 32bppBGRA 00000000
+pixels 8bppAlpha linear fefefedafefefeadfefefed2 fefefe6efefefea6ffffffaa
+format 16bppBGR555 linear gives 32bppPBGRA 00000000
+pixels 16bppBGR555 linear 7595b1ff5ab1acff6a2e2bff b87597ffe66f8bffd2795eff
+format 16bppBGR565 linear gives 32bppPBGRA 00000000
+pixels 16bppBGR565 linear 75cbd8ff5ad952ff6a1683ff b8a548ffe6b8c5ffd2502eff
+format 16bppBGRA5551 linear gives 32bppPBGRA 00000000
+pixels 16bppBGRA5551 linear 7595b1ff0000000044220dd5 00000000e66f8bff00000000
+format 16bppGray linear gives 32bppPBGRA 00000000
+pixels 16bppGray linear d7d7d7ff565656ff808080ff 4b4b4bffc4c4c4ff2f2f2fff
+format 24bppBGR linear gives 24bppBGR 00000000
+pixels 24bppBGR linear 5b9e87934b8d63373c 9b4ebbb07864092f97
+format 24bppRGB linear gives 24bppRGB 00000000
+pixels 24bppRGB linear 5b9e87934b8d63373c 9b4ebbb07864092f97
+format 32bppBGR linear gives 32bppBGR 00000000
+pixels 32bppBGR linear d67d89c887586e798e54bf88 f97a65cf67656e652f4e7ba2
+format 32bppBGRA linear gives 32bppBGRA 00000000
+pixels 32bppBGRA linear d47f91c89b416f798c5ace88 fa8671cf626f6c65303d8fa2
+format 32bppPBGRA linear gives 32bppPBGRA 00000000
+pixels 32bppPBGRA linear d67d89c887586e798e54bf88 f97a65cf67656e652f4e7ba2
+format 32bppRGB linear gives 32bppBGRA 00000000
+pixels 32bppRGB linear 897dd6ff6e5887ffbf548eff 657af9ff6e6567ff7b4e2fff
+format 32bppRGBA linear gives 32bppBGRA 00000000
+pixels 32bppRGBA linear 917fd4c86f419b79ce5a8c88 7186facf6c6f62658f3d30a2
+format 32bppPRGBA linear gives 32bppBGRA 00000000
+pixels 32bppPRGBA linear ae9ff7c8dd60d979ff9dee88 798efecff9a1bf65c15343a2
+format 32bppGrayFloat linear gives 32bppBGRA 00000000
+pixels 32bppGrayFloat linear b9b9b9ff797979ff999999ff b6b6b6ff929292ff929292ff
+format 32bppBGR101010 linear gives 32bppPBGRA 00000000
+pixels 32bppBGR101010 linear 7f1c79ffa17567ffe3a479ff 485fc0ffd96e95ff4c340aff
+format 48bppRGB linear gives 32bppPBGRA 00000000
+pixels 48bppRGB linear a56862ff67c497ff25b8f2ff 177f91ff922994ff8f7a7aff
+format 48bppBGR linear gives 32bppPBGRA 00000000
+pixels 48bppBGR linear 6268a5ff97c467fff2b825ff 917f17ff942992ff7a7a8fff
+format 64bppRGB linear gives 32bppBGRA 00000000
+pixels 64bppRGB linear 4c83c8ffd7af1fff3231a2ff 6a58abff758368ff5ad9abff
+format 64bppRGBA linear gives 32bppPBGRA 00000000
+pixels 64bppRGBA linear 262c415c997e13b50b0d2137 51417ebd49313a79171c1337
+format 64bppBGRA linear gives 32bppPBGRA 00000000
+pixels 64bppBGRA linear 412c265c137e99b5210d0b37 7e4151bd3a314979131c1737
+format 64bppPRGBA linear gives 32bppPBGRA 00000000
+pixels 64bppPRGBA linear 3e4d4c5cb5af20b531273637 6958a2bd4f343f792b1d1837
+format 64bppPBGRA linear gives 32bppPBGRA 00000000
+pixels 64bppPBGRA linear 4c4d3e5c20afb5b536273137 a25869bd3f344f79181d2b37
+format 16bppGrayFixedPoint linear gives 32bppBGRA 00000000
+pixels 16bppGrayFixedPoint linear 000000ffffffffff292929ff ffffffff000000ffffffffff
+format 16bppGrayHalf linear gives 32bppPBGRA 00000000
+pixels 16bppGrayHalf linear e6e6e6ff7e7e7effcacacaff cacacaff767676ffdfdfdfff
+format 48bppRGBFixedPoint linear gives 32bppPBGRA 00000000
+pixels 48bppRGBFixedPoint linear 00d4e2ff7e0080ff5f0000ff a4d42aff00d380ff00d5d5ff
+format 64bppRGBAHalf linear gives 32bppPBGRA 00000000
+pixels 64bppRGBAHalf linear 9ca34eb36a6c79aa1725162e 6f6cbad67748819138635c7d
+format 64bppRGBHalf linear gives 32bppPBGRA 00000000
+pixels 64bppRGBHalf linear dee671ff9fa3b5ff7dce7bff 8580deffab75bbff7dc3b6ff
+format 96bppRGBFloat linear gives 32bppBGRA 00000000
+pixels 96bppRGBFloat linear 89db3bffb26783ffaee2beff 3e8c75ffab7cb4ffeed5d5ff
+format 128bppRGBAFloat linear gives 32bppPBGRA 00000000
+pixels 128bppRGBAFloat linear 5e2235a77d7d539b70688f90 0909050d2743364a12332937
+format 128bppPRGBAFloat linear gives 32bppPBGRA 00000000
+pixels 128bppPRGBAFloat linear 712941a7968f679b897f9090 0d0d0c0d404a4a4a18352a37
+format 128bppRGBFloat linear gives 32bppPBGRA 00000000
+pixels 128bppRGBFloat linear 8e3150ffcdcc86ffc2bcfaff 8ab768ff89e1c1ff8ddde8ff
+format 32bppCMYK linear gives 32bppPBGRA 00000000
+pixels 32bppCMYK linear 28271dff50544fff3a534bff 292412ff596369ff444f63ff
+format 64bppCMYK linear gives 32bppBGRA 00000000
+pixels 64bppCMYK linear 5c4c3aff202f51ff8d8357ff 34372fff484661ff4f3358ff
+format 40bppCMYKAlpha linear gives 32bppBGRA 00000000
+pixels 40bppCMYKAlpha linear 667f990a63644fc3161a207c 34645470222130e64b561a44
+format 8bppY linear gives 8bppY 00000000
+pixels 8bppY linear daadd2 6ea6aa
+format 16bppCbCr linear gives 16bppCbCr 00000000
+pixels 16bppCbCr linear 28d83a569780 8b4bcbc4c92f
+weights cubic bytes 30>4 x0 from 3 221 57
+weights cubic bytes 30>4 x1 from 10 57 221
+weights cubic bytes 30>4 x2 from 18 221 57
+weights cubic bytes 30>4 x3 from 25 57 221
+weights cubic bytes 20>5 x0 from 1 143 143
+weights cubic bytes 20>5 x1 from 5 143 143
+weights cubic bytes 20>5 x2 from 9 143 143
+weights cubic bytes 20>5 x3 from 13 143 143
+weights cubic bytes 20>5 x4 from 17 143 143
+weights cubic bytes 20>7 x0 from 0 12 251
+weights cubic bytes 20>7 x1 from 3 48 228
+weights cubic bytes 20>7 x2 from 6 93 190
+weights cubic bytes 20>7 x3 from 9 148 137
+weights cubic bytes 20>7 x4 from 12 195 88
+weights cubic bytes 20>7 x5 from 15 231 43
+weights cubic bytes 20>7 x6 from 18 252 9
+weights cubic bytes 20>10 x0 from 0 127 143
+weights cubic bytes 20>10 x1 from 2 143 143
+weights cubic bytes 20>10 x2 from 4 143 143
+weights cubic bytes 20>10 x3 from 6 143 143
+weights cubic bytes 20>10 x4 from 8 143 143
+weights cubic bytes 20>10 x5 from 10 143 143
+weights cubic bytes 20>10 x6 from 12 143 143
+weights cubic bytes 20>10 x7 from 14 143 143
+weights cubic bytes 20>10 x8 from 16 143 143
+weights cubic bytes 20>10 x9 from 18 143 127
+weights cubic bytes 20>13 x0 from 0 198 62
+weights cubic bytes 20>13 x1 from 1 43 231
+weights cubic bytes 20>13 x2 from 3 195 88
+weights cubic bytes 20>13 x3 from 4 23 245
+weights cubic bytes 20>13 x4 from 6 170 115
+weights cubic bytes 20>13 x5 from 7 7 253
+weights cubic bytes 20>13 x6 from 9 148 137
+weights cubic bytes 20>13 x7 from 11 254 4
+weights cubic bytes 20>13 x8 from 12 121 165
+weights cubic bytes 20>13 x9 from 14 247 19
+weights cubic bytes 20>13 x10 from 15 93 190
+weights cubic bytes 20>13 x11 from 17 235 39
+weights cubic bytes 20>13 x12 from 18 67 194
+weights cubic bytes 20>19 x0 from 0 252 2
+weights cubic bytes 20>19 x1 from 1 251 12
+weights cubic bytes 20>19 x2 from 2 245 23
+weights cubic bytes 20>19 x3 from 3 238 35
+weights cubic bytes 20>19 x4 from 4 224 52
+weights cubic bytes 20>19 x5 from 5 213 67
+weights cubic bytes 20>19 x6 from 6 199 83
+weights cubic bytes 20>19 x7 from 7 180 104
+weights cubic bytes 20>19 x8 from 8 165 121
+weights cubic bytes 20>19 x9 from 9 148 137
+weights cubic bytes 20>19 x10 from 10 126 159
+weights cubic bytes 20>19 x11 from 11 110 175
+weights cubic bytes 20>19 x12 from 12 88 195
+weights cubic bytes 20>19 x13 from 13 72 208
+weights cubic bytes 20>19 x14 from 14 57 221
+weights cubic bytes 20>19 x15 from 15 39 235
+weights cubic bytes 20>19 x16 from 16 26 243
+weights cubic bytes 20>19 x17 from 17 16 249
+weights cubic bytes 20>19 x18 from 18 4 250
+weights cubic bytes 6>6 x0 from 0 255
+weights cubic bytes 6>6 x1 from 1 255
+weights cubic bytes 6>6 x2 from 2 255
+weights cubic bytes 6>6 x3 from 3 255
+weights cubic bytes 6>6 x4 from 4 255
+weights cubic bytes 6>6 x5 from 5 255
+weights cubic bytes 5>13 x0 from 0 255
+weights cubic bytes 5>13 x1 from 0 245 9
+weights cubic bytes 5>13 x2 from 0 142 126
+weights cubic bytes 5>13 x3 from 0 28 240
+weights cubic bytes 5>13 x4 from 1 228 48
+weights cubic bytes 5>13 x5 from 1 104 180
+weights cubic bytes 5>13 x6 from 1 2 254
+weights cubic bytes 5>13 x7 from 2 185 99
+weights cubic bytes 5>13 x8 from 2 52 224
+weights cubic bytes 5>13 x9 from 3 243 24
+weights cubic bytes 5>13 x10 from 3 132 137
+weights cubic bytes 5>13 x11 from 3 12 242
+weights cubic bytes 5>13 x12 from 4 255
+weights cubic bytes 4>8 x0 from 0 255
+weights cubic bytes 4>8 x1 from 0 203 57
+weights cubic bytes 4>8 x2 from 0 51 221
+weights cubic bytes 4>8 x3 from 1 221 57
+weights cubic bytes 4>8 x4 from 1 57 221
+weights cubic bytes 4>8 x5 from 2 221 51
+weights cubic bytes 4>8 x6 from 2 57 203
+weights cubic bytes 4>8 x7 from 3 255
+weights cubic bytes 100>3 x0 from 16 240 30
+weights cubic bytes 100>3 x1 from 49 148 137
+weights cubic bytes 100>3 x2 from 82 35 238
+noise cubic kind 0 16x12>5x4 y0 00000000 ff10ffbd ffc78ad4 ff569349 ff952153 ff9f5048
+noise cubic kind 0 16x12>5x4 y1 00000000 ff604c72 ff77d627 ff6a7b4d ffde802f ff7f068f
+noise cubic kind 0 16x12>5x4 y2 00000000 ff84db1a ff0fe098 ff918139 ff82c6bf ff214025
+noise cubic kind 0 16x12>5x4 y3 00000000 ffb1d3e6 ff49b169 ff726ec7 ff83e464 ffe04e4d
+noise cubic kind 1 16x12>5x4 y0 00000000 a812fbbc 82b09aca b448a149 a9892e56 909d5145
+noise cubic kind 1 16x12>5x4 y1 00000000 7c5e4a71 3498d709 db668058 94d76c1f 1e770099
+noise cubic kind 1 16x12>5x4 y2 00000000 5384e612 3000f994 be9b7328 2589baba eb244029
+noise cubic kind 1 16x12>5x4 y3 00000000 69b1d8e9 ff4aab67 b6746bc9 3c99e56a 18df7400
+noise cubic kind 2 16x12>5x4 y0 00000000 a80ca57b 825b4e66 b4337133 a95b1e39 90592d26
+noise cubic kind 2 16x12>5x4 y1 00000000 7c2d2436 341e2c02 db576d4c 947c3f11 1e0d0011
+noise cubic kind 2 16x12>5x4 y2 00000000 532b4a05 30002e1c be73551d 25131a1a eb223a26
+noise cubic kind 2 16x12>5x4 y3 00000000 69485960 ff49aa67 b6534d8f 3c233618 18140a01
+noise cubic kind 0 40x30>6x4 y0 00000000 ff70a2ae ff89c3d1 ff0e8455 ffce3246 ff8cc84e ff897c4c
+noise cubic kind 0 40x30>6x4 y1 00000000 ffb62a6b ff986c9c ff768cbe ffe05b2d ff98c435 ff8334ca
+noise cubic kind 0 40x30>6x4 y2 00000000 ff4636c2 ff7573b9 ff94f53f ff96a179 ff8a2636 ff515560
+noise cubic kind 0 40x30>6x4 y3 00000000 ff5f26c8 ffa05b6f ff33e131 ffc5b8cb ffb5b3cb ff6271c0
+noise cubic kind 1 40x30>6x4 y0 00000000 2d608da9 7ea7f4da 56267f55 3c7f2ad0 a181c440 2183a9a2
+noise cubic kind 1 40x30>6x4 y1 00000000 6fb52772 acab6f80 9d7981c9 8bdf541b 29b45d76 9e8c32c6
+noise cubic kind 1 40x30>6x4 y2 00000000 bc4d1fca 5d575fb7 c3a3ff42 dd9aa976 9c8e2a37 5039424f
+noise cubic kind 1 40x30>6x4 y3 00000000 796010ce 3293286b 7841d422 59c8dce8 94b37dbd 6f6259da
+noise cubic kind 2 40x30>6x4 y0 00000000 2d10181d 7e52796b 560d2b1c 3c1e0930 a1517b29 21111614
+noise cubic kind 2 40x30>6x4 y1 00000000 6f4e1132 ac744a57 9d4b507d 8b792d0f 291d0e12 9e571f7a
+noise cubic kind 2 40x30>6x4 y2 00000000 bc391794 5d202342 c37cc833 dd869266 9c571a22 50121418
+noise cubic kind 2 40x30>6x4 y3 00000000 792e0761 321c0815 781e630f 59464d51 9468476d 6f2a265f
+noise cubic kind 0 5x4>8x7 y0 00000000 ffd57681 ff94b7b1 ff44ffe9 ff45ffce ff5cb7d3 ff751bf2 ff2b6e7e ff00cd1d
+noise cubic kind 0 5x4>8x7 y1 00000000 ffa87653 ff819b8a ff53ccc7 ff5fdca3 ff7ea594 ff9f2aa2 ff6c6b73 ff42b64c
+noise cubic kind 0 5x4>8x7 y2 00000000 ff5a7309 ff5d6d49 ff686c8c ff8e8b5b ffbb802c ffe34e19 ffd86c62 ffc88ba0
+noise cubic kind 0 5x4>8x7 y3 00000000 ff3c6326 ff397748 ff4b826f ffab425d ffe24a2f ffe29a00 ffcb8971 ffb66ed5
+noise cubic kind 0 5x4>8x7 y4 00000000 ff3e4b55 ff35805a ff41a765 ffaa267d ffde3b5e ffcde21c ffa7a183 ff8b52e1
+noise cubic kind 0 5x4>8x7 y5 00000000 ff6e2a46 ff914456 ffad6b73 ff6390a0 ff6eba98 ffceeb63 ffcf867a ffbe2d95
+noise cubic kind 0 5x4>8x7 y6 00000000 ff8d1839 ffcc1d52 fff2437d ff36d5b3 ff28ffb9 ffd1ea8f ffea7373 ffe11963
+noise cubic kind 1 5x4>8x7 y0 00000000 63e06773 af77cec1 ff4bffeb fb4bffca c85dcbca 88791ef1 b41a8064 e300c721
+noise cubic kind 1 5x4>8x7 y1 00000000 5ab56852 8d71bca9 ca4ee7d5 bf54f4b8 a16ebca6 829e2ba6 b5617b68 e342b24e
+noise cubic kind 1 5x4>8x7 y2 00000000 475d7207 525d7353 60677792 5c859563 62b87c29 77e54a15 b3d47471 dfc98a9d
+noise cubic kind 1 5x4>8x7 y3 00000000 36336312 402b773f 514e6e5e 65c41458 6ff12b29 73e49600 9fcd8380 c1c270ca
+noise cubic kind 1 5x4>8x7 y4 00000000 2b3b4153 3d259657 5d44a162 8cb7197d 94d93362 76cde01c 85a19b8d 968754e0
+noise cubic kind 1 5x4>8x7 y5 00000000 306a253f 3a9e414f 54a37070 90549aa4 a269bc9a 87cdea69 70ca967f 61aa2fa8
+noise cubic kind 1 5x4>8x7 y6 00000000 34891831 39ed0447 4fe8477d 9015edbb a92bffb8 91d1e890 64f29175 44e40356
+noise cubic kind 2 5x4>8x7 y0 00000000 6357272d af518e85 ff4affeb fb4affc7 c8499f9f 88400f81 b4125b47 e300b21d
+noise cubic kind 2 5x4>8x7 y1 00000000 5a40241d 8d3e675e ca3db7a9 bf3fb88a a1467769 82501555 b544574a e33b9f45
+noise cubic kind 2 5x4>8x7 y2 00000000 47191f02 521d241c 60262c37 5c2f3623 6247300f 776a230a b3945150 dfaf788a
+noise cubic kind 2 5x4>8x7 y3 00000000 360b1504 400b1e0f 5118231f 654c0822 6f681312 73674400 9f7f5250 c1935599
+noise cubic kind 2 5x4>8x7 y4 00000000 2b0a0b0d 3d092414 5d183b25 8c630e45 947d1e39 765f680d 8554514a 96503284
+noise cubic kind 2 5x4>8x7 y5 00000000 3014060c 3a230f12 54352526 902f575c a2437762 876d7b37 70594138 61411140
+noise cubic kind 2 5x4>8x7 y6 00000000 341c040a 39340111 4f471627 900c8569 a91daf79 91778351 645f382d 443d0017
+noise cubic kind 0 12x10>9x7 y0 00000000 ffbe7887 ff56f3c4 ff7e2bcf ff26ad32 ff5d805a ffa97a4d ffea5b41 ff776e86 ff2ea660
+noise cubic kind 0 12x10>9x7 y1 00000000 ffb53c4f ff48cf9a ffae0936 ff7c962f ff9a7b83 ff902d80 fffc4d5a ff967d60 ff33b856
+noise cubic kind 0 12x10>9x7 y2 00000000 ff950a64 ff871455 ff13a21a ffa9378e ff56856b ffa9c08e ffa872c2 ffe3d721 ff7ca4c7
+noise cubic kind 0 12x10>9x7 y3 00000000 ffb88263 ff9e838d ff4555da ff83ae89 ff718069 ff668c6e ff88f457 ff837542 ff95a27c
+noise cubic kind 0 12x10>9x7 y4 00000000 ff69584f ff838abb ffcc7122 ff40c918 ffa31e74 ff876494 ffc2b996 ff815889 ff232ea6
+noise cubic kind 0 12x10>9x7 y5 00000000 ff595fc2 ffa14b94 ff1238ba ff9f144c ff649594 ff65be6e ffa4351b ff2983b8 ff557c8c
+noise cubic kind 0 12x10>9x7 y6 00000000 ff9c306b ff6f3cb5 ff0c9560 ff873db3 ff9ea56a ffc59868 ff0ee17f ff559f69 ff5eb47d
+noise cubic kind 1 12x10>9x7 y0 00000000 7eb4818f e953f9cb 7e7f34e2 bf0eba30 54648e70 56a67c4a 86e65f44 929b7a9b 6725ad5e
+noise cubic kind 1 12x10>9x7 y1 00000000 9db4384f 9e40c39f 89a51832 1eb29966 7a87987d 64963a7a 36ff769b c1a97a6c 962aba5a
+noise cubic kind 1 12x10>9x7 y2 00000000 52950666 79522c78 1f00736a 929b447f 99588b4e 0c94ff2a eeaa75ba 71c8ef4c 1e6699ee
+noise cubic kind 1 12x10>9x7 y3 00000000 8cb47f65 62ae6fc8 874b69cf 5288ab92 504f4f75 cb618a6e 87a4ff7e 6d7e6d3a bc87a17a
+noise cubic kind 1 12x10>9x7 y4 00000000 8b75593e 10ffffff a5c86717 e534d010 0bff00d0 b88a7594 50cfcfa5 16680b00 77132095
+noise cubic kind 1 12x10>9x7 y5 00000000 853b73d2 b99a4f8d 40132feb 599d0050 7247699e 2d27ff93 e3af3717 3b2f79d3 23658ab6
+noise cubic kind 1 12x10>9x7 y6 00000000 ca913658 299b5da7 20176faf c68538bf 6b8e9380 9bcaa969 570be469 2b707c35 705bb67a
+noise cubic kind 2 12x10>9x7 y0 00000000 7e583f47 e94be4ba 7e3e1970 bf0b8c23 54212e25 56382919 86793224 92584658 670e4625
+noise cubic kind 2 12x10>9x7 y1 00000000 9d6e2331 9e287863 89580c1b 1e14120c 7a41483b 643a162f 36371820 c1805c52 96196d35
+noise cubic kind 2 12x10>9x7 y2 00000000 522f0221 79271438 1f000e0c 92592748 9934542e 0c060c01 eea06dad 71586a22 1e0c111b
+noise cubic kind 2 12x10>9x7 y3 00000000 8c634637 62432b4d 8727386d 522c372f 50191825 cb4d6d57 87568a43 6d352f19 bc63765a
+noise cubic kind 2 12x10>9x7 y4 00000000 8b3f3022 10161212 a581430f e52ebb0e 0b0c0008 b864546a 50404133 16080100 77080e45
+noise cubic kind 2 12x10>9x7 y5 00000000 851e3b6d b96e3a67 40040b3a 5937001c 721f2f46 2d073519 e39b3114 3b0b1c30 230d1318
+noise cubic kind 2 12x10>9x7 y6 00000000 ca722a45 29190e1a 20030e16 c6672b95 6b3c3d35 9b7b6740 57044d24 2b121408 70274f35
+format 1bppIndexed cubic gives 32bppPBGRA 00000000
+pixels 1bppIndexed cubic 04110aff020a05ff05140bff 000000ff000000ff000201ff
+format 2bppIndexed cubic gives 32bppPBGRA 00000000
+pixels 2bppIndexed cubic 000000ff0f3a21ff0a2716ff 000000ff071c10ff0f3921ff
+format 4bppIndexed cubic gives 32bppPBGRA 00000000
+pixels 4bppIndexed cubic 31ca6cff407b8eff4c30a9ff 010503ff30216aff44e997ff
+format 8bppIndexed cubic gives 32bppPBGRA 00000000
+pixels 8bppIndexed cubic ca48aaff5b708cff69acc5ff af62a3ff3a5322ff20dde7ff
+format BlackWhite cubic gives 8bppGray 00000000
+pixels BlackWhite cubic ee89ff 00001c
+format 2bppGray cubic gives 8bppGray 00000000
+pixels 2bppGray cubic 00ffae 007eff
+format 4bppGray cubic gives 8bppGray 00000000
+pixels 4bppGray cubic a8dbff 04a3ea
+format 8bppGray cubic gives 8bppGray 00000000
+pixels 8bppGray cubic e5b7e1 6cb0a8
+format 8bppAlpha cubic gives 32bppBGRA 00000000
+pixels 8bppAlpha cubic fefefee5fefefeb7fefefee1 fefefe6cfefefeb0fefefea8
+format 16bppBGR555 cubic gives 32bppPBGRA 00000000
+pixels 16bppBGR555 cubic 7992b2ff57b8a7ff632919ff c06c93fffa6d89ffe3745dff
+format 16bppBGR565 cubic gives 32bppPBGRA 00000000
+pixels 16bppBGR565 cubic 79d1e0ff57ec4fff631489ff c0ae3efffabfc4ffe34027ff
+format 16bppBGRA5551 cubic gives 32bppPBGRA 00000000
+pixels 16bppBGRA5551 cubic 839bbfff000000004d260ff0 00000000fa6d89ff00000000
+format 16bppGray cubic gives 32bppPBGRA 00000000
+pixels 16bppGray cubic dfdfdfff535353ff858585ff 414141ffc3c3c3ff282828ff
+format 24bppBGR cubic gives 24bppBGR 00000000
+pixels 24bppBGR cubic 5ca68292498a573439 9f4acdb77d6800279e
+format 24bppRGB cubic gives 24bppRGB 00000000
+pixels 24bppRGB cubic 5ca68292498a573439 9f4acdb77d6800279e
+format 32bppBGR cubic gives 32bppBGR 00000000
+pixels 32bppBGR cubic dd8293d68553757d8a50d28f ff7e6ee25c6d7969284b88b4
+format 32bppBGRA cubic gives 32bppBGRA 00000000
+pixels 32bppBGRA cubic d58197d6983b767d8b55db8f fb8774e25c7474692e3e90b4
+format 32bppPBGRA cubic gives 32bppPBGRA 00000000
+pixels 32bppPBGRA cubic dd8293d68553757d8a50d28f ff7e6ee25c6d7969284b88b4
+format 32bppRGB cubic gives 32bppBGRA 00000000
+pixels 32bppRGB cubic 9382ddff755385ffd2508aff 6e7effff796d5cff884b28ff
+format 32bppRGBA cubic gives 32bppBGRA 00000000
+pixels 32bppRGBA cubic 9781d5d6763b987ddb558b8f 7487fbe274745c69903e2eb4
+format 32bppPRGBA cubic gives 32bppBGRA 00000000
+pixels 32bppPRGBA cubic b19df6d6e659d47dff99ed8f 798afee2ffa5ba69c05341b4
+format 32bppGrayFloat cubic gives 32bppBGRA 00000000
+pixels 32bppGrayFloat cubic bcbcbcff737373ff989898ff b9b9b9ff9a9a9aff949494ff
+format 32bppBGR101010 cubic gives 32bppPBGRA 00000000
+pixels 32bppBGR101010 cubic 82186dffa5735affe29d6dff 4756cbffea6e97ff4a2100ff
+format 48bppRGB cubic gives 32bppPBGRA 00000000
+pixels 48bppRGB cubic a7686cff6cd6a1ff15bafeff 0a7c98ff8a148dff8b7074ff
+format 48bppBGR cubic gives 32bppPBGRA 00000000
+pixels 48bppBGR cubic 6c68a7ffa1d66cfffeba15ff 987c0aff8d148aff74708bff
+format 64bppRGB cubic gives 32bppBGRA 00000000
+pixels 64bppRGB cubic 3687d8ffe2b313ff3422a8ff 6a5aa7ff768b5cff57efb7ff
+format 64bppRGBA cubic gives 32bppPBGRA 00000000
+pixels 64bppRGBA cubic 16294353a2830cb80b051d2f 554583c64c34357b0e1b0d25
+format 64bppBGRA cubic gives 32bppPBGRA 00000000
+pixels 64bppBGRA cubic 432916530c83a2b81d050b2f 834555c635344c7b0d1b0e25
+format 64bppPRGBA cubic gives 32bppPBGRA 00000000
+pixels 64bppPRGBA cubic 314b4c53c0b514b8331d2e2f 6b5aa8c64e35377b221a1125
+format 64bppPBGRA cubic gives 32bppPBGRA 00000000
+pixels 64bppPBGRA cubic 4c4b315314b5c0b82e1d332f a85a6bc637354e7b111a2225
+format 16bppGrayFixedPoint cubic gives 32bppBGRA 00000000
+pixels 16bppGrayFixedPoint cubic 000000ffffffffff0e0e0eff ffffffff000000ffffffffff
+format 16bppGrayHalf cubic gives 32bppPBGRA 00000000
+pixels 16bppGrayHalf cubic ebebebff797979ffc9c9c9ff cdcdcdff686868ffdededeff
+format 48bppRGBFixedPoint cubic gives 32bppPBGRA 00000000
+pixels 48bppRGBFixedPoint cubic 00dfe9ff6a0075ff5d0000ff a8ee1fff00ef94ff00f0f0ff
+format 64bppRGBAHalf cubic gives 32bppPBGRA 00000000
+pixels 64bppRGBAHalf cubic a9b354c371747db414241028 6e72c4e0845090a0396d6386
+format 64bppRGBHalf cubic gives 32bppPBGRA 00000000
+pixels 64bppRGBHalf cubic ddee6fff9da8b2ff7dda74ff 7a81e4ffa675beff6fccb6ff
+format 96bppRGBFloat cubic gives 32bppBGRA 00000000
+pixels 96bppRGBFloat cubic 85e031ffb5677fffaae8b9ff 2d8a7cffa679b9fff0dad4ff
+format 128bppRGBAFloat cubic gives 32bppPBGRA 00000000
+pixels 128bppRGBAFloat cubic 591530a57b7e4f98756e9797 00000004234136490f27212b
+format 128bppPRGBAFloat cubic gives 32bppPBGRA 00000000
+pixels 128bppPRGBAFloat cubic 6c1a3ba5958f64988f869797 040404043e494a491629222b
+format 128bppRGBFloat cubic gives 32bppPBGRA 00000000
+pixels 128bppRGBFloat cubic 891f4affced183ffc1bcfdff 7eb365ff80ddc0ff90daecff
+format 32bppCMYK cubic gives 32bppPBGRA 00000000
+pixels 32bppCMYK cubic 1f1f15ff4d534cff33514aff 1d1b0fff525f6fff37485eff
+format 64bppCMYK cubic gives 32bppBGRA 00000000
+pixels 64bppCMYK cubic 634d37ff1d2e52ff938a55ff 2f332fff464366ff52305bff
+format 40bppCMYKAlpha cubic gives 32bppBGRA 00000000
+pixels 40bppCMYKAlpha cubic 6d6d91075f6148c9060c0c79 3467576f1d1c31f0455c1237
+format 8bppY cubic gives 8bppY 00000000
+pixels 8bppY cubic e5b7e1 6cb0a8
+format 16bppCbCr cubic gives 16bppCbCr 00000000
+pixels 16bppCbCr cubic 28e032539f85 8d41dbc3d427
+weights fant bytes 30>4 x0 from 0 34 34 34 34 34 34 34 17
+weights fant bytes 30>4 x1 from 7 9 43 34 34 34 34 34 34
+weights fant bytes 30>4 x2 from 15 34 34 34 34 34 34 34 17
+weights fant bytes 30>4 x3 from 22 9 43 34 34 34 34 34 34
+weights fant float 30>4 x0 from 0 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333 0.0667
+weights fant float 30>4 x1 from 7 0.0333 0.1667 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333
+weights fant float 30>4 x2 from 15 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333 0.0667
+weights fant float 30>4 x3 from 22 0.0333 0.1667 0.1333 0.1333 0.1333 0.1333 0.1333 0.1333
+weights fant bytes 20>5 x0 from 0 64 64 64 64
+weights fant bytes 20>5 x1 from 4 64 64 64 64
+weights fant bytes 20>5 x2 from 8 64 64 64 64
+weights fant bytes 20>5 x3 from 12 64 64 64 64
+weights fant bytes 20>5 x4 from 16 64 64 64 64
+weights fant float 20>5 x0 from 0 0.2500 0.2500 0.2500 0.2500
+weights fant float 20>5 x1 from 4 0.2500 0.2500 0.2500 0.2500
+weights fant float 20>5 x2 from 8 0.2500 0.2500 0.2500 0.2500
+weights fant float 20>5 x3 from 12 0.2500 0.2500 0.2500 0.2500
+weights fant float 20>5 x4 from 16 0.2500 0.2500 0.2500 0.2500
+weights fant bytes 20>7 x0 from 0 89 89 77
+weights fant bytes 20>7 x1 from 2 2 100 89 64
+weights fant bytes 20>7 x2 from 5 7 107 89 51
+weights fant bytes 20>7 x3 from 8 16 111 89 38
+weights fant bytes 20>7 x4 from 11 29 111 89 26
+weights fant bytes 20>7 x5 from 14 46 107 89 13
+weights fant bytes 20>7 x6 from 17 66 100 89
+weights fant float 20>7 x0 from 0 0.3500 0.3500 0.3000
+weights fant float 20>7 x1 from 2 0.0071 0.3929 0.3500 0.2500
+weights fant float 20>7 x2 from 5 0.0286 0.4214 0.3500 0.2000
+weights fant float 20>7 x3 from 8 0.0643 0.4357 0.3500 0.1500
+weights fant float 20>7 x4 from 11 0.1143 0.4357 0.3500 0.1000
+weights fant float 20>7 x5 from 14 0.1786 0.4214 0.3500 0.0500
+weights fant float 20>7 x6 from 17 0.2571 0.3929 0.3500
+weights fant bytes 20>10 x0 from 0 128 128
+weights fant bytes 20>10 x1 from 2 128 128
+weights fant bytes 20>10 x2 from 4 128 128
+weights fant bytes 20>10 x3 from 6 128 128
+weights fant bytes 20>10 x4 from 8 128 128
+weights fant bytes 20>10 x5 from 10 128 128
+weights fant bytes 20>10 x6 from 12 128 128
+weights fant bytes 20>10 x7 from 14 128 128
+weights fant bytes 20>10 x8 from 16 128 128
+weights fant bytes 20>10 x9 from 18 128 128
+weights fant float 20>10 x0 from 0 0.5000 0.5000
+weights fant float 20>10 x1 from 2 0.5000 0.5000
+weights fant float 20>10 x2 from 4 0.5000 0.5000
+weights fant float 20>10 x3 from 6 0.5000 0.5000
+weights fant float 20>10 x4 from 8 0.5000 0.5000
+weights fant float 20>10 x5 from 10 0.5000 0.5000
+weights fant float 20>10 x6 from 12 0.5000 0.5000
+weights fant float 20>10 x7 from 14 0.5000 0.5000
+weights fant float 20>10 x8 from 16 0.5000 0.5000
+weights fant float 20>10 x9 from 18 0.5000 0.5000
+weights fant bytes 20>13 x0 from 0 166 89
+weights fant bytes 20>13 x1 from 1 35 207 13
+weights fant bytes 20>13 x2 from 3 141 114
+weights fant bytes 20>13 x3 from 4 25 205 26
+weights fant bytes 20>13 x4 from 6 119 136
+weights fant bytes 20>13 x5 from 7 16 201 38
+weights fant bytes 20>13 x6 from 9 98 157
+weights fant bytes 20>13 x7 from 10 9 195 51
+weights fant bytes 20>13 x8 from 12 79 176
+weights fant bytes 20>13 x9 from 13 4 187 64
+weights fant bytes 20>13 x10 from 15 63 192
+weights fant bytes 20>13 x11 from 16 1 178 77
+weights fant bytes 20>13 x12 from 18 48 207
+weights fant float 20>13 x0 from 0 0.6500 0.3500
+weights fant float 20>13 x1 from 1 0.1385 0.8115 0.0500
+weights fant float 20>13 x2 from 3 0.5538 0.4462
+weights fant float 20>13 x3 from 4 0.0962 0.8038 0.1000
+weights fant float 20>13 x4 from 6 0.4654 0.5346
+weights fant float 20>13 x5 from 7 0.0615 0.7885 0.1500
+weights fant float 20>13 x6 from 9 0.3846 0.6154
+weights fant float 20>13 x7 from 10 0.0346 0.7654 0.2000
+weights fant float 20>13 x8 from 12 0.3115 0.6885
+weights fant float 20>13 x9 from 13 0.0154 0.7346 0.2500
+weights fant float 20>13 x10 from 15 0.2462 0.7538
+weights fant float 20>13 x11 from 16 0.0038 0.6962 0.3000
+weights fant float 20>13 x12 from 18 0.1885 0.8115
+weights fant bytes 20>19 x0 from 0 242 13
+weights fant bytes 20>19 x1 from 1 217 38
+weights fant bytes 20>19 x2 from 2 194 61
+weights fant bytes 20>19 x3 from 3 172 83
+weights fant bytes 20>19 x4 from 4 151 104
+weights fant bytes 20>19 x5 from 5 132 123
+weights fant bytes 20>19 x6 from 6 113 142
+weights fant bytes 20>19 x7 from 7 97 158
+weights fant bytes 20>19 x8 from 8 81 174
+weights fant bytes 20>19 x9 from 9 67 188
+weights fant bytes 20>19 x10 from 10 54 201
+weights fant bytes 20>19 x11 from 11 43 212
+weights fant bytes 20>19 x12 from 12 33 222
+weights fant bytes 20>19 x13 from 13 24 231
+weights fant bytes 20>19 x14 from 14 17 238
+weights fant bytes 20>19 x15 from 15 11 244
+weights fant bytes 20>19 x16 from 16 6 249
+weights fant bytes 20>19 x17 from 17 3 252
+weights fant bytes 20>19 x18 from 18 1 254
+weights fant float 20>19 x0 from 0 0.9500 0.0500
+weights fant float 20>19 x1 from 1 0.8526 0.1474
+weights fant float 20>19 x2 from 2 0.7605 0.2395
+weights fant float 20>19 x3 from 3 0.6737 0.3263
+weights fant float 20>19 x4 from 4 0.5921 0.4079
+weights fant float 20>19 x5 from 5 0.5158 0.4842
+weights fant float 20>19 x6 from 6 0.4447 0.5553
+weights fant float 20>19 x7 from 7 0.3789 0.6211
+weights fant float 20>19 x8 from 8 0.3184 0.6816
+weights fant float 20>19 x9 from 9 0.2632 0.7368
+weights fant float 20>19 x10 from 10 0.2132 0.7868
+weights fant float 20>19 x11 from 11 0.1684 0.8316
+weights fant float 20>19 x12 from 12 0.1289 0.8711
+weights fant float 20>19 x13 from 13 0.0947 0.9053
+weights fant float 20>19 x14 from 14 0.0658 0.9342
+weights fant float 20>19 x15 from 15 0.0421 0.9579
+weights fant float 20>19 x16 from 16 0.0237 0.9763
+weights fant float 20>19 x17 from 17 0.0105 0.9895
+weights fant float 20>19 x18 from 18 0.0026 0.9974
+weights fant bytes 6>6 x0 from 0 255
+weights fant bytes 6>6 x1 from 1 255
+weights fant bytes 6>6 x2 from 2 255
+weights fant bytes 6>6 x3 from 3 255
+weights fant bytes 6>6 x4 from 4 255
+weights fant bytes 6>6 x5 from 5 255
+weights fant float 6>6 x0 from 0 1.0000
+weights fant float 6>6 x1 from 1 1.0000
+weights fant float 6>6 x2 from 2 1.0000
+weights fant float 6>6 x3 from 3 1.0000
+weights fant float 6>6 x4 from 4 1.0000
+weights fant float 6>6 x5 from 5 1.0000
+weights fant bytes 5>13 x0 from 0 255
+weights fant bytes 5>13 x1 from 0 157 98
+weights fant bytes 5>13 x2 from 0 35 220
+weights fant bytes 5>13 x3 from 1 216 39
+weights fant bytes 5>13 x4 from 1 118 137
+weights fant bytes 5>13 x5 from 1 4 251
+weights fant bytes 5>13 x6 from 2 177 78
+weights fant bytes 5>13 x7 from 2 63 192
+weights fant bytes 5>13 x8 from 3 235 20
+weights fant bytes 5>13 x9 from 3 137 118
+weights fant bytes 5>13 x10 from 3 16 239
+weights fant bytes 5>13 x11 from 4 255
+weights fant bytes 5>13 x12 from 4 255
+weights fant float 5>13 x0 from 0 1.0000
+weights fant float 5>13 x1 from 0 0.6154 0.3846
+weights fant float 5>13 x2 from 0 0.1385 0.8615
+weights fant float 5>13 x3 from 1 0.8462 0.1538
+weights fant float 5>13 x4 from 1 0.4615 0.5385
+weights fant float 5>13 x5 from 1 0.0154 0.9846
+weights fant float 5>13 x6 from 2 0.6923 0.3077
+weights fant float 5>13 x7 from 2 0.2462 0.7538
+weights fant float 5>13 x8 from 3 0.9231 0.0769
+weights fant float 5>13 x9 from 3 0.5385 0.4615
+weights fant float 5>13 x10 from 3 0.0615 0.9385
+weights fant float 5>13 x11 from 4 1.0000
+weights fant float 5>13 x12 from 4 1.0000
+weights fant bytes 4>8 x0 from 0 255
+weights fant bytes 4>8 x1 from 0 128 128
+weights fant bytes 4>8 x2 from 1 255
+weights fant bytes 4>8 x3 from 1 128 128
+weights fant bytes 4>8 x4 from 2 255
+weights fant bytes 4>8 x5 from 2 128 128
+weights fant bytes 4>8 x6 from 3 255
+weights fant bytes 4>8 x7 from 3 255
+weights fant float 4>8 x0 from 0 1.0000
+weights fant float 4>8 x1 from 0 0.5000 0.5000
+weights fant float 4>8 x2 from 1 1.0000
+weights fant float 4>8 x3 from 1 0.5000 0.5000
+weights fant float 4>8 x4 from 2 1.0000
+weights fant float 4>8 x5 from 2 0.5000 0.5000
+weights fant float 4>8 x6 from 3 1.0000
+weights fant float 4>8 x7 from 3 1.0000
+weights fant bytes 100>3 x0 from 0 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 3
+weights fant bytes 100>3 x1 from 33 3 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 5
+weights fant bytes 100>3 x2 from 66 1 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+weights fant float 100>3 x0 from 0 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0100
+weights fant float 100>3 x1 from 33 0.0133 0.0367 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0200
+weights fant float 100>3 x2 from 66 0.0033 0.0367 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300 0.0300
+noise fant kind 0 16x12>5x4 y0 00000000 ffa2a082 ff766171 ff787c4f ff6f757a ffa67e6c
+noise fant kind 0 16x12>5x4 y1 00000000 ff91767f ff5a8486 ff7b7c6e ff989f5c ff6c65a5
+noise fant kind 0 16x12>5x4 y2 00000000 ff986f90 ff60657b ff568264 ff8c938b ff764970
+noise fant kind 0 16x12>5x4 y3 00000000 ff9d779d ff658784 ff81819c ff857982 ff5e7291
+noise fant kind 1 16x12>5x4 y0 00000000 918ebc98 7b5d7878 89787c5b 6b74668c 63a78b71
+noise fant kind 1 16x12>5x4 y1 00000000 5c986c82 7a4f7796 868e9264 85959548 516e67b3
+noise fant kind 1 16x12>5x4 y2 00000000 969c6e90 7455558a 685f8950 668c8787 7b724a5d
+noise fant kind 1 16x12>5x4 y3 00000000 8b9a7ab3 ad65897b 8c838aa0 828d647b 69486f8a
+noise fant kind 2 16x12>5x4 y0 00000000 91516a57 7b2c3939 89404331 6b312b3a 6341362b
+noise fant kind 2 16x12>5x4 y1 00000000 5c36262e 7a253947 864a4d34 854d4d26 51222138
+noise fant kind 2 16x12>5x4 y2 00000000 965b4055 7426263f 68273821 66373535 7b36232d
+noise fant kind 2 16x12>5x4 y3 00000000 8b544362 ad445d54 8c484b57 8247333f 691d2e39
+noise fant kind 0 40x30>6x4 y0 00000000 ff7a8684 ff8a677c ff797a7f ff888982 ff788475 ff7c8b69
+noise fant kind 0 40x30>6x4 y1 00000000 ff866f68 ff8a767f ff869380 ff778273 ffa28481 ff868181
+noise fant kind 0 40x30>6x4 y2 00000000 ff808e7a ff927b87 ff827f81 ff867586 ff788a87 ff858482
+noise fant kind 0 40x30>6x4 y3 00000000 ff77737d ff808880 ff69867c ff976d7f ff8d917a ff7d7087
+noise fant kind 1 40x30>6x4 y0 00000000 82738383 7b975f80 7b747e82 8c818388 637e8073 7180825e
+noise fant kind 1 40x30>6x4 y1 00000000 6d85696d 7986767e 82898f85 757c827a 74a97888 7a817f7b
+noise fant kind 1 40x30>6x4 y2 00000000 7f86847e 75928789 6f808585 888a748c 84708589 7e777981
+noise fant kind 1 40x30>6x4 y3 00000000 82776f81 777e8d7e 856d8b76 869d6a7b 818c8674 807f778b
+noise fant kind 2 40x30>6x4 y0 00000000 823b4343 7b482e3d 7b383c3f 8c46484a 6330322d 71383a29
+noise fant kind 2 40x30>6x4 y1 00000000 6d392d2f 7940373b 82464944 75393c38 744d363d 7a3d3c3b
+noise fant kind 2 40x30>6x4 y2 00000000 7f42413e 75433d3f 6f373a39 88493e4b 843a4446 7e3a3c40
+noise fant kind 2 40x30>6x4 y3 00000000 823d3942 773b413a 8539493d 86533841 8147443b 803f3b46
+noise fant kind 0 5x4>8x7 y0 00000000 ffc67e81 ff67dfcc ff4dfad9 ff54f6be ff6c73d3 ff6d30cb ff0daf43 ff01bf31
+noise fant kind 0 5x4>8x7 y1 00000000 ff7a7634 ff648f8b ff6a9b95 ff8dab67 ffb06d5c ffc04e5a ff948f79 ff8f987d
+noise fant kind 0 5x4>8x7 y2 00000000 ff526e19 ff5d706a ff747173 ffaf7546 ffd16e27 ffe26d27 ffcb7d9a ffc880a9
+noise fant kind 0 5x4>8x7 y3 00000000 ff40584b ff3e9363 ff63806b ffcf1970 ffd1853c ffc9c230 ff9d6fbf ff9864d1
+noise fant kind 0 5x4>8x7 y4 00000000 ff54454f ff667f64 ff787e73 ff9e4b8c ffbda65a ffcbd149 ffa95ead ffa450ba
+noise fant kind 0 5x4>8x7 y5 00000000 ff8c2140 ffd33e6b ffb37188 ff1aedba ff8be999 ffd9cd80 ffd93d73 ffd92b71
+noise fant kind 0 5x4>8x7 y6 00000000 ff8f1f3f ffd93b6b ffb6718a ff13f5bc ff88ed9c ffdacd83 ffdc3c70 ffdc296d
+noise fant kind 1 5x4>8x7 y0 00000000 6bc57e80 db58ecd6 f44df9d9 e053f5bc aa678ecd 92653bc0 d509b43d de01be31
+noise fant kind 1 5x4>8x7 y1 00000000 5384773d 805db1a9 8b5fbcac 8479c383 81a6766a 8aba5360 d191927a da8d987b
+noise fant kind 1 5x4>8x7 y2 00000000 44527016 545e706d 5b787072 62b0684b 71d46726 85e06d2f c7cb809d cfcb81a6
+noise fant kind 1 5x4>8x7 y3 00000000 32425647 523e9863 6873706b 8ed21072 80d37941 7cc7bd35 9e9e6dc0 a29a66ce
+noise fant kind 1 5x4>8x7 y4 00000000 3153434e 4e658965 687a7878 9a9b4d8e 89b8a062 7ec8d04e 839f63b8 849a54c5
+noise fant kind 1 5x4>8x7 y5 00000000 3688213d 48d83f6d 648e8c93 a315f0bb 9782ea9d 86d7d581 57d54c75 51d62f71
+noise fant kind 1 5x4>8x7 y6 00000000 368d213d 48df3c6d 63909095 a40ff7bd 987fec9f 86d8d785 54da4870 4edb2a6b
+noise fant kind 2 5x4>8x7 y0 00000000 6b533436 db4bcbb8 f449efd0 e049d8a6 aa445e89 9239216d d5079732 de00a62a
+noise fant kind 2 5x4>8x7 y1 00000000 532a2614 802e5855 8b33675e 843f6544 81543c35 8a642c34 d1767864 da78816a
+noise fant kind 2 5x4>8x7 y2 00000000 44151d06 541e2524 5b2a2729 6244281c 715d2e11 85743919 c79e637b cfa46887
+noise fant kind 2 5x4>8x7 y3 00000000 320d110d 52133120 682e2e2c 8e750940 806a3d21 7c615c1a 9e624477 a2624183
+noise fant kind 2 5x4>8x7 y4 00000000 31100c0e 4e1e2a1f 68313131 9a5d2f55 89635534 7e636727 8352335f 84502c66
+noise fant kind 2 5x4>8x7 y5 00000000 361d060d 483c121f 64373739 a30e9977 974d8a5c 86716f43 57491928 51440e24
+noise fant kind 2 5x4>8x7 y6 00000000 361e060d 483e111f 6337383a a40a9e79 984c8c5e 86727045 54481725 4e430c21
+noise fant kind 0 12x10>9x7 y0 00000000 ffb58088 ff6ad7bb ff7f2bb2 ff469a46 ff719170 ffb56e50 ffdb6b64 ff626078 ff2bb160
+noise fant kind 0 12x10>9x7 y1 00000000 ffa35850 ff3da8b0 ffaa172e ff758a3a ff9f6d6a ff8c3883 ffec5856 ff9e774a ff3bba63
+noise fant kind 0 12x10>9x7 y2 00000000 ffa0145a ff683a69 ff309831 ff8a597d ff6a8479 ffa9b780 ffb194a3 ffc8bc2b ff80a5c5
+noise fant kind 0 12x10>9x7 y3 00000000 ffbb9572 ff807a99 ff484fd4 ff7f997e ff929272 ff55888a ff87d24f ff888359 ff859c7d
+noise fant kind 0 12x10>9x7 y4 00000000 ff5c606e ffaa8ca7 ffab6c31 ff63a12b ff90367d ff867d93 ffaf8d7e ff817fb4 ff23319b
+noise fant kind 0 12x10>9x7 y5 00000000 ff794ead ffa44b8c ff1d41b2 ff783569 ff806b6b ff729e68 ff71733e ff606a85 ff57879b
+noise fant kind 0 12x10>9x7 y6 00000000 ff97377e ff5a3f98 ff139861 ff82569e ffb7a28a ffbba367 ff1fd886 ff599d62 ff5cb77e
+noise fant kind 1 12x10>9x7 y0 00000000 8fa58c95 cd61dfc2 767b38c8 9f23ae41 6774a37b 57b2724f 8dd37168 817a668c 7a23ba5e
+noise fant kind 1 12x10>9x7 y1 00000000 98a15550 a635a5b6 85ac182e 317c8c5d 7c987964 5a8d3b82 59e28083 9aa8755e 8533bd61
+noise fant kind 1 12x10>9x7 y2 00000000 5d9f1b5f 804f3d89 39507d7d 8c835c74 665c8261 39a5a54c d7b096a7 56a6c355 378ba6be
+noise fant kind 1 12x10>9x7 y3 00000000 84b79275 687f6ec6 7a4f5ecc 667a937d 527f797c c3518589 729cdb6f 6e848455 c27a9b76
+noise fant kind 1 12x10>9x7 y4 00000000 7d6c6355 3ecd8fa4 9ab96d1c b545be19 2b8e4782 ae887f94 5fc18878 205f3f77 731a2794
+noise fant kind 1 12x10>9x7 y5 00000000 815e60b5 aaa6527f 58253fc7 72662c72 6760547e 3466cd7f b38b6327 49685e88 315d96b6
+noise fant kind 1 12x10>9x7 y6 00000000 b98f395f 2b94587c 22167096 b38342b7 73b39b98 a3c1ac67 4b1ed970 3f659148 735ab879
+noise fant kind 2 12x10>9x7 y0 00000000 8f5c4f54 cd4eb49c 7638195d 9f156d28 672f4132 573d271b 8d753f3a 813e3347 7a10592d
+noise fant kind 2 12x10>9x7 y1 00000000 98603330 a6236b77 85590c18 31181a12 7c4a3a30 5a31152d 594f2c2d 9a654639 851a6232
+noise fant kind 2 12x10>9x7 y2 00000000 5d390a23 80271e45 39121c1b 8c48333f 66243326 39242510 d7957f8c 5638421c 371d2328
+noise fant kind 2 12x10>9x7 y3 00000000 845e4c3c 68332d50 7a252c61 66313b31 52282727 c33d6569 72456132 6e383825 c25c765a
+noise fant kind 2 12x10>9x7 y4 00000000 7d34302a 3e312227 9a6f4211 b5308711 2b170c15 ae5d5764 5f47332c 200b070e 730b1142
+noise fant kind 2 12x10>9x7 y5 00000000 8130305c aa6e3654 580c1645 722d1433 67262133 34142a19 b361461c 491d1a27 31121c22
+noise fant kind 2 12x10>9x7 y6 00000000 b9672945 2b180e15 22030e14 b35c2e81 73514545 a37c6e42 4b083f21 3f182311 73285237
+format 1bppIndexed fant gives 32bppPBGRA 00000000
+pixels 1bppIndexed fant 030a06ff020704ff030a06ff 020604ff030a06ff020704ff
+format 2bppIndexed fant gives 32bppPBGRA 00000000
+pixels 2bppIndexed fant 05150cff0a2717ff0b2c19ff 05150cff06160dff0a2515ff
+format 4bppIndexed fant gives 32bppPBGRA 00000000
+pixels 4bppIndexed fant 2a745cff32716fff368476ff 1b683cff263d53ff296f5bff
+format 8bppIndexed fant gives 32bppPBGRA 00000000
+pixels 8bppIndexed fant 9f5665ff6a858cff816ea9ff 866690ff787168ff8193aeff
+format BlackWhite fant gives 8bppGray 00000000
+pixels BlackWhite fant 805c8a 558763
+format 2bppGray fant gives 8bppGray 00000000
+pixels 2bppGray fant 5cb0c3 5c64a4
+format 4bppGray fant gives 8bppGray 00000000
+pixels 4bppGray fant 8eabb6 5d808c
+format 8bppGray fant gives 8bppGray 00000000
+pixels 8bppGray fant 888d96 68747b
+format 8bppAlpha fant gives 32bppBGRA 00000000
+pixels 8bppAlpha fant ffffff88fefefe8dfefefe96 fefefe68fefefe74fefefe7b
+format 16bppBGR555 fant gives 32bppPBGRA 00000000
+pixels 16bppBGR555 fant 5ab6bfff6890beff8a8361ff 8e9496ffae8384ff987972ff
+format 16bppBGR565 fant gives 32bppPBGRA 00000000
+pixels 16bppBGR565 fant 5aa594ff68989eff8a876eff 8e697bffaea38dff98a270ff
+format 16bppBGRA5551 fant gives 32bppPBGRA 00000000
+pixels 16bppBGRA5551 fant 26463c6a264e6b8038491c7c 2b34406066484798341f3c71
+format 16bppGray fant gives 32bppGrayFloat 00000000
+pixels 16bppGray fant 0d15b33ea5d9ea3e2ce2543e e1179f3ebad8b23ea526893e
+format 24bppBGR fant gives 24bppBGR 00000000
+pixels 24bppBGR fant 867ba3926c99816c54 977d73868d67736b65
+format 24bppRGB fant gives 24bppRGB 00000000
+pixels 24bppRGB fant 867ba3926c99816c54 977d73868d67736b65
+format 32bppBGR fant gives 32bppBGR 00000000
+pixels 32bppBGR fant 97a18c988b6881806d707083 947362908e71626783726057
+format 32bppBGRA fant gives 32bppBGRA 00000000
+pixels 32bppBGRA fant 8bb69d987b717f805f767a83 8d7f689097656f67755d7557
+format 32bppPBGRA fant gives 32bppPBGRA 00000000
+pixels 32bppPBGRA fant 97a18c988b6881806d707083 947362908e71626783726057
+format 32bppRGB fant gives 32bppBGRA 00000000
+pixels 32bppRGB fant 8ca197ff81688bff70706dff 627394ff62718eff607283ff
+format 32bppRGBA fant gives 32bppBGRA 00000000
+pixels 32bppRGBA fant 9db68b987f717b807a765f83 687f8d906f659767755d7557
+format 32bppPRGBA fant gives 32bppBGRA 00000000
+pixels 32bppPRGBA fant d1e2a498bb9fa980b6af9b83 8fabb690aa88d467ac92bb57
+format 32bppGrayFloat fant gives 32bppGrayFloat 00000000
+pixels 32bppGrayFloat fant 2b37213fa4ead13e091ae13e ebe8e73e38eae23edde2e43e
+format 32bppBGR101010 fant gives 32bppPBGRA 00000000
+pixels 32bppBGR101010 fant 986496ff8f6b69ff8a8d69ff 9d91a2ffa4577eff8e7d4fff
+format 48bppRGB fant gives 32bppPBGRA 00000000
+pixels 48bppRGB fant c08e5fff597d71ff62b788ff 706a61ffa05c84ff95a07fff
+format 48bppBGR fant gives 32bppPBGRA 00000000
+pixels 48bppBGR fant 5f8ec0ff717d59ff88b762ff 616a70ff845ca0ff7fa095ff
+format 64bppRGB fant gives 32bppBGRA 00000000
+pixels 64bppRGB fant 8e7682ffa18d45ff80736dff 564f9dff897479ff7c9376ff
+format 64bppRGBA fant gives 128bppPRGBAFloat 00000000
+pixels 64bppRGBA fant 1d581e3e0cc2f13d574aa03e359f143f7cdd1b3d67e4263e62ad673e8681093faacb773da8ac1e3e2687323e2e04c23e 29d4433eecfb843d4454a43d02f30b3f8efd4b3e370cb03dc4b4263e7918f13ef868a83da267973dd06fa43ded18a53e
+format 64bppBGRA fant gives 128bppPRGBAFloat 00000000
+pixels 64bppBGRA fant 574aa03e0cc2f13d1d581e3e359f143f62ad673e67e4263e7cdd1b3d8681093f2687323ea8ac1e3eaacb773d2e04c23e 4454a43decfb843d29d4433e02f30b3fc4b4263e370cb03d8efd4b3e7918f13ed06fa43da267973df868a83ded18a53e
+format 64bppPRGBA fant gives 128bppPRGBAFloat 00000000
+pixels 64bppPRGBA fant 6f85753ee6d76e3edee1c43e359f143f40780a3ee235b13e86a6bb3e8681093f6289403e00b3a23e58e6983e2e04c23e 9860bd3efde6513eb26d583e02f30b3f1a24963e15ce363e915e973e7918f13e1028513e6a8b3b3efc38483eed18a53e
+format 64bppPBGRA fant gives 128bppPRGBAFloat 00000000
+pixels 64bppPBGRA fant dee1c43ee6d76e3e6f85753e359f143f86a6bb3ee235b13e40780a3e8681093f58e6983e00b3a23e6289403e2e04c23e b26d583efde6513e9860bd3e02f30b3f915e973e15ce363e1a24963e7918f13efc38483e6a8b3b3e1028513eed18a53e
+format 16bppGrayFixedPoint fant gives 32bppBGRA 00000000
+pixels 16bppGrayFixedPoint fant 959595ff808080ff818181ff 8a8a8aff555555ff8e8e8eff
+format 16bppGrayHalf fant gives 128bppPRGBAFloat 00000000
+pixels 16bppGrayHalf fant 56a72c3f56a72c3f56a72c3f0000803fc8a1ed3ec8a1ed3ec8a1ed3e0000803f3a1f2a3f3a1f2a3f3a1f2a3f0000803f ab82d53eab82d53eab82d53e0000803f3af4af3e3af4af3e3af4af3e0000803fab09233fab09233fab09233f0000803f
+format 48bppRGBFixedPoint fant gives 128bppPRGBAFloat 00000000
+pixels 48bppRGBFixedPoint fant ab20793f56095fbfd6f8a7bf0000803f3a32aa3f384ef43e01f2b93e0000803fc7b1d4be745370bfcfa604400000803f acb68cbeab19263fab5c4ebf0000803fb90aa13f8ff1603fc89da7be0000803f0006babe8cabd2bde1ec24bf0000803f
+format 64bppRGBAHalf fant gives 128bppPRGBAFloat 00000000
+pixels 64bppRGBAHalf fant 5a4c7f3e1d55a73e221a923e0030dc3ebe20763e7863973e5707623eab0f103f0c08cd3de883163efa2ec93d56617d3e 2c237c3e80a7da3d4b24493e563dfa3e504a8a3e150e0b3efd333a3ee444bd3ec425db3d4ad4173e66e8093e39eaa43e
+format 64bppRGBHalf fant gives 128bppPRGBAFloat 00000000
+pixels 64bppRGBHalf fant abe8033f56ac253f56bf2a3f0000803fe402d13e90590d3f0102da3e0000803f8f65d53e566c153f002ca83e0000803f 56b70c3f5645983eacd4a83e0000803fc8c6153f0028d63e002cce3e0000803f3a38ab3e01fcab3ec8c9213f0000803f
+format 96bppRGBFloat fant gives 32bppBGRA 00000000
+pixels 96bppRGBFloat fant b5d08dffbeaa99ffcaa2ceff 98a484ff83ae8cffb5b6caff
+format 128bppRGBAFloat fant gives 128bppPRGBAFloat 00000000
+pixels 128bppRGBAFloat fant c51a703ea9b7673eda9d803e4b430a3f6e23283eb0a1713e27fd363ea5bec93ebcde3a3e11d98c3e33115c3eb3ebdc3e 70fa263e35d07f3ea7b1253e80ecba3e5dfd0d3e2082633e18d2183e7f59be3e1f532b3e8ac9803ed14d343e24a7ac3e
+format 128bppPRGBAFloat fant gives 128bppPRGBAFloat 00000000
+pixels 128bppPRGBAFloat fant 6b55ef3e40d2ee3ee0de073f4b430a3f40abcf3e36e8153f6b87ff3ea5bec93eeb7dee3e083f1c3f41b0f03eb3ebdc3e 968ec43e8b63183f4051da3e80ecba3ef21dc93e92a60e3f9c1ec83e7f59be3ec814133fbaa7033f40e9153f24a7ac3e
+format 128bppRGBFloat fant gives 128bppPRGBAFloat 00000000
+pixels 128bppRGBFloat fant 6b55ef3e40d2ee3ee0de073f0000803f40abcf3e36e8153f6b87ff3e0000803feb7dee3e083f1c3f41b0f03e0000803f 968ec43e8b63183f4051da3e0000803ff21dc93e92a60e3f9c1ec83e0000803fc814133fbaa7033f40e9153f0000803f
+format 32bppCMYK fant gives 32bppPBGRA 00000000
+pixels 32bppCMYK fant 3c3a36ff454f41ff4c5156ff 48473cff5b5557ff5f5c62ff
+format 64bppCMYK fant gives 32bppBGRA 00000000
+pixels 64bppCMYK fant 3c3f44ff384660ff586263ff 55523fff444d65ff4f4f6dff
+format 40bppCMYKAlpha fant gives 32bppBGRA 00000000
+pixels 40bppCMYKAlpha fant 39394250606b60913c3c5658 4a58587136323a8857575760
+format 8bppY fant gives 8bppY 00000000
+pixels 8bppY fant 888d96 68747b
+format 16bppCbCr fant gives 16bppCbCr 00000000
+pixels 16bppCbCr fant 6e94729e7c6f a87b878e7472
+weights high bytes 30>4 x0 from 0 42 28 32 34 33 30 25 19 13 7 2
+weights high bytes 30>4 x1 from 4 2 7 13 19 25 30 33 34 32 28 22 16 10 4 1
+weights high bytes 30>4 x2 from 11 1 4 10 16 22 28 32 34 33 30 25 19 13 7 2
+weights high bytes 30>4 x3 from 19 2 7 13 19 25 30 33 34 32 28 42
+weights high float 30>4 x0 from 0 0.1667 0.1087 0.1250 0.1330 0.1302 0.1177 0.0984 0.0750 0.0504 0.0275 0.0091 -0.0021 -0.0077 -0.0098 -0.0093 -0.0071 -0.0042 -0.0015 -0.0001
+weights high float 30>4 x1 from 0 -0.0222 -0.0098 -0.0077 -0.0021 0.0091 0.0275 0.0504 0.0750 0.0984 0.1177 0.1302 0.1330 0.1250 0.1087 0.0870 0.0627 0.0386 0.0176 0.0025 -0.0054 -0.0091 -0.0098 -0.0083 -0.0057 -0.0028 -0.0006
+weights high float 30>4 x2 from 4 -0.0006 -0.0028 -0.0057 -0.0083 -0.0098 -0.0091 -0.0054 0.0025 0.0176 0.0386 0.0627 0.0870 0.1087 0.1250 0.1330 0.1302 0.1177 0.0984 0.0750 0.0504 0.0275 0.0091 -0.0021 -0.0077 -0.0098 -0.0222
+weights high float 30>4 x3 from 11 -0.0001 -0.0015 -0.0042 -0.0071 -0.0093 -0.0098 -0.0077 -0.0021 0.0091 0.0275 0.0504 0.0750 0.0984 0.1177 0.1302 0.1330 0.1250 0.1087 0.1667
+weights high bytes 20>5 x0 from 0 66 61 61 46 25 6
+weights high bytes 20>5 x1 from 2 6 25 46 61 61 46 25 6
+weights high bytes 20>5 x2 from 6 6 25 46 61 61 46 25 6
+weights high bytes 20>5 x3 from 10 6 25 46 61 61 46 25 6
+weights high bytes 20>5 x4 from 14 6 25 46 61 61 66
+weights high float 20>5 x0 from 0 0.2590 0.2410 0.2410 0.1819 0.0974 0.0227 -0.0120 -0.0183 -0.0110 -0.0017
+weights high float 20>5 x1 from 0 -0.0310 -0.0120 0.0227 0.0974 0.1819 0.2410 0.2410 0.1819 0.0974 0.0227 -0.0120 -0.0183 -0.0110 -0.0017
+weights high float 20>5 x2 from 2 -0.0017 -0.0110 -0.0183 -0.0120 0.0227 0.0974 0.1819 0.2410 0.2410 0.1819 0.0974 0.0227 -0.0120 -0.0183 -0.0110 -0.0017
+weights high float 20>5 x3 from 6 -0.0017 -0.0110 -0.0183 -0.0120 0.0227 0.0974 0.1819 0.2410 0.2410 0.1819 0.0974 0.0227 -0.0120 -0.0310
+weights high float 20>5 x4 from 10 -0.0017 -0.0110 -0.0183 -0.0120 0.0227 0.0974 0.1819 0.2410 0.2410 0.2590
+weights high bytes 20>7 x0 from 0 89 89 65 23
+weights high bytes 20>7 x1 from 1 1 35 75 88 59 18
+weights high bytes 20>7 x2 from 4 4 41 80 86 53 13
+weights high bytes 20>7 x3 from 7 8 47 83 83 47 8
+weights high bytes 20>7 x4 from 10 13 53 86 80 41 4
+weights high bytes 20>7 x5 from 13 18 59 88 75 35 1
+weights high bytes 20>7 x6 from 16 23 65 89 89
+weights high float 20>7 x0 from 0 0.3488 0.3493 0.2545 0.0901 -0.0112 -0.0246 -0.0069
+weights high float 20>7 x1 from 0 -0.0384 0.0048 0.1364 0.2948 0.3454 0.2323 0.0688 -0.0168 -0.0229 -0.0044
+weights high float 20>7 x2 from 1 -0.0001 -0.0154 -0.0253 0.0168 0.1606 0.3118 0.3374 0.2089 0.0493 -0.0208 -0.0207 -0.0024
+weights high float 20>7 x3 from 4 -0.0009 -0.0182 -0.0237 0.0318 0.1848 0.3261 0.3261 0.1848 0.0318 -0.0237 -0.0182 -0.0009
+weights high float 20>7 x4 from 7 -0.0024 -0.0207 -0.0208 0.0493 0.2089 0.3374 0.3118 0.1606 0.0168 -0.0253 -0.0154 -0.0001
+weights high float 20>7 x5 from 10 -0.0044 -0.0229 -0.0168 0.0688 0.2323 0.3454 0.2948 0.1364 0.0048 -0.0384
+weights high float 20>7 x6 from 13 -0.0069 -0.0246 -0.0112 0.0901 0.2545 0.3493 0.3488
+weights high bytes 20>10 x0 from 0 128 111 29
+weights high bytes 20>10 x1 from 1 29 111 111 29
+weights high bytes 20>10 x2 from 3 29 111 111 29
+weights high bytes 20>10 x3 from 5 29 111 111 29
+weights high bytes 20>10 x4 from 7 29 111 111 29
+weights high bytes 20>10 x5 from 9 29 111 111 29
+weights high bytes 20>10 x6 from 11 29 111 111 29
+weights high bytes 20>10 x7 from 13 29 111 111 29
+weights high bytes 20>10 x8 from 15 29 111 111 29
+weights high bytes 20>10 x9 from 17 29 111 128
+weights high float 20>10 x0 from 0 0.5000 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x1 from 0 -0.0469 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x2 from 1 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x3 from 3 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x4 from 5 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x5 from 7 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x6 from 9 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x7 from 11 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0352 -0.0117
+weights high float 20>10 x8 from 13 -0.0117 -0.0352 0.1133 0.4336 0.4336 0.1133 -0.0469
+weights high float 20>10 x9 from 15 -0.0117 -0.0352 0.1133 0.4336 0.5000
+weights high bytes 20>13 x0 from 0 167 99
+weights high bytes 20>13 x1 from 1 87 159 32
+weights high bytes 20>13 x2 from 2 15 149 111
+weights high bytes 20>13 x3 from 4 75 162 42
+weights high bytes 20>13 x4 from 5 8 141 122
+weights high bytes 20>13 x5 from 7 64 163 53
+weights high bytes 20>13 x6 from 8 2 133 133 2
+weights high bytes 20>13 x7 from 10 53 163 64
+weights high bytes 20>13 x8 from 12 122 141 8
+weights high bytes 20>13 x9 from 13 42 162 75
+weights high bytes 20>13 x10 from 15 111 149 15
+weights high bytes 20>13 x11 from 16 32 159 87
+weights high bytes 20>13 x12 from 18 99 167
+weights high float 20>13 x0 from 0 0.6554 0.3885 -0.0312 -0.0128
+weights high float 20>13 x1 from 0 -0.0467 0.3415 0.6234 0.1272 -0.0454
+weights high float 20>13 x2 from 1 -0.0388 0.0595 0.5835 0.4348 -0.0210 -0.0180
+weights high float 20>13 x3 from 2 -0.0044 -0.0435 0.2949 0.6344 0.1656 -0.0471
+weights high float 20>13 x4 from 4 -0.0342 0.0317 0.5546 0.4792 -0.0078 -0.0235
+weights high float 20>13 x5 from 5 -0.0017 -0.0463 0.2496 0.6396 0.2064 -0.0474 -0.0002
+weights high float 20>13 x6 from 7 -0.0290 0.0091 0.5200 0.5200 0.0091 -0.0290
+weights high float 20>13 x7 from 8 -0.0002 -0.0474 0.2064 0.6396 0.2496 -0.0463 -0.0017
+weights high float 20>13 x8 from 10 -0.0235 -0.0078 0.4792 0.5546 0.0317 -0.0342
+weights high float 20>13 x9 from 12 -0.0471 0.1656 0.6344 0.2949 -0.0435 -0.0044
+weights high float 20>13 x10 from 13 -0.0180 -0.0210 0.4348 0.5835 0.0595 -0.0388
+weights high float 20>13 x11 from 15 -0.0454 0.1272 0.6234 0.3415 -0.0467
+weights high float 20>13 x12 from 16 -0.0128 -0.0312 0.3885 0.6554
+weights high bytes 20>19 x0 from 0 245 12
+weights high bytes 20>19 x1 from 1 239 22
+weights high bytes 20>19 x2 from 2 233 34
+weights high bytes 20>19 x3 from 3 226 48
+weights high bytes 20>19 x4 from 4 216 62
+weights high bytes 20>19 x5 from 5 204 78
+weights high bytes 20>19 x6 from 6 191 94
+weights high bytes 20>19 x7 from 7 176 111
+weights high bytes 20>19 x8 from 8 161 128
+weights high bytes 20>19 x9 from 9 145 145
+weights high bytes 20>19 x10 from 10 128 161
+weights high bytes 20>19 x11 from 11 111 176
+weights high bytes 20>19 x12 from 12 94 191
+weights high bytes 20>19 x13 from 13 78 204
+weights high bytes 20>19 x14 from 14 62 216
+weights high bytes 20>19 x15 from 15 48 226
+weights high bytes 20>19 x16 from 16 34 233
+weights high bytes 20>19 x17 from 17 22 239
+weights high bytes 20>19 x18 from 18 12 245
+weights high float 20>19 x0 from 0 0.9607 0.0458 -0.0065
+weights high float 20>19 x1 from 0 -0.0116 0.9373 0.0863 -0.0120
+weights high float 20>19 x2 from 1 -0.0305 0.9155 0.1336 -0.0186
+weights high float 20>19 x3 from 2 -0.0454 0.8847 0.1868 -0.0260
+weights high float 20>19 x4 from 3 -0.0566 0.8458 0.2446 -0.0339
+weights high float 20>19 x5 from 4 -0.0642 0.7998 0.3061 -0.0417
+weights high float 20>19 x6 from 5 -0.0686 0.7479 0.3701 -0.0493
+weights high float 20>19 x7 from 6 -0.0703 0.6910 0.4356 -0.0563
+weights high float 20>19 x8 from 7 -0.0696 0.6303 0.5015 -0.0622
+weights high float 20>19 x9 from 8 -0.0667 0.5667 0.5667 -0.0667
+weights high float 20>19 x10 from 9 -0.0622 0.5015 0.6303 -0.0696
+weights high float 20>19 x11 from 10 -0.0563 0.4356 0.6910 -0.0703
+weights high float 20>19 x12 from 11 -0.0493 0.3701 0.7479 -0.0686
+weights high float 20>19 x13 from 12 -0.0417 0.3061 0.7998 -0.0642
+weights high float 20>19 x14 from 13 -0.0339 0.2446 0.8458 -0.0566
+weights high float 20>19 x15 from 14 -0.0260 0.1868 0.8847 -0.0454
+weights high float 20>19 x16 from 15 -0.0186 0.1336 0.9155 -0.0305
+weights high float 20>19 x17 from 16 -0.0120 0.0863 0.9373 -0.0116
+weights high float 20>19 x18 from 17 -0.0065 0.0458 0.9607
+weights high bytes 6>6 x0 from 0 255
+weights high bytes 6>6 x1 from 1 255
+weights high bytes 6>6 x2 from 2 255
+weights high bytes 6>6 x3 from 3 255
+weights high bytes 6>6 x4 from 4 255
+weights high bytes 6>6 x5 from 5 255
+weights high float 6>6 x0 from 0 1.0000
+weights high float 6>6 x1 from 1 1.0000
+weights high float 6>6 x2 from 2 1.0000
+weights high float 6>6 x3 from 3 1.0000
+weights high float 6>6 x4 from 4 1.0000
+weights high float 6>6 x5 from 5 1.0000
+weights high bytes 5>13 x0 from 0 255
+weights high bytes 5>13 x1 from 0 243 13
+weights high bytes 5>13 x2 from 0 140 130
+weights high bytes 5>13 x3 from 0 28 241
+weights high bytes 5>13 x4 from 1 226 52
+weights high bytes 5>13 x5 from 1 103 182
+weights high bytes 5>13 x6 from 2 255
+weights high bytes 5>13 x7 from 2 182 103
+weights high bytes 5>13 x8 from 2 52 226
+weights high bytes 5>13 x9 from 3 241 28
+weights high bytes 5>13 x10 from 3 130 140
+weights high bytes 5>13 x11 from 3 13 243
+weights high bytes 5>13 x12 from 4 255
+weights high float 5>13 x0 from 0 1.0737 -0.0737
+weights high float 5>13 x1 from 0 0.9531 0.0496 -0.0027
+weights high float 5>13 x2 from 0 0.5480 0.5093 -0.0574
+weights high float 5>13 x3 from 0 0.1088 0.9463 -0.0551
+weights high float 5>13 x4 from 0 -0.0683 0.8853 0.2035 -0.0205
+weights high float 5>13 x5 from 0 -0.0455 0.4028 0.7155 -0.0728
+weights high float 5>13 x6 from 2 1.0000
+weights high float 5>13 x7 from 1 -0.0728 0.7155 0.4028 -0.0455
+weights high float 5>13 x8 from 1 -0.0205 0.2035 0.8853 -0.0683
+weights high float 5>13 x9 from 2 -0.0551 0.9463 0.1088
+weights high float 5>13 x10 from 2 -0.0574 0.5093 0.5480
+weights high float 5>13 x11 from 2 -0.0027 0.0496 0.9531
+weights high float 5>13 x12 from 3 -0.0737 1.0737
+weights high bytes 4>8 x0 from 0 255
+weights high bytes 4>8 x1 from 0 203 58
+weights high bytes 4>8 x2 from 0 52 221
+weights high bytes 4>8 x3 from 1 221 58
+weights high bytes 4>8 x4 from 1 58 221
+weights high bytes 4>8 x5 from 2 221 52
+weights high bytes 4>8 x6 from 2 58 203
+weights high bytes 4>8 x7 from 3 255
+weights high float 4>8 x0 from 0 1.0703 -0.0703
+weights high float 4>8 x1 from 0 0.7969 0.2266 -0.0234
+weights high float 4>8 x2 from 0 0.2031 0.8672 -0.0703
+weights high float 4>8 x3 from 0 -0.0703 0.8672 0.2266 -0.0234
+weights high float 4>8 x4 from 0 -0.0234 0.2266 0.8672 -0.0703
+weights high float 4>8 x5 from 1 -0.0703 0.8672 0.2031
+weights high float 4>8 x6 from 1 -0.0234 0.2266 0.7969
+weights high float 4>8 x7 from 2 -0.0703 1.0703
+weights high bytes 100>3 x0 from 0 25 5 5 5 6 6 6 6 7 7 7 7 7 7 8 8 8 8 8 8 7 7 7 7 7 7 6 6 6 5 5 5 5 4 4 4 3 3 3 2 2 2 2 1 1 1 1
+weights high bytes 100>3 x1 from 20 1 1 1 1 2 2 2 2 3 3 3 4 4 4 5 5 5 6 6 6 6 7 7 7 7 7 7 8 8 8 8 8 8 7 7 7 7 7 7 6 6 6 6 5 5 5 4 4 4 3 3 3 2 2 2 2 1 1 1 1
+weights high bytes 100>3 x2 from 53 1 1 1 1 2 2 2 2 3 3 3 4 4 4 5 5 5 5 6 6 6 7 7 7 7 7 7 8 8 8 8 8 8 7 7 7 7 7 7 6 6 6 6 5 5 5 25
+weights high float 100>3 x0 from 0 0.0982 0.0187 0.0199 0.0211 0.0222 0.0233 0.0243 0.0253 0.0262 0.0270 0.0277 0.0284 0.0289 0.0294 0.0297 0.0299 0.0300 0.0300 0.0298 0.0295 0.0291 0.0286 0.0279 0.0272 0.0264 0.0256 0.0246 0.0236 0.0226 0.0215 0.0203 0.0191 0.0179 0.0167 0.0154 0.0142 0.0129 0.0117 0.0105 0.0093 0.0081 0.0070 0.0059 0.0049 0.0039 0.0030 0.0022 0.0014 0.0008 0.0002 -0.0002 -0.0006 -0.0010 -0.0013 -0.0015 -0.0017 -0.0019 -0.0020 -0.0021 -0.0022 -0.0022 -0.0022 -0.0022 -0.0022 -0.0021 -0.0020 -0.0019 -0.0018 -0.0016 -0.0015 -0.0014 -0.0012 -0.0011 -0.0009 -0.0008 -0.0006 -0.0005 -0.0004 -0.0003 -0.0002 -0.0001 -0.0000 -0.0000
+weights high float 100>3 x1 from 0 -0.0149 -0.0020 -0.0021 -0.0022 -0.0022 -0.0022 -0.0022 -0.0022 -0.0021 -0.0020 -0.0018 -0.0017 -0.0014 -0.0012 -0.0009 -0.0005 -0.0001 0.0004 0.0010 0.0017 0.0025 0.0033 0.0042 0.0052 0.0063 0.0074 0.0085 0.0097 0.0109 0.0121 0.0133 0.0146 0.0158 0.0171 0.0183 0.0195 0.0207 0.0218 0.0229 0.0240 0.0249 0.0259 0.0267 0.0275 0.0282 0.0287 0.0292 0.0296 0.0299 0.0300 0.0300 0.0299 0.0296 0.0292 0.0287 0.0282 0.0275 0.0267 0.0259 0.0249 0.0240 0.0229 0.0218 0.0207 0.0195 0.0183 0.0171 0.0158 0.0146 0.0133 0.0121 0.0109 0.0097 0.0085 0.0074 0.0063 0.0052 0.0042 0.0033 0.0025 0.0017 0.0010 0.0004 -0.0001 -0.0005 -0.0009 -0.0012 -0.0014 -0.0017 -0.0018 -0.0020 -0.0021 -0.0022 -0.0022 -0.0022 -0.0022 -0.0022 -0.0021 -0.0020 -0.0149
+weights high float 100>3 x2 from 17 -0.0000 -0.0000 -0.0001 -0.0002 -0.0003 -0.0004 -0.0005 -0.0006 -0.0008 -0.0009 -0.0011 -0.0012 -0.0014 -0.0015 -0.0016 -0.0018 -0.0019 -0.0020 -0.0021 -0.0022 -0.0022 -0.0022 -0.0022 -0.0022 -0.0021 -0.0020 -0.0019 -0.0017 -0.0015 -0.0013 -0.0010 -0.0006 -0.0002 0.0002 0.0008 0.0014 0.0022 0.0030 0.0039 0.0049 0.0059 0.0070 0.0081 0.0093 0.0105 0.0117 0.0129 0.0142 0.0154 0.0167 0.0179 0.0191 0.0203 0.0215 0.0226 0.0236 0.0246 0.0256 0.0264 0.0272 0.0279 0.0286 0.0291 0.0295 0.0298 0.0300 0.0300 0.0299 0.0297 0.0294 0.0289 0.0284 0.0277 0.0270 0.0262 0.0253 0.0243 0.0233 0.0222 0.0211 0.0199 0.0187 0.0982
+noise high kind 0 16x12>5x4 y0 00000000 ffa09887 ff6f7274 ff787e56 ff81816d ffa17174
+noise high kind 0 16x12>5x4 y1 00000000 ff936d79 ff5f7681 ff787967 ff969868 ff716c96
+noise high kind 0 16x12>5x4 y2 00000000 ff947398 ff66758a ff5e7f63 ff7c967a ff744e7d
+noise high kind 0 16x12>5x4 y3 00000000 ff95739a ff687688 ff838e9c ff788687 ff6c6a87
+noise high kind 1 16x12>5x4 y0 00000000 8f8eb49e 7d59827a 91758060 7c877b77 65a17180
+noise high kind 1 16x12>5x4 y1 00000000 6698667d 75506694 7b828665 7997934d 5f78738e
+noise high kind 1 16x12>5x4 y2 00000000 8b9a6a9b 7562718f 626a8246 707d7d64 78724e6a
+noise high kind 1 16x12>5x4 y3 00000000 8e9578ac a6607f84 9286969e 83827488 6a566589
+noise high kind 2 16x12>5x4 y0 00000000 8f506458 7d2b3f3c 91434937 7c423c3a 65402d33
+noise high kind 2 16x12>5x4 y1 00000000 663c2931 75242e43 7b3e4130 79474624 5f2d2b34
+noise high kind 2 16x12>5x4 y2 00000000 8b533954 752c3341 6229321b 7036372b 78362432
+noise high kind 2 16x12>5x4 y3 00000000 8e524260 a63f5356 924d555a 83433c45 6a242a39
+noise high kind 0 40x30>6x4 y0 00000000 ff7e8184 ff876975 ff7d7a83 ff838484 ff828573 ff7e8a69
+noise high kind 0 40x30>6x4 y1 00000000 ff8a7270 ff8c747e ff7c8f8a ff7e8576 ff988d7c ff807f84
+noise high kind 0 40x30>6x4 y2 00000000 ff7f8b75 ff8b7f84 ff85867f ff837682 ff7e8384 ff818786
+noise high kind 0 40x30>6x4 y3 00000000 ff76787e ff858883 ff708778 ff8f7780 ff8e8978 ff827182
+noise high kind 1 40x30>6x4 y0 00000000 80777f87 7a8e6479 7e797b87 8a7f7f8c 698a836d 6f828762
+noise high kind 1 40x30>6x4 y1 00000000 6d8a6674 788e7277 87808b8b 76888379 6c9e8486 827b777d
+noise high kind 1 40x30>6x4 y2 00000000 85848478 76888583 7a838983 83847686 82797d85 82737f85
+noise high kind 1 40x30>6x4 y3 00000000 7f787882 7e858f81 7c738773 84987583 818a8076 80817785
+noise high kind 2 40x30>6x4 y0 00000000 803c4043 7a432f39 7e3b3d42 8a45454b 6939362d 6f383a2a
+noise high kind 2 40x30>6x4 y1 00000000 6d3a2c32 78423638 87444a49 763e3d37 6c433738 823e3c40
+noise high kind 2 40x30>6x4 y2 00000000 8545443f 763f3d3d 7a3e423e 83433c44 823d4043 823a4044
+noise high kind 2 40x30>6x4 y3 00000000 7f3c3b41 7e424640 7c384237 844e3c43 8145413c 80413b42
+noise high kind 0 5x4>8x7 y0 00000000 ffd67683 ff95b8b3 ff46ffe9 ff46ffcf ff5db9d5 ff771cf2 ff2c6e7f ff00cd1d
+noise high kind 0 5x4>8x7 y1 00000000 ffa77752 ff819b8a ff55cbc7 ff61e3a2 ff81a593 ffa22c9f ff706c73 ff42b64e
+noise high kind 0 5x4>8x7 y2 00000000 ff5b740a ff5d6d49 ff6a6b8d ff908b5b ffbc802c ffe55019 ffda6d63 ffc98ca2
+noise high kind 0 5x4>8x7 y3 00000000 ff3c6328 ff39794a ff4b8570 ffad405f ffe44930 ffe29d00 ffca8b72 ffb66fd7
+noise high kind 0 5x4>8x7 y4 00000000 ff3f4b55 ff36805b ff43a866 ffaa287f ffde3e60 ffcee31d ffa8a384 ff8c53e1
+noise high kind 0 5x4>8x7 y5 00000000 ff6f2b47 ff924457 ffaf6c74 ff6491a1 ff6fc19a ffd0ec65 ffd0877b ffbf2e95
+noise high kind 0 5x4>8x7 y6 00000000 ff8e193a ffcd1e53 fff3447e ff37d6b5 ff28ffbb ffd2eb90 ffea7474 ffe21a63
+noise high kind 1 5x4>8x7 y0 00000000 64e06b75 af78d0c4 ff4cffec fc4bffca c95ccaca 89781ff1 b51c8165 e400c822
+noise high kind 1 5x4>8x7 y1 00000000 5ab86e52 8d71baa9 c84fe6d4 be54f2b6 a071bca5 82a02ba6 b6637b6a e444b151
+noise high kind 1 5x4>8x7 y2 00000000 485c740a 535f7156 60677792 5c879563 62bb7f29 78e54c17 b4d47572 e0c98a9f
+noise high kind 1 5x4>8x7 y3 00000000 3737651b 412f7942 534f715f 67c6135b 71f12a2d 74e49900 9fcb8583 c1c070cb
+noise high kind 1 5x4>8x7 y4 00000000 2c3f3f56 3e29985a 5e46a267 8db61b7e 95d73663 78cce11d 86a19c90 968954e2
+noise high kind 1 5x4>8x7 y5 00000000 316d2443 3b9f4552 56a37073 91549aa5 a36abd9c 88ceea6a 71cb9780 62ab31a9
+noise high kind 1 5x4>8x7 y6 00000000 358b1c34 3be90c4d 50eb497f 9116edbc aa2dffb8 93d0e88f 66f09173 45e50b54
+noise high kind 2 5x4>8x7 y0 00000000 6458292e af528f87 ff4bffec fc4bffc8 c949a0a0 89401082 b5135c47 e400b31e
+noise high kind 2 5x4>8x7 y1 00000000 5a40261d 8d3f665e c83db4a7 be3fb588 a0477668 82511655 b646584b e43c9f48
+noise high kind 2 5x4>8x7 y2 00000000 48192003 531e241c 60262c37 5c303623 6247310f 786b240b b4955252 e0b0798b
+noise high kind 2 5x4>8x7 y3 00000000 370b1505 410c1f10 5319251f 674f0824 716a1414 74674600 9f7f5352 c192559a
+noise high kind 2 5x4>8x7 y4 00000000 2c0b0b0e 3e0a2516 5e193c26 8d640f46 957e203a 78606a0e 8655524c 96513285
+noise high kind 2 5x4>8x7 y5 00000000 3115070d 3b240f13 56362627 9130585d a3447863 886e7c38 715a4239 62421241
+noise high kind 2 5x4>8x7 y6 00000000 351d050b 3b350212 50491728 910d866a aa1eb07a 93788551 6660392e 453e0217
+noise high kind 0 12x10>9x7 y0 00000000 ffba7f88 ff6deab7 ff7947b6 ff47904a ff5f9e69 ffbc705a ffdf7269 ff677088 ff28975f
+noise high kind 0 12x10>9x7 y1 00000000 ffb54f47 ff5cb692 ff8f2852 ff8d7949 ff919186 ffaf4179 ffe1607c ff918463 ff3ba559
+noise high kind 0 12x10>9x7 y2 00000000 ffa21352 ff723f67 ff3b8741 ff7a6369 ff667366 ffa0a182 ffc09096 ffcebc26 ff8ba89d
+noise high kind 0 12x10>9x7 y3 00000000 ffc4836c ff9b7e8d ff4a68c0 ff6c908c ff76816a ff7ba673 ff8dd759 ff897d46 ff879c7f
+noise high kind 0 12x10>9x7 y4 00000000 ff5e7d75 ff8f80b5 ffa16b63 ff739d2f ff9c4f7d ff797aa0 ffa3886a ff796aa1 ff3e57a2
+noise high kind 0 12x10>9x7 y5 00000000 ff6655b3 ff9e5294 ff4b369c ff6a356f ff697589 ff869551 ff776c42 ff3f7a9b ff606f97
+noise high kind 0 12x10>9x7 y6 00000000 ffaa2988 ff7546a5 ff207a71 ff695593 ff978570 ffb88f70 ff19de77 ff5f9a58 ff6da77a
+noise high kind 1 12x10>9x7 y0 00000000 8eaa8c96 d562ebc1 866c62c0 9d22a844 6664b482 59bf7255 92d3786e 97807797 741c9e5e
+noise high kind 1 12x10>9x7 y1 00000000 93b44a47 9a4faf99 778f2860 369b766c 8384a980 5cae4277 61d488a2 b89b7f71 9028a65c
+noise high kind 1 12x10>9x7 y2 00000000 62a31c53 7a53518e 5a545d7c 807f5f6b 7a57754d 3caa8c66 d4b89c9d 78c5c548 277ca3c4
+noise high kind 1 12x10>9x7 y3 00000000 89bf7e6d 60aa6fc4 764f72cd 6c6a8b86 53565c74 aa6d9a78 8e9cde78 6c817a42 b07f9c79
+noise high kind 1 12x10>9x7 y4 00000000 7e6d8161 38ad88c8 8ba66e45 a554b71b 28b2668c 9c757da0 5fbe6b6b 2a6d4879 722e498a
+noise high kind 1 12x10>9x7 y5 00000000 814968c1 af9d5588 646d3a9b 6d562e74 7143519b 3f8dae44 b2965a26 3c446aaa 32656bb7
+noise high kind 1 12x10>9x7 y6 00000000 a6962f68 43a3627d 47475d93 ab6c3daf 7b7c6d88 7fc6a872 5e1be359 307f7f2a 6c67ac78
+noise high kind 2 12x10>9x7 y0 00000000 8e5e4e54 d552c5a2 86393465 9d146829 66274733 5943281e 9279453f 974b475a 740d482a
+noise high kind 2 12x10>9x7 y1 00000000 93682b29 9a306a5d 7742122d 36201917 83445642 5c3f182b 6151333d b86f5b52 90175d33
+noise high kind 2 12x10>9x7 y2 00000000 623e0b20 7a282644 5a1e202b 80403035 7a293725 3c272116 d4998282 785c5d22 2712181e
+noise high kind 2 12x10>9x7 y3 00000000 8966443b 60402949 7624355e 6c2c3a39 531b1d26 aa48664f 8e567b43 6c36341c b0576c54
+noise high kind 2 12x10>9x7 y4 00000000 7e353f30 38261d2b 8b5a3b25 a5367711 281b1015 9c474c61 5f462827 2a120b14 7214203d
+noise high kind 2 12x10>9x7 y5 00000000 81253561 af6b3a5d 642a163c 6d241431 711d2444 3f222b11 b2683e1a 3c0f1927 32131423
+noise high kind 2 12x10>9x7 y6 00000000 a6621f43 432a1a21 47141929 ab482876 7b3c3541 7f635439 5e095421 30171708 6c2b4832
+format 1bppIndexed high gives 32bppPBGRA 00000000
+pixels 1bppIndexed high 030a06ff020804ff030a06ff 020603ff030a06ff020704ff
+format 2bppIndexed high gives 32bppPBGRA 00000000
+pixels 2bppIndexed high 06170dff0a2515ff0c2d1aff 05120aff071a0fff0a2516ff
+format 4bppIndexed high gives 32bppPBGRA 00000000
+pixels 4bppIndexed high 2b7b5eff336370ff30806aff 1c613dff254a51ff2c6560ff
+format 8bppIndexed high gives 32bppPBGRA 00000000
+pixels 8bppIndexed high 9c5f6eff797f89ff866bacff 885e82ff7b6d7aff778ca4ff
+format BlackWhite high gives 8bppGray 00000000
+pixels BlackWhite high 846788 518063
+format 2bppGray high gives 8bppGray 00000000
+pixels 2bppGray high 65a5c8 4f75a7
+format 4bppGray high gives 8bppGray 00000000
+pixels 4bppGray high 92aca4 5e7c94
+format 8bppGray high gives 8bppGray 00000000
+pixels 8bppGray high 8f8b93 627278
+format 8bppAlpha high gives 8bppAlpha 00000000
+pixels 8bppAlpha high 8f8b93 627278
+format 16bppBGR555 high gives 32bppPBGRA 00000000
+pixels 16bppBGR555 high 5db4b4ff7b9bc1ff928d64ff 8e959bff997986ff947a74ff
+format 16bppBGR565 high gives 32bppPBGRA 00000000
+pixels 16bppBGR565 high 5d9b95ff7b9b9eff929065ff 8e707bff99929cff94a475ff
+format 16bppBGRA5551 high gives 32bppPBGRA 00000000
+pixels 16bppBGRA5551 high 2b4b44773652647d33451668 2931385b61555cb23d223b78
+format 16bppGray high gives 16bppGray 00000000
+pixels 16bppGray high c495c59e6167 117b0a9c8a76
+format 24bppBGR high gives 24bppBGR 00000000
+pixels 24bppBGR high 8887a3857899896559 91787682846a816f63
+format 24bppRGB high gives 24bppRGB 00000000
+pixels 24bppRGB high 8887a3857899896559 91787682846a816f63
+format 32bppBGR high gives 32bppBGR 00000000
+pixels 32bppBGR high 929b8b9a7b787884746f657c 9976628995756f6d7d756562
+format 32bppBGRA high gives 32bppBGRA 00000000
+pixels 32bppBGRA high 87af9d9a71837d8466796f7c 9180668998747e6d6f6f7a62
+format 32bppPBGRA high gives 32bppPBGRA 00000000
+pixels 32bppPBGRA high 929b8b9a7b787884746f657c 9976628995756f6d7d756562
+format 32bppRGB high gives 32bppRGB 00000000
+pixels 32bppRGB high 929b8b9a7b787884746f657c 9976628995756f6d7d756562
+format 32bppRGBA high gives 32bppRGBA 00000000
+pixels 32bppRGBA high 87af9d9a71837d8466796f7c 9180668998747e6d6f6f7a62
+format 32bppPRGBA high gives 32bppPRGBA 00000000
+pixels 32bppPRGBA high 929b8b9a7b787884746f657c 9976628995756f6d7d756562
+format 32bppGrayFloat high gives 32bppGrayFloat 00000000
+pixels 32bppGrayFloat high 50c41b3fc0a4f13ee160de3e 960aee3e3371ea3e3829eb3e
+format 32bppBGR101010 high gives 32bppPBGRA 00000000
+pixels 32bppBGR101010 high 995a93ff907071ff989d75ff 9c9b99ff925d8bff827157ff
+format 48bppRGB high gives 48bppRGB 00000000
+pixels 48bppRGB high d45c0b88b5b5e46b9874f4672480a1ab2d65 ba5ded6eb87791814d600f94e782e1a1ad93
+format 48bppBGR high gives 48bppBGR 00000000
+pixels 48bppBGR high d45c0b88b5b5e46b9874f4672480a1ab2d65 ba5ded6eb87791814d600f94e782e1a1ad93
+format 64bppRGB high gives 64bppRGB 00000000
+pixels 64bppRGB high 4c8011788892b0965c5fc38b9998438af872bb744a774163 d694d549ba550e8c077a4a77758c5672ee7896872b87a858
+format 64bppRGBA high gives 64bppRGBA 00000000
+pixels 64bppRGBA high 10767a69f4aab0964d58c68cb39d438a8c659c9372854163 008f6f4774620e8c6a99a86437995672206c2072688ca858
+format 64bppBGRA high gives 64bppBGRA 00000000
+pixels 64bppBGRA high 10767a69f4aab0964d58c68cb39d438a8c659c9372854163 008f6f4774620e8c6a99a86437995672206c2072688ca858
+format 64bppPRGBA high gives 64bppPRGBA 00000000
+pixels 64bppPRGBA high 4c8011788892b0965c5fc38b9998438af872bb744a774163 d694d549ba550e8c077a4a77758c5672ee7896872b87a858
+format 64bppPBGRA high gives 64bppPBGRA 00000000
+pixels 64bppPBGRA high 4c8011788892b0965c5fc38b9998438af872bb744a774163 d694d549ba550e8c077a4a77758c5672ee7896872b87a858
+format 16bppGrayFixedPoint high gives 32bppBGRA 00000000
+pixels 16bppGrayFixedPoint high 818181ff858585ff969696ff 959595ff3f3f3fff848484ff
+format 16bppGrayHalf high gives 128bppPRGBAFloat 00000000
+pixels 16bppGrayHalf high b5b52a3fb5b52a3fb5b52a3f0200803f6bb2fb3e6bb2fb3e6bb2fb3efdff7f3f70bd263f70bd263f70bd263f0100803f 0431c93e0431c93e0431c93e0100803f5952c83e5952c83e5952c83e0000803f395e263f395e263f395e263f0100803f
+format 48bppRGBFixedPoint high gives 128bppPRGBAFloat 00000000
+pixels 48bppRGBFixedPoint high 892c703f04b1d1bee1c48fbf0200803f0ae7b63f343f913e293aa63dfdff7f3fd493763deb1f38bfa22bda3f0100803f 56b62fbe9936153eadea75bf0100803fd5bc163f507f783f382589be0000803fb67ac8be8bf613be5e6d9cbe0100803f
+format 64bppRGBAHalf high gives 128bppPRGBAFloat 00000000
+pixels 64bppRGBAHalf high a6906f3ed4ffa13ec13d8f3e0fdfdc3e9d9d813e9c759b3e260f4b3e3ef7063f7355f13d9eef3f3ecbacf83d84fc9b3e 90fa8d3e59b8d93df9fd4e3edcd4003ff6a3733e425dec3de0962a3e1dbeb23e6017be3d5e78ff3d7e63e13d7bdc8a3e
+format 64bppRGBHalf high gives 128bppPRGBAFloat 00000000
+pixels 64bppRGBHalf high 2334fe3e2985263f873b213f0200803fc4b3f13e8c08193fd934d23efdff7f3fc43bd43e82a7113f28b9b63e0100803f 585b143f8806873e79b6b63e0100803f80630c3f0093d53e4478d73e0000803f1326bd3e113abd3e5929163f0100803f
+format 96bppRGBFloat high gives 96bppRGBFloat 00000000
+pixels 96bppRGBFloat high 9545a13e260d283fe3bb063f23c4bb3ed0a3e93e9558fc3e13721f3fcc45db3e2411133f feba9f3e3817dd3ec7e2dd3e3eadb73e1caae63e29a8c63eac3a133f6ebffb3e6824173f
+format 128bppRGBAFloat high gives 128bppRGBAFloat 00000000
+pixels 128bppRGBAFloat high fab4d23efe7bce3efca6dd3e0429073f7ea8c63ed911193f9c9fe53ec529fd3e6091ee3e4695273f009fff3e83c1db3e 6bf8f63e59a9273fca6eef3e8cefbe3e49bae83e0a95263fd6e2df3eb7afc93ea253df3e84dd393fe2a1003fe471b43e
+format 128bppPRGBAFloat high gives 128bppPRGBAFloat 00000000
+pixels 128bppPRGBAFloat high 5008d73e66a8e43e1033fd3e0429073f6b99c23efa431a3f9d1bfc3ec529fd3ec475f83ebc88193f453ced3e83c1db3e 9829d53e9a32153f02eede3e8cefbe3e09a5f03e0823113fe6e7d93eb7afc93ee0e5083f147c053f3099123fe471b43e
+format 128bppRGBFloat high gives 128bppRGBFloat 00000000
+pixels 128bppRGBFloat high 5008d73e66a8e43e1033fd3e0429073f6b99c23efa431a3f9d1bfc3ec529fd3ec475f83ebc88193f453ced3e83c1db3e 9829d53e9a32153f02eede3e8cefbe3e09a5f03e0823113fe6e7d93eb7afc93ee0e5083f147c053f3099123fe471b43e
+format 32bppCMYK high gives 32bppPBGRA 00000000
+pixels 32bppCMYK high 3c3b39ff474c4aff525457ff 49473cff555350ff5a585dff
+format 64bppCMYK high gives 32bppBGRA 00000000
+pixels 64bppCMYK high 3a3e45ff3a4559ff575f61ff 555342ff455065ff4d5368ff
+format 40bppCMYKAlpha high gives 32bppBGRA 00000000
+pixels 40bppCMYKAlpha high 353b41566068668e504b685f 4a595967373537814f4f4a5d
+format 8bppY high gives 8bppY 00000000
+pixels 8bppY high 8f8b93 627278
+format 16bppCbCr high gives 16bppCbCr 00000000
+pixels 16bppCbCr high 7095739e8267 a57a7f9c7276

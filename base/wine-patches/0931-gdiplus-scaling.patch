@@ -1,0 +1,823 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus: 除最近点以外的缩放和转角照真 Windows 算
+
+以前四种方式都当双线性，缩小时只取附近两个点，图边上也不和图外的颜色混（B273）。
+现在横竖两根轴各算一份占比，竖着合、横着合，在乘好透明度的颜色上做：
+- 最长边到 420 点的，双线性、三次缩小时先平均；高质量两种按倍数把核放宽，转了角的也是；
+- 斜着缩得多的，先把来源几点几点并成一格平均再取，不然一个点要看上千个；
+- 位置不在整点上的，大小没变也插值；翻面、转直角的原大图一点对一点搬；
+- 画到 32 位位图上，不透明的点直接写，不再逐点读写；SourceCopy 时乘过透明度的颜色先除回来；
+- 最近点的来源范围少算一列，边上会冒紫点（gdipprintimage 的 ffcd0084），一起修了。
+有一段没仿：竖长 420 到五百多点、又压得很扁的图，真 Windows 不先平均，这里照样平均。
+
+依据微软 Graphics::DrawImage、InterpolationMode、PixelOffsetMode、ImageAttributes::SetWrapMode 的公开文档，
+和真 Windows 对 tools/nt-answers/gdipscale.cpp、twenty/shrink.cpp 的答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -18,6 +18,7 @@
+ 
+ #include <stdarg.h>
+ #include <math.h>
++#include <emmintrin.h>
+ #include <limits.h>
+ #include <assert.h>
+ 
+@@ -520,20 +521,35 @@
+     GpBitmap *dst_bitmap = (GpBitmap*)graphics->image;
+     INT x, y;
+     CompositingMode comp_mode = graphics->compmode;
++    BOOL plain = dst_bitmap->format == PixelFormat32bppRGB || dst_bitmap->format == PixelFormat32bppARGB ||
++        dst_bitmap->format == PixelFormat32bppPARGB;
++    ARGB opaque = dst_bitmap->format == PixelFormat32bppRGB ? 0xffffff : 0xffffffff;
+ 
+     for (y=0; y<src_height; y++)
+     {
++        /* 不透明的点盖上去就是它自己，不用先读底下的颜色 */
++        ARGB *direct = NULL;
++
++        if (plain && dst_x >= 0 && dst_x + src_width <= dst_bitmap->width && y + dst_y >= 0 && y + dst_y < dst_bitmap->height)
++            direct = (ARGB *)(dst_bitmap->bits + (INT_PTR)dst_bitmap->stride * (y + dst_y)) + dst_x;
+         for (x=0; x<src_width; x++)
+         {
+             ARGB dst_color, src_color;
+             src_color = ((ARGB*)(src + src_stride * y))[x];
+ 
++            if (direct && src_color >= 0xff000000)
++            {
++                direct[x] = src_color & opaque;
++                continue;
++            }
++
+             if (comp_mode == CompositingModeSourceCopy)
+             {
+                 if (!(src_color & 0xff000000))
+                     GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y, 0);
+                 else
+-                    GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y, src_color);
++                    GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y,
++                        fmt & PixelFormatPAlpha ? color_over_fgpremult(0, src_color) : src_color);
+             }
+             else
+             {
+@@ -1096,32 +1112,11 @@
+ 
+ /* Given a bitmap and its source rectangle, find the smallest rectangle in the
+  * bitmap that contains all the pixels we may need to draw it. */
+-static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wrap,
+-    GpBitmap* bitmap, REAL srcx, REAL srcy, REAL srcwidth, REAL srcheight,
+-    GpRect *rect)
++static void get_bitmap_sample_size(WrapMode wrap, GpBitmap* bitmap, REAL srcx, REAL srcy,
++    REAL srcwidth, REAL srcheight, GpRect *rect)
+ {
+-    INT left, top, right, bottom;
+-
+-    switch (interpolation)
+-    {
+-    case InterpolationModeHighQualityBilinear:
+-    case InterpolationModeHighQualityBicubic:
+-    /* FIXME: Include a greater range for the prefilter? */
+-    case InterpolationModeBicubic:
+-    case InterpolationModeBilinear:
+-        left = (INT)(floorf(srcx));
+-        top = (INT)(floorf(srcy));
+-        right = (INT)(ceilf(srcx+srcwidth));
+-        bottom = (INT)(ceilf(srcy+srcheight));
+-        break;
+-    case InterpolationModeNearestNeighbor:
+-    default:
+-        left = gdip_round(srcx);
+-        top = gdip_round(srcy);
+-        right = gdip_round(srcx+srcwidth);
+-        bottom = gdip_round(srcy+srcheight);
+-        break;
+-    }
++    INT left = floorf(srcx), top = floorf(srcy);
++    INT right = ceilf(srcx + srcwidth), bottom = ceilf(srcy + srcheight);
+ 
+     if (wrap == WrapModeClamp)
+     {
+@@ -3279,8 +3274,687 @@
+ {
+     return draw_image_points_rect(graphics, image, points, count, srcx, srcy, srcwidth,
+             srcheight, srcUnit, imageAttributes, callback, callbackData, NULL);
++}
++
++/* 缩放时一根轴上，每个目标点用到哪几个来源点、各占几分。
++ * 取法照真 Windows：gdipscale.cpp 每回只亮一列来源点，量出每个目标点拿到多少。 */
++struct sample_axis
++{
++    INT low, high;      /* 用到的来源点是 [low, high)，可以伸出图外 */
++    INT count, stride;  /* 目标点数；一个目标点最多用几个来源点 */
++    INT *first, *used;
++    float *weights;
++};
++
++static double cubic_kernel(double x)
++{
++    x = fabs(x);
++    if (x < 1) return (1.5 * x - 2.5) * x * x + 1;
++    if (x < 2) return ((-0.5 * x + 2.5) * x - 4) * x + 2;
++    return 0;
++}
++
++/* 两种高质量方式的核从正中到 x 的积分：一个是三角，一个是 a 取 -1 的三次 */
++static double kernel_integral(BOOL cubic, double x)
++{
++    double r = min(fabs(x), cubic ? 2 : 1), v;
++
++    if (!cubic) v = r - r * r / 2;
++    else if (r < 1) v = ((r / 4 - 2.0 / 3) * r * r + 1) * r;
++    else v = (((-r / 4 + 5.0 / 3) * r - 4) * r + 4) * r - 5.0 / 6;
++    return x < 0 ? -v : v;
++}
++
++static void free_sample_axis(struct sample_axis *axis)
++{
++    free(axis->first);
++    axis->first = NULL;
++}
++
++static BOOL is_wide_mode(InterpolationMode mode)
++{
++    return mode == InterpolationModeHighQualityBilinear || mode == InterpolationModeHighQualityBicubic;
++}
++
++static BOOL is_cubic_mode(InterpolationMode mode)
++{
++    return mode == InterpolationModeBicubic || mode == InterpolationModeHighQualityBicubic;
++}
++
++/* 取样落在 centre 时用从 *first 起的几个点、各占几分，返回个数，最多 sample_reach 个。
++ * 高质量的两种按缩小的倍数把核放宽。 */
++static double sample_reach(InterpolationMode mode, double scale)
++{
++    return (is_cubic_mode(mode) ? 4 : 2) * (is_wide_mode(mode) ? scale : 1) + 3;
++}
++
++static INT sample_weights(InterpolationMode mode, double scale, double centre, INT *first, double *weights)
++{
++    BOOL cubic = is_cubic_mode(mode);
++    double part;
++    INT i, count;
++
++    if (is_wide_mode(mode))
++    {
++        double reach = (cubic ? 2 : 1) * scale + 0.5, before, after;
++
++        *first = ceil(centre - reach);
++        count = max((INT)floor(centre + reach) - *first + 1, 1);
++        before = kernel_integral(cubic, (*first - 0.5 - centre) / scale);
++        for (i = 0; i < count; ++i, before = after)
++        {
++            after = kernel_integral(cubic, (*first + i + 0.5 - centre) / scale);
++            weights[i] = after - before;
++        }
++        return count;
++    }
++
++    *first = floor(centre);
++    part = centre - *first;
++    if (!cubic)
++    {
++        weights[0] = 1 - part;
++        weights[1] = part;
++        return part ? 2 : 1;
++    }
++    /* 三次的位置只有六位小数 */
++    part = floor(part * 64 + 1e-6) / 64;
++    if (!part)
++    {
++        weights[0] = 1;
++        return 1;
++    }
++    for (i = 0; i < 4; ++i) weights[i] = cubic_kernel(i - 1 - part);
++    --*first;
++    return 4;
++}
++
++/* 目标点 i 对着来源的 origin + i * step，Half 看点的正中。来源矩形这一轴从 begin 起、长 length */
++struct sample_line
++{
++    double origin, step, begin, length;
++    BOOL half;
++    INT size;           /* 图有多少点 */
++    BOOL tile;
++};
++
++static double sample_at(const struct sample_line *line, INT i)
++{
++    return line->origin + (line->half ? i + 0.5 : i) * line->step;
++}
++
++static BOOL sample_inside(const struct sample_line *line, double at)
++{
++    return at >= line->begin && at < line->begin + line->length;
++}
++
++/* 算出 [from, to) 这些目标点，都要落在来源矩形里。shift 是取样位置另外挪多少。
++ * cells 不是 0 时先把来源矩形平均成这么多格，再在格子上插值，两步合成一份占比。
++ * 不平铺的，图外各点颜色都一样，并成紧挨着图的那一点。 */
++static GpStatus make_sample_axis(struct sample_axis *axis, InterpolationMode mode, const struct sample_line *line,
++    INT from, INT to, INT cells, double shift)
++{
++    double scale = max(fabs(line->step), 1), cell = cells ? line->length / cells : 1, reach = sample_reach(mode, scale);
++    double *taps, *sum;
++    INT i, k, count = to - from;
++    ULONGLONG room;
++
++    if (!(reach * cell < INT_MAX / 32)) return OutOfMemory;
++    room = (ULONGLONG)(reach * cell) + 3;
++    if (!line->tile) room = min(room, line->size + 2);
++    if ((room * sizeof(float) + 2 * sizeof(INT)) * count > INT_MAX) return OutOfMemory;
++
++    axis->first = malloc((2 * sizeof(INT) + room * sizeof(float)) * count);
++    taps = malloc(((SIZE_T)reach + 1 + room) * sizeof(*taps));
++    if (!axis->first || !taps)
++    {
++        free_sample_axis(axis);
++        free(taps);
++        return OutOfMemory;
++    }
++    sum = taps + (SIZE_T)reach + 1;
++    axis->used = axis->first + count;
++    axis->weights = (float *)(axis->used + count);
++    axis->count = count;
++    axis->stride = room;
++    axis->low = INT_MAX;
++    axis->high = INT_MIN;
++
++    for (i = 0; i < count; ++i)
++    {
++        float *out = axis->weights + (size_t)i * room;
++        double at = sample_at(line, from + i);
++        INT first, base = 0, last = 0, n, tap;
++
++        if (cells) at = (at - line->begin) / cell;
++        n = sample_weights(mode, scale, (line->half ? at - 0.5 : at) + shift, &first, taps);
++        memset(sum, 0, room * sizeof(*sum));
++        for (tap = 0; tap < n; ++tap)
++        {
++            double left = first + tap, right = left + 1;
++
++            if (cells)
++            {
++                left = line->begin + left * cell;
++                right = left + cell;
++            }
++            for (k = floor(left); k < right; ++k)
++            {
++                INT to_point = line->tile ? k : min(max(k, -1), line->size);
++
++                if (!tap && k == (INT)floor(left)) base = to_point;
++                last = to_point;
++                sum[last - base] += taps[tap] * max(min(k + 1, right) - max(k, left), 0) / cell;
++            }
++        }
++        axis->first[i] = base;
++        axis->used[i] = last - base + 1;
++        for (k = 0; k <= last - base; ++k) out[k] = sum[k];
++        axis->low = min(axis->low, base);
++        axis->high = max(axis->high, last + 1);
++    }
++    free(taps);
++    return Ok;
++}
++
++/* 这一轴要从图里读哪一段。平铺的伸出去就整条都要 */
++static void sample_span(const struct sample_axis *axis, INT size, BOOL tile, INT *from, INT *length)
++{
++    INT low = axis->low, high = axis->high;
++
++    if (tile && (low < 0 || high > size)) low = 0, high = size;
++    low = min(max(low, 0), size - 1);
++    high = max(min(high, size), low + 1);
++    *from = low;
++    *length = high - low;
++}
++
++/* 伸出图外的点是图里的哪一点，-1 是图外的颜色 */
++static INT wrap_sample(INT at, INT size, BOOL tile, BOOL flip)
++{
++    INT turn;
++
++    if (at >= 0 && at < size) return at;
++    if (!tile) return -1;
++    turn = at >= 0 ? at / size : -((size - 1 - at) / size);
++    at -= turn * size;
++    return flip && (turn & 1) ? size - 1 - at : at;
++}
++
++static void premultiply_pixels(ARGB *pixels, SIZE_T count)
++{
++    const __m128i zero = _mm_setzero_si128(), half = _mm_set1_epi16(128), alpha = _mm_set1_epi32(0xff000000);
++    SIZE_T i;
++
++    for (i = 0; i + 4 <= count; i += 4)
++    {
++        __m128i v = _mm_loadu_si128((const __m128i *)(pixels + i)), a = _mm_and_si128(v, alpha), lo, hi;
++
++        if (_mm_movemask_epi8(_mm_cmpeq_epi32(a, alpha)) == 0xffff) continue;
++        lo = _mm_unpacklo_epi8(v, zero);
++        hi = _mm_unpackhi_epi8(v, zero);
++        lo = _mm_add_epi16(_mm_mullo_epi16(lo, _mm_shufflehi_epi16(_mm_shufflelo_epi16(lo, 255), 255)), half);
++        hi = _mm_add_epi16(_mm_mullo_epi16(hi, _mm_shufflehi_epi16(_mm_shufflelo_epi16(hi, 255), 255)), half);
++        lo = _mm_srli_epi16(_mm_add_epi16(lo, _mm_srli_epi16(lo, 8)), 8);
++        hi = _mm_srli_epi16(_mm_add_epi16(hi, _mm_srli_epi16(hi, 8)), 8);
++        v = _mm_or_si128(_mm_andnot_si128(alpha, _mm_packus_epi16(lo, hi)), a);
++        _mm_storeu_si128((__m128i *)(pixels + i), v);
++    }
++    if (i < count)
++        convert_32bppARGB_to_32bppPARGB(count - i, 1, (BYTE *)(pixels + i), 0, (const BYTE *)(pixels + i), 0);
++}
++
++/* 一行来源乘上占比，加进 sum，一点四个数 */
++static void add_weighted_row(float *sum, const ARGB *row, INT count, float weight)
++{
++    const __m128i zero = _mm_setzero_si128();
++    const __m128 part = _mm_set1_ps(weight);
++    INT i;
++
++    for (i = 0; i + 4 <= count; i += 4, sum += 16)
++    {
++        __m128i v = _mm_loadu_si128((const __m128i *)(row + i));
++        __m128i lo = _mm_unpacklo_epi8(v, zero), hi = _mm_unpackhi_epi8(v, zero);
++
++        _mm_storeu_ps(sum, _mm_add_ps(_mm_loadu_ps(sum), _mm_mul_ps(part, _mm_cvtepi32_ps(_mm_unpacklo_epi16(lo, zero)))));
++        _mm_storeu_ps(sum + 4, _mm_add_ps(_mm_loadu_ps(sum + 4), _mm_mul_ps(part, _mm_cvtepi32_ps(_mm_unpackhi_epi16(lo, zero)))));
++        _mm_storeu_ps(sum + 8, _mm_add_ps(_mm_loadu_ps(sum + 8), _mm_mul_ps(part, _mm_cvtepi32_ps(_mm_unpacklo_epi16(hi, zero)))));
++        _mm_storeu_ps(sum + 12, _mm_add_ps(_mm_loadu_ps(sum + 12), _mm_mul_ps(part, _mm_cvtepi32_ps(_mm_unpackhi_epi16(hi, zero)))));
++    }
++    for (; i < count; ++i, sum += 4)
++    {
++        __m128i v = _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(row[i]), zero), zero);
++        _mm_storeu_ps(sum, _mm_add_ps(_mm_loadu_ps(sum), _mm_mul_ps(part, _mm_cvtepi32_ps(v))));
++    }
++}
++
++/* 夹在 0 到 255 里，颜色不超过透明度：三次的核有负的，算出来会冒头 */
++static FORCEINLINE __m128 clamp_premultiplied(__m128 v)
++{
++    v = _mm_min_ps(_mm_max_ps(v, _mm_setzero_ps()), _mm_set1_ps(255));
++    return _mm_min_ps(v, _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 3, 3, 3)));
++}
++
++/* 先竖后横，来源已经乘好透明度，结果也是乘好的。第 x、y 个目标点写到 out[x * step_x + y * step_y]，
++ * 转了直角的把两个步子对调。 */
++static GpStatus resample_axes(const ARGB *pixels, const GpRect *area, const GpBitmap *bitmap,
++    const GpImageAttributes *attributes, InterpolationMode mode, const struct sample_axis *across,
++    const struct sample_axis *down, ARGB *out, INT step_x, INT step_y)
++{
++    /* 三次的每一趟都往下取整；1/16384 是给单精度误差留的，占比本来都是整分数 */
++    BOOL coarse = mode == InterpolationModeBicubic;
++    BOOL tile = attributes->wrap != WrapModeClamp, inside = across->low >= area->X && across->high <= area->X + area->Width;
++    const __m128 bias = _mm_set1_ps(coarse ? 1.0f / 16384 : 0.5f);
++    ARGB outside = attributes->outside_color;
++    __m128 edge;
++    float *sum, *line, *row;
++    INT x, y, k, width = across->high - across->low;
++
++    if (((ULONGLONG)area->Width + width) * 4 * sizeof(float) > INT_MAX) return OutOfMemory;
++    sum = malloc(((SIZE_T)area->Width + (inside ? 0 : width)) * 4 * sizeof(float));
++    if (!sum) return OutOfMemory;
++    line = inside ? sum + (across->low - area->X) * 4 : sum + (SIZE_T)area->Width * 4;
++    premultiply_pixels(&outside, 1);
++    edge = _mm_set_ps(outside >> 24, outside >> 16 & 0xff, outside >> 8 & 0xff, outside & 0xff);
++
++    for (y = 0; y < down->count; ++y)
++    {
++        const float *weights = down->weights + (size_t)y * down->stride;
++        float missing = 0;
++
++        memset(sum, 0, (SIZE_T)area->Width * 4 * sizeof(float));
++        for (k = 0; k < down->used[y]; ++k)
++        {
++            INT from = wrap_sample(down->first[y] + k, bitmap->height, tile, attributes->wrap & WrapModeTileFlipY);
++
++            if (from < 0) missing += weights[k];
++            else if (weights[k]) add_weighted_row(sum, pixels + (SIZE_T)(from - area->Y) * area->Width, area->Width, weights[k]);
++        }
++        if (missing || coarse)
++        {
++            __m128 more = _mm_mul_ps(edge, _mm_set1_ps(missing));
++
++            for (x = 0; x < area->Width; ++x)
++            {
++                __m128 v = _mm_add_ps(_mm_loadu_ps(sum + x * 4), more);
++
++                if (coarse) v = clamp_premultiplied(_mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_add_ps(v, bias))));
++                _mm_storeu_ps(sum + x * 4, v);
++            }
++        }
++        if (!inside)
++            for (x = 0; x < width; ++x)
++            {
++                INT from = wrap_sample(across->low + x, bitmap->width, tile, attributes->wrap & WrapModeTileFlipX);
++                _mm_storeu_ps(line + x * 4, from < 0 ? edge : _mm_loadu_ps(sum + (from - area->X) * 4));
++            }
++
++        for (x = 0; x < across->count; ++x)
++        {
++            const float *part = across->weights + (size_t)x * across->stride;
++            __m128 v = _mm_setzero_ps();
++            __m128i whole;
++
++            row = line + (SIZE_T)(across->first[x] - across->low) * 4;
++            for (k = 0; k < across->used[x]; ++k)
++                v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(row + k * 4), _mm_load1_ps(part + k)));
++            whole = _mm_cvttps_epi32(clamp_premultiplied(_mm_add_ps(v, bias)));
++            whole = _mm_packs_epi32(whole, whole);
++            out[(SIZE_T)y * step_y + (SIZE_T)x * step_x] = _mm_cvtsi128_si32(_mm_packus_epi16(whole, whole));
++        }
++    }
++    free(sum);
++    return Ok;
+ }
+ 
++/* 斜着缩得多时一个目标点要看上千个来源点。先把来源 step[0] 乘 step[1] 点并成一格（平均），再在格子上取：
++ * 核在一格里的积分照旧，只是当成一格里处处一样重。area 换成格子的号，伸出图外的格子也填好，取的时候不用再绕。 */
++static GpStatus group_pixels(const ARGB *pixels, GpRect *area, const GpBitmap *bitmap,
++    const GpImageAttributes *attributes, const struct sample_axis axis[2], const INT step[2], ARGB **grouped)
++{
++    INT left = axis[0].low / step[0], top = axis[1].low / step[1];
++    INT width = axis[0].high / step[0] - left, height = axis[1].high / step[1] - top;
++    BOOL tile = attributes->wrap != WrapModeClamp;
++    float part = 1.0f / ((float)step[0] * step[1]);
++    ARGB outside = attributes->outside_color, *out;
++    INT x, y, i, k, *columns;
++    UINT *sums;
++
++    premultiply_pixels(&outside, 1);
++    if ((ULONGLONG)width * height > INT_MAX / sizeof(ARGB) || (ULONGLONG)width * step[0] > INT_MAX / sizeof(*columns))
++        return OutOfMemory;
++    out = malloc((SIZE_T)width * height * sizeof(*out));
++    columns = malloc((SIZE_T)width * step[0] * sizeof(*columns));
++    sums = malloc((SIZE_T)width * 4 * sizeof(*sums));
++    if (!out || !columns || !sums)
++    {
++        free(out);
++        free(columns);
++        free(sums);
++        return OutOfMemory;
++    }
++    for (x = 0; x < width * step[0]; ++x)
++    {
++        INT at = wrap_sample(left * step[0] + x, bitmap->width, tile, attributes->wrap & WrapModeTileFlipX);
++        columns[x] = at >= area->X && at < area->X + area->Width ? at - area->X : -1;
++    }
++
++    for (y = 0; y < height; ++y)
++    {
++        memset(sums, 0, (SIZE_T)width * 4 * sizeof(*sums));
++        for (k = 0; k < step[1]; ++k)
++        {
++            INT from = wrap_sample((top + y) * step[1] + k, bitmap->height, tile, attributes->wrap & WrapModeTileFlipY);
++            const ARGB *row = NULL;
++
++            if (from >= area->Y && from < area->Y + area->Height) row = pixels + (SIZE_T)(from - area->Y) * area->Width;
++            for (x = 0; x < width; ++x)
++            {
++                const INT *column = columns + (SIZE_T)x * step[0];
++                __m128i sum = _mm_loadu_si128((const __m128i *)(sums + x * 4)), zero = _mm_setzero_si128();
++
++                if (row && column[0] >= 0 && column[step[0] - 1] == column[0] + step[0] - 1)
++                {
++                    /* 整格都在图里，挨着放 */
++                    const ARGB *in = row + column[0];
++
++                    for (i = 0; i + 4 <= step[0]; i += 4)
++                    {
++                        __m128i v = _mm_loadu_si128((const __m128i *)(in + i));
++                        v = _mm_add_epi16(_mm_unpacklo_epi8(v, zero), _mm_unpackhi_epi8(v, zero));
++                        sum = _mm_add_epi32(sum, _mm_add_epi32(_mm_unpacklo_epi16(v, zero), _mm_unpackhi_epi16(v, zero)));
++                    }
++                    for (; i < step[0]; ++i)
++                        sum = _mm_add_epi32(sum, _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(in[i]), zero), zero));
++                }
++                else for (i = 0; i < step[0]; ++i)
++                {
++                    ARGB pixel = row && column[i] >= 0 ? row[column[i]] : outside;
++                    sum = _mm_add_epi32(sum, _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(pixel), zero), zero));
++                }
++                _mm_storeu_si128((__m128i *)(sums + x * 4), sum);
++            }
++        }
++        for (x = 0; x < width; ++x)
++        {
++            __m128 v = _mm_mul_ps(_mm_cvtepi32_ps(_mm_loadu_si128((const __m128i *)(sums + x * 4))), _mm_set1_ps(part));
++            __m128i whole = _mm_cvtps_epi32(v);
++
++            whole = _mm_packs_epi32(whole, whole);
++            out[(SIZE_T)y * width + x] = _mm_cvtsi128_si32(_mm_packus_epi16(whole, whole));
++        }
++    }
++    free(columns);
++    free(sums);
++    area->X = left;
++    area->Y = top;
++    area->Width = width;
++    area->Height = height;
++    *grouped = out;
++    return Ok;
++}
++
++/* 一行里挨着的 count 个点各乘占比加起来 */
++static FORCEINLINE __m128 sum_pixels(const ARGB *row, const float *weights, INT count)
++{
++    const __m128i zero = _mm_setzero_si128();
++    __m128 a = _mm_setzero_ps(), b = a;
++    INT i;
++
++    for (i = 0; i + 2 <= count; i += 2)
++    {
++        __m128i v = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)(row + i)), zero);
++
++        a = _mm_add_ps(a, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(v, zero)), _mm_set1_ps(weights[i])));
++        b = _mm_add_ps(b, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(v, zero)), _mm_set1_ps(weights[i + 1])));
++    }
++    if (i < count)
++    {
++        __m128i v = _mm_unpacklo_epi8(_mm_cvtsi32_si128(row[i]), zero);
++        a = _mm_add_ps(a, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(v, zero)), _mm_set1_ps(weights[i])));
++    }
++    return _mm_add_ps(a, b);
++}
++
++/* 转了角、斜着的：每个目标点单独取。普通两种不管缩多少都只看附近几个点；
++ * 高质量两种在来源的横竖方向上，按一个目标点跨多宽放宽核（gdipscale.cpp 的 turn）。 */
++static GpStatus resample_turned(const ARGB *pixels, const GpRect *area, const GpBitmap *bitmap,
++    const GpImageAttributes *attributes, InterpolationMode mode, const double to_source[6], const double scale[2],
++    const double shift[2], const INT step[2], const GpRectF *src, BOOL half, const RECT *dst, ARGB *out)
++{
++    BOOL coarse = mode == InterpolationModeBicubic, tile = attributes->wrap != WrapModeClamp;
++    const __m128 bias = _mm_set1_ps(coarse ? 1.0f / 16384 : 0.5f);
++    double centre = half ? 0.5 : 0, *taps;
++    ARGB outside = attributes->outside_color;
++    double wide = scale[0] / step[0], tall = scale[1] / step[1];
++    INT x, y, i, k, room = sample_reach(mode, wide) + 1, room_y = sample_reach(mode, tall) + 1;
++    float *parts;
++
++    premultiply_pixels(&outside, 1);
++    taps = malloc(((SIZE_T)room + room_y) * sizeof(*taps) + room * sizeof(*parts));
++    if (!taps) return OutOfMemory;
++    parts = (float *)(taps + room + room_y);
++
++    for (y = dst->top; y < dst->bottom; ++y) for (x = dst->left; x < dst->right; ++x, ++out)
++    {
++        double sx = to_source[0] * (x + centre) + to_source[2] * (y + centre) + to_source[4];
++        double sy = to_source[1] * (x + centre) + to_source[3] * (y + centre) + to_source[5];
++        INT first_x, first_y, count_x, count_y;
++        __m128 v = _mm_setzero_ps();
++        __m128i whole;
++
++        if (!(sx >= src->X && sx < src->X + src->Width && sy >= src->Y && sy < src->Y + src->Height)) continue;
++        /* 点的正中在来源里数到第几格的正中 */
++        sx = (sx - centre + shift[0] + 0.5) / step[0] - 0.5;
++        sy = (sy - centre + shift[1] + 0.5) / step[1] - 0.5;
++        count_x = sample_weights(mode, wide, sx, &first_x, taps);
++        count_y = sample_weights(mode, tall, sy, &first_y, taps + room);
++        if (is_wide_mode(mode) && first_x >= area->X && first_x + count_x <= area->X + area->Width &&
++            first_y >= area->Y && first_y + count_y <= area->Y + area->Height)
++        {
++            /* 都在手边的，一行行加，不用一个个绕 */
++            const ARGB *row = pixels + (SIZE_T)(first_y - area->Y) * area->Width + first_x - area->X;
++
++            for (i = 0; i < count_x; ++i) parts[i] = taps[i];
++            for (k = 0; k < count_y; ++k, row += area->Width)
++                v = _mm_add_ps(v, _mm_mul_ps(sum_pixels(row, parts, count_x), _mm_set1_ps(taps[room + k])));
++        }
++        else for (i = 0; i < count_x; ++i)
++        {
++            INT column = wrap_sample(first_x + i, bitmap->width, tile, attributes->wrap & WrapModeTileFlipX);
++            __m128 sum = _mm_setzero_ps();
++
++            for (k = 0; k < count_y; ++k)
++            {
++                INT row = wrap_sample(first_y + k, bitmap->height, tile, attributes->wrap & WrapModeTileFlipY);
++                ARGB pixel = outside;
++                __m128i wide;
++
++                if (column >= 0 && row >= 0) pixel = pixels[(SIZE_T)(row - area->Y) * area->Width + column - area->X];
++                wide = _mm_unpacklo_epi8(_mm_cvtsi32_si128(pixel), _mm_setzero_si128());
++                sum = _mm_add_ps(sum, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(wide, _mm_setzero_si128())),
++                    _mm_set1_ps(taps[room + k])));
++            }
++            if (coarse) sum = clamp_premultiplied(_mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_add_ps(sum, bias))));
++            v = _mm_add_ps(v, _mm_mul_ps(sum, _mm_set1_ps(taps[i])));
++        }
++        whole = _mm_cvttps_epi32(clamp_premultiplied(_mm_add_ps(v, bias)));
++        whole = _mm_packs_epi32(whole, whole);
++        *out = _mm_cvtsi128_si32(_mm_packus_epi16(whole, whole));
++    }
++    free(taps);
++    return Ok;
++}
++
++/* 最长边到这么多点的，普通两种方式缩小时先平均（真 Windows 419 不平均、420 平均） */
++#define AVERAGE_FROM 420
++
++/* 这一轴先平均成几格，0 是不用。普通双线性平均到目标那么多点，三次的平均到两倍 */
++static INT average_cells(InterpolationMode mode, double src, double dst)
++{
++    double cells = is_cubic_mode(mode) ? 2 * dst : dst;
++
++    if (is_wide_mode(mode) || !(src > cells * (1 + 1e-5))) return 0;
++    return max((INT)(cells + 0.5), 1);
++}
++
++/* 除最近点以外的缩放和转角。points 是来源矩形左上、右上、左下三个角落在哪。
++ * 微软公开文档只说 HighQuality 两种会先滤波；各种方式到底怎么算，都照真 Windows 的答案。 */
++static GpStatus draw_resampled(GpGraphics *graphics, GpBitmap *bitmap, const GpPointF *points, const GpRectF *src,
++    const GpImageAttributes *attributes, const CGpEffect *effect)
++{
++    InterpolationMode mode = graphics->interpolation;
++    BOOL half = graphics->pixeloffset == PixelOffsetModeHalf || graphics->pixeloffset == PixelOffsetModeHighQuality;
++    BOOL tile = attributes->wrap != WrapModeClamp, straight, turned;
++    double ax = (double)points[1].X - points[0].X, ay = (double)points[1].Y - points[0].Y;
++    double bx = (double)points[2].X - points[0].X, by = (double)points[2].Y - points[0].Y;
++    double det = ax * by - ay * bx, to_source[6], scale[2], shift[2] = {0};
++    struct sample_axis axis[2] = {{0}};     /* 来源的横、竖 */
++    INT i, width, height, step[2] = {1, 1};
++    GpRectF bounds;
++    BitmapData data;
++    GpRect area;
++    RECT dst;
++    ARGB *pixels = NULL, *out = NULL;
++    GpStatus stat;
++
++    if (!det) return Ok;
++    straight = fabs(ay) < 1e-3 && fabs(bx) < 1e-3;
++    turned = fabs(ax) < 1e-3 && fabs(by) < 1e-3;
++    if (fabs(hypot(ax, ay) / src->Width - 1) < 1e-5 && fabs(hypot(bx, by) / src->Height - 1) < 1e-5)
++    {
++        /* 大小没变就不用滤波；翻面、转直角又落在整点上的，一点对一点搬 */
++        if (is_wide_mode(mode)) mode = is_cubic_mode(mode) ? InterpolationModeBicubic : InterpolationModeBilinear;
++        if ((straight || turned) && points[0].X == floorf(points[0].X) && points[0].Y == floorf(points[0].Y)) half = TRUE;
++    }
++
++    stat = get_graphics_device_bounds(graphics, &bounds);
++    if (stat != Ok) return stat;
++    dst.left = floor(max(points[0].X + min(ax, 0) + min(bx, 0), bounds.X));
++    dst.top = floor(max(points[0].Y + min(ay, 0) + min(by, 0), bounds.Y));
++    dst.right = ceil(min(points[0].X + max(ax, 0) + max(bx, 0), bounds.X + bounds.Width));
++    dst.bottom = ceil(min(points[0].Y + max(ay, 0) + max(by, 0), bounds.Y + bounds.Height));
++    if (IsRectEmpty(&dst)) return Ok;
++
++    /* 真 Windows 的高质量两种，转了角又取点正中时，整幅沿来源两个方向各偏半个目标点 */
++    if (is_wide_mode(mode) && half && !straight)
++    {
++        shift[0] = -src->Width / hypot(ax, ay) / 2;
++        shift[1] = -src->Height / hypot(bx, by) / 2;
++    }
++
++    if (straight || turned)
++    {
++        BOOL average = max(src->Width, src->Height) >= AVERAGE_FROM;
++        LONG *from[2] = { turned ? &dst.top : &dst.left, turned ? &dst.left : &dst.top };
++        LONG *to[2] = { turned ? &dst.bottom : &dst.right, turned ? &dst.right : &dst.bottom };
++
++        for (i = 0; i < 2 && stat == Ok; ++i)
++        {
++            double length = i ? (turned ? bx : by) : (turned ? ay : ax);
++            struct sample_line line;
++
++            line.begin = i ? src->Y : src->X;
++            line.length = i ? src->Height : src->Width;
++            line.size = i ? bitmap->height : bitmap->width;
++            line.step = line.length / length;
++            line.origin = line.begin - (i == turned ? points[0].X : points[0].Y) * line.step;
++            line.half = half;
++            line.tile = tile;
++            while (*from[i] < *to[i] && !sample_inside(&line, sample_at(&line, *from[i]))) ++*from[i];
++            while (*from[i] < *to[i] && !sample_inside(&line, sample_at(&line, *to[i] - 1))) --*to[i];
++            if (*from[i] == *to[i]) break;
++            stat = make_sample_axis(&axis[i], mode, &line, *from[i], *to[i],
++                average ? average_cells(mode, line.length, fabs(length)) : 0, shift[i]);
++        }
++        if (stat != Ok || IsRectEmpty(&dst)) goto done;
++    }
++    else
++    {
++        double reach;
++
++        to_source[0] = by / det * src->Width;
++        to_source[1] = -ay / det * src->Height;
++        to_source[2] = -bx / det * src->Width;
++        to_source[3] = ax / det * src->Height;
++        to_source[4] = src->X - to_source[0] * points[0].X - to_source[2] * points[0].Y;
++        to_source[5] = src->Y - to_source[1] * points[0].X - to_source[3] * points[0].Y;
++        for (i = 0; i < 2; ++i)
++        {
++            scale[i] = max(fabs(to_source[i]) + fabs(to_source[i + 2]), 1);
++            reach = sample_reach(mode, scale[i]) + 1 + scale[i];
++            if (!(reach < INT_MAX / 32)) return OutOfMemory;
++            axis[i].low = floor((i ? src->Y : src->X) - reach);
++            axis[i].high = ceil((i ? src->Y + src->Height : src->X + src->Width) + reach);
++            /* 并过以后一个目标点还跨三到六格，形状看不出差别。2048 见方的一格，每样加起来还放得进 31 位 */
++            if (is_wide_mode(mode)) step[i] = min(max(scale[i] / 3, 1), 2048);
++            /* 凑成整格再读，不然边上一格会混进没读的 */
++            axis[i].low = floor((double)axis[i].low / step[i]) * step[i];
++            axis[i].high = ceil((double)axis[i].high / step[i]) * step[i];
++        }
++    }
++
++    sample_span(&axis[0], bitmap->width, tile, &area.X, &area.Width);
++    sample_span(&axis[1], bitmap->height, tile, &area.Y, &area.Height);
++    width = dst.right - dst.left;
++    height = dst.bottom - dst.top;
++    if ((ULONGLONG)area.Width * area.Height > INT_MAX / sizeof(ARGB) || (ULONGLONG)width * height > INT_MAX / sizeof(ARGB))
++    {
++        stat = OutOfMemory;
++        goto done;
++    }
++    pixels = malloc((SIZE_T)area.Width * area.Height * sizeof(ARGB));
++    out = calloc((SIZE_T)width * height, sizeof(ARGB));
++    if (!pixels || !out)
++    {
++        stat = OutOfMemory;
++        goto done;
++    }
++
++    data.Width = area.Width;
++    data.Height = area.Height;
++    data.Stride = area.Width * sizeof(ARGB);
++    data.Scan0 = pixels;
++    data.PixelFormat = PixelFormat32bppARGB;
++    if (!effect && bitmap->format == PixelFormat32bppPARGB)
++        data.PixelFormat = apply_image_attributes(attributes, NULL, 0, 0, 0, ColorAdjustTypeBitmap, bitmap->format);
++    stat = GdipBitmapLockBits(bitmap, &area, ImageLockModeRead | ImageLockModeUserInputBuf, data.PixelFormat, &data);
++    if (stat == Ok) stat = GdipBitmapUnlockBits(bitmap, &data);
++    if (stat != Ok) goto done;
++
++    if (effect)
++        apply_color_effect(effect, (BYTE *)pixels, area.Width, area.Height, data.Stride, PixelFormat32bppARGB);
++    apply_image_attributes(attributes, (BYTE *)pixels, area.Width, area.Height, data.Stride, ColorAdjustTypeBitmap, data.PixelFormat);
++    if (data.PixelFormat == PixelFormat32bppARGB) premultiply_pixels(pixels, (SIZE_T)area.Width * area.Height);
++
++    if (straight) stat = resample_axes(pixels, &area, bitmap, attributes, mode, &axis[0], &axis[1], out, 1, width);
++    else if (turned) stat = resample_axes(pixels, &area, bitmap, attributes, mode, &axis[0], &axis[1], out, width, 1);
++    else
++    {
++        if (step[0] > 1 || step[1] > 1)
++        {
++            ARGB *grouped;
++
++            if ((stat = group_pixels(pixels, &area, bitmap, attributes, axis, step, &grouped)) != Ok) goto done;
++            free(pixels);
++            pixels = grouped;
++        }
++        stat = resample_turned(pixels, &area, bitmap, attributes, mode, to_source, scale, shift, step, src, half, &dst, out);
++    }
++    if (stat != Ok) goto done;
++
++    gdi_transform_acquire(graphics);
++    stat = alpha_blend_pixels(graphics, dst.left, dst.top, (BYTE *)out, width, height, width * sizeof(ARGB), PixelFormat32bppPARGB);
++    gdi_transform_release(graphics);
++
++done:
++    free_sample_axis(&axis[0]);
++    free_sample_axis(&axis[1]);
++    free(pixels);
++    free(out);
++    return stat;
++}
++
+ static GpStatus draw_image_points_rect(GpGraphics *graphics, GpImage *image,
+      GDIPCONST GpPointF *points, INT count, REAL srcx, REAL srcy, REAL srcwidth,
+      REAL srcheight, GpUnit srcUnit, GDIPCONST GpImageAttributes* imageAttributes,
+@@ -3367,6 +4041,10 @@
+             ptf[1].X - ptf[0].X != srcwidth || ptf[2].Y - ptf[0].Y != srcheight ||
+             srcx < 0 || srcy < 0 ||
+             srcx + srcwidth > bitmap->width || srcy + srcheight > bitmap->height)
++            do_resampling = TRUE;
++        /* 大小没变、位置不在整点上的也要插值（真 Windows：gdipscale.cpp 的 place） */
++        if (graphics->interpolation != InterpolationModeNearestNeighbor &&
++            (ptf[0].X != floorf(ptf[0].X) || ptf[0].Y != floorf(ptf[0].Y)))
+             do_resampling = TRUE;
+ 
+         if (effect || imageAttributes || graphics->alpha_hdc || do_resampling ||
+@@ -3387,6 +4065,12 @@
+ 
+             if (!imageAttributes)
+                 imageAttributes = &defaultImageAttributes;
++
++            if (do_resampling && interpolation != InterpolationModeNearestNeighbor)
++            {
++                GpRectF src = { srcx, srcy, srcwidth, srcheight };
++                return draw_resampled(graphics, bitmap, ptf, &src, imageAttributes, effect);
++            }
+ 
+             dst_area.left = dst_area.right = pti[0].x;
+             dst_area.top = dst_area.bottom = pti[0].y;
+@@ -3412,8 +4096,8 @@
+ 
+             if (do_resampling)
+             {
+-                get_bitmap_sample_size(interpolation, imageAttributes->wrap,
+-                    bitmap, srcx, srcy, srcwidth, srcheight, &src_area);
++                get_bitmap_sample_size(imageAttributes->wrap, bitmap,
++                    srcx, srcy, srcwidth, srcheight, &src_area);
+             }
+             else
+             {

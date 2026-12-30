@@ -1,0 +1,6 @@
+misc 2: made 2000, last 00000000, opened 2000
+event 1
+misc 100: made 2000, last 00000000, opened 2000
+event 1
+misc 900: made 2000, last 00000000, opened 2000
+event 1

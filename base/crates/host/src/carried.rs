@@ -32,6 +32,8 @@ pub(crate) enum What {
     Thread(base_nt::thread::About),
     /// 文档「DuplicateHandle」：普通本地键，用共享注册表里的完整路径和原来的视图、句柄记号。另带一条连接，见 dupkey.c。
     Key(Vec<u16>, u32, u32),
+    /// 共用的显卡资源的 NT 句柄（[`base_nt::dxgk::Bundle`]）：表里哪一项，内存去问哪个 Mac 进程要（[`crate::surfaces`]）
+    Dxgk(Shared, u32),
 }
 
 /// 还没结束的进程说自己：PEB 在哪、谁开的它、怎么跑、映像的路径
@@ -137,6 +139,7 @@ impl Body {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
+            What::Dxgk(s, mac) => self.byte(11).number(s.index).wide(s.serial).number(*mac),
             What::File(crate::files::Passed {
                 keeps_position,
                 root,
@@ -283,6 +286,7 @@ impl<'a> Fields<'a> {
             1 => What::Event(self.shared()?),
             2 => What::Semaphore(self.shared()?),
             3 => What::Mutant(self.shared()?),
+            11 => What::Dxgk(self.shared()?, self.number()?),
             4 => What::File(crate::files::Passed {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
@@ -443,6 +447,7 @@ mod tests {
             What::Event(shared),
             What::Semaphore(shared),
             What::Mutant(shared),
+            What::Dxgk(shared, 123),
             What::File(passed(None)),
             What::File(passed(Some(handed(None)))),
             What::File(passed(Some(handed(Some(9))))),

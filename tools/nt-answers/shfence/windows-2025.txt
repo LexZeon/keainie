@@ -1,0 +1,21 @@
+devices 00000000
+make 00000000 value 5
+handle 00000000 1
+open 00000000 1
+starts at 5
+signal 00000000 seen 1 now 6
+signal back 00000000 seen 1 now 9
+event 00000000 early 258 then 0
+nowhere to put the handle 80070057
+null 80070057 0
+an event 80070057 0
+nonsense 80070057 0
+named 00000000 1
+named again 887a002c 0
+empty name 00000000 1
+empty name 00000000 1
+as a texture 80070057 0
+a texture's handle 80070057 0
+only a handle left 00000000 1
+still 10
+not shared 00000000 handle 80070057 0

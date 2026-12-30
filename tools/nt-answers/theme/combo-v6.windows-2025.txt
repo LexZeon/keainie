@@ -1,0 +1,18 @@
+parent gives nothing
+  list                         text red 0 dark 1; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  list with focus              text red 0 dark 1; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  list off                     text red 0 dark 0; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  owner drawn list             text red 0 dark 0; fill blue 0% highlight 0% white 90%; drawitem 1 state 1000
+  owner drawn list with focus  text red 0 dark 0; fill blue 0% highlight 0% white 90%; drawitem 1 state 1011
+  edit                         text red 0 dark 1; fill blue 0% highlight 0% white 80%; drawitem 0 state 0
+  edit off                     text red 0 dark 0; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  simple                       text red 0 dark 1; fill blue 0% highlight 10% white 80%; drawitem 0 state 0
+parent gives colors
+  list                         text red 0 dark 1; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  list with focus              text red 0 dark 1; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  list off                     text red 0 dark 0; fill blue 0% highlight 0% white 0%; drawitem 0 state 0
+  owner drawn list             text red 0 dark 0; fill blue 70% highlight 0% white 20%; drawitem 1 state 1000
+  owner drawn list with focus  text red 0 dark 0; fill blue 70% highlight 0% white 20%; drawitem 1 state 1011
+  edit                         text red 1 dark 0; fill blue 50% highlight 0% white 30%; drawitem 0 state 0
+  edit off                     text red 0 dark 0; fill blue 50% highlight 0% white 0%; drawitem 0 state 0
+  simple                       text red 1 dark 0; fill blue 80% highlight 10% white 10%; drawitem 0 state 0

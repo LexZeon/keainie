@@ -1,0 +1,1254 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme：主题一直开着，类、尺寸、颜色、字体照真 Windows 答
+
+「Visual Styles Reference」：Windows 8 起视觉样式关不掉。登记表里没写的当成开着，写着 0 的照办；高对比度时关掉
+（真 Windows 换一份全用系统颜色的样式，仍答开着；我们没有那一份，控件照系统颜色画老样子）。
+样式文件头一次有人打开类才读，节里的内容用到才解析；问高对比度要接上桌面，挪到头一次有人问主题的时候，
+不开窗口的程序装载这个库不多等。
+类：程序自己的类（Explorer::TreeView）继承同名的基类，一个类按 DPI 各给一个句柄，SetWindowTheme 给空串就摘掉。
+尺寸、边距、点中哪里、系统度量、字体大小、各种空指针和无效参数的答案，照 tools/nt-answers/theme 的 api.c、
+parts.c、fontdpi.c（真 Windows Server 2025）。节名里的部件、状态可以写号码，Wine 的头文件里没有名字的也写得出来。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/system.c
++++ b/dlls/uxtheme/system.c
+@@ -130,70 +130,87 @@
+   return dwRet;
+ }
+ 
++/* 真 Windows 默认样式的路径和名字，大小写照 theme/api.c 问来的。底座把 light.msstyles 挂在这里；程序拿这两个名字
++ * 挑自己的画法（WPF 照「文件名.颜色名」找控件样式），答别的名字会退回最老的样子 */
++static const WCHAR default_theme[] = L"%SystemRoot%\\resources\\themes\\Aero\\Aero.msstyles";
++
+ /***********************************************************************
+- *      UXTHEME_LoadTheme
++ *      load_config
+  *
+- * Set the current active theme from the registry
++ * 只看主题开没开、是哪一份，不碰样式文件。头一次有人问才看：问高对比度要接上桌面，不开窗口的程序装载这个库不该等那一下。登记表里没写的当成开着
++ * （「Visual Styles Reference」：Windows 8 起视觉样式关不掉）；写着 0 的照办
+  */
+-static void UXTHEME_LoadTheme(void)
++static BOOL CALLBACK load_config(INIT_ONCE *once, void *param, void **context)
+ {
+-    HKEY hKey;
+-    DWORD buffsize;
+-    HRESULT hr;
+-    WCHAR tmp[10];
+-    PTHEME_FILE pt;
++    HIGHCONTRASTW contrast = {sizeof(contrast)};
++    WCHAR text[MAX_PATH] = L"";
++    DWORD size;
++    HKEY key;
+ 
+-    /* Get current theme configuration */
+-    if(!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey)) {
+-        TRACE("Loading theme config\n");
+-        buffsize = sizeof(tmp);
+-        if (!RegQueryValueExW(hKey, L"ThemeActive", NULL, NULL, (BYTE*)tmp, &buffsize)) {
+-            bThemeActive = (tmp[0] != '0');
+-        }
+-        else {
+-            bThemeActive = FALSE;
+-            TRACE("Failed to get ThemeActive: %ld\n", GetLastError());
+-        }
+-        buffsize = sizeof(szCurrentColor);
+-        if (RegQueryValueExW(hKey, L"ColorName", NULL, NULL, (BYTE*)szCurrentColor, &buffsize))
+-            szCurrentColor[0] = '\0';
+-        buffsize = sizeof(szCurrentSize);
+-        if (RegQueryValueExW(hKey, L"SizeName", NULL, NULL, (BYTE*)szCurrentSize, &buffsize))
+-            szCurrentSize[0] = '\0';
+-        if (query_reg_path (hKey, L"DllName", szCurrentTheme))
+-            szCurrentTheme[0] = '\0';
+-        RegCloseKey(hKey);
++    bThemeActive = TRUE;
++    if (!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &key))
++    {
++        size = sizeof(text);
++        if (!RegQueryValueExW(key, L"ThemeActive", NULL, NULL, (BYTE *)text, &size))
++            bThemeActive = text[0] != '0';
++        size = sizeof(szCurrentColor);
++        if (RegQueryValueExW(key, L"ColorName", NULL, NULL, (BYTE *)szCurrentColor, &size))
++            szCurrentColor[0] = 0;
++        size = sizeof(szCurrentSize);
++        if (RegQueryValueExW(key, L"SizeName", NULL, NULL, (BYTE *)szCurrentSize, &size))
++            szCurrentSize[0] = 0;
++        if (query_reg_path(key, L"DllName", szCurrentTheme))
++            szCurrentTheme[0] = 0;
++        RegCloseKey(key);
+     }
+-    else
+-        TRACE("Failed to open theme registry key\n");
+-
+-    if(bThemeActive) {
+-        /* Make sure the theme requested is actually valid */
+-        hr = MSSTYLES_OpenThemeFile(szCurrentTheme,
+-                                    szCurrentColor[0]?szCurrentColor:NULL,
+-                                    szCurrentSize[0]?szCurrentSize:NULL,
+-                                    &pt);
+-        if(FAILED(hr)) {
+-            bThemeActive = FALSE;
+-            szCurrentTheme[0] = '\0';
+-            szCurrentColor[0] = '\0';
+-            szCurrentSize[0] = '\0';
+-        }
+-        else {
+-            /* Make sure the global color & size match the theme */
+-            lstrcpynW(szCurrentColor, pt->pszSelectedColor, ARRAY_SIZE(szCurrentColor));
+-            lstrcpynW(szCurrentSize, pt->pszSelectedSize, ARRAY_SIZE(szCurrentSize));
++    ExpandEnvironmentStringsW(default_theme, text, ARRAY_SIZE(text));
++    if (!szCurrentTheme[0] || !wcsicmp(szCurrentTheme, text)) lstrcpyW(szCurrentTheme, text);
++    if (!szCurrentColor[0]) lstrcpyW(szCurrentColor, L"NormalColor");
++    if (!szCurrentSize[0]) lstrcpyW(szCurrentSize, L"NormalSize");
+ 
+-            UXTHEME_SetActiveTheme(pt);
+-            TRACE("Theme active: %s %s %s\n", debugstr_w(szCurrentTheme),
+-                debugstr_w(szCurrentColor), debugstr_w(szCurrentSize));
+-            MSSTYLES_CloseThemeFile(pt);
+-        }
+-    }
+-    if(!bThemeActive) {
+-        MSSTYLES_SetActiveTheme(NULL, FALSE);
+-        TRACE("Theming not active\n");
++    /* 高对比度下控件照系统颜色画老样子：真 Windows 换一份全用系统颜色的样式，我们没有那一份 */
++    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
++            && (contrast.dwFlags & HCF_HIGHCONTRASTON))
++        bThemeActive = FALSE;
++    TRACE("active %d, %s %s %s\n", bThemeActive, debugstr_w(szCurrentTheme), debugstr_w(szCurrentColor),
++          debugstr_w(szCurrentSize));
++    return TRUE;
++}
++
++static BOOL theme_active(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, load_config, NULL, NULL);
++    return bThemeActive;
++}
++
++/***********************************************************************
++ *      load_theme
++ *
++ * 第一次有人打开类才读样式文件。只读样子，不照里面的 [SysMetrics] 改系统的颜色和尺寸：那些是底座照真 Windows 定的
++ */
++static BOOL CALLBACK load_theme(INIT_ONCE *once, void *param, void **context)
++{
++    PTHEME_FILE file;
++
++    if (FAILED(MSSTYLES_OpenThemeFile(szCurrentTheme, szCurrentColor, szCurrentSize, &file)))
++    {
++        WARN("cannot load %s\n", debugstr_w(szCurrentTheme));
++        return TRUE;
+     }
++    MSSTYLES_SetActiveTheme(file, FALSE);
++    MSSTYLES_CloseThemeFile(file);
++    return TRUE;
++}
++
++BOOL UXTHEME_LoadTheme(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    if (!theme_active()) return FALSE;
++    InitOnceExecuteOnce(&once, load_theme, NULL, NULL);
++    return TRUE;
+ }
+ 
+ /***********************************************************************/
+@@ -427,6 +444,7 @@
+     WCHAR tmp[2];
+     HRESULT hr;
+ 
++    theme_active();
+     if(tf) {
+         bThemeActive = TRUE;
+         same_theme = !lstrcmpW(szCurrentTheme, tf->szThemeFile)
+@@ -510,7 +528,6 @@
+     atSubIdList          = GlobalAddAtomW(L"ux_subidlst");
+     atDialogThemeEnabled = GlobalAddAtomW(L"ux_dialogtheme");
+ 
+-    UXTHEME_LoadTheme();
+     ThemeHooksInstall();
+ }
+ 
+@@ -538,9 +555,11 @@
+  */
+ BOOL WINAPI IsThemeActive(void)
+ {
++    BOOL active = theme_active();
++
+     TRACE("\n");
+     SetLastError(ERROR_SUCCESS);
+-    return bThemeActive;
++    return active;
+ }
+ 
+ /************************************************************
+@@ -548,34 +567,18 @@
+ */
+ BOOL WINAPI IsCompositionActive(void)
+ {
+-    FIXME(": stub\n");
+-
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-
+-    return FALSE;
++    /* 文档「IsCompositionActive」：Windows 8 起一直开着，和 DwmIsCompositionEnabled 一致 */
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+  *      EnableTheming                                       (UXTHEME.@)
+  *
+- * NOTES
+- * This is a global and persistent change
++ * 真 Windows 答成功，什么也不变（theme/api.c 的 after EnableTheming）
+  */
+ HRESULT WINAPI EnableTheming(BOOL fEnable)
+ {
+-    HKEY hKey;
+-
+     TRACE("(%d)\n", fEnable);
+-
+-    if (bThemeActive && !fEnable)
+-    {
+-        bThemeActive = fEnable;
+-        if(!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey)) {
+-            RegSetValueExW(hKey, L"ThemeActive", 0, REG_SZ, (BYTE *)L"0", 2 * sizeof(WCHAR));
+-            RegCloseKey(hKey);
+-        }
+-	UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);
+-    }
+     return S_OK;
+ }
+ 
+@@ -613,41 +616,40 @@
+     return NULL;
+ }
+ 
+-static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT dpi)
++static HTHEME open_theme_data(HWND hwnd, LPCWSTR class_list, DWORD flags, UINT dpi)
+ {
+-    WCHAR szAppBuff[256];
+-    WCHAR szClassBuff[256];
+-    LPCWSTR pszAppName;
+-    LPCWSTR pszUseClassList;
+-    HTHEME hTheme = NULL;
+-    TRACE("(%p,%s, %lx)\n", hwnd, debugstr_w(pszClassList), flags);
++    WCHAR app[256], list[256];
++    HTHEME theme = NULL;
+ 
+-    if(!pszClassList)
++    TRACE("(%p,%s,%lx,%u)\n", hwnd, debugstr_w(class_list), flags, dpi);
++
++    if (!class_list || !class_list[0])
+     {
+-        SetLastError(E_POINTER);
++        /* 给空串算打开过一回、没打开成，给空指针不动窗口上记着的（theme/api.c 的 nothing、empty） */
++        if (class_list && hwnd) RemovePropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme));
++        SetLastError(class_list ? E_INVALIDARG : E_POINTER);
+         return NULL;
+     }
+-
+-    if(flags)
+-        FIXME("unhandled flags: %lx\n", flags);
+-
+-    if(bThemeActive)
++    if (hwnd && !IsWindow(hwnd))
+     {
+-        pszAppName = UXTHEME_GetWindowProperty(hwnd, atSubAppName, szAppBuff, ARRAY_SIZE(szAppBuff));
+-        /* If SetWindowTheme was used on the window, that overrides the class list passed to this function */
+-        pszUseClassList = UXTHEME_GetWindowProperty(hwnd, atSubIdList, szClassBuff, ARRAY_SIZE(szClassBuff));
+-        if(!pszUseClassList)
+-            pszUseClassList = pszClassList;
++        SetLastError(E_HANDLE);
++        return NULL;
++    }
++    /* 文档「SetThemeAppProperties」；theme/api.c 的 properties：不许控件带主题时不管有没有窗口都打不开 */
++    if (dwThemeAppProperties & (flags & OTD_NONCLIENT ? STAP_ALLOW_NONCLIENT : STAP_ALLOW_CONTROLS)
++            && UXTHEME_LoadTheme())
++    {
++        const WCHAR *name = hwnd ? UXTHEME_GetWindowProperty(hwnd, atSubAppName, app, ARRAY_SIZE(app)) : NULL;
++        const WCHAR *use = hwnd ? UXTHEME_GetWindowProperty(hwnd, atSubIdList, list, ARRAY_SIZE(list)) : NULL;
+ 
+-        if (pszUseClassList)
+-            hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
++        /* SetWindowTheme 给过类名的，程序再要什么都用给过的 */
++        theme = MSSTYLES_OpenThemeClass(name, use ? use : class_list, dpi);
+     }
+-    if(IsWindow(hwnd))
+-        SetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme), hTheme);
+-    TRACE(" = %p\n", hTheme);
++    if (hwnd) SetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme), theme);
++    TRACE(" = %p\n", theme);
+ 
+-    SetLastError(hTheme ? ERROR_SUCCESS : E_PROP_ID_UNSUPPORTED);
+-    return hTheme;
++    SetLastError(theme ? ERROR_SUCCESS : E_PROP_ID_UNSUPPORTED);
++    return theme;
+ }
+ 
+ /***********************************************************************
+@@ -695,7 +697,7 @@
+ {
+     TRACE("(%p)\n", hwnd);
+ 
+-    if (!hwnd)
++    if (!IsWindow(hwnd))
+     {
+         SetLastError(E_HANDLE);
+         return NULL;
+@@ -716,14 +718,18 @@
+     TRACE("(%p,%s,%s)\n", hwnd, debugstr_w(pszSubAppName),
+           debugstr_w(pszSubIdList));
+ 
+-    if (!hwnd)
++    if (!IsWindow(hwnd))
+         return E_HANDLE;
+ 
++    /* 空的程序名等于没给，空的类名是关掉（theme/api.c 的 SetWindowTheme）。空串做不成原子，记一个哪个样式都没有的类名 */
++    if (pszSubAppName && !pszSubAppName[0]) pszSubAppName = NULL;
++    if (pszSubIdList && !pszSubIdList[0]) pszSubIdList = L" ";
++
+     hr = UXTHEME_SetWindowProperty(hwnd, atSubAppName, pszSubAppName);
+     if(SUCCEEDED(hr))
+         hr = UXTHEME_SetWindowProperty(hwnd, atSubIdList, pszSubIdList);
+     if(SUCCEEDED(hr))
+-        SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
++        SendMessageW(hwnd, WM_THEMECHANGED, -1, (LONG)0x80000001); /* theme/api.c 的 WM_THEMECHANGED */
+     return hr;
+ }
+ 
+@@ -737,6 +743,14 @@
+    return E_NOTIMPL;
+ }
+ 
++/* 放不下的抄得下多少抄多少，答不够长（theme/api.c 的 short buffer） */
++static HRESULT copy_name(WCHAR *to, const WCHAR *from, int size)
++{
++    if (!to) return S_OK;
++    lstrcpynW(to, from, size);
++    return lstrlenW(from) < size ? S_OK : HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++}
++
+ /***********************************************************************
+  *      GetCurrentThemeName                                 (UXTHEME.@)
+  */
+@@ -744,12 +758,14 @@
+                                    LPWSTR pszColorBuff, int cchMaxColorChars,
+                                    LPWSTR pszSizeBuff, int cchMaxSizeChars)
+ {
+-    if(!bThemeActive)
++    HRESULT hr;
++
++    if(!theme_active())
+         return E_PROP_ID_UNSUPPORTED;
+-    if(pszThemeFileName) lstrcpynW(pszThemeFileName, szCurrentTheme, dwMaxNameChars);
+-    if(pszColorBuff) lstrcpynW(pszColorBuff, szCurrentColor, cchMaxColorChars);
+-    if(pszSizeBuff) lstrcpynW(pszSizeBuff, szCurrentSize, cchMaxSizeChars);
+-    return S_OK;
++    hr = copy_name(pszThemeFileName, szCurrentTheme, dwMaxNameChars);
++    if (SUCCEEDED(hr)) hr = copy_name(pszColorBuff, szCurrentColor, cchMaxColorChars);
++    if (SUCCEEDED(hr)) hr = copy_name(pszSizeBuff, szCurrentSize, cchMaxSizeChars);
++    return hr;
+ }
+ 
+ /***********************************************************************
+@@ -788,10 +804,36 @@
+                                      const RECT *pRect, HRGN hrgn,
+                                      POINT ptTest, WORD *pwHitTestCode)
+ {
+-    FIXME("%d %d 0x%08lx: stub\n", iPartId, iStateId, dwOptions);
+-    if(!hTheme)
+-        return E_HANDLE;
+-    return E_NOTIMPL;
++    RECT r;
++    int edge;
++
++    TRACE("%d %d 0x%08lx %s %s\n", iPartId, iStateId, dwOptions, wine_dbgstr_rect(pRect), wine_dbgstr_point(&ptTest));
++    if (!hTheme) return E_HANDLE;
++    if (!pRect || !pwHitTestCode) return E_POINTER;
++
++    *pwHitTestCode = HTNOWHERE;
++    if (!PtInRect(pRect, ptTest) || (hrgn && !PtInRegion(hrgn, ptTest.x, ptTest.y))) return S_OK;
++    *pwHitTestCode = HTCLIENT;
++    /* 边有多宽看 BorderSize，不看内容边距；右边、下边最里头那一列不算边（theme/api.c 的 hit） */
++    if (FAILED(GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, &edge))) return S_OK;
++    r = *pRect;
++    InflateRect(&r, -edge, -edge);
++    edge = (ptTest.x < r.left ? 1 : ptTest.x > r.right ? 2 : 0) | (ptTest.y < r.top ? 4 : ptTest.y > r.bottom ? 8 : 0);
++    if (!edge) return S_OK;
++    if (dwOptions & HTTB_CAPTION) *pwHitTestCode = edge & 4 ? HTCAPTION : HTBORDER;
++    else if (dwOptions & HTTB_FIXEDBORDER) *pwHitTestCode = HTBORDER;
++    else
++    {
++        static const BYTE codes[] = {HTCLIENT, HTLEFT, HTRIGHT, HTCLIENT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTCLIENT,
++                                     HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT};
++        DWORD sides = dwOptions & HTTB_RESIZINGBORDER;
++
++        /* 只让拖某几边的，别的边算里面 */
++        if (sides) edge &= sides >> 4 & 1 ? ~0 : ~1, edge &= sides >> 6 & 1 ? ~0 : ~2,
++                   edge &= sides >> 5 & 1 ? ~0 : ~4, edge &= sides >> 7 & 1 ? ~0 : ~8;
++        *pwHitTestCode = codes[edge];
++    }
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+@@ -806,7 +848,9 @@
+     }
+ 
+     SetLastError(NO_ERROR);
+-    return !iStateId && MSSTYLES_FindPart(hTheme, iPartId);
++    /* 整个类（0 号）不算部件；带状态问的，样式单为这个状态写了东西才算（theme/parts.c 的 parts 行） */
++    if (!iPartId) return FALSE;
++    return iStateId ? !!MSSTYLES_FindPartState(hTheme, iPartId, iStateId, NULL) : !!MSSTYLES_FindPart(hTheme, iPartId);
+ }
+ 
+ /***********************************************************************
+--- a/dlls/uxtheme/msstyles.c
++++ b/dlls/uxtheme/msstyles.c
+@@ -46,6 +46,7 @@
+ static BOOL MSSTYLES_GetNextToken(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LPWSTR lpBuff, DWORD buffSize);
+ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics);
+ static HRESULT MSSTYLES_GetFont (LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LOGFONTW* logfont);
++static void read_properties(PTHEME_PARTSTATE ps);
+ 
+ #define MSSTYLES_VERSION 0x0003
+ 
+@@ -53,6 +54,15 @@
+ 
+ static PTHEME_FILE tfActiveTheme;
+ 
++/* 护着按 DPI 分的句柄和读进来的图：几条线程可以同时画 */
++static CRITICAL_SECTION theme_cs;
++static CRITICAL_SECTION_DEBUG theme_cs_debug =
++{
++    0, 0, &theme_cs, { &theme_cs_debug.ProcessLocksList, &theme_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": theme_cs") }
++};
++static CRITICAL_SECTION theme_cs = { &theme_cs_debug, -1, 0, 0, 0, 0 };
++
+ /***********************************************************************/
+ 
+ /**********************************************************************
+@@ -130,7 +140,7 @@
+     if(pszColorName) {
+         tmp = pszColors;
+         while(*tmp) {
+-            if(!lstrcmpiW(pszColorName, tmp)) {
++            if(same_name(pszColorName, tmp)) {
+                 pszSelectedColor = tmp;
+                 break;
+             }
+@@ -144,7 +154,7 @@
+     if(pszSizeName) {
+         tmp = pszSizes;
+         while(*tmp) {
+-            if(!lstrcmpiW(pszSizeName, tmp)) {
++            if(same_name(pszSizeName, tmp)) {
+                 pszSelectedSize = tmp;
+                 break;
+             }
+@@ -192,6 +202,7 @@
+         refcount = InterlockedDecrement(&tf->refcount);
+         if (!refcount)
+         {
++            UXTHEME_ForgetImages();
+             if(tf->hTheme) FreeLibrary(tf->hTheme);
+             if(tf->classes) {
+                 while(tf->classes) {
+@@ -208,6 +219,13 @@
+ 
+                         pcls->partstate = ps->next;
+                         free(ps);
++                    }
++                    while (pcls->other_dpi)
++                    {
++                        PTHEME_CLASS other = pcls->other_dpi;
++                        pcls->other_dpi = other->other_dpi;
++                        other->signature = 0;
++                        free(other);
+                     }
+                     pcls->signature = 0;
+                     free(pcls);
+@@ -285,14 +303,14 @@
+     */
+     tmp = tf->pszAvailColors;
+     while(*tmp) {
+-        if(!lstrcmpiW(tf->pszSelectedColor, tmp))
++        if(same_name(tf->pszSelectedColor, tmp))
+             dwColorNum = dwColorCount;
+         tmp += lstrlenW(tmp)+1;
+         dwColorCount++;
+     }
+     tmp = tf->pszAvailSizes;
+     while(*tmp) {
+-        if(!lstrcmpiW(tf->pszSelectedSize, tmp))
++        if(same_name(tf->pszSelectedSize, tmp))
+             dwSizeNum = dwSizeCount;
+         tmp += lstrlenW(tmp)+1;
+         dwSizeCount++;
+@@ -417,11 +435,11 @@
+     PTHEME_CLASS cur = tf->classes;
+     while(cur) {
+         if(!pszAppName) {
+-            if(!*cur->szAppName && !lstrcmpiW(pszClassName, cur->szClassName))
++            if(!*cur->szAppName && same_name(pszClassName, cur->szClassName))
+                 return cur;
+         }
+         else {
+-            if(!lstrcmpiW(pszAppName, cur->szAppName) && !lstrcmpiW(pszClassName, cur->szClassName))
++            if(same_name(pszAppName, cur->szAppName) && same_name(pszClassName, cur->szClassName))
+                 return cur;
+         }
+         cur = cur->next;
+@@ -456,6 +474,8 @@
+     cur->next = tf->classes;
+     cur->partstate = NULL;
+     cur->overrides = NULL;
++    cur->other_dpi = NULL;
++    cur->dpi = 0;
+     tf->classes = cur;
+     return cur;
+ }
+@@ -540,6 +560,8 @@
+     cur->iPartId = iPartId;
+     cur->iStateId = iStateId;
+     cur->properties = NULL;
++    cur->text = cur->end = NULL;
++    cur->global = same_name(tc->szClassName, L"globals");
+     cur->next = tc->partstate;
+     tc->partstate = cur;
+     return cur;
+@@ -592,6 +614,7 @@
+  */
+ static inline PTHEME_PROPERTY MSSTYLES_PSFindProperty(PTHEME_PARTSTATE ps, int iPropertyPrimitive, int iPropertyId)
+ {
++    if (ReadPointerAcquire((void **)&ps->text)) read_properties(ps);
+     return MSSTYLES_LFindProperty(ps->properties, iPropertyPrimitive, iPropertyId);
+ }
+ 
+@@ -649,7 +672,7 @@
+  */
+ static PTHEME_PROPERTY MSSTYLES_AddProperty(PTHEME_PARTSTATE ps, int iPropertyPrimitive, int iPropertyId, LPCWSTR lpValue, DWORD dwValueLen, BOOL isGlobal)
+ {
+-    PTHEME_PROPERTY cur = MSSTYLES_PSFindProperty(ps, iPropertyPrimitive, iPropertyId);
++    PTHEME_PROPERTY cur = MSSTYLES_LFindProperty(ps->properties, iPropertyPrimitive, iPropertyId);
+     /* Should duplicate properties overwrite the original, or be ignored? */
+     if(cur) return cur;
+ 
+@@ -671,6 +694,32 @@
+     cur->next = ps->properties;
+     ps->properties = cur;
+     return cur;
++}
++
++/* 把一节里的几行读成属性。几条线程可以同时头一回用到 */
++static void read_properties(PTHEME_PARTSTATE ps)
++{
++    WCHAR name[MAX_THEME_VALUE_NAME];
++    DWORD len, value_len;
++    LPCWSTR key, value;
++    PUXINI_FILE ini;
++    int primitive, id;
++
++    EnterCriticalSection(&theme_cs);
++    if (ps->text && (ini = UXINI_OpenAt(ps->text, ps->end)))
++    {
++        while ((key = UXINI_GetNextValue(ini, &len, &value, &value_len)))
++        {
++            lstrcpynW(name, key, min(len + 1, ARRAY_SIZE(name)));
++            if (MSSTYLES_LookupProperty(name, &primitive, &id))
++                MSSTYLES_AddProperty(ps, primitive, id, value, value_len, ps->global);
++            else
++                TRACE("Unknown property %s\n", debugstr_w(name));
++        }
++        UXINI_CloseINI(ini);
++    }
++    WritePointerRelease((void **)&ps->text, NULL);
++    LeaveCriticalSection(&theme_cs);
+ }
+ 
+ /***********************************************************************
+@@ -925,17 +974,22 @@
+     ini = MSSTYLES_GetActiveThemeIni(tf);
+ 
+     while((lpName=UXINI_GetNextSection(ini, &dwLen))) {
+-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, lpName, dwLen, L"SysMetrics", -1) == CSTR_EQUAL) {
++        if(dwLen == 10 && !wcsnicmp(lpName, L"SysMetrics", 10)) {
+             struct PARSECOLORSTATE colorState;
+             struct PARSENONCLIENTSTATE nonClientState;
+             
+-            parse_init_color (&colorState);
+-            parse_init_nonclient (&nonClientState);
++            /* 不改系统的颜色和尺寸就不用备着现在的：问一遍字体要大半毫秒 */
++            if (setMetrics)
++            {
++                parse_init_color (&colorState);
++                parse_init_nonclient (&nonClientState);
++            }
+ 
+             while((lpName=UXINI_GetNextValue(ini, &dwLen, &lpValue, &dwValueLen))) {
+                 lstrcpynW(szPropertyName, lpName, min(dwLen+1, ARRAY_SIZE(szPropertyName)));
+                 if(MSSTYLES_LookupProperty(szPropertyName, &iPropertyPrimitive, &iPropertyId)) {
+-                    if(iPropertyId >= TMT_FIRSTCOLOR && iPropertyId <= TMT_LASTCOLOR) {
++                    if (!setMetrics) /* 只记下来 */;
++                    else if(iPropertyId >= TMT_FIRSTCOLOR && iPropertyId <= TMT_LASTCOLOR) {
+                         if (!parse_handle_color_property (&colorState, iPropertyId, 
+                             lpValue, dwValueLen))
+                             FIXME("Invalid color value for %s\n", 
+@@ -976,22 +1030,11 @@
+             continue;
+         }
+         if(MSSTYLES_ParseIniSectionName(lpName, dwLen, szAppName, szClassName, &iPartId, &iStateId)) {
+-            BOOL isGlobal = FALSE;
+-            if(!lstrcmpiW(szClassName, L"globals")) {
+-                isGlobal = TRUE;
+-            }
+             cls = MSSTYLES_AddClass(tf, szAppName, szClassName);
+             ps = MSSTYLES_AddPartState(cls, iPartId, iStateId);
+-
+-            while((lpName=UXINI_GetNextValue(ini, &dwLen, &lpValue, &dwValueLen))) {
+-                lstrcpynW(szPropertyName, lpName, min(dwLen+1, ARRAY_SIZE(szPropertyName)));
+-                if(MSSTYLES_LookupProperty(szPropertyName, &iPropertyPrimitive, &iPropertyId)) {
+-                    MSSTYLES_AddProperty(ps, iPropertyPrimitive, iPropertyId, lpValue, dwValueLen, isGlobal);
+-                }
+-                else {
+-                    TRACE("Unknown property %s\n", debugstr_w(szPropertyName));
+-                }
+-            }
++            /* 几百节里一个程序用不到几十节：只记下在哪，用到才读。同一节写了两遍的，先读掉前一遍 */
++            if (ps->text) read_properties(ps);
++            ps->text = UXINI_Position(ini, &ps->end);
+         }
+     }
+ 
+@@ -1000,13 +1043,9 @@
+     cls = tf->classes;
+     while(cls) {
+         if(*cls->szAppName) {
++            /* 程序专用的类（Explorer::TreeView）没写到的，照同名的普通类来 */
+             cls->overrides = MSSTYLES_FindClass(tf, NULL, cls->szClassName);
+-            if(!cls->overrides) {
+-                TRACE("No overrides found for app %s class %s\n", debugstr_w(cls->szAppName), debugstr_w(cls->szClassName));
+-            }
+-            else {
+-                cls->overrides = globals;
+-            }
++            if (!cls->overrides) cls->overrides = globals;
+         }
+         else {
+             /* Everything overrides globals..except globals */
+@@ -1021,6 +1060,24 @@
+     }
+ }
+ 
++/* 同一个类按不同 DPI 打开，句柄各是各的，样式数据共用：两块屏倍数不一样时，后开的不能改了先开的 */
++static PTHEME_CLASS class_for_dpi(PTHEME_CLASS cls, UINT dpi)
++{
++    PTHEME_CLASS other, *link;
++
++    if (!cls->dpi) cls->dpi = dpi;
++    if (cls->dpi == dpi) return cls;
++    for (link = &cls->other_dpi; (other = *link); link = &other->other_dpi)
++        if (other->dpi == dpi) return other;
++    if (!(other = malloc(sizeof(*other)))) return NULL;
++    *other = *cls;
++    other->refcount = 0;
++    other->dpi = dpi;
++    other->other_dpi = NULL;
++    *link = other;
++    return other;
++}
++
+ static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_name)
+ {
+     LPCWSTR p;
+@@ -1098,10 +1155,14 @@
+     }
+     if(cls) {
+         TRACE("Opened app %s, class %s from list %s\n", debugstr_w(cls->szAppName), debugstr_w(cls->szClassName), debugstr_w(pszClassList));
+-	cls->tf = tfActiveTheme;
+-        InterlockedIncrement(&cls->tf->refcount);
+-        InterlockedIncrement(&cls->refcount);
+-        cls->dpi = dpi;
++        EnterCriticalSection(&theme_cs);
++        if ((cls = class_for_dpi(cls, dpi)))
++        {
++            cls->tf = tfActiveTheme;
++            InterlockedIncrement(&cls->tf->refcount);
++            InterlockedIncrement(&cls->refcount);
++        }
++        LeaveCriticalSection(&theme_cs);
+     }
+     return cls;
+ }
+@@ -1306,7 +1367,7 @@
+     return TRUE;
+ }
+ 
+-HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour)
++static HBITMAP load_bitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour)
+ {
+     WCHAR szFile[MAX_PATH];
+     LPWSTR tmp;
+@@ -1325,7 +1386,7 @@
+     img = tc->tf->images;
+     while (img)
+     {
+-        if (lstrcmpiW (szFile, img->name) == 0)
++        if (wcsicmp(szFile, img->name) == 0)
+         {
+             TRACE ("found %p %s: %p\n", img, debugstr_w (img->name), img->image);
+             *hasAlpha = img->hasAlpha;
+@@ -1351,13 +1412,23 @@
+     return img->image;
+ }
+ 
++HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR name, BOOL *hasAlpha, BOOL *hasDefaultTransparentColour)
++{
++    HBITMAP ret;
++
++    EnterCriticalSection(&theme_cs);
++    ret = load_bitmap(tc, name, hasAlpha, hasDefaultTransparentColour);
++    LeaveCriticalSection(&theme_cs);
++    return ret;
++}
++
+ static BOOL MSSTYLES_GetNextLong(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LONG *value)
+ {
+     LPCWSTR cur = lpStringStart;
+     LONG total = 0;
+     BOOL gotNeg = FALSE;
+ 
+-    while(cur < lpStringEnd && (*cur < '0' || *cur > '9' || *cur == '-')) cur++;
++    while(cur < lpStringEnd && (*cur < '0' || *cur > '9') && *cur != '-') cur++;
+     if(cur >= lpStringEnd) {
+         return FALSE;
+     }
+@@ -1473,16 +1544,16 @@
+     pFont->lfWeight = FW_REGULAR;
+     pFont->lfCharSet = DEFAULT_CHARSET;
+     while(MSSTYLES_GetNextToken(lpCur, lpEnd, &lpCur, attr, ARRAY_SIZE(attr))) {
+-        if(!lstrcmpiW(L"bold", attr)) pFont->lfWeight = FW_BOLD;
+-        else if(!lstrcmpiW(L"italic", attr)) pFont->lfItalic = TRUE;
+-        else if(!lstrcmpiW(L"underline", attr)) pFont->lfUnderline = TRUE;
+-        else if(!lstrcmpiW(L"strikeout", attr)) pFont->lfStrikeOut = TRUE;
++        if(same_name(L"bold", attr)) pFont->lfWeight = FW_BOLD;
++        else if(same_name(L"italic", attr)) pFont->lfItalic = TRUE;
++        else if(same_name(L"underline", attr)) pFont->lfUnderline = TRUE;
++        else if(same_name(L"strikeout", attr)) pFont->lfStrikeOut = TRUE;
+     }
+     *lpValEnd = lpCur;
+     return S_OK;
+ }
+ 
+-HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont)
++HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, UINT dpi, LOGFONTW *pFont)
+ {
+     LPCWSTR lpCur = tp->lpValue;
+     LPCWSTR lpEnd = tp->lpValue + tp->dwValueLen;
+@@ -1490,8 +1561,9 @@
+ 
+     ZeroMemory(pFont, sizeof(LOGFONTW));
+     hr = MSSTYLES_GetFont (lpCur, lpEnd, &lpCur, pFont);
++    /* 照打开主题时给的 DPI 放大，不看 DC（theme/fontdpi.c）。写成负的是 96 DPI 下的像素 */
+     if (SUCCEEDED (hr))
+-        pFont->lfHeight = -MulDiv(pFont->lfHeight, GetDeviceCaps(hdc, LOGPIXELSY), 72);
++        pFont->lfHeight = pFont->lfHeight > 0 ? -MulDiv(pFont->lfHeight, dpi, 72) : MulDiv(pFont->lfHeight, dpi, 96);
+ 
+     return hr;
+ }
+--- a/dlls/uxtheme/msstyles.h
++++ b/dlls/uxtheme/msstyles.h
+@@ -29,6 +29,16 @@
+ 
+ #define DEFAULT_TRANSPARENT_COLOR RGB(255, 0, 255)
+ 
++/* 名字不分大小写地比。都是 ASCII；读一遍样式要比几万回，运行库的那份每回先查语言，慢好几倍 */
++static inline BOOL same_name(const WCHAR *a, const WCHAR *b)
++{
++    for (;; a++, b++)
++    {
++        if (*a != *b && ((*a ^ *b) != 0x20 || (*a | 0x20) < 'a' || (*a | 0x20) > 'z')) return FALSE;
++        if (!*a) return TRUE;
++    }
++}
++
+ typedef struct _THEME_PROPERTY {
+     int iPrimitiveType;
+     int iPropertyId;
+@@ -44,6 +54,8 @@
+     int iPartId;
+     int iStateId;
+     PTHEME_PROPERTY properties;
++    LPCWSTR text, end; /* 还没读的那几行，头一回用到这个部件才读 */
++    BOOL global;
+ 
+     struct _THEME_PARTSTATE *next;
+ } THEME_PARTSTATE, *PTHEME_PARTSTATE;
+@@ -60,6 +72,7 @@
+     UINT dpi;
+     PTHEME_PARTSTATE partstate;
+     struct _THEME_CLASS *overrides;
++    struct _THEME_CLASS *other_dpi; /* 同一个类按别的 DPI 打开的句柄 */
+ 
+     struct _THEME_CLASS *next;
+ } THEME_CLASS, *PTHEME_CLASS;
+@@ -108,7 +121,7 @@
+ 
+ HRESULT MSSTYLES_GetPropertyBool(PTHEME_PROPERTY tp, BOOL *pfVal);
+ HRESULT MSSTYLES_GetPropertyColor(PTHEME_PROPERTY tp, COLORREF *pColor);
+-HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont);
++HRESULT MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, UINT dpi, LOGFONTW *pFont);
+ HRESULT MSSTYLES_GetPropertyInt(PTHEME_PROPERTY tp, int *piVal);
+ HRESULT MSSTYLES_GetPropertyIntList(PTHEME_PROPERTY tp, INTLIST *pIntList);
+ HRESULT MSSTYLES_GetPropertyPosition(PTHEME_PROPERTY tp, POINT *pPoint);
+@@ -116,6 +129,10 @@
+ HRESULT MSSTYLES_GetPropertyRect(PTHEME_PROPERTY tp, RECT *pRect);
+ HRESULT MSSTYLES_GetPropertyMargins(PTHEME_PROPERTY tp, RECT *prc, MARGINS *pMargins);
+ 
++void UXTHEME_ForgetImages(void);
++
++PUXINI_FILE UXINI_OpenAt(LPCWSTR start, LPCWSTR end);
++LPCWSTR UXINI_Position(PUXINI_FILE uf, LPCWSTR *end);
+ void UXINI_CloseINI(PUXINI_FILE uf);
+ PUXINI_FILE UXINI_LoadINI(HMODULE hTheme, const WCHAR *name) __WINE_DEALLOC(UXINI_CloseINI);
+ LPCWSTR UXINI_GetNextSection(PUXINI_FILE uf, DWORD *dwLen);
+--- a/dlls/uxtheme/uxini.c
++++ b/dlls/uxtheme/uxini.c
+@@ -76,6 +76,24 @@
+     return uf;
+ }
+ 
++/* 从中间一处接着读：ini 的文字一直在样式的资源里 */
++PUXINI_FILE UXINI_OpenAt(LPCWSTR start, LPCWSTR end)
++{
++    PUXINI_FILE uf = malloc(sizeof(*uf));
++
++    if (!uf) return NULL;
++    uf->lpIni = uf->lpCurLoc = start;
++    uf->lpEnd = end;
++    return uf;
++}
++
++/* 现在读到哪、到哪为止 */
++LPCWSTR UXINI_Position(PUXINI_FILE uf, LPCWSTR *end)
++{
++    *end = uf->lpEnd;
++    return uf->lpCurLoc;
++}
++
+ /**********************************************************************
+  *      UXINI_CloseINI
+  *
+@@ -112,9 +130,7 @@
+  */
+ static inline BOOL UXINI_isspace(WCHAR c)
+ {
+-    if (isspace(c)) return TRUE;
+-    if (c=='\r') return TRUE;
+-    return FALSE;
++    return c == ' ' || (c >= '\t' && c <= '\r');
+ }
+ 
+ /**********************************************************************
+@@ -176,7 +192,16 @@
+  */
+ LPCWSTR UXINI_GetNextSection(PUXINI_FILE uf, DWORD *dwLen)
+ {
+-    LPCWSTR lpLine;
++    LPCWSTR lpLine, p = uf->lpCurLoc, end = uf->lpEnd;
++
++    /* 跳过上一节的内容：看每行头一个字是不是方括号就行 */
++    while (p < end)
++    {
++        while (p < end && (UXINI_isspace(*p))) p++;
++        if (p < end && *p == '[') break;
++        while (p < end && *p != '\n') p++;
++    }
++    uf->lpCurLoc = p;
+     while((lpLine = UXINI_GetNextLine(uf, dwLen))) {
+         /* Assuming a ']' ending to the section name */
+         if(lpLine[0] == '[') {
+@@ -206,7 +231,7 @@
+     LPCWSTR lpSection;
+     DWORD dwLen;
+     while((lpSection = UXINI_GetNextSection(uf, &dwLen))) {
+-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, lpSection, dwLen, lpName, -1) == CSTR_EQUAL) {
++        if(dwLen == lstrlenW(lpName) && !wcsnicmp(lpSection, lpName, dwLen)) {
+             return TRUE;
+         }
+     }
+@@ -287,7 +312,7 @@
+     DWORD namelen;
+ 
+     while((name = UXINI_GetNextValue(uf, &namelen, lpValue, dwValueLen))) {
+-        if(CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, name, namelen, lpName, -1) == CSTR_EQUAL) {
++        if(namelen == lstrlenW(lpName) && !wcsnicmp(name, lpName, namelen)) {
+             return TRUE;
+         }
+     }
+--- a/dlls/uxtheme/stylemap.c
++++ b/dlls/uxtheme/stylemap.c
+@@ -24,10 +24,14 @@
+ 
+ #include "windef.h"
+ #include "winbase.h"
++#include "wingdi.h"
+ #include "winnls.h"
+ #include "winuser.h"
+ #include "vssym32.h"
++#include "uxtheme.h"
+ 
++#include "msstyles.h"
++
+ #define TMT_ENUM 200
+ #define TMT_STOCKIMAGEFILE 3007
+ 
+@@ -206,6 +210,7 @@
+     {L"NORMALSIZE", TMT_POSITION, TMT_NORMALSIZE},
+     {L"OFFSET", TMT_POSITION, TMT_OFFSET},
+     {L"OFFSETTYPE", TMT_ENUM, TMT_OFFSETTYPE},
++    {L"PADDEDBORDERWIDTH", TMT_SIZE, TMT_PADDEDBORDERWIDTH},
+     {L"POSITION", TMT_POSITION, TMT_POSITION},
+     {L"PROGRESSCHUNKSIZE", TMT_INT, TMT_PROGRESSCHUNKSIZE},
+     {L"PROGRESSSPACESIZE", TMT_INT, TMT_PROGRESSSPACESIZE},
+@@ -1446,12 +1451,19 @@
+ 
+     *iPartId = 0;
+     *iStateId = 0;
++    /* 部件写成号码的（公开的头文件里没有名字的那些）：状态也得是号码 */
++    if (pszPart && *pszPart >= '0' && *pszPart <= '9')
++    {
++        *iPartId = wcstol(pszPart, NULL, 10);
++        if (pszState) *iStateId = wcstol(pszState, NULL, 10);
++        return TRUE;
++    }
+     for(i=0; i<ARRAY_SIZE(mapClass); i++) {
+-        if(!lstrcmpiW(mapClass[i].pszClass, pszClass)) {
++        if(same_name(mapClass[i].pszClass, pszClass)) {
+             map = mapClass[i].lpMap;
+             if(pszPart) {
+                 do {
+-                    if(map->dwStateID == 0 && !lstrcmpiW(map->szName, pszPart)) {
++                    if(map->dwStateID == 0 && same_name(map->szName, pszPart)) {
+                         *iPartId = map->dwPartID;
+                         break;
+                     }
+@@ -1461,15 +1473,20 @@
+                 if(pszPart && *iPartId == 0) {
+                     break;
+                 }
++                if (*pszState >= '0' && *pszState <= '9')
++                {
++                    *iStateId = wcstol(pszState, NULL, 10);
++                    return TRUE;
++                }
+                 do {
+                     if(pszPart) {
+-                        if(map->dwPartID == *iPartId && !lstrcmpiW(map->szName, pszState)) {
++                        if(map->dwPartID == *iPartId && same_name(map->szName, pszState)) {
+                             *iStateId = map->dwStateID;
+                             break;
+                         }
+                     }
+                     else {
+-                        if(!lstrcmpiW(map->szName, pszState)) {
++                        if(same_name(map->szName, pszState)) {
+                             *iStateId = map->dwStateID;
+                             break;
+                         }
+@@ -1491,8 +1508,7 @@
+ static int __cdecl msstyles_property_map_compare(const void *a, const void *b)
+ {
+     const MSSTYLES_PROPERTY_MAP *a_prop = a, *b_prop = b;
+-    INT size = ARRAY_SIZE(a_prop->szPropertyName);
+-    return CompareStringOrdinal(a_prop->szPropertyName, size, b_prop->szPropertyName, size, TRUE) - CSTR_EQUAL;
++    return wcsicmp(a_prop->szPropertyName, b_prop->szPropertyName);
+ }
+ 
+ /**********************************************************************
+@@ -1545,7 +1561,7 @@
+     while(*mapEnum[item].szValueName && mapEnum[item].dwEnum != dwEnum) item++;
+     /* Now find the value in that block */
+     while(*mapEnum[item].szValueName && mapEnum[item].dwEnum == dwEnum) {
+-        if(!lstrcmpiW(mapEnum[item].szValueName, pszValueName)) {
++        if(same_name(mapEnum[item].szValueName, pszValueName)) {
+             if(dwValue) *dwValue = mapEnum[item].dwValue;
+             return TRUE;
+         }
+--- a/dlls/uxtheme/property.c
++++ b/dlls/uxtheme/property.c
+@@ -45,6 +45,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pfVal)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_BOOL, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -62,6 +64,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pColor)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_COLOR, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -81,6 +85,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!piVal)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_ENUM, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -105,6 +111,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pszThemeFilename)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -122,10 +130,12 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pFont)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FONT, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+-    return MSSTYLES_GetPropertyFont(tp, hdc, pFont);
++    return MSSTYLES_GetPropertyFont(tp, MSSTYLES_GetThemeDPI(hTheme), pFont);
+ }
+ 
+ /***********************************************************************
+@@ -139,6 +149,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!piVal)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_INT, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -156,6 +168,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pIntList)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_INTLIST, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -173,6 +187,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pPoint)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_POSITION, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -190,6 +206,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pRect)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_RECT, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -207,6 +225,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pszBuff)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_STRING, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -223,6 +243,8 @@
+     PTHEME_PROPERTY tp;
+ 
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
++    if(!pMargins)
++        return E_POINTER;
+     memset (pMargins, 0, sizeof (MARGINS));
+     if(!hTheme)
+         return E_HANDLE;
+@@ -245,6 +267,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!piVal)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, 0, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+@@ -285,6 +309,8 @@
+     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pOrigin)
++        return E_POINTER;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, 0, iPropId))) {
+         *pOrigin = PO_NOTFOUND;
+--- a/dlls/uxtheme/metric.c
++++ b/dlls/uxtheme/metric.c
+@@ -59,8 +59,7 @@
+             return ret;
+     }
+     else {
+-        FIXME("Unknown bool id: %d\n", iBoolID);
+-        SetLastError(STG_E_INVALIDPARAMETER);
++        WARN("Unknown bool id: %d\n", iBoolID); /* 不留错误码，theme/api.c 的 bad bool */
+     }
+     return FALSE;
+ }
+@@ -70,22 +69,10 @@
+  */
+ COLORREF WINAPI GetThemeSysColor(HTHEME hTheme, int iColorID)
+ {
+-    HRESULT hr;
+-    PTHEME_PROPERTY tp;
+-
+     TRACE("(%p, %d)\n", hTheme, iColorID);
+     SetLastError(0);
+-    if(hTheme) {
+-        if((tp = MSSTYLES_FindMetric(TMT_COLOR, iColorID))) {
+-            COLORREF color;
+-            hr = MSSTYLES_GetPropertyColor(tp, &color);
+-            if(SUCCEEDED(hr))
+-                return color;
+-            else
+-                SetLastError(hr);
+-       }
+-    }
+-    return GetSysColor(iColorID);
++    /* 给不给主题都答系统的颜色，不认得的号答第一个（theme/api.c 的 system colors）。样式里自己那一份不能盖过系统的 */
++    return GetSysColor(iColorID >= 0 && iColorID <= COLOR_MENUBAR ? iColorID : 0);
+ }
+ 
+ /***********************************************************************
+@@ -102,41 +89,26 @@
+  */
+ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
+ {
+-    HRESULT hr = S_OK;
+-    PTHEME_PROPERTY tp;
++    NONCLIENTMETRICSW ncm = {sizeof(ncm)};
+ 
+     TRACE("(%p, %d)\n", hTheme, iFontID);
+-    if(hTheme) {
+-        if((tp = MSSTYLES_FindMetric(TMT_FONT, iFontID))) {
+-            HDC hdc = GetDC(NULL);
+-            hr = MSSTYLES_GetPropertyFont(tp, hdc, plf);
+-            ReleaseDC(NULL, hdc);
+-            if(SUCCEEDED(hr))
+-                return S_OK;
+-       }
++    if (!plf) return E_POINTER;
++    if (iFontID < TMT_FIRSTFONT || iFontID > TMT_LASTFONT) return E_INVALIDARG;
++    if (iFontID == TMT_ICONTITLEFONT)
++        return SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(*plf), plf, 0) ? S_OK
++                : HRESULT_FROM_WIN32(GetLastError());
++    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
++        return HRESULT_FROM_WIN32(GetLastError());
++    switch (iFontID)
++    {
++    case TMT_CAPTIONFONT: *plf = ncm.lfCaptionFont; break;
++    case TMT_SMALLCAPTIONFONT: *plf = ncm.lfSmCaptionFont; break;
++    case TMT_MENUFONT: *plf = ncm.lfMenuFont; break;
++    case TMT_STATUSFONT: *plf = ncm.lfStatusFont; break;
++    case TMT_MSGBOXFONT: *plf = ncm.lfMessageFont; break;
++    default: memset(plf, 0, sizeof(*plf)); break; /* 标题字那几种没有，答成功、全空（theme/api.c 的 font 807） */
+     }
+-    if(iFontID == TMT_ICONTITLEFONT) {
+-        if(!SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(LOGFONTW), plf, 0))
+-            return HRESULT_FROM_WIN32(GetLastError());
+-    }
+-    else {
+-        NONCLIENTMETRICSW ncm;
+-        LOGFONTW *font = NULL;
+-        ncm.cbSize = sizeof(NONCLIENTMETRICSW);
+-        if(!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), &ncm, 0))
+-            return HRESULT_FROM_WIN32(GetLastError());
+-        switch(iFontID) {
+-            case TMT_CAPTIONFONT: font = &ncm.lfCaptionFont; break;
+-            case TMT_SMALLCAPTIONFONT: font = &ncm.lfSmCaptionFont; break;
+-            case TMT_MENUFONT: font = &ncm.lfMenuFont; break;
+-            case TMT_STATUSFONT: font = &ncm.lfStatusFont; break;
+-            case TMT_MSGBOXFONT: font = &ncm.lfMessageFont; break;
+-            default: FIXME("Unknown FontID: %d\n", iFontID); break;
+-        }
+-        if(font) *plf = *font;
+-        else     hr = STG_E_INVALIDPARAMETER;
+-    }
+-    return hr;
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+@@ -151,7 +123,7 @@
+         return E_HANDLE;
+     if(iIntID < TMT_FIRSTINT || iIntID > TMT_LASTINT) {
+         WARN("Unknown IntID: %d\n", iIntID);
+-        return STG_E_INVALIDPARAMETER;
++        return E_INVALIDARG;
+     }
+     if((tp = MSSTYLES_FindMetric(TMT_INT, iIntID)))
+         return MSSTYLES_GetPropertyInt(tp, piValue);
+@@ -173,7 +145,8 @@
+         SM_CXSMSIZE, TMT_SMCAPTIONBARWIDTH,
+         SM_CYSMSIZE, TMT_SMCAPTIONBARHEIGHT,
+         SM_CXMENUSIZE, TMT_MENUBARWIDTH,
+-        SM_CYMENUSIZE, TMT_MENUBARHEIGHT
++        SM_CYMENUSIZE, TMT_MENUBARHEIGHT,
++        SM_CXPADDEDBORDER, TMT_PADDEDBORDERWIDTH
+     };
+     PTHEME_PROPERTY tp;
+     int i, id = -1;
+@@ -195,10 +168,12 @@
+             TRACE("Size %d not found in theme, using system metric\n", iSizeID);
+         }
+         else {
+-            SetLastError(STG_E_INVALIDPARAMETER);
++            SetLastError(E_INVALIDARG);
+             return 0;
+         }
+     }
++    /* 不带主题问标题栏按钮的宽，答的是老样子的方按钮，不是现在的宽按钮（theme/api.c 的 sizes） */
++    if (iSizeID == SM_CXSIZE) iSizeID = SM_CYSIZE;
+     return GetSystemMetrics(iSizeID);
+ }
+ 
+@@ -215,7 +190,7 @@
+         return E_HANDLE;
+     if(iStringID < TMT_FIRSTSTRING || iStringID > TMT_LASTSTRING) {
+         WARN("Unknown StringID: %d\n", iStringID);
+-        return STG_E_INVALIDPARAMETER;
++        return E_INVALIDARG;
+     }
+     if((tp = MSSTYLES_FindMetric(TMT_STRING, iStringID)))
+         return MSSTYLES_GetPropertyString(tp, pszStringBuff, cchMaxStringChars);
+--- a/dlls/uxtheme/uxthemedll.h
++++ b/dlls/uxtheme/uxthemedll.h
+@@ -102,6 +102,7 @@
+ BOOL WINAPI ThemeHooksRemove(void);
+ 
+ extern void UXTHEME_InitSystem(HINSTANCE hInst);
++extern BOOL UXTHEME_LoadTheme(void);
+ extern HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf);
+ extern void UXTHEME_UninitSystem(void);
+ 

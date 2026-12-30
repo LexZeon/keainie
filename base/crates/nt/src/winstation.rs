@@ -120,7 +120,7 @@ impl UserObject {
         }
     }
     /// 是不是能显示的窗口站、在不在能显示的窗口站里
-    fn visible(&self) -> bool {
+    pub fn is_visible(&self) -> bool {
         let station = if self.kind == Kind::WindowStation { &self.name } else { &self.station };
         same(station, STATION)
     }
@@ -139,15 +139,15 @@ impl UserObject {
             UOI_TYPE => Ok(text(&units(if desktop { "Desktop" } else { "WindowStation" }))),
             UOI_FLAGS => {
                 let flags = match self.kind {
-                    Kind::WindowStation if self.visible() => WSF_VISIBLE,
+                    Kind::WindowStation if self.is_visible() => WSF_VISIBLE,
                     Kind::Desktop if self.hooks.load(Ordering::Relaxed) => DF_ALLOWOTHERACCOUNTHOOK,
                     _ => 0,
                 };
                 Ok([u32::from(inherit), 0, flags].iter().flat_map(|v| v.to_le_bytes()).collect())
             }
-            UOI_USER_SID if self.visible() => Ok(crate::token::identity().logon.bytes()),
+            UOI_USER_SID if self.is_visible() => Ok(crate::token::identity().logon.bytes()),
             UOI_USER_SID => Ok(Vec::new()),
-            UOI_HEAPSIZE if desktop => Ok(HEAP[usize::from(!self.visible())].to_le_bytes().to_vec()),
+            UOI_HEAPSIZE if desktop => Ok(HEAP[usize::from(!self.is_visible())].to_le_bytes().to_vec()),
             UOI_IO if desktop => Ok(u32::from(self.id == INPUT_DESKTOP).to_le_bytes().to_vec()),
             UOI_HEAPSIZE | UOI_IO => Err(ERROR_INVALID_FUNCTION),
             _ => Err(ERROR_INVALID_PARAMETER),
@@ -312,7 +312,7 @@ impl Catalog {
         let kind = if station.is_some() { Kind::Desktop } else { Kind::WindowStation };
         let mut names = match station {
             None => vec![units(STATION)],
-            Some(station) if station.visible() => vec![units(DEFAULT), units(WINLOGON)],
+            Some(station) if station.is_visible() => vec![units(DEFAULT), units(WINLOGON)],
             Some(_) => Vec::new(),
         };
         let stored = self.shelf.get().map(|shelf| shelf.names(directory(kind))).unwrap_or_default();

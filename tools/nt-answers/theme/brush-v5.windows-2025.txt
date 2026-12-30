@@ -1,0 +1,32 @@
+parent 0 paints both
+0 push corner: DefWindowProc=window system face=window own face=window own blue=window system window=window own window=window stock white=window hollow=window none=window pattern=window transparent text=window
+0 check: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 radio: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 check off: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 group text: DefWindowProc=face system face=window own face=window own blue=window system window=window own window=window stock white=window hollow=own none=face pattern=window transparent text=face
+0 group inside: DefWindowProc=untouched system face=untouched own face=untouched own blue=untouched system window=untouched own window=untouched stock white=untouched hollow=untouched none=untouched pattern=untouched transparent text=untouched
+0 split corner: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 command link: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 static: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=untouched none=face pattern=pattern transparent text=face
+0 read only: DefWindowProc=face system face=window own face=window own blue=window system window=window own window=window stock white=window hollow=untouched none=window pattern=window transparent text=face
+0 edit off: DefWindowProc=face system face=window own face=window own blue=window system window=window own window=window stock white=window hollow=untouched none=window pattern=window transparent text=face
+0 track: DefWindowProc=face system face=face own face=face own blue=blue system window=window own window=window stock white=window hollow=own none=own pattern=pattern transparent text=face
+0 link: DefWindowProc=own(not asked) system face=own(not asked) own face=own(not asked) own blue=own(not asked) system window=own(not asked) own window=own(not asked) stock white=own(not asked) hollow=own(not asked) none=own(not asked) pattern=own(not asked) transparent text=own(not asked)
+0 tab beside: DefWindowProc=window(not asked) system face=window(not asked) own face=window(not asked) own blue=window(not asked) system window=window(not asked) own window=window(not asked) stock white=window(not asked) hollow=window(not asked) none=window(not asked) pattern=window(not asked) transparent text=window(not asked)
+0 combo list off: DefWindowProc=own system face=own own face=own own blue=own system window=own own window=own stock white=own hollow=own none=own pattern=own transparent text=own
+parent 2 leaves both to DefWindowProc
+2 push corner: DefWindowProc=window system face=window own blue=window hollow=window none=window
+2 check: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 radio: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 check off: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 group text: DefWindowProc=face system face=window own blue=window hollow=own none=face
+2 group inside: DefWindowProc=untouched system face=untouched own blue=untouched hollow=untouched none=untouched
+2 split corner: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 command link: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 static: DefWindowProc=face system face=face own blue=blue hollow=untouched none=face
+2 read only: DefWindowProc=face system face=window own blue=window hollow=untouched none=window
+2 edit off: DefWindowProc=face system face=window own blue=window hollow=untouched none=window
+2 track: DefWindowProc=face system face=face own blue=blue hollow=own none=own
+2 link: DefWindowProc=own(not asked) system face=own(not asked) own blue=own(not asked) hollow=own(not asked) none=own(not asked)
+2 tab beside: DefWindowProc=window(not asked) system face=window(not asked) own blue=window(not asked) hollow=window(not asked) none=window(not asked)
+2 combo list off: DefWindowProc=own system face=own own blue=own hollow=own none=own

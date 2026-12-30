@@ -1,0 +1,27 @@
+devices 00000000
+  child old sees 1 and paints
+old handle: child 7, painted 1
+  child old sees 1 and paints
+old handle with a key: child 7, take 00000000, painted 1
+  child inherited sees 1 and paints
+inherited: child 7, painted 1
+  child not open 80070057
+not inherited: child 91
+  child name sees 1 and paints
+by name: child 7, take 00000000, painted 1
+  child saw 0 wrong
+frames: child 0, mine 00000000, wrong 0
+  turn sees 400
+  turn sees 401
+  turn sees 402
+  turn sees 403
+  turn sees 404
+  turn sees 405
+one after another: take 00000000, painted 1
+  child took 00000000
+holder exits: child 3, take 00000080 again 00000080 release 887a0001 take 1 00000080
+  child took 00000000
+holder killed: child 4, take 00000080 again 00000080 release 887a0001 take 1 00000080
+maker gone, NT handle: child 5 open 00000000 take 00000000 pixel 1
+maker gone, old handle opened before: child 5 open 00000000 pixel 1, opened after 00000000
+nobody has it 80070057

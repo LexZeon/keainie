@@ -24,6 +24,11 @@
 | 0014-d3d11-foreign-window | 外进程 HWND 需要底座 0470，交给 macdrv 按顶层窗口归属建视图。见 ADR 0352。窗口接口已单编 32、64 位，完整交换链和真窗口待验。 |
 | 0016-d3d11-stream-output | 按 D3D11.3 §14 把 VS、GS 的输出按完整图元写到缓冲，接上续写、DrawAuto 和查询。立即上下文每笔等 GPU，CPU 写回自测通过，完整编译和真机待测。题见 [streamout.c](../../tools/nt-answers/streamout.c)，[核对记录](../../docs/research/streamout.md)。 |
 | 0017-d3d11-stream-output-predicate | 照 Windows 2025 的 24 行结果拒绝流零、一的 CreatePredicate，写回段也挡住零步长。[CPU 重放](tests/streamout.py)由 65/89 到 89/89，两行像素没测。 |
+| 0018-winemetal-window-table-mark | 导出一个记号说明窗口表是哪一种布局，底座认记号，不再拿 LC_UUID 认是哪一次编出来的。 |
+| 0019-d3d11-share-textures-through-the-host | 共享贴图、键控互斥、共享栅栏的内存交给底座管：贴图放在 IOSurface 上，不再用 Metal 的私有接口。原来在底座上一种都建不成，Qt WebEngine 的软件一开就退；也修了打开的贴图永远放不掉。同一个进程里两个设备共用、不带互斥的，画的一头只叫 Flush，读的一头也读得到新的（以前 Qt WebEngine 静止的网页会一直是空白）。要和带 `NtGdiDdDDI*` 共享那几样的底座一起发；别的运行时上只在一个进程里共享。题见 `tools/nt-answers/` 的 `shkey`、`shopen`、`shproc`、`shrelay`、`shmany`、`shfmt`、`shself`、`shgdi`、`shorder`、`shfence`、`shflush`。本机试编过，没有整编过。 |
+| 0020-d3d11-which-textures-may-be-shared | 哪些贴图能共享照真 Windows 2025：题 `tools/nt-answers/shopen.cpp` 里原来错的 8 行改对。 |
+| 0021-d3d11-only-binds-a-format-allows | 格式配不了的用途（压缩格式当画布、深度格式当贴图……）照真 Windows 2025 答 E_INVALIDARG。原来一律给建，BC5、BC6H 当画布清零会写到别人的内存上，显卡从此不理这个程序交的活。题 `tools/nt-answers/fmtbind.cpp`。 |
+| 0022-d3d11-stream-output-direct | 点、线、三角列表、不带索引、没有几何着色器的流输出（Unity 的骨骼动画），由顶点着色器直接写目标，不再每笔等 GPU 空下来：Unity 游戏 Muck 主菜单每秒 98 帧回到 144。别的情形照旧走 0016。题 `tools/nt-answers/sodirect.c` 172 行、`streamout.c` 91 行，和真 Windows 2025 全对，两种位数一样。 |
 
 ## 只给测试版的补丁
 

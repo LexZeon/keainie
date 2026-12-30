@@ -1,0 +1,82 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme、comctl32：缓冲画图、IP 控件用完的图和字体还回去
+
+依据 tools/nt-answers/theme/more.c（真 Windows Server 2025）：开关四十回，GDI 对象一个不涨。
+EndBufferedPaint 以前先删位图再删 DC，位图还选着、删不掉，每画一回漏一张；淡入淡出每一帧也漏。
+IP 控件自己建的字体没人删；程序用 WM_SETFONT 给的，真 Windows 在控件没了时也删，照做。
+BufferedPaintClear、BufferedPaintSetAlpha 给左右或上下写反的矩形答 E_INVALIDARG。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/ipaddress.c
++++ b/dlls/comctl32/ipaddress.c
+@@ -53,6 +53,7 @@ typedef struct
+     HWND	Notify;
+     BOOL	Enabled;
+     HFONT       hFont;
++    HFONT       hOwnFont; /* 自己建的那份 */
+     IPPART_INFO	Part[4];
+ } IPADDRESS_INFO;
+ 
+@@ -251,7 +252,7 @@ static LRESULT IPADDRESS_Create (HWND hwnd, const CREATESTRUCTA *lpCreate)
+     GetObjectW(hSysFont, sizeof(LOGFONTW), &logSysFont);
+     SystemParametersInfoW(SPI_GETICONTITLELOGFONT, 0, &logFont, 0);
+     lstrcpyW(logFont.lfFaceName, logSysFont.lfFaceName);
+-    hFont = CreateFontIndirectW(&logFont);
++    hFont = infoPtr->hFont = infoPtr->hOwnFont = CreateFontIndirectW(&logFont);
+ 
+     for (i = 0; i < 4; i++) {
+ 	IPPART_INFO* part = &infoPtr->Part[i];
+@@ -291,8 +292,10 @@ static LRESULT IPADDRESS_Destroy (IPADDRESS_INFO *infoPtr)
+         SetWindowLongPtrW (part->EditHwnd, GWLP_WNDPROC, (DWORD_PTR)part->OrigProc);
+     }
+ 
+-    if (infoPtr->hFont)
++    /* 程序用 WM_SETFONT 给的也删，真 Windows 就是这样（theme/more.c 的 SysIPAddress32 font） */
++    if (infoPtr->hFont != infoPtr->hOwnFont)
+         DeleteObject (infoPtr->hFont);
++    DeleteObject (infoPtr->hOwnFont);
+     SetWindowLongPtrW (infoPtr->Self, 0, 0);
+     COMCTL32_CloseThemeForWindow (infoPtr->Self);
+     Free (infoPtr);
+--- a/dlls/uxtheme/buffer.c
++++ b/dlls/uxtheme/buffer.c
+@@ -50,8 +50,9 @@ struct paintbuffer
+ 
+ static void free_paintbuffer(struct paintbuffer *buffer)
+ {
+-    DeleteObject(buffer->bitmap);
++    /* 先删 DC：位图还选着就删不掉，每画一回漏一张（theme/more.c 的 forty rounds） */
+     DeleteDC(buffer->memorydc);
++    DeleteObject(buffer->bitmap);
+     free(buffer);
+ }
+ 
+@@ -193,6 +194,12 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
+     return S_OK;
+ }
+ 
++/* 写反了的矩形，清零和改透明度都不认（theme/more.c 的 rect 4） */
++static BOOL backwards(const RECT *rect)
++{
++    return rect && (rect->left > rect->right || rect->top > rect->bottom);
++}
++
+ /***********************************************************************
+  *      BufferedPaintClear                                 (UXTHEME.@)
+  */
+@@ -203,6 +210,7 @@ HRESULT WINAPI BufferedPaintClear(HPAINTBUFFER handle, const RECT *rect)
+     TRACE("(%p %s)\n", handle, wine_dbgstr_rect(rect));
+ 
+     if (!buffer) return E_FAIL;
++    if (backwards(rect)) return E_INVALIDARG;
+     if (!rect) rect = &buffer->rect;
+     /* 四个字节都清零，透明度也是 */
+     PatBlt(buffer->memorydc, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, BLACKNESS);
+@@ -225,6 +233,7 @@ HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER handle, const RECT *rect, BYTE
+     if (!buffer || !buffer->bits || GetObjectW(buffer->bitmap, sizeof(dib), &dib) != sizeof(dib)
+             || dib.dsBm.bmBitsPixel != 32)
+         return E_FAIL;
++    if (backwards(rect)) return E_INVALIDARG;
+ 
+     if (!IntersectRect(&part, rect ? rect : &buffer->rect, &buffer->rect)) return S_OK;
+     OffsetRect(&part, -buffer->rect.left, -buffer->rect.top);

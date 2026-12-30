@@ -1,0 +1,207 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme：从右到左的窗口里，勾和叉不再反过来
+
+依据 tools/nt-answers/theme/mirror.c（真 Windows Server 2025）：样式里写了 MirrorImage = False 的图（复选框的勾、
+关闭的叉）和带 DTBG_NOMIRROR 的，在从右到左的窗口里照原样画；带 DTBG_MIRRORDC 的总是翻；其余的跟着画的地方。
+DTBG_NOMIRROR 的数照公开文档，头文件里原来没有。
+BeginBufferedPaint 给的内存 DC 现在也从右到左，先选进位图再定能画的范围，不然裁在一点大的旧位图上。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/buffer.c
++++ b/dlls/uxtheme/buffer.c
+@@ -139,9 +139,11 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
+         return NULL;
+     }
+ 
++    /* 先选位图再裁：从右到左的 DC 从右边数起，没选位图时只有一点宽，裁剪算出来就不对
++     * （theme/more.c 的 buffer on a mirrored window） */
++    DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
+     SetWindowOrgEx(buffer->memorydc, rect->left, rect->top, NULL);
+     IntersectClipRect(buffer->memorydc, rect->left, rect->top, rect->right, rect->bottom);
+-    DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
+ 
+     if (params)
+     {
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -201,6 +201,7 @@ struct baked
+ {
+     HTHEME theme;
+     int part, state, cx, cy;
++    BOOL flipped;               /* 左右翻过来的 */
+     HBITMAP bitmap;
+     DWORD used;
+     enum { BAKED_NOT_YET, BAKED_NEVER, BAKED_OPAQUE, BAKED_ALPHA } kind;
+@@ -942,6 +943,24 @@ static HRESULT get_image_part_size(HTHEME hTheme, int iPartId, int iStateId, REC
+     return hr;
+ }
+ 
++/* 定尺寸的图在给的矩形里摆哪 */
++static void place_true_size(HTHEME theme, int part, int state, RECT *rect)
++{
++    int valign = VA_CENTER, halign = HA_CENTER;
++    POINT size = {0};
++
++    get_image_part_size(theme, part, state, rect, TS_DRAW, &size);
++    GetThemeEnumValue(theme, part, state, TMT_VALIGN, &valign);
++    GetThemeEnumValue(theme, part, state, TMT_HALIGN, &halign);
++
++    if (halign == HA_CENTER) rect->left += (rect->right - rect->left) / 2 - size.x / 2;
++    else if (halign == HA_RIGHT) rect->left = rect->right - size.x;
++    if (valign == VA_CENTER) rect->top += (rect->bottom - rect->top) / 2 - size.y / 2;
++    else if (valign == VA_BOTTOM) rect->top = rect->bottom - size.y;
++    rect->right = rect->left + size.x;
++    rect->bottom = rect->top + size.y;
++}
++
+ /***********************************************************************
+  *      UXTHEME_DrawImageBackground
+  *
+@@ -959,7 +978,6 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
+     RECT rcDst;
+     POINT dstSize;
+     POINT srcSize;
+-    POINT drawSize;
+     int sizingtype = ST_STRETCH;
+     INT transparent;
+     COLORREF transparentcolor = 0;
+@@ -985,23 +1003,8 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_SIZINGTYPE, &sizingtype);
+     if(sizingtype == ST_TRUESIZE) {
+-        int valign = VA_CENTER, halign = HA_CENTER;
+-
+-        get_image_part_size(hTheme, iPartId, iStateId, pRect, TS_DRAW, &drawSize);
+-        GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_VALIGN, &valign);
+-        GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_HALIGN, &halign);
+-
+-        if (halign == HA_CENTER)
+-            rcDst.left += (dstSize.x/2)-(drawSize.x/2);
+-        else if (halign == HA_RIGHT)
+-            rcDst.left = rcDst.right - drawSize.x;
+-        if (valign == VA_CENTER)
+-            rcDst.top  += (dstSize.y/2)-(drawSize.y/2);
+-        else if (valign == VA_BOTTOM)
+-            rcDst.top = rcDst.bottom - drawSize.y;
+-        rcDst.right = rcDst.left + drawSize.x;
+-        rcDst.bottom = rcDst.top + drawSize.y;
+-        if(!UXTHEME_StretchBlt(hdc, rcDst.left, rcDst.top, drawSize.x, drawSize.y,
++        place_true_size(hTheme, iPartId, iStateId, &rcDst);
++        if(!UXTHEME_StretchBlt(hdc, rcDst.left, rcDst.top, rcDst.right - rcDst.left, rcDst.bottom - rcDst.top,
+                                 hdcSrc, rcSrc.left, rcSrc.top, srcSize.x, srcSize.y,
+                                 transparent, transparentcolor))
+             hr = HRESULT_FROM_WIN32(GetLastError());
+@@ -1321,19 +1324,34 @@ static void bake(struct baked *b, int bgtype)
+             || FAILED(draw_part(b->theme, dc, b->part, b->state, &rect, bgtype, &opts)))
+         return;
+     b->kind = BAKED_OPAQUE;
+-    if (!alpha) return;
+     GdiFlush();
++    if (b->flipped)
++    {
++        DWORD *row, pixel;
++        int x;
++
++        for (row = bits; row < bits + count; row += b->cx)
++            for (x = 0; x < b->cx / 2; x++)
++            {
++                pixel = row[x];
++                row[x] = row[b->cx - 1 - x];
++                row[b->cx - 1 - x] = pixel;
++            }
++    }
++    if (!alpha) return;
+     for (i = 0; i < count; i++)
+         if (bits[i] >> 24 != 0xff) { b->kind = BAKED_ALPHA; break; }
+ }
+ 
+-static struct baked *find_baked(HTHEME theme, int part, int state, int cx, int cy, int bgtype)
++/* 头一回用到的直接画更省，第二回才拼；要左右翻的只有拼好了才翻得了，头一回就拼 */
++static struct baked *find_baked(HTHEME theme, int part, int state, int cx, int cy, int bgtype, BOOL flipped)
+ {
+     struct baked *b, *spare = &baked[0];
+ 
+     for (b = baked; b < baked + ARRAY_SIZE(baked); b++)
+     {
+-        if (b->cx == cx && b->cy == cy && b->part == part && b->state == state && b->theme == theme)
++        if (b->cx == cx && b->cy == cy && b->part == part && b->state == state && b->theme == theme
++                && b->flipped == flipped)
+         {
+             b->used = ++baked_clock;
+             if (b->kind == BAKED_NOT_YET) bake(b, bgtype);
+@@ -1347,8 +1365,23 @@ static struct baked *find_baked(HTHEME theme, int part, int state, int cx, int c
+     spare->state = state;
+     spare->cx = cx;
+     spare->cy = cy;
++    spare->flipped = flipped;
+     spare->used = ++baked_clock;
+-    return NULL;
++    if (!flipped) return NULL;
++    bake(spare, bgtype);
++    return spare;
++}
++
++/* 图该不该左右翻，和 DC 自己翻不翻对不上时答 TRUE（theme/mirror.c）：样式写了不镜像的（复选框的勾）、DTBG_NOMIRROR
++ * 的从来不翻，DTBG_MIRRORDC 的总是翻，其余跟着 DC */
++static BOOL against_layout(HTHEME theme, int part, int state, DWORD flags, BOOL mirrored)
++{
++    BOOL image = TRUE;
++
++    if (!mirrored && !(flags & DTBG_MIRRORDC)) return FALSE;
++    if (flags & DTBG_NOMIRROR) image = FALSE;
++    else GetThemeBool(theme, part, state, TMT_MIRRORIMAGE, &image);
++    return !!image != mirrored;
+ }
+ 
+ /***********************************************************************
+@@ -1362,6 +1395,7 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
+     const DTBGOPTS none = {sizeof(none)}, *opts = pOptions ? pOptions : &none;
+     int bgtype = BT_BORDERFILL, clipped = 0, cx, cy;
+     struct baked *b = NULL;
++    BOOL mirrored, flipped;
+     RECT rect, seen;
+     HRESULT hr;
+     HRGN clip;
+@@ -1385,10 +1419,29 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
+     seen = rect;
+     if ((opts->dwFlags & DTBG_CLIPRECT) && !IntersectRect(&seen, &rect, &opts->rcClip)) return S_OK;
+ 
++    mirrored = !!(GetLayout(hdc) & LAYOUT_RTL);
++    flipped = against_layout(hTheme, iPartId, iStateId, opts->dwFlags, mirrored);
++    if (flipped && bgtype == BT_IMAGEFILE)
++    {
++        /* 定尺寸的图在自己的地方翻，不连着旁边的空一起翻（theme/mirror.c 的 60x24） */
++        int sizing = ST_STRETCH;
++        RECT placed = rect, both;
++
++        GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_SIZINGTYPE, &sizing);
++        if (sizing == ST_TRUESIZE) place_true_size(hTheme, iPartId, iStateId, &placed);
++        if (IntersectRect(&both, &placed, &rect) && EqualRect(&both, &placed))
++        {
++            rect = placed;
++            cx = rect.right - rect.left;
++            cy = rect.bottom - rect.top;
++            if (!IntersectRect(&seen, &seen, &rect)) return S_OK;
++        }
++    }
++
+     EnterCriticalSection(&image_cs);
+-    if (cx <= BAKED_ONE && cy <= BAKED_ONE && cx * cy <= BAKED_ONE && !(opts->dwFlags & ~DTBG_CLIPRECT)
+-            && !(GetLayout(hdc) & LAYOUT_RTL))
+-        b = find_baked(hTheme, iPartId, iStateId, cx, cy, bgtype);
++    if (cx <= BAKED_ONE && cy <= BAKED_ONE && cx * cy <= BAKED_ONE
++            && !(opts->dwFlags & ~(DTBG_CLIPRECT | DTBG_NOMIRROR | DTBG_MIRRORDC)) && (flipped || !mirrored))
++        b = find_baked(hTheme, iPartId, iStateId, cx, cy, bgtype, flipped);
+     if (b && b->kind >= BAKED_OPAQUE && select_bitmap(&baked_dc, &baked_selected, b->bitmap))
+     {
+         int w = seen.right - seen.left, h = seen.bottom - seen.top, x = seen.left - rect.left, y = seen.top - rect.top;
+--- a/include/uxtheme.h
++++ b/include/uxtheme.h
+@@ -44,6 +44,7 @@ THEMEAPI DrawThemeBackground(HTHEME,HDC,int,int,const RECT*,const RECT*);
+ #define DTBG_OMITCONTENT     0x00000008
+ #define DTBG_COMPUTINGREGION 0x00000010
+ #define DTBG_MIRRORDC        0x00000020
++#define DTBG_NOMIRROR        0x00000040
+ 
+ typedef struct _DTBGOPTS {
+     DWORD dwSize;

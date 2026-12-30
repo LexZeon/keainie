@@ -1,0 +1,109 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme、user32：父窗口到底画没画，别的线程的、处理时又问了别的窗口的也认得对
+
+依据 tools/nt-answers/theme/edge.c（真 Windows Server 2025）：
+父窗口在别的线程里，DefWindowProc 那一笔记在它自己的线程上，我们这边看不见，就当它画了，留着旧像素；
+改成记在父窗口的一个属性上，发消息前放、发完拿走。
+父窗口自己画了，处理消息时又让 DefWindowProc 处理别的窗口的 WM_PRINTCLIENT，以前当成它自己没画，拿刷子把它画的
+底盖掉；现在只认问的那扇窗口。
+License: LGPL-2.1-or-later
+
+--- a/dlls/user32/defwnd.c
++++ b/dlls/user32/defwnd.c
+@@ -79,6 +79,21 @@ static void default_ime_compositionA( HWND hwnd, WPARAM wparam, LPARAM lparam )
+     HeapFree( GetProcessHeap(), 0, buf );
+ }
+ 
++/* DrawThemeParentBackground 正在请这个窗口画底，要知道它自己画没画：画底的消息落到了这里就记一笔。
++ * 别的窗口的不算；请的人在别的线程时记在窗口的属性上（theme/parentbg.c、theme/edge.c） */
++static inline void note_default_paint( HWND hwnd, UINT msg )
++{
++    UINT flag = msg == WM_ERASEBKGND ? DEFAULT_PAINT_ERASE : msg == WM_PRINTCLIENT ? DEFAULT_PAINT_PRINT : 0;
++    struct ntuser_thread_info *info;
++    UINT seen;
++
++    if (!flag) return;
++    info = NtUserGetThreadInfo();
++    if (info->paint_window == HandleToUlong( hwnd )) info->default_paint |= flag;
++    else if (info->receive_flags && (seen = HandleToUlong( GetPropW( hwnd, DEFAULT_PAINT_PROP ))))
++        SetPropW( hwnd, DEFAULT_PAINT_PROP, UlongToHandle( seen | flag ));
++}
++
+ /***********************************************************************
+  *              DefWindowProcA (USER32.@)
+  *
+@@ -127,13 +142,8 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
+         /* fall through */
+     }
+ 
+-    /* DrawThemeParentBackground 要知道父窗口自己画没画（theme/parentbg.c） */
+-    case WM_ERASEBKGND:
+-    case WM_PRINTCLIENT:
+-        NtUserGetThreadInfo()->default_paint |= msg == WM_ERASEBKGND ? DEFAULT_PAINT_ERASE : DEFAULT_PAINT_PRINT;
+-        /* fall through */
+-
+     default:
++        note_default_paint( hwnd, msg );
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
+         break;
+     }
+@@ -197,13 +207,8 @@ LRESULT WINAPI DefWindowProcW(
+         /* fall through */
+     }
+ 
+-    /* DrawThemeParentBackground 要知道父窗口自己画没画（theme/parentbg.c） */
+-    case WM_ERASEBKGND:
+-    case WM_PRINTCLIENT:
+-        NtUserGetThreadInfo()->default_paint |= msg == WM_ERASEBKGND ? DEFAULT_PAINT_ERASE : DEFAULT_PAINT_PRINT;
+-        /* fall through */
+-
+     default:
++        note_default_paint( hwnd, msg );
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
+         break;
+     }
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -111,7 +111,8 @@ HRESULT WINAPI DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD flags, cons
+     HWND parent = GetParent(hwnd);
+     POINT origin = {0, 0}, org;
+     struct ntuser_thread_info *info = NtUserGetThreadInfo();
+-    UINT outer = info->default_paint, defaults;
++    UINT outer = info->default_paint, outer_window = info->paint_window, defaults;
++    BOOL far_away;
+     HRESULT hr = S_OK;
+     HRGN clip = NULL;
+     int has_clip = -1;
+@@ -140,11 +141,15 @@ HRESULT WINAPI DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD flags, cons
+ 
+     /* The parent paints where it is, whatever part was asked for. */
+     OffsetViewportOrgEx(hdc, -origin.x, -origin.y, &org);
++    far_away = GetWindowThreadProcessId(parent, NULL) != GetCurrentThreadId();
++    if (far_away) SetPropW(parent, DEFAULT_PAINT_PROP, UlongToHandle(DEFAULT_PAINT_ASKED));
+     info->default_paint = 0;
++    info->paint_window = HandleToUlong(parent);
+     SendMessageW(parent, WM_ERASEBKGND, (WPARAM)hdc, 0);
+     SendMessageW(parent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+-    defaults = info->default_paint;
++    defaults = far_away ? HandleToUlong(RemovePropW(parent, DEFAULT_PAINT_PROP)) : info->default_paint;
+     info->default_paint = outer;
++    info->paint_window = outer_window;
+     SetViewportOrgEx(hdc, org.x, org.y, NULL);
+ 
+     /* 父窗口把 WM_PRINTCLIENT 留给了 DefWindowProc，就算它没画，答 S_FALSE；要是许用擦底的、它擦底又是自己画的，也算画了。
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -135,10 +135,13 @@ struct ntuser_thread_info
+     UINT64         client_imm;        /* client IMM thread info */
+     UINT64         wmchar_data;       /* client data for WM_CHAR mappings */
+     UINT           default_paint;     /* DEFAULT_PAINT_*：哪些画底的消息落到了 DefWindowProc，uxtheme 用 */
++    UINT           paint_window;      /* uxtheme 正在请哪个窗口画底，只记它的 */
+ };
+ 
+ #define DEFAULT_PAINT_ERASE 1
+ #define DEFAULT_PAINT_PRINT 2
++#define DEFAULT_PAINT_ASKED 4 /* 请的那个窗口在别的线程上：记在它的这个属性里 */
++#define DEFAULT_PAINT_PROP L"ux_defaultpaint"
+ 
+ static inline struct ntuser_thread_info *NtUserGetThreadInfo(void)
+ {

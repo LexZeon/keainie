@@ -138,3 +138,13 @@
 "base.open.ok" = "فتح";
 "base.ok" = "موافق";
 "base.open.cancel" = "إلغاء";
+
+/* B271 */
+"base.load.missing.title" = "%@ - خطأ في النظام";
+"base.load.missing" = "يتعذر فتح %1$@. ملف مفقود: %2$@";
+"base.load.runtime" = "الملف %1$@ جزء من %2$@. نزّله من موقع Microsoft وثبّته في هذه البيئة، ثم افتح البرنامج مرة أخرى.";
+"base.load.reinstall" = "قد تفيد إعادة تثبيت البرنامج.";
+"base.load.broken.title" = "%@ - ملف تالف";
+"base.load.broken" = "يتعذر فتح %1$@: الملف %2$@ تالف أو مخصص لنوع آخر من المعالجات (%3$@).";
+"base.load.start.title" = "%@ - خطأ في التطبيق";
+"base.load.start" = "يتعذر فتح %1$@: لم يتمكن %2$@ من البدء (%3$@).";

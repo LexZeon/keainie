@@ -1,0 +1,184 @@
+can move 1
+inherit, mode 0, flags 0: 1
+  windows 0 exit 00000000
+inherit, mode 0, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 1, flags 0: 1
+  windows 0 exit 00000001
+inherit, mode 1, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 2, flags 0: 1
+  windows 0 exit 00000002
+inherit, mode 2, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 4, flags 0: 1
+  windows 0 exit 00000004
+inherit, mode 4, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 8000, flags 0: 1
+  windows 0 exit 00008004
+inherit, mode 8000, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 8003, flags 0: 1
+  windows 0 exit 00008007
+inherit, mode 8003, flags 4000000: 1
+  windows 0 exit 00000000
+inherit, mode 10, flags 0: 1
+  windows 0 exit 00000014
+inherit, mode 10, flags 4000000: 1
+  windows 0 exit 00000000
+one missing, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+one missing, mode 1, flags 0: 1
+  windows 0 exit c0000135
+one missing, mode 1, flags 4000000: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+one missing, mode 2, flags 0: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+one missing, mode 8000, flags 0: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+one missing, mode 0, flags 8000000: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+one missing, mode 0, flags 8: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in one missing
+    dlls named in one missing: 1
+  windows 1 exit c0000135
+two missing, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in two missing
+    dlls named in two missing: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosu2.dll in two missing
+    dlls named in two missing: 1
+  windows 2 exit c0000135
+missing behind another, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - System Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says nosuch1.dll in missing behind another
+    dlls named in missing behind another: 1
+  windows 1 exit c0000135
+all there, mode 0, flags 0: 1
+  windows 0 exit 00000077
+entry says no, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Application Error
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says 0xc0000142 in entry says no
+    dlls named in entry says no: 0
+  windows 1 exit c0000142
+entry says no, mode 1, flags 0: 1
+  windows 0 exit c0000142
+another processor, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in another processor
+    says 0xc000007b in another processor
+    dlls named in another processor: 1
+  windows 1 exit c000007b
+not a dll, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in not a dll
+    says 0xc000012f in not a dll
+    dlls named in not a dll: 1
+  windows 1 exit c000012f
+not a dll, mode 1, flags 0: 1
+  windows 0 exit c000012f
+empty file, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in empty file
+    dlls named in empty file: 1
+  windows 1 exit c0000020
+function missing, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Entry Point Not Found
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllerror-t.exe in function missing
+    says GetFileVersionInfoSizeQ in function missing
+    dlls named in function missing: 0
+  windows 1 exit c0000139
+load, no file, mode 0, flags 0: 1
+  windows 0 exit 0000107e
+load, missing behind, mode 0, flags 0: 1
+  windows 0 exit 0000107e
+load, entry says no, mode 0, flags 0: 1
+  windows 0 exit 0000145a
+load, not a dll, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in load, not a dll
+    says 0xc000012f in load, not a dll
+    dlls named in load, not a dll: 1
+  windows 1 exit 000010c1
+load, not a dll, mode 1, flags 0: 1
+  windows 0 exit 000010c1
+load, empty file, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in load, empty file
+    dlls named in load, empty file: 1
+  windows 1 exit 000010c1
+load, another processor, mode 0, flags 0: 1
+  window #32770 | dllerror-t.exe - Bad Image
+    owner 0 topmost 1 enabled 1
+    in the child 0
+    button OK id 2
+    says dllemid.dll in load, another processor
+    says 0xc000007b in load, another processor
+    dlls named in load, another processor: 1
+  windows 1 exit 000010c1

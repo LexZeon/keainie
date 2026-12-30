@@ -56,6 +56,7 @@ os.makedirs(disk, exist_ok=True)
 os.makedirs(home, exist_ok=True)
 subprocess.run(['hdiutil', 'create', '-size', '200m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'move', image], check=True, **quiet)
 bad = 0
+p = None
 try:
     subprocess.run(['hdiutil', 'attach', image, '-nobrowse', '-mountpoint', disk], check=True, **quiet)
     tally = {}
@@ -118,6 +119,8 @@ try:
         print('好' if a == b else '低', a, '' if a == b else '真机：' + b)
         bad += a != b
 finally:
+    if p and p.poll() is None:  # 半路抛了错的，可能还停在 SIGSTOP 上，没人放它
+        p.kill()
     subprocess.run(['hdiutil', 'detach', disk, '-force'], **quiet)
     for path in (image, here, work + '/move-cut.c', work + '/move-cut.exe', work + '/fulldisk.exe'):
         os.path.exists(path) and os.unlink(path)

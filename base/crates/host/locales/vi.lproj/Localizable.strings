@@ -138,3 +138,13 @@
 "base.open.ok" = "Mở";
 "base.ok" = "Đồng ý";
 "base.open.cancel" = "Hủy";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Lỗi hệ thống";
+"base.load.missing" = "Không thể mở %1$@: thiếu %2$@.";
+"base.load.runtime" = "%1$@ thuộc %2$@. Hãy tải về từ trang web của Microsoft, cài đặt vào môi trường này rồi mở lại chương trình.";
+"base.load.reinstall" = "Cài đặt lại chương trình có thể khắc phục được.";
+"base.load.broken.title" = "%@ - Tệp bị hỏng";
+"base.load.broken" = "Không thể mở %1$@: %2$@ bị hỏng hoặc dành cho loại bộ xử lý khác (%3$@).";
+"base.load.start.title" = "%@ - Lỗi ứng dụng";
+"base.load.start" = "Không thể mở %1$@: %2$@ không khởi động được (%3$@).";

@@ -164,7 +164,7 @@ impl Atoms {
     }
 
     /// 一个原子的基本信息。整数原子：引用数 1、标志 1、名字 "#十进制"（/integer）；
-    /// 原子 0 是 C000000D（/zero），没有的字符串原子也答它（没问过）
+    /// 原子 0 是 C000000D（/zero），没有的字符串原子是 C0000008（twenty/deadwin.c 的 `atom/global_cffe`）
     pub fn basic(&self, atom: u16) -> Result<Basic, Status> {
         if atom == 0 {
             return Err(Status::INVALID_PARAMETER);
@@ -178,7 +178,7 @@ impl Atoms {
             Some(Some(entry)) => {
                 Ok(Basic { refs: entry.refs, flags: if entry.pinned { PINNED } else { 0 }, name: entry.name.clone() })
             }
-            _ => Err(Status::INVALID_PARAMETER),
+            _ => Err(Status::INVALID_HANDLE),
         }
     }
 
@@ -251,6 +251,8 @@ mod tests {
         atoms.delete(a).unwrap();
         assert_eq!(atoms.add(&wide("three")).unwrap(), 0xC000);
         assert_eq!(atoms.delete(0xC005), Err(Status::INVALID_HANDLE));
+        assert_eq!(atoms.basic(0xC005).err(), Some(Status::INVALID_HANDLE));
+        assert_eq!(atoms.basic(0).err(), Some(Status::INVALID_PARAMETER));
     }
 
     #[test]

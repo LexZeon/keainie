@@ -1,0 +1,1463 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme、user32：画部件、缓冲画图、请父窗口画底照真 Windows，常画的小图不再每回重拼
+
+DrawThemeParentBackground：父窗口处理了 WM_PRINTCLIENT 才算它画了底；落到 DefWindowProc 的答 S_FALSE，
+DTPB_USECTLCOLORSTATIC 时拿 WM_CTLCOLORSTATIC 的刷子涂，DTPB_USEERASEBKGND 时自己擦了底的也算（theme/parentbg.c，
+312 行真答案）。消息是不是落到了 DefWindowProc，由 user32 在线程信息里记一笔。
+BufferedPaint：BP_PAINTPARAMS、BufferedPaintClear、BufferedPaintSetAlpha、GetBufferedPaintBits 和动画一族
+（动画不做渐变，直接到后一张）。DrawThemeTextEx 的 DTT_* 选项、区域、GetThemeBitmap、GetThemeStream 照 theme/api.c。
+对话框的标签页底、向导页底照 theme/who.c 的 dialog。
+user32 的按钮：分裂按钮、命令链接在老控件里没有画法，照真 Windows 用 WM_CTLCOLORSTATIC 的刷子涂底
+（theme/brush.c 的 v5），以前什么也不画，留着旧像素。
+快慢：不大的部件第二次画起把拼好的整张留着（最多 96 张，共 512×512 点），拉伸的块只有一种颜色就直接涂；
+读图的 DC 整个进程共用一个。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -33,6 +33,7 @@
+ #include "vfwmsgs.h"
+ #include "uxtheme.h"
+ #include "vssym32.h"
++#include "ntuser.h"
+ 
+ #include "msstyles.h"
+ #include "uxthemedll.h"
+@@ -109,6 +110,9 @@
+ {
+     HWND parent = GetParent(hwnd);
+     POINT origin = {0, 0}, org;
++    struct ntuser_thread_info *info = NtUserGetThreadInfo();
++    UINT outer = info->default_paint, defaults;
++    HRESULT hr = S_OK;
+     HRGN clip = NULL;
+     int has_clip = -1;
+     RECT rt;
+@@ -134,21 +138,122 @@
+         else IntersectClipRect(hdc, prc->left, prc->top, prc->right, prc->bottom);
+     }
+ 
+-    /* The parent paints where it is, whatever part was asked for, and is never asked for a brush. */
++    /* The parent paints where it is, whatever part was asked for. */
+     OffsetViewportOrgEx(hdc, -origin.x, -origin.y, &org);
++    info->default_paint = 0;
+     SendMessageW(parent, WM_ERASEBKGND, (WPARAM)hdc, 0);
+     SendMessageW(parent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
++    defaults = info->default_paint;
++    info->default_paint = outer;
+     SetViewportOrgEx(hdc, org.x, org.y, NULL);
+ 
++    /* 父窗口把 WM_PRINTCLIENT 留给了 DefWindowProc，就算它没画，答 S_FALSE；要是许用擦底的、它擦底又是自己画的，也算画了。
++       许用 WM_CTLCOLORSTATIC 的，拿那把刷子涂满；没给刷子或者是空心的，底留着原样（theme/parentbg.c） */
++    if ((defaults & DEFAULT_PAINT_PRINT) && !((flags & DTPB_USEERASEBKGND) && !(defaults & DEFAULT_PAINT_ERASE)))
++    {
++        HBRUSH brush = NULL;
++        LOGBRUSH log;
++
++        if (flags & DTPB_USECTLCOLORSTATIC)
++            brush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hwnd);
++        if (!brush || (GetObjectW(brush, sizeof(log), &log) && log.lbStyle == BS_NULL)) hr = S_FALSE;
++        else
++        {
++            if (flags & DTPB_WINDOWDC)
++            {
++                GetWindowRect(hwnd, &rt);
++                OffsetRect(&rt, -rt.left, -rt.top);
++            }
++            else GetClientRect(hwnd, &rt);
++            FillRect(hdc, &rt, brush);
++        }
++    }
++
+     if (prc)
+     {
+         if (has_clip == 0) SelectClipRgn(hdc, NULL);
+         else if (has_clip == 1) SelectClipRgn(hdc, clip);
+         DeleteObject(clip);
+     }
+-    return S_OK;
++    return hr;
++}
++
++
++/* 样式的图和画好的小块都从这两个内存 DC 贴出去，一张位图同时只能选进一个 DC，所以用的时候拿着锁 */
++static CRITICAL_SECTION image_cs;
++static CRITICAL_SECTION_DEBUG image_cs_debug =
++{
++    0, 0, &image_cs, { &image_cs_debug.ProcessLocksList, &image_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": image_cs") }
++};
++static CRITICAL_SECTION image_cs = { &image_cs_debug, -1, 0, 0, 0, 0 };
++static HDC image_dc, baked_dc;
++static HBITMAP image_selected, baked_selected;
++
++/* 同一个部件、状态、大小，第一回直接画，第二回起拼好留着，以后一次贴上去：一个窗口里的按钮多半一样大，
++ * 九块各拉伸一回要十来次系统调用 */
++struct baked
++{
++    HTHEME theme;
++    int part, state, cx, cy;
++    HBITMAP bitmap;
++    DWORD used;
++    enum { BAKED_NOT_YET, BAKED_NEVER, BAKED_OPAQUE, BAKED_ALPHA } kind;
++};
++static struct baked baked[96];
++static DWORD baked_clock;
++static int baked_pixels;
++#define BAKED_ONE (128 * 256)     /* 再大的一回回画，留着占内存 */
++#define BAKED_ALL (512 * 512)     /* 总共 1 MB */
++
++static void forget_baked(struct baked *b)
++{
++    if (b->bitmap)
++    {
++        if (b->bitmap == baked_selected)
++        {
++            /* 选着的位图删不掉，换整个 DC */
++            DeleteDC(baked_dc);
++            baked_dc = 0;
++            baked_selected = 0;
++        }
++        DeleteObject(b->bitmap);
++        baked_pixels -= b->cx * b->cy;
++    }
++    memset(b, 0, sizeof(*b));
++}
++
++/* 样式要卸掉了：图和小块都不能再用 */
++void UXTHEME_ForgetImages(void)
++{
++    int i;
++
++    EnterCriticalSection(&image_cs);
++    for (i = 0; i < ARRAY_SIZE(baked); i++) forget_baked(&baked[i]);
++    if (image_dc) DeleteDC(image_dc);
++    if (baked_dc) DeleteDC(baked_dc);
++    image_dc = baked_dc = 0;
++    image_selected = baked_selected = 0;
++    LeaveCriticalSection(&image_cs);
++}
++
++/* 选好位图的内存 DC，拿着 image_cs 时用 */
++static HDC select_bitmap(HDC *dc, HBITMAP *selected, HBITMAP bitmap)
++{
++    if (!*dc && !(*dc = CreateCompatibleDC(NULL))) return 0;
++    if (*selected != bitmap)
++    {
++        if (!SelectObject(*dc, bitmap)) return 0;
++        *selected = bitmap;
++    }
++    return *dc;
+ }
+ 
++/* 部件在不在。整个类（0 号）总算在；真 Windows 画没有的部件答 E_FAIL、一点也不画（theme/api.c 的 part 99） */
++static BOOL has_part(HTHEME theme, int part)
++{
++    return !part || MSSTYLES_FindPart(theme, part);
++}
+ 
+ /***********************************************************************
+  *      DrawThemeBackground                                 (UXTHEME.@)
+@@ -400,6 +505,79 @@
+     return UXTHEME_StretchBlt(hdcDest, nXOriginDest, nYOriginDest, nWidthDest, nHeightDest,
+                               hdcSrc, nXOriginSrc, nYOriginSrc, nWidthDest, nHeightDest,
+                               transparent, transcolor);
++}
++
++/* 用这个颜色填。DC 自带的刷子换颜色，不为每个部件建了又删 */
++static BOOL fill_color(HDC hdc, const RECT *rect, COLORREF color)
++{
++    COLORREF old = SetDCBrushColor(hdc, color);
++    BOOL ret = FillRect(hdc, rect, GetStockObject(DC_BRUSH));
++
++    SetDCBrushColor(hdc, old);
++    return ret;
++}
++
++/* 正在画的图的点阵；要保住透明度的（画到带透明度的位图上、拼小块）是空的。拿着 image_cs 用 */
++static const DIBSECTION *flat_source;
++
++static DWORD flat_pixel(int x, int y, BOOL alpha)
++{
++    const BITMAP *bm = &flat_source->dsBm;
++    const BYTE *p = (const BYTE *)bm->bmBits + (bm->bmHeight - 1 - y) * bm->bmWidthBytes + x * bm->bmBitsPixel / 8;
++
++    return (alpha ? p[3] : 255u) << 24 | p[2] << 16 | p[1] << 8 | p[0];
++}
++
++/* 拉伸的那几块（边、中间）源图上顺着拉的方向多半只有一种颜色：全透的不画，不透的填色，比带透明度地拉伸快几倍。
++ * 有半透明的、颜色有变化的答 FALSE，照原路画 */
++static BOOL draw_flat(HDC hdc, int x, int y, int cx, int cy, int sx, int sy, int scx, int scy, INT transparent)
++{
++    BOOL alpha = transparent == ALPHABLEND_FULL, down;
++    DWORD runs[32];
++    int i, j, count, along;
++
++    if (!flat_source || transparent == ALPHABLEND_BINARY || scx <= 0 || scy <= 0) return FALSE;
++    /* 先当一行行的看，再当一列列的看 */
++    for (down = FALSE; down <= TRUE; down++)
++    {
++        count = down ? scx : scy;
++        along = down ? scy : scx;
++        if (count > ARRAY_SIZE(runs)) continue;
++        for (i = 0; i < count; i++)
++        {
++            runs[i] = down ? flat_pixel(sx + i, sy, alpha) : flat_pixel(sx, sy + i, alpha);
++            if (runs[i] >> 24 && runs[i] >> 24 != 255) return FALSE;
++            for (j = 1; j < along; j++)
++                if ((down ? flat_pixel(sx + i, sy + j, alpha) : flat_pixel(sx + j, sy + i, alpha)) != runs[i]) break;
++            if (j < along) break;
++        }
++        if (i < count) continue;
++        for (i = 1; i < count && runs[i] == runs[0]; i++) ;
++        if (i < count && count != (down ? cx : cy)) return FALSE; /* 横竖都要拉的渐变 */
++        for (i = 0; i < count; i = j)
++        {
++            RECT r;
++
++            for (j = i + 1; j < count && runs[j] == runs[i]; j++) ;
++            if (!(runs[i] >> 24)) continue;
++            if (i == 0 && j == count) SetRect(&r, x, y, x + cx, y + cy);
++            else if (down) SetRect(&r, x + i, y, x + j, y + cy);
++            else SetRect(&r, x, y + i, x + cx, y + j);
++            fill_color(hdc, &r, RGB(runs[i] >> 16, runs[i] >> 8, runs[i]));
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* 目标是不是带透明度的位图：GDI 填色会把透明度填成 0 */
++static BOOL keeps_alpha(HDC hdc)
++{
++    BITMAP bm;
++
++    if (GetObjectType(hdc) != OBJ_MEMDC) return FALSE;
++    return GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(bm), &bm) == sizeof(bm) && bm.bmBits
++            && bm.bmBitsPixel == 32;
+ }
+ 
+ /***********************************************************************
+@@ -414,6 +592,10 @@
+                                      int sizingtype, 
+                                      INT transparent, COLORREF transcolor)
+ {
++    if (draw_flat(hdcDst, nXOriginDst, nYOriginDst, nWidthDst, nHeightDst,
++                  nXOriginSrc, nYOriginSrc, nWidthSrc, nHeightSrc, transparent))
++        return TRUE;
++
+     if (sizingtype == ST_TILE)
+     {
+         HDC hdcTemp;
+@@ -576,8 +758,7 @@
+ {
+     HRESULT hr;
+     HBITMAP bmpSrc = NULL;
+-    HDC hdcSrc = NULL;
+-    HGDIOBJ oldSrc = NULL;
++    HDC hdcSrc;
+     RECT rcSrc;
+     INT transparent = 0;
+     COLORREF transparentcolor;
+@@ -591,12 +772,9 @@
+     hr = UXTHEME_LoadImage(hTheme, iPartId, iStateId, pRect, TRUE, &bmpSrc, &rcSrc, &hasAlpha,
+                            &hasDefaultTransparentColour, NULL);
+     if(FAILED(hr)) return hr;
+-    hdcSrc = CreateCompatibleDC(hdc);
+-    if(!hdcSrc) {
+-        hr = HRESULT_FROM_WIN32(GetLastError());
+-        return hr;
+-    }
+-    oldSrc = SelectObject(hdcSrc, bmpSrc);
++    hdcSrc = select_bitmap(&image_dc, &image_selected, bmpSrc);
++    if(!hdcSrc)
++        return HRESULT_FROM_WIN32(GetLastError());
+ 
+     dstSize.x = pRect->right-pRect->left;
+     dstSize.y = pRect->bottom-pRect->top;
+@@ -621,9 +799,6 @@
+         hr = HRESULT_FROM_WIN32(GetLastError());
+     }
+ 
+-    SelectObject(hdcSrc, oldSrc);
+-    DeleteDC(hdcSrc);
+-
+     /* Don't transfer alpha values from the glyph when drawing opaque background */
+     if (SUCCEEDED(hr) && hasAlpha)
+         reset_dc_alpha_values(hTheme, hdc, iPartId, iStateId, pRect);
+@@ -700,6 +875,8 @@
+                 }
+             }
+             *psz = srcSize;
++            /* 能拉伸的没有自己的大小（theme/parts.c 的 size draw：没给矩形答 0x0） */
++            if (sizingType != ST_TRUESIZE && !prc) psz->x = psz->y = 0;
+ 
+             if (prc != NULL)
+             {
+@@ -739,7 +916,15 @@
+             break;
+         }
+         case TS_MIN:
+-            /* FIXME: couldn't figure how native uxtheme computes min size */
++        {
++            /* 内容边距加起来，至少一个点（theme/parts.c 的 size min，每个用图的部件都合） */
++            RECT content = {0, 0, 0, 0};
++
++            GetThemeBackgroundExtent(hTheme, NULL, iPartId, iStateId, &content, &content);
++            psz->x = max(1, content.right - content.left);
++            psz->y = max(1, content.bottom - content.top);
++            break;
++        }
+         case TS_TRUE:
+             psz->x = rcSrc.right - rcSrc.left;
+             psz->y = rcSrc.bottom - rcSrc.top;
+@@ -760,7 +945,6 @@
+     int destCenterWidth, srcCenterWidth, destCenterHeight, srcCenterHeight;
+     HRESULT hr = S_OK;
+     HBITMAP bmpSrc;
+-    HGDIOBJ oldSrc;
+     HDC hdcSrc;
+     RECT rcSrc;
+     RECT rcDst;
+@@ -771,16 +955,14 @@
+     INT transparent;
+     COLORREF transparentcolor = 0;
+     BOOL hasAlpha, hasDefaultTransparentColour;
++    DIBSECTION dib;
+ 
+     hr = UXTHEME_LoadImage(hTheme, iPartId, iStateId, pRect, FALSE, &bmpSrc, &rcSrc, &hasAlpha,
+                            &hasDefaultTransparentColour, NULL);
+     if(FAILED(hr)) return hr;
+-    hdcSrc = CreateCompatibleDC(hdc);
+-    if(!hdcSrc) {
+-        hr = HRESULT_FROM_WIN32(GetLastError());
+-        return hr;
+-    }
+-    oldSrc = SelectObject(hdcSrc, bmpSrc);
++    hdcSrc = select_bitmap(&image_dc, &image_selected, bmpSrc);
++    if(!hdcSrc)
++        return HRESULT_FROM_WIN32(GetLastError());
+ 
+     rcDst = *pRect;
+     
+@@ -820,6 +1002,10 @@
+         MARGINS sm;
+         POINT org;
+ 
++        if (GetObjectW(bmpSrc, sizeof(dib), &dib) == sizeof(dib) && dib.dsBm.bmBitsPixel >= 24
++                && dib.dsBmih.biHeight > 0 && !keeps_alpha(hdc))
++            flat_source = &dib;
++
+         dstSize.x = abs(dstSize.x);
+         dstSize.y = abs(dstSize.y);
+ 
+@@ -936,10 +1122,9 @@
+         }
+ 
+ draw_error:
++        flat_source = NULL;
+         SetViewportOrgEx (hdcDst, org.x, org.y, NULL);
+     }
+-    SelectObject(hdcSrc, oldSrc);
+-    DeleteDC(hdcSrc);
+     *pRect = rcDst;
+     return hr;
+ }
+@@ -953,42 +1138,23 @@
+                                     int iStateId, RECT *pRect,
+                                     const DTBGOPTS *pOptions)
+ {
+-    HRESULT hr = S_OK;
+-    HPEN hPen;
+-    HGDIOBJ oldPen;
+-    COLORREF bordercolor = RGB(0,0,0);
+-    int bordersize = 1;
++    COLORREF color = RGB(0,0,0);
++    int size = 1;
++    RECT r = *pRect;
+ 
+-    GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, &bordersize);
+-    if(bordersize > 0) {
+-        POINT ptCorners[5];
+-        ptCorners[0].x = pRect->left;
+-        ptCorners[0].y = pRect->top;
+-        ptCorners[1].x = pRect->right-1;
+-        ptCorners[1].y = pRect->top;
+-        ptCorners[2].x = pRect->right-1;
+-        ptCorners[2].y = pRect->bottom-1;
+-        ptCorners[3].x = pRect->left;
+-        ptCorners[3].y = pRect->bottom-1;
+-        ptCorners[4].x = pRect->left;
+-        ptCorners[4].y = pRect->top;
++    GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, &size);
++    size = min(size, min((r.right - r.left + 1) / 2, (r.bottom - r.top + 1) / 2));
++    if (size <= 0) return S_OK;
+ 
+-        InflateRect(pRect, -bordersize, -bordersize);
+-        if(pOptions->dwFlags & DTBG_OMITBORDER)
+-            return S_OK;
+-        GetThemeColor(hTheme, iPartId, iStateId, TMT_BORDERCOLOR, &bordercolor);
+-        hPen = CreatePen(PS_SOLID, bordersize, bordercolor);
+-        if(!hPen)
+-            return HRESULT_FROM_WIN32(GetLastError());
+-        oldPen = SelectObject(hdc, hPen);
+-
+-        if(!Polyline(hdc, ptCorners, 5))
+-            hr = HRESULT_FROM_WIN32(GetLastError());
+-
+-        SelectObject(hdc, oldPen);
+-        DeleteObject(hPen);
+-    }
+-    return hr;
++    InflateRect(pRect, -size, -size);
++    if (pOptions->dwFlags & DTBG_OMITBORDER) return S_OK;
++    GetThemeColor(hTheme, iPartId, iStateId, TMT_BORDERCOLOR, &color);
++    r.bottom = r.top + size;                    fill_color(hdc, &r, color); /* 上 */
++    OffsetRect(&r, 0, pRect->bottom - r.top);   fill_color(hdc, &r, color); /* 下 */
++    r.top = pRect->top; r.bottom = pRect->bottom;
++    r.right = r.left + size;                    fill_color(hdc, &r, color); /* 左 */
++    OffsetRect(&r, pRect->right - r.left, 0);
++    return fill_color(hdc, &r, color) ? S_OK : HRESULT_FROM_WIN32(GetLastError()); /* 右 */
+ }
+ 
+ /***********************************************************************
+@@ -1011,14 +1177,11 @@
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_FILLTYPE, &filltype);
+ 
+     if(filltype == FT_SOLID) {
+-        HBRUSH hBrush;
+         COLORREF fillcolor = RGB(255,255,255);
+ 
+         GetThemeColor(hTheme, iPartId, iStateId, TMT_FILLCOLOR, &fillcolor);
+-        hBrush = CreateSolidBrush(fillcolor);
+-        if(!FillRect(hdc, pRect, hBrush))
++        if(!IsRectEmpty(pRect) && !fill_color(hdc, pRect, fillcolor))
+             hr = HRESULT_FROM_WIN32(GetLastError());
+-        DeleteObject(hBrush);
+     }
+     else if(filltype == FT_VERTGRADIENT || filltype == FT_HORZGRADIENT) {
+         /* FIXME: This only accounts for 2 gradient colors (out of 5) and ignores
+@@ -1084,8 +1247,101 @@
+     if(FAILED(hr))
+         return hr;
+     return UXTHEME_DrawBackgroundFill(hTheme, hdc, iPartId, iStateId, &rt, pOptions);
++}
++
++/* 照样式把一个部件画出来，拿着 image_cs 时叫 */
++static HRESULT draw_part(HTHEME theme, HDC hdc, int part, int state, const RECT *rect, int bgtype,
++                         const DTBGOPTS *opts)
++{
++    RECT rt = *rect;
++    HRESULT hr;
++
++    if (bgtype == BT_IMAGEFILE)
++        hr = UXTHEME_DrawImageBackground(theme, hdc, part, state, &rt, opts);
++    else
++        hr = UXTHEME_DrawBorderBackground(theme, hdc, part, state, rect, opts);
++    if (SUCCEEDED(hr))
++        hr = UXTHEME_DrawGlyph(theme, hdc, part, state, &rt, opts);
++    return hr;
++}
++
++/* 在全透明的底上画一遍，看拼好的这块能不能留、怎么贴 */
++static void bake(struct baked *b, int bgtype)
++{
++    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), b->cx, -b->cy, 1, 32}};
++    const DTBGOPTS opts = {sizeof(opts)};
++    RECT rect = {0, 0, b->cx, b->cy}, src;
++    int i, oldest, count = b->cx * b->cy;
++    BOOL alpha = FALSE, key = FALSE;
++    HBITMAP image;
++    DWORD *bits;
++    HDC dc;
++
++    b->kind = BAKED_NEVER;
++    if (bgtype == BT_IMAGEFILE)
++    {
++        INT transparent = ALPHABLEND_NONE;
++        COLORREF color;
++
++        if (FAILED(UXTHEME_LoadImage(b->theme, b->part, b->state, &rect, FALSE, &image, &src, &alpha, &key, NULL)))
++            return;
++        get_transparency(b->theme, b->part, b->state, alpha, key, &transparent, &color, FALSE);
++        if (transparent == ALPHABLEND_BINARY) return; /* 抠颜色的图没有透明度可留 */
++        if (!alpha)
++        {
++            /* 不透明的定尺寸图没铺满这一块：空出来的地方不能盖掉 */
++            int sizing = ST_STRETCH;
++            POINT size;
++
++            GetThemeEnumValue(b->theme, b->part, b->state, TMT_SIZINGTYPE, &sizing);
++            if (sizing == ST_TRUESIZE && (FAILED(get_image_part_size(b->theme, b->part, b->state, &rect, TS_DRAW, &size))
++                    || size.x != b->cx || size.y != b->cy))
++                return;
++        }
++    }
++    while (baked_pixels + count > BAKED_ALL)
++    {
++        for (i = 0, oldest = -1; i < ARRAY_SIZE(baked); i++)
++            if (baked[i].bitmap && (oldest < 0 || (int)(baked[i].used - baked[oldest].used) < 0)) oldest = i;
++        if (oldest < 0) return;
++        forget_baked(&baked[oldest]);
++    }
++    if (!(b->bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0))) return;
++    baked_pixels += count;
++    if (!(dc = select_bitmap(&baked_dc, &baked_selected, b->bitmap))
++            || FAILED(draw_part(b->theme, dc, b->part, b->state, &rect, bgtype, &opts)))
++        return;
++    b->kind = BAKED_OPAQUE;
++    if (!alpha) return;
++    GdiFlush();
++    for (i = 0; i < count; i++)
++        if (bits[i] >> 24 != 0xff) { b->kind = BAKED_ALPHA; break; }
+ }
+ 
++static struct baked *find_baked(HTHEME theme, int part, int state, int cx, int cy, int bgtype)
++{
++    struct baked *b, *spare = &baked[0];
++
++    for (b = baked; b < baked + ARRAY_SIZE(baked); b++)
++    {
++        if (b->cx == cx && b->cy == cy && b->part == part && b->state == state && b->theme == theme)
++        {
++            b->used = ++baked_clock;
++            if (b->kind == BAKED_NOT_YET) bake(b, bgtype);
++            return b;
++        }
++        if (!b->theme || (spare->theme && (int)(b->used - spare->used) < 0)) spare = b;
++    }
++    forget_baked(spare);
++    spare->theme = theme;
++    spare->part = part;
++    spare->state = state;
++    spare->cx = cx;
++    spare->cy = cy;
++    spare->used = ++baked_clock;
++    return NULL;
++}
++
+ /***********************************************************************
+  *      DrawThemeBackgroundEx                               (UXTHEME.@)
+  */
+@@ -1093,53 +1349,63 @@
+                                      int iStateId, const RECT *pRect,
+                                      const DTBGOPTS *pOptions)
+ {
++    static const BLENDFUNCTION over = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
++    const DTBGOPTS none = {sizeof(none)}, *opts = pOptions ? pOptions : &none;
++    int bgtype = BT_BORDERFILL, clipped = 0, cx, cy;
++    struct baked *b = NULL;
++    RECT rect, seen;
+     HRESULT hr;
+-    const DTBGOPTS defaultOpts = {sizeof(DTBGOPTS), 0, {0,0,0,0}};
+-    const DTBGOPTS *opts;
+-    HRGN clip = NULL;
+-    int hasClip = -1;
+-    int bgtype = BT_BORDERFILL;
+-    RECT rt;
++    HRGN clip;
+ 
+-    TRACE("(%p,%p,%d,%d,%ld,%ld)\n", hTheme, hdc, iPartId, iStateId,pRect->left,pRect->top);
+-    if(!hTheme)
+-        return E_HANDLE;
++    TRACE("(%p,%p,%d,%d,%s,%#lx)\n", hTheme, hdc, iPartId, iStateId, wine_dbgstr_rect(pRect), opts->dwFlags);
++    if (!hTheme) return E_HANDLE;
++    if (!pRect) return E_POINTER;
++    if (!hdc) return E_HANDLE;
++    if (!has_part(hTheme, iPartId)) return E_FAIL;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+     if (bgtype == BT_NONE) return S_OK;
++    if (bgtype != BT_IMAGEFILE && bgtype != BT_BORDERFILL) return E_FAIL;
+ 
+-    /* Ensure we have a DTBGOPTS structure available, simplifies some of the code */
+-    opts = pOptions;
+-    if(!opts) opts = &defaultOpts;
+-
+-    if(opts->dwFlags & DTBG_CLIPRECT) {
+-        clip = CreateRectRgn(0,0,1,1);
+-        hasClip = GetClipRgn(hdc, clip);
+-        if(hasClip == -1)
+-            TRACE("Failed to get original clipping region\n");
++    /* 左右、上下写反的照正的画（theme/api.c 的 backwards） */
++    SetRect(&rect, min(pRect->left, pRect->right), min(pRect->top, pRect->bottom),
++            max(pRect->left, pRect->right), max(pRect->top, pRect->bottom));
++    cx = rect.right - rect.left;
++    cy = rect.bottom - rect.top;
++    if (!cx || !cy) return S_OK;
++    seen = rect;
++    if ((opts->dwFlags & DTBG_CLIPRECT) && !IntersectRect(&seen, &rect, &opts->rcClip)) return S_OK;
++
++    EnterCriticalSection(&image_cs);
++    if (cx <= BAKED_ONE && cy <= BAKED_ONE && cx * cy <= BAKED_ONE && !(opts->dwFlags & ~DTBG_CLIPRECT)
++            && !(GetLayout(hdc) & LAYOUT_RTL))
++        b = find_baked(hTheme, iPartId, iStateId, cx, cy, bgtype);
++    if (b && b->kind >= BAKED_OPAQUE && select_bitmap(&baked_dc, &baked_selected, b->bitmap))
++    {
++        int w = seen.right - seen.left, h = seen.bottom - seen.top, x = seen.left - rect.left, y = seen.top - rect.top;
++
++        if (b->kind == BAKED_OPAQUE)
++            hr = BitBlt(hdc, seen.left, seen.top, w, h, baked_dc, x, y, SRCCOPY) ? S_OK : E_FAIL;
+         else
+-            IntersectClipRect(hdc, opts->rcClip.left, opts->rcClip.top, opts->rcClip.right, opts->rcClip.bottom);
++            hr = GdiAlphaBlend(hdc, seen.left, seen.top, w, h, baked_dc, x, y, w, h, over) ? S_OK : E_FAIL;
++        LeaveCriticalSection(&image_cs);
++        return hr;
+     }
+-    rt = *pRect;
+ 
+-    if(bgtype == BT_IMAGEFILE)
+-        hr = UXTHEME_DrawImageBackground(hTheme, hdc, iPartId, iStateId, &rt, opts);
+-    else if(bgtype == BT_BORDERFILL)
+-        hr = UXTHEME_DrawBorderBackground(hTheme, hdc, iPartId, iStateId, pRect, opts);
+-    else {
+-        FIXME("Unknown background type\n");
+-        /* This should never happen, and hence I don't know what to return */
+-        hr = E_FAIL;
++    clip = NULL;
++    if (opts->dwFlags & DTBG_CLIPRECT)
++    {
++        clip = CreateRectRgn(0, 0, 0, 0);
++        clipped = GetClipRgn(hdc, clip);
++        if (clipped >= 0) IntersectClipRect(hdc, seen.left, seen.top, seen.right, seen.bottom);
+     }
+-    if(SUCCEEDED(hr))
+-        hr = UXTHEME_DrawGlyph(hTheme, hdc, iPartId, iStateId, &rt, opts);
+-    if(opts->dwFlags & DTBG_CLIPRECT) {
+-        if(hasClip == 0)
+-            SelectClipRgn(hdc, NULL);
+-        else if(hasClip == 1)
+-            SelectClipRgn(hdc, clip);
++    hr = draw_part(hTheme, hdc, iPartId, iStateId, &rect, bgtype, opts);
++    if (clip)
++    {
++        if (clipped >= 0) SelectClipRgn(hdc, clipped ? clip : NULL);
+         DeleteObject(clip);
+     }
++    LeaveCriticalSection(&image_cs);
+     return hr;
+ }
+ 
+@@ -1767,6 +2033,8 @@
+ 
+     TRACE("%d %d\n", iPartId, iStateId);
+ 
++    if (!hTheme) return E_HANDLE;
++    if (!pRect) return E_POINTER;
+     rt = *pRect;
+ 
+     opts.dwSize = sizeof(opts);
+@@ -1777,60 +2045,119 @@
+     return DrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, iCharCount, flags, &rt, &opts);
+ }
+ 
++static void draw_text(HDC hdc, const WCHAR *text, int count, RECT *rect, DWORD flags, COLORREF color,
++                      const DTTOPTS *options)
++{
++    COLORREF old = SetTextColor(hdc, color);
++
++    /* 自己画字的回调只在 DTT_COMPOSITED 时叫（theme/api.c 的 called 0） */
++    if (options && (options->dwFlags & (DTT_CALLBACK | DTT_COMPOSITED)) == (DTT_CALLBACK | DTT_COMPOSITED)
++            && options->pfnDrawTextCallback)
++        options->pfnDrawTextCallback(hdc, (WCHAR *)text, count, rect, flags, options->lParam);
++    else
++        DrawTextW(hdc, text, count, rect, flags);
++    SetTextColor(hdc, old);
++}
++
++/* DTT_COMPOSITED：带透明度的字，放在 32 位的图上能和下面的东西混（文档「DTTOPTS」）。GDI 的字不管透明度，
++ * 先拿白字画在黑底上，多亮就是多不透明 */
++static BOOL draw_composited_text(HDC hdc, HFONT font, const WCHAR *text, int count, const RECT *rect, DWORD flags,
++                                 COLORREF color, const DTTOPTS *options)
++{
++    static const BLENDFUNCTION over = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
++    int cx = rect->right - rect->left, cy = rect->bottom - rect->top, i;
++    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), cx, -cy, 1, 32}};
++    RECT rt = {0, 0, cx, cy};
++    HBITMAP bitmap;
++    HGDIOBJ old;
++    DWORD *bits;
++    BOOL ret;
++    HDC dc;
++
++    if (cx <= 0 || cy <= 0) return TRUE;
++    if (!(dc = CreateCompatibleDC(hdc))) return FALSE;
++    if (!(bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
++    {
++        DeleteDC(dc);
++        return FALSE;
++    }
++    old = SelectObject(dc, bitmap);
++    SelectObject(dc, font);
++    SetBkMode(dc, TRANSPARENT);
++    draw_text(dc, text, count, &rt, flags, RGB(255, 255, 255), options);
++    GdiFlush();
++    for (i = 0; i < cx * cy; i++)
++    {
++        /* 次像素的字三个通道不一样，取中间的绿 */
++        DWORD a = bits[i] >> 8 & 0xff;
++
++        if (a) bits[i] = a << 24 | GetRValue(color) * a / 255 << 16 | GetGValue(color) * a / 255 << 8
++                | GetBValue(color) * a / 255;
++        else bits[i] = 0;
++    }
++    ret = GdiAlphaBlend(hdc, rect->left, rect->top, cx, cy, dc, 0, 0, cx, cy, over);
++    SelectObject(dc, old);
++    DeleteObject(bitmap);
++    DeleteDC(dc);
++    return ret;
++}
++
+ /***********************************************************************
+  *      DrawThemeTextEx                                     (UXTHEME.@)
+  */
+ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+     LPCWSTR pszText, int iCharCount, DWORD flags, RECT *rect, const DTTOPTS *options)
+ {
+-    HRESULT hr;
+-    HFONT hFont = NULL;
+-    HGDIOBJ oldFont = NULL;
++    DWORD wants = options ? options->dwFlags : 0;
++    HFONT font = NULL, old_font = NULL;
++    COLORREF color;
+     LOGFONTW logfont;
+-    COLORREF textColor;
+-    COLORREF oldTextColor;
+-    int oldBkMode;
+-    int fontProp = TMT_FONT;
++    int bk;
+ 
+-    TRACE("%p %p %d %d %s:%d 0x%08lx %p %p\n", hTheme, hdc, iPartId, iStateId,
+-        debugstr_wn(pszText, iCharCount), iCharCount, flags, rect, options);
++    TRACE("%p %p %d %d %s:%d 0x%08lx %s %#lx\n", hTheme, hdc, iPartId, iStateId,
++        debugstr_wn(pszText, iCharCount), iCharCount, flags, wine_dbgstr_rect(rect), wants);
+ 
+     if(!hTheme)
+         return E_HANDLE;
++    if(!rect)
++        return E_POINTER;
+ 
+-    if(options) {
+-        if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP))
+-            FIXME("unsupported flags 0x%08lx\n", options->dwFlags);
+-        if(options->dwFlags & DTT_FONTPROP)
+-            fontProp = options->iFontPropId;
+-        if(options->dwFlags & DTT_TEXTCOLOR)
+-            textColor = options->crText;
+-    }
++    if (wants & (DTT_GLOWSIZE | DTT_BORDERSIZE | DTT_BORDERCOLOR))
++        TRACE("glow and outline are not drawn\n"); /* 光晕是给玻璃标题栏上的字垫底的，我们没有玻璃 */
+ 
+-    if(!options || !(options->dwFlags & DTT_TEXTCOLOR)) {
+-        if(FAILED(GetThemeColor(hTheme, iPartId, iStateId, TMT_TEXTCOLOR, &textColor)))
+-            textColor = GetTextColor(hdc);
+-    }
++    if (wants & DTT_TEXTCOLOR)
++        color = options->crText;
++    else if (FAILED(GetThemeColor(hTheme, iPartId, iStateId, TMT_TEXTCOLOR, &color)))
++        color = GetTextColor(hdc);
+ 
+-    hr = GetThemeFont(hTheme, hdc, iPartId, iStateId, fontProp, &logfont);
+-    if(SUCCEEDED(hr)) {
+-        hFont = CreateFontIndirectW(&logfont);
+-        if(!hFont)
+-            TRACE("Failed to create font\n");
+-    }
++    if (SUCCEEDED(GetThemeFont(hTheme, hdc, iPartId, iStateId, wants & DTT_FONTPROP ? options->iFontPropId : TMT_FONT,
++                               &logfont)))
++        font = CreateFontIndirectW(&logfont);
++    if (font) old_font = SelectObject(hdc, font);
++    bk = SetBkMode(hdc, TRANSPARENT);
+ 
+-    if(hFont)
+-        oldFont = SelectObject(hdc, hFont);
++    if ((wants & DTT_SHADOWCOLOR) && (wants & DTT_SHADOWOFFSET) && options->iTextShadowType != TST_NONE
++            && !(flags & DT_CALCRECT))
++    {
++        RECT shadow = *rect;
+ 
+-    oldTextColor = SetTextColor(hdc, textColor);
+-    oldBkMode = SetBkMode(hdc, TRANSPARENT);
+-    DrawTextW(hdc, pszText, iCharCount, rect, flags);
+-    SetBkMode(hdc, oldBkMode);
+-    SetTextColor(hdc, oldTextColor);
++        OffsetRect(&shadow, options->ptShadowOffset.x, options->ptShadowOffset.y);
++        if (wants & DTT_COMPOSITED)
++            draw_composited_text(hdc, font ? font : GetCurrentObject(hdc, OBJ_FONT), pszText, iCharCount, &shadow,
++                                 flags, options->crShadow, options);
++        else
++            draw_text(hdc, pszText, iCharCount, &shadow, flags, options->crShadow, options);
++    }
++    if (!(wants & DTT_COMPOSITED) || (flags & DT_CALCRECT)
++            || !draw_composited_text(hdc, font ? font : GetCurrentObject(hdc, OBJ_FONT), pszText, iCharCount, rect,
++                                     flags, color, options))
++        draw_text(hdc, pszText, iCharCount, rect, flags, color, options);
+ 
+-    if(hFont) {
+-        SelectObject(hdc, oldFont);
+-        DeleteObject(hFont);
++    SetBkMode(hdc, bk);
++    if (font)
++    {
++        SelectObject(hdc, old_font);
++        DeleteObject(font);
+     }
+     return S_OK;
+ }
+@@ -1849,6 +2176,8 @@
+     TRACE("(%d,%d)\n", iPartId, iStateId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pBoundingRect || !pContentRect)
++        return E_POINTER;
+ 
+     /* try content margins property... */
+     hr = GetThemeMargins(hTheme, hdc, iPartId, iStateId, TMT_CONTENTMARGINS, NULL, &margin);
+@@ -1897,6 +2226,8 @@
+     TRACE("(%d,%d)\n", iPartId, iStateId);
+     if(!hTheme)
+         return E_HANDLE;
++    if(!pContentRect || !pExtentRect)
++        return E_POINTER;
+ 
+     /* try content margins property... */
+     hr = GetThemeMargins(hTheme, hdc, iPartId, iStateId, TMT_CONTENTMARGINS, NULL, &margin);
+@@ -1955,95 +2286,67 @@
+         flush_rgn_data( rgn, data );
+ }
+ 
++/* 有透明地方的图：在全透明的底上画一遍，透明度过半的点算在里面。整块都不透明的就是矩形 */
+ static HRESULT create_image_bg_region(HTHEME theme, int part, int state, const RECT *rect, HRGN *rgn)
+ {
+-    RECT r;
+-    HDC dc;
+-    HBITMAP bmp;
+-    HRGN hrgn;
+-    BOOL istrans;
+-    COLORREF transcolour;
+-    HBRUSH transbrush;
+-    unsigned int x, y, start;
+-    BITMAPINFO bitmapinfo;
+-    DWORD *bits;
++    int cx = rect->right - rect->left, cy = rect->bottom - rect->top, x, y, start;
++    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), cx, -cy, 1, 32}};
++    COLORREF key = 0;
++    RECT r = {0, 0, cx, cy}, src;
++    BOOL alpha, has_key;
++    INT transparent;
+     char buffer[4096];
+     RGNDATA *data = (RGNDATA *)buffer;
++    HBITMAP image, bmp;
++    DWORD *bits;
++    HGDIOBJ old;
++    HRESULT hr;
++    HDC dc;
+ 
+-    if (FAILED(GetThemeBool(theme, part, state, TMT_TRANSPARENT, &istrans)) || !istrans) {
+-        *rgn = CreateRectRgn(rect->left, rect->top, rect->right, rect->bottom);
++    if (FAILED(hr = UXTHEME_LoadImage(theme, part, state, &r, FALSE, &image, &src, &alpha, &has_key, NULL)))
++        return hr;
++    get_transparency(theme, part, state, alpha, has_key, &transparent, &key, FALSE);
++    if (transparent == ALPHABLEND_NONE || cx <= 0 || cy <= 0)
++    {
++        *rgn = CreateRectRgnIndirect(rect);
+         return S_OK;
+     }
+-
+-    r = *rect;
+-    OffsetRect(&r, -r.left, -r.top);
+-
+-    if (FAILED(GetThemeColor(theme, part, state, TMT_TRANSPARENTCOLOR, &transcolour)))
+-        transcolour = DEFAULT_TRANSPARENT_COLOR;
+-
+-    dc = CreateCompatibleDC(NULL);
+-    if (!dc) {
+-        WARN("CreateCompatibleDC failed\n");
+-        return E_FAIL;
+-    }
+-
+-    bitmapinfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+-    bitmapinfo.bmiHeader.biWidth = rect->right - rect->left;
+-    bitmapinfo.bmiHeader.biHeight = -(rect->bottom - rect->top);
+-    bitmapinfo.bmiHeader.biPlanes = 1;
+-    bitmapinfo.bmiHeader.biBitCount = 32;
+-    bitmapinfo.bmiHeader.biCompression = BI_RGB;
+-    bitmapinfo.bmiHeader.biSizeImage = bitmapinfo.bmiHeader.biWidth * bitmapinfo.bmiHeader.biHeight * 4;
+-    bitmapinfo.bmiHeader.biXPelsPerMeter = 0;
+-    bitmapinfo.bmiHeader.biYPelsPerMeter = 0;
+-    bitmapinfo.bmiHeader.biClrUsed = 0;
+-    bitmapinfo.bmiHeader.biClrImportant = 0;
+-
+-    bmp = CreateDIBSection(dc, &bitmapinfo, DIB_RGB_COLORS, (void**)&bits, NULL, 0);
+-    if (!bmp) {
+-        WARN("CreateDIBSection failed\n");
++    if (!(dc = CreateCompatibleDC(NULL))) return E_FAIL;
++    if (!(bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
++    {
+         DeleteDC(dc);
+         return E_FAIL;
+     }
++    old = SelectObject(dc, bmp);
++    if (!alpha) fill_color(dc, &r, key);
++    hr = DrawThemeBackground(theme, dc, part, state, &r, NULL);
++    GdiFlush();
+ 
+-    SelectObject(dc, bmp);
+-
+-    transbrush = CreateSolidBrush(transcolour);
+-    FillRect(dc, &r, transbrush);
+-    DeleteObject(transbrush);
+-
+-    if (FAILED(DrawThemeBackground(theme, dc, part, state, &r, NULL))) {
+-        WARN("DrawThemeBackground failed\n");
+-        DeleteObject(bmp);
+-        DeleteDC(dc);
+-        return E_FAIL;
+-    }
+-
+     data->rdh.dwSize = sizeof(data->rdh);
+     data->rdh.iType  = RDH_RECTANGLES;
+     data->rdh.nCount = 0;
+     data->rdh.nRgnSize = sizeof(buffer) - sizeof(data->rdh);
++    key = GetRValue(key) << 16 | GetGValue(key) << 8 | GetBValue(key);
+ 
+-    hrgn = CreateRectRgn(0, 0, 0, 0);
+-
+-    for (y = 0; y < r.bottom; y++, bits += r.right) {
+-        x = 0;
+-        while (x < r.right) {
+-            while (x < r.right && (bits[x] & 0xffffff) == transcolour) x++;
++#define IN_REGION(p) (alpha ? (p) >> 24 >= 128 : ((p) & 0xffffff) != key)
++    *rgn = CreateRectRgn(0, 0, 0, 0);
++    for (y = 0; y < cy; y++, bits += cx)
++    {
++        for (x = 0; x < cx;)
++        {
++            while (x < cx && !IN_REGION(bits[x])) x++;
+             start = x;
+-            while (x < r.right && !((bits[x] & 0xffffff) == transcolour)) x++;
+-            add_row( hrgn, data, rect->left + start, rect->top + y, x - start );
++            while (x < cx && IN_REGION(bits[x])) x++;
++            add_row(*rgn, data, rect->left + start, rect->top + y, x - start);
+         }
+     }
++#undef IN_REGION
++    if (data->rdh.nCount > 0) flush_rgn_data(*rgn, data);
+ 
+-    if (data->rdh.nCount > 0) flush_rgn_data(hrgn, data);
+-
+-    *rgn = hrgn;
+-
++    SelectObject(dc, old);
+     DeleteObject(bmp);
+     DeleteDC(dc);
+-
+-    return S_OK;
++    return hr;
+ }
+ 
+ /***********************************************************************
+@@ -2088,13 +2391,33 @@
+ 
+ /***********************************************************************
+  *      GetThemeBitmap                                      (UXTHEME.@)
++ *
++ * 答部件用的整张图（几个状态排在一起）的一份拷贝，程序自己删。GBF_DIRECT 也给拷贝：给原来那张，
++ * 程序一删我们就没得画了
+  */
+ HRESULT WINAPI GetThemeBitmap(HTHEME hTheme, int iPartId, int iStateId,
+                               int iPropId, ULONG dwFlags, HBITMAP *phBitmap)
+ {
+-    FIXME("(%p,%d,%d,%d,0x%08lx,%p) stub\n", hTheme, iPartId, iStateId, iPropId, dwFlags, phBitmap);
++    RECT rect = {0, 0, 0, 0}, src;
++    int bgtype = BT_BORDERFILL;
++    HBITMAP image;
++    BOOL alpha;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("(%p,%d,%d,%d,0x%08lx,%p)\n", hTheme, iPartId, iStateId, iPropId, dwFlags, phBitmap);
++
++    if (!hTheme) return E_HANDLE;
++    if (!phBitmap) return E_POINTER;
++    *phBitmap = NULL;
++    GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
++    if ((iPropId != TMT_DIBDATA && iPropId != TMT_GLYPHDIBDATA) || bgtype != BT_IMAGEFILE) return E_INVALIDARG;
++    EnterCriticalSection(&image_cs);
++    hr = UXTHEME_LoadImage(hTheme, iPartId, iStateId, &rect, iPropId == TMT_GLYPHDIBDATA, &image, &src, &alpha,
++                           NULL, NULL);
++    if (SUCCEEDED(hr) && !(*phBitmap = CopyImage(image, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION)))
++        hr = HRESULT_FROM_WIN32(GetLastError());
++    LeaveCriticalSection(&image_cs);
++    return SUCCEEDED(hr) ? S_OK : E_INVALIDARG;
+ }
+ 
+ /***********************************************************************
+@@ -2103,29 +2426,21 @@
+ HRESULT WINAPI GetThemeStream(HTHEME hTheme, int iPartId, int iStateId, int iPropId,
+                               void **ppvStream, DWORD *pcbStream, HINSTANCE hInst)
+ {
+-    FIXME("(%p,%d,%d,%d,%p,%p,%p) stub\n", hTheme, iPartId, iStateId, iPropId, ppvStream, pcbStream, hInst);
++    TRACE("(%p,%d,%d,%d,%p,%p,%p)\n", hTheme, iPartId, iStateId, iPropId, ppvStream, pcbStream, hInst);
+ 
+-    return E_NOTIMPL;
++    /* 样式里没有带数据流的部件 */
++    return hTheme ? E_PROP_ID_UNSUPPORTED : E_HANDLE;
+ }
+ 
+-/* compute part size for "borderfill" backgrounds */
+-static HRESULT get_border_background_size (HTHEME hTheme, int iPartId,
+-                                           int iStateId, THEMESIZE eSize, POINT* psz)
++/* 填色的部件：没写边有多宽的当一个点（theme/parts.c 的 size min、size true） */
++static POINT get_border_background_size(HTHEME theme, int part, int state, THEMESIZE kind)
+ {
+-    HRESULT hr = S_OK;
+-    int bordersize = 1;
++    int border = 1;
++    POINT size;
+ 
+-    if (SUCCEEDED (hr = GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, 
+-        &bordersize)))
+-    {
+-        psz->x = psz->y = 2*bordersize;
+-        if (eSize != TS_MIN)
+-        {
+-            psz->x++;
+-            psz->y++; 
+-        }
+-    }
+-    return hr;
++    GetThemeInt(theme, part, state, TMT_BORDERSIZE, &border);
++    size.x = size.y = kind == TS_MIN ? max(1, 2 * border) : 2 * border + 1;
++    return size;
+ }
+ 
+ /***********************************************************************
+@@ -2141,14 +2456,35 @@
+ 
+     if(!hTheme)
+         return E_HANDLE;
++    if(!psz)
++        return E_POINTER;
++    if(eSize != TS_MIN && eSize != TS_TRUE && eSize != TS_DRAW)
++        return E_INVALIDARG;
++    if(!has_part(hTheme, iPartId))
++        return E_FAIL;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+     if (bgtype == BT_NONE)
+-        /* do nothing */;
++    {
++        if (eSize == TS_DRAW) return E_INVALIDARG;
++    }
+     else if(bgtype == BT_IMAGEFILE)
+         hr = get_image_part_size(hTheme, iPartId, iStateId, prc, eSize, &size);
+     else if(bgtype == BT_BORDERFILL)
+-        hr = get_border_background_size (hTheme, iPartId, iStateId, eSize, &size);
++    {
++        int stretch;
++
++        if (eSize != TS_DRAW)
++            size = get_border_background_size(hTheme, iPartId, iStateId, eSize);
++        /* 填色的不答画多大（theme/parts.c）。真 Windows 用图、我们填色顶上的部件写了 SizingType，照图那样答 */
++        else if (FAILED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_SIZINGTYPE, &stretch)))
++            return E_INVALIDARG;
++        else
++        {
++            size.x = prc ? prc->right - prc->left : 0;
++            size.y = prc ? prc->bottom - prc->top : 0;
++        }
++    }
+     else {
+         FIXME("Unknown background type\n");
+         /* This should never happen, and hence I don't know what to return */
+@@ -2224,8 +2560,8 @@
+     if(hFont)
+         oldFont = SelectObject(hdc, hFont);
+ 
+-    if(!GetTextMetricsW(hdc, ptm))
+-        hr = HRESULT_FROM_WIN32(GetLastError());
++    /* 样式没写字体的用 DC 里的，也算成功 */
++    hr = GetTextMetricsW(hdc, ptm) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+ 
+     if(hFont) {
+         SelectObject(hdc, oldFont);
+@@ -2255,6 +2591,7 @@
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+ 
++    if (bgtype == BT_NONE) return TRUE; /* 什么都不画，全透（theme/parts.c 的 see-through） */
+     if (bgtype != BT_IMAGEFILE) return FALSE;
+ 
+     if (FAILED(UXTHEME_LoadImage(hTheme, iPartId, iStateId, &rect, FALSE, &bmpSrc, &rcSrc,
+--- a/dlls/uxtheme/buffer.c
++++ b/dlls/uxtheme/buffer.c
+@@ -40,6 +40,12 @@
+     HBITMAP bitmap;
+     RECT rect;
+     void *bits;
++    int row; /* 一行几个点，单色的凑满 32 位 */
++    BOOL bottom_up;
++    BLENDFUNCTION blend;
++    BOOL has_blend;
++    RECT exclude;
++    struct paintbuffer *from; /* 只有动画有：开始那一帧，画了也不用 */
+ };
+ 
+ static void free_paintbuffer(struct paintbuffer *buffer)
+@@ -59,7 +65,7 @@
+  */
+ HRESULT WINAPI BufferedPaintInit(VOID)
+ {
+-    FIXME("Stub ()\n");
++    /* 每回新建缓冲，没有要先备好的 */
+     return S_OK;
+ }
+ 
+@@ -68,7 +74,6 @@
+  */
+ HRESULT WINAPI BufferedPaintUnInit(VOID)
+ {
+-    FIXME("Stub ()\n");
+     return S_OK;
+ }
+ 
+@@ -88,13 +93,11 @@
+     if (retdc)
+         *retdc = NULL;
+ 
+-    if (!targetdc || IsRectEmpty(rect))
++    SetLastError(0);
++    if (!targetdc || !rect || IsRectEmpty(rect))
+         return NULL;
+ 
+-    if (params)
+-        FIXME("painting parameters are ignored\n");
+-
+-    buffer = malloc(sizeof(*buffer));
++    buffer = calloc(1, sizeof(*buffer));
+     buffer->targetdc = targetdc;
+     buffer->rect = *rect;
+     buffer->memorydc = CreateCompatibleDC(targetdc);
+@@ -114,10 +117,13 @@
+         bmi->bmiHeader.biHeight = format == BPBF_DIB ? rect->bottom - rect->top :
+                 -(rect->bottom - rect->top);
+         bmi->bmiHeader.biWidth = rect->right - rect->left;
++        if (format == BPBF_TOPDOWNMONODIB) bmi->bmiHeader.biWidth = (bmi->bmiHeader.biWidth + 31) & ~31;
+         bmi->bmiHeader.biBitCount = format == BPBF_TOPDOWNMONODIB ? 1 : 32;
+         bmi->bmiHeader.biPlanes = 1;
+         bmi->bmiHeader.biCompression = BI_RGB;
+         buffer->bitmap = CreateDIBSection(buffer->memorydc, bmi, DIB_RGB_COLORS, &buffer->bits, NULL, 0);
++        buffer->row = bmi->bmiHeader.biWidth;
++        buffer->bottom_up = format == BPBF_DIB;
+         break;
+     default:
+         WARN("Unknown buffer format %d\n", format);
+@@ -137,8 +143,16 @@
+     IntersectClipRect(buffer->memorydc, rect->left, rect->top, rect->right, rect->bottom);
+     DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
+ 
+-    *retdc = buffer->memorydc;
++    if (params)
++    {
++        if (params->dwFlags & BPPF_ERASE)
++            PatBlt(buffer->memorydc, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, BLACKNESS);
++        if ((buffer->has_blend = !!params->pBlendFunction)) buffer->blend = *params->pBlendFunction;
++        if (params->prcExclude) buffer->exclude = *params->prcExclude;
++    }
+ 
++    if (retdc) *retdc = buffer->memorydc;
++
+     return (HPAINTBUFFER)buffer;
+ }
+ 
+@@ -156,12 +170,21 @@
+ 
+     if (update)
+     {
+-        if (!BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top,
+-                buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
+-                buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY))
++        const RECT *r = &buffer->rect;
++        int width = r->right - r->left, height = r->bottom - r->top, saved = 0;
++
++        if (!IsRectEmpty(&buffer->exclude))
+         {
+-            WARN("BitBlt() failed\n");
++            saved = SaveDC(buffer->targetdc);
++            ExcludeClipRect(buffer->targetdc, buffer->exclude.left, buffer->exclude.top, buffer->exclude.right,
++                            buffer->exclude.bottom);
+         }
++        if (buffer->has_blend)
++            AlphaBlend(buffer->targetdc, r->left, r->top, width, height, buffer->memorydc, r->left, r->top, width,
++                       height, buffer->blend);
++        else if (!BitBlt(buffer->targetdc, r->left, r->top, width, height, buffer->memorydc, r->left, r->top, SRCCOPY))
++            WARN("BitBlt() failed\n");
++        if (saved) RestoreDC(buffer->targetdc, saved);
+     }
+ 
+     free_paintbuffer(buffer);
+@@ -171,19 +194,47 @@
+ /***********************************************************************
+  *      BufferedPaintClear                                 (UXTHEME.@)
+  */
+-HRESULT WINAPI BufferedPaintClear(HPAINTBUFFER hBufferedPaint, const RECT *prc)
++HRESULT WINAPI BufferedPaintClear(HPAINTBUFFER handle, const RECT *rect)
+ {
+-    FIXME("Stub (%p %p)\n", hBufferedPaint, prc);
+-    return E_NOTIMPL;
++    struct paintbuffer *buffer = get_buffer_obj(handle);
++
++    TRACE("(%p %s)\n", handle, wine_dbgstr_rect(rect));
++
++    if (!buffer) return E_FAIL;
++    if (!rect) rect = &buffer->rect;
++    /* 四个字节都清零，透明度也是 */
++    PatBlt(buffer->memorydc, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, BLACKNESS);
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+  *      BufferedPaintSetAlpha                              (UXTHEME.@)
+  */
+-HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER hBufferedPaint, const RECT *prc, BYTE alpha)
++HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER handle, const RECT *rect, BYTE alpha)
+ {
+-    FIXME("Stub (%p %p %u)\n", hBufferedPaint, prc, alpha);
+-    return E_NOTIMPL;
++    struct paintbuffer *buffer = get_buffer_obj(handle);
++    DIBSECTION dib;
++    RECT part;
++    int x, y;
++
++    TRACE("(%p %s %u)\n", handle, wine_dbgstr_rect(rect), alpha);
++
++    /* 只有 32 位的缓冲有透明度（theme/api.c 的 format 0、3） */
++    if (!buffer || !buffer->bits || GetObjectW(buffer->bitmap, sizeof(dib), &dib) != sizeof(dib)
++            || dib.dsBm.bmBitsPixel != 32)
++        return E_FAIL;
++
++    if (!IntersectRect(&part, rect ? rect : &buffer->rect, &buffer->rect)) return S_OK;
++    OffsetRect(&part, -buffer->rect.left, -buffer->rect.top);
++    GdiFlush();
++    for (y = part.top; y < part.bottom; y++)
++    {
++        int line = buffer->bottom_up ? dib.dsBm.bmHeight - 1 - y : y;
++        RGBQUAD *bits = (RGBQUAD *)buffer->bits + line * buffer->row;
++
++        for (x = part.left; x < part.right; x++) bits[x].rgbReserved = alpha;
++    }
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+@@ -199,10 +250,13 @@
+         return E_POINTER;
+ 
+     if (!buffer || !buffer->bits)
++    {
++        if (buffer) { *bits = NULL; *width = 0; }
+         return E_FAIL;
++    }
+ 
+     *bits = buffer->bits;
+-    *width = buffer->rect.right - buffer->rect.left;
++    *width = buffer->row;
+ 
+     return S_OK;
+ }
+@@ -252,16 +306,26 @@
+ 
+ /***********************************************************************
+  *      BeginBufferedAnimation                             (UXTHEME.@)
++ *
++ * 不做渐变：两帧都给程序画，收尾时直接把后一帧放上去，之后答「没有动画在跑」。文档「BeginBufferedAnimation」允许这样，
++ * 系统里关了动画的机器也是这样走；省下的是每回悬停要重画的十来帧
+  */
+-HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC hdcTarget, const RECT *rcTarget,
+-                                               BP_BUFFERFORMAT dwFormat, BP_PAINTPARAMS *pPaintParams,
+-                                               BP_ANIMATIONPARAMS *pAnimationParams, HDC *phdcFrom,
+-                                               HDC *phdcTo)
++HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC target, const RECT *rect, BP_BUFFERFORMAT format,
++                                               BP_PAINTPARAMS *params, BP_ANIMATIONPARAMS *animation, HDC *from,
++                                               HDC *to)
+ {
+-    FIXME("Stub (%p %p %p %u %p %p %p %p)\n", hwnd, hdcTarget, rcTarget, dwFormat,
+-          pPaintParams, pAnimationParams, phdcFrom, phdcTo);
++    struct paintbuffer *buffer;
+ 
+-    return NULL;
++    TRACE("(%p %p %s %u %p %p %p %p)\n", hwnd, target, wine_dbgstr_rect(rect), format, params, animation, from, to);
++
++    if (to) *to = NULL;
++    if (!from) return NULL;
++    *from = NULL;
++    if (!to || !animation) return NULL;
++    if (!(buffer = BeginBufferedPaint(target, rect, format, params, to))) return NULL;
++    /* 一下就到的没有开始那一帧（theme/api.c 的 animation 0 ms） */
++    if (animation->dwDuration) buffer->from = BeginBufferedPaint(target, rect, format, params, from);
++    return (HANIMATIONBUFFER)buffer;
+ }
+ 
+ /***********************************************************************
+@@ -269,8 +333,7 @@
+  */
+ BOOL WINAPI BufferedPaintRenderAnimation(HWND hwnd, HDC hdcTarget)
+ {
+-    FIXME("Stub (%p %p)\n", hwnd, hdcTarget);
+-
++    TRACE("(%p %p)\n", hwnd, hdcTarget);
+     return FALSE;
+ }
+ 
+@@ -279,17 +342,20 @@
+  */
+ HRESULT WINAPI BufferedPaintStopAllAnimations(HWND hwnd)
+ {
+-    FIXME("Stub (%p)\n", hwnd);
+-
+-    return E_NOTIMPL;
++    TRACE("(%p)\n", hwnd);
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+  *      EndBufferedAnimation                               (UXTHEME.@)
+  */
+-HRESULT WINAPI EndBufferedAnimation(HANIMATIONBUFFER hbpAnimation, BOOL fUpdateTarget)
++HRESULT WINAPI EndBufferedAnimation(HANIMATIONBUFFER animation, BOOL update)
+ {
+-    FIXME("Stub (%p %u)\n", hbpAnimation, fUpdateTarget);
++    struct paintbuffer *buffer = (struct paintbuffer *)animation;
+ 
+-    return E_NOTIMPL;
++    TRACE("(%p %u)\n", animation, update);
++
++    if (!buffer) return E_INVALIDARG;
++    if (buffer->from) free_paintbuffer(buffer->from);
++    return EndBufferedPaint((HPAINTBUFFER)buffer, update);
+ }
+--- a/dlls/uxtheme/dialog.c
++++ b/dlls/uxtheme/dialog.c
+@@ -46,8 +46,11 @@
+         return NULL;
+ 
+     flag = HandleToUlong(GetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atDialogThemeEnabled)));
+-    if (flag != ETDT_ENABLETAB && flag != ETDT_ENABLEAEROWIZARDTAB)
++    if (flag & ETDT_DISABLE || !(flag & (ETDT_USETABTEXTURE | ETDT_USEAEROWIZARDTABTEXTURE)))
+         return NULL;
++    /* 向导页是整片的窗口底色（theme/who.c 的 dialog texture a） */
++    if (flag & ETDT_USEAEROWIZARDTABTEXTURE)
++        return GetSysColorBrush(COLOR_WINDOW);
+ 
+     brush = GetPropW(hwnd, wine_dialog_brush);
+     if (brush)
+@@ -178,7 +181,7 @@
+             return DefWindowProcW(hwnd, msg, wp, lp);
+ 
+         hdc = (HDC)wp;
+-        SetBkColor(hdc, GetSysColor(COLOR_BTNFACE));
++        SetBkColor(hdc, GetSysColor(brush == GetSysColorBrush(COLOR_WINDOW) ? COLOR_WINDOW : COLOR_BTNFACE));
+         SetBkMode(hdc, TRANSPARENT);
+ 
+         org.x = 0;
+--- a/include/uxtheme.h
++++ b/include/uxtheme.h
+@@ -246,6 +246,10 @@
+ 	BPBF_TOPDOWNDIB,
+ 	BPBF_TOPDOWNMONODIB
+ } BP_BUFFERFORMAT;
++
++#define BPPF_ERASE      0x0001
++#define BPPF_NOCLIP     0x0002
++#define BPPF_NONCLIENT  0x0004
+ 
+ typedef struct _BP_PAINTPARAMS
+ {
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -134,7 +134,11 @@
+     UINT           default_imc;       /* default input context */
+     UINT64         client_imm;        /* client IMM thread info */
+     UINT64         wmchar_data;       /* client data for WM_CHAR mappings */
++    UINT           default_paint;     /* DEFAULT_PAINT_*：哪些画底的消息落到了 DefWindowProc，uxtheme 用 */
+ };
++
++#define DEFAULT_PAINT_ERASE 1
++#define DEFAULT_PAINT_PRINT 2
+ 
+ static inline struct ntuser_thread_info *NtUserGetThreadInfo(void)
+ {
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -72,6 +72,7 @@
+ static void GB_Paint( HWND hwnd, HDC hDC, UINT action );
+ static void UB_Paint( HWND hwnd, HDC hDC, UINT action );
+ static void OB_Paint( HWND hwnd, HDC hDC, UINT action );
++static void blank_paint( HWND hwnd, HDC hDC, UINT action );
+ static void BUTTON_CheckAutoRadioButton( HWND hwnd );
+ 
+ #define MAX_BTN_TYPE  16
+@@ -107,7 +108,11 @@
+     UB_Paint,    /* BS_USERBUTTON */
+     CB_Paint,    /* BS_AUTORADIOBUTTON */
+     NULL,        /* BS_PUSHBOX */
+-    OB_Paint     /* BS_OWNERDRAW */
++    OB_Paint,    /* BS_OWNERDRAW */
++    blank_paint, /* BS_SPLITBUTTON */
++    blank_paint, /* BS_DEFSPLITBUTTON */
++    blank_paint, /* BS_COMMANDLINK */
++    blank_paint  /* BS_DEFCOMMANDLINK */
+ };
+ 
+ 
+@@ -984,6 +989,21 @@
+             SendMessageW( sibling, BM_SETCHECK, sibling == hwnd ? BST_CHECKED : BST_UNCHECKED, 0 );
+         sibling = GetNextDlgGroupItem( parent, sibling, FALSE );
+     } while (sibling != start);
++}
++
++
++/* 只有第 6 版公共控件才会画的几种：真 Windows 在老控件里只涂底，不留屏幕上的旧像素（theme/brush.c 的 split、command link） */
++static void blank_paint( HWND hwnd, HDC hDC, UINT action )
++{
++    HWND parent = GetParent( hwnd );
++    HBRUSH brush;
++    RECT rc;
++
++    if (!parent) parent = hwnd;
++    brush = (HBRUSH)SendMessageW( parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)hwnd );
++    if (!brush) brush = (HBRUSH)DefWindowProcW( parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)hwnd );
++    GetClientRect( hwnd, &rc );
++    FillRect( hDC, &rc, brush );
+ }
+ 
+ 
+--- a/dlls/user32/defwnd.c
++++ b/dlls/user32/defwnd.c
+@@ -127,6 +127,12 @@
+         /* fall through */
+     }
+ 
++    /* DrawThemeParentBackground 要知道父窗口自己画没画（theme/parentbg.c） */
++    case WM_ERASEBKGND:
++    case WM_PRINTCLIENT:
++        NtUserGetThreadInfo()->default_paint |= msg == WM_ERASEBKGND ? DEFAULT_PAINT_ERASE : DEFAULT_PAINT_PRINT;
++        /* fall through */
++
+     default:
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
+         break;
+@@ -191,6 +197,12 @@
+         /* fall through */
+     }
+ 
++    /* DrawThemeParentBackground 要知道父窗口自己画没画（theme/parentbg.c） */
++    case WM_ERASEBKGND:
++    case WM_PRINTCLIENT:
++        NtUserGetThreadInfo()->default_paint |= msg == WM_ERASEBKGND ? DEFAULT_PAINT_ERASE : DEFAULT_PAINT_PRINT;
++        /* fall through */
++
+     default:
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
+         break;

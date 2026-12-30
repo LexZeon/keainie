@@ -809,18 +809,18 @@ def stop_cli(c):
         KEAINIE_BASE_HOME="$4" "$1" --ntdll-start "$2" state.exe 'C:\saved.txt' show no psave:4 >log &
         child=$!
         trap 'wait "$child" || true' EXIT
-        for ((i=0;i<300;i++)); do
+        for ((i=0;i<$5;i++)); do  # 刚拷的库 macOS 要先查一遍，忙时几十秒
             if grep -q ready log; then break; fi
             sleep 0.1
         done
-        grep -q ready log
+        grep -q ready log || { echo "等了 $5 下还没开起来" >&2; exit 1; }
         code=0
         "$3" env stop demo --json >first || code=$?
-        test "$code" = 3
+        test "$code" = 3 || { echo "第一次停答 $code：$(cat first)" >&2; exit 1; }
         wait "$child"
         trap - EXIT
         "$3" env stop demo --json >last
-    ''', "env-stop", c.base, NT, cli, prefix, cwd=folder)
+    ''', "env-stop", c.base, NT, cli, prefix, str(int(300 * PATIENCE)), cwd=folder)
     first = json.loads((folder / "first").read_bytes())
     require(first.get("state") == "still-open" and first.get("reason") == "refused", "第一次没有拒绝")
     require(json.loads((folder / "last").read_bytes()).get("state") == "stopped", "第二次没有停好")

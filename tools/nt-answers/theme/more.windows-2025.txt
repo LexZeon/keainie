@@ -1,0 +1,95 @@
+alpha format 1 rect 0: 0 100 first 0,0 clear 0 100 first 0,0
+alpha format 1 rect 1: 0 25 first 0,0 clear 0 25 first 0,0
+alpha format 1 rect 2: 0 25 first 35,35 clear 0 25 first 35,35
+alpha format 1 rect 3: 0 0 first -1,-1 clear 0 0 first -1,-1
+alpha format 1 rect 4: 80070057 0 first -1,-1 clear 80070057 0 first -1,-1
+alpha format 2 rect 0: 0 100 first 0,0 clear 0 100 first 0,0
+alpha format 2 rect 1: 0 25 first 0,0 clear 0 25 first 0,0
+alpha format 2 rect 2: 0 25 first 35,35 clear 0 25 first 35,35
+alpha format 2 rect 3: 0 0 first -1,-1 clear 0 0 first -1,-1
+alpha format 2 rect 4: 80070057 0 first -1,-1 clear 80070057 0 first -1,-1
+clipped target: 0 x left to middle y above
+moved target: 0 x middle past middle y above
+erased only: 00000000
+plain normal: 0 x middle past middle y in
+plain empty rect no clip: 0 x middle past middle y in
+plain empty rect: 0 nothing
+plain narrow no clip: 0 x middle past middle y in
+plain narrow: 0 x middle to middle y in
+plain ends: 0 x middle to middle y in
+plain big: 0 x middle past middle y in
+plain from right: 0 x left past middle y in
+composited normal: 0 x middle past middle y in
+composited empty rect no clip: 0 nothing
+composited empty rect: 0 nothing
+composited narrow no clip: 0 x middle to middle y in
+composited narrow: 0 x middle to middle y in
+composited ends: 0 x middle to middle y in
+composited big: 0 x middle past middle y in
+composited from right: 0 x left past middle y in
+measure composited: 0 nothing
+  grew 1 1
+metafile Button 1 time 0: 0 about the same
+metafile Button 1 time 1: 0 about the same
+metafile Button 1 time 2: 0 about the same
+metafile Tab 9 time 0: 0 about the same
+metafile Tab 9 time 1: 0 about the same
+metafile Tab 9 time 2: 0 about the same
+metafile Tab 10 time 0: 0 about the same
+metafile Tab 10 time 1: 0 about the same
+metafile Tab 10 time 2: 0 about the same
+metafile Edit 6 time 0: 0 about the same
+metafile Edit 6 time 1: 0 about the same
+metafile Edit 6 time 2: 0 about the same
+metafile Rebar 6 time 0: 0 about the same
+metafile Rebar 6 time 1: 0 about the same
+metafile Rebar 6 time 2: 0 about the same
+metafile ToolTip 1 time 0: 0 about the same
+metafile ToolTip 1 time 1: 0 about the same
+metafile ToolTip 1 time 2: 0 about the same
+metafile Status 1 time 0: 0 about the same
+metafile Status 1 time 1: 0 about the same
+metafile Status 1 time 2: 0 about the same
+metafile Button 4 time 0: 0 about the same
+metafile Button 4 time 1: 0 about the same
+metafile Button 4 time 2: 0 about the same
+toolbar plain in a plain window: 200 face, text on the left, upright
+toolbar mirrored in a plain window: 200 face, text on the right, upright
+toolbar transparent in a plain window: 100 white 100 yellow, text on the left, upright
+toolbar transparent mirrored in a plain window: 110 white 90 yellow, text on the right, upright
+toolbar flat in a plain window: 100 white 100 yellow, text on the left, upright
+toolbar flat mirrored in a plain window: 110 white 90 yellow, text on the right, upright
+toolbar plain in a mirrored window: 200 face, text on the right, upright
+toolbar mirrored in a mirrored window: 200 face, text on the right, upright
+toolbar transparent in a mirrored window: 100 yellow 100 white, text on the right, upright
+toolbar transparent mirrored in a mirrored window: 100 yellow 100 white, text on the right, upright
+toolbar flat in a mirrored window: 100 yellow 100 white, text on the right, upright
+toolbar flat mirrored in a mirrored window: 100 yellow 100 white, text on the right, upright
+buffer on a mirrored window format 0 rect 0-200 target 0-200: 140 white 10 black 50 white
+buffer on a mirrored window format 0 rect 40-200 target 40-200: 90 white 10 gray 40 white 10 black 10 white 40 gray
+buffer on a mirrored window format 0 rect 0-150 target 0-150: 50 gray 40 white 10 gray 40 white 10 black 50 white
+buffer on a mirrored window format 1 rect 0-200 target 0-200: 140 white 10 black 50 white
+buffer on a mirrored window format 1 rect 40-200 target 40-200: 90 white 10 gray 40 white 10 black 10 white 40 gray
+buffer on a mirrored window format 1 rect 0-150 target 0-150: 50 gray 40 white 10 gray 40 white 10 black 50 white
+buffer on a mirrored window format 2 rect 0-200 target 0-200: 140 white 10 black 50 white
+buffer on a mirrored window format 2 rect 40-200 target 40-200: 90 white 10 gray 40 white 10 black 10 white 40 gray
+buffer on a mirrored window format 2 rect 0-150 target 0-150: 50 gray 40 white 10 gray 40 white 10 black 50 white
+BUTTON font of the program: kept, alive afterwards
+EDIT font of the program: kept, alive afterwards
+COMBOBOX font of the program: kept, alive afterwards
+LISTBOX font of the program: kept, alive afterwards
+ToolbarWindow32 font of the program: kept, alive afterwards
+SysTabControl32 font of the program: kept, alive afterwards
+SysDateTimePick32 font of the program: kept, alive afterwards
+SysHeader32 font of the program: kept, alive afterwards
+SysIPAddress32 font of the program: not told, gone afterwards
+msctls_statusbar32 font of the program: kept, alive afterwards
+SysTreeView32 font of the program: kept, alive afterwards
+SysListView32 font of the program: kept, alive afterwards
+tooltips_class32 font of the program: kept, alive afterwards
+SysMonthCal32 font of the program: kept, alive afterwards
+SysLink font of the program: kept, alive afterwards
+msctls_hotkey32 font of the program: kept, alive afterwards
+STATIC font of the program: kept, alive afterwards
+date ex style 0 client 100x24 corner d8d8d8; without theme ex 0 client 100x24 corner a0a0a0 inside ffffff
+forty rounds leave gdi about the same user about the same

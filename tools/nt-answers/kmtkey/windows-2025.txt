@@ -1,0 +1,64 @@
+create 00000000 global low bits 2 top 1 local low bits 0 top 1
+open 00000000 some size 6 data zzzzzz
+open, more room c000000d untouched size 64 data zzzzzz
+open, less room c000000d untouched size 3 data zzzzzz
+open, no room c000000d untouched size 0 data zzzzzz
+open, nowhere 00000000
+open a local one c000000d untouched size 6 data zzzzzz
+open 0 c000000d untouched size 6 data zzzzzz
+open nonsense c000000d untouched size 6 data zzzzzz
+wrong key 00000102 fence 0 at once
+wrong key 60 00000102 fence 0 waited
+first 00000000 fence 3 at once
+the same again c000000d fence 77 at once
+the other 00000102 fence 0 at once
+the other 60 00000102 fence 0 waited
+the other gives c000000d
+gives 00000000
+gives again c000000d
+old key 00000102 fence 0 at once
+new key 00000000 fence 7 at once
+lower fence 00000000
+after it 00000000 fence 2 at once
+back 00000000
+another thread takes 00000000 fence 8 at once
+main has it too 00000102 fence 0 at once
+main gives what the thread took 00000000
+main takes 00000000 fence b at once
+another thread gives 00000000
+after another thread gave 00000000 fence 9 at once
+gives 00000000
+for the late one 00000000 fence c at once
+late giver 00000000
+waits forever 00000000 fence 32 at once
+gives 00000000
+absolute time 00000102 waited 1
+takes and goes 00000000 fence d at once
+drop the owner's 00000000
+after the owner went 00000080 fence 0 at once
+another key 00000080 fence 0 at once
+another key 60 00000080 fence 0 at once
+gives 00000080
+again 00000080 fence 0 at once
+open an abandoned one 00000000 some size 6 data zzzzzz
+it 00000080 fence 0 at once
+drop 00000000
+drop 00000000
+drop again c000000d
+drop 0 c000000d
+drop the global one c000000d
+nobody has it 00000000 some size 6 data zzzzzz
+nobody's c000000d fence 77 at once
+nobody's gives c000000d
+old create 00000000 1 1
+open it 00000000 some size 6 data zzzzzz
+drop 00000000
+open it, no room c000000d untouched size 0 data zzzzzz
+drop 00000000
+NT shared 00000000 global 0 local 1
+share a mutex alone c000000d 0
+share none c000000d
+share nothing c000000d
+drop 00000000
+from an event c0000024
+from null c0000008

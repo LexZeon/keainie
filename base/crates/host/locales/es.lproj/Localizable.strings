@@ -138,3 +138,13 @@
 "base.open.ok" = "Abrir";
 "base.ok" = "Aceptar";
 "base.open.cancel" = "Cancelar";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Error del sistema";
+"base.load.missing" = "No se puede abrir %1$@. Falta: %2$@";
+"base.load.runtime" = "%1$@ forma parte de %2$@. Descárgalo del sitio web de Microsoft, instálalo en este entorno y vuelve a abrir el programa.";
+"base.load.reinstall" = "Reinstalar el programa puede solucionarlo.";
+"base.load.broken.title" = "%@ - Archivo dañado";
+"base.load.broken" = "No se puede abrir %1$@: %2$@ está dañado o es para otro tipo de procesador (%3$@).";
+"base.load.start.title" = "%@ - Error de la aplicación";
+"base.load.start" = "No se puede abrir %1$@: %2$@ no se pudo iniciar (%3$@).";

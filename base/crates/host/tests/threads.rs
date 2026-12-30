@@ -32,8 +32,8 @@ fn slots() -> [u64; 3] {
     [read(0x30), read(0x58), read(0x60)]
 }
 
-/// 程序直接从 gs 取、往 gs 写的另外三格：栈的两头、当前纤程（文档「NT_TIB」）
-const STACK_AND_FIBER: [u64; 3] = [0x08, 0x10, 0x20];
+/// 程序直接从 gs 取、往 gs 写的另外四格：栈的两头、当前纤程、留给程序用的（文档「NT_TIB」）
+const STACK_AND_FIBER: [u64; 4] = [0x08, 0x10, 0x20, 0x28];
 
 fn read_gs(at: u64) -> u64 {
     let v: u64;
@@ -42,7 +42,7 @@ fn read_gs(at: u64) -> u64 {
     v
 }
 
-/// 安全：只在 Windows 那一侧写上面那三格
+/// 安全：只在 Windows 那一侧写上面那几格和 0x68
 unsafe fn write_gs(at: u64, v: u64) {
     unsafe { std::arch::asm!("mov qword ptr gs:[{}], {}", in(reg) at, in(reg) v, options(nostack)) };
 }
@@ -72,6 +72,58 @@ fn the_stack_and_the_fiber_are_read_straight_from_gs() {
     });
     assert_eq!(unsafe { field(0x20).read() }, 0x3333, "最后一次离开也抄");
     assert_eq!(STACK_AND_FIBER.map(read_gs), before, "出来以后恢复原值");
+}
+
+/// 上一次的错误号（`gs:0x68`）有三种写法：直接写 gs、拿着 TEB 的指针写（Go 的运行时）、两处和 0x16c8 都写（`SetLastError`）。
+/// 怎么混着写，过一次系统调用都以最后写的为准；Mac 那边的原值一位不差地还回去（tools/nt-answers/twenty/gserror.c）
+#[test]
+fn the_last_error_goes_by_whoever_wrote_it_last() {
+    const AT: u64 = 0x68;
+    let process: &'static Process = Box::leak(Box::new(Process::new(no_calls).unwrap()));
+    // gmtime 把自己申请的内存记在这一格
+    unsafe { libc::gmtime(&0) };
+    let before = read_gs(AT);
+    assert_ne!(before, 0, "Mac 上这一格是 gmtime 的");
+    let thread = Thread::new(process).unwrap();
+    let cell = |at: u64| unsafe { thread.teb().add(at as usize).cast::<u32>().cast_mut() };
+    let direct = |v: u32| unsafe { std::arch::asm!("mov dword ptr gs:[0x68], {:e}", in(reg) v, options(nostack)) };
+    let pointer = |v: u32| unsafe { cell(AT).write(v) };
+    let set = |v: u32| {
+        direct(v);
+        pointer(v);
+        unsafe { cell(0x16c8).write(v) };
+    };
+    thread.windows(|| {
+        assert_eq!(read_gs(AT), 0, "线程开始时没有错");
+        let settled = |what: &str, wanted: u32| {
+            thread.mac(|| assert_eq!((read_gs(AT), unsafe { cell(AT).read() }), (before, wanted), "{what}：Mac 这边"));
+            assert_eq!((read_gs(AT), unsafe { cell(AT).read() }), (wanted.into(), wanted), "{what}：回来以后");
+        };
+        direct(5);
+        settled("直接写", 5);
+        direct(0);
+        settled("直接写 0", 0);
+        pointer(6);
+        settled("经指针写", 6);
+        set(7);
+        pointer(0);
+        settled("SetLastError 以后经指针清掉", 0);
+        set(7);
+        direct(4);
+        settled("SetLastError 以后直接写", 4);
+        direct(8);
+        set(9);
+        settled("直接写以后 SetLastError", 9);
+        // 同一段里还直接写了别的格子：抄回那一格时，不能拿 gs 里旧的错误号盖掉经指针写的
+        pointer(10);
+        unsafe { write_gs(0x28, 1) };
+        settled("经指针写、又直接写了别的格子", 10);
+        // 答系统调用时底座自己写的（窗口调用失败）
+        thread.mac(|| pointer(1400));
+        settled("底座写的", 1400);
+        direct(3);
+    });
+    assert_eq!((read_gs(AT), unsafe { cell(AT).read() }), (before, 3), "出来以后");
 }
 
 /// 系统的 localtime 给出的年、月、日、时、分、秒
@@ -252,16 +304,24 @@ fn a_thread_must_not_exit_with_the_windows_values_in_place() {
         let process: &'static Process = unsafe { &*process.cast_const().cast() };
         let thread = Thread::new(process).unwrap();
         // 线程在 Windows 代码里直接结束，没有经过恢复
-        thread.windows(|| unsafe { libc::pthread_exit(std::ptr::null_mut()) })
+        thread.windows(|| unsafe {
+            write_gs(0x68, 5);
+            libc::pthread_exit(std::ptr::null_mut())
+        })
     }
     if let Some(how) = std::env::var_os(HOW) {
         let process: &'static Process = Box::leak(Box::new(Process::new(no_calls).unwrap()));
-        if how != "careless, no localtime" {
+        // 0x68 那一格是 gmtime 的，一样登记了 free
+        if how == "careless, gmtime" || how == "restored" {
+            std::thread::spawn(|| unsafe { libc::gmtime(&0) as usize }).join().unwrap();
+        }
+        if how == "careless" || how == "restored" {
             std::thread::spawn(|| localtime(0)).join().unwrap();
         }
         if how == "restored" {
             for _ in 0..100 {
-                std::thread::spawn(|| Thread::new(process).unwrap().windows(|| ())).join().unwrap();
+                let run = || Thread::new(process).unwrap().windows(|| unsafe { write_gs(0x68, 5) });
+                std::thread::spawn(run).join().unwrap();
             }
         } else {
             unsafe {
@@ -282,8 +342,14 @@ fn a_thread_must_not_exit_with_the_windows_values_in_place() {
     // 没人调用过 localtime 就没事：出事的原因是它登记的 free，不是别的
     let lucky = child("careless, no localtime");
     assert!(lucky.status.success(), "{}", String::from_utf8_lossy(&lucky.stderr));
-    let careless = child("careless");
-    assert!(careless.status.signal().is_some(), "不恢复也没事？那上面的测试抓不到问题：{:?}", careless.status);
+    for how in ["careless", "careless, gmtime"] {
+        let careless = child(how);
+        assert!(
+            careless.status.signal().is_some(),
+            "{how}：不恢复也没事？那上面的测试抓不到问题：{:?}",
+            careless.status
+        );
+    }
 }
 
 /// 走 ntdll.dll 自己的启动流程时（ADR 0162），底座就是 Wine 说的 unix 侧：Wine 的 64 位 ntdll.dll 认定线程数据块有 0x3800 字节，

@@ -1,0 +1,719 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 缩放器的五种方式照真 Windows 算
+
+以前 linear、cubic、fant、high quality cubic 都当最近点，缩小的图满是麻点（B273）。
+现在按每根轴先算好每个目标点用哪几个来源点、各占几分，先横后竖两趟：linear、cubic 只看附近
+两个、四个点，fant 是一格一格往前走的平均，high quality cubic 按倍数把核放宽。直通透明度的先乘再算、
+算完除回去。最近点的取点也改成真 Windows 的位置。哪种格式先换成什么再算，照同一份答案。
+一行一行要的接着上回往下算，横着算好的几行留着：高质量三次 4000×3000 缩到 400×300，逐行要从 302 毫秒回到
+41，和一回要完一样（真 Windows 也一样快）。只要一块的和整幅裁出来的一样（wiccrop.cpp）。
+
+依据微软 IWICBitmapScaler、WICBitmapInterpolationMode 的公开文档，和真 Windows 对
+tools/nt-answers/wicshrink.cpp、twenty/shrink.cpp 的答案；fant 是 K. Fant 1986 年发表的重采样算法。
+License: LGPL-2.1-or-later
+---
+--- a/include/wincodec.idl
++++ b/include/wincodec.idl
+@@ -81,6 +81,7 @@
+     WICBitmapInterpolationModeLinear = 0x00000001,
+     WICBitmapInterpolationModeCubic = 0x00000002,
+     WICBitmapInterpolationModeFant = 0x00000003,
++    WICBitmapInterpolationModeHighQualityCubic = 0x00000004,
+     WICBITMAPINTERPOLATIONMODE_FORCE_DWORD = CODEC_FORCE_DWORD
+ } WICBitmapInterpolationMode;
+ 
+--- a/dlls/windowscodecs/scaler.c
++++ b/dlls/windowscodecs/scaler.c
+@@ -18,6 +18,8 @@
+  */
+ 
+ #include <stdarg.h>
++#include <math.h>
++#include <emmintrin.h>
+ 
+ #define COBJMACROS
+ 
+@@ -31,6 +33,24 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wincodecs);
+ 
++/* 一根轴上，每个目标点从 first 起取 count 个来源点，各占多少在 weights 里，一个目标点占 stride 格。
++ * end 是用到的最后一个来源点的下一个，不一定是最后那个目标点的：正落在一格上的用得更少（wiccrop.cpp） */
++struct axis
++{
++    UINT *first, *count, stride, end;
++    float *weights;
++};
++
++/* 算到一半的样子。很多程序一行一行地要：接着上回往下要的，横着算好的行照用（真 Windows 逐行要和一回要完一样快） */
++struct filter
++{
++    UINT left, right, bottom;   /* 上回要的是哪几列、到哪一行为止 */
++    struct axis across;
++    UINT next, held, held_end;  /* 来源的下一行；缓冲里现有哪几行 */
++    float *lines;               /* 横着算好的几行，一圈轮着用 */
++    BYTE *buffer;
++};
++
+ typedef struct BitmapScaler {
+     IWICBitmapScaler IWICBitmapScaler_iface;
+     LONG ref;
+@@ -39,6 +59,13 @@
+     UINT width, height;
+     UINT src_width, src_height;
+     UINT bpp;
++    WICBitmapInterpolationMode mode;
++    const GUID *format;         /* 交出去的格式，NULL 是来源自己的 */
++    enum sample { SAMPLE_BYTES, SAMPLE_8, SAMPLE_16, SAMPLE_FLOAT } sample;
++    UINT channels;
++    BOOL multiply, divide;      /* 透明度没乘进去的：取来先乘，交出去再除 */
++    struct filter filter;
++    LONG filtering;             /* filter 有人在用 */
+     CRITICAL_SECTION lock; /* must be held when initialized */
+ } BitmapScaler;
+ 
+@@ -91,6 +118,14 @@
+     return ref;
+ }
+ 
++static void free_filter(struct filter *filter)
++{
++    free(filter->across.first);
++    free(filter->buffer);
++    free(filter->lines);
++    memset(filter, 0, sizeof(*filter));
++}
++
+ static ULONG WINAPI BitmapScaler_Release(IWICBitmapScaler *iface)
+ {
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
+@@ -103,6 +138,7 @@
+         This->lock.DebugInfo->Spare[0] = 0;
+         DeleteCriticalSection(&This->lock);
+         if (This->source) IWICBitmapSource_Release(This->source);
++        free_filter(&This->filter);
+         free(This);
+     }
+ 
+@@ -154,6 +190,11 @@
+         return S_OK;
+     }
+ 
++    if (This->format)
++    {
++        *pPixelFormat = *This->format;
++        return S_OK;
++    }
+     return IWICBitmapSource_GetPixelFormat(This->source, pPixelFormat);
+ }
+ 
+@@ -187,11 +228,11 @@
+     return IWICBitmapSource_CopyPalette(This->source, pIPalette);
+ }
+ 
+-/* 微软 WICBitmapInterpolationMode 的最近邻只取一个来源点。
+- * 保留原来的取样原点和取整，裁剪和换块不重置它。 */
++/* 最近点取的是目标点右边界往里一丁点的那个来源点（真 Windows：shrinkw.c 的 near）。
++ * 裁剪和换块不重置它。 */
+ static UINT sample_at(UINT pos, UINT src, UINT dst)
+ {
+-    return (ULONGLONG)pos * src / dst;
++    return (((ULONGLONG)pos + 1) * src - 1) / dst;
+ }
+ 
+ /* 找到第一个取样位置不在本块内的目标点。向上取整，放大时同一个
+@@ -201,7 +242,7 @@
+     ULONGLONG limit = (ULONGLONG)first + capacity;
+ 
+     if (limit >= src) return end;
+-    limit = (limit * dst + src - 1) / src;
++    limit = (limit * dst + src) / src - 1;
+     return min(limit, end);
+ }
+ 
+@@ -210,7 +251,7 @@
+     UINT bytes = scaler->bpp / 8, width = scaler->width;
+     UINT step = scaler->src_width / width, extra = scaler->src_width % width;
+     UINT offset = 0;
+-    ULONGLONG fraction = (ULONGLONG)x * scaler->src_width % width;
++    ULONGLONG fraction = (((ULONGLONG)x + 1) * scaler->src_width - 1) % width;
+ 
+     if (scaler->src_width == width)
+     {
+@@ -236,6 +277,491 @@
+ 
+ #define SCALER_BUFFER_SIZE (1024u * 1024)
+ 
++/* 真 Windows 每种方式吃什么格式、交什么格式（shrinkw.c 的 P 行）：前三种方式只会算每样八位的，
++ * fant 多会带小数的，high quality cubic 差不多都会。算不了的先换一种，交出去的也是换过的。 */
++static const struct
++{
++    const GUID *from, *low, *fant, *cubic;  /* NULL 是不用换 */
++} scaler_formats[] =
++{
++    { &GUID_WICPixelFormat8bppGray },
++    { &GUID_WICPixelFormat8bppY },
++    { &GUID_WICPixelFormat16bppCbCr },
++    { &GUID_WICPixelFormat24bppBGR },
++    { &GUID_WICPixelFormat24bppRGB },
++    { &GUID_WICPixelFormat32bppBGR },
++    { &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat32bppPBGRA },
++    { &GUID_WICPixelFormatBlackWhite, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray },
++    { &GUID_WICPixelFormat2bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray },
++    { &GUID_WICPixelFormat4bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray },
++    { &GUID_WICPixelFormat8bppAlpha, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat32bppRGB, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat32bppRGBA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat32bppPRGBA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat16bppGray, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat32bppGrayFloat },
++    { &GUID_WICPixelFormat32bppGrayFloat, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat48bppRGB, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat32bppPBGRA },
++    { &GUID_WICPixelFormat48bppBGR, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat32bppPBGRA },
++    { &GUID_WICPixelFormat64bppRGB, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat64bppRGBA, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat64bppBGRA, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat64bppPRGBA, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat64bppPBGRA, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat96bppRGBFloat, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat128bppRGBFloat, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat128bppRGBAFloat, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat128bppPRGBAFloat, &GUID_WICPixelFormat32bppPBGRA },
++    { &GUID_WICPixelFormat16bppGrayHalf, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat48bppRGBFixedPoint, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat64bppRGBHalf, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat64bppRGBAHalf, &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat },
++    { &GUID_WICPixelFormat16bppGrayFixedPoint, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat64bppCMYK, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++    { &GUID_WICPixelFormat40bppCMYKAlpha, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
++};
++
++/* 会直接算的格式里，透明度没乘进颜色的 */
++static BOOL straight_alpha(const GUID *format)
++{
++    return IsEqualGUID(format, &GUID_WICPixelFormat32bppBGRA) || IsEqualGUID(format, &GUID_WICPixelFormat32bppRGBA) ||
++        IsEqualGUID(format, &GUID_WICPixelFormat64bppBGRA) || IsEqualGUID(format, &GUID_WICPixelFormat64bppRGBA) ||
++        IsEqualGUID(format, &GUID_WICPixelFormat128bppRGBAFloat);
++}
++
++/* 填好 setup 里和格式有关的几样，来源要换格式的换好。单子上没有的格式交 32bppPBGRA。
++ * 连那也换不了的，退回照原字节取最近点。 */
++static HRESULT choose_format(BitmapScaler *setup, IWICBitmapSource *source, const GUID *format,
++    WICBitmapInterpolationMode mode, UINT bpp)
++{
++    const GUID *out = &GUID_WICPixelFormat32bppPBGRA;
++    HRESULT hr = S_OK;
++    UINT i;
++
++    for (i = 0; i < ARRAY_SIZE(scaler_formats); ++i)
++    {
++        if (!IsEqualGUID(format, scaler_formats[i].from)) continue;
++        out = mode == WICBitmapInterpolationModeFant ? scaler_formats[i].fant :
++            mode == WICBitmapInterpolationModeHighQualityCubic ? scaler_formats[i].cubic : scaler_formats[i].low;
++        break;
++    }
++
++    setup->mode = mode;
++    setup->format = out;
++    if (out)
++    {
++        hr = WICConvertBitmapSource(out, source, &setup->source);
++        if (SUCCEEDED(hr)) hr = get_pixelformat_bpp(out, &bpp);
++        if (FAILED(hr))
++        {
++            if (bpp % 8) return hr;
++            WARN("no conversion from %s, using nearest\n", debugstr_guid(format));
++            setup->mode = WICBitmapInterpolationModeNearestNeighbor;
++            setup->format = NULL;
++        }
++        else format = out;
++    }
++    setup->multiply = setup->divide = straight_alpha(format);
++    if (!setup->format) IWICBitmapSource_AddRef(setup->source = source);
++
++    setup->bpp = bpp;
++    setup->sample = SAMPLE_8;
++    setup->channels = bpp / 8;
++    if (IsEqualGUID(format, &GUID_WICPixelFormat32bppGrayFloat))
++        setup->sample = SAMPLE_FLOAT, setup->channels = 1;
++    else if (bpp >= 96)
++        setup->sample = SAMPLE_FLOAT, setup->channels = bpp / 32;
++    else if (bpp >= 48 || IsEqualGUID(format, &GUID_WICPixelFormat16bppGray))
++        setup->sample = SAMPLE_16, setup->channels = bpp / 16;
++    return S_OK;
++}
++
++/* 颜色乘透明度，八位的四舍五入（真 Windows：shrinkw.c 的 a1，一字不差） */
++static void multiply_alpha(enum sample sample, BYTE *row, UINT count)
++{
++    UINT i, c;
++
++    if (sample == SAMPLE_8)
++    {
++        const __m128i zero = _mm_setzero_si128(), half = _mm_set1_epi16(128);
++        const __m128i alpha = _mm_set1_epi32(0xff000000);
++
++        for (i = 0; i + 4 <= count; i += 4, row += 16)
++        {
++            __m128i v = _mm_loadu_si128((const __m128i *)row), a = _mm_and_si128(v, alpha), lo, hi;
++
++            if (_mm_movemask_epi8(_mm_cmpeq_epi32(a, alpha)) == 0xffff) continue;
++            lo = _mm_unpacklo_epi8(v, zero);
++            hi = _mm_unpackhi_epi8(v, zero);
++            lo = _mm_add_epi16(_mm_mullo_epi16(lo, _mm_shufflehi_epi16(_mm_shufflelo_epi16(lo, 255), 255)), half);
++            hi = _mm_add_epi16(_mm_mullo_epi16(hi, _mm_shufflehi_epi16(_mm_shufflelo_epi16(hi, 255), 255)), half);
++            lo = _mm_srli_epi16(_mm_add_epi16(lo, _mm_srli_epi16(lo, 8)), 8);
++            hi = _mm_srli_epi16(_mm_add_epi16(hi, _mm_srli_epi16(hi, 8)), 8);
++            v = _mm_or_si128(_mm_andnot_si128(alpha, _mm_packus_epi16(lo, hi)), a);
++            _mm_storeu_si128((__m128i *)row, v);
++        }
++        for (; i < count; ++i, row += 4)
++            for (c = 0; c < 3; ++c) row[c] = (row[c] * row[3] + 127) / 255;
++    }
++    else if (sample == SAMPLE_16)
++    {
++        WORD *v = (WORD *)row;
++        for (i = 0; i < count; ++i, v += 4)
++            for (c = 0; c < 3; ++c) v[c] = ((UINT)v[c] * v[3] + 32767) / 65535;
++    }
++    else
++    {
++        float *v = (float *)row;
++        for (i = 0; i < count; ++i, v += 4)
++            for (c = 0; c < 3; ++c) v[c] *= v[3];
++    }
++}
++
++/* 除回去。八位的倒数取十六位小数、都往下取，也和真 Windows 一字不差 */
++static void divide_alpha(enum sample sample, BYTE *row, UINT count)
++{
++    UINT i, c;
++
++    if (sample == SAMPLE_8)
++    {
++        for (i = 0; i < count; ++i, row += 4)
++        {
++            UINT scale;
++
++            if (row[3] == 255) continue;
++            scale = row[3] ? 255 * 65536 / row[3] : 0;
++            for (c = 0; c < 3; ++c) row[c] = min((ULONGLONG)row[c] * scale >> 16, 255);
++        }
++    }
++    else if (sample == SAMPLE_16)
++    {
++        WORD *v = (WORD *)row;
++        for (i = 0; i < count; ++i, v += 4)
++            for (c = 0; c < 3; ++c) v[c] = v[3] ? min(((ULONGLONG)v[c] * 65535 + v[3] / 2) / v[3], 65535) : 0;
++    }
++    else
++    {
++        float *v = (float *)row;
++        for (i = 0; i < count; ++i, v += 4)
++            for (c = 0; c < 3; ++c) v[c] = v[3] ? v[c] / v[3] : 0;
++    }
++}
++
++/* 三次卷积核，a 取 -1/2 */
++static double cubic_at(double x)
++{
++    x = fabs(x);
++    if (x < 1) return (1.5 * x - 2.5) * x * x + 1;
++    if (x < 2) return ((-0.5 * x + 2.5) * x - 4) * x + 2;
++    return 0;
++}
++
++/* 伸出图外的算在边上那一点头上 */
++static void add_weight(double *line, UINT base, UINT src, LONGLONG at, double weight)
++{
++    line[min(max(at, 0), (LONGLONG)src - 1) - base] += weight;
++}
++
++/* 四种方式照真 Windows（shrinkw.c，每回只亮一列来源点，量出每个目标点各拿几分）：
++ * linear、cubic 不管缩多少都只看附近两个、四个点，位置十六位小数，占比分别按 1/256、1/64 取整；
++ * fant 是一格一格往前走的平均（Fant 1986）；high quality cubic 把核按倍数放宽，占比加起来归成 1。 */
++static BOOL make_axis(struct axis *axis, WICBitmapInterpolationMode mode, UINT src, UINT dst, UINT begin, UINT end)
++{
++    double scale = (double)src / dst, wide = max(scale, 1.0), *line;
++    LONGLONG step = ((LONGLONG)src << 16) / dst;
++    ULONGLONG room;
++    UINT i, k, n = end - begin;
++
++    if (mode == WICBitmapInterpolationModeFant) room = (ULONGLONG)scale + 4;
++    else if (mode == WICBitmapInterpolationModeHighQualityCubic) room = (ULONGLONG)(4 * wide) + 4;
++    else room = 4;
++    room = min(room, src);
++    if (room * n * sizeof(float) + n * 2 * sizeof(UINT) > INT_MAX) return FALSE;
++    axis->stride = room;
++    axis->first = malloc(n * 2 * sizeof(UINT) + room * n * sizeof(float));
++    line = malloc(room * sizeof(*line));
++    if (!axis->first || !line)
++    {
++        free(axis->first);
++        free(line);
++        return FALSE;
++    }
++    axis->count = axis->first + n;
++    axis->weights = (float *)(axis->count + n);
++    axis->end = 0;
++
++    for (i = 0; i < n; ++i)
++    {
++        float *out = axis->weights + (size_t)i * room;
++        LONGLONG at, last;
++        double sum = 1;
++        UINT base, count;
++
++        memset(line, 0, room * sizeof(*line));
++        if (mode == WICBitmapInterpolationModeFant)
++        {
++            ULONGLONG pos = (ULONGLONG)(begin + i) * src;
++            double in = 1 - (double)(pos % dst) / dst, left = scale;
++
++            base = at = min(pos / dst, (ULONGLONG)src - 1);
++            for (;; ++at)
++            {
++                /* 走到一格当中的，这一格剩下的和下一格按远近兑 */
++                double take = min(in, left);
++
++                add_weight(line, base, src, at, in * take);
++                if (in < 1) add_weight(line, base, src, at + 1, (1 - in) * take);
++                left -= take;
++                if (left < 1e-9 * scale) break;
++                in = 1;
++            }
++            last = at + 1;
++            sum = scale;
++        }
++        else if (mode == WICBitmapInterpolationModeHighQualityCubic)
++        {
++            double centre = (begin + i + 0.5) * scale - 0.5;
++
++            at = ceil(centre - 2 * wide);
++            last = floor(centre + 2 * wide);
++            base = min(max(at, 0), (LONGLONG)src - 1);
++            for (sum = 0; at <= last; ++at)
++            {
++                double w = cubic_at((at - centre) / wide);
++                add_weight(line, base, src, at, w);
++                sum += w;
++            }
++        }
++        else
++        {
++            LONGLONG pos = step / 2 - 32768 + (begin + i) * step;
++            double part;
++
++            at = pos >> 16;
++            if (mode == WICBitmapInterpolationModeLinear)
++            {
++                part = ((pos & 0xffff) >> 8) / 256.0;
++                base = min(max(at, 0), (LONGLONG)src - 1);
++                add_weight(line, base, src, at, 1 - part);
++                add_weight(line, base, src, at + 1, part);
++                last = at + 1;
++            }
++            else
++            {
++                part = ((pos & 0xffff) >> 10) / 64.0;
++                base = min(max(at - 1, 0), (LONGLONG)src - 1);
++                for (last = at + 2, at -= 1, part += 1; at <= last; ++at, part -= 1)
++                    add_weight(line, base, src, at, cubic_at(part));
++            }
++        }
++        count = min(max(last, 0), (LONGLONG)src - 1) - base + 1;
++        while (count > 1 && !line[count - 1]) --count;
++        axis->first[i] = base;
++        axis->count[i] = count;
++        axis->end = max(axis->end, base + count);
++        for (k = 0; k < count; ++k) out[k] = line[k] / sum;
++    }
++    free(line);
++    return TRUE;
++}
++
++static FORCEINLINE __m128 load_pixel(enum sample sample, const BYTE *in)
++{
++    __m128i v;
++
++    if (sample == SAMPLE_FLOAT) return _mm_loadu_ps((const float *)in);
++    if (sample == SAMPLE_16)
++        v = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)in), _mm_setzero_si128());
++    else
++    {
++        int four;
++        memcpy(&four, in, 4);
++        v = _mm_unpacklo_epi8(_mm_cvtsi32_si128(four), _mm_setzero_si128());
++        v = _mm_unpacklo_epi16(v, _mm_setzero_si128());
++    }
++    return _mm_cvtepi32_ps(v);
++}
++
++/* 横着算一行。不到四样的也一回取四样、写四样，多写的下一点盖掉，行尾留了空。 */
++static FORCEINLINE void sum_across(const struct axis *axis, UINT n, UINT base, enum sample sample, UINT channels,
++    const BYTE *in, float *out)
++{
++    static const UINT sizes[] = { 0, 1, 2, 4 };
++    UINT bytes = channels * sizes[sample], i, k;
++
++    for (i = 0; i < n; ++i, out += channels)
++    {
++        const BYTE *pixel = in + (axis->first[i] - base) * bytes;
++        const float *w = axis->weights + (size_t)i * axis->stride;
++        __m128 a = _mm_setzero_ps(), b = a;
++        UINT count = axis->count[i];
++
++        /* 两个和轮着加，不等上一回加完 */
++        for (k = 0; k + 2 <= count; k += 2, pixel += 2 * bytes)
++        {
++            a = _mm_add_ps(a, _mm_mul_ps(load_pixel(sample, pixel), _mm_load1_ps(w + k)));
++            b = _mm_add_ps(b, _mm_mul_ps(load_pixel(sample, pixel + bytes), _mm_load1_ps(w + k + 1)));
++        }
++        if (k < count) a = _mm_add_ps(a, _mm_mul_ps(load_pixel(sample, pixel), _mm_load1_ps(w + k)));
++        _mm_storeu_ps(out, _mm_add_ps(a, b));
++    }
++}
++
++static void sum_row(const BitmapScaler *scaler, const struct axis *axis, UINT n, UINT base, const BYTE *in, float *out)
++{
++    if (scaler->sample == SAMPLE_FLOAT) sum_across(axis, n, base, SAMPLE_FLOAT, scaler->channels, in, out);
++    else if (scaler->sample == SAMPLE_16) sum_across(axis, n, base, SAMPLE_16, scaler->channels, in, out);
++    else if (scaler->channels == 4) sum_across(axis, n, base, SAMPLE_8, 4, in, out);
++    else sum_across(axis, n, base, SAMPLE_8, scaler->channels, in, out);
++}
++
++/* 夹在能装的范围里，往下取整 */
++static FORCEINLINE __m128i whole(__m128 v, __m128 bias, __m128 top)
++{
++    return _mm_cvttps_epi32(_mm_min_ps(_mm_max_ps(_mm_add_ps(v, bias), _mm_setzero_ps()), top));
++}
++
++static void store_row(enum sample sample, const float *in, UINT n, float round, BYTE *out)
++{
++    const __m128 bias = _mm_set1_ps(round);
++    UINT i;
++
++    if (sample == SAMPLE_FLOAT) memcpy(out, in, n * sizeof(float));
++    else if (sample == SAMPLE_16)
++    {
++        for (i = 0; i < n; ++i)
++            ((WORD *)out)[i] = min(max(in[i] + round, 0.0f), 65535.0f);
++    }
++    else
++    {
++        const __m128 top = _mm_set1_ps(255);
++        BYTE rest[16];
++
++        for (i = 0; i + 16 <= n; i += 16)
++        {
++            __m128i a = _mm_packs_epi32(whole(_mm_loadu_ps(in + i), bias, top), whole(_mm_loadu_ps(in + i + 4), bias, top));
++            __m128i b = _mm_packs_epi32(whole(_mm_loadu_ps(in + i + 8), bias, top), whole(_mm_loadu_ps(in + i + 12), bias, top));
++            _mm_storeu_si128((__m128i *)(out + i), _mm_packus_epi16(a, b));
++        }
++        for (; i < n; i += 4)
++        {
++            __m128i a = _mm_packs_epi32(whole(_mm_loadu_ps(in + i), bias, top), _mm_setzero_si128());
++            _mm_storel_epi64((__m128i *)rest, _mm_packus_epi16(a, a));
++            memcpy(out + i, rest, min(n - i, 4));
++        }
++    }
++}
++
++/* 先横后竖。横着算好的行留在一圈缓冲里，竖着用得到几行就留几行，来源每行只取一回。 */
++static HRESULT copy_filtered(BitmapScaler *scaler, UINT left, UINT top, UINT right, UINT bottom,
++    UINT stride, BYTE *out)
++{
++    /* linear、cubic 横着算完先取整，末尾也往下取；1/16384 是给单精度的误差留的，占比本来都是整分数 */
++    BOOL coarse = scaler->mode < WICBitmapInterpolationModeFant;
++    float round = coarse ? 1.0f / 16384 : 0.5f;
++    UINT n = right - left, cells = n * scaler->channels, bytes = scaler->bpp / 8;
++    UINT x0, rows, ring, y, k, i;
++    /* 别的线程正用着那一份的，自己另起一份 */
++    BOOL kept = !InterlockedExchange(&scaler->filtering, 1);
++    struct filter alone = {0}, *filter = kept ? &scaler->filter : &alone;
++    struct axis down;
++    float *sum;
++    HRESULT hr = S_OK;
++    ULONGLONG line, pitch, size;
++    WICRect block;
++
++    if (!make_axis(&down, scaler->mode, scaler->src_height, scaler->height, top, bottom))
++    {
++        down.first = NULL;
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    ring = down.stride;
++    if (filter->lines && (filter->left != left || filter->right != right || filter->bottom != top)) free_filter(filter);
++    if (!filter->lines && !make_axis(&filter->across, scaler->mode, scaler->src_width, scaler->width, left, right))
++    {
++        filter->across.first = NULL;
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    x0 = filter->across.first[0];
++    line = (ULONGLONG)(filter->across.end - x0) * bytes;
++    pitch = (ULONGLONG)cells + 4;
++    size = pitch * (ring + 1) * sizeof(float);
++    if (line > INT_MAX - 16 || size > INT_MAX)
++    {
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    rows = max(SCALER_BUFFER_SIZE / 4 / line, 1);
++    rows = min(rows, scaler->src_height);
++    if (!filter->lines)
++    {
++        /* 一回取四样会多看几个字节 */
++        filter->buffer = malloc(line * rows + 16);
++        filter->lines = malloc(size);
++        if (!filter->buffer || !filter->lines)
++        {
++            hr = E_OUTOFMEMORY;
++            goto done;
++        }
++        filter->left = left;
++        filter->right = right;
++    }
++    filter->bottom = bottom;
++    sum = filter->lines + pitch * ring;
++
++    for (y = 0; y < bottom - top; ++y)
++    {
++        const float *w = down.weights + (size_t)y * down.stride;
++        UINT first = down.first[y], end = first + down.count[y];
++        BYTE *row = out + (size_t)y * stride;
++
++        for (filter->next = max(filter->next, first); filter->next < end; ++filter->next)
++        {
++            float *into = filter->lines + pitch * (filter->next % ring);
++
++            if (filter->next >= filter->held_end)
++            {
++                /* 只看附近几行的缩得多时中间的行用不着，不多取 */
++                UINT last = coarse && scaler->src_height > scaler->height ? end : down.end;
++
++                filter->held = filter->next;
++                filter->held_end = min((ULONGLONG)filter->next + rows, last);
++                block.X = x0;
++                block.Y = filter->held;
++                block.Width = filter->across.end - x0;
++                block.Height = filter->held_end - filter->held;
++                hr = IWICBitmapSource_CopyPixels(scaler->source, &block, line, line * block.Height, filter->buffer);
++                if (FAILED(hr)) goto done;
++                if (scaler->multiply) multiply_alpha(scaler->sample, filter->buffer, block.Width * block.Height);
++            }
++            sum_row(scaler, &filter->across, n, x0, filter->buffer + (size_t)(filter->next - filter->held) * line, into);
++            if (coarse)
++                for (i = 0; i < cells; i += 4)
++                    _mm_storeu_ps(into + i, _mm_cvtepi32_ps(whole(_mm_loadu_ps(into + i), _mm_set1_ps(round), _mm_set1_ps(255))));
++        }
++
++        memset(sum, 0, cells * sizeof(*sum));
++        for (k = first; k < end; ++k)
++        {
++            const float *from = filter->lines + pitch * (k % ring);
++            const __m128 part = _mm_set1_ps(w[k - first]);
++
++            for (i = 0; i < cells; i += 4)
++                _mm_storeu_ps(sum + i, _mm_add_ps(_mm_loadu_ps(sum + i), _mm_mul_ps(_mm_loadu_ps(from + i), part)));
++        }
++        store_row(scaler->sample, sum, cells, round, row);
++        if (scaler->divide) divide_alpha(scaler->sample, row, n);
++    }
++done:
++    /* 到底了就用不着了；没做成的不留 */
++    if (!kept || FAILED(hr) || bottom == scaler->height) free_filter(filter);
++    if (kept) InterlockedExchange(&scaler->filtering, 0);
++    free(down.first);
++    return hr;
++}
++
+ static HRESULT WINAPI BitmapScaler_CopyPixels(IWICBitmapScaler *iface,
+     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
+ {
+@@ -273,6 +799,9 @@
+     if (used > cbStride || (ULONGLONG)(bottom - top - 1) * cbStride + used > cbBufferSize)
+         return E_INVALIDARG;
+ 
++    if (This->mode != WICBitmapInterpolationModeNearestNeighbor)
++        return copy_filtered(This, left, top, right, bottom, cbStride, pbBuffer);
++
+     last_x = sample_at(right - 1, This->src_width, This->width);
+     last_y = sample_at(bottom - 1, This->src_height, This->height);
+     if (last_x >= INT_MAX || last_y >= INT_MAX) return E_INVALIDARG;
+@@ -306,6 +835,8 @@
+                 BYTE *out = pbBuffer + (i - top) * cbStride + (x - left) * bytes;
+ 
+                 copy_line(This, x, dx, buffer + row * stride, out);
++                if (This->multiply) multiply_alpha(This->sample, out, dx - x);
++                if (This->divide) divide_alpha(This->sample, out, dx - x);
+             }
+         }
+     }
+@@ -321,6 +852,7 @@
+     BitmapScaler *This = impl_from_IWICBitmapScaler(iface);
+     IWICBitmapSource *source;
+     UINT width, height, bpp;
++    BitmapScaler setup;
+     GUID format;
+     HRESULT hr;
+ 
+@@ -338,19 +870,10 @@
+     if (SUCCEEDED(hr)) hr = get_pixelformat_bpp(&format, &bpp);
+     if (FAILED(hr)) return hr;
+     if (!bpp || bpp / 8 > SCALER_BUFFER_SIZE) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+-    if (mode != WICBitmapInterpolationModeNearestNeighbor) FIXME("unsupported mode %i\n", mode);
+ 
+-    if (bpp % 8)
+-    {
+-        hr = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, pISource, &source);
+-        if (FAILED(hr)) return hr;
+-        bpp = 32;
+-    }
+-    else
+-    {
+-        IWICBitmapSource_AddRef(pISource);
+-        source = pISource;
+-    }
++    hr = choose_format(&setup, pISource, &format, mode, bpp);
++    if (FAILED(hr)) return hr;
++    source = setup.source;
+ 
+     EnterCriticalSection(&This->lock);
+     if (This->source)
+@@ -363,7 +886,13 @@
+     This->height = uiHeight;
+     This->src_width = width;
+     This->src_height = height;
+-    This->bpp = bpp;
++    This->bpp = setup.bpp;
++    This->mode = setup.mode;
++    This->format = setup.format;
++    This->sample = setup.sample;
++    This->channels = setup.channels;
++    This->multiply = setup.multiply;
++    This->divide = setup.divide;
+     This->source = source;
+     LeaveCriticalSection(&This->lock);
+     return S_OK;
+@@ -505,18 +1034,12 @@
+ {
+     BitmapScaler *This;
+ 
+-    This = malloc(sizeof(BitmapScaler));
++    This = calloc(1, sizeof(BitmapScaler));
+     if (!This) return E_OUTOFMEMORY;
+ 
+     This->IWICBitmapScaler_iface.lpVtbl = &BitmapScaler_Vtbl;
+     This->IMILBitmapScaler_iface.lpVtbl = &IMILBitmapScaler_Vtbl;
+     This->ref = 1;
+-    This->source = NULL;
+-    This->width = 0;
+-    This->height = 0;
+-    This->src_width = 0;
+-    This->src_height = 0;
+-    This->bpp = 0;
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": BitmapScaler.lock");
+ 

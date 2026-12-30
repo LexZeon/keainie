@@ -13,6 +13,7 @@ use base_nt::{
     Status,
 };
 use std::{
+    cell::OnceCell,
     collections::VecDeque,
     io::{self, Read, Write},
     os::{
@@ -24,6 +25,7 @@ use std::{
 mod grid;
 mod keys;
 mod mouse;
+pub(super) mod quiet;
 mod rows;
 pub(crate) mod tty;
 mod vt;
@@ -34,13 +36,31 @@ const LIMIT: usize = 1 << 20;
 
 struct Page {
     id: u32,
-    map: Ansi,
+    dir: PathBuf,
+    map: OnceCell<Ansi>,
 }
 impl Page {
     fn load(dir: &Path, id: u32) -> Result<Self, Status> {
-        let map = Ansi::load(id, || std::fs::read(dir.join(nls::file_name(11, id).ok()?)).ok())
-            .ok_or(Status::INVALID_PARAMETER)?;
-        Ok(Self { id, map })
+        let page = Self::first(dir, id);
+        let _ = page.map.set(page.read().ok_or(Status::INVALID_PARAMETER)?);
+        Ok(page)
+    }
+    /// 一开始那一页。表有六万多项，多半一个 ASCII 以外的字都不写，用到再读
+    fn first(dir: &Path, id: u32) -> Self {
+        Self { id, dir: dir.to_owned(), map: OnceCell::new() }
+    }
+    fn read(&self) -> Option<Ansi> {
+        Ansi::load(self.id, || std::fs::read(self.dir.join(nls::file_name(11, self.id).ok()?)).ok())
+    }
+    fn map(&self) -> &Ansi {
+        self.map.get_or_init(|| self.read().unwrap_or(Ansi::Utf8))
+    }
+    fn text(&self, part: &mut Vec<u8>, bytes: &[u8]) -> String {
+        // 一开始那一页是 OEM 的，ASCII 在哪一页都一样
+        if self.map.get().is_none() && part.is_empty() && bytes.is_ascii() {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        decode(self.map(), part, bytes)
     }
 }
 
@@ -76,6 +96,12 @@ struct Pending {
     room: usize,
 }
 
+/// 要等人按键的那几样
+pub(super) fn waits(end: End, code: u32, room: usize) -> bool {
+    use console::*;
+    end == End::Input && matches!(code, READ_INPUT | READ_FILE | READ_CONSOLE | READ_CONTROL) && room != 0
+}
+
 pub(super) struct Screen {
     hwnd: Option<u32>,
     local: bool,
@@ -105,6 +131,16 @@ pub(super) struct Screen {
     lines: VecDeque<VecDeque<u16>>,
     readers: VecDeque<Pending>,
     listeners: Vec<((u32, u32), UnixStream)>,
+    /// 一共登记过几个客户
+    joined: u32,
+    /// 名单末尾再添的一个（[`super::quiet::Seed::above`]）
+    above: Option<u32>,
+}
+
+impl std::fmt::Debug for Screen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Screen")
+    }
 }
 
 fn number(bytes: &[u8], at: usize) -> Result<u32, Status> {
@@ -142,8 +178,8 @@ impl Screen {
             interrupted: false,
             dirty: false,
             dir: PathBuf::new(),
-            input_cp: Page { id: 65001, map: Ansi::Utf8 },
-            output_cp: Page { id: 65001, map: Ansi::Utf8 },
+            input_cp: Page::first(Path::new(""), 65001),
+            output_cp: Page::first(Path::new(""), 65001),
             remainder: VecDeque::new(),
             pending_redraw: false,
             grid: Grid::new(width, height),
@@ -165,7 +201,13 @@ impl Screen {
             lines: VecDeque::new(),
             readers: VecDeque::new(),
             listeners: Vec::new(),
+            joined: 0,
+            above: None,
         }
+    }
+    fn first_pages(&mut self, dir: PathBuf, oem: u32) {
+        (self.input_cp, self.output_cp) = (Page::first(&dir, oem), Page::first(&dir, oem));
+        self.dir = dir;
     }
     fn resize(&mut self, w: u16, h: u16) -> Result<(), Status> {
         if !Grid::valid(w, h) {
@@ -206,7 +248,10 @@ impl Screen {
         Ok(())
     }
 
-    fn target(&mut self, id: u32, end: End, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
+    pub(super) fn has_input(&self) -> bool {
+        self.signaled
+    }
+    pub(super) fn target(&mut self, id: u32, end: End, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
         if end == End::Input {
             return self.control(end, code, room, b);
         }
@@ -257,7 +302,12 @@ impl Screen {
             }
             (PROCESS_LIST, End::Input) if self.hwnd.is_some() => {
                 self.listeners.retain(|(_, s)| connected(s));
-                return Ok(self.listeners.iter().map(|((id, _), _)| *id).rev().flat_map(u32::to_le_bytes).collect());
+                let mut clients: Vec<_> = self.listeners.iter().map(|((id, _), _)| *id).rev().collect();
+                // 谁都没登记：没接出去过，只有这个进程自己
+                if clients.is_empty() {
+                    clients.push(base_nt::process::this_id());
+                }
+                return Ok(clients.into_iter().chain(self.above).flat_map(u32::to_le_bytes).collect());
             }
             // 从 Mac 的终端跑：终端里的壳也占着这个控制台，和从 cmd 里跑一样是两个。
             // 只答自己一个的话，按「是不是双击开的」来决定要不要停下等按键的程序会停住
@@ -345,7 +395,7 @@ impl Screen {
             }
             (WRITE_CONSOLE, End::Output) => self.print(&String::from_utf16_lossy(&wide(b))),
             (WRITE_FILE, End::Output) => {
-                let text = decode(&self.output_cp.map, &mut self.grid.tail, b);
+                let text = self.output_cp.text(&mut self.grid.tail, b);
                 self.print(&text)
             }
             (SET_TITLE, End::Input) => {
@@ -373,7 +423,7 @@ impl Screen {
     fn notify(&mut self, event: u8) {
         self.listeners.retain_mut(|(_, s)| s.write_all(&[event]).is_ok());
     }
-    fn deliver(&mut self) {
+    pub(super) fn deliver(&mut self) {
         self.readers.retain(|r| connected(&r.reply));
         while let Some(r) = self.readers.front_mut() {
             if r.code == console::READ_INPUT {
@@ -413,7 +463,7 @@ impl Screen {
                 if n < line.len() && (0xd800..=0xdbff).contains(&line[n - 1]) && (0xdc00..=0xdfff).contains(&line[n]) {
                     n += 1
                 }
-                let bytes = self.input_cp.map.encode(&line.make_contiguous()[..n], usize::MAX);
+                let bytes = self.input_cp.map().encode(&line.make_contiguous()[..n], usize::MAX);
                 // 多字节编码只消耗本次缓冲区装得下的前缀。
                 if bytes.len() <= room - out.len() {
                     out.extend(bytes);
@@ -422,7 +472,7 @@ impl Screen {
                     let mut count = 0;
                     for c in char::decode_utf16(line.iter().copied().take(n)) {
                         let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-                        let unit = self.input_cp.map.encode(c.encode_utf16(&mut [0; 2]), usize::MAX);
+                        let unit = self.input_cp.map().encode(c.encode_utf16(&mut [0; 2]), usize::MAX);
                         let fit = unit.len().min(room - out.len());
                         out.extend_from_slice(&unit[..fit]);
                         self.remainder.extend(&unit[fit..]);
@@ -475,6 +525,7 @@ impl Screen {
             if self.listeners.len() < 256 {
                 let client = (number(&data, 0).unwrap_or_default(), number(&data, 4).unwrap_or_default());
                 self.listeners.push((client, reply));
+                self.joined += 1;
             }
 
             return Ok(());
@@ -514,10 +565,7 @@ impl Screen {
         let code = number(head, 0).unwrap_or_default();
         let room = (number(head, 4).unwrap_or_default() as usize).min(1 << 19);
         let end = if head[8] == 0 { End::Input } else { End::Output };
-        if end == End::Input
-            && matches!(code, console::READ_INPUT | console::READ_FILE | console::READ_CONSOLE | console::READ_CONTROL)
-            && room != 0
-        {
+        if waits(end, code, room) {
             if self.readers.len() >= 256 {
                 answer(reply, Err(Status::INSUFFICIENT_RESOURCES));
                 return Ok(());
@@ -572,10 +620,7 @@ pub fn run(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut screen = Screen::new(size);
-    screen.dir = nls::folder_next_to(ntdll).ok_or(io::ErrorKind::NotFound)?;
-    let load = || Page::load(&screen.dir, oem).map_err(|_| io::ErrorKind::InvalidData);
-    screen.input_cp = load()?;
-    screen.output_cp = load()?;
+    screen.first_pages(nls::folder_next_to(ntdll).ok_or(io::ErrorKind::NotFound)?, oem);
     let mut frame = [0; 4];
     let mut have = 0;
     let mut closing = None;

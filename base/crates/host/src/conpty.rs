@@ -4,6 +4,7 @@
 //! Server 和信号管道时，由底座子进程接这份差事。Reference 指着另一头，随 ConsoleHandle
 //! 传给接进来的进程，和标准句柄的继承分开。同一会话的子孙都问同一份屏幕和输入队列。
 
+pub(crate) mod quiet;
 mod service;
 pub(crate) use service::tty;
 pub(crate) mod window;
@@ -41,6 +42,9 @@ pub(crate) enum Port {
     Connection,
     Binding(OnceLock<Arc<window::Session>>),
     Owner(Arc<window::Session>),
+    /// 看不见的控制台的条子，和它还没建时的两端
+    Quiet(Arc<quiet::Quiet>),
+    Later(std::sync::Weak<quiet::Quiet>, End),
     Window(std::sync::Weak<window::Session>, End, u32, Option<UnixStream>),
 }
 
@@ -49,8 +53,8 @@ pub(crate) fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Statu
     let stream = match &port {
         Port::Terminal(end) | Port::Local(end) => Stream::Console(*end),
         Port::Buffer(..) => Stream::Console(End::Output),
-        Port::Window(_, end, ..) => Stream::Console(*end),
-        Port::Binding(_) | Port::Owner(_) | Port::Connection => Stream::Console(End::Input),
+        Port::Window(_, end, ..) | Port::Later(_, end) => Stream::Console(*end),
+        Port::Binding(_) | Port::Owner(_) | Port::Quiet(_) | Port::Connection => Stream::Console(End::Input),
         _ => Stream::Network,
     };
     let weak = window::current();
@@ -112,6 +116,9 @@ pub fn reference(how: file::Open, client: Arc<UnixStream>) -> Result<File<MacFil
 }
 
 pub fn open(how: file::Open, end: End) -> Result<File<MacFile>, Status> {
+    if let Some(quiet) = quiet::unshared() {
+        return device(how, Port::Later(Arc::downgrade(&quiet), end));
+    }
     // 文档「Console Screen Buffers」：打开 CONOUT$ 的当下选中活动屏，之后切屏不会改变已有句柄。
     if end == End::Output {
         return screen_handle(how, 2);
@@ -124,20 +131,22 @@ pub fn connection() -> Result<(File<MacFile>, u32), Status> {
     Ok((device(how, window::owner().map_or(Port::Connection, Port::Owner))?, how.access))
 }
 
-pub fn standard(end: End, hidden: bool) -> Result<(File<MacFile>, u32), Status> {
+pub fn standard(end: End) -> Result<(File<MacFile>, u32), Status> {
     let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
-    let file = if hidden { files::open_console(how, end, true)?.with_mode(how.mode) } else { open(how, end)? };
-    Ok((file, how.access))
+    Ok((open(how, end)?, how.access))
 }
+
+/// 号码指着的是 Mac 的终端，不是接着的那一个控制台：看不见的程序拿着外面终端的标准输出，它的子孙照样写得到
+pub(crate) const THE_TERMINAL: u32 = u32::MAX;
 
 /// 父进程照号码交过来的控制台句柄（coninherit.c：`system`、`_spawn` 按号码用）。`id` 不是 0 的是另开的屏幕缓冲，
 /// `fd` 是占着它的那条线，两边都关了才放掉。
 pub(crate) fn arrived(fd: OwnedFd, (end, id): (End, u32)) -> Result<File<MacFile>, Status> {
     let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
     let port = match (attached(), id) {
-        (false, _) if tty::paired() => Port::Local(end),
+        (_, THE_TERMINAL) if tty::paired() => Port::Local(end),
         // 脱离了的、另开控制台的：还是字符设备，别的都答不出
-        (false, _) => return files::open_nul(how),
+        (false, _) | (_, THE_TERMINAL) => return files::open_nul(how),
         (true, 0) => Port::Terminal(end),
         (true, id) => Port::Buffer(id, fd.into()),
     };
@@ -145,6 +154,7 @@ pub(crate) fn arrived(fd: OwnedFd, (end, id): (End, u32)) -> Result<File<MacFile
 }
 
 static CLIENT: OnceLock<UnixStream> = OnceLock::new();
+/// 接着伪控制台、有窗口的，或者父进程那个看不见的
 pub fn attached() -> bool {
     CLIENT.get().is_some() || window_line().is_some()
 }
@@ -162,19 +172,33 @@ pub fn prepare(
         _ => Err(Status::INVALID_HANDLE),
     };
     if let Ok(f) = file(launch.console as Handle) {
+        let quiet;
         let client = match f.storage().pty() {
+            Some(Port::Quiet(slip)) => {
+                quiet = slip.share();
+                quiet.as_deref()
+            }
             Some(Port::Owner(session)) => Some(session.line.as_ref()),
             Some(Port::Reference(line)) => Some(line.as_ref()),
             Some(Port::Connection) => CLIENT.get(),
             _ => None,
         };
         if let Some(client) = client {
+            launch.pseudo = if window_line().is_some_and(|s| std::ptr::eq(s.as_ref(), client)) { JOIN } else { 1 };
+            let unseen = launch.pseudo == JOIN && window::is_quiet();
+            // 子孙也看不见：那边照名字开的不去找终端
+            if unseen {
+                launch.console = console::GIVE_HIDDEN.into();
+            }
+            // 看不见的程序手里可能是外面终端的句柄，那种照号码交
+            let its = |f: &File<MacFile>| {
+                files::is_console(f) && (!unseen || !matches!(f.storage().pty(), None | Some(Port::Local(_))))
+            };
             for number in &mut launch.standard {
-                if file(*number as Handle).is_ok_and(|f| files::is_console(&f)) {
+                if file(*number as Handle).is_ok_and(|f| its(&f)) {
                     *number = console::ITS_CONSOLE;
                 }
             }
-            launch.pseudo = if window_line().is_some_and(|s| std::ptr::eq(s.as_ref(), client)) { JOIN } else { 1 };
             return Ok(vec![copy(client.as_fd())?]);
         }
     }
@@ -264,6 +288,9 @@ pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>, ntdll: &std::path::Path, oem:
 
 /// 共用通道只递一只 fd（peer 的空消息）。每次用自己的连接收回答，等输入时别的线程照样能写。
 fn connect(first: &[u8]) -> io::Result<UnixStream> {
+    if let Some(quiet) = quiet::unshared() {
+        return handoff(&quiet.session().map_err(|_| io::ErrorKind::NotConnected)?.line, first);
+    }
     if let Some(line) = window_line() {
         return handoff(&line, first);
     }
@@ -318,16 +345,35 @@ impl Port {
     /// 照号码交给子进程时说什么（[`arrived`]）。接控制台、管它的那几种不按号码用，照旧当空设备交。
     pub(crate) fn handed(&self, end: End) -> (Option<std::os::fd::BorrowedFd<'_>>, Option<(End, u32)>) {
         match self {
-            Port::Terminal(_) | Port::Local(_) => (None, Some((end, 0))),
+            Port::Local(_) => (None, Some((end, THE_TERMINAL))),
+            Port::Terminal(_) | Port::Later(..) => (None, Some((end, 0))),
             Port::Window(_, _, id, None) => (None, Some((end, *id))),
             Port::Buffer(id, lease) | Port::Window(_, _, id, Some(lease)) => (Some(lease.as_fd()), Some((end, *id))),
             _ => (None, None),
         }
     }
 
+    /// 屏幕就在这个进程里的，不等人的请求在这里答完，不绕服务线程
+    fn at_hand(&self, end: End, code: u32, room: usize, input: &[u8]) -> Option<Result<Vec<u8>, Status>> {
+        if service::waits(end, code, room) {
+            return None;
+        }
+        match self {
+            Port::Quiet(quiet) => Some(quiet.ask(end, code, room, input)),
+            Port::Later(quiet, _) => Some(quiet.upgrade()?.ask(end, code, room, input)),
+            Port::Window(session, _, id, _) => {
+                Some(quiet::answer(session.upgrade()?.screen.as_ref()?, *id, end, code, room, input))
+            }
+            _ => None,
+        }
+    }
+
     pub fn ask(&self, end: End, code: u32, room: usize, input: &[u8]) -> Result<Vec<u8>, Status> {
         if let Port::Local(_) = self {
             return tty::ask(end, code, room, input);
+        }
+        if let Some(answer) = self.at_hand(end, code, room, input) {
+            return answer;
         }
         if let Port::Binding(slot) = self {
             if code == console::BIND_PID {
@@ -345,6 +391,8 @@ impl Port {
             Port::Reference(line) => Some(line.clone()),
             Port::Binding(slot) => Some(slot.get().ok_or(Status::INVALID_HANDLE)?.line.clone()),
             Port::Owner(session) => Some(session.line.clone()),
+            Port::Quiet(quiet) => Some(quiet.session()?.line.clone()),
+            Port::Later(quiet, _) => Some(quiet.upgrade().ok_or(Status::INVALID_HANDLE)?.session()?.line.clone()),
             _ => None,
         };
         if input.len() > (1 << 20) - 13 {
@@ -375,7 +423,13 @@ impl Port {
     }
 
     pub fn read(&self, into: u64, len: u32) -> Result<u32, Status> {
-        if !matches!(self, Self::Terminal(End::Input) | Self::Local(End::Input) | Self::Window(_, End::Input, ..)) {
+        if !matches!(
+            self,
+            Self::Terminal(End::Input)
+                | Self::Local(End::Input)
+                | Self::Later(_, End::Input)
+                | Self::Window(_, End::Input, ..)
+        ) {
             return Err(Status::INVALID_HANDLE);
         }
         let bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
@@ -390,6 +444,7 @@ impl Port {
             Self::Terminal(End::Output)
                 | Self::Local(End::Output)
                 | Self::Buffer(..)
+                | Self::Later(_, End::Output)
                 | Self::Window(_, End::Output, ..)
         ) {
             return Err(Status::INVALID_HANDLE);
@@ -412,7 +467,7 @@ impl Port {
 #[test]
 fn external_input_can_signal() -> Result<(), Status> {
     let handles = Handles::<Object<Mac>>::default();
-    let (file, access) = standard(End::Input, false)?;
+    let (file, access) = standard(End::Input)?;
     let input = handles.insert(Object::File(Arc::new(file)), access);
     assert!(base_nt::wait::from_elsewhere(&handles, input));
     Ok(())

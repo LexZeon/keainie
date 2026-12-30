@@ -1,0 +1,143 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: CREATE_DEFAULT_ERROR_MODE 真管用，对齐那一位设了去不掉
+
+出错模式由系统从父进程传给子进程，SEM_FAILCRITICALERRORS 靠它一路管到底（B271）。
+说了 CREATE_DEFAULT_ERROR_MODE 的，在属性表里带一项 0，子进程从头来。
+SetErrorMode 照文档留住 SEM_NOALIGNMENTFAULTEXCEPT。
+
+依据微软 CreateProcessW、SetErrorMode、Process Creation Flags 的公开文档，
+和真 Windows 对 tools/nt-answers/dllerror.c 的 inherit 几行的答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -263,11 +263,11 @@
+                                    HANDLE parent, USHORT machine,
+                                    const struct proc_thread_attr *handle_list,
+                                    const struct proc_thread_attr *job_list,
+-                                   PROCESS_PRIORITY_CLASS *priority )
++                                   PROCESS_PRIORITY_CLASS *priority, BOOL default_errors )
+ {
+     OBJECT_ATTRIBUTES process_attr, thread_attr;
+     PS_CREATE_INFO create_info;
+-    ULONG_PTR buffer[offsetof( PS_ATTRIBUTE_LIST, Attributes[10] ) / sizeof(ULONG_PTR)];
++    ULONG_PTR buffer[offsetof( PS_ATTRIBUTE_LIST, Attributes[11] ) / sizeof(ULONG_PTR)];
+     PS_ATTRIBUTE_LIST *attr = (PS_ATTRIBUTE_LIST *)buffer;
+     UNICODE_STRING nameW;
+     NTSTATUS status;
+@@ -350,6 +350,14 @@
+             attr->Attributes[pos].ReturnLength = NULL;
+             pos++;
+         }
++        if (default_errors)  /* 不跟着父进程的 SetErrorMode（dllerror.c 的 inherit） */
++        {
++            attr->Attributes[pos].Attribute    = PS_ATTRIBUTE_ERROR_MODE;
++            attr->Attributes[pos].Size         = sizeof(ULONG);
++            attr->Attributes[pos].Value        = 0;
++            attr->Attributes[pos].ReturnLength = NULL;
++            pos++;
++        }
+         attr->TotalLength = offsetof( PS_ATTRIBUTE_LIST, Attributes[pos] );
+ 
+         InitializeObjectAttributes( &process_attr, NULL, 0, NULL, psa ? psa->lpSecurityDescriptor : NULL );
+@@ -372,7 +380,8 @@
+ static NTSTATUS create_vdm_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBUTES *psa,
+                                     SECURITY_ATTRIBUTES *tsa, DWORD flags,
+                                     RTL_USER_PROCESS_PARAMETERS *params,
+-                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority )
++                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority,
++                                    BOOL default_errors )
+ {
+     const WCHAR *winevdm = (is_win64 || is_wow64 ?
+                             L"C:\\windows\\syswow64\\winevdm.exe" :
+@@ -391,7 +400,8 @@
+               winevdm, params->ImagePathName.Buffer, params->CommandLine.Buffer );
+     RtlInitUnicodeString( &params->ImagePathName, winevdm );
+     RtlInitUnicodeString( &params->CommandLine, newcmdline );
+-    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL, priority );
++    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL,
++                                priority, default_errors );
+     HeapFree( GetProcessHeap(), 0, newcmdline );
+     return status;
+ }
+@@ -403,7 +413,8 @@
+ static NTSTATUS create_cmd_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBUTES *psa,
+                                     SECURITY_ATTRIBUTES *tsa, DWORD flags,
+                                     RTL_USER_PROCESS_PARAMETERS *params,
+-                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority )
++                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority,
++                                    BOOL default_errors )
+ {
+     WCHAR comspec[MAX_PATH];
+     WCHAR *newcmdline;
+@@ -420,7 +431,8 @@
+     swprintf( newcmdline, len, L"%s /s/c \"%s\"", comspec, params->CommandLine.Buffer );
+     RtlInitUnicodeString( &params->ImagePathName, comspec );
+     RtlInitUnicodeString( &params->CommandLine, newcmdline );
+-    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL, priority );
++    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL,
++                                priority, default_errors );
+     RtlFreeHeap( GetProcessHeap(), 0, newcmdline );
+     return status;
+ }
+@@ -745,6 +757,7 @@
+     RTL_USER_PROCESS_INFORMATION rtl_info = { 0 };
+     HANDLE parent = 0, debug = 0;
+     PROCESS_PRIORITY_CLASS priority = { 0 };
++    BOOL default_errors = !!(flags & CREATE_DEFAULT_ERROR_MODE);
+     ULONG nt_flags = 0;
+     USHORT machine = 0;
+     NTSTATUS status;
+@@ -808,7 +821,7 @@
+ 
+     /* Warn if unsupported features are used */
+ 
+-    if (flags & (CREATE_DEFAULT_ERROR_MODE | PROFILE_USER | PROFILE_KERNEL | PROFILE_SERVER))
++    if (flags & (PROFILE_USER | PROFILE_KERNEL | PROFILE_SERVER))
+         WARN( "(%s,...): ignoring some flags in %lx\n", debugstr_w(app_name), flags );
+ 
+     if (cur_dir)
+@@ -944,7 +957,8 @@
+     else if (flags & REALTIME_PRIORITY_CLASS)     priority.PriorityClass = PROCESS_PRIOCLASS_REALTIME;
+ 
+     status = create_nt_process( token, debug, process_attr, thread_attr,
+-                                nt_flags, params, &rtl_info, parent, machine, handle_list, job_list, &priority );
++                                nt_flags, params, &rtl_info, parent, machine, handle_list, job_list, &priority,
++                                default_errors );
+     switch (status)
+     {
+     case STATUS_SUCCESS:
+@@ -954,7 +968,7 @@
+     case STATUS_INVALID_IMAGE_PROTECT:
+         TRACE( "starting %s as Win16/DOS binary\n", debugstr_w(app_name) );
+         status = create_vdm_process( token, debug, process_attr, thread_attr,
+-                                     nt_flags, params, &rtl_info, &priority );
++                                     nt_flags, params, &rtl_info, &priority, default_errors );
+         break;
+     case STATUS_INVALID_IMAGE_NOT_MZ:
+         /* check for .com or .bat extension */
+@@ -963,13 +977,13 @@
+         {
+             TRACE( "starting %s as DOS binary\n", debugstr_w(app_name) );
+             status = create_vdm_process( token, debug, process_attr, thread_attr,
+-                                         nt_flags, params, &rtl_info, &priority );
++                                         nt_flags, params, &rtl_info, &priority, default_errors );
+         }
+         else if (!wcsicmp( p, L".bat" ) || !wcsicmp( p, L".cmd" ))
+         {
+             TRACE( "starting %s as batch binary\n", debugstr_w(app_name) );
+             status = create_cmd_process( token, debug, process_attr, thread_attr,
+-                                         nt_flags, params, &rtl_info, &priority );
++                                         nt_flags, params, &rtl_info, &priority, default_errors );
+         }
+         break;
+     }
+@@ -1585,6 +1599,8 @@
+ {
+     UINT old = GetErrorMode();
+ 
++    /* 文档「SetErrorMode」：这一位设了就去不掉（dllerror.c） */
++    mode |= old & SEM_NOALIGNMENTFAULTEXCEPT;
+     NtSetInformationProcess( GetCurrentProcess(), ProcessDefaultHardErrorMode,
+                              &mode, sizeof(mode) );
+     return old;

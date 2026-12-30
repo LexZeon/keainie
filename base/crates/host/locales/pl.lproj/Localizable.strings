@@ -138,3 +138,13 @@
 "base.open.ok" = "Otwórz";
 "base.ok" = "Potwierdź";
 "base.open.cancel" = "Anuluj";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Błąd systemu";
+"base.load.missing" = "Nie można otworzyć %1$@: brakuje %2$@.";
+"base.load.runtime" = "%1$@ należy do pakietu %2$@. Pobierz go z witryny Microsoft, zainstaluj w tym środowisku i otwórz program ponownie.";
+"base.load.reinstall" = "Może pomóc ponowne zainstalowanie programu.";
+"base.load.broken.title" = "%@ - Uszkodzony plik";
+"base.load.broken" = "Nie można otworzyć %1$@: plik %2$@ jest uszkodzony lub przeznaczony dla innego typu procesora (%3$@).";
+"base.load.start.title" = "%@ - Błąd aplikacji";
+"base.load.start" = "Nie można otworzyć %1$@: nie udało się uruchomić %2$@ (%3$@).";

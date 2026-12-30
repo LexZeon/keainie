@@ -138,3 +138,13 @@
 "base.open.ok" = "Otevřít";
 "base.ok" = "Potvrdit";
 "base.open.cancel" = "Zrušit";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Systémová chyba";
+"base.load.missing" = "%1$@ nelze otevřít: chybí %2$@.";
+"base.load.runtime" = "%1$@ je součástí balíčku %2$@. Stáhněte ho z webu Microsoftu, nainstalujte do tohoto prostředí a program znovu otevřete.";
+"base.load.reinstall" = "Může pomoct program přeinstalovat.";
+"base.load.broken.title" = "%@ - Poškozený soubor";
+"base.load.broken" = "%1$@ nelze otevřít: soubor %2$@ je poškozený nebo určený pro jiný typ procesoru (%3$@).";
+"base.load.start.title" = "%@ - Chyba aplikace";
+"base.load.start" = "%1$@ nelze otevřít: %2$@ se nepodařilo spustit (%3$@).";

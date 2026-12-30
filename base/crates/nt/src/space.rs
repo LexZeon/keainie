@@ -1666,6 +1666,17 @@ impl<P: Pages> Space<P> {
         Ok((range, old))
     }
 
+    /// 整张表里的内存都还给 Mac，表就不能再用了。只给分出去的 Mac 进程叫：它不跑程序，可是父进程走了以后，
+    /// 分出去时共着的内存算在它头上，程序占过几 GB 就一直占着几 GB。表正锁着的（锁它的线程没跟过来）不动
+    pub fn abandon(&self) {
+        let Ok(regions) = self.regions.try_lock() else { return };
+        for (start, region) in regions.iter() {
+            // 一个 Mac 页里可能有好几块，多还一回不碍事
+            let start = down(*start, self.pages.page_size());
+            self.pages.release(start, up(region.end, self.pages.page_size()) - start);
+        }
+    }
+
     /// 程序占下的地址一共多大（申请的、映射的、底座放好的都算）：查进程内存计数的虚拟大小（ADR 0199）。
     /// 最高地址以上那一块（[`Space::end_at`]）不是程序占的，不算
     pub fn reserved(&self) -> u64 {
@@ -2604,6 +2615,22 @@ mod tests {
         }
         assert!(s.pages.bytes.borrow().is_empty());
         assert_eq!(s.pages.pages.borrow()[&p], Access::default());
+    }
+
+    /// 分出去的 Mac 进程不该留着程序的内存（conkill.c）；表正锁着的不等、不动。
+    #[test]
+    fn abandoning_gives_everything_back() {
+        let s = space(0x4000);
+        for size in [0x3000, 0x20_0000] {
+            let p = s.allocate(0, 0, size, BOTH, PAGE_READWRITE).unwrap().start;
+            s.write(p, 7);
+        }
+        let held = s.lock();
+        s.abandon();
+        assert_eq!(s.pages.bytes.borrow().len(), 2);
+        drop(held);
+        s.abandon();
+        assert!(s.pages.bytes.borrow().is_empty());
     }
 
     /// 内存不够：什么都不留下。

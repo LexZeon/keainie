@@ -1,0 +1,50 @@
+flip across m3 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+flip and shrink m3 status 0 drawn 285 box 91 93 109 107 mean 255 128 4 120
+source backwards m3 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+source upside down m3 status 0 drawn 570 box 85 91 114 109 mean 255 126 4 117
+source part outside m3 status 0 drawn 1242 box 77 87 122 113 mean 245 119 4 114
+source part outside tiled m3 status 0 drawn 2400 box 70 80 129 119 mean 255 122 4 120
+turned to a dot m3 status 0 drawn 16 box 97 97 102 102 mean 255 128 128 120
+turned small m3 status 0 drawn 319 box 88 88 111 111 mean 254 128 127 119
+turned small tiled m3 status 0 drawn 319 box 88 88 111 111 mean 255 129 128 120
+turned part m3 status 0 drawn 319 box 88 88 111 111 mean 255 151 98 121
+flip across m4 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+flip and shrink m4 status 0 drawn 319 box 90 92 109 107 mean 228 115 3 106
+source backwards m4 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+source upside down m4 status 0 drawn 600 box 85 90 114 109 mean 242 119 4 111
+source part outside m4 status 0 drawn 1242 box 77 87 122 113 mean 245 119 4 115
+source part outside tiled m4 status 0 drawn 2400 box 70 80 129 119 mean 255 121 4 119
+turned to a dot m4 status 0 drawn 16 box 97 97 102 102 mean 255 127 127 119
+turned small m4 status 0 drawn 319 box 88 88 111 111 mean 254 127 127 118
+turned small tiled m4 status 0 drawn 319 box 88 88 111 111 mean 255 128 128 119
+turned part m4 status 0 drawn 319 box 88 88 111 111 mean 255 150 97 120
+flip across m5 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+flip and shrink m5 status 0 drawn 285 box 91 93 109 107 mean 255 129 4 120
+source backwards m5 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+source upside down m5 status 0 drawn 570 box 85 91 114 109 mean 255 126 4 117
+source part outside m5 status 0 drawn 1215 box 78 87 122 113 mean 255 124 4 123
+source part outside tiled m5 status 0 drawn 2400 box 70 80 129 119 mean 255 121 4 122
+turned to a dot m5 status 0 drawn 16 box 97 97 102 102 mean 255 128 128 120
+turned small m5 status 0 drawn 318 box 88 88 111 111 mean 255 128 128 121
+turned small tiled m5 status 0 drawn 319 box 88 88 111 111 mean 255 129 128 120
+turned part m5 status 0 drawn 319 box 88 88 111 111 mean 255 151 98 121
+flip across m6 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+flip and shrink m6 status 0 drawn 320 box 90 92 109 107 mean 236 117 4 111
+source backwards m6 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+source upside down m6 status 0 drawn 600 box 85 90 114 109 mean 243 121 4 114
+source part outside m6 status 0 drawn 1315 box 77 86 123 113 mean 233 113 4 110
+source part outside tiled m6 status 0 drawn 2400 box 70 80 129 119 mean 255 123 4 120
+turned to a dot m6 status 0 drawn 16 box 97 97 102 102 mean 184 83 82 85
+turned small m6 status 0 drawn 319 box 88 88 111 111 mean 236 115 115 111
+turned small tiled m6 status 0 drawn 319 box 88 88 111 111 mean 248 119 117 117
+turned part m6 status 0 drawn 319 box 88 88 111 111 mean 248 145 92 117
+flip across m7 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+flip and shrink m7 status 0 drawn 320 box 90 92 109 107 mean 236 119 4 113
+source backwards m7 status 0 drawn 2400 box 70 80 129 119 mean 255 124 4 120
+source upside down m7 status 0 drawn 600 box 85 90 114 109 mean 243 123 4 116
+source part outside m7 status 0 drawn 1288 box 77 86 122 113 mean 238 116 4 113
+source part outside tiled m7 status 0 drawn 2400 box 70 80 129 119 mean 255 123 4 120
+turned to a dot m7 status 0 drawn 16 box 97 97 102 102 mean 187 92 90 94
+turned small m7 status 0 drawn 319 box 88 88 111 111 mean 237 117 116 114
+turned small tiled m7 status 0 drawn 319 box 88 88 111 111 mean 249 119 117 118
+turned part m7 status 0 drawn 319 box 88 88 111 111 mean 249 145 93 118

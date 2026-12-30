@@ -138,3 +138,13 @@
 "base.open.ok" = "Ouvrir";
 "base.ok" = "Valider";
 "base.open.cancel" = "Annuler";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Erreur système";
+"base.load.missing" = "Impossible d’ouvrir %1$@. Introuvable : %2$@";
+"base.load.runtime" = "%1$@ fait partie de %2$@. Téléchargez-le sur le site de Microsoft, installez-le dans cet environnement, puis rouvrez le programme.";
+"base.load.reinstall" = "Réinstaller le programme peut résoudre le problème.";
+"base.load.broken.title" = "%@ - Fichier endommagé";
+"base.load.broken" = "Impossible d’ouvrir %1$@ : %2$@ est endommagé ou destiné à un autre type de processeur (%3$@).";
+"base.load.start.title" = "%@ - Erreur d’application";
+"base.load.start" = "Impossible d’ouvrir %1$@ : %2$@ n’a pas pu démarrer (%3$@).";

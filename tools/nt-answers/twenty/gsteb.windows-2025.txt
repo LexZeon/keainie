@@ -1,17 +1,16 @@
-答 == x
-答 gs:[008] StackBase                  same
-答 gs:[010] StackLimit                 same
-答 gs:[018] SubSystemTib               same (zero)
-答 gs:[020] FiberData                  same
-答 gs:[028] ArbitraryUserPointer       same (zero)
-答 gs:[030] Self                       same
-答 gs:[038] EnvironmentPointer         same (zero)
-答 gs:[040] ProcessId                  same
-答 gs:[048] ThreadId                   same
-答 gs:[058] ThreadLocalStoragePointer  same
-答 gs:[060] Peb                        same
-答 gs:[068] LastErrorValue             same
-答 write gs:[068], then GetLastError sees it
-答 gs:[1480+8n] TLS slot read       same
-答 gs:[1480+8n] TLS slot write      sees it
-答 write gs:[028], then Teb->ArbitraryUserPointer sees it
+gs:[008] StackBase                  same
+gs:[010] StackLimit                 same
+gs:[018] SubSystemTib               same (zero)
+gs:[020] FiberData                  same
+gs:[028] ArbitraryUserPointer       same (zero)
+gs:[030] Self                       same
+gs:[038] EnvironmentPointer         same (zero)
+gs:[040] ProcessId                  same
+gs:[048] ThreadId                   same
+gs:[058] ThreadLocalStoragePointer  same
+gs:[060] Peb                        same
+gs:[068] LastErrorValue             same
+write gs:[068], then GetLastError sees it
+gs:[1480+8n] TLS slot read       same
+gs:[1480+8n] TLS slot write      sees it
+write gs:[028], then Teb->ArbitraryUserPointer sees it

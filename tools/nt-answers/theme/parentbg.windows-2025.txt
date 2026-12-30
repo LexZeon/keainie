@@ -1,0 +1,312 @@
+parent paints both
+  plain 0: 0 ERASE PRINT; print print
+  plain 0 part: 0 ERASE PRINT; untouched print
+  plain 0, blue: 0 ERASE PRINT; print print
+  plain 0, hollow: 0 ERASE PRINT; print print
+  plain 0, none: 0 ERASE PRINT; print print
+  flags 0: 0 ERASE PRINT; print print
+  flags 0 part: 0 ERASE PRINT; untouched print
+  flags 1: 0 ERASE PRINT; print print
+  flags 1 part: 0 ERASE PRINT; untouched print
+  flags 2: 0 ERASE PRINT; print print
+  flags 2 part: 0 ERASE PRINT; untouched print
+  flags 2, blue: 0 ERASE PRINT; print print
+  flags 2, hollow: 0 ERASE PRINT; print print
+  flags 2, none: 0 ERASE PRINT; print print
+  flags 3: 0 ERASE PRINT; print print
+  flags 3 part: 0 ERASE PRINT; untouched print
+  flags 4: 0 ERASE PRINT; print print
+  flags 4 part: 0 ERASE PRINT; untouched print
+  flags 5: 0 ERASE PRINT; print print
+  flags 5 part: 0 ERASE PRINT; untouched print
+  flags 6: 0 ERASE PRINT; print print
+  flags 6 part: 0 ERASE PRINT; untouched print
+  flags 6, blue: 0 ERASE PRINT; print print
+  flags 6, hollow: 0 ERASE PRINT; print print
+  flags 6, none: 0 ERASE PRINT; print print
+parent only erases
+  plain 0: 1 ERASE PRINT; erase erase
+  plain 0 part: 1 ERASE PRINT; untouched erase
+  plain 0, blue: 1 ERASE PRINT; erase erase
+  plain 0, hollow: 1 ERASE PRINT; erase erase
+  plain 0, none: 1 ERASE PRINT; erase erase
+  flags 0: 1 ERASE PRINT; erase erase
+  flags 0 part: 1 ERASE PRINT; untouched erase
+  flags 1: 1 ERASE PRINT; erase erase
+  flags 1 part: 1 ERASE PRINT; untouched erase
+  flags 2: 0 ERASE PRINT STATIC; face face
+  flags 2 part: 0 ERASE PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE PRINT STATIC; erase erase
+  flags 2, none: 1 ERASE PRINT STATIC; erase erase
+  flags 3: 0 ERASE PRINT STATIC; face face
+  flags 3 part: 0 ERASE PRINT STATIC; untouched face
+  flags 4: 0 ERASE PRINT; erase erase
+  flags 4 part: 0 ERASE PRINT; untouched erase
+  flags 5: 0 ERASE PRINT; erase erase
+  flags 5 part: 0 ERASE PRINT; untouched erase
+  flags 6: 0 ERASE PRINT; erase erase
+  flags 6 part: 0 ERASE PRINT; untouched erase
+  flags 6, blue: 0 ERASE PRINT; erase erase
+  flags 6, hollow: 0 ERASE PRINT; erase erase
+  flags 6, none: 0 ERASE PRINT; erase erase
+parent only erases, says no
+  plain 0: 1 ERASE PRINT; erase erase
+  plain 0 part: 1 ERASE PRINT; untouched erase
+  plain 0, blue: 1 ERASE PRINT; erase erase
+  plain 0, hollow: 1 ERASE PRINT; erase erase
+  plain 0, none: 1 ERASE PRINT; erase erase
+  flags 0: 1 ERASE PRINT; erase erase
+  flags 0 part: 1 ERASE PRINT; untouched erase
+  flags 1: 1 ERASE PRINT; erase erase
+  flags 1 part: 1 ERASE PRINT; untouched erase
+  flags 2: 0 ERASE PRINT STATIC; face face
+  flags 2 part: 0 ERASE PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE PRINT STATIC; erase erase
+  flags 2, none: 1 ERASE PRINT STATIC; erase erase
+  flags 3: 0 ERASE PRINT STATIC; face face
+  flags 3 part: 0 ERASE PRINT STATIC; untouched face
+  flags 4: 0 ERASE PRINT; erase erase
+  flags 4 part: 0 ERASE PRINT; untouched erase
+  flags 5: 0 ERASE PRINT; erase erase
+  flags 5 part: 0 ERASE PRINT; untouched erase
+  flags 6: 0 ERASE PRINT; erase erase
+  flags 6 part: 0 ERASE PRINT; untouched erase
+  flags 6, blue: 0 ERASE PRINT; erase erase
+  flags 6, hollow: 0 ERASE PRINT; erase erase
+  flags 6, none: 0 ERASE PRINT; erase erase
+parent only prints
+  plain 0: 0 ERASE PRINT; print print
+  plain 0 part: 0 ERASE PRINT; untouched print
+  plain 0, blue: 0 ERASE PRINT; print print
+  plain 0, hollow: 0 ERASE PRINT; print print
+  plain 0, none: 0 ERASE PRINT; print print
+  flags 0: 0 ERASE PRINT; print print
+  flags 0 part: 0 ERASE PRINT; untouched print
+  flags 1: 0 ERASE PRINT; print print
+  flags 1 part: 0 ERASE PRINT; untouched print
+  flags 2: 0 ERASE PRINT; print print
+  flags 2 part: 0 ERASE PRINT; untouched print
+  flags 2, blue: 0 ERASE PRINT; print print
+  flags 2, hollow: 0 ERASE PRINT; print print
+  flags 2, none: 0 ERASE PRINT; print print
+  flags 3: 0 ERASE PRINT; print print
+  flags 3 part: 0 ERASE PRINT; untouched print
+  flags 4: 0 ERASE PRINT; print print
+  flags 4 part: 0 ERASE PRINT; untouched print
+  flags 5: 0 ERASE PRINT; print print
+  flags 5 part: 0 ERASE PRINT; untouched print
+  flags 6: 0 ERASE PRINT; print print
+  flags 6 part: 0 ERASE PRINT; untouched print
+  flags 6, blue: 0 ERASE PRINT; print print
+  flags 6, hollow: 0 ERASE PRINT; print print
+  flags 6, none: 0 ERASE PRINT; print print
+parent leaves both
+  plain 0: 1 ERASE PRINT; class class
+  plain 0 part: 1 ERASE PRINT; untouched class
+  plain 0, blue: 1 ERASE PRINT; class class
+  plain 0, hollow: 1 ERASE PRINT; class class
+  plain 0, none: 1 ERASE PRINT; class class
+  flags 0: 1 ERASE PRINT; class class
+  flags 0 part: 1 ERASE PRINT; untouched class
+  flags 1: 1 ERASE PRINT; class class
+  flags 1 part: 1 ERASE PRINT; untouched class
+  flags 2: 0 ERASE PRINT STATIC; face face
+  flags 2 part: 0 ERASE PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE PRINT STATIC; class class
+  flags 2, none: 1 ERASE PRINT STATIC; class class
+  flags 3: 0 ERASE PRINT STATIC; face face
+  flags 3 part: 0 ERASE PRINT STATIC; untouched face
+  flags 4: 1 ERASE PRINT; class class
+  flags 4 part: 1 ERASE PRINT; untouched class
+  flags 5: 1 ERASE PRINT; class class
+  flags 5 part: 1 ERASE PRINT; untouched class
+  flags 6: 0 ERASE PRINT STATIC; face face
+  flags 6 part: 0 ERASE PRINT STATIC; untouched face
+  flags 6, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 6, hollow: 1 ERASE PRINT STATIC; class class
+  flags 6, none: 1 ERASE PRINT STATIC; class class
+parent leaves both, no class brush
+  plain 0: 1 ERASE PRINT; untouched untouched
+  plain 0 part: 1 ERASE PRINT; untouched untouched
+  plain 0, blue: 1 ERASE PRINT; untouched untouched
+  plain 0, hollow: 1 ERASE PRINT; untouched untouched
+  plain 0, none: 1 ERASE PRINT; untouched untouched
+  flags 0: 1 ERASE PRINT; untouched untouched
+  flags 0 part: 1 ERASE PRINT; untouched untouched
+  flags 1: 1 ERASE PRINT; untouched untouched
+  flags 1 part: 1 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT STATIC; face face
+  flags 2 part: 0 ERASE PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE PRINT STATIC; untouched untouched
+  flags 2, none: 1 ERASE PRINT STATIC; untouched untouched
+  flags 3: 0 ERASE PRINT STATIC; face face
+  flags 3 part: 0 ERASE PRINT STATIC; untouched face
+  flags 4: 1 ERASE PRINT; untouched untouched
+  flags 4 part: 1 ERASE PRINT; untouched untouched
+  flags 5: 1 ERASE PRINT; untouched untouched
+  flags 5 part: 1 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT STATIC; face face
+  flags 6 part: 0 ERASE PRINT STATIC; untouched face
+  flags 6, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 6, hollow: 1 ERASE PRINT STATIC; untouched untouched
+  flags 6, none: 1 ERASE PRINT STATIC; untouched untouched
+parent dialog
+  plain 0: 1 ERASE DLG PRINT; face face
+  plain 0 part: 1 ERASE DLG PRINT; untouched face
+  plain 0, blue: 1 ERASE DLG PRINT; face face
+  plain 0, hollow: 1 ERASE DLG PRINT; face face
+  plain 0, none: 1 ERASE DLG PRINT; face face
+  flags 0: 1 ERASE DLG PRINT; face face
+  flags 0 part: 1 ERASE DLG PRINT; untouched face
+  flags 1: 1 ERASE DLG PRINT; face face
+  flags 1 part: 1 ERASE DLG PRINT; untouched face
+  flags 2: 0 ERASE DLG PRINT STATIC; face face
+  flags 2 part: 0 ERASE DLG PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE DLG PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE DLG PRINT STATIC; face face
+  flags 2, none: 1 ERASE DLG PRINT STATIC; face face
+  flags 3: 0 ERASE DLG PRINT STATIC; face face
+  flags 3 part: 0 ERASE DLG PRINT STATIC; untouched face
+  flags 4: 0 ERASE DLG PRINT; face face
+  flags 4 part: 0 ERASE DLG PRINT; untouched face
+  flags 5: 0 ERASE DLG PRINT; face face
+  flags 5 part: 0 ERASE DLG PRINT; untouched face
+  flags 6: 0 ERASE DLG PRINT; face face
+  flags 6 part: 0 ERASE DLG PRINT; untouched face
+  flags 6, blue: 0 ERASE DLG PRINT; face face
+  flags 6, hollow: 0 ERASE DLG PRINT; face face
+  flags 6, none: 0 ERASE DLG PRINT; face face
+parent prints outside
+  plain 0: 0 ERASE PRINT; untouched untouched
+  plain 0 part: 0 ERASE PRINT; untouched untouched
+  plain 0, blue: 0 ERASE PRINT; untouched untouched
+  plain 0, hollow: 0 ERASE PRINT; untouched untouched
+  plain 0, none: 0 ERASE PRINT; untouched untouched
+  flags 0: 0 ERASE PRINT; untouched untouched
+  flags 0 part: 0 ERASE PRINT; untouched untouched
+  flags 1: 0 ERASE PRINT; untouched untouched
+  flags 1 part: 0 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT; untouched untouched
+  flags 2 part: 0 ERASE PRINT; untouched untouched
+  flags 2, blue: 0 ERASE PRINT; untouched untouched
+  flags 2, hollow: 0 ERASE PRINT; untouched untouched
+  flags 2, none: 0 ERASE PRINT; untouched untouched
+  flags 3: 0 ERASE PRINT; untouched untouched
+  flags 3 part: 0 ERASE PRINT; untouched untouched
+  flags 4: 0 ERASE PRINT; untouched untouched
+  flags 4 part: 0 ERASE PRINT; untouched untouched
+  flags 5: 0 ERASE PRINT; untouched untouched
+  flags 5 part: 0 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT; untouched untouched
+  flags 6 part: 0 ERASE PRINT; untouched untouched
+  flags 6, blue: 0 ERASE PRINT; untouched untouched
+  flags 6, hollow: 0 ERASE PRINT; untouched untouched
+  flags 6, none: 0 ERASE PRINT; untouched untouched
+parent prints a corner
+  plain 0: 0 ERASE PRINT; print untouched
+  plain 0 part: 0 ERASE PRINT; untouched untouched
+  plain 0, blue: 0 ERASE PRINT; print untouched
+  plain 0, hollow: 0 ERASE PRINT; print untouched
+  plain 0, none: 0 ERASE PRINT; print untouched
+  flags 0: 0 ERASE PRINT; print untouched
+  flags 0 part: 0 ERASE PRINT; untouched untouched
+  flags 1: 0 ERASE PRINT; print untouched
+  flags 1 part: 0 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT; print untouched
+  flags 2 part: 0 ERASE PRINT; untouched untouched
+  flags 2, blue: 0 ERASE PRINT; print untouched
+  flags 2, hollow: 0 ERASE PRINT; print untouched
+  flags 2, none: 0 ERASE PRINT; print untouched
+  flags 3: 0 ERASE PRINT; print untouched
+  flags 3 part: 0 ERASE PRINT; untouched untouched
+  flags 4: 0 ERASE PRINT; print untouched
+  flags 4 part: 0 ERASE PRINT; untouched untouched
+  flags 5: 0 ERASE PRINT; print untouched
+  flags 5 part: 0 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT; print untouched
+  flags 6 part: 0 ERASE PRINT; untouched untouched
+  flags 6, blue: 0 ERASE PRINT; print untouched
+  flags 6, hollow: 0 ERASE PRINT; print untouched
+  flags 6, none: 0 ERASE PRINT; print untouched
+parent prints the same color
+  plain 0: 0 ERASE PRINT; untouched untouched
+  plain 0 part: 0 ERASE PRINT; untouched untouched
+  plain 0, blue: 0 ERASE PRINT; untouched untouched
+  plain 0, hollow: 0 ERASE PRINT; untouched untouched
+  plain 0, none: 0 ERASE PRINT; untouched untouched
+  flags 0: 0 ERASE PRINT; untouched untouched
+  flags 0 part: 0 ERASE PRINT; untouched untouched
+  flags 1: 0 ERASE PRINT; untouched untouched
+  flags 1 part: 0 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT; untouched untouched
+  flags 2 part: 0 ERASE PRINT; untouched untouched
+  flags 2, blue: 0 ERASE PRINT; untouched untouched
+  flags 2, hollow: 0 ERASE PRINT; untouched untouched
+  flags 2, none: 0 ERASE PRINT; untouched untouched
+  flags 3: 0 ERASE PRINT; untouched untouched
+  flags 3 part: 0 ERASE PRINT; untouched untouched
+  flags 4: 0 ERASE PRINT; untouched untouched
+  flags 4 part: 0 ERASE PRINT; untouched untouched
+  flags 5: 0 ERASE PRINT; untouched untouched
+  flags 5 part: 0 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT; untouched untouched
+  flags 6 part: 0 ERASE PRINT; untouched untouched
+  flags 6, blue: 0 ERASE PRINT; untouched untouched
+  flags 6, hollow: 0 ERASE PRINT; untouched untouched
+  flags 6, none: 0 ERASE PRINT; untouched untouched
+parent prints text only
+  plain 0: 0 ERASE PRINT; untouched untouched
+  plain 0 part: 0 ERASE PRINT; untouched untouched
+  plain 0, blue: 0 ERASE PRINT; untouched untouched
+  plain 0, hollow: 0 ERASE PRINT; untouched untouched
+  plain 0, none: 0 ERASE PRINT; untouched untouched
+  flags 0: 0 ERASE PRINT; untouched untouched
+  flags 0 part: 0 ERASE PRINT; untouched untouched
+  flags 1: 0 ERASE PRINT; untouched untouched
+  flags 1 part: 0 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT; untouched untouched
+  flags 2 part: 0 ERASE PRINT; untouched untouched
+  flags 2, blue: 0 ERASE PRINT; untouched untouched
+  flags 2, hollow: 0 ERASE PRINT; untouched untouched
+  flags 2, none: 0 ERASE PRINT; untouched untouched
+  flags 3: 0 ERASE PRINT; untouched untouched
+  flags 3 part: 0 ERASE PRINT; untouched untouched
+  flags 4: 0 ERASE PRINT; untouched untouched
+  flags 4 part: 0 ERASE PRINT; untouched untouched
+  flags 5: 0 ERASE PRINT; untouched untouched
+  flags 5 part: 0 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT; untouched untouched
+  flags 6 part: 0 ERASE PRINT; untouched untouched
+  flags 6, blue: 0 ERASE PRINT; untouched untouched
+  flags 6, hollow: 0 ERASE PRINT; untouched untouched
+  flags 6, none: 0 ERASE PRINT; untouched untouched
+parent erases a corner
+  plain 0: 1 ERASE PRINT; erase untouched
+  plain 0 part: 1 ERASE PRINT; untouched untouched
+  plain 0, blue: 1 ERASE PRINT; erase untouched
+  plain 0, hollow: 1 ERASE PRINT; erase untouched
+  plain 0, none: 1 ERASE PRINT; erase untouched
+  flags 0: 1 ERASE PRINT; erase untouched
+  flags 0 part: 1 ERASE PRINT; untouched untouched
+  flags 1: 1 ERASE PRINT; erase untouched
+  flags 1 part: 1 ERASE PRINT; untouched untouched
+  flags 2: 0 ERASE PRINT STATIC; face face
+  flags 2 part: 0 ERASE PRINT STATIC; untouched face
+  flags 2, blue: 0 ERASE PRINT STATIC; blue blue
+  flags 2, hollow: 1 ERASE PRINT STATIC; erase untouched
+  flags 2, none: 1 ERASE PRINT STATIC; erase untouched
+  flags 3: 0 ERASE PRINT STATIC; face face
+  flags 3 part: 0 ERASE PRINT STATIC; untouched face
+  flags 4: 0 ERASE PRINT; erase untouched
+  flags 4 part: 0 ERASE PRINT; untouched untouched
+  flags 5: 0 ERASE PRINT; erase untouched
+  flags 5 part: 0 ERASE PRINT; untouched untouched
+  flags 6: 0 ERASE PRINT; erase untouched
+  flags 6 part: 0 ERASE PRINT; untouched untouched
+  flags 6, blue: 0 ERASE PRINT; erase untouched
+  flags 6, hollow: 0 ERASE PRINT; erase untouched
+  flags 6, none: 0 ERASE PRINT; erase untouched

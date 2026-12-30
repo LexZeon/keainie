@@ -1,0 +1,80 @@
+one level, one object, draw then draw: 0 wrong
+one level, one object, compute then draw: 0 wrong
+one level, one object, draw then copy: 0 wrong
+one level, one object, copy then copy: 0 wrong
+one level, opened again, flush, draw then draw: 0 wrong
+one level, opened again, flush, compute then draw: 0 wrong
+one level, opened again, flush, draw then copy: 0 wrong
+one level, opened again, flush, copy then copy: 0 wrong
+one level, opened again, wait, draw then draw: 0 wrong
+one level, opened again, wait, compute then draw: 0 wrong
+one level, opened again, wait, draw then copy: 0 wrong
+one level, opened again, wait, copy then copy: 0 wrong
+two levels, one object, draw then draw: 0 wrong
+two levels, one object, compute then draw: 0 wrong
+two levels, one object, draw then copy: 0 wrong
+two levels, one object, copy then copy: 0 wrong
+two levels, opened again, flush, draw then draw: 0 wrong
+two levels, opened again, flush, compute then draw: 0 wrong
+two levels, opened again, flush, draw then copy: 0 wrong
+two levels, opened again, flush, copy then copy: 0 wrong
+two levels, opened again, wait, draw then draw: 0 wrong
+two levels, opened again, wait, compute then draw: 0 wrong
+two levels, opened again, wait, draw then copy: 0 wrong
+two levels, opened again, wait, copy then copy: 0 wrong
+two slices, one object, draw then draw: 0 wrong
+two slices, one object, compute then draw: 0 wrong
+two slices, one object, draw then copy: 0 wrong
+two slices, one object, copy then copy: 0 wrong
+two slices, opened again, flush, draw then draw: 0 wrong
+two slices, opened again, flush, compute then draw: 0 wrong
+two slices, opened again, flush, draw then copy: 0 wrong
+two slices, opened again, flush, copy then copy: 0 wrong
+two slices, opened again, wait, draw then draw: 0 wrong
+two slices, opened again, wait, compute then draw: 0 wrong
+two slices, opened again, wait, draw then copy: 0 wrong
+two slices, opened again, wait, copy then copy: 0 wrong
+cube, one object, draw then draw: 0 wrong
+cube, one object, compute then draw: 0 wrong
+cube, one object, draw then copy: 0 wrong
+cube, one object, copy then copy: 0 wrong
+cube, opened again, flush, draw then draw: 0 wrong
+cube, opened again, flush, compute then draw: 0 wrong
+cube, opened again, flush, draw then copy: 0 wrong
+cube, opened again, flush, copy then copy: 0 wrong
+cube, opened again, wait, draw then draw: 0 wrong
+cube, opened again, wait, compute then draw: 0 wrong
+cube, opened again, wait, draw then copy: 0 wrong
+cube, opened again, wait, copy then copy: 0 wrong
+with a key, one object, draw then draw: 0 wrong
+with a key, one object, compute then draw: 0 wrong
+with a key, one object, draw then copy: 0 wrong
+with a key, one object, copy then copy: 0 wrong
+with a key, opened again, draw then draw: 0 wrong
+with a key, opened again, compute then draw: 0 wrong
+with a key, opened again, draw then copy: 0 wrong
+with a key, opened again, copy then copy: 0 wrong
+with a key, opened again, flush, draw then draw: 0 wrong
+with a key, opened again, flush, compute then draw: 0 wrong
+with a key, opened again, flush, draw then copy: 0 wrong
+with a key, opened again, flush, copy then copy: 0 wrong
+with a key, opened again, wait, draw then draw: 0 wrong
+with a key, opened again, wait, compute then draw: 0 wrong
+with a key, opened again, wait, draw then copy: 0 wrong
+with a key, opened again, wait, copy then copy: 0 wrong
+two levels with a key, one object, draw then draw: 0 wrong
+two levels with a key, one object, compute then draw: 0 wrong
+two levels with a key, one object, draw then copy: 0 wrong
+two levels with a key, one object, copy then copy: 0 wrong
+two levels with a key, opened again, draw then draw: 0 wrong
+two levels with a key, opened again, compute then draw: 0 wrong
+two levels with a key, opened again, draw then copy: 0 wrong
+two levels with a key, opened again, copy then copy: 0 wrong
+two levels with a key, opened again, flush, draw then draw: 0 wrong
+two levels with a key, opened again, flush, compute then draw: 0 wrong
+two levels with a key, opened again, flush, draw then copy: 0 wrong
+two levels with a key, opened again, flush, copy then copy: 0 wrong
+two levels with a key, opened again, wait, draw then draw: 0 wrong
+two levels with a key, opened again, wait, compute then draw: 0 wrong
+two levels with a key, opened again, wait, draw then copy: 0 wrong
+two levels with a key, opened again, wait, copy then copy: 0 wrong

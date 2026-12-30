@@ -5,6 +5,10 @@
 - 第一次打开新环境时，可直接用包里预先登记好的系统组件，再补上这台 Mac 的信息。
 - 双击命令行程序时有了控制台窗口。终端程序也能通过伪控制台收发文字、调整窗口大小。
 - 改进了子窗口里显示的 DirectX 画面、程序间拖放、托盘图标和部分安装程序的重启步骤。这里的重启只在 Windows 环境里进行。
+- 窗口按屏幕的真像素画，两倍屏上不再发糊。剪贴板和 Mac 双向共用，Command 键当 Ctrl 用。
+- 打印可以存成能搜索的 PDF，或交给 Mac 的打印机。打开、另存用 Mac 的面板，删除的文件进 Mac 的废纸篓。
+- 按钮、复选框、标签页等控件照 Windows 的浅色主题显示。程序缺运行库时会说明缺哪一个、去哪里装。
+- 安装中途断掉或磁盘写满后，下一次安装会先退回原样，保留你后来改过的文件。
 - 试做了部分 WebView2 接口，网页交给 Mac 的 WebKit 显示。只接动态加载的 WebView2Loader，退出后网站数据可能丢失。依赖完整 Edge 功能的程序仍可能打不开。
 
 包里的 powershell.exe 只转交命令，使用它需要另装 PowerShell 7。Mono 和 Gecko 仍按需下载。主包不含试验中的 Mesa 驱动。游戏兼容性因程序而异，不支持需要内核反作弊驱动的游戏。
@@ -20,6 +24,10 @@ This is an optional experimental runtime for Keainie on Apple silicon Macs runni
 - New environments can start with system components registered in advance. Keainie fills in details specific to your Mac on first use.
 - Command-line programs get a console window when opened by double-clicking. Terminal apps can use a pseudoconsole for text input, output and resizing.
 - This version improves DirectX drawing in child windows, drag and drop between programs, tray icons and restart steps in some installers. These restarts take place inside the Windows environment.
+- Windows now draw at your display’s full resolution instead of looking blurry on Retina screens. The clipboard is shared with your Mac in both directions, and Command works as Ctrl.
+- Print to a searchable PDF or to a printer set up on your Mac. Open and Save use Mac panels, and deleted files go to the Mac Trash.
+- Buttons, check boxes, tabs and other controls follow the Windows light theme. When an app needs a missing runtime library, a message names it and says where to get it.
+- If an installation is cut short or the disk fills up, the next installation first restores the previous state and keeps files you changed since.
 - Some WebView2 calls now use WebKit on your Mac. This experiment only works with a dynamically loaded WebView2Loader. Website data may be lost on exit. Apps that need the full Edge feature set may still fail to open.
 
 The bundled powershell.exe forwards commands to a separate PowerShell 7 installation. Mono and Gecko are still downloaded on demand. The experimental Mesa driver is excluded. Game compatibility varies. Games requiring kernel anti-cheat drivers are unsupported.

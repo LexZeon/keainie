@@ -153,6 +153,8 @@ const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
 /// 子进程一开始的优先级类别（文档「CreateProcessW」的 dwCreationFlags）：两个字节，前台、类别。
 /// 号码照 Wine 的 include/winternl.h（PS_ATTRIBUTE_PRIORITY_CLASS），补丁 0861 的 kernelbase 给
 const ATTRIBUTE_PRIORITY_CLASS: u64 = 0x2_0008;
+/// 同上，PS_ATTRIBUTE_ERROR_MODE，补丁 0932 的 kernelbase 给
+const ATTRIBUTE_ERROR_MODE: u64 = 0x2_0009;
 /// 只把这几个句柄交给子进程（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_HANDLE_LIST）。
 /// 号码照 Wine 的 include/winternl.h（PsAttributeHandleList | PS_ATTRIBUTE_INPUT）
 const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
@@ -194,6 +196,7 @@ mod desk;
 mod display_config;
 pub(crate) mod dock;
 mod drag;
+mod dxgk;
 mod edit;
 mod enable;
 mod events;
@@ -210,6 +213,7 @@ mod hover;
 mod idle;
 mod imc;
 mod layout;
+mod loading;
 mod memory_ex;
 mod menu;
 mod odds;
@@ -488,6 +492,8 @@ pub struct Calls<H: Host, P> {
     scrolls: std::sync::Mutex<scroll::Live>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
     kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
+    /// D3DKMT 的共享资源、键控互斥（[`dxgk`]）的本地句柄
+    kmt_locals: dxgk::Locals,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
     /// 当不感知；只能设一次
     dpi_context: std::sync::atomic::AtomicU32,
@@ -808,6 +814,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             passed: std::sync::Mutex::default(),
             scrolls: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
+            kmt_locals: Default::default(),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
@@ -906,6 +913,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// NLS 表的文件从这个文件夹拿（ADR 0166）。只能设一次，再设不管用。
     pub fn set_nls_folder(&self, folder: std::path::PathBuf) {
         let _ = self.nls.set(folder);
+    }
+
+    /// 放代码页表的文件夹，和控制台一开始用的那一页
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn oem_pages(&self) -> Option<(std::path::PathBuf, u32)> {
+        Some((self.nls.get()?.clone(), self.oem_page()))
     }
 
     /// 以后程序碰了不许碰的内存，先问这个进程的内存表。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
@@ -1257,6 +1270,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiDdDDICreateDevice" => Self::create_kmt_device,
             "NtGdiDdDDIDestroyDevice" => Self::destroy_kmt_device,
             "NtGdiDdDDISetVidPnSourceOwner" => Self::own_display_sources,
+            "NtGdiDdDDICreateAllocation" | "NtGdiDdDDICreateAllocation2" => Self::kmt_create_allocation,
+            "NtGdiDdDDIDestroyAllocation" | "NtGdiDdDDIDestroyAllocation2" => Self::kmt_destroy_allocation,
+            "NtGdiDdDDIOpenResource" | "NtGdiDdDDIOpenResource2" => Self::kmt_open_resource,
+            "NtGdiDdDDIOpenResourceFromNtHandle" => Self::kmt_open_from_nt,
+            "NtGdiDdDDIQueryResourceInfo" => Self::kmt_query_resource,
+            "NtGdiDdDDIQueryResourceInfoFromNtHandle" => Self::kmt_query_from_nt,
+            "NtGdiDdDDIShareObjects" => Self::kmt_share,
+            "NtGdiDdDDIOpenNtHandleFromName" => Self::kmt_open_name,
+            "NtGdiDdDDIOpenSyncObjectNtHandleFromName" => Self::kmt_open_sync_name,
+            "NtGdiDdDDICreateKeyedMutex" => Self::kmt_create_mutex_old,
+            "NtGdiDdDDICreateKeyedMutex2" => Self::kmt_create_mutex,
+            "NtGdiDdDDIOpenKeyedMutex" => Self::kmt_open_mutex_old,
+            "NtGdiDdDDIOpenKeyedMutex2" => Self::kmt_open_mutex,
+            "NtGdiDdDDIOpenKeyedMutexFromNtHandle" => Self::kmt_open_mutex_from_nt,
+            "NtGdiDdDDIDestroyKeyedMutex" => Self::kmt_destroy_mutex,
+            "NtGdiDdDDIAcquireKeyedMutex" | "NtGdiDdDDIAcquireKeyedMutex2" => Self::kmt_acquire,
+            "NtGdiDdDDIReleaseKeyedMutex" | "NtGdiDdDDIReleaseKeyedMutex2" => Self::kmt_release,
+            "NtGdiDdDDICreateSynchronizationObject2" => Self::kmt_create_sync,
+            "NtGdiDdDDIOpenSyncObjectFromNtHandle2" => Self::kmt_open_sync,
+            "NtGdiDdDDIDestroySynchronizationObject" => Self::kmt_destroy_sync,
+            "NtGdiDdDDIEscape" => Self::kmt_escape,
             "NtUserShowWindow" => Self::show_window,
             "NtUserShowWindowAsync" => Self::show_window_async,
             "NtUserReplyMessage" => Self::reply_message,
@@ -3600,6 +3634,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         Some(
                             crate::conpty::Port::Connection
                                 | crate::conpty::Port::Owner(_)
+                                | crate::conpty::Port::Quiet(_)
                                 | crate::conpty::Port::Local(_)
                         )
                     ) && connection
@@ -3681,7 +3716,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
             #[cfg(target_arch = "x86_64")]
-            Target::ConsoleBuffer if crate::conpty::attached() => (crate::conpty::buffer(how)?, file::FILE_OPENED),
+            Target::ConsoleBuffer if crate::conpty::attached() || crate::conpty::quiet::stands_in() => {
+                (crate::conpty::buffer(how)?, file::FILE_OPENED)
+            }
             Target::ConsoleBuffer => return Err(Status::OBJECT_PATH_NOT_FOUND),
             #[cfg(target_arch = "x86_64")]
             Target::ConsoleServer => (crate::conpty::server(how)?, file::FILE_OPENED),
@@ -4526,15 +4563,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 窗口系统的原子的名字：原子、UNICODE_STRING（用它的最大长度和指针）。借来的 user32 拿 MAKEINTATOM 查类、注销类时先用它换成名字。
-    /// 整数原子答 "#十进制"；原子 0、没有的答 0、87
+    /// 整数原子答 "#十进制"；原子 0 答 0、87，没有的答 0、6（twenty/deadwin.c 的 `atom/info_0`、`atom/info_cffe`）
     fn user_atom_name(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
         let name = match self.user_atoms.basic(a.get(0) as u16) {
             Ok(basic) => basic.name,
-            Err(_) => {
-                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            Err(status) => {
+                self.set_last_error(match status {
+                    Status::INVALID_HANDLE => base_nt::clipboard::ERROR_INVALID_HANDLE,
+                    _ => base_nt::class::ERROR_INVALID_PARAMETER,
+                });
                 return Status(0);
             }
         };
@@ -11734,6 +11774,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn terminate_process(&self, a: &Arguments) -> Status {
         if a.handle(0) == base_nt::handles::CURRENT_PROCESS {
             self.clipboard_leave();
+            self.kmt_leave();
         }
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
     }
@@ -11906,6 +11947,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(status) => return status,
             };
         }
+        if let Some([_, _, mode, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_ERROR_MODE) {
+            launch.errors = mode as u32;
+        }
         let (exe, subsystem) = match self.find_image(list) {
             Ok(found) => found,
             Err(status) => return status,
@@ -11995,7 +12039,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match f.storage().pty() {
                 Some(Port::Reference(line)) if !crate::conpty::is_window(line) => true,
                 // stdgui.c：窗口程序不接上父进程的控制台，仍照原来的 console 值分标准句柄。
-                Some(Port::Reference(_) | Port::Owner(_)) if subsystem != base_nt::console::SUBSYSTEM_CONSOLE => {
+                Some(Port::Reference(_) | Port::Owner(_) | Port::Quiet(_))
+                    if subsystem != base_nt::console::SUBSYSTEM_CONSOLE =>
+                {
                     launch.console = 0;
                     false
                 }
@@ -12155,6 +12201,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             oem: 0,
             token: Vec::new(),
             parent: 0,
+            errors: procinfo::errors(),
             handles: Vec::new(),
             // 程序说了类别的，后面照属性表换
             look: base_nt::tuning::PROCESS.look().for_child(),

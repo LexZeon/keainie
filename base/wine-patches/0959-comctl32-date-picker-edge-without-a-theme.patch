@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32：关了主题的日期控件自己画凹边
+
+依据 tools/nt-answers/theme/more.c（真 Windows Server 2025）：日期控件的边画在客户区里（补丁 0953），
+SetWindowTheme(w, L"", L"") 以后没有主题了，边也没了；真 Windows 画凹下去的两圈。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/datetime.c
++++ b/dlls/comctl32/datetime.c
+@@ -1139,6 +1139,10 @@ DATETIME_EraseBackground (const DATETIME_INFO *infoPtr, HDC hdc)
+     GetClientRect (infoPtr->hwndSelf, &rc);
+ 
+     FillRect (hdc, &rc, hBrush);
++#if __WINE_COMCTL32_VERSION == 6
++    /* 建好以后 SetWindowTheme 关掉主题的：没有 WS_EX_CLIENTEDGE，凹边也自己画在客户区里（theme/more.c 的 date） */
++    if (DATETIME_OwnBorder(infoPtr)) DrawEdge (hdc, &rc, EDGE_SUNKEN, BF_RECT);
++#endif
+ 
+     if (hSolidBrush)
+         DeleteObject(hSolidBrush);

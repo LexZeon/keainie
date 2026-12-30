@@ -1,0 +1,102 @@
+From: Keainie contributors
+Subject: [PATCH] winbase.h、ntdll、kernelbase：64 位的错误号两处都放，gs:0x68 直接读写也对
+
+依据：真 Windows twenty/gserror.c、gsteb.c；Mono 公开源码 mini-amd64.c 的 emit_get_last_error（叫完接口从 gs:0x68 取），
+Go 公开源码 runtime/sys_windows_amd64.s 的 asmstdcall（拿着 TEB 的指针清零、读回）。ADR 0405。
+Mac 上 gs 指着系统自己的线程数据，不是 TEB，底座进出时换那一格。__WINESRC__ 的 GetLastError、SetLastError 是内联的，
+每个系统库里都有一份，所以改在头文件里，**64 位的系统库都要重编**；32 位走 fs，不变。
+0x16c8 记着两处上次写成一样时是几：gs 和它不一样，以 gs 为准，一样以 TEB 为准。写的时候 gs 写两遍（gs、TEB、gs、0x16c8）：
+线程在任意两条指令之间都会被挂起，那时底座照同一条合成一次；断在哪里最后三处都是新值的，穷举下来三次写一种都没有。
+License: LGPL-2.1-or-later
+---
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -2688,9 +2688,24 @@
+     return HandleToULong( ((HANDLE *)NtCurrentTeb())[9] );
+ }
+ 
++/* 64-bit programs also read and write the last error straight through gs: the code that Mono generates after a call loads
++ * gs:0x68. On macOS gs points at the system's own thread data, not at the TEB, so there are two places. Others write to
++ * the TEB through its address, as the Go runtime does around every call. The third DWORD, in a TEB field that nothing else
++ * uses, holds what both were when they were last made the same: if gs differs from it, somebody wrote to gs since then and
++ * that counts, otherwise the TEB does. The host does the same, and then makes all three the same, whenever the thread leaves
++ * Windows code. That can happen between any two instructions (SuspendThread), so gs is written twice: with this order all
++ * three hold the new value at the end no matter where the thread was stopped, and no order of three writes does that. */
+ static FORCEINLINE DWORD WINAPI GetLastError(void)
+ {
++#if defined(__x86_64__) && !defined(__arm64ec__) && defined(__GNUC__)
++    volatile DWORD *teb = (volatile DWORD *)NtCurrentTeb();
++    DWORD err, agreed = teb[0x16c8 / sizeof(DWORD)]; /* Instrumentation[2] */
++
++    __asm__ volatile( "movl %%gs:0x68,%0" : "=r" (err) );
++    return err == agreed ? teb[0x68 / sizeof(DWORD)] : err;
++#else
+     return *(DWORD *)((void **)NtCurrentTeb() + 13);
++#endif
+ }
+ 
+ static FORCEINLINE HANDLE WINAPI GetProcessHeap(void)
+@@ -2700,7 +2715,17 @@
+ 
+ static FORCEINLINE void WINAPI SetLastError( DWORD err )
+ {
++#if defined(__x86_64__) && !defined(__arm64ec__) && defined(__GNUC__)
++    DWORD *teb = (DWORD *)NtCurrentTeb();
++
++    __asm__ volatile( "movl %2,%%gs:0x68\n\t"
++                      "movl %2,%0\n\t"
++                      "movl %2,%%gs:0x68\n\t"
++                      "movl %2,%1"
++                      : "=m" (teb[0x68 / sizeof(DWORD)]), "=m" (teb[0x16c8 / sizeof(DWORD)]) : "r" (err) );
++#else
+     *(DWORD *)((void **)NtCurrentTeb() + 13) = err;
++#endif
+ }
+ 
+ #else  /* __WINESRC__ */
+--- a/dlls/ntdll/error.c
++++ b/dlls/ntdll/error.c
+@@ -25,6 +25,7 @@
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+ #include "windef.h"
++#include "winbase.h"
+ #include "winternl.h"
+ #include "winerror.h"
+ #include "error.h"
+@@ -104,7 +105,7 @@
+  */
+ DWORD WINAPI RtlGetLastWin32Error(void)
+ {
+-    return NtCurrentTeb()->LastErrorValue;
++    return GetLastError();
+ }
+ 
+ /***********************************************************************
+@@ -121,7 +122,7 @@
+  */
+ void WINAPI RtlSetLastWin32Error( DWORD err )
+ {
+-    NtCurrentTeb()->LastErrorValue = err;
++    SetLastError( err );
+ }
+ 
+ /***********************************************************************
+@@ -137,5 +138,5 @@
+  */
+ void WINAPI RtlSetLastWin32ErrorAndNtStatusFromNtStatus( NTSTATUS status )
+ {
+-    NtCurrentTeb()->LastErrorValue = RtlNtStatusToDosError( status );
++    SetLastError( RtlNtStatusToDosError( status ));
+ }
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -231,7 +231,7 @@
+  */
+ DWORD WINAPI kernelbase_GetLastError(void)
+ {
+-    return NtCurrentTeb()->LastErrorValue;
++    return GetLastError();
+ }
+ 
+ 

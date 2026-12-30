@@ -84,7 +84,7 @@ const LOOK: u8 = 12;
 const READ_PICTURE: u8 = 13;
 /// 往你那张画面里写：顶层窗口、`r`、`r` 里的哪几块、像素在的 fd → 写好了，已经上屏
 const WRITE_PICTURE: u8 = 14;
-/// 你怎么跑（[`Look`]）、映像的路径
+/// 你怎么跑（[`Look`]）、映像的路径。后面跟一个 1 的是问完就要用 SIGKILL 结束你：接着你的控制台的人先安顿好
 const ABOUT: u8 = 16;
 /// 等你的一条线程结束：线程号 → 它是什么样（[`base_nt::thread::About`]），没有这条线程不答；以后这条连接上只会再来一次退出码
 const WATCH_THREAD: u8 = 17;
@@ -374,6 +374,7 @@ pub(crate) fn pack<'a>(
         Object::Event(event) => (What::Event(event.share(shelf()?).ok_or(full)?), None),
         Object::Semaphore(semaphore) => (What::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
         Object::Mutant(mutant) => (What::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
+        Object::Dxgk(bundle) => (What::Dxgk(bundle.share(shelf()?).ok_or(full)?, std::process::id()), None),
         Object::File(file) => {
             let (fd, passed) = crate::files::to_inherit(file);
             (What::File(passed), Some(Along::Its(fd)))
@@ -468,6 +469,13 @@ fn unpack_in(
             Object::Semaphore(Arc::new(Semaphore::shared(&adopt(shared, &[SharedKind::Semaphore])?)))
         }
         What::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
+        What::Dxgk(shared, from) => {
+            let record = adopt(shared, &[SharedKind::DxgkResource, SharedKind::DxgkSync])?;
+            let bundle = base_nt::dxgk::Bundle::shared(&record).ok_or(Status::INVALID_HANDLE)?;
+            // 趁交过来的那个进程还在，先把内存要到手：它可能交完就关、就退（shproc/maker gone, NT handle）
+            crate::surfaces::bring(bundle.part(), Some(from));
+            Object::Dxgk(Arc::new(bundle))
+        }
         What::File(passed) => {
             let file = crate::files::wrap_inherited(fd()?, passed, access).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))
@@ -651,7 +659,7 @@ impl Other {
     /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
     pub fn look(&self) -> Look {
         if self.exit_code().is_none() && !crate::progman::system(self.mac) {
-            if let Some((look, _, spent)) = ask_about(self.mac) {
+            if let Some((look, _, spent)) = ask_about(self.mac, false) {
                 // 问的当口结束了的，那时交来的才是最后的
                 let exit = lock(&self.exit);
                 if exit.is_none() {
@@ -725,11 +733,12 @@ fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, Told)> {
     Ok((line, told))
 }
 
-/// 问 `mac` 怎么跑、映像的路径、到现在用过多少。连不上、没答的（不是底座的进程，已经没了）是 `None`
-pub(crate) fn ask_about(mac: u32) -> Option<(Look, String, Spent)> {
+/// 问 `mac` 怎么跑、映像的路径、到现在用过多少。连不上、没答的（不是底座的进程，已经没了）是 `None`。
+/// `last` 是马上要结束它（[`ABOUT`]）
+pub(crate) fn ask_about(mac: u32, last: bool) -> Option<(Look, String, Spent)> {
     let line = connect(mac).ok()?;
     line.set_read_timeout(Some(ABOUT_WITHIN)).ok()?;
-    send(&line, &[ABOUT], None).ok()?;
+    send(&line, &[ABOUT, last.into()], None).ok()?;
     let (body, _) = receive(&line).ok()??;
     let mut answer = Fields(&body);
     Some((answer.look()?, answer.string()?, answer.spent()?))
@@ -749,7 +758,7 @@ pub(crate) fn image_of(mac: u32) -> Option<String> {
         let other = open.iter().rev().filter_map(Weak::upgrade).find(|other| other.mac == mac);
         other.map(|other| other.image.clone())
     };
-    ask_about(mac).map(|(_, image, _)| image).or_else(kept)
+    ask_about(mac, false).map(|(_, image, _)| image).or_else(kept)
 }
 
 /// 等着这个进程结束的连接（[`WATCH`]）：一格放 fd 加一，0 是空的；满了再接一块。退出时在信号处理里也要看，所以不用锁；
@@ -1234,7 +1243,7 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
             #[cfg(target_arch = "x86_64")]
             Some(CONSOLE_LINE) => {
                 // 文档「AttachConsole」。只在同一环境的进程之间交会话端，不交任意编号的句柄。
-                let client = crate::conpty::window_line();
+                let client = crate::conpty::quiet::line_to_share();
                 let _ = send(&line, &[], client.as_ref().map(|s| std::os::fd::AsFd::as_fd(s.as_ref())));
                 return;
             }
@@ -1246,6 +1255,10 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 return;
             }
             Some(ABOUT) => {
+                #[cfg(target_arch = "x86_64")]
+                if from.byte() == Some(1) {
+                    crate::conpty::quiet::leave();
+                }
                 let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
                 let about = about.spent(crate::usage::spent());
                 if send(&line, &about.0, None).is_err() {

@@ -1,0 +1,171 @@
+Button parts: 0a 1-4. 5a 6-11. 12-96a 97-140e
+Button true size: 0o 1-4. 5o 6-11. 12-96o 97-140e
+Button drawn size: 0i 1-4. 5i 6-11. 12-96i 97-140e
+Button content: 0o 1-4. 5o 6-11. 12-96o 97-140e
+Button extent: 0o 1-4. 5o 6-11. 12-96o 97-140e
+Button region: 0o 1-4. 5o 6-11. 12-96o 97-140e
+Button text: 0o 1-4. 5o 6-11. 12-96o 97-140e
+Button see-through: 00 1-4. 50 6-11. 12-1400
+Button 1 states: 0. 1-3d 4-5. 6-96d 97-140e
+Button 2 states: 0. 1-3d 4. 5-7d 8. 9-96d 97-140e
+Button 3 states: 0. 1-3d 4. 5-7d 8. 9-11d 12. 13-15d 16. 17-19d 20. 21-96d 97-140e
+content by state: 0-96o 97-140e
+text by state: 0-96o 97-140e
+ComboBox parts: 0a 1. 2-3a 4-9. 10-96a 97-140e
+ComboBox true size: 0o 1. 2-3o 4-9. 10-96o 97-140e
+ComboBox drawn size: 0i 1. 2-3i 4-9. 10-96i 97-140e
+ComboBox content: 0o 1. 2-3o 4-9. 10-96o 97-140e
+ComboBox extent: 0o 1. 2-3o 4-9. 10-96o 97-140e
+ComboBox region: 0o 1. 2-3o 4-9. 10-96o 97-140e
+ComboBox text: 0o 1. 2-3o 4-9. 10-96o 97-140e
+ComboBox see-through: 00 1. 2-30 4-9. 10-1400
+ComboBox 1 states: 0. 1-96d 97-140e
+ComboBox 4 states: 0. 1-96d 97-140e
+ComboBox 5 states: 0. 1-3d 4. 5-96d 97-140e
+Edit parts: 0a 1. 2a 3-4. 5a 6-9. 10-96a 97-140e
+Edit true size: 0o 1. 2o 3-4. 5o 6-9. 10-96o 97-140e
+Edit drawn size: 0i 1. 2i 3-4. 5i 6-9. 10-96i 97-140e
+Edit content: 0o 1. 2o 3-4. 5o 6-9. 10-96o 97-140e
+Edit extent: 0o 1. 2o 3-4. 5o 6-9. 10-96o 97-140e
+Edit region: 0o 1. 2o 3-4. 5o 6-9. 10-96o 97-140e
+Edit text: 0o 1. 2o 3-4. 5o 6-9. 10-96o 97-140e
+Edit see-through: 00 1. 20 3-4. 50 6-9. 10-1400
+Edit 1 states: 0. 1-3d 4. 5-7d 8. 9-96d 97-140e
+Edit 3 states: 0. 1-96d 97-140e
+Edit 4 states: 0. 1-96d 97-140e
+Header parts: 0a 1. 2-3a 4-7. 8-96a 97-140e
+Header true size: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header drawn size: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header content: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header extent: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header region: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header text: 0o 1. 2-3o 4-7. 8-96o 97-140e
+Header see-through: 00 1. 2-30 4-7. 8-1400
+Header 1 states: 0. 1-96d 97-140e
+Header 4 states: 0. 1-96d 97-140e
+Header 5 states: 0. 1-96d 97-140e
+ListBox parts: 0a 1-5. 6-96a 97-140e
+ListBox 1 states: 0. 1-96d 97-140e
+ListBox 2 states: 0. 1-96d 97-140e
+ListBox 3 states: 0. 1-96d 97-140e
+ListView parts: 0-5a 6-10. 11-96a 97-140e
+ListView 6 states: 0. 1d 2. 3d 4. 5d 6. 7d 8. 9d 10-16. 17-96d 97-140e
+ListView 7 states: 0. 1-96d 97-140e
+ListView 8 states: 0. 1-96d 97-140e
+Menu parts: 0-6a 7-27. 28-96a 97-140e
+Menu true size: 0-6o 7-27. 28-96o 97-140e
+Menu drawn size: 0-6i 7-27. 28-96i 97-140e
+Menu content: 0-6o 7-27. 28-96o 97-140e
+Menu extent: 0-6o 7-27. 28-96o 97-140e
+Menu region: 0-6o 7-27. 28-96o 97-140e
+Menu text: 0-6o 7-27. 28-96o 97-140e
+Menu see-through: 0-60 7-27. 28-1400
+Menu 7 states: 0. 1-96d 97-140e
+Menu 8 states: 0. 1d 2-6. 7-96d 97-140e
+Menu 9 states: 0. 1-96d 97-140e
+Progress parts: 0a 1-12. 13-96a 97-140e
+Progress 1 states: 0. 1-96d 97-140e
+Progress 2 states: 0. 1-96d 97-140e
+Progress 3 states: 0. 1-96d 97-140e
+Rebar parts: 0a 1-5. 6a 7-8. 9-96a 97-140e
+Rebar true size: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar drawn size: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar content: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar extent: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar region: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar text: 0o 1-5. 6o 7-8. 9-96o 97-140e
+Rebar see-through: 00 1-5. 60 7-8. 9-1400
+Rebar 1 states: 0. 1-96d 97-140e
+Rebar 2 states: 0. 1-96d 97-140e
+Rebar 3 states: 0. 1-96d 97-140e
+ScrollBar parts: 0a 1-11. 12-96a 97-140e
+ScrollBar 1 states: 0. 1-96d 97-140e
+ScrollBar 2 states: 0. 1-96d 97-140e
+ScrollBar 3 states: 0. 1-96d 97-140e
+Spin parts: 0a 1-4. 5-96a 97-140e
+Spin 1 states: 0. 1-96d 97-140e
+Spin 2 states: 0. 1-96d 97-140e
+Spin 3 states: 0. 1-96d 97-140e
+Status parts: 0a 1-3. 4-96a 97-140e
+Status 1 states: 0. 1-96d 97-140e
+Status 2 states: 0. 1-96d 97-140e
+Status 3 states: 0. 1-96d 97-140e
+Tab parts: 0a 1-11. 12-96a 97-140e
+Tab 1 states: 0. 1-96d 97-140e
+Tab 2 states: 0. 1-96d 97-140e
+Tab 3 states: 0. 1-96d 97-140e
+ToolBar parts: 0a 1-140.
+ToolBar 1 states: 0. 1d 2-6. 7d 8. 9-96d 97-140e
+ToolBar 2 states: 0. 1d 2-6. 7d 8. 9-96d 97-140e
+ToolBar 3 states: 0. 1d 2-6. 7d 8. 9-96d 97-140e
+ToolTip parts: 0a 1-7. 8-96a 97-140e
+ToolTip 1 states: 0. 1-96d 97-140e
+ToolTip 2 states: 0. 1-96d 97-140e
+ToolTip 3 states: 0. 1-96d 97-140e
+TrackBar parts: 0a 1-10. 11-96a 97-140e
+TrackBar 1 states: 0. 1-96d 97-140e
+TrackBar 2 states: 0. 1-96d 97-140e
+TrackBar 3 states: 0. 1-96d 97-140e
+TreeView parts: 0-1a 2. 3-96a 97-140e
+TreeView 2 states: 0. 1-96d 97-140e
+Window parts: 0e 1-3. 4e 5. 6e 7-12. 13-14e 15-23. 24-28e 29-31. 32-38e 39. 40-140e
+Window true size: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window drawn size: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window content: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window extent: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window region: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window text: 0o 1-3. 4o 5. 6o 7-12. 13-14o 15-23. 24-28o 29-31. 32-38o 39. 40-96o 97-140e
+Window see-through: 01 1-3. 41 5. 61 7-12. 13-141 15-23. 24-281 29-31. 32-381 39. 40-961 97-1400
+Window 1 states: 0. 1-96d 97-140e
+Window 2 states: 0. 1-96d 97-140e
+Window 3 states: 0. 1-96d 97-140e
+DatePicker parts: 0a 1-3. 4-96a 97-140e
+DatePicker 1 states: 0-3. 4-96d 97-140e
+DatePicker 2 states: 0. 1-96d 97-140e
+DatePicker 3 states: 0. 1-96d 97-140e
+MonthCal parts: 0a 1-11. 12-96a 97-140e
+MonthCal 1 states: 0. 1-96d 97-140e
+MonthCal 2 states: 0. 1-96d 97-140e
+MonthCal 3 states: 0. 1-96d 97-140e
+Link parts: 0a 1. 2-96a 97-140e
+Link 1 states: 0. 1d 2. 3-96d 97-140e
+TaskDialog parts: 0a 1-4. 5a 6-15. 16a 17-21. 22-96a 97-140e
+TaskDialog 1 states: 0. 1-96d 97-140e
+TaskDialog 2 states: 0. 1-96d 97-140e
+TaskDialog 3 states: 0. 1-96d 97-140e
+TextStyle parts: 0a 1-9. 10-96a 97-140e
+TextStyle 1 states: 0. 1-96d 97-140e
+TextStyle 2 states: 0. 1-96d 97-140e
+TextStyle 3 states: 0. 1-96d 97-140e
+Navigation parts: 0a 1-3. 4-96a 97-140e
+Navigation 1 states: 0. 1-96d 97-140e
+Navigation 2 states: 0. 1-96d 97-140e
+Navigation 3 states: 0. 1-96d 97-140e
+Flyout parts: 0a 1-8. 9-96a 97-140e
+Flyout 1 states: 0. 1-96d 97-140e
+Flyout 2 states: 0. 1d 2. 3-96d 97-140e
+Flyout 3 states: 0. 1-2d 3-4. 5-96d 97-140e
+ControlPanel parts: 0a 1-19. 20-96a 97-140e
+ControlPanel 1 states: 0. 1-96d 97-140e
+ControlPanel 2 states: 0. 1-96d 97-140e
+ControlPanel 3 states: 0. 1-96d 97-140e
+ExplorerBar parts: 0a 1-12. 13-96a 97-140e
+ExplorerBar 1 states: 0. 1-96d 97-140e
+ExplorerBar 2 states: 0. 1-96d 97-140e
+ExplorerBar 3 states: 0. 1-96d 97-140e
+AeroWizard parts: 0a 1-5. 6-96a 97-140e
+AeroWizard 1 states: 0. 1d 2. 3-96d 97-140e
+AeroWizard 2 states: 0-1. 2-96d 97-140e
+AeroWizard 3 states: 0-1. 2-96d 97-140e
+DragDrop parts: 0a 1-8. 9-96a 97-140e
+DragDrop 1 states: 0. 1d 2. 3-96d 97-140e
+DragDrop 2 states: 0. 1d 2. 3-96d 97-140e
+DragDrop 3 states: 0. 1d 2. 3-96d 97-140e
+Explorer::ListView parts: 0a 1. 2-5a 6-10. 11-96a 97-140e
+Explorer::ListView 1 states: 0. 1d 2-3. 4d 5-6. 7-96d 97-140e
+Explorer::ListView 6 states: 0. 1d 2. 3d 4. 5d 6. 7d 8. 9d 10-16. 17-96d 97-140e
+Explorer::ListView 7 states: 0. 1-96d 97-140e
+Explorer::TreeView parts: 0a 1-2. 3a 4. 5-96a 97-140e
+Explorer::TreeView 1 states: 0. 1d 2-6. 7-96d 97-140e
+Explorer::TreeView 2 states: 0. 1-96d 97-140e
+Explorer::TreeView 4 states: 0. 1-96d 97-140e

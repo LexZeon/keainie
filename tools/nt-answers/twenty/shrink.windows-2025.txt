@@ -1,52 +1,51 @@
-答 == x
-答 stripes
-答   GDI+ Default                 mean 128 spread   8
-答   GDI+ LowQuality              mean 128 spread   8
-答   GDI+ HighQuality             mean 128 spread   0
-答   GDI+ Bilinear                mean 128 spread   8
-答   GDI+ Bicubic                 mean 127 spread   8
-答   GDI+ NearestNeighbor         mean 128 spread 128
-答   GDI+ HighQualityBilinear     mean 128 spread   1
-答   GDI+ HighQualityBicubic      mean 128 spread   0
-答   GDI+ GetThumbnailImage       mean 128 spread   8
-答   WIC nearest                  mean 128 spread 128
-答   WIC linear                   mean 127 spread  64
-答   WIC cubic                    mean 127 spread  88
-答   WIC fant                     mean 128 spread  13
-答   WIC high quality cubic       mean 128 spread   0
-答   StretchBlt COLORONCOLOR      mean 128 spread 128
-答   StretchBlt HALFTONE          mean 127 spread  11
-答 checkerboard
-答   GDI+ Default                 mean 128 spread   0
-答   GDI+ LowQuality              mean 128 spread   0
-答   GDI+ HighQuality             mean 128 spread   0
-答   GDI+ Bilinear                mean 128 spread   0
-答   GDI+ Bicubic                 mean 127 spread   0
-答   GDI+ NearestNeighbor         mean 128 spread 128
-答   GDI+ HighQualityBilinear     mean 127 spread   0
-答   GDI+ HighQualityBicubic      mean 128 spread   0
-答   GDI+ GetThumbnailImage       mean 128 spread   0
-答   WIC nearest                  mean 128 spread 128
-答   WIC linear                   mean 127 spread  32
-答   WIC cubic                    mean 126 spread  60
-答   WIC fant                     mean 128 spread   2
-答   WIC high quality cubic       mean 128 spread   0
-答   StretchBlt COLORONCOLOR      mean 128 spread 128
-答   StretchBlt HALFTONE          mean 127 spread   1
-答 one in five
-答   GDI+ Default                 mean  40 spread   6
-答   GDI+ LowQuality              mean  40 spread   6
-答   GDI+ HighQuality             mean  41 spread   0
-答   GDI+ Bilinear                mean  40 spread   6
-答   GDI+ Bicubic                 mean  43 spread   8
-答   GDI+ NearestNeighbor         mean 105 spread 126
-答   GDI+ HighQualityBilinear     mean  41 spread   1
-答   GDI+ HighQualityBicubic      mean  41 spread   0
-答   GDI+ GetThumbnailImage       mean  40 spread   6
-答   WIC nearest                  mean  64 spread 110
-答   WIC linear                   mean  28 spread  39
-答   WIC cubic                    mean  28 spread  41
-答   WIC fant                     mean  41 spread   6
-答   WIC high quality cubic       mean  41 spread   0
-答   StretchBlt COLORONCOLOR      mean   0 spread   0
-答   StretchBlt HALFTONE          mean  40 spread  10
+stripes
+  GDI+ Default                 mean 128 spread   8
+  GDI+ LowQuality              mean 128 spread   8
+  GDI+ HighQuality             mean 128 spread   0
+  GDI+ Bilinear                mean 128 spread   8
+  GDI+ Bicubic                 mean 127 spread   8
+  GDI+ NearestNeighbor         mean 128 spread 128
+  GDI+ HighQualityBilinear     mean 128 spread   1
+  GDI+ HighQualityBicubic      mean 128 spread   0
+  GDI+ GetThumbnailImage       mean 128 spread   8
+  WIC nearest                  mean 128 spread 128
+  WIC linear                   mean 127 spread  64
+  WIC cubic                    mean 127 spread  88
+  WIC fant                     mean 128 spread  13
+  WIC high quality cubic       mean 128 spread   0
+  StretchBlt COLORONCOLOR      mean 128 spread 128
+  StretchBlt HALFTONE          mean 127 spread  11
+checkerboard
+  GDI+ Default                 mean 128 spread   0
+  GDI+ LowQuality              mean 128 spread   0
+  GDI+ HighQuality             mean 128 spread   0
+  GDI+ Bilinear                mean 128 spread   0
+  GDI+ Bicubic                 mean 127 spread   0
+  GDI+ NearestNeighbor         mean 128 spread 128
+  GDI+ HighQualityBilinear     mean 127 spread   0
+  GDI+ HighQualityBicubic      mean 128 spread   0
+  GDI+ GetThumbnailImage       mean 128 spread   0
+  WIC nearest                  mean 128 spread 128
+  WIC linear                   mean 127 spread  32
+  WIC cubic                    mean 126 spread  60
+  WIC fant                     mean 128 spread   2
+  WIC high quality cubic       mean 128 spread   0
+  StretchBlt COLORONCOLOR      mean 128 spread 128
+  StretchBlt HALFTONE          mean 127 spread   1
+one in five
+  GDI+ Default                 mean  40 spread   6
+  GDI+ LowQuality              mean  40 spread   6
+  GDI+ HighQuality             mean  41 spread   0
+  GDI+ Bilinear                mean  40 spread   6
+  GDI+ Bicubic                 mean  43 spread   8
+  GDI+ NearestNeighbor         mean 105 spread 126
+  GDI+ HighQualityBilinear     mean  41 spread   1
+  GDI+ HighQualityBicubic      mean  41 spread   0
+  GDI+ GetThumbnailImage       mean  40 spread   6
+  WIC nearest                  mean  64 spread 110
+  WIC linear                   mean  28 spread  39
+  WIC cubic                    mean  28 spread  41
+  WIC fant                     mean  41 spread   6
+  WIC high quality cubic       mean  41 spread   0
+  StretchBlt COLORONCOLOR      mean   0 spread   0
+  StretchBlt HALFTONE          mean  40 spread  10

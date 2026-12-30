@@ -1,0 +1,44 @@
+mirrored window: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 99,0
+from nothing: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from nothing, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from the screen: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from the screen, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a mirrored window: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a mirrored window, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+from its window dc: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from its window dc, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+from a memory dc set to 1: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 1, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+that put back 1: layout 0 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 2: layout 2 mode 1 viewport 0,0 window 0,0 extents same 0 zero at 0,0
+from a memory dc set to 2, 40 wide: layout 2 mode 1 viewport 0,0 window 0,0 extents same 0 zero at 0,0
+that put back 2: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 4: layout 4 mode 1 viewport 0,0 window 0,0 extents same 0 zero at 0,0
+from a memory dc set to 4, 40 wide: layout 4 mode 1 viewport 0,0 window 0,0 extents same 0 zero at 0,0
+that put back 4: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 8: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 8, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+that put back 8: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 9: layout 9 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 9, 40 wide: layout 9 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+that put back 9: layout 0 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 10: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a memory dc set to 10, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+that put back 10: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a metric memory dc: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a metric memory dc, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a mirrored metric one: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a mirrored metric one, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+from a moved mirrored one: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a moved mirrored one, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+from a mirrored information dc: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from a mirrored information dc, 40 wide: layout 1 mode 8 viewport 0,0 window 0,0 extents same 1 zero at 39,0
+a metafile dc for it: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from the metafile dc: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+from the metafile dc, 40 wide: layout 0 mode 1 viewport 0,0 window 0,0 extents same 1 zero at 0,0
+memory left 0 wide 100 as made: the same as drawing in place
+memory left 0 wide 100 set: the same as drawing in place
+memory left 3 wide 60 as made: the same as drawing in place
+memory left 3 wide 60 set: the same as drawing in place
+memory left 40 wide 60 as made: the same as drawing in place
+memory left 40 wide 60 set: the same as drawing in place

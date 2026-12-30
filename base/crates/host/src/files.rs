@@ -570,7 +570,9 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let (link, leaves) = mac.id.map_or((None, None), named);
     #[cfg(target_arch = "x86_64")]
     let (fd, console) = match file.kind() {
-        Kind::Stream(Stream::Console(end)) => mac.pty().map_or((None, Some((end, 0))), |port| port.handed(end)),
+        Kind::Stream(Stream::Console(end)) => {
+            mac.pty().map_or((None, Some((end, crate::conpty::THE_TERMINAL))), |port| port.handed(end))
+        }
         _ => (None, None),
     };
     #[cfg(not(target_arch = "x86_64"))]
@@ -2772,20 +2774,15 @@ pub fn open_nul(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
 }
 
 /// 照名字开的控制台（`CONIN$` 这些）：有终端的就是终端，标准句柄换成了文件、管道也找得到（`man 4 tty` 的 /dev/tty）。
-/// 没有终端（App 开的）、`hidden` 的是一个看不见的控制台：写什么都收，没有人按键
-pub fn open_console(
-    how: base_nt::file::Open,
-    end: base_nt::console::End,
-    hidden: bool,
-) -> Result<File<MacFile>, Status> {
+/// 没有终端、说了不要看见的不走这里（[`crate::conpty::quiet`]）
+pub fn open_console(how: base_nt::file::Open, end: base_nt::console::End) -> Result<File<MacFile>, Status> {
     // 文档「Console Handles」：CONIN$、CONOUT$ 跟标准终端共用屏幕和输入。
     #[cfg(target_arch = "x86_64")]
-    if !hidden && crate::conpty::tty::paired() {
+    if crate::conpty::tty::paired() {
         return crate::conpty::device(how, crate::conpty::Port::Local(end));
     }
     let open = |path: &str| std::fs::OpenOptions::new().read(true).write(true).open(path);
-    let terminal = if hidden { None } else { open("/dev/tty").ok() };
-    let file = terminal.map_or_else(|| open("/dev/null"), Ok).map_err(mac_error)?;
+    let file = open("/dev/tty").or_else(|_| open("/dev/null")).map_err(mac_error)?;
     let mac = wrap(file.into(), how.keeps_position).map_err(mac_error)?.into_storage();
     Ok(File::new(mac, Kind::Stream(Stream::Console(end))))
 }

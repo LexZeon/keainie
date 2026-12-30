@@ -1,0 +1,14 @@
+uxtheme loaded 1 active 1 app 0
+dialog texture 0: theme 0 enabled 1 itself face; static face face; check face face; push face ; group face own; track face face; read only face face
+  static brush style 0 color face; dialog brush 1
+dialog texture 2: theme 0 enabled 1 itself face; static face face; check face face; push face ; group face own; track face face; read only face face
+  static brush style 0 color face; dialog brush 1
+dialog texture 6: theme 0 enabled 1 itself own; static own own; check own own; push own ; group own own; track own own; read only own own
+  static brush style 3 color -; dialog brush 1
+dialog texture 4: theme 0 enabled 1 itself own; static own own; check own own; push own ; group own own; track own own; read only own own
+  static brush style 3 color -; dialog brush 1
+dialog texture a: theme 0 enabled 1 itself window; static window window; check window window; push window ; group window own; track window window; read only window window
+  static brush style 0 color window; dialog brush 1
+dialog texture 1: theme 0 enabled 1 itself face; static face face; check face face; push face ; group face own; track face face; read only face face
+  static brush style 0 color face; dialog brush 1
+on a tab: static face check own group own track face read only face tab itself own

@@ -68,6 +68,8 @@ pub struct Launch {
     pub oem: u32,
     /// 它的令牌（[`base_nt::token::Token::encode`]）
     pub token: Vec<u8>,
+    /// 出错时弹不弹框，跟着父进程（dllerror.c 的 inherit）
+    pub errors: u32,
     /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
     pub handles: Vec<Inherited>,
     /// 一开始怎么跑（[`Look::for_child`]）
@@ -113,6 +115,7 @@ impl Launch {
         }
         put(&mut out, &self.token);
         out.extend_from_slice(&self.parent.to_le_bytes());
+        out.extend_from_slice(&self.errors.to_le_bytes());
         out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
         for inherited in &self.handles {
             let body = Body::default().wide(inherited.handle).number(inherited.access);
@@ -141,6 +144,7 @@ impl Launch {
         let oem = if pseudo > 1 { from.number()? } else { 0 };
         let token = from.piece()?.to_vec();
         let parent = from.number()?;
+        let errors = from.number()?;
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
         let look = Look::from_words([from.wide()?, from.wide()?]);
@@ -157,6 +161,7 @@ impl Launch {
             pseudo,
             oem,
             token,
+            errors,
             handles,
             look,
         };
@@ -334,10 +339,14 @@ impl Child {
     }
     /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
     pub fn look(&self) -> Look {
+        self.ask(false)
+    }
+    /// `last`：问完就要结束它了
+    fn ask(&self, #[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))] last: bool) -> Look {
         if self.exit_code().is_none() {
             // 不拿着状态锁问：那边可能正要结束，收尾线程要这把锁
             #[cfg(target_arch = "x86_64")]
-            let asked = crate::peer::ask_about(self.mac);
+            let asked = crate::peer::ask_about(self.mac, last);
             // 别的架构上没有套接字那一头，只有最后知道的
             #[cfg(not(target_arch = "x86_64"))]
             let asked: Option<(Look, String, Spent)> = None;
@@ -371,8 +380,8 @@ impl Child {
     /// 拿着状态锁看、发信号：收尾在同一把锁里才真的收（[`reap`]），所以信号只会发给还是它的进程号。
     pub fn end(&self, code: u32) -> Result<(), Status> {
         let pid = self.mac as libc::pid_t;
-        // SIGKILL 以后它没机会交回最后的样子，先问一次
-        self.look();
+        // SIGKILL 以后它没机会交回最后的样子，也没机会把看不见的控制台交给接着的人（conkill.c），先问一次
+        self.ask(true);
         self.state().request_end(code, || {
             // 已经自己结束了、只等收尾：和交回了退出码一样，算已经结束
             if has_exited(pid) {
@@ -959,6 +968,7 @@ mod tests {
             oem: 0,
             token: base_nt::token::Token::this_process().encode(),
             parent: 2004,
+            errors: 0x8001,
             look: Look::NEW.with_class(base_nt::tuning::CLASS_BELOW_NORMAL).unwrap(),
             handles: vec![
                 Inherited {

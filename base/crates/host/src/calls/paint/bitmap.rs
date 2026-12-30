@@ -616,10 +616,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiCreateCompatibleDC(DC)`（文档「CreateCompatibleDC」）：给 0 是跟屏幕一样的；给的 DC 认不得答 0
     pub(crate) fn create_compatible_dc(&self, a: &Arguments) -> Status {
-        if a.get(0) != 0 && self.find_dc(a.get(0)).is_none() {
+        let from = self.find_dc(a.get(0));
+        if a.get(0) != 0 && from.is_none() {
             return Status(0);
         }
-        Status(self.new_memory_dc().unwrap_or(0))
+        let handle = self.new_memory_dc().unwrap_or(0);
+        if let Some((from, made)) = from.zip(self.find_dc(u64::from(handle))) {
+            self.follow_layout(&from, &made);
+        }
+        Status(handle)
     }
 
     /// 新建一张底座存像素的位图（全黑），答句柄

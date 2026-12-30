@@ -506,6 +506,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 照着别的 DC 建的内存 DC 带着它的布局（theme/dclayout.c）：从右到左的窗口里先画进内存再贴上去，字才不会是镜像的。
+    /// 只有「位图不翻」那一位时不带
+    pub(super) fn follow_layout(&self, from: &Dc, made: &Dc) {
+        const DIRECTIONS: u32 = 7;
+        let layout = self.attr_color(from, dc_attr::LAYOUT);
+        if layout & DIRECTIONS != 0 {
+            self.change_layout(made, layout);
+        }
+    }
+
     fn change_layout(&self, dc: &Dc, layout: u32) -> u32 {
         let old = self.attr_color(dc, dc_attr::LAYOUT);
         self.write_attr(dc, dc_attr::LAYOUT, &layout.to_le_bytes());

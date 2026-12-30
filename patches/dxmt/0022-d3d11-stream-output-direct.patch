@@ -1,0 +1,244 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11、airconv：落点算得出来的流输出由顶点着色器直接写，不等 GPU
+
+0016 每一笔流输出都等 GPU 干完，再由 CPU 写回。Unity 用「点列表、不带索引、只有顶点着色器」的流输出算骨骼
+动画，一帧好几笔，显卡和处理器轮着空等：同一台机器、同一个 Unity 游戏的主菜单从每秒 143 帧掉到 98。
+
+依据 D3D11.3 功能规格 §8.9、§14.4～6：点、线、三角列表不带索引、没有几何着色器时，第 k 个顶点落在
+「起点 + k × 步长 + 声明里的偏移」，装不下的那个图元连同后面的都不写。所以写几个、填到哪里、查询的两个数开画前
+就知道，着色器拿到四个槽的起点和上限自己写。写登记在 DXMT 原有的冒险跟踪上，同一趟里接着当顶点缓冲读的会挡住。
+带索引、成带、有几何着色器、凑不齐一个图元又有几个实例、起点不是 4 的倍数的，照旧走 0016。
+
+生成的着色器变了，着色器缓存的版本加一（0016 那次漏了）。题见 tools/nt-answers/sodirect.c、streamout.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/airconv/airconv_public.h
++++ b/src/airconv/airconv_public.h
+@@ -5,7 +5,7 @@
+ #ifndef __AIRCONV_H
+ #define __AIRCONV_H
+ 
+-#define AIRCONV_VERSION 32
++#define AIRCONV_VERSION 33
+ 
+ #ifdef __cplusplus
+ #include <string>
+--- a/src/airconv/nt/dxbc_io_helper.cpp
++++ b/src/airconv/nt/dxbc_io_helper.cpp
+@@ -383,8 +383,49 @@
+   auto row = ir.CreateSub(function->getArg(instance), function->getArg(base_instance));
+   auto col = ir.CreateSub(function->getArg(vertex_id_arg_index), function->getArg(base_vertex_arg_index));
+   auto index = ir.CreateAdd(ir.CreateMul(width, row), ir.CreateSub(col, low));
++
++  // 第 3 个字不是零：落点开画前就算得出来，直接写进目标，不经暂存（SODirect）
++  auto parent = ir.GetInsertBlock()->getParent();
++  auto direct = llvm::BasicBlock::Create(ir.getContext(), "so_direct", parent);
++  auto capture = llvm::BasicBlock::Create(ir.getContext(), "so_capture", parent);
++  auto done = llvm::BasicBlock::Create(ir.getContext(), "so_done", parent);
++  auto mode = ir.CreateLoad(types._int, ir.CreateConstGEP1_32(types._int, buf, 3));
++  ir.CreateCondBr(ir.CreateIsNull(mode), capture, direct);
++  ir.SetInsertPoint(capture);
+   CaptureStreamVertex(vertex_so, table, index, 0, air.getInt(0));
++  ir.CreateBr(done);
++  ir.SetInsertPoint(direct);
++  WriteStreamVertex(vertex_so, table, index, done);
++  ir.SetInsertPoint(done);
+   return StructRet;
++}
++
++// D3D11.3 §14.4。第 k 个顶点落在「起点 + k × 步长 + 声明里的偏移」。装不下整个图元的，连同后面的都不写，
++// 所以只比一次上限。表里第 4 个字起是四个槽的起点，已经加上填到哪里。
++void
++IOHelper::WriteStreamVertex(const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so, uint32_t arg, llvm::Value *index,
++                            llvm::BasicBlock *done) {
++  auto buf = function->getArg(arg);
++  auto write = llvm::BasicBlock::Create(ir.getContext(), "so_write", done->getParent(), done);
++  auto limit = ir.CreateLoad(types._int, ir.CreateConstGEP1_32(types._int, buf, 2));
++  ir.CreateCondBr(ir.CreateICmpULT(index, limit), write, done);
++  ir.SetInsertPoint(write);
++  auto ptr_type = types._int->getPointerTo((uint32_t)air::AddressSpace::device);
++  auto table = ir.CreateBitCast(ir.CreateConstGEP1_32(types._int, buf, 4),
++                                ptr_type->getPointerTo((uint32_t)air::AddressSpace::device));
++  auto src = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
++  llvm::Value *base[4] = {};
++  for (unsigned i = 0; i < so->num_elements; ++i) {
++    auto &e = so->elements[i];
++    if (e.reg_id >= io.output_element_count) continue;
++    auto &row = base[e.output_slot];
++    if (!row)
++      row = ir.CreateGEP(types._int, ir.CreateLoad(ptr_type, ir.CreateConstGEP1_32(ptr_type, table, e.output_slot)),
++                         ir.CreateMul(index, air.getInt(so->strides[e.output_slot] / 4)));
++    auto word = ir.CreateConstGEP1_32(types._int, src, 4 * e.reg_id + e.component);
++    ir.CreateStore(ir.CreateLoad(types._int, word), ir.CreateConstGEP1_32(types._int, row, e.offset / 4), true);
++  }
++  ir.CreateBr(done);
+ }
+ 
+ // D3D11.3 §14.2～5。按调用顺序留格，首字标流号及带的起点，分量原样保存。
+--- a/src/airconv/nt/dxbc_io_helper.hpp
++++ b/src/airconv/nt/dxbc_io_helper.hpp
+@@ -74,6 +74,8 @@
+ 
+   void CaptureStreamVertex(const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so, uint32_t arg,
+                            llvm::Value *index, unsigned stream, llvm::Value *first);
++  void WriteStreamVertex(const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so, uint32_t arg, llvm::Value *index,
++                         llvm::BasicBlock *done);
+ 
+   void PopulateMeshOutputRenderTargetArrayIndex(uint32_t FromRegister, uint32_t Mask, llvm::Value *PrimitiveId);
+ 
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -4873,6 +4873,10 @@
+       return status;
+     }
+     UpdateVertexBuffer();
++    if (unlikely(so_direct != nullptr)) {
++      auto offset = PreAllocateArgumentBuffer(ArgumentEncodingContext::kStreamOutputTable, 16);
++      EmitST([offset, draw = *so_direct](ArgumentEncodingContext &enc) { enc.encodeStreamOutput(offset, draw); });
++    }
+     if (unlikely(bool(so_capture))) {
+       EmitST([buffer = so_capture, mesh = status == DrawCallStatus::Geometry](ArgumentEncodingContext &enc) {
+         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setbuffer>();
+@@ -4918,7 +4922,7 @@
+     IMTLD3D11RasterizerState *current_rs =
+         state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
+     bool allow_scissor = current_rs->IsScissorEnabled();
+-    if (dirty_state.any(DirtyState::Viewport) && (state_.Rasterizer.NumViewports || !so_capture)) {
++    if (dirty_state.any(DirtyState::Viewport) && (state_.Rasterizer.NumViewports || !(so_capture || so_direct))) {
+       auto viewports = AllocateCommandData<WMTViewport>(state_.Rasterizer.NumViewports);
+       for (unsigned i = 0; i < state_.Rasterizer.NumViewports; i++) {
+         auto &d3dViewport = state_.Rasterizer.viewports[i];
+@@ -4932,7 +4936,7 @@
+         cmd.viewport_count = viewports.size();
+       });
+     }
+-    if (dirty_state.any(DirtyState::Scissors) && (state_.Rasterizer.NumViewports || !so_capture)) {
++    if (dirty_state.any(DirtyState::Scissors) && (state_.Rasterizer.NumViewports || !(so_capture || so_direct))) {
+       auto render_target_width = state_.OutputMerger.RenderTargetWidth == 0
+                                      ? (UINT)state_.Rasterizer.viewports[0].Width
+                                      : state_.OutputMerger.RenderTargetWidth;
+@@ -5081,6 +5085,44 @@
+     SODraw(indexed, a[0], a[1], a[2], indexed ? INT(a[3]) : 0, a[indexed ? 4 : 3]);
+   }
+ 
++  // §14.4～6。不带索引、按列表画、没有几何着色器：图元一个接一个，写进去几个、填到哪里现在就算得出来，
++  // 让顶点着色器直接写目标，不等 GPU。Unity 拿它算骨骼动画，一帧好几笔，每笔都等的话显卡和处理器轮着空转。
++  bool SODirect(SOCollector &so, UINT count, UINT instances, UINT start, UINT first_instance) {
++    auto topology = state_.InputAssembler.Topology;
++    unsigned n = topology == D3D_PRIMITIVE_TOPOLOGY_POINTLIST ? 1
++                 : topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST ? 2
++                 : topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST ? 3 : 0;
++    // 凑不齐一个图元的尾巴不写，后面还有实例时顺序就不连着了
++    if (!n || (instances > 1 && count % n) || uint64_t(count) * instances > UINT32_MAX) return false;
++    uint64_t primitives = uint64_t(count / n) * instances, fit = primitives;
++    StreamOutputDraw draw{};
++    auto &bound = state_.StreamOutput.Targets;
++    for (unsigned j = 0; j < 4; ++j) {
++      if (!(so.masks[0] & (1u << j))) continue;
++      auto step = uint64_t(n) * so.strides[j];
++      if (!bound.test_bound(j) || !step) {
++        fit = 0;
++        continue;
++      }
++      auto b = bound[j].Buffer->buffer();
++      auto length = uint32_t(b->length());
++      fit = b->so_filled > length ? 0 : std::min(fit, (length - b->so_filled) / step);
++      if (b->so_filled & 3) return false; // 直写按 4 字节对齐
++      draw.start[j] = b->so_filled;
++      draw.buffer[j] = std::move(b);
++    }
++    draw.width = count;
++    draw.limit = uint32_t(fit * n);
++    so_direct = &draw;
++    DrawBody(count, instances, start, first_instance);
++    so_direct = nullptr;
++    for (unsigned j = 0; j < 4; ++j)
++      if (draw.buffer[j].ptr()) draw.buffer[j]->so_filled += uint32_t(fit * n * so.strides[j]);
++    so.counts[0].needed += primitives;
++    so.counts[0].written += fit;
++    return true;
++  }
++
+   void SODraw(bool indexed, UINT count, UINT instances, UINT start, INT base, UINT first_instance) {
+     auto &ia = state_.InputAssembler;
+     auto layout = SOLayout();
+@@ -5097,6 +5139,7 @@
+     auto fields = layout->GetStreamOutputElements(&elements, strides);
+     SOCollector collector{so_counts, elements, fields, strides};
+     collector.prepare();
++    if (!indexed && !gs && SODirect(collector, count, instances, start, first_instance)) return;
+     uint32_t width = count, low = 0;
+     std::unique_ptr<uint32_t[]> indices;
+     if (indexed && !gs) {
+@@ -5166,6 +5209,7 @@
+   }
+ 
+   WMT::Buffer so_capture{};
++  const StreamOutputDraw *so_direct = nullptr;
+ 
+   template <PipelineStage Stage>
+   void RestoreEncodingContextStageState() {
+--- a/src/dxmt/dxmt_context.cpp
++++ b/src/dxmt/dxmt_context.cpp
+@@ -119,6 +119,31 @@
+       cmd.type = WMTRenderCommandSetVertexBufferOffset;
+   }
+ }
++
++void
++ArgumentEncodingContext::encodeStreamOutput(uint64_t offset, const StreamOutputDraw &draw) {
++  auto words = getMappedArgumentBuffer<uint32_t>(offset);
++  words[0] = draw.width;
++  words[1] = 0;
++  words[2] = draw.limit;
++  words[3] = 1;
++  auto table = reinterpret_cast<uint64_t *>(words + 4);
++  for (unsigned slot = 0; slot < kStreamOutputSlots; slot++) {
++    table[slot] = 0;
++    if (!draw.limit || !draw.buffer[slot].ptr())
++      continue;
++    auto [allocation, sub_offset] =
++        access<PipelineStage::Vertex>(draw.buffer[slot], draw.start[slot], 0, ResourceAccess::Write);
++    table[slot] = allocation->gpuAddress() + sub_offset + draw.start[slot];
++    makeResident<PipelineStage::Vertex, PipelineKind::Ordinary>(draw.buffer[slot].ptr(), false, true);
++  }
++  auto &cmd = encodeRenderCommand<wmtcmd_render_setbuffer>();
++  cmd.type = WMTRenderCommandSetVertexBuffer;
++  cmd.buffer = currentRenderEncoder()->allocated_argbuf;
++  cmd.offset = getFinalArgumentBufferOffset(offset);
++  cmd.index = SM50_BINDING_INDEX_STREAM_OUTPUT0;
++}
++
+ template void ArgumentEncodingContext::encodeConstantBuffers<PipelineStage::Vertex, PipelineKind::Ordinary>(
+     const MTL_SHADER_REFLECTION *reflection, const MTL_SM50_SHADER_ARGUMENT *constant_buffers,
+     uint64_t argument_buffer_offset
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -70,6 +70,14 @@
+ constexpr unsigned kVertexBufferSlots = 32;
+ constexpr unsigned kStreamOutputSlots = 4;
+ 
++/** 顶点着色器直接写目标的一笔流输出：每个顶点落在哪开画前就知道。 */
++struct StreamOutputDraw {
++  Rc<Buffer> buffer[kStreamOutputSlots];
++  uint32_t start[kStreamOutputSlots];
++  uint32_t width; // 一个实例几个顶点
++  uint32_t limit; // 头几个写得进去
++};
++
+ struct VertexBufferBinding {
+   Rc<Buffer> buffer;
+   unsigned offset;
+@@ -575,6 +583,11 @@
+       makeResident<stage, kind>(view.texture, requested);
+     };
+   }
++
++  static constexpr size_t kStreamOutputTable = 4 * sizeof(uint32_t) + kStreamOutputSlots * sizeof(uint64_t);
++
++  // 登记成顶点着色器写：同一趟里后面拿它当顶点缓冲的会自己挡住，别的编码器按栅栏排队
++  void encodeStreamOutput(uint64_t offset, const StreamOutputDraw &draw);
+ 
+   template <typename cmd_struct>
+   cmd_struct &

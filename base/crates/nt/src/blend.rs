@@ -39,6 +39,10 @@ pub fn over(source: u32, target: u32, constant: u8, per_pixel: bool) -> u32 {
     if a == 0 {
         return target;
     }
+    // 不透明的就是来源本身。带主题的控件多半只有四个角半透明
+    if a == 255 {
+        return source;
+    }
     // 溢出的颜色照真机往上一字节进位，所以还原成 32 位以后才加。
     source.wrapping_add(rounded(spread(target) * u64::from(255 - a)))
 }

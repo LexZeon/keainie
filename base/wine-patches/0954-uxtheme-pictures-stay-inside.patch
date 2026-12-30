@@ -1,0 +1,52 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme：图标不画到给的矩形外头，头一遍和以后画得一样
+
+依据 tools/nt-answers/theme/edge.c、again.c（真 Windows Server 2025）：矩形比图标小时，图标在矩形里头，
+第二遍第三遍都和头一遍一样。我们画过的小图留着下回贴（补丁 0951），头一遍直接画、画到了矩形外头，
+第二遍贴的却是裁过的：同一个按钮重画一回就变个样。现在头一遍也只画落在矩形里的那块。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -754,8 +754,9 @@ static void reset_dc_alpha_values(HTHEME htheme, HDC hdc, int part_id, int state
+  */
+ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
+                                int iStateId, RECT *pRect,
+-                               const DTBGOPTS *pOptions)
++                               const DTBGOPTS *pOptions, const RECT *whole)
+ {
++    RECT glyph, seen;
+     HRESULT hr;
+     HBITMAP bmpSrc = NULL;
+     HDC hdcSrc;
+@@ -793,8 +794,11 @@ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
+     if(valign == VA_CENTER)      topleft.y += (dstSize.y/2)-(srcSize.y/2);
+     else if(valign == VA_BOTTOM) topleft.y += dstSize.y-srcSize.y;
+ 
+-    if(!UXTHEME_Blt(hdc, topleft.x, topleft.y, srcSize.x, srcSize.y,
+-                    hdcSrc, rcSrc.left, rcSrc.top,
++    /* 图标比给的地方大时只画落在里头的，不画到外面去（theme/edge.c 的 outside） */
++    SetRect(&glyph, topleft.x, topleft.y, topleft.x + srcSize.x, topleft.y + srcSize.y);
++    if (!IntersectRect(&seen, &glyph, whole)) return S_OK;
++    if(!UXTHEME_Blt(hdc, seen.left, seen.top, seen.right - seen.left, seen.bottom - seen.top,
++                    hdcSrc, rcSrc.left + seen.left - glyph.left, rcSrc.top + seen.top - glyph.top,
+                     transparent, transparentcolor)) {
+         hr = HRESULT_FROM_WIN32(GetLastError());
+     }
+@@ -813,14 +817,14 @@ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
+  */
+ static HRESULT UXTHEME_DrawGlyph(HTHEME hTheme, HDC hdc, int iPartId,
+                                     int iStateId, RECT *pRect,
+-                                    const DTBGOPTS *pOptions)
++                                    const DTBGOPTS *pOptions, const RECT *whole)
+ {
+     int glyphtype = GT_NONE;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_GLYPHTYPE, &glyphtype);
+ 
+     if(glyphtype == GT_IMAGEGLYPH) {
+-        return UXTHEME_DrawImageGlyph(hTheme, hdc, iPartId, iStateId, pRect, pOptions);
++        return UXTHEME_DrawImageGlyph(hTheme, hdc, iPartId, iStateId, pRect, pOptions, whole);
+     }
+     else if(glyphtype == GT_FONTGLYPH) {
+         /* I don't know what a font glyph is, I've never seen it used in any themes */

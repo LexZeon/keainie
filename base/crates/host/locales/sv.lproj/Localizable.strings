@@ -138,3 +138,13 @@
 "base.open.ok" = "Öppna";
 "base.ok" = "Bekräfta";
 "base.open.cancel" = "Avbryt";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Systemfel";
+"base.load.missing" = "Det går inte att öppna %1$@: %2$@ saknas.";
+"base.load.runtime" = "%1$@ ingår i %2$@. Hämta det från Microsofts webbplats, installera det i den här miljön och öppna programmet igen.";
+"base.load.reinstall" = "Det kan hjälpa att installera om programmet.";
+"base.load.broken.title" = "%@ - Skadad fil";
+"base.load.broken" = "Det går inte att öppna %1$@: %2$@ är skadad eller avsedd för en annan typ av processor (%3$@).";
+"base.load.start.title" = "%@ - Programfel";
+"base.load.start" = "Det går inte att öppna %1$@: %2$@ kunde inte startas (%3$@).";

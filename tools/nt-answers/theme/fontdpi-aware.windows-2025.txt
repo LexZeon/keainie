@@ -1,0 +1,25 @@
+dc 96
+TEXTSTYLE 1 at 0: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 1 at 96: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 1 at 120: 0/-20/400 0/-20/400 0/-20/400 metrics 20 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 1 at 144: 0/-24/400 0/-24/400 0/-24/400 metrics 24 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 1 at 192: 0/-32/400 0/-32/400 0/-32/400 metrics 32 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 1 at 288: 0/-48/400 0/-48/400 0/-48/400 metrics 48 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 0: 0/-12/400 0/-12/400 0/-12/400 metrics 12 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 96: 0/-12/400 0/-12/400 0/-12/400 metrics 12 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 120: 0/-15/400 0/-15/400 0/-15/400 metrics 15 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 144: 0/-18/400 0/-18/400 0/-18/400 metrics 18 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 192: 0/-24/400 0/-24/400 0/-24/400 metrics 24 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TEXTSTYLE 4 at 288: 0/-36/400 0/-36/400 0/-36/400 metrics 36 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+BUTTON 6 at 0: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+BUTTON 6 at 96: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+BUTTON 6 at 120: 0/-20/400 0/-20/400 0/-20/400 metrics 20 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+BUTTON 6 at 144: 0/-24/400 0/-24/400 0/-24/400 metrics 24 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+BUTTON 6 at 192: 0/-32/400 0/-32/400 0/-32/400 metrics 32 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+BUTTON 6 at 288: 0/-48/400 0/-48/400 0/-48/400 metrics 48 sysfont 0/-12 sys size 17 22 22 4 size 0 100x50
+TOOLTIP 4 at 0: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TOOLTIP 4 at 96: 0/-16/400 0/-16/400 0/-16/400 metrics 16 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TOOLTIP 4 at 120: 0/-20/400 0/-20/400 0/-20/400 metrics 20 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TOOLTIP 4 at 144: 0/-24/400 0/-24/400 0/-24/400 metrics 24 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TOOLTIP 4 at 192: 0/-32/400 0/-32/400 0/-32/400 metrics 32 sysfont 0/-12 sys size 17 22 22 4 size 80070057
+TOOLTIP 4 at 288: 0/-48/400 0/-48/400 0/-48/400 metrics 48 sysfont 0/-12 sys size 17 22 22 4 size 80070057

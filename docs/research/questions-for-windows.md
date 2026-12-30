@@ -895,6 +895,8 @@ io 两项初值都是 55555555，bytes 是名字长度字段。same 比较短答
 
 ## self-d-062（B153）换过标准输出，子进程的旧号接哪一端
 
+已答（2026-12-30，两种位数一样）：换前标准出的副本接着子进程自己的控制台，另开的和它的副本只是字符设备，换后的跟着换成了哪只走，见[答案](../../tools/nt-answers/conhiddenstd.windows-2025.txt)。
+
 真 Windows Server 2025 [coninherit 的「无窗口」](../../tools/nt-answers/coninherit/windows-2025.tsv)里，复制系统标准输出还能查屏幕，另开 CONOUT$ 只能查出字符设备。
 父程序若在复制后用 SetStdHandle 把另开的 CONOUT$ 设为标准输出，跟过去的是最初那只、此刻那只，还是显式指定的那只？
 [conhiddenstd.c](../../tools/nt-answers/conhiddenstd.c) 的两层子进程都用 CREATE_NO_WINDOW，不开新窗口，不写文件，不动调用者的标准句柄。
@@ -934,6 +936,8 @@ for %a in (x86_64 i686) do for %p in (d2drange d2dround3) do %p-%a.exe > %p-%a.t
 
 四份 TSV 都要有 device/context 成功和结尾 END。没有设备的留作失败记录。
 ## conscreen（B153）
+
+已答（2026-12-30，两种位数一样）：默认 120×9001，看得见的 120×30；要 137×53 就是 137×53，看得见的 137×30，颜色照给。底座两行都对，见[答案](../../tools/nt-answers/conscreen.windows-2025.txt)。
 
 [Process Creation Flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags) 和已有 conopen、stdgui 答案说明了不显示窗口和句柄类型。
 与[换过标准端的题](#无窗口控制台)分开。[conscreen.c](../../tools/nt-answers/conscreen.c) 要问隐藏控制台初始的屏幕和视口各有多大、光标在哪、颜色、模式和代码页是多少。指定 137 列、53 行、属性 0x2e 时哪些跟着变？
