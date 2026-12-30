@@ -1,0 +1,19 @@
+打开、另存框（IFileDialog）刚弹出来时默认文件名整个选中，直接打字就换掉；以前光标停在最前面，
+打的字插在旧名字前头，存出去的文件名就错了。照真 Windows Server 2025 的答案（tools/nt-answers/edit/savename.c，两种位数各 89 行）。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2199,7 +2199,11 @@
+         events_OnTypeChange(This);
+ 
+     if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
++    {
+         SetFocus(hitem);
++        /* 默认名整个选中，直接打字就换掉（edit/savename.c） */
++        SendMessageW(hitem, EM_SETSEL, 0, -1);
++    }
+ 
+     return FALSE;
+ }

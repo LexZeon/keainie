@@ -1,0 +1,385 @@
+program leaves it
+    whole  | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase 
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+buffered program leaves it
+    whole  | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase 
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat buffered program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent buffered program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent buffered program leaves it
+    whole  | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases buffered program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases buffered program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+erases buffered program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far face corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far face corner face low face
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases buffered program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases buffered program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat erases buffered program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases buffered program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases buffered program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+transparent erases buffered program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases buffered program leaves it
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases buffered program paints and skips
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far blue corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0
+           far blue corner blue low blue
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+flat transparent erases buffered program paints
+    whole  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 0,0,200,60 item 0
+           far red corner red low red
+    part   | stage 3 rc 0,0,0,0 own 1 clip 140,30,170,45 item 0 | ERASE | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far red corner yellow low yellow
+    keep   | stage 1 rc 0,0,200,60 own 1 clip 140,30,170,45 item 0
+           far yellow corner yellow low yellow
+    erase answers 1
+    erase  | stage 3 rc 0,0,0,0 own 1 clip 0,0,200,60 item 0 | ERASE
+           far red corner red low red
+    print  | stage 1 rc 0,0,200,60 own 0 clip 0,0,200,60 item 0
+           far yellow low yellow
+end

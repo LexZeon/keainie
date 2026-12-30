@@ -1,0 +1,2 @@
+long queue: 00000000, own drawing kept, then right
+late fence: drawing kept, then right

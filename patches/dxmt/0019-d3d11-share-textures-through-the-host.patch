@@ -17,7 +17,9 @@ CreateSharedHandle 把 SECURITY_ATTRIBUTES 当成安全描述符，名字长了�
 不用互斥、画的一头只叫 Flush 的（文档「ID3D11Device::OpenSharedResource」只要求这个），同一个进程里也排好先后
 （dxmt_shared_order.hpp）：一批命令交出来时记下别的设备已经交了哪些，用到共用的贴图就让显卡等那里头用过这张的做完。原来没人排，
 Qt WebEngine 把网页交给 Qt Quick 的那一张读早了，静止的网页就一直是空白（VNote）。只等在自己前面交的，两头不会互相等；
-先等后放的 ID3D11Fence 没放以前，它后面的不算数。画的一头还在编着色器的，自己这批晚一点交：Metal 里等过几秒的整批会被当成坏的。
+先等后放的 ID3D11Fence 没放以前，它后面的不算数，等它放了才放的互斥也一样；放的那一批已经交了的，算数。画的一头还在编着色器、
+前面还排着活的，等的栅栏还没人放的，快轮到了自己这批再交：Metal 里等过几秒的整批会被当成坏的，两回以后这个设备交的全都不画。
+先交了三十批以上还等不到栅栏的除外，那时程序的线程会停住，只能照旧交。
 放设备以前把交了的都编完：以前没编完的丢了，还会用到已经放掉的管线缓存。题 shflush，改前 24 种里错 20 到 22 种，改后全对；
 每批碰 256 张不共用的贴图 480 微秒，和改前一样。
 带键控互斥的 GDI 贴图，拿着互斥时取得到 DC（以前一律不给，shgdi）；句柄的名字给空串的当没给名字（shopen）。
@@ -30,18 +32,26 @@ shopen 175 行对 166（差的是这里不认的格式、staging、缓冲、超�
 License: LGPL-2.1-or-later
 ---
 diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
-index 70be5a0..d952da8 100644
+index 70be5a0..5fa76bb 100644
 --- a/src/d3d11/d3d11_context_imm.cpp
 +++ b/src/d3d11/d3d11_context_imm.cpp
-@@ -633,6 +633,7 @@ public:
+@@ -624,6 +624,7 @@ public:
+       enc.signalEvent(std::move(event), Value);
+     });
+     Flush();
++    cmd_queue.progress->signals(fence->event, Value);
+ 
+     return S_OK;
+   }
+@@ -633,6 +634,7 @@ public:
      auto fence = static_cast<MTLD3D11Fence *>(pFence);
  
      Flush();
-+    cmd_queue.progress->waits(fence->event, Value);
++    cmd_queue.progress->waits(fence->event, Value, true);
      EmitOP([event = fence->event, Value](ArgumentEncodingContext &enc) mutable {
        enc.waitEvent(std::move(event), Value);
      });
-@@ -674,40 +675,57 @@ public:
+@@ -674,40 +676,59 @@ public:
  
    HRESULT
    AcquireSync(ID3D11Resource *pResource, UINT64 Key, DWORD dwMilliseconds) override {
@@ -68,6 +78,7 @@ index 70be5a0..d952da8 100644
 +      // 前面的活先交出去，不跟着等；等待和后面的活一起交
 +      std::lock_guard<d3d11_device_mutex> lock(mutex);
 +      Flush();
++      cmd_queue.progress->waits(keyed_mutex->sharedEvent(), fence, false);
 +      InvalidateCurrentPass(true);
 +      EmitOP([event = WMT::Reference<WMT::Event>(keyed_mutex->sharedEvent()), fence](ArgumentEncodingContext &enc) mutable {
 +        enc.waitEvent(std::move(event), fence);
@@ -106,6 +117,7 @@ index 70be5a0..d952da8 100644
 +        enc.signalEvent(std::move(event), fence);
 +      });
 +      Flush();
++      cmd_queue.progress->signals(keyed_mutex->sharedEvent(), fence);
 +    }
 +    // 放给别的进程的：程序可能放完就退，这一批还在编码线程手里就丢了
 +    if (keyed_mutex->elsewhere())
@@ -813,7 +825,7 @@ index 327946d..55a8e1f 100644
    virtual void free() = 0;
  
 diff --git a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
-index 89ffc37..29b7ae7 100644
+index 89ffc37..884d237 100644
 --- a/src/dxmt/dxmt_command_queue.cpp
 +++ b/src/dxmt/dxmt_command_queue.cpp
 @@ -61,6 +61,7 @@ CommandQueue::CommandQueue(WMT::Device device) :
@@ -835,13 +847,18 @@ index 89ffc37..29b7ae7 100644
    chunk.frame_ = frame_count;
    chunk.resource_initializer_event_id = initializer.flushToWait();
    auto& statistics = CurrentFrameStatistics();
-@@ -158,10 +163,15 @@ CommandQueue::CommitChunkInternal(CommandChunk &chunk, uint64_t seq) {
+@@ -158,10 +163,20 @@ CommandQueue::CommitChunkInternal(CommandChunk &chunk, uint64_t seq) {
      cmdbuf.encodeWaitForEvent(initializer.event(), chunk.resource_initializer_event_id);
    }
    chunk.encode(chunk.attached_cmdbuf, this->argument_encoding_ctx);
-+  // 别的设备还在编着色器的，等它交了自己再交：显卡上等过几秒的，Metal 当它坏了，整批不画
++  // 显卡上等过几秒的，Metal 当它坏了，整批不画，两回以后这个设备交的都不理。所以快轮到了再交：
++  // 等的栅栏还没人放的，先在这里等。设备要没了、有人等着这一批交出去、排满了程序的线程要停住的，不能再拖
++  for (EventValue on; !stopped.load() && commit_wanted.load() < seq && chunk_ongoing.load() < kCommandChunkCount - 1 &&
++                      progress->stuck(chunk.chunk_event_id, on);)
++    on.event.waitUntilSignaledValue(on.value, 50);
++  // 别的设备还在编着色器、排着很多活的，等到只剩最后一批
 +  for (auto &turn : chunk.turns)
-+    turn.queue->waitEncoded(turn.value);
++    turn.queue->waitClose(turn.value);
    cmdbuf.commit();
 +  progress->encoded.store(chunk.chunk_event_id, std::memory_order_release);
 +  progress->encoded.notify_all();
@@ -852,7 +869,7 @@ index 89ffc37..29b7ae7 100644
  }
  
  uint32_t
-@@ -199,6 +209,9 @@ CommandQueue::WaitForFinishThread() {
+@@ -199,6 +214,9 @@ CommandQueue::WaitForFinishThread() {
      }
      if (chunk.attached_cmdbuf.status() == WMTCommandBufferStatusError) {
        ERR("Device error at frame ", chunk.frame_, ": ", chunk.attached_cmdbuf.error().description().getUTF8String());
@@ -862,7 +879,7 @@ index 89ffc37..29b7ae7 100644
      }
      if (auto logs = chunk.attached_cmdbuf.logs()) {
        for (auto &log : logs.elements()) {
-@@ -232,6 +245,8 @@ void CommandQueue::Retain(uint64_t seq, Allocation* allocation) {
+@@ -232,6 +250,8 @@ void CommandQueue::Retain(uint64_t seq, Allocation* allocation) {
      auto [temp_buffer, _] = reftracker_storage_allocator.allocate(seq, cpu_coherent.signaledValue(), block_size, 1);
      tracker.addStorage(temp_buffer.ptr, block_size);
    }
@@ -872,7 +889,7 @@ index 89ffc37..29b7ae7 100644
  
  } // namespace dxmt
 diff --git a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
-index e109af7..306bff2 100644
+index e109af7..026f929 100644
 --- a/src/dxmt/dxmt_command_queue.hpp
 +++ b/src/dxmt/dxmt_command_queue.hpp
 @@ -114,6 +114,8 @@ public:
@@ -903,7 +920,15 @@ index e109af7..306bff2 100644
      attached_cmdbuf = nullptr;
    }
  };
-@@ -201,6 +208,8 @@ public:
+@@ -163,6 +170,7 @@ private:
+   std::atomic_uint64_t ready_for_encode = 1; // we start from 1, so 0 is always coherent
+   std::atomic_uint64_t ready_for_commit = 1;
+   std::atomic_uint64_t chunk_ongoing = 0;
++  std::atomic_uint64_t commit_wanted = 0; // 有人等着交出去的最后一批
+   CpuFence cpu_coherent;
+   CpuFence frame_latency_fence_;
+   std::atomic_bool stopped;
+@@ -201,6 +209,8 @@ public:
    FrameStatisticsContainer statistics;
    ResourceInitializer initializer;
    CounterPool counter_pool;
@@ -912,13 +937,15 @@ index e109af7..306bff2 100644
  
    CommandQueue(WMT::Device device);
  
-@@ -281,6 +290,14 @@ public:
+@@ -281,6 +291,16 @@ public:
      cpu_coherent.wait(seq);
    };
  
 +  /// 等到这一批真的交给了显卡，不等它做完
 +  void
 +  WaitCommitted(uint64_t seq) {
++    for (auto now = commit_wanted.load(); now < seq && !commit_wanted.compare_exchange_weak(now, seq);)
++      ;
 +    for (auto next = ready_for_commit.load(std::memory_order_acquire); next <= seq;
 +         next = ready_for_commit.load(std::memory_order_acquire))
 +      ready_for_commit.wait(next, std::memory_order_acquire);
@@ -1568,10 +1595,10 @@ index 0000000..9b4e782
 +} // namespace dxmt::shared
 diff --git a/src/dxmt/dxmt_shared_order.cpp b/src/dxmt/dxmt_shared_order.cpp
 new file mode 100644
-index 0000000..0f42d24
+index 0000000..8fdf848
 --- /dev/null
 +++ b/src/dxmt/dxmt_shared_order.cpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,181 @@
 +/*
 + * Copyright 2026 Keainie contributors
 + *
@@ -1603,6 +1630,16 @@ index 0000000..0f42d24
 +  dxmt::mutex mutex;
 +  std::unordered_map<uint64_t, std::weak_ptr<SharedOrder>> orders;
 +  std::vector<std::weak_ptr<QueueProgress>> queues;
++  /// 一定会来、还没来的值，一个事件一个
++  std::vector<EventValue> promises;
++
++  bool
++  sure(EventValue &wanted) {
++    auto promised = [&](auto &promise) {
++      return promise.event.handle == wanted.event.handle && promise.value >= wanted.value;
++    };
++    return wanted.event.signaledValue() >= wanted.value || std::any_of(promises.begin(), promises.end(), promised);
++  }
 +};
 +
 +Everyone &
@@ -1614,24 +1651,56 @@ index 0000000..0f42d24
 +} // namespace
 +
 +void
-+QueueProgress::waits(WMT::SharedEvent fence, uint64_t value) {
-+  if (fence.signaledValue() >= value)
-+    return;
-+  std::lock_guard<dxmt::mutex> lock(mutex_);
-+  fences_.push_back({fence, value, committed.load()});
++QueueProgress::waits(WMT::SharedEvent event, uint64_t value, bool open) {
++  auto &all = everyone();
++  std::lock_guard<dxmt::mutex> lock(all.mutex);
++  certain();
++  if (EventValue wanted{event, value}; !all.sure(wanted))
++    fences_.push_back({wanted, committed.load(), open});
++}
++
++bool
++QueueProgress::stuck(uint64_t batch, EventValue &on) {
++  std::lock_guard<dxmt::mutex> lock(everyone().mutex);
++  certain();
++  for (auto &fence : fences_)
++    if (fence.open && fence.before < batch) {
++      on = fence;
++      return true;
++    }
++  return false;
++}
++
++void
++QueueProgress::signals(WMT::SharedEvent event, uint64_t value) {
++  auto &all = everyone();
++  std::lock_guard<dxmt::mutex> lock(all.mutex);
++  bool sure = certain() == committed.load();
++  std::erase_if(all.promises, [&](auto &promise) {
++    return (sure && promise.event.handle == event.handle) || promise.event.signaledValue() >= promise.value;
++  });
++  if (sure)
++    all.promises.push_back({event, value});
 +}
 +
 +uint64_t
 +QueueProgress::certain() {
-+  std::lock_guard<dxmt::mutex> lock(mutex_);
-+  std::erase_if(fences_, [](auto &fence) { return fence.event.signaledValue() >= fence.value; });
++  std::erase_if(fences_, [&](auto &fence) { return everyone().sure(fence); });
 +  return fences_.empty() ? committed.load() : fences_.front().before;
 +}
 +
 +void
-+QueueProgress::waitEncoded(uint64_t value) {
++QueueProgress::waitClose(uint64_t value) {
 +  for (auto now = encoded.load(std::memory_order_acquire); now < value; now = encoded.load(std::memory_order_acquire))
 +    encoded.wait(now, std::memory_order_acquire);
++  // 做一批用不了几秒。这么久一批也没做完的是出了错，不等了
++  for (auto now = event.signaledValue(); now + 1 < value;) {
++    event.waitUntilSignaledValue(value - 1, 5000);
++    if (auto then = event.signaledValue(); then == now)
++      return;
++    else
++      now = then;
++  }
 +}
 +
 +void
@@ -1713,10 +1782,10 @@ index 0000000..0f42d24
 +} // namespace dxmt
 diff --git a/src/dxmt/dxmt_shared_order.hpp b/src/dxmt/dxmt_shared_order.hpp
 new file mode 100644
-index 0000000..8c99cab
+index 0000000..2356709
 --- /dev/null
 +++ b/src/dxmt/dxmt_shared_order.hpp
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright 2026 Keainie contributors
 + *
@@ -1753,6 +1822,12 @@ index 0000000..8c99cab
 + */
 +namespace dxmt {
 +
++/// 一个事件（`ID3D11Fence` 的、键控互斥的）到了这个值
++struct EventValue {
++  WMT::Reference<WMT::SharedEvent> event;
++  uint64_t value;
++};
++
 +/// 一个设备的命令交到哪了
 +class QueueProgress {
 +public:
@@ -1763,19 +1838,22 @@ index 0000000..8c99cab
 +  std::atomic_uint64_t encoded = 0;
 +  std::atomic_bool shares = false;
 +
-+  /// 后面的都要等到这个栅栏（ID3D11DeviceContext4::Wait）。它可以先等、后放，放它的说不定正是要等我们的那个设备
-+  void waits(WMT::SharedEvent fence, uint64_t value);
-+  /// 最后一批一定做得完的
++  /// 后面的都要等到这个值。它可以先等、后放，放它的说不定正是要等我们的那个设备。`open`：放它的那一批可能还没交
++  void waits(WMT::SharedEvent event, uint64_t value, bool open);
++  /// 刚交的那一批做完会放这个值。它前面没有说不准的，等这个值的就也说得准
++  void signals(WMT::SharedEvent event, uint64_t value);
++  /// 最后一批一定做得完的。拿着 `Everyone::mutex` 叫
 +  uint64_t certain();
-+  void waitEncoded(uint64_t value);
++  /// 这一批要等、放它的还没交的
++  bool stuck(uint64_t batch, EventValue &on);
++  /// 等到这一批交给了显卡、前面的也都做完
++  void waitClose(uint64_t value);
 +
 +private:
-+  struct Fence {
-+    WMT::Reference<WMT::SharedEvent> event;
-+    uint64_t value;
++  struct Fence : EventValue {
 +    uint64_t before;
++    bool open;
 +  };
-+  dxmt::mutex mutex_;
 +  std::vector<Fence> fences_;
 +};
 +

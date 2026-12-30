@@ -2,9 +2,13 @@
 // 两个设备共用一张不带互斥的贴图，画的一头画完只叫 Flush（文档「ID3D11Device::OpenSharedResource」：改的一方要叫它），
 // 读的一头拿来当纹理画。Qt WebEngine 把画好的页面交给 Qt Quick 就是这么走的（native_skia_output_device_direct3d11.cpp）：
 // 每一张都重新开一回 NT 句柄，两头都不等。静止的画面只交一次，这一次读早了就一直是空的。
-//   不带参数：等做完了再读、隔一会儿再读、画的设备 Flush 完就放掉、栅栏先等后放，读错几回一种一行；
-//   flush：不等，马上读；读的一头还没画完，画的一头就盖上新的。真 Windows 2025 的软件画图排不住，30 回里错 0 到 30 回，每次跑都不一样。
+//   不带参数：等做完了再读、隔一会儿再读、画的设备 Flush 完就放掉、栅栏先等后放、三个设备经栅栏和互斥连成一圈、
+//   三条线程同时交，读错几回一种一行；
+//   flush：不等，马上读；读的一头还没画完，画的一头就盖上新的；画以前等过一个已经交出去的栅栏。
+//   真 Windows 2025 的软件画图排不住，30 回里错 0 到 30 回，每次跑都不一样。
 //   答案 flush.expected.txt 不是真 Windows 的，是我们自己要做到的：有显卡的机器上那些软件不等也画得对。
+//   long：画的一头排着六秒多的活，读的一头马上读。读到新旧不管，和它同一批的别的画、以后的画都不许丢。
+//     再一行：等一个七秒以后才放的栅栏，等着它的画、以后的画也都不许丢。
 #include <windows.h>
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
@@ -17,7 +21,7 @@
 #pragma comment(lib, "d3dcompiler.lib")
 typedef ID3D11Texture2D Tex;
 struct Side { ID3D11Device *d; ID3D11Device1 *d1; ID3D11DeviceContext *c; ID3D11VertexShader *vs; ID3D11PixelShader *heavy, *copy; ID3D11Buffer *cb; ID3D11Query *q; Tex *mid, *g; ID3D11RenderTargetView *mv; } a, b;
-static UINT S; static bool slow; enum { LIGHT, HEAVY, FRESH };
+static UINT S; static bool slow; static int loops = 400; enum { LIGHT, HEAVY, FRESH };
 static const char *source =
     "cbuffer C : register(b0) { float4 k; int4 n; }\n"
     "Texture2D<float4> T : register(t0);\n"
@@ -44,7 +48,7 @@ static HRESULT open(HANDLE s, bool nt, Tex **o) { return nt ? b.d1->OpenSharedRe
 static HANDLE handle(Tex *t, bool nt) { IDXGIResource1 *r; HANDLE s = 0; t->QueryInterface(__uuidof(IDXGIResource1), (void **)&r); if (nt) r->CreateSharedHandle(0, DXGI_SHARED_RESOURCE_READ, 0, &s); else r->GetSharedHandle(&s); r->Release(); return s; }
 static HRESULT texture(Side *s, bool nt, Tex **t, ID3D11RenderTargetView **v) { D3D11_TEXTURE2D_DESC z = { S, S, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 8 | 32, 0, nt ? 0x802u : 2u }; HRESULT h = s->d->CreateTexture2D(&z, 0, t); return h ? h : s->d->CreateRenderTargetView(*t, 0, v); }
 static void draw(Side *s, ID3D11RenderTargetView *v, UINT i, int load) {
-    struct { float k[4]; int n[4]; } c = { { (i & 255) / 255.f, 0, 1, 1 }, { load == HEAVY ? slow ? 20 : 400 : 0 } }; s->c->UpdateSubresource(s->cb, 0, 0, &c, 0, 0); s->c->OMSetRenderTargets(1, &v, 0);
+    struct { float k[4]; int n[4]; } c = { { (i & 255) / 255.f, 0, 1, 1 }, { load == HEAVY ? slow ? 20 : loops : 0 } }; s->c->UpdateSubresource(s->cb, 0, 0, &c, 0, 0); s->c->OMSetRenderTargets(1, &v, 0);
     if (load == FRESH) { ID3DBlob *o = compiled("fresh", "ps_5_0"); ID3D11PixelShader *p; s->d->CreatePixelShader(o->GetBufferPointer(), o->GetBufferSize(), 0, &p); s->c->PSSetShader(p, 0, 0); p->Release(); o->Release(); } else s->c->PSSetShader(s->heavy, 0, 0);
     s->c->Draw(3, 0);
 }
@@ -69,8 +73,48 @@ static void fence() { // 读的一头先排上等待和画，画的一头后画�
     for (UINT i = 1; !h && i <= 30; i++) { cb->Wait(g, i); sample(o); b.c->Flush(); draw(&a, v, i, i % 3); ca->Signal(f, i); a.c->Flush(); wrong += !right(i); }
     printf("fence waited first: %08lx %d wrong\n", (unsigned long)h, wrong);
 }
-int main(int argc, char **) {
+static ID3D11Fence *fences(Side *from, Side *to, ID3D11Fence **theirs, ID3D11DeviceContext4 **cf, ID3D11DeviceContext4 **ct) {
+    ID3D11Device5 *d; ID3D11Fence *f = 0; HANDLE s = 0; from->d->QueryInterface(__uuidof(ID3D11Device5), (void **)&d); d->CreateFence(0, D3D11_FENCE_FLAG_SHARED, __uuidof(ID3D11Fence), (void **)&f); f->CreateSharedHandle(0, GENERIC_ALL, 0, &s); to->d->QueryInterface(__uuidof(ID3D11Device5), (void **)&d); d->OpenSharedFence(s, __uuidof(ID3D11Fence), (void **)theirs);
+    from->c->QueryInterface(__uuidof(ID3D11DeviceContext4), (void **)cf); to->c->QueryInterface(__uuidof(ID3D11DeviceContext4), (void **)ct); return f;
+}
+static void sent() { // 画以前等一个已经交出去、还没做完的栅栏：一定等得到，后面画的照样要排
+    ID3D11Fence *g; ID3D11DeviceContext4 *cb, *ca; ID3D11Fence *f = fences(&b, &a, &g, &cb, &ca); Tex *t = 0, *o = 0; ID3D11RenderTargetView *v = 0; HRESULT h = texture(&a, true, &t, &v); if (!h) h = open(handle(t, true), true, &o); int wrong = 0;
+    for (UINT i = 1; !h && i <= 30; i++) { draw(&b, b.mv, 200, HEAVY); cb->Signal(f, i); ca->Wait(g, i); draw(&a, v, i, i % 3); a.c->Flush(); sample(o); wrong += !right(i); }
+    printf("fence already sent, at once: %08lx %d wrong\n", (unsigned long)h, wrong);
+}
+static void circle() { // c 等着栅栏才放互斥，a 拿到互斥才画，b 先读 a 画的、再放那个栅栏：b 要是等 a，就谁也走不了
+    Side c = {}; HRESULT h = make(&c); ID3D11Fence *g; ID3D11DeviceContext4 *cb, *cc; ID3D11Fence *f = fences(&b, &c, &g, &cb, &cc); Tex *t = 0, *o = 0, *k = 0, *l = 0; ID3D11RenderTargetView *v = 0, *w = 0; IDXGIKeyedMutex *mc, *ma; h |= texture(&a, true, &t, &v); h |= open(handle(t, true), true, &o); int wrong = 0;
+    D3D11_TEXTURE2D_DESC z = { S, S, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 8 | 32, 0, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX }; h |= c.d->CreateTexture2D(&z, 0, &k); h |= c.d->CreateRenderTargetView(k, 0, &w); h |= a.d->OpenSharedResource(handle(k, false), __uuidof(Tex), (void **)&l); if (!h) { k->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&mc); l->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&ma); }
+    for (UINT i = 1; !h && i <= 3; i++) { mc->AcquireSync(0, INFINITE); cc->Wait(g, i); draw(&c, w, i, LIGHT); mc->ReleaseSync(1); ma->AcquireSync(1, INFINITE); a.c->CopyResource(t, l); ma->ReleaseSync(0); a.c->Flush(); sample(o); b.c->Flush(); cb->Signal(f, i); finish(&a); sample(o); wrong += !right(i); }
+    printf("three in a circle: %08lx %d wrong\n", (unsigned long)h, wrong);
+}
+struct Duel { Side *s; Tex *mine, *next; };
+static const UINT rounds = 2000;
+static DWORD WINAPI duel(void *x) { // sample 只会用 b 的，这里各用各的
+    Duel *q = (Duel *)x; Side *s = q->s; ID3D11RenderTargetView *v, *none = 0; ID3D11ShaderResourceView *w, *off = 0; s->d->CreateRenderTargetView(q->mine, 0, &v); s->d->CreateShaderResourceView(q->next, 0, &w);
+    for (UINT i = 1; i <= rounds; i++) { s->c->PSSetShaderResources(0, 1, &off); draw(s, v, i, LIGHT); s->c->Flush(); s->c->OMSetRenderTargets(1, &s->mv, 0); s->c->PSSetShaderResources(0, 1, &w); s->c->PSSetShader(s->copy, 0, 0); s->c->Draw(3, 0); s->c->Flush(); }
+    s->c->OMSetRenderTargets(1, &none, 0); s->c->PSSetShaderResources(0, 1, &off); finish(s); return 0;
+}
+static void threads() { // 三个设备三条线程，各画各的、读下一个的，几乎同时交：谁等谁要是能转成一圈，就全都停住
+    Side c = {}; HRESULT h = make(&c); Side *s[3] = { &a, &b, &c }; Duel d[3] = {}; HANDLE t[3]; int wrong = 0; ID3D11RenderTargetView *v; for (int i = 0; i < 3; i++) { d[i].s = s[i]; h |= texture(s[i], false, &d[i].mine, &v); }
+    for (int i = 0; i < 3; i++) h |= s[i]->d->OpenSharedResource(handle(d[(i + 1) % 3].mine, false), __uuidof(Tex), (void **)&d[i].next);
+    for (int i = 0; !h && i < 3; i++) t[i] = CreateThread(0, 0, duel, &d[i], 0, 0); DWORD r = h ? 0 : WaitForMultipleObjects(3, t, TRUE, 30000); if (r) { printf("three at once: stuck\n"); ExitProcess(7); }
+    sample(d[1].next); wrong += !right(rounds); printf("three at once: %08lx %d wrong\n", (unsigned long)h, wrong);
+}
+static void backlog() { // 显卡上的等待太久会被当成坏了，整批不画，两回以后这个设备交的都不画
+    Tex *t = 0, *o = 0; ID3D11RenderTargetView *v = 0, *own = 0; HRESULT h = texture(&a, true, &t, &v); if (!h) h = open(handle(t, true), true, &o); Tex *mine = 0; D3D11_TEXTURE2D_DESC z; b.mid->GetDesc(&z); b.d->CreateTexture2D(&z, 0, &mine); b.d->CreateRenderTargetView(mine, 0, &own); LARGE_INTEGER p, q, r; QueryPerformanceFrequency(&r);
+    for (int i = 0; i < 2 && !slow; i++) { loops = 4000; draw(&a, a.mv, 9, HEAVY); QueryPerformanceCounter(&p); finish(&a); QueryPerformanceCounter(&q); double most = 4000 * 0.23 * r.QuadPart / (q.QuadPart - p.QuadPart + 1); loops = most < 60000 ? (int)most : 60000; } // 一批约 0.23 秒，29 批
+    for (int n = 0; n < 29; n++) { draw(&a, a.mv, 9, HEAVY); a.c->Flush(); }
+    draw(&a, v, 1, LIGHT); a.c->Flush(); sample(o); draw(&b, own, 50, LIGHT); b.c->Flush(); finish(&a); b.c->CopyResource(b.mid, mine); bool kept = right(50); sample(o); bool fresh = right(1);
+    printf("long queue: %08lx, own drawing %s, then %s\n", (unsigned long)h, kept ? "kept" : "lost", fresh ? "right" : "wrong");
+}
+static void late() {
+    ID3D11Fence *g; ID3D11DeviceContext4 *ca, *cb; ID3D11Fence *f = fences(&a, &b, &g, &ca, &cb); cb->Wait(g, 1); draw(&b, b.mv, 60, LIGHT); b.c->Flush(); Sleep(7000); ca->Signal(f, 1); a.c->Flush(); bool kept = right(60); draw(&b, b.mv, 70, LIGHT);
+    printf("late fence: drawing %s, then %s\n", kept ? "kept" : "lost", right(70) ? "right" : "wrong");
+}
+int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IONBF, 0); HRESULT h = make(&a); if (!h) h = make(&b); if (h) { printf("no device %08lx\n", (unsigned long)h); return 1; }
+    if (argc > 1 && !strcmp(argv[1], "long")) { backlog(); late(); return 0; }
     bool now = argc > 1; const char *between[2][2] = { { "waited", "later" }, { "at once", "painted over" } }; const char *loads[] = { "light", "heavy", "fresh shader" };
     for (int nt = 0; nt < 2; nt++) for (int each = 0; each < 2; each++) for (int way = 0; way < 2; way++) for (int l = !now && way ? FRESH : LIGHT; l <= FRESH; l++) {
         Tex *t = 0, *o = 0; ID3D11RenderTargetView *v = 0; HRESULT bad = texture(&a, nt, &t, &v); HANDLE s = handle(t, nt); if (!each) bad |= open(s, nt, &o); int wrong = 0; bool over = now && way;
@@ -84,6 +128,6 @@ int main(int argc, char **) {
         printf("%s, %s, %s, %s: %08lx %d wrong\n", nt ? "nt handle" : "old handle", each ? "opened each time" : "kept open", loads[l], between[now][way], (unsigned long)bad, wrong);
         if (nt) CloseHandle(s); if (o) o->Release(); a.c->OMSetRenderTargets(0, 0, 0); v->Release(); t->Release();
     }
-    if (!now) { leave(); fence(); }
+    if (now) sent(); else { leave(); fence(); circle(); threads(); }
     return 0;
 }

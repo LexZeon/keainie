@@ -607,7 +607,7 @@ mod tests {
         assert!(rates.iter().all(|&r| (1..1000).contains(&r)), "{rates:?}");
     }
 
-    /// 不设 `KEAINIE_BASE_SHOW_ON`（测试都不设）时什么都不挪：Windows 的 (0, 0) 就是主屏左上角（ADR 0295）
+    /// 答案用一秒，显示器变了马上重问
     #[test]
     fn refresh_rates_are_remembered_until_the_displays_change() {
         let odd = vec![59; monitors().len()];
@@ -618,6 +618,7 @@ mod tests {
         }
     }
 
+    /// 不设 `KEAINIE_BASE_SHOW_ON`（测试都不设）时什么都不挪：Windows 的 (0, 0) 就是主屏左上角（ADR 0295）
     #[test]
     fn nothing_moves_without_show_on() {
         assert!(!show_on());

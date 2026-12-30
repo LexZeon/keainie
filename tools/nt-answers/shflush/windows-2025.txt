@@ -17,3 +17,5 @@ nt handle, opened each time, fresh shader, later: 00000000 0 wrong
 old handle, painter gone after flush, later: 00000000 0 wrong
 nt handle, painter gone after flush, later: 00000000 0 wrong
 fence waited first: 00000000 0 wrong
+three in a circle: 00000000 0 wrong
+three at once: 00000000 0 wrong

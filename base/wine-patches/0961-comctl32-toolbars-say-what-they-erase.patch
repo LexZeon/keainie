@@ -1,0 +1,148 @@
+工具栏擦底时发给程序的 NM_CUSTOMDRAW（CDDS_PREERASE）以前矩形是空的，照着矩形涂底的程序什么也没涂，
+第 6 版控件里露出一片黑：TuxGuitar、Eclipse 这类用 SWT 写界面的软件，图标全看不清。
+
+照真 Windows Server 2025 的答案（tools/nt-answers/theme/toolerase.c，两版控件、两种位数各 385 行，一样）：
+第 6 版里透明的和开了 TBSTYLE_EX_DOUBLEBUFFER 的都等到画的时候才擦底，矩形是要重画的那块，WM_ERASEBKGND 里什么也不做；
+双缓冲的走主题那条路问父窗口要底，先 WM_ERASEBKGND 再 WM_PRINTCLIENT。第 5 版 CDDS_PREPAINT 报的总是整块。
+WM_PRINTCLIENT 画的、报的都是整块。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -78,6 +78,7 @@
+ #include "winuser.h"
+ #include "winnls.h"
+ #include "commctrl.h"
++#include "uxtheme.h"
+ #include "comctl32.h"
+ #include "wine/debug.h"
+ 
+@@ -233,7 +234,7 @@
+ #define GETHOTIMAGELIST(infoPtr, id) TOOLBAR_GetImageList(infoPtr->himlHot, infoPtr->cimlHot, id)
+ #define GETDISIMAGELIST(infoPtr, id) TOOLBAR_GetImageList(infoPtr->himlDis, infoPtr->cimlDis, id)
+ 
+-static LRESULT TOOLBAR_DoEraseBackground(TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam);
++static LRESULT TOOLBAR_DoEraseBackground(TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam, const RECT *rect);
+ static BOOL TOOLBAR_GetButtonInfo(const TOOLBAR_INFO *infoPtr, NMTOOLBARW *nmtb);
+ static BOOL TOOLBAR_IsButtonRemovable(const TOOLBAR_INFO *infoPtr, int iItem, const CUSTOMBUTTON *btnInfo);
+ static HIMAGELIST TOOLBAR_GetImageList(const PIMLENTRY *pies, INT cies, INT id);
+@@ -1174,6 +1175,14 @@
+ 
+ }
+ 
++
++#if __WINE_COMCTL32_VERSION == 6
++/* 第 6 版里透明的和开了双缓冲的都等到画的时候才擦底，WM_ERASEBKGND 里什么也不做 */
++static inline BOOL TOOLBAR_ErasesWhenPainting(const TOOLBAR_INFO *infoPtr)
++{
++    return (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) || (infoPtr->dwExStyle & TBSTYLE_EX_DOUBLEBUFFER);
++}
++#endif
+ 
+ static void
+ TOOLBAR_Refresh (TOOLBAR_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps)
+@@ -1192,8 +1201,8 @@
+     /* Comctl32 v6 erases the background when TBSTYLE_TRANSPARENT is present when handling WM_PAINT,
+      * not when handling WM_ERASEBKGND */
+ #if __WINE_COMCTL32_VERSION == 6
+-    if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
+-        TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0);
++    if (TOOLBAR_ErasesWhenPainting(infoPtr))
++        TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0, &ps->rcPaint);
+ #endif
+ 
+     /* if imagelist belongs to the app, it can be changed
+@@ -1214,12 +1223,15 @@
+     ZeroMemory (&tbcd, sizeof(NMTBCUSTOMDRAW));
+     tbcd.nmcd.dwDrawStage = CDDS_PREPAINT;
+     tbcd.nmcd.hdc = hdc;
++    GetClientRect(infoPtr->hwndSelf, &rcClient);
++#if __WINE_COMCTL32_VERSION == 6
+     tbcd.nmcd.rc = ps->rcPaint;
++#else
++    tbcd.nmcd.rc = rcClient;  /* 第 5 版不管重画多大，说的都是整块（theme/toolerase.c） */
++#endif
+     ntfret = TOOLBAR_SendNotify(&tbcd.nmcd.hdr, infoPtr, NM_CUSTOMDRAW);
+     dwBaseCustDraw = ntfret & 0xffff;
+ 
+-    GetClientRect(infoPtr->hwndSelf, &rcClient);
+-
+     /* redraw necessary buttons */
+     btnPtr = infoPtr->buttons;
+     for (i = 0; i < infoPtr->nNumButtons; i++, btnPtr++)
+@@ -5400,7 +5412,7 @@
+ 
+ 
+ static LRESULT
+-TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
++TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam, const RECT *rect)
+ {
+     NMTBCUSTOMDRAW tbcd;
+     INT ret = FALSE;
+@@ -5415,6 +5427,8 @@
+ 	ZeroMemory (&tbcd, sizeof(NMTBCUSTOMDRAW));
+ 	tbcd.nmcd.dwDrawStage = CDDS_PREERASE;
+ 	tbcd.nmcd.hdc = (HDC)wParam;
++	/* 画的时候才擦的，告诉程序是哪一块；WM_ERASEBKGND 里擦的是空的（theme/toolerase.c） */
++	if (rect) tbcd.nmcd.rc = *rect;
+ 	ntfret = TOOLBAR_SendNotify (&tbcd.nmcd.hdr, infoPtr, NM_CUSTOMDRAW);
+ 	dwEraseCustDraw = ntfret & 0xffff;
+ 
+@@ -5434,6 +5448,12 @@
+     /* If the toolbar is "transparent" then pass the WM_ERASEBKGND up
+      * to my parent for processing.
+      */
++#if __WINE_COMCTL32_VERSION == 6
++    /* 双缓冲的走主题那条路问父窗口要底：先 WM_ERASEBKGND 再 WM_PRINTCLIENT */
++    if (rect && (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) && (infoPtr->dwExStyle & TBSTYLE_EX_DOUBLEBUFFER))
++        ret = SUCCEEDED(DrawThemeParentBackground(infoPtr->hwndSelf, (HDC)wParam, (RECT *)rect));
++    else
++#endif
+     if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) {
+ 	POINT pt, ptorig;
+ 	HDC hdc = (HDC)wParam;
+@@ -5454,6 +5474,7 @@
+ 	ZeroMemory (&tbcd, sizeof(NMTBCUSTOMDRAW));
+ 	tbcd.nmcd.dwDrawStage = CDDS_POSTERASE;
+ 	tbcd.nmcd.hdc = (HDC)wParam;
++	if (rect) tbcd.nmcd.rc = *rect;
+ 	ntfret = TOOLBAR_SendNotify (&tbcd.nmcd.hdr, infoPtr, NM_CUSTOMDRAW);
+ 	dwEraseCustDraw = ntfret & 0xffff;
+ 	switch (dwEraseCustDraw)
+@@ -5476,11 +5497,11 @@
+     /* In comctl32 v6, erasing the background when TBSTYLE_TRANSPARENT is present is done in the
+      * WM_PAINT handler, not WM_ERASEBKGND */
+ #if __WINE_COMCTL32_VERSION == 6
+-    if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
++    if (TOOLBAR_ErasesWhenPainting(infoPtr))
+         return TRUE;
+ #endif
+ 
+-    return TOOLBAR_DoEraseBackground(infoPtr, wParam, lParam);
++    return TOOLBAR_DoEraseBackground(infoPtr, wParam, lParam, NULL);
+ }
+ 
+ static inline LRESULT
+@@ -6461,17 +6482,17 @@
+     HDC hdc;
+     PAINTSTRUCT ps;
+ 
+-    /* fill ps.rcPaint with a default rect */
+-    ps.rcPaint = infoPtr->rcBound;
++    /* WM_PRINTCLIENT 画的是整块 */
++    GetClientRect(infoPtr->hwndSelf, &ps.rcPaint);
+ 
+     hdc = wParam==0 ? BeginPaint(infoPtr->hwndSelf, &ps) : (HDC)wParam;
+ 
+     TRACE("psrect=(%s)\n", wine_dbgstr_rect(&ps.rcPaint));
+ 
+ #if __WINE_COMCTL32_VERSION == 6
+-    /* 透明的先画进一张黑图再贴上去：父窗口答了擦底却没画，真 Windows 露出来的是黑的，
++    /* 透明的、双缓冲的先画进一张黑图再贴上去：父窗口答了擦底却没画，真 Windows 露出来的是黑的，
+      * 不是屏幕上原先留着的（twenty/theme.c 的 toolbar flat） */
+-    if (!wParam && infoPtr->bDoRedraw && (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) && !IsRectEmpty(&ps.rcPaint))
++    if (!wParam && infoPtr->bDoRedraw && TOOLBAR_ErasesWhenPainting(infoPtr) && !IsRectEmpty(&ps.rcPaint))
+     {
+         const RECT *rect = &ps.rcPaint;
+         INT width = rect->right - rect->left, height = rect->bottom - rect->top;

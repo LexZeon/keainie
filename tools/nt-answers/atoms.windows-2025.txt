@@ -1,0 +1,64 @@
+class Button c018
+class Edit c019
+class Static c01a
+class ListBox c01b
+class ScrollBar c01c
+class ComboBox c01d
+class ComboLBox c01f
+class MDIClient c01e
+class #32770 8002
+class IME found
+class tooltips_class32 found
+class SysListView32 found
+format ObjectLink c002
+format OwnerLink c003
+format Native c004
+format Binary c005
+format FileName c006
+format FileNameW c007
+format NetworkName c008
+format DataObject c009
+format Embedded Object c00a
+format Embed Source c00b
+format Custom Link Source c00c
+format Link Source c00d
+format Object Descriptor c00e
+format Link Source Descriptor c00f
+format OleDraw c010
+format Rich Text Format after the fixed ones
+format HTML Format after the fixed ones
+format keainie atoms after the fixed ones
+c000 - 6
+c001 USER32 0
+c002 ObjectLink 0
+c003 OwnerLink 0
+c004 Native 0
+c005 Binary 0
+c006 FileName 0
+c007 FileNameW 0
+c008 NetworkName 0
+c009 DataObject 0
+c00a Embedded Object 0
+c00b Embed Source 0
+c00c Custom Link Source 0
+c00d Link Source 0
+c00e Object Descriptor 0
+c00f Link Source Descriptor 0
+c010 OleDraw 0
+c011 PBrush 0
+c012 MSDraw 0
+c013 Ole Private Data 0
+c014 Screen Picture 0
+c015 OleClipboardPersistOnFlush 0
+c016 MoreOlePrivateData 0
+c017 AdditionalFGBoostProp 0
+c018 Button 0
+c019 Edit 0
+c01a Static 0
+c01b ListBox 0
+c01c ScrollBar 0
+c01d ComboBox 0
+c01e MDIClient 0
+c01f ComboLBox 0
+own class is the format of that name 1
+end

@@ -789,7 +789,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             trail: std::sync::Mutex::default(),
             default_layout: std::sync::atomic::AtomicU32::new(0),
             atoms: base_nt::atom::Atoms::new(),
-            user_atoms: base_nt::atom::Atoms::new(),
+            user_atoms: base_nt::atom::Atoms::user(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::counted(user_objects.clone()),
             tray: tray::Tray::default(),
