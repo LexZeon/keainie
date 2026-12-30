@@ -35,6 +35,23 @@ pub fn raise(context: Box<Context>, record: Box<Record>) {
     WANTED.set(Some(context));
 }
 
+thread_local! {
+    /// [`RAISED`] 是第二次机会：程序自己没处理，只给调试器看
+    static LAST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 同 [`raise`]，不再交给程序：给调试器看第二回（`NtRaiseException` 的第二次机会），它也不管就结束进程
+pub fn raise_last(context: Box<Context>, record: Box<Record>) {
+    LAST.set(true);
+    raise(context, record);
+}
+
+/// 刚拿走的异常是不是第二次机会
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn take_last() -> bool {
+    LAST.take()
+}
+
 /// 拿走要交的异常；没有就是 None。[`take`] 答了有才用问
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn take_raised() -> Option<Box<Record>> {

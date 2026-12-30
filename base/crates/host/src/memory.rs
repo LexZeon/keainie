@@ -319,6 +319,11 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
 /// 断点的陷阱号（Intel 手册卷 3「Exception and Interrupt Reference」）
 #[cfg(target_arch = "x86_64")]
 const BREAKPOINT: u16 = 3;
+/// 单步、硬件断点的陷阱号，和 EFLAGS 里单步那一位（同上，「Debug Exceptions」）
+#[cfg(target_arch = "x86_64")]
+const DEBUG: u16 = 1;
+#[cfg(target_arch = "x86_64")]
+pub(crate) const TRAP_FLAG: u64 = 0x100;
 
 /// 出错和挂起线程的信号（SIGUSR2，[`crate::suspend`]）可能同时到。Mac 先给一个摆好现场，再给另一个摆，后摆的先跑，它看到的现场是
 /// 前一个的入口（[`crate::suspend::is_entry`]），不是程序。出错的在前时，挂起的先挡着（`sa_mask`）；挂起的在前时，出错的这一回
@@ -389,7 +394,7 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
                 Help::Overflow => base_nt::Status::STACK_OVERFLOW,
                 _ => base_nt::Status::ACCESS_VIOLATION,
             };
-            if crate::thread::deliver_exception(machine, shift, code, &[kind, address]) {
+            if crate::thread::deliver_exception(machine, shift, code, &[kind, address], 0) {
                 // 访问违例多半是程序的毛病，查崩溃时要知道最早错在哪（ADR 0162）；有的程序靠它干活，所以只在详细模式里说
                 if help != Help::Guard && crate::verbose_if_known() {
                     say_where(pc, address, write, "交给程序");
@@ -466,6 +471,16 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
             }
             (Status::BREAKPOINT, &[0], 1)
         }
+        // 走了一步：单步标志一回只管一步，处理的人要接着走得再设（twenty/dbg.c 每一步都重设）
+        (libc::SIGTRAP, DEBUG) => {
+            machine.__ss.__rflags &= !TRAP_FLAG;
+            crate::debug::stepped();
+            if crate::suspend::is_ours(rip) {
+                // 单步走进了底座的系统调用：不在这里停，走过去
+                return Some(true);
+            }
+            (Status::SINGLE_STEP, &[], 0)
+        }
         (libc::SIGSEGV, GENERAL_PROTECTION) if machine.__es.__err == 0 && privileged() => {
             (Status::PRIVILEGED_INSTRUCTION, &[], 0)
         }
@@ -487,7 +502,7 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
         _ => return None,
     };
     machine.__ss.__rip = rip - back;
-    if crate::thread::deliver_exception(machine, shift, code, information) {
+    if crate::thread::deliver_exception(machine, shift, code, information, back) {
         return Some(true);
     }
     machine.__ss.__rip = rip;

@@ -1,0 +1,114 @@
+own 1 view 1
+own image 01: write 0 error 998 got 7 now 1 there 0
+own image 02: write 0 error 998 got 7 now 2 there 0
+own image 04: write 1 error 0 got 1 now 4 there 1
+own image 08: write 1 error 0 got 1 now 4 there 1
+own image 10: write 1 error 0 got 1 now 10 there 1
+own image 20: write 1 error 0 got 1 now 20 there 1
+own image 40: write 1 error 0 got 1 now 40 there 1
+own image 80: write 1 error 0 got 1 now 40 there 1
+own private 01: write 0 error 998 got 7 now 1 there 0
+own private 02: write 0 error 998 got 7 now 2 there 0
+own private 04: write 1 error 0 got 1 now 4 there 1
+own private 08: protect error 87
+own private 10: write 1 error 0 got 1 now 10 there 1
+own private 20: write 1 error 0 got 1 now 20 there 1
+own private 40: write 1 error 0 got 1 now 40 there 1
+own private 80: protect error 87
+own view 01: write 0 error 998 got 7 now 1 there 0
+own view 02: write 0 error 998 got 7 now 2 there 0
+own view 04: write 1 error 0 got 1 now 4 there 1
+own view 08: write 1 error 0 got 1 now 4 there 1
+own view 10: write 0 error 998 got 7 now 10 there 0
+own view 20: write 0 error 998 got 7 now 20 there 0
+own view 40: write 1 error 0 got 1 now 40 there 1
+own view 80: write 1 error 0 got 1 now 40 there 1
+image 40000001: 0 error 87 now 0
+image 40000002: 0 error 87 now 0
+image 40000004: 0 error 87 now 0
+image 40000008: 0 error 87 now 0
+image 40000010: 1 error 0 now 10
+image 40000020: 1 error 0 now 20
+image 40000040: 1 error 0 now 40
+image 40000080: 1 error 0 now 40
+image 20000001: 1 error 0 now 1
+image 20000002: 1 error 0 now 2
+image 20000004: 1 error 0 now 4
+image 20000008: 1 error 0 now 4
+image 20000010: 1 error 0 now 10
+image 20000020: 1 error 0 now 20
+image 20000040: 1 error 0 now 40
+image 20000080: 1 error 0 now 40
+image 60000001: 0 error 87 now 0
+image 60000002: 0 error 87 now 0
+image 60000004: 0 error 87 now 0
+image 60000008: 0 error 87 now 0
+image 60000010: 1 error 0 now 10
+image 60000020: 1 error 0 now 20
+image 60000040: 1 error 0 now 40
+image 60000080: 1 error 0 now 40
+private 40000001: 0 error 87 now 0
+private 40000002: 0 error 87 now 0
+private 40000004: 0 error 87 now 0
+private 40000008: 0 error 87 now 0
+private 40000010: 1 error 0 now 10
+private 40000020: 1 error 0 now 20
+private 40000040: 1 error 0 now 40
+private 40000080: 0 error 87 now 0
+private 20000001: 1 error 0 now 1
+private 20000002: 1 error 0 now 2
+private 20000004: 1 error 0 now 4
+private 20000008: 0 error 87 now 0
+private 20000010: 1 error 0 now 10
+private 20000020: 1 error 0 now 20
+private 20000040: 1 error 0 now 40
+private 20000080: 0 error 87 now 0
+private 60000001: 0 error 87 now 0
+private 60000002: 0 error 87 now 0
+private 60000004: 0 error 87 now 0
+private 60000008: 0 error 87 now 0
+private 60000010: 1 error 0 now 10
+private 60000020: 1 error 0 now 20
+private 60000040: 1 error 0 now 40
+private 60000080: 0 error 87 now 0
+view 40000001: 0 error 87 now 0
+view 40000002: 0 error 87 now 0
+view 40000004: 0 error 87 now 0
+view 40000008: 0 error 87 now 0
+view 40000010: 1 error 0 now 10
+view 40000020: 1 error 0 now 20
+view 40000040: 1 error 0 now 40
+view 40000080: 1 error 0 now 40
+view 20000001: 1 error 0 now 1
+view 20000002: 1 error 0 now 2
+view 20000004: 1 error 0 now 4
+view 20000008: 1 error 0 now 4
+view 20000010: 1 error 0 now 10
+view 20000020: 1 error 0 now 20
+view 20000040: 1 error 0 now 40
+view 20000080: 1 error 0 now 40
+view 60000001: 0 error 87 now 0
+view 60000002: 0 error 87 now 0
+view 60000004: 0 error 87 now 0
+view 60000008: 0 error 87 now 0
+view 60000010: 1 error 0 now 10
+view 60000020: 1 error 0 now 20
+view 60000040: 1 error 0 now 40
+view 60000080: 1 error 0 now 40
+alloc with enclave bit 0 error 87
+other image 01: write 0 error 998 got 7 now 1 there 0
+other image 02: write 0 error 998 got 7 now 2 there 0
+other image 04: write 1 error 0 got 1 now 4 there 1
+other image 08: write 1 error 0 got 1 now 4 there 1
+other image 10: write 1 error 0 got 1 now 10 there 1
+other image 20: write 1 error 0 got 1 now 20 there 1
+other image 40: write 1 error 0 got 1 now 40 there 1
+other image 80: write 1 error 0 got 1 now 40 there 1
+other private 01: write 0 error 998 got 7 now 1 there 0
+other private 02: write 0 error 998 got 7 now 2 there 0
+other private 04: write 1 error 0 got 1 now 4 there 1
+other private 08: protect error 87
+other private 10: write 1 error 0 got 1 now 10 there 1
+other private 20: write 1 error 0 got 1 now 20 there 1
+other private 40: write 1 error 0 got 1 now 40 there 1
+other private 80: protect error 87

@@ -640,12 +640,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 盘符各会话分开、和别的进程一样没有调试器（`/luid_maps`、`/debug_flags`）
                 28 => long(1),
                 29 => long(0),
-                // 没人调试它：答 C0000353，要多大照样写（`/debug_object`）
+                // 没人调试它：答 C0000353，要多大照样写（`/debug_object`）。有人调试的，真 Windows 给那个调试对象的句柄
+                // （twenty/dbg2.c 的 `look`）；它在调试器那边，这里给一个一样种类的
                 30 => {
                     if need_at != 0 && !self.memory.write(need_at, &8u32.to_le_bytes()) {
                         return Err(Status::ACCESS_VIOLATION);
                     }
-                    return Err(Status::PORT_NOT_SET);
+                    if !super::debug::is_debugged() {
+                        return Err(Status::PORT_NOT_SET);
+                    }
+                    let same = Object::Debug(Arc::new(base_nt::debug::Debug::new(false)));
+                    words(&[self.handles.insert(same, base_nt::debug::DEBUG_ALL_ACCESS) as u64])
                 }
                 31 => long(PROCESS.debug_flags()),
                 33 => long(PROCESS.io()),

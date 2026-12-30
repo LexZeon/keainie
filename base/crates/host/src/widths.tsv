@@ -17,11 +17,13 @@ NtAllocateVirtualMemory	888844
 NtAllocateVirtualMemoryEx	8884484
 NtAreMappedFilesTheSame	88
 NtAssignProcessToJobObject	88
+NtAssociateWaitCompletionPacket	88888488
 NtCallbackReturn	844
 NtCancelIoFile	88
 NtCancelIoFileEx	888
 NtCancelSynchronousIoFile	888
 NtCancelTimer	88
+NtCancelWaitCompletionPacket	81
 NtClearEvent	8
 NtClose	8
 NtCloseObjectAuditAlarm	881
@@ -58,6 +60,7 @@ NtCreateTimer	8484
 NtCreateToken	8484888888888
 NtCreateTransaction	8488844488
 NtCreateUserProcess	88448844888
+NtCreateWaitCompletionPacket	848
 NtDebugActiveProcess	88
 NtDebugContinue	884
 NtDelayExecution	18

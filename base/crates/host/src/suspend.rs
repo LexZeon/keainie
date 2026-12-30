@@ -116,7 +116,7 @@ static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// 问底座自己的代码（所在的 dylib，测试里是测试程序）在哪一段：man dladdr，公开头文件 <mach-o/getsect.h> 的 getsegmentdata。
 /// 要整个能执行的段，光要 __text 不够：叫 memcpy 这些先经过 __stubs 里的跳板，抄 gs 那几格时停在跳板上，底座的寄存器就当成程序的
-/// 交出去了（stopping.c 的 `faulting_get`、`faulting_put_back`，栈指针不在自己的栈里）
+/// 交出去了（stopping.c 的 `faulting_get`、`faulting_put_back`、`calling_processor`，栈指针不在自己的栈里）
 #[cfg(target_arch = "x86_64")]
 fn ours() {
     extern "C" {
@@ -202,7 +202,7 @@ fn entry() {
 ///
 /// 还剩一种救不了：信号正打在 int3 跟前时，SIGTRAP 有时从头到尾没来，现场里的指令指针已经在 int3 后面。不用底座、只有两条线程的
 /// Mac 程序（x86_64，经 Rosetta）照样丢，十一万个丢两百来个。那时的现场和「程序处理完断点、停在它后面」一模一样，陷阱号也都是 3；
-/// 看见前一个字节是 CC 就退回去，会把好端端的多报成断点，所以不猜
+/// 看见前一个字节是 CC 就退回去，会把好端端的多报成断点，所以不猜。调试器写进来的断点认得出（[`crate::debug::lost_break`]）
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn broke() {
     BROKE.set(true);
@@ -218,14 +218,36 @@ fn before_break(pc: u64, byte: impl Fn(u64) -> u8) -> u64 {
     }
 }
 
+/// 有人调试的：叫停的信号和断点、单步撞在一起，那两样有时就没了（[`crate::debug::lost_break`]）。丢了的断点退回去再撞一次；
+/// 丢了的单步当场补报，答 true 是报过了，这个信号到此为止（报的时候也停过了）
+#[cfg(target_arch = "x86_64")]
+#[cold]
+fn lost_trap(machine: &mut libc::__darwin_mcontext64, shift: usize) -> bool {
+    let ss = &mut machine.__ss;
+    if !crate::thread::in_windows_code() || is_ours(ss.__rip) {
+        return false;
+    }
+    if crate::debug::lost_break(ss.__rip, ss.__rsp) {
+        ss.__rip -= 1;
+    }
+    crate::debug::lost_step(ss.__rip) && {
+        ss.__rflags &= !crate::memory::TRAP_FLAG;
+        crate::thread::deliver_exception(machine, shift, base_nt::Status::SINGLE_STEP, &[], 0)
+    }
+}
+
 extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *mut c_void) {
     // arm 上的断点停在它自己上，退不退都一样，也不跑 Windows 代码
     #[cfg(target_arch = "x86_64")]
-    if BROKE.replace(false) {
+    {
         // 安全：带 SA_SIGINFO 时，第三个参数就是这条线程的 ucontext_t；刚执行过的那条指令，它的字节读得到
-        unsafe {
-            let rip = &mut (*(*context.cast::<libc::ucontext_t>()).uc_mcontext).__ss.__rip;
-            *rip = before_break(*rip, |at| *(at as *const u8));
+        let scene = unsafe { &*context.cast::<libc::ucontext_t>() };
+        let machine = unsafe { &mut *scene.uc_mcontext };
+        if BROKE.replace(false) {
+            machine.__ss.__rip = before_break(machine.__ss.__rip, |at| unsafe { *(at as *const u8) });
+        }
+        if crate::debug::is_on() && lost_trap(machine, crate::wow::float_shift(scene.uc_mcsize)) {
+            return;
         }
     }
     let me = ME.get();
@@ -384,6 +406,30 @@ mod tests {
         assert!(seen.iter().all(|&pc| pc != 0), "{seen:x?}");
         assert_eq!(seen.iter().filter(|&&pc| is_entry(pc)).count(), 1, "{seen:x?} {:x}", ENTRY.load(Ordering::Relaxed));
         assert!(!is_entry(0) && !is_entry(ENTRY.load(Ordering::Relaxed) + 1));
+    }
+
+    /// 底座叫系统的函数时经过的跳转也是底座的
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_jumps_to_the_system_are_ours() {
+        extern "C" {
+            fn getsectiondata(
+                header: *const c_void,
+                segment: *const libc::c_char,
+                section: *const libc::c_char,
+                size: *mut libc::c_ulong,
+            ) -> *mut u8;
+        }
+        install();
+        let mut size = 0;
+        // 安全：同 ours
+        let stubs = unsafe {
+            let mut found: libc::Dl_info = std::mem::zeroed();
+            assert_ne!(libc::dladdr(ours as *const () as *const c_void, &mut found), 0);
+            getsectiondata(found.dli_fbase, c"__TEXT".as_ptr(), c"__stubs".as_ptr(), &mut size)
+        } as u64;
+        assert!(size > 0 && is_ours(stubs) && is_ours(stubs + size - 1));
+        assert!(is_ours(ours as *const () as u64));
     }
 
     /// 断点让给挂起的信号以后退回哪里（stopping.c 的 `breaking*`）

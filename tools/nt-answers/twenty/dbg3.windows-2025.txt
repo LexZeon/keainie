@@ -1,0 +1,24 @@
+first break 1
+break process 1
+  thread made, not main 1
+  break 80000003 on it 1
+  main suspend 0
+  main context 1 resume 1
+  thread gone 0 on it 1
+ended by us 6
+file name same 1
+file name same 1
+two: made 2 breaks 3 codes 4 49
+suspended: event 0 error 121
+  resume 1
+  exit 4
+hardware: set 1
+  hits 3 writes 1 other 0 exit 49
+grandchildren: grandchild exit 4
+grandchildren: child exit 24
+grandchildren: made 2 breaks 2
+debugger goer: wait 0 exit c0000354
+debugger leaver: wait 0 exit 9
+debugger killed: wait 0 exit c0000354
+32-bit: 1 error 0
+  breaks 1 wow64 breaks 1 exit 3

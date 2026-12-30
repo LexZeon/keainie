@@ -27,7 +27,7 @@ impl Sleeper for Fake {
 impl Fake {
     fn join(self: &Arc<Self>, list: &List, keys: &[usize], mode: Mode) {
         let me: Arc<dyn Sleeper> = self.clone();
-        list.join(&Who { me: &me, thread: None, since: list.arrive() }, keys, mode);
+        list.join(&Who { me: &me, thread: None, since: list.arrive(), alarms: None }, keys, mode);
     }
     fn count(&self) -> usize {
         self.wakes.load(Relaxed)
@@ -137,7 +137,7 @@ fn changes_before_registration_and_before_sleep_are_not_lost() {
     let seen = list.generation();
     list.signal(KEY, Select::First);
     let end = Instant::now() + Duration::from_secs(1);
-    list.wait(seen, Some(end), &Who { me: &me, thread: None, since: 0 }, &[KEY], Mode::Any, || false);
+    list.wait(seen, Some(end), &Who { me: &me, thread: None, since: 0, alarms: None }, &[KEY], Mode::Any, || false);
     fake.join(&list, &[KEY], Mode::Any);
     list.signal(KEY, Select::First);
     me.sleep(Some(end));
@@ -145,7 +145,14 @@ fn changes_before_registration_and_before_sleep_are_not_lost() {
     assert_eq!(fake.count(), 1);
     me.notice().pass(&list);
     let limit = Instant::now() + Duration::from_millis(5);
-    list.wait(list.generation(), Some(limit), &Who { me: &me, thread: None, since: 0 }, &[KEY], Mode::Any, || false);
+    list.wait(
+        list.generation(),
+        Some(limit),
+        &Who { me: &me, thread: None, since: 0, alarms: None },
+        &[KEY],
+        Mode::Any,
+        || false,
+    );
     assert!(Instant::now() >= limit);
     list.broadcast();
     assert_eq!(fake.count(), 1);
@@ -302,14 +309,14 @@ fn the_call_is_outside_the_lock_and_the_remainder_keeps_its_place() {
         fn sleep(&self, _: Option<Instant>) {}
         fn wake(&self) {
             let q = self.list.queue(KEY).try_lock().unwrap();
-            assert!(q.iter().all(|e| !Arc::ptr_eq(&e.notice, &self.notice)));
+            assert!(q.threads.iter().all(|e| !Arc::ptr_eq(&e.notice, &self.notice)));
             self.ran.store(true, Release);
         }
     }
     let list = Arc::new(List::new());
     let check = Arc::new(Check { list: list.clone(), notice: Arc::default(), ran: AtomicBool::new(false) });
     let me: Arc<dyn Sleeper> = check.clone();
-    list.join(&Who { me: &me, thread: None, since: list.arrive() }, &[KEY], Mode::Any);
+    list.join(&Who { me: &me, thread: None, since: list.arrive(), alarms: None }, &[KEY], Mode::Any);
     let q = line(&list, Mode::Any);
     assert_eq!(hand(&list, 1), 0);
     assert!(check.ran.load(Acquire));
@@ -354,7 +361,7 @@ fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() -> Result<(), Strin
             list.wait(
                 list.generation(),
                 Some(deadline),
-                &Who { me: &me, thread: None, since: 0 },
+                &Who { me: &me, thread: None, since: 0, alarms: None },
                 &[KEY, 24],
                 Mode::Any,
                 || false,
@@ -362,7 +369,8 @@ fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() -> Result<(), Strin
         })
     };
     loop {
-        let found = list.queue(24).lock().unwrap().iter().any(|entry| Arc::ptr_eq(&entry.me, &me) && entry.key == 24);
+        let found =
+            list.queue(24).lock().unwrap().threads.iter().any(|entry| Arc::ptr_eq(&entry.me, &me) && entry.key == 24);
         if found {
             break;
         }
@@ -478,7 +486,7 @@ fn a_wait_keeps_its_place_when_it_is_woken_for_nothing() {
     let q = [(); 3].map(|()| (Arc::new(Fake::default()), list.arrive()));
     let join = |i: usize| {
         let me: Arc<dyn Sleeper> = q[i].0.clone();
-        list.join(&Who { me: &me, thread: None, since: q[i].1 }, &[KEY], Mode::Any);
+        list.join(&Who { me: &me, thread: None, since: q[i].1, alarms: None }, &[KEY], Mode::Any);
     };
     (0..3).for_each(join);
     list.broadcast();
@@ -511,7 +519,7 @@ fn one_wait_takes_one_share_of_one_thing() {
 fn asleep(thread: &Arc<Thread>, key: usize) {
     let end = Instant::now() + Duration::from_secs(20);
     let there = |entry: &Entry| entry.key == key && entry.thread.as_ref().is_some_and(|t| Arc::ptr_eq(t, thread));
-    while !LIST.queue(key).lock().unwrap().iter().any(there) {
+    while !LIST.queue(key).lock().unwrap().threads.iter().any(there) {
         assert!(Instant::now() < end, "没睡下");
         std::thread::yield_now();
     }
@@ -585,9 +593,9 @@ fn a_suspended_thread_leaves_the_queue() {
     for _ in 0..50 {
         let sem = Arc::new(Semaphore::new(0, 9).unwrap());
         let (first, a) = waiter(&sem, Duration::from_secs(20));
-        std::thread::sleep(Duration::from_millis(1));
-        let (_, b) = waiter(&sem, Duration::from_secs(20));
-        std::thread::sleep(Duration::from_millis(1));
+        asleep(&first, key_of(&*sem));
+        let (second, b) = waiter(&sem, Duration::from_secs(20));
+        asleep(&second, key_of(&*sem));
         first.suspend().unwrap();
         sem.release(1).unwrap();
         assert!(b.join().unwrap());

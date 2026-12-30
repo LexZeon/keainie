@@ -1,7 +1,6 @@
-答 == x
-答 VirtualAllocEx ok error 0
-答 WriteProcessMemory 1 4
-答 CreateRemoteThread ok error 0
-答   wait 0 exit 42 owner child
-答 LoadLibrary by remote thread ok error 0
-答   module loaded
+VirtualAllocEx ok error 0
+WriteProcessMemory 1 4
+CreateRemoteThread ok error 0
+  wait 0 exit 42 owner child
+LoadLibrary by remote thread ok error 0
+  module loaded

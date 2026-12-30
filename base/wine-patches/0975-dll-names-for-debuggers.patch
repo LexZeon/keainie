@@ -1,0 +1,30 @@
+装 dll 时把名字放在线程块里，调试器看得到是哪一个
+
+文档「LOAD_DLL_DEBUG_INFO」：lpImageName 是被调试的进程里的一格，里头放着指向名字的指针。真 Windows 的装载器在映射那一刻
+把名字放进线程块开头 NT_TIB 的 ArbitraryUserPointer（<winnt.h>），映射完放回原来的。底座报这件事时答那一格在哪。
+真答案 tools/nt-answers/twenty/dbg6.c：每个 dll 都读得到带盘符的全路径。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -3564,11 +3564,16 @@
+                                  const SECTION_IMAGE_INFORMATION *image_info, const struct file_id *id,
+                                  DWORD flags, BOOL system, BOOL redirected, WINE_MODREF** pwm )
+ {
+-    void *module = NULL;
++    void *module = NULL, *user = NtCurrentTeb()->Tib.ArbitraryUserPointer;
+     SIZE_T len = 0;
+-    NTSTATUS status = NtMapViewOfSection( mapping, NtCurrentProcess(), &module, 0, 0, NULL, &len,
+-                                          ViewShare, 0, PAGE_EXECUTE_READ );
++    NTSTATUS status;
+ 
++    /* where a debugger finds the name of the dll that is being mapped (LOAD_DLL_DEBUG_INFO.lpImageName) */
++    if (nt_name->Length > 4 * sizeof(WCHAR)) NtCurrentTeb()->Tib.ArbitraryUserPointer = nt_name->Buffer + 4;
++    status = NtMapViewOfSection( mapping, NtCurrentProcess(), &module, 0, 0, NULL, &len,
++                                 ViewShare, 0, PAGE_EXECUTE_READ );
++    NtCurrentTeb()->Tib.ArbitraryUserPointer = user;
++
+     if (!NT_SUCCESS(status)) return status;
+ 
+     if ((*pwm = find_existing_module( module )))  /* already loaded */

@@ -857,15 +857,22 @@ fn translated() -> bool {
 /// 处理函数说接着执行，ntdll.dll 用 `NtContinue` 照改过的现场回去（ADR 0167）。
 ///
 /// 交不了的（不在 Windows 那一侧、没设入口、栈不是这条线程自己的、栈长不出来）返回 false，照旧当错误。
-/// 在信号里执行：只写这条线程自己的栈，不申请内存。`shift` 是现场里浮点那一段往后挪了多少（[`crate::wow::float_shift`]）
+/// 在信号里执行：只写这条线程自己的栈，不申请内存。`shift` 是现场里浮点那一段往后挪了多少（[`crate::wow::float_shift`]），
+/// `back` 是交给程序以前把指令指针退回了几个字节（断点）
 pub(crate) fn deliver_exception(
     machine: &mut libc::__darwin_mcontext64,
     shift: usize,
     code: Status,
     information: &[u64],
+    back: u64,
 ) -> bool {
     let here = crate::wow::float_now();
-    on_mac_side(|thread| thread.is_some_and(|thread| thread.deliver(machine, shift, code, information, &here)))
+    on_mac_side(|thread| {
+        thread.is_some_and(|thread| {
+            crate::debug::is_on() && thread.debugger_takes(machine, shift, code, information, (&here, back))
+                || thread.deliver(machine, shift, code, information, &here)
+        })
+    })
 }
 
 /// `fxsave` 的 512 个字节里，x87 和 MXCSR 到这里为止，后面是 xmm
@@ -985,6 +992,13 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
             put_back(machine, shift, translated, &context::machine_of(&next.0));
         } else if resuming || wanted.is_some() {
             put_back(machine, shift, translated, &context::machine_of(back));
+        }
+        if crate::debug::is_on() {
+            crate::debug::went_on(
+                machine.__ss.__rip,
+                machine.__ss.__rsp,
+                machine.__ss.__rflags & crate::memory::TRAP_FLAG != 0,
+            );
         }
     });
 }
@@ -1314,6 +1328,9 @@ impl<'p> Thread<'p> {
     /// 新开的线程跳回 [`Thread::run_until_exit`]，主线程没有出口，就在 Mac 这一侧一直睡，别的线程接着跑。
     /// 在 Mac 这一侧、Mac 的栈上叫；中间那几层不再回去。
     fn end(&self, code: u32) -> ! {
+        if let Some(me) = self.me().filter(|_| crate::debug::is_on()) {
+            crate::debug::thread_ends(me, code);
+        }
         if let Some(leaving) = &self.process.on_leaving {
             leaving();
         }
@@ -1450,6 +1467,42 @@ impl<'p> Thread<'p> {
         ss.__rip = dispatcher;
         ss.__rsp = at;
         ss.__rflags &= !EFLAGS_CLEARED;
+        true
+    }
+
+    /// 有人调试的，出错先给调试器看（第一次机会，文档「Debugger Exception Handling」）。答 true 是不用再交给程序了：
+    /// 它说接着跑（现场照它换过的摆好了），或者要这条线程结束。
+    ///
+    /// 断点停下时调试器看到的指令指针在 int3 后面，记录里的地址是 int3 自己（twenty/dbg.c 的 `rip-at 1`）；
+    /// 它说没处理的，换过的寄存器不算数（dbg2.c 的 `changed 80010001`）。
+    fn debugger_takes(
+        &self,
+        machine: &mut libc::__darwin_mcontext64,
+        shift: usize,
+        code: Status,
+        information: &[u64],
+        (here, back): (&[u8; 512], u64),
+    ) -> bool {
+        let Some(me) = self.me().filter(|_| self.narrow.is_none()) else { return false };
+        crate::debug::stepped();
+        let translated = self.process.translated;
+        let mut now = machine_from(machine, shift, translated, here);
+        let record = base_nt::exception::record(&context::at_exception(&now), code, information);
+        now.rip += back;
+        let seen = context::at_exception(&now);
+        let Some((status, wanted)) = crate::debug::exception(me, Box::new(seen), &record, true) else { return false };
+        if me.doomed().is_some_and(|code| self.end_from_signal(machine, code)) {
+            return true;
+        }
+        if status == base_nt::debug::DBG_EXCEPTION_NOT_HANDLED {
+            return false;
+        }
+        put_back(machine, shift, translated, &context::machine_of(wanted.as_deref().unwrap_or(&seen)));
+        crate::debug::went_on(
+            machine.__ss.__rip,
+            machine.__ss.__rsp,
+            machine.__ss.__rflags & crate::memory::TRAP_FLAG != 0,
+        );
         true
     }
 
@@ -1796,7 +1849,20 @@ impl<'p> Thread<'p> {
         let (back, rsp) = (*context, context::rsp_of(&context.0));
         let bytes = frame_with(&back.0, &record);
         let code = u32::from_le_bytes(record[..4].try_into().unwrap());
+        let last = resume::take_last();
+        if let Some(me) = self.me().filter(|_| crate::debug::is_on()) {
+            // 先给调试器看；它说接着跑的，照它换过的走
+            let seen = crate::debug::exception(me, Box::new(back.0), &record, !last);
+            if let Some((_, wanted)) = seen.filter(|(status, _)| *status != base_nt::debug::DBG_EXCEPTION_NOT_HANDLED) {
+                let next = Context(wanted.map_or(back.0, |wanted| *wanted));
+                drop((context, record));
+                self.go(next, outer)
+            }
+        }
         drop((context, record));
+        if last {
+            crate::run::exit_now(code);
+        }
         let (at, dispatcher) = (frame_at(rsp), self.process.exception_dispatcher);
         if dispatcher == 0 || !self.room_on_stack(at, rsp) {
             diagnostic!("底座：程序抛的异常 {code:08X} 交不出去（栈放不下，或者没接 KiUserExceptionDispatcher）");
@@ -2205,6 +2271,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             let _entered = new.object.enter();
             settle_priority(&new.object);
             new.object.wait_until_resumed();
+            crate::debug::thread_starts(&new.object);
             thread.run_until_exit(init, first);
         })
         .map_err(|_| Status::NO_MEMORY)?;

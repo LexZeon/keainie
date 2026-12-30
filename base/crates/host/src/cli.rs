@@ -349,7 +349,12 @@ mod arrivals {
         let pending = parent.pending_child()?;
         let inherited = pending.try_clone()?;
         drop((parent, pending));
-        assert!(Present::at(&folder).everyone().is_empty());
+        // 别的测试正好在开子进程时，子进程换成别的程序以前那一瞬间也拿着父程序的锁，要多等一会儿
+        let until = Instant::now() + Duration::from_secs(5);
+        while !Present::at(&folder).everyone().is_empty() {
+            assert!(Instant::now() < until, "父程序走了还在名单里");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         Ok((folder, inherited))
     }
 

@@ -117,6 +117,10 @@ impl Class {
                 let all = crate::reserve::RESERVE_ALL_ACCESS;
                 class(reserve.kind().name(), [0x2_0001, 0x2_0002, 0x2_0000, all])
             }
+            // twenty/waitpacket2.c 的 `access …`、`type`
+            Object::WaitPacket(_) => class("WaitCompletionPacket", [0x2_0001, 0x2_0001, 0x2_0001, 0xF_0001]),
+            // twenty/dbg2.c 的 `type`
+            Object::Debug(_) => class("DebugObject", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_000F]),
             Object::Keyed(_) => class("KeyedEvent", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
             // 照 Wine 的 server/d3dkmt.c；没问过真 Windows
             Object::Dxgk(bundle) if bundle.is_sync() => {
@@ -773,6 +777,8 @@ impl<H: Host> Object<H> {
             Object::Token(token) => Some(&token.security),
             Object::Process(process) => crate::process::Process::security(&**process),
             Object::Key(open) => Some(&open.key().security),
+            Object::WaitPacket(port) => Some(&port.security),
+            Object::Debug(port) => Some(&port.security),
             Object::Completion(port) => Some(&port.security),
             Object::Keyed(keyed) => Some(&keyed.security),
             Object::File(file) if !file.is_on_disk() => Some(&file.security),

@@ -1,0 +1,23 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：WriteProcessMemory 不改映射进来的共享内存的保护
+
+往不能写的代码页里写，它先把保护改开、写完改回去，调试器下断点、装钩子的都靠这一下。真 Windows 只对映像和自己申请的内存
+这样做，映射进来的共享内存答 998、什么都不动（tools/nt-answers/twenty/wpm.c 的 `view 10`、`view 20`）。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -648,6 +648,12 @@
+ 
+     case PAGE_EXECUTE:
+     case PAGE_EXECUTE_READ:
++        /* keainie: a mapped view stays as it is (tools/nt-answers/twenty/wpm.c, "view 20") */
++        if (info.Type == MEM_MAPPED)
++        {
++            status = STATUS_ACCESS_VIOLATION;
++            break;
++        }
+         /* make it writable */
+         base_addr = ROUND_ADDR( addr );
+         region_size = ROUND_SIZE( addr, size );

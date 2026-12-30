@@ -825,6 +825,7 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 短链：把游戏到硬件之间闲着的性能放出来 | 草案第二版：每层三句（闲在哪、谁挡住了、怎么放出来）用已有数字填了；性能地图、收益上限的假设和停止条件写好了，底座另有 frame-cost.md 的分项实测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md)、[ADR 0142](../adr/0142-short-chain-releases-idle-performance.md) |
 | 十四款没碰过的软件在底座上怎么样 | 九款能用；五款不行，落在三个根上：合成器的虚拟表面（Avalonia）、WebView2 的三道坎（Tauri、Wails、Blazor）、没见过的地区名 | [fourteen-apps.md](fourteen-apps.md) |
 | 又二十款没碰过的软件在底座上怎么样 | 十四款开得了，六款不行；十一条根都有重现和真答案。最值得先修：64 位程序直接读 `gs:[68]` 的错误号没铺（Unity 的 Mono 问文件在不在一律答在）、着色器编译器两处、Direct3D 11 共享贴图 | [twenty-apps.md](twenty-apps.md) |
+| .NET Framework 程序为什么开得慢、怎么快 | 把 Mono 的十八个系统库事先编成机器码：窗体 2.1 秒变 1.4，空 WPF 窗口 7.6～10.3 变 4.2～4.7，答案一字不差；编译器要改两处，头一版改法让静态数据读成 0 | [mono-aot.md](mono-aot.md) |
 | 新底座的第一个真游戏靶子 | 读了 7 个开源游戏的源码和发布页（图形接口、许可证、联网、声音手柄），推荐先 Crisp Game Lib 的 SDL3 版、再 DOOM Retro + Freedoom；没下载、没跑，等用户点头 | [real-game-targets.md](real-game-targets.md) |
 | Wine 中文输入 | 能打中文，按键不漏；很多程序的候选窗口会跑到屏幕左上角，原因查清，试过 0011，首次组字位置仍不对，未纳入发布补丁 | [ime.md](ime.md) |
 | 整套对比 k6 和原生 ARM64 的 Mach9 | 测完了：图形平均 0.82 倍（64 位 0.57，32 位 1.19），x87 快 44 倍，冷启动快一倍多；当时保留 k6，先查清 64 位慢在哪 | [mach9-compare.md](mach9-compare.md) |

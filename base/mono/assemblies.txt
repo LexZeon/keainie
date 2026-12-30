@@ -1,0 +1,19 @@
+# 事先编好的系统库。只放程序一开就要的：量过空的控制台、窗体、WPF 程序各装哪些
+mscorlib
+System
+System.Core
+System.Xml
+System.Xaml
+System.Configuration
+System.Security
+System.Drawing
+System.Windows.Forms
+Accessibility
+WindowsBase
+PresentationCore
+PresentationFramework
+PresentationFramework.Aero
+PresentationFramework.Aero2
+PresentationFramework.Classic
+UIAutomationTypes
+UIAutomationProvider

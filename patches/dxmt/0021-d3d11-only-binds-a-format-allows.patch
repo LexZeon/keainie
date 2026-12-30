@@ -6,21 +6,30 @@ Subject: [PATCH] d3d11：格式配不了的用途不给建
 真 Windows 2025 对这些一律答 E_INVALIDARG：题 tools/nt-answers/fmtbind.cpp，115 行以前对 6 行，现在对 102 行，
 差的是 DXMT 不认的视频格式和 R10G10B10_XR_BIAS。连开 30 回，以前停住 13 回，现在 0 回。
 
+反过来，Metal 不肯建的它不答错，直接停掉整个程序：深度格式的三维贴图、压缩格式的多重采样、R8G8_B8G8 的三维、数组、立方、多层。
+前两种真 Windows 答 E_INVALIDARG，照它；最后那种真 Windows 给建，这里建不了，也答 E_INVALIDARG。多重采样的还不能什么用途都不带、不能随便写，
+压缩格式没有一维的。同一道题带 shapes，495 行以前开到第 118 行程序就没了，现在对 483 行，差的是 R8G8_B8G8 那 6 行，
+和一维、三维、立方的 R8G8B8A8_UNORM_SRGB、B8G8R8A8_UNORM_SRGB 不许随便写的 6 行。
+
 License: LGPL-2.1-or-later
 ---
 diff --git a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
-index aecbdac..300d713 100644
+index aecbdac..8ef807d 100644
 --- a/src/d3d11/d3d11_resource_helper.cpp
 +++ b/src/d3d11/d3d11_resource_helper.cpp
-@@ -297,6 +297,52 @@ HRESULT ExtractEntireResourceViewDescription<D3D11_TEXTURE3D_DESC1,
+@@ -297,6 +297,72 @@ HRESULT ExtractEntireResourceViewDescription<D3D11_TEXTURE3D_DESC1,
    return S_OK;
  }
  
 +// 哪种格式能配哪种用途，照真 Windows 2025（tools/nt-answers/fmtbind.cpp）。压缩格式尤其不能放过去：Metal 不拦，
 +// 当画布清零时显卡写到别人的内存上，这个程序后面交的活就全都不画了
 +static bool
-+CanBind(DXGI_FORMAT Format, bool compressed, UINT BindFlags) {
++CanBind(
++    DXGI_FORMAT Format, uint32_t flags, D3D11_RESOURCE_DIMENSION Dimension, UINT ArraySize, UINT MipLevels,
++    UINT SampleCount, UINT BindFlags
++) {
 +  UINT allowed = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS;
++  bool paired = false;
 +  switch (Format) {
 +  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
 +  case DXGI_FORMAT_D32_FLOAT:
@@ -44,32 +53,48 @@ index aecbdac..300d713 100644
 +  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
 +    allowed &= ~D3D11_BIND_UNORDERED_ACCESS;
 +    break;
++  case DXGI_FORMAT_R8G8_B8G8_UNORM:
++  case DXGI_FORMAT_G8R8_G8B8_UNORM:
++    paired = true;
++    [[fallthrough]];
 +  case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
 +  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
 +  case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
 +  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
 +  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
-+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
-+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
 +    allowed = D3D11_BIND_SHADER_RESOURCE;
 +    break;
 +  default:
-+    if (compressed)
++    if (flags & MTL_DXGI_FORMAT_BC)
 +      allowed = D3D11_BIND_SHADER_RESOURCE;
 +  }
 +  UINT asked = BindFlags & (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS |
 +                            D3D11_BIND_DEPTH_STENCIL);
++  // 下面几种 Metal 不答错，直接停掉整个程序。两点合用一份颜色的，三维、数组、立方、多层的真 Windows 也给建，Metal 建不了
++  if (paired && (Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D || ArraySize > 1 || MipLevels != 1))
++    return false;
++  if (Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D &&
++      ((flags & (MTL_DXGI_FORMAT_DEPTH_PLANER | MTL_DXGI_FORMAT_STENCIL_PLANER)) ||
++       (asked & D3D11_BIND_DEPTH_STENCIL)))
++    return false;
++  if (Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D && (flags & MTL_DXGI_FORMAT_BC))
++    return false;
++  if (SampleCount > 1) {
++    if (!asked || (allowed == D3D11_BIND_SHADER_RESOURCE && Format != DXGI_FORMAT_R9G9B9E5_SHAREDEXP))
++      return false;
++    allowed &= ~D3D11_BIND_UNORDERED_ACCESS;
++  }
 +  return !(asked & ~allowed);
 +}
 +
  HRESULT
  CreateMTLTextureDescriptorInternal(
      MTLD3D11Device *pDevice, D3D11_RESOURCE_DIMENSION Dimension, UINT Width,
-@@ -335,6 +381,9 @@ CreateMTLTextureDescriptorInternal(
+@@ -335,6 +401,9 @@ CreateMTLTextureDescriptorInternal(
      return E_FAIL;
    }
  
-+  if (!CanBind(Format, metal_format.Flag & MTL_DXGI_FORMAT_BC, BindFlags))
++  if (!CanBind(Format, metal_format.Flag, Dimension, ArraySize, MipLevels, SampleCount, BindFlags))
 +    return E_INVALIDARG;
 +
    // 哪些说明能共享，照真 Windows 2025（tools/nt-answers/shopen.cpp 的 which may be shared）：两种同步只能要一种，NT 句柄要配其中一种，

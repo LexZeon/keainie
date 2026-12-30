@@ -192,6 +192,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn token(&self) -> Vec<u8> {
         self.token.encode()
     }
+    fn images(&self) -> Vec<(u64, Vec<u16>)> {
+        self.space.images().into_iter().map(|(at, path)| (at, self.nt_name(path.as_deref()))).collect()
+    }
     fn image(&self) -> String {
         String::from_utf16_lossy(&self.image_path().unwrap_or_default())
     }
@@ -258,6 +261,7 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
+    crate::debug::process_ends(code);
     finish(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
@@ -1211,8 +1215,16 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         }
         crate::reboot::may_stay().map_err(Error::Status)?;
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
-        if let Some(token) = crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64)
-        {
+        crate::debug::main_waits(true);
+        let token = crate::child::ready_and_wait(crate::child::Ready {
+            id: base_nt::process::this_id(),
+            thread: main.id() as u32,
+            start: entry,
+            teb: main.teb(),
+            peb: process.peb() as u64,
+        });
+        crate::debug::main_waits(false);
+        if let Some(token) = token {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
         if ctrl != 0 {

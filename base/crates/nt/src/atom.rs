@@ -30,6 +30,43 @@ pub const ALIGNMENT: u64 = 4;
 /// 钉住的原子查到的标志：整数原子（/integer：1），引用数到头的字符串原子（/NtQueryInformationAtom/limit_65536：1）
 const PINNED: u16 = 1;
 
+/// 真 Windows 的窗口系统那张表里先放好的名字，从 0xC001 起挨着排（`tools/nt-answers/atoms.c`）：0xC000 一直空着、谁也不给。
+/// `GetClassInfo` 答的就是类的原子，Mono 收「是不是」只看低 8 位：`Button` 要是 0xC000，它就当成没有，
+/// 没开视觉样式的 WinForms 程序一放按钮就崩
+const USER: [&str; 31] = [
+    "USER32",
+    "ObjectLink",
+    "OwnerLink",
+    "Native",
+    "Binary",
+    "FileName",
+    "FileNameW",
+    "NetworkName",
+    "DataObject",
+    "Embedded Object",
+    "Embed Source",
+    "Custom Link Source",
+    "Link Source",
+    "Object Descriptor",
+    "Link Source Descriptor",
+    "OleDraw",
+    "PBrush",
+    "MSDraw",
+    "Ole Private Data",
+    "Screen Picture",
+    "OleClipboardPersistOnFlush",
+    "MoreOlePrivateData",
+    "AdditionalFGBoostProp",
+    "Button",
+    "Edit",
+    "Static",
+    "ListBox",
+    "ScrollBar",
+    "ComboBox",
+    "MDIClient",
+    "ComboLBox",
+];
+
 /// 一个进程的全局原子表
 #[derive(Default)]
 pub struct Atoms {
@@ -95,6 +132,15 @@ impl Atoms {
         Atoms::default()
     }
 
+    /// 窗口系统的那张：[`USER`] 先放好、删不掉。第 0 格放一个空名字占着：名字不许是空的，找不到它，查、删都当没有
+    pub fn user() -> Atoms {
+        let entry = |name: &str| {
+            let name: Vec<u16> = name.encode_utf16().collect();
+            Some(Entry { key: key(&name), name, refs: 1, pinned: true })
+        };
+        Atoms { table: Mutex::new(std::iter::once("").chain(USER).map(entry).collect()) }
+    }
+
     /// `NtAddAtom`：答原子号。已有的（不分大小写）引用数加 1，已经是 ffff 的钉住；表满了（0x4000 个）C0000017（没问过）
     pub fn add(&self, name: &[u16]) -> Result<u16, Status> {
         let name = match named(name)? {
@@ -149,7 +195,7 @@ impl Atoms {
         let mut table = lock(&self.table);
         let index = usize::from(atom - FIRST_STRING);
         let slot = table.get_mut(index).ok_or(Status::INVALID_HANDLE)?;
-        let entry = slot.as_mut().ok_or(Status::INVALID_HANDLE)?;
+        let entry = slot.as_mut().filter(|entry| !entry.name.is_empty()).ok_or(Status::INVALID_HANDLE)?;
         if entry.pinned {
             return Ok(Status::WAS_LOCKED);
         }
@@ -175,7 +221,7 @@ impl Atoms {
         }
         let table = lock(&self.table);
         match table.get(usize::from(atom - FIRST_STRING)) {
-            Some(Some(entry)) => {
+            Some(Some(entry)) if !entry.name.is_empty() => {
                 Ok(Basic { refs: entry.refs, flags: if entry.pinned { PINNED } else { 0 }, name: entry.name.clone() })
             }
             _ => Err(Status::INVALID_HANDLE),
@@ -240,6 +286,21 @@ mod tests {
         }
         assert_eq!(atoms.find(&wide("A")), Ok(atom));
         assert_eq!(state(&atoms), Ok((0xFFFF, 1)));
+    }
+
+    #[test]
+    fn the_window_systems_own_names_come_first() {
+        let atoms = Atoms::user();
+        for (name, atom) in [("ObjectLink", 0xC002), ("oledraw", 0xC010), ("BUTTON", 0xC018), ("ComboLBox", 0xC01F)] {
+            assert_eq!(atoms.add(&wide(name)).unwrap(), atom);
+            assert_eq!(atoms.delete(atom).unwrap(), Status::WAS_LOCKED);
+        }
+        // 0xC000 没有，也不发出去
+        assert_eq!(atoms.basic(0xC000), Err(Status::INVALID_HANDLE));
+        assert_eq!(atoms.delete(0xC000), Err(Status::INVALID_HANDLE));
+        assert_eq!(atoms.add(&wide("mine")).unwrap(), 0xC020);
+        assert_eq!(atoms.delete(0xC020).unwrap(), Status::SUCCESS);
+        assert_eq!(atoms.add(&wide("other")).unwrap(), 0xC020);
     }
 
     #[test]

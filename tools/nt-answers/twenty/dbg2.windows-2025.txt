@@ -1,0 +1,78 @@
+no object: wait 0 error 6
+no object: continue 0 error 6
+no object: kill on exit 0 error 6
+create flags 0 00000000
+type 00000000 DebugObject generic 20001 20002 120000 1f000f valid 1f000f
+empty: wait on it 102
+empty: wait 0 0 error 121
+empty: wait 30 0 error 121
+create flags 1 00000000 flags 2 c000000d no place c0000005
+order: start 1
+order: first 1 create process
+order: object while stopped 0
+order: next while stopped 0 error 121
+order: wrong thread 0 error 87
+order: wrong process 0 error 87
+order: wrong status 0 error 87
+order: suspend count while stopped 0 then 1
+order: right 1
+order: twice 0 error 87
+order: exit event 1 code 3 process says 3 wait 102
+order: after 0
+order: nothing left 0 error 121
+look first 80010001 second 80010001
+  child: class 7 00000000 -1
+  child: class 30 00000000 handle
+  child: class 31 00000000 0
+  exit process 0
+crash first 80010001 second 80010001
+  e0001111 first 1 params 2 flags 80 5 6
+  e0001111 first 0 params 2 flags 80 5 6
+  exit process e0001111
+crash first 80010001 second 10002
+  e0001111 first 1 params 2 flags 80 5 6
+  e0001111 first 0 params 2 flags 80 5 6
+  child: went on
+  exit process 9
+crash first 10002 second 10002
+  e0001111 first 1 params 2 flags 80 5 6
+  child: went on
+  exit process 9
+fault first 80010001 second 10002
+  c0000005 first 1 params 2 flags 0 1 0
+  child: fault params 2 1 0
+  exit process 0
+changed 80010001: get 1 rax 11 set 1
+  child: break rax 11 address-rip 0
+  exit process 0
+changed 10002: get 1 rax 11 set 1
+  exit process 0
+kill while stopped 1: ends 102
+  exit event 1 code 44
+  ends 0 code 44
+attach 0: 1
+  process 1 main 1 before 0 threads 1 loads 1 then 80000003 on main 0
+  debugged 1
+attach from another thread 0 error 87
+  leave 1 debugged 0 alive 102 ends 21
+attach 1: 1
+  process 1 main 1 before 0 threads 1 loads 1 then 80000003 on main 0
+  debugged 1
+attach from another thread 0 error 87
+  child: break rax 0 address-rip 0
+  leave while stopped 1
+ ends 15
+attach 2: 1
+  process 1 main 1 before 0 threads 1 loads 1 then 80000003 on main 0
+  debugged 1
+attach from another thread 0 error 87
+  object closed: wait 0 ends c0000354
+attach self 0 error 5
+attach nobody 0 error 87
+leave self 0 error 5
+leave not attached 0 error 5
+leave with no object 0 error 5
+weak handle: attach c0000022 leave c0000022
+not an object: attach c0000024 none c0000008
+full handle: attach 00000000 again c0000048 leave 00000000 again c0000353
+gone: attach c000010a leave c0000353

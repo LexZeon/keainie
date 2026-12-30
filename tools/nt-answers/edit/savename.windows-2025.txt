@@ -1,0 +1,89 @@
+IFileSaveDialog ""
+  focus Edit, empty, nothing to be selected
+  after typing "Q"
+  shows 800704c7
+IFileSaveDialog "hello"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileSaveDialog "hello.txt"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileSaveDialog "two dots.tar.gz"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileSaveDialog ".hidden"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileOpenDialog ""
+  focus Edit, empty, nothing to be selected
+  after typing "Q"
+  shows 800704c7
+IFileOpenDialog "hello"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileOpenDialog "hello.txt"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileOpenDialog "two dots.tar.gz"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+IFileOpenDialog ".hidden"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  shows 800704c7
+GetSaveFileName ""
+  focus Edit, empty, nothing to be selected
+  after typing "Q"
+  answers 0 0
+GetSaveFileName "hello"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetSaveFileName "hello.txt"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetSaveFileName "two dots.tar.gz"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetSaveFileName ".hidden"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetSaveFileName "C:\Windows\win.ini"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName ""
+  focus Edit, empty, nothing to be selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName "hello"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName "hello.txt"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName "two dots.tar.gz"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName ".hidden"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+GetOpenFileName "C:\Windows\win.ini"
+  focus Edit, has the name, all selected
+  after typing "Q"
+  answers 0 0
+end

@@ -1,0 +1,129 @@
+create null-out c0000005
+ none
+access 00000000 create 00000000 granted 00000 assoc c0000022 cancel c0000022
+ 1
+access 00000001 create 00000000 granted 00001 assoc 00000000 cancel c0000120
+ none
+access 00000002 create 00000000 granted 00000 assoc c0000022 cancel c0000022
+ 1
+access 00000003 create 00000000 granted 00001 assoc 00000000 cancel c0000120
+ none
+access 00100000 create 00000000 granted 100000 assoc c0000022 cancel c0000022
+ none
+access 00010000 create 00000000 granted 10000 assoc c0000022 cancel c0000022
+ 1
+access 10000000 create 00000000 granted f0001 assoc 00000000 cancel c0000120
+ 1
+access 80000000 create 00000000 granted 20001 assoc 00000000 cancel c0000120
+ 1
+access 40000000 create 00000000 granted 20001 assoc 00000000 cancel c0000120
+ 1
+access 20000000 create 00000000 granted 20001 assoc 00000000 cancel c0000120
+ 1
+access 02000000 create 00000000 granted f0001 assoc 00000000 cancel c0000120
+ 1
+access 001f0001 create 00000000 granted 1f0001 assoc 00000000 cancel c0000120
+ 1
+access 000f0003 create 00000000 granted f0001 assoc 00000000 cancel c0000120
+ none
+access 00000004 create 00000000 granted 00000 assoc c0000022 cancel c0000022
+type 00000000 WaitCompletionPacket
+named 00000000 again c0000035 openif c0000022
+inherit 00000000 1
+wait packet 0 0
+kind mutex-free c00000f1 sig=9 none
+mutex-free mine-now 288
+kind mutex-mine c00000f1 sig=9 none
+release 0 288
+kind semaphore-2 00000000 sig=1 77
+semaphore was 1
+kind semaphore-0 00000000 sig=0 none
+kind job 00000000 sig=0 none
+kind port c00000f1 sig=9 none
+kind packet c00000f1 sig=9 none
+kind section c0000022 sig=9 none
+kind token c0000022 sig=9 none
+kind key c0000022 sig=9 none
+kind process-self 00000000 sig=0 none
+kind thread-self 00000000 sig=0 none
+kind pseudo-process 00000000 sig=0 none
+kind pseudo-thread 00000000 sig=0 none
+kind null c0000008 sig=9 none
+kind invalid-4 c0000008 sig=9 none
+kind pipe-read 00000000 sig=1 77
+kind pipe-write 00000000 sig=1 77
+child 00000000 thread 00000000 before none
+child gone packets 2
+child keys 21 22
+thread tied first 25 24
+thread 00000000 before none
+thread gone 23
+still signaled 0
+target no-sync c0000022 none
+target sync 00000000 2
+port right 1 c0000022 none
+port right 2 00000000 3
+port right 3 00000000 3
+port right 100000 c0000022 none
+port right 100001 c0000022 none
+order all-bad c0000008 packet-type c0000024 port-bad c0000008 port-type c0000024 port-type-target-low c0000024 target-low-port-bad c0000008
+busy bad-target c0000008 bad-port c0000008 low-target c0000022 port-target c00000f1
+busy bad-sig c00000ef cancel 00000000
+bad-sig 00000000 5
+bad-sig unsignaled 00000000 6
+cancel c0000120
+cancel bad c0000008 type c0000024 null c0000008
+cancel truthy 00000000 queued truthy 00000000 none
+auto first a1
+left 258
+auto next two a2 a3
+left 258
+manual all b1 b2 b3
+release was 0 left 1
+semaphore two c1 c2
+over 0 fits 1 was 0 now 8
+semaphore full c3
+pulse manual d1 d2
+pulse auto d3
+cancel c0000120 00000000
+thread first none
+thread 0
+then packet e1
+packet first e2
+then thread 0 left 258
+behind wait-all e3
+wait-all 0 left 258
+blocked taker e4
+blocked taker signaled e5
+mutex held c00000f1 none
+mutex released none
+mutex state 0 release 0
+cancel c0000120
+mutex dying c00000f1 abandoned none
+mutex state 80 cancel c0000120
+after cancel left 0
+queued then cancel 00000000 left 258 none
+retarget 00000000 00000000 none
+retargeted 4
+count 4 port 0
+middle out 00000000 count 3 51 53 54
+raw 00000000 55667788 ddeeff00 80000005 9abcdef0
+target closed 61
+last target gone cancel 00000000
+queued packet closed count 0 none
+one of two closed 64
+waiting packet closed none
+left 0
+port gone again c00000ef left 258 after c00000ef cancel-keep 00000103 cancel 00000000 then 00000000
+queued port gone cancel-keep c0000120 cancel c0000120 then 00000000
+held by a waiter c0000120 00000000 c0000120
+timer unset none
+timer set later 71
+next beat 0 again 72
+timer cancelled none
+timer moved up 73
+timer manual 74 75
+still 0 00000000 sig=1 76
+nobody taking timer 258 count 1 port 0 cancel-keep 00000103 77
+blocked on timer 78
+done

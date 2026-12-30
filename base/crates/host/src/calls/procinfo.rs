@@ -149,7 +149,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             PROCESS_WOW64_INFORMATION if other.is_none() && base_nt::wow::is_on() => {
                 (self.this_process().peb + base_nt::wow::PEB_AFTER).to_le_bytes().to_vec()
             }
-            // 没有 Windows 的调试器（/debug_port 答 0）
+            // 没人调试答 0（/debug_port），有人是全 1（twenty/dbg2.c 的 `look`）。别的进程的问它自己，已经结束的没有
+            PROCESS_DEBUG_PORT
+                if other.as_deref().is_some_and(|other| base_nt::process::Process::exit_code(other).is_none()) =>
+            {
+                return Some(Status::NOT_IMPLEMENTED)
+            }
+            PROCESS_DEBUG_PORT if other.is_none() && super::debug::is_debugged() => u64::MAX.to_le_bytes().to_vec(),
             PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),
             PROCESS_SESSION_INFORMATION => base_nt::names::SESSION.to_le_bytes().to_vec(),
             PROCESS_DEFAULT_HARD_ERROR_MODE => HARD_ERROR_MODE.load(Ordering::Relaxed).to_le_bytes().to_vec(),

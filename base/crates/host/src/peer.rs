@@ -76,6 +76,8 @@ const IN_A_JOB: u8 = 11;
 const QUERY_JOB: u8 = 26;
 /// 文档「Nested Jobs」：已经按整条链判断过，直接继承这一层。
 const INHERIT_JOB: u8 = 27;
+/// 调试这个进程：那边没了它跟不跟着结束、它以后开的子进程要不要也调试 → 状态。连接留着（[`crate::debug`]）
+const DEBUG: u8 = 28;
 /// 你的令牌现在什么样
 const TOKEN: u8 = 15;
 /// 往你的窗口上画以前要知道的：窗口、是不是整个窗口的 DC → [`View`]
@@ -890,6 +892,10 @@ pub trait Owner: Send + Sync {
     /// 这个进程的令牌（[`base_nt::token::Token::encode`]）
     fn token(&self) -> Vec<u8>;
     fn pipes(&self) -> &crate::pipes::Pipes;
+    /// 装着的映像：从哪起、NT 路径
+    fn images(&self) -> Vec<(u64, Vec<u16>)> {
+        Vec::new()
+    }
     /// 映像的路径，启动时记下的
     fn image(&self) -> String;
     /// 有看得见的顶层窗口，环境要停时得先问
@@ -1234,6 +1240,7 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 drop(owner);
                 return watch(line, about);
             }
+            Some(DEBUG) => return crate::debug::serve(&line, from, &*owner),
             Some(WATCH_THREAD) => {
                 if let Some(id) = from.wide() {
                     threads::answer(line, id);
@@ -1424,8 +1431,10 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                     let body = Body::default().number(0).number(lent.opened.access);
                     let body = body.flags(lent.flags).carried(&carried);
                     send(line, &body.0, fd.as_ref().map(AsFd::as_fd))?;
-                    drop((carried, fd));
+                    // 等那边接好了再关这边的一份，同 [`PIPE_OPEN`]：交过去的是等线程、进程结束的连接，还在路上就关，
+                    // 那边有时一读就是断了，把好好的线程记成被强行结束、退出码 1（twenty/rthread2.c 十遍里错一遍）
                     let taken = receive(line)?.is_some_and(|(body, _)| body == [TAKEN]);
+                    drop((carried, fd));
                     drop(found);
                     if !taken {
                         return Err(garbled());
@@ -1712,7 +1721,7 @@ pub(crate) fn frame_line(mac: u32, hwnd: u32) -> Option<(UnixStream, [u8; 16])> 
     Some((line, key.try_into().ok()?))
 }
 
-fn connect(mac: u32) -> io::Result<UnixStream> {
+pub(crate) fn connect(mac: u32) -> io::Result<UnixStream> {
     let folder = crate::base_folder_from(|name| std::env::var_os(name)).ok_or(io::ErrorKind::NotFound)?;
     let line = UnixStream::connect(socket_path(&folder, mac))?;
     line.set_read_timeout(Some(WITHIN_TIME))?;
@@ -2203,6 +2212,11 @@ impl Elsewhere<Mac> for Peers {
             Arc::clone(slips.entry(process).or_default())
         };
         slip.tell(process, &body.0)
+    }
+
+    fn debug(&self, process: &MacProcess, port: &Arc<base_nt::debug::Debug>, inherit: bool) -> Result<(), Status> {
+        use base_nt::process::Process as _;
+        crate::debug::attach(crate::jobs::mac_of(process), process.id(), port, inherit, DEBUG)
     }
 
     fn run_in(&self, process: u32, name: &str, parcel: &Parcel, wait: ReplyWait) -> Result<Outcome, Status> {

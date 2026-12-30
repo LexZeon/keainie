@@ -20,7 +20,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 建对象都有的那几步：句柄放在 `out`、要 `access`、OBJECT_ATTRIBUTES 在 `attributes`（0 是没给）。
     /// 名字长度是 0 的当没有名字，给没给目录都一样（NtCreateDirectoryObject/empty_name、NtCreateSymbolicLinkObject/no_name、/empty_name）。
     /// 一点权限都不要也建得出来，句柄什么都做不了（/access_0）
-    fn put_new(&self, out: u64, access: u32, attributes: u64, object: Object<H>) -> Result<Status, Status> {
+    pub(super) fn put_new(&self, out: u64, access: u32, attributes: u64, object: Object<H>) -> Result<Status, Status> {
         let given = if attributes == 0 { None } else { Some(Name::read(&self.memory, attributes)?) };
         let flags = given.as_ref().map_or(0, |name| name.flags);
         if flags & OBJ_PERMANENT != 0 {
@@ -137,6 +137,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Opened { object: Object::Reserve(reserve), .. } => reserve.claim(kind),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         }
+    }
+
+    /// 句柄放在哪、权限、OBJECT_ATTRIBUTES（文档「NtCreateWaitCompletionPacket」）
+    pub(super) fn create_wait_packet(&self, a: &Arguments) -> Status {
+        let packet = Object::WaitPacket(Arc::default());
+        self.put_new(a.get(0), a.get(1) as u32, a.get(2), packet).unwrap_or_else(|status| status)
+    }
+
+    fn wait_packet(&self, handle: Handle) -> Result<Arc<wait::WaitPacket>, Status> {
+        match self.handles.get(handle)? {
+            Opened { object: Object::WaitPacket(_), access } if access & wait::WAIT_PACKET_USE == 0 => {
+                Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::WaitPacket(packet), .. } => Ok(packet),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    /// 包、端口、等什么、键、值、状态、Information、放是不是已经触发着的地方（BOOLEAN，可以不给；文档「NtAssociateWaitCompletionPacket」）。
+    /// 照参数的次序查句柄（twenty/waitpacket2.c 的 `order …`）；最后那个地方写不了也照样算成（`bad-sig`）
+    pub(super) fn associate_wait_packet(&self, a: &Arguments) -> Status {
+        let associate = || {
+            let packet = self.wait_packet(a.handle(0))?;
+            let port = self.port(a.handle(1), completion::IO_COMPLETION_MODIFY_STATE)?;
+            let (key, value, information) = (a.get(3), a.get(4), a.get(6));
+            let what = Packet { key, value, status: Status(a.get(5) as u32), information };
+            packet.associate(&self.handles, &port, a.handle(2), what)
+        };
+        match associate() {
+            Ok(already) => {
+                if a.get(7) != 0 {
+                    self.memory.write(a.get(7), &[already.into()]);
+                }
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 包、已经进了端口的要不要也拿出来（文档「NtCancelWaitCompletionPacket」）
+    pub(super) fn cancel_wait_packet(&self, a: &Arguments) -> Status {
+        self.wait_packet(a.handle(0)).map_or_else(|status| status, |packet| packet.cancel(a.boolean(1)))
     }
 
     /// 一个句柄：以后不再是永久的（文档「ZwMakeTemporaryObject」）。程序建不出永久的（[`OBJ_PERMANENT`]），本来就都是临时的，什么都不用变；

@@ -258,6 +258,16 @@ impl<P: Pages> Space<P> {
         })
     }
 
+    /// 装着的映像：从哪起、哪个文件（问不出来是 None），从低到高
+    pub fn images(&self) -> Vec<(u64, Option<std::path::PathBuf>)> {
+        let regions = self.lock();
+        let image = |(at, region): (&u64, &Region<_>)| {
+            let image = region.view.as_ref()?.section.image()?;
+            Some((*at, image.origin().map(std::path::Path::to_path_buf)))
+        };
+        regions.iter().filter_map(image).collect()
+    }
+
     /// 提交了的几段：范围、保护、是不是和别人共用（数工作集用，`NtQueryVirtualMemory` 第 1、4 类）。
     /// 视图里写时复制已经复制过的页是自己的
     pub fn committed_runs(&self, within: Range<u64>) -> Vec<(Range<u64>, u32, bool)> {

@@ -39,6 +39,8 @@ mod dosdevices;
 #[cfg(target_arch = "x86_64")]
 mod conpty;
 #[cfg(target_arch = "x86_64")]
+mod debug;
+#[cfg(target_arch = "x86_64")]
 mod dotnet;
 mod engine;
 pub mod files;

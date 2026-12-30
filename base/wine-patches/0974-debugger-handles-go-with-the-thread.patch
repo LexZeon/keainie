@@ -1,0 +1,151 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：调试事件带来的进程、线程句柄，那条线程、那个进程结束了就关掉
+
+文档「ContinueDebugEvent」「EXIT_THREAD_DEBUG_INFO」：结束的事说了接着跑，系统就关掉调试器手里它的句柄；不调试了
+（DebugActiveProcessStop）也关。直接叫 ntdll.dll 的不关，所以在这一层做（tools/nt-answers/twenty/dbg4.c 的
+`exit thread`、`exit process`、`let go`、`the native calls`）。以前每调试一个程序漏两个，每条线程再漏一个。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -65,9 +65,92 @@
+         return FALSE;
+     *present = !!port;
+     return TRUE;
++}
++
++
++/* keainie: the process and thread handles that came with the debug events belong to us, not to the debugger: they go away once it
++ * has continued the exit of that thread or process, or stopped debugging (tools/nt-answers/twenty/dbg4.c, "exit thread",
++ * "exit process", "let go"; the native calls keep them) */
++struct debug_handle
++{
++    struct debug_handle *next;
++    HANDLE               handle;
++    DWORD                pid;
++    DWORD                tid;   /* 0 for the process itself */
++    BOOL                 over;  /* its exit has been reported */
++};
++
++static struct debug_handle *debug_handles;
++static RTL_SRWLOCK debug_handles_lock = RTL_SRWLOCK_INIT;
++
++static void add_debug_handle( HANDLE handle, DWORD pid, DWORD tid )
++{
++    struct debug_handle *entry;
++
++    if (!handle || !(entry = HeapAlloc( GetProcessHeap(), 0, sizeof(*entry) ))) return;
++    entry->handle = handle;
++    entry->pid    = pid;
++    entry->tid    = tid;
++    entry->over   = FALSE;
++    entry->next   = debug_handles;
++    debug_handles = entry;
++}
++
++void remember_debug_handles( const DEBUG_EVENT *event )
++{
++    struct debug_handle *entry;
++    BOOL all = event->dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT;
++
++    switch (event->dwDebugEventCode)
++    {
++    case CREATE_PROCESS_DEBUG_EVENT:
++    case CREATE_THREAD_DEBUG_EVENT:
++    case EXIT_THREAD_DEBUG_EVENT:
++    case EXIT_PROCESS_DEBUG_EVENT:
++        break;
++    default:
++        return;
++    }
++    RtlAcquireSRWLockExclusive( &debug_handles_lock );
++    if (event->dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT)
++    {
++        add_debug_handle( event->u.CreateProcessInfo.hProcess, event->dwProcessId, 0 );
++        add_debug_handle( event->u.CreateProcessInfo.hThread, event->dwProcessId, event->dwThreadId );
++    }
++    else if (event->dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT)
++        add_debug_handle( event->u.CreateThread.hThread, event->dwProcessId, event->dwThreadId );
++    else for (entry = debug_handles; entry; entry = entry->next)
++        if (entry->pid == event->dwProcessId && (all || entry->tid == event->dwThreadId)) entry->over = TRUE;
++    RtlReleaseSRWLockExclusive( &debug_handles_lock );
+ }
+ 
++/* close what is over, or everything of that process */
++static void close_debug_handles( DWORD pid, BOOL all )
++{
++    struct debug_handle **next = &debug_handles, *entry, *done = NULL;
+ 
++    RtlAcquireSRWLockExclusive( &debug_handles_lock );
++    while ((entry = *next))
++    {
++        if (entry->pid == pid && (all || entry->over))
++        {
++            *next = entry->next;
++            entry->next = done;
++            done = entry;
++        }
++        else next = &entry->next;
++    }
++    RtlReleaseSRWLockExclusive( &debug_handles_lock );
++
++    while ((entry = done))
++    {
++        done = entry->next;
++        NtClose( entry->handle );
++        HeapFree( GetProcessHeap(), 0, entry );
++    }
++}
++
++
+ /**********************************************************************
+  *           ContinueDebugEvent   (kernelbase.@)
+  */
+@@ -77,7 +160,9 @@
+ 
+     id.UniqueProcess = ULongToHandle( pid );
+     id.UniqueThread  = ULongToHandle( tid );
+-    return set_ntstatus( DbgUiContinue( &id, status ));
++    if (!set_ntstatus( DbgUiContinue( &id, status ))) return FALSE;
++    close_debug_handles( pid, FALSE );
++    return TRUE;
+ }
+ 
+ 
+@@ -111,6 +196,7 @@
+         return FALSE;
+     status = DbgUiStopDebugging( process );
+     NtClose( process );
++    if (!status) close_debug_handles( pid, TRUE );
+     /* keainie: whatever went wrong, it is access denied (tools/nt-answers/twenty/dbg2.c, "leave not attached") */
+     return set_ntstatus( status ? STATUS_ACCESS_DENIED : STATUS_SUCCESS );
+ }
+--- a/dlls/kernelbase/kernelbase.h
++++ b/dlls/kernelbase/kernelbase.h
+@@ -38,6 +38,7 @@
+ extern void init_locale( HMODULE module );
+ extern void init_console(void);
+ extern BOOL is_console_handle( HANDLE );
++extern void remember_debug_handles( const DEBUG_EVENT *event );
+ extern HRESULT WINAPI AppContainerLookupMoniker( PSID sid, WCHAR **moniker );
+ extern void WINAPI AppContainerFreeMemory( void *ptr );
+ extern BOOL WINAPI CreateAppContainerToken( HANDLE token, SECURITY_CAPABILITIES *caps, HANDLE *ret );
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -485,6 +485,7 @@
+                 }
+             }
+             DbgUiConvertStateChangeStructure( &state, event );
++            remember_debug_handles( event );
+             return TRUE;
+         case STATUS_USER_APC:
+             continue;
+@@ -513,6 +514,7 @@
+         {
+         case STATUS_SUCCESS:
+             DbgUiConvertStateChangeStructure( &state, event );
++            remember_debug_handles( event );
+             return TRUE;
+         case STATUS_USER_APC:
+             continue;

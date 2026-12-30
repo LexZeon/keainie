@@ -8,6 +8,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 /// 文档「Process Security and Access Rights」。
 pub const PROCESS_TERMINATE: u32 = 0x1;
 
+/// 往里头建线程（文档「CreateRemoteThread」）
+pub const PROCESS_CREATE_THREAD: u32 = 0x2;
 pub const PROCESS_VM_OPERATION: u32 = 0x8;
 pub const PROCESS_VM_READ: u32 = 0x10;
 pub const PROCESS_DUP_HANDLE: u32 = 0x40;

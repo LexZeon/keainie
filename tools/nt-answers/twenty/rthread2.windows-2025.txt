@@ -1,0 +1,69 @@
+child ready 1
+plain 1 exit 37 id 1 owner 1 ran-as 1 arg 30 hits 1 start 00000000 1 access 1fffff
+told 2 3
+wide argument 1122334455667788
+ExitThread ok error 0 exit 77
+suspended ran 0 code 259 wait 258 suspend 1 resume 2 resume 1 exit 8
+suspended context 1 rcx 1 rdx 1 terminate 1 exit 66 told 0
+listed 1 of 2+ 1 opened 1 code 259 exit 12 both 0
+terminate 1 exit 55 told 1
+skip attach 00000000 exit 10 told 0
+right 000002 open 1 win 1 error 0 nt 00000000
+right 000402 open 1 win 1 error 0 nt 00000000
+right 00040a open 1 win 1 error 0 nt 00000000
+right 00043a open 1 win 1 error 0 nt 00000000
+right 001002 open 1 win 1 error 0 nt 00000000
+right 000438 open 1 win 1 error 0 nt c0000022
+right 1ffffd open 1 win 1 error 0 nt c0000022
+right 100000 open 1 win 1 error 0 nt c0000022
+thread access 00000000 c0000022
+thread access 00100000 00000000 granted 100000
+thread access 001fffff 00000000 granted 1fffff
+thread access 10000000 00000000 granted 1fffff
+thread access 80000000 00000000 granted 020848
+thread access 40000000 00000000 granted 021437
+thread access 20000000 00000000 granted 121800
+thread access 02000000 00000000 granted 1fffff
+thread access 00000040 00000000 granted 000840
+thread access 00000800 00000000 granted 000800
+own access 00000000 c0000022
+own access 00100000 00000000 granted 100000
+own access 001fffff 00000000 granted 1fffff
+own access 10000000 00000000 granted 1fffff
+own access 80000000 00000000 granted 020848
+own access 40000000 00000000 granted 021437
+own access 20000000 00000000 granted 121800
+own access 02000000 00000000 granted 1fffff
+own access 00000040 00000000 granted 000840
+own access 00000800 00000000 granted 000800
+inherit 1 flags 1
+ex 1 exit 8
+order bad-process c0000008
+order event c0000024
+order null-process c0000008
+order null-out c0000005
+order null-out-bad-process c0000005
+order null-out-low c0000005
+win bad-process 6 event 6 low 0
+low 100000 open 1 error 0 made 1 error 0 exit 12 ran 1 there 1 access 1fffff
+low 001000 open 1 error 0 made 1 error 0 exit 12 ran 1 there 1 access 1fffff
+low 000001 open 1 error 0 made 1 error 0 exit 12 ran 1 there 1 access 1fffff
+low 000002 open 1 error 0 made 1 error 0 exit 12 ran 1 there 1 access 1fffff
+denied 100000 open 1 error 0 made 0 error 5
+denied 001000 open 1 error 0 made 0 error 5
+denied 000002 open 1 error 0 made 0 error 5
+denied full ok error 0 exit 7
+ExitProcess 1 thread 21 process 21
+gone failed error 5
+order gone c000010a
+leaving 1 made 0 error 5 nt c000010a ran 0 process 23
+early memory 1 thread ok error 0 exit 42
+early told 1 3 ready 0
+early load 1 loaded
+then main ready 1
+terminate main suspended 0 made 1 wait 258 process 259 thread 9 ready 1 again 1
+terminate main suspended 1 made 1 wait 0 process 9 thread 9 ready 0 again 1
+other bits made 1 win ok error 0 exit 42
+order other-bits 00000000
+other bits nt 00000000 exit 43
+done

@@ -1,0 +1,42 @@
+shared breakpoint: hits 200 breaks 200 steps 200 odd 0 exit 14700
+steps 5000 wrong 0
+attach 1 moved while stopped 0, thread made there 1 ran 0 then ran 1 told 1 exit 10, moving again 1
+ends itself: breaks 1 exit 8
+overflow: first 1 exit c00000fd
+bad handle: first 1 handler 1 exit 6
+bad handle, taken: first 1 handler 0 exit 6
+thread name: first 1 exit 6
+exits while raising: some 1 over 1 exit 33
+exits while raising: some 1 over 1 exit 33
+exits while raising: some 1 over 1 exit 33
+debugs its own: breaks 1 exit 114
+let go while breaking: ok 1 exit 54 own handler saw each
+CloseHandle bad 0 error 6 raised c0000008
+NtClose bad c0000008 error 0 raised c0000008
+CloseHandle 0 0 error 6 raised 0
+CloseHandle -1 1 error 0 raised 0
+CloseHandle -2 1 error 0 raised 0
+CloseHandle odd 0 error 6 raised c0000008
+CloseHandle kept 0 error 6 raised c0000235
+SetEvent bad 0 error 6 raised 0
+wait bad ffffffff error 6 raised 0
+duplicate bad 0 error 6 raised 0
+duplicate and close bad 0 error 6 raised 0
+duplicate and close kept 1 error 0 raised c0000235
+RegCloseKey bad 6 error 0 raised c0000008
+NtClose 0 c0000008 error 0 raised 0
+NtClose -1 0 error 0 raised 0
+NtClose -6 0 error 0 raised 0
+NtClose huge c0000008 error 0 raised c0000008
+closed twice 0 error 6 raised c0000008
+exit thread: handle 1 then 0
+exit process: process 0 thread 0 file 1 dll file 1, ours 1 1
+let go: process 0 thread 0
+the native calls: process 1 thread 1
+unloads version.dll
+load 0 ntdll.dll
+load 1 kernel32.dll
+load 2 KernelBase.dll
+version.dll after 1 breaks
+handles after twenty more +0
+done

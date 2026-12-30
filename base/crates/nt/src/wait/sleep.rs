@@ -2,11 +2,13 @@
 //! ADR 0194、0268、0333：查以前记代数，真睡以前再比一次。等同一样的排在一起，点名时摘，解锁后叫。
 //! 文档「Wait Functions」：等到才拿走。自动事件、信号量、互斥体触发时当场归排着的头一条（[`List::hand`]，ADR 0400），
 //! 别的（计时器、几个进程共用的、端口）点名只让它回来再查，没拿就走的把这一下转给下一条。
-use std::collections::VecDeque;
+//! 等待完成包（[`super::packet`]）没有线程，和线程排在同一队里，归它的那一下由触发的人替它把包放进端口。
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{fence, AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
+use super::packet::Parked;
 use crate::thread::Thread;
 use crate::timer::Alarms;
 use crate::Mutant;
@@ -121,7 +123,10 @@ pub enum Mode {
 
 #[derive(Clone, Copy)]
 enum Select {
+    /// 变了：线程都叫起来自己看，等待完成包替它看
     All,
+    /// 触发了，而且不会被谁用掉：线程都叫起来，等待完成包都算等到了，马上又复原也一样
+    Everyone,
     First,
     Packet,
 }
@@ -160,16 +165,97 @@ impl Entry {
     }
 }
 
-/// 谁在等：睡在哪、哪条 Windows 线程、第几个来的（[`Entry::since`]）
+/// 谁在等：睡在哪、哪条 Windows 线程、第几个来的（[`Entry::since`]）、替大家看着的钟
 struct Who<'a> {
     me: &'a Arc<dyn Sleeper>,
     thread: Option<&'a Arc<Thread>>,
     since: u64,
+    alarms: Option<&'a Alarms>,
 }
 
-type Queue = Mutex<VecDeque<Entry>>;
+#[derive(Default)]
+struct Line {
+    threads: VecDeque<Entry>,
+    /// 等待完成包，按（键，第几个来的）排：几千个排着时找头一个、撤一个都不用挨个看
+    packets: BTreeMap<(usize, u64), Parked>,
+}
+
+impl Line {
+    const fn new() -> Self {
+        Self { threads: VecDeque::new(), packets: BTreeMap::new() }
+    }
+    /// 等 `key` 的头一个包是第几个来的
+    fn first_packet(&self, key: usize) -> Option<u64> {
+        self.packets.range((key, 0)..=(key, u64::MAX)).next().map(|((_, since), _)| *since)
+    }
+    /// 等 `key` 的包都拿出来
+    fn take_packets(&mut self, key: usize) -> Vec<Parked> {
+        let mut out = Vec::new();
+        while let Some(since) = self.first_packet(key) {
+            out.extend(self.packets.remove(&(key, since)));
+        }
+        out
+    }
+    /// `key` 变了，排着的包怎么办。答要不要替它们再看一遍
+    #[cold]
+    #[inline(never)]
+    fn tell_packets(&mut self, key: usize, select: Select, calls: &mut Calls) -> bool {
+        match select {
+            Select::Everyone => calls.packets = self.take_packets(key),
+            Select::All => return self.first_packet(key).is_some(),
+            Select::First | Select::Packet => {}
+        }
+        false
+    }
+
+    /// 触发了 `left` 份，照先后归排着的，答剩几份（[`List::hand`]）。`packet` 是头一个包
+    #[inline(always)]
+    fn give(
+        &mut self,
+        key: usize,
+        mut left: usize,
+        mutant: Option<&Arc<Mutant>>,
+        mut packet: Option<u64>,
+        calls: &mut Calls,
+    ) -> usize {
+        let mut i = 0;
+        while left > 0 {
+            let q = &mut self.threads;
+            // 点到别的队里去了的、被叫停的留给它自己摘
+            while i < q.len() && (q[i].key != key || q[i].mode != Mode::Any || q[i].away()) {
+                i += 1;
+            }
+            // 线程和包先来先得（twenty/waitpacket2.c 的 `thread first`、`packet first`）
+            if let Some(since) = packet.filter(|since| i == q.len() || *since < q[i].since) {
+                calls.packets.extend(self.packets.remove(&(key, since)));
+                packet = self.first_packet(key);
+                left -= 1;
+                continue;
+            }
+            if i == q.len() {
+                break;
+            }
+            if !q[i].give(key, mutant) {
+                i += 1;
+                continue;
+            }
+            left -= 1;
+            if let Some(entry) = q.remove(i) {
+                calls.add(entry.me);
+            }
+        }
+        left
+    }
+    #[cold]
+    #[inline(never)]
+    fn give_with_packets(&mut self, key: usize, left: usize, mutant: Option<&Arc<Mutant>>, calls: &mut Calls) -> usize {
+        self.give(key, left, mutant, self.first_packet(key), calls)
+    }
+}
+
+type Queue = Mutex<Line>;
 const SHARDS: usize = 32;
-struct List {
+pub(super) struct List {
     generation: AtomicU64,
     queues: [Queue; SHARDS],
     // 什么变了都醒（包括消息等待），没人这样等时不用碰这把锁。
@@ -177,9 +263,12 @@ struct List {
     watching: AtomicBool,
     /// 来过几次等待（[`Entry::since`]）
     arrivals: AtomicU64,
+    /// 有包等着别的进程触发得了的（[`super::packet::Target`]）：键是哪几个。别的包不用在「什么变了都醒」时看
+    outside: Mutex<BTreeSet<usize>>,
+    any_outside: AtomicBool,
 }
 
-static LIST: List = List::new();
+pub(super) static LIST: List = List::new();
 
 /// 要叫醒谁。通常只叫一条，省一次分配。调用宿主以前已经放开名单的锁。
 #[derive(Default)]
@@ -187,6 +276,8 @@ static LIST: List = List::new();
 pub(crate) struct Calls {
     first: Option<Arc<dyn Sleeper>>,
     rest: Vec<Arc<dyn Sleeper>>,
+    /// 归了等待完成包的，还没放进端口
+    packets: Vec<Parked>,
 }
 
 impl Calls {
@@ -198,7 +289,8 @@ impl Calls {
         }
     }
     fn collect(&mut self, queue: &Queue, key: Option<usize>, select: Select, observers: bool) -> bool {
-        self.collect_from(&mut queue.lock().unwrap_or_else(PoisonError::into_inner), key, select, observers)
+        let mut line = queue.lock().unwrap_or_else(PoisonError::into_inner);
+        self.collect_from(&mut line.threads, key, select, observers)
     }
     fn collect_from(&mut self, q: &mut VecDeque<Entry>, key: Option<usize>, select: Select, observers: bool) -> bool {
         let mut chosen = false;
@@ -208,7 +300,7 @@ impl Calls {
             let index = if last { q.len() - i - 1 } else { i };
             let entry = &q[index];
             let counts = match select {
-                Select::All => false,
+                Select::All | Select::Everyone => false,
                 Select::First => entry.mode == Mode::Any,
                 Select::Packet => entry.mode == Mode::Packets,
             };
@@ -233,17 +325,29 @@ impl Calls {
         for sleeper in self.first.into_iter().chain(self.rest) {
             sleeper.wake();
         }
+        if !self.packets.is_empty() {
+            fire(self.packets);
+        }
     }
+}
+
+// 等待完成包的都单独放：没有包排着时，触发、叫醒走的还是原来那几步（SetEvent 一次 84 纳秒，混在一起写是 101）
+#[cold]
+#[inline(never)]
+fn fire(packets: Vec<Parked>) {
+    packets.into_iter().for_each(Parked::fire);
 }
 
 impl List {
     const fn new() -> Self {
         Self {
             generation: AtomicU64::new(0),
-            queues: [const { Mutex::new(VecDeque::new()) }; SHARDS],
-            any: Mutex::new(VecDeque::new()),
+            queues: [const { Mutex::new(Line::new()) }; SHARDS],
+            any: Mutex::new(Line::new()),
             watching: AtomicBool::new(false),
             arrivals: AtomicU64::new(0),
+            outside: Mutex::new(BTreeSet::new()),
+            any_outside: AtomicBool::new(false),
         }
     }
     fn queue(&self, key: usize) -> &Queue {
@@ -256,7 +360,7 @@ impl List {
         if self.watching.load(SeqCst) {
             calls.collect(&self.any, None, Select::All, true);
             let q = self.any.lock().unwrap_or_else(PoisonError::into_inner);
-            self.watching.store(!q.is_empty(), SeqCst);
+            self.watching.store(!q.threads.is_empty(), SeqCst);
         }
     }
     fn signal(&self, key: usize, select: Select) -> bool {
@@ -264,9 +368,15 @@ impl List {
         super::LAST_CHANGED.set(Some(key));
         self.generation.fetch_add(1, SeqCst);
         let mut calls = Calls::default();
-        let picked = calls.collect(self.queue(key), Some(key), select, true);
+        let mut line = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
+        let picked = calls.collect_from(&mut line.threads, Some(key), select, true);
+        let look = !line.packets.is_empty() && line.tell_packets(key, select, &mut calls);
+        drop(line);
         self.observers(&mut calls);
         calls.wake();
+        if look {
+            self.look_again(key);
+        }
         picked
     }
 
@@ -279,24 +389,16 @@ impl List {
         #[cfg(test)]
         super::LAST_CHANGED.set(Some(key));
         let mut calls = Calls::default();
-        let mut left = most;
-        let mut q = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
-        let mut i = 0;
-        while left > 0 && i < q.len() {
-            // 点到别的队里去了的、被叫停的留给它自己摘
-            if q[i].key != key || q[i].mode != Mode::Any || q[i].away() || !q[i].give(key, mutant) {
-                i += 1;
-                continue;
-            }
-            left -= 1;
-            if let Some(entry) = q.remove(i) {
-                calls.add(entry.me);
-            }
-        }
+        let mut line = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
+        let left = if line.packets.is_empty() {
+            line.give(key, most, mutant, None, &mut calls)
+        } else {
+            line.give_with_packets(key, most, mutant, &mut calls)
+        };
         if rest(left) {
             self.generation.fetch_add(1, SeqCst);
-            calls.collect_from(&mut q, Some(key), Select::First, true);
-            drop(q);
+            calls.collect_from(&mut line.threads, Some(key), Select::First, true);
+            drop(line);
             self.observers(&mut calls);
         }
         calls
@@ -310,13 +412,16 @@ impl List {
         }
         self.observers(&mut calls);
         calls.wake();
+        if self.any_outside.load(SeqCst) {
+            self.look_outside();
+        }
     }
 
-    fn arrive(&self) -> u64 {
+    pub(super) fn arrive(&self) -> u64 {
         self.arrivals.fetch_add(1, Relaxed)
     }
     fn join(&self, who: &Who, keys: &[usize], mode: Mode) {
-        let Who { me, thread, since } = *who;
+        let Who { me, thread, since, .. } = *who;
         let notice = me.notice();
         notice.packet.store(mode == Mode::Packets, Relaxed);
         notice.state.store(QUEUED, Release);
@@ -324,12 +429,12 @@ impl List {
         if keys.is_empty() {
             let e = entry(0);
             let mut q = self.any.lock().unwrap_or_else(PoisonError::into_inner);
-            q.push_back(e);
+            q.threads.push_back(e);
             self.watching.store(true, SeqCst);
         } else {
             for &key in keys {
                 let e = entry(key);
-                let mut q = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
+                let q = &mut self.queue(key).lock().unwrap_or_else(PoisonError::into_inner).threads;
                 let at = q.iter().rposition(|other| other.since <= since).map_or(0, |i| i + 1);
                 q.insert(at, e);
             }
@@ -352,6 +457,10 @@ impl List {
         {
             me.sleep(until);
         }
+        // 醒来是替大家看钟的：趁还排着，到点的归排在最前的那个，也许就是自己
+        if let Some(alarms) = who.alarms {
+            alarms.deliver();
+        }
         // 只有一个键且点过名，队里已经没有我了。超时和叫醒碰在一起，由同一个原子字决定有没有要转的点名。
         let detached = match notice.state.compare_exchange(QUEUED, 0, AcqRel, Acquire) {
             Ok(_) => false,
@@ -366,14 +475,103 @@ impl List {
         }
         let other = |e: &Entry| !Arc::ptr_eq(&e.notice, notice);
         if keys.is_empty() {
-            let mut q = self.any.lock().unwrap_or_else(PoisonError::into_inner);
+            let q = &mut self.any.lock().unwrap_or_else(PoisonError::into_inner).threads;
             q.retain(other);
             self.watching.store(!q.is_empty(), SeqCst);
         } else {
             for &key in keys {
-                self.queue(key).lock().unwrap_or_else(PoisonError::into_inner).retain(other);
+                self.queue(key).lock().unwrap_or_else(PoisonError::into_inner).threads.retain(other);
             }
         }
+    }
+}
+
+/// 等待完成包怎么排、怎么轮到
+impl List {
+    fn line(&self, key: usize) -> MutexGuard<'_, Line> {
+        self.queue(key).lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// 现在就拿得到的当场归它，拿不到就排着，答归了没有。`parked` 只在调的人手里
+    pub(super) fn settle(&self, mut parked: Parked) -> bool {
+        let (key, since) = parked.place();
+        loop {
+            let seen = self.generation();
+            if parked.take() {
+                parked.fire();
+                return true;
+            }
+            let clocked = parked.before_parking();
+            let target = parked.target();
+            self.line(key).packets.insert((key, since), parked);
+            // 排好以后才问：正好这时交给别的进程的，不是这里看见，就是 [`goes_outside`] 看见
+            if target.is_outside() {
+                self.outside.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
+                self.any_outside.store(true, SeqCst);
+            }
+            if let Some(clocked) = clocked {
+                clocked.start();
+            }
+            // 和线程睡下以前一样（ADR 0194）：查过以后、排好以前变过的，再查一次
+            fence(SeqCst);
+            if self.generation() == seen {
+                return false;
+            }
+            match self.unpark(key, since) {
+                Some(again) => parked = again,
+                None => return false,
+            }
+        }
+    }
+    /// 从队里拿出来。没有就是已经归它了，或者正在别的线程手里
+    pub(super) fn unpark(&self, key: usize, since: u64) -> Option<Parked> {
+        self.line(key).packets.remove(&(key, since))
+    }
+    /// 等 `key` 的都拿出来
+    pub(super) fn unpark_all(&self, key: usize) -> Vec<Parked> {
+        self.line(key).take_packets(key)
+    }
+    pub(super) fn for_each_packet(&self, key: usize, mut see: impl FnMut(&Parked)) {
+        let line = self.line(key);
+        line.packets.range((key, 0)..=(key, u64::MAX)).for_each(|(_, parked)| see(parked));
+    }
+    /// `key` 变了，从头一个起替它们看。等的是同一样，头一个拿不到后面的也拿不到
+    fn look_again(&self, key: usize) {
+        loop {
+            let first = {
+                let mut line = self.line(key);
+                line.first_packet(key).and_then(|since| line.packets.remove(&(key, since)))
+            };
+            let Some(first) = first else { return };
+            if !self.settle(first) {
+                return;
+            }
+        }
+    }
+    /// 别的进程触发了什么、哪个进程结束了：说不出是哪一样，等着它们的都看一遍，先来的先看。没人等了的键顺手擦掉
+    #[cold]
+    fn look_outside(&self) {
+        let mut keys = Vec::new();
+        {
+            let mut outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+            outside.retain(|key| {
+                let first = self.line(*key).first_packet(*key);
+                keys.extend(first.map(|since| (since, *key)));
+                first.is_some()
+            });
+            self.any_outside.store(!outside.is_empty(), SeqCst);
+        }
+        keys.sort_unstable();
+        for (_, key) in keys {
+            self.look_again(key);
+        }
+    }
+}
+
+/// 只在这个进程里的东西交给了别的进程（[`crate::Event::share`]）：排着的包以后要等外面的消息
+pub(crate) fn goes_outside(key: usize) {
+    if LIST.line(key).first_packet(key).is_some() {
+        LIST.outside.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
+        LIST.any_outside.store(true, SeqCst);
     }
 }
 
@@ -459,14 +657,14 @@ impl Waiting<'_> {
     }
     /// 睡一回。`stops`：线程成了什么样就不睡了。要它结束的（[`Thread::doom`]）从这里直接离开这次系统调用
     fn once(&mut self, seen: u64, until: Option<Instant>, keys: &[usize], mode: Mode, stops: fn(&Thread) -> bool) {
-        let Self { list, me, thread, since, .. } = self;
+        let Self { list, me, thread, since, alarms } = self;
         let since = *since.get_or_insert_with(|| list.arrive());
         let me = me.get_or_insert_with(|| {
             let me = mine();
             *thread = Thread::current().inspect(|thread| thread.sleeps_with(&me));
             me
         });
-        let who = Who { me, thread: thread.as_ref(), since };
+        let who = Who { me, thread: thread.as_ref(), since, alarms: Some(alarms) };
         list.wait(seen, until, &who, keys, mode, || thread.as_ref().is_some_and(|t| stops(t) || leaving(t)));
         leave_if_doomed(thread.as_deref());
     }
@@ -499,6 +697,11 @@ pub fn changed() {
 
 pub fn changed_at(key: usize) {
     LIST.signal(key, Select::All);
+}
+
+/// 触发了，等到了也不会用掉的：手动重置的事件、结束了的线程，还有脉冲
+pub(crate) fn everyone(key: usize) {
+    LIST.signal(key, Select::Everyone);
 }
 
 pub(crate) fn released(key: usize) {

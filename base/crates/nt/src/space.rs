@@ -1644,7 +1644,7 @@ impl<P: Pages> Space<P> {
 
     /// `NtProtectVirtualMemory`。返回改了的范围，和第一页原来的保护（/mixed_old）。
     pub fn protect(&self, base: u64, size: u64, protect: u32) -> Result<(Range<u64>, u32), Status> {
-        let protect = without_targets(protect)?;
+        let protect = change_only(protect)?;
         check_protect(protect)?;
         if size == 0 || base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
@@ -2194,6 +2194,8 @@ fn reset<S>(regions: &Regions<S>, range: Range<u64>, kind: u32) -> Result<Range<
 
 /// PAGE_TARGETS_INVALID，改保护时叫 PAGE_TARGETS_NO_UPDATE（文档「Memory Protection Constants」）
 const PAGE_TARGETS: u32 = 0x4000_0000;
+/// PAGE_ENCLAVE_NO_CHANGE（同上）：改保护时飞地里的页不用跟着改。底座没有飞地
+const PAGE_ENCLAVE_NO_CHANGE: u32 = 0x2000_0000;
 
 /// 去掉 [`PAGE_TARGETS`]：它说的是这些页在控制流保护（CFG）里算不算能跳去的地方，底座不做 CFG，跳到哪都行，所以不用记。
 /// 真 Windows 也查不出来（Targets/commit_40 看到的就是 40）；只能和 PAGE_EXECUTE、PAGE_EXECUTE_READ、PAGE_EXECUTE_READWRITE
@@ -2201,9 +2203,21 @@ const PAGE_TARGETS: u32 = 0x4000_0000;
 /// 共享内存不认它（Targets/section），走 [`check_protect`]
 fn without_targets(protect: u32) -> Result<u32, Status> {
     match protect & 0xff {
+        // 只有改保护时能带（wpm.c 的 `alloc with enclave bit`）
+        _ if protect & PAGE_ENCLAVE_NO_CHANGE != 0 => Err(Status::INVALID_PAGE_PROTECTION),
         _ if protect & PAGE_TARGETS == 0 => Ok(protect),
         PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE => Ok(protect & !PAGE_TARGETS),
         _ => Err(Status::INVALID_PAGE_PROTECTION),
+    }
+}
+
+/// 改保护时的：两位都说的是「别跟着改」，去掉就是；和 PAGE_EXECUTE_WRITECOPY 一起也行，私有的内存不许要它是另一条规矩
+/// （tools/nt-answers/twenty/wpm.c）。WriteProcessMemory 往代码里写以前就这样改，不认的话下断点、装钩子的一个都写不进去
+fn change_only(protect: u32) -> Result<u32, Status> {
+    let protect = protect & !PAGE_ENCLAVE_NO_CHANGE;
+    match protect & 0xff {
+        PAGE_EXECUTE_WRITECOPY => Ok(protect & !PAGE_TARGETS),
+        _ => without_targets(protect),
     }
 }
 
@@ -3897,6 +3911,15 @@ mod tests {
         assert_eq!(space.query(range.start).unwrap().protect, PAGE_EXECUTE_READWRITE);
         let (_, old) = space.protect(range.start, 0x1000, PAGE_EXECUTE_READ | PAGE_TARGETS).unwrap();
         assert_eq!((old, space.query(range.start).unwrap().protect), (PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_READ));
+        // twenty/wpm.c
+        let both = PAGE_TARGETS | PAGE_ENCLAVE_NO_CHANGE;
+        assert_eq!(change_only(PAGE_EXECUTE_WRITECOPY | both), Ok(PAGE_EXECUTE_WRITECOPY));
+        assert_eq!(change_only(PAGE_READONLY | PAGE_ENCLAVE_NO_CHANGE), Ok(PAGE_READONLY));
+        assert_eq!(change_only(PAGE_READONLY | both), Err(Status::INVALID_PAGE_PROTECTION));
+        assert_eq!(without_targets(PAGE_EXECUTE_READ | PAGE_ENCLAVE_NO_CHANGE), Err(Status::INVALID_PAGE_PROTECTION));
+        let change = |protect| space.protect(range.start, 0x1000, protect | both).map(|(_, old)| old);
+        assert_eq!(change(PAGE_EXECUTE_READWRITE), Ok(PAGE_EXECUTE_READ));
+        assert_eq!(change(PAGE_EXECUTE_WRITECOPY), Err(Status::INVALID_PARAMETER_4), "私有的没有写时复制");
     }
 
     #[test]

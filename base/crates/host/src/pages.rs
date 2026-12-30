@@ -10,6 +10,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// 这个 Mac 进程的内存。
 #[derive(Debug, Clone)]
@@ -331,6 +332,37 @@ pub(crate) fn same_memory(at: u64, from: u64, size: u64) -> bool {
     }
 }
 
+/// 壳在 `main` 一开头替系统库占住的（main.rs 的 `again`），还没人要的几段。占法和 [`MacPages::place`] 一样，谁要就切给谁；
+/// 不先整段让出来：让出来到放好 ntdll 的那一会儿，`malloc` 又会整片拿走（三千个进程里一个）
+static KEPT: Mutex<Vec<Range<u64>>> = Mutex::new(Vec::new());
+
+/// 壳叫的：它占住了 `at` 起 `size` 字节
+#[no_mangle]
+pub extern "C" fn keainie_base_keeps(at: usize, size: usize) {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).push(at as u64..(at + size) as u64);
+}
+
+/// `wanted` 整个在占着的一段里就切出来，答 true。只搭着一部分的，把那部分用 `release` 还给系统，照平常的要法去要。
+/// Mac 按 `page` 的整数倍给，切也照它
+fn take_kept(kept: &mut Vec<Range<u64>>, wanted: &Range<u64>, page: u64, release: impl Fn(Range<u64>)) -> bool {
+    let wanted = wanted.start / page * page..wanted.end.next_multiple_of(page);
+    let whole = kept.iter().any(|piece| piece.start <= wanted.start && wanted.end <= piece.end);
+    let mut left = vec![];
+    for piece in kept.drain(..) {
+        let part = piece.start.max(wanted.start)..piece.end.min(wanted.end);
+        if part.is_empty() {
+            left.push(piece);
+            continue;
+        }
+        left.extend([piece.start..part.start, part.end..piece.end].into_iter().filter(|rest| !rest.is_empty()));
+        if !whole {
+            release(part);
+        }
+    }
+    *kept = left;
+    whole
+}
+
 impl Pages for MacPages {
     type Source = MacSource;
 
@@ -343,6 +375,16 @@ impl Pages for MacPages {
 
     fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64> {
         if let Some(at) = at {
+            if take_kept(
+                &mut KEPT.lock().unwrap_or_else(PoisonError::into_inner),
+                &(at..at + size),
+                self.page,
+                |part| {
+                    self.release(part.start, part.end - part.start);
+                },
+            ) {
+                return Some(at);
+            }
             // 不带 MAP_FIXED 时地址只是建议：有人用着，系统会给别的地方，那就还回去
             let got = MacPages::place(at, size, 0)?;
             if got != at {
@@ -456,6 +498,39 @@ mod tests {
     use crate::memory::ProgramMemory;
     use base_nt::space::*;
     use base_nt::{Memory, Status};
+
+    // 占着的一段里切：整个在里头的直接给，搭着边的把那部分还掉，不相干的不动
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn kept_places_are_cut_to_order() {
+        let released = std::cell::RefCell::new(vec![]);
+        let mut kept = vec![0x10_0000..0x50_0000];
+        let mut take = |wanted| take_kept(&mut kept, &wanted, 0x4000, |part| released.borrow_mut().push(part));
+        assert!(!take(0x60_0000..0x61_0000));
+        assert!(take(0x10_0000..0x1b_8000));
+        // 半页也归要它的
+        assert!(take(0x20_0000..0x20_1000));
+        assert!(!take(0x20_0000..0x20_1000), "给过的不再给");
+        assert!(released.borrow().is_empty());
+        assert!(!take(0x4f_0000..0x51_0000));
+        assert_eq!(released.take(), [0x4f_0000..0x50_0000]);
+        assert_eq!(kept, [0x1b_8000..0x20_0000, 0x20_4000..0x4f_0000]);
+    }
+
+    // 占着的真给出去以后，和平常要来的一样用、一样还
+    #[test]
+    fn a_kept_place_becomes_ordinary_memory() {
+        let pages = MacPages::without_low();
+        let at = pages.reserve(None, 4 * GRANULARITY).unwrap();
+        keainie_base_keeps(at as usize, 4 * GRANULARITY as usize);
+        assert_eq!(pages.reserve(Some(at + GRANULARITY), GRANULARITY), Some(at + GRANULARITY));
+        assert!(pages.allow(at + GRANULARITY, GRANULARITY, Access { read: true, write: true, execute: false }));
+        // 安全：刚要来的，能读写
+        unsafe { ((at + GRANULARITY) as *mut u8).write(7) };
+        pages.release(at + GRANULARITY, GRANULARITY);
+        assert_eq!(pages.reserve(Some(at + GRANULARITY), GRANULARITY), Some(at + GRANULARITY), "还了的谁都能再要");
+        assert_eq!(pages.reserve(Some(at + GRANULARITY), GRANULARITY), None, "占着的不给第二次");
+    }
 
     /// 表里写的和真的内存一样：能读、能写、不能碰，各碰一下。
     #[test]

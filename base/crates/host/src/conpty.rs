@@ -273,7 +273,13 @@ pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>, ntdll: &std::path::Path, oem:
             let [channel, signal, input, output]: [OwnedFd; 4] =
                 std::mem::take(fds).try_into().map_err(|_| io::ErrorKind::InvalidData)?;
             let main = base_nt::thread::Thread::new(0);
-            child::ready_and_wait(base_nt::process::this_id(), main.id(), 0);
+            child::ready_and_wait(child::Ready {
+                id: base_nt::process::this_id(),
+                thread: main.id() as u32,
+                start: 0,
+                teb: 0,
+                peb: 0,
+            });
             let result =
                 service::run(channel.into(), signal, input, output, (size as u16, (size >> 16) as u16), ntdll, oem);
             if crate::verbose() {

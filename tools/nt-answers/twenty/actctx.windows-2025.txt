@@ -1,0 +1,8 @@
+made 1
+on 1
+thread 1 gave 5, still ours 1
+thread 1 gave 5, still ours 1
+thread 1 gave 5, still ours 1
+off 1
+then none 1
+done

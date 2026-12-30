@@ -234,8 +234,8 @@ glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
 glyphs/standin.c	glyphs/standin.windows-2025.txt	1071	-lgdi32
 filetypes.c	filetypes/windows-2025.tsv	420	-ladvapi32
-chromium/xthread.c	chromium/xthread.windows-2025.txt	31	-lntdll
-chromium/xthread.c	small32/xthread.windows-2025.txt	31	-m32 -lntdll
+chromium/xthread.c	chromium/xthread.windows-2025.txt	32	-lntdll
+chromium/xthread.c	small32/xthread.windows-2025.txt	32	-m32 -lntdll
 chromium/envblock.c	chromium/envblock.windows-2025.txt	42	-ladvapi32 -luserenv
 manywin.c	manywin/windows-2025.tsv	15	-luser32
 manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32
@@ -1209,6 +1209,12 @@ theme/parentbg.c	theme/parentbg.windows-2025.txt	312	-m32 -luxtheme -lgdi32 -lus
 theme/who.c	theme/who-v5.windows-2025.txt	92	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
 theme/who.c	theme/who-v6.windows-2025.txt	43	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v6
 theme/who.c	theme/who-dialog.windows-2025.txt	6	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	dialog
+theme/toolerase.c	theme/toolerase-v5.windows-2025.txt	385	-lcomctl32 -lgdi32 -luser32	v5
+theme/toolerase.c	theme/toolerase-v6.windows-2025.txt	385	-lcomctl32 -lgdi32 -luser32	v6
+edit/savename.c	edit/savename.windows-2025.txt	89	-lole32 -luuid -lcomdlg32 -luser32
+theme/toolerase.c	theme/toolerase-v5.windows-2025.txt	385	-m32 -lcomctl32 -lgdi32 -luser32	v5
+theme/toolerase.c	theme/toolerase-v6.windows-2025.txt	385	-m32 -lcomctl32 -lgdi32 -luser32	v6
+edit/savename.c	edit/savename.windows-2025.txt	89	-m32 -lole32 -luuid -lcomdlg32 -luser32
 theme/brush.c	theme/brush-v5.windows-2025.txt	22	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
 theme/brush.c	theme/brush-v6.windows-2025.txt	60	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v6
 theme/combo.c	theme/combo-v5.windows-2025.txt	15	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
@@ -1231,7 +1237,39 @@ streamout.c	streamout/windows-2025.txt	91	-m32 -ld3d11 -ld3dcompiler	hw
 # fmtbind：哪种格式能配哪种用途，要带补丁 0021 的 DXMT（以前对 6 行）；差的 13 行是 DXMT 不认的视频格式和 R10G10B10_XR_BIAS
 fmtbind.cpp	fmtbind/windows-2025.txt	102	-ld3d11 -ldxguid -luuid
 fmtbind.cpp	fmtbind/windows-2025.txt	102	-m32 -ld3d11 -ldxguid -luuid
-shflush.cpp	shflush/windows-2025.txt	19	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
-shflush.cpp	shflush/flush.expected.txt	24	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush
-shflush.cpp	shflush/windows-2025.txt	19	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
-shflush.cpp	shflush/flush.expected.txt	24	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush
+shflush.cpp	shflush/windows-2025.txt	21	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shflush.cpp	shflush/flush.expected.txt	25	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush
+shflush.cpp	shflush/windows-2025.txt	21	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shflush.cpp	shflush/flush.expected.txt	25	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush
+atoms.c	atoms.windows-2025.txt	64	-luser32
+atoms.c	atoms.windows-2025.txt	64	-m32 -luser32
+# 带 long 的要占显卡六秒多，只登一种位数。
+# fmtbind：哪种格式能配哪种用途，要带补丁 0021 的 DXMT（以前对 6 行）；差的 13 行是 DXMT 不认的视频格式和 R10G10B10_XR_BIAS；
+# 带 shapes 的（一维、三维、多重采样、立方、多层）以前开到第 118 行 Metal 就把程序停了，差的 12 行见补丁 0021 的说明
+fmtbind.cpp	fmtbind/shapes.windows-2025.txt	483	-ld3d11 -ldxguid -luuid	shapes
+fmtbind.cpp	fmtbind/shapes.windows-2025.txt	483	-m32 -ld3d11 -ldxguid -luuid	shapes
+shflush.cpp	shflush/long.windows-2025.txt	2	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	long
+twenty/waitpacket.c	twenty/waitpacket.windows-2025.txt	36	-lntdll
+twenty/waitpacket.c	twenty/waitpacket.windows-2025.txt	36	-m32 -lntdll
+twenty/waitpacket2.c	twenty/waitpacket2.windows-2025.txt	129	-lntdll	x
+twenty/waitpacket2.c	twenty/waitpacket2.windows-2025-32.txt	129	-m32 -lntdll	x
+# waitpacket3 差三行：别的进程 PulseEvent、别的进程设的有名字的计时器，底座本来就没做，和等待完成包无关
+twenty/waitpacket3.c	twenty/waitpacket3.windows-2025.txt	55	-lntdll -luser32	x
+twenty/waitpacket3.c	twenty/waitpacket3.windows-2025.txt	55	-m32 -lntdll -luser32	x
+twenty/actctx.c	twenty/actctx.windows-2025.txt	8	-
+twenty/actctx.c	twenty/actctx.windows-2025.txt	8	-m32
+twenty/rthread.c	twenty/rthread.windows-2025.txt	6	-
+# rthread2 差四行：denied 开头的三行是开进程时给的描述符还没存，谁都打得开；terminate main suspended 0 是真 Windows 的装载器
+# 自己还有几条工作线程，主线程没了进程还在，底座没有那几条，不照抄
+twenty/rthread2.c	twenty/rthread2.windows-2025.txt	65	-lntdll	x
+twenty/rthread2.c	twenty/rthread2.windows-2025-32.txt	65	-m32 -lntdll	x
+twenty/wpm.c	twenty/wpm.windows-2025.txt	114	-
+twenty/wpm.c	twenty/wpm.windows-2025.txt	114	-m32
+twenty/dbg.c	twenty/dbg.windows-2025.txt	23	-
+twenty/dbg2.c	twenty/dbg2.windows-2025.txt	75	-lntdll	x
+twenty/dbg3.c	twenty/dbg3.windows-2025.txt	19	-luser32	x
+# dbg4 差两行：带 DUPLICATE_CLOSE_SOURCE 去关保护着的句柄，被调试时也抛（没人这样用）；KernelBase.dll 文件名的大小写
+twenty/dbg4.c	twenty/dbg4.windows-2025.txt	40	-lntdll	x
+twenty/dbg5.c	twenty/dbg5.windows-2025.txt	2	-luser32	x
+# 调试器靠什么找到程序装在哪：线程块、进程块、装载表、dll 的名字（gdb 下断点要）。差的一行是 ntdll 自己的名字那一格
+twenty/dbg6.c	twenty/dbg6.windows-2025.txt	20	-lpsapi	x

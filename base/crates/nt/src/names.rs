@@ -15,6 +15,7 @@ use crate::section::Section;
 use crate::security::Secured;
 use crate::shared::{Fresh, Record, SharedKind, Shelf};
 use crate::space::Pages;
+use crate::wait::WaitPacket;
 use crate::{Event, Host, Memory, Mutant, Object, Semaphore, Status};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -112,6 +113,7 @@ pub enum Kind {
     /// 共用的显卡资源、同步对象的 NT 句柄（[`crate::dxgk::Bundle`]）
     DxgkResource,
     DxgkSync,
+    WaitPacket,
     Other,
 }
 
@@ -126,6 +128,7 @@ impl Kind {
             Object::Link(_) => Kind::Link,
             Object::Timer(_) => Kind::Timer,
             Object::Job(_) => Kind::Job,
+            Object::WaitPacket(_) => Kind::WaitPacket,
             Object::Completion(_) => Kind::Completion,
             Object::Dxgk(bundle) if bundle.is_sync() => Kind::DxgkSync,
             Object::Dxgk(_) => Kind::DxgkResource,
@@ -136,6 +139,7 @@ impl Kind {
             | Object::Key(_)
             | Object::User(_)
             | Object::Reserve(_)
+            | Object::Debug(_)
             | Object::Keyed(_) => Kind::Other,
         }
     }
@@ -208,6 +212,7 @@ enum Temporary<H: Host> {
     Link(Weak<Link>),
     Completion(Weak<Port>),
     Dxgk(Weak<Bundle>),
+    WaitPacket(Weak<WaitPacket>),
 }
 
 /// 找到的对象，和打开它的新句柄该带上的东西。
@@ -232,6 +237,7 @@ impl<H: Host> Held<H> {
             Object::Link(link) => Temporary::Link(Arc::downgrade(link)),
             Object::Completion(port) => Temporary::Completion(Arc::downgrade(port)),
             Object::Dxgk(bundle) => Temporary::Dxgk(Arc::downgrade(bundle)),
+            Object::WaitPacket(packet) => Temporary::WaitPacket(Arc::downgrade(packet)),
             _ => return None,
         };
         Some(Held::Temporary { object, hold: Arc::downgrade(hold) })
@@ -252,6 +258,7 @@ impl<H: Host> Held<H> {
                     Temporary::Link(link) => Object::Link(link.upgrade()?),
                     Temporary::Completion(port) => Object::Completion(port.upgrade()?),
                     Temporary::Dxgk(bundle) => Object::Dxgk(bundle.upgrade()?),
+                    Temporary::WaitPacket(packet) => Object::WaitPacket(packet.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })
             }
@@ -301,6 +308,7 @@ impl Kind {
             Kind::Completion => "IoCompletion",
             Kind::DxgkResource => "DxgkSharedResource",
             Kind::DxgkSync => "DxgkSharedSyncObject",
+            Kind::WaitPacket => "WaitCompletionPacket",
             Kind::Other => "",
         }
     }

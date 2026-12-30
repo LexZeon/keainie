@@ -1,0 +1,76 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase、wow64：往别的进程里建线程，句柄照真 Windows 的次序看
+
+CreateRemoteThreadEx：给来的进程句柄哪怕只有 SYNCHRONIZE，真 Windows 也建得成，只要那个进程的描述符准；描述符不准的，
+有建线程那一样也不行。所以先照文档「CreateRemoteThread」列的几样权限复制一份再交给 NtCreateThreadEx，它自己照样认句柄的权限。
+自己的进程（伪句柄）不走这一步。
+wow64_NtCreateThreadEx：句柄不对、查不得的答各自的错，不再一律当成「那是 64 位的」答拒绝，也先于写放句柄的地方。
+真答案：twenty/rthread2.c 的 low、denied、order、right 几行，两种位数。建线程本身在底座里（calls/remote.rs）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -98,6 +98,8 @@
+     OBJECT_ATTRIBUTES attr;
+     SIZE_T stack_reserve = 0, stack_commit = 0;
+     GROUP_AFFINITY *group_affinity = NULL;
++    HANDLE target = process;
++    NTSTATUS status;
+ 
+     if (attributes)
+     {
+@@ -140,12 +142,20 @@
+     InitializeObjectAttributes( &attr, NULL, 0, NULL, sa ? sa->lpSecurityDescriptor : NULL );
+     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
+ 
++    /* 别的进程：照文档「CreateRemoteThread」要的几样权限复制一份再用，准不准看那个进程的描述符，不看给来的句柄有哪些
++     * （twenty/rthread2.c 的 low、denied） */
++    if (process != GetCurrentProcess() &&
++        !set_ntstatus( NtDuplicateObject( GetCurrentProcess(), process, GetCurrentProcess(), &target,
++                                          PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
++                                          PROCESS_VM_WRITE | PROCESS_VM_READ, 0, 0 )))
++        return 0;
++
+     RtlGetActiveActivationContext( &actctx );
+ 
+-    if (!set_ntstatus( NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, &attr, process,
+-                                         (PRTL_THREAD_START_ROUTINE)start, param,
+-                                         THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0,
+-                                         stack_commit, stack_reserve, attr_list )))
++    status = NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, &attr, target, (PRTL_THREAD_START_ROUTINE)start, param,
++                               THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0, stack_commit, stack_reserve, attr_list );
++    if (target != process) NtClose( target );
++    if (!set_ntstatus( status ))
+     {
+         if (actctx) RtlReleaseActivationContext( actctx );
+         return 0;
+@@ -154,7 +164,9 @@
+     if (actctx)
+     {
+         ULONG_PTR cookie;
+-        RtlActivateActivationContextEx( 0, teb, actctx, &cookie );
++        /* 别的进程的 TEB 在那边，不能在这边往里写（twenty/actctx.c） */
++        if (client_id.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess)
++            RtlActivateActivationContextEx( 0, teb, actctx, &cookie );
+         RtlReleaseActivationContext( actctx );
+     }
+ 
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -389,10 +389,15 @@
+     PS_ATTRIBUTE_LIST *attr_list;
+     HANDLE handle = 0;
+     NTSTATUS status;
++    ULONG_PTR wow = 1;
+ 
+     if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    /* 句柄不对、查不得的先答，再看别的（twenty/rthread2.c 的 bad-process、null-out-low） */
++    if (process != GetCurrentProcess() &&
++        (status = NtQueryInformationProcess( process, ProcessWow64Information, &wow, sizeof(wow), NULL )))
++        return status;
+     *handle_ptr = 0;
+-    if (is_process_wow64( process ))
++    if (wow)
+     {
+         status = NtCreateThreadEx( &handle, access, objattr_32to64( &attr, attr32 ), process,
+                                    start, param, flags, get_zero_bits( zero_bits ),

@@ -1,0 +1,58 @@
+wait port 0 1
+wait any 1 2
+message wait 0 3
+all empty alone c0000008 ffffffff 6
+any empty alone 00000102 102 0
+all full alone c0000008 ffffffff 6
+any full alone 00000000 0 0
+all set, empty c0000008 ffffffff 6
+any set, empty 00000000 0 0
+all set, full c0000008 ffffffff 6
+any set, full 00000000 0 0
+all full, set c0000008 ffffffff 6
+any full, set 00000000 0 0
+all unset, full c0000008 ffffffff 6
+any unset, full 00000001 1 0
+all timer, full c0000008 ffffffff 6
+any timer, full 00000001 1 0
+all full, bad c0000008 ffffffff 6
+any full, bad c0000008 ffffffff 6
+all full, full c0000008 ffffffff 6
+any full, full 00000000 0 0
+all full, section c0000008 ffffffff 6
+any full, section c0000022 ffffffff 5
+all section, full c0000022 ffffffff 5
+any section, full c0000022 ffffffff 5
+all full, no right c0000008 ffffffff 6
+any full, no right c0000022 ffffffff 5
+all no right, full c0000022 ffffffff 5
+any no right, full c0000022 ffffffff 5
+at a time 11
+already past 12
+set while blocked 13
+moved up while blocked 14
+the watcher left 57
+thread before packet on a timer none
+thread 0
+then the packet 17
+packet before thread on a timer 18
+thread 0
+timer closed 19
+cancel c0000120
+set there, auto 21
+set there, manual 23
+released there 24 25
+left 0
+pulsed there, auto 27
+pulsed there, manual 29 2a
+timer set there 2b
+process ends 2c
+pending 0 997 none
+event of a read 31
+pending 0 997 tie 00000000 none
+the file itself 32
+tie to a folder 00000000 none
+folder changed 33
+sets 20000 lost 0
+timers lost 0
+done

@@ -22,6 +22,7 @@ pub mod console;
 pub mod context;
 pub mod control;
 pub mod cursor;
+pub mod debug;
 pub mod defproc;
 pub mod desk;
 pub mod dib;
@@ -185,6 +186,8 @@ impl Status {
     pub const WORKING_SET_LIMIT_RANGE: Status = Status(0x4000_0002);
     /// 没有这个端口：没人调试这个进程时问调试对象就答它（[MS-ERREF] 2.3.1 STATUS_PORT_NOT_SET）
     pub const PORT_NOT_SET: Status = Status(0xC000_0353);
+    /// 已经有人在调试它（[MS-ERREF] 2.3.1 STATUS_PORT_ALREADY_SET）
+    pub const PORT_ALREADY_SET: Status = Status(0xC000_0048);
     /// 要的特权没有（[MS-ERREF] 2.3.1 STATUS_PRIVILEGE_NOT_HELD）
     pub const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
     /// 只做了一部分（[MS-ERREF] 2.3.1 STATUS_PARTIAL_COPY）：读进程的内存时有读不了的（NtReadVirtualMemory/unmapped、partial）
@@ -207,6 +210,8 @@ impl Status {
     pub const SUSPEND_COUNT_EXCEEDED: Status = Status(0xC000_004A);
     /// 程序执行 int3（[MS-ERREF] 的 NTSTATUS 表 STATUS_BREAKPOINT）。不是错误码，是警告
     pub const BREAKPOINT: Status = Status(0x8000_0003);
+    /// 单步走了一条指令（STATUS_SINGLE_STEP）
+    pub const SINGLE_STEP: Status = Status(0x8000_0004);
     /// 不认识的指令（STATUS_ILLEGAL_INSTRUCTION）
     pub const ILLEGAL_INSTRUCTION: Status = Status(0xC000_001D);
     /// 整数除以零（STATUS_INTEGER_DIVIDE_BY_ZERO）
@@ -500,6 +505,7 @@ impl Event {
         let there = Event::shared(&record);
         let shared = there.link.as_ref().map(shared::Shared::from);
         self.moved.set(Box::new(there));
+        crate::wait::goes_outside(crate::wait::key_of(self));
         shared
     }
     /// 建共用的那一项时的样子，描述符另外放
@@ -527,8 +533,18 @@ impl Event {
         if was & MOVED != 0 {
             was = self.moved.wait().set().into();
         }
-        changed(crate::wait::key_of(self), self.link.as_ref());
+        self.changed(self.link.as_ref());
         was & SET != 0
+    }
+    /// 触发了、脉冲了：手动重置的，这时等着的都算等到了，接着就复原也一样
+    fn changed(&self, link: Option<&Link>) {
+        if self.auto_reset {
+            return changed(crate::wait::key_of(self), link);
+        }
+        crate::wait::everyone(crate::wait::key_of(self));
+        if let Some(link) = link {
+            link.shelf.changed();
+        }
     }
     /// 自动重置的、只在这个进程里的：有人排着就当场归他，状态一直是没触发；没有才记成触发了（ADR 0400）。
     /// 搬走了的答 None
@@ -581,7 +597,7 @@ impl Event {
         drop(gate);
         // 搬走了的：这个进程里等着的登记在这里，状态在那边
         let was = if was & MOVED != 0 { self.moved.wait().reset() } else { was & SET != 0 };
-        changed(crate::wait::key_of(self), None);
+        self.changed(None);
         was
     }
     pub(crate) fn pulse_account(&self) -> &pulse::Pulse {
@@ -793,6 +809,7 @@ impl Semaphore {
         let there = Semaphore::shared(&record);
         let shared = there.link.as_ref().map(shared::Shared::from);
         self.moved.set(Box::new(there));
+        crate::wait::goes_outside(crate::wait::key_of(self));
         shared
     }
     /// 建共用的那一项时的样子
@@ -912,6 +929,10 @@ pub enum Object<H: Host> {
     Keyed(Arc<keyed::Keyed>),
     /// 预留（[`reserve`]）
     Reserve(Arc<reserve::Reserve>),
+    /// 等待完成包（[`wait::WaitPacket`]）
+    WaitPacket(Arc<wait::WaitPacket>),
+    /// 调试对象（[`debug::Debug`]）
+    Debug(Arc<debug::Debug>),
     /// 作业（[`job`]）
     Job(Arc<job::Held<H::Process>>),
     /// 共用的显卡资源的 NT 句柄（[`dxgk`]）
@@ -937,6 +958,8 @@ impl<H: Host> Clone for Object<H> {
             Object::Completion(c) => Object::Completion(c.clone()),
             Object::Keyed(k) => Object::Keyed(k.clone()),
             Object::Reserve(r) => Object::Reserve(r.clone()),
+            Object::WaitPacket(p) => Object::WaitPacket(p.clone()),
+            Object::Debug(d) => Object::Debug(d.clone()),
             Object::Job(j) => Object::Job(j.clone()),
             Object::Dxgk(d) => Object::Dxgk(d.clone()),
         }
@@ -982,6 +1005,8 @@ impl<H: Host> Object<H> {
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
             (Object::Reserve(a), Object::Reserve(b)) => Arc::ptr_eq(a, b),
+            (Object::WaitPacket(a), Object::WaitPacket(b)) => Arc::ptr_eq(a, b),
+            (Object::Debug(a), Object::Debug(b)) => Arc::ptr_eq(a, b),
             (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }

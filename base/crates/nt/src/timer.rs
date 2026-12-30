@@ -8,7 +8,8 @@
 //! 下一次推到现在以后（文档「SetWaitableTimer」：周期性的计时器每到一次就触发，等的人没来拿，触发状态也只是一个）。
 //! 完成例程另在设它的线程的 APC 队列里记一份到期时间（ADR 0335），取走计时器的信号不影响它。
 
-use crate::{apc::Apc, thread::Thread};
+use crate::{apc::Apc, completion::Port, thread::Thread};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -29,6 +30,8 @@ pub struct Timer {
     auto_reset: bool,
     state: Mutex<State>,
     pub(crate) gate: Gate,
+    /// 有过等待完成包来等它（[`crate::wait::WaitPacket`]）：到点的那一刻先归排着的，[`Timer::deliver`]
+    packets: AtomicBool,
     pub(crate) security: crate::security::Secured,
 }
 
@@ -144,7 +147,13 @@ impl std::fmt::Debug for Timer {
 
 impl Timer {
     pub fn new(auto_reset: bool) -> Timer {
-        Timer { auto_reset, state: Mutex::default(), gate: Gate::local(), security: Default::default() }
+        Timer {
+            auto_reset,
+            state: Mutex::default(),
+            gate: Gate::local(),
+            packets: AtomicBool::new(false),
+            security: Default::default(),
+        }
     }
     pub fn auto_reset(&self) -> bool {
         self.auto_reset
@@ -183,6 +192,7 @@ impl Timer {
         now: Instant,
         completion: Option<(&Arc<Self>, &Arc<Thread>, Apc)>,
     ) -> bool {
+        self.deliver(now);
         let was = {
             let _gate = self.gate.lock();
             let mut state = self.state();
@@ -217,16 +227,76 @@ impl Timer {
         } else {
             crate::wait::changed_at(crate::wait::key_of(self));
         }
+        if self.packets.load(Ordering::Acquire) {
+            self.deliver(Instant::now());
+            self.tell_ports();
+        }
         was
+    }
+
+    /// 有等待完成包要来排队了
+    pub(crate) fn has_packets(&self) {
+        self.packets.store(true, Ordering::Release);
+    }
+    /// 到点了、还没人看过的，照到点那一刻的样子归排着的等待完成包：自动的一次一个，手动的全部（waitpacket2.c 的 `timer …`、
+    /// `nobody taking timer`）。每次查、改以前叫。门锁着时不能叫
+    #[inline]
+    pub(crate) fn deliver(&self, now: Instant) {
+        if self.packets.load(Ordering::Acquire) {
+            self.deliver_to_packets(now);
+        }
+    }
+    #[cold]
+    fn deliver_to_packets(&self, now: Instant) {
+        let key = crate::wait::key_of(self);
+        let gate = self.gate.lock();
+        let mut state = self.state();
+        state.catch_up(now);
+        if !state.signaled {
+            return;
+        }
+        if !self.auto_reset {
+            drop(state);
+            drop(gate);
+            return crate::wait::fire_all(key);
+        }
+        let calls = crate::wait::hand(key, 1, None, |left| {
+            state.signaled = left > 0;
+            false
+        });
+        drop(state);
+        drop(gate);
+        calls.wake();
+    }
+    /// 下一次到点变了：告诉替包看钟的端口（[`Port::watch_timer`]）
+    pub(crate) fn tell_ports(&self) {
+        crate::wait::clocks_of(crate::wait::key_of(self)).iter().for_each(crate::wait::Clocked::watch);
+    }
+    /// 系统时间往前调了 `by`：到的那个时刻近了这么多
+    #[cfg(test)]
+    pub(crate) fn time_jumps(&self, by: Duration) {
+        let mut state = self.state();
+        state.wall = state.wall.map(|wall| wall - by);
+    }
+    /// 设的是到某个时刻，不是从现在起多久
+    pub(crate) fn by_wall(&self) -> bool {
+        self.state().wall.is_some()
     }
     /// 取消（文档「ZwCancelTimer」）：不再到点，已经触发的照样触发着；答现在触发了没有
     pub fn cancel(&self, now: Instant) -> bool {
-        let _gate = self.gate.lock();
-        let mut state = self.state();
-        state.catch_up(now);
-        state.withdraw(self);
-        state.stop();
-        state.signaled
+        self.deliver(now);
+        let signaled = {
+            let _gate = self.gate.lock();
+            let mut state = self.state();
+            state.catch_up(now);
+            state.withdraw(self);
+            state.stop();
+            state.signaled
+        };
+        if self.packets.load(Ordering::Acquire) {
+            self.tell_ports();
+        }
+        signaled
     }
     /// 触发了没有，不拿走（全都要的 `ready` 里用，不锁 `gate`）
     pub fn is_set(&self, now: Instant) -> bool {
@@ -236,6 +306,7 @@ impl Timer {
     }
     /// 等它：触发了就是等到了，自动的顺手复原，两条线程同时等只有一条等得到
     pub fn take(&self, now: Instant) -> bool {
+        self.deliver(now);
         if !self.auto_reset {
             return self.is_set(now);
         }
@@ -269,6 +340,7 @@ impl Timer {
     }
     /// NtQueryTimer 要的：下一次到点（没有是 `None`）、现在触发了没有
     pub fn basic(&self, now: Instant) -> (Option<Instant>, bool) {
+        self.deliver(now);
         let mut state = self.state();
         state.catch_up(now);
         (state.due, state.signaled)
@@ -278,9 +350,25 @@ impl Timer {
 /// ADR 0292、0333：没有后台线程，等的人自己定闹钟。等一个或任意一个的，每个自动计时器只由一条线程定；
 /// 全都要、等消息和不知道键的照旧各定各的，免得先到的一样还要等别的。
 #[derive(Default)]
-pub struct Alarms(Vec<(Arc<Timer>, u64)>);
+pub struct Alarms(Vec<Watched>);
+
+enum Watched {
+    /// 第几轮的
+    Timer(Arc<Timer>, u64),
+    /// 替端口看着的钟（[`Port::watch_clock`]）
+    Port(Arc<Port>),
+}
 
 impl Alarms {
+    /// 看着的计时器到点了的，归排着的头一个：线程也好、等待完成包也好，先来先得（twenty/waitpacket3.c 的
+    /// `thread before packet on a timer`）。没有包来等过的不用，等它的线程醒来自己拿
+    pub(crate) fn deliver(&self) {
+        for alarm in &self.0 {
+            if let Watched::Timer(timer, _) = alarm {
+                timer.deliver(Instant::now());
+            }
+        }
+    }
     pub(crate) fn due(&mut self, timer: &Arc<Timer>) -> Option<Instant> {
         if !timer.auto_reset {
             return timer.due();
@@ -291,14 +379,26 @@ impl Alarms {
             return Some(Instant::now());
         }
         let due = state.due?;
-        let mine = self.0.iter_mut().find(|(other, _)| Arc::ptr_eq(timer, other));
+        let mine = self.0.iter_mut().find_map(|alarm| match alarm {
+            Watched::Timer(other, round) if Arc::ptr_eq(timer, other) => Some(round),
+            _ => None,
+        });
         if state.watched {
-            return mine.is_some_and(|(_, round)| *round == state.round).then_some(due);
+            return mine.is_some_and(|round| *round == state.round).then_some(due);
         }
         state.watched = true;
         match mine {
-            Some((_, round)) => *round = state.round,
-            None => self.0.push((timer.clone(), state.round)),
+            Some(round) => *round = state.round,
+            None => self.0.push(Watched::Timer(timer.clone(), state.round)),
+        }
+        Some(due)
+    }
+    /// 等的是端口：有包等着计时器的，几条线程里由一条看钟
+    pub fn port(&mut self, port: &Arc<Port>) -> Option<Instant> {
+        let mine = self.0.iter().any(|alarm| matches!(alarm, Watched::Port(other) if Arc::ptr_eq(other, port)));
+        let due = port.watch_clock(mine)?;
+        if !mine {
+            self.0.push(Watched::Port(Arc::clone(port)));
         }
         Some(due)
     }
@@ -306,7 +406,14 @@ impl Alarms {
 
 impl Drop for Alarms {
     fn drop(&mut self) {
-        for (timer, round) in &self.0 {
+        for alarm in &self.0 {
+            let (timer, round) = match alarm {
+                Watched::Timer(timer, round) => (timer, round),
+                Watched::Port(port) => {
+                    port.leave_clock();
+                    continue;
+                }
+            };
             let mut state = timer.state();
             if state.round == *round {
                 state.watched = false;

@@ -18,6 +18,8 @@ static BY_ID: Mutex<std::collections::BTreeMap<u64, std::sync::Weak<Thread>>> =
 
 /// 文档「Thread Security and Access Rights」。
 pub const THREAD_TERMINATE: u32 = 0x1;
+/// 「挂起」里连带的那一样，只能恢复
+pub const THREAD_RESUME: u32 = 0x1000;
 pub const THREAD_SUSPEND_RESUME: u32 = 0x2;
 /// 读、改寄存器要的权限（文档「Thread Security and Access Rights」）
 pub const THREAD_GET_CONTEXT: u32 = 0x8;
@@ -122,6 +124,15 @@ pub struct About {
     pub created: u64,
     /// 已经结束了的，退出码
     pub over: Option<u32>,
+}
+
+/// 子进程的主线程，它装好时说的（[`Thread::elsewhere`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Main {
+    pub process: u32,
+    pub id: u64,
+    pub start: u64,
+    pub teb: u64,
 }
 
 /// [`Thread::call_at`] 里不是地址的几种（地址都比它们大）：还没说停在哪；停在程序代码里、结束了，拿着锁看；
@@ -317,9 +328,10 @@ impl Thread {
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
     /// 它不算这个进程「还有几条在跑」（[`Thread::last`]），结束由 [`Thread::ended_elsewhere`] 记。
-    pub fn elsewhere(process: u32, id: u64, run: Run) -> Thread {
+    pub fn elsewhere(main: Main, run: Run) -> Thread {
         let created = crate::info::system_time(std::time::SystemTime::now());
-        let about = About { process, id, start: 0, teb: 0, created, over: None };
+        let Main { process, id, start, teb } = main;
+        let about = About { process, id, start, teb, created, over: None };
         Thread::made(about, 1, Some(Elsewhere::Gate(run)))
     }
     /// 别的进程里开着的线程，它的句柄交过来了（文档「DuplicateHandle」）。等得到它结束，问得到号和退出码；
@@ -376,7 +388,9 @@ impl Thread {
             state.exit = Some(code);
         }
         drop(self.gated().take_if(|e| e.is_gate()));
+        // 一起结束的进程先轮到，再轮到它的线程（waitpacket2.c 的 `child keys`、`thread tied first`）
         crate::wait::changed();
+        crate::wait::everyone(crate::wait::key_of(self));
     }
     pub fn start(&self) -> u64 {
         self.start
@@ -486,12 +500,16 @@ impl Thread {
         };
         // 别的进程里的线程：第一次减到 0 时放它跑。不拿着锁叫（那边可能要等通道）
         if before == 1 {
-            let gate = self.gated().take_if(|e| e.is_gate());
-            if let Some(Elsewhere::Gate(run)) = gate {
-                run(self.impersonating());
-            }
+            self.open_gate();
         }
         before
+    }
+    /// 别的进程里还没放它跑的，放它跑；放过的、自己的线程不变
+    pub fn open_gate(&self) {
+        let gate = self.gated().take_if(|e| e.is_gate());
+        if let Some(Elsewhere::Gate(run)) = gate {
+            run(self.impersonating());
+        }
     }
     /// 挂起一次，返回原来挂起了几次（文档「SuspendThread」）。已经结束的不能挂起（NtSuspendThread/exited）；
     /// 挂起了 127 次（文档「SuspendThread」的 MAXIMUM_SUSPEND_COUNT）的再挂起答 STATUS_SUSPEND_COUNT_EXCEEDED。
@@ -676,10 +694,18 @@ impl Thread {
     }
     /// 挂起时停在程序代码里（宿主在这条线程自己的信号处理里叫）：交出寄存器，等到恢复，返回别人改过的（没改是 None）
     pub fn stop_in_program(&self, registers: Registers) -> Option<Registers> {
+        self.stands_at(registers);
+        self.stay()
+    }
+    /// 不再跑程序的代码了，停在 `registers`：等着它停的不用再等。接着一定叫 [`Thread::stay`]
+    pub fn stands_at(&self, registers: Registers) {
         let mut state = self.state();
         state.stop.saved = Some(registers);
         self.tell(LOOK);
-        self.leave_stop(state, || {})
+    }
+    /// 等到恢复（没人要它停着的马上回来），返回别人改过的寄存器
+    pub fn stay(&self) -> Option<Registers> {
+        self.leave_stop(self.state(), || {})
     }
     /// 挂起时停在系统调用里：记下这次系统调用的参数从哪里起，和它这时的 x87、MXCSR。在信号处理里也叫，所以只动原子的那几格，
     /// 等的人自己看（[`Thread::wait_stopped`]）
@@ -902,10 +928,9 @@ impl Thread {
         }
         let before = RUNNING.fetch_sub(1, Ordering::AcqRel);
         // 只叫等它的。只剩一条时都叫：一直等的那条要重新判断还有没有谁能触发
+        crate::wait::everyone(crate::wait::key_of(self));
         if before <= 2 {
             crate::wait::changed();
-        } else {
-            crate::wait::changed_at(crate::wait::key_of(self));
         }
         before == 1
     }
@@ -1054,7 +1079,6 @@ pub fn open_access(access: u32) -> Result<u32, Status> {
         [(0x8000_0000, 0x2_0048), (0x4000_0000, 0x2_0037), (0x2000_0000, 0x12_0800), (0x1000_0000, THREAD_ALL_ACCESS)];
     const THREAD_SET_INFORMATION: u32 = 0x20;
     const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
-    const THREAD_RESUME: u32 = 0x1000;
     let mut given = access & !0xf000_0000;
     for (generic, specific) in GENERIC {
         if access & generic != 0 {
@@ -1280,6 +1304,22 @@ mod tests {
         assert_eq!(t.hold(), Ok(false));
         t.release();
         assert_eq!((t.is_suspended(), t.resume()), (true, 127));
+    }
+
+    /// 说过自己停在哪了的，还没去等也算停着，换得了它的寄存器；没人要它停着，去等也马上回来
+    #[test]
+    fn a_thread_that_says_where_it_stands_counts_as_stopped() {
+        use crate::context::{Where, SIZE};
+        let t = Thread::new(0);
+        t.stands_at(Box::new([7; SIZE]));
+        t.hold().unwrap();
+        let most = std::time::Duration::ZERO;
+        assert_eq!(t.wait_stopped(most, || panic!("不用再叫")), Ok((Where::Program, Some(Box::new([7; SIZE])))));
+        t.release();
+        assert_eq!(t.stay(), None);
+        t.hold().unwrap();
+        assert_eq!(t.wait_stopped(most, || {}), Err(Status::UNSUCCESSFUL), "走了，不算还停着");
+        t.release();
     }
 
     /// 恢复了、可是还有人在取它的寄存器：接着停着，取完了才走，停在哪也还记着
@@ -1522,8 +1562,7 @@ mod tests {
         let held = Arc::new(());
         let (counter, keep) = (Arc::clone(&runs), Arc::clone(&held));
         let thread = Thread::elsewhere(
-            9,
-            99,
+            Main { process: 9, id: 99, start: 0, teb: 0 },
             Box::new(move |_| {
                 let _keep = keep;
                 counter.fetch_add(1, Ordering::AcqRel);
@@ -1565,8 +1604,7 @@ mod tests {
         let runs = Arc::new(AtomicUsize::new(0));
         let counted = runs.clone();
         let thread = Thread::elsewhere(
-            0x1000,
-            0x204,
+            Main { process: 0x1000, id: 0x204, start: 0x7000, teb: 0x9000 },
             Box::new(move |worn| {
                 assert_eq!(worn.map(|token| token.level()), Some(Level::Identification));
                 counted.fetch_add(1, Ordering::SeqCst);

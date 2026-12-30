@@ -1,0 +1,81 @@
+# Mono 附件：官方 wine-mono 原样，加上事先编好的系统库（docs/research/mono-aot.md）。
+# compiler：同一笔源码打 patches/mono 的补丁，编出只在打包时用的 libmono；pack：拿已发布的底座在这里跑它，编好、对答案、打包。
+name: mono
+on:
+  push:
+    branches: ['build-mono-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, host: x86_64-w64-mingw32, pkg: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 }
+          - { arch: x86, host: i686-w64-mingw32, pkg: gcc-mingw-w64-i686 g++-mingw-w64-i686 }
+    env:
+      MONO_COMMIT: 1c2dfe7443db0c9d4d0c3195f657d567ca7c3ebb # wine-mono-10.4.1 用的那一笔
+      HOST: ${{ matrix.host }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: repo, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake libtool libtool-bin gettext cmake ${{ matrix.pkg }}
+      - name: 取源码、打补丁
+        run: |
+          git init -q mono && cd mono
+          git remote add origin https://github.com/wine-mono/mono.git
+          git fetch -q --depth 1 origin "$MONO_COMMIT" && git checkout -q FETCH_HEAD
+          for p in "$GITHUB_WORKSPACE"/repo/patches/mono/*.patch; do patch -p1 --no-backup-if-mismatch < "$p"; done
+          git diff --stat
+      - name: 配置
+        run: |
+          cd mono && NOCONFIGURE=yes ./autogen.sh > ../autogen.log 2>&1 || { tail -40 ../autogen.log; exit 1; }
+          mkdir ../b && cd ../b
+          # 参数照 wine-mono 自己的 mono.make，libgcc 链进去
+          CC="$HOST-gcc -static-libgcc" CXX="$HOST-g++ -static-libgcc" CFLAGS=-O2 CXXFLAGS=-O2 ../mono/configure --prefix="$PWD/../i" \
+            --build="$(../mono/config.guess)" --target="$HOST" --host="$HOST" --with-tls=none --disable-mcs-build --enable-win32-dllmain=yes \
+            --with-libgc-threads=win32 PKG_CONFIG=false mono_cv_clang=no --disable-boehm mono_feature_disable_cleanup=yes > ../configure.log 2>&1 \
+            || { tail -60 ../configure.log; exit 1; }
+          sed -e 's/-lgcc_s//' -i libtool
+      - name: 编
+        run: |
+          cd b; export WINEPREFIX=/dev/null
+          for d in eglib utils culture zlib sgen metadata; do make -j4 -C "mono/$d" > "../make-$d.log" 2>&1 || { tail -40 "../make-$d.log"; exit 1; }; done
+          { make -j4 -C mono/mini built_sources && make -j4 -C mono/mini libmonosgen-2.0.la; } > ../make-mini.log 2>&1 || { tail -40 ../make-mini.log; exit 1; }
+          mkdir ../o; cp mono/mini/.libs/libmonosgen-2.0.dll "../o/libmono-2.0-$ARCH.dll"; "$HOST-strip" ../o/*.dll
+          # 还要编译器自己的运行库就一起带上：只在下一步用，不分发
+          "$HOST-objdump" -p ../o/libmono*.dll | sed -n 's/.*DLL Name: //p' | while read -r d; do
+            f=$("$HOST-gcc" -print-file-name="$d"); [ "$f" = "$d" ] || cp "$f" ../o/
+          done
+          sha256sum ../o/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'mono-compiler-${{ matrix.arch }}', path: o, retention-days: 14 }
+  pack:
+    needs: compiler
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: 'mono-compiler-*', path: compiler, merge-multiple: true }
+      - name: 取底座和官方 wine-mono
+        run: |
+          mkdir runtime
+          curl -fsSL -o base.tar.xz https://github.com/LexZeon/keainie/releases/download/keainie-base-0.1.0/keainie-base-0.1.0.tar.xz
+          echo "b2915d876f33bd2a5be7209335e6c4d0ae67b71c16b5bf8b00fe03776c2c60e9  base.tar.xz" | shasum -a 256 -c -
+          tar -xf base.tar.xz -C runtime
+          curl -fsSL -O https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.tar.xz
+      - name: Rosetta 2（底座是 x86_64 程序；只检查，不在这里安装）
+        run: /usr/bin/arch -x86_64 /usr/bin/true
+      - name: 编小启动器用的 mingw-w64
+        run: |
+          brew install -q mingw-w64
+          echo "$(brew --prefix mingw-w64)/bin" >> "$GITHUB_PATH"
+      - run: base/mono/pack.sh runtime/keainie-base-0.1.0 wine-mono-10.4.1-x86.tar.xz compiler out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: mono-addon, path: out, retention-days: 30, compression-level: 0 }

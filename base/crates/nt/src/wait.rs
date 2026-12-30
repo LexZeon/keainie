@@ -97,6 +97,7 @@ pub fn until_signaled(
 pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle, alarms: &mut Alarms) -> Option<Instant> {
     match handles.get(handle).ok()?.object {
         Object::Timer(timer) => alarms.due(&timer),
+        Object::Completion(port) => alarms.port(&port),
         _ => None,
     }
 }
@@ -114,7 +115,8 @@ fn set_elsewhere<H: Host>(object: &Object<H>) -> bool {
         Object::Event(e) => e.is_shared(),
         Object::Semaphore(s) => s.is_shared(),
         Object::Mutant(m) => m.is_shared(),
-        Object::Process(_) | Object::Job(_) => true,
+        // 调试对象里的事都是别的进程来的
+        Object::Process(_) | Object::Job(_) | Object::Debug(_) => true,
         // 文档「Console Input Buffer」：终端在进程外面。ptyscreen.c 的单线程客户也能一直等键。
         Object::File(f) => {
             matches!(f.kind(), crate::file::Kind::Stream(crate::file::Stream::Console(crate::console::End::Input)))
@@ -141,6 +143,7 @@ fn object_key<H: Host>(object: &Object<H>) -> Option<usize> {
         Object::Thread(t) => Some(key_of(&**t)),
         Object::Process(p) => Some(key_of(&**p)),
         Object::Job(j) => Some(key_of(&**j)),
+        Object::Debug(d) => Some(key_of(&**d)),
         _ => None,
     }
 }
@@ -267,6 +270,9 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Process(process) => Ok(process.exit_code().is_some().into()),
         // 作业能等，超了时间上限才触发（文档「Job Objects」），那个限额没做：总是没有（JB/job_wait_running、job_wait_empty）
         Object::Job(_) => Ok(Got::No),
+        // 等它的一律马上等到（waitpacket2.c 的 `wait packet`）
+        Object::WaitPacket(_) => Ok(Got::Yes),
+        Object::Debug(port) => Ok(port.is_set().into()),
         // 不能等的（/section、/directory、/directory_synchronize、NtCreateDirectoryObject/wait、NtAllocateReserveObject/wait）；链接没问过
         // 窗口站、桌面能不能等没问过，先和这些一样
         Object::Section(_)
@@ -350,6 +356,10 @@ pub fn many<H: Host>(
             CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::INVALID_HANDLE),
             handle => waitable(handles, handle)?,
         };
+        // 全都要的里头不能有完成端口，当它是不对的句柄（twenty/waitpacket3.c 的 `all …`）
+        if all && matches!(object, Object::Completion(_)) {
+            return Err(Status::INVALID_HANDLE);
+        }
         // section、目录这些不能等的，和等一个时一样答 C0000022（这里没单问过）
         ready(&object, false)?;
         if all && objects.iter().any(|seen| seen.same(&object)) {
@@ -432,6 +442,7 @@ impl<H: Host> Many<H> {
             .iter()
             .filter_map(|object| match object {
                 Object::Timer(timer) => alarms.due(timer),
+                Object::Completion(port) => alarms.port(port),
                 _ => None,
             })
             .min()
@@ -442,6 +453,7 @@ impl<H: Host> Many<H> {
             .iter()
             .filter_map(|object| match object {
                 Object::Timer(timer) => timer.due(),
+                Object::Completion(port) => port.next_timer(),
                 _ => None,
             })
             .min()
@@ -467,6 +479,12 @@ impl<H: Host> Many<H> {
     /// 全都要的：全都触发了才一起拿。`pulsed` 是刚被脉冲放行的那一个，当它触发了、也不用拿
     fn take_all(&self, pulsed: Option<usize>) -> Option<u32> {
         let objects = || self.objects.iter().enumerate().filter(|(i, _)| Some(*i) != pulsed).map(|(_, o)| o);
+        // 到点了的先归排着的等待完成包。门锁上以后就不能再做了
+        for object in objects() {
+            if let Object::Timer(timer) = object {
+                timer.deliver(Instant::now());
+            }
+        }
         let taking: Vec<Taken> = objects()
             .filter_map(|object| match object {
                 Object::Event(event) => Some(Taken::Event(event)),
@@ -622,7 +640,10 @@ fn mutant<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> R
     }
 }
 
+mod packet;
 mod sleep;
+pub(crate) use packet::{clocks_of, fire_all, waits_for, Clocked, Core, Ride};
+pub use packet::{WaitPacket, WAIT_PACKET_USE};
 pub use sleep::*;
 
 /// 一条线程的消息队列的记号，跟等的东西放在一起用（[`wait_for_change_on`]）。东西的记号是地址，按 8 对齐，不会是单数

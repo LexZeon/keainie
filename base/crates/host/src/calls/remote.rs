@@ -21,11 +21,18 @@ pub(super) struct Lent {
 
 const READ: &str = "NtReadVirtualMemory";
 const WRITE: &str = "NtWriteVirtualMemory";
+/// 参数是什么见 [`Calls::create_thread`]。交过去的句柄、对象属性、属性表是空的，答案由这边写（[`Calls::create_thread_on`]）
+const CREATE_THREAD: &str = "NtCreateThreadEx";
+const CREATE_THREAD_SHAPE: &[Kind] = {
+    use Kind::*;
+    &[Both(8), Value, Value, Process, Value, Value, Value, Value, Value, Value, Value]
+};
 /// 交过来的这个调用，参数该是什么样。没有这样交的答 None
 fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
     match name {
         READ => Some(READ_SHAPE.to_vec()),
         WRITE => Some(WRITE_SHAPE.to_vec()),
+        CREATE_THREAD => Some(CREATE_THREAD_SHAPE.to_vec()),
         _ => base_nt::remote::shape(name).map(<[Kind]>::to_vec).or_else(|| abroad::arrives(name, a)),
     }
 }
@@ -81,6 +88,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(run().unwrap_or_else(|status| status))
     }
 
+    /// 在别的进程里建一条线程（文档「CreateRemoteThread」，twenty/rthread.c、rthread2.c）：那边挂起着建好，句柄搬到这边来，
+    /// 再照程序要的放它跑。先搬再放：它一跑可能就把那个进程结束了（`ExitProcess`），那时就搬不过来了
+    pub(super) fn create_thread_on(
+        &self,
+        process: &H::Process,
+        a: &Arguments,
+        given: (u32, base_nt::handles::HandleFlags),
+    ) -> Status {
+        let create = || {
+            let elsewhere = self.elsewhere.get().ok_or(Status::NOT_IMPLEMENTED)?;
+            let mut values: [u64; 11] = std::array::from_fn(|which| a.get(which));
+            let flags = values[6];
+            (values[1], values[2], values[6], values[10]) =
+                (base_nt::thread::THREAD_ALL_ACCESS.into(), 0, flags | u64::from(CREATE_SUSPENDED), 0);
+            let parcel = Parcel::pack(CREATE_THREAD_SHAPE, &values, &self.memory)?;
+            let Outcome { status, answers, .. } = elsewhere.run(process, CREATE_THREAD, &parcel, None)?;
+            if status != Status::SUCCESS {
+                return Err(status);
+            }
+            let there = answers.first().and_then(|(_, bytes)| bytes.first_chunk()).ok_or(Status::UNSUCCESSFUL)?;
+            let lent = elsewhere.take(process, u64::from_le_bytes(*there) as Handle, true)?;
+            let Object::Thread(thread) = lent.opened.object else { return Err(Status::UNSUCCESSFUL) };
+            self.give_thread(a, &thread, given);
+            if flags as u32 & CREATE_SUSPENDED == 0 {
+                let resume =
+                    Parcel { arguments: vec![Argument::Value(thread.id()), Argument::Value(0)], ..Parcel::default() };
+                // 那边这一刻没了的：线程建成了，句柄也有，只是已经结束
+                let _ = elsewhere.run(process, "NtResumeThread", &resume, None);
+            }
+            Ok(Status::SUCCESS)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
     /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存、说的那条线程临时放进句柄表，
     /// 跑完就关。
     /// 这条线程不是 Windows 的线程，没有 TEB：处理函数设的错误码另外收着（[`Calls::set_last_error`]），和答案一起交回去
@@ -91,7 +132,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         mut parcel: Parcel,
         section: Option<base_nt::handles::Opened<Object<H>>>,
     ) -> Outcome {
-        let known = base_nt::remote::shape(name).is_some() || matches!(name, READ | WRITE) || abroad::known(name);
+        let known = base_nt::remote::shape(name).is_some()
+            || matches!(name, READ | WRITE | CREATE_THREAD)
+            || abroad::known(name);
         let Some(handler) = Self::named(name).filter(|_| known) else { return Status::NOT_IMPLEMENTED.into() };
         // 8 个字节对齐：处理函数照真 Windows 的规矩，没对齐的不收
         let mut rooms: Vec<Vec<u64>> =
@@ -254,6 +297,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let part = &piece[done as usize..(done + step) as usize];
             if !self.space.windows_writable(to) || !self.memory.write(to, part) {
                 return (done, Err(Status::PARTIAL_COPY));
+            }
+            #[cfg(target_arch = "x86_64")]
+            if crate::debug::is_on() {
+                crate::debug::wrote(to, part);
             }
             done += step;
         }

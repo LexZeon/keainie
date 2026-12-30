@@ -429,9 +429,7 @@ pub(crate) fn settle_environment(command: &mut std::process::Command) {
 struct Started {
     process: std::process::Child,
     channel: UnixStream,
-    id: u32,
-    thread_id: u32,
-    peb: u64,
+    ready: Ready,
 }
 
 struct NotStarted {
@@ -516,10 +514,10 @@ fn begin(
         return fail(gone);
     }
     let _ = parent.set_read_timeout(Some(READY_WITHIN));
-    let (id, thread_id, peb) = match receive(&mut parent) {
-        Ok(Some((READY, body))) => match (u32_at(&body, 0), u32_at(&body, 4), u32_at(&body, 8), u32_at(&body, 12)) {
-            (Some(id), Some(thread), Some(low), Some(high)) => (id, thread, u64::from(high) << 32 | u64::from(low)),
-            _ => return fail(failed(Status::UNSUCCESSFUL)),
+    let ready = match receive(&mut parent) {
+        Ok(Some((READY, body))) => match Ready::decode(&body) {
+            Some(ready) => ready,
+            None => return fail(failed(Status::UNSUCCESSFUL)),
         },
         Ok(Some((FAIL, body))) => return fail(failed(Status(u32_at(&body, 0).unwrap_or(Status::UNSUCCESSFUL.0)))),
         // 一个字没说就断了：系统没让它跑（开不成的会说为什么，见 [`report_failure`]）
@@ -528,7 +526,7 @@ fn begin(
         _ => return fail(failed(Status::UNSUCCESSFUL)),
     };
     let _ = parent.set_read_timeout(None);
-    Ok(Started { process, channel: parent, id, thread_id, peb })
+    Ok(Started { process, channel: parent, ready })
 }
 
 /// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
@@ -545,7 +543,8 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
         Err(NotStarted { never_ran: true, .. }) if shell != base => begin(&base, [ntdll, exe], launch, inherited),
         started => started,
     };
-    let Started { mut process, channel: parent, id, thread_id, peb } = started.map_err(|why| why.status)?;
+    let Started { mut process, channel: parent, ready } = started.map_err(|why| why.status)?;
+    let Ready { id, thread, start, teb, peb } = ready;
     let created =
         crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
     let state = Mutex::new(State { look: launch.look, ..State::default() });
@@ -570,8 +569,7 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
         }
     };
     let thread = Arc::new(base_nt::thread::Thread::elsewhere(
-        id,
-        thread_id.into(),
+        base_nt::thread::Main { process: id, id: thread.into(), start, teb },
         Box::new(move |token| {
             // 那边已经没了的话写不进去，收尾线程会照常收
             let _ = send(&mut gate, RUN, &token.map_or_else(Vec::new, |token| token.encode()));
@@ -704,13 +702,34 @@ pub fn is_child() -> bool {
     CHANNEL.get().is_some()
 }
 
-/// 子进程这边：装好了，告诉父进程（进程号、主线程号、PEB 在哪），等它放行（RUN）。父进程没了就跟着结束。
+/// 子进程装好了说的：进程号、主线程号，主线程从哪开始、TEB 在哪，PEB 在哪。
+/// 父进程拿着主线程的句柄问得到 TEB 和起点（真 Windows：twenty/dbg6.c 的「主线程」）；调试器靠 TEB 找到程序装在哪
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ready {
+    pub id: u32,
+    pub thread: u32,
+    pub start: u64,
+    pub teb: u64,
+    pub peb: u64,
+}
+
+impl Ready {
+    fn encode(&self) -> Vec<u8> {
+        let mut body = [self.id.to_le_bytes(), self.thread.to_le_bytes()].concat();
+        body.extend([self.start, self.teb, self.peb].into_iter().flat_map(u64::to_le_bytes));
+        body
+    }
+    fn decode(body: &[u8]) -> Option<Ready> {
+        let wide = |at| Some(u64::from(u32_at(body, at + 4)?) << 32 | u64::from(u32_at(body, at)?));
+        Some(Ready { id: u32_at(body, 0)?, thread: u32_at(body, 4)?, start: wide(8)?, teb: wide(16)?, peb: wide(24)? })
+    }
+}
+
+/// 子进程这边：装好了，告诉父进程，等它放行（RUN）。父进程没了就跟着结束。
 /// 不是子进程就马上返回。答的是主线程开始时冒充着的令牌（父进程趁它挂着时给的，文档「SetThreadToken」）
-pub fn ready_and_wait(id: u32, thread: u64, peb: u64) -> Option<base_nt::token::Token> {
+pub fn ready_and_wait(ready: Ready) -> Option<base_nt::token::Token> {
     let channel = CHANNEL.get()?;
-    let mut body = id.to_le_bytes().to_vec();
-    body.extend_from_slice(&(thread as u32).to_le_bytes());
-    body.extend_from_slice(&peb.to_le_bytes());
+    let body = ready.encode();
     let mut reader = {
         let mut channel = channel.lock().unwrap_or_else(PoisonError::into_inner);
         if send(&mut *channel, READY, &body).is_err() {

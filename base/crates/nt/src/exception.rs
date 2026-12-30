@@ -32,6 +32,11 @@ pub fn frame_at(rsp: u64) -> u64 {
 ///
 /// 不带扩展寄存器（ContextFlags 里没有 CONTEXT_XSTATE）：照 Wine 的 `context_init_xstate( context, NULL )` 填 CONTEXT_EX。
 pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FRAME_SIZE] {
+    frame_with(context, &record(context, code, information))
+}
+
+/// 硬件报的异常的记录，出错的地址是 `context` 的 rip
+pub fn record(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; RECORD_SIZE] {
     assert!(information.len() <= MOST_PARAMETERS, "记录最多带 15 个参数");
     let mut record = [0u8; RECORD_SIZE];
     let mut put = |at: usize, bytes: &[u8]| record[at..at + bytes.len()].copy_from_slice(bytes);
@@ -42,7 +47,7 @@ pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FR
     for (i, value) in information.iter().enumerate() {
         put(0x20 + 8 * i, &value.to_le_bytes());
     }
-    frame_with(context, &record)
+    record
 }
 
 /// 程序直接交来的记录（`NtRaiseException` 的第一次机会）：参数多于 [`MOST_PARAMETERS`] 个的答 STATUS_INVALID_PARAMETER，

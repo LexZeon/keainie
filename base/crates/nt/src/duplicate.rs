@@ -56,6 +56,10 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         parcel: &Parcel,
         section: Option<&Opened<Object<H>>>,
     ) -> Result<Outcome, Status>;
+    /// 把 `process` 挂到调试对象 `port` 上（[`crate::debug`]）；`inherit` 是它以后开的子进程也要调试
+    fn debug(&self, _process: &H::Process, _port: &Arc<crate::debug::Debug>, _inherit: bool) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的、
     /// 占着它的进程已经没了的答 None
     fn window_owner(&self, _window: u64) -> Option<u32> {
@@ -168,9 +172,11 @@ pub fn duplicate<H: Host>(
         if !close_source {
             return Err(Status::INVALID_PARAMETER);
         }
-        // 关不掉的源句柄关不掉，没问过这时答什么，照 /protected_close_source 算成功
-        handles.close(source);
-        return Ok(0);
+        // 保护着的关不掉，也算成功；没有这个句柄的不算（twenty/dbg4.c 的 `duplicate and close …`）
+        return match handles.close(source) {
+            Status::SUCCESS | Status::HANDLE_NOT_CLOSABLE => Ok(0),
+            status => Err(status),
+        };
     }
     let to = which(handles, target_process).inspect_err(|_| match (&from, elsewhere) {
         _ if !close_source => {}

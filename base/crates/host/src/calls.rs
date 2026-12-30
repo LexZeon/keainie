@@ -162,10 +162,14 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 const ATTRIBUTE_JOB_LIST: u64 = 0x2_0013;
 /// 子进程算哪个进程开的（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_PARENT_PROCESS；号照 Wine 的 winternl.h）
 const ATTRIBUTE_PARENT_PROCESS: u64 = 0x6_0000;
+/// 调试它的对象（Wine 的 include/winternl.h 的 PS_ATTRIBUTE_DEBUG_PORT；文档「CreateProcess」的 DEBUG_PROCESS 经它来）
+const ATTRIBUTE_DEBUG_PORT: u64 = 0x6_0001;
 /// 子进程用哪个令牌（文档「CreateProcessAsUserW」的 hToken；号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_TOKEN）
 const ATTRIBUTE_TOKEN: u64 = 0x6_0002;
 /// 文档「Process Creation Flags」的 CREATE_BREAKAWAY_FROM_JOB，在进程的标志里是这一位（Wine 的 winternl.h）
 const PROCESS_CREATE_FLAGS_BREAKAWAY: u32 = 1;
+/// 同上：只调试它，不管它开的子进程（文档「Process Creation Flags」的 DEBUG_ONLY_THIS_PROCESS）
+const PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT: u32 = 2;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
@@ -191,6 +195,7 @@ mod caption;
 mod child_environment;
 mod coordinates;
 mod cursor;
+mod debug;
 mod defwnd;
 mod desk;
 mod display_config;
@@ -789,7 +794,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             trail: std::sync::Mutex::default(),
             default_layout: std::sync::atomic::AtomicU32::new(0),
             atoms: base_nt::atom::Atoms::new(),
-            user_atoms: base_nt::atom::Atoms::new(),
+            user_atoms: base_nt::atom::Atoms::user(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::counted(user_objects.clone()),
             tray: tray::Tray::default(),
@@ -1735,7 +1740,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn close(&self, a: &Arguments) -> Status {
-        self.close_handle(a.handle(0))
+        let status = self.close_handle(a.handle(0));
+        // 关 0 不抛
+        if status != Status::SUCCESS && a.get(0) != 0 && debug::is_debugged() {
+            self.raise_here(status);
+        }
+        status
+    }
+
+    /// 这次系统调用答 `status` 回去以前，在回来的地方抛出它：被调试时关一个关不掉的句柄（文档「CloseHandle」；twenty/dbg4.c）
+    #[cold]
+    fn raise_here(&self, status: Status) {
+        let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
+        if self.call_registers(crate::suspend::call_at(), crate::suspend::x87_now(), &mut context.0).is_ok() {
+            base_nt::context::put_answer(&mut context.0, status.0.into());
+            let record = base_nt::exception::record(&context.0, status, &[]);
+            crate::resume::raise(context, Box::new(record));
+        }
     }
 
     /// 关一个句柄：程序自己关（`NtClose`），或者别的进程来关（[`crate::peer`]）
@@ -2720,6 +2741,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.memory.write(base_at, &range.start.to_ne_bytes());
             self.memory.write(size_at, &(range.end - range.start).to_ne_bytes());
+            if debug::is_debugged() && section.image().is_some() {
+                self.tell_loaded(range.start);
+            }
             Ok(status)
         };
         map().unwrap_or_else(|status| status)
@@ -2866,7 +2890,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。
     fn unmap_view(&self, a: &Arguments) -> Status {
         let checked = process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION);
-        checked.and_then(|()| self.space.unmap_view(a.get(1))).err().unwrap_or(Status::SUCCESS)
+        #[cfg(target_arch = "x86_64")]
+        let image = (crate::debug::is_on()
+            && self.space.query(a.get(1)).is_ok_and(|i| i.kind == space::Kind::Image as u32))
+        .then(|| self.space.whole(a.get(1)).map(|whole| whole.base));
+        let status = checked.and_then(|()| self.space.unmap_view(a.get(1))).err().unwrap_or(Status::SUCCESS);
+        #[cfg(target_arch = "x86_64")]
+        if let (Some(Ok(base)), Status::SUCCESS) = (image, status) {
+            crate::debug::unloaded(base);
+        }
+        status
     }
 
     /// 5 个参数：section、问什么、答案放在哪、多大、写了多少放在哪（可以不要）。
@@ -3281,7 +3314,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 从端口拿最多 `most` 个包，没有就等：`timeout_at` 是放 LARGE_INTEGER 的地方，0 是一直等。
     /// 等到时间还没有答 102（IoCompletion/empty_now、empty_wait）
     /// `alertable`：睡着时排给这条线程的调用也叫得醒（[`Self::alerted`]）
-    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64, alertable: bool) -> Result<Vec<Packet>, Status> {
+    fn take_packets(
+        &self,
+        port: &Arc<Port>,
+        most: usize,
+        timeout_at: u64,
+        alertable: bool,
+    ) -> Result<Vec<Packet>, Status> {
         let timeout = match timeout_at {
             0 => None,
             at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
@@ -3289,23 +3328,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let until = || timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
         let first = until();
         let deadline = || if timeout.is_some_and(|t| t > 0) { until() } else { first };
-        let keys = Self::with_apcs(alertable, vec![wait::key_of(port)]);
+        let keys = Self::with_apcs(alertable, vec![wait::key_of(&**port)]);
         let mut waiting = wait::Waiting::default();
         loop {
             let seen = wait::generation();
             let apc = Self::alerted(alertable)?;
             let got = port.take(most);
             if !got.is_empty() {
-                waiting.taken(wait::key_of(port));
+                waiting.taken(wait::key_of(&**port));
                 return Ok(got);
             }
             let end = deadline();
             if end.is_some_and(|end| end.is_none_or(|at| std::time::Instant::now() >= at)) {
                 return Err(Status::TIMEOUT);
             }
-            let _idle = (apc.is_none() && timeout.is_some_and(|t| t < 0)).then(crate::clock::idle);
+            // 有等待完成包等着计时器的，到点时醒来看
+            let timer = waiting.alarms.port(port);
+            let _idle = (apc.is_none() && timer.is_none() && timeout.is_some_and(|t| t < 0)).then(crate::clock::idle);
+            let due = wait::earlier(end.flatten(), timer);
             // 端口的包没有当场归谁的，醒来自己拿
-            let _ = waiting.sleep(seen, wait::earlier(end.flatten(), apc), &keys, wait::Mode::Packets);
+            let _ = waiting.sleep(seen, wait::earlier(due, apc), &keys, wait::Mode::Packets);
         }
     }
 
@@ -11807,23 +11849,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.read(a.get(0), &mut code) {
             return Status::ACCESS_VIOLATION;
         }
+        if debug::is_debugged() {
+            // 没人处理的，再给调试器看一回（文档「Debugger Exception Handling」）；它也不管的才结束
+            let mut record = Box::new([0u8; base_nt::exception::RECORD_SIZE]);
+            let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
+            if self.memory.read(a.get(0), &mut record[..])
+                && self.memory.read(a.get(1), &mut context.0)
+                && base_nt::context::prepare_to_continue(&mut context.0).is_ok()
+            {
+                crate::resume::raise_last(context, record);
+                return Status::SUCCESS;
+            }
+        }
         self.this.exit(u32::from_le_bytes(code))
     }
 
     /// 11 个参数（文档没写，名字和顺序照 Wine 的 include/winternl.h，ADR 0194）：放句柄的地方、要的权限、对象属性、进程、
     /// 起始函数、参数、标志、地址高位要几位是 0、栈提交、栈预留、属性表。借来的 kernelbase 的 CreateThread 都走这里。
-    /// 只能在这个进程里开；对象属性（线程的名字、安全描述）还不看。标志照 Wine 的 unix 侧认的那几种，别的不管。
+    /// 进程是别的进程的交到那边去建（[`Calls::create_thread_on`]）。标志照 Wine 的 unix 侧认的那几种，别的不管。
     fn create_thread(&self, a: &Arguments) -> Status {
         let Some(spawn) = self.spawn.get() else { return Status::NOT_IMPLEMENTED };
-        let (handle_at, access, flags, list) = (a.get(0), a.get(1) as u32, a.get(6) as u32, a.get(10));
-        let this = match a.handle(3) {
-            base_nt::handles::CURRENT_PROCESS => true,
-            handle => {
-                matches!(self.handles.get(handle), Ok(base_nt::handles::Opened { object: Object::Process(p), .. }) if process::Process::is_this_process(p.as_ref()))
-            }
+        let flags = a.get(6) as u32;
+        if !self.memory.can_write(a.get(0), 8) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let other = match process::which(&self.handles, a.handle(3), process::PROCESS_CREATE_THREAD) {
+            Ok(other) => other,
+            Err(status) => return status,
         };
-        if !this {
-            return Status::NOT_IMPLEMENTED;
+        let given = match self.thread_wanted(a) {
+            Ok(given) => given,
+            Err(status) => return status,
+        };
+        if let Some(other) = other {
+            return self.create_thread_on(&other, a, given);
         }
         if self.ending.begun() {
             return Status::PROCESS_IS_TERMINATING;
@@ -11831,9 +11890,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 照 Wine 的 unix 侧：zero_bits 在 22～31 之间不行
         if (22..32).contains(&a.get(7)) {
             return Status::INVALID_PARAMETER_3;
-        }
-        if !self.memory.can_write(handle_at, 8) {
-            return Status::ACCESS_VIOLATION;
         }
         if flags
             & !(CREATE_SUSPENDED
@@ -11863,22 +11919,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             commit: a.get(8),
             teb_flags,
         };
-        let teb = match spawn(new) {
-            Ok(teb) => teb,
-            Err(status) => return status,
-        };
-        object.started();
-        let access = if access == 0 { base_nt::thread::THREAD_ALL_ACCESS } else { access };
-        let handle = self.handles.insert(Object::Thread(Arc::clone(&object)), access);
-        self.memory.write(handle_at, &(handle as u64).to_le_bytes());
-        if list != 0 {
-            self.fill_attributes(list, (base_nt::process::this_id().into(), object.id()), teb);
+        if let Err(status) = spawn(new) {
+            return status;
         }
+        object.started();
+        self.give_thread(a, &object, given);
         // 不是挂起着开的，现在让它跑
         if flags & CREATE_SUSPENDED == 0 {
             object.resume();
         }
         Status::SUCCESS
+    }
+
+    /// 建线程要的权限给哪些、句柄能不能继承（twenty/rthread2.c 的 `thread access`、`own access`、`inherit`）
+    fn thread_wanted(&self, a: &Arguments) -> Result<(u32, HandleFlags), Status> {
+        let flags = match a.get(2) {
+            0 => HandleFlags::default(),
+            at => HandleFlags::from_attributes(Name::read(&self.memory, at)?.flags),
+        };
+        let access = base_nt::thread::open_access(a.get(1) as u32)?;
+        // 32 位程序要的里头没有「恢复」的不给建（同一份题的 32 位答案）
+        if base_nt::wow::is_on() && access & base_nt::thread::THREAD_RESUME == 0 {
+            return Err(Status::ACCESS_DENIED);
+        }
+        Ok((access, flags))
+    }
+
+    /// 线程建好了：句柄、线程号、线程数据块在哪，写给程序（[`Calls::create_thread`] 的参数）
+    fn give_thread(&self, a: &Arguments, thread: &Arc<base_nt::thread::Thread>, (access, flags): (u32, HandleFlags)) {
+        let handle = self.handles.insert_with(Object::Thread(Arc::clone(thread)), access, flags, None);
+        self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
+        if a.get(10) != 0 {
+            let about = thread.about();
+            self.fill_attributes(a.get(10), (about.process.into(), about.id), about.teb);
+        }
     }
 
     /// 句柄指着的进程的几样东西：这个进程自己的，或者子进程的（ADR 0211）。要能查（文档：PROCESS_QUERY_INFORMATION 或
@@ -11965,6 +12039,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (me, handles) = (std::process::id(), inherited.len());
             eprintln!("底座[{me}]：开子进程 {}（继承 {handles} 个句柄）", launch.command_line);
         }
+        let port = match self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_DEBUG_PORT) {
+            Some(item) => match self.debug_port(item[2] as Handle, base_nt::debug::DEBUG_PROCESS_ASSIGN) {
+                Ok(port) => Some(port),
+                Err(status) => return status,
+            },
+            None => None,
+        };
+        if debug::is_debugged() && base_nt::tuning::PROCESS.debug_flags() != 0 {
+            diagnostic!("底座：调试这个进程的也要调试它开的子进程（DEBUG_PROCESS），这一样还没做，子进程照常跑");
+        }
         let into = match self.jobs_given(list) {
             Ok(given) => IntoJobs { breakaway: process_flags & PROCESS_CREATE_FLAGS_BREAKAWAY != 0, given },
             Err(status) => return status,
@@ -11978,6 +12062,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return status;
             }
         };
+        if let Some(port) = port {
+            // 主线程还没放：头一件事（进程建好了）排在它的代码前面
+            let inherit = process_flags & PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT == 0;
+            if let Err(status) = self.debug_process(&process, &port, inherit) {
+                use process::Process as _;
+                let _ = process.end(status.0);
+                return status;
+            }
+        }
         let ids = {
             use process::Process as _;
             (u64::from(process.id()), thread.id())
@@ -12456,17 +12549,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「ZwTerminateThread」的 2 个参数：线程、退出码。要 THREAD_TERMINATE。结束自己：记下来，回到 Mac 这一侧以后收尾，
     /// 不再回到程序（ADR 0194）。结束别的线程：叫它自己来收尾（[`base_nt::thread::Thread::doom`]，tools/nt-answers/killed.c），
-    /// 不等它。别的进程里的还没做
+    /// 不等它。别的进程里的到那边去做（[`Calls::run_on_another`]，twenty/rthread2.c 的 `terminate`）
     fn terminate_thread(&self, a: &Arguments) -> Status {
         let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_TERMINATE) {
             Ok(thread) => thread,
             Err(status) => return status,
         };
+        if thread.is_abroad() {
+            let status = self.run_on_another("NtTerminateThread", a).unwrap_or(Status::NOT_IMPLEMENTED);
+            // 还没放它跑的主线程停在等放行那里：放了它才走得到收尾，程序的代码一句也不跑
+            thread.open_gate();
+            return status;
+        }
         let code = self.ending.code_of(thread.id()).unwrap_or(a.get(1) as u32);
         if base_nt::thread::Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) {
             end_this_thread(code);
-        } else if u64::from(thread.process()) != u64::from(base_nt::process::this_id()) {
-            return Status::NOT_IMPLEMENTED;
         } else {
             crate::suspend::end(&thread, code);
         }

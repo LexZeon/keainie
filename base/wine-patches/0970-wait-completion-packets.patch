@@ -1,0 +1,214 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll、wow64：加等待完成包的三个调用
+
+NtCreateWaitCompletionPacket、NtAssociateWaitCompletionPacket、NtCancelWaitCompletionPacket，借来的 Wine 里没有。
+自带运行时的 WinUI 3 软件开头就找它们，找不到就退出（B276，根 9）；新写的线程池、Go 的计时器也用它们。
+参数照微软公开文档（Win32 devnotes 的这三页）。行为都在底座里（base/crates/nt/src/wait/packet.rs），这里只有导出、
+系统调用号和 32 位的转接；Wine 自己的 unix 那半不走，只留答没做的占位，编得过。
+真答案：twenty/waitpacket.c、waitpacket2.c，两种位数。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -155,11 +155,13 @@
+ @ stub -syscall=0x004c NtApphelpCacheControl
+ @ stdcall -syscall NtAreMappedFilesTheSame(ptr ptr)
+ @ stdcall -syscall NtAssignProcessToJobObject(long long)
++@ stdcall -syscall NtAssociateWaitCompletionPacket(long long long ptr ptr long long ptr)
+ @ stdcall -syscall=0x0005 NtCallbackReturn(ptr long long)
+ @ stdcall -syscall=0x005d NtCancelIoFile(long ptr)
+ @ stdcall -syscall NtCancelIoFileEx(long ptr ptr)
+ @ stdcall -syscall NtCancelSynchronousIoFile(long ptr ptr)
+ @ stdcall -syscall=0x0061 NtCancelTimer(long ptr)
++@ stdcall -syscall NtCancelWaitCompletionPacket(long long)
+ @ stdcall -syscall=0x003e NtClearEvent(long)
+ @ stdcall -syscall=0x000f NtClose(long)
+ @ stdcall -syscall=0x003b NtCloseObjectAuditAlarm(ptr long long)
+@@ -203,6 +205,7 @@
+ @ stdcall -syscall NtCreateToken(ptr long ptr long ptr ptr ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall -syscall NtCreateTransaction(ptr long ptr ptr long long long long ptr ptr)
+ @ stdcall -syscall NtCreateUserProcess(ptr ptr long long ptr ptr long long ptr ptr ptr)
++@ stdcall -syscall NtCreateWaitCompletionPacket(ptr long ptr)
+ # @ stub NtCreateWaitablePort
+ @ stdcall -arch=i386 NtCurrentTeb()
+ @ stdcall -syscall NtDebugActiveProcess(long long)
+@@ -1229,11 +1232,13 @@
+ @ stdcall -private ZwApphelpCacheControl() NtApphelpCacheControl
+ @ stdcall -private ZwAreMappedFilesTheSame(ptr ptr) NtAreMappedFilesTheSame
+ @ stdcall -private ZwAssignProcessToJobObject(long long) NtAssignProcessToJobObject
++@ stdcall -private ZwAssociateWaitCompletionPacket(long long long ptr ptr long long ptr) NtAssociateWaitCompletionPacket
+ @ stdcall -private ZwCallbackReturn(ptr long long) NtCallbackReturn
+ @ stdcall -private ZwCancelIoFile(long ptr) NtCancelIoFile
+ @ stdcall -private ZwCancelIoFileEx(long ptr ptr) NtCancelIoFileEx
+ @ stdcall -private ZwCancelSynchronousIoFile(long ptr ptr) NtCancelSynchronousIoFile
+ @ stdcall -private ZwCancelTimer(long ptr) NtCancelTimer
++@ stdcall -private ZwCancelWaitCompletionPacket(long long) NtCancelWaitCompletionPacket
+ @ stdcall -private ZwClearEvent(long) NtClearEvent
+ @ stdcall -private ZwClose(long) NtClose
+ @ stdcall -private ZwCloseObjectAuditAlarm(ptr long long) NtCloseObjectAuditAlarm
+@@ -1277,6 +1282,7 @@
+ @ stdcall -private ZwCreateToken(ptr long ptr long ptr ptr ptr ptr ptr ptr ptr ptr ptr) NtCreateToken
+ @ stdcall -private ZwCreateTransaction(ptr long ptr ptr long long long long ptr ptr) NtCreateTransaction
+ @ stdcall -private ZwCreateUserProcess(ptr ptr long long ptr ptr long long ptr ptr ptr) NtCreateUserProcess
++@ stdcall -private ZwCreateWaitCompletionPacket(ptr long ptr) NtCreateWaitCompletionPacket
+ # @ stub ZwCreateWaitablePort
+ @ stdcall -private ZwDebugActiveProcess(long long) NtDebugActiveProcess
+ @ stdcall -private ZwDebugContinue(long ptr long) NtDebugContinue
+--- a/dlls/ntdll/ntsyscalls.h
++++ b/dlls/ntdll/ntsyscalls.h
+@@ -265,7 +265,10 @@
+     SYSCALL_ENTRY( 0x0105, NtWow64QueryInformationProcess64, 20 ) \
+     SYSCALL_ENTRY( 0x0106, NtWow64ReadVirtualMemory64, 28 ) \
+     SYSCALL_ENTRY( 0x0107, NtWow64WriteVirtualMemory64, 28 ) \
+-    SYSCALL_ENTRY( 0x0108, __wine_rpc_NtReadFile, 36 )
++    SYSCALL_ENTRY( 0x0108, __wine_rpc_NtReadFile, 36 ) \
++    SYSCALL_ENTRY( 0x0109, NtAssociateWaitCompletionPacket, 32 ) \
++    SYSCALL_ENTRY( 0x010a, NtCancelWaitCompletionPacket, 8 ) \
++    SYSCALL_ENTRY( 0x010b, NtCreateWaitCompletionPacket, 12 )
+ #ifdef _WIN64
+ #define ALL_SYSCALLS \
+     SYSCALL_ENTRY( 0x0000, NtAccessCheck, 64 ) \
+@@ -526,7 +529,10 @@
+     SYSCALL_ENTRY( 0x00ff, NtWaitForAlertByThreadId, 16 ) \
+     SYSCALL_ENTRY( 0x0100, NtWaitForDebugEvent, 32 ) \
+     SYSCALL_ENTRY( 0x0101, NtWaitForKeyedEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x0102, __wine_rpc_NtReadFile, 72 )
++    SYSCALL_ENTRY( 0x0102, __wine_rpc_NtReadFile, 72 ) \
++    SYSCALL_ENTRY( 0x0103, NtAssociateWaitCompletionPacket, 64 ) \
++    SYSCALL_ENTRY( 0x0104, NtCancelWaitCompletionPacket, 16 ) \
++    SYSCALL_ENTRY( 0x0105, NtCreateWaitCompletionPacket, 24 )
+ #else
+ #define ALL_SYSCALLS ALL_SYSCALLS32
+ #endif
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2865,6 +2865,37 @@
+ 
+ 
+ /***********************************************************************
++ *             NtCreateWaitCompletionPacket (NTDLL.@)
++ */
++NTSTATUS WINAPI NtCreateWaitCompletionPacket( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr )
++{
++    FIXME( "%p %x %p: stub\n", handle, access, attr );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAssociateWaitCompletionPacket (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAssociateWaitCompletionPacket( HANDLE packet, HANDLE completion, HANDLE target, void *key,
++                                                 void *value, NTSTATUS status, ULONG_PTR info, BOOLEAN *signaled )
++{
++    FIXME( "%p %p %p: stub\n", packet, completion, target );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtCancelWaitCompletionPacket (NTDLL.@)
++ */
++NTSTATUS WINAPI NtCancelWaitCompletionPacket( HANDLE packet, BOOLEAN remove )
++{
++    FIXME( "%p %u: stub\n", packet, remove );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
+  *             NtCreateIoCompletion (NTDLL.@)
+  */
+ NTSTATUS WINAPI NtCreateIoCompletion( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr,
+--- a/dlls/wow64/sync.c
++++ b/dlls/wow64/sync.c
+@@ -143,6 +143,25 @@
+ 
+     FIXME( "%p %lu %p %u %p %p: stub\n", handle_ptr, id, msg, accept, write, read );
+     return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/**********************************************************************
++ *           wow64_NtAssociateWaitCompletionPacket
++ */
++NTSTATUS WINAPI wow64_NtAssociateWaitCompletionPacket( UINT *args )
++{
++    HANDLE packet = get_handle( &args );
++    HANDLE completion = get_handle( &args );
++    HANDLE target = get_handle( &args );
++    ULONG key = get_ulong( &args );
++    ULONG value = get_ulong( &args );
++    NTSTATUS status = get_ulong( &args );
++    ULONG info = get_ulong( &args );
++    BOOLEAN *signaled = get_ptr( &args );
++
++    return NtAssociateWaitCompletionPacket( packet, completion, target, ULongToPtr( key ), ULongToPtr( value ),
++                                            status, info, signaled );
+ }
+ 
+ 
+@@ -273,6 +292,39 @@
+     if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateEvent( &handle, access, objattr_32to64( &attr, attr32 ), type, state );
++    put_handle( handle_ptr, handle );
++    return status;
++}
++
++
++/**********************************************************************
++ *           wow64_NtCancelWaitCompletionPacket
++ */
++NTSTATUS WINAPI wow64_NtCancelWaitCompletionPacket( UINT *args )
++{
++    HANDLE packet = get_handle( &args );
++    BOOLEAN remove = get_ulong( &args );
++
++    return NtCancelWaitCompletionPacket( packet, remove );
++}
++
++
++/**********************************************************************
++ *           wow64_NtCreateWaitCompletionPacket
++ */
++NTSTATUS WINAPI wow64_NtCreateWaitCompletionPacket( UINT *args )
++{
++    ULONG *handle_ptr = get_ptr( &args );
++    ACCESS_MASK access = get_ulong( &args );
++    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
++
++    struct object_attr64 attr;
++    HANDLE handle = 0;
++    NTSTATUS status;
++
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    *handle_ptr = 0;
++    status = NtCreateWaitCompletionPacket( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+     return status;
+ }
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4572,11 +4572,13 @@
+ NTSYSAPI NTSTATUS  WINAPI NtAllocateVirtualMemoryEx(HANDLE,PVOID*,SIZE_T*,ULONG,ULONG,MEM_EXTENDED_PARAMETER*,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtAreMappedFilesTheSame(PVOID,PVOID);
+ NTSYSAPI NTSTATUS  WINAPI NtAssignProcessToJobObject(HANDLE,HANDLE);
++NTSYSAPI NTSTATUS  WINAPI NtAssociateWaitCompletionPacket(HANDLE,HANDLE,HANDLE,PVOID,PVOID,NTSTATUS,ULONG_PTR,BOOLEAN*);
+ NTSYSAPI NTSTATUS  WINAPI NtCallbackReturn(PVOID,ULONG,NTSTATUS);
+ NTSYSAPI NTSTATUS  WINAPI NtCancelIoFile(HANDLE,PIO_STATUS_BLOCK);
+ NTSYSAPI NTSTATUS  WINAPI NtCancelIoFileEx(HANDLE,PIO_STATUS_BLOCK,PIO_STATUS_BLOCK);
+ NTSYSAPI NTSTATUS  WINAPI NtCancelSynchronousIoFile(HANDLE,PIO_STATUS_BLOCK,PIO_STATUS_BLOCK);
+ NTSYSAPI NTSTATUS  WINAPI NtCancelTimer(HANDLE, BOOLEAN*);
++NTSYSAPI NTSTATUS  WINAPI NtCancelWaitCompletionPacket(HANDLE,BOOLEAN);
+ NTSYSAPI NTSTATUS  WINAPI NtClearEvent(HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtClose(HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtCloseObjectAuditAlarm(PUNICODE_STRING,HANDLE,BOOLEAN);
+@@ -4616,6 +4618,7 @@
+ NTSYSAPI NTSTATUS  WINAPI NtCreateToken(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,TOKEN_TYPE,PLUID,PLARGE_INTEGER,PTOKEN_USER,PTOKEN_GROUPS,PTOKEN_PRIVILEGES,PTOKEN_OWNER,PTOKEN_PRIMARY_GROUP,PTOKEN_DEFAULT_DACL,PTOKEN_SOURCE);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateTransaction(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,LPGUID,HANDLE,ULONG,ULONG,ULONG,PLARGE_INTEGER,PUNICODE_STRING);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateUserProcess(HANDLE*,HANDLE*,ACCESS_MASK,ACCESS_MASK,OBJECT_ATTRIBUTES*,OBJECT_ATTRIBUTES*,ULONG,ULONG,RTL_USER_PROCESS_PARAMETERS*,PS_CREATE_INFO*,PS_ATTRIBUTE_LIST*);
++NTSYSAPI NTSTATUS  WINAPI NtCreateWaitCompletionPacket(HANDLE*,ACCESS_MASK,OBJECT_ATTRIBUTES*);
+ NTSYSAPI NTSTATUS  WINAPI NtDebugActiveProcess(HANDLE,HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtDebugContinue(HANDLE,CLIENT_ID*,NTSTATUS);
+ NTSYSAPI NTSTATUS  WINAPI NtDelayExecution(BOOLEAN,const LARGE_INTEGER*);

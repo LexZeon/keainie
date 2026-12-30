@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：DebugActiveProcessStop 不成一律是拒绝访问
+
+没在调试那个进程、这条线程手里没有调试对象、放开自己，真 Windows 的错误码都是 5，不随底下的状态变
+（tools/nt-answers/twenty/dbg2.c 的 `leave not attached`、`leave with no object`、`leave self`）。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -111,7 +111,8 @@
+         return FALSE;
+     status = DbgUiStopDebugging( process );
+     NtClose( process );
+-    return set_ntstatus( status );
++    /* keainie: whatever went wrong, it is access denied (tools/nt-answers/twenty/dbg2.c, "leave not attached") */
++    return set_ntstatus( status ? STATUS_ACCESS_DENIED : STATUS_SUCCESS );
+ }
+ 
+ 
