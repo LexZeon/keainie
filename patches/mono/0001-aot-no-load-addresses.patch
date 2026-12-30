@@ -1,0 +1,33 @@
+事先编好的代码里不许留这一回的装载地址
+
+Windows 上 Mono 把程序集当系统模块装，静态数据（带 RVA 的字段）直接指着映像里那一份，不进类的静态区，
+现编时把地址当常数写进代码。事先编的时候也照写，下回模块装在别处就读错内存。事先编时改记「哪个程序集的哪个字段」
+（MONO_PATCH_INFO_RVA，数组初始化本来就用它），装载时再算地址。
+小数常量前面对齐空出来的几个字节也清零，同样的程序集两回编出来一个字节不差，好核对。
+
+--- a/mono/mini/method-to-ir.c
++++ b/mono/mini/method-to-ir.c
+@@ -9755,7 +9755,12 @@
+ 					mono_field_get_data (field)) {
+ 				if (cfg->verbose_level > 3)
+ 				    g_print ("rva field %p\n", mono_field_get_data (field));
+-				EMIT_NEW_PCONST (cfg, ins, (gpointer)mono_field_get_data (field));
++				if (cfg->compile_aot) {
++					/* the module may be loaded elsewhere next time: record which field, not where it is now */
++					EMIT_NEW_AOTCONST_TOKEN (cfg, ins, MONO_PATCH_INFO_RVA, m_class_get_image (field->parent), mono_class_get_field_token (field), STACK_PTR, NULL);
++				} else {
++					EMIT_NEW_PCONST (cfg, ins, (gpointer)mono_field_get_data (field));
++				}
+ #endif
+ 			} else if ((cfg->opt & MONO_OPT_SHARED) ||
+ 					(cfg->compile_aot && is_special_static) ||
+--- a/mono/mini/mini-amd64.c
++++ b/mono/mini/mini-amd64.c
+@@ -8194,6 +8194,7 @@
+ 
+ 			/* The SSE opcodes require a 16 byte alignment */
+ 			code = (guint8*)ALIGN_TO (code, 16);
++			memset (orig_code, 0, code - orig_code);
+ 
+ 			pos = cfg->native_code + patch_info->ip.i;
+ 			if (IS_REX (pos [1])) {
