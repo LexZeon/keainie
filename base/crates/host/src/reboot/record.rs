@@ -91,17 +91,19 @@ impl Record {
         Ok(own)
     }
 
-    /// ADR 0321 第 3 条：原本末尾可能只写了半条，从最后一条完整进度后接。
-    pub(super) fn write_note(&mut self, file: &File, end: usize, note: super::Note) -> io::Result<usize> {
+    /// ADR 0321 第 3 条：写进留好的那一格。第一版没有格子，末尾可能只写了半条，从最后一条完整进度后接。
+    pub(super) fn write_note(&mut self, file: &File, end: usize, note: super::Note) -> io::Result<()> {
         let bytes = super::reboot::note(note);
         file.write_all_at(&bytes, end as u64)?;
         #[cfg(test)]
         super::tests::writing::change(&self.path, super::tests::writing::Point::Note(note.at))?;
         super::settled(file)?;
-        self.data.truncate(end);
-        self.data.extend_from_slice(&bytes);
+        if self.data.len() < end + bytes.len() {
+            self.data.resize(end + bytes.len(), 0);
+        }
+        self.data[end..end + bytes.len()].copy_from_slice(&bytes);
         self.stamp = Stamp::of(&Self::check_copy(&self.path, &self.file, &self.data)?);
-        Ok(self.data.len())
+        Ok(())
     }
 
     pub(super) fn read(path: &Path) -> io::Result<Option<Self>> {

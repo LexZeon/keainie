@@ -1,0 +1,118 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 展开循环，每次从头找下一个
+
+展开一个循环时会化简整个程序，套着它的 if、switch 条件算得出来就拆掉了。以前是边走链表边
+展开，走到已经放掉的节点上，崩溃或永远停不下来。改成每展开一个就从头找下一个；
+化简以后那个循环自己已经不在了，也不再碰它。
+依据 tools/nt-answers/twenty/hlslfuzz.c（true-loop、false-loop、switch-loop 等）的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -14313,7 +14313,45 @@
+ 
+     return hlsl_ir_constant(v->node)->value.u[0].u;
+ }
++
++/* 下一个要展开的循环，里层的先来，次序同 hlsl_transform_ir()。 */
++static struct hlsl_ir_loop *loop_unrolling_find_loop(const struct hlsl_block *block)
++{
++    struct hlsl_ir_loop *loop, *inner;
++    struct hlsl_ir_switch_case *c;
++    struct hlsl_ir_node *instr;
++    struct hlsl_ir_if *iff;
+ 
++    LIST_FOR_EACH_ENTRY(instr, &block->instrs, struct hlsl_ir_node, entry)
++    {
++        if (instr->type == HLSL_IR_IF)
++        {
++            iff = hlsl_ir_if(instr);
++            if ((loop = loop_unrolling_find_loop(&iff->then_block))
++                    || (loop = loop_unrolling_find_loop(&iff->else_block)))
++                return loop;
++        }
++        else if (instr->type == HLSL_IR_LOOP)
++        {
++            loop = hlsl_ir_loop(instr);
++            if ((inner = loop_unrolling_find_loop(&loop->body)))
++                return inner;
++            if (loop->unroll_type == HLSL_LOOP_UNROLL || loop->unroll_type == HLSL_LOOP_FORCE_UNROLL)
++                return loop;
++        }
++        else if (instr->type == HLSL_IR_SWITCH)
++        {
++            LIST_FOR_EACH_ENTRY(c, &hlsl_ir_switch(instr)->cases, struct hlsl_ir_switch_case, entry)
++            {
++                if ((loop = loop_unrolling_find_loop(&c->body)))
++                    return loop;
++            }
++        }
++    }
++
++    return NULL;
++}
++
+ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_loop *loop)
+ {
+     struct hlsl_block draft, tmp_dst, loop_body;
+@@ -14338,6 +14376,12 @@
+     index = 2;
+     state.stop = &loop->node;
+     loop_unrolling_simplify(ctx, block, &state, &index);
++    /* 化简的是整个程序。循环套在条件算得出来的 if 里时，不走的那支连循环一起删掉了，不能再碰它。 */
++    if (loop_unrolling_find_loop(block) != loop)
++    {
++        copy_propagation_state_destroy(&state);
++        return true;
++    }
+     state.stopped = false;
+     index = loop->node.index;
+ 
+@@ -14417,25 +14461,6 @@
+     return false;
+ }
+ 
+-static bool unroll_loops(struct hlsl_ctx *ctx, struct hlsl_ir_node *node, void *context)
+-{
+-    struct hlsl_block *program = context;
+-    struct hlsl_ir_loop *loop;
+-
+-    if (node->type != HLSL_IR_LOOP)
+-        return true;
+-
+-    loop = hlsl_ir_loop(node);
+-
+-    if (loop->unroll_type != HLSL_LOOP_UNROLL && loop->unroll_type != HLSL_LOOP_FORCE_UNROLL)
+-        return true;
+-
+-    if (!loop_unrolling_unroll_loop(ctx, program, loop))
+-        loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
+-
+-    return true;
+-}
+-
+ /* We could handle this at parse time. However, loop unrolling often needs to
+  * know the value of variables modified in the "iter" block. It is possible to
+  * detect that all exit paths of a loop body modify such variables in the same
+@@ -14533,6 +14558,7 @@
+ 
+ static void loop_unrolling_execute(struct hlsl_ctx *ctx, struct hlsl_block *block)
+ {
++    struct hlsl_ir_loop *loop;
+     bool progress;
+ 
+     /* These are required by copy propagation, which in turn is required for
+@@ -14544,7 +14570,12 @@
+     } while (progress);
+     hlsl_transform_ir(ctx, split_matrix_copies, block, NULL);
+ 
+-    hlsl_transform_ir(ctx, unroll_loops, block, block);
++    /* 展开一个循环会化简整个程序，套着它的 if 可能就拆掉了，所以不能边走链表边展开，每次从头找下一个。 */
++    while (!ctx->result && (loop = loop_unrolling_find_loop(block)))
++    {
++        if (!loop_unrolling_unroll_loop(ctx, block, loop))
++            loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
++    }
+     resolve_continues(ctx, block, NULL);
+     hlsl_transform_ir(ctx, resolve_loops, block, NULL);
+ }

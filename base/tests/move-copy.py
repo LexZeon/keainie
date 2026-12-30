@@ -506,7 +506,7 @@ static BOOL one(void)
                (trial != sync_ro || (GetFileAttributesW(dst) & FILE_ATTRIBUTE_READONLY)) &&
                (trial != sync_ansi || (starts == 1 && chunks == 3 && last == size)); break;
     case sync_fault: case sync_full: case sync_access:
-        pass = !ok && !deletes && from == size && to == size &&
+        pass = !ok && deletes == (trial == sync_full) && from == size && to == (trial == sync_full ? -1 : size) &&
                error == (trial == sync_fault ? ERROR_IO_DEVICE :
                          trial == sync_full ? ERROR_DISK_FULL : ERROR_ACCESS_DENIED); break;
     case sync_swap: case sync_dest:
@@ -519,7 +519,7 @@ static BOOL one(void)
                to == (trial == sync_stop ? 65536 : -1); break;
     case sync_read: case sync_write:
         pass = !ok && error == (trial == sync_read ? ERROR_READ_FAULT : ERROR_DISK_FULL) &&
-               from == size && to == 65536 && !deletes; break;
+               from == size && to == (trial == sync_read ? 65536 : -1) && deletes == (trial == sync_write); break;
     case alias_at_open: case alias_copy2: case alias_progress: case alias_move: case swapped_target:
         pass = changes == 1 && !ok && error && !reads && !writes && !starts && from == size &&
                to == (trial == swapped_target ? 3 : size) && old == (trial == swapped_target ? size : -1) &&
@@ -562,7 +562,7 @@ static BOOL one(void)
     case msg_read: case msg_write: case msg_zero: case msg_partial: case msg_quiet:
         pass = hr == HRESULT_FROM_WIN32(trial == msg_read ? ERROR_READ_FAULT :
                                          trial == msg_zero ? ERROR_WRITE_FAULT : ERROR_DISK_FULL) &&
-               from == size && to == (trial == msg_partial ? 4096 : 65536) && !finishes &&
+               from == size && to == (trial == msg_read || trial == msg_zero ? 65536 : -1) && !finishes &&
                errors == (trial != msg_quiet) && chunks == (trial != msg_partial && trial != msg_quiet); break;
     case cancel_changed:
         pass = !ok && error == ERROR_REQUEST_ABORTED && changes && from == size && to == 3; break;
@@ -595,7 +595,7 @@ static BOOL one(void)
     case last_swap: pass = changes && ok && from == 3 && to == size; break;
     case deny_readonly: case cannot_delete: pass = denials && ok && from == size && to == size; break;
     case exists: pass = !ok && from == size && to == 3; break;
-    case write_error: pass = !ok && error == ERROR_DISK_FULL && from == size && to == 65536; break;
+    case write_error: pass = !ok && error == ERROR_DISK_FULL && from == size && to == -1; break;  // 真机 fulldisk
     case copy2_read:
         pass = hr == HRESULT_FROM_WIN32(ERROR_READ_FAULT) && from == size && to == 65536; break;
     case read_error: case direct_read:
@@ -610,7 +610,7 @@ static BOOL one(void)
     if (needs_flush())
     {
         BOOL need = trial < sync_cancel || trial > sync_write;
-        if (flushes != (unsigned)need || wrong_order || bad) pass = FALSE;
+        if (flushes != (unsigned)need || (wrong_order && trial != sync_write) || bad) pass = FALSE; // 写满时删的是半截目标
         printf("flush=%u delete=%u order=%u ", flushes, deletes, wrong_order);
     }
     else if (flushes) pass = FALSE;

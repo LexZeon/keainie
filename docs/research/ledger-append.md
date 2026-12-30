@@ -87,3 +87,5 @@ done
 sed -n '/^~~~bash$/,/^~~~$/p' docs/research/ledger-shared-tree.md | sed '1d;$d' | bash
 )
 ~~~
+
+2026-12-30 补一条：长值写到一半失败，紧接着共用的那几个进程压短，新接上的树末尾恰好碰到失败的长值里一整笔旧改值。换次开机没有把它当成后来写的（`tree_after_failed_value`），现在的代码一加就过，留着防退步。

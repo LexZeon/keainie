@@ -1,0 +1,68 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 编完把函数体放掉
+
+编一份着色器要把入口函数的函数体另抄一份再化简，抄来的那份从来没有放掉，编得过、报错都漏。循环展开
+一百轮的一份漏 260 KB，报错的漏 750 KB；浏览器、游戏一开编成百上千份，内存只涨不落。
+依据 tools/nt-answers/twenty/hlslleak.c 的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -15390,6 +15390,8 @@
+     list_init(&semantic_vars);
+     list_init(&patch_semantic_vars);
+     hlsl_block_init(&global_uniform_block);
++    hlsl_block_init(&body);
++    hlsl_block_init(&patch_body);
+ 
+     LIST_FOR_EACH_ENTRY(var, &ctx->globals->vars, struct hlsl_ir_var, scope_entry)
+     {
+@@ -15406,17 +15408,15 @@
+ 
+     process_entry_function(ctx, &semantic_vars, &body, &global_uniform_block, entry_func);
+     if (ctx->result)
+-        return ctx->result;
++        goto done;
+ 
+     if (profile->type == VKD3D_SHADER_TYPE_HULL)
+     {
+         process_entry_function(ctx, &patch_semantic_vars, &patch_body, &global_uniform_block, ctx->patch_constant_func);
+         if (ctx->result)
+-            return ctx->result;
++            goto done;
+     }
+ 
+-    hlsl_block_cleanup(&global_uniform_block);
+-
+     if (profile->major_version < 4)
+     {
+         mark_indexable_vars(ctx, &body);
+@@ -15442,7 +15442,7 @@
+     }
+ 
+     if (ctx->result)
+-        return ctx->result;
++        goto done;
+ 
+     generate_vsir_signature(ctx, program, entry_func, &semantic_vars);
+     if (program->shader_version.type == VKD3D_SHADER_TYPE_HULL)
+@@ -15455,7 +15455,7 @@
+     else
+         sm4_generate_rdef(ctx, reflection_data, dxbc_compile_flags(compile_info));
+     if (ctx->result)
+-        return ctx->result;
++        goto done;
+ 
+     if (program->shader_version.major < 4)
+         sm1_generate_vsir(ctx, compile_info, entry_func, &semantic_vars, &body, config_flags, program);
+@@ -15465,5 +15465,10 @@
+     if (ctx->result)
+         vkd3d_shader_free_shader_code(reflection_data);
+ 
++done:
++    /* 这几块是照着函数体另抄的，ctx 不管。以前编一份漏一份，成功的、报错的都漏。 */
++    hlsl_block_cleanup(&patch_body);
++    hlsl_block_cleanup(&body);
++    hlsl_block_cleanup(&global_uniform_block);
+     return ctx->result;
+ }

@@ -19,6 +19,9 @@ mkdir -p "$work" && work=$(cd "$work" && pwd) || exit 2
 # 同一行登两遍的，两份同名同时跑，会互相删家、盖掉程序，时好时坏。先查，不跑
 twice=$(grep -v '^#' "$here/small.txt" | awk -F'\t' 'NF { k = $1 "\t" $2 "\t" $4 "\t" $5; if (n[k]++ == 1) print k }')
 [ -z "$twice" ] || { printf '题单里登了两遍：\n%s\n' "$twice" >&2; exit 2; }
+# 点名的题题单里没有的（写错后缀、漏了文件夹），也先查、不跑，不然少跑了几题看不出来
+missing=$(for asked in "$@"; do awk -F'\t' -v asked="$asked" '$1 == asked { found = 1; exit } END { exit !found }' "$here/small.txt" || printf ' %s' "$asked"; done)
+[ -z "$missing" ] || { echo "题单里没有：$missing" >&2; exit 2; }
 ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 # ADR 0320：这个变量优先于 KEAINIE_HOME，不能让题或收尾碰到外面的环境。
 unset KEAINIE_BASE_HOME

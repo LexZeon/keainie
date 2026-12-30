@@ -153,11 +153,16 @@ impl Revision {
     }
 }
 
-const MAGIC: [u8; 8] = *b"KNBOOT\0\x01";
+/// 第一版的进度一条接一条往后写：少了末尾几条看不出来，会从更早的一件重做
+const OLD: [u8; 8] = *b"KNBOOT\0\x01";
+/// 这一版按件数先留好格子，第几件就写在第几格，本子多长从开头就定了：截短多少都认得出，盘满了也不用再要地方
+const MAGIC: [u8; 8] = *b"KNBOOT\0\x02";
 /// 开头：记号、单子多长、单子的校验
 const HEAD: usize = 24;
 /// 一条：第几件、有没有文件、inode、建的时刻、校验，各 8 个字节
 const NOTE: usize = 40;
+/// 一格：从 64 的倍数起，不会跨着两块盘写成半条。写在 [`NOTE`] 后面的都是 0
+const SLOT: usize = 64;
 
 /// 坏了的、只写了一半的认得出来就行，不防人（和注册表的账本一个办法）
 fn sum(bytes: &[u8]) -> u64 {
@@ -167,16 +172,18 @@ fn sum(bytes: &[u8]) -> u64 {
     sum ^ sum >> 32
 }
 
-/// 旁边那一本的开头：整张单子抄在里面，以后只照它做，不再看注册表
+/// 旁边那一本：整张单子抄在里面，以后只照它做，不再看注册表；后面是每件一格的进度，都还空着
 pub fn begin(list: &[u8]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&(list.len() as u64).to_le_bytes());
     out.extend_from_slice(&sum(list).to_le_bytes());
     out.extend_from_slice(list);
+    let slots = moves(list).0.len();
+    out.resize(out.len().next_multiple_of(SLOT) + slots * SLOT, 0);
     out
 }
 
-/// 往后接的一条
+/// 写进度的一条
 pub fn note(note: Note) -> [u8; NOTE] {
     let who = note.who.unwrap_or(Who { inode: 0, born: 0 });
     let mark = if note.who.is_some() { note.revision.map_or(1, |revision| revision.0) } else { 0 };
@@ -196,40 +203,70 @@ pub struct Book<'a> {
     pub list: &'a [u8],
     /// 最后一条写全了的
     pub last: Option<Note>,
-    /// 下一条写在第几个字节：写了一半的那条盖掉
+    /// 下一条写在第几个字节：第一版写了一半的那条盖掉
     pub end: usize,
+    /// 再下一条往后多少字节
+    pub step: usize,
 }
 
-/// ADR 0321 第三条：只忽略末尾没写足一条的零头。开头或整条记录坏了就答空，
-/// 否则会从更早的地方重做，删掉后来才换到同一个名字上的文件。
-pub fn read(book: &[u8]) -> Option<Book<'_>> {
-    let word = |bytes: &[u8], at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
-    if book.get(..8)? != MAGIC {
+fn word(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+fn noted(one: &[u8]) -> Option<Note> {
+    if word(one, NOTE - 8)? != sum(one.get(..NOTE - 8)?) {
         return None;
     }
+    let mark = word(one, 8)?;
+    let revision = match mark {
+        0 | 1 => None,
+        Revision::MARK.. => Some(Revision(mark)),
+        _ => return None,
+    };
+    let who = Who { inode: word(one, 16)?, born: word(one, 24)? as i64 };
+    Some(Note { at: word(one, 0)?, who: (mark != 0).then_some(who), revision })
+}
+
+/// ADR 0321 第三条：认不出做到哪就答空，不能从更早的地方重做，删掉后来才换到同一个名字上的文件。
+/// 第一版只忽略末尾没写足一条的零头，整条整条少了的看不出来。
+pub fn read(book: &[u8]) -> Option<Book<'_>> {
+    let magic = book.get(..8)?;
     let size = usize::try_from(word(book, 8)?).ok()?;
-    let (list, notes) = book.get(HEAD..)?.split_at_checked(size)?;
+    let (list, rest) = book.get(HEAD..)?.split_at_checked(size)?;
     if sum(list) != word(book, 16)? {
         return None;
     }
-    let (mut last, mut end) = (None, HEAD + size);
-    for one in notes.as_chunks::<NOTE>().0 {
-        let at = word(one, 0)?;
-        // 一条比一条往后，倒退或重复也认不出做到哪了。
-        if word(one, NOTE - 8)? != sum(&one[..NOTE - 8]) || last.is_some_and(|last: Note| at <= last.at) {
-            return None;
+    let mut last: Option<Note> = None;
+    let mut end = HEAD + size;
+    if magic == OLD {
+        for one in rest.as_chunks::<NOTE>().0 {
+            // 一条比一条往后，倒退或重复也认不出做到哪了。
+            let note = noted(one).filter(|note| last.is_none_or(|last| last.at < note.at))?;
+            last = Some(note);
+            end += NOTE;
         }
-        let who = Who { inode: word(one, 16)?, born: word(one, 24)? as i64 };
-        let mark = word(one, 8)?;
-        let revision = match mark {
-            0 | 1 => None,
-            Revision::MARK.. => Some(Revision(mark)),
-            _ => return None,
-        };
-        last = Some(Note { at, who: (mark != 0).then_some(who), revision });
-        end += NOTE;
+        return Some(Book { list, last, end, step: NOTE });
     }
-    Some(Book { list, last, end })
+    if magic != MAGIC {
+        return None;
+    }
+    end = end.next_multiple_of(SLOT);
+    let (slots, more) = book.get(end..)?.as_chunks::<SLOT>();
+    if slots.len() != moves(list).0.len() || !more.is_empty() || !is_blank(&book[HEAD + size..end]) {
+        return None;
+    }
+    let written = slots.iter().take_while(|slot| !is_blank(&slot[..])).count();
+    if !slots[written..].iter().all(|slot| is_blank(&slot[..])) {
+        return None;
+    }
+    for (at, slot) in slots[..written].iter().enumerate() {
+        last = Some(noted(slot).filter(|note| note.at == at as u64 && is_blank(&slot[NOTE..]))?);
+    }
+    Some(Book { list, last, end: end + written * SLOT, step: SLOT })
+}
+
+fn is_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&byte| byte == 0)
 }
 
 /// 从旁边那一本接着做，第 `at` 件现在怎么办。`now` 是那个名字上现在的文件
@@ -316,11 +353,56 @@ mod tests {
     const A: Who = Who { inode: 7, born: -5 };
     const B: Who = Who { inode: 8, born: 9 };
 
+    /// 第一版的开头：没有格子
+    fn old(list: &[u8]) -> Vec<u8> {
+        let mut book = begin(list);
+        book.truncate(HEAD + list.len());
+        book[..8].copy_from_slice(&OLD);
+        book
+    }
+
+    /// 每件一格，少一个字节、坏一个字节、空着中间、写错格子的都不认
+    #[test]
+    fn a_book_with_room_for_every_step_notices_what_is_missing() {
+        let list = bytes(r"\??\C:\a||\??\C:\b||\??\C:\c|||");
+        let mut book = begin(&list);
+        let start = (HEAD + list.len()).next_multiple_of(SLOT);
+        assert_eq!(book.len(), start + 3 * SLOT);
+        let entry = |at| Note { at, who: Some(A), revision: Some(Revision::of(b"new")) };
+        for at in 0..=3usize {
+            let last = at.checked_sub(1).map(|at| entry(at as u64));
+            assert_eq!(read(&book), Some(Book { list: &list, last, end: start + at * SLOT, step: SLOT }));
+            for cut in 0..book.len() {
+                assert_eq!(read(&book[..cut]), None, "{at} {cut}");
+            }
+            assert_eq!(read(&[&book[..], &[0]].concat()), None);
+            assert_eq!(read(&[&book[..], &[0; SLOT]].concat()), None);
+            for hurt in 0..book.len() {
+                let mut bad = book.clone();
+                bad[hurt] ^= 1;
+                assert_eq!(read(&bad), None, "{at} {hurt}");
+            }
+            if at < 3 {
+                let slot = start + at * SLOT;
+                let mut wrong = book.clone();
+                wrong[slot..slot + NOTE].copy_from_slice(&note(entry(at as u64 + 1)));
+                assert_eq!(read(&wrong), None);
+                book[slot..slot + NOTE].copy_from_slice(&note(entry(at as u64)));
+            }
+        }
+        // 当中一格没写上的
+        book[start + SLOT..start + 2 * SLOT].fill(0);
+        assert_eq!(read(&book), None);
+        // 一件也没有的单子
+        let empty = begin(&[]);
+        assert_eq!(read(&empty).map(|book| (book.last, book.end)), Some((None, SLOT)));
+    }
+
     #[test]
     fn the_book_keeps_the_list_and_the_last_whole_note() {
         let list = bytes(r"\??\C:\a|||");
-        let mut book = begin(&list);
-        let mut told = Book { list: &list, last: None, end: book.len() };
+        let mut book = old(&list);
+        let mut told = Book { list: &list, last: None, end: book.len(), step: NOTE };
         assert_eq!(read(&book), Some(told));
         let notes = [
             Note { at: 0, who: Some(A), revision: None },
@@ -334,7 +416,7 @@ mod tests {
                 assert_eq!(read(&whole[..cut]), Some(told), "{cut}");
             }
             book = whole;
-            told = Book { list: &list, last: Some(one), end: book.len() };
+            told = Book { list: &list, last: Some(one), end: book.len(), step: NOTE };
             assert_eq!(read(&book), Some(told));
         }
         // 从头到末条，哪怕只有一个字节坏了，也不能拿前一条当作进度。
@@ -355,7 +437,7 @@ mod tests {
     /// ADR 0321：新旧两种记录可以相接。旧版认的源件位置和整条校验不能变。
     #[test]
     fn revisions_keep_the_old_record_boundaries() {
-        let mut data = begin(&[]);
+        let mut data = old(&[]);
         for (n, revision) in [Some(Revision::of(b"a")), None, Some(Revision::of(b"b"))].into_iter().enumerate() {
             let entry = Note { at: n as u64, who: Some(B), revision };
             let bytes = note(entry);

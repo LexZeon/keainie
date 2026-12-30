@@ -1,0 +1,4 @@
+before: a=[user] new=- other=- Mine=[user] Zlast=- p1=-1 p2=-1 old=0
+ended: a=[package] new=[package] other=- Mine=[package] Zlast=[package] p1=-1 p2=-1 old=1
+other: 0
+then: a=[user] new=- other=[package] Mine=[user] Zlast=- p1=-1 p2=5 old=0

@@ -1,0 +1,88 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 十六进制、八进制的数是 uint
+
+不带 u 的十六进制、八进制数以前当 int：float(h) / 0xffffffff 除的是 -1，随机数全错；0xf0000000 >> 4 补的是 1。
+真 Windows 一律是 uint，十进制的才是 int。预处理那边的字符范围还写错一个字母（A-f），0xf^a^0x3、
+m[0x1][0x0] 被当成一个数吃进去，编不过。
+依据 tools/nt-answers/twenty/hlslfold.c 的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.l
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.l
+@@ -251,11 +251,11 @@
+                         }
+ 0x[0-9a-fA-F]+[lL]?     {
+                             yylval->intval = vkd3d_parse_integer(yytext);
+-                            return C_INTEGER;
++                            return C_UNSIGNED;
+                         }
+ 0[0-7]+[lL]?            {
+                             yylval->intval = vkd3d_parse_integer(yytext);
+-                            return C_INTEGER;
++                            return C_UNSIGNED;
+                         }
+ [0-9]+[lL]?             {
+                             yylval->intval = vkd3d_parse_integer(yytext);
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.y
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.y
+@@ -7109,6 +7109,7 @@
+ %type <if_body> if_body
+ 
+ %type <intval> array
++%type <intval> integer_literal
+ 
+ %type <modifiers> var_modifiers
+ 
+@@ -8212,8 +8213,13 @@
+             $$ = HLSL_ARRAY_PATCH_OUTPUT;
+         }
+ 
++/* 十六进制、八进制的数不带 u 也是 uint（twenty/hlslfold），写在这几处都一样。 */
++integer_literal:
++      C_INTEGER
++    | C_UNSIGNED
++
+ type_no_void:
+-      KW_VECTOR '<' type ',' C_INTEGER '>'
++      KW_VECTOR '<' type ',' integer_literal '>'
+         {
+             if ($3->class != HLSL_CLASS_SCALAR)
+             {
+@@ -8240,7 +8246,7 @@
+         {
+             $$ = hlsl_get_vector_type(ctx, HLSL_TYPE_FLOAT, 4);
+         }
+-    | KW_MATRIX '<' type ',' C_INTEGER ',' C_INTEGER '>'
++    | KW_MATRIX '<' type ',' integer_literal ',' integer_literal '>'
+         {
+             if ($3->class != HLSL_CLASS_SCALAR)
+             {
+@@ -8353,7 +8359,7 @@
+         {
+             $$ = hlsl_new_stream_output_type(ctx, $1, $3);
+         }
+-    | patch_type '<' type ',' C_INTEGER '>'
++    | patch_type '<' type ',' integer_literal '>'
+         {
+             struct hlsl_type *type;
+ 
+@@ -8634,7 +8640,7 @@
+             $$.has_index = false;
+             $$.index = 0;
+         }
+-    | '[' C_INTEGER ']'
++    | '[' integer_literal ']'
+        {
+             if ($2 < 0)
+             {
+--- a/libs/vkd3d/libs/vkd3d-shader/preproc.l
++++ b/libs/vkd3d/libs/vkd3d-shader/preproc.l
+@@ -108,7 +108,7 @@
+ <INITIAL>[0-9]+\.([eE][+-]?[0-9]+)?[hHfF]?          {return T_TEXT;}
+ <INITIAL>[0-9]+([eE][+-]?[0-9]+)?[hHfF]             {return T_TEXT;}
+ <INITIAL>[0-9]+[eE][+-]?[0-9]+                      {return T_TEXT;}
+-<INITIAL,LINE>0[xX][0-9a-fA-f]+{INT_SUFFIX}         {return T_INTEGER;}
++<INITIAL,LINE>0[xX][0-9a-fA-F]+{INT_SUFFIX}         {return T_INTEGER;}
+ <INITIAL,LINE>0[0-7]*{INT_SUFFIX}                   {return T_INTEGER;}
+ <INITIAL,LINE>[1-9][0-9]*{INT_SUFFIX}               {return T_INTEGER;}
+ 

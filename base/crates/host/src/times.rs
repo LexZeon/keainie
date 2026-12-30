@@ -404,12 +404,26 @@ pub fn bytes(created: u64, exited: u64, (kernel, user): (u64, u64)) -> [u8; 32] 
 mod tests {
     use super::*;
 
+    /// 这个进程现在跑的是哪个程序
+    fn image(pid: u32) -> Vec<u8> {
+        let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // 安全：最多写 path 那么长，答写了多少
+        let n = unsafe { libc::proc_pidpath(pid as i32, path.as_mut_ptr().cast(), path.len() as u32) };
+        path.truncate(n.max(0) as usize);
+        path
+    }
+
     /// 一直在算的看得出来，机器多忙都一样，活分给几个轮着做的也是；睡着的不算。看自己时，看的这条线程不算
     #[test]
     fn a_family_that_keeps_computing_is_seen() {
         let proves = |script: &str, every: u64, looks: u32| {
             let mut child = std::process::Command::new("/bin/sh").args(["-c", script]).spawn().unwrap();
-            // 开门那一下不算
+            // 开门那一下不算。机器忙时 300 毫秒里 sh 还没换成 sleep，会当成在算，所以先看到它换了
+            let started = std::time::Instant::now();
+            while script.contains("exec ") && !image(child.id()).ends_with(b"/sleep") {
+                assert!(started.elapsed() < Duration::from_secs(20), "sleep 没开起来");
+                std::thread::sleep(Duration::from_millis(10));
+            }
             std::thread::sleep(Duration::from_millis(300));
             let mut watch = Watch::new();
             for _ in 0..looks {

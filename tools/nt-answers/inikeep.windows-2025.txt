@@ -1,0 +1,18 @@
+plain: 1 error=0 changed new=1 attrs=0
+same file=1 created=1 links=2
+shorter: 1 error=0 changed new=0 attrs=0
+longer: 1 error=0 changed new=1 attrs=0
+hidden: 1 error=0 changed new=1 attrs=2
+system: 1 error=0 changed new=1 attrs=6
+readonly: 0 error=5 same new=0 attrs=1
+read by another: 1 error=0 changed new=1 attrs=0
+read only shared: 0 error=32 same new=0 attrs=0
+locked at 0, waited=1: 1 error=0 changed new=1 attrs=0
+ read value number 00 is here waited=1
+locked at 500, waited=1: 1 error=0 changed new=1 attrs=0
+ read value number 00 is here waited=1
+locked at 5000, waited=1: 1 error=0 changed new=1 attrs=0
+ read value number 00 is here waited=1
+mapped, shorter: 0 error=1224 changed new=0 attrs=0
+mapped, longer: 1 error=0 changed new=1 attrs=0
+new: 1 error=0 damaged new=1 attrs=0

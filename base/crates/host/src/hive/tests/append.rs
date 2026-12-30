@@ -205,3 +205,36 @@ fn cost() {
         assert!(read(&process(&folder)).unwrap() == data);
     }
 }
+
+/// ADR 0393。长值写到一半失败，里头恰好有一整笔旧改值，落在随后接上的共享树末尾。换次开机不能把它当成后来写的。
+#[test]
+fn tree_after_failed_value() -> io::Result<()> {
+    let source = Folder::new("append-source");
+    let (a, log) = (process(&source), book(&source));
+    make(&a, r"\Vendor", 0);
+    set(&a, r"\Vendor", "v", b"old");
+    let end = log.end();
+    set(&a, r"\Vendor", "v", b"stale");
+    let stale = log.bytes(end, log.end())?;
+    let header = stale.len() - b"stale".len();
+
+    let folder = Folder::new("append-tree-after");
+    let a = process(&folder);
+    let key = make(&a, r"\Vendor", 0).0;
+    set(&a, r"\Vendor", "v", b"old");
+    set(&a, r"\Vendor", "large", &vec![7; LONG as usize]);
+    let log = book(&folder);
+    let next = ledger::tree_entry(&a.tree(&plain(), true)).len();
+    let mut data = vec![2; (next + stale.len()) * 3];
+    data[next - header..][..stale.len()].copy_from_slice(&stale);
+    let end = log.end();
+    SHORT_WRITE.set(true);
+    assert_eq!(a.set_value(&key, &wide("v"), 3, &data), Err(Status::REGISTRY_IO_FAILED));
+    assert!(!SHORT_WRITE.get());
+    log.shorten(&plain)?;
+    assert_eq!(log.end() - end, next as u64);
+    let saved = fs::read(folder.ledger())?;
+    drop((a, key, log));
+    assert_eq!(read(&after_power_loss(&folder, &saved, |_| {})), Ok(b"old".to_vec()));
+    Ok(())
+}

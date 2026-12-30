@@ -73,7 +73,7 @@
 | B264 | 底座：真建符号链接和目录联接（CreateSymbolicLink、`mklink /J`、FSCTL_SET／GET／DELETE_REPARSE_POINT），tar 解包里的链接也真建（[ADR 0401](docs/adr/0401-real-links.md)，补丁 0870、0871）。`mklinks.c` 两种位数 215 行对 206，改前 29。剩下的小件记在 ADR 的「没做的」：别处早开着的句柄看不到变化、只读的联接照样删得掉、ZIP 里的链接和 `tar -c` 存链接。 | 4 | 2 | — | 做完 |
 | B260 | 底座：真做文件的附加流（`f.txt:notes`、`Zone.Identifier`），存在文件自己的扩展属性里（[ADR 0402](docs/adr/0402-streams-on-the-file.md)，补丁 0872）。跟着改名、硬链接、删除、CopyFile、ReplaceFile 走，列得出来，FAT32、exFAT 答不支持。`ads.c` 两种位数 102 行对 91，改前 16。剩下的小件记在 ADR 的「没做的」：给流建映射、按句柄给流改名、几十 MB 的流一小段一小段写会慢 | 2 | 2 | — | 做完 |
 | B268 | 底座：64 位程序直接读 `gs:[0x68]` 的上一次错误号没铺（`gs:[18]`、`gs:[28]`、`gs:[38]` 也不一样）。Unity 自带的 Mono 就这么读，不存在的文件一律答在，也不报错。做法：`thread.rs` 的 `SLOTS` 加 0x68 一格、算进程序会直接写的（出来抄回 TEB，进去从 TEB 抄），ntdll 的 error.c 三处写、kernelbase 和 ntdll 两处读改走 gs；Mac 那格是 libc 的 ctime 用的，要还。量空系统调用前后。题 `twenty/gsteb.c`、`monoexist.c`（[报告](docs/research/twenty-apps.md)） | 3 | 3 | — | 待做 |
-| B269 | 底座：着色器编译器。`[flatten]` 的 if 里有 break、switch 时整份编不过（`twenty/hlslflat.c` 14 种写法差 6 种）；循环每多展开一轮慢五六倍（`hlslslow.c` 10 轮 2750 毫秒，真 Windows 3）。新引擎的 Flutter 窗口空白就是这个（[报告](docs/research/twenty-apps.md)） | 3 | 2 | — | 待做 |
+| B269 | 底座：着色器编译器两处（补丁 0910 到 0919）。`[flatten]` 的 if 里有 break、continue、提前返回时铺不平就当普通分支；循环展开不再每多一轮慢五六倍，10 轮 2735 毫秒变 1，160 轮 27。路上还修了三处旧毛病：数组抄走以后原处又写过会读到新值、条件算得出来的 if 里有循环会崩或停不下来、只走一轮的 do 在着色器模型 3 编不过。反着审又修四处：编一份漏一份函数体（几 KB 到几百 KB）、编译时算 `frac()` 负数算错、十六进制和八进制的数当成了 int、展开时拿着已经放掉的循环。`twenty/hlslflat.c` 35 行、`hlslslow.c` 14 行、`hlslleak.c` 2 行全对，`hlslfold.c` 101 行对 99，`hlslfuzz.c` 随机 300 份对 289、手写 35 份全对。没做的：`round()` 正好一半、直接写数时真 Windows 往上进，这边进到偶数；`reversebits()` 没有；循环里按次数用两百个元素的数组还要近一秒；次数不定的循环白试 254 轮才放弃；着色器模型 3 的真循环和 switch 没有代码可生成。Butterfly 本身没有重跑（[报告](docs/research/twenty-apps.md)） | 3 | 2 | — | 做完，Butterfly 待复测 |
 | B270 | 底座：Direct3D 11 共享贴图一种都建不成（`twenty/shtex.cpp`）：Qt WebEngine 的软件开起来就退，录屏、硬解播放器也要。先做同一进程两个设备，再做跨进程（[报告](docs/research/twenty-apps.md)） | 3 | 3 | — | 待做 |
 | B271 | 底座：缺运行库时一声不吭。真 Windows 弹框写明缺哪个 dll（`twenty/nodll.c`），还可以多说一句去哪里装。msvbvm60、mfc42、asycfilt、msjet40 系统自带而我们没有（[报告](docs/research/twenty-apps.md)） | 3 | 1 | — | 待做 |
 | B272 | 底座：`CREATE_NO_WINDOW`、没有终端时该给一整套不显示的控制台：标题、代码页、进程名单都答得出，`DETACHED_PROCESS` 才是真没有（`twenty/conless.c`；winpty 靠它读屏）（[报告](docs/research/twenty-apps.md)） | 2 | 2 | — | 待做 |
@@ -83,6 +83,8 @@
 | B276 | 底座：等待完成包三个接口没有，自带运行时的 WinUI 3 一开就没（`twenty/waitpacket.c` 真答案齐了）；后面还有 ALPC 那一道（[报告](docs/research/twenty-apps.md)） | 2 | 2 | — | 待做 |
 | B277 | 底座：桌面程序常用的 WinRT 类 116 个只有 44 个（`twenty/winrtcls.c`）：文件、剪贴板、通知、图片解码、PDF、文字识别（[报告](docs/research/twenty-apps.md)） | 2 | 3 | — | 待做 |
 | B278 | 底座：.NET Framework 程序开得慢。Rosetta 上改一次跑过的代码收 20 到 30 微秒，Mono 改调用点最多（`twenty/smc.c`）。方向是改 wine-mono，调用点走数据格（[报告](docs/research/twenty-apps.md)） | 3 | 3 | — | 待做 |
+| B279 | 底座加 DXMT：程序建好 Direct3D 11 设备马上就退，几百回里有一回卡在退出（抓到的两回是第 282、757 回）：工作线程正好死在 winpthreads 的全局自旋锁里，主线程析构条件变量时一直空转等它。DXMT 静态链了 winpthreads。方向是退出时先让工作线程自己走完，或条件变量不用那把全局锁 | 2 | 1 | — | 待做 |
+| B280 | 底座：着色器编译器剩下的（[题](tools/nt-answers/twenty/hlslfold.c)）：直接写的数正好一半时 `round()` 真 Windows 往上进；`reversebits()` 没有；按变量下标写 groupshared 数组没做；着色器模型 2、3 里次数不定的循环编不过，先白试约 0.16 秒；循环里走两百个元素的数组还是按平方涨 | 1 | 2 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。待同一提交整编，核对正式归档、体积、许可和真机换版。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

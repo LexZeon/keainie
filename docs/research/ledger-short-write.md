@@ -78,3 +78,15 @@ for probe in reglink.c regshare.c; do
 done
 )
 ~~~
+
+## 真写满的盘（2026-12-30）
+
+[盘满题](../../base/crates/host/src/hive/tests/full.rs)在 24 MB 的 APFS 映像上把盘写到一个字节也要不到，再改值、重开、换开机号，腾空以后接着写。要建映像、挂上，平常不跑：
+
+~~~sh
+cd base && cargo test -p base-host --lib -- --ignored --nocapture tests::full
+~~~
+
+连跑 30 回，每回两百多次改值答写不进去，答过成功的一个不少，答失败的一个没留下，腾空以后照写。小的改值能用完先占好的地方，不是一满就都失败。
+有几回账本接不上：换过开机要修账，修账要落盘，那一步答没有地方。这时程序开不了、报注册表打不开，账没有动，腾出地方再开就好。
+同一份盘上实测：改名、硬链接、新建、截短都答 ENOSPC，原地盖写、msync、删文件照样行。

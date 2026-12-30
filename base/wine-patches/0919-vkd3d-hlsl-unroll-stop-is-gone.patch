@@ -1,0 +1,76 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 展开循环，循环被删掉以后不再拿它当停的地方
+
+抄值走到要展开的循环前面就停。化简时循环可能连同不走的那支 if 一起删掉，它那块内存又分给别的节点，
+抄值就停在不相干的那句上，少化简一段。把编译器编成 Mac 程序，一份随机着色器四回里有一回字节码不同；
+底座自己的堆上试了 288 回没有碰到，所以没有配题。算出来的数没有错。补在 0912 后面（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -14300,8 +14300,11 @@
+     return 1024;
+ }
+ 
+-static void loop_unrolling_simplify(struct hlsl_ctx *ctx, struct hlsl_block *block,
+-        struct copy_propagation_state *state, unsigned int *index)
++static struct hlsl_ir_loop *loop_unrolling_find_loop(const struct hlsl_block *block);
++
++/* loop 是 state->stop 停在的那个循环，没有就是 NULL。答它化简以后还在不在。 */
++static bool loop_unrolling_simplify(struct hlsl_ctx *ctx, struct hlsl_block *block,
++        struct copy_propagation_state *state, unsigned int *index, const struct hlsl_ir_loop *loop)
+ {
+     size_t scopes_depth = state->scope_count - 1;
+     unsigned int current_index;
+@@ -14321,10 +14324,21 @@
+ 
+         progress |= replace_ir(ctx, fold_swizzle_chains, block);
+         progress |= replace_ir(ctx, fold_trivial_swizzles, block);
+-        progress |= hlsl_transform_ir(ctx, remove_trivial_conditional_branches, block, NULL);
++        if (hlsl_transform_ir(ctx, remove_trivial_conditional_branches, block, NULL))
++        {
++            /* 循环套在条件算得出来的 if 里时，不走的那支连循环一起删掉了。它那块内存会分给新的节点，
++             * 还拿它当停的地方，就会停在不相干的那句上，同一份着色器两回编出来不一样。 */
++            if (loop && loop_unrolling_find_loop(block) != loop)
++            {
++                loop = NULL;
++                state->stop = NULL;
++            }
++            progress = true;
++        }
+     } while (progress);
+ 
+     *index = current_index;
++    return !!loop;
+ }
+ 
+ static bool loop_unrolling_check_val(struct copy_propagation_state *state, struct hlsl_ir_var *var)
+@@ -14441,9 +14455,7 @@
+     copy_propagation_state_init(&state, ctx);
+     index = 2;
+     state.stop = &loop->node;
+-    loop_unrolling_simplify(ctx, block, &state, &index);
+-    /* 化简的是整个程序。循环套在条件算得出来的 if 里时，不走的那支连循环一起删掉了，不能再碰它。 */
+-    if (loop_unrolling_find_loop(block) != loop)
++    if (!loop_unrolling_simplify(ctx, block, &state, &index, loop))
+     {
+         copy_propagation_state_destroy(&state);
+         return true;
+@@ -14467,7 +14479,7 @@
+     hlsl_block_add_block(&draft, &tmp_dst);
+ 
+     copy_propagation_push_scope(&state, ctx);
+-    loop_unrolling_simplify(ctx, &draft, &state, &index);
++    loop_unrolling_simplify(ctx, &draft, &state, &index, NULL);
+ 
+     /* As an optimization, we only remove jumps from the loop's body once. */
+     if (!hlsl_clone_block(ctx, &loop_body, &loop->body))
+@@ -14486,7 +14498,7 @@
+             goto fail;
+         hlsl_block_add_block(&target_if->then_block, &tmp_dst);
+ 
+-        loop_unrolling_simplify(ctx, &target_if->then_block, &state, &index);
++        loop_unrolling_simplify(ctx, &target_if->then_block, &state, &index, NULL);
+ 
+         if (once || loop_unrolling_check_val(&state, broken))
+             break;

@@ -1,0 +1,22 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：调试输出关着时不拼调试文字
+
+VKD3D_DBG_PRINTF 以前先把参数算出来，进了函数才看级别。TRACE 关着，着色器编译器照样
+把每个节点、每个取值都拼成字再丢掉，占编译时间两成。改成先看级别。参数里都没有副作用。
+依据 tools/nt-answers/twenty/hlslfuzz.c 的随机着色器量的：字节码不变，nested32 一份 218 毫秒变 175（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/include/private/vkd3d_common.h
++++ b/libs/vkd3d/include/private/vkd3d_common.h
+@@ -179,8 +179,10 @@
+         vkd3d_dbg_next_time = true; \
+         VKD3D_DBG_PRINTF_##level
+ 
++/* 先看级别再算参数：参数里常有拼字的函数（debug_vsir_writemask() 这类），关着也照拼，编着色器两成时间花在这上面。 */
+ #define VKD3D_DBG_PRINTF(...) \
+-        vkd3d_dbg_printf(VKD3D_DEBUG_ENV_NAME, vkd3d_dbg_level, __FUNCTION__, __VA_ARGS__); } while (0)
++        if (vkd3d_dbg_get_level(VKD3D_DEBUG_ENV_NAME) >= vkd3d_dbg_level) \
++            vkd3d_dbg_printf(VKD3D_DEBUG_ENV_NAME, vkd3d_dbg_level, __FUNCTION__, __VA_ARGS__); } while (0)
+ 
+ #define VKD3D_DBG_PRINTF_TRACE(...) VKD3D_DBG_PRINTF(__VA_ARGS__)
+ #define VKD3D_DBG_PRINTF_WARN(...) VKD3D_DBG_PRINTF(__VA_ARGS__)

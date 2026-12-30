@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 只走一轮的循环，展开一轮就停
+
+do { if (a) break; … } while (false) 的条条路都走到 break，可是 broken 的值要跑起来才知道，以前白展开
+254 轮再放弃，着色器模型 3 没有真循环可退，整份编不过。先看循环体有没有路去下一轮，没有就只展开一轮。
+依据 tools/nt-answers/twenty/hlslflat.c（once-ps3、once-ps2）、hlslfuzz.c（once 等）的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -14336,6 +14336,47 @@
+         return false;
+ 
+     return hlsl_ir_constant(v->node)->value.u[0].u;
++}
++
++enum loop_unrolling_exit
++{
++    LOOP_UNROLLING_FALLS_THROUGH,
++    LOOP_UNROLLING_BREAKS,
++    LOOP_UNROLLING_MAY_CONTINUE,
++};
++
++/* 循环体这一段走完以后怎样：接着往下、条条路都 break，还是有路去下一轮。
++ * 里层循环和 switch 的 break 是它们自己的，当接着往下。 */
++static enum loop_unrolling_exit loop_unrolling_get_exit(const struct hlsl_block *block)
++{
++    enum loop_unrolling_exit then_exit, else_exit;
++    struct hlsl_ir_node *instr;
++    struct hlsl_ir_jump *jump;
++    struct hlsl_ir_if *iff;
++
++    LIST_FOR_EACH_ENTRY(instr, &block->instrs, struct hlsl_ir_node, entry)
++    {
++        if (instr->type == HLSL_IR_JUMP)
++        {
++            jump = hlsl_ir_jump(instr);
++            if (jump->type == HLSL_IR_JUMP_BREAK)
++                return LOOP_UNROLLING_BREAKS;
++            if (jump->type == HLSL_IR_JUMP_UNRESOLVED_CONTINUE)
++                return LOOP_UNROLLING_MAY_CONTINUE;
++        }
++        else if (instr->type == HLSL_IR_IF)
++        {
++            iff = hlsl_ir_if(instr);
++            then_exit = loop_unrolling_get_exit(&iff->then_block);
++            else_exit = loop_unrolling_get_exit(&iff->else_block);
++            if (then_exit == LOOP_UNROLLING_MAY_CONTINUE || else_exit == LOOP_UNROLLING_MAY_CONTINUE)
++                return LOOP_UNROLLING_MAY_CONTINUE;
++            if (then_exit == LOOP_UNROLLING_BREAKS && else_exit == LOOP_UNROLLING_BREAKS)
++                return LOOP_UNROLLING_BREAKS;
++        }
++    }
++
++    return LOOP_UNROLLING_FALLS_THROUGH;
+ }
+ 
+ /* 下一个要展开的循环，里层的先来，次序同 hlsl_transform_ir()。 */
+@@ -14383,6 +14424,7 @@
+     unsigned int max_iterations, i, index;
+     struct copy_propagation_state state;
+     struct hlsl_ir_if *target_if;
++    bool once;
+ 
+     if (!(broken = hlsl_new_synthetic_var(ctx, "broken",
+             hlsl_get_scalar_type(ctx, HLSL_TYPE_BOOL), &loop->node.loc)))
+@@ -14408,6 +14450,8 @@
+     }
+     state.stopped = false;
+     index = loop->node.index;
++    /* 只走一轮的，像 do { if (a) break; ... } while (false)：broken 的值算不出来，试多少轮都看不出它停了。 */
++    once = loop_unrolling_get_exit(&loop->body) == LOOP_UNROLLING_BREAKS;
+ 
+     if (!loop_unrolling_generate_const_bool_store(ctx, broken, false, &tmp_dst, &loop->node.loc))
+         goto fail;
+@@ -14444,7 +14488,7 @@
+ 
+         loop_unrolling_simplify(ctx, &target_if->then_block, &state, &index);
+ 
+-        if (loop_unrolling_check_val(&state, broken))
++        if (once || loop_unrolling_check_val(&state, broken))
+             break;
+ 
+         if (!(target_if = loop_unrolling_generate_var_check(ctx, &tmp_dst, broken, &loop->node.loc)))

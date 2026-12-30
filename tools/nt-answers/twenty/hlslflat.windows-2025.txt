@@ -1,19 +1,35 @@
-答 == x
-答 flatten-plain 00000000 
-答 flatten-for 00000000 
-答 flatten-do-break 00000000 
-答 flatten-do-break-noloop 00000000 
-答 flatten-continue 00000000 
-答 flatten-while-break 00000000 
-答 flatten-switch 00000000 
-答 flatten-return 00000000 
-答 flatten-return-loop 00000000 
-答 flatten-discard 00000000 
-答 loop-in-flatten-break 00000000 
-答 flatten-do-break-ps4 00000000 
-答 flatten-do-break-ps3 00000000 
-答 branch-do-break 00000000 
-答 nested-4 00000000  16 ms
-答 nested-8 00000000  30 ms
-答 nested-12 00000000  48 ms
-答 nested-16 00000000  72 ms
+flatten-plain 00000000
+flatten-for 00000000
+flatten-do-break 00000000
+flatten-do-break-noloop 00000000
+flatten-continue 00000000
+flatten-while-break 00000000
+flatten-switch 00000000
+flatten-return 00000000
+flatten-return-loop 00000000
+flatten-discard 00000000
+loop-in-flatten-break 00000000
+flatten-do-break-ps4 00000000
+flatten-do-break-ps3 00000000
+branch-do-break 00000000
+once-ps3 00000000
+once-ps2 00000000
+flatten-once-ps2 00000000
+flatten-for-break-ps3 00000000
+for-break-ps2 00000000
+flatten-sample 00000000
+flatten-uav 80004005
+flatten-uav-break 80004005
+flatten-break-else-uav 80004005
+flatten-break-else-uav-loop 80004005
+flatten-uav-else-break 80004005
+flatten-break-after-uav 80004005
+flatten-if-uav 80004005
+flatten-interlocked 80004005
+flatten-interlocked-break 80004005
+true-loop 00000000
+false-loop 00000000
+nested-4 00000000 quick
+nested-8 00000000 quick
+nested-12 00000000 quick
+nested-16 00000000 quick

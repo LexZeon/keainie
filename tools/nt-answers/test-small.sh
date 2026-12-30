@@ -33,6 +33,12 @@ cmp "$dir/answer" "$dir/work/sample.txt"
 test "$(wc -l < "$LOG")" -eq 1
 case $(cat "$LOG") in "$dir"/work/h.*/home-sample) ;; *) exit 1 ;; esac
 
+# 点名的题题单里没有（写错后缀、漏了文件夹）：说出是哪几个、一题不跑、退出 2。以前悄悄略过，少跑了也看不出来。
+status=0; said=$("$dir/small.sh" "$dir/base" "$dir" "$dir/named" sample.c sample.cpp gone.c 2>&1) || status=$?
+test "$status" = 2
+case $said in *sample.cpp*gone.c*) ;; *) exit 1 ;; esac
+test "$(wc -l < "$LOG")" -eq 1
+
 # 同一个输出目录重跑。第一轮已经写完、还未计分时，第二轮只写了一半。
 # 原来两轮同用 print.raw，第一轮只读到半份，还会把第二轮在写的文件删掉。
 printf 'print.c\tanswer\t2\t-\n' > "$dir/small.txt"

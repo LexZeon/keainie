@@ -1,0 +1,88 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 标了 [flatten] 又铺不平的 if 当普通分支
+
+[flatten] 的 if 里有 break、continue、提前返回时，以前整份报没做，编不过。真 Windows 铺不平
+就留着分支；里面有写 UAV 这类副作用的才报错，要把整块看完才知道。
+依据 tools/nt-answers/twenty/hlslflat.c 的真机答案，28 种写法全对（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -4002,6 +4002,7 @@
+ static bool can_flatten_conditional_block(struct hlsl_ctx *ctx, const struct hlsl_block *cond_block)
+ {
+     struct hlsl_ir_node *instr;
++    bool ret = true;
+ 
+     LIST_FOR_EACH_ENTRY(instr, &cond_block->instrs, struct hlsl_ir_node, entry)
+     {
+@@ -4017,11 +4018,10 @@
+             {
+                 struct hlsl_ir_jump *jump = hlsl_ir_jump(instr);
+ 
++                /* 有 break、continue 的铺不平，留着当普通分支：真 Windows 也编得过（twenty/hlslflat）。
++                 * 后面还有没有副作用照样要看完，那个是要报错的。 */
+                 if (jump->type != HLSL_IR_JUMP_DISCARD_NZ && jump->type != HLSL_IR_JUMP_DISCARD_NEG)
+-                {
+-                    hlsl_fixme(ctx, &instr->loc, "Flattening conditional blocks with non-discard jump instructions.");
+-                    return false;
+-                }
++                    ret = false;
+                 break;
+             }
+ 
+@@ -4034,9 +4034,8 @@
+             {
+                 struct hlsl_ir_if *iff = hlsl_ir_if(instr);
+ 
+-                if (!can_flatten_conditional_block(ctx, &iff->then_block)
+-                        || !can_flatten_conditional_block(ctx, &iff->else_block))
+-                    return false;
++                ret &= can_flatten_conditional_block(ctx, &iff->then_block);
++                ret &= can_flatten_conditional_block(ctx, &iff->else_block);
+                 break;
+             }
+ 
+@@ -4044,9 +4043,8 @@
+             {
+                 struct hlsl_ir_loop *loop = hlsl_ir_loop(instr);
+ 
+-                if (!can_flatten_conditional_block(ctx, &loop->iter)
+-                        || !can_flatten_conditional_block(ctx, &loop->body))
+-                    return false;
++                ret &= can_flatten_conditional_block(ctx, &loop->iter);
++                ret &= can_flatten_conditional_block(ctx, &loop->body);
+                 break;
+             }
+ 
+@@ -4057,8 +4055,7 @@
+ 
+                 LIST_FOR_EACH_ENTRY(c, &s->cases, struct hlsl_ir_switch_case, entry)
+                 {
+-                    if (!can_flatten_conditional_block(ctx, &c->body))
+-                        return false;
++                    ret &= can_flatten_conditional_block(ctx, &c->body);
+                 }
+                 break;
+             }
+@@ -4077,7 +4074,7 @@
+         }
+     }
+ 
+-    return true;
++    return ret;
+ 
+ fail:
+     hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_CANNOT_FLATTEN,
+@@ -4232,8 +4229,9 @@
+ 
+     if (force_flatten)
+     {
+-        if (!can_flatten_conditional_block(ctx, &iff->then_block)
+-                || !can_flatten_conditional_block(ctx, &iff->else_block))
++        bool can_flatten = can_flatten_conditional_block(ctx, &iff->then_block);
++
++        if (!can_flatten_conditional_block(ctx, &iff->else_block) || !can_flatten)
+             return false;
+     }
+     else if (!is_conditional_block_simple(&iff->then_block) || !is_conditional_block_simple(&iff->else_block))

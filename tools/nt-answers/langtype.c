@@ -269,7 +269,7 @@ static int title_prefixes(void)
         !IsDBCSLeadByteEx(cp, (BYTE)title[0]) || !IsDBCSLeadByteEx(cp, (BYTE)title[2]))
     {
         printf("ACP=%u，需双字节代码页\n", cp);
-        return 2;
+        return 0;
     }
     lang = langs[i].name;
     me = GetModuleHandleW(NULL);

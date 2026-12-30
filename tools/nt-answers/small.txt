@@ -1096,3 +1096,31 @@ vkdriver.c	vkdriver.expected.txt	9	-ladvapi32
 vkdriver.c	vkdriver.expected.txt	9	-m32 -ladvapi32
 vkprops.c	vkprops.expected.txt	7	-luser32
 vkprops.c	vkprops.expected.txt	7	-m32 -luser32
+inikeep.c	inikeep.windows-2025.txt	17	-
+inikeep.c	inikeep.windows-2025.txt	17	-m32
+inirace.c	inirace.windows-2025.txt	3	-
+inirace.c	inirace.windows-2025.txt	3	-m32
+msikill.c	msikill/other.windows-2025.txt	4	-lmsi -ladvapi32	other
+msikill.c	msikill/other.windows-2025.txt	4	-m32 -lmsi -ladvapi32	other
+msikill.c	msikill/same.windows-2025.txt	4	-lmsi -ladvapi32	same
+msikill.c	msikill/same.windows-2025.txt	4	-m32 -lmsi -ladvapi32	same
+msikill.c	msikill/remove.windows-2025.txt	4	-lmsi -ladvapi32	remove
+msikill.c	msikill/remove.windows-2025.txt	4	-m32 -lmsi -ladvapi32	remove
+msikill.c	msikill/edited.windows-2025.txt	4	-lmsi -ladvapi32	edited
+msikill.c	msikill/edited.windows-2025.txt	4	-m32 -lmsi -ladvapi32	edited
+msikill.c	msikill/gone.windows-2025.txt	3	-lmsi -ladvapi32	gone
+msikill.c	msikill/gone.windows-2025.txt	3	-m32 -lmsi -ladvapi32	gone
+twenty/hlslflat.c	twenty/hlslflat.windows-2025.txt	35	-ld3dcompiler_47
+twenty/hlslflat.c	twenty/hlslflat.windows-2025.txt	35	-m32 -ld3dcompiler_47
+twenty/hlslslow.c	twenty/hlslslow.windows-2025.txt	14	-ld3dcompiler_47
+twenty/hlslslow.c	twenty/hlslslow.windows-2025.txt	14	-m32 -ld3dcompiler_47
+twenty/hlslfuzz.c	twenty/hlslfuzz-0.windows-2025.txt	146	-ld3dcompiler_47 -ld3d11 -ldxguid	0
+twenty/hlslfuzz.c	twenty/hlslfuzz-0.windows-2025.txt	146	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	0
+twenty/hlslfuzz.c	twenty/hlslfuzz-150.windows-2025.txt	143	-ld3dcompiler_47 -ld3d11 -ldxguid	150
+twenty/hlslfuzz.c	twenty/hlslfuzz-150.windows-2025.txt	143	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	150
+twenty/hlslfuzz.c	twenty/hlslfuzz-hand.windows-2025.txt	35	-ld3dcompiler_47 -ld3d11 -ldxguid	hand
+twenty/hlslfuzz.c	twenty/hlslfuzz-hand.windows-2025.txt	35	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	hand
+twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-ld3dcompiler_47 -lpsapi
+twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-m32 -ld3dcompiler_47 -lpsapi
+twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-ld3dcompiler_47 -ld3d11 -ldxguid
+twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid
