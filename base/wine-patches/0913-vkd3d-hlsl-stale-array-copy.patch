@@ -1,0 +1,81 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 抄来的数组元素，原处又写过就不换回去读
+
+t[i] = x[j] 以后读 t[i]，以前直接换成读 x[j]，不看抄走以后 x 有没有再写过，读到的是新值，画错；
+自己抄自己（t[i] = t[i]，铺平的 if 里常有）会换来换去停不下来。换之前先看那几个分量
+从抄的时候到现在有没有再写过，写过就不换。
+依据 tools/nt-answers/twenty/hlslfuzz.c（copy-then-write 等四种、copy-itself）的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -1845,7 +1845,8 @@
+     return NULL;
+ }
+ 
+-static struct copy_propagation_value *copy_propagation_get_value(const struct copy_propagation_state *state,
++/* time 以前最后一回写这个分量的记录。写进去的是什么不知道时 node 是 NULL，从没写过答 NULL。 */
++static struct copy_propagation_value *copy_propagation_get_record(const struct copy_propagation_state *state,
+         const struct hlsl_ir_var *var, unsigned int component, unsigned int time)
+ {
+     for (size_t i = state->scope_count - 1; i < state->scope_count; i--)
+@@ -1859,19 +1860,39 @@
+             struct copy_propagation_value *value;
+ 
+             VKD3D_ASSERT(component < component_count);
+-            value = copy_propagation_get_value_at_time(&var_def->traces[component], time);
+-
+-            if (!value)
+-                continue;
+-
+-            if (value->node)
++            if ((value = copy_propagation_get_value_at_time(&var_def->traces[component], time)))
+                 return value;
+-            else
+-                return NULL;
+         }
+     }
+ 
+     return NULL;
++}
++
++static struct copy_propagation_value *copy_propagation_get_value(const struct copy_propagation_state *state,
++        const struct hlsl_ir_var *var, unsigned int component, unsigned int time)
++{
++    struct copy_propagation_value *value = copy_propagation_get_record(state, var, component, time);
++
++    return value && value->node ? value : NULL;
++}
++
++/* load 读过的那几个分量，到 time 为止有没有再写过。 */
++static bool copy_propagation_load_is_current(struct hlsl_ctx *ctx, const struct copy_propagation_state *state,
++        const struct hlsl_ir_load *load, unsigned int time)
++{
++    unsigned int start, count, i;
++
++    if (!hlsl_component_index_range_from_deref(ctx, &load->src, &start, &count))
++        return false;
++
++    for (i = start; i < start + count; ++i)
++    {
++        if (copy_propagation_get_record(state, load->src.var, i, load->node.index)
++                != copy_propagation_get_record(state, load->src.var, i, time))
++            return false;
++    }
++
++    return true;
+ }
+ 
+ static struct copy_propagation_var_def *copy_propagation_create_var_def(struct hlsl_ctx *ctx,
+@@ -2285,6 +2306,11 @@
+             goto done;
+         idx = hlsl_ir_load(value->node);
+ 
++        /* 换过去的那句是现在才读 x。抄走以后 x 又写过的话读到的是新值，不能换；
++         * 自己抄自己（t[i] = t[i]，铺平的 if 常有）还会换来换去，永远停不下来。 */
++        if (!copy_propagation_load_is_current(ctx, state, idx, time))
++            goto done;
++
+         if (!x)
+             x = idx->src.var;
+         else if (x != idx->src.var)

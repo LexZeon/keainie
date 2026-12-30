@@ -1,0 +1,1927 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+装到一半安装器整个没了（被关掉、断电），下一次装、卸之前先退回去。以前账本只在内存里，用户就停在半新半旧。
+真机 msikill 六份答案（两种位数相同）：再装别的、装同一个、卸同一个，都先把上一次退干净，卸没登记完的答 1605。
+账本写在 C:\Config.Msi 的 .rbs，动手以前先记。装全了在头一条原地盖上「做完了」并刷盘，以后只剩扔旧文件。
+用户在安装器没了以后改过、换过的留着，原件留在 Config.Msi。这一条有意和真机不同，真机拿旧的盖回去。
+盘写满时改名、写登记值也要新地方：先占好两兆，退回缺地方就放掉，还不成就留着账本，下次接着退。
+安装器自己退回时没了也一样接着退：写回旧稿先记、隔一秒再记，半截的留底不还，还完没来得及说的补说。
+建服务也改成先记后建。记在 docs/research/msi-payload.md，怎么断的见 base/tests/msi-cut.py。
+
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -6112,7 +6112,7 @@
+     LPWSTR name = NULL, disp = NULL, load_order = NULL, serv_name = NULL;
+     LPWSTR depends = NULL, pass = NULL, args = NULL, image_path = NULL;
+     DWORD serv_type, start_type, err_control;
+-    BOOL is_vital;
++    BOOL is_vital, created;
+     SERVICE_DESCRIPTIONW sd = {NULL};
+     UINT ret = ERROR_SUCCESS;
+ 
+@@ -6192,12 +6192,17 @@
+         lstrcatW(image_path, L" ");
+         lstrcatW(image_path, args);
+     }
++    /* 建好和记下是两步，先记：中间没了也有人撤 */
++    if ((service = OpenServiceW( hscm, name, SERVICE_QUERY_STATUS ))) CloseServiceHandle( service );
++    else msi_journal_service( package, name );
++    created = !service;
+     service = CreateServiceW(hscm, name, disp, GENERIC_ALL, serv_type,
+                              start_type, err_control, image_path, load_order,
+                              NULL, depends, serv_name, pass);
+ 
+     if (!service)
+     {
++        if (created) msi_journal_no_service( package );
+         if (GetLastError() != ERROR_SERVICE_EXISTS)
+         {
+             WARN( "failed to create service %s (%lu)\n", debugstr_w(name), GetLastError() );
+@@ -6206,7 +6211,6 @@
+ 
+         }
+     }
+-    else msi_journal_service( package, name );
+ 
+     if (service && sd.lpDescription)
+     {
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -153,12 +153,19 @@
+ 
+ BOOL msi_remove_directory( MSIPACKAGE *package, const WCHAR *path )
+ {
++    unsigned int position = msi_journal_position( package );
+     DWORD attrs;
+-    BOOL ret;
++    BOOL ret = FALSE;
+ 
+     msi_disable_fs_redirection( package );
++    /* 里头的旧件要还回来得先有文件夹，所以删以前就记下；有东西的占多数，不为它记 */
+     attrs = GetFileAttributesW( path );
+-    if ((ret = RemoveDirectoryW( path ))) msi_journal_folder( package, path, FALSE, attrs );
++    if (!PathIsDirectoryEmptyW( path )) SetLastError( attrs == INVALID_FILE_ATTRIBUTES ? ERROR_PATH_NOT_FOUND : ERROR_DIR_NOT_EMPTY );
++    else
++    {
++        msi_journal_folder( package, path, FALSE, attrs );
++        if (!(ret = RemoveDirectoryW( path ))) put_back( package, position );
++    }
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+@@ -248,8 +255,10 @@
+     }
+     else if (msi_journal_file( package, to, FALSE ))
+     {
+-        if ((ret = MoveFileExW( from, to, flags ))) msi_journal_moved( package, from, to );
+-        else put_back( package, position );
++        msi_journal_moving( package, from, to );
++        ret = MoveFileExW( from, to, flags );
++        msi_journal_moved( package, ret );
++        if (!ret) put_back( package, position );
+     }
+     msi_revert_fs_redirection( package );
+     return ret;
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -24,6 +24,8 @@
+  * meanwhile, too. A rollback goes through the notes backwards; InstallFinalize throws them and the old files away.
+  *
+  * A product that is removed by RemoveExistingProducts writes into the notes of the one that replaces it.
++ *
++ * 记录也写在 \\Config.Msi 的 .rbs 里，装到一半安装器被杀、断电，下一次装、卸别的以前照它退回去。
+  */
+ 
+ #include <stdarg.h>
+@@ -86,6 +88,14 @@
+ {
+     struct list entry;
+     enum change change;
++    DWORD id;         /* 在 .rbs 里的号，0 是还没写进去 */
++    BOOL moving;      /* 写下时还没移，moved 记的是移以前的样子 */
++    BOOL copying;     /* 留底正在复制，原件还在；跨卷的要等复制完才删原件 */
++    BOOL finished;    /* payload_digest 那份写全了。复制是先知道摘要，再写正文 */
++    BOOL touched;     /* 安装器没了以后又有人动过，见 judge_notes */
++    BOOL follows;     /* 收起来的这份是同一本账前一步留下的 */
++    BOOL restoring;   /* 旧稿正原地写回，写到一半盘满了，现在的半截是自己写的 */
++    BOOL stuck;       /* 已经装完了，这一条仍要退回：那时没退成 */
+     BOOL plain;       /* no redirection of system32 */
+     BOOL copied;      /* the contents stayed where they were, to be changed there */
+     BOOL through;     /* path 是链接，改的是它指着的那份：认文件、核对、写回都跟着链接走 */
+@@ -112,6 +122,12 @@
+     struct list stuck; /* files that could not be brought back yet */
+     unsigned int count;
+     DWORD ini_bytes;
++    HANDLE script;     /* .rbs，开着不共享：别的进程开得了，就是写它的那个没了 */
++    HANDLE ballast;    /* .rbt，占着两兆。退回时盘满了就放掉，改名、写注册表才有地方 */
++    FILE_ID_INFORMATION self;
++    BOOL done;         /* 从盘上读回来的：装完了，还没扔完旧件 */
++    DWORD used, room;  /* 写到哪、占好了多少 */
++    DWORD last_id, flushed, saved;
+ };
+ 
+ /* the one that registry changes go to; there is one installation at a time */
+@@ -119,6 +135,20 @@
+ 
+ static WCHAR backup_folder[MAX_PATH];
+ 
++/* 正在替没了的安装器退回，平常是 NULL。隔了多久说不准，用户可能接着用过、改过，
++ * 核不清是不是安装器写的一律留着现在的 */
++static struct journal *recovering;
++
++/* 正开着 .rbs 的那一份 */
++static struct journal *writing;
++
++static void save_note( struct journal *journal, struct note *note );
++static void save_gone( struct journal *journal, struct note *note );
++static void finish_note( struct journal *journal, struct note *note );
++static HANDLE commit_script( struct journal *journal );
++static void drop_ballast( struct journal *journal );
++static void stay_alive( struct journal *journal );
++
+ static struct note *add_note( struct journal *journal, enum change change, const WCHAR *path )
+ {
+     size_t size = (wcslen( path ) + 1) * sizeof(WCHAR);
+@@ -134,6 +164,7 @@
+ 
+ static void free_note( struct journal *journal, struct note *note )
+ {
++    save_gone( journal, note );
+     list_remove( &note->entry );
+     journal->count--;
+     if (note->ini) journal->ini_bytes -= note->size;
+@@ -185,21 +216,31 @@
+     return FALSE;
+ }
+ 
++static BOOL lacks_room( DWORD error )
++{
++    return error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL || error == ERROR_REGISTRY_IO_FAILED;
++}
++
+ /* ---- files ---- */
+ 
+ static BOOL is_plain( MSIPACKAGE *package )
+ {
+     return is_wow64 && is_platform_64bit( package->platform );
++}
++
++static BOOL name_backup_folder(void)
++{
++    WCHAR windows[MAX_PATH];
++
++    if (backup_folder[0]) return TRUE;
++    if (!GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) )) return FALSE;
++    swprintf( backup_folder, ARRAY_SIZE(backup_folder), L"%c:\\Config.Msi", windows[0] );
++    return TRUE;
+ }
+ 
+ static const WCHAR *get_backup_folder(void)
+ {
+-    if (!backup_folder[0])
+-    {
+-        WCHAR windows[MAX_PATH];
+-        if (!GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) )) return NULL;
+-        swprintf( backup_folder, ARRAY_SIZE(backup_folder), L"%c:\\Config.Msi", windows[0] );
+-    }
++    if (!name_backup_folder()) return NULL;
+     if (CreateDirectoryW( backup_folder, NULL ))
+         SetFileAttributesW( backup_folder, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM );
+     return backup_folder;
+@@ -278,6 +319,7 @@
+ 
+     if (!note || note->target.known) return;
+     note->target.known = GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) );
++    save_note( journal_of( package ), note );
+     SetLastError( error );
+ }
+ 
+@@ -331,6 +373,7 @@
+         CloseHandle( file );
+     }
+     if (!note->data) WARN( "cannot record ini %s\n", debugstr_w(path) );
++    finish_note( journal, note );
+     SetLastError( error );
+ }
+ 
+@@ -361,7 +404,7 @@
+ {
+     BYTE digest[32];
+ 
+-    if (note->ini) return same_ini( note, file );
++    if (note->ini && !recovering) return same_ini( note, file );
+     return note->payload == PAYLOAD_READY && file_digest( file, digest ) &&
+            !memcmp( digest, note->payload_digest, sizeof(digest) );
+ }
+@@ -370,9 +413,18 @@
+ {
+     HANDLE file;
+ 
+-    if (!note->ini && !note->payload) return checked_target( note, note->path, access, share );
++    if (!note->ini && !note->payload)
++    {
++        file = checked_target( note, note->path, access, share );
++        if (file == INVALID_HANDLE_VALUE || !recovering || !note->touched) return file;
++        CloseHandle( file );
++        SetLastError( ERROR_FILE_EXISTS );
++        return INVALID_HANDLE_VALUE;
++    }
+     file = checked_target( note, note->path, access | GENERIC_READ, share & ~FILE_SHARE_WRITE );
+-    if (file == INVALID_HANDLE_VALUE || same_contents( note, file )) return file;
++    if (file == INVALID_HANDLE_VALUE || note->restoring || same_contents( note, file )) return file;
++    /* 写到一半没了的，半截还是安装器的 */
++    if (recovering && !note->finished && !note->touched) return file;
+     CloseHandle( file );
+     SetLastError( ERROR_FILE_EXISTS );
+     return INVALID_HANDLE_VALUE;
+@@ -474,7 +526,7 @@
+     if (!note->digested)
+         return file_stamp( file, &stamp ) && stamp.size.QuadPart == note->moved.size.QuadPart &&
+                stamp.written.QuadPart == note->moved.written.QuadPart &&
+-               (stamp.changed.QuadPart == note->moved.changed.QuadPart ||
++               (note->moving || stamp.changed.QuadPart == note->moved.changed.QuadPart ||
+                 stamp.attrs != note->moved.attrs || stamp.links != note->moved.links);
+     return file_digest( file, digest ) && !memcmp( digest, note->backup_digest, sizeof(digest) );
+ }
+@@ -537,20 +589,36 @@
+ 
+ /* 微软 CopyProgressRoutine、SetFilePointerEx。目标只有写权。底座在复制首块前
+  * 交来实际源柄，记下这一稿再复位。失败时仍须复位，不能从中间接着复制。 */
++struct copying
++{
++    struct journal *journal;
++    struct note *note;
++};
++
+ static DWORD CALLBACK record_payload( LARGE_INTEGER total, LARGE_INTEGER done,
+                                       LARGE_INTEGER size, LARGE_INTEGER copied,
+                                       DWORD stream, DWORD reason, HANDLE from, HANDLE to, void *context )
+ {
+-    struct note *note = context;
++    struct copying *copying = context;
++    struct note *note = copying->note;
+     LARGE_INTEGER start = {0};
+-    DWORD action = record_destination( total, done, size, copied, stream, reason, from, to, &note->target );
++    DWORD action;
++
++    if (reason != CALLBACK_STREAM_SWITCH)
++    {
++        msi_journal_alive();
++        return PROGRESS_CONTINUE;
++    }
++    action = record_destination( total, done, size, copied, stream, reason, from, to, &note->target );
+ 
+     note->payload = PAYLOAD_UNKNOWN;
+     if (action != PROGRESS_QUIET || reason != CALLBACK_STREAM_SWITCH || done.QuadPart) return action;
+     /* 微软 CopyProgressRoutine。成功时不再回调，复制本身仍从开头读。 */
+     if (file_digest( from, note->payload_digest )) note->payload = PAYLOAD_READY;
+     else if (!SetFilePointerEx( from, start, NULL, FILE_BEGIN )) return PROGRESS_CANCEL;
+-    return action;
++    save_note( copying->journal, note );
++    /* 大的要写很久，隔一阵报一次还在 */
++    return total.QuadPart >= 64 << 20 ? PROGRESS_CONTINUE : action;
+ }
+ 
+ /* 微软 FDICopy。未收到 fdintCLOSE_FILE_INFO 就不凭文件号撤销。结束时用独占写柄
+@@ -558,7 +626,10 @@
+ void msi_journal_cabinet( MSIPACKAGE *package, const WCHAR *path )
+ {
+     struct note *note = last_file( package, path );
+-    if (note) note->payload = CABINET_OPEN;
++
++    if (!note) return;
++    note->payload = CABINET_OPEN;
++    save_note( journal_of( package ), note );
+ }
+ 
+ void msi_journal_extracted( MSIPACKAGE *package, HANDLE file )
+@@ -578,6 +649,7 @@
+             note->payload = PAYLOAD_UNKNOWN;
+             if (SetFilePointerEx( file, start, NULL, FILE_BEGIN ) && file_digest( file, note->payload_digest ))
+                 note->payload = PAYLOAD_READY;
++            finish_note( journal, note );
+             break;
+         }
+     }
+@@ -587,18 +659,51 @@
+ /* 微软 CopyFileExW、CopyProgressRoutine。未记账沿用原路，记账时认实际写句柄。 */
+ BOOL msi_journal_copy( MSIPACKAGE *package, const WCHAR *src, const WCHAR *dst, BOOL exclusive )
+ {
+-    struct note *note = last_file( package, dst );
++    struct copying copying = { journal_of( package ), last_file( package, dst ) };
+ 
+-    if (!note) return CopyFileW( src, dst, exclusive );
+-    return CopyFileExW( src, dst, record_payload, note, NULL, exclusive ? COPY_FILE_FAIL_IF_EXISTS : 0 );
++    if (!copying.note) return CopyFileW( src, dst, exclusive );
++    if (!CopyFileExW( src, dst, record_payload, &copying, NULL, exclusive ? COPY_FILE_FAIL_IF_EXISTS : 0 ))
++    {
++        /* 盘满了。自己写的半截留着会挡住旧件回来 */
++        DWORD error = GetLastError();
++        if (copying.note->target.known)
++            discard_file( checked_target( copying.note, dst, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
++        SetLastError( error );
++        return FALSE;
++    }
++    finish_note( copying.journal, copying.note );
++    return TRUE;
+ }
+ 
+ /* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
+  * file is gone afterwards; if it is in use and cannot be moved it stays, too. */
++struct keeping
++{
++    struct journal *journal;
++    struct note *note;
++    struct destination dest;
++};
++
++/* 留底刚建好、还没写。这时就记下，写到一半没了才知道那是谁的 */
++static DWORD CALLBACK record_backup( LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER size, LARGE_INTEGER copied,
++                                     DWORD stream, DWORD reason, HANDLE from, HANDLE to, void *context )
++{
++    struct keeping *keeping = context;
++    DWORD action = record_destination( total, done, size, copied, stream, reason, from, to, &keeping->dest );
++
++    if (keeping->dest.known)
++    {
++        keeping->note->backup_id = keeping->dest.id;
++        keeping->note->copying = TRUE;
++        save_note( keeping->journal, keeping->note );
++    }
++    return action;
++}
++
+ static BOOL journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy, struct note **move_only )
+ {
+     struct journal *journal = journal_of( package );
+-    struct destination dest = {0};
++    struct keeping keeping = { journal };
+     const WCHAR *folder;
+     struct note *note;
+     unsigned int i;
+@@ -606,6 +711,7 @@
+     size_t capacity;
+     BOOL ret = FALSE, in_use, stays = FALSE;
+     HANDLE source;
++    const struct note *earlier = last_file( package, path );
+ 
+     if (!journal) return TRUE;
+     if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
+@@ -614,7 +720,9 @@
+         if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return FALSE;
+         if (!(note = add_note( journal, NOTE_FILE_CREATED, path ))) return FALSE;
+         note->plain = is_plain( package );
++        note->ini = copy;
+         if (move_only) *move_only = note;
++        save_note( journal, note );
+         return TRUE;
+     }
+     if (attrs & FILE_ATTRIBUTE_DIRECTORY) return !move_only;
+@@ -622,7 +730,17 @@
+     {
+         BOOL present;
+         if ((note = last_file( package, path )))
+-            return can_restore( note, &present ) && present && (note->change == NOTE_FILE_CREATED || still_kept( note ));
++        {
++            if (!can_restore( note, &present ) || !present || (note->change != NOTE_FILE_CREATED && !still_kept( note )))
++                return FALSE;
++            if (note->finished)
++            {
++                /* 接着要改它。改完还没重新记下就没了，别把安装器自己写的当成别人改的 */
++                note->finished = FALSE;
++                save_note( journal, note );
++            }
++            return TRUE;
++        }
+     }
+     if (!(folder = get_backup_folder())) return FALSE;
+     in_use = !copy && is_in_use( path );
+@@ -648,18 +766,27 @@
+     }
+     note->target.known = TRUE;
+     note->backup_id = note->target.id;
++    note->follows = earlier && earlier->target.known && !memcmp( &earlier->target.id, &note->target.id, sizeof(note->target.id) );
++    keeping.note = note;
+     if (note->through)
+     {
+         /* 微软 GetFileAttributesW：答的是链接自己的，要还的是那份文件的 */
+         FILE_BASIC_INFO info;
+         if (GetFileInformationByHandleEx( source, FileBasicInfo, &info, sizeof(info) )) attrs = info.FileAttributes;
+     }
++    note->plain = is_plain( package );
++    note->copied = copy;
++    note->in_use = in_use;
++    note->number = attrs;
+     for (i = 0; i < 1000; i++)
+     {
+         swprintf( note->other, capacity, L"%s\\%x.rbf", folder, next_number() );
+         if (!copy)
+         {
+-            ret = MoveFileWithProgressW( path, note->other, record_destination, &dest, MOVEFILE_COPY_ALLOWED );
++            /* 移走原件和写下移去了哪里是两步。先写下，中间没了也找得回来 */
++            note->moving = file_stamp( source, &note->moved );
++            save_note( journal, note );
++            ret = MoveFileWithProgressW( path, note->other, record_backup, &keeping, MOVEFILE_COPY_ALLOWED );
+             if (ret)
+             {
+                 stays = !is_gone( path );
+@@ -667,7 +794,7 @@
+                 break;
+             }
+             error = GetLastError();
+-            if (dest.known) break;
++            if (keeping.dest.known) break;
+             if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
+             if (move_only || error == ERROR_REQUEST_ABORTED) break;
+         }
+@@ -676,23 +803,23 @@
+             error = ERROR_READ_FAULT;
+             break;
+         }
+-        ret = CopyFileExW( path, note->other, record_destination, &dest, NULL, COPY_FILE_FAIL_IF_EXISTS );
++        ret = CopyFileExW( path, note->other, record_backup, &keeping, NULL, COPY_FILE_FAIL_IF_EXISTS );
+         if (ret) break;
+         error = GetLastError();
+-        if (dest.known || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)) break;
++        if (keeping.dest.known || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)) break;
+     }
+     /* 跨卷的移动也是复制，原件的读柄还在，这时记也来得及。 */
+-    if (dest.known && !note->digested) note->digested = file_digest( source, note->backup_digest );
++    if (keeping.dest.known && !note->digested) note->digested = file_digest( source, note->backup_digest );
+     CloseHandle( source );
+-    if (dest.known) note->backup_id = dest.id;
++    if (keeping.dest.known) note->backup_id = keeping.dest.id;
+     if (!ret)
+     {
+-        /* 微软 CopyFileExW：只清理文件号和内容都对得上的那份。残稿来源不明就留下。 */
+-        if (dest.known) discard_backup( note );
++        /* 微软 CopyFileExW。只清理文件号对得上的那份：没复制完（盘满），内容本来就对不上。 */
++        if (keeping.dest.known) discard_file( open_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
+         goto failed;
+     }
+     /* 同卷移动仍是原件，只查名字。复制出来的副本在覆盖原件前要读回。 */
+-    if (dest.known)
++    if (keeping.dest.known)
+     {
+         if (!still_kept( note ))
+         {
+@@ -711,10 +838,8 @@
+         if (!file_stamp( moved, &note->moved )) WARN( "cannot tell whether %s changes\n", debugstr_w(note->other) );
+         CloseHandle( moved );
+     }
+-    note->plain = is_plain( package );
+-    note->copied = copy;
+-    note->in_use = in_use;
+-    note->number = attrs;
++    note->moving = note->copying = FALSE;
++    save_note( journal, note );
+     TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(note->other) );
+     if (move_only) *move_only = note;
+     if (stays) SetLastError( ERROR_SHARING_VIOLATION );
+@@ -737,7 +862,8 @@
+     return !!journal_of( package );
+ }
+ 
+-void msi_journal_moved( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
++/* 移以前叫：同卷移过去的还是这一件，中间没了也认得出 */
++void msi_journal_moving( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
+ {
+     struct journal *journal = journal_of( package );
+     struct note *note;
+@@ -745,9 +871,37 @@
+     if (!journal || !(note = add_note( journal, NOTE_FILE_MOVED, from ))) return;
+     note->plain = is_plain( package );
+     if (!(note->other = wcsdup( to ))) free_note( journal, note );
+-    else remember_path( &note->target, to );
++    else
++    {
++        remember_path( &note->target, from );
++        save_note( journal, note );
++    }
+ }
+ 
++/* 移完叫，没移成的收回上面那条 */
++void msi_journal_moved( MSIPACKAGE *package, BOOL done )
++{
++    struct journal *journal = journal_of( package );
++    DWORD error = GetLastError();
++    struct destination target;
++    struct note *note;
++
++    if (!journal || list_empty( &journal->notes )) return;
++    note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
++    if (note->change != NOTE_FILE_MOVED) return;
++    if (!done) free_note( journal, note );
++    else
++    {
++        remember_path( &target, note->other );
++        if (target.known != note->target.known || memcmp( &target.id, &note->target.id, sizeof(target.id) ))
++        {
++            note->target = target;
++            save_note( journal, note );
++        }
++    }
++    SetLastError( error );
++}
++
+ void msi_journal_attributes( MSIPACKAGE *package, const WCHAR *path )
+ {
+     struct journal *journal = journal_of( package );
+@@ -759,6 +913,7 @@
+     note->plain = is_plain( package );
+     note->number = attrs;
+     remember_path( &note->target, path );
++    save_note( journal, note );
+ }
+ 
+ void msi_journal_folder( MSIPACKAGE *package, const WCHAR *path, BOOL created, DWORD attrs )
+@@ -769,14 +924,28 @@
+     if (!journal || !(note = add_note( journal, created ? NOTE_FOLDER_CREATED : NOTE_FOLDER_REMOVED, path ))) return;
+     note->plain = is_plain( package );
+     note->number = attrs;
++    save_note( journal, note );
+ }
+ 
+ void msi_journal_service( MSIPACKAGE *package, const WCHAR *name )
+ {
+     struct journal *journal = journal_of( package );
+-    if (journal) add_note( journal, NOTE_SERVICE_CREATED, name );
++    if (journal) save_note( journal, add_note( journal, NOTE_SERVICE_CREATED, name ) );
+ }
+ 
++/* 没建成，收回上面那条 */
++void msi_journal_no_service( MSIPACKAGE *package )
++{
++    struct journal *journal = journal_of( package );
++    DWORD error = GetLastError();
++    struct note *note;
++
++    if (!journal || list_empty( &journal->notes )) return;
++    note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
++    if (note->change == NOTE_SERVICE_CREATED) free_note( journal, note );
++    SetLastError( error );
++}
++
+ /* ---- the registry ---- */
+ 
+ static const WCHAR machine_prefix[] = L"\\REGISTRY\\MACHINE\\";
+@@ -841,7 +1010,14 @@
+     const WCHAR *rest;
+     HKEY root = split_key_path( path, &rest ), key;
+ 
+-    if (!root || RegCreateKeyExW( root, rest, 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &key, NULL )) return NULL;
++    LSTATUS status;
++
++    if (!root) return NULL;
++    if ((status = RegCreateKeyExW( root, rest, 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &key, NULL )))
++    {
++        SetLastError( status );
++        return NULL;
++    }
+     return key;
+ }
+ 
+@@ -957,11 +1133,12 @@
+             if (RegEnumValueW( key, i, name, &size, NULL, NULL, NULL, NULL )) break;
+             note = note_value( journal, path, name );
+             if (removed && note) note->change = NOTE_VALUE_REMOVED;
++            save_note( journal, note );
+         }
+         free( name );
+     }
+     RegCloseKey( key );
+-    if (removed) add_note( journal, NOTE_KEY_REMOVED, path );
++    if (removed) save_note( journal, add_note( journal, NOTE_KEY_REMOVED, path ) );
+ }
+ 
+ /* Something that does not go through this file is about to write into a key or below. */
+@@ -983,7 +1160,7 @@
+             RegCloseKey( key );
+             note_tree( recording, side, FALSE );
+         }
+-        else add_note( recording, NOTE_TREE_CREATED, side );
++        else save_note( recording, add_note( recording, NOTE_TREE_CREATED, side ) );
+     }
+     free( other );
+     free( path );
+@@ -1004,11 +1181,13 @@
+ /* somebody else is about to change a value */
+ void msi_journal_value( HKEY root, const WCHAR *sub, const WCHAR *name )
+ {
+-    struct note *notes[2];
++    struct note *notes[2] = {0};
+     HKEY key;
+ 
+     if (!recording || RegOpenKeyExW( root, sub, 0, KEY_READ, &key )) return;
+     note_values( key, name, notes );
++    save_note( recording, notes[0] );
++    save_note( recording, notes[1] );
+     RegCloseKey( key );
+ }
+ 
+@@ -1030,14 +1209,11 @@
+ 
+ /* 微软 Rollback Installation、Registry Table、RegSetValueExW 和 M10 keep 第一、六段。
+  * 只认安装器交给系统的字节。合并视图可能记了两边，写完核实改到哪一边。
+- * 失败、没有改动和核不清的都不撤，免得盖掉后来写的设置。 */
+-static void finish_value( struct note *note, LSTATUS status, BOOL remove, DWORD type, const BYTE *data, DWORD size )
++ * 失败、没有改动和核不清的都不撤，免得盖掉后来写的设置。
++ * 要写什么在动手以前就记好：中间没了，下一次才分得清现在的值是谁写的。 */
++static struct note *start_value( struct note *note, BOOL remove, DWORD type, const BYTE *data, DWORD size )
+ {
+-    HKEY key;
+-    BOOL same;
+-
+-    if (!note) return;
+-    if (status) goto skip;
++    if (!note) return NULL;
+     if (remove)
+     {
+         if (!note->data) goto skip;
+@@ -1053,7 +1229,20 @@
+         note->written->size = size;
+         if (size) memcpy( note->written->data, data, size );
+     }
+-    if (!(key = open_key_path( note->path, KEY_QUERY_VALUE ))) goto skip;
++    save_note( recording, note );
++    return note;
++skip:
++    free_note( recording, note );
++    return NULL;
++}
++
++static void finish_value( struct note *note, LSTATUS status )
++{
++    HKEY key;
++    BOOL same;
++
++    if (!note) return;
++    if (status || !(key = open_key_path( note->path, KEY_QUERY_VALUE ))) goto skip;
+     same = matches_value( key, note );
+     RegCloseKey( key );
+     if (same) return;
+@@ -1068,9 +1257,11 @@
+ 
+     if (!recording) return RegSetValueExW( key, name, reserved, type, data, size );
+     note_values( key, name, notes );
++    notes[0] = start_value( notes[0], FALSE, type, data, size );
++    notes[1] = start_value( notes[1], FALSE, type, data, size );
+     status = RegSetValueExW( key, name, reserved, type, data, size );
+-    finish_value( notes[0], status, FALSE, type, data, size );
+-    finish_value( notes[1], status, FALSE, type, data, size );
++    finish_value( notes[0], status );
++    finish_value( notes[1], status );
+     return status;
+ }
+ 
+@@ -1081,9 +1272,11 @@
+ 
+     if (!recording) return RegDeleteValueW( key, name );
+     note_values( key, name, notes );
++    notes[0] = start_value( notes[0], TRUE, 0, NULL, 0 );
++    notes[1] = start_value( notes[1], TRUE, 0, NULL, 0 );
+     status = RegDeleteValueW( key, name );
+-    finish_value( notes[0], status, TRUE, 0, NULL, 0 );
+-    finish_value( notes[1], status, TRUE, 0, NULL, 0 );
++    finish_value( notes[0], status );
++    finish_value( notes[1], status );
+     return status;
+ }
+ 
+@@ -1146,6 +1339,12 @@
+             if (!(p = wcsrchr( path, '\\' ))) break;
+             *p = 0;
+         }
++        /* 盘上按先后排，也是外面的在前 */
++        for (note = last; note; note = LIST_ENTRY( list_next( &recording->notes, &note->entry ), struct note, entry ))
++        {
++            save_note( recording, note );
++            if (!list_next( &recording->notes, &note->entry )) break;
++        }
+         free( path );
+     }
+     return ret;
+@@ -1191,12 +1390,32 @@
+     return ret;
+ }
+ 
++/* 核对过还是安装器写的，正要原地写回旧稿。装失败、取消了自己退回时也要记：写到一半没了，下一次别当成用户改的 */
++static void rewriting( struct journal *journal, struct note *note )
++{
++    note->restoring = TRUE;
++    note->finished = note->touched = FALSE;
++    save_note( journal, note );
++}
++
++static DWORD CALLBACK record_restored( LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER size, LARGE_INTEGER copied,
++                                       DWORD stream, DWORD reason, HANDLE from, HANDLE to, void *context )
++{
++    struct copying *copying = context;
++
++    if (reason != CALLBACK_STREAM_SWITCH) stay_alive( copying->journal );
++    else if (record_destination( total, done, size, copied, stream, reason, from, to, &copying->note->target ) == PROGRESS_CANCEL)
++        return PROGRESS_CANCEL;
++    else save_note( copying->journal, copying->note );
++    return PROGRESS_CONTINUE;
++}
++
+ /* 微软 CreateFileW 的共享方式。原地还原 ini 时两头都不共享删除。
+  * 目标原来空着只许新建。还原后也要凭实际写句柄认属性的去处。 */
+-static BOOL copy_back( struct note *note )
++static BOOL copy_back( struct journal *journal, struct note *note )
+ {
++    struct copying copying = { journal, note };
+     HANDLE file, guard = INVALID_HANDLE_VALUE;
+-    struct destination dest = {0};
+     BOOL present, ret;
+ 
+     if (!can_restore( note, &present ) || (present && note->payload && !note->ini)) return FALSE;
+@@ -1207,21 +1426,19 @@
+         CloseHandle( file );
+         return FALSE;
+     }
+-    ret = CopyFileExW( note->other, note->path, record_destination, &dest, NULL, present ? 0 : COPY_FILE_FAIL_IF_EXISTS );
++    if (!present) note->target.known = FALSE;
++    rewriting( journal, note );
++    ret = CopyFileExW( note->other, note->path, record_restored, &copying, NULL, present ? 0 : COPY_FILE_FAIL_IF_EXISTS );
+     if (present) CloseHandle( guard );
+     CloseHandle( file );
+-    if (ret)
+-    {
+-        note->target = dest;
+-        discard_backup( note );
+-    }
++    if (ret) discard_backup( note );
+     return ret;
+ }
+ 
+ /* 微软 CreateFileW、SetFilePointerEx、ReadFile、WriteFile 和 SetEndOfFile。
+  * 已有配置和跨卷复制的最后核对和写回共用一个句柄，期间不共享写和删除。
+  * 不能覆盖就留底，不能按名另换一份，否则别的硬链接还会指着安装后的内容。 */
+-static BOOL restore_in_place( const struct note *note )
++static BOOL restore_in_place( struct journal *journal, struct note *note )
+ {
+     HANDLE from, to;
+     LARGE_INTEGER start = {0};
+@@ -1243,8 +1460,10 @@
+     }
+     if (!GetFileTime( from, &created, &accessed, &written ) ||
+         !SetFilePointerEx( to, start, NULL, FILE_BEGIN )) goto end;
++    rewriting( journal, note );
+     while (ReadFile( from, buffer, sizeof(buffer), &read, NULL ))
+     {
++        stay_alive( journal );
+         if (!read)
+         {
+             if ((ret = SetEndOfFile( to ))) SetFileTime( to, &created, &accessed, &written );
+@@ -1274,6 +1493,23 @@
+     return name;
+ }
+ 
++/* 装全了以后又变了，安装器早就不在：是用户、别的程序改的，留着。没写全的半截不算 */
++static BOOL is_edited( const struct note *note )
++{
++    return recovering && note->finished;
++}
++
++/* 原处换成了别人的，下回再退也还是别人的。替没了的安装器退回时，改过的也算 */
++static BOOL is_replaced( const struct note *note )
++{
++    static const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++    HANDLE file = recovering ? checked_contents( note, 0, share ) : checked_target( note, note->path, 0, share );
++
++    if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_EXISTS;
++    CloseHandle( file );
++    return FALSE;
++}
++
+ static BOOL put_aside( const struct note *note )
+ {
+     HANDLE file = checked_target( note, note->path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
+@@ -1291,7 +1527,7 @@
+ /* 微软 CreateFileW、FILE_RENAME_INFO，M10 keep 第一、十七段。先核留底，再核目标。
+  * 同卷持有读柄到改名，不共享写。跨卷写回走同一把核过正文的句柄。
+  * 缺名只新建。目标对不上的先挪开再还原，挪不动就等重启。 */
+-static BOOL restore_payload( struct note *note )
++static BOOL restore_payload( struct journal *journal, struct note *note )
+ {
+     HANDLE backup = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE );
+     HANDLE guard;
+@@ -1300,7 +1536,8 @@
+     if (backup == INVALID_HANDLE_VALUE) return FALSE;
+     guard = checked_contents( note, 0, FILE_SHARE_READ | FILE_SHARE_DELETE );
+     present = guard != INVALID_HANDLE_VALUE;
+-    if (!present && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND && !put_aside( note ))
++    if (!present && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND &&
++        (is_edited( note ) || !put_aside( note )))
+     {
+         CloseHandle( backup );
+         return FALSE;
+@@ -1316,8 +1553,9 @@
+         note->target.known = TRUE;
+         return TRUE;
+     }
+-    if (!present) return copy_back( note );
+-    return note->target.id.VolumeSerialNumber != note->backup_id.VolumeSerialNumber && restore_in_place( note );
++    if (lacks_room( GetLastError() )) return FALSE;
++    if (!present) return copy_back( journal, note );
++    return note->target.id.VolumeSerialNumber != note->backup_id.VolumeSerialNumber && restore_in_place( journal, note );
+ }
+ 
+ /* 微软 CreateFileW、WriteFile 和 Rollback Installation，真机 M10 keep 第一段。
+@@ -1344,12 +1582,13 @@
+                             CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+         if (file != INVALID_HANDLE_VALUE)
+         {
+-            if (WriteFile( file, data, size, &done, NULL ) && done == size &&
+-                GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) ))
++            note->target.known = GetFileInformationByHandleEx( file, FileIdInfo, &note->target.id, sizeof(note->target.id) );
++            save_note( journal, note );
++            if (note->target.known && WriteFile( file, data, size, &done, NULL ) && done == size)
+             {
+                 memcpy( note->payload_digest, sum, sizeof(sum) );
+-                note->target.known = TRUE;
+                 note->payload = PAYLOAD_READY;
++                finish_note( journal, note );
+                 CloseHandle( file );
+                 return TRUE;
+             }
+@@ -1358,7 +1597,7 @@
+     }
+     if (note->change == NOTE_FILE_KEPT)
+     {
+-        if (restore_payload( note )) set_attributes( note, note->number );
++        if (restore_payload( journal, note )) set_attributes( note, note->number );
+         else WARN( "cannot restore %s, keeping %s\n", debugstr_w(path), debugstr_w(note->other) );
+     }
+     free_note( journal, note );
+@@ -1366,7 +1605,7 @@
+ }
+ 
+ /* 微软 FILE_RENAME_INFO 和 M10 keep。原地改的 ini 先写回，保留链接和其他打开者。 */
+-static BOOL restore_backup( struct note *note )
++static BOOL restore_backup( struct journal *journal, struct note *note )
+ {
+     HANDLE file;
+     BOOL present;
+@@ -1374,9 +1613,9 @@
+     if (!can_restore( note, &present )) return FALSE;
+     if (present && ((note->through ? note->number : GetFileAttributesW( note->path )) & FILE_ATTRIBUTE_READONLY))
+         set_attributes( note, FILE_ATTRIBUTE_NORMAL );
+-    if (note->ini && note->copied && present) return restore_in_place( note );
+-    if (note->copied && present && copy_back( note )) return TRUE;
+-    if (note->through) return FALSE; /* 改名放回去会把用户的链接换成文件 */
++    if (note->ini && note->copied && present) return restore_in_place( journal, note );
++    if (note->copied && present && copy_back( journal, note )) return TRUE;
++    if (note->through || lacks_room( GetLastError() )) return FALSE; /* 改名放回去会把用户的链接换成文件 */
+     file = checked_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
+     if (file != INVALID_HANDLE_VALUE)
+     {
+@@ -1391,8 +1630,9 @@
+             note->target.known = TRUE;
+             return TRUE;
+         }
++        if (lacks_room( GetLastError() )) return FALSE; /* 复制要的地方更多，还会换掉文件号 */
+     }
+-    return copy_back( note );
++    return copy_back( journal, note );
+ }
+ 
+ static void delete_empty_key( const WCHAR *path )
+@@ -1404,7 +1644,8 @@
+     if (!(key = open_key_path( path, KEY_READ ))) return;
+     if (RegQueryInfoKeyW( key, NULL, NULL, NULL, &keys, NULL, NULL, &values, NULL, NULL, NULL, NULL )) keys = 1;
+     RegCloseKey( key );
+-    if (!keys && !values && (root = split_key_path( path, &rest ))) RegDeleteKeyExW( root, rest, KEY_WOW64_64KEY, 0 );
++    if (!keys && !values && (root = split_key_path( path, &rest )))
++        SetLastError( RegDeleteKeyExW( root, rest, KEY_WOW64_64KEY, 0 ) );
+ }
+ 
+ static void delete_service( const WCHAR *name )
+@@ -1422,40 +1663,145 @@
+     CloseServiceHandle( manager );
+ }
+ 
+-/* returns FALSE when a file could not be brought back */
+-static BOOL undo( struct note *note )
++/* 留底复制到一半没了。原件还在就只扔掉那份副本。跨卷移动核对完副本才删原件（0795），但原件也可能是用户后来自己删的，
++ * 半截副本不能当旧稿还回去：要复制的先算过摘要，移动的记过多长。 */
++static BOOL finish_copying( struct note *note )
+ {
+-    BOOL ret = TRUE, present;
++    HANDLE file = checked_target( note, note->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    LARGE_INTEGER size;
++    BYTE digest[32];
++    BOOL whole;
++
++    if (file != INVALID_HANDLE_VALUE)
++    {
++        CloseHandle( file );
++        discard_file( open_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
++        return FALSE;
++    }
++    if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return FALSE;
++    file = open_backup( note, GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE );
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    whole = file_digest( file, digest ) &&
++            (note->digested ? !memcmp( digest, note->backup_digest, sizeof(digest) )
++                            : GetFileSizeEx( file, &size ) && size.QuadPart == note->moved.size.QuadPart);
++    if (!whole)
++    {
++        WARN( "%s is only part of %s, which is gone\n", debugstr_w(note->other), debugstr_w(note->path) );
++        discard_file( file );
++        return FALSE;
++    }
++    CloseHandle( file );
++    memcpy( note->backup_digest, digest, sizeof(digest) );
++    note->digested = TRUE;
++    note->target.known = FALSE;
++    return TRUE;
++}
++
++/* 没改成名的也会动到变更时间，刚核对过的重新记一次，下一回才认得出 */
++static void stamp_again( struct note *note )
++{
++    HANDLE file = open_backup( note, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    DWORD error = GetLastError();
++
++    if (file == INVALID_HANDLE_VALUE) return;
++    file_stamp( file, &note->moved );
++    CloseHandle( file );
++    SetLastError( error );
++}
++
++/* 原处还占着一件没退成的，等它让开再还 */
++static BOOL is_blocked( const struct journal *journal, const struct note *note )
++{
++    const struct note *stuck;
++
++    LIST_FOR_EACH_ENTRY( stuck, &journal->stuck, const struct note, entry )
++        if (stuck != note && stuck->change <= NOTE_FILE_KEPT && !wcsicmp( stuck->path, note->path )) return TRUE;
++    return FALSE;
++}
++
++/* 复制回去的（跨卷只能复制）换了文件号，前一步认的还是老号，告诉它。不然配置改过键又收起来的，
++ * 收起来那份还了，改键那一步就不还了 */
++static void pass_on( struct journal *journal, struct note *note )
++{
++    struct note *earlier, *found = NULL;
++    BOOL past = FALSE;
+     HANDLE file;
++
++    if (!note->follows) return;
++    file = checked_target( note, note->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE );
++    if (file == INVALID_HANDLE_VALUE) return;
++    CloseHandle( file );
++    LIST_FOR_EACH_ENTRY( earlier, &journal->stuck, struct note, entry ) /* 越靠后越早 */
++    {
++        if (past && !found && earlier->change <= NOTE_FILE_KEPT && !wcsicmp( earlier->path, note->path )) found = earlier;
++        past |= earlier == note;
++    }
++    LIST_FOR_EACH_ENTRY_REV( earlier, &journal->notes, struct note, entry )
++        if (!found && earlier != note && earlier->change <= NOTE_FILE_KEPT && !wcsicmp( earlier->path, note->path )) found = earlier;
++    if (!found || !found->target.known) return;
++    remember_path( &found->target, note->path );
++    save_note( journal, found );
++}
++
++/* returns FALSE when a file could not be brought back */
++static BOOL undo( struct journal *journal, struct note *note )
++{
++    BOOL ret = TRUE, ours, present;
++    HANDLE file;
+     const WCHAR *rest;
+     void *cookie;
+     HKEY key;
+ 
+     TRACE( "%u %s %s\n", note->change, debugstr_w(note->path), debugstr_w(note->other) );
++    SetLastError( ERROR_SUCCESS );
+     if (note->plain) Wow64DisableWow64FsRedirection( &cookie );
++    if (note->copying && !finish_copying( note )) goto done;
+     switch (note->change)
+     {
+     case NOTE_FILE_CREATED:
+         if (note->target.known &&
+             !discard_file( checked_contents( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) ) &&
+-            note->payload && !note->ini) put_aside( note );
++            note->payload && !note->ini && !is_edited( note )) put_aside( note );
+         break;
+     case NOTE_FILE_KEPT:
++        if (is_gone( note->other )) /* 还完了，还没来得及记下就没了 */
++        {
++            pass_on( journal, note );
++            break;
++        }
++        ours = !note->digested && still_kept( note );
+         if (note->payload && !note->ini)
+         {
+-            if (restore_payload( note )) set_attributes( note, note->number );
+-            else if (still_kept( note )) ret = FALSE; /* 有人开着不让挪，重启时再还原 */
++            if (restore_payload( journal, note ))
++            {
++                pass_on( journal, note );
++                set_attributes( note, note->number );
++                break;
++            }
++            if (ours) stamp_again( note );
++            if (still_kept( note )) ret = is_replaced( note ) && !is_blocked( journal, note ); /* 有人开着不让挪，重启时再还原 */
+             break;
+         }
+-        if (!still_kept( note ) || !can_restore( note, &present )) break;
++        if (!still_kept( note )) break;
++        if (!can_restore( note, &present ))
++        {
++            ret = !is_blocked( journal, note );
++            break;
++        }
+         WritePrivateProfileStringW( NULL, NULL, NULL, note->path ); /* it may be known by its old contents */
+-        if (restore_backup( note ))
++        if (restore_backup( journal, note ))
++        {
++            pass_on( journal, note );
+             set_attributes( note, note->number );
+-        else if (GetFileAttributesW( note->other ) != INVALID_FILE_ATTRIBUTES)
++        }
++        else
+         {
+-            ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
++            DWORD error = GetLastError();
++            if (ours) stamp_again( note );
++            if (GetFileAttributesW( note->other ) == INVALID_FILE_ATTRIBUTES) break;
++            ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), error );
+             /* 配置可能再改。重启时无法凭本次日志重新核对，留下原稿供找回。 */
+-            ret = note->ini || note->through;
++            ret = (note->ini || note->through) && !lacks_room( error );
+         }
+         break;
+     case NOTE_FILE_MOVED:
+@@ -1467,7 +1813,9 @@
+         set_attributes( note, note->number );
+         break;
+     case NOTE_FOLDER_CREATED:
+-        if (!RemoveDirectoryW( note->path )) TRACE( "%s stays: %lu\n", debugstr_w(note->path), GetLastError() );
++        /* 安装器只建真的文件夹。用户把它挪到别处、原处留了链接的，RemoveDirectory 会把链接当空文件夹删掉 */
++        if ((GetFileAttributesW( note->path ) & FILE_ATTRIBUTE_REPARSE_POINT) || !RemoveDirectoryW( note->path ))
++            TRACE( "%s stays: %lu\n", debugstr_w(note->path), GetLastError() );
+         break;
+     case NOTE_FOLDER_REMOVED:
+         if (CreateDirectoryW( note->path, NULL ) && note->number != INVALID_FILE_ATTRIBUTES)
+@@ -1481,10 +1829,10 @@
+         else if (note->data) key = create_key_path( note->path );
+         else key = open_key_path( note->path, KEY_SET_VALUE );
+         if (!key) break;
+-        if (matches_value( key, note ))
++        if (matches_value( key, note ) && !note->touched)
+         {
+-            if (note->data) RegSetValueExW( key, note->other, 0, note->number, note->data, note->size );
+-            else RegDeleteValueW( key, note->other );
++            if (note->data) SetLastError( RegSetValueExW( key, note->other, 0, note->number, note->data, note->size ) );
++            else SetLastError( RegDeleteValueW( key, note->other ) );
+         }
+         RegCloseKey( key );
+         break;
+@@ -1497,15 +1845,18 @@
+     case NOTE_TREE_CREATED:
+         if ((key = split_key_path( note->path, &rest )) && !RegOpenKeyExW( key, rest, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &key ))
+         {
+-            RegDeleteTreeW( key, NULL );
++            LSTATUS status = note->touched ? ERROR_SUCCESS : RegDeleteTreeW( key, NULL );
+             RegCloseKey( key );
+-            delete_empty_key( note->path );
++            if (status) SetLastError( status );
++            else delete_empty_key( note->path );
+         }
+         break;
+     case NOTE_SERVICE_CREATED:
+-        delete_service( note->path );
++        if (!note->touched) delete_service( note->path );
+         break;
+     }
++done:
++    if (lacks_room( GetLastError() )) ret = FALSE; /* 再退一遍也不碍事，做过的都核对得出 */
+     if (note->plain) Wow64RevertWow64FsRedirection( cookie );
+     return ret;
+ }
+@@ -1556,25 +1907,48 @@
+     return ret;
+ }
+ 
+-/* takes back everything after a position */
+-void msi_journal_undo( MSIPACKAGE *package, unsigned int position )
++/* 盘满时改名、写注册表都要一点新地方。装上的已经删了，落一回盘才真的腾得出来（APFS），再照原来的次序试。 */
++static void retry_stuck( struct journal *journal )
+ {
+-    struct journal *journal = package->journal, *previous = recording;
++    struct note *note, *next;
++    unsigned int i, before, left = list_count( &journal->stuck );
++
++    for (i = 0; i < 5 && left; i++)
++    {
++        before = left;
++        FlushFileBuffers( journal->script );
++        LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->stuck, struct note, entry )
++        {
++            if (!undo( journal, note )) continue;
++            journal->count++; /* 挪进 stuck 时减过 */
++            free_note( journal, note );
++            left--;
++        }
++        if (left == before) Sleep( 100 );
++    }
++}
++
++static void undo_notes( struct journal *journal, unsigned int position )
++{
++    struct journal *previous = recording;
++    BOOL full = FALSE;
+     struct note *stuck;
+ 
+-    if (!journal) return;
+     recording = NULL;
+     while (journal->count > position)
+     {
+         struct note *note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
+-        if (undo( note )) free_note( journal, note );
++        if (undo( journal, note )) free_note( journal, note );
++        else if (lacks_room( GetLastError() ) && journal->ballast) drop_ballast( journal ); /* 再试这一条 */
+         else
+         {
++            full |= lacks_room( GetLastError() );
+             list_remove( &note->entry );
+             journal->count--;
+             list_add_tail( &journal->stuck, &note->entry );
+         }
+     }
++    if (full) retry_stuck( journal );
+     /* Somebody still has these open. They go back with the next start; the list of what happens then was one of the
+      * things that have been taken back. */
+     LIST_FOR_EACH_ENTRY( stuck, &journal->stuck, struct note, entry )
+@@ -1583,10 +1957,10 @@
+ 
+         BOOL present, same;
+         HANDLE file;
+-        if (is_pending( stuck->other )) continue;
++        if (stuck->change != NOTE_FILE_KEPT || is_pending( stuck->other )) continue;
+         if (stuck->plain) Wow64DisableWow64FsRedirection( &cookie );
+         same = can_restore( stuck, &present );
+-        if (!same && stuck->payload && !stuck->ini && still_kept( stuck ) &&
++        if (!same && !recovering && stuck->payload && !stuck->ini && still_kept( stuck ) &&
+             (file = checked_target( stuck, stuck->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE )) != INVALID_HANDLE_VALUE)
+         {
+             WCHAR *name = aside_name( stuck );
+@@ -1601,23 +1975,34 @@
+         }
+         if (stuck->plain) Wow64RevertWow64FsRedirection( cookie );
+     }
++    LIST_FOR_EACH_ENTRY( stuck, &journal->stuck, struct note, entry )
++    {
++        if (stuck->stuck || (stuck->change == NOTE_FILE_KEPT && is_pending( stuck->other ))) continue;
++        stuck->stuck = TRUE;
++        save_note( journal, stuck );
++    }
+     recording = previous;
+ }
+ 
+-/* Forgets what has been done, there is no going back. Returns FALSE if an old file is in use, also when it could be
+- * put aside: the program that has it open keeps the old one until the next start. */
+-BOOL msi_journal_free( MSIPACKAGE *package )
++/* takes back everything after a position */
++void msi_journal_undo( MSIPACKAGE *package, unsigned int position )
+ {
+-    struct journal *journal = package->journal;
++    if (package->journal) undo_notes( package->journal, position );
++}
++
++/* Throws the notes and the old files away. Returns FALSE if one of them is in use. */
++static BOOL drop_notes( struct journal *journal )
++{
+     struct note *note, *next;
+     BOOL ret = TRUE;
+ 
+-    package->journal = NULL;
+-    if (!journal || package->parent) return TRUE;
+-    if (recording == journal) recording = NULL;
+     LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->notes, struct note, entry )
+     {
+-        if (note->change == NOTE_FILE_KEPT && !discard_backup( note ) && still_kept( note ))
++        if (note->stuck) continue;
++        /* 上一回扔到一半没了的，时间可能已经变了，认文件号就够 */
++        if (journal->done && note->change == NOTE_FILE_KEPT)
++            discard_file( open_backup( note, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE ) );
++        else if (note->change == NOTE_FILE_KEPT && !discard_backup( note ) && still_kept( note ))
+         {
+             WARN( "%s stays: %lu\n", debugstr_w(note->other), GetLastError() );
+             MoveFileExW( note->other, NULL, MOVEFILE_DELAY_UNTIL_REBOOT );
+@@ -1628,8 +2013,660 @@
+             ret = FALSE;
+         free_note( journal, note );
+     }
+-    LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->stuck, struct note, entry ) free_note( journal, note );
++    return ret;
++}
++
++/* 没退成、也没登记成重启再换的，留着 .rbs，下一次装、卸别的以前接着退 */
++static void close_script( struct journal *journal, HANDLE script )
++{
++    struct note *note, *next;
++    BOOL keep = FALSE;
++
++    journal->script = NULL; /* 往后释放的不再写「没了」 */
++    if (writing == journal) writing = NULL;
++    LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->stuck, struct note, entry )
++    {
++        if (note->change != NOTE_FILE_KEPT || !is_pending( note->other )) keep = TRUE;
++        free_note( journal, note );
++    }
++    drop_ballast( journal );
++    if (keep) CloseHandle( script );
++    else if (script) discard_file( script );
++}
++
++/* Forgets what has been done, there is no going back. Returns FALSE if an old file is in use, also when it could be
++ * put aside: the program that has it open keeps the old one until the next start. */
++BOOL msi_journal_free( MSIPACKAGE *package )
++{
++    struct journal *journal = package->journal;
++    HANDLE script;
++    BOOL ret;
++
++    package->journal = NULL;
++    if (!journal || package->parent) return TRUE;
++    if (recording == journal) recording = NULL;
++    script = commit_script( journal );
++    ret = drop_notes( journal );
++    close_script( journal, script );
+     free( journal );
+     if (backup_folder[0]) RemoveDirectoryW( backup_folder );
+     return ret;
+ }
++
++/* ---- 落在盘上的那一份 ---- */
++
++/* 微软 Rollback Installation 和错误 1704（有一个没装完的，先撤掉它），真机 msikill。
++ * 一条一条往后接，编号相同的后写的为准。两种位数写的一样，谁都接得上。
++ * 坏了一条就少那一条，从下一条接着读：每条退回时都还要核对，少了的只是没人管，不会退错。
++ * 头一条改成 RECORD_DONE 就是装完了，只剩扔掉旧件。
++ * 地方先占好再原地写：装到盘满了，也还记得下最后做的那些（APFS 满了以后原地盖写照样行）。 */
++
++#define RECORD_MAGIC 0x31524e4b /* KNR1 */
++
++enum /* 不是记录的 */
++{
++    RECORD_START = 0x100, /* 永远是头一条。target_id 是这个文件自己的 */
++    RECORD_DONE,          /* 装完了，占 RECORD_START 那一格 */
++    RECORD_GONE,          /* 这一条不用管了 */
++    RECORD_DIED,          /* 替它退回以前，它最后一次写是什么时候（moved.written） */
++    RECORD_JUDGED,        /* 谁动过都判完、记下了，往后的改动是退回自己做的 */
++};
++
++enum
++{
++    RECORD_REDIRECTED = 0x001, /* 32 位程序看的路径，system32 指 syswow64 */
++    RECORD_COPIED     = 0x002,
++    RECORD_THROUGH    = 0x004,
++    RECORD_IN_USE     = 0x008,
++    RECORD_INI        = 0x010,
++    RECORD_DIGESTED   = 0x020,
++    RECORD_MOVING     = 0x040,
++    RECORD_KNOWN      = 0x080,
++    RECORD_OTHER      = 0x100,
++    RECORD_DATA       = 0x200,
++    RECORD_WRITTEN    = 0x400,
++    RECORD_FINISHED   = 0x800,
++    RECORD_TOUCHED    = 0x1000,
++    RECORD_COPYING    = 0x2000,
++    RECORD_STUCK      = 0x4000,
++    RECORD_FOLLOWS    = 0x8000,
++};
++
++struct record
++{
++    ULONGLONG check;
++    DWORD magic, size, id, change, flags;
++    DWORD number, payload, path_size, other_size, data_size, written_type, written_size;
++    BYTE payload_digest[32], backup_digest[32];
++    struct stamp moved;
++    FILE_ID_INFORMATION backup_id, target_id;
++    BYTE rest[];
++};
++C_ASSERT( sizeof(struct record) == 200 );
++
++static ULONGLONG record_check( const struct record *record )
++{
++    ULONGLONG sum[4] = { record->size };
++
++    sum_data( sum, (const BYTE *)record + sizeof(record->check), record->size - sizeof(record->check) );
++    return sum[0] ^ sum[1] ^ sum[2] ^ sum[3];
++}
++
++static const BYTE zeros[65536];
++
++static BOOL write_at( HANDLE script, DWORD pos, const void *data, DWORD size )
++{
++    LARGE_INTEGER to = { .QuadPart = pos };
++    DWORD done;
++
++    return SetFilePointerEx( script, to, NULL, FILE_BEGIN ) && WriteFile( script, data, size, &done, NULL ) && done == size;
++}
++
++static BOOL write_record( struct journal *journal, struct record *record )
++{
++    DWORD error = ERROR_DISK_FULL;
++
++    if (record->size > MAXDWORD / 2 - journal->used) return FALSE;
++    while (journal->room - journal->used < record->size + sizeof(zeros) / 2)
++    {
++        if (!write_at( journal->script, journal->room, zeros, sizeof(zeros) ))
++        {
++            error = GetLastError();
++            break;
++        }
++        journal->room += sizeof(zeros);
++    }
++    if (journal->room - journal->used < record->size)
++    {
++        SetLastError( error );
++        return FALSE;
++    }
++    record->magic = RECORD_MAGIC;
++    record->check = record_check( record );
++    if (!write_at( journal->script, journal->used, record, record->size )) return FALSE;
++    journal->used += record->size;
++    return TRUE;
++}
++
++static void drop_ballast( struct journal *journal )
++{
++    if (!journal->ballast) return;
++    CloseHandle( journal->ballast );
++    journal->ballast = NULL;
++    FlushFileBuffers( journal->script ); /* 落一回盘，删掉的才真的腾得出来（APFS） */
++}
++
++static void open_ballast( struct journal *journal, WCHAR *path )
++{
++    unsigned int i;
++
++    path[wcslen( path ) - 1] = 't';
++    journal->ballast = CreateFileW( path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL );
++    if (journal->ballast == INVALID_HANDLE_VALUE) journal->ballast = NULL;
++    for (i = 0; journal->ballast && i < 32; i++)
++        if (!write_at( journal->ballast, i * sizeof(zeros), zeros, sizeof(zeros) )) break;
++}
++
++static void open_script( struct journal *journal )
++{
++    struct record start = { .size = sizeof(start), .change = RECORD_START };
++    const WCHAR *folder = get_backup_folder();
++    WCHAR path[MAX_PATH + 16];
++    HANDLE file;
++    unsigned int i;
++
++    if (!folder) return;
++    for (i = 0; i < 1000; i++)
++    {
++        swprintf( path, ARRAY_SIZE(path), L"%s\\%x.rbs", folder, next_number() );
++        file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, 0, NULL );
++        if (file != INVALID_HANDLE_VALUE)
++        {
++            journal->script = file;
++            journal->used = journal->room = 0;
++            if (GetFileInformationByHandleEx( file, FileIdInfo, &journal->self, sizeof(journal->self) ))
++            {
++                start.target_id = journal->self;
++                if (write_record( journal, &start ))
++                {
++                    writing = journal;
++                    open_ballast( journal, path );
++                    return;
++                }
++            }
++            journal->script = NULL;
++            discard_file( file );
++            return;
++        }
++        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) return;
++    }
++}
++
++static void write_script( struct journal *journal, struct record *record )
++{
++    DWORD error = GetLastError();
++
++    if (!write_record( journal, record ))
++        /* 写不下（盘满了）不拦着装：眼前的失败、取消照样退得回去，记在内存里 */
++        WARN( "cannot write down %lu: %lu\n", record->id, GetLastError() );
++    journal->saved = GetTickCount();
++    SetLastError( error );
++}
++
++/* 写一个大文件中间叫：.rbs 最后写入的时候就是安装器还在的时候，隔太久会把它自己写的半截认成别人的。
++ * 退回时写回旧稿也一样 */
++static void stay_alive( struct journal *journal )
++{
++    struct record alive = { .size = sizeof(alive), .change = RECORD_GONE };
++
++    if (journal && journal->script && GetTickCount() - journal->saved >= 1000) write_script( journal, &alive );
++}
++
++void msi_journal_alive(void)
++{
++    stay_alive( writing );
++}
++
++/* 动手以前叫。进程没了，写给系统的还在。断电要等落盘，每件都等太慢（一次约一毫秒），
++ * 隔一百毫秒落一回，断电最多少记最后那一小段，旧件仍在 Config.Msi 里。 */
++static void save_note( struct journal *journal, struct note *note )
++{
++    size_t path_size, other_size, data_size, written_size, size;
++    struct record *record;
++    BYTE *p;
++
++    if (!journal || !note) return;
++    if (!journal->script)
++    {
++        DWORD error = GetLastError();
++        open_script( journal );
++        SetLastError( error );
++        if (!journal->script) return;
++    }
++    path_size = (wcslen( note->path ) + 1) * sizeof(WCHAR);
++    other_size = note->other ? (wcslen( note->other ) + 1) * sizeof(WCHAR) : 0;
++    data_size = note->data && !note->ini ? note->size : 0; /* ini 只记摘要，不用每写一个键抄一遍全文 */
++    written_size = note->written ? note->written->size : 0;
++    size = (sizeof(*record) + path_size + other_size + data_size + written_size + 7) & ~(size_t)7;
++    if (size > MAXDWORD || !(record = calloc( 1, size ))) return;
++    if (!note->id) note->id = ++journal->last_id;
++    record->size = size;
++    record->id = note->id;
++    record->change = note->change;
++    record->flags = (is_wow64 && !note->plain ? RECORD_REDIRECTED : 0) | (note->copied ? RECORD_COPIED : 0) |
++                    (note->through ? RECORD_THROUGH : 0) | (note->in_use ? RECORD_IN_USE : 0) |
++                    (note->ini ? RECORD_INI : 0) | (note->digested ? RECORD_DIGESTED : 0) |
++                    (note->moving ? RECORD_MOVING : 0) | (note->target.known ? RECORD_KNOWN : 0) |
++                    (note->other ? RECORD_OTHER : 0) | (note->data && !note->ini ? RECORD_DATA : 0) |
++                    (note->written ? RECORD_WRITTEN : 0) | (note->finished ? RECORD_FINISHED : 0) |
++                    (note->touched ? RECORD_TOUCHED : 0) | (note->copying ? RECORD_COPYING : 0) |
++                    (note->stuck ? RECORD_STUCK : 0) | (note->follows ? RECORD_FOLLOWS : 0);
++    record->number = note->number;
++    record->payload = note->payload;
++    record->path_size = path_size;
++    record->other_size = other_size;
++    record->data_size = data_size;
++    record->written_size = written_size;
++    if (note->written) record->written_type = note->written->type;
++    memcpy( record->payload_digest, note->payload_digest, sizeof(record->payload_digest) );
++    if (note->ini && note->data)
++    {
++        ULONGLONG sum[4] = { note->size };
++        sum_data( sum, note->data, note->size );
++        memcpy( record->payload_digest, sum, sizeof(sum) );
++        record->payload = PAYLOAD_READY;
++    }
++    memcpy( record->backup_digest, note->backup_digest, sizeof(record->backup_digest) );
++    record->moved = note->moved;
++    record->backup_id = note->backup_id;
++    record->target_id = note->target.id;
++    p = record->rest;
++    memcpy( p, note->path, path_size );
++    if (other_size) memcpy( p += path_size, note->other, other_size );
++    else p += path_size;
++    p += other_size;
++    if (data_size) memcpy( p, note->data, data_size );
++    p += data_size;
++    if (written_size) memcpy( p, note->written->data, written_size );
++    write_script( journal, record );
++    free( record );
++    if (GetTickCount() - journal->flushed >= 100)
++    {
++        DWORD error = GetLastError();
++        FlushFileBuffers( journal->script );
++        journal->flushed = GetTickCount();
++        SetLastError( error );
++    }
++}
++
++static void finish_note( struct journal *journal, struct note *note )
++{
++    note->finished = note->payload == PAYLOAD_READY || (note->ini && note->data);
++    save_note( journal, note );
++}
++
++static void save_gone( struct journal *journal, struct note *note )
++{
++    struct record gone = { .size = sizeof(gone), .id = note->id, .change = RECORD_GONE };
++
++    if (journal->script && note->id) write_script( journal, &gone );
++}
++
++/* 装完了。先记下再扔旧件：扔到一半没了，下一次接着扔，不会当成没装完的又退回去一半 */
++static HANDLE commit_script( struct journal *journal )
++{
++    struct record done = { .size = sizeof(done), .change = RECORD_DONE, .target_id = journal->self };
++    HANDLE script = journal->script;
++
++    if (writing == journal) writing = NULL;
++    journal->script = NULL;
++    if (!script || list_empty( &journal->notes )) return script;
++    done.magic = RECORD_MAGIC;
++    done.check = record_check( &done );
++    if (write_at( script, 0, &done, sizeof(done) ) && FlushFileBuffers( script )) return script;
++    WARN( "cannot write down that it is done: %lu\n", GetLastError() );
++    discard_file( script ); /* 记不下就不留，宁可剩几件旧的没人扔 */
++    return NULL;
++}
++
++/* 32 位程序看到的 system32 是 syswow64，两个名字一样长 */
++static void name_redirected( WCHAR *path )
++{
++    WCHAR system[MAX_PATH], narrow[MAX_PATH];
++    UINT len = GetSystemDirectoryW( system, ARRAY_SIZE(system) );
++
++    if (is_wow64 || !len || GetSystemWow64DirectoryW( narrow, ARRAY_SIZE(narrow) ) != len) return;
++    if (!wcsnicmp( path, system, len ) && (!path[len] || path[len] == '\\')) memcpy( path, narrow, len * sizeof(WCHAR) );
++}
++
++static BOOL is_text( const BYTE *data, DWORD size )
++{
++    return size >= sizeof(WCHAR) && !(size % sizeof(WCHAR)) && !((const WCHAR *)data)[size / sizeof(WCHAR) - 1];
++}
++
++static struct note *load_note( struct journal *journal, const struct record *record )
++{
++    const BYTE *p = record->rest;
++    struct note *note;
++
++    if (record->change > NOTE_SERVICE_CREATED ||
++        (ULONGLONG)record->path_size + record->other_size + record->data_size + record->written_size >
++        record->size - sizeof(*record) || !is_text( p, record->path_size ) ||
++        !(note = add_note( journal, record->change, (const WCHAR *)p ))) return NULL;
++    p += record->path_size;
++    note->id = record->id;
++    note->plain = is_wow64 && !(record->flags & RECORD_REDIRECTED);
++    if (record->flags & RECORD_REDIRECTED) name_redirected( note->path );
++    note->copied = !!(record->flags & RECORD_COPIED);
++    note->through = !!(record->flags & RECORD_THROUGH);
++    note->in_use = !!(record->flags & RECORD_IN_USE);
++    note->ini = !!(record->flags & RECORD_INI);
++    note->digested = !!(record->flags & RECORD_DIGESTED);
++    note->moving = !!(record->flags & RECORD_MOVING);
++    note->finished = !!(record->flags & RECORD_FINISHED);
++    note->touched = !!(record->flags & RECORD_TOUCHED);
++    note->copying = !!(record->flags & RECORD_COPYING);
++    note->stuck = !!(record->flags & RECORD_STUCK);
++    note->follows = !!(record->flags & RECORD_FOLLOWS);
++    note->number = record->number;
++    note->payload = record->payload;
++    memcpy( note->payload_digest, record->payload_digest, sizeof(note->payload_digest) );
++    memcpy( note->backup_digest, record->backup_digest, sizeof(note->backup_digest) );
++    note->moved = record->moved;
++    note->backup_id = record->backup_id;
++    note->target.known = !!(record->flags & RECORD_KNOWN);
++    note->target.id = record->target_id;
++    if (record->flags & RECORD_OTHER)
++    {
++        if (!is_text( p, record->other_size ) || !(note->other = wcsdup( (const WCHAR *)p ))) goto failed;
++        if (record->flags & RECORD_REDIRECTED) name_redirected( note->other );
++        p += record->other_size;
++    }
++    else if (note->change == NOTE_FILE_KEPT || note->change == NOTE_FILE_MOVED) goto failed;
++    if (record->flags & RECORD_DATA)
++    {
++        /* 多留一个字，和读注册表时一样 */
++        if (!(note->data = calloc( 1, (size_t)record->data_size + sizeof(WCHAR) ))) goto failed;
++        memcpy( note->data, p, record->data_size );
++        note->size = record->data_size;
++        p += record->data_size;
++    }
++    if (record->flags & RECORD_WRITTEN)
++    {
++        if (!(note->written = malloc( sizeof(*note->written) + (size_t)record->written_size ))) goto failed;
++        note->written->type = record->written_type;
++        note->written->size = record->written_size;
++        memcpy( note->written->data, p, record->written_size );
++    }
++    return note;
++failed:
++    note->id = 0; /* 这回读不出来，盘上的那条不动 */
++    free_note( journal, note );
++    return NULL;
++}
++
++/* 微软 GetFileInformationByHandleEx。Mac 重新开机以后卷号可能不同，拿这个文件自己的前后一比就换得过来。
++ * 别的卷对不上就认不出，两边都留着。 */
++static BOOL load_script( struct journal *journal, const BYTE *data, DWORD size, LONGLONG *died )
++{
++    ULONGLONG before = 0, now = 0;
++    struct note **notes, *note;
++    FILE_ID_INFORMATION id;
++    DWORD pos, first = 0, most = size / sizeof(struct record) + 1;
++
++    if (!(notes = calloc( most, sizeof(*notes) ))) return FALSE;
++    for (pos = 0; size - pos >= sizeof(struct record);)
++    {
++        const struct record *record = (const struct record *)(data + pos);
++
++        if (record->magic != RECORD_MAGIC || record->size < sizeof(*record) || record->size % 8 ||
++            record->size > size - pos || record->check != record_check( record ))
++        {
++            pos += 8;
++            continue;
++        }
++        if (!pos) first = record->change;
++        journal->used = pos += record->size;
++        if (record->change == RECORD_START || record->change == RECORD_DONE) before = record->target_id.VolumeSerialNumber;
++        else if (record->change == RECORD_DIED)
++        {
++            if (!*died) *died = record->moved.written.QuadPart;
++        }
++        else if (record->change == RECORD_JUDGED) *died = 0;
++        else if (record->id && record->id < most)
++        {
++            if (record->change == RECORD_GONE) note = NULL;
++            else if (!(note = load_note( journal, record ))) continue;
++            if (notes[record->id])
++            {
++                if (note)
++                {
++                    list_remove( &note->entry );
++                    list_add_after( &notes[record->id]->entry, &note->entry );
++                }
++                notes[record->id]->id = 0; /* 只是有了新的，不是没了 */
++                free_note( journal, notes[record->id] );
++            }
++            notes[record->id] = note;
++            journal->last_id = max( journal->last_id, record->id );
++        }
++    }
++    free( notes );
++    if (first == RECORD_DONE) journal->done = TRUE;
++    else if (first != RECORD_START) return FALSE; /* 装没装完都不知道，一件都不能动 */
++    if (GetFileInformationByHandleEx( journal->script, FileIdInfo, &id, sizeof(id) )) now = id.VolumeSerialNumber;
++    if (before && now) LIST_FOR_EACH_ENTRY( note, &journal->notes, struct note, entry )
++    {
++        if (note->target.id.VolumeSerialNumber == before) note->target.id.VolumeSerialNumber = now;
++        if (note->backup_id.VolumeSerialNumber == before) note->backup_id.VolumeSerialNumber = now;
++    }
++    return TRUE;
++}
++
++/* 微软 RegQueryInfoKeyW 的 lpftLastWriteTime */
++static BOOL is_key_touched( HKEY key, BOOL deep, LONGLONG since )
++{
++    LARGE_INTEGER time;
++    FILETIME written;
++    WCHAR name[256];
++    DWORD i, len;
++    HKEY sub;
++    BOOL ret = FALSE;
++
++    if (RegQueryInfoKeyW( key, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &written )) return TRUE;
++    time.LowPart = written.dwLowDateTime;
++    time.HighPart = written.dwHighDateTime;
++    if (time.QuadPart > since) return TRUE;
++    for (i = 0; deep && !ret; i++)
++    {
++        len = ARRAY_SIZE(name);
++        if (RegEnumKeyExW( key, i, name, &len, NULL, NULL, NULL, NULL )) break;
++        if (RegOpenKeyExW( key, name, 0, KEY_READ, &sub )) return TRUE;
++        ret = is_key_touched( sub, TRUE, since );
++        RegCloseKey( sub );
++    }
++    return ret;
++}
++
++static BOOL is_file_touched( struct note *note, LONGLONG since )
++{
++    FILE_ID_INFORMATION id;
++    FILE_BASIC_INFO info;
++    LARGE_INTEGER size;
++    HANDLE file;
++    BOOL ret;
++
++    file = open_identified( note->path, note->through, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &id );
++    if (file == INVALID_HANDLE_VALUE) return FALSE; /* 没有了，或者开不了：核对文件号时自会认 */
++    ret = !GetFileInformationByHandleEx( file, FileBasicInfo, &info, sizeof(info) ) ||
++          info.LastWriteTime.QuadPart > since || info.ChangeTime.QuadPart > since;
++    if (!note->target.known && !ret && (note->ini || (GetFileSizeEx( file, &size ) && !size.QuadPart)))
++    {
++        /* 建好名字和写下文件号是两步，中间没了留下一个空文件。ini 是系统替我们建的，写进去一个键了才问得到文件号 */
++        note->target.known = TRUE;
++        note->target.id = id;
++        save_note( recovering, note );
++    }
++    CloseHandle( file );
++    return ret;
++}
++
++/* 有的只记了位置，没记写了什么，或者写到一半；只能看安装器没了以后有没有人动过。
++ * 退回自己也会改到时间，所以先统统判完、记下，再动手。判到一半又没了，下一次照原来的时间重判。 */
++static void judge_notes( LONGLONG since )
++{
++    struct record died = { .size = sizeof(died), .change = RECORD_DIED, .moved.written.QuadPart = since };
++    struct record judged = { .size = sizeof(judged), .change = RECORD_JUDGED };
++    struct note *note;
++    const WCHAR *rest;
++    HKEY key, services;
++
++    write_record( recovering, &died );
++    since += 2 * 10000000;
++    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Services", 0, KEY_READ, &services )) services = NULL;
++    LIST_FOR_EACH_ENTRY( note, &recovering->notes, struct note, entry )
++    {
++        BOOL touched = FALSE;
++        void *cookie;
++
++        if (note->touched) continue;
++        switch (note->change)
++        {
++        case NOTE_FILE_CREATED:
++        case NOTE_FILE_KEPT:
++            if (note->plain) Wow64DisableWow64FsRedirection( &cookie );
++            touched = is_file_touched( note, since );
++            if (note->plain) Wow64RevertWow64FsRedirection( cookie );
++            break;
++        case NOTE_VALUE_CHANGED:
++            if (note->written || !(key = open_key_path( note->path, KEY_READ ))) break;
++            touched = is_key_touched( key, FALSE, since );
++            RegCloseKey( key );
++            break;
++        case NOTE_TREE_CREATED:
++            if (!(key = split_key_path( note->path, &rest )) || RegOpenKeyExW( key, rest, 0, KEY_READ | KEY_WOW64_64KEY, &key )) break;
++            touched = is_key_touched( key, TRUE, since );
++            RegCloseKey( key );
++            break;
++        case NOTE_SERVICE_CREATED:
++            if (!services || RegOpenKeyExW( services, note->path, 0, KEY_READ, &key )) break;
++            touched = is_key_touched( key, TRUE, since );
++            RegCloseKey( key );
++            break;
++        default:
++            break;
++        }
++        if (!touched) continue;
++        note->touched = TRUE;
++        save_note( recovering, note );
++    }
++    if (services) RegCloseKey( services );
++    write_record( recovering, &judged );
++    FlushFileBuffers( recovering->script );
++}
++
++/* 开得了才是没人管的：写它的那个一直开着、不共享。 */
++static void recover_script( const WCHAR *path )
++{
++    struct journal journal = {0};
++    struct note *note, *next;
++    LARGE_INTEGER size;
++    FILETIME written;
++    LONGLONG since = 0;
++    BYTE *data = NULL;
++    HANDLE script;
++    DWORD read, i;
++    BOOL ok, blank;
++
++    script = CreateFileW( path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, OPEN_EXISTING, 0, NULL );
++    if (script == INVALID_HANDLE_VALUE) return;
++    list_init( &journal.notes );
++    list_init( &journal.stuck );
++    if (!GetFileTime( script, NULL, NULL, &written ) || !GetFileSizeEx( script, &size ) || size.HighPart ||
++        !(data = malloc( size.LowPart + 1 )) || !ReadFile( script, data, size.LowPart, &read, NULL ) || read != size.LowPart)
++    {
++        WARN( "cannot read %s: %lu\n", debugstr_w(path), GetLastError() );
++        free( data );
++        CloseHandle( script );
++        return;
++    }
++    WARN( "an installation did not finish, %s\n", debugstr_w(path) );
++    journal.script = script;
++    journal.room = size.LowPart;
++    ok = load_script( &journal, data, size.LowPart, &since );
++    for (i = 0; i < size.LowPart && !data[i]; i++) {}
++    blank = i == size.LowPart;
++    free( data );
++    if (!ok)
++    {
++        WARN( "%s does not say whether it was done\n", debugstr_w(path) );
++        journal.script = NULL;
++        LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal.notes, struct note, entry ) free_note( &journal, note );
++        if (blank) discard_file( script ); /* 刚建好，头一条都没写上 */
++        else CloseHandle( script );
++        return;
++    }
++    if (journal.done) drop_notes( &journal );
++    if (!list_empty( &journal.notes ))
++    {
++        if (!since) since = ((LONGLONG)written.dwHighDateTime << 32) | written.dwLowDateTime;
++        recovering = &journal;
++        judge_notes( since );
++        undo_notes( &journal, 0 );
++        recovering = NULL;
++    }
++    close_script( &journal, script );
++}
++
++/* 装、卸、修以前叫。平常没有这个文件夹，只多看一眼。 */
++void msi_journal_recover(void)
++{
++    WCHAR pattern[MAX_PATH + 16], names[16][MAX_PATH + 16];
++    FILETIME times[ARRAY_SIZE(names)];
++    WIN32_FIND_DATAW data;
++    unsigned int i, count;
++    HANDLE find, mutex = NULL;
++
++    if (recording || !name_backup_folder()) return;
++    swprintf( pattern, ARRAY_SIZE(pattern), L"%s\\*.rb?", backup_folder );
++again:
++    count = 0;
++    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) goto done;
++    do
++    {
++        WCHAR kind = data.cFileName[max( wcslen( data.cFileName ), 1 ) - 1];
++
++        if (kind != 's' && kind != 't') continue;
++        /* 后来的先退 */
++        for (i = count; i && CompareFileTime( &data.ftLastWriteTime, &times[i - 1] ) > 0; i--)
++        {
++            if (i == ARRAY_SIZE(names)) continue;
++            times[i] = times[i - 1];
++            wcscpy( names[i], names[i - 1] );
++        }
++        if (i == ARRAY_SIZE(names)) continue;
++        times[i] = data.ftLastWriteTime;
++        swprintf( names[i], ARRAY_SIZE(names[i]), L"%s\\%s", backup_folder, data.cFileName );
++        if (count < ARRAY_SIZE(names)) count++;
++    } while (FindNextFileW( find, &data ));
++    FindClose( find );
++    if (count && !mutex)
++    {
++        /* 两个安装器一起来，后一个等前一个退完，自己再看一遍 */
++        if (!(mutex = CreateMutexW( NULL, FALSE, L"Global\\KeainieMsiRecover" ))) return;
++        WaitForSingleObject( mutex, 60000 );
++        goto again;
++    }
++    for (i = 0; i < count; i++)
++    {
++        if (names[i][wcslen( names[i] ) - 1] == 't') DeleteFileW( names[i] ); /* 有人开着就删不掉 */
++        else recover_script( names[i] );
++    }
++    if (count) RemoveDirectoryW( backup_folder );
++done:
++    if (mutex)
++    {
++        ReleaseMutex( mutex );
++        CloseHandle( mutex );
++    }
++}
+--- a/dlls/msi/media.c
++++ b/dlls/msi/media.c
+@@ -155,6 +155,7 @@
+     HANDLE handle = (HANDLE)hf;
+     DWORD written;
+ 
++    msi_journal_alive();
+     if (WriteFile(handle, pv, cb, &written, NULL))
+         return written;
+ 
+--- a/dlls/msi/msi.c
++++ b/dlls/msi/msi.c
+@@ -240,6 +240,8 @@
+     if (!*szPackagePath)
+         return ERROR_PATH_NOT_FOUND;
+ 
++    msi_journal_recover();
++
+     reinstallmode = msi_get_command_line_option(szCommandLine, L"REINSTALLMODE", &len);
+     if (reinstallmode)
+     {
+@@ -852,6 +854,7 @@
+         return ERROR_CALL_NOT_IMPLEMENTED;
+     }
+ 
++    if (!parent) msi_journal_recover();
+     r = msi_locate_product(szProduct, &context);
+     if (r != ERROR_SUCCESS)
+         return r;
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -1142,15 +1142,19 @@
+ extern void msi_journal_ini( MSIPACKAGE *, const WCHAR * );
+ extern void msi_journal_written( MSIPACKAGE *, const WCHAR *, HANDLE );
+ extern BOOL msi_journal_copy( MSIPACKAGE *, const WCHAR *, const WCHAR *, BOOL );
+-extern void msi_journal_moved( MSIPACKAGE *, const WCHAR *, const WCHAR * );
++extern void msi_journal_moving( MSIPACKAGE *, const WCHAR *, const WCHAR * );
++extern void msi_journal_moved( MSIPACKAGE *, BOOL done );
+ extern void msi_journal_attributes( MSIPACKAGE *, const WCHAR * );
+ extern void msi_journal_folder( MSIPACKAGE *, const WCHAR *, BOOL created, DWORD attrs );
+ extern void msi_journal_service( MSIPACKAGE *, const WCHAR * );
++extern void msi_journal_no_service( MSIPACKAGE * );
+ extern void msi_journal_value( HKEY, const WCHAR *, const WCHAR * );
+ extern void msi_journal_tree( HKEY, const WCHAR * );
+ extern void msi_journal_undo( MSIPACKAGE *, unsigned int );
+ extern void msi_journal_forget( MSIPACKAGE *, unsigned int );
+ extern BOOL msi_journal_free( MSIPACKAGE * );
++extern void msi_journal_recover(void);
++extern void msi_journal_alive(void);
+ extern LSTATUS msi_RegSetValueExW( HKEY, const WCHAR *, DWORD, DWORD, const BYTE *, DWORD );
+ extern LSTATUS msi_RegDeleteValueW( HKEY, const WCHAR * );
+ extern LSTATUS msi_RegDeleteKeyW( HKEY, const WCHAR * );

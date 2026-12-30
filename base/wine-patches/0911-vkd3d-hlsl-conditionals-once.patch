@@ -1,0 +1,143 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 条件已知的选择式，一趟里每个节点只算一遍
+
+一个三元式（和铺平的 if）里，条件相同的选择式要换成已知的那支。以前顺着算式往下递归，被几处
+共用的中间值每处各算一遍、各抄一份，循环展开后每多一轮多五六倍。改成结果记在节点上，
+自己管栈，不递归：一趟里每个节点只看一回，共用的还是共用。
+依据 tools/nt-answers/twenty/hlslslow.c 的真机答案：10 轮 2735 毫秒变 1，160 轮 27，真 Windows 7（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.h
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.h
+@@ -374,6 +374,10 @@
+     unsigned int index, last_read;
+     /* Temp. register allocated to store the result of this instruction (if any). */
+     struct hlsl_reg reg;
++
++    /* evaluate_conditionals() 的记忆：哪一趟（ctx->evaluate_pass）算过、换成了谁（没换是 NULL）、算完回到谁。 */
++    unsigned int evaluate_pass;
++    struct hlsl_ir_node *evaluated, *evaluate_parent;
+ };
+ 
+ struct hlsl_block
+@@ -1241,6 +1245,9 @@
+      * the patch constant function in a hull shader. */
+     bool is_patch_constant_func;
+ 
++    /* evaluate_conditionals() 跑到第几趟。 */
++    unsigned int evaluate_pass;
++
+     /* The maximum output vertex count of a geometry shader. */
+     unsigned int max_vertex_count;
+     /* The input primitive type of a geometry shader. */
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -8638,46 +8638,72 @@
+ }
+ 
+ /* Replaces all conditionals in an expression chain of the form (cond ? x : y)
+- * with x or y, assuming cond = cond_value. */
+-static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
++ * with x or y, assuming cond = cond_value.
++ *
++ * 循环展开以后，同一个中间值在后面几轮里要用好几回。照用处往上递归，每多一轮时间就乘几倍，
++ * 换出来的算式也一份变几份；所以每个节点一趟只算一遍，结果记在节点上。不用递归，算式串再长也不占栈。 */
++static struct hlsl_ir_node *evaluate_conditionals(struct hlsl_ctx *ctx,
+         struct hlsl_block *block, const struct hlsl_ir_node *cond, bool cond_value,
+         struct hlsl_ir_node *instr, const struct vkd3d_shader_location *loc)
+ {
+-    struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
+-    struct hlsl_ir_expr *expr;
+-    struct hlsl_ir_node *res;
+-    bool progress = false;
+-    unsigned int i;
++    const unsigned int pass = ++ctx->evaluate_pass;
++    struct hlsl_ir_node *node = instr;
+ 
+     if (instr->type != HLSL_IR_EXPR)
+         return NULL;
+-    expr = hlsl_ir_expr(instr);
+ 
+-    if (expr->op == HLSL_OP3_TERNARY && nodes_are_equivalent(cond, expr->operands[0].node))
++    instr->evaluate_parent = NULL;
++    while (node)
+     {
+-        struct hlsl_ir_node *x = cond_value ? expr->operands[1].node : expr->operands[2].node;
++        struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0}, *operand;
++        struct hlsl_ir_expr *expr = hlsl_ir_expr(node);
++        unsigned int i, first = 0, last = HLSL_MAX_OPERANDS - 1;
++        bool chosen = false, pending = false, progress = false;
+ 
+-        res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, x, loc);
+-        return res ? res : x;
+-    }
++        if (expr->op == HLSL_OP3_TERNARY && nodes_are_equivalent(cond, expr->operands[0].node))
++        {
++            chosen = true;
++            first = last = cond_value ? 1 : 2;
++        }
+ 
+-    for (i = 0; i < HLSL_MAX_OPERANDS; ++i)
+-    {
+-        if (!expr->operands[i].node)
+-            break;
++        for (i = first; i <= last; ++i)
++        {
++            if (!(operand = expr->operands[i].node))
++                break;
++            operands[i] = operand;
+ 
+-        operands[i] = evaluate_conditionals_recurse(ctx, block, cond, cond_value, expr->operands[i].node, loc);
++            if (operand->type != HLSL_IR_EXPR)
++                continue;
+ 
+-        if (operands[i])
+-            progress = true;
++            if (operand->evaluate_pass != pass)
++            {
++                operand->evaluate_parent = node;
++                node = operand;
++                pending = true;
++                break;
++            }
++
++            if (operand->evaluated)
++            {
++                operands[i] = operand->evaluated;
++                progress = true;
++            }
++        }
++
++        if (pending)
++            continue;
++
++        if (chosen)
++            node->evaluated = operands[first];
++        else if (progress)
++            node->evaluated = hlsl_block_add_expr(ctx, block, expr->op, operands, node->data_type, loc);
+         else
+-            operands[i] = expr->operands[i].node;
++            node->evaluated = NULL;
++        node->evaluate_pass = pass;
++        node = node->evaluate_parent;
+     }
+ 
+-    if (progress)
+-        return hlsl_block_add_expr(ctx, block, expr->op, operands, expr->node.data_type, loc);
+-
+-    return NULL;
++    return instr->evaluated;
+ }
+ 
+ static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
+@@ -8735,8 +8761,8 @@
+     if (ec && ec->op == HLSL_OP1_LOGIC_NOT)
+         return hlsl_add_conditional(ctx, block, ec->operands[0].node, y, x);
+ 
+-    res_x = evaluate_conditionals_recurse(ctx, block, c, true, x, &instr->loc);
+-    res_y = evaluate_conditionals_recurse(ctx, block, c, false, y, &instr->loc);
++    res_x = evaluate_conditionals(ctx, block, c, true, x, &instr->loc);
++    res_y = evaluate_conditionals(ctx, block, c, false, y, &instr->loc);
+     if (res_x || res_y)
+         return hlsl_add_conditional(ctx, block, c, res_x ? res_x : x, res_y ? res_y : y);
+ 

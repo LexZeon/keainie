@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：HLSL 编译时算 frac()，负数也减去往下取的整
+
+frac(-2.25) 是 0.75，以前编译时算成 -0.25，跑着算的又是对的，同一句两个答案。循环展开后数多半
+编译时就算得出来，常碰到。依据 tools/nt-answers/twenty/hlslfold.c 的真机答案（B269）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_constant_ops.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_constant_ops.c
+@@ -419,7 +419,6 @@
+ {
+     enum hlsl_base_type type = dst_type->e.numeric.type;
+     unsigned int k;
+-    float i;
+ 
+     VKD3D_ASSERT(type == src->node.data_type->e.numeric.type);
+ 
+@@ -429,7 +428,8 @@
+         {
+             case HLSL_TYPE_FLOAT:
+             case HLSL_TYPE_HALF:
+-                dst->u[k].f = modff(src->value.u[k].f, &i);
++                /* 负数也是减去往下取的整，-2.25 是 0.75，和跑着算的 frc 一样（twenty/hlslfold）。modff() 往零取，会答 -0.25。 */
++                dst->u[k].f = src->value.u[k].f - floorf(src->value.u[k].f);
+                 break;
+ 
+             default:

@@ -389,3 +389,4 @@
 | [0401](0401-real-links.md) | 程序建的符号链接、目录联接就是 Mac 的符号链接，原样的重解析数据记在它自己身上，一步对换 | 已采用 |
 | [0402](0402-streams-on-the-file.md) | 文件的附加流（`f.txt:notes`）存在文件自己的扩展属性里，整条一步替换，跟着文件走，FAT32、exFAT 答不支持 | 已采用 |
 | [0403](0403-webview2-sites.md) | WebView2 的接口按 128 版补齐，网页要的每一样都先问程序，靠一个只听本机、带口令的代理；加载器静态链在程序里的也接 | 已采用 |
+| [0404](0404-shared-textures-live-in-the-host.md) | 几个设备、几个进程共用的贴图：账和内存都归底座管，内存是 IOSurface；DXMT 用 D3DKMTEscape 和底座说话，不碰 Metal 的私有接口 | 已采用 |

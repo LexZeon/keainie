@@ -33,8 +33,7 @@ pub(in crate::reboot) fn change(path: &Path, point: Point) -> io::Result<()> {
     match edit {
         Edit::First => *bytes.first_mut().ok_or(io::ErrorKind::UnexpectedEof)? ^= 1,
         Edit::PriorNote => {
-            let end = reboot::begin(&list_of(LISTING)).len();
-            *bytes.get_mut(end).ok_or(io::ErrorKind::UnexpectedEof)? ^= 1;
+            *bytes.get_mut(notes_start(LISTING)).ok_or(io::ErrorKind::UnexpectedEof)? ^= 1;
         }
         Edit::Last => *bytes.last_mut().ok_or(io::ErrorKind::UnexpectedEof)? ^= 1,
         Edit::Short => {

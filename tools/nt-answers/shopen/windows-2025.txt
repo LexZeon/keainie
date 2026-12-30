@@ -1,0 +1,175 @@
+devices 00000000
+-- old handles
+get 00000000 same twice 1 top bits 1 low bits 2
+handle info 0 6
+close 0 6
+open 00000000 1
+pixel ffff8000
+open again 00000000 1
+another object 1
+its handle is the same 1
+desc 64x48 mips 1 array 1 format 87 samples 1 usage 0 bind 28 cpu 0 misc 2
+the NT way 80070057 0
+on the maker 00000000 1
+as a buffer 80004002 0
+as a dxgi resource 00000000 1
+as a surface 00000000 1
+as a resource 00000000 1
+nowhere to put it 00000001
+null 80070057 0
+nonsense 80070057 0
+nonsense with top bits 80070057 0
+painted later ffff4000
+maker's own is gone 00000000 1
+pixel ffff4000
+everybody's is gone 80070057 0
+-- NT handles
+old handle 80070057 1
+make 00000000 1 top bits 0
+make read only 00000000 different 1
+handle info 1
+flags 0
+make access 0 00000000 1
+make access 2 00000000 1
+make access all 00000000 1
+make write only 00000000 1
+open write only 80070005 0
+nowhere to put it 887a0001
+open 00000000 1
+pixel ffff8000
+open read only 00000000 1
+the old way 80070057 0
+desc usage 0 bind 28 misc 802
+made from the opened 00000000 1
+open that 00000000 1
+duplicate 1
+close 1
+open the closed 80070057 0
+open the duplicate 00000000 1
+an event 80070057 0
+null 80070057 0
+nonsense 80070057 0
+wait fails 5
+only a handle left 00000000 1
+pixel ffff8000
+nothing left 80070057 0
+-- names
+make 00000000 1
+make the same 887a002c 0
+make in capitals 887a002c 0
+make another 00000000 1
+empty name 00000000 1 opens 00000000
+empty name 00000000 1 opens 00000000
+open the empty name 80070057 0
+by name 00000000 1
+read 00000000 1
+access 0 8876086a 0
+bare name 00000000 1
+in capitals 00000000 1
+another 00000000 1
+another for writing 00000000 1
+no such 80070057 0
+empty 80070057 0
+as an event 0 6
+a name an event has 887a002c 0
+open an event by name 80070057 0
+handle closed 80070057 0
+-- not shared
+old handle 00000000 0
+make 80070057 0
+-- which may be shared
+misc 2 00000000
+misc 100 00000000
+misc 102 80070057
+misc 802 00000000
+misc 900 00000000
+misc 902 80070057
+mips 0, misc 2: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+mips 0, misc 100: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+mips 0, misc 900: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+mips 2, misc 2: 00000000 handle 00000000 open 00000000 mips 2 array 1 samples 1
+mips 2, misc 100: 00000000 handle 00000000 open 00000000 mips 2 array 1 samples 1
+mips 2, misc 900: 00000000 handle 00000000 open 00000000 mips 2 array 1 samples 1
+array 2, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 2 samples 1
+array 2, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 2 samples 1
+array 2, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 2 samples 1
+samples 4, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 4
+samples 4, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 4
+samples 4, misc 900: 80070057
+dynamic, misc 2: 80070057
+dynamic, misc 100: 80070057
+dynamic, misc 900: 80070057
+staging, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+staging, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+staging, misc 900: 80070057
+immutable, misc 2: 00000000 handle 00000000 open 80070057
+immutable, misc 100: 00000000 handle 00000000 open 80070057
+immutable, misc 900: 80070057
+bind 0, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind 0, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind 0, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind sampler only, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind sampler only, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind sampler only, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind target only, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind target only, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind target only, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind unordered too, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind unordered too, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+bind unordered too, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 0, misc 2: 80070057
+width 0, misc 100: 80070057
+width 0, misc 900: 80070057
+width 1, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 1, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 1, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16384, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16384, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16384, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16385, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16385, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+width 16385, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+cube, misc 6: 00000000 handle 00000000 open 00000000 mips 1 array 6 samples 1
+cube, misc 104: 00000000 handle 00000000 open 00000000 mips 1 array 6 samples 1
+cube, misc 904: 80070057
+gdi, misc 202: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+gdi, misc 300: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+gdi, misc b00: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+auto mips, misc 3: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+auto mips, misc 101: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+auto mips, misc 901: 00000000 handle 00000000 open 00000000 mips 7 array 1 samples 1
+depth 24, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth 24, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth 24, misc 900: 80070057
+depth 32, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth 32, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth 32, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth typeless, misc 2: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth typeless, misc 100: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+depth typeless, misc 900: 00000000 handle 00000000 open 00000000 mips 1 array 1 samples 1
+format 61 00000000 open 00000000
+format 49 00000000 open 00000000
+format 56 00000000 open 00000000
+format 54 00000000 open 00000000
+format 35 00000000 open 00000000
+format 41 00000000 open 00000000
+format 24 00000000 open 00000000
+format 26 00000000 open 00000000
+format 29 00000000 open 00000000
+format 91 00000000 open 00000000
+format 90 00000000 open 00000000
+format 27 00000000 open 00000000
+format 88 00000000 open 00000000
+format 11 00000000 open 00000000
+format 2 00000000 open 00000000
+format 30 00000000 open 00000000
+format 71 00000000 open 00000000
+format 77 00000000 open 00000000
+format 98 00000000 open 00000000
+format 104 00000000 open 00000000
+format 107 00000000 open 00000000
+format 100 00000000 open 00000000
+format 85 00000000 open 00000000
+buffer 00000000 handle 1 open 00000000
+line 00000000 handle 1 open 00000000
+volume 00000000 handle 1 open 00000000

@@ -1484,7 +1484,9 @@ mod tests {
     mod boundary;
     mod create_seed;
     mod created_link;
+    mod damage;
     mod follow;
+    mod full;
     mod link_seed;
     mod live;
     mod recovery;

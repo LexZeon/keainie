@@ -1096,3 +1096,58 @@ vkdriver.c	vkdriver.expected.txt	9	-ladvapi32
 vkdriver.c	vkdriver.expected.txt	9	-m32 -ladvapi32
 vkprops.c	vkprops.expected.txt	7	-luser32
 vkprops.c	vkprops.expected.txt	7	-m32 -luser32
+inikeep.c	inikeep.windows-2025.txt	17	-
+inikeep.c	inikeep.windows-2025.txt	17	-m32
+inirace.c	inirace.windows-2025.txt	3	-
+inirace.c	inirace.windows-2025.txt	3	-m32
+msikill.c	msikill/other.windows-2025.txt	4	-lmsi -ladvapi32	other
+msikill.c	msikill/other.windows-2025.txt	4	-m32 -lmsi -ladvapi32	other
+msikill.c	msikill/same.windows-2025.txt	4	-lmsi -ladvapi32	same
+msikill.c	msikill/same.windows-2025.txt	4	-m32 -lmsi -ladvapi32	same
+msikill.c	msikill/remove.windows-2025.txt	4	-lmsi -ladvapi32	remove
+msikill.c	msikill/remove.windows-2025.txt	4	-m32 -lmsi -ladvapi32	remove
+msikill.c	msikill/edited.windows-2025.txt	4	-lmsi -ladvapi32	edited
+msikill.c	msikill/edited.windows-2025.txt	4	-m32 -lmsi -ladvapi32	edited
+msikill.c	msikill/gone.windows-2025.txt	3	-lmsi -ladvapi32	gone
+msikill.c	msikill/gone.windows-2025.txt	3	-m32 -lmsi -ladvapi32	gone
+twenty/hlslflat.c	twenty/hlslflat.windows-2025.txt	35	-ld3dcompiler_47
+twenty/hlslflat.c	twenty/hlslflat.windows-2025.txt	35	-m32 -ld3dcompiler_47
+twenty/hlslslow.c	twenty/hlslslow.windows-2025.txt	14	-ld3dcompiler_47
+twenty/hlslslow.c	twenty/hlslslow.windows-2025.txt	14	-m32 -ld3dcompiler_47
+twenty/hlslfuzz.c	twenty/hlslfuzz-0.windows-2025.txt	146	-ld3dcompiler_47 -ld3d11 -ldxguid	0
+twenty/hlslfuzz.c	twenty/hlslfuzz-0.windows-2025.txt	146	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	0
+twenty/hlslfuzz.c	twenty/hlslfuzz-150.windows-2025.txt	143	-ld3dcompiler_47 -ld3d11 -ldxguid	150
+twenty/hlslfuzz.c	twenty/hlslfuzz-150.windows-2025.txt	143	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	150
+twenty/hlslfuzz.c	twenty/hlslfuzz-hand.windows-2025.txt	35	-ld3dcompiler_47 -ld3d11 -ldxguid	hand
+twenty/hlslfuzz.c	twenty/hlslfuzz-hand.windows-2025.txt	35	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid	hand
+twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-ld3dcompiler_47 -lpsapi
+twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-m32 -ld3dcompiler_47 -lpsapi
+twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-ld3dcompiler_47 -ld3d11 -ldxguid
+twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid
+# Direct3D 11 的共享贴图（ADR 0404）。真 Windows 的机器没有显卡，答案都是软件画图（WARP）的。kmtkey 只看底座；别的几道要带补丁 0019、0020 的
+# DXMT（底是本机试编的那份量的），配以前的 DXMT 只对 shkey 16、shopen 143、shproc 5、shorder 3、shfence 3、shtex 7。
+# shopen 差的 9 行：DXMT 不认的三种视频格式、共享的 staging 两行和缓冲、宽 16385（Metal 最宽 16384）三行；shtex 差的 4 行是 NV12
+kmtkey.c	kmtkey/windows-2025.txt	64	-lgdi32
+kmtkey.c	kmtkey/windows-2025.txt	64	-m32 -lgdi32
+shkey.cpp	shkey/windows-2025.txt	65	-ld3d11 -ldxgi -ldxguid -luuid
+shopen.cpp	shopen/windows-2025.txt	166	-ld3d11 -ldxgi -ldxguid -luuid
+shproc.cpp	shproc/windows-2025.txt	27	-ld3d11 -ldxgi -ldxguid -luuid
+shrelay.cpp	shrelay/windows-2025.txt	32	-ld3d11 -ldxgi -ldxguid -luuid
+shmany.cpp	shmany/windows-2025.txt	6	-ld3d11 -ldxgi -ldxguid -luuid
+shfmt.cpp	shfmt/windows-2025.txt	124	-ld3d11 -ldxgi -ldxguid -luuid
+shself.cpp	shself/windows-2025.txt	80	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shgdi.cpp	shgdi/windows-2025.txt	32	-ld3d11 -ldxgi -ldxguid -luuid -lgdi32 -luser32
+shorder.cpp	shorder/windows-2025.txt	7	-ld3d11 -ldxgi -ldxguid -luuid
+shfence.cpp	shfence/windows-2025.txt	21	-ld3d11 -ldxgi -ldxguid -luuid
+twenty/shtex.cpp	twenty/shtex.windows-2025.txt	17	-ld3d11 -ldxgi -ldxguid -luuid
+shkey.cpp	shkey/windows-2025.txt	65	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shopen.cpp	shopen/windows-2025.txt	166	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shproc.cpp	shproc/windows-2025.txt	27	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shrelay.cpp	shrelay/windows-2025.txt	32	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shmany.cpp	shmany/windows-2025.txt	6	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shfmt.cpp	shfmt/windows-2025.txt	124	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shself.cpp	shself/windows-2025.txt	80	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shgdi.cpp	shgdi/windows-2025.txt	32	-m32 -ld3d11 -ldxgi -ldxguid -luuid -lgdi32 -luser32
+shorder.cpp	shorder/windows-2025.txt	7	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shfence.cpp	shfence/windows-2025.txt	21	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+twenty/shtex.cpp	twenty/shtex.windows-2025.txt	17	-m32 -ld3d11 -ldxgi -ldxguid -luuid

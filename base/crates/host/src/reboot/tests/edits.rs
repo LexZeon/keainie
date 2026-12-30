@@ -120,6 +120,34 @@ fn cover_changed_name() -> io::Result<()> {
     changed(REPLACE, "app", &[Edit::Replace, Edit::Create, Edit::Remove])
 }
 
+/// 以前的版本记两端的样子时不带正文。它记到一半没了，这一版接手：没人动过的照删，改过的留着
+#[test]
+fn noted_by_an_earlier_version() -> io::Result<()> {
+    for edited in [false, true] {
+        let folder = Folder::new("earlier-note");
+        let (c, drives) = (folder.c(), folder.drives());
+        put(&c, &[("temp", "新版"), ("last", "后续")]);
+        folder.register(&drives, DELETE_ONE)?;
+        first_version(&folder, &drives)?;
+        folder.interrupt(&drives, At::Noted(0))?;
+        let path = folder.0.join(BOOK);
+        let bytes = fs::read(&path)?;
+        let book = reboot::read(&bytes).unwrap();
+        let found = files::find_itself(&drives, no_links(&parse(&wide(r"\??\C:\temp")).unwrap())).unwrap();
+        let stat = revision(&found, None).unwrap().stat;
+        let mut note = book.last.unwrap();
+        assert_ne!(note.revision.replace(stat), Some(stat));
+        File::options().write(true).open(&path)?.write_all_at(&reboot::note(note), (book.end - book.step) as u64)?;
+        if edited {
+            fs::write(c.join("temp"), "用户")?;
+        }
+        assert!(folder.resume(&drives, false)?);
+        let left = if edited { expected(&[("temp", "用户")]) } else { expected(&[]) };
+        assert_eq!(tree(&c), left, "改过={edited}");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "单独量一批正常覆盖和删除"]
 fn cost_of_changes() -> io::Result<()> {
@@ -209,9 +237,8 @@ fn legacy_then_current() -> io::Result<()> {
     let (c, drives) = (folder.c(), folder.drives());
     put(&c, &[("temp", "新版"), ("app", "旧版"), ("last", "后续")]);
     folder.register(&drives, REPLACE)?;
-    folder.interrupt(&drives, At::Taken)?;
     let path = folder.0.join(BOOK);
-    let mut data = fs::read(&path)?;
+    let mut data = first_version(&folder, &drives)?;
     let source = files::Metadata::direct(&c.join("temp"))?;
     let old = Note { at: 0, who: Some(who(&source)), revision: None };
     data.extend(reboot::note(old));

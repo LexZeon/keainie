@@ -5,7 +5,7 @@ name: requeue
 
 on:
   workflow_run:
-    workflows: [ci, smoke]
+    workflows: [ci, smoke, dxmt, wine]
     types: [completed]
 
 # 只能重跑这个仓库的工作流，别的都不许（ADR 0071）

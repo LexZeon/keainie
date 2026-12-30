@@ -1,0 +1,6 @@
+disk ready=1
+copy new: 0 error=112 source=whole size there=none
+move new: 0 error=112 source=whole size there=none
+copy over old: 0 error=112 source=whole size there=none
+move over old: 0 error=112 source=whole size there=none
+ini: 0 error=112 old

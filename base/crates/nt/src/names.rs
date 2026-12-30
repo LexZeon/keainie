@@ -8,6 +8,7 @@
 //! 和 tools/nt-answers/q_names.h、q_link.h、q_dirs.h 的题（题目名写在规则旁边）。没问过的写着「没问过」，下一批题问（docs/research/nt-answers.md）。
 
 use crate::completion::Port;
+use crate::dxgk::Bundle;
 use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
 use crate::link::Link;
 use crate::section::Section;
@@ -108,6 +109,9 @@ pub enum Kind {
     Timer,
     Job,
     Completion,
+    /// 共用的显卡资源、同步对象的 NT 句柄（[`crate::dxgk::Bundle`]）
+    DxgkResource,
+    DxgkSync,
     Other,
 }
 
@@ -123,6 +127,8 @@ impl Kind {
             Object::Timer(_) => Kind::Timer,
             Object::Job(_) => Kind::Job,
             Object::Completion(_) => Kind::Completion,
+            Object::Dxgk(bundle) if bundle.is_sync() => Kind::DxgkSync,
+            Object::Dxgk(_) => Kind::DxgkResource,
             Object::File(_)
             | Object::Process(_)
             | Object::Thread(_)
@@ -201,6 +207,7 @@ enum Temporary<H: Host> {
     Directory(Weak<Directory<H>>),
     Link(Weak<Link>),
     Completion(Weak<Port>),
+    Dxgk(Weak<Bundle>),
 }
 
 /// 找到的对象，和打开它的新句柄该带上的东西。
@@ -224,6 +231,7 @@ impl<H: Host> Held<H> {
             Object::Directory(directory) => Temporary::Directory(Arc::downgrade(directory)),
             Object::Link(link) => Temporary::Link(Arc::downgrade(link)),
             Object::Completion(port) => Temporary::Completion(Arc::downgrade(port)),
+            Object::Dxgk(bundle) => Temporary::Dxgk(Arc::downgrade(bundle)),
             _ => return None,
         };
         Some(Held::Temporary { object, hold: Arc::downgrade(hold) })
@@ -243,6 +251,7 @@ impl<H: Host> Held<H> {
                     Temporary::Directory(directory) => Object::Directory(directory.upgrade()?),
                     Temporary::Link(link) => Object::Link(link.upgrade()?),
                     Temporary::Completion(port) => Object::Completion(port.upgrade()?),
+                    Temporary::Dxgk(bundle) => Object::Dxgk(bundle.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })
             }
@@ -290,6 +299,8 @@ impl Kind {
             Kind::Timer => "Timer",
             Kind::Job => "Job",
             Kind::Completion => "IoCompletion",
+            Kind::DxgkResource => "DxgkSharedResource",
+            Kind::DxgkSync => "DxgkSharedSyncObject",
             Kind::Other => "",
         }
     }
@@ -304,8 +315,14 @@ impl From<SharedKind> for Kind {
             SharedKind::Section => Kind::Section,
             SharedKind::Directory => Kind::Directory,
             SharedKind::Link => Kind::Link,
-            // 在自己的目录里（[`crate::winstation`]）
-            SharedKind::WindowStation | SharedKind::Desktop => Kind::Other,
+            SharedKind::DxgkResource => Kind::DxgkResource,
+            SharedKind::DxgkSync => Kind::DxgkSync,
+            // 在自己的目录里（[`crate::winstation`]），后三种没有名字
+            SharedKind::WindowStation
+            | SharedKind::Desktop
+            | SharedKind::KmtResource
+            | SharedKind::KmtMutex
+            | SharedKind::KmtSync => Kind::Other,
         }
     }
 }
@@ -793,8 +810,15 @@ impl<H: Host> Names<H> {
             SharedKind::Section => Object::Section(Arc::new(Section::shared(record, made).ok_or_else(lost)?)),
             SharedKind::Directory => Object::Directory(self.shared_directory(common, record)),
             SharedKind::Link => Object::Link(Arc::new(Link::shared(record).ok_or_else(lost)?)),
-            // 在自己的目录里，不会在这里找到（[`crate::winstation`]）
-            SharedKind::WindowStation | SharedKind::Desktop => return Err(lost()),
+            SharedKind::DxgkResource | SharedKind::DxgkSync => {
+                Object::Dxgk(Arc::new(Bundle::shared(record).ok_or_else(lost)?))
+            }
+            // 在自己的目录里，不会在这里找到（[`crate::winstation`]），后三种没有名字
+            SharedKind::WindowStation
+            | SharedKind::Desktop
+            | SharedKind::KmtResource
+            | SharedKind::KmtMutex
+            | SharedKind::KmtSync => return Err(lost()),
         };
         let hold = Arc::new(NameHold::shared(record.holder.clone()).inside(directory.clone()));
         let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");
@@ -826,6 +850,7 @@ impl<H: Host> Names<H> {
             },
             Object::Directory(_) => Fresh { kind: SharedKind::Directory, state: 0, extra: 0, security: Vec::new() },
             Object::Link(_) => Fresh { kind: SharedKind::Link, state: 0, extra: 0, security: Vec::new() },
+            Object::Dxgk(bundle) => bundle.fresh(),
             _ => return Ok(None),
         };
         let fresh = Fresh { security: object.handed_security(), ..fresh };

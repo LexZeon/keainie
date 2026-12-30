@@ -53,7 +53,7 @@ fn missing_window_calls_answer_zero() {
 #[test]
 fn calls_that_answer_a_status_keep_not_implemented() {
     let calls = checked();
-    for name in ["NtGdiDdDDICheckOcclusion", "NtGdiDdDDICreateAllocation", "NtBindCompositionSurface"] {
+    for name in ["NtGdiDdDDICheckOcclusion", "NtGdiDdDDIQueryAdapterInfo", "NtBindCompositionSurface"] {
         assert_eq!(ask(&calls, name, &[1, 2, 3, 4]), NOT_IMPLEMENTED, "{name}");
     }
     // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）和别的 NtUserBuild*List、显示设备和 D3DKMT 开显卡那几个（ADR 0296）底座做了，不算
@@ -72,6 +72,33 @@ fn calls_that_answer_a_status_keep_not_implemented() {
         "NtGdiDdDDICreateDevice",
         "NtGdiDdDDIDestroyDevice",
         "NtGdiDdDDISetVidPnSourceOwner",
+        // 共享的资源、键控互斥、同步对象（kmtkey.c）
+        "NtGdiDdDDICreateAllocation",
+        "NtGdiDdDDICreateAllocation2",
+        "NtGdiDdDDIDestroyAllocation",
+        "NtGdiDdDDIDestroyAllocation2",
+        "NtGdiDdDDIOpenResource",
+        "NtGdiDdDDIOpenResource2",
+        "NtGdiDdDDIOpenResourceFromNtHandle",
+        "NtGdiDdDDIQueryResourceInfo",
+        "NtGdiDdDDIQueryResourceInfoFromNtHandle",
+        "NtGdiDdDDIShareObjects",
+        "NtGdiDdDDIOpenNtHandleFromName",
+        "NtGdiDdDDIOpenSyncObjectNtHandleFromName",
+        "NtGdiDdDDICreateKeyedMutex",
+        "NtGdiDdDDICreateKeyedMutex2",
+        "NtGdiDdDDIOpenKeyedMutex",
+        "NtGdiDdDDIOpenKeyedMutex2",
+        "NtGdiDdDDIOpenKeyedMutexFromNtHandle",
+        "NtGdiDdDDIDestroyKeyedMutex",
+        "NtGdiDdDDIAcquireKeyedMutex",
+        "NtGdiDdDDIAcquireKeyedMutex2",
+        "NtGdiDdDDIReleaseKeyedMutex",
+        "NtGdiDdDDIReleaseKeyedMutex2",
+        "NtGdiDdDDICreateSynchronizationObject2",
+        "NtGdiDdDDIOpenSyncObjectFromNtHandle2",
+        "NtGdiDdDDIDestroySynchronizationObject",
+        "NtGdiDdDDIEscape",
         "NtUserSetClipboardData",
         "NtUserBuildNameList", // 列窗口站、桌面的名字（firefox/xsta.c）
     ];

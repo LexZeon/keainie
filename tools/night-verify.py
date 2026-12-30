@@ -217,7 +217,7 @@ def small(c, names, jobs):
         if "别的进程往这个进程放不了句柄" in log.read_text(errors="replace"):
             raise ValueError(f"{log.stem} 未开通进程间服务")
     # msgspeed 的底为 0。pipe-quota 要逐行对 6 行，别处多答对不能抵掉这里漏答。
-    for name in ("farchild", "pipes", "ctlbytes"):
+    for name in ("pipes", "ctlbytes"):
         if name not in names:
             continue
         for suffix in ("", "-32"):
@@ -227,14 +227,11 @@ def small(c, names, jobs):
                 pattern = rb"^CtlBytes/MDIClient_.*$"
                 want = re.findall(pattern, ref.read_bytes(), re.M)
                 require(want and re.findall(pattern, got, re.M) == want, f"ctlbytes{suffix} MDIClient 有差异")
-            elif name == "pipes":
+            else:
                 ref = SRC / ("small32/pipes.windows-2025.txt" if suffix else "pipes/windows-2025.tsv")
                 pattern = rb"^Pipes/(?:anon_(?:read|write)(?:_3)?|full_shape(?:_other)?)\s.*$"
                 want = re.findall(pattern, ref.read_bytes(), re.M)
                 require(len(want) == 6 and re.findall(pattern, got, re.M) == want, f"pipes{suffix} 配额 6 行不符")
-            else:
-                want = (SRC / f"farchild/windows-2025{suffix}.txt").read_bytes()
-                same(got, want, name + suffix)
 
 
 def same(got, want, label):

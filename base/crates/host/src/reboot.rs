@@ -417,9 +417,9 @@ fn settle_until(
         pass(At::Taken)?;
         // 先拆完单子，进度本的原文随后要逐笔接上新记录，供写后核对。
         let plan = reboot::moves(progress.list);
-        let (last, end) = (progress.last, progress.end);
+        let (last, next) = (progress.last, (progress.end, progress.step));
         let mut here = Here { drives, marks, book };
-        moved |= here.walk(plan, last, end, pass)?;
+        moved |= here.walk(plan, last, next, pass)?;
         pass(At::Finished)?;
         here.check()?;
         here.book.remove()?;
@@ -568,10 +568,18 @@ struct Destination {
     replace: bool,
 }
 
+/// 记进度时两端的样子。`whole` 连正文，`stat` 只有状态：以前的版本记的是后一种，接手时两种都认。
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ends {
+    whole: Revision,
+    stat: Revision,
+}
+
 /// Apple stat(2)、fstatat(2)、futimens(2)：同号原地改写还可以恢复修改时间。
 /// 两端都记状态改变时间和长度。另记父目录身份，换目录后同名硬链接仍是同一个文件号。
-/// 不记父目录时间，免得旁边添个文件也换不成。这里只比状态，不读正文。
-fn revision(from: &Path, source: &files::Metadata, target: Option<&Destination>) -> Result<Revision, Status> {
+/// 不记父目录时间，免得旁边添个文件也换不成。
+/// Apple mmap(2)：经共享映射改的，撤掉映射以前时间和长度都不变，一兆以内的本地文件再比正文。
+fn revision(source: &files::Found, target: Option<&Destination>) -> Result<Ends, Status> {
     let mut bytes = Vec::with_capacity(208);
     let mut add = |path: &Path, info: Option<&files::Metadata>| -> Result<(), Status> {
         let folder = path.parent().ok_or(Status::ACCESS_DENIED)?;
@@ -603,15 +611,20 @@ fn revision(from: &Path, source: &files::Metadata, target: Option<&Destination>)
         }
         Ok(())
     };
-    add(from, Some(source))?;
+    add(&source.path, Some(&source.metadata))?;
+    let mut other = None;
     if let Some(target) = target {
-        let info = match &target.place {
-            Place::Found(found) => Some(&found.metadata),
-            Place::Missing { .. } => None,
-        };
-        add(&target.path, info)?;
+        if let Place::Found(found) = &target.place {
+            other = Some(found);
+        }
+        add(&target.path, other.map(|found| &found.metadata))?;
     }
-    Ok(Revision::of(&bytes))
+    let stat = Revision::of(&bytes);
+    for found in [Some(source), other].into_iter().flatten() {
+        let body = found.body_sum().map_err(|error| files::status_of(&error))?;
+        bytes.extend(body.unwrap_or(0).to_le_bytes());
+    }
+    Ok(Ends { whole: Revision::of(&bytes), stat })
 }
 
 impl Here<'_> {
@@ -625,7 +638,7 @@ impl Here<'_> {
         &mut self,
         (moves, unclear): (Vec<Move>, bool),
         last: Option<Note>,
-        mut end: usize,
+        (mut end, step): (usize, usize),
         pass: &mut dyn FnMut(At) -> io::Result<()>,
     ) -> io::Result<bool> {
         let file = self.book.writer(false)?;
@@ -645,7 +658,7 @@ impl Here<'_> {
             // 查不到目标目录也不能把源件记成可以重试，另分清原本就没有源件的情形。
             let no_source = found.is_err();
             let found = found.and_then(|(found, root)| {
-                let stamp = revision(&found.path, &found.metadata, self.destination(one)?.as_ref())?;
+                let stamp = revision(&found, self.destination(one)?.as_ref())?;
                 Ok((found, root, stamp))
             });
             let who = found.as_ref().ok().map(|(found, _, _)| who(&found.metadata));
@@ -667,8 +680,9 @@ impl Here<'_> {
                 }
                 Step::New => {
                     self.check()?;
-                    let revision = found.as_ref().ok().map(|(_, _, stamp)| *stamp);
-                    end = self.book.write_note(&file, end, Note { at: at as u64, who, revision })?;
+                    let revision = found.as_ref().ok().map(|(_, _, stamp)| stamp.whole);
+                    self.book.write_note(&file, end, Note { at: at as u64, who, revision })?;
+                    end += step;
                     None
                 }
             };
@@ -676,7 +690,7 @@ impl Here<'_> {
             self.check()?;
             match found.and_then(|(found, root, stamp)| {
                 // ADR 0321 第 3 条：接手不能拿重开时的新稿给自己作证。旧本只管得到这次开门以后的改动。
-                if prior.is_some_and(|old| old != stamp) {
+                if prior.is_some_and(|old| old != stamp.whole && old != stamp.stat) {
                     return Err(Status::ACCESS_DENIED);
                 }
                 self.once(one, found, &root, stamp)
@@ -690,6 +704,8 @@ impl Here<'_> {
                 }
                 // 名字上什么都没有：用不着做了（文档没说怎样，安装包卸了又装时常有）
                 Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) if no_source => {}
+                // 盘满了改不了名（实测 APFS，rename(2) 的 ENOSPC）：这一件已经记好，停在这里，腾出地方以后接着做
+                Err(Status::DISK_FULL) => return Err(io::ErrorKind::StorageFull.into()),
                 Err(status) => {
                     failed += 1;
                     diagnostic!("底座：重启以后要换的文件没换成（{:08X}）：{}", status.0, told(one));
@@ -751,9 +767,9 @@ impl Here<'_> {
     fn once(
         &self,
         one: &Move,
-        found: files::Found,
+        mut found: files::Found,
         source: &Root,
-        stamp: Revision,
+        stamp: Ends,
     ) -> Result<[Option<PathBuf>; 2], Status> {
         let from = found.path.clone();
         let how = Open { access: DELETE, keeps_position: false, want: Want::Either, share: 7, mode: 0 };
@@ -770,8 +786,8 @@ impl Here<'_> {
         }
         let target = self.destination(one)?;
         source.check()?;
-        let current = files::Metadata(file.storage().stat()?);
-        if revision(&from, &current, target.as_ref())? != stamp {
+        found.metadata = files::Metadata(file.storage().stat()?);
+        if revision(&found, target.as_ref())? != stamp {
             return Err(Status::ACCESS_DENIED);
         }
         let to = match target {
@@ -827,10 +843,14 @@ mod tests {
     use std::os::unix::fs::FileExt;
 
     mod aliases;
+    mod damage;
     mod edits;
+    mod full;
+    mod mapped;
     mod records;
     pub(super) mod recovery;
     pub(super) mod rows;
+    mod shortened;
     pub(super) mod writing;
 
     thread_local! {
@@ -970,6 +990,23 @@ mod tests {
     }
     fn expected(files: &[(&str, &str)]) -> BTreeMap<String, String> {
         files.iter().map(|(name, text)| (name.to_string(), text.to_string())).collect()
+    }
+
+    /// 单子抄好、还没动手的这一本，换成第一版的样子：没有格子，进度一条接一条往后写
+    fn first_version(folder: &Folder, drives: &Drives) -> io::Result<Vec<u8>> {
+        folder.interrupt(drives, At::Taken)?;
+        let path = folder.0.join(BOOK);
+        let mut book = std::fs::read(&path)?;
+        let size = reboot::read(&book).unwrap().list.len();
+        book.truncate(24 + size);
+        book[7] = 1;
+        assert_eq!(reboot::read(&book).unwrap().list.len(), size);
+        std::fs::write(&path, &book)?;
+        Ok(book)
+    }
+    /// 头一条进度写在第几个字节
+    fn notes_start(list: &str) -> usize {
+        reboot::read(&reboot::begin(&list_of(list))).unwrap().end
     }
 
     /// ADR 0321 第三条：模拟在指定的一步中断。读写出错、没走到这一步都不算。
@@ -1762,6 +1799,7 @@ mod tests {
             let path = folder.0.join(BOOK);
             put(&c, &[("temp", "新版"), ("app", "旧版"), ("old", "删"), ("last", "后续")]);
             folder.register(&folder.drives(), list)?;
+            first_version(&folder, &folder.drives())?;
             folder.interrupt(&folder.drives(), At::Noted(1))?;
             let whole = std::fs::read(&path).unwrap();
             assert_eq!(reboot::read(&whole).and_then(|book| book.last).map(|note| note.at), Some(1));
@@ -2134,8 +2172,7 @@ mod tests {
         assert_eq!(tree(&c), after);
         let path = folder.0.join(BOOK);
         let mut book = std::fs::read(&path)?;
-        let start = reboot::begin(&list_of(list)).len();
-        *book.get_mut(start).ok_or(io::ErrorKind::UnexpectedEof)? ^= 1;
+        *book.get_mut(notes_start(list)).ok_or(io::ErrorKind::UnexpectedEof)? ^= 1;
         std::fs::write(&path, &book)?;
         settle(&registry, &folder.drives(), &folder.0, true);
         assert_eq!(tree(&c), after);
@@ -2165,23 +2202,22 @@ mod tests {
         Ok(())
     }
 
-    /// ADR 0321 第三条：没写足一条就还没动手。接手时补全这条，前一件不能再做。
+    /// ADR 0321 第三条：第一版没写足一条就还没动手。接手时补全这条，前一件不能再做。
     #[test]
     fn a_short_tail_is_rewritten_without_repeating_the_previous_delete() -> io::Result<()> {
         let folder = Folder::new("short");
-        let (c, drives, registry) = (folder.c(), folder.drives(), registry());
+        let (c, drives) = (folder.c(), folder.drives());
         put(&c, &[("doc", "旧的"), ("next", "该删的")]);
-        ask(&registry, &folder, &drives, r"\??\C:\doc||\??\C:\next||");
-        interrupt(&registry, &drives, &folder, At::Noted(1));
+        folder.register(&drives, r"\??\C:\doc||\??\C:\next||")?;
+        first_version(&folder, &drives)?;
+        folder.interrupt(&drives, At::Noted(1))?;
         put(&c, &[("doc", "后来存的")]);
         let path = folder.0.join(BOOK);
         let whole = std::fs::read(&path)?;
-        let mut short = whole.clone();
-        short.pop();
-        std::fs::write(&path, short)?;
-        interrupt(&registry, &folder.drives(), &folder, At::Noted(1));
+        std::fs::write(&path, &whole[..whole.len() - 1])?;
+        folder.interrupt(&drives, At::Noted(1))?;
         assert_eq!(std::fs::read(&path)?, whole);
-        assert!(settle(&registry, &folder.drives(), &folder.0, true));
+        assert!(folder.resume(&drives, true)?);
         assert_eq!(tree(&c), expected(&[("doc", "后来存的")]));
         assert!(!path.exists() && !path.with_extension("broken").exists());
         Ok(())

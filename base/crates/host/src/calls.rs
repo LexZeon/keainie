@@ -194,6 +194,7 @@ mod desk;
 mod display_config;
 pub(crate) mod dock;
 mod drag;
+mod dxgk;
 mod edit;
 mod enable;
 mod events;
@@ -488,6 +489,8 @@ pub struct Calls<H: Host, P> {
     scrolls: std::sync::Mutex<scroll::Live>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
     kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
+    /// D3DKMT 的共享资源、键控互斥（[`dxgk`]）的本地句柄
+    kmt_locals: dxgk::Locals,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
     /// 当不感知；只能设一次
     dpi_context: std::sync::atomic::AtomicU32,
@@ -808,6 +811,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             passed: std::sync::Mutex::default(),
             scrolls: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
+            kmt_locals: Default::default(),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
@@ -1257,6 +1261,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiDdDDICreateDevice" => Self::create_kmt_device,
             "NtGdiDdDDIDestroyDevice" => Self::destroy_kmt_device,
             "NtGdiDdDDISetVidPnSourceOwner" => Self::own_display_sources,
+            "NtGdiDdDDICreateAllocation" | "NtGdiDdDDICreateAllocation2" => Self::kmt_create_allocation,
+            "NtGdiDdDDIDestroyAllocation" | "NtGdiDdDDIDestroyAllocation2" => Self::kmt_destroy_allocation,
+            "NtGdiDdDDIOpenResource" | "NtGdiDdDDIOpenResource2" => Self::kmt_open_resource,
+            "NtGdiDdDDIOpenResourceFromNtHandle" => Self::kmt_open_from_nt,
+            "NtGdiDdDDIQueryResourceInfo" => Self::kmt_query_resource,
+            "NtGdiDdDDIQueryResourceInfoFromNtHandle" => Self::kmt_query_from_nt,
+            "NtGdiDdDDIShareObjects" => Self::kmt_share,
+            "NtGdiDdDDIOpenNtHandleFromName" => Self::kmt_open_name,
+            "NtGdiDdDDIOpenSyncObjectNtHandleFromName" => Self::kmt_open_sync_name,
+            "NtGdiDdDDICreateKeyedMutex" => Self::kmt_create_mutex_old,
+            "NtGdiDdDDICreateKeyedMutex2" => Self::kmt_create_mutex,
+            "NtGdiDdDDIOpenKeyedMutex" => Self::kmt_open_mutex_old,
+            "NtGdiDdDDIOpenKeyedMutex2" => Self::kmt_open_mutex,
+            "NtGdiDdDDIOpenKeyedMutexFromNtHandle" => Self::kmt_open_mutex_from_nt,
+            "NtGdiDdDDIDestroyKeyedMutex" => Self::kmt_destroy_mutex,
+            "NtGdiDdDDIAcquireKeyedMutex" | "NtGdiDdDDIAcquireKeyedMutex2" => Self::kmt_acquire,
+            "NtGdiDdDDIReleaseKeyedMutex" | "NtGdiDdDDIReleaseKeyedMutex2" => Self::kmt_release,
+            "NtGdiDdDDICreateSynchronizationObject2" => Self::kmt_create_sync,
+            "NtGdiDdDDIOpenSyncObjectFromNtHandle2" => Self::kmt_open_sync,
+            "NtGdiDdDDIDestroySynchronizationObject" => Self::kmt_destroy_sync,
+            "NtGdiDdDDIEscape" => Self::kmt_escape,
             "NtUserShowWindow" => Self::show_window,
             "NtUserShowWindowAsync" => Self::show_window_async,
             "NtUserReplyMessage" => Self::reply_message,
@@ -11734,6 +11759,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn terminate_process(&self, a: &Arguments) -> Status {
         if a.handle(0) == base_nt::handles::CURRENT_PROCESS {
             self.clipboard_leave();
+            self.kmt_leave();
         }
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
     }

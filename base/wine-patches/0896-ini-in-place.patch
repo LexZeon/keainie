@@ -1,0 +1,463 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+存 ini 存不下、存到一半时旧的不丢。以前先截空再一段段写，写不下也答成功。读不出来当成空的，接着存一个键整份就没了。
+真机 inikeep（两种位数相同）：文件还是原来那个，隐藏、系统的也写得进，别人锁着就等，写不成答错误码。
+先在内存里拼好，再原地盖写，不行就把旧的写回去。有人映射着又要变短时真机答 1224 但内容已经动了，这边旧稿不动。
+真机 inirace：几个进程同时往一份里存不同的键，一个都不少。所以改的时候从读到写用同一柄锁着，以前拿早先读到的盖掉别人刚存的。
+
+--- a/dlls/kernel32/profile.c
++++ b/dlls/kernel32/profile.c
+@@ -119,34 +119,73 @@
+         shortbuffer[i] = RtlUshortByteSwap(shortbuffer[i]);
+ }
+ 
++/* 真机 inikeep：别人锁着就等他放开，读写都等，锁在末尾以后也等。关柄时放开。
++ * 不支持锁的盘上照样往下做。 */
++static void PROFILE_Lock( HANDLE file, DWORD flags )
++{
++    OVERLAPPED start = {0};
++
++    if (!LockFileEx( file, flags, 0, MAXDWORD, MAXDWORD, &start )) WARN( "no lock: %lu\n", GetLastError() );
++}
++
++/* 真机 inirace：几个进程同时往一份里存不同的键，一个都不少。所以改的时候从读到写都用这一柄锁着，
++ * 只在写的时候锁，会拿早先读到的盖掉别人刚存的 */
++static HANDLE PROFILE_Changing;
++
++/* 要存的整份。拼好了才动文件：拼到一半内存不够、盘满了，原来的都还在 */
++struct contents
++{
++    char *data;
++    DWORD len, size;
++    BOOL failed;
++};
++
++static void PROFILE_Append( struct contents *out, const void *data, DWORD len )
++{
++    if (out->failed) return;
++    if (len > out->size - out->len)
++    {
++        DWORD size = max( out->size * 2, out->len + len + 1024 );
++        char *grown = out->data ? HeapReAlloc( GetProcessHeap(), 0, out->data, size ) : HeapAlloc( GetProcessHeap(), 0, size );
++
++        if (!grown)
++        {
++            out->failed = TRUE;
++            return;
++        }
++        out->data = grown;
++        out->size = size;
++    }
++    memcpy( out->data + out->len, data, len );
++    out->len += len;
++}
++
+ /* writes any necessary encoding marker to the file */
+-static inline void PROFILE_WriteMarker(HANDLE hFile, ENCODING encoding)
++static inline void PROFILE_WriteMarker( struct contents *out, ENCODING encoding )
+ {
+-    DWORD dwBytesWritten;
+     WCHAR bom;
+     switch (encoding)
+     {
+     case ENCODING_ANSI:
+         break;
+     case ENCODING_UTF8:
+-        WriteFile(hFile, bom_utf8, sizeof(bom_utf8), &dwBytesWritten, NULL);
++        PROFILE_Append( out, bom_utf8, sizeof(bom_utf8) );
+         break;
+     case ENCODING_UTF16LE:
+         bom = 0xFEFF;
+-        WriteFile(hFile, &bom, sizeof(bom), &dwBytesWritten, NULL);
++        PROFILE_Append( out, &bom, sizeof(bom) );
+         break;
+     case ENCODING_UTF16BE:
+         bom = 0xFFFE;
+-        WriteFile(hFile, &bom, sizeof(bom), &dwBytesWritten, NULL);
++        PROFILE_Append( out, &bom, sizeof(bom) );
+         break;
+     }
+ }
+ 
+-static void PROFILE_WriteLine( HANDLE hFile, WCHAR * szLine, int len, ENCODING encoding)
++static void PROFILE_WriteLine( struct contents *out, WCHAR * szLine, int len, ENCODING encoding)
+ {
+     char * write_buffer;
+     int write_buffer_len;
+-    DWORD dwBytesWritten;
+ 
+     TRACE("writing: %s\n", debugstr_wn(szLine, len));
+ 
+@@ -155,25 +194,33 @@
+     case ENCODING_ANSI:
+         write_buffer_len = WideCharToMultiByte(CP_ACP, 0, szLine, len, NULL, 0, NULL, NULL);
+         write_buffer = HeapAlloc(GetProcessHeap(), 0, write_buffer_len);
+-        if (!write_buffer) return;
++        if (!write_buffer)
++        {
++            out->failed = TRUE;
++            return;
++        }
+         len = WideCharToMultiByte(CP_ACP, 0, szLine, len, write_buffer, write_buffer_len, NULL, NULL);
+-        WriteFile(hFile, write_buffer, len, &dwBytesWritten, NULL);
++        PROFILE_Append( out, write_buffer, len );
+         HeapFree(GetProcessHeap(), 0, write_buffer);
+         break;
+     case ENCODING_UTF8:
+         write_buffer_len = WideCharToMultiByte(CP_UTF8, 0, szLine, len, NULL, 0, NULL, NULL);
+         write_buffer = HeapAlloc(GetProcessHeap(), 0, write_buffer_len);
+-        if (!write_buffer) return;
++        if (!write_buffer)
++        {
++            out->failed = TRUE;
++            return;
++        }
+         len = WideCharToMultiByte(CP_UTF8, 0, szLine, len, write_buffer, write_buffer_len, NULL, NULL);
+-        WriteFile(hFile, write_buffer, len, &dwBytesWritten, NULL);
++        PROFILE_Append( out, write_buffer, len );
+         HeapFree(GetProcessHeap(), 0, write_buffer);
+         break;
+     case ENCODING_UTF16LE:
+-        WriteFile(hFile, szLine, len * sizeof(WCHAR), &dwBytesWritten, NULL);
++        PROFILE_Append( out, szLine, len * sizeof(WCHAR) );
+         break;
+     case ENCODING_UTF16BE:
+         PROFILE_ByteSwapShortBuffer(szLine, len);
+-        WriteFile(hFile, szLine, len * sizeof(WCHAR), &dwBytesWritten, NULL);
++        PROFILE_Append( out, szLine, len * sizeof(WCHAR) );
+         break;
+     default:
+         FIXME("encoding type %d not implemented\n", encoding);
+@@ -183,14 +230,14 @@
+ /***********************************************************************
+  *           PROFILE_Save
+  *
+- * Save a profile tree to a file.
++ * Lay out a profile tree the way it is saved.
+  */
+-static void PROFILE_Save( HANDLE hFile, const PROFILESECTION *section, ENCODING encoding )
++static void PROFILE_Save( struct contents *out, const PROFILESECTION *section, ENCODING encoding )
+ {
+     PROFILEKEY *key;
+     WCHAR *buffer, *p;
+ 
+-    PROFILE_WriteMarker(hFile, encoding);
++    PROFILE_WriteMarker( out, encoding );
+ 
+     for ( ; section; section = section->next)
+     {
+@@ -205,7 +252,11 @@
+         }
+ 
+         buffer = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+-        if (!buffer) return;
++        if (!buffer)
++        {
++            out->failed = TRUE;
++            return;
++        }
+ 
+         p = buffer;
+         if (section->name[0])
+@@ -231,7 +282,7 @@
+             *p++ = '\r';
+             *p++ = '\n';
+         }
+-        PROFILE_WriteLine( hFile, buffer, len, encoding );
++        PROFILE_WriteLine( out, buffer, len, encoding );
+         HeapFree(GetProcessHeap(), 0, buffer);
+     }
+ }
+@@ -630,7 +681,37 @@
+     (*section)->key->next  = NULL;
+     return (*section)->key;
+ }
++
+ 
++/* 微软 WritePrivateProfileStringW：写不成答 FALSE。原地盖着写，写不下就把旧的原样写回去。
++ * 先截空再写的话，盘满了或者写到一半没了，用户的设置就全没了。旧内容占着的地方盘满了也写得进。 */
++static BOOL PROFILE_Replace( HANDLE file, const struct contents *new )
++{
++    LARGE_INTEGER size, start = {0};
++    char *old = NULL;
++    DWORD done, error;
++
++    if (!GetFileSizeEx( file, &size ) || !SetFilePointerEx( file, start, NULL, FILE_BEGIN )) return FALSE;
++    if (size.QuadPart < 0x10000000 && (old = HeapAlloc( GetProcessHeap(), 0, size.LowPart + 1 )) &&
++        (!ReadFile( file, old, size.LowPart, &done, NULL ) || done != size.LowPart ||
++         !SetFilePointerEx( file, start, NULL, FILE_BEGIN )))
++    {
++        HeapFree( GetProcessHeap(), 0, old );
++        return FALSE;
++    }
++    if ((!new->len || (WriteFile( file, new->data, new->len, &done, NULL ) && done == new->len)) &&
++        (new->len >= size.QuadPart || SetEndOfFile( file )))
++    {
++        HeapFree( GetProcessHeap(), 0, old );
++        return TRUE;
++    }
++    error = GetLastError();
++    if (old && SetFilePointerEx( file, start, NULL, FILE_BEGIN ) &&
++        (!size.LowPart || WriteFile( file, old, size.LowPart, &done, NULL ))) SetEndOfFile( file );
++    HeapFree( GetProcessHeap(), 0, old );
++    SetLastError( error ? error : ERROR_DISK_FULL );
++    return FALSE;
++}
+ 
+ /***********************************************************************
+  *           PROFILE_FlushFile
+@@ -639,8 +720,9 @@
+  */
+ static BOOL PROFILE_FlushFile(void)
+ {
+-    HANDLE hFile = NULL;
+     FILETIME LastWriteTime;
++    struct contents out = {0};
++    BOOL ret;
+ 
+     if(!CurProfile)
+     {
+@@ -650,20 +732,18 @@
+ 
+     if (!CurProfile->changed) return TRUE;
+ 
+-    hFile = CreateFileW(CurProfile->filename, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+-                        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+-
+-    if (hFile == INVALID_HANDLE_VALUE)
++    PROFILE_Save( &out, CurProfile->section, CurProfile->encoding );
++    TRACE("Saving %s\n", debugstr_w(CurProfile->filename));
++    if (out.failed) SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++    ret = !out.failed && PROFILE_Replace( PROFILE_Changing, &out );
++    HeapFree( GetProcessHeap(), 0, out.data );
++    if (!ret)
+     {
+         WARN("could not save profile file %s (error was %ld)\n", debugstr_w(CurProfile->filename), GetLastError());
+         return FALSE;
+     }
+-
+-    TRACE("Saving %s\n", debugstr_w(CurProfile->filename));
+-    PROFILE_Save( hFile, CurProfile->section, CurProfile->encoding );
+-    if(GetFileTime(hFile, NULL, NULL, &LastWriteTime))
++    if(GetFileTime(PROFILE_Changing, NULL, NULL, &LastWriteTime))
+        CurProfile->LastWriteTime=LastWriteTime;
+-    CloseHandle( hFile );
+     CurProfile->changed = FALSE;
+     return TRUE;
+ }
+@@ -684,6 +764,39 @@
+     CurProfile->filename  = NULL;
+     CurProfile->encoding = ENCODING_ANSI;
+     ZeroMemory(&CurProfile->LastWriteTime, sizeof(CurProfile->LastWriteTime));
++}
++
++/* 改完了，或者没改成。没存成的不留在手里：下次从盘上重读，免得以后拿这份旧的盖掉别人新写的 */
++static void PROFILE_EndChange(void)
++{
++    DWORD error = GetLastError();
++
++    if (CurProfile && CurProfile->changed)
++    {
++        PROFILE_Free( CurProfile->section );
++        CurProfile->section = NULL;
++        ZeroMemory( &CurProfile->LastWriteTime, sizeof(CurProfile->LastWriteTime) );
++        CurProfile->changed = FALSE;
++    }
++    if (PROFILE_Changing) CloseHandle( PROFILE_Changing );
++    PROFILE_Changing = 0;
++    SetLastError( error );
++}
++
++/* 读不出来不等于是空的：当成空的，接着存一个键就把整份盖没了 */
++static BOOL PROFILE_LoadCurrent( HANDLE file )
++{
++    DWORD error;
++
++    if (file != PROFILE_Changing) PROFILE_Lock( file, 0 );
++    CurProfile->section = PROFILE_Load( file, &CurProfile->encoding );
++    if (CurProfile->section || !GetFileSize( file, NULL )) return TRUE;
++    error = GetLastError();
++    WARN( "cannot read %s\n", debugstr_w(CurProfile->filename) );
++    ZeroMemory( &CurProfile->LastWriteTime, sizeof(CurProfile->LastWriteTime) );
++    if (file != PROFILE_Changing) CloseHandle( file );
++    SetLastError( error );
++    return FALSE;
+ }
+ 
+ /***********************************************************************
+@@ -710,8 +823,9 @@
+  *           PROFILE_Open
+  *
+  * Open a profile file, checking the cached file first.
++ * 要改的一直锁到 PROFILE_EndChange，打不开的也要叫它。create 是没有这份就建
+  */
+-static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access )
++static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access, BOOL create )
+ {
+     WCHAR buffer[MAX_PATH];
+     HANDLE hFile = INVALID_HANDLE_VALUE;
+@@ -762,14 +876,19 @@
+     TRACE("path: %s\n", debugstr_w(buffer));
+ 
+     hFile = CreateFileW(buffer, GENERIC_READ | (write_access ? GENERIC_WRITE : 0),
+-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+-                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++                        FILE_SHARE_READ | FILE_SHARE_WRITE | (write_access ? 0 : FILE_SHARE_DELETE), NULL,
++                        create ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+ 
+     if ((hFile == INVALID_HANDLE_VALUE) && (GetLastError() != ERROR_FILE_NOT_FOUND))
+     {
+         WARN("Error %ld opening file %s\n", GetLastError(), debugstr_w(buffer));
+         return FALSE;
+     }
++    if (write_access && hFile != INVALID_HANDLE_VALUE)
++    {
++        PROFILE_Lock( hFile, LOCKFILE_EXCLUSIVE_LOCK );
++        PROFILE_Changing = hFile;
++    }
+ 
+     for(i=0;i<N_CACHED_PROFILES;i++)
+     {
+@@ -797,10 +916,10 @@
+                     TRACE("(%s): already opened, needs refreshing (mru=%d)\n",
+                           debugstr_w(buffer), i);
+                     PROFILE_Free(CurProfile->section);
+-                    CurProfile->section = PROFILE_Load(hFile, &CurProfile->encoding);
++                    if (!PROFILE_LoadCurrent( hFile )) return FALSE;
+                     CurProfile->LastWriteTime = LastWriteTime;
+                 }
+-                CloseHandle(hFile);
++                if (hFile != PROFILE_Changing) CloseHandle(hFile);
+                 return TRUE;
+             }
+             else TRACE("(%s): already opened, not yet created (mru=%d)\n",
+@@ -827,9 +946,9 @@
+ 
+     if (hFile != INVALID_HANDLE_VALUE)
+     {
+-        CurProfile->section = PROFILE_Load(hFile, &CurProfile->encoding);
++        if (!PROFILE_LoadCurrent( hFile )) return FALSE;
+         GetFileTime(hFile, NULL, NULL, &CurProfile->LastWriteTime);
+-        CloseHandle(hFile);
++        if (hFile != PROFILE_Changing) CloseHandle(hFile);
+     }
+     else
+     {
+@@ -858,7 +977,7 @@
+ 
+     EnterCriticalSection( &PROFILE_CritSect );
+ 
+-    if (!PROFILE_Open( filename, FALSE ))
++    if (!PROFILE_Open( filename, FALSE, FALSE ))
+     {
+         LeaveCriticalSection( &PROFILE_CritSect );
+         buffer[0] = 0;
+@@ -915,11 +1034,13 @@
+ static BOOL PROFILE_DeleteSection( const WCHAR *filename, const WCHAR *name )
+ {
+     PROFILESECTION **section;
++    BOOL ret = TRUE;
+ 
+     EnterCriticalSection( &PROFILE_CritSect );
+ 
+-    if (!PROFILE_Open( filename, TRUE ))
++    if (!PROFILE_Open( filename, TRUE, FALSE ))
+     {
++        PROFILE_EndChange();
+         LeaveCriticalSection( &PROFILE_CritSect );
+         return FALSE;
+     }
+@@ -933,13 +1054,14 @@
+             to_del->next = NULL;
+             PROFILE_Free( to_del );
+             CurProfile->changed = TRUE;
+-            PROFILE_FlushFile();
++            ret = PROFILE_FlushFile();
+             break;
+         }
+     }
+ 
++    PROFILE_EndChange();
+     LeaveCriticalSection( &PROFILE_CritSect );
+-    return TRUE;
++    return ret;
+ }
+ 
+ 
+@@ -1419,7 +1541,7 @@
+     {
+         EnterCriticalSection( &PROFILE_CritSect );
+ 
+-        if (PROFILE_Open( filename, FALSE ))
++        if (PROFILE_Open( filename, FALSE, FALSE ))
+         {
+             PROFILEKEY *key = PROFILE_Find( &CurProfile->section, section, entry, FALSE, FALSE );
+             PROFILE_CopyEntry( buffer, (key && key->value) ? key->value : def_val, len );
+@@ -1665,10 +1787,11 @@
+     if (!section && !entry && !string) /* documented "file flush" case */
+     {
+         EnterCriticalSection( &PROFILE_CritSect );
+-        if (!filename || PROFILE_Open( filename, TRUE ))
++        if (!filename || PROFILE_Open( filename, TRUE, FALSE ))
+         {
+             if (CurProfile) PROFILE_ReleaseFile();
+         }
++        PROFILE_EndChange();
+         LeaveCriticalSection( &PROFILE_CritSect );
+         return FALSE;
+     }
+@@ -1690,7 +1813,7 @@
+ 
+     EnterCriticalSection( &PROFILE_CritSect );
+ 
+-    if (PROFILE_Open( filename, TRUE ))
++    if (PROFILE_Open( filename, TRUE, section && string ))
+     {
+         if (!section)
+             SetLastError(ERROR_FILE_NOT_FOUND);
+@@ -1699,6 +1822,7 @@
+         if (ret) ret = PROFILE_FlushFile();
+     }
+ 
++    PROFILE_EndChange();
+     LeaveCriticalSection( &PROFILE_CritSect );
+     return ret;
+ }
+@@ -1743,10 +1867,11 @@
+     if (!section && !string)
+     {
+         EnterCriticalSection( &PROFILE_CritSect );
+-        if (!filename || PROFILE_Open( filename, TRUE ))
++        if (!filename || PROFILE_Open( filename, TRUE, FALSE ))
+         {
+             if (CurProfile) PROFILE_ReleaseFile();
+         }
++        PROFILE_EndChange();
+         LeaveCriticalSection( &PROFILE_CritSect );
+         return FALSE;
+     }
+@@ -1794,7 +1919,7 @@
+ 
+     EnterCriticalSection( &PROFILE_CritSect );
+ 
+-    if (PROFILE_Open( filename, TRUE ))
++    if (PROFILE_Open( filename, TRUE, *string != 0 ))
+     {
+         PROFILE_DeleteAllKeys(section);
+         ret = TRUE;
+@@ -1813,6 +1938,7 @@
+         if (ret) ret = PROFILE_FlushFile();
+     }
+ 
++    PROFILE_EndChange();
+     LeaveCriticalSection( &PROFILE_CritSect );
+     return ret;
+ }
+@@ -1931,7 +2057,7 @@
+ 
+     RtlEnterCriticalSection( &PROFILE_CritSect );
+ 
+-    if (PROFILE_Open( filename, FALSE ))
++    if (PROFILE_Open( filename, FALSE, FALSE ))
+         ret += PROFILE_GetSectionNames( buffer + ret, size - ret );
+ 
+     RtlLeaveCriticalSection( &PROFILE_CritSect );

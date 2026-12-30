@@ -1,10 +1,14 @@
-答 == x
-答 rounds 2 00000000 32 ms
-答 rounds 3 00000000 3 ms
-答 rounds 4 00000000 2 ms
-答 rounds 5 00000000 2 ms
-答 rounds 6 00000000 2 ms
-答 rounds 7 00000000 2 ms
-答 rounds 8 00000000 3 ms
-答 rounds 9 00000000 2 ms
-答 rounds 10 00000000 2 ms
+rounds 1 00000000 quick
+rounds 2 00000000 quick
+rounds 3 00000000 quick
+rounds 4 00000000 quick
+rounds 5 00000000 quick
+rounds 6 00000000 quick
+rounds 7 00000000 quick
+rounds 8 00000000 quick
+rounds 9 00000000 quick
+rounds 10 00000000 quick
+rounds 20 00000000 quick
+rounds 40 00000000 quick
+rounds 80 00000000 quick
+rounds 160 00000000 quick

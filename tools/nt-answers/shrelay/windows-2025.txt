@@ -1,0 +1,32 @@
+plain: A makes 00000000
+plain: A takes 00000000 sees ff00004d
+plain: B opens 00000000
+plain: B takes 00000000 sees ff00004d
+plain: B names it again 00000000
+plain: C opens 00000000
+plain: C takes 00000000 sees ff00004d
+plain: C bye
+plain: A bye
+plain: D opens 00000000
+plain: D takes 00000000 sees ff00004d
+plain: B takes 00000000 sees ff00004d
+plain: B bye
+plain: D takes 00000000 sees ff00004d
+plain: D bye
+with a key: A makes 00000000
+with a key: A takes 00000000 sees ff00004d
+with a key: B opens 00000000
+with a key: B takes 00000000 sees ff00004d
+with a key: B names it again 00000000
+with a key: C opens 00000000
+with a key: C takes 00000000 sees ff00004d
+with a key: C bye
+with a key: A bye
+with a key: D opens 00000000
+with a key: D takes 00000000 sees ff00004d
+with a key: B takes 00000000 sees ff00004d
+with a key: B bye
+with a key: D takes 00000000 sees ff00004d
+with a key: D bye
+nothing drawn: 20 turns, last 00000000, child 5
+holder killed while two wait: 00000080, child 6

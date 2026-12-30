@@ -1,0 +1,32 @@
+200 make 00000000
+200 dc 00000000 sees 0080ff, then 0a141e
+202 make 00000000
+202 open 00000000
+202 dc 00000000 sees 0080ff, then 0a141e
+202 the other sees 0a141e
+202 the other's dc 00000000 sees 000040
+202 dc again 00000000 sees 3c3228
+300 make 00000000
+300 open 00000000
+300 dc before taking it 887a0001
+300 dc 00000000 sees 0080ff, then 0a141e
+300 the other's dc while this one has it 887a0001
+300 the other sees 0a141e
+300 the other's dc 00000000 sees 000040
+300 the other's dc after giving 887a0001
+300 dc again 00000000 sees 3c3228
+a02 make 00000000
+a02 open 00000000
+a02 dc 00000000 sees 0080ff, then 0a141e
+a02 the other sees 0a141e
+a02 the other's dc 00000000 sees 000040
+a02 dc again 00000000 sees 3c3228
+b00 make 00000000
+b00 open 00000000
+b00 dc before taking it 887a0001
+b00 dc 00000000 sees 0080ff, then 0a141e
+b00 the other's dc while this one has it 887a0001
+b00 the other sees 0a141e
+b00 the other's dc 00000000 sees 000040
+b00 the other's dc after giving 887a0001
+b00 dc again 00000000 sees 3c3228

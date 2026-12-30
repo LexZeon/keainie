@@ -1,0 +1,40 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+复制、跨卷移动时目标盘写满了，写了一半的不留。真机 fulldisk：答 112，源件完好，目标那个名字不在了。
+只删确认还是自己写的那一份，用取消复制原来的核对。微软 CopyFileExW 没说写满了怎么收尾。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -852,11 +852,11 @@
+                        struct copy2_progress *copy2 )
+ {
+     static const int buffer_size = 65536;
+-    HANDLE h1 = INVALID_HANDLE_VALUE, h2;
++    HANDLE h1 = INVALID_HANDLE_VALUE, h2, kept;
+     COPYFILE2_COPY_PHASE phase = COPYFILE2_PHASE_PREPARE_SOURCE;
+     FILE_BASIC_INFORMATION info;
+     IO_STATUS_BLOCK io;
+-    DWORD count, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
++    DWORD count = 0, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+     LARGE_INTEGER total = {0}, copied = {0};
+     BOOL ret = FALSE;
+     char *buffer;
+@@ -1007,6 +1007,19 @@
+         else finish_copy_move( source, dest, move->source, h1, h2, &info, copied.QuadPart, buffer, buffer_size );
+     }
+ close_files:
++    /* 真机 fulldisk：盘写满了，写了一半的不留，占着的地方也还了。写柄不共享删除，
++     * 换一个只认文件的柄占住文件号，关了写柄再删。答写满的那一回可能也写进去了一截 */
++    if (error == ERROR_DISK_FULL &&
++        (kept = CreateFileW( dest, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL )) != INVALID_HANDLE_VALUE)
++    {
++        ret = is_same_file( h2, kept ) && GetFileSizeEx( h2, &total ) && total.QuadPart >= copied.QuadPart &&
++              total.QuadPart - copied.QuadPart <= count;
++        CloseHandle( h2 );
++        if (ret) cancel_copy( dest, kept, total.QuadPart );
++        h2 = kept;
++        ret = FALSE;
++    }
+     CloseHandle( h2 );
+ close_source:
+     if (h1 != INVALID_HANDLE_VALUE) CloseHandle( h1 );

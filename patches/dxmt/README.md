@@ -24,6 +24,9 @@
 | 0014-d3d11-foreign-window | 外进程 HWND 需要底座 0470，交给 macdrv 按顶层窗口归属建视图。见 ADR 0352。窗口接口已单编 32、64 位，完整交换链和真窗口待验。 |
 | 0016-d3d11-stream-output | 按 D3D11.3 §14 把 VS、GS 的输出按完整图元写到缓冲，接上续写、DrawAuto 和查询。立即上下文每笔等 GPU，CPU 写回自测通过，完整编译和真机待测。题见 [streamout.c](../../tools/nt-answers/streamout.c)，[核对记录](../../docs/research/streamout.md)。 |
 | 0017-d3d11-stream-output-predicate | 照 Windows 2025 的 24 行结果拒绝流零、一的 CreatePredicate，写回段也挡住零步长。[CPU 重放](tests/streamout.py)由 65/89 到 89/89，两行像素没测。 |
+| 0018-winemetal-window-table-mark | 导出一个记号说明窗口表是哪一种布局，底座认记号，不再拿 LC_UUID 认是哪一次编出来的。 |
+| 0019-d3d11-share-textures-through-the-host | 共享贴图、键控互斥、共享栅栏的内存交给底座管：贴图放在 IOSurface 上，不再用 Metal 的私有接口。原来在底座上一种都建不成，Qt WebEngine 的软件一开就退；也修了打开的贴图永远放不掉。要和带 `NtGdiDdDDI*` 共享那几样的底座一起发；别的运行时上只在一个进程里共享。题见 `tools/nt-answers/` 的 `shkey`、`shopen`、`shproc`、`shrelay`、`shmany`、`shfmt`、`shself`、`shgdi`、`shorder`、`shfence`。本机试编过，没有整编过。 |
+| 0020-d3d11-which-textures-may-be-shared | 哪些贴图能共享照真 Windows 2025：题 `tools/nt-answers/shopen.cpp` 里原来错的 8 行改对。 |
 
 ## 只给测试版的补丁
 

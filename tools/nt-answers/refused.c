@@ -17,7 +17,10 @@ static int port = sizeof(void *) == 8 ? 48350 : 48450; /* 两种位数同时跑�
 static LONGLONG hz, from;
 static LONGLONG now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart * 1000 / hz; }
 static void start(void) { from = now(); }
-static double took(void) { LONGLONG t = now() - from; return t < 150 ? 0 : (double)((t - 150 + 499) / 500) / 2; }
+/* 自己绑了端口的（ex、又连一次），Mac 上每敲一回要多花约 160 毫秒，最后一回赶在两秒边上就晚这么多：只有等满两秒的那几行宽到 250。
+ * 对程序没差别，为它换端口不值；叫醒本身没有晚（2026-12-30 逐回记过时）。真 Windows 的答案宽多少都一样。 */
+static int slack = 150;
+static double took(void) { LONGLONG t = now() - from; return t < slack ? 0 : (double)((t - slack + 499) / 500) / 2; }
 
 static int address(int family, int at, struct sockaddr_storage *to)
 {
@@ -117,7 +120,9 @@ int main(void)
     waits("select_up_at_0.7", 700, 0);
     waits("events", -1, 1);
     waits("events_up_at_0.7", 700, 1);
+    slack = 250;
     ex("ex", -1, -1, 0);
+    slack = 150;
     ex("ex_up_at_0.7", 700, -1, 0);
     ex("ex_cancel", -1, 300, 0);
     ex("ex_close", -1, 300, 1);
@@ -127,6 +132,7 @@ int main(void)
     }
     { // 连不上以后，同一个套接字再连
         struct sockaddr_storage to; int size = address(AF_INET, ++port, &to), r, i; SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+        slack = 250;
         for (i = 0; i < 2; i++) { start(); r = connect(s, (void *)&to, size) ? WSAGetLastError() : 0; printf("again\t%d %.1f\n", r, took()); }
         closesocket(s);
     }

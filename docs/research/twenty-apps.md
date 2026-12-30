@@ -85,6 +85,7 @@
 - **怎么走到的**：Qt 6 WebEngine 把网页画在一个设备上、交给另一个设备，用共享贴图。底座没做 `NtGdiDdDDICreateAllocation2`（0x10da）和 `NtGdiDdDDICreateKeyedMutex2`（0x10e3），`CreateTexture2D` 答 80004005。关掉显卡加速后 VNote 全对。
 - **真答案**（`shtex.cpp`）：四种格式里 SHARED、SHARED_KEYEDMUTEX、NTHANDLE 加 SHARED、NTHANDLE 加 KEYEDMUTEX 都建得成，另一个设备打得开；BGRA 那种还读回了对的像素。没有显卡的 WARP 也行。只给 SHARED_NTHANDLE 答 80070057。底座前三种格式都答 80004005；NV12 连格式都不认，答 80070057。
 - **怎么修**：先做同一进程里两个设备共享，用同一张 Metal 贴图；锁用一个带号的互斥量。跨进程的再走 Metal 可共享的贴图句柄。NV12 另算。
+- **做到哪了**（2026-12-30，ADR 0404）：同一个进程、跨进程的二维贴图，两种句柄，键控互斥都通了，`shtex` 21 行对 17，差的 4 行是 NV12（DXMT 不认这种格式）。跨进程没走 Metal 的贴图句柄（它要一条 XPC 连接），走 IOSurface。要等带补丁 0019、0020 的 DXMT 编出来才算数；VNote 还没有重开过。
 - **挡住多大一类**：Qt WebEngine，录屏和直播，用硬件解码的播放器，把 Direct3D 画面放进 WPF 的软件。只实测了 VNote，其余是按接口用途推的。
 
 ### 根 3：着色器编译器两处

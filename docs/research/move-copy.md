@@ -151,3 +151,16 @@ fi
 ~~~
 
 small.sh 的工作目录留给验收者核对。真 Windows 分别跑[换稿和取消](questions-for-windows.md#self-c-028b141)及[锁与链接](questions-for-windows.md#self-d-101b141)。
+
+## 真的两个卷（0897）
+
+以前的题都是把改名答成跨卷来演。[move-cut.py](../../base/tests/move-cut.py) 做一个 200 兆的小磁盘映像当另一个卷，来回移 40 兆的文件，
+随机时刻杀掉：180 回，要么整份还在原处，要么整份已到，没有一回丢，这一条本来就是好的。
+
+目标盘写满时问了 Server 2025（[fulldisk.c](../../tools/nt-answers/fulldisk.c)，真机上用一个 40 兆的虚拟盘）：复制和移动都答 112，源件完好，
+目标那个名字不在了，原来有一份旧的也一样。以前底座在目标那边留半截，占着满了的盘，看着又像抄好了。
+[0897](../../base/wine-patches/0897-copy-disk-full.patch) 照做，[六行](../../tools/nt-answers/fulldisk.windows-2025.txt)全对。只删确认还是自己写的那一份。
+`move-copy.py` 里盘满的六组跟着改了期望，101 组两种位数全过。
+
+没要求写到盘上（MOVEFILE_WRITE_THROUGH）的移动，删源以前不逼着目标落盘，和 Windows、Mac 的 mv 一样：几千个小文件逐个落盘太慢。
+这时断电，两边都可能没有，没试过。

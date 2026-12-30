@@ -374,6 +374,7 @@ pub(crate) fn pack<'a>(
         Object::Event(event) => (What::Event(event.share(shelf()?).ok_or(full)?), None),
         Object::Semaphore(semaphore) => (What::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
         Object::Mutant(mutant) => (What::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
+        Object::Dxgk(bundle) => (What::Dxgk(bundle.share(shelf()?).ok_or(full)?, std::process::id()), None),
         Object::File(file) => {
             let (fd, passed) = crate::files::to_inherit(file);
             (What::File(passed), Some(Along::Its(fd)))
@@ -468,6 +469,13 @@ fn unpack_in(
             Object::Semaphore(Arc::new(Semaphore::shared(&adopt(shared, &[SharedKind::Semaphore])?)))
         }
         What::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
+        What::Dxgk(shared, from) => {
+            let record = adopt(shared, &[SharedKind::DxgkResource, SharedKind::DxgkSync])?;
+            let bundle = base_nt::dxgk::Bundle::shared(&record).ok_or(Status::INVALID_HANDLE)?;
+            // 趁交过来的那个进程还在，先把内存要到手：它可能交完就关、就退（shproc/maker gone, NT handle）
+            crate::surfaces::bring(bundle.part(), Some(from));
+            Object::Dxgk(Arc::new(bundle))
+        }
         What::File(passed) => {
             let file = crate::files::wrap_inherited(fd()?, passed, access).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))

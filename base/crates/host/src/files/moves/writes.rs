@@ -28,6 +28,13 @@ pub(in crate::files) enum Body {
 const BLOCK: usize = 64 * 1024;
 pub(in crate::files) const CHECK_CONTENT: std::ops::RangeInclusive<u64> = 1..=1024 * 1024;
 
+impl crate::files::Found {
+    /// ADR 0321 第 3 条、Apple mmap(2)、pread(2)。续装动手前后各读一次，比的是同一份小稿的正文。
+    pub(crate) fn body_sum(&self) -> io::Result<Option<u64>> {
+        Ok(Body::selected(self.spot(), self.metadata)?.map(|body| body.sum()))
+    }
+}
+
 impl Body {
     // ADR 0353。凭据不留原文。Rust DefaultHasher 跨版本可能不同，读不到相同值时保留文件。
     pub(in crate::files) fn sum(&self) -> u64 {

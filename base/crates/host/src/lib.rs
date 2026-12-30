@@ -84,6 +84,7 @@ mod shared;
 mod sheet;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod shells;
+mod surfaces;
 pub mod suspend;
 // 只有在 ntdll.dll 里跑（run.rs，x86_64）时摆 winsxs
 #[cfg(target_arch = "x86_64")]
@@ -134,6 +135,9 @@ pub(crate) fn without_links(path: std::path::PathBuf) -> std::path::PathBuf {
         None => path,
     }
 }
+
+#[cfg(test)]
+mod small_disk;
 
 /// 测试用的临时文件夹，链接已经解开，和真的家一样（[`without_links`]）
 #[cfg(test)]
