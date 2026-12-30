@@ -12,10 +12,9 @@ use base_nt::monitor::{pick, Monitor, MONITOR_DEFAULTTONEAREST};
 use std::ffi::{c_void, CStr};
 use std::sync::{
     atomic::{AtomicI32, Ordering},
-    Arc, RwLock,
+    Arc, Mutex, OnceLock, PoisonError, RwLock,
 };
-
-use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -245,6 +244,8 @@ pub(crate) fn stage_layout(config: &str) -> Option<()> {
 
 fn publish(next: Layout) -> bool {
     let d = desktop();
+    // 布局没变、只换了刷新率的也走到这里
+    *RATES.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let map = Arc::new(next);
     let mut current = d.layout.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     if *current == map {
@@ -412,8 +413,24 @@ type RefreshRate = unsafe extern "C" fn(*mut c_void) -> f64;
 type ReleaseMode = unsafe extern "C" fn(*mut c_void);
 
 /// 每个显示器的刷新率（赫兹），和 [`monitors`] 一个次序（EnumDisplaySettings 的 dmDisplayFrequency，ADR 0291）：
-/// 苹果公开的 `CGDisplayCopyDisplayMode`、`CGDisplayModeGetRefreshRate`。问不到、答 0 的（有的内建屏这样答）当 60
+/// 苹果公开的 `CGDisplayCopyDisplayMode`、`CGDisplayModeGetRefreshRate`。问不到、答 0 的（有的内建屏这样答）当 60。
+/// 等垂直同步的线程每一帧都来问（VNote 停着不动也占 7% 的一个核），问一回要和窗口服务来回好几趟，所以答案用一秒；
+/// 显示器变了马上重问（[`publish`]），没有窗口、收不到那个通知的进程也顶多晚一秒
 pub fn refresh_rates() -> Vec<u32> {
+    let mut last = RATES.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*last {
+        Some((at, rates)) if at.elapsed() < Duration::from_secs(1) => rates.clone(),
+        _ => {
+            let rates = ask_refresh_rates();
+            *last = Some((Instant::now(), rates.clone()));
+            rates
+        }
+    }
+}
+
+static RATES: Mutex<Option<(Instant, Vec<u32>)>> = Mutex::new(None);
+
+fn ask_refresh_rates() -> Vec<u32> {
     const FALLBACK: u32 = 60;
     static FOUND: OnceLock<Option<(usize, usize, usize)>> = OnceLock::new();
     let count = monitors().len();
@@ -591,6 +608,16 @@ mod tests {
     }
 
     /// 不设 `KEAINIE_BASE_SHOW_ON`（测试都不设）时什么都不挪：Windows 的 (0, 0) 就是主屏左上角（ADR 0295）
+    #[test]
+    fn refresh_rates_are_remembered_until_the_displays_change() {
+        let odd = vec![59; monitors().len()];
+        *RATES.lock().unwrap() = Some((Instant::now(), odd.clone()));
+        assert_eq!(refresh_rates(), odd);
+        if refresh().is_some() {
+            assert_ne!(refresh_rates(), odd);
+        }
+    }
+
     #[test]
     fn nothing_moves_without_show_on() {
         assert!(!show_on());

@@ -118,6 +118,11 @@ impl Place {
         }
     }
 
+    /// 进程的窗口站用户看得见吗：服务的看不见
+    pub(super) fn is_visible(&self) -> bool {
+        self.state().station.object.is_visible()
+    }
+
     /// 线程 `thread` 在哪个桌面上
     fn of(&self, thread: u64) -> Arc<UserObject> {
         let state = self.state();

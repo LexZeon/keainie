@@ -11,6 +11,7 @@ use base_nt::file::{Kind, Stream};
 static CONSOLE: std::sync::OnceLock<console::Console> = std::sync::OnceLock::new();
 
 /// 看不见的控制台（[`console::Start::Hidden`]）：照名字开的不接终端
+#[cfg(target_arch = "x86_64")]
 pub(crate) static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn the_console() -> &'static console::Console {
@@ -79,7 +80,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 启动参数摆好以后：这个程序有没有控制台，写进那一格
     #[cfg(target_arch = "x86_64")]
-    pub(crate) fn start_console(&self, start: console::Start, allocate: bool) -> Result<(), Status> {
+    pub(crate) fn start_console(
+        &self,
+        start: console::Start,
+        allocate: bool,
+        quiet: Option<Arc<crate::conpty::quiet::Quiet>>,
+    ) -> Result<(), Status> {
         HIDDEN.store(start == console::Start::Hidden, Ordering::Relaxed);
         if start == console::Start::None {
             return Ok(());
@@ -91,12 +97,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if crate::conpty::attached() {
             let (file, access) = crate::conpty::connection()?;
             handle = self.handles.insert(Object::File(Arc::new(file)), access) as u64;
-        } else if !allocate && crate::conpty::tty::paired() {
-            // 两头都是终端：给一个真的句柄。占位的 -4 在借来的 kernelbase 里是「外壳没有窗口」，
+        } else if let Some(port) = quiet
+            .map(crate::conpty::Port::Quiet)
+            .or_else(|| (!allocate && crate::conpty::tty::paired()).then_some(crate::conpty::Port::Local(End::Input)))
+        {
+            // 给一个真的句柄。占位的 -4 在借来的 kernelbase 里是「外壳没有窗口」，
             // 标题、代码页、进程列表在那边就被挡下，答错误 12
             let how = file::open_options(0xc010_0000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
             let access = how.access;
-            let file = crate::conpty::device(how, crate::conpty::Port::Local(End::Input))?;
+            let file = crate::conpty::device(how, port)?;
             handle = self.handles.insert(Object::File(Arc::new(file)), access) as u64;
         }
         self.patch(at, &handle.to_le_bytes()[..wide])
@@ -118,10 +127,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let end = named.end(how.access)?;
         #[cfg(target_arch = "x86_64")]
-        if crate::conpty::attached() {
+        if crate::conpty::attached() || crate::conpty::quiet::stands_in() {
             return crate::conpty::open(how, end);
         }
-        crate::files::open_console(how, end, HIDDEN.load(Ordering::Relaxed))
+        crate::files::open_console(how, end)
     }
 
     /// 文档「NtDeviceIoControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、

@@ -75,7 +75,7 @@ fn language() -> &'static Language {
     match WORDS.get() {
         Some(words) => words,
         None => {
-            let loaded = load();
+            let loaded = load(None);
             WORDS.get_or_init(|| loaded)
         }
     }
@@ -84,6 +84,18 @@ fn language() -> &'static Language {
 pub(crate) fn text(key: &str, args: &[String]) -> String {
     let lang = language();
     fill(lang.words.get(key).map_or(key, String::as_str), args, lang.rtl())
+}
+
+/// 画在 Windows 程序窗口里的字：和那扇窗口里 Windows 自己的按钮用同一种语言（[`crate::nls`]），平常就是 Mac 的首选语言。
+/// 那边的控件会把 FSI、PDI 画成方块，去掉；从右往左的语言，MessageBox 自己把整扇窗口翻过来
+pub(crate) fn windows_text(key: &str, args: &[String]) -> String {
+    let isolates = ['\u{2068}', '\u{2069}'];
+    let Some(asked) = std::env::var("KEAINIE_BASE_LANG").ok().filter(|v| !v.is_empty() && !cfg!(test)) else {
+        return text(key, args).replace(isolates, "");
+    };
+    static WORDS: OnceLock<Language> = OnceLock::new();
+    let lang = WORDS.get_or_init(|| load(Some(asked)));
+    fill(lang.words.get(key).map_or(key, String::as_str), args, lang.rtl()).replace(isolates, "")
 }
 
 fn originals() -> &'static Table {
@@ -99,7 +111,7 @@ pub(crate) fn pe_key(what: &str) -> Option<&'static str> {
     originals().iter().find(|(k, v)| k.starts_with("base.pe.") && *v == what).map(|(k, _)| k.as_str())
 }
 
-fn load() -> Language {
+fn load(asked: Option<String>) -> Language {
     if cfg!(test) {
         return make(BTreeMap::new(), &[SOURCE.into()]);
     }
@@ -112,9 +124,8 @@ fn load() -> Language {
             .map(|home| read_user(&home.join("languages")))
             .unwrap_or_default()
     };
-    let preferred = std::env::var("KEAINIE_LANGUAGE")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
+    let preferred = asked
+        .or_else(|| std::env::var("KEAINIE_LANGUAGE").ok().filter(|v| !v.trim().is_empty()))
         .map(|v| vec![v])
         .unwrap_or_else(|| preferences().unwrap_or_default());
     make(extra, &preferred)

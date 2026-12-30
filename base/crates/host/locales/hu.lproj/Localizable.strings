@@ -138,3 +138,13 @@
 "base.open.ok" = "Megnyitás";
 "base.ok" = "Rendben";
 "base.open.cancel" = "Mégse";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Rendszerhiba";
+"base.load.missing" = "Nem nyitható meg: %1$@. Hiányzik: %2$@.";
+"base.load.runtime" = "%1$@ a következő része: %2$@. Töltse le a Microsoft webhelyéről, telepítse ebbe a környezetbe, majd nyissa meg újra a programot.";
+"base.load.reinstall" = "A program újratelepítése segíthet.";
+"base.load.broken.title" = "%@ - Sérült fájl";
+"base.load.broken" = "Nem nyitható meg: %1$@. %2$@ sérült, vagy más típusú processzorhoz készült (%3$@).";
+"base.load.start.title" = "%@ - Alkalmazáshiba";
+"base.load.start" = "Nem nyitható meg: %1$@. %2$@ nem tudott elindulni (%3$@).";

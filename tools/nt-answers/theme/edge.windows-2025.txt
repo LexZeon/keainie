@@ -1,0 +1,82 @@
+crowd failed 0
+thread part 1 20x20 outside clean inside painted again same
+thread part 1 20x20 outside clean inside painted again same
+thread part 1 20x20 outside clean inside painted again same
+main part 1 20x20 outside clean inside painted again same
+main part 1 20x20 outside clean inside painted again same
+main part 1 20x20 outside clean inside painted again same
+ComboBox part 1 2x3 outside clean inside painted again same
+ComboBox part 1 5x4 outside clean inside painted again same
+ComboBox part 1 12x5 outside clean inside painted again same
+ComboBox part 6 2x3 outside clean inside clean again same
+ComboBox part 6 5x4 outside clean inside clean again same
+ComboBox part 6 12x5 outside clean inside clean again same
+Spin part 1 2x3 outside clean inside painted again same
+Spin part 1 5x4 outside clean inside painted again same
+Spin part 1 12x5 outside clean inside painted again same
+Spin part 2 2x3 outside clean inside painted again same
+Spin part 2 5x4 outside clean inside painted again same
+Spin part 2 12x5 outside clean inside painted again same
+ScrollBar part 1 2x3 outside clean inside painted again same
+ScrollBar part 1 5x4 outside clean inside painted again same
+ScrollBar part 1 12x5 outside clean inside painted again same
+Window part 18 2x3 outside clean inside painted again same
+Window part 18 5x4 outside clean inside painted again same
+Window part 18 12x5 outside clean inside painted again same
+Rebar part 4 2x3 outside clean inside clean again same
+Rebar part 4 5x4 outside clean inside clean again same
+Rebar part 4 12x5 outside clean inside painted again same
+DatePicker part 3 2x3 outside clean inside clean again same
+DatePicker part 3 5x4 outside clean inside painted again same
+DatePicker part 3 12x5 outside clean inside painted again same
+Button part 2 2x3 outside clean inside painted again same
+Button part 2 5x4 outside clean inside painted again same
+Button part 2 12x5 outside clean inside painted again same
+Button part 3 2x3 outside clean inside painted again same
+Button part 3 5x4 outside clean inside painted again same
+Button part 3 12x5 outside clean inside painted again same
+ToolBar part 4 2x3 outside clean inside painted again same
+ToolBar part 4 5x4 outside clean inside painted again same
+ToolBar part 4 12x5 outside clean inside painted again same
+Header part 5 2x3 outside clean inside clean again same
+Header part 5 5x4 outside clean inside clean again same
+Header part 5 12x5 outside clean inside clean again same
+ScrollBar part 10 2x3 outside clean inside clean again same
+ScrollBar part 10 5x4 outside clean inside clean again same
+ScrollBar part 10 12x5 outside clean inside clean again same
+TreeView part 2 2x3 outside clean inside painted again same
+TreeView part 2 5x4 outside clean inside painted again same
+TreeView part 2 12x5 outside clean inside painted again same
+nothing flags 0: 1 messages 14 318 pixel 000000
+own erase flags 0: 1 messages 14 318 pixel ffffff
+own print flags 0: 0 messages 14 318 pixel ffffff
+own print, asks DefWindowProc for another window flags 0: 0 messages 14 318 pixel ffffff
+own print, prints another window flags 0: 0 messages 14 318 pixel 000000
+nothing flags 2: 0 messages 14 318 138 pixel ff0000
+own erase flags 2: 0 messages 14 318 138 pixel ff0000
+own print flags 2: 0 messages 14 318 pixel ffffff
+own print, asks DefWindowProc for another window flags 2: 0 messages 14 318 pixel ffffff
+own print, prints another window flags 2: 0 messages 14 318 pixel 000000
+nothing flags 4: 1 messages 14 318 pixel 000000
+own erase flags 4: 0 messages 14 318 pixel ffffff
+own print flags 4: 0 messages 14 318 pixel ffffff
+own print, asks DefWindowProc for another window flags 4: 0 messages 14 318 pixel ffffff
+own print, prints another window flags 4: 0 messages 14 318 pixel 000000
+nothing flags 6: 0 messages 14 318 138 pixel ff0000
+own erase flags 6: 0 messages 14 318 pixel ffffff
+own print flags 6: 0 messages 14 318 pixel ffffff
+own print, asks DefWindowProc for another window flags 6: 0 messages 14 318 pixel ffffff
+own print, prints another window flags 6: 0 messages 14 318 pixel 000000
+child of another thread 1
+other thread nothing flags 0: 1 messages 14 318 pixel 000000
+other thread own print flags 0: 0 messages 14 318 pixel ffffff
+other thread own erase flags 0: 1 messages 14 318 pixel ffffff
+other thread nothing flags 2: 0 messages 14 318 138 pixel ff0000
+other thread own print flags 2: 0 messages 14 318 pixel ffffff
+other thread own erase flags 2: 0 messages 14 318 138 pixel ff0000
+other thread nothing flags 4: 1 messages 14 318 pixel 000000
+other thread own print flags 4: 0 messages 14 318 pixel ffffff
+other thread own erase flags 4: 0 messages 14 318 pixel ffffff
+other thread nothing flags 6: 0 messages 14 318 138 pixel ff0000
+other thread own print flags 6: 0 messages 14 318 pixel ffffff
+other thread own erase flags 6: 0 messages 14 318 pixel ffffff

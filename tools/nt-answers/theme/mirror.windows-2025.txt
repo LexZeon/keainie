@@ -1,0 +1,273 @@
+check box: mirror image 00000000 0
+check box 17x17 plain dc flags 00: 00000000 not flipped
+check box 17x17 plain dc flags 40: 00000000 not flipped
+check box 17x17 plain dc flags 20: 00000000 not flipped
+check box 17x17 plain dc flags 60: 00000000 not flipped
+check box 17x17 mirrored dc flags 00: 00000000 not flipped
+check box 17x17 mirrored dc flags 40: 00000000 not flipped
+check box 17x17 mirrored dc flags 20: 00000000 not flipped
+check box 17x17 mirrored dc flags 60: 00000000 not flipped
+check box 17x17 mirrored dc flags 00 first half: 00000000 not flipped
+check box 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+check box 60x24 plain dc flags 00: 00000000 not flipped
+check box 60x24 plain dc flags 40: 00000000 not flipped
+check box 60x24 plain dc flags 20: 00000000 not flipped
+check box 60x24 plain dc flags 60: 00000000 not flipped
+check box 60x24 mirrored dc flags 00: 00000000 flipped
+check box 60x24 mirrored dc flags 40: 00000000 flipped
+check box 60x24 mirrored dc flags 20: 00000000 flipped
+check box 60x24 mirrored dc flags 60: 00000000 flipped
+check box 60x24 mirrored dc flags 00 first half: 00000000 flipped
+check box 60x24 mirrored dc flags 40 first half: 00000000 flipped
+radio button: mirror image 80070490 9
+radio button 17x17 plain dc flags 00: 00000000 not flipped
+radio button 17x17 plain dc flags 40: 00000000 not flipped
+radio button 17x17 plain dc flags 20: 00000000 flipped
+radio button 17x17 plain dc flags 60: 00000000 not flipped
+radio button 17x17 mirrored dc flags 00: 00000000 flipped
+radio button 17x17 mirrored dc flags 40: 00000000 not flipped
+radio button 17x17 mirrored dc flags 20: 00000000 flipped
+radio button 17x17 mirrored dc flags 60: 00000000 not flipped
+radio button 17x17 mirrored dc flags 00 first half: 00000000 flipped
+radio button 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+radio button 60x24 plain dc flags 00: 00000000 not flipped
+radio button 60x24 plain dc flags 40: 00000000 not flipped
+radio button 60x24 plain dc flags 20: 00000000 not flipped
+radio button 60x24 plain dc flags 60: 00000000 not flipped
+radio button 60x24 mirrored dc flags 00: 00000000 flipped
+radio button 60x24 mirrored dc flags 40: 00000000 flipped
+radio button 60x24 mirrored dc flags 20: 00000000 flipped
+radio button 60x24 mirrored dc flags 60: 00000000 flipped
+radio button 60x24 mirrored dc flags 00 first half: 00000000 flipped
+radio button 60x24 mirrored dc flags 40 first half: 00000000 flipped
+spin right: mirror image 80070490 9
+spin right 17x17 plain dc flags 00: 00000000 not flipped
+spin right 17x17 plain dc flags 40: 00000000 not flipped
+spin right 17x17 plain dc flags 20: 00000000 flipped
+spin right 17x17 plain dc flags 60: 00000000 not flipped
+spin right 17x17 mirrored dc flags 00: 00000000 flipped
+spin right 17x17 mirrored dc flags 40: 00000000 not flipped
+spin right 17x17 mirrored dc flags 20: 00000000 flipped
+spin right 17x17 mirrored dc flags 60: 00000000 not flipped
+spin right 17x17 mirrored dc flags 00 first half: 00000000 flipped
+spin right 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+spin right 60x24 plain dc flags 00: 00000000 not flipped
+spin right 60x24 plain dc flags 40: 00000000 not flipped
+spin right 60x24 plain dc flags 20: 00000000 flipped
+spin right 60x24 plain dc flags 60: 00000000 not flipped
+spin right 60x24 mirrored dc flags 00: 00000000 flipped
+spin right 60x24 mirrored dc flags 40: 00000000 not flipped
+spin right 60x24 mirrored dc flags 20: 00000000 flipped
+spin right 60x24 mirrored dc flags 60: 00000000 not flipped
+spin right 60x24 mirrored dc flags 00 first half: 00000000 flipped
+spin right 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+spin left: mirror image 80070490 9
+spin left 17x17 plain dc flags 00: 00000000 not flipped
+spin left 17x17 plain dc flags 40: 00000000 not flipped
+spin left 17x17 plain dc flags 20: 00000000 flipped
+spin left 17x17 plain dc flags 60: 00000000 not flipped
+spin left 17x17 mirrored dc flags 00: 00000000 flipped
+spin left 17x17 mirrored dc flags 40: 00000000 not flipped
+spin left 17x17 mirrored dc flags 20: 00000000 flipped
+spin left 17x17 mirrored dc flags 60: 00000000 not flipped
+spin left 17x17 mirrored dc flags 00 first half: 00000000 flipped
+spin left 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+spin left 60x24 plain dc flags 00: 00000000 not flipped
+spin left 60x24 plain dc flags 40: 00000000 not flipped
+spin left 60x24 plain dc flags 20: 00000000 flipped
+spin left 60x24 plain dc flags 60: 00000000 not flipped
+spin left 60x24 mirrored dc flags 00: 00000000 flipped
+spin left 60x24 mirrored dc flags 40: 00000000 not flipped
+spin left 60x24 mirrored dc flags 20: 00000000 flipped
+spin left 60x24 mirrored dc flags 60: 00000000 not flipped
+spin left 60x24 mirrored dc flags 00 first half: 00000000 flipped
+spin left 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+menu check: mirror image 00000000 0
+menu check 17x17 plain dc flags 00: 00000000 not flipped
+menu check 17x17 plain dc flags 40: 00000000 not flipped
+menu check 17x17 plain dc flags 20: 00000000 not flipped
+menu check 17x17 plain dc flags 60: 00000000 not flipped
+menu check 17x17 mirrored dc flags 00: 00000000 not flipped
+menu check 17x17 mirrored dc flags 40: 00000000 not flipped
+menu check 17x17 mirrored dc flags 20: 00000000 not flipped
+menu check 17x17 mirrored dc flags 60: 00000000 not flipped
+menu check 17x17 mirrored dc flags 00 first half: 00000000 not flipped
+menu check 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+menu check 60x24 plain dc flags 00: 00000000 not flipped
+menu check 60x24 plain dc flags 40: 00000000 not flipped
+menu check 60x24 plain dc flags 20: 00000000 not flipped
+menu check 60x24 plain dc flags 60: 00000000 not flipped
+menu check 60x24 mirrored dc flags 00: 00000000 not flipped
+menu check 60x24 mirrored dc flags 40: 00000000 not flipped
+menu check 60x24 mirrored dc flags 20: 00000000 not flipped
+menu check 60x24 mirrored dc flags 60: 00000000 not flipped
+menu check 60x24 mirrored dc flags 00 first half: 00000000 not flipped
+menu check 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+menu more: mirror image 80070490 9
+menu more 17x17 plain dc flags 00: 00000000 not flipped
+menu more 17x17 plain dc flags 40: 00000000 not flipped
+menu more 17x17 plain dc flags 20: 00000000 flipped
+menu more 17x17 plain dc flags 60: 00000000 not flipped
+menu more 17x17 mirrored dc flags 00: 00000000 flipped
+menu more 17x17 mirrored dc flags 40: 00000000 not flipped
+menu more 17x17 mirrored dc flags 20: 00000000 flipped
+menu more 17x17 mirrored dc flags 60: 00000000 not flipped
+menu more 17x17 mirrored dc flags 00 first half: 00000000 flipped
+menu more 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+menu more 60x24 plain dc flags 00: 00000000 not flipped
+menu more 60x24 plain dc flags 40: 00000000 not flipped
+menu more 60x24 plain dc flags 20: 00000000 not flipped
+menu more 60x24 plain dc flags 60: 00000000 not flipped
+menu more 60x24 mirrored dc flags 00: 00000000 flipped
+menu more 60x24 mirrored dc flags 40: 00000000 flipped
+menu more 60x24 mirrored dc flags 20: 00000000 flipped
+menu more 60x24 mirrored dc flags 60: 00000000 flipped
+menu more 60x24 mirrored dc flags 00 first half: 00000000 flipped
+menu more 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+tree closed: mirror image 80070490 9
+tree closed 17x17 plain dc flags 00: 00000000 not flipped
+tree closed 17x17 plain dc flags 40: 00000000 not flipped
+tree closed 17x17 plain dc flags 20: 00000000 flipped
+tree closed 17x17 plain dc flags 60: 00000000 not flipped
+tree closed 17x17 mirrored dc flags 00: 00000000 flipped
+tree closed 17x17 mirrored dc flags 40: 00000000 not flipped
+tree closed 17x17 mirrored dc flags 20: 00000000 flipped
+tree closed 17x17 mirrored dc flags 60: 00000000 not flipped
+tree closed 17x17 mirrored dc flags 00 first half: 00000000 flipped
+tree closed 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+tree closed 60x24 plain dc flags 00: 00000000 not flipped
+tree closed 60x24 plain dc flags 40: 00000000 not flipped
+tree closed 60x24 plain dc flags 20: 00000000 flipped
+tree closed 60x24 plain dc flags 60: 00000000 not flipped
+tree closed 60x24 mirrored dc flags 00: 00000000 flipped
+tree closed 60x24 mirrored dc flags 40: 00000000 not flipped
+tree closed 60x24 mirrored dc flags 20: 00000000 flipped
+tree closed 60x24 mirrored dc flags 60: 00000000 not flipped
+tree closed 60x24 mirrored dc flags 00 first half: 00000000 flipped
+tree closed 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+tree open: mirror image 80070490 9
+tree open 17x17 plain dc flags 00: 00000000 not flipped
+tree open 17x17 plain dc flags 40: 00000000 not flipped
+tree open 17x17 plain dc flags 20: 00000000 both ways alike
+tree open 17x17 plain dc flags 60: 00000000 not flipped
+tree open 17x17 mirrored dc flags 00: 00000000 flipped
+tree open 17x17 mirrored dc flags 40: 00000000 both ways alike
+tree open 17x17 mirrored dc flags 20: 00000000 flipped
+tree open 17x17 mirrored dc flags 60: 00000000 both ways alike
+tree open 17x17 mirrored dc flags 00 first half: 00000000 flipped
+tree open 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+tree open 60x24 plain dc flags 00: 00000000 not flipped
+tree open 60x24 plain dc flags 40: 00000000 not flipped
+tree open 60x24 plain dc flags 20: 00000000 flipped
+tree open 60x24 plain dc flags 60: 00000000 not flipped
+tree open 60x24 mirrored dc flags 00: 00000000 flipped
+tree open 60x24 mirrored dc flags 40: 00000000 not flipped
+tree open 60x24 mirrored dc flags 20: 00000000 flipped
+tree open 60x24 mirrored dc flags 60: 00000000 not flipped
+tree open 60x24 mirrored dc flags 00 first half: 00000000 flipped
+tree open 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+split arrow: mirror image 80070490 9
+split arrow 17x17 plain dc flags 00: 00000000 not flipped
+split arrow 17x17 plain dc flags 40: 00000000 not flipped
+split arrow 17x17 plain dc flags 20: 00000000 flipped
+split arrow 17x17 plain dc flags 60: 00000000 not flipped
+split arrow 17x17 mirrored dc flags 00: 00000000 flipped
+split arrow 17x17 mirrored dc flags 40: 00000000 not flipped
+split arrow 17x17 mirrored dc flags 20: 00000000 flipped
+split arrow 17x17 mirrored dc flags 60: 00000000 not flipped
+split arrow 17x17 mirrored dc flags 00 first half: 00000000 flipped
+split arrow 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+split arrow 60x24 plain dc flags 00: 00000000 not flipped
+split arrow 60x24 plain dc flags 40: 00000000 not flipped
+split arrow 60x24 plain dc flags 20: 00000000 flipped
+split arrow 60x24 plain dc flags 60: 00000000 not flipped
+split arrow 60x24 mirrored dc flags 00: 00000000 flipped
+split arrow 60x24 mirrored dc flags 40: 00000000 not flipped
+split arrow 60x24 mirrored dc flags 20: 00000000 flipped
+split arrow 60x24 mirrored dc flags 60: 00000000 not flipped
+split arrow 60x24 mirrored dc flags 00 first half: 00000000 flipped
+split arrow 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+header: mirror image 80070490 9
+header 17x17 plain dc flags 00: 00000000 not flipped
+header 17x17 plain dc flags 40: 00000000 not flipped
+header 17x17 plain dc flags 20: 00000000 flipped
+header 17x17 plain dc flags 60: 00000000 not flipped
+header 17x17 mirrored dc flags 00: 00000000 flipped
+header 17x17 mirrored dc flags 40: 00000000 not flipped
+header 17x17 mirrored dc flags 20: 00000000 flipped
+header 17x17 mirrored dc flags 60: 00000000 not flipped
+header 17x17 mirrored dc flags 00 first half: 00000000 flipped
+header 17x17 mirrored dc flags 40 first half: 00000000 not flipped
+header 60x24 plain dc flags 00: 00000000 not flipped
+header 60x24 plain dc flags 40: 00000000 not flipped
+header 60x24 plain dc flags 20: 00000000 flipped
+header 60x24 plain dc flags 60: 00000000 not flipped
+header 60x24 mirrored dc flags 00: 00000000 flipped
+header 60x24 mirrored dc flags 40: 00000000 not flipped
+header 60x24 mirrored dc flags 20: 00000000 flipped
+header 60x24 mirrored dc flags 60: 00000000 not flipped
+header 60x24 mirrored dc flags 00 first half: 00000000 flipped
+header 60x24 mirrored dc flags 40 first half: 00000000 not flipped
+tab: mirror image 80070490 9
+tab 17x17 plain dc flags 00: 00000000 both ways alike
+tab 17x17 plain dc flags 40: 00000000 both ways alike
+tab 17x17 plain dc flags 20: 00000000 both ways alike
+tab 17x17 plain dc flags 60: 00000000 both ways alike
+tab 17x17 mirrored dc flags 00: 00000000 both ways alike
+tab 17x17 mirrored dc flags 40: 00000000 both ways alike
+tab 17x17 mirrored dc flags 20: 00000000 both ways alike
+tab 17x17 mirrored dc flags 60: 00000000 both ways alike
+tab 17x17 mirrored dc flags 00 first half: 00000000 both ways alike
+tab 17x17 mirrored dc flags 40 first half: 00000000 both ways alike
+tab 60x24 plain dc flags 00: 00000000 both ways alike
+tab 60x24 plain dc flags 40: 00000000 both ways alike
+tab 60x24 plain dc flags 20: 00000000 both ways alike
+tab 60x24 plain dc flags 60: 00000000 both ways alike
+tab 60x24 mirrored dc flags 00: 00000000 both ways alike
+tab 60x24 mirrored dc flags 40: 00000000 both ways alike
+tab 60x24 mirrored dc flags 20: 00000000 both ways alike
+tab 60x24 mirrored dc flags 60: 00000000 both ways alike
+tab 60x24 mirrored dc flags 00 first half: 00000000 both ways alike
+tab 60x24 mirrored dc flags 40 first half: 00000000 both ways alike
+progress: mirror image 80070490 9
+progress 17x17 plain dc flags 00: 00000000 both ways alike
+progress 17x17 plain dc flags 40: 00000000 both ways alike
+progress 17x17 plain dc flags 20: 00000000 both ways alike
+progress 17x17 plain dc flags 60: 00000000 both ways alike
+progress 17x17 mirrored dc flags 00: 00000000 both ways alike
+progress 17x17 mirrored dc flags 40: 00000000 both ways alike
+progress 17x17 mirrored dc flags 20: 00000000 both ways alike
+progress 17x17 mirrored dc flags 60: 00000000 both ways alike
+progress 17x17 mirrored dc flags 00 first half: 00000000 both ways alike
+progress 17x17 mirrored dc flags 40 first half: 00000000 both ways alike
+progress 60x24 plain dc flags 00: 00000000 both ways alike
+progress 60x24 plain dc flags 40: 00000000 both ways alike
+progress 60x24 plain dc flags 20: 00000000 both ways alike
+progress 60x24 plain dc flags 60: 00000000 both ways alike
+progress 60x24 mirrored dc flags 00: 00000000 both ways alike
+progress 60x24 mirrored dc flags 40: 00000000 both ways alike
+progress 60x24 mirrored dc flags 20: 00000000 both ways alike
+progress 60x24 mirrored dc flags 60: 00000000 both ways alike
+progress 60x24 mirrored dc flags 00 first half: 00000000 both ways alike
+progress 60x24 mirrored dc flags 40 first half: 00000000 both ways alike
+close: mirror image 80070490 9
+close 17x17 plain dc flags 00: 00000000 both ways alike
+close 17x17 plain dc flags 40: 00000000 both ways alike
+close 17x17 plain dc flags 20: 00000000 both ways alike
+close 17x17 plain dc flags 60: 00000000 both ways alike
+close 17x17 mirrored dc flags 00: 00000000 both ways alike
+close 17x17 mirrored dc flags 40: 00000000 both ways alike
+close 17x17 mirrored dc flags 20: 00000000 both ways alike
+close 17x17 mirrored dc flags 60: 00000000 both ways alike
+close 17x17 mirrored dc flags 00 first half: 00000000 both ways alike
+close 17x17 mirrored dc flags 40 first half: 00000000 both ways alike
+close 60x24 plain dc flags 00: 00000000 not flipped
+close 60x24 plain dc flags 40: 00000000 not flipped
+close 60x24 plain dc flags 20: 00000000 not flipped
+close 60x24 plain dc flags 60: 00000000 not flipped
+close 60x24 mirrored dc flags 00: 00000000 flipped
+close 60x24 mirrored dc flags 40: 00000000 flipped
+close 60x24 mirrored dc flags 20: 00000000 flipped
+close 60x24 mirrored dc flags 60: 00000000 flipped
+close 60x24 mirrored dc flags 00 first half: 00000000 flipped
+close 60x24 mirrored dc flags 40 first half: 00000000 flipped

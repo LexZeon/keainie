@@ -142,3 +142,14 @@
 "base.open.ok" = "打开";
 "base.ok" = "确定";
 "base.open.cancel" = "取消";
+
+/* B271：程序少了 dll、dll 坏了或没能启动时，Windows 那边弹的框。照 Windows 的语言取。
+   参数：程序、dll、错误号；missing 的 dll 可以有几个，用 base.registry.separator 隔开；runtime 是 dll、运行库的名字 */
+"base.load.missing.title" = "%@ - 系统错误";
+"base.load.missing" = "%1$@ 打不开：缺少 %2$@。";
+"base.load.runtime" = "%1$@ 属于 %2$@。请从微软官网下载，装进这个环境，再打开一次。";
+"base.load.reinstall" = "重装这个程序，也许能补上它。";
+"base.load.broken.title" = "%@ - 文件损坏";
+"base.load.broken" = "%1$@ 打不开：%2$@ 坏了，或者不是给这种处理器用的（%3$@）。";
+"base.load.start.title" = "%@ - 应用程序错误";
+"base.load.start" = "%1$@ 打不开：%2$@ 没能启动（%3$@）。";

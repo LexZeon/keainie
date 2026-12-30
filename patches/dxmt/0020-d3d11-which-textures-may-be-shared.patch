@@ -1,0 +1,30 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：哪些贴图能共享照真 Windows
+
+原来只查两种同步不能一起要。真 Windows 2025：NT 句柄要配一种同步，随时要改的不能共享；NT 句柄加键控互斥的还不能
+多重采样、立方、给 CPU 读、只读、带模板。题见 tools/nt-answers/shopen.cpp 的 which may be shared，不改时错 8 行。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
+index f5cb14b..aecbdac 100644
+--- a/src/d3d11/d3d11_resource_helper.cpp
++++ b/src/d3d11/d3d11_resource_helper.cpp
+@@ -335,8 +335,15 @@ CreateMTLTextureDescriptorInternal(
+     return E_FAIL;
+   }
+ 
+-  auto shared_flag = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+-  if ((MiscFlags & shared_flag) == shared_flag) // check mutually exclusive flags
++  // 哪些说明能共享，照真 Windows 2025（tools/nt-answers/shopen.cpp 的 which may be shared）：两种同步只能要一种，NT 句柄要配其中一种，
++  // 随时要改的不行；NT 句柄加键控互斥的还不能多重采样、立方、给 CPU 读、只读、带模板
++  bool shared = MiscFlags & D3D11_RESOURCE_MISC_SHARED, keyed = MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
++       by_nt_handle = MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
++  if ((shared && keyed) || (by_nt_handle && !shared && !keyed) ||
++      ((shared || keyed) && Usage == D3D11_USAGE_DYNAMIC) ||
++      (by_nt_handle && keyed &&
++       (SampleCount > 1 || (MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) || Usage == D3D11_USAGE_STAGING ||
++        Usage == D3D11_USAGE_IMMUTABLE || (metal_format.Flag & MTL_DXGI_FORMAT_STENCIL_PLANER))))
+     return E_INVALIDARG;
+ 
+   if (BindFlags & D3D11_BIND_DEPTH_STENCIL) {

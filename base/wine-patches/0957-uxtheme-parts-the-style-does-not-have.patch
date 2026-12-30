@@ -1,0 +1,88 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme：样式里没有的部件和状态照类的样子画
+
+依据 tools/nt-answers/theme/nopart.c（真 Windows Server 2025）：号码在 96 以内的，样式里没有这个部件就用整个类的，
+没有这个状态就用部件的，照画；97 起画、尺寸、内容、区域、文字都答 E_FAIL。
+以前（补丁 0951）样式里没有的部件一律不画，程序拿工具条 6 号之类的部件铺底就留着旧像素；97 以上的状态反倒照画。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -255,10 +255,11 @@ static HDC select_bitmap(HDC *dc, HBITMAP *selected, HBITMAP bitmap)
+     return *dc;
+ }
+ 
+-/* 部件在不在。整个类（0 号）总算在；真 Windows 画没有的部件答 E_FAIL、一点也不画（theme/api.c 的 part 99） */
+-static BOOL has_part(HTHEME theme, int part)
++/* 画得了的部件和状态的编号到 96 为止，再大的答 E_FAIL、一点也不画。96 以内样式没定义的照画，部件用整个类的样子，状态用
++ * 整个部件的（theme/nopart.c），老程序画的 Rebar 6 号就是这样 */
++static BOOL can_draw(int part, int state)
+ {
+-    return !part || MSSTYLES_FindPart(theme, part);
++    return part >= 0 && part <= 96 && state <= 96;
+ }
+ 
+ /***********************************************************************
+@@ -1273,7 +1274,7 @@ static HRESULT draw_part(HTHEME theme, HDC hdc, int part, int state, const RECT
+     else
+         hr = UXTHEME_DrawBorderBackground(theme, hdc, part, state, rect, opts);
+     if (SUCCEEDED(hr))
+-        hr = UXTHEME_DrawGlyph(theme, hdc, part, state, &rt, opts);
++        hr = UXTHEME_DrawGlyph(theme, hdc, part, state, &rt, opts, rect);
+     return hr;
+ }
+ 
+@@ -1404,7 +1405,7 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
+     if (!hTheme) return E_HANDLE;
+     if (!pRect) return E_POINTER;
+     if (!hdc) return E_HANDLE;
+-    if (!has_part(hTheme, iPartId)) return E_FAIL;
++    if (!can_draw(iPartId, iStateId)) return E_FAIL;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+     if (bgtype == BT_NONE) return S_OK;
+@@ -2183,6 +2184,8 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
+         return E_HANDLE;
+     if(!rect)
+         return E_POINTER;
++    if (!can_draw(iPartId, iStateId))
++        return E_FAIL;
+ 
+     if (wants & (DTT_GLOWSIZE | DTT_BORDERSIZE | DTT_BORDERCOLOR))
+         TRACE("glow and outline are not drawn\n"); /* 光晕是给玻璃标题栏上的字垫底的，我们没有玻璃 */
+@@ -2240,6 +2243,8 @@ HRESULT WINAPI GetThemeBackgroundContentRect(HTHEME hTheme, HDC hdc, int iPartId
+         return E_HANDLE;
+     if(!pBoundingRect || !pContentRect)
+         return E_POINTER;
++    if (!can_draw(iPartId, iStateId))
++        return E_FAIL;
+ 
+     /* try content margins property... */
+     hr = GetThemeMargins(hTheme, hdc, iPartId, iStateId, TMT_CONTENTMARGINS, NULL, &margin);
+@@ -2290,6 +2295,8 @@ HRESULT WINAPI GetThemeBackgroundExtent(HTHEME hTheme, HDC hdc, int iPartId,
+         return E_HANDLE;
+     if(!pContentRect || !pExtentRect)
+         return E_POINTER;
++    if (!can_draw(iPartId, iStateId))
++        return E_FAIL;
+ 
+     /* try content margins property... */
+     hr = GetThemeMargins(hTheme, hdc, iPartId, iStateId, TMT_CONTENTMARGINS, NULL, &margin);
+@@ -2429,6 +2436,8 @@ HRESULT WINAPI GetThemeBackgroundRegion(HTHEME hTheme, HDC hdc, int iPartId,
+         return E_HANDLE;
+     if(!pRect || !pRegion)
+         return E_POINTER;
++    if (!can_draw(iPartId, iStateId))
++        return E_FAIL;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+     if(bgtype == BT_IMAGEFILE) {
+@@ -2522,7 +2531,7 @@ HRESULT WINAPI GetThemePartSize(HTHEME hTheme, HDC hdc, int iPartId,
+         return E_POINTER;
+     if(eSize != TS_MIN && eSize != TS_TRUE && eSize != TS_DRAW)
+         return E_INVALIDARG;
+-    if(!has_part(hTheme, iPartId))
++    if (!can_draw(iPartId, iStateId))
+         return E_FAIL;
+ 
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);

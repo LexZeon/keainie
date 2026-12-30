@@ -1,0 +1,213 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: 程序的 dll 没装上时弹框说清楚，不再一声不吭
+
+以前少一个运行库，双击以后什么都看不到（B271）。现在和真 Windows 一样停在一个框上，关掉才退出：
+- 缺文件、文件坏了、没能启动各说各的，标题也分开；缺几个的一个框说全；
+- 弹不弹、说什么问底座（0x4b524d02，calls/loading.rs）：文字在语言文件里，设了 SEM_FAILCRITICALERRORS 的、
+  批处理和服务里的不弹；
+- 导入失败的错误码照实传出去，坏文件是 C000007B、C000012F，不再都说成找不到。
+没跟着做的：入口找不到时 Wine 放一个占位，程序还能跑，不照真 Windows 拦下来；
+LoadLibrary 碰到坏文件真 Windows 也弹框，这里只答错误码。
+
+依据微软 SetErrorMode、LoadLibraryW 的公开文档，和真 Windows 对 tools/nt-answers/dllerror.c、twenty/nodll.c 的答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -203,6 +203,11 @@
+ 
+ static WINE_MODREF *cached_modref;
+ static WINE_MODREF *last_failed_modref;
++/* B271：主程序为什么开不起来，弹框时说（dllerror.c）：头一个没装上的 dll 的错误码，
++ * 和没装上的 dll 的名字，一个挨一个，各以 0 结尾 */
++static NTSTATUS first_failure;
++static WCHAR failed_names[1024];
++static ULONG failed_names_len;
+ 
+ static LDR_DDAG_NODE *node_ntdll, *node_kernel32;
+ 
+@@ -1220,7 +1225,7 @@
+  * Import the dll specified by the given import descriptor.
+  * The loader_section must be locked while calling this function.
+  */
+-static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, LPCWSTR load_path, WINE_MODREF **pwm )
++static NTSTATUS import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, LPCWSTR load_path, WINE_MODREF **pwm )
+ {
+     HMODULE module = wm->ldr.DllBase;
+     BOOL system = wm->system || (wm->ldr.Flags & LDR_WINE_INTERNAL);
+@@ -1234,6 +1239,7 @@
+     WCHAR buffer[256];
+     const char *name = get_rva( module, descr->Name );
+     DWORD len = strlen(name);
++    ULONG named = failed_names_len;
+     PVOID protect_base;
+     SIZE_T protect_size = 0;
+     DWORD protect_old;
+@@ -1248,7 +1254,7 @@
+     {
+         WARN( "Skipping unused import %s\n", name );
+         *pwm = NULL;
+-        return TRUE;
++        return STATUS_SUCCESS;
+     }
+ 
+     status = build_import_name( wm, buffer, name, len );
+@@ -1262,7 +1268,15 @@
+         else
+             ERR("Loading library %s (which is needed by %s) failed (error %lx).\n",
+                 name, debugstr_w(wm->ldr.FullDllName.Buffer), status);
+-        return FALSE;
++        /* 它自己在、是它要的没装上的，里头已经记过，不再说它也缺（dllerror.c 的 missing behind another） */
++        if (!imports_fixup_done && named == failed_names_len && (!first_failure || first_failure == status) &&
++            len < ARRAY_SIZE(failed_names) - failed_names_len)
++        {
++            first_failure = status;
++            ascii_to_unicode( failed_names + failed_names_len, name, len + 1 );
++            failed_names_len += len + 1;
++        }
++        return status;
+     }
+ 
+     /* unprotect the import address table since it can be located in
+@@ -1344,7 +1358,7 @@
+     /* restore old protection of the import address table */
+     NtProtectVirtualMemory( NtCurrentProcess(), &protect_base, &protect_size, protect_old, &protect_old );
+     *pwm = wmImp;
+-    return TRUE;
++    return STATUS_SUCCESS;
+ }
+ 
+ 
+@@ -1570,7 +1584,7 @@
+     WINE_MODREF *imp;
+     int i, nb_imports;
+     DWORD size;
+-    NTSTATUS status;
++    NTSTATUS status, err;
+     ULONG_PTR cookie;
+ 
+     if (!(wm->ldr.Flags & LDR_DONT_RESOLVE_REFS)) return STATUS_SUCCESS;  /* already done */
+@@ -1597,8 +1611,10 @@
+     for (i = 0; i < nb_imports; i++)
+     {
+         dep_after = wm->ldr.DdagNode->Dependencies.Tail;
+-        if (!import_dll( wm, &imports[i], load_path, &imp ))
+-            status = STATUS_DLL_NOT_FOUND;
++        if ((err = import_dll( wm, &imports[i], load_path, &imp )))
++        {
++            if (!status) status = err;  /* 头一个说了算（dllerror.c） */
++        }
+         else if (imp && imp->ldr.DdagNode != node_ntdll && imp->ldr.DdagNode != node_kernel32)
+             add_module_dependency_after( wm->ldr.DdagNode, imp->ldr.DdagNode, dep_after );
+     }
+@@ -5248,7 +5264,53 @@
+     return !strcmp( sysname, "Darwin" );
+ }
+ #endif
++
++/* 问底座这个框弹不弹、说什么（calls/loading.rs）。答标题和正文，各以 0 结尾；不弹的答 NULL */
++static WCHAR *describe_load_failure( NTSTATUS status, const WCHAR *dlls, ULONG dlls_len )
++{
++    const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    const WCHAR *program = image->Buffer, *p;
++    const ULONG size = 8192 * sizeof(WCHAR);
++    struct { NTSTATUS status; WCHAR names[1]; } *query;
++    WCHAR *words;
++    ULONG len;
+ 
++    for (p = program; *p; p++) if (*p == '\\' || *p == '/') program = p + 1;
++    len = wcslen( program ) + 1;
++    if (!(words = RtlAllocateHeap( GetProcessHeap(), 0, size ))) return NULL;
++    query = (void *)words;
++    if (len + dlls_len < size / sizeof(WCHAR) / 2)
++    {
++        query->status = status;
++        memcpy( query->names, program, len * sizeof(WCHAR) );
++        memcpy( query->names + len, dlls, dlls_len * sizeof(WCHAR) );
++        if (!NtQuerySystemInformationEx( (SYSTEM_INFORMATION_CLASS)0x4b524d02, query,
++                                         offsetof( typeof(*query), names[len + dlls_len] ), words, size, NULL ))
++            return words;
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, words );
++    return NULL;
++}
++
++
++/* 真 Windows 由 csrss 画这个框，进程停在里面，关掉以后才带着错误码退出（twenty/nodll.c）。
++ * 这里由进程自己画：程序的代码还一行没跑，系统 dll 已经起好了。 */
++static void show_load_failure( const WCHAR *words )
++{
++    int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT );
++    UNICODE_STRING user32 = RTL_CONSTANT_STRING( L"user32.dll" );
++    ANSI_STRING name = RTL_CONSTANT_STRING( "MessageBoxW" );
++    HMODULE module;
++
++    if (LdrLoadDll( NULL, 0, &user32, &module )) return;
++    if (LdrGetProcedureAddress( module, &name, 0, (void **)&message_box )) return;
++    /* 别的线程要用装载器时不用等这个框 */
++    RtlLeaveCriticalSection( &loader_section );
++    message_box( 0, words + wcslen( words ) + 1, words,
++                 0x50010 /* MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST */ );
++}
++
++
+ /******************************************************************
+  *		loader_init
+  *
+@@ -5258,7 +5320,8 @@
+ void loader_init( CONTEXT *context, void **entry )
+ {
+     static int attach_done;
+-    NTSTATUS status;
++    NTSTATUS status, import_status = 0;
++    WCHAR *failure_words = NULL;
+     ULONG_PTR cookie, port = 0;
+     WINE_MODREF *wm;
+ 
+@@ -5350,7 +5413,10 @@
+         {
+             ERR( "Importing dlls for %s failed, status %lx\n",
+                  debugstr_w(NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer), status );
+-            NtTerminateProcess( GetCurrentProcess(), status );
++            if (!first_failure ||
++                !(failure_words = describe_load_failure( first_failure, failed_names, failed_names_len )))
++                NtTerminateProcess( GetCurrentProcess(), status );
++            import_status = status;  /* 系统 dll 起好了才弹得出框 */
+         }
+         imports_fixup_done = TRUE;
+     }
+@@ -5411,15 +5477,24 @@
+             ERR( "Initializing system dll for %s failed, status %lx\n",
+                  debugstr_w(NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer), status );
+             NtTerminateProcess( GetCurrentProcess(), status );
++        }
++        if (import_status)
++        {
++            show_load_failure( failure_words );
++            NtTerminateProcess( GetCurrentProcess(), import_status );
+         }
+ 
+         if ((status = walk_node_dependencies( wm->ldr.DdagNode, context, process_attach )))
+         {
++            const WCHAR *failed = last_failed_modref ? last_failed_modref->ldr.BaseDllName.Buffer : L"";
++
+             if (last_failed_modref)
+                 ERR( "%s failed to initialize, aborting\n",
+                      debugstr_w(last_failed_modref->ldr.BaseDllName.Buffer) + 1 );
+             ERR( "Initializing dlls for %s failed, status %lx\n",
+                  debugstr_w(NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer), status );
++            if ((failure_words = describe_load_failure( status, failed, wcslen( failed ) + 1 )))
++                show_load_failure( failure_words );
+             NtTerminateProcess( GetCurrentProcess(), status );
+         }
+         release_address_space();
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -745,6 +745,7 @@
+     switch ((ULONG)class)
+     {
+     case 0x4b524d01: /* ADR 0390：路径和 RM_UNIQUE_PROCESS 两边一样宽。 */
++    case 0x4b524d02: /* B271：错误码和字，两边一样宽 */
+     case SystemProcessorIdleCycleTimeInformation:
+         return NtQuerySystemInformationEx( class, query, query_len, ptr, len, retlen );
+ 

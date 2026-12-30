@@ -718,7 +718,12 @@ mod tests {
         assert_eq!(scene.missing.get(&(2, SWAP)), Some(&pid));
         assert_eq!(scene.missing.len(), 3);
         drop(held);
-        assert!(painters(folder)?.is_empty());
+        // 别的测试正好在开子进程时，那边换成新程序以前还带着这把锁
+        let start = Instant::now();
+        while !painters(folder)?.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10), "锁没放");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
 }

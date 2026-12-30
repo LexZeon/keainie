@@ -105,7 +105,7 @@ fn set_thread_length(class: u32) -> Result<u64, Status> {
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 从 `at` 读 `length` 个字节，拼成几个 8 字节的数
-    fn words<const N: usize>(&self, at: u64, length: u64) -> Result<[u64; N], Status> {
+    pub(super) fn words<const N: usize>(&self, at: u64, length: u64) -> Result<[u64; N], Status> {
         let mut bytes = vec![0u8; N * 8];
         let input = bytes.get_mut(..length as usize).ok_or(Status::INFO_LENGTH_MISMATCH)?;
         if !input.is_empty() && !self.memory.read(at, input) {
@@ -1064,6 +1064,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             107 => None,
             0x4b52_4d01 => Some(
                 self.restart_file_users(input, input_length)
+                    .and_then(|bytes| self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL))
+                    .err()
+                    .unwrap_or(Status::SUCCESS),
+            ),
+            loading::LOAD_FAILURE => Some(
+                self.load_failure(input, input_length)
                     .and_then(|bytes| self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL))
                     .err()
                     .unwrap_or(Status::SUCCESS),

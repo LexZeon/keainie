@@ -1,0 +1,172 @@
+建流输出 00000000 00000000 00000000
+点 写入 4 需要 4 溢出 0
+点 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+点 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+点 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 03000000 03000000
+点 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 15000000
+点 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+点 槽1  32  cdcdcdcd fcffffff 00000000 cdcdcdcd
+点 起点不是零 写入 3 需要 3 溢出 0
+点 起点不是零 槽0   0  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 起点不是零 槽0  32  00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000
+点 起点不是零 槽0  64  01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000 02000000
+点 起点不是零 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 起点不是零 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd
+点 起点不是零 槽1   0  cdcdcdcd cdcdcdcd ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd
+点 起点不是零 槽1  32  fdffffff 00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 续写两回 写入 6 需要 6 溢出 0
+点 续写两回 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+点 续写两回 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 00000000
+点 续写两回 槽0  64  00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 01000000
+点 续写两回 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 00000000 00000000 cdcdcdcd
+点 续写两回 槽0 128  cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 01000000 cdcdcdcd cdcdcdcd
+点 续写两回 槽0 160  cdcdcdcd 07000000
+点 续写两回 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd ffffffff 00000000
+点 续写两回 槽1  32  cdcdcdcd feffffff 00000000 cdcdcdcd ffffffff 00000000 cdcdcdcd feffffff
+点 续写两回 槽1  64  00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 0 装不下 写入 3 需要 6 溢出 1
+点 槽 0 装不下 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+点 槽 0 装不下 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+点 槽 0 装不下 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 0 装不下 槽0  96  cdcdcdcd
+点 槽 0 装不下 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+点 槽 0 装不下 槽1  32  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 0 装不下 槽1  64  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 1 装不下 写入 3 需要 12 溢出 1
+点 槽 1 装不下 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+点 槽 1 装不下 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+点 槽 1 装不下 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 1 装不下 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 1 装不下 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 1 装不下 槽0 160  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 槽 1 装不下 槽0 192  cdcdcdcd
+点 槽 1 装不下 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+点 槽 1 装不下 槽1  32  cdcdcdcd cdcdcdcd
+点 没绑槽 1 写入 0 需要 3 溢出 1
+点 没绑槽 1 槽0   0  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 没绑槽 1 槽0  32  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 没绑槽 1 槽0  64  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 没绑槽 1 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 三个实例 写入 6 需要 6 溢出 0
+点 三个实例 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+点 三个实例 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 00000000
+点 三个实例 槽0  64  64000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 65000000
+点 三个实例 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 00000000 c8000000 cdcdcdcd
+点 三个实例 槽0 128  cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 c9000000 cdcdcdcd cdcdcdcd
+点 三个实例 槽0 160  cdcdcdcd 07000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+点 三个实例 槽0 192  cdcdcdcd
+点 三个实例 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd ffffffff 01000000
+点 三个实例 槽1  32  cdcdcdcd feffffff 01000000 cdcdcdcd ffffffff 02000000 cdcdcdcd feffffff
+点 三个实例 槽1  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 写入 2 需要 2 溢出 0
+线 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+线 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+线 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 03000000 03000000
+线 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 15000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 槽0 160  cdcdcdcd cdcdcdcd
+线 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+线 槽1  32  cdcdcdcd fcffffff 00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 槽1  64  cdcdcdcd cdcdcdcd
+线 多一个点 写入 2 需要 2 溢出 0
+线 多一个点 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+线 多一个点 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+线 多一个点 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 03000000 03000000
+线 多一个点 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 15000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 多一个点 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 多一个点 槽0 160  cdcdcdcd cdcdcdcd
+线 多一个点 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+线 多一个点 槽1  32  cdcdcdcd fcffffff 00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+线 多一个点 槽1  64  cdcdcdcd cdcdcdcd
+三角 写入 2 需要 2 溢出 0
+三角 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 03000000 03000000
+三角 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 15000000 cdcdcdcd 04000000 04000000 cdcdcdcd
+三角 槽0 128  cdcdcdcd cdcdcdcd 1c000000 cdcdcdcd 05000000 05000000 cdcdcdcd cdcdcdcd
+三角 槽0 160  cdcdcdcd 23000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 槽0 192  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角 槽1  32  cdcdcdcd fcffffff 00000000 cdcdcdcd fbffffff 00000000 cdcdcdcd faffffff
+三角 槽1  64  00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 写入 1 需要 1 溢出 0
+三角 多两个点 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角 多两个点 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角 多两个点 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽0 160  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽0 192  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角 多两个点 槽1  32  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 多两个点 槽1  64  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 装得下一个半 写入 1 需要 2 溢出 1
+三角 装得下一个半 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角 装得下一个半 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角 装得下一个半 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd
+三角 装得下一个半 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 装得下一个半 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd
+三角 装得下一个半 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角 装得下一个半 槽1  32  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 装得下一个半 槽1  64  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 两个实例 写入 2 需要 2 溢出 0
+三角 两个实例 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角 两个实例 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角 两个实例 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 00000000 64000000
+三角 两个实例 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 65000000 cdcdcdcd
+三角 两个实例 槽0 128  cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000 66000000 cdcdcdcd cdcdcdcd
+三角 两个实例 槽0 160  cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 两个实例 槽0 192  cdcdcdcd
+三角 两个实例 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角 两个实例 槽1  32  cdcdcdcd ffffffff 01000000 cdcdcdcd feffffff 01000000 cdcdcdcd fdffffff
+三角 两个实例 槽1  64  01000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 两个实例都多一个点 写入 2 需要 2 溢出 0
+三角 两个实例都多一个点 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角 两个实例都多一个点 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角 两个实例都多一个点 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 00000000 64000000
+三角 两个实例都多一个点 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd 01000000 65000000 cdcdcdcd
+三角 两个实例都多一个点 槽0 128  cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000 66000000 cdcdcdcd cdcdcdcd
+三角 两个实例都多一个点 槽0 160  cdcdcdcd 0e000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角 两个实例都多一个点 槽0 192  cdcdcdcd
+三角 两个实例都多一个点 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角 两个实例都多一个点 槽1  32  cdcdcdcd ffffffff 01000000 cdcdcdcd feffffff 01000000 cdcdcdcd fdffffff
+三角 两个实例都多一个点 槽1  64  01000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角带 写入 3 需要 3 溢出 0
+三角带 槽0   0  cdcdcdcd 00000000 00000000 cdcdcdcd cdcdcdcd cdcdcdcd 00000000 cdcdcdcd
+三角带 槽0  32  01000000 01000000 cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 02000000
+三角带 槽0  64  02000000 cdcdcdcd cdcdcdcd cdcdcdcd 0e000000 cdcdcdcd 01000000 01000000
+三角带 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd 07000000 cdcdcdcd 03000000 03000000 cdcdcdcd
+三角带 槽0 128  cdcdcdcd cdcdcdcd 15000000 cdcdcdcd 02000000 02000000 cdcdcdcd cdcdcdcd
+三角带 槽0 160  cdcdcdcd 0e000000 cdcdcdcd 02000000 02000000 cdcdcdcd cdcdcdcd cdcdcdcd
+三角带 槽0 192  0e000000 cdcdcdcd 03000000 03000000 cdcdcdcd cdcdcdcd cdcdcdcd 15000000
+三角带 槽0 224  cdcdcdcd 04000000 04000000 cdcdcdcd cdcdcdcd cdcdcdcd 1c000000 cdcdcdcd
+三角带 槽0 256  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+三角带 槽1   0  ffffffff 00000000 cdcdcdcd feffffff 00000000 cdcdcdcd fdffffff 00000000
+三角带 槽1  32  cdcdcdcd feffffff 00000000 cdcdcdcd fcffffff 00000000 cdcdcdcd fdffffff
+三角带 槽1  64  00000000 cdcdcdcd fdffffff 00000000 cdcdcdcd fcffffff 00000000 cdcdcdcd
+三角带 槽1  96  fbffffff 00000000 cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 头一遍 槽0   0  cdcdcdcd 21000000 22000000 cdcdcdcd cdcdcdcd cdcdcdcd 03000000 cdcdcdcd
+接着写 头一遍 槽0  32  2c000000 2d000000 cdcdcdcd cdcdcdcd cdcdcdcd 03000000 cdcdcdcd 37000000
+接着写 头一遍 槽0  64  38000000 cdcdcdcd cdcdcdcd cdcdcdcd 03000000 cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 头一遍 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 头一遍 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 自动画 槽0   0  cdcdcdcd 21000000 22000000 cdcdcdcd cdcdcdcd cdcdcdcd 03000000 cdcdcdcd
+接着写 自动画 槽0  32  2c000000 2d000000 cdcdcdcd cdcdcdcd cdcdcdcd 03000000 cdcdcdcd cdcdcdcd
+接着写 自动画 槽0  64  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 自动画 槽0  96  cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd cdcdcdcd
+接着写 自动画 槽0 128  cdcdcdcd cdcdcdcd cdcdcdcd
+一块缓冲来回 第  0 列起 ff00ff01 ff05fe02 ff0afd03 ff0ffc04 ff14fb05 ff19fa06 ff1ef907 ff23f808
+一块缓冲来回 第  8 列起 ff28f709 ff2df60a ff32f50b ff37f40c ff3cf30d ff41f20e ff46f10f ff4bf010
+一块缓冲来回 第 16 列起 ff50ef11 ff55ee12 ff5aed13 ff5fec14 ff64eb15 ff69ea16 ff6ee917 ff73e818
+一块缓冲来回 第 24 列起 ff78e719 ff7de61a ff82e51b ff87e41c ff8ce31d ff91e21e ff96e11f ff9be020
+一块缓冲来回 第 32 列起 ffa0df21 ffa5de22 ffaadd23 ffafdc24 ffb4db25 ffb9da26 ffbed927 ffc3d828
+两块缓冲轮着 第  0 列起 ff00ff01 ff05fe02 ff0afd03 ff0ffc04 ff14fb05 ff19fa06 ff1ef907 ff23f808
+两块缓冲轮着 第  8 列起 ff28f709 ff2df60a ff32f50b ff37f40c ff3cf30d ff41f20e ff46f10f ff4bf010
+两块缓冲轮着 第 16 列起 ff50ef11 ff55ee12 ff5aed13 ff5fec14 ff64eb15 ff69ea16 ff6ee917 ff73e818
+两块缓冲轮着 第 24 列起 ff78e719 ff7de61a ff82e51b ff87e41c ff8ce31d ff91e21e ff96e11f ff9be020
+两块缓冲轮着 第 32 列起 ffa0df21 ffa5de22 ffaadd23 ffafdc24 ffb4db25 ffb9da26 ffbed927 ffc3d828
+没有画布时写 第  0 列起 ff00ff01 ff05fe02 ff0afd03 ff0ffc04 ff14fb05 ff19fa06 ff1ef907 ff23f808
+没有画布时写 第  8 列起 ff28f709 ff2df60a ff32f50b ff37f40c ff3cf30d ff41f20e ff46f10f ff4bf010
+没有画布时写 第 16 列起 ff50ef11 ff55ee12 ff5aed13 ff5fec14 ff64eb15 ff69ea16 ff6ee917 ff73e818
+没有画布时写 第 24 列起 ff78e719 ff7de61a ff82e51b ff87e41c ff8ce31d ff91e21e ff96e11f ff9be020
+没有画布时写 第 32 列起 ffa0df21 ffa5de22 ffaadd23 ffafdc24 ffb4db25 ffb9da26 ffbed927 ffc3d828

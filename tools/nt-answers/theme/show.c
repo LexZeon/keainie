@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+/* 把常用控件摆满一窗口，用 PrintWindow 存成 bmp，给人看样子；带 time 参数的只量快慢，不存图。
+   x86_64-w64-mingw32-gcc -O1 show.c -luxtheme -lcomctl32 -lgdi32 -luser32
+   参数：<存到哪> [v5]                    存图，v5 的不要第 6 版公共控件（照清单没写的程序）
+         <存到哪> dpi                     各样部件按 96、120、144、192 DPI 各画一行，看线和勾糊不糊
+         time [v5]                        摆一窗口控件、整窗重画、开五十个控件的对话框各多少毫秒（中位数） */
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <commctrl.h>
+#include <uxtheme.h>
+#include <stdio.h>
+static double now(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
+static int up(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; }
+static int dpi = 96; static HFONT font;
+static int s(int v) { return MulDiv(v, dpi, 96); }
+static void pump(void) { MSG m; while (PeekMessageW(&m, 0, 0, 0, 1)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+static HWND put(HWND w, const WCHAR *cls, const WCHAR *text, DWORD st, int x, int y, int cx, int cy) {
+    HWND c = CreateWindowExW(!lstrcmpiW(cls, L"Edit") || !lstrcmpiW(cls, L"ListBox") || !lstrcmpiW(cls, WC_LISTVIEWW) || !lstrcmpiW(cls, WC_TREEVIEWW) ? WS_EX_CLIENTEDGE : 0, cls, text, WS_CHILD | WS_VISIBLE | st, s(x), s(y), s(cx), s(cy), w, 0, 0, 0);
+    if (!c) printf("no %ls %lu\n", cls, GetLastError()); SendMessageW(c, WM_SETFONT, (WPARAM)font, 0); return c;
+}
+static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM l) { return DefWindowProcW(w, m, a, l); }
+static HWND make(void) {
+    HMENU bar = CreateMenu(), pop = CreatePopupMenu(); AppendMenuW(pop, 0, 1, L"Open"); AppendMenuW(bar, MF_POPUP, (UINT_PTR)pop, L"&File"); AppendMenuW(bar, 0, 2, L"&Edit"); AppendMenuW(bar, MF_GRAYED, 3, L"&Gray");
+    HWND w = CreateWindowExW(0, L"themeshow", L"Controls", WS_OVERLAPPEDWINDOW, 20, 20, s(660), s(560), 0, bar, 0, 0), c, d; int y = 40; TCITEMW ti = { TCIF_TEXT }; RECT r;
+    c = put(w, TOOLBARCLASSNAMEW, L"", TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NODIVIDER, 0, 0, 640, 30); SendMessageW(c, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    TBBUTTON b[] = { { I_IMAGENONE, 10, 4, BTNS_AUTOSIZE, { 0 }, 0, (INT_PTR)L"New" }, { I_IMAGENONE, 11, 4 | TBSTATE_CHECKED, BTNS_AUTOSIZE | BTNS_CHECK, { 0 }, 0, (INT_PTR)L"Checked" }, { 8, 0, 0, BTNS_SEP }, { I_IMAGENONE, 12, 0, BTNS_AUTOSIZE, { 0 }, 0, (INT_PTR)L"Disabled" }, { I_IMAGENONE, 13, 4 | TBSTATE_PRESSED, BTNS_AUTOSIZE, { 0 }, 0, (INT_PTR)L"Pressed" }, { I_IMAGENONE, 14, 4, BTNS_AUTOSIZE | BTNS_DROPDOWN, { 0 }, 0, (INT_PTR)L"Drop" } };
+    SendMessageW(c, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DRAWDDARROWS); SendMessageW(c, TB_ADDBUTTONSW, 6, (LPARAM)b); SendMessageW(c, TB_AUTOSIZE, 0, 0);
+    put(w, L"Button", L"Button", 0, 10, y, 80, 24); put(w, L"Button", L"Default", BS_DEFPUSHBUTTON, 95, y, 80, 24); EnableWindow(put(w, L"Button", L"Disabled", 0, 180, y, 80, 24), 0); c = put(w, L"Button", L"Pressed", 0, 265, y, 80, 24); SendMessageW(c, BM_SETSTATE, 1, 0);
+    put(w, L"Button", L"Split", 12 /* BS_SPLITBUTTON */, 350, y, 80, 24); put(w, L"Button", L"Command link", 14 /* BS_COMMANDLINK */, 440, y, 190, 44); y += 32;
+    for (int i = 0; i < 3; i++) { WCHAR t[32]; wsprintfW(t, L"Check %d", i); c = put(w, L"Button", t, BS_AUTO3STATE, 10 + i * 75, y, 70, 20); SendMessageW(c, BM_SETCHECK, i, 0); if (i < 2) { wsprintfW(t, L"Radio %d", i); c = put(w, L"Button", t, BS_AUTORADIOBUTTON, 235 + i * 75, y, 70, 20); SendMessageW(c, BM_SETCHECK, i, 0); } } y += 26;
+    put(w, L"Button", L"In group", BS_AUTOCHECKBOX, 22, y + 20, 100, 20); put(w, L"Static", L"Static text", 0, 22, y + 44, 100, 18); EnableWindow(put(w, L"Button", L"Gray radio", BS_AUTORADIOBUTTON, 22, y + 62, 100, 20), 0); put(w, L"Button", L"Group box", BS_GROUPBOX, 10, y, 200, 90);
+    put(w, L"Edit", L"Edit text", WS_BORDER, 220, y, 120, 22); EnableWindow(put(w, L"Edit", L"Disabled edit", 0, 220, y + 28, 120, 22), 0); put(w, L"Edit", L"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix", ES_MULTILINE | WS_VSCROLL | WS_HSCROLL, 350, y, 130, 90);
+    c = put(w, L"ComboBox", L"", CBS_DROPDOWNLIST, 220, y + 60, 120, 120); SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)L"Drop list"); SendMessageW(c, CB_SETCURSEL, 0, 0); c = put(w, L"ComboBox", L"", CBS_DROPDOWN, 490, y + 20, 140, 120); SetWindowTextW(c, L"Editable"); c = put(w, L"ComboBox", L"", CBS_DROPDOWN, 490, y + 50, 140, 120); EnableWindow(c, 0); y += 100;
+    c = put(w, WC_TABCONTROLW, L"", 0, 10, y, 200, 110); ti.pszText = L"First"; SendMessageW(c, TCM_INSERTITEMW, 0, (LPARAM)&ti); ti.pszText = L"Second"; SendMessageW(c, TCM_INSERTITEMW, 1, (LPARAM)&ti); d = put(c, L"Button", L"On a tab", BS_AUTOCHECKBOX, 12, 34, 90, 20); put(c, L"Static", L"Static on tab", 0, 12, 58, 90, 18); put(c, L"Button", L"Push", 0, 110, 40, 70, 24); (void)d; EnableThemeDialogTexture(c, ETDT_ENABLETAB);
+    c = put(w, WC_LISTVIEWW, L"", LVS_REPORT, 220, y, 200, 110); LVCOLUMNW lc = { LVCF_TEXT | LVCF_WIDTH, 0, s(90), L"Name" }; SendMessageW(c, LVM_INSERTCOLUMNW, 0, (LPARAM)&lc); lc.pszText = L"Size"; SendMessageW(c, LVM_INSERTCOLUMNW, 1, (LPARAM)&lc); for (int i = 0; i < 9; i++) { LVITEMW li = { LVIF_TEXT, i }; li.pszText = L"File"; SendMessageW(c, LVM_INSERTITEMW, 0, (LPARAM)&li); li.iSubItem = 1; li.pszText = L"12 KB"; SendMessageW(c, LVM_SETITEMTEXTW, i, (LPARAM)&li); } ListView_SetItemState(c, 1, LVIS_SELECTED, LVIS_SELECTED);
+    c = put(w, WC_TREEVIEWW, L"", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT, 430, y, 200, 110); TVINSERTSTRUCTW tv = { TVI_ROOT, TVI_LAST }; tv.item.mask = TVIF_TEXT; tv.item.pszText = L"Root"; HTREEITEM root = (HTREEITEM)SendMessageW(c, TVM_INSERTITEMW, 0, (LPARAM)&tv); tv.hParent = root; tv.item.pszText = L"Child"; SendMessageW(c, TVM_INSERTITEMW, 0, (LPARAM)&tv); tv.hParent = (HTREEITEM)SendMessageW(c, TVM_INSERTITEMW, 0, (LPARAM)&tv); SendMessageW(c, TVM_INSERTITEMW, 0, (LPARAM)&tv); SendMessageW(c, TVM_EXPAND, TVE_EXPAND, (LPARAM)root); y += 118;
+    c = put(w, PROGRESS_CLASSW, L"", 0, 10, y, 200, 16); SendMessageW(c, PBM_SETPOS, 60, 0); c = put(w, PROGRESS_CLASSW, L"", 0, 10, y + 20, 200, 16); SendMessageW(c, PBM_SETPOS, 60, 0); SendMessageW(c, WM_USER + 16 /* PBM_SETSTATE */, 2, 0);
+    c = put(w, TRACKBAR_CLASSW, L"", TBS_AUTOTICKS, 220, y, 200, 34); SendMessageW(c, TBM_SETRANGE, 1, MAKELONG(0, 10)); SendMessageW(c, TBM_SETPOS, 1, 4); put(w, UPDOWN_CLASSW, L"", 0, 430, y, 18, 26); put(w, UPDOWN_CLASSW, L"", UDS_HORZ, 455, y, 34, 20); put(w, L"ScrollBar", L"", SBS_HORZ, 500, y, 130, 17); c = put(w, L"ScrollBar", L"", SBS_HORZ, 500, y + 20, 130, 17); EnableWindow(c, 0); y += 42;
+    c = put(w, L"ListBox", L"", WS_VSCROLL, 10, y, 120, 60); for (int i = 0; i < 8; i++) SendMessageW(c, LB_ADDSTRING, 0, (LPARAM)L"Item"); SendMessageW(c, LB_SETCURSEL, 1, 0); put(w, DATETIMEPICK_CLASSW, L"", 0, 140, y, 160, 24); put(w, WC_IPADDRESSW, L"", 0, 140, y + 30, 160, 22); c = put(w, WC_LINK, L"A <a>link</a> here", 0, 310, y, 120, 20); put(w, HOTKEY_CLASSW, L"", 0, 310, y + 28, 120, 22);
+    c = put(w, REBARCLASSNAMEW, L"", CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | RBS_BANDBORDERS, 440, y, 190, 30); REBARBANDINFOW rb = { REBARBANDINFOW_V6_SIZE, RBBIM_TEXT | RBBIM_STYLE | RBBIM_SIZE | RBBIM_CHILDSIZE, 0 }; rb.lpText = L"Band"; rb.cx = s(80); rb.cyMinChild = s(20); SendMessageW(c, RB_INSERTBANDW, -1, (LPARAM)&rb); SendMessageW(c, RB_INSERTBANDW, -1, (LPARAM)&rb);
+    c = put(w, STATUSCLASSNAMEW, L"Status", SBARS_SIZEGRIP, 0, 0, 0, 0); int parts[] = { s(200), s(400), -1 }; SendMessageW(c, SB_SETPARTS, 3, (LPARAM)parts); SendMessageW(c, SB_SETTEXTW, 1, (LPARAM)L"Second"); GetClientRect(w, &r); return w;
+}
+static void lines(HDC dc) {
+    static const struct { const WCHAR *c; int p, s, x, y; } k[] = { { L"BUTTON", 1, 1, 60, 24 }, { L"BUTTON", 1, 5, 60, 24 }, { L"BUTTON", 3, 5, 0, 0 }, { L"BUTTON", 3, 9, 0, 0 }, { L"BUTTON", 2, 5, 0, 0 }, { L"BUTTON", 4, 1, 50, 30 }, { L"EDIT", 6, 1, 50, 22 }, { L"COMBOBOX", 5, 1, 50, 22 }, { L"COMBOBOX", 6, 1, 17, 22 }, { L"SCROLLBAR", 1, 1, 17, 17 }, { L"SCROLLBAR", 1, 9, 17, 17 }, { L"SPIN", 1, 1, 17, 11 }, { L"TAB", 1, 3, 40, 20 }, { L"TREEVIEW", 2, 1, 0, 0 }, { L"TREEVIEW", 2, 2, 0, 0 }, { L"HEADER", 4, 1, 0, 0 }, { L"TRACKBAR", 3, 1, 0, 0 }, { L"PROGRESS", 11, 1, 50, 14 }, { L"MENU", 11, 1, 0, 0 }, { L"WINDOW", 18, 1, 40, 20 } };
+    static const int d[] = { 96, 120, 144, 192 }; HTHEME (WINAPI *of)(HWND, LPCWSTR, UINT) = (void *)GetProcAddress(GetModuleHandleA("uxtheme.dll"), "OpenThemeDataForDpi"); int y = 6;
+    for (int j = 0; j < 4; j++) { int x = 6; dpi = d[j]; for (int i = 0; i < sizeof k / sizeof *k; i++) { HTHEME h = of(0, k[i].c, dpi); SIZE z = { s(k[i].x), s(k[i].y) }; if (!z.cx) GetThemePartSize(h, dc, k[i].p, k[i].s, 0, TS_DRAW, &z); RECT r = { x, y, x + z.cx, y + z.cy }; DrawThemeBackground(h, dc, k[i].p, k[i].s, &r, 0); x += z.cx + 6; CloseThemeData(h); } y += s(30) + 6; } }
+static void save(HWND w, const char *to) {
+    RECT r; if (w) GetWindowRect(w, &r); else SetRect(&r, 0, 0, 1400, 210); int cx = r.right - r.left, cy = r.bottom - r.top; HDC sc = GetDC(0), dc = CreateCompatibleDC(sc); BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), cx, cy, 1, 32, 0, cx * cy * 4 } }; void *bits; HBITMAP bm = CreateDIBSection(dc, &bi, 0, &bits, 0, 0); SelectObject(dc, bm);
+    if (w) printf("PrintWindow %d\n", PrintWindow(w, dc, 2)); else { FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE)); lines(dc); } GdiFlush(); for (int i = 0; i < cx * cy; i++) ((DWORD *)bits)[i] |= 0xff000000; BITMAPFILEHEADER bf = { 0x4d42, sizeof bf + sizeof(BITMAPINFOHEADER) + cx * cy * 4, 0, 0, sizeof bf + sizeof(BITMAPINFOHEADER) };
+    FILE *f = fopen(to, "wb"); if (!f) { printf("cannot write\n"); return; } fwrite(&bf, sizeof bf, 1, f); fwrite(&bi, sizeof(BITMAPINFOHEADER), 1, f); fwrite(bits, 4, cx * cy, f); fclose(f); DeleteDC(dc); DeleteObject(bm); ReleaseDC(0, sc);
+}
+static INT_PTR CALLBACK dlg(HWND w, UINT m, WPARAM a, LPARAM l) { if (m == WM_INITDIALOG) { for (int i = 0; i < 50; i++) { static const WCHAR *k[] = { L"Button", L"Button", L"Edit", L"Static", L"ComboBox" }; put(w, k[i % 5], L"text", i % 5 == 1 ? BS_AUTOCHECKBOX : i % 5 == 4 ? CBS_DROPDOWNLIST : 0, 10 + i % 5 * 90, 10 + i / 5 * 28, 80, 22); } return 1; } return 0; }
+int main(int n, char **v) {
+    int old = n > 2 && !strcmp(v[2], "v5"); SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); dpi = GetDpiForSystem(); ULONG_PTR ck; double start = now();
+    if (!old) { char p[MAX_PATH], f[MAX_PATH]; GetTempPathA(MAX_PATH, p); snprintf(f, MAX_PATH, "%sshow.manifest", p); FILE *o = fopen(f, "w"); fprintf(o, "<?xml version='1.0' encoding='UTF-8' standalone='yes'?><assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'><dependency><dependentAssembly><assemblyIdentity type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'/></dependentAssembly></dependency></assembly>"); fclose(o); ACTCTXA ac = { sizeof ac }; ac.lpSource = f; ActivateActCtx(CreateActCtxA(&ac), &ck); DeleteFileA(f); }
+    INITCOMMONCONTROLSEX ic = { sizeof ic, 0xffff }; ((BOOL (WINAPI *)(void *))GetProcAddress(LoadLibraryA("comctl32.dll"), "InitCommonControlsEx"))(&ic);
+    LOGFONTW lf = { -MulDiv(9, dpi, 72) }; lstrcpyW(lf.lfFaceName, L"Segoe UI"); lf.lfCharSet = 1; font = CreateFontIndirectW(&lf); WNDCLASSW wc = { 0 }; wc.lpfnWndProc = proc; wc.lpszClassName = L"themeshow"; wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hCursor = LoadCursorW(0, (WCHAR *)IDC_ARROW); RegisterClassW(&wc);
+    if (n > 2 && !strcmp(v[2], "dpi")) { save(0, v[1]); return 0; }
+    printf("dpi %d active %d\n", dpi, IsThemeActive()); double made = now(); HWND w = make(); ShowWindow(w, SW_SHOWNOACTIVATE); UpdateWindow(w); for (int i = 0; i < 10; i++) { pump(); if (strcmp(v[1], "time")) Sleep(20); }
+    if (n < 2) return 1; if (strcmp(v[1], "time")) { save(w, v[1]); return 0; }
+    double t[60], first = now(); for (int i = 0; i < 60; i++) { double a = now(); RedrawWindow(w, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW); GdiFlush(); t[i] = now() - a; } qsort(t, 60, sizeof *t, up); double redraw = t[30];
+    struct { DLGTEMPLATE d; WORD z[3]; } dt = { { WS_POPUP | WS_CAPTION | WS_VISIBLE, 0, 0, 0, 0, 300, 220 }, { 0 } }; double q[20]; for (int i = 0; i < 20; i++) { double a = now(); HWND d = CreateDialogIndirectParamW(0, &dt.d, 0, dlg, 0); pump(); RedrawWindow(d, 0, 0, RDW_UPDATENOW | RDW_ALLCHILDREN); GdiFlush(); q[i] = now() - a; DestroyWindow(d); pump(); } qsort(q, 20, sizeof *q, up);
+    HWND btn = put(w, L"Button", L"Button", 0, 10, 40, 80, 24); double h[200]; for (int i = 0; i < 200; i++) { double a = now(); RedrawWindow(btn, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW); GdiFlush(); h[i] = now() - a; } qsort(h, 200, sizeof *h, up);
+    printf("window first shown %.1f ms, prepare %.1f ms, whole redraw %.2f ms, dialog with 50 controls %.2f ms, one button %.3f ms\n", first - made, made - start, redraw, q[10], h[100]); return 0;
+}

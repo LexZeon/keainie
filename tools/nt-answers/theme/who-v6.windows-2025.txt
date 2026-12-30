@@ -1,0 +1,119 @@
+uxtheme loaded 1 active 1 app 0
+parent paints
+  push                 theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  default              theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  push off             theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE CTLCOLORBTN ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1 ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  check                theme 1 client 200x100 of 200x100 corner print left print print print print inside print print; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CUSTOMDRAW3 CUSTOMDRAW1
+  radio                theme 1 client 200x100 of 200x100 corner print left print print print print inside print print; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CUSTOMDRAW3 CUSTOMDRAW1
+  push-like check      theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  group                theme 1 client 200x100 of 200x100 corner untouched left own untouched untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  owner draw           theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORBTN DRAWITEM
+  split                theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  command link         theme 1 client 200x100 of 200x100 corner print left print print print print inside print print; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  flat                 theme 1 client 200x100 of 200x100 corner print left print own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  static               theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  static center        theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  static simple        theme 1 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  static frame         theme 1 client 200x100 of 200x100 corner shadow left shadow window untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  static gray          theme 1 client 200x100 of 200x100 corner shadow left shadow shadow shadow shadow inside shadow shadow; parent: ERASE CTLCOLORSTATIC
+  static sunken        theme 1 client 198x98 of 200x100 corner shadow left shadow face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  edit edge            theme 1 client 196x96 of 200x100 corner own left own own window window inside window window; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT CTLCOLOREDIT
+  edit border          theme 1 client 200x100 of 200x100 corner frame left frame window window window inside window window; parent: ERASE CTLCOLOREDIT
+  edit bare            theme 1 client 200x100 of 200x100 corner window left window window window window inside window window; parent: ERASE CTLCOLOREDIT
+  edit off             theme 1 client 196x96 of 200x100 corner own left own own face face inside face face; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT ERASE CTLCOLORSTATIC ERASE PRINTCLIENT CTLCOLORSTATIC
+  edit read only       theme 1 client 196x96 of 200x100 corner own left own own face face inside face face; parent: ERASE CTLCOLORSTATIC ERASE PRINTCLIENT CTLCOLORSTATIC
+  edit scroll          theme 0 client 179x79 of 200x100 corner own left own own window window inside face window; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT CTLCOLOREDIT
+  list box             theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE CTLCOLORLISTBOX
+  list box border      theme 1 client 198x96 of 200x98 corner own left own window window window inside window window; parent: ERASE CTLCOLORLISTBOX
+  combo list           theme 1 client 200x24 of 200x24 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLOREDIT
+  combo edit           theme 1 client 200x24 of 200x24 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT CTLCOLOREDIT
+  combo simple         theme 1 client 200x100 of 200x100 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT CTLCOLOREDIT CTLCOLORLISTBOX CTLCOLOREDIT
+  combo off            theme 1 client 200x24 of 200x24 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORSTATIC
+  scroll bar           theme 1 client 200x100 of 200x100 corner window left window face face face inside face face; parent: ERASE CTLCOLORSCROLLBAR
+  scroll off           theme 1 client 200x100 of 200x100 corner window left window face face face inside face face; parent: ERASE CTLCOLORSCROLLBAR
+  size box             theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+  size grip            theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+  list view            theme 0 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE CUSTOMDRAW1
+  list view border     theme 1 client 198x98 of 200x100 corner frame left frame window window window inside window window; parent: CUSTOMDRAW1 ERASE CUSTOMDRAW1
+  tree view            theme 0 client 196x96 of 200x100 corner own left own window window window inside window window; parent: CUSTOMDRAW1 ERASE CUSTOMDRAW1
+  header               theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CUSTOMDRAW1
+  tab                  theme 0 client 200x100 of 200x100 corner print left own own own own inside own own; parent: ERASE PRINTCLIENT
+  tab buttons          theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: nothing
+  toolbar              theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar divider      theme 0 client 200x98 of 200x100 corner untouched left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar flat         theme 0 client 200x100 of 200x100 corner erase left erase erase erase erase inside erase erase; parent: ERASE CUSTOMDRAW1
+  toolbar list         theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar custom erase theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW3 CUSTOMDRAW1
+  rebar                theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: nothing
+  status               theme 1 client 200x100 of 200x100 corner own left face face face face inside face face; parent: ERASE
+  progress             theme 0 client 200x100 of 200x100 corner own left own own own own inside own own; parent: ERASE
+  progress smooth      theme 0 client 200x100 of 200x100 corner own left own own own own inside own own; parent: ERASE
+  track                theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC CUSTOMDRAW1
+  up down              theme 1 client 17x100 of 17x100 corner face left face own own own inside own own; parent: ERASE
+  date                 theme 1 client 200x100 of 200x100 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT
+  month                theme 1 client 200x100 of 200x100 corner window left window window window window inside window window; parent: ERASE
+  ip                   theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE
+  link                 theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CTLCOLORSTATIC ERASE CTLCOLORSTATIC
+  hot key              theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE
+  pager                theme 0 client 200x100 of 200x100 corner erase left erase erase erase erase inside erase erase; parent: ERASE
+  combo ex             theme 1 client 200x21 of 200x21 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT ERASE PRINTCLIENT
+  animate              theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+parent leaves it to DefWindowProc
+  push                 theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  default              theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  push off             theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE CTLCOLORBTN ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1 ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  check                theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CUSTOMDRAW3 CUSTOMDRAW1
+  radio                theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CUSTOMDRAW3 CUSTOMDRAW1
+  push-like check      theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  group                theme 1 client 200x100 of 200x100 corner untouched left own untouched untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  owner draw           theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORBTN DRAWITEM
+  split                theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  command link         theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  flat                 theme 1 client 200x100 of 200x100 corner face left face own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORBTN CUSTOMDRAW3 CUSTOMDRAW1
+  static               theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  static center        theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  static simple        theme 1 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  static frame         theme 1 client 200x100 of 200x100 corner shadow left shadow window untouched untouched inside untouched untouched; parent: ERASE CTLCOLORSTATIC
+  static gray          theme 1 client 200x100 of 200x100 corner shadow left shadow shadow shadow shadow inside shadow shadow; parent: ERASE CTLCOLORSTATIC
+  static sunken        theme 1 client 198x98 of 200x100 corner shadow left shadow face face face inside face face; parent: ERASE CTLCOLORSTATIC
+  edit edge            theme 1 client 196x96 of 200x100 corner own left own own window window inside window window; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT CTLCOLORSTATIC CTLCOLOREDIT
+  edit border          theme 1 client 200x100 of 200x100 corner frame left frame window window window inside window window; parent: ERASE CTLCOLOREDIT
+  edit bare            theme 1 client 200x100 of 200x100 corner window left window window window window inside window window; parent: ERASE CTLCOLOREDIT
+  edit off             theme 1 client 196x96 of 200x100 corner own left own own face face inside face face; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT CTLCOLORSTATIC ERASE CTLCOLORSTATIC ERASE PRINTCLIENT CTLCOLORSTATIC
+  edit read only       theme 1 client 196x96 of 200x100 corner own left own own face face inside face face; parent: ERASE CTLCOLORSTATIC ERASE PRINTCLIENT CTLCOLORSTATIC
+  edit scroll          theme 0 client 179x79 of 200x100 corner own left own own window window inside face window; parent: ERASE CTLCOLOREDIT ERASE PRINTCLIENT CTLCOLORSTATIC CTLCOLOREDIT
+  list box             theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE CTLCOLORLISTBOX
+  list box border      theme 1 client 198x96 of 200x98 corner own left own window window window inside window window; parent: ERASE CTLCOLORLISTBOX
+  combo list           theme 1 client 200x24 of 200x24 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CTLCOLOREDIT
+  combo edit           theme 1 client 200x24 of 200x24 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CTLCOLOREDIT
+  combo simple         theme 1 client 200x100 of 200x100 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT CTLCOLORSTATIC CTLCOLOREDIT CTLCOLORLISTBOX CTLCOLOREDIT
+  combo off            theme 1 client 200x24 of 200x24 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORSTATIC
+  scroll bar           theme 1 client 200x100 of 200x100 corner window left window face face face inside face face; parent: ERASE CTLCOLORSCROLLBAR
+  scroll off           theme 1 client 200x100 of 200x100 corner window left window face face face inside face face; parent: ERASE CTLCOLORSCROLLBAR
+  size box             theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+  size grip            theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+  list view            theme 0 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE CUSTOMDRAW1
+  list view border     theme 1 client 198x98 of 200x100 corner frame left frame window window window inside window window; parent: CUSTOMDRAW1 ERASE CUSTOMDRAW1
+  tree view            theme 0 client 196x96 of 200x100 corner own left own window window window inside window window; parent: CUSTOMDRAW1 ERASE CUSTOMDRAW1
+  header               theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CUSTOMDRAW1
+  tab                  theme 0 client 200x100 of 200x100 corner face left own own own own inside own own; parent: ERASE PRINTCLIENT
+  tab buttons          theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: nothing
+  toolbar              theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar divider      theme 0 client 200x98 of 200x100 corner untouched left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar flat         theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CUSTOMDRAW1
+  toolbar list         theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW1
+  toolbar custom erase theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CUSTOMDRAW3 CUSTOMDRAW1
+  rebar                theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: nothing
+  status               theme 1 client 200x100 of 200x100 corner own left face face face face inside face face; parent: ERASE
+  progress             theme 0 client 200x100 of 200x100 corner own left own own own own inside own own; parent: ERASE
+  progress smooth      theme 0 client 200x100 of 200x100 corner own left own own own own inside own own; parent: ERASE
+  track                theme 1 client 200x100 of 200x100 corner face left face face face face inside face face; parent: ERASE CTLCOLORSTATIC CUSTOMDRAW1
+  up down              theme 1 client 17x100 of 17x100 corner face left face own own own inside own own; parent: ERASE
+  date                 theme 1 client 200x100 of 200x100 corner own left own window window window inside window window; parent: ERASE PRINTCLIENT CTLCOLORSTATIC
+  month                theme 1 client 200x100 of 200x100 corner window left window window window window inside window window; parent: ERASE
+  ip                   theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE
+  link                 theme 0 client 200x100 of 200x100 corner face left face face face face inside face face; parent: CTLCOLORSTATIC ERASE CTLCOLORSTATIC
+  hot key              theme 1 client 196x96 of 200x100 corner own left own window window window inside window window; parent: ERASE
+  pager                theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE
+  combo ex             theme 1 client 200x21 of 200x21 corner own left own own own own inside own own; parent: ERASE PRINTCLIENT CTLCOLORSTATIC ERASE PRINTCLIENT CTLCOLORSTATIC
+  animate              theme 0 client 200x100 of 200x100 corner untouched left untouched untouched untouched untouched inside untouched untouched; parent: ERASE

@@ -419,10 +419,9 @@ fn standard_handles(
         }
         // stdgui、stdinherit 的「看不见的控制台」：三端能问模式、能继承。
         // 和 conopen 的 no_window 共用控制台，不读写 Mac 的终端、管道或日志。
-        let hidden = console == console::Start::Hidden;
-        let file = if hidden || crate::conpty::attached() {
+        let file = if console == console::Start::Hidden || crate::conpty::attached() {
             let end = if fd == 0 { console::End::Input } else { console::End::Output };
-            Some(crate::conpty::standard(end, hidden).map_err(Error::Status)?)
+            Some(crate::conpty::standard(end).map_err(Error::Status)?)
         } else {
             // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
             let fd = unsafe { BorrowedFd::borrow_raw(fd) };
@@ -632,6 +631,8 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 /// - `C:\windows\Fonts` 里摆好指着 Mac 字体文件的链接（[`crate::fonts::place_links`]）。安装程序能往里放字体；
 ///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
+/// - `C:\windows\resources\themes\Aero\Aero.msstyles` 只读地挂 Wine 的 light 样式：程序照 `GetCurrentThemeName` 答的路径去找
+///   （tools/nt-answers/theme/api.c 的 `theme file there`），登记项在 [`base_nt::system_keys`]。
 /// - 运行时带着 Mono、Gecko 的，挂在借来的 dll 找它们的地方（[`crate::bundled`]），答有哪几样；
 ///   有 Mono 的，`C:\windows\Microsoft.NET` 下面两个系统文件夹也摆上（真的文件夹，[`crate::dotnet`]）。
 fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<Bundled, Error> {
@@ -648,6 +649,11 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
     crate::calls::stage::stamp("挂附件");
+    let style = system.join("light.msstyles");
+    if style.is_file() {
+        let _ = std::fs::create_dir_all(c.join(r"windows/resources/themes/Aero"));
+        drives.mount_read_only(b'C', r"windows\resources\themes\Aero\Aero.msstyles", style);
+    }
     crate::nls::keep_language_in(base.join("language.stamp"));
     // 运行时的数据文件夹在 dll 文件夹往上三层（和 NLS 表一样，[`crate::nls::folder_next_to`]）
     let mut bundled = Bundled::default();
@@ -1044,6 +1050,24 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         && !crate::conpty::attached()
         // 安全：isatty 不改变描述符。
         && unsafe { libc::isatty(1) } != 1;
+    // 不另开窗口、也没接着谁的：看不见的控制台先放一张条子，用到才建
+    let quiet = if allocate {
+        None
+    } else {
+        crate::conpty::quiet::promise(console, || {
+            let (calls, memory) = (Arc::downgrade(&calls), Arc::downgrade(&calls));
+            crate::conpty::quiet::Seed {
+                start: start.startup.clone(),
+                pages: Box::new(move || calls.upgrade()?.oem_pages()),
+                above: first.then(base_nt::process::parent_id),
+                abandon: Arc::new(move || {
+                    if let Some(calls) = memory.upgrade() {
+                        calls.space.abandon();
+                    }
+                }),
+            }
+        })
+    };
     if allocate {
         for h in [&mut start.input, &mut start.output, &mut start.error] {
             if first || *h as u64 == base_nt::console::ITS_CONSOLE {
@@ -1082,7 +1106,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     });
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
-    calls.start_console(console, allocate).map_err(Error::Status)?;
+    calls.start_console(console, allocate, quiet).map_err(Error::Status)?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
     match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {

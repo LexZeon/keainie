@@ -138,3 +138,13 @@
 "base.open.ok" = "打開";
 "base.ok" = "確定";
 "base.open.cancel" = "取消";
+
+/* B271 */
+"base.load.missing.title" = "%@ - 系統錯誤";
+"base.load.missing" = "無法打開 %1$@：缺少 %2$@。";
+"base.load.runtime" = "%1$@ 屬於 %2$@。請從微軟官網下載，安裝到此環境，然後再打開一次。";
+"base.load.reinstall" = "重新安裝這個程式也許能補回它。";
+"base.load.broken.title" = "%@ - 檔案損毀";
+"base.load.broken" = "無法打開 %1$@：%2$@ 已損壞，或不適用於這種處理器（%3$@）。";
+"base.load.start.title" = "%@ - 應用程式錯誤";
+"base.load.start" = "無法打開 %1$@：%2$@ 未能啟動（%3$@）。";

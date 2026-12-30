@@ -1,0 +1,43 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme：两倍屏上画过的小图也留得住
+
+画过的小图最多留 1 MB（补丁 0951）。两倍屏上每张大四倍，一窗口控件的图放不下，画一圈回来个个刚被挤掉、全得重拼：
+两倍屏整窗重画比不留的时候还慢（4.6 毫秒变 5.2）。限额跟着主题的 DPI 放，两倍屏 4 MB，重画 4.2 毫秒；
+一倍屏还是 1 MB。theme/again.c 在两种 DPI 下来回画，留错一样东西就看得出来。
+License: LGPL-2.1-or-later
+
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -210,7 +210,13 @@ static struct baked baked[96];
+ static DWORD baked_clock;
+ static int baked_pixels;
+ #define BAKED_ONE (128 * 256)     /* 再大的一回回画，留着占内存 */
+-#define BAKED_ALL (512 * 512)     /* 总共 1 MB */
++/* 总共 1 MB，两倍屏上的图大四倍，跟着放到 4 MB：放不下一窗口的话，轮一圈个个都刚被挤掉，等于没留 */
++static int baked_all(HTHEME theme)
++{
++    int dpi = MSSTYLES_GetThemeDPI(theme);
++
++    return MulDiv(512 * 512, dpi * dpi, 96 * 96);
++}
+ 
+ static void forget_baked(struct baked *b)
+ {
+@@ -1284,7 +1290,7 @@ static void bake(struct baked *b, int bgtype)
+     BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), b->cx, -b->cy, 1, 32}};
+     const DTBGOPTS opts = {sizeof(opts)};
+     RECT rect = {0, 0, b->cx, b->cy}, src;
+-    int i, oldest, count = b->cx * b->cy;
++    int i, oldest, count = b->cx * b->cy, most = baked_all(b->theme);
+     BOOL alpha = FALSE, key = FALSE;
+     HBITMAP image;
+     DWORD *bits;
+@@ -1312,7 +1318,7 @@ static void bake(struct baked *b, int bgtype)
+                 return;
+         }
+     }
+-    while (baked_pixels + count > BAKED_ALL)
++    while (baked_pixels + count > most)
+     {
+         for (i = 0, oldest = -1; i < ARRAY_SIZE(baked); i++)
+             if (baked[i].bitmap && (oldest < 0 || (int)(baked[i].used - baked[oldest].used) < 0)) oldest = i;

@@ -36,6 +36,13 @@ pub enum SharedKind {
     Directory = 8,
     /// 程序建的符号链接：目标写在 [`Shelf::write_note`] 里
     Link = 9,
+    /// 共用的显卡资源、键控互斥、同步对象（[`crate::dxgk`]）：没有名字，附带的数据放在放描述符的地方
+    KmtResource = 10,
+    KmtMutex = 11,
+    KmtSync = 12,
+    /// 指着它们的 NT 句柄：里头那一样在第几项（状态）、几号（上限）
+    DxgkResource = 13,
+    DxgkSync = 14,
 }
 
 impl SharedKind {
@@ -50,6 +57,11 @@ impl SharedKind {
             7 => SharedKind::Desktop,
             8 => SharedKind::Directory,
             9 => SharedKind::Link,
+            10 => SharedKind::KmtResource,
+            11 => SharedKind::KmtMutex,
+            12 => SharedKind::KmtSync,
+            13 => SharedKind::DxgkResource,
+            14 => SharedKind::DxgkSync,
             _ => return None,
         })
     }
@@ -63,6 +75,13 @@ pub trait Shelf: Send + Sync {
     fn alive(&self, slot: u32) -> bool;
     /// 共用的对象变了：叫醒别的进程里等着的
     fn changed(&self);
+    /// 几个进程开着的键控互斥变了（[`crate::dxgk`]）：只告诉有线程在等的进程（[`Shelf::hear_parts`]）。画面每秒换几十回，
+    /// 照 [`Shelf::changed`] 说的话，不相干的进程里每条等着的线程都要跟着醒
+    fn part_changed(&self) {
+        self.changed();
+    }
+    /// 从现在起，别的进程说一声 [`Shelf::part_changed`] 就叫一次 [`crate::dxgk::changed_elsewhere`]。说几次都行
+    fn hear_parts(&'static self) {}
     /// 在 `directory` 里按名字找。还有进程拿着它的句柄才算：最后一个句柄关了名字就没了（Named/gone_after_close、/xp_gone_after_exit）
     fn find(&'static self, directory: u8, name: &[u16], ignore_case: bool) -> Option<Record>;
     /// 建：名字已经有了，答原来的那一项和 true（种类不一样也答，调用的人比）；没有就照 `fresh` 建一项。
@@ -109,6 +128,16 @@ pub trait Shelf: Send + Sync {
         let _ = (index, serial);
         None
     }
+    /// 第 `index` 项现在是几号，空的答 None：只知道第几项时（[`crate::dxgk::Part::from_global`]）先问它再 [`Shelf::adopt`]
+    fn serial_at(&self, index: u32) -> Option<u64> {
+        let _ = index;
+        None
+    }
+    /// 还有哪些进程有第 `index` 项的句柄，答宿主自己的进程号，这个进程不算
+    fn holders(&self, index: u32) -> Vec<u32> {
+        let _ = index;
+        Vec::new()
+    }
     /// 第 `index` 项（拿着它的「在用」）上的安全描述符，挨着放的样子，没有是空的。写到一半的进程没了、读不出来的答 None：
     /// 叫的人不能当没有。叫的人锁着这一项的门（[`Record::gate`]）
     fn security(&self, index: u32) -> Option<Vec<u8>>;
@@ -137,12 +166,17 @@ pub struct Record {
     pub serial: u64,
     pub state: &'static AtomicU64,
     pub gate: &'static AtomicU64,
+    /// 没有名字的那几种（[`Shelf::nameless`]）另有 [`NUMBERS`] 个数，建的时候都是 0；有名字的是空的
+    pub numbers: &'static [AtomicU64],
     pub shelf: &'static dyn Shelf,
     /// 这个进程还在用这一项：最后一个丢掉时宿主擦掉这个进程的「在用」
     pub user: Arc<dyn Any + Send + Sync>,
     /// 这个进程有句柄：放进 [`crate::handles::NameHold`]，最后一个句柄关了丢掉
     pub holder: Arc<dyn Any + Send + Sync>,
 }
+
+/// [`Record::numbers`] 有几个
+pub const NUMBERS: usize = 4;
 
 /// 对象记着的共用的那一项：叫醒别的进程、排门的次序、拿着「在用」
 pub(crate) struct Link {
@@ -316,6 +350,7 @@ pub(crate) mod tests {
         notes: Mutex<Vec<(u64, Vec<u8>)>>,
         pub(crate) dead: Mutex<Vec<u32>>,
         pub(crate) changes: AtomicU32,
+        pub(crate) part_changes: AtomicU32,
     }
     struct FakeRecord {
         directory: u8,
@@ -324,6 +359,7 @@ pub(crate) mod tests {
         extra: u64,
         state: &'static AtomicU64,
         gate: &'static AtomicU64,
+        numbers: &'static [AtomicU64; NUMBERS],
         security: Mutex<Vec<u8>>,
         /// 哪几个槽有句柄、在用
         holders: Arc<Mutex<Vec<u32>>>,
@@ -367,6 +403,7 @@ pub(crate) mod tests {
                 serial: index as u64,
                 state: r.state,
                 gate: r.gate,
+                numbers: r.numbers,
                 shelf: self,
                 user: Arc::new(Mark(r.users.clone(), self.slot)),
                 holder: Arc::new(Mark(r.holders.clone(), self.slot)),
@@ -386,6 +423,9 @@ pub(crate) mod tests {
         }
         fn changed(&self) {
             self.store.changes.fetch_add(1, Ordering::Relaxed);
+        }
+        fn part_changed(&self) {
+            self.store.part_changes.fetch_add(1, Ordering::Relaxed);
         }
         fn find(&'static self, directory: u8, name: &[u16], ignore_case: bool) -> Option<Record> {
             let records = self.store.records.lock().unwrap();
@@ -417,6 +457,7 @@ pub(crate) mod tests {
                 extra: fresh.extra,
                 state: Box::leak(Box::new(AtomicU64::new(fresh.state))),
                 gate: Box::leak(Box::new(AtomicU64::new(0))),
+                numbers: Box::leak(Box::default()),
                 security: Mutex::new(fresh.security),
                 holders: Arc::default(),
                 users: Arc::default(),
@@ -459,6 +500,10 @@ pub(crate) mod tests {
             let records = self.store.records.lock().unwrap();
             let record = self.record(index as usize, records.get(index as usize)?);
             (record.serial == serial).then_some(record)
+        }
+        fn serial_at(&self, index: u32) -> Option<u64> {
+            let records = self.store.records.lock().unwrap();
+            records.get(index as usize).filter(|r| self.live(&r.users)).map(|_| index.into())
         }
         fn security(&self, index: u32) -> Option<Vec<u8>> {
             let records = self.store.records.lock().unwrap();

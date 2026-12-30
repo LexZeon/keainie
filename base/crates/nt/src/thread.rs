@@ -731,12 +731,13 @@ impl Thread {
     /// 参数从 `at` 起的这次系统调用不回到调用它的地方：NtContinue、NtCallbackReturn、答到一半先回程序跑回调。返回别人在它里面换过的
     /// 寄存器，算不算由叫的人定。
     ///
-    /// `left` 里宿主改口：以后挂起它的信号来了，不再说停在 `at` 里。改口以前说过的，等的人可能已经照 `at` 取走了寄存器、正要换，
-    /// 先等到恢复；要是接着走，换的就用到别处去了（tools/nt-answers/stopping.c 的 `faulting_put_back`、`returning_put_back`）
+    /// 宿主叫它以前先闭口（挂起的信号来了不说停在哪），在 `left` 里改口，说新的地方。闭口以前说过的，等的人可能已经照 `at` 取走了
+    /// 寄存器、正要换，先等到恢复；要是接着走，换的就用到别处去了（tools/nt-answers/stopping.c 的 `faulting_put_back`、
+    /// `returning_put_back`）。先拿走换过的再改口：反过来的话，又来挂起它的照新地方来取，取到的还是在 `at` 里换过的那一份
     pub fn leave_call(&self, at: u64, left: impl FnOnce()) -> Option<Registers> {
-        left();
-        // 没有人要它停：以后才要的，信号来时已经改口了
+        // 没有人要它停：以后才要的，信号来时已经改口了；正好在这两行中间来的没说，等的人会再叫一次
         if !self.pending() {
+            left();
             return None;
         }
         let mut state = self.state();
@@ -749,6 +750,7 @@ impl Thread {
         if !state.halted() {
             self.mark_stop(&state, 0);
         }
+        left();
         wanted
     }
     /// 回到答了一半的系统调用里了：[`Thread::leave_call`] 出去时换过的，等它回去那一刻才用
@@ -1382,6 +1384,36 @@ mod tests {
         t.release();
         assert_eq!(leaving.join().unwrap().as_deref(), Some(&[3; SIZE]));
         assert!(!t.pending());
+    }
+
+    /// 离开调用的时候又有人来取：改口以前等到放开，放开了马上又挂起的，照新地方取，取不到在旧地方换过的那一份
+    /// （stopping.c 的 `returning_put_back`：取到了就把里面那次的寄存器放回外面那次，回调白白又回去一遍，没完没了地出 C0000258）
+    #[test]
+    fn registers_changed_in_a_call_that_was_left_are_not_seen_at_the_next_place() {
+        use crate::context::{Where, SIZE, X87};
+        for _ in 0..200 {
+            let t = Arc::new(Thread::new(0));
+            t.suspend().unwrap();
+            t.in_call(0x7000, &X87::default());
+            let there = t.clone();
+            // 改口以后信号才到的，说的是新地方
+            let leaving =
+                std::thread::spawn(move || there.leave_call(0x7000, || there.in_call(0x8000, &X87::default())));
+            std::thread::sleep(std::time::Duration::from_micros(200));
+            assert_eq!(t.call_at(), 0x7000, "放开以前不改口");
+            t.want([4; SIZE]);
+            {
+                // 两样连着，中间不放锁：它一定来不及醒
+                let mut state = t.state();
+                state.suspended = 0;
+                t.let_go(&state);
+                t.halt(&state);
+                state.suspended = 1;
+            }
+            assert_eq!(t.wait_stopped(std::time::Duration::from_secs(5), || {}), Ok((Where::Call, None)));
+            assert_eq!(t.call_at(), 0x8000);
+            assert_eq!(leaving.join().unwrap().as_deref(), Some(&[4; SIZE]));
+        }
     }
 
     /// 信号来时正在进出系统调用的几条指令里：没停，等的人再叫一次；再叫时停在调用里了，就答停在哪

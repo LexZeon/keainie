@@ -677,7 +677,7 @@ print.c	print/rle-first-windows-2025-32.tsv	385	-m32 -lwinspool -lgdi32 -lmsimg3
 # close/helper-tree 受关窗时机影响。
 farchild.c	farchild/windows-2025.txt	131	-lgdi32 -luser32
 farchild.c	farchild/windows-2025-32.txt	131	-m32 -lgdi32 -luser32
-farswap.c	farswap/windows-2025.txt	8	-ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
+farswap.c	farswap/windows-2025.txt	44	-ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
 
 # 单独跑焦点和上色，不起子进程，核原卷里这 96 行。
 edit/around.c	edit/around.windows-2025.txt	96	-lgdi32	focus
@@ -916,8 +916,8 @@ d2dround3.c	d2dround3/windows-2025.tsv	673	-ld2d1 -ld3d11 -ldxguid -lole32
 d2dround3.c	d2dround3/windows-2025.tsv	673	-m32 -ld2d1 -ld3d11 -ldxguid -lole32
 langtype.c	langtype.titles.windows-2025.txt	1	-ladvapi32 -lgdi32	--titles
 langtype.c	langtype.titles.windows-2025.txt	1	-m32 -ladvapi32 -lgdi32	--titles
-conhidden.c	conhidden.windows-2025.txt	1	-municode
-conhidden.c	conhidden.windows-2025.txt	1	-m32 -municode
+conhidden.c	conhidden.windows-2025.txt	3	-municode
+conhidden.c	conhidden.windows-2025.txt	3	-m32 -municode
 xaml.c	xaml.ask.windows-2025.txt	13	-lruntimeobject -lole32 -luuid	ask
 xaml.c	xaml.ask.windows-2025.txt	13	-m32 -lruntimeobject -lole32 -luuid	ask
 xaml.c	xaml.mta.windows-2025.txt	9	-lruntimeobject -lole32 -luuid	mta
@@ -1124,3 +1124,114 @@ twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-ld3dcompiler_47 -lpsapi
 twenty/hlslleak.c	twenty/hlslleak.windows-2025.txt	2	-m32 -ld3dcompiler_47 -lpsapi
 twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-ld3dcompiler_47 -ld3d11 -ldxguid
 twenty/hlslfold.c	twenty/hlslfold.windows-2025.txt	99	-m32 -ld3dcompiler_47 -ld3d11 -ldxguid
+# Direct3D 11 的共享贴图（ADR 0404）。真 Windows 的机器没有显卡，答案都是软件画图（WARP）的。kmtkey 只看底座；别的几道要带补丁 0019、0020 的
+# DXMT（底是本机试编的那份量的），配以前的 DXMT 只对 shkey 16、shopen 143、shproc 5、shorder 3、shfence 3、shtex 7。
+# shopen 差的 9 行：DXMT 不认的三种视频格式、共享的 staging 两行和缓冲、宽 16385（Metal 最宽 16384）三行；shtex 差的 4 行是 NV12
+kmtkey.c	kmtkey/windows-2025.txt	64	-lgdi32
+kmtkey.c	kmtkey/windows-2025.txt	64	-m32 -lgdi32
+shkey.cpp	shkey/windows-2025.txt	65	-ld3d11 -ldxgi -ldxguid -luuid
+shopen.cpp	shopen/windows-2025.txt	166	-ld3d11 -ldxgi -ldxguid -luuid
+shproc.cpp	shproc/windows-2025.txt	27	-ld3d11 -ldxgi -ldxguid -luuid
+shrelay.cpp	shrelay/windows-2025.txt	32	-ld3d11 -ldxgi -ldxguid -luuid
+shmany.cpp	shmany/windows-2025.txt	6	-ld3d11 -ldxgi -ldxguid -luuid
+shfmt.cpp	shfmt/windows-2025.txt	124	-ld3d11 -ldxgi -ldxguid -luuid
+shself.cpp	shself/windows-2025.txt	80	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shgdi.cpp	shgdi/windows-2025.txt	32	-ld3d11 -ldxgi -ldxguid -luuid -lgdi32 -luser32
+shorder.cpp	shorder/windows-2025.txt	7	-ld3d11 -ldxgi -ldxguid -luuid
+shfence.cpp	shfence/windows-2025.txt	21	-ld3d11 -ldxgi -ldxguid -luuid
+twenty/shtex.cpp	twenty/shtex.windows-2025.txt	17	-ld3d11 -ldxgi -ldxguid -luuid
+shkey.cpp	shkey/windows-2025.txt	65	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shopen.cpp	shopen/windows-2025.txt	166	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shproc.cpp	shproc/windows-2025.txt	27	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shrelay.cpp	shrelay/windows-2025.txt	32	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shmany.cpp	shmany/windows-2025.txt	6	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shfmt.cpp	shfmt/windows-2025.txt	124	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shself.cpp	shself/windows-2025.txt	80	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shgdi.cpp	shgdi/windows-2025.txt	32	-m32 -ld3d11 -ldxgi -ldxguid -luuid -lgdi32 -luser32
+shorder.cpp	shorder/windows-2025.txt	7	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+shfence.cpp	shfence/windows-2025.txt	21	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+twenty/shtex.cpp	twenty/shtex.windows-2025.txt	17	-m32 -ld3d11 -ldxgi -ldxguid -luuid
+gdipscale.cpp	gdipscale.windows-2025.txt	765	-lgdiplus
+gdipscale.cpp	gdipscale.windows-2025.txt	765	-m32 -lgdiplus
+wicshrink.cpp	wicshrink.windows-2025.txt	1299	-lwindowscodecs -lole32 -luuid
+wicshrink.cpp	wicshrink.windows-2025.txt	1299	-m32 -lwindowscodecs -lole32 -luuid
+twenty/shrink.cpp	twenty/shrink.windows-2025.txt	37	-lgdiplus -lgdi32 -lole32 -lwindowscodecs -luuid -luser32
+twenty/shrink.cpp	twenty/shrink.windows-2025.txt	37	-m32 -lgdiplus -lgdi32 -lole32 -lwindowscodecs -luuid -luser32
+twenty/nodll.c	twenty/nodll.windows-2025.txt	25	-lversion -luser32
+twenty/nodll.c	twenty/nodll-32.windows-2025.txt	26	-m32 -lversion -luser32
+dllerror.c	dllerror.windows-2025.txt	133	-lversion -lwinmm -luser32
+dllerror.c	dllerror.windows-2025.txt	133	-m32 -lversion -lwinmm -luser32
+twenty/conless.c	twenty/conless.windows-2025.txt	33	-
+twenty/conless.c	twenty/conless.windows-2025.txt	33	-m32
+conquiet.c	conquiet.windows-2025.txt	88	-
+conquiet.c	conquiet.windows-2025.txt	88	-m32
+conscreen.c	conscreen.windows-2025.txt	2	-
+conscreen.c	conscreen.windows-2025.txt	2	-m32
+conhiddenstd.c	conhiddenstd.windows-2025.txt	1	-
+conhiddenstd.c	conhiddenstd.windows-2025.txt	1	-m32
+conkill.c	conkill.windows-2025.txt	17	-
+conkill.c	conkill.windows-2025.txt	17	-m32
+wiccrop.cpp	wiccrop.windows-2025.txt	66	-lwindowscodecs -lole32 -luuid
+wiccrop.cpp	wiccrop.windows-2025.txt	66	-m32 -lwindowscodecs -lole32 -luuid
+gdiflip.cpp	gdiflip.windows-2025.txt	19	-lgdiplus
+gdiflip.cpp	gdiflip.windows-2025.txt	19	-m32 -lgdiplus
+twenty/gsteb.c	twenty/gsteb.windows-2025.txt	13	-
+twenty/gserror.c	twenty/gserror.windows-2025.txt	55	-luser32 -lgdi32 -lws2_32
+twenty/gserror.c	twenty/gserror.windows-2025.txt	56	-m32 -luser32 -lgdi32 -lws2_32
+twenty/gsstorm.c	twenty/gsstorm.windows-2025.txt	4	-
+twenty/deadwin.c	twenty/deadwin.windows-2025.txt	187	-luser32
+twenty/deadwin.c	twenty/deadwin.windows-2025.txt	187	-m32 -luser32
+# 系统主题（B275）。样子用的是我们自己的样式，不照抄真 Windows 的：控件自己的颜色（印成 own 或六位数）、边角透明几格、一个部件有几种状态，这些行对不上不算错。
+# 要对的是发哪些消息、谁的刷子算数、哪里不许画、尺寸和选项
+twenty/theme.c	twenty/theme.windows-2025.txt	41	-luxtheme -lcomctl32 -lgdi32 -luser32 -lshlwapi -ldwmapi
+theme/api.c	theme/api.windows-2025.txt	211	-luxtheme -lcomctl32 -lgdi32 -luser32
+theme/parts.c	theme/parts.windows-2025.txt	7871	-luxtheme -lgdi32 -luser32
+theme/parentbg.c	theme/parentbg.windows-2025.txt	312	-luxtheme -lgdi32 -luser32
+theme/who.c	theme/who-v5.windows-2025.txt	92	-luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/who.c	theme/who-v6.windows-2025.txt	43	-luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/who.c	theme/who-dialog.windows-2025.txt	6	-luxtheme -lcomctl32 -lgdi32 -luser32	dialog
+theme/brush.c	theme/brush-v5.windows-2025.txt	22	-luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/brush.c	theme/brush-v6.windows-2025.txt	60	-luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/combo.c	theme/combo-v5.windows-2025.txt	15	-luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/combo.c	theme/combo-v6.windows-2025.txt	13	-luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/fontdpi.c	theme/fontdpi-x.windows-2025.txt	25	-luxtheme -lcomctl32 -lgdi32 -luser32	x
+theme/fontdpi.c	theme/fontdpi-aware.windows-2025.txt	25	-luxtheme -lcomctl32 -lgdi32 -luser32	aware
+theme/dclayout.c	theme/dclayout.windows-2025.txt	38	-lgdi32 -luser32
+theme/edge.c	theme/edge.windows-2025.txt	76	-luxtheme -lgdi32 -luser32
+theme/mirror.c	theme/mirror.windows-2025.txt	268	-luxtheme -lgdi32 -luser32
+theme/nopart.c	theme/nopart.windows-2025.txt	140	-luxtheme -lgdi32 -luser32
+theme/more.c	theme/more.windows-2025.txt	92	-luxtheme -lcomctl32 -lgdi32 -luser32
+theme/again.c	theme/again.windows-2025.txt	11	-luxtheme -lgdi32 -luser32
+twenty/theme.c	twenty/theme.windows-2025.txt	41	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32 -lshlwapi -ldwmapi
+theme/api.c	theme/api.windows-2025.txt	211	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32
+theme/parts.c	theme/parts.windows-2025.txt	7871	-m32 -luxtheme -lgdi32 -luser32
+theme/parentbg.c	theme/parentbg.windows-2025.txt	312	-m32 -luxtheme -lgdi32 -luser32
+theme/who.c	theme/who-v5.windows-2025.txt	92	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/who.c	theme/who-v6.windows-2025.txt	43	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/who.c	theme/who-dialog.windows-2025.txt	6	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	dialog
+theme/brush.c	theme/brush-v5.windows-2025.txt	22	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/brush.c	theme/brush-v6.windows-2025.txt	60	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/combo.c	theme/combo-v5.windows-2025.txt	15	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v5
+theme/combo.c	theme/combo-v6.windows-2025.txt	13	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	v6
+theme/fontdpi.c	theme/fontdpi-x.windows-2025.txt	25	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	x
+theme/fontdpi.c	theme/fontdpi-aware.windows-2025.txt	25	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32	aware
+theme/dclayout.c	theme/dclayout.windows-2025.txt	38	-m32 -lgdi32 -luser32
+theme/edge.c	theme/edge.windows-2025.txt	76	-m32 -luxtheme -lgdi32 -luser32
+theme/mirror.c	theme/mirror.windows-2025.txt	268	-m32 -luxtheme -lgdi32 -luser32
+theme/nopart.c	theme/nopart.windows-2025.txt	140	-m32 -luxtheme -lgdi32 -luser32
+theme/more.c	theme/more.windows-2025.txt	92	-m32 -luxtheme -lcomctl32 -lgdi32 -luser32
+theme/again.c	theme/again.windows-2025.txt	11	-m32 -luxtheme -lgdi32 -luser32
+sodirect.c	sodirect/windows-2025.txt	172	-ld3d11 -ld3dcompiler
+streamout.c	streamout/windows-2025.txt	91	-ld3d11 -ld3dcompiler	hw
+sodirect.c	sodirect/windows-2025.txt	172	-m32 -ld3d11 -ld3dcompiler
+streamout.c	streamout/windows-2025.txt	91	-m32 -ld3d11 -ld3dcompiler	hw
+# Direct3D 11 的共享贴图（ADR 0404）。真 Windows 的机器没有显卡，答案都是软件画图（WARP）的。kmtkey 只看底座；别的几道要带补丁 0019 到 0021 的
+# DXMT（底是本机试编的那份量的），配以前的 DXMT 只对 shkey 16、shopen 143、shproc 5、shorder 3、shfence 3、shtex 7；shflush 不排先后时对 16 和 2～4。
+# shflush 带 flush 的（不等就读）答案不是真 Windows 的：真机的软件画图自己就排不住，30 回里错 0 到 30 回。写的是我们要做到的 0 错，依据见题开头。
+# fmtbind：哪种格式能配哪种用途，要带补丁 0021 的 DXMT（以前对 6 行）；差的 13 行是 DXMT 不认的视频格式和 R10G10B10_XR_BIAS
+fmtbind.cpp	fmtbind/windows-2025.txt	102	-ld3d11 -ldxguid -luuid
+fmtbind.cpp	fmtbind/windows-2025.txt	102	-m32 -ld3d11 -ldxguid -luuid
+shflush.cpp	shflush/windows-2025.txt	19	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shflush.cpp	shflush/flush.expected.txt	24	-ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush
+shflush.cpp	shflush/windows-2025.txt	19	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47
+shflush.cpp	shflush/flush.expected.txt	24	-m32 -ld3d11 -ldxgi -ldxguid -luuid -ld3dcompiler_47	flush

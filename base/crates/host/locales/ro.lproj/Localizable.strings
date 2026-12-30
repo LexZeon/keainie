@@ -138,3 +138,13 @@
 "base.open.ok" = "Deschideți";
 "base.ok" = "Confirmă";
 "base.open.cancel" = "Anulați";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Eroare de sistem";
+"base.load.missing" = "Nu se poate deschide %1$@. Lipsește: %2$@";
+"base.load.runtime" = "%1$@ face parte din %2$@. Descărcați-l de pe site-ul Microsoft, instalați-l în acest mediu, apoi deschideți din nou programul.";
+"base.load.reinstall" = "Reinstalarea programului ar putea ajuta.";
+"base.load.broken.title" = "%@ - Fișier deteriorat";
+"base.load.broken" = "Nu se poate deschide %1$@: %2$@ este deteriorat sau destinat altui tip de procesor (%3$@).";
+"base.load.start.title" = "%@ - Eroare de aplicație";
+"base.load.start" = "Nu se poate deschide %1$@: %2$@ nu a putut porni (%3$@).";

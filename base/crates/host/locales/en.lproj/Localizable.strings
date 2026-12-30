@@ -139,3 +139,13 @@
 "base.open.ok" = "Open";
 "base.ok" = "OK";
 "base.open.cancel" = "Cancel";
+
+/* B271 */
+"base.load.missing.title" = "%@ - System Error";
+"base.load.missing" = "Can’t open %1$@. Missing: %2$@";
+"base.load.runtime" = "%1$@ is part of %2$@. Download it from Microsoft’s website, install it in this environment, then open the program again.";
+"base.load.reinstall" = "Reinstalling the program may bring it back.";
+"base.load.broken.title" = "%@ - Bad Image";
+"base.load.broken" = "Can’t open %1$@: %2$@ is damaged or made for another processor type (%3$@).";
+"base.load.start.title" = "%@ - Application Error";
+"base.load.start" = "Can’t open %1$@: %2$@ failed to start (%3$@).";

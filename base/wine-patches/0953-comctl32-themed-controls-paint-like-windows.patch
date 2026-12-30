@@ -1,0 +1,756 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32：带主题的控件底向谁要、照谁的颜色画，照真 Windows
+
+依据 tools/nt-answers/theme 的 who.c、brush.c、combo.c（真 Windows Server 2025）：
+按钮、复选、单选先请父窗口画底、再问刷子、再发自绘通知；父窗口自己画了底就用它的，没画才用刷子
+（以前刷子总盖在上头，标签页、图片上的复选框一个灰块）。组框只画线，围着的里头不动。
+下拉列表整个是一颗按钮，字照样式的颜色写，父窗口给的颜色不管，有焦点也不涂成选中色；程序自己画的和带编辑框的
+长得像编辑框。编辑框的边用 EP_EDITBORDER_NOSCROLL，只画边、不碰里头；带 WS_BORDER 的列表框用样式的边色。
+日期控件的边自己画在客户区里，箭头和勾按窗口的 DPI 放大。IP 控件有 WS_EX_CLIENTEDGE。微调和滚动条一样宽。
+没有 TBSTYLE_TRANSPARENT 的工具栏自己擦底，不找父窗口；透明的先画进一张黑图再贴上去，父窗口答了擦底却没画时
+露黑，不留屏幕上的旧像素（twenty/theme.c）。空表头的底也涂。
+SysLink 用完父窗口给的刷子会把它删掉，程序别处再用这把刷子就画不出颜色了：不删。
+License: LGPL-2.1-or-later
+
+--- a/dlls/comctl32/commctrl.c
++++ b/dlls/comctl32/commctrl.c
+@@ -3211,6 +3211,7 @@
+     OffsetRect(&r, -r.left, -r.top);
+ 
+     dc = GetDCEx(hwnd, region, DCX_WINDOW | DCX_INTERSECTRGN);
++    ExcludeClipRect(dc, cxEdge, cyEdge, r.right - cxEdge, r.bottom - cyEdge);
+     if (IsThemeBackgroundPartiallyTransparent(theme, 0, 0))
+         DrawThemeParentBackground(hwnd, dc, &r);
+     DrawThemeBackground(theme, dc, 0, 0, &r, 0);
+--- a/dlls/comctl32/datetime.c
++++ b/dlls/comctl32/datetime.c
+@@ -702,6 +702,18 @@
+     }
+     GetTextExtentPoint32W (hdc, bufptr, lstrlenW(bufptr), &size);
+     return size.cx;
++}
++
++/* 照 96 DPI 写的尺寸换成窗口这块屏上的 */
++static int DATETIME_Scale (const DATETIME_INFO *infoPtr, int size)
++{
++    return MulDiv (size, GetDpiForWindow (infoPtr->hwndSelf), 96);
++}
++
++/* 带主题的没有 WS_EX_CLIENTEDGE，边是自己画在客户区里的（theme/who.c 的 date） */
++static BOOL DATETIME_OwnBorder (const DATETIME_INFO *infoPtr)
++{
++    return !(GetWindowLongW (infoPtr->hwndSelf, GWL_EXSTYLE) & WS_EX_CLIENTEDGE);
+ }
+ 
+ static void DATETIME_DrawBackground (DATETIME_INFO *infoPtr, HDC hdc)
+@@ -715,15 +727,15 @@
+         int state;
+ 
+         if (infoPtr->dwStyle & WS_DISABLED)
+-            state = ABS_DOWNDISABLED;
++            state = DPSCBR_DISABLED;
+         else if (infoPtr->bCalDepressed)
+-            state = ABS_DOWNPRESSED;
++            state = DPSCBR_PRESSED;
+         else if (infoPtr->bCalHot)
+-            state = ABS_DOWNHOT;
+-        else
+-            state = ABS_DOWNNORMAL;
++            state = DPSCBR_HOT;
++        else
++            state = DPSCBR_NORMAL;
+ 
+-        DrawThemeBackground(theme, hdc, SBP_ARROWBTN, state, &infoPtr->calbutton, NULL);
++        DrawThemeBackground(theme, hdc, DP_SHOWCALENDARBUTTONRIGHT, state, &infoPtr->calbutton, NULL);
+         return;
+     }
+ #endif /* __WINE_COMCTL32_VERSION == 6 */
+@@ -750,9 +762,10 @@
+ 
+         DATETIME_ReturnTxt (infoPtr, 0, txt, ARRAY_SIZE(txt));
+         GetTextExtentPoint32W (hdc, txt, lstrlenW(txt), &size);
+-        rcDraw->bottom = size.cy + 2;
++        rcDraw->bottom = rcDraw->top + size.cy + 2;
+ 
+-        prevright = infoPtr->checkbox.right = ((infoPtr->dwStyle & DTS_SHOWNONE) ? 18 : 2);
++        prevright = infoPtr->checkbox.right = rcDraw->left +
++                ((infoPtr->dwStyle & DTS_SHOWNONE) ? DATETIME_Scale(infoPtr, 18) : 2);
+ 
+         for (i = 0; i < infoPtr->nrFields; i++) {
+             DATETIME_ReturnTxt (infoPtr, i, txt, ARRAY_SIZE(txt));
+@@ -782,7 +795,7 @@
+                 SetRect(&selection, 0, 0, size.cx, size.cy);
+                 /* center rectangle */
+                 OffsetRect(&selection, (field->right  + field->left - size.cx)/2,
+-                                       (field->bottom - size.cy)/2);
++                                       (field->top + field->bottom - size.cy)/2);
+ 
+                 FillRect(hdc, &selection, hbr);
+                 DeleteObject (hbr);
+@@ -1098,6 +1111,21 @@
+     HBRUSH hBrush, hSolidBrush = NULL;
+     RECT   rc;
+ 
++#if __WINE_COMCTL32_VERSION == 6
++    HTHEME theme = GetWindowTheme(infoPtr->hwndSelf);
++
++    if (theme && DATETIME_OwnBorder(infoPtr))
++    {
++        int state = infoPtr->dwStyle & WS_DISABLED ? DPDB_DISABLED : infoPtr->haveFocus ? DPDB_FOCUSED : DPDB_NORMAL;
++
++        GetClientRect(infoPtr->hwndSelf, &rc);
++        if (IsThemeBackgroundPartiallyTransparent(theme, DP_DATEBORDER, state))
++            DrawThemeParentBackground(infoPtr->hwndSelf, hdc, NULL);
++        DrawThemeBackground(theme, hdc, DP_DATEBORDER, state, &rc, NULL);
++        return -1;
++    }
++#endif
++
+     if (infoPtr->dwStyle & WS_DISABLED)
+         hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrBtnFace);
+     else
+@@ -1301,6 +1329,10 @@
+ DATETIME_NCCreate (HWND hwnd, const CREATESTRUCTW *lpcs)
+ {
+     DWORD dwExStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
++
++#if __WINE_COMCTL32_VERSION == 6
++    if (IsThemeActive()) return 1;
++#endif
+     /* force control to have client edge */
+     dwExStyle |= WS_EX_CLIENTEDGE;
+     SetWindowLongW(hwnd, GWL_EXSTYLE, dwExStyle);
+@@ -1415,11 +1447,12 @@
+     TRACE("Height %ld, Width %ld\n", infoPtr->rcClient.bottom, infoPtr->rcClient.right);
+ 
+     infoPtr->rcDraw = infoPtr->rcClient;
+-    
++    if (DATETIME_OwnBorder(infoPtr)) InflateRect(&infoPtr->rcDraw, -GetSystemMetrics(SM_CXEDGE), -GetSystemMetrics(SM_CYEDGE));
++
+     if (infoPtr->dwStyle & DTS_UPDOWN) {
+         SetWindowPos(infoPtr->hUpdown, NULL,
+-            infoPtr->rcClient.right-14, 0,
+-            15, infoPtr->rcClient.bottom - infoPtr->rcClient.top,
++            infoPtr->rcDraw.right - DATETIME_Scale(infoPtr, 15) + 1, infoPtr->rcDraw.top,
++            DATETIME_Scale(infoPtr, 15), infoPtr->rcDraw.bottom - infoPtr->rcDraw.top,
+             SWP_NOACTIVATE | SWP_NOZORDER);
+     }
+     else {
+@@ -1427,7 +1460,7 @@
+         /* FIXME: account for style that allows button on left side */
+         infoPtr->calbutton.top   = infoPtr->rcDraw.top;
+         infoPtr->calbutton.bottom= infoPtr->rcDraw.bottom;
+-        infoPtr->calbutton.left  = infoPtr->rcDraw.right-15;
++        infoPtr->calbutton.left  = infoPtr->rcDraw.right - DATETIME_Scale(infoPtr, 15);
+         infoPtr->calbutton.right = infoPtr->rcDraw.right;
+     }
+ 
+@@ -1436,7 +1469,7 @@
+     infoPtr->checkbox.top = infoPtr->rcDraw.top;
+     infoPtr->checkbox.bottom = infoPtr->rcDraw.bottom;
+     infoPtr->checkbox.left = infoPtr->rcDraw.left;
+-    infoPtr->checkbox.right = infoPtr->rcDraw.left + 10;
++    infoPtr->checkbox.right = infoPtr->rcDraw.left + DATETIME_Scale(infoPtr, 10);
+ 
+     InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
+ 
+@@ -1470,8 +1503,10 @@
+     infoPtr->dwStyle = lpss->styleNew;
+ 
+     if ( !(lpss->styleOld & DTS_SHOWNONE) && (lpss->styleNew & DTS_SHOWNONE) ) {
++        int edge = DATETIME_OwnBorder(infoPtr) ? GetSystemMetrics(SM_CXEDGE) : 0, box = DATETIME_Scale(infoPtr, 13);
++
+         infoPtr->hwndCheckbut = CreateWindowExW (0, WC_BUTTONW, 0, WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+-         					 2, 2, 13, 13, infoPtr->hwndSelf, 0, 
++						 edge + 2, edge + 2, box, box, infoPtr->hwndSelf, 0,
+ 						(HINSTANCE)GetWindowLongPtrW (infoPtr->hwndSelf, GWLP_HINSTANCE), 0);
+         SendMessageW (infoPtr->hwndCheckbut, BM_SETCHECK, infoPtr->dateValid ? 1 : 0, 0);
+     }
+@@ -1583,7 +1618,7 @@
+     infoPtr->hFont = GetStockObject(DEFAULT_GUI_FONT);
+ 
+     SetWindowLongPtrW (hwnd, 0, (DWORD_PTR)infoPtr);
+-    COMCTL32_OpenThemeForWindow(hwnd, WC_SCROLLBARW);
++    COMCTL32_OpenThemeForWindow(hwnd, L"DatePicker");
+ 
+     return 0;
+ }
+@@ -1760,7 +1795,7 @@
+         return DATETIME_StyleChanged(infoPtr, wParam, (LPSTYLESTRUCT)lParam);
+ 
+     case WM_THEMECHANGED:
+-        return COMCTL32_ThemeChanged(infoPtr->hwndSelf, WC_SCROLLBARW, TRUE, TRUE);
++        return COMCTL32_ThemeChanged(infoPtr->hwndSelf, L"DatePicker", TRUE, TRUE);
+ 
+     case WM_SETFONT:
+         return DATETIME_SetFont(infoPtr, (HFONT)wParam, (BOOL)lParam);
+--- a/dlls/comctl32/header.c
++++ b/dlls/comctl32/header.c
+@@ -672,7 +672,7 @@
+     hOldFont = SelectObject (hdc, hFont);
+ 
+     /* draw Background */
+-    if (infoPtr->uNumItem == 0 && !COMCTL32_IsThemed(infoPtr->hwndSelf)) {
++    if (infoPtr->uNumItem == 0) {
+         hbrBk = GetSysColorBrush(COLOR_3DFACE);
+         FillRect(hdc, &rect, hbrBk);
+     }
+--- a/dlls/comctl32/ipaddress.c
++++ b/dlls/comctl32/ipaddress.c
+@@ -162,22 +162,12 @@
+ static void IPADDRESS_DrawBackground (const IPADDRESS_INFO *infoPtr, HDC hdc, RECT *rect)
+ {
+     COLORREF background_color, foreground_color;
+-#if __WINE_COMCTL32_VERSION == 6
+-    HTHEME theme = GetWindowTheme(infoPtr->Self);
+-
+-    if (theme)
+-    {
+-        int state = IPADDRESS_GetThemeTextState(infoPtr);
+-        if (IsThemeBackgroundPartiallyTransparent(theme, EP_EDITTEXT, state))
+-            DrawThemeParentBackground(infoPtr->Self, hdc, rect);
+-        DrawThemeBackground(theme, hdc, EP_EDITTEXT, state, rect, 0);
+-        return;
+-    }
+-#endif
++    HBRUSH brush;
+ 
+     IPADDRESS_GetTextColors(infoPtr, &background_color, &foreground_color);
+-    FillRect(hdc, rect, (HBRUSH)(DWORD_PTR)(background_color + 1));
+-    DrawEdge(hdc, rect, EDGE_SUNKEN, BF_RECT | BF_ADJUST);
++    brush = CreateSolidBrush(background_color);
++    FillRect(hdc, rect, brush);
++    DeleteObject(brush);
+ }
+ 
+ static void IPADDRESS_DrawDot (const IPADDRESS_INFO *infoPtr, HDC hdc, RECT *rect)
+@@ -238,6 +228,9 @@
+ 
+     SetWindowLongW (hwnd, GWL_STYLE,
+ 		    GetWindowLongW(hwnd, GWL_STYLE) & ~WS_BORDER);
++    /* 边不在客户区里（theme/who.c 的 ip，带不带主题都是） */
++    SetWindowLongW (hwnd, GWL_EXSTYLE, GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX_CLIENTEDGE);
++    SetWindowPos (hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+ 
+     infoPtr = Alloc (sizeof(*infoPtr));
+     if (!infoPtr) return -1;
+@@ -631,6 +624,9 @@
+ 	case WM_PAINT:
+ 	    return IPADDRESS_Paint (infoPtr, (HDC)wParam);
+ 
++        case WM_NCPAINT:
++            return COMCTL32_NCPaint (hwnd, wParam, lParam, NULL);
++
+ 	case WM_COMMAND:
+ 	    switch(wParam >> 16) {
+ 		case EN_CHANGE:
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -5434,7 +5434,7 @@
+     /* If the toolbar is "transparent" then pass the WM_ERASEBKGND up
+      * to my parent for processing.
+      */
+-    if (TOOLBAR_IsThemed(infoPtr) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
++    if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) {
+ 	POINT pt, ptorig;
+ 	HDC hdc = (HDC)wParam;
+ 	HWND parent;
+@@ -6468,6 +6468,35 @@
+ 
+     TRACE("psrect=(%s)\n", wine_dbgstr_rect(&ps.rcPaint));
+ 
++#if __WINE_COMCTL32_VERSION == 6
++    /* 透明的先画进一张黑图再贴上去：父窗口答了擦底却没画，真 Windows 露出来的是黑的，
++     * 不是屏幕上原先留着的（twenty/theme.c 的 toolbar flat） */
++    if (!wParam && infoPtr->bDoRedraw && (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) && !IsRectEmpty(&ps.rcPaint))
++    {
++        const RECT *rect = &ps.rcPaint;
++        INT width = rect->right - rect->left, height = rect->bottom - rect->top;
++        HDC memory = CreateCompatibleDC(hdc);
++        HBITMAP bitmap = CreateCompatibleBitmap(hdc, width, height), old;
++
++        if (memory && bitmap)
++        {
++            old = SelectObject(memory, bitmap);
++            PatBlt(memory, 0, 0, width, height, BLACKNESS);
++            SetViewportOrgEx(memory, -rect->left, -rect->top, NULL);
++            SetBrushOrgEx(memory, -rect->left, -rect->top, NULL);
++            TOOLBAR_Refresh(infoPtr, memory, &ps);
++            SetViewportOrgEx(memory, 0, 0, NULL);
++            BitBlt(hdc, rect->left, rect->top, width, height, memory, 0, 0, SRCCOPY);
++            SelectObject(memory, old);
++        }
++        else TOOLBAR_Refresh(infoPtr, hdc, &ps);
++        if (bitmap) DeleteObject(bitmap);
++        if (memory) DeleteDC(memory);
++        EndPaint(infoPtr->hwndSelf, &ps);
++        return 0;
++    }
++#endif
++
+     TOOLBAR_Refresh (infoPtr, hdc, &ps);
+     if (!wParam) EndPaint (infoPtr->hwndSelf, &ps);
+ 
+--- a/dlls/comctl32/trackbar.c
++++ b/dlls/comctl32/trackbar.c
+@@ -954,6 +954,9 @@
+     nmcd.hdr.code = NM_CUSTOMDRAW;
+     nmcd.hdc = hdc;
+ 
++    /* 先问父窗口要底色，再发 CDDS_PREPAINT（theme/who.c 的 track） */
++    brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)infoPtr->hwndSelf);
++
+     /* start the paint cycle */
+     nmcd.rc = rcClient;
+     gcdrf = notify_customdraw(infoPtr, &nmcd, CDDS_PREPAINT);
+@@ -962,8 +965,6 @@
+     /* Erase background */
+     if (gcdrf == CDRF_DODEFAULT ||
+         notify_customdraw(infoPtr, &nmcd, CDDS_PREERASE) != CDRF_SKIPDEFAULT) {
+-        brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc,
+-                                     (LPARAM)infoPtr->hwndSelf);
+         FillRect(hdc, &rcClient, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+         if (gcdrf != CDRF_DODEFAULT)
+ 	    notify_customdraw(infoPtr, &nmcd, CDDS_POSTERASE);
+--- a/dlls/comctl32/updown.c
++++ b/dlls/comctl32/updown.c
+@@ -59,7 +59,7 @@
+ #define AUTOPRESS_DELAY	250    /* time to keep arrow pressed on KEY_DOWN */
+ #define REPEAT_DELAY	50     /* delay between auto-increments */
+ 
+-#define DEFAULT_WIDTH	    16 /* default width of the ctrl */
++#define DEFAULT_WIDTH	    GetSystemMetrics(SM_CXVSCROLL) /* 和竖滚动条一样宽（theme/who.c 的 up down） */
+ #define DEFAULT_XSEP         0 /* default separation between buddy and ctrl */
+ #define DEFAULT_ADDTOP       0 /* amount to extend above the buddy window */
+ #define DEFAULT_ADDBOT       0 /* amount to extend below the buddy window */
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -2772,11 +2772,24 @@
+ /**********************************************************************
+  *       Themed Paint Functions
+  */
++/* 透出父窗口的底，再问父窗口要刷子。父窗口自己画了底（处理了 WM_PRINTCLIENT）就用它画的；没画，才拿刷子涂：
++   空心的涂成 COLOR_BTNFACE，没给的涂白（theme/brush.c、theme/who.c） */
++static void draw_parent_background(const BUTTON_INFO *infoPtr, HWND parent, HDC hdc, UINT msg, const RECT *rect)
++{
++    HRESULT hr = DrawThemeParentBackground(infoPtr->hwnd, hdc, NULL);
++    HBRUSH brush = (HBRUSH)SendMessageW(parent, msg, (WPARAM)hdc, (LPARAM)infoPtr->hwnd);
++    LOGBRUSH log;
++
++    if (hr == S_OK) return;
++    if (!brush) brush = GetStockObject(WHITE_BRUSH);
++    else if (GetObjectW(brush, sizeof(log), &log) && log.lbStyle == BS_NULL) brush = GetSysColorBrush(COLOR_BTNFACE);
++    FillRect(hdc, rect, brush);
++}
++
+ static void PB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, int state, UINT dtFlags, BOOL focused)
+ {
+     RECT bgRect, labelRect, imageRect, textRect, focusRect;
+     NMCUSTOMDRAW nmcd;
+-    HBRUSH brush;
+     LRESULT cdrf;
+     HWND parent;
+ 
+@@ -2791,18 +2804,13 @@
+     parent = GetParent(infoPtr->hwnd);
+     if (!parent) parent = infoPtr->hwnd;
+ 
++    if (IsThemeBackgroundPartiallyTransparent(theme, BP_PUSHBUTTON, state))
++        draw_parent_background(infoPtr, parent, hDC, WM_CTLCOLORBTN, &bgRect);
++
+     /* Send erase notifications */
+     cdrf = SendMessageW(parent, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
+     if (cdrf & CDRF_SKIPDEFAULT) return;
+ 
+-    if (IsThemeBackgroundPartiallyTransparent(theme, BP_PUSHBUTTON, state))
+-    {
+-        DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+-        /* Tests show that the brush from WM_CTLCOLORBTN is used for filling background after a
+-         * DrawThemeParentBackground() call */
+-        brush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORBTN, (WPARAM)hDC, (LPARAM)infoPtr->hwnd);
+-        FillRect(hDC, &bgRect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+-    }
+     DrawThemeBackground(theme, hDC, BP_PUSHBUTTON, state, &bgRect, NULL);
+ 
+     if (cdrf & CDRF_NOTIFYPOSTERASE)
+@@ -2843,7 +2851,6 @@
+     UINT btn_type = get_button_type( dwStyle );
+     int part = (btn_type == BS_RADIOBUTTON) || (btn_type == BS_AUTORADIOBUTTON) ? BP_RADIOBUTTON : BP_CHECKBOX;
+     NMCUSTOMDRAW nmcd;
+-    HBRUSH brush;
+     LRESULT cdrf;
+     LOGFONTW lf;
+     HWND parent;
+@@ -2902,16 +2909,12 @@
+     parent = GetParent(infoPtr->hwnd);
+     if (!parent) parent = infoPtr->hwnd;
+ 
++    draw_parent_background(infoPtr, parent, hDC, WM_CTLCOLORSTATIC, &client_rect);
++
+     /* Send erase notifications */
+     cdrf = SendMessageW(parent, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
+     if (cdrf & CDRF_SKIPDEFAULT) goto cleanup;
+ 
+-    DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+-    /* Tests show that the brush from WM_CTLCOLORSTATIC is used for filling background after a
+-     * DrawThemeParentBackground() call */
+-    brush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)infoPtr->hwnd);
+-    FillRect(hDC, &client_rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+-
+     if (cdrf & CDRF_NOTIFYPOSTERASE)
+     {
+         nmcd.dwDrawStage = CDDS_POSTERASE;
+@@ -2967,8 +2970,7 @@
+     LONG style;
+     int part;
+ 
+-    /* DrawThemeParentBackground() is used for filling content background. The brush from
+-     * WM_CTLCOLORSTATIC is used for filling text background */
++    /* 只画线和字：线围着的里头不动，字底下才请父窗口画（theme/who.c 的 group、theme/brush.c 的 group text） */
+     parent = GetParent(infoPtr->hwnd);
+     if (!parent)
+         parent = infoPtr->hwnd;
+@@ -3015,8 +3017,6 @@
+         GetThemeBackgroundContentRect(theme, hDC, part, state, &bgRect, &contentRect);
+         ExcludeClipRect(hDC, contentRect.left, contentRect.top, contentRect.right, contentRect.bottom);
+     }
+-    if (IsThemeBackgroundPartiallyTransparent(theme, part, state))
+-        DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+     DrawThemeBackground(theme, hDC, part, state, &bgRect, NULL);
+ 
+     if (dtFlags != (UINT)-1)
+@@ -3026,7 +3026,8 @@
+             SelectClipRgn(hDC, textRegion);
+             DeleteObject(textRegion);
+         }
+-        FillRect(hDC, &textRect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
++        if (DrawThemeParentBackground(infoPtr->hwnd, hDC, &textRect) != S_OK)
++            FillRect(hDC, &textRect, brush ? brush : GetStockObject(WHITE_BRUSH));
+         BUTTON_DrawThemedLabel(infoPtr, hDC, dtFlags, &imageRect, &textRect, theme, part, state);
+     }
+ 
+@@ -3051,13 +3052,13 @@
+     parent = GetParent(infoPtr->hwnd);
+     if (!parent) parent = infoPtr->hwnd;
+ 
++    if (IsThemeBackgroundPartiallyTransparent(theme, BP_PUSHBUTTON, state))
++        draw_parent_background(infoPtr, parent, hDC, WM_CTLCOLORBTN, &rc);
++
+     /* Send erase notifications */
+     cdrf = SendMessageW(parent, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
+     if (cdrf & CDRF_SKIPDEFAULT) return;
+ 
+-    if (IsThemeBackgroundPartiallyTransparent(theme, BP_PUSHBUTTON, state))
+-        DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+-
+     /* The zone outside the content is ignored for the dropdown (draws over) */
+     GetThemeBackgroundContentRect(theme, hDC, BP_PUSHBUTTON, state, &rc, &content_rect);
+     get_split_button_rects(infoPtr, &rc, &push_rect, &dropdown_rect);
+@@ -3148,13 +3149,13 @@
+     parent = GetParent(infoPtr->hwnd);
+     if (!parent) parent = infoPtr->hwnd;
+ 
++    part = GetWindowLongW(infoPtr->hwnd, GWL_STYLE) & BS_PUSHLIKE ? BP_PUSHBUTTON : BP_COMMANDLINK;
++    if (IsThemeBackgroundPartiallyTransparent(theme, part, state))
++        draw_parent_background(infoPtr, parent, hDC, WM_CTLCOLORBTN, &rc);
++
+     /* Send erase notifications */
+     cdrf = SendMessageW(parent, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
+     if (cdrf & CDRF_SKIPDEFAULT) return;
+-
+-    part = GetWindowLongW(infoPtr->hwnd, GWL_STYLE) & BS_PUSHLIKE ? BP_PUSHBUTTON : BP_COMMANDLINK;
+-    if (IsThemeBackgroundPartiallyTransparent(theme, part, state))
+-        DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+     DrawThemeBackground(theme, hDC, part, state, &rc, NULL);
+ 
+     if (cdrf & CDRF_NOTIFYPOSTERASE)
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -664,10 +664,22 @@
+    else if(!(lphc->wState & CBF_NOREDRAW) && IsWindowVisible( lphc->self ))
+    {
+      /* paint text field ourselves */
+-     HDC hdc = hdc_paint ? hdc_paint : GetDC(lphc->self);
+-     UINT itemState = ODS_COMBOBOXEDIT;
+-     HFONT hPrevFont = (lphc->hFont) ? SelectObject(hdc, lphc->hFont) : 0;
++     /* 带主题的下拉列表整个是一颗按钮，字照样式的颜色直接写在上面：父窗口给的字色、底色不管，
++        有焦点也不涂成选中色（theme/combo.c） */
++     BOOL themed = GetWindowTheme(lphc->self) && !CB_OWNERDRAWN(lphc);
++     HDC hdc;
++     UINT itemState = ODS_COMBOBOXEDIT;
++     HFONT hPrevFont;
+      HBRUSH hPrevBrush, hBkgBrush;
++
++     if (themed && !hdc_paint)
++     {
++         Free(pText);
++         RedrawWindow(lphc->self, NULL, 0, RDW_INVALIDATE | RDW_UPDATENOW);
++         return;
++     }
++     hdc = hdc_paint ? hdc_paint : GetDC(lphc->self);
++     hPrevFont = (lphc->hFont) ? SelectObject(hdc, lphc->hFont) : 0;
+ 
+      /*
+       * Give ourselves some space.
+@@ -676,7 +688,7 @@
+ 
+      hBkgBrush = COMBO_PrepareColors( lphc, hdc );
+      hPrevBrush = SelectObject( hdc, hBkgBrush );
+-     FillRect( hdc, &rectEdit, hBkgBrush );
++     if (!themed) FillRect( hdc, &rectEdit, hBkgBrush );
+ 
+      if( CB_OWNERDRAWN(lphc) )
+      {
+@@ -713,7 +725,21 @@
+      }
+      else
+      {
+-       if ( (lphc->wState & CBF_FOCUSED) &&
++       int mode = 0;
++
++       if (themed)
++       {
++           BOOL off = !IsWindowEnabled( lphc->self );
++           COLORREF color;
++
++           mode = SetBkMode( hdc, TRANSPARENT );
++           if (FAILED(GetThemeColor( GetWindowTheme( lphc->self ), CP_READONLY, off ? CBRO_DISABLED : CBRO_NORMAL,
++                                     TMT_TEXTCOLOR, &color )))
++               color = GetSysColor( off ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT );
++           SetTextColor( hdc, color );
++       }
++
++       if ( !themed && (lphc->wState & CBF_FOCUSED) &&
+ 	    !(lphc->wState & CBF_DROPPED) ) {
+ 
+ 	   /* highlight */
+@@ -725,9 +751,10 @@
+        ExtTextOutW( hdc,
+ 		    rectEdit.left + 1,
+ 		    rectEdit.top + 1,
+-		    ETO_OPAQUE | ETO_CLIPPED,
++		    (themed ? 0 : ETO_OPAQUE) | ETO_CLIPPED,
+ 		    &rectEdit,
+ 		    pText ? pText : L"" , size, NULL );
++       if (themed) SetBkMode( hdc, mode );
+ 
+        if(lphc->wState & CBF_FOCUSED && !(lphc->wState & CBF_DROPPED))
+ 	 DrawFocusRect( hdc, &rectEdit );
+@@ -770,7 +797,9 @@
+ 
+ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
+ {
+-    int button_state;
++    int button_state, state = CBRO_NORMAL;
++    /* 下拉列表整个长得像按钮，带编辑框的、程序自己画的长得像编辑框（theme/combo.c） */
++    BOOL list = CB_GETTYPE(lphc) == CBS_DROPDOWNLIST && !CB_OWNERDRAWN(lphc);
+     RECT frame;
+ 
+     /* paint border */
+@@ -783,7 +812,13 @@
+         InflateRect(&frame, COMBO_XBORDERSIZE(), COMBO_YBORDERSIZE());
+     }
+ 
+-    DrawThemeBackground(theme, hdc, 0, IsWindowEnabled(lphc->self) ? CBXS_NORMAL : CBXS_DISABLED, &frame, NULL);
++    if (!IsWindowEnabled(lphc->self)) state = CBRO_DISABLED;
++    else if (list && (lphc->wState & (CBF_DROPPED | CBF_BUTTONDOWN))) state = CBRO_PRESSED;
++    else if (!list && (lphc->wState & CBF_FOCUSED)) state = CBB_FOCUSED;
++    else if (lphc->wState & CBF_HOT) state = CBRO_HOT;
++    if (IsThemeBackgroundPartiallyTransparent(theme, list ? CP_READONLY : CP_BORDER, state))
++        DrawThemeParentBackground(lphc->self, hdc, &frame);
++    DrawThemeBackground(theme, hdc, list ? CP_READONLY : CP_BORDER, state, &frame, NULL);
+ 
+     /* Paint button */
+     if (!IsRectEmpty(&lphc->buttonRect))
+@@ -796,10 +831,13 @@
+             button_state = CBXS_HOT;
+         else
+             button_state = CBXS_NORMAL;
+-        DrawThemeBackground(theme, hdc, CP_DROPDOWNBUTTON, button_state, &lphc->buttonRect, NULL);
++        /* 整个是按钮时，箭头底下不再另画一颗 */
++        if (list && button_state != CBXS_DISABLED) button_state = CBXS_NORMAL;
++        DrawThemeBackground(theme, hdc, list ? CP_DROPDOWNBUTTONRIGHT : CP_DROPDOWNBUTTON, button_state,
++                            &lphc->buttonRect, NULL);
+     }
+ 
+-    if ((lphc->dwStyle & CBS_DROPDOWNLIST) == CBS_DROPDOWNLIST)
++    if (CB_GETTYPE(lphc) == CBS_DROPDOWNLIST)
+         CBPaintText(lphc, hdc);
+     else
+         InvalidateRect(lphc->hWndEdit, NULL, TRUE);
+@@ -1646,10 +1684,18 @@
+    }
+ }
+ 
++/* 带主题时整个框都跟着鼠标变样，不带主题只有箭头变 */
++static void COMBO_SetHot(HEADCOMBO *lphc, BOOL hot)
++{
++    if (!!(lphc->wState & CBF_HOT) == hot) return;
++    if (hot) lphc->wState |= CBF_HOT;
++    else lphc->wState &= ~CBF_HOT;
++    RedrawWindow(lphc->self, GetWindowTheme(lphc->self) ? NULL : &lphc->buttonRect, 0, RDW_INVALIDATE | RDW_UPDATENOW);
++}
++
+ static LRESULT COMBO_MouseLeave(LPHEADCOMBO lphc)
+ {
+-    lphc->wState &= ~CBF_HOT;
+-    RedrawWindow(lphc->self, &lphc->buttonRect, 0, RDW_INVALIDATE | RDW_UPDATENOW);
++    COMBO_SetHot(lphc, FALSE);
+     return 0;
+ }
+ 
+@@ -1938,17 +1984,19 @@
+         if (!IsRectEmpty(&lphc->buttonRect))
+         {
+             TRACKMOUSEEVENT event;
++            RECT hot;
+             POINT pt;
+ 
+             pt.x = (short)LOWORD(lParam);
+             pt.y = (short)HIWORD(lParam);
+ 
+-            if (PtInRect(&lphc->buttonRect, pt))
++            hot = lphc->buttonRect;
++            if (GetWindowTheme(hwnd)) GetClientRect(hwnd, &hot);
++            if (PtInRect(&hot, pt))
+             {
+                 if (!(lphc->wState & CBF_HOT))
+                 {
+-                    lphc->wState |= CBF_HOT;
+-                    RedrawWindow(hwnd, &lphc->buttonRect, 0, RDW_INVALIDATE | RDW_UPDATENOW);
++                    COMBO_SetHot(lphc, TRUE);
+ 
+                     event.cbSize = sizeof(TRACKMOUSEEVENT);
+                     event.dwFlags = TME_QUERY;
+@@ -1960,11 +2008,7 @@
+                     }
+                 }
+             }
+-            else if (lphc->wState & CBF_HOT)
+-            {
+-                lphc->wState &= ~CBF_HOT;
+-                RedrawWindow(hwnd, &lphc->buttonRect, 0, RDW_INVALIDATE | RDW_UPDATENOW);
+-            }
++            else COMBO_SetHot(lphc, FALSE);
+         }
+ 
+         if ( lphc->wState & CBF_CAPTURE )
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -233,8 +233,7 @@
+ 
+     /* Why do we notify to es->hwndParent, and we send this one to GetParent()? */
+     hbrush = (HBRUSH)SendMessageW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
+-    if (!hbrush)
+-        hbrush = (HBRUSH)DefWindowProcW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
++    if (!hbrush) hbrush = GetStockObject(WHITE_BRUSH); /* 没给刷子的是白的（theme/brush.c 的 read only） */
+     EDIT_ComeBack(es);
+     return hbrush;
+ }
+@@ -4059,16 +4058,13 @@
+         RECT r;
+         int cxEdge = GetSystemMetrics(SM_CXEDGE),
+             cyEdge = GetSystemMetrics(SM_CYEDGE);
+-        const int part = EP_EDITTEXT;
+-        int state = ETS_NORMAL;
+-        DWORD dwStyle = GetWindowLongW(hwnd, GWL_STYLE);
++        const int part = EP_EDITBORDER_NOSCROLL;
++        int state = EPSN_NORMAL;
+ 
+         if (!IsWindowEnabled(hwnd))
+-            state = ETS_DISABLED;
+-        else if (dwStyle & ES_READONLY)
+-            state = ETS_READONLY;
++            state = EPSN_DISABLED;
+         else if (GetFocus() == hwnd)
+-            state = ETS_FOCUSED;
++            state = EPSN_FOCUSED;
+ 
+         GetWindowRect(hwnd, &r);
+ 
+@@ -4080,6 +4076,7 @@
+         OffsetRect(&r, -r.left, -r.top);
+ 
+         dc = GetDCEx(hwnd, region, DCX_WINDOW|DCX_INTERSECTRGN);
++        ExcludeClipRect(dc, cxEdge, cyEdge, r.right - cxEdge, r.bottom - cyEdge);
+ 
+         if (IsThemeBackgroundPartiallyTransparent(theme, part, state))
+             DrawThemeParentBackground(hwnd, dc, &r);
+--- a/dlls/comctl32_v6/listbox.c
++++ b/dlls/comctl32_v6/listbox.c
+@@ -2641,6 +2641,31 @@
+ }
+ 
+ 
++/* WS_BORDER 那一圈单线，带主题时用样式的边色（theme/who.c 的 list box border） */
++static LRESULT LISTBOX_NCPaint( HWND hwnd, WPARAM region, LPARAM lparam )
++{
++    HTHEME theme = GetWindowTheme( hwnd );
++    LONG style = GetWindowLongW( hwnd, GWL_STYLE );
++    LRESULT ret = COMCTL32_NCPaint( hwnd, region, lparam, NULL );
++    COLORREF color;
++    HBRUSH brush;
++    RECT rect;
++    HDC hdc;
++
++    if (!theme || (style & (WS_BORDER | WS_DLGFRAME)) != WS_BORDER || (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_CLIENTEDGE)
++            || FAILED(GetThemeColor( theme, LBCP_BORDER_NOSCROLL, style & WS_DISABLED ? LBPSN_DISABLED : LBPSN_NORMAL,
++                                     TMT_BORDERCOLOR, &color )))
++        return ret;
++    hdc = GetDCEx( hwnd, region == 1 ? 0 : (HRGN)region, region == 1 ? DCX_WINDOW : DCX_WINDOW | DCX_INTERSECTRGN );
++    GetWindowRect( hwnd, &rect );
++    OffsetRect( &rect, -rect.left, -rect.top );
++    brush = CreateSolidBrush( color );
++    FrameRect( hdc, &rect, brush );
++    DeleteObject( brush );
++    ReleaseDC( hwnd, hdc );
++    return ret;
++}
++
+ /***********************************************************************
+  *           ListBoxWndProc_common
+  */
+@@ -2974,7 +2999,7 @@
+         return ret;
+ 
+     case WM_NCPAINT:
+-        return COMCTL32_NCPaint( descr->self, wParam, lParam, NULL );
++        return LISTBOX_NCPaint( descr->self, wParam, lParam );
+ 
+     case WM_GETOBJECT:
+         if ((LONG)lParam == OBJID_QUERYCLASSNAMEIDX)
+--- a/dlls/comctl32_v6/static.c
++++ b/dlls/comctl32_v6/static.c
+@@ -377,12 +377,7 @@
+ 
+     if (!parent) parent = hwnd;
+     hBrush = (HBRUSH) SendMessageW( parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hwnd );
+-    if (!hBrush) /* did the app forget to call DefWindowProc ? */
+-    {
+-        /* FIXME: DefWindowProc should return different colors if a
+-                  manifest is present */
+-        hBrush = (HBRUSH)DefWindowProcW( parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hwnd);
+-    }
++    if (!hBrush) hBrush = GetStockObject( WHITE_BRUSH ); /* 没给刷子的是白的（theme/brush.c 的 static） */
+     return hBrush;
+ }
+ 
+--- a/dlls/comctl32_v6/syslink.c
++++ b/dlls/comctl32_v6/syslink.c
+@@ -1353,6 +1353,7 @@
+ 
+     hBrush = (HBRUSH)SendMessageW(infoPtr->Notify, WM_CTLCOLORSTATIC,
+                                   (WPARAM)hdc, (LPARAM)infoPtr->Self);
++    /* 刷子是父窗口的，用完不删（theme/brush.c 的 link） */
+     if (!(infoPtr->Style & LWS_TRANSPARENT))
+     {
+         FillRect(hdc, &rc, hBrush);
+@@ -1360,8 +1361,6 @@
+     }
+     else SetBkMode( hdc, TRANSPARENT );
+ 
+-    DeleteObject(hBrush);
+-
+     LIST_FOR_EACH_ENTRY(Current, &infoPtr->Items, DOC_ITEM, entry)
+     {
+         int n;

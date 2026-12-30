@@ -1,0 +1,1514 @@
+weights m3 o3 w0 30+0>0+4 x0 alpha ff from 0 ff
+weights m3 o3 w0 30+0>0+4 x1 alpha ff from 7 80 80
+weights m3 o3 w0 30+0>0+4 x2 alpha ff from 15 ff
+weights m3 o3 w0 30+0>0+4 x3 alpha ff from 22 80 80
+weights m3 o3 w0 20+0>0+5 x0 alpha ff from 0 ff
+weights m3 o3 w0 20+0>0+5 x1 alpha ff from 4 ff
+weights m3 o3 w0 20+0>0+5 x2 alpha ff from 8 ff
+weights m3 o3 w0 20+0>0+5 x3 alpha ff from 12 ff
+weights m3 o3 w0 20+0>0+5 x4 alpha ff from 16 ff
+weights m3 o3 w0 20+0>0+7 x0 alpha ff from 0 ff
+weights m3 o3 w0 20+0>0+7 x1 alpha ff from 2 24 db
+weights m3 o3 w0 20+0>0+7 x2 alpha ff from 5 49 b6
+weights m3 o3 w0 20+0>0+7 x3 alpha ff from 8 6d 92
+weights m3 o3 w0 20+0>0+7 x4 alpha ff from 11 92 6d
+weights m3 o3 w0 20+0>0+7 x5 alpha ff from 14 b6 49
+weights m3 o3 w0 20+0>0+7 x6 alpha ff from 17 db 24
+weights m3 o3 w0 20+0>0+10 x0 alpha ff from 0 ff
+weights m3 o3 w0 20+0>0+10 x1 alpha ff from 2 ff
+weights m3 o3 w0 20+0>0+10 x2 alpha ff from 4 ff
+weights m3 o3 w0 20+0>0+10 x3 alpha ff from 6 ff
+weights m3 o3 w0 20+0>0+10 x7 alpha ff from 14 ff
+weights m3 o3 w0 20+0>0+10 x8 alpha ff from 16 ff
+weights m3 o3 w0 20+0>0+10 x9 alpha ff from 18 ff
+weights m3 o3 w0 20+0>0+13 x0 alpha ff from 0 ff
+weights m3 o3 w0 20+0>0+13 x1 alpha ff from 1 76 89
+weights m3 o3 w0 20+0>0+13 x2 alpha ff from 3 eb 14
+weights m3 o3 w0 20+0>0+13 x3 alpha ff from 4 62 9d
+weights m3 o3 w0 20+0>0+13 x10 alpha ff from 15 9d 62
+weights m3 o3 w0 20+0>0+13 x11 alpha ff from 16 14 eb
+weights m3 o3 w0 20+0>0+13 x12 alpha ff from 18 89 76
+weights m3 o3 w0 20+0>0+19 x0 alpha ff from 0 ff
+weights m3 o3 w0 20+0>0+19 x1 alpha ff from 1 f2 0d
+weights m3 o3 w0 20+0>0+19 x2 alpha ff from 2 e4 1b
+weights m3 o3 w0 20+0>0+19 x3 alpha ff from 3 d7 28
+weights m3 o3 w0 20+0>0+19 x16 alpha ff from 16 28 d7
+weights m3 o3 w0 20+0>0+19 x17 alpha ff from 17 1b e4
+weights m3 o3 w0 20+0>0+19 x18 alpha ff from 18 0d f2
+weights m3 o3 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m3 o3 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m3 o3 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m3 o3 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m3 o3 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m3 o3 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m3 o3 w0 5+0>0+13 x0 alpha ff from 0 ff
+weights m3 o3 w0 5+0>0+13 x1 alpha ff from 0 9d 62
+weights m3 o3 w0 5+0>0+13 x2 alpha ff from 0 3b c4
+weights m3 o3 w0 5+0>0+13 x3 alpha ff from 1 d8 27
+weights m3 o3 w0 5+0>0+13 x10 alpha ff from 3 27 d8
+weights m3 o3 w0 5+0>0+13 x11 alpha c4 from 4 c4
+weights m3 o3 w0 5+0>0+13 x12 alpha 62 from 4 62
+weights m3 o3 w0 4+0>0+8 x0 alpha ff from 0 ff
+weights m3 o3 w0 4+0>0+8 x1 alpha ff from 0 80 80
+weights m3 o3 w0 4+0>0+8 x2 alpha ff from 1 ff
+weights m3 o3 w0 4+0>0+8 x3 alpha ff from 1 80 80
+weights m3 o3 w0 4+0>0+8 x5 alpha ff from 2 80 80
+weights m3 o3 w0 4+0>0+8 x6 alpha ff from 3 ff
+weights m3 o3 w0 4+0>0+8 x7 alpha 80 from 3 80
+weights m3 o3 w0 100+0>0+3 x0 alpha ff from 0 ff
+weights m3 o3 w0 100+0>0+3 x1 alpha ff from 33 aa 55
+weights m3 o3 w0 100+0>0+3 x2 alpha ff from 66 55 aa
+weights m3 o3 w0 600+0>0+40 x0 alpha ff from 0 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x1 alpha ff from 15 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x2 alpha ff from 30 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x3 alpha ff from 45 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x37 alpha ff from 555 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x38 alpha ff from 570 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o3 w0 600+0>0+40 x39 alpha ff from 585 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+place m3 o3 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m3 o3 w0 20+5>1.5+20 x1 alpha 00 from -1
+place m3 o3 w0 20+5>1.5+20 x2 alpha ff from 5 bf 40
+place m3 o3 w0 20+5>1.5+20 x3 alpha ff from 5 40 bf
+place m3 o3 w0 20+5>1.5+20 x21 alpha ff from 14 40 bf
+place m3 o3 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m3 o3 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m3 o3 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m3 o3 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m3 o3 w0 20+0>2.5+20 x2 alpha 00 from -1
+place m3 o3 w0 20+0>2.5+20 x3 alpha ff from 0 80 80
+place m3 o3 w0 20+0>2.5+20 x21 alpha ff from 18 80 80
+place m3 o3 w0 20+0>2.5+20 x22 alpha 80 from 19 80
+place m3 o3 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m3 o3 w0 20+4.5>0+5 x0 alpha ff from 4 80 80
+place m3 o3 w0 20+4.5>0+5 x1 alpha ff from 6 4c b3
+place m3 o3 w0 20+4.5>0+5 x2 alpha ff from 8 1a e5
+place m3 o3 w0 20+4.5>0+5 x3 alpha ff from 11 e5 1a
+place m3 o3 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m3 o3 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m3 o3 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m3 o3 w1 20+0>0+7 x0 alpha ff from 0 ff
+place m3 o3 w1 20+0>0+7 x1 alpha ff from 2 24 db
+place m3 o3 w1 20+0>0+7 x2 alpha ff from 5 49 b6
+place m3 o3 w1 20+0>0+7 x3 alpha ff from 8 6d 92
+place m3 o3 w1 20+0>0+7 x21 alpha 00 from -1
+place m3 o3 w1 20+0>0+7 x22 alpha 00 from -1
+place m3 o3 w1 20+0>0+7 x23 alpha 00 from -1
+noise m3 o3 a0 16x12>5x4 y0 ffc67e81 ff633dbe ff827469 ff786873 ffcfb62d
+noise m3 o3 a0 16x12>5x4 y1 ffa02131 ff6b989f ffb0be3b ff5e883a ffdbb46b
+noise m3 o3 a0 16x12>5x4 y2 ffe00385 ff1a3fca ff9e3c40 ff926925 ff9b3ecf
+noise m3 o3 a0 16x12>5x4 y3 ffc765be ff7c73e7 ff8d60b5 ff867c0f ff4fc9ca
+noise m3 o3 a1 16x12>5x4 y0 6b533536 98352d68 592d2825 734e3640 7d655418
+noise m3 o3 a1 16x12>5x4 y1 8755111a 9f435e63 5e3e3e10 7a2c411c 53453d25
+noise m3 o3 a1 16x12>5x4 y2 4a410127 8a0c2271 2f20060a 422c1609 502e132c
+noise m3 o3 a1 16x12>5x4 y3 f1bc5fb4 69342d60 3f262127 a26e4207 4c154044
+noise m3 o3 a0 40x30>6x4 y0 ffc67e81 ff947d55 ffb7b75a ffff56e1 ff83395b ffd98455
+noise m3 o3 a0 40x30>6x4 y1 ff61e177 ff4f6a64 ff8081b4 ff4a5cae ffac9d6d ff719f61
+noise m3 o3 a0 40x30>6x4 y2 ffa228b7 ff90479e ff851a99 ff5ae6e5 ff279175 ffba7ec1
+noise m3 o3 a0 40x30>6x4 y3 ff554b30 ff85c578 ff913782 ff597384 ff52a076 ff8885aa
+noise m3 o3 a1 40x30>6x4 y0 6b533536 59332b1e 825b5933 70702663 a24f283f c2b2664d
+noise m3 o3 a1 40x30>6x4 y1 4f0a4d26 a3353f3d 6030243a 4d161c35 9b6f6e30 6b3f481d
+noise m3 o3 a1 40x30>6x4 y2 eb9525a9 5c371237 361d0521 822e7575 a2195a4f 584a254a
+noise m3 o3 a1 40x30>6x4 y3 6f252418 7c415e35 51301f2e b6414959 5210242e 9f4f5c6b
+noise m3 o3 a0 5x4>8x7 y0 ffc67e81 ff79ccbe ff4dfad9 ff53f7c2 ff6889cf ff6d30cb ff20965d 9f01771f
+noise m3 o3 a0 5x4>8x7 y1 ff867740 ff6b9485 ff66aa9f ff80b57b ffa07a6f ffb3496c ff898670 9f4b6347
+noise m3 o3 a0 5x4>8x7 y2 ff526e19 ff5b6f5b ff747173 ffa7744c ffcb702c ffe26d27 ffd07a84 9f7d506a
+noise m3 o3 a0 5x4>8x7 y3 ff435d41 ff44835e ff677d6d ffbb3668 ffd07240 ffceb12e ffae7e9d 9f65427e
+noise m3 o3 a0 5x4>8x7 y4 ff54454f ff627360 ff787e73 ff995288 ffb89663 ffcbd149 ffaf759a 9f673274
+noise m3 o3 a0 5x4>8x7 y5 ff832742 ffb64262 ffa97385 ff40c6ac ff81dd95 ffd7cd77 ffd35e7b 9f831e4e
+noise m3 o3 a0 5x4>8x7 y6 92521224 92741f38 9268404f 92178268 9242895d 927d754b 927d3242 5b4f0f27
+noise m3 o3 a1 5x4>8x7 y0 6b533536 c54dae9f f44aefd0 e349dbac b346738e 923a226e c811803e 8b01681b
+noise m3 o3 a1 5x4>8x7 y1 56312919 83335e56 9b377d70 943f7858 894f4a45 8b5e2b3d c4646d56 8940553c
+noise m3 o3 a1 5x4>8x7 y2 44161e06 511d241f 5b2b2829 6141281e 6e5a2d13 85753919 ba975b68 81674254
+noise m3 o3 a1 5x4>8x7 y3 360f140d 4d152a1d 652e2c2c 81631337 7f693222 7e65551a 9e6d4c66 6b462e52
+noise m3 o3 a1 5x4>8x7 y4 31100d0f 491c241c 68323131 93583050 8c624f3a 7e636727 82553d54 52321c40
+noise m3 o3 a1 5x4>8x7 y5 351b080d 4533131c 64373638 991e7e6a 9747845b 846f6f40 65512d34 372b0c1d
+noise m3 o3 a1 5x4>8x7 y6 1f110407 27200910 39202021 58095341 58255339 4d414028 362e1819 1c18050c
+noise m3 o3 a0 12x10>9x7 y0 ffc67e81 ff4ef9d6 ff6f65d5 ff01bf31 ff5c6e37 ff947d55 ffea5613 ffa07588 ff399060
+noise m3 o3 a0 12x10>9x7 y1 ffc51a64 ff81bc6c ff8a3668 ffa77345 ff76a593 ffb45676 fffb4a8d ff7a9976 ff3c9c5d
+noise m3 o3 a0 12x10>9x7 y2 ff92156a ff882e4c ff32783e ff9d4579 ff6b7c63 ff959a94 ffb35eaf ffd8c946 ff8eab90
+noise m3 o3 a0 12x10>9x7 y3 ffa7554b ffab7791 ff57759c ff7eae92 ff547169 ff91a557 ff96f57e ff90823d ff899b80
+noise m3 o3 a0 12x10>9x7 y4 ff847b57 ff7c7da9 ffa7726e ff59c72c ff9a486d ff7a639b ffb2cf82 ff7e546f ff5061a2
+noise m3 o3 a0 12x10>9x7 y5 ff3b71ca ff845b9b ff4b34a5 ffa90b39 ff65aea7 ff78bb6a ffcf1e17 ff2289cb ff4a6c92
+noise m3 o3 a0 12x10>9x7 y6 ffaf2368 ff8148b4 ff2c707a ff8039a2 ff76786a ffb2846b ff22d563 ff4da665 ff6f9e7b
+noise m3 o3 a1 12x10>9x7 y0 6b533536 f24aeccb a4445286 de01a62b 4d1c2112 59332b1e 7b712909 a07a5060 4c112e1d
+noise m3 o3 a1 12x10>9x7 y1 9876103c 91436843 773d1f39 392d1415 7e31604b 6749292f 4949183a bc626f5c a120623e
+noise m3 o3 a1 12x10>9x7 y2 62390928 69251f2f 55171729 7049183c a03f542f 2a161317 bf7e4a93 9c7f803c 240e1818
+noise m3 o3 a1 12x10>9x7 y3 8a5a2f29 6e542f51 772c3a54 5c2d3f34 6014202b 984f5c34 b677b26b 723f3a1b 954d5b49
+noise m3 o3 a1 12x10>9x7 y4 9b4f4934 2d201b1d 88593a2d d03aa418 371d1119 9544455d 543f432f 391d1011 751c263d
+noise m3 o3 a1 12x10>9x7 y5 971a487b 9d513a5d 4c270b37 5e3e0515 60203841 50243f23 e1b71b14 3a0a1c2e 320e1524
+noise m3 o3 a1 12x10>9x7 y6 b06b2240 59341e36 51191e2c ab592579 872e2e48 6c544231 8c186f2a 2e121a0c 60293e2d
+turn m3 o3 24>12 by 90 y2 ffbac653 ff01afec ffdf47da ff144fdc ff5f86b3 ff81ae1f ff3a85df ff4accb5
+turn m3 o3 24>12 by 90 y3 ff333dea ffc0ae96 fffb0770 ffa50836 ff7d71a9 ff450189 ffbb7995 ffa0998f
+turn m3 o3 24>12 by 90 y4 ff745e70 ffb59bb7 ffbcf804 ff4a3515 ff1f11ab fffb4d86 ff9da965 ffc6e50a
+turn m3 o3 24>12 by 90 y5 ff6e30a6 ffb2dcf0 ffd4e016 ff96fbd9 ffb6eef9 fff57936 ff125c4f ffce5606
+turn m3 o3 24>12 by 90 y6 ffde94f9 ff54b18b ffc15fd3 ffe55c8f ff7f6980 ff504666 ff18b300 ff966f0f
+turn m3 o3 24>12 by 90 y7 ffcec701 ff85ba03 ff4b7493 ffe0b76f ff044058 ff76d20d fff72b50 ff470ddf
+turn m3 o3 24>12 by 90 y8 ff13e502 fffb6f7b ff09fa5a fffe445d ff9a0d45 ff9c17d1 ffc520c3 ffd5e9d9
+turn m3 o3 24>12 by 90 y9 ffcf626d ffb6a844 ffdb2559 ffff9a6a ffe2c638 ff446b82 ffe4470a ff841a8e
+turn m3 o3 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m3 o3 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m3 o3 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m3 o3 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m3 o3 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m3 o3 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m3 o3 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m3 o3 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m3 o3 24>12 by 30 y2 ffa47115 ff3c582c ff5e587b ff956fa6 ff9c224c ffad5d2d ff1c4cb4 ffc29a7d
+turn m3 o3 24>12 by 30 y3 ff76a5ad ff71c456 ffa03788 ff99a966 ffcb4414 ff5d2e40 ffbf4a3c ff384183
+turn m3 o3 24>12 by 30 y4 ff5ae696 ff6d8753 ff776181 ffce865f ff75585e ff725f4a ff5081c9 ff6c939b
+turn m3 o3 24>12 by 30 y5 ff3e68d5 ffd55a80 ff668479 ffc6829d ffc7943f ff959a9f ff9d6586 ffb68970
+turn m3 o3 24>12 by 30 y6 ff5acaaa ffa2689e ff44597e ffc78103 ff7f6980 ff148941 ff948490 ffc7bb35
+turn m3 o3 24>12 by 30 y7 ff96b777 ff66b452 ff9d7e4f ff46bb36 ffaebb25 ff51a6a9 ff594b45 ffb07dbe
+turn m3 o3 24>12 by 30 y8 ffe5574b ff572969 ffa572af ff8ea4c7 ff56aa86 ffa29088 ff727854 ff971a98
+turn m3 o3 24>12 by 30 y9 ff3477c0 ff954576 ffab91ae ff93aa83 ffc79d38 ff765b85 ff8f595d ff975f80
+turn m3 o3 24>24 by 30 y8 ff776181 ffc52691 ffce865f ffc1569d ff75585e ff9a12c9 ff725f4a ff702c86
+turn m3 o3 24>24 by 30 y9 ff68c568 ffcae1ad ff9d6182 ffb76d49 ffbe7454 ff698d41 ff5fcc31 ffeaadb7
+turn m3 o3 24>24 by 30 y10 ff668479 ff886187 ffc6829d ff7cc28c ffc7943f ff63794e ff959a9f ffa8a0bd
+turn m3 o3 24>24 by 30 y11 ffa2ab67 ffb15657 ffc3ceb3 ff609b98 ff8d603e ff697553 ff30646d ff6bcd50
+turn m3 o3 24>24 by 30 y12 ff44597e ff8c7e8b ffc78103 ff5c8150 ff7f6980 ff7f7271 ff148941 ff49c13b
+turn m3 o3 24>24 by 30 y13 ff294c2d ff91b8b7 ffb0cd33 ff8a8340 ffa48438 ff997f66 ff30725f ff52c55b
+turn m3 o3 24>24 by 30 y14 ff9d7e4f ff838e64 ff46bb36 ffb5847c ffaebb25 ff4ed15d ff51a6a9 ffb26e67
+turn m3 o3 24>24 by 30 y15 ffdeba61 ffca93d4 ff8298a4 ff9f7e75 ffaea468 ffbac47f ff979d9c ffe96338
+turn m3 o3 24>24 by 30 y8 ffc6829d ff81bfb5 ff7cc28c ffa48855 ffc7943f ffa79053 ff63794e ff60915d
+turn m3 o3 24>24 by 30 y9 ffbfbba0 ff86ebd1 ff63a392 ff6a3546 ff925238 ff92744a ff5f5961 ff3b4a7e
+turn m3 o3 24>24 by 30 y10 ffc3ceb3 ff93dcdc ff609b98 ff564654 ff8d603e ffb29c3c ff697553 ff2d516f
+turn m3 o3 24>24 by 30 y11 ffcbb76c ff8cb28c ff43a895 ff53827c ff877e62 ff9d9153 ff5a7949 ff115656
+turn m3 o3 24>24 by 30 y12 ffc78103 ff8f7f30 ff5c8150 ff5e8171 ff7f6980 ff9e7a7a ff7f7271 ff346c57
+turn m3 o3 24>24 by 30 y13 ffaea632 ff957508 ff6d7426 ff5c8451 ff897d65 ffc67d7f ffc17b91 ff4f6867
+turn m3 o3 24>24 by 30 y14 ffb0cd33 ffa89b1e ff8a8340 ff638e4a ffa48438 ffea7d48 ff997f66 ff325d64
+turn m3 o3 24>24 by 30 y15 ff8ac715 ffc69f46 ffc37172 ffa98655 ffc38f2a ffcc8f22 ff62a84f ff0a9c64
+turn m3 o3 200>20 by 30 y6 ff905c46 ff1eb741 ffc6bb72 ff885db3 ff826d82 ffac6f51 ffa665c0 ffbb34b2
+turn m3 o3 200>20 by 30 y7 ff475acf ff5daa4d ff2abf59 ff2e7b4b ff36575f ffb9574d ff96a649 ffc8364c
+turn m3 o3 200>20 by 30 y8 ffcca97d ff5e22af ff70c770 ff68c640 ffa6ccba ff8fa04e ff3b9b62 ff8c883a
+turn m3 o3 200>20 by 30 y9 ff8f6d9c ffd0c299 ffb56099 ffb2ac5b ffe0ab45 ff689974 ff6e7140 ff36aa68
+turn m3 o3 200>20 by 30 y10 ff65b371 ff0cc93c ff81d949 ffbc6d60 ffb1122c ff958558 ff2046d0 ff774ff3
+turn m3 o3 200>20 by 30 y11 ff58a378 ff6c6aa0 ffa16fab ff64a29e ffb38bab ff46714e ffd1b368 ff339c75
+turn m3 o3 200>20 by 30 y12 ff808274 ff184635 ff5e4d45 ffaa6966 ff824ebf ff7ea4a1 ff856d5d ffa97fc8
+turn m3 o3 200>20 by 30 y13 ff0c8397 ff48dab9 ff49e250 ff7574d5 ff639ce7 ff7366bf ff40e571 ff92a83d
+weights m3 o4 w0 30+0>0+4 x0 alpha ff from 3 bf 40
+weights m3 o4 w0 30+0>0+4 x1 alpha ff from 10 40 bf
+weights m3 o4 w0 30+0>0+4 x2 alpha ff from 18 bf 40
+weights m3 o4 w0 30+0>0+4 x3 alpha ff from 25 40 bf
+weights m3 o4 w0 20+0>0+5 x0 alpha ff from 1 80 80
+weights m3 o4 w0 20+0>0+5 x1 alpha ff from 5 80 80
+weights m3 o4 w0 20+0>0+5 x2 alpha ff from 9 80 80
+weights m3 o4 w0 20+0>0+5 x3 alpha ff from 13 80 80
+weights m3 o4 w0 20+0>0+5 x4 alpha ff from 17 80 80
+weights m3 o4 w0 20+0>0+7 x0 alpha ff from 0 12 ed
+weights m3 o4 w0 20+0>0+7 x1 alpha ff from 3 37 c8
+weights m3 o4 w0 20+0>0+7 x2 alpha ff from 6 5b a4
+weights m3 o4 w0 20+0>0+7 x3 alpha ff from 9 80 80
+weights m3 o4 w0 20+0>0+7 x4 alpha ff from 12 a4 5b
+weights m3 o4 w0 20+0>0+7 x5 alpha ff from 15 c8 37
+weights m3 o4 w0 20+0>0+7 x6 alpha ff from 18 ed 12
+weights m3 o4 w0 20+0>0+10 x0 alpha ff from 0 80 80
+weights m3 o4 w0 20+0>0+10 x1 alpha ff from 2 80 80
+weights m3 o4 w0 20+0>0+10 x2 alpha ff from 4 80 80
+weights m3 o4 w0 20+0>0+10 x3 alpha ff from 6 80 80
+weights m3 o4 w0 20+0>0+10 x7 alpha ff from 14 80 80
+weights m3 o4 w0 20+0>0+10 x8 alpha ff from 16 80 80
+weights m3 o4 w0 20+0>0+10 x9 alpha ff from 18 80 80
+weights m3 o4 w0 20+0>0+13 x0 alpha ff from 0 ba 45
+weights m3 o4 w0 20+0>0+13 x1 alpha ff from 1 31 ce
+weights m3 o4 w0 20+0>0+13 x2 alpha ff from 3 a7 58
+weights m3 o4 w0 20+0>0+13 x3 alpha ff from 4 1d e2
+weights m3 o4 w0 20+0>0+13 x10 alpha ff from 15 58 a7
+weights m3 o4 w0 20+0>0+13 x11 alpha ff from 17 ce 31
+weights m3 o4 w0 20+0>0+13 x12 alpha ff from 18 45 ba
+weights m3 o4 w0 20+0>0+19 x0 alpha ff from 0 f8 07
+weights m3 o4 w0 20+0>0+19 x1 alpha ff from 1 eb 14
+weights m3 o4 w0 20+0>0+19 x2 alpha ff from 2 de 21
+weights m3 o4 w0 20+0>0+19 x3 alpha ff from 3 d0 2f
+weights m3 o4 w0 20+0>0+19 x16 alpha ff from 16 21 de
+weights m3 o4 w0 20+0>0+19 x17 alpha ff from 17 14 eb
+weights m3 o4 w0 20+0>0+19 x18 alpha ff from 18 07 f8
+weights m3 o4 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m3 o4 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m3 o4 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m3 o4 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m3 o4 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m3 o4 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m3 o4 w0 5+0>0+13 x0 alpha b1 from 0 b1
+weights m3 o4 w0 5+0>0+13 x1 alpha ff from 0 eb 14
+weights m3 o4 w0 5+0>0+13 x2 alpha ff from 0 89 76
+weights m3 o4 w0 5+0>0+13 x3 alpha ff from 0 27 d8
+weights m3 o4 w0 5+0>0+13 x10 alpha ff from 3 76 89
+weights m3 o4 w0 5+0>0+13 x11 alpha ff from 3 14 eb
+weights m3 o4 w0 5+0>0+13 x12 alpha b1 from 4 b1
+weights m3 o4 w0 4+0>0+8 x0 alpha bf from 0 bf
+weights m3 o4 w0 4+0>0+8 x1 alpha ff from 0 bf 40
+weights m3 o4 w0 4+0>0+8 x2 alpha ff from 0 40 bf
+weights m3 o4 w0 4+0>0+8 x3 alpha ff from 1 bf 40
+weights m3 o4 w0 4+0>0+8 x5 alpha ff from 2 bf 40
+weights m3 o4 w0 4+0>0+8 x6 alpha ff from 2 40 bf
+weights m3 o4 w0 4+0>0+8 x7 alpha bf from 3 bf
+weights m3 o4 w0 100+0>0+3 x0 alpha ff from 16 d5 2a
+weights m3 o4 w0 100+0>0+3 x1 alpha ff from 49 80 80
+weights m3 o4 w0 100+0>0+3 x2 alpha ff from 82 2a d5
+weights m3 o4 w0 600+0>0+40 x0 alpha ff from 0 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x1 alpha ff from 15 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x2 alpha ff from 30 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x3 alpha ff from 45 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x37 alpha ff from 555 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x38 alpha ff from 570 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+weights m3 o4 w0 600+0>0+40 x39 alpha ff from 585 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+place m3 o4 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m3 o4 w0 20+5>1.5+20 x1 alpha ff from 4 80 80
+place m3 o4 w0 20+5>1.5+20 x2 alpha ff from 5 ff
+place m3 o4 w0 20+5>1.5+20 x3 alpha ff from 5 80 80
+place m3 o4 w0 20+5>1.5+20 x21 alpha 00 from -1
+place m3 o4 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m3 o4 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m3 o4 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m3 o4 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m3 o4 w0 20+0>2.5+20 x2 alpha 80 from 0 80
+place m3 o4 w0 20+0>2.5+20 x3 alpha ff from 0 80 80
+place m3 o4 w0 20+0>2.5+20 x21 alpha ff from 18 80 80
+place m3 o4 w0 20+0>2.5+20 x22 alpha 00 from -1
+place m3 o4 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m3 o4 w0 20+4.5>0+5 x0 alpha ff from 5 e5 1a
+place m3 o4 w0 20+4.5>0+5 x1 alpha ff from 7 b3 4c
+place m3 o4 w0 20+4.5>0+5 x2 alpha ff from 9 80 80
+place m3 o4 w0 20+4.5>0+5 x3 alpha ff from 11 4c b3
+place m3 o4 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m3 o4 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m3 o4 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m3 o4 w1 20+0>0+7 x0 alpha ff from 0 12 ed
+place m3 o4 w1 20+0>0+7 x1 alpha ff from 3 37 c8
+place m3 o4 w1 20+0>0+7 x2 alpha ff from 6 5b a4
+place m3 o4 w1 20+0>0+7 x3 alpha ff from 9 80 80
+place m3 o4 w1 20+0>0+7 x21 alpha 00 from -1
+place m3 o4 w1 20+0>0+7 x22 alpha 00 from -1
+place m3 o4 w1 20+0>0+7 x23 alpha 00 from -1
+noise m3 o4 a0 16x12>5x4 y0 ff22f8b8 ffbc87c8 ff5a8c4e ff8a3453 ff9e4f4d
+noise m3 o4 a0 16x12>5x4 y1 ff675474 ff75c936 ff6a7856 ffcf8635 ff810f8d
+noise m3 o4 a0 16x12>5x4 y2 ff89d328 ff1fda94 ff8a873d ff86bfbb ff293c2e
+noise m3 o4 a0 16x12>5x4 y3 ffb0cce2 ff46ab72 ff7c77c2 ff87d573 ffd34d53
+noise m3 o4 a1 16x12>5x4 y0 a4139f77 83554f63 b3376a37 a1522539 8b552c27
+noise m3 o4 a1 16x12>5x4 y1 7a302737 4222300f c8526346 94734712 26130216
+noise m3 o4 a1 16x12>5x4 y2 5b324b11 3905321e b56d531e 25131b1a e5243729
+noise m3 o4 a1 16x12>5x4 y3 6d4c5b62 f445a26a b85c558c 472b3826 23150d09
+noise m3 o4 a0 40x30>6x4 y0 ff6e90ab ff8ab5c6 ff2c7c63 ffc4405c ff85b26b ff798060
+noise m3 o4 a0 40x30>6x4 y1 ffac3c6c ff997093 ff7892aa ffd06541 ff9aad50 ff6f47c2
+noise m3 o4 a0 40x30>6x4 y2 ff5c46b0 ff7f79a8 ff90d855 ff909278 ff7c434e ff68686b
+noise m3 o4 a0 40x30>6x4 y3 ff6233be ff9c6e78 ff38c93e ffbca2b3 ffaeaeb5 ff6775ac
+noise m3 o4 a1 40x30>6x4 y0 38131823 85536d6a 5c182c24 53301841 88436429 34151c1e
+noise m3 o4 a1 40x30>6x4 y1 7b522338 a96f4c53 a7505a70 8973361d 32240f1d 9246216c
+noise m3 o4 a1 40x30>6x4 y2 ac3e1f80 672d2c42 b971a940 c8787e5e 994c2a2d 5a202224
+noise m3 o4 a1 40x30>6x4 y3 7831105b 482d1c22 7d225b1a 644c484d 865d4360 76303058
+noise m3 o4 a0 5x4>8x7 y0 a37e5052 c8718e87 c83bc5b0 c840c29e c84c8c9d c85f21af c82b5e63 a3017a1f
+noise m3 o4 a0 5x4>8x7 y1 cf806348 ff7e9b86 ff57c6be ff69cc9f ff829d92 ffa03b97 ff727574 cf3d8a48
+noise m3 o4 a0 5x4>8x7 y2 cf4c5d13 ff61724b ff697389 ff90865c ffb77c3a ffde5624 ffd17165 cf9f6f7c
+noise m3 o4 a0 5x4>8x7 y3 cf3b5029 ff4c7450 ff568674 ff9e5b63 ffca6045 ffd9971b ffc38574 cf8f5d9a
+noise m3 o4 a0 5x4>8x7 y4 cf364144 ff43765c ff4d9d68 ffa14277 ffcc5461 ffcdd627 ffad9784 cf784aaa
+noise m3 o4 a0 5x4>8x7 y5 cf5c293a ff8b4a59 ffa76d74 ff719095 ff7eb690 ffcde064 ffc9857d cf9c3178
+noise m3 o4 a0 5x4>8x7 y6 a35b1428 c8912545 c8b03e62 c8419784 c83dbf88 c8a1b46c c8ac605e a38c1a46
+noise m3 o4 a1 5x4>8x7 y0 44352222 863e6c64 c43ac0ac b63ab190 9a387876 6e341660 91174f3c 8e016a1b
+noise m3 o4 a1 5x4>8x7 y1 4c32251d 893d655a c03dab9d b542a080 a1497267 85522052 b5485d4e b334783e
+noise m3 o4 a1 5x4>8x7 y2 3c171b06 5521291e 6428343a 63353828 6a4c351b 7a6b2812 b08d5350 b0865f69
+noise m3 o4 a1 5x4>8x7 y3 300e1308 49162318 5c202f2a 6f4a202d 79612723 7967460d 9d77504f 966b456c
+noise m3 o4 a1 5x4>8x7 y4 270a0c0d 42112219 5e1e3826 855b1b3f 8f712a39 7a626514 87594d4c 78442c64
+noise m3 o4 a1 5x4>8x7 y5 2a13080b 41241518 57352728 88345354 98466e59 876c7638 755a443d 553c1737
+noise m3 o4 a1 5x4>8x7 y6 22130408 32260a12 41351721 6d165d4c 7d227755 715a663d 53473128 322b0815
+noise m3 o4 a0 12x10>9x7 y0 ffba7c89 ff64e6bd ff7b3bbf ff37a13e ff63885e ffac7651 ffe3624f ff77717f ff31a461
+noise m3 o4 a0 12x10>9x7 y1 ffb14455 ff5ab091 ff9c2343 ff81883e ff93807c ff9c3f7d ffec5667 ff978160 ff3bb35e
+noise m3 o4 a0 12x10>9x7 y2 ff990f60 ff7e2559 ff26932a ff9a4881 ff638270 ffa5b58f ffae80b3 ffd6ca35 ff81a7bc
+noise m3 o4 a0 12x10>9x7 y3 ffb47e67 ff977c8e ff4f60c1 ff7da085 ff77826d ff6f9374 ff8cdd5e ff8a844d ff8c9c81
+noise m3 o4 a0 12x10>9x7 y4 ff685e5b ff8b86ab ffbd7632 ff53b721 ff9a3373 ff896b95 ffb8a98c ff7f6291 ff2c38a5
+noise m3 o4 a0 12x10>9x7 y5 ff655ab4 ff944f9a ff2d3fa8 ff892c5a ff6f8387 ff73a96a ff8f5735 ff3f7ca0 ff557b92
+noise m3 o4 a0 12x10>9x7 y6 ff9c3275 ff6f42a8 ff18896c ff8049a5 ff9e9a72 ffb99b6b ff1ed87b ff54a26b ff60b17e
+noise m3 o4 a1 12x10>9x7 y0 865b474e d74dc7a7 853d296a ae117a28 60253a29 593c2a1c 8776372d 8f544552 6d124a2a
+noise m3 o4 a1 12x10>9x7 y1 97682733 9d316b5f 7e4d1423 361e1c15 773f4639 5e3a1a2d 52482631 af6f584c 8f1c6635
+noise m3 o4 a1 12x10>9x7 y2 56330622 7528183a 320b1318 8c502b43 8b334a2e 23151710 dc95709a 71566029 2612191f
+noise m3 o4 a1 12x10>9x7 y3 885f4339 64402c4a 7e2b3660 632f3c33 58202329 b6496653 89577c45 703b3a21 ae596b54
+noise m3 o4 a1 12x10>9x7 y4 863d3225 29231c19 9f754714 cf33a211 27170813 aa5c5164 58433d33 230f050a 730c1243
+noise m3 o4 a1 12x10>9x7 y5 88293965 a260355c 5117133b 69331127 6b222a3f 411b331e c27d381a 42131c2a 30111820
+noise m3 o4 a1 12x10>9x7 y6 bd6b2946 3a231420 2e07121c b65d2b85 75423e3e 906f603e 5d0d4d24 35151e0f 6d284d34
+turn m3 o4 24>12 by 90 y2 ff2565ab ffb779ac ff866ad7 ff92796d ff9aa62e ff5f71d9 ff619a6f ff602070
+turn m3 o4 24>12 by 90 y3 ff9d9288 ffa48472 ff804b5f ffb0a88e ff765a81 ffd0a376 ff7f41ae ff823469
+turn m3 o4 24>12 by 90 y4 ff653e64 ff88a878 ff586065 ff95666d ffbe7991 ff949a4e ff978827 ff46855a
+turn m3 o4 24>12 by 90 y5 ffb2767d ffb89398 ff83b765 ff93a065 ffa78e58 ff7f437d ff5d3d56 ff807da1
+turn m3 o4 24>12 by 90 y6 ffa4c199 ff74adba ffa19766 ffab7f5d ff50645f ff94c76b ff736882 ffb04764
+turn m3 o4 24>12 by 90 y7 ff88a64b ff699b92 ff7fc77c ff49a889 ff48bf38 ff7c8c8a ff658ebf ff424696
+turn m3 o4 24>12 by 90 y8 ffd6a474 ff6f7e5f ff958686 ff873c27 ff466083 ff92715a ffabb0ab ff509d78
+turn m3 o4 24>12 by 90 y9 ff72b97d ff8a736d ff86926f ffa85884 ffae83ab ff995466 ff694bb3 ff9da793
+turn m3 o4 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m3 o4 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m3 o4 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m3 o4 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m3 o4 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m3 o4 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m3 o4 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m3 o4 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m3 o4 24>12 by 30 y2 ff839d36 ff3d6999 ff836d3b ff7f26d1 ff446f9a ff91788a ff4089b4 ff4e60df
+turn m3 o4 24>12 by 30 y3 ff33de34 ffa36365 ffd89575 ff8e8a59 ff526284 ff753d2f ff9b548c ff1b8565
+turn m3 o4 24>12 by 30 y4 ff74b87f ff79925e ffb16997 ff9b5b81 ff8f2da0 ff83647f ff6282c1 ff57a792
+turn m3 o4 24>12 by 30 y5 ff8c54e5 ffdcb0ab ff785178 ff62d6af ff70615c ff87adbd ff8a4faf ff4d4d90
+turn m3 o4 24>12 by 30 y6 ffdf1775 ffa6808b ff6da0c4 ff766c20 ffc27d8f ff1dac3c ff87378d ff9b6443
+turn m3 o4 24>12 by 30 y7 ff8eb279 ff8fa698 ffaaa767 ff7ba973 ff8fc661 ffb2716f ff685f56 ffd394b8
+turn m3 o4 24>12 by 30 y8 ff563930 ff978ea4 ff7573b9 ff4b9b93 ff25b686 ff8f8e6c ff926e90 ff4331bd
+turn m3 o4 24>12 by 30 y9 ff2c913d ff99a0ca ffd5da9c ff85bd12 ffac3b43 ffbe257b ffa177a3 ffd6b2cc
+turn m3 o4 24>24 by 30 y8 ff84298f ffd7627e ffc6965f ff945d76 ff4d4e69 ff9713b1 ff9b504c ff534fa1
+turn m3 o4 24>24 by 30 y9 ff7ac992 ffdda89f ff5c5c62 ffd06754 ff955e5d ff619242 ff7abf53 ffb381a5
+turn m3 o4 24>24 by 30 y10 ff394f86 ffbc798e ffa38fae ffad9c5f ffc9af4c ff57a835 ffd5aad1 ffbe7c95
+turn m3 o4 24>24 by 30 y11 ff9a8c76 ffcf7f4a ffa8eae5 ff5a5864 ff9f783b ff43576b ff568671 ff5ad07b
+turn m3 o4 24>24 by 30 y12 ff605f90 ffb3744b ffa39343 ff508c78 ff977e6e ff336159 ff32a532 ff71d546
+turn m3 o4 24>24 by 30 y13 ff476c78 ff99f0c4 ffa5a00e ff5a8a3c ffc47f55 ff6b6375 ff3a9758 ff13c250
+turn m3 o4 24>24 by 30 y14 ff9a7b53 ff589451 ff83af45 ffc4836b ffbba72a ff08d46a ff8ec1a5 ff9a5057
+turn m3 o4 24>24 by 30 y15 ffd1bd5d ffaa98be ff4dc083 ffc07668 ffb7ba63 ff9ac38e ff9f818f ffb84a2f
+turn m3 o4 24>24 by 30 y8 ffc455a3 ff9c8d89 ffbaa465 ffe09944 ffdcaf47 ff9e994a ff6aab32 ff68de29
+turn m3 o4 24>24 by 30 y9 ffbc91a1 ff76d0b7 ff79b385 ffa17d4f ffbc8b41 ff998355 ff576f51 ff62896a
+turn m3 o4 24>24 by 30 y10 ffb9c6ad ff81ebd2 ff639288 ff681b39 ff935839 ff8f764b ff5a5963 ff354782
+turn m3 o4 24>24 by 30 y11 ffc1d3bc ff89d5d4 ff589190 ff5d5156 ff936d41 ffb5a63d ff5e7154 ff244f71
+turn m3 o4 24>24 by 30 y12 ffc2af63 ff83aa81 ff39a089 ff59827d ff8e8164 ff958b57 ff4e724d ff135e52
+turn m3 o4 24>24 by 30 y13 ffbe7f07 ff88792a ff5e7f4f ff627f6f ff876d81 ffa37a7e ff817075 ff336f56
+turn m3 o4 24>24 by 30 y14 ffaba52c ff91760a ff687828 ff598653 ff957e62 ffd17e7e ffb1768c ff426563
+turn m3 o4 24>24 by 30 y15 ffb3cc23 ffaa9828 ff8b8249 ff748c46 ffb38232 ffef7d44 ff848063 ff1d5c5f
+turn m3 o4 200>20 by 30 y6 ff815556 ff357e8b ff85b532 ff6c6b98 ff626250 ffe65e78 ff929f65 ff5e864d
+turn m3 o4 200>20 by 30 y7 ff99c1b2 ff473f83 ff7c76a1 ffdbe88e ff8d4ba0 ff4c8e4a ffa0538a ff3f926c
+turn m3 o4 200>20 by 30 y8 ffbfc8da ff84e64d ff4bc3d1 ff7739bb ff9ea2b8 ff2fa5ab ffc11ed4 ffba81b5
+turn m3 o4 200>20 by 30 y9 ff40a6c7 ff4c2872 ffd8e06f ffb5b28e ff9e987f ffe261cb ff90a564 ff5d6584
+turn m3 o4 200>20 by 30 y10 ffdb25d6 ffadc564 ff6f2d4e ff7e7092 ff762753 ff5bcd96 ff652442 ff338843
+turn m3 o4 200>20 by 30 y11 ffd3753d ff587c6c ff95bcb5 ff9e7e5a ff76327f ffb38075 ff9d2e52 fff381db
+turn m3 o4 200>20 by 30 y12 ff7c5e8a ff918a40 ff318c5c ff92553e ff8493b6 ff554293 ffb83c90 ff54b8ab
+turn m3 o4 200>20 by 30 y13 ffb29f4b ff90829d ff5e3a21 ff2e9d62 ff429cc0 ffceb858 ffc99286 ff917fc0
+weights m4 o3 w0 30+0>0+4 x0 alpha ff from 0 ff
+weights m4 o3 w0 30+0>0+4 x1 alpha ff from 7 8f 8f
+weights m4 o3 w0 30+0>0+4 x2 alpha ff from 15 ff
+weights m4 o3 w0 30+0>0+4 x3 alpha ff from 22 8f 8f
+weights m4 o3 w0 20+0>0+5 x0 alpha ff from 0 ff
+weights m4 o3 w0 20+0>0+5 x1 alpha ff from 4 ff
+weights m4 o3 w0 20+0>0+5 x2 alpha ff from 8 ff
+weights m4 o3 w0 20+0>0+5 x3 alpha ff from 12 ff
+weights m4 o3 w0 20+0>0+5 x4 alpha ff from 16 ff
+weights m4 o3 w0 20+0>0+7 x0 alpha ff from 0 ff
+weights m4 o3 w0 20+0>0+7 x1 alpha ff from 2 1e f0
+weights m4 o3 w0 20+0>0+7 x2 alpha ff from 5 48 d0
+weights m4 o3 w0 20+0>0+7 x3 alpha ff from 8 79 a5
+weights m4 o3 w0 20+0>0+7 x4 alpha ff from 11 aa 73
+weights m4 o3 w0 20+0>0+7 x5 alpha ff from 14 d5 43
+weights m4 o3 w0 20+0>0+7 x6 alpha ff from 17 f3 1a
+weights m4 o3 w0 20+0>0+10 x0 alpha ff from 0 ff
+weights m4 o3 w0 20+0>0+10 x1 alpha ff from 2 ff
+weights m4 o3 w0 20+0>0+10 x2 alpha ff from 4 ff
+weights m4 o3 w0 20+0>0+10 x3 alpha ff from 6 ff
+weights m4 o3 w0 20+0>0+10 x7 alpha ff from 14 ff
+weights m4 o3 w0 20+0>0+10 x8 alpha ff from 16 ff
+weights m4 o3 w0 20+0>0+10 x9 alpha ff from 18 ff
+weights m4 o3 w0 20+0>0+13 x0 alpha ff from 0 ff
+weights m4 o3 w0 20+0>0+13 x1 alpha ff from 1 84 9a
+weights m4 o3 w0 20+0>0+13 x2 alpha ff from 3 fc 09
+weights m4 o3 w0 20+0>0+13 x3 alpha ff from 4 68 b4
+weights m4 o3 w0 20+0>0+13 x10 alpha ff from 15 b9 63
+weights m4 o3 w0 20+0>0+13 x11 alpha ff from 16 0c fb
+weights m4 o3 w0 20+0>0+13 x12 alpha ff from 18 9f 7e
+weights m4 o3 w0 20+0>0+19 x0 alpha ff from 0 ff
+weights m4 o3 w0 20+0>0+19 x1 alpha ff from 1 fd 07
+weights m4 o3 w0 20+0>0+19 x2 alpha ff from 2 f9 10
+weights m4 o3 w0 20+0>0+19 x3 alpha ff from 3 f0 1e
+weights m4 o3 w0 20+0>0+19 x16 alpha ff from 16 23 ee
+weights m4 o3 w0 20+0>0+19 x17 alpha ff from 17 13 f7
+weights m4 o3 w0 20+0>0+19 x18 alpha ff from 18 09 fc
+weights m4 o3 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m4 o3 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m4 o3 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m4 o3 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m4 o3 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m4 o3 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m4 o3 w0 5+0>0+13 x0 alpha ff from 0 ff
+weights m4 o3 w0 5+0>0+13 x1 alpha ff from 0 b9 63
+weights m4 o3 w0 5+0>0+13 x2 alpha ff from 0 34 e0
+weights m4 o3 w0 5+0>0+13 x3 alpha ff from 1 f3 1a
+weights m4 o3 w0 5+0>0+13 x10 alpha ff from 3 1e f0
+weights m4 o3 w0 5+0>0+13 x11 alpha d3 from 4 d3
+weights m4 o3 w0 5+0>0+13 x12 alpha 5c from 4 5c
+weights m4 o3 w0 4+0>0+8 x0 alpha ff from 0 ff
+weights m4 o3 w0 4+0>0+8 x1 alpha ff from 0 8f 8f
+weights m4 o3 w0 4+0>0+8 x2 alpha ff from 1 ff
+weights m4 o3 w0 4+0>0+8 x3 alpha ff from 1 8f 8f
+weights m4 o3 w0 4+0>0+8 x5 alpha ff from 2 8f 8f
+weights m4 o3 w0 4+0>0+8 x6 alpha ff from 3 ff
+weights m4 o3 w0 4+0>0+8 x7 alpha 7f from 3 7f
+weights m4 o3 w0 100+0>0+3 x0 alpha fc from 0 fc
+weights m4 o3 w0 100+0>0+3 x1 alpha ff from 33 c7 53
+weights m4 o3 w0 100+0>0+3 x2 alpha ff from 66 58 c3
+weights m4 o3 w0 600+0>0+40 x0 alpha ff from 0 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x1 alpha ff from 15 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x2 alpha ff from 30 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x3 alpha ff from 45 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x37 alpha ff from 555 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x38 alpha ff from 570 22 22 22 22 22 22 22 11
+weights m4 o3 w0 600+0>0+40 x39 alpha ff from 585 22 22 22 22 22 22 22 11
+place m4 o3 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m4 o3 w0 20+5>1.5+20 x1 alpha 00 from -1
+place m4 o3 w0 20+5>1.5+20 x2 alpha ff from 5 dd 39
+place m4 o3 w0 20+5>1.5+20 x3 alpha ff from 5 39 dd
+place m4 o3 w0 20+5>1.5+20 x21 alpha ff from 14 39 dd
+place m4 o3 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m4 o3 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m4 o3 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m4 o3 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m4 o3 w0 20+0>2.5+20 x2 alpha 00 from -1
+place m4 o3 w0 20+0>2.5+20 x3 alpha ff from 0 8f 8f
+place m4 o3 w0 20+0>2.5+20 x21 alpha ff from 18 8f 8f
+place m4 o3 w0 20+0>2.5+20 x22 alpha 7f from 19 7f
+place m4 o3 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m4 o3 w0 20+4.5>0+5 x0 alpha ff from 4 8f 8f
+place m4 o3 w0 20+4.5>0+5 x1 alpha ff from 6 4d cc
+place m4 o3 w0 20+4.5>0+5 x2 alpha ff from 8 13 f7
+place m4 o3 w0 20+4.5>0+5 x3 alpha ff from 11 f9 10
+place m4 o3 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m4 o3 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m4 o3 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m4 o3 w1 20+0>0+7 x0 alpha ff from 0 ff
+place m4 o3 w1 20+0>0+7 x1 alpha ff from 2 1e f0
+place m4 o3 w1 20+0>0+7 x2 alpha ff from 5 48 d0
+place m4 o3 w1 20+0>0+7 x3 alpha ff from 8 79 a5
+place m4 o3 w1 20+0>0+7 x21 alpha 00 from -1
+place m4 o3 w1 20+0>0+7 x22 alpha 00 from -1
+place m4 o3 w1 20+0>0+7 x23 alpha 00 from -1
+noise m4 o3 a0 16x12>5x4 y0 ffc67e81 ff6c26cb ff7d7376 ff746277 ffd4c51c
+noise m4 o3 a0 16x12>5x4 y1 ffa02131 ff6e99a6 ffbcc533 ff50802d ffe6b760
+noise m4 o3 a0 16x12>5x4 y2 ffe00385 ff093bdd ffaf3737 ff9d5d17 ffa43ddb
+noise m4 o3 a0 16x12>5x4 y3 ffc765be ff786ef0 ff8c54c5 ff8a7c0d ff4bdcd6
+noise m4 o3 a1 16x12>5x4 y0 6b533536 8f38196a 582a2829 714d3442 7a655a0e
+noise m4 o3 a1 16x12>5x4 y1 8755111a ad49666d 4d383306 74203812 4a44391a
+noise m4 o3 a1 16x12>5x4 y2 4a410127 86001e7b 1b1b0000 392e0c03 4b2c112c
+noise m4 o3 a1 16x12>5x4 y3 f1bc5fb4 68312a64 331f132b a0734204 4e14474a
+noise m4 o3 a0 40x30>6x4 y0 ffc67e81 ff91805a ffb8cf4f ffff56e1 ff8e265c ffe0885c
+noise m4 o3 a0 40x30>6x4 y1 ff56f177 ff357064 ff8284bf ff374bab ffbea361 ff59a257
+noise m4 o3 a0 40x30>6x4 y2 ffa228b7 ff8a3d9a ff8f09a4 ff5ae6e5 ff148d7e ffc26fd5
+noise m4 o3 a0 40x30>6x4 y3 ff5a3e28 ff89d56c ff93247d ff567578 ff41a36e ff7f87a8
+noise m4 o3 a1 40x30>6x4 y0 6b533536 57302c1f 815a642e 70702663 aa572340 d8cb7157
+noise m4 o3 a1 40x30>6x4 y1 4400441d b0304b41 552c1e35 4509122c a97f7e2d 5f314311
+noise m4 o3 a1 40x30>6x4 y2 eb9525a9 5e370e36 341f0024 822e7575 ac155d58 554d1c53
+noise m4 o3 a1 40x30>6x4 y3 70282114 6c3e5e28 4f321a27 b9434a54 47001a29 a54c5e6d
+noise m4 o3 a0 5x4>8x7 y0 ffc67e81 ff7dd5c8 ff43ffe0 ff50ffbf ff707ed7 ff7320d4 ff1aa659 a6008813
+noise m4 o3 a0 5x4>8x7 y1 ff917f41 ff75a098 ff64bab6 ff7fd07e ffab7b72 ffc13875 ff969a78 a64d7748
+noise m4 o3 a0 5x4>8x7 y2 ff4c6e10 ff576c5d ff726879 ffaa7242 ffd66b12 ffee6814 ffe98196 a689547d
+noise m4 o3 a0 5x4>8x7 y3 ff395f41 ff2d965e ff58816c ffd11265 ffe86327 ffd2c217 ffb687b9 a6643f9b
+noise m4 o3 a0 5x4>8x7 y4 ff514656 ff5c8763 ff748875 ffa53994 ffc79a5e ffd1ee3f ffb77bb4 a665288c
+noise m4 o3 a0 5x4>8x7 y5 ff8d2645 ffdb3966 ffc0748f ff2bdebe ff78ffa5 ffeee27e fff35a86 a6901152
+noise m4 o3 a0 5x4>8x7 y6 985b0e24 9e92113a 987a3a55 98068e73 9837986b 998a7d53 a2932c42 63590423
+noise m4 o3 a1 5x4>8x7 y0 6b533536 cf50b8aa ff49ffdf e649e4ad ab49678f 8b3c136e d90e8e3c 97007716
+noise m4 o3 a1 5x4>8x7 y1 5d362c1b 94396a64 ac399083 9b3c8a5c 88504744 9065203f e5738361 a0486943
+noise m4 o3 a1 5x4>8x7 y2 42131d02 4d191c19 51261b23 553c1e14 63572400 8379360e cfb2657a 8f794866
+noise m4 o3 a1 5x4>8x7 y3 330b130b 48092c18 61282827 7f700032 7a722912 7a635a0d ae775279 764c2e66
+noise m4 o3 a1 5x4>8x7 y4 300f0c10 48162919 6c313432 9f642559 956e523a 7e647321 8b553e61 562f154b
+noise m4 o3 a1 5x4>8x7 y5 371d080e 443c0a17 673c3539 a7158f78 a9499d69 8d7c7943 6b592934 362a031b
+noise m4 o3 a1 5x4>8x7 y6 20130307 2525000c 38231b22 60005d49 63246244 514a452c 34311213 17160005
+noise m4 o3 a0 12x10>9x7 y0 ffc67e81 ff43ffdd ff7952e1 ff01be32 ff5e6732 ff91805a ffe95612 ffa47794 ff369d64
+noise m4 o3 a0 12x10>9x7 y1 ffc91262 ff82d75f ff8f2063 ffb76b43 ff69b8a8 ffb84971 ffff4696 ff65a479 ff36a85f
+noise m4 o3 a0 12x10>9x7 y2 ff8f136e ff911d3e ff1c8331 ffa03b7a ff648059 ff94a39b ffaf55b4 ffe4db3b ff94b6a3
+noise m4 o3 a0 12x10>9x7 y3 ffa85144 ffb87e9e ff5172a1 ff7ab597 ff416467 ff98a645 ff95ff7d ff8c712e ff96aa8a
+noise m4 o3 a0 12x10>9x7 y4 ff87794c ff6e7db6 ffbe6f62 ff4cd624 ffaa2f66 ff734fa5 ffb2db8c ff803b5c ff4e61b5
+noise m4 o3 a0 12x10>9x7 y5 ff2e78d5 ff8c5d91 ff362eb3 ffb00037 ff59c9be ff6dd46b ffd80a0b ff0899eb ff4e7195
+noise m4 o3 a0 12x10>9x7 y6 ffc22069 ff8b4ad1 ff1f8377 ff8540b3 ff758065 ffd08271 ff1aed6d ff52b265 ff83b88d
+noise m4 o3 a1 12x10>9x7 y0 6b533536 ff49ffdb 9a484088 de01a52b 411c160e 57302c1f 7a702808 ac86586d 4d0c301b
+noise m4 o3 a1 12x10>9x7 y1 9e7c0c3d 89426d35 763f1734 29290810 862c7159 6c4f272e 3f3f1239 ca617b62 bc1f7445
+noise m4 o3 a1 12x10>9x7 y2 5d350827 62201a26 4a0c1225 724c153d b545642f 0b03040a c17e4297 a88d953a 15010c14
+noise m4 o3 a1 12x10>9x7 y3 8c5c2c26 7360325c 7d2b3f5a 54293d34 5a071429 a459602c bf7dbf6e 6936290d ab5b6a55
+noise m4 o3 a1 12x10>9x7 y4 9b52482d 0e0c0e0e 8f68382a e13ab716 1d180010 a54a466a 47334330 30190607 841a2645
+noise m4 o3 a1 12x10>9x7 y5 99154c84 aa583f60 3b200235 533d0012 601d4248 42154221 e8c51010 2c001d2c 2f0d1322
+noise m4 o3 a1 12x10>9x7 y6 be772240 52301c39 4d111f27 ba5f2886 92292f49 70644433 900f7c2e 23111005 74304b36
+turn m4 o3 24>12 by 90 y2 ffbac653 ff01afec ffdf47da ff144fdc ff5f86b3 ff81ae1f ff3a85df ff4accb5
+turn m4 o3 24>12 by 90 y3 ff333dea ffc0ae96 fffb0770 ffa50836 ff7d71a9 ff450189 ffbb7995 ffa0998f
+turn m4 o3 24>12 by 90 y4 ff745e70 ffb59bb7 ffbcf804 ff4a3515 ff1f11ab fffb4d86 ff9da965 ffc6e50a
+turn m4 o3 24>12 by 90 y5 ff6e30a6 ffb2dcf0 ffd4e016 ff96fbd9 ffb6eef9 fff57936 ff125c4f ffce5606
+turn m4 o3 24>12 by 90 y6 ffde94f9 ff54b18b ffc15fd3 ffe55c8f ff7f6980 ff504666 ff18b300 ff966f0f
+turn m4 o3 24>12 by 90 y7 ffcec701 ff85ba03 ff4b7493 ffe0b76f ff044058 ff76d20d fff72b50 ff470ddf
+turn m4 o3 24>12 by 90 y8 ff13e502 fffb6f7b ff09fa5a fffe445d ff9a0d45 ff9c17d1 ffc520c3 ffd5e9d9
+turn m4 o3 24>12 by 90 y9 ffcf626d ffb6a844 ffdb2559 ffff9a6a ffe2c638 ff446b82 ffe4470a ff841a8e
+turn m4 o3 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m4 o3 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m4 o3 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m4 o3 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m4 o3 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m4 o3 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m4 o3 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m4 o3 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m4 o3 24>12 by 30 y2 ffa56b02 ff354512 ff544b7c ff986cb2 ff9d164f ffbd4814 ff0439b2 ffd0a173
+turn m4 o3 24>12 by 30 y3 ff72a6ba ff6bca48 ffa01d80 ff9bb45a ffe13a11 ff581e36 ffda441c ff2a3c74
+turn m4 o3 24>12 by 30 y4 ff50f5ab ff5d8950 ff644e87 ffd78552 ff735459 ff6f5843 ff3383db ff709c94
+turn m4 o3 24>12 by 30 y5 ff255be6 ffe4577d ff4f7876 ffd876a6 ffd7a13c ffa298ab ffa25078 ffc3925a
+turn m4 o3 24>12 by 30 y6 ff50d5ab ffa2699f ff3e4b7d ffd18900 ff7f6980 ff108740 ff98859c ffd0ca31
+turn m4 o3 24>12 by 30 y7 ff9bbd75 ff4fb43f ff976f3c ff28c61a ffa4c81c ff3ea6be ff47363e ffb87dcf
+turn m4 o3 24>12 by 30 y8 fff8483f ff3a0b63 ffa663b6 ff9ca1d0 ff4caa84 ffb0848b ff5e7650 ff9f0094
+turn m4 o3 24>12 by 30 y9 ff2871d6 ff872e7c ffa78ab9 ff9b9e8d ffd6982d ff704e87 ff86534b ff9d4a6e
+turn m4 o3 24>24 by 30 y8 ff644e87 ffd11b94 ffd78552 ffc44da9 ff735459 ffa702dd ff6f5843 ff6b1685
+turn m4 o3 24>24 by 30 y9 ff5bd361 ffd1f7af ff8b5581 ffb5643e ffcf734c ff59893a ff41eb19 fff8b6bf
+turn m4 o3 24>24 by 30 y10 ff4f7876 ff7a458a ffd876a6 ff6ad58f ffd7a13c ff586d50 ffa298ab ffb49ad9
+turn m4 o3 24>24 by 30 y11 ffabbb65 ffb54b49 ffd2dcc6 ff459ead ff99502d ff697451 ff1e5571 ff6bda48
+turn m4 o3 24>24 by 30 y12 ff3e4b7d ff8575a0 ffd18900 ff4c8052 ff7f6980 ff827377 ff108740 ff47c827
+turn m4 o3 24>24 by 30 y13 ff1c491b ff8bc3d7 ffb8db20 ff837a3e ffad8031 ffaf7769 ff1a5e58 ff48c952
+turn m4 o3 24>24 by 30 y14 ff976f3c ff878264 ff28c61a ffc77388 ffa4c81c ff3ce358 ff3ea6be ffcd646b
+turn m4 o3 24>24 by 30 y15 ffe6bd51 ffd596df ff7c98aa ffaf7075 ffc1a266 ffc9c682 ff949dac fffa672f
+turn m4 o3 24>24 by 30 y8 ffd876a6 ff7bcfc0 ff6ad58f ffab8948 ffd7a13c ffad9951 ff586d50 ff548a5b
+turn m4 o3 24>24 by 30 y9 ffd2d2ac ff76fee8 ff46af9c ff621c3c ff9c3927 ff9e6d48 ff544368 ff2a3589
+turn m4 o3 24>24 by 30 y10 ffd2dcc6 ff93edfc ff459ead ff482c4f ff99502d ffbfa537 ff697451 ff0d3b71
+turn m4 o3 24>24 by 30 y11 ffd6ae5e ff8cbfa1 ff36af9b ff3d7f7d ff907d60 ffb3a34d ff587c46 ff004e4d
+turn m4 o3 24>24 by 30 y12 ffd18900 ff927420 ff4c8052 ff457e75 ff7f6980 ffb27a83 ff827377 ff206256
+turn m4 o3 24>24 by 30 y13 ffbda918 ff996700 ff5c6d22 ff40854f ff837769 ffe57e8d ffcf7e99 ff42546a
+turn m4 o3 24>24 by 30 y14 ffb8db20 ffb99909 ff837a3e ff549246 ffad8031 fffe7646 ffaf7769 ff1b4660
+turn m4 o3 24>24 by 30 y15 ff8fd20a ffd09938 ffd95e7d ffae7c59 ffd28915 ffe48614 ff5faf43 ff009b62
+turn m4 o3 200>20 by 30 y6 ff974137 ff07c235 ffdec974 ffa14fd4 ff905f7d ffa66846 ffab57cc ffc11eb0
+turn m4 o3 200>20 by 30 y7 ff3f53e0 ff5baa4a ff23d151 ff167a46 ff31555d ffc25049 ff9daa44 ffca3049
+turn m4 o3 200>20 by 30 y8 ffe6b86e ff5116b5 ff6dd17d ff58d932 ffa6d7b3 ff9ea34a ff1ca662 ff94932b
+turn m4 o3 200>20 by 30 y9 ff9f68a3 ffd7dbad ffc45fab ffc0aa4c ffe2b541 ff52a586 ff777224 ff2fbc5e
+turn m4 o3 200>20 by 30 y10 ff59a970 ff09ca3b ff7aec3e ffcd7250 ffb1112c ff91774c ff1047d1 ff744cf4
+turn m4 o3 200>20 by 30 y11 ff49b66b ff6262ad ffbc70be ff5a9cae ffb784b2 ff366741 ffecbc57 ff2fa579
+turn m4 o3 200>20 by 30 y12 ff77778d ff022d2f ff53392d ffaf565a ff7d3ed1 ff7fa7b6 ff8b694e ffb474d6
+turn m4 o3 200>20 by 30 y13 ff067f9c ff49dfb9 ff3df24c ff6a76dd ff619de8 ff6e59c0 ff2bee66 ff8fa83a
+weights m4 o4 w0 30+0>0+4 x0 alpha ff from 3 dd 39
+weights m4 o4 w0 30+0>0+4 x1 alpha ff from 10 39 dd
+weights m4 o4 w0 30+0>0+4 x2 alpha ff from 18 dd 39
+weights m4 o4 w0 30+0>0+4 x3 alpha ff from 25 39 dd
+weights m4 o4 w0 20+0>0+5 x0 alpha ff from 1 8f 8f
+weights m4 o4 w0 20+0>0+5 x1 alpha ff from 5 8f 8f
+weights m4 o4 w0 20+0>0+5 x2 alpha ff from 9 8f 8f
+weights m4 o4 w0 20+0>0+5 x3 alpha ff from 13 8f 8f
+weights m4 o4 w0 20+0>0+5 x4 alpha ff from 17 8f 8f
+weights m4 o4 w0 20+0>0+7 x0 alpha ff from 0 0c fb
+weights m4 o4 w0 20+0>0+7 x1 alpha ff from 3 30 e4
+weights m4 o4 w0 20+0>0+7 x2 alpha ff from 6 5d be
+weights m4 o4 w0 20+0>0+7 x3 alpha ff from 9 8f 8f
+weights m4 o4 w0 20+0>0+7 x4 alpha ff from 12 c3 58
+weights m4 o4 w0 20+0>0+7 x5 alpha ff from 15 e7 2b
+weights m4 o4 w0 20+0>0+7 x6 alpha ff from 18 fc 09
+weights m4 o4 w0 20+0>0+10 x0 alpha ff from 0 8f 8f
+weights m4 o4 w0 20+0>0+10 x1 alpha ff from 2 8f 8f
+weights m4 o4 w0 20+0>0+10 x2 alpha ff from 4 8f 8f
+weights m4 o4 w0 20+0>0+10 x3 alpha ff from 6 8f 8f
+weights m4 o4 w0 20+0>0+10 x7 alpha ff from 14 8f 8f
+weights m4 o4 w0 20+0>0+10 x8 alpha ff from 16 8f 8f
+weights m4 o4 w0 20+0>0+10 x9 alpha ff from 18 8f 8f
+weights m4 o4 w0 20+0>0+13 x0 alpha ff from 0 d9 3e
+weights m4 o4 w0 20+0>0+13 x1 alpha ff from 1 2b e7
+weights m4 o4 w0 20+0>0+13 x2 alpha ff from 3 c3 58
+weights m4 o4 w0 20+0>0+13 x3 alpha ff from 4 17 f5
+weights m4 o4 w0 20+0>0+13 x10 alpha ff from 15 5d be
+weights m4 o4 w0 20+0>0+13 x11 alpha ff from 17 eb 27
+weights m4 o4 w0 20+0>0+13 x12 alpha ff from 18 43 d5
+weights m4 o4 w0 20+0>0+19 x0 alpha ff from 0 fe 02
+weights m4 o4 w0 20+0>0+19 x1 alpha ff from 1 fb 0c
+weights m4 o4 w0 20+0>0+19 x2 alpha ff from 2 f5 17
+weights m4 o4 w0 20+0>0+19 x3 alpha ff from 3 ee 23
+weights m4 o4 w0 20+0>0+19 x16 alpha ff from 16 1a f3
+weights m4 o4 w0 20+0>0+19 x17 alpha ff from 17 10 f9
+weights m4 o4 w0 20+0>0+19 x18 alpha ff from 18 04 fe
+weights m4 o4 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m4 o4 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m4 o4 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m4 o4 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m4 o4 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m4 o4 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m4 o4 w0 5+0>0+13 x0 alpha b9 from 0 b9
+weights m4 o4 w0 5+0>0+13 x1 alpha ff from 0 fc 09
+weights m4 o4 w0 5+0>0+13 x2 alpha ff from 0 9f 7e
+weights m4 o4 w0 5+0>0+13 x3 alpha ff from 0 1e f0
+weights m4 o4 w0 5+0>0+13 x10 alpha ff from 3 84 9a
+weights m4 o4 w0 5+0>0+13 x11 alpha ff from 3 0c fb
+weights m4 o4 w0 5+0>0+13 x12 alpha be from 4 be
+weights m4 o4 w0 4+0>0+8 x0 alpha cb from 0 cb
+weights m4 o4 w0 4+0>0+8 x1 alpha ff from 0 dd 39
+weights m4 o4 w0 4+0>0+8 x2 alpha ff from 0 39 dd
+weights m4 o4 w0 4+0>0+8 x3 alpha ff from 1 dd 39
+weights m4 o4 w0 4+0>0+8 x5 alpha ff from 2 dd 39
+weights m4 o4 w0 4+0>0+8 x6 alpha ff from 2 39 dd
+weights m4 o4 w0 4+0>0+8 x7 alpha cb from 3 cb
+weights m4 o4 w0 100+0>0+3 x0 alpha ff from 16 f0 1e
+weights m4 o4 w0 100+0>0+3 x1 alpha ff from 49 94 89
+weights m4 o4 w0 100+0>0+3 x2 alpha ff from 82 23 ee
+weights m4 o4 w0 600+0>0+40 x0 alpha ff from 0 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x1 alpha ff from 15 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x2 alpha ff from 30 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x3 alpha ff from 45 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x37 alpha ff from 555 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x38 alpha ff from 570 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+weights m4 o4 w0 600+0>0+40 x39 alpha ff from 585 13 13 13 13 13 13 13 13 12 12 12 12 12 12 12
+place m4 o4 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m4 o4 w0 20+5>1.5+20 x1 alpha ff from 4 8f 8f
+place m4 o4 w0 20+5>1.5+20 x2 alpha ff from 5 ff
+place m4 o4 w0 20+5>1.5+20 x3 alpha ff from 5 8f 8f
+place m4 o4 w0 20+5>1.5+20 x21 alpha 00 from -1
+place m4 o4 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m4 o4 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m4 o4 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m4 o4 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m4 o4 w0 20+0>2.5+20 x2 alpha 7f from 0 7f
+place m4 o4 w0 20+0>2.5+20 x3 alpha ff from 0 8f 8f
+place m4 o4 w0 20+0>2.5+20 x21 alpha ff from 18 8f 8f
+place m4 o4 w0 20+0>2.5+20 x22 alpha 00 from -1
+place m4 o4 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m4 o4 w0 20+4.5>0+5 x0 alpha ff from 5 f9 10
+place m4 o4 w0 20+4.5>0+5 x1 alpha ff from 7 d0 48
+place m4 o4 w0 20+4.5>0+5 x2 alpha ff from 9 8f 8f
+place m4 o4 w0 20+4.5>0+5 x3 alpha ff from 11 4d cc
+place m4 o4 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m4 o4 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m4 o4 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m4 o4 w1 20+0>0+7 x0 alpha ff from 0 0c fb
+place m4 o4 w1 20+0>0+7 x1 alpha ff from 3 30 e4
+place m4 o4 w1 20+0>0+7 x2 alpha ff from 6 5d be
+place m4 o4 w1 20+0>0+7 x3 alpha ff from 9 8f 8f
+place m4 o4 w1 20+0>0+7 x21 alpha 00 from -1
+place m4 o4 w1 20+0>0+7 x22 alpha 00 from -1
+place m4 o4 w1 20+0>0+7 x23 alpha 00 from -1
+noise m4 o4 a0 16x12>5x4 y0 ff10ffbd ffc78ad4 ff5a8f49 ff952153 ff9f5048
+noise m4 o4 a0 16x12>5x4 y1 ff604c72 ff77d627 ff6a7a4c ffde802f ff7f068f
+noise m4 o4 a0 16x12>5x4 y2 ff84db1a ff0fe098 ff947f37 ff82c6bf ff214025
+noise m4 o4 a0 16x12>5x4 y3 ffb1d3e6 ff49b169 ff766dc7 ff83e464 ffe04e4d
+noise m4 o4 a1 16x12>5x4 y0 a80ca67c 825a4f67 b3356e33 a95b1f39 90592e27
+noise m4 o4 a1 16x12>5x4 y1 7c2e2437 341f2c02 d9586c4b 947d3f12 1e0e0012
+noise m4 o4 a1 16x12>5x4 y2 532b4b06 30002f1c c177551d 25141b1b eb223b26
+noise m4 o4 a1 16x12>5x4 y3 69495960 ff4aab67 b6564d90 3c243619 18150b00
+noise m4 o4 a0 40x30>6x4 y0 ff6fa2ad ff8cc4d2 ff0d8355 ffce3146 ff8dc751 ff897c4c
+noise m4 o4 a0 40x30>6x4 y1 ffb62a6b ff9a6d98 ff778dbe ffe05b2c ff95c436 ff8033ca
+noise m4 o4 a0 40x30>6x4 y2 ff4636c2 ff7976ba ff94f63e ff96a279 ff892636 ff505560
+noise m4 o4 a0 40x30>6x4 y3 ff5f25c8 ff9f5e6c ff33e231 ffc4b8ca ffb5adca ff6271c0
+noise m4 o4 a1 40x30>6x4 y0 2e10191d 80557d6e 570e2c1d 3d1f0a31 9f517929 21111616
+noise m4 o4 a1 40x30>6x4 y1 6f4f1132 af764d57 9c4b507d 8c7a2d0f 281c0e12 9e571f7b
+noise m4 o4 a1 40x30>6x4 y2 bc391795 5c202443 c47cc433 dc869367 9d571a21 5012161a
+noise m4 o4 a1 40x30>6x4 y3 782e0862 321d0814 77206411 58454d51 986b4770 6f2b285f
+noise m4 o4 a0 5x4>8x7 y0 b599535d e1879d9c d339d3c2 d338d3ac d34b99b2 d36016cb e129666b b5009412
+noise m4 o4 a0 5x4>8x7 y1 db9f6c4e ff99b19e ff59dfd8 ff64f8b1 ff85b2a3 ffa82db2 ff758082 db34aa43
+noise m4 o4 a0 5x4>8x7 y2 db4e6307 ff63754b ff696c8d ff8e8c5b ffbb802c ffe44e1a ffe7756d dbac798b
+noise m4 o4 a0 5x4>8x7 y3 db335421 ff3c7f4d ff4a846f ffac3e5e ffe34830 ffe19c00 ffd6927f db9b5eba
+noise m4 o4 a0 5x4>8x7 y4 db354049 ff398560 ff41a865 ffaa267d ffde3c5e ffcee21c ffb2a992 db7746c3
+noise m4 o4 a0 5x4>8x7 y5 db67263f ffa84961 ffbe717c ff679ead ff72d3a5 ffdefc6d ffee948d dbb02787
+noise m4 o4 a0 5x4>8x7 y6 b8671128 e5b61948 d7ce3769 d72eac98 d722d79d d7b1c57a e5d26367 b8a31046
+noise m4 o4 a1 5x4>8x7 y0 463e1b20 98497a74 dc3edcc5 d23dd2a7 a63b8586 70340c6d a114553d a2008114
+noise m4 o4 a1 5x4>8x7 y1 523d221b a14a766b dd44cab9 d144c998 af4c8274 8c56165e d34b6a55 d331953f
+noise m4 o4 a1 5x4>8x7 y2 3d161b02 5820271d 61262d38 5c303724 61473110 786b230b c3a15a5a c2976977
+noise m4 o4 a1 5x4>8x7 y3 2e091104 440c2010 5119251e 664f0724 706a1314 73664600 ab88585b a67d4884
+noise m4 o4 a1 5x4>8x7 y4 2408090c 400a2516 5d193c25 8c640f45 947e1f39 775f680d 905a5454 81442a73
+noise m4 o4 a1 5x4>8x7 y5 2c13060b 42291015 5b3b2729 9b316165 af46846b 9276853e 7f654840 573b0f39
+noise m4 o4 a1 5x4>8x7 y6 26140307 342f020e 433e1221 7a0b6d5a 8f188f68 7b647045 59543027 302c000f
+noise m4 o4 a0 12x10>9x7 y0 ffd58797 ff5bffd2 ff872ede ff26ba35 ff64875e ffb38351 fffa6243 ff81758f ff35bb6c
+noise m4 o4 a0 12x10>9x7 y1 ffbf3e54 ff46cd9f ffaf0937 ff7c952f ff997e83 ff902d80 fffc4d5b ff967c61 ff35c45c
+noise m4 o4 a0 12x10>9x7 y2 ff9d0c6a ff841657 ff13a21a ffa9368d ff56846a ffa9c08e ffa872c2 ffe3d820 ff82add5
+noise m4 o4 a0 12x10>9x7 y3 ffc28e6a ff9b838d ff4453dc ff84ae87 ff728069 ff648b72 ff86f454 ff867643 ff9dac84
+noise m4 o4 a0 12x10>9x7 y4 ff705e52 ff888cba ffcc7123 ff40c818 ffa31e73 ff876595 ffc2b995 ff815989 ff2330ae
+noise m4 o4 a0 12x10>9x7 y5 ff5d65cd ffa34994 ff1239ba ff9f144b ff649594 ff64bd6e ffa4351b ff2982b8 ff5a8494
+noise m4 o4 a0 12x10>9x7 y6 ffaf3677 ff7540bf ff0ca164 ff9142c1 ffa9b271 ffd3a36f ff0ff088 ff5aab72 ff6acb8e
+noise m4 o4 a1 12x10>9x7 y0 8c63474f f951f5c6 87441c78 cd0a9626 59233026 5b3b2d1b 8f823526 9a5f4b5e 73114f2a
+noise m4 o4 a1 12x10>9x7 y1 a6752334 9e277865 89590e1c 1e15120b 7941493c 643b1730 36321821 c1805d52 9f1b7439
+noise m4 o4 a1 12x10>9x7 y2 57320323 7c28163b 1f000e0d 92592749 9a35552f 0b080b02 ed9f6ead 70596a22 210d141e
+noise m4 o4 a1 12x10>9x7 y3 94694c3c 61422c4d 8527376f 522d362f 51191a25 cb4c6e5a 84548340 6c36301a c96b7f60
+noise m4 o4 a1 12x10>9x7 y4 95443424 12121212 a582440f e52fbb10 0b0b000a b863546b 50414134 16090000 7f0a104b
+noise m4 o4 a1 12x10>9x7 y5 8c203f75 ba713967 400d0b3a 5936051c 72203047 2a072a18 e39d3115 3b081c32 250f151a
+noise m4 o4 a1 12x10>9x7 y6 e6833150 2a1a0f1b 20001011 d5702ea1 71404338 a7866e45 5b025126 2d141709 802e5b3d
+turn m4 o4 24>12 by 90 y2 ff045bae ffc379b4 ff846ef4 ff996d60 ffacae15 ff5174f6 ff54a664 ff5e0d73
+turn m4 o4 24>12 by 90 y3 ffaa9d8e ffab7b6b ff70444a ffbdb998 ff624787 ffe2ba6e ff7a2bc5 ff8b3161
+turn m4 o4 24>12 by 90 y4 ff54295d ff84b176 ff47545f ff8e5565 ffc57597 ff8da24a ffa6970d ff2f8558
+turn m4 o4 24>12 by 90 y5 ffbf7672 ffbe9391 ff7fc067 ff94a266 ffad934c ff832e88 ff53334e ff8385b1
+turn m4 o4 24>12 by 90 y6 ffadcb9e ff72b6bd ffa49569 ffb97a5f ff3f5560 ff95eb68 ff6d658a ffca3950
+turn m4 o4 24>12 by 90 y7 ff7aa346 ff6e92a0 ff81d376 ff37af95 ff49c922 ff728785 ff5a97c2 ff364292
+turn m4 o4 24>12 by 90 y8 ffeaa283 ff617f4c ff978690 ff8a220e ff38598e ff937255 ffbeb8af ff409d6c
+turn m4 o4 24>12 by 90 y9 ff6bc574 ff8c7368 ff7fa06b ffb35382 ffbb82b4 ff9d4960 ff663cc0 ffada79a
+turn m4 o4 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m4 o4 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m4 o4 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m4 o4 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m4 o4 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m4 o4 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m4 o4 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m4 o4 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m4 o4 24>12 by 30 y2 ff829b2e ff306397 ff807422 ff7b15e0 ff3b67a0 ff9a7b90 ff3596ba ff4863e3
+turn m4 o4 24>12 by 30 y3 ff2ce024 ffb2585d ffefa46c ff8a8363 ff4a5f93 ff6f2f19 ffa95585 ff0d9953
+turn m4 o4 24>12 by 30 y4 ff72b883 ff739b56 ffba559f ff9e5391 ff9716ba ff7c4e7d ff5980c3 ff42a688
+turn m4 o4 24>12 by 30 y5 ff8556f2 ffedbbc1 ff64337a ff4dedba ff6a5260 ff8ba8d7 ff8648bf ff413891
+turn m4 o4 24>12 by 30 y6 fff30574 ffb6849d ff64a7e7 ff716118 ffd5829c ff13a831 ff911a9b ff9b603b
+turn m4 o4 24>12 by 30 y7 ff86bd7a ff90b1a5 ffb6b15a ff71b273 ff98ce5d ffca6974 ff625e4e ffe299b9
+turn m4 o4 24>12 by 30 y8 ff452c1a ff8f9bb2 ff6460ba ff379d8c ff0fb381 ff899569 ff946ca5 ff4028c3
+turn m4 o4 24>12 by 30 y9 ff1d8f36 ff8fa8d2 ffe6eba9 ff84be00 ffae2740 ffcf1282 ffa571aa ffe6b1cc
+turn m4 o4 24>24 by 30 y8 ff760994 ffeb507e ffce9d53 ff9a5286 ff424b60 ffa307c6 ffa84850 ff3e33a5
+turn m4 o4 24>24 by 30 y9 ff70d396 ffeeb6a6 ff4b5b5c ffe7594a ff92515d ff4b9b37 ff64d741 ffc07ea7
+turn m4 o4 24>24 by 30 y10 ff213990 ffce6f90 ffa488b6 ffb8a754 ffd5bf4b ff52ad30 ffe1aada ffd26795
+turn m4 o4 24>24 by 30 y11 ff9b9475 ffda8633 ffa9f5fa ff433a60 ffb4792f ff293c73 ff507e73 ff4ae282
+turn m4 o4 24>24 by 30 y12 ff5453a2 ffba653b ffae9035 ff368e7d ffa47e70 ff225c52 ff31ac28 ff7ce539
+turn m4 o4 24>24 by 30 y13 ff306b76 ff98fbd0 ffb5a001 ff478d3f ffdf7955 ff625473 ff2d8f52 ff0ac548
+turn m4 o4 24>24 by 30 y14 ff9d6b43 ff548e4e ff82b531 ffcd7376 ffc4aa12 ff00dc68 ff9dccb1 ffa24158
+turn m4 o4 24>24 by 30 y15 ffdcd33e ffb59bcc ff31d278 ffd36669 ffc9bc5d ff9fcb9a ff9f76a0 ffce431d
+turn m4 o4 24>24 by 30 y8 ffcb42ac ff908d8e ffbda259 fffaa23a fff1c543 ffa5ae44 ff5eba1f ff63f116
+turn m4 o4 24>24 by 30 y9 ffc98eae ff6ce3c2 ff66c687 ffa97a41 ffd0993c ff9c8854 ff4f6254 ff57826a
+turn m4 o4 24>24 by 30 y10 ffc8dfc1 ff71fdeb ff45928f ff630a31 ff9d3d27 ff9a6f4a ff4d426b ff25348d
+turn m4 o4 24>24 by 30 y11 ffccddd1 ff88e5f4 ff3e92a1 ff4d354f ffa26532 ffbead38 ff596e50 ff063c6d
+turn m4 o4 24>24 by 30 y12 ffcfac58 ff7eb694 ff31a891 ff467d7c ff968162 ffaa9d50 ff446f49 ff00524b
+turn m4 o4 24>24 by 30 y13 ffc98300 ff886c1e ff497d50 ff4a7874 ff866780 ffba7b89 ff7e717a ff1e6455
+turn m4 o4 24>24 by 30 y14 ffbaa713 ff966a01 ff567427 ff41894e ff927966 fff3818c ffc17794 ff344d66
+turn m4 o4 24>24 by 30 y15 ffbbd512 ffbb9314 ff837b4a ff629044 ffc27c2a fffe7743 ff8f7564 ff0c465c
+turn m4 o4 200>20 by 30 y6 ff854f58 ff207189 ff7abf28 ff6c62a7 ff5d6640 fff5616d ff929865 ff4f7636
+turn m4 o4 200>20 by 30 y7 ffa5ccbd ff2f2283 ff756fac ffeaff8b ff9044ae ff3b9c38 ff9c4889 ff38955e
+turn m4 o4 200>20 by 30 y8 ffcdd2e2 ff87f350 ff4ac3d1 ff7839c1 ff9eabcc ff2ca5ad ffbc0ee3 ffbc94bc
+turn m4 o4 200>20 by 30 y9 ff20bcc8 ff3f146c ffe9ef6b ffc3b28f ffa6a383 fff04dda ff96af5d ff6c5387
+turn m4 o4 200>20 by 30 y10 ffff0de1 ffb1e561 ff77274c ff696499 ff6d0f44 ff48d097 ff56162f ff169520
+turn m4 o4 200>20 by 30 y11 ffd86f2d ff4d8054 ff94bdb5 ff9e775c ff803480 ffb37f75 ff9d2c4f fff980e0
+turn m4 o4 200>20 by 30 y12 ff7f5f93 ff94822a ff30835c ff964c31 ff8191c9 ff48339d ffbe2ea1 ff46c1ca
+turn m4 o4 200>20 by 30 y13 ffc6b232 ff9189ae ff5f3a10 ff0f9c60 ff279ad6 ffd3bd3f ffe39871 ff967cd0
+weights m6 o3 w0 30+0>0+4 x0 alpha 91 from 0 21 1e 19 15 10 0c 07 03
+weights m6 o3 w0 30+0>0+4 x1 alpha ff from 1 04 09 0d 12 16 1b 21 20 1b 17 12 0e 09 05 01
+weights m6 o3 w0 30+0>0+4 x2 alpha ff from 8 02 07 0b 10 14 19 1d 21 1e 19 15 10 0c 07 03
+weights m6 o3 w0 30+0>0+4 x3 alpha fe from 16 04 09 0d 12 16 1b 21 20 1b 17 12 0e 09 05
+weights m6 o3 w0 20+0>0+5 x0 alpha 9d from 0 3c 30 20 10 02
+weights m6 o3 w0 20+0>0+5 x1 alpha ff from 0 02 10 20 30 3c 30 20 10 02
+weights m6 o3 w0 20+0>0+5 x2 alpha ff from 4 02 10 20 30 3c 30 20 10 02
+weights m6 o3 w0 20+0>0+5 x3 alpha ff from 8 02 10 20 30 3c 30 20 10 02
+weights m6 o3 w0 20+0>0+5 x4 alpha fd from 12 02 10 20 30 3c 30 20 10
+weights m6 o3 w0 20+0>0+7 x0 alpha a9 from 0 52 3a 1b 02
+weights m6 o3 w0 20+0>0+7 x1 alpha ff from 0 04 1f 3d 51 36 17 01
+weights m6 o3 w0 20+0>0+7 x2 alpha ff from 3 06 23 43 4f 31 12
+weights m6 o3 w0 20+0>0+7 x3 alpha ff from 6 0a 27 47 4c 2d 0e
+weights m6 o3 w0 20+0>0+7 x4 alpha ff from 9 0d 2c 4c 48 28 0a
+weights m6 o3 w0 20+0>0+7 x5 alpha ff from 12 11 31 4f 44 24 07
+weights m6 o3 w0 20+0>0+7 x6 alpha fb from 14 01 16 36 4f 3f 20
+weights m6 o3 w0 20+0>0+10 x0 alpha b7 from 0 70 40 08
+weights m6 o3 w0 20+0>0+10 x1 alpha ff from 0 08 40 70 40 08
+weights m6 o3 w0 20+0>0+10 x2 alpha ff from 2 08 40 70 40 08
+weights m6 o3 w0 20+0>0+10 x3 alpha ff from 4 08 40 70 40 08
+weights m6 o3 w0 20+0>0+10 x7 alpha ff from 12 08 40 70 40 08
+weights m6 o3 w0 20+0>0+10 x8 alpha ff from 14 08 40 70 40 08
+weights m6 o3 w0 20+0>0+10 x9 alpha f7 from 16 08 40 70 40
+weights m6 o3 w0 20+0>0+13 x0 alpha c5 from 0 8b 3b
+weights m6 o3 w0 20+0>0+13 x1 alpha ff from 0 0d 6b 75 13
+weights m6 o3 w0 20+0>0+13 x2 alpha ff from 2 31 8b 43 01
+weights m6 o3 w0 20+0>0+13 x3 alpha ff from 3 0a 63 7b 18
+weights m6 o3 w0 20+0>0+13 x10 alpha ff from 14 17 7a 64 0a
+weights m6 o3 w0 20+0>0+13 x11 alpha ff from 15 01 41 8a 33
+weights m6 o3 w0 20+0>0+13 x12 alpha f1 from 17 11 74 6c
+weights m6 o3 w0 20+0>0+19 x0 alpha dc from 0 b8 24
+weights m6 o3 w0 20+0>0+19 x1 alpha ff from 0 1c b8 2b
+weights m6 o3 w0 20+0>0+19 x2 alpha ff from 1 17 b7 32
+weights m6 o3 w0 20+0>0+19 x3 alpha ff from 2 12 b2 3b
+weights m6 o3 w0 20+0>0+19 x16 alpha ff from 16 3a b4 12
+weights m6 o3 w0 20+0>0+19 x17 alpha ff from 17 32 b6 18
+weights m6 o3 w0 20+0>0+19 x18 alpha e2 from 18 29 b9
+weights m6 o3 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m6 o3 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m6 o3 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m6 o3 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m6 o3 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m6 o3 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m6 o3 w0 5+0>0+13 x0 alpha df from 0 bf 20
+weights m6 o3 w0 5+0>0+13 x1 alpha fd from 0 98 65
+weights m6 o3 w0 5+0>0+13 x2 alpha ff from 0 43 b2 0a
+weights m6 o3 w0 5+0>0+13 x3 alpha ff from 0 0f b9 37
+weights m6 o3 w0 5+0>0+13 x10 alpha ef from 3 36 ba
+weights m6 o3 w0 5+0>0+13 x11 alpha ba from 3 09 b1
+weights m6 o3 w0 5+0>0+13 x12 alpha 63 from 4 63
+weights m6 o3 w0 4+0>0+8 x0 alpha df from 0 bf 20
+weights m6 o3 w0 4+0>0+8 x1 alpha ff from 0 80 80
+weights m6 o3 w0 4+0>0+8 x2 alpha ff from 0 20 bf 20
+weights m6 o3 w0 4+0>0+8 x3 alpha ff from 1 80 80
+weights m6 o3 w0 4+0>0+8 x5 alpha ff from 2 80 80
+weights m6 o3 w0 4+0>0+8 x6 alpha df from 2 20 bf
+weights m6 o3 w0 4+0>0+8 x7 alpha 80 from 3 80
+weights m6 o3 w0 100+0>0+3 x0 alpha 83 from 0 06 08 08 07 07 07 05 06 06 06 06 05 04 05 05 04 04 04 04 03 03 03 03 02
+weights m6 o3 w0 100+0>0+3 x1 alpha ff from 3 01 01 01 01 02 02 02 02 03 03 02 03 04 04 04 04 03 05 05 05 05 06 04 06
+weights m6 o3 w0 100+0>0+3 x2 alpha ff from 36 01 01 01 01 02 02 02 02 02 03 03 03 03 04 03 04 04 05 05 05 04 06 06 06
+weights m6 o3 w0 600+0>0+40 x0 alpha 89 from 0 12 0f 10 0d 0d 0b 0b 09 08 07 05 05 03 02 01
+weights m6 o3 w0 600+0>0+40 x1 alpha ff from 1 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o3 w0 600+0>0+40 x2 alpha ff from 16 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o3 w0 600+0>0+40 x3 alpha ff from 31 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o3 w0 600+0>0+40 x37 alpha ff from 541 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o3 w0 600+0>0+40 x38 alpha ff from 556 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o3 w0 600+0>0+40 x39 alpha ff from 571 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+place m6 o3 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m6 o3 w0 20+5>1.5+20 x1 alpha 00 from -1
+place m6 o3 w0 20+5>1.5+20 x2 alpha ff from 4 08 af 48
+place m6 o3 w0 20+5>1.5+20 x3 alpha ff from 5 48 af 08
+place m6 o3 w0 20+5>1.5+20 x21 alpha ff from 14 48 af 08
+place m6 o3 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m6 o3 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m6 o3 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m6 o3 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m6 o3 w0 20+0>2.5+20 x2 alpha 00 from -1
+place m6 o3 w0 20+0>2.5+20 x3 alpha ff from 0 80 80
+place m6 o3 w0 20+0>2.5+20 x21 alpha ff from 18 80 80
+place m6 o3 w0 20+0>2.5+20 x22 alpha 80 from 19 80
+place m6 o3 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m6 o3 w0 20+4.5>0+5 x0 alpha ff from 2 01 24 5a 59 25 01
+place m6 o3 w0 20+4.5>0+5 x1 alpha ff from 5 1a 4f 62 30 04
+place m6 o3 w0 20+4.5>0+5 x2 alpha ff from 7 10 44 66 3b 0a
+place m6 o3 w0 20+4.5>0+5 x3 alpha ff from 9 09 3a 66 45 11
+place m6 o3 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m6 o3 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m6 o3 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m6 o3 w1 20+0>0+7 x0 alpha ff from 0 8c 55 1d 02
+place m6 o3 w1 20+0>0+7 x1 alpha ff from 0 04 1f 3d 51 36 17 01
+place m6 o3 w1 20+0>0+7 x2 alpha ff from 3 06 23 43 4f 31 12
+place m6 o3 w1 20+0>0+7 x3 alpha ff from 6 0a 27 47 4c 2d 0e
+place m6 o3 w1 20+0>0+7 x21 alpha 00 from -1
+place m6 o3 w1 20+0>0+7 x22 alpha 00 from -1
+place m6 o3 w1 20+0>0+7 x23 alpha 00 from -1
+noise m6 o3 a0 16x12>5x4 y0 6c43433d a850585a a84a4d3b a8515145 a6664b41
+noise m6 o3 a0 16x12>5x4 y1 a46d4846 ff747d7e ff767b65 ff828f6d fc958479
+noise m6 o3 a0 16x12>5x4 y2 a464415b ff657390 ff696871 ff74976e fc755f7f
+noise m6 o3 a0 16x12>5x4 y3 a2645263 fb757890 fb738387 fb779276 f8726d7d
+noise m6 o3 a1 16x12>5x4 y0 3d202e28 5f273b36 57232922 572c2a27 472e1f20
+noise m6 o3 a1 16x12>5x4 y1 48312123 7231383f 813a4037 7e414931 72423e35
+noise m6 o3 a1 16x12>5x4 y2 4f301d2d 8132364b 6e2e2c30 62303723 7437282b
+noise m6 o3 a1 16x12>5x4 y3 60402d40 853b424e 833e4c42 7e424338 7b35343a
+noise m6 o3 a0 40x30>6x4 y0 53282d2e 914b4047 91484245 914b484c 91464845 904b483a
+noise m6 o3 a0 40x30>6x4 y1 934a4645 ff8c6c75 ff7e7e80 ff828888 ff8a8a7a fe8d8d79
+noise m6 o3 a0 40x30>6x4 y2 934c4c42 ff8b7980 ff828583 ff7e7a81 ff838479 fe84847e
+noise m6 o3 a0 40x30>6x4 y3 93484a41 fe808581 fe868579 fe828485 fe897e80 fd868487
+noise m6 o3 a1 40x30>6x4 y0 2b141818 46241e23 43231f21 4f26282c 411f1f20 3f232017
+noise m6 o3 a1 40x30>6x4 y1 42211d22 79423038 7e403e3f 83454348 6f403b36 76433e36
+noise m6 o3 a1 40x30>6x4 y2 49282523 743e363a 7b40433f 81403f42 7a3f3e3c 7b3d3c40
+noise m6 o3 a1 40x30>6x4 y3 49252322 85434744 763d4038 83444244 7e423c41 89464749
+noise m6 o3 a0 5x4>8x7 y0 c3806b61 df68a699 df4cc7ae df54be9e df6775a0 df654593 d8357757 89126224
+noise m6 o3 a0 5x4>8x7 y1 df6f6e45 ff6c9483 ff68a99a ff81ab7e ffa07a6f ffab596d f7887e6c 9d4b6146
+noise m6 o3 a0 5x4>8x7 y2 df4d612c ff5a7760 ff727b74 ffa17558 ffc67139 ffd2743f f7bc787b 9d715065
+noise m6 o3 a0 5x4>8x7 y3 df3e583d ff497f5d ff6d776c ffaf4e64 ffce7542 ffcb9f41 f7ad7c8f 9d664278
+noise m6 o3 a0 5x4>8x7 y4 df4f4547 ff676f60 ff7c7974 ff956780 ffb59a65 ffc5ba59 f7ae758e 9d68326f
+noise m6 o3 a0 5x4>8x7 y5 d16f293d ef9e445c ef926f7b ef5aa694 ef80c685 efbdb36f e7bb5e73 9375204c
+noise m6 o3 a0 5x4>8x7 y6 7f4e1223 91711f38 9161424e 91297962 9142875c 91746e4b 8c793440 594d0f26
+noise m6 o3 a1 5x4>8x7 y0 5c393934 9d3e857a be3db39c b23ea185 943f5c6c 88383355 a622643b 770e541f
+noise m6 o3 a1 5x4>8x7 y1 542c2f22 82335d54 9838796b 93417158 894f4a45 935d3942 ba606552 863f523b
+noise m6 o3 a1 5x4>8x7 y2 3f181d0e 58202d26 652e3432 6d45312a 755a321d 8a703e28 ae83575d 7d5b404f
+noise m6 o3 a1 5x4>8x7 y3 340f160e 4d16291d 65302a2c 7c591e33 7f673423 83674e27 976a4b5d 69462d4f
+noise m6 o3 a1 5x4>8x7 y4 30121010 491d231d 69333032 8c513849 8c61513b 81625d31 7d553e4e 51331c3d
+noise m6 o3 a1 5x4>8x7 y5 2e1a0a0e 422c151a 60313535 882a6558 8c467552 7a5f603b 614c2f33 372a0e20
+noise m6 o3 a1 5x4>8x7 y6 1c120508 271f0910 391e2222 53104b3a 57255239 4a3a3d28 352d1a19 1c18050c
+noise m6 o3 a0 12x10>9x7 y0 a2735258 c959ac8c c95a538d c93e6747 c9497347 c9855e4c c9a95448 c9676066 bb276448
+noise m6 o3 a0 12x10>9x7 y1 cd933f49 ff7ba87c ff814874 ff8d6c51 ff809782 ffb36076 ffd35e80 ff8b8a72 ed438858
+noise m6 o3 a0 12x10>9x7 y2 cd7e2045 ff785066 ff4a6e56 ff776b59 ff747068 ff958981 ffbc8685 ffc8ac47 ed829c6e
+noise m6 o3 a0 12x10>9x7 y3 cd8f5052 ff9f7085 ff557397 ff6c898c ff687c6d ff8da76c ff92c26b ff949149 ed7a8e73
+noise m6 o3 a0 12x10>9x7 y4 cd636960 ff897ea1 ff906e84 ff768e4c ff8e6073 ff7c7593 ff929971 ff806c7f ed556693
+noise m6 o3 a0 12x10>9x7 y5 cd4e4b86 ff865b9f ff6c458e ff6d4765 ff707789 ff868e63 ff877354 ff477a99 ed52638f
+noise m6 o3 a0 12x10>9x7 y6 c07d2168 ef7a449a ef386074 ef594d85 ef75696c ef9d7d65 ef3cb35d ef4c965b de648266
+noise m6 o3 a1 12x10>9x7 y0 5a3a3336 a03f8f79 79304058 78154927 531b3623 4b32251d 67552d27 7a493f45 50102d21
+noise m6 o3 a1 12x10>9x7 y1 7553232b 98426551 7b3b2843 532b2520 77355340 66482c2f 6851313e ad615f54 89204e35
+noise m6 o3 a1 12x10>9x7 y2 5836121f 792d303f 6d252437 6836262b 7e333a2a 4e2d2423 9d6f5a5f 92726638 3a1a251d
+noise m6 o3 a1 12x10>9x7 y3 69492a2b 69462b47 6d27314d 6f2f3a3d 631f282b 86425139 a3637e51 76444624 803e4c3c
+noise m6 o3 a1 12x10>9x7 y4 6735362a 4c2e272e 7e493736 953a601e 4a232220 843b4150 6d423a34 41221919 681f2835
+noise m6 o3 a1 12x10>9x7 y5 6e242e4a 8d4d3352 6e3c1f3a 702c2529 6520273b 572f3223 965f3621 44181b23 3a121526
+noise m6 o3 a1 12x10>9x7 y6 72431833 5f392032 57221f2e 8836205b 7e302a46 64473d2d 6c215121 36151f0f 50243124
+turn m6 o3 24>12 by 90 y2 ff7f8d79 ff717aa0 ffa26ca8 ff7f7397 ff72a66b ff76a969 ff627ba4 ff75848c
+turn m6 o3 24>12 by 90 y3 ff805f9f ff7e887f ff9f708c ffa05780 ff918976 ff945e71 ffa66d86 ff7a5f76
+turn m6 o3 24>12 by 90 y4 ff906163 ff7d7979 ff909470 ff7b7569 ff938a81 ffb78180 ff978e5c ff816a66
+turn m6 o3 24>12 by 90 y5 ffa57572 ff9e7c97 ff9f917d ff8a986a ff9b997c ffa97c67 ff6a556a ff6f685d
+turn m6 o3 24>12 by 90 y6 ff9ca7b1 ff8aa0a2 ff8397a4 ff969951 ff827e5e ff788159 ff7f7c69 ff7b5560
+turn m6 o3 24>12 by 90 y7 ff8d8b65 ff88b266 ff62a08c ff8cb16f ff5b9265 ff58a663 ff98869c ff6971b4
+turn m6 o3 24>12 by 90 y8 ff76aa41 ffb3925f ff67937f ff958771 ff73745b ff657f6e ff8b7081 ff81a5a4
+turn m6 o3 24>12 by 90 y9 ff86a85c ff8da87e ff956274 ff8b7c6d ff916779 ff88777d ff8c6b6a ff6f7d9e
+turn m6 o3 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m6 o3 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m6 o3 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m6 o3 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m6 o3 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m6 o3 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m6 o3 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m6 o3 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m6 o3 24>12 by 30 y2 de798f6d ff76908b ff757992 ff7c6174 ff7a7366 ff767a7b ff7e7184 ff796593
+turn m6 o3 24>12 by 30 y3 ff7da571 ff75a56f ff937081 ff9a7f6b ff7b6c62 ff746262 ff745884 ff634f9a
+turn m6 o3 24>12 by 30 y4 ff7a9377 ff7f976f ff9a7076 ffad8276 ff7b5f69 ff7c7067 ff777099 ff7286a4
+turn m6 o3 24>12 by 30 y5 ff857198 ff976c7d ff91867c ffa08c79 ff908062 ff768968 ff8d858f ff87828c
+turn m6 o3 24>12 by 30 y6 ffa06e99 ff95717c ff7f7e69 ff92976f ff827e5e ff5e9863 ff62896b ff837475
+turn m6 o3 24>12 by 30 y7 ff828480 ff8a8875 ff999178 ff909770 ff8ca160 ff749167 ff787364 ff8b747d
+turn m6 o3 24>12 by 30 y8 ff86697e ff8e767f ff988995 ff819b9f ff6da584 ff898f74 ff8c796f ff836991
+turn m6 o3 24>12 by 30 y9 fa777472 fe9f756f ff989aa1 ff8aa97c ff879f71 ff7c8479 ff906978 fe857698
+turn m6 o3 24>24 by 30 y8 ff776181 ffc52691 ffce865f ffc1569d ff75585e ff9a12c9 ff725f4a ff702c86
+turn m6 o3 24>24 by 30 y9 ff68c568 ffcae1ad ff9d6182 ffb76d49 ffbe7454 ff698d41 ff5fcc31 ffeaadb7
+turn m6 o3 24>24 by 30 y10 ff668479 ff886187 ffc6829d ff7cc28c ffc7943f ff63794e ff959a9f ffa8a0bd
+turn m6 o3 24>24 by 30 y11 ffa2ab67 ffb15657 ffc3ceb3 ff609b98 ff8d603e ff697553 ff30646d ff6bcd50
+turn m6 o3 24>24 by 30 y12 ff44597e ff8c7e8b ffc78103 ff5c8150 ff7f6980 ff7f7271 ff148941 ff49c13b
+turn m6 o3 24>24 by 30 y13 ff294c2d ff91b8b7 ffb0cd33 ff8a8340 ffa48438 ff997f66 ff30725f ff52c55b
+turn m6 o3 24>24 by 30 y14 ff9d7e4f ff838e64 ff46bb36 ffb5847c ffaebb25 ff4ed15d ff51a6a9 ffb26e67
+turn m6 o3 24>24 by 30 y15 ffdeba61 ffca93d4 ff8298a4 ff9f7e75 ffaea468 ffbac47f ff979d9c ffe96338
+turn m6 o3 24>24 by 30 y8 ffbb929a ff96a8a1 ff8fa580 ffa58b56 ffb18446 ff9b884b ff71864e ff688f65
+turn m6 o3 24>24 by 30 y9 ffbcb29c ff8dc9b7 ff749f8e ff7b695a ff936945 ff8e7349 ff696c5b ff4d6376
+turn m6 o3 24>24 by 30 y10 ffb9b794 ff8fc2ae ff689b93 ff676965 ff88684a ff907d49 ff646e58 ff3d6166
+turn m6 o3 24>24 by 30 y11 ffbaa86a ff8daa7e ff619882 ff637e71 ff827a62 ff8d815b ff657757 ff336859
+turn m6 o3 24>24 by 30 y12 ffb49133 ff908f44 ff678757 ff648066 ff827a73 ff997d70 ff79756c ff42715b
+turn m6 o3 24>24 by 30 y13 ffadaa38 ff958a24 ff757f38 ff708153 ff907e61 ffad7c6f ff967676 ff4f6f63
+turn m6 o3 24>24 by 30 y14 ffa4ba40 ffa3992e ff928540 ff868549 ffa88446 ffbf8452 ff898161 ff4b7966
+turn m6 o3 24>24 by 30 y15 ff86b936 ffa7a045 ffaa8859 ffaa8b4d ffb3943a ffac9a3a ff71a055 ff369b6c
+turn m6 o3 200>20 by 30 y6 ff817d81 ff827e82 ff808180 ff7d7e7a ff7d7b7f ff7f7f82 ff7d817d ff7a827d
+turn m6 o3 200>20 by 30 y7 ff807b7e ff7e807d ff7d7e80 ff81817c ff808082 ff7d8084 ff7d7e7f ff7f8381
+turn m6 o3 200>20 by 30 y8 ff7e7f81 ff7f837e ff7c837f ff7d817b ff807c82 ff7e8281 ff857d7f ff818180
+turn m6 o3 200>20 by 30 y9 ff7c8083 ff7b837b ff817779 ff837b81 ff858182 ff85837f ff817d7c ff7a7e7e
+turn m6 o3 200>20 by 30 y10 ff7e8288 ff7b7f81 ff7e777e ff867c84 ff86827e ff85837c ff7f7d81 ff78797f
+turn m6 o3 200>20 by 30 y11 ff7e7d86 ff7e8080 ff7f8083 ff868381 ff83837e ff80827f ff828082 ff7b7a7e
+turn m6 o3 200>20 by 30 y12 ff7c7a7b ff7b797e ff7a7c82 ff828181 ff7f7d7b ff7e7f7e ff808480 ff7d837d
+turn m6 o3 200>20 by 30 y13 ff7e797a ff797a79 ff797b81 ff807d7e ff827f7e ff7d7f84 ff7e8387 ff7b827c
+weights m6 o4 w0 30+0>0+4 x0 alpha df from 0 13 18 1c 20 1f 1a 16 11 0d 08 04
+weights m6 o4 w0 30+0>0+4 x1 alpha ff from 4 03 08 0c 11 15 1a 1e 21 1c 18 13 10 0a 06 01
+weights m6 o4 w0 30+0>0+4 x2 alpha ff from 11 01 05 0a 0f 13 18 1c 20 1f 1a 16 11 0d 08 04
+weights m6 o4 w0 30+0>0+4 x3 alpha de from 19 03 08 0c 11 15 1a 1e 21 1c 18 13
+weights m6 o4 w0 20+0>0+5 x0 alpha df from 0 28 38 38 28 18 08
+weights m6 o4 w0 20+0>0+5 x1 alpha ff from 2 08 18 28 38 38 28 18 08
+weights m6 o4 w0 20+0>0+5 x2 alpha ff from 6 08 18 28 38 38 28 18 08
+weights m6 o4 w0 20+0>0+5 x3 alpha ff from 10 08 18 28 38 38 28 18 08
+weights m6 o4 w0 20+0>0+5 x4 alpha df from 14 08 18 28 38 38 28
+weights m6 o4 w0 20+0>0+7 x0 alpha e0 from 0 3c 52 38 19 01
+weights m6 o4 w0 20+0>0+7 x1 alpha ff from 1 05 21 41 50 33 15
+weights m6 o4 w0 20+0>0+7 x2 alpha ff from 4 07 25 45 4e 2f 10
+weights m6 o4 w0 20+0>0+7 x3 alpha ff from 7 0b 2a 48 4b 2b 0c
+weights m6 o4 w0 20+0>0+7 x4 alpha ff from 10 0f 2f 4e 46 26 08
+weights m6 o4 w0 20+0>0+7 x5 alpha ff from 13 14 32 50 41 22 05
+weights m6 o4 w0 20+0>0+7 x6 alpha de from 15 01 18 38 52 3c
+weights m6 o4 w0 20+0>0+10 x0 alpha df from 0 60 60 20
+weights m6 o4 w0 20+0>0+10 x1 alpha ff from 1 20 60 60 20
+weights m6 o4 w0 20+0>0+10 x2 alpha ff from 3 20 60 60 20
+weights m6 o4 w0 20+0>0+10 x3 alpha ff from 5 20 60 60 20
+weights m6 o4 w0 20+0>0+10 x7 alpha ff from 13 20 60 60 20
+weights m6 o4 w0 20+0>0+10 x8 alpha ff from 15 20 60 60 20
+weights m6 o4 w0 20+0>0+10 x9 alpha df from 17 20 60 60
+weights m6 o4 w0 20+0>0+13 x0 alpha e0 from 0 84 57 05
+weights m6 o4 w0 20+0>0+13 x1 alpha ff from 0 03 4e 87 27
+weights m6 o4 w0 20+0>0+13 x2 alpha ff from 2 19 7d 60 08
+weights m6 o4 w0 20+0>0+13 x3 alpha ff from 3 01 45 8b 2e
+weights m6 o4 w0 20+0>0+13 x10 alpha ff from 14 07 5f 7e 1a
+weights m6 o4 w0 20+0>0+13 x11 alpha ff from 16 26 86 4f 03
+weights m6 o4 w0 20+0>0+13 x12 alpha de from 17 05 56 83
+weights m6 o4 w0 20+0>0+19 x0 alpha e0 from 0 b9 27
+weights m6 o4 w0 20+0>0+19 x1 alpha ff from 0 19 b8 2e
+weights m6 o4 w0 20+0>0+19 x2 alpha ff from 1 14 b4 37
+weights m6 o4 w0 20+0>0+19 x3 alpha ff from 2 0f b1 3f
+weights m6 o4 w0 20+0>0+19 x16 alpha ff from 16 36 b4 15
+weights m6 o4 w0 20+0>0+19 x17 alpha ff from 17 2d b8 1a
+weights m6 o4 w0 20+0>0+19 x18 alpha df from 18 26 b9
+weights m6 o4 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m6 o4 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m6 o4 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m6 o4 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m6 o4 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m6 o4 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m6 o4 w0 5+0>0+13 x0 alpha ac from 0 a8 05
+weights m6 o4 w0 5+0>0+13 x1 alpha e8 from 0 be 2b
+weights m6 o4 w0 5+0>0+13 x2 alpha ff from 0 87 78
+weights m6 o4 w0 5+0>0+13 x3 alpha ff from 0 36 ba 10
+weights m6 o4 w0 5+0>0+13 x10 alpha ff from 3 76 89
+weights m6 o4 w0 5+0>0+13 x11 alpha e7 from 3 29 be
+weights m6 o4 w0 5+0>0+13 x12 alpha ab from 3 04 a6
+weights m6 o4 w0 4+0>0+8 x0 alpha b7 from 0 af 08
+weights m6 o4 w0 4+0>0+8 x1 alpha f7 from 0 af 48
+weights m6 o4 w0 4+0>0+8 x2 alpha ff from 0 48 af 08
+weights m6 o4 w0 4+0>0+8 x3 alpha ff from 0 08 af 48
+weights m6 o4 w0 4+0>0+8 x5 alpha ff from 1 08 af 48
+weights m6 o4 w0 4+0>0+8 x6 alpha f7 from 2 48 af
+weights m6 o4 w0 4+0>0+8 x7 alpha b7 from 2 08 af
+weights m6 o4 w0 100+0>0+3 x0 alpha df from 0 03 04 05 05 05 05 04 06 06 06 06 07 05 07 07 08 08 08 06 07 07 07 07 06
+weights m6 o4 w0 100+0>0+3 x1 alpha ff from 19 01 01 01 01 02 02 02 02 03 03 03 03 03 04 04 04 04 05 04 05 05 06 06 06
+weights m6 o4 w0 100+0>0+3 x2 alpha de from 52 01 01 01 01 01 02 02 02 02 03 02 03 03 04 04 04 03 05 05 05 05 06 06 05
+weights m6 o4 w0 600+0>0+40 x0 alpha df from 0 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07 05 05 03 02 01
+weights m6 o4 w0 600+0>0+40 x1 alpha ff from 8 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o4 w0 600+0>0+40 x2 alpha ff from 23 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o4 w0 600+0>0+40 x3 alpha ff from 38 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o4 w0 600+0>0+40 x37 alpha ff from 548 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o4 w0 600+0>0+40 x38 alpha ff from 563 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09 08 07
+weights m6 o4 w0 600+0>0+40 x39 alpha de from 578 01 02 03 05 05 07 08 08 0b 0b 0d 0d 0f 0f 12 0f 10 0d 0d 0b 0b 09
+place m6 o4 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m6 o4 w0 20+5>1.5+20 x1 alpha ff from 4 80 80
+place m6 o4 w0 20+5>1.5+20 x2 alpha ff from 4 20 bf 20
+place m6 o4 w0 20+5>1.5+20 x3 alpha ff from 5 80 80
+place m6 o4 w0 20+5>1.5+20 x21 alpha 00 from -1
+place m6 o4 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m6 o4 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m6 o4 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m6 o4 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m6 o4 w0 20+0>2.5+20 x2 alpha 80 from 0 80
+place m6 o4 w0 20+0>2.5+20 x3 alpha ff from 0 80 80
+place m6 o4 w0 20+0>2.5+20 x21 alpha ff from 18 80 80
+place m6 o4 w0 20+0>2.5+20 x22 alpha 00 from -1
+place m6 o4 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m6 o4 w0 20+4.5>0+5 x0 alpha ff from 3 09 3a 66 45 11
+place m6 o4 w0 20+4.5>0+5 x1 alpha ff from 5 04 2f 61 4f 1b
+place m6 o4 w0 20+4.5>0+5 x2 alpha ff from 7 01 24 5a 59 25 01
+place m6 o4 w0 20+4.5>0+5 x3 alpha ff from 10 1a 4f 62 30 04
+place m6 o4 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m6 o4 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m6 o4 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m6 o4 w1 20+0>0+7 x0 alpha ff from 0 58 54 38 19 01
+place m6 o4 w1 20+0>0+7 x1 alpha ff from 1 05 21 41 50 33 15
+place m6 o4 w1 20+0>0+7 x2 alpha ff from 4 07 25 45 4e 2f 10
+place m6 o4 w1 20+0>0+7 x3 alpha ff from 7 0b 2a 48 4b 2b 0c
+place m6 o4 w1 20+0>0+7 x21 alpha 00 from -1
+place m6 o4 w1 20+0>0+7 x22 alpha 00 from -1
+place m6 o4 w1 20+0>0+7 x23 alpha 00 from -1
+noise m6 o4 a0 16x12>5x4 y0 c3757367 df686567 df666f50 df727160 c3785959
+noise m6 o4 a0 16x12>5x4 y1 df7b626f ff66777d ff777a68 ff8f916c df695f7b
+noise m6 o4 a0 16x12>5x4 y2 df7c6880 ff697888 ff65806a ff7b907b df634a70
+noise m6 o4 a0 16x12>5x4 y3 c26e5b77 de5e6a78 de6d7883 de6a7674 c2565168
+noise m6 o4 a1 16x12>5x4 y0 6c3c4941 6d2b3836 7d384132 6b393531 4f312428
+noise m6 o4 a1 16x12>5x4 y1 61362a33 75293140 7b3d4031 77444228 562b272d
+noise m6 o4 a1 16x12>5x4 y2 73433245 77303642 6a303624 6f37362d 6a2f222d
+noise m6 o4 a1 16x12>5x4 y3 673b3245 8d38494b 7d40474a 723a363c 521f212c
+noise m6 o4 a0 40x30>6x4 y0 c35f5d64 df75606b df6c6a72 df747272 df727868 c2606854
+noise m6 o4 a0 40x30>6x4 y1 df786565 ff8b767d ff7e8c87 ff808578 ff938a7b de727171
+noise m6 o4 a0 40x30>6x4 y2 df717468 ff8a7f82 ff838580 ff847880 ff7f8282 de747673
+noise m6 o4 a0 40x30>6x4 y3 c25c5d64 de727572 de64756a de7b6971 de79756c c1645a64
+noise m6 o4 a1 40x30>6x4 y0 5e2c2b30 6c3a2d35 7035353b 743c3a3f 5e33322a 572d2d22
+noise m6 o4 a1 40x30>6x4 y1 62352a2e 78433739 84434847 78403e3a 6e413738 6f373537
+noise m6 o4 a1 40x30>6x4 y2 723b3937 78403e3d 7c3f4340 82443e44 813e4042 7036383b
+noise m6 o4 a1 40x30>6x4 y3 62302f34 6d393b38 6d313932 7242353b 713c3937 65343035
+noise m6 o4 a0 5x4>8x7 y0 92694c49 bf69847b bf43ac9a bf40b192 bf4c8091 bf543b90 bf30595d 920c6525
+noise m6 o4 a0 5x4>8x7 y1 c1735f46 fc7c9983 fc60bcac fc6ac59c fc82988f fc94558c fc737372 c1407a47
+noise m6 o4 a0 5x4>8x7 y2 c34e5724 ff627a57 ff69857f ff8b8a6a ffb17c4d ffc96643 ffbc756a c384676c
+noise m6 o4 a0 5x4>8x7 y3 c3394e2a ff4c7450 ff617c6c ff9d5e63 ffc96345 ffd38b31 ffc38574 c3895988
+noise m6 o4 a0 5x4>8x7 y4 c33b3f3b ff526d59 ff66806c ff965977 ffbc6d63 ffc8b247 ffb69080 c37d4a8c
+noise m6 o4 a0 5x4>8x7 y5 c1582938 fc884a58 fc966c74 fc748d91 fc82b38b fcbdc76d fcc6857b c191366d
+noise m6 o4 a0 5x4>8x7 y6 91521426 bd832641 bd8b475d bd468779 bd44ac7b bd8b9d65 bda05c5a 917a1f41
+noise m6 o4 a1 5x4>8x7 y0 412d2423 7b39635b a8379f8d a7369e82 8d356c6b 74302d55 881b4939 7b08571e
+noise m6 o4 a1 5x4>8x7 y1 4c2e2820 873c6258 b13d9889 b1419a7c 9d486e64 904f3852 b24a5b4d a234693b
+noise m6 o4 a1 5x4>8x7 y2 3b191c0d 5d243328 702c4441 753b4639 774f3d2a 84663628 ad7c544f 9d6a5558
+noise m6 o4 a1 5x4>8x7 y3 2f0e1409 49162318 5c262b28 6f49212c 78602923 7f69431c 9c77504f 8a634160
+noise m6 o4 a1 5x4>8x7 y4 280d0e0c 43162018 5e292e29 804f283e 8b65383a 81645728 875f4c4a 6e452c53
+noise m6 o4 a1 5x4>8x7 y5 2813090c 40241517 5b322b2d 85355050 95476a55 86616b3d 7459443c 51391a33
+noise m6 o4 a1 5x4>8x7 y6 1f120508 30220b11 422a1f23 65195244 74256a4c 67495939 50432f27 31280c17
+noise m6 o4 a0 12x10>9x7 y0 c4896767 df66b599 df684e8f df4b774c df5c865c dfa06254 dfb6635f df616770 c326714b
+noise m6 o4 a0 12x10>9x7 y1 e0964e49 ff6a9c87 ff83455c ff867452 ff8c887c ffaf5678 ffd2687a ff938862 df418d54
+noise m6 o4 a0 12x10>9x7 y2 e08e224c ff744e69 ff4d7653 ff756c66 ff71796b ff9d967f ffbb9586 ffbcae40 df799379
+noise m6 o4 a0 12x10>9x7 y3 e0a06a61 ff93788d ff5a6fa6 ff6c8884 ff78806e ff80a274 ff90bf60 ff8d8952 df72836f
+noise m6 o4 a0 12x10>9x7 y4 e05d6a70 ff8e7aa5 ff8f6d6f ff778947 ff905f79 ff807d8f ff96876e ff756e95 df43558a
+noise m6 o4 a0 12x10>9x7 y5 e0614b94 ff8e5499 ff594390 ff694673 ff737180 ff858c5c ff717c53 ff4d7a8f df516482
+noise m6 o4 a0 12x10>9x7 y6 c37b256e de674089 de2c5e6c de594e79 de7f6f65 de8e8160 de2eae61 de4e8955 c2517b5c
+noise m6 o4 a1 12x10>9x7 y0 73484244 aa45927e 7a323953 7d194f2a 5f26412d 543d2720 795f3a37 8343404a 5e103925
+noise m6 o4 a1 12x10>9x7 y1 7e532c2a 97375e58 753b1f34 4f282520 783d4a3a 5e40222d 73593c42 a663574a 771b4b2d
+noise m6 o4 a1 12x10>9x7 y2 5e3b1323 772d2a42 63262432 76382f32 742d3629 58363027 b27f7068 7d59572c 3a1b2520
+noise m6 o4 a1 12x10>9x7 y3 71503533 643e2c47 732c3451 702d3b38 5c22272a 97455b48 8e566d43 6f3b3d23 87404f40
+noise m6 o4 a1 12x10>9x7 y4 6a30342e 4f322632 824d3b2b 90355d1a 43221f21 8842454f 6946312c 3a1a151b 5d161f32
+noise m6 o4 a1 12x10>9x7 y5 762b2e4f 94573353 6c321d3b 75291f36 6a22243c 5830321f 92523a1e 43181b23 36131722
+noise m6 o4 a1 12x10>9x7 y6 74431934 492c1a24 491a182b 85372258 6d352e3c 6848442e 5716431d 33161c0f 4b1f3123
+turn m6 o4 24>12 by 90 y2 ff9a7798 ff885da3 ff7f8a82 ff66b763 ff6baf82 ff648595 ff827ca2 ff70726a
+turn m6 o4 24>12 by 90 y3 ff7f8282 ffa1639e ffa35d88 ff868665 ff965c79 ff936c88 ff6c5d62 ff724066
+turn m6 o4 24>12 by 90 y4 ff869578 ff917f73 ff8a7f6d ff909085 ffba8778 ff91806e ff81577b ff857f6a
+turn m6 o4 24>12 by 90 y5 ff97889b ff8c896c ff8f896f ffa69386 ffa67268 ff6a5f58 ff73815f ff757e70
+turn m6 o4 24>12 by 90 y6 ff8f8fac ff899c8a ff93974b ff7f7f63 ff878556 ff745a67 ff79505f ff6c6b9a
+turn m6 o4 24>12 by 90 y7 ff76b788 ff779a87 ff92a760 ff59855c ff709e77 ff91849d ff7264a1 ff7351a0
+turn m6 o4 24>12 by 90 y8 ffa0925e ff5ca688 ff958c74 ff5e9063 ff6c8d6d ff8f789a ff6a8ea2 ff5b5888
+turn m6 o4 24>12 by 90 y9 ff98977a ff95677a ff8b755d ff7e6572 ff857362 ff89767a ff739f97 ff88aa80
+turn m6 o4 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m6 o4 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m6 o4 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m6 o4 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m6 o4 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m6 o4 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m6 o4 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m6 o4 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m6 o4 24>12 by 30 y2 db878777 ff808e98 ff787187 ff745969 ff81786d ff7e7f6b ff827c7d db76576a
+turn m6 o4 24>12 by 30 y3 ff81a371 ff6c9989 ff916c87 ff896d74 ff777367 ff746c70 ff70609a ff745890
+turn m6 o4 24>12 by 30 y4 ff6faf67 ff7f8b72 ffa57079 ff9a7a6c ff6c5f5b ff775666 ff73629c ff656b97
+turn m6 o4 24>12 by 30 y5 ff82887d ff8f7b71 ff978e81 ffa77f73 ff8b785d ff817c7c ff8a7d9d ff778a9a
+turn m6 o4 24>12 by 30 y6 ff9a6497 ff95717b ff918875 ff988d77 ff7b8360 ff6c9972 ff77887c ff88777c
+turn m6 o4 24>12 by 30 y7 ff8e7989 ff908173 ff8d896d ff929554 ff7e945c ff5e8c60 ff708069 ff89796a
+turn m6 o4 24>12 by 30 y8 ff867c79 ff908d8a ff8e8f8b ff859b84 ff85a072 ff908b72 ff826f69 ff8a739a
+turn m6 o4 24>12 by 30 y9 ff916b70 ff9d6c75 ff9592a9 ff7bab8d ff72a180 ff80837b ff886a75 ff82729b
+turn m6 o4 24>24 by 30 y8 ff84298f ffd7627e ffc6965f ff945d76 ff4d4e69 ff9713b1 ff9b504c ff534fa1
+turn m6 o4 24>24 by 30 y9 ff7ac992 ffdda89f ff5c5c62 ffd06754 ff955e5d ff619242 ff7abf53 ffb381a5
+turn m6 o4 24>24 by 30 y10 ff394f86 ffbc798e ffa38fae ffad9c5f ffc9af4c ff57a835 ffd5aad1 ffbe7c95
+turn m6 o4 24>24 by 30 y11 ff9a8c76 ffcf7f4a ffa8eae5 ff5a5864 ff9f783b ff43576b ff568671 ff5ad07b
+turn m6 o4 24>24 by 30 y12 ff605f90 ffb3744b ffa39343 ff508c78 ff977e6e ff336159 ff32a532 ff71d546
+turn m6 o4 24>24 by 30 y13 ff476c78 ff99f0c4 ffa5a00e ff5a8a3c ffc47f55 ff6b6375 ff3a9758 ff13c250
+turn m6 o4 24>24 by 30 y14 ff9a7b53 ff589451 ff83af45 ffc4836b ffbba72a ff08d46a ff8ec1a5 ff9a5057
+turn m6 o4 24>24 by 30 y15 ffd1bd5d ffaa98be ff4dc083 ffc07668 ffb7ba63 ff9ac38e ff9f818f ffb84a2f
+turn m6 o4 24>24 by 30 y8 ffb06f8d ff9e7479 ffb17d5f ffce8250 ffc5844f ff9e8650 ff73993f ff64b935
+turn m6 o4 24>24 by 30 y9 ffbe7c9b ffa09393 ffa1a175 ffb99255 ffc39448 ff9f9149 ff769846 ff6ba84e
+turn m6 o4 24>24 by 30 y10 ffbca29c ff95b6a8 ff7ca48a ff90805c ffa37444 ff957c49 ff6c7257 ff5f7a6e
+turn m6 o4 24>24 by 30 y11 ffbdb899 ff90cab8 ff6ba197 ff6f665f ff8b6345 ff8d7449 ff696c59 ff48616f
+turn m6 o4 24>24 by 30 y12 ffbaae81 ff90ba9f ff679d90 ff63756d ff827156 ff93844d ff677456 ff36635f
+turn m6 o4 24>24 by 30 y13 ffb79d52 ff919d62 ff638e6a ff5f8374 ff7f7c6a ff908066 ff6f7661 ff366d55
+turn m6 o4 24>24 by 30 y14 ffaf9d39 ff94862b ff708245 ff67805c ff847c6b ffa67b78 ff8b7673 ff4b6f61
+turn m6 o4 24>24 by 30 y15 ffa9b33f ff9d9324 ff808237 ff75834a ff998156 ffb57f62 ff97796d ff557167
+turn m6 o4 200>20 by 30 y6 ff837e83 ff828082 ff80817e ff7e7e7d ff7d7b7f ff808281 ff7c827c ff7d827e
+turn m6 o4 200>20 by 30 y7 ff817b7d ff7d807f ff7f7b7e ff80807e ff7f8185 ff7c7f82 ff7d817e ff7e837f
+turn m6 o4 200>20 by 30 y8 ff7e7f81 ff7e837f ff7c8280 ff80817e ff807d81 ff7c8081 ff897c7f ff7e8180
+turn m6 o4 200>20 by 30 y9 ff7c8081 ff7d8479 ff817779 ff827c82 ff848282 ff83827f ff807e7d ff7a7e7f
+turn m6 o4 200>20 by 30 y10 ff7c8186 ff797c7d ff80777f ff857e83 ff85837f ff87817b ff7c7b80 ff76787f
+turn m6 o4 200>20 by 30 y11 ff7d7e86 ff7e837f ff827d84 ff8a867f ff82837e ff828381 ff7f7d81 ff7c797e
+turn m6 o4 200>20 by 30 y12 ff7c7a7e ff7b7b81 ff7e7f83 ff84847e ff7f7e7d ff7f817d ff808280 ff7b827d
+turn m6 o4 200>20 by 30 y13 ff7c7879 ff787a7b ff777a84 ff837d7e ff7f7f7e ff7d8085 ff7e8482 ff7b817c
+weights m7 o3 w0 30+0>0+4 x0 alpha 94 from 0 23 22 1f 1a 15 0e 08 03
+weights m7 o3 w0 30+0>0+4 x1 alpha ff from 1 05 0b 11 17 1c 20 24 22 20 1c 17 11 0b 05
+weights m7 o3 w0 30+0>0+4 x2 alpha ff from 8 03 08 0e 15 1a 1f 22 23 22 1f 1a 15 0e 08 03
+weights m7 o3 w0 30+0>0+4 x3 alpha ff from 16 05 0b 11 17 1c 20 24 22 20 1c 17 11 0b 05
+weights m7 o3 w0 20+0>0+5 x0 alpha a2 from 0 41 39 28 13
+weights m7 o3 w0 20+0>0+5 x1 alpha ff from 0 01 13 29 3a 41 39 28 13
+weights m7 o3 w0 20+0>0+5 x2 alpha ff from 4 01 13 29 3a 41 39 28 13
+weights m7 o3 w0 20+0>0+5 x3 alpha ff from 8 01 13 29 3a 41 39 28 13
+weights m7 o3 w0 20+0>0+5 x4 alpha ff from 12 01 13 29 3a 41 39 28 13
+weights m7 o3 w0 20+0>0+7 x0 alpha af from 0 5a 49 21
+weights m7 o3 w0 20+0>0+7 x1 alpha ff from 0 01 28 4b 5a 44 1c
+weights m7 o3 w0 20+0>0+7 x2 alpha ff from 3 05 2d 51 58 3f 16
+weights m7 o3 w0 20+0>0+7 x3 alpha ff from 6 0b 32 54 57 39 10
+weights m7 o3 w0 20+0>0+7 x4 alpha ff from 9 10 39 57 54 32 0b
+weights m7 o3 w0 20+0>0+7 x5 alpha ff from 12 16 3f 58 51 2d 05
+weights m7 o3 w0 20+0>0+7 x6 alpha ff from 15 1c 44 58 4d 28
+weights m7 o3 w0 20+0>0+10 x0 alpha c1 from 0 7e 50 03
+weights m7 o3 w0 20+0>0+10 x1 alpha ff from 0 04 51 7e 50 03
+weights m7 o3 w0 20+0>0+10 x2 alpha ff from 2 04 51 7e 50 03
+weights m7 o3 w0 20+0>0+10 x3 alpha ff from 4 04 51 7e 50 03
+weights m7 o3 w0 20+0>0+10 x7 alpha ff from 12 04 51 7e 50 03
+weights m7 o3 w0 20+0>0+10 x8 alpha ff from 14 04 51 7e 50 03
+weights m7 o3 w0 20+0>0+10 x9 alpha ff from 16 04 51 7e 50
+weights m7 o3 w0 20+0>0+13 x0 alpha d2 from 0 9f 49
+weights m7 o3 w0 20+0>0+13 x1 alpha ff from 0 07 81 89 0f
+weights m7 o3 w0 20+0>0+13 x2 alpha ff from 2 3e a0 53
+weights m7 o3 w0 20+0>0+13 x3 alpha ff from 3 01 7a 90 18
+weights m7 o3 w0 20+0>0+13 x10 alpha ff from 14 18 90 7a 01
+weights m7 o3 w0 20+0>0+13 x11 alpha ff from 16 53 9f 40
+weights m7 o3 w0 20+0>0+13 x12 alpha ff from 17 0e 8a 81
+weights m7 o3 w0 20+0>0+19 x0 alpha ef from 0 d9 20
+weights m7 o3 w0 20+0>0+19 x1 alpha ff from 0 16 d9 2a
+weights m7 o3 w0 20+0>0+19 x2 alpha ff from 1 0c d7 35
+weights m7 o3 w0 20+0>0+19 x3 alpha ff from 2 05 d2 43
+weights m7 o3 w0 20+0>0+19 x16 alpha ff from 16 43 d3 04
+weights m7 o3 w0 20+0>0+19 x17 alpha ff from 17 36 d5 0c
+weights m7 o3 w0 20+0>0+19 x18 alpha f8 from 18 2a d9
+weights m7 o3 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m7 o3 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m7 o3 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m7 o3 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m7 o3 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m7 o3 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m7 o3 w0 5+0>0+13 x0 alpha f3 from 0 e2 18
+weights m7 o3 w0 5+0>0+13 x1 alpha ff from 0 b4 7a
+weights m7 o3 w0 5+0>0+13 x2 alpha ff from 0 4f d1
+weights m7 o3 w0 5+0>0+13 x3 alpha ff from 1 da 3a
+weights m7 o3 w0 5+0>0+13 x10 alpha ff from 3 3a da
+weights m7 o3 w0 5+0>0+13 x11 alpha c6 from 4 c6
+weights m7 o3 w0 5+0>0+13 x12 alpha 66 from 4 66
+weights m7 o3 w0 4+0>0+8 x0 alpha f3 from 0 e2 18
+weights m7 o3 w0 4+0>0+8 x1 alpha ff from 0 9a 98
+weights m7 o3 w0 4+0>0+8 x2 alpha ff from 0 1a e2 18
+weights m7 o3 w0 4+0>0+8 x3 alpha ff from 1 9a 98
+weights m7 o3 w0 4+0>0+8 x5 alpha ff from 2 9a 98
+weights m7 o3 w0 4+0>0+8 x6 alpha f4 from 2 1a e2
+weights m7 o3 w0 4+0>0+8 x7 alpha 83 from 3 83
+weights m7 o3 w0 100+0>0+3 x0 alpha 85 from 0 06 08 08 08 08 08 06 07 07 07 07 07 05 06 06 05 05 05 05 03 04 04 03 03
+weights m7 o3 w0 100+0>0+3 x1 alpha ff from 3 01 01 01 01 02 02 03 03 03 04 03 04 04 05 05 05 04 06 06 06 07 07 05 07
+weights m7 o3 w0 100+0>0+3 x2 alpha ff from 36 01 01 01 02 02 02 02 03 02 03 04 04 04 05 04 05 06 06 06 06 05 07 07 07
+weights m7 o3 w0 600+0>0+40 x0 alpha 8b from 0 12 10 11 0f 10 0d 0d 0c 09 09 06 06 04 03 01
+weights m7 o3 w0 600+0>0+40 x1 alpha ff from 1 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o3 w0 600+0>0+40 x2 alpha ff from 16 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o3 w0 600+0>0+40 x3 alpha ff from 31 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o3 w0 600+0>0+40 x37 alpha ff from 541 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o3 w0 600+0>0+40 x38 alpha ff from 556 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o3 w0 600+0>0+40 x39 alpha ff from 571 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+place m7 o3 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m7 o3 w0 20+5>1.5+20 x1 alpha 00 from -1
+place m7 o3 w0 20+5>1.5+20 x2 alpha ff from 5 cf 53
+place m7 o3 w0 20+5>1.5+20 x3 alpha ff from 5 55 cd
+place m7 o3 w0 20+5>1.5+20 x21 alpha ff from 14 55 cd
+place m7 o3 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m7 o3 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m7 o3 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m7 o3 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m7 o3 w0 20+0>2.5+20 x2 alpha 00 from -1
+place m7 o3 w0 20+0>2.5+20 x3 alpha ff from 0 9a 98
+place m7 o3 w0 20+0>2.5+20 x21 alpha ff from 18 9a 98
+place m7 o3 w0 20+0>2.5+20 x22 alpha 83 from 19 83
+place m7 o3 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m7 o3 w0 20+4.5>0+5 x0 alpha ff from 3 2e 6b 69 2e
+place m7 o3 w0 20+4.5>0+5 x1 alpha ff from 5 21 60 6f 3b
+place m7 o3 w0 20+4.5>0+5 x2 alpha ff from 7 13 55 73 4a 07
+place m7 o3 w0 20+4.5>0+5 x3 alpha ff from 9 07 4a 73 55 13
+place m7 o3 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m7 o3 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m7 o3 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m7 o3 w1 20+0>0+7 x0 alpha ff from 0 9e 67 1e
+place m7 o3 w1 20+0>0+7 x1 alpha ff from 1 21 49 58 42 1b
+place m7 o3 w1 20+0>0+7 x2 alpha ff from 3 05 2c 4f 56 3d 15
+place m7 o3 w1 20+0>0+7 x3 alpha ff from 6 0b 31 52 55 38 10
+place m7 o3 w1 20+0>0+7 x21 alpha 00 from -1
+place m7 o3 w1 20+0>0+7 x22 alpha 00 from -1
+place m7 o3 w1 20+0>0+7 x23 alpha 00 from -1
+noise m7 o3 a0 16x12>5x4 y0 6e474b42 aa596365 aa494a35 aa505145 aa715148
+noise m7 o3 a0 16x12>5x4 y1 b27c4f49 ff878d90 ff7b7e69 ff8f9c70 ffb09e8d
+noise m7 o3 a0 16x12>5x4 y2 a6673f5d ff6c81a3 ff60606b ff76a566 ff7f5e8d
+noise m7 o3 a0 16x12>5x4 y3 b1715972 ff8b8ea6 ff799491 ff7fa483 ff8a7b94
+noise m7 o3 a1 16x12>5x4 y0 4324362f 6b2c463e 59212820 5b2f2c2a 4a311e23
+noise m7 o3 a1 16x12>5x4 y1 4c372423 7d353b47 8f3e463e 904e5534 7f4c483d
+noise m7 o3 a1 16x12>5x4 y2 4d301b2b 89343853 66272429 5d2f3918 813e292e
+noise m7 o3 a1 16x12>5x4 y3 6a4a324b 9d46505c 92445948 89494941 933f3c48
+noise m7 o3 a0 40x30>6x4 y0 53263031 904f464e 90483e43 904b454c 90434946 904e4d3b
+noise m7 o3 a0 40x30>6x4 y1 9e4e4a4b ffa57a88 ff87878b ff8b9694 ff989781 ffa6a590
+noise m7 o3 a0 40x30>6x4 y2 924b4e3f ff998289 ff858a88 ff7b797d ff838177 ff918f8d
+noise m7 o3 a0 40x30>6x4 y3 9e4d5046 ff949c99 ff919381 ff8d8f91 ff96838d ff9b9e9f
+noise m7 o3 a1 40x30>6x4 y0 2b121a18 4e272128 3f211b1f 54272a2e 411e1f21 42242215
+noise m7 o3 a1 40x30>6x4 y1 44211d23 8d4e343f 8a454445 934c4d52 72443d37 884d473f
+noise m7 o3 a1 40x30>6x4 y2 49282622 7a42383c 7d434742 81404042 793e3c3b 85413f47
+noise m7 o3 a1 40x30>6x4 y3 51292626 9d4f5452 7b3f4539 904c484c 8b4a4048 a3515557
+noise m7 o3 a0 5x4>8x7 y0 dc9e736e ed7dbfb5 ed45e4c6 ed4ee4b2 ed7172bd ed6b38b0 ed30845e 950a7916
+noise m7 o3 a0 5x4>8x7 y1 ff897c4a ff81aa9d ff68c2b7 ff81d28e ffb17e78 ffc24f7f ff9c8e79 ad4e7846
+noise m7 o3 a0 5x4>8x7 y2 f0476923 ff528062 ff70757a ffae6a50 ffdd6918 ffeb7730 ffda848c a279537b
+noise m7 o3 a0 5x4>8x7 y3 ee305f3a ff33925c ff676e6d ffc52c5c ffee651e ffdeb42e ffc18fa5 a0673c96
+noise m7 o3 a0 5x4>8x7 y4 fd564751 ff72826a ff828083 ff9e6395 ffc7a969 ffdee35f ffc88ba6 ab6b2585
+noise m7 o3 a0 5x4>8x7 y5 ef812443 ffc74063 ffa1778c ff4ebeae ff79e99b ffddd47e ffe56781 a1801154
+noise m7 o3 a0 5x4>8x7 y6 885b0a21 92920f38 92694355 9213906e 922c926a 92827554 9292303f 5c540420
+noise m7 o3 a1 5x4>8x7 y0 64443937 b94b9e93 e242dfbf ce42c89e 98455a7c 923a2a60 c01d703d 89096a18
+noise m7 o3 a1 5x4>8x7 y1 60353223 9d3f6f68 b23b9887 a5408f67 8b524947 a56a344b e173785f 9f486942
+noise m7 o3 a1 5x4>8x7 y2 40141d09 571a2921 5e2a282c 6346221e 685c2404 917e4021 c7a06270 8b6c4762
+noise m7 o3 a1 5x4>8x7 y3 30071509 46092714 5e2d1a24 76640329 7872260c 8770571d a87c566f 73502c65
+noise m7 o3 a1 5x4>8x7 y4 30100e0f 4a1b261a 7437323a a05b3a59 9f6f6142 8d6d7133 895b4557 53301446
+noise m7 o3 a1 5x4>8x7 y5 301c060c 43350d17 6a34393e 9c27786b a54b9665 89707142 68582f35 3426031e
+noise m7 o3 a1 5x4>8x7 y6 1c140106 2525000c 3a1d2325 59045944 621f6246 4f43412c 33331414 15150005
+noise m7 o3 a0 12x10>9x7 y0 b1845760 d264c49d d2614fa2 d2396646 d23f8649 d2936350 d2bd5b4a d2636177 d2206b50
+noise m7 o3 a0 12x10>9x7 y1 e1aa4343 ff7ed190 ff8b3681 ff9b6942 ff84b193 ffc55677 ffe9598b ff91907c ff3f945b
+noise m7 o3 a0 12x10>9x7 y2 d787123f ff73486d ff397949 ff786b49 ff716164 ff918a82 ffc8818d ffe2b62f ff8fae76
+noise m7 o3 a0 12x10>9x7 y3 d7a85856 ffb67284 ff3e73a6 ff6887a3 ff627f67 ff93b86b ff8ad56c ff94923a ff869c7c
+noise m7 o3 a0 12x10>9x7 y4 d75e7c5d ff8f8eb6 ff9e6a8f ff759a35 ff9d5b72 ff7370a9 ff919b6a ff8b6889 ff556ea7
+noise m7 o3 a0 12x10>9x7 y5 d9434a94 ff965fa8 ff7c3d8b ff5d3f60 ff6c7192 ff8e8e52 ff8f6c4d ff3d77a6 ff5c62a4
+noise m7 o3 a0 12x10>9x7 y6 da981d7a ff9148ad ff2c6e75 ff514f9c ff816b72 ffc0806b ff26d765 ff53a555 ff829570
+noise m7 o3 a1 12x10>9x7 y0 5f413339 ba4aaf8f 7b344062 84114e26 57194026 4735231b 7463342a 844a4151 56092e21
+noise m7 o3 a1 12x10>9x7 y1 82622427 ad467d5f 8641224c 42271915 843a664c 6c51282f 5d4e2a3c c5706762 a21e573c
+noise m7 o3 a1 12x10>9x7 y2 56370b17 84273347 70212337 653b2227 82343726 361f1514 b284686e 9d857236 1e0c160d
+noise m7 o3 a1 12x10>9x7 y3 71562f2f 6a50274a 661b3054 77313d48 5d1a2127 86415739 b86e965c 703d411c 95495b47
+noise m7 o3 a1 12x10>9x7 y4 6d364029 3d25232d 8551373c a23e7113 321f1914 953e4763 69403435 2e1d0e10 78202e3e
+noise m7 o3 a1 12x10>9x7 y5 6d182e50 a45f3a5f 75482238 70212423 66192141 46292c16 ac703b20 41131825 330e0c28
+noise m7 o3 a1 12x10>9x7 y6 834e173c 6b442536 5820222b 9a351d71 92352c52 6756422f 75176122 34151c09 632f3d2c
+turn m7 o3 24>12 by 90 y2 ff70907a ff667aa6 ffae63ae ff7f6e9e ff6fb05b ff6eb565 ff5272b3 ff778583
+turn m7 o3 24>12 by 90 y3 ff7f50ab ff779173 ffa37490 ffb04a8b ff909071 ff95556b ffb66b94 ff705473
+turn m7 o3 24>12 by 90 y4 ff9c5a53 ff7f7d73 ff8d9b6d ff736d65 ff99918a ffc1898a ff9a9d4d ff7f5d70
+turn m7 o3 24>12 by 90 y5 ffab706b ffa36da3 ff9c9481 ff7f955e ffa09a7f ffb37e65 ff603e5f ff686c52
+turn m7 o3 24>12 by 90 y6 ff9fb8c2 ff8ca1aa ff7e98b4 ffa29d38 ff807156 ff778158 ff83816f ff804356
+turn m7 o3 24>12 by 90 y7 ff917e62 ff86c75d ff58a490 ff97b876 ff579764 ff4ab260 ffa591b0 ff6770bf
+turn m7 o3 24>12 by 90 y8 ff79b239 ffce8b50 ff5b9787 ff98877a ff677451 ff568662 ff936e79 ff84b7ac
+turn m7 o3 24>12 by 90 y9 ff90b558 ff8abf84 ff985973 ff88715d ff91567a ff8e6f85 ff936962 ff6976a9
+turn m7 o3 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m7 o3 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m7 o3 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m7 o3 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m7 o3 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m7 o3 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m7 o3 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m7 o3 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m7 o3 24>12 by 30 y2 eb8ba171 ff749891 ff69709d ff725372 ff706b6c ff698285 ff847f98 ff7f69a3
+turn m7 o3 24>12 by 30 y3 ff7dbe72 ff6ab56b ff9e638e ffa88f61 ff726556 ff6f5f50 ff754587 ff623a9c
+turn m7 o3 24>12 by 30 y4 ff7aa674 ff77a45a ff9b6472 ffbc8d7b ff724860 ff7d6d64 ff786ba9 ff6e95b1
+turn m7 o3 24>12 by 30 y5 ff8468a1 ffa36281 ff928c83 ffb09483 ff977d5b ff729469 ff9e8fa3 ff93868b
+turn m7 o3 24>12 by 30 y6 ffac6aa1 ff9d667e ff707861 ff8d9868 ff807156 ff49a15a ff4d935f ff866c6c
+turn m7 o3 24>12 by 30 y7 ff7a9171 ff88956f ff969674 ff939a5d ff9ba950 ff6f9666 ff6b6c55 ff916887
+turn m7 o3 24>12 by 30 y8 ff885874 ff926b7b ff9d7ba8 ff789ab8 ff65a78e ff8e9080 ff8c6d5e ff8158a2
+turn m7 o3 24>12 by 30 y9 ff7c817b ffa86e62 ff9da6b7 ff83be78 ff8aa666 ff71837d ff93596a ff8080a4
+turn m7 o3 24>24 by 30 y8 ff644e87 ffd11b94 ffd78552 ffc44da9 ff735459 ffa702dd ff6f5843 ff6b1685
+turn m7 o3 24>24 by 30 y9 ff5bd361 ffd1f7af ff8b5581 ffb5643e ffcf734c ff59893a ff41eb19 fff8b6bf
+turn m7 o3 24>24 by 30 y10 ff4f7876 ff7a458a ffd876a6 ff6ad58f ffd7a13c ff586d50 ffa298ab ffb49ad9
+turn m7 o3 24>24 by 30 y11 ffabbb65 ffb54b49 ffd2dcc6 ff459ead ff99502d ff697451 ff1e5571 ff6bda48
+turn m7 o3 24>24 by 30 y12 ff3e4b7d ff8575a0 ffd18900 ff4c8052 ff7f6980 ff827377 ff108740 ff47c827
+turn m7 o3 24>24 by 30 y13 ff1c491b ff8bc3d7 ffb8db20 ff837a3e ffad8031 ffaf7769 ff1a5e58 ff48c952
+turn m7 o3 24>24 by 30 y14 ff976f3c ff878264 ff28c61a ffc77388 ffa4c81c ff3ce358 ff3ea6be ffcd646b
+turn m7 o3 24>24 by 30 y15 ffe6bd51 ffd596df ff7c98aa ffaf7075 ffc1a266 ffc9c682 ff949dac fffa672f
+turn m7 o3 24>24 by 30 y8 ffd096ab ff8bbbb5 ff7cb781 ffa99045 ffcd8d38 ffa69245 ff65824b ff5a8568
+turn m7 o3 24>24 by 30 y9 ffd5d1ae ff7de9e0 ff4ca7a2 ff6b524e ffa85331 ffa36841 ff5d5461 ff324284
+turn m7 o3 24>24 by 30 y10 ffd4ce9e ff85dcdb ff3fa0b3 ff4d4f63 ff955338 ffa7803f ff576158 ff124467
+turn m7 o3 24>24 by 30 y11 ffd0a75e ff8cb392 ff449e94 ff467371 ff897359 ffa78e56 ff657c53 ff0d584f
+turn m7 o3 24>24 by 30 y12 ffc8931d ff938b39 ff4a8658 ff3c7b68 ff827675 ffb8837a ff857774 ff28605c
+turn m7 o3 24>24 by 30 y13 ffc2b51b ff9f800b ff5b7631 ff497d52 ff957964 ffd7797b ffac7081 ff3d5669
+turn m7 o3 24>24 by 30 y14 ffb5cf26 ffb79113 ff947439 ff788146 ffb97f3e ffeb7c4e ff9c745f ff326164
+turn m7 o3 24>24 by 30 y15 ff83ca1d ffb79934 ffc0735d ffb07f4a ffc29223 ffc59922 ff70a346 ff0f9b6c
+turn m7 o3 200>20 by 30 y6 ff827a80 ff837d83 ff81807f ff7a7b73 ff7e777f ff7c7f83 ff7d7f7a ff74837a
+turn m7 o3 200>20 by 30 y7 ff7e767a ff7a7e78 ff7c7a82 ff83827a ff808182 ff7a8285 ff7a7a7b ff7d857d
+turn m7 o3 200>20 by 30 y8 ff7d7c81 ff7f857c ff7a8681 ff798478 ff7d7a7f ff7d8581 ff8a787e ff828380
+turn m7 o3 200>20 by 30 y9 ff7c8183 ff798475 ff816f75 ff837981 ff858082 ff87857e ff807b78 ff767e7c
+turn m7 o3 200>20 by 30 y10 ff7d818a ff777f82 ff7c717e ff887986 ff868180 ff85857a ff7f7c82 ff737580
+turn m7 o3 200>20 by 30 y11 ff7c7986 ff7e8381 ff7d8184 ff8c877f ff84867b ff7d817f ff857f84 ff7b757b
+turn m7 o3 200>20 by 30 y12 ff7b7878 ff7a777c ff767b83 ff848080 ff7f7c7a ff797b78 ff7f857f ff78857b
+turn m7 o3 200>20 by 30 y13 ff7b7176 ff777675 ff737983 ff82797c ff867e7a ff797d84 ff7c828d ff7a8177
+weights m7 o4 w0 30+0>0+4 x0 alpha f3 from 0 19 1e 21 23 22 20 1b 16 0f 09 04
+weights m7 o4 w0 30+0>0+4 x1 alpha ff from 4 04 09 0f 16 1b 20 22 23 21 1e 19 13 0c 06 01
+weights m7 o4 w0 30+0>0+4 x2 alpha ff from 11 01 06 0c 13 19 1e 21 23 22 20 1b 16 0f 09 04
+weights m7 o4 w0 30+0>0+4 x3 alpha f3 from 19 04 09 0f 16 1b 20 22 23 21 1e 19
+weights m7 o4 w0 20+0>0+5 x0 alpha f3 from 0 32 3f 3f 32 1e 09
+weights m7 o4 w0 20+0>0+5 x1 alpha ff from 2 09 1f 32 3f 3f 32 1e 09
+weights m7 o4 w0 20+0>0+5 x2 alpha ff from 6 09 1f 32 3f 3f 32 1e 09
+weights m7 o4 w0 20+0>0+5 x3 alpha ff from 10 09 1f 32 3f 3f 32 1e 09
+weights m7 o4 w0 20+0>0+5 x4 alpha f4 from 14 09 1f 32 3f 3f 32
+weights m7 o4 w0 20+0>0+7 x0 alpha f4 from 0 4b 5a 46 1f
+weights m7 o4 w0 20+0>0+7 x1 alpha ff from 1 03 2a 4f 59 40 19
+weights m7 o4 w0 20+0>0+7 x2 alpha ff from 4 08 30 52 58 3b 12
+weights m7 o4 w0 20+0>0+7 x3 alpha ff from 7 0d 36 53 55 36 0d
+weights m7 o4 w0 20+0>0+7 x4 alpha ff from 10 12 3b 58 52 30 08
+weights m7 o4 w0 20+0>0+7 x5 alpha ff from 13 19 40 59 4f 2a 03
+weights m7 o4 w0 20+0>0+7 x6 alpha f3 from 16 1f 46 5a 49
+weights m7 o4 w0 20+0>0+10 x0 alpha f3 from 0 72 71 27
+weights m7 o4 w0 20+0>0+10 x1 alpha ff from 1 28 72 71 27
+weights m7 o4 w0 20+0>0+10 x2 alpha ff from 3 28 72 71 27
+weights m7 o4 w0 20+0>0+10 x3 alpha ff from 5 28 72 71 27
+weights m7 o4 w0 20+0>0+10 x7 alpha ff from 13 28 72 71 27
+weights m7 o4 w0 20+0>0+10 x8 alpha ff from 15 28 72 71 27
+weights m7 o4 w0 20+0>0+10 x9 alpha f4 from 17 28 72 71
+weights m7 o4 w0 20+0>0+13 x0 alpha f4 from 0 99 6c
+weights m7 o4 w0 20+0>0+13 x1 alpha ff from 1 62 9b 2f
+weights m7 o4 w0 20+0>0+13 x2 alpha ff from 2 1c 93 76
+weights m7 o4 w0 20+0>0+13 x3 alpha ff from 4 57 9f 38
+weights m7 o4 w0 20+0>0+13 x10 alpha ff from 15 76 93 1c
+weights m7 o4 w0 20+0>0+13 x11 alpha ff from 16 2f 9b 62
+weights m7 o4 w0 20+0>0+13 x12 alpha f3 from 18 6c 98
+weights m7 o4 w0 20+0>0+19 x0 alpha f3 from 0 d8 25
+weights m7 o4 w0 20+0>0+19 x1 alpha ff from 0 10 d8 2f
+weights m7 o4 w0 20+0>0+19 x2 alpha ff from 1 08 d4 3d
+weights m7 o4 w0 20+0>0+19 x3 alpha ff from 2 01 d0 49
+weights m7 o4 w0 20+0>0+19 x16 alpha ff from 16 3d d4 08
+weights m7 o4 w0 20+0>0+19 x17 alpha ff from 17 2f d8 10
+weights m7 o4 w0 20+0>0+19 x18 alpha f4 from 18 25 da
+weights m7 o4 w0 6+0>0+6 x0 alpha ff from 0 ff
+weights m7 o4 w0 6+0>0+6 x1 alpha ff from 1 ff
+weights m7 o4 w0 6+0>0+6 x2 alpha ff from 2 ff
+weights m7 o4 w0 6+0>0+6 x3 alpha ff from 3 ff
+weights m7 o4 w0 6+0>0+6 x4 alpha ff from 4 ff
+weights m7 o4 w0 6+0>0+6 x5 alpha ff from 5 ff
+weights m7 o4 w0 5+0>0+13 x0 alpha b3 from 0 b3
+weights m7 o4 w0 5+0>0+13 x1 alpha ff from 0 e1 28
+weights m7 o4 w0 5+0>0+13 x2 alpha ff from 0 a2 90
+weights m7 o4 w0 5+0>0+13 x3 alpha ff from 0 3a da
+weights m7 o4 w0 5+0>0+13 x10 alpha ff from 3 90 a2
+weights m7 o4 w0 5+0>0+13 x11 alpha ff from 3 28 e1
+weights m7 o4 w0 5+0>0+13 x12 alpha b3 from 4 b3
+weights m7 o4 w0 4+0>0+8 x0 alpha c1 from 0 c1
+weights m7 o4 w0 4+0>0+8 x1 alpha ff from 0 cf 53
+weights m7 o4 w0 4+0>0+8 x2 alpha ff from 0 55 cd
+weights m7 o4 w0 4+0>0+8 x3 alpha ff from 1 cf 53
+weights m7 o4 w0 4+0>0+8 x5 alpha ff from 2 cf 53
+weights m7 o4 w0 4+0>0+8 x6 alpha ff from 2 55 cd
+weights m7 o4 w0 4+0>0+8 x7 alpha c3 from 3 c3
+weights m7 o4 w0 100+0>0+3 x0 alpha f3 from 0 04 05 06 06 06 07 05 07 07 07 07 08 06 08 08 08 08 08 06 08 08 08 08 07
+weights m7 o4 w0 100+0>0+3 x1 alpha ff from 19 01 01 01 02 02 02 02 03 03 03 04 04 03 05 05 05 06 06 05 06 07 07 07 07
+weights m7 o4 w0 100+0>0+3 x2 alpha f3 from 52 01 01 01 02 01 02 02 03 03 03 03 04 04 05 05 05 04 06 06 06 07 07 07 05
+weights m7 o4 w0 600+0>0+40 x0 alpha f4 from 0 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09 06 06 04 03 01
+weights m7 o4 w0 600+0>0+40 x1 alpha ff from 8 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o4 w0 600+0>0+40 x2 alpha ff from 23 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o4 w0 600+0>0+40 x3 alpha ff from 38 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o4 w0 600+0>0+40 x37 alpha ff from 548 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o4 w0 600+0>0+40 x38 alpha ff from 563 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c 09 09
+weights m7 o4 w0 600+0>0+40 x39 alpha f4 from 578 01 03 04 06 06 09 09 0c 0d 0d 10 0f 11 10 12 10 11 0f 10 0d 0d 0c
+place m7 o4 w0 20+5>1.5+20 x0 alpha 00 from -1
+place m7 o4 w0 20+5>1.5+20 x1 alpha ff from 4 9a 98
+place m7 o4 w0 20+5>1.5+20 x2 alpha ff from 4 1a e2 18
+place m7 o4 w0 20+5>1.5+20 x3 alpha ff from 5 9a 98
+place m7 o4 w0 20+5>1.5+20 x21 alpha 00 from -1
+place m7 o4 w0 20+5>1.5+20 x22 alpha 00 from -1
+place m7 o4 w0 20+5>1.5+20 x23 alpha 00 from -1
+place m7 o4 w0 20+0>2.5+20 x0 alpha 00 from -1
+place m7 o4 w0 20+0>2.5+20 x1 alpha 00 from -1
+place m7 o4 w0 20+0>2.5+20 x2 alpha 82 from 0 82
+place m7 o4 w0 20+0>2.5+20 x3 alpha ff from 0 9a 98
+place m7 o4 w0 20+0>2.5+20 x21 alpha ff from 18 9a 98
+place m7 o4 w0 20+0>2.5+20 x22 alpha 00 from -1
+place m7 o4 w0 20+0>2.5+20 x23 alpha 00 from -1
+place m7 o4 w0 20+4.5>0+5 x0 alpha ff from 3 07 4a 73 55 13
+place m7 o4 w0 20+4.5>0+5 x1 alpha ff from 6 3b 6f 60 21
+place m7 o4 w0 20+4.5>0+5 x2 alpha ff from 8 2e 6b 69 2e
+place m7 o4 w0 20+4.5>0+5 x3 alpha ff from 10 21 60 6f 3b
+place m7 o4 w0 20+4.5>0+5 x21 alpha 00 from -1
+place m7 o4 w0 20+4.5>0+5 x22 alpha 00 from -1
+place m7 o4 w0 20+4.5>0+5 x23 alpha 00 from -1
+place m7 o4 w1 20+0>0+7 x0 alpha ff from 0 6b 57 38 19
+place m7 o4 w1 20+0>0+7 x1 alpha ff from 1 03 29 4d 57 3e 18
+place m7 o4 w1 20+0>0+7 x2 alpha ff from 4 08 2f 50 56 3a 12
+place m7 o4 w1 20+0>0+7 x3 alpha ff from 7 0d 35 51 53 35 0d
+place m7 o4 w1 20+0>0+7 x21 alpha 00 from -1
+place m7 o4 w1 20+0>0+7 x22 alpha 00 from -1
+place m7 o4 w1 20+0>0+7 x23 alpha 00 from -1
+noise m7 o4 a0 16x12>5x4 y0 de8d8774 ee6d706e ee69784f ee817f69 de946763
+noise m7 o4 a0 16x12>5x4 y1 f38a6774 ff637a88 ff7b7b68 ff9fa06f f46e688d
+noise m7 o4 a0 16x12>5x4 y2 f3897295 ff6f7996 ff5e8364 ff809f7a f46e467a
+noise m7 o4 a0 16x12>5x4 y3 de806488 ee657285 ee7b8a93 ee73847c de615c75
+noise m7 o4 a1 16x12>5x4 y0 7e49594e 752a3c39 8c3d4835 7a433e39 593b292e
+noise m7 o4 a1 16x12>5x4 y1 62392730 7b262f47 7b3e4131 7d4b4926 5c2d2a31
+noise m7 o4 a1 16x12>5x4 y2 824d3951 7d323748 5e273119 793b3b2c 78362432
+noise m7 o4 a1 16x12>5x4 y3 75443652 9c3b5152 8b4b5554 7f413c42 5e212633
+noise m7 o4 a0 40x30>6x4 y0 dc6c6b72 ed7f6370 ed71727b ed7d7c7e ed7c836f dc6f785c
+noise m7 o4 a0 40x30>6x4 y1 f3876a6b ff947a83 ff7d9292 ff81887a ffa0977f f37c7b7c
+noise m7 o4 a0 40x30>6x4 y2 f37b846f ff93878b ff898a82 ff867a84 ff83898a f37e837f
+noise m7 o4 a0 40x30>6x4 y3 dc676872 ed7e827e ed697e6f ed85707a ed898274 dc726474
+noise m7 o4 a1 40x30>6x4 y0 6c323239 74402d37 7637393f 7f424047 6438362b 63333525
+noise m7 o4 a1 40x30>6x4 y1 67392830 7e46383a 8c464d4e 7b413f3a 70463b39 7d3d3a3d
+noise m7 o4 a1 40x30>6x4 y2 7f42413c 7c424140 7d40453f 86453e45 89404348 7c3a3e42
+noise m7 o4 a1 40x30>6x4 y3 7237353d 793f443f 72343c33 79473740 7d43403c 743c383e
+noise m7 o4 a0 5x4>8x7 y0 9c7f4a50 c57e9693 c53ec5ad c533c5a3 c54d82a8 c5552cad c5275a68 9d007a17
+noise m7 o4 a0 5x4>8x7 y1 d98c6746 ff98af9d ff64dbcb ff65e9b3 ff8fa59e ffa746a2 ff867a84 da409745
+noise m7 o4 a0 5x4>8x7 y2 d1525e19 ff68855e ff6a8a8f ff8e9373 ffc17e3d ffde6138 ffdd7d75 d291767d
+noise m7 o4 a0 5x4>8x7 y3 ca2b5120 ff35844d ff53796a ffaa415f ffe94c21 ffe9910e ffdd997d cb945aaa
+noise m7 o4 a0 5x4>8x7 y4 d1393d3f ff4c8260 ff628c71 ff9f4984 ffd4665d ffdbcd3c ffcbb090 d28246aa
+noise m7 o4 a0 5x4>8x7 y5 d95f253f ffa74e63 ffac7581 ff7598ab ff81cca0 ffd3f279 fff19e8e daa22c80
+noise m7 o4 a0 5x4>8x7 y6 9c590f25 c5ab1643 c5a44164 c5399c89 c52bc58e c592b573 c5c55f5f 9d8b143f
+noise m7 o4 a1 5x4>8x7 y0 40351d1f 8e45736d c53cc4ab c539c59f 943a707b 75302261 96124b3a 8b006a16
+noise m7 o4 a1 5x4>8x7 y1 4f36241b a149736a d044bca8 cd42c397 a44c736d 98582d5b d4566557 c239853f
+noise m7 o4 a1 5x4>8x7 y2 3d191c08 6625362b 752c4846 75394a3c 704f371d 866d3020 c9975f5c b67d6569
+noise m7 o4 a1 5x4>8x7 y3 2b081204 4309210f 511d1c1b 634d0521 6c6a1109 7b704107 ae8d5c5b 9a77447a
+noise m7 o4 a1 5x4>8x7 y4 250a0a0b 420e2315 61262f28 8b591f46 95743638 876c6422 94675a52 77482963
+noise m7 o4 a1 5x4>8x7 y5 2813060b 41291114 63372d30 9a385b62 b0508467 97708345 80674c41 53381237
+noise m7 o4 a1 5x4>8x7 y6 20120307 2f2d000d 44301b24 6d10614f 841e845d 72526842 54522e25 2c280410
+noise m7 o4 a0 12x10>9x7 y0 dea37575 ee71d6ad ee7345a7 ee477e4b ee56a065 eeba6557 eece6f69 ee5b6c86 de1f7a52
+noise m7 o4 a0 12x10>9x7 y1 f4ad543e ff66b696 ff8b2f5c ff937349 ff8f9a8c ffbc447d ffe16587 ff999169 f43c9655
+noise m7 o4 a0 12x10>9x7 y2 ee9b114a ff6f456b ff3d8746 ff72685f ff686d64 ff9e9d80 ffc8938e ffd2bc27 ee84a086
+noise m7 o4 a0 12x10>9x7 y3 eebf7766 ffa17e8f ff4c73b9 ff648890 ff767e68 ff82b276 ff8bd25b ff918445 ee7b9079
+noise m7 o4 a0 12x10>9x7 y4 ee518071 ff9381bd ff9d686f ff7a9630 ff9b5a81 ff7a7fa2 ff9c7f65 ff796dac ee3e599b
+noise m7 o4 a0 12x10>9x7 y5 f45e4eaa ffa2599f ff61398e ff5c3c7b ff6e718c ff978d49 ff6f7c4d ff467e9e f4606493
+noise m7 o4 a0 12x10>9x7 y6 de9a2083 ee734599 ee226c6d ee555188 ee8d7068 eeab8368 ee15d26b ee5c944d de698d65
+noise m7 o4 a1 12x10>9x7 y0 81554a4d c652b597 7f35365d 8b135828 64254d34 5342241d 896f443e 9545465a 690b3d27
+noise m7 o4 a1 12x10>9x7 y1 87612c21 a5366d60 773f1234 3d241b18 8a455f46 573d142b 6c573945 c1736457 84134f2e
+noise m7 o4 a1 12x10>9x7 y2 5f3e0d1e 7d282a47 61202330 7c3d3032 73273021 422c2318 d39d877c 80646024 1e101412
+noise m7 o4 a1 12x10>9x7 y3 7d623d37 60422949 7224365b 772e3f3e 521b1c24 a248684f 96597f48 6c38361b a14d614d
+noise m7 o4 a1 12x10>9x7 y4 712e402d 3f251f32 8c573e2b 98396c0d 2b1e1a19 98464b61 63482328 2c130e18 68142139
+noise m7 o4 a1 12x10>9x7 y5 7c24315c b16d3d60 6e382038 761f1a39 6f1c2245 4b302e11 a960421c 3e111827 32141124
+noise m7 o4 a1 12x10>9x7 y6 8852173d 482f1d21 4c191b2c 9c3a226d 7a3a2e42 71574d33 5909511e 30171808 5e293e2b
+turn m7 o4 24>12 by 90 y2 ffa072a1 ff844dad ff7b8881 ff64c854 ff61bc81 ff51819e ff8879b0 ff6e7863
+turn m7 o4 24>12 by 90 y3 ff798b7d ffac5fac ffac5393 ff868956 ff984d7c ff996f9b ff605256 ff6e2964
+turn m7 o4 24>12 by 90 y4 ff81a171 ff8b7867 ff837965 ff8f8c93 ffc89079 ff9c9064 ff7a4482 ff848a66
+turn m7 o4 24>12 by 90 y5 ff9d84a3 ff899264 ff86866e ffb3968c ffad6c67 ff60514c ff6f9157 ff6c8478
+turn m7 o4 24>12 by 90 y6 ff968ab8 ff8ea291 ff999d3a ff7e7965 ff8a8750 ff695266 ff834253 ff6f73ac
+turn m7 o4 24>12 by 90 y7 ff67ca8e ff75978e ff9bb064 ff498054 ff6aad73 ff9892aa ff6c59a4 ff754ba5
+turn m7 o4 24>12 by 90 y8 ffaf8853 ff47b392 ff9d8978 ff4e935b ff639166 ff9a7ba2 ff649caa ff494389
+turn m7 o4 24>12 by 90 y9 ff9da27c ff985f78 ff917549 ff7e5374 ff876661 ff977376 ff73a5a2 ff92b87a
+turn m7 o4 24>24 by 90 y8 ffb68f98 ff4a3515 ffb0c373 ff1f11ab ffd0f7b4 fffb4d86 ffd7eb19 ff9da965
+turn m7 o4 24>24 by 90 y9 ff20440e ff3f78d8 ff9a2466 ffe99e30 ffe53faf ff465f59 ffc456a8 ff177c13
+turn m7 o4 24>24 by 90 y10 ffa55e88 ff96fbd9 ffde8e02 ffb6eef9 ff55f5b8 fff57936 ffcb546b ff125c4f
+turn m7 o4 24>24 by 90 y11 ff14ae28 ffbcd30a ff885d06 ff2ea594 ff66012c ffeaca46 ff70585a ffb004e1
+turn m7 o4 24>24 by 90 y12 ff20e866 ffe55c8f ff479545 ff7f6980 ffc4b238 ff504666 ff59fe00 ff18b300
+turn m7 o4 24>24 by 90 y13 ffee4477 ff91d42c fffc7711 ffe8859e ff0c564b ff214291 ffdfa1e6 fffecbc4
+turn m7 o4 24>24 by 90 y14 ff60d87b ffe0b76f ff04e666 ff044058 ff179c3d ff76d20d ff59bac1 fff72b50
+turn m7 o4 24>24 by 90 y15 ff1fb469 ff9bd89d ff467dd6 ffd7fb8e ff07ab3c ff8de358 ff23fc5b ff7e4ebb
+turn m7 o4 24>12 by 30 y2 e4ab9980 ff8296ad ff72688d ff623f5a ff7a826c ff7b8776 ff8e978a e4895e73
+turn m7 o4 24>12 by 30 y3 ff87bb6f ff579e8e ff966d9c ff8b6c73 ff717e63 ff74706b ff725fac ff7a4b9b
+turn m7 o4 24>12 by 30 y4 ff6cca5e ff778b64 ffb1637b ffa6865f ff5b4d4b ff774258 ff6c519e ff4f5d9a
+turn m7 o4 24>12 by 30 y5 ff7e8a78 ff8f7c64 ff968c90 ffb97c78 ff8d7252 ff818783 ff9789b1 ff789ca8
+turn m7 o4 24>12 by 30 y6 ffa854ad ff966378 ff878577 ffa48f7e ff757c5d ff60a86b ff758c78 ff9a7376
+turn m7 o4 24>12 by 30 y7 ff8d8287 ff887a64 ff828a61 ff96983f ff7c9550 ff468e54 ff5e7a5e ff916b65
+turn m7 o4 24>12 by 30 y8 ff80826b ff90928c ff929291 ff8a9f8c ff8ea679 ff9a8574 ff82615e ff9972b2
+turn m7 o4 24>12 by 30 y9 ff9f6067 ff9e536a ff9c8bbb ff67bd98 ff58ad89 ff75827d ff86605f ff7e71b5
+turn m7 o4 24>24 by 30 y8 ff760994 ffeb507e ffce9d53 ff9a5286 ff424b60 ffa307c6 ffa84850 ff3e33a5
+turn m7 o4 24>24 by 30 y9 ff70d396 ffeeb6a6 ff4b5b5c ffe7594a ff92515d ff4b9b37 ff64d741 ffc07ea7
+turn m7 o4 24>24 by 30 y10 ff213990 ffce6f90 ffa488b6 ffb8a754 ffd5bf4b ff52ad30 ffe1aada ffd26795
+turn m7 o4 24>24 by 30 y11 ff9b9475 ffda8633 ffa9f5fa ff433a60 ffb4792f ff293c73 ff507e73 ff4ae282
+turn m7 o4 24>24 by 30 y12 ff5453a2 ffba653b ffae9035 ff368e7d ffa47e70 ff225c52 ff31ac28 ff7ce539
+turn m7 o4 24>24 by 30 y13 ff306b76 ff98fbd0 ffb5a001 ff478d3f ffdf7955 ff625473 ff2d8f52 ff0ac548
+turn m7 o4 24>24 by 30 y14 ff9d6b43 ff548e4e ff82b531 ffcd7376 ffc4aa12 ff00dc68 ff9dccb1 ffa24158
+turn m7 o4 24>24 by 30 y15 ffdcd33e ffb59bcc ff31d278 ffd36669 ffc9bc5d ff9fcb9a ff9f76a0 ffce431d
+turn m7 o4 24>24 by 30 y8 ffad5e94 ff846775 ffae7750 ffef813d ffe2903e ffa19644 ff5daa27 ff4dda11
+turn m7 o4 24>24 by 30 y9 ffcd6da6 ff91969e ff99ab6e ffc99d41 ffe0a93b ffaca93e ff68a636 ff5fb540
+turn m7 o4 24>24 by 30 y10 ffd5b5ac ff88d6c9 ff61b695 ff8a7a4c ffbb6c33 ffa77a43 ff62645a ff4b6079
+turn m7 o4 24>24 by 30 y11 ffd8d6a6 ff81e9e5 ff43a9b5 ff584958 ff9a4730 ffa56a3f ff5f585c ff243d7a
+turn m7 o4 24>24 by 30 y12 ffd5b880 ff8bcec2 ff45a5ae ff475f6c ff8a5f47 ffa98c44 ff607251 ff0c4c59
+turn m7 o4 24>24 by 30 y13 ffce9939 ff93a067 ff499476 ff3f7c73 ff807669 ffad8b67 ff757d61 ff1a6051
+turn m7 o4 24>24 by 30 y14 ffc59f19 ff997e1a ff517d40 ff3b7c5d ff7f7570 ffc57b83 ff9c757e ff375b66
+turn m7 o4 24>24 by 30 y15 ffbfc422 ffad8b09 ff71762e ff598048 ffa37b56 ffe47968 ffb16e77 ff44566a
+turn m7 o4 200>20 by 30 y6 ff837c85 ff828184 ff81817c ff7c7b78 ff7c767c ff7d8182 ff7c8279 ff79827d
+turn m7 o4 200>20 by 30 y7 ff817677 ff7a7e7b ff7e747c ff83807b ff818287 ff787e82 ff7c807b ff79847d
+turn m7 o4 200>20 by 30 y8 ff7e7c82 ff7c857f ff788582 ff7f8479 ff7d7a80 ff787e7f ff8f787e ff7d8181
+turn m7 o4 200>20 by 30 y9 ff7c8081 ff7d8672 ff7f6f76 ff807c81 ff858282 ff83847d ff7f7b7b ff75807d
+turn m7 o4 200>20 by 30 y10 ff7a8189 ff757a79 ff806e7f ff877d86 ff85817f ff888179 ff7a7980 ff71757e
+turn m7 o4 200>20 by 30 y11 ff7d7c89 ff7d867e ff817a86 ff8e8d7b ff7f847d ff818582 ff7f7a82 ff79747e
+turn m7 o4 200>20 by 30 y12 ff7c777d ff7a7b80 ff7c7e84 ff88857d ff7b7a7c ff7d7e79 ff82827e ff75847d
+turn m7 o4 200>20 by 30 y13 ff7a7273 ff767677 ff717688 ff88797c ff7d7d7b ff797d86 ff7d8783 ff788276
+average m3 419x4>52x4 uses 2
+average m3 420x4>52x4 uses 9
+average m3 300x300>40x40 uses 2
+average m3 300x419>40x419 uses 2
+average m3 300x420>40x420 uses 8
+average m3 420x300>42x30 uses 10
+average m3 600x60>200x6 uses 3
+average m3 600x4>600x4 uses 1
+average m3 600x4>400x4 uses 2
+average m4 419x4>52x4 uses 2
+average m4 420x4>52x4 uses 9
+average m4 300x300>40x40 uses 2
+average m4 300x419>40x419 uses 2
+average m4 300x420>40x420 uses 8
+average m4 420x300>42x30 uses 10
+average m4 600x60>200x6 uses 3
+average m4 600x4>600x4 uses 1
+average m4 600x4>400x4 uses 2

@@ -1,0 +1,331 @@
+From: Keainie contributors
+Subject: [PATCH] user32、kernel32：没了的窗口、控件、菜单、原子，返回值和错误号照真 Windows
+
+依据：真 Windows twenty/deadwin.c，两种位数一样。
+GetDlgItem 没有这个控件是 1421，以前错误号不动；CheckDlgButton、SetDlgItemInt 这时答 0。SetWindowText、SetDlgItemText
+只有窗口过程答负数才算失败（对没了的窗口也答 1，错误号照旧是 1400）。GetMenuString 失败时放得下的给空串，以前是没碰过的内存。
+FindWindow 找不到不动错误号。CreateWindow：没有名字的原子答 6、空的类名答 87，父窗口不对在找不到类前头。
+GlobalDeleteAtom、DeleteAtom 失败也答 0。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/atom.c
++++ b/dlls/kernel32/atom.c
+@@ -200,16 +200,15 @@
+  * zero, the string associated with the atom is removed from the table.
+  *
+  * RETURNS
+- *	Success: 0.
+- *	Failure: atom.
++ *	0. Failure only sets the last error.
+  */
+ ATOM WINAPI GlobalDeleteAtom( ATOM atom /* [in] Atom to delete */ )
+ {
+     if (atom >= MAXINTATOM)
+     {
+-        if (!set_ntstatus( NtDeleteAtom( atom ))) return atom;
++        set_ntstatus( NtDeleteAtom( atom ));
+     }
+-    return 0;
++    return 0;  /* on failure too: twenty/deadwin.c, atom/drop_cffe */
+ }
+ 
+ 
+@@ -220,8 +219,7 @@
+  * zero, the string associated with the atom is removed from the table.
+  *
+  * RETURNS
+- *	Success: 0.
+- *	Failure: atom
++ *	0. Failure only sets the last error.
+  */
+ ATOM WINAPI DeleteAtom( ATOM atom /* [in] Atom to delete */ )
+ {
+@@ -230,9 +228,9 @@
+     if (atom >= MAXINTATOM)
+     {
+         if (!(table = get_local_table( 0 ))) return atom;
+-        if (!set_ntstatus( RtlDeleteAtomFromAtomTable( table, atom ))) return atom;
++        set_ntstatus( RtlDeleteAtomFromAtomTable( table, atom ));
+     }
+-    return 0;
++    return 0;  /* on failure too: twenty/deadwin.c, atom/drop_local_cffe */
+ }
+ 
+ 
+--- a/dlls/user32/class.c
++++ b/dlls/user32/class.c
+@@ -97,32 +97,37 @@
+     return FALSE;
+ }
+ 
+-void init_class_name_ansi( UNICODE_STRING *str, const char *name )
++/* FALSE for an atom that has no name, 0 included. The error is set then: twenty/deadwin.c, atom/... */
++BOOL init_class_name_ansi( UNICODE_STRING *str, const char *name )
+ {
+     if (IS_INTRESOURCE( name ))
+     {
+         UINT len = NtUserGetAtomName( (UINT_PTR)name, str );
+         str->Length = len * sizeof(WCHAR);
++        return len != 0;
+     }
+     else
+     {
+         UINT len = MultiByteToWideChar( CP_ACP, 0, name, -1, str->Buffer, str->MaximumLength / sizeof(WCHAR) );
+         str->Length = (len - 1) * sizeof(WCHAR);
+     }
++    return TRUE;
+ }
+ 
+-void init_class_name( UNICODE_STRING *str, const WCHAR *name )
++BOOL init_class_name( UNICODE_STRING *str, const WCHAR *name )
+ {
+     if (IS_INTRESOURCE( name ))
+     {
+         UINT len = NtUserGetAtomName( (UINT_PTR)name, str );
+         str->Length = len * sizeof(WCHAR);
++        return len != 0;
+     }
+     else
+     {
+         str->Length = min( str->MaximumLength, wcslen( name ) * sizeof(WCHAR) );
+         memcpy( str->Buffer, name, str->Length + sizeof(WCHAR) );
+     }
++    return TRUE;
+ }
+ 
+ static BOOL alloc_menu_nameA( struct client_menu_name *ret, const char *menu_name )
+@@ -335,7 +340,7 @@
+     UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+     ATOM atom;
+ 
+-    init_class_name_ansi( &name, wc->lpszClassName );
++    if (!init_class_name_ansi( &name, wc->lpszClassName )) return 0;
+     get_class_version( &name, &version, FALSE );
+ 
+     if (!alloc_menu_nameA( &menu_name, wc->lpszMenuName )) return 0;
+@@ -356,7 +361,7 @@
+     UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+     ATOM atom;
+ 
+-    init_class_name( &name, wc->lpszClassName );
++    if (!init_class_name( &name, wc->lpszClassName )) return 0;
+     get_class_version( &name, &version, FALSE );
+ 
+     if (!alloc_menu_nameW( &menu_name, wc->lpszMenuName )) return 0;
+@@ -393,7 +398,7 @@
+     UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+     BOOL ret;
+ 
+-    init_class_name( &name, class_name );
++    if (!init_class_name( &name, class_name )) return FALSE;
+     get_class_version( &name, &version, FALSE );
+ 
+     ret = NtUserUnregisterClass( &name, instance, &menu_name );
+@@ -561,7 +566,7 @@
+     }
+ 
+     if (!hInstance) hInstance = user32_module;
+-    init_class_name_ansi( &name_str, name );
++    if (!init_class_name_ansi( &name_str, name )) return FALSE;
+     get_class_version( &name_str, &version, TRUE );
+ 
+     if (!(atom = NtUserGetClassInfoEx( hInstance, &name_str, (WNDCLASSEXW *)wc, NULL, TRUE )))
+@@ -595,7 +600,7 @@
+     }
+ 
+     if (!hInstance) hInstance = user32_module;
+-    init_class_name( &name_str, name );
++    if (!init_class_name( &name_str, name )) return FALSE;
+     get_class_version( &name_str, &version, TRUE );
+ 
+     if (!(atom = NtUserGetClassInfoEx( hInstance, &name_str, wc, NULL, FALSE )))
+--- a/dlls/user32/clipboard.c
++++ b/dlls/user32/clipboard.c
+@@ -561,7 +561,11 @@
+     WCHAR tmpW[MAX_ATOM_LEN + 1];
+     UINT lenW, lenA = 0, len;
+ 
+-    if (format < MAXINTATOM || format > 0xffff) return 0;
++    if (format < MAXINTATOM || format > 0xffff)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return 0;
++    }
+ 
+     if (maxlen <= 0) SetLastError( ERROR_MORE_DATA );
+     else if ((lenW = NtUserGetClipboardFormatName( format, tmpW, MAX_ATOM_LEN + 1 )))
+--- a/dlls/user32/dialog.c
++++ b/dlls/user32/dialog.c
+@@ -1313,6 +1313,8 @@
+     HWND hwnd = GetWindow( hwndDlg, GW_CHILD );
+ 
+     if (hwnd) hwnd = DIALOG_IdToHwnd( hwnd, id, FALSE );
++    /* a window that does not exist keeps its own error */
++    if (!hwnd && IsWindow( hwndDlg )) SetLastError( ERROR_CONTROL_ID_NOT_FOUND );
+     return hwnd;
+ }
+ 
+@@ -1346,7 +1348,8 @@
+  */
+ BOOL WINAPI SetDlgItemTextA( HWND hwnd, INT id, LPCSTR lpString )
+ {
+-    return SendDlgItemMessageA( hwnd, id, WM_SETTEXT, 0, (LPARAM)lpString );
++    HWND control = GetDlgItem( hwnd, id );
++    return control && SetWindowTextA( control, lpString );
+ }
+ 
+ 
+@@ -1355,7 +1358,8 @@
+  */
+ BOOL WINAPI SetDlgItemTextW( HWND hwnd, INT id, LPCWSTR lpString )
+ {
+-    return SendDlgItemMessageW( hwnd, id, WM_SETTEXT, 0, (LPARAM)lpString );
++    HWND control = GetDlgItem( hwnd, id );
++    return control && SetWindowTextW( control, lpString );
+ }
+ 
+ 
+@@ -1391,8 +1395,7 @@
+ 
+     if (fSigned) sprintf( str, "%d", (INT)value );
+     else sprintf( str, "%u", value );
+-    SendDlgItemMessageA( hwnd, id, WM_SETTEXT, 0, (LPARAM)str );
+-    return TRUE;
++    return SetDlgItemTextA( hwnd, id, str );
+ }
+ 
+ 
+@@ -1434,7 +1437,9 @@
+  */
+ BOOL WINAPI CheckDlgButton( HWND hwnd, INT id, UINT check )
+ {
+-    SendDlgItemMessageW( hwnd, id, BM_SETCHECK, check, 0 );
++    HWND control = GetDlgItem( hwnd, id );
++    if (!control) return FALSE;
++    SendMessageW( control, BM_SETCHECK, check, 0 );
+     return TRUE;
+ }
+ 
+--- a/dlls/user32/menu.c
++++ b/dlls/user32/menu.c
+@@ -290,6 +290,7 @@
+     ret = NtUserThunkedMenuItemInfo( menu, item, flags, NtUserGetMenuItemInfoA,
+                                      (MENUITEMINFOW *)&info, NULL );
+     if (ret) ret = info.cch;
++    else if (str && count > 0) str[0] = 0;
+     TRACE( "returning %s %d\n", debugstr_a( str ), ret );
+     return ret;
+ }
+@@ -311,6 +312,7 @@
+     info.cch = count;
+     ret = NtUserThunkedMenuItemInfo( menu, item, flags, NtUserGetMenuItemInfoW, &info, NULL );
+     if (ret) ret = info.cch;
++    else if (str && count > 0) str[0] = 0;
+     TRACE( "returning %s %d\n", debugstr_w( str ), ret );
+     return ret;
+ }
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -83,8 +83,8 @@
+ 
+ extern DWORD get_app_version(void);
+ 
+-extern void init_class_name( UNICODE_STRING *str, const WCHAR *name );
+-extern void init_class_name_ansi( UNICODE_STRING *str, const char *name );
++extern BOOL init_class_name( UNICODE_STRING *str, const WCHAR *name );
++extern BOOL init_class_name_ansi( UNICODE_STRING *str, const char *name );
+ extern void get_class_version( UNICODE_STRING *name, UNICODE_STRING *version, BOOL load );
+ 
+ /* kernel callbacks */
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -290,13 +290,17 @@
+     WCHAR name_buf[8];
+     HMENU menu;
+ 
+-    init_class_name( &class, className );
++    if (!init_class_name( &class, className )) return 0;
+     get_class_version( &class, &version, TRUE );
+ 
+     if (!NtUserGetClassInfoEx( module, &class, &info, NULL, FALSE ))
+     {
+         TRACE( "%s %p -> not found\n", debugstr_us(&class), module );
+-        SetLastError( ERROR_CANNOT_FIND_WND_CLASS );
++        /* a parent that is wrong goes before a class that is missing */
++        if (!cs->hwndParent && (cs->style & (WS_CHILD | WS_POPUP)) == WS_CHILD) SetLastError( ERROR_TLW_WITH_WSCHILD );
++        else if (cs->hwndParent && cs->hwndParent != HWND_MESSAGE && !IsWindow( cs->hwndParent ))
++            SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        else SetLastError( ERROR_CANNOT_FIND_WND_CLASS );
+         return FALSE;
+     }
+ 
+@@ -527,9 +531,14 @@
+ {
+     WCHAR class_nameW[MAX_ATOM_LEN + 1];
+     UNICODE_STRING class_str = RTL_CONSTANT_STRING(class_nameW), title_str;
++    DWORD error = GetLastError();
+ 
++    if (class && !init_class_name( &class_str, class ))
++    {
++        SetLastError( error );  /* finding nothing is not an error */
++        return 0;
++    }
+     if (title) RtlInitUnicodeString( &title_str, title );
+-    if (class) init_class_name( &class_str, class );
+ 
+     return NtUserFindWindowEx( parent, child, class ? &class_str : NULL,
+                                title ? &title_str : NULL, 0 );
+@@ -542,9 +551,7 @@
+  */
+ HWND WINAPI FindWindowA( LPCSTR className, LPCSTR title )
+ {
+-    HWND ret = FindWindowExA( 0, 0, className, title );
+-    if (!ret) SetLastError (ERROR_CANNOT_FIND_WND_CLASS);
+-    return ret;
++    return FindWindowExA( 0, 0, className, title );
+ }
+ 
+ 
+@@ -555,8 +562,14 @@
+ {
+     WCHAR *titleW = NULL, class_nameW[MAX_ATOM_LEN + 1];
+     UNICODE_STRING class_str = RTL_CONSTANT_STRING(class_nameW), title_str;
++    DWORD error = GetLastError();
+     HWND hwnd = 0;
+ 
++    if (class && !init_class_name_ansi( &class_str, class ))
++    {
++        SetLastError( error );  /* finding nothing is not an error */
++        return 0;
++    }
+     if (title)
+     {
+         DWORD len = MultiByteToWideChar( CP_ACP, 0, title, -1, NULL, 0 );
+@@ -564,8 +577,6 @@
+         MultiByteToWideChar( CP_ACP, 0, title, -1, titleW, len );
+         RtlInitUnicodeString( &title_str, titleW );
+     }
+-    if (class) init_class_name_ansi( &class_str, class );
+-
+     hwnd = NtUserFindWindowEx( parent, child, class ? &class_str : NULL,
+                                title ? &title_str : NULL, 0 );
+     HeapFree( GetProcessHeap(), 0, titleW );
+@@ -1163,7 +1174,8 @@
+     if (!WIN_IsCurrentProcess( hwnd ))
+         WARN( "setting text %s of other process window %p should not use SendMessage\n",
+                debugstr_a(lpString), hwnd );
+-    return (BOOL)SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
++    /* only a negative answer is a failure, a window that does not exist answers 0 */
++    return SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
+ }
+ 
+ 
+@@ -1180,7 +1192,7 @@
+     if (!WIN_IsCurrentProcess( hwnd ))
+         WARN( "setting text %s of other process window %p should not use SendMessage\n",
+                debugstr_w(lpString), hwnd );
+-    return (BOOL)SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
++    return SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
+ }
+ 
+ 

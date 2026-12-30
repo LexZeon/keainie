@@ -84,6 +84,7 @@ mod shared;
 mod sheet;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod shells;
+mod surfaces;
 pub mod suspend;
 // 只有在 ntdll.dll 里跑（run.rs，x86_64）时摆 winsxs
 #[cfg(target_arch = "x86_64")]

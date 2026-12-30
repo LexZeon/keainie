@@ -1,0 +1,9 @@
+start: active 1 (0) app 1 (0) composition 1 (77) properties 3
+contrast flags 7e
+set 1 changed 1
+contrast on: active 1 (0) app 1 (0) composition 1 (77) properties 3
+name 0 AeroLite.msstyles NormalColor NormalSize
+BUTTON: yes error 0 window theme same
+  close 0
+face 202020 window 202020 text ffffff
+contrast off: active 1 (0) app 1 (0) composition 1 (77) properties 3

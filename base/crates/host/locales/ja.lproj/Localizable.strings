@@ -138,3 +138,13 @@
 "base.open.ok" = "開く";
 "base.ok" = "確認";
 "base.open.cancel" = "キャンセル";
+
+/* B271 */
+"base.load.missing.title" = "%@ - システムエラー";
+"base.load.missing" = "%1$@ を開けません。%2$@ がありません。";
+"base.load.runtime" = "%1$@ は %2$@ に含まれています。Microsoft の Web サイトからダウンロードし、この環境にインストールしてから、もう一度開いてください。";
+"base.load.reinstall" = "プログラムを再インストールすると直ることがあります。";
+"base.load.broken.title" = "%@ - 破損したファイル";
+"base.load.broken" = "%1$@ を開けません。%2$@ が壊れているか、別の種類のプロセッサ用です（%3$@）。";
+"base.load.start.title" = "%@ - アプリケーションエラー";
+"base.load.start" = "%1$@ を開けません。%2$@ を起動できませんでした（%3$@）。";

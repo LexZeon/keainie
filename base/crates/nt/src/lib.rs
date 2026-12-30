@@ -30,6 +30,7 @@ pub mod display;
 pub mod dos;
 pub mod dotnet;
 pub mod duplicate;
+pub mod dxgk;
 pub mod electric;
 pub mod exception;
 pub mod file;
@@ -85,6 +86,7 @@ pub mod pulse;
 pub mod queue;
 pub mod raw_input;
 pub mod reboot;
+pub mod redist;
 pub mod region;
 pub mod registrar;
 pub mod registry;
@@ -912,6 +914,8 @@ pub enum Object<H: Host> {
     Reserve(Arc<reserve::Reserve>),
     /// 作业（[`job`]）
     Job(Arc<job::Held<H::Process>>),
+    /// 共用的显卡资源的 NT 句柄（[`dxgk`]）
+    Dxgk(Arc<dxgk::Bundle>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -934,6 +938,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Keyed(k) => Object::Keyed(k.clone()),
             Object::Reserve(r) => Object::Reserve(r.clone()),
             Object::Job(j) => Object::Job(j.clone()),
+            Object::Dxgk(d) => Object::Dxgk(d.clone()),
         }
     }
 }
@@ -946,6 +951,7 @@ impl<H: Host> Object<H> {
             Object::Semaphore(semaphore) => semaphore.in_table(),
             Object::Mutant(mutant) => mutant.in_table(),
             Object::Section(section) => section.in_table(),
+            Object::Dxgk(bundle) => bundle.in_table(),
             _ => None,
         }
     }
@@ -971,6 +977,7 @@ impl<H: Host> Object<H> {
             (Object::Thread(a), Object::Thread(b)) => Arc::ptr_eq(a, b),
             (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
             (Object::Key(a), Object::Key(b)) => Arc::ptr_eq(a, b),
+            (Object::Dxgk(a), Object::Dxgk(b)) => Arc::ptr_eq(a, b),
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),

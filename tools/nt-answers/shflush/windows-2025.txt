@@ -1,0 +1,19 @@
+old handle, kept open, light, waited: 00000000 0 wrong
+old handle, kept open, heavy, waited: 00000000 0 wrong
+old handle, kept open, fresh shader, waited: 00000000 0 wrong
+old handle, kept open, fresh shader, later: 00000000 0 wrong
+old handle, opened each time, light, waited: 00000000 0 wrong
+old handle, opened each time, heavy, waited: 00000000 0 wrong
+old handle, opened each time, fresh shader, waited: 00000000 0 wrong
+old handle, opened each time, fresh shader, later: 00000000 0 wrong
+nt handle, kept open, light, waited: 00000000 0 wrong
+nt handle, kept open, heavy, waited: 00000000 0 wrong
+nt handle, kept open, fresh shader, waited: 00000000 0 wrong
+nt handle, kept open, fresh shader, later: 00000000 0 wrong
+nt handle, opened each time, light, waited: 00000000 0 wrong
+nt handle, opened each time, heavy, waited: 00000000 0 wrong
+nt handle, opened each time, fresh shader, waited: 00000000 0 wrong
+nt handle, opened each time, fresh shader, later: 00000000 0 wrong
+old handle, painter gone after flush, later: 00000000 0 wrong
+nt handle, painter gone after flush, later: 00000000 0 wrong
+fence waited first: 00000000 0 wrong

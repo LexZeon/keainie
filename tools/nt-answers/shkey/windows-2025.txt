@@ -1,0 +1,65 @@
+devices 00000000
+mutex 1 1 same on one texture 1
+plain 80004002 1
+shared 80004002 1
+release never taken 887a0001
+wrong key at once 00000102 at once
+wrong key 60 00000102 waited
+other side first 00000000 at once
+release by the one who has not 887a0001
+taken by the other 60 00000102 waited
+twice by the owner 0 887a0001 at once
+twice by the owner 60 887a0001 at once
+release 5 00000000
+release again 887a0001
+old key 00000102 at once
+new key 00000000 at once
+release big 00000000
+low half of big 00000102 at once
+big 00000000 at once
+release max 00000000
+max 00000000 at once
+release 1 00000000
+same side again 00000000 at once
+release 2 00000000
+taken on another thread 00000000
+released here 00000000
+taken here 00000000 at once
+released on another thread 00000000
+taken by a gone thread 00000000
+gone thread, other side 60 00000102 waited
+gone thread, released here 00000000
+hold 00000000 at once
+woken 5000 00000000 at once
+released 00000000
+back 00000000
+hold again 00000000 at once
+woken forever 00000000 -
+release 21 00000000
+waiter of 21 00000000, waiter of 22 887a0001
+done 00000000
+opened on the maker 1 is it the same 0, twice on another 1 same 0
+maker takes 00000000 at once
+its other opening 0 00000102 at once
+its other opening releases 887a0001
+maker releases 00000000
+maker releases again 887a0001
+other takes 00000000 at once
+its second opening 0 00000102 at once
+its second opening releases 887a0001
+other releases 00000000
+view without taking 00000000
+removed 00000000
+holder takes 00000000 at once
+holder gone, key 0 00000080 at once
+holder gone, again 00000080 at once
+holder gone, release 887a0001
+holder gone, key 1 00000080 at once
+open after it 1
+new side 00000080 at once
+new side 1 00000080 at once
+doomed device takes 00000000 at once
+device left 0
+device gone, key 0 00000080 at once
+device gone, release 887a0001
+device gone, key 1 00000080 at once

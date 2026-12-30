@@ -138,3 +138,13 @@
 "base.open.ok" = "Aç";
 "base.ok" = "Tamam";
 "base.open.cancel" = "İptal";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Sistem Hatası";
+"base.load.missing" = "%1$@ açılamıyor: %2$@ eksik.";
+"base.load.runtime" = "%1$@, %2$@ paketinin bir parçasıdır. Microsoft’un web sitesinden indirip bu ortama yükleyin, ardından programı yeniden açın.";
+"base.load.reinstall" = "Programı yeniden yüklemek sorunu giderebilir.";
+"base.load.broken.title" = "%@ - Bozuk Dosya";
+"base.load.broken" = "%1$@ açılamıyor: %2$@ bozuk ya da başka bir işlemci türü için (%3$@).";
+"base.load.start.title" = "%@ - Uygulama Hatası";
+"base.load.start" = "%1$@ açılamıyor: %2$@ başlatılamadı (%3$@).";

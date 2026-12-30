@@ -55,7 +55,7 @@ pub const PARAMETER: u64 = 0x10;
 /// 借来的 kernelbase 认的几个号（Wine 的 include/wine/condrv.h）：开子进程时填的「给它一个新的」「给它一个看不见的」；
 /// 「有一个，不用再连」
 pub const GIVE_NEW: u32 = -1i32 as u32;
-const GIVE_HIDDEN: u32 = -2i32 as u32;
+pub const GIVE_HIDDEN: u32 = -2i32 as u32;
 /// IMAGE_SUBSYSTEM_WINDOWS_CUI：命令行程序（文档「PE Format」）
 pub const SUBSYSTEM_CONSOLE: u16 = 3;
 pub const ATTACHED: u64 = -4i64 as u64;

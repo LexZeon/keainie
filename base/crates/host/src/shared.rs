@@ -40,13 +40,12 @@ pub(crate) mod events;
 mod helpers;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use desk::{Everyone, Neighbours};
-mod named;
+pub(crate) mod named;
 mod opens;
 mod ranges;
 #[cfg(test)]
 mod record_room;
 mod turn;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use named::Named;
 #[cfg(any(target_arch = "x86_64", test))]
 pub(crate) use named::{sleep_on, wake_all};
@@ -78,7 +77,7 @@ const ENTRY_AT: usize = KIND_AT + ENTRIES * 8;
 const ENTRY_WORDS: usize = MASK + WORDS;
 /// 一项的掩码从第几个字起
 const MASK: usize = 2;
-/// 有名字的对象（[`named`]）：头三页，后面一项一项
+/// 有名字的对象（[`named`]）：头九页，后面一项一项
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
 /// 窗口句柄的段、线程号归谁（[`ranges`]）：三页加 64 页
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
@@ -91,7 +90,7 @@ pub(crate) const SIZE: usize = EVENTS_AT + events::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
-// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、开着的文件、合用的桌面，都不记页图，
+// 有名字的对象接在后面（36864 + 4096 × 1192，1201 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、开着的文件、合用的桌面，都不记页图，
 // 新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
@@ -99,8 +98,8 @@ const _: () = assert!(
         && NAMED_AT / 4096 <= PAGE_WORDS * 64
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
-        && RANGES_AT == 2_969_600
-        && OPENS_AT == 3_244_032
+        && RANGES_AT == 6_656_000
+        && OPENS_AT == 6_930_432
         && DESK_AT.is_multiple_of(4096)
 );
 
@@ -208,10 +207,10 @@ impl Drop for Shared {
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
 /// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过；
 /// 第 8 版加了合用的桌面，窗口句柄的段只记是谁的；第 9 版加了窗口事件；第 10 版多了开着的文件的续表；
-/// 第 11 版记续表里各槽借到多远）。名字里带上有几页：改了样子忘了换版本号、
+/// 第 11 版记续表里各槽借到多远；第 12 版有名字的对象、共用的显卡资源从 1024 项加到 4096 项）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
 pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-11-{}", SIZE / 4096))
+    folder.join(format!("shared-table-12-{}", SIZE / 4096))
 }
 
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -243,12 +242,12 @@ pub(crate) fn shared() -> Option<&'static Shared> {
         .as_ref()
 }
 
-// ADR 0244、0320，Apple fcntl(2)。第 9、10 版和现在的在场锁位置相同，
+// ADR 0244、0320，Apple fcntl(2)。第 9 到 11 版和现在的在场锁位置相同，
 // 但槽和续表布局不同。只从原表查进程号，不映射、不创建，也不读帮手的格子。
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 fn previous_tables(folder: &std::path::Path) -> impl Iterator<Item = std::fs::File> + '_ {
     use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
-    [(9, 7340u64), (10, 7980)].into_iter().filter_map(move |(version, pages)| {
+    [(9, 7340u64), (10, 7980), (11, 7981)].into_iter().filter_map(move |(version, pages)| {
         let path = folder.join(format!("shared-table-{version}-{pages}"));
         let file =
             std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
@@ -340,7 +339,6 @@ fn held_offsets(fd: RawFd, first: i64, limit: i64) -> Vec<u32> {
 }
 
 /// 几个进程共用的有名字的对象（ADR 0288）：表打不开就没有
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn named() -> Option<&'static Named> {
     static NAMED: OnceLock<Option<Named>> = OnceLock::new();
     NAMED.get_or_init(|| shared().map(Named::new)).as_ref()
@@ -1291,7 +1289,7 @@ mod tests {
         std::fs::remove_dir_all(&last.folder)
     }
 
-    // ADR 0244、0320，fcntl(2)。第 9、10 版在开始监听以前也拿同一段进程号锁。
+    // ADR 0244、0320，fcntl(2)。第 9 到 11 版在开始监听以前也拿同一段进程号锁。
     #[test]
     fn review_previous_tables() -> io::Result<()> {
         use std::os::unix::fs::FileExt;
@@ -1308,12 +1306,14 @@ mod tests {
         assert!(!previous_busy(folder));
         let nine = old(9, 7340, 30)?;
         let ten = old(10, 7980, 10)?;
-        assert_eq!(previous_processes(folder), [10, 30].into());
+        let eleven = old(11, 7981, 11)?;
+        assert_eq!(previous_processes(folder), [10, 11, 30].into());
         assert!(previous_busy(folder));
         let now = Shared::open(&table_in(folder))?;
         now.here_as(20);
         assert_eq!(Present::at(folder).everyone(), [20]);
-        assert_eq!(previous_processes(folder), [10, 30].into());
+        assert_eq!(previous_processes(folder), [10, 11, 30].into());
+        ofd(eleven.as_raw_fd(), PROCESS_BYTE + 11, libc::F_UNLCK, false)?;
         ofd(nine.as_raw_fd(), PROCESS_BYTE + 30, libc::F_UNLCK, false)?;
         ofd(ten.as_raw_fd(), PROCESS_BYTE + 10, libc::F_UNLCK, false)?;
         assert!(previous_processes(folder).is_empty());

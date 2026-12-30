@@ -10,6 +10,8 @@ pub(crate) const JOIN: u32 = 3;
 #[derive(Debug)]
 pub(crate) struct Session {
     pub line: Arc<UnixStream>,
+    /// 服务线程就在这个进程里的（[`super::quiet`]）：不等人的请求在手边答
+    pub(super) screen: Option<super::quiet::Shared>,
     events: OnceLock<UnixStream>,
     hwnd: OnceLock<u32>,
 }
@@ -39,7 +41,7 @@ pub(crate) fn is_window(line: &Arc<UnixStream>) -> bool {
 // 先由调用方确认真窗口还在。消息分派仍找创建窗口的线程。
 static LAST: Mutex<Option<(u32, u32, u32)>> = Mutex::new(None);
 pub(crate) fn allocator(hwnd: u32) -> Option<(u32, u32)> {
-    if let Some(s) = current().upgrade().filter(|s| s.hwnd.get() == Some(&hwnd)) {
+    if let Some(s) = current().upgrade().filter(|s| hwnd != 0 && s.hwnd.get() == Some(&hwnd)) {
         let mut reply = handoff(&s.line, &[3]).ok()?;
         reply.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
         let mut pid = [0; 4];
@@ -54,8 +56,8 @@ pub(crate) fn allocator(hwnd: u32) -> Option<(u32, u32)> {
     (window == hwnd).then_some((pid, tid))
 }
 
-fn join(line: Arc<UnixStream>) -> Result<Arc<Session>, Status> {
-    let session = Arc::new(Session { line, events: OnceLock::new(), hwnd: OnceLock::new() });
+pub(super) fn join(line: Arc<UnixStream>, screen: Option<super::quiet::Shared>) -> Result<Arc<Session>, Status> {
+    let session = Arc::new(Session { line, screen, events: OnceLock::new(), hwnd: OnceLock::new() });
     {
         let mut active = ACTIVE.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if active.strong_count() != 0 {
@@ -70,9 +72,13 @@ fn join(line: Arc<UnixStream>) -> Result<Arc<Session>, Status> {
 }
 
 pub(super) fn arrive_window(line: UnixStream) -> io::Result<()> {
-    let session = join(Arc::new(line)).map_err(|_| io::ErrorKind::InvalidData)?;
+    let session = join(Arc::new(line), None).map_err(|_| io::ErrorKind::InvalidData)?;
     *ARRIVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
     Ok(())
+}
+/// 现在接着的控制台没有窗口（[`super::quiet`]）
+pub(super) fn is_quiet() -> bool {
+    current().upgrade().is_some_and(|s| s.hwnd.get() == Some(&0))
 }
 /// 进程要结束了：先从控制台的名单上走掉，再交退出码。等到它结束的人马上问，名单上就没有它
 /// （conwin/windows-2025-more「首进程退出后」）。只关往外写的那半：服务端看到断开，自己的事件线程不会当成窗口被关。
@@ -82,6 +88,8 @@ pub(crate) fn leave() {
     if let Some(events) = active.upgrade().as_ref().and_then(|s| s.events.get()) {
         let _ = events.shutdown(std::net::Shutdown::Write);
     }
+    drop(active);
+    super::quiet::leave();
 }
 pub(super) fn owner() -> Option<Arc<Session>> {
     ARRIVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
@@ -91,14 +99,14 @@ pub(super) fn owner() -> Option<Arc<Session>> {
 pub(crate) fn bind(how: file::Open, line: Option<Arc<UnixStream>>) -> Result<File<MacFile>, Status> {
     let bound = OnceLock::new();
     if let Some(line) = line {
-        bound.set(join(line)?).map_err(|_| Status::INVALID_HANDLE)?;
+        bound.set(join(line, None)?).map_err(|_| Status::INVALID_HANDLE)?;
     }
     device(how, Port::Binding(bound))
 }
 pub(super) fn attach(slot: &OnceLock<Arc<Session>>, input: &[u8]) -> Result<Vec<u8>, Status> {
     let id = u32::from_le_bytes(input.try_into().map_err(|_| Status::INVALID_PARAMETER)?);
     let line = peer::console_line(id).map_err(|_| Status::INVALID_HANDLE)?;
-    slot.set(join(Arc::new(line))?).map_err(|_| Status::ACCESS_DENIED)?;
+    slot.set(join(Arc::new(line), None)?).map_err(|_| Status::ACCESS_DENIED)?;
     Ok(Vec::new())
 }
 
@@ -116,9 +124,15 @@ pub(crate) fn handler(notify: crate::run::Control) -> io::Result<()> {
         Ok(())
     }
 }
+/// 管着控制台的那头说了什么，`None` 是断开了：有窗口的当成关了窗口（2），程序跟着走。看不见的没有人关它，
+/// 断开是管着它的进程没来得及交出来就没了，不能把接着的人也带走
+fn heard(said: Option<u8>, unseen: bool) -> Option<u8> {
+    said.or((!unseen).then_some(2))
+}
 fn watch(session: &Arc<Session>) -> io::Result<()> {
     // 文档「GetConsoleProcessList」「HandlerRoutine」。先登记，再让程序拿到控制台。
-    let tid = base_nt::thread::Thread::current().ok_or(io::ErrorKind::NotConnected)?.id() as u32;
+    // 别的进程来要这一头时，在底座自己的线程上建：没有窗口的不问是哪条线程
+    let tid = base_nt::thread::Thread::current().map_or(0, |thread| thread.id() as u32);
     let identity = [base_nt::process::this_id(), tid].map(u32::to_le_bytes);
     let mut events = handoff(&session.line, identity.as_flattened())?;
     let mut hwnd = [0; 4];
@@ -129,9 +143,11 @@ fn watch(session: &Arc<Session>) -> io::Result<()> {
     session.events.set(events.try_clone()?).map_err(|_| io::ErrorKind::AlreadyExists)?;
     let weak = Arc::downgrade(session);
     ready().reset();
+    let unseen = hwnd == [0; 4];
     std::thread::Builder::new().name("keainie-console-events".into()).spawn(move || loop {
         let mut byte = [0];
-        let code = if events.read_exact(&mut byte).is_err() { 2 } else { byte[0] };
+        let read = events.read_exact(&mut byte);
+        let Some(code) = heard(read.is_ok().then_some(byte[0]), unseen) else { break };
         if weak.strong_count() == 0 {
             break;
         }
@@ -179,5 +195,15 @@ pub(crate) fn view(
 pub(super) fn interrupt() {
     if let Some(handler) = HANDLER.get() {
         handler.notify(0, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_lost_unseen_console_takes_nobody_with_it() {
+        assert_eq!(super::heard(None, true), None);
+        assert_eq!(super::heard(None, false), Some(2), "窗口没了，程序跟着走");
+        assert_eq!(super::heard(Some(2), true), Some(2));
     }
 }

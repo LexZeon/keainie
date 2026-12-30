@@ -1,0 +1,2043 @@
+From: Keainie contributors
+Subject: [PATCH] light.msstyles：补上缺的类、部件、颜色和边距
+
+图还是 Wine 自己的（LGPL），一张没加。文字颜色、边色、内容边距、最小尺寸、字体这些数字照真 Windows 的
+GetThemeColor、GetThemeMargins、GetThemePartSize、GetThemeFont 的答案（tools/nt-answers/theme/parts.c）；
+缺的类（DatePicker、MonthCal、ControlPanel、ItemsView、Flyout、TextStyle 等）和深色几类
+（DarkMode_Explorer、DarkMode_CFD、DarkMode_ItemsView）用已有的图和单色填充拼，颜色自己定。
+没做的是外壳自己用的几类：DWMWindow、StartPanel、TaskBar、TaskBand、SearchBox、ExplorerBar、DragDrop。
+License: LGPL-2.1-or-later
+
+--- a/dlls/light.msstyles/light.rc
++++ b/dlls/light.msstyles/light.rc
+@@ -54,7 +54,7 @@
+ /* Theme color names */
+ 1 COLORNAMES
+ {
+-"Blue\0"
++"NormalColor\0"
+ "\0"
+ }
+ 
+@@ -85,11 +85,12 @@
+ BLUE_INI TEXTFILE
+ {
+ "[Globals]\r\n"
+-"EdgeLightColor = 255 255 255\r\n"
+-"EdgeHighLightColor = 255 255 255\r\n"
+-"EdgeShadowColor = 189 189 189\r\n"
+-"EdgeDkShadowColor = 158 158 158\r\n"
+-"EdgeFillColor = 255 255 255\r\n"
++"EdgeLightColor = 180 180 180\r\n"
++"EdgeHighLightColor = 244 247 252\r\n"
++"EdgeShadowColor = 180 180 180\r\n"
++"EdgeDkShadowColor = 100 100 100\r\n"
++"EdgeFillColor = 220 220 220\r\n"
++"GlowColor = 255 255 255\r\n"
+ 
+ "\r\n[SysMetrics]\r\n"
+ "ScrollbarWidth = 17\r\n"
+@@ -130,10 +131,10 @@
+ 
+ "\r\n; Nonclient metrics\r\n"
+ "CaptionFont = Tahoma, 10, bold\r\n"
+-"CaptionBarHeight = 25\r\n"
++"CaptionBarHeight = 22\r\n"
+ "SmallCaptionFont = Tahoma, 8, bold\r\n"
+-"SMCaptionBarHeight = 17\r\n"
+-"SMCaptionBarWidth = 17\r\n"
++"SMCaptionBarHeight = 22\r\n"
++"SMCaptionBarWidth = 22\r\n"
+ "MenuFont = Tahoma, 8\r\n"
+ "StatusFont = Tahoma, 8\r\n"
+ "MsgBoxFont = Tahoma, 8\r\n"
+@@ -141,6 +142,13 @@
+ 
+ "\r\n; Flat menus\r\n"
+ "FlatMenus = true\r\n"
++"CaptionBarWidth = 22\r\n"
++"MenuBarHeight = 19\r\n"
++"MenuBarWidth = 19\r\n"
++"SizingBorderWidth = 1\r\n"
++"PaddedBorderWidth = 4\r\n"
++"MinColorDepth = 15\r\n"
++"CssName = cpwebvw.css\r\n"
+ 
+ "\r\n; Button\r\n"
+ "[Button.Pushbutton]\r\n"
+@@ -160,13 +168,25 @@
+ "100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 0\r\n"
++"TextBorderColor = 255 255 255\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 142 143 143\r\n"
++"AccentColorHint = 54 89 152\r\n"
++"TextBorderSize = 0\r\n"
+ 
+ "[Button.Pushbutton(Pressed)]\r\n"
+-"TextColor = 255 255 255\r\n"
++"TextColor = 0 0 0\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 204 228 247\r\n"
++"BorderColor = 0 84 153\r\n"
++"BorderSize = 1\r\n"
+ 
+ "[Button.Pushbutton(Disabled)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 131 131 131\r\n"
+ 
++"[Button.Pushbutton(Defaulted)]\r\n"
++"AccentColorHint = 4 204 255\r\n"
++
+ "[Button.Checkbox]\r\n"
+ "BgType = ImageFile\r\n"
+ "ImageLayout = Vertical\r\n"
+@@ -214,21 +234,24 @@
+ "100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 142 143 143\r\n"
++"AccentColorHint = 54 89 152\r\n"
+ 
+ "[Button.Checkbox(Checkeddisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Checkbox(Uncheckeddisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Checkbox(Mixeddisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Checkbox(ImplicitDisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Checkbox(ExcludedDisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Radiobutton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -264,35 +287,39 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 142 143 143\r\n"
++"AccentColorHint = 54 89 152\r\n"
+ 
+ "[Button.Radiobutton(Checkeddisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Radiobutton(Uncheckeddisabled)]\r\n"
+-"TextColor = 189 189 189\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.Groupbox]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "BgType = ImageFile\r\n"
+ "SizingMargins = 5, 5, 5, 5\r\n"
+-"SizingType = Tile\r\n"
++"SizingType = Stretch\r\n"
+ "ImageFile = blue_groupbox.bmp\r\n"
+ "BorderOnly = True\r\n"
+ "Transparent = True\r\n"
++"BorderColorHint = 213 223 229\r\n"
+ 
+ "[Button.Commandlink]\r\n"
+ "BgType = ImageFile\r\n"
+ "BorderSize = 0\r\n"
+ "ContentMargins = 7, 7, 10, 10\r\n"
+-"Font = Tahoma, 10\r\n"
+-"BodyFont = Tahoma, 8\r\n"
++"Font = Segoe UI, 12\r\n"
++"BodyFont = Segoe UI, 9\r\n"
+ "ImageFile = blue_commandlink.bmp\r\n"
+ "ImageCount = 6\r\n"
+ "ImageLayout = Vertical\r\n"
+ "SizingType = Stretch\r\n"
+ "SizingMargins = 5, 5, 24, 24\r\n"
+ "Transparent = True\r\n"
+-"TextColor = 0 0 0\r\n"
++"TextColor = 109 109 109\r\n"
+ "MinSize = 10, 5\r\n"
+ "TransitionDurations = 6, "
+ "0, 100, 100, 100, 100, 100, "
+@@ -301,16 +328,27 @@
+ "100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 124 171 255\r\n"
++"AccentColorHint = 200 250 255\r\n"
+ 
+ "[Button.Commandlink(Hot)]\r\n"
+-"TextColor = 48 150 250\r\n"
++"TextColor = 7 74 229\r\n"
+ 
+ "[Button.Commandlink(Pressed)]\r\n"
+-"TextColor = 41 121 255\r\n"
++"TextColor = 6 32 115\r\n"
+ 
+ "[Button.Commandlink(Disabled)]\r\n"
+-"TextColor = 174 174 174\r\n"
++"TextColor = 126 133 156\r\n"
+ 
++"[Button.Commandlink(Normal)]\r\n"
++"TextColor = 0 120 215\r\n"
++
++"[Button.Commandlink(Defaulted)]\r\n"
++"TextColor = 0 120 215\r\n"
++
++"[Button.Commandlink(Defaulted_animating)]\r\n"
++"TextColor = 0 120 215\r\n"
++
+ "[Button.CommandlinkGlyph]\r\n"
+ "BgType = ImageFile\r\n"
+ "SizingType = TrueSize\r\n"
+@@ -366,6 +404,7 @@
+ "Transparent = True\r\n"
+ "BorderOnly = True\r\n"
+ "SizingMargins = 5, 5, 5, 5\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Button.PushButtonDropDown(Normal)]\r\n"
+ "TextColor = 0 0 0\r\n"
+@@ -385,6 +424,7 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"BorderColorHint = 171 173 179\r\n"
+ 
+ "[ComboBox.DropDownButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -416,6 +456,8 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 102 102 102\r\n"
+ 
+ "[ComboBox.Border]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -437,9 +479,12 @@
+ "SizingMargins = 3, 3, 4, 4\r\n"
+ "ContentMargins = 3, 3, 3, 3\r\n"
+ "ImageFile = blue_combobox_readonly.bmp\r\n"
++"FillColorHint = 216 216 216\r\n"
++"BorderColorHint = 102 102 102\r\n"
++"MinSize = 10, 5\r\n"
+ 
+ "[ComboBox.ReadOnly(Disabled)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[ComboBox.DropDownButtonRight]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -466,6 +511,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 102 102 102\r\n"
+ 
+ "[ComboBox.DropDownButtonLeft]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -492,9 +539,11 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 102 102 102\r\n"
+ 
+ "[ComboBox.CueBanner]\r\n"
+-"TextColor = 174 174 174\r\n"
++"TextColor = 87 87 87\r\n"
+ 
+ "[ComboBox.DropDownItem(Normal)]\r\n"
+ "FillColor = 255 255 255\r\n"
+@@ -509,18 +558,20 @@
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 171 173 179\r\n"
++"FillColorHint = 255 255 255\r\n"
++"BorderColorHint = 171 173 179\r\n"
+ 
+ "[Edit.Edittext(Disabled)]\r\n"
+-"FillColor = 245 245 245\r\n"
+-"TextColor = 166 166 166\r\n"
++"FillColor = 177 206 237\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Edit.Edittext(ReadOnly)]\r\n"
+-"FillColor = 245 245 245\r\n"
++"FillColor = 255 255 255\r\n"
+ "TextColor = 0 0 0\r\n"
+ 
+ "[Edit.EditText(CueBanner)]\r\n"
+-"TextColor = 0 0 0\r\n"
++"TextColor = 87 87 87\r\n"
+ 
+ "; No ImageSelectType \r\n"
+ "[Edit.Background]\r\n"
+@@ -629,6 +680,8 @@
+ "SizingMargins = 2, 3, 9, 14\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_header_item.bmp\r\n"
++"FillColorHint = 244 244 244\r\n"
++"AccentColorHint = 102 188 225\r\n"
+ 
+ "[Header.HeaderSortArrow]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -680,6 +733,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 244 244 244\r\n"
++"AccentColorHint = 191 191 191\r\n"
+ 
+ "[Header.HeaderDropDownFilter]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -731,20 +786,45 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 244 244 244\r\n"
++"AccentColorHint = 191 191 191\r\n"
+ 
+ "\r\n; ListBox\r\n"
+ "[ListBox]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 130 135 144\r\n"
++"FillColorHint = 255 255 255\r\n"
++"BorderColorHint = 130 135 144\r\n"
++"AccentColorHint = 54 89 152\r\n"
+ 
++"[ListBox.1]\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
++"[ListBox.2]\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
++"[ListBox.3]\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
++"[ListBox.4]\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
++"[ListBox.5]\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
+ "\r\n; ListView\r\n"
+ "[ListView]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 130 135 144\r\n"
++"GlowColor = 63 118 179\r\n"
+ 
+ "[ListView.GroupHeader]\r\n"
+ "BgType = None\r\n"
+@@ -752,10 +832,12 @@
+ "Heading2TextColor = 0 0 0\r\n"
+ "BodyTextColor = 0 0 0\r\n"
+ "ContentMargins = 10, 10, 2, 3\r\n"
+-"Font = Tahoma, 9\r\n"
+-"Heading1Font = Tahoma, 9\r\n"
+-"Heading2Font = Tahoma, 9\r\n"
+-"BodyFont = Tahoma, 9\r\n"
++"Font = Segoe UI, 9\r\n"
++"Heading1Font = Segoe UI, 9\r\n"
++"Heading2Font = Segoe UI, 9\r\n"
++"BodyFont = Segoe UI, 9\r\n"
++"FillColorHint = 94 131 191\r\n"
++"AccentColorHint = 185 229 242\r\n"
+ 
+ "[ListView.GroupHeader(OpenHot)]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -911,7 +993,7 @@
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 130 135 144\r\n"
+ 
+ "[Explorer::ListView.ListItem(Hot)]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -948,10 +1030,10 @@
+ "Heading2TextColor = 0 0 0\r\n"
+ "BodyTextColor = 0 0 0\r\n"
+ "ContentMargins = 10, 10, 2, 3\r\n"
+-"Font = Tahoma, 9\r\n"
+-"Heading1Font = Tahoma, 9\r\n"
+-"Heading2Font = Tahoma, 9\r\n"
+-"BodyFont = Tahoma, 9\r\n"
++"Font = Segoe UI, 9\r\n"
++"Heading1Font = Segoe UI, 9\r\n"
++"Heading2Font = Segoe UI, 9\r\n"
++"BodyFont = Segoe UI, 9\r\n"
+ 
+ "[Explorer::ListView.GroupHeader(OpenHot)]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1113,6 +1195,7 @@
+ "ImageCount = 2\r\n"
+ "SizingMargins = 1, 1, 9, 15\r\n"
+ "ImageFile = blue_menu_bar_background.bmp\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[Menu.BarItem]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1133,13 +1216,13 @@
+ "TextColor = 0 0 0\r\n"
+ 
+ "[Menu.BarItem(Disabled)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Menu.BarItem(DisabledHot)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Menu.BarItem(DisabledPushed)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Menu.PopupBackground]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1147,12 +1230,14 @@
+ "BorderSize = 4\r\n"
+ "SizingMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_menu_popup_background.bmp\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[Menu.PopupBorders]\r\n"
+ "BgType = ImageFile\r\n"
+ "SizingType = Stretch\r\n"
+ "SizingMargins = 1, 1, 1, 1\r\n"
+ "ImageFile = blue_menu_popup_borders.bmp\r\n"
++"FillColorHint = 229 229 229\r\n"
+ 
+ "[Menu.PopupCheck]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1192,6 +1277,7 @@
+ "SizingType = Stretch\r\n"
+ "SizingMargins = 0, 2, 0, 0\r\n"
+ "ImageFile = blue_menu_popup_gutter.bmp\r\n"
++"FillColorHint = 240 240 240\r\n"
+ 
+ "[Menu.PopupItem]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1201,17 +1287,21 @@
+ "BorderSize = 20\r\n"
+ "TextColor = 0 0 0\r\n"
+ "SizingMargins = 3, 3, 3, 3\r\n"
+-"ContentMargins = 0, 0, 1, 1\r\n"
++"ContentMargins = 3, 3, 2, 2\r\n"
+ "ImageFile = blue_menu_popup_item.bmp\r\n"
+ 
+ "[Menu.PopupItem(Hot)]\r\n"
+-"TextColor = 255 255 255\r\n"
++"TextColor = 0 0 0\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 153 201 239\r\n"
++"BorderColor = 153 201 239\r\n"
++"BorderSize = 0\r\n"
+ 
+ "[Menu.PopupItem(Disabled)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 159 159 159\r\n"
+ 
+ "[Menu.PopupItem(DisabledHot)]\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 159 159 159\r\n"
+ 
+ "[Menu.PopupSeparator]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1326,6 +1416,37 @@
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
+ 
++"[Menu.26]\r\n"
++"BgType = None\r\n"
++"ContentMargins = 6, 6, 2, 2\r\n"
++"BorderSize = 20\r\n"
++
++"[Menu.26(1)]\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[Menu.27]\r\n"
++"BgType = ImageFile\r\n"
++"SizingType = Stretch\r\n"
++"ImageLayout = Vertical\r\n"
++"ImageCount = 4\r\n"
++"BorderSize = 20\r\n"
++"TextColor = 0 0 0\r\n"
++"SizingMargins = 3, 3, 3, 3\r\n"
++"ContentMargins = 3, 3, 2, 2\r\n"
++"ImageFile = blue_menu_popup_item.bmp\r\n"
++
++"[Menu.27(2)]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 153 201 239\r\n"
++"BorderColor = 153 201 239\r\n"
++"BorderSize = 0\r\n"
++
++"[Menu.27(3)]\r\n"
++"TextColor = 159 159 159\r\n"
++
++"[Menu.27(4)]\r\n"
++"TextColor = 159 159 159\r\n"
++
+ "\r\n; Navigation\r\n"
+ "[Navigation.BackButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1402,36 +1523,52 @@
+ 
+ "\r\n; Progress\r\n"
+ "[Progress]\r\n"
+-"ProgressChunkSize = 1\r\n"
++"ProgressChunkSize = 6\r\n"
+ "ProgressSpaceSize = 0\r\n"
+ "BgType = BorderFill\r\n"
+ "FillType = Solid\r\n"
+ "FillColor = 48 150 250\r\n"
+ "BorderSize = 1\r\n"
+ "BorderColor = 174 174 174\r\n"
++"FillColorHint = 255 255 255\r\n"
++"BorderColorHint = 104 104 104\r\n"
+ 
+ "[Progress.Bar]\r\n"
+ "MinSize = 10, 10\r\n"
+ "FillColor = 255 255 255\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
+ 
+ "[Progress.BarVert]\r\n"
+ "FillColor = 255 255 255\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++"MinSize = 10, 10\r\n"
+ 
+ "[Progress.Chunk]\r\n"
+ "BorderSize = 0\r\n"
+ "FillColor = 48 150 250\r\n"
++"SizingType = Stretch\r\n"
++"FillColorHint = 82 215 99\r\n"
+ 
+ "[Progress.ChunkVert]\r\n"
+ "BorderSize = 0\r\n"
+ "FillColor = 48 150 250\r\n"
++"SizingType = Stretch\r\n"
++"FillColorHint = 82 215 99\r\n"
+ 
+ "[Progress.Fill]\r\n"
+ "BorderSize = 0\r\n"
+ "FillColor = 48 150 250\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 5\r\n"
++"MinSize = 10, 10\r\n"
+ 
+ "[Progress.FillVert]\r\n"
+ "BorderSize = 0\r\n"
+ "FillColor = 48 150 250\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 5, 0, 0, 0\r\n"
+ 
+ "[Progress.Fill(Error)]\r\n"
+ "BorderSize = 0\r\n"
+@@ -1459,21 +1596,32 @@
+ 
+ "[Progress.PulseOverlay]\r\n"
+ "BgType = None\r\n"
++"SizingType = Stretch\r\n"
+ 
+ "[Progress.MoveOverlay]\r\n"
+ "BgType = None\r\n"
++"SizingType = Stretch\r\n"
++"MinSize = 127, 18\r\n"
+ 
+ "[Progress.PulseOverlayVert]\r\n"
+ "BgType = None\r\n"
++"SizingType = Stretch\r\n"
+ 
+ "[Progress.MoveOverlayVert]\r\n"
+ "BgType = None\r\n"
++"SizingType = Stretch\r\n"
+ 
+ "[Progress.TransparentBar]\r\n"
+ "FillColor = 255 255 255\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++"MinSize = 10, 10\r\n"
+ 
+ "[Progress.TransparentBarVert]\r\n"
+ "FillColor = 255 255 255\r\n"
++"SizingType = Stretch\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++"MinSize = 10, 10\r\n"
+ 
+ "\r\n; Rebar\r\n"
+ "[Rebar]\r\n"
+@@ -1481,8 +1629,9 @@
+ "SizingType = Stretch\r\n"
+ "ImageFile = blue_rebar_background.bmp\r\n"
+ "SizingMargins = 1, 1, 9, 2\r\n"
+-"Font = Tahoma, 8\r\n"
++"Font = Segoe UI, 9\r\n"
+ "TextColor = 0 0 0\r\n"
++"FillColorHint = 233 237 249\r\n"
+ 
+ "[Rebar.Band]\r\n"
+ "BgType = None\r\n"
+@@ -1491,15 +1640,16 @@
+ "[Rebar.Gripper]\r\n"
+ "Bgtype = imagefile\r\n"
+ "SizingMargins = 2, 1, 4, 2\r\n"
+-"ContentMargins = 2, 1, 0, 0\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_rebar_gripper_horizontal.bmp\r\n"
+ "SizingType = Tile\r\n"
+ "Transparent = True\r\n"
++"FillColorHint = 128 131 137\r\n"
+ 
+ "[Rebar.GripperVert]\r\n"
+ "Bgtype = ImageFile\r\n"
+ "SizingMargins = 3, 3, 2, 1\r\n"
+-"ContentMargins = 1, 2, 0, 0\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_rebar_gripper_vertical.bmp\r\n"
+ "SizingType = Tile\r\n"
+ "Transparent = True\r\n"
+@@ -1530,6 +1680,7 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 0 0 0\r\n"
+ 
+ "[Rebar.ChevronVert]\r\n"
+ "SizingMargins = 4, 4, 4, 4\r\n"
+@@ -1605,6 +1756,8 @@
+ "MinSize5 = 43, 43\r\n"
+ "MinSize6 = 51, 51\r\n"
+ "MinSize7 = 68, 68\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+ "[ScrollBar.ThumbBtnHorz]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1614,6 +1767,8 @@
+ "ImageFile = blue_scrollbar_thumb_horizontal.bmp\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 171 175 218\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[ScrollBar.ThumbBtnVert]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1622,6 +1777,8 @@
+ "ImageFile = blue_scrollbar_thumb_vertical.bmp\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 171 175 218\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[ScrollBar.GripperHorz]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1671,6 +1828,7 @@
+ "SizingMargins = 0, 0, 4, 3\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[ScrollBar.LowerTrackVert]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1678,6 +1836,7 @@
+ "SizingMargins = 10, 3, 0, 0\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[ScrollBar.UpperTrackHorz]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1685,6 +1844,7 @@
+ "SizingMargins = 0, 0, 4, 3\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[ScrollBar.UpperTrackVert]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1692,6 +1852,7 @@
+ "SizingMargins = 10, 3, 0, 0\r\n"
+ "ImageCount = 5\r\n"
+ "ImageLayout = Vertical\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[ScrollBar.SizeBox]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1715,16 +1876,17 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 120 120 120\r\n"
+ 
+ "[ScrollBar.SizeBoxBkgnd]\r\n"
+-"FillColor = 245 245 245\r\n"
++"FillColor = 240 240 240\r\n"
+ 
+ "\r\n; Spin\r\n"
+ "[Spin]\r\n"
+ "BgType = BorderFill\r\n"
+ "FillType = Solid\r\n"
+ "BorderSize = 1\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 173 176 179\r\n"
+ "FillColor = 227 227 227\r\n"
+ 
+ "[Spin.Up]\r\n"
+@@ -1758,6 +1920,8 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+ "[Spin.Down]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1790,6 +1954,8 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+ "[Spin.Uphorz]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1822,6 +1988,8 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+ "[Spin.Downhorz]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -1854,14 +2022,19 @@
+ "100, 0, 100, 100, "
+ "100, 100, 0, 100, "
+ "100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+ "\r\n; Status\r\n"
+ "[Status]\r\n"
+ "SizingMargins = 1, 1, 2, 1\r\n"
+ "ImageFile = blue_status_background.bmp\r\n"
+-"BgType = ImageFile\r\n"
++"BgType = BorderFill\r\n"
+ "ImageCount = 1\r\n"
+ "SizingType = Stretch\r\n"
++"FillColor = 240 240 240\r\n"
++"BorderSize = 0\r\n"
++"FillColorHint = 177 183 187\r\n"
+ 
+ "[Status.Pane]\r\n"
+ "SizingMargins = 0, 2, 2, 2\r\n"
+@@ -1870,6 +2043,7 @@
+ "ImageCount = 1\r\n"
+ "SizingType = Tile\r\n"
+ "Transparent = True\r\n"
++"FillColorHint = 119 119 92\r\n"
+ 
+ "[Status.GripperPane]\r\n"
+ "BgType = None\r\n"
+@@ -1898,12 +2072,13 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 119 119 192\r\n"
+ 
+ "\r\n; Tab\r\n"
+ "[Tab]\r\n"
+ "BgType = BorderFill\r\n"
+ "FillType = Solid\r\n"
+-"FillColor = 255 255 255\r\n"
++"FillColor = 76 133 199\r\n"
+ "BorderSize = 0\r\n"
+ 
+ "[Tab.Pane]\r\n"
+@@ -1912,6 +2087,9 @@
+ "SizingMargins = 2, 4, 2, 4\r\n"
+ "SizingType = Stretch\r\n"
+ "ImageCount = 1\r\n"
++"ContentMargins = 4, 4, 4, 4\r\n"
++"FillColorHint = 247 247 249\r\n"
++"BorderColorHint = 145 155 156\r\n"
+ 
+ "[Tab.TabItem]\r\n"
+ "SizingMargins = 2, 2, 6, 6\r\n"
+@@ -1926,6 +2104,9 @@
+ "100, 100, 0, 100, 100, "
+ "100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 0\r\n"
++"FillColorHint = 240 241 245\r\n"
++"BorderColorHint = 146 146 146\r\n"
++"AccentColorHint = 255 200 60\r\n"
+ 
+ "[Tab.TabItemLeftEdge]\r\n"
+ "SizingMargins = 2, 2, 6, 6\r\n"
+@@ -2034,11 +2215,13 @@
+ "[Tab.Body]\r\n"
+ "BgType = ImageFile\r\n"
+ "ImageFile = blue_tab_background.bmp\r\n"
++"FillColorHint = 244 244 244\r\n"
+ 
+ "[Tab.AeroWizardBody]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 0\r\n"
+ "FillColor = 255 255 255\r\n"
++"FillColorHint = 255 255 255\r\n"
+ 
+ "\r\n; TaskDialog\r\n"
+ "[TaskDialog.PrimaryPanel]\r\n"
+@@ -2048,9 +2231,9 @@
+ "ContentMargins = 10, 10, 10, 10\r\n"
+ 
+ "[TaskDialog.MainInstructionPane]\r\n"
+-"TextColor = 41 121 255\r\n"
++"TextColor = 0 51 153\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+-"Font = Tahoma, -16\r\n"
++"Font = Segoe UI, 12\r\n"
+ 
+ "[TaskDialog.MainIcon]\r\n"
+ "ContentMargins = 0, 10, 0, 0\r\n"
+@@ -2058,15 +2241,18 @@
+ "[TaskDialog.ContentPane]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 0, 0, 10, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
++"[TaskDialog.ContentPane(1)]\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
+ "[TaskDialog.ContentPane(Standalone)]\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+ 
+ "[TaskDialog.ExpandedContent]\r\n"
+-"TextColor = 0 0 0\r\n"
++"TextColor = 109 109 109\r\n"
+ "ContentMargins = 0, 0, 10, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
+ "[TaskDialog.CommandLinkPane]\r\n"
+ "ContentMargins = 0, 0, 10, 0\r\n"
+@@ -2081,13 +2267,13 @@
+ "[TaskDialog.ControlPane]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 245 245 245\r\n"
++"FillColor = 240 240 240\r\n"
+ "ContentMargins = 10, 10, 0, 0\r\n"
+ 
+ "[TaskDialog.ButtonSection]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 22, 0, 0, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
+ "[TaskDialog.ButtonWrapper]\r\n"
+ "Width = 200\r\n"
+@@ -2096,7 +2282,7 @@
+ "[TaskDialog.ExpandoText]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 0, 0, 2, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
+ "[TaskDialog.ExpandoButton]\r\n"
+ "Width = 19\r\n"
+@@ -2219,15 +2405,15 @@
+ "[TaskDialog.VerificationText]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 10, 0, 0, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
+ "[TaskDialog.FootnotePane]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 245 245 245\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 10, 10, 0, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
+ "[TaskDialog.FootnoteSeparator]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2252,13 +2438,18 @@
+ "[TaskDialog.RadioButtonPane]\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 10, 10, 10, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ 
++"[TaskDialog.Expandedfooterarea]\r\n"
++"ContentMargins = 10, 10, 0, 0\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
+ "\r\n; Toolbar\r\n"
+ "[Toolbar]\r\n"
+ "BgType = BorderFill\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "TransitionDurations = 8, "
+ "0, 100, 100, 100, 100, 100, 100, 100, "
+@@ -2273,6 +2464,9 @@
+ "[Toolbar(Pressed)]\r\n"
+ "TextColor = 0 0 0\r\n"
+ 
++"[Toolbar(4)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.Button]\r\n"
+ "SizingMargins = 3, 3, 13, 4\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+@@ -2283,7 +2477,7 @@
+ "BorderSize = 0\r\n"
+ "SizingType = Stretch\r\n"
+ "Transparent = True\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "TransitionDurations = 8, "
+ "0, 100, 100, 100, 100, 100, 100, 100, "
+@@ -2294,7 +2488,12 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
++"[Toolbar.Button(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.Separator]\r\n"
+ "SizingMargins = 4, 1, 2, 2\r\n"
+ "ImageFile = blue_toolbar_separator_horizontal.bmp\r\n"
+@@ -2303,7 +2502,7 @@
+ "SizingType = Stretch\r\n"
+ "Transparent = True\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "TransitionDurations = 8, "
+ "0, 100, 100, 100, 100, 100, 100, 100, "
+@@ -2314,7 +2513,11 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 130 135 144\r\n"
+ 
++"[Toolbar.Separator(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.SeparatorVert]\r\n"
+ "SizingMargins = 2, 2, 4, 1\r\n"
+ "ImageFile = blue_toolbar_separator_vertical.bmp\r\n"
+@@ -2323,7 +2526,7 @@
+ "SizingType = Tile\r\n"
+ "Transparent = True\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "TransitionDurations = 8, "
+ "0, 100, 100, 100, 100, 100, 100, 100, "
+@@ -2335,6 +2538,9 @@
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
+ 
++"[Toolbar.SeparatorVert(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.DropdownButton]\r\n"
+ "SizingMargins = 3, 3, 13, 4\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+@@ -2345,7 +2551,7 @@
+ "BorderSize = 0\r\n"
+ "SizingType = Stretch\r\n"
+ "Transparent = True\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "TransitionDurations = 8, "
+ "0, 100, 100, 100, 100, 100, 100, 100, "
+@@ -2356,7 +2562,12 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
++"[Toolbar.DropdownButton(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.DropDownButtonGlyph]\r\n"
+ "BgType = ImageFile\r\n"
+ "ImageLayout = Vertical\r\n"
+@@ -2366,7 +2577,7 @@
+ "BorderSize = 0\r\n"
+ "Transparent = True\r\n"
+ "GlyphOnly = True\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 0, 0, 1, 0\r\n"
+ "ImageFile = blue_toolbar_dropdown_button_glyph_7px.bmp\r\n"
+@@ -2390,6 +2601,9 @@
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
+ 
++"[Toolbar.DropDownButtonGlyph(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.SplitButton]\r\n"
+ "SizingMargins = 3, 2, 13, 4\r\n"
+ "ImageFile = blue_toolbar_buttons_split.bmp\r\n"
+@@ -2399,7 +2613,7 @@
+ "BorderSize = 0\r\n"
+ "SizingType = Stretch\r\n"
+ "Transparent = True\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 4, 2, 4, 4\r\n"
+ "TransitionDurations = 8, "
+@@ -2411,7 +2625,12 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 240 241 245\r\n"
++"BorderColorHint = 119 119 92\r\n"
+ 
++"[Toolbar.SplitButton(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "[Toolbar.SplitButtonDropdown]\r\n"
+ "SizingMargins = 1, 3, 13, 4\r\n"
+ "ImageFile = blue_toolbar_buttons_split_dropdown.bmp\r\n"
+@@ -2423,7 +2642,7 @@
+ "GlyphType = ImageGlyph\r\n"
+ "ImageSelectType = Dpi\r\n"
+ "BorderSize = 0\r\n"
+-"FillColor = 244 244 244\r\n"
++"FillColor = 240 240 240\r\n"
+ "TextColor = 0 0 0\r\n"
+ "ContentMargins = 0, 0, 1, 0\r\n"
+ "ImageFile1 = blue_toolbar_buttons_split_dropdown_glyph_7px.bmp\r\n"
+@@ -2449,14 +2668,19 @@
+ "100, 100, 100, 100, 100, 0, 100, 100, "
+ "100, 100, 100, 100, 100, 100, 0, 100, "
+ "100, 100, 100, 100, 100, 100, 100, 0\r\n"
++"FillColorHint = 240 241 245\r\n"
++"BorderColorHint = 119 119 92\r\n"
+ 
++"[Toolbar.SplitButtonDropdown(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
+ "\r\n; TrackBar\r\n"
+ "[TrackBar]\r\n"
+ "BgType = BorderFill\r\n"
+ "FillType = Solid\r\n"
+-"FillColor = 245 245 245\r\n"
++"FillColor = 227 231 236\r\n"
+ "BorderSize = 1\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 227 231 236\r\n"
+ 
+ "[TrackBar.Thumb]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2465,6 +2689,9 @@
+ "ImageLayout = Vertical\r\n"
+ "SizingMargins = 1, 1, 1, 1\r\n"
+ "SizingType = Tile\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 118 118 118\r\n"
++"AccentColorHint = 71 196 70\r\n"
+ 
+ "[TrackBar.ThumbVert]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2577,6 +2804,8 @@
+ "ImageCount = 1\r\n"
+ "SizingType = Stretch\r\n"
+ "SizingMargins = 2, 2, 2, 2\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 118 118 118\r\n"
+ 
+ "[TrackBar.TrackVert]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2599,17 +2828,17 @@
+ "ImageCount = 1\r\n"
+ "AlphaThreshold = 128\r\n"
+ "Transparent = True\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 87 87 87\r\n"
+ "SizingMargins = 4, 4, 4, 4\r\n"
+ "ContentMargins = 4, 4, 1, 1\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ "ImageFile = blue_tooltip_standard.bmp\r\n"
+ 
+ "[Tooltip.StandardTitle]\r\n"
+-"TextColor = 166 166 166\r\n"
+-"Font = Tahoma, -12, bold\r\n"
++"TextColor = 87 87 87\r\n"
++"Font = Segoe UI, 9, bold\r\n"
+ 
+-"[Tooltip.Ballon]\r\n"
++"[Tooltip.Balloon]\r\n"
+ "BgType = ImageFile\r\n"
+ "SizingType = Stretch\r\n"
+ "ImageLayout = Vertical\r\n"
+@@ -2619,12 +2848,14 @@
+ "TextColor = 0 0 0\r\n"
+ "SizingMargins = 4, 4, 4, 4\r\n"
+ "ContentMargins = 0, 0, 0, 0\r\n"
+-"Font = Tahoma, -12\r\n"
++"Font = Segoe UI, 9\r\n"
+ "ImageFile = blue_tooltip_ballon.bmp\r\n"
++"FillColorHint = 233 233 244\r\n"
++"BorderColorHint = 130 135 144\r\n"
+ 
+-"[Tooltip.BallonTitle]\r\n"
+-"TextColor = 41 121 255\r\n"
+-"Font = Tahoma, -16\r\n"
++"[Tooltip.BalloonTitle]\r\n"
++"TextColor = 0 51 153\r\n"
++"Font = Segoe UI, 12\r\n"
+ 
+ "[Tooltip.Close]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2648,7 +2879,7 @@
+ "MinDpi6 = 216\r\n"
+ "MinDpi7 = 240\r\n"
+ 
+-"[Tooltip.BallonStem]\r\n"
++"[Tooltip.BalloonStem]\r\n"
+ "BgType = ImageFile\r\n"
+ "SizingType = TrueSize\r\n"
+ "ImageLayout = Vertical\r\n"
+@@ -2698,7 +2929,10 @@
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 130 135 144\r\n"
++"FillColorHint = 244 244 244\r\n"
++"BorderColorHint = 118 118 118\r\n"
++"AccentColorHint = 71 196 70\r\n"
+ 
+ "[TreeView.Glyph]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2728,7 +2962,7 @@
+ "BgType = BorderFill\r\n"
+ "BorderSize = 1\r\n"
+ "FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"BorderColor = 130 135 144\r\n"
+ 
+ "[Explorer::TreeView.TreeItem(Hot)]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2750,7 +2984,7 @@
+ 
+ "[Explorer::TreeView.TreeItem(Disabled)]\r\n"
+ "BgType = None\r\n"
+-"TextColor = 166 166 166\r\n"
++"TextColor = 109 109 109\r\n"
+ 
+ "[Explorer::TreeView.TreeItem(SelectedNotFocus)]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2819,6 +3053,8 @@
+ "; No image specified here \r\n"
+ "BgType = ImageFile\r\n"
+ "Transparent = True\r\n"
++"TextShadowColor = 0 2 98\r\n"
++"TextShadowOffset = 0, 0\r\n"
+ 
+ "[Window.Caption]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2831,6 +3067,8 @@
+ "ContentMargins = 0, 0, 0, 0\r\n"
+ "CaptionMargins = 4, 3, 0, 0\r\n"
+ "ImageFile = blue_window_caption.bmp\r\n"
++"FillColorHint = 185 209 234\r\n"
++"BorderColorHint = 215 228 242\r\n"
+ 
+ "[Window.SmallCaption]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2851,6 +3089,7 @@
+ "ContentMargins = 3, 3, 0, 3\r\n"
+ "CaptionMargins = 4, 3, 0, 0\r\n"
+ "ImageFile = blue_window_min_caption.bmp\r\n"
++"FillColorHint = 192 200 217\r\n"
+ 
+ "[Window.MaxCaption]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2862,6 +3101,7 @@
+ "ContentMargins = 1, 1, 0, 1\r\n"
+ "CaptionMargins = 8, 4, 6, 0\r\n"
+ "ImageFile = blue_window_max_caption.bmp\r\n"
++"FillColorHint = 0 0 0\r\n"
+ 
+ "[Window.FrameLeft]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2951,6 +3191,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 177 183 187\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[Window.MdiMinButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -2992,6 +3234,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 177 183 187\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[Window.CloseButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3021,6 +3265,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 228 93 61\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[Window.SmallCloseButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3046,6 +3292,8 @@
+ "ContentMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_window_mdi_close_button_background.bmp\r\n"
+ "GlyphImageFile = blue_window_mdi_close_button_glyph.bmp\r\n"
++"FillColorHint = 240 241 245\r\n"
++"BorderColorHint = 118 118 118\r\n"
+ 
+ "[Window.RestoreButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3075,6 +3323,8 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 177 183 187\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[Window.MdiRestoreButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3087,6 +3337,8 @@
+ "ContentMargins = 0, 0, 0, 0\r\n"
+ "ImageFile = blue_window_mdi_restore_button_background.bmp\r\n"
+ "GlyphImageFile = blue_window_mdi_restore_button_glyph.bmp\r\n"
++"FillColorHint = 240 241 245\r\n"
++"BorderColorHint = 118 118 118\r\n"
+ 
+ "[Window.HelpButton]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3116,11 +3368,13 @@
+ "MinDpi5 = 240\r\n"
+ "MinDpi6 = 288\r\n"
+ "MinDpi7 = 384\r\n"
++"FillColorHint = 177 183 187\r\n"
++"BorderColorHint = 255 255 255\r\n"
+ 
+ "[Window.Dialog]\r\n"
+ "BgType = BorderFill\r\n"
+-"FillColor = 255 255 255\r\n"
+-"BorderColor = 174 174 174\r\n"
++"FillColor = 255 233 216\r\n"
++"BorderColor = 255 233 216\r\n"
+ 
+ "[Window.CaptionSizingTemplate]\r\n"
+ "BgType = ImageFile\r\n"
+@@ -3144,6 +3398,756 @@
+ 
+ "[Window.Border]\r\n"
+ "Width = 1\r\n"
++
++"[DatePicker.1]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderColor = 130 135 144\r\n"
++"BorderSize = 1\r\n"
++
++"[DatePicker.2]\r\n"
++"BgType = ImageFile\r\n"
++"SizingType = Stretch\r\n"
++"ImageLayout = Vertical\r\n"
++"ImageCount = 4\r\n"
++"BorderSize = 1\r\n"
++"Transparent = True\r\n"
++"SizingMargins = 2, 2, 2, 2\r\n"
++"ContentMargins = 2, 2, 2, 2\r\n"
++"ImageFile = blue_combobox_border.bmp\r\n"
++
++"[DatePicker.3]\r\n"
++"BgType = ImageFile\r\n"
++"SizingType = Stretch\r\n"
++"ImageLayout = Vertical\r\n"
++"GlyphType = ImageGlyph\r\n"
++"ImageSelectType = Dpi\r\n"
++"ImageCount = 4\r\n"
++"SizingMargins = 2, 2, 7, 8\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++"ImageFile = blue_combobox_dropdownbutton_right.bmp\r\n"
++"ImageFile1 = blue_combobox_dropdownbutton_right_glyph_10px.bmp\r\n"
++"ImageFile2 = blue_combobox_dropdownbutton_right_glyph_9px.bmp\r\n"
++"ImageFile3 = blue_combobox_dropdownbutton_right_glyph_11px.bmp\r\n"
++"ImageFile4 = blue_combobox_dropdownbutton_right_glyph_14px.bmp\r\n"
++"ImageFile5 = blue_combobox_dropdownbutton_right_glyph_17px.bmp\r\n"
++"ImageFile6 = blue_combobox_dropdownbutton_right_glyph_21px.bmp\r\n"
++"ImageFile7 = blue_combobox_dropdownbutton_right_glyph_27px.bmp\r\n"
++"MinDpi1 = 96\r\n"
++"MinDpi2 = 120\r\n"
++"MinDpi3 = 144\r\n"
++"MinDpi4 = 192\r\n"
++"MinDpi5 = 240\r\n"
++"MinDpi6 = 288\r\n"
++"MinDpi7 = 384\r\n"
++"FillColorHint = 255 255 255\r\n"
++"BorderColorHint = 130 135 144\r\n"
++
++"[MonthCal.1]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++
++"[MonthCal.2]\r\n"
++"BgType = None\r\n"
++
++"[MonthCal.3]\r\n"
++"BgType = None\r\n"
++
++"[MonthCal.4]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 240 240 240\r\n"
++"BorderSize = 0\r\n"
++
++"[MonthCal.10]\r\n"
++"BgType = ImageFile\r\n"
++"SizingType = Stretch\r\n"
++"ImageFile = blue_spin_background_right.bmp\r\n"
++"SizingMargins = 3, 3, 9, 3\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++"ImageCount = 4\r\n"
++"ImageLayout = Vertical\r\n"
++"GlyphType = ImageGlyph\r\n"
++"ImageSelectType = Dpi\r\n"
++"GlyphTransparent = True\r\n"
++"ImageFile1 = blue_spin_glyph_right_6px.bmp\r\n"
++"ImageFile2 = blue_spin_glyph_right_4px.bmp\r\n"
++"ImageFile3 = blue_spin_glyph_right_9px.bmp\r\n"
++"ImageFile4 = blue_spin_glyph_right_12px.bmp\r\n"
++"ImageFile5 = blue_spin_glyph_right_15px.bmp\r\n"
++"ImageFile6 = blue_spin_glyph_right_18px.bmp\r\n"
++"ImageFile7 = blue_spin_glyph_right_24px.bmp\r\n"
++"MinDpi1 = 96\r\n"
++"MinDpi2 = 120\r\n"
++"MinDpi3 = 144\r\n"
++"MinDpi4 = 192\r\n"
++"MinDpi5 = 240\r\n"
++"MinDpi6 = 288\r\n"
++"MinDpi7 = 384\r\n"
++"TransitionDurations = 4, "
++"0, 100, 100, 100, "
++"100, 0, 100, 100, "
++"100, 100, 0, 100, "
++"100, 100, 100, 0\r\n"
++
++"[MonthCal.11]\r\n"
++"BgType = ImageFile\r\n"
++"SizingType = Stretch\r\n"
++"ImageFile = blue_spin_background_left.bmp\r\n"
++"SizingMargins = 4, 2, 9, 3\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++"ImageCount = 4\r\n"
++"ImageLayout = Vertical\r\n"
++"GlyphType = ImageGlyph\r\n"
++"ImageSelectType = Dpi\r\n"
++"GlyphTransparent = True\r\n"
++"ImageFile1 = blue_spin_glyph_left_6px.bmp\r\n"
++"ImageFile2 = blue_spin_glyph_left_4px.bmp\r\n"
++"ImageFile3 = blue_spin_glyph_left_9px.bmp\r\n"
++"ImageFile4 = blue_spin_glyph_left_12px.bmp\r\n"
++"ImageFile5 = blue_spin_glyph_left_15px.bmp\r\n"
++"ImageFile6 = blue_spin_glyph_left_18px.bmp\r\n"
++"ImageFile7 = blue_spin_glyph_left_24px.bmp\r\n"
++"MinDpi1 = 96\r\n"
++"MinDpi2 = 120\r\n"
++"MinDpi3 = 144\r\n"
++"MinDpi4 = 192\r\n"
++"MinDpi5 = 240\r\n"
++"MinDpi6 = 288\r\n"
++"MinDpi7 = 384\r\n"
++"TransitionDurations = 4, "
++"0, 100, 100, 100, "
++"100, 0, 100, 100, "
++"100, 100, 0, 100, "
++"100, 100, 100, 0\r\n"
++
++"[Flyout.5]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 223 223 223\r\n"
++"BorderSize = 0\r\n"
++
++"[Flyout.6]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 6, 6, 7, 7\r\n"
++"FillColorHint = 255 255 255\r\n"
++
++"[Flyout.7]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 241 245 251\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 16, 16, 14, 14\r\n"
++"FillColorHint = 241 245 251\r\n"
++
++"[ControlPanel.1]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"Gradientcolor1 = 220 230 244\r\n"
++"Gradientcolor2 = 233 243 255\r\n"
++"FillColorHint = 226 236 249\r\n"
++
++"[ControlPanel.2]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"FillColorHint = 255 255 255\r\n"
++
++"[ControlPanel.12]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 240 240 240\r\n"
++"BorderSize = 0\r\n"
++"FillColorHint = 240 240 240\r\n"
++
++"[ControlPanel.13]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"FillColorHint = 255 255 255\r\n"
++
++"[AeroWizard.1]\r\n"
++"BgType = None\r\n"
++"ContentMargins = -1, 30, -5, 0\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[AeroWizard.2]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 38, 19, 19, 19\r\n"
++"TextColor = 0 51 153\r\n"
++"FillColorHint = 255 255 255\r\n"
++"Font = Segoe UI, 12\r\n"
++
++"[AeroWizard.3]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 38, 19, 0, 19\r\n"
++"TextColor = 0 0 0\r\n"
++"FillColorHint = 255 255 255\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[AeroWizard.4]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 240 240 240\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 10, 10, 9, 9\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Normal)]\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Hot)]\r\n"
++"FillColor = 69 69 69\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Pressed)]\r\n"
++"FillColor = 102 102 102\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Disabled)]\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 100 100 100\r\n"
++"BorderSize = 1\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Defaulted)]\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 255 255 255\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_Explorer::Button.Pushbutton(Defaulted_animating)]\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 255 255 255\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_Explorer::TreeView.TreeItem(Hot)]\r\n"
++"FillColor = 77 77 77\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::TreeView.TreeItem(Selected)]\r\n"
++"FillColor = 98 98 98\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::TreeView.TreeItem(Selectednotfocus)]\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::TreeView.TreeItem(Hotselected)]\r\n"
++"FillColor = 119 119 119\r\n"
++"BorderSize = 0\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_CFD::ComboBox]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 56 56 56\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_CFD::ComboBox.Border]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 56 56 56\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.Border(Hot)]\r\n"
++"FillColor = 69 69 69\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.ReadOnly]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 51 51 51\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.ReadOnly(Hot)]\r\n"
++"FillColor = 69 69 69\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButton]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 102 102 102\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButton(Hot)]\r\n"
++"FillColor = 119 119 119\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButton(Pressed)]\r\n"
++"FillColor = 155 155 155\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonRight]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 102 102 102\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonRight(Hot)]\r\n"
++"FillColor = 119 119 119\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonRight(Pressed)]\r\n"
++"FillColor = 155 155 155\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonLeft]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 102 102 102\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonLeft(Hot)]\r\n"
++"FillColor = 119 119 119\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownButtonLeft(Pressed)]\r\n"
++"FillColor = 155 155 155\r\n"
++"BorderColor = 155 155 155\r\n"
++"BorderSize = 1\r\n"
++
++"[DarkMode_ItemsView::Header]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 32 32 32\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem]\r\n"
++"BgType = BorderFill\r\n"
++"FillColor = 32 32 32\r\n"
++"BorderSize = 0\r\n"
++"TextColor = 222 222 222\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Hot)]\r\n"
++"FillColor = 67 67 67\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Sorthot)]\r\n"
++"FillColor = 67 67 67\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Iconhot)]\r\n"
++"FillColor = 67 67 67\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Iconsortedhot)]\r\n"
++"FillColor = 67 67 67\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Pressed)]\r\n"
++"FillColor = 98 98 98\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Sortpressed)]\r\n"
++"FillColor = 98 98 98\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Iconpressed)]\r\n"
++"FillColor = 98 98 98\r\n"
++"BorderSize = 0\r\n"
++
++"[DarkMode_ItemsView::Header.HeaderItem(Iconsortedpressed)]\r\n"
++"FillColor = 98 98 98\r\n"
++"BorderSize = 0\r\n"
++
++"[DatePicker]\r\n"
++"BorderColor = 130 135 144\r\n"
++"FillColor = 255 255 255\r\n"
++"BorderSize = 1\r\n"
++
++"[MonthCal]\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel]\r\n"
++"FillColor = 255 255 255\r\n"
++
++"[ItemsView]\r\n"
++"FillColor = 255 255 255\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[DatePicker.1(1)]\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[DatePicker.1(2)]\r\n"
++"TextColor = 109 109 109\r\n"
++
++"[DatePicker.1(3)]\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[MonthCal.6]\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[MonthCal.6(1)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.6(3)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.6(4)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.6(5)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.6(7)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.6(2)]\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[MonthCal.7]\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[MonthCal.7(1)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.7(2)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[MonthCal.7(3)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.7(5)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.8]\r\n"
++"TextColor = 100 100 100\r\n"
++
++"[MonthCal.8(1)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.8(3)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.8(4)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.8(5)]\r\n"
++"TextColor = 0 102 204\r\n"
++
++"[MonthCal.8(7)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.8(2)]\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[MonthCal.9]\r\n"
++"TextColor = 100 100 100\r\n"
++
++"[MonthCal.9(1)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.9(3)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.9(5)]\r\n"
++"TextColor = 177 197 252\r\n"
++
++"[MonthCal.9(2)]\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[Link.1]\r\n"
++"TextColor = 68 101 162\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.1]\r\n"
++"TextColor = 0 51 153\r\n"
++"Font = Segoe UI, 12\r\n"
++
++"[TextStyle.2]\r\n"
++"TextColor = 0 51 153\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.3]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[TextStyle.4]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.5]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.6]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.6(2)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[TextStyle.6(3)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[TextStyle.6(4)]\r\n"
++"TextColor = 126 133 156\r\n"
++
++"[TextStyle.7]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.8]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.9]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[TextStyle.9(2)]\r\n"
++"TextColor = 126 133 156\r\n"
++
++"[Flyout.1]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 10\r\n"
++
++"[Flyout.2]\r\n"
++"TextColor = 87 87 87\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[Flyout.2(2)]\r\n"
++"TextColor = 0 0 0\r\n"
++
++"[Flyout.3]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[Flyout.3(3)]\r\n"
++"TextColor = 19 112 171\r\n"
++
++"[Flyout.3(4)]\r\n"
++"TextColor = 109 109 109\r\n"
++
++"[Flyout.4]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[Flyout.8]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 10\r\n"
++
++"[ControlPanel.3]\r\n"
++"TextColor = 128 128 128\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.4]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.5]\r\n"
++"TextColor = 0 51 153\r\n"
++"Font = Segoe UI, 12\r\n"
++
++"[ControlPanel.6]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.7]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.7(2)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[ControlPanel.7(3)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[ControlPanel.7(4)]\r\n"
++"TextColor = 126 133 156\r\n"
++
++"[ControlPanel.8]\r\n"
++"TextColor = 21 28 85\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.8(2)]\r\n"
++"TextColor = 7 74 229\r\n"
++
++"[ControlPanel.8(3)]\r\n"
++"TextColor = 7 74 229\r\n"
++
++"[ControlPanel.8(4)]\r\n"
++"TextColor = 128 128 128\r\n"
++
++"[ControlPanel.8(5)]\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[ControlPanel.9]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.10]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.10(2)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[ControlPanel.10(3)]\r\n"
++"TextColor = 51 153 255\r\n"
++
++"[ControlPanel.10(4)]\r\n"
++"TextColor = 126 133 156\r\n"
++
++"[ControlPanel.11]\r\n"
++"TextColor = 0 110 18\r\n"
++"Font = Segoe UI, 12\r\n"
++
++"[ControlPanel.11(2)]\r\n"
++"TextColor = 0 174 29\r\n"
++
++"[ControlPanel.14]\r\n"
++"TextColor = 0 102 204\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ControlPanel.15]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 12\r\n"
++
++"[ControlPanel.16]\r\n"
++"FillColor = 101 162 150\r\n"
++"FillColorHint = 101 162 150\r\n"
++"BorderSize = 0\r\n"
++
++"[ControlPanel.17]\r\n"
++"FillColor = 204 204 204\r\n"
++"FillColorHint = 204 204 204\r\n"
++"BorderSize = 0\r\n"
++
++"[ControlPanel.18]\r\n"
++"FillColor = 255 255 198\r\n"
++"FillColorHint = 255 255 198\r\n"
++"BorderSize = 0\r\n"
++
++"[ControlPanel.19]\r\n"
++"TextColor = 0 0 0\r\n"
++"Font = Segoe UI, 9, bold\r\n"
++
++"[AeroWizard.3(1)]\r\n"
++"ContentMargins = 0, 0, 0, 0\r\n"
++
++"[AeroWizard.5]\r\n"
++"TextColor = 0 102 204\r\n"
++"Height = 23\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[EmptyMarkup.1]\r\n"
++"TextColor = 87 87 87\r\n"
++"Font = Segoe UI, 9\r\n"
++
++"[ItemsView.3(1)]\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++
++"[ItemsView.3(2)]\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++
++"[ItemsView.4(13)]\r\n"
++"FillColor = 229 229 229\r\n"
++"TextColor = 35 151 201\r\n"
++
++"[ItemsView.4(1)]\r\n"
++"TextColor = 109 109 109\r\n"
++
++"[ItemsView.4(4)]\r\n"
++"TextColor = 35 35 35\r\n"
++
++"[ItemsView.4(5)]\r\n"
++"TextColor = 0 0 255\r\n"
++
++"[ItemsView.4(6)]\r\n"
++"TextColor = 0 0 255\r\n"
++
++"[ItemsView.4(7)]\r\n"
++"TextColor = 19 146 13\r\n"
++
++"[ItemsView.4(8)]\r\n"
++"TextColor = 19 146 13\r\n"
++
++"[ItemsView.4(9)]\r\n"
++"TextColor = 122 122 122\r\n"
++
++"[ItemsView.4(10)]\r\n"
++"TextColor = 122 122 122\r\n"
++
++"[ItemsView.4(11)]\r\n"
++"TextColor = 21 28 85\r\n"
++
++"[ItemsView.4(12)]\r\n"
++"TextColor = 21 28 85\r\n"
++
++"[ItemsView.5]\r\n"
++"TextColor = 109 109 109\r\n"
++
++"[ItemsView.6(1)]\r\n"
++"ContentMargins = 1, 1, 1, 1\r\n"
++
++"[DarkMode_Explorer::Button.Radiobutton(Uncheckeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Radiobutton(Checkeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox]\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox(Uncheckeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox(Checkeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox(Mixeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox(Implicitdisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.Checkbox(Excludeddisabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::Button.PushButtonDropDown(Normal)]\r\n"
++"TextColor = 200 200 200\r\n"
++
++"[DarkMode_Explorer::Button.PushButtonDropDown(Disabled)]\r\n"
++"TextColor = 204 204 204\r\n"
++
++"[DarkMode_Explorer::TreeView.TreeItem(Disabled)]\r\n"
++"TextColor = 109 109 109\r\n"
++
++"[DarkMode_CFD::ComboBox.CueBanner]\r\n"
++"TextColor = 255 255 255\r\n"
++
++"[DarkMode_CFD::ComboBox.DropDownItem(Normal)]\r\n"
++"TextColor = 255 255 255\r\n"
+ }
+ 
+ /* Button */

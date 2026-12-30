@@ -138,3 +138,13 @@
 "base.open.ok" = "Buka";
 "base.ok" = "Sahkan";
 "base.open.cancel" = "Batal";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Ralat Sistem";
+"base.load.missing" = "Tidak dapat membuka %1$@: %2$@ tiada.";
+"base.load.runtime" = "%1$@ ialah sebahagian daripada %2$@. Muat turun daripada laman web Microsoft, pasang dalam persekitaran ini, kemudian buka semula program.";
+"base.load.reinstall" = "Memasang semula program mungkin dapat membantu.";
+"base.load.broken.title" = "%@ - Fail Rosak";
+"base.load.broken" = "Tidak dapat membuka %1$@: %2$@ rosak atau dibuat untuk jenis pemproses lain (%3$@).";
+"base.load.start.title" = "%@ - Ralat Aplikasi";
+"base.load.start" = "Tidak dapat membuka %1$@: %2$@ gagal dimulakan (%3$@).";

@@ -1,0 +1,7 @@
+suspend	set=0 gs=0 teb=0 again=0 user=0 apc=0,0 busy=3 enough=yes
+special	set=0 gs=0 teb=0 again=0 user=0 apc=0,0 busy=3 enough=yes
+both	set=0 gs=0 teb=0 again=0 user=0 apc=0,0 busy=3 enough=yes
+grow	gs=0 teb=0
+now/gs_teb	2
+now/gs_teb_api	9
+now/teb_gs_same	5

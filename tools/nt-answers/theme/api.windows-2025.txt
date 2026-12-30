@@ -1,0 +1,230 @@
+start: active 1 (0) app 1 (0) composition 1 (77) properties 3
+name 0 C:\Windows\resources\themes\Aero\Aero.msstyles NormalColor NormalSize
+short buffer 8007007a C:\W
+only color 0 NormalColor
+nothing 0
+reg ThemeActive: kind 1 1
+reg DllName: kind 2 %SystemRoot%\resources\Themes\Aero\Aero.msstyles
+reg ColorName: kind 1 NormalColor
+reg SizeName: kind 1 NormalSize
+reg LoadedBefore: kind 1 1
+theme file there 1
+BUTTON: yes error 0 window theme same
+  close 0
+button: yes error 0 window theme same
+  close 0
+nothing: no error 80004003 window theme other
+empty: no error 80070057 window theme same
+NOSUCH: no error 80070490 window theme same
+NOSUCH;BUTTON: yes error 0 window theme same
+  close 0
+no window: yes error 0 window theme -
+  close 0
+bad window: no error 80070006 window theme same
+Explorer::Button: yes error 0 window theme same
+  close 0
+NoSuch::Button: yes error 0 window theme same
+  close 0
+the same handle twice 1, without a window 1
+close 0 0 0 again 0 nothing 80070006 bad 80070006
+GetWindowTheme nothing 0 80070006
+GetWindowTheme bad 0 80070006
+SetWindowTheme nothing 80070006 bad 80070006
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme empty empty: 0 changed 1 then 0; open BUTTON none error 80070490; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme space space: 0 changed 1 then 0; open BUTTON none error 80070490; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme empty null: 0 changed 1 then 0; open BUTTON part2 0 13x13 text 0 838383 error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme null empty: 0 changed 1 then 0; open BUTTON none error 80070490; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme null null: 0 changed 1 then 0; open BUTTON part2 0 13x13 text 0 838383 error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme Explorer: 0 changed 1 then 0; open TREEVIEW part2 0 16x16 text 0 6d6d6d error 0; without window part2 0 9x9 text 80070490 000000
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme explorer list: 0 changed 1 then 0; open LISTVIEW part2 0 3x3 text 80070490 000000 error 0; without window part2 0 3x3 text 80070490 000000
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme Explorer button: 0 changed 1 then 0; open BUTTON part2 0 13x13 text 0 838383 error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme DarkMode_Explorer: 0 changed 1 then 0; open BUTTON part2 0 13x13 text 0 cccccc error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme DarkMode_Explorer tree: 0 changed 1 then 0; open TREEVIEW part2 0 16x16 text 0 6d6d6d error 0; without window part2 0 9x9 text 80070490 000000
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme DarkMode_CFD: 0 changed 1 then 0; open COMBOBOX part2 0 3x3 text 0 ffffff error 0; without window part2 0 3x3 text 80070490 000000
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme NoSuch: 0 changed 1 then 0; open BUTTON part2 0 13x13 text 0 838383 error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme ids EDIT: 0 changed 1 then 0; open BUTTON part2 0 3x3 text 0 6d6d6d error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme ids NOSUCH: 0 changed 1 then 0; open BUTTON none error 80070490; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme ids NOSUCH;EDIT: 0 changed 1 then 0; open BUTTON part2 0 3x3 text 0 6d6d6d error 0; without window part2 0 13x13 text 0 838383
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme Explorer asks Explorer::: 0 changed 1 then 0; open Explorer::TREEVIEW none error 80070490; without window part2 0 16x16 text 0 6d6d6d
+  WM_THEMECHANGED inside the call wparam -1 lparam -2147483647
+SetWindowTheme NoSuch asks Explorer::: 0 changed 1 then 0; open Explorer::TREEVIEW none error 80070490; without window part2 0 16x16 text 0 6d6d6d
+dialog texture at first 0; 0 0 0; 2 0 1; 0 0 1; 1 0 0; 4 0 1; 6 0 1; 1 0 0; 8 0 1; 100 0 1; 3 0 0; nothing 80070578 0; bad 80070578
+system colors the same: with theme 1 without 1; 1601+5 c8c8c8
+sizes 5:0/80070057/1/1 2:17/0/17/17 3:17/0/17/17 30:22/0/22/36 31:22/0/22/22 52:22/0/22/22 53:22/0/22/22 54:19/0/19/19 55:19/0/19/19 32:1/0/8/8 33:1/0/8/8 92:4/0/0/0 71:0/80070057/15/15 1201:0/80070057/0/0 999:0/80070057/0/0
+font 801 0 0 Segoe UI -12 400 same 1
+font 802 0 0 Segoe UI -12 400 same 1
+font 803 0 0 Segoe UI -12 400 same 1
+font 804 0 0 Segoe UI -12 400 same 1
+font 805 0 0 Segoe UI -12 400 same 1
+font 806 0 0 Segoe UI -12 400 same 0
+font 807 0 0  0 0 same 0
+min depth 0 15; bad int 80070057; flat menus 1; bad bool 0 0; css 0 cpwebvw.css; bad string 80070057; no theme 80070006 80070006
+brush f0f0f0 system one 0
+no theme: color 80070006 5 int 80070006 5 bool 80070006 5 enum 80070006 margins 80070006 5 rect 80070006 position 80070006 font 80070006 string 80070006 list 80070006 size 80070006 5,5 transition 80070006 5 file 80070006
+no such property: color 80070490 5 int 80070490 5 bool 80070490 5 enum 80070490 margins 80070490 5 rect 80070490 position 80070490 font 80070490 string 80070490 list 80070490 size 0 5,5 transition 80070490 5 file 80070490
+no such part: color 80070490 5 int 80070490 5 bool 80070490 5 enum 80070490 margins 80070490 5 rect 80070490 position 80070490 font 80070490 string 80070490 list 80070490 size 80004005 5,5 transition 80070490 0 file 80070490
+wrong size kind 80070057
+push button: 0 inside some outside 0 alpha some
+push button clipped: 0 inside some outside 0 alpha some
+empty clip: 0 inside none outside 0 alpha same
+empty rect: 0 inside none outside 0 alpha same
+backwards: 0 inside some outside 0 alpha some
+group box: 0 inside some outside 0 alpha same
+part 0: 0 inside some outside 0 alpha none
+part 99: 80004005 inside none outside 0 alpha same
+state 99: 80004005 inside none outside 0 alpha same
+no theme: 80070006 inside none outside 0 alpha same
+option 1: 0 inside some outside 0 alpha some
+option 2: 0 inside some outside 0 alpha some
+option 4: 0 inside some outside 0 alpha some
+option 8: 0 inside some outside 0 alpha some
+option 10: 0 inside some outside 0 alpha some
+option 20: 0 inside some outside 0 alpha some
+option 40: 0 inside some outside 0 alpha some
+edit option 4: 0 inside all outside 0 alpha some
+edit option 8: 0 inside all outside 0 alpha some
+scaled dc 0 middle 1
+region push button 0 kind 3 box 11,6,89,34 group box 0 kind 3
+hit 0: 0/13 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit 2: 0/18 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit 4: 0/2 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit 10: 0/10 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit f0: 0/13 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit 100: 0/13 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+hit 200: 0/13 0/1 0/1 0/1 0/1 0/1 0/1 0/0 0/0
+bitmap 2 of part 1: 0 1 depth 32
+bitmap 2 of part 3: 80070057 0 depth 0
+bitmap 8 of part 1: 80070057 0 depth 0
+bitmap 8 of part 3: 80070057 0 depth 0
+bitmap 210 of part 1: 80070057 0 depth 0
+bitmap 210 of part 3: 80070057 0 depth 0
+bitmap 3001 of part 1: 80070057 0 depth 0
+bitmap 3001 of part 3: 80070057 0 depth 0
+bitmap 3008 of part 1: 80070057 0 depth 0
+bitmap 3008 of part 3: 80070057 0 depth 0
+stream 213 80070490
+origin of 3803: 0 0 metric 0 838383
+origin of 3602: 0 1 metric 0 3
+origin of 4001: 0 1 metric 0 0
+origin of 210: 0 4 metric 80070490 fffffff9
+origin of 2407: 0 4 metric 80070490 fffffff9
+origin of 9999: 0 4 metric 80070490 fffffff9
+edge 0 12,7,88,33 0 1,2,3,4
+text color: 0 rect 0,0,100,40 ink 1 alpha 0 colors ff0000
+text composited: 0 rect 0,0,100,40 ink 1 alpha 1 colors ff0000
+text measure: 0 rect 0,0,100,40 ink 0 alpha 0 colors 000000
+text callback: 0 rect 0,0,100,40 ink 0 alpha 0 colors 000000
+called 0
+text state: 0 rect 0,0,100,40 ink 0 alpha 0 colors 000000
+text system color: 0 rect 0,0,100,40 ink 0 alpha 0 colors 000000
+text applies overlay: 0 rect 0,0,100,40 ink 1 alpha 0 colors 00ff00
+text wrong size: 0 rect 0,0,100,40 ink 1 alpha 0 colors ff0000
+no options 0 no theme 80070006
+DrawThemeText state 1 drawn 000000, text color 0 000000, color left 00c800
+DrawThemeText state 2 drawn 000000, text color 0 000000, color left 00c800
+DrawThemeText state 3 drawn 000000, text color 0 000000, color left 00c800
+DrawThemeText state 4 drawn 838383, text color 0 838383, color left 00c800
+DrawThemeText state 5 drawn 000000, text color 0 000000, color left 00c800
+DrawThemeText state 6 drawn 000000, text color 0 000000, color left 00c800
+extent 0 0,0,16,15 in a box 0 5,5,21,20
+metrics 0 height 15
+BufferedPaintInit 0 0
+format 0: 1 dc 1 error 0 bits 80004005 0 row 0
+  viewport 0,0 window 10,20 clip 10,20,47,31 target 0 10,20,47,31 same dc 1 1
+  bitmap at least as big 1 1 depth 32
+  clear 0 alpha 80004005
+  end 0
+format 1: 1 dc 1 error 0 bits 0 1 row 37
+  viewport 0,0 window 10,20 clip 10,20,47,31 target 0 10,20,47,31 same dc 1 1
+  bitmap at least as big 1 1 depth 32
+  clear 0 00000000 gdi fill 00010203 alpha 0 80010203 clear part 0 00000000 80010203 80010203 alpha part 0 ff000000 80010203
+  end 0
+format 2: 1 dc 1 error 0 bits 0 1 row 37
+  viewport 0,0 window 10,20 clip 10,20,47,31 target 0 10,20,47,31 same dc 1 1
+  bitmap at least as big 1 1 depth 32
+  clear 0 00000000 gdi fill 00010203 alpha 0 80010203 clear part 0 00000000 80010203 80010203 alpha part 0 ff000000 80010203
+  end 0
+format 3: 1 dc 1 error 0 bits 0 1 row 64
+  viewport 0,0 window 10,20 clip 10,20,74,31 target 0 10,20,47,31 same dc 1 1
+  bitmap at least as big 1 1 depth 1
+  clear 0 alpha 80004005
+  end 0
+format 4: 0 dc 0 error 0 bits 80004005 0 row -1
+empty rect 0 dc 0; no dc 0
+params 0: before - clip 10,20,47,31 end 0 corner 640000 inside 640000
+params 1: before zero clip 10,20,47,31 end 0 corner 000000 inside 000000
+params 2: before - clip 10,20,47,31 end 0 corner 320064 inside 320064
+params 3: before - clip 10,20,47,31 end 0 corner 320064 inside 0000c8
+params 4: before - clip 10,20,47,31 end 0 corner 640000 inside 640000
+params 5: before - clip 10,20,47,31 end 0 corner 640000 inside 0000c8
+end twice 0 nothing 80070057; bits of nothing 80004005; dc of nothing 0; rect of nothing 80004005
+animation 0 ms: 1 from 0 to 1 end 0 running 0 stop 0 after stop 0
+animation 60 ms: 1 from 1 to 1 end 0 running 0 stop 0 after stop 0
+animation 60 ms: 0 from 1 to 0
+BufferedPaintUnInit 0 0
+properties 0: active 1 (0) app 1 (0) composition 1 (77) properties 0
+  BUTTON: no error 80070490 window theme same
+  without window: no error 80070490 window theme -
+properties 1: active 1 (0) app 1 (0) composition 1 (77) properties 1
+  BUTTON: no error 80070490 window theme same
+  without window: no error 80070490 window theme -
+properties 2: active 1 (0) app 1 (0) composition 1 (77) properties 2
+  BUTTON: yes error 0 window theme same
+  close 0
+  without window: yes error 0 window theme -
+  close 0
+properties 3: active 1 (0) app 1 (0) composition 1 (77) properties 3
+  BUTTON: yes error 0 window theme same
+  close 0
+  without window: yes error 0 window theme -
+  close 0
+properties 4: active 1 (0) app 1 (0) composition 1 (77) properties 4
+  BUTTON: no error 80070490 window theme same
+  without window: no error 80070490 window theme -
+properties 5: active 1 (0) app 1 (0) composition 1 (77) properties 5
+  BUTTON: no error 80070490 window theme same
+  without window: no error 80070490 window theme -
+properties 6: active 1 (0) app 1 (0) composition 1 (77) properties 6
+  BUTTON: yes error 0 window theme same
+  close 0
+  without window: yes error 0 window theme -
+  close 0
+properties 7: active 1 (0) app 1 (0) composition 1 (77) properties 7
+  BUTTON: yes error 0 window theme same
+  close 0
+  without window: yes error 0 window theme -
+  close 0
+after EnableTheming(0): active 1 (0) app 1 (0) composition 1 (77) properties 7
+0 0
+after EnableTheming(1): active 1 (0) app 1 (0) composition 1 (77) properties 7
+null color 80004003
+null int 80004003
+null bool 80004003
+null size 80004003
+null rect 80004003
+null font 80004003
+null transition 80070057
+null bounds 80004003
+null content 80004003
+null enum 80004003
+null margins 80004003
+null draw rect 80004003
+null draw dc 80070006
+null text rect 80004003
+null buffer rect 0

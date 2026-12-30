@@ -1,0 +1,56 @@
+call/attributes_none	no	gs=2 api=2 teb=2
+call/attributes_no_folder	no	gs=3 api=3 teb=3
+call/attributes_there	yes	gs=77 api=77 teb=77
+call/open_none	no	gs=2 api=2 teb=2
+call/delete_none	no	gs=2 api=2 teb=2
+call/find_none	no	gs=2 api=2 teb=2
+call/folder_there	no	gs=183 api=183 teb=183
+call/close_bad	no	gs=6 api=6 teb=6
+call/wait_bad	no	gs=6 api=6 teb=6
+call/mutex_twice	yes	gs=183 api=183 teb=183
+call/load_none	no	gs=126 api=126 teb=126
+call/module_none	no	gs=126 api=126 teb=126
+call/entry_none	no	gs=127 api=127 teb=127
+call/free_bad	no	gs=487 api=487 teb=487
+call/tls_get	yes	gs=0 api=0 teb=0
+call/tls_bad	no	gs=87 api=87 teb=87
+call/resource_none	no	gs=1812 api=1812 teb=1812
+call/environment_none	no	gs=203 api=203 teb=203
+call/computer_short	no	gs=111 api=111 teb=111
+call/wide_short	no	gs=122 api=122 teb=122
+call/window_bad	no	gs=1400 api=1400 teb=1400
+call/destroy_bad	no	gs=1400 api=1400 teb=1400
+call/class_none	no	gs=1407 api=1407 teb=1407
+call/socket_bad	no	gs=10038 api=10038 teb=10038
+call/wsa_set	yes	gs=10035 api=10035 teb=10035
+call/nt_set	yes	gs=1414 api=1414 teb=1414
+call/nt_status	yes	gs=2 api=2 teb=2
+call/restore	yes	gs=1515 api=1515 teb=1515
+call/errno_keeps	yes	gs=77 api=77 teb=77
+mix/api_gs	api=2 nt=2
+mix/api_teb	api=3 nt=3
+mix/zero_7_teb0	api=0
+mix/go	teb=0 gs=0 api=0
+mix/gs_zero	teb=0 gs=0 api=0
+mix/api_gs_wait	teb=4 gs=4 api=4
+mix/gs_api	gs=9 teb=9
+mix/all	gs=10 teb=10
+mix/gs_then_fail	gs=2 teb=2
+mix/gs_errno	gs=13 api=13
+mix/teb_gs_at_once	gs=14
+raise/api	inside=20 after=22
+raise/gs	inside=20 after=23
+fault/plain	inside=23,23 after=24 api=24
+fault/zero	inside=0,0 after=0 api=0
+apc	inside=31 after=32 api=32
+window/api	inside=41 after=42 api=42
+window/posted_api	inside=43 after=44 api=44
+window/gs	inside=41 after=43 api=43
+window/posted_gs	inside=43 after=45 api=45
+user/start	gs=0 teb=0
+user/gs	gs=71 teb=71
+user/teb	gs=72 teb=72
+thread	starts=0,0 its_own=91 ours=51
+user/thread	starts=0 ours=72
+fiber	inside=63 back=64
+crowd	wrong=0 busy=3 held=yes

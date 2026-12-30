@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-/* 双击一个少了 dll 的程序会怎样：把自己抄一份，导入表里的 VERSION.dll 改成没有的名字，再开它，看退出号、屏幕上有没有话。
+/* 双击一个少了 dll 的程序会怎样：把自己抄一份，导入表里的 VERSION.dll 改成没有的名字，再开它，看退出号、屏幕上有没有话。微软的句子不印，只看提没提到那个文件。
    x86_64-w64-mingw32-gcc -O1 nodll.c -lversion -luser32 */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
-static BOOL CALLBACK kid(HWND w, LPARAM l) { char c[64], t[300]; GetClassNameA(w, c, 64); if (!GetWindowTextA(w, t, 300)) SendMessageTimeoutA(w, WM_GETTEXT, 300, (LPARAM)t, SMTO_ABORTIFHUNG, 1000, 0); for (char *p = t; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; printf("    [%s] %s\n", c, t); return 1; }
+static BOOL CALLBACK kid(HWND w, LPARAM l) { char c[64], t[300]; GetClassNameA(w, c, 64); if (!GetWindowTextA(w, t, 300)) SendMessageTimeoutA(w, WM_GETTEXT, 300, (LPARAM)t, SMTO_ABORTIFHUNG, 1000, 0); if (strcmp(c, "Button")) printf("    [%s] names the file %d\n", c, strstr(t, "nosuch1.dll") != 0); else printf("    [%s] %s\n", c, t); return 1; }
 static int seen; static BOOL CALLBACK top(HWND w, LPARAM l) { char c[64], t[300] = ""; GetClassNameA(w, c, 64); GetWindowTextA(w, t, 300); if (IsWindowVisible(w) && (strstr(t, "nodll-") || strstr(t, "Error"))) { seen++; printf("  window [%s] %s\n", c, t); EnumChildWindows(w, kid, 0); PostMessageA(w, WM_COMMAND, IDOK, 0); PostMessageA(w, WM_CLOSE, 0, 0); } return 1; }
 int main(int c, char **v) {
     if (c > 5) { DWORD h; GetFileVersionInfoSizeA("x", &h); }

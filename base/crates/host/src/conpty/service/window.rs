@@ -16,7 +16,7 @@ fn largest(screen: &base_nt::metrics::Screen) -> (u16, u16) {
     (cols.clamp(1, 32767) as u16, rows.clamp(1, 32767) as u16)
 }
 
-fn initial(start: &base_nt::start::Startup) -> Screen {
+pub(super) fn initial(start: &base_nt::start::Startup) -> Screen {
     // 文档「STARTUPINFO」。默认大小照 conwin/windows-2025 的「初始」。
     let [_, _, _, _, x, y, attr, flags, _] = start.numbers;
     let size = if flags & 8 != 0 && x <= 32767 && y <= 32767 && Grid::buffer(x as u16, y as u16) {
@@ -38,10 +38,7 @@ fn initial(start: &base_nt::start::Startup) -> Screen {
 
 pub(in crate::conpty) fn new(ntdll: &Path, oem: u32, start: &base_nt::start::Startup) -> io::Result<Screen> {
     let mut s = initial(start);
-    s.dir = nls::folder_next_to(ntdll).ok_or(io::ErrorKind::NotFound)?;
-    let load = || Page::load(&s.dir, oem).map_err(|_| io::ErrorKind::InvalidData);
-    s.input_cp = load()?;
-    s.output_cp = load()?;
+    s.first_pages(nls::folder_next_to(ntdll).ok_or(io::ErrorKind::NotFound)?, oem);
     Ok(s)
 }
 
@@ -72,10 +69,16 @@ impl Screen {
     pub(super) fn info(&self) -> Vec<u8> {
         let mut b = self.grid.info();
         if self.hwnd.is_some() {
-            let (w, h) = largest(&crate::display::screen());
+            // 没有窗口的（HWND 是 0）屏幕多大跟它没关系，不为这两个数去问苹果的显示框架：头一回要六十多毫秒。
+            // 照 conquiet.c 那台的答案，比有窗口的少一行，字宽答 0
+            let quiet = self.hwnd == Some(0);
+            let (w, h) = if quiet { (128, 42) } else { largest(&crate::display::screen()) };
             b[24..26].copy_from_slice(&w.to_le_bytes());
             b[26..28].copy_from_slice(&h.to_le_bytes());
             b[34..36].copy_from_slice(&0x36u16.to_le_bytes());
+            if quiet {
+                b[28..30].fill(0);
+            }
             for (dst, c) in b[36..].as_chunks_mut::<4>().0.iter_mut().zip(Self::COLORS) {
                 dst.copy_from_slice(&c.to_le_bytes());
             }
@@ -548,6 +551,8 @@ mod tests {
             assert_eq!(u32::from_le_bytes(hwnd), 1234);
             Ok(s)
         };
+        // 别的测试正好在开子进程时，那边换成新程序以前还带着这条线，光关自己的这一份对面看不见
+        let gone = |s: UnixStream| s.shutdown(std::net::Shutdown::Both).unwrap();
         let mut one = join(4)?;
         let mut two = join(8)?;
         let query = |code: u32| -> io::Result<Vec<u8>> {
@@ -567,12 +572,12 @@ mod tests {
             Ok(bytes)
         };
         assert_eq!(owner()?, [4u32, 5].map(u32::to_le_bytes).as_flattened());
-        drop(one);
+        gone(one);
         assert_eq!(owner()?, [8u32, 9].map(u32::to_le_bytes).as_flattened());
         one = join(4)?;
         assert_eq!(owner()?, [8u32, 9].map(u32::to_le_bytes).as_flattened());
         assert_eq!(query(console::PROCESS_LIST)?, [0u32, 4, 8].map(u32::to_le_bytes).as_flattened());
-        drop(two);
+        gone(two);
         two = join(8)?;
         send(&mut input, 0x10004, 0)?;
         let mut code = [0];
@@ -581,11 +586,11 @@ mod tests {
         // 第二个还没离开时，第一条线上没有通知，服务照答。
         assert_eq!(query(console::PROCESS_LIST)?, [0u32, 8, 4].map(u32::to_le_bytes).as_flattened());
         assert!(connected(&one));
-        drop(two);
+        gone(two);
         one.read_exact(&mut code)?;
         assert_eq!(code, [2]);
         assert_eq!(query(console::PROCESS_LIST)?, [0u32, 4].map(u32::to_le_bytes).as_flattened());
-        drop(one);
+        gone(one);
         drop(clients);
         service.join().map_err(|_| io::Error::other("窗口服务提前退出"))?
     }

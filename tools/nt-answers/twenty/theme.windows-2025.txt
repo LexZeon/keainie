@@ -1,48 +1,47 @@
-答 == x
-答 comctl32 6
-答 IsThemeActive 1 IsAppThemed 1 GetThemeAppProperties 3 GetCurrentThemeName 00000000 Aero.msstyles NormalColor
-答 DwmIsCompositionEnabled 1
-答 OpenThemeData BUTTON               yes
-答 OpenThemeData TOOLBAR              yes
-答 OpenThemeData TAB                  yes
-答 OpenThemeData EDIT                 yes
-答 OpenThemeData COMBOBOX             yes
-答 OpenThemeData TREEVIEW             yes
-答 OpenThemeData LISTVIEW             yes
-答 OpenThemeData HEADER               yes
-答 OpenThemeData SCROLLBAR            yes
-答 OpenThemeData PROGRESS             yes
-答 OpenThemeData TRACKBAR             yes
-答 OpenThemeData MENU                 yes
-答 OpenThemeData WINDOW               yes
-答 OpenThemeData REBAR                yes
-答 OpenThemeData STATUS               yes
-答 OpenThemeData TOOLTIP              yes
-答 OpenThemeData SPIN                 yes
-答 OpenThemeData EXPLORER::TREEVIEW   yes
-答 OpenThemeData TASKDIALOG           yes
-答 OpenThemeData TEXTSTYLE            yes
-答 parent paints in WM_ERASEBKGND
-答   toolbar                    blank area: button face              asked parent erase no printclient no
-答   toolbar flat               blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
-答   toolbar transparent        blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
-答   toolbar flat transparent   blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
-答   group box                  blank area: LEFT UNPAINTED           asked parent erase no printclient no
-答   check box                  blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
-答   push button corner         blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
-答   static                     blank area: button face              asked parent erase no printclient no
-答   trackbar                   blank area: button face              asked parent erase no printclient no
-答   tab body                   blank area: f9f9f9                   asked parent erase yes printclient yes
-答   progress                   blank area: e6e6e6                   asked parent erase no printclient no
-答 parent answers WM_ERASEBKGND without painting
-答   toolbar                    blank area: button face              asked parent erase no printclient no
-答   toolbar flat               blank area: 000000                   asked parent erase yes printclient no
-答   toolbar transparent        blank area: 000000                   asked parent erase yes printclient no
-答   toolbar flat transparent   blank area: 000000                   asked parent erase yes printclient no
-答   group box                  blank area: LEFT UNPAINTED           asked parent erase no printclient no
-答   check box                  blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
-答   push button corner         blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
-答   static                     blank area: button face              asked parent erase no printclient no
-答   trackbar                   blank area: button face              asked parent erase no printclient no
-答   tab body                   blank area: f9f9f9                   asked parent erase yes printclient yes
-答   progress                   blank area: e6e6e6                   asked parent erase no printclient no
+comctl32 6
+IsThemeActive 1 IsAppThemed 1 GetThemeAppProperties 3 GetCurrentThemeName 00000000 Aero.msstyles NormalColor
+DwmIsCompositionEnabled 1
+OpenThemeData BUTTON               yes
+OpenThemeData TOOLBAR              yes
+OpenThemeData TAB                  yes
+OpenThemeData EDIT                 yes
+OpenThemeData COMBOBOX             yes
+OpenThemeData TREEVIEW             yes
+OpenThemeData LISTVIEW             yes
+OpenThemeData HEADER               yes
+OpenThemeData SCROLLBAR            yes
+OpenThemeData PROGRESS             yes
+OpenThemeData TRACKBAR             yes
+OpenThemeData MENU                 yes
+OpenThemeData WINDOW               yes
+OpenThemeData REBAR                yes
+OpenThemeData STATUS               yes
+OpenThemeData TOOLTIP              yes
+OpenThemeData SPIN                 yes
+OpenThemeData EXPLORER::TREEVIEW   yes
+OpenThemeData TASKDIALOG           yes
+OpenThemeData TEXTSTYLE            yes
+parent paints in WM_ERASEBKGND
+  toolbar                    blank area: button face              asked parent erase no printclient no
+  toolbar flat               blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
+  toolbar transparent        blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
+  toolbar flat transparent   blank area: parent WM_ERASEBKGND     asked parent erase yes printclient no
+  group box                  blank area: LEFT UNPAINTED           asked parent erase no printclient no
+  check box                  blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
+  push button corner         blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
+  static                     blank area: button face              asked parent erase no printclient no
+  trackbar                   blank area: button face              asked parent erase no printclient no
+  tab body                   blank area: f9f9f9                   asked parent erase yes printclient yes
+  progress                   blank area: e6e6e6                   asked parent erase no printclient no
+parent answers WM_ERASEBKGND without painting
+  toolbar                    blank area: button face              asked parent erase no printclient no
+  toolbar flat               blank area: 000000                   asked parent erase yes printclient no
+  toolbar transparent        blank area: 000000                   asked parent erase yes printclient no
+  toolbar flat transparent   blank area: 000000                   asked parent erase yes printclient no
+  group box                  blank area: LEFT UNPAINTED           asked parent erase no printclient no
+  check box                  blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
+  push button corner         blank area: parent WM_PRINTCLIENT    asked parent erase yes printclient yes
+  static                     blank area: button face              asked parent erase no printclient no
+  trackbar                   blank area: button face              asked parent erase no printclient no
+  tab body                   blank area: f9f9f9                   asked parent erase yes printclient yes
+  progress                   blank area: e6e6e6                   asked parent erase no printclient no

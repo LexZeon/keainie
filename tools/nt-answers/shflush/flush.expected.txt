@@ -1,0 +1,24 @@
+old handle, kept open, light, at once: 00000000 0 wrong
+old handle, kept open, heavy, at once: 00000000 0 wrong
+old handle, kept open, fresh shader, at once: 00000000 0 wrong
+old handle, kept open, light, painted over: 00000000 0 wrong
+old handle, kept open, heavy, painted over: 00000000 0 wrong
+old handle, kept open, fresh shader, painted over: 00000000 0 wrong
+old handle, opened each time, light, at once: 00000000 0 wrong
+old handle, opened each time, heavy, at once: 00000000 0 wrong
+old handle, opened each time, fresh shader, at once: 00000000 0 wrong
+old handle, opened each time, light, painted over: 00000000 0 wrong
+old handle, opened each time, heavy, painted over: 00000000 0 wrong
+old handle, opened each time, fresh shader, painted over: 00000000 0 wrong
+nt handle, kept open, light, at once: 00000000 0 wrong
+nt handle, kept open, heavy, at once: 00000000 0 wrong
+nt handle, kept open, fresh shader, at once: 00000000 0 wrong
+nt handle, kept open, light, painted over: 00000000 0 wrong
+nt handle, kept open, heavy, painted over: 00000000 0 wrong
+nt handle, kept open, fresh shader, painted over: 00000000 0 wrong
+nt handle, opened each time, light, at once: 00000000 0 wrong
+nt handle, opened each time, heavy, at once: 00000000 0 wrong
+nt handle, opened each time, fresh shader, at once: 00000000 0 wrong
+nt handle, opened each time, light, painted over: 00000000 0 wrong
+nt handle, opened each time, heavy, painted over: 00000000 0 wrong
+nt handle, opened each time, fresh shader, painted over: 00000000 0 wrong

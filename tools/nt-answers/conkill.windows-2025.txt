@@ -1,0 +1,17 @@
+driver	leaf ready 0
+driver	terminate 1
+driver	mid ended 0
+driver	mid code 7
+leaf	alive
+leaf	row [from mid]
+leaf	title [mid title]
+leaf	write 1
+driver	leaf done 0
+driver	leaf ready 0
+driver	mid ended 0
+driver	mid code 3
+leaf	alive
+leaf	row [from mid]
+leaf	title [mid title]
+leaf	write 1
+driver	leaf done 0

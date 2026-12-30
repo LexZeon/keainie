@@ -6,7 +6,7 @@ use super::*;
 use crate::times;
 use base_nt::thread::Thread;
 use base_nt::topology::{self, Level, Topology};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 /// 查进程的几类（文档「NtQueryInformationProcess」；4、12、37 的编号参照 Wine 的 include/winternl.h）
 const PROCESS_TIMES: u32 = 4;
@@ -53,8 +53,23 @@ const UNICODE_STRING_SIZE: u64 = 16;
 const NO_SUCH_CLASS_FROM: u32 = 0x200;
 
 /// 这个进程「出错时弹不弹框」（第 12 类，`SetErrorMode` 用它）：真 Windows 起来时跟着父进程，0 或 8000（/hard_error_mode 两遍不一样）；
-/// 底座的父进程是 Mac，从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
+/// 从 Mac 直接开的从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
 static HARD_ERROR_MODE: AtomicU32 = AtomicU32::new(0);
+/// 是不是从 Mac 直接开的，不是别的 Windows 程序开的
+static FIRST: AtomicBool = AtomicBool::new(true);
+
+/// 子进程起来时：父进程给的（dllerror.c 的 inherit）
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn start_with_errors(mode: u32) {
+    FIRST.store(false, Ordering::Relaxed);
+    HARD_ERROR_MODE.store(mode, Ordering::Relaxed);
+}
+pub(super) fn errors() -> u32 {
+    HARD_ERROR_MODE.load(Ordering::Relaxed)
+}
+pub(super) fn is_first() -> bool {
+    FIRST.load(Ordering::Relaxed)
+}
 
 /// 真 Windows joblimits.c 的 before、die 和 jobcpu.c 的「原来就在」：批处理宿主
 /// 让首进程在作业里启动，已设 SEM_NOGPFAULTERRORBOX。普通启动不强加这两项。

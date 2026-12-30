@@ -118,6 +118,11 @@ impl Class {
                 class(reserve.kind().name(), [0x2_0001, 0x2_0002, 0x2_0000, all])
             }
             Object::Keyed(_) => class("KeyedEvent", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
+            // 照 Wine 的 server/d3dkmt.c；没问过真 Windows
+            Object::Dxgk(bundle) if bundle.is_sync() => {
+                class("DxgkSharedSyncObject", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003])
+            }
+            Object::Dxgk(_) => class("DxgkSharedResource", [0x2_0000, 0x2_0001, 0x2_0000, 0xF_0001]),
         }
     }
 
@@ -773,6 +778,7 @@ impl<H: Host> Object<H> {
             Object::File(file) if !file.is_on_disk() => Some(&file.security),
             Object::Directory(directory) => Some(&directory.security),
             Object::Link(link) => Some(&link.security),
+            Object::Dxgk(bundle) => Some(&bundle.security),
             _ => None,
         }
     }

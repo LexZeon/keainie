@@ -1,0 +1,88 @@
+root	standard 0 type 2 mode 1
+root	standard 1 type 2 mode 1
+root	standard 2 type 2 mode 1
+root	window 0
+root	title [my path]
+root	pages in 437 out 437
+root	modes 1 1f7 3
+root	info 1 size 120 x 9001
+root	view 0 0 119 29
+root	largest 120 x 42
+root	attributes 7 cursor at 0 0
+root	cursor 1 25 1
+root	font 1 0 x 16 Consolas
+root	display mode 1 0
+root	events 1 0
+root	processes 1, me at 0
+root	wait for input 102
+root	row 0: 1 [hello from root]
+root	set title 1, pages 1 1
+kin	window 0
+kin	title [root title]
+kin	pages in 850 out 1252
+kin	row 0: 1 [hello from root]
+kin	processes 2, me at 0
+root	title [kin title]
+root	pages in 850 out 1252
+root	row 1: 1 [kin was here]
+root	mode 1 7
+root	processes 1, me at 0
+other	title [my path]
+other	pages in 437 out 437
+other	row 0: 1 []
+other	processes 1, me at 0
+lone	page 0 error 6
+lone	attach 1
+lone	title [kin title]
+lone	row 0: 1 [hello from root]
+lone	processes 2, me at 0
+lone	free 1
+lone	page 0 error 6
+lone	attach 1
+lone	title [kin title]
+lone	row 0: 1 [hello from root]
+lone	processes 2, me at 0
+lone	free 1
+root	row 2: 1 [lone came]
+root	row 3: 1 [lone came]
+root	cells 1 hel kin
+root	reader ends in 700 ms 0
+root	typed 1 6
+reader	read 1 [ok]
+root	row 4: 1 [ok]
+root	buffer 1
+root	write 1
+root	activate 1
+glance	row 0: 1 [second screen]
+glance	row 0: 1 [hello from root]
+root	free 1
+root	page 0 error 6
+root	old handle 0 error 6
+root	by name 0 error 6
+sized	window 0
+sized	title [given title]
+sized	pages in 437 out 437
+sized	modes 1 1f7 3
+sized	info 1 size 120 x 40
+sized	view 0 0 119 29
+sized	largest 120 x 40
+sized	attributes 1e cursor at 0 0
+sized	cursor 1 25 1
+sized	font 1 0 x 16 Consolas
+sized	display mode 1 0
+sized	events 1 0
+sized	processes 1, me at 0
+heir	processes 1, me at 0
+heir	maker left 0
+heir	title [made title]
+heir	pages in 437 out 1252
+heir	row 0: 1 [made it]
+heir	processes 1, me at 0
+heir	row 1: 1 [still here]
+heir	processes 2, me at 0
+heir	maker killed 0
+heir	title [made title]
+heir	pages in 437 out 1252
+heir	row 0: 1 [made it]
+heir	processes 1, me at 0
+heir	row 1: 1 [still here]

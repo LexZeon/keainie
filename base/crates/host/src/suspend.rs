@@ -114,23 +114,20 @@ pub fn end_others(code: u32) {
 #[cfg(target_arch = "x86_64")]
 static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
-/// 问底座自己的代码（所在的 dylib，测试里是测试程序）在哪一段：man dladdr、getsectiondata
+/// 问底座自己的代码（所在的 dylib，测试里是测试程序）在哪一段：man dladdr，公开头文件 <mach-o/getsect.h> 的 getsegmentdata。
+/// 要整个能执行的段，光要 __text 不够：叫 memcpy 这些先经过 __stubs 里的跳板，抄 gs 那几格时停在跳板上，底座的寄存器就当成程序的
+/// 交出去了（stopping.c 的 `faulting_get`、`faulting_put_back`，栈指针不在自己的栈里）
 #[cfg(target_arch = "x86_64")]
 fn ours() {
     extern "C" {
-        fn getsectiondata(
-            header: *const c_void,
-            segment: *const libc::c_char,
-            section: *const libc::c_char,
-            size: *mut libc::c_ulong,
-        ) -> *mut u8;
+        fn getsegmentdata(header: *const c_void, segment: *const libc::c_char, size: *mut libc::c_ulong) -> *mut u8;
     }
     let mut size = 0;
-    // 安全：问的是这个函数自己在哪个映像里，映像一直在；段名、节名是 C 字符串
+    // 安全：问的是这个函数自己在哪个映像里，映像一直在；段名是 C 字符串
     let start = unsafe {
         let mut found: libc::Dl_info = std::mem::zeroed();
         assert_ne!(libc::dladdr(ours as *const () as *const c_void, &mut found), 0, "找不到底座自己的映像");
-        getsectiondata(found.dli_fbase, c"__TEXT".as_ptr(), c"__text".as_ptr(), &mut size)
+        getsegmentdata(found.dli_fbase, c"__TEXT".as_ptr(), &mut size)
     } as u64;
     OURS[0].store(start, Ordering::Relaxed);
     OURS[1].store(start + size, Ordering::Relaxed);
@@ -334,6 +331,32 @@ mod tests {
             pc
         };
         SEEN[usize::from(signal == libc::SIGUSR1)].store(pc, Ordering::Relaxed);
+    }
+
+    /// 叫 Mac 库里的函数先经过 __stubs 里的跳板，停在那里也是底座自己的代码
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn jumping_to_a_mac_library_is_ours() {
+        extern "C" {
+            fn getsectiondata(
+                header: *const c_void,
+                segment: *const libc::c_char,
+                section: *const libc::c_char,
+                size: *mut libc::c_ulong,
+            ) -> *mut u8;
+        }
+        install();
+        for section in [c"__text", c"__stubs"] {
+            let mut size = 0;
+            // 安全：问的是这个函数自己在哪个映像里，映像一直在
+            let start = unsafe {
+                let mut found: libc::Dl_info = std::mem::zeroed();
+                assert_ne!(libc::dladdr(ours as *const () as *const c_void, &mut found), 0);
+                getsectiondata(found.dli_fbase, c"__TEXT".as_ptr(), section.as_ptr(), &mut size)
+            } as u64;
+            assert!(size > 0 && is_ours(start) && is_ours(start + size - 1), "{section:?}");
+        }
+        assert!(!is_ours(0x1000));
     }
 
     /// 两个信号一起到：后摆的先跑，看到的现场就是问出来的那个入口；先摆的看到的是原来的地方

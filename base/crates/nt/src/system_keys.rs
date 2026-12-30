@@ -241,6 +241,17 @@ const PERSON: Table = &[
             ("USERPROFILE", Text("{USERPROFILE}")),
         ],
     ),
+    // 微软「Visual Styles」：Windows 8 起主题一直开着。五个值照 theme/api.c 的 reg
+    (
+        r"Software\Microsoft\Windows\CurrentVersion\ThemeManager",
+        &[
+            ("ThemeActive", Text("1")),
+            ("LoadedBefore", Text("1")),
+            ("DllName", Path(r"%SystemRoot%\resources\Themes\Aero\Aero.msstyles")),
+            ("ColorName", Text("NormalColor")),
+            ("SizeName", Text("NormalSize")),
+        ],
+    ),
     (
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
         &[
@@ -505,7 +516,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x2dd8_f67b_92f0_02bd;
+pub const PRINT: u64 = 0x0065_d34a_0aa9_c825;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

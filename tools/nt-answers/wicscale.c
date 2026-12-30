@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 据微软 IWICBitmapScaler、WICBitmapInterpolationMode、IWICBitmapSource::CopyPixels。
- * 默认问真机的采样位置。--check 以旧库的小图取整作回归对照，--large 只跑新版。
+ * 默认问真机的采样位置。--check 照真 Windows 的取点（wicshrink 的 nearest：目标点右边界往里一丁点）逐点核对，
+ * 只用缩放后格式不变、数也不变的四种；--large 只跑新版。
  * --bench 用真实内存位图，另记交给来源的最大缓冲，不把它当进程内存。 */
 #define COBJMACROS
 #include <windows.h>
@@ -12,11 +13,8 @@
 #define LIMIT (1024u*1024)
 static IWICImagingFactory *factory;
 static const struct { UINT bytes; const GUID *id; } formats[] = {
-    {1,&GUID_WICPixelFormat8bppGray}, {2,&GUID_WICPixelFormat16bppGray},
-    {3,&GUID_WICPixelFormat24bppBGR}, {4,&GUID_WICPixelFormat32bppBGRA},
-    {6,&GUID_WICPixelFormat48bppRGB}, {8,&GUID_WICPixelFormat64bppRGBA},
-    {12,&GUID_WICPixelFormat96bppRGBFloat}, {16,&GUID_WICPixelFormat128bppRGBAFloat},
-    {18,&GUID_WICPixelFormat144bpp8ChannelsAlpha}
+    {1,&GUID_WICPixelFormat8bppGray}, {2,&GUID_WICPixelFormat16bppCbCr},
+    {3,&GUID_WICPixelFormat24bppBGR}, {4,&GUID_WICPixelFormat32bppPBGRA}
 };
 
 struct source {
@@ -131,6 +129,8 @@ static int questions(void)
     return 0;
 }
 
+static UINT near_point(UINT pos, UINT src, UINT dst) { return (((ULONGLONG)pos+1)*src-1)/dst; }
+
 struct totals { UINT cases,errors,points,wrong,guard; };
 static int report(const char *name, struct totals t)
 {
@@ -152,7 +152,7 @@ static HRESULT check_rect(struct source *s, IWICBitmapScaler *sc, UINT w, UINT h
     hr=IWICBitmapScaler_CopyPixels(sc,area,pitch,size,data+8);
     if (FAILED(hr)) t->errors++;
     else for (y=0;y<r.Height;y++) for (x=0;x<r.Width;x++) {
-        UINT sx=(ULONGLONG)(x+r.X)*s->w/w, sy=(ULONGLONG)(y+r.Y)*s->h/h;
+        UINT sx=near_point(x+r.X,s->w,w), sy=near_point(y+r.Y,s->h,h);
         for (c=0;c<b;c++) if (data[8+y*pitch+x*b+c]!=sample(sx,sy,c)) break;
         t->points++;
         if (c<b) t->wrong++;
@@ -200,12 +200,12 @@ static int matrix(void)
     return report("normal",t)+report("invalid",invalid);
 }
 
-/* 真实内存位图先裁剪，低位深沿用库的 BGRA 转换。用整幅转换后逐点取样作对照。 */
+/* 真实内存位图先裁剪，低位深的灰阶交出来是八位灰。用整幅转换后逐点取样作对照。 */
 static int chain(void)
 {
-    static const struct { UINT bits; const GUID *id; } src[]={
-        {1,&GUID_WICPixelFormatBlackWhite},{2,&GUID_WICPixelFormat2bppGray},
-        {4,&GUID_WICPixelFormat4bppGray},{32,&GUID_WICPixelFormat32bppBGRA}
+    static const struct { UINT bits; const GUID *id; UINT out; } src[]={
+        {1,&GUID_WICPixelFormatBlackWhite,0},{2,&GUID_WICPixelFormat2bppGray,0},
+        {4,&GUID_WICPixelFormat4bppGray,0},{32,&GUID_WICPixelFormat32bppPBGRA,3}
     };
     static const UINT dims[][2]={{1,1},{11,19},{25,61},{64,32},{1001,331},{1997,7}};
     UINT i,j,k;
@@ -217,33 +217,34 @@ static int chain(void)
         IWICBitmapClipper *clip=NULL;
         IWICBitmapSource *color=NULL;
         WICRect crop={3,2,119,33};
+        UINT b=formats[src[i].out].bytes;
         HRESULT hr=IWICImagingFactory_CreateBitmapFromMemory(factory,128,37,src[i].id,
                     src[i].bits*16,sizeof(input),input,&bmp);
         if (SUCCEEDED(hr)) hr=IWICImagingFactory_CreateBitmapClipper(factory,&clip);
         if (SUCCEEDED(hr)) hr=IWICBitmapClipper_Initialize(clip,(IWICBitmapSource *)bmp,&crop);
-        if (SUCCEEDED(hr)) hr=WICConvertBitmapSource(formats[3].id,(IWICBitmapSource *)bmp,&color);
+        if (SUCCEEDED(hr)) hr=WICConvertBitmapSource(formats[src[i].out].id,(IWICBitmapSource *)bmp,&color);
         if (SUCCEEDED(hr)) hr=IWICBitmapSource_CopyPixels(color,NULL,512,sizeof(ref),ref);
         if (FAILED(hr)) t.errors++;
         for (j=0;j<COUNT(dims) && SUCCEEDED(hr);j++) {
             UINT w=dims[j][0],h=dims[j][1],x,y;
             IWICBitmapScaler *sc=NULL;
             GUID id;
-            BYTE *buf=malloc(w*h*4);
+            BYTE *buf=malloc(w*h*b);
             if (!buf) { t.errors++; break; }
             t.cases++;
             hr=IWICImagingFactory_CreateBitmapScaler(factory,&sc);
             if (SUCCEEDED(hr)) hr=IWICBitmapScaler_Initialize(sc,(IWICBitmapSource *)clip,w,h,0);
             if (SUCCEEDED(hr)) hr=IWICBitmapScaler_GetPixelFormat(sc,&id);
-            if (SUCCEEDED(hr) && !IsEqualGUID(&id,formats[3].id)) hr=E_FAIL;
+            if (SUCCEEDED(hr) && !IsEqualGUID(&id,formats[src[i].out].id)) hr=E_FAIL;
             for (y=0;y<h && SUCCEEDED(hr);y++) {
                 WICRect row={0,y,w,1};
-                hr=IWICBitmapScaler_CopyPixels(sc,&row,w*4,w*4,buf+y*w*4);
+                hr=IWICBitmapScaler_CopyPixels(sc,&row,w*b,w*b,buf+y*w*b);
             }
             if (FAILED(hr)) t.errors++;
             else for (y=0;y<h;y++) for (x=0;x<w;x++) {
-                UINT sx=3+x*119/w,sy=2+y*33/h;
+                UINT sx=3+near_point(x,119,w),sy=2+near_point(y,33,h);
                 t.points++;
-                if (memcmp(buf+(y*w+x)*4,ref+sy*512+sx*4,4)) t.wrong++;
+                if (memcmp(buf+(y*w+x)*b,ref+sy*512+sx*b,b)) t.wrong++;
             }
             if (sc) IWICBitmapScaler_Release(sc);
             free(buf);
@@ -262,18 +263,18 @@ static int edges(BOOL large)
         {131072,1,65536,1,3,{65530,0,6,1}},
         {1,131072,1,65536,3,{0,65530,1,6}},
         {70001,65539,70001,65539,2,{69990,65537,11,2}},
-        {65537,65537,131074,131074,8,{131060,131060,9,9}},
+        {65537,65537,131074,131074,3,{131060,131060,9,9}},
         {3073,2017,1511,993,3,{11,9,1499,980}},
         {300111,5,9999,7,3,{2,1,9990,6}},
-        {60101,7,4911,9,8,{2,1,4908,8}},
+        {60101,7,4911,9,3,{2,1,4908,8}},
         {4000,1500,500,150,2,{0,0,500,150}},
         {65536,13,65536,13,1,{65530,0,6,13}},
         {65537,5,65537,5,3,{65530,0,7,5}},
-        {100000003,100000007,17,19,8,{0,0,17,19}},
+        {100000003,100000007,17,19,3,{0,0,17,19}},
         {2147483647,2147483647,2147483646,2147483645,0,{2147483641,2147483640,5,5}},
         {131072,65536,131072,65536,3,{32762,65530,20,6}},
         {524337,3,1048674,5,2,{1,0,1048672,5}},
-        {65537,65537,131074,131074,8,{131065,131065,9,9}},
+        {65537,65537,131074,131074,3,{131065,131065,9,9}},
         {300111,5,199999,7,3,{2,1,199990,6}}
     };
     struct totals t={0};

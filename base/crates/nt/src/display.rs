@@ -435,13 +435,18 @@ impl Adapters {
         STATUS_SUCCESS
     }
 
+    pub fn has_device(&self, device: u32) -> bool {
+        self.devices.contains(&device)
+    }
+
     fn new_handle(&mut self) -> u32 {
         let handle = self.number();
         self.open.push(handle);
         handle
     }
 
-    fn number(&mut self) -> u32 {
+    /// 下一个本地句柄：适配器、设备、共享资源（[`crate::dxgk`]）一起发，不会重
+    pub fn number(&mut self) -> u32 {
         // 照真 Windows 的样子是个不是 0 的小数；我们从 0x40000000 起每次加 0x40，不重用
         self.next = if self.next == 0 { 0x4000_0000 } else { self.next + 0x40 };
         self.next

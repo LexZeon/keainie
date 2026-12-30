@@ -209,6 +209,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             None
         };
         base_nt::tuning::PROCESS.start_as(launch.look);
+        crate::calls::procinfo::start_with_errors(launch.errors);
         // 三个标准句柄是父进程给的号码，交过来了就照用（ADR 0211「后来」）
         let [input, output, error] = launch.standard.map(|handle| handle as i64);
         let start = Start {

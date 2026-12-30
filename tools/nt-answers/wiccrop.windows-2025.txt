@@ -1,0 +1,75 @@
+32bppBGRA nearest blocks 2400 failed 0
+32bppBGRA nearest different 0
+32bppBGRA nearest strips 6621 different 0
+32bppBGRA linear blocks 2400 failed 0
+32bppBGRA linear different 3
+32bppBGRA linear strips 6097 different 0
+32bppBGRA cubic blocks 2400 failed 0
+32bppBGRA cubic different 10
+32bppBGRA cubic strips 10203 different 6
+32bppBGRA fant blocks 2400 failed 0
+32bppBGRA fant different 3
+32bppBGRA fant strips 8972 different 1
+32bppBGRA high blocks 2400 failed 0
+32bppBGRA high different 25
+32bppBGRA high strips 8055 different 10
+32bppPBGRA nearest blocks 2400 failed 0
+32bppPBGRA nearest different 0
+32bppPBGRA nearest strips 6035 different 0
+32bppPBGRA linear blocks 2400 failed 0
+32bppPBGRA linear different 0
+32bppPBGRA linear strips 7652 different 0
+32bppPBGRA cubic blocks 2400 failed 0
+32bppPBGRA cubic different 0
+32bppPBGRA cubic strips 8168 different 0
+32bppPBGRA fant blocks 2400 failed 0
+32bppPBGRA fant different 0
+32bppPBGRA fant strips 5175 different 0
+32bppPBGRA high blocks 2400 failed 0
+32bppPBGRA high different 0
+32bppPBGRA high strips 10807 different 0
+24bppBGR nearest blocks 2400 failed 0
+24bppBGR nearest different 0
+24bppBGR nearest strips 7775 different 0
+24bppBGR linear blocks 2400 failed 0
+24bppBGR linear different 0
+24bppBGR linear strips 8882 different 0
+24bppBGR cubic blocks 2400 failed 0
+24bppBGR cubic different 0
+24bppBGR cubic strips 9297 different 0
+24bppBGR fant blocks 2400 failed 0
+24bppBGR fant different 0
+24bppBGR fant strips 7777 different 0
+24bppBGR high blocks 2400 failed 0
+24bppBGR high different 0
+24bppBGR high strips 5656 different 0
+8bppGray nearest blocks 2400 failed 0
+8bppGray nearest different 0
+8bppGray nearest strips 7902 different 0
+8bppGray linear blocks 2400 failed 0
+8bppGray linear different 0
+8bppGray linear strips 7684 different 0
+8bppGray cubic blocks 2400 failed 0
+8bppGray cubic different 0
+8bppGray cubic strips 8190 different 0
+8bppGray fant blocks 2400 failed 0
+8bppGray fant different 122
+8bppGray fant strips 11001 different 286
+8bppGray high blocks 2400 failed 0
+8bppGray high different 0
+8bppGray high strips 6843 different 0
+32bppGrayFloat nearest blocks 2400 failed 0
+32bppGrayFloat nearest different 0
+32bppGrayFloat nearest strips 7497 different 0
+32bppGrayFloat linear blocks 2400 failed 0
+32bppGrayFloat linear different 0
+32bppGrayFloat linear strips 6526 different 0
+32bppGrayFloat cubic blocks 2400 failed 0
+32bppGrayFloat cubic different 0
+32bppGrayFloat cubic strips 7388 different 0
+32bppGrayFloat fant blocks 2400 failed 0
+32bppGrayFloat fant different 0
+32bppGrayFloat fant strips 8585 different 0
+32bppGrayFloat high blocks 2400 failed 0
+32bppGrayFloat high different 0
+32bppGrayFloat high strips 8521 different 0

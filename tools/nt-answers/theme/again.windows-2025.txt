@@ -1,0 +1,12 @@
+the second time: the same
+the third time, backwards: the same
+reopened each time: the same
+every class open at once: the same
+push button normal and pressed: not alike
+push button normal and disabled: not alike
+check box empty and checked: not alike
+check box checked and disabled: not alike
+radio button empty and checked: not alike
+edit border normal and focused: not alike
+close button normal and hot: not alike
+tree closed and open: not alike

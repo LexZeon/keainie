@@ -1,0 +1,188 @@
+none/text_a	0	1400	\0xxxxxxxxxxxxxxx
+none/text_a_1	0	1400	\0xxxxxxxxxxxxxxx
+none/text_a_64	0	1400	\0xxxxxxxxxxxxxxx
+none/text_w	0	1400	\0xxxxxxxxxxxxxxx
+none/text_internal	0	1400	\0xxxxxxxxxxxxxxx
+none/length_a	0	1400
+none/length_w	0	1400
+none/class_a	0	1400	xxxxxxxxxxxxxxxx
+none/class_w	0	1400	xxxxxxxxxxxxxxxx
+none/real_class_a	0	1400	xxxxxxxxxxxxxxxx
+none/real_class_w	0	1400	xxxxxxxxxxxxxxxx
+none/item_a	0	1400	\0xxxxxxxxxxxxxxx
+none/item_w	0	1400	\0xxxxxxxxxxxxxxx
+none/module_a	0	1400	xxxxxxxxxxxxxxxx
+none/set_a	1	1400
+none/set_w	1	1400
+none/long	0	1400
+none/send	0	1400
+none/post	1	77
+bad/text_a	0	1400	\0xxxxxxxxxxxxxxx
+bad/text_a_1	0	1400	\0xxxxxxxxxxxxxxx
+bad/text_a_64	0	1400	\0xxxxxxxxxxxxxxx
+bad/text_w	0	1400	\0xxxxxxxxxxxxxxx
+bad/text_internal	0	1400	\0xxxxxxxxxxxxxxx
+bad/length_a	0	1400
+bad/length_w	0	1400
+bad/class_a	0	1400	xxxxxxxxxxxxxxxx
+bad/class_w	0	1400	xxxxxxxxxxxxxxxx
+bad/real_class_a	0	1400	xxxxxxxxxxxxxxxx
+bad/real_class_w	0	1400	xxxxxxxxxxxxxxxx
+bad/item_a	0	1400	\0xxxxxxxxxxxxxxx
+bad/item_w	0	1400	\0xxxxxxxxxxxxxxx
+bad/module_a	0	1400	xxxxxxxxxxxxxxxx
+bad/set_a	1	1400
+bad/set_w	1	1400
+bad/long	0	1400
+bad/send	0	1400
+bad/post	0	1400
+gone/text_a	0	1400	\0xxxxxxxxxxxxxxx
+gone/text_a_1	0	1400	\0xxxxxxxxxxxxxxx
+gone/text_a_64	0	1400	\0xxxxxxxxxxxxxxx
+gone/text_w	0	1400	\0xxxxxxxxxxxxxxx
+gone/text_internal	0	1400	\0xxxxxxxxxxxxxxx
+gone/length_a	0	1400
+gone/length_w	0	1400
+gone/class_a	0	1400	xxxxxxxxxxxxxxxx
+gone/class_w	0	1400	xxxxxxxxxxxxxxxx
+gone/real_class_a	0	1400	xxxxxxxxxxxxxxxx
+gone/real_class_w	0	1400	xxxxxxxxxxxxxxxx
+gone/item_a	0	1400	\0xxxxxxxxxxxxxxx
+gone/item_w	0	1400	\0xxxxxxxxxxxxxxx
+gone/module_a	0	1400	xxxxxxxxxxxxxxxx
+gone/set_a	1	1400
+gone/set_w	1	1400
+gone/long	0	1400
+gone/send	0	1400
+gone/post	0	1400
+item_none_a	0	1421	\0xxxxxxxxxxxxxxx
+item_none_w	0	1421	\0xxxxxxxxxxxxxxx
+menu_bad_a	0	87	\0xxxxxxxxxxxxxxx
+menu_bad_w	0	87	\0xxxxxxxxxxxxxxx
+menu_item_a	0	1456	\0xxxxxxxxxxxxxxx
+menu_item_w	0	1456	\0xxxxxxxxxxxxxxx
+menu/0_a	5	77	Hello\0xxxxxxxxxx
+menu/0_w	5	77	Hello\0xxxxxxxxxx
+menu/1_a	0	77	\0xxxxxxxxxxxxxxx
+menu/1_w	0	77	\0xxxxxxxxxxxxxxx
+menu/2_a	0	77	\0xxxxxxxxxxxxxxx
+menu/2_w	0	77	\0xxxxxxxxxxxxxxx
+menu/3_a	0	77	\0xxxxxxxxxxxxxxx
+menu/3_w	0	77	\0xxxxxxxxxxxxxxx
+menu/4_a	3	77	Sub\0xxxxxxxxxxxx
+menu/4_w	3	77	Sub\0xxxxxxxxxxxx
+menu/5_a	0	1456	\0xxxxxxxxxxxxxxx
+menu/5_w	0	1456	\0xxxxxxxxxxxxxxx
+menu/cut_1	0	77	\0xxxxxxxxxxxxxxx
+menu/cut_3	2	77	He\0xxxxxxxxxxxxx
+menu/cut_0	5	77	xxxxxxxxxxxxxxxx
+menu/none_1	0	1456	\0xxxxxxxxxxxxxxx
+menu/none_0	0	1456	xxxxxxxxxxxxxxxx
+menu/none_null	0	1456
+text_internal_0	0	1400	xxxxxxxxxxxxxxxx
+format_a	0	6	xxxxxxxxxxxxxxxx
+format_w	0	6	xxxxxxxxxxxxxxxx
+key_a	0	77	\0xxxxxxxxxxxxxxx
+key_w	0	77	xxxxxxxxxxxxxxxx
+string_a	0	1812	\0xxxxxxxxxxxxxxx
+string_w	0	1812	\0xxxxxxxxxxxxxxx
+item/get	0	1421
+item/get_none	0	1400
+item/get_gone	0	1400
+item/set	0	1421
+item/set_gone	0	1400
+item/check	0	1421
+item/checked	0	1421
+item/send	0	1421
+item/int	0	1421
+item/set_int	0	1421
+answers/0	1	1	1	1	1	1
+answers/1	1	1	1	1	1	1
+answers/5	1	1	1	1	1	1
+answers/-1	0	0	0	0	0	1
+answers/-2	0	0	0	0	0	1
+answers/lives	1	77
+atom/global_0	0	87	xxxxxxxxxxxxxxxx
+atom/global_w_0	0	87	xxxxxxxxxxxxxxxx
+atom/local_0	0	87	xxxxxxxxxxxxxxxx
+atom/format_0	0	87	xxxxxxxxxxxxxxxx
+atom/drop_0	0	77
+atom/drop_local_0	0	77
+atom/unregister_0	0	87
+atom/info_0	0	87
+atom/register_0	0	87
+atom/find_0	1	77
+atom/global_4d	3	77	#77\0xxxxxxxxxxxx
+atom/global_w_4d	3	77	#77\0xxxxxxxxxxxx
+atom/local_4d	3	77	#77\0xxxxxxxxxxxx
+atom/format_4d	0	87	xxxxxxxxxxxxxxxx
+atom/drop_4d	0	77
+atom/drop_local_4d	0	77
+atom/unregister_4d	0	1411
+atom/info_4d	0	1411
+atom/register_4d	1	77
+atom/find_4d	0	77
+atom/global_cffe	0	6	xxxxxxxxxxxxxxxx
+atom/global_w_cffe	0	6	xxxxxxxxxxxxxxxx
+atom/local_cffe	0	6	xxxxxxxxxxxxxxxx
+atom/format_cffe	0	6	xxxxxxxxxxxxxxxx
+atom/drop_cffe	0	6
+atom/drop_local_cffe	0	6
+atom/unregister_cffe	0	6
+atom/info_cffe	0	6
+atom/register_cffe	0	6
+atom/find_cffe	0	77
+create/a	0	1407
+create/w	0	1407
+create/atom	0	6
+create/atom_not_class	0	1407
+create/low_atom	1	0
+create/bad_parent_good_class	0	1400
+create/message	0	1407
+create/empty	0	1407
+create/null	0	87
+create/other_module	0	1407
+create/bad_parent	0	1400
+create/bad_owner	0	1400
+create/bad_owner_good_class	0	1400
+create/gone_parent	0	1400
+create/bad_parent_null	0	87
+create/bad_parent_atom	0	6
+create/child_no_class	0	1406
+create/child_no_class_here	0	1407
+find_atom	0	77
+create/child_no_parent	0	1406
+info/a	0	1411
+info/w	0	1411
+unregister	0	1411
+register_twice	0	1410
+find	0	77
+find_w	0	77
+find_title	0	77
+find_ex	0	77
+dialog/no_control_class	0	0
+dialog/no_class	0	1407
+other/1_a	0	77	\0xxxxxxxxxxxxxxx
+other/1_w	0	77	\0xxxxxxxxxxxxxxx
+other/accent_1_a	0	77	\0xxxxxxxxxxxxxxx
+other/2_a	1	77	H\0xxxxxxxxxxxxxx
+other/2_w	1	77	H\0xxxxxxxxxxxxxx
+other/accent_2_a	1	77	\e9\0xxxxxxxxxxxxxx
+other/6_a	5	77	Hello\0xxxxxxxxxx
+other/6_w	5	77	Hello\0xxxxxxxxxx
+other/accent_6_a	5	77	\e9t\e9 ?\0xxxxxxxxxx
+other/11_a	10	77	Hello worl\0xxxxx
+other/11_w	10	77	Hello worl\0xxxxx
+other/accent_11_a	5	77	\e9t\e9 ?\0xxxxxxxxxx
+other/12_a	11	77	Hello world\0xxxx
+other/12_w	11	77	Hello world\0xxxx
+other/accent_12_a	5	77	\e9t\e9 ?\0xxxxxxxxxx
+other/40_a	11	77	Hello world\0xxxx
+other/40_w	11	77	Hello world\0xxxx
+other/accent_40_a	5	77	\e9t\e9 ?\0xxxxxxxxxx
+other/empty_a	0	77	\0xxxxxxxxxxxxxxx
+other/empty_1_a	0	77	\0xxxxxxxxxxxxxxx
+other/empty_w	0	77	\0xxxxxxxxxxxxxxx
+other/class	1	77
+other/after	0	1400
+other/after_a	0	1400	\0xxxxxxxxxxxxxxx

@@ -1,22 +1,21 @@
-答 == x
-答 devices 00000000 level b000
-答 format 87 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000 mutex 0 0 pixel ffff8000
-答 format 87 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000 mutex 1 1 acquire 00000000 release 00000000 acquire2 00000000 pixel ffff8000
-答 format 87 SHARED_NTHANDLE      create 80070057
-答 format 87 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000 mutex 0 0 pixel ffff8000
-答 format 87 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000 mutex 1 1 acquire 00000000 release 00000000 acquire2 00000000 pixel ffff8000
-答 format 28 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 28 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 28 SHARED_NTHANDLE      create 80070057
-答 format 28 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
-答 format 28 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
-答 format 10 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 10 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 10 SHARED_NTHANDLE      create 80070057
-答 format 10 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
-答 format 10 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
-答 format 103 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 103 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
-答 format 103 SHARED_NTHANDLE      create 80070057
-答 format 103 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
-答 format 103 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+devices 00000000 level b000
+format 87 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000 mutex 0 0 pixel ffff8000
+format 87 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000 mutex 1 1 acquire 00000000 release 00000000 acquire2 00000000 pixel ffff8000
+format 87 SHARED_NTHANDLE      create 80070057
+format 87 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000 mutex 0 0 pixel ffff8000
+format 87 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000 mutex 1 1 acquire 00000000 release 00000000 acquire2 00000000 pixel ffff8000
+format 28 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 28 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 28 SHARED_NTHANDLE      create 80070057
+format 28 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+format 28 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+format 10 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 10 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 10 SHARED_NTHANDLE      create 80070057
+format 10 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+format 10 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+format 103 SHARED               create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 103 SHARED_KEYEDMUTEX    create 00000000 GetSharedHandle 00000000 1 CreateSharedHandle 80070057 0 open 00000000
+format 103 SHARED_NTHANDLE      create 80070057
+format 103 NTHANDLE|SHARED      create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000
+format 103 NTHANDLE|KEYEDMUTEX  create 00000000 GetSharedHandle 80070057 0 CreateSharedHandle 00000000 1 open 00000000

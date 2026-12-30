@@ -138,3 +138,13 @@
 "base.open.ok" = "Openen";
 "base.ok" = "Bevestig";
 "base.open.cancel" = "Annuleer";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Systeemfout";
+"base.load.missing" = "%1$@ kan niet worden geopend. Ontbreekt: %2$@";
+"base.load.runtime" = "%1$@ hoort bij %2$@. Download het van de Microsoft-website, installeer het in deze omgeving en open het programma opnieuw.";
+"base.load.reinstall" = "Het programma opnieuw installeren kan helpen.";
+"base.load.broken.title" = "%@ - Beschadigd bestand";
+"base.load.broken" = "%1$@ kan niet worden geopend: %2$@ is beschadigd of bedoeld voor een ander type processor (%3$@).";
+"base.load.start.title" = "%@ - Toepassingsfout";
+"base.load.start" = "%1$@ kan niet worden geopend: %2$@ kon niet worden gestart (%3$@).";

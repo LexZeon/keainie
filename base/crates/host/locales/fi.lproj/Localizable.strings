@@ -138,3 +138,13 @@
 "base.open.ok" = "Avaa";
 "base.ok" = "Vahvista";
 "base.open.cancel" = "Peruuta";
+
+/* B271 */
+"base.load.missing.title" = "%@ - Järjestelmävirhe";
+"base.load.missing" = "Ohjelmaa %1$@ ei voi avata. Puuttuu: %2$@";
+"base.load.runtime" = "%1$@ kuuluu pakettiin %2$@. Lataa se Microsoftin sivustolta, asenna se tähän ympäristöön ja avaa ohjelma uudelleen.";
+"base.load.reinstall" = "Ohjelman asentaminen uudelleen voi auttaa.";
+"base.load.broken.title" = "%@ - Vioittunut tiedosto";
+"base.load.broken" = "Ohjelmaa %1$@ ei voi avata: %2$@ on vioittunut tai tarkoitettu toisenlaiselle suorittimelle (%3$@).";
+"base.load.start.title" = "%@ - Sovellusvirhe";
+"base.load.start" = "Ohjelmaa %1$@ ei voi avata: %2$@ ei käynnistynyt (%3$@).";
