@@ -1,0 +1,31 @@
+same 00000000 0
+before -1
+after 1
+nobody 80004003 0
+time 00000000 -1 0 1
+clone 00000000   languages 00000000 "ja-JP" numerals "Latn" system "JapaneseCalendar" clock "24HourClock" resolved "ja" zone "Asia/Tokyo"
+e5 6/1/2 w2 p1 9:00:00.0
+apart 2024-1-3 00:00:00+0 2024-1-2 00:00:00+0
+copy 00000000   languages 00000000 "ja-JP" numerals "Latn" system "JapaneseCalendar" clock "24HourClock" resolved "ja" zone "Asia/Tokyo"
+e5 6/1/2 w2 p1 9:00:00.0
+copy to nobody 80004003
+GregorianCalendar 00000000 e1 2024/3/9 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+HebrewCalendar 00000000 e1 5784/6/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+HijriCalendar 00000000 e1 1445/8/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+JapaneseCalendar 00000000 e5 6/3/9 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+JulianCalendar 00000000 e1 2024/2/25 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+KoreanCalendar 00000000 e1 4357/3/9 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+TaiwanCalendar 00000000 e1 113/3/9 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+ThaiCalendar 00000000 e1 2567/3/9 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+UmAlQuraCalendar 00000000 e1 1445/8/28 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+PersianCalendar 00000000 e1 1402/12/19 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+ChineseLunarCalendar 00000000 e79 41/1/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+JapaneseLunarCalendar 80070057 e79 41/1/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+KoreanLunarCalendar 80070057 e79 41/1/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+TaiwanLunarCalendar 80070057 e79 41/1/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+VietnameseLunarCalendar 80070057 e79 41/1/29 w6 p2 3:04:05.0 2024-3-9 15:04:05+0
+too late for it 80070057 "UmAlQuraCalendar" e1 9000/1/1 w3 p1 12:00:00.0 9000-1-1 00:00:00+0
+e1 2024/3/9 w6 p1 15:00:00.0
+e1 2024/3/10 w0 p1 0:00:00.0 2024-3-9 15:00:00+0
+now 00000000 yes
+a new one is at now

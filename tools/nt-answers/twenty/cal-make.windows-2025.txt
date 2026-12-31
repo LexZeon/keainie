@@ -1,0 +1,141 @@
+"en-US": 00000000 
+  languages 00000000 "en-US" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"ja-JP": 00000000 
+  languages 00000000 "ja-JP" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "ja" zone (here or UTC)
+"ar-SA": 00000000 
+  languages 00000000 "ar-SA" numerals "Arab" system "UmAlQuraCalendar" clock "12HourClock" resolved "ar-SA" zone (here or UTC)
+"th-TH": 00000000 
+  languages 00000000 "th-TH" numerals "Latn" system "ThaiCalendar" clock "24HourClock" resolved "th" zone (here or UTC)
+"fa-IR": 00000000 
+  languages 00000000 "fa-IR" numerals "ArabExt" system "PersianCalendar" clock "12HourClock" resolved "fa" zone (here or UTC)
+"he-IL": 00000000 
+  languages 00000000 "he-IL" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "he" zone (here or UTC)
+"zh-TW": 00000000 
+  languages 00000000 "zh-TW" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "zh-Hant-TW" zone (here or UTC)
+"zh-CN": 00000000 
+  languages 00000000 "zh-CN" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "zh-Hans-CN" zone (here or UTC)
+"ko-KR": 00000000 
+  languages 00000000 "ko-KR" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "ko" zone (here or UTC)
+"de-DE": 00000000 
+  languages 00000000 "de-DE" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "de-DE" zone (here or UTC)
+"hi-IN": 00000000 
+  languages 00000000 "hi-IN" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "hi" zone (here or UTC)
+"ar-EG": 00000000 
+  languages 00000000 "ar-EG" numerals "Arab" system "GregorianCalendar" clock "12HourClock" resolved "ar-EG" zone (here or UTC)
+"ps-AF": 00000000 
+  languages 00000000 "ps-AF" numerals "ArabExt" system "PersianCalendar" clock "24HourClock" resolved "ps" zone (here or UTC)
+"en-US-u-ca-hebrew": 00000000 
+  languages 00000000 "en-US-u-ca-hebrew" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-islamic": 00000000 
+  languages 00000000 "en-US-u-ca-islamic" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-islamic-umalqura": 00000000 
+  languages 00000000 "en-US-u-ca-islamic-umalqura" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-japanese": 00000000 
+  languages 00000000 "en-US-u-ca-japanese" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-buddhist": 00000000 
+  languages 00000000 "en-US-u-ca-buddhist" numerals "Latn" system "ThaiCalendar" clock "12HourClock" resolved "en-US-u-ca-buddhist" zone (here or UTC)
+"en-US-u-ca-roc": 00000000 
+  languages 00000000 "en-US-u-ca-roc" numerals "Latn" system "TaiwanCalendar" clock "12HourClock" resolved "en-US-u-ca-roc" zone (here or UTC)
+"en-US-u-ca-persian": 00000000 
+  languages 00000000 "en-US-u-ca-persian" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-chinese": 00000000 
+  languages 00000000 "en-US-u-ca-chinese" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-ca-xx": 00000000 
+  languages 00000000 "en-US-u-ca-xx" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"en-US-u-nu-thai": 00000000 
+  languages 00000000 "en-US-u-nu-thai" numerals "Thai" system "GregorianCalendar" clock "12HourClock" resolved "en-US-u-nu-thai" zone (here or UTC)
+"en-US-u-hc-h23": 00000000 
+  languages 00000000 "en-US-u-hc-h23" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"ar": 00000000 
+  languages 00000000 "ar" numerals "Arab" system "UmAlQuraCalendar" clock "12HourClock" resolved "ar" zone (here or UTC)
+"en": 00000000 
+  languages 00000000 "en" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en" zone (here or UTC)
+"xx-YY": 00000000 
+  languages 00000000 "xx-YY" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+"bad_tag": 80070057 none
+"": 80070057 none
+no list 80004003 none
+empty list 80070057 none
+three 00000000
+  languages 00000000 "xx-YY" "fr-FR" "en-US" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "fr-FR" zone (here or UTC)
+GregorianCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+HebrewCalendar 00000000
+  languages 00000000 "en-US" numerals "Hebr" system "HebrewCalendar" clock "12HourClock" resolved "he" zone (here or UTC)
+HijriCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "HijriCalendar" clock "12HourClock" resolved "ar-SA" zone (here or UTC)
+JapaneseCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "JapaneseCalendar" clock "12HourClock" resolved "ja" zone (here or UTC)
+JulianCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "JulianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+KoreanCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "KoreanCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+TaiwanCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "TaiwanCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+ThaiCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "ThaiCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+UmAlQuraCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "UmAlQuraCalendar" clock "12HourClock" resolved "ar-SA" zone (here or UTC)
+PersianCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "PersianCalendar" clock "12HourClock" resolved "fa" zone (here or UTC)
+ChineseLunarCalendar 00000000
+  languages 00000000 "en-US" numerals "Latn" system "ChineseLunarCalendar" clock "12HourClock" resolved "zh-Hans-CN" zone (here or UTC)
+JapaneseLunarCalendar 80070057
+KoreanLunarCalendar 80070057
+TaiwanLunarCalendar 80070057
+VietnameseLunarCalendar 80070057
+system "gregoriancalendar" 80070057
+system "GREGORIANCALENDAR" 80070057
+system "Gregorian" 80070057
+system " GregorianCalendar" 80070057
+system "" 80070057
+system "nothing" 80070057
+clock "12HourClock" 00000000
+  languages 00000000 "en-US" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US" zone (here or UTC)
+clock "24HourClock" 00000000
+  languages 00000000 "en-US" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "en-US" zone (here or UTC)
+clock "12hourclock" 80070057
+clock "24" 80070057
+clock "" 80070057
+zone "UTC" 00000000 "Etc/UTC" "Coordinated Universal Time" dst 0 e1 2026/7/4 w6 p1 12:00:00.0 | "Coordinated Universal Time" dst 0 e1 2026/1/4 w0 p1 12:00:00.0
+zone "utc" 00000000 "Etc/UTC" "Coordinated Universal Time" dst 0 e1 2026/7/4 w6 p1 12:00:00.0 | "Coordinated Universal Time" dst 0 e1 2026/1/4 w0 p1 12:00:00.0
+zone "Etc/UTC" 00000000 "Etc/UTC" "Coordinated Universal Time" dst 0 e1 2026/7/4 w6 p1 12:00:00.0 | "Coordinated Universal Time" dst 0 e1 2026/1/4 w0 p1 12:00:00.0
+zone "Etc/GMT" 00000000 "Etc/GMT" "Greenwich Mean Time" dst 0 e1 2026/7/4 w6 p1 12:00:00.0 | "Greenwich Mean Time" dst 0 e1 2026/1/4 w0 p1 12:00:00.0
+zone "GMT" 00000000 "Etc/GMT" "Greenwich Mean Time" dst 0 e1 2026/7/4 w6 p1 12:00:00.0 | "Greenwich Mean Time" dst 0 e1 2026/1/4 w0 p1 12:00:00.0
+zone "America/Los_Angeles" 00000000 "America/Los_Angeles" "Pacific Daylight Time" dst 1 e1 2026/7/4 w6 p1 5:00:00.0 | "Pacific Standard Time" dst 0 e1 2026/1/4 w0 p1 4:00:00.0
+zone "america/los_angeles" 00000000 "America/Los_Angeles" "Pacific Daylight Time" dst 1 e1 2026/7/4 w6 p1 5:00:00.0 | "Pacific Standard Time" dst 0 e1 2026/1/4 w0 p1 4:00:00.0
+zone "Pacific Standard Time" 80070057
+zone "Asia/Tokyo" 00000000 "Asia/Tokyo" "Japan Standard Time" dst 0 e1 2026/7/4 w6 p1 21:00:00.0 | "Japan Standard Time" dst 0 e1 2026/1/4 w0 p1 21:00:00.0
+zone "Asia/Calcutta" 00000000 "Asia/Calcutta" "India Standard Time" dst 0 e1 2026/7/4 w6 p1 17:30:00.0 | "India Standard Time" dst 0 e1 2026/1/4 w0 p1 17:30:00.0
+zone "Asia/Kolkata" 00000000 "Asia/Calcutta" "India Standard Time" dst 0 e1 2026/7/4 w6 p1 17:30:00.0 | "India Standard Time" dst 0 e1 2026/1/4 w0 p1 17:30:00.0
+zone "Europe/Berlin" 00000000 "Europe/Berlin" "Central European Summer Time" dst 1 e1 2026/7/4 w6 p1 14:00:00.0 | "Central European Standard Time" dst 0 e1 2026/1/4 w0 p1 13:00:00.0
+zone "US/Pacific" 00000000 "America/Los_Angeles" "Pacific Daylight Time" dst 1 e1 2026/7/4 w6 p1 5:00:00.0 | "Pacific Standard Time" dst 0 e1 2026/1/4 w0 p1 4:00:00.0
+zone "PST8PDT" 00000000 "PST8PDT" "Pacific Daylight Time" dst 1 e1 2026/7/4 w6 p1 5:00:00.0 | "Pacific Standard Time" dst 0 e1 2026/1/4 w0 p1 4:00:00.0
+zone "Etc/GMT+8" 00000000 "Etc/GMT+8" "GMT-08:00" dst 0 e1 2026/7/4 w6 p1 4:00:00.0 | "GMT-08:00" dst 0 e1 2026/1/4 w0 p1 4:00:00.0
+zone "Etc/GMT-14" 00000000 "Etc/GMT-14" "GMT+14:00" dst 0 e1 2026/7/5 w0 p1 2:00:00.0 | "GMT+14:00" dst 0 e1 2026/1/5 w1 p1 2:00:00.0
+zone "+08:00" 80070057
+zone "UTC+8" 80070057
+zone "Asia/Saigon" 00000000 "Asia/Saigon" "Indochina Time" dst 0 e1 2026/7/4 w6 p1 19:00:00.0 | "Indochina Time" dst 0 e1 2026/1/4 w0 p1 19:00:00.0
+zone "Asia/Ho_Chi_Minh" 00000000 "Asia/Saigon" "Indochina Time" dst 0 e1 2026/7/4 w6 p1 19:00:00.0 | "Indochina Time" dst 0 e1 2026/1/4 w0 p1 19:00:00.0
+zone "Europe/Kiev" 00000000 "Europe/Kiev" "Eastern European Summer Time" dst 1 e1 2026/7/4 w6 p1 15:00:00.0 | "Eastern European Standard Time" dst 0 e1 2026/1/4 w0 p1 14:00:00.0
+zone "Europe/Kyiv" 00000000 "Europe/Kiev" "Eastern European Summer Time" dst 1 e1 2026/7/4 w6 p1 15:00:00.0 | "Eastern European Standard Time" dst 0 e1 2026/1/4 w0 p1 14:00:00.0
+zone "Nowhere/Land" 80070057
+zone "" 80070057
+change system "HebrewCalendar" 00000000 "HebrewCalendar"
+change system "nothing" 80070057 "HebrewCalendar"
+change system "hijricalendar" 80070057 "HebrewCalendar"
+change system "" 80070057 "HebrewCalendar"
+change clock "12HourClock" 00000000 "12HourClock"
+change clock "nothing" 80070057 "12HourClock"
+change clock "24hourclock" 80070057 "12HourClock"
+change clock "" 80070057 "12HourClock"
+numerals "Arab" 00000000 "Arab"
+numerals "arab" 00000000 "Arab"
+numerals "nothing" 80070057 "Arab"
+numerals "Latn" 00000000 "Latn"
+numerals "Hans" 80070057 "Latn"
+numerals "" 80070057 "Latn"
+change zone "Asia/Tokyo" 00000000 "Asia/Tokyo"
+change zone "nothing" 80070057 "Asia/Tokyo"
+change zone "asia/tokyo" 00000000 "Asia/Tokyo"
+change zone "" 80070057 "Asia/Tokyo"

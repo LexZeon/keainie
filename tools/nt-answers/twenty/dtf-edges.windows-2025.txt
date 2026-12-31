@@ -1,0 +1,43 @@
+no list 80004003 none
+empty list 80070057 none
+"xx-YY" 00000000 
+  languages "xx-YY" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en-US" "ZZ"
+  template "longdate" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 0 0 0 0 0 0 0
+  "\u200eSaturday\u200e, \u200eMarch\u200e \u200e9\u200e, \u200e2024"
+"" 80070057 none
+"not a tag" 80070057 none
+"en" 00000000 
+  languages "en" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en" "ZZ"
+  template "longdate" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 0 0 0 0 0 0 0
+  "\u200eSaturday\u200e, \u200eMarch\u200e \u200e9\u200e, \u200e2024"
+"zh-Hant" 00000000 
+  languages "zh-Hant" region "ZZ" system "GregorianCalendar" clock "24HourClock" numerals "Latn" resolved "zh-Hant" "ZZ"
+  template "longdate" patterns "\u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5","\u200e{year.full}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}" has 0 0 0 0 0 0 0
+  "\u200e2024\u200e\u5e74\u200e3\u200e\u6708\u200e9\u200e\u65e5"
+"iw-IL" 00000000 
+  languages "iw-IL" region "ZZ" system "GregorianCalendar" clock "24HourClock" numerals "Latn" resolved "he" "ZZ"
+  template "longdate" patterns "\u200f{dayofweek.full}\u200f \u200f{day.integer(2)}\u200f \u200f{month.full}\u200f \u200f{year.full}","\u200f{day.integer(2)}\u200f \u200f{month.full}\u200f \u200f{year.full}","\u200f{dayofweek.full}\u200f \u200f{day.integer(2)}\u200f \u05d1\u200f{month.full}\u200f \u200f{year.full}","\u200f{dayofweek.abbreviated}\u200f \u200f{day.integer(2)}\u200f \u05d1\u200f{month.full}\u200f \u200f{year.full}","\u200f{day.integer(2)}\u200f \u05d1\u200f{month.full}\u200f \u200f{year.full}" has 0 0 0 0 0 0 0
+  "\u200f\u05e9\u05d1\u05ea\u200f \u200f09\u200f \u200f\u05de\u05e8\u05e5\u200f \u200f2024"
+three 00000000
+  languages "xx-YY","de-DE","fr-FR" region "ZZ" system "GregorianCalendar" clock "24HourClock" numerals "Latn" resolved "de-DE" "ZZ"
+  template "longdate" patterns "\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}","\u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}","\u200e{day.integer}\u200e. \u200e{month.abbreviated}\u200e. \u200e{year.full}" has 0 0 0 0 0 0 0
+  "\u200eSamstag\u200e, \u200e9\u200e. \u200eM\u00e4rz\u200e \u200e2024"
+zone "UTC" "9 March 2024 3:04 UTC|Coordinated Universal Time"
+zone "America/Los_Angeles" "9 March 2024 7:04 PST|Pacific Standard Time"
+zone "Asia/Tokyo" "10 March 2024 12:04 GMT+9|Japan Standard Time"
+zone "asia/tokyo" "10 March 2024 12:04 GMT+9|Japan Standard Time"
+zone "nothing"<80070057> ""
+zone ""<80070057> ""
+zone "Pacific Standard Time"<80070057> ""
+zone "Europe/London" "9 March 2024 3:04 GMT|Greenwich Mean Time"
+zone "Asia/Kolkata" "9 March 2024 8:34 GMT+5:30|India Standard Time"
+time 0 "1 January 1601 12:00 UTC|Coordinated Universal Time" tokyo "1 January 1601 9:00 GMT+9|Japan Standard Time"
+time -1 "31 December 1600 11:59 UTC|Coordinated Universal Time" tokyo "1 January 1601 8:59 GMT+9|Japan Standard Time"
+time -9223372036854775808<80070057> ""<80070057> tokyo ""
+time 9223372036854775807<80070057> ""<80070057> tokyo ""
+time -504911232000000000 "1 January 1 12:00 UTC|Coordinated Universal Time" tokyo "1 January 1 9:00 GMT+9|Japan Standard Time"
+time -504911232000000001<80070057> ""<80070057> tokyo ""
+time 2650467743999999999 "31 December 9999 11:59 UTC|Coordinated Universal Time"<80070057> tokyo ""
+time 2650467744000000000<80070057> ""<80070057> tokyo ""
+<80070057>too early ""
+plain 00000000 "\u200e3\u200e/\u200e9\u200e/\u200e2024"

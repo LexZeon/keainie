@@ -1,0 +1,160 @@
+America/Los_Angeles 12HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 1:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #11 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 3:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #11 minutes 0-59 #0 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #13 minutes 0-59 #120 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #13 minutes 0-59 #120 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 2:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #13 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/30 w6 p2 5:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/30 w6 p2 6:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/26 w6 p2 5:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/26 w6 p2 6:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 5:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/6/30 w1 p2 5:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/3 w6 p2 8:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 3:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 4:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 2:30:00.0
+  hour 2 on the short day 80070057 2024-3-10 09:00:00+0 e1 2024/3/10 w0 p1 1:00:00.0 hour 3 00000000 2024-3-10 10:00:00+0
+America/Los_Angeles 24HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 1:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #23 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 3:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #23 minutes 0-59 #0 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #25 minutes 0-59 #120 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #25 minutes 0-59 #120 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 2:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #25 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/30 w6 p1 17:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/30 w6 p1 18:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/26 w6 p1 17:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/26 w6 p1 18:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 5:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/6/30 w1 p1 17:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/3 w6 p1 20:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 3:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 4:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 1:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 2:30:00.0
+  hour 2 on the short day 80070057 2024-3-10 09:00:00+0 e1 2024/3/10 w0 p1 1:00:00.0 hour 3 00000000 2024-3-10 10:00:00+0
+Europe/London 12HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 9:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 8:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 9:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 12:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #11 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p1 2:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #11 minutes 0-59 #0 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 1:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #13 minutes 0-59 #120 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p1 1:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #13 minutes 0-59 #120 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p2 1:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 1:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 3:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 10:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 11:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 8:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 9:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 10:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 02:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-10 03:00:00+0
+Europe/London 24HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 9:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 8:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 9:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 0:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #23 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p1 2:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #23 minutes 0-59 #0 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 1:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #25 minutes 0-59 #120 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p1 1:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #25 minutes 0-59 #120 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 13:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 1:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 3:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 10:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 11:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 8:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 9:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 10:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 02:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-10 03:00:00+0
+Australia/Lord_Howe 12HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p2 8:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p2 9:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p2 7:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p2 8:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p2 9:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 11:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p2 12:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 11:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p2 12:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p2 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p2 2:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p2 9:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p2 10:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p2 7:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p2 8:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p2 9:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 03:00:00+0 e1 2024/3/10 w0 p2 2:00:00.0 hour 3 00000000 2024-3-10 04:00:00+0
+Australia/Lord_Howe 24HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 20:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 21:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 19:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 20:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 21:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 11:59:59.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p1 12:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 11:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p1 12:30:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 22:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 14:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 21:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 22:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 19:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 20:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 21:30:00.0
+  hour 2 on the short day 00000000 2024-3-9 15:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-9 16:00:00+0
+Asia/Tokyo 12HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p2 6:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p2 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p2 5:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p2 6:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p2 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 9:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 9:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p1 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p2 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p2 12:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p2 7:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p2 8:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p2 5:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p2 6:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p2 7:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 05:00:00+0 e1 2024/3/10 w0 p2 2:00:00.0 hour 3 00000000 2024-3-10 06:00:00+0
+Asia/Tokyo 24HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 18:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 19:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 17:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 18:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 19:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/31 w0 p1 9:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/31 w0 p1 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/27 w0 p1 9:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/27 w0 p1 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 21:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/7/1 w2 p1 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 12:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 19:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 20:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 17:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 18:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 19:30:00.0
+  hour 2 on the short day 00000000 2024-3-9 17:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-9 18:00:00+0
+America/Sao_Paulo 12HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 6:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 5:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 6:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/30 w6 p2 9:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/30 w6 p2 10:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/26 w6 p2 9:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/26 w6 p2 10:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/6/30 w1 p2 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 12-11 #12 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 1:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-2 #2 hours 1-11 #11 minutes 0-59 #0 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 7:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 8:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 5:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 6:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 7:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 05:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-10 06:00:00+0
+America/Sao_Paulo 24HourClock
+  2024-3-10 09:59:59+0 e1 2024/3/10 w0 p1 6:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-10 10:00:00+0 e1 2024/3/10 w0 p1 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 5:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 6:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-11-3 10:00:00+0 e1 2024/11/3 w0 p1 7:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 00:59:59+0 e1 2024/3/30 w6 p1 21:59:59.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-3-31 01:00:00+0 e1 2024/3/30 w6 p1 22:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 00:30:00+0 e1 2024/10/26 w6 p1 21:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2024-10-27 01:30:00+0 e1 2024/10/26 w6 p1 22:30:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2006-4-5 12:00:00+0 e1 2006/4/5 w3 p1 9:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  1980-7-1 00:00:00+0 e1 1980/6/30 w1 p1 21:00:00.0 dst 0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+  2018-11-4 03:00:00+0 e1 2018/11/4 w0 p1 1:00:00.0 dst 1 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 1-23 #23 minutes 0-59 #0 seconds 0-59 #60
+  into the gap 2024-3-10 10:30:00+0 e1 2024/3/10 w0 p1 7:30:00.0 +1h 2024-3-10 11:30:00+0 e1 2024/3/10 w0 p1 8:30:00.0
+  into the fold 2024-11-3 08:30:00+0 e1 2024/11/3 w0 p1 5:30:00.0 +1h 2024-11-3 09:30:00+0 e1 2024/11/3 w0 p1 6:30:00.0 +60m 2024-11-3 10:30:00+0 e1 2024/11/3 w0 p1 7:30:00.0
+  hour 2 on the short day 00000000 2024-3-10 05:00:00+0 e1 2024/3/10 w0 p1 2:00:00.0 hour 3 00000000 2024-3-10 06:00:00+0

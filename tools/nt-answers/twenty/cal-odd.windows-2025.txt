@@ -1,0 +1,94 @@
+ja-JP-u-ca-japanese  languages 00000000 "ja-JP-u-ca-japanese" numerals "Latn" system "JapaneseCalendar" clock "24HourClock" resolved "ja-u-ca-japanese" zone (here or UTC)
+he-IL-u-ca-hebrew  languages 00000000 "he-IL-u-ca-hebrew" numerals "Hebr" system "HebrewCalendar" clock "24HourClock" resolved "he-u-ca-hebrew" zone (here or UTC)
+fa-IR-u-ca-gregory  languages 00000000 "fa-IR-u-ca-gregory" numerals "ArabExt" system "GregorianCalendar" clock "12HourClock" resolved "fa-u-ca-gregory" zone (here or UTC)
+th-TH-u-ca-gregory  languages 00000000 "th-TH-u-ca-gregory" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "th-u-ca-gregory" zone (here or UTC)
+ar-SA-u-ca-gregory  languages 00000000 "ar-SA-u-ca-gregory" numerals "Arab" system "GregorianCalendar" clock "12HourClock" resolved "ar-SA-u-ca-gregory" zone (here or UTC)
+ar-SA-u-ca-islamic  languages 00000000 "ar-SA-u-ca-islamic" numerals "Arab" system "HijriCalendar" clock "12HourClock" resolved "ar-SA-u-ca-islamic" zone (here or UTC)
+ar-SA-u-ca-islamic-civil  languages 00000000 "ar-SA-u-ca-islamic-civil" numerals "Arab" system "HijriCalendar" clock "12HourClock" resolved "ar-SA-u-ca-islamic" zone (here or UTC)
+ar-EG-u-ca-islamic-umalqura  languages 00000000 "ar-EG-u-ca-islamic-umalqura" numerals "Arab" system "HijriCalendar" clock "12HourClock" resolved "ar-EG-u-ca-islamic" zone (here or UTC)
+fa-IR-u-ca-persian  languages 00000000 "fa-IR-u-ca-persian" numerals "ArabExt" system "PersianCalendar" clock "12HourClock" resolved "fa-u-ca-persian" zone (here or UTC)
+zh-CN-u-ca-chinese  languages 00000000 "zh-CN-u-ca-chinese" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "zh-Hans-CN" zone (here or UTC)
+ko-KR-u-ca-dangi  languages 00000000 "ko-KR-u-ca-dangi" numerals "Latn" system "KoreanCalendar" clock "12HourClock" resolved "ko-u-ca-dangi" zone (here or UTC)
+zh-TW-u-ca-roc  languages 00000000 "zh-TW-u-ca-roc" numerals "Latn" system "TaiwanCalendar" clock "12HourClock" resolved "zh-Hant-TW-u-ca-roc" zone (here or UTC)
+th-TH-u-ca-buddhist  languages 00000000 "th-TH-u-ca-buddhist" numerals "Latn" system "ThaiCalendar" clock "24HourClock" resolved "th-u-ca-buddhist" zone (here or UTC)
+en-US-u-ca-gregory  languages 00000000 "en-US-u-ca-gregory" numerals "Latn" system "GregorianCalendar" clock "12HourClock" resolved "en-US-u-ca-gregory" zone (here or UTC)
+en-US-u-ca-gregorian none
+en-US-u-ca-roc-nu-thai  languages 00000000 "en-US-u-ca-roc-nu-thai" numerals "Thai" system "TaiwanCalendar" clock "12HourClock" resolved "en-US-u-ca-roc-nu-thai" zone (here or UTC)
+en-US-u-nu-thai-ca-roc  languages 00000000 "en-US-u-nu-thai-ca-roc" numerals "Thai" system "TaiwanCalendar" clock "12HourClock" resolved "en-US-u-ca-roc-nu-thai" zone (here or UTC)
+en-US-u-nu-xxxx-ca-roc  languages 00000000 "en-US-u-nu-xxxx-ca-roc" numerals "Latn" system "TaiwanCalendar" clock "12HourClock" resolved "en-US-u-ca-roc" zone (here or UTC)
+  languages 00000000 "en-US" numerals "Latn" system "HebrewCalendar" clock "24HourClock" resolved "he" zone (here or UTC)
+  languages 00000000 "en-US" numerals "Latn" system "GregorianCalendar" clock "24HourClock" resolved "en-US" zone (here or UTC)
+  languages 00000000 "en-US" numerals "Latn" system "HijriCalendar" clock "24HourClock" resolved "ar-SA" zone (here or UTC)
+  languages 00000000 "en-US" numerals "Latn" system "ThaiCalendar" clock "24HourClock" resolved "en-US" zone (here or UTC)
+Hebr 00000000 "Hebr"
+Hebr 00000000 "Hebr"
+Arab 00000000 "Arab"
+  languages 00000000 "en-US" numerals "Arab" system "GregorianCalendar" clock "24HourClock" resolved "en-US" zone (here or UTC)
+5343 00000000 "\u05d4\u05f3\u05e9\u05de\u05f4\u05d2" -3="\u05e9\u05de\u05f4\u05d2" -2="\u05de\u05f4\u05d2"
+5400 00000000 "\u05d4\u05f3\u05ea\u05f3" -3="\u05ea\u05f3" -2="\u05ea\u05f3"
+5500 00000000 "\u05d4\u05f3\u05ea\u05f4\u05e7" -3="\u05ea\u05f4\u05e7" -2="\u05ea\u05f4\u05e7"
+5715 00000000 "\u05d4\u05f3\u05ea\u05e9\u05d8\u05f4\u05d5" -3="\u05ea\u05e9\u05d8\u05f4\u05d5" -2="\u05d8\u05f4\u05d5"
+5716 00000000 "\u05d4\u05f3\u05ea\u05e9\u05d8\u05f4\u05d6" -3="\u05ea\u05e9\u05d8\u05f4\u05d6" -2="\u05d8\u05f4\u05d6"
+5800 00000000 "\u05d4\u05f3\u05ea\u05f4\u05ea" -3="\u05ea\u05f4\u05ea" -2="\u05ea\u05f4\u05ea"
+5900 00000000 "\u05d4\u05f3\u05ea\u05ea\u05f4\u05e7" -3="\u05ea\u05ea\u05f4\u05e7" -2="\u05ea\u05ea\u05f4\u05e7"
+5999 00000000 "\u05d4\u05f3\u05ea\u05ea\u05e7\u05e6\u05f4\u05d8" -3="\u05ea\u05ea\u05e7\u05e6\u05f4\u05d8" -2="\u05e6\u05f4\u05d8"
+America/Los_Angeles GregorianCalendar min -504910944000000000 e1 1/1/1 w1 p1 0:00:00.0 max 10000-1-1 07:59:59+9999999 e1 9999/12/31 w5 p1 23:59:59.999999999
+  -504911232000000000 80070057 e1 9999/12/31 w5 p1 23:59:59.999999999 10000-1-1 07:59:59+9999999
+  -504910944000000000 00000000 e1 1/1/1 w1 p1 0:00:00.0 -504910944000000000
+  9999-12-31 23:59:59+9999999 00000000 e1 9999/12/31 w5 p1 15:59:59.999999900 9999-12-31 23:59:59+9999999
+  1900-4-30 00:00:00+0 00000000 e1 1900/4/29 w0 p1 17:00:00.0 1900-4-30 00:00:00+0
+  1900-4-30 08:00:00+0 00000000 e1 1900/4/30 w1 p1 1:00:00.0 1900-4-30 08:00:00+0
+  1900-4-29 15:00:00+0 00000000 e1 1900/4/29 w0 p1 8:00:00.0 1900-4-29 15:00:00+0
+  2077-11-16 23:00:00+0 00000000 e1 2077/11/16 w2 p1 15:00:00.0 2077-11-16 23:00:00+0
+  2077-11-17 05:00:00+0 00000000 e1 2077/11/16 w2 p1 21:00:00.0 2077-11-17 05:00:00+0
+America/Los_Angeles UmAlQuraCalendar min 1900-4-30 07:00:00+0 e1 1318/1/1 w1 p1 0:00:00.0 max 2077-11-17 07:59:59+9999999 e1 1500/12/30 w2 p1 23:59:59.999999999
+  -504911232000000000 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-17 07:59:59+9999999
+  -504910944000000000 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-17 07:59:59+9999999
+  9999-12-31 23:59:59+9999999 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-17 07:59:59+9999999
+  1900-4-30 00:00:00+0 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-17 07:59:59+9999999
+  1900-4-30 08:00:00+0 00000000 e1 1318/1/1 w1 p1 1:00:00.0 1900-4-30 08:00:00+0
+  1900-4-29 15:00:00+0 80070057 e1 1318/1/1 w1 p1 1:00:00.0 1900-4-30 08:00:00+0
+  2077-11-16 23:00:00+0 00000000 e1 1500/12/30 w2 p1 15:00:00.0 2077-11-16 23:00:00+0
+  2077-11-17 05:00:00+0 00000000 e1 1500/12/30 w2 p1 21:00:00.0 2077-11-17 05:00:00+0
+Asia/Tokyo GregorianCalendar min -504911556000000000 e1 1/1/1 w1 p1 0:00:00.0 max 9999-12-31 14:59:59+9999999 e1 9999/12/31 w5 p1 23:59:59.999999999
+  -504911232000000000 00000000 e1 1/1/1 w1 p1 9:00:00.0 -504911232000000000
+  -504910944000000000 00000000 e1 1/1/1 w1 p1 17:00:00.0 -504910944000000000
+  9999-12-31 23:59:59+9999999 80070057 e1 1/1/1 w1 p1 17:00:00.0 -504910944000000000
+  1900-4-30 00:00:00+0 00000000 e1 1900/4/30 w1 p1 9:00:00.0 1900-4-30 00:00:00+0
+  1900-4-30 08:00:00+0 00000000 e1 1900/4/30 w1 p1 17:00:00.0 1900-4-30 08:00:00+0
+  1900-4-29 15:00:00+0 00000000 e1 1900/4/30 w1 p1 0:00:00.0 1900-4-29 15:00:00+0
+  2077-11-16 23:00:00+0 00000000 e1 2077/11/17 w3 p1 8:00:00.0 2077-11-16 23:00:00+0
+  2077-11-17 05:00:00+0 00000000 e1 2077/11/17 w3 p1 14:00:00.0 2077-11-17 05:00:00+0
+Asia/Tokyo UmAlQuraCalendar min 1900-4-29 15:00:00+0 e1 1318/1/1 w1 p1 0:00:00.0 max 2077-11-16 14:59:59+9999999 e1 1500/12/30 w2 p1 23:59:59.999999999
+  -504911232000000000 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-16 14:59:59+9999999
+  -504910944000000000 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-16 14:59:59+9999999
+  9999-12-31 23:59:59+9999999 80070057 e1 1500/12/30 w2 p1 23:59:59.999999999 2077-11-16 14:59:59+9999999
+  1900-4-30 00:00:00+0 00000000 e1 1318/1/1 w1 p1 9:00:00.0 1900-4-30 00:00:00+0
+  1900-4-30 08:00:00+0 00000000 e1 1318/1/1 w1 p1 17:00:00.0 1900-4-30 08:00:00+0
+  1900-4-29 15:00:00+0 00000000 e1 1318/1/1 w1 p1 0:00:00.0 1900-4-29 15:00:00+0
+  2077-11-16 23:00:00+0 80070057 e1 1318/1/1 w1 p1 0:00:00.0 1900-4-29 15:00:00+0
+  2077-11-17 05:00:00+0 80070057 e1 1318/1/1 w1 p1 0:00:00.0 1900-4-29 15:00:00+0
+e1 2024/4/7 w0 p1 1:45:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #90 seconds 0-59 #60
+e1 2024/4/7 w0 p1 1:45:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #90 seconds 0-59 #60
+e1 2024/4/7 w0 p1 2:15:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-30 #30 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+e1 2024/10/6 w0 p1 1:45:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+e1 2024/10/6 w0 p1 2:45:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 30-59 #30 seconds 0-59 #60
+e1 2024/10/6 w0 p1 3:45:00.0 eras 1-1 #1 years 1-9999 #9999 months 1-12 #12 days 1-31 #31 halves 1-1 #1 hours 0-23 #24 minutes 0-59 #60 seconds 0-59 #60
+minute in the fold 2024-11-3 08:10:00+0 hour 2024-11-3 08:30:00+0 day 2024-11-3 08:30:00+0 half 2024-11-4 09:30:00+0
+minute in the fold 2024-11-3 09:10:00+0 hour 2024-11-3 09:30:00+0 day 2024-11-3 09:30:00+0 half 2024-11-4 09:30:00+0
+nano 150 00000000 150 2024-3-9 15:00:00+1 +60 210 2024-3-9 15:00:00+2
+nano 250 00000000 250 2024-3-9 15:00:00+2 +60 310 2024-3-9 15:00:00+3
+nano 1 00000000 1 2024-3-9 15:00:00+0 +60 61 2024-3-9 15:00:00+0
+halves on the long clock 1 00000000 2024-2-1 13:00:00+0
+halves on the long clock 3 00000000 2024-2-3 13:00:00+0
+halves on the long clock -1 00000000 2024-1-30 13:00:00+0
+halves on the long clock 100000 00000000 2297-11-15 13:00:00+0
+halves on the long clock -2147483648 80070057 2024-1-31 13:00:00+0
+halves on the long clock 2147483647 80070057 2024-1-31 13:00:00+0
+en-US "A.D." "AD" "AD" "AD" "A.D." "A.D." "A.D." "A.D." "Sep" "Sep" "Sep" "Sep" "Sep" "Sep" "September" "September" "Wed" "We" "We" "Wed" "Wed" "Wed" "Wednesday" "Wednesday" "" "" "" "" "" "" "" "" half ""
+de-DE "n. Chr." "n. Chr." "n. Chr." "n. Chr." "n. Chr." "n. Chr." "n. Chr." "n. Chr." "Sep" "Sep" "Sep" "Sep" "Sep" "Sep" "September" "September" "Mi" "Mi" "Mi" "Mi" "Mi" "Mittwoch" "Mittwoch" "Mittwoch" "" "" "" "" "" "" "" "" half ""
+ja-JP "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "\u897f\u66a6" "9" "9" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "\u6c34" "\u6c34" "\u6c34" "\u6c34\u66dc\u65e5" "\u6c34\u66dc\u65e5" "\u6c34\u66dc\u65e5" "\u6c34\u66dc\u65e5" "\u6c34\u66dc\u65e5" "" "" "" "" "" "" "" "" half ""
+ko-KR "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "\uc11c\uae30" "9" "9" "9\uc6d4" "9\uc6d4" "9\uc6d4" "9\uc6d4" "9\uc6d4" "9\uc6d4" "\uc218" "\uc218" "\uc218" "\uc218\uc694\uc77c" "\uc218\uc694\uc77c" "\uc218\uc694\uc77c" "\uc218\uc694\uc77c" "\uc218\uc694\uc77c" "" "" "" "" "" "" "" "" half ""
+zh-CN "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "\u516c\u5143" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "9\u6708" "\u5468\u4e09" "\u4e09" "\u5468\u4e09" "\u661f\u671f\u4e09" "\u661f\u671f\u4e09" "\u661f\u671f\u4e09" "\u661f\u671f\u4e09" "\u661f\u671f\u4e09" "" "" "" "" "" "" "" "" half ""
+ar-SA "A.D." "AD" "AD" "AD" "A.D." "A.D." "A.D." "A.D." "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0633\u0628\u062a\u0645\u0628\u0631" "\u0627\u0644\u0623\u0631\u0628\u0639\u0627\u0621" "\u0631" "\u0631" "\u0631" "\u0631" "\u0627\u0644\u0623\u0631\u0628\u0639\u0627\u0621" "\u0627\u0644\u0623\u0631\u0628\u0639\u0627\u0621" "\u0627\u0644\u0623\u0631\u0628\u0639\u0627\u0621" "" "" "" "" "" "" "" "" half ""
+fr-FR "ap. J.-C." "ap. J.-C." "ap. J.-C." "ap. J.-C." "ap. J.-C." "ap. J.-C." "ap. J.-C." "ap. J.-C." "sept." "sept." "sept." "sept." "sept." "sept." "septembre" "septembre" "mer." "me" "me" "me" "mer." "mer." "mercredi" "mercredi" "" "" "" "" "" "" "" "" half ""

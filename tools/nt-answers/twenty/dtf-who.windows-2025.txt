@@ -1,0 +1,27 @@
+  "" 8000000e trust 0 00000000 3: activation maker statics agile marshal
+activate 80004001 none
+  "" 8000000e trust 0 00000000 3: activation maker statics agile marshal
+static 6 00000000 new
+  "Windows.Globalization.DateTimeFormatting.DateTimeFormatter" 00000000 trust 0 00000000 3: form form2 agile marshal weak
+  languages "en-US" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en-US" "ZZ"
+  template "longdate" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 0 0 0 0 0 0 0
+  "\u200eSaturday\u200e, \u200eMarch\u200e \u200e9\u200e, \u200e2024"
+  after a change "Latn"
+static 7 00000000 new
+  "Windows.Globalization.DateTimeFormatting.DateTimeFormatter" 00000000 trust 0 00000000 3: form form2 agile marshal weak
+  languages "en-US" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en-US" "ZZ"
+  template "longtime" patterns "\u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 0 0 0 0 0
+  "\u200e3\u200e:\u200e04\u200e:\u200e05\u200e \u200ePM"
+  after a change "Latn"
+static 8 00000000 new
+  "Windows.Globalization.DateTimeFormatting.DateTimeFormatter" 00000000 trust 0 00000000 3: form form2 agile marshal weak
+  languages "en-US" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en-US" "ZZ"
+  template "shortdate" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}","\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}" has 0 0 0 0 0 0 0
+  "\u200e3\u200e/\u200e9\u200e/\u200e2024"
+  after a change "Latn"
+static 9 00000000 new
+  "Windows.Globalization.DateTimeFormatting.DateTimeFormatter" 00000000 trust 0 00000000 3: form form2 agile marshal weak
+  languages "en-US" region "ZZ" system "GregorianCalendar" clock "12HourClock" numerals "Latn" resolved "en-US" "ZZ"
+  template "shorttime" patterns "\u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 0 0 0 0 0
+  "\u200e3\u200e:\u200e04\u200e \u200ePM"
+  after a change "Latn"

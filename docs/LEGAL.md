@@ -70,6 +70,8 @@ DLL 的实现由项目自己写，网页用系统的 WebKit 公开接口。
   原文随包放着；静态带了 mingw-w64、GCC 的运行库，同上。导出哪些名字是问真 Windows 有没有问来的（`tools/nt-answers/icunames.c`），不看 Windows 的文件里面。
 - 语言标签里旧号换新号的几张表（补丁 1008 的 `language.c`）从 IANA 的语言子标签登记表（Language Subtag Registry，RFC 5646，公开的事实数据）机械取出，
   只留真 Windows 也照办的那些（`tools/nt-answers/twenty/langs.cpp`）。鸣谢 IANA 和 IETF 的编者。
+- 日历和写日期两个系统类（补丁 1009）的时区名字，运行时从自带的 ICU 问（Unicode-3.0，数据来自 CLDR 和 IANA 时区库）；乌姆古拉历哪个月二十九天、哪个月三十天
+  是沙特官方颁布的公开事实，拿自己写的考题在真 Windows 上一天一天问来核对（`tools/nt-answers/twenty/cal.cpp`）。
 - 仓库里的小视频是自己用 ffmpeg 的测试图编的。国际电联的一致性测试流只在开发的机器上下载、测完就删，不进仓库、不分发。
 - 同一个文件夹里的 AAC 解码器（`msauddecmft.dll`，64 位、32 位各一份）也一样：里面没有解码算法，帧头和配置串照公开的 ISO/IEC 14496-3、13818-7 拆，
   声音交给 macOS 自带的 AudioToolbox（公开接口）解。接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/aac.cpp`）。小声音是自己算出来的正弦波、扫频这些，拿 ffmpeg 和 macOS 的 afconvert 编的。

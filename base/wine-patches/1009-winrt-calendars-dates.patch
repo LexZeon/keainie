@@ -1,0 +1,4889 @@
+From: Keainie contributors
+Subject: [PATCH] WinRT：日历和写日期两类，顺带改对系统库里历法的名字
+
+Windows.Globalization.Calendar：十五种历法（公历、儒略、希伯来、回历两种、波斯、日本、韩国、台湾、泰国、中日韩越的农历、乌姆古拉），
+加减年月日、每一项的头尾和个数、写成字（twenty/cal.cpp）。时区的名字和偏移从系统自带的 icu.dll 和注册表来。
+Windows.Globalization.DateTimeFormatting.DateTimeFormatter：模板、花样、照语言写日期和时间（twenty/dtf.cpp）。花样从系统的几串日期格式里挑、换。
+kernelbase 的 GetCalendarInfoEx：沙特历、波斯历、希伯来历的月名，日韩泰的年号，以前不对（twenty/calnames.c）；日本、韩国历的日期格式写上年号；
+LOCALE_SRELATIVELONGDATE 的月份写全名。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -1324,6 +1324,46 @@
+     WORD count = *nls_string( pos );
+ 
+     return locale_return_string( idx < count ? array[idx] : 0, type, buffer, len );
++}
++
++
++/* Adds what locale.nls leaves out of some formats: the rest of the name of the month where the day of the week has all
++ * of its own, and the era where the years begin again with each. */
++static void complete_date_format( DWORD pos, CALID id, WCHAR buffer[256] )
++{
++    const WCHAR *format = nls_string( pos ) + 1;
++    BOOL quoted = FALSE, relative = !id, era = (id == CAL_JAPAN || id == CAL_KOREA) && !wcschr( format, 'g' );
++    unsigned int i, count, length = 0;
++
++    for (i = 0; format[i] && length < 240; i += count)
++    {
++        for (count = 1; format[i + count] == format[i];) count++;
++        if (format[i] == '\'' && (count & 1)) quoted = !quoted;
++        if (!quoted && format[i] == 'y' && era)
++        {
++            memcpy( buffer + length, L"gg ", 3 * sizeof(WCHAR) );
++            length += id == CAL_JAPAN ? 2 : 3;
++            if (id == CAL_JAPAN)
++            {
++                buffer[length++] = 'y';
++                continue;
++            }
++        }
++        memcpy( buffer + length, format + i, count * sizeof(WCHAR) );
++        length += count;
++        if (!quoted && relative && format[i] == 'M' && count == 3 && wcsstr( format, L"dddd" )) buffer[length++] = 'M';
++    }
++    buffer[length] = 0;
++}
++
++
++/* A format for dates in some calendar. */
++static int calendar_return_format( DWORD pos, CALID id, CALTYPE type, WCHAR *buffer, int len )
++{
++    WCHAR format[256];
++
++    complete_date_format( pos, id, format );
++    return locale_return_data( format, wcslen( format ) + 1, type, buffer, len );
+ }
+ 
+ 
+@@ -1909,7 +1949,7 @@
+         return locale_return_string( locale->ssortlocale, type, buffer, len );
+ 
+     case LOCALE_SRELATIVELONGDATE:
+-        return locale_return_string( locale->srelativelongdate, type, buffer, len );
++        return calendar_return_format( locale->srelativelongdate, 0, type, buffer, len );
+ 
+     case LOCALE_ICONSTRUCTEDLOCALE:
+         return locale_return_number( is_made_locale( locale ), type, buffer, len );
+@@ -2000,6 +2040,94 @@
+     }
+     SetLastError( ERROR_INVALID_FLAGS );
+     return 0;
++}
++
++/* The names of some calendars that locale.nls has wrong, or not at all. NULL: it has them right. */
++static const WCHAR *fixed_calendar_name( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE type )
++{
++    static const WCHAR hijri_months[][16] =
++    {
++        L"\x0645\x062d\x0631\x0645", L"\x0635\x0641\x0631", L"\x0631\x0628\x064a\x0639\x00a0\x0627\x0644\x0623\x0648\x0644",
++        L"\x0631\x0628\x064a\x0639\x00a0\x0627\x0644\x062b\x0627\x0646\x064a", L"\x062c\x0645\x0627\x062f\x0649\x00a0\x0627\x0644\x0623\x0648\x0644\x0649", L"\x062c\x0645\x0627\x062f\x0649\x00a0\x0627\x0644\x062b\x0627\x0646\x064a\x0629",
++        L"\x0631\x062c\x0628", L"\x0634\x0639\x0628\x0627\x0646", L"\x0631\x0645\x0636\x0627\x0646",
++        L"\x0634\x0648\x0627\x0644", L"\x0630\x0648\x00a0\x0627\x0644\x0642\x0639\x062f\x0629", L"\x0630\x0648\x00a0\x0627\x0644\x062d\x062c\x0629"
++    };
++    static const WCHAR persian_months[][16] =
++    {
++        L"\x0641\x0631\x0648\x0631\x062f\x06cc\x0646", L"\x0627\x0631\x062f\x06cc\x0628\x0647\x0634\x062a", L"\x062e\x0631\x062f\x0627\x062f", L"\x062a\x06cc\x0631",
++        L"\x0645\x0631\x062f\x0627\x062f", L"\x0634\x0647\x0631\x06cc\x0648\x0631", L"\x0645\x0647\x0631", L"\x0622\x0628\x0627\x0646",
++        L"\x0622\x0630\x0631", L"\x062f\x06cc", L"\x0628\x0647\x0645\x0646", L"\x0627\x0633\x0641\x0646\x062f"
++    };
++    static const WCHAR hebrew_months[][16] =
++    {
++        L"\x05ea\x05e9\x05e8\x05d9", L"\x05d7\x05e9\x05d5\x05df", L"\x05db\x05e1\x05dc\x05d5", L"\x05d8\x05d1\x05ea",
++        L"\x05e9\x05d1\x05d8", L"\x05d0\x05d3\x05e8", L"\x05d0\x05d3\x05e8 \x05d1", L"\x05e0\x05d9\x05e1\x05df",
++        L"\x05d0\x05d9\x05d9\x05e8", L"\x05e1\x05d9\x05d5\x05df", L"\x05ea\x05de\x05d5\x05d6", L"\x05d0\x05d1",
++        L"\x05d0\x05dc\x05d5\x05dc"
++    };
++    static const WCHAR hebrew_days[][2] =
++    {
++        L"\x05d1", L"\x05d2", L"\x05d3", L"\x05d4", L"\x05d5", L"\x05e9", L"\x05d0"
++    };
++    static const WCHAR month_numbers[][3] =
++    {
++        L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"11", L"12"
++    };
++    static const struct { USHORT language; WCHAR era[9], abbreviated[6]; } gregorian_eras[] =
++    {
++        { LANG_ARABIC, L"A.D.", L"AD" },
++        { LANG_ENGLISH, L"A.D.", L"AD" },
++        { LANG_KOREAN, L"\xc11c\xae30", L"\xc11c\xae30" },
++        { LANG_RUSSIAN, L"\x043d\x0430\x0448\x0430 \x044d\x0440\x0430", L"\x043d. \x044d." },
++    };
++    BOOL short_era = LOWORD(type) == CAL_SABBREVERASTRING, era = short_era || LOWORD(type) == CAL_SERASTRING;
++    BOOL short_month = LOWORD(type) >= CAL_SABBREVMONTHNAME1 && LOWORD(type) <= CAL_SABBREVMONTHNAME13;
++    unsigned int i, month = ARRAY_SIZE(hebrew_months), day = ARRAY_SIZE(hebrew_days);
++
++    if (short_month) month = LOWORD(type) - CAL_SABBREVMONTHNAME1;
++    else if (LOWORD(type) >= CAL_SMONTHNAME1 && LOWORD(type) <= CAL_SMONTHNAME13) month = LOWORD(type) - CAL_SMONTHNAME1;
++    else if (LOWORD(type) >= CAL_SABBREVDAYNAME1 && LOWORD(type) <= CAL_SABBREVDAYNAME7) day = LOWORD(type) - CAL_SABBREVDAYNAME1;
++    else if (LOWORD(type) >= CAL_SSHORTESTDAYNAME1 && LOWORD(type) <= CAL_SSHORTESTDAYNAME7) day = LOWORD(type) - CAL_SSHORTESTDAYNAME1;
++
++    switch (id)
++    {
++    case CAL_GREGORIAN:
++        for (i = 0; era && i < ARRAY_SIZE(gregorian_eras); i++)
++            if (gregorian_eras[i].language == PRIMARYLANGID( locale->idefaultlanguage ))
++                return short_era ? gregorian_eras[i].abbreviated : gregorian_eras[i].era;
++        return NULL;
++
++    case CAL_JAPAN:
++        if (short_era) return L"\x4ee4";
++        return short_month && month < 12 ? month_numbers[month] : NULL;
++
++    case CAL_KOREA:
++        if (era) return L"\xb2e8\xae30";
++        return short_month && month < 12 ? month_numbers[month] : NULL;
++
++    case CAL_THAI:
++        return short_era ? L"\x0e1e.\x0e28." : NULL;
++
++    case CAL_HIJRI:
++        if (locale->islamic_cal[0]) return NULL;
++        /* fall through */
++    case CAL_UMALQURA:
++        /* its data in locale.nls has the months of the Gregorian calendar */
++        if (era) return short_era ? L"\x0647\x0640" : L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629";
++        return month < ARRAY_SIZE(hijri_months) ? hijri_months[month] : NULL;
++
++    case CAL_PERSIAN:
++        /* and here it has the ones of Afghanistan */
++        if (locale->islamic_cal[1]) return NULL;
++        if (era) return L"\x0647.\x0634";
++        return month < ARRAY_SIZE(persian_months) ? persian_months[month] : NULL;
++
++    case CAL_HEBREW:
++        if (era) return L"C.E.";
++        if (day < ARRAY_SIZE(hebrew_days)) return hebrew_days[day];
++        return month < ARRAY_SIZE(hebrew_months) ? hebrew_months[month] : NULL;
++    }
++    return NULL;
+ }
+ 
+ 
+@@ -2009,6 +2137,7 @@
+ {
+     unsigned int i, val = 0;
+     const struct calendar *cal;
++    const WCHAR *name;
+ 
+     if (type & CAL_RETURN_NUMBER)
+     {
+@@ -2023,6 +2152,8 @@
+         if (i == ids[0]) goto invalid;
+     }
+     if (!(cal = get_calendar_data( locale, id ))) goto invalid;
++    if (!(type & CAL_RETURN_NUMBER) && (name = fixed_calendar_name( locale, id, type )))
++        return locale_return_data( name, wcslen( name ) + 1, type, buffer, len );
+ 
+     switch (LOWORD(type))
+     {
+@@ -2052,12 +2183,14 @@
+         return locale_return_strarray( cal->serastring, val, type, buffer, len );
+ 
+     case CAL_SSHORTDATE:
+-        val = (id == CAL_GREGORIAN) ? locale->sshortdate : cal->sshortdate;
+-        return locale_return_strarray( val, 0, type, buffer, len );
++        if (id == CAL_GREGORIAN) return locale_return_strarray( locale->sshortdate, 0, type, buffer, len );
++        if (!*nls_string( cal->sshortdate )) return locale_return_string( 0, type, buffer, len );
++        return calendar_return_format( *(const DWORD *)(nls_string( cal->sshortdate ) + 1), id, type, buffer, len );
+ 
+     case CAL_SLONGDATE:
+-        val = (id == CAL_GREGORIAN) ? locale->slongdate : cal->slongdate;
+-        return locale_return_strarray( val, 0, type, buffer, len );
++        if (id == CAL_GREGORIAN) return locale_return_strarray( locale->slongdate, 0, type, buffer, len );
++        if (!*nls_string( cal->slongdate )) return locale_return_string( 0, type, buffer, len );
++        return calendar_return_format( *(const DWORD *)(nls_string( cal->slongdate ) + 1), id, type, buffer, len );
+ 
+     case CAL_SDAYNAME1:
+     case CAL_SDAYNAME2:
+@@ -2115,8 +2248,9 @@
+         return locale_return_strarray( val, LOWORD(type) - CAL_SABBREVMONTHNAME1, type, buffer, len );
+ 
+     case CAL_SYEARMONTH:
+-        val = (id == CAL_GREGORIAN) ? locale->syearmonth : cal->syearmonth;
+-        return locale_return_strarray( val, 0, type, buffer, len );
++        if (id == CAL_GREGORIAN) return locale_return_strarray( locale->syearmonth, 0, type, buffer, len );
++        if (!*nls_string( cal->syearmonth )) return locale_return_string( 0, type, buffer, len );
++        return calendar_return_format( *(const DWORD *)(nls_string( cal->syearmonth ) + 1), id, type, buffer, len );
+ 
+     case CAL_ITWODIGITYEARMAX:
+         return cal_return_number( cal->itwodigityearmax, type, buffer, len, value );
+@@ -2147,7 +2281,7 @@
+ 
+     case CAL_SRELATIVELONGDATE:
+         val = (id == CAL_GREGORIAN) ? locale->srelativelongdate : cal->srelativelongdate;
+-        return locale_return_string( val, type, buffer, len );
++        return calendar_return_format( val, 0, type, buffer, len );
+ 
+     case CAL_SENGLISHERANAME:
+     case CAL_SENGLISHABBREVERANAME:
+@@ -4826,7 +4960,7 @@
+ {
+     char buffA[256];
+ 
+-    if (str) memcpy( buffer, nls_string( str ) + 1, (*nls_string( str ) + 1) * sizeof(WCHAR) );
++    if (str) complete_date_format( str, id, buffer );
+     if (exex) return ((DATEFMT_ENUMPROCEXEX)proc)( buffer, id, lparam );
+     if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
+     if (unicode) return proc( buffer );
+--- a/dlls/windows.globalization/Makefile.in
++++ b/dlls/windows.globalization/Makefile.in
+@@ -3,6 +3,9 @@
+ PARENTSRC = ../windows.ui
+ 
+ SOURCES = \
++	calendar.c \
++	calendar_systems.c \
++	datetimeformatting.c \
+ 	classes.idl \
+ 	geographic_region.c \
+ 	language.c \
+--- /dev/null
++++ b/dlls/windows.globalization/calendar.c
+@@ -0,0 +1,2163 @@
++/* WinRT Windows.Globalization.Calendar
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "weakref.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++#define TICKS_PER_SECOND 10000000ll
++#define TICKS_PER_MINUTE (60 * TICKS_PER_SECOND)
++#define TICKS_PER_HOUR (60 * TICKS_PER_MINUTE)
++#define TICKS_PER_DAY (24 * TICKS_PER_HOUR)
++
++/*
++ * 时区。名字是 IANA 的，由系统自带的 icu.dll 认、改成标准的写法、翻成各种语言；什么时候差几小时
++ * 照 Windows 自己注册表里的那份规则：真 Windows 就是这样，1980 年的豪勋爵岛它照后来的规则算。
++ * 只有 Windows 没有的几个（PST8PDT 一类）才问 ICU。ICU 用到了才装。
++ */
++
++typedef void *UCalendar;
++typedef struct UEnumeration UEnumeration;
++
++static struct
++{
++    int (__cdecl *canonical)( const WCHAR *id, INT32 len, WCHAR *result, INT32 capacity, char *is_system, int *status );
++    int (__cdecl *windows_id)( const WCHAR *id, INT32 len, WCHAR *result, INT32 capacity, int *status );
++    int (__cdecl *from_windows_id)( const WCHAR *id, INT32 len, const char *region, WCHAR *result, INT32 capacity, int *status );
++    UCalendar *(__cdecl *open)( const WCHAR *zone, INT32 len, const char *locale, int type, int *status );
++    void (__cdecl *close)( UCalendar *calendar );
++    void (__cdecl *set_millis)( UCalendar *calendar, double millis, int *status );
++    INT32 (__cdecl *get)( const UCalendar *calendar, int field, int *status );
++    int (__cdecl *display_name)( const UCalendar *calendar, int type, const char *locale, WCHAR *result, INT32 capacity, int *status );
++    UEnumeration *(__cdecl *zones)( int type, const char *region, const INT32 *offset, int *status );
++    const WCHAR *(__cdecl *next)( UEnumeration *list, INT32 *length, int *status );
++    void (__cdecl *close_list)( UEnumeration *list );
++} icu;
++
++enum { ICU_GREGORIAN = 1, ICU_ZONE_OFFSET = 15, ICU_DST_OFFSET = 16, ICU_ANY_ZONE = 0 };
++
++static BOOL WINAPI load_icu( INIT_ONCE *once, void *param, void **context )
++{
++    HMODULE module = LoadLibraryExW( L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
++
++    if (!module) return TRUE;
++#define LOAD( field, name ) icu.field = (void *)GetProcAddress( module, name )
++    LOAD( canonical, "ucal_getCanonicalTimeZoneID" );
++    LOAD( windows_id, "ucal_getWindowsTimeZoneID" );
++    LOAD( from_windows_id, "ucal_getTimeZoneIDForWindowsID" );
++    LOAD( close, "ucal_close" );
++    LOAD( set_millis, "ucal_setMillis" );
++    LOAD( get, "ucal_get" );
++    LOAD( display_name, "ucal_getTimeZoneDisplayName" );
++    LOAD( zones, "ucal_openTimeZoneIDEnumeration" );
++    LOAD( next, "uenum_unext" );
++    LOAD( close_list, "uenum_close" );
++    if (icu.canonical && icu.windows_id && icu.from_windows_id && icu.close && icu.set_millis && icu.get
++            && icu.display_name && icu.zones && icu.next && icu.close_list) LOAD( open, "ucal_open" );
++#undef LOAD
++    if (!icu.open) WARN( "This icu.dll lacks something.\n" );
++    return TRUE;
++}
++
++static BOOL have_icu(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce( &once, load_icu, NULL, NULL );
++    return icu.open != NULL;
++}
++
++/* When the clocks change in one year. The two moments are in universal time; both 0: they never do. */
++struct zone_year
++{
++    int year;
++    INT64 summer, winter, summer_offset, winter_offset;
++};
++
++/* Every zone that was ever asked for stays: there are few, and the calendars only point to them. */
++struct zone
++{
++    struct list entry;
++    WCHAR id[64];
++    WCHAR key[128];
++    UCalendar *calendar;
++    struct zone_year years[4];
++};
++
++static struct list zones = LIST_INIT( zones );
++static CRITICAL_SECTION zones_cs = { NULL, -1, 0, 0, 0, 0 };
++
++static BOOL same_zone_name( const WCHAR *left, const WCHAR *right )
++{
++    return CompareStringOrdinal( left, -1, right, -1, TRUE ) == CSTR_EQUAL;
++}
++
++/* The name that CLDR has for a zone: Asia/Calcutta for Asia/Kolkata. ICU wants capitals where they belong. */
++static BOOL standard_zone_name( const WCHAR *asked, WCHAR id[64] )
++{
++    const WCHAR *name;
++    UEnumeration *list;
++    int status = 0, length;
++    char known = FALSE;
++    BOOL found = FALSE;
++
++    if (!*asked || !have_icu()) return FALSE;
++    length = icu.canonical( asked, -1, id, 64, &known, &status );
++    if (status <= 0 && known && length < 64) return TRUE;
++
++    status = 0;
++    if (!(list = icu.zones( ICU_ANY_ZONE, NULL, NULL, &status ))) return FALSE;
++    while (!found && (name = icu.next( list, NULL, &status )) && status <= 0)
++    {
++        if (!same_zone_name( name, asked )) continue;
++        length = icu.canonical( name, -1, id, 64, &known, &status );
++        found = status <= 0 && known && length < 64;
++        break;
++    }
++    icu.close_list( list );
++    return found;
++}
++
++static struct zone *new_zone( const WCHAR *id, const WCHAR *key )
++{
++    struct zone *zone;
++    int status = 0;
++
++    if (!(zone = calloc( 1, sizeof(*zone) ))) return NULL;
++    if (id) wcscpy( zone->id, id );
++    if (key) lstrcpynW( zone->key, key, ARRAY_SIZE(zone->key) );
++    else if (icu.windows_id( id, -1, zone->key, ARRAY_SIZE(zone->key), &status ) <= 0 || status > 0)
++    {
++        zone->key[0] = 0;
++        status = 0;
++        if (!(zone->calendar = icu.open( id, -1, "en_US", ICU_GREGORIAN, &status )) || status > 0)
++        {
++            if (zone->calendar) icu.close( zone->calendar );
++            free( zone );
++            return NULL;
++        }
++    }
++    list_add_tail( &zones, &zone->entry );
++    return zone;
++}
++
++/* NULL: there is no such zone. */
++static struct zone *find_zone( const WCHAR *asked )
++{
++    struct zone *zone;
++    WCHAR id[64];
++
++    EnterCriticalSection( &zones_cs );
++    LIST_FOR_EACH_ENTRY( zone, &zones, struct zone, entry )
++        if (same_zone_name( zone->id, asked ) && zone->id[0]) goto done;
++    zone = NULL;
++    if (!standard_zone_name( asked, id )) goto done;
++    LIST_FOR_EACH_ENTRY( zone, &zones, struct zone, entry ) if (!wcscmp( zone->id, id )) goto done;
++    zone = new_zone( id, NULL );
++done:
++    LeaveCriticalSection( &zones_cs );
++    return zone;
++}
++
++/* The one that the user is in. What it is called is only looked up when somebody asks. */
++static struct zone *current_zone(void)
++{
++    DYNAMIC_TIME_ZONE_INFORMATION info;
++    struct zone *zone;
++
++    if (GetDynamicTimeZoneInformation( &info ) == TIME_ZONE_ID_INVALID || !info.TimeZoneKeyName[0])
++        wcscpy( info.TimeZoneKeyName, L"UTC" );
++    EnterCriticalSection( &zones_cs );
++    LIST_FOR_EACH_ENTRY( zone, &zones, struct zone, entry )
++        if (!zone->id[0] && !wcscmp( zone->key, info.TimeZoneKeyName )) goto done;
++    zone = new_zone( NULL, info.TimeZoneKeyName );
++done:
++    LeaveCriticalSection( &zones_cs );
++    return zone;
++}
++
++static void zone_name( struct zone *zone, WCHAR name[64] )
++{
++    WCHAR found[64], region[16] = {0};
++    char code[16];
++    int status = 0;
++
++    wcscpy( name, zone->id );
++    if (name[0]) return;
++    if (!wcscmp( zone->key, L"UTC" ) || !have_icu())
++    {
++        wcscpy( name, L"Etc/UTC" );
++        return;
++    }
++    if (!GetUserDefaultGeoName( region, ARRAY_SIZE(region) )) wcscpy( region, L"001" );
++    WideCharToMultiByte( CP_ACP, 0, region, -1, code, sizeof(code), NULL, NULL );
++    if (icu.from_windows_id( zone->key, -1, code, found, ARRAY_SIZE(found), &status ) <= 0 || status > 0
++            || !standard_zone_name( found, name )) wcscpy( name, L"Etc/UTC" );
++}
++
++/* The moment that a rule like "the second Sunday of March, 2:00" names, by the clock on the wall. */
++static INT64 rule_time( int year, const SYSTEMTIME *rule )
++{
++    SYSTEMTIME first = {year, rule->wMonth, 0, 1};
++    INT64 time;
++    int day;
++
++    if (rule->wYear)
++    {
++        first = *rule;
++        SystemTimeToFileTime( &first, (FILETIME *)&time );
++        return time;
++    }
++    SystemTimeToFileTime( &first, (FILETIME *)&time );
++    day = (rule->wDayOfWeek + 7 - (time / TICKS_PER_DAY + 1) % 7) % 7 + 7 * (rule->wDay - 1);
++    while (day >= (rule->wMonth == 2 ? year % 4 || (!(year % 100) && year % 400) ? 28 : 29
++            : rule->wMonth == 4 || rule->wMonth == 6 || rule->wMonth == 9 || rule->wMonth == 11 ? 30 : 31)) day -= 7;
++    return time + day * TICKS_PER_DAY + rule->wHour * TICKS_PER_HOUR + rule->wMinute * TICKS_PER_MINUTE
++            + rule->wSecond * TICKS_PER_SECOND + rule->wMilliseconds * 10000;
++}
++
++static void load_zone_year( const struct zone *zone, struct zone_year *rules, int year )
++{
++    DYNAMIC_TIME_ZONE_INFORMATION dynamic = {0};
++    TIME_ZONE_INFORMATION info = {0};
++    /* 文件时间从 1601 年起，更早的年份照它后头四百年的同一年算：历法四百年一轮。 */
++    int shifted = year;
++
++    wcscpy( dynamic.TimeZoneKeyName, zone->key );
++    while (shifted < 1601) shifted += 400;
++    memset( rules, 0, sizeof(*rules) );
++    if (!GetTimeZoneInformationForYear( shifted, &dynamic, &info )) WARN( "No rules for %s.\n", debugstr_w(zone->key) );
++    rules->winter_offset = -(INT64)(info.Bias + info.StandardBias) * TICKS_PER_MINUTE;
++    rules->summer_offset = -(INT64)(info.Bias + info.DaylightBias) * TICKS_PER_MINUTE;
++    if (info.StandardDate.wMonth && info.DaylightDate.wMonth)
++    {
++        INT64 back = (INT64)(shifted - year) / 400 * 146097 * TICKS_PER_DAY;
++
++        rules->summer = rule_time( shifted, &info.DaylightDate ) - rules->winter_offset - back;
++        rules->winter = rule_time( shifted, &info.StandardDate ) - rules->summer_offset - back;
++    }
++    else rules->summer_offset = rules->winter_offset;
++    rules->year = year;
++}
++
++/* What to add to universal time to get what the clock shows. */
++static INT64 zone_offset( struct zone *zone, INT64 time, BOOL *summer )
++{
++    struct zone_year *rules;
++    int year, unused;
++    BOOL now = FALSE;
++    INT64 offset;
++
++    EnterCriticalSection( &zones_cs );
++    if (zone->calendar)
++    {
++        int status = 0;
++
++        icu.set_millis( zone->calendar, (double)(time / 10000) - 11644473600000.0, &status );
++        offset = icu.get( zone->calendar, ICU_DST_OFFSET, &status );
++        now = !!offset;
++        offset = (offset + icu.get( zone->calendar, ICU_ZONE_OFFSET, &status )) * 10000;
++    }
++    else
++    {
++        /* 哪一年照当地的冬令时算；差多少每年都一样的时区占大多数，用上回那年的就够准。 */
++        INT64 local = time + zone->years[0].winter_offset, first = calendar_systems[SYSTEM_GREGORIAN].first_day * TICKS_PER_DAY,
++                last = (calendar_systems[SYSTEM_GREGORIAN].last_day + 1) * TICKS_PER_DAY - 1;
++
++        local = max( min( local, last ), first );
++        calendar_find_day( SYSTEM_GREGORIAN, (local - first) / TICKS_PER_DAY + calendar_systems[SYSTEM_GREGORIAN].first_day,
++                &year, &unused, &unused );
++        rules = &zone->years[year % ARRAY_SIZE(zone->years)];
++        if (rules->year != year) load_zone_year( zone, rules, year );
++        if (rules->summer < rules->winter) now = time >= rules->summer && time < rules->winter;
++        else if (rules->summer > rules->winter) now = time >= rules->summer || time < rules->winter;
++        offset = now ? rules->summer_offset : rules->winter_offset;
++    }
++    LeaveCriticalSection( &zones_cs );
++    if (summer) *summer = now;
++    return offset;
++}
++
++/*
++ * When the clock on the wall shows this. Twice, when the clocks go back: the one with the offset
++ * that is asked for, or else the first one. Never, when they go forward: as much later as they
++ * jump over, and S_FALSE.
++ */
++static HRESULT zone_time( struct zone *zone, INT64 local, INT64 like, INT64 *time )
++{
++    INT64 before = zone_offset( zone, local - TICKS_PER_DAY, NULL ), after = zone_offset( zone, local + TICKS_PER_DAY, NULL );
++
++    if (before != after && like == after && zone_offset( zone, local - after, NULL ) == after)
++    {
++        *time = local - after;
++        return S_OK;
++    }
++    *time = local - before;
++    if (before == after || zone_offset( zone, *time, NULL ) == before) return S_OK;
++    if (zone_offset( zone, local - after, NULL ) != after) return S_FALSE;
++    *time = local - after;
++    return S_OK;
++}
++
++/*
++ * 一天里有几个钟头、一个钟头里有几分钟，拿头和尾照「它前一刻的钟」算回世界时再相减。所以刚往前
++ * 拨过的那个钟头有零分钟：听着怪，真 Windows 就是这样。
++ */
++static INT64 zone_edge( struct zone *zone, INT64 local )
++{
++    INT64 time;
++
++    zone_time( zone, local, 0, &time );
++    return local - zone_offset( zone, time - 1, NULL );
++}
++
++/*
++ * The calendar.
++ */
++
++/* Everything that is copied from one calendar to another, but for the languages. */
++struct state
++{
++    int system;
++    BOOL long_clock;
++    BOOL hebrew_numerals;
++    struct zone *zone;
++    INT64 time;
++    INT32 rest;         /* what is left of the nanoseconds, below 100 */
++    /* What follows from the time. */
++    INT64 offset;
++    BOOL summer;
++    int year;           /* counted through the eras */
++    int month;          /* from 0 */
++    int day;            /* from 1 */
++    INT64 day_start;    /* by the clock on the wall */
++    INT64 in_day;
++};
++
++struct calendar
++{
++    ICalendar ICalendar_iface;
++    ITimeZoneOnCalendar ITimeZoneOnCalendar_iface;
++    struct weak_reference_source weak_reference_source;
++    IUnknown *marshaler;
++    struct languages languages;     /* the numerals are the ones of the first */
++    struct languages named;         /* whose words are used; has no names of its own */
++    struct state state;
++};
++
++static inline struct calendar *impl_from_ICalendar( ICalendar *iface )
++{
++    return CONTAINING_RECORD( iface, struct calendar, ICalendar_iface );
++}
++
++static INT64 first_time( int system ) { return calendar_systems[system].first_day * TICKS_PER_DAY; }
++static INT64 last_time( int system ) { return (calendar_systems[system].last_day + 1) * TICKS_PER_DAY - 1; }
++
++/* Put a calendar at a time. One that it does not reach changes nothing. */
++static HRESULT move_to( struct state *state, INT64 time, INT32 rest )
++{
++    BOOL summer;
++    INT64 offset, local;
++    int day;
++
++    /* 离得太远的先挡掉，加减才不会溢出。 */
++    if (time < first_time( SYSTEM_GREGORIAN ) - 2 * TICKS_PER_DAY || time > last_time( SYSTEM_GREGORIAN ) + 2 * TICKS_PER_DAY)
++        return E_INVALIDARG;
++    offset = zone_offset( state->zone, time, &summer );
++    local = time + offset;
++    if (local < first_time( state->system ) || local > last_time( state->system )) return E_INVALIDARG;
++    day = (local - first_time( SYSTEM_GREGORIAN )) / TICKS_PER_DAY + calendar_systems[SYSTEM_GREGORIAN].first_day;
++    state->time = time;
++    state->rest = rest;
++    state->offset = offset;
++    state->summer = summer;
++    state->day_start = day * TICKS_PER_DAY;
++    state->in_day = local - state->day_start;
++    calendar_find_day( state->system, day, &state->year, &state->month, &state->day );
++    return S_OK;
++}
++
++/* Put it at what the clock on the wall shows then. An hour that is not there: later, or not at all. */
++static HRESULT move_to_local( struct state *state, INT64 local, BOOL exact )
++{
++    INT64 time;
++    HRESULT hr;
++
++    if (local < first_time( state->system ) || local > last_time( state->system )) return E_INVALIDARG;
++    if ((hr = zone_time( state->zone, local, state->offset, &time )) == S_FALSE && exact) return E_INVALIDARG;
++    return move_to( state, time, state->rest );
++}
++
++static HRESULT move_by( struct state *state, INT64 count, INT64 unit )
++{
++    if (count > (last_time( 0 ) - first_time( 0 )) / unit || count < (first_time( 0 ) - last_time( 0 )) / unit) return E_INVALIDARG;
++    return move_to( state, state->time + count * unit, state->rest );
++}
++
++static HRESULT move_days( struct state *state, INT64 count )
++{
++    if (count > 4000000 || count < -4000000) return E_INVALIDARG;
++    return count ? move_to_local( state, state->day_start + state->in_day + count * TICKS_PER_DAY, FALSE ) : S_OK;
++}
++
++/* The same time of the day in another month, or on the last day that it has. */
++static HRESULT move_to_day( struct state *state, int year, int month, int day )
++{
++    struct calendar_month info;
++
++    calendar_month( state->system, year, month, &info );
++    day = max( min( day, info.last_day ), info.first_day );
++    return move_to_local( state, (info.start + day - 1) * TICKS_PER_DAY + state->in_day, FALSE );
++}
++
++
++static HRESULT move_to_year( struct state *state, int year )
++{
++    struct calendar_month info;
++    int first, count, day = state->day, wanted, last, i;
++
++    calendar_month( state->system, state->year, state->month, &info );
++    wanted = info.number;
++    /* 先照整年找到那个月，日子放不下就截；这一年没有第十三个月就给末一个。 */
++    for (i = last = calendar_whole_year( state->system, year ) - 1; i >= 0; --i)
++    {
++        calendar_month( state->system, year, i, &info );
++        if (info.number == wanted) break;
++    }
++    if (i < 0) calendar_month( state->system, year, i = last, &info );
++    day = min( day, info.length );
++    calendar_months( state->system, year, &first, &count );
++    return move_to_day( state, year, max( min( i, first + count - 1 ), first ), day );
++}
++
++static HRESULT move_to_era( struct state *state, int era )
++{
++    int was, year, first, last;
++
++    calendar_eras( state->system, &first, &last );
++    if (era < first || era > last) return E_INVALIDARG;
++    calendar_split_year( state->system, state->year, &was, &year );
++    if (was == era) return S_OK;
++    calendar_years_in_era( state->system, era, &first, &last );
++    return move_to_year( state, calendar_join_year( state->system, era, max( min( year, last ), first ) ) );
++}
++
++static HRESULT move_months( struct state *state, INT32 count )
++{
++    int year = state->year, at, first, months, first_year, last_year;
++
++    if (!count) return S_OK;
++    if (count > 200000 || count < -200000) return E_INVALIDARG;
++    calendar_years( state->system, &first_year, &last_year );
++    calendar_months( state->system, year, &first, &months );
++    for (at = state->month - first + count; at < 0; at += months)
++    {
++        if (--year < first_year) return E_INVALIDARG;
++        calendar_months( state->system, year, &first, &months );
++    }
++    while (at >= months)
++    {
++        at -= months;
++        if (++year > last_year) return E_INVALIDARG;
++        calendar_months( state->system, year, &first, &months );
++    }
++    return move_to_day( state, year, first + at, state->day );
++}
++
++/*
++ * Words.
++ */
++
++/* Hebrew letters stand for numbers. A mark before the last one says that they do, or one after a single one. */
++static WCHAR *hebrew_number( WCHAR *out, UINT value )
++{
++    static const WCHAR ones[] = L"\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\u05d8";
++    static const WCHAR tens[] = L"\u05d9\u05db\u05dc\u05de\u05e0\u05e1\u05e2\u05e4\u05e6";
++    WCHAR *start;
++
++    if (value >= 1000)
++    {
++        out = hebrew_number( out, value / 1000 );
++        value %= 1000;
++    }
++    start = out;
++    for (; value >= 400; value -= 400) *out++ = 0x5ea;
++    if (value >= 100) *out++ = 0x5e6 + value / 100;
++    value %= 100;
++    /* 十五、十六写成九加六、九加七。 */
++    if (value == 15 || value == 16)
++    {
++        *out++ = 0x5d8;
++        *out++ = value == 15 ? 0x5d5 : 0x5d6;
++    }
++    else
++    {
++        if (value >= 10) *out++ = tens[value / 10 - 1];
++        if (value % 10) *out++ = ones[value % 10 - 1];
++    }
++    if (out - start == 1) *out++ = 0x5f3;
++    else if (out != start)
++    {
++        *out = out[-1];
++        out[-1] = 0x5f4;
++        ++out;
++    }
++    return out;
++}
++
++/* A number with at least so many digits. */
++static HRESULT number_text( const struct calendar *impl, UINT value, UINT digits, HSTRING *result )
++{
++    WCHAR letters[64], *buffer, *out;
++    UINT count, rest;
++    HRESULT hr;
++
++    *result = NULL;
++    if (impl->state.hebrew_numerals)
++        return WindowsCreateString( letters, hebrew_number( letters, value ) - letters, result );
++
++    for (count = 1, rest = value; rest >= 10; rest /= 10) ++count;
++    count = max( digits, count );
++    if (count > 0x10000000 || !(buffer = malloc( count * 2 * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    out = buffer + count * 2;
++    for (rest = count; rest--; value /= 10)
++    {
++        UINT ch = numeral_digit( impl->languages.system, value % 10 );
++
++        if (ch >= 0x10000)
++        {
++            *--out = 0xdc00 + ((ch - 0x10000) & 0x3ff);
++            ch = 0xd800 + ((ch - 0x10000) >> 10);
++        }
++        *--out = ch;
++    }
++    hr = WindowsCreateString( out, buffer + count * 2 - out, result );
++    free( buffer );
++    return hr;
++}
++
++static HRESULT padded_text( const struct calendar *impl, UINT value, INT32 digits, HSTRING *result )
++{
++    return digits > 0 ? number_text( impl, value, digits, result ) : E_INVALIDARG;
++}
++
++/* The ways to write one thing, from the longest one. */
++enum { TEXT_FULL, TEXT_ABBREVIATED, TEXT_SHORTEST, TEXT_FORMS };
++
++struct texts
++{
++    WCHAR forms[TEXT_FORMS][80];
++};
++
++/* 要几个字就给长短最接近的那种，一样近给短的；放得下全名就给全名；要 0 个字是「照常的缩写」。 */
++static HRESULT pick_text( const struct texts *texts, INT32 ideal, HSTRING *result )
++{
++    int i, best = TEXT_SHORTEST, distance = INT_MAX;
++
++    *result = NULL;
++    if (ideal < 0) return E_INVALIDARG;
++    if (!ideal) best = TEXT_ABBREVIATED;
++    else if (ideal >= wcslen( texts->forms[TEXT_FULL] )) best = TEXT_FULL;
++    else for (i = TEXT_SHORTEST; i >= TEXT_FULL; --i)
++    {
++        int length = wcslen( texts->forms[i] ), away = length > ideal ? length - ideal : ideal - length;
++
++        if (away > distance || (away == distance && length >= wcslen( texts->forms[best] ))) continue;
++        best = i;
++        distance = away;
++    }
++    return WindowsCreateString( texts->forms[best], wcslen( texts->forms[best] ), result );
++}
++
++static HRESULT full_text( const struct texts *texts, HSTRING *result )
++{
++    return WindowsCreateString( texts->forms[TEXT_FULL], wcslen( texts->forms[TEXT_FULL] ), result );
++}
++
++static void locale_text( const struct calendar *impl, struct texts *texts, int form, LCTYPE type )
++{
++    if (!GetLocaleInfoEx( impl->named.locale, type, texts->forms[form], ARRAY_SIZE(texts->forms[form]) )) texts->forms[form][0] = 0;
++}
++
++static BOOL calendar_text( const struct calendar *impl, struct texts *texts, int form, CALTYPE type )
++{
++    if (GetCalendarInfoEx( impl->named.locale, calendar_systems[impl->state.system].id, NULL, type,
++            texts->forms[form], ARRAY_SIZE(texts->forms[form]), NULL )) return TRUE;
++    texts->forms[form][0] = 0;
++    return FALSE;
++}
++
++static void era_texts( const struct calendar *impl, struct texts *texts )
++{
++    static const WCHAR japanese[][3] = {L"\u660e\u6cbb", L"\u5927\u6b63", L"\u662d\u548c", L"\u5e73\u6210", L"\u4ee4\u548c"};
++    int era, year;
++
++    memset( texts, 0, sizeof(*texts) );
++    calendar_split_year( impl->state.system, impl->state.year, &era, &year );
++    switch (impl->state.system)
++    {
++    case SYSTEM_JAPANESE:
++        wcscpy( texts->forms[TEXT_FULL], japanese[era - 1] );
++        wcscpy( texts->forms[TEXT_ABBREVIATED], japanese[era - 1] );
++        texts->forms[TEXT_SHORTEST][0] = japanese[era - 1][0];
++        return;
++    case SYSTEM_JULIAN:
++    case SYSTEM_TAIWAN:
++    case SYSTEM_CHINESE_LUNAR:
++        return;
++    }
++    calendar_text( impl, texts, TEXT_FULL, CAL_SERASTRING );
++    if (!calendar_text( impl, texts, TEXT_SHORTEST, CAL_SABBREVERASTRING ) || !texts->forms[TEXT_SHORTEST][0])
++        wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_FULL] );
++    wcscpy( texts->forms[TEXT_ABBREVIATED], texts->forms[TEXT_FULL] );
++}
++
++static void hebrew_month( BOOL leap, int month, WCHAR *name )
++{
++    static const WCHAR names[][8] =
++    {
++        L"\u05ea\u05e9\u05e8\u05d9", L"\u05d7\u05e9\u05d5\u05df", L"\u05db\u05e1\u05dc\u05d5", L"\u05d8\u05d1\u05ea",
++        L"\u05e9\u05d1\u05d8", L"\u05d0\u05d3\u05e8", L"\u05e0\u05d9\u05e1\u05df", L"\u05d0\u05d9\u05d9\u05e8",
++        L"\u05e1\u05d9\u05d5\u05df", L"\u05ea\u05de\u05d5\u05d6", L"\u05d0\u05d1", L"\u05d0\u05dc\u05d5\u05dc",
++        L"\u05d0\u05d3\u05e8 \u05d0", L"\u05d0\u05d3\u05e8 \u05d1",
++    };
++
++    /* 闰年有两个亚达月。 */
++    if (leap && (month == 5 || month == 6)) wcscpy( name, names[month + 7] );
++    else wcscpy( name, names[leap && month > 6 ? month - 1 : month] );
++}
++
++/* In some languages a month is called something else when a day goes with it. */
++static HRESULT month_texts( const struct calendar *impl, struct texts *texts, BOOL alone )
++{
++    struct calendar_month info;
++    int number;
++
++    memset( texts, 0, sizeof(*texts) );
++    calendar_month( impl->state.system, impl->state.year, impl->state.month, &info );
++    number = info.number - 1;
++    switch (impl->state.system)
++    {
++    case SYSTEM_CHINESE_LUNAR:
++        if (alone) return E_INVALIDARG;
++        for (int i = 0; i < TEXT_FORMS; ++i) swprintf( texts->forms[i], ARRAY_SIZE(texts->forms[i]), L"%u\u6708", number + 1 );
++        return S_OK;
++
++    case SYSTEM_HEBREW:
++        /* NLS 里平年只有十二个名字；闰年多出来的那个月排在第六个。 */
++        hebrew_month( calendar_whole_year( impl->state.system, impl->state.year ) == 13, number, texts->forms[TEXT_FULL] );
++        wcscpy( texts->forms[TEXT_ABBREVIATED], texts->forms[TEXT_FULL] );
++        wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_FULL] );
++        return S_OK;
++
++    case SYSTEM_HIJRI:
++    case SYSTEM_UM_AL_QURA:
++    case SYSTEM_PERSIAN:
++        calendar_text( impl, texts, TEXT_FULL, CAL_SMONTHNAME1 + number );
++        calendar_text( impl, texts, TEXT_ABBREVIATED, CAL_SABBREVMONTHNAME1 + number );
++        wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_ABBREVIATED] );
++        return S_OK;
++    }
++    /* 中文里和日子连着写的是「3月9日」，单独说才是「三月」。 */
++    if (!alone && !wcsnicmp( impl->named.locale, L"zh", 2 ) && (!impl->named.locale[2] || impl->named.locale[2] == '-'))
++    {
++        for (int i = 0; i < TEXT_FORMS; ++i) swprintf( texts->forms[i], ARRAY_SIZE(texts->forms[i]), L"%u\u6708", number + 1 );
++        return S_OK;
++    }
++    locale_text( impl, texts, TEXT_FULL, (LOCALE_SMONTHNAME1 + number) | (alone ? 0 : LOCALE_RETURN_GENITIVE_NAMES) );
++    locale_text( impl, texts, TEXT_ABBREVIATED, (LOCALE_SABBREVMONTHNAME1 + number) | (alone ? 0 : LOCALE_RETURN_GENITIVE_NAMES) );
++    wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_ABBREVIATED] );
++    return S_OK;
++}
++
++static HRESULT day_texts( const struct calendar *impl, struct texts *texts )
++{
++    int day = (impl->state.day_start - first_time( SYSTEM_GREGORIAN )) / TICKS_PER_DAY % 7;
++
++    memset( texts, 0, sizeof(*texts) );
++    if (impl->state.system == SYSTEM_CHINESE_LUNAR) return E_INVALIDARG;
++    /* 公元 1 年 1 月 1 日是星期一，NLS 也从星期一数起。 */
++    locale_text( impl, texts, TEXT_FULL, LOCALE_SDAYNAME1 + day );
++    if (impl->state.system == SYSTEM_HEBREW)
++    {
++        calendar_text( impl, texts, TEXT_ABBREVIATED, CAL_SABBREVDAYNAME1 + day );
++        calendar_text( impl, texts, TEXT_SHORTEST, CAL_SSHORTESTDAYNAME1 + day );
++        return S_OK;
++    }
++    locale_text( impl, texts, TEXT_ABBREVIATED, LOCALE_SABBREVDAYNAME1 + day );
++    locale_text( impl, texts, TEXT_SHORTEST, LOCALE_SSHORTESTDAYNAME1 + day );
++    return S_OK;
++}
++
++static void half_texts( const struct calendar *impl, struct texts *texts )
++{
++    BOOL late = impl->state.in_day >= TICKS_PER_DAY / 2;
++    struct texts other;
++
++    memset( texts, 0, sizeof(*texts) );
++    if (impl->state.long_clock) return;
++    locale_text( impl, texts, TEXT_FULL, late ? LOCALE_S2359 : LOCALE_S1159 );
++    locale_text( impl, &other, TEXT_FULL, late ? LOCALE_S1159 : LOCALE_S2359 );
++    /* 不分上下午的语言（德语、法语），真 Windows 下午写一个点。 */
++    if (late && !texts->forms[TEXT_FULL][0] && !other.forms[TEXT_FULL][0]) wcscpy( texts->forms[TEXT_FULL], L"." );
++    wcscpy( texts->forms[TEXT_ABBREVIATED], texts->forms[TEXT_FULL] );
++    /* 头一个字分得出上下午才截：「午前」「午後」不截。 */
++    wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_FULL] );
++    if (texts->forms[TEXT_FULL][0] != other.forms[TEXT_FULL][0] && texts->forms[TEXT_FULL][0])
++        texts->forms[TEXT_SHORTEST][1] = 0;
++}
++
++static void zone_texts( const struct calendar *impl, struct texts *texts )
++{
++    char locale[LOCALE_NAME_MAX_LENGTH];
++    UCalendar *calendar;
++    int status, i, turn;
++    WCHAR id[64];
++
++    memset( texts, 0, sizeof(*texts) );
++    zone_name( impl->state.zone, id );
++    WideCharToMultiByte( CP_ACP, 0, impl->named.locale, -1, locale, sizeof(locale), NULL, NULL );
++    for (i = 0; locale[i]; ++i) if (locale[i] == '-') locale[i] = '_';
++    for (turn = 0; turn < 2 && have_icu(); ++turn)
++    {
++        status = 0;
++        if (!(calendar = icu.open( turn ? L"Etc/GMT" : id, -1, locale, ICU_GREGORIAN, &status ))) break;
++        for (i = 0; i < 2 && status <= 0; ++i)
++        {
++            /* UCAL_STANDARD, UCAL_SHORT_STANDARD, UCAL_DST, UCAL_SHORT_DST */
++            if (icu.display_name( calendar, (impl->state.summer ? 2 : 0) + i, locale, texts->forms[i],
++                    ARRAY_SIZE(texts->forms[i]), &status ) <= 0 || status > 0) texts->forms[i][0] = 0;
++        }
++        icu.close( calendar );
++        /* 伦敦、都柏林的冬天 ICU 只给「GMT+0」，那时它们用的就是格林尼治时间。 */
++        if (impl->state.offset || impl->state.summer || wcscmp( texts->forms[TEXT_ABBREVIATED], L"GMT+0" )) break;
++    }
++    for (i = 0; i < 2; ++i) if (!texts->forms[i][0]) lstrcpynW( texts->forms[i], id, ARRAY_SIZE(texts->forms[i]) );
++    if (!wcscmp( id, L"Etc/UTC" )) wcscpy( texts->forms[TEXT_ABBREVIATED], L"UTC" );
++    wcscpy( texts->forms[TEXT_SHORTEST], texts->forms[TEXT_ABBREVIATED] );
++}
++
++/*
++ * ICalendar.
++ */
++
++static HRESULT calendar_copy( const struct calendar *from, ICalendar **value );
++static struct calendar *unsafe_impl( ICalendar *iface );
++static void name_language( struct calendar *impl );
++static int find_system( const WCHAR *name );
++
++static HRESULT WINAPI calendar_QueryInterface( ICalendar *iface, REFIID iid, void **out )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_ICalendar ))
++        *out = &impl->ICalendar_iface;
++    else if (IsEqualGUID( iid, &IID_ITimeZoneOnCalendar )) *out = &impl->ITimeZoneOnCalendar_iface;
++    else if (IsEqualGUID( iid, &IID_IWeakReferenceSource )) *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal )) return IUnknown_QueryInterface( impl->marshaler, iid, out );
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI calendar_AddRef( ICalendar *iface )
++{
++    return weak_reference_strong_add_ref( &impl_from_ICalendar( iface )->weak_reference_source );
++}
++
++static ULONG WINAPI calendar_Release( ICalendar *iface )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
++
++    if (!ref)
++    {
++        IUnknown_Release( impl->marshaler );
++        languages_free( &impl->languages );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI calendar_GetIids( ICalendar *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI calendar_GetRuntimeClassName( ICalendar *iface, HSTRING *class_name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_Globalization_Calendar,
++            ARRAY_SIZE(RuntimeClass_Windows_Globalization_Calendar) - 1, class_name );
++}
++
++static HRESULT WINAPI calendar_GetTrustLevel( ICalendar *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_Clone( ICalendar *iface, ICalendar **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return calendar_copy( impl_from_ICalendar( iface ), value );
++}
++
++/* The first and the last moment, by the clock on the wall. */
++static HRESULT WINAPI calendar_SetToMin( ICalendar *iface )
++{
++    struct state *state = &impl_from_ICalendar( iface )->state;
++    INT64 local = first_time( state->system );
++
++    TRACE( "iface %p.\n", iface );
++    return move_to( state, local - zone_offset( state->zone, local, NULL ), 0 );
++}
++
++static HRESULT WINAPI calendar_SetToMax( ICalendar *iface )
++{
++    struct state *state = &impl_from_ICalendar( iface )->state;
++    INT64 local = last_time( state->system );
++
++    TRACE( "iface %p.\n", iface );
++    return move_to( state, local - zone_offset( state->zone, local, NULL ), 99 );
++}
++
++static HRESULT WINAPI calendar_get_Languages( ICalendar *iface, IVectorView_HSTRING **value )
++{
++    return languages_view( &impl_from_ICalendar( iface )->languages, value );
++}
++
++static HRESULT WINAPI calendar_get_NumeralSystem( ICalendar *iface, HSTRING *value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    const WCHAR *name = impl->state.hebrew_numerals ? L"Hebr" : numeral_name( impl->languages.system );
++
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI calendar_put_NumeralSystem( ICalendar *iface, HSTRING value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    UINT32 length;
++    const WCHAR *name = WindowsGetStringRawBuffer( value, &length );
++    int system;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    if (length == 4 && !wcsicmp( name, L"Hebr" ))
++    {
++        impl->state.hebrew_numerals = TRUE;
++        return S_OK;
++    }
++    if ((system = find_numerals( name, length )) < 0) return E_INVALIDARG;
++    impl->languages.system = system;
++    impl->state.hebrew_numerals = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_GetCalendarSystem( ICalendar *iface, HSTRING *value )
++{
++    const WCHAR *name = calendar_systems[impl_from_ICalendar( iface )->state.system].name;
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI calendar_ChangeCalendarSystem( ICalendar *iface, HSTRING value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    struct state state = impl->state;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    if ((state.system = find_system( WindowsGetStringRawBuffer( value, NULL ) )) < 0) return E_INVALIDARG;
++    if (FAILED(hr = move_to( &state, state.time, state.rest ))) return hr;
++    impl->state = state;
++    name_language( impl );
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_GetClock( ICalendar *iface, HSTRING *value )
++{
++    return WindowsCreateString( impl_from_ICalendar( iface )->state.long_clock ? L"24HourClock" : L"12HourClock", 11, value );
++}
++
++static BOOL find_clock( HSTRING value, BOOL *long_clock )
++{
++    const WCHAR *name = WindowsGetStringRawBuffer( value, NULL );
++
++    *long_clock = !wcscmp( name, L"24HourClock" );
++    return *long_clock || !wcscmp( name, L"12HourClock" );
++}
++
++static HRESULT WINAPI calendar_ChangeClock( ICalendar *iface, HSTRING value )
++{
++    BOOL long_clock;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    if (!find_clock( value, &long_clock )) return E_INVALIDARG;
++    impl_from_ICalendar( iface )->state.long_clock = long_clock;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_GetDateTime( ICalendar *iface, DateTime *value )
++{
++    value->UniversalTime = impl_from_ICalendar( iface )->state.time;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_SetDateTime( ICalendar *iface, DateTime value )
++{
++    TRACE( "iface %p, value %s.\n", iface, wine_dbgstr_longlong( value.UniversalTime ) );
++    return move_to( &impl_from_ICalendar( iface )->state, value.UniversalTime, 0 );
++}
++
++static HRESULT WINAPI calendar_SetToNow( ICalendar *iface )
++{
++    INT64 time;
++
++    TRACE( "iface %p.\n", iface );
++    GetSystemTimePreciseAsFileTime( (FILETIME *)&time );
++    return move_to( &impl_from_ICalendar( iface )->state, time, 0 );
++}
++
++/* Most of what follows only answers one number. */
++#define GET( name, expression )                                                                    \
++    static HRESULT WINAPI calendar_get_##name( ICalendar *iface, INT32 *value )                    \
++    {                                                                                              \
++        const struct state *state = &impl_from_ICalendar( iface )->state;                          \
++        (void)state;                                                                               \
++        *value = (expression);                                                                     \
++        return S_OK;                                                                               \
++    }
++/* And these change something. */
++#define CHANGE( name, expression )                                                                 \
++    static HRESULT WINAPI calendar_##name( ICalendar *iface, INT32 value )                         \
++    {                                                                                              \
++        struct state *state = &impl_from_ICalendar( iface )->state;                                \
++        TRACE( "iface %p, value %d.\n", iface, value );                                            \
++        return (expression);                                                                       \
++    }
++/* A number as text, and with at least so many digits. */
++#define NUMBER( name, padded, expression )                                                         \
++    static HRESULT WINAPI calendar_##name( ICalendar *iface, HSTRING *value )                      \
++    {                                                                                              \
++        struct state *state = &impl_from_ICalendar( iface )->state;                                \
++        return number_text( impl_from_ICalendar( iface ), (expression), 1, value );                \
++    }                                                                                              \
++    static HRESULT WINAPI calendar_##padded( ICalendar *iface, INT32 digits, HSTRING *value )      \
++    {                                                                                              \
++        struct state *state = &impl_from_ICalendar( iface )->state;                                \
++        return padded_text( impl_from_ICalendar( iface ), (expression), digits, value );           \
++    }
++
++/* Eras and years. */
++
++static int eras( const struct state *state, BOOL last )
++{
++    int first_era, last_era;
++
++    calendar_eras( state->system, &first_era, &last_era );
++    return last ? last_era : first_era;
++}
++
++static int era( const struct state *state )
++{
++    int number, year;
++
++    calendar_split_year( state->system, state->year, &number, &year );
++    return number;
++}
++
++static int year( const struct state *state )
++{
++    int number, in_era;
++
++    calendar_split_year( state->system, state->year, &number, &in_era );
++    return in_era;
++}
++
++static int years( const struct state *state, BOOL last )
++{
++    int first_year, last_year;
++
++    calendar_years_in_era( state->system, era( state ), &first_year, &last_year );
++    return last ? last_year : first_year;
++}
++
++static HRESULT put_era( struct state *state, INT32 value )
++{
++    return value == era( state ) ? S_OK : move_to_era( state, value );
++}
++
++static HRESULT add_eras( struct state *state, INT32 count )
++{
++    if (count > 100 || count < -100) return E_INVALIDARG;
++    return move_to_era( state, era( state ) + count );
++}
++
++static HRESULT put_year( struct state *state, INT32 value )
++{
++    if (value < years( state, FALSE ) || value > years( state, TRUE )) return E_INVALIDARG;
++    return move_to_year( state, calendar_join_year( state->system, era( state ), value ) );
++}
++
++static HRESULT add_years( struct state *state, INT32 count )
++{
++    int first_year, last_year;
++
++    /* 乌姆古拉历真 Windows 先换成月数，三十二位的数，放不下就绕回来。 */
++    if (state->system == SYSTEM_UM_AL_QURA) return move_months( state, (INT32)((UINT32)count * 12) );
++    calendar_years( state->system, &first_year, &last_year );
++    if (count > last_year - state->year || count < first_year - state->year) return E_INVALIDARG;
++    return move_to_year( state, state->year + count );
++}
++
++GET( FirstEra, eras( state, FALSE ) )
++GET( LastEra, eras( state, TRUE ) )
++GET( NumberOfEras, eras( state, TRUE ) - eras( state, FALSE ) + 1 )
++GET( Era, era( state ) )
++CHANGE( put_Era, put_era( state, value ) )
++CHANGE( AddEras, add_eras( state, value ) )
++GET( FirstYearInThisEra, years( state, FALSE ) )
++GET( LastYearInThisEra, years( state, TRUE ) )
++GET( NumberOfYearsInThisEra, years( state, TRUE ) - years( state, FALSE ) + 1 )
++GET( Year, year( state ) )
++CHANGE( put_Year, put_year( state, value ) )
++CHANGE( AddYears, add_years( state, value ) )
++NUMBER( YearAsString, YearAsPaddedString, year( state ) )
++
++static HRESULT WINAPI calendar_EraAsFullString( ICalendar *iface, HSTRING *value )
++{
++    struct texts texts;
++
++    era_texts( impl_from_ICalendar( iface ), &texts );
++    return full_text( &texts, value );
++}
++
++static HRESULT WINAPI calendar_EraAsString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    struct texts texts;
++
++    if (ideal < 0) return E_INVALIDARG;
++    era_texts( impl_from_ICalendar( iface ), &texts );
++    return pick_text( &texts, ideal, value );
++}
++
++static HRESULT WINAPI calendar_YearAsTruncatedString( ICalendar *iface, INT32 digits, HSTRING *value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    UINT number = year( &impl->state ), one = 1, i;
++
++    if (digits <= 0) return E_INVALIDARG;
++    for (i = 0; i < digits && one < 1000000; ++i) one *= 10;
++    /* 希伯来字母里没有零：末两位是零的，多给一位。 */
++    while (impl->state.hebrew_numerals && one < 1000 && !(number % one)) one *= 10;
++    return number_text( impl, number % one, digits, value );
++}
++
++/* Months. */
++
++static int months( const struct state *state, int which )
++{
++    struct calendar_month info;
++    int first, count;
++
++    calendar_months( state->system, state->year, &first, &count );
++    if (which > 1) return count;
++    calendar_month( state->system, state->year, which ? first + count - 1 : first, &info );
++    return info.number;
++}
++
++static struct calendar_month this_month( const struct state *state )
++{
++    struct calendar_month info;
++
++    calendar_month( state->system, state->year, state->month, &info );
++    return info;
++}
++
++static HRESULT put_month( struct state *state, INT32 value )
++{
++    struct calendar_month info;
++    int first, count, i;
++
++    calendar_months( state->system, state->year, &first, &count );
++    for (i = first; i < first + count; ++i)
++    {
++        calendar_month( state->system, state->year, i, &info );
++        if (info.number == value) return i == state->month ? S_OK : move_to_day( state, state->year, i, state->day );
++    }
++    return E_INVALIDARG;
++}
++
++GET( FirstMonthInThisYear, months( state, 0 ) )
++GET( LastMonthInThisYear, months( state, 1 ) )
++GET( NumberOfMonthsInThisYear, months( state, 2 ) )
++GET( Month, this_month( state ).number )
++CHANGE( put_Month, put_month( state, value ) )
++CHANGE( AddMonths, move_months( state, value ) )
++
++static HRESULT month_text( ICalendar *iface, BOOL alone, INT32 ideal, HSTRING *value )
++{
++    struct texts texts;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = month_texts( impl_from_ICalendar( iface ), &texts, alone ))) return hr;
++    return ideal == INT_MIN ? full_text( &texts, value ) : pick_text( &texts, ideal, value );
++}
++
++static HRESULT WINAPI calendar_MonthAsFullString( ICalendar *iface, HSTRING *value )
++{
++    return month_text( iface, FALSE, INT_MIN, value );
++}
++
++static HRESULT WINAPI calendar_MonthAsString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    return month_text( iface, FALSE, max( ideal, -1 ), value );
++}
++
++static HRESULT WINAPI calendar_MonthAsFullSoloString( ICalendar *iface, HSTRING *value )
++{
++    return month_text( iface, TRUE, INT_MIN, value );
++}
++
++static HRESULT WINAPI calendar_MonthAsSoloString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    return month_text( iface, TRUE, max( ideal, -1 ), value );
++}
++
++/* A month that a Chinese year has twice has the number of the one before, and a star. */
++static HRESULT month_number_text( ICalendar *iface, INT32 digits, HSTRING *value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    int number = this_month( &impl->state ).number, leap = calendar_leap_month( impl->state.system, impl->state.year );
++    HSTRING text, star;
++    HRESULT hr;
++
++    if (digits <= 0 || leap < 0 || impl->state.month < leap) return padded_text( impl, number, digits, value );
++    if (FAILED(hr = padded_text( impl, number - 1, digits, &text )) || impl->state.month != leap)
++    {
++        *value = text;
++        return hr;
++    }
++    if (SUCCEEDED(hr = WindowsCreateString( L"*", 1, &star )))
++    {
++        hr = WindowsConcatString( text, star, value );
++        WindowsDeleteString( star );
++    }
++    WindowsDeleteString( text );
++    return hr;
++}
++
++static HRESULT WINAPI calendar_MonthAsNumericString( ICalendar *iface, HSTRING *value )
++{
++    return month_number_text( iface, 1, value );
++}
++
++static HRESULT WINAPI calendar_MonthAsPaddedNumericString( ICalendar *iface, INT32 digits, HSTRING *value )
++{
++    return month_number_text( iface, digits, value );
++}
++
++/* Weeks and days. */
++
++static HRESULT put_day( struct state *state, INT32 value )
++{
++    struct calendar_month info = this_month( state );
++
++    if (value < info.first_day || value > info.last_day) return E_INVALIDARG;
++    return value == state->day ? S_OK : move_to_day( state, state->year, state->month, value );
++}
++
++CHANGE( AddWeeks, move_days( state, (INT64)value * 7 ) )
++GET( FirstDayInThisMonth, this_month( state ).first_day )
++GET( LastDayInThisMonth, this_month( state ).last_day )
++GET( NumberOfDaysInThisMonth, this_month( state ).last_day - this_month( state ).first_day + 1 )
++GET( Day, state->day )
++CHANGE( put_Day, put_day( state, value ) )
++CHANGE( AddDays, move_days( state, value ) )
++NUMBER( DayAsString, DayAsPaddedString, state->day )
++
++static HRESULT WINAPI calendar_get_DayOfWeek( ICalendar *iface, DayOfWeek *value )
++{
++    *value = ((impl_from_ICalendar( iface )->state.day_start - first_time( SYSTEM_GREGORIAN )) / TICKS_PER_DAY + 1) % 7;
++    return S_OK;
++}
++
++static HRESULT day_text( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    struct texts texts;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = day_texts( impl_from_ICalendar( iface ), &texts ))) return hr;
++    return ideal == INT_MIN ? full_text( &texts, value ) : pick_text( &texts, ideal, value );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsFullString( ICalendar *iface, HSTRING *value )
++{
++    return day_text( iface, INT_MIN, value );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    return day_text( iface, max( ideal, -1 ), value );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsFullSoloString( ICalendar *iface, HSTRING *value )
++{
++    return day_text( iface, INT_MIN, value );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsSoloString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    return day_text( iface, max( ideal, -1 ), value );
++}
++
++/* Halves of the day, if the clock has twelve hours, or else the whole day. */
++
++static BOOL late( const struct state *state ) { return !state->long_clock && state->in_day >= TICKS_PER_DAY / 2; }
++static INT64 half_length( const struct state *state ) { return state->long_clock ? TICKS_PER_DAY : TICKS_PER_DAY / 2; }
++static INT64 half_start( const struct state *state ) { return state->day_start + (late( state ) ? TICKS_PER_DAY / 2 : 0); }
++
++static HRESULT put_half( struct state *state, INT32 value )
++{
++    if (value < 1 || value > (state->long_clock ? 1 : 2)) return E_INVALIDARG;
++    if (value == late( state ) + 1) return S_OK;
++    return move_to_local( state, state->day_start + state->in_day + (late( state ) ? -1 : 1) * TICKS_PER_DAY / 2, FALSE );
++}
++
++static HRESULT add_halves( struct state *state, INT32 count )
++{
++    if (state->long_clock) return move_days( state, count );
++    /* 真 Windows 先换成钟头，三十二位的数，放不下就绕回来。 */
++    return move_by( state, (INT32)((UINT32)count * 12), TICKS_PER_HOUR );
++}
++
++GET( FirstPeriodInThisDay, 1 )
++GET( LastPeriodInThisDay, state->long_clock ? 1 : 2 )
++GET( NumberOfPeriodsInThisDay, state->long_clock ? 1 : 2 )
++GET( Period, late( state ) + 1 )
++CHANGE( put_Period, put_half( state, value ) )
++CHANGE( AddPeriods, add_halves( state, value ) )
++
++static HRESULT WINAPI calendar_PeriodAsFullString( ICalendar *iface, HSTRING *value )
++{
++    struct texts texts;
++
++    half_texts( impl_from_ICalendar( iface ), &texts );
++    return full_text( &texts, value );
++}
++
++static HRESULT WINAPI calendar_PeriodAsString( ICalendar *iface, INT32 ideal, HSTRING *value )
++{
++    struct texts texts;
++
++    /* 只有「要一个字」才截，要两个字就给整个词。 */
++    half_texts( impl_from_ICalendar( iface ), &texts );
++    if (ideal == 1) return WindowsCreateString( texts.forms[TEXT_SHORTEST], wcslen( texts.forms[TEXT_SHORTEST] ), value );
++    *value = NULL;
++    return ideal < 0 ? E_INVALIDARG : full_text( &texts, value );
++}
++
++/* Hours and less. */
++
++static int shown_hour( const struct state *state, int hour )
++{
++    return state->long_clock ? hour : hour % 12 ? hour % 12 : 12;
++}
++
++static int hour( const struct state *state ) { return shown_hour( state, state->in_day / TICKS_PER_HOUR ); }
++
++static int first_hour( const struct state *state )
++{
++    INT64 start = half_start( state ), time;
++
++    zone_time( state->zone, start, 0, &time );
++    return shown_hour( state, (time + zone_offset( state->zone, time, NULL ) - state->day_start) / TICKS_PER_HOUR );
++}
++
++static int hours( const struct state *state )
++{
++    INT64 start = half_start( state ), usual = half_length( state );
++    INT64 length = zone_edge( state->zone, start + usual ) - zone_edge( state->zone, start );
++
++    /* 豪勋爵岛一次只拨半个钟头：多半个、少半个都不算。 */
++    return usual / TICKS_PER_HOUR + (length - usual) / TICKS_PER_HOUR;
++}
++
++static HRESULT put_hour( struct state *state, INT32 value )
++{
++    INT64 local;
++
++    if (value < (state->long_clock ? 0 : 1) || value > (state->long_clock ? 23 : 12)) return E_INVALIDARG;
++    if (value == hour( state )) return S_OK;
++    if (!state->long_clock) value %= 12;
++    local = half_start( state ) + value * TICKS_PER_HOUR + state->in_day % TICKS_PER_HOUR;
++    return move_to_local( state, local, TRUE );
++}
++
++static INT64 hour_start( const struct state *state )
++{
++    return state->day_start + state->in_day - state->in_day % TICKS_PER_HOUR;
++}
++
++static int first_minute( const struct state *state )
++{
++    INT64 time;
++
++    zone_time( state->zone, hour_start( state ), 0, &time );
++    return (time + zone_offset( state->zone, time, NULL ) - state->day_start) / TICKS_PER_MINUTE % 60;
++}
++
++static int minutes( const struct state *state )
++{
++    INT64 start = hour_start( state );
++    return (zone_edge( state->zone, start + TICKS_PER_HOUR ) - zone_edge( state->zone, start )) / TICKS_PER_MINUTE;
++}
++
++static int minute( const struct state *state ) { return state->in_day / TICKS_PER_MINUTE % 60; }
++static int second( const struct state *state ) { return state->in_day / TICKS_PER_SECOND % 60; }
++static int nanosecond( const struct state *state ) { return state->in_day % TICKS_PER_SECOND * 100 + state->rest; }
++
++static HRESULT put_minute( struct state *state, INT32 value )
++{
++    if (value < 0 || value > 59) return E_INVALIDARG;
++    return move_to_local( state, state->day_start + state->in_day + (value - minute( state )) * TICKS_PER_MINUTE, TRUE );
++}
++
++static HRESULT put_second( struct state *state, INT32 value )
++{
++    if (value < 0 || value > 59) return E_INVALIDARG;
++    return move_to( state, state->time + (value - second( state )) * TICKS_PER_SECOND, state->rest );
++}
++
++static HRESULT put_nanosecond( struct state *state, INT32 value )
++{
++    if (value < 0 || value > 999999999) return E_INVALIDARG;
++    return move_to( state, state->time - state->in_day % TICKS_PER_SECOND + value / 100, value % 100 );
++}
++
++static HRESULT add_nanoseconds( struct state *state, INT32 count )
++{
++    INT64 sum = (INT64)state->rest + count, ticks = sum >= 0 ? sum / 100 : -((99 - sum) / 100);
++    return move_to( state, state->time + ticks, sum - ticks * 100 );
++}
++
++GET( FirstHourInThisPeriod, first_hour( state ) )
++GET( LastHourInThisPeriod, state->long_clock ? 23 : 11 )
++GET( NumberOfHoursInThisPeriod, hours( state ) )
++GET( Hour, hour( state ) )
++CHANGE( put_Hour, put_hour( state, value ) )
++CHANGE( AddHours, move_by( state, value, TICKS_PER_HOUR ) )
++NUMBER( HourAsString, HourAsPaddedString, hour( state ) )
++GET( Minute, minute( state ) )
++CHANGE( put_Minute, put_minute( state, value ) )
++CHANGE( AddMinutes, move_by( state, value, TICKS_PER_MINUTE ) )
++NUMBER( MinuteAsString, MinuteAsPaddedString, minute( state ) )
++GET( Second, second( state ) )
++CHANGE( put_Second, put_second( state, value ) )
++CHANGE( AddSeconds, move_by( state, value, TICKS_PER_SECOND ) )
++NUMBER( SecondAsString, SecondAsPaddedString, second( state ) )
++GET( Nanosecond, nanosecond( state ) )
++CHANGE( put_Nanosecond, put_nanosecond( state, value ) )
++CHANGE( AddNanoseconds, add_nanoseconds( state, value ) )
++NUMBER( NanosecondAsString, NanosecondAsPaddedString, nanosecond( state ) )
++
++static HRESULT WINAPI calendar_Compare( ICalendar *iface, ICalendar *other, INT32 *result )
++{
++    struct state *state = &impl_from_ICalendar( iface )->state;
++    DateTime time;
++    INT32 rest;
++    HRESULT hr;
++
++    TRACE( "iface %p, other %p, result %p.\n", iface, other, result );
++    *result = 0;
++    if (!other) return E_POINTER;
++    if (FAILED(hr = ICalendar_GetDateTime( other, &time )) || FAILED(hr = ICalendar_get_Nanosecond( other, &rest ))) return hr;
++    rest %= 100;
++    if (state->time != time.UniversalTime) *result = state->time > time.UniversalTime ? 1 : -1;
++    else *result = state->rest > rest ? 1 : state->rest < rest ? -1 : 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_CompareDateTime( ICalendar *iface, DateTime other, INT32 *result )
++{
++    struct state *state = &impl_from_ICalendar( iface )->state;
++
++    if (state->time != other.UniversalTime) *result = state->time > other.UniversalTime ? 1 : -1;
++    else *result = !!state->rest;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_CopyTo( ICalendar *iface, ICalendar *other )
++{
++    struct calendar *impl = impl_from_ICalendar( iface ), *to = unsafe_impl( other );
++    struct languages copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, other %p.\n", iface, other );
++    if (!other) return E_POINTER;
++    if (!to) return E_INVALIDARG;
++    if (to == impl) return S_OK;
++    if (FAILED(hr = languages_copy( &impl->languages, &copy ))) return hr;
++    languages_free( &to->languages );
++    to->languages = copy;
++    to->named = impl->named;
++    to->state = impl->state;
++    return S_OK;
++}
++
++GET( FirstMinuteInThisHour, first_minute( state ) )
++GET( LastMinuteInThisHour, 59 )
++GET( NumberOfMinutesInThisHour, minutes( state ) )
++GET( FirstSecondInThisMinute, 0 )
++GET( LastSecondInThisMinute, 59 )
++GET( NumberOfSecondsInThisMinute, 60 )
++
++static HRESULT WINAPI calendar_get_ResolvedLanguage( ICalendar *iface, HSTRING *value )
++{
++    const WCHAR *name = impl_from_ICalendar( iface )->named.resolved;
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI calendar_get_IsDaylightSavingTime( ICalendar *iface, boolean *value )
++{
++    *value = impl_from_ICalendar( iface )->state.summer;
++    return S_OK;
++}
++
++static const ICalendarVtbl calendar_vtbl =
++{
++    calendar_QueryInterface,
++    calendar_AddRef,
++    calendar_Release,
++    /* IInspectable methods */
++    calendar_GetIids,
++    calendar_GetRuntimeClassName,
++    calendar_GetTrustLevel,
++    /* ICalendar methods */
++    calendar_Clone,
++    calendar_SetToMin,
++    calendar_SetToMax,
++    calendar_get_Languages,
++    calendar_get_NumeralSystem,
++    calendar_put_NumeralSystem,
++    calendar_GetCalendarSystem,
++    calendar_ChangeCalendarSystem,
++    calendar_GetClock,
++    calendar_ChangeClock,
++    calendar_GetDateTime,
++    calendar_SetDateTime,
++    calendar_SetToNow,
++    calendar_get_FirstEra,
++    calendar_get_LastEra,
++    calendar_get_NumberOfEras,
++    calendar_get_Era,
++    calendar_put_Era,
++    calendar_AddEras,
++    calendar_EraAsFullString,
++    calendar_EraAsString,
++    calendar_get_FirstYearInThisEra,
++    calendar_get_LastYearInThisEra,
++    calendar_get_NumberOfYearsInThisEra,
++    calendar_get_Year,
++    calendar_put_Year,
++    calendar_AddYears,
++    calendar_YearAsString,
++    calendar_YearAsTruncatedString,
++    calendar_YearAsPaddedString,
++    calendar_get_FirstMonthInThisYear,
++    calendar_get_LastMonthInThisYear,
++    calendar_get_NumberOfMonthsInThisYear,
++    calendar_get_Month,
++    calendar_put_Month,
++    calendar_AddMonths,
++    calendar_MonthAsFullString,
++    calendar_MonthAsString,
++    calendar_MonthAsFullSoloString,
++    calendar_MonthAsSoloString,
++    calendar_MonthAsNumericString,
++    calendar_MonthAsPaddedNumericString,
++    calendar_AddWeeks,
++    calendar_get_FirstDayInThisMonth,
++    calendar_get_LastDayInThisMonth,
++    calendar_get_NumberOfDaysInThisMonth,
++    calendar_get_Day,
++    calendar_put_Day,
++    calendar_AddDays,
++    calendar_DayAsString,
++    calendar_DayAsPaddedString,
++    calendar_get_DayOfWeek,
++    calendar_DayOfWeekAsFullString,
++    calendar_DayOfWeekAsString,
++    calendar_DayOfWeekAsFullSoloString,
++    calendar_DayOfWeekAsSoloString,
++    calendar_get_FirstPeriodInThisDay,
++    calendar_get_LastPeriodInThisDay,
++    calendar_get_NumberOfPeriodsInThisDay,
++    calendar_get_Period,
++    calendar_put_Period,
++    calendar_AddPeriods,
++    calendar_PeriodAsFullString,
++    calendar_PeriodAsString,
++    calendar_get_FirstHourInThisPeriod,
++    calendar_get_LastHourInThisPeriod,
++    calendar_get_NumberOfHoursInThisPeriod,
++    calendar_get_Hour,
++    calendar_put_Hour,
++    calendar_AddHours,
++    calendar_HourAsString,
++    calendar_HourAsPaddedString,
++    calendar_get_Minute,
++    calendar_put_Minute,
++    calendar_AddMinutes,
++    calendar_MinuteAsString,
++    calendar_MinuteAsPaddedString,
++    calendar_get_Second,
++    calendar_put_Second,
++    calendar_AddSeconds,
++    calendar_SecondAsString,
++    calendar_SecondAsPaddedString,
++    calendar_get_Nanosecond,
++    calendar_put_Nanosecond,
++    calendar_AddNanoseconds,
++    calendar_NanosecondAsString,
++    calendar_NanosecondAsPaddedString,
++    calendar_Compare,
++    calendar_CompareDateTime,
++    calendar_CopyTo,
++    calendar_get_FirstMinuteInThisHour,
++    calendar_get_LastMinuteInThisHour,
++    calendar_get_NumberOfMinutesInThisHour,
++    calendar_get_FirstSecondInThisMinute,
++    calendar_get_LastSecondInThisMinute,
++    calendar_get_NumberOfSecondsInThisMinute,
++    calendar_get_ResolvedLanguage,
++    calendar_get_IsDaylightSavingTime,
++};
++
++static struct calendar *unsafe_impl( ICalendar *iface )
++{
++    return iface && iface->lpVtbl == &calendar_vtbl ? impl_from_ICalendar( iface ) : NULL;
++}
++
++DEFINE_IINSPECTABLE( zone, ITimeZoneOnCalendar, struct calendar, ICalendar_iface )
++
++static HRESULT WINAPI zone_GetTimeZone( ITimeZoneOnCalendar *iface, HSTRING *value )
++{
++    WCHAR name[64];
++
++    zone_name( impl_from_ITimeZoneOnCalendar( iface )->state.zone, name );
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI zone_ChangeTimeZone( ITimeZoneOnCalendar *iface, HSTRING value )
++{
++    struct calendar *impl = impl_from_ITimeZoneOnCalendar( iface );
++    struct state state = impl->state;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    if (!(state.zone = find_zone( WindowsGetStringRawBuffer( value, NULL ) ))) return E_INVALIDARG;
++    if (SUCCEEDED(hr = move_to( &state, state.time, state.rest ))) impl->state = state;
++    return hr;
++}
++
++static HRESULT WINAPI zone_TimeZoneAsFullString( ITimeZoneOnCalendar *iface, HSTRING *value )
++{
++    struct texts texts;
++
++    zone_texts( impl_from_ITimeZoneOnCalendar( iface ), &texts );
++    return full_text( &texts, value );
++}
++
++static HRESULT WINAPI zone_TimeZoneAsString( ITimeZoneOnCalendar *iface, INT32 ideal, HSTRING *value )
++{
++    struct texts texts;
++
++    *value = NULL;
++    if (ideal < 0) return E_INVALIDARG;
++    zone_texts( impl_from_ITimeZoneOnCalendar( iface ), &texts );
++    return pick_text( &texts, ideal, value );
++}
++
++static const ITimeZoneOnCalendarVtbl zone_vtbl =
++{
++    zone_QueryInterface,
++    zone_AddRef,
++    zone_Release,
++    /* IInspectable methods */
++    zone_GetIids,
++    zone_GetRuntimeClassName,
++    zone_GetTrustLevel,
++    /* ITimeZoneOnCalendar methods */
++    zone_GetTimeZone,
++    zone_ChangeTimeZone,
++    zone_TimeZoneAsFullString,
++    zone_TimeZoneAsString,
++};
++
++/*
++ * Which calendar, which clock and whose words.
++ */
++
++static int find_system( const WCHAR *name )
++{
++    int i;
++
++    for (i = 0; i < SYSTEM_COUNT; ++i) if (!wcscmp( calendar_systems[i].name, name )) return i;
++    return -1;
++}
++
++static BOOL listed( const WCHAR *list, const WCHAR *name )
++{
++    size_t length = wcslen( name );
++
++    for (; (list = wcsstr( list, name )); list += length) if (list[-1] == ' ' && list[length] == ' ') return TRUE;
++    return FALSE;
++}
++
++struct wanted_calendar
++{
++    CALID id;
++    BOOL found;
++};
++
++static BOOL CALLBACK own_calendar( WCHAR *text, CALID id, WCHAR *reserved, LPARAM param )
++{
++    struct wanted_calendar *wanted = (struct wanted_calendar *)param;
++
++    return !(wanted->found = id == wanted->id);
++}
++
++/* Does a language have words for a calendar? The ones made from our own, all have. */
++static BOOL speaks_calendar( const WCHAR *locale, int system )
++{
++    /* 和 NLS 里「这种语言用哪几种历法」对得上，只有这些不一样。 */
++    static const WCHAR no_um_al_qura[] = L" az-Cyrl az-Cyrl-AZ dv dv-MV en-AE en-ER en-ID en-IL en-MY en-PK en-SD jv jv-Latn jv-Latn-ID ku"
++            L" ku-Arab ku-Arab-IQ pa-Arab pa-Arab-PK sd sd-Arab sd-Arab-PK syr syr-SY tg tg-Cyrl tg-Cyrl-TJ"
++            L" tzm tzm-Latn tzm-Latn-DZ ur ur-PK ", no_hijri[] = L" syr syr-SY ", persian[] = L" ku ku-Arab ku-Arab-IQ ";
++    struct wanted_calendar wanted = {calendar_systems[system].id};
++
++    switch (system)
++    {
++    case SYSTEM_CHINESE_LUNAR:
++        return !wcsicmp( locale, L"zh-CN" );
++    case SYSTEM_JAPANESE:
++        return !wcsnicmp( locale, L"ja", 2 ) && (!locale[2] || locale[2] == '-');
++    case SYSTEM_HEBREW:
++        break;
++    case SYSTEM_HIJRI:
++        if (listed( no_hijri, locale )) return FALSE;
++        break;
++    case SYSTEM_UM_AL_QURA:
++        if (listed( no_um_al_qura, locale )) return FALSE;
++        break;
++    case SYSTEM_PERSIAN:
++        if (listed( persian, locale )) return TRUE;
++        break;
++    default:
++        return TRUE;
++    }
++    EnumCalendarInfoExEx( own_calendar, locale, ENUM_ALL_CALENDARS, NULL, CAL_ICALINTVALUE, (LPARAM)&wanted );
++    if (!wanted.found && system == SYSTEM_HIJRI)
++    {
++        wanted.id = CAL_UMALQURA;
++        EnumCalendarInfoExEx( own_calendar, locale, ENUM_ALL_CALENDARS, NULL, CAL_ICALINTVALUE, (LPARAM)&wanted );
++    }
++    return wanted.found;
++}
++
++/* The word after -ca- or -nu- in a tag. */
++static BOOL tag_extension( const WCHAR *tag, const WCHAR *key, WCHAR value[16] )
++{
++    const WCHAR *start = wcsstr( tag, L"-u-" );
++    size_t length;
++
++    if (!start || !(start = wcsstr( start + 2, key )) || (length = wcscspn( start += 4, L"-" )) >= 16) return FALSE;
++    memcpy( value, start, length * sizeof(WCHAR) );
++    value[length] = 0;
++    return TRUE;
++}
++
++/* The calendar that a language asks for itself: en-US-u-ca-buddhist. -1: none that it has. */
++static int tag_calendar( const WCHAR *tag, const WCHAR *locale )
++{
++    static const struct { const WCHAR *name; int system; } names[] =
++    {
++        {L"gregory", SYSTEM_GREGORIAN}, {L"hebrew", SYSTEM_HEBREW}, {L"islamic", SYSTEM_HIJRI}, {L"japanese", SYSTEM_JAPANESE},
++        {L"dangi", SYSTEM_KOREAN}, {L"roc", SYSTEM_TAIWAN}, {L"buddhist", SYSTEM_THAI}, {L"persian", SYSTEM_PERSIAN},
++    };
++    WCHAR value[16];
++    int i;
++
++    if (!tag_extension( tag, L"-ca-", value )) return -1;
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++        if (!wcsicmp( names[i].name, value )) return speaks_calendar( locale, names[i].system ) ? names[i].system : -1;
++    return -1;
++}
++
++/* What the language is called once it is chosen, with only those wishes that were granted. */
++static void name_with_wishes( struct languages *languages, const WCHAR *tag )
++{
++    WCHAR calendar[16], numeral[16], *end = wcsstr( languages->resolved, L"-u-" );
++    BOOL has_calendar = tag_calendar( tag, languages->locale ) >= 0 && tag_extension( tag, L"-ca-", calendar );
++    BOOL has_numeral = tag_extension( tag, L"-nu-", numeral ) && find_numerals( numeral, wcslen( numeral ) ) >= 0;
++
++    if (end) *end = 0;
++    if (has_calendar || has_numeral) wcscat( languages->resolved, L"-u" );
++    if (has_calendar) wcscat( wcscat( languages->resolved, L"-ca-" ), calendar );
++    if (has_numeral) wcscat( wcscat( languages->resolved, L"-nu-" ), numeral );
++}
++
++/* The first language that has words for the calendar, or else the one that the calendar comes from. */
++static void name_language( struct calendar *impl )
++{
++    static const WCHAR *const homes[SYSTEM_COUNT] =
++    {
++        [SYSTEM_HEBREW] = L"he-IL", [SYSTEM_HIJRI] = L"ar-SA", [SYSTEM_UM_AL_QURA] = L"ar-SA", [SYSTEM_JAPANESE] = L"ja-JP",
++        [SYSTEM_PERSIAN] = L"fa-IR", [SYSTEM_CHINESE_LUNAR] = L"zh-CN",
++    };
++    int system = impl->state.system;
++    UINT32 i;
++
++    for (i = 0; i < impl->languages.count; ++i)
++    {
++        const WCHAR *tag = WindowsGetStringRawBuffer( impl->languages.names[i], NULL );
++
++        if (!try_language( &impl->named, tag ) || !speaks_calendar( impl->named.locale, system )) continue;
++        name_with_wishes( &impl->named, tag );
++        return;
++    }
++    if (!homes[system] || !try_language( &impl->named, homes[system] )) try_language( &impl->named, L"en-US" );
++}
++
++static int usual_system( const struct languages *languages )
++{
++    DWORD id = CAL_GREGORIAN;
++    int system = -1, i;
++
++    for (i = 0; i < languages->count && system < 0; ++i)
++    {
++        struct languages one = {0};
++        const WCHAR *tag = WindowsGetStringRawBuffer( languages->names[i], NULL );
++
++        if (!try_language( &one, tag ) || wcscmp( one.locale, languages->locale )) continue;
++        if ((system = tag_calendar( tag, one.locale )) >= 0) return system;
++        break;
++    }
++    GetLocaleInfoEx( languages->locale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER, (WCHAR *)&id, sizeof(id) / sizeof(WCHAR) );
++    if (id == CAL_THAI) return SYSTEM_THAI;
++    if (id == CAL_UMALQURA) return SYSTEM_UM_AL_QURA;
++    if (id == CAL_HIJRI) return SYSTEM_HIJRI;
++    if (id == CAL_PERSIAN) return SYSTEM_PERSIAN;
++    return SYSTEM_GREGORIAN;
++}
++
++static BOOL usual_clock( const struct languages *languages )
++{
++    DWORD value = 0;
++
++    GetLocaleInfoEx( languages->locale, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (WCHAR *)&value, sizeof(value) / sizeof(WCHAR) );
++    return value != 0;
++}
++
++/*
++ * The class itself.
++ */
++
++static HRESULT calendar_alloc( struct calendar **value )
++{
++    struct calendar *impl;
++    HRESULT hr;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ICalendar_iface.lpVtbl = &calendar_vtbl;
++    impl->ITimeZoneOnCalendar_iface.lpVtbl = &zone_vtbl;
++    if (SUCCEEDED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&impl->ICalendar_iface, &impl->marshaler ))
++            && FAILED(hr = weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->ICalendar_iface )))
++        IUnknown_Release( impl->marshaler );
++    if (FAILED(hr))
++    {
++        free( impl );
++        return hr;
++    }
++    *value = impl;
++    return S_OK;
++}
++
++static HRESULT calendar_copy( const struct calendar *from, ICalendar **value )
++{
++    struct calendar *impl;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = calendar_alloc( &impl ))) return hr;
++    if (FAILED(hr = languages_copy( &from->languages, &impl->languages )))
++    {
++        ICalendar_Release( &impl->ICalendar_iface );
++        return hr;
++    }
++    impl->named = from->named;
++    impl->state = from->state;
++    *value = &impl->ICalendar_iface;
++    return S_OK;
++}
++
++/* No names: what the languages are used to. No languages: the ones that the user has. */
++static HRESULT calendar_create( IIterable_HSTRING *list, BOOL user, const HSTRING *system, const HSTRING *clock,
++        const HSTRING *zone, ICalendar **value )
++{
++    struct calendar *impl;
++    struct state *state;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = calendar_alloc( &impl ))) return hr;
++    state = &impl->state;
++    if (FAILED(hr = languages_init( &impl->languages, list, user ))) goto failed;
++
++    hr = E_INVALIDARG;
++    if (!system) state->system = usual_system( &impl->languages );
++    else if ((state->system = find_system( WindowsGetStringRawBuffer( *system, NULL ) )) < 0) goto failed;
++    if (!clock) state->long_clock = usual_clock( &impl->languages );
++    else if (!find_clock( *clock, &state->long_clock )) goto failed;
++    state->zone = zone ? find_zone( WindowsGetStringRawBuffer( *zone, NULL ) ) : current_zone();
++    if (!state->zone) goto failed;
++
++    state->hebrew_numerals = state->system == SYSTEM_HEBREW;
++    name_language( impl );
++    if (FAILED(hr = ICalendar_SetToNow( &impl->ICalendar_iface ))) goto failed;
++    *value = &impl->ICalendar_iface;
++    return S_OK;
++
++failed:
++    ICalendar_Release( &impl->ICalendar_iface );
++    return hr;
++}
++
++HRESULT formatter_calendar( IIterable_HSTRING *languages, BOOL user, const HSTRING *system, const HSTRING *clock, BOOL dates,
++        ICalendar **value, WCHAR locale[LOCALE_NAME_MAX_LENGTH], int *used_system, BOOL *long_clock )
++{
++    struct calendar *impl;
++    HRESULT hr;
++
++    if (FAILED(hr = calendar_create( languages, user, system, clock, NULL, value ))) return hr;
++    impl = impl_from_ICalendar( *value );
++    if (impl->state.system == SYSTEM_CHINESE_LUNAR)
++    {
++        ICalendar_Release( *value );
++        *value = NULL;
++        return E_INVALIDARG;
++    }
++    *used_system = impl->state.system;
++    if (!dates)
++    {
++        /* 只写钟点的时候不管用哪种历法，都用头一种语言自己的词和数字。 */
++        impl->state.system = SYSTEM_GREGORIAN;
++        name_language( impl );
++        impl->state.system = *used_system;
++        impl->state.hebrew_numerals = FALSE;
++    }
++    *long_clock = impl->state.long_clock;
++    wcscpy( locale, impl->named.locale );
++    return S_OK;
++}
++
++enum { CLASS_CALENDAR, CLASS_CALENDARS, CLASS_CLOCKS };
++
++struct calendar_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    ICalendarFactory ICalendarFactory_iface;
++    ICalendarFactory2 ICalendarFactory2_iface;
++    ICalendarIdentifiersStatics ICalendarIdentifiersStatics_iface;
++    ICalendarIdentifiersStatics2 ICalendarIdentifiersStatics2_iface;
++    ICalendarIdentifiersStatics3 ICalendarIdentifiersStatics3_iface;
++    IClockIdentifiersStatics IClockIdentifiersStatics_iface;
++    int class;
++};
++
++static inline struct calendar_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct calendar_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI statics_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct calendar_statics *impl = impl_from_IActivationFactory( iface );
++    IUnknown *marshaler;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++    {
++        if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)iface, &marshaler ))) return hr;
++        hr = IUnknown_QueryInterface( marshaler, iid, out );
++        IUnknown_Release( marshaler );
++        return hr;
++    }
++    else if (impl->class == CLASS_CALENDAR)
++    {
++        if (IsEqualGUID( iid, &IID_ICalendarFactory )) *out = &impl->ICalendarFactory_iface;
++        else if (IsEqualGUID( iid, &IID_ICalendarFactory2 )) *out = &impl->ICalendarFactory2_iface;
++    }
++    else if (impl->class == CLASS_CALENDARS)
++    {
++        if (IsEqualGUID( iid, &IID_ICalendarIdentifiersStatics )) *out = &impl->ICalendarIdentifiersStatics_iface;
++        else if (IsEqualGUID( iid, &IID_ICalendarIdentifiersStatics2 )) *out = &impl->ICalendarIdentifiersStatics2_iface;
++        else if (IsEqualGUID( iid, &IID_ICalendarIdentifiersStatics3 )) *out = &impl->ICalendarIdentifiersStatics3_iface;
++    }
++    else if (IsEqualGUID( iid, &IID_IClockIdentifiersStatics )) *out = &impl->IClockIdentifiersStatics_iface;
++
++    if (!*out)
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI statics_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI statics_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI statics_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI statics_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    *class_name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI statics_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI statics_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    if (impl_from_IActivationFactory( iface )->class != CLASS_CALENDAR) return E_NOTIMPL;
++    return calendar_create( NULL, TRUE, NULL, NULL, NULL, (ICalendar **)instance );
++}
++
++static const IActivationFactoryVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    /* IInspectable methods */
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    /* IActivationFactory methods */
++    statics_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( calendar_factory, ICalendarFactory, struct calendar_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI calendar_factory_CreateCalendarDefaultCalendarAndClock( ICalendarFactory *iface, IIterable_HSTRING *languages,
++        ICalendar **value )
++{
++    TRACE( "iface %p, languages %p, value %p.\n", iface, languages, value );
++    return calendar_create( languages, FALSE, NULL, NULL, NULL, value );
++}
++
++static HRESULT WINAPI calendar_factory_CreateCalendar( ICalendarFactory *iface, IIterable_HSTRING *languages, HSTRING calendar,
++        HSTRING clock, ICalendar **value )
++{
++    TRACE( "iface %p, languages %p, calendar %s, clock %s, value %p.\n", iface, languages, debugstr_hstring( calendar ),
++            debugstr_hstring( clock ), value );
++    return calendar_create( languages, FALSE, &calendar, &clock, NULL, value );
++}
++
++static const ICalendarFactoryVtbl calendar_factory_vtbl =
++{
++    calendar_factory_QueryInterface,
++    calendar_factory_AddRef,
++    calendar_factory_Release,
++    /* IInspectable methods */
++    calendar_factory_GetIids,
++    calendar_factory_GetRuntimeClassName,
++    calendar_factory_GetTrustLevel,
++    /* ICalendarFactory methods */
++    calendar_factory_CreateCalendarDefaultCalendarAndClock,
++    calendar_factory_CreateCalendar,
++};
++
++DEFINE_IINSPECTABLE( calendar_factory2, ICalendarFactory2, struct calendar_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI calendar_factory2_CreateCalendarWithTimeZone( ICalendarFactory2 *iface, IIterable_HSTRING *languages,
++        HSTRING calendar, HSTRING clock, HSTRING zone, ICalendar **value )
++{
++    TRACE( "iface %p, languages %p, calendar %s, clock %s, zone %s, value %p.\n", iface, languages, debugstr_hstring( calendar ),
++            debugstr_hstring( clock ), debugstr_hstring( zone ), value );
++    return calendar_create( languages, FALSE, &calendar, &clock, &zone, value );
++}
++
++static const ICalendarFactory2Vtbl calendar_factory2_vtbl =
++{
++    calendar_factory2_QueryInterface,
++    calendar_factory2_AddRef,
++    calendar_factory2_Release,
++    /* IInspectable methods */
++    calendar_factory2_GetIids,
++    calendar_factory2_GetRuntimeClassName,
++    calendar_factory2_GetTrustLevel,
++    /* ICalendarFactory2 methods */
++    calendar_factory2_CreateCalendarWithTimeZone,
++};
++
++/* The names, for programs that do not want to spell them. */
++#define NAME( prefix, iface_type, property, text )                                                 \
++    static HRESULT WINAPI prefix##_get_##property( iface_type *iface, HSTRING *value )             \
++    {                                                                                              \
++        return WindowsCreateString( text, ARRAY_SIZE(text) - 1, value );                           \
++    }
++
++DEFINE_IINSPECTABLE( calendars, ICalendarIdentifiersStatics, struct calendar_statics, IActivationFactory_iface )
++NAME( calendars, ICalendarIdentifiersStatics, Gregorian, L"GregorianCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Hebrew, L"HebrewCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Hijri, L"HijriCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Japanese, L"JapaneseCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Julian, L"JulianCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Korean, L"KoreanCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Taiwan, L"TaiwanCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, Thai, L"ThaiCalendar" )
++NAME( calendars, ICalendarIdentifiersStatics, UmAlQura, L"UmAlQuraCalendar" )
++
++static const ICalendarIdentifiersStaticsVtbl calendars_vtbl =
++{
++    calendars_QueryInterface,
++    calendars_AddRef,
++    calendars_Release,
++    /* IInspectable methods */
++    calendars_GetIids,
++    calendars_GetRuntimeClassName,
++    calendars_GetTrustLevel,
++    /* ICalendarIdentifiersStatics methods */
++    calendars_get_Gregorian,
++    calendars_get_Hebrew,
++    calendars_get_Hijri,
++    calendars_get_Japanese,
++    calendars_get_Julian,
++    calendars_get_Korean,
++    calendars_get_Taiwan,
++    calendars_get_Thai,
++    calendars_get_UmAlQura,
++};
++
++DEFINE_IINSPECTABLE( calendars2, ICalendarIdentifiersStatics2, struct calendar_statics, IActivationFactory_iface )
++NAME( calendars2, ICalendarIdentifiersStatics2, Persian, L"PersianCalendar" )
++
++static const ICalendarIdentifiersStatics2Vtbl calendars2_vtbl =
++{
++    calendars2_QueryInterface,
++    calendars2_AddRef,
++    calendars2_Release,
++    /* IInspectable methods */
++    calendars2_GetIids,
++    calendars2_GetRuntimeClassName,
++    calendars2_GetTrustLevel,
++    /* ICalendarIdentifiersStatics2 methods */
++    calendars2_get_Persian,
++};
++
++DEFINE_IINSPECTABLE( calendars3, ICalendarIdentifiersStatics3, struct calendar_statics, IActivationFactory_iface )
++NAME( calendars3, ICalendarIdentifiersStatics3, ChineseLunar, L"ChineseLunarCalendar" )
++NAME( calendars3, ICalendarIdentifiersStatics3, JapaneseLunar, L"JapaneseLunarCalendar" )
++NAME( calendars3, ICalendarIdentifiersStatics3, KoreanLunar, L"KoreanLunarCalendar" )
++NAME( calendars3, ICalendarIdentifiersStatics3, TaiwanLunar, L"TaiwanLunarCalendar" )
++NAME( calendars3, ICalendarIdentifiersStatics3, VietnameseLunar, L"VietnameseLunarCalendar" )
++
++/* 后四种真 Windows 也只有名字，拿去建日历答参数不对。 */
++static const ICalendarIdentifiersStatics3Vtbl calendars3_vtbl =
++{
++    calendars3_QueryInterface,
++    calendars3_AddRef,
++    calendars3_Release,
++    /* IInspectable methods */
++    calendars3_GetIids,
++    calendars3_GetRuntimeClassName,
++    calendars3_GetTrustLevel,
++    /* ICalendarIdentifiersStatics3 methods */
++    calendars3_get_ChineseLunar,
++    calendars3_get_JapaneseLunar,
++    calendars3_get_KoreanLunar,
++    calendars3_get_TaiwanLunar,
++    calendars3_get_VietnameseLunar,
++};
++
++DEFINE_IINSPECTABLE( clocks, IClockIdentifiersStatics, struct calendar_statics, IActivationFactory_iface )
++NAME( clocks, IClockIdentifiersStatics, TwelveHour, L"12HourClock" )
++NAME( clocks, IClockIdentifiersStatics, TwentyFourHour, L"24HourClock" )
++
++static const IClockIdentifiersStaticsVtbl clocks_vtbl =
++{
++    clocks_QueryInterface,
++    clocks_AddRef,
++    clocks_Release,
++    /* IInspectable methods */
++    clocks_GetIids,
++    clocks_GetRuntimeClassName,
++    clocks_GetTrustLevel,
++    /* IClockIdentifiersStatics methods */
++    clocks_get_TwelveHour,
++    clocks_get_TwentyFourHour,
++};
++
++#define STATICS( class ) {{&statics_vtbl}, {&calendar_factory_vtbl}, {&calendar_factory2_vtbl}, {&calendars_vtbl}, \
++    {&calendars2_vtbl}, {&calendars3_vtbl}, {&clocks_vtbl}, class}
++
++static struct calendar_statics calendar_statics = STATICS( CLASS_CALENDAR );
++static struct calendar_statics calendars_statics = STATICS( CLASS_CALENDARS );
++static struct calendar_statics clocks_statics = STATICS( CLASS_CLOCKS );
++
++IActivationFactory *calendar_factory = &calendar_statics.IActivationFactory_iface;
++IActivationFactory *calendar_identifiers_factory = &calendars_statics.IActivationFactory_iface;
++IActivationFactory *clock_identifiers_factory = &clocks_statics.IActivationFactory_iface;
+--- /dev/null
++++ b/dlls/windows.globalization/calendar_systems.c
+@@ -0,0 +1,411 @@
++/* The calendars of Windows.Globalization.Calendar: which day is which date
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++/*
++ * 每种历法只答一件事：第几年（从头数，不管换没换纪元）的第几个月，从哪天起、有几天。
++ * 日子从 1601 年 1 月 1 日算起。哪天起、哪天止，表里每年每月几天，都是照真 Windows 的
++ * 答案写的（tools/nt-answers/twenty/cal.cpp）。
++ */
++
++const struct calendar_system calendar_systems[SYSTEM_COUNT] =
++{
++    /* 名字、NLS 里的号、头一天、末一天、头一个纪元 */
++    {L"GregorianCalendar", CAL_GREGORIAN, -584388, 3067670, 1},
++    {L"HebrewCalendar", CAL_HEBREW, -6575, 233295, 1},
++    {L"HijriCalendar", CAL_HIJRI, -357375, 3067670, 1},
++    {L"JapaneseCalendar", CAL_JAPAN, 97519, 3067670, 1},
++    {L"JulianCalendar", 0, -584388, 3067670, 1},
++    {L"KoreanCalendar", CAL_KOREA, -584388, 3067670, 1},
++    {L"TaiwanCalendar", CAL_TAIWAN, 113589, 3067670, 1},
++    {L"ThaiCalendar", CAL_THAI, -584388, 3067670, 1},
++    {L"UmAlQuraCalendar", CAL_UMALQURA, 109326, 174175, 1},
++    {L"PersianCalendar", CAL_PERSIAN, -357493, 3067670, 1},
++    {L"ChineseLunarCalendar", 0, 109621, 182648, 77},
++};
++
++/* 一个数是一年，一位是一个月：1 是三十天，0 是二十九天。从 1318 年起。 */
++static const WORD um_al_qura_months[] =
++{
++    0x2ea, 0x6e9, 0xed2, 0xea4, 0xd4a, 0xa96, 0x536, 0xab5, 0xdaa, 0xba4, 0xb49, 0xa93, 0x52b, 0xa57, 0x4b6, 0xab5,
++    0x5aa, 0xd55, 0xd2a, 0xa56, 0x4ae, 0x95d, 0x2ec, 0x6d5, 0x6aa, 0x555, 0x4ab, 0x95b, 0x2ba, 0x575, 0xbb2, 0x764,
++    0x749, 0x655, 0x2ab, 0x55b, 0xada, 0x6d4, 0xec9, 0xd92, 0xd25, 0xa4d, 0x2ad, 0x56d, 0xb6a, 0xb52, 0xaa5, 0xa4b,
++    0x497, 0x937, 0x2b6, 0x575, 0xd6a, 0xd52, 0xa96, 0x92d, 0x25d, 0x4dd, 0xada, 0x5d4, 0xda9, 0xd52, 0xaaa, 0x4d6,
++    0x9b6, 0x374, 0x769, 0x752, 0x6a5, 0x54b, 0xaab, 0x55a, 0xad5, 0xdd2, 0xda4, 0xd49, 0xa95, 0x52d, 0xa5d, 0x55a,
++    0xad5, 0x6aa, 0x695, 0x52b, 0xa57, 0x4ae, 0x976, 0x56c, 0xb55, 0xaaa, 0xa55, 0x4ad, 0x95d, 0x2da, 0x5d9, 0xdb2,
++    0xba4, 0xb4a, 0xa55, 0x2b5, 0x575, 0xb6a, 0xbd2, 0xbc4, 0xb89, 0xa95, 0x52d, 0x5ad, 0xb6a, 0x6d4, 0xdc9, 0xd92,
++    0xaa6, 0x956, 0x2ae, 0x56d, 0x36a, 0xb55, 0xaaa, 0x94d, 0x49d, 0x95d, 0x2ba, 0x5b5, 0x5aa, 0xd55, 0xa9a, 0x92e,
++    0x26e, 0x55d, 0xada, 0x6d4, 0x6a5, 0x54b, 0xa97, 0x54e, 0xaae, 0x5ac, 0xba9, 0xd92, 0xb25, 0x64b, 0xcab, 0x55a,
++    0xb55, 0x6d2, 0xea5, 0xe4a, 0xa95, 0x52d, 0xaad, 0x36c, 0x759, 0x6d2, 0x695, 0x52d, 0xa5b, 0x4ba, 0x9ba, 0x3b4,
++    0xb69, 0xb52, 0xaa6, 0x4b6, 0x96d, 0x2ec, 0x6d9, 0xeb2, 0xd54, 0xd2a, 0xa56, 0x4ae, 0x96d, 0xd6a, 0xb54, 0xb29,
++    0xa93, 0x52b, 0xa57, 0x536, 0xab5, 0x6aa, 0xe93,
++};
++
++/* 从 1901 年起。低十三位同上，再上面是第几个月闰（从零数，零是没有）。 */
++static const DWORD lunar_months[] =
++{
++    0x00752, 0x00ea5, 0x0b64a, 0x0064b, 0x00a9b, 0x09556, 0x0056a, 0x00b59, 0x05752, 0x00752, 0x0db25, 0x00b25,
++    0x00a4b, 0x0b4ab, 0x002ad, 0x0056b, 0x04b69, 0x00da9, 0x0fd92, 0x00e92, 0x00d25, 0x0ba4d, 0x00a56, 0x002b6,
++    0x095b5, 0x006d4, 0x00ea9, 0x05e92, 0x00e92, 0x0cd26, 0x0052b, 0x00a57, 0x0b2b6, 0x00b5a, 0x006d4, 0x06ec9,
++    0x00749, 0x0f693, 0x00a93, 0x0052b, 0x0ca5b, 0x00aad, 0x0056a, 0x09b55, 0x00ba4, 0x00b49, 0x05a93, 0x00a95,
++    0x0f52d, 0x00536, 0x00aad, 0x0b5aa, 0x005b2, 0x00da5, 0x07d4a, 0x00d4a, 0x10a95, 0x00a97, 0x00556, 0x0cab5,
++    0x00ad5, 0x006d2, 0x08ea5, 0x00ea5, 0x0064a, 0x06c97, 0x00a9b, 0x0f55a, 0x0056a, 0x00b69, 0x0b752, 0x00b52,
++    0x00b25, 0x0964b, 0x00a4b, 0x114ab, 0x002ad, 0x0056d, 0x0cb69, 0x00da9, 0x00d92, 0x09d25, 0x00d25, 0x15a4d,
++    0x00a56, 0x002b6, 0x0c5b5, 0x006d5, 0x00ea9, 0x0be92, 0x00e92, 0x00d26, 0x06a56, 0x00a57, 0x114d6, 0x0035a,
++    0x006d5, 0x0b6c9, 0x00749, 0x00693, 0x0952b, 0x0052b, 0x00a5b, 0x0555a, 0x0056a, 0x0fb55, 0x00ba4, 0x00b49,
++    0x0ba93, 0x00a95, 0x0052d, 0x08aad, 0x00ab5, 0x135aa, 0x005d2, 0x00da5, 0x0dd4a, 0x00d4a, 0x00c95, 0x0952e,
++    0x00556, 0x00ab5, 0x055b2, 0x006d2, 0x0cea5, 0x00725, 0x0064b, 0x0ac97, 0x00cab, 0x0055a, 0x06ad6, 0x00b69,
++    0x17752, 0x00b52, 0x00b25, 0x0da4b, 0x00a4b, 0x004ab, 0x0a55b, 0x005ad, 0x00b6a, 0x05b52, 0x00d92, 0x0fd25,
++    0x00d25, 0x00a55, 0x0b4ad, 0x004b6, 0x005b5, 0x06daa, 0x00ec9, 0x11e92, 0x00e92, 0x00d26, 0x0ca56, 0x00a57,
++    0x004d6, 0x086d5, 0x00755, 0x00749, 0x06e93, 0x00693, 0x0f52b, 0x0052b, 0x00a5b, 0x0b55a, 0x0056a, 0x00b65,
++    0x0974a, 0x00b4a, 0x11a95, 0x00a95, 0x0052d, 0x0caad, 0x00ab5, 0x005aa, 0x08ba5, 0x00da5, 0x00d4a, 0x07c95,
++    0x00c96, 0x0f94e, 0x00556, 0x00ab5, 0x0b5b2, 0x006d2, 0x00ea5, 0x08e4a, 0x0064b, 0x10c97, 0x004ab, 0x0055b,
++    0x0cad6, 0x00b6a, 0x00752, 0x09725, 0x00b25, 0x00a8b, 0x0549b, 0x004ab,
++};
++
++/* 波斯历四年一闰，这些年是隔了五年才闰的。 */
++static const WORD persian_late_leaps[] =
++{
++    5, 38, 71, 104, 137, 166, 199, 232, 265, 298, 327, 364, 397, 426, 459, 492, 525, 558, 591, 624,
++    657, 686, 719, 752, 785, 818, 851, 884, 917, 950, 983, 1016, 1049, 1082, 1111, 1144, 1181, 1210, 1243, 1276,
++    1309, 1342, 1375, 1408, 1441, 1474, 1503, 1536, 1573, 1602, 1635, 1668, 1701, 1734, 1767, 1800, 1833, 1866, 1899, 1932,
++    1965, 1998, 2027, 2060, 2093, 2130, 2159, 2192, 2225, 2258, 2291, 2324, 2357, 2390, 2423, 2456, 2489, 2522, 2555, 2584,
++    2617, 2654, 2687, 2716, 2749, 2782, 2819, 2848, 2881, 2914, 2947, 2980, 3013, 3046, 3079, 3112, 3141, 3178, 3211, 3244,
++    3273, 3306, 3339, 3372, 3405, 3438, 3471, 3504, 3537, 3570, 3603, 3636, 3665, 3698, 3731, 3764, 3797, 3830, 3863, 3896,
++    3925, 3958, 3991, 4024, 4057, 4090, 4123, 4156, 4185, 4218, 4251, 4284, 4317, 4350, 4383, 4416, 4445, 4478, 4511, 4544,
++    4577, 4610, 4643, 4672, 4705, 4738, 4771, 4800, 4833, 4866, 4899, 4932, 4965, 4998, 5027, 5060, 5093, 5126, 5155, 5188,
++    5221, 5254, 5283, 5316, 5349, 5382, 5411, 5444, 5477, 5506, 5539, 5572, 5601, 5634, 5667, 5700, 5729, 5762, 5795, 5824,
++    5857, 5890, 5919, 5952, 5985, 6014, 6047, 6076, 6109, 6138, 6171, 6204, 6233, 6266, 6299, 6328, 6361, 6394, 6423, 6452,
++    6485, 6518, 6547, 6580, 6613, 6642, 6671, 6704, 6733, 6766, 6799, 6828, 6861, 6890, 6919, 6952, 6985, 7014, 7043, 7076,
++    7105, 7138, 7167, 7196, 7229, 7258, 7291, 7320, 7349, 7382, 7411, 7444, 7473, 7502, 7531, 7564, 7593, 7626, 7655, 7684,
++    7717, 7746, 7775, 7808, 7837, 7866, 7899, 7928, 7957, 7986, 8015, 8048, 8077, 8106, 8139, 8168, 8197, 8226, 8255, 8288,
++    8317, 8346, 8375, 8408, 8437, 8466, 8495, 8524, 8553, 8586, 8615, 8644, 8673, 8702, 8731, 8760, 8789, 8818, 8851, 8880,
++    8909, 8938, 8967, 8996, 9025, 9054, 9083, 9112, 9141, 9170, 9199, 9228, 9257, 9286, 9315, 9344, 9373,
++};
++
++/* 明治、大正、昭和、平成、令和的头一天。 */
++static const struct { int year, month, day; } japanese_eras[] =
++{
++    {1868, 1, 1}, {1912, 7, 30}, {1926, 12, 25}, {1989, 1, 8}, {2019, 5, 1},
++};
++
++static int divide( int value, int by )
++{
++    return value >= 0 ? value / by : -((by - 1 - value) / by);
++}
++
++/* Years start in March, so that the odd day is the last one. */
++static int solar_day( int year, int month, int day, BOOL julian )
++{
++    int y = month > 2 ? year : year - 1, m = (month + 9) % 12;
++
++    day += (153 * m + 2) / 5 + 365 * y + divide( y, 4 );
++    /* 1601 年 1 月 1 日，两种历法差十天。 */
++    return julian ? day - 584697 : day - divide( y, 100 ) + divide( y, 400 ) - 584695;
++}
++
++static int solar_length( int year, int month, BOOL julian )
++{
++    if (month != 2) return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
++    return year % 4 || (!julian && !(year % 100) && year % 400) ? 28 : 29;
++}
++
++/* The day a Hebrew year would start on, before a year may be too long or too short. */
++static int hebrew_new_moon( int year )
++{
++    int months = (235 * year - 234) / 19, parts = 12084 + 13753 * months, day = months * 29 + parts / 25920;
++    return 3 * (day + 1) % 7 < 3 ? day + 1 : day;
++}
++
++static int hebrew_start( int year )
++{
++    int before = hebrew_new_moon( year - 1 ), day = hebrew_new_moon( year ), after = hebrew_new_moon( year + 1 );
++    return day + (after - day == 356 ? 2 : day - before == 382 ? 1 : 0) - 1957816;
++}
++
++static int bits( DWORD value )
++{
++    int count = 0;
++
++    for (; value; value &= value - 1) ++count;
++    return count;
++}
++
++static int persian_leaps_before( int year )
++{
++    int i, count = 0;
++
++    for (i = 0; i < ARRAY_SIZE(persian_late_leaps) && persian_late_leaps[i] < year; ++i)
++    {
++        int until = i + 1 < ARRAY_SIZE(persian_late_leaps) ? min( year, persian_late_leaps[i + 1] - 4 ) : year;
++        count += (until - persian_late_leaps[i] + 3) / 4;
++    }
++    return count;
++}
++
++static int era_first_day( int era )
++{
++    return solar_day( japanese_eras[era - 1].year, japanese_eras[era - 1].month, japanese_eras[era - 1].day, FALSE );
++}
++
++/* 日本历换纪元的那一年算两年：昭和六十四年和平成元年各是一年。 */
++void calendar_split_year( int system, int number, int *era, int *year )
++{
++    *era = 1;
++    *year = number;
++    if (system == SYSTEM_JAPANESE)
++    {
++        for (*era = ARRAY_SIZE(japanese_eras); *era > 1 && number < japanese_eras[*era - 1].year + *era - 1; --*era) {}
++        *year = number - (japanese_eras[*era - 1].year + *era - 1) + 1;
++    }
++    else if (system == SYSTEM_CHINESE_LUNAR)
++    {
++        *era = 77 + (number - 1) / 60;
++        *year = (number - 1) % 60 + 1;
++    }
++}
++
++int calendar_join_year( int system, int era, int year )
++{
++    if (system == SYSTEM_JAPANESE) return japanese_eras[era - 1].year + era - 1 + year - 1;
++    if (system == SYSTEM_CHINESE_LUNAR) return (era - 77) * 60 + year;
++    return year;
++}
++
++void calendar_eras( int system, int *first, int *last )
++{
++    *first = calendar_systems[system].first_era;
++    *last = system == SYSTEM_JAPANESE ? ARRAY_SIZE(japanese_eras) : system == SYSTEM_CHINESE_LUNAR ? 80 : 1;
++}
++
++/* The year of our own that a year of the calendars made from it is. */
++static int solar_year( int system, int number )
++{
++    int era, year;
++
++    switch (system)
++    {
++    case SYSTEM_KOREAN: return number - 2333;
++    case SYSTEM_TAIWAN: return number + 1911;
++    case SYSTEM_THAI: return number - 543;
++    case SYSTEM_JAPANESE:
++        calendar_split_year( system, number, &era, &year );
++        return japanese_eras[era - 1].year + year - 1;
++    default: return number;
++    }
++}
++
++/* All of the months, also those before the first day and after the last one. */
++int calendar_whole_year( int system, int number )
++{
++    switch (system)
++    {
++    case SYSTEM_HEBREW: return (7 * number + 1) % 19 < 7 ? 13 : 12;
++    case SYSTEM_CHINESE_LUNAR: return lunar_months[number - 38] >> 13 ? 13 : 12;
++    case SYSTEM_THAI: return number == 2483 ? 9 : 12;
++    default: return 12;
++    }
++}
++
++static void whole_month( int system, int number, int index, struct calendar_month *month )
++{
++    int i, year;
++    DWORD row;
++
++    month->number = index + 1;
++    switch (system)
++    {
++    case SYSTEM_HEBREW:
++    {
++        int start = hebrew_start( number ), length = hebrew_start( number + 1 ) - start;
++        BOOL leap = calendar_whole_year( system, number ) == 13;
++
++        for (i = 0; ; ++i)
++        {
++            int kind = i > 5 && leap ? i - 1 : i;
++
++            /* 第二、三个月有时多一天、少一天；闰年的第六个月三十天。 */
++            if (kind == 1) month->length = length % 10 == 5 ? 30 : 29;
++            else if (kind == 2) month->length = length % 10 == 3 ? 29 : 30;
++            else month->length = kind % 2 ? 29 : 30;
++            if (i == 5 && leap) month->length = 30;
++            if (i == index) break;
++            start += month->length;
++        }
++        month->start = start;
++        break;
++    }
++
++    case SYSTEM_HIJRI:
++        month->start = -357375 + (number - 1) * 354 + (11 * number + 3) / 30 + index * 29 + (index + 1) / 2;
++        month->length = index == 11 ? 29 + ((11 * number + 14) % 30 < 11) : 30 - index % 2;
++        break;
++
++    case SYSTEM_UM_AL_QURA:
++        month->start = calendar_systems[system].first_day;
++        for (i = 0; i < number - 1318; ++i) month->start += 348 + bits( um_al_qura_months[i] );
++        row = um_al_qura_months[i];
++        month->start += index * 29 + bits( row & ((1 << index) - 1) );
++        month->length = 29 + (row >> index & 1);
++        break;
++
++    case SYSTEM_PERSIAN:
++        month->start = calendar_systems[system].first_day + (number - 1) * 365 + persian_leaps_before( number )
++                + index * 30 + min( index, 6 );
++        month->length = index < 6 ? 31 : index < 11 ? 30
++                : 29 + persian_leaps_before( number + 1 ) - persian_leaps_before( number );
++        break;
++
++    case SYSTEM_CHINESE_LUNAR:
++        month->start = calendar_systems[system].first_day;
++        for (i = 0; i < number - 38; ++i) month->start += calendar_whole_year( system, i + 38 ) * 29 + bits( lunar_months[i] & 0x1fff );
++        row = lunar_months[i];
++        month->start += index * 29 + bits( row & ((1 << index) - 1) );
++        month->length = 29 + (row >> index & 1);
++        break;
++
++    default:
++        year = solar_year( system, number );
++        /* 泰国以前一年从四月起，1940 年只有九个月，再往后和我们一样。 */
++        if (system == SYSTEM_THAI && number < 2484 && (month->number += 3) > 12)
++        {
++            month->number -= 12;
++            ++year;
++        }
++        month->start = solar_day( year, month->number, 1, system == SYSTEM_JULIAN );
++        month->length = solar_length( year, month->number, system == SYSTEM_JULIAN );
++        break;
++    }
++}
++
++static void days_that_count( int system, int number, int *first, int *last )
++{
++    int era, year;
++
++    *first = calendar_systems[system].first_day;
++    *last = calendar_systems[system].last_day;
++    if (system != SYSTEM_JAPANESE) return;
++    calendar_split_year( system, number, &era, &year );
++    *first = era_first_day( era );
++    if (era < ARRAY_SIZE(japanese_eras)) *last = era_first_day( era + 1 ) - 1;
++}
++
++/* 头一年、末一年和换纪元的那一年不是整的：只有这几个月，头一个月、末一个月只有这几天。 */
++void calendar_months( int system, int number, int *first, int *count )
++{
++    int first_day, last_day, last = calendar_whole_year( system, number ) - 1;
++    struct calendar_month month;
++
++    days_that_count( system, number, &first_day, &last_day );
++    for (*first = 0; *first < last; ++*first)
++    {
++        whole_month( system, number, *first, &month );
++        if (month.start + month.length > first_day) break;
++    }
++    for (; last > *first; --last)
++    {
++        whole_month( system, number, last, &month );
++        if (month.start <= last_day) break;
++    }
++    *count = last - *first + 1;
++}
++
++void calendar_month( int system, int number, int index, struct calendar_month *month )
++{
++    int first_day, last_day;
++
++    days_that_count( system, number, &first_day, &last_day );
++    whole_month( system, number, index, month );
++    month->first_day = max( first_day - month->start, 0 ) + 1;
++    month->last_day = min( last_day - month->start + 1, month->length );
++}
++
++void calendar_years( int system, int *first, int *last )
++{
++    int unused;
++
++    calendar_find_day( system, calendar_systems[system].first_day, first, &unused, &unused );
++    calendar_find_day( system, calendar_systems[system].last_day, last, &unused, &unused );
++}
++
++/* The year, the month (from zero) and the day (from one) of a day that the calendar has. */
++void calendar_find_day( int system, int day, int *number, int *index, int *in_month )
++{
++    int since = day - calendar_systems[system].first_day, first, count, last;
++    struct calendar_month month;
++
++    /* 先估一年，再一年一年地挪到对。估的时候宁早勿晚。 */
++    switch (system)
++    {
++    case SYSTEM_HEBREW: *number = 5343 + since / 366; last = 6000; break;
++    case SYSTEM_HIJRI: *number = 1 + (int)(since / 354.37); last = 9666; break;
++    case SYSTEM_UM_AL_QURA: *number = 1318 + since / 355; last = 1500; break;
++    case SYSTEM_PERSIAN: *number = 1 + (int)(since / 365.25); last = 9378; break;
++    case SYSTEM_CHINESE_LUNAR: *number = 38 + since / 366; last = 237; break;
++    default:
++        *number = (int)((day + 584388) / 365.25) + 1;
++        if (system == SYSTEM_KOREAN) *number += 2333;
++        if (system == SYSTEM_TAIWAN) *number = max( *number - 1911, 1 );
++        if (system == SYSTEM_THAI) *number += *number + 543 > 2484 ? 543 : 542;
++        if (system == SYSTEM_JAPANESE)
++        {
++            int era = ARRAY_SIZE(japanese_eras);
++
++            while (era > 1 && day < era_first_day( era )) --era;
++            *number = max( *number, japanese_eras[era - 1].year ) + era - 1;
++        }
++        last = INT_MAX;
++        break;
++    }
++    for (; *number < last; ++*number)
++    {
++        int days_first, days_last;
++
++        whole_month( system, *number, calendar_whole_year( system, *number ) - 1, &month );
++        days_that_count( system, *number, &days_first, &days_last );
++        if (day < month.start + month.length && day <= days_last) break;
++    }
++    calendar_months( system, *number, &first, &count );
++    for (*index = first + count - 1; ; --*index)
++    {
++        whole_month( system, *number, *index, &month );
++        if (day >= month.start || *index == first) break;
++    }
++    *in_month = day - month.start + 1;
++}
++
++/* The month that a Chinese year has twice, or -1. */
++int calendar_leap_month( int system, int number )
++{
++    if (system != SYSTEM_CHINESE_LUNAR || !(lunar_months[number - 38] >> 13)) return -1;
++    return lunar_months[number - 38] >> 13;
++}
++
++void calendar_years_in_era( int system, int era, int *first, int *last )
++{
++    int first_year, last_year, first_era, last_era;
++
++    calendar_years( system, &first_year, &last_year );
++    calendar_split_year( system, first_year, &first_era, first );
++    calendar_split_year( system, last_year, &last_era, last );
++    if (era != first_era) *first = 1;
++    if (era == last_era) return;
++    *last = system == SYSTEM_JAPANESE ? japanese_eras[era].year - japanese_eras[era - 1].year + 1 : 60;
++}
+--- a/dlls/windows.globalization/classes.idl
++++ b/dlls/windows.globalization/classes.idl
+@@ -28,6 +28,7 @@
+ import "windows.foundation.idl";
+ import "windows.system.idl";
+ import "windows.globalization.idl";
++import "windows.globalization.datetimeformatting.idl";
+ import "windows.globalization.numberformatting.idl";
+ import "windows.system.userprofile.idl";
+ 
+@@ -35,10 +36,16 @@
+     runtimeclass GlobalizationPreferences;
+ }
+ namespace Windows.Globalization {
++    runtimeclass Calendar;
++    runtimeclass CalendarIdentifiers;
++    runtimeclass ClockIdentifiers;
+     runtimeclass Language;
+     runtimeclass GeographicRegion;
+     runtimeclass ApplicationLanguages;
+ }
++namespace Windows.Globalization.DateTimeFormatting {
++    runtimeclass DateTimeFormatter;
++}
+ namespace Windows.Globalization.NumberFormatting {
+     runtimeclass CurrencyFormatter;
+     runtimeclass DecimalFormatter;
+--- /dev/null
++++ b/dlls/windows.globalization/datetimeformatting.c
+@@ -0,0 +1,1443 @@
++/*
++ * Dates and times as the languages write them.
++ *
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "weakref.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++#define LRM 0x200e
++#define RLM 0x200f
++
++/*
++ * 花样不另有一张表：长日期、短日期、年月、月日、时间这几样都是系统（NLS）里那几串格式，挑出和模板
++ * 对得上的，对不上的换掉里头的一两格。每一段前面放一个方向记号。什么时候挑哪几串，照真 Windows。
++ */
++
++enum part
++{
++    PART_TEXT, PART_ERA, PART_YEAR, PART_MONTH, PART_LONE_MONTH, PART_WEEKDAY, PART_LONE_WEEKDAY, PART_DAY, PART_HALF,
++    PART_HOUR, PART_MINUTE, PART_SECOND, PART_ZONE, PART_OPEN, PART_CLOSE
++};
++
++/* The numbers of the enumerations in the interface. */
++enum form { FORM_NONE, FORM_DEFAULT, FORM_ABBREVIATED, FORM_FULL, FORM_NUMBER };
++
++static const struct field
++{
++    const WCHAR *name;
++    enum part part;
++    enum form form;
++    BOOL digits;        /* takes a number, as in (2) */
++}
++fields[] =
++{
++    {L"era.abbreviated", PART_ERA, FORM_ABBREVIATED, TRUE},
++    {L"year.full", PART_YEAR, FORM_FULL, TRUE},
++    {L"year.abbreviated", PART_YEAR, FORM_ABBREVIATED, TRUE},
++    {L"month.full", PART_MONTH, FORM_FULL},
++    {L"month.abbreviated", PART_MONTH, FORM_ABBREVIATED, TRUE},
++    {L"month.integer", PART_MONTH, FORM_NUMBER, TRUE},
++    {L"month.solo.full", PART_LONE_MONTH, FORM_FULL},
++    {L"month.solo.abbreviated", PART_LONE_MONTH, FORM_ABBREVIATED, TRUE},
++    {L"dayofweek.full", PART_WEEKDAY, FORM_FULL},
++    {L"dayofweek.abbreviated", PART_WEEKDAY, FORM_ABBREVIATED, TRUE},
++    {L"dayofweek.solo.full", PART_LONE_WEEKDAY, FORM_FULL},
++    {L"dayofweek.solo.abbreviated", PART_LONE_WEEKDAY, FORM_ABBREVIATED, TRUE},
++    {L"day.integer", PART_DAY, FORM_NUMBER, TRUE},
++    {L"period.abbreviated", PART_HALF, FORM_ABBREVIATED, TRUE},
++    {L"hour.integer", PART_HOUR, FORM_NUMBER, TRUE},
++    {L"minute.integer", PART_MINUTE, FORM_NUMBER, TRUE},
++    {L"second.integer", PART_SECOND, FORM_NUMBER, TRUE},
++    {L"timezone.full", PART_ZONE, FORM_FULL},
++    {L"timezone.abbreviated", PART_ZONE, FORM_ABBREVIATED, TRUE},
++    {L"openbrace", PART_OPEN},
++    {L"closebrace", PART_CLOSE},
++};
++
++/* What stands between two braces. */
++static const struct field *find_field( const WCHAR *str, size_t length, int *digits )
++{
++    int i;
++
++    *digits = 0;
++    if (length > 3 && str[length - 1] == ')' && str[length - 3] == '(')
++    {
++        if (str[length - 2] < '1' || str[length - 2] > '9') return NULL;
++        *digits = str[length - 2] - '0';
++        length -= 3;
++    }
++    for (i = 0; i < ARRAY_SIZE(fields); ++i)
++        if (wcslen( fields[i].name ) == length && !wcsncmp( fields[i].name, str, length ))
++            return *digits && !fields[i].digits ? NULL : fields + i;
++    return NULL;
++}
++
++/* A string that grows. */
++struct text
++{
++    WCHAR *chars;
++    size_t length, size;
++    BOOL failed;
++};
++
++static void add_text( struct text *text, const WCHAR *str, size_t length )
++{
++    WCHAR *chars;
++
++    if (text->failed) return;
++    if (text->size - text->length < length)
++    {
++        size_t size = max( text->size * 2, text->length + length + 64 );
++
++        if (!(chars = realloc( text->chars, size * sizeof(WCHAR) )))
++        {
++            text->failed = TRUE;
++            return;
++        }
++        text->chars = chars;
++        text->size = size;
++    }
++    memcpy( text->chars + text->length, str, length * sizeof(WCHAR) );
++    text->length += length;
++}
++
++static HRESULT finish_text( struct text *text, HSTRING *value )
++{
++    HRESULT hr = text->failed ? E_OUTOFMEMORY : WindowsCreateString( text->chars, text->length, value );
++
++    free( text->chars );
++    memset( text, 0, sizeof(*text) );
++    return hr;
++}
++
++/* A way to write a date or a time, taken apart. */
++struct picture
++{
++    struct piece
++    {
++        BYTE part, form, digits;
++        BYTE start, length;     /* of the words in between */
++    } pieces[32];
++    int count;
++    WCHAR words[128];
++    int used;
++};
++
++struct pictures
++{
++    struct picture *items;
++    int count, size;
++    BOOL failed;
++    CALID system;               /* the calendar whose ones are wanted */
++};
++
++static struct piece *find_piece( struct picture *picture, enum part part )
++{
++    int i;
++
++    for (i = 0; i < picture->count; ++i) if (picture->pieces[i].part == part) return picture->pieces + i;
++    return NULL;
++}
++
++static void add_piece( struct picture *picture, enum part part, enum form form, int digits )
++{
++    struct piece piece = {part, form, digits};
++
++    if (picture->count < ARRAY_SIZE(picture->pieces)) picture->pieces[picture->count++] = piece;
++}
++
++static void add_word( struct picture *picture, WCHAR ch )
++{
++    struct piece *last = picture->count ? picture->pieces + picture->count - 1 : NULL;
++
++    if (picture->used == ARRAY_SIZE(picture->words)) return;
++    if (!last || last->part != PART_TEXT)
++    {
++        if (picture->count == ARRAY_SIZE(picture->pieces)) return;
++        last = picture->pieces + picture->count++;
++        memset( last, 0, sizeof(*last) );
++        last->start = picture->used;
++    }
++    picture->words[picture->used++] = ch;
++    ++last->length;
++}
++
++/* From the letters that NLS has: dddd, d MMMM yyyy. */
++static void read_picture( const WCHAR *str, struct picture *picture )
++{
++    BOOL quoted = FALSE;
++    int count;
++
++    memset( picture, 0, sizeof(*picture) );
++    for (; *str; str += count)
++    {
++        count = 1;
++        if (*str == '\'')
++        {
++            if (str[1] == '\'')
++            {
++                add_word( picture, '\'' );
++                count = 2;
++            }
++            else quoted = !quoted;
++            continue;
++        }
++        if (*str == LRM || *str == RLM) continue;
++        if (quoted || !wcschr( L"dMyghHmst", *str ))
++        {
++            add_word( picture, *str );
++            continue;
++        }
++        while (str[count] == *str) ++count;
++        switch (*str)
++        {
++        case 'd':
++            if (count > 2) add_piece( picture, PART_WEEKDAY, count > 3 ? FORM_FULL : FORM_ABBREVIATED, 0 );
++            else add_piece( picture, PART_DAY, FORM_NUMBER, count > 1 ? 2 : 0 );
++            break;
++        case 'M':
++            if (count > 2) add_piece( picture, PART_MONTH, count > 3 ? FORM_FULL : FORM_ABBREVIATED, 0 );
++            else add_piece( picture, PART_MONTH, FORM_NUMBER, count > 1 ? 2 : 0 );
++            break;
++        case 'y':
++            if (count > 2) add_piece( picture, PART_YEAR, FORM_FULL, 0 );
++            else add_piece( picture, PART_YEAR, FORM_ABBREVIATED, count > 1 ? 2 : 0 );
++            break;
++        case 'g':
++            add_piece( picture, PART_ERA, FORM_ABBREVIATED, 0 );
++            break;
++        case 't':
++            add_piece( picture, PART_HALF, FORM_ABBREVIATED, count > 1 ? 0 : 1 );
++            break;
++        default:
++            add_piece( picture, *str == 'm' ? PART_MINUTE : *str == 's' ? PART_SECOND : PART_HOUR, FORM_NUMBER, count > 1 ? 2 : 0 );
++            break;
++        }
++    }
++}
++
++static void add_picture( struct pictures *list, const struct picture *picture )
++{
++    struct picture *items;
++    int i;
++
++    if (!picture->count || list->failed) return;
++    for (i = 0; i < list->count; ++i) if (!memcmp( list->items + i, picture, sizeof(*picture) )) return;
++    if (list->count == list->size)
++    {
++        int size = list->size ? list->size * 2 : 16;
++
++        if (!(items = realloc( list->items, size * sizeof(*items) )))
++        {
++            list->failed = TRUE;
++            return;
++        }
++        list->items = items;
++        list->size = size;
++    }
++    list->items[list->count++] = *picture;
++}
++
++static void add_string( struct pictures *list, const WCHAR *str )
++{
++    struct picture picture;
++
++    read_picture( str, &picture );
++    add_picture( list, &picture );
++}
++
++static BOOL CALLBACK add_date( WCHAR *str, CALID system, LPARAM param )
++{
++    struct pictures *list = (struct pictures *)param;
++
++    if (system == list->system) add_string( list, str );
++    return TRUE;
++}
++
++static BOOL CALLBACK add_time( WCHAR *str, LPARAM param )
++{
++    add_string( (struct pictures *)param, str );
++    return TRUE;
++}
++
++static void load_dates( struct pictures *list, const WCHAR *locale, int system, DWORD kind )
++{
++    int count = list->count, i;
++
++    list->system = calendar_systems[system].id;
++    EnumDateFormatsExEx( add_date, locale, kind, (LPARAM)list );
++    if (list->count == count)
++    {
++        /* 没有自己写法的历法（韩国、台湾用英文写）照公历的。 */
++        list->system = CAL_GREGORIAN;
++        EnumDateFormatsExEx( add_date, locale, kind, (LPARAM)list );
++    }
++    for (i = count; system == SYSTEM_HEBREW && i < list->count; ++i)
++    {
++        struct piece *year = find_piece( list->items + i, PART_YEAR );
++
++        /* 希伯来历的年不写千位。 */
++        if (!year) continue;
++        year->form = FORM_ABBREVIATED;
++        year->digits = 3;
++    }
++}
++
++/*
++ * The template: what is wanted, in the order that it is told back.
++ */
++
++enum wish
++{
++    WISH_DATE, WISH_TIME, WISH_YEAR, WISH_MONTH, WISH_DAY, WISH_WEEKDAY, WISH_HOUR, WISH_MINUTE, WISH_SECOND, WISH_ZONE,
++    WISH_COUNT
++};
++
++enum { READY_SHORT = 1, READY_LONG = 2 };
++
++static const struct
++{
++    const WCHAR *name;
++    enum wish wish;
++    int form;
++}
++words[] =
++{
++    {L"shortdate", WISH_DATE, READY_SHORT}, {L"longdate", WISH_DATE, READY_LONG},
++    {L"shorttime", WISH_TIME, READY_SHORT}, {L"longtime", WISH_TIME, READY_LONG},
++    {L"year", WISH_YEAR, FORM_DEFAULT}, {L"year.abbreviated", WISH_YEAR, FORM_ABBREVIATED}, {L"year.full", WISH_YEAR, FORM_FULL},
++    {L"month", WISH_MONTH, FORM_DEFAULT}, {L"month.abbreviated", WISH_MONTH, FORM_ABBREVIATED},
++    {L"month.full", WISH_MONTH, FORM_FULL}, {L"month.numeric", WISH_MONTH, FORM_NUMBER}, {L"day", WISH_DAY, FORM_DEFAULT},
++    {L"dayofweek", WISH_WEEKDAY, FORM_DEFAULT}, {L"dayofweek.abbreviated", WISH_WEEKDAY, FORM_ABBREVIATED},
++    {L"dayofweek.full", WISH_WEEKDAY, FORM_FULL}, {L"hour", WISH_HOUR, FORM_DEFAULT}, {L"minute", WISH_MINUTE, FORM_DEFAULT},
++    {L"second", WISH_SECOND, FORM_DEFAULT}, {L"timezone", WISH_ZONE, FORM_DEFAULT},
++    {L"timezone.abbreviated", WISH_ZONE, FORM_ABBREVIATED}, {L"timezone.full", WISH_ZONE, FORM_FULL},
++};
++
++#define WITH( wish ) (1u << (wish))
++#define ALL_OF_DATE (WITH( WISH_YEAR ) | WITH( WISH_MONTH ) | WITH( WISH_DAY ) | WITH( WISH_WEEKDAY ))
++#define ALL_OF_TIME (WITH( WISH_HOUR ) | WITH( WISH_MINUTE ) | WITH( WISH_SECOND ))
++
++static UINT wishes( const int wish[WISH_COUNT] )
++{
++    UINT set = 0;
++    int i;
++
++    for (i = 0; i < WISH_COUNT; ++i) if (wish[i]) set |= WITH( i );
++    return set;
++}
++
++static BOOL makes_sense( const int wish[WISH_COUNT] )
++{
++    UINT set = wishes( wish );
++
++    if (set & (WITH( WISH_DATE ) | WITH( WISH_TIME ))) return !(set & ~(WITH( WISH_DATE ) | WITH( WISH_TIME )));
++    switch (set & ALL_OF_TIME)
++    {
++    case 0:
++        if (set & WITH( WISH_ZONE )) return !(set & ALL_OF_DATE);
++        break;
++    case WITH( WISH_HOUR ):
++    case WITH( WISH_HOUR ) | WITH( WISH_MINUTE ):
++    case ALL_OF_TIME:
++        break;
++    default:
++        return FALSE;
++    }
++    switch (set & ALL_OF_DATE)
++    {
++    case 0:
++        return set != 0;
++    case WITH( WISH_YEAR ):
++    case WITH( WISH_MONTH ):
++    case WITH( WISH_DAY ):
++    case WITH( WISH_YEAR ) | WITH( WISH_MONTH ):
++        return !(set & ALL_OF_TIME);        /* a time goes with a day */
++    case WITH( WISH_MONTH ) | WITH( WISH_DAY ):
++    case WITH( WISH_WEEKDAY ):
++    case WITH( WISH_DAY ) | WITH( WISH_WEEKDAY ):
++    case WITH( WISH_YEAR ) | WITH( WISH_MONTH ) | WITH( WISH_DAY ):
++    case WITH( WISH_MONTH ) | WITH( WISH_DAY ) | WITH( WISH_WEEKDAY ):
++    case ALL_OF_DATE:
++        return TRUE;
++    }
++    return FALSE;
++}
++
++static BOOL read_template( const WCHAR *str, int wish[WISH_COUNT] )
++{
++    size_t length;
++    int i;
++
++    memset( wish, 0, WISH_COUNT * sizeof(*wish) );
++    for (;; str += length)
++    {
++        while (*str == ' ') ++str;
++        if (!*str) return makes_sense( wish );
++        length = wcscspn( str, L" " );
++        for (i = 0; i < ARRAY_SIZE(words); ++i)
++            if (wcslen( words[i].name ) == length && !wcsncmp( words[i].name, str, length )) break;
++        if (i == ARRAY_SIZE(words) || wish[words[i].wish]) return FALSE;
++        wish[words[i].wish] = words[i].form;
++    }
++}
++
++static HRESULT write_template( const int wish[WISH_COUNT], HSTRING *value )
++{
++    struct text text = {0};
++    int i, k;
++
++    for (i = 0; i < WISH_COUNT; ++i) for (k = 0; wish[i] && k < ARRAY_SIZE(words); ++k)
++    {
++        if (words[k].wish != i || words[k].form != wish[i]) continue;
++        if (text.length) add_text( &text, L" ", 1 );
++        add_text( &text, words[k].name, wcslen( words[k].name ) );
++    }
++    return finish_text( &text, value );
++}
++
++/* A pattern of the program's own. Words alone are none. */
++static BOOL check_pattern( const WCHAR *str, size_t length, BOOL *dates )
++{
++    const WCHAR *end = str + length, *close;
++    const struct field *field;
++    BOOL found = FALSE;
++    int digits;
++
++    *dates = FALSE;
++    for (; str < end; ++str)
++    {
++        if (*str == '}') return FALSE;
++        if (*str != '{' || str + 1 == end) continue;
++        for (close = str + 1; close < end && *close != '}';) ++close;
++        if (close == end || !(field = find_field( str + 1, close - str - 1, &digits ))) return FALSE;
++        if (field->part < PART_OPEN) found = TRUE;
++        if (field->part < PART_HALF) *dates = TRUE;
++        str = close;
++    }
++    return found;
++}
++
++/*
++ * From the template to the patterns.
++ */
++
++/* The languages of a list: one that is there, or that begins with one of them. */
++static BOOL is_language( const WCHAR *locale, const WCHAR *name )
++{
++    size_t length = wcslen( name );
++
++    return !wcsnicmp( locale, name, length ) && (!locale[length] || locale[length] == '-');
++}
++
++struct saying
++{
++    const WCHAR *language, *picture;
++};
++
++static const WCHAR *find_saying( const WCHAR *locale, const struct saying *list, int count, const WCHAR *usual )
++{
++    int i;
++
++    for (i = 0; i < count; ++i) if (is_language( locale, list[i].language )) return list[i].picture;
++    return usual;
++}
++
++/* Some say "year" after the number. */
++static void year_picture( const WCHAR *locale, int system, enum form form, struct pictures *list )
++{
++    static const struct saying years[] =
++    {
++        {L"ja", L"yyyy'\u5e74'"}, {L"zh", L"yyyy'\u5e74'"}, {L"ko", L"yyyy'\ub144'"}, {L"ru", L"yyyy' \u0433.'"},
++        {L"bg", L"yyyy' \u0433.'"}, {L"uk", L"yyyy' \u0440.'"}, {L"kk", L"yyyy' \u0436.'"}, {L"ky", L"yyyy'-\u0436.'"},
++        {L"az-Cyrl", L"yyyy"}, {L"az", L"yyyy'-c\u00fc il'"}, {L"ba", L"yyyy' \u0439'"}, {L"tt", L"yyyy' \u0435\u043b'"},
++        {L"sah", L"yyyy' \u0441.'"}, {L"tg", L"yyyy' \u0441.'"}, {L"uz-Cyrl", L"yyyy' \u0439\u0438\u043b'"},
++        {L"uz-Arab", L"yyyy"}, {L"uz", L"yyyy' yil'"}, {L"tk", L"yyyy' \u00fdyl.'"}, {L"lt", L"yyyy' m.'"}, {L"lv", L"yyyy'. gada'"},
++        {L"ka", L"yyyy' \u10ec\u10d4\u10da\u10d8'"},
++    };
++    WCHAR str[64] = {0};
++    struct picture picture;
++
++    if (system == SYSTEM_JAPANESE || (system == SYSTEM_KOREAN && is_language( locale, L"ko" ))) wcscpy( str, L"gg " );
++    else if ((system == SYSTEM_TAIWAN && is_language( locale, L"zh" )) || (system == SYSTEM_THAI && is_language( locale, L"th" )))
++        wcscpy( str, L"gg" );
++    wcscat( str, find_saying( locale, years, ARRAY_SIZE(years), L"yyyy" ) );
++    read_picture( str, &picture );
++    if (form == FORM_ABBREVIATED) find_piece( &picture, PART_YEAR )->form = form;
++    add_picture( list, &picture );
++}
++
++static BOOL fits( struct picture *picture, enum part part, int wish )
++{
++    struct piece *piece = find_piece( picture, part );
++
++    return !piece || wish < FORM_ABBREVIATED || piece->form == wish;
++}
++
++static void change_form( struct picture *picture, enum part part, int wish )
++{
++    struct piece *piece = find_piece( picture, part );
++
++    if (!piece || wish < FORM_ABBREVIATED || piece->form == wish) return;
++    if (part == PART_MONTH && (wish == FORM_NUMBER || piece->form == FORM_NUMBER)) return;
++    piece->form = wish;
++    piece->digits = 0;
++}
++
++static BOOL is_number( struct picture *picture )
++{
++    struct piece *month = find_piece( picture, PART_MONTH );
++
++    return month && month->form == FORM_NUMBER;
++}
++
++/* 先挑每一格都对得上的。一串都没有，就让一步：月份同是名字（或同是数字）的里头，先要星期对得上的，再要年
++ * 对得上的，再是随便哪串；对不上的那几格换掉。 */
++static void choose_pictures( const struct pictures *from, const int wish[WISH_COUNT], struct pictures *list )
++{
++    int count = list->count, month = wish[WISH_MONTH], step, i;
++    struct picture picture;
++
++    for (step = 0; step < 6 && list->count == count; ++step) for (i = 0; i < from->count; ++i)
++    {
++        BOOL year, weekday;
++
++        picture = from->items[i];
++        year = fits( &picture, PART_YEAR, wish[WISH_YEAR] );
++        weekday = fits( &picture, PART_WEEKDAY, wish[WISH_WEEKDAY] );
++        if (step < 5 && month >= FORM_ABBREVIATED && is_number( &picture ) != (month == FORM_NUMBER)) continue;
++        if (!step && !fits( &picture, PART_MONTH, month )) continue;
++        if ((step < 3 && !weekday) || ((step < 2 || step == 3) && !year)) continue;
++        change_form( &picture, PART_YEAR, wish[WISH_YEAR] );
++        change_form( &picture, PART_MONTH, month );
++        change_form( &picture, PART_WEEKDAY, wish[WISH_WEEKDAY] );
++        add_picture( list, &picture );
++    }
++}
++
++/* The ones with a day of the week, or the ones without. */
++static void keep_weekdays( struct pictures *list, int first, BOOL keep )
++{
++    int i, count = first;
++
++    for (i = first; i < list->count; ++i)
++        if (!find_piece( list->items + i, PART_WEEKDAY ) == !keep) list->items[count++] = list->items[i];
++    list->count = count;
++}
++
++static void add_weekdays( struct pictures *list )
++{
++    int i;
++
++    for (i = 0; i < list->count; ++i)
++    {
++        struct picture old = list->items[i], *picture = list->items + i;
++        int count = min( old.count, ARRAY_SIZE(picture->pieces) - 2 );
++
++        memset( picture, 0, sizeof(*picture) );
++        add_piece( picture, PART_WEEKDAY, FORM_FULL, 0 );
++        memcpy( picture->words, old.words, sizeof(old.words) );
++        picture->used = old.used;
++        add_word( picture, ' ' );
++        memcpy( picture->pieces + picture->count, old.pieces, count * sizeof(*old.pieces) );
++        picture->count += count;
++    }
++}
++
++static void date_pictures( const WCHAR *locale, int system, const int wish[WISH_COUNT], struct pictures *list )
++{
++    static const struct saying days[] = {{L"ja", L"d'\u65e5'"}, {L"zh", L"d'\u65e5'"}, {L"ko", L"d'\uc77c'"}},
++            weekdays[] = {{L"ja", L"d'\u65e5' (ddd)"}, {L"zh", L"d'\u65e5' (dddd)"}, {L"ko", L"d'\uc77c' (dddd)"},
++                {L"de", L"d. ddd"}, {L"da", L"d. ddd"}};
++    int first, changed[WISH_COUNT], i;
++    struct pictures from = {0};
++    struct picture picture;
++    WCHAR str[80];
++
++    memcpy( changed, wish, sizeof(changed) );
++    switch (wishes( wish ) & (ALL_OF_DATE | WITH( WISH_DATE )))
++    {
++    case WITH( WISH_DATE ):
++        load_dates( list, locale, system, wish[WISH_DATE] == READY_LONG ? DATE_LONGDATE : DATE_SHORTDATE );
++        return;
++    case WITH( WISH_YEAR ):
++        year_picture( locale, system, wish[WISH_YEAR], list );
++        return;
++    case WITH( WISH_MONTH ):
++        memset( &picture, 0, sizeof(picture) );
++        if (wish[WISH_MONTH] == FORM_NUMBER) add_piece( &picture, PART_MONTH, FORM_NUMBER, 0 );
++        else add_piece( &picture, PART_LONE_MONTH, wish[WISH_MONTH] == FORM_ABBREVIATED ? FORM_ABBREVIATED : FORM_FULL, 0 );
++        add_picture( list, &picture );
++        return;
++    case WITH( WISH_DAY ):
++        add_string( list, find_saying( locale, days, ARRAY_SIZE(days), L"d" ) );
++        return;
++    case WITH( WISH_WEEKDAY ):
++        memset( &picture, 0, sizeof(picture) );
++        add_piece( &picture, wishes( wish ) & ALL_OF_TIME ? PART_WEEKDAY : PART_LONE_WEEKDAY,
++                wish[WISH_WEEKDAY] == FORM_ABBREVIATED ? FORM_ABBREVIATED : FORM_FULL, 0 );
++        add_picture( list, &picture );
++        return;
++    case WITH( WISH_DAY ) | WITH( WISH_WEEKDAY ):
++        add_string( list, find_saying( locale, weekdays, ARRAY_SIZE(weekdays), L"ddd d" ) );
++        return;
++
++    case WITH( WISH_YEAR ) | WITH( WISH_MONTH ):
++        load_dates( &from, locale, system, DATE_YEARMONTH );
++        choose_pictures( &from, wish, list );
++        for (i = 0; i < list->count; ++i)
++        {
++            struct piece *month = find_piece( list->items + i, PART_MONTH );
++
++            if (month && month->form != FORM_NUMBER) month->part = PART_LONE_MONTH;
++        }
++        break;
++    case WITH( WISH_MONTH ) | WITH( WISH_DAY ):
++        load_dates( &from, locale, system, DATE_MONTHDAY );
++        /* 中日韩的「缩写的月份」本来就是数字加一个「月」字。 */
++        if (wish[WISH_MONTH] == FORM_ABBREVIATED && is_language( locale, L"zh" )) changed[WISH_MONTH] = FORM_NUMBER;
++        else if (wish[WISH_MONTH] == FORM_ABBREVIATED && (is_language( locale, L"ja" ) || is_language( locale, L"ko" )))
++            changed[WISH_MONTH] = FORM_FULL;
++        choose_pictures( &from, changed, list );
++        break;
++    case WITH( WISH_MONTH ) | WITH( WISH_DAY ) | WITH( WISH_WEEKDAY ):
++        if (GetCalendarInfoEx( locale, calendar_systems[system].id, NULL, CAL_SRELATIVELONGDATE, str, ARRAY_SIZE(str), NULL )
++                || GetLocaleInfoEx( locale, LOCALE_SRELATIVELONGDATE, str, ARRAY_SIZE(str) )) add_string( &from, str );
++        choose_pictures( &from, wish, list );
++        break;
++    default:
++        load_dates( &from, locale, system, DATE_LONGDATE );
++        keep_weekdays( &from, 0, wish[WISH_WEEKDAY] != 0 );
++        first = from.count;
++        load_dates( &from, locale, system, DATE_SHORTDATE );
++        keep_weekdays( &from, first, wish[WISH_WEEKDAY] != 0 );
++        if (!from.count)
++        {
++            /* 泰语的长日期里没有带星期的，就写在前头。 */
++            load_dates( &from, locale, system, DATE_LONGDATE );
++            keep_weekdays( &from, 0, FALSE );
++            add_weekdays( &from );
++        }
++        choose_pictures( &from, wish, list );
++        break;
++    }
++    list->failed |= from.failed;
++    free( from.items );
++}
++
++/* 只要钟点：「3:04 PM」去掉分成了「3 PM」，「15:04」的分写成「00」。 */
++static void drop_minutes( struct picture *picture )
++{
++    struct picture old = *picture;
++    BOOL half = !!find_piece( &old, PART_HALF );
++    int i, k;
++
++    memset( picture, 0, sizeof(*picture) );
++    for (i = 0; i < old.count; ++i)
++    {
++        struct piece *piece = old.pieces + i;
++
++        if (piece->part == PART_MINUTE)
++        {
++            if (half || old.used + 2 > ARRAY_SIZE(old.words)) continue;
++            /* A piece of its own, with a mark before it. */
++            piece->part = PART_TEXT;
++            piece->start = old.used;
++            piece->length = 2;
++            old.words[old.used++] = '0';
++            old.words[old.used++] = '0';
++        }
++        else if (piece->part == PART_TEXT && half && i + 1 < old.count && piece[1].part == PART_MINUTE) continue;
++        if (piece->part == PART_TEXT)
++        {
++            int start = picture->used;
++
++            for (k = 0; k < piece->length; ++k) picture->words[picture->used++] = old.words[piece->start + k];
++            piece->start = start;
++        }
++        picture->pieces[picture->count++] = *piece;
++    }
++}
++
++static void time_pictures( const WCHAR *locale, BOOL long_clock, const int wish[WISH_COUNT], struct pictures *list )
++{
++    BOOL seconds = wish[WISH_TIME] == READY_LONG || wish[WISH_SECOND];
++    struct pictures from = {0};
++    int i;
++
++    EnumTimeFormatsEx( add_time, locale, seconds ? 0 : TIME_NOSECONDS, (LPARAM)&from );
++    for (i = 0; i < from.count; ++i) if (!find_piece( from.items + i, PART_HALF ) == !!long_clock) add_picture( list, from.items + i );
++    if (!list->count) add_string( list, long_clock ? seconds ? L"HH:mm:ss" : L"HH:mm" : seconds ? L"h:mm:ss tt" : L"h:mm tt" );
++    for (i = 0; wish[WISH_HOUR] && !wish[WISH_MINUTE] && i < list->count; ++i) drop_minutes( list->items + i );
++    list->failed |= from.failed;
++    free( from.items );
++}
++
++static void write_picture( struct text *text, const struct picture *picture, WCHAR mark )
++{
++    int i, k;
++
++    for (i = 0; i < picture->count; ++i)
++    {
++        const struct piece *piece = picture->pieces + i;
++        WCHAR digits[] = L"(0)";
++
++        add_text( text, &mark, 1 );
++        if (piece->part == PART_TEXT)
++        {
++            add_text( text, picture->words + piece->start, piece->length );
++            continue;
++        }
++        for (k = 0; k < ARRAY_SIZE(fields) - 1; ++k) if (fields[k].part == piece->part && fields[k].form == piece->form) break;
++        add_text( text, L"{", 1 );
++        add_text( text, fields[k].name, wcslen( fields[k].name ) );
++        digits[1] += piece->digits;
++        if (piece->digits) add_text( text, digits, 3 );
++        add_text( text, L"}", 1 );
++    }
++}
++
++/* Which way a date runs. Hebrew turns only for words. */
++static WCHAR date_mark( const WCHAR *locale, int system, struct picture *picture )
++{
++    static const enum part names[] = {PART_MONTH, PART_LONE_MONTH, PART_WEEKDAY, PART_LONE_WEEKDAY};
++    DWORD layout = 0;
++    int i;
++
++    GetLocaleInfoEx( locale, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER, (WCHAR *)&layout, sizeof(layout) / sizeof(WCHAR) );
++    if (layout != 1) return LRM;
++    if (system == SYSTEM_HEBREW || !is_language( locale, L"he" )) return RLM;
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++    {
++        struct piece *piece = find_piece( picture, names[i] );
++
++        if (piece && piece->form != FORM_NUMBER) return RLM;
++    }
++    return LRM;
++}
++
++static HRESULT make_patterns( const WCHAR *locale, int system, BOOL long_clock, const int wish[WISH_COUNT], HSTRING **values,
++        UINT32 *value_count )
++{
++    UINT set = wishes( wish );
++    struct pictures dates = {0}, times = {0};
++    BOOL has_date = set & (WITH( WISH_DATE ) | ALL_OF_DATE), has_time = set & (WITH( WISH_TIME ) | ALL_OF_TIME);
++    struct picture zone = {0};
++    UINT32 total, i;
++    HRESULT hr = S_OK;
++
++    *values = NULL;
++    *value_count = 0;
++    if (has_date) date_pictures( locale, system, wish, &dates );
++    if (has_time) time_pictures( locale, long_clock, wish, &times );
++    if (wish[WISH_ZONE]) add_piece( &zone, PART_ZONE, wish[WISH_ZONE] == FORM_FULL ? FORM_FULL : FORM_ABBREVIATED, 0 );
++
++    total = max( dates.count, 1 ) * max( times.count, 1 );
++    if (dates.failed || times.failed || !(*values = calloc( total, sizeof(**values) ))) hr = E_OUTOFMEMORY;
++    else if (has_date && !dates.count) hr = E_FAIL;
++    for (i = 0; SUCCEEDED(hr) && i < total; ++i)
++    {
++        struct picture *date = has_date ? dates.items + i / max( times.count, 1 ) : NULL;
++        struct picture *time = has_time ? times.items + i % times.count : NULL;
++        WCHAR gap[2] = {LRM, ' '};
++        struct text text = {0};
++
++        if (date)
++        {
++            gap[0] = date_mark( locale, system, date );
++            write_picture( &text, date, gap[0] );
++        }
++        if (time)
++        {
++            if (date) add_text( &text, gap, 2 );
++            /* 希伯来语单写时间和时区的时候，整串都从右往左。 */
++            if (date || !zone.count || !is_language( locale, L"he" )) gap[0] = LRM;
++            else gap[0] = RLM;
++            write_picture( &text, time, gap[0] );
++        }
++        if (zone.count)
++        {
++            if (time) add_text( &text, gap, 2 );
++            write_picture( &text, &zone, time ? gap[0] : date_mark( locale, system, &zone ) );
++        }
++        if (SUCCEEDED(hr = finish_text( &text, *values + i ))) ++*value_count;
++    }
++    if (FAILED(hr))
++    {
++        for (i = 0; i < *value_count; ++i) WindowsDeleteString( (*values)[i] );
++        free( *values );
++        *values = NULL;
++        *value_count = 0;
++    }
++    free( dates.items );
++    free( times.items );
++    return hr;
++}
++
++/*
++ * The formatter.
++ */
++
++struct formatter
++{
++    IDateTimeFormatter IDateTimeFormatter_iface;
++    IDateTimeFormatter2 IDateTimeFormatter2_iface;
++    struct weak_reference_source weak_reference_source;
++    IUnknown *marshaler;
++    ICalendar *calendar;        /* has the languages, the numerals and all the words */
++    WCHAR region[4];
++    int wish[WISH_COUNT];
++    HSTRING template;
++    HSTRING *patterns;
++    UINT32 pattern_count;
++};
++
++static inline struct formatter *impl_from_IDateTimeFormatter( IDateTimeFormatter *iface )
++{
++    return CONTAINING_RECORD( iface, struct formatter, IDateTimeFormatter_iface );
++}
++
++static HRESULT write_field( ICalendar *calendar, const struct field *field, int digits, HSTRING *value )
++{
++    ITimeZoneOnCalendar *zone;
++    HSTRING system;
++    HRESULT hr;
++
++    switch (field->part)
++    {
++    case PART_ERA:
++        return ICalendar_EraAsString( calendar, digits, value );
++    case PART_YEAR:
++        if (field->form == FORM_FULL) return ICalendar_YearAsPaddedString( calendar, max( digits, 1 ), value );
++        if (digits) return ICalendar_YearAsTruncatedString( calendar, digits, value );
++        /* 令和 6 年就是 6，别的历法写两位。 */
++        if (FAILED(hr = ICalendar_GetCalendarSystem( calendar, &system ))) return hr;
++        digits = wcscmp( WindowsGetStringRawBuffer( system, NULL ), L"JapaneseCalendar" ) ? 2 : 0;
++        WindowsDeleteString( system );
++        return digits ? ICalendar_YearAsTruncatedString( calendar, digits, value ) : ICalendar_YearAsString( calendar, value );
++    case PART_MONTH:
++        if (field->form == FORM_FULL) return ICalendar_MonthAsFullString( calendar, value );
++        if (field->form == FORM_NUMBER) return ICalendar_MonthAsPaddedNumericString( calendar, max( digits, 1 ), value );
++        return ICalendar_MonthAsString( calendar, digits, value );
++    case PART_LONE_MONTH:
++        if (field->form == FORM_FULL) return ICalendar_MonthAsFullSoloString( calendar, value );
++        return ICalendar_MonthAsSoloString( calendar, digits, value );
++    case PART_WEEKDAY:
++        if (field->form == FORM_FULL) return ICalendar_DayOfWeekAsFullString( calendar, value );
++        return ICalendar_DayOfWeekAsString( calendar, digits, value );
++    case PART_LONE_WEEKDAY:
++        if (field->form == FORM_FULL) return ICalendar_DayOfWeekAsFullSoloString( calendar, value );
++        return ICalendar_DayOfWeekAsSoloString( calendar, digits, value );
++    case PART_DAY:
++        return ICalendar_DayAsPaddedString( calendar, max( digits, 1 ), value );
++    case PART_HALF:
++        return ICalendar_PeriodAsString( calendar, digits, value );
++    case PART_HOUR:
++        return ICalendar_HourAsPaddedString( calendar, max( digits, 1 ), value );
++    case PART_MINUTE:
++        return ICalendar_MinuteAsPaddedString( calendar, max( digits, 1 ), value );
++    case PART_SECOND:
++        return ICalendar_SecondAsPaddedString( calendar, max( digits, 1 ), value );
++    case PART_ZONE:
++        if (FAILED(hr = ICalendar_QueryInterface( calendar, &IID_ITimeZoneOnCalendar, (void **)&zone ))) return hr;
++        if (field->form == FORM_FULL) hr = ITimeZoneOnCalendar_TimeZoneAsFullString( zone, value );
++        else hr = ITimeZoneOnCalendar_TimeZoneAsString( zone, digits, value );
++        ITimeZoneOnCalendar_Release( zone );
++        return hr;
++    case PART_OPEN:
++        return WindowsCreateString( L"{", 1, value );
++    case PART_CLOSE:
++        return WindowsCreateString( L"}", 1, value );
++    default:
++        return E_UNEXPECTED;
++    }
++}
++
++/* The calendar is shared, so each date goes into one of its own. */
++static HRESULT format_date( struct formatter *impl, DateTime date, const HSTRING *time_zone, HSTRING *value )
++{
++    const WCHAR *str, *end, *close;
++    ITimeZoneOnCalendar *zone;
++    struct text text = {0};
++    ICalendar *calendar;
++    HSTRING universal;
++    UINT32 length;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = ICalendar_Clone( impl->calendar, &calendar ))) return hr;
++    if (!time_zone) hr = ICalendar_SetDateTime( calendar, date );
++    else if (SUCCEEDED(hr = ICalendar_QueryInterface( calendar, &IID_ITimeZoneOnCalendar, (void **)&zone )))
++    {
++        /* 哪一刻太早太晚，照世界时算，和这台机器在哪个时区无关。 */
++        if (SUCCEEDED(hr = WindowsCreateString( L"Etc/UTC", 7, &universal )))
++        {
++            hr = ITimeZoneOnCalendar_ChangeTimeZone( zone, universal );
++            WindowsDeleteString( universal );
++        }
++        if (SUCCEEDED(hr)) hr = ICalendar_SetDateTime( calendar, date );
++        if (SUCCEEDED(hr)) hr = ITimeZoneOnCalendar_ChangeTimeZone( zone, *time_zone );
++        ITimeZoneOnCalendar_Release( zone );
++    }
++
++    str = WindowsGetStringRawBuffer( impl->patterns[0], &length );
++    for (end = str + length; SUCCEEDED(hr) && str < end; ++str)
++    {
++        const struct field *field;
++        HSTRING part = NULL;
++        int digits;
++
++        if (*str != '{' || str + 1 == end)
++        {
++            add_text( &text, str, 1 );
++            continue;
++        }
++        for (close = str + 1; close < end && *close != '}';) ++close;
++        if (!(field = find_field( str + 1, close - str - 1, &digits ))) hr = E_UNEXPECTED;
++        else if (SUCCEEDED(hr = write_field( calendar, field, digits, &part )))
++        {
++            const WCHAR *chars = WindowsGetStringRawBuffer( part, &length );
++
++            add_text( &text, chars, length );
++            WindowsDeleteString( part );
++        }
++        str = close;
++    }
++    ICalendar_Release( calendar );
++    if (SUCCEEDED(hr)) return finish_text( &text, value );
++    free( text.chars );
++    return hr;
++}
++
++static HRESULT WINAPI formatter_QueryInterface( IDateTimeFormatter *iface, REFIID iid, void **out )
++{
++    struct formatter *impl = impl_from_IDateTimeFormatter( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IDateTimeFormatter ))
++        *out = &impl->IDateTimeFormatter_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatter2 )) *out = &impl->IDateTimeFormatter2_iface;
++    else if (IsEqualGUID( iid, &IID_IWeakReferenceSource )) *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal )) return IUnknown_QueryInterface( impl->marshaler, iid, out );
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI formatter_AddRef( IDateTimeFormatter *iface )
++{
++    return weak_reference_strong_add_ref( &impl_from_IDateTimeFormatter( iface )->weak_reference_source );
++}
++
++static ULONG WINAPI formatter_Release( IDateTimeFormatter *iface )
++{
++    struct formatter *impl = impl_from_IDateTimeFormatter( iface );
++    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
++    UINT32 i;
++
++    if (!ref)
++    {
++        IUnknown_Release( impl->marshaler );
++        ICalendar_Release( impl->calendar );
++        for (i = 0; i < impl->pattern_count; ++i) WindowsDeleteString( impl->patterns[i] );
++        free( impl->patterns );
++        WindowsDeleteString( impl->template );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT copy_ids( const IID *const *from, UINT count, ULONG *iid_count, IID **iids )
++{
++    UINT i;
++
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc( count * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    for (i = 0; i < count; ++i) (*iids)[i] = *from[i];
++    *iid_count = count;
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_GetIids( IDateTimeFormatter *iface, ULONG *iid_count, IID **iids )
++{
++    static const IID *const ids[] = {&IID_IDateTimeFormatter, &IID_IDateTimeFormatter2, &IID_IWeakReferenceSource};
++
++    TRACE( "iface %p, iid_count %p, iids %p.\n", iface, iid_count, iids );
++    return copy_ids( ids, ARRAY_SIZE(ids), iid_count, iids );
++}
++
++static HRESULT WINAPI formatter_GetRuntimeClassName( IDateTimeFormatter *iface, HSTRING *class_name )
++{
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter,
++            wcslen( RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter ), class_name );
++}
++
++static HRESULT WINAPI formatter_GetTrustLevel( IDateTimeFormatter *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_Languages( IDateTimeFormatter *iface, IVectorView_HSTRING **value )
++{
++    return ICalendar_get_Languages( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_get_GeographicRegion( IDateTimeFormatter *iface, HSTRING *value )
++{
++    struct formatter *impl = impl_from_IDateTimeFormatter( iface );
++    return WindowsCreateString( impl->region, wcslen( impl->region ), value );
++}
++
++static HRESULT WINAPI formatter_get_Calendar( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return ICalendar_GetCalendarSystem( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_get_Clock( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return ICalendar_GetClock( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_get_NumeralSystem( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return ICalendar_get_NumeralSystem( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_put_NumeralSystem( IDateTimeFormatter *iface, HSTRING value )
++{
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return ICalendar_put_NumeralSystem( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_get_Patterns( IDateTimeFormatter *iface, IVectorView_HSTRING **value )
++{
++    struct formatter *impl = impl_from_IDateTimeFormatter( iface );
++    return hstring_vector_create( impl->patterns, impl->pattern_count, value );
++}
++
++static HRESULT WINAPI formatter_get_Template( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_IDateTimeFormatter( iface )->template, value );
++}
++
++static HRESULT WINAPI formatter_Format( IDateTimeFormatter *iface, DateTime date, HSTRING *result )
++{
++    TRACE( "iface %p, date %I64d, result %p.\n", iface, date.UniversalTime, result );
++    return format_date( impl_from_IDateTimeFormatter( iface ), date, NULL, result );
++}
++
++/* The formats that come ready made count as none. */
++#define INCLUDE( property, type, wish_index )                                                      \
++    static HRESULT WINAPI formatter_get_##property( IDateTimeFormatter *iface, type *value )       \
++    {                                                                                              \
++        *value = impl_from_IDateTimeFormatter( iface )->wish[wish_index];                          \
++        return S_OK;                                                                               \
++    }
++INCLUDE( IncludeYear, YearFormat, WISH_YEAR )
++INCLUDE( IncludeMonth, MonthFormat, WISH_MONTH )
++INCLUDE( IncludeDayOfWeek, DayOfWeekFormat, WISH_WEEKDAY )
++INCLUDE( IncludeDay, DayFormat, WISH_DAY )
++INCLUDE( IncludeHour, HourFormat, WISH_HOUR )
++INCLUDE( IncludeMinute, MinuteFormat, WISH_MINUTE )
++INCLUDE( IncludeSecond, SecondFormat, WISH_SECOND )
++
++static HRESULT WINAPI formatter_get_ResolvedLanguage( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return ICalendar_get_ResolvedLanguage( impl_from_IDateTimeFormatter( iface )->calendar, value );
++}
++
++static HRESULT WINAPI formatter_get_ResolvedGeographicRegion( IDateTimeFormatter *iface, HSTRING *value )
++{
++    /* No region changes how a date is written. */
++    return WindowsCreateString( L"ZZ", 2, value );
++}
++
++static const IDateTimeFormatterVtbl formatter_vtbl =
++{
++    formatter_QueryInterface,
++    formatter_AddRef,
++    formatter_Release,
++    /* IInspectable methods */
++    formatter_GetIids,
++    formatter_GetRuntimeClassName,
++    formatter_GetTrustLevel,
++    /* IDateTimeFormatter methods */
++    formatter_get_Languages,
++    formatter_get_GeographicRegion,
++    formatter_get_Calendar,
++    formatter_get_Clock,
++    formatter_get_NumeralSystem,
++    formatter_put_NumeralSystem,
++    formatter_get_Patterns,
++    formatter_get_Template,
++    formatter_Format,
++    formatter_get_IncludeYear,
++    formatter_get_IncludeMonth,
++    formatter_get_IncludeDayOfWeek,
++    formatter_get_IncludeDay,
++    formatter_get_IncludeHour,
++    formatter_get_IncludeMinute,
++    formatter_get_IncludeSecond,
++    formatter_get_ResolvedLanguage,
++    formatter_get_ResolvedGeographicRegion,
++};
++
++DEFINE_IINSPECTABLE( formatter2, IDateTimeFormatter2, struct formatter, IDateTimeFormatter_iface )
++
++static HRESULT WINAPI formatter2_FormatUsingTimeZone( IDateTimeFormatter2 *iface, DateTime date, HSTRING time_zone, HSTRING *result )
++{
++    TRACE( "iface %p, date %I64d, time_zone %s, result %p.\n", iface, date.UniversalTime, debugstr_hstring( time_zone ), result );
++    return format_date( impl_from_IDateTimeFormatter2( iface ), date, &time_zone, result );
++}
++
++static const IDateTimeFormatter2Vtbl formatter2_vtbl =
++{
++    formatter2_QueryInterface,
++    formatter2_AddRef,
++    formatter2_Release,
++    /* IInspectable methods */
++    formatter2_GetIids,
++    formatter2_GetRuntimeClassName,
++    formatter2_GetTrustLevel,
++    /* IDateTimeFormatter2 methods */
++    formatter2_FormatUsingTimeZone,
++};
++
++/* Either a string, which is a template or a pattern, or the wishes themselves. */
++struct request
++{
++    HSTRING format;
++    const int *wish;
++    IIterable_HSTRING *languages;
++    BOOL user;                  /* the languages that the user has */
++    const HSTRING *region, *system, *clock;
++};
++
++static HRESULT formatter_create( const struct request *request, IDateTimeFormatter **value )
++{
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    struct formatter *impl;
++    BOOL long_clock, dates;
++    const WCHAR *str;
++    HRESULT hr = S_OK;
++    UINT32 length;
++    int system;
++
++    *value = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDateTimeFormatter_iface.lpVtbl = &formatter_vtbl;
++    impl->IDateTimeFormatter2_iface.lpVtbl = &formatter2_vtbl;
++
++    str = WindowsGetStringRawBuffer( request->format, &length );
++    if (request->wish) memcpy( impl->wish, request->wish, sizeof(impl->wish) );
++    if (!request->wish && wcschr( str, '{' ))
++    {
++        if (!check_pattern( str, length, &dates )) hr = E_INVALIDARG;
++        else if (!(impl->patterns = calloc( 1, sizeof(*impl->patterns) ))) hr = E_OUTOFMEMORY;
++        else if (SUCCEEDED(hr = WindowsDuplicateString( request->format, impl->patterns ))) impl->pattern_count = 1;
++    }
++    else
++    {
++        if (request->wish ? !makes_sense( impl->wish ) : !read_template( str, impl->wish )) hr = E_INVALIDARG;
++        else hr = write_template( impl->wish, &impl->template );
++        dates = (wishes( impl->wish ) & (ALL_OF_DATE | WITH( WISH_DATE ))) != 0;
++    }
++
++    /* 没说是哪里，就答「不知道」，不去看用户在哪里。 */
++    if (!request->region) wcscpy( impl->region, L"ZZ" );
++    else if (!read_region( *request->region, impl->region )) hr = E_INVALIDARG;
++    if (SUCCEEDED(hr)) hr = formatter_calendar( request->languages, request->user, request->system, request->clock, dates,
++            &impl->calendar, locale, &system, &long_clock );
++    if (SUCCEEDED(hr) && !impl->patterns)
++        hr = make_patterns( locale, system, long_clock, impl->wish, &impl->patterns, &impl->pattern_count );
++
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&impl->IDateTimeFormatter_iface, &impl->marshaler ))
++            && FAILED(hr = weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->IDateTimeFormatter_iface )))
++        IUnknown_Release( impl->marshaler );
++    if (FAILED(hr))
++    {
++        if (impl->calendar) ICalendar_Release( impl->calendar );
++        for (length = 0; length < impl->pattern_count; ++length) WindowsDeleteString( impl->patterns[length] );
++        free( impl->patterns );
++        WindowsDeleteString( impl->template );
++        free( impl );
++        return hr;
++    }
++    *value = &impl->IDateTimeFormatter_iface;
++    return S_OK;
++}
++
++/*
++ * The factory.
++ */
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IDateTimeFormatterFactory IDateTimeFormatterFactory_iface;
++    IDateTimeFormatterStatics IDateTimeFormatterStatics_iface;
++};
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++    IUnknown *marshaler;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatterFactory )) *out = &impl->IDateTimeFormatterFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatterStatics )) *out = &impl->IDateTimeFormatterStatics_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++    {
++        *out = NULL;
++        if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)iface, &marshaler ))) return hr;
++        hr = IUnknown_QueryInterface( marshaler, iid, out );
++        IUnknown_Release( marshaler );
++        return hr;
++    }
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    static const IID *const ids[] = {&IID_IActivationFactory, &IID_IDateTimeFormatterFactory, &IID_IDateTimeFormatterStatics};
++
++    TRACE( "iface %p, iid_count %p, iids %p.\n", iface, iid_count, iids );
++    return copy_ids( ids, ARRAY_SIZE(ids), iid_count, iids );
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    *class_name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    /* 不说要什么样子就没得做，真 Windows 也这么答。 */
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( maker, IDateTimeFormatterFactory, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI maker_CreateDateTimeFormatter( IDateTimeFormatterFactory *iface, HSTRING format, IDateTimeFormatter **result )
++{
++    struct request request = {format, .user = TRUE};
++
++    TRACE( "iface %p, format %s, result %p.\n", iface, debugstr_hstring( format ), result );
++    return formatter_create( &request, result );
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterLanguages( IDateTimeFormatterFactory *iface, HSTRING format,
++        IIterable_HSTRING *languages, IDateTimeFormatter **result )
++{
++    struct request request = {format, .languages = languages};
++
++    TRACE( "iface %p, format %s, languages %p, result %p.\n", iface, debugstr_hstring( format ), languages, result );
++    return formatter_create( &request, result );
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterContext( IDateTimeFormatterFactory *iface, HSTRING format,
++        IIterable_HSTRING *languages, HSTRING region, HSTRING calendar, HSTRING clock, IDateTimeFormatter **result )
++{
++    struct request request = {format, .languages = languages, .region = &region, .system = &calendar, .clock = &clock};
++
++    TRACE( "iface %p, format %s, languages %p, region %s, calendar %s, clock %s, result %p.\n", iface, debugstr_hstring( format ),
++            languages, debugstr_hstring( region ), debugstr_hstring( calendar ), debugstr_hstring( clock ), result );
++    return formatter_create( &request, result );
++}
++
++static BOOL read_wishes( int wish[WISH_COUNT], int year, int month, int day, int weekday, int hour, int minute, int second )
++{
++    if (year < 0 || year > FORM_FULL || month < 0 || month > FORM_NUMBER || day < 0 || day > FORM_DEFAULT || weekday < 0
++            || weekday > FORM_FULL || hour < 0 || hour > FORM_DEFAULT || minute < 0 || minute > FORM_DEFAULT || second < 0
++            || second > FORM_DEFAULT) return FALSE;
++    memset( wish, 0, WISH_COUNT * sizeof(*wish) );
++    wish[WISH_YEAR] = year;
++    wish[WISH_MONTH] = month;
++    wish[WISH_DAY] = day;
++    wish[WISH_WEEKDAY] = weekday;
++    wish[WISH_HOUR] = hour;
++    wish[WISH_MINUTE] = minute;
++    wish[WISH_SECOND] = second;
++    return TRUE;
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterDate( IDateTimeFormatterFactory *iface, YearFormat year, MonthFormat month,
++        DayFormat day, DayOfWeekFormat weekday, IDateTimeFormatter **result )
++{
++    int wish[WISH_COUNT];
++    struct request request = {.wish = wish, .user = TRUE};
++
++    TRACE( "iface %p, year %d, month %d, day %d, weekday %d, result %p.\n", iface, year, month, day, weekday, result );
++    *result = NULL;
++    if (!read_wishes( wish, year, month, day, weekday, 0, 0, 0 )) return E_INVALIDARG;
++    return formatter_create( &request, result );
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterTime( IDateTimeFormatterFactory *iface, HourFormat hour, MinuteFormat minute,
++        SecondFormat second, IDateTimeFormatter **result )
++{
++    int wish[WISH_COUNT];
++    struct request request = {.wish = wish, .user = TRUE};
++
++    TRACE( "iface %p, hour %d, minute %d, second %d, result %p.\n", iface, hour, minute, second, result );
++    *result = NULL;
++    if (!read_wishes( wish, 0, 0, 0, 0, hour, minute, second )) return E_INVALIDARG;
++    return formatter_create( &request, result );
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterDateTimeLanguages( IDateTimeFormatterFactory *iface, YearFormat year,
++        MonthFormat month, DayFormat day, DayOfWeekFormat weekday, HourFormat hour, MinuteFormat minute, SecondFormat second,
++        IIterable_HSTRING *languages, IDateTimeFormatter **result )
++{
++    int wish[WISH_COUNT];
++    struct request request = {.wish = wish, .languages = languages};
++
++    TRACE( "iface %p, year %d, month %d, day %d, weekday %d, hour %d, minute %d, second %d, languages %p, result %p.\n", iface,
++            year, month, day, weekday, hour, minute, second, languages, result );
++    *result = NULL;
++    if (!read_wishes( wish, year, month, day, weekday, hour, minute, second )) return E_INVALIDARG;
++    return formatter_create( &request, result );
++}
++
++static HRESULT WINAPI maker_CreateDateTimeFormatterDateTimeContext( IDateTimeFormatterFactory *iface, YearFormat year,
++        MonthFormat month, DayFormat day, DayOfWeekFormat weekday, HourFormat hour, MinuteFormat minute, SecondFormat second,
++        IIterable_HSTRING *languages, HSTRING region, HSTRING calendar, HSTRING clock, IDateTimeFormatter **result )
++{
++    int wish[WISH_COUNT];
++    struct request request = {.wish = wish, .languages = languages, .region = &region, .system = &calendar, .clock = &clock};
++
++    TRACE( "iface %p, year %d, month %d, day %d, weekday %d, hour %d, minute %d, second %d, languages %p, region %s, calendar %s, "
++            "clock %s, result %p.\n", iface, year, month, day, weekday, hour, minute, second, languages, debugstr_hstring( region ),
++            debugstr_hstring( calendar ), debugstr_hstring( clock ), result );
++    *result = NULL;
++    if (!read_wishes( wish, year, month, day, weekday, hour, minute, second )) return E_INVALIDARG;
++    return formatter_create( &request, result );
++}
++
++static const IDateTimeFormatterFactoryVtbl maker_vtbl =
++{
++    maker_QueryInterface,
++    maker_AddRef,
++    maker_Release,
++    /* IInspectable methods */
++    maker_GetIids,
++    maker_GetRuntimeClassName,
++    maker_GetTrustLevel,
++    /* IDateTimeFormatterFactory methods */
++    maker_CreateDateTimeFormatter,
++    maker_CreateDateTimeFormatterLanguages,
++    maker_CreateDateTimeFormatterContext,
++    maker_CreateDateTimeFormatterDate,
++    maker_CreateDateTimeFormatterTime,
++    maker_CreateDateTimeFormatterDateTimeLanguages,
++    maker_CreateDateTimeFormatterDateTimeContext,
++};
++
++DEFINE_IINSPECTABLE( ready, IDateTimeFormatterStatics, struct factory, IActivationFactory_iface )
++
++/* A new one each time. */
++#define READY( property, wish_index, form )                                                        \
++    static HRESULT WINAPI ready_get_##property( IDateTimeFormatterStatics *iface, IDateTimeFormatter **result ) \
++    {                                                                                              \
++        static const int wish[WISH_COUNT] = {[wish_index] = form};                                 \
++        struct request request = {.wish = wish, .user = TRUE};                                     \
++                                                                                                   \
++        TRACE( "iface %p, result %p.\n", iface, result );                                          \
++        return formatter_create( &request, result );                                               \
++    }
++READY( LongDate, WISH_DATE, READY_LONG )
++READY( LongTime, WISH_TIME, READY_LONG )
++READY( ShortDate, WISH_DATE, READY_SHORT )
++READY( ShortTime, WISH_TIME, READY_SHORT )
++
++static const IDateTimeFormatterStaticsVtbl ready_vtbl =
++{
++    ready_QueryInterface,
++    ready_AddRef,
++    ready_Release,
++    /* IInspectable methods */
++    ready_GetIids,
++    ready_GetRuntimeClassName,
++    ready_GetTrustLevel,
++    /* IDateTimeFormatterStatics methods */
++    ready_get_LongDate,
++    ready_get_LongTime,
++    ready_get_ShortDate,
++    ready_get_ShortTime,
++};
++
++static struct factory factory = {{&factory_vtbl}, {&maker_vtbl}, {&ready_vtbl}};
++
++IActivationFactory *date_time_formatter_factory = &factory.IActivationFactory_iface;
+--- a/dlls/windows.globalization/language.c
++++ b/dlls/windows.globalization/language.c
+@@ -66,6 +66,20 @@
+     L" pse psg psl pso psp psr pys rms rsi rsl rsm sdl sfb sfs sgg sgx shu slf sls sqk sqs ssh ssp ssr svk swc swh swl "
+     L" syy szs tmw tse tsm tsq tss tsy tza ugn ugy ukl uks urk uzn uzs vgt vkk vkt vsi vsl vsv wbs wuu xki xml xmm xms "
+     L" yds ygs yhs ysl yue zib zlm zmi zsl zsm cmn gan wuu yue ";
++
++/* Puts the name that a language has now for the one it had. FALSE: it has the same. */
++BOOL newer_language( WCHAR name[LOCALE_NAME_MAX_LENGTH] )
++{
++    WCHAR language[LOCALE_NAME_MAX_LENGTH], rest[LOCALE_NAME_MAX_LENGTH];
++    size_t length = wcscspn( name, L"-" );
++
++    lstrcpynW( language, name, length + 1 );
++    lstrcpynW( rest, name + length, ARRAY_SIZE(rest) );
++    if (!look_up( old_languages, language, language ) || wcslen( language ) + wcslen( rest ) >= LOCALE_NAME_MAX_LENGTH) return FALSE;
++    wcscpy( name, language );
++    wcscat( name, rest );
++    return TRUE;
++}
+ 
+ /* The script a language is written in, where only one is usual. It is not said then. */
+ static const WCHAR usual_scripts[] =
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -841,8 +841,28 @@
+     else if (!wcscmp(name, RuntimeClass_Windows_Globalization_ApplicationLanguages))
+     {
+         *factory = &application_languages.IActivationFactory_iface;
++        IUnknown_AddRef(*factory);
++    }
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_Calendar))
++    {
++        *factory = calendar_factory;
++        IUnknown_AddRef(*factory);
++    }
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_CalendarIdentifiers))
++    {
++        *factory = calendar_identifiers_factory;
++        IUnknown_AddRef(*factory);
++    }
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_ClockIdentifiers))
++    {
++        *factory = clock_identifiers_factory;
+         IUnknown_AddRef(*factory);
+     }
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter))
++    {
++        *factory = date_time_formatter_factory;
++        IUnknown_AddRef(*factory);
++    }
+     else
+         *factory = number_formatting_factory(name);
+ 
+--- a/dlls/windows.globalization/numberformatting.c
++++ b/dlls/windows.globalization/numberformatting.c
+@@ -177,7 +177,7 @@
+     return hr;
+ }
+ 
+-static int find_numerals( const WCHAR *name, size_t length )
++int find_numerals( const WCHAR *name, size_t length )
+ {
+     int i;
+ 
+@@ -189,6 +189,16 @@
+             if (!wcsncmp( numerals[i].name, L"Math", 4 ) && wcslen( numerals[i].name ) == length
+                     && !wcsnicmp( numerals[i].name + 4, name + 4, length - 4 )) return i;
+     return -1;
++}
++
++const WCHAR *numeral_name( int system )
++{
++    return numerals[system].name;
++}
++
++UINT numeral_digit( int system, int digit )
++{
++    return numerals[system].zero ? numerals[system].zero + digit : han_digits[digit];
+ }
+ 
+ static void put_digit( struct text *text, int system, int digit )
+@@ -274,15 +284,6 @@
+     }
+     return FALSE;
+ }
+-
+-struct languages
+-{
+-    HSTRING *names;
+-    UINT32 count;
+-    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+-    WCHAR resolved[2 * LOCALE_NAME_MAX_LENGTH];
+-    int system;
+-};
+ 
+ /* Any tag at all names a locale; one that Windows knows was not made up on the spot. */
+ BOOL known_locale( const WCHAR *name, WCHAR *locale )
+@@ -294,7 +295,8 @@
+     return GetLocaleInfoEx( name, LOCALE_SNAME, locale, LOCALE_NAME_MAX_LENGTH ) > 1;
+ }
+ 
+-static BOOL try_language( struct languages *languages, const WCHAR *tag )
++/* Take a language, if Windows knows it. */
++BOOL try_language( struct languages *languages, const WCHAR *tag )
+ {
+     WCHAR name[LOCALE_NAME_MAX_LENGTH], numeral[LOCALE_NAME_MAX_LENGTH];
+     const WCHAR *extension = wcsstr( tag, L"-u-" ), *nu;
+@@ -304,7 +306,7 @@
+     if (length >= ARRAY_SIZE(name)) return FALSE;
+     memcpy( name, tag, length * sizeof(WCHAR) );
+     name[length] = 0;
+-    if (!known_locale( name, languages->locale ))
++    if (!known_locale( name, languages->locale ) && !(newer_language( name ) && known_locale( name, languages->locale )))
+     {
+         /* 中间写着字母表的：zh-Hans-CN 就是 zh-CN。 */
+         WCHAR *script = wcschr( name, '-' ), *region = script ? wcschr( script + 1, '-' ) : NULL;
+@@ -325,7 +327,7 @@
+     return TRUE;
+ }
+ 
+-static void languages_free( struct languages *languages )
++void languages_free( struct languages *languages )
+ {
+     while (languages->count) WindowsDeleteString( languages->names[--languages->count] );
+     free( languages->names );
+@@ -333,7 +335,7 @@
+ }
+ 
+ /* NULL: what the user has. */
+-static HRESULT languages_init( struct languages *languages, IIterable_HSTRING *list, BOOL user )
++HRESULT languages_init( struct languages *languages, IIterable_HSTRING *list, BOOL user )
+ {
+     WCHAR name[LOCALE_NAME_MAX_LENGTH];
+     IIterator_HSTRING *iterator;
+@@ -384,7 +386,19 @@
+     return S_OK;
+ }
+ 
+-static HRESULT languages_view( const struct languages *languages, IVectorView_HSTRING **value )
++HRESULT languages_copy( const struct languages *from, struct languages *to )
++{
++    HRESULT hr = S_OK;
++
++    *to = *from;
++    to->count = 0;
++    if (!(to->names = calloc( max( from->count, 1 ), sizeof(*to->names) ))) return E_OUTOFMEMORY;
++    while (to->count < from->count && SUCCEEDED(hr = WindowsDuplicateString( from->names[to->count], &to->names[to->count] ))) ++to->count;
++    if (FAILED(hr)) languages_free( to );
++    return hr;
++}
++
++HRESULT languages_view( const struct languages *languages, IVectorView_HSTRING **value )
+ {
+     HSTRING *names;
+     HRESULT hr;
+@@ -1876,7 +1890,7 @@
+ };
+ 
+ /* Two or three capital letters, or three digits. */
+-static BOOL read_region( HSTRING value, WCHAR *region )
++BOOL read_region( HSTRING value, WCHAR *region )
+ {
+     UINT32 length, i, letters = 0, digits = 0;
+     const WCHAR *str = WindowsGetStringRawBuffer( value, &length );
+@@ -1892,6 +1906,11 @@
+     return TRUE;
+ }
+ 
++static void user_region( WCHAR region[4] )
++{
++    if (GetUserDefaultGeoName( region, 4 ) <= 1) wcscpy( region, L"US" );
++}
++
+ static HRESULT formatter_create( enum kind kind, HSTRING currency, IIterable_HSTRING *languages, HSTRING region, BOOL user,
+                                  struct formatter **out )
+ {
+@@ -1923,10 +1942,7 @@
+         free( impl );
+         return hr;
+     }
+-    if (user)
+-    {
+-        if (GetUserDefaultGeoName( impl->region, ARRAY_SIZE(impl->region) ) <= 1) wcscpy( impl->region, L"US" );
+-    }
++    if (user) user_region( impl->region );
+     else if (!read_region( region, impl->region )) hr = E_INVALIDARG;
+ 
+     if (SUCCEEDED(hr) && SUCCEEDED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&impl->INumberFormatter_iface, &impl->marshaler ))
+--- a/dlls/windows.globalization/private.h
++++ b/dlls/windows.globalization/private.h
+@@ -35,12 +35,18 @@
+ #define WIDL_using_Windows_Globalization
+ #define WIDL_using_Windows_System_UserProfile
+ #include "windows.globalization.h"
++#define WIDL_using_Windows_Globalization_DateTimeFormatting
++#include "windows.globalization.datetimeformatting.h"
+ #define WIDL_using_Windows_Globalization_NumberFormatting
+ #include "windows.globalization.numberformatting.h"
+ #include "windows.system.userprofile.h"
+ 
+ extern IActivationFactory *geographic_region_factory;
+ extern IActivationFactory *language_factory;
++extern IActivationFactory *calendar_factory;
++extern IActivationFactory *calendar_identifiers_factory;
++extern IActivationFactory *clock_identifiers_factory;
++extern IActivationFactory *date_time_formatter_factory;
+ 
+ extern HRESULT hstring_vector_create( HSTRING *values, SIZE_T count, IVectorView_HSTRING **out );
+ extern IActivationFactory *number_formatting_factory( const WCHAR *name );
+@@ -51,6 +57,68 @@
+ extern BOOL known_locale( const WCHAR *name, WCHAR *locale );
+ extern BOOL is_language_tag( const WCHAR *str );
+ 
++/* The languages that a formatter or a calendar was made for, and what became of them. */
++struct languages
++{
++    HSTRING *names;
++    UINT32 count;
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    WCHAR resolved[2 * LOCALE_NAME_MAX_LENGTH];
++    int system;
++};
++
++extern BOOL newer_language( WCHAR name[LOCALE_NAME_MAX_LENGTH] );
++extern BOOL try_language( struct languages *languages, const WCHAR *tag );
++extern HRESULT languages_init( struct languages *languages, IIterable_HSTRING *list, BOOL user );
++extern HRESULT languages_copy( const struct languages *from, struct languages *to );
++extern HRESULT languages_view( const struct languages *languages, IVectorView_HSTRING **value );
++extern void languages_free( struct languages *languages );
++
++extern BOOL read_region( HSTRING value, WCHAR *region );
++
++/* A calendar for a formatter, and whose words it uses. Only with dates do these depend on the system. */
++extern HRESULT formatter_calendar( IIterable_HSTRING *languages, BOOL user, const HSTRING *system, const HSTRING *clock, BOOL dates,
++        ICalendar **value, WCHAR locale[LOCALE_NAME_MAX_LENGTH], int *used_system, BOOL *long_clock );
++
++extern int find_numerals( const WCHAR *name, size_t length );
++extern const WCHAR *numeral_name( int system );
++extern UINT numeral_digit( int system, int digit );
++
++enum
++{
++    SYSTEM_GREGORIAN, SYSTEM_HEBREW, SYSTEM_HIJRI, SYSTEM_JAPANESE, SYSTEM_JULIAN, SYSTEM_KOREAN, SYSTEM_TAIWAN,
++    SYSTEM_THAI, SYSTEM_UM_AL_QURA, SYSTEM_PERSIAN, SYSTEM_CHINESE_LUNAR, SYSTEM_COUNT
++};
++
++struct calendar_system
++{
++    const WCHAR *name;
++    CALID id;
++    int first_day, last_day;    /* counted from 1 January 1601 */
++    int first_era;
++};
++
++struct calendar_month
++{
++    int number;                 /* what it is called */
++    int start;                  /* the day that would be its first */
++    int length;
++    int first_day, last_day;    /* the ones that the calendar has */
++};
++
++/* Years are counted through the eras, and months in a year from 0, whatever their numbers. */
++extern const struct calendar_system calendar_systems[SYSTEM_COUNT];
++extern void calendar_eras( int system, int *first, int *last );
++extern void calendar_split_year( int system, int number, int *era, int *year );
++extern int calendar_join_year( int system, int era, int year );
++extern void calendar_years( int system, int *first, int *last );
++extern void calendar_years_in_era( int system, int era, int *first, int *last );
++extern int calendar_whole_year( int system, int number );
++extern void calendar_months( int system, int number, int *first, int *count );
++extern void calendar_month( int system, int number, int index, struct calendar_month *month );
++extern void calendar_find_day( int system, int day, int *number, int *index, int *in_month );
++extern int calendar_leap_month( int system, int number );
++
+ #include "wine/debug.h"
+ #include "wine/list.h"
+ 
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -899,6 +899,7 @@
+ 	windows.gaming.input.idl \
+ 	windows.gaming.ui.idl \
+ 	windows.globalization.idl \
++	windows.globalization.datetimeformatting.idl \
+ 	windows.globalization.numberformatting.idl \
+ 	windows.graphics.capture.idl \
+ 	windows.graphics.capture.interop.idl \
+--- /dev/null
++++ b/include/windows.globalization.datetimeformatting.idl
+@@ -0,0 +1,192 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.globalization.idl";
++
++namespace Windows.Globalization.DateTimeFormatting {
++    typedef enum DayFormat DayFormat;
++    typedef enum DayOfWeekFormat DayOfWeekFormat;
++    typedef enum HourFormat HourFormat;
++    typedef enum MinuteFormat MinuteFormat;
++    typedef enum MonthFormat MonthFormat;
++    typedef enum SecondFormat SecondFormat;
++    typedef enum YearFormat YearFormat;
++    interface IDateTimeFormatter;
++    interface IDateTimeFormatter2;
++    interface IDateTimeFormatterFactory;
++    interface IDateTimeFormatterStatics;
++    runtimeclass DateTimeFormatter;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum DayFormat
++    {
++        None                     = 0,
++        Default                  = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum DayOfWeekFormat
++    {
++        None                     = 0,
++        Default                  = 1,
++        Abbreviated              = 2,
++        Full                     = 3
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum HourFormat
++    {
++        None                     = 0,
++        Default                  = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum MinuteFormat
++    {
++        None                     = 0,
++        Default                  = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum MonthFormat
++    {
++        None                     = 0,
++        Default                  = 1,
++        Abbreviated              = 2,
++        Full                     = 3,
++        Numeric                  = 4
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum SecondFormat
++    {
++        None                     = 0,
++        Default                  = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum YearFormat
++    {
++        None                     = 0,
++        Default                  = 1,
++        Abbreviated              = 2,
++        Full                     = 3
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++        uuid(95eeca10-73e0-4e4b-a183-3d6ad0ba35ec)
++    ]
++    interface IDateTimeFormatter : IInspectable
++    {
++        [propget] HRESULT Languages([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> * *value);
++        [propget] HRESULT GeographicRegion([out, retval] HSTRING *value);
++        [propget] HRESULT Calendar([out, retval] HSTRING *value);
++        [propget] HRESULT Clock([out, retval] HSTRING *value);
++        [propget] HRESULT NumeralSystem([out, retval] HSTRING *value);
++        [propput] HRESULT NumeralSystem([in] HSTRING value);
++        [propget] HRESULT Patterns([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> * *value);
++        [propget] HRESULT Template([out, retval] HSTRING *value);
++        HRESULT Format([in] Windows.Foundation.DateTime value, [out, retval] HSTRING *result);
++        [propget] HRESULT IncludeYear([out, retval] YearFormat *value);
++        [propget] HRESULT IncludeMonth([out, retval] MonthFormat *value);
++        [propget] HRESULT IncludeDayOfWeek([out, retval] DayOfWeekFormat *value);
++        [propget] HRESULT IncludeDay([out, retval] DayFormat *value);
++        [propget] HRESULT IncludeHour([out, retval] HourFormat *value);
++        [propget] HRESULT IncludeMinute([out, retval] MinuteFormat *value);
++        [propget] HRESULT IncludeSecond([out, retval] SecondFormat *value);
++        [propget] HRESULT ResolvedLanguage([out, retval] HSTRING *value);
++        [propget] HRESULT ResolvedGeographicRegion([out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++        uuid(27c91a86-bdaa-4fd0-9e36-671d5aa5ee03)
++    ]
++    interface IDateTimeFormatter2 : IInspectable
++    {
++        [overload("Format")] HRESULT FormatUsingTimeZone([in] Windows.Foundation.DateTime datetime, [in] HSTRING time_zone, [out, retval] HSTRING *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++        uuid(ec8d8a53-1a2e-412d-8815-3b745fb1a2a0)
++    ]
++    interface IDateTimeFormatterFactory : IInspectable
++    {
++        HRESULT CreateDateTimeFormatter([in] HSTRING format, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterLanguages([in] HSTRING format, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterContext([in] HSTRING format, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING region, [in] HSTRING calendar, [in] HSTRING clock, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterDate([in] YearFormat year, [in] MonthFormat month, [in] DayFormat day, [in] DayOfWeekFormat day_of_week, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterTime([in] HourFormat hour, [in] MinuteFormat minute, [in] SecondFormat second, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterDateTimeLanguages([in] YearFormat year, [in] MonthFormat month, [in] DayFormat day, [in] DayOfWeekFormat day_of_week, [in] HourFormat hour, [in] MinuteFormat minute, [in] SecondFormat second, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        HRESULT CreateDateTimeFormatterDateTimeContext([in] YearFormat year, [in] MonthFormat month, [in] DayFormat day, [in] DayOfWeekFormat day_of_week, [in] HourFormat hour, [in] MinuteFormat minute, [in] SecondFormat second, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING region, [in] HSTRING calendar, [in] HSTRING clock, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++        uuid(bfcde7c0-df4c-4a2e-9012-f47daf3f1212)
++    ]
++    interface IDateTimeFormatterStatics : IInspectable
++    {
++        [propget] HRESULT LongDate([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        [propget] HRESULT LongTime([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        [propget] HRESULT ShortDate([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++        [propget] HRESULT ShortTime([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++    }
++
++    [
++        activatable(Windows.Globalization.DateTimeFormatting.IDateTimeFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Globalization.DateTimeFormatting.IDateTimeFormatterStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass DateTimeFormatter
++    {
++        [default] interface Windows.Globalization.DateTimeFormatting.IDateTimeFormatter;
++        interface Windows.Globalization.DateTimeFormatting.IDateTimeFormatter2;
++    }
++}
+--- a/include/windows.globalization.idl
++++ b/include/windows.globalization.idl
+@@ -37,6 +37,10 @@
+         interface ICalendar;
+         interface ICalendarFactory;
+         interface ICalendarFactory2;
++        interface ICalendarIdentifiersStatics;
++        interface ICalendarIdentifiersStatics2;
++        interface ICalendarIdentifiersStatics3;
++        interface IClockIdentifiersStatics;
+         interface ILanguage;
+         interface ILanguage2;
+         interface ILanguage3;
+@@ -51,6 +55,8 @@
+         interface ITimeZoneOnCalendar;
+         runtimeclass ApplicationLanguages;
+         runtimeclass Calendar;
++        runtimeclass CalendarIdentifiers;
++        runtimeclass ClockIdentifiers;
+         runtimeclass Language;
+         runtimeclass GeographicRegion;
+     }
+@@ -232,6 +238,59 @@
+ 
+         [
+             contract(Windows.Foundation.UniversalApiContract, 1.0),
++            exclusiveto(Windows.Globalization.CalendarIdentifiers),
++            uuid(80653f68-2cb2-4c1f-b590-f0f52bf4fd1a)
++        ]
++        interface ICalendarIdentifiersStatics : IInspectable
++        {
++            [propget] HRESULT Gregorian([out, retval] HSTRING *value);
++            [propget] HRESULT Hebrew([out, retval] HSTRING *value);
++            [propget] HRESULT Hijri([out, retval] HSTRING *value);
++            [propget] HRESULT Japanese([out, retval] HSTRING *value);
++            [propget] HRESULT Julian([out, retval] HSTRING *value);
++            [propget] HRESULT Korean([out, retval] HSTRING *value);
++            [propget] HRESULT Taiwan([out, retval] HSTRING *value);
++            [propget] HRESULT Thai([out, retval] HSTRING *value);
++            [propget] HRESULT UmAlQura([out, retval] HSTRING *value);
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 3.0),
++            exclusiveto(Windows.Globalization.CalendarIdentifiers),
++            uuid(7df4d488-5fd0-42a7-95b5-7d98d823075f)
++        ]
++        interface ICalendarIdentifiersStatics2 : IInspectable
++        {
++            [propget] HRESULT Persian([out, retval] HSTRING *value);
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 4.0),
++            exclusiveto(Windows.Globalization.CalendarIdentifiers),
++            uuid(2c225423-1fad-40c0-9334-a8eb90db04f5)
++        ]
++        interface ICalendarIdentifiersStatics3 : IInspectable
++        {
++            [propget] HRESULT ChineseLunar([out, retval] HSTRING *value);
++            [propget] HRESULT JapaneseLunar([out, retval] HSTRING *value);
++            [propget] HRESULT KoreanLunar([out, retval] HSTRING *value);
++            [propget] HRESULT TaiwanLunar([out, retval] HSTRING *value);
++            [propget] HRESULT VietnameseLunar([out, retval] HSTRING *value);
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 1.0),
++            exclusiveto(Windows.Globalization.ClockIdentifiers),
++            uuid(523805bb-12ec-4f83-bc31-b1b4376b0808)
++        ]
++        interface IClockIdentifiersStatics : IInspectable
++        {
++            [propget] HRESULT TwelveHour([out, retval] HSTRING *value);
++            [propget] HRESULT TwentyFourHour([out, retval] HSTRING *value);
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 1.0),
+             exclusiveto(Windows.Globalization.ApplicationLanguages),
+             uuid(75b40847-0a4c-4a92-9565-fd63c95f7aed)
+         ]
+@@ -403,6 +462,28 @@
+         [
+             contract(Windows.Foundation.UniversalApiContract, 1.0),
+             marshaling_behavior(agile),
++            static(Windows.Globalization.ICalendarIdentifiersStatics, Windows.Foundation.UniversalApiContract, 1.0),
++            static(Windows.Globalization.ICalendarIdentifiersStatics2, Windows.Foundation.UniversalApiContract, 3.0),
++            static(Windows.Globalization.ICalendarIdentifiersStatics3, Windows.Foundation.UniversalApiContract, 4.0),
++            threading(both)
++        ]
++        runtimeclass CalendarIdentifiers
++        {
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 1.0),
++            marshaling_behavior(agile),
++            static(Windows.Globalization.IClockIdentifiersStatics, Windows.Foundation.UniversalApiContract, 1.0),
++            threading(both)
++        ]
++        runtimeclass ClockIdentifiers
++        {
++        }
++
++        [
++            contract(Windows.Foundation.UniversalApiContract, 1.0),
++            marshaling_behavior(agile),
+             static(Windows.Globalization.IApplicationLanguagesStatics, Windows.Foundation.UniversalApiContract, 1.0),
+             static(Windows.Globalization.IApplicationLanguagesStatics2, Windows.Foundation.UniversalApiContract, 6.0),
+             threading(both)

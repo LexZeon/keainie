@@ -1666,3 +1666,74 @@ twenty/dispinfo.cpp	twenty/dispinfo-free.windows-2025.txt	24	screen=1024x768 -m3
 twenty/dispinfo.cpp	twenty/dispinfo-window.windows-2025.txt	54	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	window
 twenty/dispinfo.cpp	twenty/dispinfo-monitor.windows-2025.txt	27	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	monitor
 twenty/dispinfo.cpp	twenty/dispinfo-size.windows-2025.txt	32	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	size
+# 日历、写日期的两个系统类（Windows.Globalization.Calendar、DateTimeFormatting）
+twenty/cal.cpp	twenty/cal-who.windows-2025.txt	25	-lruntimeobject -lole32 -luuid	who
+twenty/cal.cpp	twenty/cal-who.windows-2025.txt	25	-m32 -lruntimeobject -lole32 -luuid	who
+twenty/cal.cpp	twenty/cal-make.windows-2025.txt	140	-lruntimeobject -lole32 -luuid	make
+twenty/cal.cpp	twenty/cal-make.windows-2025.txt	140	-m32 -lruntimeobject -lole32 -luuid	make
+twenty/cal.cpp	twenty/cal-numbers.windows-2025.txt	308	-lruntimeobject -lole32 -luuid	numbers
+twenty/cal.cpp	twenty/cal-numbers.windows-2025.txt	308	-m32 -lruntimeobject -lole32 -luuid	numbers
+twenty/cal.cpp	twenty/cal-names.windows-2025.txt	702	-lruntimeobject -lole32 -luuid	names
+twenty/cal.cpp	twenty/cal-names.windows-2025.txt	702	-m32 -lruntimeobject -lole32 -luuid	names
+twenty/cal.cpp	twenty/cal-lengths.windows-2025.txt	33	-lruntimeobject -lole32 -luuid	lengths
+twenty/cal.cpp	twenty/cal-lengths.windows-2025.txt	33	-m32 -lruntimeobject -lole32 -luuid	lengths
+twenty/cal.cpp	twenty/cal-steps.windows-2025.txt	440	-lruntimeobject -lole32 -luuid	steps
+twenty/cal.cpp	twenty/cal-steps.windows-2025.txt	440	-m32 -lruntimeobject -lole32 -luuid	steps
+twenty/cal.cpp	twenty/cal-puts.windows-2025.txt	294	-lruntimeobject -lole32 -luuid	puts
+twenty/cal.cpp	twenty/cal-puts.windows-2025.txt	294	-m32 -lruntimeobject -lole32 -luuid	puts
+twenty/cal.cpp	twenty/cal-zones.windows-2025.txt	160	-lruntimeobject -lole32 -luuid	zones
+twenty/cal.cpp	twenty/cal-zones.windows-2025.txt	160	-m32 -lruntimeobject -lole32 -luuid	zones
+twenty/cal.cpp	twenty/cal-two.windows-2025.txt	30	-lruntimeobject -lole32 -luuid	two
+twenty/cal.cpp	twenty/cal-two.windows-2025.txt	30	-m32 -lruntimeobject -lole32 -luuid	two
+twenty/cal.cpp	twenty/cal-umalqura.windows-2025.txt	186	-lruntimeobject -lole32 -luuid	umalqura
+twenty/cal.cpp	twenty/cal-umalqura.windows-2025.txt	186	-m32 -lruntimeobject -lole32 -luuid	umalqura
+twenty/cal.cpp	twenty/cal-chinese.windows-2025.txt	196	-lruntimeobject -lole32 -luuid	chinese
+twenty/cal.cpp	twenty/cal-chinese.windows-2025.txt	196	-m32 -lruntimeobject -lole32 -luuid	chinese
+twenty/cal.cpp	twenty/cal-thai.windows-2025.txt	21	-lruntimeobject -lole32 -luuid	thai
+twenty/cal.cpp	twenty/cal-thai.windows-2025.txt	21	-m32 -lruntimeobject -lole32 -luuid	thai
+twenty/cal.cpp	twenty/cal-japanese.windows-2025.txt	171	-lruntimeobject -lole32 -luuid	japanese
+twenty/cal.cpp	twenty/cal-japanese.windows-2025.txt	171	-m32 -lruntimeobject -lole32 -luuid	japanese
+twenty/cal.cpp	twenty/cal-leaps.windows-2025.txt	87	-lruntimeobject -lole32 -luuid	leaps
+twenty/cal.cpp	twenty/cal-leaps.windows-2025.txt	87	-m32 -lruntimeobject -lole32 -luuid	leaps
+twenty/cal.cpp	twenty/cal-picks.windows-2025.txt	46	-lruntimeobject -lole32 -luuid	picks
+twenty/cal.cpp	twenty/cal-picks.windows-2025.txt	46	-m32 -lruntimeobject -lole32 -luuid	picks
+twenty/cal.cpp	twenty/cal-early.windows-2025.txt	457	-lruntimeobject -lole32 -luuid	early
+twenty/cal.cpp	twenty/cal-early.windows-2025.txt	457	-m32 -lruntimeobject -lole32 -luuid	early
+twenty/cal.cpp	twenty/cal-hebrew.windows-2025.txt	460	-lruntimeobject -lole32 -luuid	hebrew
+twenty/cal.cpp	twenty/cal-hebrew.windows-2025.txt	460	-m32 -lruntimeobject -lole32 -luuid	hebrew
+twenty/cal.cpp	twenty/cal-persian.windows-2025.txt	202	-lruntimeobject -lole32 -luuid	persian
+twenty/cal.cpp	twenty/cal-persian.windows-2025.txt	202	-m32 -lruntimeobject -lole32 -luuid	persian
+twenty/cal.cpp	twenty/cal-hijri.windows-2025.txt	62	-lruntimeobject -lole32 -luuid	hijri
+twenty/cal.cpp	twenty/cal-hijri.windows-2025.txt	62	-m32 -lruntimeobject -lole32 -luuid	hijri
+twenty/cal.cpp	twenty/cal-drift.windows-2025.txt	15	-lruntimeobject -lole32 -luuid	drift
+twenty/cal.cpp	twenty/cal-drift.windows-2025.txt	15	-m32 -lruntimeobject -lole32 -luuid	drift
+twenty/cal.cpp	twenty/cal-every.windows-2025.txt	809	-lruntimeobject -lole32 -luuid	every
+twenty/cal.cpp	twenty/cal-every.windows-2025.txt	809	-m32 -lruntimeobject -lole32 -luuid	every
+twenty/cal.cpp	twenty/cal-odd.windows-2025.txt	94	-lruntimeobject -lole32 -luuid	odd
+twenty/cal.cpp	twenty/cal-odd.windows-2025.txt	94	-m32 -lruntimeobject -lole32 -luuid	odd
+twenty/dtf.cpp	twenty/dtf-who.windows-2025.txt	27	-lruntimeobject -lole32 -luuid	who
+twenty/dtf.cpp	twenty/dtf-who.windows-2025.txt	27	-m32 -lruntimeobject -lole32 -luuid	who
+twenty/dtf.cpp	twenty/dtf-shapes.windows-2025.txt	66	-lruntimeobject -lole32 -luuid	shapes
+twenty/dtf.cpp	twenty/dtf-shapes.windows-2025.txt	66	-m32 -lruntimeobject -lole32 -luuid	shapes
+twenty/dtf.cpp	twenty/dtf-rough.windows-2025.txt	144	-lruntimeobject -lole32 -luuid	rough
+twenty/dtf.cpp	twenty/dtf-rough.windows-2025.txt	144	-m32 -lruntimeobject -lole32 -luuid	rough
+twenty/dtf.cpp	twenty/dtf-numbers.windows-2025.txt	45	-lruntimeobject -lole32 -luuid	numbers
+twenty/dtf.cpp	twenty/dtf-numbers.windows-2025.txt	45	-m32 -lruntimeobject -lole32 -luuid	numbers
+twenty/dtf.cpp	twenty/dtf-whole.windows-2025.txt	368	-lruntimeobject -lole32 -luuid	whole
+twenty/dtf.cpp	twenty/dtf-whole.windows-2025.txt	368	-m32 -lruntimeobject -lole32 -luuid	whole
+twenty/dtf.cpp	twenty/dtf-parts.windows-2025.txt	419	-lruntimeobject -lole32 -luuid	parts
+twenty/dtf.cpp	twenty/dtf-parts.windows-2025.txt	419	-m32 -lruntimeobject -lole32 -luuid	parts
+twenty/dtf.cpp	twenty/dtf-edges.windows-2025.txt	43	-lruntimeobject -lole32 -luuid	edges
+twenty/dtf.cpp	twenty/dtf-edges.windows-2025.txt	43	-m32 -lruntimeobject -lole32 -luuid	edges
+twenty/dtf.cpp	twenty/dtf-combos.windows-2025.txt	61	-lruntimeobject -lole32 -luuid	combos
+twenty/dtf.cpp	twenty/dtf-combos.windows-2025.txt	61	-m32 -lruntimeobject -lole32 -luuid	combos
+twenty/dtf.cpp	twenty/dtf-every.windows-2025.txt	595	-lruntimeobject -lole32 -luuid	every
+twenty/dtf.cpp	twenty/dtf-every.windows-2025.txt	595	-m32 -lruntimeobject -lole32 -luuid	every
+twenty/dtf.cpp	twenty/dtf-langs.windows-2025.txt	470	-lruntimeobject -lole32 -luuid	langs
+twenty/dtf.cpp	twenty/dtf-langs.windows-2025.txt	470	-m32 -lruntimeobject -lole32 -luuid	langs
+twenty/calnames.c	twenty/calnames-west.windows-2025.txt	104	-lkernel32	en-US de-DE ar-SA ar-EG
+twenty/calnames.c	twenty/calnames-west.windows-2025.txt	104	-m32 -lkernel32	en-US de-DE ar-SA ar-EG
+twenty/calnames.c	twenty/calnames-bidi.windows-2025.txt	73	-lkernel32	fa-IR he-IL ru-RU hi-IN
+twenty/calnames.c	twenty/calnames-bidi.windows-2025.txt	73	-m32 -lkernel32	fa-IR he-IL ru-RU hi-IN
+twenty/calnames.c	twenty/calnames-asia.windows-2025.txt	99	-lkernel32	ja-JP ko-KR zh-TW th-TH zh-CN
+twenty/calnames.c	twenty/calnames-asia.windows-2025.txt	99	-m32 -lkernel32	ja-JP ko-KR zh-TW th-TH zh-CN

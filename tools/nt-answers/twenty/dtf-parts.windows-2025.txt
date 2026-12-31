@@ -1,0 +1,429 @@
+date 0 0 0 0 80070057 none
+date 0 0 0 1 00000000  template "dayofweek" patterns "\u200e{dayofweek.solo.full}" has 0 0 1 0 0 0 0
+date 0 0 0 2 00000000  template "dayofweek.abbreviated" patterns "\u200e{dayofweek.solo.abbreviated}" has 0 0 2 0 0 0 0
+date 0 0 0 3 00000000  template "dayofweek.full" patterns "\u200e{dayofweek.solo.full}" has 0 0 3 0 0 0 0
+date 0 0 0 4 80070057 none
+date 0 0 1 0 00000000  template "day" patterns "\u200e{day.integer}" has 0 0 0 1 0 0 0
+date 0 0 1 1 00000000  template "day dayofweek" patterns "\u200e{dayofweek.abbreviated}\u200e \u200e{day.integer}" has 0 0 1 1 0 0 0
+date 0 0 1 2 00000000  template "day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e \u200e{day.integer}" has 0 0 2 1 0 0 0
+date 0 0 1 3 00000000  template "day dayofweek.full" patterns "\u200e{dayofweek.abbreviated}\u200e \u200e{day.integer}" has 0 0 3 1 0 0 0
+date 0 0 1 4 80070057 none
+date 0 0 2 0 80070057 none
+date 0 0 2 1 80070057 none
+date 0 0 2 2 80070057 none
+date 0 0 2 3 80070057 none
+date 0 1 0 0 00000000  template "month" patterns "\u200e{month.solo.full}" has 0 1 0 0 0 0 0
+date 0 1 0 1 80070057 none
+date 0 1 0 2 80070057 none
+date 0 1 0 3 80070057 none
+date 0 1 0 4 80070057 none
+date 0 1 1 0 00000000  template "month day" patterns "\u200e{month.full}\u200e \u200e{day.integer}","\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{month.abbreviated}\u200e \u200e{day.integer}" has 0 1 0 1 0 0 0
+date 0 1 1 1 00000000  template "month day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 1 1 1 0 0 0
+date 0 1 1 2 00000000  template "month day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 1 2 1 0 0 0
+date 0 1 1 3 00000000  template "month day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 1 3 1 0 0 0
+date 0 1 1 4 80070057 none
+date 0 1 2 0 80070057 none
+date 0 1 2 1 80070057 none
+date 0 1 2 2 80070057 none
+date 0 1 2 3 80070057 none
+date 0 2 0 0 00000000  template "month.abbreviated" patterns "\u200e{month.solo.abbreviated}" has 0 2 0 0 0 0 0
+date 0 2 0 1 80070057 none
+date 0 2 0 2 80070057 none
+date 0 2 0 3 80070057 none
+date 0 2 0 4 80070057 none
+date 0 2 1 0 00000000  template "month.abbreviated day" patterns "\u200e{month.abbreviated}\u200e \u200e{day.integer}" has 0 2 0 1 0 0 0
+date 0 2 1 1 00000000  template "month.abbreviated day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}" has 0 2 1 1 0 0 0
+date 0 2 1 2 00000000  template "month.abbreviated day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}" has 0 2 2 1 0 0 0
+date 0 2 1 3 00000000  template "month.abbreviated day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}" has 0 2 3 1 0 0 0
+date 0 2 1 4 80070057 none
+date 0 2 2 0 80070057 none
+date 0 2 2 1 80070057 none
+date 0 2 2 2 80070057 none
+date 0 2 2 3 80070057 none
+date 0 3 0 0 00000000  template "month.full" patterns "\u200e{month.solo.full}" has 0 3 0 0 0 0 0
+date 0 3 0 1 80070057 none
+date 0 3 0 2 80070057 none
+date 0 3 0 3 80070057 none
+date 0 3 0 4 80070057 none
+date 0 3 1 0 00000000  template "month.full day" patterns "\u200e{month.full}\u200e \u200e{day.integer}" has 0 3 0 1 0 0 0
+date 0 3 1 1 00000000  template "month.full day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 3 1 1 0 0 0
+date 0 3 1 2 00000000  template "month.full day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 3 2 1 0 0 0
+date 0 3 1 3 00000000  template "month.full day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 3 3 1 0 0 0
+date 0 3 1 4 80070057 none
+date 0 3 2 0 80070057 none
+date 0 3 2 1 80070057 none
+date 0 3 2 2 80070057 none
+date 0 3 2 3 80070057 none
+date 0 4 0 0 00000000  template "month.numeric" patterns "\u200e{month.integer}" has 0 4 0 0 0 0 0
+date 0 4 0 1 80070057 none
+date 0 4 0 2 80070057 none
+date 0 4 0 3 80070057 none
+date 0 4 0 4 80070057 none
+date 0 4 1 0 00000000  template "month.numeric day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}" has 0 4 0 1 0 0 0
+date 0 4 1 1 00000000  template "month.numeric day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 4 1 1 0 0 0
+date 0 4 1 2 00000000  template "month.numeric day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 4 2 1 0 0 0
+date 0 4 1 3 00000000  template "month.numeric day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}" has 0 4 3 1 0 0 0
+date 0 4 1 4 80070057 none
+date 0 4 2 0 80070057 none
+date 0 4 2 1 80070057 none
+date 0 4 2 2 80070057 none
+date 0 4 2 3 80070057 none
+date 0 5 0 0 80070057 none
+date 0 5 0 1 80070057 none
+date 0 5 0 2 80070057 none
+date 0 5 0 3 80070057 none
+date 0 5 1 0 80070057 none
+date 0 5 1 1 80070057 none
+date 0 5 1 2 80070057 none
+date 0 5 1 3 80070057 none
+date 1 0 0 0 00000000  template "year" patterns "\u200e{year.full}" has 1 0 0 0 0 0 0
+date 1 0 0 1 80070057 none
+date 1 0 0 2 80070057 none
+date 1 0 0 3 80070057 none
+date 1 0 0 4 80070057 none
+date 1 0 1 0 80070057 none
+date 1 0 1 1 80070057 none
+date 1 0 1 2 80070057 none
+date 1 0 1 3 80070057 none
+date 1 0 1 4 80070057 none
+date 1 0 2 0 80070057 none
+date 1 0 2 1 80070057 none
+date 1 0 2 2 80070057 none
+date 1 0 2 3 80070057 none
+date 1 1 0 0 00000000  template "year month" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 1 1 0 0 0 0 0
+date 1 1 0 1 80070057 none
+date 1 1 0 2 80070057 none
+date 1 1 0 3 80070057 none
+date 1 1 0 4 80070057 none
+date 1 1 1 0 00000000  template "year month day" patterns "\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}","\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}" has 1 1 0 1 0 0 0
+date 1 1 1 1 00000000  template "year month day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 1 1 1 0 0 0
+date 1 1 1 2 00000000  template "year month day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 1 2 1 0 0 0
+date 1 1 1 3 00000000  template "year month day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 1 3 1 0 0 0
+date 1 1 1 4 80070057 none
+date 1 1 2 0 80070057 none
+date 1 1 2 1 80070057 none
+date 1 1 2 2 80070057 none
+date 1 1 2 3 80070057 none
+date 1 2 0 0 00000000  template "year month.abbreviated" patterns "\u200e{month.solo.abbreviated}\u200e \u200e{year.full}" has 1 2 0 0 0 0 0
+date 1 2 0 1 80070057 none
+date 1 2 0 2 80070057 none
+date 1 2 0 3 80070057 none
+date 1 2 0 4 80070057 none
+date 1 2 1 0 00000000  template "year month.abbreviated day" patterns "\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}" has 1 2 0 1 0 0 0
+date 1 2 1 1 00000000  template "year month.abbreviated day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 1 2 1 1 0 0 0
+date 1 2 1 2 00000000  template "year month.abbreviated day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 1 2 2 1 0 0 0
+date 1 2 1 3 00000000  template "year month.abbreviated day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 1 2 3 1 0 0 0
+date 1 2 1 4 80070057 none
+date 1 2 2 0 80070057 none
+date 1 2 2 1 80070057 none
+date 1 2 2 2 80070057 none
+date 1 2 2 3 80070057 none
+date 1 3 0 0 00000000  template "year month.full" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 1 3 0 0 0 0 0
+date 1 3 0 1 80070057 none
+date 1 3 0 2 80070057 none
+date 1 3 0 3 80070057 none
+date 1 3 0 4 80070057 none
+date 1 3 1 0 00000000  template "year month.full day" patterns "\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 3 0 1 0 0 0
+date 1 3 1 1 00000000  template "year month.full day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 3 1 1 0 0 0
+date 1 3 1 2 00000000  template "year month.full day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 3 2 1 0 0 0
+date 1 3 1 3 00000000  template "year month.full day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 3 3 1 0 0 0
+date 1 3 1 4 80070057 none
+date 1 3 2 0 80070057 none
+date 1 3 2 1 80070057 none
+date 1 3 2 2 80070057 none
+date 1 3 2 3 80070057 none
+date 1 4 0 0 00000000  template "year month.numeric" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 1 4 0 0 0 0 0
+date 1 4 0 1 80070057 none
+date 1 4 0 2 80070057 none
+date 1 4 0 3 80070057 none
+date 1 4 0 4 80070057 none
+date 1 4 1 0 00000000  template "year month.numeric day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}" has 1 4 0 1 0 0 0
+date 1 4 1 1 00000000  template "year month.numeric day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 4 1 1 0 0 0
+date 1 4 1 2 00000000  template "year month.numeric day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 4 2 1 0 0 0
+date 1 4 1 3 00000000  template "year month.numeric day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 1 4 3 1 0 0 0
+date 1 4 1 4 80070057 none
+date 1 4 2 0 80070057 none
+date 1 4 2 1 80070057 none
+date 1 4 2 2 80070057 none
+date 1 4 2 3 80070057 none
+date 1 5 0 0 80070057 none
+date 1 5 0 1 80070057 none
+date 1 5 0 2 80070057 none
+date 1 5 0 3 80070057 none
+date 1 5 1 0 80070057 none
+date 1 5 1 1 80070057 none
+date 1 5 1 2 80070057 none
+date 1 5 1 3 80070057 none
+date 2 0 0 0 00000000  template "year.abbreviated" patterns "\u200e{year.abbreviated}" has 2 0 0 0 0 0 0
+date 2 0 0 1 80070057 none
+date 2 0 0 2 80070057 none
+date 2 0 0 3 80070057 none
+date 2 0 0 4 80070057 none
+date 2 0 1 0 80070057 none
+date 2 0 1 1 80070057 none
+date 2 0 1 2 80070057 none
+date 2 0 1 3 80070057 none
+date 2 0 1 4 80070057 none
+date 2 0 2 0 80070057 none
+date 2 0 2 1 80070057 none
+date 2 0 2 2 80070057 none
+date 2 0 2 3 80070057 none
+date 2 1 0 0 00000000  template "year.abbreviated month" patterns "\u200e{month.solo.full}\u200e \u200e{year.abbreviated}" has 2 1 0 0 0 0 0
+date 2 1 0 1 80070057 none
+date 2 1 0 2 80070057 none
+date 2 1 0 3 80070057 none
+date 2 1 0 4 80070057 none
+date 2 1 1 0 00000000  template "year.abbreviated month day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}","\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}" has 2 1 0 1 0 0 0
+date 2 1 1 1 00000000  template "year.abbreviated month day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 1 1 1 0 0 0
+date 2 1 1 2 00000000  template "year.abbreviated month day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 1 2 1 0 0 0
+date 2 1 1 3 00000000  template "year.abbreviated month day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 1 3 1 0 0 0
+date 2 1 1 4 80070057 none
+date 2 1 2 0 80070057 none
+date 2 1 2 1 80070057 none
+date 2 1 2 2 80070057 none
+date 2 1 2 3 80070057 none
+date 2 2 0 0 00000000  template "year.abbreviated month.abbreviated" patterns "\u200e{month.solo.abbreviated}\u200e \u200e{year.abbreviated}" has 2 2 0 0 0 0 0
+date 2 2 0 1 80070057 none
+date 2 2 0 2 80070057 none
+date 2 2 0 3 80070057 none
+date 2 2 0 4 80070057 none
+date 2 2 1 0 00000000  template "year.abbreviated month.abbreviated day" patterns "\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}" has 2 2 0 1 0 0 0
+date 2 2 1 1 00000000  template "year.abbreviated month.abbreviated day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.abbreviated}" has 2 2 1 1 0 0 0
+date 2 2 1 2 00000000  template "year.abbreviated month.abbreviated day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.abbreviated}" has 2 2 2 1 0 0 0
+date 2 2 1 3 00000000  template "year.abbreviated month.abbreviated day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.abbreviated}" has 2 2 3 1 0 0 0
+date 2 2 1 4 80070057 none
+date 2 2 2 0 80070057 none
+date 2 2 2 1 80070057 none
+date 2 2 2 2 80070057 none
+date 2 2 2 3 80070057 none
+date 2 3 0 0 00000000  template "year.abbreviated month.full" patterns "\u200e{month.solo.full}\u200e \u200e{year.abbreviated}" has 2 3 0 0 0 0 0
+date 2 3 0 1 80070057 none
+date 2 3 0 2 80070057 none
+date 2 3 0 3 80070057 none
+date 2 3 0 4 80070057 none
+date 2 3 1 0 00000000  template "year.abbreviated month.full day" patterns "\u200e{day.integer(2)}\u200e-\u200e{month.full}\u200e-\u200e{year.abbreviated(2)}" has 2 3 0 1 0 0 0
+date 2 3 1 1 00000000  template "year.abbreviated month.full day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 3 1 1 0 0 0
+date 2 3 1 2 00000000  template "year.abbreviated month.full day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 3 2 1 0 0 0
+date 2 3 1 3 00000000  template "year.abbreviated month.full day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 3 3 1 0 0 0
+date 2 3 1 4 80070057 none
+date 2 3 2 0 80070057 none
+date 2 3 2 1 80070057 none
+date 2 3 2 2 80070057 none
+date 2 3 2 3 80070057 none
+date 2 4 0 0 00000000  template "year.abbreviated month.numeric" patterns "\u200e{month.solo.full}\u200e \u200e{year.abbreviated}" has 2 4 0 0 0 0 0
+date 2 4 0 1 80070057 none
+date 2 4 0 2 80070057 none
+date 2 4 0 3 80070057 none
+date 2 4 0 4 80070057 none
+date 2 4 1 0 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}" has 2 4 0 1 0 0 0
+date 2 4 1 1 00000000  template "year.abbreviated month.numeric day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 4 1 1 0 0 0
+date 2 4 1 2 00000000  template "year.abbreviated month.numeric day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 4 2 1 0 0 0
+date 2 4 1 3 00000000  template "year.abbreviated month.numeric day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.abbreviated}" has 2 4 3 1 0 0 0
+date 2 4 1 4 80070057 none
+date 2 4 2 0 80070057 none
+date 2 4 2 1 80070057 none
+date 2 4 2 2 80070057 none
+date 2 4 2 3 80070057 none
+date 2 5 0 0 80070057 none
+date 2 5 0 1 80070057 none
+date 2 5 0 2 80070057 none
+date 2 5 0 3 80070057 none
+date 2 5 1 0 80070057 none
+date 2 5 1 1 80070057 none
+date 2 5 1 2 80070057 none
+date 2 5 1 3 80070057 none
+date 3 0 0 0 00000000  template "year.full" patterns "\u200e{year.full}" has 3 0 0 0 0 0 0
+date 3 0 0 1 80070057 none
+date 3 0 0 2 80070057 none
+date 3 0 0 3 80070057 none
+date 3 0 0 4 80070057 none
+date 3 0 1 0 80070057 none
+date 3 0 1 1 80070057 none
+date 3 0 1 2 80070057 none
+date 3 0 1 3 80070057 none
+date 3 0 1 4 80070057 none
+date 3 0 2 0 80070057 none
+date 3 0 2 1 80070057 none
+date 3 0 2 2 80070057 none
+date 3 0 2 3 80070057 none
+date 3 1 0 0 00000000  template "year.full month" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 3 1 0 0 0 0 0
+date 3 1 0 1 80070057 none
+date 3 1 0 2 80070057 none
+date 3 1 0 3 80070057 none
+date 3 1 0 4 80070057 none
+date 3 1 1 0 00000000  template "year.full month day" patterns "\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}" has 3 1 0 1 0 0 0
+date 3 1 1 1 00000000  template "year.full month day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 1 1 1 0 0 0
+date 3 1 1 2 00000000  template "year.full month day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 1 2 1 0 0 0
+date 3 1 1 3 00000000  template "year.full month day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 1 3 1 0 0 0
+date 3 1 1 4 80070057 none
+date 3 1 2 0 80070057 none
+date 3 1 2 1 80070057 none
+date 3 1 2 2 80070057 none
+date 3 1 2 3 80070057 none
+date 3 2 0 0 00000000  template "year.full month.abbreviated" patterns "\u200e{month.solo.abbreviated}\u200e \u200e{year.full}" has 3 2 0 0 0 0 0
+date 3 2 0 1 80070057 none
+date 3 2 0 2 80070057 none
+date 3 2 0 3 80070057 none
+date 3 2 0 4 80070057 none
+date 3 2 1 0 00000000  template "year.full month.abbreviated day" patterns "\u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 3 2 0 1 0 0 0
+date 3 2 1 1 00000000  template "year.full month.abbreviated day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 3 2 1 1 0 0 0
+date 3 2 1 2 00000000  template "year.full month.abbreviated day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 3 2 2 1 0 0 0
+date 3 2 1 3 00000000  template "year.full month.abbreviated day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.abbreviated}\u200e, \u200e{year.full}" has 3 2 3 1 0 0 0
+date 3 2 1 4 80070057 none
+date 3 2 2 0 80070057 none
+date 3 2 2 1 80070057 none
+date 3 2 2 2 80070057 none
+date 3 2 2 3 80070057 none
+date 3 3 0 0 00000000  template "year.full month.full" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 3 3 0 0 0 0 0
+date 3 3 0 1 80070057 none
+date 3 3 0 2 80070057 none
+date 3 3 0 3 80070057 none
+date 3 3 0 4 80070057 none
+date 3 3 1 0 00000000  template "year.full month.full day" patterns "\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 3 0 1 0 0 0
+date 3 3 1 1 00000000  template "year.full month.full day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 3 1 1 0 0 0
+date 3 3 1 2 00000000  template "year.full month.full day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 3 2 1 0 0 0
+date 3 3 1 3 00000000  template "year.full month.full day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 3 3 1 0 0 0
+date 3 3 1 4 80070057 none
+date 3 3 2 0 80070057 none
+date 3 3 2 1 80070057 none
+date 3 3 2 2 80070057 none
+date 3 3 2 3 80070057 none
+date 3 4 0 0 00000000  template "year.full month.numeric" patterns "\u200e{month.solo.full}\u200e \u200e{year.full}" has 3 4 0 0 0 0 0
+date 3 4 0 1 80070057 none
+date 3 4 0 2 80070057 none
+date 3 4 0 3 80070057 none
+date 3 4 0 4 80070057 none
+date 3 4 1 0 00000000  template "year.full month.numeric day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}" has 3 4 0 1 0 0 0
+date 3 4 1 1 00000000  template "year.full month.numeric day dayofweek" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 4 1 1 0 0 0
+date 3 4 1 2 00000000  template "year.full month.numeric day dayofweek.abbreviated" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 4 2 1 0 0 0
+date 3 4 1 3 00000000  template "year.full month.numeric day dayofweek.full" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}" has 3 4 3 1 0 0 0
+date 3 4 1 4 80070057 none
+date 3 4 2 0 80070057 none
+date 3 4 2 1 80070057 none
+date 3 4 2 2 80070057 none
+date 3 4 2 3 80070057 none
+date 3 5 0 0 80070057 none
+date 3 5 0 1 80070057 none
+date 3 5 0 2 80070057 none
+date 3 5 0 3 80070057 none
+date 3 5 1 0 80070057 none
+date 3 5 1 1 80070057 none
+date 3 5 1 2 80070057 none
+date 3 5 1 3 80070057 none
+date 4 0 0 0 80070057 none
+date 4 0 0 1 80070057 none
+date 4 0 0 2 80070057 none
+date 4 0 0 3 80070057 none
+date 4 0 1 0 80070057 none
+date 4 0 1 1 80070057 none
+date 4 0 1 2 80070057 none
+date 4 0 1 3 80070057 none
+date 4 1 0 0 80070057 none
+date 4 1 0 1 80070057 none
+date 4 1 0 2 80070057 none
+date 4 1 0 3 80070057 none
+date 4 1 1 0 80070057 none
+date 4 1 1 1 80070057 none
+date 4 1 1 2 80070057 none
+date 4 1 1 3 80070057 none
+date 4 2 0 0 80070057 none
+date 4 2 0 1 80070057 none
+date 4 2 0 2 80070057 none
+date 4 2 0 3 80070057 none
+date 4 2 1 0 80070057 none
+date 4 2 1 1 80070057 none
+date 4 2 1 2 80070057 none
+date 4 2 1 3 80070057 none
+date 4 3 0 0 80070057 none
+date 4 3 0 1 80070057 none
+date 4 3 0 2 80070057 none
+date 4 3 0 3 80070057 none
+date 4 3 1 0 80070057 none
+date 4 3 1 1 80070057 none
+date 4 3 1 2 80070057 none
+date 4 3 1 3 80070057 none
+date 4 4 0 0 80070057 none
+date 4 4 0 1 80070057 none
+date 4 4 0 2 80070057 none
+date 4 4 0 3 80070057 none
+date 4 4 1 0 80070057 none
+date 4 4 1 1 80070057 none
+date 4 4 1 2 80070057 none
+date 4 4 1 3 80070057 none
+time 0 0 0 80070057 none
+time 0 0 1 80070057 none
+time 0 0 2 80070057 none
+time 0 1 0 80070057 none
+time 0 1 1 80070057 none
+time 0 1 2 80070057 none
+time 0 2 0 80070057 none
+time 0 2 1 80070057 none
+time 0 2 2 80070057 none
+time 1 0 0 00000000  template "hour" patterns "\u200e{hour.integer}\u200e \u200e{period.abbreviated}","\u200e{hour.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 0 0 1 0 0
+time 1 0 1 80070057 none
+time 1 0 2 80070057 none
+time 1 1 0 00000000  template "hour minute" patterns "\u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 0 0 1 1 0
+time 1 1 1 00000000  template "hour minute second" patterns "\u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 0 0 1 1 1
+time 1 1 2 80070057 none
+time 1 2 0 80070057 none
+time 1 2 1 80070057 none
+time 1 2 2 80070057 none
+time 2 0 0 80070057 none
+time 2 0 1 80070057 none
+time 2 0 2 80070057 none
+time 2 1 0 80070057 none
+time 2 1 1 80070057 none
+time 2 1 2 80070057 none
+time 2 2 0 80070057 none
+time 2 2 1 80070057 none
+time 2 2 2 80070057 none
+en-US 0 0 0 0 0 0 0 80070057 none
+  whole 80070057 none
+zh-CN 0 0 0 0 0 0 0 80070057 none
+de-DE 0 0 0 0 0 0 0 80070057 none
+  whole 80070057 none
+en-US 1 1 1 1 1 1 1 00000000  template "year month day dayofweek hour minute second" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}" has 1 1 1 1 1 1 1
+  whole 00000000  template "year month day dayofweek hour minute second" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5(\u200e{dayofweek.abbreviated}\u200e)\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5(\u200e{dayofweek.abbreviated}\u200e)\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 1 1 1 1 1 1 1
+zh-CN 1 1 1 1 1 1 1 00000000  template "year month day dayofweek hour minute second" patterns "\u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{dayofweek.full}\u200e, \u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{dayofweek.full}\u200e, \u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 1 1 1 1 1 1 1
+de-DE 1 1 1 1 1 1 1 00000000  template "year month day dayofweek hour minute second" patterns "\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e Uhr" has 1 1 1 1 1 1 1
+  whole 00000000  template "year month day dayofweek hour minute second" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5(\u200e{dayofweek.abbreviated}\u200e)\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5(\u200e{dayofweek.abbreviated}\u200e)\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 1 1 1 1 1 1 1
+en-US 1 1 1 0 1 1 0 00000000  template "year month day hour minute" patterns "\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{day.integer(2)}\u200e-\u200e{month.abbreviated}\u200e-\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}" has 1 1 0 1 1 1 0
+  whole 00000000  template "year month day hour minute" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 1 1 0 1 1 1 0
+zh-CN 1 1 1 0 1 1 0 00000000  template "year month day hour minute" patterns "\u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.abbreviated}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer}\u200e-\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer}\u200e-\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e.\u200e{month.integer}\u200e.\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e.\u200e{month.integer}\u200e.\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e.\u200e{month.integer(2)}\u200e.\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e.\u200e{month.integer(2)}\u200e.\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e-\u200e{month.integer}\u200e-\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e-\u200e{month.integer}\u200e-\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e.\u200e{month.integer}\u200e.\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e.\u200e{month.integer}\u200e.\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 1 1 0 1 1 1 0
+de-DE 1 1 1 0 1 1 0 00000000  template "year month day hour minute" patterns "\u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr","\u200e{day.integer}\u200e. \u200e{month.abbreviated}\u200e. \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{day.integer}\u200e. \u200e{month.abbreviated}\u200e. \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr","\u200e{day.integer(2)}\u200e.\u200e{month.integer(2)}\u200e.\u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{day.integer(2)}\u200e.\u200e{month.integer(2)}\u200e.\u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr","\u200e{day.integer(2)}\u200e.\u200e{month.integer(2)}\u200e.\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{day.integer(2)}\u200e.\u200e{month.integer(2)}\u200e.\u200e{year.abbreviated(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e-\u200e{month.integer(2)}\u200e-\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr","\u200e{day.integer(2)}\u200e. \u200e{month.abbreviated}\u200e. \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{day.integer(2)}\u200e. \u200e{month.abbreviated}\u200e. \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr" has 1 1 0 1 1 1 0
+  whole 00000000  template "year month day hour minute" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.abbreviated}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{year.full}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 1 1 0 1 1 1 0
+en-US 3 3 1 3 1 1 1 00000000  template "year.full month.full day dayofweek.full hour minute second" patterns "\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{month.full}\u200e \u200e{day.integer}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e \u200e{month.full}\u200e, \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e \u200e{period.abbreviated}" has 3 3 3 1 1 1 1
+  whole 00000000  template "year.full month.full day dayofweek.full hour minute second" patterns "\u200e{era.abbreviated}\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 3 3 3 1 1 1 1
+zh-CN 3 3 1 3 1 1 1 00000000  template "year.full month.full day dayofweek.full hour minute second" patterns "\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 3 3 3 1 1 1 1
+de-DE 3 3 1 3 1 1 1 00000000  template "year.full month.full day dayofweek.full hour minute second" patterns "\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{dayofweek.full}\u200e, \u200e{day.integer}\u200e. \u200e{month.full}\u200e \u200e{year.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}\u200e Uhr" has 3 3 3 1 1 1 1
+  whole 00000000  template "year.full month.full day dayofweek.full hour minute second" patterns "\u200e{era.abbreviated}\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}","\u200e{era.abbreviated}\u200e{year.full}\u200e\u5e74\u200e{month.full}\u200e{day.integer}\u200e\u65e5 \u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e:\u200e{second.integer(2)}" has 3 3 3 1 1 1 1
+en-US 2 4 1 0 0 0 0 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{month.integer}\u200e/\u200e{day.integer}\u200e/\u200e{year.abbreviated(2)}","\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}\u200e/\u200e{year.abbreviated(2)}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}" has 2 4 0 1 0 0 0
+  whole 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}" has 2 4 0 1 0 0 0
+zh-CN 2 4 1 0 0 0 0 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{year.abbreviated(2)}\u200e-\u200e{month.integer}\u200e-\u200e{day.integer}","\u200e{year.abbreviated(2)}\u200e.\u200e{month.integer}\u200e.\u200e{day.integer}","\u200e{year.abbreviated(2)}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}" has 2 4 0 1 0 0 0
+de-DE 2 4 1 0 0 0 0 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{day.integer(2)}\u200e.\u200e{month.integer(2)}\u200e.\u200e{year.abbreviated(2)}" has 2 4 0 1 0 0 0
+  whole 00000000  template "year.abbreviated month.numeric day" patterns "\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer(2)}\u200e\u6708\u200e{day.integer(2)}\u200e\u65e5","\u200e{year.abbreviated}\u200e\u5e74\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{year.abbreviated}\u200e/\u200e{month.integer}\u200e/\u200e{day.integer}","\u200e{era.abbreviated}\u200e{year.abbreviated}\u200e/\u200e{month.integer(2)}\u200e/\u200e{day.integer(2)}" has 2 4 0 1 0 0 0
+en-US 0 2 1 2 1 1 0 00000000  template "month.abbreviated day dayofweek.abbreviated hour minute" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.abbreviated}\u200e, \u200e{month.abbreviated}\u200e \u200e{day.integer}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e \u200e{period.abbreviated}" has 0 2 2 1 1 1 0
+  whole 00000000  template "month.abbreviated day dayofweek.abbreviated hour minute" patterns "\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 0 2 2 1 1 1 0
+zh-CN 0 2 1 2 1 1 0 00000000  template "month.abbreviated day dayofweek.abbreviated hour minute" patterns "\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5, \u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 0 2 2 1 1 1 0
+de-DE 0 2 1 2 1 1 0 00000000  template "month.abbreviated day dayofweek.abbreviated hour minute" patterns "\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e. \u200e{month.abbreviated}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}","\u200e{dayofweek.abbreviated}\u200e, \u200e{day.integer}\u200e. \u200e{month.abbreviated}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}\u200e Uhr" has 0 2 2 1 1 1 0
+  whole 00000000  template "month.abbreviated day dayofweek.abbreviated hour minute" patterns "\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer}\u200e:\u200e{minute.integer(2)}","\u200e{month.integer}\u200e\u6708\u200e{day.integer}\u200e\u65e5\u200e{dayofweek.abbreviated}\u200e \u200e{hour.integer(2)}\u200e:\u200e{minute.integer(2)}" has 0 2 2 1 1 1 0
+en-US 0 0 0 1 1 0 0 00000000  template "dayofweek hour" patterns "\u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e \u200e{period.abbreviated}","\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e \u200e{period.abbreviated}" has 0 0 1 0 1 0 0
+  whole 00000000  template "dayofweek hour" patterns "\u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e00","\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e00" has 0 0 1 0 1 0 0
+zh-CN 0 0 0 1 1 0 0 00000000  template "dayofweek hour" patterns "\u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e00","\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e00" has 0 0 1 0 1 0 0
+de-DE 0 0 0 1 1 0 0 00000000  template "dayofweek hour" patterns "\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e00","\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e00\u200e Uhr" has 0 0 1 0 1 0 0
+  whole 00000000  template "dayofweek hour" patterns "\u200e{dayofweek.full}\u200e \u200e{hour.integer}\u200e:\u200e00","\u200e{dayofweek.full}\u200e \u200e{hour.integer(2)}\u200e:\u200e00" has 0 0 1 0 1 0 0
+en-US 1 0 0 0 1 1 0 80070057 none
+  whole 80070057 none
+zh-CN 1 0 0 0 1 1 0 80070057 none
+de-DE 1 0 0 0 1 1 0 80070057 none
+  whole 80070057 none
+en-US -1 0 0 0 0 0 0 80070057 none
+  whole 80070057 none
+zh-CN -1 0 0 0 0 0 0 80070057 none
+de-DE -1 0 0 0 0 0 0 80070057 none
+  whole 80070057 none
+en-US 0 0 0 0 0 1 1 80070057 none
+  whole 80070057 none
+zh-CN 0 0 0 0 0 1 1 80070057 none
+de-DE 0 0 0 0 0 1 1 80070057 none
+  whole 80070057 none
