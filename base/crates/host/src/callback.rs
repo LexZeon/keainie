@@ -96,10 +96,18 @@ pub fn active() -> bool {
     false
 }
 
+/// 这条线程开着几个算数的回调
+pub fn open() -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::callbacks_open();
+    #[cfg(not(target_arch = "x86_64"))]
+    0
+}
+
 /// 这条线程开着的回调套到顶了（[`base_nt::window::CALLBACKS_MOST`]）：再开一个开不了
 pub fn full() -> bool {
     #[cfg(target_arch = "x86_64")]
-    return !UNCOUNTED.get() && crate::thread::callbacks_open() >= base_nt::window::CALLBACKS_MOST;
+    return !UNCOUNTED.get() && open() >= base_nt::window::CALLBACKS_MOST;
     #[cfg(not(target_arch = "x86_64"))]
     false
 }

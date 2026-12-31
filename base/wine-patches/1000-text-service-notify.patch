@@ -1,0 +1,29 @@
+From: Keainie contributors
+Subject: [PATCH] msctf：TF_Notify
+
+没有公开文档，WinUI 3 每收到一次按下就叫一声，缺了程序退出。真 Windows 上给什么都答 0，错误号清掉。twenty/tfnotify.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msctf/msctf.c
++++ b/dlls/msctf/msctf.c
+@@ -654,4 +654,12 @@
+ {
+     FIXME("stub\n");
+     return S_OK;
++}
++
++/* 没有公开文档。WinUI 3 每收到一次按下就告诉它一声；真 Windows 上给什么都答 0，错误号也清掉
++ * （nt-answers twenty/tfnotify.c）。 */
++LRESULT WINAPI TF_Notify(HWND hwnd, UINT message, WPARAM wparam)
++{
++    SetLastError(0);
++    return 0;
+ }
+--- a/dlls/msctf/msctf.spec
++++ b/dlls/msctf/msctf.spec
+@@ -33,4 +33,5 @@
+ @ stub TF_IsCtfmonRunning
+ @ stub TF_IsInMarshaling
+ @ stub TF_MlngInfoCount
++@ stdcall TF_Notify(ptr long long)
+ @ stub TF_RunInputCPL

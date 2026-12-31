@@ -1,0 +1,113 @@
+- tap
+state 0/0
+over 0/0
+down 0/1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+up 0/0
+- double
+  tap flags 3 type 2 at 100.01,100.01 count 1
+once 0/2
+  tap flags 3 type 2 at 100.01,100.01 count 2
+down 0/1
+twice 0/0
+  tap flags 3 type 2 at 100.01,100.01 count 1
+three 0/2
+  tap flags 3 type 2 at 100.01,100.01 count 2
+four 0/0
+- gap 100
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- gap 300
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- gap 495
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- gap 505
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- gap 700
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- apart 1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- apart 2
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- apart 4
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- apart 10
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- apart 30
+  tap flags 3 type 2 at 100.01,100.01 count 1
+  tap flags 3 type 2 at 130.02,100.01 count 1
+- held 200
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/2
+- held 600
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/0
+- held 799
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/0
+- held 1500
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/0
+- held 5000
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/0
+- moved 1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 2
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 3
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 4
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 5
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 6
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 9
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- moved 13
+- moved 19
+- moved 28
+- lifted elsewhere
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- right
+down 0/1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+up 0/2
+  tap flags 3 type 2 at 100.01,100.01 count 2
+- right with tap only
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- middle
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- left then right
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- canceled
+- lost
+- stopped
+stop 0 0/1
+- reset
+reset 0 0/1
+- filtered
+add 0
+  tap flags 3 type 2 at 100.01,100.01 count 1
+0/2
+- buffered
+buffer 0
+process 0 0/0
+buffer 0
+0/1
+  tap flags 3 type 2 at 100.01,100.01 count 1
+process 0 0/1
+- himetric
+  tap flags 3 type 2 at 2646.00,2646.00 count 1
+- nothing on
+down 0/1
+up 0/0

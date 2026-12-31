@@ -87,7 +87,9 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             // 微软 IsTouchWindow 只问登记。RegisterTouchWindow、UnregisterTouchWindow
             // 要求调用线程拥有该窗口，不能请窗口所属进程代办。
             CALL_HWND_PARAM_TOUCH_QUERY => Way::Ask(&[Value; 3]),
-            CALL_HWND_PARAM_TOUCH_REGISTER | CALL_HWND_PARAM_TOUCH_UNREGISTER => Way::Refuse(ERROR_ACCESS_DENIED),
+            CALL_HWND_PARAM_TOUCH_REGISTER | CALL_HWND_PARAM_TOUCH_UNREGISTER | CALL_HWND_PARAM_HITS => {
+                Way::Refuse(ERROR_ACCESS_DENIED)
+            }
             // `Affinity/shell`
             CALL_HWND_PARAM_SET_DISPLAY_AFFINITY => Way::Refuse(ERROR_ACCESS_DENIED),
             CALL_HWND_PARAM_GET_CLASS_LONG_A

@@ -1,0 +1,12 @@
+enable 1
+size e8 each 38
+sink 0 1
+set 0
+at 0: c000000d
+at 8: c000000d
+at 38: c000000d
+at 40: c000000d
+at 70: c000000d
+at 78: c000000d
+at a8: c000000d
+at b0: c000000d

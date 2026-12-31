@@ -60,6 +60,12 @@ static void loaded(DWORD64 base, HANDLE file)
     if (e.NumberOfNames > 200000) return;
     names = malloc(e.NumberOfNames * 4 + 4); ord = malloc(e.NumberOfNames * 2 + 2); fun = malloc(e.NumberOfFunctions * 4 + 4);
     get(base + e.AddressOfNames, names, e.NumberOfNames * 4); get(base + e.AddressOfNameOrdinals, ord, e.NumberOfNames * 2); get(base + e.AddressOfFunctions, fun, e.NumberOfFunctions * 4);
+    /* 「dll!_2500」：没名字的，按号下 */
+    for (k = 0; k < wants; k++) if (want[k].name[0] == '_' && want[k].name[1] >= '0' && want[k].name[1] <= '9' && !_stricmp(want[k].dll, name) && count < 4096) {
+        DWORD o = strtoul(want[k].name + 1, NULL, 10) - e.Base, r = o < e.NumberOfFunctions ? fun[o] : 0;
+        if (!r) { printf("%s 没有 %s 号\n", name, want[k].name + 1); continue; }
+        sets[count].at = base + r; get(base + r, &sets[count].was, 1); sets[count].which = k; snprintf(sets[count].dll, 64, "%s", name); put(base + r, 0xcc); count++;
+    }
     for (i = 0; i < e.NumberOfNames; i++) {
         char fn[96]; int any = 0; for (k = 0; k < wants; k++) if (!want[k].dll[0] || !_stricmp(want[k].dll, name)) any = 1;
         if (!any) break;

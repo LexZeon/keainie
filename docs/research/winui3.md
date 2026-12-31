@@ -87,13 +87,33 @@ WinUI 3（Windows App SDK）是微软给新桌面软件的界面库，自己带�
 
 同一个程序在真 Windows（Server 2025）上拍了一张比：主页的字、图标、卡片、侧边栏都对得上；**横幅上那层灰雾真 Windows 也有**，是程序自己的。
 
+## 点得动：输入那一段
+
+在真机上录下同一个程序怎么叫系统，再写成小题问三台真 Windows。规矩如下，题在 `tools/nt-answers/twenty/`：
+
+- **鼠标当指针给**（`mouseptr.c`，十五份答案）。界面库一起来就叫 `EnableMouseInPointer`，从此鼠标是 `WM_POINTER*`；程序不收、
+  交回系统的，再变回平常的 `WM_MOUSE*`。
+- **输入口**（`inputsink.cpp`，三十段）。界面窗口那条线程一条鼠标消息也不收：画面上的可视块挂着一个「输入口」句柄
+  （`NtCreateCompositionInputSink` 建，没有公开文档那一面的第 35 格挂），鼠标归输入口说的窗口，多半是另一条线程上只收消息的窗口。
+  算哪一块看真画出来的内容：位移、变换、裁剪都算，全透明的图算，不透明度 0、藏起来、没画的不算；没挂输入口的盖在上面会挡住，
+  普通子窗口挡不住，分层子窗口挡得住。按下以后归它到松开；顶层窗口照样到前台。坐标怎么换问 `GetPointerInputTransform`。
+  做法：合成器画完一帧，把每个输入口占的方块报给底座，和上回一样就不报；没挂过输入口的程序一步也不多走。
+- **手势库 `ninput.dll`**（`interact.c`）从头写。没有定时器，全由喂进来的数据推着走；里头用百分之一毫米的整数坐标，说出来再换回像素。
+  滚轮的平滑是 250 毫秒的贝塞尔曲线，甩出去是匀减速。没有名字的 2500 答惯性还剩多少路、多少毫秒，2505 答「没有变」。
+- **`msctf.dll` 的 `TF_Notify`**（`tfnotify.c`）：每按一下叫一声，什么都答 0。缺了它，按下就退。
+- **`uxtheme.dll` 的三个动画函数**（`themeanim.c`）：翻页、弹出、列表增减都来问，缺了一翻页就退。公开的 36 号照答案列成表。
+- **图层放回去时不再套一次最外面那圈裁剪**（`d2daround.cpp`）：那一圈只管每一笔画下去的那一刻。以前倒出图层又套一次、套的还是换过的
+  那一圈，收起一栏、鼠标移开一行，那几行的图标和字就没了。
+
+到这里，示例程序（垫着下面说的两样替身）点得开栏目、收得起、翻得了页、滚得动、返回得了，鼠标移上去有底色。
+
 ## 还差什么
 
-- **点击、键盘**：内核的输入口 `NtCreateCompositionInputSink`，系统类 `Windows.UI.Internal.Input.InputSite`、
-  `ActivationConfigurationInputObject`，`coremessaging.dll` 的 `CoreUICreate`，鼠标当指针给（B285）。
+- **系统类** `Windows.UI.Internal.Input.InputSite`、`ActivationConfigurationInputObject`，`coremessaging.dll` 的 `CoreUICreate`。
+  上面说的样子是在工位里垫着这几样的替身开出来的（只记录、答成功），替身已经拿掉，所以**主线上的 DevWinUI Gallery 还停在
+  `CoreUICreate`**，要等它们写成真的才看得到画面。
+- 键盘还没试。点进一张卡片，页面的框出来了，中间的示例内容是空的。
 - 标题栏整条不见（图标、标题、搜索框、亮暗按钮），右上角三个窗口按钮那块是黑的；底色真 Windows 是浅灰 F3F3F3，我们白的；
   小徽章里的星只剩一个点。都还没查到根。
 - 画面不动时占 12～16% 一个核，多半是它每帧醒一次：真 Windows 有 `DCompositionWaitForCompositorClock`，我们没有，它退回去等每一帧。
-
-输入那几样在主线里都**没有**：上面说的画面是在工位里垫着替身开出来的（只记录、答成功），替身已经拿掉，
-所以主线上的 DevWinUI Gallery 还停在 `CoreUICreate`，要等输入那一半写成真的才看得到画面。
+- 手势库里触摸屏自己的平滑、横划没做（Mac 没有触摸屏）；输入口的 32 位那一半没做，真 Windows 上也建不出来。

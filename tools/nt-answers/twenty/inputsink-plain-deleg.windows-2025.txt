@@ -1,0 +1,180 @@
+enable 1
+delegate 0 57
+size e8 each 38
+sink 0 1
+set 0
+commit 0
+- onto the visual
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+      type 4 flags 422002 target sink at 80,70 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 188,201 from 2/2 sent 0
+- along it
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 90,75 from 2/2 sent 0
+      type 4 flags 422002 target sink at 90,75 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 198,206 from 2/2 sent 0
+- down
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  got 246 for sink
+  sink POINTERDOWN id 1 hi 2016 at 90,75 from 2/2 sent 0
+      type 4 flags 412016 target sink at 90,75 keys 1 change 1 data 0 history 1 device 1
+  got 201 for sink
+  sink LBUTTONDOWN 1 at 198,206 from 2/2 sent 0
+- drag
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 16 at 95,80 from 2/2 sent 0
+      type 4 flags 420016 target sink at 95,80 keys 1 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 1 at 203,211 from 2/2 sent 0
+- up
+  got 247 for sink
+  sink POINTERUP id 1 hi 2 at 95,80 from 2/2 sent 0
+      type 4 flags 440002 target sink at 95,80 keys 0 change 2 data 0 history 1 device 1
+  got 202 for sink
+  sink LBUTTONUP 0 at 203,211 from 2/2 sent 0
+- beside it
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,200 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,200 from 2/2 sent 0
+  got 24a for sink
+  sink POINTERLEAVE id 1 hi 2 at -108,-131 from 0/0 sent 0
+      type 4 flags 440002 target sink at 95,80 keys 0 change 2 data 0 history 1 device 1
+- down beside
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 300,200 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2016 at 300,200 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 300,200 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge LBUTTONDOWN 1 at 300,200 from 2/2 sent 0
+- drag onto it
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 16 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 100,70 from 2/2 sent 0
+- up on it
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge LBUTTONUP 0 at 100,70 from 2/2 sent 0
+- wheel
+  got 24e for sink
+  sink POINTERWHEEL id 1 hi 78 at 100,70 from 2/2 sent 0
+  got 20a for sink
+  sink MOUSEWHEEL 780000 at 100,70 from 2/2 sent 0
+- right down
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  got 246 for sink
+  sink POINTERDOWN id 1 hi 2026 at 100,70 from 2/2 sent 0
+  got 204 for sink
+  sink RBUTTONDOWN 2 at 208,201 from 2/2 sent 0
+- right up
+  got 247 for sink
+  sink POINTERUP id 1 hi 2 at 100,70 from 2/2 sent 0
+  got 205 for sink
+  sink RBUTTONUP 0 at 208,201 from 2/2 sent 0
+  sink CONTEXTMENU sink at 208,201 from 0/0 sent 0
+- down again
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  got 246 for sink
+  sink POINTERDOWN id 1 hi 2016 at 100,70 from 2/2 sent 0
+  got 201 for sink
+  sink LBUTTONDOWN 1 at 208,201 from 2/2 sent 0
+- drag beside
+  bridge POINTERLEAVE id 1 hi 2 at -108,-131 from 0/0 sent 0
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 16 at 300,200 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 1 at 408,331 from 2/2 sent 0
+- drag outside
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 16 at 600,250 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 1 at 708,381 from 2/2 sent 0
+- up outside
+  got 247 for sink
+  sink POINTERUP id 1 hi 2 at 600,250 from 2/2 sent 0
+  got 202 for sink
+  sink LBUTTONUP 0 at 708,381 from 2/2 sent 0
+- back on
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 0 at 188,201 from 2/2 sent 0
+- away
+  got 24a for sink
+  sink POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 sent 0
+- another in front
+  top NCACTIVATE 0 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top ACTIVATE 0 from 0/0 sent 0
+  other NCACTIVATE 1 from 0/0 sent 0
+  other NCACTIVATE answered 1
+  other ACTIVATE 1 from 0/0 sent 0
+  top KILLFOCUS other from 0/0 sent 0
+  other SETFOCUS top from 0/0 sent 0
+- move on it
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 0 at 188,201 from 2/2 sent 0
+- click it
+  other NCACTIVATE 0 from 0/0 sent 0
+  other NCACTIVATE answered 1
+  other ACTIVATE 0 from 0/0 sent 0
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top ACTIVATE 1 from 0/0 sent 0
+  other KILLFOCUS top from 0/0 sent 0
+  top SETFOCUS other from 0/0 sent 0
+  got 246 for sink
+  sink POINTERDOWN id 1 hi 2016 at 80,70 from 2/2 sent 0
+  got 201 for sink
+  sink LBUTTONDOWN 1 at 188,201 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 1 at 188,201 from 0/4 sent 0
+- let go
+  got 247 for sink
+  sink POINTERUP id 1 hi 2 at 80,70 from 2/2 sent 0
+  got 202 for sink
+  sink LBUTTONUP 0 at 188,201 from 2/2 sent 0
+in front top focus top active top
+- key
+  top KEYDOWN 41 from 1/2 sent 0
+  top KEYUP 41 from 1/2 sent 0

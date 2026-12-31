@@ -1,0 +1,51 @@
+TF_Notify 1
+TF_CreateThreadMgr 1
+TF_GetThreadMgr 1
+TF_CanUninitialize 1
+TF_IsCtfmonRunning 1
+TF_PostAllThreadMsg 1
+TF_GetInputScope 1
+TF_GetInitSystemFlags 1
+TF_IsFullScreenWindowActivated 0
+SetInputScope 1
+TF_Bogus 0
+takes 12 bytes
+window 0: 0 error 0
+window 1: 0 error 0
+window 7: 0 error 0
+window 8: 0 error 0
+window 100: 0 error 0
+window 102: 0 error 0
+window 201: 0 error 0
+window 245: 0 error 0
+window 246: 0 error 0
+window 247: 0 error 0
+window 24a: 0 error 0
+window 281: 0 error 0
+window ffff: 0 error 0
+none 0: 0 error 0
+none 1: 0 error 0
+none 7: 0 error 0
+none 8: 0 error 0
+none 100: 0 error 0
+none 102: 0 error 0
+none 201: 0 error 0
+none 245: 0 error 0
+none 246: 0 error 0
+none 247: 0 error 0
+none 24a: 0 error 0
+none 281: 0 error 0
+none ffff: 0 error 0
+junk 0: 0 error 0
+junk 1: 0 error 0
+junk 7: 0 error 0
+junk 8: 0 error 0
+junk 100: 0 error 0
+junk 102: 0 error 0
+junk 201: 0 error 0
+junk 245: 0 error 0
+junk 246: 0 error 0
+junk 247: 0 error 0
+junk 24a: 0 error 0
+junk 281: 0 error 0
+junk ffff: 0 error 0

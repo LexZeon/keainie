@@ -69,6 +69,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 光标离开了这个程序的 Mac 窗口（到了别的程序上面）：盯着的都算离开；按着键拖出去的不算
     pub(super) fn hover_gone(&self) {
         if !self.buttons_held() {
+            self.pointer_moved(None);
             self.hover_now(None, |_| true);
         }
     }

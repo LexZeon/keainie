@@ -1,0 +1,358 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：可视块上挂的输入口，画出来的哪一块归谁告诉底座
+
+WinUI 3 的每个内容区把一个「输入口」句柄挂在可视块上（没有公开文档那一面的第 35 格），鼠标从此归输入口说的那个窗口。
+每次提交画完，照变换、裁剪、谁盖着谁算出归各个输入口的方块，和上回不一样才报。没挂的程序一步也不多走。
+答案 twenty/inputsink.cpp；算法的单元测试 base/tests/composition.c 的 sinks。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = user32 gdi32 advapi32 combase ole32 dwmapi d3d11 d2d1 dxguid uuid
++IMPORTS   = user32 win32u gdi32 advapi32 combase ole32 dwmapi d3d11 d2d1 dxguid uuid
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -124,9 +124,39 @@
+ 
+ /* 画图的线程和程序各拿各的：程序放掉的那一刻窗口就空出来了，马上能再建一个（nt-answers twenty/dcagain.c），
+  * 正画着的那一帧画完再放内存。 */
++/* 告诉内核窗口上哪几块归哪个输入口：头两格是哪一层、几块，后面一块块排着。和上次一样的不说。 */
++#define HWND_PARAM_HITS 0x4b4e0008
++struct told { UINT top, count; struct hit hits[]; };
++C_ASSERT(sizeof(struct hit) == 88);
++static void tell_hits(struct target *t, const struct drawing *d)
++{
++    static const struct told none;
++    struct told *now = NULL, *less;
++    unsigned int count = 0;
++    if (d && d->sunk && (now = malloc(sizeof(*now)+SCENE_HITS*sizeof(*now->hits)))) count = scene_hits(d,now->hits);
++    if (count)
++    {
++        now->top = t->top;
++        now->count = count;
++        if ((less = realloc(now,sizeof(*now)+count*sizeof(*now->hits)))) now = less;
++    }
++    else { free(now); now = NULL; }
++    if (now && t->told && t->told->count == count && !memcmp(now->hits,t->told->hits,count*sizeof(*now->hits))) { free(now); return; }
++    if (now) NtUserCallHwndParam(t->hwnd,(UINT_PTR)now,HWND_PARAM_HITS);
++    else if (t->told)
++    {
++        struct told gone = none;
++        gone.top = t->top;
++        NtUserCallHwndParam(t->hwnd,(UINT_PTR)&gone,HWND_PARAM_HITS);
++    }
++    free(t->told);
++    t->told = now;
++}
++
+ static void target_let_go(struct target *t)
+ {
+     if (InterlockedDecrement(&t->held)) return;
++    tell_hits(t,NULL);
+     scene_lock();
+     plan_drop(t->plan);
+     joint_drop(t->joint);
+@@ -253,6 +283,7 @@
+             frames[i].plan->height = size.bottom;
+             drawing = scene_evaluate(frames[i].plan, now);
+             result = drawing ? paint_target(frames[i].target, drawing) : E_FAIL;
++            if (drawing) tell_hits(frames[i].target, drawing);
+             if (FAILED(result)) hr = result;
+             else if (drawing && drawing->animated) animated = TRUE;
+             free(drawing);
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -8,6 +8,7 @@
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winuser.h"
++#include "ntuser.h"
+ #include "d3d11_4.h"
+ #include "d2d1_3.h"
+ #include "device3.h"
+@@ -56,6 +57,7 @@
+     ID3D11Device *renderer;
+     ID2D1DeviceContext *canvas;
+     SIZE painted; /* 上次照多大的窗口画的。 */
++    struct told *told; /* 上次报给内核的，哪几块归哪个输入口 */
+ };
+ 
+ static inline double timestamp(void)
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -21,6 +21,20 @@
+ 
+ static struct image *retired;
+ 
++struct sink *sink_new(void *handle)
++{
++    struct sink *s = malloc(sizeof(*s));
++    if (s) *s = (struct sink){1,handle};
++    return s;
++}
++
++void sink_drop(struct sink *s)
++{
++    if (!s || --s->refs) return;
++    sink_close(s->handle);
++    free(s);
++}
++
+ void scene_unlock(void)
+ {
+     struct image *list = retired, *next;
+@@ -191,6 +205,7 @@
+     curve_reset(n);
+     image_drop(n->image);
+     joint_drop(n->joint);
++    sink_drop(n->sink);
+     free(n);
+ }
+ 
+@@ -323,6 +338,7 @@
+             op->extent.width = n->fill.width;
+             op->extent.height = n->fill.height;
+             if ((op->joint = n->joint)) ++op->joint->refs;
++            if ((op->sink = n->sink)) ++op->sink->refs;
+         }
+         if ((kind == DRAW && n->content) || kind == SOURCE)
+         {
+@@ -410,6 +426,7 @@
+     {
+         image_drop(p->ops[i].image);
+         joint_drop(p->ops[i].joint);
++        sink_drop(p->ops[i].sink);
+         clear_values(&p->ops[i].values);
+     }
+     free(p->ops);
+@@ -448,6 +465,7 @@
+         *op = in->ops[i];
+         op->joint = NULL;
+         image_keep(op->image);
++        if (op->sink) ++op->sink->refs;
+         for (j = 0; j < 16; ++j) if (op->values.tracks[j].curve) ++op->values.tracks[j].curve->refs;
+         if (!joint || !joint->plan || joint->busy) continue;
+         joint->busy = 1;
+@@ -583,6 +601,7 @@
+     struct drawing *d;
+     struct paint item = {.opacity = 1, .fade = 1};
+     struct modes modes[SCENE_DEPTH+1];
++    struct { struct sink *sink; unsigned int holder; } sinks[SCENE_DEPTH+1] = {{0}};
+     float fade[SCENE_DEPTH+1];
+     float stack[SCENE_DEPTH+1][16], extent[SCENE_DEPTH+1][2], v[16];
+     unsigned int i, j, k, depth = 0;
+@@ -638,6 +657,10 @@
+                 item.matrix[j] = item.world[j < 2 ? j : j < 4 ? j+2 : j+8];
+             item.fill = op->fill;
+             item.image = op->image;
++            sinks[depth] = sinks[depth-1];
++            if (op->sink) { sinks[depth].sink = op->sink; sinks[depth].holder = d->count+1; d->sunk = 1; }
++            item.sink = sinks[depth].sink;
++            item.holder = sinks[depth].holder;
+             modes[depth] = modes[depth-1];
+             if (op->modes.filter >= 0) modes[depth].filter = op->modes.filter;
+             if (op->modes.border >= 0) modes[depth].border = op->modes.border;
+@@ -673,6 +696,85 @@
+ fail:
+     free(d);
+     return NULL;
++}
++
++static int inside(const struct box *a, const struct box *b)
++{ return a->left >= b->left && a->top >= b->top && a->right <= b->right && a->bottom <= b->bottom; }
++static int apart(const struct box *a, const struct box *b)
++{ return a->right <= b->left || b->right <= a->left || a->bottom <= b->top || b->bottom <= a->top; }
++
++/* 本地的一块方的投到窗口上，取外接的方块，再收进 room 里。 */
++static struct box cover(const float *m, const float *r, const struct box *room)
++{
++    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY, x, y;
++    struct box box = {0};
++    unsigned int i;
++    for (i = 0; i < 4; ++i)
++    {
++        if (!scene_project(m,r[i & 1 ? 2 : 0],r[i & 2 ? 3 : 1],&x,&y)) return *room;
++        left = fminf(left,x); right = fmaxf(right,x);
++        top = fminf(top,y); bottom = fmaxf(bottom,y);
++    }
++    /* 像素的中心落在里面才算 */
++    box.left = ceilf(fmaxf(left,(float)room->left)-0.5f);
++    box.top = ceilf(fmaxf(top,(float)room->top)-0.5f);
++    box.right = ceilf(fminf(right,(float)room->right)-0.5f);
++    box.bottom = ceilf(fminf(bottom,(float)room->bottom)-0.5f);
++    return box;
++}
++
++/* 画出来的每一块归哪个输入口，从下往上。同一个输入口挨着的几块，套在里面的并掉；没挂输入口的只有盖着别人才记。
++ * 藏起来的、不透明度是 0 的、裁掉的不算；全透明的贴图照样算（inputsink.cpp 的 invis、faded、clip、clear）。 */
++unsigned int scene_hits(const struct drawing *d, struct hit *out)
++{
++    struct { struct box room; int gone; } levels[SCENE_DEPTH+1] = {{{-32768,-32768,32767,32767},0}};
++    unsigned int i, k, depth = 0, count = 0;
++    if (!d->sunk) return 0;
++    for (i = 0; i < d->count; ++i)
++    {
++        const struct paint *p = &d->commands[i];
++        float whole[4] = {0};
++        struct hit h;
++        if (p->leave) { if (depth) --depth; continue; }
++        if (p->input || depth == SCENE_DEPTH) continue;
++        levels[depth+1] = levels[depth];
++        ++depth;
++        if (p->clipped) levels[depth].room = cover(p->world,p->clip,&levels[depth].room);
++        if (!(p->opacity > 0)) levels[depth].gone = 1;
++        if (p->fill.width > 0) { whole[2] = p->fill.width; whole[3] = p->fill.height; }
++        else if (p->image) { whole[2] = p->image->width; whole[3] = p->image->height; }
++        if (levels[depth].gone || !(whole[2] > 0 && whole[3] > 0) || (!p->fill.solid && !p->image)) continue;
++        memset(&h,0,sizeof(h));
++        h.sink = p->sink ? (uintptr_t)p->sink->handle : 0;
++        h.box = cover(p->world,whole,&levels[depth].room);
++        if (h.box.left >= h.box.right || h.box.top >= h.box.bottom) continue;
++        if (p->holder) memcpy(h.world,d->commands[p->holder-1].world,sizeof(h.world));
++        /* 往下看：碰到别家的、又叠着的就停；同一家的谁套着谁就只留大的。底下谁也没盖着的无主块不用记。 */
++        for (k = count; k && count-k < 32; --k)
++        {
++            struct hit *o = &out[k-1];
++            if (o->sink != h.sink || memcmp(o->world,h.world,sizeof(h.world)))
++            {
++                if (apart(&o->box,&h.box)) continue;
++                break;
++            }
++            if (inside(&h.box,&o->box)) { h.box.right = h.box.left; break; }
++            if (inside(&o->box,&h.box)) { memmove(o,o+1,(count-k)*sizeof(*o)); --count; }
++        }
++        if (h.box.left >= h.box.right || (!k && !h.sink)) continue;
++        if (count == SCENE_HITS)
++        {
++            struct box *b = &out[count-1].box;
++            if (out[count-1].sink != h.sink) continue;
++            if (h.box.left < b->left) b->left = h.box.left;
++            if (h.box.top < b->top) b->top = h.box.top;
++            if (h.box.right > b->right) b->right = h.box.right;
++            if (h.box.bottom > b->bottom) b->bottom = h.box.bottom;
++            continue;
++        }
++        out[count++] = h;
++    }
++    return count;
+ }
+ 
+ /* 单链直出的必要条件。实际绑定还要由呈现端确认独占、读回和颜色空间。 */
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -52,6 +52,9 @@
+     struct plan *plan;
+     struct joint *next;
+ };
++/* 可视块上挂的「输入口」：这一枝画出来的地方，鼠标归输入口说的那个窗口。没有公开文档，规矩是问真机问来的
++ * （nt-answers twenty/inputsink.cpp）。handle 是我们自己留的一份句柄。 */
++struct sink { unsigned int refs; void *handle; };
+ /* 可视块上「怎么画」的几个开关，数就是公开枚举里的数，-1 是跟上一级走（dcmodes.cpp）。
+  * 取点、边缘、背面往下传；到了根还没人说，就是线性、硬边、背面看得见（2022 上取点是最近的，照 2025）。 */
+ struct modes
+@@ -78,6 +81,7 @@
+     struct curve *curve;
+     struct image *image;
+     struct joint *joint; /* 可视块是一个句柄的这一头 */
++    struct sink *sink;
+     int nearest, hidden;
+     struct modes modes;
+ };
+@@ -88,6 +92,7 @@
+     struct values values;
+     struct image *image;
+     struct joint *joint;
++    struct sink *sink;
+     int nearest, brush;
+     struct modes modes;
+     struct extent extent;
+@@ -107,11 +112,16 @@
+     float fade; /* 只淡自己的内容，从上面一级级乘下来 */
+     int clipped, leave, input, nearest, soft, mix;
+     struct image *image;
++    struct sink *sink;  /* 归哪个输入口，跟着上一级；holder 是挂着它的那一条，从 1 数起 */
++    unsigned int holder;
+ };
++/* 画出来的一块归谁：box 是窗口客户区里的，world 是挂着输入口的那个可视块的坐标怎么换到客户区。照内核那边的单子摆。 */
++struct hit { unsigned long long sink; struct box box; float world[16]; };
++#define SCENE_HITS 1024
+ struct drawing
+ {
+     unsigned int count;
+-    int animated;
++    int animated, sunk;
+     struct paint commands[];
+ };
+ 
+@@ -140,6 +150,10 @@
+ struct plan *scene_join(struct plan *plan);
+ int scene_uses(const struct plan *plan, const struct joint *joint);
+ void joint_drop(struct joint *joint);
++struct sink *sink_new(void *handle);
++void sink_drop(struct sink *sink);
++void sink_close(void *handle);
++unsigned int scene_hits(const struct drawing *d, struct hit *out);
+ struct drawing *scene_evaluate(const struct plan *plan, double now);
+ struct image *scene_direct(const struct drawing *drawing, unsigned int width, unsigned int height);
+ #endif
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -236,8 +236,29 @@
+ static HRESULT WINAPI set_visible(IDCompositionVisual2 *i, BOOL visible)
+ { scene_lock(); ((struct object *)i)->node->hidden = !visible; scene_unlock(); return S_OK; }
+ /* 都只有一个参数：32 位的真 Windows 上叫完，栈退掉的正好是一个。头一回说一声，合成线程每一帧都叫。 */
++/* 下面几格没有公开文档，都只有一个参数：32 位的真 Windows 上叫完，栈退掉的正好是一个。头一回说一声，合成线程每一帧都叫。 */
+ static HRESULT WINAPI visual_unknown(IDCompositionVisual2 *i, void *a)
+ { static int once; if (!once++) FIXME("可视块上没有公开文档的一格 %p\n",a); return S_OK; }
++/* 第 35 格：挂上输入口，给空的是拿掉（inputsink.cpp）。句柄自己留一份，程序关掉它的照样算。 */
++void sink_close(void *handle) { CloseHandle(handle); }
++static HRESULT WINAPI visual_sink(IDCompositionVisual2 *i, HANDLE handle)
++{
++    struct node *n = ((struct object *)i)->node;
++    struct sink *sink = NULL, *old;
++    HANDLE self = GetCurrentProcess(), copy;
++    if (handle)
++    {
++        if (!NtUserCallOneParam((ULONG_PTR)handle,0x4b4e0009)
++                || !DuplicateHandle(self,handle,self,&copy,0,FALSE,DUPLICATE_SAME_ACCESS)) return E_HANDLE;
++        if (!(sink = sink_new(copy))) { CloseHandle(copy); return E_OUTOFMEMORY; }
++    }
++    scene_lock();
++    old = n->sink;
++    n->sink = sink;
++    sink_drop(old);
++    scene_unlock();
++    return S_OK;
++}
+ static const IDCompositionVisualVtbl visual_vtbl = {VISUAL_TABLE(visual)};
+ static const struct
+ {
+@@ -252,17 +273,20 @@
+     HRESULT (WINAPI *transform)(IDCompositionVisual2 *, IDCompositionTransform3D *);
+     HRESULT (WINAPI *matrix)(IDCompositionVisual2 *, const D2D_MATRIX_4X4_F *);
+     HRESULT (WINAPI *visible)(IDCompositionVisual2 *, BOOL);
+-    HRESULT (WINAPI *more[10])(IDCompositionVisual2 *, void *);
++    HRESULT (WINAPI *before)(IDCompositionVisual2 *, void *);
++    HRESULT (WINAPI *sink)(IDCompositionVisual2 *, HANDLE);
++    HRESULT (WINAPI *more[8])(IDCompositionVisual2 *, void *);
+ }
+ visual2_vtbl =
+ {
+     {VISUAL_TABLE(visual2),opacity_mode,back_face}, heat_map, {debug_off,debug_off,debug_off}, depth_mode,
+     PAIR(visual2,z), PAIR(visual2,opacity), transform3, matrix4, set_visible,
++    visual_unknown, visual_sink,
+     {visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,
+-     visual_unknown,visual_unknown,visual_unknown}
++     visual_unknown}
+ };
+ C_ASSERT(offsetof(typeof(visual2_vtbl),depth) == 26 * sizeof(void *));
+-C_ASSERT(offsetof(typeof(visual2_vtbl),more) == 34 * sizeof(void *));
++C_ASSERT(offsetof(typeof(visual2_vtbl),sink) == 35 * sizeof(void *));
+ static const GUID visual_debug = {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}};
+ static const GUID visual_3 = {0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
+ static const GUID visual_private = {0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};

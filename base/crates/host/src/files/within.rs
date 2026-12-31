@@ -136,7 +136,7 @@ pub(super) fn locate(drives: &Drives, asked: Asked, last: Last) -> Result<Place,
         From::Drive(path) => {
             let start = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
             let parts = path.parts.get(start.skip..).unwrap_or_default();
-            if start.guard == Guard::Everything || parts.is_empty() {
+            if start.guard == Guard::Everything || start.layer.is_some() || parts.is_empty() {
                 return super::locate_as_it_is(drives, path, last);
             }
             let from = nolinks::folder_at(libc::AT_FDCWD, &start.folder, false);

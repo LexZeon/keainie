@@ -1,0 +1,122 @@
+enable 1 0, is on 1
+- enter
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 20,20 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 22002 device 1 target top at 20,20 raw 20,20 himetric same 1 keys 0 change 0 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3387,3995 for 128,151
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+- move
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 30,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 22002 device 1 target top at 30,32 raw 30,32 himetric same 1 keys 0 change 0 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3651,4313 for 138,163
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+- left down
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 30,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 12016 device 1 target top at 30,32 raw 30,32 himetric same 1 keys 1 change 1 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3651,4313 for 138,163
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+- drag
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 22016 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 1 change 0 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- right down too
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 204 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2036 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 22036 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 3 change 3 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- left up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2026 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 22026 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 2 change 2 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- right up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 205 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 42002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 4 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 1 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 12016 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 1 change 1 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 1 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 42002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 2 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 2 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 12016 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 1 change 1 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 2 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 42002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 2 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- middle down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 207 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2046 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 12046 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 10 change 5 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- middle up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 208 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 42002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 6 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- x2 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 20b from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2106 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 12106 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 40 change 9 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- x2 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 20c from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 42002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 10 data 0 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- wheel
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top POINTERWHEEL id 1 hi 78 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 82002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 0 data 120 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- wheel across
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top POINTERHWHEEL id 1 hi ff10 at 36,32 from 2/2 extra 0 sent 0
+      type 4/4 id 1 flags 102002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 0 data -240 history 1/1
+      time is the message's 1, counter 1, frame 1, himetric 3810,4313 for 144,163
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- leave
+  top POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 extra 0 sent 0
+      type 4/4 id 1 flags 102002 device 1 target top at 36,32 raw 36,32 himetric same 1 keys 0 change 0 data -240 history 1/1
+      time is the message's 0, counter 1, frame 1, himetric 3810,4313 for 144,163

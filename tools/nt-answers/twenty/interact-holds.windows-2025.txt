@@ -1,0 +1,42 @@
+- hold
+300
+0/1
+1300
+0/1
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+0/0
+- hold then move
+  hold flags 1 type 4 at 100.01,100.01
+one
+  hold flags 6 type 4 at 140.00,100.01
+- hold without the mouse
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- hold only
+- moved before
+- no pump, late move
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- hold
+300
+0/1
+1300
+0/1
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+0/0
+- hold then move
+  hold flags 1 type 2 at 100.01,100.01
+one
+  hold flags 6 type 2 at 100.01,100.01
+- hold without the mouse
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- hold only
+- moved before
+- no pump, late move
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01

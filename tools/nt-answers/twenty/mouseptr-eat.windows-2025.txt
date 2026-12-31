@@ -1,0 +1,86 @@
+enable 1 0, is on 1
+- enter
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 20,20 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+- move
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 30,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+- left down
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 30,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 30,32 from 0/0 extra 0 sent 0
+- drag
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- right down too
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 204 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2036 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- left up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2026 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- right up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 205 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 1 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 1 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 2 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 201 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2016 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- click 2 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- middle down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 207 from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2046 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- middle up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 208 from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- x2 down
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 20b from 0/0 extra 0 sent 0
+  top POINTERDOWN id 1 hi 2106 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- x2 up
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 20c from 0/0 extra 0 sent 0
+  top POINTERUP id 1 hi 2002 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- wheel
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top POINTERWHEEL id 1 hi 78 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- wheel across
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+  top POINTERHWHEEL id 1 hi ff10 at 36,32 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 36,32 from 0/0 extra 0 sent 0
+- leave
+  top POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 extra 0 sent 0

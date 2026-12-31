@@ -1,0 +1,27 @@
+- slide
+set 0
+  slide flags 1 type 2 at 100.01,109.80 cross 0
+  slide flags 0 type 2 at 100.01,111.27 cross 3
+  slide flags 0 type 2 at 100.01,112.78 cross 3
+  slide flags 0 type 2 at 100.01,114.29 cross 3
+  slide flags 0 type 2 at 100.01,115.77 cross 3
+  slide flags 0 type 2 at 100.01,117.28 cross 3
+  slide flags 0 type 2 at 100.01,118.79 cross 3
+  slide flags 0 type 2 at 100.01,120.26 cross 3
+  slide flags 0 type 2 at 100.01,121.78 cross 3
+  slide flags 0 type 2 at 100.01,123.29 cross 3
+  slide flags 0 type 2 at 100.01,220.01 cross 4
+  slide flags 0 type 2 at 100.01,229.98 cross 4
+  slide flags 0 type 2 at 100.01,240.00 cross 4
+  slide flags 2 type 2 at 100.01,240.00 cross 4
+- slide across
+  slide flags 1 type 2 at 109.80,100.01 cross 0
+  slide flags 0 type 2 at 111.27,100.01 cross 3
+  slide flags 0 type 2 at 112.78,100.01 cross 3
+  slide flags 2 type 2 at 112.78,100.01 cross 3
+- slide wrong way
+- slide and pan
+  slide flags 1 type 2 at 100.01,109.80 cross 0
+  slide flags 0 type 2 at 100.01,111.27 cross 3
+  slide flags 0 type 2 at 100.01,112.78 cross 3
+  slide flags 2 type 2 at 100.01,112.78 cross 3

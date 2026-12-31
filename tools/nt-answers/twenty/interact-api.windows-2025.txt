@@ -1,0 +1,116 @@
+exports 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+CreateInteractionContext_(0) = 80004003
+CreateInteractionContext_(&c) = 0
+DestroyInteractionContext_(0) = 80070006
+GetPropertyInteractionContext_(0, 1, &v) = 80070006
+GetPropertyInteractionContext_(c, 1, 0) = 80004003
+SetPropertyInteractionContext_(0, 1, 1) = 80070006
+property 0: 80070057 77; 80070057 80070057 80070057 80070057 80070057 now 77
+property 1: 0 1; 0 0 80070057 80070057 80070057 now 1
+property 2: 0 1; 0 0 80070057 80070057 80070057 now 1
+property 3: 0 1; 0 0 80070057 80070057 80070057 now 1
+property 4: 80070057 77; 80070057 80070057 80070057 80070057 80070057 now 77
+SetInteractionConfigurationInteractionContext_(0, 1, g) = 80070006
+SetInteractionConfigurationInteractionContext_(c, 0, g) = 80070057
+SetInteractionConfigurationInteractionContext_(c, 1, 0) = 80004003
+GetInteractionConfigurationInteractionContext_(0, 1, g) = 80070006
+GetInteractionConfigurationInteractionContext_(c, 0, g) = 0
+GetInteractionConfigurationInteractionContext_(c, 1, 0) = 80004003
+default 0: 80070057 77777
+default 1: 0 0
+default 2: 0 0
+default 3: 0 0
+default 4: 0 0
+default 5: 0 0
+default 6: 0 0
+default 7: 80070057 77777
+set: 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 0/1 0/2 0/4 0/8 0/10 0/20 0/40 0/80 0/100 0/200 0/400 0/800 0/1000 0/2000 0/4000 0/8000
+set: 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777 80070057/77777
+all of 1: 0 ffffffff
+all of 2: 0 ffffffff
+all of 3: 0 ffffffff
+all of 4: 0 ffffffff
+all of 5: 0 ffffffff
+all of 6: 0 ffffffff
+second bad: 80070057 ffffffff
+SetInteractionConfigurationInteractionContext_(c, 6, g) = 0
+SetInteractionConfigurationInteractionContext_(c, 8, g) = 0
+GetInertiaParameterInteractionContext_ -1: 8000000e -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetInertiaParameterInteractionContext_ 0: 8000000e -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetInertiaParameterInteractionContext_ 1: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 2: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 3: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 4: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 5: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 6: 8000000e -77; 80070057/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetInertiaParameterInteractionContext_ 7: 8000000e -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetMouseWheelParameterInteractionContext_ -1: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetMouseWheelParameterInteractionContext_ 0: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetMouseWheelParameterInteractionContext_ 1: 0 16; 80070057/16 80070057/16 0/0.5 0/1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 2: 0 16; 80070057/16 80070057/16 0/0.5 0/1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 3: 0 1.1; 80070057/1.1 80070057/1.1 80070057/1.1 80070057/1.1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 4: 0 0.261799; 80070057/0.261799 80070057/0.261799 0/0.5 0/1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 5: 0 16; 80070057/16 80070057/16 0/0.5 0/1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 6: 0 16; 80070057/16 80070057/16 0/0.5 0/1 0/3 0/1e+06 0/1e+30
+GetMouseWheelParameterInteractionContext_ 7: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetTapParameterInteractionContext_ -1: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetTapParameterInteractionContext_ 0: 0 1; 0/0 0/0 0/1 0/1 0/3 0/1e+06 0/0
+GetTapParameterInteractionContext_ 1: 0 4.29497e+09; 0/0 0/0 0/1 0/1 0/3 0/1e+06 0/0
+GetTapParameterInteractionContext_ 2: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetHoldParameterInteractionContext_ -1: 8000000e -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetHoldParameterInteractionContext_ 0: 8000000e -77; 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetHoldParameterInteractionContext_ 1: 8000000e -77; 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetHoldParameterInteractionContext_ 2: 8000000e -77; 0/-77 0/-77 80070057/-77 0/-77 0/-77 0/-77 0/-77
+GetHoldParameterInteractionContext_ 3: 8000000e -77; 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77 0/-77
+GetHoldParameterInteractionContext_ 4: 8000000e -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetTranslationParameterInteractionContext_ -1: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+GetTranslationParameterInteractionContext_ 0: 0 1; 0/0 0/0 0/1 0/1 0/3 0/1e+06 0/0
+GetTranslationParameterInteractionContext_ 1: 0 4.29497e+09; 0/0 0/0 0/1 0/1 0/3 0/1e+06 0/0
+GetTranslationParameterInteractionContext_ 2: 80070057 -77; 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77 80070057/-77
+slide 0: 8000000e -77; 0/-77
+slide 1: 8000000e -77; 0/-77
+slide 2: 8000000e -77; 0/-77
+slide 3: 8000000e -77; 0/-77
+SetCrossSlideParametersInteractionContext_(c, 4, cs) = 0
+SetCrossSlideParametersInteractionContext_(c, 4, cs) = 80070057
+SetCrossSlideParametersInteractionContext_(c, 0, cs) = 0
+SetCrossSlideParametersInteractionContext_(c, 1, 0) = 80004003
+GetStateInteractionContext_(c, 0, &s) = 0
+state 0
+GetStateInteractionContext_(c, 0, 0) = 80004003
+GetStateInteractionContext_(0, 0, &s) = 80070006
+ProcessPointerFramesInteractionContext_(c, 0, 0, 0) = 80070057
+ProcessPointerFramesInteractionContext_(c, 1, 0, &p) = 80070057
+ProcessPointerFramesInteractionContext_(c, 1, 1, 0) = 80004003
+ProcessPointerFramesInteractionContext_(0, 1, 1, &p) = 80070006
+BufferPointerPacketsInteractionContext_(c, 0, &p) = 80070057
+BufferPointerPacketsInteractionContext_(c, 1, 0) = 80004003
+BufferPointerPacketsInteractionContext_(0, 1, &p) = 80070006
+ProcessBufferedPacketsInteractionContext_(c) = 0
+ProcessBufferedPacketsInteractionContext_(0) = 80070006
+ProcessInertiaInteractionContext_(c) = 0
+StopInteractionContext_(c) = 0
+ResetInteractionContext_(c) = 0
+ProcessInertiaInteractionContext_(0) = 80070006
+StopInteractionContext_(0) = 80070006
+ResetInteractionContext_(0) = 80070006
+SetPivotInteractionContext_(c, 1, 2, 3) = 0
+SetPivotInteractionContext_(c, 1, 2, 0) = 0
+SetPivotInteractionContext_(c, 1, 2, -1) = 0
+SetPivotInteractionContext_(0, 1, 2, 3) = 80070006
+AddPointerInteractionContext_(c, 0) = 0
+AddPointerInteractionContext_(c, 1) = 0
+AddPointerInteractionContext_(c, 1) = 80070057
+RemovePointerInteractionContext_(c, 1) = 0
+RemovePointerInteractionContext_(c, 1) = 80070057
+RemovePointerInteractionContext_(c, 5) = 80070057
+AddPointerInteractionContext_(0, 1) = 80070006
+RegisterOutputCallbackInteractionContext_(c, 0, 0) = 80004003
+RegisterOutputCallbackInteractionContext_(0, said, 0) = 80070006
+DestroyInteractionContext_(c) = 0

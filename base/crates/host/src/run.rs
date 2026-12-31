@@ -655,7 +655,7 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 /// - 环境给了盘符的（[`crate::dosdevices`]，ADR 0320）照它的。没有的，Z: 对 Mac 的 `/`：
 ///   程序路径、当前文件夹不在 C 盘里的都写成 `Z:\…`（[`windows_name`]，和 Wine 一样）。
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
-///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
+///   `C:\windows\system32` 是里面真的、能写的文件夹，ntdll.dll 所在文件夹里的看着就在里面（[`files::Drives::lay`]，ADR 0406）：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
 /// - `C:\windows\Fonts` 里摆好指着 Mac 字体文件的链接（[`crate::fonts::place_links`]）。安装程序能往里放字体；
 ///   链接那头是 Mac 的文件，只读。
@@ -731,13 +731,27 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
         make_folders(&c, &base_nt::start::first_folders())?;
     }
     match crate::dosdevices::folder_in(base) {
-        Some(links) => drives.give(c, links),
+        Some(links) => drives.give(c.clone(), links),
         None => {
             drives.set(b'Z', "/".into());
             drives.set(b'C', c);
         }
     }
-    drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
+    // ADR 0406：system32 是真的、能写的文件夹，运行时的 dll 看着就在里面。换成了链接的不碰，照旧只读地挂
+    let lay = |name: &str, ours: &Path| -> Result<(), Error> {
+        let (own, under) = (windows.join(name), format!(r"windows\{name}"));
+        if own.is_symlink() || own.exists() && !own.is_dir() {
+            drives.mount_read_only(b'C', &under, ours.to_path_buf());
+            return Ok(());
+        }
+        // 里面平常就有的几个夹子，头一次建好
+        if !own.join("drivers").is_dir() {
+            make_folders(&own, &base_nt::start::system_folders())?;
+        }
+        drives.lay(b'C', &under, own, ours.to_path_buf());
+        Ok(())
+    };
+    lay("system32", system)?;
     // 真 Windows 上直接放在 `C:\Windows` 里的几个系统程序（progman.c 的 `there`）：有的程序照全路径开它们
     for name in ["explorer", "notepad", "regedit", "hh", "winhlp32", "write"] {
         let file = system.join(format!("{name}.exe"));
@@ -750,7 +764,7 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
     let there = narrow.is_dir();
     crate::bundled::mount_web_view(drives, base, [("x64", system), ("x86", &narrow)]);
     if there {
-        drives.mount_read_only(b'C', r"windows\syswow64", narrow);
+        lay("syswow64", &narrow)?;
     }
     Ok(there)
 }

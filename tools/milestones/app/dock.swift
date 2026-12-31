@@ -3,7 +3,13 @@
 // 打一行：名字、包 ID、是不是平常的程序（在程序坞里），中间是制表符。
 // dock window <文件夹> <不算的文件夹> <秒>：等到从 <文件夹> 里开起来的程序有窗口在屏幕上（CGWindowListCopyWindowInfo，
 // 只看是谁的、多大，不用录屏的授权），打它的进程号和那一刻的时间
+// dock scale：屏幕里最大的倍数（一倍、两倍屏），底座的鼠标坐标用它
 import AppKit
+
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "scale" {
+    print(Int(NSScreen.screens.map(\.backingScaleFactor).max() ?? 1))
+    exit(0)
+}
 
 if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "window" {
     let (folder, skipped) = (CommandLine.arguments[2] + "/", CommandLine.arguments[3] + "/")

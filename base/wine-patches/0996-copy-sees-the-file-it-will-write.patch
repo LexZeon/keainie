@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：复制盖上去以前，看的和写的是同一份
+
+先不带权限看一眼目标、再开来写，两回对不上就当中途被人换了。System32 里许盖的运行库，要改的时候底座才换成
+程序自己的一份（ADR 0406），光看一眼看到的是运行时那份。看的时候就带上改属性的权限；没有这个权限的照旧。
+twenty/sys32w.c 的 mine。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -793,9 +793,14 @@
+         return CreateFileW( dest, GENERIC_WRITE, share, NULL, CREATE_NEW, attrs, source );
+ 
+     /* 微软 FILE_ID_INFO、真机 FileByHandle/ex_id（ADR 0294）。先留住第一次看到的目标，
+-     * 防止文件号复用。写打开前换进的另一份稿也不能清空。 */
+-    seen = CreateFileW( dest, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++     * 防止文件号复用。写打开前换进的另一份稿也不能清空。
++     * 带上改属性的权限看：System32 里许盖的运行库，要改的时候底座才换成程序自己的一份（ADR 0406），
++     * 光看一眼看到的是运行时那份，和后面开来写的对不上（twenty/sys32w.c 的 mine） */
++    seen = CreateFileW( dest, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, 0, NULL );
++    if (seen == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED)
++        seen = CreateFileW( dest, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                            NULL, OPEN_EXISTING, 0, NULL );
+     if (seen == INVALID_HANDLE_VALUE)
+     {
+         if (GetLastError() != ERROR_FILE_NOT_FOUND) return INVALID_HANDLE_VALUE;

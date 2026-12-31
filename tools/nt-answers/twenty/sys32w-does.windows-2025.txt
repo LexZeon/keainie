@@ -1,0 +1,109 @@
+-- system32
+  make kwe1.ocx: 0
+  make kwe1.ocx: 0
+make a folder: 1 0
+  make kwedir\x.txt: 0
+copy in: 1 0
+rename: 1 0
+  found kwe1.ocx
+  found kwe3.ocx
+  found kwedir
+found 3
+kernel32.dll: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+version.dll: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+notepad.exe: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+  make kwea.dll: 0
+  make kweb.dll: 0
+move over one: 0 183
+move over one, replace: 1 0
+delete: 1 0
+installer finds 1, folder is system 0
+remove the folder itself: 0 32
+rename drivers: 0 5
+  make drivers\kwe.sys: 0
+delete: 1 0
+load the new one: 0 193
+delete: 1 0
+delete: 1 0
+delete: 1 0
+remove: 1 0
+remove again: 0 2
+-- wow64
+  make kwe1.ocx: 0
+  make kwe1.ocx: 0
+make a folder: 1 0
+  make kwedir\x.txt: 0
+copy in: 1 0
+rename: 1 0
+  found kwe1.ocx
+  found kwe3.ocx
+  found kwedir
+found 3
+kernel32.dll: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+version.dll: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+notepad.exe: read 0, write 5, delete 5, attributes 5, all 5, security 5
+  make new 80, make always 5, cut 5, open always 0
+  copy over it: 0 5
+  copy if new: 0 80
+  move over it: 0 5
+  move it away: 0 5
+  delete it: 0 5
+  its attributes: 0 5
+  link to it: 0 5
+  make kwea.dll: 0
+  make kweb.dll: 0
+move over one: 0 183
+move over one, replace: 1 0
+delete: 1 0
+installer finds 1, folder is system 0
+remove the folder itself: 0 145
+rename drivers: 1 0
+  make drivers\kwe.sys: 3
+delete: 0 3
+load the new one: 0 193
+delete: 1 0
+delete: 1 0
+delete: 1 0
+remove: 1 0
+remove again: 0 2
+done

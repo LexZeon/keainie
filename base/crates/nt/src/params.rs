@@ -166,6 +166,8 @@ fn icon_metrics(dpi: u32) -> Vec<u8> {
 pub fn set(action: u32, ui: u32, pv: u32) -> Option<(u32, u32)> {
     match action {
         SPI_SETMOUSEHOVERTIME => Some((SPI_SETMOUSEHOVERTIME - 1, ui)),
+        // 滚轮一格几行、菜单等多久、横滚一格几个字：都在 `uiParam` 里
+        0x69 | 0x6B | 0x6D => Some((action - 1, ui)),
         SPI_SETFOREGROUNDLOCKTIMEOUT => None,
         0x1001..=0x104D if !action.is_multiple_of(2) => Some((action - 1, u32::from(pv != 0))),
         0x2001..=0x2021 if !action.is_multiple_of(2) => Some((action - 1, pv)),
@@ -275,6 +277,8 @@ mod tests {
         assert_eq!(set(0x1043, 5, 0), Some((0x1042, 0)));
         assert_eq!(set(0x2017, 0, 9), Some((0x2016, 9)));
         assert_eq!(set(SPI_SETMOUSEHOVERTIME, 555, 0), Some((0x66, 555)));
+        assert_eq!(set(0x69, 7, 0), Some((SPI_GETWHEELSCROLLLINES, 7)));
+        assert_eq!(set(0x6D, 5, 9), Some((0x6C, 5)));
         // 问的编号、前台锁、越界的都不是
         for action in [0x1042, 0x2016, SPI_SETFOREGROUNDLOCKTIMEOUT, 0x104F, 0x2023, 0x67 + 0x100] {
             assert_eq!(set(action, 1, 1), None, "{action:#x}");

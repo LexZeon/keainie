@@ -135,6 +135,7 @@ impl Kind {
             Object::Dxgk(bundle) if bundle.is_sync() => Kind::DxgkSync,
             Object::Dxgk(_) => Kind::DxgkResource,
             Object::File(_)
+            | Object::InputSink(_)
             | Object::Process(_)
             | Object::Thread(_)
             | Object::Token(_)

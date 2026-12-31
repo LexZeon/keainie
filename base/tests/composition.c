@@ -24,6 +24,12 @@ void image_destroy(struct image *image)
     --images;
 }
 
+/* 输入口的句柄在这里只是个数，记下关了几回。 */
+static int closed;
+void sink_close(void *handle) { CHECK(handle); ++closed; }
+/* 接起来的两头归 joint.c 管，这里一个也没有。 */
+void joint_drop(struct joint *joint) { CHECK(!joint); }
+
 static struct image *texture(unsigned int color)
 {
     struct image *image = calloc(1, sizeof(*image));
@@ -436,9 +442,100 @@ static void projection(void)
     fprintf(stderr,"projection=x,y,quaternion,depth,w\n");
 }
 
+/* 画出来的哪一块归哪个输入口，照 twenty/inputsink.cpp 的答案：跟着上一级，变换、裁剪都算，没画的、不透明度 0 的不算，
+ * 没挂的盖在上面会挡住。 */
+static void place(struct node *v, const float *m)
+{
+    struct node *t=node_new(MATRIX);
+    CHECK(t && node_matrix(t,m,6));
+    node_set(&v->transform,t);
+    node_drop(t);
+}
+
+static struct node *block(struct node *parent, float x, float y, float w, float h, int sink)
+{
+    struct node *v=node_new(VISUAL);
+    CHECK(v && node_insert(parent,v,0,NULL));
+    place(v,(float[]){1,0,0,1,x,y});
+    if (w>0) { CHECK((v->content=node_new(SOLID))); v->content->fill.argb=0xffffffff; v->fill.width=w; v->fill.height=h; }
+    if (sink) CHECK((v->sink=sink_new((void *)(uintptr_t)sink)));
+    node_drop(v);
+    return v;
+}
+
+static unsigned int hits(struct node *root, struct hit *out)
+{
+    struct plan *p=scene_snapshot(root,1);
+    CHECK(p);
+    p->width=p->height=400;
+    struct drawing *d=scene_evaluate(p,1);
+    CHECK(d);
+    unsigned int n=scene_hits(d,out);
+    free(d);
+    plan_drop(p);
+    return n;
+}
+
+static int at(const struct hit *h, int sink, int left, int top, int right, int bottom)
+{
+    return h->sink==(unsigned int)sink && h->box.left==left && h->box.top==top && h->box.right==right && h->box.bottom==bottom;
+}
+
+static void sinks(void)
+{
+    static struct hit h[SCENE_HITS];
+    int before=closed;
+    scene_lock();
+    struct node *root=node_new(VISUAL);
+    CHECK(root && !hits(root,h));
+    struct node *plain=block(root,0,0,50,50,0);
+    CHECK(!hits(root,h)); /* 一个输入口都没有，一块也不记 */
+    struct node *a=block(root,10,20,100,80,1);
+    /* 垫在底下、没挂的那块不用记 */
+    CHECK(hits(root,h)==1 && at(h,1,10,20,110,100) && h[0].world[12]==10 && h[0].world[13]==20);
+    /* 孩子跟着上一级：套在里面的并掉，探出去的另算一块，坐标还是挂着的那一级的 */
+    struct node *kid=block(a,5,5,20,20,0);
+    CHECK(hits(root,h)==1);
+    place(kid,(float[]){1,0,0,1,90,0});
+    CHECK(hits(root,h)==2 && at(h+1,1,100,20,120,40) && h[1].world[12]==10);
+    /* 孩子自己挂了就归自己的 */
+    CHECK((kid->sink=sink_new((void *)2)));
+    CHECK(hits(root,h)==2 && at(h+1,2,100,20,120,40) && h[1].world[12]==100);
+    /* 裁剪、放大都算；像素的中心在里面才算 */
+    CHECK((a->clip=node_new(INSET)));
+    a->clip->values.f[0]=30;
+    CHECK(hits(root,h)==2 && at(h,1,40,20,110,100));
+    node_set(&a->clip,NULL);
+    place(a,(float[]){2,0,0,2,10.4f,20.6f});
+    CHECK(hits(root,h)==2 && at(h,1,10,21,210,181) && at(h+1,2,190,21,230,61));
+    place(a,(float[]){1,0,0,1,10,20});
+    /* 盖在上面、没挂的会挡住，离得远的不记 */
+    struct node *cover=block(root,30,30,10,10,0), *far=block(root,300,300,10,10,0);
+    CHECK(hits(root,h)==3 && at(h+2,0,30,30,40,40));
+    /* 挡在中间的隔开了，同一家的就不能并 */
+    struct node *again=block(root,0,0,200,200,0);
+    CHECK((again->sink=sink_new((void *)1)));
+    CHECK(hits(root,h)==4 && at(h+3,1,0,0,200,200));
+    CHECK(node_remove(root,again));
+    /* 什么都没画的、藏起来的不算 */
+    cover->hidden=1;
+    CHECK(hits(root,h)==2);
+    node_set(&a->content,NULL);
+    CHECK(hits(root,h)==1 && at(h,2,100,20,120,40));
+    CHECK(node_remove(root,plain) && node_remove(root,cover) && node_remove(root,far));
+    CHECK(closed==before+1);
+    /* 太多了记不下：后面的并进最后一块，不越界 */
+    for (int i=0; i<SCENE_HITS+40; ++i) block(root,i%100*3,i/100*3,2,2,7);
+    CHECK(hits(root,h)==SCENE_HITS && h[SCENE_HITS-1].sink==7 && h[SCENE_HITS-1].box.right>h[SCENE_HITS-1].box.left+2);
+    node_drop(root);
+    CHECK(closed==before+3+SCENE_HITS+40);
+    scene_unlock();
+}
+
 int main(void)
 {
     projection();
+    sinks();
     sample_cases();
     wincomp();
     relative();

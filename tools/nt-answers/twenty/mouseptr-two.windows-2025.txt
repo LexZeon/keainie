@@ -1,0 +1,51 @@
+enable 1 0, is on 1
+- onto the first
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 20,20 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top MOUSEMOVE 0 at 20,20 from 2/2 extra 0 sent 0
+- onto the second
+  kid NCHITTEST 0 at 28,41 from 0/0 extra 0 sent 0
+  top POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 200 from 0/0 extra 0 sent 0
+  kid POINTERUPDATE id 1 hi 2002 at 28,41 from 2/2 extra 0 sent 0
+  kid NCHITTEST 0 at 28,41 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 200 from 0/0 extra 0 sent 0
+  kid MOUSEMOVE 0 at 28,41 from 2/2 extra 0 sent 0
+- down
+  kid NCHITTEST 0 at 28,41 from 0/0 extra 0 sent 0
+  kid MOUSEACTIVATE for kid hit 1 by 201 from 0/0 extra 0 sent 0
+  kid MOUSEACTIVATE answered 1
+  kid SETCURSOR for kid hit 1 by 201 from 0/0 extra 0 sent 0
+  kid POINTERDOWN id 1 hi 2016 at 28,41 from 2/2 extra 0 sent 0
+  kid NCHITTEST 0 at 28,41 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 201 from 0/0 extra 0 sent 0
+  kid LBUTTONDOWN 1 at 28,41 from 2/2 extra 0 sent 0
+  kid NCHITTEST 0 at 28,41 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 200 from 0/0 extra 0 sent 0
+  kid MOUSEMOVE 1 at 28,41 from 0/4 extra 0 sent 0
+- drag back
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 200 from 0/0 extra 0 sent 0
+  kid POINTERUPDATE id 1 hi 16 at -392,31 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 200 from 0/0 extra 0 sent 0
+  kid MOUSEMOVE 1 at -392,31 from 2/2 extra 0 sent 0
+- up
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  kid SETCURSOR for kid hit 1 by 202 from 0/0 extra 0 sent 0
+  kid POINTERUP id 1 hi 2 at -392,31 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 202 from 0/0 extra 0 sent 0
+  top LBUTTONUP 0 at 20,20 from 2/2 extra 0 sent 0
+- move
+  top NCHITTEST 0 at 22,22 from 0/0 extra 0 sent 0
+  kid POINTERLEAVE id 1 hi 2 at -520,-120 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 22,22 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 22,22 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top MOUSEMOVE 0 at 22,22 from 2/2 extra 0 sent 0
+- the first goes away

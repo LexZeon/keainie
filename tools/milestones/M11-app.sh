@@ -137,10 +137,20 @@ xcrun swiftc -swift-version 5 -o "$work/dock" "$here/app/dock.swift" || exit 2
 export HOME=$disk/home KEAINIE_HOME=$disk/keainie KEAINIE_BASE_SHOW_ON=1 KEAINIE_LANGUAGE=zh-Hans
 keainie=$app/Contents/Helpers/keainie
 now() { python3 -I -c 'import time; print(time.time())'; }
+# 下面点的地方都按一倍屏写；底座收的是 Windows 的像素，两倍屏上（ADR 0331）要乘上倍数，不然点在空白处。每份只乘一回
+scale=$("$work/dock" scale)
+larger() {
+    local file
+    for file in "$@"; do
+        [ -n "$file" ] && [ "$scale" -gt 1 ] && ! grep -q '^zero$' "$file" || continue
+        awk -v k="$scale" 'BEGIN { print "zero" } $1 == "click" { $2 *= k; $3 *= k } 1' "$file" >"$file.new" && mv "$file.new" "$file"
+    done
+}
 # 从系统的入口开：open_with <哪个 App> <Keainie 窗口里点什么的脚本> <Windows 窗口里点什么的脚本> <子进程的> [文件]
 open_with() {
     local what=$1 script=$2 input=$3 child=$4
     shift 4
+    larger "$input" "$child"
     /usr/bin/open -n -a "$what" --env "HOME=$HOME" --env "KEAINIE_HOME=$KEAINIE_HOME" --env KEAINIE_BASE_SHOW_ON=1 \
         --env KEAINIE_LANGUAGE=zh-Hans --env "KEAINIE_APP_SCRIPT=$script" --env "KEAINIE_BASE_FAKE_INPUT=$input" \
         --env "KEAINIE_BASE_FAKE_INPUT_CHILD=$child" "$@"
@@ -244,12 +254,14 @@ took=- pid=0
 
 if wants icon; then
     say "③ 点图标开，压一个文件再解开"
+    # 工具栏的图标不跟着倍数放大（真 Windows 上也这样），两倍屏上头一行文件靠上一些
+    row=106 && [ "$scale" -gt 1 ] && row=86
     mkdir -p "$prefix/drive_c/m11"
     head -c 300000 /dev/urandom >"$prefix/drive_c/m11/数据 1.bin"
     # 7-Zip 自己记着上回看的文件夹，这里先替它写好
     "$keainie" run "$env" reg add 'HKCU\Software\7-Zip\FM' /v PanelPath0 /d 'C:\m11\' /f >/dev/null
-    printf 'mark %s/window.mark\nwait 1500\nshot %s/3-open.bmp\nclick 30 106\nwait 500\nclick 22 22\n' "$work" "$shots" >"$work/add.txt"
-    printf 'wait 2000\nshot %s/3-add.bmp last\nclick 348 520\n' "$shots" >"$work/add-child.txt"
+    printf 'mark %s/window.mark\nwait 1500\nshot %s/3-open.bmp\nclick 30 %s\nwait 500\nclick 22 22\n' "$work" "$shots" "$row" >"$work/add.txt"
+    printf 'wait 2000\nshot %s/3-add.bmp last\nkey 24 down\nkey 24 up\n' "$shots" >"$work/add-child.txt"
     check "窗口出来了" launch "$work/add.txt" "$work/add-child.txt"
     say "  点图标到窗口出来 $took 毫秒（头一回）"
     check "程序坞里是它自己的名字" in_dock "$shots/3-dock.png"
@@ -262,7 +274,7 @@ if wants icon; then
     check "压出来的 7z，Mac 自带的 tar 解开逐字节一样" cmp "$disk/out/数据 1.bin" "$prefix/drive_c/m11/数据 1.bin"
     KEAINIE_BASE_HOME=$prefix "$base" --stop 5
     mv "$prefix/drive_c/m11/数据 1.bin" "$disk/原来的.bin"
-    printf 'mark %s/window.mark\nwait 1500\nclick 30 106\nwait 500\nclick 67 22\n' "$work" >"$work/extract.txt"
+    printf 'mark %s/window.mark\nwait 1500\nclick 30 %s\nwait 500\nclick 67 22\n' "$work" "$row" >"$work/extract.txt"
     # 问解到哪里的是另一个程序 7zG；按回车就是 OK
     printf 'wait 2000\nshot %s/3-extract.bmp last\nkey 24 down\nkey 24 up\n' "$shots" >"$work/extract-child.txt"
     check "再开一回" launch "$work/extract.txt" "$work/extract-child.txt"
@@ -305,7 +317,8 @@ if wants uninstall; then
     check "环境没了，连里面装的" test ! -e "$disk/keainie/envs/$env"
     # 图标、程序坞里的壳都撤掉了：留着的话「打开方式」、聚焦搜索里有点不开的
     unregistered() { ! registered "$disk/keainie/envs/$env/" && ! registered "$manager"; }
-    check "系统的登记里也没有了" unregistered
+    # 撤登记是系统自己排队做的，等几秒
+    check "系统的登记里也没有了" wait_for 10 unregistered
     check "别处没留它的文件" test -z "$(find "$disk/keainie" "$disk/home" -iname '*7zFM*')"
 fi
 

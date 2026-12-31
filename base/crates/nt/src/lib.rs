@@ -81,6 +81,7 @@ pub mod palette;
 pub mod params;
 pub mod path;
 pub mod pipe;
+pub mod pointer;
 pub mod power;
 pub mod process;
 pub mod processor;
@@ -105,6 +106,7 @@ pub mod shape;
 pub mod share;
 pub mod shared;
 pub mod side_by_side;
+pub mod sink;
 pub mod smbios;
 pub mod socket;
 pub mod space;
@@ -951,6 +953,8 @@ pub enum Object<H: Host> {
     Reserve(Arc<reserve::Reserve>),
     /// 等待完成包（[`wait::WaitPacket`]）
     WaitPacket(Arc<wait::WaitPacket>),
+    /// 合成画面里的一块把鼠标交给哪个窗口（[`sink`]）
+    InputSink(Arc<sink::InputSink>),
     /// ALPC 端口（[`alpc`]）。跟着信寄的句柄连对象带权限
     Port(Arc<alpc::Port<handles::Lent<Object<H>>>>),
     /// 调试对象（[`debug::Debug`]）
@@ -981,6 +985,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Keyed(k) => Object::Keyed(k.clone()),
             Object::Reserve(r) => Object::Reserve(r.clone()),
             Object::WaitPacket(p) => Object::WaitPacket(p.clone()),
+            Object::InputSink(sink) => Object::InputSink(sink.clone()),
             Object::Port(p) => Object::Port(p.clone()),
             Object::Debug(d) => Object::Debug(d.clone()),
             Object::Job(j) => Object::Job(j.clone()),
@@ -1029,6 +1034,7 @@ impl<H: Host> Object<H> {
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
             (Object::Reserve(a), Object::Reserve(b)) => Arc::ptr_eq(a, b),
             (Object::WaitPacket(a), Object::WaitPacket(b)) => Arc::ptr_eq(a, b),
+            (Object::InputSink(a), Object::InputSink(b)) => Arc::ptr_eq(a, b),
             (Object::Port(a), Object::Port(b)) => Arc::ptr_eq(a, b),
             (Object::Debug(a), Object::Debug(b)) => Arc::ptr_eq(a, b),
             (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),

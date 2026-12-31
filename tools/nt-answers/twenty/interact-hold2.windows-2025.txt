@@ -1,0 +1,159 @@
+- type 4 late 300
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 480
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 520
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 700
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 780
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 820
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 980
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 late 1020
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- type 4 late 1100
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- type 2 late 300
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- type 2 late 480
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- type 2 late 520
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 700
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 780
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 820
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 980
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 1020
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 late 1100
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 3 late 300
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 480
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 520
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 700
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 780
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 820
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 980
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 1020
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 late 1100
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 4 set 3 1 3
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- type 4 set 1 0 3
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+- type 4 set 0 1 3
+  hold flags 1 type 4 at 100.01,100.01
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- type 4 set 0 0 2
+- type 4 set 3 1 2
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 4 set 3 1 1
+  tap flags 3 type 4 at 100.01,100.01 count 1
+- type 2 set 3 1 3
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 set 1 0 3
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+- type 2 set 0 1 3
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 set 0 0 2
+- type 2 set 3 1 2
+  secondary flags 3 type 2 at 100.01,100.01
+- type 2 set 3 1 1
+  hold flags 1 type 2 at 100.01,100.01
+  hold flags 2 type 2 at 100.01,100.01
+  secondary flags 3 type 2 at 100.01,100.01
+- type 3 set 3 1 3
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 set 1 0 3
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 set 0 1 3
+- type 3 set 0 0 2
+- type 3 set 3 1 2
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- type 3 set 3 1 1
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- steps
+100
+200
+300
+400
+500
+600
+700
+800
+900
+1000
+  hold flags 1 type 4 at 100.01,100.01
+1100
+1200
+1300
+  hold flags 2 type 4 at 100.01,100.01
+  secondary flags 3 type 4 at 100.01,100.01
+- pen moved 1
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 2
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 3
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 4
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 5
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 6
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 7
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 8
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 9
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 10
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 11
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 12
+  tap flags 3 type 3 at 100.01,100.01 count 1
+- pen moved 13
+  tap flags 3 type 3 at 100.01,100.01 count 1

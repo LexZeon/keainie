@@ -228,6 +228,7 @@ pub(crate) mod procinfo;
 pub(crate) use procinfo::{processor, vendor};
 pub(crate) mod file_drop;
 mod panels;
+mod pointer;
 mod raw;
 mod relate;
 mod remote;
@@ -235,6 +236,7 @@ mod scroll;
 mod send;
 mod session;
 mod shape;
+mod sink;
 mod socket;
 pub(crate) mod stage;
 mod track;
@@ -478,6 +480,10 @@ pub struct Calls<H: Host, P> {
     wine_checked: std::sync::atomic::AtomicBool,
     /// 说过自己认得触控板（[`Calls::register_touch_pad_capable`]）
     touch_pad: std::sync::atomic::AtomicBool,
+    /// 鼠标当指针给（[`pointer`]）：头一次怎么说的就怎么定了，0 是还没说过
+    mouse_in_pointer: std::sync::atomic::AtomicU32,
+    /// 合成画面里哪几块把鼠标交给别的窗口（[`sink`]）
+    sinks: base_nt::sink::Boards,
     /// 屏幕（系统指标里和屏幕有关的那些，ADR 0218）：首次查询的单一倍数缓存。
     /// ADR 0339：混合屏或收到屏幕变化通知以后从新布局读。
     screen: std::sync::OnceLock<base_nt::metrics::Screen>,
@@ -821,6 +827,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             touch_pad: std::sync::atomic::AtomicBool::new(false),
+            mouse_in_pointer: std::sync::atomic::AtomicU32::new(0),
+            sinks: base_nt::sink::Boards::default(),
             gdi: std::sync::Mutex::new(None),
             paint: paint::State::default(),
             screen: std::sync::OnceLock::new(),
@@ -1175,7 +1183,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetWindowContextHelpId" => Self::help_id,
             "NtUserGetWindowDisplayAffinity" => Self::display_affinity,
             "NtUserHiliteMenuItem" => Self::hilite_menu_item,
-            "NtUserIsMouseInPointerEnabled" => |_, _| Status(0),
+            "NtUserIsMouseInPointerEnabled" => Self::is_mouse_in_pointer_enabled,
+            "NtUserGetPointerInfoList" => Self::get_pointer_info_list,
+            "NtCreateCompositionInputSink" => Self::create_input_sink,
+            // 真 Windows 上关什么句柄都行，和 NtClose 一样（`twenty/inputsink.cpp` 的 calls）
+            "NtCloseCompositionInputSink" => Self::close,
+            "NtQueryCompositionInputSinkLuid" => Self::input_sink_luid,
             "NtUserLockWindowUpdate" => Self::lock_window_update,
             "NtUserMenuItemFromPoint" => Self::menu_item_from_point,
             "NtUserMessageBeep" => Self::message_beep,
@@ -3859,7 +3872,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
                     // （两条线程同时「没有就建」，后到的那条要开到先到的建的）
                     let mut unsettled = Status::OBJECT_NAME_NOT_FOUND;
-                    let once = || match crate::files::locate_to_open(&self.drives, asked, how.open, itself)? {
+                    let once = || match crate::files::locate_to_make(
+                        &self.drives,
+                        asked,
+                        how.open,
+                        itself,
+                        how.disposition,
+                    )? {
                         Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
                             (Action::Open { empty }, information) => {
                                 let over = crate::winmeta::Overwrite {
@@ -4124,6 +4143,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match code {
             // 微软 IsWinEventHookInstalled，补丁 0556。只传事件号，不碰线程的消息队列。
             0x4b4e_0004 => Status(self.event_hook_installed(a.u32(0)).into()),
+            0x4b4e_0009 => self.is_input_sink(a),
+            0x4b4e_000a => self.pointer_transform(a),
             // 微软 GetGuiResources。补丁 0554 已核本进程，只传 DWORD，两个位数一样。
             0x4b4e_0003 => match a.u32(0) {
                 0 | 2 => {
@@ -6821,6 +6842,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.windows.raw_card(h.into()).map(|w| (h, w.client, w.scale.clamp(1, 2), w.thread.into()))
             })
         });
+        // 光标底下那一块挂着输入口的，换成输入口说的窗口（[`sink`]）。按着键的，归按下时给了的那个：
+        // 给了输入口说的窗口的一直给它，给了别的窗口的拖到这一块上也不换
+        let pressed = if held && self.sinks.any() { self.sinks.pressed() } else { 0 };
+        if pressed == base_nt::sink::NOBODY {
+            return None;
+        }
+        let kept = Some(pressed).filter(|&hwnd| hwnd != 0 && self.sinks.of(hwnd).is_some());
+        let under = match under.filter(|_| self.sinks.any() && pressed == 0) {
+            None => under,
+            Some((hwnd, ..)) => match self.sink_under(hwnd, (x, y)) {
+                sink::Under::Window => under,
+                sink::Under::Nobody => return None,
+                sink::Under::Sink(sink) => self.windows.with(sink.into(), |w| (sink, w.client, w.scale(), w.thread)),
+            },
+        };
         let capture = if captures {
             under.map(|(_, _, _, thread)| self.input.of(thread).capture).filter(|&h| h != 0).or_else(|| {
                 if !held {
@@ -6838,6 +6874,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = client.local(self.window_point(capture, (x, y)));
                 return Some((capture, x, y));
             }
+        }
+        // 当指针给的，按着拖到别的线程、别的程序上面，照旧给按下的那个窗口（mouseptr.c 的 two）
+        if let Some((contact, client)) = kept
+            .and_then(|hwnd| self.windows.with(hwnd.into(), |w| (hwnd, w.client)))
+            .or_else(|| self.pointer_contact(held, under.map(|(_, _, _, thread)| thread)))
+        {
+            let (x, y) = client.local(self.window_point(contact, (x, y)));
+            return Some((contact, x, y));
         }
         let (hwnd, client, scale, _) = under?;
         let (x, y) = client.local(base_nt::metrics::point_in((x, y), crate::display::input_scale(), scale));
@@ -6937,6 +6981,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.pointer_out.load(Ordering::Relaxed) {
             let told = self.mouse_move_here(came);
             self.hover_moved(told);
+            // 系统补的不算挪了：窗口藏起来，指针还在它上面（mouseptr.c 的 two）
+            if came.origin != base_nt::input::Origin::System {
+                self.pointer_moved(told);
+            }
         }
     }
 
@@ -6967,9 +7015,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !mouse {
             return true;
         }
+        let pointer::Way { turn, again, contact } = self.pointer_turn();
+        let m = &base_nt::queue::Message { message: self.pointer_click(m.message, turn), ..*m };
+        if let Some(sunk) = self.sunk(m) {
+            return self.sunk_mouse(m, (turn, again), sunk, at);
+        }
         if m.message == base_nt::input::WM_MOUSEWHEEL || m.message == 0x020E {
             // 滚轮也问点在哪，答「透过去」的给底下那个；命中是什么都交，抓着鼠标也问（`Window/through_*` 的 wheel）
             if self.window_under(m.pt.0, m.pt.1) != Some(m.hwnd) {
+                if turn {
+                    self.give_pointer(m, false, at);
+                }
                 return true; // 光标不在自己的窗口上，给的是焦点
             }
             let Some((hwnd, _)) = self.pass_through(m.hwnd, m.pt) else { return false };
@@ -6981,6 +7037,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         .to_bytes(),
                 );
             }
+            if turn {
+                self.give_pointer(&base_nt::queue::Message { hwnd, ..*m }, false, at);
+            }
             return true;
         }
         let capture = self.input.of(Self::thread_id()).capture;
@@ -6990,6 +7049,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let asked = if captured {
             let grabbed = self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).grab.is_some();
             Some((if grabbed { m.hwnd } else { capture }, Some(HTCLIENT)))
+        } else if contact != 0 && self.window_under(m.pt.0, m.pt.1) != Some(m.hwnd) {
+            Some((contact, Some(HTCLIENT)))
+        } else if again && self.window_under(m.pt.0, m.pt.1).is_none_or(|under| !self.owns(under)) {
+            // 收指针消息的时候放开了抓着的，光标又在别处：交回来的这条谁也不收（mouseptr.c 的 capture）
+            return false;
         } else {
             let found = self.pass_through(m.hwnd, m.pt);
             *self.passed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -7007,16 +7071,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return hwnd == m.hwnd;
         };
+        // 当指针给的，按下以后一直归按下的那个窗口；点在哪照旧问光标底下的（mouseptr.c 的 two）
+        let (hwnd, hit) = if contact != 0 && contact != hwnd { (contact, HTCLIENT) } else { (hwnd, hit) };
         // 抓着鼠标的禁用着也照样收（[`Calls::mouse_target`]）
-        if hwnd != m.hwnd && !captured && !self.takes_mouse(hwnd) {
+        if hwnd != m.hwnd && !captured && contact == 0 && !self.takes_mouse(hwnd) {
             return false;
         }
         let unasked = m.hwnd;
         let m = &self.for_window(m, hwnd);
-        let code = low_high(hit as i32, m.message as i32);
+        let outside = hit > 0 && hit != HTCLIENT;
+        // 头一遍的 WM_SETCURSOR 说非客户区的号，排回来那一遍说客户区的（mouseptr.c 的 nc）
+        let said = if turn && outside {
+            m.message - 0x160
+        } else if turn {
+            m.message
+        } else {
+            // 双击的第二下说的也是普通的按下（off 段）
+            base_nt::input::single_click(m.message)
+        };
+        let code = low_high(hit as i32, said as i32);
         let mut given = m.message;
         self.hover_taken(hwnd, hit == HTCLIENT);
-        if let Some((message, wparam, lparam)) =
+        if turn {
+            self.leave_pointer(hwnd);
+        } else if let Some((message, wparam, lparam)) =
             base_nt::input::non_client(m.message, m.wparam, hit, self.screen_point_for(hwnd, m.pt))
         {
             let changed = base_nt::queue::Message { message, wparam, lparam, pt: self.message_screen(m.pt), ..*m };
@@ -7026,10 +7104,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.memory.write(at, &base_nt::queue::Message { pt: self.message_screen(m.pt), ..*m }.to_bytes());
         }
         // 钩子（[`hook`]，`Window/hook_mouse`）：问过点在哪、激活以前
-        if !self.mouse_hook(given, self.message_screen(m.pt), hwnd, hit as u32) {
+        if !turn && !self.mouse_hook(given, self.message_screen(m.pt), hwnd, hit as u32) {
             return false;
         }
         if captured {
+            if turn {
+                self.give_pointer(m, false, at);
+            }
             return true;
         }
         // 答 HTERROR、HTNOWHERE 的只有 WM_SETCURSOR，这一下不交给程序（`Window/through_error`、`through_nowhere`）
@@ -7051,6 +7132,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         let _ = self.send(hwnd, WM_SETCURSOR, u64::from(hwnd), code);
+        if keep && turn {
+            self.give_pointer(m, outside, at);
+        }
         keep
     }
 
@@ -7107,6 +7191,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let before = self.buttons_held();
         if !before {
             self.pressed_in.store(0, Ordering::Relaxed);
+            self.sinks.press(0);
         }
         let held = before || !up;
         self.button_changed(button, up, came);
@@ -7115,6 +7200,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !up {
                 let thread = self.windows.with(u64::from(hwnd), |w| w.thread).unwrap_or(0);
                 self.pressed_in.store(thread, Ordering::Relaxed);
+                self.sinks.press(hwnd);
                 self.pressed(hwnd, self.home_of(hwnd));
             }
             // 两个侧键的消息号一样：分开算双击（真 Windows 的 `Window/sd_x_both`）
@@ -7125,6 +7211,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let at = base_nt::input::point_lparam(cx, cy);
             self.post_input_from(hwnd, message, (flags | button.which(), at), 0, came);
+        } else if !up && self.sinks.any() && self.sinks_nobody() {
+            self.sinks.press(base_nt::sink::NOBODY);
         }
     }
 
@@ -7170,6 +7258,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match self.under_cursor_or_captured(self.buttons_held(), false) {
             Some((hwnd, _, _)) if self.takes_mouse(hwnd) => hwnd,
             Some(_) => 0,
+            // 光标在输入口管着的地方、又没人收的，也不给焦点（inputsink.cpp 的 hidden）
+            None if self.sinks.any() && self.sinks_nobody() => 0,
             None => self.key_target(),
         }
     }
@@ -7267,6 +7357,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
+        queue.set_points(self.mouse_in_pointer.load(Ordering::Relaxed) == pointer::ON);
         let mut taken = queue.take_queued(filter, false, windows);
         if taken.is_none() {
             if let Some(hwnd) = queue.pop_notice() {
@@ -7280,11 +7371,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (found, input) = taken?;
         // 「MSG」「GetMessagePos」：程序看到的副本按取消息的线程，命中仍用原点。
         let pt = self.message_screen(found.pt);
-        if !memory.write(at, &base_nt::queue::Message { pt, ..found }.to_bytes()) {
+        let turned = if input && !remove { queue.peek_turned(&found, pt) } else { None };
+        if !memory.write(at, &turned.unwrap_or(base_nt::queue::Message { pt, ..found }).to_bytes()) {
             return Some(Err(NotTaken::NoAccess));
         }
         if remove {
             queue.remove_seen(filter, &found, input);
+        }
+        if input {
+            queue.read_at(crate::callback::open());
         }
         // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
@@ -7340,6 +7435,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let focus = self.input.of(Self::thread_id()).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let queue = self.own_queue(&mut queues);
+            if let Some(kept) = queue.kept() {
+                drop(queues);
+                self.pointer_kept(&kept);
+                continue;
+            }
             let remove = flags & base_nt::queue::PM_REMOVE != 0;
             let taken =
                 self.take_message(queue, &self.memory, &self.windows, filter, remove, a.get(0), now, focus, false);
@@ -7395,6 +7495,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let focus = self.input.of(me).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if queues.get(&me).is_some_and(|queue| queue.has_due_in(Some(&filter), &self.windows)) {
+                continue;
+            }
+            if let Some(kept) = queues.get_mut(&me).and_then(|queue| queue.kept()) {
+                drop(queues);
+                self.pointer_kept(&kept);
                 continue;
             }
             let now = self.queue_now();
@@ -7851,6 +7956,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             WM_NCHITTEST => self.default_hit(hwnd, lparam),
+            // 鼠标当指针给出去的，交回来就当鼠标消息再给一次（[`pointer`]）
+            0x0241..=0x024F => {
+                self.with_queue_left(|q| _ = q.hand_back(message));
+                0
+            }
             0x033F => self.title_info_ex(full, lparam),
             0x00A1 if matches!(wparam, 8 | 9 | 20 | 21) => {
                 self.press_caption(full, wparam, lparam);
@@ -8143,6 +8253,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let flags = self.windows.with(a.get(0), |w| w.touch_flags).flatten();
                 return Status(flags.map_or(0, |f| u32::from(f) + 1));
             }
+            CALL_HWND_PARAM_HITS => return self.set_window_hits(a.get(0) as u32, a.get(1)),
             // 微软 RegisterTouchWindow、UnregisterTouchWindow：只能改本线程的窗口，
             // 再登记换掉原来的标志。核对句柄、线程和写入都在同一把锁下。
             CALL_HWND_PARAM_TOUCH_REGISTER | CALL_HWND_PARAM_TOUCH_UNREGISTER => {
@@ -8874,6 +8985,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.drop_icon_copy(gone.kept.icon_copy);
         self.tray.forget(hwnd);
+        self.sinks.forget_window(hwnd);
         crate::opengl::window_gone(hwnd);
         if let Some(dc) = gone.private_dc.filter(|&h| h != 0) {
             self.retire_dc(dc);
@@ -10772,6 +10884,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         self.light_caption(hwnd, 0, false);
                     }
                 }
+                Some(Event::LeavePointer(hwnd)) => self.pointer_gone(hwnd),
                 Some(Event::Appearance(hwnd)) => {
                     if self.owns(hwnd) {
                         // WM_SETTINGCHANGE。ImmersiveColorSet 按 B162 约定，具体次序等 macfeel3.c 的真机实录。

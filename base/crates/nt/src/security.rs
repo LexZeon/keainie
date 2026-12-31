@@ -119,6 +119,8 @@ impl Class {
             }
             // twenty/waitpacket2.c 的 `access …`、`type`
             Object::WaitPacket(_) => class("WaitCompletionPacket", [0x2_0001, 0x2_0001, 0x2_0001, 0xF_0001]),
+            // twenty/inputsink.cpp 的 calls；通用权限那几格没问过
+            Object::InputSink(_) => class("Composition", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
             // twenty/alpc.c 的 `object`；通用权限那几格照 Wine 的 server/alpc.c（LGPL），没问过
             Object::Port(_) => class("ALPC Port", [0x2_0001, 0x1_0001, 0, crate::alpc::ALPC_PORT_ALL_ACCESS]),
             // twenty/dbg2.c 的 `type`

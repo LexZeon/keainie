@@ -1,0 +1,59 @@
+is on 0
+info 1: 0 57
+type 1: 1 0
+  4
+type 77: 0 57
+type 0: 0 57
+on 5: 0 57
+on: 1 0
+on again: 1 0
+off after: 0 5
+on 5: 0 57
+is on 1
+info 1: 0 57
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 20,20 from 2/2 extra 0 sent 0
+info: 1 0
+  22002
+info null: 0 57
+type: 1 0
+  4
+type null: 0 57
+cursor: 0 57
+  7
+cursor null: 0 57
+history: 1 0
+  1
+history none: 1 0
+  1
+history one: 1 0
+  1
+history no place: 1 0
+  1
+history no count: 0 57
+frame: 1 0
+  1 22002
+frame none: 1 0
+  1
+frame history: 1 0
+  1 1
+frame history none: 1 0
+  1 1
+pen: 1 0
+touch: 1 0
+info 0: 0 57
+info 2: 0 57
+skip: 1 0
+skip again: 1 0
+skip 77: 0 57
+target mouse: 0 5
+target touch: 0 5
+untarget: 0 5
+  top NCHITTEST 0 at 20,20 from 0/0 extra 0 sent 0
+  top NCHITTEST 0 at 24,24 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 1 by 200 from 0/0 extra 0 sent 0
+  top POINTERUPDATE id 1 hi 2002 at 24,24 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 24,24 from 0/0 extra 0 sent 0
+later, info: 1 0
+  22002

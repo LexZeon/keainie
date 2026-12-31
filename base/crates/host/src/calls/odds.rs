@@ -318,23 +318,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(dragged))
     }
 
-    /// 文档「EnableMouseInPointer」：鼠标当指针给（WM_POINTER*）。没做，答 FALSE：程序照旧收鼠标消息
-    pub(super) fn enable_mouse_in_pointer(&self, a: &Arguments) -> Status {
-        if a.get(0) as u32 != 0 {
-            self.not_done("NtUserEnableMouseInPointer", 0, Some("鼠标当指针给（WM_POINTER*）"));
-            self.set_last_error(ERROR_ACCESS_DENIED);
-            return Status(0);
-        }
-        Status(1)
-    }
-
-    /// user32 按编号要的 2561 号（twenty/dispatch.c）：只管这一条线程，IsMouseInPointerEnabled 照旧答没有。
-    /// 真机答成功；指针消息这边还没做，程序照旧收鼠标消息
-    pub(super) fn enable_mouse_in_pointer_for_thread(&self, _: &Arguments) -> Status {
-        self.not_done("NtUserEnableMouseInPointerForThread", 0, Some("鼠标当指针给（WM_POINTER*）"));
-        Status(1)
-    }
-
     /// user32 按编号要的 2546 号（twenty/dispatch.c）：说自己认得触控板。没说过就来撤的答 0、错误 87，别的都答 1
     pub(super) fn register_touch_pad_capable(&self, a: &Arguments) -> Status {
         let on = a.get(0) as u32 != 0;

@@ -444,6 +444,8 @@ pub const CALL_HWND_PARAM_GET_WINDOW_THREAD: u32 = 17;
 pub const CALL_HWND_PARAM_TOUCH_QUERY: u32 = 0x4b4e_0005;
 pub const CALL_HWND_PARAM_TOUCH_REGISTER: u32 = 0x4b4e_0006;
 pub const CALL_HWND_PARAM_TOUCH_UNREGISTER: u32 = 0x4b4e_0007;
+/// 合成库报来哪几块归哪个输入口（补丁 0998）：参数指着单子（`base_nt::sink`）
+pub const CALL_HWND_PARAM_HITS: u32 = 0x4b4e_0008;
 /// GetWindow（NtUserCallHwndParam_GetWindowRelative，ADR 0286）
 pub const CALL_HWND_PARAM_GET_WINDOW_RELATIVE: u32 = 16;
 /// MapWindowPoints（参数指着 `{ HWND 到哪; POINT *点; UINT 几个; UINT DPI }`，ADR 0286）

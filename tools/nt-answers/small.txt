@@ -29,7 +29,7 @@ chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
 chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
 chromium/htable.c	chromium/htable.windows-2025.txt	54	-lntdll
-chromium/job.c	chromium/job.windows-2025.txt	121	-lntdll
+chromium/job.c	chromium/job.windows-2025.txt	122	-lntdll
 chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-ladvapi32 -lshell32
 deleting.c	deleting.windows-2025.txt	18	-
 chromium/objtype.c	chromium/objtype.windows-2025.txt	63	-lntdll -ladvapi32 -lws2_32
@@ -93,7 +93,7 @@ chromium/closeport.c	small32/closeport.windows-2025.txt	15	-m32
 chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32
 chromium/dupbits.c	small32/dupbits.windows-2025.txt	266	-m32 -lntdll -ladvapi32
 chromium/htable.c	small32/htable.windows-2025.txt	52	-m32 -lntdll
-chromium/job.c	small32/job.windows-2025.txt	120	-m32 -lntdll
+chromium/job.c	small32/job.windows-2025.txt	122	-m32 -lntdll
 chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-m32 -ladvapi32 -lshell32
 deleting.c	deleting.windows-2025.txt	18	-m32
 chromium/objtype.c	small32/objtype.windows-2025.txt	63	-m32 -lntdll -ladvapi32 -lws2_32
@@ -501,8 +501,8 @@ stdinherit.c	stdinherit/windows-2025.txt	7	-m32
 # stdgui：没有终端时控制台由 Mac 的标准输入输出顶替，说「控制台」的行对不上；窗口程序那一半在 KEAINIE_BASE_LOGGED=1 时全对
 stdgui.c	stdgui/windows-2025.txt	180	-lshell32 -luser32
 stdgui.c	stdgui/windows-2025.txt	180	-m32 -lshell32 -luser32
-pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
-pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
+pointers.c	pointers/windows-2025.txt	189	-luser32 -lgdi32
+pointers.c	pointers/windows-2025.txt	189	-m32 -luser32 -lgdi32
 gsid.c	gsid/windows-2025.txt	1	-luser32
 gsid.c	gsid/windows-2025.txt	1	-m32 -luser32
 d3dkmt.c	d3dkmt/windows-2025.txt	13	-lgdi32
@@ -1315,8 +1315,8 @@ twenty/ftm.c	twenty/ftm.windows-2025.txt	112	-lole32
 twenty/ftm.c	twenty/ftm.windows-2025.txt	112	-m32 -lole32
 twenty/bcptag.c	twenty/bcptag.windows-2025.txt	101	-
 twenty/bcptag.c	twenty/bcptag.windows-2025.txt	101	-m32
-twenty/dispatch.c	twenty/dispatch.windows-2025.txt	55	-luser32
-twenty/dispatch.c	twenty/dispatch.windows-2025.txt	55	-m32 -luser32
+twenty/dispatch.c	twenty/dispatch.windows-2025.txt	57	-luser32
+twenty/dispatch.c	twenty/dispatch.windows-2025.txt	57	-m32 -luser32
 twenty/propval.c	twenty/propval-names.windows-2025.txt	272	-lruntimeobject -lole32 -luuid	names
 twenty/propval.c	twenty/propval-names.windows-2025.txt	272	-m32 -lruntimeobject -lole32 -luuid	names
 twenty/propval.c	twenty/propval-numbers.windows-2025.txt	438	-lruntimeobject -lole32 -luuid	numbers
@@ -1391,10 +1391,10 @@ twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32
 twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-ld3d11 -ldxgi -luser32 -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -luser32 -luuid	
-twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	165	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	166	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32 -luuid	
-twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	165	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	166	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -luuid	
 # Windows.Storage：StorageFile、StorageFolder、FileIO、PathIO、随机读写流；回收站那段不在这里跑
@@ -1422,9 +1422,13 @@ twenty/storage.c	twenty/storage-swap2.windows-2025.txt	117	-lole32	swap2
 twenty/storage.c	twenty/storage-swap2.windows-2025.txt	117	-m32 -lole32	swap2
 twenty/storage.c	twenty/storage-blank2.windows-2025.txt	367	-lole32	blank2
 twenty/storage.c	twenty/storage-blank2.windows-2025.txt	367	-m32 -lole32	blank2
+twenty/sys32w.c	twenty/sys32w-refused.windows-2025.txt	1006	-lversion	refused
+twenty/sys32w.c	twenty/sys32w-does.windows-2025.txt	108	-lversion	does
+twenty/sys32w.c	twenty/sys32w-mine.windows-2025.txt	17	-lversion	mine
+twenty/sys32w.c	twenty/sys32w-mine-32.windows-2025.txt	17	-m32 -lversion	mine
 # 已知夹子在哪、不在答什么；C:\Windows 下面本来有哪些
-twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	93	-lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
-twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	89	-m32 -lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
+twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	98	-lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
+twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	94	-m32 -lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
 # 上下文回调：把一件事送到别的公寓去做
 twenty/ctxcall.c	twenty/ctxcall-1.windows-2025.txt	74	-lole32 -luuid	1
 twenty/ctxcall.c	twenty/ctxcall-1.windows-2025.txt	74	-m32 -lole32 -luuid	1
@@ -1456,3 +1460,86 @@ twenty/dxlibc.cpp	twenty/dxlibc-6.windows-2025.txt	228	-m32 -ld3dcompiler -ld3d1
 # 平常的着色器：写缓冲、组共享、计数器、裁剪距离、采样点……编了真跑，看算出来的数
 twenty/hlslmore.cpp	twenty/hlslmore.windows-2025.txt	110	-ld3d11 -ld3dcompiler_47 -ldxguid	
 twenty/hlslmore.cpp	twenty/hlslmore.windows-2025.txt	110	-m32 -ld3d11 -ld3dcompiler_47 -ldxguid	
+twenty/mouseptr.c	twenty/mouseptr-off.windows-2025.txt	68	-luser32	off
+twenty/mouseptr.c	twenty/mouseptr-pass.windows-2025.txt	119	-luser32	pass
+twenty/mouseptr.c	twenty/mouseptr-eat.windows-2025.txt	86	-luser32	eat
+twenty/mouseptr.c	twenty/mouseptr-info.windows-2025.txt	121	-luser32	info
+twenty/mouseptr.c	twenty/mouseptr-child.windows-2025.txt	171	-luser32	child
+twenty/mouseptr.c	twenty/mouseptr-capture.windows-2025.txt	139	-luser32	capture
+twenty/mouseptr.c	twenty/mouseptr-nc.windows-2025.txt	45	-luser32	nc
+twenty/mouseptr.c	twenty/mouseptr-two.windows-2025.txt	51	-luser32	two
+twenty/mouseptr.c	twenty/mouseptr-peek.windows-2025.txt	31	-luser32	peek
+twenty/mouseptr.c	twenty/mouseptr-calls.windows-2025.txt	59	-luser32	calls
+twenty/mouseptr.c	twenty/mouseptr-never.windows-2025.txt	4	-luser32	never
+twenty/mouseptr.c	twenty/mouseptr-late.windows-2025.txt	130	-luser32	late
+twenty/mouseptr.c	twenty/mouseptr-info.windows-2025.txt	121	-m32	info
+twenty/mouseptr.c	twenty/mouseptr-calls.windows-2025.txt	59	-m32	calls
+twenty/mouseptr.c	twenty/mouseptr-child.windows-2025.txt	171	-m32	child
+twenty/inputsink.cpp	twenty/inputsink-plain.windows-2025.txt	167	-luuid -luser32 -lgdi32 -lole32	plain
+twenty/inputsink.cpp	twenty/inputsink-layout.windows-2025.txt	12	-luuid -luser32 -lgdi32 -lole32	layout
+twenty/inputsink.cpp	twenty/inputsink-calls.windows-2025.txt	25	-luuid -luser32 -lgdi32 -lole32	calls
+twenty/inputsink.cpp	twenty/inputsink-nested.windows-2025.txt	88	-luuid -luser32 -lgdi32 -lole32	nested
+twenty/inputsink.cpp	twenty/inputsink-nested2.windows-2025.txt	93	-luuid -luser32 -lgdi32 -lole32	nested2
+twenty/inputsink.cpp	twenty/inputsink-apart.windows-2025.txt	83	-luuid -luser32 -lgdi32 -lole32	apart
+twenty/inputsink.cpp	twenty/inputsink-moved.windows-2025.txt	92	-luuid -luser32 -lgdi32 -lole32	moved
+twenty/inputsink.cpp	twenty/inputsink-root.windows-2025.txt	96	-luuid -luser32 -lgdi32 -lole32	root
+twenty/inputsink.cpp	twenty/inputsink-kid.windows-2025.txt	84	-luuid -luser32 -lgdi32 -lole32	kid
+twenty/inputsink.cpp	twenty/inputsink-under.windows-2025.txt	91	-luuid -luser32 -lgdi32 -lole32	under
+twenty/inputsink.cpp	twenty/inputsink-clear.windows-2025.txt	84	-luuid -luser32 -lgdi32 -lole32	clear
+twenty/inputsink.cpp	twenty/inputsink-clip.windows-2025.txt	95	-luuid -luser32 -lgdi32 -lole32	clip
+twenty/inputsink.cpp	twenty/inputsink-invis.windows-2025.txt	101	-luuid -luser32 -lgdi32 -lole32	invis
+twenty/inputsink.cpp	twenty/inputsink-faded.windows-2025.txt	101	-luuid -luser32 -lgdi32 -lole32	faded
+twenty/inputsink.cpp	twenty/inputsink-glass.windows-2025.txt	93	-luuid -luser32 -lgdi32 -lole32	glass
+twenty/inputsink.cpp	twenty/inputsink-glassy.windows-2025.txt	93	-luuid -luser32 -lgdi32 -lole32	glassy
+twenty/inputsink.cpp	twenty/inputsink-low.windows-2025.txt	84	-luuid -luser32 -lgdi32 -lole32	low
+twenty/inputsink.cpp	twenty/inputsink-high.windows-2025.txt	84	-luuid -luser32 -lgdi32 -lole32	high
+twenty/inputsink.cpp	twenty/inputsink-off.windows-2025.txt	102	-luuid -luser32 -lgdi32 -lole32	off
+twenty/inputsink.cpp	twenty/inputsink-eat.windows-2025.txt	117	-luuid -luser32 -lgdi32 -lole32	eat
+twenty/inputsink.cpp	twenty/inputsink-same.windows-2025.txt	130	-luuid -luser32 -lgdi32 -lole32	same
+twenty/inputsink.cpp	twenty/inputsink-empty.windows-2025.txt	259	-luuid -luser32 -lgdi32 -lole32	empty
+twenty/inputsink.cpp	twenty/inputsink-top.windows-2025.txt	149	-luuid -luser32 -lgdi32 -lole32	top
+twenty/inputsink.cpp	twenty/inputsink-two.windows-2025.txt	48	-luuid -luser32 -lgdi32 -lole32	two
+twenty/inputsink.cpp	twenty/inputsink-gone.windows-2025.txt	78	-luuid -luser32 -lgdi32 -lole32	gone
+twenty/inputsink.cpp	twenty/inputsink-rec0.windows-2025.txt	84	-luuid -luser32 -lgdi32 -lole32	rec0
+twenty/inputsink.cpp	twenty/inputsink-rec1.windows-2025.txt	101	-luuid -luser32 -lgdi32 -lole32	rec1
+twenty/inputsink.cpp	twenty/inputsink-plain-shown.windows-2025.txt	187	-luuid -luser32 -lgdi32 -lole32	plain,shown
+twenty/inputsink.cpp	twenty/inputsink-plain-hidden.windows-2025.txt	87	-luuid -luser32 -lgdi32 -lole32	plain,hidden
+twenty/inputsink.cpp	twenty/inputsink-plain-deleg.windows-2025.txt	167	-luuid -luser32 -lgdi32 -lole32	plain,deleg
+twenty/interact.c	twenty/interact-api.windows-2025.txt	116	screen=1024x768 -luser32	api
+twenty/interact.c	twenty/interact-taps.windows-2025.txt	108	screen=1024x768 -luser32	taps
+twenty/interact.c	twenty/interact-tapt.windows-2025.txt	108	screen=1024x768 -luser32	tapt
+twenty/interact.c	twenty/interact-holds.windows-2025.txt	42	screen=1024x768 -luser32	holds
+twenty/interact.c	twenty/interact-drags.windows-2025.txt	50	screen=1024x768 -luser32	drags
+twenty/interact.c	twenty/interact-pans.windows-2025.txt	65	screen=1024x768 -luser32	pans
+twenty/interact.c	twenty/interact-pant.windows-2025.txt	29	screen=1024x768 -luser32	pant
+twenty/interact.c	twenty/interact-pinch.windows-2025.txt	22	screen=1024x768 -luser32	pinch
+twenty/interact.c	twenty/interact-wheels.windows-2025.txt	155	screen=1024x768 -luser32	wheels
+twenty/interact.c	twenty/interact-slides.windows-2025.txt	5	screen=1024x768 -luser32	slides
+twenty/interact.c	twenty/interact-hold2.windows-2025.txt	159	screen=1024x768 -luser32	hold2
+twenty/interact.c	twenty/interact-more.windows-2025.txt	182	screen=1024x768 -luser32	more
+twenty/interact.c	twenty/interact-ords1.windows-2025.txt	62	screen=1024x768 -luser32	ords1
+twenty/interact.c	twenty/interact-ords2.windows-2025.txt	78	screen=1024x768 -luser32	ords2
+twenty/interact.c	twenty/interact-ords3.windows-2025.txt	62	screen=1024x768 -luser32	ords3
+twenty/interact.c	twenty/interact-ords4.windows-2025.txt	62	screen=1024x768 -luser32	ords4
+twenty/interact.c	twenty/interact-ords5.windows-2025.txt	62	screen=1024x768 -luser32	ords5
+twenty/interact.c	twenty/interact-ords6.windows-2025.txt	62	screen=1024x768 -luser32	ords6
+twenty/interact.c	twenty/interact-ords7.windows-2025.txt	117	screen=1024x768 -luser32	ords7
+twenty/interact.c	twenty/interact-ords11.windows-2025.txt	17	screen=1024x768 -luser32	ords11
+twenty/interact.c	twenty/interact-api.windows-2025.txt	116	screen=1024x768 -m32 -luser32	api
+twenty/interact.c	twenty/interact-more.windows-2025.txt	179	screen=1024x768 -m32 -luser32	more
+twenty/interact.c	twenty/interact-pans.windows-2025.txt	65	screen=1024x768 -m32 -luser32	pans
+twenty/interact.c	twenty/interact-wheels.windows-2025.txt	155	screen=1024x768 -m32 -luser32	wheels
+twenty/interact.c	twenty/interact-ords4.windows-2025.txt	62	screen=1024x768 -m32 -luser32	ords4
+twenty/interact.c	twenty/interact-ords11.windows-2025.txt	17	screen=1024x768 -m32 -luser32	ords11
+twenty/mousedev.c	twenty/mousedev.windows-2025.txt	21	screen=1024x768 -luser32	
+twenty/mousedev.c	twenty/mousedev.windows-2025.txt	21	screen=1024x768 -m32 -luser32	
+twenty/tfnotify.c	twenty/tfnotify.windows-2025.txt	47	-luser32	
+twenty/tfnotify.c	twenty/tfnotify-32.windows-2025.txt	48	-m32 -luser32	
+twenty/themeanim.c	twenty/themeanim-table.windows-2025.txt	69	-luxtheme	table
+twenty/themeanim.c	twenty/themeanim-table.windows-2025.txt	69	-m32 -luxtheme	table
+twenty/themeanim.c	twenty/themeanim-curves.windows-2025.txt	11	-luxtheme	curves
+twenty/themeanim.c	twenty/themeanim-curves.windows-2025.txt	11	-m32 -luxtheme	curves
+twenty/themeanim.c	twenty/themeanim-wrong.windows-2025.txt	39	-luxtheme	wrong
+twenty/themeanim.c	twenty/themeanim-wrong.windows-2025.txt	39	-m32 -luxtheme	wrong
+twenty/d2daround.cpp	twenty/d2daround.windows-2025.txt	85	-ld3d11 -ldxgi -ld2d1 -lole32 -luuid	
+twenty/d2daround.cpp	twenty/d2daround.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luuid	

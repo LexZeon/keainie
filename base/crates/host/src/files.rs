@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 真的往 Mac 的文件、管道和终端里写。
 
+mod layer;
 mod lent;
 mod moves;
 mod names;
@@ -850,6 +851,7 @@ pub struct Drives(std::sync::Mutex<DriveTable>);
 struct DriveTable {
     folders: std::collections::BTreeMap<u8, std::path::PathBuf>,
     mounts: Vec<Mount>,
+    layers: Vec<std::sync::Arc<layer::Layer>>,
     given: Option<Given>,
     /// 见 [`Drives::spots`]；盘变了就没了，用的时候再问
     spots: Option<std::sync::Arc<[Spot]>>,
@@ -941,6 +943,8 @@ struct Start {
     guard: Guard,
     /// 盘符是环境给的：经符号链接也不许走到没有盘符的地方去
     fenced: bool,
+    /// 走进了哪一层，见 [`layer`]
+    layer: Option<std::sync::Arc<layer::Layer>>,
 }
 
 /// 挂在盘下面某一处的文件夹
@@ -1089,7 +1093,13 @@ impl Drives {
                 name: mount.parts.iter().map(|part| format!("\\{}", String::from_utf16_lossy(part))).collect(),
                 kept: mount.guard == Guard::Everything,
             });
-            (table.changes, drives.chain(mounts).collect::<Vec<_>>(), table.granted.clone())
+            let layers = table.layers.iter().map(|layer| Spot {
+                at: layer.ours.clone(),
+                letter: layer.drive,
+                name: layer.parts.iter().map(|part| format!("\\{}", String::from_utf16_lossy(part))).collect(),
+                kept: true,
+            });
+            (table.changes, drives.chain(mounts).chain(layers).collect::<Vec<_>>(), table.granted.clone())
         };
         let both = |spot: Spot| {
             let real = spot.at.canonicalize().ok().filter(|real| *real != spot.at);
@@ -1144,10 +1154,20 @@ impl Drives {
                 return std::sync::Arc::clone(above);
             }
             let mounts = table.mounts.iter().map(|mount| (mount.drive, mount.parts.clone(), mount.folder.clone()));
-            (table.changes, mounts.collect::<Vec<_>>())
+            let layers = table.layers.iter().map(|layer| (layer.drive, layer.parts.clone(), layer.own.clone()));
+            (table.changes, mounts.chain(layers).collect::<Vec<_>>())
         };
         let asked = std::time::Instant::now();
         let (mut held, mut over, mut whole) = (std::collections::HashSet::new(), Vec::new(), true);
+        // system32 里系统自己的夹子也改不了名，syswow64 里的改得了（twenty/sys32w.c 的 rename drivers）
+        let system: Vec<u16> = "system32".encode_utf16().collect();
+        let first =
+            |layer: &&std::sync::Arc<layer::Layer>| layer.parts.last().is_some_and(|name| same_part(name, &system));
+        let own: Vec<_> = self.table().layers.iter().filter(first).map(|layer| layer.own.clone()).collect();
+        for folder in base_nt::start::system_folders() {
+            let first = folder.split('\\').next().unwrap_or(&folder);
+            held.extend(own.iter().filter_map(|own| Some(Metadata::of(&own.join(first)).ok()?.file())));
+        }
         let mut seen = std::collections::HashSet::new();
         for (drive, parts, folder) in mounts {
             let real = folder.canonicalize().ok();
@@ -1191,10 +1211,18 @@ impl Drives {
             let rest = mount.get(depth..).unwrap_or_default();
             !rest.is_empty() && rest.len() <= parts.len() && rest.iter().zip(parts).all(|(a, b)| same_part(a, b))
         };
-        let any = |mount: &Mount| (0..mount.parts.len()).any(|depth| leads(&mount.parts, depth));
-        if !self.table().mounts.iter().any(any) {
+        if let Some((_, ours)) = from.hung.iter().find(|(name, _)| name.is_empty()) {
+            let table = self.table();
+            let layer = table.layers.iter().find(|layer| layer.ours == *ours)?;
+            let parts = layer.parts.iter().chain(parts).cloned().collect();
+            return Some(base_nt::dos::FilePath { drive: layer.drive, parts, must_be_folder: false });
+        }
+        let any = |mount: &[Vec<u16>]| (0..mount.len()).any(|depth| leads(mount, depth));
+        let table = self.table();
+        if !table.mounts.iter().map(|m| &m.parts).chain(table.layers.iter().map(|l| &l.parts)).any(|parts| any(parts)) {
             return None;
         }
+        drop(table);
         let id = Metadata(from.stat().ok()?).file();
         let above = self.above();
         let over = above.over.iter().find(|over| over.id == id && leads(&over.parts, over.depth))?;
@@ -1231,10 +1259,16 @@ impl Drives {
                 && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
         };
         if let Some(m) = table.mounts.iter().filter(under).max_by_key(|m| m.parts.len()) {
-            return Some(Start { folder: m.folder.clone(), skip: m.parts.len(), guard: m.guard, fenced });
+            return Some(Start { folder: m.folder.clone(), skip: m.parts.len(), guard: m.guard, fenced, layer: None });
         }
         let folder = table.folders.get(&path.drive)?.clone();
-        Some(Start { folder, skip: 0, guard: Guard::Nothing, fenced })
+        let into = |l: &&std::sync::Arc<layer::Layer>| {
+            l.drive == path.drive
+                && l.parts.len() < path.parts.len()
+                && l.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
+        };
+        let layer = table.layers.iter().find(into).cloned();
+        Some(Start { folder, skip: 0, guard: Guard::Nothing, fenced, layer })
     }
 
     /// Mac 上的 `real`（真正的位置，没有符号链接）在程序的盘上，挂着的文件夹里的也算；不在的答得和没有这条路一样。
@@ -1258,7 +1292,15 @@ impl Drives {
                 && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
         };
         let table = self.table();
-        table.mounts.iter().filter(under).filter_map(|m| Some((m.parts.last()?.clone(), m.folder.clone()))).collect()
+        let mounts =
+            table.mounts.iter().filter(under).filter_map(|m| Some((m.parts.last()?.clone(), m.folder.clone())));
+        let here = |l: &&std::sync::Arc<layer::Layer>| {
+            l.drive == path.drive
+                && l.parts.len() == path.parts.len()
+                && l.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
+        };
+        // 没有名字的：里面的都看得见
+        mounts.chain(table.layers.iter().filter(here).map(|l| (Vec::new(), l.ours.clone()))).collect()
     }
 }
 
@@ -1713,7 +1755,11 @@ pub fn locate_itself<'a>(drives: &Drives, path: impl Into<Asked<'a>>) -> Result<
 /// 改名、建硬链接的目标：同 [`locate_itself`]，盖掉的是链接，那头不动（真 Windows Server 2025）；正在删的也给，
 /// 是不是同一个文件、答什么由 [`rename`]、[`link`] 看
 pub fn locate_target<'a>(drives: &Drives, path: impl Into<Asked<'a>>) -> Result<Place, Status> {
-    locate_last(drives, path.into(), Last::Target)
+    match locate_last(drives, path.into(), Last::Target)? {
+        // 许盖的系统文件不挡新名字（[`layer`]）
+        Place::Found(found) => drives.make_room(&found, Last::Target).unwrap_or(Ok(Place::Found(found))),
+        missing => Ok(missing),
+    }
 }
 
 /// 最后一段要的是什么
@@ -1790,9 +1836,24 @@ fn deepest(drives: &Drives, path: &base_nt::dos::FilePath) -> Option<std::path::
 }
 
 fn locate_as_it_is(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -> Result<Place, Status> {
+    let start = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    if let Some(ours) = start.ours(&path.parts) {
+        let inside = path.parts.len() > ours.skip + 1;
+        match locate_from(drives, path, last, ours) {
+            Ok(Place::Missing { .. }) if !inside => start.missed(),
+            Ok(Place::Missing { .. }) | Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND)
+                if start.not_ours(&path.parts) => {}
+            answer => return answer,
+        }
+    }
+    locate_from(drives, path, last, start)
+}
+
+/// 从 `start` 往下找
+fn locate_from(drives: &Drives, path: &base_nt::dos::FilePath, last: Last, start: Start) -> Result<Place, Status> {
     let itself = last != Last::End;
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
-    let Start { folder: mut at, skip, guard, fenced } = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let Start { folder: mut at, skip, guard, fenced, .. } = start;
     let (link, placed) = match path.parts.get(skip).filter(|_| guard == Guard::Links) {
         Some(name) => link_in(&at, name),
         None => (false, false),
@@ -1987,7 +2048,7 @@ fn locate_at_once(
     whole.then_some(Err((parent, name)))
 }
 
-/// 列文件夹时，挂在里面的 Mac 文件夹 `folder` 那一项；没有了答 None
+/// 列文件夹时，挂在里面的 `folder`（Mac 上的文件夹、文件都行）那一项；没有了答 None
 fn hung_entry(name: &[u16], folder: &std::path::Path) -> Option<base_nt::listing::Entry> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
@@ -2000,7 +2061,11 @@ fn hung_entry(name: &[u16], folder: &std::path::Path) -> Option<base_nt::listing
     let record = crate::winmeta::lookup(crate::winmeta::Where::Path(folder), who).0;
     let (times, attributes) = crate::winmeta::answer(&crate::winmeta::Facts::of_stat(&stat), record.as_ref(), false);
     let id = u128::from(stat.st_ino);
-    Some(base_nt::listing::Entry { name: name.to_vec(), times, end_of_file: 0, allocation: 0, attributes, tag: 0, id })
+    let (end_of_file, allocation) = match stat.st_mode & libc::S_IFMT {
+        libc::S_IFDIR => (0, 0),
+        _ => (stat.st_size as u64, stat.st_blocks as u64 * 512),
+    };
+    Some(base_nt::listing::Entry { name: name.to_vec(), times, end_of_file, allocation, attributes, tag: 0, id })
 }
 
 /// ADR 0320：是不是链接、是不是自己摆的。man 2 readlink 成功就知道它是链接，
@@ -2117,7 +2182,13 @@ pub fn locate_to_open<'a>(
 ) -> Result<Place, Status> {
     use base_nt::file::Want;
     let asked = path.into();
-    let place = locate_last(drives, asked, if itself { Last::Itself } else { Last::End });
+    let last = if itself { Last::Itself } else { Last::End };
+    let place = match locate_last(drives, asked, last) {
+        Ok(Place::Found(found)) if found.read_only && how.access & CHANGES != 0 => {
+            drives.uncover(&found, last).unwrap_or(Ok(Place::Found(found)))
+        }
+        place => place,
+    };
     match (asked.from, &place) {
         (From::Open(below), Err(Status::IO_REPARSE_DATA_INVALID)) => match (how.want, below.root.is_folder()) {
             (Want::File, true) => Err(Status::FILE_IS_A_DIRECTORY),
@@ -2126,6 +2197,26 @@ pub fn locate_to_open<'a>(
         },
         _ => place,
     }
+}
+
+/// [`locate_to_open`]，`disposition` 说没有就建、有就换的：许盖的系统文件当没有（[`layer`]）
+pub fn locate_to_make(
+    drives: &Drives,
+    asked: Asked,
+    how: base_nt::file::Open,
+    itself: bool,
+    disposition: base_nt::file::Disposition,
+) -> Result<Place, Status> {
+    use base_nt::file::Disposition::{Create, OverwriteIf, Supersede};
+    let last = if itself { Last::Itself } else { Last::End };
+    if matches!(disposition, Create | OverwriteIf | Supersede) {
+        if let Ok(Place::Found(found)) = locate_last(drives, asked, last) {
+            if let Some(place) = drives.make_room(&found, last) {
+                return place;
+            }
+        }
+    }
+    locate_to_open(drives, asked, how, itself)
 }
 
 /// 照 `how` 找要打开的：`itself`（带了 FILE_OPEN_REPARSE_POINT）时最后一段是符号链接的找它自己，不然跟过去。
@@ -2173,7 +2264,20 @@ fn read_direct(drives: &Drives, asked: Asked) -> Option<(Found, Opened)> {
         return None;
     }
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
-    let Start { mut folder, skip, guard, .. } = drives.start(path)?;
+    let start = drives.start(path)?;
+    if let Some(ours) = start.ours(&path.parts) {
+        // 说得准运行时里没有的，才看程序的
+        let sure = ignores_case(&ours.folder);
+        let read = read_from(path, ours, before);
+        if read.is_some() || !sure || !start.not_ours(&path.parts) {
+            return read;
+        }
+    }
+    read_from(path, start, before)
+}
+
+fn read_from(path: &base_nt::dos::FilePath, start: Start, before: u64) -> Option<(Found, Opened)> {
+    let Start { mut folder, skip, guard, .. } = start;
     let parts = path.parts.get(skip..)?;
     if parts.is_empty() || guard == Guard::Links && parts.len() != 1 {
         return None;
@@ -4601,7 +4705,11 @@ impl Storage for MacFile {
         if text.contains('/') || text.contains('\0') || text == "." || text == ".." {
             return false;
         }
-        if self.hung.iter().any(|(hung, _)| same_part(hung, name)) {
+        let here = |(hung, folder): &Hung| match hung.is_empty() {
+            true => folder.join(&text).symlink_metadata().is_ok(),
+            false => same_part(hung, name),
+        };
+        if self.hung.iter().any(here) {
             return false;
         }
         let Ok(c) = std::ffi::CString::new(text) else { return false };
@@ -4759,7 +4867,9 @@ impl Storage for MacFile {
         }
         // 挂在下面的（ADR 0164）：盘上已经有同名的（Fonts 就是盘上那个）不列两遍
         for (name, folder) in &self.hung {
-            if keep.matches(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
+            if name.is_empty() {
+                layer::list(folder, &self.mac_path().unwrap_or_default(), keep, &mut entries);
+            } else if keep.matches(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
                 entries.extend(hung_entry(name, folder));
             }
         }

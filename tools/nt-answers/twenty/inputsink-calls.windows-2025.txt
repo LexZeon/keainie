@@ -1,0 +1,33 @@
+enable 1
+size e8 each 38
+sink 0 1
+set 0
+kind 0 Composition
+luid 0 1 same 1
+luid of an event c0000024, of none c0000008, to nowhere c0000005
+wait ffffffff
+copy same 1
+as is: 0 1
+size less: 0 1
+size more: 0 1
+size 0: 0 1
+no window: c000000d 1
+bad window: c000000d 1
+other thread: 0 1
+desktop: c000000d 1
+type 0: 0 1
+type 1: 0 1
+type 2: 0 1
+type 3: c000000d 1
+type 4: c000000d 1
+first only: 0 1
+second bad: c000000d 1
+third bad: c000000d 1
+fourth bad: c000000d 1
+none: 0 1
+null: c000000d, nowhere to put: c000000d
+set none 0, event 80070006, bad 80070006, again 0
+shut none c0000008, event 0, still there 1, bad c0000008
+shut 0 there 0 again c0000008, copy 0 shut 0 there 1
+in use 0
+commit 0

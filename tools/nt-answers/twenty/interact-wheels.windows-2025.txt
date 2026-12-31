@@ -1,0 +1,155 @@
+- wheel
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,148.01 delta 0.00,48.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,148.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,148.01 delta 0.00,48.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,148.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel back
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,-0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,52.01 delta 0.00,-48.00 1.000 0.00 0.000 sum 0.00,-48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,52.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,-48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel small
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.096 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,112.01 delta 0.00,12.00 1.000 0.00 0.000 sum 0.00,12.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,112.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,12.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.096 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,112.01 delta 0.00,12.00 1.000 0.00 0.000 sum 0.00,12.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,112.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,12.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel across
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed -0.384,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 52.01,100.01 delta -48.00,0.00 1.000 0.00 0.000 sum -48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 52.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum -48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed -0.384,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 52.01,100.01 delta -48.00,0.00 1.000 0.00 0.000 sum -48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 52.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum -48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel shift
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,148.01 delta 0.00,48.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,148.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel control
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.128 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 1.100 16.00 0.000 sum 0.00,0.00 1.100 16.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.100 16.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.128 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 1.100 16.00 0.000 sum 0.00,0.00 1.100 16.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.100 16.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel control shift
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0021 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.262 sum 0.00,0.00 1.000 0.00 0.262 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.262 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0021 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.262 sum 0.00,0.00 1.000 0.00 0.262 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.262 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel control, pan only
+0/0
+- wheel set
+set 1 0
+set 2 0
+set 3 0
+set 4 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.480 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,160.01 delta 0.00,60.00 1.000 0.00 0.000 sum 0.00,60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,160.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel set control
+set 1 0
+set 2 0
+set 3 0
+set 4 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.160 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 2.000 20.00 0.000 sum 0.00,0.00 2.000 20.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 2.000 20.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel set both
+set 1 0
+set 2 0
+set 3 0
+set 4 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0040 rails 1
+  manipulation flags 0 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.500 sum 0.00,0.00 1.000 0.00 0.500 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.500 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel set across
+set 1 0
+set 2 0
+set 3 0
+set 4 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed -0.240,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 70.01,100.01 delta -30.00,0.00 1.000 0.00 0.000 sum -30.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 70.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum -30.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel x only
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.384,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 148.01,100.01 delta 48.00,0.00 1.000 0.00 0.000 sum 48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 148.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 48.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel y only, across
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,-0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,52.01 delta 0.00,-48.00 1.000 0.00 0.000 sum 0.00,-48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,52.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,-48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel inertia
+  manipulation flags 9 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+0/1
+- wheel as WinUI
+set 1 0
+set 2 0
+set 5 0
+set 6 0
+  manipulation flags 9 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed -0.240,0.000 0.000 0.0000 rails 1
+  manipulation flags 8 type 4 at 92.93,100.01 delta -7.08,0.00 1.000 0.00 0.000 sum -7.08,0.00 1.000 0.00 0.000 speed -0.228,0.000 0.000 0.0000 rails 1
+  manipulation flags a type 4 at 92.93,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum -7.08,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 9 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed -0.228,0.000 0.000 0.0000 rails 1
+0/1
+- wheel as WinUI y
+set 1 0
+set 2 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,-0.480 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,40.01 delta 0.00,-60.00 1.000 0.00 0.000 sum 0.00,-60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,40.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,-60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,-0.480 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,40.01 delta 0.00,-60.00 1.000 0.00 0.000 sum 0.00,-60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,40.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,-60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- wheel nothing on
+0/0
+lines 3
+- seven lines
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,148.01 delta 0.00,48.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,148.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- a page
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.384 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,148.01 delta 0.00,48.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,148.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,48.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0
+- a page, set
+set 1 0
+set 2 0
+set 3 0
+set 4 0
+set 5 0
+set 6 0
+  manipulation flags 1 type 4 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.480 0.000 0.0000 rails 1
+  manipulation flags 0 type 4 at 100.01,160.01 delta 0.00,60.00 1.000 0.00 0.000 sum 0.00,60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 4 at 100.01,160.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,60.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+0/0

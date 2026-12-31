@@ -1,0 +1,46 @@
+enable 1 0, is on 1
+- onto the title
+  top SETCURSOR for top hit 2 by a0 from 0/0 extra 0 sent 0
+  top NCPOINTERUPDATE id 1 hi 2002 at 100,-10 from 2/2 extra 0 sent 0
+  top SETCURSOR for top hit 2 by 200 from 0/0 extra 0 sent 0
+  top NCMOUSEMOVE 2 at 100,-10 from 2/2 extra 0 sent 0
+- right down
+  top SETCURSOR for top hit 2 by a4 from 0/0 extra 0 sent 0
+  top NCPOINTERDOWN id 1 hi 2026 at 100,-10 from 2/2 extra 0 sent 0
+  top SETCURSOR for top hit 2 by 204 from 0/0 extra 0 sent 0
+  top NCRBUTTONDOWN 2 at 100,-10 from 2/2 extra 0 sent 0
+- right up
+  top SETCURSOR for top hit 2 by a5 from 0/0 extra 0 sent 0
+  top NCPOINTERUP id 1 hi 2 at 100,-10 from 2/2 extra 0 sent 0
+  top SETCURSOR for top hit 2 by 205 from 0/0 extra 0 sent 0
+  top NCRBUTTONUP 2 at 100,-10 from 2/2 extra 0 sent 0
+- onto the edge
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by a0 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCPOINTERUPDATE id 1 hi 2002 at 389,100 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by 200 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCMOUSEMOVE b at 389,100 from 2/2 extra 0 sent 0
+- edge down
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by a1 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCPOINTERDOWN id 1 hi 2016 at 389,100 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by 201 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCLBUTTONDOWN b at 389,100 from 2/2 extra 0 sent 0
+- edge up
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by a2 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCPOINTERUP id 1 hi 2 at 389,100 from 2/2 extra 0 sent 0
+  top NCHITTEST 0 at 389,100 from 0/0 extra 0 sent 0
+  top SETCURSOR for top hit 11 by 202 from 0/0 extra 0 sent 0
+  top SETCURSOR answered 1
+  top NCLBUTTONUP b at 389,100 from 2/2 extra 0 sent 0
+- leave
+  top NCMOUSELEAVE 0 at 0,0 from 0/0 extra 0 sent 0
+  top POINTERLEAVE id 1 hi 2 at -108,-131 from 0/0 extra 0 sent 0

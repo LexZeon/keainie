@@ -173,7 +173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn message_source(&self, a: &Arguments) -> Status {
         let (device, origin) = {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&Self::thread_id()).map(base_nt::queue::Queue::source).unwrap_or_default()
+            queues.get(&Self::thread_id()).map(|q| q.source(crate::callback::open())).unwrap_or_default()
         };
         let mut out = [0u8; 8];
         out[..4].copy_from_slice(&device.to_le_bytes());

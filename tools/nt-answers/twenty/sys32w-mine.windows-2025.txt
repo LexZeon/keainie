@@ -1,0 +1,17 @@
+copy over: 1 0
+copied: loaded 1, from there 1, mine 1, listed as mine 1
+copy if new: 0 80
+put the old one away: 1 0
+the old one: loaded 1, from there 1, mine 1, listed as mine 1
+back: 1 0
+back again: loaded 1, from there 1, mine 1, listed as mine 1
+copy aside: 1 0
+move over: 1 0
+moved: loaded 1, from there 1, mine 1, listed as mine 1
+open to write: 1
+read: 1 0
+  2 MZ
+write: 1 0
+read again: 1 0
+  2 ZM
+done

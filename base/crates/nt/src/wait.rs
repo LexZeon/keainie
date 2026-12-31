@@ -287,6 +287,7 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         | Object::User(_)
         // 键控事件能不能等没问过，先和这些一样
         | Object::Keyed(_)
+        | Object::InputSink(_)
         | Object::Dxgk(_) => Err(Status::ACCESS_DENIED),
     }
 }

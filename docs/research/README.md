@@ -825,7 +825,7 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 短链：把游戏到硬件之间闲着的性能放出来 | 草案第二版：每层三句（闲在哪、谁挡住了、怎么放出来）用已有数字填了；性能地图、收益上限的假设和停止条件写好了，底座另有 frame-cost.md 的分项实测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md)、[ADR 0142](../adr/0142-short-chain-releases-idle-performance.md) |
 | 十四款没碰过的软件在底座上怎么样 | 九款能用；五款不行，落在三个根上：合成器的虚拟表面（Avalonia）、WebView2 的三道坎（Tauri、Wails、Blazor）、没见过的地区名 | [fourteen-apps.md](fourteen-apps.md) |
 | 又二十款没碰过的软件在底座上怎么样 | 十四款开得了，六款不行；十一条根都有重现和真答案。最值得先修：64 位程序直接读 `gs:[68]` 的错误号没铺（Unity 的 Mono 问文件在不在一律答在）、着色器编译器两处、Direct3D 11 共享贴图 | [twenty-apps.md](twenty-apps.md) |
-| WinUI 3 的程序（微软给新桌面软件的界面库）开得了吗 | 主页的画面、字、图标、卡片都对了（工位里垫着输入的替身开的），还差输入那一半：点得动、标题栏。一路上照真 Windows 写真了一整类以前是空壳的：进程间端口、WinRT 错误信息、语言文件、替补字体、着色器拼接器、「显卡画完了叫我」 | [winui3.md](winui3.md) |
+| WinUI 3 的程序（微软给新桌面软件的界面库）开得了吗 | 画面、字、图标都对，点得动、滚得动、翻得了页（工位里垫着两样替身开的），还差那两样写成真的、标题栏。一路上照真 Windows 写真了一整类以前是空壳的：进程间端口、WinRT 错误信息、语言文件、替补字体、着色器拼接器、「显卡画完了叫我」 | [winui3.md](winui3.md) |
 | 着色器编译器，平常的 HLSL 写法能编几成 | 65 种以前 34 种编不过，现在 10 种（其中 4 种真 Windows 也不许）；四十来个着色器真跑，112 行对 110 行。会编成「库」了 | [hlsl.md](hlsl.md) |
 | WinRT 的文件类（`StorageFile` 一整类） | 写真了，和真 Windows Server 2025 对过十一段；差缩略图、内容属性、查询对象 | [storage.md](storage.md) |
 | .NET Framework 程序为什么开得慢、怎么快 | 把 Mono 的十八个系统库事先编成机器码：窗体 2.1 秒变 1.4，空 WPF 窗口 7.6～10.3 变 4.2～4.7，答案一字不差；编译器要改两处，头一版改法让静态数据读成 0 | [mono-aot.md](mono-aot.md) |

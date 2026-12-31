@@ -497,6 +497,24 @@ pub fn default_folders() -> Vec<String> {
     ]
 }
 
+/// `system32`、`syswow64` 里程序当它一定在的文件夹：驱动、配置、打印、控件的安装程序往里放东西，不先建
+pub fn system_folders() -> Vec<String> {
+    [
+        r"drivers\etc",
+        "config",
+        r"spool\drivers\color",
+        r"spool\printers",
+        "wbem",
+        "Tasks",
+        "Com",
+        "LogFiles",
+        "catroot",
+        "en-US",
+    ]
+    .map(String::from)
+    .into()
+}
+
 /// 头一次用时建好、以后程序自己管的文件夹，从盘的根算起（twenty/knownfolders.c，Server 2022、2025 都有）：
 /// `C:\Windows` 下面程序会直接往里写或者列的，安装程序放快捷方式的「快速启动」，公用的「下载」。
 /// 只列空着也说得通的；system32 里的归挂上去的那个文件夹管，`Microsoft.NET`、`assembly`、`Fonts`、`winsxs` 各有各的来处

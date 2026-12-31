@@ -1,0 +1,53 @@
+- drag
+  drag flags 1 type 4 at 104.01,100.01
+  drag flags 0 type 4 at 105.00,100.01
+  drag flags 0 type 4 at 106.02,100.01
+  drag flags 0 type 4 at 107.00,100.01
+  drag flags 0 type 4 at 108.02,100.01
+  drag flags 0 type 4 at 109.00,100.01
+  drag flags 0 type 4 at 109.99,100.01
+  drag flags 0 type 4 at 111.01,100.01
+  drag flags 0 type 4 at 111.99,100.01
+  drag flags 2 type 4 at 111.99,100.01
+0/0
+- drag down
+  drag flags 1 type 4 at 100.01,106.02
+  drag flags 0 type 4 at 100.01,120.00
+0/1
+  drag flags 2 type 4 at 100.01,120.98
+- drag right button
+  drag flags 1 type 4 at 106.02,100.01
+  drag flags 0 type 4 at 109.00,100.01
+  drag flags 0 type 4 at 111.99,100.01
+  drag flags 2 type 4 at 111.99,100.01
+- drag stopped
+  drag flags 1 type 4 at 120.00,100.01
+  drag flags 0 type 4 at 130.02,100.01
+  drag flags 2 type 4 at 130.02,100.01
+stop 0 0/1
+  tap flags 3 type 4 at 140.00,100.01 count 1
+- drag reset
+  drag flags 1 type 4 at 120.00,100.01
+reset 0 0/1
+- drag and manipulation
+  drag flags 1 type 4 at 105.00,100.01
+  drag flags 0 type 4 at 109.99,100.01
+  drag flags 0 type 4 at 115.01,100.01
+  drag flags 0 type 4 at 120.00,100.01
+  drag flags 0 type 4 at 124.99,100.01
+  drag flags 2 type 4 at 124.99,100.01
+- drag
+0/0
+- drag down
+0/1
+- drag right button
+- drag stopped
+stop 0 0/1
+  tap flags 3 type 2 at 140.00,100.01 count 1
+- drag reset
+reset 0 0/1
+- drag and manipulation
+  manipulation flags 1 type 2 at 100.01,100.01 delta 4.80,0.00 1.000 0.00 0.000 sum 4.80,0.00 1.000 0.00 0.000 speed 0.501,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 115.01,100.01 delta 7.67,0.00 1.000 0.00 0.000 sum 12.47,0.00 1.000 0.00 0.000 speed 0.607,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 122.68,100.01 delta 4.99,0.00 1.000 0.00 0.000 sum 17.46,0.00 1.000 0.00 0.000 speed 0.571,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 127.67,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 17.46,0.00 1.000 0.00 0.000 speed 0.499,0.000 0.000 0.0000 rails 1

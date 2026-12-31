@@ -1,0 +1,90 @@
+  options 0, around, then a layer: 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+  options 0, another one inside: 00000000
+    there: [ff0000ff 12..40 6..20 n392]
+  options 0, only inside, after the drawing: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 0, only inside, before the drawing: 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+  options 0, taken off inside: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 0, drawn after, set inside: 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+  options 0, drawn after, set before and inside: 00000000
+    there: [ff0000ff 12..40 6..20 n392]
+  options 0, drawn after, taken off inside: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 0, two layers: 00000000
+    there: [ff0000ff 30..60 12..30 n540]
+  options 0, bounds and a mask: 00000000
+    there: [ff0000ff 12..40 6..16 n280]
+  options 0, with a clip outside: 00000000
+    there: [ff0000ff 12..20 6..10 n32]
+  options 0, with a clip inside: 00000000
+    there: [ff0000ff 12..40 6..20 n392]
+  options 0, moved inside: 00000000
+    there: [ff0000ff 12..40 6..20 n392]
+  options 0, cleared inside: 00000000
+    there: [ff0000ff 12..40 6..20 n392]
+  options 0, cleared inside, set after: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 0, a clear with one around: 00000000
+    there: [ff00ff00 4..20 2..10 n128]
+  options 0, set, popped, set again: 00000000
+    there: [ff0000ff 4..20 2..10 n128] [80000080 30..60 12..30 n540]
+  options 1, around, then a layer: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  options 1, another one inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 1, only inside, after the drawing: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 1, only inside, before the drawing: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  options 1, taken off inside: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 1, drawn after, set inside: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  options 1, drawn after, set before and inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 1, drawn after, taken off inside: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 1, two layers: 00000000
+    there: [ffff0000 0..64 0..32 n1508] [ff0000ff 30..60 12..30 n540]
+  options 1, bounds and a mask: 00000000
+    there: [ffff0000 0..64 0..32 n1768] [ff0000ff 12..40 6..16 n280]
+  options 1, with a clip outside: 00000000
+    there: [ffff0000 0..64 0..32 n2016] [ff0000ff 12..20 6..10 n32]
+  options 1, with a clip inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 1, moved inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 1, cleared inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 1, cleared inside, set after: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 1, a clear with one around: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff00ff00 4..20 2..10 n128]
+  options 1, set, popped, set again: 00000000
+    there: [ffff0000 0..64 0..32 n1380] [ff0000ff 4..20 2..10 n128] [ff7f0080 30..60 12..30 n540]
+  options 2, around, then a layer: 00000000
+    there: [ff000000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  options 2, only inside, after the drawing: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 2, drawn after, set before and inside: 00000000
+    there: [ff000000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+  options 3, around, then a layer: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  options 3, only inside, after the drawing: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+  options 3, drawn after, set before and inside: 00000000
+    there: [ffff0000 0..64 0..32 n1656] [ff0000ff 12..40 6..20 n392]
+kept, a clear first 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff00ff00 4..20 2..10 n128]
+kept, a clear second 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff00ff00 4..20 2..10 n128]
+left open 88990016
+    there: [ff0000ff 4..20 2..10 n128]
+next 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+a clear 00000000
+    there: nothing

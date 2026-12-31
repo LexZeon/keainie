@@ -1,0 +1,259 @@
+enable 1
+size e8 each 38
+sink 0 1
+set 0
+commit 0
+- onto the visual
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 80,70 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 80,70 from 2/2 sent 0
+- along it
+  bridge NCHITTEST 0 at 90,75 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 90,75 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 90,75 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 90,75 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 90,75 from 2/2 sent 0
+- down
+  bridge NCHITTEST 0 at 90,75 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 90,75 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2016 at 90,75 from 2/2 sent 0
+      type 4 flags 12016 target bridge at 90,75 keys 1 change 1 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 90,75 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 90,75 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge LBUTTONDOWN 1 at 90,75 from 2/2 sent 0
+- drag
+  bridge NCHITTEST 0 at 95,80 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 16 at 95,80 from 2/2 sent 0
+      type 4 flags 20016 target bridge at 95,80 keys 1 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 95,80 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 95,80 from 2/2 sent 0
+- up
+  bridge NCHITTEST 0 at 95,80 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 95,80 from 2/2 sent 0
+      type 4 flags 40002 target bridge at 95,80 keys 0 change 2 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 95,80 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge LBUTTONUP 0 at 95,80 from 2/2 sent 0
+- beside it
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,200 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 300,200 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,200 from 2/2 sent 0
+- down beside
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 300,200 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2016 at 300,200 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 300,200 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge LBUTTONDOWN 1 at 300,200 from 2/2 sent 0
+- drag onto it
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 16 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 100,70 from 2/2 sent 0
+- up on it
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge LBUTTONUP 0 at 100,70 from 2/2 sent 0
+- wheel
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge POINTERWHEEL id 1 hi 78 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge MOUSEWHEEL 780000 at 100,70 from 2/2 sent 0
+  top MOUSEWHEEL 780000 at 100,70 from 0/0 sent 0
+- right down
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  top PARENTNOTIFY 204 at 100,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 204 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 204 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 204 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 204 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2026 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  top PARENTNOTIFY 204 at 100,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 204 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 204 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 204 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 204 from 0/0 sent 0
+  bridge RBUTTONDOWN 2 at 100,70 from 2/2 sent 0
+- right up
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 205 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 205 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 205 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 205 from 0/0 sent 0
+  bridge RBUTTONUP 0 at 100,70 from 2/2 sent 0
+  bridge CONTEXTMENU bridge at 208,201 from 0/0 sent 0
+- down again
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 100,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2016 at 100,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 100,70 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 100,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge LBUTTONDOWN 1 at 100,70 from 2/2 sent 0
+- drag beside
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 16 at 300,200 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,200 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 300,200 from 2/2 sent 0
+- drag outside
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 16 at 600,250 from 2/2 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 600,250 from 2/2 sent 0
+- up outside
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 600,250 from 2/2 sent 0
+- back on
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 80,70 from 2/2 sent 0
+- away
+  bridge POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 sent 0
+- another in front
+  top NCACTIVATE 0 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top ACTIVATE 0 from 0/0 sent 0
+  other NCACTIVATE 1 from 0/0 sent 0
+  other NCACTIVATE answered 1
+  other ACTIVATE 1 from 0/0 sent 0
+  top KILLFOCUS other from 0/0 sent 0
+  other SETFOCUS top from 0/0 sent 0
+- move on it
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 80,70 from 2/2 sent 0
+- click it
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 80,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  other NCACTIVATE 0 from 0/0 sent 0
+  other NCACTIVATE answered 1
+  other ACTIVATE 0 from 0/0 sent 0
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top ACTIVATE 2 from 0/0 sent 0
+  other KILLFOCUS top from 0/0 sent 0
+  top SETFOCUS other from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge POINTERDOWN id 1 hi 2016 at 80,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  top PARENTNOTIFY 201 at 80,70 from 0/0 sent 0
+  bridge MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE for top hit 1 by 201 from 0/0 sent 0
+  top MOUSEACTIVATE answered 1
+  bridge MOUSEACTIVATE answered 1
+  bridge SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 201 from 0/0 sent 0
+  bridge LBUTTONDOWN 1 at 80,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 1 at 80,70 from 0/4 sent 0
+- let go
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge POINTERUP id 1 hi 2 at 80,70 from 2/2 sent 0
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 202 from 0/0 sent 0
+  bridge LBUTTONUP 0 at 80,70 from 2/2 sent 0
+in front top focus top active top
+- key
+  top KEYDOWN 41 from 1/2 sent 0
+  top KEYUP 41 from 1/2 sent 0

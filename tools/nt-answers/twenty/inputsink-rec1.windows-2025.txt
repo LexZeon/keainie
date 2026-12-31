@@ -1,0 +1,101 @@
+enable 1
+size e8 each 38
+sink 0 1
+set 0
+commit 0
+- at 40,40
+  bridge NCHITTEST 0 at 40,40 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 40,40 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 40,40 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 40,40 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 40,40 from 2/2 sent 0
+- at 60,50
+  bridge NCHITTEST 0 at 60,50 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 60,50 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 60,50 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 60,50 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 60,50 from 2/2 sent 0
+- at 80,70
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 80,70 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 80,70 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 80,70 from 2/2 sent 0
+- at 120,75
+  bridge NCHITTEST 0 at 120,75 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 120,75 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 120,75 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 120,75 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 120,75 from 2/2 sent 0
+- at 150,120
+  bridge NCHITTEST 0 at 150,120 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 150,120 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 150,120 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 150,120 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 150,120 from 2/2 sent 0
+- at 200,120
+  bridge NCHITTEST 0 at 200,120 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 200,120 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 200,120 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 200,120 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 200,120 from 2/2 sent 0
+- at 255,145
+  bridge NCHITTEST 0 at 255,145 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 255,145 from 2/2 sent 0
+  bridge NCHITTEST 0 at 255,145 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 255,145 from 2/2 sent 0
+- at 300,150
+  bridge NCHITTEST 0 at 300,150 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,150 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,150 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,150 from 2/2 sent 0
+- at 300,190
+  bridge NCHITTEST 0 at 300,190 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,190 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,190 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,190 from 2/2 sent 0
+- at 380,240
+  bridge NCHITTEST 0 at 380,240 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 380,240 from 2/2 sent 0
+  bridge NCHITTEST 0 at 380,240 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 380,240 from 2/2 sent 0

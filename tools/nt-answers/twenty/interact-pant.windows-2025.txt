@@ -1,0 +1,52 @@
+- pan
+  manipulation flags 1 type 2 at 100.01,100.01 delta 0.85,0.43 1.000 0.00 0.000 sum 0.85,0.43 1.000 0.00 0.000 speed 0.100,0.054 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 109.99,105.00 delta 1.74,0.00 1.000 0.00 0.000 sum 2.59,0.43 1.000 0.00 0.000 speed 0.113,0.045 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 111.72,105.00 delta 1.73,0.01 1.000 0.00 0.000 sum 4.31,0.44 1.000 0.00 0.000 speed 0.111,0.066 0.000 0.0000 rails 1
+0/1
+  manipulation flags 2 type 2 at 112.71,106.62 delta 0.00,0.00 1.000 0.00 0.000 sum 4.31,0.44 1.000 0.00 0.000 speed 0.100,0.051 0.000 0.0000 rails 1
+0/0
+- pan exact
+  tap flags 3 type 2 at 100.01,100.01 count 1
+- pan x only
+  manipulation flags 1 type 2 at 100.01,100.01 delta 9.79,0.00 1.000 0.00 0.000 sum 9.79,0.00 1.000 0.00 0.000 speed 1.999,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 120.00,120.00 delta 19.99,0.00 1.000 0.00 0.000 sum 29.78,0.00 1.000 0.00 0.000 speed 1.999,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 140.00,133.95 delta 0.00,0.00 1.000 0.00 0.000 sum 29.78,0.00 1.000 0.00 0.000 speed 1.999,0.000 0.000 0.0000 rails 1
+- pan y only, across
+  manipulation flags 1 type 2 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 120.00,100.01 delta 0.00,0.98 1.000 0.00 0.000 sum 0.00,0.98 1.000 0.00 0.000 speed 0.000,0.066 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 140.00,100.99 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.98 1.000 0.00 0.000 speed 0.000,0.098 0.000 0.0000 rails 1
+- rails
+  manipulation flags 1 type 2 at 100.01,100.01 delta 9.79,0.00 1.000 0.00 0.000 sum 9.79,0.00 1.000 0.00 0.000 speed 1.000,0.000 0.000 0.0000 rails 2
+  manipulation flags 0 type 2 at 120.00,100.01 delta 13.95,0.00 1.000 0.00 0.000 sum 23.74,0.00 1.000 0.00 0.000 speed 1.197,0.000 0.000 0.0000 rails 2
+  manipulation flags 0 type 2 at 133.95,100.01 delta 10.02,0.00 1.000 0.00 0.000 sum 33.75,0.00 1.000 0.00 0.000 speed 1.119,0.000 0.000 0.0000 rails 2
+  manipulation flags 0 type 2 at 143.96,100.01 delta 10.05,0.00 1.000 0.00 0.000 sum 43.81,0.00 1.000 0.00 0.000 speed 1.081,0.000 0.000 0.0000 rails 2
+  manipulation flags 0 type 2 at 154.02,100.01 delta 10.05,0.00 1.000 0.00 0.000 sum 53.86,0.00 1.000 0.00 0.000 speed 1.060,0.000 0.000 0.0000 rails 2
+  manipulation flags 0 type 2 at 164.07,100.01 delta 47.06,0.00 1.000 0.00 0.000 sum 100.91,0.00 1.000 0.00 0.000 speed 1.383,0.000 0.000 0.0000 rails 2
+  manipulation flags 2 type 2 at 211.13,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 100.91,0.00 1.000 0.00 0.000 speed 1.334,0.000 0.000 0.0000 rails 2
+- no manipulation bit
+- only the bit
+  manipulation flags 1 type 2 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 150.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 0.00,0.00 1.000 0.00 0.000 speed 0.000,0.000 0.000 0.0000 rails 1
+- speed
+  manipulation flags 1 type 2 at 100.01,100.01 delta 5.78,0.00 1.000 0.00 0.000 sum 5.78,0.00 1.000 0.00 0.000 speed 0.500,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 116.00,100.01 delta 12.06,0.00 1.000 0.00 0.000 sum 17.84,0.00 1.000 0.00 0.000 speed 0.735,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 128.05,100.01 delta 11.49,0.00 1.000 0.00 0.000 sum 29.33,0.00 1.000 0.00 0.000 speed 0.853,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 139.54,100.01 delta 13.61,0.00 1.000 0.00 0.000 sum 42.94,0.00 1.000 0.00 0.000 speed 0.980,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 153.15,100.01 delta 15.95,0.00 1.000 0.00 0.000 sum 58.89,0.00 1.000 0.00 0.000 speed 1.117,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 169.10,100.01 delta 17.92,0.00 1.000 0.00 0.000 sum 76.80,0.00 1.000 0.00 0.000 speed 1.252,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 187.01,100.01 delta 19.92,0.00 1.000 0.00 0.000 sum 96.72,0.00 1.000 0.00 0.000 speed 1.386,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 206.93,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 96.72,0.00 1.000 0.00 0.000 speed 1.400,0.000 0.000 0.0000 rails 1
+- speed, waits
+  manipulation flags 1 type 2 at 100.01,100.01 delta 39.80,0.00 1.000 0.00 0.000 sum 39.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 0 type 2 at 150.01,100.01 delta 50.00,0.00 1.000 0.00 0.000 sum 89.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 200.02,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 89.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+- stopped
+  manipulation flags 1 type 2 at 100.01,100.01 delta 39.80,0.00 1.000 0.00 0.000 sum 39.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 39.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+stop 0 0/1
+- canceled
+  manipulation flags 1 type 2 at 100.01,100.01 delta 39.80,0.00 1.000 0.00 0.000 sum 39.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 100.01,100.01 delta 0.00,0.00 1.000 0.00 0.000 sum 39.80,0.00 1.000 0.00 0.000 speed 5.000,0.000 0.000 0.0000 rails 1
+- himetric
+  manipulation flags 1 type 2 at 2646.00,2646.00 delta 1053.00,0.00 1.000 0.00 0.000 sum 1053.00,0.00 1.000 0.00 0.000 speed 132.300,0.000 0.000 0.0000 rails 1
+  manipulation flags 2 type 2 at 3969.00,2646.00 delta 0.00,0.00 1.000 0.00 0.000 sum 1053.00,0.00 1.000 0.00 0.000 speed 132.300,0.000 0.000 0.0000 rails 1

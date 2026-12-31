@@ -1,0 +1,84 @@
+enable 1
+size e8 each 38
+sink 0 1
+set 0
+commit 0
+- at 40,40
+  bridge NCHITTEST 0 at 40,40 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 40,40 from 2/2 sent 0
+      type 4 flags 22002 target bridge at 40,40 keys 0 change 0 data 0 history 1 device 1
+  bridge NCHITTEST 0 at 40,40 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 40,40 from 2/2 sent 0
+- at 60,50
+  bridge POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 sent 0
+      type 4 flags 22002 target bridge at 40,40 keys 0 change 0 data 0 history 1 device 1
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 60,50 from 2/2 sent 0
+      type 4 flags 422002 target sink at 60,50 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 168,181 from 2/2 sent 0
+- at 80,70
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 80,70 from 2/2 sent 0
+      type 4 flags 422002 target sink at 80,70 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 188,201 from 2/2 sent 0
+- at 120,75
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 120,75 from 2/2 sent 0
+      type 4 flags 422002 target sink at 120,75 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 228,206 from 2/2 sent 0
+- at 150,120
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 150,120 from 2/2 sent 0
+      type 4 flags 422002 target sink at 150,120 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 258,251 from 2/2 sent 0
+- at 200,120
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 200,120 from 2/2 sent 0
+  got 200 for sink
+  sink MOUSEMOVE 0 at 308,251 from 2/2 sent 0
+- at 255,145
+  bridge NCHITTEST 0 at 255,145 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 255,145 from 2/2 sent 0
+  bridge NCHITTEST 0 at 255,145 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 255,145 from 2/2 sent 0
+  got 24a for sink
+  sink POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 sent 0
+- at 300,150
+  bridge NCHITTEST 0 at 300,150 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,150 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,150 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,150 from 2/2 sent 0
+- at 300,190
+  bridge NCHITTEST 0 at 300,190 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 300,190 from 2/2 sent 0
+  bridge NCHITTEST 0 at 300,190 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 300,190 from 2/2 sent 0
+- at 380,240
+  bridge NCHITTEST 0 at 380,240 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge POINTERUPDATE id 1 hi 2002 at 380,240 from 2/2 sent 0
+  bridge NCHITTEST 0 at 380,240 from 0/0 sent 0
+  bridge SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  top SETCURSOR for bridge hit 1 by 200 from 0/0 sent 0
+  bridge MOUSEMOVE 0 at 380,240 from 2/2 sent 0

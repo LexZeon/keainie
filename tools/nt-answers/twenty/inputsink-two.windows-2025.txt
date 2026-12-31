@@ -1,0 +1,52 @@
+enable 1
+size e8 each 38
+sink 0 1
+size e8 each 38
+set 0
+set 2 0
+commit 0
+- first
+  got 245 for sink
+  sink POINTERUPDATE id 1 hi 2002 at 70,60 from 2/2 sent 0
+      type 4 flags 422002 target sink at 70,60 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink
+  sink MOUSEMOVE 0 at 178,191 from 2/2 sent 0
+- both
+  got 24a for sink
+  sink POINTERLEAVE id 1 hi 2002 at -108,-131 from 0/0 sent 0
+      type 4 flags 422002 target sink at 70,60 keys 0 change 0 data 0 history 1 device 1
+  got 245 for sink2
+  sink2 POINTERUPDATE id 1 hi 2002 at 150,110 from 2/2 sent 0
+      type 4 flags 422002 target sink2 at 150,110 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink2
+  sink2 MOUSEMOVE 0 at 258,241 from 2/2 sent 0
+- second
+  got 245 for sink2
+  sink2 POINTERUPDATE id 1 hi 2002 at 280,150 from 2/2 sent 0
+      type 4 flags 422002 target sink2 at 280,150 keys 0 change 0 data 0 history 1 device 1
+  got 200 for sink2
+  sink2 MOUSEMOVE 0 at 388,281 from 2/2 sent 0
+- down
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  top NCACTIVATE 1 from 0/0 sent 0
+  top NCACTIVATE answered 1
+  got 246 for sink2
+  sink2 POINTERDOWN id 1 hi 2016 at 280,150 from 2/2 sent 0
+      type 4 flags 412016 target sink2 at 280,150 keys 1 change 1 data 0 history 1 device 1
+  got 201 for sink2
+  sink2 LBUTTONDOWN 1 at 388,281 from 2/2 sent 0
+- to the first
+  got 245 for sink2
+  sink2 POINTERUPDATE id 1 hi 16 at 70,60 from 2/2 sent 0
+      type 4 flags 420016 target sink2 at 70,60 keys 1 change 0 data 0 history 1 device 1
+  got 200 for sink2
+  sink2 MOUSEMOVE 1 at 178,191 from 2/2 sent 0
+- up
+  got 247 for sink2
+  sink2 POINTERUP id 1 hi 2 at 70,60 from 2/2 sent 0
+  got 202 for sink2
+  sink2 LBUTTONUP 0 at 178,191 from 2/2 sent 0
+- away
+  got 24a for sink2
+  sink2 POINTERLEAVE id 1 hi 2 at -108,-131 from 0/0 sent 0

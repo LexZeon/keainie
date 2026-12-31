@@ -92,6 +92,8 @@ pub enum Event {
     Appearance(u32),
     /// 光标去了另一条线程或离开了本程序，原窗口线程撤掉按钮高亮。
     LeaveCaption(u32),
+    /// 鼠标当指针给的，光标去了另一条线程或离开了本程序：告诉原来那个窗口（[`crate::pointer`]）
+    LeavePointer(u32),
     /// ADR 0339、0353：Mac 的内容区（半点），没有矩形的是屏幕配置变了。
     Screen(u32, Option<crate::metrics::Rect>),
     Choose(u32),
@@ -169,6 +171,7 @@ impl Event {
             Event::Choose(_)
                 | Event::Appearance(_)
                 | Event::LeaveCaption(_)
+                | Event::LeavePointer(_)
                 | Event::Screen(..)
                 | Event::Edit(_)
                 | Event::Ime(_)
@@ -536,6 +539,9 @@ enum Posted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyId(u64);
 
+/// 输入队列里的一条：消息、分左右的那个键、谁送的、编号
+type Input = (Message, u8, Origin, KeyId);
+
 /// 微软「GetQueueStatus」、Window/input_order：高字只看还在队里的，和新到的记号分开。
 /// 按 input::kind 计数，查状态和等消息时不用在队列表锁里逐条数。
 #[derive(Default, Debug)]
@@ -719,7 +725,7 @@ pub struct Queue {
     close_taken: u64,
     /// 按键、鼠标（[`Queue::post_input`]），带着分左右的那个键（真 Windows：SendInput 只给 VK_RSHIFT 时消息里扫描码是 0，
     /// 取走以后 GetKeyState 照样分得清左右，`Window/input_rshift_state`）
-    input: VecDeque<(Message, u8, Origin, KeyId)>,
+    input: VecDeque<Input>,
     input_counts: InputCounts,
     next_input: u64,
     peeked_key: Option<KeyId>,
@@ -729,8 +735,20 @@ pub struct Queue {
     pub composition: crate::imc::Composition,
     pub ime_window: u32,
     pub hide_composition: bool,
+    /// 鼠标当指针给（[`crate::pointer`]）：这条线程自己开的、这一刻算上整个进程的
+    pub points_here: bool,
+    points: bool,
+    pub pointer: crate::pointer::Pointer,
+    /// 最近从输入队列取走的一条，排队时的样子
+    read: Option<Input>,
+    /// 当指针给出去了、程序还没表态的那条鼠标消息，和给的是哪一号
+    offered: Option<(Input, u32)>,
+    /// 程序交给了 DefWindowProc、排回来当鼠标消息再给一次的
+    again: Option<KeyId>,
     /// 最后取到的那条是哪来的（GetCurrentInputMessageSource，[`Queue::source`]）
     source: (u32, u32),
+    /// 取它的时候套着几层回调：发来的消息在更里面，不算它的（mouseptr.c 的 from）
+    source_depth: u32,
     keyboard: Board,
     /// 最近取走的一条是真从键盘来的：哪种消息、哪个键（DefWindowProc 靠它认菜单键、F1，[`crate::defproc`]）
     typed: Option<(u32, u8)>,
@@ -986,7 +1004,11 @@ impl Queue {
         use crate::input::{WM_MOUSEMOVE, WM_MOUSEWHEEL};
         let kind = crate::input::kind(message.message);
         self.changed |= kind;
-        if let Some((last, _, from, _)) = self.input.back_mut() {
+        if self.points && kind == QS_MOUSEBUTTON {
+            self.changed |= crate::pointer::QS_POINTER;
+        }
+        let again = self.again;
+        if let Some((last, _, from, _)) = self.input.back_mut().filter(|(.., id)| again != Some(*id)) {
             let same = last.hwnd == message.hwnd && last.message == message.message;
             if same && message.message == WM_MOUSEMOVE && last.wparam == message.wparam {
                 (*last, *from) = (message, origin);
@@ -1557,6 +1579,7 @@ impl Queue {
     pub fn idle(&mut self, at: u64, look: Look) -> bool {
         let nothing = self.posted.is_empty()
             && self.input.is_empty()
+            && self.offered.is_none()
             && self.quit.is_none()
             && self.paint.is_empty()
             && self.timers.is_empty()
@@ -1578,8 +1601,17 @@ impl Queue {
 
     /// 最后取到的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）。只看不取的也算；投递的、WM_TIMER 是 (0, 0)；
     /// WM_PAINT、WM_QUIT 不改，还是上一条的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）
-    pub fn source(&self) -> (u32, u32) {
-        self.source
+    /// `depth` 是此刻套着几层回调；和取的时候不一样的，正在做的是别人发来的消息，答 (0, 0)
+    pub fn source(&self, depth: u32) -> (u32, u32) {
+        if depth == self.source_depth {
+            self.source
+        } else {
+            (0, 0)
+        }
+    }
+
+    pub fn read_at(&mut self, depth: u32) {
+        self.source_depth = depth;
     }
 
     /// 还没取走的 WM_INPUT 的句柄，先来的在前（GetRawInputBuffer）
@@ -1646,8 +1678,67 @@ impl Queue {
         }
     }
 
+    /// 鼠标当指针给开着没有（`everywhere` 是整个进程的）。每次取消息以前都说一遍
+    pub fn set_points(&mut self, everywhere: bool) {
+        self.points = everywhere || self.points_here;
+    }
+
+    /// 这一条要不要当指针给：客户区的鼠标消息，不是系统补的，也不是排回来的那条
+    fn turns(&self, &(ref m, _, origin, id): &Input) -> bool {
+        self.points
+            && origin != Origin::System
+            && self.again != Some(id)
+            && crate::input::kind(m.message) & (QS_MOUSEMOVE | QS_MOUSEBUTTON) != 0
+    }
+
+    /// 刚取走的这一条当指针给吗、是不是排回来的那条（取走了就不再记着）
+    pub fn take_turn(&mut self) -> (bool, bool) {
+        let Some(read) = self.read else { return (false, false) };
+        let turns = self.turns(&read);
+        let again = self.again.take_if(|id| *id == read.3).is_some();
+        (turns, again)
+    }
+
+    /// 只看不取时给程序看的样子：第一条同一个窗口、同一号的要当指针给，答换好的；`pt` 是给程序看的屏幕坐标
+    pub fn peek_turned(&self, seen: &Message, pt: (i32, i32)) -> Option<Message> {
+        let read = self.input.iter().find(|(m, ..)| m.hwnd == seen.hwnd && m.message == seen.message)?;
+        self.turns(read).then(|| self.pointer.clone().turn(&Message { pt, ..*seen }, false, 0))
+    }
+
+    /// 刚取走的那条当指针给出去了，给的是 `message`
+    pub fn offer(&mut self, message: u32) {
+        self.offered = self.read.map(|read| (read, message));
+    }
+
+    /// DefWindowProc 收到指针消息 `message`：正是给出去的那条，就把原来的鼠标消息排回队头
+    /// （mouseptr.c 的 pass）。按下的交了，到松开为止那几条都不带 PRIMARY
+    pub fn hand_back(&mut self, message: u32) -> bool {
+        let Some((read, _)) = self.offered.take_if(|(_, given)| *given == message) else { return false };
+        let kind = crate::input::kind(read.0.message);
+        self.pointer.handed_back(message);
+        self.again = Some(read.3);
+        self.changed |= kind;
+        if let Some(n) = self.input_counts.count(kind) {
+            *n += 1;
+        }
+        if kind == QS_MOUSEBUTTON {
+            self.keyboard.view().pending += 1;
+        }
+        self.input.push_front(read);
+        true
+    }
+
+    /// 当指针给出去、程序自己收下了的那条：答原来的鼠标消息，它到此为止
+    pub fn kept(&mut self) -> Option<Message> {
+        self.offered.take().map(|((m, ..), _)| m)
+    }
+
     fn read_input(&mut self, at: usize, remove: bool) -> Option<Message> {
-        let (mut taken, key, origin, id) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
+        let read = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
+        let (mut taken, key, origin, id) = read;
+        if remove {
+            self.read = Some(read);
+        }
         if remove {
             self.input_counts.removed(taken.message);
         } else if (0x100..=0x109).contains(&taken.message) {
@@ -1729,11 +1820,18 @@ impl Queue {
             }
         }
         // Window/input_order_filtered：只排除整队都没有的种类。不限种类时仍照原序看所有消息。
-        if !self.input.is_empty() && filter.wants(self.input_counts.kinds()) {
+        if !self.input.is_empty() && filter.wants(self.input_kinds()) {
             let mut takes = filter.window_search(order);
             let (first, last) = filter.numbers().into_inner();
-            if let Some(at) = self.input.iter().position(|(m, ..)| {
-                first <= m.message && m.message <= last && filter.wants(crate::input::kind(m.message)) && takes(m.hwnd)
+            // 要当指针给的，两种号、两种 QS_ 位都要得到（mouseptr.c 的 peek）
+            let as_pointer = first <= *crate::pointer::MESSAGES.end() && *crate::pointer::MESSAGES.start() <= last;
+            if let Some(at) = self.input.iter().position(|input| {
+                let (m, ..) = input;
+                let turns = self.points && self.turns(input);
+                let more = if turns { crate::pointer::QS_POINTER } else { 0 };
+                (first <= m.message && m.message <= last || turns && as_pointer)
+                    && filter.wants(crate::input::kind(m.message) | more)
+                    && takes(m.hwnd)
             }) {
                 return self.read_input(at, remove).map(|m| (m, true));
             }
@@ -1805,7 +1903,17 @@ impl Queue {
         }
         let timer = if self.timer_due() { QS_TIMER } else { 0 };
         let sent = if self.has_sent() || !self.notices.is_empty() { QS_SENDMESSAGE } else { 0 };
-        known | timer | sent | self.input_counts.kinds()
+        known | timer | sent | self.input_kinds()
+    }
+
+    /// 输入队列里有哪几种；鼠标当指针给的加上 QS_POINTER
+    fn input_kinds(&self) -> u32 {
+        let kinds = self.input_counts.kinds();
+        if self.points && kinds & (QS_MOUSEMOVE | QS_MOUSEBUTTON) != 0 {
+            kinds | crate::pointer::QS_POINTER
+        } else {
+            kinds
+        }
     }
 
     /// 文档「GetQueueStatus」：高 16 位是队列里现在有的种类，低 16 位是上次问过以后新来、还在的；只答 `flags` 里的，
@@ -1835,6 +1943,7 @@ impl Queue {
     /// 别的线程发给它、还没做的没人答了；有这样的答 true（要叫醒等着的）
     pub fn forget_window(&mut self, hwnd: u32) -> bool {
         let mut lost = false;
+        self.pointer.forget(hwnd);
         self.events.retain(|event| match event {
             Event::Sent(letter) => {
                 let gone = letter.forget_window(hwnd);
@@ -2967,7 +3076,7 @@ mod tests {
         use crate::raw_input::WM_INPUT;
         let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
         let mut q = Queue::default();
-        assert_eq!(q.source(), (0, 0));
+        assert_eq!(q.source(0), (0, 0));
         for (handle, up) in [(4, false), (8, true)] {
             q.post_input_from(Message { lparam: handle, ..message(W, WM_INPUT) }, 0, Origin::Injected);
             q.post_input_from(message(W, if up { WM_KEYDOWN + 1 } else { WM_KEYDOWN }), 0x41, Origin::Injected);
@@ -2978,17 +3087,17 @@ mod tests {
         assert_eq!(q.raw_input().collect::<Vec<_>>(), [8]);
         assert!(q.waits_for_input());
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_KEYDOWN));
-        assert_eq!(q.source(), (1, 2), "键盘，程序送的");
+        assert_eq!(q.source(0), (1, 2), "键盘，程序送的");
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_INPUT));
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_KEYDOWN + 1));
         q.post_input(message(W, crate::input::WM_MOUSEMOVE), 0);
         assert!(!q.waits_for_input());
         q.take(any, true);
-        assert_eq!(q.source(), (2, 1), "鼠标，真的");
+        assert_eq!(q.source(0), (2, 1), "鼠标，真的");
         q.post(message(W, crate::hotkey::WM_HOTKEY));
         assert_eq!(q.status(u32::MAX) >> 16, QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_HOTKEY);
         q.take(any, true);
-        assert_eq!(q.source(), (0, 0), "投递的不是输入");
+        assert_eq!(q.source(0), (0, 0), "投递的不是输入");
     }
 
     /// 按键以后取到的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）：WM_TIMER、投递的不是输入，
@@ -3004,14 +3113,14 @@ mod tests {
             for look in [true, false] {
                 q.post(message(W, MID));
                 assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
-                assert_eq!((q.source(), q.typed()), ((0, 0), None), "上一轮的按键不算刚取走的了");
+                assert_eq!((q.source(0), q.typed()), ((0, 0), None), "上一轮的按键不算刚取走的了");
                 q.post_input_from(message(W, WM_KEYDOWN), 0x41, Origin::Injected);
                 assert_eq!(q.take(any, false).map(|m| m.message), Some(WM_KEYDOWN));
-                assert_eq!(q.source(), (1, 2), "只看了看按键");
+                assert_eq!(q.source(0), (1, 2), "只看了看按键");
                 q.take(any, true);
                 make(q);
                 assert_eq!(q.take(any, !look).map(|m| m.message), Some(want));
-                assert_eq!(q.source(), looked, "{want:x} 只看 {look}");
+                assert_eq!(q.source(0), looked, "{want:x} 只看 {look}");
                 if look {
                     q.take(any, true);
                 }
@@ -3035,13 +3144,13 @@ mod tests {
         q.post_input_from(message(W, WM_KEYDOWN), 0x42, Origin::Injected);
         q.post_quit(3);
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
-        assert_eq!(q.source(), (0, 0), "按键还没取");
+        assert_eq!(q.source(0), (0, 0), "按键还没取");
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_KEYDOWN));
 
         q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::Injected);
         q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::System);
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_MOUSEMOVE));
-        assert_eq!(q.source(), (0, 4));
+        assert_eq!(q.source(0), (0, 4));
         assert_eq!(q.take(any, true), None);
     }
 

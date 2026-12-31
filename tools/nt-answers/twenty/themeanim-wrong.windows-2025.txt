@@ -1,0 +1,41 @@
+animations 1, curves 1, button 1
+property, right: 00000000, size 4, 1 written
+room to spare: 00000000, size 4, 1 written
+too small: 800700ea, size 4, 0 written
+no room: 800700ea, size 4, 0 written
+no place: 80070057, size cc, 0 written
+ask the size: 800700ea, size 4, 0 written
+no size: 80070057, size cc, 0 written
+property 6: 80070057, size 0, 0 written
+property -1: 80070057, size 0, 0 written
+story 0: 80070490, size 4, 0 written
+story 99: 00000000, size 4, 1 written
+target 0: 80070490, size 4, 0 written
+target 99: 80070490, size 4, 0 written
+no theme: 80070057, size cc, 0 written
+a wrong theme: 80070006, size cc, 0 written
+curves for it: 80070490, size 4, 0 written
+buttons for it: 80070490, size 4, 0 written
+transform, right: 00000000, size 2c, 11 written
+just enough: 00000000, size 2c, 11 written
+one short: 800700ea, size 2c, 0 written
+the head only: 800700ea, size 2c, 0 written
+no room: 800700ea, size 2c, 0 written
+no place, no room: 800700ea, size 2c, 0 written
+no place: 80070057, size cc, 0 written
+no size: 80070057, size cc, 0 written
+index 99: 80070057, size cc, 0 written
+story 99: 00000000, size 2c, 11 written
+target 99: 80070490, size cc, 0 written
+no theme: 80070057, size cc, 0 written
+curves for it: 80070490, size cc, 0 written
+curve, right: 00000000, size 14, 5 written
+just enough: 00000000, size 14, 5 written
+one short: 800700ea, size 14, 0 written
+the head only: 800700ea, size 14, 0 written
+no place, no room: 800700ea, size 14, 0 written
+no place: 80070057, size cc, 0 written
+no size: 80070057, size cc, 0 written
+curve 99: 80070490, size cc, 0 written
+no theme: 80070057, size cc, 0 written
+animations for it: 80070490, size cc, 0 written

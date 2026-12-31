@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：图层放回去时不再套一次最外面那圈裁剪
+
+最外面那圈（没有公开文档的环境第 10 格）只管每一笔画下去的那一刻。以前图层倒出来又套一次，套的还是后来换过的那一圈，前面画在
+图层里的就没了：WinUI 3 的程序收起一栏、鼠标移开一行，那几行的图标和字不见。twenty/d2daround.cpp。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/aa_layer.h
++++ b/dlls/d2d1/aa_layer.h
+@@ -98,6 +98,11 @@
+     if (draw && SUCCEEDED(ctx->error.code))
+     {
+         size_t clips=ctx->clip_stack.count;
++        BOOL outer=ctx->outer_clipped;
++
++        /* What was drawn in the layer has met the clip around all others already, each with the one of its own
++         * moment. Putting the layer back does not ask it again. */
++        ctx->outer_clipped=FALSE;
+         ctx->drawing_state=l->state;
+         ID2D1DeviceContext6_PushAxisAlignedClip(dc,&l->params.contentBounds,D2D1_ANTIALIAS_MODE_ALIASED);
+         ctx->drawing_state.antialiasMode=l->params.maskAntialiasMode;
+@@ -137,6 +142,7 @@
+             ID2D1Brush_Release(&brush->ID2D1Brush_iface);
+         }
+         ctx->drawing_state=saved;
++        ctx->outer_clipped=outer;
+         ctx->clip_stack.count=clips;
+         if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
+     }
+@@ -167,7 +173,8 @@
+     D2D1_RECT_F r;
+ 
+     d2d_rect_set(room,0,0,ctx->pixel_size.width,ctx->pixel_size.height);
+-    if (d2d_device_context_get_clip(ctx,&r)) d2d_rect_intersect(room,&r);
++    /* Not the clip around all others: it is asked at each drawing, and may be another one by then. */
++    if (ctx->clip_stack.count) d2d_rect_intersect(room,&ctx->clip_stack.stack[ctx->clip_stack.count-1]);
+     for (l=ctx->aa_layer;l;l=l->prev)
+     {
+         float x=l->state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiX/96;
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1918,8 +1918,11 @@
+ 
+     aa_room(context, &room);
+     if (d2d_device_context_get_clip(context, &clip))
++    {
++        d2d_rect_intersect(&room, &clip);
+         soft = clip.left != floorf(clip.left) || clip.top != floorf(clip.top)
+                 || clip.right != floorf(clip.right) || clip.bottom != floorf(clip.bottom);
++    }
+     if (!(room.left < room.right && room.top < room.bottom)) d2d_rect_set(&room, 0, 0, 0, 0);
+     rect.left = floorf(room.left);
+     rect.top = floorf(room.top);

@@ -1,0 +1,22 @@
+enable 1
+cursor id 0 error 87 0
+raw 0 error 87 -7
+himetric 4180,4233 raw 4180,4233 of pixel 158,160 raw 158,160
+source 1
+monitor 0,0,1024,768 virtual 1024,768
+source rects 1 error 0 device 0,0,27093,20320 display 0,0,1024,768
+source device 0 error 6
+source properties 0 error 6 count 0
+source cursors 0 error 6 count 0
+raw mouse rects 1 error 0 device 0,0,27093,20320 display 0,0,1024,768
+raw keyboard rects 0 error 87 device -7,-7,-7,-7 display -7,-7,-7,-7
+none rects 0 error 87 device -7,-7,-7,-7 display -7,-7,-7,-7
+none device 0 error 87
+none properties 0 error 87 count 0
+none cursors 0 error 87 count 0
+junk rects 0 error 87 device -7,-7,-7,-7 display -7,-7,-7,-7
+junk device 0 error 6
+junk properties 0 error 6 count 0
+junk cursors 0 error 6 count 0
+nowhere 0 error 87
+devices 1 count 0

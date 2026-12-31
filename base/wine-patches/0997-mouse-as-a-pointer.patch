@@ -1,0 +1,249 @@
+From: Keainie contributors
+Subject: [PATCH] user32：鼠标当指针给，输入口的几个接口
+
+EnableMouseInPointer 以后鼠标改发 WM_POINTER*，GetPointerInfo 一家答得出这一下是什么、在哪、按着什么键；历史、整帧、
+笔和手指的那几个照同一份答。经输入口来的多问一个坐标怎么换（GetPointerInputTransform）；鼠标当来源设备时
+GetPointerDeviceRects 答设备那一块多大。做事的是底座（nt/src/pointer.rs、sink.rs），这里只查参数、转过去。
+文档「Pointer Input Messages and Notifications」；答案 twenty/mouseptr.c、inputsink.cpp、mousedev.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -712,25 +712,24 @@
+     return FALSE;
+ }
+ 
++/* 鼠标当指针给的时候，来源设备就是鼠标的原始输入句柄；它管主屏那么大一块，设备那边按百分之一毫米、
++ * 96 点一英寸算（nt-answers twenty/mousedev.c）。别的设备没有。 */
+ BOOL WINAPI GetPointerDeviceRects( HANDLE device, RECT *device_rect, RECT *display_rect )
+ {
+-    FIXME( "device %p, device_rect %p, display_rect %p stub!\n",
+-           device, device_rect, display_rect );
+-    SetLastError( ERROR_INVALID_PARAMETER ); /* there is no pointer */
+-    return FALSE;
+-}
++    RID_DEVICE_INFO info = {sizeof(info)};
++    UINT size = sizeof(info);
++    int width, height;
+ 
+-BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
+-{
+-    FIXME( "id %u, info %p stub!\n", id, info );
+-    SetLastError( ERROR_INVALID_PARAMETER ); /* there is no pointer */
+-    return FALSE;
+-}
+-
+-BOOL WINAPI GetPointerTouchInfo( UINT32 id, POINTER_TOUCH_INFO *info )
+-{
+-    FIXME( "id %u, info %p stub!\n", id, info );
+-    SetLastError( ERROR_INVALID_PARAMETER ); /* there is no pointer */
++    if (device && device_rect && display_rect && NtUserGetRawInputDeviceInfo( device, RIDI_DEVICEINFO, &info, &size ) != ~0u
++        && info.dwType == RIM_TYPEMOUSE)
++    {
++        width = GetSystemMetrics( SM_CXSCREEN );
++        height = GetSystemMetrics( SM_CYSCREEN );
++        SetRect( display_rect, 0, 0, width, height );
++        SetRect( device_rect, 0, 0, (width * 2540 + 48) / 96, (height * 2540 + 48) / 96 );
++        return TRUE;
++    }
++    SetLastError( ERROR_INVALID_PARAMETER );
+     return FALSE;
+ }
+ 
+@@ -743,14 +742,6 @@
+     return FALSE;
+ }
+ 
+-BOOL WINAPI GetPointerTouchInfoHistory( UINT32 id, UINT32 *count, POINTER_TOUCH_INFO *info )
+-{
+-    FIXME( "id %u, count %p, info %p stub!\n", id, count, info );
+-    SetLastError( ERROR_INVALID_PARAMETER ); /* there is no pointer */
+-    return FALSE;
+-}
+-
+-
+ /*******************************************************************
+  *           GetActiveWindow  (USER32.@)
+  */
+@@ -810,3 +801,17 @@
+     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return NULL;
+ }
++
++/* 2503、2504 没有公开文档：输入口收到的触摸再交给另一条线程（WinUI 3 交给它做滚动惯性的那条）。鼠标不走这里；
++ * 这里没有触摸屏，记下来也用不上，只核对窗口是这条线程的。 */
++BOOL WINAPI DelegateInput( DWORD thread, void *callback, void *context, HWND hwnd )
++{
++    if (thread && callback && GetWindowThreadProcessId( hwnd, NULL ) == GetCurrentThreadId()) return TRUE;
++    SetLastError( ERROR_INVALID_PARAMETER );
++    return FALSE;
++}
++
++BOOL WINAPI UndelegateInput( DWORD thread, void *callback, void *context, HWND hwnd )
++{
++    return TRUE;
++}
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -515,7 +515,7 @@
+  */
+ BOOL WINAPI GetPointerType(UINT32 id, POINTER_INPUT_TYPE *type)
+ {
+-    FIXME("(%d %p): stub\n", id, type);
++    TRACE("id %u, type %p.\n", id, type);
+ 
+     if (id != 1 || !type)  /* the mouse is always 1, there is no other pointer */
+     {
+@@ -525,16 +525,67 @@
+ 
+     *type = PT_MOUSE;
+     return TRUE;
++}
++
++/* The mouse is the only pointer: one entry, one pointer, no history. info points to an array of structures that all
++ * start with a POINTER_INFO; what is particular to pens and fingers is zero. Without a pointer the error is
++ * ERROR_INVALID_PARAMETER (tools/nt-answers/twenty/mouseptr.c). */
++static BOOL get_pointer_info( UINT32 id, UINT32 *entries, UINT32 *pointers, void *info, SIZE_T size )
++{
++    TRACE( "id %u, entries %p, pointers %p, info %p\n", id, entries, pointers, info );
++    return NtUserGetPointerInfoList( id, PT_POINTER, sizeof(POINTER_INFO), 0, size, entries, pointers, info );
++}
++
++static BOOL get_one_pointer_info( UINT32 id, void *info, SIZE_T size )
++{
++    if (!info)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return get_pointer_info( id, NULL, NULL, info, size );
++}
++
++static BOOL get_pointer_info_array( UINT32 id, UINT32 *count, void *info, SIZE_T size )
++{
++    if (!count)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return get_pointer_info( id, NULL, count, info, size );
+ }
+ 
++static BOOL get_pointer_info_arrays( UINT32 id, UINT32 *entries, UINT32 *count, void *info, SIZE_T size )
++{
++    if (!entries || !count)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return get_pointer_info( id, entries, count, info, size );
++}
++
+ BOOL WINAPI GetPointerInfo(UINT32 id, POINTER_INFO *info)
+ {
+-    FIXME("(%d %p): stub\n", id, info);
++    return get_one_pointer_info( id, info, sizeof(*info) );
++}
+ 
+-    SetLastError(ERROR_INVALID_PARAMETER);
+-    return FALSE;
++BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
++{
++    return get_one_pointer_info( id, info, sizeof(*info) );
+ }
+ 
++BOOL WINAPI GetPointerTouchInfo( UINT32 id, POINTER_TOUCH_INFO *info )
++{
++    return get_one_pointer_info( id, info, sizeof(*info) );
++}
++
++BOOL WINAPI GetPointerTouchInfoHistory( UINT32 id, UINT32 *count, POINTER_TOUCH_INFO *info )
++{
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
++}
++
+ /* No touch screen and no pen: every device handle is wrong, every pointer id is gone. The errors are the ones of
+  * Windows Server 2025 (tools/nt-answers/pointers.c). Programs that load these functions late stop when they are missing. */
+ static BOOL no_pointer(void)
+@@ -570,52 +621,58 @@
+ 
+ BOOL WINAPI GetPointerInfoHistory( UINT32 id, UINT32 *count, POINTER_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerPenInfoHistory( UINT32 id, UINT32 *count, POINTER_PEN_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFrameInfo( UINT32 id, UINT32 *count, POINTER_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFramePenInfo( UINT32 id, UINT32 *count, POINTER_PEN_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFrameTouchInfo( UINT32 id, UINT32 *count, POINTER_TOUCH_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_array( id, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFrameInfoHistory( UINT32 id, UINT32 *entries, UINT32 *count, POINTER_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_arrays( id, entries, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFramePenInfoHistory( UINT32 id, UINT32 *entries, UINT32 *count, POINTER_PEN_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_arrays( id, entries, count, info, sizeof(*info) );
+ }
+ 
+ BOOL WINAPI GetPointerFrameTouchInfoHistory( UINT32 id, UINT32 *entries, UINT32 *count, POINTER_TOUCH_INFO *info )
+ {
+-    return no_pointer();
++    return get_pointer_info_arrays( id, entries, count, info, sizeof(*info) );
+ }
+ 
++/* 经合成画面里的「输入口」来的才有（nt-answers twenty/inputsink.cpp）。子号和底座 call_one_param 约定。 */
+ BOOL WINAPI GetPointerInputTransform( UINT32 id, UINT32 count, INPUT_TRANSFORM *transform )
+ {
+-    return no_pointer();
++    if (id != 1 || !count || !transform) return no_pointer();
++    return !!NtUserCallOneParam( (ULONG_PTR)transform, 0x4b4e000a );
+ }
+ 
+ BOOL WINAPI SkipPointerFrameMessages( UINT32 id )
+ {
+-    SetLastError( id ? ERROR_ACCESS_DENIED : ERROR_INVALID_PARAMETER );
++    POINTER_INFO info;
++
++    /* every frame of the mouse is one message, nothing is left to skip */
++    if (GetPointerInfo( id, &info )) return TRUE;
++    SetLastError( id == 1 ? ERROR_ACCESS_DENIED : ERROR_INVALID_PARAMETER );
+     return FALSE;
+ }
+ 
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -14,8 +14,8 @@
+ 
+ 2010 stub -noname SlicerControl  # NtUserSlicerControl
+ 
+-2503 stub DelegateInput  # NtUserDelegateInput
+-2504 stub UndelegateInput  # NtUserUndelegateInput
++2503 stdcall DelegateInput(long ptr ptr ptr)
++2504 stdcall UndelegateInput(long ptr ptr ptr)
+ 2505 stub HandleDelegatedInput  # NtUserHandleDelegatedInput
+ 2506 stub @
+ 2507 stub -noname SetAutoRotation  # NtUserSetAutoRotation
