@@ -1,0 +1,351 @@
+aa-DJ>aa-Latn-DJ Latn
+aa-ER>aa-Latn-ER Latn
+aa-ET>aa-Latn-ET Latn
+af-ZA>af Latn
+agq-CM>agq-Latn-CM Latn
+ak-GH>ak-Latn-GH Latn
+am-ET>am Latn
+ar>ar Arab
+ar-001>ar-001 Arab
+ar-AE>ar-AE Arab
+ar-BH>ar-BH Arab
+ar-DJ>ar-DJ Arab
+ar-EG>ar-EG Arab
+ar-ER>ar-ER Arab
+ar-IL>ar-IL Arab
+ar-IQ>ar-IQ Arab
+ar-JO>ar-JO Arab
+ar-KM>ar-KM Arab
+ar-KW>ar-KW Arab
+ar-LB>ar-LB Arab
+ar-MR>ar-MR Arab
+ar-OM>ar-OM Arab
+ar-PS>ar-PS Arab
+ar-QA>ar-QA Arab
+ar-SA>ar-SA Arab
+ar-SD>ar-SD Arab
+ar-SO>ar-SO Arab
+ar-SS>ar-SS Arab
+ar-SY>ar-SY Arab
+ar-TD>ar-TD Arab
+ar-YE>ar-YE Arab
+arn-CL>arn-Latn Latn
+as-IN>as Latn
+asa-TZ>asa-Latn-TZ Latn
+ast-ES>ast-Latn-ES Latn
+az-Cyrl-AZ>az-Cyrl Latn
+az-Latn-AZ>az-Latn Latn
+ba-RU>ba-Cyrl Latn
+bas-CM>bas-Latn-CM Latn
+be-BY>be Latn
+bem-ZM>bem-Latn-ZM Latn
+bez-TZ>bez-Latn-TZ Latn
+bg-BG>bg Latn
+bin-NG>bin-Latn-NG Latn
+bn>bn Beng
+bn-BD>bn-BD Beng
+bo-CN>bo-Tibt Latn
+br-FR>br-Latn Latn
+brx-IN>brx-Deva-IN Latn
+bs-Cyrl-BA>bs-Cyrl Latn
+bs-Latn>bs Latn
+bs-Latn-BA>bs Latn
+byn-ER>byn-Ethi-ER Latn
+ca-ES>ca Latn
+ce-RU>ce-Cyrl-RU Latn
+cgg-UG>cgg-Latn-UG Latn
+chr-Cher-US>chr-Cher Latn
+co-FR>co-Latn Latn
+cs-CZ>cs Latn
+cu-RU>cu-Cyrl-RU Latn
+cy-GB>cy Latn
+da-DK>da Latn
+dav-KE>dav-Latn-KE Latn
+dje-NE>dje-Latn-NE Latn
+dsb-DE>dsb Latn
+dua-CM>dua-Latn-CM Latn
+dv-MV>dv Latn
+dyo-SN>dyo-Latn-SN Latn
+dz>dz Tibt
+dz-BT>dz Tibt
+ebu-KE>ebu-Latn-KE Latn
+ee-GH>ee-Latn-GH Latn
+ee-TG>ee-Latn-TG Latn
+el-GR>el Latn
+et-EE>et Latn
+eu-ES>eu Latn
+ewo-CM>ewo-Latn-CM Latn
+fa>fa ArabExt
+fa-AF>fa-AF ArabExt
+fa-IR>fa ArabExt
+fi-FI>fi Latn
+fil>fil-Latn Latn
+fil-PH>fil-Latn Latn
+fo-FO>fo Latn
+fur-IT>fur-Latn-IT Latn
+fy-NL>fy Latn
+ga-IE>ga Latn
+gd-GB>gd-Latn Latn
+gl-ES>gl Latn
+gn-PY>gn Latn
+gsw-CH>gsw Latn
+gu-IN>gu Latn
+guz-KE>guz-Latn-KE Latn
+ha-Latn-NG>ha-Latn Latn
+haw>haw-Latn Latn
+haw-US>haw-Latn Latn
+he-IL>he Latn
+hi-IN>hi Latn
+hsb-DE>hsb Latn
+hu-HU>hu Latn
+hy-AM>hy Latn
+ibb-NG>ibb-Latn-NG Latn
+id-ID>id Latn
+ig-NG>ig-Latn Latn
+ii-CN>ii-Yiii Latn
+is-IS>is Latn
+iu-Cans-CA>iu-Cans Latn
+iu-Latn-CA>iu-Latn Latn
+ja-JP>ja Latn
+jgo-CM>jgo-Latn-CM Latn
+jmc-TZ>jmc-Latn-TZ Latn
+ka-GE>ka Latn
+kab-DZ>kab-Latn-DZ Latn
+kam-KE>kam-Latn-KE Latn
+kde-TZ>kde-Latn-TZ Latn
+kea-CV>kea-Latn-CV Latn
+khq-ML>khq-Latn-ML Latn
+ki-KE>ki-Latn-KE Latn
+kk-KZ>kk Latn
+kkj-CM>kkj-Latn-CM Latn
+kl-GL>kl Latn
+kln-KE>kln-Latn-KE Latn
+km>km Khmr
+km-KH>km Khmr
+kn-IN>kn Latn
+ko-KR>ko Latn
+kok-IN>kok Latn
+ks>ks ArabExt
+ks-Arab>ks-Arab ArabExt
+ks-Arab-IN>ks-Arab-IN ArabExt
+ksb-TZ>ksb-Latn-TZ Latn
+ksf-CM>ksf-Latn-CM Latn
+ksh-DE>ksh-Latn-DE Latn
+ku>ku Arab
+ku-Arab>ku-Arab Arab
+ku-Arab-IQ>ku-Arab Arab
+ku-Arab-IR>ku-Arab-IR Arab
+kw-GB>kw-Latn-GB Latn
+ky-KG>ky-Cyrl Latn
+lag-TZ>lag-Latn-TZ Latn
+lb-LU>lb Latn
+lg-UG>lg-Latn-UG Latn
+lkt-US>lkt-Latn-US Latn
+lo-LA>lo Latn
+lrc>lrc ArabExt
+lrc-IQ>lrc-Arab-IQ ArabExt
+lrc-IR>lrc-Arab-IR ArabExt
+lt-LT>lt Latn
+lu-CD>lu-Latn-CD Latn
+luo-KE>luo-Latn-KE Latn
+luy-KE>luy-Latn-KE Latn
+lv-LV>lv Latn
+mas-KE>mas-Latn-KE Latn
+mas-TZ>mas-Latn-TZ Latn
+mer-KE>mer-Latn-KE Latn
+mfe-MU>mfe-Latn-MU Latn
+mgh-MZ>mgh-Latn-MZ Latn
+mgo-CM>mgo-Latn-CM Latn
+mi>mi-Latn Latn
+mi-NZ>mi-Latn Latn
+mk-MK>mk Latn
+ml-IN>ml Latn
+mn-MN>mn-Cyrl Latn
+mn-Mong-CN>mn-Mong Latn
+mni-IN>mni-Beng-IN Latn
+moh-CA>moh-Latn Latn
+mr-IN>mr Latn
+mt-MT>mt Latn
+mua-CM>mua-Latn-CM Latn
+my>my Mymr
+my-MM>my Mymr
+mzn>mzn ArabExt
+mzn-IR>mzn-Arab-IR ArabExt
+naq-NA>naq-Latn-NA Latn
+nb-NO>nb Latn
+ne-IN>ne-IN Deva
+nmg-CM>nmg-Latn-CM Latn
+nn-NO>nn Latn
+nnh-CM>nnh-Latn-CM Latn
+nqo>nqo Nkoo
+nqo-GN>nqo-GN Nkoo
+nso-ZA>nso Latn
+nus-SS>nus-Latn-SS Latn
+nyn-UG>nyn-Latn-UG Latn
+oc-FR>oc-Latn Latn
+om-ET>om Latn
+or-IN>or Latn
+os-GE>os-Cyrl-GE Latn
+os-RU>os-Cyrl-RU Latn
+pa-Arab>pa-Arab ArabExt
+pa-Arab-PK>pa-Arab ArabExt
+pa-Guru>pa Latn
+pa-IN>pa Latn
+pap-029>pap-Latn-029 Latn
+pl-PL>pl Latn
+prg-001>prg-Latn-001 Latn
+ps>ps ArabExt
+ps-AF>ps ArabExt
+ps-PK>ps-PK ArabExt
+quc-Latn-GT>quc-Latn Latn
+quz>quz-Latn Latn
+quz-BO>quz-Latn-BO Latn
+quz-EC>quz-Latn-EC Latn
+quz-PE>quz-Latn-PE Latn
+rm-CH>rm Latn
+rof-TZ>rof-Latn-TZ Latn
+ru-RU>ru Latn
+rw-RW>rw Latn
+rwk-TZ>rwk-Latn-TZ Latn
+sa>sa Deva
+sa-IN>sa-Deva Deva
+sah-RU>sah-Cyrl Latn
+saq-KE>saq-Latn-KE Latn
+sbp-TZ>sbp-Latn-TZ Latn
+sd>sd ArabExt
+sd-Arab>sd-Arab ArabExt
+sd-Arab-PK>sd-Arab ArabExt
+se-FI>se-Latn-FI Latn
+se-NO>se-Latn-NO Latn
+se-SE>se-Latn-SE Latn
+seh-MZ>seh-Latn-MZ Latn
+ses-ML>ses-Latn-ML Latn
+si-LK>si Latn
+sk-SK>sk Latn
+sl-SI>sl Latn
+sma-NO>sma-Latn-NO Latn
+sma-SE>sma-Latn-SE Latn
+smj-NO>smj-Latn-NO Latn
+smj-SE>smj-Latn-SE Latn
+smn-FI>smn-Latn Latn
+sms-FI>sms-Latn Latn
+so-SO>so Latn
+sq-AL>sq Latn
+ssy-ER>ssy-Latn-ER Latn
+st-ZA>st Latn
+sw-KE>sw Latn
+syr-SY>syr-Syrc Latn
+te-IN>te Latn
+teo-KE>teo-Latn-KE Latn
+teo-UG>teo-Latn-UG Latn
+tg-Cyrl-TJ>tg-Cyrl Latn
+th-TH>th Latn
+tig-ER>tig-Ethi-ER Latn
+tk-TM>tk-Latn Latn
+tr-TR>tr Latn
+ts-ZA>ts Latn
+tt-RU>tt-Cyrl Latn
+twq-NE>twq-Latn-NE Latn
+tzm-Arab>tzm-Arab Arab
+tzm-Arab-MA>tzm-Arab-MA Arab
+tzm-Latn-DZ>tzm-Latn Latn
+tzm-Tfng-MA>tzm-Tfng Latn
+ug-CN>ug-Arab Latn
+uk-UA>uk Latn
+ur-IN>ur-IN ArabExt
+uz-Arab>uz-Arab ArabExt
+uz-Arab-AF>uz-Arab-AF ArabExt
+uz-Cyrl-UZ>uz-Cyrl Latn
+uz-Latn-UZ>uz-Latn Latn
+vi-VN>vi Latn
+vo-001>vo-Latn-001 Latn
+vun-TZ>vun-Latn-TZ Latn
+wae-CH>wae-Latn-CH Latn
+wal-ET>wal-Ethi-ET Latn
+wo>wo-Latn Latn
+wo-SN>wo-Latn Latn
+xh-ZA>xh Latn
+xog-UG>xog-Latn-UG Latn
+yav-CM>yav-Latn-CM Latn
+yi-001>yi Latn
+yo-NG>yo-Latn Latn
+zh-CN>zh-Hans-CN Latn
+zh-HK>zh-Hant-HK Latn
+zh-MO>zh-Hant-MO Latn
+zh-SG>zh-Hans-SG Latn
+zh-TW>zh-Hant-TW Latn
+zu-ZA>zu Latn
+MathBold 00000000 "MathBold" "\ud835\udfcf\ud835\udfd0\ud835\udfd1\ud835\udfd2.\ud835\udfd3\ud835\udfce"
+MathDbl 00000000 "MathDbl" "\ud835\udfd9\ud835\udfda\ud835\udfdb\ud835\udfdc.\ud835\udfdd\ud835\udfd8"
+MathMono 00000000 "MathMono" "\ud835\udff7\ud835\udff8\ud835\udff9\ud835\udffa.\ud835\udffb\ud835\udff6"
+MathSanb 00000000 "MathSanb" "\ud835\udfed\ud835\udfee\ud835\udfef\ud835\udff0.\ud835\udff1\ud835\udfec"
+MathSans 00000000 "MathSans" "\ud835\udfe3\ud835\udfe4\ud835\udfe5\ud835\udfe6.\ud835\udfe7\ud835\udfe2"
+ZmthBold 00000000 "MathBold" "\ud835\udfcf\ud835\udfd0\ud835\udfd1\ud835\udfd2.\ud835\udfd3\ud835\udfce"
+ZmthDbl 00000000 "MathDbl" "\ud835\udfd9\ud835\udfda\ud835\udfdb\ud835\udfdc.\ud835\udfdd\ud835\udfd8"
+ZmthMono 00000000 "MathMono" "\ud835\udff7\ud835\udff8\ud835\udff9\ud835\udffa.\ud835\udffb\ud835\udff6"
+ZmthSanb 00000000 "MathSanb" "\ud835\udfed\ud835\udfee\ud835\udfef\ud835\udff0.\ud835\udff1\ud835\udfec"
+ZmthSans 00000000 "MathSans" "\ud835\udfe3\ud835\udfe4\ud835\udfe5\ud835\udfe6.\ud835\udfe7\ud835\udfe2"
+Cakm 80070057 "MathSans"
+Osma 00000000 "Osma" "\ud801\udca1\ud801\udca2\ud801\udca3\ud801\udca4.\ud801\udca5\ud801\udca0"
+Sora 80070057 "Osma"
+Shrd 80070057 "Osma"
+Takr 80070057 "Osma"
+Mroo 80070057 "Osma"
+Hmng 80070057 "Osma"
+Wara 80070057 "Osma"
+Sind 80070057 "Osma"
+Roman 80070057 "Osma"
+Taml 80070057 "Osma"
+Hans 80070057 "Osma"
+Jpan 80070057 "Osma"
+Ahom 80070057 "Osma"
+Tirh 80070057 "Osma"
+Newa 80070057 "Osma"
+Modi 80070057 "Osma"
+Bhks 80070057 "Osma"
+Gonm 80070057 "Osma"
+Gong 80070057 "Osma"
+Adlm 80070057 "Osma"
+Rohg 80070057 "Osma"
+Diak 80070057 "Osma"
+Hmnp 80070057 "Osma"
+Wcho 80070057 "Osma"
+Segment 80070057 "Osma"
+en-CA: "US$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "$1.00" "$1.00" "$1.00" "$1.00" "$1.00" "$1.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+en-AU: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "TWD\u00a01.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "Kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "\u00a31.00" "\u20aa1.00"
+fr-CA: "1,00\u00a0$" "1,00\u00a0\u20ac" "1\u00a0\u00a5" "1,00\u00a0\u00a5" "1,00\u00a0\u00a3" "1,00\u00a0CAD" "1,00\u00a0AUD" "1,00\u00a0MXN" "1,00\u00a0HKD" "1,00\u00a0NT$" "1,00\u00a0SGD" "1\u00a0\u20a9" "1,00\u00a0R$" "1,00\u00a0kr" "1,00\u00a0kr" "1,00\u00a0kr" "1,00\u00a0z\u0142" "1,00\u00a0\u20ba" "1,00\u00a0\u00a3E" "1,00\u00a0\u20aa"
+es-MX: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "NT$1.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+zh-TW: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "TWD\u00a01.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+zh-HK: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "TWD\u00a01.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+en-SG: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "TWD\u00a01.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+ko-KR: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "NT$1.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+nb-NO: "$\u00a01,00" "\u20ac\u00a01,00" "\u00a5\u00a01" "\u00a5\u00a01,00" "\u00a3\u00a01,00" "CAD\u00a01,00" "AUD\u00a01,00" "MXN\u00a01,00" "HKD\u00a01,00" "NT$\u00a01,00" "SGD\u00a01,00" "\u20a9\u00a01" "R$\u00a01,00" "kr\u00a01,00" "kr\u00a01,00" "kr\u00a01,00" "z\u0142\u00a01,00" "\u20ba\u00a01,00" "E\u00a3\u00a01,00" "\u20aa\u00a01,00"
+da-DK: "1,00\u00a0$" "1,00\u00a0\u20ac" "1\u00a0\u00a5" "1,00\u00a0\u00a5" "1,00\u00a0\u00a3" "1,00\u00a0CAD" "1,00\u00a0AUD" "1,00\u00a0MXN" "1,00\u00a0HKD" "1,00\u00a0NT$" "1,00\u00a0SGD" "1\u00a0\u20a9" "1,00\u00a0R$" "1,00\u00a0kr." "1,00\u00a0kr." "1,00\u00a0kr." "1,00\u00a0z\u0142" "1,00\u00a0\u20ba" "1,00\u00a0E\u00a3" "1,00\u00a0\u20aa"
+pl-PL: "1,00\u00a0$" "1,00\u00a0\u20ac" "1\u00a0\u00a5" "1,00\u00a0\u00a5" "1,00\u00a0\u00a3" "1,00\u00a0CAD" "1,00\u00a0AUD" "1,00\u00a0MXN" "1,00\u00a0HKD" "1,00\u00a0NT$" "1,00\u00a0SGD" "1\u00a0\u20a9" "1,00\u00a0R$" "1,00\u00a0kr" "1,00\u00a0kr" "1,00\u00a0kr" "1,00\u00a0z\u0142" "1,00\u00a0\u20ba" "1,00\u00a0E\u00a3" "1,00\u00a0\u20aa"
+tr-TR: "$1,00" "\u20ac1,00" "\u00a51" "\u00a51,00" "\u00a31,00" "CAD\u00a01,00" "AUD\u00a01,00" "MXN\u00a01,00" "HKD\u00a01,00" "NT$1,00" "SGD\u00a01,00" "\u20a91" "R$1,00" "kr1,00" "kr1,00" "kr1,00" "z\u01421,00" "\u20ba1,00" "E\u00a31,00" "\u20aa1,00"
+ar-EG: "\u0661\u066b\u0660\u0660\u00a0US$" "\u0661\u066b\u0660\u0660\u00a0\u20ac" "\u0661\u00a0JP\u00a5" "\u0661\u066b\u0660\u0660\u00a0CN\u00a5" "\u0661\u066b\u0660\u0660\u00a0UK\u00a3" "\u0661\u066b\u0660\u0660\u00a0CA$" "\u0661\u066b\u0660\u0660\u00a0AU$" "\u0661\u066b\u0660\u0660\u00a0MX$" "\u0661\u066b\u0660\u0660\u00a0HK$" "\u0661\u066b\u0660\u0660\u00a0NT$" "\u0661\u066b\u0660\u0660\u00a0$" "\u0661\u00a0\u20a9" "\u0661\u066b\u0660\u0660\u00a0R$" "\u0661\u066b\u0660\u0660\u00a0kr" "\u0661\u066b\u0660\u0660\u00a0kr" "\u0661\u066b\u0660\u0660\u00a0kr" "\u0661\u066b\u0660\u0660\u00a0z\u0142" "\u0661\u066b\u0660\u0660\u00a0\u20ba" "\u0661\u066b\u0660\u0660\u00a0E\u00a3" "\u0661\u066b\u0660\u0660\u00a0\u20aa"
+he-IL: "$\u00a01.00" "\u20ac\u00a01.00" "\u00a5\u00a01" "\u00a5\u00a01.00" "\u00a3\u00a01.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "NT$\u00a01.00" "SGD\u00a01.00" "\u20a9\u00a01" "R$\u00a01.00" "kr\u00a01.00" "kr\u00a01.00" "kr\u00a01.00" "z\u0142\u00a01.00" "\u20ba\u00a01.00" "E\u00a3\u00a01.00" "\u20aa\u00a01.00"
+ja-JP: "$1.00" "\u20ac1.00" "\uffe51" "\uffe51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "TWD\u00a01.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+zh-CN: "$1.00" "\u20ac1.00" "\u00a51" "\u00a51.00" "\u00a31.00" "CAD\u00a01.00" "AUD\u00a01.00" "MXN\u00a01.00" "HKD\u00a01.00" "NT$1.00" "SGD\u00a01.00" "\u20a91" "R$1.00" "kr1.00" "kr1.00" "kr1.00" "z\u01421.00" "\u20ba1.00" "E\u00a31.00" "\u20aa1.00"
+"%" -> "%"
+"a%" -> "a%"
+"5%" -> "\u0665\u066a"
+"5 %" -> "\u0665 %"
+"%5" -> "\u066a\u0665"
+"," -> ","
+"1," -> "\u0661,"
+",1" -> "\u066c\u0661"
+"1,a" -> "\u0661,a"
+"a,1" -> "a\u066c\u0661"
+"." -> "."
+"1." -> "\u0661."
+".1" -> "\u066b\u0661"
+"a.1" -> "a\u066b\u0661"
+"1.a" -> "\u0661.a"
+"1,,2" -> "\u0661,\u066c\u0662"
+"1..2" -> "\u0661.\u066b\u0662"
+"-1" -> "-\u0661"
+"1 2" -> "\u0661 \u0662"
+"\u0661.\u0662" -> "\u0661.\u0662"
+"$1,2" -> "$\u0661\u066c\u0662"
+done

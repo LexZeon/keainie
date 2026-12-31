@@ -1,0 +1,11 @@
+-- who
+  "" 8000000e trust 00000000 0: factory statics 2 3 activation agile marshal
+activate 80004001 none
+  "Windows.Globalization.Language" 00000000 trust 00000000 0: language language2 language3 subtags agile marshal weak
+same object: 0
+input method 00000000 "en-US"
+try "": 00000000 0
+try "xx-notatag-": 00000000 0
+try "zu-ZA": 00000000 0
+try "qq": 00000000 0
+try "en_US": 00000000 0

@@ -1,0 +1,21 @@
+DecimalFormatter: "Windows.Globalization.NumberFormatting.DecimalFormatter" trust 0: formatter, formatter2, options, parser, rounder option, zero, significant, agile, marshal, weak,
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+PercentFormatter: "Windows.Globalization.NumberFormatting.PercentFormatter" trust 0: formatter, formatter2, options, parser, rounder option, zero, significant, agile, marshal, weak,
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+PermilleFormatter: "Windows.Globalization.NumberFormatting.PermilleFormatter" trust 0: formatter, formatter2, options, parser, rounder option, zero, significant, agile, marshal, weak,
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+CurrencyFormatter: not made 80004001
+CurrencyFormatter: "Windows.Globalization.NumberFormatting.CurrencyFormatter" trust 0: formatter, formatter2, options, parser, rounder option, zero, significant, currency, currency2, agile, marshal, weak,
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+NumeralSystemTranslator: "Windows.Globalization.NumberFormatting.NumeralSystemTranslator" trust 0: translator, agile, marshal, weak,
+SignificantDigitsNumberRounder: "Windows.Globalization.NumberFormatting.SignificantDigitsNumberRounder" trust 0: rounder, digits rounder, agile, marshal, weak,
+IncrementNumberRounder: "Windows.Globalization.NumberFormatting.IncrementNumberRounder" trust 0: rounder, step rounder, agile, marshal, weak,
+digits rounder starts 6 1
+ digits 0: 80070057 digits 1: 00000000 digits 15: 00000000 digits 100: 00000000 digits 4294967295: 00000000 way -1: 80070057 way 0: 80070057 way 1: 00000000 way 10: 00000000 way 11: 80070057
+step rounder starts 6 1
+ step 0: 80070057 step -1: 80070057 step 1: 00000000 step 0.1: 00000000 step 0.25: 00000000 step 0.3: 80070057 step 1.5: 80070057 step 3: 00000000 step 1e-10: 00000000 step 1e-11: 00000000 step 1e+300: 00000000 step inf: 80070057 step nan: 80070057 way -1: 80070057 way 0: 80070057 way 1: 00000000 way 10: 00000000 way 11: 80070057
+done

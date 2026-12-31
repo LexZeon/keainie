@@ -7,6 +7,7 @@
 # ASK_BITS=32 时问的是 32 位程序：CI 上的 gcc 编不出 32 位的，在这台机器上编好（i686-w64-mingw32-gcc）一起推过去。
 # ASK_ON=windows-2022 问的是 Windows Server 2022，平常是 windows-2025。
 # ASK_CL=1 时在 CI 上用微软的编译器和公开的 Windows SDK 编（mingw 没有的 WinRT 类型用得上），.c 和 .cpp 都行，库写成 x.lib。
+# 写 WinRT 的系统类以前，先问它的接口长什么样：ASK_CL=1 … winmd.cpp "ole32.lib oleaut32.lib rometadata.lib" "Windows.Globalization Windows.Globalization.ICalendar"。
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 file=${1:?哪个 .c} libs=${2?链接哪些库，没有就写空的 \"\"}

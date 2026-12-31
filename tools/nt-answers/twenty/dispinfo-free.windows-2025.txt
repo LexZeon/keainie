@@ -1,0 +1,24 @@
+factory: 00000000 00000000
+  "" 8000000e trust 0: statics interop activation agile marshal
+activate 80004001
+for this view: 80070490 none
+rotation 00000000 0: set 1 00000000 00000000 1 set 5 00000000 00000000 5 set 15 00000000 00000000 15 set 16 00000000 00000000 0 set 0 00000000 00000000 0
+contents event: 80004005 token 0 off 00000000 refs 1
+my window: 80004001 untouched
+the monitor: 00000000 some
+  "Windows.Graphics.Display.DisplayInformation" 00000000 trust 0: info 2 3 4 5 weak
+  current orientation 00000000 1, native 00000000 1, scale 00000000 100
+  logical dpi 00000000 96, raw 00000000 0 00000000 0, stereo 00000000 0
+  pixels per view pixel 00000000 1
+  diagonal 00000000 none
+  screen 00000000 1 00000000 1
+  colour 00000000 1
+  "Windows.Graphics.Display.AdvancedColorInfo" 00000000 trust 0: agile marshal weak
+  kind 00000000 0, 00000000 0.6396 0.3301, 00000000 0.2998 0.5996, 00000000 0.1504 0.0596, 00000000 0.3125 0.3291, 00000000 270, 00000000 0.5, 00000000 270, 00000000 80
+  format -1: 00000000 0 format 0: 00000000 0 format 1: 00000000 0 format 2: 00000000 0 kind -1: 00000000 0 kind 0: 00000000 1 kind 1: 00000000 0 kind 2: 00000000 0 kind 3: 00000000 0
+  event 8: 8000000e token 0 refs 0 off 00000000 refs 1 again 00000000 none 00000000
+  event 14: 8000000e token 0 refs 0 off 00000000 refs 1 again 00000000 none 00000000
+  event 17: 8000000e token 0 refs 0 off 00000000 refs 1 again 00000000 none 00000000
+  event 20: 8000000e token 0 refs 0 off 00000000 refs 1 again 00000000 none 00000000
+  colour event: 8000000e token 0 off 00000000 refs 1
+done

@@ -1,0 +1,12 @@
+-- subtags
+"en-US": "u" 00000000 [0] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-u-ca-gregory": "u" 00000000 [1 "ca-gregory"] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"EN-U-CA-Gregory": "u" 00000000 [1 "ca-gregory"] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"th-TH-u-nu-thai-ca-buddhist-x-me-Too": "u" 00000000 [2 "ca-buddhist" "nu-thai"] "U" 80070057 none "x" 00000000 [1 "me-too"] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-a-bb-cc-u-co-phonebk": "u" 00000000 [1 "co-phonebk"] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"x-private-Use": "u" 00000000 [0] "U" 80070057 none "x" 00000000 [1 "private-use"] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-t-ja-latn-m0-ungegn": "u" 00000000 [0] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [2 "ja-latn" "m0-ungegn"] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-t-m0-ungegn": "u" 00000000 [0] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [1 "m0-ungegn"] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-u-attr-ca-gregory": "u" 00000000 [2 "attr" "ca-gregory"] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-u-ca-islamic-civil-kn": "u" 00000000 [3 "civil" "ca-islamic" "kn"] "U" 80070057 none "x" 00000000 [0] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none
+"en-u-kn-x-a-b": "u" 00000000 [1 "kn"] "U" 80070057 none "x" 00000000 [1 "a-b"] "a" 80070057 none "t" 00000000 [0] "" 80070057 none "uu" 80070057 none "1" 80070057 none "-" 80070057 none "\u4e2d" 80070057 none

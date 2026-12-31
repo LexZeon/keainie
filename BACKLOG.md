@@ -96,8 +96,9 @@
 | B289 | 底座：`C:\Windows\System32`、`SysWOW64` 能写了（[ADR 0406](docs/adr/0406-system32-is-a-layer.md)，四行题一字不差，INF 装进 11 号夹、`regsvr32`、`VerInstallFile` 都通）。还差：`WindowsPowerShell\v1.0\Modules` 里放不了程序自己的模块；`C:\Windows` 底下别的只读地挂着的（Mono、Gecko、winsxs）没逐个问过；拿一款真的老安装程序从头装一遍 | 1 | 2 | — | 剩零碎 |
 | B290 | 底座：「已知夹子」还差的（`Libraries`、`CD Burning`、`CredentialManager`、`Ringtones`、Local 开头的几个……）和路径大小写（真 Windows 是 `C:\Users`、`C:\Windows`）；`twenty/knownfolders.c` 现在 93/170。文件类剩的缩略图、内容属性、查询对象也记在这里（[报告](docs/research/storage.md)） | 2 | 2 | — | 待做 |
 | B291 | 底座：自己画、又要半透明或挖颜色的子窗口（Windows 8 起的分层子窗口）。现在照不透明的画；要给它们各配一张画布，上屏时照先后叠，底下的父窗口、兄弟不让开。没有底图的那几种已经照真答案做了（`twenty/barewin.cpp`，差的行都是这一类） | 2 | 1 | — | 待做 |
-| B292 | 底座：系统类 `Windows.Graphics.Display.DisplayInformation`（显示器的倍数、多少点一寸、方向、颜色）和公开的 `IDisplayInformationStaticsInterop`（照窗口、照显示器拿）。用 Win2D 的 WinUI 3 程序建画布时都要它，没有就抛异常 | 2 | 1 | B276 | 待做 |
-| B293 | 底座：`Windows.Globalization.NumberFormatting` 一整类（小数、百分比、千分比、货币、数字写法、两种取整）。WinUI 3 的数字输入框 `NumberBox` 一出来就要，没有程序就退出 | 2 | 1 | B276 | 待做 |
+| B292 | 底座：`Windows.Graphics.Display.DisplayInformation` 写真了（补丁 1008，`dispinfo.cpp` 四段差一行）。剩：换显示器、换倍数、换分辨率时的几个事件只登记、不响；真窗口拖到另一块屏上没试 | 3 | 1 | B276 | 部分 |
+| B293 | 底座：数字格式一整类写真了（补丁 1008，`numfmt.cpp` 九段差 10 行）；语言类也写真了（`langs.cpp`）。剩：Wine 的语言表缺七种语言（`fa-AF` 等）；语言类的「换成界面语言列表」那个静态接口、`Bcp47Langs` 整库还是空壳，可以拿 `language.c` 的算法补 | 3 | 1 | B276 | 部分 |
+| B294 | 底座：`Windows.Globalization.Calendar`（公历、农历、回历……加减年月日、每一项写成字）、`CalendarIdentifiers`、`ClockIdentifiers`、`DateTimeFormatting`（照语言写日期）。WinUI 3 的日历、日期、时间三种控件都要，没有的话那几页点了没反应 | 2 | 1 | B276 | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

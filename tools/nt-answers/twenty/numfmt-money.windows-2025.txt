@@ -1,0 +1,289 @@
+en-US USD: "$1234567.891" "($5.50)" "$0.00" "USD\u00a01,234,567.891" "(USD\u00a05.50)"
+en-US EUR: "\u20ac1234567.891" "(\u20ac5.50)" "\u20ac0.00" "EUR\u00a01,234,567.891" "(EUR\u00a05.50)"
+en-US JPY: "\u00a51234567.891" "(\u00a55.5)" "\u00a50" "JPY\u00a01,234,567.891" "(JPY\u00a05.5)"
+en-US CNY: "\u00a51234567.891" "(\u00a55.50)" "\u00a50.00" "CNY\u00a01,234,567.891" "(CNY\u00a05.50)"
+en-US GBP: "\u00a31234567.891" "(\u00a35.50)" "\u00a30.00" "GBP\u00a01,234,567.891" "(GBP\u00a05.50)"
+en-US INR: "\u20b91234567.891" "(\u20b95.50)" "\u20b90.00" "INR\u00a01,234,567.891" "(INR\u00a05.50)"
+en-US KWD: "KWD1234567.891" "(KWD5.500)" "KWD0.000" "KWD\u00a01,234,567.891" "(KWD\u00a05.500)"
+en-US CHF: "CHF1234567.891" "(CHF5.50)" "CHF0.00" "CHF\u00a01,234,567.891" "(CHF\u00a05.50)"
+en-US RUB: "\u20bd1234567.891" "(\u20bd5.50)" "\u20bd0.00" "RUB\u00a01,234,567.891" "(RUB\u00a05.50)"
+en-US SAR: "SAR1234567.891" "(SAR5.50)" "SAR0.00" "SAR\u00a01,234,567.891" "(SAR\u00a05.50)"
+de-DE USD: "1234567,891\u00a0$" "-5,50\u00a0$" "0,00\u00a0$" "1.234.567,891\u00a0USD" "-5,50\u00a0USD"
+de-DE EUR: "1234567,891\u00a0\u20ac" "-5,50\u00a0\u20ac" "0,00\u00a0\u20ac" "1.234.567,891\u00a0EUR" "-5,50\u00a0EUR"
+de-DE JPY: "1234567,891\u00a0\u00a5" "-5,5\u00a0\u00a5" "0\u00a0\u00a5" "1.234.567,891\u00a0JPY" "-5,5\u00a0JPY"
+de-DE CNY: "1234567,891\u00a0\u00a5" "-5,50\u00a0\u00a5" "0,00\u00a0\u00a5" "1.234.567,891\u00a0CNY" "-5,50\u00a0CNY"
+de-DE GBP: "1234567,891\u00a0\u00a3" "-5,50\u00a0\u00a3" "0,00\u00a0\u00a3" "1.234.567,891\u00a0GBP" "-5,50\u00a0GBP"
+de-DE INR: "1234567,891\u00a0\u20b9" "-5,50\u00a0\u20b9" "0,00\u00a0\u20b9" "1.234.567,891\u00a0INR" "-5,50\u00a0INR"
+de-DE KWD: "1234567,891\u00a0KWD" "-5,500\u00a0KWD" "0,000\u00a0KWD" "1.234.567,891\u00a0KWD" "-5,500\u00a0KWD"
+de-DE CHF: "1234567,891\u00a0CHF" "-5,50\u00a0CHF" "0,00\u00a0CHF" "1.234.567,891\u00a0CHF" "-5,50\u00a0CHF"
+de-DE RUB: "1234567,891\u00a0\u20bd" "-5,50\u00a0\u20bd" "0,00\u00a0\u20bd" "1.234.567,891\u00a0RUB" "-5,50\u00a0RUB"
+de-DE SAR: "1234567,891\u00a0SAR" "-5,50\u00a0SAR" "0,00\u00a0SAR" "1.234.567,891\u00a0SAR" "-5,50\u00a0SAR"
+fr-FR USD: "1234567,891\u00a0$" "-5,50\u00a0$" "0,00\u00a0$" "1\u202f234\u202f567,891\u00a0USD" "-5,50\u00a0USD"
+fr-FR EUR: "1234567,891\u00a0\u20ac" "-5,50\u00a0\u20ac" "0,00\u00a0\u20ac" "1\u202f234\u202f567,891\u00a0EUR" "-5,50\u00a0EUR"
+fr-FR JPY: "1234567,891\u00a0\u00a5" "-5,5\u00a0\u00a5" "0\u00a0\u00a5" "1\u202f234\u202f567,891\u00a0JPY" "-5,5\u00a0JPY"
+fr-FR CNY: "1234567,891\u00a0\u00a5" "-5,50\u00a0\u00a5" "0,00\u00a0\u00a5" "1\u202f234\u202f567,891\u00a0CNY" "-5,50\u00a0CNY"
+fr-FR GBP: "1234567,891\u00a0\u00a3" "-5,50\u00a0\u00a3" "0,00\u00a0\u00a3" "1\u202f234\u202f567,891\u00a0GBP" "-5,50\u00a0GBP"
+fr-FR INR: "1234567,891\u00a0\u20b9" "-5,50\u00a0\u20b9" "0,00\u00a0\u20b9" "1\u202f234\u202f567,891\u00a0INR" "-5,50\u00a0INR"
+fr-FR KWD: "1234567,891\u00a0KWD" "-5,500\u00a0KWD" "0,000\u00a0KWD" "1\u202f234\u202f567,891\u00a0KWD" "-5,500\u00a0KWD"
+fr-FR CHF: "1234567,891\u00a0CHF" "-5,50\u00a0CHF" "0,00\u00a0CHF" "1\u202f234\u202f567,891\u00a0CHF" "-5,50\u00a0CHF"
+fr-FR RUB: "1234567,891\u00a0\u20bd" "-5,50\u00a0\u20bd" "0,00\u00a0\u20bd" "1\u202f234\u202f567,891\u00a0RUB" "-5,50\u00a0RUB"
+fr-FR SAR: "1234567,891\u00a0SAR" "-5,50\u00a0SAR" "0,00\u00a0SAR" "1\u202f234\u202f567,891\u00a0SAR" "-5,50\u00a0SAR"
+zh-CN USD: "$1234567.891" "$-5.50" "$0.00" "USD\u00a01,234,567.891" "USD\u00a0-5.50"
+zh-CN EUR: "\u20ac1234567.891" "\u20ac-5.50" "\u20ac0.00" "EUR\u00a01,234,567.891" "EUR\u00a0-5.50"
+zh-CN JPY: "JPY\u00a01234567.891" "JPY\u00a0-5.5" "JPY\u00a00" "JPY\u00a01,234,567.891" "JPY\u00a0-5.5"
+zh-CN CNY: "\u00a51234567.891" "\u00a5-5.50" "\u00a50.00" "CNY\u00a01,234,567.891" "CNY\u00a0-5.50"
+zh-CN GBP: "\u00a31234567.891" "\u00a3-5.50" "\u00a30.00" "GBP\u00a01,234,567.891" "GBP\u00a0-5.50"
+zh-CN INR: "\u20b91234567.891" "\u20b9-5.50" "\u20b90.00" "INR\u00a01,234,567.891" "INR\u00a0-5.50"
+zh-CN KWD: "KWD1234567.891" "KWD-5.500" "KWD0.000" "KWD\u00a01,234,567.891" "KWD\u00a0-5.500"
+zh-CN CHF: "CHF1234567.891" "CHF-5.50" "CHF0.00" "CHF\u00a01,234,567.891" "CHF\u00a0-5.50"
+zh-CN RUB: "\u20bd1234567.891" "\u20bd-5.50" "\u20bd0.00" "RUB\u00a01,234,567.891" "RUB\u00a0-5.50"
+zh-CN SAR: "SAR1234567.891" "SAR-5.50" "SAR0.00" "SAR\u00a01,234,567.891" "SAR\u00a0-5.50"
+ja-JP USD: "$1234567.891" "-$5.50" "$0.00" "USD\u00a01,234,567.891" "USD\u00a0-5.50"
+ja-JP EUR: "\u20ac1234567.891" "-\u20ac5.50" "\u20ac0.00" "EUR\u00a01,234,567.891" "EUR\u00a0-5.50"
+ja-JP JPY: "\uffe51234567.891" "-\uffe55.5" "\uffe50" "JPY\u00a01,234,567.891" "JPY\u00a0-5.5"
+ja-JP CNY: "CNY\u00a01234567.891" "CNY\u00a0-5.50" "CNY\u00a00.00" "CNY\u00a01,234,567.891" "CNY\u00a0-5.50"
+ja-JP GBP: "\u00a31234567.891" "-\u00a35.50" "\u00a30.00" "GBP\u00a01,234,567.891" "GBP\u00a0-5.50"
+ja-JP INR: "\u20b91234567.891" "-\u20b95.50" "\u20b90.00" "INR\u00a01,234,567.891" "INR\u00a0-5.50"
+ja-JP KWD: "KWD1234567.891" "-KWD5.500" "KWD0.000" "KWD\u00a01,234,567.891" "KWD\u00a0-5.500"
+ja-JP CHF: "CHF1234567.891" "-CHF5.50" "CHF0.00" "CHF\u00a01,234,567.891" "CHF\u00a0-5.50"
+ja-JP RUB: "\u20bd1234567.891" "-\u20bd5.50" "\u20bd0.00" "RUB\u00a01,234,567.891" "RUB\u00a0-5.50"
+ja-JP SAR: "SAR1234567.891" "-SAR5.50" "SAR0.00" "SAR\u00a01,234,567.891" "SAR\u00a0-5.50"
+hi-IN USD: "$1234567.891" "$\u00a0-5.50" "$0.00" "USD\u00a012,34,567.891" "USD\u00a0-5.50"
+hi-IN EUR: "\u20ac1234567.891" "\u20ac\u00a0-5.50" "\u20ac0.00" "EUR\u00a012,34,567.891" "EUR\u00a0-5.50"
+hi-IN JPY: "\u00a51234567.891" "\u00a5\u00a0-5.5" "\u00a50" "JPY\u00a012,34,567.891" "JPY\u00a0-5.5"
+hi-IN CNY: "\u00a51234567.891" "\u00a5\u00a0-5.50" "\u00a50.00" "CNY\u00a012,34,567.891" "CNY\u00a0-5.50"
+hi-IN GBP: "\u00a31234567.891" "\u00a3\u00a0-5.50" "\u00a30.00" "GBP\u00a012,34,567.891" "GBP\u00a0-5.50"
+hi-IN INR: "\u20b91234567.891" "\u20b9\u00a0-5.50" "\u20b90.00" "INR\u00a012,34,567.891" "INR\u00a0-5.50"
+hi-IN KWD: "KWD1234567.891" "KWD\u00a0-5.500" "KWD0.000" "KWD\u00a012,34,567.891" "KWD\u00a0-5.500"
+hi-IN CHF: "CHF1234567.891" "CHF\u00a0-5.50" "CHF0.00" "CHF\u00a012,34,567.891" "CHF\u00a0-5.50"
+hi-IN RUB: "\u20bd1234567.891" "\u20bd\u00a0-5.50" "\u20bd0.00" "RUB\u00a012,34,567.891" "RUB\u00a0-5.50"
+hi-IN SAR: "SAR1234567.891" "SAR\u00a0-5.50" "SAR0.00" "SAR\u00a012,34,567.891" "SAR\u00a0-5.50"
+ar-SA USD: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0US$" "-\u0665\u066b\u0665\u0660\u00a0US$" "\u0660\u066b\u0660\u0660\u00a0US$" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0USD" "-\u0665\u066b\u0665\u0660\u00a0USD"
+ar-SA EUR: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0\u20ac" "-\u0665\u066b\u0665\u0660\u00a0\u20ac" "\u0660\u066b\u0660\u0660\u00a0\u20ac" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0EUR" "-\u0665\u066b\u0665\u0660\u00a0EUR"
+ar-SA JPY: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0JP\u00a5" "-\u0665\u066b\u0665\u00a0JP\u00a5" "\u0660\u00a0JP\u00a5" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0JPY" "-\u0665\u066b\u0665\u00a0JPY"
+ar-SA CNY: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0CN\u00a5" "-\u0665\u066b\u0665\u0660\u00a0CN\u00a5" "\u0660\u066b\u0660\u0660\u00a0CN\u00a5" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0CNY" "-\u0665\u066b\u0665\u0660\u00a0CNY"
+ar-SA GBP: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0UK\u00a3" "-\u0665\u066b\u0665\u0660\u00a0UK\u00a3" "\u0660\u066b\u0660\u0660\u00a0UK\u00a3" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0GBP" "-\u0665\u066b\u0665\u0660\u00a0GBP"
+ar-SA INR: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0\u20b9" "-\u0665\u066b\u0665\u0660\u00a0\u20b9" "\u0660\u066b\u0660\u0660\u00a0\u20b9" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0INR" "-\u0665\u066b\u0665\u0660\u00a0INR"
+ar-SA KWD: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0\u062f.\u0643.\u200f" "-\u0665\u066b\u0665\u0660\u0660\u00a0\u062f.\u0643.\u200f" "\u0660\u066b\u0660\u0660\u0660\u00a0\u062f.\u0643.\u200f" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0KWD" "-\u0665\u066b\u0665\u0660\u0660\u00a0KWD"
+ar-SA CHF: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0CHF" "-\u0665\u066b\u0665\u0660\u00a0CHF" "\u0660\u066b\u0660\u0660\u00a0CHF" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0CHF" "-\u0665\u066b\u0665\u0660\u00a0CHF"
+ar-SA RUB: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0\u20bd" "-\u0665\u066b\u0665\u0660\u00a0\u20bd" "\u0660\u066b\u0660\u0660\u00a0\u20bd" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0RUB" "-\u0665\u066b\u0665\u0660\u00a0RUB"
+ar-SA SAR: "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0\u0631.\u0633.\u200f" "-\u0665\u066b\u0665\u0660\u00a0\u0631.\u0633.\u200f" "\u0660\u066b\u0660\u0660\u00a0\u0631.\u0633.\u200f" "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669\u0661\u00a0SAR" "-\u0665\u066b\u0665\u0660\u00a0SAR"
+de-CH USD: "$\u00a01234567.891" "$-5.50" "$\u00a00.00" "USD\u00a01\u2019234\u2019567.891" "USD\u00a0-5.50"
+de-CH EUR: "EUR\u00a01234567.891" "EUR-5.50" "EUR\u00a00.00" "EUR\u00a01\u2019234\u2019567.891" "EUR\u00a0-5.50"
+de-CH JPY: "\u00a5\u00a01234567.891" "\u00a5-5.5" "\u00a5\u00a00" "JPY\u00a01\u2019234\u2019567.891" "JPY\u00a0-5.5"
+de-CH CNY: "\u00a5\u00a01234567.891" "\u00a5-5.50" "\u00a5\u00a00.00" "CNY\u00a01\u2019234\u2019567.891" "CNY\u00a0-5.50"
+de-CH GBP: "\u00a3\u00a01234567.891" "\u00a3-5.50" "\u00a3\u00a00.00" "GBP\u00a01\u2019234\u2019567.891" "GBP\u00a0-5.50"
+de-CH INR: "\u20b9\u00a01234567.891" "\u20b9-5.50" "\u20b9\u00a00.00" "INR\u00a01\u2019234\u2019567.891" "INR\u00a0-5.50"
+de-CH KWD: "KWD\u00a01234567.891" "KWD-5.500" "KWD\u00a00.000" "KWD\u00a01\u2019234\u2019567.891" "KWD\u00a0-5.500"
+de-CH CHF: "CHF\u00a01234567.891" "CHF-5.50" "CHF\u00a00.00" "CHF\u00a01\u2019234\u2019567.891" "CHF\u00a0-5.50"
+de-CH RUB: "\u20bd\u00a01234567.891" "\u20bd-5.50" "\u20bd\u00a00.00" "RUB\u00a01\u2019234\u2019567.891" "RUB\u00a0-5.50"
+de-CH SAR: "SAR\u00a01234567.891" "SAR-5.50" "SAR\u00a00.00" "SAR\u00a01\u2019234\u2019567.891" "SAR\u00a0-5.50"
+en-GB USD: "$1234567.891" "-$5.50" "$0.00" "USD\u00a01,234,567.891" "USD\u00a0-5.50"
+en-GB EUR: "\u20ac1234567.891" "-\u20ac5.50" "\u20ac0.00" "EUR\u00a01,234,567.891" "EUR\u00a0-5.50"
+en-GB JPY: "\u00a51234567.891" "-\u00a55.5" "\u00a50" "JPY\u00a01,234,567.891" "JPY\u00a0-5.5"
+en-GB CNY: "\u00a51234567.891" "-\u00a55.50" "\u00a50.00" "CNY\u00a01,234,567.891" "CNY\u00a0-5.50"
+en-GB GBP: "\u00a31234567.891" "-\u00a35.50" "\u00a30.00" "GBP\u00a01,234,567.891" "GBP\u00a0-5.50"
+en-GB INR: "\u20b91234567.891" "-\u20b95.50" "\u20b90.00" "INR\u00a01,234,567.891" "INR\u00a0-5.50"
+en-GB KWD: "KWD1234567.891" "-KWD5.500" "KWD0.000" "KWD\u00a01,234,567.891" "KWD\u00a0-5.500"
+en-GB CHF: "CHF1234567.891" "-CHF5.50" "CHF0.00" "CHF\u00a01,234,567.891" "CHF\u00a0-5.50"
+en-GB RUB: "\u20bd1234567.891" "-\u20bd5.50" "\u20bd0.00" "RUB\u00a01,234,567.891" "RUB\u00a0-5.50"
+en-GB SAR: "SAR1234567.891" "-SAR5.50" "SAR0.00" "SAR\u00a01,234,567.891" "SAR\u00a0-5.50"
+pt-BR USD: "$\u00a01234567,891" "-$\u00a05,50" "$\u00a00,00" "USD\u00a01.234.567,891" "USD\u00a0-5,50"
+pt-BR EUR: "\u20ac\u00a01234567,891" "-\u20ac\u00a05,50" "\u20ac\u00a00,00" "EUR\u00a01.234.567,891" "EUR\u00a0-5,50"
+pt-BR JPY: "\u00a5\u00a01234567,891" "-\u00a5\u00a05,5" "\u00a5\u00a00" "JPY\u00a01.234.567,891" "JPY\u00a0-5,5"
+pt-BR CNY: "\u00a5\u00a01234567,891" "-\u00a5\u00a05,50" "\u00a5\u00a00,00" "CNY\u00a01.234.567,891" "CNY\u00a0-5,50"
+pt-BR GBP: "\u00a3\u00a01234567,891" "-\u00a3\u00a05,50" "\u00a3\u00a00,00" "GBP\u00a01.234.567,891" "GBP\u00a0-5,50"
+pt-BR INR: "\u20b9\u00a01234567,891" "-\u20b9\u00a05,50" "\u20b9\u00a00,00" "INR\u00a01.234.567,891" "INR\u00a0-5,50"
+pt-BR KWD: "KWD\u00a01234567,891" "-KWD\u00a05,500" "KWD\u00a00,000" "KWD\u00a01.234.567,891" "KWD\u00a0-5,500"
+pt-BR CHF: "CHF\u00a01234567,891" "-CHF\u00a05,50" "CHF\u00a00,00" "CHF\u00a01.234.567,891" "CHF\u00a0-5,50"
+pt-BR RUB: "\u20bd\u00a01234567,891" "-\u20bd\u00a05,50" "\u20bd\u00a00,00" "RUB\u00a01.234.567,891" "RUB\u00a0-5,50"
+pt-BR SAR: "SAR\u00a01234567,891" "-SAR\u00a05,50" "SAR\u00a00,00" "SAR\u00a01.234.567,891" "SAR\u00a0-5,50"
+ru-RU USD: "1234567,891\u00a0$" "-5,50\u00a0$" "0,00\u00a0$" "1\u00a0234\u00a0567,891\u00a0USD" "-5,50\u00a0USD"
+ru-RU EUR: "1234567,891\u00a0\u20ac" "-5,50\u00a0\u20ac" "0,00\u00a0\u20ac" "1\u00a0234\u00a0567,891\u00a0EUR" "-5,50\u00a0EUR"
+ru-RU JPY: "1234567,891\u00a0\u00a5" "-5,5\u00a0\u00a5" "0\u00a0\u00a5" "1\u00a0234\u00a0567,891\u00a0JPY" "-5,5\u00a0JPY"
+ru-RU CNY: "1234567,891\u00a0\u00a5" "-5,50\u00a0\u00a5" "0,00\u00a0\u00a5" "1\u00a0234\u00a0567,891\u00a0CNY" "-5,50\u00a0CNY"
+ru-RU GBP: "1234567,891\u00a0\u00a3" "-5,50\u00a0\u00a3" "0,00\u00a0\u00a3" "1\u00a0234\u00a0567,891\u00a0GBP" "-5,50\u00a0GBP"
+ru-RU INR: "1234567,891\u00a0\u20b9" "-5,50\u00a0\u20b9" "0,00\u00a0\u20b9" "1\u00a0234\u00a0567,891\u00a0INR" "-5,50\u00a0INR"
+ru-RU KWD: "1234567,891\u00a0KWD" "-5,500\u00a0KWD" "0,000\u00a0KWD" "1\u00a0234\u00a0567,891\u00a0KWD" "-5,500\u00a0KWD"
+ru-RU CHF: "1234567,891\u00a0CHF" "-5,50\u00a0CHF" "0,00\u00a0CHF" "1\u00a0234\u00a0567,891\u00a0CHF" "-5,50\u00a0CHF"
+ru-RU RUB: "1234567,891\u00a0\u20bd" "-5,50\u00a0\u20bd" "0,00\u00a0\u20bd" "1\u00a0234\u00a0567,891\u00a0RUB" "-5,50\u00a0RUB"
+ru-RU SAR: "1234567,891\u00a0SAR" "-5,50\u00a0SAR" "0,00\u00a0SAR" "1\u00a0234\u00a0567,891\u00a0SAR" "-5,50\u00a0SAR"
+sv-SE USD: "1234567,891\u00a0$" "-5,50\u00a0$" "0,00\u00a0$" "1\u00a0234\u00a0567,891\u00a0USD" "-5,50\u00a0USD"
+sv-SE EUR: "1234567,891\u00a0\u20ac" "-5,50\u00a0\u20ac" "0,00\u00a0\u20ac" "1\u00a0234\u00a0567,891\u00a0EUR" "-5,50\u00a0EUR"
+sv-SE JPY: "1234567,891\u00a0\u00a5" "-5,5\u00a0\u00a5" "0\u00a0\u00a5" "1\u00a0234\u00a0567,891\u00a0JPY" "-5,5\u00a0JPY"
+sv-SE CNY: "1234567,891\u00a0\u00a5" "-5,50\u00a0\u00a5" "0,00\u00a0\u00a5" "1\u00a0234\u00a0567,891\u00a0CNY" "-5,50\u00a0CNY"
+sv-SE GBP: "1234567,891\u00a0\u00a3" "-5,50\u00a0\u00a3" "0,00\u00a0\u00a3" "1\u00a0234\u00a0567,891\u00a0GBP" "-5,50\u00a0GBP"
+sv-SE INR: "1234567,891\u00a0\u20b9" "-5,50\u00a0\u20b9" "0,00\u00a0\u20b9" "1\u00a0234\u00a0567,891\u00a0INR" "-5,50\u00a0INR"
+sv-SE KWD: "1234567,891\u00a0KWD" "-5,500\u00a0KWD" "0,000\u00a0KWD" "1\u00a0234\u00a0567,891\u00a0KWD" "-5,500\u00a0KWD"
+sv-SE CHF: "1234567,891\u00a0CHF" "-5,50\u00a0CHF" "0,00\u00a0CHF" "1\u00a0234\u00a0567,891\u00a0CHF" "-5,50\u00a0CHF"
+sv-SE RUB: "1234567,891\u00a0\u20bd" "-5,50\u00a0\u20bd" "0,00\u00a0\u20bd" "1\u00a0234\u00a0567,891\u00a0RUB" "-5,50\u00a0RUB"
+sv-SE SAR: "1234567,891\u00a0SAR" "-5,50\u00a0SAR" "0,00\u00a0SAR" "1\u00a0234\u00a0567,891\u00a0SAR" "-5,50\u00a0SAR"
+AED "AED1.50" "AED1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ALL "ALL1.5" "ALL1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+AMD "\u058f1.50" "\u058f1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ARS "ARS\u00a01.50" "ARS\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+AUD "AUD\u00a01.50" "AUD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+AZN "\u20bc1.50" "\u20bc1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BAM "KM1.50" "KM1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BDT "\u09f31.50" "\u09f31234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BGN "BGN1.50" "BGN1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BHD "BHD1.500" "BHD1234.568"  region "US" digits 1.3 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BIF "BIF1.5" "BIF1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BND "BND\u00a01.50" "BND\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BOB "Bs1.50" "Bs1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BRL "R$1.50" "R$1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+BYN "BYN1.50" "BYN1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+CAD "CAD\u00a01.50" "CAD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+CLF "CLF1.5000" "CLF1234.5678"  region "US" digits 1.4 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+CLP "CLP\u00a01.5" "CLP\u00a01235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+COP "COP\u00a01.50" "COP\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+CRC "\u20a11.50" "\u20a11234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+CZK "K\u010d1.50" "K\u010d1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+DJF "DJF1.5" "DJF1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+DKK "kr1.50" "kr1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+DZD "DZD1.50" "DZD1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+EGP "E\u00a31.50" "E\u00a31234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ETB "ETB1.50" "ETB1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+GEL "\u20be1.50" "\u20be1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+GNF "FG1.5" "FG1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+HKD "HKD\u00a01.50" "HKD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+HRK "kn1.50" "kn1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+HUF "Ft1.50" "Ft1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+IDR "Rp1.50" "Rp1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ILS "\u20aa1.50" "\u20aa1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+IQD "IQD1.5" "IQD1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+IRR "IRR1.5" "IRR1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ISK "kr1.5" "kr1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+JOD "JOD1.500" "JOD1234.568"  region "US" digits 1.3 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+KES "KES1.50" "KES1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+KHR "\u17db1.50" "\u17db1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+KMF "CF1.5" "CF1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+KRW "\u20a91.5" "\u20a91235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+KZT "\u20b81.50" "\u20b81234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+LAK "\u20ad1.5" "\u20ad1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+LBP "L\u00a31.5" "L\u00a31235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+LKR "Rs1.50" "Rs1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+LYD "LYD1.500" "LYD1234.568"  region "US" digits 1.3 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MAD "MAD1.50" "MAD1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MKD "MKD1.50" "MKD1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MNT "\u20ae1.50" "\u20ae1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MOP "MOP1.50" "MOP1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MXN "MXN\u00a01.50" "MXN\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+MYR "RM1.50" "RM1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+NGN "\u20a61.50" "\u20a61234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+NOK "kr1.50" "kr1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+NPR "Rs1.50" "Rs1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+NZD "NZD\u00a01.50" "NZD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+OMR "OMR1.500" "OMR1234.568"  region "US" digits 1.3 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+PEN "PEN1.50" "PEN1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+PHP "\u20b11.50" "\u20b11234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+PKR "Rs1.50" "Rs1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+PLN "z\u01421.50" "z\u01421234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+PYG "\u20b21.5" "\u20b21235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+QAR "QAR1.50" "QAR1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+RON "lei1.50" "lei1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+RSD "RSD1.5" "RSD1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+RWF "RF1.5" "RF1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+SEK "kr1.50" "kr1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+SGD "SGD\u00a01.50" "SGD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+SYP "\u00a31.5" "\u00a31235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+THB "\u0e3f1.50" "\u0e3f1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+TND "TND1.500" "TND1234.568"  region "US" digits 1.3 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+TRY "\u20ba1.50" "\u20ba1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+TWD "TWD\u00a01.50" "TWD\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+UAH "\u20b41.50" "\u20b41234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+UGX "UGX1.5" "UGX1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+UYU "UYU\u00a01.50" "UYU\u00a01234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+UZS "UZS1.50" "UZS1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+VND "\u20ab1.5" "\u20ab1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+VUV "VUV1.5" "VUV1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+XAF "FCFA1.5" "FCFA1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+XOF "F\u202fCFA1.5" "F\u202fCFA1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+XPF "CFPF1.5" "CFPF1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+YER "YER1.5" "YER1235"  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+ZAR "R1.50" "R1234.57"  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder some 00000000
+done

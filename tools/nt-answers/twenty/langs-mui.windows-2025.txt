@@ -1,0 +1,25 @@
+-- mui
+none: 80004003 alone
+empty: 00000000 [0]
+en-US: 00000000 [1 "en-US"]
+EN-us: 00000000 [1 "en-US"]
+en: 00000000 [1 "en-GB"]
+zh: 00000000 [1 "zh-CN"]
+zh-Hans: 00000000 [1 "zh-CN"]
+zh-Hans-CN: 00000000 [1 "zh-CN"]
+zh-CN: 00000000 [1 "zh-CN"]
+zh-Hant-HK: 00000000 [1 "zh-TW"]
+three: 00000000 [3 "fr-CA" "de-DE" "ja-JP"]
+twice: 00000000 [1 "fr-FR"]
+xx: 00000000 [1 "xx"]
+xx fr: 00000000 [2 "xx" "fr-FR"]
+bad: 80070057 none
+fr bad: 00000000 [1 "fr-FR"]
+blank: 80004003 none
+sr: 00000000 [1 "sr-Latn-RS"]
+no: 00000000 [1 "no"]
+en-FR: 00000000 [1 "en-GB"]
+unicode: 00000000 [1 "de-DE"]
+private: 00000000 [1 "x-private"]
+es: 00000000 [2 "es-ES" "es-MX"]
+six: 00000000 [6 "en-US" "zh-CN" "zh-TW" "ja-JP" "ko-KR" "ru-RU"]

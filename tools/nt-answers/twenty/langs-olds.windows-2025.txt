@@ -1,0 +1,520 @@
+-- olds
+ab Cyrl 0
+af Latn 0
+am Ethi 0
+ar Arab 1
+as Beng 0
+ay Latn 0
+be Cyrl 0
+bg Cyrl 0
+bn Beng 0
+bs Latn 0
+ca Latn 0
+ch Latn 0
+cs Latn 0
+cy Latn 0
+da Latn 0
+de Latn 0
+dv Thaa 1
+dz Tibt 0
+el Grek 0
+en Latn 0
+eo Latn 0
+es Latn 0
+et Latn 0
+eu Latn 0
+fa Arab 1
+fi Latn 0
+fj Latn 0
+fo Latn 0
+fr Latn 0
+fy Latn 0
+ga Latn 0
+gl Latn 0
+gn Latn 0
+gu Gujr 0
+gv Latn 0
+he Hebr 1
+hi Deva 0
+hr Latn 0
+ht Latn 0
+hu Latn 0
+hy Armn 0
+id Latn 0
+in > id Latn 0
+is Latn 0
+it Latn 0
+iw > he Hebr 1
+ja Jpan 0
+ji > yi Hebr 1
+jw > jv Zyyy 0
+ka Geor 0
+kk Cyrl 0
+kl Latn 0
+km Khmr 0
+kn Knda 0
+ko Kore 0
+la Latn 0
+lb Latn 0
+ln Latn 0
+lo Laoo 0
+lt Latn 0
+lv Latn 0
+mg Latn 0
+mh Latn 0
+mi > mi-Latn Latn 0
+mk Cyrl 0
+ml Mlym 0
+mo > ro Latn 0
+mr Deva 0
+ms Latn 0
+mt Latn 0
+my Mymr 0
+na Latn 0
+nb Latn 0
+nd Latn 0
+ne Deva 0
+nl Latn 0
+nn Latn 0
+no Latn 0
+nr Latn 0
+ny Latn 0
+om Latn 0
+or Orya 0
+pa Guru 0
+pl Latn 0
+ps Arab 1
+pt Latn 0
+qu Latn 0
+rm Latn 0
+rn Latn 0
+ro Latn 0
+ru Cyrl 0
+rw Latn 0
+sg Latn 0
+si Sinh 0
+sk Latn 0
+sl Latn 0
+sm Latn 0
+so Latn 0
+sq Latn 0
+ss Latn 0
+st Latn 0
+sv Latn 0
+sw Latn 0
+ta Taml 0
+te Telu 0
+th Thai 0
+ti Ethi 0
+tl Latn 0
+tn Latn 0
+to Latn 0
+tr Latn 0
+ts Latn 0
+uk Cyrl 0
+ur Arab 1
+ve Latn 0
+vi Latn 0
+wo > wo-Latn Latn 0
+xh Latn 0
+yi Hebr 1
+zu Latn 0
+aam > aas Zyyy 0
+adp > dz Tibt 0
+aue > ktz Zyyy 0
+ayx > nun Zyyy 0
+bgm > bcg Zyyy 0
+bjd > drl Zyyy 0
+ccq > rki Zyyy 0
+cjr > mom Zyyy 0
+cka > cmr Zyyy 0
+cmk > xch Zyyy 0
+coy > pij Zyyy 0
+cqu > quh Zyyy 0
+drh > khk Zyyy 0
+drw > prs-Arab Arab 1
+gav > dev Zyyy 0
+gfx > vaj Zyyy 0
+ggn > gvr Zyyy 0
+gti > nyc Zyyy 0
+guv > duz Zyyy 0
+hrr > jal Zyyy 0
+ibi > opa Zyyy 0
+ilw > gal Zyyy 0
+jeg > oyb Zyyy 0
+kgc > tdf Zyyy 0
+kgh > kml Zyyy 0
+koj > kwv Zyyy 0
+krm > bmf Zyyy 0
+ktr > dtp Zyyy 0
+kvs > gdj Zyyy 0
+kwq > yam Zyyy 0
+kxe > tvd Zyyy 0
+kzj > dtp Zyyy 0
+kzt > dtp Zyyy 0
+lii > raq Zyyy 0
+lmm > rmx Zyyy 0
+meg > cir Zyyy 0
+mst > mry Zyyy 0
+mwj > vaj Zyyy 0
+myt > mry Zyyy 0
+nad > xny Zyyy 0
+nnx > ngv Zyyy 0
+nts > pij Zyyy 0
+oun > vaj Zyyy 0
+pcr > adx Zyyy 0
+pmc > huw Zyyy 0
+pmu > phr Zyyy 0
+ppa > bfy Zyyy 0
+ppr > lcq Zyyy 0
+pry > prt Zyyy 0
+puz > pub Zyyy 0
+sca > hle Zyyy 0
+skk > oyb Zyyy 0
+tdu > dtp Zyyy 0
+thc > tpo Zyyy 0
+thx > oyb Zyyy 0
+tie > ras Zyyy 0
+tkk > twm Zyyy 0
+tlw > weo Zyyy 0
+tmp > tyj Zyyy 0
+tne > kak Zyyy 0
+tnf > prs-Arab Arab 1
+tsf > taj Zyyy 0
+uok > ema Zyyy 0
+xba > cax Zyyy 0
+xia > acn Zyyy 0
+xkh > waw Zyyy 0
+ybd > rki Zyyy 0
+yma > lrr Zyyy 0
+ymt > mtm Zyyy 0
+yos > zom Zyyy 0
+yuu > yug Zyyy 0
+dsb Latn 0
+frr Latn 0
+frs Latn 0
+gsw Latn 0
+hsb Latn 0
+kok Deva 0
+mai Deva 0
+men Latn 0
+nds Latn 0
+niu Latn 0
+nqo Nkoo 1
+nso Latn 0
+tem Latn 0
+tkl Latn 0
+tmh Latn 0
+tpi Latn 0
+tvl Latn 0
+zbl Blis 0
+ar-aao > aao Zyyy 0
+ar-abh > abh Zyyy 0
+ar-abv > abv Zyyy 0
+ar-acm > acm Zyyy 0
+ar-acq > acq Zyyy 0
+ar-acw > acw Zyyy 0
+ar-acx > acx Zyyy 0
+ar-acy > acy Zyyy 0
+ar-adf > adf Zyyy 0
+sgn-ads > ads Zyyy 0
+ar-aeb > aeb Zyyy 0
+ar-aec > aec Zyyy 0
+sgn-aed > aed Zyyy 0
+sgn-aen > aen Zyyy 0
+ar-afb > afb Zyyy 0
+sgn-afg > afg Zyyy 0
+ar-ajp > ajp Zyyy 0
+ar-apc > apc Zyyy 0
+ar-apd > apd Zyyy 0
+ar-arb > arb Zyyy 0
+ar-arq > arq Zyyy 0
+ar-ars > ars Zyyy 0
+ar-ary > ary Zyyy 0
+ar-arz > arz Zyyy 0
+sgn-ase > ase Zyyy 0
+sgn-asf > asf Zyyy 0
+sgn-asp > asp Zyyy 0
+sgn-asq > asq Zyyy 0
+sgn-asw > asw Zyyy 0
+ar-auz > auz Zyyy 0
+ar-avl > avl Zyyy 0
+ar-ayh > ayh Zyyy 0
+ar-ayl > ayl Zyyy 0
+ar-ayn > ayn Zyyy 0
+ar-ayp > ayp Zyyy 0
+ar-bbz > bbz Zyyy 0
+sgn-bfi > bfi Zyyy 0
+sgn-bfk > bfk Zyyy 0
+ms-bjn > bjn Zyyy 0
+sgn-bog > bog Zyyy 0
+sgn-bqn > bqn Zyyy 0
+sgn-bqy > bqy Zyyy 0
+ms-btj > btj Zyyy 0
+ms-bve > bve Zyyy 0
+sgn-bvl > bvl Zyyy 0
+ms-bvu > bvu Zyyy 0
+sgn-bzs > bzs Zyyy 0
+zh-cdo > cdo Zyyy 0
+sgn-cds > cds Zyyy 0
+zh-cjy > cjy Zyyy 0
+zh-cmn > cmn Zyyy 0
+ms-coa > coa Zyyy 0
+zh-cpx > cpx Zyyy 0
+sgn-csc > csc Zyyy 0
+sgn-csd > csd Zyyy 0
+sgn-cse > cse Zyyy 0
+sgn-csf > csf Zyyy 0
+sgn-csg > csg Zyyy 0
+sgn-csl > csl Zyyy 0
+sgn-csn > csn Zyyy 0
+sgn-csq > csq Zyyy 0
+sgn-csr > csr Zyyy 0
+zh-czh > czh Zyyy 0
+zh-czo > czo Zyyy 0
+sgn-doq > doq Zyyy 0
+sgn-dse > dse Zyyy 0
+sgn-dsl > dsl Zyyy 0
+ms-dup > dup Zyyy 0
+sgn-ecs > ecs Zyyy 0
+sgn-esl > esl Zyyy 0
+sgn-esn > esn Zyyy 0
+sgn-eso > eso Zyyy 0
+sgn-eth > eth Zyyy 0
+sgn-fcs > fcs Zyyy 0
+sgn-fse > fse Zyyy 0
+sgn-fsl > fsl Zyyy 0
+sgn-fss > fss Zyyy 0
+zh-gan > gan Zyyy 0
+sgn-gds > gds Zyyy 0
+kok-gom > gom Zyyy 0
+sgn-gse > gse Zyyy 0
+sgn-gsg > gsg Zyyy 0
+sgn-gsm > gsm Zyyy 0
+sgn-gss > gss Zyyy 0
+sgn-gus > gus Zyyy 0
+sgn-hab > hab Zyyy 0
+sgn-haf > haf Zyyy 0
+zh-hak > hak Zyyy 0
+sgn-hds > hds Zyyy 0
+ms-hji > hji Zyyy 0
+sgn-hks > hks Zyyy 0
+sgn-hos > hos Zyyy 0
+sgn-hps > hps Zyyy 0
+sgn-hsh > hsh Zyyy 0
+sgn-hsl > hsl Zyyy 0
+zh-hsn > hsn Zyyy 0
+sgn-icl > icl Zyyy 0
+sgn-iks > iks Zyyy 0
+sgn-ils > ils Zyyy 0
+sgn-inl > inl Zyyy 0
+sgn-ins > ins Zyyy 0
+sgn-ise > ise Zyyy 0
+sgn-isg > isg Zyyy 0
+sgn-isr > isr Zyyy 0
+ms-jak > jak Zyyy 0
+ms-jax > jax Zyyy 0
+sgn-jcs > jcs Zyyy 0
+sgn-jhs > jhs Zyyy 0
+sgn-jls > jls Zyyy 0
+sgn-jos > jos Zyyy 0
+sgn-jsl > jsl Zyyy 0
+sgn-jus > jus Zyyy 0
+sgn-kgi > kgi Zyyy 0
+kok-knn > knn Zyyy 0
+ms-kvb > kvb Zyyy 0
+sgn-kvk > kvk Zyyy 0
+ms-kvr > kvr Zyyy 0
+ms-kxd > kxd Zyyy 0
+sgn-lbs > lbs Zyyy 0
+ms-lce > lce Zyyy 0
+ms-lcf > lcf Zyyy 0
+ms-liw > liw Zyyy 0
+sgn-lls > lls Zyyy 0
+sgn-lsg > lsg Zyyy 0
+sgn-lsl > lsl Zyyy 0
+sgn-lso > lso Zyyy 0
+sgn-lsp > lsp Zyyy 0
+sgn-lst > lst Zyyy 0
+sgn-lsy > lsy Zyyy 0
+lv-ltg > ltg Zyyy 0
+lv-lvs > lvs Zyyy 0
+zh-lzh > lzh Zyyy 0
+ms-max > max Zyyy 0
+sgn-mdl > mdl Zyyy 0
+ms-meo > meo Zyyy 0
+ms-mfa > mfa Zyyy 0
+ms-mfb > mfb Zyyy 0
+sgn-mfs > mfs Zyyy 0
+ms-min > min Zyyy 0
+zh-mnp > mnp Zyyy 0
+ms-mqg > mqg Zyyy 0
+sgn-mre > mre Zyyy 0
+sgn-msd > msd Zyyy 0
+ms-msi > msi Zyyy 0
+sgn-msr > msr Zyyy 0
+ms-mui > mui Zyyy 0
+sgn-mzc > mzc Zyyy 0
+sgn-mzg > mzg Zyyy 0
+sgn-mzy > mzy Zyyy 0
+zh-nan > nan Zyyy 0
+sgn-nbs > nbs Zyyy 0
+sgn-ncs > ncs Zyyy 0
+sgn-nsi > nsi Zyyy 0
+sgn-nsl > nsl Zyyy 0
+sgn-nsp > nsp Zyyy 0
+sgn-nsr > nsr Zyyy 0
+sgn-nzs > nzs Zyyy 0
+sgn-okl > okl Zyyy 0
+ms-orn > orn Zyyy 0
+ms-ors > ors Zyyy 0
+ms-pel > pel Zyyy 0
+ar-pga > pga Zyyy 0
+sgn-pgz > pgz Zyyy 0
+sgn-pks > pks Zyyy 0
+sgn-prl > prl Zyyy 0
+sgn-prz > prz Zyyy 0
+sgn-psc > psc Zyyy 0
+sgn-psd > psd Zyyy 0
+ms-pse > pse Zyyy 0
+sgn-psg > psg Zyyy 0
+sgn-psl > psl Zyyy 0
+sgn-pso > pso Zyyy 0
+sgn-psp > psp Zyyy 0
+sgn-psr > psr Zyyy 0
+sgn-pys > pys Zyyy 0
+sgn-rms > rms Zyyy 0
+sgn-rsi > rsi Zyyy 0
+sgn-rsl > rsl Zyyy 0
+sgn-rsm > rsm Zyyy 0
+sgn-sdl > sdl Zyyy 0
+sgn-sfb > sfb Zyyy 0
+sgn-sfs > sfs Zyyy 0
+sgn-sgg > sgg Zyyy 0
+sgn-sgx > sgx Zyyy 0
+ar-shu > shu Zyyy 0
+sgn-slf > slf Zyyy 0
+sgn-sls > sls Zyyy 0
+sgn-sqk > sqk Zyyy 0
+sgn-sqs > sqs Zyyy 0
+ar-ssh > ssh Zyyy 0
+sgn-ssp > ssp Zyyy 0
+sgn-ssr > ssr Zyyy 0
+sgn-svk > svk Zyyy 0
+sw-swc > swc Zyyy 0
+sw-swh > swh Zyyy 0
+sgn-swl > swl Zyyy 0
+sgn-syy > syy Zyyy 0
+sgn-szs > szs Zyyy 0
+ms-tmw > tmw Zyyy 0
+sgn-tse > tse Zyyy 0
+sgn-tsm > tsm Zyyy 0
+sgn-tsq > tsq Zyyy 0
+sgn-tss > tss Zyyy 0
+sgn-tsy > tsy Zyyy 0
+sgn-tza > tza Zyyy 0
+sgn-ugn > ugn Zyyy 0
+sgn-ugy > ugy Zyyy 0
+sgn-ukl > ukl Zyyy 0
+sgn-uks > uks Zyyy 0
+ms-urk > urk Zyyy 0
+uz-uzn > uzn Zyyy 0
+uz-uzs > uzs Zyyy 0
+sgn-vgt > vgt Zyyy 0
+ms-vkk > vkk Zyyy 0
+ms-vkt > vkt Zyyy 0
+sgn-vsi > vsi Zyyy 0
+sgn-vsl > vsl Zyyy 0
+sgn-vsv > vsv Zyyy 0
+sgn-wbs > wbs Zyyy 0
+zh-wuu > wuu Zyyy 0
+sgn-xki > xki Zyyy 0
+sgn-xml > xml Zyyy 0
+ms-xmm > xmm Zyyy 0
+sgn-xms > xms Zyyy 0
+sgn-yds > yds Zyyy 0
+sgn-ygs > ygs Zyyy 0
+sgn-yhs > yhs Zyyy 0
+sgn-ysl > ysl Zyyy 0
+zh-yue > yue Zyyy 0
+sgn-zib > zib Zyyy 0
+ms-zlm > zlm Zyyy 0
+ms-zmi > zmi Zyyy 0
+sgn-zsl > zsl Zyyy 0
+ms-zsm > zsm Zyyy 0
+en-BU > en-MM Latn 0
+en-DD > en-DE Latn 0
+en-FX > en-FR Latn 0
+en-TP > en-TL Latn 0
+en-YD > en-YE Latn 0
+en-ZR > en-CD Latn 0
+art-lojban > jbo Zyyy 0
+en-GB-oed Latn 0
+i-ami > ami Zyyy 0
+i-bnn > bnn Zyyy 0
+i-hak > hak Zyyy 0
+i-klingon > tlh Zyyy 0
+i-lux > lb Latn 0
+i-navajo > nv Zyyy 0
+i-pwn > pwn Zyyy 0
+i-tao > tao Zyyy 0
+i-tay > tay Zyyy 0
+i-tsu > tsu Zyyy 0
+no-bok > nb Latn 0
+no-nyn > nn Latn 0
+sgn-BE-FR > sfb Zyyy 0
+sgn-BE-NL > vgt Zyyy 0
+sgn-CH-DE > sgg Zyyy 0
+zh-guoyu > cmn Zyyy 0
+zh-hakka > hak Zyyy 0
+zh-min-nan > nan Zyyy 0
+zh-xiang > hsn Zyyy 0
+az-Arab Arab 1
+az-Cyrl Cyrl 0
+az-Latn Latn 0
+be-Latn Latn 0
+bs-Cyrl Cyrl 0
+bs-Latn > bs Latn 0
+de-1901 Latn 0
+de-1996 Latn 0
+de-AT-1901 Latn 0
+de-AT-1996 Latn 0
+de-CH-1901 Latn 0
+de-CH-1996 Latn 0
+de-DE-1901 Latn 0
+de-DE-1996 Latn 0
+en-boont Latn 0
+en-scouse Latn 0
+es-419 Latn 0
+iu-Cans Cans 0
+iu-Latn Latn 0
+mn-Cyrl Cyrl 0
+mn-Mong Mong 2
+sl-nedis Latn 0
+sl-rozaj Latn 0
+sr-Cyrl Cyrl 0
+sr-Latn Latn 0
+tg-Arab Arab 1
+tg-Cyrl Cyrl 0
+uz-Cyrl Cyrl 0
+uz-Latn Latn 0
+yi-Latn Latn 0
+zh-cmn > cmn Zyyy 0
+zh-cmn-Hans > cmn-Hans Hans 0
+zh-cmn-Hant > cmn-Hant Hant 0
+zh-gan > gan Zyyy 0
+zh-Hans Hans 0
+zh-Hans-CN Hans 0
+zh-Hans-HK Hans 0
+zh-Hans-MO Hans 0
+zh-Hans-SG Hans 0
+zh-Hans-TW Hans 0
+zh-Hant Hant 0
+zh-Hant-CN Hant 0
+zh-Hant-HK Hant 0
+zh-Hant-MO Hant 0
+zh-Hant-SG Hant 0
+zh-Hant-TW Hant 0
+zh-wuu > wuu Zyyy 0
+zh-yue > yue Zyyy 0
+ja-Latn-hepburn-heploc Latn 0

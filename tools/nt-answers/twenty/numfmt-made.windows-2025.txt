@@ -1,0 +1,80 @@
+nothing: 80004003
+empty list: 80070057
+en-US: 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+en-US, no region: 80070057
+en-US, XX: 00000000
+  region "XX" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+en-US, ZZ: 00000000
+  region "ZZ" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+en-US, USA: 00000000
+  region "USA" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+en-US, 840: 00000000
+  region "840" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+en-US, us: 80070057
+en-US, nonsense: 80070057
+en: 00000000
+  region "DE" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en" "ZZ" languages "en"
+  zero signed 0 significant 0 rounder none 00000000
+de, US: 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "de" "ZZ" languages "de"
+  zero signed 0 significant 0 rounder none 00000000
+de-CH: 00000000
+  region "CH" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "de-CH" "ZZ" languages "de-CH"
+  zero signed 0 significant 0 rounder none 00000000
+xx: 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "xx"
+  zero signed 0 significant 0 rounder none 00000000
+xx, fr-FR: 00000000
+  region "FR" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "fr-FR" "ZZ" languages "xx" "fr-FR"
+  zero signed 0 significant 0 rounder none 00000000
+not a tag: 80070057
+empty name: 80070057
+zh-CN: 00000000
+  region "CN" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "zh-Hans-CN" "ZZ" languages "zh-CN"
+  zero signed 0 significant 0 rounder none 00000000
+zh-Hans-CN: 00000000
+  region "CN" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "zh-Hans-CN" "ZZ" languages "zh-Hans-CN" "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+ar-SA: 00000000
+  region "SA" digits 1.2 grouped 0 point 0 numerals "Arab" resolved "ar-SA" "ZZ" languages "ar-SA"
+  zero signed 0 significant 0 rounder none 00000000
+hi-IN: 00000000
+  region "IN" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "hi" "ZZ" languages "hi-IN"
+  zero signed 0 significant 0 rounder none 00000000
+en-US-u-nu-arab: 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Arab" resolved "en-US-u-nu-arab" "ZZ" languages "en-US-u-nu-arab"
+  zero signed 0 significant 0 rounder none 00000000
+EN-us: 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "ZZ" languages "EN-us"
+  zero signed 0 significant 0 rounder none 00000000
+money "USD": 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+  "USD" mode 0 put 00000000 mode 1 00000000 mode 2 80070057
+money "usd": 80070057
+money "EUR": 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+  "EUR" mode 0 put 00000000 mode 1 00000000 mode 2 80070057
+money "JPY": 00000000
+  region "US" digits 1.0 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+  "JPY" mode 0 put 00000000 mode 1 00000000 mode 2 80070057
+money "XXX": 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+  "XXX" mode 0 put 00000000 mode 1 00000000 mode 2 80070057
+money "ZZZ": 00000000
+  region "US" digits 1.2 grouped 0 point 0 numerals "Latn" resolved "en-US" "US" languages "en-US"
+  zero signed 0 significant 0 rounder none 00000000
+  "ZZZ" mode 0 put 00000000 mode 1 00000000 mode 2 80070057
+money "US": 80070057
+money "": 80070057
+money "DOLLAR": 80070057
+done

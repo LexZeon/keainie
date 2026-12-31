@@ -1,0 +1,144 @@
+en-US grouped 0
+  "": none none none
+  " ": none none none
+  "1": 1 1 1
+  "+1": none none none
+  "-1": -1 none -1
+  "- 1": none none none
+  "1-": none none none
+  "(1)": none none none
+  " 1 ": none none none
+  "1.": 1 1 1
+  ".5": none none 0.5
+  "-.5": none none -0.5
+  "1,234": 1234 1234 1234
+  "1,234.5": none none 1234.5
+  "12,34": none none none
+  "1,2,3": none none none
+  ",1": none none none
+  "1,": 1 1 1
+  "1.2.3": none none none
+  "1e3": none none none
+  "1E+3": none none none
+  "0x10": none none none
+  "abc": none none none
+  "1a": none none none
+  "a1": none none none
+  "1 2": none none none
+  "1 234": none none none
+  "00012": 12 12 12
+  "1234567890123456789": 1234567890123456789 1234567890123456789 1.2345678901234568e+18
+  "9223372036854775807": 9223372036854775807 9223372036854775807 9.2233720368547758e+18
+  "9223372036854775808": none 9223372036854775808 9.2233720368547758e+18
+  "18446744073709551615": none 18446744073709551615 1.8446744073709552e+19
+  "18446744073709551616": none none 1.8446744073709552e+19
+  "-9223372036854775808": -9223372036854775808 none -9.2233720368547758e+18
+  "0.1": none none 0.10000000000000001
+  "0.30000000000000004": none none 0.30000000000000004
+  "123456789012345678901234567890": none none 1.2345678901234568e+29
+  "NaN": none none nan
+  "\u221e": none none inf
+  "-\u221e": none none -inf
+  "Infinity": none none none
+  "$1": none none none
+  "1%": none none none
+  "\u0661\u0662": 12 12 12
+  "\uff11\uff12": 12 12 12
+  "\u22125": none none none
+  "1.50": none none 1.5
+  "-0": 0 none -0
+  "1\u00a0234": none none none
+  "\u200e5": none none none
+en-US grouped 1
+  "": none none none
+  " ": none none none
+  "1": 1 1 1
+  "+1": none none none
+  "-1": -1 none -1
+  "- 1": none none none
+  "1-": none none none
+  "(1)": none none none
+  " 1 ": none none none
+  "1.": 1 1 1
+  ".5": none none 0.5
+  "-.5": none none -0.5
+  "1,234": 1234 1234 1234
+  "1,234.5": none none 1234.5
+  "12,34": none none none
+  "1,2,3": none none none
+  ",1": none none none
+  "1,": 1 1 1
+  "1.2.3": none none none
+  "1e3": none none none
+  "1E+3": none none none
+  "0x10": none none none
+  "abc": none none none
+  "1a": none none none
+  "a1": none none none
+  "1 2": none none none
+  "1 234": none none none
+  "00012": 12 12 12
+  "1234567890123456789": 1234567890123456789 1234567890123456789 1.2345678901234568e+18
+  "9223372036854775807": 9223372036854775807 9223372036854775807 9.2233720368547758e+18
+  "9223372036854775808": none 9223372036854775808 9.2233720368547758e+18
+  "18446744073709551615": none 18446744073709551615 1.8446744073709552e+19
+  "18446744073709551616": none none 1.8446744073709552e+19
+  "-9223372036854775808": -9223372036854775808 none -9.2233720368547758e+18
+  "0.1": none none 0.10000000000000001
+  "0.30000000000000004": none none 0.30000000000000004
+  "123456789012345678901234567890": none none 1.2345678901234568e+29
+  "NaN": none none nan
+  "\u221e": none none inf
+  "-\u221e": none none -inf
+  "Infinity": none none none
+  "$1": none none none
+  "1%": none none none
+  "\u0661\u0662": 12 12 12
+  "\uff11\uff12": 12 12 12
+  "\u22125": none none none
+  "1.50": none none 1.5
+  "-0": 0 none -0
+  "1\u00a0234": none none none
+  "\u200e5": none none none
+DecimalFormatter de-DE
+  "1,5": none none 1.5
+  "1.234,5": none none 1234.5
+  "1.5": none none none
+  "1234": 1234 1234 1234
+DecimalFormatter fr-FR
+  "1,5": none none 1.5
+  "1 234,5": none none none
+  "1\u202f234,5": none none 1234.5
+  "1\u00a0234,5": none none none
+DecimalFormatter ar-SA
+  "1.5": none none 1.5
+  "\u0661\u066b\u0665": none none 1.5
+  "12": 12 12 12
+DecimalFormatter hi-IN
+  "12,34,567": 1234567 1234567 1234567
+  "\u0967\u0968": 12 12 12
+PercentFormatter en-US
+  "50%": none none 0.5
+  "50": none none none
+  "50 %": none none none
+  "%50": none none none
+  "12.5%": none none 0.125
+  "-5%": none none -0.050000000000000003
+  "50\u2030": none none none
+PermilleFormatter en-US
+  "50\u2030": none none 0.050000000000000003
+  "50%": none none none
+  "50": none none none
+money
+  "$1.50": none none 1.5
+  "1.50": none none none
+  "-$1.50": none none none
+  "($1.50)": none none -1.5
+  "$-1.50": none none none
+  "$ 1": none none none
+  "1$": none none none
+  "USD 1": none none none
+  "USD1.50": none none none
+  "\u20ac1": none none none
+  "$1,234.50": none none 1234.5
+done

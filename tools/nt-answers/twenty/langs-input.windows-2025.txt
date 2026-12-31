@@ -1,0 +1,8 @@
+-- input
+1 layouts, now 04090409
+try "en-US": 00000000 0, layout same
+try "en": 00000000 0, layout same
+try "EN-us": 00000000 0, layout same
+try "en-GB": 00000000 0, layout same
+try "en-US-x-a": 00000000 0, layout same
+try "en-Latn-US": 00000000 0, layout same

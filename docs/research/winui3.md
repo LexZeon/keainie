@@ -150,12 +150,28 @@ WinUI 3（Windows App SDK）是微软给新桌面软件的界面库，自己带�
 - 映射、抄、改内容时种类、层号、权限不对的，以前有的整个断言退出，现在照真机答参数错，或者整笔不做（`stagesurf.cpp`，一百零一行）。
 - `D2D1InvertMatrix` 和真机逐位一样（`invert.cpp`）；`RoFailFastWithErrorContext`、`IsErrorPropagationEnabled`（`failfast.c`、`errprop.c`）。
 
+## 示例页的内容，缺的是三个系统类
+
+点进一张卡片，页面的框在、中间空着；带数字输入框的页面一点进去程序就退出。都不是画的事，是系统类没有：每一页先建一张 Win2D 的画布，
+它问 `DisplayInformation`，要不到就抛异常，后面放内容的几句都没跑到；数字输入框（`NumberBox`）一建就要数字格式和语言两类。
+
+三类都先把真 Windows 问成几百上千行，再照着写（补丁 1008）：
+
+- **数字格式** `Windows.Globalization.NumberFormatting`：小数、百分比、千分比、货币的写和读，三十来种数字，两种取整。`numfmt.cpp` 九段，
+  真机两种位数一字不差，我们 1260 行差 10 行：七行是 Wine 的语言表里没有那几种语言，其余是有意不学的怪处。
+- **语言** `Windows.Globalization.Language`：标签照公开标准 BCP 47（RFC 5646）查，写错的照实答写错，旧名字换成新的（`iw` 换 `he`）；
+  换法拿 IANA 的公开登记表机械出题，真 Windows 只照办其中一部分，我们收的就是那一部分。以前写错的标签也答对，系统不认得的语言建不出来。
+  标签、换名、文字三段九百四十一行一字不差（`langs.cpp`）；
+  全部 2657 行对 2179，差的都是语言的名字：Wine 的语言数据和微软的不同，不照抄。
+- **显示器信息** `Windows.Graphics.Display.DisplayInformation`：照窗口、照显示器问倍数、朝向、大小、颜色。`dispinfo.cpp` 四段一百三十八行差一行
+  （无窗口的台子换不了分辨率）。换显示器、换倍数时该响的事件登记得上，还不会响。
+
+补完以后，示例程序「Basic input」一栏十四页里十一页打得开、内容齐全，数字框点得动；剩下三页带日历。
+
 ## 还差什么
 
 - 自己画、又要半透明或挖颜色的子窗口：我们一个顶层窗口才有一张画布，照不透明的画（B291）。
-- 点进一张卡片，页面的框出来了，中间的示例内容是空的：每一页先建一张 Win2D 的画布（`CanvasControl`），它要系统类
-  `Windows.Graphics.Display.DisplayInformation`，我们没有，异常一抛，后面放内容的几句都没跑（B292）。
-- 有数字输入框（`NumberBox`）的页面一点进去程序就退出：它要 `Windows.Globalization.NumberFormatting` 那一类，我们整类没有（B293）。
+- 带日历、时钟、日期的三页点了没反应：它们要 `Windows.Globalization.Calendar` 和写日期的 `DateTimeFormatting`，整类没有（B294）。
 - 底色真 Windows 是浅灰 F3F3F3，我们白的；小徽章里的星只剩一个点；字体不同。还没查到根。
 - 画面不动时占 12～16% 一个核，多半是它每帧醒一次：真 Windows 有 `DCompositionWaitForCompositorClock`，我们没有，它退回去等每一帧。
 - 手势库里触摸屏自己的平滑、横划没做（Mac 没有触摸屏）；输入口的 32 位那一半没做，真 Windows 上也建不出来。

@@ -1621,3 +1621,48 @@ twenty/failfast.c	twenty/failfast.windows-2025.txt	10	-lruntimeobject
 twenty/failfast.c	twenty/failfast.windows-2025.txt	3	-m32 -lruntimeobject	
 twenty/warpask.cpp	twenty/warpask.windows-2025.txt	22	-ld3d11 -ldxguid -luuid	
 twenty/warpask.cpp	twenty/warpask.windows-2025.txt	22	-m32 -ld3d11 -ldxguid -luuid	
+# WinRT 的数字格式、语言、显示器信息三类：WinUI 3 的数字输入框、示例页一出来就要（B292、B293）
+twenty/numfmt.cpp	twenty/numfmt-who.windows-2025.txt	21	-lruntimeobject -lole32 -luuid	who
+twenty/numfmt.cpp	twenty/numfmt-made.windows-2025.txt	80	-lruntimeobject -lole32 -luuid	made
+twenty/numfmt.cpp	twenty/numfmt-format.windows-2025.txt	130	-lruntimeobject -lole32 -luuid	format
+twenty/numfmt.cpp	twenty/numfmt-money.windows-2025.txt	289	-lruntimeobject -lole32 -luuid	money
+twenty/numfmt.cpp	twenty/numfmt-texts.windows-2025.txt	144	-lruntimeobject -lole32 -luuid	texts
+twenty/numfmt.cpp	twenty/numfmt-round.windows-2025.txt	76	-lruntimeobject -lole32 -luuid	round
+twenty/numfmt.cpp	twenty/numfmt-digits.windows-2025.txt	52	-lruntimeobject -lole32 -luuid	digits
+twenty/numfmt.cpp	twenty/numfmt-every.windows-2025.txt	344	-lruntimeobject -lole32 -luuid	every
+twenty/numfmt.cpp	twenty/numfmt-more.windows-2025.txt	114	-lruntimeobject -lole32 -luuid	more
+twenty/langs.cpp	twenty/langs-who.windows-2025.txt	10	-lruntimeobject -lole32 -luuid -luser32	who
+twenty/langs.cpp	twenty/langs-tags.windows-2025.txt	197	-lruntimeobject -lole32 -luuid -luser32	tags
+twenty/langs.cpp	twenty/langs-names.windows-2025.txt	37	-lruntimeobject -lole32 -luuid -luser32	names
+twenty/langs.cpp	twenty/langs-subtags.windows-2025.txt	12	-lruntimeobject -lole32 -luuid -luser32	subtags
+twenty/langs.cpp	twenty/langs-mui.windows-2025.txt	1	-lruntimeobject -lole32 -luuid -luser32	mui
+twenty/langs.cpp	twenty/langs-olds.windows-2025.txt	520	-lruntimeobject -lole32 -luuid -luser32	olds
+twenty/langs.cpp	twenty/langs-scripts.windows-2025.txt	224	-lruntimeobject -lole32 -luuid -luser32	scripts
+twenty/langs.cpp	twenty/langs-every.windows-2025.txt	1170	-lruntimeobject -lole32 -luuid -luser32	every
+twenty/langs.cpp	twenty/langs-input.windows-2025.txt	8	-lruntimeobject -lole32 -luuid -luser32	input
+twenty/dispinfo.cpp	twenty/dispinfo-free.windows-2025.txt	24	screen=1024x768 -lruntimeobject -lole32 -luser32 -luuid	free
+twenty/dispinfo.cpp	twenty/dispinfo-window.windows-2025.txt	54	screen=1024x768 -lruntimeobject -lole32 -luser32 -luuid	window
+twenty/dispinfo.cpp	twenty/dispinfo-monitor.windows-2025.txt	27	screen=1024x768 -lruntimeobject -lole32 -luser32 -luuid	monitor
+twenty/dispinfo.cpp	twenty/dispinfo-size.windows-2025.txt	32	screen=1024x768 -lruntimeobject -lole32 -luser32 -luuid	size
+twenty/numfmt.cpp	twenty/numfmt-who.windows-2025.txt	21	-m32 -lruntimeobject -lole32 -luuid	who
+twenty/numfmt.cpp	twenty/numfmt-made.windows-2025.txt	80	-m32 -lruntimeobject -lole32 -luuid	made
+twenty/numfmt.cpp	twenty/numfmt-format.windows-2025.txt	130	-m32 -lruntimeobject -lole32 -luuid	format
+twenty/numfmt.cpp	twenty/numfmt-money.windows-2025.txt	289	-m32 -lruntimeobject -lole32 -luuid	money
+twenty/numfmt.cpp	twenty/numfmt-texts.windows-2025.txt	144	-m32 -lruntimeobject -lole32 -luuid	texts
+twenty/numfmt.cpp	twenty/numfmt-round.windows-2025.txt	76	-m32 -lruntimeobject -lole32 -luuid	round
+twenty/numfmt.cpp	twenty/numfmt-digits.windows-2025.txt	52	-m32 -lruntimeobject -lole32 -luuid	digits
+twenty/numfmt.cpp	twenty/numfmt-every.windows-2025.txt	344	-m32 -lruntimeobject -lole32 -luuid	every
+twenty/numfmt.cpp	twenty/numfmt-more.windows-2025.txt	114	-m32 -lruntimeobject -lole32 -luuid	more
+twenty/langs.cpp	twenty/langs-who.windows-2025.txt	10	-m32 -lruntimeobject -lole32 -luuid -luser32	who
+twenty/langs.cpp	twenty/langs-tags.windows-2025.txt	197	-m32 -lruntimeobject -lole32 -luuid -luser32	tags
+twenty/langs.cpp	twenty/langs-names.windows-2025.txt	37	-m32 -lruntimeobject -lole32 -luuid -luser32	names
+twenty/langs.cpp	twenty/langs-subtags.windows-2025.txt	12	-m32 -lruntimeobject -lole32 -luuid -luser32	subtags
+twenty/langs.cpp	twenty/langs-mui.windows-2025.txt	1	-m32 -lruntimeobject -lole32 -luuid -luser32	mui
+twenty/langs.cpp	twenty/langs-olds.windows-2025.txt	520	-m32 -lruntimeobject -lole32 -luuid -luser32	olds
+twenty/langs.cpp	twenty/langs-scripts.windows-2025.txt	224	-m32 -lruntimeobject -lole32 -luuid -luser32	scripts
+twenty/langs.cpp	twenty/langs-every.windows-2025.txt	1170	-m32 -lruntimeobject -lole32 -luuid -luser32	every
+twenty/langs.cpp	twenty/langs-input.windows-2025.txt	8	-m32 -lruntimeobject -lole32 -luuid -luser32	input
+twenty/dispinfo.cpp	twenty/dispinfo-free.windows-2025.txt	24	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	free
+twenty/dispinfo.cpp	twenty/dispinfo-window.windows-2025.txt	54	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	window
+twenty/dispinfo.cpp	twenty/dispinfo-monitor.windows-2025.txt	27	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	monitor
+twenty/dispinfo.cpp	twenty/dispinfo-size.windows-2025.txt	32	screen=1024x768 -m32 -lruntimeobject -lole32 -luser32 -luuid	size
