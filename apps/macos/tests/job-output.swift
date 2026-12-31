@@ -98,6 +98,13 @@ func testJobOutput() {
     precondition(problem?.summary(graphics: "/Users/秘密", runtime: "private-env") == "Keainie runtime=- graphics=- exit=78")
     precondition(problem?.message == tr("recovery.exit"))
     precondition(crash.problem(status: 0, launched: true) == problem)
+    // 用户自己关掉安装包：说没有装完，不说「没有正常结束」，也不给诊断
+    let crashed = problem?.notice(cancelled: nil, graphics: "dxmt", runtime: "base")
+    precondition(crashed?.title == tr("recovery.exit") && crashed?.detail == "")
+    precondition(crashed?.summary == "Keainie runtime=base graphics=dxmt exit=78")
+    let closed = problem?.notice(cancelled: "7z.exe", graphics: "dxmt", runtime: "base")
+    precondition(closed?.title == tr("run.installer_closed", "7z.exe") && closed?.title.contains("7z.exe") == true)
+    precondition(closed?.detail == tr("run.installer_closed_info") && closed?.summary == nil)
     for badCode in ["true", "-1", "256", "1.25", #""/Users/a""#] {
         var malformed = JobOutput()
         _ = malformed.receive(.data(Data("{\"event\":\"recovery\",\"kind\":\"exit\",\"code\":\(badCode)}\n".utf8)))

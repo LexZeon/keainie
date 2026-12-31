@@ -1,0 +1,140 @@
+backdrop 0000ff
+interpolation: 0=00000000 1=00000000 2=80070057 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+border: 0=00000000 1=00000000 2=80070057 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+composite: 0=00000000 1=00000000 2=00000000 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+opacity: 0=00000000 1=00000000 2=80070057 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+back face: 0=00000000 1=00000000 2=80070057 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+depth: 0=00000000 1=00000000 2=80070057 3=80070057 4=80070057 5=80070057 -1=00000000 -2=80070057 7=80070057
+visible: 0=00000000 1=00000000 2=00000000 3=00000000 4=00000000 5=00000000 -1=00000000 -2=00000000 7=00000000
+between pixels, left alone: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, soft: soft, 1600 red, row 0000ff 800080 ff0000
+between pixels, hard: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, inherit: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, left alone under soft: soft, 1600 red, row 0000ff 800080 ff0000
+between pixels, soft under soft: soft, 1600 red, row 0000ff 800080 ff0000
+between pixels, hard under soft: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, inherit under soft: soft, 1600 red, row 0000ff 800080 ff0000
+between pixels, left alone under hard: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, soft under hard: soft, 1600 red, row 0000ff 800080 ff0000
+between pixels, hard under hard: hard, 1600 red, row 0000ff ff0000 ff0000
+between pixels, inherit under hard: hard, 1600 red, row 0000ff ff0000 ff0000
+turned, left alone: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, soft: soft, 1600 red, row 0000ff 0000ff 0000ff
+turned, hard: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, inherit: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, left alone under soft: soft, 1600 red, row 0000ff 0000ff 0000ff
+turned, soft under soft: soft, 1600 red, row 0000ff 0000ff 0000ff
+turned, hard under soft: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, inherit under soft: soft, 1600 red, row 0000ff 0000ff 0000ff
+turned, left alone under hard: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, soft under hard: soft, 1600 red, row 0000ff 0000ff 0000ff
+turned, hard under hard: hard, 1600 red, row 0000ff 0000ff 0000ff
+turned, inherit under hard: hard, 1600 red, row 0000ff 0000ff 0000ff
+clip between pixels, left alone: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, soft: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, hard: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, inherit: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, left alone under soft: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, soft under soft: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, hard under soft: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, inherit under soft: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, left alone under hard: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, soft under hard: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, hard under hard: hard, 656 red, row 0000ff ff0000 ff0000
+clip between pixels, inherit under hard: hard, 656 red, row 0000ff ff0000 ff0000
+clip turned, left alone: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, soft: soft, 624 red, row 0000ff 0000ff 0000ff
+clip turned, hard: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, inherit: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, left alone under soft: soft, 624 red, row 0000ff 0000ff 0000ff
+clip turned, soft under soft: soft, 624 red, row 0000ff 0000ff 0000ff
+clip turned, hard under soft: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, inherit under soft: soft, 624 red, row 0000ff 0000ff 0000ff
+clip turned, left alone under hard: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, soft under hard: soft, 624 red, row 0000ff 0000ff 0000ff
+clip turned, hard under hard: hard, 624 red, row 0000ff 0000ff 0000ff
+clip turned, inherit under hard: hard, 624 red, row 0000ff 0000ff 0000ff
+enlarged, left alone: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, nearest: ff0000 ff0000 ff0000 ff0000 ffffff ffffff ffffff
+enlarged, linear: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, inherit: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, left alone under nearest: ff0000 ff0000 ff0000 ff0000 ffffff ffffff ffffff
+enlarged, nearest under nearest: ff0000 ff0000 ff0000 ff0000 ffffff ffffff ffffff
+enlarged, linear under nearest: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, inherit under nearest: ff0000 ff0000 ff0000 ff0000 ffffff ffffff ffffff
+enlarged, left alone under linear: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, nearest under linear: ff0000 ff0000 ff0000 ff0000 ffffff ffffff ffffff
+enlarged, linear under linear: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+enlarged, inherit under linear: ff0000 ff2424 ff6464 ff7c7c ff8484 ffa4a4 ffe4e4
+turned over, left alone: ffffff ff0000 ff0000
+turned over, visible: ffffff ff0000 ff0000
+turned over, hidden: 0000ff 0000ff 0000ff
+turned over, inherit: ffffff ff0000 ff0000
+turned over, left alone under visible: ffffff ff0000 ff0000
+turned over, visible under visible: ffffff ff0000 ff0000
+turned over, hidden under visible: 0000ff 0000ff 0000ff
+turned over, inherit under visible: ffffff ff0000 ff0000
+turned over, left alone under hidden: 0000ff 0000ff 0000ff
+turned over, visible under hidden: ffffff ff0000 ff0000
+turned over, hidden under hidden: 0000ff 0000ff 0000ff
+turned over, inherit under hidden: 0000ff 0000ff 0000ff
+mirrored, left alone: ffffff ff0000 ff0000
+mirrored, visible: ffffff ff0000 ff0000
+mirrored, hidden: ffffff ff0000 ff0000
+mirrored, inherit: ffffff ff0000 ff0000
+mirrored, left alone under visible: ffffff ff0000 ff0000
+mirrored, visible under visible: ffffff ff0000 ff0000
+mirrored, hidden under visible: ffffff ff0000 ff0000
+mirrored, inherit under visible: ffffff ff0000 ff0000
+mirrored, left alone under hidden: ffffff ff0000 ff0000
+mirrored, visible under hidden: ffffff ff0000 ff0000
+mirrored, hidden under hidden: ffffff ff0000 ff0000
+mirrored, inherit under hidden: ffffff ff0000 ff0000
+parent turned over, left alone: ffffff ff0000 ff0000
+parent turned over, visible: ffffff ff0000 ff0000
+parent turned over, hidden: 0000ff 0000ff 0000ff
+parent turned over, inherit: ffffff ff0000 ff0000
+parent turned over, left alone under visible: ffffff ff0000 ff0000
+parent turned over, visible under visible: ffffff ff0000 ff0000
+parent turned over, hidden under visible: 0000ff 0000ff 0000ff
+parent turned over, inherit under visible: ffffff ff0000 ff0000
+parent turned over, left alone under hidden: 0000ff 0000ff 0000ff
+parent turned over, visible under hidden: ffffff ff0000 ff0000
+parent turned over, hidden under hidden: 0000ff 0000ff 0000ff
+parent turned over, inherit under hidden: 0000ff 0000ff 0000ff
+half seen, left alone: 800080 008080 008080
+half seen, as a layer: 800080 008080 008080
+half seen, multiplied: 800080 408040 008080
+half seen, inherit: 800080 008080 008080
+half seen by an effect, left alone: 800080 008080 008080
+half seen by an effect, as a layer: 800080 008080 008080
+half seen by an effect, multiplied: 800080 408040 008080
+half seen by an effect, inherit: 800080 008080 008080
+mixed 0 00000000: 80c040 c040ff c040ff
+mixed 0, half clear 00000000: 80c040 6020ff 6020ff
+mixed 1 00000000: 80c040 c04000 c04000
+mixed 1, half clear 00000000: 80c040 602080 602080
+mixed 2 00000000
+mixed 2, half clear 00000000
+mixed 3 80070057: 80c040 c040ff c040ff
+mixed 3, half clear 80070057: 80c040 6020ff 6020ff
+mixed 4 80070057: 80c040 c040ff c040ff
+mixed 4, half clear 80070057: 80c040 6020ff 6020ff
+mixed -1 00000000: 80c040 c040ff c040ff
+mixed -1, half clear 00000000: 80c040 6020ff 6020ff
+depth 99, the second nearer 00000000: ff0000 00ff00 00ff00
+depth 99, the first nearer 00000000: ff0000 00ff00 00ff00
+depth 0, the second nearer 00000000: ff0000 00ff00 00ff00
+depth 0, the first nearer 00000000: ff0000 00ff00 00ff00
+depth 1, the second nearer 00000000: ff0000 00ff00 00ff00
+depth 1, the first nearer 00000000: ff0000 ff0000 ff0000
+depth 3, the second nearer 80070057: ff0000 00ff00 00ff00
+depth 3, the first nearer 80070057: ff0000 00ff00 00ff00
+depth -1, the second nearer 00000000: ff0000 00ff00 00ff00
+depth -1, the first nearer 00000000: ff0000 00ff00 00ff00
+on its own: ff0000 0000ff 0000ff
+goes with another 00000000: ff0000 0000ff 0000ff
+goes with nobody 00000000: ff0000 0000ff 0000ff
+with itself 00000000
+with a stranger 00000000: ff0000 0000ff 0000ff
+the other way as well 00000000

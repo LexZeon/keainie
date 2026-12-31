@@ -1342,7 +1342,7 @@ twenty/winrtfew.c	twenty/winrtfew-more.windows-2025.txt	438	-m32 -lruntimeobject
 twenty/fallbuild.c	twenty/fallbuild.windows-2025.txt	795	-ldwrite -luuid
 twenty/fallbuild.c	twenty/fallbuild.windows-2025.txt	795	-m32 -ldwrite -luuid
 twenty/dcagain.cpp	twenty/dcagain.windows-2025.txt	4	-ldcomp -ld3d11 -ldxgi -lole32 -luser32 -luuid
-twenty/dcshare.cpp	twenty/dcshare.windows-2025.txt	0	-ldcomp -ld3d11 -ldxgi -lole32 -luser32 -lgdi32 -luuid
+twenty/dcshare.cpp	twenty/dcshare.windows-2025.txt	70	-ldcomp -ld3d11 -ldxgi -lole32 -luser32 -lgdi32 -luuid
 twenty/muireal.c	twenty/muireal.windows-2025.txt	156	-lversion
 twenty/muireal.c	twenty/muireal.windows-2025.txt	156	-m32 -lversion
 twenty/noticeloop.c	twenty/noticeloop.windows-2025.txt	7	-lgdi32
@@ -1351,3 +1351,43 @@ twenty/updtight.c	twenty/updtight.windows-2025.txt	9	-
 twenty/updtight.c	twenty/updtight.windows-2025.txt	9	-m32
 twenty/fontcopy.c	twenty/fontcopy.windows-2025.txt	3	-ldwrite
 twenty/fontcopy.c	twenty/fontcopy.windows-2025.txt	3	-m32 -ldwrite
+twenty/dcshare.cpp	twenty/dcshare.windows-2025.txt	70	-m32 -ldcomp -ld3d11 -ldxgi -lole32 -luser32 -lgdi32 -luuid
+# WinUI 3 的画面要的那一批（docs/research/winui3.md）
+twenty/objnames.c	twenty/objnames.windows-2025.txt	78	-lntdll -ladvapi32 -luser32	
+twenty/objnames.c	twenty/objnames-32.windows-2025.txt	81	-m32 -lntdll -ladvapi32 -luser32	
+twenty/enqueueset.cpp	twenty/enqueueset.windows-2025.txt	35	-ld3d11 -ldxgi -ldxguid -luuid	
+twenty/enqueueset.cpp	twenty/enqueueset.windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ldxguid -luuid	
+twenty/adapterinfo.c	twenty/adapterinfo.windows-2025.txt	107	-lgdi32 -luser32	
+twenty/adapterinfo.c	twenty/adapterinfo.windows-2025.txt	109	-m32 -lgdi32 -luser32	
+twenty/wintp.c	twenty/wintp.windows-2025.txt	101	-lole32	
+twenty/wintp.c	twenty/wintp.windows-2025.txt	101	-m32 -lole32	
+twenty/dxlink.cpp	twenty/dxlink-1.windows-2025.txt	48	-ld3d11 -ld3dcompiler -ldxguid -luuid	1
+twenty/dxlink.cpp	twenty/dxlink-1.windows-2025.txt	48	-m32 -ld3d11 -ld3dcompiler -ldxguid -luuid	1
+twenty/dxlink.cpp	twenty/dxlink-2.windows-2025.txt	56	-ld3d11 -ld3dcompiler -ldxguid -luuid	2
+twenty/dxlink.cpp	twenty/dxlink-2.windows-2025.txt	56	-m32 -ld3d11 -ld3dcompiler -ldxguid -luuid	2
+twenty/dxlink.cpp	twenty/dxlink-3.windows-2025.txt	273	-ld3d11 -ld3dcompiler -ldxguid -luuid	3
+twenty/dxlink.cpp	twenty/dxlink-3.windows-2025.txt	273	-m32 -ld3d11 -ld3dcompiler -ldxguid -luuid	3
+twenty/occluded.c	twenty/occluded.windows-2025.txt	35	-ldxgi -luser32	
+twenty/occluded.c	twenty/occluded.windows-2025.txt	35	-m32 -ldxgi -luser32	
+twenty/dcmodes.cpp	twenty/dcmodes.windows-2025.txt	139	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/dcmodes.cpp	twenty/dcmodes.windows-2025.txt	139	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/subsurf.cpp	twenty/subsurf.windows-2025.txt	38	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/subsurf.cpp	twenty/subsurf.windows-2025.txt	38	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/d2dmore.cpp	twenty/d2dmore.windows-2025.txt	87	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/d2dmore.cpp	twenty/d2dmore.windows-2025.txt	87	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/tiling.cpp	twenty/tiling.windows-2025.txt	22	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/tiling.cpp	twenty/tiling.windows-2025.txt	22	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/primblend.cpp	twenty/primblend.windows-2025.txt	97	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/primblend.cpp	twenty/primblend.windows-2025.txt	97	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/blendbad.cpp	twenty/blendbad.windows-2025.txt	10	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/blendbad.cpp	twenty/blendbad.windows-2025.txt	10	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/dccount.cpp	twenty/dccount.windows-2022.txt	25	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/dccount.cpp	twenty/dccount.windows-2022.txt	25	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/primtext.cpp	twenty/primtext.windows-2025.txt	54	-ld3d11 -ld2d1 -ldwrite -lole32 -luuid	
+twenty/primtext.cpp	twenty/primtext.windows-2025.txt	54	-m32 -ld3d11 -ld2d1 -ldwrite -lole32 -luuid	
+twenty/fillmask.cpp	twenty/fillmask.windows-2025.txt	29	-ld3d11 -ld2d1 -lole32 -luuid	
+twenty/fillmask.cpp	twenty/fillmask.windows-2025.txt	29	-m32 -ld3d11 -ld2d1 -lole32 -luuid	
+twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
+twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
+twenty/occback.c	twenty/occback.windows-2025.txt	85	-ld3d11 -ldxgi -luser32 -luuid	
+twenty/occback.c	twenty/occback.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -luser32 -luuid	

@@ -1,0 +1,977 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：合成句柄两头都能开，可视块「怎么画」的开关，和 WinUI 3 要的几格
+
+一个合成句柄一头开成可视块、一头开成目标，那头提交，这头跟着变，不在一个进程里的设备也行：WinUI 3 的界面线程和画的线程就这样隔着
+（twenty/dcshare.cpp）。边缘软硬、取点、背面、半透明整枝算还是一块块算、反色、取小、谁在前面，都照真答案（twenty/dcmodes.cpp）；
+没说过的边缘到根是硬的，以前当成软的。没有公开文档的几格只照外面看得到的答：数提交的（twenty/dccount.cpp，照 Server 2022）、
+提交显示出来就响的事件。每一格几个参数，是在 32 位的真 Windows 上看叫完以后栈退了多少定的。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -8,6 +8,7 @@
+ 	winrt.c \
+ 	device3.idl \
+ 	scene.c \
++	joint.c \
+ 	surface.c \
+ 	visual.c \
+ 	render.c \
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -26,6 +26,13 @@
+ static struct device *from_desktop(IDCompositionDesktopDevice *i) { return CONTAINING_RECORD(i, struct device, desktop); }
+ static struct device *from_third(IDCompositionDevice3 *i) { return CONTAINING_RECORD(i, struct device, third); }
+ 
++static const GUID commit_counter = {0x28d6ad3d,0xee2a,0x4bcd,{0x94,0x19,0x7d,0x54,0x80,0x04,0x35,0xb1}};
++static const GUID shared_opener = {0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
++
++#define PROBE_NAME "DCOMP"
++struct device;
++static const GUID commit_counter_2 = {0xca67b562,0x1c32,0x4017,{0x9d,0xd9,0x3d,0x4b,0x7e,0x25,0x10,0xaa}};
++static const GUID commit_teller = {0x6b556968,0x2d25,0x11e2,{0x99,0xf6,0x8b,0xc3,0x60,0x88,0x70,0x9b}};
+ static HRESULT query_device(struct device *d, REFIID iid, void **out)
+ {
+     if (!out) return E_POINTER;
+@@ -34,11 +41,33 @@
+     else if (d->version >= 2 && (IsEqualIID(iid,&IID_IDCompositionDesktopDevice)
+             || IsEqualIID(iid,&IID_IDCompositionDevice2))) *out = &d->desktop;
+     else if (d->version >= 3 && IsEqualIID(iid,&IID_IDCompositionDevice3)) *out = &d->third;
+-    else return E_NOINTERFACE;
++    else if (IsEqualIID(iid,&shared_opener) || IsEqualIID(iid,&commit_counter) || IsEqualIID(iid,&commit_counter_2))
++        *out = &d->desktop;
++    else if (IsEqualIID(iid,&commit_teller)) *out = &d->teller;
++    else
++    {
++        WARN("没有这个接口 %s\n",debugstr_guid(iid));
++        return E_NOINTERFACE;
++    }
+     InterlockedIncrement(&d->refs);
+     return S_OK;
+ }
+ 
++/* {6b556968-…}（没有公开文档，格子照 Server 2022 那一版）。第 3 格 (第几号命令, 多少字节, 数据) 只送不取，什么都答成功；
++ * 第 8 格给一个事件，以后每有一次提交显示出来就响一下，一台设备只收一回。别的格子没见程序用过。 */
++static HRESULT ring_on_commit(struct device *d, HANDLE event)
++{
++    HRESULT hr = S_OK;
++    HANDLE copy;
++    if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,EVENT_MODIFY_STATE,FALSE,0)) return E_INVALIDARG;
++    scene_lock();
++    if (d->shown) hr = E_ACCESSDENIED;
++    else d->shown = copy;
++    scene_unlock();
++    if (FAILED(hr)) CloseHandle(copy);
++    return hr;
++}
++
+ static ULONG release_device(struct device *d)
+ {
+     ULONG ref = InterlockedDecrement(&d->refs);
+@@ -47,11 +76,37 @@
+         if (d->gpu) ID3D11Device_Release(d->gpu);
+         if (d->d2d) ID2D1Device_Release(d->d2d);
+         CloseHandle(d->complete);
++        if (d->shown) CloseHandle(d->shown);
+         free(d);
+     }
+     return ref;
+ }
+ 
++static struct device *from_teller(void *i) { return CONTAINING_RECORD((const void **)i, struct device, teller); }
++static HRESULT WINAPI teller_qi(void *i, REFIID iid, void **out) { return query_device(from_teller(i),iid,out); }
++static ULONG WINAPI teller_add(void *i) { return InterlockedIncrement(&from_teller(i)->refs); }
++static ULONG WINAPI teller_drop(void *i) { return release_device(from_teller(i)); }
++static HRESULT WINAPI teller_tell(void *i, UINT command, UINT_PTR value)
++{ TRACE("%p 命令 %#x，%#Ix\n",i,command,value); return S_OK; }
++static HRESULT WINAPI teller_ring(void *i, HANDLE event) { return ring_on_commit(from_teller(i),event); }
++static HRESULT WINAPI teller_unknown(void *i) { MISSING(TellerUnknown); }
++const struct teller_vtbl
++{
++    HRESULT (WINAPI *qi)(void *, REFIID, void **);
++    ULONG (WINAPI *add)(void *);
++    ULONG (WINAPI *drop)(void *);
++    HRESULT (WINAPI *tell)(void *, UINT, UINT_PTR);
++    HRESULT (WINAPI *slot4[4])(void *);
++    HRESULT (WINAPI *ring)(void *, HANDLE);
++    HRESULT (WINAPI *slot9[7])(void *);
++}
++teller_vtbl =
++{
++    teller_qi, teller_add, teller_drop, teller_tell, {teller_unknown, teller_unknown, teller_unknown, teller_unknown},
++    teller_ring, {teller_unknown, teller_unknown, teller_unknown, teller_unknown, teller_unknown, teller_unknown, teller_unknown}
++};
++C_ASSERT(offsetof(struct teller_vtbl,ring) == 8 * sizeof(void *));
++
+ static ULONG WINAPI target_add(IDCompositionTarget *i)
+ {
+     return InterlockedIncrement(&((struct target *)i)->refs);
+@@ -74,6 +129,7 @@
+     if (InterlockedDecrement(&t->held)) return;
+     scene_lock();
+     plan_drop(t->plan);
++    joint_drop(t->joint);
+     scene_unlock();
+     drop_renderer(t);
+     release_device(t->device);
+@@ -137,6 +193,24 @@
+     return S_OK;
+ }
+ 
++/* 合成句柄的目标那一头，没有窗口。成了就把 joint 的那份引用接过来。 */
++HRESULT make_shared_target(struct device *d, struct joint *joint, IDCompositionTarget **out)
++{
++    struct target *t;
++    if (!(t = calloc(1, sizeof(*t)))) return E_OUTOFMEMORY;
++    t->iface.lpVtbl = &target_vtbl;
++    t->refs = t->held = 1;
++    t->joint = joint;
++    t->device = d;
++    InterlockedIncrement(&d->refs);
++    scene_lock();
++    t->next = targets;
++    targets = t;
++    scene_unlock();
++    *out = &t->iface;
++    return S_OK;
++}
++
+ /* Learn：Commit 原子提交设备的全部目标。队列只留最新一版，画图期间仍持旧版。
+  * WaitForCommitCompletion 等到画完调用时的序号，绝不持树锁等显卡。 */
+ struct frame { struct target *target; struct plan *plan; };
+@@ -158,14 +232,15 @@
+         d->painting = GetCurrentThreadId();
+         d->dirty = FALSE;
+         serial = d->submitted;
+-        for (t = targets; t; t = t->next) if (t->device == d && t->plan) ++count;
++        for (t = targets; t; t = t->next) if (t->device == d && t->hwnd && t->plan) ++count;
+         frames = calloc(count, sizeof(*frames));
+         if (count && !frames) { hr = E_OUTOFMEMORY; count = 0; }
+-        else for (t = targets; t; t = t->next) if (t->device == d && t->plan)
++        else for (t = targets; t; t = t->next) if (t->device == d && t->hwnd && t->plan)
+         {
++            struct plan *plan = scene_join(t->plan);
++            if (!plan) { hr = E_OUTOFMEMORY; --count; continue; }
+             InterlockedIncrement(&t->held);
+-            ++t->plan->refs;
+-            frames[i++] = (struct frame){t,t->plan};
++            frames[i++] = (struct frame){t,plan};
+         }
+         scene_unlock();
+         for (i = 0; i < count; ++i)
+@@ -191,6 +266,7 @@
+         d->completed = serial;
+         d->result = hr;
+         SetEvent(d->complete);
++        if (d->shown) SetEvent(d->shown);
+         if (!(again = d->dirty || animated)) d->painting = 0;
+         scene_unlock();
+         if (animated) Sleep(16);
+@@ -220,9 +296,21 @@
+     RECT r;
+     if (!a || a->count != b->count || (a->count && memcmp(a->ops,b->ops,a->count*sizeof(*a->ops)))) return FALSE;
+     for (i = 0; i < a->count; ++i) if (a->ops[i].image && a->ops[i].image->hwnd) return FALSE;
++    if (!t->hwnd) return TRUE;
+     return GetClientRect(t->hwnd,&r) && r.right == t->painted.cx && r.bottom == t->painted.cy;
+ }
+ 
++/* 句柄的目标那一头换了画面：显示着它的窗口都重画一遍，不管是哪台设备的。 */
++static void show_shared(struct target *t)
++{
++    struct target *w;
++    plan_drop(t->joint->plan);
++    t->joint->plan = t->plan;
++    ++t->plan->refs;
++    for (w = targets; w; w = w->next)
++        if (w->hwnd && w->device != t->device && scene_uses(w->plan,t->joint)) schedule(w->device);
++}
++
+ static HRESULT commit(struct device *d)
+ {
+     HRESULT hr = S_OK;
+@@ -238,9 +326,11 @@
+             break;
+         }
+         else if (t->device == d) { ++count; same += unchanged(t); }
+-    if (SUCCEEDED(hr) && SUCCEEDED(d->result) && count && same == count)
++    /* 什么都没改的不算一次（头一次总算），可是等着的事件照样响。 */
++    if (SUCCEEDED(hr) && SUCCEEDED(d->result) && same == count && (count || d->submitted))
+     {
+         for (t = targets; t; t = t->next) if (t->device == d) { plan_drop(t->next_plan); t->next_plan = NULL; }
++        if (d->shown) SetEvent(d->shown);
+         scene_unlock();
+         return S_OK;
+     }
+@@ -252,6 +342,7 @@
+         {
+             plan_drop(t->plan);
+             t->plan = t->next_plan;
++            if (t->joint) show_shared(t);
+         }
+         else plan_drop(t->next_plan);
+         t->next_plan = NULL;
+@@ -375,10 +466,52 @@
+     BASE_METHODS(first), first_target, first_visual, first_surface, first_virtual, first_handle, first_window,
+     CREATE_METHODS(first), check_device
+ };
+-static const IDCompositionDesktopDeviceVtbl desktop_vtbl =
++/* 桌面那个接口后面接着的几格，没有公开文档（设备上的 {d14b6158-…}，真机每种合成设备都给）。
++ * 弄清的只有三格：第 29 格照句柄打开两头里的一头（joint.c），第 45、46 格数提交（dccount.cpp，格子和数法照 Server 2022）。 */
++static HRESULT WINAPI desktop_unknown(IDCompositionDesktopDevice *i) { MISSING(DesktopUnknown); }
++static HRESULT WINAPI desktop_shown(IDCompositionDesktopDevice *i, DWORD *count)
+ {
+-    SECOND_METHODS(desktop), desktop_target, desktop_handle, desktop_window
++    struct device *d = from_desktop(i);
++    if (!count) return E_INVALIDARG;
++    scene_lock();
++    *count = d->completed;
++    scene_unlock();
++    return S_OK;
++}
++/* 下一次提交是第几次，一次都没交过是 0。 */
++static HRESULT WINAPI desktop_next(IDCompositionDesktopDevice *i, DWORD *count)
++{
++    struct device *d = from_desktop(i);
++    if (!count) return E_INVALIDARG;
++    scene_lock();
++    *count = d->submitted ? d->submitted + 1 : 0;
++    scene_unlock();
++    return S_OK;
++}
++static HRESULT WINAPI desktop_open(IDCompositionDesktopDevice *i, HANDLE h, REFIID iid, void **out)
++{ return open_shared(from_desktop(i),h,iid,out); }
++
++static const struct
++{
++    IDCompositionDesktopDeviceVtbl known;
++    HRESULT (WINAPI *slot27)(IDCompositionDesktopDevice *);
++    HRESULT (WINAPI *slot28)(IDCompositionDesktopDevice *);
++    HRESULT (WINAPI *open)(IDCompositionDesktopDevice *, HANDLE, REFIID, void **);
++    HRESULT (WINAPI *slot30[15])(IDCompositionDesktopDevice *);
++    HRESULT (WINAPI *next)(IDCompositionDesktopDevice *, DWORD *);
++    HRESULT (WINAPI *shown)(IDCompositionDesktopDevice *, DWORD *);
++}
++desktop_vtbl =
++{
++    { SECOND_METHODS(desktop), desktop_target, desktop_handle, desktop_window },
++    desktop_unknown, desktop_unknown, desktop_open,
++    {desktop_unknown, desktop_unknown, desktop_unknown, desktop_unknown,
++     desktop_unknown, desktop_unknown, desktop_unknown, desktop_unknown,
++     desktop_unknown, desktop_unknown, desktop_unknown, desktop_unknown,
++     desktop_unknown, desktop_unknown, desktop_unknown}, desktop_next, desktop_shown
+ };
++C_ASSERT(offsetof(typeof(desktop_vtbl),open) == 29 * sizeof(void *));
++C_ASSERT(offsetof(typeof(desktop_vtbl),shown) == 46 * sizeof(void *));
+ static const IDCompositionDevice3Vtbl third_vtbl =
+ {
+     SECOND_METHODS(third), third_GaussianBlur, third_Brightness, third_ColorMatrix, third_Shadow,
+@@ -435,7 +568,8 @@
+             && !(version >= 2 && IsEqualIID(iid,&IID_IDCompositionDesktopDevice))) return E_NOINTERFACE;
+     if (!(d = calloc(1,sizeof(*d)))) return E_OUTOFMEMORY;
+     d->first.lpVtbl = &first_vtbl;
+-    d->desktop.lpVtbl = &desktop_vtbl;
++    d->desktop.lpVtbl = &desktop_vtbl.known;
++    d->teller = &teller_vtbl;
+     d->third.lpVtbl = &third_vtbl;
+     d->refs = 1;
+     d->version = version;
+@@ -487,20 +621,21 @@
+ };
+ static struct binding *bindings;
+ 
+-HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *attrs, HANDLE *out)
++/* 两种句柄都是一小块共享内存：头一格是号，后一格说是哪一种。 */
++struct handle_page { GUID id; DWORD shared; };
++
++static HRESULT make_handle(SECURITY_ATTRIBUTES *attrs, BOOL shared, HANDLE *out)
+ {
+-    GUID *id;
++    struct handle_page *page;
+     HANDLE h;
+     HRESULT hr;
+-    if (!out) return E_POINTER;
+-    *out = NULL;
+-    if (access != COMPOSITIONOBJECT_ALL_ACCESS) MISSING(SurfaceAccess);
+-    h = CreateFileMappingW(INVALID_HANDLE_VALUE,attrs,PAGE_READWRITE,0,sizeof(GUID),NULL);
++    h = CreateFileMappingW(INVALID_HANDLE_VALUE,attrs,PAGE_READWRITE,0,sizeof(*page),NULL);
+     if (!h) return HRESULT_FROM_WIN32(GetLastError());
+-    if ((id = MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(*id))))
++    if ((page = MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(*page))))
+     {
+-        hr = CoCreateGuid(id);
+-        UnmapViewOfFile(id);
++        hr = CoCreateGuid(&page->id);
++        page->shared = shared;
++        UnmapViewOfFile(page);
+     }
+     else hr = HRESULT_FROM_WIN32(GetLastError());
+     if (SUCCEEDED(hr)) *out = h;
+@@ -508,22 +643,35 @@
+     return hr;
+ }
+ 
++HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *attrs, HANDLE *out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (access != COMPOSITIONOBJECT_ALL_ACCESS) MISSING(SurfaceAccess);
++    return make_handle(attrs,FALSE,out);
++}
++
+ /* 只有编号的 1040 号，没有公开文档。问真机：给的句柄和上面那种一样（Composition，权限 3），没地方放答 80070057。 */
+ HRESULT WINAPI create_shared_handle(HANDLE *out)
+ {
+     if (!out) return E_INVALIDARG;
+-    return DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS,NULL,out);
++    return make_handle(NULL,TRUE,out);
+ }
+ 
+-static BOOL surface_id(HANDLE h, GUID *id)
++static BOOL read_handle(HANDLE h, BOOL shared, GUID *id)
+ {
+-    void *p;
+-    if (!h || !(p = MapViewOfFile(h,FILE_MAP_READ,0,0,sizeof(*id)))) return FALSE;
+-    memcpy(id,p,sizeof(*id));
+-    UnmapViewOfFile(p);
+-    return TRUE;
++    struct handle_page *page;
++    BOOL ok;
++    if (!h || !(page = MapViewOfFile(h,FILE_MAP_READ,0,0,sizeof(*page)))) return FALSE;
++    *id = page->id;
++    ok = !page->shared == !shared;
++    UnmapViewOfFile(page);
++    return ok;
+ }
+ 
++static BOOL surface_id(HANDLE h, GUID *id) { return read_handle(h,FALSE,id); }
++BOOL shared_id(HANDLE h, GUID *id) { return read_handle(h,TRUE,id); }
++
+ /* DXMT 0013：绑定期间留一份内部引用，交换链最后一次公开 Release 时解绑。
+  * 先取私有引用再入锁，已经挂在视觉上的节点另留一份。 */
+ HRESULT WINAPI __wine_dcomp_bind(HANDLE h, IDXGISwapChain1 *chain)
+--- /dev/null
++++ b/dlls/dcomp/joint.c
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 同一个合成句柄的两头（dcomp.dll 只有编号的 1040 号给的）：开成目标的那一头设根、提交，开成可视块的那一头显示那个根。
++ * 没有公开文档，规矩都是问真机问来的（nt-answers twenty/dcshare.cpp）：
++ * 只认目标、可视块、可视块 2；两头各只能开一回；目标那头提交就看得见，不等可视块那头的设备；
++ * 句柄关掉照样通，目标放掉最后那幅还留着；可视块那头不收孩子也不收内容，自己的位移照算。 */
++#include "private.h"
++
++static struct joint *joints;
++
++void joint_drop(struct joint *joint)
++{
++    struct joint **p;
++    if (!joint || --joint->refs) return;
++    for (p = &joints; *p != joint; p = &(*p)->next) {}
++    *p = joint->next;
++    plan_drop(joint->plan);
++    free(joint);
++}
++
++/* 在树锁里叫。拿到的带一份引用。 */
++static HRESULT joint_find(const GUID *id, BOOL target, struct joint **out)
++{
++    struct joint *joint;
++    for (joint = joints; joint; joint = joint->next) if (!memcmp(joint->id,id,sizeof(*id))) break;
++    if (!joint)
++    {
++        if (!(joint = calloc(1,sizeof(*joint)))) return E_OUTOFMEMORY;
++        memcpy(joint->id,id,sizeof(*id));
++        joint->next = joints;
++        joints = joint;
++    }
++    else if (target ? joint->target : joint->visual) return E_ACCESSDENIED;
++    if (target) joint->target = 1;
++    else joint->visual = 1;
++    ++joint->refs;
++    *out = joint;
++    return S_OK;
++}
++
++HRESULT open_shared(struct device *d, HANDLE h, REFIID iid, void **out)
++{
++    BOOL target = IsEqualIID(iid,&IID_IDCompositionTarget);
++    struct joint *joint = NULL;
++    struct object *visual = NULL;
++    GUID id;
++    HRESULT hr;
++    if (!out) return E_INVALIDARG;
++    *out = NULL;
++    if (!h) return E_HANDLE;
++    if (!target && !IsEqualIID(iid,&IID_IDCompositionVisual) && !IsEqualIID(iid,&IID_IDCompositionVisual2)) return E_INVALIDARG;
++    if (!shared_id(h,&id)) return E_HANDLE;
++    if (!target && FAILED(hr = make_object(d,VISUAL,(void **)&visual))) return hr;
++    scene_lock();
++    if (SUCCEEDED(hr = joint_find(&id,target,&joint)) && !target) visual->node->joint = joint;
++    scene_unlock();
++    if (target && SUCCEEDED(hr) && FAILED(hr = make_shared_target(d,joint,(IDCompositionTarget **)out)))
++    {
++        scene_lock();
++        joint_drop(joint);
++        scene_unlock();
++    }
++    if (visual && FAILED(hr)) object_release(visual);
++    else if (visual) *out = visual;
++    return hr;
++}
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -19,11 +19,12 @@
+     IDCompositionDevice first;
+     IDCompositionDesktopDevice desktop;
+     IDCompositionDevice3 third;
++    const void *teller; /* {6b556968-…} 那一面 */
+     LONG refs;
+     unsigned int version;
+     ID3D11Device *gpu;
+     ID2D1Device *d2d;
+-    HANDLE complete;
++    HANDLE complete, shown;
+     UINT64 submitted, completed, beat;
+     DWORD painting;
+     HRESULT result;
+@@ -45,6 +46,7 @@
+     LONG refs, held; /* 程序拿着几份；连画图的线程在内还有几处要它 */
+     struct device *device;
+     HWND hwnd;
++    struct joint *joint; /* 有它的没有窗口：是一个合成句柄的目标那一头 */
+     BOOL top;
+     struct node *root;
+     struct plan *plan, *next_plan;
+@@ -83,6 +85,9 @@
+ HRESULT make_factory(struct device *device, IUnknown *gpu, IDCompositionSurfaceFactory **out);
+ HRESULT wait_for_serial(struct device *d, UINT64 serial);
+ HRESULT handle_node(HANDLE h, struct node **out);
++BOOL shared_id(HANDLE h, GUID *id);
++HRESULT make_shared_target(struct device *d, struct joint *joint, IDCompositionTarget **out);
++HRESULT open_shared(struct device *d, HANDLE h, REFIID iid, void **out);
+ HRESULT external_content(struct device *d, HANDLE h, BOOL window, IUnknown **out);
+ HRESULT swap_node(IUnknown *value, struct node **out);
+ HRESULT get_gpu(IUnknown *source, ID3D11Device **out, ID2D1Device **d2d);
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -280,7 +280,7 @@
+         hr = window_bitmap(dc,image->hwnd,&bitmap);
+         if (hr != S_OK) return hr;
+         if (command->perspective) hr = project_bitmap(dc,command,bitmap);
+-        else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,command->fade,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+         ID2D1Bitmap1_Release(bitmap);
+         return hr;
+     }
+@@ -315,12 +315,21 @@
+         }
+         memcpy(&dst,bounds,sizeof(dst));
+         ID2D1DeviceContext_PushAxisAlignedClip(dc,&clip,D2D1_ANTIALIAS_MODE_ALIASED);
+-        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,&dst,1,
++        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,&dst,command->fade,
+                 command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+         ID2D1DeviceContext_PopAxisAlignedClip(dc);
+     }
+-    else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,
+-            command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++    else if (command->mix == DCOMPOSITION_COMPOSITE_MODE_DESTINATION_INVERT)
++        ID2D1DeviceContext_DrawImage(dc,(ID2D1Image *)bitmap,NULL,NULL,command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
++                : D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_MASK_INVERT);
++    else
++    {
++        BOOL least = command->mix == DCOMPOSITION_COMPOSITE_MODE_MIN_BLEND;
++        if (least) ID2D1DeviceContext_SetPrimitiveBlend(dc,D2D1_PRIMITIVE_BLEND_MIN);
++        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,command->fade,
++                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        if (least) ID2D1DeviceContext_SetPrimitiveBlend(dc,D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
++    }
+     IDXGISurface_Release(src);
+     ID2D1Bitmap1_Release(bitmap);
+     return hr;
+@@ -413,7 +422,7 @@
+ static HRESULT draw(ID2D1DeviceContext *dc, ID3D11Device *gpu, struct drawing *drawing)
+ {
+     unsigned int depth = 0, hidden = 0, i;
+-    BOOL pushed[SCENE_DEPTH];
++    BOOL pushed[SCENE_DEPTH], faded;
+     HRESULT hr = S_OK;
+     ID2D1DeviceContext_Clear(dc,NULL);
+     for (i = 0; i < drawing->count; ++i)
+@@ -441,13 +450,26 @@
+             D2D1_LAYER_PARAMETERS1 layer = {0};
+             layer.contentBounds = (D2D1_RECT_F){-FLT_MAX,-FLT_MAX,FLT_MAX,FLT_MAX};
+             layer.maskTransform._11 = layer.maskTransform._22 = 1;
+-            layer.maskAntialiasMode = D2D1_ANTIALIAS_MODE_ALIASED;
++            /* 正着的裁剪总是硬边，斜着的跟边缘那个开关走（dcmodes 的 clip 几行，2025）。 */
++            layer.maskAntialiasMode = c->soft && (c->perspective || ((c->matrix[1] || c->matrix[2]) && (c->matrix[0] || c->matrix[3])))
++                    ? D2D1_ANTIALIAS_MODE_PER_PRIMITIVE : D2D1_ANTIALIAS_MODE_ALIASED;
+             layer.opacity = c->opacity;
+             if (c->clipped && FAILED(hr = mask(dc,c->clip,c->perspective ? c->world : NULL,&layer.geometricMask))) break;
+             ID2D1DeviceContext_PushLayer(dc,&layer,NULL);
+             if (layer.geometricMask) ID2D1Geometry_Release(layer.geometricMask);
+         }
+         ++depth;
++        ID2D1DeviceContext_SetAntialiasMode(dc,c->soft ? D2D1_ANTIALIAS_MODE_PER_PRIMITIVE : D2D1_ANTIALIAS_MODE_ALIASED);
++        /* 平放的图画的时候自己淡，别的套一层再淡。 */
++        faded = c->fade < 1 && (c->fill.solid || ((c->fill.effect || c->perspective) && c->image));
++        if (faded)
++        {
++            D2D1_LAYER_PARAMETERS1 layer = {0};
++            layer.contentBounds = (D2D1_RECT_F){-FLT_MAX,-FLT_MAX,FLT_MAX,FLT_MAX};
++            layer.maskTransform._11 = layer.maskTransform._22 = 1;
++            layer.opacity = c->fade;
++            ID2D1DeviceContext_PushLayer(dc,&layer,NULL);
++        }
+         /* Learn：ColorBrush.Color 是直通道，预乘由 Direct2D 完成。 */
+         if (c->fill.solid)
+         {
+@@ -472,6 +494,7 @@
+         }
+         if (c->fill.effect && c->image) hr = draw_effect(dc,gpu,c);
+         else if (c->image) hr = draw_image(dc,gpu,c);
++        if (faded) ID2D1DeviceContext_PopLayer(dc);
+         if (FAILED(hr)) break;
+     }
+     while (depth) if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -159,10 +159,12 @@
+     if (!n) return NULL;
+     n->refs = n->depth = 1;
+     n->kind = kind;
++    memset(&n->modes, -1, sizeof(n->modes));
+     v = n->values.f;
+     if (kind == SCALE || kind == SCALE3) v[0] = v[1] = v[2] = 1;
+     if (kind == ROTATE3) v[3] = 1;
+     if (kind == EFFECT) v[0] = 1;
++    if (kind == VISUAL) v[3] = 1; /* 不透明度 */
+     if (kind == MATRIX) v[0] = v[3] = 1;
+     if (kind == MATRIX3) v[0] = v[5] = v[10] = v[15] = 1;
+     return n;
+@@ -188,6 +190,7 @@
+     clear_values(&n->values);
+     curve_reset(n);
+     image_drop(n->image);
++    joint_drop(n->joint);
+     free(n);
+ }
+ 
+@@ -313,11 +316,13 @@
+         }
+         op->values = n->values;
+         op->nearest = n->nearest;
++        op->modes = n->modes;
+         if (kind == DRAW)
+         {
+             op->extent = n->extent;
+             op->extent.width = n->fill.width;
+             op->extent.height = n->fill.height;
++            if ((op->joint = n->joint)) ++op->joint->refs;
+         }
+         if ((kind == DRAW && n->content) || kind == SOURCE)
+         {
+@@ -341,7 +346,7 @@
+ {
+     struct node *child;
+     unsigned int i;
+-    if (!n) return 1;
++    if (!n || n->hidden) return 1;
+     if (depth > 2 * SCENE_DEPTH) return 0;
+     if (n->kind == GROUP || n->kind == GROUP3)
+     {
+@@ -364,6 +369,24 @@
+     if (n->content && n->content->kind == MIX)
+         for (i = 0; i < n->content->count; ++i)
+             if (!append(p, n->content->elements[i], SOURCE, now)) return 0;
++    if (n->modes.order == 1 && n->first != n->last)
++    {
++        /* 照 Z 排：小的在后面，一样的照原来的先后。 */
++        struct node *order[64], *hold;
++        unsigned int count = 0, k;
++        for (child = n->first; child && count < sizeof(order)/sizeof(*order); child = child->next) order[count++] = child;
++        if (!child)
++        {
++            for (i = 1; i < count; ++i)
++            {
++                hold = order[i];
++                for (k = i; k && node_sample(order[k-1],2,now) > node_sample(hold,2,now); --k) order[k] = order[k-1];
++                order[k] = hold;
++            }
++            for (i = 0; i < count; ++i) if (!flatten(p, order[i], now, depth+1)) return 0;
++            return append(p, NULL, LEAVE, now);
++        }
++    }
+     for (child = n->first; child; child = child->next)
+         if (!flatten(p, child, now, depth+1)) return 0;
+     return append(p, NULL, LEAVE, now);
+@@ -386,12 +409,69 @@
+     for (i = 0; i < p->count; ++i)
+     {
+         image_drop(p->ops[i].image);
++        joint_drop(p->ops[i].joint);
+         clear_values(&p->ops[i].values);
+     }
+     free(p->ops);
+     free(p);
++}
++
++/* 画面里有没有用到这个句柄。一串套一串的也算，套成圈的只走一遍。 */
++int scene_uses(const struct plan *p, const struct joint *joint)
++{
++    unsigned int i;
++    int found = 0;
++    if (!p) return 0;
++    for (i = 0; i < p->count && !found; ++i)
++    {
++        struct joint *j = p->ops[i].joint;
++        if (!j || j->busy) continue;
++        if (j == joint) return 1;
++        j->busy = 1;
++        found = scene_uses(j->plan, joint);
++        j->busy = 0;
++    }
++    return found;
+ }
+ 
++/* 句柄的可视块那一头换成目标那一头这时的画面，接在它自己的位移和裁剪里面。套成圈的那一层当空的。 */
++static int join(struct plan *out, const struct plan *in)
++{
++    unsigned int i, j;
++    for (i = 0; i < in->count; ++i)
++    {
++        struct joint *joint = in->ops[i].joint;
++        struct operation *op;
++        int ok;
++        if (!append(out, NULL, in->ops[i].kind, 0)) return 0;
++        op = &out->ops[out->count-1];
++        *op = in->ops[i];
++        op->joint = NULL;
++        image_keep(op->image);
++        for (j = 0; j < 16; ++j) if (op->values.tracks[j].curve) ++op->values.tracks[j].curve->refs;
++        if (!joint || !joint->plan || joint->busy) continue;
++        joint->busy = 1;
++        ok = join(out, joint->plan);
++        joint->busy = 0;
++        if (!ok) return 0;
++    }
++    return 1;
++}
++
++/* 在树锁内叫。没用到句柄的就是原来那一份，多一份引用。 */
++struct plan *scene_join(struct plan *p)
++{
++    struct plan *whole;
++    unsigned int i;
++    for (i = 0; i < p->count && !p->ops[i].joint; ++i) {}
++    if (i == p->count) { ++p->refs; return p; }
++    if (!(whole = calloc(1, sizeof(*whole)))) return NULL;
++    whole->refs = 1;
++    if (join(whole, p)) return whole;
++    plan_drop(whole);
++    return NULL;
++}
++
+ /* Learn：Direct3D transforms、Visual.RotationAxis、Orientation。行向量，
+  * 先乘本地变换，最后乘父矩阵。不要在遇到父辈的透视矩阵之前丢掉 Z。 */
+ static const float identity[6] = {1,0,0,1,0,0};
+@@ -485,16 +565,33 @@
+     return isfinite(*px) && isfinite(*py);
+ }
+ 
++/* 转到背面了没有。镜像不算：平面上的绕向反了，立体的绕向也跟着反，那还是正面（dcmodes 的 mirrored 几行）。 */
++static int turned_over(const float *m)
++{
++    double face = m[0]*((double)m[5]*m[15]-(double)m[7]*m[13])-m[1]*((double)m[4]*m[15]-(double)m[7]*m[12])
++            +m[3]*((double)m[4]*m[13]-(double)m[5]*m[12]);
++    double a0 = (double)m[0]*m[5]-(double)m[1]*m[4], a1 = (double)m[0]*m[6]-(double)m[2]*m[4], a2 = (double)m[0]*m[7]-(double)m[3]*m[4];
++    double a3 = (double)m[1]*m[6]-(double)m[2]*m[5], a4 = (double)m[1]*m[7]-(double)m[3]*m[5], a5 = (double)m[2]*m[7]-(double)m[3]*m[6];
++    double b0 = (double)m[8]*m[13]-(double)m[9]*m[12], b1 = (double)m[8]*m[14]-(double)m[10]*m[12], b2 = (double)m[8]*m[15]-(double)m[11]*m[12];
++    double b3 = (double)m[9]*m[14]-(double)m[10]*m[13], b4 = (double)m[9]*m[15]-(double)m[11]*m[13], b5 = (double)m[10]*m[15]-(double)m[11]*m[14];
++    double solid = a0*b5-a1*b4+a2*b3+a3*b2-a4*b1+a5*b0;
++    return face*solid < 0;
++}
++
+ struct drawing *scene_evaluate(const struct plan *p, double now)
+ {
+     struct drawing *d;
+-    struct paint item = {.opacity = 1};
++    struct paint item = {.opacity = 1, .fade = 1};
++    struct modes modes[SCENE_DEPTH+1];
++    float fade[SCENE_DEPTH+1];
+     float stack[SCENE_DEPTH+1][16], extent[SCENE_DEPTH+1][2], v[16];
+     unsigned int i, j, k, depth = 0;
+     int inset = 0;
+     if (!p || !isfinite(now) || p->count > SCENE_LIMIT) return NULL;
+     if (!(d = calloc(1, sizeof(*d) + p->count * sizeof(*d->commands)))) return NULL;
+     memcpy(stack[0],unit,sizeof(unit));
++    modes[0] = (struct modes){.filter = 1, .border = 1};
++    fade[0] = 1;
+     extent[0][0] = p->width;
+     extent[0][1] = p->height;
+     memcpy(item.world,unit,sizeof(unit));
+@@ -541,15 +638,25 @@
+                 item.matrix[j] = item.world[j < 2 ? j : j < 4 ? j+2 : j+8];
+             item.fill = op->fill;
+             item.image = op->image;
+-            item.nearest = op->nearest;
++            modes[depth] = modes[depth-1];
++            if (op->modes.filter >= 0) modes[depth].filter = op->modes.filter;
++            if (op->modes.border >= 0) modes[depth].border = op->modes.border;
++            if (op->modes.back >= 0) modes[depth].back = op->modes.back;
++            item.nearest = op->brush ? op->nearest : !modes[depth].filter;
++            item.soft = !modes[depth].border;
++            item.mix = op->modes.mix;
++            if (op->modes.group == 1) { item.fade *= item.opacity; item.opacity = 1; }
++            item.fade = fade[depth] = fade[depth-1]*item.fade;
++            if (!item.fade) item.opacity = 0;
+             if (op->brush)
+             {
+                 item.fill.width = extent[depth][0];
+                 item.fill.height = extent[depth][1];
+                 if (!(item.fill.width > 0 && item.fill.height > 0)) { item.fill = (struct fill){0}; item.image = NULL; }
+             }
++            if (modes[depth].back == 1 && turned_over(item.world)) { item.fill = (struct fill){0}; item.image = NULL; }
+             d->commands[d->count++] = item;
+-            item = (struct paint){.opacity = 1};
++            item = (struct paint){.opacity = 1, .fade = 1};
+             memcpy(item.world,unit,sizeof(unit));
+             break;
+         case LEAVE:
+@@ -557,7 +664,9 @@
+             --depth;
+             d->commands[d->count++].leave = 1;
+             break;
+-        default: if (!transform(item.world, op->kind, v)) goto fail;
++        default:
++            if (op->kind == VISUAL) item.opacity *= fmaxf(0, fminf(1, v[3]));
++            if (!transform(item.world, op->kind, v)) goto fail;
+         }
+     }
+     if (!depth) return d;
+@@ -576,7 +685,7 @@
+     {
+         const struct paint *c = &d->commands[i];
+         if (c->leave) continue;
+-        if (c->perspective || c->fill.width || c->clipped || c->opacity != 1 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
++        if (c->perspective || c->fill.width || c->clipped || c->opacity != 1 || c->fade != 1 || c->mix > 0 || memcmp(c->matrix, identity, sizeof(identity))) return NULL;
+         if (!c->image) continue;
+         if (image || !c->image->swap || !c->image->opaque || c->image->width != w || c->image->height != h) return NULL;
+         image = c->image;
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -43,6 +43,26 @@
+ /* Learn：Visual.RelativeSizeAdjustment、RelativeOffsetAdjustment。按上一级这时的大小算，根按窗口。
+  * 自己的大小在 fill 里，锚点只补上跟着上一级变的那一截，本来的那份已经算进平移。 */
+ struct extent { float width, height, offset[2], size[2], anchor[2]; };
++/* 同一个合成句柄的两头共用的这一块（joint.c）。plan 是目标那头最近一次提交的画面，画的时候现取。都在树锁内动。 */
++struct joint
++{
++    unsigned int refs;
++    unsigned char id[16];
++    int target, visual, busy;
++    struct plan *plan;
++    struct joint *next;
++};
++/* 可视块上「怎么画」的几个开关，数就是公开枚举里的数，-1 是跟上一级走（dcmodes.cpp）。
++ * 取点、边缘、背面往下传；到了根还没人说，就是线性、硬边、背面看得见（2022 上取点是最近的，照 2025）。 */
++struct modes
++{
++    signed char filter; /* 0 最近的点，1 线性 */
++    signed char border; /* 0 软，1 硬 */
++    signed char back;   /* 0 背面看得见，1 看不见 */
++    signed char group;  /* 效果组的半透明：0 整枝先画好再淡，1 一块块各自淡 */
++    signed char mix;    /* 0 盖上去，1 照底下的颜色反过来，2 取小的 */
++    signed char order;  /* 1 是照 Z 排前后 */
++};
+ struct node
+ {
+     enum kind kind;
+@@ -57,7 +77,9 @@
+     struct values values;
+     struct curve *curve;
+     struct image *image;
+-    int nearest;
++    struct joint *joint; /* 可视块是一个句柄的这一头 */
++    int nearest, hidden;
++    struct modes modes;
+ };
+ struct operation
+ {
+@@ -65,7 +87,9 @@
+     enum kind kind;
+     struct values values;
+     struct image *image;
++    struct joint *joint;
+     int nearest, brush;
++    struct modes modes;
+     struct extent extent;
+ };
+ struct plan
+@@ -80,7 +104,8 @@
+     float world[16];
+     int perspective;
+     float matrix[6], clip[12], opacity;
+-    int clipped, leave, input, nearest;
++    float fade; /* 只淡自己的内容，从上面一级级乘下来 */
++    int clipped, leave, input, nearest, soft, mix;
+     struct image *image;
+ };
+ struct drawing
+@@ -112,6 +137,9 @@
+         int dx, int dy, struct copy_area *out);
+ struct plan *scene_snapshot(struct node *root, double now);
+ void plan_drop(struct plan *plan);
++struct plan *scene_join(struct plan *plan);
++int scene_uses(const struct plan *plan, const struct joint *joint);
++void joint_drop(struct joint *joint);
+ struct drawing *scene_evaluate(const struct plan *plan, double now);
+ struct image *scene_direct(const struct drawing *drawing, unsigned int width, unsigned int height);
+ #endif
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -35,8 +35,8 @@
+ static HRESULT literal(struct object *o, struct node **slot, enum kind kind, const void *data)
+ {
+     struct node *n;
+-    unsigned int i, count = kind == MATRIX ? 6 : 4;
+-    float values[6];
++    unsigned int i, count = kind == MATRIX3 ? 16 : kind == MATRIX ? 6 : 4;
++    float values[16];
+     if (!data) return E_POINTER;
+     memcpy(values, data, count*sizeof(float));
+     for (i=0; i<count; ++i) if (!isfinite(values[i])) return E_INVALIDARG;
+@@ -135,6 +135,7 @@
+     struct object *s = as_surface(o->device, value);
+     struct node *n = s ? s->node : NULL;
+     HRESULT hr;
++    if (o->node->joint) return E_FAIL; /* twenty/dcshare：句柄的这一头不收内容，设成空也不行 */
+     if (value && value->lpVtbl == &external_table)
+     {
+         s = (struct object *)value;
+@@ -153,7 +154,7 @@
+ {
+     struct object *child = as_visual(o->device,visual), *other = as_visual(o->device,ref);
+     BOOL ok;
+-    if (!child || (ref && !other)) return E_INVALIDARG;
++    if (!child || (ref && !other) || o->node->joint) return E_INVALIDARG;
+     scene_lock();
+     ok = node_insert(o->node,child->node,above,other ? other->node : NULL);
+     scene_unlock();
+@@ -179,6 +180,14 @@
+     return S_OK;
+ }
+ 
++/* 收的只有枚举里有的和 -1（跟上一级走），别的 E_INVALIDARG、不动（dcmodes）。 */
++static HRESULT set_mode(signed char *where, int mode, int most)
++{
++    if (mode < -1 || mode > most) return E_INVALIDARG;
++    scene_lock(); *where = mode; scene_unlock();
++    return S_OK;
++}
++
+ #define VISUAL_METHODS(p,T) \
+ OBJECT_METHODS(p,T) \
+ PROPERTY(p,T,x,0) PROPERTY(p,T,y,1) \
+@@ -186,14 +195,14 @@
+ { struct object *o = (struct object *)i; return attach(o,&o->node->transform,v,TRANSLATE,GROUP); } \
+ static HRESULT WINAPI p##_matrix(T *i, const D2D_MATRIX_3X2_F *m) \
+ { struct object *o = (struct object *)i; return literal(o,&o->node->transform,MATRIX,m); } \
+-static HRESULT WINAPI p##_parent(T *i, IDCompositionVisual *parent) { MISSING(SetTransformParent); } \
++static HRESULT WINAPI p##_parent(T *i, IDCompositionVisual *parent) \
++{ FIXME("%p 照 %p 的变换走，还没画\n",i,parent); return S_OK; } \
+ static HRESULT WINAPI p##_effect(T *i, IDCompositionEffect *v) \
+ { struct object *o = (struct object *)i; return attach(o,&o->node->effect,v,EFFECT,GROUP3); } \
+ static HRESULT WINAPI p##_filter(T *i, enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE mode) \
+-{ scene_lock(); ((struct object *)i)->node->nearest = mode == DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR; \
+-  scene_unlock(); return S_OK; } \
++{ struct node *n = ((struct object *)i)->node; return set_mode(&n->modes.filter,mode,1); } \
+ static HRESULT WINAPI p##_border(T *i, enum DCOMPOSITION_BORDER_MODE mode) \
+-{ if (mode == DCOMPOSITION_BORDER_MODE_HARD) return S_OK; MISSING(SetBorderMode); } \
++{ struct node *n = ((struct object *)i)->node; return set_mode(&n->modes.border,mode,1); } \
+ static HRESULT WINAPI p##_clip(T *i, IDCompositionClip *v) \
+ { struct object *o = (struct object *)i; return attach(o,&o->node->clip,v,CLIP,CLIP); } \
+ static HRESULT WINAPI p##_rect(T *i, const D2D_RECT_F *r) \
+@@ -204,17 +213,59 @@
+ static HRESULT WINAPI p##_remove(T *i, IDCompositionVisual *v) { return remove_child((struct object *)i,v); } \
+ static HRESULT WINAPI p##_clear(T *i) { return remove_all((struct object *)i); } \
+ static HRESULT WINAPI p##_composite(T *i, enum DCOMPOSITION_COMPOSITE_MODE mode) \
+-{ if (mode == DCOMPOSITION_COMPOSITE_MODE_SOURCE_OVER) return S_OK; MISSING(SetCompositeMode); }
++{ return set_mode(&((struct object *)i)->node->modes.mix,mode,2); }
+ #define VISUAL_TABLE(p) METHODS(p),PAIR(p,x),PAIR(p,y),p##_transform,p##_matrix,p##_parent,p##_effect, \
+     p##_filter,p##_border,p##_clip,p##_rect,p##_content,p##_insert,p##_remove,p##_clear,p##_composite
+ VISUAL_METHODS(visual,IDCompositionVisual)
+ VISUAL_METHODS(visual2,IDCompositionVisual2)
+ static HRESULT WINAPI opacity_mode(IDCompositionVisual2 *i, enum DCOMPOSITION_OPACITY_MODE mode)
+-{ MISSING(SetOpacityMode); }
++{ struct node *n = ((struct object *)i)->node; return set_mode(&n->modes.group,mode,1); }
+ static HRESULT WINAPI back_face(IDCompositionVisual2 *i, enum DCOMPOSITION_BACKFACE_VISIBILITY mode)
+-{ MISSING(SetBackFaceVisibility); }
++{ struct node *n = ((struct object *)i)->node; return set_mode(&n->modes.back,mode,1); }
++/* IDCompositionVisualDebug、IDCompositionVisual3（Learn），再往后接着几格没有公开文档的（{2c4eef28-…}，真机每个可视块都给）。
++ * 位移的第三个数是 Z，第四个数是不透明度，看不见的整枝不画。画热力图、标重画区域是调试用的，不画也照样答成功。 */
++PROPERTY(visual2,IDCompositionVisual2,z,2) PROPERTY(visual2,IDCompositionVisual2,opacity,3)
++static HRESULT WINAPI heat_map(IDCompositionVisual2 *i, const D2D1_COLOR_F *color) { return S_OK; }
++static HRESULT WINAPI debug_off(IDCompositionVisual2 *i) { return S_OK; }
++static HRESULT WINAPI depth_mode(IDCompositionVisual2 *i, int mode) 
++{ struct node *n = ((struct object *)i)->node; return set_mode(&n->modes.order,mode,1); }
++static HRESULT WINAPI transform3(IDCompositionVisual2 *i, IDCompositionTransform3D *v)
++{ struct object *o = (struct object *)i; return attach(o,&o->node->transform,v,TRANSLATE,GROUP3); }
++static HRESULT WINAPI matrix4(IDCompositionVisual2 *i, const D2D_MATRIX_4X4_F *m)
++{ struct object *o = (struct object *)i; return literal(o,&o->node->transform,MATRIX3,m); }
++static HRESULT WINAPI set_visible(IDCompositionVisual2 *i, BOOL visible)
++{ scene_lock(); ((struct object *)i)->node->hidden = !visible; scene_unlock(); return S_OK; }
++/* 都只有一个参数：32 位的真 Windows 上叫完，栈退掉的正好是一个。头一回说一声，合成线程每一帧都叫。 */
++static HRESULT WINAPI visual_unknown(IDCompositionVisual2 *i, void *a)
++{ static int once; if (!once++) FIXME("可视块上没有公开文档的一格 %p\n",a); return S_OK; }
+ static const IDCompositionVisualVtbl visual_vtbl = {VISUAL_TABLE(visual)};
+-static const IDCompositionVisual2Vtbl visual2_vtbl = {VISUAL_TABLE(visual2),opacity_mode,back_face};
++static const struct
++{
++    IDCompositionVisual2Vtbl known;
++    HRESULT (WINAPI *heat)(IDCompositionVisual2 *, const D2D1_COLOR_F *);
++    HRESULT (WINAPI *debug[3])(IDCompositionVisual2 *);
++    HRESULT (WINAPI *depth)(IDCompositionVisual2 *, int);
++    HRESULT (WINAPI *z_anim)(IDCompositionVisual2 *, IDCompositionAnimation *);
++    HRESULT (WINAPI *z)(IDCompositionVisual2 *, float);
++    HRESULT (WINAPI *opacity_anim)(IDCompositionVisual2 *, IDCompositionAnimation *);
++    HRESULT (WINAPI *opacity)(IDCompositionVisual2 *, float);
++    HRESULT (WINAPI *transform)(IDCompositionVisual2 *, IDCompositionTransform3D *);
++    HRESULT (WINAPI *matrix)(IDCompositionVisual2 *, const D2D_MATRIX_4X4_F *);
++    HRESULT (WINAPI *visible)(IDCompositionVisual2 *, BOOL);
++    HRESULT (WINAPI *more[10])(IDCompositionVisual2 *, void *);
++}
++visual2_vtbl =
++{
++    {VISUAL_TABLE(visual2),opacity_mode,back_face}, heat_map, {debug_off,debug_off,debug_off}, depth_mode,
++    PAIR(visual2,z), PAIR(visual2,opacity), transform3, matrix4, set_visible,
++    {visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,visual_unknown,
++     visual_unknown,visual_unknown,visual_unknown}
++};
++C_ASSERT(offsetof(typeof(visual2_vtbl),depth) == 26 * sizeof(void *));
++C_ASSERT(offsetof(typeof(visual2_vtbl),more) == 34 * sizeof(void *));
++static const GUID visual_debug = {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}};
++static const GUID visual_3 = {0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
++static const GUID visual_private = {0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};
+ 
+ OBJECT_METHODS(motion,IDCompositionAnimation)
+ static HRESULT WINAPI reset(IDCompositionAnimation *i)
+@@ -428,7 +479,8 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,o->iid)
+-            || (o->vtbl == &visual2_vtbl && IsEqualIID(iid,&IID_IDCompositionVisual2))
++            || (o->vtbl == &visual2_vtbl && (IsEqualIID(iid,&IID_IDCompositionVisual2) || IsEqualIID(iid,&visual_debug)
++                || IsEqualIID(iid,&visual_3) || IsEqualIID(iid,&visual_private)))
+             || (k == VIRTUAL_SURFACE && IsEqualIID(iid,&IID_IDCompositionSurface))
+             || (k == CLIP && IsEqualIID(iid,&IID_IDCompositionClip))
+             || ((k == EFFECT || k >= TRANSLATE) && IsEqualIID(iid,&IID_IDCompositionEffect))
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -854,6 +854,8 @@
+             || !(n->effect->transform->transform->transform = node_new(SCALE3)))
+     { drop(o); return E_OUTOFMEMORY; }
+     n->owner = o;
++    n->modes.filter = 1;
++    n->modes.border = 0;
+     o->visible = TRUE;
+     o->scale = (Vector3){1,1,1};
+     o->opacity = o->axis.Z = o->orientation.W = 1;

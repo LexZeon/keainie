@@ -1,0 +1,24 @@
+/* 显卡工厂的「被挡住了告诉我」「能不能看立体了告诉我」：登记答什么、给的号、撤掉以后（公开接口 IDXGIFactory2）。
+ * SPDX-License-Identifier: MIT */
+#define COBJMACROS
+#include <windows.h>
+#include <initguid.h>
+#include <dxgi1_3.h>
+#include <stdio.h>
+int main(void)
+{
+    IDXGIFactory2 *f = NULL, *g = NULL; DWORD c[8], i; HRESULT hr, h2; HANDLE e = CreateEventA(NULL, FALSE, FALSE, NULL), m = CreateMutexA(NULL, FALSE, NULL), only = NULL; HWND w = CreateWindowA("static", "o", WS_POPUP, 0, 0, 9, 9, 0, 0, 0, 0); MSG msg;
+    setvbuf(stdout, NULL, _IONBF, 0); hr = CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&f); h2 = CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&g); printf("factory %08lx %08lx\n", hr, h2); if (!f || !g) return 0;
+    for (i = 0; i < 8; i++) c[i] = 0xdddddddd;
+#define TELL(what, call, k) hr = call; printf("%s %08lx %s\n", what, hr, c[k] == 0xdddddddd ? "untouched" : c[k] ? "numbered" : "zero")
+    TELL("event", IDXGIFactory2_RegisterOcclusionStatusEvent(f, e, &c[0]), 0); TELL("again", IDXGIFactory2_RegisterOcclusionStatusEvent(f, e, &c[1]), 1); printf("two numbers %d, next to each other %d\n", c[0] != c[1], c[1] - c[0] == 1); TELL("another factory", IDXGIFactory2_RegisterOcclusionStatusEvent(g, e, &c[2]), 2); printf("its number is new %d\n", c[2] != c[0] && c[2] != c[1]);
+    TELL("window", IDXGIFactory2_RegisterOcclusionStatusWindow(f, w, WM_USER + 5, &c[3]), 3); TELL("no event", IDXGIFactory2_RegisterOcclusionStatusEvent(f, NULL, &c[4]), 4); TELL("junk", IDXGIFactory2_RegisterOcclusionStatusEvent(f, (HANDLE)0x7770, &c[4]), 4); TELL("a mutex", IDXGIFactory2_RegisterOcclusionStatusEvent(f, m, &c[4]), 4);
+    DuplicateHandle(GetCurrentProcess(), e, GetCurrentProcess(), &only, SYNCHRONIZE, FALSE, 0); TELL("only to wait", IDXGIFactory2_RegisterOcclusionStatusEvent(f, only, &c[4]), 4); TELL("no window", IDXGIFactory2_RegisterOcclusionStatusWindow(f, NULL, WM_USER, &c[5]), 5); TELL("a window that is none", IDXGIFactory2_RegisterOcclusionStatusWindow(f, (HWND)0x7770, WM_USER, &c[5]), 5); TELL("no message", IDXGIFactory2_RegisterOcclusionStatusWindow(f, w, 0, &c[5]), 5); c[5] = 0xdddddddd; TELL("the desktop", IDXGIFactory2_RegisterOcclusionStatusWindow(f, GetDesktopWindow(), WM_USER, &c[5]), 5);
+    hr = IDXGIFactory2_RegisterOcclusionStatusEvent(f, e, NULL); printf("no room %08lx\n", hr); hr = IDXGIFactory2_RegisterOcclusionStatusWindow(f, w, WM_USER, NULL); printf("no room %08lx\n", hr);
+    TELL("stereo event", IDXGIFactory2_RegisterStereoStatusEvent(f, e, &c[6]), 6); TELL("stereo window", IDXGIFactory2_RegisterStereoStatusWindow(f, w, WM_USER + 6, &c[7]), 7); c[4] = 0xdddddddd; TELL("stereo, no event", IDXGIFactory2_RegisterStereoStatusEvent(f, NULL, &c[4]), 4); hr = IDXGIFactory2_RegisterStereoStatusEvent(f, e, NULL); printf("stereo, no room %08lx\n", hr); printf("stereo is on %d\n", IDXGIFactory2_IsWindowedStereoEnabled(f));
+    { HANDLE o = CreateEventA(NULL, FALSE, FALSE, NULL), s = CreateEventA(NULL, FALSE, FALSE, NULL), x = CreateEventA(NULL, FALSE, FALSE, NULL); DWORD k; int round; WaitForSingleObject(e, 100); while (PeekMessageA(&msg, w, WM_USER, WM_USER + 9, PM_REMOVE)) printf("posted %d (%d, %d)\n", msg.message - WM_USER, (int)msg.wParam, (int)msg.lParam);
+      IDXGIFactory2_RegisterOcclusionStatusEvent(f, o, &k); printf("an occlusion event of its own rings %lu, ", WaitForSingleObject(o, 0)); printf("a moment later %lu\n", WaitForSingleObject(o, 300)); IDXGIFactory2_RegisterStereoStatusEvent(f, s, &k); printf("a stereo event of its own rings %lu\n", WaitForSingleObject(s, 300)); hr = IDXGIFactory2_RegisterStereoStatusEvent(f, o, &k); printf("one event for both %08lx\n", hr); hr = IDXGIFactory2_RegisterOcclusionStatusWindow(f, w, WM_USER + 5, &k); printf("the same window again %08lx\n", hr); hr = IDXGIFactory2_RegisterOcclusionStatusWindow(f, w, WM_USER + 7, &k); printf("with another message %08lx\n", hr); (void)x;
+      while (PeekMessageA(&msg, w, WM_USER, WM_USER + 9, PM_REMOVE)) printf("posted %d (%d, %d)\n", msg.message - WM_USER, (int)msg.wParam, (int)msg.lParam); WaitForSingleObject(o, 0); WaitForSingleObject(s, 0); WaitForSingleObject(e, 0);
+      for (round = 0; round < 2; round++) { SetWindowPos(w, HWND_TOPMOST, 0, 0, 400, 300, SWP_SHOWWINDOW); ShowWindow(w, SW_HIDE); printf("a window came and went: occlusion %lu", WaitForSingleObject(o, 200)); printf(", stereo %lu\n", WaitForSingleObject(s, 50)); } }
+    IDXGIFactory2_UnregisterOcclusionStatus(f, c[0]); IDXGIFactory2_UnregisterOcclusionStatus(f, c[0]); IDXGIFactory2_UnregisterOcclusionStatus(f, 0); IDXGIFactory2_UnregisterOcclusionStatus(f, 0x12345); IDXGIFactory2_UnregisterStereoStatus(f, c[6]); IDXGIFactory2_UnregisterStereoStatus(f, 0x12345); i = 0; TELL("taken back, once more", IDXGIFactory2_RegisterOcclusionStatusEvent(f, e, &c[0]), 0); CloseHandle(e); printf("the handle can go\n"); printf("gone %lu\n", (ULONG)IDXGIFactory2_Release(f)); return 0;
+}

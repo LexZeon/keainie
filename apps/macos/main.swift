@@ -122,6 +122,12 @@ struct Recovery: Decodable, Equatable {
         return "Keainie runtime=\(engine) graphics=\(backend) exit=\(code.map(String.init) ?? "-")"
     }
 
+    /// 用户自己关掉安装包不是出错：照实说没有装完，不给看诊断。cancelled：那个安装包的文件名。
+    func notice(cancelled: String?, graphics: String?, runtime: String?) -> (title: String, detail: String, summary: String?) {
+        guard let cancelled else { return (message, "", summary(graphics: graphics, runtime: runtime)) }
+        return (tr("run.installer_closed", cancelled), tr("run.installer_closed_info"), nil)
+    }
+
     /// 只给还没启动的普通打开提供重试。重走预览和确认，不能重放注册表同意或安装命令。
     func canRetry(launched: Bool, plainOpen: Bool) -> Bool {
         plainOpen && !launched && [.download, .space, .install].contains(kind)
@@ -441,21 +447,21 @@ final class Job: NSObject, NSWindowDelegate {
         failed = true
         // 认得出的安装包也可能是用户自己关的。只有真没装完时才说取消，图标建好后的警告另报。
         let cancelled = appeared && installer && created.isEmpty && status != 0 && problem.kind == .exit
-        let detail = cancelled ? tr("run.installer_closed_info") : ""
         if cancelled {
             window.orderOut(nil)
         } else {
             window.makeKeyAndOrderFront(nil)
         }
-        let summary = problem.summary(graphics: output.graphics, runtime: output.runtime)
+        let notice = problem.notice(cancelled: cancelled ? url.lastPathComponent : nil,
+                                    graphics: output.graphics, runtime: output.runtime)
         let retry = problem.canRetry(launched: launched, plainOpen: !keepOpen && (extra.isEmpty || extra == ["--create-launcher"]))
         let next: (() -> Void)? = retry ? { [weak self] in
             guard let self else { return }
             self.window.orderOut(nil)
             self.app?.prepare(self.url)
         } : nil
-        app?.alert(problem.message,
-                   detail, summary: summary, retry: next, choose: problem.canChooseFile,
+        app?.alert(notice.title,
+                   notice.detail, summary: notice.summary, retry: next, choose: problem.canChooseFile,
                    kind: problem.kind)
     }
 

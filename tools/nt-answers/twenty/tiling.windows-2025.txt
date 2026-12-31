@@ -1,0 +1,22 @@
+00000000 00000000
+one object 1 1, next to each other 1
+command 0: 00000000, then ffffffff, after it untouched
+place 3: 00000000 untouched
+  before: 0 wrong
+place 6: 00000000
+  painted there: 0 wrong
+place 7: 00000000
+place 8: 00000000
+  painted all over: 0 wrong
+place 6: 00000000
+  painted there: 0 wrong
+place 7: 00000000
+place 8: 00000000
+  painted all over: 0 wrong
+place 6: 00000000
+  painted there: 0 wrong
+place 7: 00000000
+place 8: 00000000
+  painted all over: 0 wrong
+device 00000000
+done

@@ -1,0 +1,48 @@
+load 00000000 00000000 00000000 00000000
+pick and tint
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.000 0.007 0.028 0.063 | 0.000 0.033 0.104 0.214 | 0.000 0.071 0.192 0.364
+straight through
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.500 0.500 0.000 1.000 | 2.500 1.500 0.000 1.000 | 3.500 3.500 0.000 1.000
+no function at all
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.500 0.500 0.000 1.000 | 2.500 1.500 0.000 1.000 | 3.500 3.500 0.000 1.000
+put together from halves
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.125 0.125 0.125 0.125 | 0.625 0.375 0.375 0.625 | 0.875 0.875 0.875 0.875
+one part to all
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.219 0.219 0.219 0.219 | 0.594 0.594 0.594 0.594 | 0.781 0.781 0.781 0.781
+out and inout
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.027 0.027 0.027 0.125 | 0.371 0.223 0.371 0.625 | 0.684 0.684 0.684 0.875
+early return
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.785 1.766 1.754 0.625 | 2.938 6.750 1.228 2.312 | 0.875 3.500 0.781 3.500
+return out of two loops
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.125 0.250 0.125 0.125 | 0.125 0.250 0.625 0.375 | 0.125 0.250 0.875 0.875
+array in constants
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.250 0.438 0.625 0.812 | 0.250 0.438 0.625 0.812 | 0.250 0.438 0.625 0.812
+two tables
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.250 0.550 0.350 0.525 | 0.250 0.550 0.350 0.525 | 0.250 0.550 0.350 0.525
+two heaps
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.281 0.281 0.281 0.281 | 0.531 0.594 0.531 0.594 | 0.844 0.844 0.844 0.844
+whole numbers
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.100 0.200 0.300 0.400 | 0.500 0.600 0.700 0.800 | 0.900 0.250 0.350 0.450
+matrices
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.125 0.125 0.125 0.125 | 2.125 1.875 2.125 1.875 | 6.125 6.125 6.125 6.125
+two targets
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3 SV_Target1@1.f:64:3
+  drawn 0.000 0.172 0.344 0.516 | 0.125 0.297 0.469 0.641 | 0.312 0.484 0.656 0.828
+written twice
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  step 9 80004005, last error 00000000 said
+  instance 80004005 null said

@@ -53,7 +53,7 @@ fn missing_window_calls_answer_zero() {
 #[test]
 fn calls_that_answer_a_status_keep_not_implemented() {
     let calls = checked();
-    for name in ["NtGdiDdDDICheckOcclusion", "NtGdiDdDDIQueryAdapterInfo", "NtBindCompositionSurface"] {
+    for name in ["NtGdiDdDDICheckOcclusion", "NtGdiDdDDIQueryStatistics", "NtBindCompositionSurface"] {
         assert_eq!(ask(&calls, name, &[1, 2, 3, 4]), NOT_IMPLEMENTED, "{name}");
     }
     // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）和别的 NtUserBuild*List、显示设备和 D3DKMT 开显卡那几个（ADR 0296）底座做了，不算
@@ -66,6 +66,11 @@ fn calls_that_answer_a_status_keep_not_implemented() {
         "NtUserDisplayConfigGetDeviceInfo",
         "NtGdiDdDDIOpenAdapterFromLuid",
         "NtGdiDdDDICloseAdapter",
+        // 列显卡、从 DC 开显卡、问显卡（adapterinfo.c）
+        "NtGdiDdDDIEnumAdapters",
+        "NtGdiDdDDIEnumAdapters2",
+        "NtGdiDdDDIOpenAdapterFromHdc",
+        "NtGdiDdDDIQueryAdapterInfo",
         // 拿程序的内存建 DC、开显卡设备（dcmem.c、kmt.c）
         "NtGdiDdDDICreateDCFromMemory",
         "NtGdiDdDDIDestroyDCFromMemory",

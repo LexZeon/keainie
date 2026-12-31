@@ -1,0 +1,25 @@
+without a gpu: 00000000
+  the next one, new: 0 00000000
+  new 0, empty commit 1, two more 1
+  the next one, three commits: 2 00000000
+  the next one, straight after one more: 2 00000000
+  the next one, and later: 2 00000000
+  built, not committed 1, committed 2, nothing new 2, moved 3, moved five times 8, later 8
+  the next one, in the end: 9 00000000
+  another device 0, committed 1, the first 8
+  the window is gone 9
+  nowhere 80070057
+  the next one, nowhere 80070057
+with a gpu: 00000000
+  the next one, new: 0 00000000
+  new 0, empty commit 1, two more 1
+  the next one, three commits: 2 00000000
+  the next one, straight after one more: 2 00000000
+  the next one, and later: 2 00000000
+  built, not committed 1, committed 2, nothing new 2, moved 3, moved five times 8, later 8
+  the next one, in the end: 9 00000000
+  another device 0, committed 1, the first 8
+  the window is gone 9
+  nowhere 80070057
+  the next one, nowhere 80070057
+done

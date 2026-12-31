@@ -17,7 +17,8 @@ __CRT_UUID_DECL(IDCompositionSurface, 0xbb8a4953, 0x2c99, 0x4f5a, 0x96, 0xf5, 0x
 #endif
 typedef HRESULT(WINAPI *Create)(IUnknown *, REFIID, void **);
 typedef HRESULT(WINAPI *Share)(HANDLE *);
-typedef HRESULT(__stdcall *Slot)(void *, void *, void *, void *, void *, void *);
+typedef HRESULT(__stdcall *Slot)(void *, void *);
+typedef HRESULT(__stdcall *Opens)(void *, HANDLE, REFIID, void *);
 static const struct { const char *name; GUID id; } odd[] = {
     {"d14b6158", {0xd14b6158, 0xc3fa, 0x4bce, {0x9c, 0x1f, 0xb6, 0x1d, 0x86, 0x65, 0xea, 0xb0}}}, {"28d6ad3d", {0x28d6ad3d, 0xee2a, 0x4bcd, {0x94, 0x19, 0x7d, 0x54, 0x80, 0x04, 0x35, 0xb1}}},
     {"6b556968", {0x6b556968, 0x2d25, 0x11e2, {0x99, 0xf6, 0x8b, 0xc3, 0x60, 0x88, 0x70, 0x9b}}}, {"ca67b562", {0xca67b562, 0x1c32, 0x4017, {0x9d, 0xd9, 0x3d, 0x4b, 0x7e, 0x25, 0x10, 0xaa}}},
@@ -30,7 +31,7 @@ static void has(const char *who, IUnknown *u)
     for (auto &o : odd) { IUnknown *p = 0; HRESULT hr = u->QueryInterface(o.id, (void **)&p); if (SUCCEEDED(hr)) printf(" %s", o.name); else if (hr != E_NOINTERFACE) printf(" %s=%08lx", o.name, hr); if (p) p->Release(); }
     printf("\n");
 }
-static HRESULT slot(IUnknown *u, int k, void *a = 0, void *b = 0, void *c = 0, void *d = 0, void *e = 0) { return ((Slot)(*(void ***)u)[k])(u, a, b, c, d, e); }
+static HRESULT slot(IUnknown *u, int k, void *a) { return ((Slot)(*(void ***)u)[k])(u, a); }
 struct side { ID3D11Device *gpu; ID3D11DeviceContext *ctx; IDCompositionDesktopDevice *dev; IUnknown *opener; };
 static HMODULE dc; static Create make2, make3; static Share share;
 static bool begin(side &s)
@@ -39,7 +40,7 @@ static bool begin(side &s)
     HRESULT hr = make3(s.gpu, __uuidof(IDCompositionDesktopDevice), (void **)&s.dev); if (FAILED(hr)) { printf("device %08lx\n", hr); return false; }
     hr = s.dev->QueryInterface(odd[0].id, (void **)&s.opener); if (FAILED(hr)) printf("opener %08lx\n", hr); return SUCCEEDED(hr);
 }
-static HRESULT open(side &s, HANDLE h, REFIID id, void *out) { return slot(s.opener, 29, h, (void *)&id, out); }
+static HRESULT open(side &s, HANDLE h, REFIID id, void *out) { return ((Opens)(*(void ***)s.opener)[29])(s.opener, h, id, out); }
 static void settle() { MSG m; for (int i = 0; i < 12; i++) { while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(20); } }
 static HWND window(int x) { HWND w = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST, L"static", L"dcshare", WS_POPUP | WS_VISIBLE, x, 100, 100, 100, 0, 0, 0, 0); settle(); return w; }
 static IDCompositionVisual2 *block(side &s, float r, float g, float b, int size)
@@ -84,6 +85,6 @@ int main()
     { HANDLE h1 = 0, h2 = 0; IDCompositionVisual *v1 = 0, *vv = 0; IDCompositionTarget *t1 = 0, *tt = 0; share(&h1); share(&h2); open(a, h1, __uuidof(IDCompositionVisual), &v1); open(a, h2, __uuidof(IDCompositionVisual), &vv); hr = open(a, h2, __uuidof(IDCompositionTarget), &tt); printf("both ends on one device %08lx\n", hr); if (tt && v1 && vv) { top->SetRoot(vv); tt->SetRoot(v1); a.dev->Commit(); open(b, h1, __uuidof(IDCompositionTarget), &t1); if (t1) { t1->SetRoot(red); b.dev->Commit(); } look("two in a row"); } }
     // 登记事件、帧的统计
     { IUnknown *u = 0; if (SUCCEEDED(a.dev->QueryInterface(odd[2].id, (void **)&u))) { hr = slot(u, 8, event); printf("event %08lx, at once %d", hr, WaitForSingleObject(event, 200) == 0); a.dev->Commit(); printf(", after an empty commit %d", WaitForSingleObject(event, 500) == 0); base->SetOffsetX(3.0f); a.dev->Commit(); printf(", after a change %d\n", WaitForSingleObject(event, 500) == 0); } }
-    { IUnknown *u = 0; if (SUCCEEDED(a.dev->QueryInterface(odd[1].id, (void **)&u))) for (int k = 0; k < 4; k++) { BYTE s[256]; memset(s, 0xcc, sizeof s); hr = slot(u, 46, s, 0, (void *)(INT_PTR)k); printf("numbers %d: %08lx, written", k, hr); for (int i = 0; i < 256; i += 4) if (*(DWORD *)(s + i) != 0xcccccccc) printf(" %d", i); printf("\n"); } }
+    { IUnknown *u = 0; if (SUCCEEDED(a.dev->QueryInterface(odd[1].id, (void **)&u))) for (int k = 0; k < 4; k++) { BYTE s[256]; memset(s, 0xcc, sizeof s); hr = slot(u, 46, s); printf("numbers %d: %08lx, written", k, hr); for (int i = 0; i < 256; i += 4) if (*(DWORD *)(s + i) != 0xcccccccc) printf(" %d", i); printf("\n"); } }
     printf("done\n"); return 0;
 }

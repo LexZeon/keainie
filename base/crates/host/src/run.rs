@@ -375,11 +375,23 @@ fn connect_web(calls: &Arc<Calls<Mac, Current>>) {
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。
-fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: Vec<OwnedFd>) -> Result<(), Error> {
-    let mut fds = fds.into_iter();
+///
+/// 注册表的键答回去：这时注册表还没接上流水账，先占着号，接上以后 [`place_keys`] 再放
+fn place_inherited(
+    calls: &Calls<Mac, Current>,
+    inherited: Vec<Inherited>,
+    fds: Vec<OwnedFd>,
+) -> Result<Vec<(Inherited, Option<OwnedFd>)>, Error> {
+    let (mut fds, mut keys) = (fds.into_iter(), Vec::new());
     let shelf = crate::shared::named().map(|shelf| shelf as _);
-    for Inherited { handle, access, protect, what } in inherited {
-        let fd = if what.has_fd() { fds.next() } else { None };
+    for one in inherited {
+        let fd = if one.what.has_fd() { fds.next() } else { None };
+        if one.what.is_key() {
+            calls.handles.leave_empty(one.handle as Handle);
+            keys.push((one, fd));
+            continue;
+        }
+        let Inherited { handle, access, protect, what } = one;
         let (object, name) = match crate::peer::unpack(what, fd, shelf, access) {
             Ok(unpacked) => unpacked,
             // 接不了的说一句、跳过：为一个句柄整个进程开不成，比少一个句柄糟
@@ -392,7 +404,20 @@ fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: 
         let lent = Lent { opened: Opened { object, access }, flags, name };
         calls.handles.insert_at(handle as Handle, lent).map_err(Error::Status)?;
     }
-    Ok(())
+    Ok(keys)
+}
+
+/// 继承来的键（objnames.c 的 `another process, a key`）。父进程那边随后删了、改了名的接不上，这里就没有它
+fn place_keys(calls: &Calls<Mac, Current>, keys: Vec<(Inherited, Option<OwnedFd>)>) {
+    for (Inherited { handle, access, protect, what }, fd) in keys {
+        let placed = crate::peer::unpack_key(what, fd, &calls.registry).and_then(|object| {
+            let flags = HandleFlags { inherit: true, protect };
+            calls.handles.insert_at(handle as Handle, Lent { opened: Opened { object, access }, flags, name: None })
+        });
+        if let Err(status) = placed {
+            diagnostic!("底座：父进程交过来的键 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
+        }
+    }
 }
 
 // stdgui 的「没有、不能继承的文件、文件」和 conptystd 的 quiet/inherit：
@@ -874,7 +899,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     crate::calls::file_drop::start(&calls);
     crate::calls::dock::start(&calls);
     crate::calls::stage::start(&calls);
-    place_inherited(&calls, parent.inherited, parent.fds)?;
+    let inherited_keys = place_inherited(&calls, parent.inherited, parent.fds)?;
     let console_view = parent.view.is_some();
     if let Some([input, output]) = parent.view {
         let insert = |fd, rights| {
@@ -988,6 +1013,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             }
         }
     }
+    place_keys(&calls, inherited_keys);
     if !crate::runtime_registry::is_registering() {
         crate::cocoa::macfeel::prepare(&calls.registry, &user, made);
     }
@@ -1147,10 +1173,6 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, Lent { opened, flags, .. }) in &inheritable {
-            // 子进程接继承句柄时注册表还没有接上流水账，这里只让 DuplicateHandle 传键。
-            if matches!(opened.object, Object::Key(_)) {
-                continue;
-            }
             let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
                 Ok(packed) => packed,
                 // 这一种还交不过去：子进程里没有这个句柄，照旧开

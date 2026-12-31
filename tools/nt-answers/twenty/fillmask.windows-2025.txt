@@ -1,0 +1,29 @@
+neither: 00000000 | row 2 0x4 8x4 16x4 32x4 ends in 15,2 | row 6 32x16 ends in 15,6
+to twice the size: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+from the right half: 00000000 | row 2 16x4 32x4 ends in 7,2 | row 6 32x8 ends in 7,6
+both: 00000000 | row 14 0x20 13x1 15x1 16x12 18x1 22x1 26x1 30x1 32x14 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+to a smaller place: 00000000 nothing
+half a pixel off: 00000000 | row 2 0x8 4x1 8x3 12x1 16x3 24x1 32x3 ends in 19,2 | row 6 0x4 16x4 18x1 20x3 22x1 24x3 28x1 32x3 ends in 19,6
+to backwards: 00000000 | row 14 0x20 32x32 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+backwards: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+to nothing: 00000000 nothing
+from nothing: 00000000 | row 14 0x20 32x32 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+from past the edges: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+moved and doubled: 00000000 | row 14 0x13 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 15,2 | row 22 0x6 32x32 ends in 15,6
+leaning: 00000000 | row 14 0x34 1x1 5x1 8x6 9x1 13x1 16x6 18x1 26x1 32x7 ends in 51,14 | row 22 0x31 32x32 ends in 51,22
+alpha only: 00000000 | row 2 0x4 8x4 16x4 32x4 ends in 15,2 | row 6 32x16 ends in 15,6
+no alpha: 00000000 | row 2 32x16 ends in 15,2 | row 6 32x16 ends in 15,6
+192 dpi: 00000000 | row 2 32x8 ends in 7,2
+192 dpi, right half: 00000000 nothing
+half a brush: 00000000 | row 2 0x4 4x4 8x4 16x4 ends in 8,1 | row 6 16x16 ends in 8,3
+brush moved: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 41,9 | row 22 0x20 32x32 ends in 41,17
+content 0: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+content 1: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+content 2: 00000000 | row 14 0x27 2x1 6x1 8x6 10x1 14x1 16x6 20x1 28x1 32x7 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+content 3: 80070057 nothing
+content 77: 80070057 nothing
+soft edges: 88990001 nothing
+clipped: 00000000 | row 14 0x27 2x1 6x1 8x1 ends in 7,4
+recorded: 00000000 | row 14 0x20 13x1 15x1 16x12 18x1 22x1 26x1 30x1 32x14 ends in 51,14 | row 22 0x20 32x32 ends in 51,22
+one drawn here: 00000000 | row 2 16x16 ends in 8,1 | row 6 16x16 ends in 8,3
+done

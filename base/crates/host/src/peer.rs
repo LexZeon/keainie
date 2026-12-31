@@ -277,7 +277,7 @@ fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>, until: Optio
         };
         match n {
             _ if n >= 0 && cut => {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, crate::texts::say!("base.message.fds")))
+                return Err(io::Error::new(io::ErrorKind::InvalidData, crate::texts::say!("base.message.fds")));
             }
             n if n >= 0 => return Ok(n as usize),
             _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
@@ -440,6 +440,15 @@ pub(crate) fn unpack(
     unpack_in(carried, fd, shelf, access, None)
 }
 
+/// 子进程继承来的一把键：接上自己的注册表里那一把
+pub(crate) fn unpack_key(
+    carried: Carried,
+    fd: Option<OwnedFd>,
+    registry: &base_nt::registry::Registry,
+) -> Result<Object<Mac>, Status> {
+    Ok(unpack_in(carried, fd, None, 0, Some(registry))?.0)
+}
+
 /// dupkey.c：接收方从自己的注册表接上，沿用传来的权限，不把另一边的描述符写回共享键。
 /// 路径只能认普通的现存键。还没做：传送中改名、删除重建。
 fn unpack_in(
@@ -453,7 +462,7 @@ fn unpack_in(
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
         let record = record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)?;
-        let _ = name.set(Arc::new(NameHold::shared(record.holder.clone())));
+        let _ = name.set(Arc::new(NameHold::shared(&record)));
         Ok(record)
     };
     let (fd, full) = (|| fd.ok_or(Status::INVALID_HANDLE), Status::INSUFFICIENT_RESOURCES);
@@ -1865,7 +1874,7 @@ impl Slip {
         let answer = match receive_frame(line, Some(end), &mut started) {
             Ok(Some((answer, _))) => answer,
             Err(e) if !started && matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                return Ok(None)
+                return Ok(None);
             }
             _ => {
                 *held = None;

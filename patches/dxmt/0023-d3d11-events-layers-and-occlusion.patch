@@ -1,0 +1,1011 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11、dxgi：画完了叫我、一层当画布、挡住了告诉我，和 WinUI 3 要的两个接口
+
+IDXGIDevice2::EnqueueSetEvent 一直答失败，Flush1、ID3D11Fence::SetEventOnCompletion 的事件跟着显卡那一头响，响了以后抄出来的图
+还读不到。现在跟着「CPU 看得到」响，留自己的一份句柄（程序叫完马上关掉照样响），坏句柄的错误号照真 Windows；Direct3D 12 的栅栏
+走同一个入口，也留一份。栅栏在一批命令中间就响，那一批算做完还晚几十微秒：程序见它到了马上来读（DO_NOT_WAIT），以前会答还在画，
+现在等那几十微秒。题 tools/nt-answers/twenty/enqueueset.cpp。
+
+设备放掉时还等着的事件全响，真 Windows 也是；以前丢了，句柄也漏。等显卡的那条线程换成一把锁加一张表：刚建就放的设备不会再停不下来，
+晚来的通知不会用到放掉的内存。编着色器的线程收工那句「不干了」拿着锁说：以前叫醒偶尔落空，放设备的程序永远卡住（满载约一千回一回，
+关程序时退不掉）。
+
+IDXGIResource1::CreateSubresourceSurface 以前只有几种贴图做了、而且答失败：现在除了厚过一层的立体纹理都给，画上去落在那一层
+（twenty/subsurf.cpp）。
+
+IDXGIFactory2 的遮挡、立体通知：一登记先响一次，重复登记、坏句柄这些照真答案（twenty/occluded.c）。
+
+设备上两个没有公开文档的接口，WinUI 3 的合成线程每画一帧都叫，没有就崩：只答成功，内容不动（twenty/tiling.cpp）。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -1,4 +1,5 @@
+ #include "config/config.hpp"
++#include "util_event.hpp"
+ #include "d3d11_context_state.hpp"
+ #include "d3d11_fence.hpp"
+ #include "d3d11_private.h"
+@@ -275,7 +276,7 @@
+           pMappedResource->DepthPitch = staging->bytesPerImage;
+           return GetResourceCommon(pResource)->mapped();
+         }
+-        if (MapFlags & D3D11_MAP_FLAG_DO_NOT_WAIT) {
++        if ((MapFlags & D3D11_MAP_FLAG_DO_NOT_WAIT) && !fenceHasPassed(coherent_seq_id + uint64_t(result))) {
+           return DXGI_ERROR_WAS_STILL_DRAWING;
+         }
+         // even it's in a while loop
+@@ -513,12 +514,9 @@
+       InvalidateCurrentPass(true);
+       Commit();
+     }
+-    if (hEvent) {
+-      auto shared_event_listener = cmd_queue.GetSharedEventListener();
+-      MTLSharedEvent_setWin32EventAtValue(
+-          cmd_queue.event, shared_event_listener, hEvent, cmd_queue.GetCurrentEventSeqId()
+-      );
+-    }
++    // 响的时候抄出来的已经读得到（enqueueset.cpp），所以跟着「CPU 看得到」那一格，不跟显卡的事件
++    if (HANDLE event; hEvent && keepEvent(hEvent, &event) == EventCheck::Ok)
++      cmd_queue.SetEventAfter(cmd_queue.CurrentSeqId() - 1, event);
+   }
+ 
+   void PrepareFlush() override {
+@@ -620,6 +618,7 @@
+     auto fence = static_cast<MTLD3D11Fence *>(pFence);
+ 
+     InvalidateCurrentPass();
++    signals_[next_signal_++ % signals_.size()] = {fence->event, Value, cmd_queue.CurrentSeqId()};
+     EmitOP([event = fence->event, Value](ArgumentEncodingContext &enc) mutable {
+       enc.signalEvent(std::move(event), Value);
+     });
+@@ -721,6 +720,24 @@
+   }
+ 
+ private:
++  struct FenceSignal {
++    WMT::Reference<WMT::SharedEvent> event;
++    uint64_t value = 0;
++    uint64_t seq = 0;
++  };
++  std::array<FenceSignal, 8> signals_;
++  size_t next_signal_ = 0;
++
++  // 栅栏在一批命令里面就响，这一批算做完还要晚几十微秒。程序见栅栏到了就来读，真 Windows 一定给，
++  // 不能答还在画（tools/nt-answers/twenty/enqueueset.cpp）：这时等那几十微秒。
++  bool
++  fenceHasPassed(uint64_t seq) {
++    for (auto &signal : signals_)
++      if (signal.seq >= seq && signal.event.signaledValue() >= signal.value)
++        return true;
++    return false;
++  }
++
+   struct KeyedMutexDone {
+     std::shared_ptr<KeyedMutex::Finish> finish;
+     uint64_t fence;
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1,4 +1,5 @@
+ #include "com/com_guid.hpp"
++#include "util_event.hpp"
+ #include "d3d11_fence.hpp"
+ #include "d3d11_input_layout.hpp"
+ #include "d3d11_interfaces.hpp"
+@@ -13,6 +14,7 @@
+ #include "d3d11_private.h"
+ #include "d3d11_query.hpp"
+ #include "d3d11_swapchain.hpp"
++#include "d3d11_tiling.hpp"
+ #include "d3d11_state_object.hpp"
+ #include "dxgi_interfaces.h"
+ #include "../d3d10/d3d10_device.hpp"
+@@ -56,7 +58,8 @@
+       rasterizer_states_(this),
+       depthstencil_states_(this),
+       device_(device),
+-      d3dmt_(static_cast<ID3D11Device *>(this), mutex) {
++      d3dmt_(static_cast<ID3D11Device *>(this), mutex),
++      tiling_(static_cast<ID3D11Device *>(this)) {
+     commandlist_pool_ = InitializeCommandListPool(this);
+     pipeline_cache_ = InitializePipelineCache(this);
+     context_ = InitializeImmediateContext(this, device_.queue());
+@@ -1140,6 +1143,7 @@
+   std::unique_ptr<MTLD3D11DeviceContextBase> context_;
+   std::unique_ptr<MTLD3D10Device> d3d10_;
+   D3D11Multithread d3dmt_;
++  MTLD3D11Tiling tiling_;
+ };
+ 
+ /**
+@@ -1230,6 +1234,16 @@
+     if (riid == kRenderdocUUID || riid == kPixUUID || riid == kGpaUUID)
+       return E_NOINTERFACE;
+ 
++    if (riid == __uuidof(IDeviceCommands)) {
++      *ppvObject = ref_and_cast<IDeviceCommands>(&d3d11_device_.tiling_);
++      return S_OK;
++    }
++
++    if (riid == __uuidof(IDeviceTiling)) {
++      *ppvObject = ref_and_cast<IDeviceTiling>(&d3d11_device_.tiling_);
++      return S_OK;
++    }
++
+     if (logQueryInterfaceError(__uuidof(IMTLDXGIDevice), riid)) {
+       WARN("D3D11Device: Unknown interface query ", str::format(riid));
+     }
+@@ -1362,7 +1376,23 @@
+   }
+ 
+   HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE hEvent) override {
+-    return E_FAIL;
++    HANDLE event;
++    switch (keepEvent(hEvent, &event)) {
++    case EventCheck::NotAnEvent:
++      return E_INVALIDARG;
++    case EventCheck::NotAllowed:
++      return E_ACCESSDENIED;
++    case EventCheck::Ok:
++      CloseHandle(event);
++    }
++    // 前面交的都画完了才响，和带事件的 Flush1 是一回事
++    Com<ID3D11DeviceContext> immediate;
++    Com<ID3D11DeviceContext3> context;
++    d3d11_device_.GetImmediateContext(&immediate);
++    if (FAILED(immediate->QueryInterface(IID_PPV_ARGS(&context))))
++      return E_FAIL;
++    context->Flush1(D3D11_CONTEXT_TYPE_ALL, hEvent);
++    return S_OK;
+   }
+ 
+   void STDMETHODCALLTYPE Trim() override { WARN("DXGIDevice3::Trim: no-op"); };
+--- a/src/d3d11/d3d11_fence.cpp
++++ b/src/d3d11/d3d11_fence.cpp
+@@ -1,4 +1,5 @@
+ #include "d3d11_fence.hpp"
++#include "util_event.hpp"
+ #include "d3d11_device_child.hpp"
+ #include "d3d11_resource.hpp"
+ #include "dxmt_shared.hpp"
+@@ -57,8 +58,23 @@
+ 
+   HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 Value,
+                                                  HANDLE Event) final {
++    // 不给事件就等到了再回来；答的两个错误号照真 Windows 2025（tools/nt-answers/twenty/enqueueset.cpp）
++    HANDLE mine = Event ? nullptr : CreateEventW(nullptr, TRUE, FALSE, nullptr), kept;
++    switch (keepEvent(Event ? Event : mine, &kept)) {
++    case EventCheck::NotAnEvent:
++      return HRESULT(0x88760873);
++    case EventCheck::NotAllowed:
++      return HRESULT(0x8876086a);
++    case EventCheck::Ok:
++      break;
++    }
++    // 响过以后由那边关掉
+     auto shared_event_listener = this->m_parent->GetDXMTDevice().queue().GetSharedEventListener();
+-    MTLSharedEvent_setWin32EventAtValue(event.handle, shared_event_listener, Event, Value);
++    MTLSharedEvent_setWin32EventAtValue(event.handle, shared_event_listener, kept, Value);
++    if (mine) {
++      WaitForSingleObject(mine, INFINITE);
++      CloseHandle(mine);
++    }
+     return S_OK;
+   };
+ };
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -364,8 +364,22 @@
+       override {
+     return E_INVALIDARG;
+   }
++  // Learn「IDXGIResource1::CreateSubresourceSurface」。真 Windows 上除了厚过一层的立体纹理都给，
++  // 号超了、厚了都是 E_INVALIDARG，给的地方不动（考题 subsurf.cpp）。
+   virtual HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+-    return DXGI_ERROR_INVALID_CALL;
++    UINT count = 1;
++    if constexpr (requires { desc.MipLevels; })
++      count = std::max(1u, desc.MipLevels);
++    if constexpr (requires { desc.ArraySize; })
++      count *= std::max(1u, desc.ArraySize);
++    if constexpr (requires { desc.Depth; })
++      if (desc.Depth > 1)
++        return E_INVALIDARG;
++    if (Index >= count || !ppSurface)
++      return E_INVALIDARG;
++    auto surface = Com(new D3D11DXGISurface(this, Index));
++    *ppSurface = surface.ref();
++    return S_OK;
+   }
+ 
+ protected:
+--- a/src/d3d11/d3d11_resource_staging.cpp
++++ b/src/d3d11/d3d11_resource_staging.cpp
+@@ -37,14 +37,6 @@
+   dynamicTexture(UINT , UINT *, UINT *) final {
+     return {};
+   };
+-
+-  HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+-    if (Index != 0)
+-      return E_INVALIDARG;
+-    auto surface = Com(new D3D11DXGISurface(this, Index));
+-    *ppSurface = surface.ref();
+-    return S_OK;
+-  }
+ };
+ 
+ HRESULT
+@@ -99,18 +91,6 @@
+   dynamicTexture(UINT , UINT *, UINT *) final {
+     return {};
+   };
+-
+-  HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+-    if constexpr (std::is_same_v<typename tag_texture::DESC1, D3D11_TEXTURE3D_DESC1>) {
+-      if (this->desc.Depth > 1)
+-        return E_INVALIDARG;
+-    }
+-    if (Index >= subresources.size())
+-      return E_INVALIDARG;
+-    auto surface = Com(new D3D11DXGISurface(this, Index));
+-    *ppSurface = surface.ref();
+-    return S_OK;
+-  }
+ };
+ 
+ #pragma endregion
+--- a/src/d3d11/d3d11_surface.cpp
++++ b/src/d3d11/d3d11_surface.cpp
+@@ -31,16 +31,26 @@
+ D3D11DXGISurface::D3D11DXGISurface(ID3D11Resource *pParentResource, UINT Subresource) :
+     resource_(pParentResource),
+     subresource_(Subresource),
+-    surface_from_subresource_(true) {}
++    surface_from_subresource_(true) {
++  resource_->AddRef();
++}
+ 
+ ULONG STDMETHODCALLTYPE
+ D3D11DXGISurface::AddRef() {
+-  return resource_->AddRef();
++  return surface_from_subresource_ ? ++refs_ : resource_->AddRef();
+ }
+ 
+ ULONG STDMETHODCALLTYPE
+ D3D11DXGISurface::Release() {
+-  return resource_->Release();
++  if (!surface_from_subresource_)
++    return resource_->Release();
++  ULONG left = --refs_;
++  if (!left) {
++    auto resource = resource_;
++    delete this;
++    resource->Release();
++  }
++  return left;
+ }
+ 
+ HRESULT STDMETHODCALLTYPE
+@@ -107,7 +117,8 @@
+   d3d11_resource->GetType(&dimension);
+ 
+   if (surface_from_subresource_) {
+-    if (d3d11_resource->texture()) {
++    // 只给处理器读写的那种没有显卡上的纹理，照样是一块画布：看它是哪一类，不看它放在哪里。
++    if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) {
+       switch (dimension) {
+       case D3D11_RESOURCE_DIMENSION_TEXTURE1D: {
+         pDesc->Width = std::max(1u, desc.Texture1D.Width >> (subresource_ % desc.Texture1D.MipLevels));
+@@ -134,14 +145,12 @@
+         return DXGI_ERROR_INVALID_CALL;
+       }
+       return S_OK;
+-    } else if (d3d11_resource->buffer()) {
++    } else {
+       pDesc->Width = desc.Buffer.ByteWidth;
+       pDesc->Height = 1;
+       pDesc->Format = DXGI_FORMAT_UNKNOWN;
+       pDesc->SampleDesc = {1, 0};
+       return S_OK;
+-    } else {
+-      return DXGI_ERROR_INVALID_CALL;
+     }
+   } else if (d3d11_resource->texture()) {
+     switch (dimension) {
+--- a/src/d3d11/d3d11_surface.hpp
++++ b/src/d3d11/d3d11_surface.hpp
+@@ -12,6 +12,7 @@
+   ~D3D11DXGISurface();
+   bool dcOutstanding() const { return state_ != State::Idle; }
+ 
++  // 一层单独的画布：真 Windows 上它自己是一个对象，自己计数，拿着那张纹理。
+   D3D11DXGISurface(ID3D11Resource *pParentResource, UINT Subresource);
+ 
+   ULONG STDMETHODCALLTYPE AddRef();
+@@ -46,6 +47,7 @@
+   ID3D11Resource *resource_;
+   UINT subresource_;
+   bool surface_from_subresource_;
++  std::atomic<ULONG> refs_{0};
+   enum class State : unsigned char { Idle, Busy, Held };
+   std::atomic<State> state_{State::Idle};
+   struct Gdi;
+--- a/src/d3d11/d3d11_texture_dynamic.cpp
++++ b/src/d3d11/d3d11_texture_dynamic.cpp
+@@ -97,18 +97,6 @@
+   void SetMinLOD(float MinLod) override { min_lod = MinLod; }
+ 
+   float GetMinLOD() override { return min_lod; }
+-
+-  HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+-    if constexpr (std::is_same_v<typename tag_texture::DESC1, D3D11_TEXTURE3D_DESC1>) {
+-      if (this->desc.Depth > 1)
+-        return E_INVALIDARG;
+-    }
+-    if (Index >= subresources_.size())
+-      return E_INVALIDARG;
+-    auto surface = Com(new D3D11DXGISurface(this, Index));
+-    *ppSurface = surface.ref();
+-    return S_OK;
+-  }
+ };
+ 
+ template <typename tag>
+--- a/src/d3d11/d3d11_texture_linear.cpp
++++ b/src/d3d11/d3d11_texture_linear.cpp
+@@ -85,14 +85,6 @@
+   HRESULT
+   STDMETHODCALLTYPE
+   CreateShaderResourceView(const D3D11_SHADER_RESOURCE_VIEW_DESC1 *pDesc, ID3D11ShaderResourceView1 **ppView) override;
+-
+-  HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+-    if (Index)
+-      return E_INVALIDARG;
+-    auto surface = Com(new D3D11DXGISurface(this, Index));
+-    *ppSurface = surface.ref();
+-    return S_OK;
+-  }
+ };
+ 
+ template<>
+--- a/src/d3d11/d3d11_tiling.hpp
++++ b/src/d3d11/d3d11_tiling.hpp
+@@ -0,0 +1,77 @@
++/*
++ * This file is part of Keainie's changes to DXMT.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++#pragma once
++#include "com/com_guid.hpp"
++#include "log/log.hpp"
++#include "util_string.hpp"
++#include <d3d11.h>
++
++// 设备上两个没有公开文档的接口，WinUI 3 的合成线程每画一帧都用（考题 tools/nt-answers/twenty/tiling.cpp）。
++// 指针挨着，和设备是同一个 COM 对象。看得出来的意思：一张贴图的旧内容不要了、接下来只画哪一块。
++// 每一格几个参数是在 32 位的真 Windows 上看叫完以后栈退了多少定的：矩形是按值传的，64 位上看不出来。
++// 这是给显卡省事的提醒，说过以后别处是什么没有准数，所以我们只答成功，内容不动。
++
++DEFINE_COM_INTERFACE("f13ebcd1-672c-4f8b-a631-9539ca748d71", IDeviceCommands) : public IUnknown {
++  virtual HRESULT STDMETHODCALLTYPE Command(UINT32 * pCommand) = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen4() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen5() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen6() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen7() = 0;
++};
++
++DEFINE_COM_INTERFACE("26c5dc23-e49c-4b0a-8f79-e7b1ac804d32", IDeviceTiling) : public IUnknown {
++  virtual HRESULT STDMETHODCALLTYPE Unknown3() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen4() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen5() = 0;
++  virtual HRESULT STDMETHODCALLTYPE DrawOnlyIn(ID3D11Resource * pTexture, RECT Rect) = 0;
++  virtual HRESULT STDMETHODCALLTYPE Drop(ID3D11Resource * pTexture) = 0;
++  virtual HRESULT STDMETHODCALLTYPE DrawAnywhere(ID3D11Resource * pTexture) = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen9() = 0;
++  virtual HRESULT STDMETHODCALLTYPE Unseen10() = 0;
++};
++
++namespace dxmt {
++
++class MTLD3D11Tiling final : public IDeviceCommands, public IDeviceTiling {
++public:
++  explicit MTLD3D11Tiling(IUnknown *device) : device_(device) {}
++
++  ULONG STDMETHODCALLTYPE AddRef() override { return device_->AddRef(); }
++  ULONG STDMETHODCALLTYPE Release() override { return device_->Release(); }
++  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObject) override {
++    return device_->QueryInterface(riid, ppvObject);
++  }
++
++  HRESULT STDMETHODCALLTYPE Command(UINT32 *pCommand) override {
++    if (!pCommand[0])
++      pCommand[1] = ~0u;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE Unknown3() override { return S_OK; }
++  HRESULT STDMETHODCALLTYPE DrawOnlyIn(ID3D11Resource *, RECT) override { return S_OK; }
++  HRESULT STDMETHODCALLTYPE Drop(ID3D11Resource *) override { return S_OK; }
++  HRESULT STDMETHODCALLTYPE DrawAnywhere(ID3D11Resource *) override { return S_OK; }
++
++  HRESULT STDMETHODCALLTYPE Unseen4() override { return unseen(4); }
++  HRESULT STDMETHODCALLTYPE Unseen5() override { return unseen(5); }
++  HRESULT STDMETHODCALLTYPE Unseen6() override { return unseen(6); }
++  HRESULT STDMETHODCALLTYPE Unseen7() override { return unseen(7); }
++  HRESULT STDMETHODCALLTYPE Unseen9() override { return unseen(9); }
++  HRESULT STDMETHODCALLTYPE Unseen10() override { return unseen(10); }
++
++private:
++  IUnknown *device_;
++
++  static HRESULT unseen(int slot) {
++    WARN("D3D11Device: place ", slot, " of an undocumented interface, nobody has explained it yet");
++    return E_NOTIMPL;
++  }
++};
++
++} // namespace dxmt
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -6,6 +6,7 @@
+ #include "log/log.hpp"
+ #include "util_hotpatch.h"
+ #include "util_string.hpp"
++#include "util_event.hpp"
+ #include "wsi_window.hpp"
+ #include "Metal.hpp"
+ #include <new>
+@@ -280,38 +281,27 @@
+ 
+   BOOL STDMETHODCALLTYPE IsCurrent() final { return TRUE; }
+ 
+-  HRESULT STDMETHODCALLTYPE RegisterOcclusionStatusWindow(
+-      HWND WindowHandle, UINT wMsg, DWORD *pdwCookie) final {
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++  // 公开文档「IDXGIFactory2」。登记上就先响一次，程序照此先看一眼现在的样子
++  // （真 Windows 2022、2025，tools/nt-answers/twenty/occluded.c）。
++  HRESULT STDMETHODCALLTYPE RegisterOcclusionStatusWindow(HWND window, UINT message, DWORD *cookie) final {
++    return enlist(Notice::Occlusion, nullptr, window, message, cookie);
+   }
+ 
+-  HRESULT STDMETHODCALLTYPE RegisterStereoStatusEvent(HANDLE hEvent,
+-                                                      DWORD *pdwCookie) final {
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++  HRESULT STDMETHODCALLTYPE RegisterStereoStatusEvent(HANDLE event, DWORD *cookie) final {
++    return enlist(Notice::Stereo, event, nullptr, 0, cookie);
+   }
+ 
+-  HRESULT STDMETHODCALLTYPE RegisterStereoStatusWindow(HWND WindowHandle,
+-                                                       UINT wMsg,
+-                                                       DWORD *pdwCookie) final {
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++  HRESULT STDMETHODCALLTYPE RegisterStereoStatusWindow(HWND window, UINT message, DWORD *cookie) final {
++    return enlist(Notice::Stereo, nullptr, window, message, cookie);
+   }
+ 
+-  HRESULT STDMETHODCALLTYPE
+-  RegisterOcclusionStatusEvent(HANDLE hEvent, DWORD *pdwCookie) final {
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++  HRESULT STDMETHODCALLTYPE RegisterOcclusionStatusEvent(HANDLE event, DWORD *cookie) final {
++    return enlist(Notice::Occlusion, event, nullptr, 0, cookie);
+   }
+ 
+-  void STDMETHODCALLTYPE UnregisterStereoStatus(DWORD dwCookie) final {
+-    ERR("Not implemented");
+-  }
++  void STDMETHODCALLTYPE UnregisterStereoStatus(DWORD cookie) final { strike(Notice::Stereo, cookie); }
+ 
+-  void STDMETHODCALLTYPE UnregisterOcclusionStatus(DWORD dwCookie) final {
+-    ERR("Not implemented");
+-  }
++  void STDMETHODCALLTYPE UnregisterOcclusionStatus(DWORD cookie) final { strike(Notice::Occlusion, cookie); }
+ 
+   UINT STDMETHODCALLTYPE GetCreationFlags() override { return flags_; }
+ 
+@@ -395,53 +385,40 @@
+     }
+ 
+     AcquireSRWLockExclusive(&lock_);
+-    // 真 Windows 2025：同一个事件只能登记一次
+-    for (auto other = events_; other; other = other->next)
+-      if (other->given == event) {
+-        ReleaseSRWLockExclusive(&lock_);
+-        CloseHandle(item->event);
+-        delete item;
+-        return DXGI_ERROR_INVALID_CALL;
+-      }
+     item->given = event;
+-    do {
+-      if (!++last_)
+-        ++last_;
+-    } while (*find(last_));
+-    *cookie = item->cookie = last_;
+-    item->next = events_;
+-    events_ = item;
++    bool added = add(item, cookie);
+     ReleaseSRWLockExclusive(&lock_);
++    if (!added) {
++      CloseHandle(item->event);
++      delete item;
++      return DXGI_ERROR_INVALID_CALL;
++    }
+     return S_OK;
+   }
+ 
+   HRESULT STDMETHODCALLTYPE UnregisterAdaptersChangedEvent(DWORD cookie) final {
+-    AcquireSRWLockExclusive(&lock_);
+-    auto link = find(cookie);
+-    auto item = *link;
+-    if (item)
+-      *link = item->next;
+-    ReleaseSRWLockExclusive(&lock_);
+-    if (!item)
+-      return DXGI_ERROR_NOT_FOUND;
+-    CloseHandle(item->event);
+-    delete item;
+-    return S_OK;
++    return strike(Notice::Adapters, cookie) ? S_OK : DXGI_ERROR_NOT_FOUND;
+   }
+ 
+   ~MTLDXGIFactory() override {
+     while (events_) {
+       auto item = events_;
+       events_ = item->next;
+-      CloseHandle(item->event);
++      if (item->event)
++        CloseHandle(item->event);
+       delete item;
+     }
+   }
+ 
+ private:
++  enum class Notice { Adapters, Occlusion, Stereo };
++
+   struct Registration {
++    Notice notice;
+     HANDLE event;
+     HANDLE given;
++    HWND window;
++    UINT message;
+     DWORD cookie;
+     Registration *next;
+   };
+@@ -451,6 +428,77 @@
+     while (*link && (*link)->cookie != cookie)
+       link = &(*link)->next;
+     return link;
++  }
++
++  // 同一件事，同一个事件（同一个窗口的同一条消息）只能登记一回。要在锁里叫。
++  bool add(Registration *item, DWORD *cookie) {
++    for (auto other = events_; other; other = other->next)
++      if (other->notice == item->notice && other->given == item->given && other->window == item->window &&
++          other->message == item->message)
++        return false;
++    do {
++      if (!++last_)
++        ++last_;
++    } while (*find(last_));
++    *cookie = item->cookie = last_;
++    item->next = events_;
++    events_ = item;
++    return true;
++  }
++
++  HRESULT enlist(Notice notice, HANDLE event, HWND window, UINT message, DWORD *cookie) {
++    HANDLE kept = nullptr;
++    DWORD process = 0;
++    if (!cookie)
++      return DXGI_ERROR_INVALID_CALL;
++    if (window || message) {
++      if (!message || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId())
++        return DXGI_ERROR_INVALID_CALL;
++    } else if (keepEvent(event, &kept) != EventCheck::Ok)
++      return DXGI_ERROR_INVALID_CALL;
++    auto item = new (std::nothrow) Registration{};
++    if (!item) {
++      if (kept)
++        CloseHandle(kept);
++      return E_OUTOFMEMORY;
++    }
++    item->notice = notice;
++    item->event = kept;
++    item->given = event;
++    item->window = window;
++    item->message = message;
++    AcquireSRWLockExclusive(&lock_);
++    bool added = add(item, cookie);
++    ReleaseSRWLockExclusive(&lock_);
++    if (!added) {
++      if (kept)
++        CloseHandle(kept);
++      delete item;
++      return DXGI_ERROR_INVALID_CALL;
++    }
++    // 登记的那份可能已经被别的线程撤掉，这里只用手上的几样。
++    if (window)
++      PostMessageW(window, message, 0, 0);
++    else
++      SetEvent(event);
++    return S_OK;
++  }
++
++  bool strike(Notice notice, DWORD cookie) {
++    AcquireSRWLockExclusive(&lock_);
++    auto link = find(cookie);
++    auto item = *link;
++    if (item && item->notice == notice)
++      *link = item->next;
++    else
++      item = nullptr;
++    ReleaseSRWLockExclusive(&lock_);
++    if (!item)
++      return false;
++    if (item->event)
++      CloseHandle(item->event);
++    delete item;
++    return true;
+   }
+ 
+   SRWLOCK lock_ = SRWLOCK_INIT;
+--- a/src/dxmt/dxmt_command_queue.cpp
++++ b/src/dxmt/dxmt_command_queue.cpp
+@@ -80,13 +80,15 @@
+   ready_for_encode.notify_one();
+   ready_for_commit++;
+   ready_for_commit.notify_one();
+-  SharedEventListener_destroy(shared_event_listener);
+   encodeThread.join();
+   finishThread.join();
+   for (unsigned i = 0; i < kCommandChunkCount; i++) {
+     auto &chunk = chunks[i];
+     chunk.reset();
+   };
++  // 还等着的全响，真 Windows 也是（tools/nt-answers/twenty/enqueueset.cpp 的 let go right after）
++  SetEventsUpTo(~0ull);
++  SharedEventListener_destroy(shared_event_listener);
+   event_listener_thread.join();
+   TRACE("Destructed command queue");
+ }
+@@ -229,6 +231,8 @@
+ 
+     chunk.reset();
+     cpu_coherent.signal(internal_seq);
++    if (waiting_events_count_.load(std::memory_order_seq_cst))
++      SetEventsUpTo(internal_seq);
+     chunk_ongoing.fetch_sub(1, std::memory_order_release);
+     chunk_ongoing.notify_one();
+ 
+@@ -253,5 +257,29 @@
+   if (unlikely(allocation->shared()))
+     static_cast<TextureAllocation *>(allocation)->order().use(*progress, chunk.chunk_event_id, chunk.seen, chunk.turns);
+ };
++
++void
++CommandQueue::SetEventAfter(uint64_t seq, HANDLE event) {
++  {
++    std::lock_guard<dxmt::mutex> lock(waiting_events_mutex_);
++    waiting_events_.emplace_back(seq, event);
++    waiting_events_count_.store(waiting_events_.size(), std::memory_order_seq_cst);
++  }
++  // 先登记再看：正好在这中间做完的，那边和这边总有一边看得到
++  SetEventsUpTo(cpu_coherent.signaledValue());
++}
++
++void
++CommandQueue::SetEventsUpTo(uint64_t seq) {
++  std::lock_guard<dxmt::mutex> lock(waiting_events_mutex_);
++  std::erase_if(waiting_events_, [seq](auto &waiting) {
++    if (waiting.first > seq)
++      return false;
++    SetEvent(waiting.second);
++    CloseHandle(waiting.second);
++    return true;
++  });
++  waiting_events_count_.store(waiting_events_.size(), std::memory_order_seq_cst);
++}
+ 
+ } // namespace dxmt
+--- a/src/dxmt/dxmt_command_queue.hpp
++++ b/src/dxmt/dxmt_command_queue.hpp
+@@ -333,6 +333,17 @@
+   }
+ 
+   void Retain(uint64_t seq, Allocation *allocation);
++
++  /**
++  Sets `event` and closes it once every chunk up to `seq` is finished and readable by the CPU
++  */
++  void SetEventAfter(uint64_t seq, HANDLE event);
++
++private:
++  void SetEventsUpTo(uint64_t seq);
++  dxmt::mutex waiting_events_mutex_;
++  std::vector<std::pair<uint64_t, HANDLE>> waiting_events_;
++  std::atomic<uint32_t> waiting_events_count_ = 0;
+ };
+ 
+ } // namespace dxmt
+\ No newline at end of file
+--- a/src/dxmt/dxmt_fence.cpp
++++ b/src/dxmt/dxmt_fence.cpp
+@@ -54,7 +54,10 @@
+ 
+ void
+ EventListener::setEventOnValue(Fence const *fence, HANDLE event, uint64_t value) {
+-  MTLSharedEvent_setWin32EventAtValue(fence->sharedEvent().handle, shared_event_listener_, event, value);
++  // 那边响过以后就把交过去的关掉，所以另留一份：程序的句柄还要接着用，也可能等不到响就关了
++  HANDLE self = GetCurrentProcess(), kept;
++  if (DuplicateHandle(self, event, self, &kept, 0, FALSE, DUPLICATE_SAME_ACCESS))
++    MTLSharedEvent_setWin32EventAtValue(fence->sharedEvent().handle, shared_event_listener_, kept, value);
+ }
+ 
+ }; // namespace dxmt
+\ No newline at end of file
+--- a/src/dxmt/dxmt_tasks.hpp
++++ b/src/dxmt/dxmt_tasks.hpp
+@@ -56,7 +56,11 @@
+ }
+ 
+ template <typename Task> task_scheduler<Task>::~task_scheduler() {
+-  destroyed.store(true);
++  {
++    // 拿着锁说：线程看完「还没让停」、还没睡下的时候说了，叫醒就落空，放掉设备的程序永远等在下面
++    std::unique_lock<dxmt::mutex> lock(worker_mutex_);
++    destroyed.store(true);
++  }
+   worker_cond_.notify_all();
+ 
+   for (auto &worker : workers_) {
+--- a/src/util/util_event.hpp
++++ b/src/util/util_event.hpp
+@@ -0,0 +1,35 @@
++/* 程序交来、画完了要响的事件。留自己的一份：程序交完马上关掉也得响
++ * （真 Windows 2025，tools/nt-answers/twenty/enqueueset.cpp）。
++ * SPDX-License-Identifier: LGPL-2.1-or-later */
++#pragma once
++#include <windows.h>
++#include "util_d3dkmt.h"
++#include <cstring>
++
++namespace dxmt {
++
++enum class EventCheck { Ok, NotAnEvent, NotAllowed };
++
++/* 公开文档 NtQueryObject：ObjectBasicInformation 给得到这个句柄的权限，ObjectTypeInformation 给类型名 */
++inline EventCheck
++keepEvent(HANDLE given, HANDLE *kept) {
++  using Query = LONG(NTAPI *)(HANDLE, int, void *, ULONG, ULONG *);
++  static const Query query = (Query)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject");
++  struct {
++    ULONG attributes, access, handles, pointers, reserved[10];
++  } basic = {};
++  alignas(8) unsigned char room[512];
++  *kept = nullptr;
++  if (!given || !query || query(given, 0, &basic, sizeof(basic), nullptr) || query(given, 2, room, sizeof(room), nullptr))
++    return EventCheck::NotAnEvent;
++  const UNICODE_STRING *type = (const UNICODE_STRING *)room;
++  if (type->Length != 10 || memcmp(type->Buffer, L"Event", 10))
++    return EventCheck::NotAnEvent;
++  if (!(basic.access & EVENT_MODIFY_STATE))
++    return EventCheck::NotAllowed;
++  HANDLE self = GetCurrentProcess();
++  return DuplicateHandle(self, given, self, kept, 0, FALSE, DUPLICATE_SAME_ACCESS) ? EventCheck::Ok
++                                                                                  : EventCheck::NotAnEvent;
++}
++
++} // namespace dxmt
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -2,7 +2,7 @@
+ #include <dlfcn.h>
+ #import <Cocoa/Cocoa.h>
+ #import <ColorSync/ColorSync.h>
+-#import <CoreFoundation/CFRunLoop.h>
++#include <pthread.h>
+ #import <IOSurface/IOSurfaceRef.h>
+ #import <Metal/Metal.h>
+ #import <MetalFX/MetalFX.h>
+@@ -2577,76 +2577,147 @@
+ 
+ #ifndef DXMT_NATIVE
+ 
+-typedef struct {
+-  _Atomic(CFRunLoopRef) runloop_ref;
+-  MTLSharedEventListener *shared_listener;
+-} *shared_event_listener_t;
+-
+ extern NTSTATUS NtSetEvent(void *handle, void *prev_state);
++extern NTSTATUS NtClose(void *handle);
+ 
++/* 等显卡走到某个值就响的事件。显卡的通知来自系统的线程，不能在那里碰 Windows 的事件：记一笔，由 start 那条线程去响。
++   设备没了，还等着的全响（真 Windows 2025，tools/nt-answers/twenty/enqueueset.cpp 的 let go right after）；
++   这以后才来的通知看见 closed 就走，对象由系统留着的那份回调拿着，不会先没了。 */
++struct waiting_event {
++  struct waiting_event *next;
++  void *handle;
++  BOOL ready;
++};
++
++@interface DXMTWaitingEvents : NSObject {
++@public
++  pthread_mutex_t lock;
++  pthread_cond_t wake;
++  struct waiting_event *first;
++  BOOL closed;
++  MTLSharedEventListener *listener;
++}
++@end
++
++@implementation DXMTWaitingEvents
++- (instancetype)init {
++  if ((self = [super init])) {
++    pthread_mutex_init(&lock, NULL);
++    pthread_cond_init(&wake, NULL);
++    listener = [[MTLSharedEventListener alloc] init];
++  }
++  return self;
++}
++- (void)dealloc {
++  [listener release];
++  pthread_cond_destroy(&wake);
++  pthread_mutex_destroy(&lock);
++  [super dealloc];
++}
++@end
++
++/* 拿着锁叫：把到了的（all：全部）摘下来 */
++static struct waiting_event *
++take_waiting_events(DXMTWaitingEvents *waits, BOOL all) {
++  struct waiting_event *taken = NULL, **last = &taken, **at = &waits->first, *one;
++  while ((one = *at)) {
++    if (!all && !one->ready) {
++      at = &one->next;
++      continue;
++    }
++    *at = one->next;
++    one->next = NULL;
++    *last = one;
++    last = &one->next;
++  }
++  return taken;
++}
++
++static void
++set_taken_events(struct waiting_event *one) {
++  while (one) {
++    struct waiting_event *next = one->next;
++    NtSetEvent(one->handle, NULL);
++    NtClose(one->handle); /* 交来的是专门留的一份 */
++    free(one);
++    one = next;
++  }
++}
++
+ static NTSTATUS
+ _MTLSharedEvent_setWin32EventAtValue(void *obj) {
+   struct unixcall_mtlsharedevent_setevent *params = obj;
+-  void *nt_event_handle = (shared_event_listener_t)params->event_handle;
+-  shared_event_listener_t q = (shared_event_listener_t)params->shared_event_listener;
+-  [(id<MTLSharedEvent>)params->shared_event
+-      notifyListener:q->shared_listener
+-             atValue:params->value
+-               block:^(id<MTLSharedEvent> _e, uint64_t _v) {
+-                 // NOTE: must ensure no more notification comes after listener been destroyed.
+-                 while (!atomic_load_explicit(&q->runloop_ref, memory_order_acquire)) {
+-#if defined(__x86_64__)
+-                   _mm_pause();
+-#elif defined(__aarch64__)
+-          __asm__ __volatile__("yield");
+-#endif
+-                 }
+-                 CFRunLoopPerformBlock(q->runloop_ref, kCFRunLoopCommonModes, ^{
+-                   NtSetEvent(nt_event_handle, NULL);
+-                 });
+-                 CFRunLoopWakeUp(q->runloop_ref);
+-               }];
++  DXMTWaitingEvents *waits = (DXMTWaitingEvents *)params->shared_event_listener;
++  struct waiting_event *one = calloc(1, sizeof(*one)), **last;
++  if (!one) {
++    /* 记不下：宁可早响，不让人一直等 */
++    NtSetEvent((void *)params->event_handle, NULL);
++    NtClose((void *)params->event_handle);
++    return STATUS_SUCCESS;
++  }
++  one->handle = (void *)params->event_handle;
++  pthread_mutex_lock(&waits->lock);
++  for (last = &waits->first; *last; last = &(*last)->next)
++    ;
++  *last = one;
++  pthread_mutex_unlock(&waits->lock);
++  [(id<MTLSharedEvent>)params->shared_event notifyListener:waits->listener
++                                                   atValue:params->value
++                                                     block:^(id<MTLSharedEvent> _e, uint64_t _v) {
++                                                       pthread_mutex_lock(&waits->lock);
++                                                       if (!waits->closed) {
++                                                         one->ready = YES;
++                                                         pthread_cond_signal(&waits->wake);
++                                                       }
++                                                       pthread_mutex_unlock(&waits->lock);
++                                                     }];
+   return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS
+ _SharedEventListener_start(void *obj) {
+   struct unixcall_generic_obj_noret *params = obj;
+-  shared_event_listener_t q = (shared_event_listener_t)params->handle;
+-  CFRunLoopRef uninited = NULL;
+-  if (q && atomic_compare_exchange_strong(&q->runloop_ref, &uninited, CFRunLoopGetCurrent())) {
+-    /* Add a dummy source so the runloop stays running */
+-    CFRunLoopSourceContext source_context = {0};
+-    CFRunLoopSourceRef source = CFRunLoopSourceCreate(NULL, 0, &source_context);
+-    CFRunLoopAddSource(q->runloop_ref, source, kCFRunLoopCommonModes);
+-    CFRunLoopRun();
++  DXMTWaitingEvents *waits = (DXMTWaitingEvents *)params->handle;
++  if (!waits)
++    return STATUS_SUCCESS;
++  pthread_mutex_lock(&waits->lock);
++  while (!waits->closed) {
++    struct waiting_event *ready = take_waiting_events(waits, NO);
++    if (!ready) {
++      pthread_cond_wait(&waits->wake, &waits->lock);
++      continue;
++    }
++    pthread_mutex_unlock(&waits->lock);
++    set_taken_events(ready);
++    pthread_mutex_lock(&waits->lock);
+   }
++  pthread_mutex_unlock(&waits->lock);
++  [waits release];
+   return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS
+ _SharedEventListener_create(void *obj) {
+   struct unixcall_generic_obj_ret *params = obj;
+-  shared_event_listener_t q = malloc(sizeof(*q));
+-  if (q) {
+-    q->runloop_ref = NULL;
+-    q->shared_listener = [[MTLSharedEventListener alloc] init];
+-  }
+-  params->ret = (obj_handle_t)q;
++  /* 两份：start 那条线程一份，destroy 一份，谁先走都行 */
++  params->ret = (obj_handle_t)[[[DXMTWaitingEvents alloc] init] retain];
+   return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS
+ _SharedEventListener_destroy(void *obj) {
+   struct unixcall_generic_obj_noret *params = obj;
+-  shared_event_listener_t q = (shared_event_listener_t)params->handle;
+-  if (q && q->runloop_ref) {
+-    CFRunLoopStop(q->runloop_ref);
+-    q->runloop_ref = NULL;
+-    [q->shared_listener release];
+-    q->shared_listener = nil;
+-    free(q);
+-  }
++  DXMTWaitingEvents *waits = (DXMTWaitingEvents *)params->handle;
++  struct waiting_event *left;
++  if (!waits)
++    return STATUS_SUCCESS;
++  pthread_mutex_lock(&waits->lock);
++  waits->closed = YES;
++  left = take_waiting_events(waits, YES);
++  pthread_cond_signal(&waits->wake);
++  pthread_mutex_unlock(&waits->lock);
++  set_taken_events(left);
++  [waits release];
+   return STATUS_SUCCESS;
+ }
+ 

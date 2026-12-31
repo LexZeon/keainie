@@ -374,6 +374,29 @@ impl Adapters {
         Ok((self.new_handle(), machine.luid, source as u32))
     }
 
+    /// D3DKMTEnumAdapters、EnumAdapters2：每列一回都开新的句柄（`twenty/adapterinfo.c`）
+    pub fn open_each(&mut self) -> u32 {
+        self.new_handle()
+    }
+
+    /// D3DKMTQueryAdapterInfo 里答得上来的几类，照真 Windows 2022、2025 的规矩（`twenty/adapterinfo.c`）：
+    /// 给的地方大小要正好，大了小了、不认识的类、没开着的显卡都是 STATUS_INVALID_PARAMETER，什么也不写
+    pub fn query(&self, adapter: u32, kind: u32, size: u32) -> Result<u32, u32> {
+        if !self.open.contains(&adapter) || size != 4 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        match kind {
+            // KMTQAITYPE_CHECKDRIVERUPDATESTATUS：驱动没换过
+            11 => Ok(0),
+            // KMTQAITYPE_DRIVERVERSION：真机上能画图的那块跟着系统版本走，我们报的 19045 是 WDDM 2.7
+            // （文档「WDDM 2.7 features」：Windows 10 2004 起）
+            13 => Ok(2700),
+            // KMTQAITYPE_ADAPTERTYPE（文档「D3DKMT_ADAPTERTYPE」）：能画图、能接显示器
+            15 => Ok(1 | 2),
+            _ => Err(STATUS_INVALID_PARAMETER),
+        }
+    }
+
     /// D3DKMTCloseAdapter：没开着的（0、关过的）答 STATUS_INVALID_PARAMETER
     pub fn close(&mut self, handle: u32) -> u32 {
         match self.open.iter().position(|&h| h == handle) {
@@ -640,6 +663,18 @@ mod tests {
 
     #[test]
     fn kmt_adapters_open_and_close() {
+        // twenty/adapterinfo.c
+        {
+            let mut a = Adapters::default();
+            let h = a.open_each();
+            assert_ne!(h, a.open_each());
+            assert_eq!((a.query(h, 11, 4), a.query(h, 13, 4), a.query(h, 15, 4)), (Ok(0), Ok(2700), Ok(3)));
+            for (handle, kind, size) in [(h, 13, 8), (h, 13, 3), (h, 13, 0), (h, 999, 4), (0, 13, 4), (h + 77, 13, 4)] {
+                assert_eq!(a.query(handle, kind, size), Err(STATUS_INVALID_PARAMETER));
+            }
+            a.close(h);
+            assert_eq!(a.query(h, 13, 4), Err(STATUS_INVALID_PARAMETER));
+        }
         // dd_kmt_open_luid、open_bad_luid、close_zero、open_gdi、open_gdi_bad
         let m = machine(1);
         let mut a = Adapters::default();

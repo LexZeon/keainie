@@ -73,6 +73,10 @@ impl Carried {
             what => matches!(what, What::File(_) | What::Section(..) | What::Watched(..) | What::Key(..)),
         }
     }
+
+    pub(crate) fn is_key(&self) -> bool {
+        matches!(self.what, What::Key(..))
+    }
 }
 
 /// 消息内容：一个个小端的数

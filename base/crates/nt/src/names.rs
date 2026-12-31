@@ -156,6 +156,8 @@ pub struct Directory<H: Host> {
     open_to_programs: bool,
     /// 几个进程共用的目录在表里怎么记（ADR 0288）；没有的只在这个进程里
     shared: Option<Common>,
+    /// 从根写起叫什么，放进树里时记下
+    path: OnceLock<Vec<u16>>,
     pub security: Secured,
 }
 
@@ -179,16 +181,59 @@ impl Common {
 
 impl<H: Host> Directory<H> {
     fn new(open_to_programs: bool, shared: Option<Common>) -> Directory<H> {
-        Directory { entries: Mutex::default(), open_to_programs, shared, security: Secured::default() }
+        Directory {
+            entries: Mutex::default(),
+            open_to_programs,
+            shared,
+            path: OnceLock::new(),
+            security: Secured::default(),
+        }
     }
     /// 程序建的（`NtCreateDirectoryObject`）：里头什么都没有，能在里头建
     pub fn made() -> Directory<H> {
         Directory::new(true, None)
     }
+    /// 从根写起叫什么（`\KnownDlls`；根是 `\`）。没放进树里的是空的
+    pub(crate) fn path(&self) -> &[u16] {
+        self.path.get().map_or(&[], Vec::as_slice)
+    }
+    /// 里头叫 `last` 的，从根写起叫什么
+    fn path_of(&self, last: &[u16]) -> Vec<u16> {
+        join(self.path(), last)
+    }
     /// 是不是会话的 BaseNamedObjects 本身（往里头的对象传另一份 DACL，[`Object::secure_by_name`]）
     fn is_the_sessions(&self) -> bool {
         self.shared.is_some_and(|common| common.number == IN_SESSION && common.within.is_none())
     }
+}
+
+/// 目录的整条名字接上里头的一段
+fn join(directory: &[u16], last: &[u16]) -> Vec<u16> {
+    let between: &[u16] = if directory.last() == Some(&BACKSLASH) { &[] } else { &[BACKSLASH] };
+    [directory, between, last].concat()
+}
+
+/// 几个进程共用的一项（[`Record::serial`]），从根写起叫什么。程序建的目录里的，表里记的是「\<目录那一项的号>\名字」
+/// （[`Common`]），一层层往上找
+pub(crate) fn shared_path(shelf: &dyn Shelf, serial: u64) -> Option<Vec<u16>> {
+    let (mut serial, mut parts) = (serial, Vec::new());
+    for _ in 0..MOST_HOPS {
+        let (number, name) = shelf.spelled(serial)?;
+        let Some((&BACKSLASH, within)) = name.split_first() else {
+            let top = match number {
+                1 => "\\BaseNamedObjects".to_string(),
+                IN_SESSION => format!("\\Sessions\\{SESSION}\\BaseNamedObjects"),
+                _ => return None,
+            };
+            parts.push(name);
+            let top: Vec<u16> = top.encode_utf16().collect();
+            return Some(parts.iter().rev().fold(top, |path, part| join(&path, part)));
+        };
+        let end = within.iter().position(|&unit| unit == BACKSLASH)?;
+        serial = u64::from_str_radix(&String::from_utf16_lossy(&within[..end]), 16).ok()?;
+        parts.push(within[end + 1..].to_vec());
+    }
+    None
 }
 
 struct Entry<H: Host> {
@@ -199,7 +244,7 @@ struct Entry<H: Host> {
 /// 系统放的一直在，程序只能按 `allowed` 里的权限打开；程序建的记弱引用，最后一个句柄关了名字就没了（NtOpenSection/gone_after_last_close），
 /// 视图还映射着也一样（/named_while_mapped，见 [`NameHold`]）。
 enum Held<H: Host> {
-    Kept { object: Object<H>, allowed: u32 },
+    Kept { object: Object<H>, allowed: u32, hold: Arc<NameHold> },
     Temporary { object: Temporary<H>, hold: Weak<NameHold> },
 }
 
@@ -248,7 +293,9 @@ impl<H: Host> Held<H> {
     }
     fn found(&self) -> Option<Found<H>> {
         match self {
-            Held::Kept { object, allowed } => Some(Found { object: object.clone(), allowed: *allowed, hold: None }),
+            Held::Kept { object, allowed, hold } => {
+                Some(Found { object: object.clone(), allowed: *allowed, hold: Some(hold.clone()) })
+            }
             Held::Temporary { object, hold } => {
                 let hold = hold.upgrade()?;
                 let object = match object {
@@ -427,6 +474,7 @@ pub struct Names<H: Host> {
 impl<H: Host> Default for Names<H> {
     fn default() -> Self {
         let root = Arc::new(Directory::new(false, None));
+        let _ = root.path.set(vec![BACKSLASH]);
         let devices = Arc::new(Directory::new(false, None));
         let names = Names { root, shelf: OnceLock::new(), known: Mutex::default(), devices };
         names.keep("\\Device", Object::Directory(Arc::clone(&names.devices)), u32::MAX).expect("一开始的目录");
@@ -484,6 +532,9 @@ impl<H: Host> Default for Names<H> {
             // 链接要什么权限都给：没问过
             names.keep(&path, Object::Link(Arc::new(Link::new(&target))), u32::MAX).expect("一开始的链接");
         }
+        // 那些 dll 在哪个文件夹。真 Windows 上程序打得开、只读（objnames.c 的 `a link`）
+        let system = Object::Link(Arc::new(Link::new(r"C:\Windows\System32")));
+        names.keep(r"\KnownDlls\KnownDllPath", system, 0x2_0001).expect("系统文件夹的链接");
         names
     }
 }
@@ -735,7 +786,11 @@ impl<H: Host> Names<H> {
                 Some(Err(link)) if !is_link && matches!(link.object, Object::Link(_)) => links.push(link),
                 Some(made) => break made,
                 None => {
-                    let hold = Arc::new(NameHold::default().inside(directory.clone()));
+                    let path = directory.path_of(&last);
+                    if let Object::Directory(new) = &object {
+                        let _ = new.path.set(path.clone());
+                    }
+                    let hold = Arc::new(NameHold::default().inside(directory.clone()).called(path));
                     let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
                     let made = directory.put(&last, held, ignore_case);
                     break made.map(|()| Found { object, allowed: u32::MAX, hold: Some(hold) });
@@ -788,6 +843,9 @@ impl<H: Host> Names<H> {
         known.retain(|_, directory| directory.strong_count() > 0);
         let directory = Directory::new(true, Some(Common { within: Some(record.serial), ..common }));
         let directory = Arc::new(Directory { security: Secured::shared(record), ..directory });
+        if let Some(path) = shared_path(record.shelf, record.serial) {
+            let _ = directory.path.set(path);
+        }
         known.insert(record.serial, Arc::downgrade(&directory));
         directory
     }
@@ -834,7 +892,7 @@ impl<H: Host> Names<H> {
             | SharedKind::KmtMutex
             | SharedKind::KmtSync => return Err(lost()),
         };
-        let hold = Arc::new(NameHold::shared(record.holder.clone()).inside(directory.clone()));
+        let hold = Arc::new(NameHold::shared(record).inside(directory.clone()));
         let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");
         Ok(match directory.put(last, held, ignore_case) {
             Ok(()) => Found { object, allowed: u32::MAX, hold: Some(hold) },
@@ -927,7 +985,12 @@ impl<H: Host> Names<H> {
     pub fn keep(&self, path: &str, object: Object<H>, allowed: u32) -> Result<(), Status> {
         let place = self.locate(&Handles::default(), &Name::absolute(path, OBJ_CASE_INSENSITIVE), Goal::KEEP)?;
         let last = place.last.ok_or(Status::OBJECT_NAME_COLLISION)?;
-        place.directory.put(&last, Held::Kept { object, allowed }, true).map_err(|_| Status::OBJECT_NAME_COLLISION)
+        let path = place.directory.path_of(&last);
+        if let Object::Directory(new) = &object {
+            let _ = new.path.set(path.clone());
+        }
+        let held = Held::Kept { object, allowed, hold: Arc::new(NameHold::default().called(path)) };
+        place.directory.put(&last, held, true).map_err(|_| Status::OBJECT_NAME_COLLISION)
     }
 }
 

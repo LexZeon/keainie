@@ -1,0 +1,275 @@
+load 00000000 00000000 00000000 00000000
+bindings
+  odd offset 80070057
+  far 00000000
+  missing 00000001
+  there 80070057
+  the same again 80070057
+  elsewhere 80070057
+  by name after 80070057
+  no such name 00000001
+  no name 80070057
+  resource, none of it 80070057
+  far 80070057
+  missing 00000001
+  nine 00000001
+  there 80070057
+  both, one is bound 80070057
+  the other 80070057
+  by name after 80070057
+  no such name 00000001
+  far sampler 80070057
+  missing 00000001
+  wrong name 00000001
+  by name 00000000
+  after that 80070057
+  unordered, missing 00000001
+  far 00000000
+  there 80070057
+  by name after 80070057
+  a resource as one 00000000
+  by name after 80070057
+  one that cannot 00000000
+  no namespace 00000000 made
+  odd namespace 00000000
+load: nowhere 80070057, nothing 80070057, junk 80004005, cut short 80004005, a whole shader 80070057 null
+graph: flags 80070057, nowhere 80070057, linker nowhere 80070057
+wrong ways
+wider into narrower
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.875 0.047 0.219 0.391 | 0.312 0.484 0.656 0.828 | 0.312 0.484 0.656 0.828
+narrower into wider
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+one into many
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.219 0.219 0.219 0.219 | 0.594 0.594 0.594 0.594 | 0.781 0.781 0.781 0.781
+whole into real
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+real into whole
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+never given
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.250 0.250 0.000 0.500 | 1.250 0.750 0.000 0.500 | 1.750 1.750 0.000 0.500
+half given
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.125 0.125 0.000 0.000 | 0.625 0.375 0.000 0.000 | 0.875 0.875 0.000 0.000
+output never given
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+no output
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out
+no input
+  version 0; code 40; in; out SV_Target0@0.f:64:3
+no such function
+  step 5 80004005, last error 00000000 said
+  step 6 80004005, last error 00000000 said
+  instance 80004005 null said
+no such parameter
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+from an input that is not there
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+into the return
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+out of an in
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+back in time
+  step 8 80004005, last error 00000000 said
+  step 9 80004005, last error 00000000 said
+  step 10 80004005, last error 00000000 said
+  instance 80004005 null said
+into itself
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+return of nothing
+  step 9 80004005, last error 00000000 said
+  instance 80004005 null said
+swizzles that do not match
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+letters that are none
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+beyond the width
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+colours
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.500 0.500 0.000 1.000 | 2.500 1.500 0.000 1.000 | 3.500 3.500 0.000 1.000
+three into two
+  version 0; code 40; in SV_Position0@0.f:1:3; out SV_Target0@0.f:64:3
+one into two
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.219 0.219 0.000 0.000 | 0.594 0.594 0.000 0.000 | 0.781 0.781 0.000 0.000
+half an output
+  version 0; code 40; in SV_Position0@0.f:1:3; out SV_Target0@0.f:64:3
+whole, unsaid
+  version 0; code 40; in TEXCOORD0@0.1:0:2; out SV_Target0@0.f:64:3
+a vertex number here
+  link 80004005 null said
+outputs first
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+inputs last
+  step 5 80004005, last error 00000000 said
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+a matrix from a vector
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+a part of a matrix
+  step 8 80004005, last error 00000000 said
+  step 9 80004005, last error 00000000 said
+  step 10 80004005, last error 00000000 said
+  instance 80004005 null said
+the same place twice
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+one swizzle
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 1.000 0.000 0.500 0.500 | 1.000 0.000 1.500 2.500 | 1.000 0.000 3.500 3.500
+from the output
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+into the input
+  step 6 80004005, last error 00000000 said
+  step 7 80004005, last error 00000000 said
+  step 8 80004005, last error 00000000 said
+  instance 80004005 null said
+inputs twice
+  step 9 80004005, last error 00000000 said
+  step 10 80004005, last error 00000000 said
+  step 11 80004005, last error 00000000 said
+  step 12 80004005, last error 00000000 said
+  instance 80004005 null said
+no meaning
+  version 0; code 40; in SV_Position0@0.f:1:3 NOSUCH0@1.3:0:3; out SV_Target0@0.f:64:3
+meaning twice
+  step 2 80004005, last error 00000000 said
+  step 3 80004005, last error 00000000 said
+  step 4 80004005, last error 00000000 said
+  step 5 80004005, last error 00000000 said
+  step 6 80004005, last error 00000000 said
+  instance 80004005 null said
+position undefined
+  version 0; code 40; in SV_Position0@0.f:1:3; out SV_Target0@0.f:64:3
+position linear
+  link 80004005 null said
+position as output
+  link 80004005 null said
+whole, blended
+  link 80004005 null said
+target ps_4_0
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+target ps_3_0
+  link 80070057 null said
+target vs_4_0
+  link 80004005 null said
+target lib_4_0
+  link 80070057 null said
+target gs_4_0
+  link 80070057 null said
+target PS_4_0
+  link 80070057 null said
+target ps_6_0
+  link 80070057 null said
+target 
+  link 80070057 null said
+target none
+  link 80070057 null said
+called main
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+called other
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+called 
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+called nothing
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+nothing bound
+  link 80004005 null said
+nothing bound, nothing needed
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+no such library
+  link 80004005 null said
+the same namespace twice
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+  drawn 0.000 0.034 0.000 0.205 | 0.000 0.278 0.000 0.557 | 0.000 0.854 0.000 0.732
+the same place twice
+  version 0; code 40; in SV_Position0@0.f:1:3 TEXCOORD0@1.3:0:3 TEXCOORD1@1.4:0:3 TEXCOORD2@2.1:0:2; out SV_Target0@0.f:64:3
+hlsl before 00000000 made, after 00000000 made, flags 00000000, binding a graph 80004005
+a second instance 80004005 null, a call after that 80004005
+no error yet 00000000 null, no namespace 00000000 made, no inputs 00000000, then 00000000
+namespace a
+{    
+void Two(in float2 a, out float3 b, inout float c);
+}
+float4 Pair(in float4 a, in float4 b);
+float2x4 Rows(in float4 c);
+float4 Lines(in float2x4 m, in float2 a);
+
+void main(in noperspective float4 in0 : SV_POSITION, in float2 in1 : TEXCOORD0, in float in2 : TEXCOORD1, in nointerpolation int in3 : TEXCOORD2, out float4 out0 : SV_TARGET, out float2 out1 : SV_TARGET1)
+{
+    void a_Two_n1_0;
+    float2 a_Two_n1_1;
+    a_Two_n1_1 = in1;
+    float3 a_Two_n1_2;
+    float a_Two_n1_3;
+    a_Two_n1_3 = in2;
+    a::Two(a_Two_n1_1, a_Two_n1_2, a_Two_n1_3);
+    float4 Pair_n2_0;
+    float4 Pair_n2_1;
+    Pair_n2_1.xyz = a_Two_n1_2;
+    Pair_n2_1.w = a_Two_n1_3;
+    float4 Pair_n2_2;
+    Pair_n2_2 = in0.zwzz;
+    Pair_n2_0 = ::Pair(Pair_n2_1, Pair_n2_2);
+    float2x4 Rows_n3_0;
+    float4 Rows_n3_1;
+    Rows_n3_1 = Pair_n2_0;
+    Rows_n3_0 = ::Rows(Rows_n3_1);
+    float4 Lines_n4_0;
+    float2x4 Lines_n4_1;
+    Lines_n4_1 = Rows_n3_0;
+    float2 Lines_n4_2;
+    Lines_n4_0 = ::Lines(Lines_n4_1, Lines_n4_2);
+    out0 = Lines_n4_0;
+    out1 = a_Two_n1_3.xx;
+}
+
+slots 13 00000000 14 00000000 15 80070057 16 80070057 17 80070057
+link 00000000, a graph as a library 00000000
+no library 80070057, link a library 80070057, link nothing 80070057, clip plane 00000000
