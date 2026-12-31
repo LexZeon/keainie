@@ -108,6 +108,11 @@ pub trait Shelf: Send + Sync {
         let _ = (directory, before);
         Vec::new()
     }
+    /// 第 `serial` 项（[`Record::serial`]）在哪个目录号里、表里叫什么，照建的时候的写法。没有名字的、已经没了的答 None
+    fn spelled(&self, serial: u64) -> Option<(u8, Vec<u16>)> {
+        let _ = serial;
+        None
+    }
     /// 给一项（[`Record::serial`]）附一段字节，几个进程都读得到；这一项空出来时一起没了。写不了答 false
     fn write_note(&self, serial: u64, note: &[u8]) -> bool {
         let _ = (serial, note);

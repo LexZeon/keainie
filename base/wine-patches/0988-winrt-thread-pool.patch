@@ -1,0 +1,1488 @@
+From: Keainie contributors
+Subject: [PATCH] threadpoolwinrt：线程池和定时器两个系统类写真
+
+Windows.System.Threading.ThreadPool 给出来的异步动作以前是空壳：问不出做完没有、等不到；ThreadPoolTimer 整个没有。照 twenty/wintp.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/threadpoolwinrt/Makefile.in
++++ b/dlls/threadpoolwinrt/Makefile.in
+@@ -1,6 +1,10 @@
+ MODULE = threadpoolwinrt.dll
+-IMPORTS = combase uuid
++IMPORTS = combase ole32 uuid
++PARENTSRC = ../geolocation
+ 
+ SOURCES = \
++	action.c \
+ 	classes.idl \
+-	main.c
++	main.c \
++	timer.c \
++	weakref.c
+--- /dev/null
++++ b/dlls/threadpoolwinrt/action.c
+@@ -0,0 +1,399 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The action ThreadPool.RunAsync() hands out. How it answers in every state was asked of
++ * Windows Server 2022 and 2025: tools/nt-answers/twenty/wintp.c. */
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(threadpool);
++
++struct work_action
++{
++    IAsyncAction IAsyncAction_iface;
++    IAsyncInfo IAsyncInfo_iface;
++    struct weak_reference_source weak;   /* counts the strong references too */
++
++    CRITICAL_SECTION cs;
++    IAsyncActionCompletedHandler *handler;
++    BOOL handler_set;
++    BOOL done;           /* the work has returned, or never will run */
++    AsyncStatus status;
++    HRESULT error;
++    UINT32 id;
++};
++
++#define ASYNC_CLOSED ((AsyncStatus)4)
++
++static inline struct work_action *impl_from_IAsyncAction(IAsyncAction *iface)
++{
++    return CONTAINING_RECORD(iface, struct work_action, IAsyncAction_iface);
++}
++
++static inline struct work_action *impl_from_IAsyncInfo(IAsyncInfo *iface)
++{
++    return CONTAINING_RECORD(iface, struct work_action, IAsyncInfo_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE action_QueryInterface(IAsyncAction *iface, REFIID iid, void **out)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualIID(iid, &IID_IAsyncAction)
++            || IsEqualIID(iid, &IID_IInspectable)
++            || IsEqualIID(iid, &IID_IAgileObject)
++            || IsEqualIID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++    }
++    else if (IsEqualIID(iid, &IID_IAsyncInfo))
++    {
++        *out = &action->IAsyncInfo_iface;
++    }
++    else if (IsEqualIID(iid, &IID_IWeakReferenceSource))
++    {
++        *out = &action->weak.IWeakReferenceSource_iface;
++    }
++    else
++    {
++        *out = NULL;
++        WARN("Unsupported interface %s.\n", debugstr_guid(iid));
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG STDMETHODCALLTYPE action_AddRef(IAsyncAction *iface)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    ULONG refcount = weak_reference_strong_add_ref(&action->weak);
++
++    TRACE("iface %p, refcount %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE action_Release(IAsyncAction *iface)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    ULONG refcount = weak_reference_strong_release(&action->weak);
++
++    TRACE("iface %p, refcount %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        if (action->handler)
++            IAsyncActionCompletedHandler_Release(action->handler);
++        DeleteCriticalSection(&action->cs);
++        free(action);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE action_GetIids(IAsyncAction *iface, ULONG *count, IID **iids)
++{
++    TRACE("iface %p, count %p, iids %p.\n", iface, count, iids);
++
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc(3 * sizeof(**iids))))
++        return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IAsyncAction;
++    (*iids)[1] = IID_IWeakReferenceSource;
++    (*iids)[2] = IID_IAsyncInfo;
++    *count = 3;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE action_GetRuntimeClassName(IAsyncAction *iface, HSTRING *class_name)
++{
++    static const WCHAR name[] = L"Windows.Foundation.IAsyncAction";
++
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
++}
++
++static HRESULT STDMETHODCALLTYPE action_GetTrustLevel(IAsyncAction *iface, TrustLevel *trust_level)
++{
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE action_put_Completed(IAsyncAction *iface, IAsyncActionCompletedHandler *handler)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    HRESULT hr = S_OK;
++    BOOL now = FALSE;
++    AsyncStatus status;
++
++    TRACE("iface %p, handler %p.\n", iface, handler);
++
++    if (!handler)
++        return E_POINTER;
++
++    EnterCriticalSection(&action->cs);
++    status = action->status;
++    if (status == ASYNC_CLOSED)
++        hr = E_ILLEGAL_METHOD_CALL;
++    else if (action->handler_set)
++        hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    else
++    {
++        action->handler_set = TRUE;
++        if (!(now = action->done))
++            IAsyncActionCompletedHandler_AddRef((action->handler = handler));
++    }
++    LeaveCriticalSection(&action->cs);
++
++    /* Already over: it is told here, on this thread. */
++    if (now)
++        IAsyncActionCompletedHandler_Invoke(handler, iface, status);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE action_get_Completed(IAsyncAction *iface, IAsyncActionCompletedHandler **handler)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p, handler %p.\n", iface, handler);
++
++    EnterCriticalSection(&action->cs);
++    *handler = NULL;
++    if (action->status == ASYNC_CLOSED)
++        hr = E_ILLEGAL_METHOD_CALL;
++    else if ((*handler = action->handler))
++        IAsyncActionCompletedHandler_AddRef(*handler);
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE action_GetResults(IAsyncAction *iface)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    HRESULT hr;
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&action->cs);
++    if (action->status == Completed)
++        hr = S_OK;
++    else if (action->status == Error)
++        hr = action->error;
++    else
++        hr = E_ILLEGAL_METHOD_CALL;
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++static const IAsyncActionVtbl action_vtbl =
++{
++    action_QueryInterface,
++    action_AddRef,
++    action_Release,
++    action_GetIids,
++    action_GetRuntimeClassName,
++    action_GetTrustLevel,
++    action_put_Completed,
++    action_get_Completed,
++    action_GetResults,
++};
++
++static HRESULT STDMETHODCALLTYPE info_QueryInterface(IAsyncInfo *iface, REFIID iid, void **out)
++{
++    return IAsyncAction_QueryInterface(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE info_AddRef(IAsyncInfo *iface)
++{
++    return IAsyncAction_AddRef(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface);
++}
++
++static ULONG STDMETHODCALLTYPE info_Release(IAsyncInfo *iface)
++{
++    return IAsyncAction_Release(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE info_GetIids(IAsyncInfo *iface, ULONG *count, IID **iids)
++{
++    return IAsyncAction_GetIids(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface, count, iids);
++}
++
++static HRESULT STDMETHODCALLTYPE info_GetRuntimeClassName(IAsyncInfo *iface, HSTRING *class_name)
++{
++    return IAsyncAction_GetRuntimeClassName(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface, class_name);
++}
++
++static HRESULT STDMETHODCALLTYPE info_GetTrustLevel(IAsyncInfo *iface, TrustLevel *trust_level)
++{
++    return IAsyncAction_GetTrustLevel(&impl_from_IAsyncInfo(iface)->IAsyncAction_iface, trust_level);
++}
++
++/* These three still write their answer after Close(), and fail as well. */
++static HRESULT STDMETHODCALLTYPE info_get_Id(IAsyncInfo *iface, UINT32 *id)
++{
++    struct work_action *action = impl_from_IAsyncInfo(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, id %p.\n", iface, id);
++
++    EnterCriticalSection(&action->cs);
++    *id = action->id;
++    hr = action->status == ASYNC_CLOSED ? E_ILLEGAL_METHOD_CALL : S_OK;
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE info_get_Status(IAsyncInfo *iface, AsyncStatus *status)
++{
++    struct work_action *action = impl_from_IAsyncInfo(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, status %p.\n", iface, status);
++
++    EnterCriticalSection(&action->cs);
++    *status = action->status;
++    hr = action->status == ASYNC_CLOSED ? E_ILLEGAL_METHOD_CALL : S_OK;
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE info_get_ErrorCode(IAsyncInfo *iface, HRESULT *error_code)
++{
++    struct work_action *action = impl_from_IAsyncInfo(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, error_code %p.\n", iface, error_code);
++
++    EnterCriticalSection(&action->cs);
++    hr = action->status == ASYNC_CLOSED ? E_ILLEGAL_METHOD_CALL : S_OK;
++    *error_code = FAILED(hr) ? hr : action->error;
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++/* The status changes at once; the handler hears of it when the work returns. */
++static HRESULT STDMETHODCALLTYPE info_Cancel(IAsyncInfo *iface)
++{
++    struct work_action *action = impl_from_IAsyncInfo(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&action->cs);
++    if (action->status == Started)
++        action->status = Canceled;
++    LeaveCriticalSection(&action->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE info_Close(IAsyncInfo *iface)
++{
++    struct work_action *action = impl_from_IAsyncInfo(iface);
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&action->cs);
++    if (action->status == Started)
++        hr = E_ILLEGAL_STATE_CHANGE;
++    else
++        action->status = ASYNC_CLOSED;
++    LeaveCriticalSection(&action->cs);
++    return hr;
++}
++
++static const IAsyncInfoVtbl info_vtbl =
++{
++    info_QueryInterface,
++    info_AddRef,
++    info_Release,
++    info_GetIids,
++    info_GetRuntimeClassName,
++    info_GetTrustLevel,
++    info_get_Id,
++    info_get_Status,
++    info_get_ErrorCode,
++    info_Cancel,
++    info_Close,
++};
++
++HRESULT work_action_create(IAsyncAction **ret)
++{
++    static LONG last_id;
++    struct work_action *action;
++    HRESULT hr;
++
++    *ret = NULL;
++    if (!(action = calloc(1, sizeof(*action))))
++        return E_OUTOFMEMORY;
++
++    action->IAsyncAction_iface.lpVtbl = &action_vtbl;
++    action->IAsyncInfo_iface.lpVtbl = &info_vtbl;
++    action->status = Started;
++    if (FAILED(hr = weak_reference_source_init(&action->weak, (IUnknown *)&action->IAsyncAction_iface)))
++    {
++        free(action);
++        return hr;
++    }
++    while (!(action->id = InterlockedIncrement(&last_id))) ;
++    InitializeCriticalSection(&action->cs);
++
++    *ret = &action->IAsyncAction_iface;
++    return S_OK;
++}
++
++/* FALSE when it was cancelled before its turn came. */
++BOOL work_action_begin(IAsyncAction *iface)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    BOOL ret;
++
++    EnterCriticalSection(&action->cs);
++    ret = action->status == Started;
++    LeaveCriticalSection(&action->cs);
++    return ret;
++}
++
++void work_action_finish(IAsyncAction *iface, HRESULT hr)
++{
++    struct work_action *action = impl_from_IAsyncAction(iface);
++    IAsyncActionCompletedHandler *handler;
++    AsyncStatus status;
++
++    EnterCriticalSection(&action->cs);
++    if (action->status == Started)
++    {
++        action->status = FAILED(hr) ? Error : Completed;
++        action->error = FAILED(hr) ? hr : S_OK;
++    }
++    status = action->status;
++    action->done = TRUE;
++    handler = action->handler;
++    action->handler = NULL;
++    LeaveCriticalSection(&action->cs);
++
++    if (handler)
++    {
++        IAsyncActionCompletedHandler_Invoke(handler, iface, status);
++        IAsyncActionCompletedHandler_Release(handler);
++    }
++}
+--- a/dlls/threadpoolwinrt/classes.idl
++++ b/dlls/threadpoolwinrt/classes.idl
+@@ -23,4 +23,5 @@
+ 
+ namespace Windows.System.Threading {
+     runtimeclass ThreadPool;
++    runtimeclass ThreadPoolTimer;
+ }
+--- a/dlls/threadpoolwinrt/main.c
++++ b/dlls/threadpoolwinrt/main.c
+@@ -16,25 +16,9 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
+-#include <stdarg.h>
+-#include <assert.h>
+-
+-#define COBJMACROS
+-#include "windef.h"
+-#include "winbase.h"
+-#include "winstring.h"
+-#include "wine/debug.h"
+-#include "objbase.h"
+-
+ #include "initguid.h"
+-#include "activation.h"
++#include "private.h"
+ 
+-#define WIDL_using_Windows_Foundation
+-#define WIDL_using_Windows_Foundation_Collections
+-#include "windows.foundation.h"
+-#define WIDL_using_Windows_System_Threading
+-#include "windows.system.threading.h"
+-
+ WINE_DEFAULT_DEBUG_CHANNEL(threadpool);
+ 
+ struct threadpool_factory
+@@ -44,13 +28,6 @@
+     LONG refcount;
+ };
+ 
+-struct async_action
+-{
+-    IAsyncAction IAsyncAction_iface;
+-    IAsyncInfo IAsyncInfo_iface;
+-    LONG refcount;
+-};
+-
+ static inline struct threadpool_factory *impl_from_IActivationFactory(IActivationFactory *iface)
+ {
+     return CONTAINING_RECORD(iface, struct threadpool_factory, IActivationFactory_iface);
+@@ -61,228 +38,6 @@
+     return CONTAINING_RECORD(iface, struct threadpool_factory, IThreadPoolStatics_iface);
+ }
+ 
+-static inline struct async_action *impl_from_IAsyncAction(IAsyncAction *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct async_action, IAsyncAction_iface);
+-}
+-
+-static inline struct async_action *impl_from_IAsyncInfo(IAsyncInfo *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct async_action, IAsyncInfo_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_QueryInterface(IAsyncAction *iface, REFIID iid, void **out)
+-{
+-    struct async_action *action = impl_from_IAsyncAction(iface);
+-
+-    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+-
+-    if (IsEqualIID(iid, &IID_IAsyncAction)
+-            || IsEqualIID(iid, &IID_IInspectable)
+-            || IsEqualIID(iid, &IID_IUnknown))
+-    {
+-        *out = iface;
+-    }
+-    else if (IsEqualIID(iid, &IID_IAsyncInfo))
+-    {
+-        *out = &action->IAsyncInfo_iface;
+-    }
+-    else
+-    {
+-        *out = NULL;
+-        WARN("Unsupported interface %s.\n", debugstr_guid(iid));
+-        return E_NOINTERFACE;
+-    }
+-
+-    IUnknown_AddRef((IUnknown *)*out);
+-    return S_OK;
+-}
+-
+-static ULONG STDMETHODCALLTYPE async_action_AddRef(IAsyncAction *iface)
+-{
+-    struct async_action *action = impl_from_IAsyncAction(iface);
+-    ULONG refcount = InterlockedIncrement(&action->refcount);
+-
+-    TRACE("iface %p, refcount %lu.\n", iface, refcount);
+-
+-    return refcount;
+-}
+-
+-static ULONG STDMETHODCALLTYPE async_action_Release(IAsyncAction *iface)
+-{
+-    struct async_action *action = impl_from_IAsyncAction(iface);
+-    ULONG refcount = InterlockedDecrement(&action->refcount);
+-
+-    TRACE("iface %p, refcount %lu.\n", iface, refcount);
+-
+-    if (!refcount)
+-        free(action);
+-
+-    return refcount;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_GetIids(
+-        IAsyncAction *iface, ULONG *iid_count, IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_GetRuntimeClassName(
+-        IAsyncAction *iface, HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_GetTrustLevel(
+-        IAsyncAction *iface, TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_put_Completed(IAsyncAction *iface, IAsyncActionCompletedHandler *handler)
+-{
+-    FIXME("iface %p, handler %p stub!\n", iface, handler);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_get_Completed(IAsyncAction *iface, IAsyncActionCompletedHandler **handler)
+-{
+-    FIXME("iface %p, handler %p stub!\n", iface, handler);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_action_GetResults(IAsyncAction *iface)
+-{
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static const IAsyncActionVtbl async_action_vtbl =
+-{
+-    async_action_QueryInterface,
+-    async_action_AddRef,
+-    async_action_Release,
+-    async_action_GetIids,
+-    async_action_GetRuntimeClassName,
+-    async_action_GetTrustLevel,
+-    async_action_put_Completed,
+-    async_action_get_Completed,
+-    async_action_GetResults,
+-};
+-
+-static HRESULT STDMETHODCALLTYPE async_info_QueryInterface(IAsyncInfo *iface, REFIID iid, void **out)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_QueryInterface(&action->IAsyncAction_iface, iid, out);
+-}
+-
+-static ULONG STDMETHODCALLTYPE async_info_AddRef(IAsyncInfo *iface)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_AddRef(&action->IAsyncAction_iface);
+-}
+-
+-static ULONG STDMETHODCALLTYPE async_info_Release(IAsyncInfo *iface)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_Release(&action->IAsyncAction_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_GetIids(IAsyncInfo *iface, ULONG *iid_count, IID **iids)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_GetIids(&action->IAsyncAction_iface, iid_count, iids);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_GetRuntimeClassName(IAsyncInfo *iface, HSTRING *class_name)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_GetRuntimeClassName(&action->IAsyncAction_iface, class_name);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_GetTrustLevel(IAsyncInfo *iface, TrustLevel *trust_level)
+-{
+-    struct async_action *action = impl_from_IAsyncInfo(iface);
+-    return IAsyncAction_GetTrustLevel(&action->IAsyncAction_iface, trust_level);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_get_Id(IAsyncInfo *iface, UINT32 *id)
+-{
+-    FIXME("iface %p, id %p stub!\n", iface, id);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_get_Status(IAsyncInfo *iface, AsyncStatus *status)
+-{
+-    FIXME("iface %p, status %p stub!\n", iface, status);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_get_ErrorCode(IAsyncInfo *iface, HRESULT *error_code)
+-{
+-    FIXME("iface %p, error_code %p stub!\n", iface, error_code);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_Cancel(IAsyncInfo *iface)
+-{
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE async_info_Close(IAsyncInfo *iface)
+-{
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static const IAsyncInfoVtbl async_info_vtbl =
+-{
+-    async_info_QueryInterface,
+-    async_info_AddRef,
+-    async_info_Release,
+-    async_info_GetIids,
+-    async_info_GetRuntimeClassName,
+-    async_info_GetTrustLevel,
+-    async_info_get_Id,
+-    async_info_get_Status,
+-    async_info_get_ErrorCode,
+-    async_info_Cancel,
+-    async_info_Close,
+-};
+-
+-static HRESULT async_action_create(IAsyncAction **ret)
+-{
+-    struct async_action *object;
+-
+-    *ret = NULL;
+-
+-    if (!(object = calloc(1, sizeof(*object))))
+-        return E_OUTOFMEMORY;
+-
+-    object->IAsyncAction_iface.lpVtbl = &async_action_vtbl;
+-    object->IAsyncInfo_iface.lpVtbl = &async_info_vtbl;
+-    object->refcount = 1;
+-
+-    *ret = &object->IAsyncAction_iface;
+-
+-    return S_OK;
+-}
+-
+ struct work_item
+ {
+     IWorkItemHandler *handler;
+@@ -306,7 +61,7 @@
+     if (!(object = calloc(1, sizeof(*object))))
+         return E_OUTOFMEMORY;
+ 
+-    if (FAILED(hr = async_action_create(&object->action)))
++    if (FAILED(hr = work_action_create(&object->action)))
+     {
+         free(object);
+         return hr;
+@@ -321,7 +76,11 @@
+ 
+ static void work_item_invoke_release(struct work_item *item)
+ {
+-    IWorkItemHandler_Invoke(item->handler, item->action);
++    HRESULT hr = S_OK;
++
++    if (work_action_begin(item->action))
++        hr = IWorkItemHandler_Invoke(item->handler, item->action);
++    work_action_finish(item->action, hr);
+     release_work_item(item);
+ }
+ 
+@@ -332,69 +91,46 @@
+     return 0;
+ }
+ 
+-struct thread_pool
++static void CALLBACK pool_work_callback(TP_CALLBACK_INSTANCE *instance, void *context)
+ {
+-    INIT_ONCE init_once;
+-    TP_CALLBACK_ENVIRON environment;
+-};
+-
+-static struct thread_pool pools[3];
+-
+-static BOOL CALLBACK pool_init_once(INIT_ONCE *init_once, void *param, void **context)
+-{
+-    struct thread_pool *pool = param;
+-
+-    memset(&pool->environment, 0, sizeof(pool->environment));
+-    pool->environment.Version = 1;
+-
+-    if (!(pool->environment.Pool = CreateThreadpool(NULL))) return FALSE;
+-
+-    SetThreadpoolThreadMaximum(pool->environment.Pool, 10);
+-
+-    return TRUE;
+-}
+-
+-static void CALLBACK pool_work_callback(TP_CALLBACK_INSTANCE *instance, void *context, TP_WORK *work)
+-{
+-    struct work_item *item = context;
+-    work_item_invoke_release(item);
++    work_item_invoke_release(context);
+ }
+ 
+ static HRESULT submit_threadpool_work(struct work_item *item, WorkItemPriority priority, IAsyncAction **action)
+ {
+-    struct thread_pool *pool;
+-    TP_WORK *work;
++    TP_CALLBACK_ENVIRON_V3 environment;
+ 
+-    assert(priority == WorkItemPriority_Low
+-            || priority == WorkItemPriority_Normal
+-            || priority == WorkItemPriority_High);
++    memset(&environment, 0, sizeof(environment));
++    environment.Version = 3;
++    environment.Size = sizeof(environment);
++    environment.CallbackPriority = priority == WorkItemPriority_High ? TP_CALLBACK_PRIORITY_HIGH
++            : priority == WorkItemPriority_Low ? TP_CALLBACK_PRIORITY_LOW : TP_CALLBACK_PRIORITY_NORMAL;
+ 
+-    pool = &pools[priority + 1];
+-
+-    if (!InitOnceExecuteOnce(&pool->init_once, pool_init_once, pool, NULL))
+-        return E_FAIL;
+-
+-    if (!(work = CreateThreadpoolWork(pool_work_callback, item, &pool->environment)))
+-        return E_FAIL;
+-
+     IAsyncAction_AddRef((*action = item->action));
+-    SubmitThreadpoolWork(work);
+-
+-    return S_OK;
++    if (TrySubmitThreadpoolCallback(pool_work_callback, item, (TP_CALLBACK_ENVIRON *)&environment))
++        return S_OK;
++    IAsyncAction_Release(*action);
++    *action = NULL;
++    return HRESULT_FROM_WIN32(GetLastError());
+ }
+ 
+ static HRESULT submit_standalone_thread_work(struct work_item *item, WorkItemPriority priority, IAsyncAction **action)
+ {
+     HANDLE thread;
+ 
++    /* 新线程一跑就可能把 item 放掉，先把要交出去的那一份拿好。 */
++    IAsyncAction_AddRef((*action = item->action));
+     if (!(thread = CreateThread(NULL, 0, sliced_thread_proc, item, priority == WorkItemPriority_Normal ?
+             0 : CREATE_SUSPENDED, NULL)))
+     {
+-        WARN("Failed to create a thread, error %ld.\n", GetLastError());
+-        return HRESULT_FROM_WIN32(GetLastError());
++        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
++
++        WARN("Failed to create a thread, hr %#lx.\n", hr);
++        IAsyncAction_Release(*action);
++        *action = NULL;
++        return hr;
+     }
+ 
+-    IAsyncAction_AddRef((*action = item->action));
+     if (priority != WorkItemPriority_Normal)
+     {
+         SetThreadPriority(thread, priority == WorkItemPriority_High ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_LOWEST);
+@@ -411,8 +147,6 @@
+     struct work_item *item;
+     HRESULT hr;
+ 
+-    *action = NULL;
+-
+     if (!handler)
+         return E_INVALIDARG;
+ 
+@@ -422,7 +156,7 @@
+     if (FAILED(hr = alloc_work_item(handler, &item)))
+         return hr;
+ 
+-    if (options == WorkItemOptions_TimeSliced)
++    if (options & WorkItemOptions_TimeSliced)
+         hr = submit_standalone_thread_work(item, priority, action);
+     else
+         hr = submit_threadpool_work(item, priority, action);
+@@ -485,22 +219,33 @@
+ static HRESULT STDMETHODCALLTYPE threadpool_factory_GetIids(
+         IActivationFactory *iface, ULONG *iid_count, IID **iids)
+ {
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
++    TRACE("iface %p, count %p, iids %p.\n", iface, iid_count, iids);
++
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc(2 * sizeof(**iids))))
++        return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IActivationFactory;
++    (*iids)[1] = IID_IThreadPoolStatics;
++    *iid_count = 2;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_factory_GetRuntimeClassName(
+         IActivationFactory *iface, HSTRING *class_name)
+ {
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++
++    *class_name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_factory_GetTrustLevel(
+         IActivationFactory *iface, TrustLevel *trust_level)
+ {
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_factory_ActivateInstance(
+@@ -542,25 +287,24 @@
+     return IActivationFactory_Release(&factory->IActivationFactory_iface);
+ }
+ 
++static struct threadpool_factory threadpool_factory;
++
+ static HRESULT STDMETHODCALLTYPE threadpool_statics_GetIids(
+         IThreadPoolStatics *iface, ULONG *iid_count, IID **iids)
+ {
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
++    return IActivationFactory_GetIids(&threadpool_factory.IActivationFactory_iface, iid_count, iids);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_statics_GetRuntimeClassName(
+         IThreadPoolStatics *iface, HSTRING *class_name)
+ {
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
++    return IActivationFactory_GetRuntimeClassName(&threadpool_factory.IActivationFactory_iface, class_name);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_statics_GetTrustLevel(
+         IThreadPoolStatics *iface, TrustLevel *trust_level)
+ {
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
++    return IActivationFactory_GetTrustLevel(&threadpool_factory.IActivationFactory_iface, trust_level);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE threadpool_statics_RunAsync(
+@@ -616,8 +360,18 @@
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+ 
++/* What runs here runs in the multithreaded apartment, whatever the program itself has entered. */
++static BOOL CALLBACK enter_apartment(INIT_ONCE *once, void *param, void **context)
++{
++    CO_MTA_USAGE_COOKIE cookie;
++
++    CoIncrementMTAUsage(&cookie);
++    return TRUE;
++}
++
+ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **factory)
+ {
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+     const WCHAR *name = WindowsGetStringRawBuffer(classid, NULL);
+ 
+     TRACE("classid %s, factory %p.\n", debugstr_hstring(classid), factory);
+@@ -629,7 +383,10 @@
+         *factory = &threadpool_factory.IActivationFactory_iface;
+         IUnknown_AddRef(*factory);
+     }
++    else if (!wcscmp(name, RuntimeClass_Windows_System_Threading_ThreadPoolTimer))
++        *factory = timer_factory;
+ 
++    if (*factory) InitOnceExecuteOnce(&once, enter_apartment, NULL, NULL);
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+--- /dev/null
++++ b/dlls/threadpoolwinrt/private.h
+@@ -0,0 +1,50 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_THREADPOOLWINRT_PRIVATE_H
++#define __WINE_THREADPOOLWINRT_PRIVATE_H
++
++#include <stdarg.h>
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "winstring.h"
++#include "wine/debug.h"
++#include "objbase.h"
++
++#include "activation.h"
++
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Foundation_Collections
++#include "windows.foundation.h"
++#define WIDL_using_Windows_System_Threading
++#include "windows.system.threading.h"
++
++/* Windows.Foundation.Size hides members of that name. */
++#undef Size
++
++#include "weakref.h"
++
++extern HRESULT work_action_create(IAsyncAction **ret);
++extern BOOL work_action_begin(IAsyncAction *iface);
++extern void work_action_finish(IAsyncAction *iface, HRESULT hr);
++
++extern IActivationFactory *timer_factory;
++
++#endif
+--- /dev/null
++++ b/dlls/threadpoolwinrt/timer.c
+@@ -0,0 +1,410 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Windows.System.Threading.ThreadPoolTimer. The documentation says what it is for; the order of things
++ * and the odd values were asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/wintp.c. */
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(threadpool);
++
++struct pool_timer
++{
++    IThreadPoolTimer IThreadPoolTimer_iface;
++    struct weak_reference_source weak;   /* counts the strong references too; the clock holds one until the timer is over */
++
++    ITimerElapsedHandler *elapsed;
++    ITimerDestroyedHandler *destroyed;
++    TP_TIMER *timer;
++    BOOL once;           /* ends by itself after the first round */
++    LONG over;           /* cancelled, or a single shot that has been fired */
++    LONG64 period, delay;
++};
++
++static inline struct pool_timer *impl_from_IThreadPoolTimer(IThreadPoolTimer *iface)
++{
++    return CONTAINING_RECORD(iface, struct pool_timer, IThreadPoolTimer_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_QueryInterface(IThreadPoolTimer *iface, REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualIID(iid, &IID_IThreadPoolTimer)
++            || IsEqualIID(iid, &IID_IInspectable)
++            || IsEqualIID(iid, &IID_IAgileObject)
++            || IsEqualIID(iid, &IID_IUnknown))
++    {
++        IThreadPoolTimer_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++    if (IsEqualIID(iid, &IID_IWeakReferenceSource))
++    {
++        IThreadPoolTimer_AddRef(iface);
++        *out = &impl_from_IThreadPoolTimer(iface)->weak.IWeakReferenceSource_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    WARN("Unsupported interface %s.\n", debugstr_guid(iid));
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE pool_timer_AddRef(IThreadPoolTimer *iface)
++{
++    struct pool_timer *timer = impl_from_IThreadPoolTimer(iface);
++    ULONG refcount = weak_reference_strong_add_ref(&timer->weak);
++
++    TRACE("iface %p, refcount %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE pool_timer_Release(IThreadPoolTimer *iface)
++{
++    struct pool_timer *timer = impl_from_IThreadPoolTimer(iface);
++    ULONG refcount = weak_reference_strong_release(&timer->weak);
++
++    TRACE("iface %p, refcount %lu.\n", iface, refcount);
++
++    if (!refcount)
++        free(timer);
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_GetIids(IThreadPoolTimer *iface, ULONG *count, IID **iids)
++{
++    TRACE("iface %p, count %p, iids %p.\n", iface, count, iids);
++
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc(2 * sizeof(**iids))))
++        return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IThreadPoolTimer;
++    (*iids)[1] = IID_IWeakReferenceSource;
++    *count = 2;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_GetRuntimeClassName(IThreadPoolTimer *iface, HSTRING *class_name)
++{
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++    return WindowsCreateString(RuntimeClass_Windows_System_Threading_ThreadPoolTimer,
++            ARRAY_SIZE(RuntimeClass_Windows_System_Threading_ThreadPoolTimer) - 1, class_name);
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_GetTrustLevel(IThreadPoolTimer *iface, TrustLevel *trust_level)
++{
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_get_Period(IThreadPoolTimer *iface, TimeSpan *value)
++{
++    struct pool_timer *timer = impl_from_IThreadPoolTimer(iface);
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    value->Duration = InterlockedCompareExchange64(&timer->period, 0, 0);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_get_Delay(IThreadPoolTimer *iface, TimeSpan *value)
++{
++    struct pool_timer *timer = impl_from_IThreadPoolTimer(iface);
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    value->Duration = InterlockedCompareExchange64(&timer->delay, 0, 0);
++    return S_OK;
++}
++
++/* On a thread of its own, so that it can wait for the callbacks that are still running. */
++static void CALLBACK pool_timer_end(TP_CALLBACK_INSTANCE *instance, void *context)
++{
++    struct pool_timer *timer = context;
++
++    SetThreadpoolTimer(timer->timer, NULL, 0, 0);
++    WaitForThreadpoolTimerCallbacks(timer->timer, TRUE);
++    CloseThreadpoolTimer(timer->timer);
++
++    if (timer->destroyed)
++    {
++        ITimerDestroyedHandler_Invoke(timer->destroyed, &timer->IThreadPoolTimer_iface);
++        ITimerDestroyedHandler_Release(timer->destroyed);
++    }
++    ITimerElapsedHandler_Release(timer->elapsed);
++    IThreadPoolTimer_Release(&timer->IThreadPoolTimer_iface);
++}
++
++static void clear64(LONG64 *value)
++{
++    LONG64 old = 0, seen;
++
++    while ((seen = InterlockedCompareExchange64(value, 0, old)) != old)
++        old = seen;
++}
++
++static void pool_timer_over(struct pool_timer *timer)
++{
++    if (InterlockedExchange(&timer->over, TRUE))
++        return;
++    clear64(&timer->period);
++    clear64(&timer->delay);
++    if (!TrySubmitThreadpoolCallback(pool_timer_end, timer, NULL))
++        ERR("No room to end timer %p, it stays in memory.\n", timer);
++}
++
++static HRESULT STDMETHODCALLTYPE pool_timer_Cancel(IThreadPoolTimer *iface)
++{
++    struct pool_timer *timer = impl_from_IThreadPoolTimer(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    pool_timer_over(timer);
++    return S_OK;
++}
++
++static const IThreadPoolTimerVtbl pool_timer_vtbl =
++{
++    pool_timer_QueryInterface,
++    pool_timer_AddRef,
++    pool_timer_Release,
++    pool_timer_GetIids,
++    pool_timer_GetRuntimeClassName,
++    pool_timer_GetTrustLevel,
++    pool_timer_get_Period,
++    pool_timer_get_Delay,
++    pool_timer_Cancel,
++};
++
++/* A slow handler does not hold back the next round: they run side by side. */
++static void CALLBACK pool_timer_fired(TP_CALLBACK_INSTANCE *instance, void *context, TP_TIMER *tp)
++{
++    struct pool_timer *timer = context;
++
++    if (InterlockedCompareExchange(&timer->over, FALSE, FALSE))
++        return;
++    ITimerElapsedHandler_Invoke(timer->elapsed, &timer->IThreadPoolTimer_iface);
++    /* A period too short to repeat still waits to be cancelled; only one of zero ends by itself. */
++    if (timer->once)
++        pool_timer_over(timer);
++}
++
++static HRESULT pool_timer_create(ITimerElapsedHandler *elapsed, INT64 span, BOOL periodic,
++        ITimerDestroyedHandler *destroyed, IThreadPoolTimer **out)
++{
++    INT64 period = periodic ? span / 10000 : 0;
++    struct pool_timer *timer;
++    ULARGE_INTEGER due;
++    FILETIME ft;
++    HRESULT hr;
++
++    if (!elapsed)
++        return E_INVALIDARG;
++    if (!(timer = calloc(1, sizeof(*timer))))
++        return E_OUTOFMEMORY;
++
++    timer->IThreadPoolTimer_iface.lpVtbl = &pool_timer_vtbl;
++    if (FAILED(hr = weak_reference_source_init(&timer->weak, (IUnknown *)&timer->IThreadPoolTimer_iface)))
++    {
++        free(timer);
++        return hr;
++    }
++    timer->once = !periodic || !span;
++    timer->period = periodic ? span : 0;
++    timer->delay = span;
++    if (!(timer->timer = CreateThreadpoolTimer(pool_timer_fired, timer, NULL)))
++    {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++        IThreadPoolTimer_Release(&timer->IThreadPoolTimer_iface);
++        return hr;
++    }
++    IThreadPoolTimer_AddRef(&timer->IThreadPoolTimer_iface);
++    ITimerElapsedHandler_AddRef((timer->elapsed = elapsed));
++    if ((timer->destroyed = destroyed))
++        ITimerDestroyedHandler_AddRef(destroyed);
++
++    /* A negative span is over already. */
++    due.QuadPart = span > 0 ? -span : 0;
++    ft.dwLowDateTime = due.LowPart;
++    ft.dwHighDateTime = due.HighPart;
++    *out = &timer->IThreadPoolTimer_iface;
++    /* Documented: a period under one millisecond fires a single time. */
++    SetThreadpoolTimer(timer->timer, &ft, period > 0 ? min(period, MAXDWORD) : 0, 0);
++    return S_OK;
++}
++
++struct timer_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IThreadPoolTimerStatics IThreadPoolTimerStatics_iface;
++};
++
++static HRESULT STDMETHODCALLTYPE timer_factory_QueryInterface(IActivationFactory *iface, REFIID iid, void **out)
++{
++    struct timer_statics *factory = CONTAINING_RECORD(iface, struct timer_statics, IActivationFactory_iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualIID(iid, &IID_IActivationFactory)
++            || IsEqualIID(iid, &IID_IInspectable)
++            || IsEqualIID(iid, &IID_IAgileObject)
++            || IsEqualIID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    if (IsEqualIID(iid, &IID_IThreadPoolTimerStatics))
++    {
++        *out = &factory->IThreadPoolTimerStatics_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    WARN("Unsupported interface %s.\n", debugstr_guid(iid));
++    return E_NOINTERFACE;
++}
++
++/* It lives as long as the dll. */
++static ULONG STDMETHODCALLTYPE timer_factory_AddRef(IActivationFactory *iface) { return 2; }
++static ULONG STDMETHODCALLTYPE timer_factory_Release(IActivationFactory *iface) { return 1; }
++
++static HRESULT STDMETHODCALLTYPE timer_factory_GetIids(IActivationFactory *iface, ULONG *count, IID **iids)
++{
++    TRACE("iface %p, count %p, iids %p.\n", iface, count, iids);
++
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc(2 * sizeof(**iids))))
++        return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IActivationFactory;
++    (*iids)[1] = IID_IThreadPoolTimerStatics;
++    *count = 2;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE timer_factory_GetRuntimeClassName(IActivationFactory *iface, HSTRING *class_name)
++{
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++
++    *class_name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT STDMETHODCALLTYPE timer_factory_GetTrustLevel(IActivationFactory *iface, TrustLevel *trust_level)
++{
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE timer_factory_ActivateInstance(IActivationFactory *iface, IInspectable **instance)
++{
++    TRACE("iface %p, instance %p.\n", iface, instance);
++
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl timer_factory_vtbl =
++{
++    timer_factory_QueryInterface,
++    timer_factory_AddRef,
++    timer_factory_Release,
++    timer_factory_GetIids,
++    timer_factory_GetRuntimeClassName,
++    timer_factory_GetTrustLevel,
++    timer_factory_ActivateInstance,
++};
++
++static HRESULT STDMETHODCALLTYPE timer_statics_QueryInterface(IThreadPoolTimerStatics *iface, REFIID iid, void **out)
++{
++    return IActivationFactory_QueryInterface(timer_factory, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE timer_statics_AddRef(IThreadPoolTimerStatics *iface) { return 2; }
++static ULONG STDMETHODCALLTYPE timer_statics_Release(IThreadPoolTimerStatics *iface) { return 1; }
++
++static HRESULT STDMETHODCALLTYPE timer_statics_GetIids(IThreadPoolTimerStatics *iface, ULONG *count, IID **iids)
++{
++    return IActivationFactory_GetIids(timer_factory, count, iids);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_GetRuntimeClassName(IThreadPoolTimerStatics *iface, HSTRING *class_name)
++{
++    return IActivationFactory_GetRuntimeClassName(timer_factory, class_name);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_GetTrustLevel(IThreadPoolTimerStatics *iface, TrustLevel *trust_level)
++{
++    return IActivationFactory_GetTrustLevel(timer_factory, trust_level);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_CreatePeriodicTimer(IThreadPoolTimerStatics *iface,
++        ITimerElapsedHandler *handler, TimeSpan period, IThreadPoolTimer **timer)
++{
++    TRACE("iface %p, handler %p, period %I64d, timer %p.\n", iface, handler, period.Duration, timer);
++    return pool_timer_create(handler, period.Duration, TRUE, NULL, timer);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_CreateTimer(IThreadPoolTimerStatics *iface,
++        ITimerElapsedHandler *handler, TimeSpan delay, IThreadPoolTimer **timer)
++{
++    TRACE("iface %p, handler %p, delay %I64d, timer %p.\n", iface, handler, delay.Duration, timer);
++    return pool_timer_create(handler, delay.Duration, FALSE, NULL, timer);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_CreatePeriodicTimerWithCompletion(IThreadPoolTimerStatics *iface,
++        ITimerElapsedHandler *handler, TimeSpan period, ITimerDestroyedHandler *destroyed, IThreadPoolTimer **timer)
++{
++    TRACE("iface %p, handler %p, period %I64d, destroyed %p, timer %p.\n",
++            iface, handler, period.Duration, destroyed, timer);
++    return pool_timer_create(handler, period.Duration, TRUE, destroyed, timer);
++}
++
++static HRESULT STDMETHODCALLTYPE timer_statics_CreateTimerWithCompletion(IThreadPoolTimerStatics *iface,
++        ITimerElapsedHandler *handler, TimeSpan delay, ITimerDestroyedHandler *destroyed, IThreadPoolTimer **timer)
++{
++    TRACE("iface %p, handler %p, delay %I64d, destroyed %p, timer %p.\n",
++            iface, handler, delay.Duration, destroyed, timer);
++    return pool_timer_create(handler, delay.Duration, FALSE, destroyed, timer);
++}
++
++static const IThreadPoolTimerStaticsVtbl timer_statics_vtbl =
++{
++    timer_statics_QueryInterface,
++    timer_statics_AddRef,
++    timer_statics_Release,
++    timer_statics_GetIids,
++    timer_statics_GetRuntimeClassName,
++    timer_statics_GetTrustLevel,
++    timer_statics_CreatePeriodicTimer,
++    timer_statics_CreateTimer,
++    timer_statics_CreatePeriodicTimerWithCompletion,
++    timer_statics_CreateTimerWithCompletion,
++};
++
++static struct timer_statics timer_statics =
++{
++    .IActivationFactory_iface.lpVtbl = &timer_factory_vtbl,
++    .IThreadPoolTimerStatics_iface.lpVtbl = &timer_statics_vtbl,
++};
++
++IActivationFactory *timer_factory = &timer_statics.IActivationFactory_iface;
+--- a/include/windows.system.threading.idl
++++ b/include/windows.system.threading.idl
+@@ -30,7 +30,10 @@
+     typedef enum WorkItemPriority WorkItemPriority;
+     typedef enum WorkItemOptions WorkItemOptions;
+ 
++    interface IThreadPoolTimer;
++
+     runtimeclass ThreadPool;
++    runtimeclass ThreadPoolTimer;
+ 
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0)
+@@ -93,4 +96,73 @@
+     runtimeclass ThreadPool
+     {
+     }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(34ed19fa-8384-4eb9-8209-fb5094eeec35)
++    ]
++    delegate HRESULT TimerDestroyedHandler([in] Windows.System.Threading.ThreadPoolTimer *timer);
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(faaea667-fbeb-49cb-adb2-71184c556e43)
++    ]
++    delegate HRESULT TimerElapsedHandler([in] Windows.System.Threading.ThreadPoolTimer *timer);
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Threading.ThreadPoolTimer),
++        uuid(594ebe78-55ea-4a88-a50d-3402ae1f9cf2)
++    ]
++    interface IThreadPoolTimer : IInspectable
++    {
++        [propget] HRESULT Period([out, retval] Windows.Foundation.TimeSpan *value);
++        [propget] HRESULT Delay([out, retval] Windows.Foundation.TimeSpan *value);
++        HRESULT Cancel();
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Threading.ThreadPoolTimer),
++        uuid(1a8a9d02-e482-461b-b8c7-8efad1cce590)
++    ]
++    interface IThreadPoolTimerStatics : IInspectable
++    {
++        [overload("CreatePeriodicTimer")] HRESULT CreatePeriodicTimer(
++                [in] Windows.System.Threading.TimerElapsedHandler *handler,
++                [in] Windows.Foundation.TimeSpan period,
++                [out, retval] Windows.System.Threading.ThreadPoolTimer **timer
++        );
++
++        [overload("CreateTimer")] HRESULT CreateTimer(
++                [in] Windows.System.Threading.TimerElapsedHandler *handler,
++                [in] Windows.Foundation.TimeSpan delay,
++                [out, retval] Windows.System.Threading.ThreadPoolTimer **timer
++        );
++
++        [overload("CreatePeriodicTimer")] HRESULT CreatePeriodicTimerWithCompletion(
++                [in] Windows.System.Threading.TimerElapsedHandler *handler,
++                [in] Windows.Foundation.TimeSpan period,
++                [in] Windows.System.Threading.TimerDestroyedHandler *destroyed,
++                [out, retval] Windows.System.Threading.ThreadPoolTimer **timer
++        );
++
++        [overload("CreateTimer")] HRESULT CreateTimerWithCompletion(
++                [in] Windows.System.Threading.TimerElapsedHandler *handler,
++                [in] Windows.Foundation.TimeSpan delay,
++                [in] Windows.System.Threading.TimerDestroyedHandler *destroyed,
++                [out, retval] Windows.System.Threading.ThreadPoolTimer **timer
++        );
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.System.Threading.IThreadPoolTimerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ThreadPoolTimer
++    {
++        [default] interface Windows.System.Threading.IThreadPoolTimer;
++    }
+ }

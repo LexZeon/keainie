@@ -119,6 +119,14 @@ impl UserObject {
             Kind::Desktop => [&self.station[..], &[BACKSLASH], &self.name[..]].concat(),
         }
     }
+    /// 对象的名字：窗口站从根写起，桌面只有自己那一段（tools/nt-answers/twenty/objnames.c）
+    pub fn path_from_root(&self) -> Vec<u16> {
+        let above = match self.kind {
+            Kind::WindowStation => format!("\\Sessions\\{}\\Windows\\WindowStations\\", crate::names::SESSION),
+            Kind::Desktop => "\\".to_string(),
+        };
+        above.encode_utf16().chain(self.name.iter().copied()).collect()
+    }
     /// 是不是能显示的窗口站、在不在能显示的窗口站里
     pub fn is_visible(&self) -> bool {
         let station = if self.kind == Kind::WindowStation { &self.name } else { &self.station };

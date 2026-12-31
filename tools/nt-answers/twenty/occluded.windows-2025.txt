@@ -1,0 +1,35 @@
+factory 00000000 00000000
+event 00000000 numbered
+again 887a0001 untouched
+two numbers 1, next to each other 0
+another factory 00000000 numbered
+its number is new 0
+window 00000000 numbered
+no event 887a0001 untouched
+junk 887a0001 untouched
+a mutex 887a0001 untouched
+only to wait 887a0001 untouched
+no window 887a0001 untouched
+a window that is none 887a0001 untouched
+no message 887a0001 untouched
+the desktop 887a0001 untouched
+no room 887a0001
+no room 887a0001
+stereo event 00000000 numbered
+stereo window 00000000 numbered
+stereo, no event 887a0001 untouched
+stereo, no room 887a0001
+stereo is on 0
+posted 5 (0, 0)
+posted 6 (0, 0)
+an occlusion event of its own rings 0, a moment later 258
+a stereo event of its own rings 0
+one event for both 00000000
+the same window again 887a0001
+with another message 00000000
+posted 7 (0, 0)
+a window came and went: occlusion 258, stereo 258
+a window came and went: occlusion 258, stereo 258
+taken back, once more 00000000 numbered
+the handle can go
+gone 0

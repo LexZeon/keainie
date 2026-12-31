@@ -9,13 +9,15 @@
 #include <string.h>
 #include <stdlib.h>
 
-struct brk { char dll[64], name[96]; int left, stack, back, deep; };
+struct brk { char dll[64], name[96]; int left, stack, back, deep; int begin; /* 第几回走到这里就从这里起一步步走 */ char after[64]; /* 要等这个断点命中过，答完才起步 */ int seen; };
 static struct brk want[256]; static int wants;
 struct set { DWORD64 at; unsigned char was; int which; char dll[64]; };   /* which：-1 等它回来，-2 是 -i 那一种 */
 static struct set sets[4096]; static char *arm, *whose; static DWORD64 lo, hi; static int count;
 static struct { DWORD64 at, size; char name[128]; } mods[512]; static int modn;
 static struct { DWORD id; HANDLE h; int redo, from; DWORD64 ret, sp, high, arg[12]; char call[160]; } threads[1024]; static int threadn;
 static HANDLE proc;
+/* -s 步数：某个带 = 的断点答完以后，那条线程一步步走，走出那个模块就记一笔（COM 接口不走导入表，只能这样看），走够步数停。只看走到哪个模块，不看指令 */
+static struct { int steps, left; DWORD id; DWORD64 lo, hi; } walk;
 
 static const char *where(DWORD64 a)
 {
@@ -97,6 +99,20 @@ static void bytes(DWORD64 a, int n)
     unsigned char b[96]; SIZE_T got = 0; int i; if (a < 0x10000 || !ReadProcessMemory(proc, (void *)a, b, n, &got)) return;
     for (i = 0; i < n; i += 4) printf(" %x", *(DWORD *)(b + i));
 }
+/* -k 建函数,放号的参数,放地址的参数,用函数,号,长度[,从谁头一回起]：建函数给出一块缓冲，用函数拿号和长度来用它，把那一段原样打出来 */
+static struct { char make[80], use[80], since[80]; int id, at, key, size, on; struct { DWORD id; DWORD64 at; } kept[64]; int n; } kept;
+static void keep_buffer(const char *call, const DWORD64 *arg)
+{
+    DWORD id; DWORD64 at; int i; if (!*kept.make || !strstr(call, kept.make)) return;
+    get(arg[kept.id], &id, 4); get(arg[kept.at], &at, 8); for (i = 0; i < kept.n; i++) if (kept.kept[i].id == id) break;
+    if (i == 64) return; if (i == kept.n) kept.n++; kept.kept[i].id = id; kept.kept[i].at = at;
+}
+static void show_buffer(const char *call, const DWORD64 *arg)
+{
+    static DWORD b[2048]; int i, n; if (!*kept.make) return; if (*kept.since && strstr(call, kept.since)) kept.on = 1;
+    if ((*kept.since && !kept.on) || !strstr(call, kept.use)) return; n = (int)min((DWORD)arg[kept.size], sizeof b);
+    for (i = 0; i < kept.n; i++) if (kept.kept[i].id == (DWORD)arg[kept.key]) { get(kept.kept[i].at, b, n); printf("      段 %x %x:", kept.kept[i].id, n); for (i = 0; i < n / 4; i++) printf(" %x", b[i]); printf("\n"); return; }
+}
 static void text(DWORD64 a)   /* 参数像字就打印 */
 {
     WCHAR w[80]; int i, n = 0; if (a < 0x10000) return; get(a, w, sizeof w - 2); w[79] = 0;
@@ -121,14 +137,27 @@ static void everyone(void)
     printf("打完了\n");
 }
 
+/* 从接口叫过去的：对着头一个参数的虚表找是第几格；第 0 格（要接口）把要的接口号也打出来 */
+static void which_slot(CONTEXT *c)
+{
+    DWORD64 table = 0, at[128]; GUID g; int k;
+    get(c->Rcx, &table, 8); if (c->Rcx < 0x10000 || table < 0x10000) return;
+    for (k = 0; k < 128; k += 32) get(table + k * 8, at + k, 32 * 8);
+    for (k = 0; k < 128 && at[k] != c->Rip; k++) ;
+    if (k == 128) return;
+    printf(" 第 %d 格 表 %s", k, where(table));
+    if (!k) get(c->Rdx, &g, sizeof g), printf(" 要 %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
+}
+static int dull(const char *name) { static const char *no[] = { "ucrtbase", "ntdll", "kernelbase", "KERNELBASE", "kernel32", "KERNEL32", "vcruntime", "VCRUNTIME", "msvcp", "MSVCP" }; int i; for (i = 0; i < 10; i++) if (!strncmp(name, no[i], strlen(no[i]))) return 1; return 0; }
+static int ready(const struct brk *b) { int i, any = !*b->after; for (i = 0; i < wants; i++) if (!strcmp(want[i].name, b->after)) any |= want[i].seen > 0; return any; }
 int main(int argc, char **argv)
 {
     int i = 1, begun = 0; char cmd[4096] = ""; STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; DEBUG_EVENT ev; DWORD how;
     setvbuf(stdout, NULL, _IONBF, 0);
-    for (; i + 1 < argc && argv[i][0] == '-' && strchr("bwit", argv[i][1]); i += 2) {
-        char *s = argv[i + 1], *x; if (argv[i][1] == 'i') { whose = s; continue; } if (argv[i][1] == 't') { quiet = atoi(s); continue; } struct brk *b = &want[wants++]; b->left = 1 << 30;
+    for (; i + 1 < argc && argv[i][0] == '-' && strchr("bwitks", argv[i][1]); i += 2) {
+        char *s = argv[i + 1], *x; if (argv[i][1] == 'k') { sscanf(s, "%79[^,],%d,%d,%79[^,],%d,%d,%79s", kept.make, &kept.id, &kept.at, kept.use, &kept.key, &kept.size, kept.since); continue; } if (argv[i][1] == 's') { walk.steps = atoi(s); continue; } if (argv[i][1] == 'i') { whose = s; continue; } if (argv[i][1] == 't') { quiet = atoi(s); continue; } struct brk *b = &want[wants++]; b->left = 1 << 30;
         if ((x = strchr(s, '!'))) { snprintf(b->dll, 64, "%.*s", (int)(x - s), s); s = x + 1; }
-        snprintf(b->name, 96, "%s", s); if ((x = strchr(b->name, '>'))) { b->deep = atoi(x + 1); b->stack = 1; *x = 0; } if ((x = strchr(b->name, '='))) { b->back = 1; *x = 0; } if ((x = strchr(b->name, '+'))) { b->stack = 1; *x = 0; } if ((x = strchr(b->name, ':'))) { b->left = atoi(x + 1); *x = 0; }
+        snprintf(b->name, 96, "%s", s); if ((x = strchr(b->name, '~'))) { *x++ = 0; if (*x >= '0' && *x <= '9') { b->begin = atoi(x); b->left = 0; } else snprintf(b->after, 64, "%s", x); } if ((x = strchr(b->name, '>'))) { b->deep = atoi(x + 1); b->stack = 1; *x = 0; } if ((x = strchr(b->name, '='))) { b->back = 1; *x = 0; } if ((x = strchr(b->name, '+'))) { b->stack = 1; *x = 0; } if ((x = strchr(b->name, ':'))) { b->left = atoi(x + 1); *x = 0; }
         if (argv[i][1] == 'w') arm = b->name;
     }
     for (; i < argc; i++) { if (cmd[0]) strcat(cmd, " "); strcat(cmd, "\""); strcat(cmd, argv[i]); strcat(cmd, "\""); }
@@ -154,7 +183,10 @@ int main(int argc, char **argv)
                     static struct brk any = { "", "", 1 << 30, 0, 0, 0 }; struct brk *b = sets[hit].which < 0 ? &any : &want[sets[hit].which]; DWORD64 ret; int j;
                     if (sets[hit].which == -1) {
                         c.Rip = sets[hit].at;
-                        for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId) { if (threads[j].ret == sets[hit].at && threads[j].sp == c.Rsp) { int z; printf("[%lx] %s 答 %llx\n", ev.dwThreadId, threads[j].call, c.Rax); if (threads[j].from >= 0) for (z = 0; z < 12; z++) if (threads[j].arg[z] > 0x10000) { printf("      出 %d:", z); bytes(threads[j].arg[z], 72); printf("\n"); } threads[j].ret = 0; } threads[j].redo = hit + 1; }
+                        for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId) { if (threads[j].ret == sets[hit].at && threads[j].sp == c.Rsp) { int z; if (threads[j].from != -3) printf("[%lx] %s 答 %llx\n", ev.dwThreadId, threads[j].call, c.Rax); keep_buffer(threads[j].call, threads[j].arg); if (threads[j].from >= 0) for (z = 0; z < 12; z++) if (threads[j].arg[z] > 0x10000) { printf("      出 %d:", z); bytes(threads[j].arg[z], 72); printf("\n"); }
+                            if (walk.id == ev.dwThreadId && threads[j].from == -2) for (z = 0; z < 6; z++) if (threads[j].arg[z] > 0x10000) { printf("      出 %d:", z); bytes(threads[j].arg[z], 24); printf("\n"); }
+                            if (walk.steps && !walk.id && threads[j].from >= 0 && ready(&want[threads[j].from])) { int m; for (m = 0; m < modn; m++) if (sets[hit].at >= mods[m].at && sets[hit].at < mods[m].at + mods[m].size && (!whose || strstr(mods[m].name, whose))) { walk.lo = mods[m].at; walk.hi = walk.lo + mods[m].size; walk.id = ev.dwThreadId; walk.left = walk.steps; printf("[%lx] 从这里起一步步走\n", ev.dwThreadId); } }
+                            threads[j].ret = 0; } threads[j].redo = hit + 1; }
                         put(sets[hit].at, sets[hit].was); c.EFlags |= 0x100; SetThreadContext(t, &c); break;
                     }
                     c.Rip = sets[hit].at; get(c.Rsp, &ret, 8);
@@ -175,10 +207,13 @@ int main(int argc, char **argv)
                         if (j == threadn || threads[j].high < c.Rsp + b->deep * 1024ull) goto step;
                         b->deep = 0; b->left = 1;
                     }
+                    b->seen++;
+                    if (b->begin && !--b->begin && walk.steps && !walk.id) for (j = 0; j < modn; j++) if (sets[hit].at >= mods[j].at && sets[hit].at < mods[j].at + mods[j].size) { walk.lo = mods[j].at; walk.hi = walk.lo + mods[j].size; walk.id = ev.dwThreadId; walk.left = walk.steps; printf("[%lx] 走到 %s，从这里起一步步走\n", ev.dwThreadId, b->name); }
                     if (b->left-- > 0) { printf("[%lx] %s(%llx, %llx, %llx, %llx)", ev.dwThreadId, b->name, c.Rcx, c.Rdx, c.R8, c.R9); text(c.Rcx); text(c.Rdx); text(c.R8); printf(" 从 %s\n", where(ret)); if (b->stack) stack(t, &c, 40);
                         if (b->back) for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId && !threads[j].ret) {
                             int z, dup = 0; threads[j].ret = ret; threads[j].sp = c.Rsp + 8; threads[j].from = sets[hit].which; snprintf(threads[j].call, 160, "%s", b->name); get(c.Rsp + 8, threads[j].arg, sizeof threads[j].arg);
                             threads[j].arg[0] = c.Rcx; threads[j].arg[1] = c.Rdx; threads[j].arg[2] = c.R8; threads[j].arg[3] = c.R9;
+                            show_buffer(b->name, threads[j].arg);
                             for (z = 0; z < 12; z++) if (threads[j].arg[z] > 0x10000) { printf("      进 %d %llx:", z, threads[j].arg[z]); bytes(threads[j].arg[z], 72); printf("\n"); } else printf("      进 %d %llx\n", z, threads[j].arg[z]);
                             for (z = 0; z < count; z++) dup |= sets[z].at == ret;
                             if (!dup && count < 4096) { sets[count].at = ret; get(ret, &sets[count].was, 1); sets[count].which = -1; put(ret, 0xcc); count++; }
@@ -191,7 +226,22 @@ int main(int argc, char **argv)
                 }
                 if (!begun) { begun = 1; break; }
             }
-            if (r->ExceptionCode == EXCEPTION_SINGLE_STEP) { int j, mine = 0; for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId && threads[j].redo) { struct set *s = &sets[threads[j].redo - 1]; threads[j].redo = 0; mine = 1; if (s->at) put(s->at, 0xcc); } if (mine) break; { HANDLE t = OpenThread(THREAD_ALL_ACCESS, FALSE, ev.dwThreadId); CONTEXT c; c.ContextFlags = CONTEXT_CONTROL; if (GetThreadContext(t, &c) && (c.EFlags & 0x100)) { c.EFlags &= ~0x100; SetThreadContext(t, &c); } CloseHandle(t); } break; }
+            if (r->ExceptionCode == EXCEPTION_SINGLE_STEP) { int j, mine = 0; for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId && threads[j].redo) { struct set *s = &sets[threads[j].redo - 1]; threads[j].redo = 0; mine = 1; if (s->at) put(s->at, 0xcc); }
+                if (walk.id == ev.dwThreadId && walk.left > 0) {
+                    CONTEXT c; DWORD64 ret; int z, dup = 0; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL; GetThreadContext(t, &c);
+                    for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId) break;
+                    if (c.Rip >= walk.lo && c.Rip < walk.hi) { walk.left--; c.EFlags |= 0x100; SetThreadContext(t, &c); break; }
+                    get(c.Rsp, &ret, 8);
+                    if (j == threadn || ret < walk.lo || ret >= walk.hi) { printf("[%lx] 走出去了，还剩 %d 步\n", ev.dwThreadId, walk.left); walk.left = 0; break; }
+                    threads[j].ret = ret; threads[j].sp = c.Rsp + 8; threads[j].from = -2; snprintf(threads[j].call, 160, "  步 %.140s", where(c.Rip)); get(c.Rsp + 8, threads[j].arg, sizeof threads[j].arg);
+                    threads[j].arg[0] = c.Rcx; threads[j].arg[1] = c.Rdx; threads[j].arg[2] = c.R8; threads[j].arg[3] = c.R9;
+                    if (dull(where(c.Rip))) threads[j].from = -3; else { printf("[%lx] %s(%llx, %llx, %llx, %llx, %llx, %llx)", ev.dwThreadId, threads[j].call, c.Rcx, c.Rdx, c.R8, c.R9, threads[j].arg[4], threads[j].arg[5]); text(c.Rcx); text(c.Rdx); which_slot(&c); printf(" 从 +%llx\n", ret - walk.lo);
+                    for (z = 1; z < 4; z++) if (threads[j].arg[z] > 0x10000) { printf("      进 %d:", z); bytes(threads[j].arg[z], 24); printf("\n"); } }
+                    for (z = 0; z < count; z++) dup |= sets[z].at == ret;
+                    if (!dup && count < 4096) { sets[count].at = ret; get(ret, &sets[count].was, 1); sets[count].which = -1; put(ret, 0xcc); count++; }
+                    c.EFlags &= ~0x100; SetThreadContext(t, &c); break;
+                }
+                if (mine) break; { HANDLE t = OpenThread(THREAD_ALL_ACCESS, FALSE, ev.dwThreadId); CONTEXT c; c.ContextFlags = CONTEXT_CONTROL; if (GetThreadContext(t, &c) && (c.EFlags & 0x100)) { c.EFlags &= ~0x100; SetThreadContext(t, &c); } CloseHandle(t); } break; }
             how = DBG_EXCEPTION_NOT_HANDLED;
             if (r->ExceptionCode == 0x406d1388) break;   /* 起线程名 */
             printf("[%lx] 异常 %08lx 第 %d 回 在 %s 参数", ev.dwThreadId, r->ExceptionCode, ev.u.Exception.dwFirstChance ? 1 : 2, where((DWORD64)r->ExceptionAddress));

@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] wow64：32 位程序问注册表键叫什么，长度照真 Windows
+
+键的名字 MaximumLength 不算结尾的零，别的对象算；地方不够结尾的零也放下就不给（twenty/objnames.c 的 32 位答案）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wow64/sync.c
++++ b/dlls/wow64/sync.c
+@@ -1578,19 +1578,22 @@
+ 
+         if (!(status = NtQueryObject( handle, class, info, size, &ret_size )))
+         {
+-            if (len >= sizeof(*info32) + info->Name.MaximumLength)
++            /* a registry key says MaximumLength without the terminator, and still needs room for it */
++            ULONG needed = sizeof(*info32) + (info->Name.Length ? info->Name.Length + sizeof(WCHAR) : 0);
++
++            if (len >= needed)
+             {
+                 if (info->Name.Length)
+                 {
+                     memcpy( info32 + 1, info->Name.Buffer, info->Name.Length + sizeof(WCHAR) );
+                     info32->Name.Length = info->Name.Length;
+-                    info32->Name.MaximumLength = info->Name.Length + sizeof(WCHAR);
++                    info32->Name.MaximumLength = info->Name.MaximumLength;
+                     info32->Name.Buffer = PtrToUlong( info32 + 1 );
+                 }
+                 else memset( &info32->Name, 0, sizeof(info32->Name) );
+             }
+             else status = STATUS_INFO_LENGTH_MISMATCH;
+-            if (retlen) *retlen = sizeof(*info32) + info->Name.MaximumLength;
++            if (retlen) *retlen = status ? needed : sizeof(*info32) + info->Name.MaximumLength;
+         }
+         else if (status == STATUS_INFO_LENGTH_MISMATCH || status == STATUS_BUFFER_OVERFLOW)
+         {

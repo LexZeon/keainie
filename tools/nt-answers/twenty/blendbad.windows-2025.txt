@@ -1,0 +1,10 @@
+flush with nothing begun 88990001
+0: gives 0, flush 00000000, end 00000000
+1: gives 1, flush 00000000, end 00000000
+2: gives 2, flush 00000000, end 00000000
+3: gives 3, flush 00000000, end 00000000
+4: gives 4, flush 00000000, end 00000000
+5: gives 0, flush 00000000, end 00000000
+77: gives 0, flush 00000000, end 00000000
+-1: gives 0, flush 00000000, end 00000000
+done

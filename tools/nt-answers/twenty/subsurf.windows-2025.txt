@@ -1,0 +1,38 @@
+one layer: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+  1: 80070057 untouched
+layers and levels: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+  1: 00000000 8x4 format 87 x1, holds the texture 1; from 00000000 1 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 8x4 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+  2: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 2 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+  3: 00000000 8x4 format 87 x1, holds the texture 1; from 00000000 3 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 8x4 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+  4: 80070057 untouched
+layer 0 holds ff3300ff
+layer 1 holds ff6600ff
+layer 2 holds ff9900ff
+layer 3 holds ffcc00ff
+only drawn on: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 3, its surface 00000000, drawn 00000000; left 0, let go 1
+only read: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 0, its surface 00000000; left 0, let go 1
+written by the processor: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 0, its surface 00000000; left 0, let go 1
+staging: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 6, its surface 00000000; left 0, let go 1
+four samples: resource 00000000
+  0: 00000000 16x8 format 87 x4, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 3, its surface 00000000, drawn 00000000; left 0, let go 1
+floats: resource 00000000
+  0: 00000000 16x8 format 10 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 00000000 16x8 options 1, its surface 00000000, drawn 00000000; left 0, let go 1
+a cube: resource 00000000
+  0: 00000000 8x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 80070057; left 0, let go 1
+depth: resource 00000000
+  0: 00000000 16x8 format 45 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 88982f80; left 0, let go 1
+a line: resource 00000000
+  0: 00000000 16x1 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 80004002; left 0, let go 1
+a block: resource 00000000
+  0: 80070057 untouched
+a flat block: resource 00000000
+  0: 00000000 16x8 format 87 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 80004002; left 0, let go 1
+a buffer: resource 00000000
+  0: 00000000 64x1 format 0 x1, holds the texture 1; from 00000000 0 it; one object 0; surface yes, surface1 yes, resource no, texture no, 11 resource no, child no; again another; bitmap 80004002; left 0, let go 1
+outlives the texture 00000000 16x8, left 0

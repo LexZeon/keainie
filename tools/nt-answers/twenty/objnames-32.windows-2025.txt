@@ -1,0 +1,83 @@
+== 
+event                        ok need +0 max +0 no text ""
+event, named                 ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event"
+event, Local                 ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event 2"
+event, Global                ok need +2 max +2 right after "\BaseNamedObjects\objnames event 3"
+event, in capitals           ok need +2 max +2 right after "\BaseNamedObjects\objnames event 3"
+event, only to wait on       ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event"
+event, a copy                ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event"
+mutex                        ok need +0 max +0 no text ""
+mutex, named                 ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames mutex"
+semaphore                    ok need +0 max +0 no text ""
+semaphore, named             ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames semaphore"
+timer                        ok need +0 max +0 no text ""
+timer, named                 ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames timer"
+section                      ok need +0 max +0 no text ""
+section, named               ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames section"
+job                          ok need +0 max +0 no text ""
+job, named                   ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames job"
+completion port              ok need +0 max +0 no text ""
+keyed event                  ok need +0 max +0 no text ""
+process                      ok need +0 max +0 no text ""
+thread                       ok need +0 max +0 no text ""
+process, the short way       ok need +0 max +0 no text ""
+thread, the short way        ok need +0 max +0 no text ""
+token                        ok need +0 max +0 no text ""
+key                          ok need +0 max +0 right after "\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows"
+key, the 32-bit half         ok need +0 max +0 right after "\REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft"
+key, through a link          ok need +0 max +0 right after "\REGISTRY\MACHINE\SYSTEM\ControlSet001\Control"
+key, the user's              ok need +0 max +0 right after "\REGISTRY\USER\<sid>\software"
+key, a class                 ok need +0 max +0 right after "\REGISTRY\MACHINE\SOFTWARE\Classes\.txt"
+key, near the top            ok need +0 max +0 right after "\REGISTRY"
+key, near the top            ok need +0 max +0 right after "\REGISTRY\MACHINE"
+key, near the top            ok need +0 max +0 right after "\REGISTRY\USER"
+key, near the top            ok need +0 max +0 right after "\REGISTRY\MACHINE\SOFTWARE\Wow6432Node"
+key, just made               ok need +0 max +0 right after "\REGISTRY\USER\<sid>\software\objnames key\below"
+key, gone                    c000017c
+window station               ok need +2 max +2 right after "\Sessions\<s>\Windows\WindowStations\WinSta0"
+desktop                      ok need +2 max +2 right after "\Default"
+a pipe, unnamed              c0000039 0
+a pipe, named                ok need +2 max +2 right after "\Device\NamedPipe\objnames pipe"
+NUL                          ok need +2 max +2 right after "\Device\Null"
+a folder                     ok need +2 max +2 right after "\Device\HarddiskVolume<n>\Windows"
+a directory                  ok need +2 max +2 right after "\KnownDlls"
+a directory, small letters   ok need +2 max +2 right after "\KnownDlls"
+the root                     ok need +2 max +2 right after "\"
+a link                       ok need +2 max +2 right after "\KnownDlls\KnownDllPath"
+a surface to compose         ok need +0 max +0 no text ""
+a visual to share            ok need +0 max +0 no text ""
+nothing                      c0000008
+no such handle               c0000008
+closed                       c0000008
+named, just enough: 00000000 need all wrote much
+named, less: c0000004 need all wrote nothing
+named, less: c0000004 need all wrote nothing
+named, less: c0000004 need all wrote nothing
+named, the head: c0000004 need all wrote nothing
+named, nothing: c0000004 need all wrote nothing
+named, no place for the size: 00000000
+unnamed, just enough: 00000000 need all wrote a little
+unnamed, less: c0000004 need all wrote nothing
+unnamed, less: c0000004 need all wrote nothing
+unnamed, less: c0000004 need all wrote nothing
+unnamed, the head: 00000000 need all wrote a little
+unnamed, nothing: c0000004 need all wrote nothing
+unnamed, no place for the size: 00000000
+a key, just enough: c0000004 need other wrote nothing
+a key, less: c0000004 need other wrote nothing
+a key, less: c0000004 need other wrote nothing
+a key, less: c0000004 need other wrote nothing
+a key, the head: c0000004 need other wrote nothing
+a key, nothing: c0000004 need other wrote nothing
+a key, no place for the size: 00000000
+1 off: 00000000
+2 off: 00000000
+4 off: 00000000
+8 off: 00000000
+nowhere to put it: c0000005, c0000008
+another process, handed      ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event"
+another process, a section   ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames section 2"
+another process, a key       ok need +0 max +0 right after "\REGISTRY\MACHINE\SOFTWARE\Microsoft"
+another process, no name     ok need +0 max +0 no text ""
+another process, opened      ok need +2 max +2 right after "\Sessions\<s>\BaseNamedObjects\objnames event"
+another process, in capitals ok need +2 max +2 right after "\BaseNamedObjects\objnames event 3"

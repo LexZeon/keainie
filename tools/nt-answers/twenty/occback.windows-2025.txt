@@ -1,0 +1,85 @@
+discard 00000000
+  present 00000000
+  register 00000000 00000000
+  registered: event 1, message 1
+ minimized, not presented
+  gone: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ minimized, presented
+  gone: event 0, message 0
+  present 087a0001
+  test 087a0001
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ hidden, presented
+  gone: event 0, message 0
+  present 00000000
+  test 00000000
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+sequential 00000000
+  present 00000000
+  register 00000000 00000000
+  registered: event 1, message 1
+ minimized, not presented
+  gone: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ minimized, presented
+  gone: event 0, message 0
+  present 087a0001
+  test 087a0001
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ hidden, presented
+  gone: event 0, message 0
+  present 00000000
+  test 00000000
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+flip 00000000
+  present 00000000
+  register 00000000 00000000
+  registered: event 1, message 1
+ minimized, not presented
+  gone: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ minimized, presented
+  gone: event 0, message 0
+  present 00000000
+  test 00000000
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+ hidden, presented
+  gone: event 0, message 0
+  present 00000000
+  test 00000000
+  presented: event 0, message 0
+  back: event 0, message 0
+  test 00000000
+  present 00000000
+  presented again: event 0, message 0
+done

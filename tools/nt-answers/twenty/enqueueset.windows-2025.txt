@@ -1,0 +1,36 @@
+nothing drawn yet: 00000000 rang
+after drawing: 00000000 rang, the picture is there
+after drawing: 00000000 rang, the picture is there
+after drawing: 00000000 rang, the picture is there
+not again by itself: quiet
+one that resets itself: 00000000 rang then quiet
+two at once: 00000000 00000000 rang rang
+nothing new drawn: 00000000 rang
+the handle closed right after: 00000000 rang
+a handle only to wait on: 80070005 quiet
+no handle: 80070057
+no such handle: 80070057
+a mutex: 80070057
+the device: 00000000
+Flush1: rang, the picture is there
+Flush1, nothing new: rang
+from another thread: 00000000 rang
+fence, already there: 00000000 rang
+fence, asked first: 00000000 quiet then rang, the picture is there
+fence, the handle closed right after: 00000000 rang
+fence, a handle only to wait on: 8876086a quiet
+fence, no such handle, there: 88760873
+fence, no such handle, not there: 88760873
+fence, a mutex: 88760873
+fence, no handle, there: 00000000
+fence, no handle, not there: quiet then rang 00000000
+Flush1, the handle closed right after: rang
+Flush1, only the 3D part: rang
+the device: 00000000
+let go right after drawing: 00000000, 0 0 left, rang
+let go right after nothing drawn: 00000000, 0 0 left, rang
+let go right after a fence: 00000000, 0 0 left, rang
+let go right after drawing: 00000000, 0 0 left, rang
+let go right after nothing drawn: 00000000, 0 0 left, rang
+let go right after a fence: 00000000, 0 0 left, rang
+only the fence let go: 00000000, 0 left, rang

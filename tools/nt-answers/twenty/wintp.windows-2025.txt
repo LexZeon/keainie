@@ -1,0 +1,101 @@
+Windows.System.Threading.ThreadPool: 00000000
+Windows.System.Threading.ThreadPoolTimer: 00000000
+the factory: agile 00000000, activation 00000000
+the factory: name 8000000e -, trust 00000000 0, agile 00000000
+the factory: faces 00000000 2 00000035-0000-0000-c000-000000000046 b6bf67dd-84bd-44f8-ac1c-93ebcb9dba91
+nothing to run: 80070057
+priority -3: 80070057 left alone
+priority -2: 80070057 left alone
+priority -1: 00000000 called
+priority 0: 00000000 called
+priority 1: 00000000 called
+priority 2: 80070057 left alone
+priority 3: 80070057 left alone
+options 0: 00000000 called
+options 1: 00000000 called
+options 2: 00000000 called
+options 3: 00000000 called
+run: 00000000 called, apartment 1, another thread 1
+the action: name 00000000 Windows.Foundation.IAsyncAction, trust 00000000 0, agile 00000000
+the action: faces 00000000 3 5a648006-843a-4da9-865b-9d26e5dfad7b 00000038-0000-0000-c000-000000000046 00000036-0000-0000-c000-000000000046
+given its own action: 1
+while it runs: status 00000000 0, error 00000000 00000000, results 8000000e
+completed handler before: 00000000 none
+id not zero; close while it runs 8000000d
+set completed: 00000000, not called
+set it again: 80000018
+get it: 00000000 the same
+done: called, status 1, with the action 1
+after: status 00000000 1, error 00000000 00000000, results 00000000
+its references: 1
+get it after: 00000000 none
+cancel after: 00000000
+then: status 00000000 1, error 00000000 00000000, results 00000000
+close: 00000000
+closed: status 8000000e 4, error 8000000e 8000000e, results 8000000e
+closed, id 8000000e the same; close again 00000000; cancel 00000000
+closed, set completed 8000000e not called
+set completed late: 00000000 called, on this thread 1, status 1
+again: 80000018 not called
+and none: 80004003
+work that fails: called status 3
+failed: status 00000000 3, error 00000000 80070005, results 80070005
+cancel while it runs: 00000000, not called
+cancelled, still running: status 00000000 2, error 00000000 00000000, results 8000000e
+then called status 2
+cancelled: status 00000000 2, error 00000000 00000000, results 8000000e
+the factory: name 8000000e -, trust 00000000 0, agile 00000000
+the factory: faces 00000000 2 00000035-0000-0000-c000-000000000046 1a8a9d02-e482-461b-b8c7-8efad1cce590
+once: 00000000 called, apartment 1, given itself 1
+the timer: name 00000000 Windows.System.Threading.ThreadPoolTimer, trust 00000000 0, agile 00000000
+the timer: faces 00000000 2 594ebe78-55ea-4a88-a50d-3402ae1f9cf2 00000038-0000-0000-c000-000000000046
+once: period 00000000 0, delay 00000000 0
+once more: not called
+cancel after: 00000000, again 00000000
+periodic: 00000000 called called called
+periodic: period 00000000 200000, delay 00000000 200000
+cancel: 00000000
+after that: quiet
+every 0: 00000000 called : period 00000000 0, delay 00000000 0
+after 0: 00000000 called : period 00000000 0, delay 00000000 0
+every 1: 00000000 called : period 00000000 1, delay 00000000 1
+after 1: 00000000 called : period 00000000 0, delay 00000000 0
+every 9999: 00000000 called : period 00000000 9999, delay 00000000 9999
+after 9999: 00000000 called : period 00000000 0, delay 00000000 0
+every 10000: 00000000 called : period 00000000 10000, delay 00000000 10000
+after 10000: 00000000 called : period 00000000 0, delay 00000000 0
+every 15000: 00000000 called : period 00000000 15000, delay 00000000 15000
+after 15000: 00000000 called : period 00000000 0, delay 00000000 0
+every 200000: 00000000 called : period 00000000 200000, delay 00000000 200000
+after 200000: 00000000 called : period 00000000 0, delay 00000000 0
+every -1: 00000000 called : period 00000000 -1, delay 00000000 -1
+after -1: 00000000 called : period 00000000 0, delay 00000000 0
+every -200000: 00000000 called : period 00000000 -200000, delay 00000000 -200000
+after -200000: 00000000 called : period 00000000 0, delay 00000000 0
+every 9223372036854775807: 00000000 not called : period 00000000 9223372036854775807, delay 00000000 9223372036854775807
+after 9223372036854775807: 00000000 not called : period 00000000 0, delay 00000000 9223372036854775807
+every 51840000000000: 00000000 not called : period 00000000 51840000000000, delay 00000000 51840000000000
+after 51840000000000: 00000000 not called : period 00000000 0, delay 00000000 51840000000000
+every 0 for a while: once, called, cancel 00000000 not called
+every 1 for a while: once, not called, cancel 00000000 called
+every 9999 for a while: once, not called, cancel 00000000 called
+every 10000 for a while: many, not called, cancel 00000000 called
+every 15000 for a while: many, not called, cancel 00000000 called
+every 200000 for a while: many, not called, cancel 00000000 called
+every -1 for a while: once, not called, cancel 00000000 called
+every -200000 for a while: once, not called, cancel 00000000 called
+no handler: 80070057 80070057
+once, told when gone: 00000000 called, called, order wg, given itself 1
+cancel after: 00000000, not called
+before: period 00000000 0, delay 00000000 100000000
+cancelled before: 00000000, called, not called
+cancelled: period 00000000 0, delay 00000000 0
+again: 00000000 not called
+periodic, told when gone: not called, cancel 00000000 called
+cancelled: period 00000000 0, delay 00000000 0
+while it runs: period 00000000 0, delay 00000000 100000
+cancelled while it runs: 00000000, gone not called, then called
+a slow one: runs on top of itself
+let go before: called
+let go, periodic: called called
+one that fails: called called

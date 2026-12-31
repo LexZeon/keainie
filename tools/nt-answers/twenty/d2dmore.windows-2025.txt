@@ -1,0 +1,87 @@
+context 00000000, factory 00000000, device 00000000
+the context is one object 1, the device is 1
+place 7, a target
+  it is the target 1
+  red: 00000000
+    there: [ffff0000 0..64 0..32 n2048]
+  nothing, target gone
+place 9, a room
+ inside
+  blue: 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+ the wrong way round
+  blue: 00000000
+    there: [ff0000ff 4..20 2..10 n128]
+ all of it
+  blue: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+ empty
+  blue: 00000000
+    there: nothing
+ inside, with a clip
+  green: 00000000
+    there: [ff00ff00 10..20 2..6 n40]
+ nowhere
+  green: 88990001
+    there: nothing
+place 10, a clip around
+  red all over: 00000000
+    there: [ffff0000 0..64 0..32 n2048]
+ 0
+  blue: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  green with a clip: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff00ff00 4..8 2..10 n32] [ff0000ff 8..20 2..10 n96]
+  red all over: 00000000
+    there: [ffff0000 0..64 0..32 n2048]
+ 1
+  blue: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff0000ff 4..20 2..10 n128]
+  green with a clip: 00000000
+    there: [ffff0000 0..64 0..32 n1920] [ff00ff00 4..8 2..10 n32] [ff0000ff 8..20 2..10 n96]
+ none
+  blue: 00000000
+    there: [ff0000ff 0..64 0..32 n2048]
+place 12, once more
+ -1: 00000000 64x32 dpi 96 96 options 0 alpha 1, another
+ 0: 00000000 64x32 dpi 96 96 options 1 alpha 1, another
+ 1: 00000000 64x32 dpi 192 192 options 1 alpha 1, another
+ 2: 00000000 64x32 dpi 96 96 options 1 alpha 1, another
+ 3: 00000000 64x32 dpi 96 96 options 1 alpha 3, another
+ 4: 80070057
+ 5: 80070057
+the factory's place 4, two shapes
+  two rectangles, mode 0: 00000000 0 0 40 30 area 900
+  two rectangles, mode 0, moved: 00000000 0 0 44 31 area 926
+  two rectangles, mode 1: 00000000 10 5 20 10 area 50
+  two rectangles, mode 1, moved: 00000000 14 6 20 10 area 24
+  two rectangles, mode 2: 00000000 0 0 40 30 area 850
+  two rectangles, mode 2, moved: 00000000 0 0 44 31 area 902
+  two rectangles, mode 3: 00000000 0 0 20 10 area 150
+  two rectangles, mode 3, moved: 00000000 0 0 20 10 area 176
+  two rectangles, mode 4: 80070057
+  two rectangles, mode 4, moved: 80070057
+  an ellipse, mode 0: 00000000 0 0 30 16 area 339
+  an ellipse, mode 0, moved: 00000000 0 0 34 17 area 367
+  an ellipse, mode 1: 00000000 10 4 20 10 area 46
+  an ellipse, mode 1, moved: 00000000 14 6 20 10 area 17
+  an ellipse, mode 2: 00000000 0 0 30 16 area 292
+  an ellipse, mode 2, moved: 00000000 0 0 34 17 area 350
+  an ellipse, mode 3: 00000000 0 0 20 10 area 154
+  an ellipse, mode 3, moved: 00000000 0 0 20 10 area 183
+  an ellipse, mode 4: 80070057
+  an ellipse, mode 4, moved: 80070057
+the factory's place 5, a row of colours
+  0 1 0: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  0 1 1: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  0 2 0: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  0 2 1: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  1 1 0: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  1 1 1: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  1 2 0: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+  1 2 1: 80070057 cccccccc cccccccc cccccccc cccccccc cccccccc
+the factory's place 15
+  00000000
+  a device 00000000, a new one 1, the pointer given is the other one 1
+  makes a context 00000000, of the same factory 1
+done

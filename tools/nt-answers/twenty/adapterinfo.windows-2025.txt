@@ -1,0 +1,119 @@
+list: 00000000, some
+adapter 0: 1 sources
+version, type 13, 4 bytes: 00000000 first 1300 (wrote)
+kind, type 15, 4 bytes: 00000000 first 266 (wrote)
+driver changed, type 11, 4 bytes: 00000000 first 0 (wrote)
+adapter 1: 0 sources
+version, type 13, 4 bytes: 00000000 first 3200 (wrote)
+kind, type 15, 4 bytes: 00000000 first 261 (wrote)
+driver changed, type 11, 4 bytes: 00000000 first 0 (wrote)
+from the screen: 00000000
+screen, type 13, 4 bytes: 00000000 first 1300 (wrote)
+from its number: 00000000
+number, type 13, 4 bytes: 00000000 first 1300 (wrote)
+bigger, type 13, 8 bytes: c000000d
+bigger, type 13, 64 bytes: c000000d
+smaller, type 13, 3 bytes: c000000d
+smaller, type 13, 0 bytes: c000000d
+nowhere, type 13, 4 bytes: c000000d
+nowhere, type 13, 0 bytes: c000000d
+bigger, type 15, 8 bytes: c000000d
+smaller, type 15, 2 bytes: c000000d
+no such type, type 999, 4 bytes: c000000d
+no such type, type 9999, 4 bytes: c000000d
+each, type 1, 64 bytes: c000000d
+each, type 2, 64 bytes: c000000d
+each, type 3, 64 bytes: c000000d
+each, type 4, 64 bytes: c000000d
+each, type 5, 64 bytes: c000000d
+each, type 6, 64 bytes: c000000d
+each, type 7, 64 bytes: c000000d
+each, type 8, 64 bytes: c000000d
+each, type 9, 64 bytes: c000000d
+each, type 10, 64 bytes: c000000d
+each, type 11, 64 bytes: c000000d
+each, type 12, 64 bytes: c000000d
+each, type 13, 64 bytes: c000000d
+each, type 14, 64 bytes: c000000d
+each, type 15, 64 bytes: c000000d
+each, type 16, 64 bytes: c000000d
+each, type 17, 64 bytes: c000000d
+each, type 18, 64 bytes: c000000d
+each, type 19, 64 bytes: c000000d
+each, type 20, 64 bytes: c000000d
+each, type 21, 64 bytes: c000000d
+each, type 22, 64 bytes: c000000d
+each, type 23, 64 bytes: c000000d
+each, type 24, 64 bytes: c000000d
+each, type 25, 64 bytes: c000000d
+each, type 26, 64 bytes: c000000d
+each, type 27, 64 bytes: c000000d
+each, type 28, 64 bytes: c000000d
+each, type 29, 64 bytes: c000000d
+each, type 30, 64 bytes: c000000d
+each, type 31, 64 bytes: c000000d
+each, type 32, 64 bytes: c000000d
+each, type 33, 64 bytes: c000000d
+each, type 34, 64 bytes: c000000d
+each, type 35, 64 bytes: c000000d
+each, type 36, 64 bytes: c000000d
+each, type 37, 64 bytes: c000000d
+each, type 38, 64 bytes: c000000d
+each, type 39, 64 bytes: c000000d
+each, type 40, 64 bytes: c000000d
+each, type 41, 64 bytes: c000000d
+each, type 42, 64 bytes: c000000d
+each, type 43, 64 bytes: c000000d
+each, type 44, 64 bytes: c000000d
+each, type 45, 64 bytes: c000000d
+each, type 46, 64 bytes: c000000d
+each, type 47, 64 bytes: c000000d
+each, type 49, 64 bytes: c000000d
+each, type 50, 64 bytes: c0000023
+each, type 51, 64 bytes: c0000023
+each, type 52, 64 bytes: c000000d
+each, type 53, 64 bytes: c000000d
+each, type 54, 64 bytes: c000000d
+each, type 55, 64 bytes: c000000d
+each, type 56, 64 bytes: c000000d
+each, type 57, 64 bytes: c000000d
+each, type 58, 64 bytes: c000000d
+each, type 59, 64 bytes: c000000d
+each, type 60, 64 bytes: c000000d
+each, type 61, 64 bytes: c000000d
+each, type 62, 64 bytes: c000000d
+each, type 63, 64 bytes: c000000d
+each, type 64, 64 bytes: c000000d
+each, type 65, 64 bytes: c000000d
+each, type 66, 64 bytes: c000000d
+each, type 67, 64 bytes: c000000d
+each, type 68, 64 bytes: c000000d
+each, type 69, 64 bytes: c000000d
+each, type 70, 64 bytes: c000000d
+each, type 71, 64 bytes: c000000d
+each, type 72, 64 bytes: c000000d
+each, type 73, 64 bytes: c000000d
+each, type 74, 64 bytes: c000000d
+each, type 75, 64 bytes: c000000d
+each, type 76, 64 bytes: c000000d
+each, type 77, 64 bytes: c000000d
+each, type 78, 64 bytes: c000000d
+each, type 79, 64 bytes: c000000d
+no adapter, type 13, 4 bytes: c000000d
+no such adapter, type 13, 4 bytes: c000000d
+nothing given: c000000d
+how many: 00000000, some
+how many, a number given: 00000000, the same
+no room: c0000023, none, nothing written
+just enough: 00000000, no more than said, opened
+again: a new handle
+nothing given: c000000d
+the old one: 00000000, no more, the same first
+the old one, nothing given: c000000d
+from the screen: 00000000, opened, source 0
+from memory: 00000000, opened, source 0
+from information: 00000000, opened, source 0
+from by name: 00000000, opened, source 0
+from a window: 00000000, opened, source 0
+from nothing: c000000d, zero, source 0
+from a wrong one: c000000d, zero, source 0

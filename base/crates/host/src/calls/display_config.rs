@@ -151,6 +151,90 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// `NtGdiDdDDIQueryAdapterInfo(D3DKMT_QUERYADAPTERINFO *)`（文档同名）：句柄、第几类、放哪里（第 8 字节）、多大（第 16）
+    pub(super) fn query_adapter_info(&self, a: &Arguments) -> Status {
+        let mut b = [0u8; 24];
+        if a.get(0) == 0 || !self.memory.read(a.get(0), &mut b) {
+            return Status::INVALID_PARAMETER;
+        }
+        let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let at = u64::from_le_bytes(b[8..16].try_into().unwrap());
+        if at == 0 {
+            return Status::INVALID_PARAMETER;
+        }
+        match self.kmt_adapters.lock().unwrap().query(word(0), word(4), word(16)) {
+            Ok(value) if self.memory.write(at, &value.to_le_bytes()) => Status::SUCCESS,
+            Ok(_) => Status::ACCESS_VIOLATION,
+            Err(status) => Status(status),
+        }
+    }
+
+    /// 一条 `D3DKMT_ADAPTERINFO`：句柄、适配器号、几个显示源、要不要准确的更新范围
+    fn adapter_entry(&self) -> [u8; 20] {
+        let machine = self.display_machine();
+        let mut entry = [0u8; 20];
+        entry[..4].copy_from_slice(&self.kmt_adapters.lock().unwrap().open_each().to_le_bytes());
+        entry[4..8].copy_from_slice(&machine.luid.0.to_le_bytes());
+        entry[8..12].copy_from_slice(&machine.luid.1.to_le_bytes());
+        entry[12..16].copy_from_slice(&(machine.monitors.len() as u32).to_le_bytes());
+        entry
+    }
+
+    /// 放不下、放不进时把刚开的关回去
+    fn hand_adapter(&self, writes: &[(u64, &[u8])], entry: &[u8; 20]) -> Status {
+        if writes.iter().all(|(at, bytes)| self.memory.write(*at, bytes)) {
+            return Status::SUCCESS;
+        }
+        self.kmt_adapters.lock().unwrap().close(u32::from_le_bytes(entry[..4].try_into().unwrap()));
+        Status::ACCESS_VIOLATION
+    }
+
+    /// `NtGdiDdDDIEnumAdapters(D3DKMT_ENUMADAPTERS *)`：几个、紧跟着最多 16 条
+    pub(super) fn enum_adapters(&self, a: &Arguments) -> Status {
+        let at = a.get(0);
+        if at == 0 {
+            return Status::INVALID_PARAMETER;
+        }
+        let entry = self.adapter_entry();
+        self.hand_adapter(&[(at, &1u32.to_le_bytes()), (at + 4, &entry)], &entry)
+    }
+
+    /// `NtGdiDdDDIEnumAdapters2(D3DKMT_ENUMADAPTERS2 *)`：几条、放哪里（第 8 字节）。没给地方的只答几条；
+    /// 放不下答 STATUS_BUFFER_TOO_SMALL，个数那格不动（`twenty/adapterinfo.c`）
+    pub(super) fn enum_adapters2(&self, a: &Arguments) -> Status {
+        let mut b = [0u8; 16];
+        if a.get(0) == 0 || !self.memory.read(a.get(0), &mut b) {
+            return Status::INVALID_PARAMETER;
+        }
+        let at = u64::from_le_bytes(b[8..16].try_into().unwrap());
+        let one = 1u32.to_le_bytes();
+        if at == 0 {
+            return if self.memory.write(a.get(0), &one) { Status::SUCCESS } else { Status::ACCESS_VIOLATION };
+        }
+        if u32::from_le_bytes(b[..4].try_into().unwrap()) == 0 {
+            return Status::BUFFER_TOO_SMALL;
+        }
+        let entry = self.adapter_entry();
+        self.hand_adapter(&[(a.get(0), &one), (at, &entry)], &entry)
+    }
+
+    /// `NtGdiDdDDIOpenAdapterFromHdc(D3DKMT_OPENADAPTERFROMHDC *)`：DC、句柄（第 8 字节）、适配器号（第 12）、源号（第 20）。
+    /// 屏幕、窗口、内存、只问信息的 DC 都开得了；不是 DC 的答参数不对，那几格写 0（`twenty/adapterinfo.c`）
+    pub(super) fn open_adapter_from_hdc(&self, a: &Arguments) -> Status {
+        let at = a.get(0);
+        let mut b = [0u8; 8];
+        if at == 0 || !self.memory.read(at, &mut b) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if self.dc_window(u64::from_le_bytes(b)).is_none() {
+            self.memory.write(at + 8, &[0u8; 16]);
+            return Status::INVALID_PARAMETER;
+        }
+        let mut entry = self.adapter_entry();
+        entry[12..].fill(0);
+        self.hand_adapter(&[(at + 8, &entry[..16])], &entry)
+    }
+
     /// `NtGdiDdDDICloseAdapter(D3DKMT_CLOSEADAPTER *)`：句柄在第 0 字节
     pub(super) fn close_adapter(&self, a: &Arguments) -> Status {
         match self.read_u32_at(a.get(0)) {

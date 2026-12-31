@@ -1,0 +1,1651 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：画到纹理的某一层、五种叠法，和 WinUI 3 要的几格
+
+CreateBitmapFromDxgiSurface 收得下多层、多级纹理里的一层（twenty/subsurf.cpp）。SetPrimitiveBlend 以前只记着不用：盖掉、取小、相加、取大
+照真答案画，画图像不受它影响，层合回去受（twenty/primblend.cpp）；写字按盖住多少算，字缝不动（twenty/primtext.cpp）。
+拿一张图当遮罩填色（FillOpacityMask）以前什么都不画（twenty/fillmask.cpp）。录下来的命令里有 Clear、遮罩的整份不画：现在像先画在
+一张透明的图上再叠上去，Clear 抹掉录在它前面的；图像画刷的来源矩形比内容大时外头是透明的（twenty/listclear.cpp）。环境、设备、工厂上没有公开文档的几格：同一张图再开一份、
+只许画哪一块、罩在所有裁剪外面的一层裁剪、两个几何连变换一起合、渐变画进内存（twenty/d2dmore.cpp）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/Makefile.in
++++ b/dlls/d2d1/Makefile.in
+@@ -17,6 +17,7 @@
+ 	layer.c \
+ 	raster.c \
+ 	mesh.c \
++	more.c \
+ 	state_block.c \
+ 	stroke.c \
+ 	version.rc \
+--- a/dlls/d2d1/aa_draw.h
++++ b/dlls/d2d1/aa_draw.h
+@@ -44,6 +44,7 @@
+     D3D11_BUFFER_DESC desc={0,D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
+     D3D11_SUBRESOURCE_DATA data={0};
+     ID3D11Buffer *vb=NULL;
++    D2D1_RECT_F r;
+     UINT count;
+     HRESULT hr;
+ 
+@@ -62,9 +63,8 @@
+     key.dpi._22=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiY/96;
+     key.aliased=ctx->drawing_state.antialiasMode==D2D1_ANTIALIAS_MODE_ALIASED;
+     key.clip=(struct aa_box){0,0,ctx->pixel_size.width,ctx->pixel_size.height};
+-    if (ctx->clip_stack.count)
++    if (d2d_device_context_get_clip(ctx,&r))
+     {
+-        D2D1_RECT_F r=ctx->clip_stack.stack[ctx->clip_stack.count-1];
+         key.clip=(struct aa_box){fmaxf(0,r.left),fmaxf(0,r.top),
+                 fminf(key.clip.r,r.right),fminf(key.clip.b,r.bottom)};
+     }
+@@ -177,8 +177,9 @@
+     float x=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiX/96;
+     float y=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiY/96;
+     float l,t,h,v;
++    D2D1_RECT_F room;
+     HRESULT hr;
+-    if (w->_12 || w->_21 || ctx->clip_stack.count || !b || b->type==D2D_BRUSH_TYPE_IMAGE) return FALSE;
++    if (w->_12 || w->_21 || d2d_device_context_get_clip(ctx,&room) || !b || b->type==D2D_BRUSH_TYPE_IMAGE) return FALSE;
+     l=(r->left*w->_11+w->_31)*x;
+     h=(r->right*w->_11+w->_31)*x;
+     t=(r->top*w->_22+w->_32)*y;
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -36,7 +36,7 @@
+ 
+     ID3D11Resource_GetDevice(bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+-    ID3D11DeviceContext_Unmap(context, bitmap->resource, 0);
++    ID3D11DeviceContext_Unmap(context, bitmap->resource, bitmap->subresource);
+     ID3D11DeviceContext_Release(context);
+     ID3D11Device_Release(device);
+ 
+@@ -164,7 +164,7 @@
+     if (context && context->cs) EnterCriticalSection(context->cs);
+     ID3D11Resource_GetDevice(bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &d3d_context);
+-    ID3D11DeviceContext_UpdateSubresource(d3d_context, bitmap->resource, 0, NULL,
++    ID3D11DeviceContext_UpdateSubresource(d3d_context, bitmap->resource, bitmap->subresource, NULL,
+             bitmap->lock_data, bitmap->lock_pitch, 0);
+     ID3D11DeviceContext_Release(d3d_context);
+     ID3D11Device_Release(device);
+@@ -196,9 +196,9 @@
+     d2d_bitmap_refresh(src_bitmap, NULL);
+     ID3D11Resource_GetDevice(dst_bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+-    ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, 0,
++    ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, dst_bitmap->subresource,
+             dst_point ? dst_point->x : 0, dst_point ? dst_point->y : 0, 0,
+-            src_bitmap->resource, 0, src_rect ? &box : NULL);
++            src_bitmap->resource, src_bitmap->subresource, src_rect ? &box : NULL);
+     ID3D11DeviceContext_Release(context);
+     ID3D11Device_Release(device);
+ 
+@@ -293,7 +293,7 @@
+ 
+     ID3D11Resource_GetDevice(bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+-    ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, 0, dst_rect ? &box : NULL, src_data, pitch, 0);
++    ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, bitmap->subresource, dst_rect ? &box : NULL, src_data, pitch, 0);
+     ID3D11DeviceContext_Release(context);
+     ID3D11Device_Release(device);
+ 
+@@ -364,7 +364,7 @@
+ 
+     ID3D11Resource_GetDevice(bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+-    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, 0, map_type,
++    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, bitmap->subresource, map_type,
+             0, &mapped_resource)))
+     {
+         bitmap->mapped_resource = mapped_resource;
+@@ -448,9 +448,45 @@
+     return FALSE;
+ }
+ 
++/* 纹理不止一层的时候，写明看的是哪一层。只有一层的照旧给空的说明。 */
++static BOOL d2d_layer_views(ID3D11Resource *resource, UINT subresource, DXGI_FORMAT format,
++        D3D11_RENDER_TARGET_VIEW_DESC *target, D3D11_SHADER_RESOURCE_VIEW_DESC *source)
++{
++    D3D11_TEXTURE2D_DESC desc;
++    ID3D11Texture2D *texture;
++
++    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&texture))) return FALSE;
++    ID3D11Texture2D_GetDesc(texture, &desc);
++    ID3D11Texture2D_Release(texture);
++    if (desc.MipLevels * desc.ArraySize <= 1 || desc.SampleDesc.Count > 1) return FALSE;
++    memset(target, 0, sizeof(*target));
++    memset(source, 0, sizeof(*source));
++    target->Format = source->Format = format;
++    target->ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
++    target->Texture2DArray.MipSlice = subresource % desc.MipLevels;
++    target->Texture2DArray.FirstArraySlice = subresource / desc.MipLevels;
++    target->Texture2DArray.ArraySize = 1;
++    if (desc.ArraySize == 1)
++    {
++        source->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
++        source->Texture2D.MostDetailedMip = subresource;
++        source->Texture2D.MipLevels = 1;
++        return TRUE;
++    }
++    source->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
++    source->Texture2DArray.MostDetailedMip = subresource % desc.MipLevels;
++    source->Texture2DArray.MipLevels = 1;
++    source->Texture2DArray.FirstArraySlice = subresource / desc.MipLevels;
++    source->Texture2DArray.ArraySize = 1;
++    return TRUE;
++}
++
+ static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context *context,
+-        ID3D11Resource *resource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc)
++        ID3D11Resource *resource, UINT subresource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc)
+ {
++    D3D11_SHADER_RESOURCE_VIEW_DESC source;
++    D3D11_RENDER_TARGET_VIEW_DESC target;
++    BOOL layered;
+     ID3D11Device *d3d_device;
+     HRESULT hr;
+ 
+@@ -458,6 +494,8 @@
+     bitmap->refcount = 1;
+     ID2D1Factory_AddRef(bitmap->factory = context->factory);
+     ID3D11Resource_AddRef(bitmap->resource = resource);
++    bitmap->subresource = subresource;
++    layered = d2d_layer_views(resource, subresource, desc->pixelFormat.format, &target, &source);
+     bitmap->pixel_size = size;
+     bitmap->format = desc->pixelFormat;
+     bitmap->dpi_x = desc->dpiX;
+@@ -471,13 +509,13 @@
+     ID3D11Resource_GetDevice(resource, &d3d_device);
+     if (bitmap->options & D2D1_BITMAP_OPTIONS_TARGET)
+     {
+-        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource, NULL, &bitmap->rtv)))
++        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource, layered ? &target : NULL, &bitmap->rtv)))
+             WARN("Failed to create RTV, hr %#lx.\n", hr);
+     }
+ 
+     if (!(bitmap->options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW))
+     {
+-        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource, NULL, &bitmap->srv)))
++        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource, layered ? &source : NULL, &bitmap->srv)))
+             WARN("Failed to create SRV, hr %#lx.\n", hr);
+     }
+     ID3D11Device_Release(d3d_device);
+@@ -573,7 +611,7 @@
+ 
+     if ((*bitmap = calloc(1, sizeof(**bitmap))))
+     {
+-        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, size, desc);
++        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, 0, size, desc);
+         (*bitmap)->owned = TRUE;
+         TRACE("Created bitmap %p.\n", *bitmap);
+     }
+@@ -582,13 +620,36 @@
+     return *bitmap ? S_OK : E_OUTOFMEMORY;
+ }
+ 
++/* 纹理里的一层当成的画布（IDXGIResource1::CreateSubresourceSurface）：它不认纹理的接口，要问它是哪张的第几层。
++ * 立方体的面 E_INVALIDARG，画不了的格式 D2DERR_UNSUPPORTED_PIXEL_FORMAT，不是平的纹理 E_NOINTERFACE（subsurf.cpp）。 */
++static HRESULT d2d_surface_layer(IDXGISurface *surface, ID3D11Resource **resource, UINT *subresource)
++{
++    D3D11_TEXTURE2D_DESC desc;
++    ID3D11Texture2D *texture;
++    IDXGISurface2 *layer;
++    HRESULT hr;
++
++    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_IDXGISurface2, (void **)&layer))) return E_FAIL;
++    hr = IDXGISurface2_GetResource(layer, &IID_ID3D11Texture2D, (void **)&texture, subresource);
++    IDXGISurface2_Release(layer);
++    if (FAILED(hr)) return hr;
++    ID3D11Texture2D_GetDesc(texture, &desc);
++    if (desc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) hr = E_INVALIDARG;
++    else if (desc.BindFlags & D3D11_BIND_DEPTH_STENCIL) hr = D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++    if (FAILED(hr)) ID3D11Texture2D_Release(texture);
++    else *resource = (ID3D11Resource *)texture;
++    return hr;
++}
++
+ unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface)
+ {
+     D3D11_TEXTURE2D_DESC desc;
+     unsigned int options = 0;
+     ID3D11Texture2D *texture;
++    UINT subresource;
+ 
+-    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&texture)))
++    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&texture))
++            && FAILED(d2d_surface_layer(surface, (ID3D11Resource **)&texture, &subresource)))
+         return 0;
+ 
+     ID3D11Texture2D_GetDesc(texture, &desc);
+@@ -728,7 +789,7 @@
+             goto failed;
+         }
+ 
+-        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->pixel_size, desc);
++        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->subresource, src_impl->pixel_size, desc);
+         TRACE("Created bitmap %p.\n", *bitmap);
+ 
+     failed:
+@@ -740,14 +801,16 @@
+         DXGI_SURFACE_DESC surface_desc;
+         IDXGISurface *surface = data;
+         ID3D11Resource *resource;
++        UINT subresource = 0;
++        BOOL layer = FALSE;
+         D2D1_SIZE_U pixel_size;
+         ID3D11Device *device;
+         HRESULT hr;
+ 
+         if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Resource, (void **)&resource)))
+         {
+-            WARN("Failed to get d3d resource from dxgi surface.\n");
+-            return E_FAIL;
++            if (FAILED(hr = d2d_surface_layer(surface, &resource, &subresource))) return hr;
++            layer = TRUE;
+         }
+ 
+         ID3D11Resource_GetDevice(resource, &device);
+@@ -796,7 +859,8 @@
+         pixel_size.width = surface_desc.Width;
+         pixel_size.height = surface_desc.Height;
+ 
+-        d2d_bitmap_init(*bitmap, context, resource, pixel_size, &d);
++        d2d_bitmap_init(*bitmap, context, resource, subresource, pixel_size, &d);
++        if (layer && !(*bitmap)->surface) IDXGISurface_AddRef((*bitmap)->surface = surface);
+         ID3D11Resource_Release(resource);
+         TRACE("Created bitmap %p.\n", *bitmap);
+ 
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "d2d1_private.h"
++#include <float.h>
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+@@ -1377,7 +1378,23 @@
+             }
+             case D2D_COMMAND_FILL_RECTANGLE:
+                 b = ((const struct d2d_command_fill_rectangle *)cmd)->rect;
++                break;
++            case D2D_COMMAND_CLEAR:
++                /* 清成有颜色的，没有裁剪就是无边无际；清成透明的不算（listclear.cpp）。 */
++                if (!(((const struct d2d_command_clear *)cmd)->color.a > 0)) continue;
++                b = (D2D1_RECT_F){-FLT_MAX,-FLT_MAX,FLT_MAX,FLT_MAX};
++                transformed = TRUE;
++                break;
++            case D2D_COMMAND_FILL_OPACITY_MASK:
++            {
++                const struct d2d_command_fill_opacity_mask *c = (const void *)cmd;
++                D2D1_SIZE_F size = ID2D1Bitmap_GetSize(c->bitmap);
++                if (c->dst_rect) b = *c->dst_rect;
++                else if (c->src_rect) b = (D2D1_RECT_F){0,0,c->src_rect->right-c->src_rect->left,
++                        c->src_rect->bottom-c->src_rect->top};
++                else b = (D2D1_RECT_F){0,0,size.width,size.height};
+                 break;
++            }
+             case D2D_COMMAND_DRAW_RECTANGLE:
+             {
+                 const struct d2d_command_draw_rectangle *c = (const void *)cmd;
+@@ -1451,9 +1468,67 @@
+     return S_OK;
+ }
+ 
+-/* Learn CommandList、DrawImage。对子列表叠加外层变换，回到调用者时恢复状态和裁剪。 */
++/* 录下来的命令像是先画在一张透明的图上、再整张叠上去：Clear 把录在它前面的都抹掉（listclear.cpp）。直接往目标上放时，
++ * 答从哪一条起才看得见；裁剪里的 Clear 前头又画过东西的，直接放会抹到底下的，答 FALSE，先画到空白的图上再叠。 */
++static BOOL d2d_list_start(const struct d2d_command_list *list, size_t *start)
++{
++    unsigned int depth = 0, layers = 0;
++    BOOL drawn = FALSE, direct = TRUE;
++    size_t pos;
++
++    *start = 0;
++    for (pos = 0; pos < list->size;)
++    {
++        const struct d2d_command *cmd = (const void *)((const BYTE *)list->data + pos);
++
++        switch (cmd->op)
++        {
++            case D2D_COMMAND_PUSH_LAYER: ++layers; ++depth; break;
++            case D2D_COMMAND_POP_LAYER: if (layers) --layers; if (depth) --depth; drawn = TRUE; break;
++            case D2D_COMMAND_PUSH_CLIP: ++depth; break;
++            case D2D_COMMAND_POP_CLIP: if (depth) --depth; break;
++            case D2D_COMMAND_CLEAR:
++                if (!depth)
++                {
++                    *start = pos;
++                    drawn = FALSE;
++                    direct = TRUE;
++                }
++                else if (!layers && drawn) direct = FALSE;
++                if (((const struct d2d_command_clear *)cmd)->color.a > 0) drawn = TRUE;
++                break;
++            default:
++                if (cmd->op > D2D_COMMAND_CLEAR) drawn = TRUE;
++        }
++        pos += cmd->size;
++    }
++    return direct;
++}
++
++/* 不动底下的，把 Clear 的颜色铺满能画的地方。 */
++static HRESULT d2d_replay_flood(struct d2d_device_context *ctx, const D2D1_COLOR_F *colour)
++{
++    ID2D1DeviceContext6 *dc = &ctx->ID2D1DeviceContext6_iface;
++    D2D1_DRAWING_STATE_DESCRIPTION1 saved = ctx->drawing_state;
++    D2D1_RECT_F all = {0, 0, ctx->pixel_size.width, ctx->pixel_size.height};
++    ID2D1SolidColorBrush *brush;
++    HRESULT hr;
++
++    if (!(colour->a > 0)) return S_OK;
++    if (FAILED(hr = ID2D1DeviceContext6_CreateSolidColorBrush(dc, colour, NULL, &brush))) return hr;
++    ctx->drawing_state.transform = (D2D1_MATRIX_3X2_F){1, 0, 0, 1, 0, 0};
++    ctx->drawing_state.unitMode = D2D1_UNIT_MODE_PIXELS;
++    ctx->drawing_state.antialiasMode = D2D1_ANTIALIAS_MODE_ALIASED;
++    ctx->drawing_state.primitiveBlend = D2D1_PRIMITIVE_BLEND_SOURCE_OVER;
++    ID2D1DeviceContext6_FillRectangle(dc, &all, (ID2D1Brush *)brush);
++    ctx->drawing_state = saved;
++    ID2D1SolidColorBrush_Release(brush);
++    return S_OK;
++}
++
++/* Learn CommandList、DrawImage。对子列表叠加外层变换，回到调用者时恢复状态和裁剪。blank：目标是刚清空的一张图。 */
+ HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
+-        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite)
++        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite, BOOL blank)
+ {
+     struct d2d_command_list *list;
+     ID2D1DeviceContext6 *dc = &ctx->ID2D1DeviceContext6_iface;
+@@ -1461,7 +1536,7 @@
+     D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
+     IDWriteRenderingParams *text = ctx->text_rendering_params;
+     UINT layers=ctx->layer_count;
+-    size_t pos, clips = ctx->clip_stack.count, base;
++    size_t pos, clips = ctx->clip_stack.count, base, start;
+     HRESULT hr = S_OK;
+     if (img->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOINTERFACE;
+     list = (struct d2d_command_list *)img;
+@@ -1473,6 +1548,7 @@
+     }
+     if (ctx->replay_depth >= 64) return D2DERR_CYCLIC_GRAPH;
+     if (composite != D2D1_COMPOSITE_MODE_SOURCE_OVER) return E_NOTIMPL;
++    if (!d2d_list_start(list, &start) && !blank) return E_NOINTERFACE;
+     if (text) IDWriteRenderingParams_AddRef(text);
+     ctx->replay_depth++;
+     if (offset) { m._31 = offset->x; m._32 = offset->y; }
+@@ -1484,9 +1560,24 @@
+     for (pos=0;pos<list->size && SUCCEEDED(ctx->error.code) && SUCCEEDED(hr);)
+     {
+         const struct d2d_command *cmd = (const void *)((BYTE *)list->data+pos);
++        BOOL hidden = pos < start && cmd->op >= D2D_COMMAND_CLEAR;
+         pos += cmd->size;
++        if (hidden) continue;
+         switch (cmd->op)
+         {
++            case D2D_COMMAND_CLEAR:
++            {
++                const struct d2d_command_clear *c = (const void *)cmd;
++                if (blank || ctx->layer_count > layers) ID2D1DeviceContext6_Clear(dc,&c->color);
++                else hr = d2d_replay_flood(ctx,&c->color);
++                break;
++            }
++            case D2D_COMMAND_FILL_OPACITY_MASK:
++            {
++                const struct d2d_command_fill_opacity_mask *c = (const void *)cmd;
++                d2d_device_context_fill_opacity_mask(ctx,c->bitmap,c->brush,c->dst_rect,c->src_rect);
++                break;
++            }
+             case D2D_COMMAND_SET_TRANSFORM:
+             {
+                 const struct d2d_command_set_transform *c = (const void *)cmd;
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -201,6 +201,7 @@
+     ID2D1GdiInteropRenderTarget ID2D1GdiInteropRenderTarget_iface;
+     IDWriteTextRenderer IDWriteTextRenderer_iface;
+     IUnknown IUnknown_iface;
++    const void *more_vtbl;
+     LONG refcount;
+ 
+     IUnknown *outer_unknown;
+@@ -249,12 +250,19 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    /* more.c：套在所有裁剪外面的一层，换画布、EndDraw 都不掉。 */
++    BOOL outer_clipped;
++    D2D1_RECT_F outer_clip;
+     struct d2d_parked_target *parked;
+     struct aa_cache *aa_cache[3];
+     struct aa_layer *aa_layer;
+     struct d2d_brush *mask_brush;
+     UINT layer_count;
+     ID3D11PixelShader *coverage_ps;
++    /* SetPrimitiveBlend 不是平常那种时才用到，头一回用才编：盖掉（要带上软边）、取小（三角形的、软边的）。 */
++    ID3D11PixelShader *copy_ps[2], *min_ps[2];
++    BOOL drawing_glyphs;
++    ID3D11BlendState *blends[D2D1_PRIMITIVE_BLEND_MAX + 1];
+     UINT replay_depth;
+     LONG64 batch;
+     D2D1_RENDERING_CONTROLS controls;
+@@ -499,6 +507,7 @@
+     ID3D11RenderTargetView *rtv;
+     IDXGISurface *surface;
+     ID3D11Resource *resource;
++    UINT subresource; /* 画的是纹理里的哪一层 */
+     D3D11_MAPPED_SUBRESOURCE mapped_resource;
+     D2D1_SIZE_U pixel_size;
+     D2D1_PIXEL_FORMAT format;
+@@ -510,6 +519,9 @@
+     BYTE *lock_data;
+     UINT32 lock_pitch;
+     LONG64 lock_batch;
++    /* more.c：只许画在这一块里，或者哪里都不许画。跟着这一张，不跟着纹理。 */
++    enum {D2D_ROOM_ALL, D2D_ROOM_PART, D2D_ROOM_NONE} room;
++    D2D1_RECT_U room_rect;
+ };
+ 
+ BOOL d2d_format_supported(const D2D1_PIXEL_FORMAT *format);
+@@ -714,6 +726,7 @@
+ struct d2d_device
+ {
+     ID2D1Device6 ID2D1Device6_iface;
++    const void *more_vtbl;
+     LONG refcount;
+     ID2D1Factory1 *factory;
+     IDXGIDevice *dxgi_device;
+@@ -798,6 +811,7 @@
+ {
+     ID2D1Factory7 ID2D1Factory7_iface;
+     ID2D1Multithread ID2D1Multithread_iface;
++    const void *more_vtbl;
+     LONG refcount;
+ 
+     ID3D10Device1 *device;
+@@ -1082,7 +1096,9 @@
+ HRESULT d2d_render_input(struct d2d_device_context *ctx, ID2D1Image *image, struct d2d_bitmap *target,
+         D2D1_POINT_2F offset);
+ HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
+-        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite);
++        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite, BOOL blank);
++void d2d_device_context_fill_opacity_mask(struct d2d_device_context *context, ID2D1Bitmap *mask,
++        ID2D1Brush *brush, const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect);
+ HRESULT d2d_mesh_bounds(ID2D1GradientMesh *mesh, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *r);
+ HRESULT d2d_glyph_bounds(ID2D1Factory *factory, D2D1_MATRIX_3X2_F m, D2D1_POINT_2F baseline_origin,
+         const DWRITE_GLYPH_RUN *glyph_run, DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds);
+@@ -1300,4 +1316,41 @@
+             ellipse->point.x, ellipse->point.y, ellipse->radiusX, ellipse->radiusY);
+ }
+ 
++/* more.c：两个没有公开头文件的接口。 */
++DEFINE_GUID(IID_d2d_device_context_more, 0x2ea67ed7, 0xd42e, 0x4c07, 0x9d, 0xd5, 0xa9, 0x1e, 0xa2, 0x3e, 0x01, 0xd2);
++DEFINE_GUID(IID_d2d_factory_more, 0x6f72c0a2, 0x6db7, 0x46e9, 0x9b, 0x62, 0xb5, 0x8a, 0x23, 0xf4, 0x92, 0x8b);
++DEFINE_GUID(IID_d2d_device_more, 0x46fdbfea, 0x53f8, 0x440c, 0xb9, 0xe2, 0x81, 0xdf, 0xec, 0x61, 0x2a, 0x72);
++extern const struct context_more_vtbl d2d_device_context_more_vtbl;
++extern const struct factory_more_vtbl d2d_factory_more_vtbl;
++extern const struct device_more_vtbl d2d_device_more_vtbl;
++void d2d_device_context_clip_to_pixels(const struct d2d_device_context *context, const D2D1_RECT_F *clip_rect,
++        D2D1_ANTIALIAS_MODE antialias_mode, D2D1_RECT_F *pixels);
++
++/* 现在真正能画的那一块：最里一层裁剪、最外一层裁剪、画布自己的范围，三样都在里面。一样都没有答 FALSE。 */
++static inline BOOL d2d_device_context_get_clip(const struct d2d_device_context *context, D2D1_RECT_F *r)
++{
++    const struct d2d_bitmap *target = context->target.type == D2D_TARGET_BITMAP ? context->target.bitmap : NULL;
++    BOOL some = !!context->clip_stack.count;
++
++    if (some) *r = context->clip_stack.stack[context->clip_stack.count - 1];
++    if (!context->outer_clipped && (!target || target->room == D2D_ROOM_ALL)) return some;
++    if (!some) *r = (D2D1_RECT_F){0.0f, 0.0f, context->pixel_size.width, context->pixel_size.height};
++    if (context->outer_clipped)
++    {
++        r->left = max(r->left, context->outer_clip.left);
++        r->top = max(r->top, context->outer_clip.top);
++        r->right = min(r->right, context->outer_clip.right);
++        r->bottom = min(r->bottom, context->outer_clip.bottom);
++    }
++    if (target && target->room != D2D_ROOM_ALL)
++    {
++        r->left = max(r->left, target->room_rect.left);
++        r->top = max(r->top, target->room_rect.top);
++        r->right = min(r->right, target->room_rect.right);
++        r->bottom = min(r->bottom, target->room_rect.bottom);
++    }
++    if (r->left >= r->right || r->top >= r->bottom) memset(r, 0, sizeof(*r));
++    return TRUE;
++}
++
+ #endif /* __WINE_D2D1_PRIVATE_H */
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -125,6 +125,62 @@
+     return TRUE;
+ }
+ 
++static HRESULT d2d_primitive_blend_shader(struct d2d_device_context *context, const char *name, const char *more,
++        ID3D11PixelShader **shader);
++
++/* SetPrimitiveBlend 的后四种，画出来是什么照真 Windows（primblend.cpp）。新的颜色乘过透明度和边上盖住多少：
++ * 盖掉＝新的＋旧的×没盖住的那部分，字的笔画也算盖住多少，拿图当遮罩的不算（primtext.cpp）；取小＝先当成画在白底上，再每一格取小的；相加；取大。透明度那一格一样算。 */
++static HRESULT d2d_primitive_blend_bind(struct d2d_device_context *context, ID3D11DeviceContext1 *d3d_context,
++        BOOL coverage)
++{
++    D2D1_PRIMITIVE_BLEND blend = context->drawing_state.primitiveBlend;
++    BOOL partly = coverage || context->drawing_glyphs;
++    ID3D11PixelShader *shader = coverage ? context->coverage_ps : context->ps;
++    D3D11_RENDER_TARGET_BLEND_DESC *target;
++    D3D11_BLEND_DESC desc;
++    HRESULT hr;
++
++    if (blend == D2D1_PRIMITIVE_BLEND_COPY && partly)
++    {
++        if (FAILED(hr = d2d_primitive_blend_shader(context, "D2D_COPY", coverage ? "D2D_COVERAGE" : "D2D_GLYPHS",
++                &context->copy_ps[coverage]))) return hr;
++        shader = context->copy_ps[coverage];
++    }
++    if (blend == D2D1_PRIMITIVE_BLEND_MIN)
++    {
++        if (FAILED(hr = d2d_primitive_blend_shader(context, "D2D_MIN", coverage ? "D2D_COVERAGE" : NULL,
++                &context->min_ps[coverage]))) return hr;
++        shader = context->min_ps[coverage];
++    }
++    if (blend != D2D1_PRIMITIVE_BLEND_COPY && !context->blends[blend])
++    {
++        memset(&desc, 0, sizeof(desc));
++        target = &desc.RenderTarget[0];
++        target->BlendEnable = TRUE;
++        target->SrcBlend = target->DestBlend = target->SrcBlendAlpha = target->DestBlendAlpha = D3D11_BLEND_ONE;
++        target->BlendOp = target->BlendOpAlpha = blend == D2D1_PRIMITIVE_BLEND_MIN ? D3D11_BLEND_OP_MIN
++                : blend == D2D1_PRIMITIVE_BLEND_MAX ? D3D11_BLEND_OP_MAX : D3D11_BLEND_OP_ADD;
++        target->RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
++        if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &desc, &context->blends[blend]))) return hr;
++    }
++    if (blend == D2D1_PRIMITIVE_BLEND_COPY && partly && !context->blends[blend])
++    {
++        memset(&desc, 0, sizeof(desc));
++        target = &desc.RenderTarget[0];
++        target->BlendEnable = TRUE;
++        target->SrcBlend = target->SrcBlendAlpha = D3D11_BLEND_ONE;
++        target->DestBlend = target->DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
++        target->BlendOp = target->BlendOpAlpha = D3D11_BLEND_OP_ADD;
++        target->RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
++        if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &desc, &context->blends[blend]))) return hr;
++    }
++    ID3D11DeviceContext1_PSSetShader(d3d_context, shader, NULL, 0);
++    /* 没有软边的盖掉就是不叠。 */
++    ID3D11DeviceContext1_OMSetBlendState(d3d_context, blend == D2D1_PRIMITIVE_BLEND_COPY && !partly ? NULL
++            : context->blends[blend], NULL, D3D11_DEFAULT_SAMPLE_MASK);
++    return S_OK;
++}
++
+ static void d2d_device_context_draw(struct d2d_device_context *render_target, enum d2d_shape_type shape_type,
+         ID3D11Buffer *ib, unsigned int index_count, ID3D11Buffer *vb, unsigned int vb_stride,
+         struct d2d_brush *brush, struct d2d_brush *opacity_brush)
+@@ -134,6 +190,7 @@
+     ID3D11Device1 *device = render_target->d3d_device;
+     ID3D11DeviceContext1 *context;
+     ID3D11Buffer *vs_cb = render_target->vs_cb, *ps_cb = render_target->ps_cb;
++    D2D1_RECT_F clip_rect;
+     D3D11_RECT scissor_rect;
+     unsigned int offset;
+     D3D11_VIEWPORT vp;
+@@ -161,15 +218,12 @@
+     ID3D11DeviceContext1_PSSetConstantBuffers(context, 0, 1, &ps_cb);
+     ID3D11DeviceContext1_PSSetShader(context, shape_type==D2D_SHAPE_TYPE_COVERAGE ? render_target->coverage_ps : render_target->ps, NULL, 0);
+     ID3D11DeviceContext1_RSSetViewports(context, 1, &vp);
+-    if (render_target->clip_stack.count)
++    if (d2d_device_context_get_clip(render_target, &clip_rect))
+     {
+-        const D2D1_RECT_F *clip_rect;
+-
+-        clip_rect = &render_target->clip_stack.stack[render_target->clip_stack.count - 1];
+-        scissor_rect.left = floorf(clip_rect->left);
+-        scissor_rect.top = floorf(clip_rect->top);
+-        scissor_rect.right = ceilf(clip_rect->right);
+-        scissor_rect.bottom = ceilf(clip_rect->bottom);
++        scissor_rect.left = floorf(clip_rect.left);
++        scissor_rect.top = floorf(clip_rect.top);
++        scissor_rect.right = ceilf(clip_rect.right);
++        scissor_rect.bottom = ceilf(clip_rect.bottom);
+     }
+     else
+     {
+@@ -183,7 +237,9 @@
+     ID3D11DeviceContext1_OMSetRenderTargets(context, 1, &render_target->target.bitmap->rtv, NULL);
+     if (brush)
+     {
+-        ID3D11DeviceContext1_OMSetBlendState(context, render_target->bs, NULL, D3D11_DEFAULT_SAMPLE_MASK);
++        if (render_target->drawing_state.primitiveBlend == D2D1_PRIMITIVE_BLEND_SOURCE_OVER
++                || FAILED(d2d_primitive_blend_bind(render_target, context, shape_type == D2D_SHAPE_TYPE_COVERAGE)))
++            ID3D11DeviceContext1_OMSetBlendState(context, render_target->bs, NULL, D3D11_DEFAULT_SAMPLE_MASK);
+         d2d_brush_bind_resources(brush, render_target, 0);
+     }
+     else
+@@ -218,7 +274,7 @@
+ {
+     if (FAILED(context->error.code))
+         return FALSE;
+-    if (context->drawing)
++    if (context->drawing && !(context->target.type == D2D_TARGET_BITMAP && context->target.bitmap->room == D2D_ROOM_NONE))
+         return TRUE;
+     d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+     return FALSE;
+@@ -285,6 +341,12 @@
+         *out = &context->ID2D1GdiInteropRenderTarget_iface;
+         return S_OK;
+     }
++    else if (IsEqualGUID(iid, &IID_d2d_device_context_more))
++    {
++        ID2D1DeviceContext6_AddRef(&context->ID2D1DeviceContext6_iface);
++        *out = &context->more_vtbl;
++        return S_OK;
++    }
+ 
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+ 
+@@ -318,6 +380,12 @@
+         for (unsigned int slot=0;slot<ARRAY_SIZE(context->aa_cache);slot++)
+             aa_drop(context->aa_cache[slot]);
+         ID3D11PixelShader_Release(context->coverage_ps);
++        for (i = 0; i < ARRAY_SIZE(context->copy_ps); ++i)
++            if (context->copy_ps[i]) ID3D11PixelShader_Release(context->copy_ps[i]);
++        for (i = 0; i < ARRAY_SIZE(context->min_ps); ++i)
++            if (context->min_ps[i]) ID3D11PixelShader_Release(context->min_ps[i]);
++        for (i = 0; i < ARRAY_SIZE(context->blends); ++i)
++            if (context->blends[i]) ID3D11BlendState_Release(context->blends[i]);
+         d2d_clip_stack_cleanup(&context->clip_stack);
+         IDWriteRenderingParams_Release(context->default_text_rendering_params);
+         if (context->text_rendering_params)
+@@ -1103,14 +1171,73 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_fill_mesh(context->target.command_list, context, mesh, brush);
+ }
++
++/* 拿一张图的透明度当遮罩填色（fillmask.cpp）：来源夹进图里，目标不给就从原点按来源的大小放，倒着给的照正的画，
++ * 放大时线性取；画刷照自己的位置，不跟着遮罩走。 */
++void d2d_device_context_fill_opacity_mask(struct d2d_device_context *context, ID2D1Bitmap *mask,
++        ID2D1Brush *brush, const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect)
++{
++    static const D2D1_BITMAP_BRUSH_PROPERTIES1 mask_desc =
++            {D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_LINEAR};
++    ID2D1RectangleGeometry *geometry;
++    struct d2d_brush *opacity_brush;
++    D2D1_BRUSH_PROPERTIES brush_desc;
++    D2D1_RECT_F s, d;
++    D2D1_SIZE_F size;
++    float width, height;
++    HRESULT hr;
++
++    size = ID2D1Bitmap_GetSize(mask);
++    d2d_rect_set(&s, 0.0f, 0.0f, size.width, size.height);
++    if (src_rect)
++        d2d_rect_set(&s, min(max(min(src_rect->left, src_rect->right), 0.0f), size.width),
++                min(max(min(src_rect->top, src_rect->bottom), 0.0f), size.height),
++                min(max(max(src_rect->left, src_rect->right), 0.0f), size.width),
++                min(max(max(src_rect->top, src_rect->bottom), 0.0f), size.height));
++    width = s.right - s.left;
++    height = s.bottom - s.top;
++    if (dst_rect)
++        d2d_rect_set(&d, min(dst_rect->left, dst_rect->right), min(dst_rect->top, dst_rect->bottom),
++                max(dst_rect->left, dst_rect->right), max(dst_rect->top, dst_rect->bottom));
++    else
++        d2d_rect_set(&d, 0.0f, 0.0f, width, height);
++    if (!(d.right > d.left) || !(d.bottom > d.top))
++        return;
+ 
++    /* 来源没有宽的，整块都取那一列。 */
++    width = max(width, size.width / 65536.0f);
++    height = max(height, size.height / 65536.0f);
++    brush_desc.opacity = 1.0f;
++    brush_desc.transform._11 = (d.right - d.left) / width;
++    brush_desc.transform._12 = 0.0f;
++    brush_desc.transform._21 = 0.0f;
++    brush_desc.transform._22 = (d.bottom - d.top) / height;
++    brush_desc.transform._31 = d.left - s.left * brush_desc.transform._11;
++    brush_desc.transform._32 = d.top - s.top * brush_desc.transform._22;
++
++    if (FAILED(hr = ID2D1Factory_CreateRectangleGeometry(context->factory, &d, &geometry)))
++    {
++        d2d_device_context_set_error(context, hr);
++        return;
++    }
++    if (SUCCEEDED(hr = d2d_bitmap_brush_create(context->factory, mask, &mask_desc, &brush_desc, &opacity_brush)))
++    {
++        d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)geometry),
++                unsafe_impl_from_ID2D1Brush(brush), opacity_brush);
++        ID2D1Brush_Release(&opacity_brush->ID2D1Brush_iface);
++    }
++    else
++        d2d_device_context_set_error(context, hr);
++    ID2D1RectangleGeometry_Release(geometry);
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_FillOpacityMask(ID2D1DeviceContext6 *iface,
+         ID2D1Bitmap *mask, ID2D1Brush *brush, D2D1_OPACITY_MASK_CONTENT content,
+         const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, mask %p, brush %p, content %#x, dst_rect %s, src_rect %s stub!\n",
++    TRACE("iface %p, mask %p, brush %p, content %#x, dst_rect %s, src_rect %s.\n",
+             iface, mask, brush, content, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
+ 
+     if (!d2d_device_context_can_draw(context))
+@@ -1130,6 +1257,8 @@
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_fill_opacity_mask(context->target.command_list, context, mask, brush, dst_rect, src_rect);
++    else
++        d2d_device_context_fill_opacity_mask(context, mask, brush, dst_rect, src_rect);
+ }
+ 
+ static void d2d_device_context_draw_bitmap(struct d2d_device_context *context, ID2D1Bitmap *bitmap,
+@@ -1492,8 +1621,10 @@
+ 
+     m = *transform;
+     *transform = identity;
++    context->drawing_glyphs = TRUE;
+     d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)geometry),
+             unsafe_impl_from_ID2D1Brush(brush), unsafe_impl_from_ID2D1Brush((ID2D1Brush *)opacity_brush));
++    context->drawing_glyphs = FALSE;
+     *transform = m;
+ 
+ done:
+@@ -1816,19 +1947,12 @@
+     context->text_rendering_params = state_block_impl->text_rendering_params;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_device_context_PushAxisAlignedClip(ID2D1DeviceContext6 *iface,
+-        const D2D1_RECT_F *clip_rect, D2D1_ANTIALIAS_MODE antialias_mode)
++void d2d_device_context_clip_to_pixels(const struct d2d_device_context *context, const D2D1_RECT_F *clip_rect,
++        D2D1_ANTIALIAS_MODE antialias_mode, D2D1_RECT_F *pixels)
+ {
+-    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+-    D2D1_RECT_F transformed_rect;
+     float x_scale, y_scale;
+     D2D1_POINT_2F point;
+ 
+-    TRACE("iface %p, clip_rect %s, antialias_mode %#x.\n", iface, debug_d2d_rect_f(clip_rect), antialias_mode);
+-
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-        d2d_command_list_push_clip(context->target.command_list, clip_rect, antialias_mode);
+-
+     /* d2daa 转/裁0、裁1：先求设备坐标外框，硬裁剪再取中心。 */
+     x_scale=context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiX/96;
+     y_scale=context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiY/96;
+@@ -1843,10 +1967,23 @@
+             point.x=ceilf(point.x-.5f);
+             point.y=ceilf(point.y-.5f);
+         }
+-        if (!i) d2d_rect_set(&transformed_rect,point.x,point.y,point.x,point.y);
+-        else d2d_rect_expand(&transformed_rect,&point);
++        if (!i) d2d_rect_set(pixels,point.x,point.y,point.x,point.y);
++        else d2d_rect_expand(pixels,&point);
+     }
++}
++
++static void STDMETHODCALLTYPE d2d_device_context_PushAxisAlignedClip(ID2D1DeviceContext6 *iface,
++        const D2D1_RECT_F *clip_rect, D2D1_ANTIALIAS_MODE antialias_mode)
++{
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D2D1_RECT_F transformed_rect;
+ 
++    TRACE("iface %p, clip_rect %s, antialias_mode %#x.\n", iface, debug_d2d_rect_f(clip_rect), antialias_mode);
++
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++        d2d_command_list_push_clip(context->target.command_list, clip_rect, antialias_mode);
++
++    d2d_device_context_clip_to_pixels(context, clip_rect, antialias_mode, &transformed_rect);
+     if (!d2d_clip_stack_push(&context->clip_stack, &transformed_rect))
+         d2d_device_context_set_error(context,E_OUTOFMEMORY);
+ }
+@@ -2979,6 +3116,7 @@
+ 
+     if (primitive_blend > D2D1_PRIMITIVE_BLEND_MAX)
+     {
++        /* 真 Windows 不认就不理，留着上一个，画完也不报错（twenty/blendbad.cpp） */
+         WARN("Unknown blend mode %u.\n", primitive_blend);
+         return;
+     }
+@@ -3058,7 +3196,7 @@
+     ID2D1DeviceContext6_SetDpi(dc,96,96);
+     ID2D1DeviceContext6_BeginDraw(dc);
+     ID2D1DeviceContext6_Clear(dc,&clear);
+-    hr=d2d_replay(tmp,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    hr=d2d_replay(tmp,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER,TRUE);
+     if (hr==E_NOINTERFACE)
+         hr=rest_draw_source(tmp,image,&offset,NULL,D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_SOURCE_OVER);
+     end = ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
+@@ -3066,17 +3204,12 @@
+     return FAILED(hr) ? hr : end;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
++static void d2d_device_context_draw_image(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
+         D2D1_COMPOSITE_MODE composite_mode)
+ {
+-    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+     ID2D1Bitmap *bitmap;
+ 
+-    TRACE("iface %p, image %p, target_offset %s, image_rect %s, interpolation_mode %#x, composite_mode %#x.\n",
+-            iface, image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect),
+-            interpolation_mode, composite_mode);
+-
+     if (!d2d_device_context_can_draw(context))
+         return;
+ 
+@@ -3104,7 +3237,7 @@
+ 
+     {
+         HRESULT replay=image && composite_mode==D2D1_COMPOSITE_MODE_SOURCE_OVER
+-                ? d2d_replay(context,image,target_offset,image_rect,composite_mode) : E_NOINTERFACE;
++                ? d2d_replay(context,image,target_offset,image_rect,composite_mode,FALSE) : E_NOINTERFACE;
+         if (replay!=E_NOINTERFACE)
+         {
+             if (FAILED(replay)) d2d_device_context_set_error(context,replay);
+@@ -3118,7 +3251,7 @@
+             hr=d2d_draw_graph(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
+             if (FAILED(hr) && composite_mode!=D2D1_COMPOSITE_MODE_SOURCE_OVER)
+             {
+-                replay=d2d_replay(context,image,target_offset,image_rect,composite_mode);
++                replay=d2d_replay(context,image,target_offset,image_rect,composite_mode,FALSE);
+                 if (replay!=E_NOINTERFACE) hr=replay;
+             }
+         }
+@@ -3126,6 +3259,23 @@
+     }
+ }
+ 
++static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
++        D2D1_COMPOSITE_MODE composite_mode)
++{
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D2D1_PRIMITIVE_BLEND blend = context->drawing_state.primitiveBlend;
++
++    TRACE("iface %p, image %p, target_offset %s, image_rect %s, interpolation_mode %#x, composite_mode %#x.\n",
++            iface, image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect),
++            interpolation_mode, composite_mode);
++
++    /* 画图像按给它的合成方式，不看 SetPrimitiveBlend（primblend.cpp）。 */
++    context->drawing_state.primitiveBlend = D2D1_PRIMITIVE_BLEND_SOURCE_OVER;
++    d2d_device_context_draw_image(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
++    context->drawing_state.primitiveBlend = blend;
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGdiMetafile(ID2D1DeviceContext6 *iface,
+         ID2D1GdiMetafile *metafile, const D2D1_POINT_2F *target_offset)
+ {
+@@ -3209,7 +3359,7 @@
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, mask %p, brush %p, dst_rect %s, src_rect %s stub!\n",
++    TRACE("iface %p, mask %p, brush %p, dst_rect %s, src_rect %s.\n",
+             iface, mask, brush, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
+ 
+     if (!d2d_device_context_can_draw(context))
+@@ -3223,6 +3373,8 @@
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_fill_opacity_mask(context->target.command_list, context, mask, brush, dst_rect, src_rect);
++    else
++        d2d_device_context_fill_opacity_mask(context, mask, brush, dst_rect, src_rect);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateFilledGeometryRealization(ID2D1DeviceContext6 *iface,
+@@ -4762,13 +4914,18 @@
+     "    return float4(0.0, 0.0, 0.0, brush.opacity);\n"
+     "}\n"
+     "\n"
+-    "float4 main(struct input i) : SV_Target\n"
++    "static float glyphs = 1.0;\n"
++    "\n"
++    "float4 paint(struct input i)\n"
+     "{\n"
+     "    float4 colour;\n"
+     "\n"
+     "    colour = sample_brush(colour_brush, t0, s0, b0, i.p);\n"
+     "    if (opacity_brush.type < BRUSH_TYPE_COUNT)\n"
+-    "        colour *= sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
++    "    {\n"
++    "        glyphs = sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
++    "        colour *= glyphs;\n"
++    "    }\n"
+     "\n"
+     "#ifdef D2D_COVERAGE\n"
+     /* d2daa 层：字节目标先把内容乘层透明度舍入，再乘遮罩字节。 */
+@@ -4832,7 +4989,47 @@
+     "\n"
+     "    return colour;\n"
+     "#endif\n"
+-    "}\n";
++    "}\n"
++    "\n"
++    "#if defined(D2D_COPY)\n"
++    "void main(struct input i, out float4 colour : SV_Target0, out float4 part : SV_Target1)\n"
++    "{\n"
++    "    colour = paint(i);\n"
++    "#ifdef D2D_GLYPHS\n"
++    "    part = glyphs;\n"
++    "#else\n"
++    "    part = i.b.w;\n"
++    "#endif\n"
++    "}\n"
++    "#elif defined(D2D_MIN)\n"
++    "float4 main(struct input i) : SV_Target\n"
++    "{\n"
++    "    float4 colour = paint(i);\n"
++    "    return colour + 1.0 - colour.a;\n"
++    "}\n"
++    "#else\n"
++    "float4 main(struct input i) : SV_Target\n"
++    "{\n"
++    "    return paint(i);\n"
++    "}\n"
++    "#endif\n";
++static HRESULT d2d_primitive_blend_shader(struct d2d_device_context *context, const char *name, const char *more,
++        ID3D11PixelShader **shader)
++{
++    const D3D_SHADER_MACRO defines[] = {{name, "1"}, {more, "1"}, {NULL, NULL}};
++    ID3D10Blob *code;
++    HRESULT hr;
++
++    if (*shader) return S_OK;
++    if (FAILED(hr = D3DCompile(shape_ps_code, sizeof(shape_ps_code) - 1, "blend", defines, NULL, "main", "ps_4_0",
++            0, 0, &code, NULL)))
++        return hr;
++    hr = ID3D11Device1_CreatePixelShader(context->d3d_device, ID3D10Blob_GetBufferPointer(code),
++            ID3D10Blob_GetBufferSize(code), NULL, shader);
++    ID3D10Blob_Release(code);
++    return hr;
++}
++
+ static const struct shape_info
+ {
+     enum d2d_shape_type shape_type;
+@@ -4888,6 +5085,7 @@
+     render_target->ID2D1GdiInteropRenderTarget_iface.lpVtbl = &d2d_gdi_interop_render_target_vtbl;
+     render_target->IDWriteTextRenderer_iface.lpVtbl = &d2d_text_renderer_vtbl;
+     render_target->IUnknown_iface.lpVtbl = &d2d_device_context_inner_unknown_vtbl;
++    render_target->more_vtbl = &d2d_device_context_more_vtbl;
+     render_target->refcount = 1;
+     /* d2drest controls：精度自动，默认每块 1024×1024。 */
+     render_target->controls.tileSize.width=render_target->controls.tileSize.height=1024;
+@@ -5169,6 +5367,12 @@
+     {
+         ID2D1Device6_AddRef(iface);
+         *out = iface;
++        return S_OK;
++    }
++    if (IsEqualGUID(iid, &IID_d2d_device_more))
++    {
++        ID2D1Device6_AddRef(iface);
++        *out = &impl_from_ID2D1Device(iface)->more_vtbl;
+         return S_OK;
+     }
+ 
+@@ -5484,6 +5688,7 @@
+     ID3D10Blob *compiled;
+ 
+     device->ID2D1Device6_iface.lpVtbl = &d2d_device_vtbl;
++    device->more_vtbl = &d2d_device_more_vtbl;
+     device->refcount = 1;
+     /* d2drest memory：设备初始纹理预算 128 MiB。 */
+     device->texture_limit=128u*1024*1024;
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -144,11 +144,12 @@
+     }
+     if (out == ctx->target.bitmap)
+     {
+-        if (ctx->clip_stack.count)
++        D2D1_RECT_F r;
++
++        if (d2d_device_context_get_clip(ctx,&r))
+         {
+-            const D2D1_RECT_F *r = &ctx->clip_stack.stack[ctx->clip_stack.count-1];
+-            clip.left = ceilf(r->left-.5f); clip.top = ceilf(r->top-.5f);
+-            clip.right = ceilf(r->right-.5f); clip.bottom = ceilf(r->bottom-.5f);
++            clip.left = ceilf(r.left-.5f); clip.top = ceilf(r.top-.5f);
++            clip.right = ceilf(r.right-.5f); clip.bottom = ceilf(r.bottom-.5f);
+         }
+         if (FAILED(hr = fx_blend_state(ctx,mode,&bs))) return hr;
+     }
+@@ -469,7 +470,47 @@
+ #include "effect_dispatch.h"
+ #include "effect_noise.h"
+ #include "effect_eval.h"
++
++/* 画刷的来源矩形比内容大时，外头是透明的，伸出去、重复都从矩形的边算，不从内容的边算（listclear.cpp）：放到一张够大的空白图上。 */
++static HRESULT fx_brush_room(struct d2d_device_context *ctx, D2D1_RECT_F want, struct fx_surface *out)
++{
++    ID2D1DeviceContext6 *dc = &ctx->ID2D1DeviceContext6_iface;
++    D2D1_BITMAP_PROPERTIES1 props = {{0}, 96, 96, D2D1_BITMAP_OPTIONS_TARGET, NULL};
++    static const float clear[4];
++    ID3D11DeviceContext *d3d;
++    D2D1_POINT_2U at;
++    D2D1_SIZE_U size;
++    ID2D1Bitmap1 *room;
++    HRESULT hr;
+ 
++    want = fx_cover(want);
++    if (!out->bitmap || !(want.right - want.left > 0) || !(want.bottom - want.top > 0)
++            || want.right - want.left > 16384 || want.bottom - want.top > 16384
++            || (want.right - want.left) * (want.bottom - want.top) > 16777216
++            || out->rect.left < want.left || out->rect.top < want.top
++            || out->rect.right > want.right || out->rect.bottom > want.bottom
++            || !memcmp(&want, &out->rect, sizeof(want)))
++        return S_OK;
++    size.width = want.right - want.left;
++    size.height = want.bottom - want.top;
++    props.pixelFormat = out->bitmap->format;
++    if (FAILED(hr = ID2D1DeviceContext6_CreateBitmap(dc, size, NULL, 0, &props, &room))) return hr;
++    ID3D11Device1_GetImmediateContext(ctx->d3d_device, &d3d);
++    ID3D11DeviceContext_ClearRenderTargetView(d3d, d2d_graph_bitmap((ID2D1Bitmap *)room)->rtv, clear);
++    ID3D11DeviceContext_Release(d3d);
++    at.x = out->rect.left - want.left;
++    at.y = out->rect.top - want.top;
++    if (FAILED(hr = ID2D1Bitmap1_CopyFromBitmap(room, &at, (ID2D1Bitmap *)&out->bitmap->ID2D1Bitmap1_iface, NULL)))
++    {
++        ID2D1Bitmap1_Release(room);
++        return hr;
++    }
++    ID2D1Bitmap1_Release(&out->bitmap->ID2D1Bitmap1_iface);
++    out->bitmap = d2d_graph_bitmap((ID2D1Bitmap *)room);
++    out->rect = want;
++    return S_OK;
++}
++
+ /* Learn ID2D1ImageBrush：先求图像再绑定资源，避免在绘制锁里回调特效。 */
+ HRESULT d2d_resolve_brush(struct d2d_device_context *ctx, struct d2d_brush *src, struct d2d_brush *dst)
+ {
+@@ -478,6 +519,7 @@
+     D2D1_MATRIX_3X2_F m={1,0,0,1,0,0};
+     HRESULT hr;
+     if (FAILED(hr=fx_eval(ctx,src->u.image.image,r,&out,0))) return hr;
++    if (FAILED(hr=fx_brush_room(ctx,r,&out))) { fx_release(&out); return hr; }
+     *dst=*src;
+     dst->type=D2D_BRUSH_TYPE_BITMAP;
+     dst->u.bitmap.bitmap=out.bitmap;
+@@ -569,6 +611,7 @@
+     ID2D1Image *child;
+     struct fx_program s;
+     ID3D11PixelShader *ps;
++    D2D1_RECT_F room;
+     HRESULT hr;
+ 
+     if (filter > D2D1_INTERPOLATION_MODE_LINEAR || !image) return E_NOTIMPL;
+@@ -586,7 +629,7 @@
+         bounds = fx_intersect(bounds,src);
+         inv._31 += src.left; inv._32 += src.top;
+     }
+-    if (ctx->clip_stack.count) view = fx_intersect(view,ctx->clip_stack.stack[ctx->clip_stack.count-1]);
++    if (d2d_device_context_get_clip(ctx,&room)) view = fx_intersect(view,room);
+     /* Learn「DrawImage」：先反变换裁剪区，再限制到指定的图像矩形。 */
+     if (fx_empty(view)) return S_OK;
+     need = fx_intersect(fx_pad(d2d_graph_transform(view,&inv),1,1),fx_pad(bounds,1,1));
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -121,6 +121,13 @@
+     {
+         ID2D1Factory7_AddRef(iface);
+         *out = &factory->ID2D1Multithread_iface;
++        return S_OK;
++    }
++
++    if (IsEqualGUID(iid, &IID_d2d_factory_more))
++    {
++        ID2D1Factory7_AddRef(iface);
++        *out = &factory->more_vtbl;
+         return S_OK;
+     }
+ 
+@@ -1391,6 +1398,7 @@
+         WARN("Ignoring debug level %#x.\n", factory_options->debugLevel);
+ 
+     factory->ID2D1Factory7_iface.lpVtbl = &d2d_factory_vtbl;
++    factory->more_vtbl = &d2d_factory_more_vtbl;
+     factory->ID2D1Multithread_iface.lpVtbl = factory_type == D2D1_FACTORY_TYPE_SINGLE_THREADED ?
+             &d2d_factory_multithread_noop_vtbl : &d2d_factory_multithread_vtbl;
+     factory->factory_type = factory_type;
+--- /dev/null
++++ b/dlls/d2d1/more.c
+@@ -0,0 +1,521 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Two interfaces of Direct2D that are in no public header. WinUI 3 asks a
++ * device context and a factory for them and stops drawing without them. What
++ * each place does was found by asking Windows Server 2022 and 2025, which
++ * agree: tools/nt-answers/twenty/d2dmore.cpp. Nobody seen so far asks for the
++ * places marked "not seen". */
++
++#include "d2d1_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(d2d);
++
++struct context_more_vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID iid, void **out);
++    ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(void *iface);
++    void *not_seen_3[4];
++    HRESULT (STDMETHODCALLTYPE *set_target)(void *iface, ID2D1Bitmap *bitmap, void *other);
++    void *not_seen_8;
++    HRESULT (STDMETHODCALLTYPE *set_room)(void *iface, ID2D1Bitmap *bitmap, const RECT *rect);
++    HRESULT (STDMETHODCALLTYPE *set_outer_clip)(void *iface, const D2D1_RECT_F *rect, D2D1_ANTIALIAS_MODE mode);
++    void *not_seen_11;
++    HRESULT (STDMETHODCALLTYPE *share_bitmap)(void *iface, ID2D1Bitmap *bitmap, const D2D1_BITMAP_PROPERTIES1 *desc,
++            ID2D1Bitmap1 **out);
++    void *not_seen_13[2];
++    void (STDMETHODCALLTYPE *unknown_15)(void *iface, void *what);
++    void *not_seen_16;
++};
++
++static struct d2d_device_context *context_from_more(void *iface)
++{
++    return CONTAINING_RECORD((const void **)iface, struct d2d_device_context, more_vtbl);
++}
++
++static HRESULT STDMETHODCALLTYPE context_more_QueryInterface(void *iface, REFIID iid, void **out)
++{
++    return IUnknown_QueryInterface(context_from_more(iface)->outer_unknown, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE context_more_AddRef(void *iface)
++{
++    return IUnknown_AddRef(context_from_more(iface)->outer_unknown);
++}
++
++static ULONG STDMETHODCALLTYPE context_more_Release(void *iface)
++{
++    return IUnknown_Release(context_from_more(iface)->outer_unknown);
++}
++
++/* 每一格各有一份，日志里看得出是第几格 */
++#define CONTEXT_NOT_SEEN(n) \
++static HRESULT STDMETHODCALLTYPE context_more_not_seen_##n(void *iface, void *a, void *b, void *c) \
++{ \
++    FIXME("iface %p, place " #n " of the context, %p, %p, %p, nobody has explained it yet.\n", iface, a, b, c); \
++    return E_NOTIMPL; \
++}
++CONTEXT_NOT_SEEN(3) CONTEXT_NOT_SEEN(4) CONTEXT_NOT_SEEN(5) CONTEXT_NOT_SEEN(6) CONTEXT_NOT_SEEN(8)
++CONTEXT_NOT_SEEN(11) CONTEXT_NOT_SEEN(13) CONTEXT_NOT_SEEN(14) CONTEXT_NOT_SEEN(16)
++
++static struct d2d_bitmap *bitmap_from_anything(void *object)
++{
++    ID2D1Bitmap *bitmap;
++
++    if (!object || FAILED(IUnknown_QueryInterface((IUnknown *)object, &IID_ID2D1Bitmap, (void **)&bitmap)))
++        return NULL;
++    ID2D1Bitmap_Release(bitmap);
++    return unsafe_impl_from_ID2D1Bitmap(bitmap);
++}
++
++/* SetTarget that answers. The second thing is another object of Direct2D's; only none has been seen. */
++static HRESULT STDMETHODCALLTYPE context_more_set_target(void *iface, ID2D1Bitmap *bitmap, void *other)
++{
++    struct d2d_device_context *context = context_from_more(iface);
++
++    TRACE("iface %p, bitmap %p, other %p.\n", iface, bitmap, other);
++
++    if (other) FIXME("Something goes with the target: %p.\n", other);
++    ID2D1DeviceContext6_SetTarget(&context->ID2D1DeviceContext6_iface, (ID2D1Image *)bitmap);
++    return S_OK;
++}
++
++/* From here on only this part of the bitmap, in pixels, is painted, whoever paints it and however the
++ * context is moved or scaled. Without a rectangle nothing may be painted any more. It stays with this one
++ * bitmap: another one on the same surface is not limited. */
++static HRESULT STDMETHODCALLTYPE context_more_set_room(void *iface, ID2D1Bitmap *bitmap, const RECT *rect)
++{
++    struct d2d_bitmap *object = bitmap_from_anything(bitmap);
++
++    TRACE("iface %p, bitmap %p, rect %s.\n", iface, bitmap, wine_dbgstr_rect(rect));
++
++    if (!object) return E_INVALIDARG;
++    object->room = rect ? D2D_ROOM_PART : D2D_ROOM_NONE;
++    if (rect)
++    {
++        /* Windows takes one that is too big at its word and loses the device over it. */
++        object->room_rect.left = max(0, min(rect->left, rect->right));
++        object->room_rect.top = max(0, min(rect->top, rect->bottom));
++        object->room_rect.right = min(object->pixel_size.width, max(rect->left, rect->right));
++        object->room_rect.bottom = min(object->pixel_size.height, max(rect->top, rect->bottom));
++    }
++    return S_OK;
++}
++
++/* Called once for every frame the compositor draws. It takes one argument and answers nothing (a 32-bit caller finds
++ * its stack one argument shorter); no difference in the picture has been found. */
++static void STDMETHODCALLTYPE context_more_unknown_15(void *iface, void *what)
++{
++    static int once;
++
++    if (!once++)
++        FIXME("iface %p, what %p, nobody has explained place 15 yet.\n", iface, what);
++}
++
++/* One clip around all others. It is placed by the transform of this moment, and stays through SetTarget and
++ * EndDraw until the next one takes its place. */
++static HRESULT STDMETHODCALLTYPE context_more_set_outer_clip(void *iface, const D2D1_RECT_F *rect,
++        D2D1_ANTIALIAS_MODE mode)
++{
++    struct d2d_device_context *context = context_from_more(iface);
++
++    TRACE("iface %p, rect %s, mode %#x.\n", iface, debug_d2d_rect_f(rect), mode);
++
++    if ((context->outer_clipped = !!rect))
++        d2d_device_context_clip_to_pixels(context, rect, mode, &context->outer_clip);
++    return S_OK;
++}
++
++/* CreateSharedBitmap for a bitmap, except that the options are said: they must be those the bitmap has. */
++static HRESULT STDMETHODCALLTYPE context_more_share_bitmap(void *iface, ID2D1Bitmap *bitmap,
++        const D2D1_BITMAP_PROPERTIES1 *desc, ID2D1Bitmap1 **out)
++{
++    struct d2d_device_context *context = context_from_more(iface);
++    struct d2d_bitmap *source = bitmap_from_anything(bitmap), *object;
++    D2D1_BITMAP_PROPERTIES1 same;
++    HRESULT hr;
++
++    TRACE("iface %p, bitmap %p, desc %p, out %p.\n", iface, bitmap, desc, out);
++
++    if (!out) return E_INVALIDARG;
++    *out = NULL;
++    if (!bitmap) return E_INVALIDARG;
++    if (!source) return D2DERR_WRONG_FACTORY;
++    if (!desc)
++    {
++        same.pixelFormat = source->format;
++        same.dpiX = source->dpi_x;
++        same.dpiY = source->dpi_y;
++        same.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
++        same.colorContext = source->color_context;
++        desc = &same;
++    }
++    else if (desc->bitmapOptions != source->options) return E_INVALIDARG;
++    if (FAILED(hr = d2d_bitmap_create_shared(context, &IID_ID2D1Bitmap, bitmap, desc, &object))) return hr;
++    if (desc == &same) object->options = D2D1_BITMAP_OPTIONS_NONE;
++    *out = &object->ID2D1Bitmap1_iface;
++    return S_OK;
++}
++
++const struct context_more_vtbl d2d_device_context_more_vtbl =
++{
++    context_more_QueryInterface,
++    context_more_AddRef,
++    context_more_Release,
++    {context_more_not_seen_3, context_more_not_seen_4, context_more_not_seen_5, context_more_not_seen_6},
++    context_more_set_target,
++    context_more_not_seen_8,
++    context_more_set_room,
++    context_more_set_outer_clip,
++    context_more_not_seen_11,
++    context_more_share_bitmap,
++    {context_more_not_seen_13, context_more_not_seen_14},
++    context_more_unknown_15,
++    context_more_not_seen_16,
++};
++
++struct factory_more_vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID iid, void **out);
++    ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(void *iface);
++    void *not_seen_3;
++    HRESULT (STDMETHODCALLTYPE *combine)(void *iface, D2D1_COMBINE_MODE mode, ID2D1Geometry *first,
++            const D2D1_MATRIX_3X2_F *move_first, ID2D1Geometry *second, const D2D1_MATRIX_3X2_F *move_second,
++            float tolerance, ID2D1Geometry **out);
++    HRESULT (STDMETHODCALLTYPE *paint_ramp)(void *iface, const D2D1_GRADIENT_STOP *stops, UINT32 count, int centres,
++            D2D1_COLOR_SPACE from, D2D1_COLOR_SPACE between, D2D1_COLOR_SPACE to, D2D1_EXTEND_MODE extend,
++            D2D1_COLOR_INTERPOLATION_MODE mode, DXGI_FORMAT format, void *pixels, UINT32 size);
++    HRESULT (STDMETHODCALLTYPE *told)(void *iface, UINT_PTR value);
++    void *not_seen_7[8];
++    HRESULT (STDMETHODCALLTYPE *create_device)(void *iface, UINT32 value, IDXGIDevice *dxgi_device, void **out);
++    void *not_seen_16[8];
++};
++
++static struct d2d_factory *factory_from_more(void *iface)
++{
++    return CONTAINING_RECORD((const void **)iface, struct d2d_factory, more_vtbl);
++}
++
++static HRESULT STDMETHODCALLTYPE factory_more_QueryInterface(void *iface, REFIID iid, void **out)
++{
++    return ID2D1Factory7_QueryInterface(&factory_from_more(iface)->ID2D1Factory7_iface, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE factory_more_AddRef(void *iface)
++{
++    return ID2D1Factory7_AddRef(&factory_from_more(iface)->ID2D1Factory7_iface);
++}
++
++static ULONG STDMETHODCALLTYPE factory_more_Release(void *iface)
++{
++    return ID2D1Factory7_Release(&factory_from_more(iface)->ID2D1Factory7_iface);
++}
++
++#define FACTORY_NOT_SEEN(n) \
++static HRESULT STDMETHODCALLTYPE factory_more_not_seen_##n(void *iface, void *a, void *b, void *c) \
++{ \
++    FIXME("iface %p, place " #n " of the factory, %p, %p, %p, nobody has explained it yet.\n", iface, a, b, c); \
++    return E_NOTIMPL; \
++}
++FACTORY_NOT_SEEN(3) FACTORY_NOT_SEEN(7) FACTORY_NOT_SEEN(8) FACTORY_NOT_SEEN(9) FACTORY_NOT_SEEN(10)
++FACTORY_NOT_SEEN(11) FACTORY_NOT_SEEN(12) FACTORY_NOT_SEEN(13) FACTORY_NOT_SEEN(14) FACTORY_NOT_SEEN(16)
++FACTORY_NOT_SEEN(17) FACTORY_NOT_SEEN(18) FACTORY_NOT_SEEN(19) FACTORY_NOT_SEEN(20) FACTORY_NOT_SEEN(21)
++FACTORY_NOT_SEEN(22) FACTORY_NOT_SEEN(23)
++
++/* Where the two rectangles meet is a rectangle again, and Windows says so. */
++static BOOL rectangles_meet(ID2D1Geometry *first, ID2D1Geometry *second, const D2D1_MATRIX_3X2_F *move, D2D1_RECT_F *r)
++{
++    ID2D1RectangleGeometry *g[2] = {NULL, NULL};
++    D2D1_RECT_F a, b;
++    BOOL both;
++
++    if (move && (move->_12 || move->_21 || move->_11 <= 0 || move->_22 <= 0)) return FALSE;
++    ID2D1Geometry_QueryInterface(first, &IID_ID2D1RectangleGeometry, (void **)&g[0]);
++    ID2D1Geometry_QueryInterface(second, &IID_ID2D1RectangleGeometry, (void **)&g[1]);
++    if ((both = g[0] && g[1]))
++    {
++        ID2D1RectangleGeometry_GetRect(g[0], &a);
++        ID2D1RectangleGeometry_GetRect(g[1], &b);
++        if (move)
++        {
++            b.left = b.left * move->_11 + move->_31;
++            b.right = b.right * move->_11 + move->_31;
++            b.top = b.top * move->_22 + move->_32;
++            b.bottom = b.bottom * move->_22 + move->_32;
++        }
++        r->left = max(a.left, b.left);
++        r->top = max(a.top, b.top);
++        r->right = min(a.right, b.right);
++        r->bottom = min(a.bottom, b.bottom);
++    }
++    if (g[0]) ID2D1RectangleGeometry_Release(g[0]);
++    if (g[1]) ID2D1RectangleGeometry_Release(g[1]);
++    return both && r->left < r->right && r->top < r->bottom;
++}
++
++/* CombineWithGeometry that hands back the shape itself. */
++static HRESULT STDMETHODCALLTYPE factory_more_combine(void *iface, D2D1_COMBINE_MODE mode, ID2D1Geometry *first,
++        const D2D1_MATRIX_3X2_F *move_first, ID2D1Geometry *second, const D2D1_MATRIX_3X2_F *move_second,
++        float tolerance, ID2D1Geometry **out)
++{
++    ID2D1Factory7 *factory = &factory_from_more(iface)->ID2D1Factory7_iface;
++    ID2D1TransformedGeometry *moved = NULL;
++    ID2D1PathGeometry *path = NULL;
++    ID2D1GeometrySink *sink = NULL;
++    D2D1_RECT_F r;
++    HRESULT hr;
++
++    TRACE("iface %p, mode %#x, first %p, move_first %p, second %p, move_second %p, tolerance %.8e, out %p.\n",
++            iface, mode, first, move_first, second, move_second, tolerance, out);
++
++    if (!out) return E_INVALIDARG;
++    *out = NULL;
++    if (!first || !second || (UINT32)mode > D2D1_COMBINE_MODE_EXCLUDE) return E_INVALIDARG;
++
++    if (!move_first && mode == D2D1_COMBINE_MODE_INTERSECT && rectangles_meet(first, second, move_second, &r))
++        return ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)factory, &r, (ID2D1RectangleGeometry **)out);
++
++    if (move_first && FAILED(hr = ID2D1Factory_CreateTransformedGeometry((ID2D1Factory *)factory,
++            first, move_first, &moved)))
++        return hr;
++    if (SUCCEEDED(hr = ID2D1Factory_CreatePathGeometry((ID2D1Factory *)factory, &path))
++            && SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
++    {
++        hr = ID2D1Geometry_CombineWithGeometry(moved ? (ID2D1Geometry *)moved : first, second, mode, move_second,
++                tolerance, (ID2D1SimplifiedGeometrySink *)sink);
++        if (SUCCEEDED(hr)) hr = ID2D1GeometrySink_Close(sink);
++        ID2D1GeometrySink_Release(sink);
++    }
++    if (moved) ID2D1TransformedGeometry_Release(moved);
++    if (SUCCEEDED(hr)) *out = (ID2D1Geometry *)path;
++    else if (path) ID2D1PathGeometry_Release(path);
++    return hr;
++}
++
++static float to_linear(float v)
++{
++    return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
++}
++
++static float to_srgb(float v)
++{
++    return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f;
++}
++
++static UINT16 to_half(float v)
++{
++    int e;
++    float m;
++
++    if (!(v > 0.0f)) return 0;
++    if (v >= 65504.0f) return 0x7bff;
++    m = frexpf(v, &e);
++    if (e < -13) return (UINT16)lrintf(ldexpf(v, 24));
++    return (UINT16)(((e + 14) << 10) + lrintf(ldexpf(m, 11)) - 0x400);
++}
++
++static UINT32 to_steps(float v, float top)
++{
++    return v <= 0.0f ? 0 : v >= 1.0f ? (UINT32)top : (UINT32)(v * top + 0.5f);
++}
++
++/* The row of colours a gradient brush looks up, painted into memory: from the first stop to the last, alpha
++ * multiplied in. The stops are taken to linear light when "from" and "between" differ, and what comes out is
++ * taken back when "between" is linear. A clamped row has the stops at its first and last pixel, any other
++ * one looks at the middle of each pixel. */
++static HRESULT STDMETHODCALLTYPE factory_more_paint_ramp(void *iface, const D2D1_GRADIENT_STOP *stops, UINT32 count,
++        int centres, D2D1_COLOR_SPACE from, D2D1_COLOR_SPACE between, D2D1_COLOR_SPACE to, D2D1_EXTEND_MODE extend,
++        D2D1_COLOR_INTERPOLATION_MODE mode, DXGI_FORMAT format, void *pixels, UINT32 size)
++{
++    BOOL premultiplied = mode == D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED;
++    UINT32 bytes, width, x, i, k;
++
++    TRACE("iface %p, stops %p, count %u, centres %d, from %#x, between %#x, to %#x, extend %#x, mode %#x, format %#x, "
++            "pixels %p, size %u.\n", iface, stops, count, centres, from, between, to, extend, mode, format, pixels, size);
++
++    switch (format)
++    {
++        case DXGI_FORMAT_B8G8R8A8_UNORM:
++        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: bytes = 4; break;
++        case DXGI_FORMAT_R16G16B16A16_UNORM:
++        case DXGI_FORMAT_R16G16B16A16_FLOAT: bytes = 8; break;
++        case DXGI_FORMAT_R32G32B32A32_FLOAT: bytes = 16; break;
++        default: return E_INVALIDARG;
++    }
++    width = size / bytes;
++    if (!stops || !count || !pixels || !width || (width & (width - 1)) || centres < 0 || centres > 2
++            || from < D2D1_COLOR_SPACE_SRGB || from > D2D1_COLOR_SPACE_SCRGB
++            || between < D2D1_COLOR_SPACE_SRGB || between > D2D1_COLOR_SPACE_SCRGB
++            || to < D2D1_COLOR_SPACE_SRGB || to > D2D1_COLOR_SPACE_SCRGB
++            || (UINT32)extend > D2D1_EXTEND_MODE_MIRROR || (UINT32)mode > D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
++        return E_INVALIDARG;
++
++    for (x = 0; x < width; ++x)
++    {
++        float at = centres || extend != D2D1_EXTEND_MODE_CLAMP || width == 1 ? (x + 0.5f) / width : (float)x / (width - 1);
++        const D2D1_GRADIENT_STOP *pair[2];
++        float c[2][4], v[4], t = 0.0f;
++
++        for (i = 0; i < count && stops[i].position <= at; ++i) ;
++        pair[0] = &stops[i ? i - 1 : 0];
++        pair[1] = &stops[i < count ? i : count - 1];
++        if (pair[1]->position > pair[0]->position) t = (at - pair[0]->position) / (pair[1]->position - pair[0]->position);
++        for (k = 0; k < 2; ++k)
++        {
++            c[k][0] = pair[k]->color.r;
++            c[k][1] = pair[k]->color.g;
++            c[k][2] = pair[k]->color.b;
++            c[k][3] = pair[k]->color.a;
++            for (i = 0; i < 3; ++i)
++            {
++                if (from != between) c[k][i] = to_linear(c[k][i]);
++                if (premultiplied) c[k][i] *= c[k][3];
++            }
++        }
++        for (i = 0; i < 4; ++i) v[i] = c[0][i] + (c[1][i] - c[0][i]) * t;
++        for (i = 0; i < 3; ++i)
++        {
++            if (premultiplied) v[i] = v[3] > 0.0f ? v[i] / v[3] : 0.0f;
++            if (between == D2D1_COLOR_SPACE_SCRGB) v[i] = to_srgb(v[i]);
++            if (to == D2D1_COLOR_SPACE_SCRGB) v[i] = to_linear(v[i]);
++            v[i] *= v[3];
++            if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) v[i] = to_srgb(v[i]);
++        }
++        switch (format)
++        {
++            case DXGI_FORMAT_R32G32B32A32_FLOAT:
++                memcpy((float *)pixels + 4 * x, v, sizeof(v));
++                break;
++            case DXGI_FORMAT_R16G16B16A16_FLOAT:
++                for (i = 0; i < 4; ++i) ((UINT16 *)pixels)[4 * x + i] = to_half(v[i]);
++                break;
++            case DXGI_FORMAT_R16G16B16A16_UNORM:
++                for (i = 0; i < 4; ++i) ((UINT16 *)pixels)[4 * x + i] = to_steps(v[i], 65535.0f);
++                break;
++            default:
++                ((UINT32 *)pixels)[x] = to_steps(v[3], 255.0f) << 24 | to_steps(v[0], 255.0f) << 16
++                        | to_steps(v[1], 255.0f) << 8 | to_steps(v[2], 255.0f);
++                break;
++        }
++    }
++    return S_OK;
++}
++
++/* Said once, with 0, before anything is drawn. Nothing that can be seen changes. */
++static HRESULT STDMETHODCALLTYPE factory_more_told(void *iface, UINT_PTR value)
++{
++    TRACE("iface %p, value %#Ix.\n", iface, value);
++    return S_OK;
++}
++
++/* The other side of a device, which is what the factory's place 15 hands out. */
++struct device_more_vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID iid, void **out);
++    ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(void *iface);
++    void *places_3[21];
++};
++
++static ID2D1Device6 *device_from_more(void *iface)
++{
++    return &CONTAINING_RECORD((const void **)iface, struct d2d_device, more_vtbl)->ID2D1Device6_iface;
++}
++
++static HRESULT STDMETHODCALLTYPE device_more_QueryInterface(void *iface, REFIID iid, void **out)
++{
++    return ID2D1Device6_QueryInterface(device_from_more(iface), iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE device_more_AddRef(void *iface)
++{
++    return ID2D1Device6_AddRef(device_from_more(iface));
++}
++
++static ULONG STDMETHODCALLTYPE device_more_Release(void *iface)
++{
++    return ID2D1Device6_Release(device_from_more(iface));
++}
++
++/* The compositor says 2000 and 13107200 here when it has gone quiet. Every pair of numbers is answered with success and
++ * nothing that can be seen changes; we keep no spare textures of our own that could be let go. */
++static HRESULT STDMETHODCALLTYPE device_more_trim(void *iface, UINT32 milliseconds, UINT32 bytes,
++        void *third, void *fourth)
++{
++    TRACE("iface %p, milliseconds %u, bytes %u, %p, %p.\n", iface, milliseconds, bytes, third, fourth);
++    return S_OK;
++}
++
++#define DEVICE_NOT_SEEN(n) \
++static HRESULT STDMETHODCALLTYPE device_more_not_seen_##n(void *iface, void *a, void *b, void *c) \
++{ \
++    FIXME("iface %p, place " #n " of the device, %p, %p, %p, nobody has explained it yet.\n", iface, a, b, c); \
++    return E_NOTIMPL; \
++}
++DEVICE_NOT_SEEN(3) DEVICE_NOT_SEEN(4) DEVICE_NOT_SEEN(6) DEVICE_NOT_SEEN(7)
++DEVICE_NOT_SEEN(8) DEVICE_NOT_SEEN(9) DEVICE_NOT_SEEN(10) DEVICE_NOT_SEEN(11) DEVICE_NOT_SEEN(12)
++DEVICE_NOT_SEEN(13) DEVICE_NOT_SEEN(14) DEVICE_NOT_SEEN(15) DEVICE_NOT_SEEN(16) DEVICE_NOT_SEEN(17)
++DEVICE_NOT_SEEN(18) DEVICE_NOT_SEEN(19) DEVICE_NOT_SEEN(20) DEVICE_NOT_SEEN(21) DEVICE_NOT_SEEN(22)
++DEVICE_NOT_SEEN(23)
++
++const struct device_more_vtbl d2d_device_more_vtbl =
++{
++    device_more_QueryInterface,
++    device_more_AddRef,
++    device_more_Release,
++    {device_more_not_seen_3, device_more_not_seen_4, device_more_trim, device_more_not_seen_6,
++            device_more_not_seen_7, device_more_not_seen_8, device_more_not_seen_9, device_more_not_seen_10,
++            device_more_not_seen_11, device_more_not_seen_12, device_more_not_seen_13, device_more_not_seen_14,
++            device_more_not_seen_15, device_more_not_seen_16, device_more_not_seen_17, device_more_not_seen_18,
++            device_more_not_seen_19, device_more_not_seen_20, device_more_not_seen_21, device_more_not_seen_22,
++            device_more_not_seen_23},
++};
++
++/* A new device each time. Every value from 0 to 65536 and -1 gave the same kind of device. */
++static HRESULT STDMETHODCALLTYPE factory_more_create_device(void *iface, UINT32 value, IDXGIDevice *dxgi_device, void **out)
++{
++    ID2D1Device *device;
++    HRESULT hr;
++
++    TRACE("iface %p, value %#x, dxgi_device %p, out %p.\n", iface, value, dxgi_device, out);
++
++    if (!dxgi_device || !out)
++        return E_INVALIDARG;
++    if (FAILED(hr = ID2D1Factory1_CreateDevice((ID2D1Factory1 *)&factory_from_more(iface)->ID2D1Factory7_iface, dxgi_device, &device)))
++        return hr;
++    *out = &CONTAINING_RECORD(device, struct d2d_device, ID2D1Device6_iface)->more_vtbl;
++    return S_OK;
++}
++
++const struct factory_more_vtbl d2d_factory_more_vtbl =
++{
++    factory_more_QueryInterface,
++    factory_more_AddRef,
++    factory_more_Release,
++    factory_more_not_seen_3,
++    factory_more_combine,
++    factory_more_paint_ramp,
++    factory_more_told,
++    {factory_more_not_seen_7, factory_more_not_seen_8, factory_more_not_seen_9, factory_more_not_seen_10,
++            factory_more_not_seen_11, factory_more_not_seen_12, factory_more_not_seen_13, factory_more_not_seen_14},
++    factory_more_create_device,
++    {factory_more_not_seen_16, factory_more_not_seen_17, factory_more_not_seen_18, factory_more_not_seen_19,
++            factory_more_not_seen_20, factory_more_not_seen_21, factory_more_not_seen_22, factory_more_not_seen_23},
++};
+--- a/dlls/d2d1/print_list.h
++++ b/dlls/d2d1/print_list.h
+@@ -144,7 +144,7 @@
+     ID2D1DeviceContext6_SetDpi(dc,page->raster,page->raster);
+     ID2D1DeviceContext6_BeginDraw(dc);
+     ID2D1DeviceContext6_Clear(dc,&clear);
+-    hr=d2d_replay((struct d2d_device_context *)dc,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    hr=d2d_replay((struct d2d_device_context *)dc,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER,FALSE);
+     end=ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
+     ID2D1DeviceContext6_SetTarget(dc,NULL);
+     if (SUCCEEDED(hr)) hr=end;

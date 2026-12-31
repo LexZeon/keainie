@@ -26,12 +26,37 @@ pub struct NameHold {
     holder: Option<Kept>,
     /// 名字记在哪个目录里。目录自己的句柄可以一个也没有（按整条路径走到的），名字还占着，记着它的那份目录就要还在
     _inside: Option<Kept>,
+    path: Path,
+}
+
+/// 从根写起的整条名字，问起来才用得到（`NtQueryObject` 的第 1 类，tools/nt-answers/twenty/objnames.c）
+#[derive(Default)]
+enum Path {
+    #[default]
+    None,
+    /// 建的时候就知道的
+    Known(Vec<u16>),
+    /// 几个进程共用的：写法照建它的那个进程的，问起来再去表里看
+    Shared(&'static dyn crate::shared::Shelf, u64),
 }
 type Kept = Arc<dyn std::any::Any + Send + Sync>;
 
 impl NameHold {
-    pub fn shared(holder: Kept) -> NameHold {
-        NameHold { holder: Some(holder), _inside: None }
+    pub fn shared(record: &crate::shared::Record) -> NameHold {
+        let path = Path::Shared(record.shelf, record.serial);
+        NameHold { holder: Some(record.holder.clone()), _inside: None, path }
+    }
+    /// 整条名字是 `path`
+    pub(crate) fn called(self, path: Vec<u16>) -> NameHold {
+        NameHold { path: Path::Known(path), ..self }
+    }
+    /// 整条名字。没有名字、问不到的是空的
+    pub(crate) fn path(&self) -> Vec<u16> {
+        match &self.path {
+            Path::None => Vec::new(),
+            Path::Known(path) => path.clone(),
+            Path::Shared(shelf, serial) => crate::names::shared_path(*shelf, *serial).unwrap_or_default(),
+        }
     }
     /// 是不是几个进程共用的
     pub(crate) fn is_shared(&self) -> bool {
@@ -67,13 +92,13 @@ pub struct Lent<T> {
 }
 
 /// [`Handles::describe`] 查到的：对象和权限、两个标志、这个进程里有几个句柄指着同一个对象。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Described<T> {
     pub opened: Opened<T>,
     pub flags: HandleFlags,
     pub handles: u32,
     /// 名字和句柄一起读，免得放锁后同一个号码已被重用。
-    pub named: bool,
+    pub name: Option<Arc<NameHold>>,
 }
 
 struct Entry<T> {
@@ -286,7 +311,7 @@ impl<T: Clone> Handles<T> {
             opened: entry.opened.clone(),
             flags: entry.flags,
             handles: count as u32,
-            named: entry.name.is_some(),
+            name: entry.name.clone(),
         })
     }
 

@@ -189,7 +189,7 @@ cancel_exe() {
     printf 'mark %s/setup.mark\nwait 1500\nkey 35 down\nkey 35 up\n' "$work" >"$work/setup.txt"
     local start
     start=$(now)
-    printf 'until 没有装完\nshot %s/1-cancelled.png\npress 好\n' "$shots" >"$work/app0.txt"
+    printf 'until 没有装完\nshot %s/1-cancelled.png\npress 关闭\n' "$shots" >"$work/app0.txt"
     open_with "$app" "$work/app0.txt" "$work/setup.txt" "" "$disk/包/7z2606-x64.exe"
     wait_for 60 test -e "$work/setup.mark" &&
         say "  双击到安装窗口出来 $(since "$work/setup.mark" "$start") 毫秒（头一回，连建环境）"
@@ -211,7 +211,7 @@ install_exe() {
 if wants exe || wants icon || wants again || wants uninstall; then
     say "① 双击 7-Zip 的安装包（exe），头一回取消，再来一回"
     cancel_exe
-    check "取消了：说没有装完，点「好」就退" clicked "$work/app0.txt"
+    check "取消了：说没有装完，点「关闭」就退" clicked "$work/app0.txt"
     check "什么都没装，没有图标" test -z "$(find "$disk"/keainie/envs/*/prefix/drive_c -iname "7zFM.exe" 2>/dev/null; ls "$icons" 2>/dev/null)"
     install_exe
     env=$(plutil -extract KeainieEnv raw "$manager/Contents/Info.plist" 2>/dev/null)
@@ -464,7 +464,7 @@ if wants broken; then
     i=0
     while IFS='|' read -r file words; do
         i=$((i + 1))
-        printf 'until %s\nshot %s/7-%s.png\npress 好\n' "$words" "$shots" "$i" >"$work/broken$i.txt"
+        printf 'until %s\nshot %s/7-%s.png\npress 关闭\n' "$words" "$shots" "$i" >"$work/broken$i.txt"
         open_with "$app" "$work/broken$i.txt" "" "" "$disk/包/$file"
         wait_for 30 scripted "$work/broken$i.txt"
         check "${file}：说$words" clicked "$work/broken$i.txt"

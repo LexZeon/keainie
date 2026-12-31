@@ -596,6 +596,15 @@ impl Shelf for Named {
             (0..self.shared.named_used()).filter_map(listed).collect()
         })
     }
+    fn spelled(&self, serial: u64) -> Option<(u8, Vec<u16>)> {
+        self.shared.locked(|| {
+            let r = (0..self.shared.named_used())
+                .find(|&r| self.shared.named(r, SERIAL).load(Ordering::Acquire) == serial)?;
+            let head = self.shared.head(r).load(Ordering::Acquire);
+            let (_, directory) = (SharedKind::from_number(head & 0xff)?, (head >> 8 & 0xff) as u8);
+            (directory != NAMELESS).then(|| (directory, self.shared.name_of(r, (head >> 16 & 0xffff) as usize)))
+        })
+    }
     fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
         // 名字是空的、目录号没人用；空名字在 `create` 里会找到上一个没名字的，所以自己占一项
         let slot = self.shared.slot()?;

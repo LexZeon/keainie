@@ -18,10 +18,13 @@ use crate::{Host, Memory, Object, Status};
 use std::sync::Arc;
 
 pub const BASIC: u32 = 0;
+/// 名字（文档「ZwQueryObject」的 ObjectNameInformation）
+const NAME: u32 = 1;
 /// 文档「NtQueryObject」：PUBLIC_OBJECT_TYPE_INFORMATION，UNICODE_STRING 的类型名和 22 个保留的 ULONG
 pub const TYPE: u32 = 2;
 pub const FLAGS: u32 = 4;
 const BASIC_SIZE: u32 = 56;
+const NAME_SIZE: u32 = 16;
 const TYPE_SIZE: u32 = 0x68;
 const FLAGS_SIZE: u32 = 2;
 /// 句柄属性里「保护不让关」那一位：第 0 类的 Attributes 这样答（NtQueryObject/basic_protected），
@@ -42,16 +45,20 @@ struct Seen {
     flags: HandleFlags,
     access: u32,
     handles: u32,
-    unnamed_event: bool,
+    /// 从根写起叫什么，没有名字的是空的
+    path: Vec<u16>,
+    /// 注册表的键：名字问键自己
+    key: Option<Arc<crate::registry::OpenKey>>,
 }
 
 /// 查句柄。伪句柄 -1、-2 也能查：两个标志都没有（NtQueryObject/flags_current_process、/flags_current_thread），
 /// 权限是全部（/basic_current_process）。伪句柄本身不在句柄表里，句柄个数只数表里指着同一个进程、线程的。
-fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, Status> {
+fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle, wants_name: bool) -> Result<Seen, Status> {
     match handle {
         CURRENT_PROCESS => Ok(Seen {
             name: "Process",
-            unnamed_event: false,
+            path: Vec::new(),
+            key: None,
             flags: HandleFlags::default(),
             access: PROCESS_ALL_ACCESS,
             handles: handles.count(|o| matches!(o, Object::Process(p) if p.is_this_process())),
@@ -61,7 +68,8 @@ fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, St
             let is_current = |o: &Object<H>| matches!((o, &current), (Object::Thread(t), Some(c)) if Arc::ptr_eq(t, c));
             let handles = handles.count(is_current);
             Ok(Seen {
-                unnamed_event: false,
+                path: Vec::new(),
+                key: None,
                 name: "Thread",
                 flags: HandleFlags::default(),
                 access: THREAD_ALL_ACCESS,
@@ -71,8 +79,16 @@ fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, St
         handle => {
             let found = handles.describe(handle, Object::same)?;
             let name = Class::of(&found.opened.object).name;
-            let unnamed_event = !found.named && matches!(found.opened.object, Object::Event(_));
-            Ok(Seen { name, unnamed_event, flags: found.flags, access: found.opened.access, handles: found.handles })
+            // 共用的名字要到几个进程共用的表里去找，只有问名字的才找
+            let path = match (&found.name, &found.opened.object) {
+                _ if !wants_name => Vec::new(),
+                (Some(hold), _) => hold.path(),
+                (None, Object::Directory(directory)) => directory.path().to_vec(),
+                (None, Object::User(user)) => user.path_from_root(),
+                _ => Vec::new(),
+            };
+            let key = if let Object::Key(key) = &found.opened.object { Some(Arc::clone(key)) } else { None };
+            Ok(Seen { name, path, key, flags: found.flags, access: found.opened.access, handles: found.handles })
         }
     }
 }
@@ -185,7 +201,7 @@ pub struct Query {
 /// 实际多大放不了：没问过，答 C0000005。
 pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Query) -> Status {
     // 32 位程序的不核对对齐（32 位的答案：/basic_misaligned_buffer 成功，/basic_bad_buffer 是 C0000005）
-    let align = if matches!(call.class, BASIC | TYPE) && !crate::wow::is_on() { 4 } else { 1 };
+    let align = if matches!(call.class, BASIC | NAME | TYPE) && !crate::wow::is_on() { 4 } else { 1 };
     if call.length != 0 {
         if !call.at.is_multiple_of(align) {
             return Status::DATATYPE_MISALIGNMENT;
@@ -194,17 +210,34 @@ pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: 
             return Status::ACCESS_VIOLATION;
         }
     }
-    let seen = match see(handles, call.handle) {
+    let seen = match see(handles, call.handle, call.class == NAME) {
         Ok(seen) => seen,
         Err(status) => return status,
     };
     let (bytes, size) = match call.class {
-        // CL/object_1、NL/object_1：匿名事件只有一个空的 UNICODE_STRING。
-        1 if seen.unnamed_event => {
-            if call.length < 16 {
-                return returned(memory, call.returned_at, 16, Status::INFO_LENGTH_MISMATCH);
+        // tools/nt-answers/twenty/objnames.c：没有名字的只有一个空的 UNICODE_STRING；有的名字紧跟在后面，带结尾的 0。
+        // 键的 MaximumLength 不算结尾的 0，要的大小照样算。放不下的（键也是）C0000004，写要多大
+        NAME => {
+            let (path, room) = match &seen.key {
+                None => (seen.path.iter().copied().flat_map(u16::to_le_bytes).collect::<Vec<_>>(), 2),
+                Some(key) => match key.query_key(crate::registry::KEY_NAME_INFORMATION) {
+                    Ok(answer) => (answer.bytes[4..].to_vec(), 0),
+                    Err(status) => return status,
+                },
+            };
+            let size = if path.is_empty() { NAME_SIZE } else { NAME_SIZE + path.len() as u32 + 2 };
+            if call.length < size {
+                return returned(memory, call.returned_at, size, Status::INFO_LENGTH_MISMATCH);
             }
-            (vec![0; 16], 16)
+            let mut bytes = vec![0; NAME_SIZE as usize];
+            if !path.is_empty() {
+                bytes[0..2].copy_from_slice(&(path.len() as u16).to_le_bytes());
+                bytes[2..4].copy_from_slice(&(path.len() as u16 + room).to_le_bytes());
+                bytes[8..16].copy_from_slice(&call.at.wrapping_add(NAME_SIZE.into()).to_le_bytes());
+                bytes.extend(path);
+                bytes.extend([0, 0]);
+            }
+            (bytes, size)
         }
         FLAGS => {
             if call.length < FLAGS_SIZE {
