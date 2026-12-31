@@ -1,0 +1,82 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+file none: error 80070057 80070057
+file (null): error 80070057 80070057
+file "a.txt": error 80070057 80070057
+file "C:a.txt": error 80070057 80070057
+file "\Windows\win.ini": error 80070057 80070057
+file "C:/Windows/win.ini": error 800700a1 800700a1
+file "C:\Windows\win.ini": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "win.ini" path 00000000 "C:\Windows\win.ini" attributes 00000000 20 display 00000000 "win"
+file "c:\windows\WIN.INI": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "win.ini" path 00000000 "C:\Windows\win.ini" attributes 00000000 20 display 00000000 "win"
+file "C:\Windows\.\win.ini": error 80070057 80070057
+file "C:\Windows\..\Windows\win.ini": error 80070057 80070057
+file "C:\Windows\\win.ini": error 80070057 80070057
+file "C:\Windows\win.ini\": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "win.ini" path 00000000 "C:\Windows\win.ini" attributes 00000000 20 display 00000000 "win"
+file "C:\Windows\win.ini ": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "win.ini" path 00000000 "C:\Windows\win.ini" attributes 00000000 20 display 00000000 "win"
+file "C:\Windows\win.ini.": error 80070057 80070057
+file " C:\Windows\win.ini": error 80070057 80070057
+file ""C:\Windows\win.ini"": error 800700a1 800700a1
+file "\\?\C:\Windows\win.ini": error 800700a1 800700a1
+file "\\.\C:\Windows\win.ini": error 80070057 80070057
+file "C:\Windows\w?n.ini": error 800700a1 800700a1
+file "C:\Windows\win.ini:x": error 80070057 80070057
+file "C:\Windows\win.ini::$DATA": error 80070057 80070057
+file "C:\Windows\no such.txt": error 80070002 80070002
+file "C:\no such\a.txt": error 80070002 80070002
+file "Q:\a.txt": error 8007000f 8007000f
+file "C:": error 80070057 80070057
+file "C:\": error 80070057 80070057
+file "C:\Windows": error 80070057 80070057
+file "C:\Windows\": error 80070057 80070057
+file "NUL": error 80070057 80070057
+file "C:\Windows\nul": error 800704b0 800704b0
+file "\\?\UNC\localhost\c$\Windows\win.ini": error 800700a1 800700a1
+file "file:///C:/Windows/win.ini": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "win.ini" path 00000000 "C:\Windows\win.ini" attributes 00000000 20 display 00000000 "win"
+file "C:\Windows\a<b.txt": error 800700a1 800700a1
+file "C:\Windows\a|b.txt": error 800700a1 800700a1
+file "%windir%\win.ini": error 80070057 80070057
+folder none: error 80070057 80070057
+folder (null): error 80070057 80070057
+folder "a.txt": error 80070057 80070057
+folder "C:a.txt": error 80070057 80070057
+folder "\Windows\win.ini": error 80070057 80070057
+folder "C:/Windows/win.ini": error 800700a1 800700a1
+folder "C:\Windows\win.ini": error 80070057 80070057
+folder "c:\windows\WIN.INI": error 80070057 80070057
+folder "C:\Windows\.\win.ini": error 80070057 80070057
+folder "C:\Windows\..\Windows\win.ini": error 80070057 80070057
+folder "C:\Windows\\win.ini": error 80070057 80070057
+folder "C:\Windows\win.ini\": error 80070057 80070057
+folder "C:\Windows\win.ini ": error 80070057 80070057
+folder "C:\Windows\win.ini.": error 80070057 80070057
+folder " C:\Windows\win.ini": error 80070057 80070057
+folder ""C:\Windows\win.ini"": error 800700a1 800700a1
+folder "\\?\C:\Windows\win.ini": error 800700a1 800700a1
+folder "\\.\C:\Windows\win.ini": error 80070057 80070057
+folder "C:\Windows\w?n.ini": error 800700a1 800700a1
+folder "C:\Windows\win.ini:x": error 80070057 80070057
+folder "C:\Windows\win.ini::$DATA": error 80070057 80070057
+folder "C:\Windows\no such.txt": error 80070002 80070002
+folder "C:\no such\a.txt": error 80070002 80070002
+folder "Q:\a.txt": error 8007000f 8007000f
+folder "C:": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "C:\" path 00000000 "C:\" attributes 00000000 10 display 00000000 "Windows (C:)"
+folder "C:\": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "C:\" path 00000000 "C:\" attributes 00000000 10 display 00000000 "Windows (C:)"
+folder "C:\Windows": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Windows" path 00000000 "C:\Windows" attributes 00000000 10 display 00000000 "Windows"
+folder "C:\Windows\": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Windows" path 00000000 "C:\Windows" attributes 00000000 10 display 00000000 "Windows"
+folder "NUL": error 80070057 80070057
+folder "C:\Windows\nul": error 800704b0 800704b0
+folder "\\?\UNC\localhost\c$\Windows\win.ini": error 800700a1 800700a1
+folder "file:///C:/Windows/win.ini": error 80070057 80070057
+folder "C:\Windows\a<b.txt": error 800700a1 800700a1
+folder "C:\Windows\a|b.txt": error 800700a1 800700a1
+folder "%windir%\win.ini": error 80070057 80070057
+done

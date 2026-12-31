@@ -1,0 +1,95 @@
+[sample] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 1 [ 0 F ]
+[sample] lib_4_1 00000000
+  LIBF( RDEF LFS0 SHDR:fff00041 STAT ) LIBH: 1 0 1 [ 0 F ]
+[sample] lib_5_0 00000000
+  LIBF( RDEF LFS0 SHEX:fff00050 STAT ) LIBH: 1 0 1 [ 0 F ]
+[sample] lib_5_1 8876086c nothing
+  said
+[sample] lib_4_0_level_9_0 8876086c nothing
+  said
+[sample] lib_4_0_level_9_1 00000000
+  said error X4532 warning X3208
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[sample] lib_4_0_level_9_2 8876086c nothing
+  said
+[sample] lib_4_0_level_9_3 00000000
+  said error X4532 warning X3208
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[sample] lib_4_0_level_9_1_vs_only 80004005 nothing
+  said error X4532 warning X3208
+[sample] lib_4_0_level_9_1_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[sample] lib_4_0_level_9_3_vs_only 80004005 nothing
+  said error X4532 warning X3208
+[sample] lib_4_0_level_9_3_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[sample] lib_4_0_ps_only 8876086c nothing
+  said
+[sample] lib_5_0_ps_only 8876086c nothing
+  said
+[sample] lib_3_0 8876086c nothing
+  said
+[sample] lib_2_0 8876086c nothing
+  said
+[sample] lib_6_0 8876086c nothing
+  said
+[sample] lib 8876086c nothing
+  said
+[sample] LIB_4_0 8876086c nothing
+  said
+[sample] lib_4_2 8876086c nothing
+  said
+[some] lib_4_0_level_9_0 8876086c nothing
+  said
+[some] lib_4_0_level_9_1 00000000
+  LIBF( Aon9 Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 3 F 3 A ]
+[some] lib_4_0_level_9_2 8876086c nothing
+  said
+[some] lib_4_0_level_9_3 00000000
+  LIBF( Aon9 Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 3 F 3 A ]
+[some] lib_4_0_level_9_1_vs_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 1 F 1 A ]
+[some] lib_4_0_level_9_1_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 2 F 2 A ]
+[some] lib_4_0_level_9_3_vs_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 1 F 1 A ]
+[some] lib_4_0_level_9_3_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 2 F 2 A ]
+[sample] lib_4_0_level_9_3_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+ reflect 00000000 flags 0, 1 functions, maker 1
+  F: version fff00040 flags 8900 buffers 0 bound 2 level 9300 needs 0 params 1 returns 1 vs9 0 ps9 1 maker 1
+   uses s type 3 at 0 x1 flags 1 ret 0 dim 0 samples 0
+   uses t type 2 at 0 x1 flags d ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[slope] lib_4_0_level_9_3_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[slope] lib_4_0_level_9_3_vs_only 80004005 nothing
+  said error X4532 warning X3208
+[slope] lib_4_0_level_9_1 80004001 nothing
+  said error X4532 warning X3208 error X4532 warning X3209
+[kill] lib_4_0_level_9_3 00000000
+  said error X4532 warning X3208
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 1 [ 2 F ]
+[minalias] lib_4_0_level_9_3_ps_only 80004005 nothing
+  said warning X3205 error X8000
+[unused] lib_4_0_level_9_3_ps_only 00000000
+  LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBF( Aon9 SHDR:fff00040 STAT RDEF LFS0 ) LIBH: 1 0 2 [ 2 F 2 G ]
+ reflect 00000000 flags 0, 2 functions, maker 1
+  F: version fff00040 flags 8900 buffers 0 bound 0 level 9300 needs 0 params 2 returns 1 vs9 0 ps9 1 maker 1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+   param 1 00000000 never null type 3 class 1 1x4 interp 0 flags 1 in 1.0 out -1.-1
+  G: version fff00040 flags 8900 buffers 1 bound 3 level 9300 needs 0 params 1 returns 1 vs9 0 ps9 1 maker 1
+   uses s type 3 at 2 x1 flags 1 ret 0 dim 0 samples 0
+   uses t type 2 at 3 x1 flags d ret 5 dim 4 samples -1
+   uses C type 0 at 1 x1 flags 1 ret 0 dim 0 samples 0
+   buffer 00000000 C type 0 vars 2 size 32 flags 0: k@0+16/0 j@16+16/2
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[min16] lib_5_0 80004005 nothing
+  said error X8000

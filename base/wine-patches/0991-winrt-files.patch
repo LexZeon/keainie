@@ -1,0 +1,4483 @@
+From: Keainie contributors
+Subject: [PATCH] windows.storage：StorageFile、StorageFolder、FileIO、PathIO、随机读写流写真
+
+以前全是空壳。照 twenty/storage.c 的十一段。换上去的写先写到旁边、写完一次改名，半路断了旧的还在。
+有意和真 Windows 不同：建文件夹选「替换」而里面有文件被占着时，真 Windows 删掉一部分再报错，我们先查一遍，删不全就一样不动。
+没做：缩略图、内容属性、查询对象、%LOCALAPPDATA% 底下的另一套实现（docs/research/storage.md）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.storage/Makefile.in
++++ b/dlls/windows.storage/Makefile.in
+@@ -1,7 +1,12 @@
+ MODULE  = windows.storage.dll
+-IMPORTS = shell32 combase
++IMPORTS = shell32 shlwapi combase advapi32
+ 
+ SOURCES = \
+ 	classes.idl \
++	fileio.c \
++	filestream.c \
++	item.c \
+ 	main.c \
++	object.c \
++	power.c \
+ 	streams.c
+--- a/dlls/windows.storage/classes.idl
++++ b/dlls/windows.storage/classes.idl
+@@ -28,7 +28,22 @@
+ import "windowscontracts.idl";
+ import "windows.system.idl";
+ import "windows.storage.idl";
++import "windows.system.power.idl";
+ 
+ namespace Windows.Storage.Streams {
++    runtimeclass FileRandomAccessStream;
++    runtimeclass RandomAccessStream;
+     runtimeclass RandomAccessStreamReference;
+ }
++
++namespace Windows.Storage {
++    runtimeclass FileIO;
++    runtimeclass KnownFolders;
++    runtimeclass PathIO;
++    runtimeclass StorageFile;
++    runtimeclass StorageFolder;
++}
++
++namespace Windows.System.Power {
++    runtimeclass PowerManager;
++}
+--- /dev/null
++++ b/dlls/windows.storage/fileio.c
+@@ -0,0 +1,409 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "object.h"
++#include "guids.h"
++#include "winternl.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++static const GUID iid_IFileIOStatics = {0x887411eb, 0x7f54, 0x4732, {0xa5, 0xf0, 0x5e, 0x43, 0xe3, 0xb8, 0xc2, 0xf5}};
++static const GUID iid_IPathIOStatics = {0x0f2f3758, 0x8ec7, 0x4381, {0x92, 0x2b, 0x8f, 0x6c, 0x07, 0xd2, 0x88, 0xf3}};
++
++/* ---- text and bytes ---- */
++
++enum encoding { UTF8, UTF16LE, UTF16BE, SAME };   /* SAME: what the file says, UTF-8 when it says nothing */
++
++static void swap_bytes( WCHAR *text, SIZE_T len )
++{
++    while (len--) { *text = RtlUshortByteSwap( *text ); text++; }
++}
++
++/* A mark at the front of the file goes before what the caller says. */
++static HRESULT decode( const BYTE *data, SIZE_T size, int encoding, WCHAR **text, UINT32 *len )
++{
++    if (size >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf) { data += 3; size -= 3; encoding = UTF8; }
++    else if (size >= 2 && data[0] == 0xff && data[1] == 0xfe) { data += 2; size -= 2; encoding = UTF16LE; }
++    else if (size >= 2 && data[0] == 0xfe && data[1] == 0xff) { data += 2; size -= 2; encoding = UTF16BE; }
++
++    *len = 0;
++    if (!(*text = malloc( (size + 1) * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    if (encoding == UTF16LE || encoding == UTF16BE)
++    {
++        *len = size / sizeof(WCHAR);
++        memcpy( *text, data, *len * sizeof(WCHAR) );
++        if (encoding == UTF16BE) swap_bytes( *text, *len );
++    }
++    else if (size && !(*len = MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)data, size, *text, size )))
++    {
++        free( *text );
++        *text = NULL;
++        return HRESULT_FROM_WIN32( GetLastError() );
++    }
++    return S_OK;
++}
++
++static HRESULT encode( HSTRING string, int encoding, BOOL mark, BYTE **data, UINT32 *size )
++{
++    static const BYTE marks[3][3] = { { 0xef, 0xbb, 0xbf }, { 0xff, 0xfe }, { 0xfe, 0xff } };
++    UINT32 len, front = 0;
++    const WCHAR *text = WindowsGetStringRawBuffer( string, &len );
++    BOOL wide = encoding == UTF16LE || encoding == UTF16BE;
++
++    *size = 0;
++    if (len > 0x20000000) return E_OUTOFMEMORY;
++    if (!(*data = malloc( len * 3 + 3 ))) return E_OUTOFMEMORY;
++    if (mark && encoding >= UTF8 && encoding <= UTF16BE) memcpy( *data, marks[encoding], front = wide ? 2 : 3 );
++    if (!wide) *size = front + (len ? WideCharToMultiByte( CP_UTF8, 0, text, len, (char *)*data + front, len * 3, NULL, NULL ) : 0);
++    else
++    {
++        memcpy( *data + front, text, len * sizeof(WCHAR) );
++        if (encoding == UTF16BE) swap_bytes( (WCHAR *)(*data + front), len );
++        *size = front + len * sizeof(WCHAR);
++    }
++    return S_OK;
++}
++
++static HRESULT read_file( const WCHAR *path, BYTE **data, UINT32 *size )
++{
++    HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
++    LARGE_INTEGER length;
++    HRESULT hr = S_OK;
++    DWORD got = 0;
++
++    *data = NULL;
++    *size = 0;
++    if (file == INVALID_HANDLE_VALUE) return file_error( GetLastError() );
++    if (!GetFileSizeEx( file, &length )) hr = file_error( GetLastError() );
++    else if (length.QuadPart > 0x7fffffff || !(*data = malloc( length.QuadPart + 1 ))) hr = E_OUTOFMEMORY;
++    else while (*size < length.QuadPart)
++    {
++        if (!ReadFile( file, *data + *size, length.QuadPart - *size, &got, NULL )) { hr = file_error( GetLastError() ); break; }
++        if (!got) break;
++        *size += got;
++    }
++    CloseHandle( file );
++    if (FAILED(hr)) { free( *data ); *data = NULL; }
++    return hr;
++}
++
++static HRESULT put_bytes( HANDLE file, const BYTE *data, UINT32 size )
++{
++    DWORD put;
++
++    while (size)
++    {
++        if (!WriteFile( file, data, size, &put, NULL )) return HRESULT_FROM_WIN32( GetLastError() );
++        data += put;
++        size -= put;
++    }
++    return S_OK;
++}
++
++/* The file is never seen half written: a new one is written beside it and takes its place. */
++static HRESULT write_file( const WCHAR *path, const BYTE *data, UINT32 size )
++{
++    SIZE_T len = wcslen( path ) + 24;
++    WCHAR *copy;
++    HANDLE guard, file;
++    HRESULT hr;
++    UINT n = 1;
++
++    guard = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
++    if (guard == INVALID_HANDLE_VALUE) return file_error( GetLastError() );
++    if (!(copy = malloc( len * sizeof(WCHAR) ))) { CloseHandle( guard ); return E_OUTOFMEMORY; }
++    swprintf( copy, len, L"%s.~tmp", path );
++    while ((file = CreateFileW( copy, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL )) == INVALID_HANDLE_VALUE)
++    {
++        if (GetLastError() != ERROR_FILE_EXISTS || n > 9999) break;
++        swprintf( copy, len, L"%s.~tmp%u", path, n++ );
++    }
++    if (file == INVALID_HANDLE_VALUE) hr = file_error( GetLastError() );
++    else
++    {
++        hr = put_bytes( file, data, size );
++        CloseHandle( file );
++    }
++    CloseHandle( guard );
++    if (file != INVALID_HANDLE_VALUE)
++    {
++        if (SUCCEEDED(hr)) hr = replace_file( path, copy );
++        if (FAILED(hr)) DeleteFileW( copy );
++    }
++    free( copy );
++    return hr;
++}
++
++static HRESULT append_file( const WCHAR *path, const BYTE *data, UINT32 size )
++{
++    HANDLE file = CreateFileW( path, FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
++    HRESULT hr;
++
++    if (file == INVALID_HANDLE_VALUE) return file_error( GetLastError() );
++    hr = put_bytes( file, data, size );
++    CloseHandle( file );
++    return hr;
++}
++
++/* ---- the operations. "how" says what the caller gave ---- */
++
++#define BY_PATH 1     /* a path nobody checked, not the one of a file object */
++#define APPENDS 2
++#define MARKED 4      /* the caller named the encoding: it is written at the front */
++
++static HRESULT op_path( struct op *op, WCHAR **path )
++{
++    if (op->how & BY_PATH) return check_path( op->name, path );
++    return (*path = wcsdup( WindowsGetStringRawBuffer( op->name, NULL ) )) ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT split_lines( const WCHAR *text, UINT32 len, void **out )
++{
++    const WCHAR *end = text + len, *line;
++    UINT32 count = 0, room = 0;
++    HSTRING *lines = NULL, *more;
++    HRESULT hr = S_OK;
++
++    while (text < end)
++    {
++        for (line = text; text < end && *text != '\r' && *text != '\n'; text++) ;
++        if (count == room)
++        {
++            if (!(more = realloc( lines, (room = max( 64, room * 2 )) * sizeof(*lines) ))) { hr = E_OUTOFMEMORY; break; }
++            lines = more;
++        }
++        if (FAILED(hr = WindowsCreateString( line, text - line, &lines[count] ))) break;
++        count++;
++        if (text < end) text += *text == '\r' && text + 1 < end && text[1] == '\n' ? 2 : 1;
++    }
++    if (SUCCEEDED(hr)) return list_create( LIST_STRINGS, count, (void **)lines, out );
++    while (count--) WindowsDeleteString( lines[count] );
++    free( lines );
++    return hr;
++}
++
++static HRESULT get_work( struct op *op )
++{
++    WCHAR *path, *text;
++    UINT32 size, len;
++    BYTE *data, *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = op_path( op, &path ))) return hr;
++    hr = read_file( path, &data, &size );
++    free( path );
++    if (FAILED(hr)) return hr;
++    if (op->type == &op_buffer)
++    {
++        if (SUCCEEDED(hr = buffer_create( size, &op->result.object )) && SUCCEEDED(hr = buffer_bytes( op->result.object, &bytes )))
++        {
++            memcpy( bytes, data, size );
++            hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), op->result.object, 8 )( op->result.object, size );
++        }
++    }
++    else if (SUCCEEDED(hr = decode( data, size, op->option, &text, &len )))
++    {
++        hr = op->type == &op_lines ? split_lines( text, len, &op->result.object ) : WindowsCreateString( text, len, &op->result.string );
++        free( text );
++    }
++    free( data );
++    return hr;
++}
++
++static HRESULT put_work( struct op *op )
++{
++    BYTE *data = NULL, *made = NULL;
++    UINT32 size = 0;
++    WCHAR *path;
++    HRESULT hr;
++
++    if (op->b)
++    {
++        if (SUCCEEDED(hr = CALL( get_fn, op->b, 7 )( op->b, &size ))) hr = buffer_bytes( op->b, &data );
++    }
++    else if (SUCCEEDED(hr = encode( op->text, op->option, op->how & MARKED && !(op->how & APPENDS), &made, &size ))) data = made;
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = op_path( op, &path )))
++    {
++        hr = op->how & APPENDS ? append_file( path, data, size ) : write_file( path, data, size );
++        free( path );
++    }
++    free( made );
++    return hr;
++}
++
++/* FileIO and PathIO have the same methods in the same order. Only the first argument differs: a file, or its path.
++ * The face says which of the two was called. */
++static HRESULT io_start( const struct op_type *type, struct face *face, void *file, int how, int encoding, HSTRING text, void *buffer, void **out )
++{
++    struct op with = {.b = buffer, .option = encoding, .how = how, .text = text};
++    HRESULT hr;
++
++    *out = NULL;
++    if (face->owner == ((struct face *)pathio_factory)->owner)
++    {
++        with.name = file;
++        with.how |= BY_PATH;
++    }
++    else if (FAILED(hr = item_path( file, &with.name ))) return hr;
++    hr = op_start( type, type == &op_action ? put_work : get_work, &with, out );
++    if (!(with.how & BY_PATH)) WindowsDeleteString( with.name );
++    return hr;
++}
++
++static HRESULT WINAPI io_ReadTextAsync( struct face *face, void *file, void **out )
++{
++    return io_start( &op_string, face, file, 0, SAME, NULL, NULL, out );
++}
++
++static HRESULT WINAPI io_ReadTextWithEncodingAsync( struct face *face, void *file, int encoding, void **out )
++{
++    return io_start( &op_string, face, file, 0, encoding, NULL, NULL, out );
++}
++
++static HRESULT WINAPI io_WriteTextAsync( struct face *face, void *file, HSTRING text, void **out )
++{
++    return io_start( &op_action, face, file, 0, SAME, text, NULL, out );
++}
++
++static HRESULT WINAPI io_WriteTextWithEncodingAsync( struct face *face, void *file, HSTRING text, int encoding, void **out )
++{
++    return io_start( &op_action, face, file, MARKED, encoding, text, NULL, out );
++}
++
++static HRESULT WINAPI io_AppendTextAsync( struct face *face, void *file, HSTRING text, void **out )
++{
++    return io_start( &op_action, face, file, APPENDS, SAME, text, NULL, out );
++}
++
++static HRESULT WINAPI io_AppendTextWithEncodingAsync( struct face *face, void *file, HSTRING text, int encoding, void **out )
++{
++    return io_start( &op_action, face, file, APPENDS, encoding, text, NULL, out );
++}
++
++static HRESULT WINAPI io_ReadLinesAsync( struct face *face, void *file, void **out )
++{
++    return io_start( &op_lines, face, file, 0, SAME, NULL, NULL, out );
++}
++
++static HRESULT WINAPI io_ReadLinesWithEncodingAsync( struct face *face, void *file, int encoding, void **out )
++{
++    return io_start( &op_lines, face, file, 0, encoding, NULL, NULL, out );
++}
++
++/* The lines are gathered before the call returns: they may belong to the caller's thread. */
++static HRESULT lines_start( struct face *face, void *file, void *lines, int how, int encoding, void **out )
++{
++    WCHAR *text = NULL, *more;
++    SIZE_T len = 0, room = 0;
++    HSTRING line, whole;
++    const WCHAR *raw;
++    boolean has;
++    UINT32 size;
++    void *each;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!lines) return E_POINTER;
++    if (FAILED(hr = CALL( get_fn, lines, 6 )( lines, &each ))) return hr;
++    hr = CALL( get_fn, each, 7 )( each, &has );
++    while (SUCCEEDED(hr) && has)
++    {
++        if (FAILED(hr = CALL( get_fn, each, 6 )( each, &line ))) break;
++        raw = WindowsGetStringRawBuffer( line, &size );
++        if (len + size + 2 > room)
++        {
++            room = max( len + size + 2, room * 2 + 256 );
++            if ((more = realloc( text, room * sizeof(WCHAR) ))) text = more;
++            else hr = E_OUTOFMEMORY;
++        }
++        if (SUCCEEDED(hr))
++        {
++            memcpy( text + len, raw, size * sizeof(WCHAR) );
++            len += size;
++            text[len++] = '\r';
++            text[len++] = '\n';
++        }
++        WindowsDeleteString( line );
++        if (SUCCEEDED(hr)) hr = CALL( get_fn, each, 8 )( each, &has );
++    }
++    IUnknown_Release( (IUnknown *)each );
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = WindowsCreateString( text, len, &whole )))
++    {
++        hr = io_start( &op_action, face, file, how, encoding, whole, NULL, out );
++        WindowsDeleteString( whole );
++    }
++    free( text );
++    return hr;
++}
++
++static HRESULT WINAPI io_WriteLinesAsync( struct face *face, void *file, void *lines, void **out )
++{
++    return lines_start( face, file, lines, 0, SAME, out );
++}
++
++static HRESULT WINAPI io_WriteLinesWithEncodingAsync( struct face *face, void *file, void *lines, int encoding, void **out )
++{
++    return lines_start( face, file, lines, MARKED, encoding, out );
++}
++
++static HRESULT WINAPI io_AppendLinesAsync( struct face *face, void *file, void *lines, void **out )
++{
++    return lines_start( face, file, lines, APPENDS, SAME, out );
++}
++
++static HRESULT WINAPI io_AppendLinesWithEncodingAsync( struct face *face, void *file, void *lines, int encoding, void **out )
++{
++    return lines_start( face, file, lines, APPENDS, encoding, out );
++}
++
++static HRESULT WINAPI io_ReadBufferAsync( struct face *face, void *file, void **out )
++{
++    return io_start( &op_buffer, face, file, 0, SAME, NULL, NULL, out );
++}
++
++static HRESULT WINAPI io_WriteBufferAsync( struct face *face, void *file, void *buffer, void **out )
++{
++    *out = NULL;
++    return buffer ? io_start( &op_action, face, file, 0, SAME, NULL, buffer, out ) : E_POINTER;
++}
++
++static HRESULT WINAPI io_WriteBytesAsync( struct face *face, void *file, UINT32 size, const BYTE *data, void **out )
++{
++    void *buffer;
++    BYTE *bytes;
++    HRESULT hr;
++
++    *out = NULL;
++    if (size && !data) return E_POINTER;
++    if (FAILED(hr = buffer_create( size, &buffer ))) return hr;
++    if (SUCCEEDED(hr = buffer_bytes( buffer, &bytes )))
++    {
++        memcpy( bytes, data, size );
++        CALL( HRESULT (WINAPI *)( void *, UINT32 ), buffer, 8 )( buffer, size );
++        hr = io_start( &op_action, face, file, 0, SAME, NULL, buffer, out );
++    }
++    IUnknown_Release( (IUnknown *)buffer );
++    return hr;
++}
++
++static const void *const io_vtbl[] = { COMMON, io_ReadTextAsync, io_ReadTextWithEncodingAsync, io_WriteTextAsync, io_WriteTextWithEncodingAsync, io_AppendTextAsync,
++    io_AppendTextWithEncodingAsync, io_ReadLinesAsync, io_ReadLinesWithEncodingAsync, io_WriteLinesAsync, io_WriteLinesWithEncodingAsync, io_AppendLinesAsync,
++    io_AppendLinesWithEncodingAsync, io_ReadBufferAsync, io_WriteBufferAsync, io_WriteBytesAsync };
++
++FACTORY( fileio, L"Windows.Storage.FileIO", { &iid_IFileIOStatics, io_vtbl } )
++FACTORY( pathio, L"Windows.Storage.PathIO", { &iid_IPathIOStatics, io_vtbl } )
+--- /dev/null
++++ b/dlls/windows.storage/filestream.c
+@@ -0,0 +1,746 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "object.h"
++#include "guids.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++const GUID iid_IRandomAccessStream = {0x905a0fe1, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
++const GUID iid_IInputStream = {0x905a0fe2, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
++const GUID iid_IOutputStream = {0x905a0fe6, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
++const GUID iid_IBuffer = {0x905a0fe0, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
++const GUID iid_typed_stream = {0xcc254827, 0x4b3d, 0x438f, {0x92, 0x32, 0x10, 0xc7, 0x6b, 0xc7, 0xe0, 0x38}};
++const GUID iid_IClosable = {0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}};
++static const GUID iid_IContentTypeProvider = {0x97d098a5, 0x3b99, 0x4de9, {0x88, 0xa5, 0xe1, 0x1d, 0x2f, 0x50, 0xc7, 0x95}};
++static const GUID iid_IBufferByteAccess = {0x905a0fef, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
++static const GUID iid_IBufferFactory = {0x71af914d, 0xc10f, 0x484b, {0xbc, 0x50, 0x14, 0xbc, 0x62, 0x3b, 0x3a, 0x27}};
++static const GUID iid_ITransaction = {0xf67cf363, 0xa53d, 0x4d94, {0xae, 0x2c, 0x67, 0x23, 0x2d, 0x93, 0xac, 0xdd}};
++static const GUID iid_IFileStreamStatics = {0x73550107, 0x3b57, 0x4b5d, {0x83, 0x45, 0x55, 0x4d, 0x2f, 0xc6, 0x21, 0xf0}};
++static const GUID iid_ICopierStatics = {0x524cedcf, 0x6e29, 0x4ce5, {0x95, 0x73, 0x6b, 0x75, 0x3d, 0xb6, 0x6c, 0x3a}};
++
++/* Reading or writing no more than this is done at once: handing it to another thread costs more than the disk. */
++#define AT_ONCE 0x40000
++
++/* A file held open by a stream and by its clones, each with a place of its own */
++struct opened
++{
++    LONG ref;
++    HANDLE file;
++    BOOL writes;
++    WCHAR type[128];
++};
++
++struct stream
++{
++    struct object object;
++    SRWLOCK lock;
++    struct opened *opened;     /* NULL once closed */
++    BOOL writes;
++    UINT64 at;
++};
++
++static void opened_release( struct opened *opened )
++{
++    if (opened && !InterlockedDecrement( &opened->ref ))
++    {
++        CloseHandle( opened->file );
++        free( opened );
++    }
++}
++
++/* What the stream reads and writes, held for the caller; NULL when it was closed */
++static struct opened *stream_opened( struct stream *stream )
++{
++    struct opened *opened;
++
++    AcquireSRWLockShared( &stream->lock );
++    if ((opened = stream->opened)) InterlockedIncrement( &opened->ref );
++    ReleaseSRWLockShared( &stream->lock );
++    return opened;
++}
++
++static void stream_gone( struct object *object )
++{
++    opened_release( CONTAINING_RECORD( object, struct stream, object )->opened );
++}
++
++HRESULT buffer_bytes( void *buffer, BYTE **bytes )
++{
++    void *access;
++    HRESULT hr;
++
++    *bytes = NULL;
++    if (FAILED(hr = IUnknown_QueryInterface( (IUnknown *)buffer, &iid_IBufferByteAccess, &access ))) return hr;
++    hr = CALL( get_fn, access, 3 )( access, bytes );
++    IUnknown_Release( (IUnknown *)access );
++    return hr;
++}
++
++HRESULT buffer_create( UINT32 size, void **out )
++{
++    static const WCHAR name[] = L"Windows.Storage.Streams.Buffer";
++    HSTRING_HEADER header;
++    HSTRING string;
++    void *factory;
++    HRESULT hr;
++
++    *out = NULL;
++    WindowsCreateStringReference( name, ARRAY_SIZE(name) - 1, &header, &string );
++    if (FAILED(hr = RoGetActivationFactory( string, &iid_IBufferFactory, &factory ))) return hr;
++    hr = CALL( HRESULT (WINAPI *)( void *, UINT32, void ** ), factory, 6 )( factory, size, out );
++    IUnknown_Release( (IUnknown *)factory );
++    return hr;
++}
++
++static HRESULT stream_make( struct opened *opened, UINT64 at, void **out );
++
++/* ---- IInputStream, IOutputStream ---- */
++
++/* "a" is the stream; what it holds open may be let go of by Close in the meantime, so the operation holds it too */
++static HRESULT read_work( struct op *op )
++{
++    struct opened *opened = op->data;
++    UINT32 done = 0;
++    DWORD got, error = 0;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )))
++    {
++        while (done < op->count)
++        {
++            OVERLAPPED at = {.Offset = op->at + done, .OffsetHigh = (op->at + done) >> 32};
++            if (!ReadFile( opened->file, bytes + done, op->count - done, &got, &at )) { error = GetLastError(); break; }
++            if (!got) break;
++            done += got;
++        }
++        if (error && error != ERROR_HANDLE_EOF) hr = file_error( error );
++        else if (SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), op->b, 8 )( op->b, done )))
++        {
++            op->result.object = op->b;
++            IUnknown_AddRef( op->b );
++        }
++    }
++    opened_release( opened );
++    return hr;
++}
++
++static HRESULT write_work( struct op *op )
++{
++    struct opened *opened = op->data;
++    UINT32 done = 0;
++    DWORD put, error = 0;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (!opened->writes) hr = E_ACCESSDENIED;
++    else if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )))
++    {
++        while (done < op->count)
++        {
++            OVERLAPPED at = {.Offset = op->at + done, .OffsetHigh = (op->at + done) >> 32};
++            if (!WriteFile( opened->file, bytes + done, op->count - done, &put, &at )) { error = GetLastError(); break; }
++            done += put;
++        }
++        if (error) hr = HRESULT_FROM_WIN32( error );
++        else op->result.u32 = done;
++    }
++    opened_release( opened );
++    return hr;
++}
++
++/* The place moves on when the call is made, so calls that follow each other without waiting do not overlap. */
++static HRESULT transfer( struct face *face, void *buffer, UINT32 count, BOOL write, void **out )
++{
++    struct stream *stream = SELF( stream, face );
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .b = buffer, .count = count, .now = count <= AT_ONCE};
++    LARGE_INTEGER size;
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockExclusive( &stream->lock );
++    if (!stream->opened) hr = RO_E_CLOSED;
++    else
++    {
++        with.at = stream->at;
++        with.data = stream->opened;
++        InterlockedIncrement( &stream->opened->ref );
++        if (write) stream->at += stream->opened->writes ? count : 0;
++        else if (GetFileSizeEx( stream->opened->file, &size ) && stream->at < size.QuadPart) stream->at += min( count, size.QuadPart - stream->at );
++    }
++    ReleaseSRWLockExclusive( &stream->lock );
++    if (SUCCEEDED(hr) && FAILED(hr = op_start( write ? &op_write : &op_read, write ? write_work : read_work, &with, out ))) opened_release( with.data );
++    return hr;
++}
++
++static HRESULT WINAPI stream_ReadAsync( struct face *face, void *buffer, UINT32 count, UINT options, void **out )
++{
++    UINT32 capacity;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!buffer) return E_POINTER;
++    if (FAILED(hr = CALL( get_fn, buffer, 6 )( buffer, &capacity ))) return hr;
++    if (count > capacity) return E_INVALIDARG;
++    return transfer( face, buffer, count, FALSE, out );
++}
++
++static HRESULT WINAPI stream_WriteAsync( struct face *face, void *buffer, void **out )
++{
++    UINT32 length;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!buffer) return E_POINTER;
++    if (FAILED(hr = CALL( get_fn, buffer, 7 )( buffer, &length ))) return hr;
++    return transfer( face, buffer, length, TRUE, out );
++}
++
++static HRESULT flush_work( struct op *op )
++{
++    struct opened *opened = op->data;
++
++    if (opened->writes) FlushFileBuffers( opened->file );
++    opened_release( opened );
++    op->result.flag = TRUE;
++    return S_OK;
++}
++
++static HRESULT WINAPI stream_FlushAsync( struct face *face, void **out )
++{
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .data = stream_opened( SELF( stream, face ) )};
++    HRESULT hr;
++
++    *out = NULL;
++    if (!with.data) return RO_E_CLOSED;
++    if (FAILED(hr = op_start( &op_bool, flush_work, &with, out ))) opened_release( with.data );
++    return hr;
++}
++
++static const void *const input_vtbl[] = { COMMON, stream_ReadAsync };
++static const void *const output_vtbl[] = { COMMON, stream_WriteAsync, stream_FlushAsync };
++
++/* ---- IRandomAccessStream ---- */
++
++static HRESULT WINAPI stream_get_Size( struct face *face, UINT64 *size )
++{
++    struct opened *opened = stream_opened( SELF( stream, face ) );
++    LARGE_INTEGER length = {{0}};
++    HRESULT hr = S_OK;
++
++    *size = 0;
++    if (!opened) return RO_E_CLOSED;
++    if (GetFileSizeEx( opened->file, &length )) *size = length.QuadPart;
++    else hr = file_error( GetLastError() );
++    opened_release( opened );
++    return hr;
++}
++
++static HRESULT WINAPI stream_put_Size( struct face *face, UINT64 size )
++{
++    struct opened *opened = stream_opened( SELF( stream, face ) );
++    FILE_END_OF_FILE_INFO end = {.EndOfFile.QuadPart = size};
++    HRESULT hr = S_OK;
++
++    if (!opened) return RO_E_CLOSED;
++    /* one that only reads takes the call and leaves the file alone */
++    if (opened->writes && !SetFileInformationByHandle( opened->file, FileEndOfFileInfo, &end, sizeof(end) )) hr = file_error( GetLastError() );
++    opened_release( opened );
++    return hr;
++}
++
++static HRESULT stream_again( struct face *face, UINT64 at, void **out )
++{
++    struct opened *opened = stream_opened( SELF( stream, face ) );
++    HRESULT hr;
++
++    *out = NULL;
++    if (!opened) return RO_E_CLOSED;
++    if (FAILED(hr = stream_make( opened, at, out ))) opened_release( opened );
++    return hr;
++}
++
++static HRESULT stream_part( struct face *face, UINT64 at, const GUID *iid, void **out )
++{
++    struct face *made;
++    HRESULT hr;
++
++    if (FAILED(hr = stream_again( face, at, (void **)&made ))) { *out = NULL; return hr; }
++    hr = object_QueryInterface( made, iid, out );
++    object_Release( made );
++    return hr;
++}
++
++static HRESULT WINAPI stream_GetInputStreamAt( struct face *face, UINT64 at, void **out )
++{
++    return stream_part( face, at, &iid_IInputStream, out );
++}
++
++static HRESULT WINAPI stream_GetOutputStreamAt( struct face *face, UINT64 at, void **out )
++{
++    *out = NULL;
++    if (!SELF( stream, face )->writes) return E_ACCESSDENIED;
++    return stream_part( face, at, &iid_IOutputStream, out );
++}
++
++static HRESULT WINAPI stream_get_Position( struct face *face, UINT64 *at )
++{
++    struct stream *stream = SELF( stream, face );
++    HRESULT hr = RO_E_CLOSED;
++
++    AcquireSRWLockShared( &stream->lock );
++    *at = stream->at;
++    if (stream->opened) hr = S_OK;
++    ReleaseSRWLockShared( &stream->lock );
++    return hr;
++}
++
++static HRESULT WINAPI stream_Seek( struct face *face, UINT64 at )
++{
++    struct stream *stream = SELF( stream, face );
++    HRESULT hr = RO_E_CLOSED;
++
++    AcquireSRWLockExclusive( &stream->lock );
++    if (stream->opened) { stream->at = at; hr = S_OK; }
++    ReleaseSRWLockExclusive( &stream->lock );
++    return hr;
++}
++
++static HRESULT WINAPI stream_CloneStream( struct face *face, void **out )
++{
++    return stream_again( face, 0, out );
++}
++
++static HRESULT WINAPI stream_get_CanRead( struct face *face, boolean *can )
++{
++    *can = TRUE;
++    return S_OK;
++}
++
++static HRESULT WINAPI stream_get_CanWrite( struct face *face, boolean *can )
++{
++    *can = SELF( stream, face )->writes;
++    return S_OK;
++}
++
++static HRESULT WINAPI stream_Close( struct face *face )
++{
++    struct stream *stream = SELF( stream, face );
++    struct opened *opened;
++
++    AcquireSRWLockExclusive( &stream->lock );
++    opened = stream->opened;
++    stream->opened = NULL;
++    ReleaseSRWLockExclusive( &stream->lock );
++    opened_release( opened );
++    return S_OK;
++}
++
++static HRESULT WINAPI stream_get_ContentType( struct face *face, HSTRING *type )
++{
++    struct opened *opened = stream_opened( SELF( stream, face ) );
++    HRESULT hr;
++
++    *type = NULL;
++    if (!opened) return RO_E_CLOSED;
++    hr = WindowsCreateString( opened->type, wcslen( opened->type ), type );
++    opened_release( opened );
++    return hr;
++}
++
++static const void *const random_vtbl[] = { COMMON, stream_get_Size, stream_put_Size, stream_GetInputStreamAt, stream_GetOutputStreamAt, stream_get_Position, stream_Seek,
++    stream_CloneStream, stream_get_CanRead, stream_get_CanWrite };
++static const void *const close_vtbl[] = { COMMON, stream_Close };
++static const void *const typed_vtbl[] = { COMMON };
++static const void *const type_vtbl[] = { COMMON, stream_get_ContentType };
++
++static const struct class stream_class =
++{
++    L"Windows.Storage.Streams.FileRandomAccessStream", stream_gone,
++    { { &iid_IRandomAccessStream, random_vtbl }, { &iid_IInputStream, input_vtbl }, { &iid_IOutputStream, output_vtbl }, { &iid_IClosable, close_vtbl },
++      { &iid_typed_stream, typed_vtbl }, { &iid_IContentTypeProvider, type_vtbl }, NONE }, 4
++};
++
++/* takes over what is open, unless it fails */
++static HRESULT stream_make( struct opened *opened, UINT64 at, void **out )
++{
++    struct stream *stream = object_create( &stream_class, sizeof(*stream) );
++
++    if (!stream) return E_OUTOFMEMORY;
++    stream->opened = opened;
++    stream->writes = opened->writes;
++    stream->at = at;
++    *out = OBJ(stream);
++    return S_OK;
++}
++
++static HRESULT open_file( const WCHAR *path, BOOL writes, DWORD access, DWORD share, DWORD disposition, struct opened **out )
++{
++    struct opened *opened = calloc( 1, sizeof(*opened) );
++    HRESULT hr;
++
++    *out = NULL;
++    if (!opened) return E_OUTOFMEMORY;
++    opened->ref = 1;
++    opened->writes = writes;
++    opened->file = CreateFileW( path, GENERIC_READ | (writes ? GENERIC_WRITE : 0) | access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
++    if (opened->file == INVALID_HANDLE_VALUE)
++    {
++        hr = file_error( GetLastError() );
++        free( opened );
++        return hr;
++    }
++    content_type( path, opened->type, ARRAY_SIZE(opened->type) );
++    *out = opened;
++    return S_OK;
++}
++
++HRESULT stream_open( const WCHAR *path, int mode, int sharing, DWORD disposition, const GUID *iid, void **out )
++{
++    /* only readers, readers and writers, nobody; left alone, a writer keeps other writers out */
++    static const DWORD shares[] = { 0, FILE_SHARE_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0 };
++    struct opened *opened;
++    struct face *face;
++    DWORD share = shares[sharing & 3];
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(sharing & 3)) share = FILE_SHARE_READ | FILE_SHARE_DELETE | (mode ? 0 : FILE_SHARE_WRITE);
++    if (FAILED(hr = open_file( path, !!mode, 0, share, disposition, &opened ))) return hr;
++    if (FAILED(hr = stream_make( opened, 0, (void **)&face ))) { opened_release( opened ); return hr; }
++    hr = object_QueryInterface( face, iid, out );
++    object_Release( face );
++    return hr;
++}
++
++/* ---- StorageStreamTransaction: writes go to a copy beside the file, which takes its place all at once ---- */
++
++struct transaction
++{
++    struct object object;
++    SRWLOCK lock;
++    struct face *stream;
++    HANDLE guard;         /* keeps other writers off the file */
++    WCHAR *path, *copy;   /* the copy is NULL once it became the file */
++};
++
++static void transaction_end( struct transaction *transaction )
++{
++    AcquireSRWLockExclusive( &transaction->lock );
++    if (transaction->stream)
++    {
++        stream_Close( transaction->stream );
++        object_Release( transaction->stream );
++        transaction->stream = NULL;
++    }
++    if (transaction->guard != INVALID_HANDLE_VALUE) CloseHandle( transaction->guard );
++    transaction->guard = INVALID_HANDLE_VALUE;
++    if (transaction->copy) DeleteFileW( transaction->copy );
++    free( transaction->copy );
++    transaction->copy = NULL;
++    ReleaseSRWLockExclusive( &transaction->lock );
++}
++
++static void transaction_gone( struct object *object )
++{
++    struct transaction *transaction = CONTAINING_RECORD( object, struct transaction, object );
++
++    transaction_end( transaction );
++    free( transaction->path );
++}
++
++static HRESULT WINAPI transaction_get_Stream( struct face *face, void **out )
++{
++    struct transaction *transaction = SELF( transaction, face );
++    HRESULT hr = RO_E_CLOSED;
++
++    *out = NULL;
++    AcquireSRWLockShared( &transaction->lock );
++    if (transaction->stream) hr = object_QueryInterface( transaction->stream, &iid_IRandomAccessStream, out );
++    ReleaseSRWLockShared( &transaction->lock );
++    return hr;
++}
++
++HRESULT replace_file( const WCHAR *path, const WCHAR *with )
++{
++    DWORD error;
++
++    if (ReplaceFileW( path, with, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS, NULL, NULL )) return S_OK;
++    error = GetLastError();
++    /* the file went away while its copy was written */
++    if (error == ERROR_FILE_NOT_FOUND && GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES && MoveFileExW( with, path, 0 )) return S_OK;
++    return file_error( error );
++}
++
++/* Gives the file its new contents in one step, by the handle the stream writes through: the stream stays open.
++ * What the old one was, when it was made and its attributes, stays too. */
++static HRESULT take_place( struct transaction *transaction, HANDLE file )
++{
++    SIZE_T len = wcslen( transaction->path ) * sizeof(WCHAR);
++    FILE_RENAME_INFO *rename;
++    FILE_BASIC_INFO old, now;
++    HRESULT hr = S_OK;
++
++    if (!FlushFileBuffers( file )) return file_error( GetLastError() );
++    if (GetFileInformationByHandleEx( transaction->guard, FileBasicInfo, &old, sizeof(old) ) && GetFileInformationByHandleEx( file, FileBasicInfo, &now, sizeof(now) ))
++    {
++        now.CreationTime = old.CreationTime;
++        now.FileAttributes = old.FileAttributes;
++        SetFileInformationByHandle( file, FileBasicInfo, &now, sizeof(now) );
++    }
++    if (!(rename = calloc( 1, sizeof(*rename) + len ))) return E_OUTOFMEMORY;
++    rename->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
++    rename->FileNameLength = len;
++    memcpy( rename->FileName, transaction->path, len );
++    CloseHandle( transaction->guard );
++    transaction->guard = INVALID_HANDLE_VALUE;
++    if (!SetFileInformationByHandle( file, FileRenameInfoEx, rename, sizeof(*rename) + len ) &&
++        !MoveFileExW( transaction->copy, transaction->path, MOVEFILE_REPLACE_EXISTING )) hr = file_error( GetLastError() );
++    free( rename );
++    return hr;
++}
++
++static HRESULT commit_work( struct op *op )
++{
++    struct transaction *transaction = SELF( transaction, (struct face *)op->a );
++    struct opened *opened;
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockExclusive( &transaction->lock );
++    if (!transaction->stream) hr = RO_E_CLOSED;
++    else if (transaction->copy)
++    {
++        if ((opened = stream_opened( SELF( stream, transaction->stream ) )))
++        {
++            hr = take_place( transaction, opened->file );
++            opened_release( opened );
++        }
++        else    /* the program closed the stream first */
++        {
++            if (transaction->guard != INVALID_HANDLE_VALUE) CloseHandle( transaction->guard );
++            transaction->guard = INVALID_HANDLE_VALUE;
++            hr = replace_file( transaction->path, transaction->copy );
++        }
++        if (SUCCEEDED(hr))
++        {
++            free( transaction->copy );
++            transaction->copy = NULL;
++        }
++    }
++    ReleaseSRWLockExclusive( &transaction->lock );
++    return hr;
++}
++
++static HRESULT WINAPI transaction_CommitAsync( struct face *face, void **out )
++{
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0]};
++    return op_start( &op_action, commit_work, &with, out );
++}
++
++static HRESULT WINAPI transaction_Close( struct face *face )
++{
++    transaction_end( SELF( transaction, face ) );
++    return S_OK;
++}
++
++static const void *const transaction_vtbl[] = { COMMON, transaction_get_Stream, transaction_CommitAsync };
++static const void *const transaction_close_vtbl[] = { COMMON, transaction_Close };
++static const struct class transaction_class =
++    { L"Windows.Storage.StorageStreamTransaction", transaction_gone, { { &iid_ITransaction, transaction_vtbl }, { &iid_IClosable, transaction_close_vtbl }, NONE } };
++
++HRESULT transaction_open( const WCHAR *path, void **out )
++{
++    struct transaction *transaction;
++    struct opened *opened;
++    HRESULT hr;
++    WCHAR *copy;
++    SIZE_T len = wcslen( path ) + 24;
++    UINT n = 1;
++
++    *out = NULL;
++    if (!(transaction = object_create( &transaction_class, sizeof(*transaction) ))) return E_OUTOFMEMORY;
++    transaction->guard = INVALID_HANDLE_VALUE;
++    if (!(transaction->path = wcsdup( path )) || !(copy = malloc( len * sizeof(WCHAR) ))) { object_Release( OBJ(transaction) ); return E_OUTOFMEMORY; }
++    /* write access is asked for: a file that may not be written is refused now, not at the end */
++    transaction->guard = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
++    hr = transaction->guard == INVALID_HANDLE_VALUE ? file_error( GetLastError() ) : S_OK;
++    if (SUCCEEDED(hr))
++    {
++        /* a name nobody has: something of the user's may be called that */
++        swprintf( copy, len, L"%s.~tmp", path );
++        while (!CopyFileW( path, copy, TRUE ))
++        {
++            if (GetLastError() != ERROR_FILE_EXISTS || n > 9999) { hr = file_error( GetLastError() ); break; }
++            swprintf( copy, len, L"%s.~tmp%u", path, n++ );
++        }
++    }
++    if (SUCCEEDED(hr))
++    {
++        transaction->copy = copy;
++        copy = NULL;
++        if (SUCCEEDED(hr = open_file( transaction->copy, TRUE, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING, &opened )) &&
++            FAILED(hr = stream_make( opened, 0, (void **)&transaction->stream ))) opened_release( opened );
++    }
++    free( copy );
++    if (FAILED(hr)) object_Release( OBJ(transaction) );
++    else *out = OBJ(transaction);
++    return hr;
++}
++
++/* ---- FileRandomAccessStream ---- */
++
++static HRESULT by_path_work( struct op *op )
++{
++    static const DWORD how[] = { OPEN_EXISTING, OPEN_ALWAYS, CREATE_NEW, CREATE_ALWAYS, TRUNCATE_EXISTING };
++    HRESULT hr;
++    WCHAR *path;
++
++    if (op->at >= ARRAY_SIZE(how)) return E_INVALIDARG;
++    if (FAILED(hr = check_path( op->name, &path ))) return hr;
++    if (op->type == &op_stream) hr = stream_open( path, op->option, op->how, how[op->at], &iid_IRandomAccessStream, &op->result.object );
++    else
++    {
++        if (op->at)
++        {
++            HANDLE file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, how[op->at], FILE_ATTRIBUTE_NORMAL, NULL );
++            if (file == INVALID_HANDLE_VALUE) hr = file_error( GetLastError() );
++            else CloseHandle( file );
++        }
++        if (SUCCEEDED(hr)) hr = transaction_open( path, &op->result.object );
++    }
++    free( path );
++    return hr;
++}
++
++static HRESULT WINAPI by_path_OpenWithOptionsAsync( struct face *face, HSTRING path, int mode, int sharing, UINT disposition, void **out )
++{
++    struct op with = {.name = path, .option = mode, .how = sharing, .at = disposition};
++    return op_start( &op_stream, by_path_work, &with, out );
++}
++
++static HRESULT WINAPI by_path_OpenAsync( struct face *face, HSTRING path, int mode, void **out )
++{
++    return by_path_OpenWithOptionsAsync( face, path, mode, 0, 0, out );
++}
++
++static HRESULT WINAPI by_path_OpenTransactedWithOptionsAsync( struct face *face, HSTRING path, int options, UINT disposition, void **out )
++{
++    struct op with = {.name = path, .how = options, .at = disposition};
++    return op_start( &op_transaction, by_path_work, &with, out );
++}
++
++static HRESULT WINAPI by_path_OpenTransactedAsync( struct face *face, HSTRING path, void **out )
++{
++    return by_path_OpenTransactedWithOptionsAsync( face, path, 0, 0, out );
++}
++
++static HRESULT WINAPI by_path_OpenForUserAsync( struct face *face, void *user, HSTRING path, int mode, void **out )
++{
++    return by_path_OpenWithOptionsAsync( face, path, mode, 0, 0, out );
++}
++
++static HRESULT WINAPI by_path_OpenForUserWithOptionsAsync( struct face *face, void *user, HSTRING path, int mode, int sharing, UINT disposition, void **out )
++{
++    return by_path_OpenWithOptionsAsync( face, path, mode, sharing, disposition, out );
++}
++
++static HRESULT WINAPI by_path_OpenTransactedForUserAsync( struct face *face, void *user, HSTRING path, void **out )
++{
++    return by_path_OpenTransactedWithOptionsAsync( face, path, 0, 0, out );
++}
++
++static HRESULT WINAPI by_path_OpenTransactedForUserWithOptionsAsync( struct face *face, void *user, HSTRING path, int options, UINT disposition, void **out )
++{
++    return by_path_OpenTransactedWithOptionsAsync( face, path, options, disposition, out );
++}
++
++static const void *const by_path_vtbl[] = { COMMON, by_path_OpenAsync, by_path_OpenWithOptionsAsync, by_path_OpenTransactedAsync, by_path_OpenTransactedWithOptionsAsync,
++    by_path_OpenForUserAsync, by_path_OpenForUserWithOptionsAsync, by_path_OpenTransactedForUserAsync, by_path_OpenTransactedForUserWithOptionsAsync };
++
++/* ---- RandomAccessStream: from one stream to another, whoever wrote them ---- */
++
++static void close_stream( void *stream )
++{
++    void *closable;
++
++    if (FAILED(IUnknown_QueryInterface( (IUnknown *)stream, &iid_IClosable, &closable ))) return;
++    CALL( HRESULT (WINAPI *)( void * ), closable, 6 )( closable );
++    IUnknown_Release( (IUnknown *)closable );
++}
++
++static HRESULT copier_work( struct op *op )
++{
++    void *buffer, *got, *step;
++    UINT64 left = op->count;
++    UINT32 length, put, size = 0x10000;
++    HRESULT hr;
++
++    if (FAILED(hr = buffer_create( size, &buffer ))) return hr;
++    while (left)
++    {
++        got = NULL;
++        hr = CALL( HRESULT (WINAPI *)( void *, void *, UINT32, UINT, void ** ), op->a, 6 )( op->a, buffer, min( left, size ), 0, &step );
++        if (FAILED(hr)) break;
++        hr = op_wait( step, &iid_done_read, TRUE, &got );
++        IUnknown_Release( (IUnknown *)step );
++        if (FAILED(hr) || !got) break;
++        length = 0;
++        if (SUCCEEDED(hr = CALL( get_fn, got, 7 )( got, &length )) && length &&
++            SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, void *, void ** ), op->b, 6 )( op->b, got, &step )))
++        {
++            hr = op_wait( step, &iid_done_write, TRUE, &put );
++            IUnknown_Release( (IUnknown *)step );
++        }
++        IUnknown_Release( (IUnknown *)got );
++        if (FAILED(hr) || !length) break;
++        op->result.u64 += length;
++        left -= min( left, length );
++    }
++    IUnknown_Release( (IUnknown *)buffer );
++    if (op->how) close_stream( op->b );
++    return hr;
++}
++
++static HRESULT copier_start( void *from, void *to, UINT64 count, BOOL close, void **out )
++{
++    struct op with = {.a = from, .b = to, .count = count, .how = close};
++
++    *out = NULL;
++    if (!from || !to) return E_POINTER;
++    return op_start( &op_copy, copier_work, &with, out );
++}
++
++static HRESULT WINAPI copier_CopyAsync( struct face *face, void *from, void *to, void **out )
++{
++    return copier_start( from, to, ~(UINT64)0, FALSE, out );
++}
++
++static HRESULT WINAPI copier_CopySizeAsync( struct face *face, void *from, void *to, UINT64 count, void **out )
++{
++    return copier_start( from, to, count, FALSE, out );
++}
++
++static HRESULT WINAPI copier_CopyAndCloseAsync( struct face *face, void *from, void *to, void **out )
++{
++    return copier_start( from, to, ~(UINT64)0, TRUE, out );
++}
++
++static const void *const copier_vtbl[] = { COMMON, copier_CopyAsync, copier_CopySizeAsync, copier_CopyAndCloseAsync };
++
++FACTORY( file_stream, L"Windows.Storage.Streams.FileRandomAccessStream", { &iid_IFileStreamStatics, by_path_vtbl } )
++FACTORY( copier, L"Windows.Storage.Streams.RandomAccessStream", { &iid_ICopierStatics, copier_vtbl } )
+--- /dev/null
++++ b/dlls/windows.storage/guids.h
+@@ -0,0 +1,74 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Interface ids. Those of the generic interfaces follow from the public rule for them (a name-based UUID over the signature). */
++#pragma GCC diagnostic ignored "-Wunused-const-variable"
++static const GUID iid_op_file = {0x5e52f8ce, 0xaced, 0x5a42, {0x95, 0xb4, 0xf6, 0x74, 0xdd, 0x84, 0x88, 0x5e}};
++static const GUID iid_done_file = {0xe521c894, 0x2c26, 0x5946, {0x9e, 0x61, 0x2b, 0x5e, 0x18, 0x8d, 0x01, 0xed}};
++static const GUID iid_op_folder = {0x6be9e7d7, 0xe83a, 0x5cbc, {0x80, 0x2c, 0x17, 0x68, 0x96, 0x0b, 0x52, 0xc3}};
++static const GUID iid_done_folder = {0xc211026e, 0x9e63, 0x5452, {0xba, 0x54, 0x3a, 0x07, 0xd6, 0xa9, 0x68, 0x74}};
++static const GUID iid_op_item = {0x5fc9c137, 0xebb7, 0x5e6c, {0x9c, 0xba, 0x68, 0x6f, 0x2e, 0xc2, 0xb0, 0xbb}};
++static const GUID iid_done_item = {0x92c3102f, 0xa327, 0x5318, {0xa6, 0xc1, 0x76, 0xf6, 0xb2, 0xa0, 0xab, 0xfb}};
++static const GUID iid_op_files = {0x03362e33, 0xe413, 0x5f29, {0x97, 0xd0, 0x48, 0xa4, 0x78, 0x09, 0x35, 0xf9}};
++static const GUID iid_done_files = {0xcb4206c5, 0x0988, 0x5104, {0xaf, 0xa9, 0x25, 0x3c, 0x29, 0x8f, 0x86, 0xfd}};
++static const GUID iid_op_folders = {0xca40b21b, 0xaeb1, 0x5a61, {0x9e, 0x08, 0x3b, 0xd5, 0xd9, 0x59, 0x40, 0x23}};
++static const GUID iid_done_folders = {0xed2d1d9b, 0x26ec, 0x5be7, {0xa8, 0xa3, 0x56, 0x45, 0x89, 0x33, 0xd2, 0x5f}};
++static const GUID iid_op_items = {0x4b1c0fd7, 0x7a01, 0x5e7a, {0xa6, 0xfe, 0xbe, 0x45, 0x00, 0x28, 0x3f, 0x23}};
++static const GUID iid_done_items = {0x51436e75, 0xace1, 0x5a68, {0xb2, 0x60, 0xf8, 0x43, 0xb8, 0x46, 0xf0, 0xdb}};
++static const GUID iid_op_basic = {0x5186131a, 0x4467, 0x504b, {0x97, 0x7a, 0x07, 0x85, 0xa8, 0x23, 0x04, 0x85}};
++static const GUID iid_done_basic = {0xc8659aae, 0x4926, 0x52ad, {0x8f, 0x60, 0xd8, 0x9f, 0xe5, 0xa8, 0xdf, 0x5f}};
++static const GUID iid_op_stream = {0x430ecece, 0x1418, 0x5d19, {0x81, 0xb2, 0x5d, 0xdb, 0x38, 0x16, 0x03, 0xcc}};
++static const GUID iid_done_stream = {0x398c4183, 0x793d, 0x5b00, {0x81, 0x9b, 0x4a, 0xef, 0x92, 0x48, 0x5e, 0x94}};
++static const GUID iid_op_typed = {0xc4a57c5e, 0x32b0, 0x55b3, {0xad, 0x13, 0xce, 0x1c, 0x23, 0x04, 0x1e, 0xd6}};
++static const GUID iid_done_typed = {0x3dddecf4, 0x1d39, 0x58e8, {0x83, 0xb1, 0xdb, 0xed, 0x54, 0x1c, 0x7f, 0x35}};
++static const GUID iid_op_input = {0xa8fe0732, 0x556d, 0x5841, {0xb7, 0xee, 0xb3, 0x45, 0x0f, 0xb5, 0x26, 0x66}};
++static const GUID iid_done_input = {0xd0bd0125, 0x9049, 0x57a3, {0xbd, 0x66, 0xe2, 0x52, 0x5d, 0x98, 0xc8, 0x14}};
++static const GUID iid_op_transaction = {0x0d81405a, 0x9bd3, 0x5e87, {0x82, 0xf4, 0x9b, 0x41, 0x28, 0xa8, 0x87, 0xeb}};
++static const GUID iid_done_transaction = {0xd11739e6, 0x2995, 0x5d33, {0xbf, 0xff, 0x51, 0xb6, 0x04, 0x1f, 0x68, 0xc1}};
++static const GUID iid_op_string = {0x3e1fe603, 0xf897, 0x5263, {0xb3, 0x28, 0x08, 0x06, 0x42, 0x6b, 0x8a, 0x79}};
++static const GUID iid_done_string = {0xb79a741f, 0x7fb5, 0x50ae, {0x9e, 0x99, 0x91, 0x12, 0x01, 0xec, 0x3d, 0x41}};
++static const GUID iid_op_lines = {0x92b02cd3, 0xaa6e, 0x573d, {0xbc, 0x03, 0x8d, 0x23, 0x09, 0xcb, 0xa3, 0xeb}};
++static const GUID iid_done_lines = {0xfae4b396, 0x97c8, 0x5cc3, {0xbf, 0x88, 0xea, 0x30, 0x98, 0xed, 0xf6, 0xb2}};
++static const GUID iid_op_buffer = {0x3bee8834, 0xb9a7, 0x5a80, {0xa7, 0x46, 0x5e, 0xf0, 0x97, 0x22, 0x78, 0x78}};
++static const GUID iid_done_buffer = {0x51c3d2fd, 0xb8a1, 0x5620, {0xb7, 0x46, 0x7e, 0xe6, 0xd5, 0x33, 0xac, 0xa3}};
++static const GUID iid_op_bool = {0xcdb5efb3, 0x5788, 0x509d, {0x9b, 0xe1, 0x71, 0xcc, 0xb8, 0xa3, 0x36, 0x2a}};
++static const GUID iid_done_bool = {0xc1d3d1a2, 0xae17, 0x5a5f, {0xb5, 0xa2, 0xbd, 0xcc, 0x88, 0x44, 0x88, 0x9a}};
++static const GUID iid_op_read = {0xd26b2819, 0x897f, 0x5c7d, {0x84, 0xd6, 0x56, 0xd7, 0x96, 0x56, 0x14, 0x31}};
++static const GUID iid_done_read = {0x06386a7a, 0xe009, 0x5b0b, {0xab, 0x68, 0xa8, 0xe4, 0x8b, 0x51, 0x66, 0x47}};
++static const GUID iid_op_write = {0xeccb574a, 0xc684, 0x5572, {0xa6, 0x79, 0x6b, 0x08, 0x42, 0xcf, 0xb5, 0x7f}};
++static const GUID iid_done_write = {0x1e466dc5, 0x840f, 0x54f9, {0xb8, 0x77, 0x5e, 0x3a, 0x9f, 0x4b, 0x6c, 0x74}};
++static const GUID iid_op_copy = {0x8f1db6e3, 0x6556, 0x5516, {0x82, 0x5c, 0x10, 0x21, 0xee, 0x27, 0xcd, 0x0c}};
++static const GUID iid_done_copy = {0xd2024e41, 0x5500, 0x5b5a, {0xba, 0x46, 0xcb, 0x70, 0x09, 0x59, 0x6a, 0x2f}};
++static const GUID iid_view_file = {0x80646519, 0x5e2a, 0x595d, {0xa8, 0xcd, 0x2a, 0x24, 0xb4, 0x06, 0x7f, 0x1b}};
++static const GUID iid_iterable_file = {0x9ac00304, 0x83ea, 0x5688, {0x87, 0xb6, 0xae, 0x38, 0xaa, 0xb6, 0x5d, 0x0b}};
++static const GUID iid_iterator_file = {0x43e29f53, 0x0298, 0x55aa, {0xa6, 0xc8, 0x4e, 0xdd, 0x32, 0x3d, 0x95, 0x98}};
++static const GUID iid_view_folder = {0xe20debc6, 0xdc4e, 0x542e, {0xa2, 0xe7, 0xa2, 0x4d, 0x19, 0xc8, 0xdd, 0x62}};
++static const GUID iid_iterable_folder = {0x4669befc, 0xae5c, 0x52b1, {0x8a, 0x97, 0x54, 0x66, 0xce, 0x61, 0xe9, 0x4e}};
++static const GUID iid_iterator_folder = {0x5aac96fb, 0xb3b9, 0x5a7f, {0xa9, 0x20, 0x4b, 0x5a, 0x8d, 0xf8, 0x11, 0x68}};
++static const GUID iid_view_item = {0x85575a41, 0x06cb, 0x58d0, {0xb9, 0x8a, 0x7c, 0x8f, 0x06, 0xe6, 0xe9, 0xd7}};
++static const GUID iid_iterable_item = {0xbb8b8418, 0x65d1, 0x544b, {0xb0, 0x83, 0x6d, 0x17, 0x2f, 0x56, 0x8c, 0x73}};
++static const GUID iid_iterator_item = {0x05b487c2, 0x3830, 0x5d3c, {0x98, 0xda, 0x25, 0xfa, 0x11, 0x54, 0x2d, 0xbd}};
++static const GUID iid_view_string = {0x2f13c006, 0xa03a, 0x5f69, {0xb0, 0x90, 0x75, 0xa4, 0x3e, 0x33, 0x42, 0x3e}};
++static const GUID iid_iterable_string = {0xe2fcc7c1, 0x3bfc, 0x5a0b, {0xb2, 0xb0, 0x72, 0xe7, 0x69, 0xd1, 0xcb, 0x7e}};
++static const GUID iid_iterator_string = {0x8c304ebb, 0x6615, 0x50a4, {0x88, 0x29, 0x87, 0x9e, 0xcd, 0x44, 0x32, 0x36}};
++static const GUID iid_vector_string = {0x98b9acc1, 0x4b56, 0x532e, {0xac, 0x73, 0x03, 0xd5, 0x29, 0x1c, 0xca, 0x90}};
++static const GUID iid_told = {0xc50898f6, 0xc536, 0x5f47, {0x85, 0x83, 0x8b, 0x2c, 0x24, 0x38, 0xa1, 0x3b}};
++static const GUID iid_op_action = {0x5a648006, 0x843a, 0x4da9, {0x86, 0x5b, 0x9d, 0x26, 0xe5, 0xdf, 0xad, 0x7b}};
++static const GUID iid_done_action = {0xa4ed5c81, 0x76c9, 0x40bd, {0x8b, 0xe6, 0xb1, 0xd9, 0x0f, 0xb2, 0x0a, 0xe7}};
++static const GUID iid_IWeakReference = {0x00000037, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
++static const GUID iid_IWeakReferenceSource = {0x00000038, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+--- /dev/null
++++ b/dlls/windows.storage/item.c
+@@ -0,0 +1,1420 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "object.h"
++#include "guids.h"
++#include "shellapi.h"
++#include "initguid.h"
++#include "knownfolders.h"
++#include "shlobj.h"
++#include "shlwapi.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++const GUID iid_IStorageItem = {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}};
++const GUID iid_IStorageFile = {0xfa3f6186, 0x4214, 0x428c, {0xa6, 0x4c, 0x14, 0xc9, 0xac, 0x73, 0x15, 0xea}};
++const GUID iid_IStorageFolder = {0x72d1cb78, 0xb3ef, 0x4f75, {0xa8, 0x0b, 0x6f, 0xd9, 0xda, 0xe2, 0x94, 0x4b}};
++static const GUID iid_IStorageItem2 = {0x53f926d2, 0x083c, 0x4283, {0xb4, 0x5b, 0x81, 0xc0, 0x07, 0x23, 0x7e, 0x44}};
++static const GUID iid_IStorageItemProperties = {0x86664478, 0x8029, 0x46fe, {0xa7, 0x89, 0x1c, 0x2f, 0x3e, 0x2f, 0xfb, 0x5c}};
++static const GUID iid_IStorageFile2 = {0x954e4bcf, 0x0a77, 0x42fb, {0xb7, 0x77, 0xc2, 0xed, 0x58, 0xa5, 0x2e, 0x44}};
++static const GUID iid_available = {0xafcbbe9b, 0x582b, 0x4133, {0x96, 0x48, 0xe4, 0x4c, 0xa4, 0x6e, 0xe4, 0x91}};
++static const GUID iid_IStorageFolder2 = {0xe827e8b9, 0x08d9, 0x4a8e, {0xa0, 0xac, 0xfe, 0x5e, 0xd3, 0xcb, 0xbb, 0xd3}};
++static const GUID iid_folder_query = {0xcb43ccc9, 0x446b, 0x4a4f, {0xbe, 0x97, 0x75, 0x77, 0x71, 0xbe, 0x52, 0x03}};
++static const GUID iid_stream_reference = {0x33ee3134, 0x1dd6, 0x4e3a, {0x80, 0x67, 0xd1, 0xc1, 0x62, 0xe8, 0x64, 0x2b}};
++static const GUID iid_input_reference = {0x43929d18, 0x5ec9, 0x4b5a, {0x91, 0x9c, 0x42, 0x05, 0xb0, 0xc8, 0x04, 0xb6}};
++static const GUID iid_IBasicProperties = {0xd05d55db, 0x785e, 0x4a66, {0xbe, 0x02, 0x9b, 0xee, 0xc5, 0x8a, 0xea, 0x81}};
++static const GUID iid_IStorageFileStatics = {0x5984c710, 0xdaf2, 0x43c8, {0x8b, 0xb4, 0xa4, 0xd3, 0xea, 0xcf, 0xd0, 0x3f}};
++static const GUID iid_IStorageFileStatics2 = {0x5c76a781, 0x212e, 0x4af9, {0x8f, 0x04, 0x74, 0x0c, 0xae, 0x10, 0x89, 0x74}};
++static const GUID iid_IStorageFolderStatics = {0x08f327ff, 0x85d5, 0x48b9, {0xae, 0xe9, 0x28, 0x51, 0x1e, 0x33, 0x9f, 0x9f}};
++static const GUID iid_IStorageFolderStatics2 = {0xb4656dc3, 0x71d2, 0x467d, {0x8b, 0x29, 0x37, 0x1f, 0x0f, 0x62, 0xbf, 0x6f}};
++static const GUID iid_IKnownFoldersStatics = {0x5a2a7520, 0x4802, 0x452d, {0x9a, 0xd9, 0x43, 0x51, 0xad, 0xa7, 0xec, 0x35}};
++
++/* what the shell's copying engine answers */
++#define COPY_E_SAME_FILE     ((HRESULT)0x80270003)
++#define COPY_E_FILE_IS_THERE ((HRESULT)0x8027000b)   /* a folder may not take the place of a file */
++#define COPY_E_FOLDER_THERE  ((HRESULT)0x8027000c)   /* nor a file that of a folder */
++#define KEPT_ATTRIBUTES (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_TEMPORARY)
++
++struct item
++{
++    struct object object;
++    SRWLOCK lock;          /* a move or a new name changes the path */
++    HSTRING path;
++    DWORD attributes;
++    UINT64 created, modified, size;
++};
++
++struct basic
++{
++    struct object object;
++    UINT64 size, modified;
++};
++
++enum wanted { ANY, A_FILE, A_FOLDER };
++enum collision { UNIQUE_NAME, REPLACE_EXISTING, FAIL_IF_EXISTS, OPEN_IF_EXISTS };
++
++static const WCHAR *text( HSTRING string )
++{
++    return WindowsGetStringRawBuffer( string, NULL );
++}
++
++HRESULT file_error( DWORD error )
++{
++    switch (error)
++    {
++    case ERROR_PATH_NOT_FOUND: error = ERROR_FILE_NOT_FOUND; break;
++    case ERROR_FILE_EXISTS: error = ERROR_ALREADY_EXISTS; break;
++    case ERROR_SHARING_VIOLATION: error = ERROR_ACCESS_DENIED; break;
++    }
++    return HRESULT_FROM_WIN32( error );
++}
++
++/* ---- names and paths ---- */
++
++static BOOL bad_char( WCHAR c )
++{
++    return c < 32 || wcschr( L"\"<>|?*/", c );
++}
++
++/* con, nul and the ports: only the bare name, "nul.txt" is a file like any other */
++static BOOL is_device( const WCHAR *name, SIZE_T len )
++{
++    static const WCHAR *names[] = { L"con", L"prn", L"aux", L"nul" };
++    unsigned int i;
++
++    if (len == 3) for (i = 0; i < ARRAY_SIZE(names); i++) if (!wcsnicmp( name, names[i], 3 )) return TRUE;
++    return len == 4 && (!wcsnicmp( name, L"com", 3 ) || !wcsnicmp( name, L"lpt", 3 )) && name[3] >= '1' && name[3] <= '9';
++}
++
++/* Every part of what follows the drive: none may be empty, end in a dot or hold a colon. */
++static HRESULT check_parts( const WCHAR *path )
++{
++    const WCHAR *end, *colon;
++
++    if (!*path) return E_INVALIDARG;
++    for (;; path = end + 1)
++    {
++        end = path + wcscspn( path, L"\\" );
++        if (end == path || end[-1] == '.' || ((colon = wcschr( path, ':' )) && colon < end)) return E_INVALIDARG;
++        if (!*end) return is_device( path, end - path ) ? HRESULT_FROM_WIN32( ERROR_BAD_DEVICE ) : S_OK;
++    }
++}
++
++HRESULT check_path( HSTRING string, WCHAR **full )
++{
++    const WCHAR *path = text( string ), *rest;
++    WCHAR *copy;
++    DWORD size;
++    SIZE_T len, i;
++    HRESULT hr = S_OK;
++
++    *full = NULL;
++    if (!string) return E_INVALIDARG;
++    if (!wcsnicmp( path, L"file:", 5 ))
++    {
++        size = wcslen( path ) + MAX_PATH;
++        if (!(copy = malloc( size * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++        if (FAILED(PathCreateFromUrlW( path, copy, &size, 0 ))) { free( copy ); return E_INVALIDARG; }
++    }
++    else if (!(copy = wcsdup( path ))) return E_OUTOFMEMORY;
++
++    for (i = 0; copy[i]; i++) if (bad_char( copy[i] )) { free( copy ); return HRESULT_FROM_WIN32( ERROR_BAD_PATHNAME ); }
++    len = wcslen( copy );
++    while (len && copy[len - 1] == ' ') copy[--len] = 0;
++    if (len > 3 && copy[len - 1] == '\\' && copy[len - 2] != '\\') copy[--len] = 0;
++
++    if (copy[0] == '\\' && copy[1] == '\\' && copy[2] && copy[2] != '\\' && copy[2] != '.')
++    {
++        if (!(rest = wcschr( copy + 2, '\\' ))) hr = E_INVALIDARG;
++        else hr = check_parts( rest + 1 );
++    }
++    else if (!iswalpha( copy[0] ) || copy[1] != ':' || (copy[2] && copy[2] != '\\')) hr = E_INVALIDARG;
++    else
++    {
++        WCHAR root[] = {copy[0], ':', '\\', 0};
++
++        copy[0] = towupper( copy[0] );
++        if (len <= 3)
++        {
++            free( copy );
++            if (!(copy = wcsdup( root ))) return E_OUTOFMEMORY;
++            copy[0] = towupper( copy[0] );
++        }
++        else hr = check_parts( copy + 3 );
++        if (SUCCEEDED(hr) && GetDriveTypeW( root ) == DRIVE_NO_ROOT_DIR) hr = HRESULT_FROM_WIN32( ERROR_INVALID_DRIVE );
++    }
++    if (FAILED(hr)) free( copy );
++    else *full = copy;
++    return hr;
++}
++
++/* A name, or a path below the folder. "bad" is what a forbidden letter answers. */
++static HRESULT check_name( HSTRING string, HRESULT bad )
++{
++    const WCHAR *name = text( string ), *c;
++
++    if (!string) return E_INVALIDARG;
++    for (c = name; *c; c++) if (bad_char( *c )) return bad;
++    return check_parts( name );
++}
++
++static WCHAR *join( const WCHAR *folder, const WCHAR *name )
++{
++    SIZE_T len = wcslen( folder );
++    WCHAR *path = malloc( (len + wcslen( name ) + 2) * sizeof(WCHAR) );
++
++    if (!path) return NULL;
++    wcscpy( path, folder );
++    if (len && path[len - 1] != '\\') path[len++] = '\\';
++    wcscpy( path + len, name );
++    return path;
++}
++
++static const WCHAR *last_part( const WCHAR *path )
++{
++    const WCHAR *slash = wcsrchr( path, '\\' );
++    return slash && slash[1] ? slash + 1 : path;
++}
++
++static BOOL is_root( const WCHAR *path )
++{
++    return iswalpha( path[0] ) && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3]));
++}
++
++/* The name without the spaces around it: that is how the shell says it, the path keeps them */
++static HRESULT shown_name( const WCHAR *name, const WCHAR *end, HSTRING *out )
++{
++    while (name < end && *name == ' ') name++;
++    while (end > name && end[-1] == ' ') end--;
++    return WindowsCreateString( name, end - name, out );
++}
++
++/* What follows the last dot of the name, the dot with it; the end of the name when there is none. */
++static const WCHAR *extension( const WCHAR *name )
++{
++    const WCHAR *dot = wcsrchr( name, '.' );
++    return dot ? dot : name + wcslen( name );
++}
++
++/* "a.txt", "a (2).txt", "a (3).txt"; a copy is called "a - Copy.txt", then "a - Copy (2).txt" */
++static WCHAR *other_name( const WCHAR *path, UINT n, BOOL copy, BOOL folder )
++{
++    const WCHAR *name = last_part( path ), *dot = folder ? name + wcslen( name ) : extension( name ), *end = dot, *p;
++    SIZE_T size = wcslen( path ) + 32;
++    WCHAR *other = malloc( size * sizeof(WCHAR) );
++
++    if (!other) return NULL;
++    if (!copy && end > name + 3 && end[-1] == ')')
++    {
++        for (p = end - 2; p > name && iswdigit( *p ); p--) ;
++        if (p < end - 2 && *p == '(' && p > name + 1 && p[-1] == ' ') end = p - 1;
++    }
++    if (copy && n == 1) swprintf( other, size, L"%.*s - Copy%s", (int)(end - path), path, dot );
++    else swprintf( other, size, copy ? L"%.*s - Copy (%u)%s" : L"%.*s (%u)%s", (int)(end - path), path, n, dot );
++    return other;
++}
++
++void content_type( const WCHAR *path, WCHAR *type, DWORD size )
++{
++    /* the public media types; what the registry says goes first */
++    static const struct { const WCHAR *ext, *type; } known[] =
++    {
++        { L".txt", L"text/plain" }, { L".htm", L"text/html" }, { L".html", L"text/html" }, { L".css", L"text/css" }, { L".xml", L"text/xml" },
++        { L".js", L"application/javascript" }, { L".json", L"application/json" }, { L".pdf", L"application/pdf" },
++        { L".zip", L"application/x-zip-compressed" }, { L".gz", L"application/x-gzip" }, { L".exe", L"application/x-msdownload" },
++        { L".dll", L"application/x-msdownload" }, { L".png", L"image/png" }, { L".jpg", L"image/jpeg" }, { L".jpeg", L"image/jpeg" },
++        { L".gif", L"image/gif" }, { L".bmp", L"image/bmp" }, { L".ico", L"image/x-icon" }, { L".svg", L"image/svg+xml" }, { L".tif", L"image/tiff" },
++        { L".tiff", L"image/tiff" }, { L".mp3", L"audio/mpeg" }, { L".wav", L"audio/wav" }, { L".mp4", L"video/mp4" },
++    };
++    const WCHAR *ext = extension( last_part( path ) );
++    unsigned int i;
++
++    size *= sizeof(WCHAR);
++    if (*ext && !RegGetValueW( HKEY_CLASSES_ROOT, ext, L"Content Type", RRF_RT_REG_SZ, NULL, type, &size )) return;
++    *type = 0;
++    for (i = 0; i < ARRAY_SIZE(known); i++) if (!wcsicmp( ext, known[i].ext )) wcscpy( type, known[i].type );
++}
++
++/* ---- making the objects ---- */
++
++static const struct class file_class, folder_class, basic_class;
++
++static BOOL is_folder( struct item *item )
++{
++    return item->object.class == &folder_class;
++}
++
++static HSTRING item_get_path( struct item *item )
++{
++    HSTRING path;
++
++    AcquireSRWLockShared( &item->lock );
++    WindowsDuplicateString( item->path, &path );
++    ReleaseSRWLockShared( &item->lock );
++    return path;
++}
++
++static void item_gone( struct object *object )
++{
++    WindowsDeleteString( CONTAINING_RECORD( object, struct item, object )->path );
++}
++
++static UINT64 ticks( const FILETIME *time )
++{
++    return (UINT64)time->dwHighDateTime << 32 | time->dwLowDateTime;
++}
++
++/* Writes the names the way the disk has them. */
++static void true_case( WCHAR *path )
++{
++    WIN32_FIND_DATAW data;
++    WCHAR *part, *end, last;
++    HANDLE find;
++
++    if (path[0] == '\\')
++    {
++        if (!(part = wcschr( path + 2, '\\' )) || !(part = wcschr( part + 1, '\\' ))) return;
++        part++;
++    }
++    else part = path + 3;
++    while (*part)
++    {
++        end = part + wcscspn( part, L"\\" );
++        last = *end;
++        *end = 0;
++        find = FindFirstFileW( path, &data );
++        if (find != INVALID_HANDLE_VALUE) FindClose( find );
++        if (find != INVALID_HANDLE_VALUE && wcslen( data.cFileName ) == end - part) memcpy( part, data.cFileName, (end - part) * sizeof(WCHAR) );
++        if (!(*end = last)) break;
++        part = end + 1;
++    }
++}
++
++static HRESULT item_create( const WCHAR *path, const WIN32_FILE_ATTRIBUTE_DATA *data, struct item **out )
++{
++    BOOL folder = !!(data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
++    struct item *item = object_create( folder ? &folder_class : &file_class, sizeof(*item) );
++    HRESULT hr;
++
++    *out = NULL;
++    if (!item) return E_OUTOFMEMORY;
++    if (FAILED(hr = WindowsCreateString( path, wcslen( path ), &item->path ))) { object_Release( OBJ(item) ); return hr; }
++    item->attributes = data->dwFileAttributes & KEPT_ATTRIBUTES;
++    /* the shell keeps the date a file was made in steps of two seconds */
++    item->created = (ticks( &data->ftCreationTime ) + 19999999) / 20000000 * 20000000;
++    item->modified = ticks( &data->ftLastWriteTime );
++    item->size = folder ? 0 : (UINT64)data->nFileSizeHigh << 32 | data->nFileSizeLow;
++    *out = item;
++    return S_OK;
++}
++
++static HRESULT item_open( const WCHAR *full, enum wanted wanted, struct item **out )
++{
++    WIN32_FILE_ATTRIBUTE_DATA data;
++    WCHAR *path;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!GetFileAttributesExW( full, GetFileExInfoStandard, &data )) return file_error( GetLastError() );
++    if (!is_root( full ))
++    {
++        if (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) return E_ACCESSDENIED;
++        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !wcsicmp( extension( last_part( full ) ), L".lnk" )) return E_ACCESSDENIED;
++    }
++    if (wanted != ANY && (wanted == A_FOLDER) != !!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return E_INVALIDARG;
++    if (!(path = wcsdup( full ))) return E_OUTOFMEMORY;
++    true_case( path );
++    hr = item_create( path, &data, out );
++    free( path );
++    return hr;
++}
++
++static void *item_face( struct item *item, enum wanted wanted )
++{
++    return wanted == ANY ? object_face( item, &iid_IStorageItem ) : OBJ(item);
++}
++
++HRESULT item_path( void *object, HSTRING *path )
++{
++    void *item;
++    HRESULT hr;
++
++    *path = NULL;
++    if (!object) return E_POINTER;
++    if (FAILED(hr = IUnknown_QueryInterface( (IUnknown *)object, &iid_IStorageItem, &item ))) return hr;
++    hr = CALL( get_fn, item, 12 )( item, path );
++    IUnknown_Release( (IUnknown *)item );
++    if (SUCCEEDED(hr) && !*path) hr = HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND );   /* it is not on the disk */
++    return hr;
++}
++
++/* The operations below keep the item they belong to in "a". */
++static struct item *op_self( struct op *op )
++{
++    return SELF( item, (struct face *)op->a );
++}
++
++static HRESULT start( const struct op_type *type, op_work work, struct face *face, HSTRING name, int option, void *other, void **out )
++{
++    struct op with = {.a = (IUnknown *)(face ? &face->owner->faces[0] : NULL), .b = other, .name = name, .option = option};
++    return op_start( type, work, &with, out );
++}
++
++/* ---- IStorageItem ---- */
++
++static BOOL is_there( const WCHAR *path, BOOL *folder )
++{
++    DWORD attributes = GetFileAttributesW( path );
++
++    *folder = attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY;
++    return attributes != INVALID_FILE_ATTRIBUTES;
++}
++
++/* May the one at "to" be written over? A file that may only be read gives way too, once it is known that all else is well. */
++static HRESULT make_way( const WCHAR *from, const WCHAR *to, BOOL folder )
++{
++    BOOL other;
++    DWORD attributes;
++
++    if (!wcsicmp( from, to )) return COPY_E_SAME_FILE;
++    if (!is_there( to, &other )) return S_OK;
++    if (other != folder) return other ? COPY_E_FOLDER_THERE : COPY_E_FILE_IS_THERE;
++    attributes = GetFileAttributesW( to );
++    if (!folder && attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( to, attributes & ~FILE_ATTRIBUTE_READONLY );
++    return S_OK;
++}
++
++static HRESULT move_one( const WCHAR *from, const WCHAR *to, BOOL replace )
++{
++    return MoveFileExW( from, to, MOVEFILE_COPY_ALLOWED | (replace ? MOVEFILE_REPLACE_EXISTING : 0) ) ? S_OK : file_error( GetLastError() );
++}
++
++/* Puts what one folder holds into another that is there already. What cannot be moved stays where it was. */
++static HRESULT merge_folder( const WCHAR *from, const WCHAR *to )
++{
++    WCHAR *mask = join( from, L"*" ), *source, *target;
++    WIN32_FIND_DATAW data;
++    HRESULT hr = S_OK;
++    BOOL folder, other;
++    HANDLE find;
++
++    if (!mask) return E_OUTOFMEMORY;
++    find = FindFirstFileW( mask, &data );
++    free( mask );
++    if (find == INVALID_HANDLE_VALUE) return file_error( GetLastError() );
++    do
++    {
++        if (!wcscmp( data.cFileName, L"." ) || !wcscmp( data.cFileName, L".." )) continue;
++        source = join( from, data.cFileName );
++        target = join( to, data.cFileName );
++        folder = !!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
++        if (!source || !target) hr = E_OUTOFMEMORY;
++        else if (SUCCEEDED(hr = make_way( source, target, folder )))
++        {
++            if (folder && is_there( target, &other ) && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) hr = merge_folder( source, target );
++            else hr = move_one( source, target, !folder );
++        }
++        free( source );
++        free( target );
++    } while (SUCCEEDED(hr) && FindNextFileW( find, &data ));
++    FindClose( find );
++    if (SUCCEEDED(hr) && !RemoveDirectoryW( from )) hr = file_error( GetLastError() );
++    return hr;
++}
++
++static HRESULT move_to( struct item *item, const WCHAR *from, const WCHAR *to, int option, BOOL copy_name )
++{
++    WCHAR *other = NULL;
++    HRESULT hr;
++    HSTRING path, old;
++    BOOL there;
++    UINT n;
++
++    if (option == REPLACE_EXISTING)
++    {
++        if (SUCCEEDED(hr = make_way( from, to, is_folder( item ) )))
++            hr = is_folder( item ) && is_there( to, &there ) ? merge_folder( from, to ) : move_one( from, to, TRUE );
++    }
++    else if (!wcsicmp( from, to )) hr = HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS );
++    else hr = move_one( from, to, FALSE );
++    for (n = copy_name ? 1 : 2; option == UNIQUE_NAME && hr == HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS ) && n < 10000; n++)
++    {
++        free( other );
++        if (!(other = other_name( to, n, copy_name, is_folder( item ) && copy_name ))) return E_OUTOFMEMORY;
++        hr = move_one( from, other, FALSE );
++    }
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = WindowsCreateString( other ? other : to, wcslen( other ? other : to ), &path )))
++    {
++        AcquireSRWLockExclusive( &item->lock );
++        old = item->path;
++        item->path = path;
++        ReleaseSRWLockExclusive( &item->lock );
++        WindowsDeleteString( old );
++    }
++    free( other );
++    return hr;
++}
++
++static HRESULT rename_work( struct op *op )
++{
++    struct item *item = op_self( op );
++    const WCHAR *name = text( op->name );
++    HSTRING path;
++    WCHAR *from, *to;
++    HRESULT hr;
++
++    if (op->option > FAIL_IF_EXISTS || op->option < 0) return E_NOTIMPL;
++    if (op->name && wcschr( name, '\\' )) return HRESULT_FROM_WIN32( ERROR_INVALID_NAME );
++    if (FAILED(hr = check_name( op->name, HRESULT_FROM_WIN32( ERROR_INVALID_NAME ) ))) return hr;
++    path = item_get_path( item );
++    if (is_root( text( path ) )) hr = E_ACCESSDENIED;
++    else if (!(from = wcsdup( text( path ) ))) hr = E_OUTOFMEMORY;
++    else
++    {
++        *(WCHAR *)last_part( from ) = 0;
++        if (!(to = join( from, name ))) hr = E_OUTOFMEMORY;
++        /* a name that differs only in its capitals is taken: by the file itself */
++        else if (!wcsicmp( to, text( path ) )) hr = HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS );
++        else hr = move_to( item, text( path ), to, op->option, FALSE );
++        free( to );
++        free( from );
++    }
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI item_RenameAsync( struct face *face, HSTRING name, int option, void **out )
++{
++    return start( &op_action, rename_work, face, name, option, NULL, out );
++}
++
++static HRESULT WINAPI item_RenamePlain( struct face *face, HSTRING name, void **out )
++{
++    return item_RenameAsync( face, name, FAIL_IF_EXISTS, out );
++}
++
++/* Links inside are taken away, never followed. */
++static DWORD delete_tree( const WCHAR *path )
++{
++    DWORD attributes = GetFileAttributesW( path ), error = 0;
++    WIN32_FIND_DATAW data;
++    WCHAR *inside;
++    HANDLE find;
++
++    if (attributes == INVALID_FILE_ATTRIBUTES) return GetLastError();
++    if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( path, attributes & ~FILE_ATTRIBUTE_READONLY );
++    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW( path ) ? 0 : GetLastError();
++    if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
++    {
++        if (!(inside = join( path, L"*" ))) return ERROR_OUTOFMEMORY;
++        find = FindFirstFileW( inside, &data );
++        free( inside );
++        if (find != INVALID_HANDLE_VALUE)
++        {
++            do
++            {
++                if (!wcscmp( data.cFileName, L"." ) || !wcscmp( data.cFileName, L".." )) continue;
++                if (!(inside = join( path, data.cFileName ))) error = ERROR_OUTOFMEMORY;
++                else error = delete_tree( inside );
++                free( inside );
++            } while (!error && FindNextFileW( find, &data ));
++            FindClose( find );
++        }
++    }
++    if (error) return error;
++    return RemoveDirectoryW( path ) ? 0 : GetLastError();
++}
++
++static HRESULT delete_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    SHFILEOPSTRUCTW bin = {0};
++    DWORD error = 0;
++    WCHAR *list;
++
++    if (is_root( text( path ) )) error = ERROR_ACCESS_DENIED;
++    else if (GetFileAttributesW( text( path ) ) == INVALID_FILE_ATTRIBUTES) error = GetLastError();
++    else if (op->option == 1) error = delete_tree( text( path ) );
++    else if (op->option) error = ERROR_INVALID_PARAMETER;
++    else if (!(list = calloc( wcslen( text( path ) ) + 2, sizeof(WCHAR) ))) error = ERROR_OUTOFMEMORY;
++    else
++    {
++        wcscpy( list, text( path ) );
++        bin.wFunc = FO_DELETE;
++        bin.pFrom = list;
++        bin.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
++        if (SHFileOperationW( &bin ) || bin.fAnyOperationsAborted) error = ERROR_ACCESS_DENIED;
++        free( list );
++    }
++    WindowsDeleteString( path );
++    return error ? file_error( error ) : S_OK;
++}
++
++static HRESULT WINAPI item_DeleteAsync( struct face *face, int option, void **out )
++{
++    return start( &op_action, delete_work, face, NULL, option, NULL, out );
++}
++
++static HRESULT WINAPI item_DeletePlain( struct face *face, void **out )
++{
++    return item_DeleteAsync( face, 0, out );
++}
++
++static HRESULT basic_work( struct op *op )
++{
++    struct item *item = op_self( op );
++    struct basic *basic = object_create( &basic_class, sizeof(*basic) );
++    HSTRING path = item_get_path( item );
++    WIN32_FILE_ATTRIBUTE_DATA data;
++
++    if (!basic) { WindowsDeleteString( path ); return E_OUTOFMEMORY; }
++    /* one that is gone still tells what it was */
++    basic->size = item->size;
++    basic->modified = item->modified;
++    if (GetFileAttributesExW( text( path ), GetFileExInfoStandard, &data ))
++    {
++        basic->modified = ticks( &data.ftLastWriteTime );
++        if (!is_folder( item )) basic->size = (UINT64)data.nFileSizeHigh << 32 | data.nFileSizeLow;
++    }
++    WindowsDeleteString( path );
++    op->result.object = OBJ(basic);
++    return S_OK;
++}
++
++static HRESULT WINAPI item_GetBasicPropertiesAsync( struct face *face, void **out )
++{
++    return start( &op_basic, basic_work, face, NULL, 0, NULL, out );
++}
++
++static HRESULT WINAPI item_get_Name( struct face *face, HSTRING *name )
++{
++    HSTRING path = item_get_path( SELF( item, face ) );
++    const WCHAR *last = last_part( text( path ) );
++    HRESULT hr = shown_name( last, last + wcslen( last ), name );
++
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI item_get_Path( struct face *face, HSTRING *path )
++{
++    *path = item_get_path( SELF( item, face ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_Attributes( struct face *face, UINT *attributes )
++{
++    *attributes = SELF( item, face )->attributes;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_DateCreated( struct face *face, UINT64 *created )
++{
++    *created = SELF( item, face )->created;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_IsOfType( struct face *face, UINT type, boolean *is )
++{
++    *is = type == (is_folder( SELF( item, face ) ) ? A_FOLDER : A_FILE);
++    return S_OK;
++}
++
++static const void *const item_vtbl[] = { COMMON, item_RenamePlain, item_RenameAsync, item_DeletePlain, item_DeleteAsync, item_GetBasicPropertiesAsync,
++    item_get_Name, item_get_Path, item_get_Attributes, item_get_DateCreated, item_IsOfType };
++
++static HRESULT parent_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    struct item *item = NULL;
++    HRESULT hr = S_OK;
++    WCHAR *copy;
++
++    if (is_root( text( path ) )) ;   /* nothing is above it, and that is no error */
++    else if (!(copy = wcsdup( text( path ) ))) hr = E_OUTOFMEMORY;
++    else
++    {
++        WCHAR *last = (WCHAR *)last_part( copy );
++        if (last - copy > 3) last--;
++        *last = 0;
++        hr = item_open( copy, A_FOLDER, &item );
++        free( copy );
++    }
++    WindowsDeleteString( path );
++    if (item) op->result.object = OBJ(item);
++    return hr;
++}
++
++static HRESULT WINAPI item_GetParentAsync( struct face *face, void **out )
++{
++    return start( &op_folder, parent_work, face, NULL, 0, NULL, out );
++}
++
++static HRESULT WINAPI item_IsEqual( struct face *face, void *other, boolean *equal )
++{
++    HSTRING mine, path;
++    HRESULT hr;
++
++    *equal = FALSE;
++    if (!other) return E_POINTER;
++    if (FAILED(hr = item_path( other, &path ))) return hr;
++    mine = item_get_path( SELF( item, face ) );
++    *equal = CompareStringOrdinal( text( mine ), -1, text( path ), -1, TRUE ) == CSTR_EQUAL;
++    WindowsDeleteString( mine );
++    WindowsDeleteString( path );
++    return S_OK;
++}
++
++static const void *const item2_vtbl[] = { COMMON, item_GetParentAsync, item_IsEqual };
++
++/* ---- IStorageItemProperties ---- */
++
++static HRESULT WINAPI item_GetThumbnail1( struct face *face, int mode, void **out )
++{
++    FIXME( "mode %d: no pictures yet.\n", mode );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI item_GetThumbnail2( struct face *face, int mode, UINT32 size, void **out )
++{
++    return item_GetThumbnail1( face, mode, out );
++}
++
++static HRESULT WINAPI item_GetThumbnail3( struct face *face, int mode, UINT32 size, int options, void **out )
++{
++    return item_GetThumbnail1( face, mode, out );
++}
++
++static HRESULT WINAPI item_get_DisplayName( struct face *face, HSTRING *name )
++{
++    struct item *item = SELF( item, face );
++    HSTRING path = item_get_path( item );
++    const WCHAR *last = last_part( text( path ) );
++    SHFILEINFOW info;
++    HRESULT hr;
++
++    if (!is_root( text( path ) )) hr = shown_name( last, is_folder( item ) ? last + wcslen( last ) : extension( last ), name );
++    else if (SHGetFileInfoW( text( path ), 0, &info, sizeof(info), SHGFI_DISPLAYNAME )) hr = WindowsCreateString( info.szDisplayName, wcslen( info.szDisplayName ), name );
++    else hr = WindowsDuplicateString( path, name );
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI item_get_DisplayType( struct face *face, HSTRING *type )
++{
++    HSTRING path = item_get_path( SELF( item, face ) );
++    SHFILEINFOW info = {0};
++    HRESULT hr;
++
++    SHGetFileInfoW( text( path ), 0, &info, sizeof(info), SHGFI_TYPENAME );
++    hr = WindowsCreateString( info.szTypeName, wcslen( info.szTypeName ), type );
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI item_get_FolderRelativeId( struct face *face, HSTRING *id )
++{
++    HSTRING path = item_get_path( SELF( item, face ) );
++    const WCHAR *c = text( path ), *last = last_part( c );
++    WCHAR name[MAX_PATH + 24];
++    UINT64 hash = 0xcbf29ce484222325;
++    HRESULT hr;
++
++    /* a name that stays the same for the same file, and differs from its neighbours' */
++    while (*c) hash = (hash ^ towupper( *c++ )) * 0x100000001b3;
++    swprintf( name, ARRAY_SIZE(name), L"0\\%016I64X\\%.*s", hash, MAX_PATH, last );
++    hr = WindowsCreateString( name, wcslen( name ), id );
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI item_get_Properties( struct face *face, void **out )
++{
++    FIXME( "music, pictures, films and documents have no properties yet.\n" );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const void *const properties_vtbl[] = { COMMON, item_GetThumbnail1, item_GetThumbnail2, item_GetThumbnail3, item_get_DisplayName, item_get_DisplayType,
++    item_get_FolderRelativeId, item_get_Properties };
++
++/* ---- StorageFile ---- */
++
++static HRESULT WINAPI file_get_FileType( struct face *face, HSTRING *type )
++{
++    HSTRING path = item_get_path( SELF( item, face ) );
++    const WCHAR *ext = extension( last_part( text( path ) ) );
++    HRESULT hr = WindowsCreateString( *ext ? ext : L".", *ext ? wcslen( ext ) : 1, type );
++
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI file_get_ContentType( struct face *face, HSTRING *type )
++{
++    HSTRING path = item_get_path( SELF( item, face ) );
++    WCHAR name[128];
++
++    content_type( text( path ), name, ARRAY_SIZE(name) );
++    WindowsDeleteString( path );
++    return WindowsCreateString( name, wcslen( name ), type );
++}
++
++static HRESULT open_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    const GUID *iid = op->type == &op_typed ? &iid_typed_stream : op->type == &op_input ? &iid_IInputStream : &iid_IRandomAccessStream;
++    HRESULT hr = stream_open( text( path ), op->option, op->how, OPEN_EXISTING, iid, &op->result.object );
++
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT open_start( const struct op_type *type, struct face *face, int mode, int sharing, void **out )
++{
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .option = mode, .how = sharing};
++    return op_start( type, open_work, &with, out );
++}
++
++static HRESULT WINAPI file_OpenAsync( struct face *face, int mode, void **out )
++{
++    return open_start( &op_stream, face, mode, 0, out );
++}
++
++static HRESULT WINAPI file_OpenWithOptionsAsync( struct face *face, int mode, int sharing, void **out )
++{
++    return open_start( &op_stream, face, mode, sharing, out );
++}
++
++static HRESULT WINAPI file_OpenReadAsync( struct face *face, void **out )
++{
++    return open_start( &op_typed, face, 0, 0, out );
++}
++
++static HRESULT WINAPI file_OpenSequentialReadAsync( struct face *face, void **out )
++{
++    return open_start( &op_input, face, 0, 0, out );
++}
++
++static HRESULT transaction_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    HRESULT hr = transaction_open( text( path ), &op->result.object );
++
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT WINAPI file_OpenTransactedWriteAsync( struct face *face, void **out )
++{
++    return start( &op_transaction, transaction_work, face, NULL, 0, NULL, out );
++}
++
++static HRESULT WINAPI file_OpenTransactedWriteWithOptionsAsync( struct face *face, int sharing, void **out )
++{
++    return file_OpenTransactedWriteAsync( face, out );
++}
++
++/* Where a copy or a move goes: the folder in "b", the new name or the one the file has */
++static HRESULT destination( struct op *op, HSTRING path, WCHAR **to )
++{
++    const WCHAR *name = op->how ? text( op->name ) : last_part( text( path ) );
++    HSTRING folder;
++    HRESULT hr;
++
++    *to = NULL;
++    if (!op->b) return E_POINTER;
++    if (op->option > FAIL_IF_EXISTS || op->option < 0) return E_INVALIDARG;
++    if (op->how && FAILED(hr = check_name( op->name, HRESULT_FROM_WIN32( ERROR_INVALID_NAME ) ))) return hr;
++    if (FAILED(hr = item_path( op->b, &folder ))) return hr;
++    if (!(*to = join( text( folder ), name ))) hr = E_OUTOFMEMORY;
++    WindowsDeleteString( folder );
++    return hr;
++}
++
++static HRESULT copy_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    struct item *item = NULL;
++    WCHAR *to, *other = NULL;
++    HRESULT hr;
++    UINT n;
++
++    if (SUCCEEDED(hr = destination( op, path, &to )))
++    {
++        if (op->option == REPLACE_EXISTING) hr = make_way( text( path ), to, FALSE );
++        if (SUCCEEDED(hr) && !CopyFileW( text( path ), to, op->option != REPLACE_EXISTING )) hr = file_error( GetLastError() );
++        for (n = 1; op->option == UNIQUE_NAME && hr == HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS ) && n < 10000; n++)
++        {
++            free( other );
++            if (!(other = other_name( to, n, TRUE, FALSE ))) { hr = E_OUTOFMEMORY; break; }
++            hr = CopyFileW( text( path ), other, TRUE ) ? S_OK : file_error( GetLastError() );
++        }
++        if (SUCCEEDED(hr) && SUCCEEDED(hr = item_open( other ? other : to, A_FILE, &item ))) op->result.object = OBJ(item);
++        free( other );
++        free( to );
++    }
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT move_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) );
++    WCHAR *to;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = destination( op, path, &to )))
++    {
++        hr = move_to( op_self( op ), text( path ), to, op->option, TRUE );
++        free( to );
++    }
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT over_work( struct op *op )
++{
++    HSTRING path = item_get_path( op_self( op ) ), to;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = item_path( op->b, &to )))
++    {
++        if (op->how) hr = move_to( op_self( op ), text( path ), text( to ), REPLACE_EXISTING, FALSE );
++        else if (SUCCEEDED(hr = make_way( text( path ), text( to ), FALSE )) && !CopyFileW( text( path ), text( to ), FALSE )) hr = file_error( GetLastError() );
++        WindowsDeleteString( to );
++    }
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT transfer( struct face *face, const struct op_type *type, op_work work, void *to, BOOL named, HSTRING name, int option, void **out )
++{
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .b = to, .how = named, .name = name, .option = option};
++    return op_start( type, work, &with, out );
++}
++
++static HRESULT WINAPI file_CopyPlain( struct face *face, void *folder, void **out )
++{
++    return transfer( face, &op_file, copy_work, folder, FALSE, NULL, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT WINAPI file_CopyNamed( struct face *face, void *folder, HSTRING name, void **out )
++{
++    return transfer( face, &op_file, copy_work, folder, TRUE, name, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT WINAPI file_CopyAsync( struct face *face, void *folder, HSTRING name, int option, void **out )
++{
++    return transfer( face, &op_file, copy_work, folder, TRUE, name, option, out );
++}
++
++static HRESULT WINAPI file_CopyAndReplaceAsync( struct face *face, void *file, void **out )
++{
++    return transfer( face, &op_action, over_work, file, FALSE, NULL, 0, out );
++}
++
++static HRESULT WINAPI file_MovePlain( struct face *face, void *folder, void **out )
++{
++    return transfer( face, &op_action, move_work, folder, FALSE, NULL, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT WINAPI file_MoveNamed( struct face *face, void *folder, HSTRING name, void **out )
++{
++    return transfer( face, &op_action, move_work, folder, TRUE, name, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT WINAPI file_MoveAsync( struct face *face, void *folder, HSTRING name, int option, void **out )
++{
++    return transfer( face, &op_action, move_work, folder, TRUE, name, option, out );
++}
++
++static HRESULT WINAPI file_MoveAndReplaceAsync( struct face *face, void *file, void **out )
++{
++    return transfer( face, &op_action, over_work, file, TRUE, NULL, 0, out );
++}
++
++static HRESULT WINAPI file_get_IsAvailable( struct face *face, boolean *available )
++{
++    *available = TRUE;
++    return S_OK;
++}
++
++static const void *const file_vtbl[] = { COMMON, file_get_FileType, file_get_ContentType, file_OpenAsync, file_OpenTransactedWriteAsync, file_CopyPlain, file_CopyNamed,
++    file_CopyAsync, file_CopyAndReplaceAsync, file_MovePlain, file_MoveNamed, file_MoveAsync, file_MoveAndReplaceAsync };
++static const void *const file2_vtbl[] = { COMMON, file_OpenWithOptionsAsync, file_OpenTransactedWriteWithOptionsAsync };
++static const void *const available_vtbl[] = { COMMON, file_get_IsAvailable };
++static const void *const stream_reference_vtbl[] = { COMMON, file_OpenReadAsync };
++static const void *const input_reference_vtbl[] = { COMMON, file_OpenSequentialReadAsync };
++
++static const struct class file_class =
++{
++    L"Windows.Storage.StorageFile", item_gone,
++    { { &iid_IStorageFile, file_vtbl }, { &iid_IStorageItem, item_vtbl }, { &iid_IStorageItem2, item2_vtbl }, { &iid_IStorageItemProperties, properties_vtbl },
++      { &iid_IStorageFile2, file2_vtbl }, { &iid_available, available_vtbl }, { &iid_stream_reference, stream_reference_vtbl },
++      { &iid_input_reference, input_reference_vtbl }, NONE }
++};
++
++/* ---- StorageFolder ---- */
++
++static BOOL make_parents( const WCHAR *path )
++{
++    WCHAR *copy = wcsdup( path ), *last = copy ? wcsrchr( copy, '\\' ) : NULL;
++    BOOL made = FALSE;
++
++    if (last && last - copy > 2)
++    {
++        *last = 0;
++        if (!(made = GetFileAttributesW( copy ) != INVALID_FILE_ATTRIBUTES)) made = make_parents( copy ) && CreateDirectoryW( copy, NULL );
++    }
++    else made = TRUE;
++    free( copy );
++    return made;
++}
++
++/* Whether nothing in the folder is in use: asked before anything of it is deleted */
++static BOOL may_go( const WCHAR *path )
++{
++    WCHAR *inside = join( path, L"*" );
++    WIN32_FIND_DATAW data;
++    BOOL may = TRUE;
++    HANDLE find, file;
++
++    if (!inside) return FALSE;
++    find = FindFirstFileW( inside, &data );
++    free( inside );
++    if (find == INVALID_HANDLE_VALUE) return FALSE;
++    do
++    {
++        if (!wcscmp( data.cFileName, L"." ) || !wcscmp( data.cFileName, L".." )) continue;
++        if (!(inside = join( path, data.cFileName ))) may = FALSE;
++        else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) may = may_go( inside );
++        else
++        {
++            file = CreateFileW( inside, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
++                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL );
++            if ((may = file != INVALID_HANDLE_VALUE)) CloseHandle( file );
++        }
++        free( inside );
++    } while (may && FindNextFileW( find, &data ));
++    FindClose( find );
++    return may;
++}
++
++/* The new folder is empty: all the old one held is deleted. When a file of it is in use Windows says no after it has deleted
++ * some of the others; here nothing is touched then. */
++static HRESULT replace_folder( const WCHAR *path )
++{
++    if (!may_go( path ) || delete_tree( path ) || !CreateDirectoryW( path, NULL )) return E_FAIL;
++    return S_OK;
++}
++
++static HRESULT make_file( const WCHAR *path, int option )
++{
++    static const DWORD how[] = { CREATE_NEW, CREATE_ALWAYS, CREATE_NEW, OPEN_ALWAYS };
++    DWORD attributes = GetFileAttributesW( path );
++    HANDLE file;
++
++    if (attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY)
++        return option == REPLACE_EXISTING ? E_ACCESSDENIED : option == OPEN_IF_EXISTS ? E_INVALIDARG : HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS );
++    if (option == OPEN_IF_EXISTS && attributes != INVALID_FILE_ATTRIBUTES) return S_OK;
++    file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, how[option], FILE_ATTRIBUTE_NORMAL, NULL );
++    if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION ? HRESULT_FROM_WIN32( ERROR_SHARING_VIOLATION ) : file_error( GetLastError() );
++    CloseHandle( file );
++    return S_OK;
++}
++
++static HRESULT make_folder( const WCHAR *path, int option )
++{
++    DWORD attributes = GetFileAttributesW( path );
++
++    if (attributes == INVALID_FILE_ATTRIBUTES) return CreateDirectoryW( path, NULL ) ? S_OK : file_error( GetLastError() );
++    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
++        return option == REPLACE_EXISTING ? E_FAIL : option == OPEN_IF_EXISTS ? E_INVALIDARG : HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS );
++    if (option == OPEN_IF_EXISTS) return S_OK;
++    if (option == REPLACE_EXISTING) return replace_folder( path );
++    return HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS );
++}
++
++static HRESULT make_work( struct op *op )
++{
++    HRESULT (*make)( const WCHAR *, int ) = op->type == &op_folder ? make_folder : make_file;
++    HSTRING folder;
++    struct item *item;
++    WCHAR *path, *other = NULL, *last;
++    HRESULT hr;
++    UINT n;
++
++    if (op->option > OPEN_IF_EXISTS || op->option < 0) return E_INVALIDARG;
++    if (FAILED(hr = check_name( op->name, HRESULT_FROM_WIN32( ERROR_INVALID_NAME ) ))) return hr;
++    folder = item_get_path( op_self( op ) );
++    if (GetFileAttributesW( text( folder ) ) == INVALID_FILE_ATTRIBUTES) hr = STG_E_FILENOTFOUND;
++    path = join( text( folder ), text( op->name ) );
++    WindowsDeleteString( folder );
++    if (!path) return E_OUTOFMEMORY;
++    for (last = path + wcslen( path ); last > path && last[-1] == ' '; ) *--last = 0;   /* they do not get to the disk */
++    if (SUCCEEDED(hr) && !make_parents( path )) hr = file_error( GetLastError() );
++    if (SUCCEEDED(hr)) hr = make( path, op->option );
++    for (n = 2; op->option == UNIQUE_NAME && hr == HRESULT_FROM_WIN32( ERROR_ALREADY_EXISTS ) && n < 10000; n++)
++    {
++        free( other );
++        if (!(other = other_name( path, n, FALSE, make == make_folder ))) hr = E_OUTOFMEMORY;
++        else hr = make( other, FAIL_IF_EXISTS );
++    }
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = item_open( other ? other : path, make == make_folder ? A_FOLDER : A_FILE, &item ))) op->result.object = OBJ(item);
++    free( other );
++    free( path );
++    return hr;
++}
++
++static HRESULT WINAPI folder_CreateFileAsync( struct face *face, HSTRING name, int option, void **out )
++{
++    return start( &op_file, make_work, face, name, option, NULL, out );
++}
++
++static HRESULT WINAPI folder_CreateFilePlain( struct face *face, HSTRING name, void **out )
++{
++    return folder_CreateFileAsync( face, name, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT WINAPI folder_CreateFolderAsync( struct face *face, HSTRING name, int option, void **out )
++{
++    return start( &op_folder, make_work, face, name, option, NULL, out );
++}
++
++static HRESULT WINAPI folder_CreateFolderPlain( struct face *face, HSTRING name, void **out )
++{
++    return folder_CreateFolderAsync( face, name, FAIL_IF_EXISTS, out );
++}
++
++static HRESULT get_work( struct op *op )
++{
++    enum wanted wanted = op->type == &op_file ? A_FILE : op->type == &op_folder ? A_FOLDER : ANY;
++    HSTRING folder;
++    struct item *item;
++    WCHAR *path;
++    HRESULT hr;
++
++    if (FAILED(hr = check_name( op->name, E_INVALIDARG ))) return hr;
++    folder = item_get_path( op_self( op ) );
++    path = join( text( folder ), text( op->name ) );
++    WindowsDeleteString( folder );
++    if (!path) return E_OUTOFMEMORY;
++    hr = item_open( path, wanted, &item );
++    free( path );
++    if (SUCCEEDED(hr)) op->result.object = item_face( item, wanted );
++    /* only asking: neither one that is missing nor one that is hidden is an error */
++    else if (op->option && (hr == HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND ) || hr == E_ACCESSDENIED)) hr = S_OK;
++    return hr;
++}
++
++static HRESULT WINAPI folder_GetFileAsync( struct face *face, HSTRING name, void **out )
++{
++    return start( &op_file, get_work, face, name, 0, NULL, out );
++}
++
++static HRESULT WINAPI folder_GetFolderAsync( struct face *face, HSTRING name, void **out )
++{
++    return start( &op_folder, get_work, face, name, 0, NULL, out );
++}
++
++static HRESULT WINAPI folder_GetItemAsync( struct face *face, HSTRING name, void **out )
++{
++    return start( &op_item, get_work, face, name, 0, NULL, out );
++}
++
++static HRESULT WINAPI folder_TryGetItemAsync( struct face *face, HSTRING name, void **out )
++{
++    return start( &op_item, get_work, face, name, 1, NULL, out );
++}
++
++static int __cdecl by_name( const void *a, const void *b )
++{
++    const struct item *x = *(struct item *const *)a, *y = *(struct item *const *)b;
++    BOOL xf = x->object.class == &folder_class, yf = y->object.class == &folder_class;
++
++    if (xf != yf) return yf - xf;    /* folders first */
++    return CompareStringEx( LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, last_part( text( x->path ) ), -1, last_part( text( y->path ) ), -1, NULL, NULL, 0 ) - CSTR_EQUAL;
++}
++
++static HRESULT list_work( struct op *op )
++{
++    enum wanted wanted = op->type == &op_files ? A_FILE : op->type == &op_folders ? A_FOLDER : ANY;
++    HSTRING folder = item_get_path( op_self( op ) );
++    WCHAR *path = join( text( folder ), L"*" ), *full;
++    struct item **items = NULL, **more;
++    UINT32 count = 0, room = 0, i, kept = 0;
++    WIN32_FIND_DATAW data;
++    HRESULT hr = S_OK;
++    HANDLE find;
++
++    if (!path) { WindowsDeleteString( folder ); return E_OUTOFMEMORY; }
++    find = FindFirstFileExW( path, FindExInfoBasic, &data, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH );
++    free( path );
++    if (find != INVALID_HANDLE_VALUE)
++    {
++        do
++        {
++            if (!wcscmp( data.cFileName, L"." ) || !wcscmp( data.cFileName, L".." )) continue;
++            if (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
++            if (wanted != ANY && (wanted == A_FOLDER) != !!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
++            if (count == room)
++            {
++                room = max( 32, room * 2 );
++                if (!(more = realloc( items, room * sizeof(*items) ))) { hr = E_OUTOFMEMORY; break; }
++                items = more;
++            }
++            if (!(full = join( text( folder ), data.cFileName ))) { hr = E_OUTOFMEMORY; break; }
++            /* the first members of the two are the same, in the same order */
++            hr = item_create( full, (WIN32_FILE_ATTRIBUTE_DATA *)&data, &items[count] );
++            free( full );
++            if (SUCCEEDED(hr)) count++;
++        } while (SUCCEEDED(hr) && FindNextFileW( find, &data ));
++        FindClose( find );
++    }
++    WindowsDeleteString( folder );
++    if (SUCCEEDED(hr) && count) qsort( items, count, sizeof(*items), by_name );
++    for (i = 0; i < count; i++)
++    {
++        if (SUCCEEDED(hr) && i >= op->at && i - op->at < op->count) ((void **)items)[kept++] = item_face( items[i], wanted );
++        else object_Release( OBJ(items[i]) );
++    }
++    if (FAILED(hr)) { free( items ); return hr; }
++    return list_create( wanted == A_FILE ? LIST_FILES : wanted == A_FOLDER ? LIST_FOLDERS : LIST_ITEMS, kept, (void **)items, &op->result.object );
++}
++
++static HRESULT list_start( struct face *face, const struct op_type *type, UINT32 at, UINT32 count, void **out )
++{
++    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .at = at, .count = count};
++    return op_start( type, list_work, &with, out );
++}
++
++static HRESULT WINAPI folder_GetFilesPlain( struct face *face, void **out )
++{
++    return list_start( face, &op_files, 0, ~0u, out );
++}
++
++static HRESULT WINAPI folder_GetFoldersPlain( struct face *face, void **out )
++{
++    return list_start( face, &op_folders, 0, ~0u, out );
++}
++
++static HRESULT WINAPI folder_GetItemsPlain( struct face *face, void **out )
++{
++    return list_start( face, &op_items, 0, ~0u, out );
++}
++
++/* The orders by title, music and date, and the groups, need a library: in a plain folder nothing matches. */
++static HRESULT WINAPI query_IsCommonFileQuerySupported( struct face *face, UINT query, boolean *supported )
++{
++    *supported = TRUE;
++    return query <= 5 ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI query_IsCommonFolderQuerySupported( struct face *face, UINT query, boolean *supported )
++{
++    *supported = TRUE;
++    return !query || (query >= 100 && query <= 112) ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI query_GetFilesAsync( struct face *face, UINT query, UINT32 at, UINT32 count, void **out )
++{
++    *out = NULL;
++    if (query > 5) return E_INVALIDARG;
++    return list_start( face, &op_files, at, query == 2 || query == 3 || query == 5 ? 0 : count, out );
++}
++
++static HRESULT WINAPI query_GetFilesPlain( struct face *face, UINT query, void **out )
++{
++    return query_GetFilesAsync( face, query, 0, ~0u, out );
++}
++
++static HRESULT WINAPI query_GetFoldersAsync( struct face *face, UINT query, UINT32 at, UINT32 count, void **out )
++{
++    boolean supported;
++    HRESULT hr = query_IsCommonFolderQuerySupported( face, query, &supported );
++
++    *out = NULL;
++    return FAILED(hr) ? hr : list_start( face, &op_folders, at, query ? 0 : count, out );
++}
++
++static HRESULT WINAPI query_GetFoldersPlain( struct face *face, UINT query, void **out )
++{
++    return query_GetFoldersAsync( face, query, 0, ~0u, out );
++}
++
++static HRESULT WINAPI query_GetItemsAsync( struct face *face, UINT32 at, UINT32 count, void **out )
++{
++    return list_start( face, &op_items, at, count, out );
++}
++
++static HRESULT WINAPI query_none( struct face *face, void **out )
++{
++    FIXME( "no queries that stay open yet.\n" );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI query_none_with( struct face *face, void *options, void **out )
++{
++    return query_none( face, out );
++}
++
++static HRESULT WINAPI query_AreQueryOptionsSupported( struct face *face, void *options, boolean *supported )
++{
++    *supported = FALSE;
++    return S_OK;
++}
++
++static const void *const folder_vtbl[] = { COMMON, folder_CreateFilePlain, folder_CreateFileAsync, folder_CreateFolderPlain, folder_CreateFolderAsync, folder_GetFileAsync,
++    folder_GetFolderAsync, folder_GetItemAsync, folder_GetFilesPlain, folder_GetFoldersPlain, folder_GetItemsPlain };
++static const void *const folder2_vtbl[] = { COMMON, folder_TryGetItemAsync };
++static const void *const query_vtbl[] = { COMMON, query_none, query_none, query_none_with, query_none_with, query_none, query_none_with, query_none_with, query_none,
++    query_none_with, query_GetFilesAsync, query_GetFilesPlain, query_GetFoldersAsync, query_GetFoldersPlain, query_GetItemsAsync, query_AreQueryOptionsSupported,
++    query_IsCommonFolderQuerySupported, query_IsCommonFileQuerySupported };
++
++static const struct class folder_class =
++{
++    L"Windows.Storage.StorageFolder", item_gone,
++    { { &iid_IStorageFolder, folder_vtbl }, { &iid_IStorageItem, item_vtbl }, { &iid_IStorageItem2, item2_vtbl }, { &iid_IStorageItemProperties, properties_vtbl },
++      { &iid_IStorageFolder2, folder2_vtbl }, { &iid_folder_query, query_vtbl }, NONE }
++};
++
++/* ---- BasicProperties ---- */
++
++static HRESULT WINAPI basic_get_Size( struct face *face, UINT64 *size )
++{
++    *size = SELF( basic, face )->size;
++    return S_OK;
++}
++
++static HRESULT WINAPI basic_get_DateModified( struct face *face, UINT64 *modified )
++{
++    *modified = SELF( basic, face )->modified;
++    return S_OK;
++}
++
++static const void *const basic_vtbl[] = { COMMON, basic_get_Size, basic_get_DateModified, basic_get_DateModified /* ItemDate */ };
++static const struct class basic_class = { L"Windows.Storage.FileProperties.BasicProperties", NULL, { { &iid_IBasicProperties, basic_vtbl }, NONE } };
++
++/* ---- the classes themselves ---- */
++
++static HRESULT path_work( struct op *op )
++{
++    enum wanted wanted = op->type == &op_file ? A_FILE : A_FOLDER;
++    struct item *item;
++    WCHAR *path;
++    HRESULT hr;
++
++    if (FAILED(hr = check_path( op->name, &path ))) return hr;
++    hr = is_root( path ) && wanted == A_FILE ? E_INVALIDARG : item_open( path, wanted, &item );
++    free( path );
++    if (SUCCEEDED(hr)) op->result.object = OBJ(item);
++    return hr;
++}
++
++static HRESULT WINAPI statics_GetFileFromPathAsync( struct face *face, HSTRING path, void **out )
++{
++    return start( &op_file, path_work, NULL, path, 0, NULL, out );
++}
++
++static HRESULT WINAPI statics_GetFileFromPathForUserAsync( struct face *face, void *user, HSTRING path, void **out )
++{
++    return start( &op_file, path_work, NULL, path, 0, NULL, out );
++}
++
++static HRESULT WINAPI statics_GetFolderFromPathAsync( struct face *face, HSTRING path, void **out )
++{
++    return start( &op_folder, path_work, NULL, path, 0, NULL, out );
++}
++
++static HRESULT WINAPI statics_GetFolderFromPathForUserAsync( struct face *face, void *user, HSTRING path, void **out )
++{
++    return start( &op_folder, path_work, NULL, path, 0, NULL, out );
++}
++
++static HRESULT refuse_work( struct op *op )
++{
++    return E_INVALIDARG;
++}
++
++/* The files of a package. A program that did not come in one has none, and is told so when it waits. */
++static HRESULT WINAPI statics_GetFileFromApplicationUriAsync( struct face *face, void *uri, void **out )
++{
++    HSTRING scheme;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!uri) return E_POINTER;
++    if (FAILED(hr = CALL( get_fn, uri, 17 )( uri, &scheme ))) return hr;
++    if (wcscmp( text( scheme ), L"ms-appx" ) && wcscmp( text( scheme ), L"ms-appdata" )) hr = E_INVALIDARG;
++    WindowsDeleteString( scheme );
++    return FAILED(hr) ? hr : start( &op_file, refuse_work, NULL, NULL, 0, NULL, out );
++}
++
++static HRESULT WINAPI statics_streamed3( struct face *face, void *a, void *b, void *c, void **out )
++{
++    FIXME( "no files that are filled on demand yet.\n" );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const void *const file_statics_vtbl[] = { COMMON, statics_GetFileFromPathAsync, statics_GetFileFromApplicationUriAsync, statics_streamed3, statics_streamed3,
++    statics_streamed3, statics_streamed3 };
++static const void *const file_statics2_vtbl[] = { COMMON, statics_GetFileFromPathForUserAsync };
++static const void *const folder_statics_vtbl[] = { COMMON, statics_GetFolderFromPathAsync };
++static const void *const folder_statics2_vtbl[] = { COMMON, statics_GetFolderFromPathForUserAsync };
++
++static HRESULT known_folder( const KNOWNFOLDERID *id, void **out )
++{
++    struct item *item;
++    WCHAR *path;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = SHGetKnownFolderPath( id, 0, NULL, &path ))) return hr;
++    if (SUCCEEDED(hr = item_open( path, A_FOLDER, &item ))) *out = OBJ(item);
++    CoTaskMemFree( path );
++    return hr;
++}
++
++static HRESULT WINAPI known_get_MusicLibrary( struct face *face, void **out ) { return known_folder( &FOLDERID_Music, out ); }
++static HRESULT WINAPI known_get_PicturesLibrary( struct face *face, void **out ) { return known_folder( &FOLDERID_Pictures, out ); }
++static HRESULT WINAPI known_get_VideosLibrary( struct face *face, void **out ) { return known_folder( &FOLDERID_Videos, out ); }
++static HRESULT WINAPI known_get_DocumentsLibrary( struct face *face, void **out ) { return known_folder( &FOLDERID_Documents, out ); }
++
++static HRESULT WINAPI known_get_HomeGroup( struct face *face, void **out )
++{
++    *out = NULL;
++    return 0x80270222;   /* there is no home group */
++}
++
++static HRESULT WINAPI known_get_devices( struct face *face, void **out )
++{
++    FIXME( "no folder of devices yet.\n" );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const void *const known_vtbl[] = { COMMON, known_get_MusicLibrary, known_get_PicturesLibrary, known_get_VideosLibrary, known_get_DocumentsLibrary, known_get_HomeGroup,
++    known_get_devices, known_get_devices };
++
++FACTORY( file, L"Windows.Storage.StorageFile", { &iid_IStorageFileStatics, file_statics_vtbl }, { &iid_IStorageFileStatics2, file_statics2_vtbl } )
++FACTORY( folder, L"Windows.Storage.StorageFolder", { &iid_IStorageFolderStatics, folder_statics_vtbl }, { &iid_IStorageFolderStatics2, folder_statics2_vtbl } )
++FACTORY( known, L"Windows.Storage.KnownFolders", { &iid_IKnownFoldersStatics, known_vtbl } )
+--- a/dlls/windows.storage/main.c
++++ b/dlls/windows.storage/main.c
+@@ -30,15 +30,29 @@
+ 
+ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
+ {
++    static const struct { const WCHAR *name; IActivationFactory **factory; } classes[] =
++    {
++        { L"Windows.Storage.FileIO", &fileio_factory },
++        { L"Windows.Storage.KnownFolders", &known_factory },
++        { L"Windows.Storage.PathIO", &pathio_factory },
++        { L"Windows.Storage.StorageFile", &file_factory },
++        { L"Windows.Storage.StorageFolder", &folder_factory },
++        { L"Windows.Storage.Streams.FileRandomAccessStream", &file_stream_factory },
++        { L"Windows.Storage.Streams.RandomAccessStream", &copier_factory },
++        { L"Windows.Storage.Streams.RandomAccessStreamReference", &random_access_stream_reference_factory },
++        { L"Windows.System.Power.PowerManager", &power_factory },
++    };
+     const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
++    unsigned int i;
+ 
+     TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
+ 
+     *factory = NULL;
+-
+-    if (!wcscmp( buffer, RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference ))
+-        IActivationFactory_QueryInterface( random_access_stream_reference_factory, &IID_IActivationFactory, (void **)factory );
+-
+-    if (*factory) return S_OK;
++    for (i = 0; i < ARRAY_SIZE(classes); i++)
++    {
++        if (wcscmp( buffer, classes[i].name )) continue;
++        IActivationFactory_AddRef( *factory = *classes[i].factory );
++        return S_OK;
++    }
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+--- /dev/null
++++ b/dlls/windows.storage/object.c
+@@ -0,0 +1,885 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "object.h"
++#include "guids.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++/* ---- the skeleton ---- */
++
++struct weak
++{
++    const void *const *vtbl;
++    LONG ref;
++    SRWLOCK lock;
++    struct object *object;
++};
++
++static HRESULT WINAPI weak_QueryInterface( struct weak *weak, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &iid_IWeakReference ))
++    {
++        InterlockedIncrement( &weak->ref );
++        *out = weak;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI weak_AddRef( struct weak *weak )
++{
++    return InterlockedIncrement( &weak->ref );
++}
++
++static ULONG WINAPI weak_Release( struct weak *weak )
++{
++    ULONG ref = InterlockedDecrement( &weak->ref );
++    if (!ref) free( weak );
++    return ref;
++}
++
++static HRESULT WINAPI weak_Resolve( struct weak *weak, REFIID iid, IInspectable **out )
++{
++    HRESULT hr = S_OK;
++    LONG ref;
++
++    *out = NULL;
++    AcquireSRWLockShared( &weak->lock );
++    if (weak->object)
++    {
++        /* the last reference may be going away right now */
++        do ref = ReadNoFence( &weak->object->ref );
++        while (ref && InterlockedCompareExchange( &weak->object->ref, ref + 1, ref ) != ref);
++        if (ref)
++        {
++            struct face *face = &weak->object->faces[0];
++            ReleaseSRWLockShared( &weak->lock );
++            hr = object_QueryInterface( face, iid, (void **)out );
++            object_Release( face );
++            return hr;
++        }
++    }
++    ReleaseSRWLockShared( &weak->lock );
++    return hr;
++}
++
++static const void *const weak_vtbl[] = { weak_QueryInterface, weak_AddRef, weak_Release, weak_Resolve };
++
++static HRESULT WINAPI source_GetWeakReference( struct face *face, void **out )
++{
++    struct object *object = face->owner;
++    struct weak *weak = ReadPointerAcquire( (void **)&object->weak ), *other;
++
++    *out = NULL;
++    if (!weak)
++    {
++        if (!(weak = calloc( 1, sizeof(*weak) ))) return E_OUTOFMEMORY;
++        weak->vtbl = weak_vtbl;
++        weak->ref = 1;
++        weak->object = object;
++        if ((other = InterlockedCompareExchangePointer( (void **)&object->weak, weak, NULL )))
++        {
++            free( weak );
++            weak = other;
++        }
++    }
++    InterlockedIncrement( &weak->ref );
++    *out = weak;
++    return S_OK;
++}
++
++static HRESULT WINAPI source_QueryInterface( struct face *face, REFIID iid, void **out )
++{
++    return object_QueryInterface( &face->owner->faces[0], iid, out );
++}
++
++/* IWeakReferenceSource is not an IInspectable: its own table, always the last face */
++const void *const source_vtbl[] = { source_QueryInterface, object_AddRef, object_Release, source_GetWeakReference };
++
++struct face *object_face( void *ptr, const GUID *iid )
++{
++    struct object *object = ptr;
++    unsigned int i;
++
++    for (i = 0; i < MAX_FACES - 1 && object->class->faces[i].iid; i++)
++        if (IsEqualGUID( iid, object->class->faces[i].iid )) return &object->faces[i];
++    return NULL;
++}
++
++HRESULT WINAPI object_QueryInterface( struct face *face, REFIID iid, void **out )
++{
++    struct object *object = face->owner;
++    struct face *found;
++    IUnknown *marshal;
++    HRESULT hr;
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ))
++        found = &object->faces[0];
++    else if (IsEqualGUID( iid, &iid_IWeakReferenceSource ))
++        found = &object->faces[MAX_FACES - 1];
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++    {
++        if (!(marshal = ReadPointerAcquire( (void **)&object->marshal )))
++        {
++            if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&object->faces[0], &marshal ))) return hr;
++            if (InterlockedCompareExchangePointer( (void **)&object->marshal, marshal, NULL ))
++            {
++                IUnknown_Release( marshal );
++                marshal = object->marshal;
++            }
++        }
++        return IUnknown_QueryInterface( marshal, iid, out );
++    }
++    else if (!(found = object_face( object, iid )))
++    {
++        WARN( "%s: no interface %s.\n", debugstr_w(object->class->name), debugstr_guid(iid) );
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement( &object->ref );
++    *out = found;
++    return S_OK;
++}
++
++ULONG WINAPI object_AddRef( struct face *face )
++{
++    return InterlockedIncrement( &face->owner->ref );
++}
++
++ULONG WINAPI object_Release( struct face *face )
++{
++    struct object *object = face->owner;
++    ULONG ref = InterlockedDecrement( &object->ref );
++
++    if (!ref)
++    {
++        if (object->weak)
++        {
++            AcquireSRWLockExclusive( &object->weak->lock );
++            object->weak->object = NULL;
++            ReleaseSRWLockExclusive( &object->weak->lock );
++            weak_Release( object->weak );
++        }
++        if (object->class->gone) object->class->gone( object );
++        if (object->marshal) IUnknown_Release( object->marshal );
++        free( object );
++    }
++    return ref;
++}
++
++HRESULT WINAPI object_GetIids( struct face *face, ULONG *count, IID **iids )
++{
++    const struct class *class = face->owner->class;
++    ULONG n = 0, i, weak;
++
++    while (n < MAX_FACES - 1 && class->faces[n].iid) n++;
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc( (n + 1) * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    if (!(weak = class->weak_at)) weak = n;
++    for (i = 0; i < n; i++) (*iids)[i + (i >= weak)] = *class->faces[i].iid;
++    (*iids)[weak] = iid_IWeakReferenceSource;
++    *count = n + 1;
++    return S_OK;
++}
++
++HRESULT WINAPI object_GetRuntimeClassName( struct face *face, HSTRING *name )
++{
++    const WCHAR *class = face->owner->class->name;
++    return WindowsCreateString( class, wcslen( class ), name );
++}
++
++HRESULT WINAPI object_GetTrustLevel( struct face *face, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++void *object_create( const struct class *class, SIZE_T size )
++{
++    struct object *object = calloc( 1, size );
++    unsigned int i;
++
++    if (!object) return NULL;
++    object->class = class;
++    object->ref = 1;
++    for (i = 0; i < MAX_FACES - 1; i++)
++    {
++        object->faces[i].vtbl = class->faces[i].vtbl;
++        object->faces[i].owner = object;
++    }
++    object->faces[MAX_FACES - 1].vtbl = source_vtbl;
++    object->faces[MAX_FACES - 1].owner = object;
++    return object;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( struct face *face, IInspectable **out )
++{
++    *out = NULL;
++    return E_NOTIMPL;
++}
++const void *const factory_vtbl[] = { COMMON, factory_ActivateInstance };
++
++/* ---- operations ---- */
++
++#define ASYNC_CLOSED ((AsyncStatus)4)
++
++static void result_free( enum gives gives, void *result )
++{
++    if (gives == GIVES_OBJECT && *(IUnknown **)result) IUnknown_Release( *(IUnknown **)result );
++    if (gives == GIVES_STRING) WindowsDeleteString( *(HSTRING *)result );
++}
++
++static void op_drop_inputs( struct op *op )
++{
++    if (op->a) IUnknown_Release( op->a );
++    if (op->b) IUnknown_Release( op->b );
++    WindowsDeleteString( op->name );
++    WindowsDeleteString( op->text );
++    op->a = op->b = NULL;
++    op->name = op->text = NULL;
++}
++
++static void op_gone( struct object *object )
++{
++    struct op *op = CONTAINING_RECORD( object, struct op, object );
++
++    op_drop_inputs( op );
++    if (op->handler) IUnknown_Release( op->handler );
++    if (op->handler_ref) IUnknown_Release( op->handler_ref );
++    if (op->progress) IUnknown_Release( op->progress );
++    result_free( op->type->gives, &op->result );
++}
++
++/* Tells whoever asked. Only one of the two that may call this sees both the handler and the end. */
++static void op_tell( struct op *op, IUnknown *handler, IUnknown *handler_ref )
++{
++    IUnknown *other = NULL;
++
++    if (handler_ref && SUCCEEDED(CALL( HRESULT (WINAPI *)( void *, REFIID, void ** ), handler_ref, 3 )( handler_ref, op->type->handler, (void **)&other )))
++        handler = other;
++    if (handler) CALL( HRESULT (WINAPI *)( void *, void *, AsyncStatus ), handler, 3 )( handler, OBJ(op), op->status );
++    if (other) IUnknown_Release( other );
++}
++
++static HRESULT WINAPI op_put_Completed( struct face *face, IUnknown *handler )
++{
++    struct op *op = SELF( op, face );
++    IUnknown *agile = NULL, *ref = NULL;
++    IAgileReference *agile_ref = NULL;
++    HRESULT hr = S_OK;
++    BOOL ended = FALSE;
++
++    if (!handler) return E_POINTER;
++    if (SUCCEEDED(IUnknown_QueryInterface( handler, &IID_IAgileObject, (void **)&agile ))) IUnknown_Release( agile );
++    else if (SUCCEEDED(RoGetAgileReference( AGILEREFERENCE_DEFAULT, op->type->handler, handler, &agile_ref ))) ref = (IUnknown *)agile_ref;
++
++    AcquireSRWLockExclusive( &op->lock );
++    if (op->closed) hr = E_ILLEGAL_METHOD_CALL;
++    else if (op->handler_set) hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    else
++    {
++        op->handler_set = TRUE;
++        if (!(ended = op->status != Started))
++        {
++            op->handler = handler;
++            IUnknown_AddRef( handler );
++            op->handler_ref = ref;
++            ref = NULL;
++        }
++    }
++    ReleaseSRWLockExclusive( &op->lock );
++    if (ref) IUnknown_Release( ref );
++    if (ended) op_tell( op, handler, NULL );
++    return hr;
++}
++
++static HRESULT WINAPI op_get_Completed( struct face *face, IUnknown **handler )
++{
++    struct op *op = SELF( op, face );
++    HRESULT hr = S_OK;
++
++    *handler = NULL;
++    AcquireSRWLockShared( &op->lock );
++    if (op->closed) hr = E_ILLEGAL_METHOD_CALL;
++    else if ((*handler = op->handler)) IUnknown_AddRef( *handler );
++    ReleaseSRWLockShared( &op->lock );
++    return hr;
++}
++
++static HRESULT op_results( struct op *op, void *out )
++{
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockShared( &op->lock );
++    if (op->closed || op->status == Started) hr = E_ILLEGAL_METHOD_CALL;
++    else if (op->status != Completed) hr = op->error;
++    else switch (op->type->gives)
++    {
++    case GIVES_NOTHING: break;
++    case GIVES_OBJECT: if ((*(void **)out = op->result.object)) IUnknown_AddRef( (IUnknown *)op->result.object ); break;
++    case GIVES_STRING: hr = WindowsDuplicateString( op->result.string, out ); break;
++    case GIVES_BOOL: *(boolean *)out = op->result.flag; break;
++    case GIVES_U32: *(UINT32 *)out = op->result.u32; break;
++    case GIVES_U64: *(UINT64 *)out = op->result.u64; break;
++    }
++    ReleaseSRWLockShared( &op->lock );
++    return hr;
++}
++
++static HRESULT WINAPI op_GetResults( struct face *face, void *out )
++{
++    return op_results( SELF( op, face ), out );
++}
++
++static HRESULT WINAPI action_GetResults( struct face *face )
++{
++    return op_results( SELF( op, face ), NULL );
++}
++
++static HRESULT WINAPI op_put_Progress( struct face *face, IUnknown *handler )
++{
++    struct op *op = SELF( op, face );
++    IUnknown *old;
++
++    if (handler) IUnknown_AddRef( handler );
++    AcquireSRWLockExclusive( &op->lock );
++    old = op->progress;
++    op->progress = handler;
++    ReleaseSRWLockExclusive( &op->lock );
++    if (old) IUnknown_Release( old );
++    return S_OK;
++}
++
++static HRESULT WINAPI op_get_Progress( struct face *face, IUnknown **handler )
++{
++    struct op *op = SELF( op, face );
++
++    AcquireSRWLockShared( &op->lock );
++    if ((*handler = op->progress)) IUnknown_AddRef( *handler );
++    ReleaseSRWLockShared( &op->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI info_get_Id( struct face *face, UINT32 *id )
++{
++    *id = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI info_get_Status( struct face *face, AsyncStatus *status )
++{
++    struct op *op = SELF( op, face );
++    HRESULT hr;
++
++    AcquireSRWLockShared( &op->lock );
++    *status = op->closed ? ASYNC_CLOSED : op->status;
++    hr = op->closed ? E_ILLEGAL_METHOD_CALL : S_OK;
++    ReleaseSRWLockShared( &op->lock );
++    return hr;
++}
++
++static HRESULT WINAPI info_get_ErrorCode( struct face *face, HRESULT *error )
++{
++    struct op *op = SELF( op, face );
++    HRESULT hr;
++
++    AcquireSRWLockShared( &op->lock );
++    *error = op->error;
++    hr = op->closed ? E_ILLEGAL_METHOD_CALL : S_OK;
++    ReleaseSRWLockShared( &op->lock );
++    return hr;
++}
++
++static HRESULT WINAPI info_Cancel( struct face *face )
++{
++    /* what is under way runs to its end: a file is never left half done */
++    return S_OK;
++}
++
++static HRESULT WINAPI info_Close( struct face *face )
++{
++    struct op *op = SELF( op, face );
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockExclusive( &op->lock );
++    if (op->status == Started) hr = E_ILLEGAL_STATE_CHANGE;
++    else op->closed = TRUE;
++    ReleaseSRWLockExclusive( &op->lock );
++    return hr;
++}
++
++static const void *const info_vtbl[] = { COMMON, info_get_Id, info_get_Status, info_get_ErrorCode, info_Cancel, info_Close };
++static const void *const action_vtbl[] = { COMMON, op_put_Completed, op_get_Completed, action_GetResults };
++static const void *const op_vtbl[] = { COMMON, op_put_Completed, op_get_Completed, op_GetResults };
++static const void *const progress_vtbl[] = { COMMON, op_put_Progress, op_get_Progress, op_put_Completed, op_get_Completed, op_GetResults };
++
++#define OPERATION( id, type, table, gives ) const struct op_type op_##id = \
++    { { type, op_gone, { { &iid_op_##id, table }, { &IID_IAsyncInfo, info_vtbl }, NONE } }, &iid_done_##id, gives }
++#define VIEW_OF( type ) L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<" type L">>"
++#define ONE( type ) L"Windows.Foundation.IAsyncOperation`1<" type L">"
++#define TWO( type ) L"Windows.Foundation.IAsyncOperationWithProgress`2<" type L">"
++OPERATION( action, L"Windows.Foundation.IAsyncAction", action_vtbl, GIVES_NOTHING );
++OPERATION( file, ONE(L"Windows.Storage.StorageFile"), op_vtbl, GIVES_OBJECT );
++OPERATION( folder, ONE(L"Windows.Storage.StorageFolder"), op_vtbl, GIVES_OBJECT );
++OPERATION( item, ONE(L"Windows.Storage.IStorageItem"), op_vtbl, GIVES_OBJECT );
++OPERATION( files, VIEW_OF(L"Windows.Storage.StorageFile"), op_vtbl, GIVES_OBJECT );
++OPERATION( folders, VIEW_OF(L"Windows.Storage.StorageFolder"), op_vtbl, GIVES_OBJECT );
++OPERATION( items, VIEW_OF(L"Windows.Storage.IStorageItem"), op_vtbl, GIVES_OBJECT );
++OPERATION( basic, ONE(L"Windows.Storage.FileProperties.BasicProperties"), op_vtbl, GIVES_OBJECT );
++OPERATION( stream, ONE(L"Windows.Storage.Streams.IRandomAccessStream"), op_vtbl, GIVES_OBJECT );
++OPERATION( typed, ONE(L"Windows.Storage.Streams.IRandomAccessStreamWithContentType"), op_vtbl, GIVES_OBJECT );
++OPERATION( input, ONE(L"Windows.Storage.Streams.IInputStream"), op_vtbl, GIVES_OBJECT );
++OPERATION( transaction, ONE(L"Windows.Storage.StorageStreamTransaction"), op_vtbl, GIVES_OBJECT );
++OPERATION( string, ONE(L"String"), op_vtbl, GIVES_STRING );
++OPERATION( lines, ONE(L"Windows.Foundation.Collections.IVector`1<String>"), op_vtbl, GIVES_OBJECT );
++OPERATION( buffer, ONE(L"Windows.Storage.Streams.IBuffer"), op_vtbl, GIVES_OBJECT );
++OPERATION( bool, ONE(L"Boolean"), op_vtbl, GIVES_BOOL );
++OPERATION( read, TWO(L"Windows.Storage.Streams.IBuffer, UInt32"), progress_vtbl, GIVES_OBJECT );
++OPERATION( write, TWO(L"UInt32, UInt32"), progress_vtbl, GIVES_U32 );
++OPERATION( copy, TWO(L"UInt64, UInt64"), progress_vtbl, GIVES_U64 );
++
++static void op_finish( struct op *op )
++{
++    IUnknown *handler, *handler_ref;
++    HRESULT hr = op->work( op );
++
++    op_drop_inputs( op );
++    AcquireSRWLockExclusive( &op->lock );
++    op->error = SUCCEEDED(hr) ? S_OK : hr;
++    op->status = SUCCEEDED(hr) ? Completed : Error;
++    handler = op->handler;
++    handler_ref = op->handler_ref;
++    op->handler = op->handler_ref = NULL;   /* the handler usually holds the operation */
++    ReleaseSRWLockExclusive( &op->lock );
++    op_tell( op, handler, handler_ref );
++    if (handler) IUnknown_Release( handler );
++    if (handler_ref) IUnknown_Release( handler_ref );
++}
++
++static DWORD WINAPI op_run( void *arg )
++{
++    HRESULT init = CoInitializeEx( NULL, COINIT_MULTITHREADED );
++    struct op *op = arg;
++
++    op_finish( op );
++    object_Release( OBJ(op) );
++    if (SUCCEEDED(init)) CoUninitialize();
++    return 0;
++}
++
++HRESULT op_start( const struct op_type *type, op_work work, const struct op *with, void **out )
++{
++    struct op *op;
++
++    *out = NULL;
++    if (!(op = object_create( &type->class, sizeof(*op) ))) return E_OUTOFMEMORY;
++    op->type = type;
++    op->work = work;
++    if ((op->a = with->a)) IUnknown_AddRef( op->a );
++    if ((op->b = with->b)) IUnknown_AddRef( op->b );
++    WindowsDuplicateString( with->name, &op->name );
++    WindowsDuplicateString( with->text, &op->text );
++    op->data = with->data;
++    op->option = with->option;
++    op->how = with->how;
++    op->at = with->at;
++    op->count = with->count;
++    if (with->now)
++    {
++        op_finish( op );
++        *out = OBJ(op);
++        return S_OK;
++    }
++    object_AddRef( OBJ(op) );
++    if (!QueueUserWorkItem( op_run, op, WT_EXECUTEDEFAULT ))
++    {
++        object_Release( OBJ(op) );
++        object_Release( OBJ(op) );
++        return HRESULT_FROM_WIN32( GetLastError() );
++    }
++    *out = OBJ(op);
++    return S_OK;
++}
++
++/* Waiting for an operation of a stream that is not ours */
++struct waiter
++{
++    const void *const *vtbl;
++    LONG ref;
++    HANDLE done;
++    const GUID *iid;
++};
++
++static HRESULT WINAPI waiter_QueryInterface( struct waiter *waiter, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, waiter->iid ))
++    {
++        InterlockedIncrement( &waiter->ref );
++        *out = waiter;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI waiter_AddRef( struct waiter *waiter )
++{
++    return InterlockedIncrement( &waiter->ref );
++}
++
++static ULONG WINAPI waiter_Release( struct waiter *waiter )
++{
++    ULONG ref = InterlockedDecrement( &waiter->ref );
++    if (!ref)
++    {
++        CloseHandle( waiter->done );
++        free( waiter );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI waiter_Invoke( struct waiter *waiter, void *operation, AsyncStatus status )
++{
++    SetEvent( waiter->done );
++    return S_OK;
++}
++
++static const void *const waiter_vtbl[] = { waiter_QueryInterface, waiter_AddRef, waiter_Release, waiter_Invoke };
++
++HRESULT op_wait( void *operation, const GUID *handler, BOOL with_progress, void *result )
++{
++    struct waiter *waiter;
++    HRESULT hr;
++
++    if (!(waiter = calloc( 1, sizeof(*waiter) ))) return E_OUTOFMEMORY;
++    waiter->vtbl = waiter_vtbl;
++    waiter->ref = 1;
++    waiter->iid = handler;
++    waiter->done = CreateEventW( NULL, TRUE, FALSE, NULL );
++    if (SUCCEEDED(hr = CALL( get_fn, operation, with_progress ? 8 : 6 )( operation, waiter )))
++    {
++        WaitForSingleObject( waiter->done, INFINITE );
++        hr = CALL( get_fn, operation, with_progress ? 10 : 8 )( operation, result );
++    }
++    waiter_Release( waiter );
++    return hr;
++}
++
++/* ---- lists ---- */
++
++struct list
++{
++    struct object object;
++    enum list_of of;
++    SRWLOCK lock;
++    UINT32 count, room;
++    void **values;
++};
++
++struct iterator
++{
++    struct object object;
++    struct list *list;
++    UINT32 at;
++};
++
++static HRESULT value_copy( enum list_of of, void *value, void **out )
++{
++    if (of == LIST_STRINGS) return WindowsDuplicateString( value, (HSTRING *)out );
++    if ((*out = value)) IUnknown_AddRef( (IUnknown *)value );
++    return S_OK;
++}
++
++static void value_free( enum list_of of, void *value )
++{
++    if (of == LIST_STRINGS) WindowsDeleteString( value );
++    else if (value) IUnknown_Release( (IUnknown *)value );
++}
++
++static void list_gone( struct object *object )
++{
++    struct list *list = CONTAINING_RECORD( object, struct list, object );
++    UINT32 i;
++
++    for (i = 0; i < list->count; i++) value_free( list->of, list->values[i] );
++    free( list->values );
++}
++
++static void iterator_gone( struct object *object )
++{
++    object_Release( OBJ(CONTAINING_RECORD( object, struct iterator, object )->list) );
++}
++
++static HRESULT list_get( struct list *list, UINT32 index, void **out )
++{
++    HRESULT hr = E_BOUNDS;
++
++    *out = NULL;
++    AcquireSRWLockShared( &list->lock );
++    if (index < list->count) hr = value_copy( list->of, list->values[index], out );
++    ReleaseSRWLockShared( &list->lock );
++    return hr;
++}
++
++static UINT32 list_many( struct list *list, UINT32 start, UINT32 room, void **out )
++{
++    UINT32 n = 0;
++
++    AcquireSRWLockShared( &list->lock );
++    while (n < room && start < list->count && n < list->count - start) { value_copy( list->of, list->values[start + n], &out[n] ); n++; }
++    ReleaseSRWLockShared( &list->lock );
++    return n;
++}
++
++static HRESULT WINAPI list_GetAt( struct face *face, UINT32 index, void **out )
++{
++    /* past the end of a view of files Windows says it does not like the argument */
++    HRESULT hr = list_get( SELF( list, face ), index, out );
++    return hr == E_BOUNDS && SELF( list, face )->of != LIST_STRINGS ? E_INVALIDARG : hr;
++}
++
++static HRESULT WINAPI list_get_Size( struct face *face, UINT32 *size )
++{
++    *size = SELF( list, face )->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_IndexOf( struct face *face, void *value, UINT32 *index, boolean *found )
++{
++    struct list *list = SELF( list, face );
++    INT32 order;
++    UINT32 i;
++
++    *index = 0;
++    *found = FALSE;
++    AcquireSRWLockShared( &list->lock );
++    for (i = 0; i < list->count && !*found; i++)
++    {
++        if (list->of == LIST_STRINGS) *found = SUCCEEDED(WindowsCompareStringOrdinal( value, list->values[i], &order )) && !order;
++        else *found = value == list->values[i];
++        if (*found) *index = i;
++    }
++    ReleaseSRWLockShared( &list->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI list_GetMany( struct face *face, UINT32 start, UINT32 room, void **out, UINT32 *count )
++{
++    *count = list_many( SELF( list, face ), start, room, out );
++    return S_OK;
++}
++
++static HRESULT list_put( struct list *list, UINT32 index, void *value, BOOL insert )
++{
++    void **values, *copy;
++    HRESULT hr;
++
++    if (FAILED(hr = value_copy( list->of, value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &list->lock );
++    if (index == ~0u && insert) index = list->count;
++    if (index > list->count || (!insert && index == list->count)) hr = E_BOUNDS;
++    else if (!insert)
++    {
++        value_free( list->of, list->values[index] );
++        list->values[index] = copy;
++    }
++    else
++    {
++        if (list->count == list->room)
++        {
++            UINT32 room = max( 8, list->room * 2 );
++            if ((values = realloc( list->values, room * sizeof(*values) ))) { list->values = values; list->room = room; }
++            else hr = E_OUTOFMEMORY;
++        }
++        if (SUCCEEDED(hr))
++        {
++            memmove( list->values + index + 1, list->values + index, (list->count - index) * sizeof(*list->values) );
++            list->values[index] = copy;
++            list->count++;
++        }
++    }
++    ReleaseSRWLockExclusive( &list->lock );
++    if (FAILED(hr)) value_free( list->of, copy );
++    return hr;
++}
++
++static HRESULT WINAPI list_SetAt( struct face *face, UINT32 index, void *value )
++{
++    return list_put( SELF( list, face ), index, value, FALSE );
++}
++
++static HRESULT WINAPI list_InsertAt( struct face *face, UINT32 index, void *value )
++{
++    return index == ~0u ? E_BOUNDS : list_put( SELF( list, face ), index, value, TRUE );
++}
++
++static HRESULT WINAPI list_Append( struct face *face, void *value )
++{
++    return list_put( SELF( list, face ), ~0u, value, TRUE );
++}
++
++static HRESULT list_remove( struct list *list, UINT32 index, BOOL last )
++{
++    void *value = NULL;
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockExclusive( &list->lock );
++    if (last) index = list->count - 1;
++    if (index >= list->count) hr = E_BOUNDS;
++    else
++    {
++        value = list->values[index];
++        list->count--;
++        memmove( list->values + index, list->values + index + 1, (list->count - index) * sizeof(*list->values) );
++    }
++    ReleaseSRWLockExclusive( &list->lock );
++    if (SUCCEEDED(hr)) value_free( list->of, value );
++    return hr;
++}
++
++static HRESULT WINAPI list_RemoveAt( struct face *face, UINT32 index )
++{
++    return list_remove( SELF( list, face ), index, FALSE );
++}
++
++static HRESULT WINAPI list_RemoveAtEnd( struct face *face )
++{
++    return list_remove( SELF( list, face ), 0, TRUE );
++}
++
++static HRESULT WINAPI list_Clear( struct face *face )
++{
++    while (SUCCEEDED(list_remove( SELF( list, face ), 0, TRUE ))) ;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_ReplaceAll( struct face *face, UINT32 count, void **values )
++{
++    HRESULT hr = list_Clear( face );
++    UINT32 i;
++
++    for (i = 0; i < count && SUCCEEDED(hr); i++) hr = list_Append( face, values[i] );
++    return hr;
++}
++
++static HRESULT WINAPI list_GetView( struct face *face, void **out );
++static HRESULT WINAPI list_First( struct face *face, void **out );
++
++static const void *const view_vtbl[] = { COMMON, list_GetAt, list_get_Size, list_IndexOf, list_GetMany };
++static const void *const vector_vtbl[] = { COMMON, list_GetAt, list_get_Size, list_GetView, list_IndexOf, list_SetAt, list_InsertAt, list_RemoveAt, list_Append,
++    list_RemoveAtEnd, list_Clear, list_GetMany, list_ReplaceAll };
++static const void *const iterable_vtbl[] = { COMMON, list_First };
++
++static HRESULT WINAPI iterator_get_Current( struct face *face, void **out )
++{
++    struct iterator *iterator = SELF( iterator, face );
++    return list_get( iterator->list, iterator->at, out );
++}
++
++static HRESULT WINAPI iterator_get_HasCurrent( struct face *face, boolean *has )
++{
++    struct iterator *iterator = SELF( iterator, face );
++    *has = iterator->at < iterator->list->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_MoveNext( struct face *face, boolean *has )
++{
++    struct iterator *iterator = SELF( iterator, face );
++    if (iterator->at < iterator->list->count) iterator->at++;
++    return iterator_get_HasCurrent( face, has );
++}
++
++static HRESULT WINAPI iterator_GetMany( struct face *face, UINT32 room, void **out, UINT32 *count )
++{
++    struct iterator *iterator = SELF( iterator, face );
++    *count = list_many( iterator->list, iterator->at, room, out );
++    iterator->at += *count;
++    return S_OK;
++}
++
++static const void *const iterator_vtbl[] = { COMMON, iterator_get_Current, iterator_get_HasCurrent, iterator_MoveNext, iterator_GetMany };
++
++#define COLLECTIONS L"Windows.Foundation.Collections."
++static const struct class list_classes[] =
++{
++    { COLLECTIONS L"IVectorView`1<Windows.Storage.StorageFile>", list_gone, { { &iid_view_file, view_vtbl }, { &iid_iterable_file, iterable_vtbl }, NONE } },
++    { COLLECTIONS L"IVectorView`1<Windows.Storage.StorageFolder>", list_gone, { { &iid_view_folder, view_vtbl }, { &iid_iterable_folder, iterable_vtbl }, NONE } },
++    { COLLECTIONS L"IVectorView`1<Windows.Storage.IStorageItem>", list_gone, { { &iid_view_item, view_vtbl }, { &iid_iterable_item, iterable_vtbl }, NONE } },
++    { COLLECTIONS L"IVector`1<String>", list_gone, { { &iid_vector_string, vector_vtbl }, { &iid_iterable_string, iterable_vtbl }, NONE } },
++};
++static const struct class strings_view_class =
++    { COLLECTIONS L"IVectorView`1<String>", list_gone, { { &iid_view_string, view_vtbl }, { &iid_iterable_string, iterable_vtbl }, NONE } };
++static const struct class iterator_classes[] =
++{
++    { COLLECTIONS L"IIterator`1<Windows.Storage.StorageFile>", iterator_gone, { { &iid_iterator_file, iterator_vtbl }, NONE } },
++    { COLLECTIONS L"IIterator`1<Windows.Storage.StorageFolder>", iterator_gone, { { &iid_iterator_folder, iterator_vtbl }, NONE } },
++    { COLLECTIONS L"IIterator`1<Windows.Storage.IStorageItem>", iterator_gone, { { &iid_iterator_item, iterator_vtbl }, NONE } },
++    { COLLECTIONS L"IIterator`1<String>", iterator_gone, { { &iid_iterator_string, iterator_vtbl }, NONE } },
++};
++
++static HRESULT list_make( const struct class *class, enum list_of of, UINT32 count, void **values, void **out )
++{
++    struct list *list = object_create( class, sizeof(*list) );
++    UINT32 i;
++
++    *out = NULL;
++    if (!list)
++    {
++        for (i = 0; i < count; i++) value_free( of, values[i] );
++        free( values );
++        return E_OUTOFMEMORY;
++    }
++    list->of = of;
++    list->count = list->room = count;
++    list->values = values;
++    *out = OBJ(list);
++    return S_OK;
++}
++
++HRESULT list_create( enum list_of of, UINT32 count, void **values, void **out )
++{
++    return list_make( &list_classes[of], of, count, values, out );
++}
++
++static HRESULT WINAPI list_GetView( struct face *face, void **out )
++{
++    struct list *list = SELF( list, face );
++    void **values;
++    UINT32 count;
++
++    *out = NULL;
++    if (!(values = calloc( list->count + 1, sizeof(*values) ))) return E_OUTOFMEMORY;
++    count = list_many( list, 0, list->count, values );
++    return list_make( &strings_view_class, list->of, count, values, out );
++}
++
++static HRESULT WINAPI list_First( struct face *face, void **out )
++{
++    struct list *list = SELF( list, face );
++    struct iterator *iterator = object_create( &iterator_classes[list->of], sizeof(*iterator) );
++
++    *out = NULL;
++    if (!iterator) return E_OUTOFMEMORY;
++    object_AddRef( face );
++    iterator->list = list;
++    *out = OBJ(iterator);
++    return S_OK;
++}
+--- /dev/null
++++ b/dlls/windows.storage/object.h
+@@ -0,0 +1,156 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* One skeleton for every object of the file classes. An object is a list of faces, each with its own
++ * table of methods; the six methods every WinRT interface starts with are written once.
++ * What the classes answer was asked of Windows Server 2025: tools/nt-answers/twenty/storage.c. */
++
++#ifndef __KEAINIE_STORAGE_OBJECT_H
++#define __KEAINIE_STORAGE_OBJECT_H
++
++#include <stdarg.h>
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "winnls.h"
++#include "winreg.h"
++#include "winstring.h"
++#include "roapi.h"
++#include "inspectable.h"
++#include "asyncinfo.h"
++#include "activation.h"
++#include "wine/debug.h"
++
++#define MAX_FACES 12
++
++struct object;
++struct face
++{
++    const void *const *vtbl;
++    struct object *owner;
++};
++
++struct class
++{
++    const WCHAR *name;
++    void (*gone)( struct object *object );
++    struct { const GUID *iid; const void *const *vtbl; } faces[MAX_FACES];
++    ULONG weak_at;  /* where GetIids lists IWeakReferenceSource, 0 for last */
++};
++
++struct weak;
++struct object
++{
++    const struct class *class;
++    LONG ref;
++    struct weak *weak;
++    IUnknown *marshal;
++    struct face faces[MAX_FACES];
++};
++
++extern HRESULT WINAPI object_QueryInterface( struct face *face, REFIID iid, void **out );
++extern ULONG WINAPI object_AddRef( struct face *face );
++extern ULONG WINAPI object_Release( struct face *face );
++extern HRESULT WINAPI object_GetIids( struct face *face, ULONG *count, IID **iids );
++extern HRESULT WINAPI object_GetRuntimeClassName( struct face *face, HSTRING *name );
++extern HRESULT WINAPI object_GetTrustLevel( struct face *face, TrustLevel *level );
++#define COMMON object_QueryInterface, object_AddRef, object_Release, object_GetIids, object_GetRuntimeClassName, object_GetTrustLevel
++#define NONE { NULL, NULL }
++
++extern const void *const factory_vtbl[];
++/* A class nobody makes objects of by its name: only its static methods */
++#define FACTORY( id, title, ... ) \
++    static const struct class id##_statics_class = { title, NULL, { { &IID_IActivationFactory, factory_vtbl }, __VA_ARGS__, NONE } }; \
++    static struct object id##_statics = { &id##_statics_class, 1, NULL, NULL, { \
++        { id##_statics_class.faces[0].vtbl, &id##_statics }, { id##_statics_class.faces[1].vtbl, &id##_statics }, \
++        { id##_statics_class.faces[2].vtbl, &id##_statics }, [MAX_FACES - 1] = { source_vtbl, &id##_statics } } }; \
++    IActivationFactory *id##_factory = (IActivationFactory *)&id##_statics.faces[0];
++
++extern const void *const source_vtbl[];
++extern void *object_create( const struct class *class, SIZE_T size );
++extern struct face *object_face( void *object, const GUID *iid );   /* does not add a reference */
++#define SELF( type, face ) ((struct type *)(face)->owner)
++#define OBJ( p ) (&(p)->object.faces[0])
++
++/* Methods of objects that may belong to somebody else, by their place in the table. */
++#define CALL( type, object, slot ) ((type)(*(void ***)(object))[slot])
++typedef HRESULT (WINAPI *get_fn)( void *, void * );
++
++/* What an operation gives in the end. */
++enum gives { GIVES_NOTHING, GIVES_OBJECT, GIVES_STRING, GIVES_BOOL, GIVES_U32, GIVES_U64 };
++struct op_type
++{
++    struct class class;
++    const GUID *handler;
++    enum gives gives;
++};
++struct op;
++typedef HRESULT (*op_work)( struct op *op );
++struct op
++{
++    struct object object;
++    const struct op_type *type;
++    SRWLOCK lock;
++    IUnknown *handler;
++    IUnknown *handler_ref;      /* the handler lives in another apartment */
++    IUnknown *progress;
++    BOOL handler_set, closed;
++    AsyncStatus status;
++    HRESULT error;
++    union { void *object; HSTRING string; boolean flag; UINT32 u32; UINT64 u64; } result;
++
++    op_work work;
++    IUnknown *a, *b;
++    HSTRING name, text;
++    int option, how;
++    UINT64 at, count;
++    void *data;     /* belongs to the work once the operation has started */
++    BOOL now;       /* do it before the call returns */
++};
++/* Starts the work on another thread. The members after "work" are copied from "with" and referenced. */
++extern HRESULT op_start( const struct op_type *type, op_work work, const struct op *with, void **out );
++/* Waits for an operation, ours or not, and leaves its result where "result" points. */
++extern HRESULT op_wait( void *operation, const GUID *handler, BOOL with_progress, void *result );
++
++extern const struct op_type op_action, op_file, op_folder, op_item, op_files, op_folders, op_items, op_basic, op_stream, op_typed,
++    op_input, op_transaction, op_string, op_lines, op_buffer, op_bool, op_read, op_write, op_copy;
++
++/* Lists: views of items, and the vector of strings ReadLines gives. */
++enum list_of { LIST_FILES, LIST_FOLDERS, LIST_ITEMS, LIST_STRINGS };
++extern HRESULT list_create( enum list_of of, UINT32 count, void **values, void **out );   /* takes the values over */
++
++/* Files */
++extern HRESULT item_path( void *item, HSTRING *path );                       /* any object with IStorageItem */
++extern HRESULT file_error( DWORD error );
++extern HRESULT stream_open( const WCHAR *path, int mode, int sharing, DWORD disposition, const GUID *iid, void **out );
++extern HRESULT transaction_open( const WCHAR *path, void **out );
++extern HRESULT replace_file( const WCHAR *path, const WCHAR *with );
++extern HRESULT buffer_bytes( void *buffer, BYTE **bytes );
++extern HRESULT buffer_create( UINT32 size, void **out );
++extern HRESULT check_path( HSTRING path, WCHAR **full );
++extern void content_type( const WCHAR *path, WCHAR *type, DWORD size );
++
++extern IActivationFactory *file_factory, *folder_factory, *fileio_factory, *pathio_factory, *known_factory,
++    *file_stream_factory, *copier_factory, *power_factory;
++
++extern const GUID iid_IStorageItem, iid_IStorageFile, iid_IStorageFolder, iid_IRandomAccessStream, iid_IInputStream, iid_IOutputStream,
++    iid_typed_stream, iid_IBuffer, iid_IClosable;
++
++#endif
+--- /dev/null
++++ b/dlls/windows.storage/power.c
+@@ -0,0 +1,116 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "object.h"
++#include "guids.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++static const GUID iid_IPowerManagerStatics = {0x1394825d, 0x62ce, 0x4364, {0x98, 0xd5, 0xaa, 0x28, 0xc7, 0xfb, 0xd1, 0x5b}};
++
++/* Whoever wants to hear of changes. Nothing tells us of them yet: the handlers are kept, and never called. */
++static SRWLOCK lock = SRWLOCK_INIT;
++static struct { UINT64 token; IUnknown *handler; } told[64];
++static UINT64 last_token;
++
++static HRESULT WINAPI power_add( struct face *face, IUnknown *handler, UINT64 *token )
++{
++    IUnknown *known;
++    HRESULT hr;
++    UINT i;
++
++    *token = 0;
++    if (!handler) return E_INVALIDARG;
++    if (FAILED(hr = IUnknown_QueryInterface( handler, &iid_told, (void **)&known ))) return hr;
++    AcquireSRWLockExclusive( &lock );
++    for (i = 0; i < ARRAY_SIZE(told) && told[i].handler; i++) ;
++    if (i == ARRAY_SIZE(told)) hr = E_OUTOFMEMORY;
++    else
++    {
++        told[i].handler = known;
++        *token = told[i].token = ++last_token;
++    }
++    ReleaseSRWLockExclusive( &lock );
++    if (FAILED(hr)) IUnknown_Release( known );
++    return hr;
++}
++
++static HRESULT WINAPI power_remove( struct face *face, UINT64 token )
++{
++    IUnknown *handler = NULL;
++    UINT i;
++
++    AcquireSRWLockExclusive( &lock );
++    for (i = 0; i < ARRAY_SIZE(told); i++)
++    {
++        if (!told[i].handler || told[i].token != token) continue;
++        handler = told[i].handler;
++        told[i].handler = NULL;
++        break;
++    }
++    ReleaseSRWLockExclusive( &lock );
++    if (handler) IUnknown_Release( handler );
++    return S_OK;
++}
++
++static BOOL has_battery( SYSTEM_POWER_STATUS *status )
++{
++    if (!GetSystemPowerStatus( status )) memset( status, 0xff, sizeof(*status) );
++    return status->BatteryFlag != 255 && !(status->BatteryFlag & 128);
++}
++
++static HRESULT WINAPI power_get_EnergySaverStatus( struct face *face, int *value )
++{
++    SYSTEM_POWER_STATUS status;
++    *value = !has_battery( &status ) ? 0 /* Disabled */ : status.SystemStatusFlag == 1 ? 2 /* On */ : 1 /* Off */;
++    return S_OK;
++}
++
++static HRESULT WINAPI power_get_BatteryStatus( struct face *face, int *value )
++{
++    SYSTEM_POWER_STATUS status;
++    *value = !has_battery( &status ) ? 0 /* NotPresent */ : status.BatteryFlag & 8 ? 3 /* Charging */ : status.ACLineStatus == 1 ? 2 /* Idle */ : 1 /* Discharging */;
++    return S_OK;
++}
++
++static HRESULT WINAPI power_get_PowerSupplyStatus( struct face *face, int *value )
++{
++    SYSTEM_POWER_STATUS status;
++    *value = !has_battery( &status ) || status.ACLineStatus == 1 ? 2 /* Adequate */ : 0 /* NotPresent */;
++    return S_OK;
++}
++
++static HRESULT WINAPI power_get_RemainingChargePercent( struct face *face, INT32 *value )
++{
++    SYSTEM_POWER_STATUS status;
++    *value = has_battery( &status ) && status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : 100;
++    return S_OK;
++}
++
++static HRESULT WINAPI power_get_RemainingDischargeTime( struct face *face, INT64 *value )
++{
++    SYSTEM_POWER_STATUS status;
++    *value = has_battery( &status ) && status.BatteryLifeTime != ~0u ? (INT64)status.BatteryLifeTime * 10000000 : 0x7fffffffffffffff;
++    return S_OK;
++}
++
++static const void *const power_vtbl[] = { COMMON, power_get_EnergySaverStatus, power_add, power_remove, power_get_BatteryStatus, power_add, power_remove,
++    power_get_PowerSupplyStatus, power_add, power_remove, power_get_RemainingChargePercent, power_add, power_remove, power_get_RemainingDischargeTime, power_add,
++    power_remove };
++
++FACTORY( power, L"Windows.System.Power.PowerManager", { &iid_IPowerManagerStatics, power_vtbl } )
+--- a/dlls/windows.storage/private.h
++++ b/dlls/windows.storage/private.h
+@@ -40,6 +40,8 @@
+ #include "windows.storage.streams.h"
+ 
+ extern IActivationFactory *random_access_stream_reference_factory;
++/* these are written with object.h, not with the headers of the classes */
++extern IActivationFactory *file_factory, *folder_factory, *fileio_factory, *pathio_factory, *known_factory, *file_stream_factory, *copier_factory, *power_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+--- a/dlls/windows.storage/streams.c
++++ b/dlls/windows.storage/streams.c
+@@ -119,8 +119,11 @@
+ static HRESULT WINAPI random_access_stream_reference_statics_CreateFromFile( IRandomAccessStreamReferenceStatics *iface, IStorageFile *file,
+                                                                              IRandomAccessStreamReference **stream_reference )
+ {
+-    FIXME( "iface %p, file %p, stream_reference %p stub!\n", iface, file, stream_reference );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, file %p, stream_reference %p.\n", iface, file, stream_reference );
++    *stream_reference = NULL;
++    if (!file) return E_POINTER;
++    /* a file is a reference to its own contents */
++    return IStorageFile_QueryInterface( file, &IID_IRandomAccessStreamReference, (void **)stream_reference );
+ }
+ 
+ static HRESULT WINAPI random_access_stream_reference_statics_CreateFromUri( IRandomAccessStreamReferenceStatics *iface, IUriRuntimeClass *uri,
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -612,6 +612,9 @@
+     WCHAR FileName[1];
+ } FILE_RENAME_INFO, *PFILE_RENAME_INFO;
+ 
++#define FILE_RENAME_FLAG_REPLACE_IF_EXISTS 0x00000001
++#define FILE_RENAME_FLAG_POSIX_SEMANTICS   0x00000002
++
+ typedef struct _FILE_ATTRIBUTE_TAG_INFO {
+     DWORD FileAttributes;
+     DWORD ReparseTag;
+--- a/include/windows.storage.idl
++++ b/include/windows.storage.idl
+@@ -49,6 +49,8 @@
+     typedef enum NameCollisionOption NameCollisionOption;
+     typedef enum StorageDeleteOption StorageDeleteOption;
+     typedef enum StorageItemTypes StorageItemTypes;
++    typedef enum StorageOpenOptions StorageOpenOptions;
++    typedef enum StreamedFileFailureMode StreamedFileFailureMode;
+ 
+     interface IApplicationData;
+     interface IApplicationData2;
+@@ -56,6 +58,7 @@
+     interface IApplicationDataContainer;
+     interface IApplicationDataStatics;
+     interface IApplicationDataStatics2;
++    interface IFileIOStatics;
+     interface IKnownFoldersCameraRollStatics;
+     interface IKnownFoldersPlaylistsStatics;
+     interface IKnownFoldersSavedPicturesStatics;
+@@ -63,6 +66,7 @@
+     interface IKnownFoldersStatics2;
+     interface IKnownFoldersStatics3;
+     interface IKnownFoldersStatics4;
++    interface IPathIOStatics;
+     interface ISetVersionDeferral;
+     interface ISetVersionRequest;
+     interface IStorageFileStatics;
+@@ -71,15 +75,19 @@
+     interface IStorageFolderStatics;
+     interface IStorageFolderStatics2;
+     interface IStorageItem;
++    interface IStreamedFileDataRequest;
+ 
+     runtimeclass ApplicationData;
+     runtimeclass ApplicationDataContainer;
++    runtimeclass FileIO;
+     runtimeclass KnownFolders;
++    runtimeclass PathIO;
+     runtimeclass SetVersionDeferral;
+     runtimeclass SetVersionRequest;
+     runtimeclass StorageFolder;
+     runtimeclass StorageFile;
+     runtimeclass StorageStreamTransaction;
++    runtimeclass StreamedFileDataRequest;
+ 
+     declare {
+         interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *>;
+@@ -95,6 +103,9 @@
+         interface Windows.Foundation.Collections.IVectorView<Windows.Storage.IStorageItem *>;
+         interface Windows.Foundation.Collections.IVectorView<Windows.Storage.StorageFile *>;
+         interface Windows.Foundation.Collections.IVectorView<Windows.Storage.StorageFolder *>;
++        interface Windows.Foundation.Collections.IVector<HSTRING>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVector<HSTRING> *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVector<HSTRING> *>;
+         interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Windows.Storage.IStorageItem *> *>;
+         interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Windows.Storage.StorageFile *> *>;
+         interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Windows.Storage.StorageFolder *> *>;
+@@ -146,6 +157,22 @@
+         ReplaceExisting    = 1,
+         FailIfExists       = 2,
+         OpenIfExists       = 3,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0), flags]
++    enum StorageOpenOptions
++    {
++        None                   = 0x0,
++        AllowOnlyReaders       = 0x1,
++        AllowReadersAndWriters = 0x2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum StreamedFileFailureMode
++    {
++        Failed               = 0,
++        CurrentlyUnavailable = 1,
++        Incomplete           = 2,
+     };
+ 
+     [
+@@ -604,7 +631,248 @@
+     {
+         [propget] HRESULT Stream([out, retval] Windows.Storage.Streams.IRandomAccessStream **value);
+         HRESULT CommitAsync([out, retval] Windows.Foundation.IAsyncAction **operation);
++    }
++#endif
++
++#ifndef _WINDOWS_APPLICATIONDATA
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(fef6a824-2fe1-4d07-a35b-b77c50b5f4cc)
++    ]
++    delegate HRESULT StreamedFileDataRequestedHandler([in] Windows.Storage.StreamedFileDataRequest *stream);
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(1673fcce-dabd-4d50-beee-180b8a8191b6)
++    ]
++    interface IStreamedFileDataRequest : IInspectable
++    {
++        HRESULT FailAndClose([in] Windows.Storage.StreamedFileFailureMode failureMode);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.FileIO),
++        uuid(887411eb-7f54-4732-a5f0-5e43e3b8c2f5)
++    ]
++    interface IFileIOStatics : IInspectable
++    {
++        HRESULT ReadTextAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [out, retval] Windows.Foundation.IAsyncOperation<HSTRING> **result);
++        HRESULT ReadTextWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncOperation<HSTRING> **result);
++        HRESULT WriteTextAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] HSTRING contents,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteTextWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] HSTRING contents,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendTextAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] HSTRING contents,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendTextWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] HSTRING contents,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT ReadLinesAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVector<HSTRING> *> **result);
++        HRESULT ReadLinesWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVector<HSTRING> *> **result);
++        HRESULT WriteLinesAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteLinesWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendLinesAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendLinesWithEncodingAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT ReadBufferAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IBuffer *> **result);
++        HRESULT WriteBufferAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] Windows.Storage.Streams.IBuffer *buffer,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteBytesAsync(
++                [in] Windows.Storage.IStorageFile *file,
++                [in] UINT32 buffer_size,
++                [in, size_is(buffer_size)] BYTE *buffer,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.PathIO),
++        uuid(0f2f3758-8ec7-4381-922b-8f6c07d288f3)
++    ]
++    interface IPathIOStatics : IInspectable
++    {
++        HRESULT ReadTextAsync([in] HSTRING absolutePath, [out, retval] Windows.Foundation.IAsyncOperation<HSTRING> **result);
++        HRESULT ReadTextWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncOperation<HSTRING> **result);
++        HRESULT WriteTextAsync(
++                [in] HSTRING absolutePath,
++                [in] HSTRING contents,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteTextWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] HSTRING contents,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendTextAsync(
++                [in] HSTRING absolutePath,
++                [in] HSTRING contents,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendTextWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] HSTRING contents,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT ReadLinesAsync(
++                [in] HSTRING absolutePath,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVector<HSTRING> *> **result);
++        HRESULT ReadLinesWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVector<HSTRING> *> **result);
++        HRESULT WriteLinesAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteLinesWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendLinesAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT AppendLinesWithEncodingAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Foundation.Collections.IIterable<HSTRING> *lines,
++                [in] Windows.Storage.Streams.UnicodeEncoding encoding,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT ReadBufferAsync(
++                [in] HSTRING absolutePath,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IBuffer *> **result);
++        HRESULT WriteBufferAsync(
++                [in] HSTRING absolutePath,
++                [in] Windows.Storage.Streams.IBuffer *buffer,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++        HRESULT WriteBytesAsync(
++                [in] HSTRING absolutePath,
++                [in] UINT32 buffer_size,
++                [in, size_is(buffer_size)] BYTE *buffer,
++                [out, retval] Windows.Foundation.IAsyncAction **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.StorageFile),
++        uuid(5984c710-daf2-43c8-8bb4-a4d3eacfd03f)
++    ]
++    interface IStorageFileStatics : IInspectable
++    {
++        HRESULT GetFileFromPathAsync(
++                [in] HSTRING path,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++        HRESULT GetFileFromApplicationUriAsync(
++                [in] Windows.Foundation.Uri *uri,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++        HRESULT CreateStreamedFileAsync(
++                [in] HSTRING displayNameWithExtension,
++                [in] Windows.Storage.StreamedFileDataRequestedHandler *dataRequested,
++                [in] Windows.Storage.Streams.IRandomAccessStreamReference *thumbnail,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++        HRESULT ReplaceWithStreamedFileAsync(
++                [in] Windows.Storage.IStorageFile *fileToReplace,
++                [in] Windows.Storage.StreamedFileDataRequestedHandler *dataRequested,
++                [in] Windows.Storage.Streams.IRandomAccessStreamReference *thumbnail,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++        HRESULT CreateStreamedFileFromUriAsync(
++                [in] HSTRING displayNameWithExtension,
++                [in] Windows.Foundation.Uri *uri,
++                [in] Windows.Storage.Streams.IRandomAccessStreamReference *thumbnail,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++        HRESULT ReplaceWithStreamedFileFromUriAsync(
++                [in] Windows.Storage.IStorageFile *fileToReplace,
++                [in] Windows.Foundation.Uri *uri,
++                [in] Windows.Storage.Streams.IRandomAccessStreamReference *thumbnail,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
+     }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 10.0),
++        exclusiveto(Windows.Storage.StorageFile),
++        uuid(5c76a781-212e-4af9-8f04-740cae108974)
++    ]
++    interface IStorageFileStatics2 : IInspectable
++    {
++        HRESULT GetFileFromPathForUserAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING path,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.StorageFolder),
++        uuid(08f327ff-85d5-48b9-aee9-28511e339f9f)
++    ]
++    interface IStorageFolderStatics : IInspectable
++    {
++        HRESULT GetFolderFromPathAsync(
++                [in] HSTRING path,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFolder *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 10.0),
++        exclusiveto(Windows.Storage.StorageFolder),
++        uuid(b4656dc3-71d2-467d-8b29-371f0f62bf6f)
++    ]
++    interface IStorageFolderStatics2 : IInspectable
++    {
++        HRESULT GetFolderFromPathForUserAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING path,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFolder *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass StreamedFileDataRequest
++    {
++        [default] interface Windows.Storage.Streams.IOutputStream;
++        interface Windows.Foundation.IClosable;
++        interface Windows.Storage.IStreamedFileDataRequest;
++    }
++
+ #endif
+ 
+     [
+@@ -635,6 +903,22 @@
+ #ifndef _WINDOWS_APPLICATIONDATA
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Storage.IFileIOStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FileIO
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Storage.IPathIOStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass PathIO
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
+         marshaling_behavior(agile),
+         static(Windows.Storage.IKnownFoldersCameraRollStatics, Windows.Foundation.UniversalApiContract, 1.0),
+         static(Windows.Storage.IKnownFoldersPlaylistsStatics, Windows.Foundation.UniversalApiContract, 1.0),
+@@ -668,8 +952,8 @@
+ 
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+-        /* static(Windows.Storage.IStorageFileStatics, Windows.Foundation.UniversalApiContract, 1.0), */
+-        /* static(Windows.Storage.IStorageFileStatics2, Windows.Foundation.UniversalApiContract, 10.0) */
++        static(Windows.Storage.IStorageFileStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Storage.IStorageFileStatics2, Windows.Foundation.UniversalApiContract, 10.0)
+     ]
+     runtimeclass StorageFile
+     {
+@@ -687,8 +971,8 @@
+ 
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+-        /* static(Windows.Storage.IStorageFolderStatics, Windows.Foundation.UniversalApiContract, 1.0), */
+-        /* static(Windows.Storage.IStorageFolderStatics2, Windows.Foundation.UniversalApiContract, 10.0) */
++        static(Windows.Storage.IStorageFolderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Storage.IStorageFolderStatics2, Windows.Foundation.UniversalApiContract, 10.0)
+     ]
+     runtimeclass StorageFolder
+     {
+@@ -713,3 +997,83 @@
+     }
+ #endif
+ }
++
++#ifndef _WINDOWS_APPLICATIONDATA
++namespace Windows.Storage.Streams {
++    typedef enum FileOpenDisposition FileOpenDisposition;
++    interface IFileRandomAccessStreamStatics;
++    runtimeclass FileRandomAccessStream;
++
++    [contract(Windows.Foundation.UniversalApiContract, 4.0)]
++    enum FileOpenDisposition
++    {
++        OpenExisting     = 0,
++        OpenAlways       = 1,
++        CreateNew        = 2,
++        CreateAlways     = 3,
++        TruncateExisting = 4,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Streams.FileRandomAccessStream),
++        uuid(73550107-3b57-4b5d-8345-554d2fc621f0)
++    ]
++    interface IFileRandomAccessStreamStatics : IInspectable
++    {
++        HRESULT OpenAsync(
++                [in] HSTRING filePath,
++                [in] Windows.Storage.FileAccessMode accessMode,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IRandomAccessStream *> **result);
++        HRESULT OpenWithOptionsAsync(
++                [in] HSTRING filePath,
++                [in] Windows.Storage.FileAccessMode accessMode,
++                [in] Windows.Storage.StorageOpenOptions sharingOptions,
++                [in] Windows.Storage.Streams.FileOpenDisposition openDisposition,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IRandomAccessStream *> **result);
++        HRESULT OpenTransactedWriteAsync(
++                [in] HSTRING filePath,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageStreamTransaction *> **result);
++        HRESULT OpenTransactedWriteWithOptionsAsync(
++                [in] HSTRING filePath,
++                [in] Windows.Storage.StorageOpenOptions openOptions,
++                [in] Windows.Storage.Streams.FileOpenDisposition openDisposition,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageStreamTransaction *> **result);
++        HRESULT OpenForUserAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING filePath,
++                [in] Windows.Storage.FileAccessMode accessMode,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IRandomAccessStream *> **result);
++        HRESULT OpenForUserWithOptionsAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING filePath,
++                [in] Windows.Storage.FileAccessMode accessMode,
++                [in] Windows.Storage.StorageOpenOptions sharingOptions,
++                [in] Windows.Storage.Streams.FileOpenDisposition openDisposition,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IRandomAccessStream *> **result);
++        HRESULT OpenTransactedWriteForUserAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING filePath,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageStreamTransaction *> **result);
++        HRESULT OpenTransactedWriteForUserWithOptionsAsync(
++                [in] Windows.System.User *user,
++                [in] HSTRING filePath,
++                [in] Windows.Storage.StorageOpenOptions openOptions,
++                [in] Windows.Storage.Streams.FileOpenDisposition openDisposition,
++                [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageStreamTransaction *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Storage.Streams.IFileRandomAccessStreamStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FileRandomAccessStream
++    {
++        [default] interface Windows.Storage.Streams.IRandomAccessStream;
++        interface Windows.Storage.Streams.IInputStream;
++        interface Windows.Storage.Streams.IOutputStream;
++        interface Windows.Foundation.IClosable;
++    }
++}
++#endif
+--- a/include/windows.system.power.idl
++++ b/include/windows.system.power.idl
+@@ -21,11 +21,17 @@
+ #endif
+ 
+ import "inspectable.idl";
++import "eventtoken.idl";
+ import "windows.foundation.idl";
+ 
+ namespace Windows.System.Power {
+     typedef enum BatteryStatus BatteryStatus;
++    typedef enum EnergySaverStatus EnergySaverStatus;
++    typedef enum PowerSupplyStatus PowerSupplyStatus;
+ 
++    interface IPowerManagerStatics;
++    runtimeclass PowerManager;
++
+     [contract(Windows.Foundation.UniversalApiContract, 1.0)]
+     enum BatteryStatus
+     {
+@@ -34,4 +40,52 @@
+         Idle = 2,
+         Charging = 3,
+     };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum EnergySaverStatus
++    {
++        Disabled = 0,
++        Off = 1,
++        On = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum PowerSupplyStatus
++    {
++        NotPresent = 0,
++        Inadequate = 1,
++        Adequate = 2,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Power.PowerManager),
++        uuid(1394825d-62ce-4364-98d5-aa28c7fbd15b)
++    ]
++    interface IPowerManagerStatics : IInspectable
++    {
++        [propget] HRESULT EnergySaverStatus([out, retval] Windows.System.Power.EnergySaverStatus *result);
++        [eventadd] HRESULT EnergySaverStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *result);
++        [eventremove] HRESULT EnergySaverStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT BatteryStatus([out, retval] Windows.System.Power.BatteryStatus *result);
++        [eventadd] HRESULT BatteryStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *result);
++        [eventremove] HRESULT BatteryStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT PowerSupplyStatus([out, retval] Windows.System.Power.PowerSupplyStatus *result);
++        [eventadd] HRESULT PowerSupplyStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *result);
++        [eventremove] HRESULT PowerSupplyStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT RemainingChargePercent([out, retval] INT32 *result);
++        [eventadd] HRESULT RemainingChargePercentChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *result);
++        [eventremove] HRESULT RemainingChargePercentChanged([in] EventRegistrationToken token);
++        [propget] HRESULT RemainingDischargeTime([out, retval] Windows.Foundation.TimeSpan *result);
++        [eventadd] HRESULT RemainingDischargeTimeChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *result);
++        [eventremove] HRESULT RemainingDischargeTimeChanged([in] EventRegistrationToken token);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.System.Power.IPowerManagerStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass PowerManager
++    {
++    }
+ }

@@ -1,0 +1,126 @@
+From: Keainie contributors
+Subject: [PATCH] shell32：已知夹子问不到时答什么，没起名字的盘叫什么
+
+没有路径的那些答 80004005，不在盘上的答 80070002（twenty/knownfolders.c）。没起名字的盘显示成「本地磁盘 (C:)」。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shell32.rc
++++ b/dlls/shell32/shell32.rc
+@@ -409,7 +409,74 @@
+     AUTOCHECKBOX "H&idden", IDC_FPROP_HIDDEN, 70, 170, 70, 10
+     AUTOCHECKBOX "&Archive", IDC_FPROP_ARCHIVE, 70, 185, 70, 10
+ END
++
++/* What a drive without a label is called */
++LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Local Disk"
++}
++
++LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "本地磁盘"
++}
+ 
++LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "本機磁碟"
++}
++
++LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "ローカル ディスク"
++}
++
++LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "로컬 디스크"
++}
++
++LANGUAGE LANG_GERMAN, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Lokaler Datenträger"
++}
++
++LANGUAGE LANG_FRENCH, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Disque local"
++}
++
++LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Disco local"
++}
++
++LANGUAGE LANG_PORTUGUESE, SUBLANG_NEUTRAL
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Disco Local"
++}
++
++LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Локальный диск"
++}
++
++LANGUAGE LANG_ITALIAN, SUBLANG_DEFAULT
++STRINGTABLE
++{
++    IDS_LOCAL_DISK "Disco locale"
++}
++
+ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+ 
+ /* @makedep: shell32.rgs */
+--- a/dlls/shell32/shellpath.c
++++ b/dlls/shell32/shellpath.c
+@@ -3671,6 +3671,10 @@
+         FIXME("Ignoring KF_FLAG_NOT_PARENT_RELATIVE.\n");
+         flags &= ~KF_FLAG_NOT_PARENT_RELATIVE;
+     }
++
++    /* Virtual folders have no path; that's checked before anything else. */
++    if (CSIDL_Data[folder].category == KF_CATEGORY_VIRTUAL)
++        return E_FAIL;
+ 
+     folder |= flags & CSIDL_FLAG_MASK;
+     shgfp_flags = flags & KF_FLAG_DEFAULT_PATH ? SHGFP_TYPE_DEFAULT : SHGFP_TYPE_CURRENT;
+@@ -3679,7 +3683,7 @@
+     if (FAILED( hr ))
+     {
+         TRACE("Failed to get folder path, %#lx.\n", hr);
+-        return hr;
++        return hr == HRESULT_FROM_WIN32( ERROR_PATH_NOT_FOUND ) ? HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND ) : hr;
+     }
+ 
+     TRACE("Final path is %s, %#lx\n", debugstr_w(pathW), hr);
+--- a/dlls/shell32/shfldr_mycomp.c
++++ b/dlls/shell32/shfldr_mycomp.c
+@@ -675,6 +675,8 @@
+ 
+                 GetVolumeInformationW (pszPath, wszDrive, ARRAY_SIZE(wszDrive) - 5, NULL, NULL,
+                         NULL, NULL, 0);
++                if (!wszDrive[0])
++                    LoadStringW (shell32_hInstance, IDS_LOCAL_DISK, wszDrive, ARRAY_SIZE(wszDrive) - 6);
+                 lstrcatW (wszDrive, L" (");
+                 lstrcpynW (wszDrive + lstrlenW(wszDrive), pszPath, 3);
+                 lstrcatW (wszDrive, L")");
+--- a/dlls/shell32/shresdef.h
++++ b/dlls/shell32/shresdef.h
+@@ -154,6 +154,7 @@
+ #define IDM_RECYCLEBIN_ERASE        302
+ 
+ /* Note: this string is referenced from the registry*/
++#define IDS_LOCAL_DISK              8992
+ #define IDS_RECYCLEBIN_FOLDER_NAME   8964
+ 
+ /* Properties dialog */

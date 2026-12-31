@@ -1,0 +1,26 @@
+From: Keainie contributors
+Subject: [PATCH] wow64win：32 位程序从屏幕开显卡，没开成时结果也清掉
+
+twenty/adapterinfo.c 的两行，和 64 位的一样。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wow64win/gdi.c
++++ b/dlls/wow64win/gdi.c
+@@ -986,12 +986,11 @@
+     desc.AdapterLuid = desc32->AdapterLuid;
+     desc.VidPnSourceId = desc32->VidPnSourceId;
+ 
+-    if (!(status = NtGdiDdDDIOpenAdapterFromHdc( &desc )))
+-    {
+-        desc32->hAdapter = desc.hAdapter;
+-        desc32->AdapterLuid = desc.AdapterLuid;
+-        desc32->VidPnSourceId = desc.VidPnSourceId;
+-    }
++    /* The results are cleared when it fails, too. */
++    status = NtGdiDdDDIOpenAdapterFromHdc( &desc );
++    desc32->hAdapter = desc.hAdapter;
++    desc32->AdapterLuid = desc.AdapterLuid;
++    desc32->VidPnSourceId = desc.VidPnSourceId;
+     return status;
+ }
+ 

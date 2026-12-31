@@ -1,0 +1,60 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+a.txt: type 00000000 ".txt" content 00000000 "text/plain" display 00000000 "a"
+b.PNG: type 00000000 ".PNG" content 00000000 "image/png" display 00000000 "b"
+c: type 00000000 "." content 00000000 (null) display 00000000 "c"
+d.nosuch: type 00000000 ".nosuch" content 00000000 (null) display 00000000 "d"
+e.tar.gz: type 00000000 ".gz" content 00000000 "application/x-gzip" display 00000000 "e.tar"
+.hidden: type 00000000 ".hidden" content 00000000 (null) display 00000000 (null)
+not opened f.: 80070057
+f.: not opened
+g.jpeg: type 00000000 ".jpeg" content 00000000 "image/jpeg" display 00000000 "g"
+h.htm: type 00000000 ".htm" content 00000000 "text/html" display 00000000 "h"
+i.json: type 00000000 ".json" content 00000000 "application/json" display 00000000 "i"
+j.exe: type 00000000 ".exe" content 00000000 "application/x-msdownload" display 00000000 "j"
+k.pdf: type 00000000 ".pdf" content 00000000 "application/pdf" display 00000000 "k"
+l.zip: type 00000000 ".zip" content 00000000 "application/x-zip-compressed" display 00000000 "l"
+m.mp3: type 00000000 ".mp3" content 00000000 "audio/mpeg" display 00000000 "m"
+n.mp4: type 00000000 ".mp4" content 00000000 "video/mp4" display 00000000 "n"
+o.xml: type 00000000 ".xml" content 00000000 "text/xml" display 00000000 "o"
+not opened p.lnk: 80070005
+p.lnk: not opened
+q.svg: type 00000000 ".svg" content 00000000 "image/svg+xml" display 00000000 "q"
+r.wav: type 00000000 ".wav" content 00000000 "audio/wav" display 00000000 "r"
+s.css: type 00000000 ".css" content 00000000 "text/css" display 00000000 "s"
+t.js: type 00000000 ".js" content 00000000 "application/javascript" display 00000000 "t"
+file: "Windows.Storage.StorageFile" name 00000000 "a.txt" path 00000000 "<T>\a.txt" attributes 00000000 20 display 00000000 "a"
+file is type 0: 00000000 0
+file is type 1: 00000000 1
+file is type 2: 00000000 0
+file is type 3: 00000000 0
+file is type 4: 00000000 0
+file faces: 00000000 16 af86e2e0 00000003 94ea2b94 00000040 00000144 4207a996 53f926d2 86664478 8e86a951 861bf39b fa3f6186 954e4bcf afcbbe9b 33ee3134 43929d18 00000038
+file agile: 1, second look same: 0
+file available: 00000000 1
+made, old object: 00000000 0
+made, new object: 00000000 01d0000012411700
+basic: 00000000 00000000
+basic "Windows.Storage.FileProperties.BasicProperties": size 00000000 3 modified 00000000 01d0000023456789 item 00000000 01d0000023456789
+read only, old object: 00000000 20
+read only, new object: 00000000 21
+plain: 00000000 0
+temporary: 00000000 100
+parent: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "<t>" path 00000000 "<T>" attributes 00000000 10 display 00000000 "<t>"
+equal to itself: 00000000 1, to another 00000000 0
+gone: "Windows.Storage.StorageFile" name 00000000 "d.nosuch" path 00000000 "<T>\d.nosuch" attributes 00000000 20 display 00000000 "d"
+gone made: 00000000 1
+gone basic: 00000000 00000000
+gone available: 00000000 1
+folder: "Windows.Storage.StorageFolder" name 00000000 "Sub.Dir" path 00000000 "<T>\Sub.Dir" attributes 00000000 10 display 00000000 "Sub.Dir"
+folder is type 0: 00000000 0
+folder is type 1: 00000000 0
+folder is type 2: 00000000 1
+folder faces: 00000000 15 af86e2e0 00000003 94ea2b94 00000040 00000144 4207a996 53f926d2 86664478 8e86a951 861bf39b 72d1cb78 e827e8b9 cb43ccc9 9f617899 00000038
+folder basic: 00000000 00000000
+folder size: 00000000 0
+root: 00000000 00000000
+root parent: 00000000 00000000
+root parent is nothing
+done

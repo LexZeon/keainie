@@ -1,0 +1,104 @@
+00000000
+BGRA
+  ClearRenderTargetView: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  ClearView with a rectangle: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  a triangle: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  CopyResource: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  CopySubresourceRegion: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  UpdateSubresource: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D Clear: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D fill: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D clip and Clear: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+A8
+  ClearRenderTargetView: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  ClearView with a rectangle: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  a triangle: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  CopyResource: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  CopySubresourceRegion: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  UpdateSubresource: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  Direct2D Clear: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  Direct2D fill: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+  Direct2D clip and Clear: 00000000
+    seen: [33 0..64 0..32 n1792] [ff 8..24 4..20 n256]
+BGRA, shared
+  ClearRenderTargetView: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  ClearView with a rectangle: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  a triangle: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  CopyResource: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  CopySubresourceRegion: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  UpdateSubresource: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D Clear: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D fill: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+  Direct2D clip and Clear: 00000000
+    seen: [33333333 0..64 0..32 n1792] [ffffffff 8..24 4..20 n256]
+nothing said
+    seen: [ffffffff 0..64 0..32 n2048]
+only, then all
+  00000000
+    all: [33333333 0..64 0..32 n1792] [66666666 8..24 4..20 n256]
+    painted: [cccccccc 0..64 0..32 n2048]
+only twice, then all
+    all: [33333333 0..64 0..32 n1432] [66666666 8..24 4..20 n256] [99999999 30..50 10..28 n360]
+only, all, only, all
+    seen: [33333333 0..64 0..32 n1432] [66666666 8..24 4..20 n256] [99999999 30..50 10..28 n360]
+the same place twice
+    all: [33333333 0..64 0..32 n1792] [66666666 8..24 4..20 n256]
+drop
+  00000000
+    all: [33333333 0..64 0..32 n2048]
+    painted: [99999999 0..64 0..32 n2048]
+only, then drop
+    all: [33333333 0..64 0..32 n1792] [66666666 8..24 4..20 n256]
+    painted: [cccccccc 0..64 0..32 n2048]
+drop, then only
+    all: [33333333 0..64 0..32 n1792] [66666666 8..24 4..20 n256]
+a scissor besides
+    all: [33333333 0..64 0..32 n1740] [ffffffff 8..50 4..28 n308]
+    free: [ffffffff 0..64 0..32 n2048]
+two at once
+    held: [33333333 0..64 0..32 n2048]
+said while it is bound
+    all: [33333333 0..64 0..32 n2048]
+odd rectangles
+  empty: 00000000
+    all: [33333333 0..64 0..32 n2048]
+  to the edge: 00000000
+    all: [ffffffff 0..64 0..32 n2048]
+  one point: 00000000
+    all: [33333333 0..64 0..32 n2047] [ffffffff 63..64 31..32 n1]
+another texture
+    seen: [ffffffff 0..64 0..32 n2048]
+not a target
+  00000000
+  two levels 00000000
+read while held
+    only: [0 0..64 0..32 n1792] [33333333 8..24 4..20 n256]
+    dropped: [0 0..64 0..32 n2048]
+    all: [33333333 0..64 0..32 n2048]
+device 00000000
+done

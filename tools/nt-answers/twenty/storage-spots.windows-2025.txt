@@ -1,0 +1,193 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+in %TEMP%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 120 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 120 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 110 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 120 display 00000000 "c"
+in %LOCALAPPDATA%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %APPDATA%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %USERPROFILE%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %USERPROFILE%\Documents: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %USERPROFILE%\Desktop: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %USERPROFILE%\Downloads: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %PUBLIC%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %ProgramData%: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in C:: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in C:\Windows\Temp: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %LOCALAPPDATA%\Packages: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+in %LOCALAPPDATA%\Temp\deep\er: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "mixed.txt" path 00000000 "<T>\mixed.txt" attributes 00000000 20 display 00000000 "mixed.txt"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 120 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 120 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 110 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 120 display 00000000 "c"
+in %USERPROFILE%\AppData: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  get: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "Mixed.TXT" path 00000000 "<T>\Mixed.TXT" attributes 00000000 20 display 00000000 "Mixed"
+  make: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new.txt" path 00000000 "<T>\new.txt" attributes 00000000 20 display 00000000 "new"
+  make another: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "new (2).txt" path 00000000 "<T>\new (2).txt" attributes 00000000 20 display 00000000 "new (2)"
+  make folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "Dir" path 00000000 "<T>\Dir" attributes 00000000 10 display 00000000 "Dir"
+  copy: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+attributes 80, really 80: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at80.txt" path 00000000 "<T>\at80.txt" attributes 00000000 0 display 00000000 "at80.txt"
+attributes 20, really 20: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at20.txt" path 00000000 "<T>\at20.txt" attributes 00000000 20 display 00000000 "at20.txt"
+attributes 1, really 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at1.txt" path 00000000 "<T>\at1.txt" attributes 00000000 1 display 00000000 "at1.txt"
+attributes 21, really 21: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at21.txt" path 00000000 "<T>\at21.txt" attributes 00000000 21 display 00000000 "at21.txt"
+attributes 2, really 2: error 80070005 80070005
+attributes 4, really 4: error 80070005 80070005
+attributes 100, really 100: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at100.txt" path 00000000 "<T>\at100.txt" attributes 00000000 100 display 00000000 "at100.txt"
+attributes 1000, really 1000: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at1000.txt" path 00000000 "<T>\at1000.txt" attributes 00000000 0 display 00000000 "at1000.txt"
+attributes 2000, really 2000: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at2000.txt" path 00000000 "<T>\at2000.txt" attributes 00000000 0 display 00000000 "at2000.txt"
+attributes 120, really 120: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "at120.txt" path 00000000 "<T>\at120.txt" attributes 00000000 120 display 00000000 "at120.txt"
+attributes 24, really 24: error 80070005 80070005
+attributes 22, really 22: error 80070005 80070005
+listed: 00000000 00000000
+  are: 00000000 8 "at1.txt" "at20.txt" "at21.txt" "at80.txt" "at100.txt" "at120.txt" "at1000.txt" "at2000.txt"
+done

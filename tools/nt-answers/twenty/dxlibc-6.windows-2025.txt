@@ -1,0 +1,230 @@
+[r1] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+ reflect 00000000 flags 0, 2 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r2] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 3 [ 0 F 0 G 0 H ]
+ reflect 00000000 flags 0, 3 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r3] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 3 [ 0 F 0 G 0 H ]
+ reflect 00000000 flags 0, 3 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 4 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 4 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r4] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 6 [ 0 F 0 G 0 H 0 I 0 J 0 K ]
+ reflect 00000000 flags 0, 6 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  I: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 I null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  J: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 4 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 5 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 J null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  K: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 6 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 K null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r5] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 3 [ 0 F 0 G 0 H ]
+ reflect 00000000 flags 0, 3 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 1 x2 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 5 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r6] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 4 [ 0 F 0 G 0 H 0 I ]
+ reflect 00000000 flags 0, 4 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses c type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   uses d type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  I: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses d type 2 at 4 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 I null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r7] lib_4_0 80004005 nothing
+  said error X3115
+[r8] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 3 [ 0 F 0 G 0 H ]
+ reflect 00000000 flags 0, 3 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 5 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   uses d type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses d type 2 at 4 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 5 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 6 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[r9] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 6 [ 0 F 0 G 0 H 0 I 0 J 0 K ]
+ reflect 00000000 flags 0, 6 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses c type 2 at 0 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 2 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  I: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 1 x1 flags c ret 5 dim 4 samples -1
+   uses a type 2 at 3 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 I null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  J: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses b type 2 at 4 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 5 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 J null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+  K: version fff00040 flags 100 buffers 0 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   uses a type 2 at 6 x1 flags c ret 5 dim 4 samples -1
+   uses c type 2 at 7 x1 flags c ret 5 dim 4 samples -1
+   param -1 00000000 K null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[ra] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 4 [ 0 F 0 G 0 H 0 I ]
+ reflect 00000000 flags 0, 4 functions, maker 1
+  F: version fff00040 flags 100 buffers 1 bound 1 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses Y type 0 at 0 x1 flags 0 ret 0 dim 0 samples 0
+   buffer 00000000 Y type 0 vars 1 size 16 flags 0: y@0+16/2
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 a null type 3 class 0 1x1 interp 0 flags 1 in 0.0 out -1.-1
+  G: version fff00040 flags 100 buffers 2 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses $Globals type 0 at 1 x1 flags 0 ret 0 dim 0 samples 0
+   uses X type 0 at 2 x1 flags 0 ret 0 dim 0 samples 0
+   buffer 00000000 $Globals type 0 vars 1 size 16 flags 0: g@0+16/2
+   buffer 00000000 X type 0 vars 1 size 16 flags 0: x@0+16/2
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 a null type 3 class 0 1x1 interp 0 flags 1 in 0.0 out -1.-1
+  H: version fff00040 flags 100 buffers 2 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses X type 0 at 3 x1 flags 0 ret 0 dim 0 samples 0
+   uses Y type 0 at 4 x1 flags 0 ret 0 dim 0 samples 0
+   buffer 00000000 X type 0 vars 1 size 16 flags 0: x@0+16/2
+   buffer 00000000 Y type 0 vars 1 size 16 flags 0: y@0+16/2
+   param -1 00000000 H null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 a null type 3 class 0 1x1 interp 0 flags 1 in 0.0 out -1.-1
+  I: version fff00040 flags 100 buffers 1 bound 1 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses $Globals type 0 at 5 x1 flags 0 ret 0 dim 0 samples 0
+   buffer 00000000 $Globals type 0 vars 1 size 16 flags 0: g@0+16/2
+   param -1 00000000 I null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 a null type 3 class 0 1x1 interp 0 flags 1 in 0.0 out -1.-1
+ left 0

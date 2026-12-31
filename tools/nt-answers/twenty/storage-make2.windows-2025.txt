@@ -1,0 +1,150 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+file again 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was (2).txt" path 00000000 "<T>\was (2).txt" attributes 00000000 20 display 00000000 "was (2)"
+  was: on disk 3: 6f 6c 64
+file again 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+  was: on disk 0:
+file again 2: error 800700b7 800700b7
+  was: on disk 3: 6f 6c 64
+file again 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+  was: on disk 3: 6f 6c 64
+file again 4: error 80070057 80070057
+  was: on disk 3: 6f 6c 64
+file again 5: error 80070057 80070057
+  was: on disk 3: 6f 6c 64
+file again plain: error 800700b7 800700b7
+file new: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "New One.dat" path 00000000 "<T>\New One.dat" attributes 00000000 20 display 00000000 "New One"
+file no name end: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "noext" path 00000000 "<T>\noext" attributes 00000000 20 display 00000000 "noext"
+file no name end again: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "noext (2)" path 00000000 "<T>\noext (2)" attributes 00000000 20 display 00000000 "noext (2)"
+file two: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "two (3).txt" path 00000000 "<T>\two (3).txt" attributes 00000000 20 display 00000000 "two (3)"
+file two (2): 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "two (4).txt" path 00000000 "<T>\two (4).txt" attributes 00000000 20 display 00000000 "two (4)"
+folder again 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub (2)" path 00000000 "<T>\sub (2)" attributes 00000000 10 display 00000000 "sub (2)"
+folder again 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub" path 00000000 "<T>\sub" attributes 00000000 10 display 00000000 "sub"
+folder again 2: error 800700b7 800700b7
+folder again 3: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub" path 00000000 "<T>\sub" attributes 00000000 10 display 00000000 "sub"
+folder again 4: error 80070057 80070057
+in the folder: on disk 0:
+folder plain: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "fresh" path 00000000 "<T>\fresh" attributes 00000000 10 display 00000000 "fresh"
+file where a folder is 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "fresh (2)" path 00000000 "<T>\fresh (2)" attributes 00000000 20 display 00000000 "fresh (2)"
+file where a folder is 1: error 80070005 80070005
+file where a folder is 2: error 800700b7 800700b7
+file where a folder is 3: error 80070057 80070057
+folder where a file is 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "noext (3)" path 00000000 "<T>\noext (3)" attributes 00000000 10 display 00000000 "noext (3)"
+folder where a file is 1: error 80004005 80004005
+folder where a file is 2: error 800700b7 800700b7
+folder where a file is 3: error 80070057 80070057
+make file (null): error 80070057 80070057
+make folder (null): error 80070057 80070057
+make file "x/y": error 8007007b 8007007b
+make folder "x/y": error 8007007b 8007007b
+make file "x\y": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y" path 00000000 "<T>\x\y" attributes 00000000 20 display 00000000 "y"
+make folder "x\y": error 800700b7 800700b7
+make file "sub\y.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y.txt" path 00000000 "<T>\sub\y.txt" attributes 00000000 20 display 00000000 "y"
+make folder "sub\y.txt": error 800700b7 800700b7
+make file "..\y": error 80070057 80070057
+make folder "..\y": error 80070057 80070057
+make file ".": error 80070057 80070057
+make folder ".": error 80070057 80070057
+make file "..": error 80070057 80070057
+make folder "..": error 80070057 80070057
+make file "a:b": error 80070057 80070057
+make folder "a:b": error 80070057 80070057
+make file "a?b": error 8007007b 8007007b
+make folder "a?b": error 8007007b 8007007b
+make file "a*b": error 8007007b 8007007b
+make folder "a*b": error 8007007b 8007007b
+make file "con": error 800704b0 800704b0
+make folder "con": error 800700b7 800700b7
+make file "nul.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "nul.txt" path 00000000 "<T>\nul.txt" attributes 00000000 20 display 00000000 "nul"
+make folder "nul.txt": error 800700b7 800700b7
+make file "trail ": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "trail" path 00000000 "<T>\trail" attributes 00000000 20 display 00000000 "trail"
+make folder "trail ": error 800700b7 800700b7
+make file "trail.": error 80070057 80070057
+make folder "trail.": error 80070057 80070057
+make file " lead": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "lead" path 00000000 "<T>\ lead" attributes 00000000 20 display 00000000 "lead"
+make folder " lead": error 800700b7 800700b7
+make file "C:\Windows\y": error 80070057 80070057
+make folder "C:\Windows\y": error 80070057 80070057
+make file "\y": error 80070057 80070057
+make folder "\y": error 80070057 80070057
+make file "tab{9}b": error 8007007b 8007007b
+make folder "tab{9}b": error 8007007b 8007007b
+after: holds " lead" "con" "fresh"/ "fresh (2)" "New One.dat" "noext" "noext (2)" "noext (3)"/ "nul.txt" "sub"/ "sub (2)"/ "trail" "two (2).txt" "two (3).txt" "two (4).txt" "two.txt" "was (2).txt" "was.txt" "x"/
+get file "was.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get folder "was.txt": error 80070057 80070057
+get item "was.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get try "was.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get file "WAS.TXT": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get folder "WAS.TXT": error 80070057 80070057
+get item "WAS.TXT": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get try "WAS.TXT": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "was.txt" path 00000000 "<T>\was.txt" attributes 00000000 20 display 00000000 "was"
+get file "sub": error 80070057 80070057
+get folder "sub": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub" path 00000000 "<T>\sub" attributes 00000000 10 display 00000000 "sub"
+get item "sub": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub" path 00000000 "<T>\sub" attributes 00000000 10 display 00000000 "sub"
+get try "sub": 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "sub" path 00000000 "<T>\sub" attributes 00000000 10 display 00000000 "sub"
+get file "no.txt": error 80070002 80070002
+get folder "no.txt": error 80070002 80070002
+get item "no.txt": error 80070002 80070002
+get try "no.txt": 00000000 00000000
+  is nothing
+get file (null): error 80070057 80070057
+get folder (null): error 80070057 80070057
+get item (null): error 80070057 80070057
+get try (null): error 80070057 80070057
+get file "sub\in.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "in.txt" path 00000000 "<T>\sub\in.txt" attributes 00000000 20 display 00000000 "in"
+get folder "sub\in.txt": error 80070057 80070057
+get item "sub\in.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "in.txt" path 00000000 "<T>\sub\in.txt" attributes 00000000 20 display 00000000 "in"
+get try "sub\in.txt": 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "in.txt" path 00000000 "<T>\sub\in.txt" attributes 00000000 20 display 00000000 "in"
+get file "no\in.txt": error 80070002 80070002
+get folder "no\in.txt": error 80070002 80070002
+get item "no\in.txt": error 80070002 80070002
+get try "no\in.txt": 00000000 00000000
+  is nothing
+get file "a?b": error 80070057 80070057
+get folder "a?b": error 80070057 80070057
+get item "a?b": error 80070057 80070057
+get try "a?b": error 80070057 80070057
+get file "C:\Windows\win.ini": error 80070057 80070057
+get folder "C:\Windows\win.ini": error 80070057 80070057
+get item "C:\Windows\win.ini": error 80070057 80070057
+get try "C:\Windows\win.ini": error 80070057 80070057
+files: 00000000 00000000
+files "Windows.Foundation.Collections.IVectorView`1<Windows.Storage.StorageFile>": 00000000 5 "_x" "A.txt" "a2.txt" "a10.txt" "b.txt", past the end 80070057
+folders: 00000000 00000000
+folders "Windows.Foundation.Collections.IVectorView`1<Windows.Storage.StorageFolder>": 00000000 2 "c" "Zed", past the end 80070057
+items: 00000000 00000000
+items "Windows.Foundation.Collections.IVectorView`1<Windows.Storage.IStorageItem>": 00000000 7 "c" "Zed" "_x" "A.txt" "a2.txt" "a10.txt" "b.txt", past the end 80070057
+files of a folder gone: 00000000 00000000
+file in a folder gone: error 80030002 80030002
+done

@@ -1,0 +1,10 @@
+  ui asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+  sta init 00000000
+  other sta: not the ui's 1
+   ran sta to sta: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  sta to sta 00000000
+   ran ui to other sta: another thread, type 0.0, token other, same data 1, dispid 1234 reserved 5678, sent 0
+  ui to other sta 00000000
+  after uninit 800401f0
+  its own old one 800401f0
+  other sta from here 800401f0

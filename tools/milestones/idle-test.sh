@@ -8,7 +8,9 @@ trap 'rm -rf "${work:?}"' EXIT
 bad=0
 printf '#!/bin/bash\ncat "%s/idle"\n' "$work" > "$work/says"
 chmod +x "$work/says"
-export IDLE_SAYS=$work/says IDLE_STEP=0.1
+printf '#!/bin/bash\ncat "%s/link" 2>/dev/null\n' "$work" > "$work/links"
+chmod +x "$work/links"
+export IDLE_SAYS=$work/says IDLE_LINKS=$work/links IDLE_STEP=0.1
 unset IDLE_HELD
 is() { [ "$2" = "$3" ] && echo "  过  $1" || { echo "  没过 $1：要 $3，是 $2"; bad=1; }; }
 now() { echo "$1" > "$work/idle.new" && mv "$work/idle.new" "$work/idle"; }
@@ -18,6 +20,10 @@ IDLE_NEED=300 "$here/idle.sh" bash -c 'exit 7' 2>/dev/null; is "没人在用：�
 now 10
 IDLE_NEED=300 IDLE_WAIT=1 "$here/idle.sh" touch "$work/ran" 2>/dev/null; is "一直有人在用：没跑，答 75" $? 75
 is "真的没跑" "$([ -e "$work/ran" ] && echo 跑了)" ""
+now 400
+echo 'named: "you are using another computer linked to this one"' > "$work/link"
+IDLE_NEED=300 IDLE_WAIT=1 "$here/idle.sh" touch "$work/ran" 2>/dev/null; is "键鼠连着另一台电脑：当有人在用" $? 75
+rm -f "${work:?}/link"
 echo 看不懂 > "$work/idle"
 IDLE_NEED=300 IDLE_WAIT=1 "$here/idle.sh" touch "$work/ran" 2>/dev/null; is "问不出来当有人在用" $? 75
 now 10
@@ -50,4 +56,9 @@ is "它的孩子也停了" "$(alive "$child")" ""
 now 400
 (sleep 0.5; now 30) &
 IDLE_NEED=300 "$here/idle.sh" sleep 5 2>/dev/null; is "变小了就算有人动过" $? 76
+
+# 跑到一半连上另一台，也停
+now 400
+(sleep 0.5; echo 'another computer' > "$work/link") &
+IDLE_NEED=300 "$here/idle.sh" sleep 5 2>/dev/null; is "跑到一半连上另一台电脑：停掉" $? 76
 exit "$bad"

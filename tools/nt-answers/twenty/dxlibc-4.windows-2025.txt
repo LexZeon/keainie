@@ -1,0 +1,78 @@
+entry F: lib_4_0 8876086c nothing
+  said error X3713
+entry nobody: lib_4_0 8876086c nothing
+  said error X3713
+entry empty: lib_4_0 8876086c nothing
+  said error X3713
+bare, entry F: lib_4_0 8876086c nothing
+  said error X3713
+no entry, a shader: ps_4_0 8876086c nothing
+  said
+export in a shader: ps_4_0 00000000
+  RDEF ISGN OSGN SHDR:40 STAT
+flags 1: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT SPDB ) LIBF( RDEF LFS0 SHDR:fff00040 STAT SPDB ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 4: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 8: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 10: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 800: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 1000: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 8000: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 40000: lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+flags 100: lib_4_0 8876086c nothing
+  said
+rows first: lib_4_0 80004005 nothing
+  said error X8000
+columns first: lib_4_0 80004005 nothing
+  said error X8000
+lib_4_0 00000000
+ps_4_0 00000000
+nothing 8876086c 0
+no size 8876086c 0
+cut short 8876086c 0
+half 8876086c 0
+as unknown 80070057 0
+as a device 80070057 0
+a shader 80070057 0
+as a shader's 80070057 0
+library read as a shader 80070057 0
+wrong sum 80004005 0
+part 0 80004005 0
+part 1 80004005 0
+part 2 80004005 0
+part 3 80004005 0
+part 4 80004005 0
+part 5 80004005 0
+part 6 80004005 0
+strip 1 00000000 LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+strip 2 00000000 LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+strip 4 00000000 LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+strip 7 00000000 LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+no room 80004005
+function 2: something 80004005, buffer 80004005, bound 80004005, param 80004005
+function -1: something 80004005, buffer 80004005, bound 80004005, param 80004005
+function 100: something 80004005, buffer 80004005, bound 80004005, param 80004005
+no desc 80004005
+same function 1, same param 1
+param -2: something 80004005 null
+param 1: something 80004005 null
+param 99: something 80004005 null
+no param desc 80004005
+buffer 1 80004005, C 00000000, none 80004005
+bound 9 80070057
+   t t type 2 at 3 x1 flags d ret 5 dim 4 samples -1
+   s s type 3 at 2 x1 flags 1 ret 0 dim 0 samples 0
+   C C type 0 at 1 x1 flags 1 ret 0 dim 0 samples 0
+   none 80070057
+variable k 00000000 k at 0 flags 0
+variable j 00000000 j at 16 flags 2
+variable t 80004005 null at 0 flags 0
+variable none 80004005 null at 0 flags 0
+count 1 0

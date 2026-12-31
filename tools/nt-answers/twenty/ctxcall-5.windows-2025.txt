@@ -1,0 +1,13 @@
+  ui asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+ way 0
+  waiting while it leaves 80010108
+ way 1
+  waiting while it leaves 80010108
+ way 2
+  waiting while it leaves 80010108
+ way 3
+   ran waiting while it leaves: another thread, type 0.0, token other, same data 1, dispid 1234 reserved 5678, sent 0
+  waiting while it leaves 00000000
+ way 4
+  com wait 80010115
+  waiting while it leaves 80010108

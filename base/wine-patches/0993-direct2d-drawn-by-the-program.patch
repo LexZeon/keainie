@@ -1,0 +1,302 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：轮到时叫程序自己画，图层的两个选项
+
+绘图环境没有公开文档的第 15 格以前收下就扔：WinUI 3 的每一段字、每一块颜色都是这样画的（twenty/d2dcall.cpp）。
+图层「先把底下的抄进来」「不看透明度」以前当没有（twenty/d2dlayer.cpp）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/aa_layer.h
++++ b/dlls/d2d1/aa_layer.h
+@@ -10,12 +10,14 @@
+     D2D1_LAYER_PARAMETERS1 params;
+ };
+ 
++static void aa_room(const struct d2d_device_context *ctx, D2D1_RECT_F *room);
++
+ static void aa_push(struct d2d_device_context *ctx, const D2D1_LAYER_PARAMETERS1 *p)
+ {
+     D2D1_BITMAP_PROPERTIES1 props={ctx->desc.pixelFormat,96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
+     ID3D11DeviceContext *dc;
+     static const float clear[4];
+-    struct d2d_bitmap *b;
++    struct d2d_bitmap *b, *copy=NULL;
+     struct aa_layer *l;
+     HRESULT hr;
+ 
+@@ -31,7 +33,9 @@
+         d2d_device_context_set_error(ctx,E_OUTOFMEMORY);
+         return;
+     }
+-    props.pixelFormat.alphaMode=D2D1_ALPHA_MODE_PREMULTIPLIED;
++    /* Painted as usual, but whoever looks at the layer afterwards sees no hole in it. */
++    props.pixelFormat.alphaMode=p->layerOptions & D2D1_LAYER_OPTIONS1_IGNORE_ALPHA
++            ? D2D1_ALPHA_MODE_IGNORE : D2D1_ALPHA_MODE_PREMULTIPLIED;
+     if (FAILED(hr=d2d_bitmap_create(ctx,ctx->pixel_size,NULL,0,&props,&b)))
+     {
+         free(l);
+@@ -40,7 +44,8 @@
+     }
+     ID3D11Device1_GetImmediateContext(ctx->d3d_device,&dc);
+     ID3D11DeviceContext_ClearRenderTargetView(dc,b->rtv,clear);
+-    ID3D11DeviceContext_Release(dc);
++    if (p->layerOptions & D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND)
++        copy=ctx->target.bitmap;
+     *l=(struct aa_layer){ctx->aa_layer,ctx->target.bitmap,ctx->clip_stack,ctx->drawing_state,*p};
+     if (p->geometricMask) ID2D1Geometry_AddRef(p->geometricMask);
+     if (p->opacityBrush) ID2D1Brush_AddRef(p->opacityBrush);
+@@ -48,6 +53,24 @@
+     ctx->layer_count++;
+     ctx->target.bitmap=b;
+     memset(&ctx->clip_stack,0,sizeof(ctx->clip_stack));
++    if (copy)
++    {
++        D2D1_RECT_F room;
++        D3D11_BOX box={0,0,0,0,0,1};
++
++        /* Only what the layer can show when it is put back. */
++        aa_room(ctx,&room);
++        if (room.left<room.right && room.top<room.bottom)
++        {
++            box.left=floorf(room.left);
++            box.top=floorf(room.top);
++            box.right=min(ceilf(room.right),ctx->pixel_size.width);
++            box.bottom=min(ceilf(room.bottom),ctx->pixel_size.height);
++            ID3D11DeviceContext_CopySubresourceRegion(dc,b->resource,b->subresource,box.left,box.top,0,
++                    copy->resource,copy->subresource,&box);
++        }
++    }
++    ID3D11DeviceContext_Release(dc);
+ }
+ 
+ static void aa_pop(struct d2d_device_context *ctx, BOOL draw)
+@@ -123,6 +146,47 @@
+     free(l);
+ }
+ 
++static void aa_corners(D2D1_RECT_F *out, const D2D1_RECT_F *in, const D2D1_MATRIX_3X2_F *m)
++{
++    for (unsigned int i=0;i<4;i++)
++    {
++        D2D1_POINT_2F p;
++
++        d2d_point_transform(&p,m,i&1 ? in->right : in->left,i&2 ? in->bottom : in->top);
++        p.x=fmaxf(0,fminf(65536,p.x));
++        p.y=fmaxf(0,fminf(65536,p.y));
++        if (!i) d2d_rect_set(out,p.x,p.y,p.x,p.y);
++        else d2d_rect_expand(out,&p);
++    }
++}
++
++/* The part of the target, in pixels, that can end up on the screen from inside the layers there are now. */
++static void aa_room(const struct d2d_device_context *ctx, D2D1_RECT_F *room)
++{
++    const struct aa_layer *l;
++    D2D1_RECT_F r;
++
++    d2d_rect_set(room,0,0,ctx->pixel_size.width,ctx->pixel_size.height);
++    if (d2d_device_context_get_clip(ctx,&r)) d2d_rect_intersect(room,&r);
++    for (l=ctx->aa_layer;l;l=l->prev)
++    {
++        float x=l->state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiX/96;
++        float y=l->state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiY/96;
++        D2D1_MATRIX_3X2_F scale={x,0,0,y,0,0}, m;
++
++        if (l->clips.count) d2d_rect_intersect(room,&l->clips.stack[l->clips.count-1]);
++        m=l->state.transform;
++        d2d_matrix_multiply(&m,&scale);
++        aa_corners(&r,&l->params.contentBounds,&m);
++        d2d_rect_intersect(room,&r);
++        if (!l->params.geometricMask) continue;
++        m=l->params.maskTransform;
++        d2d_matrix_multiply(&m,&l->state.transform);
++        d2d_matrix_multiply(&m,&scale);
++        if (SUCCEEDED(ID2D1Geometry_GetBounds(l->params.geometricMask,&m,&r))) d2d_rect_intersect(room,&r);
++    }
++}
++
+ static void aa_unwind(struct d2d_device_context *ctx)
+ {
+     while (ctx->aa_layer) aa_pop(ctx,FALSE);
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -795,6 +795,12 @@
+     command = d2d_command_list_require_space(command_list, sizeof(*command));
+     command->op = D2D_COMMAND_POP_CLIP;
+     if (command_list->open) command_list->open--;
++}
++
++/* Something was drawn that a list cannot hold. */
++void d2d_command_list_spoil(struct d2d_command_list *command_list)
++{
++    command_list->state = D2D_COMMAND_LIST_STATE_ERROR;
+ }
+ 
+ void d2d_command_list_push_layer(struct d2d_command_list *command_list, const struct d2d_device_context *context,
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -235,6 +235,7 @@
+     unsigned int vb_stride;
+     ID3D11Buffer *vb;
+     ID3D11RasterizerState *rs;
++    ID3D11RasterizerState *foreign_rs; /* made when a program first paints for itself */
+     ID3D11BlendState *bs;
+     ID3D11SamplerState *sampler_states
+             [D2D_SAMPLER_INTERPOLATION_MODE_COUNT]
+@@ -1114,6 +1115,7 @@
+ BOOL d2d_list_closed(ID2D1CommandList *obj);
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
++void d2d_command_list_spoil(struct d2d_command_list *command_list);
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list, const struct d2d_device_context *context);
+ void d2d_device_context_forget_list(struct d2d_device_context *context, struct d2d_command_list *command_list);
+ void d2d_command_list_set_antialias_mode(struct d2d_command_list *command_list, D2D1_ANTIALIAS_MODE mode);
+@@ -1323,6 +1325,18 @@
+ extern const struct context_more_vtbl d2d_device_context_more_vtbl;
+ extern const struct factory_more_vtbl d2d_factory_more_vtbl;
+ extern const struct device_more_vtbl d2d_device_more_vtbl;
++/* What place 15 of the context's other side is given. */
++struct d2d_foreign
++{
++    const struct
++    {
++        HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct d2d_foreign *iface, REFIID iid, void **out);
++        ULONG (STDMETHODCALLTYPE *AddRef)(struct d2d_foreign *iface);
++        ULONG (STDMETHODCALLTYPE *Release)(struct d2d_foreign *iface);
++        HRESULT (STDMETHODCALLTYPE *draw)(struct d2d_foreign *iface);
++    } *vtbl;
++};
++void d2d_device_context_draw_foreign(struct d2d_device_context *context, struct d2d_foreign *what);
+ void d2d_device_context_clip_to_pixels(const struct d2d_device_context *context, const D2D1_RECT_F *clip_rect,
+         D2D1_ANTIALIAS_MODE antialias_mode, D2D1_RECT_F *pixels);
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -393,6 +393,7 @@
+         if (context->bs)
+             ID3D11BlendState_Release(context->bs);
+         ID3D11RasterizerState_Release(context->rs);
++        if (context->foreign_rs) ID3D11RasterizerState_Release(context->foreign_rs);
+         ID3D11Buffer_Release(context->vb);
+         ID3D11Buffer_Release(context->ib);
+         ID3D11Buffer_Release(context->ps_cb);
+@@ -1877,6 +1878,79 @@
+     if (context->target.type==D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_push_layer(context->target.command_list,context,&parameters,layer);
+     else aa_push(context,&parameters);
++}
++
++/* Something of the caller's own is painted here, by the caller, straight onto the target: tools/nt-answers/twenty/d2dcall.cpp.
++ * Windows calls it when it sends off what has been gathered, at the latest in EndDraw. There is nothing to gather here,
++ * so its turn is now. It finds the target, the viewport, the clip and a rasterizer state in place and sees to the rest. */
++void d2d_device_context_draw_foreign(struct d2d_device_context *context, struct d2d_foreign *what)
++{
++    static const D2D1_LAYER_PARAMETERS1 plain = {{-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL,
++            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, {{{1, 0, 0, 1, 0, 0}}}, 1, NULL, D2D1_LAYER_OPTIONS1_NONE};
++    ID3DDeviceContextState *prev_state;
++    ID3D11DeviceContext1 *d3d_context;
++    D2D1_RECT_F room, clip;
++    BOOL soft = FALSE;
++    D3D11_VIEWPORT vp;
++    D3D11_RECT rect;
++    HRESULT hr;
++
++    if (context->target.type != D2D_TARGET_BITMAP)
++    {
++        if (context->target.type == D2D_TARGET_COMMAND_LIST) d2d_command_list_spoil(context->target.command_list);
++        if (SUCCEEDED(context->error.code)) d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
++        return;
++    }
++    if (!d2d_device_context_can_draw(context)) return;
++    if (!context->foreign_rs)
++    {
++        /* Ours, except that what faces away is not seen. */
++        D3D11_RASTERIZER_DESC rs_desc;
++
++        ID3D11RasterizerState_GetDesc(context->rs, &rs_desc);
++        rs_desc.CullMode = D3D11_CULL_BACK;
++        if (FAILED(hr = ID3D11Device1_CreateRasterizerState(context->d3d_device, &rs_desc, &context->foreign_rs)))
++        {
++            d2d_device_context_set_error(context, hr);
++            return;
++        }
++    }
++
++    aa_room(context, &room);
++    if (d2d_device_context_get_clip(context, &clip))
++        soft = clip.left != floorf(clip.left) || clip.top != floorf(clip.top)
++                || clip.right != floorf(clip.right) || clip.bottom != floorf(clip.bottom);
++    if (!(room.left < room.right && room.top < room.bottom)) d2d_rect_set(&room, 0, 0, 0, 0);
++    rect.left = floorf(room.left);
++    rect.top = floorf(room.top);
++    rect.right = ceilf(room.right);
++    rect.bottom = ceilf(room.bottom);
++    vp = (D3D11_VIEWPORT){0, 0, context->pixel_size.width, context->pixel_size.height, 0, 1};
++
++    /* An edge between two pixels has to cover what is painted, not to cut it. */
++    if (soft)
++    {
++        aa_push(context, &plain);
++        if (FAILED(context->error.code)) return;
++    }
++
++    what->vtbl->AddRef(what);
++    if (context->cs) EnterCriticalSection(context->cs);
++    ID3D11Device1_GetImmediateContext1(context->d3d_device, &d3d_context);
++    ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, context->d3d_state, &prev_state);
++    ID3D11DeviceContext1_RSSetViewports(d3d_context, 1, &vp);
++    ID3D11DeviceContext1_RSSetScissorRects(d3d_context, 1, &rect);
++    ID3D11DeviceContext1_RSSetState(d3d_context, context->foreign_rs);
++    ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 1, &context->target.bitmap->rtv, NULL);
++    hr = what->vtbl->draw(what);
++    ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, prev_state, NULL);
++    ID3D11DeviceContext1_Release(d3d_context);
++    ID3DDeviceContextState_Release(prev_state);
++    if (context->cs) LeaveCriticalSection(context->cs);
++    what->vtbl->Release(what);
++
++    if (soft) aa_pop(context, TRUE);
++    if (FAILED(hr) && SUCCEEDED(context->error.code)) d2d_device_context_set_error(context, hr);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_PopLayer(ID2D1DeviceContext6 *iface)
+--- a/dlls/d2d1/more.c
++++ b/dlls/d2d1/more.c
+@@ -40,7 +40,7 @@
+     HRESULT (STDMETHODCALLTYPE *share_bitmap)(void *iface, ID2D1Bitmap *bitmap, const D2D1_BITMAP_PROPERTIES1 *desc,
+             ID2D1Bitmap1 **out);
+     void *not_seen_13[2];
+-    void (STDMETHODCALLTYPE *unknown_15)(void *iface, void *what);
++    void (STDMETHODCALLTYPE *draw_foreign)(void *iface, struct d2d_foreign *what);
+     void *not_seen_16;
+ };
+ 
+@@ -118,14 +118,13 @@
+     return S_OK;
+ }
+ 
+-/* Called once for every frame the compositor draws. It takes one argument and answers nothing (a 32-bit caller finds
+- * its stack one argument shorter); no difference in the picture has been found. */
+-static void STDMETHODCALLTYPE context_more_unknown_15(void *iface, void *what)
+-{
+-    static int once;
++/* The caller paints this one, among everything else and in its order. The compositor of WinUI 3 paints all text and
++ * nearly every colour this way. It answers nothing: a failure comes out of Flush or EndDraw. */
++static void STDMETHODCALLTYPE context_more_draw_foreign(void *iface, struct d2d_foreign *what)
++{
++    TRACE("iface %p, what %p.\n", iface, what);
+ 
+-    if (!once++)
+-        FIXME("iface %p, what %p, nobody has explained place 15 yet.\n", iface, what);
++    if (what) d2d_device_context_draw_foreign(context_from_more(iface), what);
+ }
+ 
+ /* One clip around all others. It is placed by the transform of this moment, and stays through SetTarget and
+@@ -186,7 +185,7 @@
+     context_more_not_seen_11,
+     context_more_share_bitmap,
+     {context_more_not_seen_13, context_more_not_seen_14},
+-    context_more_unknown_15,
++    context_more_draw_foreign,
+     context_more_not_seen_16,
+ };
+ 

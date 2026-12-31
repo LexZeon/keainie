@@ -1,0 +1,627 @@
+From: Keainie contributors
+Subject: [PATCH] combase：上下文回调，把一件事送到别的公寓去做
+
+IContextCallback、CoGetDefaultContext 以前是空壳。C++/WinRT 的程序在后台做完一件事、要回到界面线程接着干，走的就是它。
+一个公寓一个上下文，记号就是它的 IUnknown；送到单线程公寓的排进那条线程的消息，多线程公寓的用线程池；来回套着叫、回叫里出异常、
+那个公寓没了，都照 twenty/ctxcall.c（Server 2022、2025、32 位三份答案一样）。没做：中立公寓。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/combase/apartment.c
++++ b/dlls/combase/apartment.c
+@@ -497,6 +497,8 @@
+         struct list *cursor, *cursor2;
+ 
+         TRACE("destroying apartment %p, oxid %s\n", apt, wine_dbgstr_longlong(apt->oxid));
++
++        apartment_disconnect_context(apt);
+ 
+         if (apt->local_server)
+         {
+@@ -639,7 +641,18 @@
+         apartment_addref(apt);
+ 
+     LeaveCriticalSection(&apt_cs);
++
++    return apt;
++}
++
++struct apartment *apartment_get_main_sta(void)
++{
++    struct apartment *apt;
+ 
++    EnterCriticalSection(&apt_cs);
++    if ((apt = main_sta))
++        apartment_addref(apt);
++    LeaveCriticalSection(&apt_cs);
+     return apt;
+ }
+ 
+@@ -1141,6 +1154,9 @@
+         return 0;
+     case DM_HOSTOBJECT:
+         return apartment_hostobject(com_get_current_apt(), (const struct host_object_params *)lParam);
++    case DM_CONTEXTCALL:
++        apartment_run_context_call(com_get_current_apt());
++        return 0;
+     default:
+         return DefWindowProcW(hWnd, msg, wParam, lParam);
+     }
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -30,6 +30,7 @@
+ #include "combase_private.h"
+ 
+ #include "wine/debug.h"
++#include "wine/exception.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ole);
+ 
+@@ -316,9 +317,6 @@
+             IInitializeSpy_Release(cursor->spy);
+         free(cursor);
+     }
+-
+-    if (tlsdata->context_token)
+-        IObjContext_Release(tlsdata->context_token);
+ 
+     free(tlsdata);
+     NtCurrentTeb()->ReservedForOle = NULL;
+@@ -1053,17 +1051,19 @@
+  */
+ HRESULT WINAPI CoGetObjectContext(REFIID riid, void **ppv)
+ {
++    struct apartment *apt;
+     IObjContext *context;
+     HRESULT hr;
+ 
+     TRACE("%s, %p.\n", debugstr_guid(riid), ppv);
+ 
+     *ppv = NULL;
+-    hr = CoGetContextToken((ULONG_PTR *)&context);
+-    if (FAILED(hr))
+-        return hr;
+-
+-    return IObjContext_QueryInterface(context, riid, ppv);
++    if (!(apt = apartment_get_current_or_mta()))
++        return CO_E_NOTINITIALIZED;
++    if (SUCCEEDED(hr = apartment_get_context(apt, &context)))
++        hr = IObjContext_QueryInterface(context, riid, ppv);
++    apartment_release(apt);
++    return hr;
+ }
+ 
+ /***********************************************************************
+@@ -1071,9 +1071,37 @@
+  */
+ HRESULT WINAPI CoGetDefaultContext(APTTYPE type, REFIID riid, void **obj)
+ {
+-    FIXME("%d, %s, %p stub\n", type, debugstr_guid(riid), obj);
++    struct apartment *apt;
++    IObjContext *context;
++    HRESULT hr;
+ 
+-    return E_NOINTERFACE;
++    TRACE("%d, %s, %p.\n", type, debugstr_guid(riid), obj);
++
++    /* 规矩见 twenty/ctxcall 第 6、7 份。 */
++    *obj = NULL;
++    switch (type)
++    {
++        case APTTYPE_CURRENT:
++            apt = apartment_get_current_or_mta();
++            break;
++        case APTTYPE_MTA:
++            apt = apartment_get_mta();
++            break;
++        case APTTYPE_MAINSTA:
++            apt = apartment_get_main_sta();
++            break;
++        case APTTYPE_NA:
++            FIXME("There is no neutral apartment.\n");
++            return E_NOINTERFACE;
++        default:
++            return E_INVALIDARG;
++    }
++    if (!apt)
++        return CO_E_NOTINITIALIZED;
++    if (SUCCEEDED(hr = apartment_get_context(apt, &context)))
++        hr = IObjContext_QueryInterface(context, riid, obj);
++    apartment_release(apt);
++    return hr;
+ }
+ 
+ /***********************************************************************
+@@ -2348,37 +2376,63 @@
+     return S_OK;
+ }
+ 
+-struct thread_context
++/* 一个公寓一个，多线程公寓里所有线程用同一个（twenty/ctxcall）。
++ * 公寓没了以后别人手里的还能问，只是进不去了，所以这里不抓着公寓，apt 只拿来比。 */
++struct apartment_context
+ {
+     IComThreadingInfo IComThreadingInfo_iface;
+     IContextCallback IContextCallback_iface;
+     IObjContext IObjContext_iface;
+     LONG refcount;
+-};
++    IUnknown *marshal;
+ 
+-static inline struct thread_context *impl_from_IComThreadingInfo(IComThreadingInfo *iface)
++    struct apartment *apt;  /* 没了是 NULL（context_cs） */
++    BOOL multi_threaded;
++    HWND win;
++    struct list calls;      /* 等着在单线程公寓里跑的（context_cs） */
++};
++
++struct context_call
+ {
+-    return CONTAINING_RECORD(iface, struct thread_context, IComThreadingInfo_iface);
++    struct list entry;
++    PFNCONTEXTCALL function;
++    ComCallData *data;
++    struct apartment_context *context;
++    HANDLE done;
++    HRESULT hr;
++};
++
++static CRITICAL_SECTION context_cs;
++static CRITICAL_SECTION_DEBUG context_cs_debug =
++{
++    0, 0, &context_cs,
++    { &context_cs_debug.ProcessLocksList, &context_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": context_cs") }
++};
++static CRITICAL_SECTION context_cs = { &context_cs_debug, -1, 0, 0, 0, 0 };
++
++static inline struct apartment_context *impl_from_IComThreadingInfo(IComThreadingInfo *iface)
++{
++    return CONTAINING_RECORD(iface, struct apartment_context, IComThreadingInfo_iface);
+ }
+ 
+-static inline struct thread_context *impl_from_IContextCallback(IContextCallback *iface)
++static inline struct apartment_context *impl_from_IContextCallback(IContextCallback *iface)
+ {
+-    return CONTAINING_RECORD(iface, struct thread_context, IContextCallback_iface);
++    return CONTAINING_RECORD(iface, struct apartment_context, IContextCallback_iface);
+ }
+ 
+-static inline struct thread_context *impl_from_IObjContext(IObjContext *iface)
++static inline struct apartment_context *impl_from_IObjContext(IObjContext *iface)
+ {
+-    return CONTAINING_RECORD(iface, struct thread_context, IObjContext_iface);
++    return CONTAINING_RECORD(iface, struct apartment_context, IObjContext_iface);
+ }
+ 
+ static HRESULT WINAPI thread_context_info_QueryInterface(IComThreadingInfo *iface, REFIID riid, void **obj)
+ {
+-    struct thread_context *context = impl_from_IComThreadingInfo(iface);
++    struct apartment_context *context = impl_from_IComThreadingInfo(iface);
+ 
+     *obj = NULL;
+ 
+-    if (IsEqualIID(riid, &IID_IComThreadingInfo) ||
+-        IsEqualIID(riid, &IID_IUnknown))
++    if (IsEqualIID(riid, &IID_IComThreadingInfo))
+     {
+         *obj = &context->IComThreadingInfo_iface;
+     }
+@@ -2386,9 +2440,24 @@
+     {
+         *obj = &context->IContextCallback_iface;
+     }
+-    else if (IsEqualIID(riid, &IID_IObjContext))
++    /* 记号就是它的 IUnknown。 */
++    else if (IsEqualIID(riid, &IID_IObjContext) || IsEqualIID(riid, &IID_IUnknown))
+     {
+         *obj = &context->IObjContext_iface;
++    }
++    else if (IsEqualIID(riid, &IID_IMarshal))
++    {
++        if (!context->marshal)
++        {
++            IUnknown *marshal;
++            HRESULT hr;
++
++            if (FAILED(hr = CoCreateFreeThreadedMarshaler((IUnknown *)&context->IObjContext_iface, &marshal)))
++                return hr;
++            if (InterlockedCompareExchangePointer((void **)&context->marshal, marshal, NULL))
++                IUnknown_Release(marshal);
++        }
++        return IUnknown_QueryInterface(context->marshal, riid, obj);
+     }
+ 
+     if (*obj)
+@@ -2403,23 +2472,26 @@
+ 
+ static ULONG WINAPI thread_context_info_AddRef(IComThreadingInfo *iface)
+ {
+-    struct thread_context *context = impl_from_IComThreadingInfo(iface);
++    struct apartment_context *context = impl_from_IComThreadingInfo(iface);
+     return InterlockedIncrement(&context->refcount);
+ }
+ 
+ static ULONG WINAPI thread_context_info_Release(IComThreadingInfo *iface)
+ {
+-    struct thread_context *context = impl_from_IComThreadingInfo(iface);
++    struct apartment_context *context = impl_from_IComThreadingInfo(iface);
+ 
+-    /* Context instance is initially created with CoGetContextToken() with refcount set to 0,
+-       releasing context while refcount is at 0 destroys it. */
+-    if (!context->refcount)
++    LONG refcount = InterlockedDecrement(&context->refcount);
++
++    /* 公寓自己那一份不算在答案里：头一次问记号时别人手里一份也没有，答 0。 */
++    if (refcount < 0)
+     {
++        if (context->marshal)
++            IUnknown_Release(context->marshal);
+         free(context);
+         return 0;
+     }
+ 
+-    return InterlockedDecrement(&context->refcount);
++    return refcount;
+ }
+ 
+ static HRESULT WINAPI thread_context_info_GetCurrentApartmentType(IComThreadingInfo *iface, APTTYPE *apttype)
+@@ -2483,28 +2555,194 @@
+ 
+ static HRESULT WINAPI thread_context_callback_QueryInterface(IContextCallback *iface, REFIID riid, void **obj)
+ {
+-    struct thread_context *context = impl_from_IContextCallback(iface);
++    struct apartment_context *context = impl_from_IContextCallback(iface);
+     return IComThreadingInfo_QueryInterface(&context->IComThreadingInfo_iface, riid, obj);
+ }
+ 
+ static ULONG WINAPI thread_context_callback_AddRef(IContextCallback *iface)
+ {
+-    struct thread_context *context = impl_from_IContextCallback(iface);
++    struct apartment_context *context = impl_from_IContextCallback(iface);
+     return IComThreadingInfo_AddRef(&context->IComThreadingInfo_iface);
+ }
+ 
+ static ULONG WINAPI thread_context_callback_Release(IContextCallback *iface)
+ {
+-    struct thread_context *context = impl_from_IContextCallback(iface);
++    struct apartment_context *context = impl_from_IContextCallback(iface);
+     return IComThreadingInfo_Release(&context->IComThreadingInfo_iface);
++}
++
++static void run_context_call(struct context_call *call)
++{
++    __TRY
++    {
++        call->hr = call->function(call->data);
++    }
++    __EXCEPT_ALL
++    {
++        WARN("Context callback raised an exception.\n");
++        call->hr = RPC_E_SERVERFAULT;
++    }
++    __ENDTRY
++}
++
++/* 在单线程公寓自己的线程上，从它的消息窗口来。 */
++void apartment_run_context_call(struct apartment *apt)
++{
++    struct context_call *call = NULL;
++    struct list *entry;
++
++    if (!apt)
++        return;
++
++    EnterCriticalSection(&context_cs);
++    if (apt->context && (entry = list_head(&apt->context->calls)))
++    {
++        list_remove(entry);
++        call = LIST_ENTRY(entry, struct context_call, entry);
++    }
++    LeaveCriticalSection(&context_cs);
++
++    if (call)
++    {
++        run_context_call(call);
++        SetEvent(call->done);
++    }
++}
++
++static DWORD WINAPI context_call_mta_thread(void *arg)
++{
++    struct context_call *call = arg;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = CoInitializeEx(NULL, COINIT_MULTITHREADED)))
++    {
++        struct apartment *apt = com_get_current_apt();
++
++        /* 等的工夫里那个多线程公寓可能已经没了，现在这个是新的。 */
++        if (apt->context == call->context)
++            run_context_call(call);
++        else
++            call->hr = RPC_E_DISCONNECTED;
++        CoUninitialize();
++    }
++    else
++    {
++        call->hr = hr;
++    }
++    SetEvent(call->done);
++    return 0;
++}
++
++static void CALLBACK context_call_mta(TP_CALLBACK_INSTANCE *instance, void *arg)
++{
++    struct context_call *call = arg;
++    APTTYPEQUALIFIER qualifier;
++    APTTYPE type;
++    HANDLE thread;
++
++    TpCallbackMayRunLong(instance);
++
++    /* 线程池里的线程可能被哪个程序留在了单线程公寓里，那就另起一条。 */
++    if (SUCCEEDED(CoGetApartmentType(&type, &qualifier)) && type != APTTYPE_MTA)
++    {
++        if ((thread = CreateThread(NULL, 0, context_call_mta_thread, call, 0, NULL)))
++        {
++            CloseHandle(thread);
++            return;
++        }
++        call->hr = HRESULT_FROM_WIN32(GetLastError());
++        SetEvent(call->done);
++        return;
++    }
++    context_call_mta_thread(call);
+ }
+ 
++void apartment_disconnect_context(struct apartment *apt)
++{
++    struct apartment_context *context;
++    struct context_call *call, *next;
++
++    EnterCriticalSection(&context_cs);
++    if ((context = apt->context))
++    {
++        apt->context = NULL;
++        context->apt = NULL;
++        context->win = NULL;
++        /* 还排着队的等不到了，别让叫的人一直等。 */
++        LIST_FOR_EACH_ENTRY_SAFE(call, next, &context->calls, struct context_call, entry)
++        {
++            list_remove(&call->entry);
++            call->hr = RPC_E_DISCONNECTED;
++            SetEvent(call->done);
++        }
++    }
++    LeaveCriticalSection(&context_cs);
++
++    if (context)
++        IObjContext_Release(&context->IObjContext_iface);
++}
++
++/* 到这个上下文所在的公寓里去跑一段，跑完才回来。规矩全照 twenty/ctxcall：
++ * 本来就在里头的直接叫；数据是同一块，答案原样带回；不经过消息过滤器，iid 和方法号不看。 */
+ static HRESULT WINAPI thread_context_callback_ContextCallback(IContextCallback *iface,
+         PFNCONTEXTCALL callback, ComCallData *param, REFIID riid, int method, IUnknown *punk)
+ {
+-    FIXME("%p, %p, %p, %s, %d, %p\n", iface, callback, param, debugstr_guid(riid), method, punk);
++    struct apartment_context *context = impl_from_IContextCallback(iface);
++    struct context_call call = {.function = callback, .data = param, .context = context};
++    struct apartment *apt;
++    BOOL same, queued = FALSE;
++    DWORD index;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %p, %s, %d, %p\n", iface, callback, param, debugstr_guid(riid), method, punk);
++
++    if (!callback)
++        return E_INVALIDARG;
++    if (!(apt = apartment_get_current_or_mta()))
++        return CO_E_NOTINITIALIZED;
++
++    EnterCriticalSection(&context_cs);
++    same = context->apt == apt;
++    LeaveCriticalSection(&context_cs);
++    apartment_release(apt);
++    if (same)
++        return callback(param);
++
++    if (!(call.done = CreateEventW(NULL, TRUE, FALSE, NULL)))
++        return HRESULT_FROM_WIN32(GetLastError());
++
++    /* 跑的那一头要看它，叫的人手里那份可能在里头就放掉了。 */
++    IContextCallback_AddRef(iface);
++    hr = RPC_E_DISCONNECTED;
++    EnterCriticalSection(&context_cs);
++    if (context->apt)
++    {
++        if (context->multi_threaded)
++        {
++            queued = TrySubmitThreadpoolCallback(context_call_mta, &call, NULL);
++        }
++        else
++        {
++            list_add_tail(&context->calls, &call.entry);
++            if (!(queued = PostMessageW(context->win, DM_CONTEXTCALL, 0, 0)))
++                list_remove(&call.entry);
++        }
++        if (!queued)
++            hr = HRESULT_FROM_WIN32(GetLastError());
++    }
++    LeaveCriticalSection(&context_cs);
++
++    if (queued)
++    {
++        /* 等的时候自己这边也得接活，不然来回叫就互相等死了。call 在栈上，没跑完不能走。 */
++        if (CoWaitForMultipleHandles(0, INFINITE, 1, &call.done, &index) != S_OK)
++            WaitForSingleObject(call.done, INFINITE);
++        hr = call.hr;
++    }
++
++    CloseHandle(call.done);
++    IContextCallback_Release(iface);
++    return hr;
+ }
+ 
+ static const IContextCallbackVtbl thread_context_callback_vtbl =
+@@ -2517,19 +2755,19 @@
+ 
+ static HRESULT WINAPI thread_object_context_QueryInterface(IObjContext *iface, REFIID riid, void **obj)
+ {
+-    struct thread_context *context = impl_from_IObjContext(iface);
++    struct apartment_context *context = impl_from_IObjContext(iface);
+     return IComThreadingInfo_QueryInterface(&context->IComThreadingInfo_iface, riid, obj);
+ }
+ 
+ static ULONG WINAPI thread_object_context_AddRef(IObjContext *iface)
+ {
+-    struct thread_context *context = impl_from_IObjContext(iface);
++    struct apartment_context *context = impl_from_IObjContext(iface);
+     return IComThreadingInfo_AddRef(&context->IComThreadingInfo_iface);
+ }
+ 
+ static ULONG WINAPI thread_object_context_Release(IObjContext *iface)
+ {
+-    struct thread_context *context = impl_from_IObjContext(iface);
++    struct apartment_context *context = impl_from_IObjContext(iface);
+     return IComThreadingInfo_Release(&context->IComThreadingInfo_iface);
+ }
+ 
+@@ -2614,50 +2852,72 @@
+     thread_object_context_Reserved7
+ };
+ 
+-/***********************************************************************
+- *           CoGetContextToken    (combase.@)
+- */
+-HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
++HRESULT apartment_get_context(struct apartment *apt, IObjContext **ret)
+ {
+-    struct tlsdata *tlsdata;
+-    HRESULT hr;
++    struct apartment_context *context;
+ 
+-    TRACE("%p\n", token);
++    EnterCriticalSection(&context_cs);
++    if ((context = apt->context))
++        *ret = &context->IObjContext_iface;
++    LeaveCriticalSection(&context_cs);
++    if (context)
++        return S_OK;
+ 
+-    if (!InternalIsProcessInitialized())
++    if (!(context = calloc(1, sizeof(*context))))
++        return E_OUTOFMEMORY;
++    context->IComThreadingInfo_iface.lpVtbl = &thread_context_info_vtbl;
++    context->IContextCallback_iface.lpVtbl = &thread_context_callback_vtbl;
++    context->IObjContext_iface.lpVtbl = &thread_object_context_vtbl;
++    context->apt = apt;
++    context->multi_threaded = apt->multi_threaded;
++    list_init(&context->calls);
++    /* 别的线程要从这个窗口进来，窗口只能由它自己的线程建，这会儿正好在。 */
++    if (!apt->multi_threaded && (apt->tid != GetCurrentThreadId() || SUCCEEDED(apartment_createwindowifneeded(apt))))
++        context->win = apartment_getwindow(apt);
++
++    EnterCriticalSection(&context_cs);
++    if (apt->context)
+     {
+-        ERR("apartment not initialised\n");
+-        return CO_E_NOTINITIALIZED;
++        free(context);
++        context = apt->context;
+     }
++    else
++    {
++        apt->context = context;
++    }
++    *ret = &context->IObjContext_iface;
++    LeaveCriticalSection(&context_cs);
++    return S_OK;
++}
+ 
+-    if (FAILED(hr = com_get_tlsdata(&tlsdata)))
+-        return hr;
++/***********************************************************************
++ *           CoGetContextToken    (combase.@)
++ */
++HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
++{
++    struct tlsdata *tlsdata;
++    struct apartment *apt;
++    IObjContext *context;
++    HRESULT hr;
+ 
++    TRACE("%p\n", token);
++
+     if (!token)
+         return E_POINTER;
++    if (FAILED(hr = com_get_tlsdata(&tlsdata)))
++        return hr;
++    if (!(apt = apartment_get_current_or_mta()))
++        return CO_E_NOTINITIALIZED;
+ 
+-    if (!tlsdata->context_token)
++    /* 记号不算一份引用。 */
++    if (SUCCEEDED(hr = apartment_get_context(apt, &context)))
+     {
+-        struct thread_context *context;
+-
+-        context = calloc(1, sizeof(*context));
+-        if (!context)
+-            return E_OUTOFMEMORY;
+-
+-        context->IComThreadingInfo_iface.lpVtbl = &thread_context_info_vtbl;
+-        context->IContextCallback_iface.lpVtbl = &thread_context_callback_vtbl;
+-        context->IObjContext_iface.lpVtbl = &thread_object_context_vtbl;
+-        /* Context token does not take a reference, it's always zero until the
+-           interface is explicitly requested with CoGetObjectContext(). */
+-        context->refcount = 0;
+-
+-        tlsdata->context_token = &context->IObjContext_iface;
++        tlsdata->context_token = context;
++        *token = (ULONG_PTR)context;
++        TRACE("context_token %p\n", context);
+     }
+-
+-    *token = (ULONG_PTR)tlsdata->context_token;
+-    TRACE("context_token %p\n", tlsdata->context_token);
+-
+-    return S_OK;
++    apartment_release(apt);
++    return hr;
+ }
+ 
+ /***********************************************************************
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -52,7 +52,13 @@
+ 
+     /* MTA-only */
+     struct list usage_cookies; /* Used for refcount control with CoIncrementMTAUsage()/CoDecrementMTAUsage(). */
++
++    struct apartment_context *context; /* 要过才有，公寓没了它还能在（context_cs） */
+ };
++
++HRESULT apartment_get_context(struct apartment *apt, IObjContext **context);
++void apartment_disconnect_context(struct apartment *apt);
++void apartment_run_context_call(struct apartment *apt);
+ 
+ HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access, HKEY *subkey);
+ HRESULT open_appidkey_from_clsid(REFCLSID clsid, REGSAM access, HKEY *subkey);
+@@ -60,6 +66,7 @@
+ /* DCOM messages used by the apartment window (not compatible with native) */
+ #define DM_EXECUTERPC   (WM_USER + 0) /* WPARAM = 0, LPARAM = (struct dispatch_params *) */
+ #define DM_HOSTOBJECT   (WM_USER + 1) /* WPARAM = 0, LPARAM = (struct host_object_params *) */
++#define DM_CONTEXTCALL  (WM_USER + 2) /* 有人要在这个公寓里跑一段，排在 context 的队里 */
+ 
+ #define CHARS_IN_GUID 39
+ 
+@@ -166,6 +173,7 @@
+ void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie);
+ HRESULT ensure_mta(void);
+ struct apartment * apartment_get_mta(void);
++struct apartment *apartment_get_main_sta(void);
+ HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct class_reg_data *regdata,
+         REFCLSID rclsid, REFIID riid, DWORD class_context, void **ppv);
+ HRESULT apartment_get_local_server_stream(struct apartment *apt, IStream **ret);

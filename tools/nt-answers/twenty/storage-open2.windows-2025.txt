@@ -1,0 +1,111 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+untouched: others read 1 write 1 delete 1, read alone 0
+open 0: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream", others read 1 write 1 delete 1, read alone 0
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 0
+  close 00000000 again 00000000
+  closed: size 80000013 0 at 80000013 0 reads 00000000 1 writes 00000000 0
+open 1: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream", others read 1 write 0 delete 1, read alone 0
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+  close 00000000 again 00000000
+  closed: size 80000013 0 at 80000013 0 reads 00000000 1 writes 00000000 1
+open 2: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream", others read 1 write 0 delete 1, read alone 0
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+  close 00000000 again 00000000
+  closed: size 80000013 0 at 80000013 0 reads 00000000 1 writes 00000000 1
+open 0 with 0: 00000000 00000000
+  others read 1 write 1 delete 1, read alone 0
+open 0 with 1: 00000000 00000000
+  others read 1 write 0 delete 0, read alone 1
+open 0 with 2: 00000000 00000000
+  others read 1 write 1 delete 1, read alone 0
+open 0 with 3: 00000000 00000000
+  others read 0 write 0 delete 0, read alone 0
+open 1 with 0: 00000000 00000000
+  others read 1 write 0 delete 1, read alone 0
+open 1 with 1: 00000000 00000000
+  others read 1 write 0 delete 0, read alone 0
+open 1 with 2: 00000000 00000000
+  others read 1 write 1 delete 1, read alone 0
+open 1 with 3: 00000000 00000000
+  others read 0 write 0 delete 0, read alone 0
+read: 00000000 00000000
+read 4: 00000000 00000000
+  got: 4 30 31 32 33
+  same buffer 1
+  after: size 00000000 10 at 00000000 4 reads 00000000 1 writes 00000000 0
+read 50: 00000000 00000000
+  got: 6 34 35 36 37 38 39
+read at the end: 00000000 00000000
+  got: 0
+read more than fits: call 80070057
+read nowhere: call 80004003
+read none: 00000000 00000000
+  got: 0
+seek 3 00000000, 1000 00000000: size 00000000 10 at 00000000 1000 reads 00000000 1 writes 00000000 0
+seek -1 00000000
+write to a reader: 1
+  write: error 80070005 80070005
+size of a reader 00000000
+clone 00000000: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 0
+  first after moving the clone: size 00000000 10 at 00000000 2 reads 00000000 1 writes 00000000 0
+input at 5 00000000  read: 00000000 00000000
+  got: 2 35 36
+  stream after: size 00000000 10 at 00000000 2 reads 00000000 1 writes 00000000 0
+output at 5 of a reader 80070005 0
+read closed: call 80000013
+read the clone of a closed one: 00000000 00000000
+write: 00000000 00000000
+write 2: 00000000 00000000
+  wrote 2
+  after: size 00000000 10 at 00000000 2 reads 00000000 1 writes 00000000 1
+  before flush: on disk 10: 41 42 32 33 34 35 36 37 38 39
+flush: 00000000 00000000
+  said 1
+write past the end: 00000000 00000000
+  after: on disk 15: 41 42 32 33 34 35 36 37 38 39 00 00 00 00 5a
+size 5 00000000: size 00000000 5 at 00000000 15 reads 00000000 1 writes 00000000 1
+size 8 00000000: size 00000000 8 at 00000000 15 reads 00000000 1 writes 00000000 1
+  after: on disk 8: 41 42 32 33 34 00 00 00
+output at 6 00000000
+  write: 00000000 00000000
+  stream after: size 00000000 8 at 00000000 15 reads 00000000 1 writes 00000000 1
+  after: on disk 8: 41 42 32 33 34 00 71 71
+write nothing: call 80004003
+write zero: 00000000 00000000
+  wrote 0
+open while taken: 00000000 00000000
+open to write while read: error 80070005 80070005
+open to read while read: 00000000 00000000
+open a read only one to write: error 80070005 80070005
+open one gone: error 80070002 80070002
+open one gone to write: error 80070002 80070002
+  after: on disk no (2)
+transacted: 00000000 00000000
+  "Windows.Storage.StorageStreamTransaction" stream 00000000
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  before commit: on disk 10: 30 31 32 33 34 35 36 37 38 39
+  others read 1 write 0 delete 1, read alone 0
+  meanwhile: holds "a.txt" "a.txt.~tmp"
+  commit: 00000000 00000000
+  after commit: on disk 10: 58 59 32 33 34 35 36 37 38 39
+  after close: on disk 10: 58 59 32 33 34 35 36 37 38 39
+  then: holds "a.txt"
+Windows.Storage.Streams.FileRandomAccessStream: 00000000
+by path, existing: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream": size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+by path, always: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream": size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+by path, new: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream": size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+by path, always new: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream": size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+by path, cut: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream": size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+by path, past: error 80070057 80070057
+by path, missing: error 80070002 80070002
+done

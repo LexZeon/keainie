@@ -1,0 +1,208 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+Windows.Storage.FileIO: 00000000
+Windows.Storage.PathIO: 00000000
+empty: 00000000 00000000
+  text (null)
+  as 0: 00000000 00000000
+    text (null)
+  as 1: 00000000 00000000
+    text (null)
+  as 2: 00000000 00000000
+    text (null)
+  as 3: 00000000 00000000
+    text (null)
+  lines: 00000000 00000000
+    are: 00000000 0
+plain: 00000000 00000000
+  text "a{d}{a}b{a}c{d}d"
+  as 0: 00000000 00000000
+    text "a{d}{a}b{a}c{d}d"
+  as 1: 00000000 00000000
+    text "{d61}{620a}{630a}{640d}"
+  as 2: 00000000 00000000
+    text "{610d}{a62}{a63}{d64}"
+  as 3: 00000000 00000000
+    text "a{d}{a}b{a}c{d}d"
+  lines: 00000000 00000000
+    are: 00000000 4 "a" "b" "c" "d"
+utf8 mark: 00000000 00000000
+  text "{4e2d}"
+  as 0: 00000000 00000000
+    text "{4e2d}"
+  as 1: 00000000 00000000
+    text "{4e2d}"
+  as 2: 00000000 00000000
+    text "{4e2d}"
+  as 3: 00000000 00000000
+    text "{4e2d}"
+  lines: 00000000 00000000
+    are: 00000000 1 "{4e2d}"
+utf8: 00000000 00000000
+  text "{4e2d}!"
+  as 0: 00000000 00000000
+    text "{4e2d}!"
+  as 1: 00000000 00000000
+    text "{b8e4}{21ad}"
+  as 2: 00000000 00000000
+    text "{e4b8}{ad21}"
+  as 3: 00000000 00000000
+    text "{4e2d}!"
+  lines: 00000000 00000000
+    are: 00000000 1 "{4e2d}!"
+bad utf8: error 80070459 80070459
+  as 0: error 80070459 80070459
+  as 1: 00000000 00000000
+    text "{ff61}{e462}"
+  as 2: 00000000 00000000
+    text "{61ff}{62e4}"
+  as 3: error 80070459 80070459
+  lines: error 80070459 80070459
+utf16le mark: 00000000 00000000
+  text "a{4e2d}"
+  as 0: 00000000 00000000
+    text "a{4e2d}"
+  as 1: 00000000 00000000
+    text "a{4e2d}"
+  as 2: 00000000 00000000
+    text "a{4e2d}"
+  as 3: 00000000 00000000
+    text "a{4e2d}"
+  lines: 00000000 00000000
+    are: 00000000 1 "a{4e2d}"
+utf16be mark: 00000000 00000000
+  text "a{4e2d}"
+  as 0: 00000000 00000000
+    text "a{4e2d}"
+  as 1: 00000000 00000000
+    text "a{4e2d}"
+  as 2: 00000000 00000000
+    text "a{4e2d}"
+  as 3: 00000000 00000000
+    text "a{4e2d}"
+  lines: 00000000 00000000
+    are: 00000000 1 "a{4e2d}"
+utf16le odd: 00000000 00000000
+  text "a"
+  as 0: 00000000 00000000
+    text "a"
+  as 1: 00000000 00000000
+    text "a"
+  as 2: 00000000 00000000
+    text "a"
+  as 3: 00000000 00000000
+    text "a"
+  lines: 00000000 00000000
+    are: 00000000 1 "a"
+nul: 00000000 00000000
+  text "a{0}b"
+  as 0: 00000000 00000000
+    text "a{0}b"
+  as 1: 00000000 00000000
+    text "a"
+  as 2: 00000000 00000000
+    text "{6100}"
+  as 3: 00000000 00000000
+    text "a{0}b"
+  lines: 00000000 00000000
+    are: 00000000 1 "a{0}b"
+only a mark: 00000000 00000000
+  text (null)
+  as 0: 00000000 00000000
+    text (null)
+  as 1: 00000000 00000000
+    text (null)
+  as 2: 00000000 00000000
+    text (null)
+  as 3: 00000000 00000000
+    text (null)
+  lines: 00000000 00000000
+    are: 00000000 0
+ends in a line: 00000000 00000000
+  text "a{d}{a}"
+  as 0: 00000000 00000000
+    text "a{d}{a}"
+  as 1: 00000000 00000000
+    text "{d61}"
+  as 2: 00000000 00000000
+    text "{610d}"
+  as 3: 00000000 00000000
+    text "a{d}{a}"
+  lines: 00000000 00000000
+    are: 00000000 1 "a"
+blank lines: 00000000 00000000
+  text "{a}{d}{a}{a}"
+  as 0: 00000000 00000000
+    text "{a}{d}{a}{a}"
+  as 1: 00000000 00000000
+    text "{d0a}{a0a}"
+  as 2: 00000000 00000000
+    text "{a0d}{a0a}"
+  as 3: 00000000 00000000
+    text "{a}{d}{a}{a}"
+  lines: 00000000 00000000
+    are: 00000000 3 (null) (null) (null)
+other breaks: 00000000 00000000
+  text "a{b}b{c}c{85}d{2028}e"
+  as 0: 00000000 00000000
+    text "a{b}b{c}c{85}d{2028}e"
+  as 1: 00000000 00000000
+    text "{b61}{c62}{c263}{6485}{80e2}{65a8}"
+  as 2: 00000000 00000000
+    text "{610b}{620c}{63c2}{8564}{e280}{a865}"
+  as 3: 00000000 00000000
+    text "a{b}b{c}c{85}d{2028}e"
+  lines: 00000000 00000000
+    are: 00000000 1 "a{b}b{c}c{85}d{2028}e"
+write: 00000000 00000000
+  after: on disk 5: e4 b8 ad 61 0a
+write as 0: 00000000 00000000
+  after: on disk 7: ef bb bf e4 b8 ad 61
+write as 1: 00000000 00000000
+  after: on disk 6: ff fe 2d 4e 61 00
+write as 2: 00000000 00000000
+  after: on disk 6: fe ff 4e 2d 00 61
+write as 3: 00000000 00000000
+  after: on disk 4: e4 b8 ad 61
+append to utf16be: 00000000 00000000
+  after: on disk 5: e4 b8 ad 61 62
+write none: 00000000 00000000
+  after: on disk 0:
+append to empty: 00000000 00000000
+  after: on disk 1: 78
+append as 1: 00000000 00000000
+  after: on disk 3: 78 79 00
+append to empty as 1: 00000000 00000000
+  after: on disk 2: 79 00
+append more: 00000000 00000000
+  after: on disk 3: 79 00 7a
+lines to write: 00000000 00000000
+  "Windows.Foundation.Collections.IVector`1<String>" iterable 1
+write lines: 00000000 00000000
+  after: on disk 6: 61 0d 0a 62 0d 0a
+append lines: 00000000 00000000
+  after: on disk 12: 61 0d 0a 62 0d 0a 61 0d 0a 62 0d 0a
+write lines as 1: 00000000 00000000
+  after: on disk 14: ff fe 61 00 0d 00 0a 00 62 00 0d 00 0a 00
+write bytes: 00000000 00000000
+  after: on disk 3: 00 01 02
+read buffer: 00000000 00000000
+  "Windows.Storage.Streams.IBuffer": 3 00 01 02
+write buffer: 00000000 00000000
+  after: on disk 2: 68 69
+read buffer of empty: 00000000 00000000
+  got: 0
+read no file: call 80004003
+path write missing: error 80070002 80070002
+path read: 00000000 00000000
+  text "path"
+path write: 00000000 00000000
+  after: on disk 3: 6e 65 77
+path read relative: error 80070057 80070057
+path read nothing: error 80070057 80070057
+write one gone: error 80070002 80070002
+  after: on disk no (2)
+read one gone: error 80070002 80070002
+write a read only one: error 80070005 80070005
+then: holds "a.txt" "p.txt"
+done

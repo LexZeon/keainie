@@ -1,0 +1,16 @@
+  ui asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+  default -1 00000000 ui 1 mta 0
+  default 0 80070057 ui 0 mta 0
+  default 1 800401f0 ui 0 mta 0
+  default 2 00000000 ui 0 mta 0
+  default 3 00000000 ui 1 mta 0
+  default 4 80070057 ui 0 mta 0
+  default 5 80070057 ui 0 mta 0
+  as mine 80004002
+  second sta: default -1 00000000 ui 0 mta 0 mine 1
+  second sta: default 0 80070057 ui 0 mta 0 mine 0
+  second sta: default 1 800401f0 ui 0 mta 0 mine 0
+  second sta: default 2 00000000 ui 0 mta 0 mine 0
+  second sta: default 3 00000000 ui 1 mta 0 mine 0
+  second sta: default 4 80070057 ui 0 mta 0 mine 0
+  second sta: default 5 80070057 ui 0 mta 0 mine 0

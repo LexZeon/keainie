@@ -1,0 +1,5 @@
+  ui asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+  bare thread is none 800401f0
+  bare token 800401f0
+  bare context 800401f0
+  bare to ui 800401f0

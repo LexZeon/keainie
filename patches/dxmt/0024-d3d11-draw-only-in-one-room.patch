@@ -1,0 +1,288 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：一张纹理只许画其中一块
+
+0023 里只答成功的那个没有公开文档的接口，第 6 格是「从现在起只有这一块能画」，第 7 格「哪里都不能画」，第 8 格「整张又能画了，以前的内容还在」。
+WinUI 3 的合成线程把所有小图形放在一张大图里，每画一个就先说一声是哪一格，接着整张清；不照办，每画一个就把别的全清掉，字和图标都没了。
+清、画、抄进去、写进去都只落在那一块；没人用时，每次画只多比一个数。规矩照 tools/nt-answers/twenty/tilekeep.cpp 的三份真答案。
+
+有意不同的两处：收住期间在外面读，真 Windows 答 0，我们照旧读得到；反着的矩形真 Windows 会崩，我们当空的。压缩格式的写入不裁。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -855,26 +855,7 @@
+         }
+         return ClearRenderTargetView(rtv, Color);
+       }
+-      InvalidateCurrentPass(true);
+-      EmitST([texture = rtv->texture(), view = rtv->viewId(), plane = rtv->description().DepthPlane](ArgumentEncodingContext &enc) {
+-        enc.clear_rt_cmd.begin(texture, view, plane);
+-      });
+-      for (unsigned i = 0; i < NumRects; i++) {
+-        auto rect = pRect[i];
+-        uint32_t rect_offset_x = std::max(rect.left, (LONG)0);
+-        uint32_t rect_offset_y = std::max(rect.top, (LONG)0);
+-        int32_t rect_width = rect.right - rect_offset_x;
+-        int32_t rect_height = rect.bottom - rect_offset_y;
+-        if (rect_height <= 0 || rect_width <= 0)
+-          continue;
+-        EmitOP([=, array_length = rtv->description().RenderTargetArrayLength](ArgumentEncodingContext &enc) {
+-          enc.clear_rt_cmd.clear(rect_offset_x, rect_offset_y, rect_width, rect_height, array_length, color);
+-        });
+-      }
+-      EmitST([](ArgumentEncodingContext &enc) { 
+-        enc.clear_rt_cmd.end();
+-      });
+-      return;
++      return ClearRenderTargetRects(rtv, color, pRect, NumRects);
+     }
+ 
+     while (auto expected = com_cast<ID3D11DepthStencilView>(pView)) {
+@@ -1080,7 +1061,7 @@
+       D3D11_TEXTURE2D_DESC1 desc;
+       ((ID3D11Texture2D1 *)pSrcResource)->GetDesc1(&desc);
+       for (auto sub : EnumerateSubresources(desc)) {
+-        CopyTexture(TextureCopyCommand(Dst, sub.SubresourceId, 0, 0, 0, Src, sub.SubresourceId, nullptr));
++        CopyTextureInRoom(Dst, sub.SubresourceId, 0, 0, 0, Src, sub.SubresourceId, nullptr);
+       }
+       break;
+     }
+@@ -1135,12 +1116,42 @@
+     default:
+       if (Src.Dimension == D3D11_RESOURCE_DIMENSION_BUFFER)
+         return;
+-      CopyTexture(TextureCopyCommand(Dst, DstSubresource, DstX, DstY, DstZ, Src, SrcSubresource, pSrcBox));
++      CopyTextureInRoom(Dst, DstSubresource, DstX, DstY, DstZ, Src, SrcSubresource, pSrcBox);
+       break;
+     }
+   }
+ 
++  // 目标说过「只画这一块」的，抄到外面的不算。
+   void
++  CopyTextureInRoom(
++      BlitObject &Dst, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ, BlitObject &Src, UINT SrcSubresource,
++      const D3D11_BOX *pSrcBox
++  ) {
++    D3D11_BOX box;
++    if (Dst.Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && Src.Dimension == Dst.Dimension &&
++        GetResourceCommon(Dst.pResource)->room_.load(std::memory_order_relaxed) != D3D11ResourceCommon::kRoomAll) {
++      UINT level = SrcSubresource % Src.Texture2DDesc.MipLevels;
++      box = pSrcBox ? *pSrcBox
++                    : D3D11_BOX{0, 0, 0, std::max(1u, Src.Texture2DDesc.Width >> level),
++                                std::max(1u, Src.Texture2DDesc.Height >> level), 1};
++      if (box.left >= box.right || box.top >= box.bottom)
++        return;
++      LONG left = DstX, top = DstY, right = DstX + (box.right - box.left), bottom = DstY + (box.bottom - box.top);
++      GetResourceCommon(Dst.pResource)->clipToRoom(left, top, right, bottom);
++      if (left >= right || top >= bottom)
++        return;
++      box.left += left - DstX;
++      box.top += top - DstY;
++      box.right = box.left + (right - left);
++      box.bottom = box.top + (bottom - top);
++      DstX = left;
++      DstY = top;
++      pSrcBox = &box;
++    }
++    CopyTexture(TextureCopyCommand(Dst, DstSubresource, DstX, DstY, DstZ, Src, SrcSubresource, pSrcBox));
++  }
++
++  void
+   STDMETHODCALLTYPE
+   CopyStructureCount(ID3D11Buffer *pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView *pSrcView)
+       override {
+@@ -1261,6 +1272,20 @@
+       return;
+     }
+ 
++    D3D11_BOX box;
++    if (Dst.Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && pSrcData &&
++        !(Dst.FormatDescription.Flag & MTL_DXGI_FORMAT_BC) &&
++        GetResourceCommon(pDstResource)->room_.load(std::memory_order_relaxed) != D3D11ResourceCommon::kRoomAll) {
++      box = pDstBox ? *pDstBox : D3D11_BOX{0, 0, 0, Dst.Texture2DDesc.Width, Dst.Texture2DDesc.Height, 1};
++      LONG left = box.left, top = box.top, right = box.right, bottom = box.bottom;
++      GetResourceCommon(pDstResource)->clipToRoom(left, top, right, bottom);
++      if (left >= right || top >= bottom)
++        return;
++      pSrcData = static_cast<const char *>(pSrcData) + (top - LONG(box.top)) * size_t(SrcRowPitch) +
++                 (left - LONG(box.left)) * size_t(Dst.FormatDescription.BytesPerTexel);
++      box = {UINT(left), UINT(top), 0, UINT(right), UINT(bottom), 1};
++      pDstBox = &box;
++    }
+     UpdateTexture(TextureUpdateCommand(Dst, DstSubresource, pDstBox), pSrcData, SrcRowPitch, SrcDepthPitch, CopyFlags);
+   }
+ 
+@@ -4389,7 +4414,39 @@
+   }
+ 
+   void
++  ClearRenderTargetRects(
++      D3D11RenderTargetView *rtv, const std::array<float, 4> &color, const D3D11_RECT *pRect, UINT NumRects
++  ) {
++    InvalidateCurrentPass(true);
++    EmitST([texture = rtv->texture(), view = rtv->viewId(), plane = rtv->description().DepthPlane](ArgumentEncodingContext &enc) {
++      enc.clear_rt_cmd.begin(texture, view, plane);
++    });
++    for (unsigned i = 0; i < NumRects; i++) {
++      auto rect = pRect[i];
++      rtv->resource_->clipToRoom(rect.left, rect.top, rect.right, rect.bottom);
++      uint32_t rect_offset_x = std::max(rect.left, (LONG)0);
++      uint32_t rect_offset_y = std::max(rect.top, (LONG)0);
++      int32_t rect_width = rect.right - rect_offset_x;
++      int32_t rect_height = rect.bottom - rect_offset_y;
++      if (rect_height <= 0 || rect_width <= 0)
++        continue;
++      EmitOP([=, array_length = rtv->description().RenderTargetArrayLength](ArgumentEncodingContext &enc) {
++        enc.clear_rt_cmd.clear(rect_offset_x, rect_offset_y, rect_width, rect_height, array_length, color);
++      });
++    }
++    EmitST([](ArgumentEncodingContext &enc) { 
++      enc.clear_rt_cmd.end();
++    });
++  }
++
++  void
+   ClearRenderTargetView(D3D11RenderTargetView *pRenderTargetView, const FLOAT ColorRGBA[4]) {
++    if (pRenderTargetView->resource_->room_.load(std::memory_order_relaxed) != D3D11ResourceCommon::kRoomAll) {
++      D3D11_RECT all = {0, 0, LONG(pRenderTargetView->description().Width), LONG(pRenderTargetView->description().Height)};
++      return ClearRenderTargetRects(
++          pRenderTargetView, {ColorRGBA[0], ColorRGBA[1], ColorRGBA[2], ColorRGBA[3]}, &all, 1
++      );
++    }
+     InvalidateCurrentPass();
+     auto clear_color = WMTClearColor{ColorRGBA[0], ColorRGBA[1], ColorRGBA[2], ColorRGBA[3]};
+     auto &props = pRenderTargetView->description();
+@@ -4936,6 +4993,12 @@
+         cmd.viewport_count = viewports.size();
+       });
+     }
++    // 没人说过「只画这一块」时，这里只是比一个数。
++    if (auto changes = D3D11ResourceCommon::room_changes_.load(std::memory_order_relaxed);
++        unlikely(changes != room_changes_seen_)) {
++      room_changes_seen_ = changes;
++      dirty_state.set(DirtyState::Scissors);
++    }
+     if (dirty_state.any(DirtyState::Scissors) && (state_.Rasterizer.NumViewports || !(so_capture || so_direct))) {
+       auto render_target_width = state_.OutputMerger.RenderTargetWidth == 0
+                                      ? (UINT)state_.Rasterizer.viewports[0].Width
+@@ -4959,6 +5022,15 @@
+         } else {
+           scissors[i] = {0, 0, render_target_width, render_target_height};
+         }
++        for (unsigned n = 0; n < state_.OutputMerger.NumRTVs; n++) {
++          auto &rtv = state_.OutputMerger.RTVs[n];
++          if (!rtv || rtv->resource_->room_.load(std::memory_order_relaxed) == D3D11ResourceCommon::kRoomAll)
++            continue;
++          LONG left = scissors[i].x, top = scissors[i].y, right = left + scissors[i].width,
++               bottom = top + scissors[i].height;
++          rtv->resource_->clipToRoom(left, top, right, bottom);
++          scissors[i] = {uint32_t(left), uint32_t(top), uint32_t(right - left), uint32_t(bottom - top)};
++        }
+       }
+       EmitST([scissors = std::move(scissors)](ArgumentEncodingContext& enc) {
+         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setscissorrects>();
+@@ -5323,6 +5395,7 @@
+   };
+ 
+   Flags<DirtyState> dirty_state = 0;
++  uint32_t room_changes_seen_ = 0;
+ 
+ #pragma endregion
+ 
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -130,6 +130,28 @@
+   // 交出去以后、收回来以前。真 Windows：再交答参数错，取不了 DC（dxgidc.c）。
+   std::atomic<bool> offered_{false};
+ 
++  // 设备背后没有公开文档的那一面说的「只有这一块能画」（d3d11_tiling.hpp、tilekeep.cpp）：左上右下各 16 位。
++  // 画到外面的不算，外面旧的还在。缺省整张都能画。
++  static constexpr uint64_t kRoomAll = 0xffffffff00000000ull;
++  std::atomic<uint64_t> room_{kRoomAll};
++  static inline std::atomic<uint32_t> room_changes_{0};
++
++  void setRoom(uint64_t room) {
++    if (room_.exchange(room, std::memory_order_relaxed) != room)
++      room_changes_.fetch_add(1, std::memory_order_relaxed);
++  }
++
++  // 把一块裁到能画的那一块里；没限制的一个字不动。
++  void clipToRoom(LONG &left, LONG &top, LONG &right, LONG &bottom) const {
++    auto room = room_.load(std::memory_order_relaxed);
++    if (room == kRoomAll)
++      return;
++    left = std::max(left, LONG(room & 0xffff));
++    top = std::max(top, LONG(room >> 16 & 0xffff));
++    right = std::max(left, std::min(right, LONG(room >> 32 & 0xffff)));
++    bottom = std::max(top, std::min(bottom, LONG(room >> 48)));
++  }
++
+   virtual bool canOffer() const = 0;
+   virtual void AddRefPrivate() = 0;
+   virtual void ReleasePrivate() = 0;
+--- a/src/d3d11/d3d11_tiling.hpp
++++ b/src/d3d11/d3d11_tiling.hpp
+@@ -8,14 +8,17 @@
+  */
+ #pragma once
+ #include "com/com_guid.hpp"
++#include "d3d11_resource.hpp"
+ #include "log/log.hpp"
+ #include "util_string.hpp"
++#include <algorithm>
+ #include <d3d11.h>
+ 
+-// 设备上两个没有公开文档的接口，WinUI 3 的合成线程每画一帧都用（考题 tools/nt-answers/twenty/tiling.cpp）。
+-// 指针挨着，和设备是同一个 COM 对象。看得出来的意思：一张贴图的旧内容不要了、接下来只画哪一块。
++// 设备上两个没有公开文档的接口，WinUI 3 画每一帧都用（考题 tools/nt-answers/twenty/tiling.cpp、tilekeep.cpp）。
++// 指针挨着，和设备是同一个 COM 对象。第 6 格：这张贴图只有这一块能画；第 7 格：都不能画；第 8 格：整张能画。
++// 画到外面的不算，不管是清、画、抄还是写，外面旧的还在，放开又看得见：WinUI 3 把许多小图形放在一张大图里，
++// 每画一个都把整张清一遍，靠它不互相抹掉。真 Windows 上收住以后外面读出来是 0，我们照旧读得到，没见过谁靠这个。
+ // 每一格几个参数是在 32 位的真 Windows 上看叫完以后栈退了多少定的：矩形是按值传的，64 位上看不出来。
+-// 这是给显卡省事的提醒，说过以后别处是什么没有准数，所以我们只答成功，内容不动。
+ 
+ DEFINE_COM_INTERFACE("f13ebcd1-672c-4f8b-a631-9539ca748d71", IDeviceCommands) : public IUnknown {
+   virtual HRESULT STDMETHODCALLTYPE Command(UINT32 * pCommand) = 0;
+@@ -54,9 +57,16 @@
+     return S_OK;
+   }
+   HRESULT STDMETHODCALLTYPE Unknown3() override { return S_OK; }
+-  HRESULT STDMETHODCALLTYPE DrawOnlyIn(ID3D11Resource *, RECT) override { return S_OK; }
+-  HRESULT STDMETHODCALLTYPE Drop(ID3D11Resource *) override { return S_OK; }
+-  HRESULT STDMETHODCALLTYPE DrawAnywhere(ID3D11Resource *) override { return S_OK; }
++  HRESULT STDMETHODCALLTYPE DrawOnlyIn(ID3D11Resource *pTexture, RECT Rect) override {
++    auto edge = [](LONG v) { return uint64_t(std::clamp(v, LONG(0), LONG(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION))); };
++    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
++      Rect = {};
++    return setRoom(pTexture, edge(Rect.left) | edge(Rect.top) << 16 | edge(Rect.right) << 32 | edge(Rect.bottom) << 48);
++  }
++  HRESULT STDMETHODCALLTYPE Drop(ID3D11Resource *pTexture) override { return setRoom(pTexture, 0); }
++  HRESULT STDMETHODCALLTYPE DrawAnywhere(ID3D11Resource *pTexture) override {
++    return setRoom(pTexture, D3D11ResourceCommon::kRoomAll);
++  }
+ 
+   HRESULT STDMETHODCALLTYPE Unseen4() override { return unseen(4); }
+   HRESULT STDMETHODCALLTYPE Unseen5() override { return unseen(5); }
+@@ -67,6 +77,21 @@
+ 
+ private:
+   IUnknown *device_;
++
++  // 只管一层的二维贴图，合成器拿来放许多小图的都是这种。
++  static HRESULT setRoom(ID3D11Resource *pTexture, uint64_t Room) {
++    D3D11_RESOURCE_DIMENSION dimension;
++    D3D11_TEXTURE2D_DESC desc;
++    if (!pTexture)
++      return E_INVALIDARG;
++    pTexture->GetType(&dimension);
++    if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
++      return S_OK;
++    static_cast<ID3D11Texture2D *>(pTexture)->GetDesc(&desc);
++    if (desc.MipLevels == 1)
++      GetResourceCommon(pTexture)->setRoom(Room);
++    return S_OK;
++  }
+ 
+   static HRESULT unseen(int slot) {
+     WARN("D3D11Device: place ", slot, " of an undocumented interface, nobody has explained it yet");
