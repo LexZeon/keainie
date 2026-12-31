@@ -119,6 +119,8 @@ impl Class {
             }
             // twenty/waitpacket2.c 的 `access …`、`type`
             Object::WaitPacket(_) => class("WaitCompletionPacket", [0x2_0001, 0x2_0001, 0x2_0001, 0xF_0001]),
+            // twenty/alpc.c 的 `object`；通用权限那几格照 Wine 的 server/alpc.c（LGPL），没问过
+            Object::Port(_) => class("ALPC Port", [0x2_0001, 0x1_0001, 0, crate::alpc::ALPC_PORT_ALL_ACCESS]),
             // twenty/dbg2.c 的 `type`
             Object::Debug(_) => class("DebugObject", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_000F]),
             Object::Keyed(_) => class("KeyedEvent", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
@@ -778,6 +780,7 @@ impl<H: Host> Object<H> {
             Object::Process(process) => crate::process::Process::security(&**process),
             Object::Key(open) => Some(&open.key().security),
             Object::WaitPacket(port) => Some(&port.security),
+            Object::Port(port) => Some(&port.security),
             Object::Debug(port) => Some(&port.security),
             Object::Completion(port) => Some(&port.security),
             Object::Keyed(keyed) => Some(&keyed.security),

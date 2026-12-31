@@ -15,6 +15,13 @@ NtAllocateReserveObject	884
 NtAllocateUuids	8888
 NtAllocateVirtualMemory	888844
 NtAllocateVirtualMemoryEx	8884484
+NtAlpcAcceptConnectPort	884888881
+NtAlpcConnectPort	88884888888
+NtAlpcCreatePort	888
+NtAlpcDisconnectPort	84
+NtAlpcImpersonateClientOfPort	888
+NtAlpcQueryInformation	84848
+NtAlpcSendWaitReceivePort	84888888
 NtAreMappedFilesTheSame	88
 NtAssignProcessToJobObject	88
 NtAssociateWaitCompletionPacket	88888488

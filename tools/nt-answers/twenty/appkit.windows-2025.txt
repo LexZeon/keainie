@@ -1,0 +1,87 @@
+"Contoso.App_1.2.3.4_x64__8wekyb3d8bbwe" family 87 full 0 family of it 0 26 "Contoso.App_8wekyb3d8bbwe" open 1168 untouched find 0 0 0
+"Contoso.App_1.2.3.4_neutral_split.scale-100_8wekyb3d8bbwe" family 87 full 0 family of it 0 26 "Contoso.App_8wekyb3d8bbwe" open 1168 untouched find 0 0 0
+"Contoso.App_1.2.3.4_neutral_~_8wekyb3d8bbwe" family 87 full 0 family of it 0 26 "Contoso.App_8wekyb3d8bbwe" open 1168 untouched find 0 0 0
+"Contoso.App_8wekyb3d8bbwe" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"contoso.app_8WEKYB3D8BBWE" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Co_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"Con_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"Contoso App_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"Contoso.App_8wekyb3d8bbw" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_8wekyb3d8bbwel" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_8wekyb3d8bbwu" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"" family 87 full 87 family of it 87 300 "" open 234 untouched find 234 0 0
+"_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"Contoso.App_1.2.3_x64__8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_1.2.3.65536_x64__8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_01.2.3.4_x64__8wekyb3d8bbwe" family 87 full 0 family of it 0 26 "Contoso.App_8wekyb3d8bbwe" open 1168 untouched find 0 0 0
+"Contoso.App_1.2.3.4_mips__8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_1.2.3.4_ARM64__8wekyb3d8bbwe" family 87 full 0 family of it 0 26 "Contoso.App_8wekyb3d8bbwe" open 1168 untouched find 0 0 0
+"Contoso.App_1.2.3.4_x64_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App_1.2.3.4_x64__8wekyb3d8bbwe_" family 87 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Con-toso.9_8wekyb3d8bbwe" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso..App_8wekyb3d8bbwe" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"Contoso.App._8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+".Contoso_8wekyb3d8bbwe" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+"con.app_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"A12345678901234567890123456789012345678901234567890_8wekyb3d8bbwe" family 87 full 87 family of it 87 300 "" open 87 untouched find 87 0 0
+"A1234567890123456789012345678901234567890123456789_8wekyb3d8bbwe" family 0 full 87 family of it 87 300 "" open 87 untouched find 0 0 0
+nothing: 87 87
+no room: 122 26
+little room: 122 26 122
+no name: 87 0
+no length: 87
+no buffer: 87 300
+from the publisher: 0 26 "Contoso.App_8wekyb3d8bbwe"
+  full: 0 39 "Contoso.App_1.2.3.4_x64__8wekyb3d8bbwe"
+another: 0 26 "Contoso.App_h91ms92gdsmmt"
+small letters: 0 26 "Contoso.App_kp4gkvkg8tc0m"
+nobody: 87 300 ""
+by its id: 0 26 "Contoso.App_8wekyb3d8bbwe"
+  full: 0 44 "Contoso.App_1.2.3.4_x64_split_8wekyb3d8bbwe"
+no name: 87 300
+app "App": 0 30 "Contoso.App_8wekyb3d8bbwe!App"
+app "": 87 300 ""
+app "A.B": 0 30 "Contoso.App_8wekyb3d8bbwe!A.B"
+app "a b": 87 300 ""
+app "1App": 0 31 "Contoso.App_8wekyb3d8bbwe!1App"
+app "App!x": 87 300 ""
+app "A.1b": 0 31 "Contoso.App_8wekyb3d8bbwe!A.1b"
+no room: 122 30
+bad family: 87 300
+my token: 15700 300
+my token, no room: 15700 0
+no token: 87 300
+offer 0: 87
+offer 1: 0, state 1000 protect 1 size 4000, back 0, state 1000 protect 4, still there 1
+offer 2: 0, state 1000 protect 1 size 4000, back 0, state 1000 protect 4, still there 1
+offer 3: 0, state 1000 protect 1 size 4000, back 0, state 1000 protect 4, still there 1
+offer 4: 0, state 1000 protect 1 size 4000, back 0, state 1000 protect 4, still there 1
+offer 5: 87
+half a page 87, not aligned 87, nothing 87, zero 87, not mine 87
+back without offering 87
+offer a read only page 87
+offer a page that is not there 87
+first wait 0, again 1, hits 1, off when done 0, off when waiting 1, off when off 0
+first timer 0, again 1, off 1, off when off 0, hits 1, off when done 0, off when it repeats 1
+in message 1: in destroy 0
+band 1 1 0
+band of nothing 0 77 1400
+band of the desktop 1 1
+band to nowhere 0 87
+in destroy 0
+in message 10: in destroy 0
+in message 2: in destroy 128
+in message 82: in destroy 128
+after 0 1400, nothing 0
+api-ms-win-appmodel-unlock-l1-1-0.dll is kernel.appcore.dll, has it 1, answers 00000000, wrote 00000001 cccccccc
+kernel.appcore.dll is kernel.appcore.dll, has it 1, answers 00000000, wrote 00000001 cccccccc
+kernelbase.dll is KERNELBASE.dll, has it 1, answers 00000000, wrote 00000001 cccccccc
+RecordFeatureUsage 1
+RecordFeatureError 1
+UnsubscribeFeatureStateChangeNotification 1
+SubscribeFeatureStateChangeNotification 1
+GetFeatureEnabledState 1
+GetFeatureVariant 1
+a feature nobody knows 0
+subscribed: some

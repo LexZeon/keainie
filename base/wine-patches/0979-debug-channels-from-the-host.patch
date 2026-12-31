@@ -1,0 +1,46 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll：Windows 这一侧的 dll 打不打日志，问底座
+
+以前这一半在底座里一直是关着的：WINEDEBUG 只管 Mac 那一侧。头一回要打的时候问底座要一张表（base/crates/host/src/unix.rs 的
+keainie_dbg_options），两边认同一种写法。默认还是全关。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/thread.c
++++ b/dlls/ntdll/thread.c
+@@ -62,10 +62,15 @@
+ 
+ static void init_options(void)
+ {
+-    unsigned int offset = page_size * (sizeof(void *) / 4);
++    /* 底座的进程块后面没有 Wine 摆的那张表，开关当场问底座要（WINEDEBUG 照 Wine 的写法） */
++    static struct __wine_debug_channel options[65];
++    struct keainie_dbg_options_params params = { options, ARRAY_SIZE(options) };
++    int count = 0;
+ 
+-    debug_options = (struct __wine_debug_channel *)((char *)NtCurrentTeb()->Peb + offset);
+-    while (debug_options[nb_debug_options].name[0]) nb_debug_options++;
++    if (WINE_UNIX_CALL( unix_keainie_dbg_options, &params )) memset( options, 0, sizeof(options) );
++    while (count < ARRAY_SIZE(options) - 1 && options[count].name[0]) count++;
++    nb_debug_options = count;
++    debug_options = options;
+ }
+ 
+ /* add a string to the output buffer */
+--- a/dlls/ntdll/unixlib.h
++++ b/dlls/ntdll/unixlib.h
+@@ -85,8 +85,15 @@
+ #if defined(__x86_64__)
+     unix_pe_module_loaded,
+ #endif
++    unix_keainie_dbg_options = 9, /* 底座自己加的，两种位数一个号 */
+ };
+ 
++struct keainie_dbg_options_params
++{
++    struct __wine_debug_channel *options;
++    unsigned int                 count;
++};
++
+ extern unixlib_handle_t __wine_unixlib_handle;
+ 
+ #endif /* __NTDLL_UNIXLIB_H */

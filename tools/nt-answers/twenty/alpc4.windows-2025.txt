@@ -1,0 +1,148 @@
+two letters: 0 0 102 102
+still there: 0003=a 0003=b c0000001
+read: 102 102
+unwaited: 0003=a 0003=b c0000001
+after reading: 0 0 102 102
+one of two read: 0 0 102
+left: 0003=b c0000001
+any: 1 102
+left: 0003=a c0000001
+-- 40000
+connecting: 102
+accepted: 0 102
+told: 000b=in c0000001
+told: 102
+server side: 0
+server side has none: 0
+part: 0 102
+part 2001
+end: 0002=end c0000001
+quiet: 0
+server gone: 102 102 102
+says: c0000001
+then: 102 102 102
+refused: 0 102 102
+server hangs up: 00000000
+client: 102 102
+server: 0 0
+client: c0000001
+server: 00000102
+listener: c0000001
+client hangs up: 00000000
+listener: c0000001
+client hangs up: 00000000
+client: 102 102
+server: 0 0
+listener: 0
+client: c0000001
+listener: c0000001
+rest: 0 0 0
+-- 60000
+connecting: 102
+accepted: 0 102
+told: 000b=in c0000001
+told: 102
+server side: 0
+server side has none: 0
+part: 0 102
+part 2001
+end: 0002=end c0000001
+quiet: 0
+server gone: 0 102 102
+says: 0005 c0000001
+then: 102 102 102
+refused: 0 102 102
+server hangs up: 00000000
+client: 102 102
+server: 0 0
+client: c0000001
+server: 00000102
+listener: c0000001
+client hangs up: 00000000
+listener: c0000001
+client hangs up: 00000000
+client: 102 102
+server: 0 0
+listener: 0
+client: c0000001
+listener: c0000001
+rest: 0 0 0
+-- 20000
+connecting: 0
+accepted: 0 0
+told: 000b=in 00000102
+told: 0
+server side: 0
+server side has none: 0
+part: 0 0
+part 2001
+end: 0002=end 00000102
+quiet: 0
+server gone: 0 0 0
+says: 0005 00000102
+then: 0 0 0
+refused: 0 0 0
+server hangs up: 00000000
+client: 0 0
+server: 0 0
+client: 00000102
+server: 00000102
+listener: c0000001
+client hangs up: 00000000
+listener: c0000001
+client hangs up: 00000000
+client: 0 0
+server: 0 0
+listener: 0
+client: 00000102
+listener: c0000001
+rest: 0 0 0
+-- 0
+connecting: 0
+accepted: 0 0
+told: 000b=in 00000102
+told: 0
+server side: 0
+server side has none: 0
+part: 0 0
+part 2001
+end: 0002=end 00000102
+quiet: 0
+server gone: 0 0 0
+says: 00000102
+then: 0 0 0
+refused: 0 0 0
+server hangs up: 00000000
+client: 0 0
+server: 0 0
+client: 00000102
+server: 00000102
+listener: c0000001
+client hangs up: 00000000
+listener: c0000001
+client hangs up: 00000000
+client: 0 0
+server: 0 0
+listener: 0
+client: 00000102
+listener: c0000001
+rest: 0 0 0
+asked: 00000000 2001 call 1, reply 00000000
+on server port: 00000102
+on listener: 0002=me c0000001
+on client: 00000102
+asked by a waiting server: 2001 wait for you, reply 00000000, server has 00000000 0002 here
+down 0: 00000000, got 00000000 valid 00000000 type 0 access 0
+down 1: 00000000, got 00000000 valid 10000000 type 10 access 1f0003
+less: 00000000 access 100000
+token async alone: 00000000 2001 valid 08000000
+token sync alone: 00000000 2001 valid 08000000
+token async with all: 00000000 2001 valid 28000000
+token sync with all: 00000000 2001 valid 28000000
+token own thread alone: 00000000 2001 valid 08000000
+token own thread with all: 00000000 2001 valid 28000000
+connect carries: valid 08000000, port 0
+accept carries: valid 20000000, port 1, seq 1
+goodbye carries: 0005 valid 28000000, port 1234, seq 1, id 1
+answer it: c0000702
+done

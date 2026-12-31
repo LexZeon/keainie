@@ -55,6 +55,7 @@ macro_rules! ntdll_calls {
 }
 
 include!("ntdll_calls.rs");
+include!("debug_settings.rs");
 
 /// Wine 的 `struct __wine_debug_channel`：开关、名字
 #[repr(C)]
@@ -63,41 +64,8 @@ pub struct Channel {
     name: [u8; 15],
 }
 
-/// `enum __wine_debug_class` 的次序
-const CLASSES: [&str; 4] = ["fixme", "err", "warn", "trace"];
 /// 频道的开关还没算过（`__WINE_DBCL_INIT`）
 const NOT_YET: u8 = 1 << 7;
-
-/// 没点名的频道开哪几类，点了名的频道各自开、关哪几类
-struct Settings {
-    all: u8,
-    named: Vec<(String, bool, u8)>,
-}
-
-fn settings() -> &'static Settings {
-    static SETTINGS: OnceLock<Settings> = OnceLock::new();
-    SETTINGS.get_or_init(|| {
-        let mut all = if std::env::var_os("KEAINIE_BASE_VERBOSE").is_some() { 0b11 } else { 0 };
-        let mut named = Vec::new();
-        let text = std::env::var("WINEDEBUG").unwrap_or_default();
-        for item in text.split(',') {
-            let Some(at) = item.find(['+', '-']) else { continue };
-            let (class, rest) = item.split_at(at);
-            let bits = match CLASSES.iter().position(|c| *c == class) {
-                Some(which) => 1 << which,
-                None if class.is_empty() => 0b1111,
-                None => continue,
-            };
-            let (on, name) = (rest.starts_with('+'), &rest[1..]);
-            match name {
-                "all" if on => all |= bits,
-                "all" => all &= !bits,
-                _ => named.push((name.to_owned(), on, bits)),
-            }
-        }
-        Settings { all, named }
-    })
-}
 
 /// 文档里没有，Wine 的接口：频道开了哪几类。第一次问时照设置算好记进频道（之后宏直接看频道，不再问）
 ///
@@ -110,12 +78,7 @@ pub unsafe extern "C" fn __wine_dbg_get_channel_flags(channel: *mut Channel) -> 
     if channel.flags & NOT_YET != 0 {
         let end = channel.name.iter().position(|&b| b == 0).unwrap_or(channel.name.len());
         let name = std::str::from_utf8(&channel.name[..end]).unwrap_or("");
-        let settings = settings();
-        let mut flags = settings.all;
-        for (_, on, bits) in settings.named.iter().filter(|(n, _, _)| n == name) {
-            flags = if *on { flags | bits } else { flags & !bits };
-        }
-        channel.flags = flags;
+        channel.flags = settings().flags(name);
     }
     channel.flags
 }

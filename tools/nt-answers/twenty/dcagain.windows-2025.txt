@@ -1,0 +1,4 @@
+gpu 00000000
+device 00000000
+surface 00000000
+busy 0, failed another way 0, two at once 0, left 0

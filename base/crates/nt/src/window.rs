@@ -499,6 +499,8 @@ pub struct Window {
     pub scroll_ansi: bool,
     /// 用 A 版的 CreateWindowEx 建的，或者是 A 版的多文档客户窗口里的子窗口
     pub made_ansi: bool,
+    /// 已经发过 WM_DESTROY，还没拿掉（IsWindowInDestroy）
+    pub in_destroy: bool,
     pub style: u32,
     pub ex_style: u32,
     pub window: Rect,
@@ -3758,6 +3760,7 @@ mod tests {
             both_versions: false,
             scroll_ansi: false,
             made_ansi: false,
+            in_destroy: false,
             style: 0,
             ex_style: 0,
             window: Rect { left: 0, top: 0, right: 10, bottom: 10 },

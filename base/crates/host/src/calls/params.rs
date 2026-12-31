@@ -43,6 +43,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.input.desk().set_lock_timeout(at as u32);
             return Status(1);
         }
+        // 别的一个整数的设置：只记在进程内，不动 Mac 的设置，以后问到就答新的
+        if let Some((question, value)) = params::set(action, a.get(1) as u32, at as u32) {
+            self.changed_parameters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(question, value);
+            return Status(1);
+        }
+        let changed =
+            self.changed_parameters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&action).copied();
+        if let Some(value) = changed {
+            return self.give_parameter(Answer::Write(value.to_le_bytes().to_vec()), at);
+        }
         let size = self.parameter_size(action, at);
         let scale = self.caller_scale();
         let screen = self.screen_at(scale);

@@ -1,0 +1,105 @@
+format 00000000 1
+eleventh ja-JP: 00000000, locale now en-us
+eleventh en-US;ja-JP: 00000000, locale now en-us
+eleventh zh-Hans: 00000000, locale now en-us
+eleventh : 00000000, locale now en-us
+eleventh not a locale at all: 00000000, locale now en-us
+eleventh (none): 80070057, locale now en-us
+layout 80004002 0
+odd one 00000000 1
+next one 80004002 0
+same pointer 0
+same object 1
+A from 0: way = 00000000 0 0 77777777
+A, ja-JP, right to left: way = 00000000 0 0
+abc from 0: way = 00000000 0 0 77777777
+abc from 1: way = 00000000 0 0 77777777
+abc from 2: way = 00000000 0 0 77777777
+abc, ja-JP, right to left: way = 00000000 0 0
+space from 0: way = 00000000 0 1 77777777
+space, ja-JP, right to left: way = 00000000 1 1
+digits from 0: way = 00000000 0 1 77777777
+digits from 1: way = 00000000 0 1 77777777
+digits from 2: way = 00000000 0 1 77777777
+digits, ja-JP, right to left: way = 00000000 1 1
+mixed from 0: way = 00000000 0 0 77777777
+mixed from 1: way = 00000000 0 0 77777777
+mixed from 2: way = 00000000 0 0 77777777
+mixed from 3: way = 00000000 0 0 77777777
+mixed from 4: way = 00000000 0 0 77777777
+mixed from 5: way = 00000000 0 0 77777777
+mixed from 6: way = 00000000 0 0 77777777
+mixed from 7: way = 00000000 0 0 77777777
+mixed from 8: way = 00000000 0 0 77777777
+mixed from 9: way = 00000000 0 1 77777777
+mixed, ja-JP, right to left: way = 00000000 0 0
+zhong from 0: way = 00000000 0 0 77777777
+zhong, ja-JP, right to left: way = 00000000 0 0
+zhongwen from 0: way = 00000000 0 0 77777777
+zhongwen from 1: way = 00000000 0 0 77777777
+zhongwen from 2: way = 00000000 0 0 77777777
+zhongwen, ja-JP, right to left: way = 00000000 0 0
+a zhong from 0: way = 00000000 0 0 77777777
+a zhong from 1: way = 00000000 0 0 77777777
+a zhong, ja-JP, right to left: way = 00000000 0 0
+zhong a from 0: way = 00000000 0 0 77777777
+zhong a from 1: way = 00000000 0 0 77777777
+zhong a, ja-JP, right to left: way = 00000000 0 0
+kana from 0: way = 00000000 0 0 77777777
+kana from 1: way = 00000000 0 0 77777777
+kana, ja-JP, right to left: way = 00000000 0 0
+hangul from 0: way = 00000000 0 0 77777777
+hangul from 1: way = 00000000 0 0 77777777
+hangul, ja-JP, right to left: way = 00000000 0 0
+arabic from 0: way = 00000000 1 0 77777777
+arabic from 1: way = 00000000 1 0 77777777
+arabic, ja-JP, right to left: way = 00000000 1 0
+hebrew from 0: way = 00000000 1 0 77777777
+hebrew from 1: way = 00000000 1 0 77777777
+hebrew, ja-JP, right to left: way = 00000000 1 0
+thai from 0: way = 00000000 0 0 77777777
+thai from 1: way = 00000000 0 1 77777777
+thai, ja-JP, right to left: way = 00000000 0 0
+devanagari from 0: way = 00000000 0 0 77777777
+devanagari from 1: way = 00000000 0 0 77777777
+devanagari, ja-JP, right to left: way = 00000000 0 0
+face from 0: way = 00000000 0 1 77777777
+face from 1: way = 00000000 0 0 77777777
+face, ja-JP, right to left: way = 00000000 1 1
+icon from 0: way = 00000000 0 0 77777777
+icon, ja-JP, right to left: way = 00000000 0 0
+icon a from 0: way = 00000000 0 0 77777777
+icon a from 1: way = 00000000 0 0 77777777
+icon a, ja-JP, right to left: way = 00000000 0 0
+accent from 0: way = 00000000 0 0 77777777
+accent from 1: way = 00000000 0 1 77777777
+accent, ja-JP, right to left: way = 00000000 0 0
+newline from 0: way = 00000000 0 0 77777777
+newline from 1: way = 00000000 0 1 77777777
+newline from 2: way = 00000000 0 0 77777777
+newline, ja-JP, right to left: way = 00000000 0 0
+tab from 0: way = 00000000 0 1 77777777
+tab, ja-JP, right to left: way = 00000000 1 1
+soft hyphen from 0: way = 00000000 0 1 77777777
+soft hyphen, ja-JP, right to left: way = 00000000 1 1
+cyrillic from 0: way = 00000000 0 0 77777777
+cyrillic from 1: way = 00000000 0 0 77777777
+cyrillic, ja-JP, right to left: way = 00000000 0 0
+greek from 0: way = 00000000 0 0 77777777
+greek, ja-JP, right to left: way = 00000000 0 0
+lone half from 0: way = 00000000 0 0 77777777
+lone half, ja-JP, right to left: way = 00000000 0 0
+two spaces a from 0: way = 00000000 0 0 77777777
+two spaces a from 1: way = 00000000 0 0 77777777
+two spaces a from 2: way = 00000000 0 0 77777777
+two spaces a, ja-JP, right to left: way = 00000000 0 0
+a space zhong from 0: way = 00000000 0 0 77777777
+a space zhong from 1: way = 00000000 0 0 77777777
+a space zhong from 2: way = 00000000 0 0 77777777
+a space zhong, ja-JP, right to left: way = 00000000 0 0
+dot zhong from 0: way = 00000000 0 0 77777777
+dot zhong from 1: way = 00000000 0 0 77777777
+dot zhong, ja-JP, right to left: way = 00000000 0 0
+joiner from 0: way = 00000000 0 1 77777777
+joiner, ja-JP, right to left: way = 00000000 1 1
+done

@@ -49,6 +49,8 @@ pub const QS_PAINT: u32 = 0x0020;
 pub const QS_SENDMESSAGE: u32 = 0x0040;
 /// 快捷键：WM_HOTKEY 也算投递的（真 Windows 2025 的 `Window/hk_match`：问到 0x88）
 pub const QS_HOTKEY: u32 = 0x0080;
+/// 投递的消息，和 QS_POSTMESSAGE 一起有（文档「GetQueueStatus」）
+pub const QS_ALLPOSTMESSAGE: u32 = 0x0100;
 
 /// 文档「WM_PAINT」
 pub const WM_PAINT: u32 = 0x000F;
@@ -755,6 +757,8 @@ pub struct Queue {
     now: Now,
     /// 系统给的事，先来先做（[`Event`]）
     events: VecDeque<Event>,
+    /// 等排着的都取完了要告诉的窗口（[`Queue::ask_notice`]）
+    notices: VecDeque<u32>,
     /// Events/when：窗口事件能唤醒 QS_SENDMESSAGE，却不算优先处理的来信。
     /// 确认没有来信后，下一件不用再扫整队。撤销或删窗口可以多留一次检查。
     may_have_sent: bool,
@@ -1536,6 +1540,18 @@ impl Queue {
         self.caret.due().into_iter().chain(self.hover.due()).min()
     }
 
+    /// 按编号要的 user32 2582 号（ScheduleDispatchNotification，twenty/dispatch.c）：窗口在投递的、输入的都取完以后，
+    /// 抢在重画、计时器前面收一条 0x60。叫几回收几条；这时 GetQueueStatus 有 QS_SENDMESSAGE
+    pub fn ask_notice(&mut self, hwnd: u32) {
+        self.notices.push_back(hwnd);
+        self.changed |= QS_SENDMESSAGE;
+    }
+
+    /// 轮到告诉的窗口。先问 [`Queue::take_queued`]，那边没有了才轮到它
+    pub fn pop_notice(&mut self) -> Option<u32> {
+        self.notices.pop_front()
+    }
+
     /// 什么都没有、也没有事要做（消息循环空转的那一圈）：答 true，留下的痕迹和取空了一回一样——「新来的」清零，记下取过。
     /// 有任何一样都答 false、什么也不动，照平常的走
     pub fn idle(&mut self, at: u64, look: Look) -> bool {
@@ -1545,6 +1561,7 @@ impl Queue {
             && self.paint.is_empty()
             && self.timers.is_empty()
             && self.events.is_empty()
+            && self.notices.is_empty()
             && self.chores_due().is_none();
         if nothing {
             self.changed &= QS_SENDMESSAGE;
@@ -1673,6 +1690,11 @@ impl Queue {
     /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）。
     /// 几个窗口都要画的，先画哪个问 `order`
     pub fn take_marked(&mut self, filter: Filter, remove: bool, order: &impl PaintOrder) -> Option<(Message, bool)> {
+        self.take_queued(filter, remove, order).or_else(|| self.take_made(filter, remove, order))
+    }
+
+    /// [`Queue::take_marked`] 的前一半：真排着的，投递的、WM_QUIT、输入的
+    pub fn take_queued(&mut self, filter: Filter, remove: bool, order: &impl PaintOrder) -> Option<(Message, bool)> {
         self.peeked_key = None;
         // 别的线程发来的还没做的，记号留着：取消息的人看过没有、放了锁再来取，中间刚到的这一封要是抹掉了，接着的
         // MsgWaitForMultipleObjects 不会醒，发的人一直等
@@ -1716,6 +1738,12 @@ impl Queue {
                 return self.read_input(at, remove).map(|m| (m, true));
             }
         }
+        None
+    }
+
+    /// [`Queue::take_marked`] 的后一半：取的时候才现做的，重画、计时器
+    pub fn take_made(&mut self, filter: Filter, remove: bool, order: &impl PaintOrder) -> Option<(Message, bool)> {
+        let looked = filter.looks_at();
         // Window/seam_peek_*：没有看重画的就不用锁窗口表排先后。WM_TIMER 的新来标记
         // 仍照原来的种类清，消息号只决定要不要查计时器。
         if looked & QS_PAINT != 0 {
@@ -1772,19 +1800,22 @@ impl Queue {
         let paint = if self.paint.is_empty() { 0 } else { QS_PAINT };
         let known = posted | hotkey | paint;
         // 空队列和只有投递的不用查输入计数。
-        if self.timers.is_empty() && self.events.is_empty() && self.input.is_empty() {
+        if self.timers.is_empty() && self.events.is_empty() && self.input.is_empty() && self.notices.is_empty() {
             return known;
         }
         let timer = if self.timer_due() { QS_TIMER } else { 0 };
-        let sent = if self.has_sent() { QS_SENDMESSAGE } else { 0 };
+        let sent = if self.has_sent() || !self.notices.is_empty() { QS_SENDMESSAGE } else { 0 };
         known | timer | sent | self.input_counts.kinds()
     }
 
     /// 文档「GetQueueStatus」：高 16 位是队列里现在有的种类，低 16 位是上次问过以后新来、还在的；只答 `flags` 里的，
     /// 答过的那几种「新来的」清零
     pub fn status(&mut self, flags: u32) -> u32 {
-        let now = self.pending_kinds() & flags;
-        let changed = self.changed & now;
+        let pending = self.pending_kinds();
+        // 投递的一条占两位（文档「GetQueueStatus」的 QS_ALLPOSTMESSAGE）；真 Windows：twenty/dispatch.c
+        let both = |kinds: u32| if kinds & QS_POSTMESSAGE != 0 { kinds | QS_ALLPOSTMESSAGE } else { kinds };
+        let now = both(pending) & flags;
+        let changed = both(self.changed & pending) & flags;
         self.changed &= !flags;
         now << 16 | changed
     }
@@ -1793,8 +1824,6 @@ impl Queue {
     /// （GetMessage、PeekMessage、GetQueueStatus 算问过）；`available`（MWMO_INPUTAVAILABLE）时队列里有就醒，不管问没问过。
     /// QS_ALLPOSTMESSAGE 当投递的算。只看不清，问过的记号照旧
     pub fn wakes(&self, mask: u32, available: bool) -> bool {
-        /// 文档「GetQueueStatus」
-        const QS_ALLPOSTMESSAGE: u32 = 0x0100;
         let mask = if mask & QS_ALLPOSTMESSAGE != 0 { mask | QS_POSTMESSAGE } else { mask };
         let now = self.pending_kinds() & mask;
         // 系统自己的事不记「新来过」：程序看不见它们，等 QS_SENDMESSAGE 的照样叫醒去做
@@ -1822,6 +1851,7 @@ impl Queue {
             | Event::Reframe { hwnd: h, .. } => *h != hwnd,
             _ => true,
         });
+        self.notices.retain(|&h| h != hwnd);
         self.clear_ime(hwnd);
         // DestroyWindow：线程退出、父窗口连带销毁时可能没有换焦点通知。
         if self.composition.owner.is_some_and(|(window, _)| window == hwnd) {
@@ -1898,6 +1928,31 @@ mod tests {
         check(&mut one, false);
         assert_eq!(one.keys().state(VK_SHIFT) & 1, 1);
         Ok(())
+    }
+
+    /// twenty/dispatch.c：告诉一声的在投递的后面、计时器和重画前面；在的时候看得到 QS_SENDMESSAGE，投递的占两位；
+    /// 叫几回来几条，窗口没了就不来
+    #[test]
+    fn a_dispatch_notice_waits_for_the_posted_ones() {
+        const ALL: u32 = QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_SENDMESSAGE;
+        let mut q = Queue::default();
+        q.ask_notice(W);
+        q.ask_notice(W);
+        assert_eq!(q.status(ALL), QS_SENDMESSAGE << 16 | QS_SENDMESSAGE);
+        q.post(message(W, LOW));
+        let posted = QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
+        assert_eq!(q.status(ALL), (posted | QS_SENDMESSAGE) << 16 | posted);
+        // 没问 QS_ALLPOSTMESSAGE 就看不到那一位
+        assert_eq!(q.status(QS_POSTMESSAGE), QS_POSTMESSAGE << 16);
+        assert!(!q.idle(0, Look { some: false, all: false, more: false, letters: false }));
+        assert!(q.take_queued(only(0, 0), true, &()).is_some());
+        assert!(q.take_queued(only(0, 0), true, &()).is_none());
+        assert_eq!([q.pop_notice(), q.pop_notice(), q.pop_notice()], [Some(W), Some(W), None]);
+        assert_eq!(q.status(ALL), 0);
+        q.ask_notice(W);
+        q.ask_notice(W + 1);
+        q.forget_window(W);
+        assert_eq!([q.pop_notice(), q.pop_notice()], [Some(W + 1), None]);
     }
 
     /// Window/input_wheel、destroy_queue、two/fore.c mod5。合并的滚轮只等一条，
@@ -2931,7 +2986,7 @@ mod tests {
         q.take(any, true);
         assert_eq!(q.source(), (2, 1), "鼠标，真的");
         q.post(message(W, crate::hotkey::WM_HOTKEY));
-        assert_eq!(q.status(u32::MAX) >> 16, QS_POSTMESSAGE | QS_HOTKEY);
+        assert_eq!(q.status(u32::MAX) >> 16, QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_HOTKEY);
         q.take(any, true);
         assert_eq!(q.source(), (0, 0), "投递的不是输入");
     }

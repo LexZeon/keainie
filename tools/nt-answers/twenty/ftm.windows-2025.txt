@@ -1,0 +1,160 @@
+alone: 00000000 made refs 1
+alone asked for IUnknown: 00000000 itself, refs 1 -> 2
+alone asked for IMarshal: 00000000 another, refs 1 -> 2
+alone asked for IMarshal2: 00000000 another, refs 1 -> 2
+alone asked for IAgileObject: 00000000 another, refs 1 -> 2
+alone asked for INoMarshal: 80004002 null, refs 1 -> 1
+alone asked for IInspectable: 80004002 null, refs 1 -> 1
+alone asked for IWeakReferenceSource: 80004002 null, refs 1 -> 1
+alone asked for IStdMarshalInfo: 80004002 null, refs 1 -> 1
+alone asked for IClassFactory: 80004002 null, refs 1 -> 1
+alone asked for ISequentialStream: 80004002 null, refs 1 -> 1
+its marshal asked for IUnknown: 00000000 another, refs 2 -> 3
+its marshal asked for IMarshal: 00000000 itself, refs 2 -> 3
+its marshal asked for IMarshal2: 00000000 itself, refs 2 -> 3
+its marshal asked for IAgileObject: 00000000 itself, refs 2 -> 3
+its marshal asked for INoMarshal: 80004002 null, refs 2 -> 2
+its marshal asked for IInspectable: 80004002 null, refs 2 -> 2
+its marshal asked for IWeakReferenceSource: 80004002 null, refs 2 -> 2
+its marshal asked for IStdMarshalInfo: 80004002 null, refs 2 -> 2
+its marshal asked for IClassFactory: 80004002 null, refs 2 -> 2
+its marshal asked for ISequentialStream: 80004002 null, refs 2 -> 2
+alone to 0 with 0: class 00000000 00000359-0000-0000-c000
+alone to 0 with 1: class 00000000 00000359-0000-0000-c000
+alone to 0 with 2: class 00000000 00000359-0000-0000-c000
+alone to 0 with 4: class 00000000 00000359-0000-0000-c000
+alone to 1 with 0: class 00000000 00000359-0000-0000-c000
+alone to 1 with 1: class 00000000 00000359-0000-0000-c000
+alone to 1 with 2: class 00000000 00000359-0000-0000-c000
+alone to 1 with 4: class 00000000 00000359-0000-0000-c000
+alone to 2 with 0: class 00000000 00000359-0000-0000-c000
+alone to 2 with 1: class 00000000 00000359-0000-0000-c000
+alone to 2 with 2: class 00000000 00000359-0000-0000-c000
+alone to 2 with 4: class 00000000 00000359-0000-0000-c000
+alone to 3 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 5 with 0: class 00000000 00000359-0000-0000-c000
+alone to 5 with 1: class 00000000 00000359-0000-0000-c000
+alone to 5 with 2: class 00000000 00000359-0000-0000-c000
+alone to 5 with 4: class 00000000 00000359-0000-0000-c000
+disconnect 00000000
+gone at 0
+CoInitializeEx 00000000
+alone: 00000000 made refs 1
+alone asked for IUnknown: 00000000 itself, refs 1 -> 2
+alone asked for IMarshal: 00000000 another, refs 1 -> 2
+alone asked for IMarshal2: 00000000 another, refs 1 -> 2
+alone asked for IAgileObject: 00000000 another, refs 1 -> 2
+alone asked for INoMarshal: 80004002 null, refs 1 -> 1
+alone asked for IInspectable: 80004002 null, refs 1 -> 1
+alone asked for IWeakReferenceSource: 80004002 null, refs 1 -> 1
+alone asked for IStdMarshalInfo: 80004002 null, refs 1 -> 1
+alone asked for IClassFactory: 80004002 null, refs 1 -> 1
+alone asked for ISequentialStream: 80004002 null, refs 1 -> 1
+its marshal asked for IUnknown: 00000000 another, refs 2 -> 3
+its marshal asked for IMarshal: 00000000 itself, refs 2 -> 3
+its marshal asked for IMarshal2: 00000000 itself, refs 2 -> 3
+its marshal asked for IAgileObject: 00000000 itself, refs 2 -> 3
+its marshal asked for INoMarshal: 80004002 null, refs 2 -> 2
+its marshal asked for IInspectable: 80004002 null, refs 2 -> 2
+its marshal asked for IWeakReferenceSource: 80004002 null, refs 2 -> 2
+its marshal asked for IStdMarshalInfo: 80004002 null, refs 2 -> 2
+its marshal asked for IClassFactory: 80004002 null, refs 2 -> 2
+its marshal asked for ISequentialStream: 80004002 null, refs 2 -> 2
+alone to 0 with 0: class 00000000 00000359-0000-0000-c000
+alone to 0 with 1: class 00000000 00000359-0000-0000-c000
+alone to 0 with 2: class 00000000 00000359-0000-0000-c000
+alone to 0 with 4: class 00000000 00000359-0000-0000-c000
+alone to 1 with 0: class 00000000 00000359-0000-0000-c000
+alone to 1 with 1: class 00000000 00000359-0000-0000-c000
+alone to 1 with 2: class 00000000 00000359-0000-0000-c000
+alone to 1 with 4: class 00000000 00000359-0000-0000-c000
+alone to 2 with 0: class 00000000 00000359-0000-0000-c000
+alone to 2 with 1: class 00000000 00000359-0000-0000-c000
+alone to 2 with 2: class 00000000 00000359-0000-0000-c000
+alone to 2 with 4: class 00000000 00000359-0000-0000-c000
+alone to 3 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 3 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 4 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+alone to 5 with 0: class 00000000 00000359-0000-0000-c000
+alone to 5 with 1: class 00000000 00000359-0000-0000-c000
+alone to 5 with 2: class 00000000 00000359-0000-0000-c000
+alone to 5 with 4: class 00000000 00000359-0000-0000-c000
+alone with 0: wrote 00000000 28 bytes, refs 2 -> 3, first word 0, the pointer at 4
+  read 00000000 the same, refs 3
+alone with 0: wrote 00000000 28 bytes, refs 2 -> 3, first word 0, the pointer at
+  read 00000000 another, refs 3
+disconnect 00000000
+gone at 0
+inside: 00000000, the outer has 1 refs, asked 0
+inside asked for IUnknown: 00000000 itself, refs 1 -> 2
+inside asked for IMarshal: 00000000 another, refs 1 -> 1
+inside asked for IMarshal2: 00000000 another, refs 1 -> 1
+inside asked for IAgileObject: 00000000 another, refs 1 -> 1
+inside asked for INoMarshal: 80004002 null, refs 1 -> 1
+inside asked for IInspectable: 80004002 null, refs 1 -> 1
+inside asked for IWeakReferenceSource: 80004002 null, refs 1 -> 1
+inside asked for IStdMarshalInfo: 80004002 null, refs 1 -> 1
+inside asked for IClassFactory: 80004002 null, refs 1 -> 1
+inside asked for ISequentialStream: 80004002 null, refs 1 -> 1
+marshal 00000000, the outer has 2 refs, the inner 1
+its marshal asked for IUnknown: 00000000 another, refs 2 -> 3
+its marshal asked for IMarshal: 00000000 itself, refs 2 -> 3
+its marshal asked for IMarshal2: 80004002 null, refs 2 -> 2
+its marshal asked for IAgileObject: 80004002 null, refs 2 -> 2
+its marshal asked for INoMarshal: 80004002 null, refs 2 -> 2
+its marshal asked for IInspectable: 80004002 null, refs 2 -> 2
+its marshal asked for IWeakReferenceSource: 80004002 null, refs 2 -> 2
+its marshal asked for IStdMarshalInfo: 80004002 null, refs 2 -> 2
+its marshal asked for IClassFactory: 80004002 null, refs 2 -> 2
+its marshal asked for ISequentialStream: 80004002 null, refs 2 -> 2
+the outer was asked 10 times
+inside to 0 with 0: class 00000000 00000359-0000-0000-c000
+inside to 0 with 1: class 00000000 00000359-0000-0000-c000
+inside to 0 with 2: class 00000000 00000359-0000-0000-c000
+inside to 0 with 4: class 00000000 00000359-0000-0000-c000
+inside to 1 with 0: class 00000000 00000359-0000-0000-c000
+inside to 1 with 1: class 00000000 00000359-0000-0000-c000
+inside to 1 with 2: class 00000000 00000359-0000-0000-c000
+inside to 1 with 4: class 00000000 00000359-0000-0000-c000
+inside to 2 with 0: class 00000000 00000359-0000-0000-c000
+inside to 2 with 1: class 00000000 00000359-0000-0000-c000
+inside to 2 with 2: class 00000000 00000359-0000-0000-c000
+inside to 2 with 4: class 00000000 00000359-0000-0000-c000
+inside to 3 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 3 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 3 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 3 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 4 with 0: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 4 with 1: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 4 with 2: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 4 with 4: class 00000000 InProcFreeMarshaler, size 00000000 28
+inside to 5 with 0: class 00000000 00000359-0000-0000-c000
+inside to 5 with 1: class 00000000 00000359-0000-0000-c000
+inside to 5 with 2: class 00000000 00000359-0000-0000-c000
+inside to 5 with 4: class 00000000 00000359-0000-0000-c000
+inside with 0: wrote 00000000 28 bytes, refs 2 -> 3, first word 0, the pointer at 4
+  read 00000000 the same, refs 3
+inside with 1: wrote 00000000 28 bytes, refs 2 -> 3, first word 1, the pointer at 4
+  read 00000000 the same, refs 4
+  let go 00000000, refs 2
+inside with 2: wrote 00000000 28 bytes, refs 2 -> 2, first word 2, the pointer at 4
+  read 00000000 the same, refs 3
+  let go 00000000, refs 2
+inside, a kind it has not with 0: wrote 80004002 0 bytes, refs 2 -> 2
+  read 8000ffff null, refs 2
+the outer has 1 refs
+the inner is gone at 0
+the context as IAgileObject 80004002
+no place for it 80070057

@@ -694,8 +694,8 @@ edit/around.c	edit/around.windows-2025.txt	24	-lgdi32	color
 edit/around.c	edit/around.windows-2025-32.txt	23	-m32 -lgdi32	color
 
 # askpack/ 和下面这 40 题：2026-12-30 登记，真 Windows 全卷 1660 行，按类接着修。
-postmask.c	postmask/windows-2025.txt	1	-luser32
-postmask.c	postmask/windows-2025.txt	1	-m32 -luser32
+postmask.c	postmask/windows-2025.txt	2	-luser32
+postmask.c	postmask/windows-2025.txt	2	-m32 -luser32
 askpack/pick.c	askpack/pick.windows-2025.txt	11	-luser32
 askpack/pick.c	askpack/pick.windows-2025.txt	11	-m32 -luser32
 eventpair.c	eventpair/windows-2025.txt	17	-lntdll
@@ -782,8 +782,8 @@ blendempty.c	blendempty/windows-2025.txt	27	-lgdi32
 blendempty.c	blendempty/windows-2025.txt	27	-m32 -lgdi32
 extregion.c	extregion/windows-2025.txt	18	-lgdi32
 extregion.c	extregion/windows-2025.txt	18	-m32 -lgdi32
-askpack/hidden.c	askpack/hidden.windows-2025.txt	1	-
-askpack/hidden.c	askpack/hidden.windows-2025.txt	1	-m32
+askpack/hidden.c	askpack/hidden.windows-2025.txt	3	-
+askpack/hidden.c	askpack/hidden.windows-2025.txt	3	-m32
 linkcount.c	linkcount/windows-2025.txt	22	-lntdll
 linkcount.c	linkcount/windows-2025.txt	22	-m32 -lntdll
 namelen.c	namelen/windows-2025.txt	25	-lntdll
@@ -1065,8 +1065,8 @@ jobgroups.c	jobgroups/windows-2025.txt	7
 # 地区（docs/research/locales.md）。没对上的：别的历法的格式、回历的日期、保加利亚还是列弗、线程的界面语言；titlecase 剩下的是两边 Unicode 版本不同
 localefmt.c	localefmt/windows-2025.txt	4260	-
 localefmt.c	localefmt/windows-2025.txt	4260	-m32
-localename.c	localename/windows-2025.txt	3826	-
-localename.c	localename/windows-2025.txt	3826	-m32
+localename.c	localename/windows-2025.txt	3831	-
+localename.c	localename/windows-2025.txt	3831	-m32
 titlecase.c	titlecase/windows-2025.txt	875	-
 titlecase.c	titlecase/windows-2025.txt	875	-m32
 # 用户的地区是 en-CN。五行不一样：答题那台机器登录时定的线程地区是 en-US，注册表里写死了美元、美国的国家号
@@ -1253,6 +1253,24 @@ twenty/waitpacket.c	twenty/waitpacket.windows-2025.txt	36	-lntdll
 twenty/waitpacket.c	twenty/waitpacket.windows-2025.txt	36	-m32 -lntdll
 twenty/waitpacket2.c	twenty/waitpacket2.windows-2025.txt	129	-lntdll	x
 twenty/waitpacket2.c	twenty/waitpacket2.windows-2025-32.txt	129	-m32 -lntdll	x
+twenty/alpc.c	twenty/alpc.windows-2025.txt	124	-lntdll	
+twenty/alpc.c	twenty/alpc-32.windows-2025.txt	123	-m32 -lntdll	
+twenty/alpc2.c	twenty/alpc2.windows-2025.txt	310	-lntdll	
+twenty/alpc2.c	twenty/alpc2-32.windows-2025.txt	309	-m32 -lntdll	
+twenty/alpc3.c	twenty/alpc3.windows-2025.txt	76	-lntdll	
+twenty/alpc3.c	twenty/alpc3-32.windows-2025.txt	76	-m32 -lntdll	
+twenty/alpc4.c	twenty/alpc4.windows-2025.txt	148	-lntdll	
+twenty/alpc4.c	twenty/alpc4-32.windows-2025.txt	148	-m32 -lntdll	
+twenty/alpc5.c	twenty/alpc5.windows-2025.txt	132	-lntdll	
+twenty/alpc5.c	twenty/alpc5-32.windows-2025.txt	132	-m32 -lntdll	
+twenty/alpc6.c	twenty/alpc6.windows-2025.txt	90	-lntdll	
+twenty/alpc6.c	twenty/alpc6-32.windows-2025.txt	90	-m32 -lntdll	
+twenty/sendcb.c	twenty/sendcb.windows-2025.txt	152	-luser32
+twenty/sendcb.c	twenty/sendcb.windows-2025.txt	152	-m32 -luser32
+twenty/coreapp.c	twenty/coreapp.windows-2025.txt	222	-lruntimeobject -lole32	
+twenty/coreapp.c	twenty/coreapp-32.windows-2025.txt	222	-m32 -lruntimeobject -lole32	
+twenty/roerror.c	twenty/roerror.windows-2025.txt	226	-lruntimeobject -lole32 -loleaut32	
+twenty/roerror.c	twenty/roerror-32.windows-2025.txt	226	-m32 -lruntimeobject -lole32 -loleaut32	
 # waitpacket3 差三行：别的进程 PulseEvent、别的进程设的有名字的计时器，底座本来就没做，和等待完成包无关
 twenty/waitpacket3.c	twenty/waitpacket3.windows-2025.txt	55	-lntdll -luser32	x
 twenty/waitpacket3.c	twenty/waitpacket3.windows-2025.txt	55	-m32 -lntdll -luser32	x
@@ -1273,3 +1291,63 @@ twenty/dbg4.c	twenty/dbg4.windows-2025.txt	40	-lntdll	x
 twenty/dbg5.c	twenty/dbg5.windows-2025.txt	2	-luser32	x
 # 调试器靠什么找到程序装在哪：线程块、进程块、装载表、dll 的名字（gdb 下断点要）。差的一行是 ntdll 自己的名字那一格
 twenty/dbg6.c	twenty/dbg6.windows-2025.txt	20	-lpsapi	x
+twenty/appkit.c	twenty/appkit.windows-2025.txt	83	-luser32 -ladvapi32
+twenty/appkit.c	twenty/appkit.windows-2025.txt	83	-m32 -luser32 -ladvapi32
+twenty/renext.c	twenty/renext.windows-2025.txt	568	-lshlwapi
+twenty/renext.c	twenty/renext.windows-2025.txt	568	-m32 -lshlwapi
+twenty/applang.c	twenty/applang.windows-2025.txt	38	-lruntimeobject
+twenty/applang.c	twenty/applang.windows-2025.txt	38	-m32 -lruntimeobject
+twenty/axispick.c	twenty/axispick.windows-2025.txt	521	-ldwrite -luuid
+twenty/axispick.c	twenty/axispick.windows-2025.txt	521	-m32 -ldwrite -luuid
+twenty/anal365e.c	twenty/anal365e.windows-2025.txt	105	-ldwrite -luuid
+twenty/anal365e.c	twenty/anal365e.windows-2025.txt	105	-m32 -ldwrite -luuid
+twenty/layoutaxis.c	twenty/layoutaxis.windows-2025.txt	47	-ldwrite -luuid
+twenty/layoutaxis.c	twenty/layoutaxis.windows-2025.txt	47	-m32 -ldwrite -luuid
+twenty/muifile.c	twenty/muifile.windows-2025.txt	94	-
+twenty/muifile.c	twenty/muifile.windows-2025.txt	94	-m32
+twenty/uilangs.c	twenty/uilangs.windows-2025.txt	210	-
+twenty/uilangs.c	twenty/uilangs.windows-2025.txt	210	-m32
+twenty/reslang.c	twenty/reslang.windows-2025.txt	66	-
+twenty/reslang.c	twenty/reslang.windows-2025.txt	66	-m32
+twenty/dimsink.c	twenty/dimsink.windows-2025.txt	20	-lole32 -luser32 -luuid
+twenty/dimsink.c	twenty/dimsink.windows-2025.txt	20	-m32 -lole32 -luser32 -luuid
+twenty/ftm.c	twenty/ftm.windows-2025.txt	112	-lole32
+twenty/ftm.c	twenty/ftm.windows-2025.txt	112	-m32 -lole32
+twenty/bcptag.c	twenty/bcptag.windows-2025.txt	101	-
+twenty/bcptag.c	twenty/bcptag.windows-2025.txt	101	-m32
+twenty/dispatch.c	twenty/dispatch.windows-2025.txt	55	-luser32
+twenty/dispatch.c	twenty/dispatch.windows-2025.txt	55	-m32 -luser32
+twenty/propval.c	twenty/propval-names.windows-2025.txt	272	-lruntimeobject -lole32 -luuid	names
+twenty/propval.c	twenty/propval-names.windows-2025.txt	272	-m32 -lruntimeobject -lole32 -luuid	names
+twenty/propval.c	twenty/propval-numbers.windows-2025.txt	438	-lruntimeobject -lole32 -luuid	numbers
+twenty/propval.c	twenty/propval-numbers.windows-2025.txt	438	-m32 -lruntimeobject -lole32 -luuid	numbers
+twenty/propval.c	twenty/propval-words.windows-2025.txt	571	-lruntimeobject -lole32 -luuid	words
+twenty/propval.c	twenty/propval-words.windows-2025.txt	571	-m32 -lruntimeobject -lole32 -luuid	words
+twenty/propval.c	twenty/propval-lists.windows-2025.txt	285	-lruntimeobject -lole32 -luuid	lists
+twenty/propval.c	twenty/propval-lists.windows-2025.txt	285	-m32 -lruntimeobject -lole32 -luuid	lists
+twenty/propval.c	twenty/propval-more.windows-2025.txt	391	-lruntimeobject -lole32 -luuid	more
+twenty/propval.c	twenty/propval-more.windows-2025.txt	391	-m32 -lruntimeobject -lole32 -luuid	more
+twenty/dpipoint.c	twenty/dpipoint.windows-2025.txt	263	-luser32
+twenty/dpipoint.c	twenty/dpipoint.windows-2025-32.txt	263	-m32 -luser32
+twenty/dqcurrent.c	twenty/dqcurrent.windows-2025.txt	7	-lole32 -luuid
+twenty/dqcurrent.c	twenty/dqcurrent.windows-2025.txt	7	-m32 -lole32 -luuid
+twenty/winrtfew.c	twenty/winrtfew-ui.windows-2025.txt	138	-lruntimeobject -lole32 -luser32 -ladvapi32	ui
+twenty/winrtfew.c	twenty/winrtfew-ui.windows-2025.txt	138	-m32 -lruntimeobject -lole32 -luser32 -ladvapi32	ui
+twenty/winrtfew.c	twenty/winrtfew-lang.windows-2025.txt	41	-lruntimeobject -lole32 -luser32 -ladvapi32	lang
+twenty/winrtfew.c	twenty/winrtfew-lang.windows-2025.txt	41	-m32 -lruntimeobject -lole32 -luser32 -ladvapi32	lang
+twenty/winrtfew.c	twenty/winrtfew-uri.windows-2025.txt	723	-lruntimeobject -lole32 -luser32 -ladvapi32	uri
+twenty/winrtfew.c	twenty/winrtfew-uri.windows-2025.txt	723	-m32 -lruntimeobject -lole32 -luser32 -ladvapi32	uri
+twenty/winrtfew.c	twenty/winrtfew-more.windows-2025.txt	438	-lruntimeobject -lole32 -luser32 -ladvapi32	more
+twenty/winrtfew.c	twenty/winrtfew-more.windows-2025.txt	438	-m32 -lruntimeobject -lole32 -luser32 -ladvapi32	more
+twenty/fallbuild.c	twenty/fallbuild.windows-2025.txt	795	-ldwrite -luuid
+twenty/fallbuild.c	twenty/fallbuild.windows-2025.txt	795	-m32 -ldwrite -luuid
+twenty/dcagain.cpp	twenty/dcagain.windows-2025.txt	4	-ldcomp -ld3d11 -ldxgi -lole32 -luser32 -luuid
+twenty/dcshare.cpp	twenty/dcshare.windows-2025.txt	0	-ldcomp -ld3d11 -ldxgi -lole32 -luser32 -lgdi32 -luuid
+twenty/muireal.c	twenty/muireal.windows-2025.txt	156	-lversion
+twenty/muireal.c	twenty/muireal.windows-2025.txt	156	-m32 -lversion
+twenty/noticeloop.c	twenty/noticeloop.windows-2025.txt	7	-lgdi32
+twenty/noticeloop.c	twenty/noticeloop.windows-2025.txt	7	-m32 -lgdi32
+twenty/updtight.c	twenty/updtight.windows-2025.txt	9	-
+twenty/updtight.c	twenty/updtight.windows-2025.txt	9	-m32
+twenty/fontcopy.c	twenty/fontcopy.windows-2025.txt	3	-ldwrite
+twenty/fontcopy.c	twenty/fontcopy.windows-2025.txt	3	-m32 -ldwrite

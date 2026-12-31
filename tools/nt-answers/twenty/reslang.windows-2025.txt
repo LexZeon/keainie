@@ -1,0 +1,66 @@
+written 1
+loaded 1
+nothing said, 100, 0: 0000
+nothing said, 101, 0: 0407
+nothing said, 102, 0: 0009
+nothing said, 103, 0: 0409
+nothing said, 100, 400: 0409
+nothing said, 100, 800: 0409
+asked for, 100, 409: 0409
+asked for, 102, 409: 0009
+asked for, 103, 409: 0409
+asked for, 100, 809: 0000
+asked for, 102, 809: 0009
+asked for, 103, 809: none 1815
+asked for, 100, c0c: 0000
+asked for, 102, c0c: 0c0c
+asked for, 103, c0c: none 1815
+asked for, 100, 80c: 0000
+asked for, 102, 80c: none 1815
+asked for, 103, 80c: none 1815
+asked for, 100, 410: 0000
+asked for, 102, 410: none 1815
+asked for, 103, 410: none 1815
+asked for, 100, 9: 0000
+asked for, 102, 9: 0009
+asked for, 103, 9: none 1815
+asked for, 100, 7f: 0000
+asked for, 102, 7f: none 1815
+asked for, 103, 7f: none 1815
+locale french, 100, 0: 0000
+locale french, 101, 0: 040c
+locale french, 102, 0: 0009
+locale french, 103, 0: 0409
+locale french, 100, 400: 0409
+locale french, 100, 800: 0409
+locale french, thread german, 100, 0: 0000
+locale french, thread german, 101, 0: 0407
+locale french, thread german, 102, 0: 0007
+locale french, thread german, 103, 0: 0407
+locale french, thread german, 100, 400: 0407
+locale french, thread german, 100, 800: 0407
+thread german, 100, 0: 0000
+thread german, 101, 0: 0407
+thread german, 102, 0: 0007
+thread german, 103, 0: 0407
+thread german, 100, 400: 0407
+thread german, 100, 800: 0407
+thread italian and japanese, 100, 0: 0000
+thread italian and japanese, 101, 0: 0411
+thread italian and japanese, 102, 0: 0009
+thread italian and japanese, 103, 0: 0411
+thread italian and japanese, 100, 400: 0411
+thread italian and japanese, 100, 800: 0411
+process canadian french, 100, 0: 0000
+process canadian french, 101, 0: 0407
+process canadian french, 102, 0: 0c0c
+process canadian french, 103, 0: 0409
+process canadian french, 100, 400: 0409
+process canadian french, 100, 800: 0409
+the old way, japanese, 100, 0: 0000
+the old way, japanese, 101, 0: 0411
+the old way, japanese, 102, 0: 0009
+the old way, japanese, 103, 0: 0411
+the old way, japanese, 100, 400: 0411
+the old way, japanese, 100, 800: 0411
+done

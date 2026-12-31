@@ -6,6 +6,7 @@
 
 pub mod adapters;
 pub mod alert;
+pub mod alpc;
 pub mod apc;
 pub mod atom;
 pub mod attach;
@@ -184,6 +185,25 @@ impl Status {
     pub const BAD_WORKING_SET_LIMIT: Status = Status(0xC000_004C);
     /// 给的工作集上下限太小，抬到了最少那么多；算成功（[MS-ERREF] 2.3.1 STATUS_WORKING_SET_LIMIT_RANGE）
     pub const WORKING_SET_LIMIT_RANGE: Status = Status(0x4000_0002);
+    /// ALPC 端口：信太长（[MS-ERREF] 2.3.1 STATUS_PORT_MESSAGE_TOO_LONG）
+    pub const PORT_MESSAGE_TOO_LONG: Status = Status(0xC000_002F);
+    /// ALPC 端口：断开了（[MS-ERREF] 2.3.1 STATUS_PORT_DISCONNECTED）
+    pub const PORT_DISCONNECTED: Status = Status(0xC000_0037);
+    /// ALPC 端口：对方不接（[MS-ERREF] 2.3.1 STATUS_PORT_CONNECTION_REFUSED）
+    pub const PORT_CONNECTION_REFUSED: Status = Status(0xC000_0041);
+    /// ALPC 端口：不是干这个的口（[MS-ERREF] 2.3.1 STATUS_INVALID_PORT_HANDLE）
+    pub const INVALID_PORT_HANDLE: Status = Status(0xC000_0042);
+    /// ALPC 端口：接的不是连接请求（[MS-ERREF] 2.3.1 STATUS_REPLY_MESSAGE_MISMATCH）
+    pub const REPLY_MESSAGE_MISMATCH: Status = Status(0xC000_021F);
+    /// ALPC 端口：等的那封没人会答了（[MS-ERREF] 2.3.1 STATUS_MESSAGE_LOST）
+    pub const PORT_CLOSED: Status = Status(0xC000_0700);
+    pub const MESSAGE_LOST: Status = Status(0xC000_0701);
+    /// ALPC 端口：认不得这个号码（[MS-ERREF] 2.3.1 STATUS_INVALID_MESSAGE）
+    pub const INVALID_MESSAGE: Status = Status(0xC000_0702);
+    /// ALPC 端口：问的人不等了（[MS-ERREF] 2.3.1 STATUS_REQUEST_CANCELED）
+    pub const REQUEST_CANCELED: Status = Status(0xC000_0703);
+    /// ALPC 端口：对方不收先开口的（[MS-ERREF] 2.3.1 STATUS_LPC_REQUESTS_NOT_ALLOWED）
+    pub const LPC_REQUESTS_NOT_ALLOWED: Status = Status(0xC000_0707);
     /// 没有这个端口：没人调试这个进程时问调试对象就答它（[MS-ERREF] 2.3.1 STATUS_PORT_NOT_SET）
     pub const PORT_NOT_SET: Status = Status(0xC000_0353);
     /// 已经有人在调试它（[MS-ERREF] 2.3.1 STATUS_PORT_ALREADY_SET）
@@ -931,6 +951,8 @@ pub enum Object<H: Host> {
     Reserve(Arc<reserve::Reserve>),
     /// 等待完成包（[`wait::WaitPacket`]）
     WaitPacket(Arc<wait::WaitPacket>),
+    /// ALPC 端口（[`alpc`]）。跟着信寄的句柄连对象带权限
+    Port(Arc<alpc::Port<handles::Lent<Object<H>>>>),
     /// 调试对象（[`debug::Debug`]）
     Debug(Arc<debug::Debug>),
     /// 作业（[`job`]）
@@ -959,6 +981,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Keyed(k) => Object::Keyed(k.clone()),
             Object::Reserve(r) => Object::Reserve(r.clone()),
             Object::WaitPacket(p) => Object::WaitPacket(p.clone()),
+            Object::Port(p) => Object::Port(p.clone()),
             Object::Debug(d) => Object::Debug(d.clone()),
             Object::Job(j) => Object::Job(j.clone()),
             Object::Dxgk(d) => Object::Dxgk(d.clone()),
@@ -1006,6 +1029,7 @@ impl<H: Host> Object<H> {
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
             (Object::Reserve(a), Object::Reserve(b)) => Arc::ptr_eq(a, b),
             (Object::WaitPacket(a), Object::WaitPacket(b)) => Arc::ptr_eq(a, b),
+            (Object::Port(a), Object::Port(b)) => Arc::ptr_eq(a, b),
             (Object::Debug(a), Object::Debug(b)) => Arc::ptr_eq(a, b),
             (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),
             _ => false,

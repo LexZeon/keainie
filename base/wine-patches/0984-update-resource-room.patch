@@ -1,0 +1,78 @@
+From: Keainie contributors
+Subject: [PATCH] kernel32：换资源时头里放不下新的一节就把头撑大
+
+EndUpdateResource 要加一节 .rsrc，节表后头没有地方了也照写，把第一节的开头盖掉，程序就开不了了（调试信息没去掉的 gcc 程序
+有十六七节，正好放不下）。真 Windows 把头撑大、后面的数据整个往后挪：twenty/updtight.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/resource.c
++++ b/dlls/kernel32/resource.c
+@@ -978,6 +978,54 @@
+     return sz;
+ }
+ 
++/* 节表后头没有地方再写一节：头往大里长，后面的数据整个往后挪（真机也是这样，nt-answers twenty/updtight.c）。
++ * 以前直接写上去，把第一节的开头盖掉，程序就开不了了。 */
++static BOOL make_room_for_section( struct mapping_info *map, DWORD align )
++{
++    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)get_nt_header( map->base, map->size );
++    IMAGE_DATA_DIRECTORY *dir;
++    IMAGE_SECTION_HEADER *sec;
++    const IMAGE_SECTION_HEADER *in;
++    DWORD i, num, first = ~0u, page = ~0u, end, grow, old = map->size;
++
++    if (!nt || !(sec = get_section_header( map->base, map->size, &num ))) return FALSE;
++    for (i = 0; i < num; i++)
++    {
++        if (sec[i].PointerToRawData && sec[i].SizeOfRawData) first = min( first, sec[i].PointerToRawData );
++        page = min( page, sec[i].VirtualAddress );
++    }
++    end = (char *)(sec + num + 1) - (char *)map->base;
++    if (end <= first) return TRUE;
++    grow = end - first;
++    grow += (-grow) % align;
++    end += (-end) % align;
++    if (end > page || first > old || grow > ~0u - old || !resize_mapping( map, old + grow )) return FALSE;
++    memmove( (char *)map->base + first + grow, (char *)map->base + first, old - first );
++    memset( (char *)map->base + first, 0, grow );
++
++    nt = (IMAGE_NT_HEADERS32 *)get_nt_header( map->base, map->size );
++    sec = get_section_header( map->base, map->size, &num );
++    if (!nt || !sec) return FALSE;
++    for (i = 0; i < num; i++) if (sec[i].PointerToRawData >= first) sec[i].PointerToRawData += grow;
++    if (nt->FileHeader.PointerToSymbolTable >= first) nt->FileHeader.PointerToSymbolTable += grow;
++    if (nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) dir = ((IMAGE_NT_HEADERS64 *)nt)->OptionalHeader.DataDirectory;
++    else dir = nt->OptionalHeader.DataDirectory;
++    /* 这一格在两种头里位置一样 */
++    if (nt->OptionalHeader.SizeOfHeaders < end) nt->OptionalHeader.SizeOfHeaders = end;
++    if (dir[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress >= first) dir[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress += grow;
++    if (dir[IMAGE_DIRECTORY_ENTRY_DEBUG].Size && (in = section_from_rva( map->base, map->size, dir[IMAGE_DIRECTORY_ENTRY_DEBUG].VirtualAddress )))
++    {
++        DWORD at = dir[IMAGE_DIRECTORY_ENTRY_DEBUG].VirtualAddress - in->VirtualAddress, size = dir[IMAGE_DIRECTORY_ENTRY_DEBUG].Size;
++
++        if (at <= in->SizeOfRawData && size <= in->SizeOfRawData - at && in->PointerToRawData <= map->size - at - size)
++        {
++            IMAGE_DEBUG_DIRECTORY *debug = (IMAGE_DEBUG_DIRECTORY *)((char *)map->base + in->PointerToRawData + at);
++            for (i = 0; i < size / sizeof(*debug); i++) if (debug[i].PointerToRawData >= first) debug[i].PointerToRawData += grow;
++        }
++    }
++    return TRUE;
++}
++
+ static BOOL write_raw_resources( QUEUEDUPDATES *updates )
+ {
+     WCHAR tempdir[MAX_PATH], tempfile[MAX_PATH];
+@@ -1054,6 +1102,13 @@
+     {
+         DWORD num_sections;
+ 
++        if (!make_room_for_section( write_map, PeFileAlignment ))
++        {
++            SetLastError( ERROR_BAD_EXE_FORMAT );
++            goto done;
++        }
++        if (!(nt = (IMAGE_NT_HEADERS32 *)get_nt_header( write_map->base, write_map->size ))) goto done;
++        nt64 = (IMAGE_NT_HEADERS64 *)nt;
+         sec = get_section_header( write_map->base, write_map->size, &num_sections );
+         if (!sec)
+             goto done;

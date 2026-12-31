@@ -429,6 +429,8 @@ pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
 /// 底座和 user32 补丁 0539 约定的子号（KEDI），不占 Wine 的顺序编号。
 /// 多行编辑框按建窗版本交出文字。1 是 A，2 是 W，0 表示本进程查不到或旧底座不认识。
 pub const CALL_HWND_EDIT_ENCODING: u32 = 0x4b45_4449;
+/// 自己定的问法，没有对应的系统调用：窗口是不是正在销毁（IsWindowInDestroy，twenty/appkit.c）
+pub const CALL_HWND_IN_DESTROY: u32 = 0x4b45_4454;
 
 /// `NtUserCallHwndParam(窗口, 参数, 子号)` 的子号：参数指着 `struct get_window_rects_params`（0 放矩形的地方、8 DPI）
 /// 参数指着一个 POINT，换成屏幕坐标、换回客户区坐标（ClientToScreen、ScreenToClient）

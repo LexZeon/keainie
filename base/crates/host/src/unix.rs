@@ -20,8 +20,8 @@ pub const HANDLE: u64 = u64::from_le_bytes(*b"keainie\x01");
 /// 32 位 ntdll.dll 的那一份：编号一样，参数块里的指针是 4 个字节的
 pub const NARROW_HANDLE: u64 = u64::from_le_bytes(*b"keainie\x02");
 
-/// Wine 的 `enum ntdll_unix_funcs`，x86_64 上 9 种
-const NAMES: [&str; 9] = [
+/// Wine 的 `enum ntdll_unix_funcs`，x86_64 上 9 种；最后一种是我们加的（补丁 0979），两种位数一个号
+const NAMES: [&str; 10] = [
     "load_so_dll",
     "unwind_builtin_dll",
     "wine_dbg_write",
@@ -31,12 +31,14 @@ const NAMES: [&str; 9] = [
     "wine_spawnvp",
     "system_time_precise",
     "pe_module_loaded",
+    "keainie_dbg_options",
 ];
 const LOAD_SO_DLL: u32 = 0;
 const UNWIND_BUILTIN_DLL: u32 = 1;
 const DBG_WRITE: u32 = 2;
 const SYSTEM_TIME_PRECISE: u32 = 7;
 const PE_MODULE_LOADED: u32 = 8;
+const DBG_OPTIONS: u32 = 9;
 
 /// 一次调试输出最多写多少：Wine 一行一行地写，不会这么长；程序给的长度不能信
 const LONGEST: usize = 0x1_0000;
@@ -64,6 +66,7 @@ impl<H: Host, P> Calls<H, P> {
         }
         let status = match code {
             DBG_WRITE => return self.debug_write(args, narrow),
+            DBG_OPTIONS => self.debug_options(args, narrow),
             SYSTEM_TIME_PRECISE => {
                 if self.memory.write(args, &crate::calls::now().to_le_bytes()) {
                     Status::SUCCESS
@@ -91,6 +94,24 @@ impl<H: Host, P> Calls<H, P> {
         status.0
     }
 
+    /// 参数块是 `{ struct __wine_debug_channel *options; unsigned int count; }`：Windows 那一侧的 dll 头一回要打日志时来问开关。
+    /// 照名字排好，每条 16 个字节（开关、名字），最后一条没有名字，是没点名的都用的。放不下的不放。
+    fn debug_options(&self, args: u64, narrow: bool) -> Status {
+        let pointer = if narrow { 4 } else { 8 };
+        let mut block = [0u8; 16];
+        if !self.memory.read(args, &mut block[..pointer * 2]) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let mut at = [0u8; 8];
+        at[..pointer].copy_from_slice(&block[..pointer]);
+        let room = u32::from_le_bytes(block[pointer..pointer + 4].try_into().expect("4 个字节")) as usize;
+        if self.memory.write(u64::from_le_bytes(at), &options_table(debug::settings(), room)) {
+            Status::SUCCESS
+        } else {
+            Status::ACCESS_VIOLATION
+        }
+    }
+
     /// 参数块是 `{ const char *str; unsigned int len; }`，写到终端的错误输出（Wine 也写到 2 号）。
     /// 和 Wine 一样返回写了几个字节。
     fn debug_write(&self, args: u64, narrow: bool) -> u32 {
@@ -112,6 +133,40 @@ impl<H: Host, P> Calls<H, P> {
         let _ = std::io::stderr().lock().write_all(&text);
         len as u32
     }
+}
+
+mod debug {
+    use std::sync::OnceLock;
+    include!("../unix/debug_settings.rs");
+
+    impl Settings {
+        /// 点了名的频道，照名字排好、不重复
+        pub fn names(&self) -> std::collections::BTreeSet<&str> {
+            self.named.iter().map(|(name, _, _)| name.as_str()).collect()
+        }
+        pub fn of(&self, name: &str) -> u8 {
+            self.flags(name)
+        }
+    }
+    #[cfg(test)]
+    pub fn parsed(text: &str, all: u8) -> Settings {
+        parse(text, all)
+    }
+}
+
+/// `struct __wine_debug_channel` 一条 16 个字节，名字最长 14 个字、后面有 0。最多 `room` 条，最后一条没有名字
+fn options_table(settings: &debug::Settings, room: usize) -> Vec<u8> {
+    let mut table = Vec::new();
+    for name in settings.names().into_iter().filter(|name| (1..15).contains(&name.len())).take(room.saturating_sub(1)) {
+        let mut entry = [0u8; 16];
+        entry[0] = settings.of(name);
+        entry[1..=name.len()].copy_from_slice(name.as_bytes());
+        table.extend(entry);
+    }
+    if room > 0 {
+        table.extend([settings.all, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    table
 }
 
 impl<H: Host<File = crate::files::MacFile> + 'static, P: base_nt::process::ThisProcess + 'static> Calls<H, P>
@@ -242,5 +297,40 @@ where
         if let Some(calls) = self.0.upgrade().filter(|_| hwnd != DESKTOP) {
             calls.keep_picture(hwnd, size, pixels);
         }
+    }
+}
+
+#[cfg(test)]
+mod options_tests {
+    use super::*;
+
+    fn entries(text: &str, all: u8, room: usize) -> Vec<(String, u8)> {
+        options_table(&debug::parsed(text, all), room)
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|e| (String::from_utf8_lossy(&e[1..]).trim_end_matches('\0').to_owned(), e[0]))
+            .collect()
+    }
+
+    /// 开关照 Wine 的写法：点了名的照名字排好，最后一条没名字的是别的频道；fixme、err、warn、trace 是低到高四位
+    #[test]
+    fn the_table_is_sorted_and_ends_with_the_default() {
+        let entry = |name: &str, bits| (name.to_owned(), bits);
+        assert_eq!(entries("", 0b11, 65), [entry("", 0b11)]);
+        assert_eq!(entries("+all", 0, 65), [entry("", 0b1111)]);
+        assert_eq!(
+            entries("warn+dwrite,err+all,-ver,trace+d2d", 0b11, 65),
+            [entry("d2d", 0b1011), entry("dwrite", 0b0111), entry("ver", 0), entry("", 0b11)]
+        );
+    }
+
+    /// 名字放不下（最长 14 个字）的不收；地方不够时少放几条，没名字的那条一定在
+    #[test]
+    fn long_names_and_small_tables_are_cut() {
+        assert_eq!(entries("+abcdefghijklmnop,+abcdefghijklmn", 0, 65).len(), 2);
+        let three = entries("+a,+b,+c,+d", 0, 3);
+        assert_eq!(three.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a", "b", ""]);
+        assert_eq!(entries("+a,+b", 0, 1), [(String::new(), 0)]);
     }
 }

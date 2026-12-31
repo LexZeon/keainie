@@ -1,0 +1,72 @@
+desktop device: d14b6158 28d6ad3d 6b556968 ca67b562
+gpu: f13ebcd1 26c5dc23
+old device: d14b6158 28d6ad3d 6b556968 ca67b562
+drawing device:
+drawing context: 2ea67ed7
+drawing factory: 6f72c0a2
+visual: 2c4eef28
+without a gpu 00000000
+device without a gpu: d14b6158 28d6ad3d 6b556968 ca67b562
+handle 00000000 1
+open shared as IUnknown: 80070057, null
+open shared as target: 00000000, given
+open shared as visual: 00000000, given
+open shared as visual2: 00000000, given
+open shared as visual3: 80070057, null
+open shared as surface: 80070057, null
+open surface handle as IUnknown: 80070057, null
+open surface handle as target: 80070006, null
+open surface handle as visual: 80070006, null
+open surface handle as visual2: 80070006, null
+open surface handle as visual3: 80070057, null
+open surface handle as surface: 80070057, null
+open event as IUnknown: 80070057, null
+open event as target: 80070006, null
+open event as visual: 80070006, null
+open event as visual2: 80070006, null
+open event as visual3: 80070057, null
+open event as surface: 80070057, null
+open null as IUnknown: 80070006, null
+open null as target: 80070006, null
+open null as visual: 80070006, null
+open null as visual2: 80070006, null
+open null as visual3: 80070006, null
+open null as surface: 80070006, null
+nowhere to put it: 80070057
+window target 00000000
+visual end 00000000
+  nothing at the other end: ff0000 ff0000
+target end 00000000
+  opened, no root: ff0000 ff0000
+root 00000000
+  root set, not committed: ff0000 ff0000
+  committed at the target end only: 0000ff 0000ff
+  committed at both ends: 0000ff 0000ff
+  moved inside: ff0000 0000ff
+  moved outside: 0000ff 0000ff
+  back: 0000ff 0000ff
+  another root: 00ff00 ff0000
+a child on the visual end 80070057
+  with a child: 00ff00 ff0000
+content on the visual end 80004005
+  after content: 00ff00 ff0000
+content away 80004005
+  after content away: 00ff00 ff0000
+a second target end, same device 80070005
+a second target end, other device 80070005
+a second visual end 80070005
+  handle closed: 0000ff 0000ff
+  moved after the handle is closed: ff0000 0000ff
+  no root: ff0000 ff0000
+  root again: 0000ff 0000ff
+  target end let go: 0000ff 0000ff
+  and committed: 0000ff 0000ff
+  and committed outside: 0000ff 0000ff
+both ends on one device 00000000
+  two in a row: 0000ff 0000ff
+event 80070057, at once 0, after an empty commit 0, after a change 0
+numbers 0: 00000000, written 0
+numbers 1: 00000000, written 0
+numbers 2: 00000000, written 0
+numbers 3: 00000000, written 0
+done

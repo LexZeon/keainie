@@ -1,0 +1,226 @@
+flags before anything 00000000 4
+before RoInitialize: get 00000001 0
+  it: nothing
+originate(E_FAIL, H(L"early")) = 1, raised 0
+early: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "early" sid null, reference 00000000 null
+  language exception 00000000 null
+flags 00000000 4
+empty: get 00000001 0
+  it: nothing
+empty: old way 00000001, nothing
+originate(E_FAIL, H(L"boom")) = 1, raised 0
+boom: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "boom" sid null, reference 00000000 null
+  language exception 00000000 null
+  has IUnknown
+  has IErrorInfo
+  has IRestrictedErrorInfo
+  has ILanguageExceptionErrorInfo
+  has ILanguageExceptionErrorInfo2
+  has IMarshal
+again: get 00000001 0
+  it: nothing
+set 00000000
+put back: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "boom" sid null, reference 00000000 null
+  language exception 00000000 null
+same 1
+put back: old way 00000000, 00000000 "(the system's words)", source 00000000 "null", guid 00000000 0, help 00000000 "null" 00000000 0
+after the old way: get 00000001 0
+  it: nothing
+originate(E_FAIL, H(L"boom")) = 1, raised 0
+boom: old way 00000000, 00000000 "(the system's words)", source 00000000 "null", guid 00000000 0, help 00000000 "null" 00000000 0
+originate(E_FAIL, H(L"one")) = 1, raised 0
+originate(E_INVALIDARG, H(L"two")) = 1, raised 0
+two in a row: get 00000000 1
+  it: 00000000 error 80070057 "(the system's words)" "two" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(S_OK, H(L"fine")) = 0, raised 0
+fine: get 00000001 0
+  it: nothing
+originate(S_FALSE, H(L"fine")) = 0, raised 0
+originate(E_FAIL, NULL) = 1, raised 0
+no message: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(0x80040154, NULL) = 1, raised 0
+no message: get 00000000 1
+  it: 00000000 error 80040154 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(0x8abcdef0, NULL) = 1, raised 0
+unknown code, no message: get 00000000 1
+  it: 00000000 error 8abcdef0 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 0, L"text") = 1, raised 0
+W 0: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "text" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 2, L"text") = 1, raised 0
+W 2: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "te" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 9, L"text") = 1, raised 0
+W 9: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "text" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 0, NULL) = 1, raised 0
+W null: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 5, NULL) = 1, raised 0
+W 5 null: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 0, big) = 1, raised 0
+W long: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "abcdefghij... length 512" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(E_FAIL, H(big)) = 1, raised 0
+long: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "abcdefghij... length 512" sid null, reference 00000000 null
+  language exception 00000000 null
+originateW(E_FAIL, 1000, big) = 1, raised 0
+W 1000: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "abcdefghij... length 512" sid null, reference 00000000 null
+  language exception 00000000 null
+language(E_FAIL, H(L"spoken"), thing) = 1, raised 0
+language: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "spoken" sid null, reference 00000000 null
+  language exception 00000000 ours
+language(E_FAIL, NULL, thing) = 1, raised 0
+language, no message: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 ours
+language(S_OK, H(L"x"), thing) = 0, raised 0
+language(E_FAIL, H(L"x"), NULL) = 1, raised 0
+language, no exception: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "x" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(E_FAIL, H(L"first")) = 1, raised 0
+transform(E_FAIL, E_INVALIDARG, H(L"second")) = 1, raised 0
+transformed: get 00000000 1
+  it: 00000000 error 80070057 "(the system's words)" "second" sid null, reference 00000000 null
+  language exception 00000000 null
+transform(E_FAIL, E_FAIL, H(L"same")) = 0, raised 0
+same: get 00000001 0
+  it: nothing
+transform(S_OK, E_FAIL, H(L"from ok")) = 1, raised 0
+from ok: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "from ok" sid null, reference 00000000 null
+  language exception 00000000 null
+transform(E_FAIL, S_OK, H(L"to ok")) = 1, raised 0
+to ok: get 00000001 0
+  it: nothing
+transform(S_OK, S_FALSE, H(L"both ok")) = 0, raised 0
+transform(E_FAIL, E_INVALIDARG, NULL) = 1, raised 0
+transform, no message: get 00000000 1
+  it: 00000000 error 80070057 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+transformW(E_FAIL, E_INVALIDARG, 0, L"wide") = 1, raised 0
+transformed W: get 00000000 1
+  it: 00000000 error 80070057 "(the system's words)" "wide" sid null, reference 00000000 null
+  language exception 00000000 null
+capture(E_FAIL) = 0, raised 0
+captured: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(E_FAIL, H(L"was")) = 1, raised 0
+capture(E_FAIL) = 0, raised 0
+captured the same: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "was" sid null, reference 00000000 null
+  language exception 00000000 null
+originate(E_FAIL, H(L"was")) = 1, raised 0
+capture(E_INVALIDARG) = 0, raised 0
+captured another: get 00000000 1
+  it: 00000000 error 80070057 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+capture(S_OK) = 80070057, raised 0
+captured fine: get 00000001 0
+  it: nothing
+matching(E_FAIL, &q) = 0, raised 0
+matching nothing: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+after: get 00000001 0
+  it: nothing
+originate(E_FAIL, H(L"was")) = 1, raised 0
+matching(E_FAIL, &q) = 0, raised 0
+matching the same: 00000000 error 80004005 "(the system's words)" "was" sid null, reference 00000000 null
+  language exception 00000000 null
+after: get 00000001 0
+  it: nothing
+originate(E_FAIL, H(L"was")) = 1, raised 0
+matching(E_INVALIDARG, &q) = 0, raised 0
+matching another: 00000000 error 80070057 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+after: get 00000001 0
+  it: nothing
+matching(S_OK, &q) = 8000ffff, raised 0
+matching fine: nothing
+plain: get 00000001 0
+  it: nothing
+after plain: old way 00000001, nothing
+originate(E_FAIL, H(L"over plain")) = 1, raised 0
+over plain: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "over plain" sid null, reference 00000000 null
+  language exception 00000000 null
+matching(E_FAIL, &q) = 0, raised 0
+matching plain: 00000000 error 80004005 "(the system's words)" "(the system's words)" sid null, reference 00000000 null
+  language exception 00000000 null
+capture(E_FAIL) = 0, raised 0
+captured plain: get 00000001 0
+  it: nothing
+originate(E_FAIL, H(L"mine")) = 1, raised 0
+other thread: get 00000001 0
+  it: nothing
+this thread: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "mine" sid null, reference 00000000 null
+  language exception 00000000 null
+flags 0: 00000000 now 0
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 1: 00000000 now 1
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 2: 00000000 now 2
+originate(E_FAIL, H(L"flagged")) = 1, raised 1 40080201 with 3
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 4: 00000000 now 4
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "flagged" sid null, reference 00000000 null
+  language exception 00000000 null
+flagged: old way 00000001, nothing
+flags 8: 00000000 now 8
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 10: 80070057 now 8
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 3: 00000000 now 3
+originate(E_FAIL, H(L"flagged")) = 1, raised 1 40080201 with 3
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+flags 5: 00000000 now 5
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000000 1
+  it: 00000000 error 80004005 "(the system's words)" "flagged" sid null, reference 00000000 null
+  language exception 00000000 null
+flagged: old way 00000001, nothing
+flags 9: 00000000 now 9
+originate(E_FAIL, H(L"flagged")) = 1, raised 0
+flagged: get 00000001 0
+  it: nothing
+flagged: old way 00000001, nothing
+no room for flags 80004003

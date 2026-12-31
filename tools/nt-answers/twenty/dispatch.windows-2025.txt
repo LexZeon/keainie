@@ -1,0 +1,58 @@
+have 1 1 1 1
+schedule nothing 0 1400
+schedule a dead window 0 1400
+schedule the desktop 0 5
+schedule HWND_MESSAGE 0 1400
+after the refused: status 0
+  end 
+schedule a window 2 77
+after one: status 400040
+  proc 0060 0 0 in send 0
+  end 
+schedule a window again 2 77
+schedule a window twice 2 77
+after two: status 400040
+  proc 0060 0 0 in send 0
+  proc 0060 0 0 in send 0
+  end 
+schedule a message window 2 77
+after a message window: status 400040
+  proc 0060 0 0 in send 0
+  end 
+schedule with one posted before 2 77
+between two posted: status 1480148
+  got 8001 1 0 window 1
+  proc 8001 1 0 in send 0
+  got 8002 2 0 window 1
+  proc 8002 2 0 in send 0
+  proc 0060 0 0 in send 0
+  end 
+schedule with a timer due 2 77
+timer due and posted: status 1580158
+  got 8003 3 0 window 1
+  proc 8003 3 0 in send 0
+  proc 0060 0 0 in send 0
+  got 0113 0 0 window 1
+  proc 0113 0 0 in send 0
+  end 
+schedule with a paint due 2 77
+paint due: status 600060
+  proc 0060 0 0 in send 0
+  got 000f 0 0 window 1
+  proc 000f 0 0 in send 0
+  end 
+schedule another thread's window 2 77
+after another's: status 0
+  end 
+schedule then destroyed 2 77
+window gone: status 400040
+  end 
+mouse on 0
+mouse for the thread 1 77, on 0
+mouse for the thread 1 77, on 0
+touchpad 0 0 87
+touchpad 1 1 77
+touchpad 2 1 77
+touchpad 0 1 77
+for the process 1 77, on 1
+off again 0 5, on 1

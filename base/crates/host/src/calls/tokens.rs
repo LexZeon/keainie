@@ -18,7 +18,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut bytes = [0; N];
         self.memory.read(at, &mut bytes).then_some(bytes).ok_or(Status::ACCESS_VIOLATION)
     }
-    fn u64_at(&self, at: u64) -> Result<u64, Status> {
+    pub(super) fn u64_at(&self, at: u64) -> Result<u64, Status> {
         self.bytes_at(at).map(u64::from_le_bytes)
     }
     fn u32_at(&self, at: u64) -> Result<u32, Status> {

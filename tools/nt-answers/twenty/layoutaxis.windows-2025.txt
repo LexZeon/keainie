@@ -1,0 +1,47 @@
+  nothing set at 0: count 0, 00000000 [0 4294967295] | old 400 5 0 [0 4294967295] as plain
+  old way bold at 0: count 0, 00000000 [0 4294967295] | old 700 5 0 [0 4294967295] as bold
+  old way italic at 0: count 0, 00000000 [0 4294967295] | old 400 5 2 [0 4294967295] as italic
+three widths differ 1
+bold by axis 00000000
+  bold at 0: count 1, 00000000 [0 4294967295] wght=700 | old 400 5 0 [0 4294967295] as bold
+  bold at 13: count 1, 00000000 [0 4294967295] wght=700 | old 400 5 0 [0 4294967295] as bold
+  bold at 20: count 1, 00000000 [0 4294967295] wght=700 | old 400 5 0 [0 4294967295] as bold
+  then old way plain at 0: count 1, 00000000 [0 4294967295] wght=700 | old 400 5 0 [0 4294967295] as bold
+italic by axis 00000000
+  italic at 0: count 2, 00000000 [0 4294967295] ital=1 slnt=-12 | old 400 5 0 [0 4294967295] as italic
+all five 00000000
+  five at 0: count 5, 00000000 [0 4294967295] wght=700 wdth=100 slnt=0 ital=0 opsz=12 | old 400 5 0 [0 4294967295] as bold
+part 00000000
+  part at 0: count 0, 00000000 [0 2] | old 400 5 0 [0 2] another
+  part at 2: count 1, 00000000 [2 3] wght=700 | old 400 5 0 [2 3] another
+  part at 4: count 1, 00000000 [2 3] wght=700 | old 400 5 0 [2 3] another
+  part at 5: count 0, 00000000 [5 4294967290] | old 400 5 0 [5 4294967290] another
+over the part 00000000
+  over at 0: count 2, 00000000 [0 4294967295] ital=1 slnt=-12 | old 400 5 0 [0 4294967295] as italic
+  over at 2: count 2, 00000000 [0 4294967295] ital=1 slnt=-12 | old 400 5 0 [0 4294967295] as italic
+none 00000000
+  none at 0: count 0, 00000000 [0 4294967295] | old 400 5 0 [0 4294967295] as plain
+  none at 2: count 0, 00000000 [0 4294967295] | old 400 5 0 [0 4294967295] as plain
+missing 80070057
+  missing at 0: count 0, 00000000 [0 4294967295] | old 400 5 0 [0 4294967295] as plain
+twice 00000000
+  twice at 0: count 2, 00000000 [0 4294967295] wght=700 wght=300 | old 400 5 0 [0 4294967295] as bold
+odd tag 00000000
+  odd at 0: count 1, 00000000 [0 4294967295] xyzw=5 | old 400 5 0 [0 4294967295] as plain
+old bold, then odd 00000000
+  old bold, then odd at 0: count 1, 00000000 [0 4294967295] xyzw=5 | old 700 5 0 [0 4294967295] as bold
+empty range 00000000
+  empty range at 0: count 0, 00000000 [0 4294967295] | old 400 5 0 [0 4294967295] as plain
+past the end 00000000
+  past at 100: count 1, 00000000 [100 5] wght=700 | old 400 5 0 [100 5] as plain
+format3 00000000
+format count 0
+format set 00000000 count 1 weight 400
+  from the format at 0: count 1, 00000000 [0 4294967295] wght=700 | old 400 5 0 [0 4294967295] as bold
+format italic: weight 400 style 0
+  from the italic format at 0: count 2, 00000000 [0 4294967295] ital=1 slnt=-12 | old 400 5 0 [0 4294967295] as italic
+made with axes 00000000
+ count 5 00000000 wght=700 wdth=100 slnt=0 ital=0 opsz=12 weight 400 stretch 5 style 0
+  from the made one at 0: count 5, 00000000 [0 4294967295] wght=700 wdth=100 slnt=0 ital=0 opsz=12 | old 400 5 0 [0 4294967295] as bold
+made with none 00000000 count 0 weight 400
+done

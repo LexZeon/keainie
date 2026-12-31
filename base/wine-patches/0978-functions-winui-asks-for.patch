@@ -1,0 +1,1450 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase、user32、dcomp、windows.ui：WinUI 3 的运行时要的一批函数和系统类
+
+包的名字换算、内存让出（OfferVirtualMemory 一族）、开发者模式、功能开关：twenty/appkit.c。
+PathCchRenameExtension 给带两个点的名字换后缀以前换不上：twenty/renext.c。
+user32 只有编号的几个（2546、2557、2561、2574、2582）和 GetWindowBand、IsWindowInDestroy：twenty/dispatch.c、dpipoint.c、appkit.c。
+这条线程有没有派发队列：twenty/dqcurrent.c。用户语言、程序语言：twenty/applang.c。
+DirectComposition：合成目标放掉以后，马上在同一个窗口再建，不再答“已经有了”（twenty/dcagain.cpp）；1040 号给一个合成用的句柄。
+文字输入的文档管理器收下 WinUI 3 登记的那种通知（twenty/dimsink.c）；设计模式答不是。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/apisetschema/apisetschema.spec
++++ b/dlls/apisetschema/apisetschema.spec
+@@ -1,5 +1,6 @@
+ apiset api-ms-win-appmodel-runtime-internal-l1-1-1 = kernelbase.dll
+ apiset api-ms-win-appmodel-runtime-l1-1-2 = kernelbase.dll
++apiset api-ms-win-appmodel-unlock-l1-1-0 = kernelbase.dll
+ apiset api-ms-win-audiocore-spatial-config-l1-1-0 = windows.media.devices.dll
+ apiset api-ms-win-base-bootconfig-l1-1-0 = advapi32.dll
+ apiset api-ms-win-base-util-l1-1-0 = advapi32.dll
+--- a/dlls/bcp47langs/Makefile.in
++++ b/dlls/bcp47langs/Makefile.in
+@@ -1,5 +1,6 @@
+ MODULE    = bcp47langs.dll
+ IMPORTLIB = bcp47langs
++IMPORTS   = combase
+ 
+ SOURCES = \
+ 	main.c
+--- a/dlls/bcp47langs/bcp47langs.spec
++++ b/dlls/bcp47langs/bcp47langs.spec
+@@ -31,7 +31,7 @@
+ @ stub DllGetActivationFactory
+ @ stub DllGetClassObject
+ @ stub GetApplicationLanguageOverride
+-@ stub GetApplicationLanguages
++@ stdcall GetApplicationLanguages(ptr long ptr)
+ @ stub GetApplicationManifestLanguages
+ @ stub GetAppropriateUserLocaleForUserLanguages
+ @ stub GetAppropriateUserPreferredAndDisplayLanguagesForUser
+--- a/dlls/bcp47langs/main.c
++++ b/dlls/bcp47langs/main.c
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdlib.h>
+ 
+ #include "windef.h"
+ #include "winbase.h"
+@@ -57,8 +58,40 @@
+     return S_OK;
+ }
+ 
++/* twenty/applang.c：用户排的语言，中间隔 delim；delim 是 0 的照多段字串的写法，末尾也带一个。
++ * 程序、线程自己选的界面语言不算在里头。 */
+ HRESULT WINAPI GetUserLanguages(WCHAR delim, HSTRING *langs)
+ {
+-    FIXME("%lc, %p\n", delim, langs);
+-    return S_OK;
++    ULONG count, length = 0, i;
++    WCHAR *list;
++    HRESULT hr;
++
++    TRACE("%#x, %p\n", delim, langs);
++
++    if (!langs) return E_INVALIDARG;
++    *langs = NULL;
++    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, NULL, &length))
++        return HRESULT_FROM_WIN32(GetLastError());
++    if (!(list = malloc(length * sizeof(*list)))) return E_OUTOFMEMORY;
++    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, list, &length) || length < 2)
++    {
++        free(list);
++        return E_FAIL;
++    }
++    length -= delim ? 2 : 1;
++    for (i = 0; delim && i < length; i++) if (!list[i]) list[i] = delim;
++    hr = WindowsCreateString(list, length, langs);
++    free(list);
++    return hr;
+ }
++
++/* twenty/applang.c：没打包的程序答没有包；给了包名的答用户的语言，不管那个包在不在 */
++HRESULT WINAPI GetApplicationLanguages(HSTRING package, WCHAR delim, HSTRING *langs)
++{
++    TRACE("%s, %#x, %p\n", debugstr_w(WindowsGetStringRawBuffer(package, NULL)), delim, langs);
++
++    if (!langs) return E_INVALIDARG;
++    *langs = NULL;
++    if (WindowsIsStringEmpty(package)) return HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE);
++    return GetUserLanguages(delim, langs);
++}
+--- a/dlls/coremessaging/coremessaging.spec
++++ b/dlls/coremessaging/coremessaging.spec
+@@ -16,11 +16,11 @@
+ @ stub CoreUIRouteToTestRegistrar
+ @ stub CoreUIUninitializeTestService
+ @ stdcall CreateDispatcherQueueController(long long long ptr)
+-@ stub CreateDispatcherQueueForCurrentThread
++@ stdcall CreateDispatcherQueueForCurrentThread(ptr)
+ @ stdcall -private DllCanUnloadNow()
+ @ stdcall -private DllGetActivationFactory(ptr ptr)
+ @ stub DllGetClassObject
+-@ stub GetDispatcherQueueForCurrentThread
++@ stdcall GetDispatcherQueueForCurrentThread(ptr)
+ @ stub MsgBlobCreateShared
+ @ stub MsgBlobCreateStack
+ @ stub MsgBufferShare
+--- a/dlls/coremessaging/queue.c
++++ b/dlls/coremessaging/queue.c
+@@ -842,4 +842,21 @@
+ HRESULT queue_factory( IActivationFactory **out )
+ {
+     return factory_qi( &statics.IActivationFactory_iface, &IID_IActivationFactory, (void **)out );
++}
++
++/* 这两个没有公开文档（nt-answers twenty/dqcurrent.c）：线程没有队列的，头一个答成功、给空的，第二个当场建一个；
++ * 有的都给那一个。 */
++HRESULT WINAPI GetDispatcherQueueForCurrentThread( IDispatcherQueue **out )
++{
++    return current( &statics.IDispatcherQueueStatics_iface, out );
+ }
++
++HRESULT WINAPI CreateDispatcherQueueForCurrentThread( IDispatcherQueue **out )
++{
++    struct queue *q;
++    HRESULT hr = current( &statics.IDispatcherQueueStatics_iface, out );
++    if (FAILED(hr) || *out) return hr;
++    if (FAILED(hr = queue_create( FALSE, DQTAT_COM_NONE, &q ))) return hr;
++    *out = &q->IDispatcherQueue_iface; /* queue_create 给的那份引用就归调用的人，线程自己另有一份 */
++    return S_OK;
++}
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -5,7 +5,7 @@
+ 1033 stub @
+ 1038 stub @
+ 1039 stub @
+-1040 stub @
++1040 stdcall -noname create_shared_handle(ptr)
+ 1041 stub @
+ 1042 stub @
+ 
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -67,26 +67,32 @@
+     return S_OK;
+ }
+ 
++/* 画图的线程和程序各拿各的：程序放掉的那一刻窗口就空出来了，马上能再建一个（nt-answers twenty/dcagain.c），
++ * 正画着的那一帧画完再放内存。 */
++static void target_let_go(struct target *t)
++{
++    if (InterlockedDecrement(&t->held)) return;
++    scene_lock();
++    plan_drop(t->plan);
++    scene_unlock();
++    drop_renderer(t);
++    release_device(t->device);
++    free(t);
++}
++
+ static ULONG WINAPI target_drop(IDCompositionTarget *i)
+ {
+     struct target *t = (struct target *)i, **p;
+-    ULONG ref;
++    ULONG ref = InterlockedDecrement(&t->refs);
++    if (ref) return ref;
+     scene_lock();
+-    if (!(ref = InterlockedDecrement(&t->refs)))
+-    {
+-        for (p = &targets; *p && *p != t; p = &(*p)->next) {}
+-        if (*p) *p = t->next;
+-        node_drop(t->root);
+-        plan_drop(t->plan);
+-    }
++    for (p = &targets; *p && *p != t; p = &(*p)->next) {}
++    if (*p) *p = t->next;
++    node_drop(t->root);
++    t->root = NULL;
+     scene_unlock();
+-    if (!ref)
+-    {
+-        drop_renderer(t);
+-        release_device(t->device);
+-        free(t);
+-    }
+-    return ref;
++    target_let_go(t);
++    return 0;
+ }
+ 
+ static HRESULT WINAPI set_root(IDCompositionTarget *i, IDCompositionVisual *visual)
+@@ -113,7 +119,7 @@
+     if (pid != GetCurrentProcessId()) return E_ACCESSDENIED;
+     if (!(t = calloc(1, sizeof(*t)))) return E_OUTOFMEMORY;
+     t->iface.lpVtbl = &target_vtbl;
+-    t->refs = 1;
++    t->refs = t->held = 1;
+     t->hwnd = hwnd;
+     t->top = !!top;
+     t->device = d;
+@@ -157,7 +163,7 @@
+         if (count && !frames) { hr = E_OUTOFMEMORY; count = 0; }
+         else for (t = targets; t; t = t->next) if (t->device == d && t->plan)
+         {
+-            target_add(&t->iface);
++            InterlockedIncrement(&t->held);
+             ++t->plan->refs;
+             frames[i++] = (struct frame){t,t->plan};
+         }
+@@ -178,7 +184,7 @@
+             scene_lock();
+             plan_drop(frames[i].plan);
+             scene_unlock();
+-            target_drop(&frames[i].target->iface);
++            target_let_go(frames[i].target);
+         }
+         free(frames);
+         scene_lock();
+@@ -502,6 +508,13 @@
+     return hr;
+ }
+ 
++/* 只有编号的 1040 号，没有公开文档。问真机：给的句柄和上面那种一样（Composition，权限 3），没地方放答 80070057。 */
++HRESULT WINAPI create_shared_handle(HANDLE *out)
++{
++    if (!out) return E_INVALIDARG;
++    return DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS,NULL,out);
++}
++
+ static BOOL surface_id(HANDLE h, GUID *id)
+ {
+     void *p;
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -42,7 +42,7 @@
+ struct target
+ {
+     IDCompositionTarget iface;
+-    LONG refs;
++    LONG refs, held; /* 程序拿着几份；连画图的线程在内还有几处要它 */
+     struct device *device;
+     HWND hwnd;
+     BOOL top;
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -225,6 +225,7 @@
+ @ stdcall -import ClearCommError(long ptr ptr)
+ @ stdcall CloseConsoleHandle(long)
+ @ stdcall -import CloseHandle(long)
++@ stdcall ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
+ # @ stub ClosePrivateNamespace
+ @ stdcall CloseProfileUserMapping()
+ @ stdcall -import ClosePseudoConsole(ptr)
+@@ -514,6 +515,7 @@
+ @ stdcall -import FindNextVolumeW(long ptr long)
+ @ stdcall -import FindNLSString(long long wstr long wstr long ptr)
+ @ stdcall -import FindNLSStringEx(wstr long wstr long wstr long ptr ptr ptr long)
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
+ @ stdcall FindResourceA(long str str)
+ @ stdcall FindResourceExA(long str str long)
+ @ stdcall -import FindResourceExW(long wstr wstr long)
+@@ -532,6 +534,7 @@
+ @ stdcall -import FlushViewOfFile(ptr long)
+ @ stdcall FoldStringA(long str long ptr long)
+ @ stdcall -import FoldStringW(long wstr long ptr long)
++@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr) kernelbase.FormatApplicationUserModelId
+ @ stdcall -import FormatMessageA(long ptr long long ptr long ptr)
+ @ stdcall -import FormatMessageW(long ptr long long ptr long ptr)
+ @ stdcall -import FreeConsole()
+@@ -778,6 +781,8 @@
+ @ stdcall -import GetOEMCP()
+ @ stdcall -import GetOverlappedResult(long ptr ptr long)
+ @ stdcall -import GetOverlappedResultEx(long ptr ptr long long)
++@ stdcall GetPackageFamilyNameFromToken(long ptr ptr) kernelbase.GetPackageFamilyNameFromToken
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
+ @ stdcall -import GetUserDefaultGeoName(ptr long)
+ @ stdcall -import GetUserPreferredUILanguages(long ptr ptr ptr)
+ @ stdcall GetPackageFamilyName(long ptr ptr) kernelbase.GetPackageFamilyName
+@@ -918,6 +923,14 @@
+ @ stdcall -import GetWindowsDirectoryW(ptr long)
+ @ stdcall -import GetWriteWatch(long ptr long ptr ptr ptr)
+ @ stdcall -import -arch=i386,x86_64 GetXStateFeaturesMask(ptr ptr)
++@ stdcall OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
++@ stdcall OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr) kernelbase.PackageFamilyNameFromFullName
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr) kernelbase.PackageFamilyNameFromId
++@ stdcall PackageFullNameFromId(ptr ptr ptr) kernelbase.PackageFullNameFromId
++@ stdcall ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
++@ stdcall SetThreadpoolTimerEx(ptr ptr long long) ntdll.TpSetTimerEx
++@ stdcall SetThreadpoolWaitEx(ptr long ptr ptr) ntdll.TpSetWaitEx
+ @ stdcall -import -arch=i386,x86_64 SetXStateFeaturesMask(ptr int64)
+ @ stdcall GlobalAddAtomA(str)
+ @ stdcall GlobalAddAtomW(wstr)
+@@ -1567,6 +1580,8 @@
+ @ stdcall -import TrySubmitThreadpoolCallback(ptr ptr ptr)
+ @ stdcall -import TzSpecificLocalTimeToSystemTime(ptr ptr ptr)
+ @ stdcall -import TzSpecificLocalTimeToSystemTimeEx(ptr ptr ptr)
++@ stdcall VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
++@ stdcall VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
+ # @ stub -arch=x86_64 uaw_lstrcmpW
+ # @ stub -arch=x86_64 uaw_lstrcmpiW
+ # @ stub -arch=x86_64 uaw_lstrlenW
+--- a/dlls/kernelbase/Makefile.in
++++ b/dlls/kernelbase/Makefile.in
+@@ -9,6 +9,7 @@
+ x86_64_EXTRADLLFLAGS = -Wl,--image-base,0x174000000
+ 
+ SOURCES = \
++	appmodel.c \
+ 	console.c \
+ 	debug.c \
+ 	file.c \
+--- /dev/null
++++ b/dlls/kernelbase/appmodel.c
+@@ -0,0 +1,363 @@
++/*
++ * Names of packages, and what a program without one is told
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Which names are good and what comes of them was asked of a real Windows, see tools/nt-answers/twenty/appkit.c in the
++ * Keainie repository. How a publisher becomes an id is told in the documentation of "PACKAGE_ID" and of MakeAppx:
++ * the first 64 bits of the SHA-256 of the UTF-16 name, five at a time. */
++
++#include <stdarg.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winnls.h"
++#include "winternl.h"
++#include "appmodel.h"
++#include "kernelbase.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(appmodel);
++
++#define PUBLISHER_ID_LENGTH 13
++
++static const WCHAR publisher_digits[] = L"0123456789abcdefghjkmnpqrstvwxyz";
++
++static BOOL is_name_char( WCHAR c )
++{
++    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-';
++}
++
++static BOOL is_publisher_id( const WCHAR *str )
++{
++    unsigned int i;
++
++    for (i = 0; i < PUBLISHER_ID_LENGTH; i++)
++        if (!str[i] || !wcschr( publisher_digits, str[i] >= 'A' && str[i] <= 'Z' ? str[i] + 32 : str[i] )) return FALSE;
++    return !str[i];
++}
++
++/* a name of a package may not begin like one of a device */
++static BOOL is_device( const WCHAR *name, unsigned int len )
++{
++    static const WCHAR *const devices[] = { L"con", L"prn", L"aux", L"nul" };
++    unsigned int i, first = 0;
++
++    while (first < len && name[first] != '.') first++;
++    if (first == 3) for (i = 0; i < ARRAY_SIZE(devices); i++) if (!wcsnicmp( name, devices[i], 3 )) return TRUE;
++    return first == 4 && (!wcsnicmp( name, L"com", 3 ) || !wcsnicmp( name, L"lpt", 3 )) && name[3] >= '1' && name[3] <= '9';
++}
++
++static BOOL is_package_name( const WCHAR *name, unsigned int len )
++{
++    unsigned int i;
++
++    if (len < 3 || len > 50 || name[len - 1] == '.' || is_device( name, len )) return FALSE;
++    for (i = 0; i < len; i++) if (!is_name_char( name[i] )) return FALSE;
++    return TRUE;
++}
++
++static BOOL is_family_name( const WCHAR *family )
++{
++    const WCHAR *end = family ? wcschr( family, '_' ) : NULL;
++
++    return end && is_package_name( family, end - family ) && is_publisher_id( end + 1 );
++}
++
++/* name_version_architecture_resource_publisher */
++static BOOL parse_full_name( const WCHAR *full, unsigned int *name_len, const WCHAR **publisher )
++{
++    static const WCHAR *const archs[] = { L"x86", L"arm", L"x64", L"neutral", L"arm64", L"x86a64" };
++    const WCHAR *part[5];
++    unsigned int len[5], i, n, digits;
++
++    if (!full) return FALSE;
++    for (i = 0;; i++)
++    {
++        part[i] = full;
++        while (*full && *full != '_') full++;
++        len[i] = full - part[i];
++        if (!*full) break;
++        if (i == 4) return FALSE;
++        full++;
++    }
++    if (i != 4 || !is_package_name( part[0], len[0] ) || !is_publisher_id( part[4] )) return FALSE;
++
++    for (i = 0; i < 4; i++)
++    {
++        for (n = digits = 0; *part[1] >= '0' && *part[1] <= '9'; part[1]++, digits++)
++            if ((n = n * 10 + *part[1] - '0') > 0xffff) return FALSE;
++        if (!digits || *part[1]++ != (i == 3 ? '_' : '.')) return FALSE;
++    }
++    for (i = 0; i < ARRAY_SIZE(archs); i++) if (lstrlenW( archs[i] ) == len[2] && !wcsnicmp( part[2], archs[i], len[2] )) break;
++    if (i == ARRAY_SIZE(archs) || len[3] > 30) return FALSE;
++    for (i = 0; i < len[3]; i++) if (!is_name_char( part[3][i] ) && !(part[3][i] == '~' && len[3] == 1)) return FALSE;
++
++    *name_len = len[0];
++    *publisher = part[4];
++    return TRUE;
++}
++
++/* What every one of these does with its place for the answer */
++static LONG give_name( const WCHAR *name, UINT32 *length, WCHAR *buffer )
++{
++    UINT32 room = *length;
++
++    if (room && !buffer) return ERROR_INVALID_PARAMETER;
++    *length = lstrlenW( name ) + 1;
++    if (room < *length) return ERROR_INSUFFICIENT_BUFFER;
++    memcpy( buffer, name, *length * sizeof(WCHAR) );
++    return ERROR_SUCCESS;
++}
++
++static UINT ror( UINT x, int n )
++{
++    return x >> n | x << (32 - n);
++}
++
++/* FIPS 180-4; only the first eight bytes are wanted */
++static ULONGLONG sha256_start( const BYTE *data, SIZE_T size )
++{
++    static const UINT k[64] =
++    {
++        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
++        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
++        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
++        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
++        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
++        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
++    };
++    UINT h[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
++    SIZE_T at, total = (size + 9 + 63) & ~(SIZE_T)63;
++    UINT w[64], s[8], i, a, b;
++
++    for (at = 0; at < total; at += 64)
++    {
++        for (i = 0; i < 64; i++)
++        {
++            SIZE_T pos = at + i;
++            BYTE byte = pos < size ? data[pos] : pos == size ? 0x80 : pos >= total - 8 ? (BYTE)((ULONGLONG)size * 8 >> 8 * (total - 1 - pos)) : 0;
++            w[i / 4] = w[i / 4] << 8 | byte;
++        }
++        for (i = 16; i < 64; i++)
++            w[i] = w[i - 16] + w[i - 7] + (ror( w[i - 15], 7 ) ^ ror( w[i - 15], 18 ) ^ w[i - 15] >> 3)
++                   + (ror( w[i - 2], 17 ) ^ ror( w[i - 2], 19 ) ^ w[i - 2] >> 10);
++        memcpy( s, h, sizeof(s) );
++        for (i = 0; i < 64; i++)
++        {
++            a = s[7] + (ror( s[4], 6 ) ^ ror( s[4], 11 ) ^ ror( s[4], 25 )) + ((s[4] & s[5]) ^ (~s[4] & s[6])) + k[i] + w[i];
++            b = (ror( s[0], 2 ) ^ ror( s[0], 13 ) ^ ror( s[0], 22 )) + ((s[0] & s[1]) ^ (s[0] & s[2]) ^ (s[1] & s[2]));
++            memmove( s + 1, s, 7 * sizeof(*s) );
++            s[4] += a;
++            s[0] = a + b;
++        }
++        for (i = 0; i < 8; i++) h[i] += s[i];
++    }
++    return (ULONGLONG)h[0] << 32 | h[1];
++}
++
++/* the publisher's id, from its name when there is one */
++static BOOL get_publisher_id( const PACKAGE_ID *id, WCHAR *ret )
++{
++    ULONGLONG hash;
++    unsigned int i;
++
++    if (!id->publisher)
++    {
++        if (!id->publisherId || !is_publisher_id( id->publisherId )) return FALSE;
++        lstrcpyW( ret, id->publisherId );
++        return TRUE;
++    }
++    hash = sha256_start( (const BYTE *)id->publisher, lstrlenW( id->publisher ) * sizeof(WCHAR) );
++    /* 64 bits and a zero make thirteen digits */
++    for (i = 0; i < PUBLISHER_ID_LENGTH; i++)
++        ret[i] = publisher_digits[(i < 12 ? hash >> (59 - 5 * i) : hash << 1) & 31];
++    ret[i] = 0;
++    return TRUE;
++}
++
++/***********************************************************************
++ *         PackageFamilyNameFromFullName   (kernelbase.@)
++ */
++LONG WINAPI PackageFamilyNameFromFullName( const WCHAR *full_name, UINT32 *length, WCHAR *family )
++{
++    WCHAR name[51 + PUBLISHER_ID_LENGTH + 1];
++    const WCHAR *publisher;
++    unsigned int len;
++
++    TRACE( "%s %p %p\n", debugstr_w(full_name), length, family );
++
++    if (!length || !parse_full_name( full_name, &len, &publisher )) return ERROR_INVALID_PARAMETER;
++    memcpy( name, full_name, len * sizeof(WCHAR) );
++    name[len] = '_';
++    lstrcpyW( name + len + 1, publisher );
++    return give_name( name, length, family );
++}
++
++/***********************************************************************
++ *         PackageFamilyNameFromId   (kernelbase.@)
++ */
++LONG WINAPI PackageFamilyNameFromId( const PACKAGE_ID *id, UINT32 *length, WCHAR *family )
++{
++    WCHAR name[51 + PUBLISHER_ID_LENGTH + 1], publisher[PUBLISHER_ID_LENGTH + 1];
++
++    TRACE( "%p %p %p\n", id, length, family );
++
++    if (!id || !length || !id->name || !is_package_name( id->name, lstrlenW( id->name ) ) || !get_publisher_id( id, publisher ))
++        return ERROR_INVALID_PARAMETER;
++    swprintf( name, ARRAY_SIZE(name), L"%s_%s", id->name, publisher );
++    return give_name( name, length, family );
++}
++
++/***********************************************************************
++ *         PackageFullNameFromId   (kernelbase.@)
++ */
++LONG WINAPI PackageFullNameFromId( const PACKAGE_ID *id, UINT32 *length, WCHAR *full_name )
++{
++    WCHAR name[128], publisher[PUBLISHER_ID_LENGTH + 1];
++    const WCHAR *arch, *resource;
++    unsigned int i;
++
++    TRACE( "%p %p %p\n", id, length, full_name );
++
++    if (!id || !length || !id->name || !is_package_name( id->name, lstrlenW( id->name ) ) || !get_publisher_id( id, publisher ))
++        return ERROR_INVALID_PARAMETER;
++    switch (id->processorArchitecture)
++    {
++    case PROCESSOR_ARCHITECTURE_INTEL: arch = L"x86"; break;
++    case PROCESSOR_ARCHITECTURE_ARM: arch = L"arm"; break;
++    case PROCESSOR_ARCHITECTURE_AMD64: arch = L"x64"; break;
++    case PROCESSOR_ARCHITECTURE_NEUTRAL: arch = L"neutral"; break;
++    case PROCESSOR_ARCHITECTURE_ARM64: arch = L"arm64"; break;
++    default: return ERROR_INVALID_PARAMETER;
++    }
++    resource = id->resourceId ? id->resourceId : L"";
++    if (lstrlenW( resource ) > 30) return ERROR_INVALID_PARAMETER;
++    for (i = 0; resource[i]; i++) if (!is_name_char( resource[i] ) && resource[i] != '~') return ERROR_INVALID_PARAMETER;
++
++    swprintf( name, ARRAY_SIZE(name), L"%s_%u.%u.%u.%u_%s_%s_%s", id->name, id->version.Major, id->version.Minor,
++              id->version.Build, id->version.Revision, arch, resource, publisher );
++    return give_name( name, length, full_name );
++}
++
++/***********************************************************************
++ *         FormatApplicationUserModelId   (kernelbase.@)
++ */
++LONG WINAPI FormatApplicationUserModelId( const WCHAR *family, const WCHAR *app, UINT32 *length, WCHAR *id )
++{
++    WCHAR name[51 + PUBLISHER_ID_LENGTH + 1 + 65];
++    unsigned int i;
++
++    TRACE( "%s %s %p %p\n", debugstr_w(family), debugstr_w(app), length, id );
++
++    if (!length || !app || !*app || lstrlenW( app ) > 64 || !is_family_name( family )) return ERROR_INVALID_PARAMETER;
++    for (i = 0; app[i]; i++) if (!is_name_char( app[i] ) && app[i] != '_') return ERROR_INVALID_PARAMETER;
++    swprintf( name, ARRAY_SIZE(name), L"%s!%s", family, app );
++    return give_name( name, length, id );
++}
++
++/***********************************************************************
++ *         VerifyPackageFamilyName   (kernelbase.@)
++ */
++LONG WINAPI VerifyPackageFamilyName( const WCHAR *family )
++{
++    return is_family_name( family ) ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
++}
++
++/***********************************************************************
++ *         VerifyPackageFullName   (kernelbase.@)
++ */
++LONG WINAPI VerifyPackageFullName( const WCHAR *full_name )
++{
++    const WCHAR *publisher;
++    unsigned int len;
++
++    return parse_full_name( full_name, &len, &publisher ) ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
++}
++
++/* There is no way to install a package, so none of the following ever finds one */
++
++/***********************************************************************
++ *         OpenPackageInfoByFullName   (kernelbase.@)
++ */
++LONG WINAPI OpenPackageInfoByFullName( const WCHAR *full_name, const UINT32 reserved, PACKAGE_INFO_REFERENCE *info )
++{
++    TRACE( "%s %#x %p\n", debugstr_w(full_name), reserved, info );
++    if (reserved || !info || VerifyPackageFullName( full_name )) return ERROR_INVALID_PARAMETER;
++    return ERROR_NOT_FOUND;
++}
++
++/***********************************************************************
++ *         GetPackageInfo   (kernelbase.@)
++ */
++LONG WINAPI GetPackageInfo( PACKAGE_INFO_REFERENCE info, const UINT32 flags, UINT32 *length, BYTE *buffer, UINT32 *count )
++{
++    TRACE( "%p %#x %p %p %p\n", info, flags, length, buffer, count );
++    return ERROR_INVALID_PARAMETER;
++}
++
++/***********************************************************************
++ *         ClosePackageInfo   (kernelbase.@)
++ */
++LONG WINAPI ClosePackageInfo( PACKAGE_INFO_REFERENCE info )
++{
++    TRACE( "%p\n", info );
++    return ERROR_INVALID_PARAMETER;
++}
++
++/***********************************************************************
++ *         FindPackagesByPackageFamily   (kernelbase.@)
++ */
++LONG WINAPI FindPackagesByPackageFamily( const WCHAR *family, UINT32 filters, UINT32 *count, WCHAR **full_names,
++                                         UINT32 *length, WCHAR *buffer, UINT32 *properties )
++{
++    const WCHAR *end = family ? wcschr( family, '_' ) : NULL;
++
++    TRACE( "%s %#x %p %p %p %p %p\n", debugstr_w(family), filters, count, full_names, length, buffer, properties );
++    if (!count || !length || (*count && !full_names) || (*length && !buffer)) return ERROR_INVALID_PARAMETER;
++    if (family && !*family) return ERROR_MORE_DATA;
++    /* only the part in front of the first underscore is looked at (nt-answers twenty/appkit.c) */
++    if (!end || !is_package_name( family, end - family )) return ERROR_INVALID_PARAMETER;
++    *count = *length = 0;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *         GetPackageFamilyNameFromToken   (kernelbase.@)
++ */
++LONG WINAPI GetPackageFamilyNameFromToken( HANDLE token, UINT32 *length, WCHAR *family )
++{
++    TRACE( "%p %p %p\n", token, length, family );
++    return token && length ? APPMODEL_ERROR_NO_PACKAGE : ERROR_INVALID_PARAMETER;
++}
++
++/***********************************************************************
++ *         IsDeveloperModeEnabled   (kernelbase.@)
++ *
++ * The switch in the settings that lets packages without a signature in. It starts out off.
++ */
++HRESULT WINAPI IsDeveloperModeEnabled( BOOL *enabled )
++{
++    TRACE( "%p\n", enabled );
++    *enabled = FALSE;
++    return S_OK;
++}
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -138,7 +138,7 @@
+ @ stdcall ClearCommError(long ptr ptr)
+ # @ stub CloseGlobalizationUserSettingsKey
+ @ stdcall CloseHandle(long)
+-# @ stub ClosePackageInfo
++@ stdcall ClosePackageInfo(ptr)
+ # @ stub ClosePrivateNamespace
+ @ stdcall ClosePseudoConsole(ptr)
+ # @ stub CloseState
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
+@@ -396,7 +396,7 @@
+ @ stdcall FlushViewOfFile(ptr long)
+ @ stdcall FoldStringW(long wstr long ptr long)
+ # @ stub ForceSyncFgPolicyInternal
+-# @ stub FormatApplicationUserModelId
++@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr)
+ @ stdcall FormatMessageA(long ptr long long ptr long ptr)
+ @ stdcall FormatMessageW(long ptr long long ptr long ptr)
+ @ stdcall FreeConsole()
+@@ -629,11 +629,11 @@
+ # @ stub GetPackageApplicationResourcesContext
+ # @ stub GetPackageContext
+ @ stdcall GetPackageFamilyName(long ptr ptr)
+-# @ stub GetPackageFamilyNameFromToken
++@ stdcall GetPackageFamilyNameFromToken(long ptr ptr)
+ @ stdcall GetPackageFullName(long ptr ptr)
+ # @ stub GetPackageFullNameFromToken
+ # @ stub GetPackageId
+-# @ stub GetPackageInfo
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr)
+ # @ stub GetPackageInstallTime
+ # @ stub GetPackageOSMaxVersionTested
+ # @ stub GetPackagePath
+@@ -898,7 +898,7 @@
+ @ stdcall IsDBCSLeadByte(long)
+ @ stdcall IsDBCSLeadByteEx(long long)
+ @ stdcall IsDebuggerPresent()
+-# @ stub IsDeveloperModeEnabled
++@ stdcall IsDeveloperModeEnabled(ptr)
+ # @ stub IsDeveloperModePolicyApplied
+ # @ stub IsEnclaveTypeSupported
+ # @ stub IsGlobalizationUserSettingsKeyRedirected
+@@ -1022,7 +1022,7 @@
+ @ stdcall ObjectDeleteAuditAlarmW(wstr ptr long)
+ @ stdcall ObjectOpenAuditAlarmW(wstr ptr wstr wstr ptr long long long ptr long long ptr)
+ @ stdcall ObjectPrivilegeAuditAlarmW(wstr ptr long long ptr long)
+-# @ stub OfferVirtualMemory
++@ stdcall OfferVirtualMemory(ptr long long)
+ @ stdcall OpenEventA(long long str)
+ @ stdcall OpenEventW(long long wstr)
+ @ stdcall OpenFileById(long ptr long long ptr long)
+@@ -1030,7 +1030,7 @@
+ @ stdcall OpenFileMappingW(long long wstr)
+ # @ stub OpenGlobalizationUserSettingsKey
+ @ stdcall OpenMutexW(long long wstr)
+-# @ stub OpenPackageInfoByFullName
++@ stdcall OpenPackageInfoByFullName(wstr long ptr)
+ # @ stub OpenPackageInfoByFullNameForUser
+ # @ stub OpenPrivateNamespaceW
+ @ stdcall OpenProcess(long long long)
+@@ -1048,10 +1048,10 @@
+ @ stdcall OutputDebugStringA(str)
+ @ stdcall OutputDebugStringW(wstr)
+ # @ stub OverrideRoamingDataModificationTimesInRange
+-# @ stub PackageFamilyNameFromFullName
+-# @ stub PackageFamilyNameFromId
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr)
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr)
+ # @ stub PackageFamilyNameFromProductId
+-# @ stub PackageFullNameFromId
++@ stdcall PackageFullNameFromId(ptr ptr ptr)
+ # @ stub PackageFullNameFromProductId
+ @ stdcall PackageIdFromFullName(wstr long ptr ptr)
+ # @ stub PackageIdFromProductId
+@@ -1297,7 +1297,7 @@
+ @ stdcall ReadProcessMemory(long ptr ptr long ptr)
+ # @ stub ReadStateAtomValue
+ # @ stub ReadStateContainerValue
+-# @ stub ReclaimVirtualMemory
++@ stdcall ReclaimVirtualMemory(ptr long)
+ # @ stub RefreshPolicyExInternal
+ # @ stub RefreshPolicyInternal
+ @ stdcall RegCloseKey(long)
+@@ -1548,9 +1548,9 @@
+ @ stdcall SetThreadpoolThreadMaximum(ptr long) ntdll.TpSetPoolMaxThreads
+ @ stdcall SetThreadpoolThreadMinimum(ptr long) ntdll.TpSetPoolMinThreads
+ @ stdcall SetThreadpoolTimer(ptr ptr long long) ntdll.TpSetTimer
+-# @ stub SetThreadpoolTimerEx
++@ stdcall SetThreadpoolTimerEx(ptr ptr long long) ntdll.TpSetTimerEx
+ @ stdcall SetThreadpoolWait(ptr long ptr) ntdll.TpSetWait
+-# @ stub SetThreadpoolWaitEx
++@ stdcall SetThreadpoolWaitEx(ptr long ptr ptr) ntdll.TpSetWaitEx
+ @ stdcall SetTimeZoneInformation(ptr)
+ @ stdcall SetTokenInformation(long long ptr long)
+ @ stdcall SetUnhandledExceptionFilter(ptr)
+@@ -1647,7 +1647,7 @@
+ @ stdcall SystemTimeToTzSpecificLocalTime(ptr ptr ptr)
+ @ stdcall SystemTimeToTzSpecificLocalTimeEx(ptr ptr ptr)
+ @ stdcall TerminateProcess(long long)
+-# @ stub TerminateProcessOnMemoryExhaustion
++@ stdcall TerminateProcessOnMemoryExhaustion(long)
+ @ stdcall TerminateThread(long long)
+ @ stdcall TlsAlloc()
+ @ stdcall TlsFree(long)
+@@ -1717,8 +1717,8 @@
+ @ stdcall VerQueryValueW(ptr wstr ptr ptr)
+ @ stdcall -ret64 VerSetConditionMask(long long long long) ntdll.VerSetConditionMask
+ # @ stub VerifyApplicationUserModelId
+-# @ stub VerifyPackageFamilyName
+-# @ stub VerifyPackageFullName
++@ stdcall VerifyPackageFamilyName(wstr)
++@ stdcall VerifyPackageFullName(wstr)
+ # @ stub VerifyPackageId
+ # @ stub VerifyPackageRelativeApplicationId
+ # @ stub VerifyScripts
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -105,7 +105,54 @@
+ #define ROUND_ADDR(addr) ((void *)((UINT_PTR)(addr) & ~page_mask))
+ #define ROUND_SIZE(addr,size) (((SIZE_T)(size) + ((UINT_PTR)(addr) & page_mask) + page_mask) & ~page_mask)
+ 
++/* Memory that is offered may be thrown away at any time; until it is taken back it cannot be touched. Nothing is
++ * thrown away here, a Mac puts what is not used into compressed memory by itself. */
++
++static BOOL is_whole_range( const void *addr, SIZE_T size, DWORD protect )
++{
++    MEMORY_BASIC_INFORMATION info;
++
++    return addr && size && !((ULONG_PTR)addr & 0xfff) && !(size & 0xfff)
++           && VirtualQuery( addr, &info, sizeof(info) ) == sizeof(info) && info.State == MEM_COMMIT
++           && info.Type == MEM_PRIVATE && info.Protect == protect && info.RegionSize >= size;
++}
++
+ /***********************************************************************
++ *             OfferVirtualMemory   (kernelbase.@)
++ */
++DWORD WINAPI OfferVirtualMemory( void *addr, SIZE_T size, OFFER_PRIORITY priority )
++{
++    DWORD old;
++
++    TRACE( "%p %#Ix %u\n", addr, size, priority );
++    if (priority < VmOfferPriorityVeryLow || priority > VmOfferPriorityNormal || !is_whole_range( addr, size, PAGE_READWRITE ))
++        return ERROR_INVALID_PARAMETER;
++    return VirtualProtect( addr, size, PAGE_NOACCESS, &old ) ? ERROR_SUCCESS : GetLastError();
++}
++
++/***********************************************************************
++ *             ReclaimVirtualMemory   (kernelbase.@)
++ */
++DWORD WINAPI ReclaimVirtualMemory( const void *addr, SIZE_T size )
++{
++    DWORD old;
++
++    TRACE( "%p %#Ix\n", addr, size );
++    if (!is_whole_range( addr, size, PAGE_NOACCESS )) return ERROR_INVALID_PARAMETER;
++    return VirtualProtect( (void *)addr, size, PAGE_READWRITE, &old ) ? ERROR_SUCCESS : GetLastError();
++}
++
++/***********************************************************************
++ *             TerminateProcessOnMemoryExhaustion   (kernelbase.@)
++ */
++void WINAPI TerminateProcessOnMemoryExhaustion( SIZE_T size )
++{
++    ERR( "no memory for %#Ix bytes, the program ends itself\n", size );
++    NtTerminateProcess( GetCurrentProcess(), STATUS_NO_MEMORY );
++}
++
++
++/***********************************************************************
+  *             DiscardVirtualMemory   (kernelbase.@)
+  */
+ DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
+--- a/dlls/kernelbase/path.c
++++ b/dlls/kernelbase/path.c
+@@ -841,15 +841,30 @@
+ 
+ HRESULT WINAPI PathCchRenameExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
+ {
++    const WCHAR *existing, *next;
++    SIZE_T length, extension_length;
+     HRESULT hr;
+ 
+     TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
+ 
+-    hr = PathCchRemoveExtension(path, size);
++    if (!path || !size || size > PATHCCH_MAX_CCH || !extension) return E_INVALIDARG;
++
++    /* 新后缀不合规矩的，原来的名字一个字不动（nt-answers twenty/renext.c） */
++    if (*extension == '.') extension++;
++    for (next = extension; *next; next++)
++        if (*next == '.' || *next == ' ' || *next == '\\') return E_INVALIDARG;
++
++    hr = PathCchFindExtension(path, size, &existing);
+     if (FAILED(hr)) return hr;
+ 
+-    hr = PathCchAddExtension(path, size, extension);
+-    return FAILED(hr) ? hr : S_OK;
++    /* 直接接在原来的后缀那里：先去再加的话，a.b.c 剩下的 .b 会被当成已有的后缀，新的加不上 */
++    length = existing - path;
++    path[length] = 0;
++    if (!(extension_length = next - extension)) return S_OK;
++    if (length + 1 < size) path[length++] = '.';
++    /* 放不下的，放得下几个字留几个 */
++    lstrcpynW(path + length, extension, min(size - length, extension_length + 1));
++    return length + extension_length < size ? S_OK : STRSAFE_E_INSUFFICIENT_BUFFER;
+ }
+ 
+ HRESULT WINAPI PathCchSkipRoot(const WCHAR *path, const WCHAR **root_end)
+--- a/dlls/msctf/documentmgr.c
++++ b/dlls/msctf/documentmgr.c
+@@ -31,6 +31,7 @@
+ #include "winerror.h"
+ #include "objbase.h"
+ 
++#include "olectl.h"
+ #include "msctf.h"
+ #include "msctf_internal.h"
+ 
+@@ -49,6 +50,7 @@
+     ITfThreadMgrEventSink* ThreadMgrSink;
+ 
+     struct list TransitoryExtensionSink;
++    struct list UndocumentedSink;
+ } DocumentMgr;
+ 
+ typedef struct tagEnumTfContext {
+@@ -95,6 +97,7 @@
+     if (This->contextStack[1])
+         ITfContext_Release(This->contextStack[1]);
+     free_sinks(&This->TransitoryExtensionSink);
++    free_sinks(&This->UndocumentedSink);
+     CompartmentMgr_Destructor(This->CompartmentMgr);
+     free(This);
+ }
+@@ -310,6 +313,8 @@
+ /*****************************************************
+  * ITfSource functions
+  *****************************************************/
++static const GUID IID_undocumented_document_sink = {0xcd91d690, 0xa7e8, 0x4265, {0x9b, 0x38, 0x8b, 0xb3, 0xbb, 0xab, 0xa7, 0xde}};
++
+ static HRESULT WINAPI DocumentMgrSource_AdviseSink(ITfSource *iface,
+         REFIID riid, IUnknown *punk, DWORD *pdwCookie)
+ {
+@@ -327,8 +332,14 @@
+                            COOKIE_MAGIC_DMSINK, punk, pdwCookie);
+     }
+ 
+-    FIXME("(%p) Unhandled Sink: %s\n",This,debugstr_guid(riid));
+-    return E_NOTIMPL;
++    /* 没文档的一种，WinUI 3 会登记；真 Windows 收下，平常不叫它（tools/nt-answers/twenty/dimsink.c） */
++    if (IsEqualIID(riid, &IID_undocumented_document_sink))
++        return advise_sink(&This->UndocumentedSink, &IID_undocumented_document_sink,
++                           COOKIE_MAGIC_DMSINK, punk, pdwCookie);
++
++    WARN("(%p) Unhandled Sink: %s\n",This,debugstr_guid(riid));
++    *pdwCookie = ~0u;
++    return CONNECT_E_CANNOTCONNECT;
+ }
+ 
+ static HRESULT WINAPI DocumentMgrSource_UnadviseSink(ITfSource *iface, DWORD pdwCookie)
+@@ -366,6 +377,7 @@
+     This->refCount = 1;
+     This->ThreadMgrSink = ThreadMgrSink;
+     list_init(&This->TransitoryExtensionSink);
++    list_init(&This->UndocumentedSink);
+ 
+     CompartmentMgr_Constructor((IUnknown*)&This->ITfDocumentMgr_iface, &IID_IUnknown, (IUnknown**)&This->CompartmentMgr);
+     Context_Constructor(processId,NULL,&This->ITfDocumentMgr_iface, &This->initialContext, &cookie);
+--- a/dlls/powrprof/powrprof.c
++++ b/dlls/powrprof/powrprof.c
+@@ -371,6 +371,12 @@
+ {
+     FIXME("(%lu,%p,%p,%p) stub!\n", version, callback, context, handle);
+     return E_NOTIMPL;
++}
++
++HRESULT WINAPI PowerUnregisterFromEffectivePowerModeNotifications(void *handle)
++{
++    FIXME("(%p) stub!\n", handle);
++    return S_OK;
+ }
+ 
+ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
+--- a/dlls/powrprof/powrprof.spec
++++ b/dlls/powrprof/powrprof.spec
+@@ -18,6 +18,7 @@
+ @ stdcall PowerReadDCValue (ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall PowerReadFriendlyName (ptr ptr ptr ptr ptr ptr)
+ @ stdcall PowerRegisterForEffectivePowerModeNotifications(long ptr ptr ptr)
++@ stdcall PowerUnregisterFromEffectivePowerModeNotifications(ptr)
+ @ stdcall PowerRegisterSuspendResumeNotification(long ptr ptr)
+ @ stdcall PowerUnregisterSuspendResumeNotification(ptr)
+ @ stdcall PowerSettingRegisterNotification(ptr long ptr ptr)
+--- a/dlls/shcore/main.c
++++ b/dlls/shcore/main.c
+@@ -2566,15 +2566,54 @@
+ void WINAPI SubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION *subscription,
+                                                     FEATURE_STATE_CHANGE_CALLBACK *callback, void *context)
+ {
+-    FIXME("(%p, %p, %p) stub\n", subscription, callback, context);
++    TRACE("(%p, %p, %p)\n", subscription, callback, context);
++
++    /* The features meant are parts of Windows that are switched on bit by bit. None of them is here, so none ever
++     * changes; the program only wants to see that it got something. */
++    *subscription = (FEATURE_STATE_CHANGE_SUBSCRIPTION)callback;
+ }
+ 
+ /*************************************************************************
++ * UnsubscribeFeatureStateChangeNotification        [SHCORE.@]
++ */
++void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION subscription)
++{
++    TRACE("(%p)\n", subscription);
++}
++
++/*************************************************************************
++ * RecordFeatureUsage        [SHCORE.@]
++ */
++void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const char *origin)
++{
++    TRACE("(%u, %u, %u, %s)\n", feature, kind, addend, debugstr_a(origin));
++}
++
++/*************************************************************************
++ * RecordFeatureError        [SHCORE.@]
++ */
++void WINAPI RecordFeatureError(UINT32 feature, const void *error)
++{
++    TRACE("(%u, %p)\n", feature, error);
++}
++
++/*************************************************************************
++ * GetFeatureVariant        [SHCORE.@]
++ */
++UINT32 WINAPI GetFeatureVariant(UINT32 feature, FEATURE_CHANGE_TIME change_time, UINT32 *payload, BOOL *has_notification)
++{
++    TRACE("(%u, %u, %p, %p)\n", feature, change_time, payload, has_notification);
++    *payload = 0;
++    *has_notification = FALSE;
++    return 0;
++}
++
++/*************************************************************************
+  * GetFeatureEnabledState        [SHCORE.@]
+  */
+ FEATURE_ENABLED_STATE WINAPI GetFeatureEnabledState(UINT32 feature, FEATURE_CHANGE_TIME change_time)
+ {
+-    FIXME("(%u, %u) stub\n", feature, change_time);
++    TRACE("(%u, %u)\n", feature, change_time);
+     return FEATURE_ENABLED_STATE_DEFAULT;
+ }
+ 
+--- a/dlls/shcore/shcore.spec
++++ b/dlls/shcore/shcore.spec
+@@ -10,7 +10,7 @@
+ @ stdcall GetDpiForMonitor(long long ptr ptr)
+ @ stub GetDpiForShellUIComponent
+ @ stdcall GetFeatureEnabledState(long long)
+-# @ stub GetFeatureVariant
++@ stdcall GetFeatureVariant(long long ptr ptr)
+ @ stdcall GetProcessDpiAwareness(long ptr)
+ @ stdcall GetProcessReference(ptr)
+ @ stdcall GetScaleFactorForDevice(long)
+@@ -30,8 +30,8 @@
+ @ stdcall IsOS(long)
+ # @ stub IsProcessInIsolatedContainer
+ # @ stub IsProcessInWDAGContainer
+-# @ stub RecordFeatureError
+-# @ stub RecordFeatureUsage
++@ stdcall RecordFeatureError(long ptr)
++@ stdcall RecordFeatureUsage(long long long ptr)
+ @ stdcall RegisterScaleChangeEvent(ptr ptr)
+ @ stdcall RegisterScaleChangeNotifications(long ptr long ptr)
+ @ stub RevokeScaleChangeNotifications
+@@ -94,7 +94,7 @@
+ @ stdcall SetProcessReference(ptr)
+ @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
+ @ stub UnregisterScaleChangeEvent
+-# @ stub UnsubscribeFeatureStateChangeNotification
++@ stdcall UnsubscribeFeatureStateChangeNotification(ptr)
+ 
+ 100 stub -noname SHManagedCreateStreamOnFile
+ 101 stub -noname SHManagedCreateFile
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -68,7 +68,7 @@
+ 2554 stub @
+ 2555 stub @
+ 2556 stub -noname SetActivationFilter  # NtUserSetActivationFilter
+-2557 stub @
++2557 stdcall -noname convert_point_between_awareness(ptr long long)
+ 2558 stub @
+ 2559 stub -noname GetOwnerTransformedMonitorRect  # NtUserGetOwnerTransformedMonitorRect
+ 2560 stub @
+@@ -85,7 +85,7 @@
+ 2571 stub SetCoreWindow  # NtUserSetCoreWindow
+ 2572 stub @
+ 2573 stub @
+-2574 stub @
++2574 stdcall -noname nothing_attached(long)
+ 2575 stub @
+ 2576 stub -noname SetCoreWindowPartner  # NtUserSetCoreWindowPartner
+ 
+@@ -696,7 +696,7 @@
+ @ stdcall GetUserObjectSecurity(long ptr ptr long ptr)
+ # @ stub GetWinStationInfo
+ @ stdcall GetWindow(long long)
+-# @ stub GetWindowBand
++@ stdcall GetWindowBand(long ptr)
+ # @ stub GetWindowCompositionAttribute
+ # @ stub GetWindowCompositionInfo
+ @ stdcall GetWindowContextHelpId(long) NtUserGetWindowContextHelpId
+@@ -806,7 +806,7 @@
+ @ stdcall IsWindow(long)
+ @ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)
+-# @ stub IsWindowInDestroy
++@ stdcall IsWindowInDestroy(long)
+ @ stdcall IsWindowRedirectedForPrint(long)
+ @ stdcall IsWindowUnicode(long)
+ @ stdcall IsWindowVisible(long)
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1853,4 +1853,69 @@
+ WORD WINAPI TileChildWindows( HWND parent, UINT flags )
+ {
+     return TileWindows( parent, flags, NULL, 0, NULL );
++}
++
++/* user32 的 2574 号，只有编号，没有名字。WinUI 3 拿每个承载内容的窗口来问。
++ * 问真机（twenty/noname.c）：窗口不在答 0、错误 87；顶层的、子窗口、只收消息的、桌面都答 0，不动错误码。 */
++LONG_PTR WINAPI nothing_attached( HWND hwnd )
++{
++    if (!IsWindow( hwnd )) SetLastError( ERROR_INVALID_PARAMETER );
++    return 0;
++}
++
++/* 没有公开文档，照真机的答案（twenty/appkit.c）：平常的窗口、桌面都在第 1 层（ZBID_DESKTOP）。 */
++BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
++{
++    if (!IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (!band)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *band = 1;
++    return TRUE;
+ }
++
++/* 没有公开文档，照真机的答案（twenty/appkit.c）：从 WM_DESTROY 起答 128，平常答 0，窗口不在的错误 1400。 */
++BOOL WINAPI IsWindowInDestroy( HWND hwnd )
++{
++    return NtUserCallHwnd( hwnd, 0x4b454454 );
++}
++
++/* 2557 号没有公开的名字：把一个点从一种缩放感知的坐标换到另一种（nt-answers twenty/dpipoint.c）。
++ * 感知不合规矩的答 0、错误码 87，点是空的也答 1。两边都是每屏感知的，坐标本来就一样；
++ * 别的照那个点所在的显示器换。 */
++BOOL WINAPI convert_point_between_awareness( POINT *point, DPI_AWARENESS_CONTEXT from, DPI_AWARENESS_CONTEXT to )
++{
++    DPI_AWARENESS_CONTEXT before;
++    UINT dpi_from, dpi_to, dpi_x, dpi_y;
++    HMONITOR monitor;
++
++    /* 0x11（跟着系统、没写是几 DPI）IsValidDpiAwarenessContext 认，这里不认 */
++    if (!IsValidDpiAwarenessContext( from ) || !IsValidDpiAwarenessContext( to ) ||
++        from == (DPI_AWARENESS_CONTEXT)0x11 || to == (DPI_AWARENESS_CONTEXT)0x11)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!point) return TRUE;
++
++    before = SetThreadDpiAwarenessContext( from );
++    monitor = MonitorFromPoint( *point, MONITOR_DEFAULTTONEAREST );
++    SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE );
++    if (!NtUserGetDpiForMonitor( monitor, 0, &dpi_x, &dpi_y )) dpi_x = USER_DEFAULT_SCREEN_DPI;
++    SetThreadDpiAwarenessContext( before );
++
++    if (!(dpi_from = GetDpiFromDpiAwarenessContext( from ))) dpi_from = dpi_x;
++    if (!(dpi_to = GetDpiFromDpiAwarenessContext( to ))) dpi_to = dpi_x;
++    if (dpi_from != dpi_to)
++    {
++        point->x = MulDiv( point->x, dpi_to, dpi_from );
++        point->y = MulDiv( point->y, dpi_to, dpi_from );
++    }
++    return TRUE;
++}
+--- a/dlls/windows.applicationmodel/designmode.c
++++ b/dlls/windows.applicationmodel/designmode.c
+@@ -125,9 +125,10 @@
+ 
+ static HRESULT WINAPI design_mode_statics_DesignModeEnabled(IDesignModeStatics *iface, boolean *value)
+ {
+-    FIXME("iface %p, value %p.\n", iface, value);
++    TRACE("iface %p, value %p.\n", iface, value);
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static const struct IDesignModeStaticsVtbl design_mode_statics_vtbl =
+@@ -147,9 +148,10 @@
+ 
+ static HRESULT WINAPI design_mode_statics2_DesignMode2Enabled(IDesignModeStatics2 *iface, boolean *value)
+ {
+-    FIXME("iface %p, value %p.\n", iface, value);
++    TRACE("iface %p, value %p.\n", iface, value);
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static const struct IDesignModeStatics2Vtbl design_mode_statics2_vtbl =
+--- a/dlls/windows.ui/Makefile.in
++++ b/dlls/windows.ui/Makefile.in
+@@ -4,6 +4,7 @@
+ SOURCES = \
+ 	accessibilitysettings.c \
+ 	classes.idl \
++	corewindow.c \
+ 	inputpane.c \
+ 	main.c \
+ 	uisettings.c \
+--- a/dlls/windows.ui/classes.idl
++++ b/dlls/windows.ui/classes.idl
+@@ -35,6 +35,10 @@
+ import "windows.ui.windowmanagement.idl";
+ import "windows.ui.viewmanagement.idl";
+ 
++namespace Windows.UI.Core {
++    runtimeclass CoreWindow;
++}
++
+ namespace Windows.UI.ViewManagement {
+     runtimeclass AccessibilitySettings;
+     runtimeclass UISettings;
+--- /dev/null
++++ b/dlls/windows.ui/corewindow.c
+@@ -0,0 +1,151 @@
++/* WinRT Windows.UI.Core.CoreWindow Implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* 桌面程序的线程没有核心窗口，GetForCurrentThread 答成功、给空的。它只有静态的一半，不能自己建。
++ * Microsoft.UI.Input 建每个内容窗口以前都来问一次。 */
++#define WIDL_using_Windows_UI_Core
++#include "private.h"
++#include "windows.ui.core.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(ui);
++
++struct corewindow_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    ICoreWindowStatic ICoreWindowStatic_iface;
++    LONG ref;
++};
++
++static inline struct corewindow_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct corewindow_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct corewindow_statics *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_ICoreWindowStatic ))
++        *out = &impl->ICoreWindowStatic_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    struct corewindow_statics *impl = impl_from_IActivationFactory( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    struct corewindow_statics *impl = impl_from_IActivationFactory( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_UI_Core_CoreWindow,
++                                ARRAY_SIZE(RuntimeClass_Windows_UI_Core_CoreWindow) - 1, class_name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( corewindow_static, ICoreWindowStatic, struct corewindow_statics, IActivationFactory_iface );
++
++static HRESULT WINAPI corewindow_static_GetForCurrentThread( ICoreWindowStatic *iface, ICoreWindow **window )
++{
++    TRACE( "iface %p, window %p.\n", iface, window );
++    *window = NULL;
++    return S_OK;
++}
++
++static const struct ICoreWindowStaticVtbl corewindow_static_vtbl =
++{
++    corewindow_static_QueryInterface,
++    corewindow_static_AddRef,
++    corewindow_static_Release,
++
++    /* IInspectable methods */
++    corewindow_static_GetIids,
++    corewindow_static_GetRuntimeClassName,
++    corewindow_static_GetTrustLevel,
++
++    /* ICoreWindowStatic methods */
++    corewindow_static_GetForCurrentThread,
++};
++
++static struct corewindow_statics corewindow_statics =
++{
++    {&factory_vtbl},
++    {&corewindow_static_vtbl},
++    1,
++};
++
++IActivationFactory *corewindow_factory = &corewindow_statics.IActivationFactory_iface;
+--- a/dlls/windows.ui/main.c
++++ b/dlls/windows.ui/main.c
+@@ -19,6 +19,7 @@
+ 
+ #include "initguid.h"
+ #include "private.h"
++#include "windows.ui.core.h"
+ 
+ #include "wine/debug.h"
+ 
+@@ -50,6 +51,9 @@
+     if (!wcscmp( buffer, RuntimeClass_Windows_UI_ViewManagement_InputPane ))
+         IActivationFactory_QueryInterface( inputpane_factory, &IID_IActivationFactory, (void **)factory );
+ 
++    if (!wcscmp( buffer, RuntimeClass_Windows_UI_Core_CoreWindow ))
++        IActivationFactory_QueryInterface( corewindow_factory, &IID_IActivationFactory, (void **)factory );
++
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+--- a/dlls/windows.ui/private.h
++++ b/dlls/windows.ui/private.h
+@@ -40,6 +40,7 @@
+ extern IActivationFactory *uisettings_factory;
+ extern IActivationFactory *uiviewsettings_factory;
+ extern IActivationFactory *inputpane_factory;
++extern IActivationFactory *corewindow_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+--- a/include/appmodel.h
++++ b/include/appmodel.h
+@@ -87,6 +87,11 @@
+ }
+ PACKAGE_ID;
+ 
++typedef struct _PACKAGE_INFO_REFERENCE
++{
++    void *reserved;
++} *PACKAGE_INFO_REFERENCE;
++
+ LONG WINAPI AppPolicyGetMediaFoundationCodecLoading(HANDLE token, AppPolicyMediaFoundationCodecLoading *policy);
+ LONG WINAPI AppPolicyGetProcessTerminationMethod(HANDLE token, AppPolicyProcessTerminationMethod *policy);
+ LONG WINAPI AppPolicyGetShowDeveloperDiagnostic(HANDLE token, AppPolicyShowDeveloperDiagnostic *policy);
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -79,6 +79,14 @@
+ typedef PTOP_LEVEL_EXCEPTION_FILTER LPTOP_LEVEL_EXCEPTION_FILTER;
+ 
+ #define OFS_MAXPATHNAME 128
++typedef enum OFFER_PRIORITY
++{
++    VmOfferPriorityVeryLow = 1,
++    VmOfferPriorityLow,
++    VmOfferPriorityBelowNormal,
++    VmOfferPriorityNormal
++} OFFER_PRIORITY;
++
+ typedef struct _OFSTRUCT
+ {
+     BYTE cBytes;

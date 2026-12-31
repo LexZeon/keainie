@@ -1,0 +1,571 @@
+factory 00000000
+make string "12" 00000000 1
+string "12" as u8 80028ca0
+string "12" as i16 80028ca0
+string "12" as u16 80028ca0
+string "12" as i32 80028ca0
+string "12" as u32 80028ca0
+string "12" as i64 80028ca0
+string "12" as u64 80028ca0
+string "12" as f32 80028ca0
+string "12" as f64 80028ca0
+string "12" as c16 80028ca0
+string "12" as boolean_ 80028ca0
+string "12" as string 00000000 "12"
+string "12" as guid 80028ca0
+string "12" as date 80028ca0
+string "12" as span 80028ca0
+string "12" as point 80028ca0
+string "12" as size 80028ca0
+string "12" as rect 80028ca0
+make string "abc" 00000000 1
+string "abc" as u8 80028ca0
+string "abc" as i16 80028ca0
+string "abc" as u16 80028ca0
+string "abc" as i32 80028ca0
+string "abc" as u32 80028ca0
+string "abc" as i64 80028ca0
+string "abc" as u64 80028ca0
+string "abc" as f32 80028ca0
+string "abc" as f64 80028ca0
+string "abc" as c16 80028ca0
+string "abc" as boolean_ 80028ca0
+string "abc" as string 00000000 "abc"
+string "abc" as guid 80028ca0
+string "abc" as date 80028ca0
+string "abc" as span 80028ca0
+string "abc" as point 80028ca0
+string "abc" as size 80028ca0
+string "abc" as rect 80028ca0
+make string " 12" 00000000 1
+string " 12" as u8 80028ca0
+string " 12" as i16 80028ca0
+string " 12" as u16 80028ca0
+string " 12" as i32 80028ca0
+string " 12" as u32 80028ca0
+string " 12" as i64 80028ca0
+string " 12" as u64 80028ca0
+string " 12" as f32 80028ca0
+string " 12" as f64 80028ca0
+string " 12" as c16 80028ca0
+string " 12" as boolean_ 80028ca0
+string " 12" as string 00000000 " 12"
+string " 12" as guid 80028ca0
+string " 12" as date 80028ca0
+string " 12" as span 80028ca0
+string " 12" as point 80028ca0
+string " 12" as size 80028ca0
+string " 12" as rect 80028ca0
+make string "1.5" 00000000 1
+string "1.5" as u8 80028ca0
+string "1.5" as i16 80028ca0
+string "1.5" as u16 80028ca0
+string "1.5" as i32 80028ca0
+string "1.5" as u32 80028ca0
+string "1.5" as i64 80028ca0
+string "1.5" as u64 80028ca0
+string "1.5" as f32 80028ca0
+string "1.5" as f64 80028ca0
+string "1.5" as c16 80028ca0
+string "1.5" as boolean_ 80028ca0
+string "1.5" as string 00000000 "1.5"
+string "1.5" as guid 80028ca0
+string "1.5" as date 80028ca0
+string "1.5" as span 80028ca0
+string "1.5" as point 80028ca0
+string "1.5" as size 80028ca0
+string "1.5" as rect 80028ca0
+make string "true" 00000000 1
+string "true" as u8 80028ca0
+string "true" as i16 80028ca0
+string "true" as u16 80028ca0
+string "true" as i32 80028ca0
+string "true" as u32 80028ca0
+string "true" as i64 80028ca0
+string "true" as u64 80028ca0
+string "true" as f32 80028ca0
+string "true" as f64 80028ca0
+string "true" as c16 80028ca0
+string "true" as boolean_ 80028ca0
+string "true" as string 00000000 "true"
+string "true" as guid 80028ca0
+string "true" as date 80028ca0
+string "true" as span 80028ca0
+string "true" as point 80028ca0
+string "true" as size 80028ca0
+string "true" as rect 80028ca0
+make string "True" 00000000 1
+string "True" as u8 80028ca0
+string "True" as i16 80028ca0
+string "True" as u16 80028ca0
+string "True" as i32 80028ca0
+string "True" as u32 80028ca0
+string "True" as i64 80028ca0
+string "True" as u64 80028ca0
+string "True" as f32 80028ca0
+string "True" as f64 80028ca0
+string "True" as c16 80028ca0
+string "True" as boolean_ 80028ca0
+string "True" as string 00000000 "True"
+string "True" as guid 80028ca0
+string "True" as date 80028ca0
+string "True" as span 80028ca0
+string "True" as point 80028ca0
+string "True" as size 80028ca0
+string "True" as rect 80028ca0
+make string "FALSE" 00000000 1
+string "FALSE" as u8 80028ca0
+string "FALSE" as i16 80028ca0
+string "FALSE" as u16 80028ca0
+string "FALSE" as i32 80028ca0
+string "FALSE" as u32 80028ca0
+string "FALSE" as i64 80028ca0
+string "FALSE" as u64 80028ca0
+string "FALSE" as f32 80028ca0
+string "FALSE" as f64 80028ca0
+string "FALSE" as c16 80028ca0
+string "FALSE" as boolean_ 80028ca0
+string "FALSE" as string 00000000 "FALSE"
+string "FALSE" as guid 80028ca0
+string "FALSE" as date 80028ca0
+string "FALSE" as span 80028ca0
+string "FALSE" as point 80028ca0
+string "FALSE" as size 80028ca0
+string "FALSE" as rect 80028ca0
+make string "1" 00000000 1
+string "1" as u8 80028ca0
+string "1" as i16 80028ca0
+string "1" as u16 80028ca0
+string "1" as i32 80028ca0
+string "1" as u32 80028ca0
+string "1" as i64 80028ca0
+string "1" as u64 80028ca0
+string "1" as f32 80028ca0
+string "1" as f64 80028ca0
+string "1" as c16 80028ca0
+string "1" as boolean_ 80028ca0
+string "1" as string 00000000 "1"
+string "1" as guid 80028ca0
+string "1" as date 80028ca0
+string "1" as span 80028ca0
+string "1" as point 80028ca0
+string "1" as size 80028ca0
+string "1" as rect 80028ca0
+make string "-3" 00000000 1
+string "-3" as u8 80028ca0
+string "-3" as i16 80028ca0
+string "-3" as u16 80028ca0
+string "-3" as i32 80028ca0
+string "-3" as u32 80028ca0
+string "-3" as i64 80028ca0
+string "-3" as u64 80028ca0
+string "-3" as f32 80028ca0
+string "-3" as f64 80028ca0
+string "-3" as c16 80028ca0
+string "-3" as boolean_ 80028ca0
+string "-3" as string 00000000 "-3"
+string "-3" as guid 80028ca0
+string "-3" as date 80028ca0
+string "-3" as span 80028ca0
+string "-3" as point 80028ca0
+string "-3" as size 80028ca0
+string "-3" as rect 80028ca0
+make string "0x10" 00000000 1
+string "0x10" as u8 80028ca0
+string "0x10" as i16 80028ca0
+string "0x10" as u16 80028ca0
+string "0x10" as i32 80028ca0
+string "0x10" as u32 80028ca0
+string "0x10" as i64 80028ca0
+string "0x10" as u64 80028ca0
+string "0x10" as f32 80028ca0
+string "0x10" as f64 80028ca0
+string "0x10" as c16 80028ca0
+string "0x10" as boolean_ 80028ca0
+string "0x10" as string 00000000 "0x10"
+string "0x10" as guid 80028ca0
+string "0x10" as date 80028ca0
+string "0x10" as span 80028ca0
+string "0x10" as point 80028ca0
+string "0x10" as size 80028ca0
+string "0x10" as rect 80028ca0
+make string "" 00000000 1
+string "" as u8 80028ca0
+string "" as i16 80028ca0
+string "" as u16 80028ca0
+string "" as i32 80028ca0
+string "" as u32 80028ca0
+string "" as i64 80028ca0
+string "" as u64 80028ca0
+string "" as f32 80028ca0
+string "" as f64 80028ca0
+string "" as c16 80028ca0
+string "" as boolean_ 80028ca0
+string "" as string 00000000 ""
+string "" as guid 80028ca0
+string "" as date 80028ca0
+string "" as span 80028ca0
+string "" as point 80028ca0
+string "" as size 80028ca0
+string "" as rect 80028ca0
+make string "3000000000" 00000000 1
+string "3000000000" as u8 80028ca0
+string "3000000000" as i16 80028ca0
+string "3000000000" as u16 80028ca0
+string "3000000000" as i32 80028ca0
+string "3000000000" as u32 80028ca0
+string "3000000000" as i64 80028ca0
+string "3000000000" as u64 80028ca0
+string "3000000000" as f32 80028ca0
+string "3000000000" as f64 80028ca0
+string "3000000000" as c16 80028ca0
+string "3000000000" as boolean_ 80028ca0
+string "3000000000" as string 00000000 "3000000000"
+string "3000000000" as guid 80028ca0
+string "3000000000" as date 80028ca0
+string "3000000000" as span 80028ca0
+string "3000000000" as point 80028ca0
+string "3000000000" as size 80028ca0
+string "3000000000" as rect 80028ca0
+make string "1e3" 00000000 1
+string "1e3" as u8 80028ca0
+string "1e3" as i16 80028ca0
+string "1e3" as u16 80028ca0
+string "1e3" as i32 80028ca0
+string "1e3" as u32 80028ca0
+string "1e3" as i64 80028ca0
+string "1e3" as u64 80028ca0
+string "1e3" as f32 80028ca0
+string "1e3" as f64 80028ca0
+string "1e3" as c16 80028ca0
+string "1e3" as boolean_ 80028ca0
+string "1e3" as string 00000000 "1e3"
+string "1e3" as guid 80028ca0
+string "1e3" as date 80028ca0
+string "1e3" as span 80028ca0
+string "1e3" as point 80028ca0
+string "1e3" as size 80028ca0
+string "1e3" as rect 80028ca0
+make string "A" 00000000 1
+string "A" as u8 80028ca0
+string "A" as i16 80028ca0
+string "A" as u16 80028ca0
+string "A" as i32 80028ca0
+string "A" as u32 80028ca0
+string "A" as i64 80028ca0
+string "A" as u64 80028ca0
+string "A" as f32 80028ca0
+string "A" as f64 80028ca0
+string "A" as c16 80028ca0
+string "A" as boolean_ 80028ca0
+string "A" as string 00000000 "A"
+string "A" as guid 80028ca0
+string "A" as date 80028ca0
+string "A" as span 80028ca0
+string "A" as point 80028ca0
+string "A" as size 80028ca0
+string "A" as rect 80028ca0
+make string "{01020304-0506-0708-090a-0b0c0d0e0f10}" 00000000 1
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as u8 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as i16 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as u16 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as i32 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as u32 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as i64 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as u64 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as f32 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as f64 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as c16 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as boolean_ 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as string 00000000 "{01020304-0506-0708-090a-0b0c0d0e0f10}"
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as guid 00000000 01020304-0506-0708-090a-0b0c0d0e0f10
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as date 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as span 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as point 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as size 80028ca0
+string "{01020304-0506-0708-090a-0b0c0d0e0f10}" as rect 80028ca0
+make string "01020304-0506-0708-090a-0b0c0d0e0f10" 00000000 1
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as u8 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as i16 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as u16 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as i32 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as u32 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as i64 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as u64 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as f32 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as f64 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as c16 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as boolean_ 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as string 00000000 "01020304-0506-0708-090a-0b0c0d0e0f10"
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as guid 00000000 01020304-0506-0708-090a-0b0c0d0e0f10
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as date 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as span 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as point 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as size 80028ca0
+string "01020304-0506-0708-090a-0b0c0d0e0f10" as rect 80028ca0
+make string "1,234" 00000000 1
+string "1,234" as u8 80028ca0
+string "1,234" as i16 80028ca0
+string "1,234" as u16 80028ca0
+string "1,234" as i32 80028ca0
+string "1,234" as u32 80028ca0
+string "1,234" as i64 80028ca0
+string "1,234" as u64 80028ca0
+string "1,234" as f32 80028ca0
+string "1,234" as f64 80028ca0
+string "1,234" as c16 80028ca0
+string "1,234" as boolean_ 80028ca0
+string "1,234" as string 00000000 "1,234"
+string "1,234" as guid 80028ca0
+string "1,234" as date 80028ca0
+string "1,234" as span 80028ca0
+string "1,234" as point 80028ca0
+string "1,234" as size 80028ca0
+string "1,234" as rect 80028ca0
+make string "+5" 00000000 1
+string "+5" as u8 80028ca0
+string "+5" as i16 80028ca0
+string "+5" as u16 80028ca0
+string "+5" as i32 80028ca0
+string "+5" as u32 80028ca0
+string "+5" as i64 80028ca0
+string "+5" as u64 80028ca0
+string "+5" as f32 80028ca0
+string "+5" as f64 80028ca0
+string "+5" as c16 80028ca0
+string "+5" as boolean_ 80028ca0
+string "+5" as string 00000000 "+5"
+string "+5" as guid 80028ca0
+string "+5" as date 80028ca0
+string "+5" as span 80028ca0
+string "+5" as point 80028ca0
+string "+5" as size 80028ca0
+string "+5" as rect 80028ca0
+make string "12 " 00000000 1
+string "12 " as u8 80028ca0
+string "12 " as i16 80028ca0
+string "12 " as u16 80028ca0
+string "12 " as i32 80028ca0
+string "12 " as u32 80028ca0
+string "12 " as i64 80028ca0
+string "12 " as u64 80028ca0
+string "12 " as f32 80028ca0
+string "12 " as f64 80028ca0
+string "12 " as c16 80028ca0
+string "12 " as boolean_ 80028ca0
+string "12 " as string 00000000 "12 "
+string "12 " as guid 80028ca0
+string "12 " as date 80028ca0
+string "12 " as span 80028ca0
+string "12 " as point 80028ca0
+string "12 " as size 80028ca0
+string "12 " as rect 80028ca0
+make c16 A 00000000 1
+c16 A as u8 80028ca0
+c16 A as i16 80028ca0
+c16 A as u16 80028ca0
+c16 A as i32 80028ca0
+c16 A as u32 80028ca0
+c16 A as i64 80028ca0
+c16 A as u64 80028ca0
+c16 A as f32 80028ca0
+c16 A as f64 80028ca0
+c16 A as c16 00000000 U+0041
+c16 A as boolean_ 80028ca0
+c16 A as string 80028ca0
+c16 A as guid 80028ca0
+c16 A as date 80028ca0
+c16 A as span 80028ca0
+c16 A as point 80028ca0
+c16 A as size 80028ca0
+c16 A as rect 80028ca0
+make c16 7 00000000 1
+c16 7 as u8 80028ca0
+c16 7 as i16 80028ca0
+c16 7 as u16 80028ca0
+c16 7 as i32 80028ca0
+c16 7 as u32 80028ca0
+c16 7 as i64 80028ca0
+c16 7 as u64 80028ca0
+c16 7 as f32 80028ca0
+c16 7 as f64 80028ca0
+c16 7 as c16 00000000 U+0037
+c16 7 as boolean_ 80028ca0
+c16 7 as string 80028ca0
+c16 7 as guid 80028ca0
+c16 7 as date 80028ca0
+c16 7 as span 80028ca0
+c16 7 as point 80028ca0
+c16 7 as size 80028ca0
+c16 7 as rect 80028ca0
+make boolean_ 0 00000000 1
+boolean_ 0 as u8 80028ca0
+boolean_ 0 as i16 80028ca0
+boolean_ 0 as u16 80028ca0
+boolean_ 0 as i32 80028ca0
+boolean_ 0 as u32 80028ca0
+boolean_ 0 as i64 80028ca0
+boolean_ 0 as u64 80028ca0
+boolean_ 0 as f32 80028ca0
+boolean_ 0 as f64 80028ca0
+boolean_ 0 as c16 80028ca0
+boolean_ 0 as boolean_ 00000000 0
+boolean_ 0 as string 80028ca0
+boolean_ 0 as guid 80028ca0
+boolean_ 0 as date 80028ca0
+boolean_ 0 as span 80028ca0
+boolean_ 0 as point 80028ca0
+boolean_ 0 as size 80028ca0
+boolean_ 0 as rect 80028ca0
+make boolean_ 1 00000000 1
+boolean_ 1 as u8 80028ca0
+boolean_ 1 as i16 80028ca0
+boolean_ 1 as u16 80028ca0
+boolean_ 1 as i32 80028ca0
+boolean_ 1 as u32 80028ca0
+boolean_ 1 as i64 80028ca0
+boolean_ 1 as u64 80028ca0
+boolean_ 1 as f32 80028ca0
+boolean_ 1 as f64 80028ca0
+boolean_ 1 as c16 80028ca0
+boolean_ 1 as boolean_ 00000000 1
+boolean_ 1 as string 80028ca0
+boolean_ 1 as guid 80028ca0
+boolean_ 1 as date 80028ca0
+boolean_ 1 as span 80028ca0
+boolean_ 1 as point 80028ca0
+boolean_ 1 as size 80028ca0
+boolean_ 1 as rect 80028ca0
+make boolean_ 2 00000000 1
+boolean_ 2 as u8 80028ca0
+boolean_ 2 as i16 80028ca0
+boolean_ 2 as u16 80028ca0
+boolean_ 2 as i32 80028ca0
+boolean_ 2 as u32 80028ca0
+boolean_ 2 as i64 80028ca0
+boolean_ 2 as u64 80028ca0
+boolean_ 2 as f32 80028ca0
+boolean_ 2 as f64 80028ca0
+boolean_ 2 as c16 80028ca0
+boolean_ 2 as boolean_ 00000000 2
+boolean_ 2 as string 80028ca0
+boolean_ 2 as guid 80028ca0
+boolean_ 2 as date 80028ca0
+boolean_ 2 as span 80028ca0
+boolean_ 2 as point 80028ca0
+boolean_ 2 as size 80028ca0
+boolean_ 2 as rect 80028ca0
+make guid one 00000000 1
+guid one as u8 80028ca0
+guid one as i16 80028ca0
+guid one as u16 80028ca0
+guid one as i32 80028ca0
+guid one as u32 80028ca0
+guid one as i64 80028ca0
+guid one as u64 80028ca0
+guid one as f32 80028ca0
+guid one as f64 80028ca0
+guid one as c16 80028ca0
+guid one as boolean_ 80028ca0
+guid one as string 00000000 "01020304-0506-0708-090a-0b0c0d0e0f10"
+guid one as guid 00000000 01020304-0506-0708-090a-0b0c0d0e0f10
+guid one as date 80028ca0
+guid one as span 80028ca0
+guid one as point 80028ca0
+guid one as size 80028ca0
+guid one as rect 80028ca0
+make date 5 00000000 1
+date 5 as u8 80028ca0
+date 5 as i16 80028ca0
+date 5 as u16 80028ca0
+date 5 as i32 80028ca0
+date 5 as u32 80028ca0
+date 5 as i64 80028ca0
+date 5 as u64 80028ca0
+date 5 as f32 80028ca0
+date 5 as f64 80028ca0
+date 5 as c16 80028ca0
+date 5 as boolean_ 80028ca0
+date 5 as string 80028ca0
+date 5 as guid 80028ca0
+date 5 as date 00000000 5
+date 5 as span 80028ca0
+date 5 as point 80028ca0
+date 5 as size 80028ca0
+date 5 as rect 80028ca0
+make span 6 00000000 1
+span 6 as u8 80028ca0
+span 6 as i16 80028ca0
+span 6 as u16 80028ca0
+span 6 as i32 80028ca0
+span 6 as u32 80028ca0
+span 6 as i64 80028ca0
+span 6 as u64 80028ca0
+span 6 as f32 80028ca0
+span 6 as f64 80028ca0
+span 6 as c16 80028ca0
+span 6 as boolean_ 80028ca0
+span 6 as string 80028ca0
+span 6 as guid 80028ca0
+span 6 as date 80028ca0
+span 6 as span 00000000 6
+span 6 as point 80028ca0
+span 6 as size 80028ca0
+span 6 as rect 80028ca0
+make point one 00000000 1
+point one as u8 80028ca0
+point one as i16 80028ca0
+point one as u16 80028ca0
+point one as i32 80028ca0
+point one as u32 80028ca0
+point one as i64 80028ca0
+point one as u64 80028ca0
+point one as f32 80028ca0
+point one as f64 80028ca0
+point one as c16 80028ca0
+point one as boolean_ 80028ca0
+point one as string 80028ca0
+point one as guid 80028ca0
+point one as date 80028ca0
+point one as span 80028ca0
+point one as point 00000000 1.5,2.5
+point one as size 80028ca0
+point one as rect 80028ca0
+make size one 00000000 1
+size one as u8 80028ca0
+size one as i16 80028ca0
+size one as u16 80028ca0
+size one as i32 80028ca0
+size one as u32 80028ca0
+size one as i64 80028ca0
+size one as u64 80028ca0
+size one as f32 80028ca0
+size one as f64 80028ca0
+size one as c16 80028ca0
+size one as boolean_ 80028ca0
+size one as string 80028ca0
+size one as guid 80028ca0
+size one as date 80028ca0
+size one as span 80028ca0
+size one as point 80028ca0
+size one as size 00000000 1.5,2.5
+size one as rect 80028ca0
+make rect one 00000000 1
+rect one as u8 80028ca0
+rect one as i16 80028ca0
+rect one as u16 80028ca0
+rect one as i32 80028ca0
+rect one as u32 80028ca0
+rect one as i64 80028ca0
+rect one as u64 80028ca0
+rect one as f32 80028ca0
+rect one as f64 80028ca0
+rect one as c16 80028ca0
+rect one as boolean_ 80028ca0
+rect one as string 80028ca0
+rect one as guid 80028ca0
+rect one as date 80028ca0
+rect one as span 80028ca0
+rect one as point 80028ca0
+rect one as size 80028ca0
+rect one as rect 00000000 1,2,3,4

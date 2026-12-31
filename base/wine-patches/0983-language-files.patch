@@ -1,0 +1,1641 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll、kernelbase：语言文件（.mui）、界面语言清单，资源照它挑语言
+
+微软式的多语言程序把字串、菜单、对话框放在 <语言>\<名字>.mui 里，自己身上只留一份说明（“MUI”资源）。以前从来不去那里找，
+这类程序一个字也取不到。照 twenty/muifile.c：找资源、列资源都认语言文件，文件和程序对不上号的不要。
+Set/GetThreadPreferredUILanguages、Set/GetProcessPreferredUILanguages、SetThreadUILanguage 以前说了不算：twenty/uilangs.c。
+自己身上装着好几种语言的资源，没指名时照这份清单挑（很多安装程序靠它换语言）：twenty/reslang.c。
+只有一种语言的（多半是）直接给，不去问语言：FindResource 一次还是 0.05 微秒。
+版本、清单和说明自己，说明里怎么写都从文件自己身上取；两张单子都列了的，语言文件里没有就用自己的；GetFileVersionInfoEx
+分得清要哪一份，固定那段一直是文件自己的：twenty/muireal.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -119,7 +119,7 @@
+ @ stdcall LdrShutdownProcess()
+ @ stdcall LdrShutdownThread()
+ @ extern LdrSystemDllInitBlock
+-@ stub LdrUnloadAlternateResourceModule
++@ stdcall LdrUnloadAlternateResourceModule(ptr)
+ @ stdcall LdrUnloadDll(ptr)
+ @ stdcall LdrUnlockLoaderLock(long long)
+ @ stdcall LdrUnregisterDllNotification(ptr)
+@@ -1784,6 +1784,9 @@
+ 
+ # Debugging
+ @ stdcall -norelay __wine_dbg_write(ptr long)
++@ stdcall __wine_get_language_file(ptr long long ptr)
++@ stdcall __wine_get_resource_place(ptr ptr)
++@ stdcall __wine_list_language_folders(ptr ptr long ptr)
+ @ cdecl -norelay __wine_dbg_get_channel_flags(ptr)
+ @ cdecl -norelay __wine_dbg_header(long long str)
+ @ cdecl -norelay __wine_dbg_output(str)
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4707,7 +4707,11 @@
+ NTSYSAPI NTSTATUS  WINAPI LdrSetDllDirectory(const UNICODE_STRING*);
+ NTSYSAPI void      WINAPI LdrShutdownProcess(void);
+ NTSYSAPI void      WINAPI LdrShutdownThread(void);
++NTSYSAPI BOOLEAN   WINAPI LdrUnloadAlternateResourceModule(HMODULE);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnloadDll(HMODULE);
++NTSYSAPI NTSTATUS  WINAPI __wine_get_language_file(HMODULE,LANGID,BOOL,HMODULE*);
++NTSYSAPI ULONG     WINAPI __wine_get_resource_place(HMODULE,const WCHAR*);
++NTSYSAPI NTSTATUS  WINAPI __wine_list_language_folders(HMODULE,LANGID*,ULONG,ULONG*);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnlockLoaderLock(ULONG,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnregisterDllNotification(void*);
+ NTSYSAPI NTSTATUS  WINAPI NtAcceptConnectPort(PHANDLE,ULONG,PLPC_MESSAGE,BOOLEAN,PLPC_SECTION_WRITE,PLPC_SECTION_READ);
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4822,6 +4822,8 @@
+     NtCurrentTeb()->FlsSlots = NULL;
+     RtlFreeHeap( GetProcessHeap(), 0, NtCurrentTeb()->TlsExpansionSlots );
+     NtCurrentTeb()->TlsExpansionSlots = NULL;
++    RtlFreeHeap( GetProcessHeap(), 0, NtCurrentTeb()->PreferredLanguages );
++    NtCurrentTeb()->PreferredLanguages = NULL;
+     RtlReleasePebLock();
+ 
+     RtlLeaveCriticalSection( &loader_section );
+@@ -4869,6 +4871,8 @@
+     RemoveEntryList(&wm->ldr.NodeModuleLink);
+     if (IsListEmpty(&wm->ldr.DdagNode->Modules))
+         RtlFreeHeap( GetProcessHeap(), 0, wm->ldr.DdagNode );
++
++    forget_language_files( wm->ldr.DllBase );
+ 
+     TRACE(" unloading %s\n", debugstr_w(wm->ldr.FullDllName.Buffer));
+     if (!TRACE_ON(module))
+--- a/dlls/ntdll/locale.c
++++ b/dlls/ntdll/locale.c
+@@ -300,47 +300,161 @@
+     *user_neutral = LANGIDFROMLCID( user_resource_neutral_lcid );
+     *system = LANGIDFROMLCID( system_lcid );
+ }
+-
+ 
+-static NTSTATUS get_dummy_preferred_ui_language( DWORD flags, LANGID lang, ULONG *count,
+-                                                 WCHAR *buffer, ULONG *size )
+-{
+-    WCHAR name[LOCALE_NAME_MAX_LENGTH + 2];
+-    NTSTATUS status;
+-    ULONG len;
+ 
+-    FIXME("(0x%lx %#x %p %p %p) returning a dummy value (current locale)\n", flags, lang, count, buffer, size);
++/* 界面用哪几种语言：线程说的、进程说的、用户的、系统的，依次接起来。
++ * 照真 Windows 的答案：tools/nt-answers/twenty/uilangs.c */
+ 
+-    if (flags & MUI_LANGUAGE_ID) swprintf( name, ARRAY_SIZE(name), L"%04lX", lang );
+-    else
+-    {
+-        UNICODE_STRING str;
++#define MAX_SET_UI_LANGUAGES 5
+ 
+-        if (lang == LOCALE_CUSTOM_UNSPECIFIED)
+-            NtQueryInstallUILanguage( &lang );
++struct ui_languages
++{
++    ULONG  count;
++    LANGID langs[MAX_SET_UI_LANGUAGES];
++};
+ 
+-        str.Buffer = name;
+-        str.MaximumLength = sizeof(name);
+-        status = RtlLcidToLocaleName( lang, &str, 0, FALSE );
+-        if (status) return status;
+-    }
++static struct ui_languages process_ui_languages;
++static RTL_SRWLOCK process_ui_languages_lock = RTL_SRWLOCK_INIT;
+ 
+-    len = wcslen( name ) + 2;
+-    name[len - 1] = 0;
+-    if (buffer)
++static ULONG add_ui_language( LANGID *list, ULONG count, LANGID lang )
++{
++    ULONG i;
++
++    for (i = 0; i < count; i++) if (list[i] == lang) return count;
++    if (count < MAX_UI_LANGUAGES) list[count++] = lang;
++    return count;
++}
++
++/* 上级一级一级往上：zh-CN、zh-Hans、zh */
++static LANGID get_parent_ui_language( LANGID lang )
++{
++    const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry( locale_table, lang );
++    const NLS_LOCALE_LCNAME_INDEX *parent;
++    const WCHAR *name;
++
++    if (!entry) return 0;
++    name = locale_strings + get_locale_data( locale_table, entry->idx )->sparent;
++    if (!*name || !(parent = find_lcname_entry( locale_table, name + 1 ))) return 0;
++    return parent->id == lang || parent->id == LOCALE_CUSTOM_UNSPECIFIED ? 0 : LANGIDFROMLCID( parent->id );
++}
++
++ULONG add_ui_language_and_parents( LANGID *list, ULONG count, LANGID lang )
++{
++    unsigned int depth;
++
++    for (depth = 0; lang && depth < 4; depth++, lang = get_parent_ui_language( lang ))
++        count = add_ui_language( list, count, lang );
++    return count;
++}
++
++static ULONG add_ui_languages( LANGID *list, ULONG count, const struct ui_languages *from, BOOL parents )
++{
++    ULONG i;
++
++    for (i = 0; i < from->count; i++)
++        count = parents ? add_ui_language_and_parents( list, count, from->langs[i] )
++                        : add_ui_language( list, count, from->langs[i] );
++    return count;
++}
++
++static LANGID get_default_ui_language( BOOL user )
++{
++    LANGID lang;
++
++    if (user) NtQueryDefaultUILanguage( &lang );
++    if (!user || lang == LOCALE_CUSTOM_UNSPECIFIED) NtQueryInstallUILanguage( &lang );
++    return lang;
++}
++
++/* 整个的一份，list 要放得下 MAX_UI_LANGUAGES 个 */
++ULONG get_merged_ui_languages( LANGID *list, BOOL parents )
++{
++    const struct ui_languages *thread = NtCurrentTeb()->PreferredLanguages;
++    ULONG count = 0;
++
++    if (!locale_table) return 0;  /* 进程刚起，头一份清单就要找资源，这时地区表还没装 */
++    if (thread) count = add_ui_languages( list, count, thread, parents );
++    if (process_ui_languages.count)
+     {
+-        if (len > *size)
++        RtlAcquireSRWLockShared( &process_ui_languages_lock );
++        count = add_ui_languages( list, count, &process_ui_languages, parents );
++        RtlReleaseSRWLockShared( &process_ui_languages_lock );
++    }
++    count = add_ui_language_and_parents( list, count, get_default_ui_language( TRUE ));
++    return add_ui_language_and_parents( list, count, get_default_ui_language( FALSE ));
++}
++
++/* 语言的名字，写进 LOCALE_NAME_MAX_LENGTH 个字的地方 */
++BOOL get_ui_language_name( LANGID lang, WCHAR *buffer )
++{
++    UNICODE_STRING str = { 0, LOCALE_NAME_MAX_LENGTH * sizeof(WCHAR), buffer };
++
++    return !RtlLcidToLocaleName( lang, &str, 2, FALSE );
++}
++
++/* 一个接一个写成 MULTI_SZ；一个都没有时是两个 0 */
++static NTSTATUS return_ui_languages( DWORD flags, const LANGID *list, ULONG count, ULONG *ret_count,
++                                     WCHAR *buffer, ULONG *size )
++{
++    WCHAR name[LOCALE_NAME_MAX_LENGTH];
++    ULONG i, pass, len, pos = 0;
++
++    for (pass = 0; pass < 2; pass++)
++    {
++        for (i = pos = 0; i < count; i++)
+         {
+-            *size = len;
+-            return STATUS_BUFFER_TOO_SMALL;
++            if (flags & MUI_LANGUAGE_ID) swprintf( name, ARRAY_SIZE(name), L"%04X", list[i] );
++            else if (!get_ui_language_name( list[i], name )) continue;
++            len = wcslen( name ) + 1;
++            if (pass) memcpy( buffer + pos, name, len * sizeof(WCHAR) );
++            pos += len;
+         }
+-        memcpy( buffer, name, len * sizeof(WCHAR) );
++        if (!pos && pass) buffer[0] = 0;
++        if (!pos) pos++;
++        if (pass) buffer[pos] = 0;
++        pos++;
++        if (!pass)
++        {
++            if (ret_count) *ret_count = count;
++            len = *size;
++            *size = pos;
++            if (!buffer) return STATUS_SUCCESS;
++            if (len < pos)
++            {
++                if (len) buffer[0] = 0;
++                return STATUS_BUFFER_TOO_SMALL;
++            }
++        }
+     }
+-    *size = len;
+-    *count = 1;
+-    TRACE("returned variable content: %ld, \"%s\", %ld\n", *count, debugstr_w(buffer), *size);
+     return STATUS_SUCCESS;
++}
+ 
++/* 一份 MULTI_SZ 收成语言：认不出的跳过，重复的只算一个，最多五个 */
++static NTSTATUS parse_ui_languages( DWORD flags, const WCHAR *buffer, struct ui_languages *ret )
++{
++    const NLS_LOCALE_LCNAME_INDEX *entry;
++    const WCHAR *p;
++    WCHAR *end;
++    LCID lcid;
++
++    ret->count = 0;
++    if (!buffer || !*buffer) return STATUS_SUCCESS;
++    for (p = buffer; *p && ret->count < MAX_SET_UI_LANGUAGES; p += wcslen( p ) + 1)
++    {
++        if (flags & MUI_LANGUAGE_ID)
++        {
++            lcid = wcstoul( p, &end, 16 );
++            if (end == p || *end || !lcid || lcid > 0xffff || !find_lcid_entry( locale_table, lcid )) continue;
++        }
++        else
++        {
++            if (!(entry = find_lcname_entry( locale_table, p ))) continue;
++            lcid = entry->id;
++        }
++        if (!LANGIDFROMLCID( lcid ) || LANGIDFROMLCID( lcid ) == LOCALE_CUSTOM_UNSPECIFIED) continue;
++        ret->count = add_ui_language( ret->langs, ret->count, LANGIDFROMLCID( lcid ));
++    }
++    return ret->count ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+ }
+ 
+ /**************************************************************************
+@@ -348,12 +462,19 @@
+  */
+ NTSTATUS WINAPI RtlGetProcessPreferredUILanguages( DWORD flags, ULONG *count, WCHAR *buffer, ULONG *size )
+ {
+-    LANGID ui_language;
++    struct ui_languages langs;
+ 
+-    FIXME( "%08lx, %p, %p %p\n", flags, count, buffer, size );
++    TRACE( "%08lx, %p, %p %p\n", flags, count, buffer, size );
+ 
+-    NtQueryDefaultUILanguage( &ui_language );
+-    return get_dummy_preferred_ui_language( flags, ui_language, count, buffer, size );
++    if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if (!size || (*size && !buffer)) return STATUS_INVALID_PARAMETER;
++
++    RtlAcquireSRWLockShared( &process_ui_languages_lock );
++    langs = process_ui_languages;
++    RtlReleaseSRWLockShared( &process_ui_languages_lock );
++    /* 进程什么都没说时，真 Windows 不动个数那一格 */
++    return return_ui_languages( flags, langs.langs, langs.count, langs.count ? count : NULL, buffer, size );
+ }
+ 
+ 
+@@ -363,14 +484,14 @@
+ NTSTATUS WINAPI RtlGetSystemPreferredUILanguages( DWORD flags, ULONG unknown, ULONG *count,
+                                                   WCHAR *buffer, ULONG *size )
+ {
+-    LANGID ui_language;
++    LANGID lang;
+ 
+     if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID | MUI_MACHINE_LANGUAGE_SETTINGS)) return STATUS_INVALID_PARAMETER;
+     if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
+     if (*size && !buffer) return STATUS_INVALID_PARAMETER;
+ 
+-    NtQueryInstallUILanguage( &ui_language );
+-    return get_dummy_preferred_ui_language( flags, ui_language, count, buffer, size );
++    lang = get_default_ui_language( FALSE );
++    return return_ui_languages( flags, &lang, 1, count, buffer, size );
+ }
+ 
+ 
+@@ -379,12 +500,21 @@
+  */
+ NTSTATUS WINAPI RtlGetThreadPreferredUILanguages( DWORD flags, ULONG *count, WCHAR *buffer, ULONG *size )
+ {
+-    LANGID ui_language;
++    const struct ui_languages *thread = NtCurrentTeb()->PreferredLanguages;
++    LANGID list[MAX_UI_LANGUAGES];
++    ULONG total = 0;
+ 
+-    FIXME( "%08lx, %p, %p %p\n", flags, count, buffer, size );
++    TRACE( "%08lx, %p, %p %p\n", flags, count, buffer, size );
+ 
+-    NtQueryDefaultUILanguage( &ui_language );
+-    return get_dummy_preferred_ui_language( flags, ui_language, count, buffer, size );
++    if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID | (MUI_UI_FALLBACK) | MUI_THREAD_LANGUAGES |
++                  MUI_CONSOLE_FILTER | MUI_COMPLEX_SCRIPT_FILTER)) return STATUS_INVALID_PARAMETER;
++    if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((flags & MUI_THREAD_LANGUAGES) && (flags & (MUI_UI_FALLBACK))) return STATUS_INVALID_PARAMETER;
++    if (!size || (*size && !buffer)) return STATUS_INVALID_PARAMETER;
++
++    if (!(flags & MUI_THREAD_LANGUAGES)) total = get_merged_ui_languages( list, !!(flags & MUI_MERGE_SYSTEM_FALLBACK) );
++    else if (thread) total = add_ui_languages( list, 0, thread, FALSE );
++    return return_ui_languages( flags, list, total, count, buffer, size );
+ }
+ 
+ 
+@@ -394,14 +524,14 @@
+ NTSTATUS WINAPI RtlGetUserPreferredUILanguages( DWORD flags, ULONG unknown, ULONG *count,
+                                                 WCHAR *buffer, ULONG *size )
+ {
+-    LANGID ui_language;
++    LANGID lang;
+ 
+     if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
+     if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
+     if (*size && !buffer) return STATUS_INVALID_PARAMETER;
+ 
+-    NtQueryDefaultUILanguage( &ui_language );
+-    return get_dummy_preferred_ui_language( flags, ui_language, count, buffer, size );
++    lang = get_default_ui_language( TRUE );
++    return return_ui_languages( flags, &lang, 1, count, buffer, size );
+ }
+ 
+ 
+@@ -410,7 +540,19 @@
+  */
+ NTSTATUS WINAPI RtlSetProcessPreferredUILanguages( DWORD flags, PCZZWSTR buffer, ULONG *count )
+ {
+-    FIXME( "%lu, %p, %p\n", flags, buffer, count );
++    struct ui_languages langs;
++    NTSTATUS status;
++
++    TRACE( "%lx, %p, %p\n", flags, buffer, count );
++
++    if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((status = parse_ui_languages( flags, buffer, &langs ))) return status;
++
++    RtlAcquireSRWLockExclusive( &process_ui_languages_lock );
++    process_ui_languages = langs;
++    RtlReleaseSRWLockExclusive( &process_ui_languages_lock );
++    if (count && langs.count) *count = langs.count;
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -420,7 +562,25 @@
+  */
+ NTSTATUS WINAPI RtlSetThreadPreferredUILanguages( DWORD flags, PCZZWSTR buffer, ULONG *count )
+ {
+-    FIXME( "%lu, %p, %p\n", flags, buffer, count );
++    struct ui_languages langs, *thread = NtCurrentTeb()->PreferredLanguages;
++    NTSTATUS status;
++
++    TRACE( "%lx, %p, %p\n", flags, buffer, count );
++
++    /* 控制台显示不了的字要不要跳过：这里的控制台都显示得了，收下就是 */
++    if (!buffer && (flags == MUI_CONSOLE_FILTER || flags == MUI_COMPLEX_SCRIPT_FILTER || flags == MUI_RESET_FILTERS))
++        return STATUS_SUCCESS;
++    if (flags & ~(MUI_LANGUAGE_NAME | MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((flags & MUI_LANGUAGE_NAME) && (flags & MUI_LANGUAGE_ID)) return STATUS_INVALID_PARAMETER;
++    if ((status = parse_ui_languages( flags, buffer, &langs ))) return status;
++
++    if (langs.count && !thread)
++    {
++        if (!(thread = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*thread) ))) return STATUS_NO_MEMORY;
++        NtCurrentTeb()->PreferredLanguages = thread;
++    }
++    if (thread) *thread = langs;
++    if (count && langs.count) *count = langs.count;
+     return STATUS_SUCCESS;
+ }
+ 
+--- a/dlls/ntdll/ntdll_misc.h
++++ b/dlls/ntdll/ntdll_misc.h
+@@ -91,6 +91,12 @@
+ extern void init_user_process_params(void);
+ extern void get_resource_lcids( LANGID *user, LANGID *user_neutral, LANGID *system );
+ 
++#define MAX_UI_LANGUAGES 48  /* 线程、进程各五个，加上用户的、系统的，每个连上级 */
++extern ULONG add_ui_language_and_parents( LANGID *list, ULONG count, LANGID lang );
++extern ULONG get_merged_ui_languages( LANGID *list, BOOL parents );
++extern BOOL get_ui_language_name( LANGID lang, WCHAR *buffer );
++extern void forget_language_files( HMODULE module );
++
+ /* module handling */
+ extern FARPROC RELAY_GetProcAddress( HMODULE module, const IMAGE_EXPORT_DIRECTORY *exports,
+                                      DWORD exp_size, FARPROC proc, DWORD ordinal, const WCHAR *user );
+--- a/dlls/ntdll/resource.c
++++ b/dlls/ntdll/resource.c
+@@ -35,7 +35,9 @@
+ #include "winbase.h"
+ #include "winnt.h"
+ #include "winternl.h"
++#include "winnls.h"
+ #include "ntdll_misc.h"
++#include "wine/list.h"
+ #include "wine/asm.h"
+ #include "wine/exception.h"
+ #include "wine/debug.h"
+@@ -176,7 +178,7 @@
+     ULONG size;
+     const void *root;
+     const IMAGE_RESOURCE_DIRECTORY *resdirptr;
+-    WORD list[9];  /* list of languages to try */
++    WORD list[MAX_UI_LANGUAGES + 10];  /* list of languages to try */
+     int i, pos = 0;
+ 
+     root = RtlImageDirectoryEntryToData( hmod, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size );
+@@ -195,43 +197,35 @@
+     if (!level--) return STATUS_SUCCESS;
+     if (level) return STATUS_INVALID_PARAMETER;  /* level > 3 */
+ 
+-    /* 1. specified language */
+-    pos = push_language( list, pos, info->Language );
+-
+-    /* 2. specified language with neutral sublanguage */
+-    pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(info->Language), SUBLANG_NEUTRAL ) );
+-
+-    /* 3. neutral language with neutral sublanguage */
+-    pos = push_language( list, pos, MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL ) );
+-
+-    /* if no explicitly specified language, try some defaults */
+-    if (PRIMARYLANGID(info->Language) == LANG_NEUTRAL)
++    if (PRIMARYLANGID(info->Language) != LANG_NEUTRAL)
+     {
++        /* 指名了一种：它自己、它不分地区的、哪里都行的 */
++        pos = push_language( list, pos, info->Language );
++        pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(info->Language), SUBLANG_NEUTRAL ) );
++        pos = push_language( list, pos, MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL ) );
++    }
++    else
++    {
+         LANGID user_lang, user_neutral_lang, system_lang;
+ 
+-        get_resource_lcids( &user_lang, &user_neutral_lang, &system_lang );
+-
+-        /* user defaults, unless SYS_DEFAULT sublanguage specified  */
+-        if (SUBLANGID(info->Language) != SUBLANG_SYS_DEFAULT)
+-        {
+-            /* 4. current thread locale language */
+-            pos = push_language( list, pos, LANGIDFROMLCID(NtCurrentTeb()->CurrentLocale) );
+-
+-            /* 5. user locale language */
+-            pos = push_language( list, pos, user_lang );
+-
+-            /* 6. user locale language with neutral sublanguage  */
+-            pos = push_language( list, pos, user_neutral_lang );
+-        }
+-
+-        /* 7. system locale language */
+-        pos = push_language( list, pos, system_lang );
++        /* 多半只有一种语言，那就是它，不用去问界面的语言（一回要问两样系统设置，约 1 微秒） */
++        resdirptr = *ret;
++        if (resdirptr->NumberOfNamedEntries + resdirptr->NumberOfIdEntries == 1 &&
++            (*ret = find_first_entry( resdirptr, root, want_dir ))) return STATUS_SUCCESS;
++        *ret = resdirptr;
+ 
+-        /* 8. system locale language with neutral sublanguage */
++        /* 没指名：哪里都行的、界面要用的那几种连上级、线程的地区、英语、头一份。
++         * 说了“用户的”“系统的”也一样，只是哪里都行的不抢在前面（tools/nt-answers/twenty/reslang.c） */
++        if (SUBLANGID(info->Language) == SUBLANG_NEUTRAL) list[pos++] = MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL );
++        pos += get_merged_ui_languages( list + pos, TRUE );
++        get_resource_lcids( &user_lang, &user_neutral_lang, &system_lang );
++        pos = push_language( list, pos, LANGIDFROMLCID(NtCurrentTeb()->CurrentLocale) );
++        pos = push_language( list, pos, user_lang );
++        pos = push_language( list, pos, user_neutral_lang );
++        pos = push_language( list, pos, system_lang );
+         pos = push_language( list, pos, PRIMARYLANGID( system_lang ));
+-
+-        /* 9. English */
+         pos = push_language( list, pos, MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT ) );
++        pos = push_language( list, pos, MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL ) );
+     }
+ 
+     resdirptr = *ret;
+@@ -248,10 +242,542 @@
+ done:
+     *ret = resdirptr;
+     return STATUS_SUCCESS;
++}
++
++
++/* 语言文件：<语言>\<名字>.mui。
++ *
++ * 自己身上带一份叫“MUI”的说明（哪几种资源在语言文件里、对不对得上号）的 dll 和 exe，那几种资源只去语言文件里找，
++ * 自己身上有也不算；两张单子里都没有的种类就是没有。没指名语言时头一份装得上的文件说了算，里头没有也不再往下找；
++ * 指名了就只看那一种和它的上级。装不上的记住，不再碰硬盘。没带说明的文件一概不变。
++ * 照真 Windows 的答案：tools/nt-answers/twenty/muifile.c */
++
++#define MUI_SIGNATURE 0xfecdfecd
++
++struct mui_config
++{
++    DWORD signature;
++    DWORD size;
++    DWORD version;
++    DWORD path_type;
++    DWORD file_type;            /* 1：不分语言的那份，2：语言文件 */
++    DWORD system_attributes;
++    DWORD fallback_location;
++    BYTE  service_checksum[16];
++    BYTE  checksum[16];         /* 两边要一样 */
++    DWORD unknown[2];
++    DWORD path[2];              /* 以下都是：离开头多远、多少字节 */
++    DWORD unknown2[2];
++    DWORD own_names[2];
++    DWORD own_ids[2];
++    DWORD file_names[2];
++    DWORD file_ids[2];
++    DWORD language[2];
++    DWORD fallback_language[2];
++};
++
++struct language_file
++{
++    LANGID lang;
++    void  *base;                /* 当数据映射的；没有的是空 */
++    SIZE_T size;
++};
++
++struct language_files
++{
++    struct list           entry;
++    void                 *module;
++    unsigned int          count, room;
++    struct language_file *files;
++};
++
++static struct list language_files = LIST_INIT( language_files );
++static RTL_SRWLOCK language_files_lock = RTL_SRWLOCK_INIT;
++
++static inline void *module_base( HMODULE hmod )
++{
++    return (void *)((ULONG_PTR)hmod & ~(ULONG_PTR)3);
+ }
+ 
++static const void *config_part( const struct mui_config *config, const DWORD *part, DWORD *size )
++{
++    if (!part[1] || part[0] >= config->size || part[1] > config->size - part[0]) return NULL;
++    *size = part[1];
++    return (const char *)config + part[0];
++}
+ 
++/* 自己身上那份说明；没有的是 NULL */
++static const struct mui_config *get_mui_config( HMODULE hmod )
++{
++    const IMAGE_RESOURCE_DIRECTORY *root, *dir;
++    const IMAGE_RESOURCE_DATA_ENTRY *entry;
++    const struct mui_config *config;
++    ULONG size;
++
++    if (!(root = RtlImageDirectoryEntryToData( hmod, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size ))) return NULL;
++    if (size < sizeof(*root) || !root->NumberOfNamedEntries) return NULL;
++    if (!(dir = find_entry_by_name( root, L"MUI", root, TRUE ))) return NULL;
++    if (!(dir = find_entry_by_id( dir, 1, root, TRUE ))) return NULL;
++    if (!(entry = (const void *)find_first_entry( dir, root, FALSE )) || entry->Size < sizeof(*config)) return NULL;
++    if (is_data_file_module( hmod ))
++        config = RtlImageRvaToVa( RtlImageNtHeader( module_base( hmod )), module_base( hmod ), entry->OffsetToData, NULL );
++    else
++        config = (const void *)((const char *)module_base( hmod ) + entry->OffsetToData);
++    if (!config || config->signature != MUI_SIGNATURE || config->size < sizeof(*config) || config->size > entry->Size)
++        return NULL;
++    return config;
++}
++
++static BOOL type_in_list( const struct mui_config *config, const DWORD *names, const DWORD *ids, const WCHAR *type )
++{
++    const WCHAR *name;
++    const DWORD *id;
++    DWORD size, i;
++
++    if (IS_INTRESOURCE( type ))
++    {
++        if ((id = config_part( config, ids, &size )))
++            for (i = 0; i < size / sizeof(*id); i++) if (id[i] && id[i] == LOWORD( type )) return TRUE;
++        return FALSE;
++    }
++    if (!(name = config_part( config, names, &size ))) return FALSE;
++    for (i = 0, size /= sizeof(WCHAR); i < size && name[i]; i++)
++    {
++        DWORD start = i, len = wcslen( type );
++        while (i < size && name[i]) i++;
++        if (i - start == len && !wcsnicmp( name + start, type, len )) return TRUE;
++    }
++    return FALSE;
++}
++
++/* 模块是哪个文件：内核那种写法的整条路，用完 RtlFreeHeap */
++static WCHAR *get_module_nt_path( HMODULE hmod )
++{
++    char buffer[sizeof(MEMORY_SECTION_NAME) + (MAX_PATH + 32) * sizeof(WCHAR)];
++    MEMORY_SECTION_NAME *mapped = (MEMORY_SECTION_NAME *)buffer;
++    UNICODE_STRING str, name;
++    WCHAR *path;
++    NTSTATUS status;
++    SIZE_T len;
++
++    if ((ULONG_PTR)hmod & 3)
++    {
++        if (NtQueryVirtualMemory( GetCurrentProcess(), module_base( hmod ), MemoryMappedFilenameInformation,
++                                  buffer, sizeof(buffer), &len )) return NULL;
++        if (!(path = RtlAllocateHeap( GetProcessHeap(), 0, mapped->SectionFileName.Length + sizeof(WCHAR) ))) return NULL;
++        memcpy( path, mapped->SectionFileName.Buffer, mapped->SectionFileName.Length );
++        path[mapped->SectionFileName.Length / sizeof(WCHAR)] = 0;
++        return path;
++    }
++
++    for (len = MAX_PATH; ; len *= 2)
++    {
++        if (!(path = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) return NULL;
++        str.Length = 0;
++        str.Buffer = path;
++        str.MaximumLength = min( len * sizeof(WCHAR), 0xfffe );
++        status = LdrGetDllFullName( hmod, &str );
++        if (status != STATUS_BUFFER_TOO_SMALL || len >= 32768) break;
++        RtlFreeHeap( GetProcessHeap(), 0, path );
++    }
++    if (!status && !RtlDosPathNameToNtPathName_U( path, &name, NULL, NULL )) status = STATUS_OBJECT_NAME_INVALID;
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    return status ? NULL : name.Buffer;
++}
++
++/* 把一份语言文件当数据映射进来，对不上号的不要 */
++static void *map_language_file( HMODULE hmod, const struct mui_config *config, const WCHAR *lang, SIZE_T *view )
++{
++    WCHAR *path, *file = NULL, *tail;
++    const struct mui_config *other;
++    const WCHAR *config_lang;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING str;
++    IO_STATUS_BLOCK io;
++    HANDLE handle = 0, section = 0;
++    SIZE_T len, size = 0;
++    void *base = NULL;
++    NTSTATUS status;
++    DWORD lang_size;
++
++    if (!(path = get_module_nt_path( hmod )) || !(tail = wcsrchr( path, '\\' ))) goto done;
++    len = wcslen( path ) + wcslen( lang ) + 8;
++    if (!(file = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) goto done;
++    memcpy( file, path, (tail - path + 1) * sizeof(WCHAR) );
++    wcscpy( file + (tail - path) + 1, lang );
++    wcscat( file, tail );
++    wcscat( file, L".mui" );
++
++    RtlInitUnicodeString( &str, file );
++    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE, 0, NULL );
++    if (NtOpenFile( &handle, GENERIC_READ | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ | FILE_SHARE_DELETE,
++                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )) goto done;
++    if (NtCreateSection( &section, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ, NULL, NULL,
++                         PAGE_READONLY, SEC_COMMIT, handle )) goto done;
++    if (NtMapViewOfSection( section, GetCurrentProcess(), &base, 0, 0, NULL, &size, ViewShare, 0, PAGE_READONLY ))
++    {
++        base = NULL;
++        goto done;
++    }
++
++    __TRY
++    {
++        other = RtlImageNtHeader( base ) ? get_mui_config( (HMODULE)((ULONG_PTR)base | 1) ) : NULL;
++        if (!other || !(other->file_type & 2) || memcmp( other->checksum, config->checksum, sizeof(config->checksum) ))
++            status = STATUS_MUI_INVALID_FILE;
++        else if (!(config_lang = config_part( other, other->language, &lang_size )) ||
++                 wcsnicmp( config_lang, lang, min( wcslen( lang ) + 1, lang_size / sizeof(WCHAR) )))
++            status = STATUS_MUI_INVALID_FILE;
++        else status = STATUS_SUCCESS;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        status = STATUS_MUI_INVALID_FILE;
++    }
++    __ENDTRY
++    if (status)
++    {
++        WARN( "%s does not belong to %p\n", debugstr_w(file), hmod );
++        NtUnmapViewOfSection( GetCurrentProcess(), base );
++        base = NULL;
++    }
++    else TRACE( "%p: %s at %p\n", hmod, debugstr_w(file), base );
++
++done:
++    if (section) NtClose( section );
++    if (handle) NtClose( handle );
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    RtlFreeHeap( GetProcessHeap(), 0, file );
++    *view = size;
++    return base;
++}
++
++/* 调用的人拿着 language_files_lock */
++static struct language_files *find_language_files( const void *module )
++{
++    struct language_files *files;
++
++    LIST_FOR_EACH_ENTRY( files, &language_files, struct language_files, entry )
++        if (files->module == module) return files;
++    return NULL;
++}
++
++static BOOL find_language_file( const void *module, LANGID lang, void **base )
++{
++    struct language_files *files;
++    BOOL found = FALSE;
++    unsigned int i;
++
++    RtlAcquireSRWLockShared( &language_files_lock );
++    if ((files = find_language_files( module )))
++    {
++        for (i = 0; i < files->count && !found; i++)
++        {
++            if (files->files[i].lang != lang) continue;
++            *base = files->files[i].base;
++            found = TRUE;
++        }
++    }
++    RtlReleaseSRWLockShared( &language_files_lock );
++    return found;
++}
++
++/* 一种语言的那份，没有的是 NULL；fresh：这一回才知道没有 */
++static void *get_language_file( HMODULE hmod, const struct mui_config *config, LANGID lang, BOOL *fresh )
++{
++    void *module = module_base( hmod ), *base = NULL, *extra = NULL;
++    WCHAR name[LOCALE_NAME_MAX_LENGTH];
++    struct language_files *files;
++    struct language_file *room;
++    SIZE_T size = 0;
++    unsigned int i;
++
++    if (find_language_file( module, lang, &base )) return base;
++
++    /* 找文件、映射文件都不能拿着锁：里头要用装载器的锁，卸载 dll 的人是拿着那一把再来拿这一把的 */
++    if (get_ui_language_name( lang, name ) && name[0]) base = map_language_file( hmod, config, name, &size );
++    if (!base) *fresh = TRUE;
++
++    RtlAcquireSRWLockExclusive( &language_files_lock );
++    if (!(files = find_language_files( module )) &&
++        (files = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*files) )))
++    {
++        files->module = module;
++        list_add_head( &language_files, &files->entry );
++    }
++    for (i = 0; files && i < files->count; i++)
++    {
++        if (files->files[i].lang != lang) continue;
++        /* 别的线程先放好了 */
++        extra = base;
++        base = files->files[i].base;
++        files = NULL;
++    }
++    if (files && files->count == files->room)
++    {
++        if (files->files) room = RtlReAllocateHeap( GetProcessHeap(), 0, files->files, (files->room + 8) * sizeof(*room) );
++        else room = RtlAllocateHeap( GetProcessHeap(), 0, (files->room + 8) * sizeof(*room) );
++        if (room)
++        {
++            files->files = room;
++            files->room += 8;
++        }
++    }
++    if (files && files->count < files->room)
++    {
++        room = files->files + files->count++;
++        room->lang = lang;
++        room->base = base;
++        room->size = size;
++    }
++    else if (!extra && files)
++    {
++        /* 记不下的不能给：以后没人放掉它，也认不出它里头的资源 */
++        extra = base;
++        base = NULL;
++    }
++    RtlReleaseSRWLockExclusive( &language_files_lock );
++    if (extra) NtUnmapViewOfSection( GetCurrentProcess(), extra );
++    return base;
++}
++
++/* 照要的语言挑一份；exact 时只看这一种 */
++static NTSTATUS pick_language_file( HMODULE hmod, const struct mui_config *config, LANGID lang, BOOL exact, HMODULE *ret )
++{
++    LANGID list[MAX_UI_LANGUAGES + 4];
++    ULONG count = 0, i;
++    const WCHAR *name;
++    BOOL fresh = FALSE;
++    DWORD size;
++    void *base;
++    LCID lcid;
++
++    if (exact) list[count++] = lang;
++    else if (PRIMARYLANGID( lang ) != LANG_NEUTRAL) count = add_ui_language_and_parents( list, 0, lang );
++    else
++    {
++        count = get_merged_ui_languages( list, TRUE );
++        if ((name = config_part( config, config->fallback_language, &size )) && size >= sizeof(WCHAR) &&
++            !name[size / sizeof(WCHAR) - 1] && !RtlLocaleNameToLcid( name, &lcid, 2 ))
++            count = add_ui_language_and_parents( list, count, LANGIDFROMLCID( lcid ));
++    }
++    for (i = 0; i < count; i++)
++    {
++        if (!(base = get_language_file( hmod, config, list[i], &fresh ))) continue;
++        *ret = (HMODULE)((ULONG_PTR)base | 1);
++        return STATUS_SUCCESS;
++    }
++    return fresh ? STATUS_MUI_FILE_NOT_FOUND : STATUS_MUI_FILE_NOT_LOADED;
++}
++
++/* 资源在哪个文件里：多数就在 hmod 自己身上 */
++static HMODULE module_of_entry( HMODULE hmod, const void *entry )
++{
++    struct language_files *files;
++    unsigned int i;
++
++    if (list_empty( &language_files )) return hmod;
++    RtlAcquireSRWLockShared( &language_files_lock );
++    if ((files = find_language_files( module_base( hmod ))))
++    {
++        for (i = 0; i < files->count; i++)
++        {
++            const char *base = files->files[i].base;
++            if (!base || (const char *)entry < base || (const char *)entry >= base + files->files[i].size) continue;
++            hmod = (HMODULE)((ULONG_PTR)base | 1);
++            break;
++        }
++    }
++    RtlReleaseSRWLockShared( &language_files_lock );
++    return hmod;
++}
++
++/* 模块没了，它的语言文件也放掉 */
++void forget_language_files( HMODULE hmod )
++{
++    struct language_files *files;
++    unsigned int i;
++
++    if (list_empty( &language_files )) return;
++    RtlAcquireSRWLockExclusive( &language_files_lock );
++    if ((files = find_language_files( module_base( hmod )))) list_remove( &files->entry );
++    RtlReleaseSRWLockExclusive( &language_files_lock );
++    if (!files) return;
++    for (i = 0; i < files->count; i++)
++        if (files->files[i].base) NtUnmapViewOfSection( GetCurrentProcess(), files->files[i].base );
++    RtlFreeHeap( GetProcessHeap(), 0, files->files );
++    RtlFreeHeap( GetProcessHeap(), 0, files );
++}
++
++
+ /**********************************************************************
++ *	LdrUnloadAlternateResourceModule  (NTDLL.@)
++ */
++BOOLEAN WINAPI LdrUnloadAlternateResourceModule( HMODULE hmod )
++{
++    TRACE( "%p\n", hmod );
++    forget_language_files( hmod );
++    return TRUE;
++}
++
++
++/* 版本、清单和说明自己，说明里怎么写都从文件自己身上取（nt-answers twenty/muireal.c） */
++static BOOL always_own( const WCHAR *type )
++{
++    if (IS_INTRESOURCE( type )) return LOWORD( type ) == 16 || LOWORD( type ) == 24;
++    return !wcsicmp( type, L"MUI" );
++}
++
++
++/**********************************************************************
++ *	__wine_get_language_file  (NTDLL.@)
++ *
++ * 给 kernelbase 列资源用：照语言挑一份语言文件（当数据装的模块）。
++ */
++NTSTATUS WINAPI __wine_get_language_file( HMODULE hmod, LANGID lang, BOOL exact, HMODULE *ret )
++{
++    const struct mui_config *config;
++    NTSTATUS status;
++
++    __TRY
++    {
++        if ((config = get_mui_config( hmod )) && (config->file_type & 1))
++            status = pick_language_file( hmod, config, lang, exact, ret );
++        else status = STATUS_RESOURCE_DATA_NOT_FOUND;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        status = GetExceptionCode();
++    }
++    __ENDTRY
++    return status;
++}
++
++
++/**********************************************************************
++ *	__wine_get_resource_place  (NTDLL.@)
++ *
++ * 给 kernelbase 列资源、取版本用：这一种资源在哪里。0：没带说明，照老样子；1：在自己身上；2：在语言文件里；
++ * 3：两处都列了；4：哪里都不算。带 8 的是说明里写着最后退回自己身上的。
++ */
++ULONG WINAPI __wine_get_resource_place( HMODULE hmod, const WCHAR *type )
++{
++    const struct mui_config *config;
++    ULONG ret = 0;
++
++    __TRY
++    {
++        if ((config = get_mui_config( hmod )) && (config->file_type & 1))
++        {
++            if (type_in_list( config, config->own_names, config->own_ids, type )) ret = 1;
++            if (type_in_list( config, config->file_names, config->file_ids, type )) ret |= 2;
++            if (!ret) ret = 4;
++            if (config->fallback_location & 1) ret |= 8;
++        }
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        ret = 0;
++    }
++    __ENDTRY
++    return ret;
++}
++
++
++/**********************************************************************
++ *	__wine_list_language_folders  (NTDLL.@)
++ *
++ * 给 kernelbase 列资源用：模块旁边有哪几个文件夹的名字是语言，从小到大。
++ */
++NTSTATUS WINAPI __wine_list_language_folders( HMODULE hmod, LANGID *list, ULONG room, ULONG *count )
++{
++    char buffer[4096];
++    const FILE_BOTH_DIR_INFORMATION *info;
++    WCHAR *path, *tail, name[LOCALE_NAME_MAX_LENGTH];
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING str;
++    IO_STATUS_BLOCK io;
++    BOOLEAN restart = TRUE;
++    NTSTATUS status;
++    HANDLE handle;
++    LANGID lang;
++    LCID lcid;
++    ULONG i;
++
++    *count = 0;
++    if (!(path = get_module_nt_path( hmod ))) return STATUS_DLL_NOT_FOUND;
++    if ((tail = wcsrchr( path, '\\' ))) tail[1] = 0;
++    RtlInitUnicodeString( &str, path );
++    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtOpenFile( &handle, FILE_LIST_DIRECTORY | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                         FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    if (status) return status;
++
++    while (!NtQueryDirectoryFile( handle, 0, NULL, NULL, &io, buffer, sizeof(buffer), FileBothDirectoryInformation,
++                                  FALSE, NULL, restart ))
++    {
++        restart = FALSE;
++        for (info = (const void *)buffer; ; info = (const void *)((const char *)info + info->NextEntryOffset))
++        {
++            if ((info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && info->FileNameLength < sizeof(name))
++            {
++                memcpy( name, info->FileName, info->FileNameLength );
++                name[info->FileNameLength / sizeof(WCHAR)] = 0;
++                if (!RtlLocaleNameToLcid( name, &lcid, 2 ) && (lang = LANGIDFROMLCID( lcid )) &&
++                    lang != LOCALE_CUSTOM_UNSPECIFIED && *count < room)
++                {
++                    for (i = (*count)++; i && list[i - 1] > lang; i--) list[i] = list[i - 1];
++                    list[i] = lang;
++                }
++            }
++            if (!info->NextEntryOffset) break;
++        }
++    }
++    NtClose( handle );
++    return STATUS_SUCCESS;
++}
++
++
++/* 找一份资源，该去语言文件里找的去那里 */
++static NTSTATUS find_resource( HMODULE hmod, const LDR_RESOURCE_INFO *info, ULONG level, const void **ret )
++{
++    const struct mui_config *config;
++    LDR_RESOURCE_INFO in_file;
++    const WCHAR *type;
++    NTSTATUS status;
++    HMODULE file;
++    BOOL own;
++
++    if (level != 3 || !(config = get_mui_config( hmod )) || !(config->file_type & 1))
++        return find_entry( hmod, info, level, ret, FALSE );
++
++    type = (const WCHAR *)info->Type;
++    if (always_own( type )) return find_entry( hmod, info, level, ret, FALSE );
++    own = type_in_list( config, config->own_names, config->own_ids, type );
++    if (!type_in_list( config, config->file_names, config->file_ids, type ))
++    {
++        if (!own) return STATUS_RESOURCE_TYPE_NOT_FOUND;
++        return find_entry( hmod, info, level, ret, FALSE );
++    }
++
++    if (!(status = pick_language_file( hmod, config, info->Language, FALSE, &file )))
++    {
++        status = find_entry( file, info, level, ret, FALSE );
++        if (status == STATUS_RESOURCE_LANG_NOT_FOUND)
++        {
++            /* 是上级语言的文件，里头写的是上级 */
++            in_file = *info;
++            in_file.Language = MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL );
++            status = find_entry( file, &in_file, level, ret, FALSE );
++        }
++    }
++    /* 两张单子都列了的，语言文件里没有就用自己身上的 */
++    return status && own ? find_entry( hmod, info, level, ret, FALSE ) : status;
++}
++
++
++/**********************************************************************
+  *	LdrFindResourceDirectory_U  (NTDLL.@)
+  */
+ NTSTATUS WINAPI DECLSPEC_HOTPATCH LdrFindResourceDirectory_U( HMODULE hmod, const LDR_RESOURCE_INFO *info,
+@@ -295,7 +821,7 @@
+                      level > 1 ? debugstr_w((LPCWSTR)info->Name) : "",
+                      level > 2 ? info->Language : 0, level );
+ 
+-        status = find_entry( hmod, info, level, &res, FALSE );
++        status = find_resource( hmod, info, level, &res );
+         if (status == STATUS_SUCCESS) *entry = res;
+     }
+     __EXCEPT_PAGE_FAULT
+@@ -328,7 +854,10 @@
+         {
+             if (ptr)
+             {
+-                BOOL is_data_file = is_data_file_module(hmod);
++                BOOL is_data_file;
++
++                hmod = module_of_entry( hmod, entry );
++                is_data_file = is_data_file_module(hmod);
+                 hmod = (HMODULE)((ULONG_PTR)hmod & ~3);
+                 if (is_data_file)
+                     *ptr = RtlImageRvaToVa( RtlImageNtHeader(hmod), hmod, entry->OffsetToData, NULL );
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -730,14 +730,65 @@
+ 
+     TRACE("\n");
+     TRACE("filedate=0x%lx.0x%lx\n",vffi->dwFileDateMS,vffi->dwFileDateLS);
++}
++
++/* 带 MUI 说明的文件，版本资源从哪一份取（微软文档 GetFileVersionInfoEx；nt-answers twenty/muireal.c）：
++ * 不要本地化的，从文件自己身上取；要的，照说明的单子找，语言文件里有就用那里的；两种都要（不带 Ex 的就是这样），
++ * 固定那一段仍然用文件自己的，own 放它。没带说明的都从自己身上取。 */
++static HRSRC find_version( HMODULE module, DWORD flags, HMODULE *in, HRSRC *own )
++{
++    HRSRC rsrc = 0, config;
++    const DWORD *mui;
++    HMODULE file;
++    ULONG place;
++
++    *own = 0;
++    *in = module;
++    if (!(flags & FILE_VER_GET_LOCALISED))
++        rsrc = FindResourceExW( module, (LPWSTR)VS_FILE_INFO, MAKEINTRESOURCEW(VS_VERSION_INFO),
++                                MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT ));
++    if (!rsrc) rsrc = FindResourceW( module, MAKEINTRESOURCEW(VS_VERSION_INFO), (LPWSTR)VS_FILE_INFO );
++    if (!(flags & FILE_VER_GET_LOCALISED)) return rsrc;
++
++    if (!(place = __wine_get_resource_place( module, (LPWSTR)VS_FILE_INFO )))
++    {
++        /* 语言文件自己（file_type 那一格是 2），要本地化的就说没有 */
++        if (rsrc && (config = FindResourceW( module, MAKEINTRESOURCEW(1), L"MUI" )) && SizeofResource( module, config ) > 20 &&
++            (mui = LockResource( LoadResource( module, config ))) && mui[0] == 0xfecdfecd && (mui[4] & 2)) return 0;
++        return rsrc;
++    }
++    if ((place & 2) && !__wine_get_language_file( module, 0, FALSE, &file ))
++    {
++        HRSRC localised = FindResourceW( file, MAKEINTRESOURCEW(VS_VERSION_INFO), (LPWSTR)VS_FILE_INFO );
++
++        if (localised)
++        {
++            if (flags & FILE_VER_GET_NEUTRAL) *own = rsrc;
++            *in = file;
++            return localised;
++        }
++    }
++    return (place & 1) ? rsrc : 0;
+ }
+ 
++/* 同一份版本资源里固定的那一段 */
++static VS_FIXEDFILEINFO *fixed_part( void *data, DWORD size )
++{
++    VS_VERSION_INFO_STRUCT32 *info = data;
++    BYTE *value;
++
++    if (size < sizeof(*info) + sizeof(VS_FIXEDFILEINFO) || info->wValueLength < sizeof(VS_FIXEDFILEINFO)) return NULL;
++    value = (BYTE *)VersionInfo32_Value( info );
++    if (value < (BYTE *)data || value + sizeof(VS_FIXEDFILEINFO) > (BYTE *)data + size) return NULL;
++    return ((VS_FIXEDFILEINFO *)value)->dwSignature == VS_FFI_SIGNATURE ? (VS_FIXEDFILEINFO *)value : NULL;
++}
++
+ /***********************************************************************
+  *           GetFileVersionInfoSizeW         (kernelbase.@)
+  */
+ DWORD WINAPI GetFileVersionInfoSizeW( LPCWSTR filename, LPDWORD handle )
+ {
+-    return GetFileVersionInfoSizeExW( FILE_VER_GET_LOCALISED, filename, handle );
++    return GetFileVersionInfoSizeExW( FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL, filename, handle );
+ }
+ 
+ /***********************************************************************
+@@ -745,7 +796,7 @@
+  */
+ DWORD WINAPI GetFileVersionInfoSizeA( LPCSTR filename, LPDWORD handle )
+ {
+-    return GetFileVersionInfoSizeExA( FILE_VER_GET_LOCALISED, filename, handle );
++    return GetFileVersionInfoSizeExA( FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL, filename, handle );
+ }
+ 
+ /******************************************************************************
+@@ -770,12 +821,13 @@
+         SetLastError(ERROR_BAD_PATHNAME);
+         return 0;
+     }
+-    if (flags & ~FILE_VER_GET_LOCALISED)
+-        FIXME("flags 0x%lx ignored\n", flags & ~FILE_VER_GET_LOCALISED);
++    if (flags & ~(FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL))
++        FIXME("flags 0x%lx ignored\n", flags);
+ 
+     if ((hModule = LoadLibraryExW( filename, 0, LOAD_LIBRARY_AS_IMAGE_RESOURCE )))
+     {
+-        HRSRC hRsrc = NULL;
++        HRSRC hRsrc, own;
++        HMODULE in;
+ 
+         {
+             /* CW Hack 25427 */
+@@ -797,19 +849,17 @@
+             }
+         }
+ 
+-        if (!(flags & FILE_VER_GET_LOCALISED))
++        if ((hRsrc = find_version( hModule, flags, &in, &own )))
+         {
+-            LANGID english = MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT );
+-            hRsrc = FindResourceExW( hModule, (LPWSTR)VS_FILE_INFO,
+-                                     MAKEINTRESOURCEW(VS_VERSION_INFO), english );
++            magic = IMAGE_NT_SIGNATURE;
++            len = SizeofResource( in, hRsrc );
+         }
+-        if (!hRsrc)
+-            hRsrc = FindResourceW( hModule, MAKEINTRESOURCEW(VS_VERSION_INFO),
+-                                   (LPWSTR)VS_FILE_INFO );
+-        if (hRsrc)
++        else if (__wine_get_resource_place( hModule, (LPWSTR)VS_FILE_INFO ) ||
++                 FindResourceW( hModule, MAKEINTRESOURCEW(VS_VERSION_INFO), (LPWSTR)VS_FILE_INFO ))
+         {
+-            magic = IMAGE_NT_SIGNATURE;
+-            len = SizeofResource( hModule, hRsrc );
++            FreeLibrary( hModule );
++            SetLastError( ERROR_RESOURCE_TYPE_NOT_FOUND );
++            return 0;
+         }
+         FreeLibrary( hModule );
+     }
+@@ -896,28 +946,24 @@
+         SetLastError(ERROR_INVALID_DATA);
+         return FALSE;
+     }
+-    if (flags & ~FILE_VER_GET_LOCALISED)
+-        FIXME("flags 0x%lx ignored\n", flags & ~FILE_VER_GET_LOCALISED);
++    if (flags & ~(FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL))
++        FIXME("flags 0x%lx ignored\n", flags);
+ 
+     if ((hModule = LoadLibraryExW( filename, 0, LOAD_LIBRARY_AS_IMAGE_RESOURCE )))
+     {
+-        HRSRC hRsrc = NULL;
+-        if (!(flags & FILE_VER_GET_LOCALISED))
++        HRSRC hRsrc, own;
++        HMODULE in;
++
++        if ((hRsrc = find_version( hModule, flags, &in, &own )))
+         {
+-            LANGID english = MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT );
+-            hRsrc = FindResourceExW( hModule, (LPWSTR)VS_FILE_INFO,
+-                                     MAKEINTRESOURCEW(VS_VERSION_INFO), english );
+-        }
+-        if (!hRsrc)
+-            hRsrc = FindResourceW( hModule, MAKEINTRESOURCEW(VS_VERSION_INFO),
+-                                   (LPWSTR)VS_FILE_INFO );
+-        if (hRsrc)
+-        {
+-            HGLOBAL hMem = LoadResource( hModule, hRsrc );
++            const VS_FIXEDFILEINFO *from;
++            VS_FIXEDFILEINFO *to;
++
+             magic = IMAGE_NT_SIGNATURE;
+-            len = min( SizeofResource(hModule, hRsrc), datasize );
+-            memcpy( data, LockResource( hMem ), len );
+-            FreeResource( hMem );
++            len = min( SizeofResource( in, hRsrc ), datasize );
++            memcpy( data, LockResource( LoadResource( in, hRsrc )), len );
++            if (own && (to = fixed_part( data, len )) &&
++                (from = fixed_part( LockResource( LoadResource( hModule, own )), SizeofResource( hModule, own )))) *to = *from;
+         }
+         FreeLibrary( hModule );
+     }
+@@ -987,7 +1033,7 @@
+  */
+ BOOL WINAPI GetFileVersionInfoW( LPCWSTR filename, DWORD handle, DWORD datasize, LPVOID data )
+ {
+-    return GetFileVersionInfoExW(FILE_VER_GET_LOCALISED, filename, handle, datasize, data);
++    return GetFileVersionInfoExW(FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL, filename, handle, datasize, data);
+ }
+ 
+ /***********************************************************************
+@@ -995,7 +1041,7 @@
+  */
+ BOOL WINAPI GetFileVersionInfoA( LPCSTR filename, DWORD handle, DWORD datasize, LPVOID data )
+ {
+-    return GetFileVersionInfoExA(FILE_VER_GET_LOCALISED, filename, handle, datasize, data);
++    return GetFileVersionInfoExA(FILE_VER_GET_LOCALISED | FILE_VER_GET_NEUTRAL, filename, handle, datasize, data);
+ }
+ 
+ /***********************************************************************
+--- a/dlls/kernelbase/loader.c
++++ b/dlls/kernelbase/loader.c
+@@ -21,6 +21,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdlib.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -258,6 +259,7 @@
+             }
+             RtlLeaveCriticalSection( &exclusive_datafile_list_section );
+         }
++        LdrUnloadAlternateResourceModule( module );
+         return UnmapViewOfFile( ptr );
+     }
+ 
+@@ -660,9 +662,208 @@
+     RtlCreateUnicodeString( str, name );
+     RtlUpcaseUnicodeString( str, str, FALSE );
+     return STATUS_SUCCESS;
++}
++
++
++/* 列资源：自己身上带“MUI”说明的模块，一部分种类在语言文件里（dll/ntdll/resource.c）。
++ * 真 Windows 的答案：tools/nt-answers/twenty/muifile.c */
++
++#define PLACE_OWN      1
++#define PLACE_FILE     2
++#define PLACE_FALLBACK 8
++
++struct resource_names
++{
++    unsigned int count, room;
++    const IMAGE_RESOURCE_DIR_STRING_U **names;  /* 高位全 0 的是编号 */
++};
++
++static int compare_resource_names( const void *a, const void *b )
++{
++    const IMAGE_RESOURCE_DIR_STRING_U *left = *(const IMAGE_RESOURCE_DIR_STRING_U **)a;
++    const IMAGE_RESOURCE_DIR_STRING_U *right = *(const IMAGE_RESOURCE_DIR_STRING_U **)b;
++    int res;
++
++    if (IS_INTRESOURCE( left ) != IS_INTRESOURCE( right )) return IS_INTRESOURCE( left ) ? 1 : -1;
++    if (IS_INTRESOURCE( left )) return (int)(ULONG_PTR)left - (int)(ULONG_PTR)right;
++    if ((res = wcsncmp( left->NameString, right->NameString, min( left->Length, right->Length )))) return res;
++    return left->Length - right->Length;
++}
++
++/* 一层目录里的名字都收进来；places 不是 0 时只收在那几处的种类 */
++static BOOL add_resource_names( struct resource_names *list, HMODULE config, const void *root,
++                                const IMAGE_RESOURCE_DIRECTORY *dir, ULONG places )
++{
++    const IMAGE_RESOURCE_DIRECTORY_ENTRY *entry = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(dir + 1);
++    unsigned int i, total = dir->NumberOfNamedEntries + dir->NumberOfIdEntries;
++    const IMAGE_RESOURCE_DIR_STRING_U *str;
++    WCHAR name[256];
++
++    if (list->count + total > list->room)
++    {
++        const IMAGE_RESOURCE_DIR_STRING_U **names;
++        unsigned int room = list->count + total;
++
++        if (list->names) names = HeapReAlloc( GetProcessHeap(), 0, list->names, room * sizeof(*names) );
++        else names = HeapAlloc( GetProcessHeap(), 0, room * sizeof(*names) );
++        if (!names) return FALSE;
++        list->names = names;
++        list->room = room;
++    }
++    for (i = 0; i < total; i++)
++    {
++        str = entry[i].NameIsString ? (const void *)((const char *)root + entry[i].NameOffset) : UIntToPtr( entry[i].Id );
++        if (places)
++        {
++            const WCHAR *type = (const WCHAR *)str;
++
++            if (entry[i].NameIsString)
++            {
++                if (str->Length >= ARRAY_SIZE(name)) continue;
++                memcpy( name, str->NameString, str->Length * sizeof(WCHAR) );
++                name[str->Length] = 0;
++                type = name;
++            }
++            if (!(__wine_get_resource_place( config, type ) & places)) continue;
++        }
++        list->names[list->count++] = str;
++    }
++    return TRUE;
++}
++
++enum enum_kind { ENUM_TYPES, ENUM_NAMES, ENUM_LANGUAGES };
++
++struct enum_call
++{
++    enum enum_kind kind;
++    HMODULE        module;
++    const WCHAR   *type, *name;             /* 找的时候用的 */
++    const void    *type_arg, *name_arg;     /* 原样交回去的 */
++    void          *func;
++    LONG_PTR       param;
++    DWORD          flags;
++    LANGID         lang;
++    BOOL           ansi;
++};
++
++static BOOL call_enum_proc( const struct enum_call *call, const IMAGE_RESOURCE_DIR_STRING_U *str )
++{
++    BOOL ret = FALSE;
++    void *arg = (void *)str, *buffer = NULL;
++
++    if (!IS_INTRESOURCE( str ))
++    {
++        DWORD len = str->Length;
++
++        if (call->ansi) len = WideCharToMultiByte( CP_ACP, 0, str->NameString, str->Length, NULL, 0, NULL, NULL );
++        if (!(arg = buffer = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, (len + 1) * sizeof(WCHAR) ))) return FALSE;
++        if (call->ansi) WideCharToMultiByte( CP_ACP, 0, str->NameString, str->Length, buffer, len, NULL, NULL );
++        else memcpy( buffer, str->NameString, len * sizeof(WCHAR) );
++    }
++    if (call->kind == ENUM_TYPES) ret = ((ENUMRESTYPEPROCW)call->func)( call->module, arg, call->param );
++    else ret = ((ENUMRESNAMEPROCW)call->func)( call->module, call->type_arg, arg, call->param );
++    HeapFree( GetProcessHeap(), 0, buffer );
++    return ret;
++}
++
++static BOOL enum_languages_in_files( const struct enum_call *call, ULONG place )
++{
++    const IMAGE_RESOURCE_DIRECTORY *dir;
++    const IMAGE_RESOURCE_DIRECTORY_ENTRY *entry;
++    LDR_RESOURCE_INFO info = { (ULONG_PTR)call->type, (ULONG_PTR)call->name };
++    LANGID folders[256];
++    ULONG i, j, count = 0;
++    BOOL ret = FALSE, any = FALSE;
++    HMODULE file;
++
++    if (place & PLACE_OWN)
++    {
++        folders[count++] = 0;
++        if (!(call->flags & RESOURCE_ENUM_LN)) count = 0;
++    }
++    else if ((place & PLACE_FILE) && (call->flags & RESOURCE_ENUM_MUI))
++    {
++        if (call->lang) folders[count++] = call->lang;
++        else __wine_list_language_folders( call->module, folders, ARRAY_SIZE(folders), &count );
++    }
++    for (i = 0; i < count; i++)
++    {
++        if (place & PLACE_OWN) file = call->module;
++        else if (__wine_get_language_file( call->module, folders[i], TRUE, &file )) continue;
++        if (LdrFindResourceDirectory_U( file, &info, 2, &dir )) continue;
++        entry = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(dir + 1);
++        for (j = 0; j < dir->NumberOfNamedEntries + dir->NumberOfIdEntries; j++)
++        {
++            any = TRUE;
++            ret = ((ENUMRESLANGPROCW)call->func)( call->module, call->type_arg, call->name_arg, entry[j].Id, call->param );
++            if (!ret) return FALSE;
++        }
++    }
++    if (!any) SetLastError( ERROR_RESOURCE_TYPE_NOT_FOUND );
++    return ret;
+ }
+ 
++/* 返回 FALSE：没带说明，照老样子列 */
++static BOOL enum_with_language_files( struct enum_call *call, BOOL *ret )
++{
++    const IMAGE_RESOURCE_DIRECTORY *root, *dir;
++    struct resource_names list = { 0 };
++    LDR_RESOURCE_INFO info = { (ULONG_PTR)call->type };
++    ULONG place, own;
++    unsigned int i;
++    HMODULE file;
+ 
++    if (!call->module) call->module = GetModuleHandleW( 0 );
++    if (!(place = __wine_get_resource_place( call->module, call->type ))) return FALSE;
++    if (!(call->flags & (RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI))) call->flags |= RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
++
++    *ret = FALSE;
++    __TRY
++    {
++        if (call->kind == ENUM_LANGUAGES) *ret = enum_languages_in_files( call, place );
++        else
++        {
++            BOOL found = (call->flags & RESOURCE_ENUM_MUI) && (call->kind == ENUM_TYPES || (place & PLACE_FILE)) &&
++                         !__wine_get_language_file( call->module, call->lang, FALSE, &file );
++
++            /* 要找语言文件又没找着的，该在那里的几种也照自己身上的列（twenty/muireal.c） */
++            if (call->kind == ENUM_TYPES)
++                own = PLACE_OWN | ((place & PLACE_FALLBACK) || (!found && (call->flags & RESOURCE_ENUM_MUI)) ? PLACE_FILE : 0);
++            else own = place & PLACE_OWN;
++            if ((call->flags & RESOURCE_ENUM_LN) && own &&
++                !LdrFindResourceDirectory_U( call->module, NULL, 0, &root ))
++            {
++                if (call->kind == ENUM_TYPES) add_resource_names( &list, call->module, root, root, own );
++                else if (!LdrFindResourceDirectory_U( call->module, &info, 1, &dir ))
++                    add_resource_names( &list, call->module, root, dir, 0 );
++            }
++            if (found && !LdrFindResourceDirectory_U( file, NULL, 0, &root ))
++            {
++                if (call->kind == ENUM_TYPES) add_resource_names( &list, call->module, root, root, PLACE_FILE );
++                else if (!LdrFindResourceDirectory_U( file, &info, 1, &dir ))
++                    add_resource_names( &list, call->module, root, dir, 0 );
++            }
++            qsort( list.names, list.count, sizeof(*list.names), compare_resource_names );
++            for (i = 0; i < list.count; i++)
++            {
++                if (i && !compare_resource_names( &list.names[i - 1], &list.names[i] )) continue;
++                if (!(*ret = call_enum_proc( call, list.names[i] ))) break;
++            }
++            if (!list.count && call->kind == ENUM_TYPES) *ret = TRUE;
++            else if (!list.count) SetLastError( ERROR_RESOURCE_TYPE_NOT_FOUND );
++        }
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        *ret = FALSE;
++        SetLastError( ERROR_NOACCESS );
++    }
++    __ENDTRY
++    HeapFree( GetProcessHeap(), 0, list.names );
++    return TRUE;
++}
++
++
+ /**********************************************************************
+  *	EnumResourceLanguagesExA	(kernelbase.@)
+  */
+@@ -681,9 +882,20 @@
+     TRACE( "%p %s %s %p %Ix %lx %d\n", module, debugstr_a(type), debugstr_a(name),
+            func, param, flags, lang );
+ 
+-    if (flags & (RESOURCE_ENUM_MUI | RESOURCE_ENUM_MUI_SYSTEM | RESOURCE_ENUM_VALIDATE))
+-        FIXME( "unimplemented flags: %lx\n", flags );
++    {
++        UNICODE_STRING typeU = { 0 }, nameU = { 0 };
++        BOOL done = FALSE;
+ 
++        if (!get_res_nameA( type, &typeU ) && !get_res_nameA( name, &nameU ))
++        {
++            struct enum_call call = { ENUM_LANGUAGES, module, typeU.Buffer, nameU.Buffer, type, name, func, param, flags, lang, TRUE };
++            done = enum_with_language_files( &call, &ret );
++        }
++        if (!IS_INTRESOURCE( typeU.Buffer )) HeapFree( GetProcessHeap(), 0, typeU.Buffer );
++        if (!IS_INTRESOURCE( nameU.Buffer )) HeapFree( GetProcessHeap(), 0, nameU.Buffer );
++        if (done) return ret;
++    }
++
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+ 
+@@ -741,9 +953,20 @@
+     TRACE( "%p %s %s %p %Ix %lx %d\n", module, debugstr_w(type), debugstr_w(name),
+            func, param, flags, lang );
+ 
+-    if (flags & (RESOURCE_ENUM_MUI | RESOURCE_ENUM_MUI_SYSTEM | RESOURCE_ENUM_VALIDATE))
+-        FIXME( "unimplemented flags: %lx\n", flags );
++    {
++        UNICODE_STRING typeU = { 0 }, nameU = { 0 };
++        BOOL done = FALSE;
+ 
++        if (!get_res_nameW( type, &typeU ) && !get_res_nameW( name, &nameU ))
++        {
++            struct enum_call call = { ENUM_LANGUAGES, module, typeU.Buffer, nameU.Buffer, type, name, func, param, flags, lang, FALSE };
++            done = enum_with_language_files( &call, &ret );
++        }
++        if (!IS_INTRESOURCE( typeU.Buffer )) HeapFree( GetProcessHeap(), 0, typeU.Buffer );
++        if (!IS_INTRESOURCE( nameU.Buffer )) HeapFree( GetProcessHeap(), 0, nameU.Buffer );
++        if (done) return ret;
++    }
++
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+ 
+@@ -802,9 +1025,20 @@
+ 
+     TRACE( "%p %s %p %Ix\n", module, debugstr_a(type), func, param );
+ 
+-    if (flags & (RESOURCE_ENUM_MUI | RESOURCE_ENUM_MUI_SYSTEM | RESOURCE_ENUM_VALIDATE))
+-        FIXME( "unimplemented flags: %lx\n", flags );
++    {
++        UNICODE_STRING typeU = { 0 }, nameU = { 0 };
++        BOOL done = FALSE;
+ 
++        if (!get_res_nameA( type, &typeU ))
++        {
++            struct enum_call call = { ENUM_NAMES, module, typeU.Buffer, nameU.Buffer, type, NULL, func, param, flags, lang, TRUE };
++            done = enum_with_language_files( &call, &ret );
++        }
++        if (!IS_INTRESOURCE( typeU.Buffer )) HeapFree( GetProcessHeap(), 0, typeU.Buffer );
++        if (!IS_INTRESOURCE( nameU.Buffer )) HeapFree( GetProcessHeap(), 0, nameU.Buffer );
++        if (done) return ret;
++    }
++
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+ 
+@@ -881,9 +1115,20 @@
+ 
+     TRACE( "%p %s %p %Ix\n", module, debugstr_w(type), func, param );
+ 
+-    if (flags & (RESOURCE_ENUM_MUI | RESOURCE_ENUM_MUI_SYSTEM | RESOURCE_ENUM_VALIDATE))
+-        FIXME( "unimplemented flags: %lx\n", flags );
++    {
++        UNICODE_STRING typeU = { 0 }, nameU = { 0 };
++        BOOL done = FALSE;
+ 
++        if (!get_res_nameW( type, &typeU ))
++        {
++            struct enum_call call = { ENUM_NAMES, module, typeU.Buffer, nameU.Buffer, type, NULL, func, param, flags, lang, FALSE };
++            done = enum_with_language_files( &call, &ret );
++        }
++        if (!IS_INTRESOURCE( typeU.Buffer )) HeapFree( GetProcessHeap(), 0, typeU.Buffer );
++        if (!IS_INTRESOURCE( nameU.Buffer )) HeapFree( GetProcessHeap(), 0, nameU.Buffer );
++        if (done) return ret;
++    }
++
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+ 
+@@ -966,8 +1211,10 @@
+ 
+     TRACE( "%p %p %Ix\n", module, func, param );
+ 
+-    if (flags & (RESOURCE_ENUM_MUI | RESOURCE_ENUM_MUI_SYSTEM | RESOURCE_ENUM_VALIDATE))
+-        FIXME( "unimplemented flags: %lx\n", flags );
++    {
++        struct enum_call call = { ENUM_TYPES, module, NULL, NULL, NULL, NULL, func, param, flags, lang, TRUE };
++        if (enum_with_language_files( &call, &ret )) return ret;
++    }
+ 
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+@@ -1019,6 +1266,11 @@
+ 
+     TRACE( "%p %p %Ix\n", module, func, param );
+ 
++    {
++        struct enum_call call = { ENUM_TYPES, module, NULL, NULL, NULL, NULL, func, param, flags, lang, FALSE };
++        if (enum_with_language_files( &call, &ret )) return ret;
++    }
++
+     if (!flags) flags = RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI;
+     if (!(flags & RESOURCE_ENUM_LN)) return ret;
+ 
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <wchar.h>
+ #include <string.h>
+ #include <limits.h>
+ 
+@@ -399,10 +400,17 @@
+  */
+ LANGID WINAPI DECLSPEC_HOTPATCH GetThreadUILanguage(void)
+ {
+-    LANGID lang;
++    ULONG count, size = 0;
++    WCHAR *list, *end;
++    LANGID lang = 0;
+ 
+-    FIXME(": stub, returning default language.\n");
+-    NtQueryDefaultUILanguage( &lang );
++    if (!RtlGetThreadPreferredUILanguages( MUI_LANGUAGE_ID, &count, NULL, &size ) &&
++        (list = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) )))
++    {
++        if (!RtlGetThreadPreferredUILanguages( MUI_LANGUAGE_ID, &count, list, &size )) lang = wcstoul( list, &end, 16 );
++        HeapFree( GetProcessHeap(), 0, list );
++    }
++    if (!lang) NtQueryDefaultUILanguage( &lang );
+     return lang;
+ }
+ 
+@@ -670,10 +678,18 @@
+  */
+ LANGID WINAPI DECLSPEC_HOTPATCH SetThreadUILanguage( LANGID langid )
+ {
+-    TRACE( "(0x%04x) stub - returning success\n", langid );
++    WCHAR list[6] = {0};
++    ULONG count;
+ 
+-    if (!langid) langid = GetThreadUILanguage();
+-    return langid;
++    TRACE( "%04x\n", langid );
++
++    if (langid)
++    {
++        swprintf( list, 5, L"%04X", langid );
++        if (!RtlSetThreadPreferredUILanguages( MUI_LANGUAGE_ID, list, &count )) return langid;
++        SetLastError( ERROR_FILE_NOT_FOUND );
++    }
++    return GetThreadUILanguage();
+ }
+ 
+ 

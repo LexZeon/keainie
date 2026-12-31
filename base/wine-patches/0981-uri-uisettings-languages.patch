@@ -1,0 +1,2384 @@
+From: Keainie contributors
+Subject: [PATCH] iertutil、windows.ui、windows.globalization：网址、界面设置、程序语言三个系统类
+
+Windows.Foundation.Uri 和拆查询串的 WwwFormUrlDecoder（拆法用 Wine 已有的 IUri）、Windows.UI.ViewManagement.UISettings、
+Windows.Globalization.ApplicationLanguages 照真答案写：twenty/winrtfew.c 的四份。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/iertutil/Makefile.in
++++ b/dlls/iertutil/Makefile.in
+@@ -1,6 +1,10 @@
+ MODULE = iertutil.dll
+-IMPORTS = combase
++IMPORTS = combase ole32
++DELAYIMPORTS = urlmon oleaut32
++PARENTSRC = ../windows.ui
+ 
+ SOURCES = \
+ 	classes.idl \
+-	main.c
++	main.c \
++	uri.c \
++	weakref.c
+--- a/dlls/iertutil/classes.idl
++++ b/dlls/iertutil/classes.idl
+@@ -25,4 +25,5 @@
+ 
+ namespace Windows.Foundation {
+     runtimeclass Uri;
++    runtimeclass WwwFormUrlDecoder;
+ }
+--- a/dlls/iertutil/main.c
++++ b/dlls/iertutil/main.c
+@@ -20,376 +20,6 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(iertutil);
+ 
+-struct uri
+-{
+-    IUriRuntimeClass IUriRuntimeClass_iface;
+-    HSTRING raw_uri;
+-    LONG ref;
+-};
+-
+-static inline struct uri *impl_from_IUriRuntimeClass(IUriRuntimeClass *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct uri, IUriRuntimeClass_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_QueryInterface(IUriRuntimeClass *iface, REFIID iid, void **out)
+-{
+-    TRACE("iface %p, iid %s, out %p stub!\n", iface, debugstr_guid(iid), out);
+-
+-    if (IsEqualGUID(iid, &IID_IUnknown)
+-        || IsEqualGUID(iid, &IID_IInspectable)
+-        || IsEqualGUID(iid, &IID_IUriRuntimeClass))
+-    {
+-        IUnknown_AddRef(iface);
+-        *out = iface;
+-        return S_OK;
+-    }
+-
+-    FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE uri_AddRef(IUriRuntimeClass *iface)
+-{
+-    struct uri *impl = impl_from_IUriRuntimeClass(iface);
+-    ULONG ref = InterlockedIncrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static ULONG STDMETHODCALLTYPE uri_Release(IUriRuntimeClass *iface)
+-{
+-    struct uri *impl = impl_from_IUriRuntimeClass(iface);
+-    ULONG ref = InterlockedDecrement(&impl->ref);
+-
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-
+-    if (!ref)
+-    {
+-        WindowsDeleteString(impl->raw_uri);
+-        free(impl);
+-    }
+-
+-    return ref;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_GetIids(IUriRuntimeClass *iface, ULONG *iid_count,
+-        IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_GetRuntimeClassName(IUriRuntimeClass *iface,
+-                                                         HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_GetTrustLevel(IUriRuntimeClass *iface, TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_AbsoluteUri(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p semi-stub!\n", iface, value);
+-
+-    /* TODO: Parse the raw URI and reconstruct it from parts according to RFC 3986 or RFC 3987 */
+-    return IUriRuntimeClass_get_RawUri(iface, value);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_DisplayUri(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Domain(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Extension(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Fragment(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Host(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Password(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Path(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Query(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_QueryParsed(IUriRuntimeClass *iface,
+-                                                 IWwwFormUrlDecoderRuntimeClass **decoder)
+-{
+-    FIXME("iface %p, decoder %p stub!\n", iface, decoder);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_RawUri(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    struct uri *impl = impl_from_IUriRuntimeClass(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return WindowsDuplicateString(impl->raw_uri, value);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_SchemeName(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_UserName(IUriRuntimeClass *iface, HSTRING *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Port(IUriRuntimeClass *iface, INT32 *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Suspicious(IUriRuntimeClass *iface, boolean *value)
+-{
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_Equals(IUriRuntimeClass *iface, IUriRuntimeClass *uri,
+-                                            boolean *value)
+-{
+-    FIXME("iface %p, uri %p, value %p stub!\n", iface, uri, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_CombineUri(IUriRuntimeClass *iface, HSTRING relative_uri,
+-                                                IUriRuntimeClass **instance)
+-{
+-    FIXME("iface %p, relative_uri %s, instance %p stub!\n", iface, debugstr_hstring(relative_uri), instance);
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IUriRuntimeClassVtbl uri_vtbl =
+-{
+-    uri_QueryInterface,
+-    uri_AddRef,
+-    uri_Release,
+-    /* IInspectable methods */
+-    uri_GetIids,
+-    uri_GetRuntimeClassName,
+-    uri_GetTrustLevel,
+-    /* IUriRuntimeClass methods */
+-    uri_AbsoluteUri,
+-    uri_DisplayUri,
+-    uri_Domain,
+-    uri_Extension,
+-    uri_Fragment,
+-    uri_Host,
+-    uri_Password,
+-    uri_Path,
+-    uri_Query,
+-    uri_QueryParsed,
+-    uri_RawUri,
+-    uri_SchemeName,
+-    uri_UserName,
+-    uri_Port,
+-    uri_Suspicious,
+-    uri_Equals,
+-    uri_CombineUri,
+-};
+-
+-struct iertutil
+-{
+-    IActivationFactory IActivationFactory_iface;
+-    IUriRuntimeClassFactory IUriRuntimeClassFactory_iface;
+-    LONG ref;
+-};
+-
+-static inline struct iertutil *impl_from_IActivationFactory(IActivationFactory *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct iertutil, IActivationFactory_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE iertutil_QueryInterface(IActivationFactory *iface, REFIID iid,
+-                                                         void **out)
+-{
+-    struct iertutil *impl = impl_from_IActivationFactory(iface);
+-
+-    TRACE("iface %p, iid %s, out %p stub!\n", iface, debugstr_guid(iid), out);
+-
+-    if (IsEqualGUID(iid, &IID_IUnknown)
+-        || IsEqualGUID(iid, &IID_IInspectable)
+-        || IsEqualGUID(iid, &IID_IAgileObject)
+-        || IsEqualGUID(iid, &IID_IActivationFactory))
+-    {
+-        IUnknown_AddRef(iface);
+-        *out = iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualGUID(iid, &IID_IUriRuntimeClassFactory))
+-    {
+-        IUriRuntimeClassFactory_AddRef(&impl->IUriRuntimeClassFactory_iface);
+-        *out = &impl->IUriRuntimeClassFactory_iface;
+-        return S_OK;
+-    }
+-
+-    FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE iertutil_AddRef(IActivationFactory *iface)
+-{
+-    struct iertutil *impl = impl_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedIncrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static ULONG STDMETHODCALLTYPE iertutil_Release(IActivationFactory *iface)
+-{
+-    struct iertutil *impl = impl_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedDecrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE iertutil_GetIids(IActivationFactory *iface, ULONG *iid_count,
+-                                                  IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE iertutil_GetRuntimeClassName(IActivationFactory *iface,
+-                                                              HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE iertutil_GetTrustLevel(IActivationFactory *iface,
+-                                                        TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE iertutil_ActivateInstance(IActivationFactory *iface,
+-                                                           IInspectable **instance)
+-{
+-    FIXME("iface %p, instance %p stub!\n", iface, instance);
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IActivationFactoryVtbl activation_factory_vtbl =
+-{
+-    iertutil_QueryInterface,
+-    iertutil_AddRef,
+-    iertutil_Release,
+-    /* IInspectable methods */
+-    iertutil_GetIids,
+-    iertutil_GetRuntimeClassName,
+-    iertutil_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    iertutil_ActivateInstance,
+-};
+-
+-DEFINE_IINSPECTABLE(uri_factory, IUriRuntimeClassFactory, struct iertutil, IActivationFactory_iface)
+-
+-static HRESULT STDMETHODCALLTYPE uri_factory_CreateUri(IUriRuntimeClassFactory *iface, HSTRING uri,
+-                                                       IUriRuntimeClass **instance)
+-{
+-    const WCHAR *raw_buffer;
+-    struct uri *uri_impl;
+-
+-    FIXME("iface %p, uri %s, instance %p semi-stub!\n", iface, debugstr_hstring(uri), instance);
+-
+-    if (!uri)
+-        return E_POINTER;
+-
+-    uri_impl = calloc(1, sizeof(*uri_impl));
+-    if (!uri_impl)
+-        return E_OUTOFMEMORY;
+-
+-    uri_impl->IUriRuntimeClass_iface.lpVtbl = &uri_vtbl;
+-    uri_impl->ref = 1;
+-
+-    raw_buffer = WindowsGetStringRawBuffer(uri, NULL);
+-    WindowsCreateString(raw_buffer, wcslen(raw_buffer), &uri_impl->raw_uri);
+-
+-    /* TODO: Parse the URI according to RFC 3986 and RFC 3987 */
+-
+-    *instance = &uri_impl->IUriRuntimeClass_iface;
+-    return S_OK;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE uri_factory_CreateWithRelativeUri(IUriRuntimeClassFactory *iface,
+-                                                                   HSTRING base_uri,
+-                                                                   HSTRING relative_uri,
+-                                                                   IUriRuntimeClass **instance)
+-{
+-    FIXME("iface %p, base_uri %s, relative_uri %s, instance %p stub!\n", iface,
+-          debugstr_hstring(base_uri), debugstr_hstring(relative_uri), instance);
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IUriRuntimeClassFactoryVtbl uri_factory_vtbl =
+-{
+-    uri_factory_QueryInterface,
+-    uri_factory_AddRef,
+-    uri_factory_Release,
+-    /* IInspectable methods */
+-    uri_factory_GetIids,
+-    uri_factory_GetRuntimeClassName,
+-    uri_factory_GetTrustLevel,
+-    /* IUriRuntimeClassFactory methods */
+-    uri_factory_CreateUri,
+-    uri_factory_CreateWithRelativeUri,
+-};
+-
+-static struct iertutil iertutil =
+-{
+-    {&activation_factory_vtbl},
+-    {&uri_factory_vtbl},
+-    1
+-};
+-
+ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
+ {
+     FIXME("clsid %s, riid %s, out %p stub!\n", debugstr_guid(clsid), debugstr_guid(riid), out);
+@@ -399,7 +29,13 @@
+ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **factory)
+ {
+     TRACE("classid %s, factory %p.\n", debugstr_hstring(classid), factory);
+-    *factory = &iertutil.IActivationFactory_iface;
+-    IUnknown_AddRef(*factory);
++    if (!wcscmp(WindowsGetStringRawBuffer(classid, NULL), L"Windows.Foundation.Uri")) *factory = uri_factory;
++    else if (!wcscmp(WindowsGetStringRawBuffer(classid, NULL), L"Windows.Foundation.WwwFormUrlDecoder")) *factory = decoder_factory;
++    else
++    {
++        *factory = NULL;
++        return CLASS_E_CLASSNOTAVAILABLE;
++    }
++    IActivationFactory_AddRef(*factory);
+     return S_OK;
+ }
+--- a/dlls/iertutil/private.h
++++ b/dlls/iertutil/private.h
+@@ -22,7 +22,6 @@
+ #include <stdarg.h>
+ 
+ #define COBJMACROS
+-#include "initguid.h"
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winstring.h"
+@@ -30,8 +29,12 @@
+ #include "activation.h"
+ 
+ #define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Foundation_Collections
+ #include "windows.foundation.h"
+ 
++extern IActivationFactory *uri_factory;
++extern IActivationFactory *decoder_factory;
++
+ #define DEFINE_IINSPECTABLE_(pfx, iface_type, impl_type, impl_from, iface_mem, expr)        \
+     static inline impl_type *impl_from(iface_type *iface)                                   \
+     {                                                                                       \
+--- /dev/null
++++ b/dlls/iertutil/uri.c
+@@ -0,0 +1,1199 @@
++/*
++ * Windows.Foundation.Uri、Windows.Foundation.WwwFormUrlDecoder
++ *
++ * Copyright 2024 Zhiyi Zhang for CodeWeavers
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* 拆网址交给 urlmon 的 IUri，这里只补两边不一样的。每个行为的出处是真 Windows 的答案：
++ * tools/nt-answers/twenty/winrtfew.c 的 uri、more 两份。 */
++
++#include "initguid.h"
++#include "private.h"
++#include "objbase.h"
++#include "oleauto.h"
++#include "winnls.h"
++#include "urlmon.h"
++#include "shlwapi.h"
++#include "weakref.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(iertutil);
++
++static HRESULT give_iids(const IID *list, ULONG count, ULONG *iid_count, IID **iids)
++{
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc(count * sizeof(*list)))) return E_OUTOFMEMORY;
++    memcpy(*iids, list, count * sizeof(*list));
++    *iid_count = count;
++    return S_OK;
++}
++
++static int hex_digit(WCHAR c)
++{
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++
++/* %XX 照 UTF-8 解，不成样子的原样留着；plus：加号当空格 */
++static HRESULT unescape(const WCHAR *text, UINT32 len, BOOL plus, HSTRING *out)
++{
++    WCHAR *wide = malloc((len + 1) * sizeof(*wide));
++    char *bytes = malloc(len + 1);
++    UINT32 i, n = 0, count = 0;
++    HRESULT hr = E_OUTOFMEMORY;
++
++    *out = NULL;
++    if (wide && bytes)
++    {
++        for (i = 0; i <= len; i++)
++        {
++            if (i + 2 < len && text[i] == '%' && hex_digit(text[i + 1]) >= 0 && hex_digit(text[i + 2]) >= 0)
++            {
++                bytes[count++] = hex_digit(text[i + 1]) << 4 | hex_digit(text[i + 2]);
++                i += 2;
++                continue;
++            }
++            if (count) n += MultiByteToWideChar(CP_UTF8, 0, bytes, count, wide + n, len + 1 - n);
++            count = 0;
++            if (i < len) wide[n++] = plus && text[i] == '+' ? ' ' : text[i];
++        }
++        hr = WindowsCreateString(wide, n, out);
++    }
++    free(wide);
++    free(bytes);
++    return hr;
++}
++
++/* 不是 ASCII 的（all：还有不是字母、数字、- _ . ~ 的）写成 UTF-8 的 %XX */
++static HRESULT escape(const WCHAR *text, UINT32 len, BOOL all, HSTRING *out)
++{
++    static const char digits[] = "0123456789ABCDEF";
++    int i, n = 0, size = len ? WideCharToMultiByte(CP_UTF8, 0, text, len, NULL, 0, NULL, NULL) : 0;
++    unsigned char *bytes = malloc(size + 1);
++    WCHAR *wide = malloc((3 * size + 1) * sizeof(*wide));
++    HRESULT hr = E_OUTOFMEMORY;
++
++    *out = NULL;
++    if (wide && bytes)
++    {
++        if (size) WideCharToMultiByte(CP_UTF8, 0, text, len, (char *)bytes, size, NULL, NULL);
++        for (i = 0; i < size; i++)
++        {
++            unsigned char c = bytes[i];
++            if (c < 0x80 && (!all || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c && strchr("-_.~", c))))
++                wide[n++] = c;
++            else
++            {
++                wide[n++] = '%';
++                wide[n++] = digits[c >> 4];
++                wide[n++] = digits[c & 15];
++            }
++        }
++        hr = WindowsCreateString(wide, n, out);
++    }
++    free(wide);
++    free(bytes);
++    return hr;
++}
++
++/* 查询串拆开的一项 */
++struct entry
++{
++    IWwwFormUrlDecoderEntry IWwwFormUrlDecoderEntry_iface;
++    struct weak_reference_source weak_reference_source;
++    HSTRING name, value;
++};
++
++static inline struct entry *impl_from_IWwwFormUrlDecoderEntry(IWwwFormUrlDecoderEntry *iface)
++{
++    return CONTAINING_RECORD(iface, struct entry, IWwwFormUrlDecoderEntry_iface);
++}
++
++static HRESULT WINAPI entry_QueryInterface(IWwwFormUrlDecoderEntry *iface, REFIID iid, void **out)
++{
++    struct entry *impl = impl_from_IWwwFormUrlDecoderEntry(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    /* 这一样不是敏捷对象，和真 Windows 一样 */
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IWwwFormUrlDecoderEntry))
++        *out = &impl->IWwwFormUrlDecoderEntry_iface;
++    else if (IsEqualGUID(iid, &IID_IWeakReferenceSource))
++        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++    else
++    {
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG WINAPI entry_AddRef(IWwwFormUrlDecoderEntry *iface)
++{
++    return weak_reference_strong_add_ref(&impl_from_IWwwFormUrlDecoderEntry(iface)->weak_reference_source);
++}
++
++static ULONG WINAPI entry_Release(IWwwFormUrlDecoderEntry *iface)
++{
++    struct entry *impl = impl_from_IWwwFormUrlDecoderEntry(iface);
++    ULONG ref = weak_reference_strong_release(&impl->weak_reference_source);
++
++    if (!ref)
++    {
++        WindowsDeleteString(impl->name);
++        WindowsDeleteString(impl->value);
++        free(impl);
++    }
++    return ref;
++}
++
++static HRESULT WINAPI entry_GetIids(IWwwFormUrlDecoderEntry *iface, ULONG *iid_count, IID **iids)
++{
++    const IID list[] = {IID_IWwwFormUrlDecoderEntry, IID_IWeakReferenceSource};
++    return give_iids(list, ARRAY_SIZE(list), iid_count, iids);
++}
++
++static HRESULT WINAPI entry_GetRuntimeClassName(IWwwFormUrlDecoderEntry *iface, HSTRING *class_name)
++{
++    static const WCHAR name[] = L"Windows.Foundation.WwwFormUrlDecoderEntry";
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
++}
++
++static HRESULT WINAPI entry_GetTrustLevel(IWwwFormUrlDecoderEntry *iface, TrustLevel *trust_level)
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI entry_get_Name(IWwwFormUrlDecoderEntry *iface, HSTRING *value)
++{
++    return WindowsDuplicateString(impl_from_IWwwFormUrlDecoderEntry(iface)->name, value);
++}
++
++static HRESULT WINAPI entry_get_Value(IWwwFormUrlDecoderEntry *iface, HSTRING *value)
++{
++    return WindowsDuplicateString(impl_from_IWwwFormUrlDecoderEntry(iface)->value, value);
++}
++
++static const IWwwFormUrlDecoderEntryVtbl entry_vtbl =
++{
++    entry_QueryInterface,
++    entry_AddRef,
++    entry_Release,
++    /* IInspectable methods */
++    entry_GetIids,
++    entry_GetRuntimeClassName,
++    entry_GetTrustLevel,
++    /* IWwwFormUrlDecoderEntry methods */
++    entry_get_Name,
++    entry_get_Value,
++};
++
++struct decoder
++{
++    IWwwFormUrlDecoderRuntimeClass IWwwFormUrlDecoderRuntimeClass_iface;
++    IVectorView_IWwwFormUrlDecoderEntry IVectorView_IWwwFormUrlDecoderEntry_iface;
++    IIterable_IWwwFormUrlDecoderEntry IIterable_IWwwFormUrlDecoderEntry_iface;
++    struct weak_reference_source weak_reference_source;
++    UINT32 count;
++    struct entry *entries[];
++};
++
++static inline struct decoder *impl_from_IWwwFormUrlDecoderRuntimeClass(IWwwFormUrlDecoderRuntimeClass *iface)
++{
++    return CONTAINING_RECORD(iface, struct decoder, IWwwFormUrlDecoderRuntimeClass_iface);
++}
++
++static HRESULT WINAPI decoder_QueryInterface(IWwwFormUrlDecoderRuntimeClass *iface, REFIID iid, void **out)
++{
++    struct decoder *impl = impl_from_IWwwFormUrlDecoderRuntimeClass(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IAgileObject)
++        || IsEqualGUID(iid, &IID_IWwwFormUrlDecoderRuntimeClass))
++        *out = &impl->IWwwFormUrlDecoderRuntimeClass_iface;
++    else if (IsEqualGUID(iid, &IID_IVectorView_IWwwFormUrlDecoderEntry))
++        *out = &impl->IVectorView_IWwwFormUrlDecoderEntry_iface;
++    else if (IsEqualGUID(iid, &IID_IIterable_IWwwFormUrlDecoderEntry))
++        *out = &impl->IIterable_IWwwFormUrlDecoderEntry_iface;
++    else if (IsEqualGUID(iid, &IID_IWeakReferenceSource))
++        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++    else
++    {
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG WINAPI decoder_AddRef(IWwwFormUrlDecoderRuntimeClass *iface)
++{
++    return weak_reference_strong_add_ref(&impl_from_IWwwFormUrlDecoderRuntimeClass(iface)->weak_reference_source);
++}
++
++static void decoder_free(struct decoder *impl)
++{
++    while (impl->count) entry_Release(&impl->entries[--impl->count]->IWwwFormUrlDecoderEntry_iface);
++    free(impl);
++}
++
++static ULONG WINAPI decoder_Release(IWwwFormUrlDecoderRuntimeClass *iface)
++{
++    struct decoder *impl = impl_from_IWwwFormUrlDecoderRuntimeClass(iface);
++    ULONG ref = weak_reference_strong_release(&impl->weak_reference_source);
++    if (!ref) decoder_free(impl);
++    return ref;
++}
++
++static HRESULT WINAPI decoder_GetIids(IWwwFormUrlDecoderRuntimeClass *iface, ULONG *iid_count, IID **iids)
++{
++    const IID list[] = {IID_IWwwFormUrlDecoderRuntimeClass, IID_IWeakReferenceSource, IID_IIterable_IWwwFormUrlDecoderEntry,
++                        IID_IVectorView_IWwwFormUrlDecoderEntry};
++    return give_iids(list, ARRAY_SIZE(list), iid_count, iids);
++}
++
++static HRESULT WINAPI decoder_GetRuntimeClassName(IWwwFormUrlDecoderRuntimeClass *iface, HSTRING *class_name)
++{
++    static const WCHAR name[] = L"Windows.Foundation.WwwFormUrlDecoder";
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
++}
++
++static HRESULT WINAPI decoder_GetTrustLevel(IWwwFormUrlDecoderRuntimeClass *iface, TrustLevel *trust_level)
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++/* 名字分大小写，没有的答 E_INVALIDARG */
++static HRESULT WINAPI decoder_GetFirstValueByName(IWwwFormUrlDecoderRuntimeClass *iface, HSTRING name, HSTRING *value)
++{
++    struct decoder *impl = impl_from_IWwwFormUrlDecoderRuntimeClass(iface);
++    INT32 order;
++    UINT32 i;
++
++    TRACE("iface %p, name %s, value %p.\n", iface, debugstr_hstring(name), value);
++
++    *value = NULL;
++    for (i = 0; i < impl->count; i++)
++        if (SUCCEEDED(WindowsCompareStringOrdinal(impl->entries[i]->name, name, &order)) && !order)
++            return WindowsDuplicateString(impl->entries[i]->value, value);
++    return E_INVALIDARG;
++}
++
++static const IWwwFormUrlDecoderRuntimeClassVtbl decoder_vtbl =
++{
++    decoder_QueryInterface,
++    decoder_AddRef,
++    decoder_Release,
++    /* IInspectable methods */
++    decoder_GetIids,
++    decoder_GetRuntimeClassName,
++    decoder_GetTrustLevel,
++    /* IWwwFormUrlDecoderRuntimeClass methods */
++    decoder_GetFirstValueByName,
++};
++
++DEFINE_IINSPECTABLE(decoder_view, IVectorView_IWwwFormUrlDecoderEntry, struct decoder, IWwwFormUrlDecoderRuntimeClass_iface)
++
++static HRESULT WINAPI decoder_view_GetAt(IVectorView_IWwwFormUrlDecoderEntry *iface, UINT32 index, IWwwFormUrlDecoderEntry **value)
++{
++    struct decoder *impl = impl_from_IVectorView_IWwwFormUrlDecoderEntry(iface);
++
++    *value = NULL;
++    if (index >= impl->count) return E_INVALIDARG;
++    *value = &impl->entries[index]->IWwwFormUrlDecoderEntry_iface;
++    IWwwFormUrlDecoderEntry_AddRef(*value);
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_view_get_Size(IVectorView_IWwwFormUrlDecoderEntry *iface, UINT32 *value)
++{
++    *value = impl_from_IVectorView_IWwwFormUrlDecoderEntry(iface)->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_view_IndexOf(IVectorView_IWwwFormUrlDecoderEntry *iface, IWwwFormUrlDecoderEntry *element,
++                                           UINT32 *index, BOOLEAN *found)
++{
++    struct decoder *impl = impl_from_IVectorView_IWwwFormUrlDecoderEntry(iface);
++    UINT32 i;
++
++    for (i = 0; i < impl->count; i++) if (&impl->entries[i]->IWwwFormUrlDecoderEntry_iface == element) break;
++    *found = i < impl->count;
++    *index = *found ? i : 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_view_GetMany(IVectorView_IWwwFormUrlDecoderEntry *iface, UINT32 start, UINT32 size,
++                                           IWwwFormUrlDecoderEntry **items, UINT *count)
++{
++    struct decoder *impl = impl_from_IVectorView_IWwwFormUrlDecoderEntry(iface);
++
++    *count = 0;
++    if (start > impl->count) return E_BOUNDS;
++    while (*count < size && start < impl->count)
++    {
++        items[*count] = &impl->entries[start++]->IWwwFormUrlDecoderEntry_iface;
++        IWwwFormUrlDecoderEntry_AddRef(items[(*count)++]);
++    }
++    return S_OK;
++}
++
++static const IVectorView_IWwwFormUrlDecoderEntryVtbl decoder_view_vtbl =
++{
++    decoder_view_QueryInterface,
++    decoder_view_AddRef,
++    decoder_view_Release,
++    /* IInspectable methods */
++    decoder_view_GetIids,
++    decoder_view_GetRuntimeClassName,
++    decoder_view_GetTrustLevel,
++    /* IVectorView<IWwwFormUrlDecoderEntry *> methods */
++    decoder_view_GetAt,
++    decoder_view_get_Size,
++    decoder_view_IndexOf,
++    decoder_view_GetMany,
++};
++
++struct iterator
++{
++    IIterator_IWwwFormUrlDecoderEntry IIterator_IWwwFormUrlDecoderEntry_iface;
++    LONG ref;
++    struct decoder *decoder;
++    UINT32 at;
++};
++
++static inline struct iterator *impl_from_IIterator(IIterator_IWwwFormUrlDecoderEntry *iface)
++{
++    return CONTAINING_RECORD(iface, struct iterator, IIterator_IWwwFormUrlDecoderEntry_iface);
++}
++
++static HRESULT WINAPI iterator_QueryInterface(IIterator_IWwwFormUrlDecoderEntry *iface, REFIID iid, void **out)
++{
++    *out = NULL;
++    if (!IsEqualGUID(iid, &IID_IUnknown) && !IsEqualGUID(iid, &IID_IInspectable) && !IsEqualGUID(iid, &IID_IAgileObject)
++        && !IsEqualGUID(iid, &IID_IIterator_IWwwFormUrlDecoderEntry)) return E_NOINTERFACE;
++    IIterator_IWwwFormUrlDecoderEntry_AddRef((*out = iface));
++    return S_OK;
++}
++
++static ULONG WINAPI iterator_AddRef(IIterator_IWwwFormUrlDecoderEntry *iface)
++{
++    return InterlockedIncrement(&impl_from_IIterator(iface)->ref);
++}
++
++static ULONG WINAPI iterator_Release(IIterator_IWwwFormUrlDecoderEntry *iface)
++{
++    struct iterator *impl = impl_from_IIterator(iface);
++    ULONG ref = InterlockedDecrement(&impl->ref);
++
++    if (!ref)
++    {
++        IWwwFormUrlDecoderRuntimeClass_Release(&impl->decoder->IWwwFormUrlDecoderRuntimeClass_iface);
++        free(impl);
++    }
++    return ref;
++}
++
++static HRESULT WINAPI iterator_GetIids(IIterator_IWwwFormUrlDecoderEntry *iface, ULONG *iid_count, IID **iids)
++{
++    return give_iids(&IID_IIterator_IWwwFormUrlDecoderEntry, 1, iid_count, iids);
++}
++
++static HRESULT WINAPI iterator_GetRuntimeClassName(IIterator_IWwwFormUrlDecoderEntry *iface, HSTRING *class_name)
++{
++    static const WCHAR name[] = L"Windows.Foundation.Collections.IIterator`1<Windows.Foundation.IWwwFormUrlDecoderEntry>";
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
++}
++
++static HRESULT WINAPI iterator_GetTrustLevel(IIterator_IWwwFormUrlDecoderEntry *iface, TrustLevel *trust_level)
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_get_Current(IIterator_IWwwFormUrlDecoderEntry *iface, IWwwFormUrlDecoderEntry **value)
++{
++    struct iterator *impl = impl_from_IIterator(iface);
++
++    *value = NULL;
++    if (impl->at >= impl->decoder->count) return E_BOUNDS;
++    return decoder_view_GetAt(&impl->decoder->IVectorView_IWwwFormUrlDecoderEntry_iface, impl->at, value);
++}
++
++static HRESULT WINAPI iterator_get_HasCurrent(IIterator_IWwwFormUrlDecoderEntry *iface, boolean *value)
++{
++    struct iterator *impl = impl_from_IIterator(iface);
++    *value = impl->at < impl->decoder->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_MoveNext(IIterator_IWwwFormUrlDecoderEntry *iface, boolean *value)
++{
++    struct iterator *impl = impl_from_IIterator(iface);
++    if (impl->at < impl->decoder->count) impl->at++;
++    return iterator_get_HasCurrent(iface, value);
++}
++
++static HRESULT WINAPI iterator_GetMany(IIterator_IWwwFormUrlDecoderEntry *iface, UINT32 size, IWwwFormUrlDecoderEntry **items, UINT *count)
++{
++    struct iterator *impl = impl_from_IIterator(iface);
++    HRESULT hr = decoder_view_GetMany(&impl->decoder->IVectorView_IWwwFormUrlDecoderEntry_iface, impl->at, size, items, count);
++    impl->at += *count;
++    return hr;
++}
++
++static const IIterator_IWwwFormUrlDecoderEntryVtbl iterator_vtbl =
++{
++    iterator_QueryInterface,
++    iterator_AddRef,
++    iterator_Release,
++    /* IInspectable methods */
++    iterator_GetIids,
++    iterator_GetRuntimeClassName,
++    iterator_GetTrustLevel,
++    /* IIterator<IWwwFormUrlDecoderEntry *> methods */
++    iterator_get_Current,
++    iterator_get_HasCurrent,
++    iterator_MoveNext,
++    iterator_GetMany,
++};
++
++DEFINE_IINSPECTABLE(decoder_all, IIterable_IWwwFormUrlDecoderEntry, struct decoder, IWwwFormUrlDecoderRuntimeClass_iface)
++
++static HRESULT WINAPI decoder_all_First(IIterable_IWwwFormUrlDecoderEntry *iface, IIterator_IWwwFormUrlDecoderEntry **value)
++{
++    struct decoder *impl = impl_from_IIterable_IWwwFormUrlDecoderEntry(iface);
++    struct iterator *iterator;
++
++    *value = NULL;
++    if (!(iterator = calloc(1, sizeof(*iterator)))) return E_OUTOFMEMORY;
++    iterator->IIterator_IWwwFormUrlDecoderEntry_iface.lpVtbl = &iterator_vtbl;
++    iterator->ref = 1;
++    iterator->decoder = impl;
++    IWwwFormUrlDecoderRuntimeClass_AddRef(&impl->IWwwFormUrlDecoderRuntimeClass_iface);
++    *value = &iterator->IIterator_IWwwFormUrlDecoderEntry_iface;
++    return S_OK;
++}
++
++static const IIterable_IWwwFormUrlDecoderEntryVtbl decoder_all_vtbl =
++{
++    decoder_all_QueryInterface,
++    decoder_all_AddRef,
++    decoder_all_Release,
++    /* IInspectable methods */
++    decoder_all_GetIids,
++    decoder_all_GetRuntimeClassName,
++    decoder_all_GetTrustLevel,
++    /* IIterable<IWwwFormUrlDecoderEntry *> methods */
++    decoder_all_First,
++};
++
++static HRESULT entry_create(const WCHAR *text, UINT32 len, struct entry **out)
++{
++    struct entry *impl;
++    UINT32 name = 0;
++    HRESULT hr;
++
++    *out = NULL;
++    while (name < len && text[name] != '=') name++;
++    if (!(impl = calloc(1, sizeof(*impl)))) return E_OUTOFMEMORY;
++    impl->IWwwFormUrlDecoderEntry_iface.lpVtbl = &entry_vtbl;
++    if (SUCCEEDED(hr = unescape(text, name, TRUE, &impl->name))
++        && (name == len || SUCCEEDED(hr = unescape(text + name + 1, len - name - 1, TRUE, &impl->value)))
++        && SUCCEEDED(hr = weak_reference_source_init(&impl->weak_reference_source, (IUnknown *)&impl->IWwwFormUrlDecoderEntry_iface)))
++    {
++        *out = impl;
++        return S_OK;
++    }
++    WindowsDeleteString(impl->name);
++    WindowsDeleteString(impl->value);
++    free(impl);
++    return hr;
++}
++
++/* 打头的一个问号不算，按 & 断开，空的一段也算一项 */
++static HRESULT decoder_create(const WCHAR *text, UINT32 len, BOOL nothing, IWwwFormUrlDecoderRuntimeClass **out)
++{
++    struct decoder *impl;
++    UINT32 i, start = 0, parts = !nothing;
++    HRESULT hr;
++
++    *out = NULL;
++    if (len && *text == '?') text++, len--;
++    for (i = 0; i < len; i++) parts += text[i] == '&';
++    if (!(impl = calloc(1, offsetof(struct decoder, entries[parts])))) return E_OUTOFMEMORY;
++    impl->IWwwFormUrlDecoderRuntimeClass_iface.lpVtbl = &decoder_vtbl;
++    impl->IVectorView_IWwwFormUrlDecoderEntry_iface.lpVtbl = &decoder_view_vtbl;
++    impl->IIterable_IWwwFormUrlDecoderEntry_iface.lpVtbl = &decoder_all_vtbl;
++    for (i = 0; !nothing && i <= len; i++)
++    {
++        if (i < len && text[i] != '&') continue;
++        if (FAILED(hr = entry_create(text + start, i - start, &impl->entries[impl->count])))
++        {
++            decoder_free(impl);
++            return hr;
++        }
++        impl->count++;
++        start = i + 1;
++    }
++    if (FAILED(hr = weak_reference_source_init(&impl->weak_reference_source, (IUnknown *)&impl->IWwwFormUrlDecoderRuntimeClass_iface)))
++    {
++        decoder_free(impl);
++        return hr;
++    }
++    *out = &impl->IWwwFormUrlDecoderRuntimeClass_iface;
++    return S_OK;
++}
++
++struct uri
++{
++    IUriRuntimeClass IUriRuntimeClass_iface;
++    IUriRuntimeClassWithAbsoluteCanonicalUri IUriRuntimeClassWithAbsoluteCanonicalUri_iface;
++    IStringable IStringable_iface;
++    struct weak_reference_source weak_reference_source;
++    IUri *uri;
++    HSTRING raw;
++};
++
++static inline struct uri *impl_from_IUriRuntimeClass(IUriRuntimeClass *iface)
++{
++    return CONTAINING_RECORD(iface, struct uri, IUriRuntimeClass_iface);
++}
++
++static HRESULT WINAPI uri_QueryInterface(IUriRuntimeClass *iface, REFIID iid, void **out)
++{
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IAgileObject)
++        || IsEqualGUID(iid, &IID_IUriRuntimeClass))
++        *out = &impl->IUriRuntimeClass_iface;
++    else if (IsEqualGUID(iid, &IID_IUriRuntimeClassWithAbsoluteCanonicalUri))
++        *out = &impl->IUriRuntimeClassWithAbsoluteCanonicalUri_iface;
++    else if (IsEqualGUID(iid, &IID_IStringable))
++        *out = &impl->IStringable_iface;
++    else if (IsEqualGUID(iid, &IID_IWeakReferenceSource))
++        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++    else
++    {
++        FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG WINAPI uri_AddRef(IUriRuntimeClass *iface)
++{
++    return weak_reference_strong_add_ref(&impl_from_IUriRuntimeClass(iface)->weak_reference_source);
++}
++
++static ULONG WINAPI uri_Release(IUriRuntimeClass *iface)
++{
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++    ULONG ref = weak_reference_strong_release(&impl->weak_reference_source);
++
++    if (!ref)
++    {
++        WindowsDeleteString(impl->raw);
++        IUri_Release(impl->uri);
++        free(impl);
++    }
++    return ref;
++}
++
++static HRESULT WINAPI uri_GetIids(IUriRuntimeClass *iface, ULONG *iid_count, IID **iids)
++{
++    const IID list[] = {IID_IUriRuntimeClass, IID_IWeakReferenceSource, IID_IUriRuntimeClassWithAbsoluteCanonicalUri, IID_IStringable};
++    return give_iids(list, ARRAY_SIZE(list), iid_count, iids);
++}
++
++static HRESULT WINAPI uri_GetRuntimeClassName(IUriRuntimeClass *iface, HSTRING *class_name)
++{
++    static const WCHAR name[] = L"Windows.Foundation.Uri";
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
++}
++
++static HRESULT WINAPI uri_GetTrustLevel(IUriRuntimeClass *iface, TrustLevel *trust_level)
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++/* 没有的那几样 IUri 答 S_FALSE 和空的字，这个类答 S_OK 和空的 */
++static HRESULT uri_string(IUri *uri, Uri_PROPERTY property, HSTRING *value)
++{
++    BSTR text = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (SUCCEEDED(hr = IUri_GetPropertyBSTR(uri, property, &text, 0)))
++        hr = WindowsCreateString(text, SysStringLen(text), value);
++    SysFreeString(text);
++    return hr;
++}
++
++#define URI_STRING(name, property)                                              \
++    static HRESULT WINAPI uri_##name(IUriRuntimeClass *iface, HSTRING *value)   \
++    {                                                                           \
++        TRACE("iface %p, value %p.\n", iface, value);                           \
++        return uri_string(impl_from_IUriRuntimeClass(iface)->uri, property, value); \
++    }
++
++URI_STRING(get_AbsoluteUri, Uri_PROPERTY_ABSOLUTE_URI)
++URI_STRING(get_DisplayUri, Uri_PROPERTY_DISPLAY_URI)
++URI_STRING(get_Domain, Uri_PROPERTY_DOMAIN)
++URI_STRING(get_Extension, Uri_PROPERTY_EXTENSION)
++URI_STRING(get_Fragment, Uri_PROPERTY_FRAGMENT)
++URI_STRING(get_Host, Uri_PROPERTY_HOST)
++URI_STRING(get_Password, Uri_PROPERTY_PASSWORD)
++URI_STRING(get_Path, Uri_PROPERTY_PATH)
++URI_STRING(get_Query, Uri_PROPERTY_QUERY)
++URI_STRING(get_SchemeName, Uri_PROPERTY_SCHEME_NAME)
++URI_STRING(get_UserName, Uri_PROPERTY_USER_NAME)
++
++static HRESULT WINAPI uri_get_QueryParsed(IUriRuntimeClass *iface, IWwwFormUrlDecoderRuntimeClass **decoder)
++{
++    const WCHAR *text;
++    HSTRING query;
++    UINT32 len;
++    HRESULT hr;
++
++    TRACE("iface %p, decoder %p.\n", iface, decoder);
++
++    *decoder = NULL;
++    if (FAILED(hr = uri_get_Query(iface, &query))) return hr;
++    text = WindowsGetStringRawBuffer(query, &len);
++    hr = decoder_create(text, len, !query, decoder);
++    WindowsDeleteString(query);
++    return hr;
++}
++
++static HRESULT WINAPI uri_get_RawUri(IUriRuntimeClass *iface, HSTRING *value)
++{
++    TRACE("iface %p, value %p.\n", iface, value);
++    return WindowsDuplicateString(impl_from_IUriRuntimeClass(iface)->raw, value);
++}
++
++/* 没有端口的答 S_FALSE 和 0 */
++static HRESULT WINAPI uri_get_Port(IUriRuntimeClass *iface, INT32 *value)
++{
++    DWORD port = 0;
++    HRESULT hr;
++
++    TRACE("iface %p, value %p.\n", iface, value);
++    hr = IUri_GetPort(impl_from_IUriRuntimeClass(iface)->uri, &port);
++    *value = port;
++    return hr;
++}
++
++/* 主机名里有不是 ASCII 的字 */
++static BOOL uri_foreign_host(struct uri *impl)
++{
++    const WCHAR *text;
++    BOOL foreign = FALSE;
++    HSTRING host;
++
++    if (FAILED(uri_string(impl->uri, Uri_PROPERTY_HOST, &host))) return FALSE;
++    for (text = WindowsGetStringRawBuffer(host, NULL); *text; text++) foreign |= *text >= 0x80;
++    WindowsDeleteString(host);
++    return foreign;
++}
++
++static HRESULT WINAPI uri_get_Suspicious(IUriRuntimeClass *iface, boolean *value)
++{
++    TRACE("iface %p, value %p.\n", iface, value);
++    *value = uri_foreign_host(impl_from_IUriRuntimeClass(iface));
++    return S_OK;
++}
++
++static HRESULT uri_create(IUri *uri, HSTRING raw, IUriRuntimeClass **out);
++static HRESULT uri_parse(HSTRING text, IUriRuntimeClass **out);
++
++static HRESULT WINAPI uri_Equals(IUriRuntimeClass *iface, IUriRuntimeClass *other, boolean *value)
++{
++    IUriRuntimeClass *parsed = NULL;
++    HSTRING text;
++    BOOL equal = FALSE;
++    HRESULT hr;
++
++    TRACE("iface %p, other %p, value %p.\n", iface, other, value);
++
++    *value = FALSE;
++    if (!other) return E_POINTER;
++    /* 别人自己写的对象也可能递进来：只照接口问它要网址 */
++    if (FAILED(hr = IUriRuntimeClass_get_AbsoluteUri(other, &text))) return hr;
++    if (SUCCEEDED(hr = uri_parse(text, &parsed)))
++    {
++        hr = IUri_IsEqual(impl_from_IUriRuntimeClass(iface)->uri, impl_from_IUriRuntimeClass(parsed)->uri, &equal);
++        IUriRuntimeClass_Release(parsed);
++    }
++    WindowsDeleteString(text);
++    *value = !!equal;
++    return hr;
++}
++
++static HRESULT WINAPI uri_CombineUri(IUriRuntimeClass *iface, HSTRING relative_uri, IUriRuntimeClass **instance)
++{
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++    IUri *relative = NULL, *combined = NULL;
++    HSTRING raw = NULL;
++    HRESULT hr;
++
++    TRACE("iface %p, relative_uri %s, instance %p.\n", iface, debugstr_hstring(relative_uri), instance);
++
++    *instance = NULL;
++    if (!relative_uri) return E_POINTER;
++    if (SUCCEEDED(hr = CreateUri(WindowsGetStringRawBuffer(relative_uri, NULL), Uri_CREATE_ALLOW_RELATIVE, 0, &relative))
++        && SUCCEEDED(hr = CoInternetCombineIUri(impl->uri, relative, 0, &combined, 0))
++        && SUCCEEDED(hr = uri_string(combined, Uri_PROPERTY_ABSOLUTE_URI, &raw)))
++        hr = uri_create(combined, raw, instance);
++    WindowsDeleteString(raw);
++    if (combined) IUri_Release(combined);
++    if (relative) IUri_Release(relative);
++    return hr;
++}
++
++static const IUriRuntimeClassVtbl uri_vtbl =
++{
++    uri_QueryInterface,
++    uri_AddRef,
++    uri_Release,
++    /* IInspectable methods */
++    uri_GetIids,
++    uri_GetRuntimeClassName,
++    uri_GetTrustLevel,
++    /* IUriRuntimeClass methods */
++    uri_get_AbsoluteUri,
++    uri_get_DisplayUri,
++    uri_get_Domain,
++    uri_get_Extension,
++    uri_get_Fragment,
++    uri_get_Host,
++    uri_get_Password,
++    uri_get_Path,
++    uri_get_Query,
++    uri_get_QueryParsed,
++    uri_get_RawUri,
++    uri_get_SchemeName,
++    uri_get_UserName,
++    uri_get_Port,
++    uri_get_Suspicious,
++    uri_Equals,
++    uri_CombineUri,
++};
++
++DEFINE_IINSPECTABLE(uri_canonical, IUriRuntimeClassWithAbsoluteCanonicalUri, struct uri, IUriRuntimeClass_iface)
++
++/* text 里主机名在哪儿：:// 后面、第一个 / ? # 前面、最后一个 @ 后面 */
++static WCHAR *find_host(const WCHAR *text, const WCHAR *host)
++{
++    const WCHAR *start = wcsstr(text, L"://"), *at;
++    size_t len;
++
++    if (!start) return NULL;
++    start += 3;
++    len = wcscspn(start, L"/?#");
++    for (at = start + len; at > start; at--) if (at[-1] == '@') break;
++    return wcsncmp(at, host, wcslen(host)) ? NULL : (WCHAR *)at;
++}
++
++/* 主机名写成 xn--，别的不是 ASCII 的写成 %XX */
++static HRESULT WINAPI uri_canonical_get_AbsoluteCanonicalUri(IUriRuntimeClassWithAbsoluteCanonicalUri *iface, HSTRING *value)
++{
++    struct uri *impl = impl_from_IUriRuntimeClassWithAbsoluteCanonicalUri(iface);
++    WCHAR ascii[256], *joined = NULL, *at;
++    const WCHAR *text, *name;
++    HSTRING absolute, host = NULL;
++    HRESULT hr;
++    UINT32 len, name_len;
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    *value = NULL;
++    if (FAILED(hr = uri_string(impl->uri, Uri_PROPERTY_ABSOLUTE_URI, &absolute))) return hr;
++    text = WindowsGetStringRawBuffer(absolute, &len);
++    if (uri_foreign_host(impl) && SUCCEEDED(uri_string(impl->uri, Uri_PROPERTY_HOST, &host)))
++    {
++        name = WindowsGetStringRawBuffer(host, &name_len);
++        if (IdnToAscii(0, name, -1, ascii, ARRAY_SIZE(ascii)) && (at = find_host(text, name)))
++        {
++            size_t size = len + wcslen(ascii) + 1;
++            if ((joined = malloc(size * sizeof(WCHAR))))
++                len = swprintf(joined, size, L"%.*s%s%s", (int)(at - text), text, ascii, at + name_len);
++        }
++        WindowsDeleteString(host);
++    }
++    hr = escape(joined ? joined : text, len, FALSE, value);
++    free(joined);
++    WindowsDeleteString(absolute);
++    return hr;
++}
++
++static HRESULT WINAPI uri_canonical_get_DisplayIri(IUriRuntimeClassWithAbsoluteCanonicalUri *iface, HSTRING *value)
++{
++    TRACE("iface %p, value %p.\n", iface, value);
++    return uri_string(impl_from_IUriRuntimeClassWithAbsoluteCanonicalUri(iface)->uri, Uri_PROPERTY_DISPLAY_URI, value);
++}
++
++static const IUriRuntimeClassWithAbsoluteCanonicalUriVtbl uri_canonical_vtbl =
++{
++    uri_canonical_QueryInterface,
++    uri_canonical_AddRef,
++    uri_canonical_Release,
++    /* IInspectable methods */
++    uri_canonical_GetIids,
++    uri_canonical_GetRuntimeClassName,
++    uri_canonical_GetTrustLevel,
++    /* IUriRuntimeClassWithAbsoluteCanonicalUri methods */
++    uri_canonical_get_AbsoluteCanonicalUri,
++    uri_canonical_get_DisplayIri,
++};
++
++DEFINE_IINSPECTABLE(uri_text, IStringable, struct uri, IUriRuntimeClass_iface)
++
++static HRESULT WINAPI uri_text_ToString(IStringable *iface, HSTRING *value)
++{
++    return uri_get_AbsoluteUri(&impl_from_IStringable(iface)->IUriRuntimeClass_iface, value);
++}
++
++static const IStringableVtbl uri_text_vtbl =
++{
++    uri_text_QueryInterface,
++    uri_text_AddRef,
++    uri_text_Release,
++    /* IInspectable methods */
++    uri_text_GetIids,
++    uri_text_GetRuntimeClassName,
++    uri_text_GetTrustLevel,
++    /* IStringable methods */
++    uri_text_ToString,
++};
++
++static HRESULT uri_create(IUri *uri, HSTRING raw, IUriRuntimeClass **out)
++{
++    struct uri *impl;
++    HRESULT hr;
++
++    if (!(impl = calloc(1, sizeof(*impl)))) return E_OUTOFMEMORY;
++    impl->IUriRuntimeClass_iface.lpVtbl = &uri_vtbl;
++    impl->IUriRuntimeClassWithAbsoluteCanonicalUri_iface.lpVtbl = &uri_canonical_vtbl;
++    impl->IStringable_iface.lpVtbl = &uri_text_vtbl;
++    if (FAILED(hr = WindowsDuplicateString(raw, &impl->raw))
++        || FAILED(hr = weak_reference_source_init(&impl->weak_reference_source, (IUnknown *)&impl->IUriRuntimeClass_iface)))
++    {
++        WindowsDeleteString(impl->raw);
++        free(impl);
++        return hr;
++    }
++    IUri_AddRef((impl->uri = uri));
++    *out = &impl->IUriRuntimeClass_iface;
++    return S_OK;
++}
++
++/* 主机名写成 xn-- 的换回本来的字（IUri 留着不动），网址重拆一遍 */
++static void uri_readable_host(IUri **uri)
++{
++    WCHAR readable[256], *at, *joined;
++    const WCHAR *text, *name;
++    HSTRING absolute = NULL, host = NULL;
++    IUri *again;
++    size_t size;
++
++    if (SUCCEEDED(uri_string(*uri, Uri_PROPERTY_HOST, &host)) && wcsstr(name = WindowsGetStringRawBuffer(host, NULL), L"xn--")
++        && IdnToUnicode(0, name, -1, readable, ARRAY_SIZE(readable))
++        && SUCCEEDED(uri_string(*uri, Uri_PROPERTY_ABSOLUTE_URI, &absolute))
++        && (at = find_host(text = WindowsGetStringRawBuffer(absolute, NULL), name)))
++    {
++        size = wcslen(text) + wcslen(readable) + 1;
++        if ((joined = malloc(size * sizeof(WCHAR))))
++        {
++            swprintf(joined, size, L"%.*s%s%s", (int)(at - text), text, readable, at + wcslen(name));
++            if (SUCCEEDED(CreateUri(joined, 0, 0, &again)))
++            {
++                IUri_Release(*uri);
++                *uri = again;
++            }
++            free(joined);
++        }
++    }
++    WindowsDeleteString(absolute);
++    WindowsDeleteString(host);
++}
++
++/* % 后面不是两个十六进制数字的，已知的几种协议里不收 */
++static BOOL uri_bad_escape(IUri *uri, const WCHAR *text)
++{
++    DWORD scheme;
++
++    if (FAILED(IUri_GetScheme(uri, &scheme))) return FALSE;
++    if (scheme != URL_SCHEME_HTTP && scheme != URL_SCHEME_HTTPS && scheme != URL_SCHEME_FTP) return FALSE;
++    for (; *text && *text != '?' && *text != '#'; text++)
++        if (*text == '%' && (hex_digit(text[1]) < 0 || hex_digit(text[2]) < 0)) return TRUE;
++    return FALSE;
++}
++
++static HRESULT uri_parse(HSTRING text, IUriRuntimeClass **out)
++{
++    const WCHAR *start;
++    HSTRING raw = NULL;
++    UINT32 len;
++    IUri *uri;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!text) return E_POINTER;
++    start = WindowsGetStringRawBuffer(text, &len);
++    while (len && *start <= ' ') start++, len--;
++    while (len && start[len - 1] <= ' ') len--;
++    if (FAILED(hr = WindowsCreateString(start, len, &raw))) return hr;
++    start = WindowsGetStringRawBuffer(raw, NULL);
++    if (SUCCEEDED(hr = CreateUri(start, Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME, 0, &uri)))
++    {
++        if (uri_bad_escape(uri, start)) hr = E_INVALIDARG;
++        else
++        {
++            uri_readable_host(&uri);
++            hr = uri_create(uri, raw, out);
++        }
++        IUri_Release(uri);
++    }
++    WindowsDeleteString(raw);
++    return hr;
++}
++
++/* 两个类的工厂 */
++struct statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IUriRuntimeClassFactory IUriRuntimeClassFactory_iface;
++    IUriEscapeStatics IUriEscapeStatics_iface;
++    IWwwFormUrlDecoderRuntimeClassFactory IWwwFormUrlDecoderRuntimeClassFactory_iface;
++    const WCHAR *class_name;
++    LONG ref;
++};
++
++static struct statics uri_statics, decoder_statics;
++
++static inline struct statics *impl_from_IActivationFactory(IActivationFactory *iface)
++{
++    return CONTAINING_RECORD(iface, struct statics, IActivationFactory_iface);
++}
++
++static HRESULT WINAPI factory_QueryInterface(IActivationFactory *iface, REFIID iid, void **out)
++{
++    struct statics *impl = impl_from_IActivationFactory(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IAgileObject)
++        || IsEqualGUID(iid, &IID_IActivationFactory))
++        *out = &impl->IActivationFactory_iface;
++    else if (impl == &uri_statics && IsEqualGUID(iid, &IID_IUriRuntimeClassFactory))
++        *out = &impl->IUriRuntimeClassFactory_iface;
++    else if (impl == &uri_statics && IsEqualGUID(iid, &IID_IUriEscapeStatics))
++        *out = &impl->IUriEscapeStatics_iface;
++    else if (impl == &decoder_statics && IsEqualGUID(iid, &IID_IWwwFormUrlDecoderRuntimeClassFactory))
++        *out = &impl->IWwwFormUrlDecoderRuntimeClassFactory_iface;
++    else
++    {
++        FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef(IActivationFactory *iface)
++{
++    return InterlockedIncrement(&impl_from_IActivationFactory(iface)->ref);
++}
++
++static ULONG WINAPI factory_Release(IActivationFactory *iface)
++{
++    return InterlockedDecrement(&impl_from_IActivationFactory(iface)->ref);
++}
++
++static HRESULT WINAPI factory_GetIids(IActivationFactory *iface, ULONG *iid_count, IID **iids)
++{
++    const IID uri[] = {IID_IActivationFactory, IID_IUriRuntimeClassFactory, IID_IUriEscapeStatics};
++    const IID decoder[] = {IID_IActivationFactory, IID_IWwwFormUrlDecoderRuntimeClassFactory};
++    if (impl_from_IActivationFactory(iface) == &uri_statics) return give_iids(uri, ARRAY_SIZE(uri), iid_count, iids);
++    return give_iids(decoder, ARRAY_SIZE(decoder), iid_count, iids);
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName(IActivationFactory *iface, HSTRING *class_name)
++{
++    const WCHAR *name = impl_from_IActivationFactory(iface)->class_name;
++    return WindowsCreateString(name, wcslen(name), class_name);
++}
++
++static HRESULT WINAPI factory_GetTrustLevel(IActivationFactory *iface, TrustLevel *trust_level)
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++/* 两个类都不能空着建 */
++static HRESULT WINAPI factory_ActivateInstance(IActivationFactory *iface, IInspectable **instance)
++{
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE(uri_factory, IUriRuntimeClassFactory, struct statics, IActivationFactory_iface)
++
++static HRESULT WINAPI uri_factory_CreateUri(IUriRuntimeClassFactory *iface, HSTRING uri, IUriRuntimeClass **instance)
++{
++    TRACE("iface %p, uri %s, instance %p.\n", iface, debugstr_hstring(uri), instance);
++    return uri_parse(uri, instance);
++}
++
++static HRESULT WINAPI uri_factory_CreateWithRelativeUri(IUriRuntimeClassFactory *iface, HSTRING base_uri, HSTRING relative_uri,
++                                                        IUriRuntimeClass **instance)
++{
++    IUriRuntimeClass *base;
++    HRESULT hr;
++
++    TRACE("iface %p, base_uri %s, relative_uri %s, instance %p.\n", iface, debugstr_hstring(base_uri),
++          debugstr_hstring(relative_uri), instance);
++
++    *instance = NULL;
++    if (!relative_uri) return E_POINTER;
++    if (FAILED(hr = uri_parse(base_uri, &base))) return hr;
++    hr = IUriRuntimeClass_CombineUri(base, relative_uri, instance);
++    IUriRuntimeClass_Release(base);
++    return hr;
++}
++
++static const IUriRuntimeClassFactoryVtbl uri_factory_vtbl =
++{
++    uri_factory_QueryInterface,
++    uri_factory_AddRef,
++    uri_factory_Release,
++    /* IInspectable methods */
++    uri_factory_GetIids,
++    uri_factory_GetRuntimeClassName,
++    uri_factory_GetTrustLevel,
++    /* IUriRuntimeClassFactory methods */
++    uri_factory_CreateUri,
++    uri_factory_CreateWithRelativeUri,
++};
++
++DEFINE_IINSPECTABLE(uri_escape, IUriEscapeStatics, struct statics, IActivationFactory_iface)
++
++static HRESULT WINAPI uri_escape_UnescapeComponent(IUriEscapeStatics *iface, HSTRING text, HSTRING *value)
++{
++    UINT32 len;
++    const WCHAR *raw = WindowsGetStringRawBuffer(text, &len);
++    return unescape(raw, len, FALSE, value);
++}
++
++static HRESULT WINAPI uri_escape_EscapeComponent(IUriEscapeStatics *iface, HSTRING text, HSTRING *value)
++{
++    UINT32 len;
++    const WCHAR *raw = WindowsGetStringRawBuffer(text, &len);
++    return escape(raw, len, TRUE, value);
++}
++
++static const IUriEscapeStaticsVtbl uri_escape_vtbl =
++{
++    uri_escape_QueryInterface,
++    uri_escape_AddRef,
++    uri_escape_Release,
++    /* IInspectable methods */
++    uri_escape_GetIids,
++    uri_escape_GetRuntimeClassName,
++    uri_escape_GetTrustLevel,
++    /* IUriEscapeStatics methods */
++    uri_escape_UnescapeComponent,
++    uri_escape_EscapeComponent,
++};
++
++DEFINE_IINSPECTABLE(decoder_factory, IWwwFormUrlDecoderRuntimeClassFactory, struct statics, IActivationFactory_iface)
++
++static HRESULT WINAPI decoder_factory_CreateWwwFormUrlDecoder(IWwwFormUrlDecoderRuntimeClassFactory *iface, HSTRING query,
++                                                              IWwwFormUrlDecoderRuntimeClass **instance)
++{
++    const WCHAR *text;
++    UINT32 len;
++
++    TRACE("iface %p, query %s, instance %p.\n", iface, debugstr_hstring(query), instance);
++
++    *instance = NULL;
++    if (!query) return E_POINTER;
++    text = WindowsGetStringRawBuffer(query, &len);
++    return decoder_create(text, len, FALSE, instance);
++}
++
++static const IWwwFormUrlDecoderRuntimeClassFactoryVtbl decoder_factory_vtbl =
++{
++    decoder_factory_QueryInterface,
++    decoder_factory_AddRef,
++    decoder_factory_Release,
++    /* IInspectable methods */
++    decoder_factory_GetIids,
++    decoder_factory_GetRuntimeClassName,
++    decoder_factory_GetTrustLevel,
++    /* IWwwFormUrlDecoderRuntimeClassFactory methods */
++    decoder_factory_CreateWwwFormUrlDecoder,
++};
++
++static struct statics uri_statics =
++{
++    {&factory_vtbl},
++    {&uri_factory_vtbl},
++    {&uri_escape_vtbl},
++    {&decoder_factory_vtbl},
++    L"Windows.Foundation.Uri",
++    1,
++};
++
++static struct statics decoder_statics =
++{
++    {&factory_vtbl},
++    {&uri_factory_vtbl},
++    {&uri_escape_vtbl},
++    {&decoder_factory_vtbl},
++    L"Windows.Foundation.WwwFormUrlDecoder",
++    1,
++};
++
++IActivationFactory *uri_factory = &uri_statics.IActivationFactory_iface;
++IActivationFactory *decoder_factory = &decoder_statics.IActivationFactory_iface;
+--- a/dlls/windows.globalization/Makefile.in
++++ b/dlls/windows.globalization/Makefile.in
+@@ -1,7 +1,9 @@
+ MODULE = windows.globalization.dll
+ IMPORTS = combase uuid
++PARENTSRC = ../windows.ui
+ 
+ SOURCES = \
+ 	classes.idl \
+ 	geographic_region.c \
+-	main.c
++	main.c \
++	weakref.c
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -19,6 +19,7 @@
+ 
+ #include "initguid.h"
+ #include "private.h"
++#include "weakref.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(locale);
+ 
+@@ -161,7 +162,7 @@
+ {
+     IVectorView_HSTRING IVectorView_HSTRING_iface;
+     IIterable_HSTRING IIterable_HSTRING_iface;
+-    LONG ref;
++    struct weak_reference_source weak_reference_source;
+ 
+     ULONG count;
+     HSTRING values[];
+@@ -197,6 +198,13 @@
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID(iid, &IID_IWeakReferenceSource))
++    {
++        IUnknown_AddRef(iface);
++        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++        return S_OK;
++    }
++
+     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -205,7 +213,7 @@
+ static ULONG STDMETHODCALLTYPE hstring_vector_AddRef(IVectorView_HSTRING *iface)
+ {
+     struct hstring_vector *impl = impl_from_IVectorView_HSTRING(iface);
+-    ULONG ref = InterlockedIncrement(&impl->ref);
++    ULONG ref = weak_reference_strong_add_ref(&impl->weak_reference_source);
+     TRACE("iface %p, ref %lu.\n", iface, ref);
+     return ref;
+ }
+@@ -213,7 +221,7 @@
+ static ULONG STDMETHODCALLTYPE hstring_vector_Release(IVectorView_HSTRING *iface)
+ {
+     struct hstring_vector *impl = impl_from_IVectorView_HSTRING(iface);
+-    ULONG ref = InterlockedDecrement(&impl->ref);
++    ULONG ref = weak_reference_strong_release(&impl->weak_reference_source);
+     TRACE("iface %p, ref %lu.\n", iface, ref);
+     if (ref == 0)
+     {
+@@ -226,22 +234,27 @@
+ static HRESULT STDMETHODCALLTYPE hstring_vector_GetIids(IVectorView_HSTRING *iface,
+         ULONG *iid_count, IID **iids)
+ {
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
++    const IID list[] = {IID_IVectorView_HSTRING, IID_IWeakReferenceSource, IID_IIterable_HSTRING};
++
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc(sizeof(list)))) return E_OUTOFMEMORY;
++    memcpy(*iids, list, sizeof(list));
++    *iid_count = ARRAY_SIZE(list);
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE hstring_vector_GetRuntimeClassName(IVectorView_HSTRING *iface,
+         HSTRING *class_name)
+ {
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
++    static const WCHAR name[] = L"Windows.Foundation.Collections.IVectorView`1<String>";
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE hstring_vector_GetTrustLevel(IVectorView_HSTRING *iface,
+         TrustLevel *trust_level)
+ {
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE hstring_vector_GetAt(IVectorView_HSTRING *iface,
+@@ -302,6 +315,8 @@
+ 
+     TRACE("iface %p, start_index %#x, items %p, count %p.\n", iface, start_index, items, count);
+ 
++    *count = 0;
++    if (start_index > impl->count) return E_BOUNDS;
+     memset(items, 0, items_size * sizeof(*items));
+ 
+     for (i = start_index; i < impl->count && i < start_index + items_size; ++i)
+@@ -334,9 +349,14 @@
+ static HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
+ {
+     struct hstring_vector *impl;
++    HRESULT hr;
+ 
+     if (!(impl = malloc(offsetof(struct hstring_vector, values[count])))) return E_OUTOFMEMORY;
+-    impl->ref = 1;
++    if (FAILED(hr = weak_reference_source_init(&impl->weak_reference_source, (IUnknown *)&impl->IVectorView_HSTRING_iface)))
++    {
++        free(impl);
++        return hr;
++    }
+ 
+     impl->IVectorView_HSTRING_iface.lpVtbl = &hstring_vector_vtbl;
+     impl->IIterable_HSTRING_iface.lpVtbl = &iterable_view_hstring_vtbl;
+@@ -1045,15 +1065,17 @@
+ static HRESULT STDMETHODCALLTYPE application_languages_statics_get_PrimaryLanguageOverride(
+         IApplicationLanguagesStatics *iface, HSTRING *value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    TRACE("iface %p, value %p.\n", iface, value);
++    /* 这几样只有装成包的程序有 */
++    *value = NULL;
++    return HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE application_languages_statics_put_PrimaryLanguageOverride(
+         IApplicationLanguagesStatics *iface, HSTRING value)
+ {
+-    FIXME("iface %p, value %s stub!\n", iface, wine_dbgstr_hstring(value));
+-    return E_NOTIMPL;
++    TRACE("iface %p, value %s.\n", iface, wine_dbgstr_hstring(value));
++    return HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE application_languages_statics_get_Languages(
+@@ -1063,7 +1085,7 @@
+     HSTRING hstring;
+     HRESULT hr;
+ 
+-    FIXME("iface %p, out %p stub!\n", iface, value);
++    TRACE("iface %p, out %p.\n", iface, value);
+ 
+     if (!GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH))
+         return E_FAIL;
+@@ -1077,8 +1099,9 @@
+ static HRESULT STDMETHODCALLTYPE application_languages_statics_get_ManifestLanguages(
+         IApplicationLanguagesStatics *iface, IVectorView_HSTRING **value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    TRACE("iface %p, value %p.\n", iface, value);
++    *value = NULL;
++    return HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE);
+ }
+ 
+ static const struct IApplicationLanguagesStaticsVtbl application_languages_statics_vtbl =
+--- a/dlls/windows.ui/uisettings.c
++++ b/dlls/windows.ui/uisettings.c
+@@ -26,8 +26,6 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ui);
+ 
+-static EventRegistrationToken dummy_cookie = {.value = 0xdeadbeef};
+-
+ struct uisettings
+ {
+     IUISettings IUISettings_iface;
+@@ -35,18 +33,24 @@
+     IUISettings3 IUISettings3_iface;
+     IUISettings4 IUISettings4_iface;
+     IUISettings5 IUISettings5_iface;
++    IUISettings6 IUISettings6_iface;
+     struct weak_reference_source weak_reference_source;
+ };
+ 
+ /* Keainie，微软 UISettings.ColorValuesChanged、RegNotifyChangeKeyValue。真 Windows（tools/nt-answers/uicolor.cpp）：
+  * 注册表里应用的主题一变就来，不用等广播；不管在哪种套间里订的都在别的线程来；参数是空的；
+- * 回调里能退订；退两遍、退过的再退都答成功。 */
++ * 回调里能退订；退两遍、退过的再退都答成功。
++ * 透明度那一格在同一个键下面，两样不管哪样变，订颜色的和订效果的都来（twenty/winrtfew.c 的 ui）。
++ * 动画、提示停多久、滚动条、文字大小：订得上，光改设置、改注册表真 Windows 也不来叫。 */
++enum watch_kind { WATCH_COLORS, WATCH_EFFECTS, WATCH_OTHER };
++
+ struct color_watch
+ {
+     struct list entry;
+     struct uisettings *owner;
+     IWeakReference *source;
+-    ITypedEventHandler_UISettings_IInspectable *handler;
++    ITypedEventHandler_UISettings_IInspectable *handler; /* 几种订法的回调参数个数、宽度都一样 */
++    enum watch_kind kind;
+     INT64 token;
+ };
+ 
+@@ -55,15 +59,24 @@
+ static HKEY colors_key;
+ static HANDLE colors_event;
+ static TP_WAIT *colors_wait;
+-static DWORD colors_light;
++static DWORD colors_state;
+ 
+-static DWORD apps_use_light_theme(void)
++static DWORD get_user_dword( const WCHAR *key, const WCHAR *name, DWORD missing )
+ {
+-    DWORD light, size = sizeof(light);
+-    if (RegGetValueW( colors_key, NULL, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size )) return 1;
+-    return !!light;
++    DWORD value, size = sizeof(value);
++    if (RegGetValueW( HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, NULL, &value, &size )) return missing;
++    return value;
+ }
+ 
++static const WCHAR personalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
++
++/* 浅色、透明两样合成一个数，比前后变没变 */
++static DWORD get_colors_state(void)
++{
++    return (get_user_dword( personalize, L"AppsUseLightTheme", 1 ) ? 1 : 0) |
++           (get_user_dword( personalize, L"EnableTransparency", 1 ) ? 2 : 0);
++}
++
+ static BOOL colors_listen(void)
+ {
+     if (RegNotifyChangeKeyValue( colors_key, FALSE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC,
+@@ -77,18 +90,19 @@
+     struct { IUISettings *source; ITypedEventHandler_UISettings_IInspectable *handler; } *calls = NULL;
+     struct color_watch *watch;
+     unsigned int count = 0, i;
+-    DWORD light;
++    DWORD state;
+ 
+     /* 先接着等再读，读的时候又变的下一回还会来 */
+     colors_listen();
+-    light = apps_use_light_theme();
++    state = get_colors_state();
+ 
+     AcquireSRWLockExclusive( &colors_lock );
+-    if (light != colors_light && (calls = calloc( list_count( &color_watches ) + 1, sizeof(*calls) )))
++    if (state != colors_state && (calls = calloc( list_count( &color_watches ) + 1, sizeof(*calls) )))
+     {
+-        colors_light = light;
++        colors_state = state;
+         LIST_FOR_EACH_ENTRY( watch, &color_watches, struct color_watch, entry )
+         {
++            if (watch->kind == WATCH_OTHER) continue;
+             if (FAILED(IWeakReference_Resolve( watch->source, &IID_IUISettings, (IInspectable **)&calls[count].source ))
+                 || !calls[count].source) continue;
+             calls[count].handler = watch->handler;
+@@ -112,14 +126,14 @@
+ static BOOL CALLBACK colors_start( INIT_ONCE *once, void *param, void **context )
+ {
+     HMODULE module;
+-    if (RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
++    if (RegCreateKeyExW( HKEY_CURRENT_USER, personalize,
+                          0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL, &colors_key, NULL )) return FALSE;
+     if ((colors_event = CreateEventW( NULL, FALSE, FALSE, NULL )) &&
+         (colors_wait = CreateThreadpoolWait( colors_changed, NULL, NULL )) &&
+         GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                             (const WCHAR *)&colors_lock, &module ))
+     {
+-        colors_light = apps_use_light_theme();
++        colors_state = get_colors_state();
+         if (colors_listen()) return TRUE;
+     }
+     if (colors_wait) CloseThreadpoolWait( colors_wait );
+@@ -131,15 +145,17 @@
+     return FALSE;
+ }
+ 
+-static HRESULT colors_add( struct uisettings *impl, ITypedEventHandler_UISettings_IInspectable *handler, INT64 *token )
++static HRESULT watch_add( struct uisettings *impl, enum watch_kind kind, void *handler, EventRegistrationToken *cookie )
+ {
+     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+     static INT64 serial;
+     struct color_watch *watch;
+     HRESULT hr;
+ 
+-    if (!handler || !token) return E_POINTER;
+-    if (!InitOnceExecuteOnce( &once, colors_start, NULL, NULL )) return HRESULT_FROM_WIN32( GetLastError() );
++    if (!cookie) return E_POINTER;
++    cookie->value = 0;
++    if (!handler) return E_INVALIDARG;
++    if (kind != WATCH_OTHER && !InitOnceExecuteOnce( &once, colors_start, NULL, NULL )) return HRESULT_FROM_WIN32( GetLastError() );
+     if (!(watch = calloc( 1, sizeof(*watch) ))) return E_OUTOFMEMORY;
+     if (FAILED(hr = IWeakReferenceSource_GetWeakReference( &impl->weak_reference_source.IWeakReferenceSource_iface, &watch->source )))
+     {
+@@ -147,16 +163,17 @@
+         return hr;
+     }
+     watch->owner = impl;
++    watch->kind = kind;
+     ITypedEventHandler_UISettings_IInspectable_AddRef( (watch->handler = handler) );
+     AcquireSRWLockExclusive( &colors_lock );
+-    *token = watch->token = ++serial;
++    cookie->value = watch->token = ++serial;
+     list_add_tail( &color_watches, &watch->entry );
+     ReleaseSRWLockExclusive( &colors_lock );
+     return S_OK;
+ }
+ 
+ /* 退掉 token 那一个，0 是全退（设置放掉了） */
+-static void colors_remove( struct uisettings *impl, INT64 token )
++static void watch_remove( struct uisettings *impl, INT64 token )
+ {
+     struct list gone = LIST_INIT( gone );
+     struct color_watch *watch, *next;
+@@ -177,6 +194,13 @@
+     }
+ }
+ 
++/* 认不得的、退过的都答成功 */
++static HRESULT watch_drop( struct uisettings *impl, EventRegistrationToken cookie )
++{
++    if (cookie.value) watch_remove( impl, cookie.value );
++    return S_OK;
++}
++
+ static inline struct uisettings *impl_from_IUISettings( IUISettings *iface )
+ {
+     return CONTAINING_RECORD( iface, struct uisettings, IUISettings_iface );
+@@ -213,6 +237,10 @@
+     {
+         *out = &impl->IUISettings5_iface;
+     }
++    else if (IsEqualGUID( iid, &IID_IUISettings6 ))
++    {
++        *out = &impl->IUISettings6_iface;
++    }
+     else if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+     {
+         *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
+@@ -245,7 +273,7 @@
+ 
+     if (!ref)
+     {
+-        colors_remove( impl, 0 );
++        watch_remove( impl, 0 );
+         free( impl );
+     }
+     return ref;
+@@ -253,98 +281,146 @@
+ 
+ static HRESULT WINAPI uisettings_GetIids( IUISettings *iface, ULONG *iid_count, IID **iids )
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
++    const IID list[] = { IID_IUISettings, IID_IWeakReferenceSource, IID_IUISettings2, IID_IUISettings3, IID_IUISettings4,
++                         IID_IUISettings5, IID_IUISettings6 };
++
++    TRACE( "iface %p, iid_count %p, iids %p.\n", iface, iid_count, iids );
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc( sizeof(list) ))) return E_OUTOFMEMORY;
++    memcpy( *iids, list, sizeof(list) );
++    *iid_count = ARRAY_SIZE( list );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_GetRuntimeClassName( IUISettings *iface, HSTRING *class_name )
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    static const WCHAR name[] = L"Windows.UI.ViewManagement.UISettings";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE( name ) - 1, class_name );
+ }
+ 
+ static HRESULT WINAPI uisettings_GetTrustLevel( IUISettings *iface, TrustLevel *trust_level )
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_HandPreference( IUISettings *iface, enum HandPreference *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = GetSystemMetrics( SM_MENUDROPALIGNMENT ) ? HandPreference_RightHanded : HandPreference_LeftHanded;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_CursorSize( IUISettings *iface, struct Size *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    value->Width = GetSystemMetrics( SM_CXCURSOR );
++    value->Height = GetSystemMetrics( SM_CYCURSOR );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_ScrollBarSize( IUISettings *iface, struct Size *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    value->Width = GetSystemMetrics( SM_CXVSCROLL );
++    value->Height = GetSystemMetrics( SM_CYHSCROLL );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_ScrollBarArrowSize( IUISettings *iface, struct Size *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    value->Width = GetSystemMetrics( SM_CXHSCROLL );
++    value->Height = GetSystemMetrics( SM_CYVSCROLL );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_ScrollBarThumbBoxSize( IUISettings *iface, struct Size *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    value->Width = GetSystemMetrics( SM_CXHTHUMB );
++    value->Height = GetSystemMetrics( SM_CYVTHUMB );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_MessageDuration( IUISettings *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    ULONG now = 5;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    SystemParametersInfoW( SPI_GETMESSAGEDURATION, 0, &now, 0 );
++    *value = now;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_AnimationsEnabled( IUISettings *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    BOOL now = TRUE;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    SystemParametersInfoW( SPI_GETCLIENTAREAANIMATION, 0, &now, 0 );
++    *value = !!now;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_CaretBrowsingEnabled( IUISettings *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    BOOL now = FALSE;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    SystemParametersInfoW( SPI_GETCARETBROWSING, 0, &now, 0 );
++    *value = !!now;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_CaretBlinkRate( IUISettings *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = GetCaretBlinkTime();
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_CaretWidth( IUISettings *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    DWORD now = 1;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    SystemParametersInfoW( SPI_GETCARETWIDTH, 0, &now, 0 );
++    *value = now;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_DoubleClickTime( IUISettings *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = GetDoubleClickTime();
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings_get_MouseHoverTime( IUISettings *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    UINT now = 400;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    SystemParametersInfoW( SPI_GETMOUSEHOVERTIME, 0, &now, 0 );
++    *value = now;
++    return S_OK;
+ }
+ 
++/* 认得的十三种照系统颜色，别的（主题自己的那些、不认得的）答全 0 */
+ static HRESULT WINAPI uisettings_UIElementColor( IUISettings *iface, enum UIElementType element, struct Color *value )
+ {
+-    FIXME( "iface %p, element %d value %p stub!\n", iface, element, value );
+-    return E_NOTIMPL;
++    static const BYTE colors[] = { COLOR_ACTIVECAPTION, COLOR_BACKGROUND, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_CAPTIONTEXT,
++                                   COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_INACTIVECAPTION,
++                                   COLOR_INACTIVECAPTIONTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT };
++    COLORREF color;
++
++    TRACE( "iface %p, element %d, value %p.\n", iface, element, value );
++    memset( value, 0, sizeof(*value) );
++    if ((unsigned int)element >= ARRAY_SIZE( colors )) return S_OK;
++    color = GetSysColor( colors[element] );
++    value->A = 255;
++    value->R = GetRValue( color );
++    value->G = GetGValue( color );
++    value->B = GetBValue( color );
++    return S_OK;
+ }
+ 
+ static const struct IUISettingsVtbl uisettings_vtbl =
+@@ -378,21 +454,25 @@
+ 
+ static HRESULT WINAPI uisettings2_get_TextScaleFactor( IUISettings2 *iface, DOUBLE *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    DWORD percent = get_user_dword( L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", 100 );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = min( max( percent, 100 ), 225 ) / 100.0;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings2_add_TextScaleFactorChanged( IUISettings2 *iface, ITypedEventHandler_UISettings_IInspectable *handler,
+         EventRegistrationToken *cookie )
+ {
+-    FIXME( "iface %p, handler %p, cookie %p stub!\n", iface, handler, cookie );
+-    return E_NOTIMPL;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings2_iface );
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return watch_add( impl, WATCH_OTHER, handler, cookie );
+ }
+ 
+ static HRESULT WINAPI uisettings2_remove_TextScaleFactorChanged( IUISettings2 *iface, EventRegistrationToken cookie )
+ {
+-    FIXME( "iface %p, cookie %#I64x stub!\n", iface, cookie.value );
+-    return E_NOTIMPL;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings2_iface );
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    return watch_drop( impl, cookie );
+ }
+ 
+ static const struct IUISettings2Vtbl uisettings2_vtbl =
+@@ -519,18 +599,15 @@
+ static HRESULT WINAPI uisettings3_add_ColorValuesChanged( IUISettings3 *iface, ITypedEventHandler_UISettings_IInspectable *handler, EventRegistrationToken *cookie )
+ {
+     struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings3_iface );
+-
+     TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
+-    return colors_add( impl, handler, &cookie->value );
++    return watch_add( impl, WATCH_COLORS, handler, cookie );
+ }
+ 
+ static HRESULT WINAPI uisettings3_remove_ColorValuesChanged( IUISettings3 *iface, EventRegistrationToken cookie )
+ {
+     struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings3_iface );
+-
+     TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
+-    if (cookie.value) colors_remove( impl, cookie.value );
+-    return S_OK;
++    return watch_drop( impl, cookie );
+ }
+ 
+ static const struct IUISettings3Vtbl uisettings3_vtbl =
+@@ -552,22 +629,23 @@
+ 
+ static HRESULT WINAPI uisettings4_get_AdvancedEffectsEnabled( IUISettings4 *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!.\n", iface, value );
+-    *value = TRUE;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = !!get_user_dword( personalize, L"EnableTransparency", 1 );
+     return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings4_add_AdvancedEffectsEnabledChanged( IUISettings4 *iface, ITypedEventHandler_UISettings_IInspectable *handler, EventRegistrationToken *cookie )
+ {
+-    FIXME( "iface %p, handler %p, cookie %p stub!\n", iface, handler, cookie );
+-    *cookie = dummy_cookie;
+-    return S_OK;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings4_iface );
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return watch_add( impl, WATCH_EFFECTS, handler, cookie );
+ }
+ 
+ static HRESULT WINAPI uisettings4_remove_AdvancedEffectsEnabledChanged( IUISettings4 *iface, EventRegistrationToken cookie )
+ {
+-    FIXME( "iface %p, cookie %#I64x stub!\n", iface, cookie.value );
+-    return S_OK;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings4_iface );
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    return watch_drop( impl, cookie );
+ }
+ 
+ static const struct IUISettings4Vtbl uisettings4_vtbl =
+@@ -589,23 +667,24 @@
+ 
+ static HRESULT WINAPI uisettings5_get_AutoHideScrollBars( IUISettings5 *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!.\n", iface, value );
+-    *value = FALSE;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = !!get_user_dword( L"Control Panel\\Accessibility", L"DynamicScrollbars", 1 );
+     return S_OK;
+ }
+ 
+ static HRESULT WINAPI uisettings5_add_AutoHideScrollBarsChanged( IUISettings5 *iface, ITypedEventHandler_UISettings_UISettingsAutoHideScrollBarsChangedEventArgs *handler,
+                                                                  EventRegistrationToken *cookie )
+ {
+-    FIXME( "iface %p, handler %p, cookie %p stub!\n", iface, handler, cookie );
+-    *cookie = dummy_cookie;
+-    return S_OK;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings5_iface );
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return watch_add( impl, WATCH_OTHER, handler, cookie );
+ }
+ 
+ static HRESULT WINAPI uisettings5_remove_AutoHideScrollBarsChanged( IUISettings5 *iface, EventRegistrationToken cookie )
+ {
+-    FIXME( "iface %p, cookie %#I64x stub!\n", iface, cookie.value );
+-    return S_OK;
++    struct uisettings *impl = CONTAINING_RECORD( iface, struct uisettings, IUISettings5_iface );
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    return watch_drop( impl, cookie );
+ }
+ 
+ static const struct IUISettings5Vtbl uisettings5_vtbl =
+@@ -623,6 +702,50 @@
+     uisettings5_remove_AutoHideScrollBarsChanged,
+ };
+ 
++DEFINE_IINSPECTABLE( uisettings6, IUISettings6, struct uisettings, IUISettings_iface );
++
++static HRESULT WINAPI uisettings6_add_AnimationsEnabledChanged( IUISettings6 *iface,
++        ITypedEventHandler_UISettings_UISettingsAnimationsEnabledChangedEventArgs *handler, EventRegistrationToken *cookie )
++{
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return watch_add( impl_from_IUISettings6( iface ), WATCH_OTHER, handler, cookie );
++}
++
++static HRESULT WINAPI uisettings6_remove_AnimationsEnabledChanged( IUISettings6 *iface, EventRegistrationToken cookie )
++{
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    return watch_drop( impl_from_IUISettings6( iface ), cookie );
++}
++
++static HRESULT WINAPI uisettings6_add_MessageDurationChanged( IUISettings6 *iface,
++        ITypedEventHandler_UISettings_UISettingsMessageDurationChangedEventArgs *handler, EventRegistrationToken *cookie )
++{
++    TRACE( "iface %p, handler %p, cookie %p.\n", iface, handler, cookie );
++    return watch_add( impl_from_IUISettings6( iface ), WATCH_OTHER, handler, cookie );
++}
++
++static HRESULT WINAPI uisettings6_remove_MessageDurationChanged( IUISettings6 *iface, EventRegistrationToken cookie )
++{
++    TRACE( "iface %p, cookie %#I64x.\n", iface, cookie.value );
++    return watch_drop( impl_from_IUISettings6( iface ), cookie );
++}
++
++static const struct IUISettings6Vtbl uisettings6_vtbl =
++{
++    uisettings6_QueryInterface,
++    uisettings6_AddRef,
++    uisettings6_Release,
++    /* IInspectable methods */
++    uisettings6_GetIids,
++    uisettings6_GetRuntimeClassName,
++    uisettings6_GetTrustLevel,
++    /* IUISettings6 methods */
++    uisettings6_add_AnimationsEnabledChanged,
++    uisettings6_remove_AnimationsEnabledChanged,
++    uisettings6_add_MessageDurationChanged,
++    uisettings6_remove_MessageDurationChanged,
++};
++
+ struct uisettings_statics
+ {
+     IActivationFactory IActivationFactory_iface;
+@@ -642,6 +765,7 @@
+ 
+     if (IsEqualGUID( iid, &IID_IUnknown ) ||
+         IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
+         IsEqualGUID( iid, &IID_IActivationFactory ))
+     {
+         *out = &impl->IActivationFactory_iface;
+@@ -706,6 +830,7 @@
+     impl->IUISettings3_iface.lpVtbl = &uisettings3_vtbl;
+     impl->IUISettings4_iface.lpVtbl = &uisettings4_vtbl;
+     impl->IUISettings5_iface.lpVtbl = &uisettings5_vtbl;
++    impl->IUISettings6_iface.lpVtbl = &uisettings6_vtbl;
+ 
+     if (FAILED(hr = weak_reference_source_init( &impl->weak_reference_source,
+                                                 (IUnknown *)&impl->IUISettings_iface )))
+@@ -715,7 +840,7 @@
+         return hr;
+     }
+ 
+-    *instance = (IInspectable *)&impl->IUISettings5_iface;
++    *instance = (IInspectable *)&impl->IUISettings_iface;
+     return S_OK;
+ }
+ 
+--- a/include/winuser.h
++++ b/include/winuser.h
+@@ -2497,6 +2497,10 @@
+ #define SPI_SETFOREGROUNDFLASHCOUNT    0x2005
+ #define SPI_GETCARETWIDTH              0x2006
+ #define SPI_SETCARETWIDTH              0x2007
++#define SPI_GETCARETBROWSING            0x104C
++#define SPI_SETCARETBROWSING            0x104D
++#define SPI_GETMESSAGEDURATION          0x2016
++#define SPI_SETMESSAGEDURATION          0x2017
+ #define SPI_GETMOUSECLICKLOCKTIME      0x2008
+ #define SPI_SETMOUSECLICKLOCKTIME      0x2009
+ #define SPI_GETFONTSMOOTHINGTYPE       0x200A

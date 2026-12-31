@@ -1,0 +1,391 @@
+factory 00000000
+i32 7 a number 00000000 0
+f64 2.5 a number 00000000 0
+c16 A a number 00000000 0
+boolean_ 1 a number 00000000 0
+u8 7 a number 00000000 0
+guid one a number 00000000 0
+make i32 16777217 00000000 1
+i32 16777217 as u8 8002000a
+i32 16777217 as i16 8002000a
+i32 16777217 as u16 8002000a
+i32 16777217 as i32 00000000 16777217
+i32 16777217 as u32 00000000 16777217
+i32 16777217 as i64 00000000 16777217
+i32 16777217 as u64 00000000 16777217
+i32 16777217 as f32 8002000a
+i32 16777217 as f64 00000000 16777217
+i32 16777217 as c16 80028ca0
+i32 16777217 as boolean_ 80028ca0
+i32 16777217 as string 80028ca0
+i32 16777217 as guid 80028ca0
+i32 16777217 as date 80028ca0
+i32 16777217 as span 80028ca0
+i32 16777217 as point 80028ca0
+i32 16777217 as size 80028ca0
+i32 16777217 as rect 80028ca0
+make i64 2^53+1 00000000 1
+i64 2^53+1 as u8 8002000a
+i64 2^53+1 as i16 8002000a
+i64 2^53+1 as u16 8002000a
+i64 2^53+1 as i32 8002000a
+i64 2^53+1 as u32 8002000a
+i64 2^53+1 as i64 00000000 9007199254740993
+i64 2^53+1 as u64 00000000 9007199254740993
+i64 2^53+1 as f32 8002000a
+i64 2^53+1 as f64 8002000a
+i64 2^53+1 as c16 80028ca0
+i64 2^53+1 as boolean_ 80028ca0
+i64 2^53+1 as string 80028ca0
+i64 2^53+1 as guid 80028ca0
+i64 2^53+1 as date 80028ca0
+i64 2^53+1 as span 80028ca0
+i64 2^53+1 as point 80028ca0
+i64 2^53+1 as size 80028ca0
+i64 2^53+1 as rect 80028ca0
+make i64 least 00000000 1
+i64 least as u8 8002000a
+i64 least as i16 8002000a
+i64 least as u16 8002000a
+i64 least as i32 8002000a
+i64 least as u32 8002000a
+i64 least as i64 00000000 -9223372036854775808
+i64 least as u64 8002000a
+i64 least as f32 00000000 -9.22337204e+18
+i64 least as f64 00000000 -9.2233720368547758e+18
+i64 least as c16 80028ca0
+i64 least as boolean_ 80028ca0
+i64 least as string 80028ca0
+i64 least as guid 80028ca0
+i64 least as date 80028ca0
+i64 least as span 80028ca0
+i64 least as point 80028ca0
+i64 least as size 80028ca0
+i64 least as rect 80028ca0
+make i64 most 00000000 1
+i64 most as u8 8002000a
+i64 most as i16 8002000a
+i64 most as u16 8002000a
+i64 most as i32 8002000a
+i64 most as u32 8002000a
+i64 most as i64 00000000 9223372036854775807
+i64 most as u64 00000000 9223372036854775807
+i64 most as f32 8002000a
+i64 most as f64 8002000a
+i64 most as c16 80028ca0
+i64 most as boolean_ 80028ca0
+i64 most as string 80028ca0
+i64 most as guid 80028ca0
+i64 most as date 80028ca0
+i64 most as span 80028ca0
+i64 most as point 80028ca0
+i64 most as size 80028ca0
+i64 most as rect 80028ca0
+make u64 most 00000000 1
+u64 most as u8 8002000a
+u64 most as i16 8002000a
+u64 most as u16 8002000a
+u64 most as i32 8002000a
+u64 most as u32 8002000a
+u64 most as i64 8002000a
+u64 most as u64 00000000 18446744073709551615
+u64 most as f32 8002000a
+u64 most as f64 8002000a
+u64 most as c16 80028ca0
+u64 most as boolean_ 80028ca0
+u64 most as string 80028ca0
+u64 most as guid 80028ca0
+u64 most as date 80028ca0
+u64 most as span 80028ca0
+u64 most as point 80028ca0
+u64 most as size 80028ca0
+u64 most as rect 80028ca0
+make u32 most 00000000 1
+u32 most as u8 8002000a
+u32 most as i16 8002000a
+u32 most as u16 8002000a
+u32 most as i32 8002000a
+u32 most as u32 00000000 4294967295
+u32 most as i64 00000000 4294967295
+u32 most as u64 00000000 4294967295
+u32 most as f32 8002000a
+u32 most as f64 00000000 4294967295
+u32 most as c16 80028ca0
+u32 most as boolean_ 80028ca0
+u32 most as string 80028ca0
+u32 most as guid 80028ca0
+u32 most as date 80028ca0
+u32 most as span 80028ca0
+u32 most as point 80028ca0
+u32 most as size 80028ca0
+u32 most as rect 80028ca0
+make f32 nan 00000000 1
+f32 nan as u8 8002000a
+f32 nan as i16 8002000a
+f32 nan as u16 8002000a
+f32 nan as i32 8002000a
+f32 nan as u32 8002000a
+f32 nan as i64 8002000a
+f32 nan as u64 8002000a
+f32 nan as f32 00000000 nan
+f32 nan as f64 8002000a
+f32 nan as c16 80028ca0
+f32 nan as boolean_ 80028ca0
+f32 nan as string 80028ca0
+f32 nan as guid 80028ca0
+f32 nan as date 80028ca0
+f32 nan as span 80028ca0
+f32 nan as point 80028ca0
+f32 nan as size 80028ca0
+f32 nan as rect 80028ca0
+make f32 inf 00000000 1
+f32 inf as u8 8002000a
+f32 inf as i16 8002000a
+f32 inf as u16 8002000a
+f32 inf as i32 8002000a
+f32 inf as u32 8002000a
+f32 inf as i64 8002000a
+f32 inf as u64 8002000a
+f32 inf as f32 00000000 inf
+f32 inf as f64 00000000 inf
+f32 inf as c16 80028ca0
+f32 inf as boolean_ 80028ca0
+f32 inf as string 80028ca0
+f32 inf as guid 80028ca0
+f32 inf as date 80028ca0
+f32 inf as span 80028ca0
+f32 inf as point 80028ca0
+f32 inf as size 80028ca0
+f32 inf as rect 80028ca0
+make f64 inf 00000000 1
+f64 inf as u8 8002000a
+f64 inf as i16 8002000a
+f64 inf as u16 8002000a
+f64 inf as i32 8002000a
+f64 inf as u32 8002000a
+f64 inf as i64 8002000a
+f64 inf as u64 8002000a
+f64 inf as f32 00000000 inf
+f64 inf as f64 00000000 inf
+f64 inf as c16 80028ca0
+f64 inf as boolean_ 80028ca0
+f64 inf as string 80028ca0
+f64 inf as guid 80028ca0
+f64 inf as date 80028ca0
+f64 inf as span 80028ca0
+f64 inf as point 80028ca0
+f64 inf as size 80028ca0
+f64 inf as rect 80028ca0
+make f64 -0 00000000 1
+f64 -0 as u8 00000000 0
+f64 -0 as i16 00000000 0
+f64 -0 as u16 00000000 0
+f64 -0 as i32 00000000 0
+f64 -0 as u32 00000000 0
+f64 -0 as i64 00000000 0
+f64 -0 as u64 00000000 0
+f64 -0 as f32 00000000 -0
+f64 -0 as f64 00000000 -0
+f64 -0 as c16 80028ca0
+f64 -0 as boolean_ 80028ca0
+f64 -0 as string 80028ca0
+f64 -0 as guid 80028ca0
+f64 -0 as date 80028ca0
+f64 -0 as span 80028ca0
+f64 -0 as point 80028ca0
+f64 -0 as size 80028ca0
+f64 -0 as rect 80028ca0
+make f64 2^63 00000000 1
+f64 2^63 as u8 8002000a
+f64 2^63 as i16 8002000a
+f64 2^63 as u16 8002000a
+f64 2^63 as i32 8002000a
+f64 2^63 as u32 8002000a
+f64 2^63 as i64 8002000a
+f64 2^63 as u64 00000000 9223372036854775808
+f64 2^63 as f32 00000000 9.22337204e+18
+f64 2^63 as f64 00000000 9.2233720368547758e+18
+f64 2^63 as c16 80028ca0
+f64 2^63 as boolean_ 80028ca0
+f64 2^63 as string 80028ca0
+f64 2^63 as guid 80028ca0
+f64 2^63 as date 80028ca0
+f64 2^63 as span 80028ca0
+f64 2^63 as point 80028ca0
+f64 2^63 as size 80028ca0
+f64 2^63 as rect 80028ca0
+make f64 2^64 00000000 1
+f64 2^64 as u8 8002000a
+f64 2^64 as i16 8002000a
+f64 2^64 as u16 8002000a
+f64 2^64 as i32 8002000a
+f64 2^64 as u32 8002000a
+f64 2^64 as i64 8002000a
+f64 2^64 as u64 8002000a
+f64 2^64 as f32 00000000 1.84467441e+19
+f64 2^64 as f64 00000000 1.8446744073709552e+19
+f64 2^64 as c16 80028ca0
+f64 2^64 as boolean_ 80028ca0
+f64 2^64 as string 80028ca0
+f64 2^64 as guid 80028ca0
+f64 2^64 as date 80028ca0
+f64 2^64 as span 80028ca0
+f64 2^64 as point 80028ca0
+f64 2^64 as size 80028ca0
+f64 2^64 as rect 80028ca0
+make f64 -1 00000000 1
+f64 -1 as u8 8002000a
+f64 -1 as i16 00000000 -1
+f64 -1 as u16 8002000a
+f64 -1 as i32 00000000 -1
+f64 -1 as u32 8002000a
+f64 -1 as i64 00000000 -1
+f64 -1 as u64 8002000a
+f64 -1 as f32 00000000 -1
+f64 -1 as f64 00000000 -1
+f64 -1 as c16 80028ca0
+f64 -1 as boolean_ 80028ca0
+f64 -1 as string 80028ca0
+f64 -1 as guid 80028ca0
+f64 -1 as date 80028ca0
+f64 -1 as span 80028ca0
+f64 -1 as point 80028ca0
+f64 -1 as size 80028ca0
+f64 -1 as rect 80028ca0
+make f64 -2^63 00000000 1
+f64 -2^63 as u8 8002000a
+f64 -2^63 as i16 8002000a
+f64 -2^63 as u16 8002000a
+f64 -2^63 as i32 8002000a
+f64 -2^63 as u32 8002000a
+f64 -2^63 as i64 00000000 -9223372036854775808
+f64 -2^63 as u64 8002000a
+f64 -2^63 as f32 00000000 -9.22337204e+18
+f64 -2^63 as f64 00000000 -9.2233720368547758e+18
+f64 -2^63 as c16 80028ca0
+f64 -2^63 as boolean_ 80028ca0
+f64 -2^63 as string 80028ca0
+f64 -2^63 as guid 80028ca0
+f64 -2^63 as date 80028ca0
+f64 -2^63 as span 80028ca0
+f64 -2^63 as point 80028ca0
+f64 -2^63 as size 80028ca0
+f64 -2^63 as rect 80028ca0
+make f32 16777216 00000000 1
+f32 16777216 as u8 8002000a
+f32 16777216 as i16 8002000a
+f32 16777216 as u16 8002000a
+f32 16777216 as i32 00000000 16777216
+f32 16777216 as u32 00000000 16777216
+f32 16777216 as i64 00000000 16777216
+f32 16777216 as u64 00000000 16777216
+f32 16777216 as f32 00000000 16777216
+f32 16777216 as f64 00000000 16777216
+f32 16777216 as c16 80028ca0
+f32 16777216 as boolean_ 80028ca0
+f32 16777216 as string 80028ca0
+f32 16777216 as guid 80028ca0
+f32 16777216 as date 80028ca0
+f32 16777216 as span 80028ca0
+f32 16777216 as point 80028ca0
+f32 16777216 as size 80028ca0
+f32 16777216 as rect 80028ca0
+make f64 tiny 00000000 1
+f64 tiny as u8 8002000a
+f64 tiny as i16 8002000a
+f64 tiny as u16 8002000a
+f64 tiny as i32 8002000a
+f64 tiny as u32 8002000a
+f64 tiny as i64 8002000a
+f64 tiny as u64 8002000a
+f64 tiny as f32 8002000a
+f64 tiny as f64 00000000 9.9999999999999694e-311
+f64 tiny as c16 80028ca0
+f64 tiny as boolean_ 80028ca0
+f64 tiny as string 80028ca0
+f64 tiny as guid 80028ca0
+f64 tiny as date 80028ca0
+f64 tiny as span 80028ca0
+f64 tiny as point 80028ca0
+f64 tiny as size 80028ca0
+f64 tiny as rect 80028ca0
+"ABCDEF01-2345-6789-ABCD-EF0102030405" as a guid 00000000 abcdef01-2345-6789-abcd-ef0102030405
+"abcdef0123456789abcdef0102030405" as a guid 00000000 abcdef01-2345-6789-abcd-ef0102030405
+"(abcdef01-2345-6789-abcd-ef0102030405)" as a guid 00000000 abcdef01-2345-6789-abcd-ef0102030405
+" abcdef01-2345-6789-abcd-ef0102030405" as a guid 00000000 abcdef01-2345-6789-abcd-ef0102030405
+"{abcdef01-2345-6789-abcd-ef0102030405" as a guid 80028ca0 abcdef01-2345-6789-abcd-ef0102030405
+"abcdef01-2345-6789-abcd-ef0102030405}" as a guid 80028ca0 abcdef01-2345-6789-abcd-ef0102030405
+"abcdef01-2345-6789-abcd-ef010203040" as a guid 80028ca0 abcdef01-2345-6789-abcd-ef0102030400
+"abcdef01-2345-6789-abcd-ef01020304055" as a guid 80028ca0 abcdef01-2345-6789-abcd-ef0102030405
+"{abcdef01-2345-6789-abcd-ef0102030405} " as a guid 00000000 abcdef01-2345-6789-abcd-ef0102030405
+"{abcdef0g-2345-6789-abcd-ef0102030405}" as a guid 80028ca0 00000000-0000-0000-0000-000000000000
+two guids in words as many u8 80028ca0 count 0 nowhere
+two guids in words as many i16 80028ca0 count 0 nowhere
+two guids in words as many u16 80028ca0 count 0 nowhere
+two guids in words as many i32 80028ca0 count 0 nowhere
+two guids in words as many u32 80028ca0 count 0 nowhere
+two guids in words as many i64 80028ca0 count 0 nowhere
+two guids in words as many u64 80028ca0 count 0 nowhere
+two guids in words as many f32 80028ca0 count 0 nowhere
+two guids in words as many f64 80028ca0 count 0 nowhere
+two guids in words as many c16 80028ca0 count 0 nowhere
+two guids in words as many boolean_ 80028ca0 count 0 nowhere
+two guids in words as many string 00000000 count 2 "{01020304-0506-0708-090a-0b0c0d0e0f10}" "abcdef01-2345-6789-abcd-ef0102030405"
+two guids in words as many guid 80028ca0 count 0 nowhere
+two guids in words as many date 80028ca0 count 0 nowhere
+two guids in words as many span 80028ca0 count 0 nowhere
+two guids in words as many point 80028ca0 count 0 nowhere
+two guids in words as many size 80028ca0 count 0 nowhere
+two guids in words as many rect 80028ca0 count 0 nowhere
+one guid in words as many u8 80028ca0 count 0 nowhere
+one guid in words as many i16 80028ca0 count 0 nowhere
+one guid in words as many u16 80028ca0 count 0 nowhere
+one guid in words as many i32 80028ca0 count 0 nowhere
+one guid in words as many u32 80028ca0 count 0 nowhere
+one guid in words as many i64 80028ca0 count 0 nowhere
+one guid in words as many u64 80028ca0 count 0 nowhere
+one guid in words as many f32 80028ca0 count 0 nowhere
+one guid in words as many f64 80028ca0 count 0 nowhere
+one guid in words as many c16 80028ca0 count 0 nowhere
+one guid in words as many boolean_ 80028ca0 count 0 nowhere
+one guid in words as many string 00000000 count 2 "{01020304-0506-0708-090a-0b0c0d0e0f10}" "x"
+one guid in words as many guid 80028ca0 count 0 nowhere
+one guid in words as many date 80028ca0 count 0 nowhere
+one guid in words as many span 80028ca0 count 0 nowhere
+one guid in words as many point 80028ca0 count 0 nowhere
+one guid in words as many size 80028ca0 count 0 nowhere
+one guid in words as many rect 80028ca0 count 0 nowhere
+two guids as many u8 80028ca0 count 0 nowhere
+two guids as many i16 80028ca0 count 0 nowhere
+two guids as many u16 80028ca0 count 0 nowhere
+two guids as many i32 80028ca0 count 0 nowhere
+two guids as many u32 80028ca0 count 0 nowhere
+two guids as many i64 80028ca0 count 0 nowhere
+two guids as many u64 80028ca0 count 0 nowhere
+two guids as many f32 80028ca0 count 0 nowhere
+two guids as many f64 80028ca0 count 0 nowhere
+two guids as many c16 80028ca0 count 0 nowhere
+two guids as many boolean_ 80028ca0 count 0 nowhere
+two guids as many string 80028ca0 count 0 nowhere
+two guids as many guid 00000000 count 2 01020304-0506-0708-090a-0b0c0d0e0f10 abcdef01-2345-6789-abcd-ef0102030405
+two guids as many date 80028ca0 count 0 nowhere
+two guids as many span 80028ca0 count 0 nowhere
+two guids as many point 80028ca0 count 0 nowhere
+two guids as many size 80028ca0 count 0 nowhere
+two guids as many rect 80028ca0 count 0 nowhere
+too much 8002000a left 0
+another kind 80028ca0 left 0
+not a string 80028ca0 left 0
+the reference says 00000000 300
+one identity 1, the value itself 1
+reference count down to 1
+another reference 80004002
+weak source 00000000
+weak 00000000, the same one twice 1, says yes to itself 1
+still there 00000000 1
+not that one 80004002 0
+the last one 0
+gone 00000000 0
+weak down to 0
+the words 00000000 2 "{01020304-0506-0708-090a-0b0c0d0e0f10}" "two"
+words down to 0

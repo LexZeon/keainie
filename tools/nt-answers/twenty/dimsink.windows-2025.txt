@@ -1,0 +1,20 @@
+manager 00000000
+active 00000000
+source 00000000
+  asked for {CD91D690-A7E8-4265-9B38-8BB3BBABA7DE}
+sink 0: 00000000, cookie given, kept 1
+  asked for {CD91D690-A7E8-4265-9B38-8BB3BBABA7DE}
+sink 0 once more: 00000000, cookie another
+  asked for {A615096F-1C57-4813-8A15-55EE6E5A839C}
+sink 1: 00000000, cookie given, kept 1
+  taken back 00000000, kept 0
+sink 2: 80040202, cookie -1, kept 0
+sink 3: 80040202, cookie -1, kept 0
+sink 4: 80040202, cookie -1, kept 0
+context 00000000
+pushed 00000000
+associated 00000000
+focus 00000000
+focus away 00000000
+popped 00000000
+done

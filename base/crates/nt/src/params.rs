@@ -33,6 +33,7 @@ pub const SPI_SETDOUBLECLICKTIME: u32 = 0x20;
 /// 前台锁的时间，几个进程一份（[`crate::desk::Desk::lock_timeout`]）
 pub const SPI_GETFOREGROUNDLOCKTIMEOUT: u32 = 0x2000;
 pub const SPI_SETFOREGROUNDLOCKTIMEOUT: u32 = 0x2001;
+pub const SPI_SETMOUSEHOVERTIME: u32 = 0x67;
 
 /// SetDoubleClickTime 设了以后 GetDoubleClickTime 答几（真 Windows 的 `Window/dm_dblclk_set`，ADR 0291）：0 是默认的 500，
 /// 多过 5000 的当 5000，别的照给的
@@ -158,6 +159,20 @@ fn icon_metrics(dpi: u32) -> Vec<u8> {
     out
 }
 
+/// 改一样设置：答改的是哪一号（问的那个编号）、新的数。只管一个整数的那些，编号就是问的那个加一
+/// （文档「SystemParametersInfoW」）：0x1000 起的界面效果、0x2000 起的 DWORD，新的数就是 `pvParam` 本身；
+/// 0x2000 以前的几样在 `uiParam` 里。前台锁的时间、双击时间另有规矩，不在这里。
+/// 真 Windows 的答案：`tools/nt-answers/twenty/winrtfew.c` 的 `ui`
+pub fn set(action: u32, ui: u32, pv: u32) -> Option<(u32, u32)> {
+    match action {
+        SPI_SETMOUSEHOVERTIME => Some((SPI_SETMOUSEHOVERTIME - 1, ui)),
+        SPI_SETFOREGROUNDLOCKTIMEOUT => None,
+        0x1001..=0x104D if !action.is_multiple_of(2) => Some((action - 1, u32::from(pv != 0))),
+        0x2001..=0x2021 if !action.is_multiple_of(2) => Some((action - 1, pv)),
+        _ => None,
+    }
+}
+
 /// 问第 `action` 号；`size` 是程序给的结构头上的 cbSize（[`needs_size`] 的那些）
 pub fn get(action: u32, size: Option<u32>, cx: &Context) -> Answer {
     get_at(action, size, cx, crate::metrics::process_dpi())
@@ -253,6 +268,18 @@ pub const NCM_MESSAGE_FONT: usize = 4 + 20 + LOGFONT_SIZE + 8 + LOGFONT_SIZE + 8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_setting_is_named_by_its_question() {
+        assert_eq!(set(0x1043, 0, 5), Some((0x1042, 1)));
+        assert_eq!(set(0x1043, 5, 0), Some((0x1042, 0)));
+        assert_eq!(set(0x2017, 0, 9), Some((0x2016, 9)));
+        assert_eq!(set(SPI_SETMOUSEHOVERTIME, 555, 0), Some((0x66, 555)));
+        // 问的编号、前台锁、越界的都不是
+        for action in [0x1042, 0x2016, SPI_SETFOREGROUNDLOCKTIMEOUT, 0x104F, 0x2023, 0x67 + 0x100] {
+            assert_eq!(set(action, 1, 1), None, "{action:#x}");
+        }
+    }
 
     #[test]
     fn double_click_time_follows_windows() {

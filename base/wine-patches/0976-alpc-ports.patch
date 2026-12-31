@@ -1,0 +1,1033 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll、wow64：进程间的端口（ALPC），和几样状态通知
+
+ALPC 是 Windows 里进程之间传话的底子，没有公开文档。微软的 CoreMessaging（WinUI 3）起来时要建一个，建不成就不往下走。
+结构、参数照 Wine 主线（LGPL，提交 fe75abc98、34427d5e9、a7d207be0）；收发、答复、拒绝、断开、附件的规矩一格一格问的真 Windows：
+twenty/alpc.c 到 alpc6.c。端口本身在底座里（base/crates/nt/src/alpc.rs、base/crates/host/src/calls/alpc.rs）。
+WNF（NtQueryWnfStateData、RtlSubscribeWnfStateChangeNotification）：订得上，从来不响；没有哪一样状态会变。
+TpSetTimerEx、TpSetWaitEx：文档「SetThreadpoolTimerEx」「SetThreadpoolWaitEx」，答原来挂着没有（twenty/appkit.c）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -6,6 +6,9 @@
+ @ stdcall A_SHAFinal(ptr ptr)
+ @ stdcall A_SHAInit(ptr)
+ @ stdcall A_SHAUpdate(ptr ptr long)
++@ stdcall AlpcGetHeaderSize(long)
++@ stdcall AlpcGetMessageAttribute(ptr long)
++@ stdcall AlpcInitializeMessageAttribute(long ptr long ptr)
+ @ stdcall ApiSetQueryApiSetPresence(ptr ptr)
+ @ stdcall ApiSetQueryApiSetPresenceEx(ptr ptr ptr)
+ @ stub CsrAllocateCaptureBuffer
+@@ -152,6 +155,13 @@
+ @ stdcall -syscall NtAllocateUuids(ptr ptr ptr ptr)
+ @ stdcall -syscall=0x0018 NtAllocateVirtualMemory(long ptr long ptr long long)
+ @ stdcall -syscall NtAllocateVirtualMemoryEx(long ptr ptr long long ptr long)
++@ stdcall -syscall NtAlpcAcceptConnectPort(ptr long long ptr ptr ptr ptr ptr long)
++@ stdcall -syscall NtAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr)
++@ stdcall -syscall NtAlpcCreatePort(ptr ptr ptr)
++@ stdcall -syscall NtAlpcDisconnectPort(long long)
++@ stdcall -syscall NtAlpcImpersonateClientOfPort(long ptr ptr)
++@ stdcall -syscall NtAlpcQueryInformation(long long ptr long ptr)
++@ stdcall -syscall NtAlpcSendWaitReceivePort(long long ptr ptr ptr ptr ptr ptr)
+ @ stub -syscall=0x004c NtApphelpCacheControl
+ @ stdcall -syscall NtAreMappedFilesTheSame(ptr ptr)
+ @ stdcall -syscall NtAssignProcessToJobObject(long long)
+@@ -1059,6 +1069,9 @@
+ @ stdcall RtlSubtreePredecessor(ptr)
+ @ stdcall RtlSubtreeSuccessor(ptr)
+ @ stdcall RtlSystemTimeToLocalTime(ptr ptr)
++@ stdcall NtQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
++@ stdcall RtlSubscribeWnfStateChangeNotification(ptr int64 long ptr ptr ptr long long)
++@ stdcall RtlUnsubscribeWnfStateChangeNotification(ptr)
+ @ stdcall RtlTimeFieldsToTime(ptr ptr)
+ @ stdcall RtlTimeToElapsedTimeFields(ptr ptr)
+ @ stdcall RtlTimeToSecondsSince1970(ptr ptr)
+@@ -1192,7 +1205,9 @@
+ @ stdcall TpSetPoolMinThreads(ptr long)
+ @ stdcall TpSetPoolStackInformation(ptr ptr)
+ @ stdcall TpSetTimer(ptr ptr long long)
++@ stdcall TpSetTimerEx(ptr ptr long long)
+ @ stdcall TpSetWait(ptr long ptr)
++@ stdcall TpSetWaitEx(ptr long ptr ptr)
+ @ stdcall TpSimpleTryPost(ptr ptr ptr)
+ @ stdcall TpStartAsyncIoOperation(ptr)
+ @ stdcall TpWaitForIoCompletion(ptr long)
+@@ -1229,6 +1244,13 @@
+ @ stdcall -private ZwAllocateUuids(ptr ptr ptr ptr) NtAllocateUuids
+ @ stdcall -private ZwAllocateVirtualMemory(long ptr long ptr long long) NtAllocateVirtualMemory
+ @ stdcall -private ZwAllocateVirtualMemoryEx(long ptr ptr long long ptr long) NtAllocateVirtualMemoryEx
++@ stdcall -private ZwAlpcAcceptConnectPort(ptr long long ptr ptr ptr ptr ptr long) NtAlpcAcceptConnectPort
++@ stdcall -private ZwAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr) NtAlpcConnectPort
++@ stdcall -private ZwAlpcCreatePort(ptr ptr ptr) NtAlpcCreatePort
++@ stdcall -private ZwAlpcDisconnectPort(long long) NtAlpcDisconnectPort
++@ stdcall -private ZwAlpcImpersonateClientOfPort(long ptr ptr) NtAlpcImpersonateClientOfPort
++@ stdcall -private ZwAlpcQueryInformation(long long ptr long ptr) NtAlpcQueryInformation
++@ stdcall -private ZwAlpcSendWaitReceivePort(long long ptr ptr ptr ptr ptr ptr) NtAlpcSendWaitReceivePort
+ @ stdcall -private ZwApphelpCacheControl() NtApphelpCacheControl
+ @ stdcall -private ZwAreMappedFilesTheSame(ptr ptr) NtAreMappedFilesTheSame
+ @ stdcall -private ZwAssignProcessToJobObject(long long) NtAssignProcessToJobObject
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4506,11 +4506,167 @@
+ #define HASH_STRING_ALGORITHM_DEFAULT  0
+ #define HASH_STRING_ALGORITHM_X65599   1
+ #define HASH_STRING_ALGORITHM_INVALID  0xffffffff
++
++/* ALPC */
++/* Connection flags */
++#define ALPC_SYNC_CONNECTION                    0x00020000 /* Synchronous connection request message, note that this doesn't affect normal messages */
++
++/* Port attribute flags */
++#define ALPC_PORTFLG_ALLOWIMPERSONATION         0x00010000 /* Allow server to impersonate the client */
++#define ALPC_PORTFLG_NON_BLOCKING_RECEIVE       0x00040000 /* Return immediately when there is no data to receive */
++#define ALPC_PORTFLG_ALLOW_DUP_OBJECT           0x00080000 /* Allow duplicating objects */
++
++/* Message flags */
++#define ALPC_MSGFLG_NONE                        0x00000000
++#define ALPC_MSGFLG_REPLY_MESSAGE               0x00010000 /* Message is a reply */
++#define ALPC_MSGFLG_SYNC_REQUEST                0x00020000 /* Synchronously send and receive message */
++
++/* Message attribute flags */
++#define ALPC_MESSAGE_SECURITY_ATTRIBUTE         0x80000000
++#define ALPC_MESSAGE_VIEW_ATTRIBUTE             0x40000000
++#define ALPC_MESSAGE_CONTEXT_ATTRIBUTE          0x20000000
++#define ALPC_MESSAGE_HANDLE_ATTRIBUTE           0x10000000
++#define ALPC_MESSAGE_TOKEN_ATTRIBUTE            0x08000000
++#define ALPC_MESSAGE_DIRECT_ATTRIBUTE           0x04000000
++#define ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE   0x02000000
++#define ALPC_MESSAGE_ATTRIBUTE_ALL              0xfe000000
+ 
++/* Message types */
++typedef enum _ALPC_MESSAGE_TYPE
++{
++    ALPC_MESSAGE_TYPE_REQUEST = 1,
++    ALPC_MESSAGE_TYPE_REPLY,
++    ALPC_MESSAGE_TYPE_DATAGRAM,
++    ALPC_MESSAGE_TYPE_LOST_REPLY,
++    ALPC_MESSAGE_TYPE_PORT_CLOSED,
++    ALPC_MESSAGE_TYPE_CLIENT_DIED,
++    ALPC_MESSAGE_TYPE_EXCEPTION,
++    ALPC_MESSAGE_TYPE_DEBUG_EVENT,
++    ALPC_MESSAGE_TYPE_ERROR_EVENT,
++    ALPC_MESSAGE_TYPE_CONNECTION_REQUEST,
++    ALPC_MESSAGE_TYPE_CONNECTION_REPLY,
++    ALPC_MESSAGE_TYPE_CANCELED,
++    ALPC_MESSAGE_TYPE_UNREGISTER_PROCESS
++} ALPC_MESSAGE_TYPE;
++
++typedef struct _ALPC_PORT_MESSAGE
++{
++    union
++    {
++        struct
++        {
++            USHORT DataLength;
++            USHORT TotalLength;
++        } DUMMYSTRUCTNAME1;
++        ULONG Length;
++    } DUMMYUNIONNAME1;
++    union
++    {
++        struct
++        {
++            USHORT Type;
++            USHORT DataInfoOffset;
++        } DUMMYSTRUCTNAME2;
++        ULONG ZeroInit;
++    } DUMMYUNIONNAME2;
++    union
++    {
++        CLIENT_ID ClientId;
++        double DoNotUseThisField;
++    } DUMMYUNIONNAME3;
++    ULONG MessageId;
++    union
++    {
++        SIZE_T ClientViewSize;
++        ULONG CallbackId;
++    } DUMMYUNIONNAME4;
++} ALPC_PORT_MESSAGE, *PALPC_PORT_MESSAGE, ALPC_PORT_MESSAGE_HEADER, *PALPC_PORT_MESSAGE_HEADER;
++
++typedef struct _ALPC_MESSAGE_ATTRIBUTES
++{
++    ULONG AllocatedAttributes;
++    ULONG ValidAttributes;
++} ALPC_MESSAGE_ATTRIBUTES, *PALPC_MESSAGE_ATTRIBUTES;
++
++typedef struct _ALPC_SECURITY_ATTR
++{
++    ULONG Flags;
++    SECURITY_QUALITY_OF_SERVICE *QoS;
++    HANDLE ContextHandle;
++} ALPC_SECURITY_ATTR, *PALPC_SECURITY_ATTR;
++
++typedef struct _ALPC_VIEW_ATTR
++{
++    ULONG Flags;
++    HANDLE SectionHandle;
++    void *ViewBase;
++    SIZE_T ViewSize;
++} ALPC_VIEW_ATTR, *PALPC_VIEW_ATTR;
++
++typedef struct _ALPC_CONTEXT_ATTR
++{
++    void *PortContext;
++    void *MessageContext;
++    ULONG Sequence;
++    ULONG MessageId;
++    ULONG CallbackId;
++} ALPC_CONTEXT_ATTR, * PALPC_CONTEXT_ATTR;
++
++typedef struct _ALPC_HANDLE_ATTR
++{
++    ULONG Flags;
++    HANDLE Handle;
++    ULONG ObjectType;
++    ACCESS_MASK DesiredAccess;
++} ALPC_HANDLE_ATTR, *PALPC_HANDLE_ATTR;
++
++typedef struct _ALPC_TOKEN_ATTR
++{
++    ULONGLONG TokenId;
++    ULONGLONG AuthenticationId;
++    ULONGLONG ModifiedId;
++} ALPC_TOKEN_ATTR, *PALPC_TOKEN_ATTR;
++
++typedef struct _ALPC_DIRECT_ATTR
++{
++    HANDLE Event;
++} ALPC_DIRECT_ATTR, *PALPC_DIRECT_ATTR;
++
++typedef struct _ALPC_WORK_ON_BEHALF_ATTR
++{
++    ULONGLONG Ticket;
++} ALPC_WORK_ON_BEHALF_ATTR, *PALPC_WORK_ON_BEHALF_ATTR;
++
++typedef struct _ALPC_BASIC_INFORMATION
++{
++    ULONG Flags;
++    ULONG SequenceNo;
++    PVOID PortContext;
++} ALPC_BASIC_INFORMATION, *PALPC_BASIC_INFORMATION;
++
++typedef struct _ALPC_PORT_ATTRIBUTES
++{
++    ULONG Flags;
++    SECURITY_QUALITY_OF_SERVICE SecurityQos;
++    SIZE_T MaxMessageLength;
++    SIZE_T MemoryBandwidth;
++    SIZE_T MaxPoolUsage;
++    SIZE_T MaxSectionSize;
++    SIZE_T MaxViewSize;
++    SIZE_T MaxTotalSectionSize;
++    ULONG DupObjectTypes;
++#ifdef _WIN64
++    ULONG Reserved;
++#endif
++} ALPC_PORT_ATTRIBUTES, *PALPC_PORT_ATTRIBUTES;
++
+ /***********************************************************************
+  * Function declarations
+  */
+ 
++NTSYSAPI SIZE_T    WINAPI AlpcGetHeaderSize(ULONG);
++NTSYSAPI void *    WINAPI AlpcGetMessageAttribute(ALPC_MESSAGE_ATTRIBUTES *,ULONG);
++NTSYSAPI NTSTATUS  WINAPI AlpcInitializeMessageAttribute(ULONG,ALPC_MESSAGE_ATTRIBUTES *,SIZE_T,SIZE_T *);
+ NTSYSAPI NTSTATUS  WINAPI ApiSetQueryApiSetPresence(const UNICODE_STRING*,BOOLEAN*);
+ NTSYSAPI NTSTATUS  WINAPI ApiSetQueryApiSetPresenceEx(const UNICODE_STRING*,BOOLEAN*,BOOLEAN*);
+ NTSYSAPI void      WINAPI DbgBreakPoint(void);
+@@ -4570,6 +4726,13 @@
+ NTSYSAPI NTSTATUS  WINAPI NtAllocateUuids(PULARGE_INTEGER,PULONG,PULONG,PUCHAR);
+ NTSYSAPI NTSTATUS  WINAPI NtAllocateVirtualMemory(HANDLE,PVOID*,ULONG_PTR,SIZE_T*,ULONG,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtAllocateVirtualMemoryEx(HANDLE,PVOID*,SIZE_T*,ULONG,ULONG,MEM_EXTENDED_PARAMETER*,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcAcceptConnectPort(HANDLE*,HANDLE,DWORD,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*,void*,ALPC_PORT_MESSAGE*,ALPC_MESSAGE_ATTRIBUTES*,BOOLEAN);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcConnectPort(HANDLE*,UNICODE_STRING*,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*,DWORD,PSID,ALPC_PORT_MESSAGE*,SIZE_T*,ALPC_MESSAGE_ATTRIBUTES*,ALPC_MESSAGE_ATTRIBUTES*,LARGE_INTEGER*);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcCreatePort(HANDLE*,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcDisconnectPort(HANDLE,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcImpersonateClientOfPort(HANDLE,ALPC_PORT_MESSAGE*,void*);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcQueryInformation(HANDLE,ULONG,void*,ULONG,ULONG*);
++NTSYSAPI NTSTATUS  WINAPI NtAlpcSendWaitReceivePort(HANDLE,DWORD,ALPC_PORT_MESSAGE*,ALPC_MESSAGE_ATTRIBUTES*,ALPC_PORT_MESSAGE*, SIZE_T*,ALPC_MESSAGE_ATTRIBUTES*,LARGE_INTEGER*);
+ NTSYSAPI NTSTATUS  WINAPI NtAreMappedFilesTheSame(PVOID,PVOID);
+ NTSYSAPI NTSTATUS  WINAPI NtAssignProcessToJobObject(HANDLE,HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtAssociateWaitCompletionPacket(HANDLE,HANDLE,HANDLE,PVOID,PVOID,NTSTATUS,ULONG_PTR,BOOLEAN*);
+--- a/dlls/ntdll/misc.c
++++ b/dlls/ntdll/misc.c
+@@ -512,4 +512,102 @@
+     ret = EtwTraceMessageVa( handle, flags, guid, number, valist );
+     va_end( valist );
+     return ret;
++}
++
++/* what follows the header for each attribute, from the highest bit down */
++static const struct
++{
++    ULONG  attribute;
++    SIZE_T size;
++} alpc_attributes[] =
++{
++    { ALPC_MESSAGE_SECURITY_ATTRIBUTE,       sizeof(ALPC_SECURITY_ATTR) },
++    { ALPC_MESSAGE_VIEW_ATTRIBUTE,           sizeof(ALPC_VIEW_ATTR) },
++    { ALPC_MESSAGE_CONTEXT_ATTRIBUTE,        sizeof(ALPC_CONTEXT_ATTR) },
++    { ALPC_MESSAGE_HANDLE_ATTRIBUTE,         sizeof(ALPC_HANDLE_ATTR) },
++    { ALPC_MESSAGE_TOKEN_ATTRIBUTE,          sizeof(ALPC_TOKEN_ATTR) },
++    { ALPC_MESSAGE_DIRECT_ATTRIBUTE,         sizeof(ALPC_DIRECT_ATTR) },
++    { ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE, sizeof(ALPC_WORK_ON_BEHALF_ATTR) },
++};
++
++/******************************************************************************
++ *                  AlpcGetHeaderSize (NTDLL.@)
++ */
++SIZE_T WINAPI AlpcGetHeaderSize( ULONG attributes )
++{
++    SIZE_T size = sizeof(ALPC_MESSAGE_ATTRIBUTES);
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(alpc_attributes); i++)
++        if (attributes & alpc_attributes[i].attribute) size += alpc_attributes[i].size;
++    return size;
++}
++
++/******************************************************************************
++ *                  AlpcInitializeMessageAttribute (NTDLL.@)
++ */
++NTSTATUS WINAPI AlpcInitializeMessageAttribute( ULONG attributes, ALPC_MESSAGE_ATTRIBUTES *buffer,
++                                                SIZE_T size, SIZE_T *required )
++{
++    SIZE_T need = AlpcGetHeaderSize( attributes );
++
++    if (required) *required = need;
++    if (size < need) return STATUS_BUFFER_TOO_SMALL;
++    if (buffer)
++    {
++        buffer->AllocatedAttributes = attributes;
++        buffer->ValidAttributes = 0;
++    }
++    return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *                  AlpcGetMessageAttribute (NTDLL.@)
++ *
++ * Only looks at what there is room for, not at what is valid; one attribute at a time.
++ */
++void * WINAPI AlpcGetMessageAttribute( ALPC_MESSAGE_ATTRIBUTES *buffer, ULONG attribute )
++{
++    if (!(buffer->AllocatedAttributes & attribute & ALPC_MESSAGE_ATTRIBUTE_ALL)) return NULL;
++    if (attribute & (attribute - 1)) return NULL;
++    return (char *)buffer + AlpcGetHeaderSize( buffer->AllocatedAttributes & ~(attribute | (attribute - 1)) );
+ }
++
++/* WNF：系统里一处改了、别处来看的“状态通知”，没有公开文档。微软的 CoreMessaging、FrameworkUdk 起来时会订几样，
++ * 订不上就不肯往下走。这里没有哪一样状态会变：订得上，从来不响；问当前的值答没有这个名字。 */
++struct wnf_subscription
++{
++    ULONGLONG name;
++    void     *callback;
++    void     *context;
++};
++
++NTSTATUS WINAPI NtQueryWnfStateData( const ULONGLONG *name, const GUID *type, const void *scope, ULONG *stamp,
++                                     void *buffer, ULONG *size )
++{
++    if (!name) return STATUS_ACCESS_VIOLATION;
++    TRACE( "%I64x\n", *name );
++    return STATUS_OBJECT_NAME_NOT_FOUND;
++}
++
++NTSTATUS WINAPI RtlSubscribeWnfStateChangeNotification( void **ret, ULONGLONG name, ULONG stamp, void *callback, void *context,
++                                                        const GUID *type, ULONG group, ULONG unknown )
++{
++    struct wnf_subscription *sub;
++
++    TRACE( "%p %I64x %lx %p %p\n", ret, name, stamp, callback, context );
++    if (!ret || !callback) return STATUS_INVALID_PARAMETER;
++    if (!(sub = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*sub) ))) return STATUS_NO_MEMORY;
++    sub->name = name;
++    sub->callback = callback;
++    sub->context = context;
++    *ret = sub;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS WINAPI RtlUnsubscribeWnfStateChangeNotification( void *subscription )
++{
++    TRACE( "%p\n", subscription );
++    RtlFreeHeap( GetProcessHeap(), 0, subscription );
++    return STATUS_SUCCESS;
++}
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2861,10 +2861,87 @@
+     select_op.keyed_event.handle = wine_server_obj_handle( handle );
+     select_op.keyed_event.key    = wine_server_client_ptr( key );
+     return server_wait( &select_op, sizeof(select_op.keyed_event), flags, timeout );
++}
++
++
++/***********************************************************************
++ *             NtAlpcAcceptConnectPort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcAcceptConnectPort( HANDLE *handle, HANDLE listener, DWORD flags, OBJECT_ATTRIBUTES *attr,
++                                         ALPC_PORT_ATTRIBUTES *port_attr, void *context, ALPC_PORT_MESSAGE *msg,
++                                         ALPC_MESSAGE_ATTRIBUTES *msg_attr, BOOLEAN accept )
++{
++    FIXME( "%p %p: stub\n", handle, listener );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAlpcConnectPort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcConnectPort( HANDLE *handle, UNICODE_STRING *name, OBJECT_ATTRIBUTES *attr,
++                                   ALPC_PORT_ATTRIBUTES *port_attr, DWORD flags, PSID server, ALPC_PORT_MESSAGE *msg,
++                                   SIZE_T *size, ALPC_MESSAGE_ATTRIBUTES *out_attr, ALPC_MESSAGE_ATTRIBUTES *in_attr,
++                                   LARGE_INTEGER *timeout )
++{
++    FIXME( "%p %s: stub\n", handle, debugstr_us( name ) );
++    return STATUS_NOT_IMPLEMENTED;
+ }
+ 
+ 
+ /***********************************************************************
++ *             NtAlpcCreatePort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcCreatePort( HANDLE *handle, OBJECT_ATTRIBUTES *attr, ALPC_PORT_ATTRIBUTES *port_attr )
++{
++    FIXME( "%p %p %p: stub\n", handle, attr, port_attr );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAlpcDisconnectPort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcDisconnectPort( HANDLE handle, ULONG flags )
++{
++    FIXME( "%p %x: stub\n", handle, (int)flags );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAlpcImpersonateClientOfPort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcImpersonateClientOfPort( HANDLE handle, ALPC_PORT_MESSAGE *msg, void *flags )
++{
++    FIXME( "%p %p %p: stub\n", handle, msg, flags );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAlpcQueryInformation (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcQueryInformation( HANDLE handle, ULONG class, void *info, ULONG len, ULONG *ret_len )
++{
++    FIXME( "%p %u: stub\n", handle, (int)class );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
++ *             NtAlpcSendWaitReceivePort (NTDLL.@)
++ */
++NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE handle, DWORD flags, ALPC_PORT_MESSAGE *send,
++                                           ALPC_MESSAGE_ATTRIBUTES *send_attr, ALPC_PORT_MESSAGE *receive,
++                                           SIZE_T *size, ALPC_MESSAGE_ATTRIBUTES *receive_attr, LARGE_INTEGER *timeout )
++{
++    FIXME( "%p %x %p %p: stub\n", handle, (int)flags, send, receive );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
++
++/***********************************************************************
+  *             NtCreateWaitCompletionPacket (NTDLL.@)
+  */
+ NTSTATUS WINAPI NtCreateWaitCompletionPacket( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr )
+--- a/dlls/ntdll/ntsyscalls.h
++++ b/dlls/ntdll/ntsyscalls.h
+@@ -268,7 +268,14 @@
+     SYSCALL_ENTRY( 0x0108, __wine_rpc_NtReadFile, 36 ) \
+     SYSCALL_ENTRY( 0x0109, NtAssociateWaitCompletionPacket, 32 ) \
+     SYSCALL_ENTRY( 0x010a, NtCancelWaitCompletionPacket, 8 ) \
+-    SYSCALL_ENTRY( 0x010b, NtCreateWaitCompletionPacket, 12 )
++    SYSCALL_ENTRY( 0x010b, NtCreateWaitCompletionPacket, 12 ) \
++    SYSCALL_ENTRY( 0x010c, NtAlpcAcceptConnectPort, 36 ) \
++    SYSCALL_ENTRY( 0x010d, NtAlpcConnectPort, 44 ) \
++    SYSCALL_ENTRY( 0x010e, NtAlpcCreatePort, 12 ) \
++    SYSCALL_ENTRY( 0x010f, NtAlpcDisconnectPort, 8 ) \
++    SYSCALL_ENTRY( 0x0110, NtAlpcImpersonateClientOfPort, 12 ) \
++    SYSCALL_ENTRY( 0x0111, NtAlpcQueryInformation, 20 ) \
++    SYSCALL_ENTRY( 0x0112, NtAlpcSendWaitReceivePort, 32 )
+ #ifdef _WIN64
+ #define ALL_SYSCALLS \
+     SYSCALL_ENTRY( 0x0000, NtAccessCheck, 64 ) \
+@@ -532,7 +539,14 @@
+     SYSCALL_ENTRY( 0x0102, __wine_rpc_NtReadFile, 72 ) \
+     SYSCALL_ENTRY( 0x0103, NtAssociateWaitCompletionPacket, 64 ) \
+     SYSCALL_ENTRY( 0x0104, NtCancelWaitCompletionPacket, 16 ) \
+-    SYSCALL_ENTRY( 0x0105, NtCreateWaitCompletionPacket, 24 )
++    SYSCALL_ENTRY( 0x0105, NtCreateWaitCompletionPacket, 24 ) \
++    SYSCALL_ENTRY( 0x0106, NtAlpcAcceptConnectPort, 72 ) \
++    SYSCALL_ENTRY( 0x0107, NtAlpcConnectPort, 88 ) \
++    SYSCALL_ENTRY( 0x0108, NtAlpcCreatePort, 24 ) \
++    SYSCALL_ENTRY( 0x0109, NtAlpcDisconnectPort, 16 ) \
++    SYSCALL_ENTRY( 0x010a, NtAlpcImpersonateClientOfPort, 24 ) \
++    SYSCALL_ENTRY( 0x010b, NtAlpcQueryInformation, 40 ) \
++    SYSCALL_ENTRY( 0x010c, NtAlpcSendWaitReceivePort, 64 )
+ #else
+ #define ALL_SYSCALLS ALL_SYSCALLS32
+ #endif
+--- a/dlls/ntdll/threadpool.c
++++ b/dlls/ntdll/threadpool.c
+@@ -2990,15 +2990,14 @@
+     return !status;
+ }
+ 
+-/***********************************************************************
+- *           TpSetTimer    (NTDLL.@)
+- */
+-VOID WINAPI TpSetTimer( TP_TIMER *timer, LARGE_INTEGER *timeout, LONG period, LONG window_length )
++/* returns whether the timer was still waiting for its time */
++static BOOL set_timer( TP_TIMER *timer, LARGE_INTEGER *timeout, LONG period, LONG window_length )
+ {
+     struct threadpool_object *this = impl_from_TP_TIMER( timer );
+     struct threadpool_object *other_timer;
+     BOOL submit_timer = FALSE;
+     ULONGLONG timestamp;
++    BOOL was_set;
+ 
+     TRACE( "%p %p %lu %lu\n", timer, timeout, period, window_length );
+ 
+@@ -3033,7 +3032,8 @@
+     }
+ 
+     /* First remove existing timeout. */
+-    if (this->u.timer.timer_pending)
++    was_set = this->u.timer.timer_pending;
++    if (was_set)
+     {
+         list_remove( &this->u.timer.timer_entry );
+         this->u.timer.timer_pending = FALSE;
+@@ -3066,16 +3066,32 @@
+ 
+     if (submit_timer)
+        tp_object_submit( this, FALSE );
++
++    return was_set;
+ }
+ 
+ /***********************************************************************
+- *           TpSetWait    (NTDLL.@)
++ *           TpSetTimer    (NTDLL.@)
+  */
+-VOID WINAPI TpSetWait( TP_WAIT *wait, HANDLE handle, LARGE_INTEGER *timeout )
++VOID WINAPI TpSetTimer( TP_TIMER *timer, LARGE_INTEGER *timeout, LONG period, LONG window_length )
+ {
++    set_timer( timer, timeout, period, window_length );
++}
++
++/***********************************************************************
++ *           TpSetTimerEx    (NTDLL.@)
++ */
++BOOL WINAPI TpSetTimerEx( TP_TIMER *timer, LARGE_INTEGER *timeout, LONG period, LONG window_length )
++{
++    return set_timer( timer, timeout, period, window_length );
++}
++
++/* returns whether the wait was still going on */
++static BOOL set_wait( TP_WAIT *wait, HANDLE handle, LARGE_INTEGER *timeout )
++{
+     struct threadpool_object *this = impl_from_TP_WAIT( wait );
+     ULONGLONG timestamp = MAXLONGLONG;
+-    BOOL same_handle;
++    BOOL same_handle, was_set;
+ 
+     TRACE( "%p %p %p\n", wait, handle, timeout );
+ 
+@@ -3083,6 +3099,7 @@
+ 
+     assert( this->u.wait.bucket );
+ 
++    was_set = this->u.wait.wait_pending;
+     same_handle = this->u.wait.handle == handle;
+     tp_wait_close_duped_handle( this );
+     if (handle && NtDuplicateObject( NtCurrentProcess(), handle, NtCurrentProcess(),
+@@ -3129,9 +3146,27 @@
+     }
+ 
+     RtlLeaveCriticalSection( &waitqueue.cs );
++
++    return was_set;
+ }
+ 
+ /***********************************************************************
++ *           TpSetWait    (NTDLL.@)
++ */
++VOID WINAPI TpSetWait( TP_WAIT *wait, HANDLE handle, LARGE_INTEGER *timeout )
++{
++    set_wait( wait, handle, timeout );
++}
++
++/***********************************************************************
++ *           TpSetWaitEx    (NTDLL.@)
++ */
++BOOL WINAPI TpSetWaitEx( TP_WAIT *wait, HANDLE handle, LARGE_INTEGER *timeout, void *reserved )
++{
++    return set_wait( wait, handle, timeout );
++}
++
++/***********************************************************************
+  *           TpSimpleTryPost    (NTDLL.@)
+  */
+ NTSTATUS WINAPI TpSimpleTryPost( PTP_SIMPLE_CALLBACK callback, PVOID userdata,
+--- a/dlls/wow64/struct32.h
++++ b/dlls/wow64/struct32.h
+@@ -784,5 +784,53 @@
+     ULONG PagefileLimit;
+     LARGE_INTEGER TimeLimit;
+ } QUOTA_LIMITS32;
++
++typedef struct
++{
++    USHORT DataLength;
++    USHORT TotalLength;
++    USHORT Type;
++    USHORT DataInfoOffset;
++    CLIENT_ID32 ClientId;
++    ULONG MessageId;
++    ULONG CallbackId;
++} ALPC_PORT_MESSAGE32;
++
++typedef struct
++{
++    ULONG Flags;
++    SECURITY_QUALITY_OF_SERVICE SecurityQos;
++    ULONG MaxMessageLength;
++    ULONG MemoryBandwidth;
++    ULONG MaxPoolUsage;
++    ULONG MaxSectionSize;
++    ULONG MaxViewSize;
++    ULONG MaxTotalSectionSize;
++    ULONG DupObjectTypes;
++} ALPC_PORT_ATTRIBUTES32;
++
++typedef struct
++{
++    ULONG Flags;
++    ULONG QoS;
++    ULONG ContextHandle;
++} ALPC_SECURITY_ATTR32;
+ 
++typedef struct
++{
++    ULONG PortContext;
++    ULONG MessageContext;
++    ULONG Sequence;
++    ULONG MessageId;
++    ULONG CallbackId;
++} ALPC_CONTEXT_ATTR32;
++
++typedef struct
++{
++    ULONG Flags;
++    ULONG Handle;
++    ULONG ObjectType;
++    ULONG DesiredAccess;
++} ALPC_HANDLE_ATTR32;
++
+ #endif /* __WOW64_STRUCT32_H */
+--- a/dlls/wow64/sync.c
++++ b/dlls/wow64/sync.c
+@@ -129,6 +129,199 @@
+ }
+ 
+ 
++/* the types of messages that a 32-bit program gets have this set */
++#define ALPC_MESSAGE_TYPE_WOW64 0x1000
++/* a 32-bit program is not allowed to use this flag */
++#define ALPC_MESSAGE_FLAG_REFUSED 0x40000000
++
++/* the attributes from the highest bit down, their sizes in a 32-bit program and here */
++static const struct { ULONG attribute, size32, size; } alpc_attributes[] =
++{
++    { ALPC_MESSAGE_SECURITY_ATTRIBUTE,       sizeof(ALPC_SECURITY_ATTR32), sizeof(ALPC_SECURITY_ATTR) },
++    { ALPC_MESSAGE_VIEW_ATTRIBUTE,           16, sizeof(ALPC_VIEW_ATTR) },
++    { ALPC_MESSAGE_CONTEXT_ATTRIBUTE,        sizeof(ALPC_CONTEXT_ATTR32), sizeof(ALPC_CONTEXT_ATTR) },
++    { ALPC_MESSAGE_HANDLE_ATTRIBUTE,         sizeof(ALPC_HANDLE_ATTR32), sizeof(ALPC_HANDLE_ATTR) },
++    { ALPC_MESSAGE_TOKEN_ATTRIBUTE,          sizeof(ALPC_TOKEN_ATTR), sizeof(ALPC_TOKEN_ATTR) },
++    { ALPC_MESSAGE_DIRECT_ATTRIBUTE,         4, sizeof(ALPC_DIRECT_ATTR) },
++    { ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE, sizeof(ALPC_WORK_ON_BEHALF_ATTR), sizeof(ALPC_WORK_ON_BEHALF_ATTR) },
++};
++
++static ALPC_PORT_ATTRIBUTES *alpc_port_attr_32to64( ALPC_PORT_ATTRIBUTES *attr, const ALPC_PORT_ATTRIBUTES32 *attr32 )
++{
++    if (!attr32) return NULL;
++    memset( attr, 0, sizeof(*attr) );
++    attr->Flags               = attr32->Flags;
++    attr->SecurityQos         = attr32->SecurityQos;
++    /* the length counts the header */
++    attr->MaxMessageLength    = (SIZE_T)attr32->MaxMessageLength + sizeof(ALPC_PORT_MESSAGE) - sizeof(ALPC_PORT_MESSAGE32);
++    /* too short for its own header is still too short */
++    if (attr32->MaxMessageLength < sizeof(ALPC_PORT_MESSAGE32)) attr->MaxMessageLength = 0;
++    attr->MemoryBandwidth     = attr32->MemoryBandwidth;
++    attr->MaxPoolUsage        = attr32->MaxPoolUsage;
++    attr->MaxSectionSize      = attr32->MaxSectionSize;
++    attr->MaxViewSize         = attr32->MaxViewSize;
++    attr->MaxTotalSectionSize = attr32->MaxTotalSectionSize;
++    attr->DupObjectTypes      = attr32->DupObjectTypes;
++    return attr;
++}
++
++/* a copy with room for more, the total length is not looked at */
++static ALPC_PORT_MESSAGE *alpc_msg_32to64( const ALPC_PORT_MESSAGE32 *msg32, SIZE_T room )
++{
++    ALPC_PORT_MESSAGE *msg;
++    SIZE_T size = sizeof(*msg);
++
++    if (!msg32) return NULL;
++    size += msg32->DataLength;
++    msg = Wow64AllocateTemp( max( size, room ));
++    memset( msg, 0, sizeof(*msg) );
++    msg->DataLength     = msg32->DataLength;
++    msg->TotalLength    = size;
++    msg->Type           = msg32->Type;
++    msg->DataInfoOffset = msg32->DataInfoOffset;
++    client_id_32to64( &msg->ClientId, &msg32->ClientId );
++    msg->MessageId      = msg32->MessageId;
++    msg->CallbackId     = msg32->CallbackId;
++    memcpy( msg + 1, msg32 + 1, msg32->DataLength );
++    return msg;
++}
++
++static void put_alpc_msg( ALPC_PORT_MESSAGE32 *msg32, const ALPC_PORT_MESSAGE *msg )
++{
++    msg32->DataLength     = msg->DataLength;
++    msg32->TotalLength    = sizeof(*msg32) + msg->DataLength;
++    msg32->Type           = msg->Type | ALPC_MESSAGE_TYPE_WOW64;
++    msg32->DataInfoOffset = msg->DataInfoOffset;
++    put_client_id( &msg32->ClientId, &msg->ClientId );
++    msg32->MessageId      = msg->MessageId;
++    msg32->CallbackId     = msg->CallbackId;
++    memcpy( msg32 + 1, msg + 1, msg->DataLength );
++}
++
++/* where to receive into, no larger than a message can be */
++static SIZE_T alpc_room_32to64( const ULONG *size32 )
++{
++    const SIZE_T most = sizeof(ALPC_PORT_MESSAGE) + 0xffff;
++
++    if (!size32) return most;
++    if (*size32 < sizeof(ALPC_PORT_MESSAGE32)) return sizeof(ALPC_PORT_MESSAGE) - 1;
++    return min( *size32 + sizeof(ALPC_PORT_MESSAGE) - sizeof(ALPC_PORT_MESSAGE32), most );
++}
++
++static void put_alpc_size( ULONG *size32, SIZE_T size )
++{
++    if (size32) *size32 = size - sizeof(ALPC_PORT_MESSAGE) + sizeof(ALPC_PORT_MESSAGE32);
++}
++
++static ALPC_MESSAGE_ATTRIBUTES *alpc_msg_attr_32to64( ALPC_MESSAGE_ATTRIBUTES *attr32, BOOL send )
++{
++    ALPC_MESSAGE_ATTRIBUTES *attr;
++    SIZE_T size = sizeof(*attr);
++    char *ptr, *ptr32;
++    unsigned int i;
++
++    if (!attr32) return NULL;
++    for (i = 0; i < ARRAY_SIZE(alpc_attributes); i++)
++        if (attr32->AllocatedAttributes & alpc_attributes[i].attribute) size += alpc_attributes[i].size;
++    attr = Wow64AllocateTemp( size );
++    memset( attr, 0, size );
++    attr->AllocatedAttributes = attr32->AllocatedAttributes;
++    if (!send) return attr;
++
++    attr->ValidAttributes = attr32->ValidAttributes;
++    ptr   = (char *)(attr + 1);
++    ptr32 = (char *)(attr32 + 1);
++    for (i = 0; i < ARRAY_SIZE(alpc_attributes); i++)
++    {
++        if (!(attr32->AllocatedAttributes & alpc_attributes[i].attribute)) continue;
++        if (alpc_attributes[i].attribute == ALPC_MESSAGE_SECURITY_ATTRIBUTE)
++        {
++            const ALPC_SECURITY_ATTR32 *in = (const ALPC_SECURITY_ATTR32 *)ptr32;
++            ALPC_SECURITY_ATTR *out = (ALPC_SECURITY_ATTR *)ptr;
++
++            out->Flags         = in->Flags;
++            out->QoS           = ULongToPtr( in->QoS );
++            out->ContextHandle = LongToHandle( in->ContextHandle );
++        }
++        else if (alpc_attributes[i].attribute == ALPC_MESSAGE_CONTEXT_ATTRIBUTE)
++        {
++            const ALPC_CONTEXT_ATTR32 *in = (const ALPC_CONTEXT_ATTR32 *)ptr32;
++            ALPC_CONTEXT_ATTR *out = (ALPC_CONTEXT_ATTR *)ptr;
++
++            out->PortContext    = ULongToPtr( in->PortContext );
++            out->MessageContext = ULongToPtr( in->MessageContext );
++        }
++        else if (alpc_attributes[i].attribute == ALPC_MESSAGE_HANDLE_ATTRIBUTE)
++        {
++            const ALPC_HANDLE_ATTR32 *in = (const ALPC_HANDLE_ATTR32 *)ptr32;
++            ALPC_HANDLE_ATTR *out = (ALPC_HANDLE_ATTR *)ptr;
++
++            out->Flags         = in->Flags;
++            out->Handle        = LongToHandle( in->Handle );
++            out->ObjectType    = in->ObjectType;
++            out->DesiredAccess = in->DesiredAccess;
++        }
++        ptr   += alpc_attributes[i].size;
++        ptr32 += alpc_attributes[i].size32;
++    }
++    return attr;
++}
++
++static void put_alpc_msg_attr( ALPC_MESSAGE_ATTRIBUTES *attr32, const ALPC_MESSAGE_ATTRIBUTES *attr )
++{
++    const char *ptr;
++    char *ptr32;
++    unsigned int i;
++
++    if (!attr32) return;
++    attr32->ValidAttributes = attr->ValidAttributes;
++    ptr   = (const char *)(attr + 1);
++    ptr32 = (char *)(attr32 + 1);
++    for (i = 0; i < ARRAY_SIZE(alpc_attributes); i++)
++    {
++        if (!(attr->AllocatedAttributes & alpc_attributes[i].attribute)) continue;
++        if (attr->ValidAttributes & alpc_attributes[i].attribute)
++        {
++            if (alpc_attributes[i].attribute == ALPC_MESSAGE_SECURITY_ATTRIBUTE)
++            {
++                const ALPC_SECURITY_ATTR *in = (const ALPC_SECURITY_ATTR *)ptr;
++                ALPC_SECURITY_ATTR32 *out = (ALPC_SECURITY_ATTR32 *)ptr32;
++
++                out->Flags         = in->Flags;
++                out->QoS           = 0;
++                out->ContextHandle = HandleToULong( in->ContextHandle );
++            }
++            else if (alpc_attributes[i].attribute == ALPC_MESSAGE_CONTEXT_ATTRIBUTE)
++            {
++                const ALPC_CONTEXT_ATTR *in = (const ALPC_CONTEXT_ATTR *)ptr;
++                ALPC_CONTEXT_ATTR32 *out = (ALPC_CONTEXT_ATTR32 *)ptr32;
++
++                out->PortContext    = PtrToUlong( in->PortContext );
++                out->MessageContext = PtrToUlong( in->MessageContext );
++                out->Sequence       = in->Sequence;
++                /* those two are in the message only */
++                out->MessageId      = 0;
++                out->CallbackId     = 0;
++            }
++            else if (alpc_attributes[i].attribute == ALPC_MESSAGE_HANDLE_ATTRIBUTE)
++            {
++                const ALPC_HANDLE_ATTR *in = (const ALPC_HANDLE_ATTR *)ptr;
++                ALPC_HANDLE_ATTR32 *out = (ALPC_HANDLE_ATTR32 *)ptr32;
++
++                out->Flags         = in->Flags;
++                out->Handle        = HandleToULong( in->Handle );
++                out->ObjectType    = in->ObjectType;
++                out->DesiredAccess = in->DesiredAccess;
++            }
++            else if (alpc_attributes[i].size == alpc_attributes[i].size32)
++                memcpy( ptr32, ptr, alpc_attributes[i].size );
++        }
++        ptr   += alpc_attributes[i].size;
++        ptr32 += alpc_attributes[i].size32;
++    }
++}
++
++
+ /**********************************************************************
+  *           wow64_NtAcceptConnectPort
+  */
+@@ -147,6 +340,188 @@
+ 
+ 
+ /**********************************************************************
++ *           wow64_NtAlpcAcceptConnectPort
++ */
++NTSTATUS WINAPI wow64_NtAlpcAcceptConnectPort( UINT *args )
++{
++    ULONG *handle_ptr = get_ptr( &args );
++    HANDLE listener = get_handle( &args );
++    ULONG flags = get_ulong( &args );
++    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
++    ALPC_PORT_ATTRIBUTES32 *port_attr32 = get_ptr( &args );
++    void *context = get_ptr( &args );
++    ALPC_PORT_MESSAGE32 *msg32 = get_ptr( &args );
++    ALPC_MESSAGE_ATTRIBUTES *msg_attr32 = get_ptr( &args );
++    BOOLEAN accept = get_ulong( &args );
++
++    struct object_attr64 attr;
++    ALPC_PORT_ATTRIBUTES port_attr;
++    HANDLE handle = 0;
++    NTSTATUS status;
++
++    status = NtAlpcAcceptConnectPort( &handle, listener, flags, objattr_32to64( &attr, attr32 ),
++                                      alpc_port_attr_32to64( &port_attr, port_attr32 ), context,
++                                      alpc_msg_32to64( msg32, 0 ), alpc_msg_attr_32to64( msg_attr32, TRUE ), accept );
++    if (handle) put_handle( handle_ptr, handle );
++    return status;
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcConnectPort
++ */
++NTSTATUS WINAPI wow64_NtAlpcConnectPort( UINT *args )
++{
++    ULONG *handle_ptr = get_ptr( &args );
++    UNICODE_STRING32 *name32 = get_ptr( &args );
++    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
++    ALPC_PORT_ATTRIBUTES32 *port_attr32 = get_ptr( &args );
++    ULONG flags = get_ulong( &args );
++    SID *server = get_ptr( &args );
++    ALPC_PORT_MESSAGE32 *msg32 = get_ptr( &args );
++    ULONG *size32 = get_ptr( &args );
++    ALPC_MESSAGE_ATTRIBUTES *out_attr32 = get_ptr( &args );
++    ALPC_MESSAGE_ATTRIBUTES *in_attr32 = get_ptr( &args );
++    LARGE_INTEGER *timeout = get_ptr( &args );
++
++    UNICODE_STRING name;
++    struct object_attr64 attr;
++    ALPC_PORT_ATTRIBUTES port_attr;
++    SIZE_T room = alpc_room_32to64( size32 ), size = room;
++    ALPC_PORT_MESSAGE *msg = alpc_msg_32to64( msg32, room );
++    ALPC_MESSAGE_ATTRIBUTES *in_attr = alpc_msg_attr_32to64( in_attr32, FALSE );
++    HANDLE handle = 0;
++    NTSTATUS status;
++
++    if (flags & ALPC_MESSAGE_FLAG_REFUSED) return STATUS_INVALID_PARAMETER;
++    if (msg) msg->Type = 0;
++    status = NtAlpcConnectPort( &handle, unicode_str_32to64( &name, name32 ), objattr_32to64( &attr, attr32 ),
++                                alpc_port_attr_32to64( &port_attr, port_attr32 ), flags, server, msg, &size,
++                                alpc_msg_attr_32to64( out_attr32, TRUE ), in_attr, timeout );
++    if (handle) put_handle( handle_ptr, handle );
++    if (size != room) put_alpc_size( size32, size );
++    /* an answer has a type, what was sent has none */
++    if (!status && msg && msg->Type)
++    {
++        put_alpc_msg( msg32, msg );
++        put_alpc_msg_attr( in_attr32, in_attr );
++    }
++    return status;
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcCreatePort
++ */
++NTSTATUS WINAPI wow64_NtAlpcCreatePort( UINT *args )
++{
++    ULONG *handle_ptr = get_ptr( &args );
++    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
++    ALPC_PORT_ATTRIBUTES32 *port_attr32 = get_ptr( &args );
++
++    struct object_attr64 attr;
++    ALPC_PORT_ATTRIBUTES port_attr;
++    HANDLE handle = 0;
++    NTSTATUS status;
++
++    if (!handle_ptr) return STATUS_ACCESS_VIOLATION;
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    status = NtAlpcCreatePort( &handle, objattr_32to64( &attr, attr32 ), alpc_port_attr_32to64( &port_attr, port_attr32 ));
++    if (handle) put_handle( handle_ptr, handle );
++    return status;
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcDisconnectPort
++ */
++NTSTATUS WINAPI wow64_NtAlpcDisconnectPort( UINT *args )
++{
++    HANDLE handle = get_handle( &args );
++    ULONG flags = get_ulong( &args );
++
++    return NtAlpcDisconnectPort( handle, flags );
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcImpersonateClientOfPort
++ */
++NTSTATUS WINAPI wow64_NtAlpcImpersonateClientOfPort( UINT *args )
++{
++    HANDLE handle = get_handle( &args );
++    ALPC_PORT_MESSAGE32 *msg32 = get_ptr( &args );
++    void *flags = get_ptr( &args );
++
++    return NtAlpcImpersonateClientOfPort( handle, alpc_msg_32to64( msg32, 0 ), flags );
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcQueryInformation
++ */
++NTSTATUS WINAPI wow64_NtAlpcQueryInformation( UINT *args )
++{
++    HANDLE handle = get_handle( &args );
++    ULONG class = get_ulong( &args );
++    void *info = get_ptr( &args );
++    ULONG len = get_ulong( &args );
++    ULONG *ret_len = get_ptr( &args );
++
++    if (!class)  /* the flags, the sequence number and the context */
++    {
++        struct { ULONG flags, sequence, context; } *info32 = info;
++        ALPC_BASIC_INFORMATION basic;
++        NTSTATUS status = NtAlpcQueryInformation( handle, class, &basic, sizeof(basic), NULL );
++
++        if (status) return status;
++        if (ret_len) *ret_len = sizeof(*info32);
++        if (len < sizeof(*info32)) return STATUS_INFO_LENGTH_MISMATCH;
++        info32->flags    = basic.Flags;
++        info32->sequence = basic.SequenceNo;
++        info32->context  = PtrToUlong( basic.PortContext );
++        return STATUS_SUCCESS;
++    }
++    /* the classes that are not known here have another error */
++    if (class != 3 && class != 4 && class != 11 && class != 12) return STATUS_INVALID_INFO_CLASS;
++    return NtAlpcQueryInformation( handle, class, info, len, ret_len );
++}
++
++
++/**********************************************************************
++ *           wow64_NtAlpcSendWaitReceivePort
++ */
++NTSTATUS WINAPI wow64_NtAlpcSendWaitReceivePort( UINT *args )
++{
++    HANDLE handle = get_handle( &args );
++    ULONG flags = get_ulong( &args );
++    ALPC_PORT_MESSAGE32 *send32 = get_ptr( &args );
++    ALPC_MESSAGE_ATTRIBUTES *send_attr32 = get_ptr( &args );
++    ALPC_PORT_MESSAGE32 *receive32 = get_ptr( &args );
++    ULONG *size32 = get_ptr( &args );
++    ALPC_MESSAGE_ATTRIBUTES *receive_attr32 = get_ptr( &args );
++    LARGE_INTEGER *timeout = get_ptr( &args );
++
++    SIZE_T room = alpc_room_32to64( size32 ), size = room;
++    ALPC_PORT_MESSAGE *receive = receive32 ? Wow64AllocateTemp( max( room, sizeof(*receive) )) : NULL;
++    ALPC_MESSAGE_ATTRIBUTES *receive_attr = alpc_msg_attr_32to64( receive_attr32, FALSE );
++    NTSTATUS status;
++
++    if (flags & ALPC_MESSAGE_FLAG_REFUSED) return STATUS_INVALID_PARAMETER;
++    /* the highest one has no effect here */
++    status = NtAlpcSendWaitReceivePort( handle, flags & 0x7fffffff, alpc_msg_32to64( send32, 0 ),
++                                        alpc_msg_attr_32to64( send_attr32, TRUE ), receive, &size, receive_attr, timeout );
++    if (size != room) put_alpc_size( size32, size );
++    if (!status && receive)
++    {
++        put_alpc_msg( receive32, receive );
++        put_alpc_msg_attr( receive_attr32, receive_attr );
++    }
++    return status;
++}
++
++
++/**********************************************************************
+  *           wow64_NtAssociateWaitCompletionPacket
+  */
+ NTSTATUS WINAPI wow64_NtAssociateWaitCompletionPacket( UINT *args )

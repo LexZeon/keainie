@@ -1,0 +1,138 @@
+made 00000000
+  ids 00000000 7
+    {85361600-1C63-4627-BCB1-3A89E0BC9C55}
+    {00000038-0000-0000-C000-000000000046}
+    {BAD82401-2721-44F9-BB91-2BB228BE442F}
+    {03021BE4-5254-4781-8194-5168F7D06D7B}
+    {52BB3002-919B-4D6B-9B78-8DD66FF4B93B}
+    {5349D588-0CB5-5F05-BD34-706B3231F0BD}
+    {AEF19BD7-FE31-5A04-ADA4-469AAEC6DFA9}
+  name 00000000 "Windows.UI.ViewManagement.UISettings"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+  settings 1 00000000
+  settings 2 00000000
+  settings 3 00000000
+  settings 4 00000000
+  settings 5 00000000
+  settings 6 00000000
+  hand 00000000 0
+  cursor 00000000 32 x 32
+  scroll bar 00000000 17 x 17
+  scroll arrow 00000000 17 x 17
+  scroll thumb 00000000 17 x 17
+  message seconds 00000000 5
+  animations 00000000 0
+  caret browsing 00000000 0
+  caret blink 00000000 530
+  caret width 00000000 1
+  double click 00000000 500
+  hover 00000000 400
+  text scale 00000000 1
+  effects 00000000 1
+  hide scroll bars 00000000 1
+  asked of the old way: cursor 32 x 32, bar 17 x 17, arrow 17 x 17, thumb 17 x 17, blink 530, double 500
+  message 5, area animation 0, window animation 0, effects 1, caret 1, browsing 0, hover 400
+  element 0 00000000 ff 99 b4 d1, system c8c8c8
+  element 1 00000000 ff 00 00 00, system 000000
+  element 2 00000000 ff f0 f0 f0, system d1b499
+  element 3 00000000 ff 00 00 00, system dbcdbf
+  element 4 00000000 ff 00 00 00, system f0f0f0
+  element 5 00000000 ff 6d 6d 6d, system ffffff
+  element 6 00000000 ff 00 78 d4, system 646464
+  element 7 00000000 ff ff ff ff, system 000000
+  element 8 00000000 ff 00 66 cc, system 000000
+  element 9 00000000 ff bf cd db, system 000000
+  element 10 00000000 ff 00 00 00, system b4b4b4
+  element 11 00000000 ff ff ff ff, system fcf7f4
+  element 12 00000000 ff 00 00 00, system ababab
+  element 13 00000000 00 00 00 00, system d47800
+  element 14 00000000 00 00 00 00, system ffffff
+  element 15 00000000 00 00 00 00, system f0f0f0
+  element 16 00000000 00 00 00 00, system a0a0a0
+  element 17 00000000 00 00 00 00, system 6d6d6d
+  element 18 00000000 00 00 00 00, system 000000
+  element 19 00000000 00 00 00 00, system 000000
+  element 20 00000000 00 00 00 00, system ffffff
+  element 21 00000000 00 00 00 00, system 696969
+  element 22 00000000 00 00 00 00, system e3e3e3
+  element 23 00000000 00 00 00 00, system 000000
+  element 24 00000000 00 00 00 00, system e1ffff
+  element 25 00000000 00 00 00 00, system 000000
+  element 26 00000000 00 00 00 00, system cc6600
+  element 27 00000000 00 00 00 00, system ead1b9
+  element 28 00000000 00 00 00 00, system f2e4d7
+  element 29 00000000 00 00 00 00, system d47800
+  element 30 00000000 00 00 00 00, system f0f0f0
+  element 1000 00000000 00 00 00 00
+  element 1001 00000000 00 00 00 00
+  element 1002 00000000 00 00 00 00
+  element 1003 00000000 00 00 00 00
+  element 1004 00000000 00 00 00 00
+  element 1005 00000000 00 00 00 00
+  element 1006 00000000 00 00 00 00
+  element 1007 00000000 00 00 00 00
+  element 1008 00000000 00 00 00 00
+  element 1009 00000000 00 00 00 00
+  element 1010 00000000 00 00 00 00
+  element 1011 00000000 00 00 00 00
+  element 1012 00000000 00 00 00 00
+  element 1013 00000000 00 00 00 00
+  element 1014 00000000 00 00 00 00
+  element 1015 00000000 00 00 00 00
+after a change
+  hand 00000000 0
+  cursor 00000000 32 x 32
+  scroll bar 00000000 17 x 17
+  scroll arrow 00000000 17 x 17
+  scroll thumb 00000000 17 x 17
+  message seconds 00000000 9
+  animations 00000000 0
+  caret browsing 00000000 0
+  caret blink 00000000 432
+  caret width 00000000 3
+  double click 00000000 321
+  hover 00000000 555
+  text scale 00000000 1
+  effects 00000000 1
+  hide scroll bars 00000000 1
+  only window animation off: 1
+  effects off: 1
+  add text 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+  add colours 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+  add effects 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+  add scroll bars 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+  add animations 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+  add message 00000000 1
+  remove 00000000
+  again 00000000
+  add nothing 80070057
+animations off:
+  now 0 9 1 1 1
+message 12:
+  now 0 12 1 1 1
+transparency off: colours (sender 1, args 0 , same thread 0) effects (sender 1, args 0 , same thread 0)
+  now 0 12 1 0 1
+scroll bars shown:
+  now 0 12 1 0 0
+text 150:
+  now 0 12 1.5 0 0
+light and dark: colours (sender 1, args 0 , same thread 0) effects (sender 1, args 0 , same thread 0)
+  now 0 12 1.5 0 0
+done

@@ -1,0 +1,84 @@
+longest, client 0 server 0: 00000000, up 472 down -1
+longest, client 400 server 0: 00000000, up 1000 down 472
+longest, client 800 server 0: 00000000, up 1000 down 472
+longest, client 0 server 400: 00000000, up 472 down -1
+longest, client 400 server 400: 00000000, up 1000 down 1000
+longest, client 800 server 400: 00000000, up 1000 down 1000
+longest, client 0 server 800: 00000000, up 472 down -1
+longest, client 400 server 800: 00000000, up 1000 down 1000
+longest, client 800 server 800: 00000000, up 1000 down 1000
+slack: 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5) 0(5)
+nothing at all: 00000000
+no size: 00000000 3001
+got it: 0, type 3001, data 10, total 10, info 0, pid self, tid client, id new, call new, size 600, text impatient
+client: 00000102
+word of it: 00000102, size 600
+reply anyway: c0000703
+client later: 00000102
+partial: 00000000, client 00000000 3001 same, client goes on 00000000, server 00000000 3001 same, close 00000000, client 00000000 1002
+client pushes its own: c0000022, answers its own: c0000022
+back: 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c 100c(a) 100c(b)
+server keeps:
+client gone: 100c 100c 100c 1005, reply c0000703
+sync token: valid 28000000, id 1 auth 1 modified 1
+client context is its handle 1, valid 20000000
+query says so too 1, seq 3
+impersonate flag 0 level 0: 00000000 c0000022 token 0 level 99
+impersonate flag 0 level 1: 00000000 c0000022 token 0 level 99
+impersonate flag 0 level 2: 00000000 c0000022 token 0 level 99
+impersonate flag 0 level 3: 00000000 c0000022 token 0 level 99
+impersonate flag 1 level 0: 00000000 c0000022 token 0 level 99
+impersonate flag 1 level 1: 00000000 c0000022 token 0 level 99
+impersonate flag 1 level 2: 00000000 c0000022 token 0 level 99
+impersonate flag 1 level 3: 00000000 c0000022 token 0 level 99
+waitable empty: c0000001, waited 0
+waitable pair: 00000000
+listener wakes: 00000000
+sync through it: 00000000 1002, client then 102
+client wakes: 0 00000000 1003, then 102
+packet: 00000000 already 1, before 1, after 0 key 5
+packet again with mail: 00000000 already 1, 1
+server gone, client 0 00000000 1005, then 0
+send: c0000037
+client gone, listener 0 server 0 00000000 1005, then 0
+listener closed on me: c0000701
+and later: 00000000 100c, send c0000707
+accept without attributes: 00000000, flags 0
+accept nobody: c000021f
+accept a request: c000021f, reply still 00000000
+reply on the other one's port: c0000022, right one 00000000
+handles, both: 00000000
+  event: 00000000, got 00000000 valid 10000000 type 10 access 1f0003
+  semaphore: 00000000, got 00000000 valid 10000000 type 8 access 1f0003
+  mutex: 00000000, got 00000000 valid 10000000 type 40 access 1f0001
+  process: 00000000, got 00000000 valid 10000000 type 20 access 101000
+  thread: 00000000, got 00000000 valid 10000000 type 4 access 100000
+  file: 00000000, got 00000000 valid 10000000 type 1 access 120089
+  section: 00000000, got 00000000 valid 10000000 type 80 access f0007
+  token: 00000000, got 00000000 valid 10000000 type 200 access 8
+  key: 00000000, got 00000000 valid 10000000 type 100 access 20019
+  timer: c0000022
+  port: c0000022
+  no such handle: c0000008
+  not asked for: 00000000 00000000 3001
+handles, client may not: 00000000
+  event: 00000000, got 00000000 valid 10000000 type 10 access 1f0003
+  semaphore: 00000000, got 00000000 valid 10000000 type 8 access 1f0003
+handles, server may not: 00000000
+  event: 00000000, got 00000000 valid 00000000 type 0 access 0
+  semaphore: 00000000, got 00000000 valid 00000000 type 0 access 0
+handles, client only events: 00000000
+  event: 00000000, got 00000000 valid 10000000 type 10 access 1f0003
+  semaphore: 00000000, got 00000000 valid 10000000 type 8 access 1f0003
+handles, server only events: 00000000
+  event: 00000000, got 00000000 valid 10000000 type 10 access 1f0003
+  semaphore: 00000000, got 00000000 valid 00000000 type 0 access 0
+exit: 00000000 300a from child, from a child, accept 00000000
+  then 00000000 3001 from child leaving
+  after: 1005 from 0, data 8
+  reply: c0000703, send c0000037
+stuck: 00000000 300a from child, from a child, accept 00000000
+  then 00000000 3001 from child stuck
+  after: 1005 from 0, data 8
+  reply: c0000703, send c0000037
+done

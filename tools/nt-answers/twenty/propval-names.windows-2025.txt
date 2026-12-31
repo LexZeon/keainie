@@ -1,0 +1,272 @@
+factory 00000000
+factory is 00000000 "Windows.Foundation.PropertyValue"
+factory 00000000 interfaces 2
+factory interface 0 00000035-0000-0000-c000-000000000046
+factory interface 1 629bdbc8-d932-4ff4-96b9-8d96c5c1e858
+factory trust 00000000 0, agile 1 marshal 1 not marshal 0 weak 0
+factory of it 00000000
+made by it 80040111 0
+u8: is 00000000 "Windows.Foundation.IReference`1<UInt8>"
+u8: 00000000 interfaces 3
+u8: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+u8: interface 1 00000038-0000-0000-c000-000000000046
+u8: interface 2 e5198cc8-2873-55f5-b0a1-84ff9e4aad62
+u8: trust 00000000 0, type 00000000 1, number 00000000 0
+u8: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+i16: is 00000000 "Windows.Foundation.IReference`1<Int16>"
+i16: 00000000 interfaces 3
+i16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+i16: interface 1 00000038-0000-0000-c000-000000000046
+i16: interface 2 6ec9e41b-6709-5647-9918-a1270110fc4e
+i16: trust 00000000 0, type 00000000 2, number 00000000 0
+i16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+u16: is 00000000 "Windows.Foundation.IReference`1<UInt16>"
+u16: 00000000 interfaces 3
+u16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+u16: interface 1 00000038-0000-0000-c000-000000000046
+u16: interface 2 5ab7d2c3-6b62-5e71-a4b6-2d49c4f238fd
+u16: trust 00000000 0, type 00000000 3, number 00000000 0
+u16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+i32: is 00000000 "Windows.Foundation.IReference`1<Int32>"
+i32: 00000000 interfaces 3
+i32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+i32: interface 1 00000038-0000-0000-c000-000000000046
+i32: interface 2 548cefbd-bc8a-5fa0-8df2-957440fc8bf4
+i32: trust 00000000 0, type 00000000 4, number 00000000 0
+i32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+u32: is 00000000 "Windows.Foundation.IReference`1<UInt32>"
+u32: 00000000 interfaces 3
+u32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+u32: interface 1 00000038-0000-0000-c000-000000000046
+u32: interface 2 513ef3af-e784-5325-a91e-97c2b8111cf3
+u32: trust 00000000 0, type 00000000 5, number 00000000 0
+u32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+i64: is 00000000 "Windows.Foundation.IReference`1<Int64>"
+i64: 00000000 interfaces 3
+i64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+i64: interface 1 00000038-0000-0000-c000-000000000046
+i64: interface 2 4dda9e24-e69f-5c6a-a0a6-93427365af2a
+i64: trust 00000000 0, type 00000000 6, number 00000000 0
+i64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+u64: is 00000000 "Windows.Foundation.IReference`1<UInt64>"
+u64: 00000000 interfaces 3
+u64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+u64: interface 1 00000038-0000-0000-c000-000000000046
+u64: interface 2 6755e376-53bb-568b-a11d-17239868309e
+u64: trust 00000000 0, type 00000000 7, number 00000000 0
+u64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+f32: is 00000000 "Windows.Foundation.IReference`1<Single>"
+f32: 00000000 interfaces 3
+f32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+f32: interface 1 00000038-0000-0000-c000-000000000046
+f32: interface 2 719cc2ba-3e76-5def-9f1a-38d85a145ea8
+f32: trust 00000000 0, type 00000000 8, number 00000000 0
+f32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+f64: is 00000000 "Windows.Foundation.IReference`1<Double>"
+f64: 00000000 interfaces 3
+f64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+f64: interface 1 00000038-0000-0000-c000-000000000046
+f64: interface 2 2f2d6c29-5473-5f3e-92e7-96572bb990e2
+f64: trust 00000000 0, type 00000000 9, number 00000000 0
+f64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+c16: is 00000000 "Windows.Foundation.IReference`1<Char16>"
+c16: 00000000 interfaces 3
+c16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+c16: interface 1 00000038-0000-0000-c000-000000000046
+c16: interface 2 fb393ef3-bbac-5bd5-9144-84f23576f415
+c16: trust 00000000 0, type 00000000 10, number 00000000 0
+c16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+boolean_: is 00000000 "Windows.Foundation.IReference`1<Boolean>"
+boolean_: 00000000 interfaces 3
+boolean_: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+boolean_: interface 1 00000038-0000-0000-c000-000000000046
+boolean_: interface 2 3c00fd60-2950-5939-a21a-2d12c5a01b8a
+boolean_: trust 00000000 0, type 00000000 11, number 00000000 0
+boolean_: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+string: is 00000000 "Windows.Foundation.IReference`1<String>"
+string: 00000000 interfaces 3
+string: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+string: interface 1 00000038-0000-0000-c000-000000000046
+string: interface 2 fd416dfb-2a07-52eb-aae3-dfce14116c05
+string: trust 00000000 0, type 00000000 12, number 00000000 0
+string: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+guid: is 00000000 "Windows.Foundation.IReference`1<Guid>"
+guid: 00000000 interfaces 3
+guid: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+guid: interface 1 00000038-0000-0000-c000-000000000046
+guid: interface 2 7d50f649-632c-51f9-849a-ee49428933ea
+guid: trust 00000000 0, type 00000000 16, number 00000000 0
+guid: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+date: is 00000000 "Windows.Foundation.IReference`1<Windows.Foundation.DateTime>"
+date: 00000000 interfaces 3
+date: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+date: interface 1 00000038-0000-0000-c000-000000000046
+date: interface 2 5541d8a7-497c-5aa4-86fc-7713adbf2a2c
+date: trust 00000000 0, type 00000000 14, number 00000000 0
+date: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+span: is 00000000 "Windows.Foundation.IReference`1<Windows.Foundation.TimeSpan>"
+span: 00000000 interfaces 3
+span: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+span: interface 1 00000038-0000-0000-c000-000000000046
+span: interface 2 604d0c4c-91de-5c2a-935f-362f13eaf800
+span: trust 00000000 0, type 00000000 15, number 00000000 0
+span: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+point: is 00000000 "Windows.Foundation.IReference`1<Windows.Foundation.Point>"
+point: 00000000 interfaces 3
+point: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+point: interface 1 00000038-0000-0000-c000-000000000046
+point: interface 2 84f14c22-a00a-5272-8d3d-82112e66df00
+point: trust 00000000 0, type 00000000 17, number 00000000 0
+point: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+size: is 00000000 "Windows.Foundation.IReference`1<Windows.Foundation.Size>"
+size: 00000000 interfaces 3
+size: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+size: interface 1 00000038-0000-0000-c000-000000000046
+size: interface 2 61723086-8e53-5276-9f36-2a4bb93e2b75
+size: trust 00000000 0, type 00000000 18, number 00000000 0
+size: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+rect: is 00000000 "Windows.Foundation.IReference`1<Windows.Foundation.Rect>"
+rect: 00000000 interfaces 3
+rect: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+rect: interface 1 00000038-0000-0000-c000-000000000046
+rect: interface 2 80423f11-054f-5eac-afd3-63b6ce15e77b
+rect: trust 00000000 0, type 00000000 19, number 00000000 0
+rect: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many u8: is 00000000 "Windows.Foundation.IReferenceArray`1<UInt8>"
+many u8: 00000000 interfaces 3
+many u8: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many u8: interface 1 00000038-0000-0000-c000-000000000046
+many u8: interface 2 2af22683-3734-56d0-a60e-688cc85d1619
+many u8: trust 00000000 0, type 00000000 1025, number 00000000 0
+many u8: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many i16: is 00000000 "Windows.Foundation.IReferenceArray`1<Int16>"
+many i16: 00000000 interfaces 3
+many i16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many i16: interface 1 00000038-0000-0000-c000-000000000046
+many i16: interface 2 912f8fd7-adc0-5d60-a896-7ed76089cc5b
+many i16: trust 00000000 0, type 00000000 1026, number 00000000 0
+many i16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many u16: is 00000000 "Windows.Foundation.IReferenceArray`1<UInt16>"
+many u16: 00000000 interfaces 3
+many u16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many u16: interface 1 00000038-0000-0000-c000-000000000046
+many u16: interface 2 6624a2dd-83f7-519c-9d55-bb1f6560456b
+many u16: trust 00000000 0, type 00000000 1027, number 00000000 0
+many u16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many i32: is 00000000 "Windows.Foundation.IReferenceArray`1<Int32>"
+many i32: 00000000 interfaces 3
+many i32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many i32: interface 1 00000038-0000-0000-c000-000000000046
+many i32: interface 2 a6d080a5-b087-5bc2-9a9f-5cd687b4d1f7
+many i32: trust 00000000 0, type 00000000 1028, number 00000000 0
+many i32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many u32: is 00000000 "Windows.Foundation.IReferenceArray`1<UInt32>"
+many u32: 00000000 interfaces 3
+many u32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many u32: interface 1 00000038-0000-0000-c000-000000000046
+many u32: interface 2 97374b68-eb87-56cc-b18e-27ef0f9cfc0c
+many u32: trust 00000000 0, type 00000000 1029, number 00000000 0
+many u32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many i64: is 00000000 "Windows.Foundation.IReferenceArray`1<Int64>"
+many i64: 00000000 interfaces 3
+many i64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many i64: interface 1 00000038-0000-0000-c000-000000000046
+many i64: interface 2 6e333271-2e2a-5955-8790-836c76ee53b6
+many i64: trust 00000000 0, type 00000000 1030, number 00000000 0
+many i64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many u64: is 00000000 "Windows.Foundation.IReferenceArray`1<UInt64>"
+many u64: 00000000 interfaces 3
+many u64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many u64: interface 1 00000038-0000-0000-c000-000000000046
+many u64: interface 2 38b60434-d67c-523e-9d0e-24d643411073
+many u64: trust 00000000 0, type 00000000 1031, number 00000000 0
+many u64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many f32: is 00000000 "Windows.Foundation.IReferenceArray`1<Single>"
+many f32: 00000000 interfaces 3
+many f32: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many f32: interface 1 00000038-0000-0000-c000-000000000046
+many f32: interface 2 6ab1ea83-cb41-5f99-92cc-23bd4336a1fb
+many f32: trust 00000000 0, type 00000000 1032, number 00000000 0
+many f32: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many f64: is 00000000 "Windows.Foundation.IReferenceArray`1<Double>"
+many f64: 00000000 interfaces 3
+many f64: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many f64: interface 1 00000038-0000-0000-c000-000000000046
+many f64: interface 2 d301f253-e0a3-5d2b-9a41-a4d62bec4623
+many f64: trust 00000000 0, type 00000000 1033, number 00000000 0
+many f64: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many c16: is 00000000 "Windows.Foundation.IReferenceArray`1<Char16>"
+many c16: 00000000 interfaces 3
+many c16: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many c16: interface 1 00000038-0000-0000-c000-000000000046
+many c16: interface 2 a4095aab-eb7d-5782-8fad-1609dea249ad
+many c16: trust 00000000 0, type 00000000 1034, number 00000000 0
+many c16: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many boolean_: is 00000000 "Windows.Foundation.IReferenceArray`1<Boolean>"
+many boolean_: 00000000 interfaces 3
+many boolean_: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many boolean_: interface 1 00000038-0000-0000-c000-000000000046
+many boolean_: interface 2 e8e72666-48cc-593f-ba85-2663496956e3
+many boolean_: trust 00000000 0, type 00000000 1035, number 00000000 0
+many boolean_: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many string: is 00000000 "Windows.Foundation.IReferenceArray`1<String>"
+many string: 00000000 interfaces 3
+many string: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many string: interface 1 00000038-0000-0000-c000-000000000046
+many string: interface 2 0385688e-e3c7-5c5e-a389-5524ede349f1
+many string: trust 00000000 0, type 00000000 1036, number 00000000 0
+many string: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many guid: is 00000000 "Windows.Foundation.IReferenceArray`1<Guid>"
+many guid: 00000000 interfaces 3
+many guid: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many guid: interface 1 00000038-0000-0000-c000-000000000046
+many guid: interface 2 eecf9838-c1c2-5b4a-976f-cec261ae1d55
+many guid: trust 00000000 0, type 00000000 1040, number 00000000 0
+many guid: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many date: is 00000000 "Windows.Foundation.IReferenceArray`1<Windows.Foundation.DateTime>"
+many date: 00000000 interfaces 3
+many date: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many date: interface 1 00000038-0000-0000-c000-000000000046
+many date: interface 2 1b8e9594-588e-5a07-9e65-0731a4c9a2db
+many date: trust 00000000 0, type 00000000 1038, number 00000000 0
+many date: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many span: is 00000000 "Windows.Foundation.IReferenceArray`1<Windows.Foundation.TimeSpan>"
+many span: 00000000 interfaces 3
+many span: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many span: interface 1 00000038-0000-0000-c000-000000000046
+many span: interface 2 ad73197d-2cfa-57a6-8993-9fac40feb791
+many span: trust 00000000 0, type 00000000 1039, number 00000000 0
+many span: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many point: is 00000000 "Windows.Foundation.IReferenceArray`1<Windows.Foundation.Point>"
+many point: 00000000 interfaces 3
+many point: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many point: interface 1 00000038-0000-0000-c000-000000000046
+many point: interface 2 39313214-5c7d-599d-ae5a-17d9d6492258
+many point: trust 00000000 0, type 00000000 1041, number 00000000 0
+many point: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many size: is 00000000 "Windows.Foundation.IReferenceArray`1<Windows.Foundation.Size>"
+many size: 00000000 interfaces 3
+many size: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many size: interface 1 00000038-0000-0000-c000-000000000046
+many size: interface 2 3b40e9d4-e0c3-56f6-b88b-e505eb73757b
+many size: trust 00000000 0, type 00000000 1042, number 00000000 0
+many size: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many rect: is 00000000 "Windows.Foundation.IReferenceArray`1<Windows.Foundation.Rect>"
+many rect: 00000000 interfaces 3
+many rect: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many rect: interface 1 00000038-0000-0000-c000-000000000046
+many rect: interface 2 8a444256-d661-5e9a-a72b-d8f1d7962d0c
+many rect: trust 00000000 0, type 00000000 1043, number 00000000 0
+many rect: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+empty 00000000 0
+object 00000000, the same one 1
+no object 80070057 4
+many object 00000000 1
+many object: is 00000000 "Windows.Foundation.IReferenceArray`1<Object>"
+many object: 00000000 interfaces 3
+many object: interface 0 4bd682dd-7554-40e9-9a9b-82654ede7e62
+many object: interface 1 00000038-0000-0000-c000-000000000046
+many object: interface 2 9cd7a84f-0c80-59c5-b44e-977841bb43d9
+many object: trust 00000000 0, type 00000000 1037, number 00000000 0
+many object: agile 1 marshal 1 not marshal 0 stringable 0 weak 1 value 1 inspectable 1
+many object back 00000000 1, the same one 1

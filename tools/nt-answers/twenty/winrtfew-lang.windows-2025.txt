@@ -1,0 +1,41 @@
+  override 80073d54 null
+  languages 00000000 1
+  size 1
+  one 00000000 "en-US"
+  past 8000000b null
+  index of the first 00000000 0 1
+  index of none 00000000 0 0
+  many 00000000 1
+  many past 8000000b 0
+  ids 00000000 3
+    {2F13C006-A03A-5F69-B090-75A43E33423E}
+    {00000038-0000-0000-C000-000000000046}
+    {E2FCC7C1-3BFC-5A0B-B2B0-72E769D1CB7E}
+  name 00000000 "Windows.Foundation.Collections.IVectorView`1<String>"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+  manifest 80073d54 0
+  put fr-FR 80073d54
+  override 80073d54 null
+  languages 00000000 1
+  size 1
+  one 00000000 "en-US"
+  past 8000000b null
+  index of the first 00000000 0 1
+  index of none 00000000 0 0
+  many 00000000 1
+  many past 8000000b 0
+  ids 00000000 3
+    {2F13C006-A03A-5F69-B090-75A43E33423E}
+    {00000038-0000-0000-C000-000000000046}
+    {E2FCC7C1-3BFC-5A0B-B2B0-72E769D1CB7E}
+  name 00000000 "Windows.Foundation.Collections.IVectorView`1<String>"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+  put rubbish 80073d54
+  override 80073d54 null
+  put nothing 80073d54
+  override 80073d54 null
+done

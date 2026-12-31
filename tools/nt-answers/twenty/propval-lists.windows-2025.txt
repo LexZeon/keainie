@@ -1,0 +1,285 @@
+factory 00000000
+make many u8 1 2 00000000 1
+many u8 1 2 as many u8 00000000 count 2 1 2
+many u8 1 2 as many i16 00000000 count 2 1 2
+many u8 1 2 as many u16 00000000 count 2 1 2
+many u8 1 2 as many i32 00000000 count 2 1 2
+many u8 1 2 as many u32 00000000 count 2 1 2
+many u8 1 2 as many i64 00000000 count 2 1 2
+many u8 1 2 as many u64 00000000 count 2 1 2
+many u8 1 2 as many f32 00000000 count 2 1 2
+many u8 1 2 as many f64 00000000 count 2 1 2
+many u8 1 2 as many c16 80028ca0 count 0 nowhere
+many u8 1 2 as many boolean_ 80028ca0 count 0 nowhere
+many u8 1 2 as many string 80028ca0 count 0 nowhere
+many u8 1 2 as many guid 80028ca0 count 0 nowhere
+many u8 1 2 as many date 80028ca0 count 0 nowhere
+many u8 1 2 as many span 80028ca0 count 0 nowhere
+many u8 1 2 as many point 80028ca0 count 0 nowhere
+many u8 1 2 as many size 80028ca0 count 0 nowhere
+many u8 1 2 as many rect 80028ca0 count 0 nowhere
+make many i32 1 2 00000000 1
+many i32 1 2 as many u8 00000000 count 2 1 2
+many i32 1 2 as many i16 00000000 count 2 1 2
+many i32 1 2 as many u16 00000000 count 2 1 2
+many i32 1 2 as many i32 00000000 count 2 1 2
+many i32 1 2 as many u32 00000000 count 2 1 2
+many i32 1 2 as many i64 00000000 count 2 1 2
+many i32 1 2 as many u64 00000000 count 2 1 2
+many i32 1 2 as many f32 00000000 count 2 1 2
+many i32 1 2 as many f64 00000000 count 2 1 2
+many i32 1 2 as many c16 80028ca0 count 0 nowhere
+many i32 1 2 as many boolean_ 80028ca0 count 0 nowhere
+many i32 1 2 as many string 80028ca0 count 0 nowhere
+many i32 1 2 as many guid 80028ca0 count 0 nowhere
+many i32 1 2 as many date 80028ca0 count 0 nowhere
+many i32 1 2 as many span 80028ca0 count 0 nowhere
+many i32 1 2 as many point 80028ca0 count 0 nowhere
+many i32 1 2 as many size 80028ca0 count 0 nowhere
+many i32 1 2 as many rect 80028ca0 count 0 nowhere
+make many i32 1 300 -1 00000000 1
+many i32 1 300 -1 as many u8 8002000a count 0 nowhere
+many i32 1 300 -1 as many i16 00000000 count 3 1 300 -1
+many i32 1 300 -1 as many u16 8002000a count 0 nowhere
+many i32 1 300 -1 as many i32 00000000 count 3 1 300 -1
+many i32 1 300 -1 as many u32 8002000a count 0 nowhere
+many i32 1 300 -1 as many i64 00000000 count 3 1 300 -1
+many i32 1 300 -1 as many u64 8002000a count 0 nowhere
+many i32 1 300 -1 as many f32 00000000 count 3 1 300 -1
+many i32 1 300 -1 as many f64 00000000 count 3 1 300 -1
+many i32 1 300 -1 as many c16 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many boolean_ 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many string 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many guid 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many date 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many span 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many point 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many size 80028ca0 count 0 nowhere
+many i32 1 300 -1 as many rect 80028ca0 count 0 nowhere
+make many f64 0.5 1e300 00000000 1
+many f64 0.5 1e300 as many u8 8002000a count 0 nowhere
+many f64 0.5 1e300 as many i16 8002000a count 0 nowhere
+many f64 0.5 1e300 as many u16 8002000a count 0 nowhere
+many f64 0.5 1e300 as many i32 8002000a count 0 nowhere
+many f64 0.5 1e300 as many u32 8002000a count 0 nowhere
+many f64 0.5 1e300 as many i64 8002000a count 0 nowhere
+many f64 0.5 1e300 as many u64 8002000a count 0 nowhere
+many f64 0.5 1e300 as many f32 8002000a count 0 nowhere
+many f64 0.5 1e300 as many f64 00000000 count 2 0.5 1.0000000000000001e+300
+many f64 0.5 1e300 as many c16 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many boolean_ 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many string 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many guid 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many date 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many span 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many point 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many size 80028ca0 count 0 nowhere
+many f64 0.5 1e300 as many rect 80028ca0 count 0 nowhere
+make many c16 A 00000000 1
+many c16 A as many u8 80028ca0 count 0 nowhere
+many c16 A as many i16 80028ca0 count 0 nowhere
+many c16 A as many u16 80028ca0 count 0 nowhere
+many c16 A as many i32 80028ca0 count 0 nowhere
+many c16 A as many u32 80028ca0 count 0 nowhere
+many c16 A as many i64 80028ca0 count 0 nowhere
+many c16 A as many u64 80028ca0 count 0 nowhere
+many c16 A as many f32 80028ca0 count 0 nowhere
+many c16 A as many f64 80028ca0 count 0 nowhere
+many c16 A as many c16 00000000 count 1 U+0041
+many c16 A as many boolean_ 80028ca0 count 0 nowhere
+many c16 A as many string 80028ca0 count 0 nowhere
+many c16 A as many guid 80028ca0 count 0 nowhere
+many c16 A as many date 80028ca0 count 0 nowhere
+many c16 A as many span 80028ca0 count 0 nowhere
+many c16 A as many point 80028ca0 count 0 nowhere
+many c16 A as many size 80028ca0 count 0 nowhere
+many c16 A as many rect 80028ca0 count 0 nowhere
+make many boolean_ 1 0 00000000 1
+many boolean_ 1 0 as many u8 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many i16 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many u16 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many i32 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many u32 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many i64 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many u64 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many f32 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many f64 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many c16 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many boolean_ 00000000 count 2 1 0
+many boolean_ 1 0 as many string 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many guid 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many date 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many span 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many point 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many size 80028ca0 count 0 nowhere
+many boolean_ 1 0 as many rect 80028ca0 count 0 nowhere
+make many string 1 (none) x 00000000 1
+many string 1 (none) x as many u8 80028ca0 count 0 nowhere
+many string 1 (none) x as many i16 80028ca0 count 0 nowhere
+many string 1 (none) x as many u16 80028ca0 count 0 nowhere
+many string 1 (none) x as many i32 80028ca0 count 0 nowhere
+many string 1 (none) x as many u32 80028ca0 count 0 nowhere
+many string 1 (none) x as many i64 80028ca0 count 0 nowhere
+many string 1 (none) x as many u64 80028ca0 count 0 nowhere
+many string 1 (none) x as many f32 80028ca0 count 0 nowhere
+many string 1 (none) x as many f64 80028ca0 count 0 nowhere
+many string 1 (none) x as many c16 80028ca0 count 0 nowhere
+many string 1 (none) x as many boolean_ 80028ca0 count 0 nowhere
+many string 1 (none) x as many string 00000000 count 3 "1" "" "x"
+many string 1 (none) x as many guid 80028ca0 count 0 nowhere
+many string 1 (none) x as many date 80028ca0 count 0 nowhere
+many string 1 (none) x as many span 80028ca0 count 0 nowhere
+many string 1 (none) x as many point 80028ca0 count 0 nowhere
+many string 1 (none) x as many size 80028ca0 count 0 nowhere
+many string 1 (none) x as many rect 80028ca0 count 0 nowhere
+make many string 1 00000000 1
+many string 1 as many u8 80028ca0 count 0 nowhere
+many string 1 as many i16 80028ca0 count 0 nowhere
+many string 1 as many u16 80028ca0 count 0 nowhere
+many string 1 as many i32 80028ca0 count 0 nowhere
+many string 1 as many u32 80028ca0 count 0 nowhere
+many string 1 as many i64 80028ca0 count 0 nowhere
+many string 1 as many u64 80028ca0 count 0 nowhere
+many string 1 as many f32 80028ca0 count 0 nowhere
+many string 1 as many f64 80028ca0 count 0 nowhere
+many string 1 as many c16 80028ca0 count 0 nowhere
+many string 1 as many boolean_ 80028ca0 count 0 nowhere
+many string 1 as many string 00000000 count 1 "1"
+many string 1 as many guid 80028ca0 count 0 nowhere
+many string 1 as many date 80028ca0 count 0 nowhere
+many string 1 as many span 80028ca0 count 0 nowhere
+many string 1 as many point 80028ca0 count 0 nowhere
+many string 1 as many size 80028ca0 count 0 nowhere
+many string 1 as many rect 80028ca0 count 0 nowhere
+make many point one 00000000 1
+many point one as many u8 80028ca0 count 0 nowhere
+many point one as many i16 80028ca0 count 0 nowhere
+many point one as many u16 80028ca0 count 0 nowhere
+many point one as many i32 80028ca0 count 0 nowhere
+many point one as many u32 80028ca0 count 0 nowhere
+many point one as many i64 80028ca0 count 0 nowhere
+many point one as many u64 80028ca0 count 0 nowhere
+many point one as many f32 80028ca0 count 0 nowhere
+many point one as many f64 80028ca0 count 0 nowhere
+many point one as many c16 80028ca0 count 0 nowhere
+many point one as many boolean_ 80028ca0 count 0 nowhere
+many point one as many string 80028ca0 count 0 nowhere
+many point one as many guid 80028ca0 count 0 nowhere
+many point one as many date 80028ca0 count 0 nowhere
+many point one as many span 80028ca0 count 0 nowhere
+many point one as many point 00000000 count 1 1.5,2.5
+many point one as many size 80028ca0 count 0 nowhere
+many point one as many rect 80028ca0 count 0 nowhere
+make many u8 none of 00000000 1
+many u8 none of as many u8 00000000 count 0
+many u8 none of as many i16 00000000 count 0
+many u8 none of as many u16 00000000 count 0
+many u8 none of as many i32 00000000 count 0
+many u8 none of as many u32 00000000 count 0
+many u8 none of as many i64 00000000 count 0
+many u8 none of as many u64 00000000 count 0
+many u8 none of as many f32 00000000 count 0
+many u8 none of as many f64 00000000 count 0
+many u8 none of as many c16 80028ca0 count 0 nowhere
+many u8 none of as many boolean_ 80028ca0 count 0 nowhere
+many u8 none of as many string 80028ca0 count 0 nowhere
+many u8 none of as many guid 80028ca0 count 0 nowhere
+many u8 none of as many date 80028ca0 count 0 nowhere
+many u8 none of as many span 80028ca0 count 0 nowhere
+many u8 none of as many point 80028ca0 count 0 nowhere
+many u8 none of as many size 80028ca0 count 0 nowhere
+many u8 none of as many rect 80028ca0 count 0 nowhere
+make many string none of 00000000 1
+many string none of as many u8 80028ca0 count 0 nowhere
+many string none of as many i16 80028ca0 count 0 nowhere
+many string none of as many u16 80028ca0 count 0 nowhere
+many string none of as many i32 80028ca0 count 0 nowhere
+many string none of as many u32 80028ca0 count 0 nowhere
+many string none of as many i64 80028ca0 count 0 nowhere
+many string none of as many u64 80028ca0 count 0 nowhere
+many string none of as many f32 80028ca0 count 0 nowhere
+many string none of as many f64 80028ca0 count 0 nowhere
+many string none of as many c16 80028ca0 count 0 nowhere
+many string none of as many boolean_ 80028ca0 count 0 nowhere
+many string none of as many string 00000000 count 0
+many string none of as many guid 80028ca0 count 0 nowhere
+many string none of as many date 80028ca0 count 0 nowhere
+many string none of as many span 80028ca0 count 0 nowhere
+many string none of as many point 80028ca0 count 0 nowhere
+many string none of as many size 80028ca0 count 0 nowhere
+many string none of as many rect 80028ca0 count 0 nowhere
+none from nowhere 00000000 1
+none from nowhere as many u8 00000000 count 0
+none from nowhere as many i16 00000000 count 0
+none from nowhere as many u16 00000000 count 0
+none from nowhere as many i32 00000000 count 0
+none from nowhere as many u32 00000000 count 0
+none from nowhere as many i64 00000000 count 0
+none from nowhere as many u64 00000000 count 0
+none from nowhere as many f32 00000000 count 0
+none from nowhere as many f64 00000000 count 0
+none from nowhere as many c16 80028ca0 count 0 nowhere
+none from nowhere as many boolean_ 80028ca0 count 0 nowhere
+none from nowhere as many string 80028ca0 count 0 nowhere
+none from nowhere as many guid 80028ca0 count 0 nowhere
+none from nowhere as many date 80028ca0 count 0 nowhere
+none from nowhere as many span 80028ca0 count 0 nowhere
+none from nowhere as many point 80028ca0 count 0 nowhere
+none from nowhere as many size 80028ca0 count 0 nowhere
+none from nowhere as many rect 80028ca0 count 0 nowhere
+a copy 00000000 2 5, again 00000000 6, another place 1
+many i32 5 6 as u8 80028ca0
+many i32 5 6 as i16 80028ca0
+many i32 5 6 as u16 80028ca0
+many i32 5 6 as i32 80028ca0
+many i32 5 6 as u32 80028ca0
+many i32 5 6 as i64 80028ca0
+many i32 5 6 as u64 80028ca0
+many i32 5 6 as f32 80028ca0
+many i32 5 6 as f64 80028ca0
+many i32 5 6 as c16 80028ca0
+many i32 5 6 as boolean_ 80028ca0
+many i32 5 6 as string 80028ca0
+many i32 5 6 as guid 80028ca0
+many i32 5 6 as date 80028ca0
+many i32 5 6 as span 80028ca0
+many i32 5 6 as point 80028ca0
+many i32 5 6 as size 80028ca0
+many i32 5 6 as rect 80028ca0
+make u8 0 00000000 1
+u8 0 as u8 00000000 0
+u8 0 as i16 00000000 0
+u8 0 as u16 00000000 0
+u8 0 as i32 00000000 0
+u8 0 as u32 00000000 0
+u8 0 as i64 00000000 0
+u8 0 as u64 00000000 0
+u8 0 as f32 00000000 0
+u8 0 as f64 00000000 0
+u8 0 as c16 80028ca0
+u8 0 as boolean_ 80028ca0
+u8 0 as string 80028ca0
+u8 0 as guid 80028ca0
+u8 0 as date 80028ca0
+u8 0 as span 80028ca0
+u8 0 as point 80028ca0
+u8 0 as size 80028ca0
+u8 0 as rect 80028ca0
+i32 7 as many u8 80028ca0 count 0 nowhere
+i32 7 as many i16 80028ca0 count 0 nowhere
+i32 7 as many u16 80028ca0 count 0 nowhere
+i32 7 as many i32 80028ca0 count 0 nowhere
+i32 7 as many u32 80028ca0 count 0 nowhere
+i32 7 as many i64 80028ca0 count 0 nowhere
+i32 7 as many u64 80028ca0 count 0 nowhere
+i32 7 as many f32 80028ca0 count 0 nowhere
+i32 7 as many f64 80028ca0 count 0 nowhere
+i32 7 as many c16 80028ca0 count 0 nowhere
+i32 7 as many boolean_ 80028ca0 count 0 nowhere
+i32 7 as many string 80028ca0 count 0 nowhere
+i32 7 as many guid 80028ca0 count 0 nowhere
+i32 7 as many date 80028ca0 count 0 nowhere
+i32 7 as many span 80028ca0 count 0 nowhere
+i32 7 as many point 80028ca0 count 0 nowhere
+i32 7 as many size 80028ca0 count 0 nowhere
+i32 7 as many rect 80028ca0 count 0 nowhere

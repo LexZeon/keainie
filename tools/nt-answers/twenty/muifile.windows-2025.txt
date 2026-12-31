@@ -1,0 +1,94 @@
+both languages: loaded
+  listed type 100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  listed type 100/2 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  listed type 100/3 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  listed type 100/4 lang 0: none, 1814
+  neutral type 101/1 lang 0: main, 4 bytes, in itself, image, found leaves dead
+  neutral type 101/2 lang 0: none, 1814
+  type in no list 102/1 lang 0: none, 1813
+  listed type 103/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  listed type 103/2 lang 0: none, 1814
+  no such type 104/1 lang 0: none, 1813
+  own type in no list 105/1 lang 0: none, 1813
+  its own config 1
+  asked for 100/1 lang 409: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/2 lang 409: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/1 lang 809: none, 15100
+  asked for 100/2 lang 809: none, 15105
+  asked for 100/1 lang 9: none, 15105
+  asked for 100/2 lang 9: none, 15105
+  asked for 100/1 lang 40c: fr, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/2 lang 40c: fr, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/1 lang c: none, 15100
+  asked for 100/2 lang c: none, 15105
+  asked for 100/1 lang 407: none, 15100
+  asked for 100/2 lang 407: none, 15105
+  asked for 100/1 lang 400: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/2 lang 400: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/1 lang 800: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/2 lang 800: en, 2 bytes, in another file, mapped, found leaves dead
+  asked for 100/1 lang 7f: none, 15100
+  asked for 100/2 lang 7f: none, 15105
+  asked for 100/4 lang 40c: fr, 2 bytes, in another file, mapped, found leaves dead
+  plain: types 100 101 103 (1 0), names of 100 1 2 3 (1 0), languages of 100/1 409 40c (1 0)
+  itself: types 101 (1 0), names of 100 (0 1813), languages of 100/1 (0 1813)
+  files: types 100 103 (1 0), names of 100 1 2 3 (1 0), languages of 100/1 409 40c (1 0)
+  both: types 100 101 103 (1 0), names of 100 1 2 3 (1 0), languages of 100/1 409 40c (1 0)
+  the language file by name 0
+  deleting it while in use 1 183
+  after letting go 0 2
+no config in itself: loaded
+   100/1 lang 0: none, 1814
+   100/2 lang 0: main, 4 bytes, in itself, image, found leaves dead
+another sum: loaded
+   100/1 lang 0: none, 15100
+only the parent language: loaded
+   100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+only its own fallback: loaded
+   100/1 lang 0: fr, 2 bytes, in another file, mapped, found leaves dead
+   100/1 lang 409: none, 15105
+   100/1 lang 40c: fr, 2 bytes, in another file, mapped, found leaves dead
+only a stranger: loaded
+   100/1 lang 0: none, 15100
+   100/1 lang 40c: fr, 2 bytes, in another file, mapped, found leaves dead
+beside itself: loaded
+   100/1 lang 0: none, 15100
+no config in the file: loaded
+   100/1 lang 0: none, 15100
+german wanted by the thread: loaded
+  before 100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  german 100/1 lang 0: de, 2 bytes, in another file, mapped, found leaves dead
+  german 100/3 lang 0: none, 1814
+  after 100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+  the old way 100/1 lang 0: de, 2 bytes, in another file, mapped, found leaves dead
+as data: loaded
+   100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+   100/2 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+as an image resource: loaded
+   100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+came later: loaded
+  before 100/1 lang 0: none, 15100
+  after 100/1 lang 0: none, 15105
+a string: loaded
+  LoadString 3 yes
+  FormatMessage 0 1813
+first sum differs: loaded
+   100/1 lang 0: en, 2 bytes, in another file, mapped, found leaves dead
+second sum differs: loaded
+   100/1 lang 0: none, 15100
+fallback inside: loaded
+   100/1 lang 0: none, 15100
+   100/2 lang 0: none, 15105
+   100/2 lang 409: none, 15105
+   100/2 lang 40c: none, 15100
+   100/2 lang 0: none, 15105
+   100/4 lang 40c: none, 15105
+  both: types 100 101 (1 0), names of 100 (0 1813), languages of 100/1 (0 1813)
+another language inside the file: loaded
+   100/1 lang 0: none, 15100
+   100/1 lang 409: none, 15105
+parent for a child: loaded
+   100/1 lang 809: en, 2 bytes, in another file, mapped, found leaves dead
+   100/1 lang 409: en, 2 bytes, in another file, mapped, found leaves dead
+   100/1 lang 9: en, 2 bytes, in another file, mapped, found leaves dead
+done

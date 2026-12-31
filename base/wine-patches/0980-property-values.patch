@@ -1,0 +1,2523 @@
+From: Keainie contributors
+Subject: [PATCH] wintypes：系统的“盒子”（PropertyValue）整份重写
+
+WinRT 把数、字、数组、对象装进一个盒子里传。以前数组取出来给的是盒子里头那块内存，程序照规矩释放就是重复释放；
+换类型的规矩也只做了少数几种。照真答案重写：twenty/propval.c 的五份。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -8,5 +8,5 @@
+ 	main.c \
+ 	map.c \
+ 	propertyset.c \
+-	storage.c \
+-	wintypes_private.idl
++	propertyvalue.c \
++	storage.c
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -292,1486 +292,6 @@
+ {
+     {&api_information_statics_factory_vtbl},
+     {&api_information_statics_vtbl},
+-    1
+-};
+-
+-struct property_value_statics
+-{
+-    IActivationFactory IActivationFactory_iface;
+-    IPropertyValueStatics IPropertyValueStatics_iface;
+-    LONG ref;
+-};
+-
+-static inline struct property_value_statics *impl_pvs_from_IActivationFactory(IActivationFactory *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct property_value_statics, IActivationFactory_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_factory_QueryInterface(IActivationFactory *iface, REFIID iid,
+-        void **out)
+-{
+-    struct property_value_statics *impl = impl_pvs_from_IActivationFactory(iface);
+-
+-    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+-
+-    if (IsEqualGUID(iid, &IID_IUnknown)
+-            || IsEqualGUID(iid, &IID_IInspectable)
+-            || IsEqualGUID(iid, &IID_IAgileObject)
+-            || IsEqualGUID(iid, &IID_IActivationFactory))
+-    {
+-        IUnknown_AddRef(iface);
+-        *out = iface;
+-        return S_OK;
+-    }
+-
+-    if (IsEqualGUID(iid, &IID_IPropertyValueStatics))
+-    {
+-        IUnknown_AddRef(iface);
+-        *out = &impl->IPropertyValueStatics_iface;
+-        return S_OK;
+-    }
+-
+-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE property_value_statics_factory_AddRef(IActivationFactory *iface)
+-{
+-    struct property_value_statics *impl = impl_pvs_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedIncrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static ULONG STDMETHODCALLTYPE property_value_statics_factory_Release(IActivationFactory *iface)
+-{
+-    struct property_value_statics *impl = impl_pvs_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedDecrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_factory_GetIids(IActivationFactory *iface, ULONG *iid_count,
+-        IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_factory_GetRuntimeClassName(IActivationFactory *iface,
+-        HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_factory_GetTrustLevel(IActivationFactory *iface,
+-        TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_factory_ActivateInstance(IActivationFactory *iface,
+-        IInspectable **instance)
+-{
+-    FIXME("iface %p, instance %p stub!\n", iface, instance);
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IActivationFactoryVtbl property_value_statics_factory_vtbl =
+-{
+-    property_value_statics_factory_QueryInterface,
+-    property_value_statics_factory_AddRef,
+-    property_value_statics_factory_Release,
+-    /* IInspectable methods */
+-    property_value_statics_factory_GetIids,
+-    property_value_statics_factory_GetRuntimeClassName,
+-    property_value_statics_factory_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    property_value_statics_factory_ActivateInstance,
+-};
+-
+-struct property_value
+-{
+-    IPropertyValue IPropertyValue_iface;
+-    union
+-    {
+-        IReference_BYTE byte_iface;
+-        IReference_INT16 int16_iface;
+-        IReference_INT32 int32_iface;
+-        IReference_UINT32 uint32_iface;
+-        IReference_INT64 int64_iface;
+-        IReference_UINT64 uint64_iface;
+-        IReference_boolean boolean_iface;
+-        IReference_FLOAT float_iface;
+-        IReference_DOUBLE double_iface;
+-        IReference_DateTime datetime_iface;
+-        IReference_TimeSpan timespan_iface;
+-        IReference_GUID guid_iface;
+-        IReference_Point point_iface;
+-        IReference_Size size_iface;
+-        IReference_Rect rect_iface;
+-        IReference_HSTRING hstring_iface;
+-    } irefs;
+-    PropertyType type;
+-    unsigned int value_size;
+-    void *value;
+-    LONG ref;
+-};
+-
+-static inline struct property_value *impl_from_IPropertyValue(IPropertyValue *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct property_value, IPropertyValue_iface);
+-}
+-
+-static inline struct property_value *impl_from_IInspectable(IInspectable *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct property_value, IPropertyValue_iface);
+-}
+-
+-#define property_value_get_primitive(type) _property_value_get_primitive(iface, type, value, sizeof(*value))
+-static HRESULT _property_value_get_primitive(IPropertyValue *iface, PropertyType type, void *value, size_t size)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-
+-    if (!value)
+-        return E_POINTER;
+-
+-    if (impl->type != type)
+-        return TYPE_E_TYPEMISMATCH;
+-
+-    memcpy(value, impl->value, size);
+-    return S_OK;
+-}
+-
+-#define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value)
+-static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size, void **value)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-
+-    if (!value_size || !value)
+-        return E_POINTER;
+-
+-    if (impl->type != type)
+-        return TYPE_E_TYPEMISMATCH;
+-
+-    *value_size = impl->value_size;
+-    *value = impl->value;
+-    return S_OK;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *iface, REFIID riid, void **out)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-
+-    TRACE("%p, %s, %p\n", impl, debugstr_guid(riid), out);
+-
+-    if (IsEqualIID(riid, &IID_IUnknown)
+-        || IsEqualIID(riid, &IID_IInspectable)
+-        || IsEqualIID(riid, &IID_IPropertyValue))
+-    {
+-        IPropertyValue_AddRef(iface);
+-        *out = &impl->IPropertyValue_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_BYTE) && impl->type == PropertyType_UInt8)
+-    {
+-        IReference_BYTE_AddRef(&impl->irefs.byte_iface);
+-        *out = &impl->irefs.byte_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_INT16) && impl->type == PropertyType_Int16)
+-    {
+-        IReference_INT16_AddRef(&impl->irefs.int16_iface);
+-        *out = &impl->irefs.int16_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_INT32) && impl->type == PropertyType_Int32)
+-    {
+-        IReference_INT32_AddRef(&impl->irefs.int32_iface);
+-        *out = &impl->irefs.int32_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_UINT32) && impl->type == PropertyType_UInt32)
+-    {
+-        IReference_UINT32_AddRef(&impl->irefs.uint32_iface);
+-        *out = &impl->irefs.uint32_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_INT64) && impl->type == PropertyType_Int64)
+-    {
+-        IReference_INT64_AddRef(&impl->irefs.int64_iface);
+-        *out = &impl->irefs.int64_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_UINT64) && impl->type == PropertyType_UInt64)
+-    {
+-        IReference_UINT64_AddRef(&impl->irefs.uint64_iface);
+-        *out = &impl->irefs.uint64_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_boolean) && impl->type == PropertyType_Boolean)
+-    {
+-        IReference_boolean_AddRef(&impl->irefs.boolean_iface);
+-        *out = &impl->irefs.boolean_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_FLOAT) && impl->type == PropertyType_Single)
+-    {
+-        IReference_FLOAT_AddRef(&impl->irefs.float_iface);
+-        *out = &impl->irefs.float_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_DOUBLE) && impl->type == PropertyType_Double)
+-    {
+-        IReference_DOUBLE_AddRef(&impl->irefs.double_iface);
+-        *out = &impl->irefs.double_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_DateTime) && impl->type == PropertyType_DateTime)
+-    {
+-        IReference_DateTime_AddRef(&impl->irefs.datetime_iface);
+-        *out = &impl->irefs.datetime_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_TimeSpan) && impl->type == PropertyType_TimeSpan)
+-    {
+-        IReference_TimeSpan_AddRef(&impl->irefs.timespan_iface);
+-        *out = &impl->irefs.timespan_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_GUID) && impl->type == PropertyType_Guid)
+-    {
+-        IReference_GUID_AddRef(&impl->irefs.guid_iface);
+-        *out = &impl->irefs.guid_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_Point) && impl->type == PropertyType_Point)
+-    {
+-        IReference_Point_AddRef(&impl->irefs.point_iface);
+-        *out = &impl->irefs.point_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_Size) && impl->type == PropertyType_Size)
+-    {
+-        IReference_Size_AddRef(&impl->irefs.size_iface);
+-        *out = &impl->irefs.size_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_Rect) && impl->type == PropertyType_Rect)
+-    {
+-        IReference_Rect_AddRef(&impl->irefs.rect_iface);
+-        *out = &impl->irefs.rect_iface;
+-        return S_OK;
+-    }
+-    else if (IsEqualIID(riid, &IID_IReference_HSTRING) && impl->type == PropertyType_String)
+-    {
+-        IReference_HSTRING_AddRef(&impl->irefs.hstring_iface);
+-        *out = &impl->irefs.hstring_iface;
+-        return S_OK;
+-    }
+-
+-    FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE property_value_AddRef(IPropertyValue *iface)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-    ULONG refcount = InterlockedIncrement(&impl->ref);
+-
+-    TRACE("%p, refcount %lu.\n", iface, refcount);
+-
+-    return refcount;
+-}
+-
+-static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-    ULONG refcount = InterlockedDecrement(&impl->ref);
+-
+-    TRACE("%p, refcount %lu.\n", iface, refcount);
+-
+-    if (!refcount)
+-    {
+-        if (impl->value)
+-        {
+-            if (impl->type == PropertyType_String)
+-            {
+-                WindowsDeleteString(*(HSTRING *)impl->value);
+-            }
+-            else if (impl->type == PropertyType_StringArray)
+-            {
+-                HSTRING *string_array = impl->value;
+-                unsigned int i;
+-
+-                for (i = 0; i < impl->value_size; i++)
+-                    WindowsDeleteString(string_array[i]);
+-            }
+-            free(impl->value);
+-        }
+-        free(impl);
+-    }
+-
+-    return refcount;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, ULONG *iid_count, IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_get_Type(IPropertyValue *iface, enum PropertyType *type)
+-{
+-    struct property_value *impl = impl_from_IPropertyValue(iface);
+-
+-    TRACE("iface %p, type %p.\n", iface, type);
+-
+-    if (!type)
+-        return E_POINTER;
+-
+-    *type = impl->type;
+-    return S_OK;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_get_IsNumericScalar(IPropertyValue *iface, boolean *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    *value = FALSE;
+-    return S_OK;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt8(IPropertyValue *iface, BYTE *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_UInt8);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt16(IPropertyValue *iface, INT16 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Int16);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt16(IPropertyValue *iface, UINT16 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_UInt16);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt32(IPropertyValue *iface, INT32 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Int32);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt32(IPropertyValue *iface, UINT32 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_UInt32);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt64(IPropertyValue *iface, INT64 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Int64);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt64(IPropertyValue *iface, UINT64 *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_UInt64);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetSingle(IPropertyValue *iface, FLOAT *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Single);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Double);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetChar16(IPropertyValue *iface, WCHAR *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Char16);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetBoolean(IPropertyValue *iface, boolean *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Boolean);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetString(IPropertyValue *iface, HSTRING *value)
+-{
+-    HRESULT hr;
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    hr = property_value_get_primitive(PropertyType_String);
+-    if (SUCCEEDED(hr))
+-        WindowsDuplicateString(*value, value);
+-    return hr;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetGuid(IPropertyValue *iface, GUID *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Guid);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetDateTime(IPropertyValue *iface,
+-                                                            struct DateTime *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_DateTime);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetTimeSpan(IPropertyValue *iface, struct TimeSpan *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_TimeSpan);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetPoint(IPropertyValue *iface, struct Point *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Point);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetSize(IPropertyValue *iface, struct Size *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Size);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetRect(IPropertyValue *iface, struct Rect *value)
+-{
+-    TRACE("iface %p, value %p.\n", iface, value);
+-    return property_value_get_primitive(PropertyType_Rect);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt8Array(IPropertyValue *iface, UINT32 *value_size, BYTE **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_UInt8Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt16Array(IPropertyValue *iface, UINT32 *value_size, INT16 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_Int16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt16Array(IPropertyValue *iface, UINT32 *value_size, UINT16 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_UInt16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt32Array(IPropertyValue *iface, UINT32 *value_size, INT32 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_Int32Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt32Array(IPropertyValue *iface, UINT32 *value_size, UINT32 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_UInt32Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInt64Array(IPropertyValue *iface, UINT32 *value_size, INT64 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_Int64Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetUInt64Array(IPropertyValue *iface, UINT32 *value_size, UINT64 **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_UInt64Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetSingleArray(IPropertyValue *iface, UINT32 *value_size, FLOAT **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_SingleArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetDoubleArray(IPropertyValue *iface, UINT32 *value_size, DOUBLE **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_DoubleArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetChar16Array(IPropertyValue *iface, UINT32 *value_size, WCHAR **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_Char16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetBooleanArray(IPropertyValue *iface, UINT32 *value_size, boolean **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_BooleanArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetStringArray(IPropertyValue *iface, UINT32 *value_size, HSTRING **value)
+-{
+-    unsigned int i;
+-    HRESULT hr;
+-
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-
+-    hr = property_value_get_primitive_array(PropertyType_StringArray);
+-    if (SUCCEEDED(hr))
+-    {
+-        for (i = 0; i < *value_size; i++)
+-            WindowsDuplicateString((*value)[i], &(*value)[i]);
+-    }
+-    return hr;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetInspectableArray(IPropertyValue *iface, UINT32 *value_size, IInspectable ***value)
+-{
+-    FIXME("iface %p, value_size %p, value %p stub!\n", iface, value_size, value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetGuidArray(IPropertyValue *iface, UINT32 *value_size, GUID **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_GuidArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetDateTimeArray(IPropertyValue *iface, UINT32 *value_size, struct DateTime **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_DateTimeArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetTimeSpanArray(IPropertyValue *iface, UINT32 *value_size, struct TimeSpan **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_TimeSpanArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetPointArray(IPropertyValue *iface, UINT32 *value_size, struct Point **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_PointArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetSizeArray(IPropertyValue *iface, UINT32 *value_size, struct Size **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_SizeArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_GetRectArray(IPropertyValue *iface, UINT32 *value_size, struct Rect **value)
+-{
+-    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+-    return property_value_get_primitive_array(PropertyType_RectArray);
+-}
+-
+-static const struct IPropertyValueVtbl property_value_vtbl =
+-{
+-    property_value_QueryInterface,
+-    property_value_AddRef,
+-    property_value_Release,
+-    /* IInspectable methods */
+-    property_value_GetIids,
+-    property_value_GetRuntimeClassName,
+-    property_value_GetTrustLevel,
+-    /* IPropertyValue methods */
+-    property_value_get_Type,
+-    property_value_get_IsNumericScalar,
+-    property_value_GetUInt8,
+-    property_value_GetInt16,
+-    property_value_GetUInt16,
+-    property_value_GetInt32,
+-    property_value_GetUInt32,
+-    property_value_GetInt64,
+-    property_value_GetUInt64,
+-    property_value_GetSingle,
+-    property_value_GetDouble,
+-    property_value_GetChar16,
+-    property_value_GetBoolean,
+-    property_value_GetString,
+-    property_value_GetGuid,
+-    property_value_GetDateTime,
+-    property_value_GetTimeSpan,
+-    property_value_GetPoint,
+-    property_value_GetSize,
+-    property_value_GetRect,
+-    property_value_GetUInt8Array,
+-    property_value_GetInt16Array,
+-    property_value_GetUInt16Array,
+-    property_value_GetInt32Array,
+-    property_value_GetUInt32Array,
+-    property_value_GetInt64Array,
+-    property_value_GetUInt64Array,
+-    property_value_GetSingleArray,
+-    property_value_GetDoubleArray,
+-    property_value_GetChar16Array,
+-    property_value_GetBooleanArray,
+-    property_value_GetStringArray,
+-    property_value_GetInspectableArray,
+-    property_value_GetGuidArray,
+-    property_value_GetDateTimeArray,
+-    property_value_GetTimeSpanArray,
+-    property_value_GetPointArray,
+-    property_value_GetSizeArray,
+-    property_value_GetRectArray,
+-};
+-
+-#define create_primitive_property_value(type) _create_primitive_property_value(type, &value, 1, sizeof(value), property_value)
+-#define create_primitive_property_value_array(type) _create_primitive_property_value(type, value, value_size, sizeof(*value), property_value)
+-static HRESULT _create_primitive_property_value(PropertyType type, void *value,
+-        unsigned int count, size_t unit_size, IInspectable **property_value)
+-{
+-    struct property_value *impl;
+-
+-    if (!value || !property_value)
+-        return E_POINTER;
+-
+-    impl = calloc(1, sizeof(*impl));
+-    if (!impl)
+-        return E_OUTOFMEMORY;
+-
+-    impl->IPropertyValue_iface.lpVtbl = &property_value_vtbl;
+-    impl->type = type;
+-    impl->ref = 1;
+-    if (type != PropertyType_Empty)
+-    {
+-        impl->value = malloc(unit_size * count);
+-        if (!impl->value)
+-        {
+-            free(impl);
+-            return E_OUTOFMEMORY;
+-        }
+-        memcpy(impl->value, value, unit_size * count);
+-        impl->value_size = count;
+-    }
+-
+-    *property_value = (IInspectable *)&impl->IPropertyValue_iface;
+-    return S_OK;
+-}
+-
+-#define create_primitive_property_value_iref(type, iref_vtbl, vtbl)                      \
+-    do                                                                                   \
+-    {                                                                                    \
+-        HRESULT hr = create_primitive_property_value(type);                              \
+-        if (hr == S_OK)                                                                  \
+-        {                                                                                \
+-            struct property_value *value_impl = impl_from_IInspectable(*property_value); \
+-            value_impl->iref_vtbl = &vtbl;                                               \
+-        }                                                                                \
+-        return hr;                                                                       \
+-    } while (0)
+-
+-DEFINE_IINSPECTABLE_(iref_byte, IReference_BYTE, struct property_value,
+-                     impl_from_IReference_BYTE, irefs.byte_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_byte_get_Value(IReference_BYTE *iface, UINT8 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_BYTE(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetUInt8(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_BYTEVtbl iref_byte_vtbl =
+-{
+-    iref_byte_QueryInterface,
+-    iref_byte_AddRef,
+-    iref_byte_Release,
+-    /* IInspectable methods */
+-    iref_byte_GetIids,
+-    iref_byte_GetRuntimeClassName,
+-    iref_byte_GetTrustLevel,
+-    /* IReference<BYTE> methods */
+-    iref_byte_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_int16, IReference_INT16, struct property_value,
+-                     impl_from_IReference_INT16, irefs.int16_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_int16_get_Value(IReference_INT16 *iface, INT16 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_INT16(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetInt16(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_INT16Vtbl iref_int16_vtbl =
+-{
+-    iref_int16_QueryInterface,
+-    iref_int16_AddRef,
+-    iref_int16_Release,
+-    /* IInspectable methods */
+-    iref_int16_GetIids,
+-    iref_int16_GetRuntimeClassName,
+-    iref_int16_GetTrustLevel,
+-    /* IReference<INT16> methods */
+-    iref_int16_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_int32, IReference_INT32, struct property_value,
+-                     impl_from_IReference_INT32, irefs.int32_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_int32_get_Value(IReference_INT32 *iface, INT32 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_INT32(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetInt32(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_INT32Vtbl iref_int32_vtbl =
+-{
+-    iref_int32_QueryInterface,
+-    iref_int32_AddRef,
+-    iref_int32_Release,
+-    /* IInspectable methods */
+-    iref_int32_GetIids,
+-    iref_int32_GetRuntimeClassName,
+-    iref_int32_GetTrustLevel,
+-    /* IReference<INT32> methods */
+-    iref_int32_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_uint32, IReference_UINT32, struct property_value,
+-                     impl_from_IReference_UINT32, irefs.uint32_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_uint32_get_Value(IReference_UINT32 *iface, UINT32 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_UINT32(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetUInt32(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_UINT32Vtbl iref_uint32_vtbl =
+-{
+-    iref_uint32_QueryInterface,
+-    iref_uint32_AddRef,
+-    iref_uint32_Release,
+-    /* IInspectable methods */
+-    iref_uint32_GetIids,
+-    iref_uint32_GetRuntimeClassName,
+-    iref_uint32_GetTrustLevel,
+-    /* IReference<UINT32> methods */
+-    iref_uint32_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_int64, IReference_INT64, struct property_value,
+-                     impl_from_IReference_INT64, irefs.int64_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_int64_get_Value(IReference_INT64 *iface, INT64 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_INT64(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetInt64(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_INT64Vtbl iref_int64_vtbl =
+-{
+-    iref_int64_QueryInterface,
+-    iref_int64_AddRef,
+-    iref_int64_Release,
+-    /* IInspectable methods */
+-    iref_int64_GetIids,
+-    iref_int64_GetRuntimeClassName,
+-    iref_int64_GetTrustLevel,
+-    /* IReference<INT64> methods */
+-    iref_int64_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_uint64, IReference_UINT64, struct property_value,
+-                     impl_from_IReference_UINT64, irefs.uint64_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_uint64_get_Value(IReference_UINT64 *iface, UINT64 *value)
+-{
+-    struct property_value *impl = impl_from_IReference_UINT64(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetUInt64(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_UINT64Vtbl iref_uint64_vtbl =
+-{
+-    iref_uint64_QueryInterface,
+-    iref_uint64_AddRef,
+-    iref_uint64_Release,
+-    /* IInspectable methods */
+-    iref_uint64_GetIids,
+-    iref_uint64_GetRuntimeClassName,
+-    iref_uint64_GetTrustLevel,
+-    /* IReference<UINT64> methods */
+-    iref_uint64_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_boolean, IReference_boolean, struct property_value,
+-                     impl_from_IReference_boolean, irefs.boolean_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_boolean_get_Value(IReference_boolean *iface, boolean *value)
+-{
+-    struct property_value *impl = impl_from_IReference_boolean(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetBoolean(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_booleanVtbl iref_boolean_vtbl =
+-{
+-    iref_boolean_QueryInterface,
+-    iref_boolean_AddRef,
+-    iref_boolean_Release,
+-    /* IInspectable methods */
+-    iref_boolean_GetIids,
+-    iref_boolean_GetRuntimeClassName,
+-    iref_boolean_GetTrustLevel,
+-    /* IReference<boolean> methods */
+-    iref_boolean_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_hstring, IReference_HSTRING, struct property_value,
+-                     impl_from_IReference_HSTRING, irefs.hstring_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_hstring_get_Value(IReference_HSTRING *iface, HSTRING *value)
+-{
+-    struct property_value *impl = impl_from_IReference_HSTRING(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetString(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_HSTRINGVtbl iref_hstring_vtbl =
+-{
+-    iref_hstring_QueryInterface,
+-    iref_hstring_AddRef,
+-    iref_hstring_Release,
+-    /* IInspectable methods */
+-    iref_hstring_GetIids,
+-    iref_hstring_GetRuntimeClassName,
+-    iref_hstring_GetTrustLevel,
+-    /* IReference<HSTRING> methods */
+-    iref_hstring_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_float, IReference_FLOAT, struct property_value,
+-                     impl_from_IReference_FLOAT, irefs.float_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_float_get_Value(IReference_FLOAT *iface, FLOAT *value)
+-{
+-    struct property_value *impl = impl_from_IReference_FLOAT(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetSingle(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_FLOATVtbl iref_float_vtbl =
+-{
+-    iref_float_QueryInterface,
+-    iref_float_AddRef,
+-    iref_float_Release,
+-    /* IInspectable methods */
+-    iref_float_GetIids,
+-    iref_float_GetRuntimeClassName,
+-    iref_float_GetTrustLevel,
+-    /* IReference<FLOAT> methods */
+-    iref_float_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_double, IReference_DOUBLE, struct property_value,
+-                     impl_from_IReference_DOUBLE, irefs.double_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_double_get_Value(IReference_DOUBLE *iface, DOUBLE *value)
+-{
+-    struct property_value *impl = impl_from_IReference_DOUBLE(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetDouble(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_DOUBLEVtbl iref_double_vtbl =
+-{
+-    iref_double_QueryInterface,
+-    iref_double_AddRef,
+-    iref_double_Release,
+-    /* IInspectable methods */
+-    iref_double_GetIids,
+-    iref_double_GetRuntimeClassName,
+-    iref_double_GetTrustLevel,
+-    /* IReference<DOUBLE> methods */
+-    iref_double_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_datetime, IReference_DateTime, struct property_value,
+-                     impl_from_IReference_DateTime, irefs.datetime_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_datetime_get_Value(IReference_DateTime *iface, DateTime *value)
+-{
+-    struct property_value *impl = impl_from_IReference_DateTime(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetDateTime(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_DateTimeVtbl iref_datetime_vtbl =
+-{
+-    iref_datetime_QueryInterface,
+-    iref_datetime_AddRef,
+-    iref_datetime_Release,
+-    /* IInspectable methods */
+-    iref_datetime_GetIids,
+-    iref_datetime_GetRuntimeClassName,
+-    iref_datetime_GetTrustLevel,
+-    /* IReference<DateTime> methods */
+-    iref_datetime_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_timespan, IReference_TimeSpan, struct property_value,
+-                     impl_from_IReference_TimeSpan, irefs.timespan_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_timespan_get_Value(IReference_TimeSpan *iface, TimeSpan *value)
+-{
+-    struct property_value *impl = impl_from_IReference_TimeSpan(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetTimeSpan(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_TimeSpanVtbl iref_timespan_vtbl =
+-{
+-    iref_timespan_QueryInterface,
+-    iref_timespan_AddRef,
+-    iref_timespan_Release,
+-    /* IInspectable methods */
+-    iref_timespan_GetIids,
+-    iref_timespan_GetRuntimeClassName,
+-    iref_timespan_GetTrustLevel,
+-    /* IReference<TimeSpan> methods */
+-    iref_timespan_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_guid, IReference_GUID, struct property_value,
+-                     impl_from_IReference_GUID, irefs.guid_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_guid_get_Value(IReference_GUID *iface, GUID *value)
+-{
+-    struct property_value *impl = impl_from_IReference_GUID(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetGuid(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_GUIDVtbl iref_guid_vtbl =
+-{
+-    iref_guid_QueryInterface,
+-    iref_guid_AddRef,
+-    iref_guid_Release,
+-    /* IInspectable methods */
+-    iref_guid_GetIids,
+-    iref_guid_GetRuntimeClassName,
+-    iref_guid_GetTrustLevel,
+-    /* IReference<GUID> methods */
+-    iref_guid_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_point, IReference_Point, struct property_value,
+-                     impl_from_IReference_Point, irefs.point_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_point_get_Value(IReference_Point *iface, Point *value)
+-{
+-    struct property_value *impl = impl_from_IReference_Point(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetPoint(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_PointVtbl iref_point_vtbl =
+-{
+-    iref_point_QueryInterface,
+-    iref_point_AddRef,
+-    iref_point_Release,
+-    /* IInspectable methods */
+-    iref_point_GetIids,
+-    iref_point_GetRuntimeClassName,
+-    iref_point_GetTrustLevel,
+-    /* IReference<Point> methods */
+-    iref_point_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_size, IReference_Size, struct property_value,
+-                     impl_from_IReference_Size, irefs.size_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_size_get_Value(IReference_Size *iface, Size *value)
+-{
+-    struct property_value *impl = impl_from_IReference_Size(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetSize(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_SizeVtbl iref_size_vtbl =
+-{
+-    iref_size_QueryInterface,
+-    iref_size_AddRef,
+-    iref_size_Release,
+-    /* IInspectable methods */
+-    iref_size_GetIids,
+-    iref_size_GetRuntimeClassName,
+-    iref_size_GetTrustLevel,
+-    /* IReference<Size> methods */
+-    iref_size_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE_(iref_rect, IReference_Rect, struct property_value,
+-                     impl_from_IReference_Rect, irefs.rect_iface, &impl->IPropertyValue_iface);
+-
+-static HRESULT STDMETHODCALLTYPE iref_rect_get_Value(IReference_Rect *iface, Rect *value)
+-{
+-    struct property_value *impl = impl_from_IReference_Rect(iface);
+-
+-    TRACE("iface %p, value %p.\n", iface, value);
+-
+-    return property_value_GetRect(&impl->IPropertyValue_iface, value);
+-}
+-
+-static const struct IReference_RectVtbl iref_rect_vtbl =
+-{
+-    iref_rect_QueryInterface,
+-    iref_rect_AddRef,
+-    iref_rect_Release,
+-    /* IInspectable methods */
+-    iref_rect_GetIids,
+-    iref_rect_GetRuntimeClassName,
+-    iref_rect_GetTrustLevel,
+-    /* IReference<Rect> methods */
+-    iref_rect_get_Value,
+-};
+-
+-DEFINE_IINSPECTABLE(property_value_statics, IPropertyValueStatics, struct property_value_statics, IActivationFactory_iface)
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateEmpty(IPropertyValueStatics *iface,
+-        IInspectable **property_value)
+-{
+-    TRACE("iface %p, property_value %p.\n", iface, property_value);
+-
+-    if (!property_value)
+-        return E_POINTER;
+-
+-    *property_value = NULL;
+-    return S_OK;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt8(IPropertyValueStatics *iface,
+-        BYTE value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %#x, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_UInt8, irefs.byte_iface.lpVtbl, iref_byte_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt16(IPropertyValueStatics *iface,
+-        INT16 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %d, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Int16, irefs.int16_iface.lpVtbl, iref_int16_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt16(IPropertyValueStatics *iface,
+-        UINT16 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %u, property_value %p.\n", iface, value, property_value);
+-    return create_primitive_property_value(PropertyType_UInt16);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt32(IPropertyValueStatics *iface,
+-        INT32 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %d, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Int32, irefs.int32_iface.lpVtbl, iref_int32_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt32(IPropertyValueStatics *iface,
+-        UINT32 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %u, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_UInt32, irefs.uint32_iface.lpVtbl, iref_uint32_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt64(IPropertyValueStatics *iface,
+-        INT64 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %I64d, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Int64, irefs.int64_iface.lpVtbl, iref_int64_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt64(IPropertyValueStatics *iface,
+-        UINT64 value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %I64u, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_UInt64, irefs.uint64_iface.lpVtbl, iref_uint64_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateSingle(IPropertyValueStatics *iface,
+-        FLOAT value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %f, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Single, irefs.float_iface.lpVtbl, iref_float_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateDouble(IPropertyValueStatics *iface,
+-        DOUBLE value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %f, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Double, irefs.double_iface.lpVtbl, iref_double_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateChar16(IPropertyValueStatics *iface,
+-        WCHAR value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %s, property_value %p.\n", iface, wine_dbgstr_wn(&value, 1), property_value);
+-    return create_primitive_property_value(PropertyType_Char16);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateBoolean(IPropertyValueStatics *iface,
+-        boolean value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %d, property_value %p.\n", iface, value, property_value);
+-    create_primitive_property_value_iref(PropertyType_Boolean, irefs.boolean_iface.lpVtbl, iref_boolean_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateString(IPropertyValueStatics *iface,
+-        HSTRING value_str, IInspectable **property_value)
+-{
+-    HSTRING value;
+-    HRESULT hr;
+-
+-    TRACE("iface %p, value %s, property_value %p.\n", iface, debugstr_hstring(value_str), property_value);
+-
+-    if (!property_value)
+-        return E_POINTER;
+-
+-    if (FAILED(hr = WindowsDuplicateString(value_str, &value)))
+-    {
+-        *property_value = NULL;
+-        return hr;
+-    }
+-
+-    create_primitive_property_value_iref(PropertyType_String, irefs.hstring_iface.lpVtbl, iref_hstring_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInspectable(IPropertyValueStatics *iface,
+-        IInspectable *value, IInspectable **property_value)
+-{
+-    FIXME("iface %p, value %p, property_value %p stub!\n", iface, value, property_value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateGuid(IPropertyValueStatics *iface,
+-        GUID value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %s, property_value %p.\n", iface, wine_dbgstr_guid(&value), property_value);
+-    create_primitive_property_value_iref(PropertyType_Guid, irefs.guid_iface.lpVtbl, iref_guid_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateDateTime(IPropertyValueStatics *iface,
+-        DateTime value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %I64d, property_value %p.\n", iface, value.UniversalTime, property_value);
+-    create_primitive_property_value_iref(PropertyType_DateTime, irefs.datetime_iface.lpVtbl, iref_datetime_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateTimeSpan(IPropertyValueStatics *iface,
+-        TimeSpan value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value %I64d, property_value %p.\n", iface, value.Duration, property_value);
+-    create_primitive_property_value_iref(PropertyType_TimeSpan, irefs.timespan_iface.lpVtbl, iref_timespan_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreatePoint(IPropertyValueStatics *iface,
+-        Point value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value (%f, %f), property_value %p.\n", iface, value.X, value.Y, property_value);
+-    create_primitive_property_value_iref(PropertyType_Point, irefs.point_iface.lpVtbl, iref_point_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateSize(IPropertyValueStatics *iface,
+-        Size value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value (%fx%f), property_value %p.\n", iface, value.Width, value.Height, property_value);
+-    create_primitive_property_value_iref(PropertyType_Size, irefs.size_iface.lpVtbl, iref_size_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateRect(IPropertyValueStatics *iface,
+-        Rect value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value (%f, %f %fx%f), property_value %p.\n", iface, value.X, value.Y,
+-            value.Width, value.Height, property_value);
+-    create_primitive_property_value_iref(PropertyType_Rect, irefs.rect_iface.lpVtbl, iref_rect_vtbl);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt8Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, BYTE *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_UInt8Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt16Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, INT16 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_Int16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt16Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, UINT16 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_UInt16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt32Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, INT32 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_Int32Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt32Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, UINT32 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_UInt32Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInt64Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, INT64 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_Int64Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateUInt64Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, UINT64 *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_UInt64Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateSingleArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, FLOAT *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_SingleArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateDoubleArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, DOUBLE *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_DoubleArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateChar16Array(IPropertyValueStatics *iface,
+-        UINT32 value_size, WCHAR *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_Char16Array);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateBooleanArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, boolean *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_BooleanArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateStringArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, HSTRING *value, IInspectable **property_value)
+-{
+-    struct property_value *impl;
+-    HSTRING *new_value;
+-    unsigned int i;
+-
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-
+-    if (!value || !property_value)
+-        return E_POINTER;
+-
+-    impl = calloc(1, sizeof(*impl));
+-    if (!impl)
+-        return E_OUTOFMEMORY;
+-
+-    new_value = calloc(value_size, sizeof(HSTRING));
+-    if (!new_value)
+-    {
+-        free(impl);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    for (i = 0; i < value_size; i++)
+-        WindowsDuplicateString(value[i], &new_value[i]);
+-
+-    impl->IPropertyValue_iface.lpVtbl = &property_value_vtbl;
+-    impl->type = PropertyType_StringArray;
+-    impl->ref = 1;
+-    impl->value = new_value;
+-    impl->value_size = value_size;
+-
+-    *property_value = (IInspectable *)&impl->IPropertyValue_iface;
+-    return S_OK;
+-
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInspectableArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, IInspectable **value, IInspectable **property_value)
+-{
+-    FIXME("iface %p, value_size %u, value %p, property_value %p stub!\n", iface, value_size, value, property_value);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateGuidArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, GUID *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_GuidArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateDateTimeArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, DateTime *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_DateTimeArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateTimeSpanArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, TimeSpan *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_TimeSpanArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreatePointArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, Point *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_PointArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateSizeArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, Size *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_SizeArray);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE property_value_statics_CreateRectArray(IPropertyValueStatics *iface,
+-        UINT32 value_size, Rect *value, IInspectable **property_value)
+-{
+-    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+-    return create_primitive_property_value_array(PropertyType_RectArray);
+-}
+-
+-static const struct IPropertyValueStaticsVtbl property_value_statics_vtbl =
+-{
+-    property_value_statics_QueryInterface,
+-    property_value_statics_AddRef,
+-    property_value_statics_Release,
+-    /* IInspectable methods */
+-    property_value_statics_GetIids,
+-    property_value_statics_GetRuntimeClassName,
+-    property_value_statics_GetTrustLevel,
+-    /* IPropertyValueStatics methods */
+-    property_value_statics_CreateEmpty,
+-    property_value_statics_CreateUInt8,
+-    property_value_statics_CreateInt16,
+-    property_value_statics_CreateUInt16,
+-    property_value_statics_CreateInt32,
+-    property_value_statics_CreateUInt32,
+-    property_value_statics_CreateInt64,
+-    property_value_statics_CreateUInt64,
+-    property_value_statics_CreateSingle,
+-    property_value_statics_CreateDouble,
+-    property_value_statics_CreateChar16,
+-    property_value_statics_CreateBoolean,
+-    property_value_statics_CreateString,
+-    property_value_statics_CreateInspectable,
+-    property_value_statics_CreateGuid,
+-    property_value_statics_CreateDateTime,
+-    property_value_statics_CreateTimeSpan,
+-    property_value_statics_CreatePoint,
+-    property_value_statics_CreateSize,
+-    property_value_statics_CreateRect,
+-    property_value_statics_CreateUInt8Array,
+-    property_value_statics_CreateInt16Array,
+-    property_value_statics_CreateUInt16Array,
+-    property_value_statics_CreateInt32Array,
+-    property_value_statics_CreateUInt32Array,
+-    property_value_statics_CreateInt64Array,
+-    property_value_statics_CreateUInt64Array,
+-    property_value_statics_CreateSingleArray,
+-    property_value_statics_CreateDoubleArray,
+-    property_value_statics_CreateChar16Array,
+-    property_value_statics_CreateBooleanArray,
+-    property_value_statics_CreateStringArray,
+-    property_value_statics_CreateInspectableArray,
+-    property_value_statics_CreateGuidArray,
+-    property_value_statics_CreateDateTimeArray,
+-    property_value_statics_CreateTimeSpanArray,
+-    property_value_statics_CreatePointArray,
+-    property_value_statics_CreateSizeArray,
+-    property_value_statics_CreateRectArray,
+-};
+-
+-static struct property_value_statics property_value_statics =
+-{
+-    {&property_value_statics_factory_vtbl},
+-    {&property_value_statics_vtbl},
+     1
+ };
+ 
+@@ -1792,7 +312,7 @@
+     if (!wcscmp(buffer, L"Windows.Foundation.Metadata.ApiInformation"))
+         IActivationFactory_AddRef((*factory = &api_information_statics.IActivationFactory_iface));
+     if (!wcscmp(buffer, L"Windows.Foundation.PropertyValue"))
+-        IActivationFactory_AddRef((*factory = &property_value_statics.IActivationFactory_iface));
++        IActivationFactory_AddRef((*factory = property_value_factory));
+     if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet"))
+         IActivationFactory_AddRef((*factory = property_set_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.Buffer"))
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -27,6 +27,7 @@
+ #include "objbase.h"
+ 
+ #include "activation.h"
++#include "weakreference.h"
+ #include "rometadataresolution.h"
+ 
+ #define WIDL_using_Windows_Foundation
+@@ -37,7 +38,7 @@
+ #define WIDL_using_Windows_Storage_Streams
+ #include "windows.media.h"
+ #include "windows.storage.streams.h"
+-#include "wintypes_private.h"
++#include "windows.foundation.h"
+ 
+ struct map_iids
+ {
+@@ -53,6 +54,7 @@
+ extern IActivationFactory *data_writer_activation_factory;
+ extern IActivationFactory *buffer_activation_factory;
+ extern IActivationFactory *property_set_factory;
++extern IActivationFactory *property_value_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+--- /dev/null
++++ b/dlls/wintypes/propertyvalue.c
+@@ -0,0 +1,946 @@
++/* WinRT Windows.Foundation.PropertyValue
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* 装着一个值或者一串值的盒子。规矩都照真 Windows 的答案（nt-answers twenty/propval.c）：
++ * - 名字是 Windows.Foundation.IReference`1<…>、IReferenceArray`1<…>，.NET 照这个名字拆盒子；
++ * - 数字之间互相换算，换过去再换回来一点不差才算数，不然答 DISP_E_OVERFLOW；字符串和 GUID 也互相换；
++ * - 一串值每回取都是新的一份，归拿的人释放；
++ * - 认弱引用，能去别的线程。 */
++
++#include <math.h>
++#include <stdint.h>
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
++
++#define ARRAY_OF 1024 /* PropertyType_UInt8Array - PropertyType_UInt8 */
++
++static const struct
++{
++    size_t size;
++    const WCHAR *name;
++    GUID reference;       /* IReference<T> */
++    GUID reference_array; /* IReferenceArray<T> */
++}
++kinds[] =
++{
++    [PropertyType_UInt8] = { sizeof(BYTE), L"UInt8",
++        {0xe5198cc8,0x2873,0x55f5,{0xb0,0xa1,0x84,0xff,0x9e,0x4a,0xad,0x62}},
++        {0x2af22683,0x3734,0x56d0,{0xa6,0x0e,0x68,0x8c,0xc8,0x5d,0x16,0x19}} },
++    [PropertyType_Int16] = { sizeof(INT16), L"Int16",
++        {0x6ec9e41b,0x6709,0x5647,{0x99,0x18,0xa1,0x27,0x01,0x10,0xfc,0x4e}},
++        {0x912f8fd7,0xadc0,0x5d60,{0xa8,0x96,0x7e,0xd7,0x60,0x89,0xcc,0x5b}} },
++    [PropertyType_UInt16] = { sizeof(UINT16), L"UInt16",
++        {0x5ab7d2c3,0x6b62,0x5e71,{0xa4,0xb6,0x2d,0x49,0xc4,0xf2,0x38,0xfd}},
++        {0x6624a2dd,0x83f7,0x519c,{0x9d,0x55,0xbb,0x1f,0x65,0x60,0x45,0x6b}} },
++    [PropertyType_Int32] = { sizeof(INT32), L"Int32",
++        {0x548cefbd,0xbc8a,0x5fa0,{0x8d,0xf2,0x95,0x74,0x40,0xfc,0x8b,0xf4}},
++        {0xa6d080a5,0xb087,0x5bc2,{0x9a,0x9f,0x5c,0xd6,0x87,0xb4,0xd1,0xf7}} },
++    [PropertyType_UInt32] = { sizeof(UINT32), L"UInt32",
++        {0x513ef3af,0xe784,0x5325,{0xa9,0x1e,0x97,0xc2,0xb8,0x11,0x1c,0xf3}},
++        {0x97374b68,0xeb87,0x56cc,{0xb1,0x8e,0x27,0xef,0x0f,0x9c,0xfc,0x0c}} },
++    [PropertyType_Int64] = { sizeof(INT64), L"Int64",
++        {0x4dda9e24,0xe69f,0x5c6a,{0xa0,0xa6,0x93,0x42,0x73,0x65,0xaf,0x2a}},
++        {0x6e333271,0x2e2a,0x5955,{0x87,0x90,0x83,0x6c,0x76,0xee,0x53,0xb6}} },
++    [PropertyType_UInt64] = { sizeof(UINT64), L"UInt64",
++        {0x6755e376,0x53bb,0x568b,{0xa1,0x1d,0x17,0x23,0x98,0x68,0x30,0x9e}},
++        {0x38b60434,0xd67c,0x523e,{0x9d,0x0e,0x24,0xd6,0x43,0x41,0x10,0x73}} },
++    [PropertyType_Single] = { sizeof(FLOAT), L"Single",
++        {0x719cc2ba,0x3e76,0x5def,{0x9f,0x1a,0x38,0xd8,0x5a,0x14,0x5e,0xa8}},
++        {0x6ab1ea83,0xcb41,0x5f99,{0x92,0xcc,0x23,0xbd,0x43,0x36,0xa1,0xfb}} },
++    [PropertyType_Double] = { sizeof(DOUBLE), L"Double",
++        {0x2f2d6c29,0x5473,0x5f3e,{0x92,0xe7,0x96,0x57,0x2b,0xb9,0x90,0xe2}},
++        {0xd301f253,0xe0a3,0x5d2b,{0x9a,0x41,0xa4,0xd6,0x2b,0xec,0x46,0x23}} },
++    [PropertyType_Char16] = { sizeof(WCHAR), L"Char16",
++        {0xfb393ef3,0xbbac,0x5bd5,{0x91,0x44,0x84,0xf2,0x35,0x76,0xf4,0x15}},
++        {0xa4095aab,0xeb7d,0x5782,{0x8f,0xad,0x16,0x09,0xde,0xa2,0x49,0xad}} },
++    [PropertyType_Boolean] = { sizeof(boolean), L"Boolean",
++        {0x3c00fd60,0x2950,0x5939,{0xa2,0x1a,0x2d,0x12,0xc5,0xa0,0x1b,0x8a}},
++        {0xe8e72666,0x48cc,0x593f,{0xba,0x85,0x26,0x63,0x49,0x69,0x56,0xe3}} },
++    [PropertyType_String] = { sizeof(HSTRING), L"String",
++        {0xfd416dfb,0x2a07,0x52eb,{0xaa,0xe3,0xdf,0xce,0x14,0x11,0x6c,0x05}},
++        {0x0385688e,0xe3c7,0x5c5e,{0xa3,0x89,0x55,0x24,0xed,0xe3,0x49,0xf1}} },
++    [PropertyType_Inspectable] = { sizeof(IInspectable *), L"Object",
++        {0},
++        {0x9cd7a84f,0x0c80,0x59c5,{0xb4,0x4e,0x97,0x78,0x41,0xbb,0x43,0xd9}} },
++    [PropertyType_DateTime] = { sizeof(DateTime), L"Windows.Foundation.DateTime",
++        {0x5541d8a7,0x497c,0x5aa4,{0x86,0xfc,0x77,0x13,0xad,0xbf,0x2a,0x2c}},
++        {0x1b8e9594,0x588e,0x5a07,{0x9e,0x65,0x07,0x31,0xa4,0xc9,0xa2,0xdb}} },
++    [PropertyType_TimeSpan] = { sizeof(TimeSpan), L"Windows.Foundation.TimeSpan",
++        {0x604d0c4c,0x91de,0x5c2a,{0x93,0x5f,0x36,0x2f,0x13,0xea,0xf8,0x00}},
++        {0xad73197d,0x2cfa,0x57a6,{0x89,0x93,0x9f,0xac,0x40,0xfe,0xb7,0x91}} },
++    [PropertyType_Guid] = { sizeof(GUID), L"Guid",
++        {0x7d50f649,0x632c,0x51f9,{0x84,0x9a,0xee,0x49,0x42,0x89,0x33,0xea}},
++        {0xeecf9838,0xc1c2,0x5b4a,{0x97,0x6f,0xce,0xc2,0x61,0xae,0x1d,0x55}} },
++    [PropertyType_Point] = { sizeof(Point), L"Windows.Foundation.Point",
++        {0x84f14c22,0xa00a,0x5272,{0x8d,0x3d,0x82,0x11,0x2e,0x66,0xdf,0x00}},
++        {0x39313214,0x5c7d,0x599d,{0xae,0x5a,0x17,0xd9,0xd6,0x49,0x22,0x58}} },
++    [PropertyType_Size] = { sizeof(Size), L"Windows.Foundation.Size",
++        {0x61723086,0x8e53,0x5276,{0x9f,0x36,0x2a,0x4b,0xb9,0x3e,0x2b,0x75}},
++        {0x3b40e9d4,0xe0c3,0x56f6,{0xb8,0x8b,0xe5,0x05,0xeb,0x73,0x75,0x7b}} },
++    [PropertyType_Rect] = { sizeof(Rect), L"Windows.Foundation.Rect",
++        {0x80423f11,0x054f,0x5eac,{0xaf,0xd3,0x63,0xb6,0xce,0x15,0xe7,0x7b}},
++        {0x8a444256,0xd661,0x5e9a,{0xa7,0x2b,0xd8,0xf1,0xd7,0x96,0x2d,0x0c}} },
++};
++
++/* IReference<T> 和 IReferenceArray<T>：第六格的参数各不一样，别的都一样 */
++struct reference_vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IInspectable *iface, REFIID iid, void **out);
++    ULONG (STDMETHODCALLTYPE *AddRef)(IInspectable *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(IInspectable *iface);
++    HRESULT (STDMETHODCALLTYPE *GetIids)(IInspectable *iface, ULONG *count, IID **iids);
++    HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(IInspectable *iface, HSTRING *name);
++    HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(IInspectable *iface, TrustLevel *level);
++    void *get_Value;
++};
++
++struct property_value
++{
++    IPropertyValue IPropertyValue_iface;
++    const struct reference_vtbl *reference;
++    IWeakReferenceSource IWeakReferenceSource_iface;
++    IWeakReference IWeakReference_iface;
++    IUnknown *marshal; /* 头一回有人要 IMarshal 才建 */
++    LONG ref;
++    LONG weak;         /* 弱引用有几个，盒子还在的时候多算一个；到 0 才放掉这块内存 */
++    UINT32 kind;       /* kinds 的下标 */
++    BOOL is_array;
++    UINT32 count;
++    void *value;       /* 一个值的指着 one */
++    union { UINT64 align; Rect largest; GUID guid; } one;
++};
++
++static inline struct property_value *impl_from_IPropertyValue( IPropertyValue *iface )
++{
++    return CONTAINING_RECORD( iface, struct property_value, IPropertyValue_iface );
++}
++
++static inline struct property_value *impl_from_reference( IInspectable *iface )
++{
++    return CONTAINING_RECORD( iface, struct property_value, reference );
++}
++
++static inline struct property_value *impl_from_IWeakReferenceSource( IWeakReferenceSource *iface )
++{
++    return CONTAINING_RECORD( iface, struct property_value, IWeakReferenceSource_iface );
++}
++
++static inline struct property_value *impl_from_IWeakReference( IWeakReference *iface )
++{
++    return CONTAINING_RECORD( iface, struct property_value, IWeakReference_iface );
++}
++
++static HRESULT copy_elements( UINT32 kind, void *to, const void *from, UINT32 count )
++{
++    UINT32 i;
++
++    memcpy( to, from, count * kinds[kind].size );
++    if (kind == PropertyType_Inspectable)
++    {
++        for (i = 0; i < count; i++) if (((IInspectable **)to)[i]) IInspectable_AddRef( ((IInspectable **)to)[i] );
++    }
++    else if (kind == PropertyType_String)
++    {
++        for (i = 0; i < count; i++)
++        {
++            HRESULT hr = WindowsDuplicateString( ((HSTRING *)from)[i], &((HSTRING *)to)[i] );
++            if (SUCCEEDED( hr )) continue;
++            while (i--) WindowsDeleteString( ((HSTRING *)to)[i] );
++            return hr;
++        }
++    }
++    return S_OK;
++}
++
++static void drop_elements( UINT32 kind, void *at, UINT32 count )
++{
++    UINT32 i;
++
++    for (i = 0; kind == PropertyType_String && i < count; i++) WindowsDeleteString( ((HSTRING *)at)[i] );
++    for (i = 0; kind == PropertyType_Inspectable && i < count; i++)
++        if (((IInspectable **)at)[i]) IInspectable_Release( ((IInspectable **)at)[i] );
++}
++
++static ULONG drop_weak( struct property_value *impl )
++{
++    ULONG weak = InterlockedDecrement( &impl->weak );
++    if (!weak) free( impl );
++    return weak;
++}
++
++static HRESULT get_marshal( struct property_value *impl, void **out )
++{
++    IUnknown *made;
++    HRESULT hr;
++
++    if (!impl->marshal)
++    {
++        if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&impl->IPropertyValue_iface, &made ))) return hr;
++        if (InterlockedCompareExchangePointer( (void **)&impl->marshal, made, NULL )) IUnknown_Release( made );
++    }
++    return IUnknown_QueryInterface( impl->marshal, &IID_IMarshal, out );
++}
++
++static HRESULT STDMETHODCALLTYPE value_QueryInterface( IPropertyValue *iface, REFIID iid, void **out )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++        || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IPropertyValue ))
++        *out = &impl->IPropertyValue_iface;
++    else if (IsEqualGUID( iid, impl->is_array ? &kinds[impl->kind].reference_array : &kinds[impl->kind].reference ))
++        *out = &impl->reference;
++    else if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
++        *out = &impl->IWeakReferenceSource_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++        return get_marshal( impl, out );
++    else
++    {
++        TRACE( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        return E_NOINTERFACE;
++    }
++
++    IPropertyValue_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG STDMETHODCALLTYPE value_AddRef( IPropertyValue *iface )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG STDMETHODCALLTYPE value_Release( IPropertyValue *iface )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        if (impl->marshal) IUnknown_Release( impl->marshal );
++        drop_elements( impl->kind, impl->value, impl->count );
++        if (impl->value != &impl->one) free( impl->value );
++        drop_weak( impl );
++    }
++    return ref;
++}
++
++static HRESULT STDMETHODCALLTYPE value_GetIids( IPropertyValue *iface, ULONG *count, IID **iids )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++
++    TRACE( "iface %p, count %p, iids %p.\n", iface, count, iids );
++
++    if (!count || !iids) return E_POINTER;
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc( 3 * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IPropertyValue;
++    (*iids)[1] = IID_IWeakReferenceSource;
++    (*iids)[2] = impl->is_array ? kinds[impl->kind].reference_array : kinds[impl->kind].reference;
++    *count = 3;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE value_GetRuntimeClassName( IPropertyValue *iface, HSTRING *name )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++    WCHAR buffer[96];
++    int length;
++
++    TRACE( "iface %p, name %p.\n", iface, name );
++
++    length = swprintf( buffer, ARRAY_SIZE(buffer), L"Windows.Foundation.IReference%s`1<%s>",
++                       impl->is_array ? L"Array" : L"", kinds[impl->kind].name );
++    return WindowsCreateString( buffer, length, name );
++}
++
++static HRESULT STDMETHODCALLTYPE value_GetTrustLevel( IPropertyValue *iface, TrustLevel *level )
++{
++    TRACE( "iface %p, level %p.\n", iface, level );
++    if (!level) return E_POINTER;
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE value_get_Type( IPropertyValue *iface, enum PropertyType *type )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++
++    TRACE( "iface %p, type %p.\n", iface, type );
++    if (!type) return E_POINTER;
++    *type = impl->kind + (impl->is_array ? ARRAY_OF : 0);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE value_get_IsNumericScalar( IPropertyValue *iface, boolean *value )
++{
++    /* 真 Windows 对数字也答 FALSE */
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if (!value) return E_POINTER;
++    *value = FALSE;
++    return S_OK;
++}
++
++struct number
++{
++    enum { SIGNED, UNSIGNED, REAL } form;
++    INT64 i;
++    UINT64 u;
++    double d;
++};
++
++static BOOL read_number( UINT32 kind, const void *at, struct number *n )
++{
++    switch (kind)
++    {
++    case PropertyType_UInt8:  n->form = UNSIGNED; n->u = *(const BYTE *)at; return TRUE;
++    case PropertyType_UInt16: n->form = UNSIGNED; n->u = *(const UINT16 *)at; return TRUE;
++    case PropertyType_UInt32: n->form = UNSIGNED; n->u = *(const UINT32 *)at; return TRUE;
++    case PropertyType_UInt64: n->form = UNSIGNED; n->u = *(const UINT64 *)at; return TRUE;
++    case PropertyType_Int16:  n->form = SIGNED; n->i = *(const INT16 *)at; return TRUE;
++    case PropertyType_Int32:  n->form = SIGNED; n->i = *(const INT32 *)at; return TRUE;
++    case PropertyType_Int64:  n->form = SIGNED; n->i = *(const INT64 *)at; return TRUE;
++    case PropertyType_Single: n->form = REAL; n->d = *(const FLOAT *)at; return TRUE;
++    case PropertyType_Double: n->form = REAL; n->d = *(const DOUBLE *)at; return TRUE;
++    default: return FALSE;
++    }
++}
++
++static BOOL to_unsigned( const struct number *n, UINT64 most, UINT64 *out )
++{
++    if (n->form == SIGNED) *out = n->i;
++    else if (n->form == UNSIGNED) *out = n->u;
++    else if (n->d >= 0 && n->d < 18446744073709551616.0 && trunc( n->d ) == n->d) *out = (UINT64)n->d;
++    else return FALSE;
++    return (n->form != SIGNED || n->i >= 0) && *out <= most;
++}
++
++static BOOL to_signed( const struct number *n, INT64 least, INT64 most, INT64 *out )
++{
++    if (n->form == SIGNED) *out = n->i;
++    else if (n->form == UNSIGNED) *out = n->u;
++    else if (n->d >= -9223372036854775808.0 && n->d < 9223372036854775808.0 && trunc( n->d ) == n->d) *out = (INT64)n->d;
++    else return FALSE;
++    return (n->form != UNSIGNED || n->u <= (UINT64)INT64_MAX) && *out >= least && *out <= most;
++}
++
++/* 装进 double、float 以后还是原来那个数 */
++static BOOL to_real( const struct number *n, BOOL single, double *out )
++{
++    volatile float narrow;
++
++    if (n->form == SIGNED) *out = (double)n->i;
++    else if (n->form == UNSIGNED) *out = (double)n->u;
++    else *out = n->d;
++
++    if (single)
++    {
++        narrow = (float)*out;
++        /* 整数先进 double 再进 float：两步都不差才行，差在哪一步都会在下面照出来 */
++        if ((double)narrow != *out) return FALSE;
++    }
++    if (n->form == SIGNED) return *out < 9223372036854775808.0 && (INT64)*out == n->i;
++    if (n->form == UNSIGNED) return *out < 18446744073709551616.0 && (UINT64)*out == n->u;
++    return *out == n->d; /* 不是数的（NaN）也算换不过去 */
++}
++
++static BOOL write_number( UINT32 kind, const struct number *n, void *out )
++{
++    UINT64 u;
++    INT64 i;
++    double d;
++    BOOL ok;
++
++    switch (kind)
++    {
++    case PropertyType_UInt8:  if ((ok = to_unsigned( n, 0xff, &u ))) *(BYTE *)out = u; return ok;
++    case PropertyType_UInt16: if ((ok = to_unsigned( n, 0xffff, &u ))) *(UINT16 *)out = u; return ok;
++    case PropertyType_UInt32: if ((ok = to_unsigned( n, 0xffffffff, &u ))) *(UINT32 *)out = u; return ok;
++    case PropertyType_UInt64: if ((ok = to_unsigned( n, ~(UINT64)0, &u ))) *(UINT64 *)out = u; return ok;
++    case PropertyType_Int16:  if ((ok = to_signed( n, INT16_MIN, INT16_MAX, &i ))) *(INT16 *)out = i; return ok;
++    case PropertyType_Int32:  if ((ok = to_signed( n, INT32_MIN, INT32_MAX, &i ))) *(INT32 *)out = i; return ok;
++    case PropertyType_Int64:  if ((ok = to_signed( n, INT64_MIN, INT64_MAX, &i ))) *(INT64 *)out = i; return ok;
++    case PropertyType_Single: if ((ok = to_real( n, TRUE, &d ))) *(FLOAT *)out = d; return ok;
++    case PropertyType_Double: if ((ok = to_real( n, FALSE, &d ))) *(DOUBLE *)out = d; return ok;
++    default: return FALSE;
++    }
++}
++
++static BOOL read_hex( const WCHAR **at, unsigned int digits, UINT32 *out )
++{
++    UINT32 value = 0;
++
++    for (; digits; digits--, (*at)++)
++    {
++        WCHAR c = **at;
++        if (c >= '0' && c <= '9') value = value * 16 + c - '0';
++        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') value = value * 16 + (c | 0x20) - 'a' + 10;
++        else return FALSE;
++    }
++    *out = value;
++    return TRUE;
++}
++
++/* 花括号、圆括号、横线都可有可无，两头的空格不算；读到一半不对的，前面读好的几段照样留着 */
++static HRESULT guid_from_string( HSTRING string, GUID *guid )
++{
++    const WCHAR *at = WindowsGetStringRawBuffer( string, NULL );
++    WCHAR close = 0;
++    BOOL dashes;
++    UINT32 part;
++    unsigned int i;
++
++    while (*at == ' ') at++;
++    if (*at == '{') close = '}';
++    else if (*at == '(') close = ')';
++    if (close) at++;
++
++    if (!read_hex( &at, 8, &part )) return TYPE_E_TYPEMISMATCH;
++    guid->Data1 = part;
++    dashes = *at == '-';
++    if (dashes) at++;
++    if (!read_hex( &at, 4, &part )) return TYPE_E_TYPEMISMATCH;
++    guid->Data2 = part;
++    if (dashes && *at++ != '-') return TYPE_E_TYPEMISMATCH;
++    if (!read_hex( &at, 4, &part )) return TYPE_E_TYPEMISMATCH;
++    guid->Data3 = part;
++    for (i = 0; i < 8; i++)
++    {
++        if (dashes && (i == 0 || i == 2) && *at++ != '-') return TYPE_E_TYPEMISMATCH;
++        if (!read_hex( &at, 2, &part )) return TYPE_E_TYPEMISMATCH;
++        guid->Data4[i] = part;
++    }
++    if (close && *at++ != close) return TYPE_E_TYPEMISMATCH;
++    while (*at == ' ') at++;
++    return *at ? TYPE_E_TYPEMISMATCH : S_OK;
++}
++
++static HRESULT string_from_guid( const GUID *guid, HSTRING *string )
++{
++    WCHAR buffer[40];
++    int length = swprintf( buffer, ARRAY_SIZE(buffer), L"%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
++                           guid->Data1, guid->Data2, guid->Data3, guid->Data4[0], guid->Data4[1], guid->Data4[2],
++                           guid->Data4[3], guid->Data4[4], guid->Data4[5], guid->Data4[6], guid->Data4[7] );
++    return WindowsCreateString( buffer, length, string );
++}
++
++static HRESULT get_one( IPropertyValue *iface, UINT32 kind, void *out )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++    struct number number, wanted;
++
++    TRACE( "iface %p, kind %u, out %p.\n", iface, kind, out );
++
++    if (!out) return E_POINTER;
++    memset( out, 0, kinds[kind].size );
++    if (impl->is_array) return TYPE_E_TYPEMISMATCH;
++    if (impl->kind == kind) return copy_elements( kind, out, impl->value, 1 );
++    if (impl->kind == PropertyType_String && kind == PropertyType_Guid) return guid_from_string( *(HSTRING *)impl->value, out );
++    if (impl->kind == PropertyType_Guid && kind == PropertyType_String) return string_from_guid( impl->value, out );
++    if (!read_number( impl->kind, impl->value, &number ) || !read_number( kind, out, &wanted )) return TYPE_E_TYPEMISMATCH;
++    return write_number( kind, &number, out ) ? S_OK : DISP_E_OVERFLOW;
++}
++
++static HRESULT get_array( IPropertyValue *iface, UINT32 kind, UINT32 *count, void **out )
++{
++    struct property_value *impl = impl_from_IPropertyValue( iface );
++    struct number number;
++    const char *from = impl->value;
++    HRESULT hr = S_OK;
++    char *made;
++    UINT32 i;
++
++    TRACE( "iface %p, kind %u, count %p, out %p.\n", iface, kind, count, out );
++
++    if (!count || !out) return E_POINTER;
++    *count = 0;
++    *out = NULL;
++    if (!impl->is_array) return TYPE_E_TYPEMISMATCH;
++    if (impl->kind != kind && (kind > PropertyType_Double || impl->kind > PropertyType_Double)) return TYPE_E_TYPEMISMATCH;
++    if (!(made = CoTaskMemAlloc( impl->count * kinds[kind].size ))) return E_OUTOFMEMORY;
++
++    if (impl->kind == kind) hr = copy_elements( kind, made, impl->value, impl->count );
++    else for (i = 0; i < impl->count && hr == S_OK; i++)
++    {
++        if (!read_number( impl->kind, from + i * kinds[impl->kind].size, &number )
++            || !write_number( kind, &number, made + i * kinds[kind].size )) hr = DISP_E_OVERFLOW;
++    }
++    if (FAILED( hr ))
++    {
++        CoTaskMemFree( made );
++        return hr;
++    }
++    *count = impl->count;
++    *out = made;
++    return S_OK;
++}
++
++#define GET( kind, type ) \
++static HRESULT STDMETHODCALLTYPE value_Get##kind( IPropertyValue *iface, type *value ) \
++{ \
++    return get_one( iface, PropertyType_##kind, value ); \
++}
++#define GET_ARRAY( kind, type ) \
++static HRESULT STDMETHODCALLTYPE value_Get##kind##Array( IPropertyValue *iface, UINT32 *count, type **value ) \
++{ \
++    return get_array( iface, PropertyType_##kind, count, (void **)value ); \
++}
++#define SCALARS( X ) \
++    X( UInt8, BYTE ) X( Int16, INT16 ) X( UInt16, UINT16 ) X( Int32, INT32 ) X( UInt32, UINT32 ) X( Int64, INT64 ) \
++    X( UInt64, UINT64 ) X( Single, FLOAT ) X( Double, DOUBLE ) X( Char16, WCHAR ) X( Boolean, boolean ) X( String, HSTRING ) \
++    X( Guid, GUID ) X( DateTime, DateTime ) X( TimeSpan, TimeSpan ) X( Point, Point ) X( Size, Size ) X( Rect, Rect )
++
++SCALARS( GET )
++SCALARS( GET_ARRAY )
++GET_ARRAY( Inspectable, IInspectable * )
++
++static const struct IPropertyValueVtbl value_vtbl =
++{
++    value_QueryInterface,
++    value_AddRef,
++    value_Release,
++    /* IInspectable methods */
++    value_GetIids,
++    value_GetRuntimeClassName,
++    value_GetTrustLevel,
++    /* IPropertyValue methods */
++    value_get_Type,
++    value_get_IsNumericScalar,
++    value_GetUInt8,
++    value_GetInt16,
++    value_GetUInt16,
++    value_GetInt32,
++    value_GetUInt32,
++    value_GetInt64,
++    value_GetUInt64,
++    value_GetSingle,
++    value_GetDouble,
++    value_GetChar16,
++    value_GetBoolean,
++    value_GetString,
++    value_GetGuid,
++    value_GetDateTime,
++    value_GetTimeSpan,
++    value_GetPoint,
++    value_GetSize,
++    value_GetRect,
++    value_GetUInt8Array,
++    value_GetInt16Array,
++    value_GetUInt16Array,
++    value_GetInt32Array,
++    value_GetUInt32Array,
++    value_GetInt64Array,
++    value_GetUInt64Array,
++    value_GetSingleArray,
++    value_GetDoubleArray,
++    value_GetChar16Array,
++    value_GetBooleanArray,
++    value_GetStringArray,
++    value_GetInspectableArray,
++    value_GetGuidArray,
++    value_GetDateTimeArray,
++    value_GetTimeSpanArray,
++    value_GetPointArray,
++    value_GetSizeArray,
++    value_GetRectArray,
++};
++
++static HRESULT STDMETHODCALLTYPE reference_QueryInterface( IInspectable *iface, REFIID iid, void **out )
++{
++    return IPropertyValue_QueryInterface( &impl_from_reference( iface )->IPropertyValue_iface, iid, out );
++}
++
++static ULONG STDMETHODCALLTYPE reference_AddRef( IInspectable *iface )
++{
++    return IPropertyValue_AddRef( &impl_from_reference( iface )->IPropertyValue_iface );
++}
++
++static ULONG STDMETHODCALLTYPE reference_Release( IInspectable *iface )
++{
++    return IPropertyValue_Release( &impl_from_reference( iface )->IPropertyValue_iface );
++}
++
++static HRESULT STDMETHODCALLTYPE reference_GetIids( IInspectable *iface, ULONG *count, IID **iids )
++{
++    return IPropertyValue_GetIids( &impl_from_reference( iface )->IPropertyValue_iface, count, iids );
++}
++
++static HRESULT STDMETHODCALLTYPE reference_GetRuntimeClassName( IInspectable *iface, HSTRING *name )
++{
++    return IPropertyValue_GetRuntimeClassName( &impl_from_reference( iface )->IPropertyValue_iface, name );
++}
++
++static HRESULT STDMETHODCALLTYPE reference_GetTrustLevel( IInspectable *iface, TrustLevel *level )
++{
++    return IPropertyValue_GetTrustLevel( &impl_from_reference( iface )->IPropertyValue_iface, level );
++}
++
++static HRESULT STDMETHODCALLTYPE reference_get_Value( IInspectable *iface, void *value )
++{
++    struct property_value *impl = impl_from_reference( iface );
++    return get_one( &impl->IPropertyValue_iface, impl->kind, value );
++}
++
++static HRESULT STDMETHODCALLTYPE reference_array_get_Value( IInspectable *iface, UINT32 *count, void **value )
++{
++    struct property_value *impl = impl_from_reference( iface );
++    return get_array( &impl->IPropertyValue_iface, impl->kind, count, value );
++}
++
++static const struct reference_vtbl reference_vtbl =
++{
++    reference_QueryInterface,
++    reference_AddRef,
++    reference_Release,
++    reference_GetIids,
++    reference_GetRuntimeClassName,
++    reference_GetTrustLevel,
++    reference_get_Value,
++};
++
++static const struct reference_vtbl reference_array_vtbl =
++{
++    reference_QueryInterface,
++    reference_AddRef,
++    reference_Release,
++    reference_GetIids,
++    reference_GetRuntimeClassName,
++    reference_GetTrustLevel,
++    reference_array_get_Value,
++};
++
++static HRESULT STDMETHODCALLTYPE weak_source_QueryInterface( IWeakReferenceSource *iface, REFIID iid, void **out )
++{
++    return IPropertyValue_QueryInterface( &impl_from_IWeakReferenceSource( iface )->IPropertyValue_iface, iid, out );
++}
++
++static ULONG STDMETHODCALLTYPE weak_source_AddRef( IWeakReferenceSource *iface )
++{
++    return IPropertyValue_AddRef( &impl_from_IWeakReferenceSource( iface )->IPropertyValue_iface );
++}
++
++static ULONG STDMETHODCALLTYPE weak_source_Release( IWeakReferenceSource *iface )
++{
++    return IPropertyValue_Release( &impl_from_IWeakReferenceSource( iface )->IPropertyValue_iface );
++}
++
++static HRESULT STDMETHODCALLTYPE weak_source_GetWeakReference( IWeakReferenceSource *iface, IWeakReference **out )
++{
++    struct property_value *impl = impl_from_IWeakReferenceSource( iface );
++
++    TRACE( "iface %p, out %p.\n", iface, out );
++    if (!out) return E_POINTER;
++    InterlockedIncrement( &impl->weak );
++    *out = &impl->IWeakReference_iface;
++    return S_OK;
++}
++
++static const struct IWeakReferenceSourceVtbl weak_source_vtbl =
++{
++    weak_source_QueryInterface,
++    weak_source_AddRef,
++    weak_source_Release,
++    weak_source_GetWeakReference,
++};
++
++static HRESULT STDMETHODCALLTYPE weak_QueryInterface( IWeakReference *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (!out) return E_POINTER;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IWeakReference ))
++    {
++        *out = iface;
++        IWeakReference_AddRef( iface );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE weak_AddRef( IWeakReference *iface )
++{
++    return InterlockedIncrement( &impl_from_IWeakReference( iface )->weak );
++}
++
++static ULONG STDMETHODCALLTYPE weak_Release( IWeakReference *iface )
++{
++    return drop_weak( impl_from_IWeakReference( iface ) );
++}
++
++/* 盒子没了答 S_OK、给空的 */
++static HRESULT STDMETHODCALLTYPE weak_Resolve( IWeakReference *iface, REFIID iid, IInspectable **out )
++{
++    struct property_value *impl = impl_from_IWeakReference( iface );
++    LONG ref = ReadNoFence( &impl->ref ), seen;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    for (;; ref = seen)
++    {
++        if (!ref) return S_OK;
++        if ((seen = InterlockedCompareExchange( &impl->ref, ref + 1, ref )) == ref) break;
++    }
++    hr = IPropertyValue_QueryInterface( &impl->IPropertyValue_iface, iid, (void **)out );
++    IPropertyValue_Release( &impl->IPropertyValue_iface );
++    return hr;
++}
++
++static const struct IWeakReferenceVtbl weak_vtbl =
++{
++    weak_QueryInterface,
++    weak_AddRef,
++    weak_Release,
++    weak_Resolve,
++};
++
++static HRESULT create( UINT32 kind, BOOL is_array, UINT32 count, const void *value, IInspectable **out )
++{
++    struct property_value *impl;
++    HRESULT hr;
++
++    TRACE( "kind %u, is_array %d, count %u, value %p, out %p.\n", kind, is_array, count, value, out );
++
++    if (!out || (count && !value)) return E_POINTER;
++    if (count > ~(size_t)0 / kinds[kind].size) return E_OUTOFMEMORY;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IPropertyValue_iface.lpVtbl = &value_vtbl;
++    impl->reference = is_array ? &reference_array_vtbl : &reference_vtbl;
++    impl->IWeakReferenceSource_iface.lpVtbl = &weak_source_vtbl;
++    impl->IWeakReference_iface.lpVtbl = &weak_vtbl;
++    impl->ref = 1;
++    impl->weak = 1;
++    impl->kind = kind;
++    impl->is_array = is_array;
++    impl->count = count;
++    impl->value = is_array ? malloc( count * kinds[kind].size ) : &impl->one;
++    hr = impl->value || !count ? S_OK : E_OUTOFMEMORY;
++    if (SUCCEEDED( hr ) && count) hr = copy_elements( kind, impl->value, value, count );
++    if (FAILED( hr ))
++    {
++        if (is_array) free( impl->value );
++        free( impl );
++        return hr;
++    }
++    *out = (IInspectable *)&impl->IPropertyValue_iface;
++    return S_OK;
++}
++
++struct property_value_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IPropertyValueStatics IPropertyValueStatics_iface;
++};
++
++static HRESULT STDMETHODCALLTYPE factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct property_value_statics *impl = CONTAINING_RECORD( iface, struct property_value_statics, IActivationFactory_iface );
++    static IUnknown *marshal;
++    IUnknown *made;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++        || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IPropertyValueStatics ))
++        *out = &impl->IPropertyValueStatics_iface;
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++    {
++        if (!marshal)
++        {
++            if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)iface, &made ))) return hr;
++            if (InterlockedCompareExchangePointer( (void **)&marshal, made, NULL )) IUnknown_Release( made );
++        }
++        return IUnknown_QueryInterface( marshal, iid, out );
++    }
++    else
++    {
++        TRACE( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++/* 工厂跟着 dll 走，不数引用 */
++static ULONG STDMETHODCALLTYPE factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    TRACE( "iface %p, count %p, iids %p.\n", iface, count, iids );
++
++    if (!count || !iids) return E_POINTER;
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc( 2 * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IActivationFactory;
++    (*iids)[1] = IID_IPropertyValueStatics;
++    *count = 2;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_Foundation_PropertyValue,
++                                ARRAY_SIZE(RuntimeClass_Windows_Foundation_PropertyValue) - 1, name );
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    if (!level) return E_POINTER;
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    if (instance) *instance = NULL;
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IPropertyValueStatics, struct property_value_statics, IActivationFactory_iface )
++
++static HRESULT STDMETHODCALLTYPE statics_CreateEmpty( IPropertyValueStatics *iface, IInspectable **out )
++{
++    TRACE( "iface %p, out %p.\n", iface, out );
++    if (!out) return E_POINTER;
++    *out = NULL;
++    return S_OK;
++}
++
++/* 对象本来就是对象，原样给回去；空的不收，*out 也不动 */
++static HRESULT STDMETHODCALLTYPE statics_CreateInspectable( IPropertyValueStatics *iface, IInspectable *value, IInspectable **out )
++{
++    TRACE( "iface %p, value %p, out %p.\n", iface, value, out );
++    if (!value) return E_INVALIDARG;
++    if (!out) return E_POINTER;
++    IInspectable_AddRef( *out = value );
++    return S_OK;
++}
++
++#define CREATE( kind, type ) \
++static HRESULT STDMETHODCALLTYPE statics_Create##kind( IPropertyValueStatics *iface, type value, IInspectable **out ) \
++{ \
++    return create( PropertyType_##kind, FALSE, 1, &value, out ); \
++}
++#define CREATE_ARRAY( kind, type ) \
++static HRESULT STDMETHODCALLTYPE statics_Create##kind##Array( IPropertyValueStatics *iface, UINT32 count, type *value, \
++                                                              IInspectable **out ) \
++{ \
++    return create( PropertyType_##kind, TRUE, count, value, out ); \
++}
++
++SCALARS( CREATE )
++SCALARS( CREATE_ARRAY )
++CREATE_ARRAY( Inspectable, IInspectable * )
++
++static const struct IPropertyValueStaticsVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    /* IInspectable methods */
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    /* IPropertyValueStatics methods */
++    statics_CreateEmpty,
++    statics_CreateUInt8,
++    statics_CreateInt16,
++    statics_CreateUInt16,
++    statics_CreateInt32,
++    statics_CreateUInt32,
++    statics_CreateInt64,
++    statics_CreateUInt64,
++    statics_CreateSingle,
++    statics_CreateDouble,
++    statics_CreateChar16,
++    statics_CreateBoolean,
++    statics_CreateString,
++    statics_CreateInspectable,
++    statics_CreateGuid,
++    statics_CreateDateTime,
++    statics_CreateTimeSpan,
++    statics_CreatePoint,
++    statics_CreateSize,
++    statics_CreateRect,
++    statics_CreateUInt8Array,
++    statics_CreateInt16Array,
++    statics_CreateUInt16Array,
++    statics_CreateInt32Array,
++    statics_CreateUInt32Array,
++    statics_CreateInt64Array,
++    statics_CreateUInt64Array,
++    statics_CreateSingleArray,
++    statics_CreateDoubleArray,
++    statics_CreateChar16Array,
++    statics_CreateBooleanArray,
++    statics_CreateStringArray,
++    statics_CreateInspectableArray,
++    statics_CreateGuidArray,
++    statics_CreateDateTimeArray,
++    statics_CreateTimeSpanArray,
++    statics_CreatePointArray,
++    statics_CreateSizeArray,
++    statics_CreateRectArray,
++};
++
++static struct property_value_statics property_value_statics =
++{
++    { &factory_vtbl },
++    { &statics_vtbl },
++};
++
++IActivationFactory *property_value_factory = &property_value_statics.IActivationFactory_iface;
+--- a/dlls/wintypes/wintypes_private.idl
++++ /dev/null
+@@ -1,29 +0,0 @@
+-/*
+- * Copyright 2024 Zhiyi Zhang for CodeWeavers
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#pragma makedep header
+-
+-#ifdef __WIDL__
+-#pragma winrt ns_prefix
+-#endif
+-
+-import "windows.foundation.idl";
+-
+-declare {
+-    interface Windows.Foundation.IReference<HSTRING>;
+-}

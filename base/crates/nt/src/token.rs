@@ -773,6 +773,10 @@ impl Token {
     pub fn level(&self) -> Level {
         self.level
     }
+    /// 令牌号、登录号、改过几回（TOKEN_STATISTICS 里那三样）
+    pub fn numbers(&self) -> [u64; 3] {
+        [self.id, self.session, self.state().modified]
+    }
     pub fn owner_and_group(&self) -> (Sid, Sid) {
         let state = self.state();
         (state.owner.clone(), state.primary_group.clone())

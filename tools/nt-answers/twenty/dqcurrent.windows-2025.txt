@@ -1,0 +1,7 @@
+there 1 1 1
+none yet 00000000 0
+controller 00000000 1
+now 00000000 1
+the controller's own 1, the same twice 1
+a queue 00000000, itself 1
+another one here 00000000 2

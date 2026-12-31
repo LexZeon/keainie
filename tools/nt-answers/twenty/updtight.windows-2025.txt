@@ -1,0 +1,11 @@
+a copy: 7
+filled: table fits the headers 1, clear of the first section 1, room for one more 0, headers under the first page 1
+filled: 7
+one resource: 1
+after one: table fits the headers 1, clear of the first section 1, room for one more 1, headers under the first page 1, headers grew 1
+after one: not started 193
+has it 1
+a big one: 1
+after two: table fits the headers 1, clear of the first section 1, room for one more 1, headers under the first page 1, headers grew 1
+after two: not started 193
+has both 1 1

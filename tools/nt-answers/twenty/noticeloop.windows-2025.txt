@@ -1,0 +1,7 @@
+asked once: 1 notices, n/|/|/|
+again each time: 12 notices, nnnnnnnnnnnn/|/|/|/|/|/|
+again each time, only looking: 12 notices, nnnnnnnnnnnn/|/|/|/|/|/|
+two posted first: 6 notices, /p|/p|nnnnnn/|/|/|/|/|/|
+something to paint: 6 notices, nnnnnn/P|/|/|/|/|/|
+a timer due: 6 notices, nnnnnn/t|/|/|/|/|/|
+waiting: 5 notices before 113, nnnnn

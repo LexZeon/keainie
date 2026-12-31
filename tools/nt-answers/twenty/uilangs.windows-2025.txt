@@ -1,0 +1,210 @@
+nothing said
+  thread 0: 1 left dead, count 2, size 10:en-US|en||
+  thread 4: 1 left dead, count 2, size 11:0409|0009||
+  thread 8: 1 left dead, count 2, size 10:en-US|en||
+  thread 18: 1 left dead, count 2, size 10:en-US|en||
+  thread 28: 1 left dead, count 2, size 10:en-US|en||
+  thread 38: 1 left dead, count 2, size 10:en-US|en||
+  thread 48: 1 left dead, count 0, size 2:||
+  thread 58: 0 error 87, count 77, size 256
+  thread 68: 0 error 87, count 77, size 256
+  thread 78: 0 error 87, count 77, size 256
+  thread 34: 1 left dead, count 2, size 11:0409|0009||
+  thread 44: 1 left dead, count 0, size 2:||
+  process 8: 1 left dead, count 77, size 2:||
+  process 4: 1 left dead, count 77, size 2:||
+  one of the thread 409
+  odd flags c: 0 error 87, count 77, size 256
+  odd flags 1: 0 error 87, count 77, size 256
+  odd flags 2: 0 error 87, count 77, size 256
+  odd flags 80: 0 error 87, count 77, size 256
+  odd flags 100: 1 left dead, count 2, size 10:en-US|en||
+  odd flags 200: 1 left dead, count 2, size 10:en-US|en||
+  odd flags 400: 0 error 87, count 77, size 256
+  odd flags 108: 1 left dead, count 2, size 10:en-US|en||
+  odd flags 208: 1 left dead, count 2, size 10:en-US|en||
+  user 0: 1 left dead, count 1, size 7:en-US||
+  system 0: 1 left dead, count 1, size 7:en-US||
+  process 0: 1 left dead, count 77, size 2:||
+  user 8: 1 left dead, count 1, size 7:en-US||
+  system 8: 1 left dead, count 1, size 7:en-US||
+  process 8: 1 left dead, count 77, size 2:||
+  user 38: 0 error 87, count 77, size 256
+  system 38: 0 error 87, count 77, size 256
+  process 38: 0 error 87, count 77, size 256
+  system 408: 1 left dead, count 1, size 7:en-US||
+size only: 1 dead, 2, 10
+too small: 0 122, 2, 10, 0
+a size and no room: 0 87, 77, 9
+set two, process, 8: 1 error dead, count 2
+  now 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+the process said french and german
+  thread 0: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 4: 1 left dead, count 4, size 21:040C|0407|0409|0009||
+  thread 8: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 18: 1 left dead, count 6, size 28:fr-FR|fr|de-DE|de|en-US|en||
+  thread 28: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 38: 1 left dead, count 6, size 28:fr-FR|fr|de-DE|de|en-US|en||
+  thread 48: 1 left dead, count 0, size 2:||
+  thread 58: 0 error 87, count 77, size 256
+  thread 68: 0 error 87, count 77, size 256
+  thread 78: 0 error 87, count 77, size 256
+  thread 34: 1 left dead, count 6, size 31:040C|000C|0407|0007|0409|0009||
+  thread 44: 1 left dead, count 0, size 2:||
+  process 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+  process 4: 1 left dead, count 2, size 11:040C|0407||
+  one of the thread 40c
+set japanese, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:ja-JP||
+the thread said japanese
+  thread 0: 1 left dead, count 5, size 28:ja-JP|fr-FR|de-DE|en-US|en||
+  thread 4: 1 left dead, count 5, size 26:0411|040C|0407|0409|0009||
+  thread 8: 1 left dead, count 5, size 28:ja-JP|fr-FR|de-DE|en-US|en||
+  thread 18: 1 left dead, count 8, size 37:ja-JP|ja|fr-FR|fr|de-DE|de|en-US|en||
+  thread 28: 1 left dead, count 5, size 28:ja-JP|fr-FR|de-DE|en-US|en||
+  thread 38: 1 left dead, count 8, size 37:ja-JP|ja|fr-FR|fr|de-DE|de|en-US|en||
+  thread 48: 1 left dead, count 1, size 7:ja-JP||
+  thread 58: 0 error 87, count 77, size 256
+  thread 68: 0 error 87, count 77, size 256
+  thread 78: 0 error 87, count 77, size 256
+  thread 34: 1 left dead, count 8, size 41:0411|0011|040C|000C|0407|0007|0409|0009||
+  thread 44: 1 left dead, count 1, size 6:0411||
+  process 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+  process 4: 1 left dead, count 2, size 11:040C|0407||
+  one of the thread 411
+another thread
+  thread 0: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 4: 1 left dead, count 4, size 21:040C|0407|0409|0009||
+  thread 8: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 18: 1 left dead, count 6, size 28:fr-FR|fr|de-DE|de|en-US|en||
+  thread 28: 1 left dead, count 4, size 22:fr-FR|de-DE|en-US|en||
+  thread 38: 1 left dead, count 6, size 28:fr-FR|fr|de-DE|de|en-US|en||
+  thread 48: 1 left dead, count 0, size 2:||
+  thread 58: 0 error 87, count 77, size 256
+  thread 68: 0 error 87, count 77, size 256
+  thread 78: 0 error 87, count 77, size 256
+  thread 34: 1 left dead, count 6, size 31:040C|000C|0407|0007|0409|0009||
+  thread 44: 1 left dead, count 0, size 2:||
+  process 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+  process 4: 1 left dead, count 2, size 11:040C|0407||
+  one of the thread 40c
+set by number, thread, 4: 1 error dead, count 2
+  now 48: 1 left dead, count 2, size 13:de-DE|fr-FR||
+set by number, short, thread, 4: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set the same twice, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:fr-FR||
+set a parent, thread, 8: 1 error dead, count 2
+  now 48: 1 left dead, count 2, size 7:en|fr||
+set unknown, thread, 8: 0 error 1f, count 77
+  now 48: 1 left dead, count 2, size 7:en|fr||
+set one unknown of two, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set nonsense, thread, 8: 0 error 1f, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set nonsense by number, thread, 4: 0 error 1f, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set seven, thread, 8: 1 error dead, count 5
+  now 48: 1 left dead, count 5, size 31:fr-FR|de-DE|ja-JP|ko-KR|it-IT||
+set small letters, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:zh-CN||
+set no flags, thread, 0: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set both flags, thread, c: 0 error 57, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set other flags, thread, 18: 0 error 57, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set console, thread, 100: 1 error dead, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set console and a list, thread, 108: 0 error 57, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set complex, thread, 200: 1 error dead, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set filters off, thread, 1: 1 error dead, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set empty, thread, 8: 1 error dead, count 77
+  now 48: 1 left dead, count 0, size 2:||
+set german again, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set nothing, thread, 8: 1 error dead, count 77
+  now 48: 1 left dead, count 0, size 2:||
+set german again, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+set nothing, no flags, thread, 0: 1 error dead, count 77
+  now 48: 1 left dead, count 0, size 2:||
+set unknown, process, 8: 0 error 1f, count 77
+  now 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+set empty, process, 8: 1 error dead, count 77
+  now 8: 1 left dead, count 77, size 2:||
+set by number, process, 4: 1 error dead, count 1
+  now 8: 1 left dead, count 1, size 7:ja-JP||
+set no flags, process, 0: 1 error dead, count 1
+  now 8: 1 left dead, count 1, size 7:de-DE||
+set nothing, process, 8: 1 error dead, count 77
+  now 8: 1 left dead, count 77, size 2:||
+set two again, process, 8: 1 error dead, count 2
+  now 8: 1 left dead, count 2, size 13:fr-FR|de-DE||
+set nothing, no flags, process, 0: 1 error dead, count 77
+  now 8: 1 left dead, count 77, size 2:||
+no count wanted 1
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:zh-CN||
+  thread 38: 1 left dead, count 5, size 27:zh-CN|zh-Hans|zh|en-US|en||
+  thread 34: 1 left dead, count 5, size 26:0804|0004|7804|0409|0009||
+  one 804
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:zh-TW||
+  thread 38: 1 left dead, count 5, size 27:zh-TW|zh-Hant|zh|en-US|en||
+  thread 34: 1 left dead, count 5, size 26:0404|7C04|7804|0409|0009||
+  one 404
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:es-MX||
+  thread 38: 1 left dead, count 4, size 19:es-MX|es|en-US|en||
+  thread 34: 1 left dead, count 4, size 21:080A|000A|0409|0009||
+  one 80a
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 12:sr-Latn-RS||
+  thread 38: 1 left dead, count 5, size 32:sr-Latn-RS|sr-Latn|sr|en-US|en||
+  thread 34: 1 left dead, count 5, size 26:241A|701A|7C1A|0409|0009||
+  one 241a
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:pt-PT||
+  thread 38: 1 left dead, count 4, size 19:pt-PT|pt|en-US|en||
+  thread 34: 1 left dead, count 4, size 21:0816|0016|0409|0009||
+  one 816
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:nb-NO||
+  thread 38: 1 left dead, count 5, size 22:nb-NO|nb|no|en-US|en||
+  thread 34: 1 left dead, count 5, size 26:0414|7C14|0014|0409|0009||
+  one 414
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:en-GB||
+  thread 38: 1 left dead, count 3, size 16:en-GB|en|en-US||
+  thread 34: 1 left dead, count 3, size 16:0809|0009|0409||
+  one 809
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 9:zh-Hans||
+  thread 38: 1 left dead, count 4, size 21:zh-Hans|zh|en-US|en||
+  thread 34: 1 left dead, count 4, size 21:0004|7804|0409|0009||
+  one 4
+set parents, thread, 8: 1 error dead, count 1
+  now 48: 1 left dead, count 1, size 7:de-DE||
+  thread 38: 1 left dead, count 4, size 19:de-DE|de|en-US|en||
+  thread 34: 1 left dead, count 4, size 21:0407|0007|0409|0009||
+  one 407
+set parents, thread, 8: 0 error 1f, count 77
+  now 48: 1 left dead, count 1, size 7:de-DE||
+  thread 38: 1 left dead, count 4, size 19:de-DE|de|en-US|en||
+  thread 34: 1 left dead, count 4, size 21:0407|0007|0409|0009||
+  one 407
+a thread that says one language
+ said 407: 407
+  thread 48: 1 left dead, count 1, size 7:de-DE||
+  thread 38: 1 left dead, count 4, size 19:de-DE|de|en-US|en||
+ said 40c: 40c, now 40c
+  thread 48: 1 left dead, count 1, size 7:fr-FR||
+ said 1234: 40c 2, now 40c
+  thread 48: 1 left dead, count 1, size 7:fr-FR||
+ said 0: 40c, now 40c
+  thread 48: 1 left dead, count 1, size 7:fr-FR||
+done

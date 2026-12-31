@@ -787,18 +787,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「SendNotifyMessageW」：这条线程的窗口和 SendMessage 一样当场做，别的线程的放进它的队列就走。答 TRUE。
     /// 带着指针的不收（[`base_nt::remote::notify_error`]）
     pub(super) fn send_notify(&self, a: &Arguments) -> Status {
-        self.send_without_waiting(a, How::Notify)
+        self.send_without_waiting(a, How::Notify, false)
     }
 
     /// 文档「SendMessageCallbackW」：同 [`Calls::send_notify`]，窗口过程答了以后调回调：这条线程的窗口当场就调，
-    /// 别的线程的等这条线程取消息时调
+    /// 别的线程的等这条线程取消息时调。
+    /// 没给回调、附带的数正好是 1 的是另一种：一律排队，自己线程的窗口也等取消息时才收，收的人看到的是「通知」
+    /// （`twenty/sendcb.c` 的 `no callback, data 1`；0、2、3、-1 都不是）。拿着锁给自己发消息的程序靠它
     pub(super) fn send_callback(&self, a: &Arguments) -> Status {
         let read = |at| self.memory.read_i64(at).map(|v| v as u64);
         let (Some(callback), Some(data)) = (read(a.get(4)), read(a.get(4) + 8)) else { return Status(0) };
-        self.send_without_waiting(a, How::Callback { callback, data })
+        if (callback, data) == (0, 1) {
+            return self.send_without_waiting(a, How::Notify, true);
+        }
+        self.send_without_waiting(a, How::Callback { callback, data }, false)
     }
 
-    fn send_without_waiting(&self, a: &Arguments, how: How) -> Status {
+    /// `queued`：自己线程的窗口也排队，不当场做
+    fn send_without_waiting(&self, a: &Arguments, how: How, queued: bool) -> Status {
         let (hwnd, message, lparam) = (a.get(0), a.get(1) as u32, a.get(3));
         let wparam = super::abroad::sent(message, a.get(2));
         let ansi = a.get(6) as u32 != 0;
@@ -808,9 +814,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 没发出去的错误码；0 是照真 Windows 不动它
         let error = std::cell::Cell::new(ERROR_INVALID_WINDOW_HANDLE);
         let everyone = hwnd == HWND_BROADCAST;
-        let settings = how == How::Notify
-            && matches!(message, 0x1a | 0x1b)
-            && (everyone || super::abroad::is_for_another() && a.get(4) == 1);
+        let notify = how == How::Notify && !queued;
+        let settings =
+            notify && matches!(message, 0x1a | 0x1b) && (everyone || super::abroad::is_for_another() && a.get(4) == 1);
         let one = |full: u32| -> bool {
             let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
             // 发的人不等，指着的内容留不住
@@ -819,7 +825,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return false;
             }
             // 群发的自己的窗口也排着，这条线程取消息时才做（`broadcast_notify_*` 的 then）
-            if owner != me || everyone {
+            if owner != me || everyone || queued {
                 return self.drop_off(owner, &Arc::new(self.letter(full, message, wparam, lparam, ansi, how, me)));
             }
             let result = self.call_procedure(full, message, wparam, lparam, &[], ansi).map_or(0, |(result, _)| result);
@@ -830,10 +836,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 发给所有顶层窗口的，SendNotifyMessage 带着指针也发（文档「WM_SETTINGCHANGE」），SendMessageCallback 不收
         // （wparams.c 的 `broadcast_*`）
-        let done = if everyone && how != How::Notify && base_nt::remote::refuses_notify(message, lparam) {
+        let done = if everyone && !notify && base_nt::remote::refuses_notify(message, lparam) {
             error.set(super::abroad::ERROR_MESSAGE_SYNC_ONLY);
             false
-        } else if everyone && how == How::Notify {
+        } else if everyone && notify {
             for window in self.broadcast_targets(a) {
                 one(window);
             }

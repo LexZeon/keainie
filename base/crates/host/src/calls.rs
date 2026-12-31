@@ -176,6 +176,7 @@ const INHERIT_HANDLES: u32 = 0x4;
 mod abroad;
 mod adapters;
 mod alert;
+mod alpc;
 mod apc;
 mod arrange;
 mod basics;
@@ -475,6 +476,8 @@ pub struct Calls<H: Host, P> {
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
+    /// 说过自己认得触控板（[`Calls::register_touch_pad_capable`]）
+    touch_pad: std::sync::atomic::AtomicBool,
     /// 屏幕（系统指标里和屏幕有关的那些，ADR 0218）：首次查询的单一倍数缓存。
     /// ADR 0339：混合屏或收到屏幕变化通知以后从新布局读。
     screen: std::sync::OnceLock<base_nt::metrics::Screen>,
@@ -483,6 +486,8 @@ pub struct Calls<H: Host, P> {
     empty_scheme: std::sync::OnceLock<u64>,
     /// GetDoubleClickTime 答的（SetDoubleClickTime 改，ADR 0291）：毫秒，默认 500
     double_click: std::sync::atomic::AtomicU32,
+    /// 程序改过的系统参数（只在这个进程里算数）：问的编号 → 新的数（`calls/params.rs`）
+    changed_parameters: std::sync::Mutex<std::collections::BTreeMap<u32, u32>>,
     /// SPI_GETDRAGFULLWINDOWS。窗口跟手是 Mac 原有的默认，无窗口桌面照 Window/zm_metrics。
     drag_full: AtomicBool,
     /// 上一下按下，算双击用（[`base_nt::input::Clicks`]）
@@ -748,6 +753,15 @@ struct Entry<H: Host, P> {
     kept: Option<crate::dirty::Kept>,
 }
 
+/// [`Calls::take_message`] 没取成的两种
+#[derive(Debug, PartialEq)]
+enum NotTaken {
+    /// 程序给的 MSG 写不进去
+    NoAccess,
+    /// 排着的取完了，先告诉这个窗口（[`base_nt::queue::Queue::ask_notice`]），再接着取
+    Notice(u32),
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub fn new(this: P, pages: H::Pages) -> Calls<H, P> {
         let space = Space::new(pages);
@@ -806,12 +820,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             nc_destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
             input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
+            touch_pad: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             paint: paint::State::default(),
             screen: std::sync::OnceLock::new(),
             pixels: std::sync::OnceLock::new(),
             empty_scheme: std::sync::OnceLock::new(),
             double_click: std::sync::atomic::AtomicU32::new(500),
+            changed_parameters: std::sync::Mutex::default(),
             drag_full: AtomicBool::new(!crate::cocoa::headless()),
             clicks: std::sync::Mutex::default(),
             clipboard: Arc::default(),
@@ -1151,6 +1167,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetRawInputBuffer" => Self::raw_input_buffer,
             "NtUserGetRawInputDeviceInfo" => Self::raw_device_info,
             "NtUserEnableMouseInPointer" => Self::enable_mouse_in_pointer,
+            "NtUserEnableMouseInPointerForThread" => Self::enable_mouse_in_pointer_for_thread,
+            "NtUserRegisterTouchPadCapable" => Self::register_touch_pad_capable,
+            "NtUserScheduleDispatchNotification" => Self::schedule_dispatch_notification,
             "NtUserExcludeUpdateRgn" => Self::exclude_update_rgn,
             "NtUserGetProcessDefaultLayout" => Self::process_layout,
             "NtUserGetWindowContextHelpId" => Self::help_id,
@@ -5103,6 +5122,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             scroll_ansi: false,
             // 两种跟着父窗口，借来的 user32 一律用 W 版函数建：多文档的子窗口跟着客户窗口当前过程的版本（真机 ansiold.c 的 Mdi/*_subA、subW）；
             // 下拉框里头的编辑框跟着下拉框，不看下拉框是哪个类、哪一版登记的（procinner.c 的 `5:Combo*`）
+            in_destroy: false,
             made_ansi: a.get(16) as u32 != 0
                 || ex_style & base_nt::window::WS_EX_MDICHILD != 0
                     && self.windows.with(given_parent, |p| p.shown_ansi).unwrap_or(false)
@@ -7239,11 +7259,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         now: base_nt::queue::Now,
         focus: u32,
         again: bool,
-    ) -> Option<Result<(base_nt::queue::Message, bool), ()>> {
+    ) -> Option<Result<(base_nt::queue::Message, bool), NotTaken>> {
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
-        let taken = queue.take_marked(filter, false, windows);
+        let mut taken = queue.take_queued(filter, false, windows);
+        if taken.is_none() {
+            if let Some(hwnd) = queue.pop_notice() {
+                return Some(Err(NotTaken::Notice(hwnd)));
+            }
+            taken = queue.take_made(filter, false, windows);
+        }
         if taken.is_some() || !again {
             queue.looked(now.at, base_nt::queue::Look::of_filter(&filter));
         }
@@ -7251,7 +7277,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 「MSG」「GetMessagePos」：程序看到的副本按取消息的线程，命中仍用原点。
         let pt = self.message_screen(found.pt);
         if !memory.write(at, &base_nt::queue::Message { pt, ..found }.to_bytes()) {
-            return Some(Err(()));
+            return Some(Err(NotTaken::NoAccess));
         }
         if remove {
             queue.remove_seen(filter, &found, input);
@@ -7329,7 +7355,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     continue;
                 }
                 Some(Ok(_)) => Status(1),
-                Some(Err(())) => {
+                Some(Err(NotTaken::Notice(hwnd))) => {
+                    self.tell_dispatch(hwnd);
+                    continue;
+                }
+                Some(Err(NotTaken::NoAccess)) => {
                     self.set_last_error(ERROR_NOACCESS);
                     Status(0)
                 }
@@ -7388,7 +7418,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status(u32::from(message.message != base_nt::queue::WM_QUIT));
                 }
-                Some(Err(())) => {
+                Some(Err(NotTaken::Notice(hwnd))) => {
+                    drop(queues);
+                    self.tell_dispatch(hwnd);
+                }
+                Some(Err(NotTaken::NoAccess)) => {
                     self.set_last_error(ERROR_NOACCESS);
                     return Status(u32::MAX);
                 }
@@ -8011,6 +8045,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 真机 edit/breakclass：多行框给断词回调和 EM_GETHANDLE、EM_SETHANDLE 用建窗时的编码。
             // 只供本进程的 user32 在 WM_NCCREATE 里问，不从共享桌面推断。
             CALL_HWND_EDIT_ENCODING => self.windows.with(hwnd, |w| if w.made_ansi { 1 } else { 2 }),
+            // 从收 WM_DESTROY 起答 128，平常答 0（twenty/appkit.c）；窗口不在的错误码 1400
+            CALL_HWND_IN_DESTROY => {
+                self.window_or_1400(hwnd).and_then(|_| self.windows.with(hwnd, |w| if w.in_destroy { 128 } else { 0 }))
+            }
             // 文档「IsWindowVisible」：自己、父窗口、父窗口的父窗口……都有 WS_VISIBLE 才答非 0
             CALL_HWND_IS_WINDOW_VISIBLE => Some(u32::from(self.visible(hwnd))),
             // Windows::find 只认低 32 位整个对得上的句柄，没找到也原样给。这里不问窗口在不在。
@@ -8745,7 +8783,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.is_there(hwnd) {
             self.clipboard_owner_leaves(hwnd);
         }
-        if self.is_there(hwnd) {
+        if self.windows.with(hwnd.into(), |w| w.in_destroy = true).is_some() {
             let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
         }
         if !self.is_there(hwnd) {

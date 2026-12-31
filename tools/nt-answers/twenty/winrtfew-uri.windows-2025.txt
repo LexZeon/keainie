@@ -1,0 +1,723 @@
+uri 0
+  00000000 1
+  ids 00000000 4
+    {9E365E57-48B2-4160-956F-C7385120BBFC}
+    {00000038-0000-0000-C000-000000000046}
+    {758D9661-221C-480F-A339-50656673F46F}
+    {96369F54-8EB6-48F0-ABCE-C1B211E627C3}
+  name 00000000 "Windows.Foundation.Uri"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+  absolute 00000000 "http://www.example.com/"
+  display 00000000 "http://www.example.com/"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "www.example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://www.example.com/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://www.example.com/"
+  iri 00000000 "http://www.example.com/"
+  string 00000000 "http://www.example.com/"
+uri 1
+  00000000 1
+  absolute 00000000 "http://www.example.com/"
+  display 00000000 "http://www.example.com/"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "www.example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://www.example.com"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://www.example.com/"
+  iri 00000000 "http://www.example.com/"
+  string 00000000 "http://www.example.com/"
+uri 2
+  00000000 1
+  absolute 00000000 "http://User:Pass\u0040www.example.com:8080/a/c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+  display 00000000 "http://www.example.com:8080/a/c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+  domain 00000000 "example.com"
+  extension 00000000 ".TXT"
+  fragment 00000000 "#Frag%20ment"
+  host 00000000 "www.example.com"
+  password 00000000 "Pass"
+  path 00000000 "/a/c%20d/file.name.TXT"
+  query 00000000 "?x=1&y=a+b"
+  raw 00000000 "HTTP://User:Pass\u0040WWW.Example.COM:8080/a/b/../c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+  scheme 00000000 "http"
+  user 00000000 "User"
+  port 00000000 8080
+  suspicious 00000000 0
+  canonical 00000000 "http://User:Pass\u0040www.example.com:8080/a/c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+  iri 00000000 "http://www.example.com:8080/a/c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+  string 00000000 "http://User:Pass\u0040www.example.com:8080/a/c%20d/file.name.TXT?x=1&y=a+b#Frag%20ment"
+uri 3
+  00000000 1
+  absolute 00000000 "https://example.co.uk/a%20b/\u4e2d\u6587?q=\u4e2d#\u4e2d"
+  display 00000000 "https://example.co.uk/a%20b/\u4e2d\u6587?q=\u4e2d#\u4e2d"
+  domain 00000000 "example.co.uk"
+  extension 00000000 null
+  fragment 00000000 "#\u4e2d"
+  host 00000000 "example.co.uk"
+  password 00000000 null
+  path 00000000 "/a%20b/\u4e2d\u6587"
+  query 00000000 "?q=\u4e2d"
+  raw 00000000 "https://example.co.uk:443/a b/\u4e2d\u6587?q=\u4e2d#\u4e2d"
+  scheme 00000000 "https"
+  user 00000000 null
+  port 00000000 443
+  suspicious 00000000 0
+  canonical 00000000 "https://example.co.uk/a%20b/%E4%B8%AD%E6%96%87?q=%E4%B8%AD#%E4%B8%AD"
+  iri 00000000 "https://example.co.uk/a%20b/\u4e2d\u6587?q=\u4e2d#\u4e2d"
+  string 00000000 "https://example.co.uk/a%20b/\u4e2d\u6587?q=\u4e2d#\u4e2d"
+uri 4
+  00000000 1
+  absolute 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+  display 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+  domain 00000000 null
+  extension 00000000 ".xaml"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Microsoft.UI.Xaml/Themes/generic.xaml"
+  query 00000000 null
+  raw 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+  iri 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+  string 00000000 "ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml"
+uri 5
+  00000000 1
+  absolute 00000000 "ms-appx:///Views/MainWindow.xaml"
+  display 00000000 "ms-appx:///Views/MainWindow.xaml"
+  domain 00000000 null
+  extension 00000000 ".xaml"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Views/MainWindow.xaml"
+  query 00000000 null
+  raw 00000000 "ms-appx:///Views/MainWindow.xaml"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx:///Views/MainWindow.xaml"
+  iri 00000000 "ms-appx:///Views/MainWindow.xaml"
+  string 00000000 "ms-appx:///Views/MainWindow.xaml"
+uri 6
+  00000000 1
+  absolute 00000000 "ms-appx://app/Assets/a%20b.png"
+  display 00000000 "ms-appx://app/Assets/a%20b.png"
+  domain 00000000 null
+  extension 00000000 ".png"
+  fragment 00000000 null
+  host 00000000 "app"
+  password 00000000 null
+  path 00000000 "/Assets/a%20b.png"
+  query 00000000 null
+  raw 00000000 "ms-appx://app/Assets/a%20b.png"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx://app/Assets/a%20b.png"
+  iri 00000000 "ms-appx://app/Assets/a%20b.png"
+  string 00000000 "ms-appx://app/Assets/a%20b.png"
+uri 7
+  00000000 1
+  absolute 00000000 "ms-appdata:///local/x.png"
+  display 00000000 "ms-appdata:///local/x.png"
+  domain 00000000 null
+  extension 00000000 ".png"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/local/x.png"
+  query 00000000 null
+  raw 00000000 "ms-appdata:///local/x.png"
+  scheme 00000000 "ms-appdata"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appdata:///local/x.png"
+  iri 00000000 "ms-appdata:///local/x.png"
+  string 00000000 "ms-appdata:///local/x.png"
+uri 8
+  00000000 1
+  absolute 00000000 "ms-resource:///Files/a"
+  display 00000000 "ms-resource:///Files/a"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Files/a"
+  query 00000000 null
+  raw 00000000 "ms-resource:///Files/a"
+  scheme 00000000 "ms-resource"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-resource:///Files/a"
+  iri 00000000 "ms-resource:///Files/a"
+  string 00000000 "ms-resource:///Files/a"
+uri 9
+  00000000 1
+  absolute 00000000 "file:///C:/Dir/a%20b.txt"
+  display 00000000 "file:///C:/Dir/a%20b.txt"
+  domain 00000000 null
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/C:/Dir/a%20b.txt"
+  query 00000000 null
+  raw 00000000 "file:///C:/Dir/a b.txt"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file:///C:/Dir/a%20b.txt"
+  iri 00000000 "file:///C:/Dir/a%20b.txt"
+  string 00000000 "file:///C:/Dir/a%20b.txt"
+uri 10
+  00000000 1
+  absolute 00000000 "file://server/share/x.txt"
+  display 00000000 "file://server/share/x.txt"
+  domain 00000000 null
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 "server"
+  password 00000000 null
+  path 00000000 "/share/x.txt"
+  query 00000000 null
+  raw 00000000 "file://server/share/x.txt"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file://server/share/x.txt"
+  iri 00000000 "file://server/share/x.txt"
+  string 00000000 "file://server/share/x.txt"
+uri 11
+  00000000 1
+  absolute 00000000 "file:///C:/Dir/a%20b.txt"
+  display 00000000 "file:///C:/Dir/a%20b.txt"
+  domain 00000000 null
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/C:/Dir/a%20b.txt"
+  query 00000000 null
+  raw 00000000 "C:\Dir\a b.txt"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file:///C:/Dir/a%20b.txt"
+  iri 00000000 "file:///C:/Dir/a%20b.txt"
+  string 00000000 "file:///C:/Dir/a%20b.txt"
+uri 12
+  00000000 1
+  absolute 00000000 "file://server/share/x.txt"
+  display 00000000 "file://server/share/x.txt"
+  domain 00000000 null
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 "server"
+  password 00000000 null
+  path 00000000 "/share/x.txt"
+  query 00000000 null
+  raw 00000000 "\\server\share\x.txt"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file://server/share/x.txt"
+  iri 00000000 "file://server/share/x.txt"
+  string 00000000 "file://server/share/x.txt"
+uri 13
+  00000000 1
+  absolute 00000000 "mailto:someone\u0040example.com"
+  display 00000000 "mailto:someone\u0040example.com"
+  domain 00000000 null
+  extension 00000000 ".com"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "someone\u0040example.com"
+  query 00000000 null
+  raw 00000000 "mailto:someone\u0040example.com"
+  scheme 00000000 "mailto"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "mailto:someone\u0040example.com"
+  iri 00000000 "mailto:someone\u0040example.com"
+  string 00000000 "mailto:someone\u0040example.com"
+uri 14
+  00000000 1
+  absolute 00000000 "about:blank"
+  display 00000000 "about:blank"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "blank"
+  query 00000000 null
+  raw 00000000 "about:blank"
+  scheme 00000000 "about"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "about:blank"
+  iri 00000000 "about:blank"
+  string 00000000 "about:blank"
+uri 15
+  00000000 1
+  absolute 00000000 "javascript:alert(1)"
+  display 00000000 "javascript:alert(1)"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "alert(1)"
+  query 00000000 null
+  raw 00000000 "javascript:alert(1)"
+  scheme 00000000 "javascript"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "javascript:alert(1)"
+  iri 00000000 "javascript:alert(1)"
+  string 00000000 "javascript:alert(1)"
+uri 16
+  00000000 1
+  absolute 00000000 "data:text/plain,hello"
+  display 00000000 "data:text/plain,hello"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "text/plain,hello"
+  query 00000000 null
+  raw 00000000 "data:text/plain,hello"
+  scheme 00000000 "data"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "data:text/plain,hello"
+  iri 00000000 "data:text/plain,hello"
+  string 00000000 "data:text/plain,hello"
+uri 17
+  00000000 1
+  absolute 00000000 "urn:isbn:123"
+  display 00000000 "urn:isbn:123"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "isbn:123"
+  query 00000000 null
+  raw 00000000 "urn:isbn:123"
+  scheme 00000000 "urn"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "urn:isbn:123"
+  iri 00000000 "urn:isbn:123"
+  string 00000000 "urn:isbn:123"
+uri 18
+  00000000 1
+  absolute 00000000 "ftp://ftp.example.com/a.zip"
+  display 00000000 "ftp://ftp.example.com/a.zip"
+  domain 00000000 "example.com"
+  extension 00000000 ".zip"
+  fragment 00000000 null
+  host 00000000 "ftp.example.com"
+  password 00000000 null
+  path 00000000 "/a.zip"
+  query 00000000 null
+  raw 00000000 "ftp://ftp.example.com/a.zip"
+  scheme 00000000 "ftp"
+  user 00000000 null
+  port 00000000 21
+  suspicious 00000000 0
+  canonical 00000000 "ftp://ftp.example.com/a.zip"
+  iri 00000000 "ftp://ftp.example.com/a.zip"
+  string 00000000 "ftp://ftp.example.com/a.zip"
+uri 19
+  00000000 1
+  absolute 00000000 "http://[::1]/x"
+  display 00000000 "http://[::1]/x"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "::1"
+  password 00000000 null
+  path 00000000 "/x"
+  query 00000000 null
+  raw 00000000 "http://[::1]:80/x"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://[::1]/x"
+  iri 00000000 "http://[::1]/x"
+  string 00000000 "http://[::1]/x"
+uri 20
+  00000000 1
+  absolute 00000000 "http://127.0.0.1/x"
+  display 00000000 "http://127.0.0.1/x"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "127.0.0.1"
+  password 00000000 null
+  path 00000000 "/x"
+  query 00000000 null
+  raw 00000000 "http://127.0.0.1/x"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://127.0.0.1/x"
+  iri 00000000 "http://127.0.0.1/x"
+  string 00000000 "http://127.0.0.1/x"
+uri 21
+  00000000 1
+  absolute 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  display 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  domain 00000000 "\u4f8b\u5b50.\u6d4b\u8bd5"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "\u4f8b\u5b50.\u6d4b\u8bd5"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 1
+  canonical 00000000 "http://xn--fsqu00a.xn--0zwm56d/"
+  iri 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  string 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+uri 22
+  00000000 1
+  absolute 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  display 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  domain 00000000 "\u4f8b\u5b50.\u6d4b\u8bd5"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "\u4f8b\u5b50.\u6d4b\u8bd5"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://xn--fsqu00a.xn--0zwm56d/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 1
+  canonical 00000000 "http://xn--fsqu00a.xn--0zwm56d/"
+  iri 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+  string 00000000 "http://\u4f8b\u5b50.\u6d4b\u8bd5/"
+uri 23
+  00000000 1
+  absolute 00000000 "http://localhost/a.b/c"
+  display 00000000 "http://localhost/a.b/c"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "localhost"
+  password 00000000 null
+  path 00000000 "/a.b/c"
+  query 00000000 null
+  raw 00000000 "http://localhost/a.b/c"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://localhost/a.b/c"
+  iri 00000000 "http://localhost/a.b/c"
+  string 00000000 "http://localhost/a.b/c"
+uri 24
+  00000000 1
+  absolute 00000000 "http://a/b/d//e"
+  display 00000000 "http://a/b/d//e"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "a"
+  password 00000000 null
+  path 00000000 "/b/d//e"
+  query 00000000 null
+  raw 00000000 "http://a/b/./c/../d//e"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://a/b/d//e"
+  iri 00000000 "http://a/b/d//e"
+  string 00000000 "http://a/b/d//e"
+uri 25
+  00000000 1
+  absolute 00000000 "ms-settings:display"
+  display 00000000 "ms-settings:display"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "display"
+  query 00000000 null
+  raw 00000000 "ms-settings:display"
+  scheme 00000000 "ms-settings"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-settings:display"
+  iri 00000000 "ms-settings:display"
+  string 00000000 "ms-settings:display"
+uri 26
+  00000000 1
+  absolute 00000000 "custom://Host/Path/x"
+  display 00000000 "custom://Host/Path/x"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "Host"
+  password 00000000 null
+  path 00000000 "/Path/x"
+  query 00000000 null
+  raw 00000000 "custom://Host/Path/x"
+  scheme 00000000 "custom"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "custom://Host/Path/x"
+  iri 00000000 "custom://Host/Path/x"
+  string 00000000 "custom://Host/Path/x"
+uri 27
+  00000000 1
+  absolute 00000000 "custom:/a/b.c"
+  display 00000000 "custom:/a/b.c"
+  domain 00000000 null
+  extension 00000000 ".c"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/a/b.c"
+  query 00000000 null
+  raw 00000000 "custom:/a/b.c"
+  scheme 00000000 "custom"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "custom:/a/b.c"
+  iri 00000000 "custom:/a/b.c"
+  string 00000000 "custom:/a/b.c"
+uri 28
+  80070057 0
+uri 29
+  00000000 1
+  absolute 00000000 "http://example.com/?x"
+  display 00000000 "http://example.com/?x"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 "?x"
+  raw 00000000 "http://example.com?x"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/?x"
+  iri 00000000 "http://example.com/?x"
+  string 00000000 "http://example.com/?x"
+uri 30
+  00000000 1
+  absolute 00000000 "http://example.com/#y"
+  display 00000000 "http://example.com/#y"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 "#y"
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://example.com#y"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/#y"
+  iri 00000000 "http://example.com/#y"
+  string 00000000 "http://example.com/#y"
+uri 31
+  00000000 1
+  absolute 00000000 "http://a.b.example.com.cn/"
+  display 00000000 "http://a.b.example.com.cn/"
+  domain 00000000 "example.com.cn"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "a.b.example.com.cn"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://a.b.example.com.cn/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://a.b.example.com.cn/"
+  iri 00000000 "http://a.b.example.com.cn/"
+  string 00000000 "http://a.b.example.com.cn/"
+uri 32
+  00000000 1
+  absolute 00000000 "file:///x:y"
+  display 00000000 "file:///x:y"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/x:y"
+  query 00000000 null
+  raw 00000000 "x:y"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file:///x:y"
+  iri 00000000 "file:///x:y"
+  string 00000000 "file:///x:y"
+uri 33
+  80070057 0
+uri 34
+  00000000 1
+  absolute 00000000 "http:///nohost"
+  display 00000000 "http:///nohost"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/nohost"
+  query 00000000 null
+  raw 00000000 "http:///nohost"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http:///nohost"
+  iri 00000000 "http:///nohost"
+  string 00000000 "http:///nohost"
+uri 35
+  00000000 1
+  absolute 00000000 "http:///"
+  display 00000000 "http:///"
+  domain 00000000 null
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http:///"
+  iri 00000000 "http:///"
+  string 00000000 "http:///"
+uri 36
+  80070057 0
+uri 37
+  80070057 0
+uri 38
+  80004003 0
+uri 39
+  00000000 1
+  absolute 00000000 "http://example.com/"
+  display 00000000 "http://example.com/"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://example.com/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/"
+  iri 00000000 "http://example.com/"
+  string 00000000 "http://example.com/"
+uri 40
+  00000000 1
+  absolute 00000000 "http://exa%20mple.com/"
+  display 00000000 "http://exa%20mple.com/"
+  domain 00000000 "exa%20mple.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "exa%20mple.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://exa mple.com/"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://exa%20mple.com/"
+  iri 00000000 "http://exa%20mple.com/"
+  string 00000000 "http://exa%20mple.com/"
+uri 41
+  00000000 1
+  absolute 00000000 "http://user\u0040example.com/"
+  display 00000000 "http://example.com/"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "http://user\u0040example.com/"
+  scheme 00000000 "http"
+  user 00000000 "user"
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://user\u0040example.com/"
+  iri 00000000 "http://example.com/"
+  string 00000000 "http://user\u0040example.com/"
+done

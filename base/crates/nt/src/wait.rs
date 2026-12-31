@@ -144,6 +144,7 @@ fn object_key<H: Host>(object: &Object<H>) -> Option<usize> {
         Object::Process(p) => Some(key_of(&**p)),
         Object::Job(j) => Some(key_of(&**j)),
         Object::Debug(d) => Some(key_of(&**d)),
+        Object::Port(port) => port.end().bell().map(|bell| key_of(&**bell)),
         _ => None,
     }
 }
@@ -273,6 +274,8 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         // 等它的一律马上等到（waitpacket2.c 的 `wait packet`）
         Object::WaitPacket(_) => Ok(Got::Yes),
         Object::Debug(port) => Ok(port.is_set().into()),
+        // 有信才触发的是一个信号量，别的一直触发着（twenty/alpc4.c 的 `two letters`、`accepted`）
+        Object::Port(port) => Ok(port.end().bell().is_none_or(|b| if take { b.take() } else { b.available() }).into()),
         // 不能等的（/section、/directory、/directory_synchronize、NtCreateDirectoryObject/wait、NtAllocateReserveObject/wait）；链接没问过
         // 窗口站、桌面能不能等没问过，先和这些一样
         Object::Section(_)

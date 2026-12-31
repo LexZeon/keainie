@@ -1,0 +1,90 @@
+-- listener 10000, attribute none, flags 0 context 0 qos 0
+  connect: 00000000 200a valid 08000000, security flags 0 qos 0 context 0, wears: 00000000 error 1008
+  client: 00000000
+  ask: 00000000 2001 valid 28000000, security flags 0 qos 0 context 0, wears: 00000000 error 1008
+  server wears: 00000000 level 1
+-- listener 10000, attribute sent, flags 0 context -2 qos 0
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  same context
+  server wears: 00000000 level 1
+-- listener 10000, attribute sent, flags 0 context 0 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 10000, attribute sent, flags 0 context -1 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 10000, attribute sent, flags 0 context 4 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 10000, attribute sent, flags 10000 context -2 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 10000, attribute sent, flags 20000 context -2 qos 0
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context a handle, wears: 00000000 level 1
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context a handle, wears: 00000000 level 1
+  same context
+  server wears: 00000000 level 1
+-- listener 10000, attribute sent, flags 40000 context -2 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c000000d
+-- listener 10000, attribute sent, flags 0 context -2 qos 1
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  same context
+  server wears: 00000000 level 2
+-- listener 10000, attribute sent, flags 20000 context 0 qos 1
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 10000, attribute sent, flags 1 context -2 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c000000d
+-- listener 10000, attribute sent, flags 0 context -2 qos 0
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  same context
+  server wears: 00000000 level 1
+-- listener 0, attribute none, flags 0 context 0 qos 0
+  connect: 00000000 200a valid 08000000, security flags 0 qos 0 context 0, wears: c0000022 error 1008
+  client: 00000000
+  ask: 00000000 2001 valid 28000000, security flags 0 qos 0 context 0, wears: c0000022 error 1008
+  server wears: 00000000 level 1
+-- listener 0, attribute sent, flags 0 context -2 qos 0
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  same context
+  server wears: 00000000 level 1
+-- listener 0, attribute sent, flags 0 context 0 qos 0
+  connect: 00000102 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 0, attribute sent, flags 0 context -2 qos 1
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  same context
+  server wears: 00000000 level 2
+-- listener 70000, attribute none, flags 0 context 0 qos 0
+  connect: 00000000 200a valid 08000000, security flags 0 qos 0 context 0, wears: 00000000 error 1008
+  client: 00000000
+  ask: 00000000 2001 valid 28000000, security flags 0 qos 0 context 0, wears: 00000000 error 1008
+  server wears: 00000000 level 1
+-- listener 70000, attribute sent, flags 0 context -2 qos 0
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 1
+  same context
+  server wears: 00000000 level 1
+-- listener 70000, attribute sent, flags 0 context 0 qos 0
+  connect: c0000001 0000 valid 00000000, security flags 0 qos 0 context 0, wears: c000000d error 1008
+  client: c0000008
+-- listener 70000, attribute sent, flags 0 context -2 qos 1
+  connect: 00000000 200a valid 88000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  client: 00000000
+  ask: 00000000 2001 valid a8000000, security flags 0 qos 0 context -1, wears: 00000000 level 2
+  same context
+  server wears: 00000000 level 2

@@ -1,0 +1,156 @@
+version in both lists, named types in both
+ without the language file
+  as data: MUI main version main manifest found extra main
+  as data and image: MUI main version main manifest found extra main
+  loaded: MUI main version main manifest found extra main
+  types: EXTRA MUI 16
+  names: MUI 1 version 1 manifest failed 1813 extra 1 2
+  languages: MUI 409 version 409 manifest failed 1813 extra 409
+  a name only the main file has: main
+  a language nobody has: none 1815
+  file info: 1, type 2, language en-US
+  version: fixed 1, text main text
+  version, neutral: fixed 1, text main text
+  version, localised: fixed 1, text main text
+  version, both: fixed 1, text main text
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+ with the language file
+  as data: MUI main version main manifest found extra file
+  as data and image: MUI main version main manifest found extra file
+  loaded: MUI main version main manifest found extra file
+  types: EXTRA MUI 16
+  names: MUI 1 version 1 manifest failed 1813 extra 1 2
+  languages: MUI 409 version 409 manifest failed 1813 extra 409
+  a name only the main file has: main
+  a language nobody has: none 1815
+  file info: 1, type 2, language en-US
+  version: fixed 1, text file text
+  version, neutral: fixed 1, text main text
+  version, localised: fixed 5, text file text
+  version, both: fixed 1, text file text
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+  file info: 1, type 4, language en-US
+  version of the file itself: no version, 1813
+  the same, neutral: fixed 5, text file text
+version only in its own list
+ without the language file
+  as data: MUI main version main manifest found extra main
+  as data and image: MUI main version main manifest found extra main
+  loaded: MUI main version main manifest found extra main
+  types: EXTRA MUI 16
+  names: MUI 1 version 1 manifest failed 1813 extra 1 2
+  languages: MUI 409 version 409 manifest failed 1813 extra 409
+  a name only the main file has: main
+  a language nobody has: none 1815
+  file info: 1, type 2, language en-US
+  version: fixed 1, text main text
+  version, neutral: fixed 1, text main text
+  version, localised: fixed 1, text main text
+  version, both: fixed 1, text main text
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+ with the language file
+  as data: MUI main version main manifest found extra main
+  as data and image: MUI main version main manifest found extra main
+  loaded: MUI main version main manifest found extra main
+  types: EXTRA MUI 16
+  names: MUI 1 version 1 manifest failed 1813 extra 1 2
+  languages: MUI 409 version 409 manifest failed 1813 extra 409
+  a name only the main file has: main
+  a language nobody has: none 1815
+  file info: 1, type 2, language en-US
+  version: fixed 1, text main text
+  version, neutral: fixed 1, text main text
+  version, localised: fixed 1, text main text
+  version, both: fixed 1, text main text
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+  file info: 1, type 4, language en-US
+  version of the file itself: no version, 1813
+  the same, neutral: fixed 5, text file text
+version only in the file's list
+ without the language file
+  as data: MUI main version main manifest found extra none 15100
+  as data and image: MUI main version main manifest found extra none 15100
+  loaded: MUI main version main manifest found extra none 15100
+  types: EXTRA MUI 16
+  names: MUI 1 version failed 1813 manifest failed 1813 extra failed 1813
+  languages: MUI 409 version failed 1813 manifest failed 1813 extra failed 1813
+  a name only the main file has: none 15105
+  a language nobody has: none 15100
+  file info: 1, type 2, language en-US
+  version: no version, 1813
+  version, neutral: fixed 1, text main text
+  version, localised: no version, 1813
+  version, both: no version, 1813
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+ with the language file
+  as data: MUI main version main manifest found extra file
+  as data and image: MUI main version main manifest found extra file
+  loaded: MUI main version main manifest found extra file
+  types: EXTRA MUI 16
+  names: MUI 1 version 1 manifest failed 1813 extra 1
+  languages: MUI 409 version 409 manifest failed 1813 extra 409
+  a name only the main file has: none 1814
+  a language nobody has: none 15100
+  file info: 1, type 2, language en-US
+  version: fixed 1, text file text
+  version, neutral: fixed 1, text main text
+  version, localised: fixed 5, text file text
+  version, both: fixed 1, text file text
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+  file info: 1, type 4, language en-US
+  version of the file itself: no version, 1813
+  the same, neutral: fixed 5, text file text
+version in no list, no names
+ without the language file
+  as data: MUI main version main manifest found extra none 1813
+  as data and image: MUI main version main manifest found extra none 1813
+  loaded: MUI main version main manifest found extra none 1813
+  types:
+  names: MUI failed 1813 version failed 1813 manifest failed 1813 extra failed 1813
+  languages: MUI failed 1813 version failed 1813 manifest failed 1813 extra failed 1813
+  a name only the main file has: none 1813
+  a language nobody has: none 1813
+  file info: 1, type 2, language en-US
+  version: no version, 1813
+  version, neutral: fixed 1, text main text
+  version, localised: no version, 1813
+  version, both: no version, 1813
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+ with the language file
+  as data: MUI main version main manifest found extra none 1813
+  as data and image: MUI main version main manifest found extra none 1813
+  loaded: MUI main version main manifest found extra none 1813
+  types:
+  names: MUI failed 1813 version failed 1813 manifest failed 1813 extra failed 1813
+  languages: MUI failed 1813 version failed 1813 manifest failed 1813 extra failed 1813
+  a name only the main file has: none 1813
+  a language nobody has: none 1813
+  file info: 1, type 2, language en-US
+  version: no version, 1813
+  version, neutral: fixed 1, text main text
+  version, localised: no version, 1813
+  version, both: no version, 1813
+  version, no flags: fixed 1, text main text
+  context by file: made
+  context by module: made
+  file info: 1, type 4, language en-US
+  version of the file itself: no version, 1813
+  the same, neutral: fixed 5, text file text
+no config: comctl32 6
+manifest in no list: comctl32 6
+manifest in its own list: comctl32 6
+manifest only in the file's list: comctl32 6

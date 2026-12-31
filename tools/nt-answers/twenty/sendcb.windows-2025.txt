@@ -1,0 +1,160 @@
+message only window
+  first: 0 posted, status after 0
+ same thread, 400
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+    answer 400 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 60
+    message 60 5 5, at once, inside the call 1, flags 0, status 0
+    answer 60 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 0
+    message 0 5 5, at once, inside the call 1, flags 0, status 0
+    answer 0 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 113
+    timer 5, the time, at once, inside the call 1
+    answer 113 data 1234 result the time, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 0: 1 error 77, status 0
+  peek: 0 posted, status after 0
+ no callback, data 1: 1 error 77, status 400040
+    message 400 5 5, peek, inside the call 0, flags 2, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 2: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 3: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 10001: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data ffffffff: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+    answer 400 data 1 result 42, at once, inside the call 1
+ no callback, data 1: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 404 4 0, at once, inside the call 1, flags 0, status 48
+ queued twice, status 480000
+    message 405 5 0, at once, inside the call 0, flags 0, status 48
+  waited 102
+  waited 102
+    message 402 2 0, no remove, inside the call 0, flags 2, status 48
+    message 403 3 0, no remove, inside the call 0, flags 2, status 8
+  narrow peek: 0 posted, status after 8
+    message 401 1 0, peek, inside the call 0, flags 0, status 0
+  peek: 1 posted, status after 0
+ window gone
+    message 400 5 5, peek, inside the call 0, flags 2, status 40
+  peek: 0 posted, status after 0
+ with a pointer: 0 error 1159
+  peek: 0 posted, status after 0
+    message 402 2 0, at once, inside the call 1, flags 0, status 8
+    answer 402 data 2 result 42, at once, inside the call 1
+    message 403 3 0, at once, inside the call 1, flags 0, status 8
+    message 404 4 0, at once, inside the call 0, flags 0, status 8
+ three ways sent
+  narrow peek: 0 posted, status after 8
+    message 401 1 0, peek, inside the call 0, flags 0, status 0
+  peek: 1 posted, status after 0
+    message 401 7 8, at once, inside the call 1, flags 0, status 0
+    answer 401 data 99 result 42, at once, inside the call 1
+    from the procedure: 1
+  peek: 0 posted, status after 0
+top window
+  first: 1 posted, status after 0
+ same thread, 400
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+    answer 400 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 60
+    message 60 5 5, at once, inside the call 1, flags 0, status 0
+    answer 60 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 0
+    message 0 5 5, at once, inside the call 1, flags 0, status 0
+    answer 0 data 1234 result 42, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+ same thread, 113
+    timer 5, the time, at once, inside the call 1
+    answer 113 data 1234 result the time, at once, inside the call 1
+  answered 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 0: 1 error 77, status 0
+  peek: 0 posted, status after 0
+ no callback, data 1: 1 error 77, status 400040
+    message 400 5 5, peek, inside the call 0, flags 2, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 2: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 3: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data 10001: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+ no callback, data ffffffff: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 400 5 5, at once, inside the call 1, flags 0, status 0
+    answer 400 data 1 result 42, at once, inside the call 1
+ no callback, data 1: 1 error 77, status 0
+  peek: 0 posted, status after 0
+    message 404 4 0, at once, inside the call 1, flags 0, status 48
+ queued twice, status 480000
+    message 405 5 0, at once, inside the call 0, flags 0, status 48
+  waited 102
+  waited 102
+    message 402 2 0, no remove, inside the call 0, flags 2, status 48
+    message 403 3 0, no remove, inside the call 0, flags 2, status 8
+  narrow peek: 0 posted, status after 8
+    message 401 1 0, peek, inside the call 0, flags 0, status 0
+  peek: 1 posted, status after 0
+ window gone
+    message 400 5 5, peek, inside the call 0, flags 2, status 40
+  peek: 0 posted, status after 0
+ with a pointer: 0 error 1159
+  peek: 0 posted, status after 0
+    message 402 2 0, at once, inside the call 1, flags 0, status 8
+    answer 402 data 2 result 42, at once, inside the call 1
+    message 403 3 0, at once, inside the call 1, flags 0, status 8
+    message 404 4 0, at once, inside the call 0, flags 0, status 8
+ three ways sent
+  narrow peek: 0 posted, status after 8
+    message 401 1 0, peek, inside the call 0, flags 0, status 0
+  peek: 1 posted, status after 0
+    message 401 7 8, at once, inside the call 1, flags 0, status 0
+    answer 401 data 99 result 42, at once, inside the call 1
+    from the procedure: 1
+  peek: 0 posted, status after 0
+    message 113 1 5, sent, inside the call 0, flags 0, status 0
+    message 113 2 0, sent, inside the call 0, flags 0, status 0
+    message 113 3 5, called, inside the call 0, flags 0, status 0
+    timer 4, the time, notify, inside the call 0
+    timer 5, the time, timeout, inside the call 0
+    timer 6, the time, queued, inside the call 0
+    message 113 7 0, callback, inside the call 0, flags 0, status 0
+    answer 113 data 0 result the time, callback, inside the call 0
+    message 113 8 0, dispatched, inside the call 0, flags 0, status 0
+    message 113 9 0, timer, inside the call 0, flags 0, status 0
+  timer: 1 posted, status after 0
+no such window: 0 1400
+no such window, queued: 0 1400
+other thread: 1
+    message 400 6 6, in the other thread, inside the call 0, flags 4, status 40
+    message 401 7 7, in the other thread, inside the call 0, flags 2, status 0
+  status 40
+    answer 400 data 4321 result 42, when we look, inside the call 0

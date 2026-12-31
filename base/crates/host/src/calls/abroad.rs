@@ -125,7 +125,9 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
         "NtUserSetWindowPlacement" => Way::Wait(&[Value, Look(44)]),
         // 要画的地方是 HRGN 的（第三个参数）交不过去
         "NtUserRedrawWindow" if a.get(2) == 0 => Way::Wait(&[Value, Look(16), Value, Value]),
-        "NtUserDestroyWindow" | "NtUserSetFocus" | "NtUserSetTimer" => Way::Refuse(ERROR_ACCESS_DENIED),
+        "NtUserDestroyWindow" | "NtUserScheduleDispatchNotification" | "NtUserSetFocus" | "NtUserSetTimer" => {
+            Way::Refuse(ERROR_ACCESS_DENIED)
+        }
         "NtUserSetCapture" => Way::Refuse(0),
         // 文档「WM_DROPFILES」：0077 把锁住的块和长度交给 NtUserPostMessage。
         // peer 两端用同一张表，Parcel::fits 还要核对收到的块和长度。旧 user32 只给句柄，不收。

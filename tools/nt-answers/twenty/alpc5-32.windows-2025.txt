@@ -1,0 +1,132 @@
+server gone 0: 1002to b 100c 100c 100c(a)
+listener has: 00000102
+server gone 1: 1002to b 100c 1005 100c 100c 100c(a)
+listener has: 00000102
+server gone 2: 1002to b 100c 100c 100c(a)
+listener has: 00000102
+server gone 3: 1002to b 100c 1005 100c 100c 100c(a)
+listener has: 00000102
+client gone: 100c 100c 100c 1005 00000102
+client hung up, gone: 100c 100c 100c 1005 00000102
+asker hung up, client: 100c 100c 00000102
+listener: 100c 100c 00000102
+asker gone, client: 100c 100c 1005 00000102
+listener: 00000102
+asker gone, client: 100c 1005 00000102
+listener: 00000102
+asked is gone, listener: 1005 100c 100c 00000102
+asked is gone, listener: 1005 100c 100c 00000102
+badge 0: connect 00000000 valid 08000000, listener wears: c0000022 error 1008
+  ask 28000000, goodbye 1005 28000000
+badge 1: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+badge 2: connect 00000000 valid 08000000, listener wears: c0000022 error 1008
+  ask 28000000, goodbye 1005 28000000
+badge 3: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+badge 4: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+badge 5: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+badge 8: connect 00000000 valid 08000000, listener wears: c0000022 error 1008
+  ask 28000000, goodbye 1005 28000000
+badge 9: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+badge 10: connect 00000000 valid 08000000, listener wears: c0000022 error 1008
+  ask 28000000, goodbye 1005 28000000
+badge 11: connect 00000000 valid 00000000, listener wears: c0000022 error 1008
+  ask 20000000, goodbye 1005 20000000
+waiting 0: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 level 2
+  goodbye 1005 28000000
+waiting 1: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 level 2
+  goodbye 1005 20000000
+waiting 2: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 level 1
+  goodbye 1005 28000000
+waiting 3: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 level 1
+  goodbye 1005 20000000
+waiting 4: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 error 1347
+  goodbye 1005 20000000
+waiting 5: connect 08000000, listener wears: c0000022 error 1008
+  flags 10000 0, after accepting: c0000702 error 1008
+  ask 28000000, wear: 00000000 error 1347
+  goodbye 1005 20000000
+open listener 0: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: c0000022 error 1008
+open listener 1: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 2: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: c0000022 error 1008
+open listener 3: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 4: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: c0000022 error 1008
+open listener 5: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 6: connect 00000000, listener wears: 00000000 error 1008
+  ask 20000000, listener wears: 00000000 error 1008
+  server wears: c0000022 error 1008
+open listener 7: connect 00000000, listener wears: 00000000 error 1008
+  ask 20000000, listener wears: 00000000 error 1008
+  server wears: c0000022 error 1008
+open listener 8: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 9: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 10: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+open listener 11: connect 08000000, listener wears: 00000000 error 1008
+  ask 28000000, listener wears: 00000000 error 1008
+  server wears: 00000000 level 2
+plain listener: 00000000, flags 20000
+flag 0 level 0 tracking 0: c0000022 error 1008
+flag 0 level 1 tracking 0: c0000022 error 1008
+flag 0 level 2 tracking 0: c0000022 error 1008
+flag 0 level 3 tracking 0: c0000022 error 1008
+flag 1 level 0 tracking 0: 00000000 error 1347
+flag 1 level 1 tracking 0: 00000000 level 1
+flag 1 level 2 tracking 0: 00000000 level 2
+listener: c0000022 error 1008
+no such message: c0000702 error 1008
+flag 1 level 3 tracking 0: 00000000 level 3
+flag 0 level 0 tracking 1: c0000022 error 1008
+flag 0 level 1 tracking 1: c0000022 error 1008
+flag 0 level 2 tracking 1: c0000022 error 1008
+flag 0 level 3 tracking 1: c0000022 error 1008
+flag 1 level 0 tracking 1: c0000022 error 1008
+flag 1 level 1 tracking 1: c0000022 error 1008
+flag 1 level 2 tracking 1: c0000022 error 1008
+flag 1 level 3 tracking 1: c0000022 error 1008
+no attributes: c0000022 error 1008
+query 12 client: 00000000 8, session pid untouched untouched
+query 12 server: 00000000 8, session pid untouched untouched
+query 12 listener: 00000000 8, session pid untouched untouched
+listener hangs up: 00000000, again c0000037, client sends c0000037, listener: 00000102
+client: 00000102
+again: 00000000
+own handle closed while waiting: c0000700 0000, at once
+own hung up while waiting: 00000102 0000, at the end
+server closed while waiting: 00000102 0000, at the end
+server hung up while waiting: 00000102 0000, at the end
+listener closed while waiting: 00000102 0000, at the end
+listener's own closed while waiting: c0000700 0000, at once
+the waiting one has 00000000 one
+left: 1003=two 00000102

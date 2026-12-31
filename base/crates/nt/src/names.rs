@@ -114,6 +114,7 @@ pub enum Kind {
     DxgkResource,
     DxgkSync,
     WaitPacket,
+    Port,
     Other,
 }
 
@@ -129,6 +130,7 @@ impl Kind {
             Object::Timer(_) => Kind::Timer,
             Object::Job(_) => Kind::Job,
             Object::WaitPacket(_) => Kind::WaitPacket,
+            Object::Port(_) => Kind::Port,
             Object::Completion(_) => Kind::Completion,
             Object::Dxgk(bundle) if bundle.is_sync() => Kind::DxgkSync,
             Object::Dxgk(_) => Kind::DxgkResource,
@@ -213,6 +215,7 @@ enum Temporary<H: Host> {
     Completion(Weak<Port>),
     Dxgk(Weak<Bundle>),
     WaitPacket(Weak<WaitPacket>),
+    Port(Weak<crate::alpc::Port<crate::handles::Lent<Object<H>>>>),
 }
 
 /// 找到的对象，和打开它的新句柄该带上的东西。
@@ -238,6 +241,7 @@ impl<H: Host> Held<H> {
             Object::Completion(port) => Temporary::Completion(Arc::downgrade(port)),
             Object::Dxgk(bundle) => Temporary::Dxgk(Arc::downgrade(bundle)),
             Object::WaitPacket(packet) => Temporary::WaitPacket(Arc::downgrade(packet)),
+            Object::Port(port) => Temporary::Port(Arc::downgrade(port)),
             _ => return None,
         };
         Some(Held::Temporary { object, hold: Arc::downgrade(hold) })
@@ -259,6 +263,7 @@ impl<H: Host> Held<H> {
                     Temporary::Completion(port) => Object::Completion(port.upgrade()?),
                     Temporary::Dxgk(bundle) => Object::Dxgk(bundle.upgrade()?),
                     Temporary::WaitPacket(packet) => Object::WaitPacket(packet.upgrade()?),
+                    Temporary::Port(port) => Object::Port(port.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })
             }
@@ -309,6 +314,7 @@ impl Kind {
             Kind::DxgkResource => "DxgkSharedResource",
             Kind::DxgkSync => "DxgkSharedSyncObject",
             Kind::WaitPacket => "WaitCompletionPacket",
+            Kind::Port => "ALPC Port",
             Kind::Other => "",
         }
     }

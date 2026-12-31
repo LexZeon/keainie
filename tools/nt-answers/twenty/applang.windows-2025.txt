@@ -1,0 +1,38 @@
+have 1 1
+as it comes
+  app 3b 80073d54 0 ""
+  user 3b 00000000 5 "en-US"
+  app 2c 80073d54 0 ""
+  user 2c 00000000 5 "en-US"
+  app 0 80073d54 0 ""
+  user 0 00000000 6 "en-US\x0"
+  app 20 80073d54 0 ""
+  user 20 00000000 5 "en-US"
+  app 61 80073d54 0 ""
+  user 61 00000000 5 "en-US"
+set for the process 2
+after the process
+  app 3b 80073d54 0 ""
+  user 3b 00000000 5 "en-US"
+  app 2c 80073d54 0 ""
+  user 2c 00000000 5 "en-US"
+  app 0 80073d54 0 ""
+  user 0 00000000 6 "en-US\x0"
+  app 20 80073d54 0 ""
+  user 20 00000000 5 "en-US"
+  app 61 80073d54 0 ""
+  user 61 00000000 5 "en-US"
+set for the thread 2
+after the thread
+  app 3b 80073d54 0 ""
+  user 3b 00000000 5 "en-US"
+  app 2c 80073d54 0 ""
+  user 2c 00000000 5 "en-US"
+  app 0 80073d54 0 ""
+  user 0 00000000 6 "en-US\x0"
+  app 20 80073d54 0 ""
+  user 20 00000000 5 "en-US"
+  app 61 80073d54 0 ""
+  user 61 00000000 5 "en-US"
+a package that is not there 00000000 5 "en-US"
+junk 00000000 5 "en-US"

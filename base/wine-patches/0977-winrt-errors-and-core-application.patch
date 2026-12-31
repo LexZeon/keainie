@@ -1,0 +1,1961 @@
+From: Keainie contributors
+Subject: [PATCH] combase、twinapi.appcore：WinRT 的错误信息、CoreApplication，C# 写的 WinRT 程序不再套到栈用完
+
+RoOriginateError 这一族以前不留东西：错误的说明、错误对象、开关都照真答案重写（twenty/roerror.c）。
+自由线程封送对象问它是不是“敏捷对象”时以前答没有，C# 写的 WinRT 程序就一层一层套着封送，直到栈用完；照真答案答有（twenty/ftm.c）。
+系统类 Windows.ApplicationModel.Core.CoreApplication 照 twenty/coreapp.c 写。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/combase/Makefile.in
++++ b/dlls/combase/Makefile.in
+@@ -14,6 +14,7 @@
+ 	malloc.c \
+ 	marshal.c \
+ 	roapi.c \
++	roerror.c \
+ 	rpc.c \
+ 	string.c \
+ 	stubmanager.c \
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -289,8 +289,8 @@
+ @ stdcall PropVariantCopy(ptr ptr)
+ @ stub ReleaseFuncDescs
+ @ stdcall RoActivateInstance(ptr ptr)
+-@ stub RoCaptureErrorContext
+-@ stub RoClearError
++@ stdcall RoCaptureErrorContext(long)
++@ stdcall RoClearError()
+ @ stub RoFailFastWithErrorContext
+ @ stub RoFreeParameterizedTypeExtra
+ @ stub RoGetActivatableClassRegistration
+@@ -298,7 +298,7 @@
+ @ stdcall RoGetAgileReference(long ptr ptr ptr)
+ @ stdcall RoGetApartmentIdentifier(ptr)
+ @ stdcall RoGetErrorReportingFlags(ptr)
+-@ stub RoGetMatchingRestrictedErrorInfo
++@ stdcall RoGetMatchingRestrictedErrorInfo(long ptr)
+ @ stdcall RoGetParameterizedTypeInstanceIID(long ptr ptr ptr ptr)
+ @ stdcall RoGetServerActivatableClasses(ptr ptr ptr)
+ @ stdcall RoInitialize(long)
+@@ -311,13 +311,13 @@
+ @ stdcall RoRegisterActivationFactories(ptr ptr long ptr)
+ @ stdcall RoRegisterForApartmentShutdown(ptr ptr ptr)
+ @ stub RoReportCapabilityCheckFailure
+-@ stub RoReportFailedDelegate
++@ stdcall RoReportFailedDelegate(ptr ptr)
+ @ stdcall RoReportUnhandledError(ptr)
+ @ stub RoResolveRestrictedErrorInfoReference
+ @ stub RoRevokeActivationFactories
+ @ stdcall RoSetErrorReportingFlags(long)
+-@ stub RoTransformError
+-@ stub RoTransformErrorW
++@ stdcall RoTransformError(long long ptr)
++@ stdcall RoTransformErrorW(long long long ptr)
+ @ stdcall RoUninitialize()
+ @ stub RoUnregisterForApartmentShutdown
+ @ stub SetCleanupFlag
+--- a/dlls/combase/marshal.c
++++ b/dlls/combase/marshal.c
+@@ -187,7 +187,7 @@
+ 
+     if (IsEqualIID(&IID_IUnknown, riid))
+         *obj = &marshaler->IUnknown_inner;
+-    else if (IsEqualIID(&IID_IMarshal, riid))
++    else if (IsEqualIID(&IID_IMarshal, riid) || IsEqualIID(&IID_IMarshal2, riid) || IsEqualIID(&IID_IAgileObject, riid))
+         *obj = &marshaler->IMarshal_iface;
+     else
+     {
+@@ -341,26 +341,33 @@
+     hr = IMarshal_MarshalInterface(marshal, stream, riid, pv, dest_context, pvDestContext, mshlflags);
+     IMarshal_Release(marshal);
+     return hr;
++}
++
++/* A stream that ends early still reads with S_OK */
++static HRESULT ftmarshaler_read(IStream *stream, DWORD *mshlflags, union ftmarshaler_data *data)
++{
++    GUID unknown_guid;
++    ULONG size;
++
++    if (IStream_Read(stream, mshlflags, sizeof(*mshlflags), &size) != S_OK) return STG_E_READFAULT;
++    if (size != sizeof(*mshlflags)) return E_UNEXPECTED;
++    if (IStream_Read(stream, data, sizeof(*data), &size) != S_OK) return STG_E_READFAULT;
++    if (size != sizeof(*data)) return E_UNEXPECTED;
++    if (IStream_Read(stream, &unknown_guid, sizeof(unknown_guid), &size) != S_OK) return STG_E_READFAULT;
++    if (size != sizeof(unknown_guid)) return E_UNEXPECTED;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI ftmarshaler_UnmarshalInterface(IMarshal *iface, IStream *stream, REFIID riid, void **ppv)
+ {
+     union ftmarshaler_data data;
+     DWORD mshlflags;
+-    GUID unknown_guid;
+     HRESULT hr;
+ 
+     TRACE("%p, %s, %p\n", stream, debugstr_guid(riid), ppv);
+ 
+-    hr = IStream_Read(stream, &mshlflags, sizeof(mshlflags), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
+-
+-    hr = IStream_Read(stream, &data, sizeof(data), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
++    if (FAILED(hr = ftmarshaler_read(stream, &mshlflags, &data))) return hr;
+ 
+-    hr = IStream_Read(stream, &unknown_guid, sizeof(unknown_guid), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
+-
+     hr = IUnknown_QueryInterface(data.object, riid, ppv);
+     if (!(mshlflags & (MSHLFLAGS_TABLEWEAK | MSHLFLAGS_TABLESTRONG)))
+         IUnknown_Release(data.object);
+@@ -372,21 +379,15 @@
+ {
+     union ftmarshaler_data data;
+     DWORD mshlflags;
+-    GUID unknown_guid;
+     HRESULT hr;
+ 
+     TRACE("%p\n", stream);
+ 
+-    hr = IStream_Read(stream, &mshlflags, sizeof(mshlflags), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
+-
+-    hr = IStream_Read(stream, &data, sizeof(data), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
++    if (FAILED(hr = ftmarshaler_read(stream, &mshlflags, &data))) return hr;
+ 
+-    hr = IStream_Read(stream, &unknown_guid, sizeof(unknown_guid), NULL);
+-    if (hr != S_OK) return STG_E_READFAULT;
+-
+-    IUnknown_Release(data.object);
++    /* nothing was held for a weak one, see ftmarshaler_MarshalInterface */
++    if (!(mshlflags & MSHLFLAGS_TABLEWEAK))
++        IUnknown_Release(data.object);
+     return S_OK;
+ }
+ 
+@@ -419,6 +420,8 @@
+     struct ftmarshaler *object;
+ 
+     TRACE("%p, %p\n", outer, marshaler);
++
++    if (!marshaler) return E_INVALIDARG;
+ 
+     object = malloc(sizeof(*object));
+     if (!object)
+--- a/dlls/combase/roapi.c
++++ b/dlls/combase/roapi.c
+@@ -489,89 +489,11 @@
+                                              UINT32 count, RO_REGISTRATION_COOKIE *cookie)
+ {
+     FIXME("(%p, %p, %d, %p): stub\n", classes, callbacks, count, cookie);
+-
+-    return S_OK;
+-}
+-
+-/***********************************************************************
+- *      GetRestrictedErrorInfo (combase.@)
+- */
+-HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
+-{
+-    FIXME( "(%p)\n", info );
+-    return E_NOTIMPL;
+-}
+-
+-/***********************************************************************
+- *      SetRestrictedErrorInfo (combase.@)
+- */
+-HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
+-{
+-    FIXME( "(%p)\n", info );
+-    return E_NOTIMPL;
+-}
+-
+-/***********************************************************************
+- *      RoOriginateLanguageException (combase.@)
+- */
+-BOOL WINAPI RoOriginateLanguageException(HRESULT error, HSTRING message, IUnknown *language_exception)
+-{
+-    FIXME("%#lx, %s, %p: stub\n", error, debugstr_hstring(message), language_exception);
+-    return FALSE;
+-}
+-
+-/***********************************************************************
+- *      RoOriginateError (combase.@)
+- */
+-BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message)
+-{
+-    FIXME("%#lx, %s: stub\n", error, debugstr_hstring(message));
+-    return FALSE;
+-}
+-
+-/***********************************************************************
+- *      RoOriginateErrorW (combase.@)
+- */
+-BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT max_len, const WCHAR *message)
+-{
+-    FIXME("%#lx, %u, %p: stub\n", error, max_len, message);
+-    return FALSE;
+-}
+ 
+-/***********************************************************************
+- *      RoReportUnhandledError (combase.@)
+- */
+-HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
+-{
+-    FIXME("(%p): stub\n", info);
+     return S_OK;
+ }
+ 
+ /***********************************************************************
+- *      RoSetErrorReportingFlags (combase.@)
+- */
+-HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags)
+-{
+-    FIXME("(%08x): stub\n", flags);
+-    return S_OK;
+-}
+-
+-/***********************************************************************
+- *      RoGetErrorReportingFlags (combase.@)
+- */
+-HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
+-{
+-    FIXME("(%p): stub\n", flags);
+-
+-    if (!flags)
+-        return E_POINTER;
+-
+-    *flags = RO_ERROR_REPORTING_USESETERRORINFO;
+-    return S_OK;
+-}
+-
+-
+-/***********************************************************************
+  *      CleanupTlsOleState (combase.@)
+  */
+ void WINAPI CleanupTlsOleState(void *unknown)
+--- /dev/null
++++ b/dlls/combase/roerror.c
+@@ -0,0 +1,571 @@
++/*
++ * Windows Runtime error information
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* What each call leaves behind was asked of a real Windows, see
++ * tools/nt-answers/twenty/roerror.c in the Keainie repository. */
++
++#define COBJMACROS
++#define WINOLEAUTAPI
++
++#include "objbase.h"
++#include "oleauto.h"
++#include "roapi.h"
++#include "roerrorapi.h"
++#include "winstring.h"
++#include "errhandlingapi.h"
++
++#include "combase_private.h"
++
++#include "wine/debug.h"
++#include "wine/exception.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(combase);
++
++#define MAX_MESSAGE 512
++
++static LONG reporting_flags = RO_ERROR_REPORTING_USESETERRORINFO;
++
++struct ro_error
++{
++    IRestrictedErrorInfo IRestrictedErrorInfo_iface;
++    IErrorInfo IErrorInfo_iface;
++    ILanguageExceptionErrorInfo2 ILanguageExceptionErrorInfo2_iface;
++    IUnknown *marshal;
++    LONG refcount;
++
++    HRESULT error;
++    WCHAR *description;   /* what the system says about the code */
++    WCHAR *message;       /* what the originator says */
++    IUnknown *exception;
++};
++
++static struct ro_error *impl_from_IRestrictedErrorInfo(IRestrictedErrorInfo *iface)
++{
++    return CONTAINING_RECORD(iface, struct ro_error, IRestrictedErrorInfo_iface);
++}
++
++static struct ro_error *impl_from_IErrorInfo(IErrorInfo *iface)
++{
++    return CONTAINING_RECORD(iface, struct ro_error, IErrorInfo_iface);
++}
++
++static struct ro_error *impl_from_ILanguageExceptionErrorInfo2(ILanguageExceptionErrorInfo2 *iface)
++{
++    return CONTAINING_RECORD(iface, struct ro_error, ILanguageExceptionErrorInfo2_iface);
++}
++
++static HRESULT copy_string(const WCHAR *str, BSTR *out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (str && !(*out = SysAllocString(str))) return E_OUTOFMEMORY;
++    return S_OK;
++}
++
++static HRESULT WINAPI restricted_QueryInterface(IRestrictedErrorInfo *iface, REFIID riid, void **out)
++{
++    struct ro_error *info = impl_from_IRestrictedErrorInfo(iface);
++
++    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IRestrictedErrorInfo))
++        *out = &info->IRestrictedErrorInfo_iface;
++    else if (IsEqualIID(riid, &IID_IErrorInfo))
++        *out = &info->IErrorInfo_iface;
++    else if (IsEqualIID(riid, &IID_ILanguageExceptionErrorInfo) || IsEqualIID(riid, &IID_ILanguageExceptionErrorInfo2))
++        *out = &info->ILanguageExceptionErrorInfo2_iface;
++    else if (IsEqualIID(riid, &IID_IMarshal))
++        return IUnknown_QueryInterface(info->marshal, riid, out);
++    else
++    {
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IRestrictedErrorInfo_AddRef(iface);
++    return S_OK;
++}
++
++static ULONG WINAPI restricted_AddRef(IRestrictedErrorInfo *iface)
++{
++    return InterlockedIncrement(&impl_from_IRestrictedErrorInfo(iface)->refcount);
++}
++
++static ULONG WINAPI restricted_Release(IRestrictedErrorInfo *iface)
++{
++    struct ro_error *info = impl_from_IRestrictedErrorInfo(iface);
++    ULONG refcount = InterlockedDecrement(&info->refcount);
++
++    if (!refcount)
++    {
++        if (info->exception) IUnknown_Release(info->exception);
++        if (info->marshal) IUnknown_Release(info->marshal);
++        free(info->description);
++        free(info->message);
++        free(info);
++    }
++    return refcount;
++}
++
++static HRESULT WINAPI restricted_GetErrorDetails(IRestrictedErrorInfo *iface, BSTR *description, HRESULT *error,
++        BSTR *message, BSTR *sid)
++{
++    struct ro_error *info = impl_from_IRestrictedErrorInfo(iface);
++    HRESULT hr;
++
++    TRACE("%p, %p, %p, %p, %p.\n", iface, description, error, message, sid);
++
++    if (!description || !error || !message || !sid) return E_POINTER;
++    *error = info->error;
++    *message = *sid = NULL;
++    if (SUCCEEDED(hr = copy_string(info->description, description)) && FAILED(hr = copy_string(info->message, message)))
++    {
++        SysFreeString(*description);
++        *description = NULL;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI restricted_GetReference(IRestrictedErrorInfo *iface, BSTR *reference)
++{
++    TRACE("%p, %p.\n", iface, reference);
++    return copy_string(NULL, reference);
++}
++
++static const IRestrictedErrorInfoVtbl restricted_vtbl =
++{
++    restricted_QueryInterface,
++    restricted_AddRef,
++    restricted_Release,
++    restricted_GetErrorDetails,
++    restricted_GetReference,
++};
++
++static HRESULT WINAPI plain_QueryInterface(IErrorInfo *iface, REFIID riid, void **out)
++{
++    return IRestrictedErrorInfo_QueryInterface(&impl_from_IErrorInfo(iface)->IRestrictedErrorInfo_iface, riid, out);
++}
++
++static ULONG WINAPI plain_AddRef(IErrorInfo *iface)
++{
++    return IRestrictedErrorInfo_AddRef(&impl_from_IErrorInfo(iface)->IRestrictedErrorInfo_iface);
++}
++
++static ULONG WINAPI plain_Release(IErrorInfo *iface)
++{
++    return IRestrictedErrorInfo_Release(&impl_from_IErrorInfo(iface)->IRestrictedErrorInfo_iface);
++}
++
++static HRESULT WINAPI plain_GetGUID(IErrorInfo *iface, GUID *guid)
++{
++    if (!guid) return E_POINTER;
++    memset(guid, 0, sizeof(*guid));
++    return S_OK;
++}
++
++static HRESULT WINAPI plain_GetSource(IErrorInfo *iface, BSTR *source)
++{
++    return copy_string(NULL, source);
++}
++
++static HRESULT WINAPI plain_GetDescription(IErrorInfo *iface, BSTR *description)
++{
++    return copy_string(impl_from_IErrorInfo(iface)->description, description);
++}
++
++static HRESULT WINAPI plain_GetHelpFile(IErrorInfo *iface, BSTR *file)
++{
++    return copy_string(NULL, file);
++}
++
++static HRESULT WINAPI plain_GetHelpContext(IErrorInfo *iface, DWORD *context)
++{
++    if (!context) return E_POINTER;
++    *context = 0;
++    return S_OK;
++}
++
++static const IErrorInfoVtbl plain_vtbl =
++{
++    plain_QueryInterface,
++    plain_AddRef,
++    plain_Release,
++    plain_GetGUID,
++    plain_GetSource,
++    plain_GetDescription,
++    plain_GetHelpFile,
++    plain_GetHelpContext,
++};
++
++static HRESULT WINAPI language_QueryInterface(ILanguageExceptionErrorInfo2 *iface, REFIID riid, void **out)
++{
++    return IRestrictedErrorInfo_QueryInterface(&impl_from_ILanguageExceptionErrorInfo2(iface)->IRestrictedErrorInfo_iface, riid, out);
++}
++
++static ULONG WINAPI language_AddRef(ILanguageExceptionErrorInfo2 *iface)
++{
++    return IRestrictedErrorInfo_AddRef(&impl_from_ILanguageExceptionErrorInfo2(iface)->IRestrictedErrorInfo_iface);
++}
++
++static ULONG WINAPI language_Release(ILanguageExceptionErrorInfo2 *iface)
++{
++    return IRestrictedErrorInfo_Release(&impl_from_ILanguageExceptionErrorInfo2(iface)->IRestrictedErrorInfo_iface);
++}
++
++static HRESULT WINAPI language_GetLanguageException(ILanguageExceptionErrorInfo2 *iface, IUnknown **exception)
++{
++    struct ro_error *info = impl_from_ILanguageExceptionErrorInfo2(iface);
++
++    if (!exception) return E_POINTER;
++    if ((*exception = info->exception)) IUnknown_AddRef(*exception);
++    return S_OK;
++}
++
++static HRESULT WINAPI language_GetPreviousLanguageExceptionErrorInfo(ILanguageExceptionErrorInfo2 *iface,
++        ILanguageExceptionErrorInfo2 **previous)
++{
++    if (!previous) return E_POINTER;
++    *previous = NULL;
++    return S_OK;
++}
++
++/* Only the place where the error began is kept, not the places it went through */
++static HRESULT WINAPI language_CapturePropagationContext(ILanguageExceptionErrorInfo2 *iface, IUnknown *exception)
++{
++    TRACE("%p, %p.\n", iface, exception);
++    return S_OK;
++}
++
++static HRESULT WINAPI language_GetPropagationContextHead(ILanguageExceptionErrorInfo2 *iface,
++        ILanguageExceptionErrorInfo2 **head)
++{
++    if (!head) return E_POINTER;
++    *head = NULL;
++    return S_OK;
++}
++
++static const ILanguageExceptionErrorInfo2Vtbl language_vtbl =
++{
++    language_QueryInterface,
++    language_AddRef,
++    language_Release,
++    language_GetLanguageException,
++    language_GetPreviousLanguageExceptionErrorInfo,
++    language_CapturePropagationContext,
++    language_GetPropagationContextHead,
++};
++
++static WCHAR *system_message(HRESULT error)
++{
++    WCHAR *text, *ret;
++
++    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
++            NULL, error, 0, (WCHAR *)&text, 0, NULL))
++        return wcsdup(L"There is no text for this error code.\r\n");
++    ret = wcsdup(text);
++    LocalFree(text);
++    return ret;
++}
++
++/* no message, or an empty one: the system's words are used */
++static struct ro_error *create_error(HRESULT error, const WCHAR *message, SIZE_T len, IUnknown *exception)
++{
++    struct ro_error *info;
++
++    if (!(info = calloc(1, sizeof(*info)))) return NULL;
++    info->IRestrictedErrorInfo_iface.lpVtbl = &restricted_vtbl;
++    info->IErrorInfo_iface.lpVtbl = &plain_vtbl;
++    info->ILanguageExceptionErrorInfo2_iface.lpVtbl = &language_vtbl;
++    info->refcount = 1;
++    info->error = error;
++    info->description = system_message(error);
++    if (message && len)
++    {
++        len = min(len, MAX_MESSAGE);
++        if ((info->message = malloc((len + 1) * sizeof(WCHAR))))
++        {
++            memcpy(info->message, message, len * sizeof(WCHAR));
++            info->message[len] = 0;
++        }
++    }
++    else if (info->description) info->message = wcsdup(info->description);
++    if ((info->exception = exception)) IUnknown_AddRef(exception);
++
++    if (!info->description || !info->message
++            || FAILED(CoCreateFreeThreadedMarshaler((IUnknown *)&info->IRestrictedErrorInfo_iface, &info->marshal)))
++    {
++        IRestrictedErrorInfo_Release(&info->IRestrictedErrorInfo_iface);
++        return NULL;
++    }
++    return info;
++}
++
++/* A debugger, or a program that asked for it, is told by an exception that goes nowhere */
++static void tell(DWORD code, HRESULT old_error, HRESULT error, const WCHAR *message)
++{
++    ULONG_PTR args[4], *arg = args;
++
++    if (!(reporting_flags & RO_ERROR_REPORTING_FORCEEXCEPTIONS)
++            && ((reporting_flags & RO_ERROR_REPORTING_SUPPRESSEXCEPTIONS) || !IsDebuggerPresent()))
++        return;
++
++    if (code == EXCEPTION_RO_TRANSFORMERROR) *arg++ = old_error;
++    *arg++ = error;
++    *arg++ = wcslen(message) + 1;
++    *arg++ = (ULONG_PTR)message;
++    __TRY
++    {
++        RaiseException(code, 0, arg - args, args);
++    }
++    __EXCEPT_ALL
++    {
++    }
++    __ENDTRY
++}
++
++static BOOL originate(DWORD code, HRESULT old_error, HRESULT error, const WCHAR *message, SIZE_T len, IUnknown *exception)
++{
++    struct ro_error *info;
++
++    if (!(info = create_error(error, message, len, exception))) return FALSE;
++    TRACE("%#lx, %s.\n", error, debugstr_w(info->message));
++    if ((reporting_flags & (RO_ERROR_REPORTING_USESETERRORINFO | RO_ERROR_REPORTING_SUPPRESSSETERRORINFO))
++            == RO_ERROR_REPORTING_USESETERRORINFO)
++        SetErrorInfo(0, &info->IErrorInfo_iface);
++    tell(code, old_error, error, info->message);
++    IRestrictedErrorInfo_Release(&info->IRestrictedErrorInfo_iface);
++    return TRUE;
++}
++
++/* The thread's error is taken away. An old-style one is not ours to hand out: *plain says there was one */
++static IRestrictedErrorInfo *take_error(IErrorInfo **plain)
++{
++    IRestrictedErrorInfo *ret = NULL;
++    IErrorInfo *info = NULL;
++
++    if (plain) *plain = NULL;
++    if (GetErrorInfo(0, &info) != S_OK || !info) return NULL;
++    if (SUCCEEDED(IErrorInfo_QueryInterface(info, &IID_IRestrictedErrorInfo, (void **)&ret)) || !plain)
++        IErrorInfo_Release(info);
++    else
++        *plain = info;
++    return ret;
++}
++
++static BOOL is_about(IRestrictedErrorInfo *info, HRESULT error)
++{
++    BSTR description = NULL, message = NULL, sid = NULL;
++    HRESULT hr, code = S_OK;
++
++    hr = IRestrictedErrorInfo_GetErrorDetails(info, &description, &code, &message, &sid);
++    SysFreeString(description);
++    SysFreeString(message);
++    SysFreeString(sid);
++    return SUCCEEDED(hr) && code == error;
++}
++
++/***********************************************************************
++ *      GetRestrictedErrorInfo (combase.@)
++ */
++HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
++{
++    TRACE("%p.\n", info);
++
++    if (!info) return E_POINTER;
++    return (*info = take_error(NULL)) ? S_OK : S_FALSE;
++}
++
++/***********************************************************************
++ *      SetRestrictedErrorInfo (combase.@)
++ */
++HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
++{
++    IErrorInfo *plain;
++    HRESULT hr;
++
++    TRACE("%p.\n", info);
++
++    if (!info) return SetErrorInfo(0, NULL);
++    if (FAILED(hr = IRestrictedErrorInfo_QueryInterface(info, &IID_IErrorInfo, (void **)&plain))) return hr;
++    hr = SetErrorInfo(0, plain);
++    IErrorInfo_Release(plain);
++    return hr;
++}
++
++/***********************************************************************
++ *      RoOriginateLanguageException (combase.@)
++ */
++BOOL WINAPI RoOriginateLanguageException(HRESULT error, HSTRING message, IUnknown *exception)
++{
++    UINT32 len;
++    const WCHAR *str = WindowsGetStringRawBuffer(message, &len);
++
++    TRACE("%#lx, %s, %p.\n", error, debugstr_hstring(message), exception);
++
++    return FAILED(error) && originate(EXCEPTION_RO_ORIGINATEERROR, S_OK, error, str, len, exception);
++}
++
++/***********************************************************************
++ *      RoOriginateError (combase.@)
++ */
++BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message)
++{
++    return RoOriginateLanguageException(error, message, NULL);
++}
++
++/***********************************************************************
++ *      RoOriginateErrorW (combase.@)
++ */
++BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT max_len, const WCHAR *message)
++{
++    TRACE("%#lx, %u, %p.\n", error, max_len, message);
++
++    return FAILED(error) && originate(EXCEPTION_RO_ORIGINATEERROR, S_OK, error, message,
++            message ? wcsnlen(message, max_len ? min(max_len, MAX_MESSAGE) : MAX_MESSAGE) : 0, NULL);
++}
++
++/***********************************************************************
++ *      RoTransformErrorW (combase.@)
++ */
++BOOL WINAPI RoTransformErrorW(HRESULT old_error, HRESULT error, UINT max_len, const WCHAR *message)
++{
++    TRACE("%#lx, %#lx, %u, %p.\n", old_error, error, max_len, message);
++
++    if (old_error == error || (SUCCEEDED(old_error) && SUCCEEDED(error))) return FALSE;
++    if (SUCCEEDED(error)) return TRUE;
++    return originate(EXCEPTION_RO_TRANSFORMERROR, old_error, error, message,
++            message ? wcsnlen(message, max_len ? min(max_len, MAX_MESSAGE) : MAX_MESSAGE) : 0, NULL);
++}
++
++/***********************************************************************
++ *      RoTransformError (combase.@)
++ */
++BOOL WINAPI RoTransformError(HRESULT old_error, HRESULT error, HSTRING message)
++{
++    return RoTransformErrorW(old_error, error, 0, message ? WindowsGetStringRawBuffer(message, NULL) : NULL);
++}
++
++/***********************************************************************
++ *      RoCaptureErrorContext (combase.@)
++ */
++HRESULT WINAPI RoCaptureErrorContext(HRESULT error)
++{
++    IRestrictedErrorInfo *info;
++    IErrorInfo *plain;
++
++    TRACE("%#lx.\n", error);
++
++    if (SUCCEEDED(error)) return E_INVALIDARG;
++    info = take_error(&plain);
++    if (plain)
++    {
++        SetErrorInfo(0, plain);
++        IErrorInfo_Release(plain);
++        return S_OK;
++    }
++    if (info && is_about(info, error)) SetRestrictedErrorInfo(info);
++    else originate(EXCEPTION_RO_ORIGINATEERROR, S_OK, error, NULL, 0, NULL);
++    if (info) IRestrictedErrorInfo_Release(info);
++    return S_OK;
++}
++
++/***********************************************************************
++ *      RoGetMatchingRestrictedErrorInfo (combase.@)
++ */
++HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error, IRestrictedErrorInfo **out)
++{
++    IRestrictedErrorInfo *info;
++    struct ro_error *created;
++
++    TRACE("%#lx, %p.\n", error, out);
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (SUCCEEDED(error)) return E_UNEXPECTED;
++    if ((info = take_error(NULL)))
++    {
++        if (is_about(info, error))
++        {
++            *out = info;
++            return S_OK;
++        }
++        IRestrictedErrorInfo_Release(info);
++    }
++    if (!(created = create_error(error, NULL, 0, NULL))) return E_OUTOFMEMORY;
++    *out = &created->IRestrictedErrorInfo_iface;
++    return S_OK;
++}
++
++/***********************************************************************
++ *      RoClearError (combase.@)
++ */
++void WINAPI RoClearError(void)
++{
++    SetErrorInfo(0, NULL);
++}
++
++/***********************************************************************
++ *      RoReportUnhandledError (combase.@)
++ *
++ * Whoever listens to CoreApplication.UnhandledErrorDetected is called before this returns, on this thread.
++ * With nobody listening nothing happens and the program goes on.
++ */
++HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
++{
++    void (CDECL *report)(IRestrictedErrorInfo *);
++    HMODULE module;
++
++    TRACE("%p.\n", info);
++
++    if (!info) return E_INVALIDARG;
++    if (!(module = GetModuleHandleW(L"twinapi.appcore.dll"))) return S_OK;
++    if ((report = (void *)GetProcAddress(module, "__wine_report_unhandled_error"))) report(info);
++    return S_OK;
++}
++
++/***********************************************************************
++ *      RoReportFailedDelegate (combase.@)
++ */
++HRESULT WINAPI RoReportFailedDelegate(IUnknown *delegate, IRestrictedErrorInfo *info)
++{
++    FIXME("%p, %p: nobody is told.\n", delegate, info);
++    return S_OK;
++}
++
++/***********************************************************************
++ *      RoSetErrorReportingFlags (combase.@)
++ */
++HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags)
++{
++    TRACE("%#x.\n", flags);
++
++    if (flags & ~0xf) return E_INVALIDARG;
++    InterlockedExchange(&reporting_flags, flags);
++    return S_OK;
++}
++
++/***********************************************************************
++ *      RoGetErrorReportingFlags (combase.@)
++ */
++HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
++{
++    TRACE("%p.\n", flags);
++
++    if (!flags) return E_POINTER;
++    *flags = reporting_flags;
++    return S_OK;
++}
+--- a/dlls/twinapi.appcore/Makefile.in
++++ b/dlls/twinapi.appcore/Makefile.in
+@@ -1,6 +1,6 @@
+ EXTRADEFS = -D_CONTRACT_GEN
+ MODULE    = twinapi.appcore.dll
+-IMPORTS   = combase advapi32
++IMPORTS   = combase oleaut32 advapi32
+ 
+ SOURCES = \
+ 	advertising_manager.c \
+@@ -8,4 +8,5 @@
+ 	application_view.c \
+ 	classes.idl \
+ 	client_device_information.c \
++	core_application.c \
+ 	main.c
+--- a/dlls/twinapi.appcore/classes.idl
++++ b/dlls/twinapi.appcore/classes.idl
+@@ -24,6 +24,7 @@
+ import "eventtoken.idl";
+ import "windowscontracts.idl";
+ import "windows.foundation.idl";
++import "windows.applicationmodel.core.idl";
+ import "windows.globalization.idl";
+ import "windows.storage.streams.idl";
+ import "windows.ui.windowmanagement.idl";
+@@ -32,6 +33,9 @@
+ import "windows.system.userprofile.idl";
+ import "windows.ui.viewmanagement.idl";
+ 
++namespace Windows.ApplicationModel.Core {
++    runtimeclass CoreApplication;
++}
+ namespace Windows.Security.ExchangeActiveSyncProvisioning {
+     runtimeclass EasClientDeviceInformation;
+ }
+--- /dev/null
++++ b/dlls/twinapi.appcore/core_application.c
+@@ -0,0 +1,1011 @@
++/* WinRT Windows.ApplicationModel.Core.CoreApplication
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* What a desktop program without a package gets from each of these was asked of a real Windows,
++ * see tools/nt-answers/twenty/coreapp.c in the Keainie repository. */
++
++#include "private.h"
++#include "roapi.h"
++#include "roerrorapi.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
++
++struct handler
++{
++    IUnknown *callback;
++    INT64 token;
++};
++
++struct handler_list
++{
++    struct handler *items;
++    UINT32 count;
++};
++
++static CRITICAL_SECTION handlers_cs;
++static CRITICAL_SECTION_DEBUG handlers_cs_debug =
++{
++    0, 0, &handlers_cs,
++    { &handlers_cs_debug.ProcessLocksList, &handlers_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": handlers_cs") }
++};
++static CRITICAL_SECTION handlers_cs = { &handlers_cs_debug, -1, 0, 0, 0, 0 };
++
++/* A program without a package is never suspended, resumed or started in the background, so of these only
++ * the unhandled errors ever happen */
++static struct handler_list suspending, resuming, background, leaving, entered, exiting, unhandled, final_unhandled;
++
++/* With a NULL handler the unhandled errors give a token all the same, the others do not */
++static HRESULT add_handler( struct handler_list *list, IUnknown *handler, REFIID iid, EventRegistrationToken *token, BOOL null_ok )
++{
++    static INT64 last_token;
++    struct handler *items;
++    IUnknown *callback = NULL;
++    HRESULT hr;
++
++    if (!token || (!handler && !null_ok)) return E_INVALIDARG;
++    if (handler && FAILED(hr = IUnknown_QueryInterface( handler, iid, (void **)&callback ))) return hr;
++
++    EnterCriticalSection( &handlers_cs );
++    token->value = ++last_token;
++    if (!callback) hr = S_OK;
++    else if ((items = realloc( list->items, (list->count + 1) * sizeof(*items) )))
++    {
++        list->items = items;
++        items[list->count].callback = callback;
++        items[list->count++].token = token->value;
++        hr = S_OK;
++    }
++    else hr = E_OUTOFMEMORY;
++    LeaveCriticalSection( &handlers_cs );
++
++    if (FAILED(hr)) IUnknown_Release( callback );
++    return hr;
++}
++
++static HRESULT remove_handler( struct handler_list *list, EventRegistrationToken token )
++{
++    IUnknown *callback = NULL;
++    UINT32 i;
++
++    EnterCriticalSection( &handlers_cs );
++    for (i = 0; i < list->count; i++)
++    {
++        if (list->items[i].token != token.value) continue;
++        callback = list->items[i].callback;
++        memmove( list->items + i, list->items + i + 1, (--list->count - i) * sizeof(*list->items) );
++        break;
++    }
++    LeaveCriticalSection( &handlers_cs );
++
++    if (callback) IUnknown_Release( callback );
++    return S_OK;
++}
++
++/* the event's argument and the error in it, one object */
++struct unhandled_error
++{
++    IUnhandledErrorDetectedEventArgs IUnhandledErrorDetectedEventArgs_iface;
++    IUnhandledError IUnhandledError_iface;
++    IUnknown *marshal;
++    LONG args_ref, error_ref, ref;
++    IRestrictedErrorInfo *info;
++    LONG handled;
++};
++
++static inline struct unhandled_error *impl_from_IUnhandledErrorDetectedEventArgs( IUnhandledErrorDetectedEventArgs *iface )
++{
++    return CONTAINING_RECORD( iface, struct unhandled_error, IUnhandledErrorDetectedEventArgs_iface );
++}
++
++static inline struct unhandled_error *impl_from_IUnhandledError( IUnhandledError *iface )
++{
++    return CONTAINING_RECORD( iface, struct unhandled_error, IUnhandledError_iface );
++}
++
++static ULONG release_half( struct unhandled_error *impl, LONG *half )
++{
++    ULONG ref = InterlockedDecrement( half );
++
++    if (!InterlockedDecrement( &impl->ref ))
++    {
++        IRestrictedErrorInfo_Release( impl->info );
++        if (impl->marshal) IUnknown_Release( impl->marshal );
++        free( impl );
++    }
++    return ref;
++}
++
++static ULONG add_half( struct unhandled_error *impl, LONG *half )
++{
++    InterlockedIncrement( &impl->ref );
++    return InterlockedIncrement( half );
++}
++
++static HRESULT one_iid( REFIID iid, ULONG *count, IID **iids )
++{
++    if (!(*iids = CoTaskMemAlloc( sizeof(IID) ))) return E_OUTOFMEMORY;
++    **iids = *iid;
++    *count = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI args_QueryInterface( IUnhandledErrorDetectedEventArgs *iface, REFIID iid, void **out )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledErrorDetectedEventArgs( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IUnhandledErrorDetectedEventArgs ))
++    {
++        *out = iface;
++        add_half( impl, &impl->args_ref );
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IMarshal )) return IUnknown_QueryInterface( impl->marshal, iid, out );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI args_AddRef( IUnhandledErrorDetectedEventArgs *iface )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledErrorDetectedEventArgs( iface );
++    return add_half( impl, &impl->args_ref );
++}
++
++static ULONG WINAPI args_Release( IUnhandledErrorDetectedEventArgs *iface )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledErrorDetectedEventArgs( iface );
++    return release_half( impl, &impl->args_ref );
++}
++
++static HRESULT WINAPI args_GetIids( IUnhandledErrorDetectedEventArgs *iface, ULONG *count, IID **iids )
++{
++    return one_iid( &IID_IUnhandledErrorDetectedEventArgs, count, iids );
++}
++
++static HRESULT WINAPI args_GetRuntimeClassName( IUnhandledErrorDetectedEventArgs *iface, HSTRING *name )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI args_GetTrustLevel( IUnhandledErrorDetectedEventArgs *iface, TrustLevel *level )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI args_get_UnhandledError( IUnhandledErrorDetectedEventArgs *iface, IUnhandledError **value )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledErrorDetectedEventArgs( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IUnhandledError_AddRef( (*value = &impl->IUnhandledError_iface) );
++    return S_OK;
++}
++
++static const IUnhandledErrorDetectedEventArgsVtbl args_vtbl =
++{
++    args_QueryInterface,
++    args_AddRef,
++    args_Release,
++    /* IInspectable methods */
++    args_GetIids,
++    args_GetRuntimeClassName,
++    args_GetTrustLevel,
++    /* IUnhandledErrorDetectedEventArgs methods */
++    args_get_UnhandledError,
++};
++
++static HRESULT WINAPI error_QueryInterface( IUnhandledError *iface, REFIID iid, void **out )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledError( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IUnhandledError ))
++    {
++        *out = iface;
++        add_half( impl, &impl->error_ref );
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IMarshal )) return IUnknown_QueryInterface( impl->marshal, iid, out );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI error_AddRef( IUnhandledError *iface )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledError( iface );
++    return add_half( impl, &impl->error_ref );
++}
++
++static ULONG WINAPI error_Release( IUnhandledError *iface )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledError( iface );
++    return release_half( impl, &impl->error_ref );
++}
++
++static HRESULT WINAPI error_GetIids( IUnhandledError *iface, ULONG *count, IID **iids )
++{
++    return one_iid( &IID_IUnhandledError, count, iids );
++}
++
++static HRESULT WINAPI error_GetRuntimeClassName( IUnhandledError *iface, HSTRING *name )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI error_GetTrustLevel( IUnhandledError *iface, TrustLevel *level )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI error_get_Handled( IUnhandledError *iface, boolean *value )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledError( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = !!impl->handled;
++    return S_OK;
++}
++
++/* The error becomes the thread's again and its code is the answer: a language throws it as its own from here */
++static HRESULT WINAPI error_Propagate( IUnhandledError *iface )
++{
++    struct unhandled_error *impl = impl_from_IUnhandledError( iface );
++    BSTR description = NULL, message = NULL, sid = NULL;
++    HRESULT hr, code = E_FAIL;
++
++    TRACE( "iface %p.\n", iface );
++
++    InterlockedExchange( &impl->handled, TRUE );
++    if (SUCCEEDED(hr = IRestrictedErrorInfo_GetErrorDetails( impl->info, &description, &code, &message, &sid )))
++    {
++        SysFreeString( description );
++        SysFreeString( message );
++        SysFreeString( sid );
++    }
++    SetRestrictedErrorInfo( impl->info );
++    return FAILED(hr) ? hr : code;
++}
++
++static const IUnhandledErrorVtbl error_vtbl =
++{
++    error_QueryInterface,
++    error_AddRef,
++    error_Release,
++    /* IInspectable methods */
++    error_GetIids,
++    error_GetRuntimeClassName,
++    error_GetTrustLevel,
++    /* IUnhandledError methods */
++    error_get_Handled,
++    error_Propagate,
++};
++
++/***********************************************************************
++ *           __wine_report_unhandled_error (twinapi.appcore.@)
++ *
++ * combase.RoReportUnhandledError brings the error here
++ */
++void CDECL __wine_report_unhandled_error( IRestrictedErrorInfo *info )
++{
++    struct unhandled_error *impl;
++    IUnknown **callbacks = NULL;
++    UINT32 i, count = 0;
++    HRESULT hr;
++
++    TRACE( "info %p.\n", info );
++
++    /* a handler may take itself off the list, or another one */
++    EnterCriticalSection( &handlers_cs );
++    if (unhandled.count && (callbacks = malloc( unhandled.count * sizeof(*callbacks) )))
++        for (count = 0; count < unhandled.count; count++)
++        {
++            callbacks[count] = unhandled.items[count].callback;
++            IUnknown_AddRef( callbacks[count] );
++        }
++    LeaveCriticalSection( &handlers_cs );
++
++    if (count && (impl = calloc( 1, sizeof(*impl) )))
++    {
++        impl->IUnhandledErrorDetectedEventArgs_iface.lpVtbl = &args_vtbl;
++        impl->IUnhandledError_iface.lpVtbl = &error_vtbl;
++        impl->args_ref = impl->ref = 1;
++        IRestrictedErrorInfo_AddRef( (impl->info = info) );
++
++        if (SUCCEEDED(CoCreateFreeThreadedMarshaler( (IUnknown *)&impl->IUnhandledErrorDetectedEventArgs_iface, &impl->marshal )))
++            for (i = 0; i < count; i++)
++            {
++                hr = IEventHandler_UnhandledErrorDetectedEventArgs_Invoke( (IEventHandler_UnhandledErrorDetectedEventArgs *)callbacks[i],
++                        NULL, &impl->IUnhandledErrorDetectedEventArgs_iface );
++                if (FAILED(hr)) WARN( "handler %p returned %#lx.\n", callbacks[i], hr );
++            }
++        IUnhandledErrorDetectedEventArgs_Release( &impl->IUnhandledErrorDetectedEventArgs_iface );
++    }
++
++    for (i = 0; i < count; i++) IUnknown_Release( callbacks[i] );
++    free( callbacks );
++}
++
++/* CoreApplication.Views: a desktop program has none */
++struct views
++{
++    IVectorView_CoreApplicationView IVectorView_CoreApplicationView_iface;
++    LONG ref;
++};
++
++static inline struct views *impl_from_IVectorView( IVectorView_CoreApplicationView *iface )
++{
++    return CONTAINING_RECORD( iface, struct views, IVectorView_CoreApplicationView_iface );
++}
++
++static HRESULT WINAPI views_QueryInterface( IVectorView_CoreApplicationView *iface, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )
++            || IsEqualGUID( iid, &IID_IVectorView_CoreApplicationView ))
++    {
++        IVectorView_CoreApplicationView_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI views_AddRef( IVectorView_CoreApplicationView *iface )
++{
++    return InterlockedIncrement( &impl_from_IVectorView( iface )->ref );
++}
++
++static ULONG WINAPI views_Release( IVectorView_CoreApplicationView *iface )
++{
++    struct views *impl = impl_from_IVectorView( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI views_GetIids( IVectorView_CoreApplicationView *iface, ULONG *count, IID **iids )
++{
++    return one_iid( &IID_IVectorView_CoreApplicationView, count, iids );
++}
++
++static HRESULT WINAPI views_GetRuntimeClassName( IVectorView_CoreApplicationView *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Collections.IVectorView`1<Windows.ApplicationModel.Core.CoreApplicationView>";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI views_GetTrustLevel( IVectorView_CoreApplicationView *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI views_GetAt( IVectorView_CoreApplicationView *iface, UINT32 index, ICoreApplicationView **value )
++{
++    *value = NULL;
++    return E_BOUNDS;
++}
++
++static HRESULT WINAPI views_get_Size( IVectorView_CoreApplicationView *iface, UINT32 *value )
++{
++    *value = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI views_IndexOf( IVectorView_CoreApplicationView *iface, ICoreApplicationView *element, UINT32 *index, boolean *found )
++{
++    *index = 0;
++    *found = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI views_GetMany( IVectorView_CoreApplicationView *iface, UINT32 start, UINT32 size, ICoreApplicationView **items, UINT32 *count )
++{
++    *count = 0;
++    return start ? E_BOUNDS : S_OK;
++}
++
++static const IVectorView_CoreApplicationViewVtbl views_vtbl =
++{
++    views_QueryInterface,
++    views_AddRef,
++    views_Release,
++    /* IInspectable methods */
++    views_GetIids,
++    views_GetRuntimeClassName,
++    views_GetTrustLevel,
++    /* IVectorView<CoreApplicationView *> methods */
++    views_GetAt,
++    views_get_Size,
++    views_IndexOf,
++    views_GetMany,
++};
++
++/* The Windows App SDK (WinUI 3) will not start without this one, which is documented nowhere. Seen from outside: it
++ * asks for it by this name and calls the sixth method once, with a handler and a place for a token, to hear of the
++ * errors that end the program. Such an error ends the program here without being announced. */
++static const GUID IID_ICoreApplicationFinalError = { 0x17b0e613, 0x942a, 0x422d, { 0x90, 0x4c, 0xf9, 0x0d, 0xc7, 0x1a, 0x7d, 0xae } };
++
++typedef struct ICoreApplicationFinalError ICoreApplicationFinalError;
++typedef struct ICoreApplicationFinalErrorVtbl
++{
++    HRESULT (WINAPI *QueryInterface)( ICoreApplicationFinalError *iface, REFIID iid, void **out );
++    ULONG (WINAPI *AddRef)( ICoreApplicationFinalError *iface );
++    ULONG (WINAPI *Release)( ICoreApplicationFinalError *iface );
++    HRESULT (WINAPI *GetIids)( ICoreApplicationFinalError *iface, ULONG *count, IID **iids );
++    HRESULT (WINAPI *GetRuntimeClassName)( ICoreApplicationFinalError *iface, HSTRING *name );
++    HRESULT (WINAPI *GetTrustLevel)( ICoreApplicationFinalError *iface, TrustLevel *level );
++    HRESULT (WINAPI *unknown[5])( ICoreApplicationFinalError *iface );
++    HRESULT (WINAPI *add_FinalError)( ICoreApplicationFinalError *iface, IUnknown *handler, EventRegistrationToken *token );
++    HRESULT (WINAPI *remove_FinalError)( ICoreApplicationFinalError *iface, EventRegistrationToken token );
++} ICoreApplicationFinalErrorVtbl;
++
++struct ICoreApplicationFinalError
++{
++    const ICoreApplicationFinalErrorVtbl *lpVtbl;
++};
++
++struct core_application_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    ICoreApplication ICoreApplication_iface;
++    ICoreApplication2 ICoreApplication2_iface;
++    ICoreApplication3 ICoreApplication3_iface;
++    ICoreApplicationExit ICoreApplicationExit_iface;
++    ICoreImmersiveApplication ICoreImmersiveApplication_iface;
++    ICoreImmersiveApplication2 ICoreImmersiveApplication2_iface;
++    ICoreImmersiveApplication3 ICoreImmersiveApplication3_iface;
++    ICoreApplicationUnhandledError ICoreApplicationUnhandledError_iface;
++    ICoreApplicationUseCount ICoreApplicationUseCount_iface;
++    ICoreApplicationFinalError ICoreApplicationFinalError_iface;
++    LONG ref;
++};
++
++static inline struct core_application_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct core_application_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct core_application_statics *impl = impl_from_IActivationFactory( iface );
++    IUnknown *marshal;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++#define X( type ) else if (IsEqualGUID( iid, &IID_##type )) *out = &impl->type##_iface;
++    X( ICoreApplication )
++    X( ICoreApplication2 )
++    X( ICoreApplication3 )
++    X( ICoreApplicationExit )
++    X( ICoreImmersiveApplication )
++    X( ICoreImmersiveApplication2 )
++    X( ICoreImmersiveApplication3 )
++    X( ICoreApplicationUnhandledError )
++    X( ICoreApplicationUseCount )
++    X( ICoreApplicationFinalError )
++#undef X
++    else if (IsEqualGUID( iid, &IID_IMarshal ))
++    {
++        if (FAILED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)iface, &marshal ))) return hr;
++        hr = IUnknown_QueryInterface( marshal, iid, out );
++        IUnknown_Release( marshal );
++        return hr;
++    }
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IInspectable_AddRef( (IInspectable *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    const IID list[] =
++    {
++        IID_IActivationFactory, IID_ICoreApplication, IID_ICoreApplication2, IID_ICoreApplication3, IID_ICoreApplicationExit,
++        IID_ICoreImmersiveApplication, IID_ICoreImmersiveApplication2, IID_ICoreImmersiveApplication3, IID_ICoreApplicationUnhandledError,
++    };
++
++    if (!(*iids = CoTaskMemAlloc( sizeof(list) ))) return E_OUTOFMEMORY;
++    memcpy( *iids, list, sizeof(list) );
++    *count = ARRAY_SIZE(list);
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    *name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( application, ICoreApplication, struct core_application_statics, IActivationFactory_iface )
++
++/* a program without a package has no name here */
++static HRESULT WINAPI application_get_Id( ICoreApplication *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI application_add_Suspending( ICoreApplication *iface, IEventHandler_SuspendingEventArgs *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &suspending, (IUnknown *)handler, &IID_IEventHandler_SuspendingEventArgs, token, FALSE );
++}
++
++static HRESULT WINAPI application_remove_Suspending( ICoreApplication *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &suspending, token );
++}
++
++static HRESULT WINAPI application_add_Resuming( ICoreApplication *iface, IEventHandler_IInspectable *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &resuming, (IUnknown *)handler, &IID_IEventHandler_IInspectable, token, FALSE );
++}
++
++static HRESULT WINAPI application_remove_Resuming( ICoreApplication *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &resuming, token );
++}
++
++static HRESULT WINAPI application_get_Properties( ICoreApplication *iface, IPropertySet **value )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Collections.PropertySet";
++    static IPropertySet *properties;
++    IInspectable *inspectable;
++    IPropertySet *created;
++    HSTRING_HEADER header;
++    HSTRING str;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!properties)
++    {
++        if (FAILED(hr = WindowsCreateStringReference( class_name, ARRAY_SIZE(class_name) - 1, &header, &str ))) return hr;
++        if (FAILED(hr = RoActivateInstance( str, &inspectable ))) return hr;
++        hr = IInspectable_QueryInterface( inspectable, &IID_IPropertySet, (void **)&created );
++        IInspectable_Release( inspectable );
++        if (FAILED(hr)) return hr;
++        if (InterlockedCompareExchangePointer( (void **)&properties, created, NULL )) IPropertySet_Release( created );
++    }
++    IPropertySet_AddRef( (*value = properties) );
++    return S_OK;
++}
++
++static HRESULT WINAPI application_GetCurrentView( ICoreApplication *iface, ICoreApplicationView **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = NULL;
++    return HRESULT_FROM_WIN32( ERROR_NOT_FOUND );
++}
++
++static HRESULT WINAPI application_Run( ICoreApplication *iface, IFrameworkViewSource *source )
++{
++    FIXME( "iface %p, source %p: only for programs with a package.\n", iface, source );
++    return source ? E_ILLEGAL_METHOD_CALL : E_INVALIDARG;
++}
++
++static HRESULT WINAPI application_RunWithActivationFactories( ICoreApplication *iface, IGetActivationFactory *factory )
++{
++    FIXME( "iface %p, factory %p: only for programs with a package.\n", iface, factory );
++    return factory ? E_ILLEGAL_METHOD_CALL : E_INVALIDARG;
++}
++
++static const struct ICoreApplicationVtbl application_vtbl =
++{
++    application_QueryInterface,
++    application_AddRef,
++    application_Release,
++    /* IInspectable methods */
++    application_GetIids,
++    application_GetRuntimeClassName,
++    application_GetTrustLevel,
++    /* ICoreApplication methods */
++    application_get_Id,
++    application_add_Suspending,
++    application_remove_Suspending,
++    application_add_Resuming,
++    application_remove_Resuming,
++    application_get_Properties,
++    application_GetCurrentView,
++    application_Run,
++    application_RunWithActivationFactories,
++};
++
++DEFINE_IINSPECTABLE( application2, ICoreApplication2, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI application2_add_BackgroundActivated( ICoreApplication2 *iface, IEventHandler_BackgroundActivatedEventArgs *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &background, (IUnknown *)handler, &IID_IEventHandler_BackgroundActivatedEventArgs, token, FALSE );
++}
++
++static HRESULT WINAPI application2_remove_BackgroundActivated( ICoreApplication2 *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &background, token );
++}
++
++static HRESULT WINAPI application2_add_LeavingBackground( ICoreApplication2 *iface, IEventHandler_LeavingBackgroundEventArgs *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &leaving, (IUnknown *)handler, &IID_IEventHandler_LeavingBackgroundEventArgs, token, FALSE );
++}
++
++static HRESULT WINAPI application2_remove_LeavingBackground( ICoreApplication2 *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &leaving, token );
++}
++
++static HRESULT WINAPI application2_add_EnteredBackground( ICoreApplication2 *iface, IEventHandler_EnteredBackgroundEventArgs *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &entered, (IUnknown *)handler, &IID_IEventHandler_EnteredBackgroundEventArgs, token, FALSE );
++}
++
++static HRESULT WINAPI application2_remove_EnteredBackground( ICoreApplication2 *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &entered, token );
++}
++
++static HRESULT WINAPI application2_EnablePrelaunch( ICoreApplication2 *iface, boolean value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    return S_OK;
++}
++
++static const struct ICoreApplication2Vtbl application2_vtbl =
++{
++    application2_QueryInterface,
++    application2_AddRef,
++    application2_Release,
++    /* IInspectable methods */
++    application2_GetIids,
++    application2_GetRuntimeClassName,
++    application2_GetTrustLevel,
++    /* ICoreApplication2 methods */
++    application2_add_BackgroundActivated,
++    application2_remove_BackgroundActivated,
++    application2_add_LeavingBackground,
++    application2_remove_LeavingBackground,
++    application2_add_EnteredBackground,
++    application2_remove_EnteredBackground,
++    application2_EnablePrelaunch,
++};
++
++DEFINE_IINSPECTABLE( application3, ICoreApplication3, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI application3_RequestRestartAsync( ICoreApplication3 *iface, HSTRING arguments, IAsyncOperation_AppRestartFailureReason **operation )
++{
++    FIXME( "iface %p, arguments %s, operation %p stub!\n", iface, debugstr_hstring( arguments ), operation );
++    *operation = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI application3_RequestRestartForUserAsync( ICoreApplication3 *iface, __x_ABI_CWindows_CSystem_CIUser *user, HSTRING arguments,
++        IAsyncOperation_AppRestartFailureReason **operation )
++{
++    FIXME( "iface %p, user %p, arguments %s, operation %p stub!\n", iface, user, debugstr_hstring( arguments ), operation );
++    *operation = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct ICoreApplication3Vtbl application3_vtbl =
++{
++    application3_QueryInterface,
++    application3_AddRef,
++    application3_Release,
++    /* IInspectable methods */
++    application3_GetIids,
++    application3_GetRuntimeClassName,
++    application3_GetTrustLevel,
++    /* ICoreApplication3 methods */
++    application3_RequestRestartAsync,
++    application3_RequestRestartForUserAsync,
++};
++
++DEFINE_IINSPECTABLE( exit, ICoreApplicationExit, struct core_application_statics, IActivationFactory_iface )
++
++/* there is nothing to leave: the program goes on and nobody hears of it */
++static HRESULT WINAPI exit_Exit( ICoreApplicationExit *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static HRESULT WINAPI exit_add_Exiting( ICoreApplicationExit *iface, IEventHandler_IInspectable *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &exiting, (IUnknown *)handler, &IID_IEventHandler_IInspectable, token, FALSE );
++}
++
++static HRESULT WINAPI exit_remove_Exiting( ICoreApplicationExit *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &exiting, token );
++}
++
++static const struct ICoreApplicationExitVtbl exit_vtbl =
++{
++    exit_QueryInterface,
++    exit_AddRef,
++    exit_Release,
++    /* IInspectable methods */
++    exit_GetIids,
++    exit_GetRuntimeClassName,
++    exit_GetTrustLevel,
++    /* ICoreApplicationExit methods */
++    exit_Exit,
++    exit_add_Exiting,
++    exit_remove_Exiting,
++};
++
++DEFINE_IINSPECTABLE( immersive, ICoreImmersiveApplication, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI immersive_get_Views( ICoreImmersiveApplication *iface, IVectorView_CoreApplicationView **value )
++{
++    struct views *views;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!(views = calloc( 1, sizeof(*views) ))) return E_OUTOFMEMORY;
++    views->IVectorView_CoreApplicationView_iface.lpVtbl = &views_vtbl;
++    views->ref = 1;
++    *value = &views->IVectorView_CoreApplicationView_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI immersive_CreateNewView( ICoreImmersiveApplication *iface, HSTRING type, HSTRING entry, ICoreApplicationView **view )
++{
++    TRACE( "iface %p, type %s, entry %s, view %p.\n", iface, debugstr_hstring( type ), debugstr_hstring( entry ), view );
++    *view = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI immersive_get_MainView( ICoreImmersiveApplication *iface, ICoreApplicationView **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static const struct ICoreImmersiveApplicationVtbl immersive_vtbl =
++{
++    immersive_QueryInterface,
++    immersive_AddRef,
++    immersive_Release,
++    /* IInspectable methods */
++    immersive_GetIids,
++    immersive_GetRuntimeClassName,
++    immersive_GetTrustLevel,
++    /* ICoreImmersiveApplication methods */
++    immersive_get_Views,
++    immersive_CreateNewView,
++    immersive_get_MainView,
++};
++
++DEFINE_IINSPECTABLE( immersive2, ICoreImmersiveApplication2, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI immersive2_CreateNewViewFromMainView( ICoreImmersiveApplication2 *iface, ICoreApplicationView **view )
++{
++    TRACE( "iface %p, view %p.\n", iface, view );
++    *view = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static const struct ICoreImmersiveApplication2Vtbl immersive2_vtbl =
++{
++    immersive2_QueryInterface,
++    immersive2_AddRef,
++    immersive2_Release,
++    /* IInspectable methods */
++    immersive2_GetIids,
++    immersive2_GetRuntimeClassName,
++    immersive2_GetTrustLevel,
++    /* ICoreImmersiveApplication2 methods */
++    immersive2_CreateNewViewFromMainView,
++};
++
++DEFINE_IINSPECTABLE( immersive3, ICoreImmersiveApplication3, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI immersive3_CreateNewViewWithViewSource( ICoreImmersiveApplication3 *iface, IFrameworkViewSource *source, ICoreApplicationView **view )
++{
++    TRACE( "iface %p, source %p, view %p.\n", iface, source, view );
++    *view = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static const struct ICoreImmersiveApplication3Vtbl immersive3_vtbl =
++{
++    immersive3_QueryInterface,
++    immersive3_AddRef,
++    immersive3_Release,
++    /* IInspectable methods */
++    immersive3_GetIids,
++    immersive3_GetRuntimeClassName,
++    immersive3_GetTrustLevel,
++    /* ICoreImmersiveApplication3 methods */
++    immersive3_CreateNewViewWithViewSource,
++};
++
++DEFINE_IINSPECTABLE( error_statics, ICoreApplicationUnhandledError, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI error_statics_add_UnhandledErrorDetected( ICoreApplicationUnhandledError *iface, IEventHandler_UnhandledErrorDetectedEventArgs *handler, EventRegistrationToken *token )
++{
++    TRACE( "handler %p, token %p.\n", handler, token );
++    return add_handler( &unhandled, (IUnknown *)handler, &IID_IEventHandler_UnhandledErrorDetectedEventArgs, token, TRUE );
++}
++
++static HRESULT WINAPI error_statics_remove_UnhandledErrorDetected( ICoreApplicationUnhandledError *iface, EventRegistrationToken token )
++{
++    TRACE( "token %#I64x.\n", token.value );
++    return remove_handler( &unhandled, token );
++}
++
++static const struct ICoreApplicationUnhandledErrorVtbl error_statics_vtbl =
++{
++    error_statics_QueryInterface,
++    error_statics_AddRef,
++    error_statics_Release,
++    /* IInspectable methods */
++    error_statics_GetIids,
++    error_statics_GetRuntimeClassName,
++    error_statics_GetTrustLevel,
++    /* ICoreApplicationUnhandledError methods */
++    error_statics_add_UnhandledErrorDetected,
++    error_statics_remove_UnhandledErrorDetected,
++};
++
++DEFINE_IINSPECTABLE( use_count, ICoreApplicationUseCount, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI use_count_IncrementApplicationUseCount( ICoreApplicationUseCount *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static HRESULT WINAPI use_count_DecrementApplicationUseCount( ICoreApplicationUseCount *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static const struct ICoreApplicationUseCountVtbl use_count_vtbl =
++{
++    use_count_QueryInterface,
++    use_count_AddRef,
++    use_count_Release,
++    /* IInspectable methods */
++    use_count_GetIids,
++    use_count_GetRuntimeClassName,
++    use_count_GetTrustLevel,
++    /* ICoreApplicationUseCount methods */
++    use_count_IncrementApplicationUseCount,
++    use_count_DecrementApplicationUseCount,
++};
++
++DEFINE_IINSPECTABLE( final_error, ICoreApplicationFinalError, struct core_application_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI final_error_unknown( ICoreApplicationFinalError *iface )
++{
++    FIXME( "iface %p: not known what this does.\n", iface );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI final_error_add( ICoreApplicationFinalError *iface, IUnknown *handler, EventRegistrationToken *token )
++{
++    TRACE( "iface %p, handler %p, token %p.\n", iface, handler, token );
++    return add_handler( &final_unhandled, handler, &IID_IUnknown, token, FALSE );
++}
++
++static HRESULT WINAPI final_error_remove( ICoreApplicationFinalError *iface, EventRegistrationToken token )
++{
++    TRACE( "iface %p, token %#I64x.\n", iface, token.value );
++    return remove_handler( &final_unhandled, token );
++}
++
++static const ICoreApplicationFinalErrorVtbl final_error_vtbl =
++{
++    final_error_QueryInterface,
++    final_error_AddRef,
++    final_error_Release,
++    /* IInspectable methods */
++    final_error_GetIids,
++    final_error_GetRuntimeClassName,
++    final_error_GetTrustLevel,
++    /* own methods */
++    { final_error_unknown, final_error_unknown, final_error_unknown, final_error_unknown, final_error_unknown },
++    final_error_add,
++    final_error_remove,
++};
++
++static struct core_application_statics core_application_statics =
++{
++    {&factory_vtbl},
++    {&application_vtbl},
++    {&application2_vtbl},
++    {&application3_vtbl},
++    {&exit_vtbl},
++    {&immersive_vtbl},
++    {&immersive2_vtbl},
++    {&immersive3_vtbl},
++    {&error_statics_vtbl},
++    {&use_count_vtbl},
++    {&final_error_vtbl},
++    1,
++};
++
++IActivationFactory *core_application_factory = &core_application_statics.IActivationFactory_iface;
+--- a/dlls/twinapi.appcore/main.c
++++ b/dlls/twinapi.appcore/main.c
+@@ -69,7 +69,9 @@
+ 
+     *factory = NULL;
+ 
+-    if (!wcscmp( buffer, RuntimeClass_Windows_Security_ExchangeActiveSyncProvisioning_EasClientDeviceInformation ))
++    if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Core_CoreApplication ))
++        IActivationFactory_QueryInterface( core_application_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_Security_ExchangeActiveSyncProvisioning_EasClientDeviceInformation ))
+         IActivationFactory_QueryInterface( client_device_information_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_System_Profile_AnalyticsInfo ))
+         IActivationFactory_QueryInterface( analytics_info_factory, &IID_IActivationFactory, (void **)factory );
+--- a/dlls/twinapi.appcore/private.h
++++ b/dlls/twinapi.appcore/private.h
+@@ -38,11 +38,16 @@
+ #include "windows.system.userprofile.h"
+ #define WIDL_using_Windows_UI_ViewManagement
+ #include "windows.ui.viewmanagement.h"
++#define WIDL_using_Windows_ApplicationModel
++#define WIDL_using_Windows_ApplicationModel_Activation
++#define WIDL_using_Windows_ApplicationModel_Core
++#include "windows.applicationmodel.core.h"
+ 
+ #include "wine/debug.h"
+ 
+ extern IActivationFactory *application_view_factory;
+ extern IActivationFactory *client_device_information_factory;
++extern IActivationFactory *core_application_factory;
+ extern IActivationFactory *analytics_info_factory;
+ extern IActivationFactory *advertising_manager_factory;
+ 
+--- a/dlls/twinapi.appcore/twinapi.appcore.spec
++++ b/dlls/twinapi.appcore/twinapi.appcore.spec
+@@ -125,3 +125,6 @@
+ @ stdcall RegisterAppStateChangeNotification(ptr ptr ptr)
+ @ stdcall UnregisterAppConstrainedChangeNotification(ptr)
+ @ stdcall UnregisterAppStateChangeNotification(ptr)
++
++# Keainie: combase brings unhandled errors here
++@ cdecl __wine_report_unhandled_error(ptr)
+--- a/include/restrictederrorinfo.idl
++++ b/include/restrictederrorinfo.idl
+@@ -33,3 +33,27 @@
+ 
+     HRESULT GetReference ([out] BSTR *reference);
+ }
++
++[
++    object,
++    uuid(04a2dbf3-df83-116c-0946-0812abf6e07d),
++    pointer_default(unique)
++]
++interface ILanguageExceptionErrorInfo : IUnknown
++{
++    HRESULT GetLanguageException ([out] IUnknown **exception);
++}
++
++[
++    object,
++    uuid(5746e5c4-5b97-424c-b620-2822915734dd),
++    pointer_default(unique)
++]
++interface ILanguageExceptionErrorInfo2 : ILanguageExceptionErrorInfo
++{
++    HRESULT GetPreviousLanguageExceptionErrorInfo ([out] ILanguageExceptionErrorInfo2 **previous);
++
++    HRESULT CapturePropagationContext ([in, unique] IUnknown *exception);
++
++    HRESULT GetPropagationContextHead ([out] ILanguageExceptionErrorInfo2 **head);
++}
+--- a/include/roerrorapi.h
++++ b/include/roerrorapi.h
+@@ -32,13 +32,25 @@
+     RO_ERROR_REPORTING_SUPPRESSSETERRORINFO = 0x8,
+ } RO_ERROR_REPORTING_FLAGS;
+ 
++/* raised when an error begins or changes, for debuggers */
++#ifndef EXCEPTION_RO_ORIGINATEERROR
++#define EXCEPTION_RO_ORIGINATEERROR  0x40080201
++#define EXCEPTION_RO_TRANSFORMERROR  0x40080202
++#endif
++
+ HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info);
++HRESULT WINAPI RoCaptureErrorContext(HRESULT error);
++void    WINAPI RoClearError(void);
+ HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags);
++HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error, IRestrictedErrorInfo **info);
+ BOOL    WINAPI RoOriginateError(HRESULT error, HSTRING message);
+ BOOL    WINAPI RoOriginateErrorW(HRESULT error, UINT max_len, const WCHAR *message);
+ BOOL    WINAPI RoOriginateLanguageException(HRESULT error, HSTRING message, IUnknown *language_exception);
++HRESULT WINAPI RoReportFailedDelegate(IUnknown *delegate, IRestrictedErrorInfo *info);
+ HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info);
+ HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags);
++BOOL    WINAPI RoTransformError(HRESULT old_error, HRESULT error, HSTRING message);
++BOOL    WINAPI RoTransformErrorW(HRESULT old_error, HRESULT error, UINT max_len, const WCHAR *message);
+ HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info);
+ 
+ #endif /* _ROERROR_H */

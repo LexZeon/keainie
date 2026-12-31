@@ -1,0 +1,273 @@
+factory: 8000000e (none), trust 00000000 0, ids 00000000 9
+  id IActivationFactory
+  id ICoreApplication
+  id ICoreApplication2
+  id ICoreApplication3
+  id ICoreApplicationExit
+  id ICoreImmersiveApplication
+  id ICoreImmersiveApplication2
+  id ICoreImmersiveApplication3
+  id ICoreApplicationUnhandledError
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IActivationFactory
+  has IMarshal
+  has ICoreApplication
+  has ICoreApplication2
+  has ICoreApplication3
+  has ICoreApplicationExit
+  has ICoreApplicationUnhandledError
+  has ICoreApplicationUseCount
+  has ICoreImmersiveApplication
+  has ICoreImmersiveApplication2
+  has ICoreImmersiveApplication3
+activate 80004001
+id 00000000 "(none)"
+properties 00000000
+properties: 00000000 Windows.Foundation.Collections.PropertySet, trust 00000000 0, ids 00000000 5
+  id 1b0d3570-...
+  id fe2f3d47-...
+  id 236aac9d-...
+  id 8a43ed9f-...
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+same properties 1
+current view 80070490 0
+add Suspending 80004002 token 0 refs 1
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+add Resuming 00000000 token 1 refs 2
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+add BackgroundActivated 80004002 token 0 refs 1
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+add LeavingBackground 80004002 token 0 refs 1
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+add EnteredBackground 80004002 token 0 refs 1
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+prelaunch 00000000
+restart 00000000 1
+add Exiting 00000000 token 1 refs 2
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 80070057 token -1
+add UnhandledErrorDetected 00000000 token 1 refs 2
+  remove 00000000 refs 1
+  remove a stranger 00000000
+  add nothing 00000000 token 1
+one less 00000000
+one more 00000000
+one less 00000000
+views 00000000 1
+  count 00000000 0
+main view 8000000e 0
+new view 8000000e
+new view from main 8000000e
+run nothing 80070057
+add EnteredBackground 8000000e token 0 refs 1
+  remove 8000000e refs 1
+  remove a stranger 8000000e
+  add nothing 8000000e token -1
+views 8000000e
+child 0
+  originate 1, info 00000000 1
+  report 00000000
+  still here
+  code 5
+child 1
+  add 00000000 token 1 refs 2
+  originate 1, info 00000000 1
+    first called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+  report 00000000
+  still here
+  code 5
+child 2
+  add 00000000 token 1 refs 2
+  originate 1, info 00000000 1
+    first called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+    propagate 80004005
+    info after 1
+    handled 00000000 1
+  report 00000000
+  still here
+  code 5
+child 3
+  add 00000000 token 1 refs 2
+  add 00000000 token differs 1
+  originate 1, info 00000000 1
+    first called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+    second called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+    propagate 80004005
+    info after 1
+    handled 00000000 1
+    propagate 80004005
+  report 00000000
+  still here
+  code 5
+child 4
+  add 00000000 token 1 refs 2
+  add 00000000 token differs 1
+  remove 00000000 refs 1
+  remove again 00000000
+  originate 1, info 00000000 1
+    second called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+  report 00000000
+  still here
+  code 5
+child 5
+  add 00000000 token 1 refs 2
+  code c0000005
+child 6
+  add 00000000 token 1
+  exit 00000000
+  code 5
+child 11
+  add 00000000 token 1 refs 2
+  originate 1, info 00000000 1
+    first called, sender 0, same thread 1
+    args: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledErrorDetectedEventArgs
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledErrorDetectedEventArgs
+    error 00000000
+    error: 80004001 (none), trust 80004001 9, ids 00000000 2
+  id IUnhandledError
+  id IWeakReferenceSource
+  has IUnknown
+  has IInspectable
+  has IAgileObject
+  has IMarshal
+  has IWeakReferenceSource
+  has IUnhandledError
+    same error 1
+    handled 00000000 0
+  report 00000000
+  still here
+  code 5
+child 16
+  add 00000000 token 1
+  exit 00000000
+  code 5

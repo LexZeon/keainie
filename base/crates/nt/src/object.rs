@@ -102,6 +102,7 @@ fn snapshot_key<H: Host>(object: &Object<H>) -> (u32, u64, usize) {
         Object::Dxgk(v) => (24 + u32::from(v.is_sync()), Arc::as_ptr(v) as usize),
         Object::WaitPacket(v) => (20, Arc::as_ptr(v) as usize),
         Object::Debug(v) => (21, Arc::as_ptr(v) as usize),
+        Object::Port(v) => (22, Arc::as_ptr(v) as usize),
     };
     match object.in_table() {
         Some(shared) => (kind, shared.serial, shared.index as usize),

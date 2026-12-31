@@ -4,7 +4,7 @@
 
 use super::*;
 use base_nt::class::ERROR_INVALID_PARAMETER;
-use base_nt::window::SHELL;
+use base_nt::window::{DESKTOP, SHELL};
 
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
@@ -326,5 +326,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         Status(1)
+    }
+
+    /// user32 按编号要的 2561 号（twenty/dispatch.c）：只管这一条线程，IsMouseInPointerEnabled 照旧答没有。
+    /// 真机答成功；指针消息这边还没做，程序照旧收鼠标消息
+    pub(super) fn enable_mouse_in_pointer_for_thread(&self, _: &Arguments) -> Status {
+        self.not_done("NtUserEnableMouseInPointerForThread", 0, Some("鼠标当指针给（WM_POINTER*）"));
+        Status(1)
+    }
+
+    /// user32 按编号要的 2546 号（twenty/dispatch.c）：说自己认得触控板。没说过就来撤的答 0、错误 87，别的都答 1
+    pub(super) fn register_touch_pad_capable(&self, a: &Arguments) -> Status {
+        let on = a.get(0) as u32 != 0;
+        if !self.touch_pad.swap(on, Ordering::Relaxed) && !on {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        Status(1)
+    }
+
+    /// user32 按编号要的 2582 号（twenty/dispatch.c）：排着的都取完了告诉窗口一声（0x60）。答 2；
+    /// 窗口不在答 0、错误 1400，桌面和别的程序的答 0、错误 5
+    pub(super) fn schedule_dispatch_notification(&self, a: &Arguments) -> Status {
+        let hwnd = a.get(0);
+        let Some((full, owner)) = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) else {
+            // 桌面是别的程序的，答 5；真的别的程序的在 [`super::abroad`] 的表里也答 5
+            let desktop = hwnd as u32 == DESKTOP;
+            self.set_last_error(if desktop { ERROR_ACCESS_DENIED } else { ERROR_INVALID_WINDOW_HANDLE });
+            return Status(0);
+        };
+        if let Some(queue) = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&owner) {
+            queue.ask_notice(full);
+        }
+        self.notify_queue(owner);
+        Status(2)
+    }
+
+    /// 轮到了：窗口过程当场收 0x60，两个参数都是 0，InSendMessageEx 看不出是发来的
+    pub(super) fn tell_dispatch(&self, hwnd: u32) {
+        self.call_procedure(hwnd, 0x60, 0, 0, &[], false);
     }
 }

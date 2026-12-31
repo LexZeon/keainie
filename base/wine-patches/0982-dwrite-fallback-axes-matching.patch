@@ -1,0 +1,1406 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite：替补字体的规则、照粗细宽窄挑字体、一段一段设字体轴的值
+
+IDWriteFontFallbackBuilder 以前是空壳：照 twenty/fallbuild.c 写。GetMatchingFonts 排好次序以后按原来的下标取字体，取错；
+照轴的值挑以前没做：twenty/axispick.c。IDWriteTextLayout4 一段一段设轴的值，CreateTextFormat 收下轴的值；
+格式抄给排版时轴的值两边指着同一块、重复释放：twenty/layoutaxis.c。
+照粗体、斜体另造的那份字体不再把原件的字符表一起带走、放两次：twenty/fontcopy.c。
+两个没有公开文档的小接口（看一段字从哪边读；给格式一个语言名），只照外面看得到的答：twenty/anal365e.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -514,75 +514,16 @@
+     UINT32 families_count;
+     IDWriteFontCollection *collection;
+     float scale;
+-};
+-
+-struct fallback_locale
+-{
+-    struct list entry;
+-    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+-    struct
+-    {
+-        size_t *data;
+-        size_t count;
+-        size_t size;
+-    } ranges;
++    /* 下面三样只有程序自己拼的那种用：哪个地区、哪个基准字体的（空的都行），是不是从系统的规则抄来的 */
++    WCHAR *locale;
++    WCHAR *base_family;
++    BOOL system;
+ };
+-
+-static void fallback_locale_list_destroy(struct list *locales)
+-{
+-    struct fallback_locale *cur, *cur2;
+-
+-    LIST_FOR_EACH_ENTRY_SAFE(cur, cur2, locales, struct fallback_locale, entry)
+-    {
+-        list_remove(&cur->entry);
+-        free(cur->ranges.data);
+-        free(cur);
+-    }
+-}
+-
+-static HRESULT fallback_locale_add_mapping(struct fallback_locale *locale, size_t index)
+-{
+-    size_t count = locale->ranges.count;
+ 
+-    /* Append to last range, or start a new one. */
+-    if (count && locale->ranges.data[count - 1] == (index - 1))
+-    {
+-        locale->ranges.data[count - 1] = index;
+-        return S_OK;
+-    }
+-
+-    if (!dwrite_array_reserve((void **)&locale->ranges.data, &locale->ranges.size, count + 2,
+-            sizeof(*locale->ranges.data)))
+-    {
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    locale->ranges.data[count] = locale->ranges.data[count + 1] = index;
+-    locale->ranges.count += 2;
+-
+-    return S_OK;
+-}
+-
+-/* TODO: potentially needs improvement to consider partially matching locale names. */
+-static struct fallback_locale * font_fallback_get_locale(const struct list *locales,
+-        const WCHAR *locale_name)
+-{
+-    struct fallback_locale *locale, *neutral = NULL;
+-
+-    LIST_FOR_EACH_ENTRY(locale, locales, struct fallback_locale, entry)
+-    {
+-        if (!wcsicmp(locale->name, locale_name)) return locale;
+-        if (!*locale->name) neutral = locale;
+-    }
+-
+-    return neutral;
+-}
+-
+ struct fallback_data
+ {
+     struct fallback_mapping *mappings;
+     size_t count;
+-    struct list locales;
+ };
+ 
+ struct dwrite_fontfallback
+@@ -604,10 +545,7 @@
+     size_t mappings_size;
+ };
+ 
+-static struct fallback_data system_fallback =
+-{
+-    .locales = LIST_INIT(system_fallback.locales),
+-};
++static struct fallback_data system_fallback;
+ 
+ static void release_fallback_mapping(struct fallback_mapping *mapping)
+ {
+@@ -617,6 +555,8 @@
+     for (i = 0; i < mapping->families_count; ++i)
+         free(mapping->families[i]);
+     free(mapping->families);
++    free(mapping->locale);
++    free(mapping->base_family);
+     if (mapping->collection)
+         IDWriteFontCollection_Release(mapping->collection);
+ }
+@@ -628,7 +568,6 @@
+     for (i = 0; i < data->count; ++i)
+         release_fallback_mapping(&data->mappings[i]);
+     free(data->mappings);
+-    fallback_locale_list_destroy(&data->locales);
+ }
+ 
+ static BOOL fallback_mapping_contains_character(const struct fallback_mapping *mapping, UINT32 ch)
+@@ -644,32 +583,64 @@
+     return FALSE;
+ }
+ 
+-static const struct fallback_mapping * find_fallback_mapping(const struct fallback_data *fallback,
+-        const struct fallback_locale *locale, UINT32 ch)
++/* 用哪一条规则（真 Windows 的答案：tools/nt-answers/twenty/fallbuild.c）：照加进来的先后，头一条地区、基准字体都对得上、
++ * 又含这个字的算数。地区照上级一级一级对：zh-Hans 的规则管 zh-CN，ja-JP 的不管 ja。系统的规则也是这样一张单子，有地区的在前。 */
++struct fallback_request
+ {
+-    const struct fallback_mapping *mapping;
++    const struct fallback_data *data;
++    const WCHAR *base_family;
++    WCHAR locales[4][LOCALE_NAME_MAX_LENGTH];
++    unsigned int count;
++};
++
++static void fallback_request_init(struct fallback_request *request, const struct fallback_data *data,
++        const WCHAR *locale_name, const WCHAR *base_family)
++{
++    request->data = data;
++    request->base_family = base_family;
++    request->count = 0;
++    lstrcpynW(request->locales[0], locale_name, LOCALE_NAME_MAX_LENGTH);
++    while (request->count < ARRAY_SIZE(request->locales) && *request->locales[request->count])
++    {
++        if (++request->count == ARRAY_SIZE(request->locales)) break;
++        if (!GetLocaleInfoEx(request->locales[request->count - 1], LOCALE_SPARENT, request->locales[request->count],
++                LOCALE_NAME_MAX_LENGTH)) break;
++    }
++}
++
++static const struct fallback_mapping * fallback_request_find(const struct fallback_request *request, UINT32 ch)
++{
+     size_t i, j;
+ 
+-    for (i = 0; i < locale->ranges.count; i += 2)
++    for (i = 0; i < request->data->count; ++i)
+     {
+-        size_t start = locale->ranges.data[i], end = locale->ranges.data[i + 1];
+-        for (j = start; j <= end; ++j)
++        const struct fallback_mapping *mapping = &request->data->mappings[i];
++
++        if (!fallback_mapping_contains_character(mapping, ch)) continue;
++        if (mapping->base_family && (!request->base_family || wcsicmp(mapping->base_family, request->base_family))) continue;
++        if (mapping->locale)
+         {
+-            mapping = &fallback->mappings[j];
+-            if (fallback_mapping_contains_character(mapping, ch)) return mapping;
++            for (j = 0; j < request->count; ++j) if (!wcsicmp(mapping->locale, request->locales[j])) break;
++            /* 系统的规则只认写得一样的 */
++            if (j == request->count || (j && mapping->system)) continue;
+         }
++        return mapping;
+     }
++    return NULL;
++}
+ 
+-    mapping = NULL;
+-
+-    /* Mapping wasn't found for specific locale, try with neutral one. This will only recurse once. */
+-    if (*locale->name)
++/* 两个字能不能算一段：程序自己加的每一条，要么都含，要么都不含，不管那一条用不用得上 */
++static BOOL fallback_request_same_run(const struct fallback_request *request, UINT32 first, UINT32 ch)
++{
++    size_t i;
++
++    for (i = 0; i < request->data->count; ++i)
+     {
+-        locale = font_fallback_get_locale(&fallback->locales, L"");
+-        mapping = find_fallback_mapping(fallback, locale, ch);
++        const struct fallback_mapping *mapping = &request->data->mappings[i];
++        if (!mapping->system && fallback_mapping_contains_character(mapping, first) != fallback_mapping_contains_character(mapping, ch))
++            return FALSE;
+     }
+-
+-    return mapping;
++    return TRUE;
+ }
+ 
+ struct dwrite_numbersubstitution
+@@ -1315,7 +1286,27 @@
+ 
+     return S_OK;
+ }
++
++/* 没文档的一个接口：微软的 FrameworkUdk（WinUI 3 的文字）拿它看一段字从哪边读起。
++ * 只照外面看到的写：tools/nt-answers/twenty/anal365e.c。后面还有几格不知道，叫到就说没做。 */
++static const GUID IID_reading_direction_analyzer = {0xb7e6163e, 0x7f46, 0x43b4, {0x84, 0xb3, 0xe4, 0xe6, 0x24, 0x9c, 0x36, 0x5e}};
+ 
++struct reading_direction_analyzer
++{
++    const struct reading_direction_analyzer_vtbl *vtbl;
++};
++
++struct reading_direction_analyzer_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(struct reading_direction_analyzer *iface, REFIID riid, void **obj);
++    ULONG (WINAPI *AddRef)(struct reading_direction_analyzer *iface);
++    ULONG (WINAPI *Release)(struct reading_direction_analyzer *iface);
++    HRESULT (WINAPI *GetReadingDirection)(struct reading_direction_analyzer *iface, IDWriteTextAnalysisSource *source,
++            UINT32 position, UINT32 length, DWRITE_READING_DIRECTION *direction, BOOL *ambiguous);
++};
++
++static struct reading_direction_analyzer reading_direction_analyzer;
++
+ static HRESULT WINAPI dwritetextanalyzer_QueryInterface(IDWriteTextAnalyzer2 *iface, REFIID riid, void **obj)
+ {
+     TRACE("%s, %p.\n", debugstr_guid(riid), obj);
+@@ -1326,6 +1317,12 @@
+         IsEqualIID(riid, &IID_IUnknown))
+     {
+         *obj = iface;
++        return S_OK;
++    }
++
++    if (IsEqualIID(riid, &IID_reading_direction_analyzer))
++    {
++        *obj = &reading_direction_analyzer;
+         return S_OK;
+     }
+ 
+@@ -2368,6 +2365,59 @@
+ 
+ static IDWriteTextAnalyzer2 textanalyzer = { &textanalyzervtbl };
+ 
++static HRESULT WINAPI reading_direction_analyzer_QueryInterface(struct reading_direction_analyzer *iface, REFIID riid, void **obj)
++{
++    return IDWriteTextAnalyzer2_QueryInterface(&textanalyzer, riid, obj);
++}
++
++static ULONG WINAPI reading_direction_analyzer_AddRef(struct reading_direction_analyzer *iface)
++{
++    return 2;
++}
++
++static ULONG WINAPI reading_direction_analyzer_Release(struct reading_direction_analyzer *iface)
++{
++    return 1;
++}
++
++/* 头一个有方向的字说了算；一个都没有就照源说的，并说一声看不出 */
++static HRESULT WINAPI reading_direction_analyzer_GetReadingDirection(struct reading_direction_analyzer *iface,
++        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length, DWRITE_READING_DIRECTION *direction, BOOL *ambiguous)
++{
++    struct text_source_context context;
++    BOOL rtl, separator;
++    HRESULT hr;
++
++    TRACE("%p, %p, %u, %u, %p, %p.\n", iface, source, position, length, direction, ambiguous);
++
++    if (!source || !direction || !ambiguous) return E_INVALIDARG;
++    *direction = IDWriteTextAnalysisSource_GetParagraphReadingDirection(source);
++    *ambiguous = TRUE;
++    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
++    while (!text_source_get_next_u32_char(&context))
++    {
++        if (!bidi_is_strong(get_char_bidi_class(context.ch), &rtl, &separator))
++        {
++            if (separator) break;   /* 只看到这一段的尾巴 */
++            continue;
++        }
++        *direction = rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
++        *ambiguous = FALSE;
++        break;
++    }
++    return S_OK;
++}
++
++static const struct reading_direction_analyzer_vtbl reading_direction_analyzer_vtbl =
++{
++    reading_direction_analyzer_QueryInterface,
++    reading_direction_analyzer_AddRef,
++    reading_direction_analyzer_Release,
++    reading_direction_analyzer_GetReadingDirection,
++};
++
++static struct reading_direction_analyzer reading_direction_analyzer = { &reading_direction_analyzer_vtbl };
++
+ IDWriteTextAnalyzer2 *get_text_analyzer(void)
+ {
+     return &textanalyzer;
+@@ -2545,14 +2595,15 @@
+ }
+ 
+ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallback, IDWriteTextAnalysisSource *source,
+-        UINT32 position, UINT32 text_length, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
++        UINT32 position, UINT32 text_length, const WCHAR *base_family, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
+         DWRITE_FONT_STRETCH stretch, IDWriteFont **ret_font, UINT32 *ret_length, float *scale)
+ {
+     const struct fallback_mapping *mapping = NULL;
+     struct text_source_context context;
+     const struct fallback_data *data;
+     const WCHAR *locale_name = NULL;
+-    struct fallback_locale *locale;
++    struct fallback_request request;
++    UINT32 first;
+     UINT32 i, length = 0, mapped;
+     IDWriteFont3 *font;
+     HRESULT hr;
+@@ -2568,18 +2619,19 @@
+     length = length ? min(length, text_length) : text_length;
+     if (!locale_name) locale_name = L"";
+ 
+-    /* Lookup locale entry once, if specific locale is missing neutral one will be returned. */
+-    locale = font_fallback_get_locale(&data->locales, locale_name);
++    fallback_request_init(&request, data, locale_name, base_family);
+ 
+     if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
+ 
+     /* Find a mapping for given locale. */
+     text_source_get_next_u32_char(&context);
+-    mapping = find_fallback_mapping(data, locale, context.ch);
++    first = context.ch;
++    mapping = fallback_request_find(&request, first);
+     mapped = text_source_get_char_length(&context);
+     while (!text_source_get_next_u32_char(&context))
+     {
+-        if (!(mapping && fallback_is_joined(&context)) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
++        if (!(mapping && fallback_is_joined(&context)) && (fallback_request_find(&request, context.ch) != mapping
++                || !fallback_request_same_run(&request, first, context.ch))) break;
+         mapped += text_source_get_char_length(&context);
+     }
+ 
+@@ -2779,7 +2831,7 @@
+         }
+     }
+ 
+-    return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
++    return fallback_map_characters(fallback, source, position, length, basefamily, weight, style, stretch, ret_font, mapped_length, scale);
+ }
+ 
+ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
+@@ -2890,26 +2942,13 @@
+     return refcount;
+ }
+ 
+-static struct fallback_locale * fallback_builder_add_locale(struct dwrite_fontfallback_builder *builder,
+-        const WCHAR *locale_name)
+-{
+-    struct fallback_locale *locale;
+-
+-    if (!locale_name) locale_name = L"";
+-    if ((locale = font_fallback_get_locale(&builder->data.locales, locale_name))) return locale;
+-    if (!(locale = calloc(1, sizeof(*locale)))) return NULL;
+-    lstrcpynW(locale->name, locale_name, ARRAY_SIZE(locale->name));
+-    list_add_tail(&builder->data.locales, &locale->entry);
+-    return locale;
+-}
+-
+ static HRESULT WINAPI fontfallbackbuilder_AddMapping(IDWriteFontFallbackBuilder *iface,
+         const DWRITE_UNICODE_RANGE *ranges, UINT32 ranges_count, WCHAR const **families, UINT32 families_count,
+         IDWriteFontCollection *collection, WCHAR const *locale_name, WCHAR const *base_family, float scale)
+ {
+     struct dwrite_fontfallback_builder *builder = impl_from_IDWriteFontFallbackBuilder(iface);
++    IDWriteFontCollection *systemcollection;
+     struct fallback_mapping *mapping;
+-    struct fallback_locale *locale;
+     unsigned int i, j, m, count;
+ 
+     TRACE("%p, %p, %u, %p, %u, %p, %s, %s, %f.\n", iface, ranges, ranges_count, families, families_count,
+@@ -2918,9 +2957,6 @@
+     if (!ranges || !ranges_count || !families || !families_count || scale < 0.0f)
+         return E_INVALIDARG;
+ 
+-    if (base_family)
+-        FIXME("base family ignored.\n");
+-
+     if (!dwrite_array_reserve((void **)&builder->data.mappings, &builder->mappings_size,
+             builder->data.count + 1, sizeof(*builder->data.mappings)))
+     {
+@@ -2930,11 +2966,6 @@
+     mapping = &builder->data.mappings[builder->data.count];
+     memset(mapping, 0, sizeof(*mapping));
+ 
+-    /* Append new mapping, link to its locale node. */
+-
+-    if (!(locale = fallback_builder_add_locale(builder, locale_name)))
+-        return E_FAIL;
+-
+     if (!(mapping->ranges = calloc(ranges_count, sizeof(*mapping->ranges))))
+         goto failed;
+ 
+@@ -2961,12 +2992,17 @@
+     for (i = 0; i < families_count; i++)
+         if (!(mapping->families[i] = wcsdup(families[i]))) goto failed;
+     mapping->scale = scale;
++    if (locale_name && *locale_name && !(mapping->locale = wcsdup(locale_name))) goto failed;
++    if (base_family && *base_family && !(mapping->base_family = wcsdup(base_family))) goto failed;
+ 
+-    if (FAILED(fallback_locale_add_mapping(locale, builder->data.count))) goto failed;
+-
+     /* Mappings with explicit collections take priority, for that reduce existing mappings ranges
+-       by newly added ranges. */
++       by newly added ranges. 指明的就是系统那一份字体时不算 */
+ 
++    if (collection && SUCCEEDED(IDWriteFactory_GetSystemFontCollection((IDWriteFactory *)builder->factory, &systemcollection, FALSE)))
++    {
++        if (collection == systemcollection) collection = NULL;
++        IDWriteFontCollection_Release(systemcollection);
++    }
+     mapping->collection = collection;
+     if (mapping->collection)
+     {
+@@ -3010,68 +3046,79 @@
+     return E_OUTOFMEMORY;
+ }
+ 
+-static HRESULT WINAPI fontfallbackbuilder_AddMappings(IDWriteFontFallbackBuilder *iface, IDWriteFontFallback *fallback)
++static HRESULT fallback_mapping_copy(struct fallback_mapping *dst, const struct fallback_mapping *src)
+ {
+-    FIXME("%p, %p stub.\n", iface, fallback);
++    size_t i;
+ 
+-    return E_NOTIMPL;
++    memset(dst, 0, sizeof(*dst));
++    if (!(dst->ranges = calloc(src->ranges_count, sizeof(*src->ranges)))) return E_OUTOFMEMORY;
++    memcpy(dst->ranges, src->ranges, src->ranges_count * sizeof(*src->ranges));
++    dst->ranges_count = src->ranges_count;
++
++    if (!(dst->families = calloc(src->families_count, sizeof(*src->families)))) goto failed;
++    dst->families_count = src->families_count;
++    for (i = 0; i < src->families_count; ++i)
++        if (!(dst->families[i] = wcsdup(src->families[i]))) goto failed;
++
++    if (src->locale && !(dst->locale = wcsdup(src->locale))) goto failed;
++    if (src->base_family && !(dst->base_family = wcsdup(src->base_family))) goto failed;
++    dst->system = src->system;
++
++    if ((dst->collection = src->collection))
++        IDWriteFontCollection_AddRef(dst->collection);
++    dst->scale = src->scale;
++    return S_OK;
++
++failed:
++    release_fallback_mapping(dst);
++    memset(dst, 0, sizeof(*dst));
++    return E_OUTOFMEMORY;
++}
++
++static HRESULT fallback_builder_append(struct dwrite_fontfallback_builder *builder, const struct fallback_mapping *src)
++{
++    HRESULT hr;
++
++    if (!dwrite_array_reserve((void **)&builder->data.mappings, &builder->mappings_size,
++            builder->data.count + 1, sizeof(*builder->data.mappings)))
++        return E_OUTOFMEMORY;
++    if (FAILED(hr = fallback_mapping_copy(&builder->data.mappings[builder->data.count], src))) return hr;
++    builder->data.count++;
++    return S_OK;
++}
++
++/* 把另一份规则接在已有的后面 */
++static HRESULT WINAPI fontfallbackbuilder_AddMappings(IDWriteFontFallbackBuilder *iface, IDWriteFontFallback *fallback)
++{
++    struct dwrite_fontfallback_builder *builder = impl_from_IDWriteFontFallbackBuilder(iface);
++    IDWriteFontFallback1 *other = (IDWriteFontFallback1 *)fallback;
++    const struct fallback_data *data;
++    size_t i, count;
++    HRESULT hr;
++
++    TRACE("%p, %p.\n", iface, fallback);
++
++    if (!fallback || (other->lpVtbl != &fontfallbackvtbl && other->lpVtbl != &customfontfallbackvtbl)) return E_INVALIDARG;
++    data = &impl_from_IDWriteFontFallback1(other)->data;
++    if (data->count == ~0u) data = &system_fallback;
++    for (i = 0, count = data->count; i < count; ++i)
++        if (FAILED(hr = fallback_builder_append(builder, &data->mappings[i]))) return hr;
++    return S_OK;
+ }
+ 
+ static HRESULT fallbackbuilder_init_fallback_data(const struct dwrite_fontfallback_builder *builder,
+         struct fallback_data *data)
+ {
+-    struct fallback_locale *iter, *locale;
+-    size_t i, j;
++    size_t i;
+ 
+-    /* Duplicate locales list. */
+-    list_init(&data->locales);
+-    LIST_FOR_EACH_ENTRY(iter, &builder->data.locales, struct fallback_locale, entry)
++    if (!builder->data.count) return S_OK;
++    if (!(data->mappings = calloc(builder->data.count, sizeof(*data->mappings)))) return E_OUTOFMEMORY;
++    for (i = 0; i < builder->data.count; ++i)
+     {
+-        if (!(locale = calloc(1, sizeof(*locale)))) goto failed;
+-        wcscpy(locale->name, iter->name);
+-        locale->ranges.count = iter->ranges.count;
+-        locale->ranges.size = iter->ranges.count;
+-        if (!(locale->ranges.data = malloc(iter->ranges.count * sizeof(*iter->ranges.data))))
+-        {
+-            free(locale);
+-            goto failed;
+-        }
+-        memcpy(locale->ranges.data, iter->ranges.data, iter->ranges.count * sizeof(*iter->ranges.data));
+-        list_add_tail(&data->locales, &locale->entry);
++        if (FAILED(fallback_mapping_copy(&data->mappings[i], &builder->data.mappings[i]))) return E_OUTOFMEMORY;
++        data->count++;
+     }
+-
+-    /* Duplicate mappings. */
+-    if (!(data->mappings = calloc(builder->data.count, sizeof(*data->mappings))))
+-        goto failed;
+-
+-    data->count = builder->data.count;
+-    for (i = 0; i < data->count; ++i)
+-    {
+-        struct fallback_mapping *src = &builder->data.mappings[i];
+-        struct fallback_mapping *dst = &data->mappings[i];
+-
+-        if (!(dst->ranges = calloc(src->ranges_count, sizeof(*src->ranges)))) goto failed;
+-        memcpy(dst->ranges, src->ranges, src->ranges_count * sizeof(*src->ranges));
+-        dst->ranges_count = src->ranges_count;
+-
+-        if (!(dst->families = calloc(src->families_count, sizeof(*src->families)))) goto failed;
+-        dst->families_count = src->families_count;
+-        for (j = 0; j < src->families_count; ++j)
+-        {
+-            if (!(dst->families[j] = wcsdup(src->families[j]))) goto failed;
+-        }
+-
+-        dst->collection = src->collection;
+-        if (dst->collection)
+-            IDWriteFontCollection_AddRef(dst->collection);
+-        dst->scale = src->scale;
+-    }
+-
+     return S_OK;
+-
+-failed:
+-
+-    return E_OUTOFMEMORY;
+ }
+ 
+ static HRESULT fallbackbuilder_create_fallback(struct dwrite_fontfallback_builder *builder, struct dwrite_fontfallback **ret)
+@@ -3149,7 +3196,6 @@
+     builder->refcount = 1;
+     builder->factory = factory;
+     IDWriteFactory7_AddRef(builder->factory);
+-    list_init(&builder->data.locales);
+ 
+     *ret = builder;
+ 
+@@ -3216,7 +3262,7 @@
+ {
+     struct dwrite_fontfallback_builder *builder;
+     IDWriteFontFallbackBuilder *builder_iface;
+-    unsigned int range_count, families_count;
++    unsigned int range_count, families_count, neutral;
+     IDWriteFactory7 *factory = param;
+     DWRITE_UNICODE_RANGE ranges[128];
+     WCHAR *families[8], *str;
+@@ -3226,24 +3272,32 @@
+     if (FAILED(create_fontfallback_builder_internal(factory, &builder))) return FALSE;
+     builder_iface = &builder->IDWriteFontFallbackBuilder_iface;
+ 
+-    for (i = 0; i < ARRAY_SIZE(system_fallback_config); ++i)
++    /* 有地区的在前，哪里都行的在后 */
++    for (neutral = 0; neutral < 2; ++neutral)
+     {
+-        const struct fallback_description *entry = &system_fallback_config[i];
++        for (i = 0; i < ARRAY_SIZE(system_fallback_config); ++i)
++        {
++            const struct fallback_description *entry = &system_fallback_config[i];
+ 
+-        system_fallback_parse_ranges(entry->ranges, ranges, ARRAY_SIZE(ranges), &range_count);
++            if ((entry->locale == NULL) != neutral) continue;
+ 
+-        /* TODO: reuse the buffer */
+-        str = wcsdup(entry->families);
+-        system_fallback_parse_families(str, families, ARRAY_SIZE(families), &families_count);
++            system_fallback_parse_ranges(entry->ranges, ranges, ARRAY_SIZE(ranges), &range_count);
+ 
+-        if (FAILED(hr = IDWriteFontFallbackBuilder_AddMapping(builder_iface, ranges, range_count,
+-                (const WCHAR **)families, families_count, NULL, entry->locale, NULL, 1.0f)))
+-        {
+-            WARN("Failed to add mapping, hr %#lx.\n", hr);
+-        }
++            /* TODO: reuse the buffer */
++            str = wcsdup(entry->families);
++            system_fallback_parse_families(str, families, ARRAY_SIZE(families), &families_count);
+ 
+-        free(str);
++            if (FAILED(hr = IDWriteFontFallbackBuilder_AddMapping(builder_iface, ranges, range_count,
++                    (const WCHAR **)families, families_count, NULL, entry->locale, NULL, 1.0f)))
++            {
++                WARN("Failed to add mapping, hr %#lx.\n", hr);
++            }
++
++            free(str);
++        }
+     }
++    for (i = 0; i < builder->data.count; ++i)
++        builder->data.mappings[i].system = TRUE;
+ 
+     hr = fallbackbuilder_init_fallback_data(builder, &system_fallback);
+     IDWriteFontFallbackBuilder_Release(builder_iface);
+--- a/dlls/dwrite/bidi.c
++++ b/dlls/dwrite/bidi.c
+@@ -1106,4 +1106,12 @@
+     bidi_resolve_resolved(chars, count, baselevel);
+ 
+     return S_OK;
++}
++
++/* 这一类字自己有没有方向，往哪边；段尾（B）也算到头，separator 是 TRUE */
++BOOL bidi_is_strong(UINT8 bidi_class, BOOL *rtl, BOOL *separator)
++{
++    *separator = bidi_class == B;
++    *rtl = bidi_class == R || bidi_class == AL;
++    return *rtl || bidi_class == L;
+ }
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -441,6 +441,7 @@
+ struct dwrite_textformat
+ {
+     IDWriteTextFormat3 IDWriteTextFormat3_iface;
++    struct format_language_setter { const void *const *vtbl; } language_setter; /* 见 format.c */
+     LONG refcount;
+     struct dwrite_textformat_data format;
+ };
+@@ -599,6 +600,7 @@
+ };
+ 
+ extern HRESULT bidi_computelevels(struct bidi_char *chars, unsigned int count, UINT8 baselevel);
++extern BOOL bidi_is_strong(UINT8 bidi_class, BOOL *rtl, BOOL *separator);
+ 
+ struct dwrite_glyphbitmap
+ {
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -2704,7 +2704,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWriteFont3 **font)
++static HRESULT create_font_from_data(struct dwrite_fontfamily *family, struct dwrite_font_data *data, IDWriteFont3 **font)
+ {
+     struct dwrite_font *object;
+ 
+@@ -2717,13 +2717,17 @@
+     object->refcount = 1;
+     object->family = family;
+     IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
+-    object->data = family->data->fonts[index];
++    object->data = addref_font_data(data);
+     object->style = object->data->style;
+-    addref_font_data(object->data);
+ 
+     *font = &object->IDWriteFont3_iface;
+ 
+     return S_OK;
++}
++
++static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWriteFont3 **font)
++{
++    return create_font_from_data(family, family->data->fonts[index], font);
+ }
+ 
+ IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font_iface)
+@@ -2821,7 +2825,7 @@
+     if (index >= fontlist->font_count)
+         return E_INVALIDARG;
+ 
+-    return create_font(fontlist->family, index, (IDWriteFont3 **)font);
++    return create_font_from_data(fontlist->family, fontlist->fonts[index], (IDWriteFont3 **)font);
+ }
+ 
+ static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
+@@ -2842,7 +2846,7 @@
+     if (index >= fontlist->font_count)
+         return E_FAIL;
+ 
+-    return create_font(fontlist->family, index, font);
++    return create_font_from_data(fontlist->family, fontlist->fonts[index], font);
+ }
+ 
+ static HRESULT WINAPI dwritefontlist1_GetFont(IDWriteFontList2 *iface, UINT32 index, IDWriteFont3 **font)
+@@ -3040,8 +3044,119 @@
+ 
+     /* full match, no reason to prefer new variant */
+     return FALSE;
++}
++
++static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
++        const WCHAR *facenameW, struct dwrite_font_data **ret);
++static HRESULT init_fontfamily_data(IDWriteLocalizedStrings *familyname, struct dwrite_fontfamily_data **ret);
++
++/* 照要的样子把一族里的字体排好（真 Windows 的答案：tools/nt-answers/twenty/axispick.c）。
++ * 只排真的字形；不够粗的当场描粗，要斜的当场压斜。越靠前差得越少：几样差各自平方以后相加，重量按一格算 1。 */
++struct matching_request
++{
++    float weight, width, slant, italic;
++    DWRITE_FONT_STYLE style;
++    BOOL axes; /* 照轴的值问的那一种 */
++};
++
++struct matching_font
++{
++    struct dwrite_font_data *data;
++    DWRITE_FONT_SIMULATIONS simulations;
++    float distance;
++};
++
++static void matching_font_init(struct matching_font *match, struct dwrite_font_data *data, const struct matching_request *req)
++{
++    BOOL upright = data->style == DWRITE_FONT_STYLE_NORMAL, bold, oblique;
++    float weight, width, slant, italic, style;
++
++    if (req->axes)
++    {
++        bold = req->weight - data->weight > 150.0f;
++        oblique = upright && req->slant <= -10.0f;
++        /* 描过的比原来重 300；斜体的斜角都按 12 度算 */
++        weight = req->weight - (data->weight + (bold ? 300.0f : 0.0f));
++        slant = req->slant - (upright ? (oblique ? -20.0f : 0.0f) : -12.0f);
++        italic = req->italic - (data->style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
++        style = 77600.0f * italic * italic + 51.2f * slant * slant;
++        width = (req->width - data->axis[1].value) * 17.6f;
++    }
++    else
++    {
++        static const float styles[3][3] = {{0.0f, 19600.0f, 78400.0f}, {19600.0f, 0.0f, 19600.0f}, {78400.0f, 19600.0f, 0.0f}};
++        unsigned int want = req->style == DWRITE_FONT_STYLE_NORMAL ? 0 : req->style == DWRITE_FONT_STYLE_OBLIQUE ? 1 : 2, have;
++
++        bold = req->weight >= DWRITE_FONT_WEIGHT_SEMI_BOLD && data->weight < DWRITE_FONT_WEIGHT_SEMI_BOLD;
++        oblique = upright && want;
++        have = data->style == DWRITE_FONT_STYLE_ITALIC ? 2 : (oblique || !upright) ? 1 : 0;
++        weight = req->weight - (bold ? DWRITE_FONT_WEIGHT_BOLD : data->weight);
++        style = styles[want][have];
++        width = (req->width - data->stretch) * 220.0f;
++    }
++
++    match->data = data;
++    match->simulations = (bold ? DWRITE_FONT_SIMULATIONS_BOLD : 0) | (oblique ? DWRITE_FONT_SIMULATIONS_OBLIQUE : 0);
++    /* 一样近的，真的在前 */
++    match->distance = weight * weight + width * width + style + (bold ? 300.0f : 0.0f);
+ }
+ 
++static int __cdecl matching_font_compare(const void *left, const void *right)
++{
++    const struct matching_font *a = left, *b = right;
++
++    if (a->distance != b->distance) return a->distance < b->distance ? -1 : 1;
++    return b->data->weight - a->data->weight;
++}
++
++static HRESULT fontfamily_get_matching_fonts(struct dwrite_fontfamily *family, const struct matching_request *req,
++        IDWriteFontList2 **ret)
++{
++    struct matching_font *matches;
++    struct dwrite_fontlist *fonts;
++    size_t i, count = 0;
++    HRESULT hr = S_OK;
++
++    *ret = NULL;
++
++    fonts = calloc(1, sizeof(*fonts));
++    matches = calloc(max(family->data->count, 1), sizeof(*matches));
++    if (!fonts || !matches || !(fonts->fonts = calloc(max(family->data->count, 1), sizeof(*fonts->fonts))))
++    {
++        free(matches);
++        free(fonts);
++        return E_OUTOFMEMORY;
++    }
++
++    fonts->IDWriteFontList2_iface.lpVtbl = &dwritefontlistvtbl;
++    fonts->refcount = 1;
++    fonts->family = family;
++    IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
++
++    for (i = 0; i < family->data->count; ++i)
++        if (!family->data->fonts[i]->simulations) matching_font_init(&matches[count++], family->data->fonts[i], req);
++    qsort(matches, count, sizeof(*matches), matching_font_compare);
++
++    for (i = 0; i < count && SUCCEEDED(hr); ++i)
++    {
++        struct dwrite_font_data *data = matches[i].data;
++
++        if (!matches[i].simulations) data = addref_font_data(data);
++        else hr = init_font_data_from_font(data, matches[i].simulations, matches[i].simulations == DWRITE_FONT_SIMULATIONS_BOLD ? L"Bold"
++                : matches[i].simulations == DWRITE_FONT_SIMULATIONS_OBLIQUE ? L"Oblique" : L"Bold Oblique", &data);
++        if (SUCCEEDED(hr)) fonts->fonts[fonts->font_count++] = data;
++    }
++    free(matches);
++    if (FAILED(hr))
++    {
++        IDWriteFontList2_Release(&fonts->IDWriteFontList2_iface);
++        return hr;
++    }
++
++    *ret = &fonts->IDWriteFontList2_iface;
++    return S_OK;
++}
++
+ static HRESULT WINAPI dwritefontfamily_GetFirstMatchingFont(IDWriteFontFamily2 *iface, DWRITE_FONT_WEIGHT weight,
+         DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, IDWriteFont **font)
+ {
+@@ -3057,6 +3172,20 @@
+         return DWRITE_E_NOFONT;
+     }
+ 
++    if (family->collection->family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)
++    {
++        /* 这样分的族里没有事先装出来的字形：和单子的头一个一样 */
++        struct matching_request request = { .weight = weight, .width = stretch, .style = style };
++        IDWriteFontList2 *fonts;
++        HRESULT hr;
++
++        *font = NULL;
++        if (FAILED(hr = fontfamily_get_matching_fonts(family, &request, &fonts))) return hr;
++        hr = IDWriteFontList_GetFont((IDWriteFontList *)fonts, 0, font);
++        IDWriteFontList2_Release(fonts);
++        return hr;
++    }
++
+     init_font_prop_vec(weight, stretch, style, &req);
+     match = 0;
+ 
+@@ -3069,93 +3198,34 @@
+     return create_font(family, match, (IDWriteFont3 **)font);
+ }
+ 
+-typedef BOOL (*matching_filter_func)(const struct dwrite_font_data*);
+-
+-static BOOL is_font_acceptable_for_normal(const struct dwrite_font_data *font)
++static HRESULT matching_request_from_axes(struct matching_request *req, const DWRITE_FONT_AXIS_VALUE *values, UINT32 count)
+ {
+-    return font->style == DWRITE_FONT_STYLE_NORMAL || font->style == DWRITE_FONT_STYLE_ITALIC;
+-}
++    UINT32 i;
+ 
+-static BOOL is_font_acceptable_for_oblique_italic(const struct dwrite_font_data *font)
+-{
+-    return font->style == DWRITE_FONT_STYLE_OBLIQUE || font->style == DWRITE_FONT_STYLE_ITALIC;
++    if (!values && count) return E_INVALIDARG;
++    memset(req, 0, sizeof(*req));
++    req->axes = TRUE;
++    req->weight = 400.0f;
++    req->width = 100.0f;
++    /* 写了两遍的算头一遍 */
++    for (i = count; i--; )
++    {
++        if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) req->weight = min(max(values[i].value, 0.0f), 1000.0f);
++        else if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_WIDTH) req->width = values[i].value;
++        else if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_SLANT) req->slant = values[i].value;
++        else if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_ITALIC) req->italic = values[i].value;
++    }
++    return S_OK;
+ }
+ 
+-static void matchingfonts_sort(struct dwrite_fontlist *fonts, const struct dwrite_font_propvec *req)
+-{
+-    UINT32 b = fonts->font_count - 1, j, t;
+-
+-    while (1) {
+-        t = b;
+-
+-        for (j = 0; j < b; j++) {
+-            if (is_better_font_match(&fonts->fonts[j+1]->propvec, &fonts->fonts[j]->propvec, req)) {
+-                struct dwrite_font_data *s = fonts->fonts[j];
+-                fonts->fonts[j] = fonts->fonts[j+1];
+-                fonts->fonts[j+1] = s;
+-                t = j;
+-            }
+-        }
+-
+-        if (t == b)
+-            break;
+-        b = t;
+-    };
+-}
+-
+ static HRESULT WINAPI dwritefontfamily_GetMatchingFonts(IDWriteFontFamily2 *iface, DWRITE_FONT_WEIGHT weight,
+         DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, IDWriteFontList **ret)
+ {
+-    struct dwrite_fontfamily *family = impl_from_IDWriteFontFamily2(iface);
+-    matching_filter_func func = NULL;
+-    struct dwrite_font_propvec req;
+-    struct dwrite_fontlist *fonts;
+-    size_t i;
++    struct matching_request req = { .weight = weight, .width = stretch, .style = style };
+ 
+     TRACE("%p, %d, %d, %d, %p.\n", iface, weight, stretch, style, ret);
+ 
+-    *ret = NULL;
+-
+-    if (!(fonts = malloc(sizeof(*fonts))))
+-        return E_OUTOFMEMORY;
+-
+-    /* Allocate as many as family has, not all of them will be necessary used. */
+-    if (!(fonts->fonts = calloc(family->data->count, sizeof(*fonts->fonts))))
+-    {
+-        free(fonts);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    fonts->IDWriteFontList2_iface.lpVtbl = &dwritefontlistvtbl;
+-    fonts->refcount = 1;
+-    fonts->family = family;
+-    IDWriteFontFamily2_AddRef(&fonts->family->IDWriteFontFamily2_iface);
+-    fonts->font_count = 0;
+-
+-    /* Normal style accepts Normal or Italic, Oblique and Italic - both Oblique and Italic styles */
+-    if (style == DWRITE_FONT_STYLE_NORMAL) {
+-        if (family->data->has_normal_face || family->data->has_italic_face)
+-            func = is_font_acceptable_for_normal;
+-    }
+-    else /* requested oblique or italic */ {
+-        if (family->data->has_oblique_face || family->data->has_italic_face)
+-            func = is_font_acceptable_for_oblique_italic;
+-    }
+-
+-    for (i = 0; i < family->data->count; ++i)
+-    {
+-        if (!func || func(family->data->fonts[i]))
+-        {
+-            fonts->fonts[fonts->font_count++] = addref_font_data(family->data->fonts[i]);
+-        }
+-    }
+-
+-    /* now potential matches are sorted using same criteria GetFirstMatchingFont uses */
+-    init_font_prop_vec(weight, stretch, style, &req);
+-    matchingfonts_sort(fonts, &req);
+-
+-    *ret = (IDWriteFontList *)&fonts->IDWriteFontList2_iface;
+-    return S_OK;
++    return fontfamily_get_matching_fonts(impl_from_IDWriteFontFamily2(iface), &req, (IDWriteFontList2 **)ret);
+ }
+ 
+ static DWRITE_LOCALITY WINAPI dwritefontfamily1_GetFontLocality(IDWriteFontFamily2 *iface, UINT32 index)
+@@ -3203,9 +3273,14 @@
+ static HRESULT WINAPI dwritefontfamily2_GetMatchingFonts(IDWriteFontFamily2 *iface,
+         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, IDWriteFontList2 **fontlist)
+ {
+-    FIXME("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
++    struct matching_request req;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
++
++    *fontlist = NULL;
++    if (FAILED(hr = matching_request_from_axes(&req, axis_values, num_values))) return hr;
++    return fontfamily_get_matching_fonts(impl_from_IDWriteFontFamily2(iface), &req, fontlist);
+ }
+ 
+ static HRESULT WINAPI dwritefontfamily2_GetFontSet(IDWriteFontFamily2 *iface, IDWriteFontSet1 **fontset)
+@@ -3605,9 +3680,46 @@
+         const WCHAR *familyname, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values,
+         IDWriteFontList2 **fontlist)
+ {
+-    FIXME("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
++    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
++    IDWriteLocalizedStrings *names;
++    struct dwrite_fontfamily *family;
++    struct matching_request req;
++    BOOL exists = FALSE;
++    UINT32 index;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
++
++    *fontlist = NULL;
++    if (!familyname) return E_INVALIDARG;
++    if (FAILED(hr = matching_request_from_axes(&req, axis_values, num_values))) return hr;
++    if (FAILED(hr = IDWriteFontCollection3_FindFamilyName(iface, familyname, &index, &exists))) return hr;
++    if (exists)
++    {
++        if (FAILED(hr = create_fontfamily(collection, index, &family))) return hr;
++    }
++    else
++    {
++        /* 没有这一族：给一张空单子 */
++        if (!(family = calloc(1, sizeof(*family)))) return E_OUTOFMEMORY;
++        if (SUCCEEDED(hr = create_localizedstrings(&names)))
++        {
++            hr = init_fontfamily_data(names, &family->data);
++            IDWriteLocalizedStrings_Release(names);
++        }
++        if (FAILED(hr))
++        {
++            free(family);
++            return hr;
++        }
++        family->IDWriteFontFamily2_iface.lpVtbl = &fontfamilyvtbl;
++        family->refcount = 1;
++        family->collection = collection;
++        IDWriteFontCollection3_AddRef(iface);
++    }
++    hr = fontfamily_get_matching_fonts(family, &req, fontlist);
++    IDWriteFontFamily2_Release(&family->IDWriteFontFamily2_iface);
++    return hr;
+ }
+ 
+ static DWRITE_FONT_FAMILY_MODEL WINAPI dwritefontcollection2_GetFontFamilyModel(IDWriteFontCollection3 *iface)
+@@ -4527,6 +4639,8 @@
+         return E_OUTOFMEMORY;
+ 
+     *data = *src;
++    /* 字符表是按需建的，原件用过以后这里就有东西。副本自己再建，不能两边放同一份。 */
++    memset(&data->cmap, 0, sizeof(data->cmap));
+     data->refcount = 1;
+     data->simulations |= simulations;
+     if (simulations & DWRITE_FONT_SIMULATIONS_BOLD)
+--- a/dlls/dwrite/format.c
++++ b/dlls/dwrite/format.c
+@@ -212,6 +212,11 @@
+     return S_OK;
+ }
+ 
++/* 没有公开文档的一个接口，微软的 FrameworkUdk（WinUI 3）只叫它的第 11 格，给一个语言名。
++ * 问真 Windows（tools/nt-answers/twenty/anal365e.c）：给什么字都答 S_OK，NULL 答 E_INVALIDARG，格式自己的
++ * GetLocaleName 不变；排版对象上没有这个接口。别的格是什么不知道，所以空着。 */
++static const GUID IID_format_language_setter = {0x28d5197f, 0x3940, 0x4535, {0xb3, 0x15, 0xe3, 0x27, 0xe1, 0x3d, 0x84, 0x5b}};
++
+ static HRESULT WINAPI dwritetextformat_QueryInterface(IDWriteTextFormat3 *iface, REFIID riid, void **obj)
+ {
+     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
+@@ -223,6 +228,13 @@
+         IsEqualIID(riid, &IID_IUnknown))
+     {
+         *obj = iface;
++        IDWriteTextFormat3_AddRef(iface);
++        return S_OK;
++    }
++
++    if (IsEqualIID(riid, &IID_format_language_setter))
++    {
++        *obj = &impl_from_IDWriteTextFormat3(iface)->language_setter;
+         IDWriteTextFormat3_AddRef(iface);
+         return S_OK;
+     }
+@@ -656,8 +668,45 @@
+     format->format.automatic_axes = axes;
+ 
+     return S_OK;
++}
++
++static IDWriteTextFormat3 *format_from_language_setter(struct format_language_setter *iface)
++{
++    return &CONTAINING_RECORD(iface, struct dwrite_textformat, language_setter)->IDWriteTextFormat3_iface;
++}
++
++static HRESULT WINAPI format_language_setter_QueryInterface(struct format_language_setter *iface, REFIID riid, void **obj)
++{
++    return IDWriteTextFormat3_QueryInterface(format_from_language_setter(iface), riid, obj);
++}
++
++static ULONG WINAPI format_language_setter_AddRef(struct format_language_setter *iface)
++{
++    return IDWriteTextFormat3_AddRef(format_from_language_setter(iface));
++}
++
++static ULONG WINAPI format_language_setter_Release(struct format_language_setter *iface)
++{
++    return IDWriteTextFormat3_Release(format_from_language_setter(iface));
++}
++
++static HRESULT WINAPI format_language_setter_SetLanguage(struct format_language_setter *iface, const WCHAR *language)
++{
++    TRACE("%p, %s.\n", iface, debugstr_w(language));
++
++    return language ? S_OK : E_INVALIDARG;
+ }
+ 
++/* 参数个数不知道，32 位上叫到就会错位，所以这几格放空：叫到的程序当场停在这里，不会悄悄坏掉 */
++static const void *const format_language_setter_vtbl[] =
++{
++    format_language_setter_QueryInterface,
++    format_language_setter_AddRef,
++    format_language_setter_Release,
++    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
++    format_language_setter_SetLanguage,
++};
++
+ static const IDWriteTextFormat3Vtbl dwritetextformatvtbl =
+ {
+     dwritetextformat_QueryInterface,
+@@ -735,6 +784,7 @@
+         return E_OUTOFMEMORY;
+ 
+     object->IDWriteTextFormat3_iface.lpVtbl = &dwritetextformatvtbl;
++    object->language_setter.vtbl = format_language_setter_vtbl;
+     object->refcount = 1;
+     object->format.family_name = wcsdup(family_name);
+     object->format.family_len = wcslen(family_name);
+--- a/dlls/dwrite/layout.c
++++ b/dlls/dwrite/layout.c
+@@ -44,7 +44,8 @@
+     LAYOUT_RANGE_ATTR_LOCALE,
+     LAYOUT_RANGE_ATTR_FONTFAMILY,
+     LAYOUT_RANGE_ATTR_SPACING,
+-    LAYOUT_RANGE_ATTR_TYPOGRAPHY
++    LAYOUT_RANGE_ATTR_TYPOGRAPHY,
++    LAYOUT_RANGE_ATTR_AXES
+ };
+ 
+ struct layout_range_attr_value {
+@@ -68,6 +69,10 @@
+             FLOAT min_advance;
+         } spacing;
+         IDWriteTypography *typography;
++        struct {
++            const DWRITE_FONT_AXIS_VALUE *values;
++            UINT32 count;
++        } axes;
+     } u;
+ };
+ 
+@@ -97,6 +102,9 @@
+     IDWriteFontCollection *collection;
+     WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+     WCHAR *fontfamily;
++    /* 单独存着，不改上面几样；给了哪根轴，挑字体时哪根轴说了算（真 Windows 的答案：tools/nt-answers/twenty/layoutaxis.c） */
++    DWRITE_FONT_AXIS_VALUE *axes;
++    UINT32 axis_count;
+ };
+ 
+ struct layout_range_bool {
+@@ -403,6 +411,61 @@
+ 
+ /* This helper should be used to get effective range length, in other words it returns number of text
+    positions from range starting point to the end of the range, limited by layout text length */
++static const float *layout_range_axis(const struct layout_range *range, DWRITE_FONT_AXIS_TAG tag)
++{
++    UINT32 i;
++
++    for (i = 0; i < range->axis_count; ++i)
++        if (range->axes[i].axisTag == tag) return &range->axes[i].value;
++    return NULL;
++}
++
++/* 这一段挑字体用的粗细、斜不斜、宽窄 */
++static void layout_range_get_font_style(const struct layout_range *range, DWRITE_FONT_WEIGHT *weight,
++        DWRITE_FONT_STYLE *style, DWRITE_FONT_STRETCH *stretch)
++{
++    static const float widths[] = { 50.0f, 62.5f, 75.0f, 87.5f, 100.0f, 112.5f, 125.0f, 150.0f, 200.0f };
++    const float *value, *italic, *slant;
++    unsigned int i;
++
++    *weight = range->weight;
++    *style = range->style;
++    *stretch = range->stretch;
++
++    if ((value = layout_range_axis(range, DWRITE_FONT_AXIS_TAG_WEIGHT)))
++        *weight = min(max(*value, 1.0f), 999.0f);
++    if ((value = layout_range_axis(range, DWRITE_FONT_AXIS_TAG_WIDTH)))
++    {
++        for (i = 0; i < ARRAY_SIZE(widths) - 1 && *value > (widths[i] + widths[i + 1]) / 2.0f; ++i) ;
++        *stretch = DWRITE_FONT_STRETCH_ULTRA_CONDENSED + i;
++    }
++    italic = layout_range_axis(range, DWRITE_FONT_AXIS_TAG_ITALIC);
++    slant = layout_range_axis(range, DWRITE_FONT_AXIS_TAG_SLANT);
++    if (italic && *italic > 0.5f) *style = DWRITE_FONT_STYLE_ITALIC;
++    else if (slant && *slant <= -10.0f) *style = DWRITE_FONT_STYLE_OBLIQUE;
++    else if (italic || slant) *style = DWRITE_FONT_STYLE_NORMAL;
++}
++
++static BOOL layout_range_set_axes(struct layout_range *range, const DWRITE_FONT_AXIS_VALUE *values, UINT32 count)
++{
++    DWRITE_FONT_AXIS_VALUE *copy = NULL;
++
++    if (count)
++    {
++        if (!(copy = malloc(count * sizeof(*copy)))) return FALSE;
++        memcpy(copy, values, count * sizeof(*copy));
++    }
++    free(range->axes);
++    range->axes = copy;
++    range->axis_count = count;
++    return TRUE;
++}
++
++static BOOL is_same_axes(const struct layout_range *range, const DWRITE_FONT_AXIS_VALUE *values, UINT32 count)
++{
++    return range->axis_count == count && (!count || !memcmp(range->axes, values, count * sizeof(*values)));
++}
++
+ static inline UINT32 get_clipped_range_length(const struct dwrite_textlayout *layout, const struct layout_range *range)
+ {
+     if (range->h.range.startPosition + range->h.range.length <= layout->len)
+@@ -662,13 +725,17 @@
+ {
+     struct regular_layout_run *run = &r->u.regular;
+     IDWriteFontCollection *collection;
++    DWRITE_FONT_STRETCH stretch;
++    DWRITE_FONT_WEIGHT weight;
+     struct layout_range *range;
++    DWRITE_FONT_STYLE style;
+     unsigned int length;
+     HRESULT hr = S_OK;
+ 
+     *remaining = NULL;
+ 
+     range = get_layout_range_by_pos(layout, run->descr.textPosition);
++    layout_range_get_font_style(range, &weight, &style, &stretch);
+     collection = range->collection ? range->collection : layout->system_collection;
+ 
+     length = run->descr.stringLength;
+@@ -683,7 +750,7 @@
+ 
+         layout_initialize_text_source(layout, run->descr.textPosition, run->descr.stringLength);
+         hr = IDWriteFontFallback_MapCharacters(fallback, (IDWriteTextAnalysisSource *)&layout->IDWriteTextAnalysisSource1_iface,
+-                0, run->descr.stringLength, collection, range->fontfamily, range->weight, range->style, range->stretch,
++                0, run->descr.stringLength, collection, range->fontfamily, weight, style, stretch,
+                 &mapped_length, &font, &scale);
+         if (FAILED(hr))
+         {
+@@ -738,14 +805,18 @@
+ static HRESULT layout_run_get_last_resort_font(const struct dwrite_textlayout *layout, const struct layout_range *range,
+         IDWriteFontFace **fontface, float *size)
+ {
++    DWRITE_FONT_STRETCH stretch;
++    DWRITE_FONT_WEIGHT weight;
++    DWRITE_FONT_STYLE style;
+     IDWriteFont *font;
+     HRESULT hr;
+ 
+-    if (FAILED(create_matching_font(range->collection, range->fontfamily, range->weight, range->style,
+-            range->stretch, &IID_IDWriteFont3, (void **)&font)))
++    layout_range_get_font_style(range, &weight, &style, &stretch);
++    if (FAILED(create_matching_font(range->collection, range->fontfamily, weight, style, stretch,
++            &IID_IDWriteFont3, (void **)&font)))
+     {
+-        if (FAILED(hr = create_matching_font(layout->system_collection, L"Tahoma", range->weight, range->style,
+-                range->stretch, &IID_IDWriteFont3, (void **)&font)))
++        if (FAILED(hr = create_matching_font(layout->system_collection, L"Tahoma", weight, style, stretch,
++                &IID_IDWriteFont3, (void **)&font)))
+         {
+             WARN("Failed to create last resort font, hr %#lx.\n", hr);
+             return hr;
+@@ -2262,6 +2333,8 @@
+         return !wcsicmp(range->locale, value->u.locale);
+     case LAYOUT_RANGE_ATTR_FONTFAMILY:
+         return !wcscmp(range->fontfamily, value->u.fontfamily);
++    case LAYOUT_RANGE_ATTR_AXES:
++        return is_same_axes(range, value->u.axes.values, value->u.axes.count);
+     case LAYOUT_RANGE_ATTR_SPACING:
+         return range_spacing->leading == value->u.spacing.leading &&
+                range_spacing->trailing == value->u.spacing.trailing &&
+@@ -2290,6 +2363,7 @@
+                left->object == right->object &&
+                left->pair_kerning == right->pair_kerning &&
+                left->collection == right->collection &&
++               is_same_axes(left, right->axes, right->axis_count) &&
+               !wcsicmp(left->locale, right->locale) &&
+               !wcscmp(left->fontfamily, right->fontfamily);
+     }
+@@ -2347,8 +2421,9 @@
+         range->fontsize = layout->format.fontsize;
+ 
+         range->fontfamily = wcsdup(layout->format.family_name);
+-        if (!range->fontfamily)
++        if (!range->fontfamily || !layout_range_set_axes(range, layout->format.axis_values, layout->format.axis_values_count))
+         {
++            free(range->fontfamily);
+             free(range);
+             return NULL;
+         }
+@@ -2418,8 +2493,10 @@
+ 
+         *range = *from;
+         range->fontfamily = wcsdup(from->fontfamily);
+-        if (!range->fontfamily)
++        range->axes = NULL;
++        if (!range->fontfamily || !layout_range_set_axes(range, from->axes, from->axis_count))
+         {
++            free(range->fontfamily);
+             free(range);
+             return NULL;
+         }
+@@ -2488,6 +2565,7 @@
+         if (range->collection)
+             IDWriteFontCollection_Release(range->collection);
+         free(range->fontfamily);
++        free(range->axes);
+         break;
+     }
+     case LAYOUT_RANGE_EFFECT:
+@@ -2634,6 +2712,10 @@
+             free(dest->fontfamily);
+             dest->fontfamily = wcsdup(value->u.fontfamily);
+         }
++        break;
++    case LAYOUT_RANGE_ATTR_AXES:
++        if ((changed = !is_same_axes(dest, value->u.axes.values, value->u.axes.count)))
++            changed = layout_range_set_axes(dest, value->u.axes.values, value->u.axes.count);
+         break;
+     case LAYOUT_RANGE_ATTR_SPACING:
+         changed = dest_spacing->leading != value->u.spacing.leading ||
+@@ -2692,6 +2774,7 @@
+     case LAYOUT_RANGE_ATTR_FONTCOLL:
+     case LAYOUT_RANGE_ATTR_LOCALE:
+     case LAYOUT_RANGE_ATTR_FONTFAMILY:
++    case LAYOUT_RANGE_ATTR_AXES:
+         ranges = &layout->ranges;
+         break;
+     case LAYOUT_RANGE_ATTR_UNDERLINE:
+@@ -4228,24 +4311,40 @@
+ static HRESULT WINAPI dwritetextlayout4_SetFontAxisValues(IDWriteTextLayout4 *iface,
+         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, DWRITE_TEXT_RANGE range)
+ {
+-    FIXME("%p, %p, %u, %s.\n", iface, axis_values, num_values, debugstr_range(&range));
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
++    struct layout_range_attr_value value;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %u, %s.\n", iface, axis_values, num_values, debugstr_range(&range));
++
++    if (!axis_values && num_values) return E_INVALIDARG;
++    value.range = range;
++    value.u.axes.values = axis_values;
++    value.u.axes.count = num_values;
++    return set_layout_range_attr(layout, LAYOUT_RANGE_ATTR_AXES, &value);
+ }
+ 
+ static UINT32 WINAPI dwritetextlayout4_GetFontAxisValueCount(IDWriteTextLayout4 *iface, UINT32 pos)
+ {
+-    FIXME("%p, %u.\n", iface, pos);
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+ 
+-    return 0;
++    TRACE("%p, %u.\n", iface, pos);
++
++    return get_layout_range_by_pos(layout, pos)->axis_count;
+ }
+ 
+ static HRESULT WINAPI dwritetextlayout4_GetFontAxisValues(IDWriteTextLayout4 *iface, UINT32 pos,
+         DWRITE_FONT_AXIS_VALUE *values, UINT32 num_values, DWRITE_TEXT_RANGE *range)
+ {
+-    FIXME("%p, %u, %p, %u, %p.\n", iface, pos, values, num_values, range);
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
++    struct layout_range *cur;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %u, %p, %u, %p.\n", iface, pos, values, num_values, range);
++
++    cur = get_layout_range_by_pos(layout, pos);
++    if (num_values < cur->axis_count) return E_NOT_SUFFICIENT_BUFFER;
++    if (cur->axis_count) memcpy(values, cur->axes, cur->axis_count * sizeof(*values));
++    if (num_values > cur->axis_count) memset(values + cur->axis_count, 0, (num_values - cur->axis_count) * sizeof(*values));
++    return return_range(&cur->h, range);
+ }
+ 
+ static DWRITE_AUTOMATIC_FONT_AXES WINAPI dwritetextlayout4_GetAutomaticFontAxes(IDWriteTextLayout4 *iface)
+@@ -5178,7 +5277,10 @@
+ 
+         layout->format.locale = wcsdup(textformat->format.locale);
+         layout->format.family_name = wcsdup(textformat->format.family_name);
+-        if (!layout->format.locale || !layout->format.family_name)
++        layout->format.axis_values = NULL;
++        layout->format.axis_values_count = 0;
++        if (!layout->format.locale || !layout->format.family_name || FAILED(format_set_font_axisvalues(&layout->format,
++                textformat->format.axis_values, textformat->format.axis_values_count)))
+         {
+             free(layout->format.locale);
+             free(layout->format.family_name);
+--- a/dlls/dwrite/main.c
++++ b/dlls/dwrite/main.c
+@@ -2049,8 +2049,8 @@
+ 
+     *format = NULL;
+ 
+-    if (axis_values)
+-        FIXME("Axis values are ignored.\n");
++    if (!axis_values && num_axis)
++        return E_INVALIDARG;
+ 
+     if (collection)
+     {
+@@ -2065,6 +2065,11 @@
+     hr = create_text_format(family_name, collection, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+             DWRITE_FONT_STRETCH_NORMAL, size, locale, &IID_IDWriteTextFormat3, (void **)format);
+     IDWriteFontCollection_Release(collection);
++    if (SUCCEEDED(hr) && FAILED(hr = IDWriteTextFormat3_SetFontAxisValues(*format, axis_values, num_axis)))
++    {
++        IDWriteTextFormat3_Release(*format);
++        *format = NULL;
++    }
+     return hr;
+ }
+ 

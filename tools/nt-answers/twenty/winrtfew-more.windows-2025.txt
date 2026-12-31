@@ -1,0 +1,438 @@
+pair 0
+  00000000 1
+  absolute 00000000 "http://example.com/a/b/d"
+  display 00000000 "http://example.com/a/b/d"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/a/b/d"
+  query 00000000 null
+  raw 00000000 "http://example.com/a/b/d"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/a/b/d"
+  iri 00000000 "http://example.com/a/b/d"
+  string 00000000 "http://example.com/a/b/d"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/a/b/d"
+  same 00000000 1
+pair 1
+  00000000 1
+  absolute 00000000 "http://example.com/a/d/e.txt"
+  display 00000000 "http://example.com/a/d/e.txt"
+  domain 00000000 "example.com"
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/a/d/e.txt"
+  query 00000000 null
+  raw 00000000 "http://example.com/a/d/e.txt"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/a/d/e.txt"
+  iri 00000000 "http://example.com/a/d/e.txt"
+  string 00000000 "http://example.com/a/d/e.txt"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/a/d/e.txt"
+  same 00000000 1
+pair 2
+  00000000 1
+  absolute 00000000 "http://example.com/root"
+  display 00000000 "http://example.com/root"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/root"
+  query 00000000 null
+  raw 00000000 "http://example.com/root"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/root"
+  iri 00000000 "http://example.com/root"
+  string 00000000 "http://example.com/root"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/root"
+  same 00000000 1
+pair 3
+  00000000 1
+  absolute 00000000 "http://example.com/a?q=1"
+  display 00000000 "http://example.com/a?q=1"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/a"
+  query 00000000 "?q=1"
+  raw 00000000 "http://example.com/a?q=1"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/a?q=1"
+  iri 00000000 "http://example.com/a?q=1"
+  string 00000000 "http://example.com/a?q=1"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/a?q=1"
+  same 00000000 1
+pair 4
+  00000000 1
+  absolute 00000000 "http://example.com/a#f"
+  display 00000000 "http://example.com/a#f"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 "#f"
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/a"
+  query 00000000 null
+  raw 00000000 "http://example.com/a#f"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/a#f"
+  iri 00000000 "http://example.com/a#f"
+  string 00000000 "http://example.com/a#f"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/a#f"
+  same 00000000 1
+pair 5
+  00000000 1
+  absolute 00000000 "http://other.org/x"
+  display 00000000 "http://other.org/x"
+  domain 00000000 "other.org"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "other.org"
+  password 00000000 null
+  path 00000000 "/x"
+  query 00000000 null
+  raw 00000000 "http://other.org/x"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://other.org/x"
+  iri 00000000 "http://other.org/x"
+  string 00000000 "http://other.org/x"
+  combined 00000000 1
+  absolute 00000000 "http://other.org/x"
+  same 00000000 1
+pair 6
+  00000000 1
+  absolute 00000000 "https://new.org/"
+  display 00000000 "https://new.org/"
+  domain 00000000 "new.org"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "new.org"
+  password 00000000 null
+  path 00000000 "/"
+  query 00000000 null
+  raw 00000000 "https://new.org/"
+  scheme 00000000 "https"
+  user 00000000 null
+  port 00000000 443
+  suspicious 00000000 0
+  canonical 00000000 "https://new.org/"
+  iri 00000000 "https://new.org/"
+  string 00000000 "https://new.org/"
+  combined 00000000 1
+  absolute 00000000 "https://new.org/"
+  same 00000000 1
+pair 7
+  80004003 0
+  combined 80004003 0
+pair 8
+  00000000 1
+  absolute 00000000 "ms-appx:///Views/Assets/logo.png"
+  display 00000000 "ms-appx:///Views/Assets/logo.png"
+  domain 00000000 null
+  extension 00000000 ".png"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Views/Assets/logo.png"
+  query 00000000 null
+  raw 00000000 "ms-appx:///Views/Assets/logo.png"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx:///Views/Assets/logo.png"
+  iri 00000000 "ms-appx:///Views/Assets/logo.png"
+  string 00000000 "ms-appx:///Views/Assets/logo.png"
+  combined 00000000 1
+  absolute 00000000 "ms-appx:///Views/Assets/logo.png"
+  same 00000000 1
+pair 9
+  00000000 1
+  absolute 00000000 "ms-appx:///Assets/logo.png"
+  display 00000000 "ms-appx:///Assets/logo.png"
+  domain 00000000 null
+  extension 00000000 ".png"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Assets/logo.png"
+  query 00000000 null
+  raw 00000000 "ms-appx:///Assets/logo.png"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx:///Assets/logo.png"
+  iri 00000000 "ms-appx:///Assets/logo.png"
+  string 00000000 "ms-appx:///Assets/logo.png"
+  combined 00000000 1
+  absolute 00000000 "ms-appx:///Assets/logo.png"
+  same 00000000 1
+pair 10
+  00000000 1
+  absolute 00000000 "ms-appx:///Themes/generic.xaml"
+  display 00000000 "ms-appx:///Themes/generic.xaml"
+  domain 00000000 null
+  extension 00000000 ".xaml"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/Themes/generic.xaml"
+  query 00000000 null
+  raw 00000000 "ms-appx:///Themes/generic.xaml"
+  scheme 00000000 "ms-appx"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "ms-appx:///Themes/generic.xaml"
+  iri 00000000 "ms-appx:///Themes/generic.xaml"
+  string 00000000 "ms-appx:///Themes/generic.xaml"
+  combined 00000000 1
+  absolute 00000000 "ms-appx:///Themes/generic.xaml"
+  same 00000000 1
+pair 11
+  00000000 1
+  absolute 00000000 "file:///C:/Dir/y%20z.txt"
+  display 00000000 "file:///C:/Dir/y%20z.txt"
+  domain 00000000 null
+  extension 00000000 ".txt"
+  fragment 00000000 null
+  host 00000000 null
+  password 00000000 null
+  path 00000000 "/C:/Dir/y%20z.txt"
+  query 00000000 null
+  raw 00000000 "file:///C:/Dir/y%20z.txt"
+  scheme 00000000 "file"
+  user 00000000 null
+  port 00000001 0
+  suspicious 00000000 0
+  canonical 00000000 "file:///C:/Dir/y%20z.txt"
+  iri 00000000 "file:///C:/Dir/y%20z.txt"
+  string 00000000 "file:///C:/Dir/y%20z.txt"
+  combined 00000000 1
+  absolute 00000000 "file:///C:/Dir/y%20z.txt"
+  same 00000000 1
+pair 12
+  80070057 0
+pair 13
+  00000000 1
+  absolute 00000000 "http://example.com/x%20y"
+  display 00000000 "http://example.com/x%20y"
+  domain 00000000 "example.com"
+  extension 00000000 null
+  fragment 00000000 null
+  host 00000000 "example.com"
+  password 00000000 null
+  path 00000000 "/x%20y"
+  query 00000000 null
+  raw 00000000 "http://example.com/x%20y"
+  scheme 00000000 "http"
+  user 00000000 null
+  port 00000000 80
+  suspicious 00000000 0
+  canonical 00000000 "http://example.com/x%20y"
+  iri 00000000 "http://example.com/x%20y"
+  string 00000000 "http://example.com/x%20y"
+  combined 00000000 1
+  absolute 00000000 "http://example.com/x%20y"
+  same 00000000 1
+equal 0 1 00000000 1
+  to nothing 80004003 0
+equal 0 2 00000000 0
+  to nothing 80004003 0
+equal 7 7 00000000 1
+  to nothing 80004003 0
+equal 1 0 00000000 1
+  to nothing 80004003 0
+equal 19 20 00000000 0
+  to nothing 80004003 0
+equal 21 22 00000000 1
+  to nothing 80004003 0
+escape 0  from 00000000 "a b/c?d=e&f#g"
+escape 0  to 00000000 "a%20b%2Fc%3Fd%3De%26f%23g"
+escape 1  from 00000000 "\u4e2d\u6587"
+escape 1  to 00000000 "%E4%B8%AD%E6%96%87"
+escape 2  from 00000000 "A%zz "
+escape 2  to 00000000 "%2541%25zz%2520"
+escape 3  from 00000000 "A-Z_a.z~0!*'()"
+escape 3  to 00000000 "A-Z_a.z~0%21%2A%27%28%29"
+escape 4  from 00000000 null
+escape 4  to 00000000 null
+escape 5  from 00000000 "\u4e2d"
+escape 5  to 00000000 "%25e4%25b8%25ad"
+escape 6  from 00000000 "a+b"
+escape 6  to 00000000 "a%2Bb"
+escape 7  from 00000000 "\ud83d\ude00"
+escape 7  to 00000000 "%F0%9F%98%80"
+escape 8  from 00000000 "\ud800"
+escape 8  to 00000000 "%EF%BF%BD"
+query 00000000 1
+  ids 00000000 4
+    {D45A0451-F225-4542-9296-0E1DF5D254DF}
+    {00000038-0000-0000-C000-000000000046}
+    {876BE83B-7218-5BFB-A169-83152EF7E146}
+    {B1F00D3B-1F06-5117-93EA-2A0D79116701}
+  name 00000000 "Windows.Foundation.WwwFormUrlDecoder"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+  y 00000000 "a b"
+  none 80070057 null
+decode 0 00000000 1
+  a 00000000 "1"
+  size 00000000 2
+  name 00000000 "a"
+  value 00000000 "1"
+  ids 00000000 2
+    {125E7431-F678-4E8E-B670-20A9B06C512D}
+    {00000038-0000-0000-C000-000000000046}
+  name 00000000 "Windows.Foundation.WwwFormUrlDecoderEntry"
+  trust 00000000 0
+  agile 80004002
+  weak 00000000
+  name 00000000 "b"
+  value 00000000 "2"
+  past 80070057
+  ids 00000000 4
+    {D45A0451-F225-4542-9296-0E1DF5D254DF}
+    {00000038-0000-0000-C000-000000000046}
+    {876BE83B-7218-5BFB-A169-83152EF7E146}
+    {B1F00D3B-1F06-5117-93EA-2A0D79116701}
+  name 00000000 "Windows.Foundation.WwwFormUrlDecoder"
+  trust 00000000 0
+  agile 00000000
+  weak 00000000
+decode 1 00000000 1
+  a 00000000 "1"
+  size 00000000 2
+  name 00000000 "a"
+  value 00000000 "1"
+  name 00000000 "b"
+  value 00000000 "2"
+  past 80070057
+decode 2 00000000 1
+  a 80070057 null
+  size 00000000 1
+  name 00000000 "x"
+  value 00000000 null
+  past 80070057
+decode 3 00000000 1
+  a 00000000 null
+  size 00000000 1
+  name 00000000 "a"
+  value 00000000 null
+  past 80070057
+decode 4 00000000 1
+  a 80070057 null
+  size 00000000 1
+  name 00000000 null
+  value 00000000 "b"
+  past 80070057
+decode 5 00000000 1
+  a 00000000 null
+  size 00000000 2
+  name 00000000 "a"
+  value 00000000 null
+  name 00000000 "b"
+  value 00000000 null
+  past 80070057
+decode 6 00000000 1
+  a 00000000 "1"
+  size 00000000 3
+  name 00000000 "a"
+  value 00000000 "1"
+  name 00000000 "a"
+  value 00000000 "2"
+  name 00000000 "A"
+  value 00000000 "3"
+  past 80070057
+decode 7 00000000 1
+  a 80070057 null
+  size 00000000 1
+  name 00000000 "A"
+  value 00000000 "%zz  "
+  past 80070057
+decode 8 00000000 1
+  a 00000000 "b=c"
+  size 00000000 1
+  name 00000000 "a"
+  value 00000000 "b=c"
+  past 80070057
+decode 9 00000000 1
+  a 00000000 "1"
+  size 00000000 4
+  name 00000000 null
+  value 00000000 null
+  name 00000000 null
+  value 00000000 null
+  name 00000000 "a"
+  value 00000000 "1"
+  name 00000000 null
+  value 00000000 null
+  past 80070057
+decode 10 00000000 1
+  a 00000000 "1;b=2"
+  size 00000000 1
+  name 00000000 "a"
+  value 00000000 "1;b=2"
+  past 80070057
+decode 11 80004003 0
+decode 12 00000000 1
+  a 80070057 null
+  size 00000000 1
+  name 00000000 null
+  value 00000000 null
+  past 80070057
+decode 13 00000000 1
+  a 80070057 null
+  size 00000000 1
+  name 00000000 "?a"
+  value 00000000 "1"
+  past 80070057
+decode 14 00000000 1
+  a 00000000 "\u4e2d"
+  size 00000000 1
+  name 00000000 "a"
+  value 00000000 "\u4e2d"
+  past 80070057
+decode 15 00000000 1
+  a 80070057 null
+  size 00000000 2
+  name 00000000 null
+  value 00000000 null
+  name 00000000 null
+  value 00000000 null
+  past 80070057
+no query 00000000 1
+done

@@ -1,0 +1,104 @@
+there: 1 1 1
+"en" 1
+"en-US" 1
+"EN-us" 1
+"zh-Hans-CN" 1
+"zh-Hant" 1
+"zh-cmn-Hans-CN" 1
+"zh-yue" 1
+"sr-Latn-RS" 1
+"de-CH-1901" 1
+"sl-rozaj-biske" 1
+"es-419" 1
+"de-DE-u-co-phonebk" 1
+"en-a-bbb-x-a-ccc" 1
+"x-whatever" 1
+"x" 0
+"x-" 0
+"x-a" 1
+"i-klingon" 1
+"i-default" 1
+"en-GB-oed" 1
+"sgn-BE-FR" 1
+"qps-ploc" 1
+"qps-plocm" 1
+"und" 1
+"mul" 1
+"root" 0
+"english" 0
+"abcdefgh" 0
+"abcdefghi" 0
+"a" 0
+"1" 0
+"12" 0
+"e1" 0
+"" 0
+"-" 0
+"en-" 0
+"-en" 0
+"en--US" 0
+"en_US" 0
+"en-US-" 0
+"en US" 0
+"en-U" 0
+"en-USA" 1
+"en-U1" 0
+"en-41" 0
+"en-4190" 1
+"en-abcd" 1
+"en-abcde" 1
+"en-abcdefghi" 0
+"en-US-US" 0
+"en-Latn-Latn" 0
+"en-US-Latn" 0
+"en-u" 0
+"en-u-" 0
+"en-u-a" 0
+"en-u-ab" 1
+"en-a-bb-a-cc" 1
+"en-a-bb-b-cc" 1
+"de-1901-1901" 1
+"en-x" 0
+"en-x-a" 1
+"en-x-abcdefghi" 0
+"zh-cmn-yue-gan" 0
+"zh-cmn-yue-gan-hak" 0
+"abcd-cmn" 0
+"zh-min-nan" 1
+"art-lojban" 1
+"en-0-abc" 1
+"en-9-abc" 1
+"\4e2d\6587" 0
+"e\00f1" 0
+"en\2013US" 0
+" en" 0
+"en-US,fr" 0
+"en-US;fr" 0
+"*" 0
+"en-*" 0
+"en-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg-hhhhh-iiiii-jjjjj-kkkkk-lllll-mmmmm-nnnnn" 0
+"en-x-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa" 0
+en-US in "en-US" by ;: 00000000 1.0000
+en-US in "en-GB" by ;: 00000000 0.9760
+en-US in "en" by ;: 00000000 0.9800
+en in "en-US" by ;: 00000000 0.9800
+en-US in "fr-FR" by ;: 80070491 0.0000
+en-US in "fr-FR;en-GB" by ;: 00000000 0.8760
+en-US in "fr-FR;de-DE;en-US" by ;: 00000000 0.8000
+zh-CN in "zh-TW" by ;: 80070491 0.0000
+zh-CN in "zh-Hans" by ;: 00000000 0.9800
+zh-CN in "zh-Hant" by ;: 80070491 0.0000
+zh-HK in "zh-TW" by ;: 00000000 0.9750
+pt-PT in "pt-BR" by ;: 00000000 0.9750
+es-MX in "es-419;es-ES" by ;: 00000000 0.9860
+es-MX in "es-ES" by ;: 00000000 0.9750
+en-US in "" by ;: 80070491 0.0000
+ in "en-US" by ;: 80070491 0.0000
+en-US in "en-US,fr-FR" by ,: 00000000 1.0000
+en-US in "en-US,fr-FR" by ;: 80070491 0.0000
+en_US in "en-US" by ;: 80070491 0.0000
+en-US in "EN-us" by ;: 00000000 1.0000
+und in "en-US" by ;: 00000000 0.9600
+en-US in "und" by ;: 80070491 0.0000
+x in "en" by ;: 80070491 0.0000
+nothing 0

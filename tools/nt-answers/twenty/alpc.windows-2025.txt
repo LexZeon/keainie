@@ -1,0 +1,124 @@
+sizes 40 72, header 0: 8 16 16 32 32 40 40 32 all 160 low 8
+init small: c0000023 160
+init: 00000000 160, fe000000 00000000
+at 152 144 120 96 64 32 8, two 0, none 0
+create nowhere: c0000005
+create: 00000000
+create again: c0000035
+create openif: c000000d 0
+create max 0: c000000d
+create max 1: c000000d
+create max 28: 00000000
+create max 400: 00000000
+create max ffff: 00000000
+create max 10000: c000000d
+create max ffffffff: c000000d
+create plain: 00000000
+plain port: wait 00000000
+plain port: 00000102, size 600
+plain port 30: 00000102, size 600
+object: 00000000 access 001f0001
+basic: 00000000 16, flags 20000 seq 0 ctx 0
+empty port: wait 00000000
+accept nothing: c0000005
+send on listener: 00000000
+own mail: 0, type 2001, data 10, total 10, info 0, pid self, tid server, id new, call new, size 600, text to nobody
+own mail: 00000102, size 600
+connect none: c0000034, size 600
+connect none later: c0000034, size 600
+connect unheard: 00000102, size 600
+left a handle 0
+after unheard: wait 00000000
+after unheard: 0, type 000c, data 0, total 0, info 0, pid self, tid client, id new, call new, size 600, text -
+after unheard: 00000102, size 600
+asked: 0, type 200a, data 10, total 10, info 0, pid self, tid client, id new, call new, size 600, text let me in
+reply later: 00000000, handle 0
+refused: c0000041, size 600
+left a handle 0
+after refusal: wait 00000000
+after refusal: 00000102, size 600
+asked: 0, type 200a, data 10, total 10, info 0, pid self, tid client, id new, call new, size 600, text let me in
+accept: 00000000, handle 1, id same, type 0000
+connected: 0, type 000b, data 8, total 8, info 0, pid self, tid server, id same, call same, size 8, text welcome
+accept twice: c0000702
+basic server: 00000000, flags 0 seq 0 ctx 1234
+basic client: 00000000, flags 10000 seq 1
+quiet listener: wait 00000000
+quiet server: wait 00000000
+quiet client: wait 00000000
+request: 0, type 2001, data 9, total 9, info 0, pid self, tid client, id new, call new, size 600, text question
+attributes fe000000 28000000, port 1234, msg 0, seq 1, id same, call same
+reply: 00000000, type 0000
+answered: 0, type 0002, data 7, total 7, info 0, pid self, tid server, id same, call same, size 7, text answer
+reply twice: c0000702
+reply to nothing: c0000702
+on server port: 00000102, size 600
+on listener: 0, type 2001, data 7, total 7, info 0, pid self, tid client, id new, call new, size 600, text second
+reply on server port: 00000000
+answered: 0, type 0002, data 14, total 14, info 0, pid self, tid server, id same, call same, size 14, text second answer
+request: 0, type 2001, data 6, total 6, info 0, pid self, tid client, id new, call new, size 600, text third
+reply and wait: 00000102, size 600
+answered: 0, type 0002, data 13, total 13, info 0, pid self, tid server, id same, call same, size 13, text third answer
+unanswered: 00000102, size 600
+late: 0, type 000c, data 0, total 0, info 0, pid self, tid client, id new, call new, size 600, text -
+late reply: c0000702
+client after: wait 00000000
+left over: 00000102, size 600
+sent: 00000000, id 0, type 0000
+listener has mail: wait 00000000
+one way: 0, type 2001, data 9, total 9, info 0, pid self, tid client, id new, call new, size 600, text datagram
+reply to it: 00000000
+client: wait 00000000
+client gets: 0, type 0002, data 12, total 12, info 0, pid self, tid server, id new, call new, size 600, text to datagram
+sent: 00000000, id 0, type 0000
+sent: 00000000, id 0, type 0000
+first: 0, type 2001, data 4, total 4, info 0, pid self, tid client, id new, call new, size 600, text one
+second: 0, type 2001, data 4, total 4, info 0, pid self, tid client, id new, call new, size 600, text two
+third: 00000102, size 600
+server sends: c0000707, id 0, type 0000
+client has mail: wait 00000000
+client gets: 00000102, size 600
+client empty: wait 00000000
+sent: 00000000, id 0, type 0000
+no room: c0000023, size 28
+still there: 0, type 2001, data 28, total 28, info 0, pid self, tid client, id new, call new, size 600, text a longer line than the room
+still there: 00000102, size 600
+bare: 00000000, got 00000000 data 0 total 0
+same: 00000000, got 00000000 data 8 total 8
+data over: c000000d
+data under: c000000d
+short total: c000000d
+over max: c000002f
+at max: c000002f
+past max: c000002f
+client disconnects: 00000000
+listener: wait 00000000
+told: 00000102, size 600
+send after: c0000037, id 0, type 0000
+receive after: 0, type 000c, data 0, total 0, info 0, pid self, tid client, id new, call new, size 600, text -
+server sends after: c0000037
+again: c0000037
+server too: 00000000
+after close: 00000102, size 600
+after both: 00000102, size 600
+sent: 00000000, id 0, type 0000
+left: 0, type 000c, data 0, total 0, info 0, pid self, tid client, id new, call new, size 600, text -
+left: 0, type 0005, data 8, total 8, info 0, pid 0, tid 0, id new, call new, size 600, text (when it was made)
+left: 00000102, size 600
+quiet end: 0, type 0005, data 8, total 8, info 0, pid 0, tid 0, id new, call new, size 600, text (when it was made)
+quiet end: 00000102, size 600
+server sends to the gone: c0000037
+request: 0, type 2001, data 12, total 12, info 0, pid self, tid client, id new, call new, size 600, text wait for me
+server closed: c0000701, size 600
+client: wait 00000000
+client gets: 00000102, size 600
+client gets: 00000102, size 600
+listener: 00000102, size 600
+sent without listener: c0000037, id 0, type 0000
+on server port: 00000102, size 600
+server sends: c0000707
+client gets: 00000102, size 600
+name free: 00000000
+old name: wait 00000000
+nothing from before: 00000102, size 600
+done
