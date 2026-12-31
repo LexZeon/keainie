@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 没人在用电脑时才跑一条命令：键盘鼠标停够 IDLE_NEED 秒（缺省 300）才开始；跑着的时候有人来动，马上停掉它和它的孩子。
+# 键鼠正连着另一台电脑（UltraLinking 这类互联软件会在系统里登记一句 another computer）也算有人在用：人就坐在这儿，只是手在那台上。
 # 会开真窗口的测试都套它（M2～M7 的脚本自己带上了）：窗口会抢前台，2026-12-25 有人正打着字，字就进了测试窗口。
 #
 #   tools/milestones/idle.sh <命令…>
@@ -23,8 +24,11 @@ if [ -z "$says" ]; then
         clang -O2 -o "$says.$$" "$here/idle.c" -framework ApplicationServices && mv "$says.$$" "$says" || exit 2
     fi
 fi
+links=${IDLE_LINKS:-pmset -g assertions}
 quiet() {
     local seconds
+    # shellcheck disable=SC2086 # 命令带着参数
+    if $links 2>/dev/null | grep -qi 'another computer'; then echo 0; return; fi
     seconds=$("$says")
     # 问不出来就当有人在用：宁可不跑
     case $seconds in '' | *[!0-9]*) echo 0 ;; *) echo "$seconds" ;; esac

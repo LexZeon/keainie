@@ -497,6 +497,31 @@ pub fn default_folders() -> Vec<String> {
     ]
 }
 
+/// 头一次用时建好、以后程序自己管的文件夹，从盘的根算起（twenty/knownfolders.c，Server 2022、2025 都有）：
+/// `C:\Windows` 下面程序会直接往里写或者列的，安装程序放快捷方式的「快速启动」，公用的「下载」。
+/// 只列空着也说得通的；system32 里的归挂上去的那个文件夹管，`Microsoft.NET`、`assembly`、`Fonts`、`winsxs` 各有各的来处
+pub fn first_folders() -> Vec<String> {
+    const WINDOWS: [&str; 13] = [
+        "Temp",
+        "Cursors",
+        "Downloaded Program Files",
+        "Help",
+        "INF",
+        "Installer",
+        "Logs",
+        "Media",
+        "Prefetch",
+        "System",
+        "Tasks",
+        "debug",
+        "Web",
+    ];
+    let mut all: Vec<String> = WINDOWS.iter().map(|name| format!(r"windows\{name}")).collect();
+    all.push(r"Users\Public\Downloads".into());
+    all.push(format!(r"Users\{USER}\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch"));
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,92 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+copy 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "a - Copy.txt" path 00000000 "<T>\to\a - Copy.txt" attributes 00000000 20 display 00000000 "a - Copy"
+  there: on disk 3: 77 61 73
+copy 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "a.txt" path 00000000 "<T>\to\a.txt" attributes 00000000 20 display 00000000 "a"
+  there: on disk 3: 61 61 61
+copy 2: error 800700b7 800700b7
+  there: on disk 3: 77 61 73
+copy 3: error 80070057 80070057
+  there: on disk 3: 77 61 73
+copy plain: error 800700b7 800700b7
+copy named: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "b.txt" path 00000000 "<T>\to\b.txt" attributes 00000000 20 display 00000000 "b"
+copy no name: error 80070057 80070057
+copy nowhere: error 80004003 80004003
+copy bad name: error 8007007b 8007007b
+copy onto itself 1: error 80270003 80270003
+  left: on disk 3: 61 61 61
+copy onto itself 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "a - Copy.txt" path 00000000 "<T>\a - Copy.txt" attributes 00000000 20 display 00000000 "a - Copy"
+after copies: holds "a - Copy.txt" "a.txt" "to"/
+copy and replace: 00000000 00000000
+  there: on disk 3: 61 61 61
+  copied: "Windows.Storage.StorageFile" name 00000000 "a.txt" path 00000000 "<T>\a.txt" attributes 00000000 20 display 00000000 "a"
+move 0: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "m - Copy.txt" path 00000000 "<T>\to\m - Copy.txt" attributes 00000000 20 display 00000000 "m - Copy"
+  there: on disk 3: 77 61 73
+  here: on disk no (2)
+move 1: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "m.txt" path 00000000 "<T>\to\m.txt" attributes 00000000 20 display 00000000 "m"
+  there: on disk 3: 6d 6d 6d
+  here: on disk no (2)
+move 2: error 800700b7 800700b7
+  now: "Windows.Storage.StorageFile" name 00000000 "m.txt" path 00000000 "<T>\m.txt" attributes 00000000 20 display 00000000 "m"
+  there: on disk 3: 77 61 73
+  here: on disk 3: 6d 6d 6d
+move 3: error 80070057 80070057
+  now: "Windows.Storage.StorageFile" name 00000000 "m.txt" path 00000000 "<T>\m.txt" attributes 00000000 20 display 00000000 "m"
+  there: on disk 3: 77 61 73
+  here: on disk 3: 6d 6d 6d
+move plain: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "n.txt" path 00000000 "<T>\to\n.txt" attributes 00000000 20 display 00000000 "n"
+move named: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "o.txt" path 00000000 "<T>\o.txt" attributes 00000000 20 display 00000000 "o"
+move and replace: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "c.txt" path 00000000 "<T>\c.txt" attributes 00000000 20 display 00000000 "c"
+  there: on disk 3: 6e 6e 6e
+  here: on disk no (2)
+rename 0: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "s (2).txt" path 00000000 "<T>\s (2).txt" attributes 00000000 20 display 00000000 "s (2)"
+  there: on disk 3: 77 61 73
+rename 1: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "s.txt" path 00000000 "<T>\s.txt" attributes 00000000 20 display 00000000 "s"
+  there: on disk 3: 72 72 72
+rename 2: error 800700b7 800700b7
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+  there: on disk 3: 77 61 73
+rename 3: error 80004001 80004001
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+  there: on disk 3: 77 61 73
+rename to (null): error 80070057 80070057
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "to\x.txt": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "x?y": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "R.TXT": error 800700b7 800700b7
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "r.txt": error 800700b7 800700b7
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "con": error 800704b0 800704b0
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename to "end.": error 80070057 80070057
+  now: "Windows.Storage.StorageFile" name 00000000 "r.txt" path 00000000 "<T>\r.txt" attributes 00000000 20 display 00000000 "r"
+rename a folder: 00000000 00000000
+  now: "Windows.Storage.StorageFolder" name 00000000 "to2" path 00000000 "<T>\to2" attributes 00000000 10 display 00000000 "to2"
+  inside: on disk 0:
+delete a folder: 00000000 00000000
+  inside: on disk no (3)
+  now: "Windows.Storage.StorageFolder" name 00000000 "to2" path 00000000 "<T>\to2" attributes 00000000 10 display 00000000 "to2"
+delete one gone: error 80070002 80070002
+delete: 00000000 00000000
+  after: on disk no (2)
+delete again: error 80070002 80070002
+delete a read only one: 00000000 00000000
+  after: on disk no (2)
+delete, how 2: error 80070002 80070002
+delete one taken: error 80070005 80070005
+rename one taken: error 80070005 80070005
+done

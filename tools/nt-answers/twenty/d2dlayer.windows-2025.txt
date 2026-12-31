@@ -1,0 +1,74 @@
+said at the push, then at the pop
+  over over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  over copy: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  over min: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  over add: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  over max: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  copy over: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  copy copy: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  copy min: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  copy add: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  copy max: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  min over: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  min copy: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  min min: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  min add: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  min max: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  add over: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  add copy: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  add min: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  add add: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  add max: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  max over: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  max copy: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  max min: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  max add: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  max max: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+other layers
+  half seen, over: painted 2c150f11 empty 29081018 outside 29081018 edge 29081018
+  half seen, copy: painted 0f0f0300 empty 00000000 outside 29081018 edge 29081018
+  half seen, min: painted 29081018 empty 29081018 outside 29081018 edge 29081018
+  half seen, add: painted 33181418 empty 29081018 outside 29081018 edge 29081018
+  half seen, max: painted 290f1018 empty 29081018 outside 29081018 edge 29081018
+  a round mask, over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  a round mask, copy: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  a round mask, min: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  a round mask, add: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  a round mask, max: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  a brush, over: painted 2c180e10 empty 29081018 outside 29081018 edge 29081018
+  a brush, copy: painted 12120400 empty 00000000 outside 29081018 edge 29081018
+  a brush, min: painted 29081018 empty 29081018 outside 29081018 edge 29081018
+  a brush, add: painted 331b1418 empty 29081018 outside 29081018 edge 29081018
+  a brush, max: painted 29121018 empty 29081018 outside 29081018 edge 29081018
+  from what is there, over: painted 32220e0c empty 310a141d outside 29081018 edge 29081018
+  from what is there, copy: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  from what is there, min: painted 2908100e empty 29081018 outside 29081018 edge 29081018
+  from what is there, add: painted 332a1d22 empty 33102131 outside 29081018 edge 29081018
+  from what is there, max: painted 2f221018 empty 29081018 outside 29081018 edge 29081018
+  no alpha, over: painted 331f0600 empty 33000000 outside 29081018 edge 29081018
+  no alpha, copy: painted 331f0600 empty 33000000 outside 29081018 edge 29081018
+  no alpha, min: painted 29080600 empty 29000000 outside 29081018 edge 29081018
+  no alpha, add: painted 33271718 empty 33081018 outside 29081018 edge 29081018
+  no alpha, max: painted 331f1018 empty 33081018 outside 29081018 edge 29081018
+  a jagged mask, over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  a jagged mask, copy: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  a jagged mask, min: painted 29081014 empty 29081018 outside 29081018 edge 29081018
+  a jagged mask, add: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  a jagged mask, max: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+  two deep, over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  two deep, copy: painted 1f1f0600 empty 00000000 outside 29081018 edge 29081018
+  two deep, min: painted 29081018 empty 29081018 outside 29081018 edge 29081018
+  two deep, add: painted 33271718 empty 29081018 outside 29081018 edge 29081018
+  two deep, max: painted 291f1018 empty 29081018 outside 29081018 edge 29081018
+soft clips
+  over, painted over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  over, painted with it: painted 2f220d0a empty 2f220d0a outside 29081018 edge 2c150f11
+  copy, painted over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  copy, painted with it: painted 1f1f0600 empty 1f1f0600 outside 29081018 edge 24130b0c
+  min, painted over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  min, painted with it: painted 29081014 empty 29081014 outside 29081018 edge 29081016
+  add, painted over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  add, painted with it: painted 33271718 empty 33271718 outside 29081018 edge 2e171318
+  max, painted over: painted 2f220d0a empty 29081018 outside 29081018 edge 29081018
+  max, painted with it: painted 291f1018 empty 291f1018 outside 29081018 edge 29131018
+done

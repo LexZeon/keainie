@@ -726,6 +726,10 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
             }
         }
     }
+    // 旧环境里没有这些，头一次看见没有时补齐；程序自己删掉的别的几个不再建（只看 Temp 一个，每次开程序只多问一回）
+    if !windows.join("Temp").is_dir() {
+        make_folders(&c, &base_nt::start::first_folders())?;
+    }
     match crate::dosdevices::folder_in(base) {
         Some(links) => drives.give(c, links),
         None => {
@@ -1312,6 +1316,16 @@ mod tests {
         let place = || super::place_drives(&super::files::Drives::default(), &root, &root.join("system32"));
         assert!(place().is_ok());
         assert!(std::fs::read(&ini)?.is_empty());
+        // C:\Windows 下面本来就在的那几个；以后自己删掉的不再冒出来，Temp 没了才补
+        let all = base_nt::start::first_folders();
+        let folders = || all.iter().filter(|n| root.join("drive_c").join(n.replace('\\', "/")).is_dir()).count();
+        assert_eq!(folders(), all.len());
+        std::fs::remove_dir(ini.with_file_name("Web"))?;
+        assert!(place().is_ok());
+        assert_eq!(folders(), all.len() - 1);
+        std::fs::remove_dir(ini.with_file_name("Temp"))?;
+        assert!(place().is_ok());
+        assert_eq!(folders(), all.len());
         std::fs::write(&ini, b"[local]")?;
         assert!(place().is_ok());
         assert_eq!(std::fs::read(&ini)?, b"[local]");

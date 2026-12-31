@@ -1,0 +1,19 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+call 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>" agile 1
+completed 00000000 came 1 with 1, on this thread 0
+completed again 80000018, came 0
+whose 00000000 0
+status 1 id 00000000 1
+results 00000000, again 00000000 same 1
+cancel 00000000 status 1, close 00000000, status 8000000e 4, results 8000000e 0
+ids differ 0
+failed came 1 with 3 error 80070002
+results of the failed 80070002
+basic "Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.BasicProperties>"
+rename "Windows.Foundation.IAsyncAction"
+open "Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStream>"
+files "Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.Storage.StorageFile>>"
+items "Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.Storage.IStorageItem>>"
+folder "Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFolder>"
+done

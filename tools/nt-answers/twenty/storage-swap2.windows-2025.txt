@@ -1,0 +1,118 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+replace a full folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "r" path 00000000 "<T>\r" attributes 00000000 10 display 00000000 "r"
+  now: r 10
+  deep: on disk no (3)
+  beside: holds "r"/
+replace one with a file in use: error 80004005 80004005
+  now: o 10 in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+full folder, option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "p (2)" path 00000000 "<T>\p (2)" attributes 00000000 10 display 00000000 "p (2)"
+  now: p 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+full folder, option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "p" path 00000000 "<T>\p" attributes 00000000 10 display 00000000 "p"
+  now: p 10
+  deep: on disk no (3)
+full folder, option 2: error 800700b7 800700b7
+  now: p 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+full folder, option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "p" path 00000000 "<T>\p" attributes 00000000 10 display 00000000 "p"
+  now: p 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+make ro.txt, option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "ro.txt" path 00000000 "<T>\ro.txt" attributes 00000000 1 display 00000000 "ro"
+  now: on disk 9: 72 65 61 64 20 6f 6e 6c 79
+  attributes 1
+make ro.txt, option 1: error 80070005 80070005
+  now: on disk 9: 72 65 61 64 20 6f 6e 6c 79
+  attributes 1
+make ro.txt, option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "ro.txt" path 00000000 "<T>\ro.txt" attributes 00000000 1 display 00000000 "ro"
+  now: on disk 9: 72 65 61 64 20 6f 6e 6c 79
+  attributes 1
+make hid.txt, option 3: error 80070005 80070005
+  now: on disk 6: 68 69 64 64 65 6e
+  attributes 2
+make hid.txt, option 1: error 80070005 80070005
+  now: on disk 6: 68 69 64 64 65 6e
+  attributes 2
+make hid.txt, option 3: error 80070005 80070005
+  now: on disk 6: 68 69 64 64 65 6e
+  attributes 2
+make use.txt, option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "use.txt" path 00000000 "<T>\use.txt" attributes 00000000 20 display 00000000 "use"
+  now: on disk 6: 69 6e 20 75 73 65
+  attributes 20
+make use.txt, option 1: error 80070020 80070020
+  now: on disk 6: 69 6e 20 75 73 65
+  attributes 20
+make use.txt, option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "use.txt" path 00000000 "<T>\use.txt" attributes 00000000 20 display 00000000 "use"
+  now: on disk 6: 69 6e 20 75 73 65
+  attributes 20
+folder onto folder 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "two (2)" path 00000000 "<T>\two (2)" attributes 00000000 10 display 00000000 "two (2)"
+  one: one ffffffff no list
+  two: two 10 old.txt
+  deep: on disk no (3)
+folder onto folder 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "two" path 00000000 "<T>\two" attributes 00000000 10 display 00000000 "two"
+  one: one ffffffff no list
+  two: two 10 hid.txt in.txt old.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+folder onto folder 2: error 800700b7 800700b7
+  is: "Windows.Storage.StorageFolder" name 00000000 "one" path 00000000 "<T>\one" attributes 00000000 10 display 00000000 "one"
+  one: one 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+  two: two 10 old.txt
+  deep: on disk no (3)
+folder onto file 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "f (2).txt" path 00000000 "<T>\f (2).txt" attributes 00000000 10 display 00000000 "f (2).txt"
+  file: on disk 4: 66 69 6c 65
+folder onto file 1: error 8027000b 8027000b
+  is: "Windows.Storage.StorageFolder" name 00000000 "one" path 00000000 "<T>\one" attributes 00000000 10 display 00000000 "one"
+  file: on disk 4: 66 69 6c 65
+folder onto file 2: error 800700b7 800700b7
+  is: "Windows.Storage.StorageFolder" name 00000000 "one" path 00000000 "<T>\one" attributes 00000000 10 display 00000000 "one"
+  file: on disk 4: 66 69 6c 65
+file onto folder 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "one (2)" path 00000000 "<T>\one (2)" attributes 00000000 20 display 00000000 "one (2)"
+  one: one 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+file onto folder 1: error 8027000c 8027000c
+  is: "Windows.Storage.StorageFile" name 00000000 "g.txt" path 00000000 "<T>\g.txt" attributes 00000000 20 display 00000000 "g"
+  one: one 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+file onto folder 2: error 800700b7 800700b7
+  is: "Windows.Storage.StorageFile" name 00000000 "g.txt" path 00000000 "<T>\g.txt" attributes 00000000 20 display 00000000 "g"
+  one: one 10 hid.txt in.txt ro.txt sub
+  deep: on disk 4: 64 65 65 70
+move onto a folder 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "m - Copy.txt" path 00000000 "<T>\to\m - Copy.txt" attributes 00000000 20 display 00000000 "m - Copy"
+  there: on disk 2: 69 6e
+  here: on disk no (2)
+move onto a folder 1: error 8027000c 8027000c
+  is: "Windows.Storage.StorageFile" name 00000000 "m.txt" path 00000000 "<T>\m.txt" attributes 00000000 20 display 00000000 "m"
+  there: on disk 2: 69 6e
+  here: on disk 3: 6e 65 77
+move onto a folder 2: error 800700b7 800700b7
+  is: "Windows.Storage.StorageFile" name 00000000 "m.txt" path 00000000 "<T>\m.txt" attributes 00000000 20 display 00000000 "m"
+  there: on disk 2: 69 6e
+  here: on disk 3: 6e 65 77
+move onto a read only file 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "n - Copy.txt" path 00000000 "<T>\to\n - Copy.txt" attributes 00000000 20 display 00000000 "n - Copy"
+  there: on disk 3: 6f 6c 64
+  here: on disk no (2)
+move onto a read only file 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "n.txt" path 00000000 "<T>\to\n.txt" attributes 00000000 20 display 00000000 "n"
+  there: on disk 3: 6e 65 77
+  here: on disk no (2)
+move onto a read only file 2: error 800700b7 800700b7
+  is: "Windows.Storage.StorageFile" name 00000000 "n.txt" path 00000000 "<T>\n.txt" attributes 00000000 20 display 00000000 "n"
+  there: on disk 3: 6e 65 77
+  here: on disk 3: 6e 65 77
+done

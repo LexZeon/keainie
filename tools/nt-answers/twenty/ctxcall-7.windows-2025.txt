@@ -1,0 +1,65 @@
+  ui asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+  mta init 00000000
+  mta asks: unknown 00000000 callback 00000000 threading 00000000 objcontext 00000000 marshal 00000000 agile 80004002 mine 80004002
+  token is the object 0, not the ui's 1, 00000000
+   ran mta to ui: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  mta to ui 00000000
+   ran answers false: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  answers false 00000001
+   ran answers fail: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  answers fail 80004005
+   ran answers odd: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  answers odd 12345678
+   ran answers disconnected: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  answers disconnected 80010108
+   ran method 0: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  method 0 00000000
+   ran method 2: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  method 2 00000000
+   ran method 3: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  method 3 00000000
+   ran method -1: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  method -1 00000000
+   ran method 1000: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  method 1000 00000000
+   ran as callback: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  as callback 00000000
+   ran as unknown: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  as unknown 00000000
+   ran no reentrancy: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  no reentrancy 00000000
+  no function 80070057
+   posted message
+   ran after a posted one: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  after a posted one 00000000
+   ran mta to mta: caller, type 1.0, token mta, same data 1, dispid 1234 reserved 5678, sent 0
+  mta to mta 00000000
+   depth 4 on another thread, type 1.0
+   depth 3 on another thread, type 1.0
+   depth 2 on ui thread, type 3.0
+   depth 1 on another thread, type 1.0
+   depth 0 on ui thread, type 3.0
+  back and forth 00000014
+  default -1 00000000 ui 1 mta 0
+   ran into it: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  into it 00000000
+  default 0 80070057 ui 0 mta 0
+  default 1 00000000 ui 0 mta 1
+   ran into it: another thread, type 1.0, token mta, same data 1, dispid 1234 reserved 5678, sent 0
+  into it 00000000
+  default 2 00000000 ui 0 mta 0
+   ran into it: ui thread, type 2.5, token other, same data 1, dispid 1234 reserved 5678, sent 0
+  into it 00000000
+  default 3 00000000 ui 1 mta 0
+   ran into it: ui thread, type 3.0, token ui, same data 1, dispid 1234 reserved 5678, sent 0
+  into it 00000000
+  default 4 80070057 ui 0 mta 0
+  default 5 80070057 ui 0 mta 0
+  as mine 80004002
+  second sta: default -1 00000000 ui 0 mta 0 mine 1
+  second sta: default 0 80070057 ui 0 mta 0 mine 0
+  second sta: default 1 00000000 ui 0 mta 1 mine 0
+  second sta: default 2 00000000 ui 0 mta 0 mine 0
+  second sta: default 3 00000000 ui 1 mta 0 mine 0
+  second sta: default 4 80070057 ui 0 mta 0 mine 0
+  second sta: default 5 80070057 ui 0 mta 0 mine 0

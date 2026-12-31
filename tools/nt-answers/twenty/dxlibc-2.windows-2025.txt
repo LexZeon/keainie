@@ -1,0 +1,77 @@
+[some] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 A ]
+ reflect 00000000 flags 0, 2 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 c null type 3 class 1 1x4 interp 0 flags 1 in 0.0 out -1.-1
+  A: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   param -1 00000000 A null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 c null type 3 class 1 1x4 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[static] lib_4_0 80004005 nothing
+  said error X3000
+[params] lib_4_0 80004005 nothing
+  said error X3710
+[struct] lib_4_0 80004005 nothing
+  said error X3710
+[unused] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 2 [ 0 F 0 G ]
+ reflect 00000000 flags 0, 2 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 2 returns 1 vs9 0 ps9 0 maker 1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+   param 1 00000000 never null type 3 class 1 1x4 interp 0 flags 1 in 1.0 out -1.-1
+  G: version fff00040 flags 100 buffers 1 bound 3 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 2 x1 flags 1 ret 0 dim 0 samples 0
+   uses t type 2 at 3 x1 flags d ret 5 dim 4 samples -1
+   uses C type 0 at 1 x1 flags 1 ret 0 dim 0 samples 0
+   buffer 00000000 C type 0 vars 2 size 32 flags 0: k@0+16/0 j@16+16/2
+   param -1 00000000 G null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[semantic] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 1 [ 0 F ]
+ reflect 00000000 flags 0, 1 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 5 returns 1 vs9 0 ps9 0 maker 1
+   param -1 00000000 F SV_Target type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv TEXCOORD3 type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+   param 1 00000000 p SV_Position type 3 class 1 1x4 interp 0 flags 1 in 1.0 out -1.-1
+   param 2 00000000 n null type 3 class 1 1x2 interp 1 flags 1 in 2.0 out -1.-1
+   param 3 00000000 m null type 3 class 1 1x2 interp 5 flags 1 in 3.0 out -1.-1
+   param 4 00000000 l null type 3 class 1 1x2 interp 5 flags 1 in 4.0 out -1.-1
+ left 0
+[texparam] lib_4_0 80004005 nothing
+  said error X3710
+[undefined] lib_4_0 80004005 nothing
+  said error X3510
+[five] lib_5_0 80004005 nothing
+  said error X3717
+[slope] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 1 [ 0 F ]
+ reflect 00000000 flags 0, 1 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   param -1 00000000 F null type 3 class 1 1x2 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 a null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[sample] lib_4_0 00000000
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 1 [ 0 F ]
+ reflect 00000000 flags 0, 1 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 2 level a000 needs 0 params 1 returns 1 vs9 0 ps9 0 maker 1
+   uses s type 3 at 0 x1 flags 1 ret 0 dim 0 samples 0
+   uses t type 2 at 0 x1 flags d ret 5 dim 4 samples -1
+   param -1 00000000 F null type 3 class 1 1x4 interp 0 flags 2 in -1.-1 out 0.0
+   param 0 00000000 uv null type 3 class 1 1x2 interp 0 flags 1 in 0.0 out -1.-1
+ left 0
+[syntax] lib_4_0 80004005 nothing
+  said error X3000
+[uninit] lib_4_0 00000000
+  said warning X3578
+  LIBF( RDEF LFS0 SHDR:fff00040 STAT ) LIBH: 1 0 1 [ 0 F ]
+ reflect 00000000 flags 0, 1 functions, maker 1
+  F: version fff00040 flags 100 buffers 0 bound 0 level a000 needs 0 params 1 returns 0 vs9 0 ps9 0 maker 1
+   param 0 00000000 a null type 3 class 0 1x1 interp 0 flags 2 in -1.-1 out 0.0
+ left 0
+[wrongret] lib_4_0 80004005 nothing
+  said error X3004 error X3080
+[minalias] lib_4_0 80004005 nothing
+  said warning X3205 error X8000

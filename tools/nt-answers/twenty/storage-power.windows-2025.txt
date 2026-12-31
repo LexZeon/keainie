@@ -1,0 +1,10 @@
+Windows.System.Power.PowerManager: 00000000
+this machine: line 1 battery flag 128 percent 255
+saver: 00000000 0, tell me 80004002 0, stop 00000000
+battery: 00000000 0, tell me 80004002 0, stop 00000000
+supply: 00000000 2, tell me 80004002 0, stop 00000000
+percent: 00000000 100, tell me 80004002 0, stop 00000000
+time: 00000000 7fffffffffffffff, tell me 80004002 0, stop 00000000
+tell nobody: 80070057, stop nothing: 00000000
+calls 0
+done

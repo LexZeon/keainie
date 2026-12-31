@@ -1357,7 +1357,7 @@ twenty/objnames.c	twenty/objnames.windows-2025.txt	78	-lntdll -ladvapi32 -luser3
 twenty/objnames.c	twenty/objnames-32.windows-2025.txt	81	-m32 -lntdll -ladvapi32 -luser32	
 twenty/enqueueset.cpp	twenty/enqueueset.windows-2025.txt	35	-ld3d11 -ldxgi -ldxguid -luuid	
 twenty/enqueueset.cpp	twenty/enqueueset.windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ldxguid -luuid	
-twenty/adapterinfo.c	twenty/adapterinfo.windows-2025.txt	107	-lgdi32 -luser32	
+twenty/adapterinfo.c	twenty/adapterinfo.windows-2025.txt	109	-lgdi32 -luser32	
 twenty/adapterinfo.c	twenty/adapterinfo.windows-2025.txt	109	-m32 -lgdi32 -luser32	
 twenty/wintp.c	twenty/wintp.windows-2025.txt	101	-lole32	
 twenty/wintp.c	twenty/wintp.windows-2025.txt	101	-m32 -lole32	
@@ -1391,3 +1391,68 @@ twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32
 twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-ld3d11 -ldxgi -luser32 -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -luser32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	165	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	165	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -luuid	
+# Windows.Storage：StorageFile、StorageFolder、FileIO、PathIO、随机读写流；回收站那段不在这里跑
+twenty/storage.c	twenty/storage-path.windows-2025.txt	73	-lole32	path
+twenty/storage.c	twenty/storage-path.windows-2025.txt	73	-m32 -lole32	path
+twenty/storage.c	twenty/storage-item2.windows-2025.txt	58	-lole32	item2
+twenty/storage.c	twenty/storage-item2.windows-2025.txt	38	-m32 -lole32	item2
+twenty/storage.c	twenty/storage-make2.windows-2025.txt	148	-lole32	make2
+twenty/storage.c	twenty/storage-make2.windows-2025.txt	148	-m32 -lole32	make2
+twenty/storage.c	twenty/storage-open2.windows-2025.txt	111	-lole32	open2
+twenty/storage.c	twenty/storage-open2.windows-2025.txt	111	-m32 -lole32	open2
+twenty/storage.c	twenty/storage-move2.windows-2025.txt	92	-lole32	move2
+twenty/storage.c	twenty/storage-move2.windows-2025.txt	92	-m32 -lole32	move2
+twenty/storage.c	twenty/storage-text2.windows-2025.txt	207	-lole32	text2
+twenty/storage.c	twenty/storage-text2.windows-2025.txt	207	-m32 -lole32	text2
+twenty/storage.c	twenty/storage-async.windows-2025.txt	19	-lole32	async
+twenty/storage.c	twenty/storage-async.windows-2025.txt	19	-m32 -lole32	async
+twenty/storage.c	twenty/storage-power.windows-2025.txt	10	-lole32	power
+twenty/storage.c	twenty/storage-power.windows-2025.txt	10	-m32 -lole32	power
+twenty/storage.c	twenty/storage-more2.windows-2025.txt	108	-lole32	more2
+twenty/storage.c	twenty/storage-more2.windows-2025.txt	108	-m32 -lole32	more2
+twenty/storage.c	twenty/storage-spots.windows-2025.txt	163	-lole32	spots
+twenty/storage.c	twenty/storage-spots.windows-2025.txt	163	-m32 -lole32	spots
+twenty/storage.c	twenty/storage-swap2.windows-2025.txt	117	-lole32	swap2
+twenty/storage.c	twenty/storage-swap2.windows-2025.txt	117	-m32 -lole32	swap2
+twenty/storage.c	twenty/storage-blank2.windows-2025.txt	367	-lole32	blank2
+twenty/storage.c	twenty/storage-blank2.windows-2025.txt	367	-m32 -lole32	blank2
+# 已知夹子在哪、不在答什么；C:\Windows 下面本来有哪些
+twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	93	-lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
+twenty/knownfolders.c	twenty/knownfolders.windows-2025.txt	89	-m32 -lole32 -lshell32 -luuid -ladvapi32 -lshlwapi	
+# 上下文回调：把一件事送到别的公寓去做
+twenty/ctxcall.c	twenty/ctxcall-1.windows-2025.txt	74	-lole32 -luuid	1
+twenty/ctxcall.c	twenty/ctxcall-1.windows-2025.txt	74	-m32 -lole32 -luuid	1
+twenty/ctxcall.c	twenty/ctxcall-2.windows-2025.txt	5	-lole32 -luuid	2
+twenty/ctxcall.c	twenty/ctxcall-2.windows-2025.txt	5	-m32 -lole32 -luuid	2
+twenty/ctxcall.c	twenty/ctxcall-3.windows-2025.txt	10	-lole32 -luuid	3
+twenty/ctxcall.c	twenty/ctxcall-3.windows-2025.txt	10	-m32 -lole32 -luuid	3
+twenty/ctxcall.c	twenty/ctxcall-4.windows-2025.txt	2	-lole32 -luuid	4
+twenty/ctxcall.c	twenty/ctxcall-4.windows-2025.txt	2	-m32 -lole32 -luuid	4
+twenty/ctxcall.c	twenty/ctxcall-5.windows-2025.txt	13	-lole32 -luuid	5
+twenty/ctxcall.c	twenty/ctxcall-5.windows-2025.txt	13	-m32 -lole32 -luuid	5
+twenty/ctxcall.c	twenty/ctxcall-6.windows-2025.txt	14	-lole32 -luuid	6
+twenty/ctxcall.c	twenty/ctxcall-6.windows-2025.txt	14	-m32 -lole32 -luuid	6
+twenty/ctxcall.c	twenty/ctxcall-7.windows-2025.txt	61	-lole32 -luuid	7
+twenty/ctxcall.c	twenty/ctxcall-7.windows-2025.txt	61	-m32 -lole32 -luuid	7
+# 着色器编成库、问库里有什么
+twenty/dxlibc.cpp	twenty/dxlibc-1.windows-2025.txt	132	-ld3dcompiler -ld3d11 -ldxguid	1
+twenty/dxlibc.cpp	twenty/dxlibc-1.windows-2025.txt	132	-m32 -ld3dcompiler -ld3d11 -ldxguid	1
+twenty/dxlibc.cpp	twenty/dxlibc-2.windows-2025.txt	67	-ld3dcompiler -ld3d11 -ldxguid	2
+twenty/dxlibc.cpp	twenty/dxlibc-2.windows-2025.txt	67	-m32 -ld3dcompiler -ld3d11 -ldxguid	2
+twenty/dxlibc.cpp	twenty/dxlibc-3.windows-2025.txt	79	-ld3dcompiler -ld3d11 -ldxguid	3
+twenty/dxlibc.cpp	twenty/dxlibc-3.windows-2025.txt	79	-m32 -ld3dcompiler -ld3d11 -ldxguid	3
+twenty/dxlibc.cpp	twenty/dxlibc-4.windows-2025.txt	76	-ld3dcompiler -ld3d11 -ldxguid	4
+twenty/dxlibc.cpp	twenty/dxlibc-4.windows-2025.txt	76	-m32 -ld3dcompiler -ld3d11 -ldxguid	4
+twenty/dxlibc.cpp	twenty/dxlibc-5.windows-2025.txt	221	-ld3dcompiler -ld3d11 -ldxguid	5
+twenty/dxlibc.cpp	twenty/dxlibc-5.windows-2025.txt	221	-m32 -ld3dcompiler -ld3d11 -ldxguid	5
+twenty/dxlibc.cpp	twenty/dxlibc-6.windows-2025.txt	228	-ld3dcompiler -ld3d11 -ldxguid	6
+twenty/dxlibc.cpp	twenty/dxlibc-6.windows-2025.txt	228	-m32 -ld3dcompiler -ld3d11 -ldxguid	6
+# 平常的着色器：写缓冲、组共享、计数器、裁剪距离、采样点……编了真跑，看算出来的数
+twenty/hlslmore.cpp	twenty/hlslmore.windows-2025.txt	110	-ld3d11 -ld3dcompiler_47 -ldxguid	
+twenty/hlslmore.cpp	twenty/hlslmore.windows-2025.txt	110	-m32 -ld3d11 -ld3dcompiler_47 -ldxguid	

@@ -1,0 +1,141 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+Windows.Foundation.Uri: 00000000
+app uri "ms-appx:///a.txt": error 80070057 80070057
+app uri "ms-appdata:///local/a.txt": error 80070057 80070057
+app uri "file:///C:/Windows/win.ini": call 80070057
+app uri "http://localhost/a.txt": call 80070057
+app uri "ms-appx:///": error 80070057 80070057
+app uri "ms-resource:///a": call 80070057
+app uri none: call 80004003
+hidden file: error 80070005 80070005
+hidden folder: error 80070005 80070005
+system file: error 80070005 80070005
+hidden system file: error 80070005 80070005
+get "hid.txt": error 80070005 80070005
+try "hid.txt": 00000000 00000000
+  is nothing
+get "sys.txt": error 80070005 80070005
+try "sys.txt": 00000000 00000000
+  is nothing
+get "both.txt": error 80070005 80070005
+try "both.txt": 00000000 00000000
+  is nothing
+open or make a hidden one: error 80070005 80070005
+open to read: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream" typed 1 content 00000000 "text/plain"
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 0
+  stream faces: 00000000 7 905a0fe1 905a0fe2 905a0fe6 30d5a829 00000038 cc254827 97d098a5
+  others read 1 write 1 delete 1, read alone 0
+open in order: 00000000 00000000
+  "Windows.Storage.Streams.FileRandomAccessStream"
+  stream faces: 00000000 7 905a0fe1 905a0fe2 905a0fe6 30d5a829 00000038 cc254827 97d098a5
+open: 00000000 00000000
+  stream faces: 00000000 7 905a0fe1 905a0fe2 905a0fe6 30d5a829 00000038 cc254827 97d098a5
+Windows.Storage.Streams.RandomAccessStream: 00000000
+copy stream: 00000000 00000000
+  said 10
+  from: size 00000000 10 at 00000000 10 reads 00000000 1 writes 00000000 0
+  to: size 00000000 10 at 00000000 10 reads 00000000 1 writes 00000000 1
+copy and close: 00000000 00000000
+  said 0
+  from: size 00000000 10 at 00000000 10 reads 00000000 1 writes 00000000 0
+  to: size 80000013 0 at 80000013 10 reads 00000000 1 writes 00000000 1
+folder faces: 00000000 15 af86e2e0 00000003 94ea2b94 00000040 00000144 4207a996 53f926d2 86664478 8e86a951 861bf39b 72d1cb78 e827e8b9 cb43ccc9 9f617899 00000038
+files how 0: 00000000 00000000
+  are: 00000000 3 "a.txt" "b.png" "c.txt"
+  known 00000000 1
+files how 1: 00000000 00000000
+  are: 00000000 3 "a.txt" "b.png" "c.txt"
+  known 00000000 1
+files how 2: 00000000 00000000
+  are: 00000000 0
+  known 00000000 1
+files how 3: 00000000 00000000
+  are: 00000000 0
+  known 00000000 1
+files how 4: 00000000 00000000
+  are: 00000000 3 "c.txt" "a.txt" "b.png"
+  known 00000000 1
+files how 5: 00000000 00000000
+  are: 00000000 0
+  known 00000000 1
+files how 6: call 80070057
+  known 80070057 1
+files how 7: call 80070057
+  known 80070057 1
+folders how 0: 00000000 00000000
+  are: 00000000 1 "sub"
+  known 00000000 1
+folders how 100: 00000000 00000000
+  are: 00000000 0
+  known 00000000 1
+folders how 7: call 80070057
+  known 80070057 1
+items from 0, 2: 00000000 00000000
+  are: 00000000 2 "sub" "a.txt"
+files from 0, 2: 00000000 00000000
+  are: 00000000 2 "a.txt" "b.png"
+items from 1, 2: 00000000 00000000
+  are: 00000000 2 "a.txt" "b.png"
+files from 1, 2: 00000000 00000000
+  are: 00000000 2 "b.png" "c.txt"
+items from 3, 50: 00000000 00000000
+  are: 00000000 1 "c.txt"
+files from 3, 50: 00000000 00000000
+  are: 00000000 0
+items from 9, 5: 00000000 00000000
+  are: 00000000 0
+files from 9, 5: 00000000 00000000
+  are: 00000000 0
+items from 0, 0: 00000000 00000000
+  are: 00000000 0
+files from 0, 0: 00000000 00000000
+  are: 00000000 0
+items from 0, -1: 00000000 00000000
+  are: 00000000 4 "sub" "a.txt" "b.png" "c.txt"
+files from 0, -1: 00000000 00000000
+  are: 00000000 3 "a.txt" "b.png" "c.txt"
+items from 2, -1: 00000000 00000000
+  are: 00000000 2 "b.png" "c.txt"
+files from 2, -1: 00000000 00000000
+  are: 00000000 1 "c.txt"
+file query 00000000 "Windows.Storage.Search.StorageFileQueryResult"
+picture for 0: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+picture for 1: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+picture for 2: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+picture for 3: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+picture for 4: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+picture for 5: 00000000 00000000
+  "Windows.Storage.FileProperties.StorageItemThumbnail"
+  size over 100: 0 content "image/bmp"
+Windows.Storage.FileIO: 00000000
+properties 00000000 "Windows.Storage.FileProperties.StorageItemContentProperties"
+retrieve: error 80070057 80070057
+content properties 0: 00000000 00000000
+  "Windows.Storage.FileProperties.MusicProperties"
+content properties 1: 00000000 00000000
+  "Windows.Storage.FileProperties.VideoProperties"
+content properties 2: 00000000 00000000
+  "Windows.Storage.FileProperties.ImageProperties"
+content properties 3: 00000000 00000000
+  "Windows.Storage.FileProperties.DocumentProperties"
+Windows.Storage.KnownFolders: 00000000
+known music: 00000000 "Windows.Storage.StorageFolder"
+known pictures: 00000000 "Windows.Storage.StorageFolder"
+known videos: 00000000 "Windows.Storage.StorageFolder"
+known documents: 00000000 "Windows.Storage.StorageFolder"
+known homegroup: 80270222 nothing
+known removable: 00000000 "Windows.Storage.StorageFolder"
+known media: 00000000 "Windows.Storage.StorageFolder"
+done

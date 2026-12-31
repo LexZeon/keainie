@@ -1,0 +1,170 @@
+ids 00000000
+3D Objects: kind 4, 80070002 -
+AccountPictures: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\AccountPictures there
+AddNewProgramsFolder: kind 1, 80004005 -
+Administrative Tools: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Administrative Tools there
+AppData: kind 4, 00000000 <U>\AppData\Roaming there
+AppDataDesktop: kind 4, 80070002 -
+AppDataDocuments: kind 4, 80070002 -
+AppDataFavorites: kind 4, 80070002 -
+AppDataProgramData: kind 4, 80070002 -
+AppMods: kind 4, 80070002 -
+AppUpdatesFolder: kind 1, 80004005 -
+Application Shortcuts: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\Application Shortcuts there
+AppsFolder: kind 1, 80004005 -
+CD Burning: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\Burn\Burn there
+CSCFolder: kind 1, 80004005 -
+Cache: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\INetCache there
+Camera Roll: kind 4, 80070002 -
+CameraRollLibrary: kind 4, 80070002 -
+Captures: kind 4, 80070002 -
+ChangeRemoveProgramsFolder: kind 1, 80004005 -
+Common Administrative Tools: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Administrative Tools there
+Common AppData: kind 2, 00000000 C:\ProgramData there
+Common Desktop: kind 3, 00000000 C:\Users\Public\Desktop there
+Common Documents: kind 3, 00000000 C:\Users\Public\Documents there
+Common Programs: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Start Menu\Programs there
+Common Start Menu: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Start Menu there
+Common Start Menu Places: kind 3, 80070002 -
+Common Startup: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup there
+Common Templates: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Templates there
+CommonDownloads: kind 3, 00000000 C:\Users\Public\Downloads there
+CommonMusic: kind 3, 00000000 C:\Users\Public\Music there
+CommonPictures: kind 3, 00000000 C:\Users\Public\Pictures there
+CommonRingtones: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\Ringtones there
+CommonVideo: kind 3, 00000000 C:\Users\Public\Videos there
+ConflictFolder: kind 1, 80004005 -
+ConnectionsFolder: kind 1, 80004005 -
+Contacts: kind 4, 00000000 <U>\Contacts there
+ControlPanelFolder: kind 1, 80004005 -
+Cookies: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\INetCookies there
+CredentialManager: kind 2, 00000000 <U>\AppData\Roaming\Microsoft\Credentials there
+CryptoKeys: kind 2, 00000000 <U>\AppData\Roaming\Microsoft\Crypto there
+Desktop: kind 4, 00000000 <U>\Desktop there
+Development Files: kind 4, 80070002 -
+Device Metadata Store: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\DeviceMetadataStore there
+DocumentsLibrary: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Libraries\Documents.library-ms there
+Downloads: kind 4, 00000000 <U>\Downloads there
+DpapiKeys: kind 2, 00000000 <U>\AppData\Roaming\Microsoft\Protect there
+Favorites: kind 4, 00000000 <U>\Favorites there
+Fonts: kind 2, 00000000 C:\Windows\Fonts there
+GameTasks: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\GameExplorer there
+History: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\History there
+ImplicitAppShortcuts: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts there
+InternetFolder: kind 1, 80004005 -
+Libraries: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Libraries there
+Links: kind 4, 00000000 <U>\Links there
+Local AppData: kind 4, 00000000 <U>\AppData\Local there
+Local Documents: kind 4, 00000000 <U>\Documents there
+Local Downloads: kind 4, 00000000 <U>\Downloads there
+Local Music: kind 4, 00000000 <U>\Music there
+Local Pictures: kind 4, 00000000 <U>\Pictures there
+Local Videos: kind 4, 00000000 <U>\Videos there
+LocalAppDataLow: kind 4, 00000000 <U>\AppData\LocalLow there
+LocalizedResourcesDir: kind 2, 80070002 -
+MAPIFolder: kind 1, 80004005 -
+MusicLibrary: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Libraries\Music.library-ms there
+My Music: kind 4, 00000000 <U>\Music there
+My Pictures: kind 4, 00000000 <U>\Pictures there
+My Video: kind 4, 00000000 <U>\Videos there
+MyComputerFolder: kind 1, 80004005 -
+NetHood: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Network Shortcuts there
+NetworkPlacesFolder: kind 1, 80004005 -
+OEM Links: kind 3, 80070002 -
+Original Images: kind 4, 80070003 -
+Personal: kind 4, 00000000 <U>\Documents there
+PhotoAlbums: kind 4, 80070002 -
+PicturesLibrary: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Libraries\Pictures.library-ms there
+Playlists: kind 4, 80070002 -
+PrintHood: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Printer Shortcuts there
+PrintersFolder: kind 1, 80004005 -
+Profile: kind 2, 00000000 <U> there
+ProgramFiles: kind 2, 00000000 C:\Program Files there
+ProgramFilesCommon: kind 2, 00000000 C:\Program Files\Common Files there
+ProgramFilesCommonX64: kind 2, 00000000 C:\Program Files\Common Files there
+ProgramFilesCommonX86: kind 2, 00000000 C:\Program Files (x86)\Common Files there
+ProgramFilesX64: kind 2, 00000000 C:\Program Files there
+ProgramFilesX86: kind 2, 00000000 C:\Program Files (x86) there
+Programs: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs there
+Public: kind 2, 00000000 C:\Users\Public there
+PublicAccountPictures: kind 4, 00000000 C:\Users\Public\AccountPictures there
+PublicGameTasks: kind 3, 00000000 C:\ProgramData\Microsoft\Windows\GameExplorer there
+PublicLibraries: kind 3, 00000000 C:\Users\Public\Libraries there
+Quick Launch: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch there
+Recent: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Recent there
+Recorded Calls: kind 4, 80070002 -
+RecordedTVLibrary: kind 3, 00000000 C:\Users\Public\Libraries\RecordedTV.library-ms there
+RecycleBinFolder: kind 1, 80004005 -
+ResourceDir: kind 2, 00000000 C:\Windows\resources there
+Ringtones: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\Ringtones there
+Roamed Tile Images: kind 4, 80070002 -
+Roaming Tiles: kind 4, 00000000 <U>\AppData\Local\Microsoft\Windows\RoamingTiles there
+SampleMusic: kind 3, 80070002 -
+SamplePictures: kind 3, 80070002 -
+SampleVideos: kind 3, 80070002 -
+SavedGames: kind 4, 00000000 <U>\Saved Games there
+SavedPictures: kind 4, 80070002 -
+SavedPicturesLibrary: kind 4, 80070002 -
+Screenshots: kind 4, 80070002 -
+SearchHistoryFolder: kind 4, 80070003 -
+SearchHomeFolder: kind 1, 80004005 -
+SearchTemplatesFolder: kind 4, 80070003 -
+Searches: kind 4, 00000000 <U>\Searches there
+SendTo: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\SendTo there
+Start Menu: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Start Menu there
+Startup: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup there
+SyncCenterFolder: kind 1, 80004005 -
+SyncResultsFolder: kind 1, 80004005 -
+SyncSetupFolder: kind 1, 80004005 -
+System: kind 2, 00000000 C:\Windows\system32 there
+SystemCertificates: kind 2, 00000000 <U>\AppData\Roaming\Microsoft\SystemCertificates there
+SystemX86: kind 2, 00000000 C:\Windows\SysWOW64 there
+Templates: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Templates there
+ThisDeviceFolder: kind 1, 80004005 -
+ThisPCDesktopFolder: kind 4, 00000000 <U>\Desktop there
+User Pinned: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned there
+UserProfiles: kind 2, 00000000 C:\Users there
+UserProgramFiles: kind 4, 80070002 -
+UserProgramFilesCommon: kind 4, 80070003 -
+UsersFilesFolder: kind 1, 80004005 -
+UsersLibrariesFolder: kind 1, 80004005 -
+VideosLibrary: kind 4, 00000000 <U>\AppData\Roaming\Microsoft\Windows\Libraries\Videos.library-ms there
+Windows: kind 2, 00000000 C:\Windows there
+windows Temp: folder
+windows Tasks: folder
+windows Help: folder
+windows INF: folder
+windows Media: folder
+windows Cursors: folder
+windows System: folder
+windows Web: folder
+windows Logs: folder
+windows Installer: folder
+windows Prefetch: folder
+windows Fonts: folder
+windows Globalization: folder
+windows Resources: folder
+windows assembly: folder
+windows Downloaded Program Files: folder
+windows debug: folder
+windows security: folder
+windows AppPatch: folder
+windows L2Schemas: folder
+windows PolicyDefinitions: folder
+windows Registration: folder
+windows SoftwareDistribution: folder
+windows Performance: folder
+windows System32\drivers\etc: folder
+windows System32\config: folder
+windows System32\spool\drivers\color: folder
+windows System32\Tasks: folder
+windows System32\wbem: folder
+windows win.ini: file
+windows system.ini: file
+windows explorer.exe: file
+windows notepad.exe: file
+windows regedit.exe: file
+windows hh.exe: file
+windows write.exe: missing
+windows winhlp32.exe: file
+write to windows temp 1

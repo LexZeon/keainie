@@ -30,6 +30,7 @@
 | 0021-d3d11-only-binds-a-format-allows | 格式配不了的用途（压缩格式当画布、深度格式当贴图……）照真 Windows 2025 答 E_INVALIDARG。原来一律给建，BC5、BC6H 当画布清零会写到别人的内存上，显卡从此不理这个程序交的活；三维的深度贴图、多重采样的压缩贴图这些 Metal 不肯建的，以前整个程序当场停掉。题 `tools/nt-answers/fmtbind.cpp`，不带参数和带 `shapes`。 |
 | 0022-d3d11-stream-output-direct | 点、线、三角列表、不带索引、没有几何着色器的流输出（Unity 的骨骼动画），由顶点着色器直接写目标，不再每笔等 GPU 空下来：Unity 游戏 Muck 主菜单每秒 98 帧回到 144。别的情形照旧走 0016。题 `tools/nt-answers/sodirect.c` 172 行、`streamout.c` 91 行，和真 Windows 2025 全对，两种位数一样。 |
 | 0023-d3d11-events-layers-and-occlusion | 「前面都画完了叫我」（EnqueueSetEvent、Flush1、栅栏的事件）真的会响，响了马上读得到；一张纹理的某一层能单独当画布；窗口「被挡住了告诉我」；WinUI 3 每一帧都要的两个没有公开文档的接口。以前 WinUI 3 的窗口整片白。放掉设备时等着的事件全响；编着色器的线程收工时叫醒偶尔落空、程序退不掉的老毛病也在这里修。题 `tools/nt-answers/twenty/` 的 `enqueueset.cpp`、`subsurf.cpp`、`occluded.c`、`tiling.cpp`，两种位数和真 Windows 2025 全对。 |
+| 0024-d3d11-draw-only-in-one-room | 一张纹理只许画其中一块：WinUI 3 把所有小图形放在一张大图里，每画一个先说是哪一格再「整张」清。以前只答成功不照办，字和图标全被清掉。没人用时每次画只多比一个数。题 `tools/nt-answers/twenty/tilekeep.cpp` |
 
 ## 只给测试版的补丁
 

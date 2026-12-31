@@ -1,0 +1,380 @@
+Windows.Storage.StorageFile: 00000000
+Windows.Storage.StorageFolder: 00000000
+folder " ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "(2)" path 00000000 "<T>\a\b\  (2)" attributes 00000000 10 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "  (2)" "in.txt" "x"; a\b\x: "deep.txt"
+file " ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "(2)" path 00000000 "<T>\a\b\  (2)" attributes 00000000 20 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "  (2)" "in.txt" "x"; a\b\x: "deep.txt"
+folder "   ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "   ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "   ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "   ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "   ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "   ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "   ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "(2)" path 00000000 "<T>\a\b\    (2)" attributes 00000000 10 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "    (2)" "in.txt" "x"; a\b\x: "deep.txt"
+file "   ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "(2)" path 00000000 "<T>\a\b\    (2)" attributes 00000000 20 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "    (2)" "in.txt" "x"; a\b\x: "deep.txt"
+folder ". ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ". ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ". ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ". ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ". ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ". ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ". ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 ".  (2)" path 00000000 "<T>\a\b\.  (2)" attributes 00000000 10 display 00000000 ".  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ". ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 ".  (2)" path 00000000 "<T>\a\b\.  (2)" attributes 00000000 20 display 00000000 ".  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ".. ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ".. ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ".. ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ".. ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ".. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ".. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder ".. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "..  (2)" path 00000000 "<T>\a\b\..  (2)" attributes 00000000 10 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file ".. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "..  (2)" path 00000000 "<T>\a\b\..  (2)" attributes 00000000 20 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "(2)" path 00000000 "<T>\a\b\x\  (2)" attributes 00000000 10 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "  (2)" "deep.txt"
+file "x\ ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "(2)" path 00000000 "<T>\a\b\x\  (2)" attributes 00000000 20 display 00000000 "(2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "  (2)" "deep.txt"
+folder "x\.. ", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\.. ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\.. ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\.. ", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\.. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\.. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\.. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "..  (2)" path 00000000 "<T>\a\b\x\..  (2)" attributes 00000000 10 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\.. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "..  (2)" path 00000000 "<T>\a\b\x\..  (2)" attributes 00000000 20 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x \y", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 10 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+file "x \y", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 20 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+folder "x \y", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 10 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+file "x \y", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 20 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+folder "x \y", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 10 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+file "x \y", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 20 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+folder "x \y", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 10 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+file "x \y", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "y" path 00000000 "<T>\a\b\x\y" attributes 00000000 20 display 00000000 "y"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt" "y"
+folder " .", option 1: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " .", option 1: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " .", option 3: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " .", option 3: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " .", option 2: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " .", option 2: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " .", option 0: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file " .", option 0: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder " x", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+file " x", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 20 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+folder " x", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+file " x", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 20 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+folder " x", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+file " x", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 20 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+folder " x", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+file " x", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "x" path 00000000 "<T>\a\b\ x" attributes 00000000 20 display 00000000 "x"
+  a: "b" "side.txt"; a\b: " x" "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ \y", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ \y", option 1: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ \y", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ \y", option 3: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ \y", option 2: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ \y", option 2: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "x\ \y", option 0: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "x\ \y", option 0: error 8007007b 8007007b
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "  .. ", option 1: error 80004005 80004005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "  .. ", option 1: error 80070005 80070005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "  .. ", option 3: 00000000 80070490
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "  .. ", option 3: error 80070057 80070057
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "  .. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+file "  .. ", option 2: error 800700b7 800700b7
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder "  .. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "..  (2)" path 00000000 "<T>\a\b\  ..  (2)" attributes 00000000 10 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "  ..  (2)" "in.txt" "x"; a\b\x: "deep.txt"
+file "  .. ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "..  (2)" path 00000000 "<T>\a\b\  ..  (2)" attributes 00000000 20 display 00000000 "..  (2)"
+  a: "b" "side.txt"; a\b: "  ..  (2)" "in.txt" "x"; a\b\x: "deep.txt"
+folder "q \ z ", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 10 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+file "q \ z ", option 1: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 20 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+folder "q \ z ", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 10 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+file "q \ z ", option 3: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 20 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+folder "q \ z ", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 10 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+file "q \ z ", option 2: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 20 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+folder "q \ z ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 10 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+file "q \ z ", option 0: 00000000 00000000
+  is: "Windows.Storage.StorageFile" name 00000000 "z" path 00000000 "<T>\a\b\q\ z" attributes 00000000 20 display 00000000 "z"
+  a: "b" "side.txt"; a\b: "in.txt" "q" "x"; a\b\x: "deep.txt"
+get folder " ": error 8007007b 8007007b
+get item " ": error 8007007b 8007007b
+get folder "   ": error 8007007b 8007007b
+get item "   ": error 8007007b 8007007b
+get folder ". ": error 8007007b 8007007b
+get item ". ": error 8007007b 8007007b
+get folder ".. ": error 8007007b 8007007b
+get item ".. ": error 8007007b 8007007b
+get folder "x\ ": error 8007007b 8007007b
+get item "x\ ": error 8007007b 8007007b
+get folder "x\.. ": error 8007007b 8007007b
+get item "x\.. ": error 8007007b 8007007b
+get folder "x \y": error 80070002 80070002
+get item "x \y": error 80070002 80070002
+get folder " .": error 8007007b 8007007b
+get item " .": error 8007007b 8007007b
+get folder " x": error 80070002 80070002
+get item " x": error 80070002 80070002
+get folder "x\ \y": error 8007007b 8007007b
+get item "x\ \y": error 8007007b 8007007b
+get folder "  .. ": 00000000 80070490
+get item "  .. ": 00000000 80070490
+get folder "q \ z ": error 80070002 80070002
+get item "q \ z ": error 80070002 80070002
+rename a folder to " ": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+copy as " ": error 8027000c 8027000c
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+rename a folder to "   ": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+copy as "   ": error 8027000c 8027000c
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+rename a folder to ". ": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+copy as ". ": error 8027000c 8027000c
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+rename a folder to ".. ": error 8007007b 8007007b
+  now: "Windows.Storage.StorageFolder" name 00000000 "x" path 00000000 "<T>\a\b\x" attributes 00000000 10 display 00000000 "x"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+copy as ".. ": error 8027000c 8027000c
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+Windows.Storage.FileIO: 00000000
+Windows.Storage.Streams.FileRandomAccessStream: 00000000
+link 1
+made: l.txt attributes 420
+not opened l.txt: 80070005
+transacted by path 0: 00000000 00000000
+  open: on disk 10: 30 31 32 33 34 35 36 37 38 39
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  closed, no commit: on disk 10: 30 31 32 33 34 35 36 37 38 39
+transacted by path 1: 00000000 00000000
+  open: on disk 10: 30 31 32 33 34 35 36 37 38 39
+  stream: size 00000000 10 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  closed, no commit: on disk 10: 30 31 32 33 34 35 36 37 38 39
+transacted by path 2: 00000000 00000000
+  open: on disk 10: 30 31 32 33 34 35 36 37 38 39
+  stream: size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  closed, no commit: on disk 10: 30 31 32 33 34 35 36 37 38 39
+transacted by path 3: 00000000 00000000
+  open: on disk 0:
+  stream: size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  closed, no commit: on disk 0:
+transacted by path 4: 00000000 00000000
+  open: on disk 0:
+  stream: size 00000000 0 at 00000000 0 reads 00000000 1 writes 00000000 1
+  write: 00000000 00000000
+  closed, no commit: on disk 0:
+other case, not a to z: 00000000 00000000
+  now: "Windows.Storage.StorageFolder" name 00000000 "{e9}" path 00000000 "<T>\{e9}" attributes 00000000 10 display 00000000 "{e9}"
+  beside: holds "l.txt" "n.txt" "real.txt" "t.txt" "{e9}"/
+  inside: \ro.txt attributes 1
+  inside: \b\in.txt attributes 20
+only the case, folder, option 0: 00000000 00000000
+  now: "Windows.Storage.StorageFolder" name 00000000 "B" path 00000000 "<T>\a\B" attributes 00000000 10 display 00000000 "B"
+  a: "B" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+only the case, folder, option 1: 00000000 00000000
+  now: "Windows.Storage.StorageFolder" name 00000000 "B" path 00000000 "<T>\a\B" attributes 00000000 10 display 00000000 "B"
+  a: "B" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+only the case, folder, option 2: error 800700b7 800700b7
+  now: "Windows.Storage.StorageFolder" name 00000000 "b" path 00000000 "<T>\a\b" attributes 00000000 10 display 00000000 "b"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+only the case, file, option 0: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "SIDE.txt" path 00000000 "<T>\a\SIDE.txt" attributes 00000000 20 display 00000000 "SIDE"
+  a: "b" "SIDE.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+only the case, file, option 1: 00000000 00000000
+  now: "Windows.Storage.StorageFile" name 00000000 "SIDE.txt" path 00000000 "<T>\a\SIDE.txt" attributes 00000000 20 display 00000000 "SIDE"
+  a: "b" "SIDE.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+only the case, file, option 2: error 800700b7 800700b7
+  now: "Windows.Storage.StorageFile" name 00000000 "side.txt" path 00000000 "<T>\a\side.txt" attributes 00000000 20 display 00000000 "side"
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+folder link 1
+rename a linked folder onto a folder: 00000000 00000000
+  now: "Windows.Storage.StorageFolder" name 00000000 "two" path 00000000 "<T>\two" attributes 00000000 10 display 00000000 "two"
+  link: la attributes ffffffff
+  target: two attributes 10
+  two: two 10 old.txt
+  deep: on disk no (3)
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+replace a linked folder: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "la" path 00000000 "<T>\la" attributes 00000000 10 display 00000000 "la"
+  link: la attributes 410
+  a:; a\b: gone; a\b\x: gone
+replace a hidden folder: error 80070005 80070005
+  now: a attributes 12
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+locked 1
+copy stops half way: error 80070005 80070005
+  old: on disk no (2)
+  old: was.bin attributes ffffffff
+  new: new.bin attributes ffffffff
+  beside: holds "a"/ "big.bin" "l.txt" "n.txt" "real.txt" "t.txt" "two"/
+locked 1
+copy over a read only one stops half way: error 80070005 80070005
+  old: on disk no (2)
+  old: was.bin attributes ffffffff
+  new: new.bin attributes ffffffff
+  beside: holds "a"/ "big.bin" "l.txt" "n.txt" "real.txt" "t.txt" "two"/
+locked 1
+copy to a new name stops half way: error 80070005 80070005
+  old: on disk 3: 6f 6c 64
+  old: was.bin attributes 20
+  new: new.bin attributes ffffffff
+  beside: holds "a"/ "big.bin" "l.txt" "n.txt" "real.txt" "t.txt" "two"/ "was.bin"
+copy one that is taken, over another: error 80070005 80070005
+copy one that is taken, to a new name: error 80070005 80070005
+transacted open of one that is taken: error 80070020 80070020
+  old: on disk 3: 6f 6c 64
+  mine: on disk 4: 6d 69 6e 65
+  mine: on disk 4: 6d 69 6e 65
+  mine: on disk 4: 6d 69 6e 65
+copy, not taken: 00000000 00000000
+  mine: on disk 4: 6d 69 6e 65
+  beside: holds "a"/ "big.bin" "big.bin.~tmp" "l.txt" "n.txt" "new.bin.~tmp" "real.txt" "t.txt" "two"/ "was.bin" "was.bin.~tmp"
+replace a folder with a program running: error 80004005 80004005
+  a: "run.exe" "side.txt"; a\b: gone; a\b\x: gone
+replace a folder somebody is in: error 80004005 80004005
+  a: "b" "side.txt"; a\b: "in.txt" "x"; a\b\x: "deep.txt"
+replace a folder somebody is in itself: 00000000 00000000
+  is: "Windows.Storage.StorageFolder" name 00000000 "a" path 00000000 "<T>\a" attributes 00000000 10 display 00000000 "a"
+  a:; a\b: gone; a\b\x: gone
+done
