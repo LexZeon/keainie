@@ -1,0 +1,519 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：传错东西照真 Windows 答，软件显卡专用的口子不再答有
+
+处理器读写的贴图（暂存的）照样是 IDXGISurface；映射、抄、改内容时种类、层号、权限不对的，以前有的直接断言退出、有的照做，现在照真 Windows 答 E_INVALIDARG
+或者整笔不做（tools/nt-answers/twenty/stagesurf.cpp，三台真 Windows 一百零一行）。改整个常数缓冲那条路自己换一份新的，不受这层查验管（cbseq.cpp）。
+往暂存资源里直接改内容，真 Windows 整笔不做，以前程序整个停下；直接映射显卡上的缓冲、贴图没有做，那两项能力改答没有，以前答有（stageup.cpp）。
+没有公开文档的 {f13ebcd1-…} 只有微软的软件显卡（WARP）的设备有，别的设备要不到（warpask.cpp）；以前答有，WinUI 3 就把所有横平竖直的方块和字
+交给那块软件显卡的扩展去画，我们这边一笔也看不到。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -147,12 +147,18 @@
+   STDMETHODCALLTYPE
+   Map(ID3D11Resource *pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
+       D3D11_MAPPED_SUBRESOURCE *pMappedResource) override {
++    if (unlikely(!pResource || !GetResourceCommon(pResource)->mayMap(MapType)))
++      return E_INVALIDARG;
++    return MapOwn(pResource, Subresource, MapType, MapFlags, pMappedResource);
++  }
++
++  HRESULT
++  MapOwn(ID3D11Resource *pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
++         D3D11_MAPPED_SUBRESOURCE *pMappedResource) override {
+     UINT buffer_length = 0, &row_pitch = buffer_length;
+     UINT bind_flag = 0, &depth_pitch = bind_flag;
+-    if (unlikely(!pResource))
+-      return E_INVALIDARG;
+     if (auto dynamic = GetDynamicBuffer(pResource, &buffer_length, &bind_flag)) {
+-      if (!pMappedResource)
++      if (!pMappedResource || Subresource)
+         return E_INVALIDARG;
+       switch (MapType) {
+       case D3D11_MAP_READ:
+@@ -183,7 +189,7 @@
+         auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic.ptr());
+         if (ret == ctx_state.current_dynamic_buffer_allocations.end()) {
+           ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
+-          return E_INVALIDARG;
++          return D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD;
+         }
+         auto &allocation_state = ret->second;
+         pMappedResource->pData = allocation_state.allocation->mappedMemory(allocation_state.suballocation);
+@@ -225,21 +231,13 @@
+         });
+ 
+         pMappedResource->pData = new_allocation->mappedMemory;
+-        pMappedResource->RowPitch = row_pitch;
+-        pMappedResource->DepthPitch = depth_pitch;
+-        break;
+-      }
+-      case D3D11_MAP_WRITE_NO_OVERWRITE: {
+-        auto ret = ctx_state.current_dynamic_texture_allocations.find(dynamic.ptr());
+-        if (ret == ctx_state.current_dynamic_texture_allocations.end()) {
+-          ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
+-          return E_INVALIDARG;
+-        }
+-        pMappedResource->pData = ret->second.first->mappedMemory;
+         pMappedResource->RowPitch = row_pitch;
+         pMappedResource->DepthPitch = depth_pitch;
+         break;
+       }
++      // 贴图不许「接着写」；这种上下文里真 Windows 答的是这个号，刚清过也一样（stagesurf.cpp）。
++      case D3D11_MAP_WRITE_NO_OVERWRITE:
++        return D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD;
+       }
+       return S_OK;
+     }
+@@ -250,8 +248,9 @@
+       case D3D11_MAP_READ:
+       case D3D11_MAP_WRITE:
+       case D3D11_MAP_READ_WRITE:
+-      case D3D11_MAP_WRITE_NO_OVERWRITE:
+         return E_INVALIDARG;
++      case D3D11_MAP_WRITE_NO_OVERWRITE:
++        return D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD;
+       case D3D11_MAP_WRITE_DISCARD: {
+         for (auto &stage : state_.ShaderStages) {
+             stage.SRVs.set_dirty();
+@@ -264,10 +263,7 @@
+       }
+       return S_OK;
+     }
+-    if (pMappedResource == nullptr) {
+-      UNIMPLEMENTED("map-on-default: map");
+-    }
+-    return E_FAIL;
++    return E_INVALIDARG;
+   }
+ 
+   void
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -144,16 +144,22 @@
+   STDMETHODCALLTYPE
+   Map(ID3D11Resource *pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
+       D3D11_MAPPED_SUBRESOURCE *pMappedResource) override {
++    if (unlikely(!pResource || !GetResourceCommon(pResource)->mayMap(MapType)))
++      return E_INVALIDARG;
++    return MapOwn(pResource, Subresource, MapType, MapFlags, pMappedResource);
++  }
++
++  HRESULT
++  MapOwn(ID3D11Resource *pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
++         D3D11_MAPPED_SUBRESOURCE *pMappedResource) override {
+     std::lock_guard<d3d11_device_mutex> lock(mutex);
+ 
+-    if (unlikely(!pResource))
+-      return E_INVALIDARG;
+     UINT buffer_length = 0, &row_pitch = buffer_length;
+     UINT bind_flag = 0, &depth_pitch = bind_flag;
+     auto current_seq_id = cmd_queue.CurrentSeqId();
+     auto coherent_seq_id = cmd_queue.CoherentSeqId();
+     if (auto dynamic = GetDynamicBuffer(pResource, &buffer_length, &bind_flag)) {
+-      if (!pMappedResource)
++      if (!pMappedResource || Subresource)
+         return E_INVALIDARG;
+       switch (MapType) {
+       case D3D11_MAP_READ:
+@@ -235,12 +241,9 @@
+         pMappedResource->DepthPitch = depth_pitch;
+         break;
+       }
+-      case D3D11_MAP_WRITE_NO_OVERWRITE: {
+-        pMappedResource->pData = dynamic->mappedMemory();
+-        pMappedResource->RowPitch = row_pitch;
+-        pMappedResource->DepthPitch = depth_pitch;
+-        break;
+-      }
++      // 贴图不许「接着写」（stagesurf.cpp）
++      case D3D11_MAP_WRITE_NO_OVERWRITE:
++        return E_INVALIDARG;
+       }
+       return GetResourceCommon(pResource)->mapped();
+     }
+@@ -294,9 +297,7 @@
+         coherent_seq_id = cmd_queue.CoherentSeqId();
+       };
+     };
+-    if (pMappedResource == nullptr) {
+-      UNIMPLEMENTED("map-on-default: map");
+-    }
++    // 「直接映射显卡上的贴图」这项能力我们答没有，那给不给地方放答案都是参数错；以前这里让程序整个停下。
+     return E_INVALIDARG;
+   }
+ 
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -625,6 +625,11 @@
+ enum class DrawCallStatus { Invalid, Ordinary, Tessellation, Geometry };
+ 
+ template <typename ContextInternalState> class MTLD3D11DeviceContextImplBase : public MTLD3D11DeviceContextBase {
++public:
++  // 我们自己借映射换一份新的来写（改常数）：程序建的时候没说处理器能写也照样行，外面叫的 Map 才查那个。
++  virtual HRESULT MapOwn(ID3D11Resource *pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
++                         D3D11_MAPPED_SUBRESOURCE *pMappedResource) = 0;
++
+   template<typename ContextInternalState_>
+   friend class MTLD3D11ContextExt;
+ 
+@@ -1216,6 +1221,9 @@
+     BlitObject Dst(device, pDstResource);
+ 
+     if (Dst.Dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
++      // 缓冲只有一层，给了别的号整笔不做（stageup.cpp）
++      if (DstSubresource)
++        return;
+       D3D11_BUFFER_DESC desc;
+       ((ID3D11Buffer *)pDstResource)->GetDesc(&desc);
+       uint32_t copy_offset = 0;
+@@ -1232,14 +1240,14 @@
+       if (auto dynamic = GetDynamicBuffer(pDstResource, &buffer_len, &unused_bind_flag)) {
+         D3D11_MAPPED_SUBRESOURCE mapped;
+         if ((CopyFlags & D3D11_COPY_DISCARD) || (copy_len == buffer_len && copy_offset == 0)) {
+-          Map(pDstResource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
++          MapOwn(pDstResource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+           Unmap(pDstResource, 0);
+           return;
+         }
+         if (CopyFlags & D3D11_COPY_NO_OVERWRITE) {
+-          Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
++          MapOwn(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+           Unmap(pDstResource, 0);
+@@ -1247,11 +1255,8 @@
+         }
+       }
+       if (auto staging = GetStagingResource(pDstResource, DstSubresource); unlikely(staging)) {
+-        // Per MSDN: The CPU copies data from memory to a subresource created in non-mappable memory.
+-        // Also MSDN: A resource cannot be used as a destination if: the resource is created with immutable or
+-        // dynamic usage.
+-        // So it's legal?
+-        UNIMPLEMENTED("update buffer: staging");
++        // 暂存资源真 Windows 整笔不做，也不算出错（stageup.cpp）；以前这里让程序整个停下。
++        return;
+       } else if (auto bindable = GetResourceCommon(pDstResource)) {
+         auto [staging_buffer, offset] = AllocateStagingBuffer(copy_len, 16);
+         staging_buffer.updateContents(offset, pSrcData, copy_len);
+@@ -3855,8 +3860,9 @@
+     D3D11_BUFFER_DESC src_desc;
+     pDstResource->GetDesc(&dst_desc);
+     pSrcResource->GetDesc(&src_desc);
+-    D3D11_ASSERT(SrcSubresource == 0);
+-    D3D11_ASSERT(DstSubresource == 0);
++    // 缓冲只有一层，给了别的号真 Windows 整笔不做（stagesurf.cpp）；以前这里让程序整个停下。
++    if (SrcSubresource || DstSubresource)
++      return;
+     D3D11_BOX SrcBox;
+     if (pSrcBox) {
+       SrcBox = *pSrcBox;
+@@ -4285,8 +4291,8 @@
+         cmd_cptex.origin = cmd.DstOrigin;
+       });
+     } else if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
+-      // staging: ...
+-      UNIMPLEMENTED("update texture: staging");
++      // 同上，整笔不做
++      return;
+     } else {
+       UNREACHABLE
+     }
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1018,7 +1018,7 @@
+       ID3D11Resource *pDstResource, UINT DstSubresource, const D3D11_BOX *pDstBox, const void *pSrcData,
+       UINT SrcRowPitch, UINT SrcDepthPitch
+   ) override {
+-    UNIMPLEMENTED("map-on-default: write resource");
++    ERR_ONCE("map-on-default: write resource");
+   }
+ 
+   void STDMETHODCALLTYPE
+@@ -1026,7 +1026,7 @@
+       void *pDstData, UINT DstRowPitch, UINT DstDepthPitch, ID3D11Resource *SrcResource, UINT SrcSubresource,
+       const D3D11_BOX *pSrcBox
+   ) override {
+-    UNIMPLEMENTED("map-on-default: read resource");
++    ERR_ONCE("map-on-default: read resource");
+   }
+ 
+   WMT::Device STDMETHODCALLTYPE GetMTLDevice() override {
+@@ -1234,10 +1234,10 @@
+     if (riid == kRenderdocUUID || riid == kPixUUID || riid == kGpaUUID)
+       return E_NOINTERFACE;
+ 
+-    if (riid == __uuidof(IDeviceCommands)) {
+-      *ppvObject = ref_and_cast<IDeviceCommands>(&d3d11_device_.tiling_);
+-      return S_OK;
+-    }
++    // 只有微软的软件显卡（WARP）的设备有的口子，别的设备要不到（考题 tools/nt-answers/twenty/warpask.cpp）。
++    // 不能答有：WinUI 3 会以为底下就是它，横平竖直的方块、字全交给它的扩展去画，我们这边一笔也看不到
++    if (riid == kSoftwareDeviceUUID)
++      return E_NOINTERFACE;
+ 
+     if (riid == __uuidof(IDeviceTiling)) {
+       *ppvObject = ref_and_cast<IDeviceTiling>(&d3d11_device_.tiling_);
+--- a/src/d3d11/d3d11_inspection.cpp
++++ b/src/d3d11/d3d11_inspection.cpp
+@@ -79,7 +79,8 @@
+   m_d3d9Shadow.SupportsDepthAsTextureWithLessEqualComparisonFilter = TRUE;
+ 
+   m_d3d11Options1.ClearViewAlsoSupportsDepthOnlyFormats = TRUE;
+-  m_d3d11Options1.MapOnDefaultBuffers = TRUE;
++  // 直接映射显卡上的缓冲、贴图没有做，照没有这两项的显卡答：以前答有，信了的程序映射必败
++  m_d3d11Options1.MapOnDefaultBuffers = FALSE;
+   /**
+   TODO: supported by Apple10 family
+   */
+@@ -91,7 +92,7 @@
+       D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
+   m_d3d11Options2.PSSpecifiedStencilRefSupported = TRUE;
+   m_d3d11Options2.ROVsSupported = TRUE;
+-  m_d3d11Options2.MapOnDefaultTextures = TRUE;
++  m_d3d11Options2.MapOnDefaultTextures = FALSE;
+   m_d3d11Options2.StandardSwizzle = TRUE;
+   m_d3d11Options2.TypedUAVLoadAdditionalFormats = TRUE;
+   /**
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -125,6 +125,21 @@
+   void unmapped() {
+     if (UINT count = map_count_.load(std::memory_order_relaxed))
+       map_count_.store(count - 1, std::memory_order_relaxed);
++  }
++
++  // 建的时候说了处理器能读、能写什么（D3D11_CPU_ACCESS_*），以后不变。
++  UINT cpu_access_ = 0;
++
++  // 真 Windows：映射的种类不在五种里、说了只读却映射来写、没说处理器能碰，都是参数错（stagesurf.cpp）。
++  bool mayMap(D3D11_MAP type) const {
++    switch (type) {
++    case D3D11_MAP_READ: return cpu_access_ & D3D11_CPU_ACCESS_READ;
++    case D3D11_MAP_READ_WRITE: return !(~cpu_access_ & (D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE));
++    case D3D11_MAP_WRITE:
++    case D3D11_MAP_WRITE_DISCARD:
++    case D3D11_MAP_WRITE_NO_OVERWRITE: return cpu_access_ & D3D11_CPU_ACCESS_WRITE;
++    }
++    return false;
+   }
+ 
+   // 交出去以后、收回来以前。真 Windows：再交答参数错，取不了 DC（dxgidc.c）。
+@@ -234,6 +249,7 @@
+       keyed_mutex(this, device->GetImmediateContextPrivate()),
+       d3d10(reinterpret_cast<tag::COM *>(this), device->GetImmediateContextPrivate()),
+       dxgi_surface(this) {
++    this->cpu_access_ = desc.CPUAccessFlags;
+     this->bind_flags_ = desc.BindFlags;
+   }
+ 
+--- a/src/d3d11/d3d11_resource_staging.cpp
++++ b/src/d3d11/d3d11_resource_staging.cpp
+@@ -22,7 +22,9 @@
+ 
+   Rc<StagingResource>
+   staging(UINT Subresource) final {
+-    assert(Subresource == 0);
++    // 越界的层什么也没有（stagesurf.cpp）
++    if (Subresource)
++      return {};
+     return internal;
+   }
+   Rc<DynamicBuffer>
+@@ -77,7 +79,9 @@
+ 
+   Rc<StagingResource>
+   staging(UINT Subresource) final {
+-    return subresources.at(Subresource);
++    if (Subresource >= subresources.size())
++      return {};
++    return subresources[Subresource];
+   }
+   Rc<DynamicBuffer>
+   dynamicBuffer(UINT *, UINT *) final {
+--- a/src/d3d11/d3d11_surface.cpp
++++ b/src/d3d11/d3d11_surface.cpp
+@@ -116,72 +116,37 @@
+   d3d11_resource->GetDesc(&desc);
+   d3d11_resource->GetType(&dimension);
+ 
+-  if (surface_from_subresource_) {
+-    // 只给处理器读写的那种没有显卡上的纹理，照样是一块画布：看它是哪一类，不看它放在哪里。
+-    if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) {
+-      switch (dimension) {
+-      case D3D11_RESOURCE_DIMENSION_TEXTURE1D: {
+-        pDesc->Width = std::max(1u, desc.Texture1D.Width >> (subresource_ % desc.Texture1D.MipLevels));
+-        pDesc->Height = 1U;
+-        pDesc->Format = desc.Texture1D.Format;
+-        pDesc->SampleDesc = {1, 0};
+-        break;
+-      }
+-      case D3D11_RESOURCE_DIMENSION_TEXTURE2D: {
+-        pDesc->Width = std::max(1u, desc.Texture2D.Width >> (subresource_ % desc.Texture2D.MipLevels));
+-        pDesc->Height = std::max(1u, desc.Texture2D.Height >> (subresource_ % desc.Texture2D.MipLevels));
+-        pDesc->Format = desc.Texture2D.Format;
+-        pDesc->SampleDesc = desc.Texture2D.SampleDesc;
+-        break;
+-      }
+-      case D3D11_RESOURCE_DIMENSION_TEXTURE3D: {
+-        pDesc->Width = std::max(1u, desc.Texture3D.Width >> (subresource_ % desc.Texture3D.MipLevels));
+-        pDesc->Height = std::max(1u, desc.Texture3D.Height >> (subresource_ % desc.Texture3D.MipLevels));
+-        pDesc->Format = desc.Texture3D.Format;
+-        pDesc->SampleDesc = {1, 0};
+-        break;
+-      }
+-      default:
+-        return DXGI_ERROR_INVALID_CALL;
+-      }
+-      return S_OK;
+-    } else {
+-      pDesc->Width = desc.Buffer.ByteWidth;
+-      pDesc->Height = 1;
+-      pDesc->Format = DXGI_FORMAT_UNKNOWN;
+-      pDesc->SampleDesc = {1, 0};
+-      return S_OK;
+-    }
+-  } else if (d3d11_resource->texture()) {
+-    switch (dimension) {
+-    case D3D11_RESOURCE_DIMENSION_TEXTURE1D: {
+-      pDesc->Width = desc.Texture1D.Width;
+-      pDesc->Height = 1U;
+-      pDesc->Format = desc.Texture1D.Format;
+-      pDesc->SampleDesc = {1, 0};
+-      break;
+-    }
+-    case D3D11_RESOURCE_DIMENSION_TEXTURE2D: {
+-      pDesc->Width = desc.Texture2D.Width;
+-      pDesc->Height = desc.Texture2D.Height;
+-      pDesc->Format = desc.Texture2D.Format;
+-      pDesc->SampleDesc = desc.Texture2D.SampleDesc;
+-      break;
+-    }
+-    case D3D11_RESOURCE_DIMENSION_TEXTURE3D: {
+-      pDesc->Width = desc.Texture3D.Width;
+-      pDesc->Height = desc.Texture3D.Height;
+-      pDesc->Format = desc.Texture3D.Format;
+-      pDesc->SampleDesc = {1, 0};
+-      break;
+-    }
+-    default:
+-      return DXGI_ERROR_INVALID_CALL;
+-    }
+-    return S_OK;
+-  } else {
++  // 只给处理器读写的那种没有显卡上的纹理，照样是一块画布：看它是哪一类，不看它放在哪里（stagesurf.cpp）。
++  // 整张贴图当画布时只有一层，subresource_ 是 0，和问某一层是同一条算式。
++  switch (dimension) {
++  case D3D11_RESOURCE_DIMENSION_BUFFER:
++    pDesc->Width = desc.Buffer.ByteWidth;
++    pDesc->Height = 1;
++    pDesc->Format = DXGI_FORMAT_UNKNOWN;
++    pDesc->SampleDesc = {1, 0};
++    break;
++  case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
++    pDesc->Width = std::max(1u, desc.Texture1D.Width >> (subresource_ % desc.Texture1D.MipLevels));
++    pDesc->Height = 1U;
++    pDesc->Format = desc.Texture1D.Format;
++    pDesc->SampleDesc = {1, 0};
++    break;
++  case D3D11_RESOURCE_DIMENSION_TEXTURE2D:
++    pDesc->Width = std::max(1u, desc.Texture2D.Width >> (subresource_ % desc.Texture2D.MipLevels));
++    pDesc->Height = std::max(1u, desc.Texture2D.Height >> (subresource_ % desc.Texture2D.MipLevels));
++    pDesc->Format = desc.Texture2D.Format;
++    pDesc->SampleDesc = desc.Texture2D.SampleDesc;
++    break;
++  case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
++    pDesc->Width = std::max(1u, desc.Texture3D.Width >> (subresource_ % desc.Texture3D.MipLevels));
++    pDesc->Height = std::max(1u, desc.Texture3D.Height >> (subresource_ % desc.Texture3D.MipLevels));
++    pDesc->Format = desc.Texture3D.Format;
++    pDesc->SampleDesc = {1, 0};
++    break;
++  default:
+     return DXGI_ERROR_INVALID_CALL;
+   }
++  return S_OK;
+ }
+ 
+ HRESULT STDMETHODCALLTYPE
+@@ -192,12 +157,7 @@
+   resource_->GetDevice(&device);
+   device->GetImmediateContext(&context);
+ 
+-  if (pLockedRect) {
+-    pLockedRect->Pitch = 0;
+-    pLockedRect->pBits = nullptr;
+-  }
+-
+-  // 真 Windows：拿着 DC 时 Map 答参数错（dxgidc.c）。
++  // 真 Windows：拿着 DC 时 Map 答参数错（dxgidc.c）；不成的时候不动调用方给的格子（stagesurf.cpp）。
+   if (!pLockedRect || dcOutstanding())
+     return E_INVALIDARG;
+ 
+@@ -212,7 +172,7 @@
+   else if (MapFlags & DXGI_MAP_WRITE)
+     map_type = D3D11_MAP_WRITE;
+   else
+-    return DXGI_ERROR_INVALID_CALL;
++    return E_INVALIDARG;
+ 
+   D3D11_MAPPED_SUBRESOURCE sr;
+   HRESULT hr = context->Map(resource_, subresource_, map_type, 0, pLockedRect ? &sr : nullptr);
+--- a/src/d3d11/d3d11_tiling.hpp
++++ b/src/d3d11/d3d11_tiling.hpp
+@@ -14,19 +14,13 @@
+ #include <algorithm>
+ #include <d3d11.h>
+ 
+-// 设备上两个没有公开文档的接口，WinUI 3 画每一帧都用（考题 tools/nt-answers/twenty/tiling.cpp、tilekeep.cpp）。
+-// 指针挨着，和设备是同一个 COM 对象。第 6 格：这张贴图只有这一块能画；第 7 格：都不能画；第 8 格：整张能画。
++// 设备上一个没有公开文档的接口，WinUI 3 画每一帧都用（考题 tools/nt-answers/twenty/tiling.cpp、tilekeep.cpp）。
++// 和设备是同一个 COM 对象。第 6 格：这张贴图只有这一块能画；第 7 格：都不能画；第 8 格：整张能画。
+ // 画到外面的不算，不管是清、画、抄还是写，外面旧的还在，放开又看得见：WinUI 3 把许多小图形放在一张大图里，
+ // 每画一个都把整张清一遍，靠它不互相抹掉。真 Windows 上收住以后外面读出来是 0，我们照旧读得到，没见过谁靠这个。
+ // 每一格几个参数是在 32 位的真 Windows 上看叫完以后栈退了多少定的：矩形是按值传的，64 位上看不出来。
+ 
+-DEFINE_COM_INTERFACE("f13ebcd1-672c-4f8b-a631-9539ca748d71", IDeviceCommands) : public IUnknown {
+-  virtual HRESULT STDMETHODCALLTYPE Command(UINT32 * pCommand) = 0;
+-  virtual HRESULT STDMETHODCALLTYPE Unseen4() = 0;
+-  virtual HRESULT STDMETHODCALLTYPE Unseen5() = 0;
+-  virtual HRESULT STDMETHODCALLTYPE Unseen6() = 0;
+-  virtual HRESULT STDMETHODCALLTYPE Unseen7() = 0;
+-};
++constexpr GUID kSoftwareDeviceUUID = {0xf13ebcd1, 0x672c, 0x4f8b, {0xa6, 0x31, 0x95, 0x39, 0xca, 0x74, 0x8d, 0x71}};
+ 
+ DEFINE_COM_INTERFACE("26c5dc23-e49c-4b0a-8f79-e7b1ac804d32", IDeviceTiling) : public IUnknown {
+   virtual HRESULT STDMETHODCALLTYPE Unknown3() = 0;
+@@ -41,7 +35,7 @@
+ 
+ namespace dxmt {
+ 
+-class MTLD3D11Tiling final : public IDeviceCommands, public IDeviceTiling {
++class MTLD3D11Tiling final : public IDeviceTiling {
+ public:
+   explicit MTLD3D11Tiling(IUnknown *device) : device_(device) {}
+ 
+@@ -51,11 +45,6 @@
+     return device_->QueryInterface(riid, ppvObject);
+   }
+ 
+-  HRESULT STDMETHODCALLTYPE Command(UINT32 *pCommand) override {
+-    if (!pCommand[0])
+-      pCommand[1] = ~0u;
+-    return S_OK;
+-  }
+   HRESULT STDMETHODCALLTYPE Unknown3() override { return S_OK; }
+   HRESULT STDMETHODCALLTYPE DrawOnlyIn(ID3D11Resource *pTexture, RECT Rect) override {
+     auto edge = [](LONG v) { return uint64_t(std::clamp(v, LONG(0), LONG(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION))); };
+@@ -70,8 +59,6 @@
+ 
+   HRESULT STDMETHODCALLTYPE Unseen4() override { return unseen(4); }
+   HRESULT STDMETHODCALLTYPE Unseen5() override { return unseen(5); }
+-  HRESULT STDMETHODCALLTYPE Unseen6() override { return unseen(6); }
+-  HRESULT STDMETHODCALLTYPE Unseen7() override { return unseen(7); }
+   HRESULT STDMETHODCALLTYPE Unseen9() override { return unseen(9); }
+   HRESULT STDMETHODCALLTYPE Unseen10() override { return unseen(10); }
+ 

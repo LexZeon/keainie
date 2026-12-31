@@ -194,4 +194,27 @@ the list drawn
     end 88990001
     after: refs 0 0 0, calls 0 0 0
     seen: nothing
+a soft clip, then no target
+    C is called, refs 1
+      targets 10, mine 1, viewports 1 0 0 64 32 0 1, scissors 1 4 2 41 21, fill 3 cull 3 front 0 scissor 1 depth 1
+    end 00000000
+    after: refs 0 0 0, calls 0 0 1
+    seen: [ffff0000 0..8 0..32 n180] [ff00ff00 48..56 0..32 n256] [bfbf00bf 4..20 2..21 n32] [ffff00ff 4..32 2..21 n500]
+a soft clip, then a list
+    C is called, refs 1
+      targets 10, mine 1, viewports 1 0 0 64 32 0 1, scissors 1 4 2 41 21, fill 3 cull 3 front 0 scissor 1 depth 1
+    end 00000000
+    after: refs 0 0 0, calls 0 0 1
+    seen: [ffff0000 0..8 0..32 n180] [ff00ff00 48..56 0..32 n256] [bfbf00bf 4..20 2..21 n32] [ffff00ff 4..32 2..21 n500]
+one hands in another
+    A is called, refs 1
+      targets 10, mine 1, viewports 1 0 0 64 32 0 1, scissors 1 0 0 64 32, fill 3 cull 3 front 0 scissor 1 depth 1
+    end 00000000
+    after: refs 0 0 0, calls 1 0 0
+    seen: [ffffff00 0..64 0..32 n2048]
+    flush 88990001
+    flushed: refs 0 0 0, calls 1 0 0
+    the next end 00000000
+    after: refs 0 0 0, calls 1 0 0
+    seen: [ffffff00 0..64 0..32 n2048]
 done

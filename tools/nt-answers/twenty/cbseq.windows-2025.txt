@@ -1,0 +1,4 @@
+target stays, a used one: ffff0000 ff00ff00 ff0000ff 00000000
+target stays, a new buffer: ffff0000 ff00ff00 ff0000ff 00000000
+target set anew, a used one: ffff0000 ff00ff00 ff0000ff 00000000
+target set anew, a new buffer: ffff0000 ff00ff00 ff0000ff 00000000

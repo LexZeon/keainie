@@ -1,0 +1,52 @@
+before anything: on 1, flags 00000000 4
+after RoInitialize: on 1, flags 00000000 4
+set 0 00000000: on 1, flags 00000000 0
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing
+set 1 00000000: on 1, flags 00000000 1
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing
+set 2 00000000: on 1, flags 00000000 2
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing
+set 3 00000000: on 1, flags 00000000 3
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing
+set 4 00000000: on 1, flags 00000000 4
+  plain 1
+  plain: left 00000000 something, language 00000000
+  language 1
+  language: left 00000000 something, language 00000000
+set 5 00000000: on 1, flags 00000000 5
+  plain 1
+  plain: left 00000000 something, language 00000000
+  language 1
+  language: left 00000000 something, language 00000000
+set 6 00000000: on 1, flags 00000000 6
+  plain 1
+  plain: left 00000000 something, language 00000000
+  language 1
+  language: left 00000000 something, language 00000000
+set 7 00000000: on 1, flags 00000000 7
+  plain 1
+  plain: left 00000000 something, language 00000000
+  language 1
+  language: left 00000000 something, language 00000000
+set 8 00000000: on 1, flags 00000000 8
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing
+set 9 00000000: on 1, flags 00000000 9
+  plain 1
+  plain: left 00000001 nothing
+  language 1
+  language: left 00000001 nothing

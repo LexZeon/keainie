@@ -1,0 +1,100 @@
+drawn on and read: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 80070057 left 7 7
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 1, 0 00000000, 2 00000000, 3 00000000, 6 80070057
+only read by shaders: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 80070057 left 7 7
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 0, 0 00000000, 2 00000000, 3 80070057, 6 80070057
+never changed: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 80070057 left 7 7
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 0, 0 00000000, 2 00000000, 3 80070057, 6 80070057
+dynamic: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 80070057 left 7 7
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 00000000 pitch enough 1, again 00000000, unmap 00000000
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 0, 0 00000000, 2 00000000, 3 80070057, 6 80070057
+staging, read: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 00000000 pitch enough 1 first 33333333, again 00000000, unmap 00000000
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 6, 0 80070057, 2 00000000, 3 80070057, 6 00000000
+staging, written: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 80070057 left 7 7
+  map write 00000000 pitch enough 1 first 33333333, again 00000000, unmap 00000000
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 2, 0 80070057, 2 00000000, 3 80070057, 6 80070057
+staging, both: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x1
+  map read 00000000 pitch enough 1 first 33333333, again 00000000, unmap 00000000
+  map write 00000000 pitch enough 1 first 33333333, again 00000000, unmap 00000000
+  map both 00000000 pitch enough 1 first 5a5a5a5a, again 00000000, unmap 00000000
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 6, 0 80070057, 2 00000000, 3 80070057, 6 00000000
+staging, half floats: made 00000000, surface 00000000, desc 00000000 16x8 format 10 x1
+  map read 00000000 pitch enough 1 first 33333333, again 00000000, unmap 00000000
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 6, 0 80070057, 2 00000000, 3 80070057, 6 00000000
+staging, two levels: made 00000000, surface 80004002
+staging, two layers: made 00000000, surface 80004002
+two levels: made 00000000, surface 80004002
+four samples: made 00000000, surface 00000000, desc 00000000 16x8 format 87 x4
+  map read 80070057 left 7 7
+  map write 80070057 left 7 7
+  map both 80070057 left 7 7
+  map discard 80070057 left 7 7
+  map nothing 80070057 left 7 7
+  Direct2D: default 00000000 options 3, 0 80070057, 2 00000000, 3 00000000, 6 80070057
+context, staging buffer, read: 0 80070057 1 00000000 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging buffer, read, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, read: 0 80070057 1 00000000 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, read, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging buffer, write: 0 80070057 1 80070057 2 00000000 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging buffer, write, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, write: 0 80070057 1 80070057 2 00000000 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, write, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging buffer, both: 0 80070057 1 00000000 2 00000000 3 00000000 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging buffer, both, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, both: 0 80070057 1 00000000 2 00000000 3 00000000 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, staging texture, both, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, dynamic buffer: 0 80070057 1 80070057 2 80070057 3 80070057 4 00000000 5 00000000 6 80070057, layer 1 80070057
+context, dynamic buffer, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 00000000 5 00000000 6 80070057, layer 1 80070057
+context, default buffer: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, default buffer, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, dynamic texture: 0 80070057 1 80070057 2 80070057 3 80070057 4 00000000 5 80070057 6 80070057, layer 1 80070057
+context, dynamic texture, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 00000000 5 887c0004 6 80070057, layer 1 80070057
+context, default texture: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+context, default texture, deferred: 0 80070057 1 80070057 2 80070057 3 80070057 4 80070057 5 80070057 6 80070057, layer 1 80070057
+copy a buffer, both 0: 00000000 33
+copy a buffer, to layer 1: 00000000 11
+copy a buffer, from layer 1: 00000000 11
+copy a buffer from the card, both 0: 00000000 33
+copy a buffer from the card, to layer 1: 00000000 11
+copy a buffer from the card, from layer 1: 00000000 11
+copy a texture, both 0: 00000000 33
+copy a texture, to layer 1: 00000000 11
+copy a texture, from layer 1: 00000000 11
+copy a texture from the card, both 0: 00000000 33
+copy a texture from the card, to layer 1: 00000000 11
+copy a texture from the card, from layer 1: 00000000 11
+nowhere to put the answer, default texture 80070057
+done

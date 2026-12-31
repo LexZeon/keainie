@@ -1,6 +1,5 @@
-00000000 00000000
-one object 1 1, next to each other 1
-command 0: 00000000, then ffffffff, after it untouched
+00000000
+one object 1
 place 3: 00000000 untouched
   before: 0 wrong
 place 6: 00000000

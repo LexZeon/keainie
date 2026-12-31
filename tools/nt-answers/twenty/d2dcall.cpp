@@ -12,7 +12,7 @@ static const GUID IN_CONTEXT = {0x2ea67ed7, 0xd42e, 0x4c07, {0x9d, 0xd5, 0xa9, 0
 static ID3D11Device *dev; static ID3D11DeviceContext *imm; static ID2D1Factory1 *factory; static ID2D1Device *d2; static ID2D1DeviceContext *dc; static IUnknown *more; static ID3D11Texture2D *t; static ID2D1Bitmap1 *b;
 static ID2D1SolidColorBrush *red, *green, *blue; static ID3D11VertexShader *vs; static ID3D11PixelShader *ps; static ID3D11Buffer *cb;
 #define TELL(u, k, ...) ((void(__stdcall *)(void *, __VA_ARGS__))(*(void ***)(u))[k])
-static bool quiet; static int ran;
+static bool quiet; static int ran, again;
 static void state() /* 只看特意摆好的：画布、视口、裁剪、光栅；混合、着色器这些真机留着上一批的，不收拾 */
 {
     ID3D11RenderTargetView *v[8] = {}; ID3D11DepthStencilView *z = 0; imm->OMGetRenderTargets(8, v, &z); D3D11_VIEWPORT vp[4]; UINT n = 4; imm->RSGetViewports(&n, vp); ID3D11Resource *of = 0; if (v[0]) v[0]->GetResource(&of);
@@ -25,6 +25,7 @@ struct thing /* 除了前四格，别的不该有人叫 */
 {
     void **v; const char *n; float c[4]; HRESULT answer; int refs, calls; bool half;
 };
+static thing A, B, C;
 static UINT_PTR __stdcall qi(thing *s, const GUID *g, void **o) { printf("    %s asked for something\n", s->n); *o = 0; return E_NOINTERFACE; }
 static ULONG __stdcall add(thing *s) { return ++s->refs; }
 static ULONG __stdcall drop(thing *s) { return --s->refs; }
@@ -33,11 +34,11 @@ static HRESULT __stdcall draw(thing *s)
     s->calls++; ran++; if (!quiet) { printf("    %s is called, refs %d\n", s->n, s->refs); state(); }
     imm->OMSetBlendState(0, 0, ~0u); imm->OMSetDepthStencilState(0, 0); imm->IASetInputLayout(0); imm->GSSetShader(0, 0, 0);
     imm->UpdateSubresource(cb, 0, 0, s->c, 0, 0); imm->VSSetShader(vs, 0, 0); imm->PSSetShader(ps, 0, 0); imm->PSSetConstantBuffers(0, 1, &cb); imm->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (again && s != &B) { again = 0; TELL(more, 15, void *)(more, &B); }
     if (s->half) { D3D11_VIEWPORT vp = {0, 0, 32, 32, 0, 1}; imm->RSSetViewports(1, &vp); } imm->Draw(3, 0); return s->answer;
 }
 static HRESULT __stdcall other(thing *s) { printf("    %s: another place is called\n", s->n); return S_OK; }
 static void *table[] = {(void *)qi, (void *)add, (void *)drop, (void *)draw, (void *)other, (void *)other, (void *)other, (void *)other};
-static thing A, B, C;
 static void fresh() { A = {table, "A", {1, 1, 0, 1}, S_OK, 0, 0, false}; B = {table, "B", {0, 1, 1, 1}, S_OK, 0, 0, false}; C = {table, "C", {1, 0, 1, 1}, S_OK, 0, 0, true}; }
 static void put(thing &o) { TELL(more, 15, void *)(more, &o); }
 static void refs(const char *what) { printf("    %s: refs %d %d %d, calls %d %d %d\n", what, A.refs, B.refs, C.refs, A.calls, B.calls, C.calls); }
@@ -95,5 +96,9 @@ int main(int argc, char **argv)
     { begin("three hundred"); quiet = true; ran = 0; for (int i = 0; i < 300; i++) { put(A); fill(16, green); } int before = ran; hr = dc->EndDraw(); printf("    before the end %d, after %d, %08lx, refs %d\n", !!before, ran, hr, A.refs); quiet = false; }
     { ID3D11RenderTargetView *v; dev->CreateRenderTargetView(t, 0, &v); D3D11_VIEWPORT vp = {1, 2, 3, 4, 0, 1}; imm->ClearState(); imm->OMSetRenderTargets(1, &v, 0); imm->RSSetViewports(1, &vp); imm->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST); begin("what the program had set"); put(C); hr = dc->EndDraw(); leftover(); imm->ClearState(); }
     { ID2D1CommandList *cl; dc->CreateCommandList(&cl); fresh(); printf("into a command list\n"); dc->SetTarget(cl); dc->BeginDraw(); put(A); hr = dc->EndDraw(); printf("    %08lx\n", hr); refs("after"); hr = cl->Close(); printf("    close %08lx\n", hr); begin("the list drawn"); dc->DrawImage(cl); end(); }
+    /* 攒着的时候画布换掉了，画出来的还得是交出来那一刻的样子；叫到自己的时候又交一个 */
+    begin("a soft clip, then no target"); fill(0, red); fill(48, green); dc->PushAxisAlignedClip(D2D1::RectF(4.5f, 2.25f, 40.5f, 20.75f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE); C.c[1] = 0; put(C); dc->PopAxisAlignedClip(); dc->SetTarget(0); end();
+    { ID2D1CommandList *cl; dc->CreateCommandList(&cl); begin("a soft clip, then a list"); fill(0, red); fill(48, green); dc->PushAxisAlignedClip(D2D1::RectF(4.5f, 2.25f, 40.5f, 20.75f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE); put(C); dc->PopAxisAlignedClip(); dc->SetTarget(cl); fill(20, blue); end(); cl->Close(); }
+    begin("one hands in another"); again = 1; put(A); end(); again = 0; hr = dc->Flush(); printf("    flush %08lx\n", hr); refs("flushed"); dc->BeginDraw(); hr = dc->EndDraw(); printf("    the next end %08lx\n", hr); refs("after"); look("seen");
     printf("done\n"); return 0;
 }

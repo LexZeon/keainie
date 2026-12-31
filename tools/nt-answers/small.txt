@@ -1375,8 +1375,8 @@ twenty/subsurf.cpp	twenty/subsurf.windows-2025.txt	38	-ld3d11 -ldxgi -ld2d1 -lol
 twenty/subsurf.cpp	twenty/subsurf.windows-2025.txt	38	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
 twenty/d2dmore.cpp	twenty/d2dmore.windows-2025.txt	87	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
 twenty/d2dmore.cpp	twenty/d2dmore.windows-2025.txt	87	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
-twenty/tiling.cpp	twenty/tiling.windows-2025.txt	22	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
-twenty/tiling.cpp	twenty/tiling.windows-2025.txt	22	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/tiling.cpp	twenty/tiling.windows-2025.txt	21	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
+twenty/tiling.cpp	twenty/tiling.windows-2025.txt	21	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
 twenty/primblend.cpp	twenty/primblend.windows-2025.txt	97	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
 twenty/primblend.cpp	twenty/primblend.windows-2025.txt	97	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
 twenty/blendbad.cpp	twenty/blendbad.windows-2025.txt	10	-ld3d11 -ldxgi -ld2d1 -lole32 -luser32 -lgdi32 -luuid	
@@ -1391,10 +1391,10 @@ twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32
 twenty/listclear.cpp	twenty/listclear.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-ld3d11 -ldxgi -luser32 -luuid	
 twenty/occback.c	twenty/occback.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -luser32 -luuid	
-twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	166	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	200	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-ld3d11 -ld2d1 -lole32 -luuid	
-twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	166	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
+twenty/d2dcall.cpp	twenty/d2dcall.windows-2025.txt	200	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/tilekeep.cpp	twenty/tilekeep.windows-2025.txt	100	-m32 -ld3d11 -ld2d1 -ld3dcompiler_47 -lole32 -luuid	
 twenty/d2dlayer.cpp	twenty/d2dlayer.windows-2025.txt	71	-m32 -ld3d11 -ld2d1 -lole32 -luuid	
 # Windows.Storage：StorageFile、StorageFolder、FileIO、PathIO、随机读写流；回收站那段不在这里跑
@@ -1606,3 +1606,18 @@ twenty/effcaps.c	twenty/effcaps-view.windows-2025.txt	3	-lole32 -lruntimeobject 
 twenty/effcaps.c	twenty/effcaps-view.windows-2025.txt	3	-m32 -lole32 -lruntimeobject -luser32 -luuid	view
 twenty/effcaps.c	twenty/effcaps-bare.windows-2025.txt	4	-lole32 -lruntimeobject -luser32 -luuid	bare
 twenty/effcaps.c	twenty/effcaps-bare.windows-2025.txt	4	-m32 -lole32 -lruntimeobject -luser32 -luuid	bare
+# 传错层号、权限的映射和抄，暂存贴图当画布，WinRT 的错误口子，求逆矩阵（v5-122）
+twenty/stagesurf.cpp	twenty/stagesurf.windows-2025.txt	100	-ld3d11 -ld2d1 -ldxgi -luser32 -lole32 -ldxguid -luuid	
+twenty/stagesurf.cpp	twenty/stagesurf.windows-2025.txt	100	-m32 -ld3d11 -ld2d1 -ldxgi -luser32 -lole32 -ldxguid -luuid	
+twenty/stageup.cpp	twenty/stageup.windows-2025.txt	38	-ld3d11 -ld2d1 -ldxgi -luuid	
+twenty/stageup.cpp	twenty/stageup.windows-2025.txt	38	-m32 -ld3d11 -ld2d1 -ldxgi -luuid	
+twenty/errprop.c	twenty/errprop.windows-2025.txt	52	-loleaut32 -lole32 -luuid	
+twenty/errprop.c	twenty/errprop.windows-2025.txt	52	-m32 -loleaut32 -lole32 -luuid	
+twenty/cbseq.cpp	twenty/cbseq.windows-2025.txt	4	-ld3d11 -ld3dcompiler_47 -lole32 -luuid	
+twenty/cbseq.cpp	twenty/cbseq.windows-2025.txt	4	-m32 -ld3d11 -ld3dcompiler_47 -lole32 -luuid	
+twenty/invert.cpp	twenty/invert.windows-2025.txt	18	-ld2d1	
+twenty/invert.cpp	twenty/invert.windows-2025.txt	18	-m32 -ld2d1	
+twenty/failfast.c	twenty/failfast.windows-2025.txt	10	-lruntimeobject	
+twenty/failfast.c	twenty/failfast.windows-2025.txt	3	-m32 -lruntimeobject	
+twenty/warpask.cpp	twenty/warpask.windows-2025.txt	22	-ld3d11 -ldxguid -luuid	
+twenty/warpask.cpp	twenty/warpask.windows-2025.txt	22	-m32 -ld3d11 -ldxguid -luuid	

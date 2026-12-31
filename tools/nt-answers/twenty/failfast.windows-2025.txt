@@ -1,0 +1,10 @@
+-- plain
+debugger: c0000602, chance 2, flags 1, 0 numbers
+left with c0000602
+-- said
+handler 40080201
+debugger: c000027b, chance 2, flags 1, 2 numbers
+left with c000027b
+-- zero
+debugger: c0000602, chance 2, flags 1, 0 numbers
+left with c0000602

@@ -1,0 +1,34 @@
+hardware flags 0: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+hardware flags 1: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+hardware flags 20: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+warp flags 0: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+warp flags 1: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+warp flags 20: create 00000000
+  the port 00000000
+  command 0: 00000000, then ffffffff cccccccc cccccccc
+  the room port 00000000
+null flags 0: create 00000000
+  the port 80004002
+  the room port 00000000
+null flags 1: create 00000000
+  the port 80004002
+  the room port 00000000
+null flags 20: create 00000000
+  the port 80004002
+  the room port 00000000
+done

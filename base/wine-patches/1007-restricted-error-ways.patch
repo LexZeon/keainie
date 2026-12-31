@@ -1,0 +1,86 @@
+From: Keainie contributors
+Subject: [PATCH] combase：RoFailFastWithErrorContext、IsErrorPropagationEnabled
+
+前一个是 WinRT 程序遇到没人接的错误时把自己停下的那一下，异常号照真 Windows：线程上记着错误信息的 0xc000027b，没记着的 0xc0000602
+（twenty/failfast.c），并把程序自己说的原因打出来。后一个真 Windows 一直答开着（twenty/errprop.c）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -280,7 +280,7 @@
+ @ stub InternalStubInvoke
+ @ stdcall InternalTlsAllocData(ptr)
+ @ stub InternalUnmarshalObjRef
+-@ stub IsErrorPropagationEnabled
++@ stdcall IsErrorPropagationEnabled()
+ @ stub NdrExtStubInitialize
+ @ stub NdrOleDllGetClassObject
+ @ stub NdrpFindInterface
+@@ -291,7 +291,7 @@
+ @ stdcall RoActivateInstance(ptr ptr)
+ @ stdcall RoCaptureErrorContext(long)
+ @ stdcall RoClearError()
+-@ stub RoFailFastWithErrorContext
++@ stdcall RoFailFastWithErrorContext(long)
+ @ stub RoFreeParameterizedTypeExtra
+ @ stub RoGetActivatableClassRegistration
+ @ stdcall RoGetActivationFactory(ptr ptr ptr)
+--- a/dlls/combase/roapi.c
++++ b/dlls/combase/roapi.c
+@@ -429,6 +429,37 @@
+ }
+ 
+ /***********************************************************************
++ *      RoFailFastWithErrorContext (combase.@)
++ *
++ * 公开文档：带着这条线程上记着的错误信息把程序当场停下，不回来。异常号照真 Windows 的答案（failfast.c）：
++ * 线程上记着错误信息的是 0xc000027b、带两个数（记下的那几份在哪、几份），没记着的是平常的 0xc0000602。
++ */
++void WINAPI RoFailFastWithErrorContext(HRESULT error)
++{
++    static const void *none;
++    EXCEPTION_RECORD record = {.ExceptionCode = 0xc000027b, .ExceptionFlags = EXCEPTION_NONCONTINUABLE, .NumberParameters = 2, .ExceptionInformation = {(ULONG_PTR)&none, 0}};
++    IRestrictedErrorInfo *info = NULL;
++
++    ERR("%#lx.\n", error);
++    record.ExceptionAddress = __builtin_return_address(0);
++    if (GetRestrictedErrorInfo(&info) == S_OK && info)
++    {
++        BSTR text = NULL, more = NULL, sid = NULL;
++        HRESULT was;
++
++        /* 程序自己说的原因是查「为什么突然没了」的头一条线索 */
++        if (SUCCEEDED(IRestrictedErrorInfo_GetErrorDetails(info, &text, &was, &more, &sid)))
++            ERR("%#lx %s %s.\n", was, debugstr_w(text), debugstr_w(more));
++        SysFreeString(text);
++        SysFreeString(more);
++        SysFreeString(sid);
++        IRestrictedErrorInfo_Release(info);
++        RaiseFailFastException(&record, NULL, 0);
++    }
++    else RaiseFailFastException(NULL, NULL, 0);
++}
++
++/***********************************************************************
+  *      RoFailFastWithErrorContextInternal2 (combase.@)
+  */
+ void WINAPI RoFailFastWithErrorContextInternal2(HRESULT error, ULONG exception_count, /* PSTOWED_EXCEPTION_INFORMATION_V2 */void *information)
+--- a/dlls/combase/roerror.c
++++ b/dlls/combase/roerror.c
+@@ -568,4 +568,16 @@
+     if (!flags) return E_POINTER;
+     *flags = reporting_flags;
+     return S_OK;
++}
++
++/***********************************************************************
++ *      IsErrorPropagationEnabled (combase.@)
++ *
++ * 语言的运行时出错时先问这一句，再决定要不要把自己的异常带着走。真 Windows 一直答开着，和
++ * RoSetErrorReportingFlags 设成什么无关（errprop.c）。
++ */
++BOOL WINAPI IsErrorPropagationEnabled(void)
++{
++    TRACE("\n");
++    return TRUE;
+ }

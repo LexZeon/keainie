@@ -100,8 +100,10 @@ static void around(const char *module)
     }
     printf("从这里起看 %s 往外叫的，断点一共 %d 个\n", module, count);
 }
+static int code_at(DWORD64 a) { MEMORY_BASIC_INFORMATION i; return !VirtualQueryEx(proc, (void *)a, &i, sizeof i) || (i.Protect & 0xf0); }   /* 能执行的页里是别人的指令，不看 */
 static void bytes(DWORD64 a, int n)
 {
+    if (code_at(a)) { printf(" （代码）"); return; }
     unsigned char b[96]; SIZE_T got = 0; int i; if (a < 0x10000 || !ReadProcessMemory(proc, (void *)a, b, n, &got)) return;
     for (i = 0; i < n; i += 4) printf(" %x", *(DWORD *)(b + i));
 }
@@ -205,7 +207,7 @@ int main(int argc, char **argv)
                                 if (!dup && count < 4096) { sets[count].at = ret; get(ret, &sets[count].was, 1); sets[count].which = -1; put(ret, 0xcc); count++; }
                             }
                         }
-                        b = &any;
+                        goto step;   /* 别的模块叫的不说 */
                     } else
                     if (sets[hit].which >= 0 && b->deep) {
                         for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId) break;
@@ -225,7 +227,7 @@ int main(int argc, char **argv)
                             if (!dup && count < 4096) { sets[count].at = ret; get(ret, &sets[count].was, 1); sets[count].which = -1; put(ret, 0xcc); count++; }
                         } }
                 step:
-                    if (whose && arm == b->name) { arm = NULL; around(whose); }
+                    if (whose && arm == b->name) { int m; for (m = 0; m < modn; m++) if (strstr(mods[m].name, whose)) { arm = NULL; around(whose); break; } }   /* 那个模块还没装进来就等下一回 */
                     put(sets[hit].at, sets[hit].was); c.EFlags |= 0x100; SetThreadContext(t, &c);
                     for (j = 0; j < threadn; j++) if (threads[j].id == ev.dwThreadId) threads[j].redo = hit + 1;
                     break;

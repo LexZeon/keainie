@@ -1,0 +1,477 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：外人画的攒着、到收尾才叫，求逆矩阵和真 Windows 一位不差
+
+没有公开文档的第 15 格（轮到这一笔时叫对象自己画）以前收到就叫，现在照真 Windows 攒到 Flush、EndDraw、从画布抄才依次叫，
+叫的时候画布、裁剪、标签是交出来那一刻的，有一个失败了后面的不再叫，轮到自己时又交进来的不理（twenty/d2dcall.cpp）。
+D2D1InvertMatrix、D2D1IsMatrixInvertible 先取行列式的倒数再乘，倒数不是有限的数就答不可逆（twenty/invert.cpp）。
+拿显卡的图建位图时，只说「不拿来画」的什么图都收（twenty/stagesurf.cpp）；只给处理器读的位图不许直接写（twenty/stageup.cpp）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/aa_layer.h
++++ b/dlls/d2d1/aa_layer.h
+@@ -21,7 +21,8 @@
+     struct aa_layer *l;
+     HRESULT hr;
+ 
+-    if (!d2d_device_context_can_draw(ctx)) return;
++    if (p->layerOptions & D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND) d2d_device_context_run_foreign(ctx);
++    if (!d2d_device_context_is_ready(ctx)) return;
+     if (ctx->target.type!=D2D_TARGET_BITMAP)
+     {
+         d2d_device_context_set_error(ctx,D2DERR_WRONG_STATE);
+@@ -77,13 +78,15 @@
+ {
+     ID2D1DeviceContext6 *dc=&ctx->ID2D1DeviceContext6_iface;
+     struct aa_layer *l=ctx->aa_layer;
+-    struct d2d_bitmap *b=ctx->target.bitmap;
++    struct d2d_bitmap *b;
+     D2D1_DRAWING_STATE_DESCRIPTION1 saved=ctx->drawing_state;
+     D2D1_BITMAP_BRUSH_PROPERTIES1 bp={0};
+     D2D1_BRUSH_PROPERTIES props;
+     D2D1_MATRIX_3X2_F pixel;
+     struct d2d_brush *brush;
+     HRESULT hr=S_OK;
++    if (draw) d2d_device_context_run_foreign(ctx);
++    b=ctx->target.bitmap;
+     if (!l)
+     {
+         d2d_device_context_set_error(ctx,D2DERR_PUSH_POP_UNBALANCED);
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -223,6 +223,8 @@
+         return hr;
+     }
+ 
++    d2d_device_context_run_foreign(CONTAINING_RECORD(device_context, struct d2d_device_context,
++            ID2D1DeviceContext6_iface));
+     ID2D1DeviceContext_GetTarget(device_context, &target);
+     ID2D1DeviceContext_Release(device_context);
+ 
+@@ -263,6 +265,10 @@
+ 
+     TRACE("iface %p, dst_rect %s, src_data %p, pitch %u.\n", iface, debug_d2d_rect_u(dst_rect),
+             src_data, pitch);
++
++    /* stageup.cpp: one that is there to be read is not written this way. */
++    if (bitmap->options & D2D1_BITMAP_OPTIONS_CPU_READ)
++        return D2DERR_INVALID_CALL;
+ 
+     if (dst_rect)
+     {
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -236,6 +236,9 @@
+     ID3D11Buffer *vb;
+     ID3D11RasterizerState *rs;
+     ID3D11RasterizerState *foreign_rs; /* made when a program first paints for itself */
++    struct d2d_foreign_turn *turns; /* what programs paint for themselves, waiting for its turn */
++    size_t turn_count, turns_size;
++    BOOL in_turn;
+     ID3D11BlendState *bs;
+     ID3D11SamplerState *sampler_states
+             [D2D_SAMPLER_INTERPOLATION_MODE_COUNT]
+@@ -1337,6 +1340,7 @@
+     } *vtbl;
+ };
+ void d2d_device_context_draw_foreign(struct d2d_device_context *context, struct d2d_foreign *what);
++void d2d_device_context_run_foreign(struct d2d_device_context *context);
+ void d2d_device_context_clip_to_pixels(const struct d2d_device_context *context, const D2D1_RECT_F *clip_rect,
+         D2D1_ANTIALIAS_MODE antialias_mode, D2D1_RECT_F *pixels);
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -84,6 +84,7 @@
+ 
+ static void aa_drop(struct aa_cache *cache);
+ static void aa_unwind(struct d2d_device_context *ctx);
++static void d2d_foreign_drop(struct d2d_device_context *context);
+ static void d2d_device_context_drop_parked(struct d2d_device_context *context, IUnknown *object);
+ 
+ static BOOL d2d_clip_stack_init(struct d2d_clip_stack *stack)
+@@ -270,7 +271,7 @@
+ }
+ 
+ /* 没有 BeginDraw 就画，什么都不画，记下的错会让下一次 BeginDraw 开不了头（d2dflush.c）。 */
+-static BOOL d2d_device_context_can_draw(struct d2d_device_context *context)
++static BOOL d2d_device_context_is_ready(struct d2d_device_context *context)
+ {
+     if (FAILED(context->error.code))
+         return FALSE;
+@@ -278,6 +279,13 @@
+         return TRUE;
+     d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+     return FALSE;
++}
++
++/* For whatever paints at once: what the program paints for itself was handed in earlier, and comes first. */
++static BOOL d2d_device_context_can_draw(struct d2d_device_context *context)
++{
++    d2d_device_context_run_foreign(context);
++    return d2d_device_context_is_ready(context);
+ }
+ 
+ static BOOL d2d_device_context_can_use_brush(struct d2d_device_context *context, const struct d2d_brush *brush)
+@@ -375,6 +383,7 @@
+     {
+         unsigned int i, j, k;
+ 
++        d2d_foreign_drop(context);
+         d2d_device_context_drop_parked(context, NULL);
+         aa_unwind(context);
+         for (unsigned int slot=0;slot<ARRAY_SIZE(context->aa_cache);slot++)
+@@ -1881,27 +1890,88 @@
+ }
+ 
+ /* Something of the caller's own is painted here, by the caller, straight onto the target: tools/nt-answers/twenty/d2dcall.cpp.
+- * Windows calls it when it sends off what has been gathered, at the latest in EndDraw. There is nothing to gather here,
+- * so its turn is now. It finds the target, the viewport, the clip and a rasterizer state in place and sees to the rest. */
+-void d2d_device_context_draw_foreign(struct d2d_device_context *context, struct d2d_foreign *what)
++ * Windows calls it when it sends off what has been gathered: in Flush, EndDraw or CopyFromRenderTarget, however much else
++ * is asked for in between. Programs count on that: the compositor of WinUI 3 hands an object in while it is still
++ * empty and puts its rectangles and letters into it afterwards. So it waits here, together with the target and the
++ * clip of its moment, until one of those three, or until something of ours has to be painted on top of it. */
++struct d2d_foreign_turn
+ {
+-    static const D2D1_LAYER_PARAMETERS1 plain = {{-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL,
+-            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, {{{1, 0, 0, 1, 0, 0}}}, 1, NULL, D2D1_LAYER_OPTIONS1_NONE};
+-    ID3DDeviceContextState *prev_state;
+-    ID3D11DeviceContext1 *d3d_context;
+-    D2D1_RECT_F room, clip;
+-    BOOL soft = FALSE;
+-    D3D11_VIEWPORT vp;
++    struct d2d_foreign *what;
++    struct d2d_bitmap *bitmap;
++    D2D1_DRAWING_STATE_DESCRIPTION1 state;
+     D3D11_RECT rect;
+-    HRESULT hr;
++    D2D1_RECT_F clip;
++    BOOL soft;
++};
+ 
++static void d2d_foreign_drop(struct d2d_device_context *context)
++{
++    size_t i;
++
++    for (i = 0; i < context->turn_count; ++i)
++    {
++        struct d2d_foreign_turn *turn = &context->turns[i];
++
++        turn->what->vtbl->Release(turn->what);
++        ID2D1Bitmap1_Release(&turn->bitmap->ID2D1Bitmap1_iface);
++    }
++    free(context->turns);
++    context->turns = NULL;
++    context->turn_count = context->turns_size = 0;
++}
++
++void d2d_device_context_draw_foreign(struct d2d_device_context *context, struct d2d_foreign *what)
++{
++    struct d2d_foreign_turn *turn;
++    D2D1_RECT_F room;
++
+     if (context->target.type != D2D_TARGET_BITMAP)
+     {
+         if (context->target.type == D2D_TARGET_COMMAND_LIST) d2d_command_list_spoil(context->target.command_list);
+         if (SUCCEEDED(context->error.code)) d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+         return;
+     }
+-    if (!d2d_device_context_can_draw(context)) return;
++    /* d2dcall.cpp: one that hands in another while it paints is not listened to. */
++    if (context->in_turn) return;
++    if (!d2d_device_context_is_ready(context)) return;
++    if (!d2d_array_reserve((void **)&context->turns, &context->turns_size, context->turn_count + 1, sizeof(*turn)))
++    {
++        d2d_device_context_set_error(context, E_OUTOFMEMORY);
++        return;
++    }
++
++    turn = &context->turns[context->turn_count++];
++    turn->soft = FALSE;
++    aa_room(context, &room);
++    if (d2d_device_context_get_clip(context, &turn->clip))
++    {
++        d2d_rect_intersect(&room, &turn->clip);
++        turn->soft = turn->clip.left != floorf(turn->clip.left) || turn->clip.top != floorf(turn->clip.top)
++                || turn->clip.right != floorf(turn->clip.right) || turn->clip.bottom != floorf(turn->clip.bottom);
++    }
++    if (!(room.left < room.right && room.top < room.bottom)) d2d_rect_set(&room, 0, 0, 0, 0);
++    turn->rect.left = floorf(room.left);
++    turn->rect.top = floorf(room.top);
++    turn->rect.right = ceilf(room.right);
++    turn->rect.bottom = ceilf(room.bottom);
++    turn->state = context->drawing_state;
++    turn->state.transform = identity;
++    turn->state.unitMode = D2D1_UNIT_MODE_PIXELS;
++    turn->bitmap = context->target.bitmap;
++    ID2D1Bitmap1_AddRef(&turn->bitmap->ID2D1Bitmap1_iface);
++    turn->what = what;
++    what->vtbl->AddRef(what);
++}
++
++/* It finds the target, the viewport, the clip and a rasterizer state in place and sees to the rest. */
++static HRESULT d2d_foreign_run(struct d2d_device_context *context, const struct d2d_foreign_turn *turn,
++        struct d2d_bitmap *bitmap)
++{
++    ID3DDeviceContextState *prev_state;
++    ID3D11DeviceContext1 *d3d_context;
++    D3D11_VIEWPORT vp;
++    HRESULT hr;
++
+     if (!context->foreign_rs)
+     {
+         /* Ours, except that what faces away is not seen. */
+@@ -1910,52 +1980,107 @@
+         ID3D11RasterizerState_GetDesc(context->rs, &rs_desc);
+         rs_desc.CullMode = D3D11_CULL_BACK;
+         if (FAILED(hr = ID3D11Device1_CreateRasterizerState(context->d3d_device, &rs_desc, &context->foreign_rs)))
+-        {
+-            d2d_device_context_set_error(context, hr);
+-            return;
+-        }
++            return hr;
+     }
+ 
+-    aa_room(context, &room);
+-    if (d2d_device_context_get_clip(context, &clip))
+-    {
+-        d2d_rect_intersect(&room, &clip);
+-        soft = clip.left != floorf(clip.left) || clip.top != floorf(clip.top)
+-                || clip.right != floorf(clip.right) || clip.bottom != floorf(clip.bottom);
+-    }
+-    if (!(room.left < room.right && room.top < room.bottom)) d2d_rect_set(&room, 0, 0, 0, 0);
+-    rect.left = floorf(room.left);
+-    rect.top = floorf(room.top);
+-    rect.right = ceilf(room.right);
+-    rect.bottom = ceilf(room.bottom);
+-    vp = (D3D11_VIEWPORT){0, 0, context->pixel_size.width, context->pixel_size.height, 0, 1};
+-
+-    /* An edge between two pixels has to cover what is painted, not to cut it. */
+-    if (soft)
+-    {
+-        aa_push(context, &plain);
+-        if (FAILED(context->error.code)) return;
+-    }
+-
+-    what->vtbl->AddRef(what);
++    vp = (D3D11_VIEWPORT){0, 0, bitmap->pixel_size.width, bitmap->pixel_size.height, 0, 1};
+     if (context->cs) EnterCriticalSection(context->cs);
+     ID3D11Device1_GetImmediateContext1(context->d3d_device, &d3d_context);
+     ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, context->d3d_state, &prev_state);
+     ID3D11DeviceContext1_RSSetViewports(d3d_context, 1, &vp);
+-    ID3D11DeviceContext1_RSSetScissorRects(d3d_context, 1, &rect);
++    ID3D11DeviceContext1_RSSetScissorRects(d3d_context, 1, &turn->rect);
+     ID3D11DeviceContext1_RSSetState(d3d_context, context->foreign_rs);
+-    ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 1, &context->target.bitmap->rtv, NULL);
+-    hr = what->vtbl->draw(what);
++    ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 1, &bitmap->rtv, NULL);
++    hr = turn->what->vtbl->draw(turn->what);
+     ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, prev_state, NULL);
+     ID3D11DeviceContext1_Release(d3d_context);
+     ID3DDeviceContextState_Release(prev_state);
+     if (context->cs) LeaveCriticalSection(context->cs);
+-    what->vtbl->Release(what);
++    return hr;
++}
+ 
+-    if (soft) aa_pop(context, TRUE);
+-    if (FAILED(hr) && SUCCEEDED(context->error.code)) d2d_device_context_set_error(context, hr);
++/* An edge between two pixels has to cover what is painted, not to cut it: painted aside, then put in its place the
++ * way a layer is. Everything the layer looks at is the way it was when the object was handed in. */
++static HRESULT d2d_foreign_run_soft(struct d2d_device_context *context, const struct d2d_foreign_turn *turn)
++{
++    static const D2D1_LAYER_PARAMETERS1 plain = {{-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL,
++            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, {{{1, 0, 0, 1, 0, 0}}}, 1, NULL, D2D1_LAYER_OPTIONS1_NONE};
++    struct d2d_clip_stack clips = context->clip_stack;
++    struct d2d_bitmap *target = context->target.bitmap;
++    D2D1_PIXEL_FORMAT format = context->desc.pixelFormat;
++    BOOL outer_clipped = context->outer_clipped;
++    D2D1_SIZE_U size = context->pixel_size;
++    enum d2d_device_context_target_type type = context->target.type;
++    int room = turn->bitmap->room;
++    HRESULT hr = S_OK;
++
++    if (!d2d_clip_stack_init(&context->clip_stack))
++    {
++        context->clip_stack = clips;
++        return E_OUTOFMEMORY;
++    }
++    d2d_clip_stack_push(&context->clip_stack, &turn->clip);
++    context->outer_clipped = FALSE;
++    context->target.type = D2D_TARGET_BITMAP;
++    context->target.bitmap = turn->bitmap;
++    context->desc.pixelFormat = turn->bitmap->format;
++    context->pixel_size = turn->bitmap->pixel_size;
++    turn->bitmap->room = D2D_ROOM_ALL;
++
++    aa_push(context, &plain);
++    if (SUCCEEDED(context->error.code))
++    {
++        hr = d2d_foreign_run(context, turn, context->target.bitmap);
++        aa_pop(context, TRUE);
++    }
++
++    turn->bitmap->room = room;
++    context->pixel_size = size;
++    context->desc.pixelFormat = format;
++    context->target.bitmap = target;
++    context->target.type = type;
++    context->outer_clipped = outer_clipped;
++    d2d_clip_stack_cleanup(&context->clip_stack);
++    context->clip_stack = clips;
++    return hr;
+ }
+ 
++void d2d_device_context_run_foreign(struct d2d_device_context *context)
++{
++    D2D1_DRAWING_STATE_DESCRIPTION1 state = context->drawing_state;
++    struct d2d_error_state error = context->error;
++    struct d2d_foreign_turn *turns = context->turns;
++    size_t count = context->turn_count, i;
++    HRESULT hr;
++
++    if (!count) return;
++    /* Painting one may lead back here. */
++    context->turns = NULL;
++    context->turn_count = context->turns_size = 0;
++    context->error.code = S_OK;
++
++    for (i = 0; i < count; ++i)
++    {
++        struct d2d_foreign_turn *turn = &turns[i];
++
++        if (SUCCEEDED(context->error.code))
++        {
++            context->drawing_state = turn->state;
++            context->in_turn = TRUE;
++            hr = turn->soft ? d2d_foreign_run_soft(context, turn) : d2d_foreign_run(context, turn, turn->bitmap);
++            context->in_turn = FALSE;
++            if (FAILED(hr) && SUCCEEDED(context->error.code)) d2d_device_context_set_error(context, hr);
++            turn->bitmap->revision = d2d_next_revision();
++        }
++        turn->what->vtbl->Release(turn->what);
++        ID2D1Bitmap1_Release(&turn->bitmap->ID2D1Bitmap1_iface);
++    }
++
++    free(turns);
++    context->drawing_state = state;
++    if (FAILED(error.code)) context->error = error;
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_PopLayer(ID2D1DeviceContext6 *iface)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+@@ -1971,6 +2096,7 @@
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
++    d2d_device_context_run_foreign(context);
+     context->batch = d2d_next_revision();
+     /* d2dflush.c：报一次就清掉，接着还能画。三种目标都等 EndDraw 才送出画面。 */
+     return d2d_device_context_take_error(context, tag1, tag2);
+@@ -2074,7 +2200,7 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_pop_clip(context->target.command_list);
+ 
+-    if (!d2d_device_context_can_draw(context))
++    if (!d2d_device_context_is_ready(context))
+         return;
+ 
+     if (!d2d_clip_stack_pop(&context->clip_stack))
+@@ -2201,6 +2327,7 @@
+     if (!context->drawing)
+         return d2d_device_context_take_error(context, tag1, tag2);
+ 
++    d2d_device_context_run_foreign(context);
+     /* d2ddraw/list/record：EndDraw 结束记录，Close 才封住命令列表。 */
+     if (context->target.type == D2D_TARGET_BITMAP)
+         context->target.bitmap->revision = d2d_next_revision();
+@@ -2595,6 +2722,9 @@
+             return FALSE;
+     }
+ 
++    /* 「不许拿来画」单独给，什么贴图都收：能当画布的、着色器读得到的、只给处理器读的（stagesurf.cpp）。 */
++    if (options == D2D1_BITMAP_OPTIONS_CANNOT_DRAW)
++        return TRUE;
+     if (options && (options & D2D1_BITMAP_OPTIONS_TARGET) != (surface_options & D2D1_BITMAP_OPTIONS_TARGET))
+         return FALSE;
+     if (!(options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW) && (surface_options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW))
+@@ -2604,18 +2734,9 @@
+         if (options & D2D1_BITMAP_OPTIONS_GDI_COMPATIBLE && !(surface_options & D2D1_BITMAP_OPTIONS_GDI_COMPATIBLE))
+             return FALSE;
+         return TRUE;
+-    }
+-
+-    if (options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW)
+-    {
+-        if (!(surface_options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW))
+-            return FALSE;
+-
+-        if (options & D2D1_BITMAP_OPTIONS_CPU_READ && !(surface_options & D2D1_BITMAP_OPTIONS_CPU_READ))
+-            return FALSE;
+     }
+ 
+-    return TRUE;
++    return !(options & D2D1_BITMAP_OPTIONS_CPU_READ) || surface_options & D2D1_BITMAP_OPTIONS_CPU_READ;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateBitmapFromDxgiSurface(ID2D1DeviceContext6 *iface,
+@@ -2960,10 +3081,6 @@
+     /* Note that DPI settings are kept. */
+     memset(&context->desc.pixelFormat, 0, sizeof(context->desc.pixelFormat));
+     memset(&context->pixel_size, 0, sizeof(context->pixel_size));
+-
+-    if (context->bs)
+-        ID3D11BlendState_Release(context->bs);
+-    context->bs = NULL;
+ }
+ 
+ /* 离开这个目标：没弹完的裁剪和层留给它。 */
+@@ -3125,7 +3242,8 @@
+         blend_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+         blend_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+         blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+-        if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &context->bs)))
++        /* Kept when the target goes: what was handed in while it was there may be painted later. */
++        if (!context->bs && FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &context->bs)))
+             WARN("Failed to create blend state, hr %#lx.\n", hr);
+         d2d_device_context_unpark_target(context);
+     }
+@@ -4492,6 +4610,7 @@
+     if (FAILED(hr = d2d_gdi_interop_get_surface(render_target, &surface)))
+         return hr;
+ 
++    d2d_device_context_run_foreign(render_target);
+     hr = IDXGISurface1_GetDC(surface, mode != D2D1_DC_INITIALIZE_MODE_COPY, &render_target->target.hdc);
+     /* Learn「D2D1_DC_INITIALIZE_MODE」：CLEAR 要清成透明黑，DXGI 的 Discard 只保证不保留。 */
+     if (SUCCEEDED(hr) && mode == D2D1_DC_INITIALIZE_MODE_CLEAR)
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -1478,16 +1478,26 @@
+ {
+     TRACE("matrix %p.\n", matrix);
+ 
+-    return (matrix->_11 * matrix->_22 - matrix->_21 * matrix->_12) != 0.0f;
++    return isfinite(1.0f / (matrix->_11 * matrix->_22 - matrix->_21 * matrix->_12));
+ }
+ 
++/* 照真 Windows 的答案（invert.cpp）：先取行列式的倒数再乘，倒数不是个有限的数（太小、不是数）就答不可逆、一格不动 */
+ BOOL WINAPI D2D1InvertMatrix(D2D1_MATRIX_3X2_F *matrix)
+ {
+     D2D1_MATRIX_3X2_F m = *matrix;
++    float r = 1.0f / (m._11 * m._22 - m._21 * m._12);
+ 
+     TRACE("matrix %p.\n", matrix);
+ 
+-    return d2d_matrix_invert(matrix, &m);
++    if (!isfinite(r))
++        return FALSE;
++    matrix->_11 = m._22 * r;
++    matrix->_12 = -m._12 * r;
++    matrix->_21 = -m._21 * r;
++    matrix->_22 = m._11 * r;
++    matrix->_31 = (m._21 * m._32 - m._22 * m._31) * r;
++    matrix->_32 = (m._31 * m._12 - m._11 * m._32) * r;
++    return TRUE;
+ }
+ 
+ float WINAPI D2D1ComputeMaximumScaleFactor(const D2D1_MATRIX_3X2_F *matrix)
