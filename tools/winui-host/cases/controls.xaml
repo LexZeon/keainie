@@ -1,0 +1,12 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+  <StackPanel Spacing="8" Margin="12" HorizontalAlignment="Left">
+    <Button x:Name="button" Content="Button" /><Button x:Name="accent" Content="Accent" Style="{ThemeResource AccentButtonStyle}" /><CheckBox x:Name="check" Content="Check" IsChecked="True" />
+    <ToggleSwitch x:Name="toggle" IsOn="True" /><Slider x:Name="slider" Value="40" Width="200" /><ProgressBar x:Name="progress" Value="60" Width="200" /><ComboBox x:Name="combo" PlaceholderText="Pick" Width="200" />
+    <TextBox x:Name="edit" Text="Text" Width="200" /><InfoBadge x:Name="badge" Value="5" HorizontalAlignment="Left" /><FontIcon x:Name="icon" Glyph="&#xE735;" HorizontalAlignment="Left" />
+  </StackPanel>
+  <StackPanel Spacing="12" Margin="300,12,0,0">
+    <Border x:Name="linear" Height="40"><Border.Background><LinearGradientBrush><GradientStop Color="Red" /><GradientStop Color="Blue" Offset="1" /></LinearGradientBrush></Border.Background></Border>
+    <Grid x:Name="shadow" Height="60" Margin="20" Background="White" CornerRadius="8" Translation="0,0,32"><Grid.Shadow><ThemeShadow /></Grid.Shadow><TextBlock Text="Shadow" Margin="12" /></Grid>
+    <ListView x:Name="list" Height="120"><ListViewItem Content="One" IsSelected="True" /><ListViewItem Content="Two" /></ListView><ProgressRing x:Name="ring" IsActive="True" />
+  </StackPanel>
+</Grid>

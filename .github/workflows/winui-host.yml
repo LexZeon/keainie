@@ -1,0 +1,35 @@
+# 编 tools/winui-host，在真 Windows 上把 cases/ 里的界面各开一遍、截图；包和截图都当附件
+name: winui-host
+on:
+  push:
+    branches: [build-winui-host]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cd tools/winui-host
+          dotnet publish host.csproj -c Release -p:Platform=x64 -o out
+          Get-ChildItem out | Measure-Object -Sum Length
+          Remove-Item out/*.pdb -ErrorAction SilentlyContinue
+      - shell: pwsh
+        run: |
+          cd tools/winui-host
+          ./shoot.ps1
+      - shell: pwsh
+        continue-on-error: true
+        run: |
+          cd tools/winui-host
+          gcc -O1 -w -o look.exe look.c -ldbghelp -ld3d11 -ld2d1 -ldxgi -lole32 -lruntimeobject -luuid
+          foreach ($c in 'one', 'opacity') { cmd /c "look.exe 70 out\host.exe %CD%\cases\$c.xaml 800 500 55 > shots\$c.look 2>&1"; (Get-Item shots/$c.look).Length }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: host, path: tools/winui-host/out, retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: tools/winui-host/shots, retention-days: 5 }

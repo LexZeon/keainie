@@ -1,0 +1,9 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="White">
+  <StackPanel Orientation="Horizontal"><Border Width="100" Background="Red" /><Border Width="100" Background="Blue" /><Border Width="100" Background="Lime" /><Border Width="100" Background="Black" /></StackPanel>
+  <StackPanel Spacing="12" Margin="20">
+    <Border x:Name="plain" Height="60"><Border.Background><AcrylicBrush TintColor="White" TintOpacity="0.5" FallbackColor="Yellow" /></Border.Background></Border>
+    <Border x:Name="theme" Height="60" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" />
+    <Border x:Name="fallback" Height="60"><Border.Background><AcrylicBrush TintColor="White" TintOpacity="0.5" FallbackColor="Yellow" AlwaysUseFallback="True" /></Border.Background></Border>
+    <Border x:Name="flat" Height="60" Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" />
+  </StackPanel>
+</Grid>

@@ -1,0 +1,4 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="#FFF0E0D0">
+  <Button x:Name="go" Content="Open" Margin="40"><Button.Flyout><Flyout Placement="Bottom"><StackPanel Spacing="8"><TextBlock Text="Inside a flyout" /><Button Content="Button" /><CheckBox Content="Check" IsChecked="True" /></StackPanel></Flyout></Button.Flyout></Button>
+  <TextBlock Text="behind behind behind behind behind behind behind" VerticalAlignment="Center" FontSize="24" />
+</Grid>
