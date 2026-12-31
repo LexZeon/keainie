@@ -165,9 +165,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if owner != pid {
                 continue;
             }
-            let Some((parent, mut canvas, look, shape)) =
-                self.windows.with(hwnd.into(), |w| (w.parent, w.canvas(), w.look(), w.shape.clone()))
-            else {
+            let Some((parent, mut canvas, look, shape, clear)) = self.windows.with(hwnd.into(), |w| {
+                (w.parent, w.canvas(), w.look(), w.shape.clone(), w.parent != 0 && w.unpainted())
+            }) else {
                 continue;
             };
             // ADR 0351：先放掉窗口锁再往主线程交 takeSnapshot，各窗口同时开始。
@@ -177,18 +177,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     web.insert(hwnd, (w, h, rx));
                 }
             }
-            let alpha = look.layer.whole_alpha();
+            let alpha = if parent == 0 { look.whole_alpha() } else { look.layer.content_alpha() };
             let key = look
                 .layer
                 .attributes()
                 .ok()
                 .filter(|a| a.flags & LWA_COLORKEY != 0)
                 .map_or(u32::MAX, |a| base_nt::dib::swap(a.key) & 0xffffff);
-            let mut painted = 0;
-            if let Some((w, h, mut pixels)) =
-                (parent == 0 || !self.windows.has_block(parent.into()) || look.layer.is_updated())
-                    .then(|| self.stage_canvas(hwnd))
-                    .flatten()
+            // 1 是有自己的画面，2 是看得透的子窗口（barewin.cpp）：自己画的不算，底下的不让开
+            let mut painted = if clear { 2 } else { 0 };
+            if let Some((w, h, mut pixels)) = (!clear
+                && (parent == 0 || !self.windows.has_block(parent.into()) || look.layer.is_updated()))
+            .then(|| self.stage_canvas(hwnd))
+            .flatten()
             {
                 // Window/layered_*、Glass：预乘像素和玻璃在源分辨率处理，整窗透明度等子树叠好再乘。
                 if look.changes_pixels() && w > 0 {
@@ -300,6 +301,8 @@ struct Window {
     shape: Option<Region>,
     canvas: Rect,
     painted: bool,
+    /// 看得透的子窗口：底下的不让开
+    clear: bool,
 }
 
 fn rect(words: &mut std::str::SplitWhitespace<'_>) -> Option<Rect> {
@@ -312,7 +315,10 @@ fn window(line: &str) -> Option<(u32, Window)> {
     let hwnd = words.next()?.parse().ok()?;
     let alpha = words.next()?.parse().ok()?;
     let key = words.next()?.parse().ok()?;
-    let painted = words.next()? == "1";
+    let (painted, clear) = match words.next()? {
+        "1" => (true, false),
+        kind => (false, kind == "2"),
+    };
     let canvas = rect(&mut words)?;
     let shape = if words.next() == Some("shape") {
         let mut pieces = Vec::new();
@@ -323,7 +329,7 @@ fn window(line: &str) -> Option<(u32, Window)> {
     } else {
         None
     };
-    Some((hwnd, Window { alpha, key, shape, canvas, painted }))
+    Some((hwnd, Window { alpha, key, shape, canvas, painted, clear }))
 }
 
 #[derive(Default)]
@@ -530,7 +536,7 @@ impl View<'_> {
                         .scene
                         .windows
                         .get(&kid.hwnd)
-                        .is_none_or(|w| w.alpha == 255 && w.key == u32::MAX && !w.painted)
+                        .is_none_or(|w| w.alpha == 255 && w.key == u32::MAX && !w.painted && !w.clear)
                 {
                     bare = cut(&bare, &extent, RGN_DIFF);
                 }
@@ -636,7 +642,10 @@ mod tests {
                 style: WS_CLIPCHILDREN,
                 ..Card::default()
             });
-            self.windows.insert(hwnd, Window { alpha: 255, key: u32::MAX, canvas: r, painted: false, shape: None });
+            self.windows.insert(
+                hwnd,
+                Window { alpha: 255, key: u32::MAX, canvas: r, painted: false, clear: false, shape: None },
+            );
         }
 
         fn fill(&mut self, hwnd: u32, kind: u32, pixels: &[u32]) {

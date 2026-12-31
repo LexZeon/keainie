@@ -1,0 +1,16 @@
+covers plain: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+covers layered: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+covers bare: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+covers both: 0000ff 0000ff 007fff
+  the low one: 0000ff 007fff 00ffff
+clips plain: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+clips layered: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+clips bare: 0000ff 007f80 00ff00
+  the low one: 007f80 00ff00 00ffff
+clips both: 0000ff 0000ff 007fff
+  the low one: 0000ff 007fff 00ffff

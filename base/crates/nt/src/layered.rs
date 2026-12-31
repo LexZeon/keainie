@@ -176,6 +176,15 @@ impl Layer {
         }
     }
 
+    /// 合成、交换链的内容整扇乘的透明度：还没说怎么透明的，自己画的看不见，它们照样看得见（barewin.cpp 的 layered none）
+    pub fn content_alpha(&self) -> u8 {
+        if self.mode == Mode::Untouched {
+            255
+        } else {
+            self.whole_alpha()
+        }
+    }
+
     /// 带透明度上屏的像素（整扇的透明度不算在里面，Mac 的窗口自己乘）：当透明的颜色是 0，别的不透明；程序交来的原样
     pub fn cut(&self, pixel: u32) -> u32 {
         match self.mode {
@@ -257,18 +266,37 @@ pub struct Look {
     pub shape: Option<std::sync::Arc<crate::region::Region>>,
     /// 有边框的（[`Look::of`]）
     framed: bool,
+    /// 有标题栏的
+    titled: bool,
 }
 
 impl Look {
     pub fn of(layer: Layer, glass: Glass, style: u32) -> Look {
         use crate::window::{WS_CAPTION, WS_THICKFRAME};
-        let framed = style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION;
-        // 有边框的没画到的地方，后面是系统画的底，不是背后的窗口
-        Look { layer, glass: Glass { bare: glass.bare && !framed, ..glass }, framed, shape: None }
+        let titled = style & WS_CAPTION == WS_CAPTION;
+        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || titled, titled, shape: None }
     }
 
     pub fn shaped(self, shape: Option<std::sync::Arc<crate::region::Region>>) -> Look {
         Look { shape, ..self }
+    }
+
+    /// 同 [`Look::shown`]，不乘整扇的透明度：先和合成的内容叠好，再整个乘
+    pub fn before_fading(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
+        if self.has(at) {
+            self.cut(pixel, at, size)
+        } else {
+            0
+        }
+    }
+
+    /// 整扇乘的透明度。还没说怎么透明的，只剩合成、交换链的内容（自己画的由 [`Look::cut`] 去掉）；有标题栏的整扇看不见
+    pub fn whole_alpha(&self) -> u8 {
+        if self.titled {
+            self.layer.whole_alpha()
+        } else {
+            self.layer.content_alpha()
+        }
     }
 
     /// 不透明、也不用混：画面原样上屏
@@ -276,9 +304,14 @@ impl Look {
         self.layer.is_plain() && self.glass.is_none() && self.shape.is_none()
     }
 
+    /// 看得透的地方后面是系统画的底，不是背后的窗口：有边框的，还没说怎么透明的除外
+    fn backed(&self) -> bool {
+        self.framed && self.layer.draws()
+    }
+
     /// 画面的像素上屏时要不要带透明度（整扇一个透明度的不用）
     pub fn has_clear_pixels(&self) -> bool {
-        self.layer.has_clear_pixels() || (!self.glass.is_none() && !self.framed) || self.shape.is_some()
+        self.layer.has_clear_pixels() || (!self.glass.is_none() && !self.backed()) || self.shape.is_some()
     }
 
     /// 上屏的不是画面里存的那些数，要一个个换（[`Look::cut`]）
@@ -299,7 +332,8 @@ impl Look {
     /// `size` 大的画面里 `at` 那一点的像素上屏时是什么（0xAARRGGBB，颜色乘过透明度；整扇的透明度、形状不算在里面）
     pub fn cut(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
         if self.glass.bare {
-            return 0;
+            // 有边框的，没有合成内容的地方真机也看得见背后的窗口（barewin.cpp 的 framed）；Mac 带边框的窗口照旧不透明，给系统画的底
+            return if self.backed() { 0xff00_0000 | FRAME } else { 0 };
         }
         let cut = self.layer.cut(pixel);
         // 分层窗口当透明的那种颜色照样透明；程序整张交来的画面不归玻璃管
@@ -317,7 +351,7 @@ impl Look {
         if !self.has(at) {
             return 0;
         }
-        match self.layer.whole_alpha() {
+        match self.whole_alpha() {
             255 => self.cut(pixel, at, size),
             alpha => scaled(self.cut(pixel, at, size), alpha),
         }
@@ -544,10 +578,17 @@ mod tests {
         }
         let top = none.extended([0, 0, 10, 0]);
         assert_eq!(through(plain, top, WS_CAPTION | WS_THICKFRAME, 25), SOLID, "framed_top_below");
-        // comprt：WS_EX_NOREDIRECTIONBITMAP 的窗口自己画的不算，露出背后；有边框的不管
+        // comprt：WS_EX_NOREDIRECTIONBITMAP 的窗口自己画的不算，露出背后；有边框的 Mac 上不透明，是白的
         let bare = none.bared(true);
         assert_eq!(popup(bare, 5), ["604020"; 10].join(" "));
-        assert_eq!(through(plain, bare, WS_POPUP | WS_CAPTION, 5), SOLID);
+        assert_eq!(through(plain, bare, WS_POPUP | WS_CAPTION, 5), ["FFFFFF"; 10].join(" "));
+        // 还没说怎么透明的（barewin.cpp 的 framed）：自己画的看不见，合成的内容照样看得见；有标题栏的整扇看不见
+        let (seen, hidden) = (Layer::created(true), ["604020"; 10].join(" "));
+        for (style, alpha) in [(WS_POPUP, 255), (WS_POPUP | WS_THICKFRAME, 255), (WS_POPUP | WS_CAPTION, 0)] {
+            let look = Look::of(seen, bare, style);
+            assert_eq!((through(seen, bare, style, 5), look.whole_alpha()), (hidden.clone(), alpha), "{style:x}");
+            assert!(look.has_clear_pixels(), "{style:x}");
+        }
         // 分层的再乘整扇的透明度
         let half = Layer::created(true).set(0, 128, LWA_ALPHA).unwrap();
         let want = "604020 604020 483058 30A010 D4B89C 614121 483018 9C2814 E0C0A0 5B3A19";

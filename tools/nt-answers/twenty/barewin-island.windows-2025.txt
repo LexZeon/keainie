@@ -1,0 +1,24 @@
+plain none: 0000ff 007f80 ffff00
+  deep: 007f80 ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+layered none: 0000ff 0000ff ffff00
+  deep: 0000ff ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+layered 255: 0000ff 007f80 ffff00
+  deep: 007f80 ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+layered 128: 007fff 0040bf ffff00
+  deep: 0040bf ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+bare none: 0000ff 007f80 ffff00
+  deep: 007f80 ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+both none: 0000ff 0000ff ffff00
+  deep: 0000ff ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+both 255: 0000ff 0000ff ffff00
+  deep: 0000ff ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00
+both 128: 007fff 0000ff ffff00
+  deep: 0000ff ffff00 ff00ff
+  sent down: 00ffff 0000ff ffff00

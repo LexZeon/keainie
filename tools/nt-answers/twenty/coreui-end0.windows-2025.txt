@@ -1,0 +1,15 @@
+13 00000000 some high 4
+13 again 00000000 another
+5 00000000
+5 again 87b20803
+5 another name 00000000
+5 the name, another id 87b20803
+5 a wrong id 87b20806
+5 id 1 87b20806
+5 empty 80004003
+refs 1 1 1 told 0
+5 from another three 87b20803
+goes 1
+goes 0; 5 the name after 87b20803
+goes 0 0 0 told 0
+told 0

@@ -1,0 +1,14 @@
+empty, bad flags 80070057
+bad flags, no id 80070057
+bad flags, no host 80070057
+taken, no id 87b20806
+taken, no host 87b20803
+case 00000000
+case, a host 87b20803
+32 long 00000000
+64 long 00000000
+128 long 00000000
+256 long 00000000
+511 long 00000000
+gone, empty 87b10201
+gone, bad flags 87b10201

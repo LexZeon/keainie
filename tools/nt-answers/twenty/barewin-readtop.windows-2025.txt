@@ -1,0 +1,8 @@
+plain none: 00ff00 030201 clip 2 60x60
+layered none: ffffffff ffffffff clip 1 0x0
+layered 255: 00ff00 030201 clip 2 60x60
+layered 128: 00ff00 030201 clip 2 60x60
+bare none: ffffffff ffffffff clip 1 0x0
+both none: ffffffff ffffffff clip 1 0x0
+both 255: ffffffff ffffffff clip 1 0x0
+both 128: ffffffff ffffffff clip 1 0x0

@@ -3,7 +3,8 @@
 //! 记在窗口上（[`base_nt::window::Window::layer`]），上屏、截图、点选时照它算。程序整张交来的画面就放在窗口的画面缓冲里，
 //! 像素是乘过透明度的，盖住整个窗口（边框、标题栏那里也是它的）。参数的摆法照 Wine 的 ntuser.h（线索）。
 //!
-//! 没做的：子窗口的透明（Windows 8 起有；我们一个顶层窗口才有一份画面），照不透明的画，说一次。
+//! 子窗口的透明（Windows 8 起有）只做了没有自己底图的那几种（[`base_nt::window::Window::unpainted`]）：GDI 画的看不见，
+//! 合成的内容照叠、照乘透明度。没做的：自己画了又要半透明、挖颜色的子窗口（我们一个顶层窗口才有一份画面），照不透明的画，说一次。
 //! 不一样的：ULW_COLORKEY 和 ULW_ALPHA 一起给时，当透明的颜色真 Windows 看不见可是点得到（`Window/layered_update_key_alpha`），我们点到底下去。
 
 use super::bitmap::Target;
@@ -226,17 +227,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口透明的样子换成 `new`：记下，Mac 那一半跟着换；从程序自己交画面换过来、换过去的画面从头来；
     /// 窗口上画的从看不见变成看得见的，整个重画（真 Windows 的 `Window/layered_switch_seen`：WM_PAINT 里带边框、背景）
     fn relayer(&self, hwnd: u32, new: Layer) {
-        let Some((old, visible, child, client)) = self.windows.with(u64::from(hwnd), |w| {
-            (std::mem::replace(&mut w.layer, new), w.style & WS_VISIBLE != 0, w.parent != 0, w.client)
+        let Some((old, visible, child, client, unpainted)) = self.windows.with(u64::from(hwnd), |w| {
+            let old = std::mem::replace(&mut w.layer, new);
+            (old, w.style & WS_VISIBLE != 0, w.parent != 0, w.client, w.unpainted())
         }) else {
             return;
         };
         if old == new {
             return;
         }
-        if child {
-            self.not_done("NtUserSetLayeredWindowAttributes", 0, Some("子窗口的透明（照不透明的画）"));
-            return;
+        if child && !unpainted && (new.whole_alpha() != 255 || new.has_clear_pixels()) {
+            self.not_done("NtUserSetLayeredWindowAttributes", 0, Some("自己画的子窗口的透明（照不透明的画）"));
         }
         if old.is_updated() != new.is_updated() {
             self.forget_canvas(hwnd);
@@ -249,6 +250,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
             self.sync_paint(hwnd);
             self.invalidate_children(hwnd);
+        }
+        if child {
+            self.settle_drawn(None);
+            return;
         }
         self.dress(hwnd);
         self.present_all(hwnd);
@@ -293,9 +298,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let layer = look.layer;
         (!look.is_plain()).then(|| crate::cocoa::Clear {
             pixels: look.has_clear_pixels(),
-            alpha: f64::from(layer.whole_alpha()) / 255.0,
+            alpha: f64::from(look.whole_alpha()) / 255.0,
             // WS_EX_TRANSPARENT 只有分层的窗口才点不到（`Glass/click_through`）
-            passes: !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.whole_alpha() == 0),
+            // 还没说怎么透明的，有合成内容的地方点得到；别处是透明的像素，AppKit 自己让过去
+            passes: !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.content_alpha() == 0),
             solid: look.solid(),
         })
     }
@@ -349,8 +355,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         loop {
             let found = self.windows.window_under_at(x, y, crate::display::input_scale(), &clear)?;
             let (top, guests) = self.windows.top_and_guests(found)?;
-            let (layer, ex_style) = self.windows.with(u64::from(top), |w| (w.layer, w.ex_style))?;
-            if layer.is_plain() {
+            // 没有底图的没有颜色可挖（barewin.cpp 的 popup both key）；还没说怎么透明的点得到
+            let (layer, ex_style, unpainted) =
+                self.windows.with(u64::from(top), |w| (w.layer, w.ex_style, w.unpainted()))?;
+            if layer.is_plain() || unpainted && layer.content_alpha() != 0 && ex_style & WS_EX_TRANSPARENT == 0 {
                 return Some((found, guests));
             }
             let area = self.canvas_area(top)?;
@@ -441,12 +449,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.visible(u64::from(top)) {
             return;
         }
+        // 半透明的窗口上有合成的内容：先叠好再整个乘（barewin.cpp 的 popup layered 128）
+        let alpha = self.windows.with(u64::from(top), |w| w.look().whole_alpha()).unwrap_or(255);
+        if alpha != 255 && crate::cocoa::offscreen::has_picture() {
+            let mut group = vec![0; out.len()];
+            self.lay_one(top, area, &mut group, true);
+            for (to, pixel) in out.iter_mut().zip(group) {
+                if pixel != 0 {
+                    *to = lay_over(base_nt::layered::scaled(pixel, alpha), *to);
+                }
+            }
+        } else {
+            self.lay_one(top, area, out, false);
+        }
+    }
+
+    /// 同上，`whole` 的不乘整扇的透明度
+    fn lay_one(&self, top: u32, area: Rect, out: &mut [u32], whole: bool) {
         let width = area.width().max(0) as usize;
         let (Some(canvas), Some((window, look))) =
             (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.look())))
         else {
             return;
         };
+        let shade =
+            |pixel, at, size| if whole { look.before_fading(pixel, at, size) } else { look.shown(pixel, at, size) };
         // 平常的（不透明的）窗口一行行抄：录屏的一秒抄几十回整个屏幕，一点点叠一次要几十毫秒
         let plain = look.is_plain();
         if plain {
@@ -489,14 +516,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = plus((x, y), (window.left, window.top));
                 let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
                 // 边框不在画面里，不归玻璃管：只乘整扇的透明度
-                (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
+                (!inside).then(|| shade(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
             });
         }
         if !plain {
             self.with_canvas(top, |surface| {
                 put(canvas, &|x, y| {
                     let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
-                    Some(look.shown(*pixel, (x, y), size))
+                    Some(shade(*pixel, (x, y), size))
                 });
             });
         }
@@ -510,13 +537,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&area) || !offscreen::has_picture() {
             return;
         }
-        let windows: Vec<_> = std::iter::once(top).chain(self.windows.descendants(top, None)).collect();
         let mut draw = |hwnd, above| {
             let Some((client, seen)) = self.layer_part(hwnd, above == Some(true)) else { return };
             if !seen.rects().iter().any(|r| !is_empty(&intersect(r, &area))) {
                 return;
             }
-            let Some((wide, high, pixels)) = offscreen::picture_of(hwnd, above) else { return };
+            let Some((wide, high, mut pixels)) = offscreen::picture_of(hwnd, above) else { return };
+            let alpha = self.content_alpha(hwnd, top);
+            if alpha != 255 {
+                pixels.iter_mut().for_each(|p| *p = base_nt::layered::scaled(*p, alpha));
+            }
             let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
             for piece in seen.rects() {
                 rows(out, area, *piece, |line, x, y| {
@@ -531,14 +561,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         let include_swap = crate::cocoa::headless() || !self.windows.has_block(top.into());
-        for &hwnd in &windows {
+        for (hwnd, first) in self.windows.painted_order(top) {
+            if !first {
+                draw(hwnd, Some(true));
+                continue;
+            }
             if include_swap {
                 draw(hwnd, None);
             }
             draw(hwnd, Some(false));
-        }
-        for hwnd in windows.into_iter().rev() {
-            draw(hwnd, Some(true));
         }
     }
 }

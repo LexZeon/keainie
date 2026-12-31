@@ -7,7 +7,7 @@
 chromium/plife.c	chromium/plife-front.windows-2025.txt	15	-luser32	front
 chromium/plife.c	chromium/plife-owner.windows-2025.txt	2	-luser32	owner
 chromium/plife.c	chromium/plife-many.windows-2025.txt	2	-luser32	many
-layered.c	layered/windows-2025.tsv	87	-luser32 -lgdi32
+layered.c	layered/windows-2025.tsv	86	-luser32 -lgdi32
 afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
 firmware.c	firmware/windows-2025.tsv	27	-
@@ -1543,3 +1543,66 @@ twenty/themeanim.c	twenty/themeanim-wrong.windows-2025.txt	39	-luxtheme	wrong
 twenty/themeanim.c	twenty/themeanim-wrong.windows-2025.txt	39	-m32 -luxtheme	wrong
 twenty/d2daround.cpp	twenty/d2daround.windows-2025.txt	85	-ld3d11 -ldxgi -ld2d1 -lole32 -luuid	
 twenty/d2daround.cpp	twenty/d2daround.windows-2025.txt	85	-m32 -ld3d11 -ldxgi -ld2d1 -lole32 -luuid	
+# 没有自己底图的窗口（WS_EX_NOREDIRECTIONBITMAP、还没说怎么透明的 WS_EX_LAYERED），顶层的和子窗口：看得见什么、谁挖谁、要不要重画、点不点得到
+twenty/barewin.cpp	twenty/barewin-child.windows-2025.txt	24	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	child
+twenty/barewin.cpp	twenty/barewin-child.windows-2025.txt	24	-m32 -ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	child
+twenty/barewin.cpp	twenty/barewin-popup.windows-2025.txt	30	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	popup
+twenty/barewin.cpp	twenty/barewin-popup.windows-2025.txt	30	-m32 -ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	popup
+twenty/barewin.cpp	twenty/barewin-stack.windows-2025.txt	16	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	stack
+twenty/barewin.cpp	twenty/barewin-later.windows-2025.txt	12	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	later
+twenty/barewin.cpp	twenty/barewin-read.windows-2025.txt	4	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	read
+twenty/barewin.cpp	twenty/barewin-region.windows-2025.txt	52	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	region
+twenty/barewin.cpp	twenty/barewin-region.windows-2025.txt	52	-m32 -ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	region
+twenty/barewin.cpp	twenty/barewin-update.windows-2025.txt	102	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	update
+twenty/barewin.cpp	twenty/barewin-update.windows-2025.txt	102	-m32 -ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	update
+twenty/barewin.cpp	twenty/barewin-hit.windows-2025.txt	38	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	hit
+twenty/barewin.cpp	twenty/barewin-readtop.windows-2025.txt	8	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	readtop
+twenty/barewin.cpp	twenty/barewin-framed.windows-2025.txt	48	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	framed
+twenty/barewin.cpp	twenty/barewin-island.windows-2025.txt	22	-ldcomp -ld3d11 -ldxgi -lole32 -luuid -lgdi32 -luser32	island
+# CoreUICreate：一条线程一份会话，登记主人、按名字找号（WinUI 3 开窗口要的）
+twenty/coreui.c	twenty/coreui-apart.windows-2025.txt	16	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	apart
+twenty/coreui.c	twenty/coreui-apart.windows-2025.txt	16	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	apart
+twenty/coreui.c	twenty/coreui-order.windows-2025.txt	14	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	order
+twenty/coreui.c	twenty/coreui-order.windows-2025.txt	14	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	order
+twenty/coreui.c	twenty/coreui-made.windows-2025.txt	17	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	made
+twenty/coreui.c	twenty/coreui-made.windows-2025.txt	17	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	made
+twenty/coreui.c	twenty/coreui-eight.windows-2025.txt	18	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	eight
+twenty/coreui.c	twenty/coreui-eight.windows-2025.txt	18	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	eight
+twenty/coreui.c	twenty/coreui-three.windows-2025.txt	17	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	three
+twenty/coreui.c	twenty/coreui-three.windows-2025.txt	17	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	three
+twenty/coreui.c	twenty/coreui-told1.windows-2025.txt	1	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told1
+twenty/coreui.c	twenty/coreui-told1.windows-2025.txt	1	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told1
+twenty/coreui.c	twenty/coreui-told2.windows-2025.txt	1	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told2
+twenty/coreui.c	twenty/coreui-told2.windows-2025.txt	1	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told2
+twenty/coreui.c	twenty/coreui-told3.windows-2025.txt	1	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told3
+twenty/coreui.c	twenty/coreui-told3.windows-2025.txt	1	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	told3
+twenty/coreui.c	twenty/coreui-end0.windows-2025.txt	15	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end0
+twenty/coreui.c	twenty/coreui-end0.windows-2025.txt	15	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end0
+twenty/coreui.c	twenty/coreui-end1.windows-2025.txt	14	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end1
+twenty/coreui.c	twenty/coreui-end1.windows-2025.txt	14	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end1
+twenty/coreui.c	twenty/coreui-end2.windows-2025.txt	3	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end2
+twenty/coreui.c	twenty/coreui-end2.windows-2025.txt	3	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end2
+twenty/coreui.c	twenty/coreui-end3.windows-2025.txt	4	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end3
+twenty/coreui.c	twenty/coreui-end3.windows-2025.txt	4	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end3
+twenty/coreui.c	twenty/coreui-end4.windows-2025.txt	5	-lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end4
+twenty/coreui.c	twenty/coreui-end4.windows-2025.txt	5	-m32 -lole32 -luuid -lruntimeobject -ladvapi32 -luser32	end4
+twenty/surfsize.cpp	twenty/surfsize-who.windows-2025.txt	3	-ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	who
+twenty/surfsize.cpp	twenty/surfsize-who.windows-2025.txt	3	-m32 -ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	who
+twenty/surfsize.cpp	twenty/surfsize-sizes.windows-2025.txt	18	-ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	sizes
+twenty/surfsize.cpp	twenty/surfsize-sizes.windows-2025.txt	18	-m32 -ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	sizes
+twenty/surfsize.cpp	twenty/surfsize-busy.windows-2025.txt	2	-ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	busy
+twenty/surfsize.cpp	twenty/surfsize-busy.windows-2025.txt	2	-m32 -ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	busy
+twenty/surfsize.cpp	twenty/surfsize-keep.windows-2025.txt	35	-ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	keep
+twenty/surfsize.cpp	twenty/surfsize-keep.windows-2025.txt	35	-m32 -ldcomp -ld3d11 -ldxgi -lgdi32 -luser32 -lole32 -luuid	keep
+twenty/effcaps.c	twenty/effcaps-who.windows-2025.txt	8	-lole32 -lruntimeobject -luser32 -luuid	who
+twenty/effcaps.c	twenty/effcaps-who.windows-2025.txt	8	-m32 -lole32 -lruntimeobject -luser32 -luuid	who
+twenty/effcaps.c	twenty/effcaps-window.windows-2025.txt	10	-lole32 -lruntimeobject -luser32 -luuid	window
+twenty/effcaps.c	twenty/effcaps-window.windows-2025.txt	10	-m32 -lole32 -lruntimeobject -luser32 -luuid	window
+twenty/effcaps.c	twenty/effcaps-ask.windows-2025.txt	2	-lole32 -lruntimeobject -luser32 -luuid	ask
+twenty/effcaps.c	twenty/effcaps-ask.windows-2025.txt	2	-m32 -lole32 -lruntimeobject -luser32 -luuid	ask
+twenty/effcaps.c	twenty/effcaps-changed.windows-2025.txt	7	-lole32 -lruntimeobject -luser32 -luuid	changed
+twenty/effcaps.c	twenty/effcaps-changed.windows-2025.txt	7	-m32 -lole32 -lruntimeobject -luser32 -luuid	changed
+twenty/effcaps.c	twenty/effcaps-view.windows-2025.txt	3	-lole32 -lruntimeobject -luser32 -luuid	view
+twenty/effcaps.c	twenty/effcaps-view.windows-2025.txt	3	-m32 -lole32 -lruntimeobject -luser32 -luuid	view
+twenty/effcaps.c	twenty/effcaps-bare.windows-2025.txt	4	-lole32 -lruntimeobject -luser32 -luuid	bare
+twenty/effcaps.c	twenty/effcaps-bare.windows-2025.txt	4	-m32 -lole32 -lruntimeobject -luser32 -luuid	bare

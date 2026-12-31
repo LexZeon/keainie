@@ -1,0 +1,12 @@
+plain to layered: 080000 0000ff 007f80 00ff00
+plain to bare: 000000 0000ff 007f80 00ff00
+plain to both: 080000 0000ff 007f80 00ff00
+layered to plain: 000000 0000ff 007f80 00ff00
+layered to bare: 000000 0000ff 007f80 00ff00
+layered to both: 080000 0000ff 007f80 00ff00
+bare to plain: 200000 0000ff 007f80 00ff00
+bare to layered: 280000 0000ff 007f80 00ff00
+bare to both: 280000 0000ff 007f80 00ff00
+both to plain: 200000 0000ff 007f80 00ff00
+both to layered: 280000 0000ff 7f0080 ff0000
+both to bare: 200000 0000ff 007f80 00ff00

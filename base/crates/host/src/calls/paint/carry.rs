@@ -48,7 +48,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match parent {
             0 => extent,
-            _ => self.uncovered_part(hwnd, extent, false),
+            _ => self.uncovered_part(hwnd, extent, false, false),
         }
     }
 

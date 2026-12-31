@@ -1,0 +1,407 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：图能改大小，答得出特效支不支持，要不到接口时说一声
+
+图的私有接口 {5680c979-…} 里改大小那一格：窗口改大小、弹框都叫它，以前要不到，程序整个退出（twenty/surfsize.cpp）。
+CompositionCapabilities 是公开的系统类，程序画毛玻璃以前先问它（twenty/effcaps.c）。
+打开 trace+dcomp、warn+dcomp 时说清楚画了哪几笔、要不到哪个接口，平常一笔也不多做。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -4,6 +4,7 @@
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+ SOURCES = \
++	caps.c \
+ 	device.c \
+ 	winrt.c \
+ 	device3.idl \
+--- /dev/null
++++ b/dlls/dcomp/caps.c
+@@ -0,0 +1,219 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Windows.UI.Composition.CompositionCapabilities（Learn 有公开文档）：程序画毛玻璃一类的特效以前先问支不支持、快不快，
++ * 问不到就不画。线程上没有派发队列答拒绝访问；给什么窗口都行，每问一次给新的一个（考题 twenty/effcaps.c）。
++ * 真 Windows 上没有显卡时答「支持、不快」；这里画的活总是交给显卡，两样都答是，也不会半路变，所以那个事件只登记、不响。 */
++#include "private.h"
++#include "activation.h"
++#include "roapi.h"
++#include "winstring.h"
++#define WIDL_using_Windows_System
++#include "windows.system.h"
++
++static const GUID IID_capabilities = {0x8253353e,0xb517,0x48bc,{0xb1,0xe8,0x4b,0x35,0x61,0xa2,0xe1,0x81}};
++static const GUID IID_capabilities_statics = {0xf7b7a86e,0x6416,0x49e5,{0x8d,0xdf,0xaf,0xe9,0x49,0xe2,0x05,0x62}};
++/* windows.ui.composition.interop.h：ICompositionCapabilitiesInteropFactory */
++static const GUID IID_capabilities_interop = {0x2c9db356,0xe70d,0x4642,{0x82,0x98,0xbc,0x4a,0xa5,0xb4,0x86,0x5c}};
++/* TypedEventHandler<CompositionCapabilities, Object>，按公开的编号规则（WinRT 类型系统，参数化类型）算出来的 */
++static const GUID IID_changed_handler = {0x6e8cc6f4,0x6cf5,0x5994,{0x94,0x47,0x72,0x61,0x71,0x23,0x6e,0xa8}};
++
++static const WCHAR class_name[] = L"Windows.UI.Composition.CompositionCapabilities";
++
++struct listener { struct listener *next; INT64 token; IUnknown *handler; };
++struct capabilities
++{
++    const struct capabilities_vtbl *vtbl;
++    LONG refs;
++    INT64 token;
++    struct listener *listeners;
++};
++struct capabilities_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(struct capabilities *i, REFIID id, void **out);
++    ULONG (WINAPI *AddRef)(struct capabilities *i);
++    ULONG (WINAPI *Release)(struct capabilities *i);
++    HRESULT (WINAPI *GetIids)(struct capabilities *i, ULONG *count, IID **ids);
++    HRESULT (WINAPI *GetRuntimeClassName)(struct capabilities *i, HSTRING *name);
++    HRESULT (WINAPI *GetTrustLevel)(struct capabilities *i, TrustLevel *level);
++    HRESULT (WINAPI *AreEffectsSupported)(struct capabilities *i, boolean *out);
++    HRESULT (WINAPI *AreEffectsFast)(struct capabilities *i, boolean *out);
++    HRESULT (WINAPI *add_Changed)(struct capabilities *i, IUnknown *handler, INT64 *token);
++    HRESULT (WINAPI *remove_Changed)(struct capabilities *i, INT64 token);
++};
++
++static HRESULT WINAPI capabilities_QueryInterface(struct capabilities *i, REFIID id, void **out)
++{
++    *out = NULL;
++    if (!IsEqualIID(id,&IID_IUnknown) && !IsEqualIID(id,&IID_IInspectable) && !IsEqualIID(id,&IID_IAgileObject)
++            && !IsEqualIID(id,&IID_capabilities)) return E_NOINTERFACE;
++    InterlockedIncrement(&i->refs);
++    *out = i;
++    return S_OK;
++}
++
++static ULONG WINAPI capabilities_AddRef(struct capabilities *i)
++{
++    return InterlockedIncrement(&i->refs);
++}
++
++static ULONG WINAPI capabilities_Release(struct capabilities *i)
++{
++    ULONG refs = InterlockedDecrement(&i->refs);
++    if (!refs)
++    {
++        struct listener *l, *next;
++        for (l = i->listeners; l; l = next)
++        {
++            next = l->next;
++            IUnknown_Release(l->handler);
++            free(l);
++        }
++        free(i);
++    }
++    return refs;
++}
++
++static HRESULT one_id(const IID *id, ULONG *count, IID **ids)
++{
++    *count = 0;
++    if (!(*ids = CoTaskMemAlloc(sizeof(**ids)))) return E_OUTOFMEMORY;
++    **ids = *id;
++    *count = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI capabilities_GetIids(struct capabilities *i, ULONG *count, IID **ids)
++{
++    return one_id(&IID_capabilities,count,ids);
++}
++
++static HRESULT WINAPI capabilities_GetRuntimeClassName(struct capabilities *i, HSTRING *name)
++{
++    return WindowsCreateString(class_name,ARRAY_SIZE(class_name)-1,name);
++}
++
++static HRESULT WINAPI capabilities_GetTrustLevel(struct capabilities *i, TrustLevel *level)
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI capabilities_yes(struct capabilities *i, boolean *out)
++{
++    *out = TRUE;
++    return S_OK;
++}
++
++static HRESULT WINAPI capabilities_add_Changed(struct capabilities *i, IUnknown *handler, INT64 *token)
++{
++    struct listener *l;
++    HRESULT hr;
++    if (!handler) return E_INVALIDARG;
++    *token = 0;
++    if (!(l = calloc(1,sizeof(*l)))) return E_OUTOFMEMORY;
++    if (FAILED(hr = IUnknown_QueryInterface(handler,&IID_changed_handler,(void **)&l->handler)))
++    {
++        free(l);
++        return hr;
++    }
++    scene_lock();
++    l->next = i->listeners;
++    i->listeners = l;
++    *token = l->token = ++i->token;
++    scene_unlock();
++    return S_OK;
++}
++
++static HRESULT WINAPI capabilities_remove_Changed(struct capabilities *i, INT64 token)
++{
++    struct listener *l, **p;
++    scene_lock();
++    for (p = &i->listeners; *p && (*p)->token != token; p = &(*p)->next) {}
++    if ((l = *p)) *p = l->next;
++    scene_unlock();
++    if (l) IUnknown_Release(l->handler);
++    free(l);
++    return S_OK;
++}
++
++static const struct capabilities_vtbl capabilities_vtbl =
++{
++    capabilities_QueryInterface, capabilities_AddRef, capabilities_Release,
++    capabilities_GetIids, capabilities_GetRuntimeClassName, capabilities_GetTrustLevel,
++    capabilities_yes, capabilities_yes, capabilities_add_Changed, capabilities_remove_Changed
++};
++
++static HRESULT make(struct capabilities **out)
++{
++    static const WCHAR queue_class[] = L"Windows.System.DispatcherQueue";
++    IDispatcherQueueStatics *statics;
++    IDispatcherQueue *queue = NULL;
++    struct capabilities *o;
++    HSTRING_HEADER header;
++    HSTRING text;
++    HRESULT hr;
++    *out = NULL;
++    if (FAILED(hr = WindowsCreateStringReference(queue_class,ARRAY_SIZE(queue_class)-1,&header,&text))) return hr;
++    if (FAILED(hr = RoGetActivationFactory(text,&IID_IDispatcherQueueStatics,(void **)&statics))) return hr;
++    IDispatcherQueueStatics_GetForCurrentThread(statics,&queue);
++    IDispatcherQueueStatics_Release(statics);
++    if (!queue) return E_ACCESSDENIED;
++    IDispatcherQueue_Release(queue);
++    if (!(o = calloc(1,sizeof(*o)))) return E_OUTOFMEMORY;
++    o->vtbl = &capabilities_vtbl;
++    o->refs = 1;
++    *out = o;
++    return S_OK;
++}
++
++/* 工厂：两头都通向同一个 make()。整个进程一份，不计数。 */
++struct maker { const struct maker_vtbl *vtbl; };
++struct maker_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(struct maker *i, REFIID id, void **out);
++    ULONG (WINAPI *AddRef)(struct maker *i);
++    ULONG (WINAPI *Release)(struct maker *i);
++    HRESULT (WINAPI *GetIids)(struct maker *i, ULONG *count, IID **ids);
++    HRESULT (WINAPI *GetRuntimeClassName)(struct maker *i, HSTRING *name);
++    HRESULT (WINAPI *GetTrustLevel)(struct maker *i, TrustLevel *level);
++    void *make;
++};
++static struct maker makers[3];
++
++static HRESULT WINAPI maker_QueryInterface(struct maker *i, REFIID id, void **out)
++{
++    *out = NULL;
++    if (IsEqualIID(id,&IID_IUnknown) || IsEqualIID(id,&IID_IInspectable) || IsEqualIID(id,&IID_IAgileObject)
++            || IsEqualIID(id,&IID_IActivationFactory)) *out = &makers[0];
++    else if (IsEqualIID(id,&IID_capabilities_statics)) *out = &makers[1];
++    else if (IsEqualIID(id,&IID_capabilities_interop)) *out = &makers[2];
++    else if (IsEqualIID(id,&IID_IMarshal))
++    {
++        IUnknown *free_threaded;
++        HRESULT hr = CoCreateFreeThreadedMarshaler((IUnknown *)&makers[0],&free_threaded);
++        if (FAILED(hr)) return hr;
++        hr = IUnknown_QueryInterface(free_threaded,id,out);
++        IUnknown_Release(free_threaded);
++        return hr;
++    }
++    else return E_NOINTERFACE;
++    return S_OK;
++}
++
++static ULONG WINAPI maker_AddRef(struct maker *i) { return 2; }
++static ULONG WINAPI maker_Release(struct maker *i) { return 1; }
++static HRESULT WINAPI maker_GetIids(struct maker *i, ULONG *count, IID **ids) { return one_id(&IID_capabilities_statics,count,ids); }
++static HRESULT WINAPI maker_GetRuntimeClassName(struct maker *i, HSTRING *name) { *name = NULL; return E_ILLEGAL_METHOD_CALL; }
++static HRESULT WINAPI maker_GetTrustLevel(struct maker *i, TrustLevel *level) { *level = BaseTrust; return S_OK; }
++static HRESULT WINAPI maker_ActivateInstance(struct maker *i, IInspectable **out) { *out = NULL; return E_NOTIMPL; }
++static HRESULT WINAPI maker_GetForCurrentView(struct maker *i, struct capabilities **out) { return make(out); }
++static HRESULT WINAPI maker_GetForWindow(struct maker *i, HWND window, struct capabilities **out) { return make(out); }
++
++#define MAKER(method) {maker_QueryInterface,maker_AddRef,maker_Release,maker_GetIids,maker_GetRuntimeClassName,maker_GetTrustLevel,method}
++static const struct maker_vtbl maker_vtbls[] = {MAKER(maker_ActivateInstance),MAKER(maker_GetForCurrentView),MAKER(maker_GetForWindow)};
++static struct maker makers[] = {{&maker_vtbls[0]},{&maker_vtbls[1]},{&maker_vtbls[2]}};
++
++IActivationFactory *capabilities_factory(const WCHAR *name, UINT32 length)
++{
++    if (length != ARRAY_SIZE(class_name)-1 || memcmp(name,class_name,length*sizeof(WCHAR))) return NULL;
++    return (IActivationFactory *)&makers[0];
++}
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -116,7 +116,11 @@
+ {
+     if (!out) return E_POINTER;
+     *out = NULL;
+-    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IDCompositionTarget)) return E_NOINTERFACE;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IDCompositionTarget))
++    {
++        WARN("target has no %s.\n",debugstr_guid(iid));
++        return E_NOINTERFACE;
++    }
+     *out = i;
+     target_add(i);
+     return S_OK;
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -580,6 +580,18 @@
+     if (!r.right || !r.bottom) return S_OK;
+     if (!scene_size(r.right,r.bottom)) return E_INVALIDARG;
+     if (FAILED(hr = select_renderer(t,drawing))) return hr;
++    if (TRACE_ON(dcomp))
++    {
++        UINT i;
++        TRACE("窗口 %p %ldx%ld，%u 笔\n",t->hwnd,r.right,r.bottom,drawing->count);
++        for (i = 0; i < drawing->count; ++i)
++        {
++            const struct paint *c = &drawing->commands[i];
++            TRACE("  %u：图 %p %ux%u 不透明 %d，淡 %g，位置 %g %g %g %g %g %g，裁 %d，出 %d，色 %08x %d %gx%g\n",i,c->image,
++                    c->image ? c->image->width : 0,c->image ? c->image->height : 0,c->image ? c->image->opaque : 0,
++                    c->opacity,c->matrix[0],c->matrix[1],c->matrix[2],c->matrix[3],c->matrix[4],c->matrix[5],c->clipped,c->leave,c->fill.argb,c->fill.solid,c->fill.width,c->fill.height);
++        }
++    }
+     if (scene_direct(drawing,r.right,r.bottom))
+         TRACE("单链满足几何条件，待呈现端确认独占和读回。\n");
+     if (FAILED(hr = ID3D11Device_QueryInterface(t->renderer,&IID_IDXGIDevice,(void **)&dx))) return hr;
+--- a/dlls/dcomp/surface.c
++++ b/dlls/dcomp/surface.c
+@@ -2,6 +2,8 @@
+  * Learn：IDCompositionSurface::BeginDraw、EndDraw、Scroll，IDCompositionVirtualSurface。
+  * dcomp surface、virtual：只把这次更新范围放进下一版，已经提交的纹理一直只读。 */
+ #include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+ struct surface
+ {
+@@ -259,7 +261,44 @@
+ #define SURFACE_TABLE(p) METHODS(p),p##_begin,p##_end,p##_suspend,p##_resume,p##_scroll
+ SURFACE_METHODS(surface,IDCompositionSurface)
+ SURFACE_METHODS(virt,IDCompositionVirtualSurface)
+-static const IDCompositionSurfaceVtbl surface_vtbl = {SURFACE_TABLE(surface)};
++
++/* {5680c979-…}（没有公开文档）。平常的图也能改大小：第 11 格 (宽, 高)，照 Server 2022、2025 的答案；同一个 WinUI 3 程序在我们报的
++ * Windows 10 上叫第 10 格，带的也是宽、高。窗口每改一次大小、每弹一个框都叫。旧的内容马上算没了，下一次提交起那里是空的，再画的头一笔要整张画；要多大先不管显卡给不给得出。
++ * 接口和图是同一个指针。第 8、9 格没见程序用过。虚拟图在真 Windows 上也答得出这个接口，它自己有公开的 Resize，没见程序去要。 */
++struct sized_vtbl
++{
++    IDCompositionSurfaceVtbl surface;
++    HRESULT (WINAPI *unknown[2])(IDCompositionSurface *i);
++    HRESULT (WINAPI *resize_10)(IDCompositionSurface *i, UINT w, UINT h);
++    HRESULT (WINAPI *resize)(IDCompositionSurface *i, UINT w, UINT h);
++};
++
++static HRESULT WINAPI surface_unknown(IDCompositionSurface *i)
++{
++    FIXME("没见过的一格\n");
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI surface_resize(IDCompositionSurface *i, UINT w, UINT h)
++{
++    struct surface *s = (struct surface *)i;
++    struct image *old;
++    if (!w || !h || w > SCENE_LIMIT || h > SCENE_LIMIT) return E_INVALIDARG;
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    old = s->object.node->image;
++    s->object.node->image = NULL;
++    s->width = w;
++    s->height = h;
++    image_drop(old);
++    scene_unlock();
++    return S_OK;
++}
++
++static const struct sized_vtbl surface_vtbl =
++{
++    {SURFACE_TABLE(surface)}, {surface_unknown,surface_unknown}, surface_resize, surface_resize
++};
+ static const IDCompositionVirtualSurfaceVtbl virt_vtbl = {SURFACE_TABLE(virt),resize,trim};
+ 
+ struct object *as_surface(struct device *d, IUnknown *iface)
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -289,6 +289,7 @@
+ C_ASSERT(offsetof(typeof(visual2_vtbl),sink) == 35 * sizeof(void *));
+ static const GUID visual_debug = {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}};
+ static const GUID visual_3 = {0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
++static const GUID surface_sized = {0x5680c979,0x14c8,0x48b5,{0x8b,0x92,0x32,0x47,0x37,0x9f,0xd9,0x07}};
+ static const GUID visual_private = {0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};
+ 
+ OBJECT_METHODS(motion,IDCompositionAnimation)
+@@ -506,6 +507,7 @@
+             || (o->vtbl == &visual2_vtbl && (IsEqualIID(iid,&IID_IDCompositionVisual2) || IsEqualIID(iid,&visual_debug)
+                 || IsEqualIID(iid,&visual_3) || IsEqualIID(iid,&visual_private)))
+             || (k == VIRTUAL_SURFACE && IsEqualIID(iid,&IID_IDCompositionSurface))
++            || (k == SURFACE && IsEqualIID(iid,&surface_sized))
+             || (k == CLIP && IsEqualIID(iid,&IID_IDCompositionClip))
+             || ((k == EFFECT || k >= TRANSLATE) && IsEqualIID(iid,&IID_IDCompositionEffect))
+             || (k >= TRANSLATE && IsEqualIID(iid,&IID_IDCompositionTransform3D))
+@@ -515,6 +517,7 @@
+         InterlockedIncrement(&o->refs);
+         return S_OK;
+     }
++    WARN("object of kind %u has no %s.\n",k,debugstr_guid(iid));
+     return E_NOINTERFACE;
+ }
+ 
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -156,7 +156,11 @@
+ static HRESULT query(struct rt *o, REFIID id, void **out)
+ {
+     if (!out) return E_POINTER;
+-    if (!(*out = find(o,id))) return E_NOINTERFACE;
++    if (!(*out = find(o,id)))
++    {
++        WARN("object %p has no %s.\n",o,debugstr_guid(id));
++        return E_NOINTERFACE;
++    }
+     retain(o);
+     return S_OK;
+ }
+@@ -2180,6 +2184,9 @@
+     return S_OK;
+ }
+ static const IActivationFactoryVtbl factory_table = {BASE(factory),activate};
++
++/* caps.c */
++extern IActivationFactory *capabilities_factory(const WCHAR *name, UINT32 length);
+ 
+ HRESULT WINAPI DllGetActivationFactory(HSTRING class, IActivationFactory **out)
+ {
+@@ -2189,6 +2196,7 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     text = WindowsGetStringRawBuffer(class,&length);
++    if ((*out = capabilities_factory(text,length))) return S_OK;
+     if (length == ARRAY_SIZE(compositor_class)-1 && !memcmp(text,compositor_class,length*sizeof(WCHAR)))
+         name = compositor_class;
+     else if (length == ARRAY_SIZE(expression_class)-1 && !memcmp(text,expression_class,length*sizeof(WCHAR)))
+--- a/dlls/dcomp/winrt.rgs
++++ b/dlls/dcomp/winrt.rgs
+@@ -8,6 +8,12 @@
+             {
+                 NoRemove ActivatableClassId
+                 {
++                    ForceRemove 'Windows.UI.Composition.CompositionCapabilities'
++                    {
++                        val 'DllPath' = s '%MODULE%'
++                        val 'Threading' = d '0'
++                        val 'TrustLevel' = d '0'
++                    }
+                     ForceRemove 'Windows.UI.Composition.Compositor'
+                     {
+                         val 'DllPath' = s '%MODULE%'

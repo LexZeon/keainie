@@ -605,14 +605,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.visible(u64::from(dc.window)) {
             return Region::empty();
         }
-        self.uncovered_part(dc.window, region, clip_children && dc.clip_children.unwrap_or(clips))
+        self.uncovered_part(dc.window, region, clip_children && dc.clip_children.unwrap_or(clips), false)
     }
 
     /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
     /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
-    pub(super) fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
+    /// `drawn` 见 [`base_nt::window::Windows::covering`]
+    pub(super) fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool, drawn: bool) -> Region {
         let bounds = region.bounds();
-        let Some(Covering { left, inside, mut over, shaped }) = self.windows.covering(hwnd, &bounds, clip_children)
+        let Some(Covering { left, inside, mut over, shaped }) =
+            self.windows.covering(hwnd, &bounds, clip_children, drawn)
         else {
             return Region::empty();
         };
@@ -688,7 +690,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return !view.is_whole();
         }
         self.windows
-            .with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE || w.shape.is_some())
+            .with(u64::from(dc.window), |w| {
+                w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE || w.shape.is_some() || w.unpainted()
+            })
             .unwrap_or(false)
             || (dc
                 .clip_children

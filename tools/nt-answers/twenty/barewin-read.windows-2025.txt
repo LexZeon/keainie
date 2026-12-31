@@ -1,0 +1,4 @@
+plain: 00ff00 030201 clip 2 60x60 00ff00 030201 00ff00
+layered: 00ff00 030201 clip 2 60x60 00ff00 030201 00ff00
+bare: 00ff00 030201 clip 2 60x60 00ff00 030201 00ff00
+both: ffffffff ffffffff clip 1 0x0 ff0000 ff0000 ff0000

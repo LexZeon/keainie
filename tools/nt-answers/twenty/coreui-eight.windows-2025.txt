@@ -1,0 +1,19 @@
+8 00000000 some refs 1, one 1
+two as IUnknown: 00000000
+two as IInspectable: 80004002 none
+two as IAgileObject: 00000000 the same
+two as IMarshal: 80004002 none
+two as INoMarshal: 80004002 none
+two as IWeakReferenceSource: 80004002 none
+two as IActivationFactory: 80004002 none
+two as one: 80004002 none
+two as two: 00000000 the same
+two as three: 80004002 none
+two as sites: 80004002 none
+two as site: 80004002 none
+two as confs: 80004002 none
+8 again 00000000 another
+8 a list 00000000 some
+two goes 0
+8 no label 00000000 some
+8 nowhere 80004003

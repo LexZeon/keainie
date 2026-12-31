@@ -1,0 +1,5 @@
+factory 00000000
+own window: supported 00000000 1, fast 00000000 0
+window gone: supported 00000000 1, fast 00000000 0
+later: supported 00000000 1, fast 00000000 0
+done

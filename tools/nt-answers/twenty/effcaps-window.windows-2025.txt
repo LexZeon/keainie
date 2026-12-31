@@ -1,0 +1,18 @@
+factory 00000000
+own: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+child: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+hidden: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+message only: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+desktop: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+gone: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+none: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+another process: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+done

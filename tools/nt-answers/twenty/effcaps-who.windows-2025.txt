@@ -1,0 +1,8 @@
+factory 00000000
+ unknown 00000000 inspectable 00000000 factory 00000000 agile 00000000 weak 80004002 marshal 00000000 statics 00000000 interop 00000000 caps 80004002 closable 80004002
+ name 8000000e , trust 00000000 0
+activate 80004001 0
+ unknown 00000000 inspectable 00000000 factory 80004002 agile 00000000 weak 80004002 marshal 80004002 statics 80004002 interop 80004002 caps 00000000 closable 80004002
+ name 00000000 Windows.UI.Composition.CompositionCapabilities, trust 00000000 0
+counts 1, again another, counts 1
+done

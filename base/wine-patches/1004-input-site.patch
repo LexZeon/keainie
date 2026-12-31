@@ -1,0 +1,379 @@
+From: Keainie contributors
+Subject: [PATCH] windows.ui：InputSite、ActivationConfigurationInputObject
+
+没有公开文档的两个系统类，WinUI 3 把输入口挂到可视块上时要。只有见过程序叫的那几格写了，别的打一句 FIXME。
+依据是真 Windows 上问出来的：有哪些接口、错误号、给空的答什么（twenty/coreui.c 的 site、conf 两段）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.ui/Makefile.in
++++ b/dlls/windows.ui/Makefile.in
+@@ -6,6 +6,7 @@
+ 	classes.idl \
+ 	corewindow.c \
+ 	inputpane.c \
++	inputsite.c \
+ 	main.c \
+ 	uisettings.c \
+ 	uiviewsettings.c \
+--- a/dlls/windows.ui/classes.idl
++++ b/dlls/windows.ui/classes.idl
+@@ -45,3 +45,27 @@
+     runtimeclass UIViewSettings;
+     runtimeclass InputPane;
+ }
++
++namespace Windows.UI.Internal.Input {
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass InputSite
++    {
++        [default] interface IInspectable;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass ActivationConfigurationInputObject
++    {
++        [default] interface IInspectable;
++    }
++}
+--- /dev/null
++++ b/dlls/windows.ui/inputsite.c
+@@ -0,0 +1,303 @@
++/*
++ * Windows.UI.Internal.Input.InputSite and ActivationConfigurationInputObject: what WinUI 3 makes on the thread that
++ * takes the input, so that the system knows which of its objects stands for a piece of the window. They have no public
++ * document. Windows 10 and Windows Server 2022 number their interfaces differently and programs look at the build; the
++ * numbers are the ones asked for on Windows 10, the answers those of Server 2022 and 2025. The mouse itself comes by the
++ * input sink that hangs in the scene, nothing of it passes here.
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++#include "private.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(ui);
++
++static const GUID IID_site_statics   = {0x8ca0442d, 0xae80, 0x47b0, {0xaf, 0x23, 0x81, 0x3f, 0xc1, 0xda, 0x9c, 0xd0}};
++static const GUID IID_site           = {0xf77d91d0, 0x46ca, 0x4464, {0x99, 0xc1, 0x89, 0x02, 0xae, 0xd1, 0x76, 0x80}};
++static const GUID IID_config_statics = {0x4c8421ca, 0x3863, 0x5236, {0xb0, 0x9a, 0x75, 0x7c, 0xf6, 0x8c, 0x5f, 0xa5}};
++
++static const WCHAR site_name[] = L"Windows.UI.Internal.Input.InputSite";
++static const WCHAR config_name[] = L"Windows.UI.Internal.Input.ActivationConfigurationInputObject";
++
++struct input_object
++{
++    const void *const *vtbl;
++    LONG refs;
++    const WCHAR *name;
++    const GUID *iid;        /* its own interface, when that is known */
++    IUnknown *of;           /* what it was made for */
++    boolean first, second;
++};
++
++static HRESULT WINAPI input_object_QueryInterface( struct input_object *object, REFIID iid, void **out )
++{
++    TRACE( "object %p, iid %s, out %p.\n", object, debugstr_guid( iid ), out );
++
++    if (!out) return E_POINTER;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || (object->iid && IsEqualGUID( iid, object->iid )))
++    {
++        InterlockedIncrement( &object->refs );
++        *out = object;
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI input_object_AddRef( struct input_object *object )
++{
++    return InterlockedIncrement( &object->refs );
++}
++
++static ULONG WINAPI input_object_Release( struct input_object *object )
++{
++    ULONG refs = InterlockedDecrement( &object->refs );
++
++    if (!refs)
++    {
++        IUnknown_Release( object->of );
++        free( object );
++    }
++    return refs;
++}
++
++static HRESULT WINAPI input_object_GetIids( struct input_object *object, ULONG *count, IID **iids )
++{
++    *count = 0;
++    *iids = NULL;
++    if (!object->iid) return S_OK;
++    if (!(*iids = CoTaskMemAlloc( sizeof(**iids) ))) return E_OUTOFMEMORY;
++    **iids = *object->iid;
++    *count = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI input_object_GetRuntimeClassName( struct input_object *object, HSTRING *name )
++{
++    return WindowsCreateString( object->name, wcslen( object->name ), name );
++}
++
++static HRESULT WINAPI input_object_GetTrustLevel( struct input_object *object, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI input_object_unknown( struct input_object *object )
++{
++    FIXME( "%s %p: this method is not known.\n", debugstr_w( object->name ), object );
++    return E_NOTIMPL;
++}
++
++/* Two properties, read and written in turn. WinUI 3 turns both off; nothing here behaves in another way when they are on. */
++static HRESULT WINAPI config_get_first( struct input_object *object, boolean *value )
++{
++    *value = object->first;
++    return S_OK;
++}
++
++static HRESULT WINAPI config_put_first( struct input_object *object, boolean value )
++{
++    TRACE( "object %p, value %d.\n", object, value );
++    object->first = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI config_get_second( struct input_object *object, boolean *value )
++{
++    *value = object->second;
++    return S_OK;
++}
++
++static HRESULT WINAPI config_put_second( struct input_object *object, boolean value )
++{
++    TRACE( "object %p, value %d.\n", object, value );
++    object->second = value;
++    return S_OK;
++}
++
++#define INSPECTABLE input_object_QueryInterface, input_object_AddRef, input_object_Release, \
++    input_object_GetIids, input_object_GetRuntimeClassName, input_object_GetTrustLevel
++
++static const void *const site_vtbl[] =
++{
++    INSPECTABLE, input_object_unknown, input_object_unknown, input_object_unknown, input_object_unknown,
++};
++
++static const void *const config_vtbl[] =
++{
++    INSPECTABLE, config_get_first, config_put_first, config_get_second, config_put_second, input_object_unknown,
++};
++
++static HRESULT input_object_create( const void *const *vtbl, const WCHAR *name, const GUID *iid, IUnknown *of, void **out )
++{
++    struct input_object *object;
++
++    if (!of) return E_INVALIDARG;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(object = calloc( 1, sizeof(*object) ))) return E_OUTOFMEMORY;
++    object->vtbl = vtbl;
++    object->refs = 1;
++    object->name = name;
++    object->iid = iid;
++    object->of = of;
++    IUnknown_AddRef( of );
++    *out = object;
++    return S_OK;
++}
++
++struct input_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    const void *const *own;
++    const GUID *iid;
++};
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct input_statics *impl = CONTAINING_RECORD( iface, struct input_statics, IActivationFactory_iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = iface;
++    else if (IsEqualGUID( iid, impl->iid ))
++        *out = &impl->own;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    struct input_statics *impl = CONTAINING_RECORD( iface, struct input_statics, IActivationFactory_iface );
++
++    if (!(*iids = CoTaskMemAlloc( 2 * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IActivationFactory;
++    (*iids)[1] = *impl->iid;
++    *count = 2;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    *name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++static IActivationFactory *factory_of( const void *const **own )
++{
++    return &CONTAINING_RECORD( own, struct input_statics, own )->IActivationFactory_iface;
++}
++
++static HRESULT WINAPI statics_QueryInterface( const void *const **own, REFIID iid, void **out )
++{
++    return factory_QueryInterface( factory_of( own ), iid, out );
++}
++
++static ULONG WINAPI statics_AddRef( const void *const **own )
++{
++    return 2;
++}
++
++static ULONG WINAPI statics_Release( const void *const **own )
++{
++    return 1;
++}
++
++static HRESULT WINAPI statics_GetIids( const void *const **own, ULONG *count, IID **iids )
++{
++    return factory_GetIids( factory_of( own ), count, iids );
++}
++
++static HRESULT WINAPI statics_GetRuntimeClassName( const void *const **own, HSTRING *name )
++{
++    return factory_GetRuntimeClassName( factory_of( own ), name );
++}
++
++static HRESULT WINAPI statics_GetTrustLevel( const void *const **own, TrustLevel *level )
++{
++    return factory_GetTrustLevel( factory_of( own ), level );
++}
++
++static HRESULT WINAPI site_statics_create( const void *const **own, IUnknown *of, void **out )
++{
++    TRACE( "of %p, out %p.\n", of, out );
++    return input_object_create( site_vtbl, site_name, &IID_site, of, out );
++}
++
++static HRESULT WINAPI config_statics_create( const void *const **own, IUnknown *site, void **out )
++{
++    TRACE( "site %p, out %p.\n", site, out );
++    return input_object_create( config_vtbl, config_name, NULL, site, out );
++}
++
++#define STATICS statics_QueryInterface, statics_AddRef, statics_Release, \
++    statics_GetIids, statics_GetRuntimeClassName, statics_GetTrustLevel
++
++static const void *const site_statics_vtbl[] = {STATICS, site_statics_create};
++static const void *const config_statics_vtbl[] = {STATICS, config_statics_create};
++
++static struct input_statics site_statics = {{&factory_vtbl}, site_statics_vtbl, &IID_site_statics};
++static struct input_statics config_statics = {{&factory_vtbl}, config_statics_vtbl, &IID_config_statics};
++
++IActivationFactory *inputsite_factory = &site_statics.IActivationFactory_iface;
++IActivationFactory *activationconfig_factory = &config_statics.IActivationFactory_iface;
+--- a/dlls/windows.ui/main.c
++++ b/dlls/windows.ui/main.c
+@@ -54,6 +54,12 @@
+     if (!wcscmp( buffer, RuntimeClass_Windows_UI_Core_CoreWindow ))
+         IActivationFactory_QueryInterface( corewindow_factory, &IID_IActivationFactory, (void **)factory );
+ 
++    if (!wcscmp( buffer, L"Windows.UI.Internal.Input.InputSite" ))
++        IActivationFactory_QueryInterface( inputsite_factory, &IID_IActivationFactory, (void **)factory );
++
++    if (!wcscmp( buffer, L"Windows.UI.Internal.Input.ActivationConfigurationInputObject" ))
++        IActivationFactory_QueryInterface( activationconfig_factory, &IID_IActivationFactory, (void **)factory );
++
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+--- a/dlls/windows.ui/private.h
++++ b/dlls/windows.ui/private.h
+@@ -40,6 +40,8 @@
+ extern IActivationFactory *uisettings_factory;
+ extern IActivationFactory *uiviewsettings_factory;
+ extern IActivationFactory *inputpane_factory;
++extern IActivationFactory *inputsite_factory;
++extern IActivationFactory *activationconfig_factory;
+ extern IActivationFactory *corewindow_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \

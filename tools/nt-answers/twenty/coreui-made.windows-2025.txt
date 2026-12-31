@@ -1,0 +1,18 @@
+made 00000000 one refs 1
+again 00000000 the same refs 2 2
+one as IUnknown: 00000000
+one as IInspectable: 80004002 none
+one as IAgileObject: 00000000 the same
+one as IMarshal: 80004002 none
+one as INoMarshal: 80004002 none
+one as IWeakReferenceSource: 80004002 none
+one as IActivationFactory: 80004002 none
+one as one: 00000000 the same
+one as two: 80004002 none
+one as three: 80004002 none
+one as sites: 80004002 none
+one as site: 80004002 none
+one as confs: 80004002 none
+goes 1
+goes 0
+made nowhere 80004003

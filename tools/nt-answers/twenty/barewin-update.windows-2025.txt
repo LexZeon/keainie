@@ -1,0 +1,104 @@
+plain none
+  new: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  paint 0,0,60,60 clip 2 0,0,60,60
+  set:
+  wants: 0 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  moved:
+  paint 20,20,60,80 clip 2 20,20,60,80
+  hidden:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  shown:
+  paint 0,0,0,0 clip 1 0,0,0,0
+  paint 0,0,60,60 clip 2 0,0,60,60
+layered none
+  new: 0 0,0,0,0
+  set:
+  wants: 0 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  moved:
+  hidden:
+  shown:
+layered 255
+  new: 0 0,0,0,0
+  set:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  moved:
+  hidden:
+  shown:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  paint 0,0,60,60 clip 2 0,0,60,60
+layered 128
+  new: 0 0,0,0,0
+  set:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  moved:
+  hidden:
+  shown:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  paint 0,0,60,60 clip 2 0,0,60,60
+bare none
+  new: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  paint 0,0,60,60 clip 2 0,0,60,60
+  set:
+  wants: 0 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,60,60 clip 2 0,0,60,60
+  moved:
+  paint 20,20,60,80 clip 2 20,20,60,80
+  hidden:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  shown:
+  paint 0,0,0,0 clip 1 0,0,0,0
+  paint 0,0,60,60 clip 2 0,0,60,60
+both none
+  new: 0 0,0,0,0
+  set:
+  wants: 0 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  moved:
+  hidden:
+  shown:
+both 255
+  new: 0 0,0,0,0
+  set:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  moved:
+  hidden:
+  shown:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  paint 0,0,0,0 clip 1 0,0,0,0
+both 128
+  new: 0 0,0,0,0
+  set:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  told to:
+  wants: 1 0,0,60,60
+  paint 0,0,0,0 clip 1 0,0,0,0
+  moved:
+  hidden:
+  shown:
+  paint 60,20,120,80 clip 2 60,20,120,80
+  paint 0,0,0,0 clip 1 0,0,0,0

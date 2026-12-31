@@ -120,7 +120,8 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
             .windows
             .with(hwnd.into(), |w| (w.client, w.style & WS_CLIPCHILDREN != 0))
             .or_else(|| self.windows.raw_card(hwnd.into()).map(|w| (w.client, w.style & WS_CLIPCHILDREN != 0)))?;
-        self.visible(hwnd.into()).then(|| (client, self.uncovered_part(hwnd, Region::rect(client), clips && !above)))
+        self.visible(hwnd.into())
+            .then(|| (client, self.uncovered_part(hwnd, Region::rect(client), clips && !above, true)))
     }
 
     /// ADR 0352：每条连接自己持有面板。父窗口、孩子换位置时重算遮罩。
@@ -170,6 +171,34 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
             area: part.as_ref().map_or_else(Rect::default, |(client, _)| client.seen_from(left, up)),
             seen: part.map_or_else(Vec::new, |(_, seen)| seen.seen_from(left, up).rects().to_vec()),
             depth: std::iter::successors(Some(hwnd), above).skip(1).take(64).count(),
+            layer: self.see_through_before(top, hwnd),
+            alpha: self.content_alpha(hwnd, top),
         })
+    }
+
+    /// 照画的先后，到 `hwnd` 为止（连它自己）`top` 里有几扇看得透的（[`base_nt::window::Window::unpainted`]）。看得透的不裁开
+    /// 底下的画面，两边叠在一起，先后就得对；一扇也没有的都是 0，照旧只看套了几层
+    fn see_through_before(&self, top: u32, hwnd: u32) -> usize {
+        let clear = |at: u32| self.windows.with(at.into(), |w| w.parent != 0 && w.unpainted()) == Some(true);
+        let order = self.windows.painted_order(top);
+        order.iter().filter(|(_, first)| *first).take_while(|(at, _)| *at != hwnd).filter(|(at, _)| clear(*at)).count()
+            + usize::from(clear(hwnd))
+    }
+
+    /// 窗口 `hwnd` 的合成、交换链的内容上屏时乘多少：它自己和每一层父窗口整扇的透明度，到 `top` 为止（不连它）
+    pub(super) fn content_alpha(&self, hwnd: u32, top: u32) -> u8 {
+        let mut at = hwnd;
+        let mut alpha = 255u32;
+        for _ in 0..64 {
+            if at == top {
+                break;
+            }
+            let Some((parent, own)) = self.windows.with(at.into(), |w| (w.parent, w.layer.content_alpha())) else {
+                break;
+            };
+            alpha = (alpha * u32::from(own) + 127) / 255;
+            at = parent;
+        }
+        alpha as u8
     }
 }

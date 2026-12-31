@@ -1,0 +1,4 @@
+device 80004002 visual 80004002 target 80004002
+surface 00000000, same pointer 1, one object 1, back 00000000, counts 5 4
+virtual 00000000, one object 1
+done

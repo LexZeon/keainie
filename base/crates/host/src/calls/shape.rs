@@ -233,7 +233,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle = u64::from(p.hwnd);
         let both = |a: &Region, b: &Region| a.combine(b, RGN_AND).unwrap_or_default();
         let client = Region::rect(p.client);
-        let look = |w: &mut Held| (w.extent(), w.style & WS_CLIPSIBLINGS != 0, w.parent != 0 || w.layer.draws());
+        let look = |w: &mut Held| (w.extent(), w.style & WS_CLIPSIBLINGS != 0, w.layer.draws());
         let (new, clips, draws) = self.windows.with(handle, look)?;
         if !draws {
             return Some(());

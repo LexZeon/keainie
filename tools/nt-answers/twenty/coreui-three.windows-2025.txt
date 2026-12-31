@@ -1,0 +1,18 @@
+3 00000000 some refs 1, one 1
+three as IUnknown: 00000000
+three as IInspectable: 80004002 none
+three as IAgileObject: 00000000 the same
+three as IMarshal: 80004002 none
+three as INoMarshal: 80004002 none
+three as IWeakReferenceSource: 80004002 none
+three as IActivationFactory: 80004002 none
+three as one: 80004002 none
+three as two: 80004002 none
+three as three: 00000000 the same
+three as sites: 80004002 none
+three as site: 80004002 none
+three as confs: 80004002 none
+3 again 00000000 the same
+one goes 0
+three goes 1
+3 nowhere 80004003

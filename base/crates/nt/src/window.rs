@@ -132,10 +132,12 @@ pub fn edged(style: u32, ex_style: u32) -> u32 {
 
 /// SetWindowLong 改样式、扩展样式时真的存下的（ADR 0280）：`current` 是现在的，`new` 是窗口过程在 WM_STYLECHANGING 里认可的。
 /// 父窗口是桌面的（`top`，消息窗口不算）WS_CLIPSIBLINGS 去不掉，WM_STYLECHANGED 里说的也带着（deskparent.c 的 restyle_*）；
-/// 置顶只能用 SetWindowPos 改（文档「Extended Window Styles」的 WS_EX_TOPMOST），扩展样式里这一位照旧
+/// 置顶只能用 SetWindowPos 改（文档「Extended Window Styles」的 WS_EX_TOPMOST），有没有底图建的时候就定了
+/// （barewin.cpp 的 later），扩展样式里这两位照旧
 pub fn stored_style(ex: bool, top: bool, current: u32, new: u32) -> u32 {
+    const BORN: u32 = WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
     match (ex, top) {
-        (true, _) => new & !WS_EX_TOPMOST | current & WS_EX_TOPMOST,
+        (true, _) => new & !BORN | current & BORN,
         (false, true) => new | WS_CLIPSIBLINGS,
         (false, false) => new,
     }
@@ -152,6 +154,13 @@ pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+/// 这样建出来的窗口有没有自己的底图（文档「Extended Window Styles」的 WS_EX_NOREDIRECTIONBITMAP）：没有的，GDI 画的哪里也不去，
+/// 只看得见合成、交换链的内容。子窗口平常画在顶层窗口那张上，这一位不起作用，建的时候又带 WS_EX_LAYERED 的才算
+/// （tools/nt-answers/twenty/barewin.cpp 的 child、popup、later）
+pub fn bare(child: bool, ex_style: u32) -> bool {
+    ex_style & WS_EX_NOREDIRECTIONBITMAP != 0 && (!child || ex_style & WS_EX_LAYERED != 0)
+}
+
 /// 从右往左排的（文档「Extended Window Styles」「Window Layout and Mirroring」）
 pub const WS_EX_LAYOUTRTL: u32 = 0x0040_0000;
 
@@ -578,6 +587,8 @@ pub struct Window {
     pub layer: crate::layered::Layer,
     /// 哪里是玻璃（DwmExtendFrameIntoClientArea、DwmEnableBlurBehindWindow）
     pub glass: crate::layered::Glass,
+    /// 没有自己的底图（[`bare`]）：建的时候定，以后改样式不变
+    pub bare: bool,
     /// 窗口的形状（文档「SetWindowRgn」）：从窗口左上角算，不跟着窗口变大变小；没设的是 None，外面的画不到、点不到。
     /// 从右往左的窗口（WS_EX_LAYOUTRTL）也是从左上角算（[`crate::shape::mirrored`]）
     pub shape: Option<std::sync::Arc<Region>>,
@@ -758,8 +769,16 @@ impl Window {
     /// 上屏时看着是什么
     pub fn look(&self) -> crate::layered::Look {
         let shape = self.shape.clone().filter(|_| self.parent == 0);
-        let bare = self.ex_style & WS_EX_NOREDIRECTIONBITMAP != 0 && self.layer.is_plain();
+        let bare = self.unpainted();
         crate::layered::Look::of(self.layer, self.glass.bared(bare), self.style).shaped(shape)
+    }
+
+    /// GDI 画在它上面的哪里也看不见：没有底图，或者带 WS_EX_LAYERED 还没说过怎么透明。它和它里头的可见区域都是空的，
+    /// 也不挡着谁（barewin.cpp 的 region）；合成、交换链的内容照样看得见（child、popup）
+    pub fn unpainted(&self) -> bool {
+        // 去掉了 WS_EX_LAYERED 的子窗口又画在顶层窗口那张上（barewin.cpp 的 later）
+        let bare = self.bare && (self.parent == 0 || !self.layer.is_plain());
+        !self.layer.is_updated() && (bare || !self.layer.draws())
     }
 
     /// 屏幕上看，窗口占着哪一块：有形状的是形状落在窗口里的那块，没有的是整个矩形
@@ -1646,6 +1665,25 @@ impl Windows {
         out
     }
 
+    /// `top` 和它下面所有的子孙照画的先后：每扇来两回，头一回（true）画它自己，里头的都画完了第二回（false）画盖在里头的
+    /// 上面的那一层（dcomp 的 CreateTargetForHwnd 的 topmost）；兄弟从下往上。别的进程的也答
+    pub fn painted_order(&self, top: u32) -> Vec<(u32, bool)> {
+        let mut out = Vec::new();
+        let mut todo = vec![(top, true)];
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some((hwnd, first)) = todo.pop() {
+            if first {
+                if !visited.insert(hwnd) || visited.len() > MOST {
+                    continue;
+                }
+                todo.push((hwnd, false));
+                todo.extend(self.family(hwnd).into_iter().map(|kid| (kid, true)));
+            }
+            out.push((hwnd, first));
+        }
+        out
+    }
+
     /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己，别的进程的也在里面
     pub fn siblings(&self, handle: u64) -> Vec<u32> {
         match self.see(handle, |w| (w.parent, Windows::beside(w))) {
@@ -1893,16 +1931,19 @@ impl Windows {
     /// 带 WS_EX_TRANSPARENT 的也不算（文档「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，
     /// 建的时候给的、后来改的都算，是子窗口也一样）。窗口不在答 None。
     ///
+    /// `drawn` 问的是合成、交换链的内容露出哪几块：没有底图的窗口上也看得见；不是的问 GDI 画得到哪里，
+    /// 它自己、哪一层父窗口没有底图（[`Window::unpainted`]）就一点也画不上。没有底图的不挡着别人，两种都一样
+    ///
     /// 每画一笔都要问：套了几层都只拿一次锁，只看这几层自己的子窗口，表里别的窗口再多也不碰
-    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<Covering> {
+    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool, drawn: bool) -> Option<Covering> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(mut at) = Windows::find(&slots, u64::from(hwnd)) else {
             drop(slots);
-            return self.shared_covering(hwnd, near, clip_children);
+            return self.shared_covering(hwnd, near, clip_children, drawn);
         };
         if clip_children && self.desk().guests(hwnd) {
             drop(slots);
-            return self.shared_covering(hwnd, near, clip_children);
+            return self.shared_covering(hwnd, near, clip_children, drawn);
         }
         // 「DPI_HOSTING_BEHAVIOR」：剪裁指的是当前 DC 的像素。
         let scale = slots[at].window.as_ref()?.scale();
@@ -1916,7 +1957,10 @@ impl Windows {
             let client = slots[at].window.as_ref()?.client;
             let left = crate::paint::intersect(&left, &client);
             for (slot, w) in Windows::seen_kids(&slots, hwnd, 0) {
-                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window.in_scale(w.scale(), scale), &left) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0
+                    || w.unpainted()
+                    || !touches(&w.window.in_scale(w.scale(), scale), &left)
+                {
                     continue;
                 }
                 match w.shape {
@@ -1927,7 +1971,10 @@ impl Windows {
         }
         let mut look = |parent: u32, floor: u64, left: &Rect| {
             for (slot, w) in Windows::seen_kids(&slots, parent, floor) {
-                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window.in_scale(w.scale(), scale), left) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0
+                    || w.unpainted()
+                    || !touches(&w.window.in_scale(w.scale(), scale), left)
+                {
                     continue;
                 }
                 match w.shape {
@@ -1940,12 +1987,15 @@ impl Windows {
             let slot = &slots[at];
             let Some(w) = slot.window.as_ref() else { break };
             inside.extend(w.shape.as_ref().map(|_| w.extent().in_scale(w.scale(), scale)));
+            if !drawn && w.unpainted() {
+                left = Rect::default();
+            }
             if w.style & WS_CHILD == 0 || w.parent == 0 {
                 break;
             }
             if self.desk().guests(w.parent) {
                 drop(slots);
-                return self.shared_covering(hwnd, near, clip_children);
+                return self.shared_covering(hwnd, near, clip_children, drawn);
             }
             let Some(up) = Windows::find(&slots, w.parent.into()) else { break };
             let Some(parent) = slots[up].window.as_ref() else { break };
@@ -1962,7 +2012,7 @@ impl Windows {
 
     /// childview.c、文档「Window Styles」：跨进程时沿完整父链算裁剪。外来的牌用原来的单位，
     /// 本地的形状仍用窗口表。台子另向窗口主人要形状（stage/shot.rs）。
-    fn shared_covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<Covering> {
+    fn shared_covering(&self, hwnd: u32, near: &Rect, clip_children: bool, drawn: bool) -> Option<Covering> {
         let read = |h: u32| self.original(h.into());
         let mut w = read(hwnd)?;
         let scale = w.scale.clamp(1, 2);
@@ -1975,7 +2025,8 @@ impl Windows {
                     break;
                 }
                 let Some(c) = read(h) else { continue };
-                if c.style & WS_VISIBLE == 0 || c.ex_style & WS_EX_TRANSPARENT != 0 {
+                let clear = self.with(h.into(), |v| v.unpainted()).unwrap_or(bare(c.parent != 0, c.ex_style));
+                if c.style & WS_VISIBLE == 0 || c.ex_style & WS_EX_TRANSPARENT != 0 || clear {
                     continue;
                 }
                 let rect = crate::paint::intersect(&clip, &c.viewed(scale).window);
@@ -1999,6 +2050,9 @@ impl Windows {
                 self.with(w.hwnd.into(), |v| v.shape.as_ref().map(|_| v.extent().in_scale(v.scale(), scale)))
             {
                 inside.push(region);
+            }
+            if !drawn && self.with(w.hwnd.into(), |v| v.unpainted()).unwrap_or(bare(w.parent != 0, w.ex_style)) {
+                left = Rect::default();
             }
             if w.parent == 0 {
                 return Some(Covering { left, inside, over, shaped: Vec::new() });
@@ -2894,6 +2948,12 @@ mod tests {
             assert_eq!(stored_style(false, false, 0x4000_0000, new), new);
         }
         assert_eq!(stored_style(true, true, WS_EX_TOPMOST, 0), WS_EX_TOPMOST);
+        // 有没有底图也是（barewin.cpp 的 later）：加不上，去不掉，WS_EX_LAYERED 照改
+        for top in [false, true] {
+            let both = WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
+            assert_eq!(stored_style(true, top, 0, both), WS_EX_LAYERED);
+            assert_eq!(stored_style(true, top, both, 0), WS_EX_NOREDIRECTIONBITMAP);
+        }
     }
 
     /// `Window/default_*`（ADR 0307，2022 那台第一遍，工作区 1024×728）：弹出窗口、子窗口给 CW_USEDEFAULT 当 0；
@@ -3085,7 +3145,7 @@ mod tests {
         }
         assert_eq!(a.set_parent(top.into(), deep), None);
         let rect = Rect { left: 0, top: 0, right: 10, bottom: 10 };
-        let clip = b.covering(child, &rect, false).ok_or("外面的兄弟")?;
+        let clip = b.covering(child, &rect, false, false).ok_or("外面的兄弟")?;
         assert_eq!(clip.over, [rect]);
         assert_eq!(a.mouse_child(local, (3, 4), 1), local);
         assert!(b.put(Move { hwnd: child, after: HWND_TOP, topmost: None, stay: false }));
@@ -3093,7 +3153,7 @@ mod tests {
         assert_eq!(a.mouse_child(local, (3, 4), 1), deep);
         assert_eq!(a.shift_descendants(top, 2, 3), [child]);
         assert_eq!(a.shift_descendants(top, -2, -3), [child]);
-        assert!(b.covering(child, &rect, false).ok_or("露出来")?.over.is_empty());
+        assert!(b.covering(child, &rect, false, false).ok_or("露出来")?.over.is_empty());
         assert_eq!(a.desktop_hit(0, (3, 4), Some(local)), Some(deep));
         assert_eq!(b.desktop_hit(0, (3, 4), None), Some(deep));
         assert_eq!(b.set_parent(child.into(), 0), Some(top));
@@ -3795,6 +3855,7 @@ mod tests {
             props: Vec::new(),
             help_id: 0,
             layer: Default::default(),
+            bare: false,
             glass: Default::default(),
             shape: None,
             parts: 0,
@@ -4807,7 +4868,7 @@ mod tests {
             sorted(hwnds.iter().map(|&hwnd| windows.with(u64::from(hwnd), |w| w.window).unwrap()).collect())
         };
         let look = |hwnd, near, children| {
-            let Covering { left, over, .. } = windows.covering(hwnd, &near, children).unwrap();
+            let Covering { left, over, .. } = windows.covering(hwnd, &near, children, false).unwrap();
             (left, sorted(over))
         };
         let whole = at(20, 0, 200, 200);
@@ -4824,7 +4885,7 @@ mod tests {
         assert!(crate::paint::is_empty(&left) && over.is_empty());
         assert_eq!(look(top, at(0, 0, 100, 100), false), (at(0, 0, 100, 100), vec![]));
         assert_eq!(look(top, at(0, 0, 5, 5), true).1.len(), 2);
-        assert_eq!(windows.covering(0xdead, &whole, true), None);
+        assert_eq!(windows.covering(0xdead, &whole, true, false), None);
         // 伸到边框、滚动条底下的只算客户区里的那一截（`Edge/*`），有形状的也是
         let framed = new(0, WS_POPUP | WS_VISIBLE | WS_BORDER, at(200, 0, 300, 100));
         windows.with(u64::from(framed), |w| w.client = at(201, 1, 283, 99));
@@ -4833,11 +4894,11 @@ mod tests {
         assert_eq!(look(framed, at(290, 0, 300, 100), true).1, []);
         let round = Region::rect(at(10, 5, 90, 20));
         windows.with(u64::from(wide), |w| w.shape = Some(std::sync::Arc::new(round)));
-        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true, false).unwrap().shaped;
         assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(260, 25, 283, 40))]);
         // 伸到客户区左边、上边外头的：形状是照窗口左上角算的，截掉一块以后还在屏幕上原来的地方
         windows.with(u64::from(wide), |w| w.window = at(190, -10, 280, 10));
-        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true, false).unwrap().shaped;
         assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(201, 1, 280, 10))]);
         // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
         assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
@@ -4871,23 +4932,82 @@ mod tests {
         shape(top, at(0, 0, 100, 70));
         assert_eq!(windows.window_at(150, 140), Some(kid));
         assert_eq!(windows.window_at(210, 140), Some(below));
-        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false, false).unwrap();
         assert_eq!(covering.inside, [Region::rect(at(100, 100, 200, 170))]);
         // 子窗口自己的：落在父窗口上；从窗口左上角算，两层都裁
         shape(kid, at(10, 10, 30, 30));
         assert_eq!(windows.window_at(141, 131), Some(top));
         assert_eq!(windows.window_at(155, 145), Some(kid));
         assert_eq!(windows.client_at(141, 131), Some((top, at(100, 100, 300, 250))));
-        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false, false).unwrap();
         assert_eq!(covering.inside, [Region::rect(at(150, 140, 170, 160)), Region::rect(at(100, 100, 200, 170))]);
         // 盖着父窗口的只有形状那块
-        let covering = windows.covering(top, &at(100, 100, 300, 250), true).unwrap();
+        let covering = windows.covering(top, &at(100, 100, 300, 250), true, false).unwrap();
         assert_eq!(covering.over, []);
         assert_eq!(covering.shaped[0].extent().rects(), [at(150, 140, 170, 160)]);
         assert_eq!(
             windows.with(u64::from(top), |w| (w.draws_frame(), w.canvas())),
             Some((true, at(100, 100, 300, 250)))
         );
+    }
+
+    /// 没有底图的（barewin.cpp）：GDI 一点也画不上，里头的也是；不挡着父窗口和兄弟；合成的内容照样看得见
+    #[test]
+    fn unpainted_windows_cover_nothing() {
+        use crate::layered::{Layer, LWA_ALPHA};
+        const BOTH: u32 = WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
+        for (child, ex, want) in [
+            (true, 0, false),
+            (true, WS_EX_NOREDIRECTIONBITMAP, false),
+            (true, WS_EX_LAYERED, false),
+            (true, BOTH, true),
+            (false, WS_EX_NOREDIRECTIONBITMAP, true),
+            (false, BOTH, true),
+            (false, WS_EX_LAYERED, false),
+        ] {
+            assert_eq!(bare(child, ex), want, "{child} {ex:x}");
+        }
+        let windows = Windows::new();
+        let at = |left, top, right, bottom| Rect { left, top, right, bottom };
+        let new = |parent, ex_style, r| {
+            let style = WS_VISIBLE | WS_CLIPSIBLINGS | if parent == 0 { WS_POPUP } else { WS_CHILD };
+            let layer = Layer::created(ex_style & WS_EX_LAYERED != 0);
+            let bare = bare(parent != 0, ex_style);
+            let window = Window { parent, style, ex_style, layer, bare, window: r, client: r, ..plain() };
+            windows.add(window).unwrap()
+        };
+        let whole = at(0, 0, 200, 100);
+        let top = new(0, 0, whole);
+        let it = new(top, BOTH, at(20, 20, 80, 80));
+        let low = new(top, 0, at(40, 20, 140, 80));
+        let deep = new(it, 0, at(30, 30, 50, 50));
+        let half = Layer::created(true).set(0, 128, LWA_ALPHA).unwrap();
+        let over = |hwnd, drawn| windows.covering(hwnd, &whole, true, drawn).unwrap().over;
+        let left = |hwnd, drawn| windows.covering(hwnd, &whole, false, drawn).unwrap().left;
+        let look = |hwnd: u32| windows.with(hwnd.into(), |w| w.unpainted()).unwrap();
+        // 说过怎么透明的也一样：没有底图就是没有
+        for layer in [Layer::created(true), half] {
+            windows.with(it.into(), |w| w.layer = layer);
+            assert_eq!((look(it), look(deep)), (true, false));
+            for drawn in [false, true] {
+                assert_eq!(over(low, drawn), [], "{drawn}");
+                assert_eq!(over(top, drawn), [at(40, 20, 140, 80)], "{drawn}");
+            }
+            for (hwnd, seen) in [(it, whole), (deep, at(20, 20, 80, 80))] {
+                assert_eq!((left(hwnd, false), left(hwnd, true)), (Rect::default(), seen));
+            }
+            assert_eq!(left(low, false), whole);
+        }
+        // 只分层的，说过以后就画得上了；去掉分层的子窗口又画在顶层窗口那张上，顶层窗口不是
+        let change = |hwnd: u32, bare, layer| windows.with(hwnd.into(), |w| (w.bare, w.layer) = (bare, layer)).unwrap();
+        change(it, false, half);
+        assert_eq!((look(it), over(low, false)), (false, vec![at(20, 20, 80, 80)]));
+        change(it, true, Layer::created(false));
+        change(top, true, Layer::created(false));
+        assert_eq!((look(it), look(top), left(low, false), left(low, true)), (false, true, Rect::default(), whole));
+        // 照画的先后：兄弟从下往上，里头的画完了再画盖在上面的那一层
+        let order = [(top, true), (low, true), (low, false), (it, true), (deep, true), (deep, false)];
+        assert_eq!(windows.painted_order(top), [&order[..], &[(it, false), (top, false)]].concat());
     }
 
     /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的

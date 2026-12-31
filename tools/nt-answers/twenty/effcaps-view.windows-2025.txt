@@ -1,0 +1,4 @@
+factory 00000000
+a thread with a window: 00000000 given
+  so: supported 00000000 1, fast 00000000 0
+done

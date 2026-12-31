@@ -1,0 +1,316 @@
+From: Keainie contributors
+Subject: [PATCH] coremessaging：CoreUICreate
+
+没有公开文档，WinUI 3 开窗口时用它登记消息的主人、按名字找对方的号。照真 Windows 2022、2025 的答案写：一条线程一份会话，
+一份会话一个登记处，名字整个进程共用，几样都不对时先说哪一样也照着。twenty/coreui.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/coremessaging/Makefile.in
++++ b/dlls/coremessaging/Makefile.in
+@@ -6,5 +6,6 @@
+ 	async.c \
+ 	async_private.idl \
+ 	classes.idl \
++	coreui.c \
+ 	queue.c \
+ 	main.c
+--- a/dlls/coremessaging/coremessaging.spec
++++ b/dlls/coremessaging/coremessaging.spec
+@@ -8,7 +8,7 @@
+ @ stub CoreUICallSendVaList
+ @ stub CoreUIConfigureTestHost
+ @ stub CoreUIConfigureUserIntegration
+-@ stub CoreUICreate
++@ stdcall CoreUICreate(ptr)
+ @ stub CoreUICreateAnonymousStream
+ @ stub CoreUICreateEx
+ @ stub CoreUIInitializeTestService
+--- /dev/null
++++ b/dlls/coremessaging/coreui.c
+@@ -0,0 +1,286 @@
++/*
++ * CoreUICreate: the side of the system's own messages between threads that WinUI 3 opens a door in. It has no public
++ * document; what is here answers as Windows Server 2022 and 2025 do (tools/nt-answers/twenty/coreui.c). A program
++ * gets one session for each thread, makes an endpoint that is called when a message comes, and gives it a name for
++ * others to find. Nobody else here looks for such names, so nothing is ever sent, and nothing is ever called.
++ *
++ * Copyright 2026 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++#include "wine/list.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(messaging);
++
++#define E_SESSION_GONE   ((HRESULT)0x87b10201)
++#define E_NAME_TAKEN     ((HRESULT)0x87b20803)
++#define E_NO_ENDPOINT    ((HRESULT)0x87b20806)
++#define E_NEEDS_HOST     ((HRESULT)0x87b20807)
++
++static const GUID IID_session   = {0x4b2edab9, 0x129b, 0x4733, {0xbe, 0x15, 0x35, 0x68, 0x53, 0xd5, 0x5a, 0xce}};
++static const GUID IID_host      = {0xfcd9d50d, 0x0902, 0x4a2d, {0xac, 0x94, 0xb9, 0x5c, 0x33, 0x16, 0xf6, 0xa0}};
++static const GUID IID_registrar = {0x37a94c05, 0x1aa6, 0x4cea, {0x90, 0x49, 0x08, 0x3b, 0xba, 0x05, 0x5c, 0xec}};
++
++enum kind { SESSION, HOST, REGISTRAR };
++
++/* All three kinds are only told apart by their methods. */
++struct object
++{
++    const void *const *vtbl;
++    LONG refs;
++    enum kind kind;
++    /* A session: which thread's, and its registrar while somebody has it. A registrar: its session while there is one. */
++    struct list entry;
++    DWORD thread;
++    struct object *other;
++};
++
++struct endpoint
++{
++    struct list entry;
++    UINT64 id;
++    struct object *session; /* only to know them by */
++    BOOL hosted;
++};
++
++struct name
++{
++    struct list entry;
++    WCHAR text[1];
++};
++
++static CRITICAL_SECTION lock;
++static CRITICAL_SECTION_DEBUG lock_debug =
++{
++    0, 0, &lock, {&lock_debug.ProcessLocksList, &lock_debug.ProcessLocksList}, 0, 0, {(DWORD_PTR)(__FILE__ ": lock")}
++};
++static CRITICAL_SECTION lock = {&lock_debug, -1, 0, 0, 0, 0};
++
++static struct list sessions = LIST_INIT(sessions), endpoints = LIST_INIT(endpoints), names = LIST_INIT(names);
++
++static HRESULT object_create(enum kind kind, struct object **out);
++
++static HRESULT WINAPI object_QueryInterface(struct object *object, REFIID iid, void **out)
++{
++    static const GUID *const own[] = {&IID_session, &IID_host, &IID_registrar};
++
++    TRACE("object %p, iid %s, out %p.\n", object, debugstr_guid(iid), out);
++
++    if (!out) return E_POINTER;
++    if (!IsEqualGUID(iid, &IID_IUnknown) && !IsEqualGUID(iid, &IID_IAgileObject) && !IsEqualGUID(iid, own[object->kind]))
++    {
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement(&object->refs);
++    *out = object;
++    return S_OK;
++}
++
++static ULONG WINAPI object_AddRef(struct object *object)
++{
++    return InterlockedIncrement(&object->refs);
++}
++
++static ULONG WINAPI object_Release(struct object *object)
++{
++    struct endpoint *endpoint, *next;
++    ULONG refs;
++
++    /* Inside the lock: another thread may be about to be given this one again. */
++    EnterCriticalSection(&lock);
++    if (!(refs = InterlockedDecrement(&object->refs)))
++    {
++        if (object->other) object->other->other = NULL;
++        if (object->kind == SESSION)
++        {
++            list_remove(&object->entry);
++            LIST_FOR_EACH_ENTRY_SAFE(endpoint, next, &endpoints, struct endpoint, entry)
++            {
++                if (endpoint->session != object) continue;
++                list_remove(&endpoint->entry);
++                free(endpoint);
++            }
++        }
++    }
++    LeaveCriticalSection(&lock);
++    if (!refs) free(object);
++    return refs;
++}
++
++/* The one there is, or a new one that is known from now on. */
++static HRESULT WINAPI session_get_registrar(struct object *session, struct object **out)
++{
++    HRESULT hr = S_OK;
++
++    TRACE("session %p, out %p.\n", session, out);
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    EnterCriticalSection(&lock);
++    if (session->other) InterlockedIncrement(&session->other->refs);
++    else if (SUCCEEDED(hr = object_create(REGISTRAR, &session->other))) session->other->other = session;
++    *out = session->other;
++    LeaveCriticalSection(&lock);
++    return hr;
++}
++
++static HRESULT WINAPI session_create_host(struct object *session, PSECURITY_DESCRIPTOR who, struct object **out)
++{
++    TRACE("session %p, who %p, out %p.\n", session, who, out);
++
++    if (!out) return E_POINTER;
++    return object_create(HOST, out);
++}
++
++static HRESULT WINAPI session_create_endpoint(struct object *session, void *callback, void *context,
++        struct object *host, UINT64 *id)
++{
++    static UINT64 last = 0x0000400000200000;
++    struct endpoint *endpoint;
++
++    TRACE("session %p, callback %p, context %p, host %p, id %p.\n", session, callback, context, host, id);
++
++    if (id) *id = 0;
++    if (!callback) return E_POINTER;
++    if (!(endpoint = calloc(1, sizeof(*endpoint)))) return E_OUTOFMEMORY;
++    endpoint->session = session;
++    endpoint->hosted = !!host;
++    EnterCriticalSection(&lock);
++    endpoint->id = ++last;
++    if (id) *id = endpoint->id;
++    list_add_tail(&endpoints, &endpoint->entry);
++    LeaveCriticalSection(&lock);
++    return S_OK;
++}
++
++static HRESULT register_name(const struct object *registrar, const WCHAR *text, UINT64 id, UINT flags)
++{
++    struct endpoint *endpoint;
++    struct name *name;
++    size_t size;
++
++    if (!registrar->other) return E_SESSION_GONE;
++    if (flags > 2) return E_INVALIDARG;
++    if (!text || !*text) return E_POINTER;
++    LIST_FOR_EACH_ENTRY(endpoint, &endpoints, struct endpoint, entry)
++        if (endpoint->id == id) break;
++    if (&endpoint->entry == &endpoints) return E_NO_ENDPOINT;
++    LIST_FOR_EACH_ENTRY(name, &names, struct name, entry)
++        if (!wcscmp(name->text, text)) return E_NAME_TAKEN;
++    if (flags == 2 && !endpoint->hosted) return E_NEEDS_HOST;
++
++    /* A name stays taken, also after the session that took it. */
++    size = (wcslen(text) + 1) * sizeof(WCHAR);
++    if (!(name = malloc(offsetof(struct name, text) + size))) return E_OUTOFMEMORY;
++    memcpy(name->text, text, size);
++    list_add_tail(&names, &name->entry);
++    return S_OK;
++}
++
++static HRESULT WINAPI registrar_register(struct object *registrar, const WCHAR *text, UINT64 id, UINT flags)
++{
++    HRESULT hr;
++
++    TRACE("registrar %p, name %s, id %s, flags %#x.\n", registrar, debugstr_w(text), wine_dbgstr_longlong(id), flags);
++
++    EnterCriticalSection(&lock);
++    hr = register_name(registrar, text, id, flags);
++    LeaveCriticalSection(&lock);
++    return hr;
++}
++
++static HRESULT WINAPI object_unknown(struct object *object)
++{
++    FIXME("object %p of kind %u: this method is not known.\n", object, object->kind);
++    return E_NOTIMPL;
++}
++
++/* Where Windows 10 has them. From build 20348 on creating an endpoint is one further down; programs look at the build. */
++static const void *const session_vtbl[] =
++{
++    object_QueryInterface, object_AddRef, object_Release,
++    session_get_registrar, object_unknown, object_unknown, object_unknown, object_unknown,
++    session_create_host, object_unknown, object_unknown, object_unknown,
++    session_create_endpoint, object_unknown, object_unknown, object_unknown, object_unknown, object_unknown,
++    object_unknown, object_unknown, object_unknown, object_unknown, object_unknown, object_unknown,
++};
++
++static const void *const host_vtbl[] =
++{
++    object_QueryInterface, object_AddRef, object_Release,
++    object_unknown, object_unknown, object_unknown, object_unknown, object_unknown, object_unknown,
++};
++
++static const void *const registrar_vtbl[] =
++{
++    object_QueryInterface, object_AddRef, object_Release,
++    object_unknown, object_unknown, registrar_register, object_unknown, object_unknown, object_unknown,
++};
++
++static HRESULT object_create(enum kind kind, struct object **out)
++{
++    static const void *const *const vtbls[] = {session_vtbl, host_vtbl, registrar_vtbl};
++    struct object *object;
++
++    if (!(*out = object = calloc(1, sizeof(*object)))) return E_OUTOFMEMORY;
++    object->vtbl = vtbls[kind];
++    object->kind = kind;
++    object->refs = 1;
++    return S_OK;
++}
++
++BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
++{
++    struct object *session;
++
++    /* The session of a thread that ended is not the one of a later thread with the same number. */
++    if (reason != DLL_THREAD_DETACH) return TRUE;
++    EnterCriticalSection(&lock);
++    LIST_FOR_EACH_ENTRY(session, &sessions, struct object, entry)
++        if (session->thread == GetCurrentThreadId()) session->thread = 0;
++    LeaveCriticalSection(&lock);
++    return TRUE;
++}
++
++/***********************************************************************
++ *           CoreUICreate   (coremessaging.@)
++ */
++HRESULT WINAPI CoreUICreate(struct object **out)
++{
++    DWORD thread = GetCurrentThreadId();
++    struct object *session;
++    HRESULT hr = S_OK;
++
++    TRACE("out %p.\n", out);
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    EnterCriticalSection(&lock);
++    LIST_FOR_EACH_ENTRY(session, &sessions, struct object, entry)
++        if (session->thread == thread) break;
++    if (&session->entry != &sessions) InterlockedIncrement(&session->refs);
++    else if (SUCCEEDED(hr = object_create(SESSION, &session)))
++    {
++        session->thread = thread;
++        list_add_tail(&sessions, &session->entry);
++    }
++    *out = session;
++    LeaveCriticalSection(&lock);
++    return hr;
++}

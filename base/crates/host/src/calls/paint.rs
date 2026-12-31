@@ -587,7 +587,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let (dirty, pixels) = piece;
             let source = offset(&dirty, area.left, area.top);
-            let visible = self.uncovered_part(child, Region::rect(source), false).in_scale(from, to);
+            let visible = self.uncovered_part(child, Region::rect(source), false, false).in_scale(from, to);
             for part in visible.rects() {
                 let part = intersect(part, &dest);
                 if is_empty(&part) {
@@ -643,7 +643,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Ok(view) = peer.view(pid, card.hwnd, true) else { return false };
         let screen = intersect(&offset(&dirty, area.left, area.top), &view.area);
-        let visible = self.uncovered_part(child, Region::rect(screen), false);
+        let visible = self.uncovered_part(child, Region::rect(screen), false, false);
         if visible.is_empty() {
             return true;
         }
@@ -994,7 +994,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Vec::new();
                     }
                     self.windows
-                        .covering(hwnd, &place.bounds(), false)
+                        .covering(hwnd, &place.bounds(), false, false)
                         .map(|cover| cover.over.into_iter().map(Region::rect).collect())
                         .unwrap_or_default()
                 };

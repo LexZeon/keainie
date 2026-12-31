@@ -5189,6 +5189,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             props: Vec::new(),
             help_id: 0,
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
+            bare: base_nt::window::bare(parent != 0, kept_ex_style),
             glass: Default::default(),
             shape: None,
             parts: 0,
@@ -9903,6 +9904,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let _ = self.send_nc_paint(hwnd, shown);
             }
         } else if p.parent != 0 && redraw && self.visible(u64::from(p.parent)) && (visible || hidden) {
+            // GDI 画的看不见的子窗口（barewin.cpp 的 update）：盖不住谁，挪了、藏了谁也不用重画；
+            // 再显示时说过怎么透明的自己整个画一遍，还没说过的不画
+            if let Some((true, draws)) = self.windows.with(hwnd.into(), |w| (w.unpainted(), w.layer.draws())) {
+                if shown && draws {
+                    owe();
+                }
+                return;
+            }
             if !changed && !hidden {
                 self.repaint_restacked(p, done);
                 return;
@@ -9934,7 +9943,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             && changed
             && !kept
             // 还没说怎么透明的、画面是程序交来的：不画边框、不擦背景、没有要画的（真 Windows 的 `Window/layered_untouched_seen`）
-            && self.windows.with(u64::from(hwnd), |w| w.parent != 0 || w.layer.draws()) == Some(true)
+            && self.windows.with(u64::from(hwnd), |w| w.layer.draws()) == Some(true)
         {
             // 整个客户区都要画（ADR 0277），边框、背景先记成欠着的。带 SWP_NOREDRAW 的什么也不记（文档「SetWindowPos」：
             // 不重画，要程序自己标，`Window/out_size_noredraw`）

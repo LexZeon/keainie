@@ -23,7 +23,7 @@
 等 RequestCommitAsync 完成再画下一轮。于是把那条路补到它肯走。[comprt](../../tools/nt-answers/comprt.cpp) 问清了节拍、
 效果画刷、圆角裁剪和窗口底图。现在什么都没改时 14.6 毫秒完成一回，在重画时 8.3 毫秒。
 
-带 WS_EX_NOREDIRECTIONBITMAP、没有边框的窗口自己没有底图，没画到的点透出后面的窗口，也照答案做了。
+带 WS_EX_NOREDIRECTIONBITMAP、没有边框的窗口自己没有底图，没画到的点透出后面的窗口，也照答案做了；子窗口、带「分层」的后来在 `twenty/barewin.cpp` 里补齐。
 
 | 题（两种位数一样） | 真答案行数 | 对上 | 差的 |
 |---|---|---|---|

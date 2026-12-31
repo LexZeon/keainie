@@ -1,0 +1,7 @@
+factory 00000000
+nothing: 80070057 1
+add 00000000, token 1, held 1
+again 00000000, another token 1
+fired 0
+remove 00000000, twice 00000000, unknown 00000000, the other 00000000, held 0
+done

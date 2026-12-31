@@ -29,13 +29,17 @@ pub struct Spot {
     pub seen: Vec<Area>,
     /// 上面有几层父窗口
     pub depth: usize,
+    /// 照画的先后，到它为止有几扇看得透的子窗口：先看它，再看 `depth`
+    pub layer: usize,
+    /// 整扇乘的透明度
+    pub alpha: u8,
 }
 
 impl PartialEq for Spot {
     fn eq(&self, other: &Self) -> bool {
         self.scale == other.scale
             && self.window.ptr_eq(&other.window)
-            && (self.area, self.depth) == (other.area, other.depth)
+            && (self.area, self.depth, self.layer, self.alpha) == (other.area, other.depth, other.layer, other.alpha)
             && self.seen == other.seen
     }
 }
@@ -116,10 +120,11 @@ impl Panel {
         };
         let layer = window.panels(runtime);
         let mut order = window.order.lock().unwrap_or_else(PoisonError::into_inner);
-        if object(runtime, frame, c"superview") != layer || !order.contains(&(spot.depth, self.frame)) {
+        let place = spot.layer * 64 + spot.depth;
+        if object(runtime, frame, c"superview") != layer || !order.contains(&(place, self.frame)) {
             order.retain(|&(_, view)| view != self.frame);
             // 挂在比它深的头一个下面；没有比它深的，挂在最上面
-            let at = order.iter().position(|&(depth, _)| depth > spot.depth).unwrap_or(order.len());
+            let at = order.iter().position(|&(other, _)| other > place).unwrap_or(order.len());
             let deeper = order.get(at).map(|&(_, view)| view);
             const NS_WINDOW_ABOVE: i64 = 1;
             const NS_WINDOW_BELOW: i64 = -1;
@@ -130,10 +135,16 @@ impl Panel {
                 if deeper.is_some() { NS_WINDOW_BELOW } else { NS_WINDOW_ABOVE },
                 deeper.unwrap_or(0) as Id,
             );
-            order.insert(at, (spot.depth, self.frame));
+            order.insert(at, (place, self.frame));
         }
         drop(order);
         with_bool(runtime, frame, c"setHidden:", spot.seen.is_empty());
+        // 苹果「NSView.alphaValue」：连里头的子视图一起
+        send::<extern "C" fn(Id, Id, f64)>(runtime)(
+            frame,
+            sel(runtime, c"setAlphaValue:"),
+            f64::from(spot.alpha) / 255.0,
+        );
         let Some(edge) = around(&spot.seen) else { return };
         let height = answer_rect(runtime, layer, c"bounds").height;
         let set_frame = send::<extern "C" fn(Id, Id, Rect)>(runtime);

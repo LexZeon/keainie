@@ -10,6 +10,7 @@
 - 按钮、复选框、标签页等控件照 Windows 的浅色主题显示。程序缺运行库时会说明缺哪一个、去哪里装。
 - 安装中途断掉或磁盘写满后，下一次安装会先退回原样，保留你后来改过的文件。
 - 开发工具里能给 64 位的 Windows 程序下断点、单步走、看变量。
+- 已知问题：处理器全占满时，用 Direct3D 11 的程序偶尔（约一千次一次）退不掉，要从 Keainie 里停止它。0.1.0 也有，下一版已经修好。
 - 试做了部分 WebView2 接口，网页交给 Mac 的 WebKit 显示。只接动态加载的 WebView2Loader，退出后网站数据可能丢失。依赖完整 Edge 功能的程序仍可能打不开。
 
 包里的 powershell.exe 只转交命令，使用它需要另装 PowerShell 7。Mono 和 Gecko 仍按需下载。主包不含试验中的 Mesa 驱动。游戏兼容性因程序而异，不支持需要内核反作弊驱动的游戏。
@@ -30,6 +31,7 @@ This is an optional experimental runtime for Keainie on Apple silicon Macs runni
 - Buttons, check boxes, tabs and other controls follow the Windows light theme. When an app needs a missing runtime library, a message names it and says where to get it.
 - If an installation is cut short or the disk fills up, the next installation first restores the previous state and keeps files you changed since.
 - Development tools can set breakpoints in 64-bit Windows programs, step through them and inspect variables.
+- Known issue: under full CPU load, a program that uses Direct3D 11 may occasionally (about once in a thousand times) fail to exit, and you have to stop it from Keainie. This also affects 0.1.0 and is fixed in the next version.
 - Some WebView2 calls now use WebKit on your Mac. This experiment only works with a dynamically loaded WebView2Loader. Website data may be lost on exit. Apps that need the full Edge feature set may still fail to open.
 
 The bundled powershell.exe forwards commands to a separate PowerShell 7 installation. Mono and Gecko are still downloaded on demand. The experimental Mesa driver is excluded. Game compatibility varies. Games requiring kernel anti-cheat drivers are unsupported.

@@ -233,6 +233,8 @@ fn check_panels(title: &[u16], style: u64) -> Result<(), String> {
         area,
         seen: seen.to_vec(),
         depth,
+        layer: 0,
+        alpha: 255,
     };
     let same = |what: &str, got: [f64; 4], want: [f64; 4]| {
         (got == want).then_some(()).ok_or_else(|| format!("{what}：在 {got:?}，应该在 {want:?}"))
