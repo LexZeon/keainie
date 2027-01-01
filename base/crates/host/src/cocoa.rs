@@ -703,11 +703,13 @@ pub struct Clear {
     pub passes: bool,
     /// 透明的地方也点得到（玻璃，[`base_nt::layered::Look::solid`]）
     pub solid: bool,
+    /// OpenGL、老式交换链画的也照像素的透明度混（[`base_nt::layered::Look::sees_through`]）
+    pub content: bool,
 }
 
 impl Default for Clear {
     fn default() -> Clear {
-        Clear { pixels: false, alpha: 1.0, passes: false, solid: false }
+        Clear { pixels: false, alpha: 1.0, passes: false, solid: false, content: false }
     }
 }
 
@@ -1120,7 +1122,7 @@ impl Window {
     /// 全透明的像素 AppKit 自己让点到底下去，可是 `setIgnoresMouseEvents:` 叫过以后就不让了，所以只在真要全点不到、或者透明的地方也要点得到时才叫
     pub fn set_clear(&self, clear: Clear) {
         use std::sync::atomic::Ordering;
-        let (window, picture) = (self.window, self.picture);
+        let (window, picture, client) = (self.window, self.picture, self.client);
         let passed = self.passes.swap(clear.passes, Ordering::AcqRel);
         on_main(move |runtime| {
             // 安全：在主线程上；窗口、画面视图我们持有，方法照 AppKit、QuartzCore 的头文件
@@ -1133,6 +1135,7 @@ impl Window {
                 with_bool(runtime, window, c"setHasShadow:", !clear.pixels);
                 let layer = object(runtime, picture as Id, c"layer");
                 with_bool(runtime, layer, c"setOpaque:", !clear.pixels);
+                behind::tell_all(runtime, client as Id, clear.content);
                 send::<extern "C" fn(Id, Id, f64)>(runtime)(window, sel(runtime, c"setAlphaValue:"), clear.alpha);
                 if clear.passes != passed || clear.solid {
                     with_bool(runtime, window, c"setIgnoresMouseEvents:", clear.passes);
@@ -1394,10 +1397,11 @@ pub(crate) fn swap_size(view: Id, [w, h]: [u32; 2]) {
 /// 在 `parent` 下面建一个铺满它、带 CAMetalLayer 的子视图，图层用 `device` 画（DXMT 的 `macdrv_view_create_metal_view`）。
 /// 答的视图是调用方持有的（+1），用 [`release_metal_view`] 拆。建不了答空的
 pub fn create_metal_view(parent: Id, device: Id) -> Id {
-    create_view(parent, device, None, base_nt::metrics::process_scale())
+    create_view(parent, device, None, base_nt::metrics::process_scale(), false)
 }
 
-pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool)>, scale: i32) -> Id {
+/// `clear`：所在的窗口是不是玻璃（[`behind`]）
+pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool)>, scale: i32, clear: bool) -> Id {
     if parent.is_null() {
         return std::ptr::null_mut();
     }
@@ -1412,10 +1416,11 @@ pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool
             let view = init(view, sel(runtime, c"initWithFrame:"), bounds);
             with_integer(runtime, view, c"setAutoresizingMask:", FOLLOW_SIZE);
             let layer = if let Some((hwnd, top)) = composition {
-                offscreen::create_for(hwnd, device as Id, Some(top), scale)
+                offscreen::create_for(hwnd, device as Id, Some(top), scale, false)
             } else {
                 let layer = object(runtime, class(runtime, c"CAMetalLayer"), c"new");
                 with_object(runtime, layer, c"setDevice:", device as Id);
+                behind::tell(runtime, layer, clear);
                 layer
             };
             if layer.is_null() {
@@ -1559,6 +1564,7 @@ struct Point {
 /// `kVK_ANSI_Q`（`Events.h`）：和 Command 一起是退出
 const QUIT_KEY: u16 = 0x0C;
 
+mod behind;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod console;
 pub mod cursor;

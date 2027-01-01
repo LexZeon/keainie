@@ -85,6 +85,14 @@ def collect(commit, expected):
     for part in parts:
         if inside[f"{BASE}/lib/wine/{part}"] != built[f"{DXMT}/{part}"]:
             raise ValueError(f"DXMT 版本不同 {part}")
+    # 新版 OpenGL（ADR 0329）同样逐一对，包里的得是这一趟编的那份。
+    gl = {"lib/keainie/libvulkan_kosmickrisp.dylib", "lib/keainie/mesa/libEGL.1.dylib",
+          "lib/keainie/mesa/libgallium-26.3.3.dylib"}
+    packed = read_selected(package, {f"{BASE}/{p}" for p in gl})
+    fresh = read_selected(Path("mesa/mesa.tar.gz"), {f"mesa/{p}" for p in gl})
+    for part in gl:
+        if packed[f"{BASE}/{part}"] != fresh[f"mesa/{part}"]:
+            raise ValueError(f"Mesa 版本不同 {part}")
     if inside[BASE + "/" + DOC + "dxmt-SOURCE.txt"] != built[DXMT + "/SOURCE.txt"]:
         raise ValueError("DXMT 来源记录不符")
     for name in docs:

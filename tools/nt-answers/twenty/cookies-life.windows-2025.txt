@@ -1,0 +1,16 @@
+max-age	[ k=v]
+max-age-0	[ k=w]
+max-age-neg	[ k=w]
+max-age-bad	[ k=w]
+max-age-0-first	[ k=v]
+expires-past	
+expires-past2	
+expires-past-first	
+expires-later	[ k=v]
+expires-dash	[ k=v]
+expires-bad	[ k=w]
+expires-empty	[ k=w]
+both-age-wins	
+both-old	[ k=v]
+one-second 0	[ k=v]
+one-second 1	[ k=v]

@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] dwmapi：给了区域却说不开，答参数不对
+
+DwmEnableBlurBehindWindow 里 DWM_BB_BLURREGION 带着真区域、fEnable 却是 FALSE，真 Windows 答 E_INVALIDARG，什么都不变。
+考题 tools/nt-answers/twenty/glassframe.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -172,6 +172,8 @@
+     TRACE("%p %p\n", hWnd, pBlurBuf);
+ 
+     if (!pBlurBuf || !pBlurBuf->dwFlags || (pBlurBuf->dwFlags & ~known)) return E_INVALIDARG;
++    /* a region that comes with fEnable FALSE is refused, and nothing changes (Windows 2022, 2025) */
++    if (pBlurBuf->dwFlags & DWM_BB_BLURREGION && pBlurBuf->hRgnBlur && !pBlurBuf->fEnable) return E_INVALIDARG;
+     /* What is behind the window shows through, but is not blurred. Programs that want to see through their own
+      * pixels only (GLFW, SDL) give an empty region, for them there is no difference. */
+     if (pBlurBuf->dwFlags & DWM_BB_ENABLE &&

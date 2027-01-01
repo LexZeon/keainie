@@ -1,0 +1,13 @@
+down	0	[Cache-Control: 0][Proxy-Connection: Keep-Alive][Date: 2][Keep-Alive: 3][Pragma: 4][Trailer: 5][Via: 8][Warning: 9][Allow: 10][Content-Type: 12][Content-Encoding: 13][Content-Language: 14][Content-Location: 15][Content-MD5: 16][Content-Range: 17][Expires: 18][Last-Modified: 19][Accept: 20][Accept-Charset: 21][Accept-Encoding: 22][Accept-Language: 23][Authorization: 24][Cookie: 25][From: 27][Host: 28][If-Match: 29][If-Modified-Since: 30][If-None-Match: 31][If-Range: 32][If-Unmodified-Since: 33][Max-Forwards: 34][Proxy-Authorization: 35][Referer: 36][Range: 37][TE: 38][User-Agent: 40][X-Forwarded-For: 49][DNT: 48][Vary: 47][Location: 46][Server: 45][ETag: 44][Set-Cookie: 43][Origin: 42][Translate: 39]
+up	0	[Cache-Control: 0][Proxy-Connection: Keep-Alive][Date: 2][Keep-Alive: 3][Pragma: 4][Trailer: 5][Via: 8][Warning: 9][Allow: 10][Content-Type: 12][Content-Encoding: 13][Content-Language: 14][Content-Location: 15][Content-MD5: 16][Content-Range: 17][Expires: 18][Last-Modified: 19][Accept: 20][Accept-Charset: 21][Accept-Encoding: 22][Accept-Language: 23][Authorization: 24][Cookie: 25][From: 27][Host: 28][If-Match: 29][If-Modified-Since: 30][If-None-Match: 31][If-Range: 32][If-Unmodified-Since: 33][Max-Forwards: 34][Proxy-Authorization: 35][Referer: 36][Range: 37][TE: 38][User-Agent: 40][Translate: 39][Origin: 42][Set-Cookie: 43][ETag: 44][Server: 45][Location: 46][Vary: 47][DNT: 48][X-Forwarded-For: 49]
+  Z: 1 20000000	1 0
+post	1 1	[Proxy-Connection: Keep-Alive][Content-Type: a/b][User-Agent: k][Z: 1][B: 2][Content-Length: 3][Host: a.test.com]
+post-empty	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Content-Length: 0][Host: a.test.com]
+types	0	[Proxy-Connection: Keep-Alive][Accept: text/*, image/png, more/x][Referer: http://from.test/][User-Agent: k][Z: 1][Host: a.test.com]
+decompression	0	[Proxy-Connection: Keep-Alive][Accept-Encoding: gzip, deflate][User-Agent: k][Z: 1][Host: a.test.com]
+no-keep-alive	0	[Connection: Close][User-Agent: k][Host: a.test.com]
+no-keep-alive-mine	0	[Connection: Close][User-Agent: k][Host: a.test.com]
+direct 0	0	[Connection: Keep-Alive][User-Agent: k][Host: 127.0.0.1]
+direct 1	0	[Connection: Keep-Alive][Accept: a/b][User-Agent: k][Z: 1][Host: 127.0.0.1]
+direct 2	0	[Connection: Keep-Alive][Accept: a/b][User-Agent: k][Z: 1][Content-Length: 0][Host: 127.0.0.1]
+direct 3	0	[Connection: Keep-Alive][Accept: a/b][Z: 1][Host: 127.0.0.1]

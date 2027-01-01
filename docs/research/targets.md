@@ -111,6 +111,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第二批二十款 | 2026-12-30，v5-113 | 14 / 20 | 9 / 20 | 16 / 20；剩 DevWinUI Gallery（往前走了一道，停在 ALPC 端口）、NanaZip（系统 XAML），PhotoDemon、MusicPlayer2 缺另装的运行库，会说缺哪个 |
 | 第三批二十款 | 2026-12-31，v5-125 | 17 / 20 | 没分开数 | 18 / 20，十八款每款做成一件平常的事（v5-128）；剩 TrafficMonitor 缺 mfc140u（B271）、STranslate 自己要另装 .NET 10 |
 | 第四批二十款 | 2027-01-01，v5-127 | 16 / 20 | 没分开数 | 20 / 20，每款做成一件平常的事（v5-129） |
+| 第五批二十款 | 2027-01-01，v5-129 | 16 / 20 | 14 / 20 | 20 / 20 开得到，十六款做成一件平常的事（v5-130）；两款要另装 .NET，其中一款还要换成 OpenGL 画 |
 
 ## 测量记录
 
@@ -172,6 +173,43 @@ v5-128 补上最后一款：ScreenToGif 在画板上画几笔、录成动图、�
 | MuseScore 4.7.8 | Qt Quick | 新建长笛谱，写八个音 |
 | Tiled 1.12.2 | Qt 6 | 新建一张地图，存盘 |
 | Neovide 0.17.7 | winit、Skia，DirectX 12 | 接上 nvim，打两行字（v5-129） |
+
+### 第五批：再二十款没碰过的软件（2027-01-01，v5-129 那份底座，无窗口）
+
+都从官方或官方 GitHub 发布页下，核对过摘要。Zed、Pinta 只有安装向导，换成 Chatterino、Czkawka。头一次十六款开得到主界面：
+
+| 软件 | 看到的 | 根 |
+|---|---|---|
+| WezTerm、ImHex | 「没有 OpenGL」「要 3.1，只给 2.1」 | 我们早做好的新版 OpenGL（Mesa）没随包发；放进去两款都开 |
+| Git Extensions | 要 .NET 10 | 真 Windows 上也弹同一个框；装上就开。开仓库时另弹「没做」：窗口的任务栏身份（补丁 1035） |
+| PixiEditor | 要 .NET 8，装上后说 no interop was found | 它默认让 Vulkan 和 Direct3D 11 共用贴图，还没做（B312）；用 `--opengl` 开得了 |
+| Chatterino（开得到） | 右边、下边一条白 | 窗口形状变了以后客户区大小没告诉程序 |
+| Czkawka（开得到） | 窗口外圈该透明的是黑的 | 透明窗口整类，见 [glass-windows.md](glass-windows.md) |
+
+修后二十款全开得到；十六款做成一件平常的事，PPSSPP、ScummVM、LMMS、LocalSend 四款只到主要界面：
+
+| 软件 | 框架 | 做成的事 |
+|---|---|---|
+| PPSSPP | 自带界面，D3D11 | 只进了设置，没有游戏可试 |
+| Lite XL | SDL、Lua | 打字，存成文件 |
+| CudaText | Lazarus | 打字，存成文件 |
+| Alacritty | Rust、OpenGL、伪控制台 | 打命令，看到结果 |
+| WezTerm | Rust、OpenGL | 打命令，看到结果 |
+| ImHex | Dear ImGui、OpenGL | 新建一个文件，字节表和模式编辑器都在 |
+| Sioyek | Qt、OpenGL | 打开一份 PDF，翻页 |
+| ScummVM | SDL | 只进了设置，没有游戏可试 |
+| Yaak | Tauri、WebView2 | 建一个工作区 |
+| Blockbench | Electron、WebGL | 新建模型，加一个方块 |
+| Cutter | Qt 6 | 分析一个小程序，看到函数 |
+| LMMS | Qt 5 | 打开钢琴窗；没写音、没放声音 |
+| DBeaver | Java、SWT | 连示例库，列出表和视图 |
+| Freeplane | Java、Swing | 新建导图，加一个节点 |
+| PixiEditor | Avalonia | 新建画布，画一笔 |
+| Czkawka | GTK 4 | 找出重复的文件 |
+| Flameshot | Qt 6 | 框选屏幕一块，工具条都在 |
+| Chatterino | Qt 6 | 匿名进一个频道，看到消息 |
+| LocalSend | Flutter | 开到收件页（会在局域网里广播自己，马上关了） |
+| Git Extensions | WinForms、.NET 10 | 打开一个小仓库，看三次提交 |
 
 同一天为了试 DirectX 12 另开了三款，不算进这一批：Godot 4.8 的三维场景第一次就画对，约 119 帧；Ruffle 放自己做的小动画（先补了着色器 5.1 版的资源数组）；
 Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，一开就退，要 `-e cmd`，B150）。

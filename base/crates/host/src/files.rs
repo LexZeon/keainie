@@ -1288,7 +1288,12 @@ impl Drives {
                 && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
         };
         if let Some(m) = table.mounts.iter().filter(under).max_by_key(|m| m.parts.len()) {
-            return Some(Start { folder: m.folder.clone(), skip: m.parts.len(), guard: m.guard, fenced, layer: None });
+            let start = Start { folder: m.folder.clone(), skip: m.parts.len(), guard: m.guard, fenced, layer: None };
+            drop(table);
+            if let (Guard::Links, [name]) = (start.guard, &path.parts[start.skip..]) {
+                crate::fonts::dress(&start.folder, name);
+            }
+            return Some(start);
         }
         let folder = table.folders.get(&path.drive)?.clone();
         let into = |l: &&std::sync::Arc<layer::Layer>| {

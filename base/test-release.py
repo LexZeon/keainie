@@ -42,7 +42,11 @@ class Release(unittest.TestCase):
         os.chdir(tmp.name)
 
     def test_inventory(self):
-        entries = package.inventory()
+        entries = package.inventory(mesa=True)
+        # 自己写的库一加就会编进包里，清单跟着登，不然正式拼包才知道
+        for source in (release.HERE / "dlls").glob("*.c"):
+            for arch in package.BINS:
+                self.assertIn(f"lib/wine/{arch}/{source.stem}.dll", entries)
         root = Path(release.BASE)
         for name in entries:
             path = root / name
@@ -54,7 +58,7 @@ class Release(unittest.TestCase):
         (root / package.SEED).write_bytes(b"KNFIRST1test")
         package.prepare(root)
         with redirect_stdout(StringIO()):
-            package.check(root, False)
+            package.check(root, True)
         for name in ("bin/webview.so", "lib/wine/i386-windows/webview2loader.dll",
                      "lib/wine/i386-windows/embeddedbrowserwebview.dll",
                      "lib/wine/x86_64-windows/conpty.dll", "share/keainie/firstopen.bin",
@@ -63,12 +67,12 @@ class Release(unittest.TestCase):
             saved = path.read_bytes()
             path.unlink()
             with self.assertRaisesRegex(ValueError, "缺"):
-                package.check(root, False)
+                package.check(root, True)
             path.write_bytes(saved)
         for name in ("share/keainie/registry.seed", "bin/fixture.so", "lib/wine/x86_64-unix/wine"):
             (root / name).write_bytes(b"x")
             with self.assertRaisesRegex(ValueError, "多"):
-                package.check(root, False)
+                package.check(root, True)
             (root / name).unlink()
         old, new = Path("old.tar.xz"), Path("new.tar.xz")
         archive(old, "old", {"gone": b"gone", "bin/keainie-base": b"old"})
@@ -123,6 +127,9 @@ class Release(unittest.TestCase):
                      "deps/lib/extra.dylib", "wine/lib/wine/i386-windows/setupx.dll16",
                      "wine/lib/wine/x86_64-unix/wine", "base/dlls/conpty.c", "icu/icu4c-79.1-sources.tgz"):
             put(path)
+        for path in package.inventory(mesa=True).keys() - package.inventory().keys():
+            put("mesa/" + (Path(path).name if "/licenses/" in path else path))
+        put("mesa/SOURCE.txt")
         put("crate/LICENSE-MIT")
         meta = json.dumps({"packages": [dict(source="test", manifest_path="crate/Cargo.toml",
                                              name="sample", version="0", license="MIT", repository="test")]})
@@ -133,6 +140,11 @@ echo data > "$2/share/icu/icudt79l.dat"
 echo notice > "$2/share/doc/keainie-base/licenses/ICU.txt" """)
         for script in ("dlls/build", "shell/build-console", "shell/build-powershell", "media/build"):
             stub("base/" + script + ".sh", "exit 0")
+        # ADR 0407。64 位的 d3d12 换成自己写的，要盖得住借来的那份。
+        stub("base/d3d12/build.sh", """for f in windows/d3d12.dll unix/d3d12.so; do
+    mkdir -p "$1/x86_64-${f%/*}"
+    echo ours > "$1/x86_64-$f"
+done""")
         # B240。原包没有 choice，where 有旧版。生成种子前必须两种位数都换成新程序。
         stub("base/shell/build-systools.sh", """for arch in x86_64 i386; do
     for exe in choice where; do echo "new-$arch" > "$1/$arch-windows/$exe.exe"; done
@@ -150,7 +162,7 @@ printf KNFIRST1sample > "$d/firstopen.bin" """)
         def run():
             env = dict(os.environ, PATH=str(Path("tools").absolute()) + ":" + os.environ["PATH"],
                        KEAINIE_ICU_SRC="icu", KEAINIE_HOME=str(Path("home").absolute()))
-            return subprocess.run(["/bin/bash", "base/pack.sh", "wine", "deps", "dxmt", "out", "host"],
+            return subprocess.run(["/bin/bash", "base/pack.sh", "wine", "deps", "dxmt", "out", "host", "mesa"],
                                   env=env, capture_output=True, text=True, errors="replace")
 
         extra = "wine/lib/wine/x86_64-unix/fixture.so"
@@ -164,9 +176,11 @@ printf KNFIRST1sample > "$d/firstopen.bin" """)
         self.assertEqual(done.returncode, 0, done.stderr)
         root = Path("out") / release.BASE
         self.assertIn(sha("样本".encode()), (root / release.DOC / "SOURCE.txt").read_text())
+        for part in ("windows/d3d12.dll", "unix/d3d12.so"):
+            self.assertEqual((root / "lib/wine" / ("x86_64-" + part)).read_text(), "ours\n")
         self.assertNotEqual(run().returncode, 0)
         with redirect_stdout(StringIO()):
-            package.check(root, False)
+            package.check(root, True)
 
     def test_collect(self):
         # 用本地样本的摘要代替官方源码摘要。拼包、校验和选件仍走正式路径。
@@ -198,6 +212,11 @@ printf KNFIRST1sample > "$d/firstopen.bin" """)
                  for name in ("dxgi", "winemetal", "d3d10core", "d3d11")}
         parts["x86_64-unix/winemetal.so"] = b"so"
         files = {"lib/wine/" + path: data for path, data in parts.items()}
+        gl = {"lib/keainie/" + name: b"gl" for name in
+              ("libvulkan_kosmickrisp.dylib", "mesa/libEGL.1.dylib", "mesa/libgallium-26.3.3.dylib")}
+        files |= gl
+        mesa = Path("mesa/mesa.tar.gz")
+        archive(mesa, "mesa", gl)
         parts["SOURCE.txt"] = f"提交 {git}".encode()
         files[doc + "dxmt-SOURCE.txt"] = parts["SOURCE.txt"]
         files[doc + "wine-SOURCE.txt"] = f"提交 {git} {sha(cx)}".encode()
@@ -215,6 +234,10 @@ printf KNFIRST1sample > "$d/firstopen.bin" """)
             with self.assertRaisesRegex(ValueError, "DXMT"):
                 release.collect(git, value)
             archive(dx, release.DXMT, parts)
+            archive(mesa, "mesa", {**gl, "lib/keainie/mesa/libEGL.1.dylib": b"XX"})
+            with self.assertRaisesRegex(ValueError, "Mesa"):
+                release.collect(git, value)
+            archive(mesa, "mesa", gl)
             icu = deps / "icu4c-1-sources.tgz"
             icu.write_bytes(b"!")
             with self.assertRaisesRegex(ValueError, "icu4c"):

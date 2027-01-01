@@ -1,0 +1,1884 @@
+From: Keainie contributors
+Subject: [PATCH] winhttp：自己记的 cookie、请求头的合并和次序、回应头，整类照真 Windows
+
+起因是经代理时服务器给 cookie 会让程序崩（拿空的主机名去比）。顺着把整类问了一遍再写：
+cookie：哪些域名能记、带给谁，路径怎么比，没写路径时算哪，过期和删除，日期的几种写法，Secure，个数和长度的上限，发的次序。
+请求头：两行同名的以前只发最后一行；列表类的合成一行，单值类的有两条就在发以前答 183；有名有姓的头按固定次序排在前；
+自动加的 Connection、Proxy-Connection；打开请求时给的来源网址以前从来没发；值按系统代码页发，名字和值里不许有的字整批不加。
+回应：一行多长都行，以前超过 1460 个字就截断；整份头的上限（选项 91）；1xx 可以来好几个，连着自己的头一起跳过；
+状态行、没有冒号的行、空名字、折行按真机的规矩认；原样的头按固定次序给；状态码不再占用名叫 Status 的头。
+分块的正文头一块正好一个字节时，以前整个正文读成空的（64 位的「不知道多长」拿去和 32 位的比）。
+考题 tools/nt-answers/twenty/cookies.c、reqheaders.c。没照的两处写在 docs/research/winhttp.md。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winhttp/cookie.c
++++ b/dlls/winhttp/cookie.c
+@@ -30,348 +30,357 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winhttp);
+ 
++/* What is kept and what is sent follows the answers of Windows (tools/nt-answers/twenty/cookies.c). */
++
++#define MAX_COOKIES 50   /* kept for one domain and path */
++#define MAX_COOKIE  5120 /* characters in a Set-Cookie header */
++
+ struct cookie
+ {
+     struct list entry;
+-    WCHAR *name;
++    WCHAR *name;       /* empty for a cookie that has only a value */
+     WCHAR *value;
+-    WCHAR *path;
++    ULONGLONG expires; /* 0 when it lasts as long as the session */
++    BOOL secure;
+ };
+ 
+-struct domain
++/* the cookies of one domain and path, newest first */
++struct jar
+ {
+     struct list entry;
+-    WCHAR *name;
++    WCHAR *domain;
++    WCHAR *path;
+     struct list cookies;
+ };
+ 
+-static struct domain *add_domain( struct session *session, WCHAR *name )
++struct str
+ {
+-    struct domain *domain;
++    const WCHAR *ptr;
++    unsigned int len;
++};
+ 
+-    if (!(domain = calloc( 1, sizeof(*domain) ))) return NULL;
+-
+-    list_init( &domain->entry );
+-    list_init( &domain->cookies );
+-
+-    domain->name = wcsdup( name );
+-    list_add_tail( &session->cookie_cache, &domain->entry );
+-
+-    TRACE("%s\n", debugstr_w(domain->name));
+-    return domain;
+-}
+-
+-static struct cookie *find_cookie( struct domain *domain, const WCHAR *path, const WCHAR *name )
++static struct str trim( const WCHAR *ptr, unsigned int len )
+ {
+-    struct list *item;
+-    struct cookie *cookie;
+-
+-    LIST_FOR_EACH( item, &domain->cookies )
+-    {
+-        cookie = LIST_ENTRY( item, struct cookie, entry );
+-        if (!wcscmp( cookie->path, path ) && !wcscmp( cookie->name, name ))
+-        {
+-            TRACE("found %s=%s\n", debugstr_w(cookie->name), debugstr_w(cookie->value));
+-            return cookie;
+-         }
+-    }
+-    return NULL;
++    struct str ret;
++    while (len && (*ptr == ' ' || *ptr == '\t')) ptr++, len--;
++    while (len && (ptr[len - 1] == ' ' || ptr[len - 1] == '\t')) len--;
++    ret.ptr = ptr;
++    ret.len = len;
++    return ret;
+ }
+ 
+-static BOOL domain_match( const WCHAR *name, struct domain *domain, BOOL partial )
++/* cut "name = value" at the first equals sign; FALSE when there is none */
++static BOOL split( struct str text, struct str *name, struct str *value )
+ {
+-    TRACE("comparing %s with %s\n", debugstr_w(name), debugstr_w(domain->name));
+-
+-    if (partial && !wcsstr( name, domain->name )) return FALSE;
+-    else if (!partial && wcscmp( name, domain->name )) return FALSE;
+-    return TRUE;
++    unsigned int i;
++    for (i = 0; i < text.len && text.ptr[i] != '='; i++) ;
++    *name = trim( text.ptr, i );
++    *value = i < text.len ? trim( text.ptr + i + 1, text.len - i - 1 ) : trim( text.ptr + i, 0 );
++    return i < text.len;
+ }
+ 
+-static void free_cookie( struct cookie *cookie )
++static BOOL is_name( struct str str, const WCHAR *name )
+ {
+-    free( cookie->name );
+-    free( cookie->value );
+-    free( cookie->path );
+-    free( cookie );
++    return str.len == wcslen( name ) && !wcsnicmp( str.ptr, name, str.len );
+ }
+ 
+-static void delete_cookie( struct cookie *cookie )
++static WCHAR *dup_str( struct str str )
+ {
+-    list_remove( &cookie->entry );
+-    free_cookie( cookie );
++    WCHAR *ret = malloc( (str.len + 1) * sizeof(WCHAR) );
++    if (!ret) return NULL;
++    memcpy( ret, str.ptr, str.len * sizeof(WCHAR) );
++    ret[str.len] = 0;
++    return ret;
+ }
+ 
+-static void delete_domain( struct domain *domain )
++/* whether the hosts below a domain share its cookies */
++static BOOL is_shared_domain( const WCHAR *domain )
+ {
+-    struct cookie *cookie;
+-    struct list *item, *next;
++    static const WCHAR * const second[] = { L"com", L"edu", L"net", L"org", L"gov", L"mil", L"int" };
++    const WCHAR *dot = wcschr( domain, '.' ), *last = wcsrchr( domain, '.' );
++    unsigned int i, len;
+ 
+-    LIST_FOR_EACH_SAFE( item, next, &domain->cookies )
+-    {
+-        cookie = LIST_ENTRY( item, struct cookie, entry );
+-        delete_cookie( cookie );
+-    }
+-
+-    list_remove( &domain->entry );
+-    free( domain->name );
+-    free( domain );
++    if (!dot || dot == domain) return FALSE;
++    if (!last[1 + wcsspn( last + 1, L"0123456789" )]) return FALSE; /* an address */
++    if (dot != last || wcslen( last + 1 ) != 2) return TRUE;
++    /* two labels under a country: "co.uk" and "com.cn" belong to nobody, "foo.cn" does */
++    if ((len = dot - domain) <= 2) return FALSE;
++    for (i = 0; i < ARRAY_SIZE(second); i++) if (len == 3 && !wcsnicmp( domain, second[i], 3 )) return FALSE;
++    return TRUE;
+ }
+ 
+-void destroy_cookies( struct session *session )
++static BOOL domain_match( const WCHAR *host, const WCHAR *domain )
+ {
+-    struct list *item, *next;
+-    struct domain *domain;
++    size_t len_host = wcslen( host ), len = wcslen( domain );
+ 
+-    LIST_FOR_EACH_SAFE( item, next, &session->cookie_cache )
+-    {
+-        domain = LIST_ENTRY( item, struct domain, entry );
+-        delete_domain( domain );
+-    }
++    if (!wcsicmp( host, domain )) return TRUE;
++    return len && len < len_host && host[len_host - len - 1] == '.' && !wcsicmp( host + len_host - len, domain ) &&
++           is_shared_domain( domain );
+ }
+ 
+-static BOOL add_cookie( struct session *session, struct cookie *cookie, WCHAR *domain_name, WCHAR *path )
++/* the number of a day, a month or a zone; any beginning that fits only one of them will do */
++static int find_word( const WCHAR *ptr, unsigned int len )
+ {
+-    struct domain *domain = NULL;
+-    struct cookie *old_cookie;
+-    struct list *item;
+-
+-    if (!(cookie->path = wcsdup( path ))) return FALSE;
+-
+-    EnterCriticalSection( &session->cs );
+-
+-    LIST_FOR_EACH( item, &session->cookie_cache )
++    static const struct { WCHAR name[4]; int value; } words[] =
+     {
+-        domain = LIST_ENTRY( item, struct domain, entry );
+-        if (domain_match( domain_name, domain, FALSE )) break;
+-        domain = NULL;
+-    }
+-    if (!domain) domain = add_domain( session, domain_name );
+-    else if ((old_cookie = find_cookie( domain, path, cookie->name ))) delete_cookie( old_cookie );
++        { L"sun", 0 }, { L"mon", 1 }, { L"tue", 2 }, { L"wed", 3 }, { L"thu", 4 }, { L"fri", 5 }, { L"sat", 6 },
++        { L"jan", 1 }, { L"feb", 2 }, { L"mar", 3 }, { L"apr", 4 }, { L"may", 5 }, { L"jun", 6 }, { L"jul", 7 },
++        { L"aug", 8 }, { L"sep", 9 }, { L"oct", 10 }, { L"nov", 11 }, { L"dec", 12 }, { L"gmt", 0 }, { L"utc", 0 },
++    };
++    unsigned int i;
++    int ret = -1;
+ 
+-    if (domain)
++    for (i = 0; i < ARRAY_SIZE(words); i++)
+     {
+-        list_add_head( &domain->cookies, &cookie->entry );
+-        TRACE("domain %s path %s <- %s=%s\n", debugstr_w(domain_name), debugstr_w(cookie->path),
+-              debugstr_w(cookie->name), debugstr_w(cookie->value));
++        if (wcsnicmp( ptr, words[i].name, min( len, 3 ) )) continue;
++        if (ret != -1) return -1;
++        ret = words[i].value;
+     }
++    return ret;
++}
+ 
+-    LeaveCriticalSection( &session->cs );
+-    return domain != NULL;
++static BOOL is_letter( WCHAR ch )
++{
++    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+ }
+ 
+-static struct cookie *parse_cookie( const WCHAR *string )
++/* "Thu, 01 Jan 1981 00:00:00 GMT", "Thursday, 01-Jan-81 00:00:00 GMT" or "Thu Jan  1 00:00:00 1981 GMT" */
++static BOOL parse_expires( struct str str, ULONGLONG *ret )
+ {
+-    struct cookie *cookie;
+-    const WCHAR *p;
+-    int len;
++    const WCHAR *p = str.ptr, *end = str.ptr + str.len, *start;
++    unsigned int count = 0, i;
++    BOOL asctime = FALSE;
++    SYSTEMTIME st = { 0 };
++    FILETIME ft;
++    int part[8];
+ 
+-    if (!(p = wcschr( string, '=' ))) p = string + lstrlenW( string );
+-    len = p - string;
+-    while (len && string[len - 1] == ' ') len--;
+-    if (!len) return NULL;
++    while (p < end && *p == '"') p++;
++    if (end - p < 27) return FALSE; /* shorter ones are not looked at */
+ 
+-    if (!(cookie = calloc( 1, sizeof(*cookie) ))) return NULL;
+-    list_init( &cookie->entry );
+-
+-    if (!(cookie->name = malloc( (len + 1) * sizeof(WCHAR) )))
++    while (p < end && count < ARRAY_SIZE(part))
+     {
+-        free( cookie );
+-        return NULL;
++        start = p;
++        if (is_letter( *p ))
++        {
++            while (p < end && is_letter( *p )) p++;
++            if (count == 1) asctime = TRUE;
++            if (count > 2 && count < 7) return FALSE; /* numbers belong here */
++            if ((part[count++] = find_word( start, p - start )) == -1) return FALSE;
++        }
++        else if (*p >= '0' && *p <= '9')
++        {
++            if (!count) return FALSE; /* the day of the week comes first */
++            for (i = 0; p < end && *p >= '0' && *p <= '9'; p++) if (i < 100000) i = i * 10 + *p - '0';
++            part[count++] = i;
++        }
++        else p++;
+     }
+-    memcpy( cookie->name, string, len * sizeof(WCHAR) );
+-    cookie->name[len] = 0;
++    if (count < 7) return FALSE;
+ 
+-    if (*p++ == '=')
++    st.wDayOfWeek = part[0];
++    if (asctime)
+     {
+-        while (*p == ' ') p++;
+-        len = lstrlenW( p );
+-        while (len && p[len - 1] == ' ') len--;
+-
+-        if (!(cookie->value = malloc( (len + 1) * sizeof(WCHAR) )))
+-        {
+-            free_cookie( cookie );
+-            return NULL;
+-        }
+-        memcpy( cookie->value, p, len * sizeof(WCHAR) );
+-        cookie->value[len] = 0;
++        st.wMonth = part[1]; st.wDay = part[2];
++        st.wHour = part[3]; st.wMinute = part[4]; st.wSecond = part[5];
++        st.wYear = part[6];
+     }
+-    return cookie;
++    else
++    {
++        st.wDay = part[1]; st.wMonth = part[2]; st.wYear = part[3];
++        st.wHour = part[4]; st.wMinute = part[5]; st.wSecond = part[6];
++    }
++    if (st.wYear < 80) st.wYear += 2000;
++    else if (st.wYear < 100) st.wYear += 1900;
++    if (!SystemTimeToFileTime( &st, &ft )) return FALSE;
++    *ret = max( ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime, 1 );
++    return TRUE;
+ }
+ 
+-struct attr
++static ULONGLONG get_now( void )
+ {
+-    WCHAR *name;
+-    WCHAR *value;
+-};
++    FILETIME ft;
++    GetSystemTimeAsFileTime( &ft );
++    return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
++}
+ 
+-static void free_attr( struct attr *attr )
++static void delete_cookie( struct cookie *cookie )
+ {
+-    if (!attr) return;
+-    free( attr->name );
+-    free( attr->value );
+-    free( attr );
++    list_remove( &cookie->entry );
++    free( cookie->name );
++    free( cookie->value );
++    free( cookie );
+ }
+ 
+-static struct attr *parse_attr( const WCHAR *str, int *used )
++void destroy_cookies( struct session *session )
+ {
+-    const WCHAR *p = str, *q;
+-    struct attr *attr;
+-    int len;
++    struct cookie *cookie, *next_cookie;
++    struct jar *jar, *next;
+ 
+-    while (*p == ' ') p++;
+-    q = p;
+-    while (*q && *q != ' ' && *q != '=' && *q != ';') q++;
+-    len = q - p;
+-    if (!len) return NULL;
+-
+-    if (!(attr = malloc( sizeof(*attr) ))) return NULL;
+-    if (!(attr->name = malloc( (len + 1) * sizeof(WCHAR) )))
++    LIST_FOR_EACH_ENTRY_SAFE( jar, next, &session->cookie_cache, struct jar, entry )
+     {
+-        free( attr );
+-        return NULL;
++        LIST_FOR_EACH_ENTRY_SAFE( cookie, next_cookie, &jar->cookies, struct cookie, entry ) delete_cookie( cookie );
++        list_remove( &jar->entry );
++        free( jar->domain );
++        free( jar->path );
++        free( jar );
+     }
+-    memcpy( attr->name, p, len * sizeof(WCHAR) );
+-    attr->name[len] = 0;
+-    attr->value = NULL;
++}
+ 
+-    p = q;
+-    while (*p == ' ') p++;
+-    if (*p++ == '=')
+-    {
+-        while (*p == ' ') p++;
+-        q = p;
+-        while (*q && *q != ';') q++;
+-        len = q - p;
+-        while (len && p[len - 1] == ' ') len--;
++/* the longest path is sent first, among equals the newest */
++static struct jar *get_jar( struct session *session, const WCHAR *domain, const WCHAR *path )
++{
++    struct jar *jar, *ret;
+ 
+-        if (!(attr->value = malloc( (len + 1) * sizeof(WCHAR) )))
+-        {
+-            free_attr( attr );
+-            return NULL;
+-        }
+-        memcpy( attr->value, p, len * sizeof(WCHAR) );
+-        attr->value[len] = 0;
++    LIST_FOR_EACH_ENTRY( jar, &session->cookie_cache, struct jar, entry )
++        if (!wcsicmp( jar->domain, domain ) && !wcscmp( jar->path, path )) return jar;
++
++    if (!(ret = calloc( 1, sizeof(*ret) ))) return NULL;
++    list_init( &ret->cookies );
++    ret->domain = wcsdup( domain );
++    ret->path = wcsdup( path );
++    if (!ret->domain || !ret->path)
++    {
++        free( ret->domain );
++        free( ret->path );
++        free( ret );
++        return NULL;
+     }
++    LIST_FOR_EACH_ENTRY( jar, &session->cookie_cache, struct jar, entry )
++        if (wcslen( jar->path ) <= wcslen( path )) break;
++    list_add_before( &jar->entry, &ret->entry );
++    return ret;
++}
+ 
+-    while (*q == ' ') q++;
+-    if (*q == ';') q++;
+-    *used = q - str;
++static BOOL add_cookie( struct session *session, const WCHAR *domain, const WCHAR *path, struct cookie *cookie )
++{
++    struct cookie *old, *next;
++    unsigned int count = 0;
++    struct jar *jar;
+ 
+-    return attr;
++    EnterCriticalSection( &session->cs );
++    if ((jar = get_jar( session, domain, path )))
++    {
++        LIST_FOR_EACH_ENTRY_SAFE( old, next, &jar->cookies, struct cookie, entry )
++            if (!wcscmp( old->name, cookie->name )) delete_cookie( old );
++        list_add_head( &jar->cookies, &cookie->entry );
++        LIST_FOR_EACH_ENTRY_SAFE( old, next, &jar->cookies, struct cookie, entry )
++            if (++count > MAX_COOKIES) delete_cookie( old );
++        if (cookie->expires && cookie->expires <= get_now()) delete_cookie( cookie );
++    }
++    LeaveCriticalSection( &session->cs );
++    return jar != NULL;
+ }
+ 
+ BOOL set_cookies( struct request *request, const WCHAR *cookies )
+ {
+-    BOOL ret = FALSE;
+-    WCHAR *buffer, *p;
+-    WCHAR *cookie_domain = NULL, *cookie_path = NULL;
+-    struct attr *attr, *domain = NULL, *path = NULL;
+-    struct session *session = request->connect->session;
++    const WCHAR *host = request->connect->hostname, *p, *end, *slash;
++    struct str name, value, attr, domain = { NULL }, path = { NULL };
++    WCHAR *domain_str = NULL, *path_str = NULL;
+     struct cookie *cookie;
+-    int len, used;
++    BOOL ret = FALSE;
+ 
+-    len = lstrlenW( cookies );
+-    if (!(buffer = malloc( (len + 1) * sizeof(WCHAR) ))) return FALSE;
+-    lstrcpyW( buffer, cookies );
++    if (wcslen( cookies ) > MAX_COOKIE) return FALSE;
++    if (!(cookie = calloc( 1, sizeof(*cookie) ))) return FALSE;
+ 
+-    p = buffer;
+-    while (*p && *p != ';') p++;
+-    if (*p == ';') *p++ = 0;
+-    if (!(cookie = parse_cookie( buffer )))
++    for (p = cookies; ; p = end + 1)
+     {
+-        free( buffer );
+-        return FALSE;
+-    }
+-    len = lstrlenW( p );
+-    while (len && (attr = parse_attr( p, &used )))
+-    {
+-        if (!wcsicmp( attr->name, L"domain" ))
++        if (!(end = wcschr( p, ';' ))) end = p + wcslen( p );
++        attr = trim( p, end - p );
++        if (p == cookies)
+         {
+-            domain = attr;
+-            cookie_domain = attr->value;
++            if (!split( attr, &name, &value )) /* no equals sign: all of it is the value */
++            {
++                value = name;
++                name.len = 0;
++            }
++            if (!name.len && !value.len) goto done;
++            if (!(cookie->name = dup_str( name )) || !(cookie->value = dup_str( value ))) goto done;
+         }
+-        else if (!wcsicmp( attr->name, L"path" ))
++        else
+         {
+-            path = attr;
+-            cookie_path = attr->value;
++            split( attr, &name, &value );
++            if (is_name( name, L"domain" )) domain = value;
++            else if (is_name( name, L"path" )) path = value;
++            else if (is_name( name, L"secure" )) cookie->secure = TRUE;
++            else if (is_name( name, L"expires" )) parse_expires( value, &cookie->expires );
+         }
+-        else
++        if (!*end) break;
++    }
++
++    if (domain.len)
++    {
++        if (*domain.ptr == '.') domain.ptr++, domain.len--;
++        if (!(domain_str = dup_str( domain ))) goto done;
++        if (!domain_match( host, domain_str ))
+         {
+-            FIXME( "unhandled attribute %s\n", debugstr_w(attr->name) );
+-            free_attr( attr );
++            WARN( "%s can't set a cookie for %s\n", debugstr_w(host), debugstr_w(domain_str) );
++            goto done;
+         }
+-        len -= used;
+-        p += used;
+     }
+-    if (!cookie_domain && !(cookie_domain = wcsdup( request->connect->servername ))) goto end;
+-    if (!cookie_path && !(cookie_path = wcsdup( request->path ))) goto end;
++    if (!path.len) /* the folder of what was asked for */
++    {
++        path.ptr = request->sent_path;
++        for (slash = p = request->sent_path; *p && *p != '?'; p++) if (*p == '/') slash = p;
++        path.len = slash - path.ptr + 1;
++    }
++    if ((path_str = dup_str( path ))) ret = add_cookie( request->connect->session, domain_str ? domain_str : host, path_str, cookie );
+ 
+-    if ((p = wcsrchr( cookie_path, '/' )) && p != cookie_path) *p = 0;
+-    ret = add_cookie( session, cookie, cookie_domain, cookie_path );
+-
+-end:
+-    if (!ret) free_cookie( cookie );
+-    if (domain) free_attr( domain );
+-    else free( cookie_domain );
+-    if (path) free_attr( path );
+-    else free( cookie_path );
+-    free( buffer );
++done:
++    free( domain_str );
++    free( path_str );
++    if (!ret)
++    {
++        free( cookie->name );
++        free( cookie->value );
++        free( cookie );
++    }
+     return ret;
+ }
+ 
+-DWORD add_cookie_headers( struct request *request )
++/* what the Cookie header of this request says: the program's own ones, then those the session has kept */
++WCHAR *get_cookie_header( struct request *request )
+ {
+-    struct list *domain_cursor;
+     struct session *session = request->connect->session;
+-    DWORD ret = ERROR_SUCCESS;
++    BOOL kept = !(request->hdr.disable_flags & WINHTTP_DISABLE_COOKIES);
++    struct cookie *cookie, *next;
++    WCHAR *ret = NULL, *ptr = NULL;
++    ULONGLONG now = get_now();
++    struct jar *jar;
++    unsigned int i, pass;
++    size_t len = 0;
+ 
+     EnterCriticalSection( &session->cs );
+-
+-    LIST_FOR_EACH( domain_cursor, &session->cookie_cache )
++    for (pass = 0; pass < 2; pass++)
+     {
+-        struct domain *domain = LIST_ENTRY( domain_cursor, struct domain, entry );
+-        if (domain_match( request->connect->servername, domain, TRUE ))
++        BOOL first = TRUE;
++        for (i = 0; i < request->num_headers; i++)
+         {
+-            struct list *cookie_cursor;
+-            TRACE("found domain %s\n", debugstr_w(domain->name));
+-
+-            LIST_FOR_EACH( cookie_cursor, &domain->cookies )
++            const struct header *header = &request->headers[i];
++            if (!header->is_request || wcsicmp( header->field, L"Cookie" )) continue;
++            if (!pass) len += wcslen( header->value ) + 2;
++            else ptr += swprintf( ptr, ret + len - ptr, L"%s%s", first ? L"" : L"; ", header->value );
++            first = FALSE;
++        }
++        if (kept) LIST_FOR_EACH_ENTRY( jar, &session->cookie_cache, struct jar, entry )
++        {
++            if (!domain_match( request->connect->hostname, jar->domain )) continue;
++            if (wcsncmp( request->sent_path, jar->path, wcslen( jar->path ) )) continue;
++            LIST_FOR_EACH_ENTRY_SAFE( cookie, next, &jar->cookies, struct cookie, entry )
+             {
+-                struct cookie *cookie = LIST_ENTRY( cookie_cursor, struct cookie, entry );
+-
+-                TRACE("comparing path %s with %s\n", debugstr_w(request->path), debugstr_w(cookie->path));
+-
+-                if (wcsstr( request->path, cookie->path ) == request->path)
++                if (cookie->expires && cookie->expires <= now)
+                 {
+-                    static const WCHAR cookieW[] = {'C','o','o','k','i','e',':',' '};
+-                    int len, len_cookie = ARRAY_SIZE( cookieW ), len_name = lstrlenW( cookie->name );
+-                    WCHAR *header;
+-
+-                    len = len_cookie + len_name;
+-                    if (cookie->value) len += lstrlenW( cookie->value ) + 1;
+-                    if (!(header = malloc( (len + 1) * sizeof(WCHAR) )))
+-                    {
+-                        LeaveCriticalSection( &session->cs );
+-                        return ERROR_OUTOFMEMORY;
+-                    }
+-
+-                    memcpy( header, cookieW, len_cookie * sizeof(WCHAR) );
+-                    lstrcpyW( header + len_cookie, cookie->name );
+-                    if (cookie->value)
+-                    {
+-                        header[len_cookie + len_name] = '=';
+-                        lstrcpyW( header + len_cookie + len_name + 1, cookie->value );
+-                    }
+-
+-                    TRACE("%s\n", debugstr_w(header));
+-                    ret = add_request_headers( request, header, len,
+-                                               WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON );
+-                    free( header );
++                    if (!pass) delete_cookie( cookie );
++                    continue;
+                 }
++                if (cookie->secure && !(request->hdr.flags & WINHTTP_FLAG_SECURE)) continue;
++                if (!pass) len += wcslen( cookie->name ) + wcslen( cookie->value ) + 3;
++                else ptr += swprintf( ptr, ret + len - ptr, L"%s%s%s%s", first ? L"" : L"; ", cookie->name,
++                                      cookie->name[0] ? L"=" : L"", cookie->value );
++                first = FALSE;
+             }
+         }
++        if (!pass && (!len || !(ret = ptr = malloc( ++len * sizeof(WCHAR) )))) break;
+     }
+-
+     LeaveCriticalSection( &session->cs );
+     return ret;
+ }
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -76,7 +76,7 @@
+     NULL,                           /* WINHTTP_QUERY_LINK                       = 16 */
+     L"Pragma",                      /* WINHTTP_QUERY_PRAGMA                     = 17 */
+     NULL,                           /* WINHTTP_QUERY_VERSION                    = 18 */
+-    L"Status",                      /* WINHTTP_QUERY_STATUS_CODE                = 19 */
++    L":status",                     /* WINHTTP_QUERY_STATUS_CODE                = 19 */
+     NULL,                           /* WINHTTP_QUERY_STATUS_TEXT                = 20 */
+     NULL,                           /* WINHTTP_QUERY_RAW_HEADERS                = 21 */
+     NULL,                           /* WINHTTP_QUERY_RAW_HEADERS_CRLF           = 22 */
+@@ -277,18 +277,11 @@
+ 
+     TRACE( "running %p\n", ctx );
+     send_callback( s->task_hdr.obj, s->status, s->info, s->buflen );
+-}
+-
+-static void free_header( struct header *header )
+-{
+-    free( header->field );
+-    free( header->value );
+-    free( header );
+ }
+ 
+ static BOOL valid_token_char( WCHAR c )
+ {
+-    if (c < 32 || c == 127) return FALSE;
++    if (c < 32 || c > 126) return FALSE;
+     switch (c)
+     {
+     case '(': case ')':
+@@ -304,67 +297,7 @@
+         return FALSE;
+     default:
+         return TRUE;
+-    }
+-}
+-
+-static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL reply )
+-{
+-    const WCHAR *p, *q, *name_end;
+-    struct header *header;
+-    int len;
+-
+-    p = string;
+-    if (!(q = wcschr( p, ':' )))
+-    {
+-        WARN("no ':' in line %s\n", debugstr_w(string));
+-        return NULL;
+-    }
+-    name_end = q;
+-    if (reply)
+-    {
+-        while (name_end != string)
+-        {
+-            if (name_end[-1] != ' ') break;
+-            --name_end;
+-        }
+-    }
+-    if (name_end == string)
+-    {
+-        WARN("empty field name in line %s\n", debugstr_w(string));
+-        return NULL;
+     }
+-    while (p != name_end)
+-    {
+-        if (!valid_token_char( *p ))
+-        {
+-            WARN("invalid character in field name %s\n", debugstr_w(string));
+-            return NULL;
+-        }
+-        p++;
+-    }
+-    len = name_end - string;
+-    if (!(header = calloc( 1, sizeof(*header) ))) return NULL;
+-    if (!(header->field = malloc( (len + 1) * sizeof(WCHAR) )))
+-    {
+-        free( header );
+-        return NULL;
+-    }
+-    memcpy( header->field, string, len * sizeof(WCHAR) );
+-    header->field[len] = 0;
+-
+-    q++; /* skip past colon */
+-    while (*q == ' ') q++;
+-    len = (string + string_len) - q;
+-
+-    if (!(header->value = malloc( (len + 1) * sizeof(WCHAR) )))
+-    {
+-        free_header( header );
+-        return NULL;
+-    }
+-    memcpy( header->value, q, len * sizeof(WCHAR) );
+-    header->value[len] = 0;
+-
+-    return header;
+ }
+ 
+ static int get_header_index( struct request *request, const WCHAR *field, int requested_index, BOOL request_only )
+@@ -404,6 +337,7 @@
+     request->headers[count - 1].field = wcsdup( header->field );
+     request->headers[count - 1].value = wcsdup( header->value );
+     request->headers[count - 1].is_request = header->is_request;
++    request->headers[count - 1].automatic = header->automatic;
+     request->num_headers = count;
+     return ERROR_SUCCESS;
+ }
+@@ -423,95 +357,139 @@
+ 
+ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *value, DWORD flags, BOOL request_only )
+ {
+-    int index;
+-    struct header hdr;
++    static const DWORD coalesce = WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON;
++    struct header hdr = { (WCHAR *)field, (WCHAR *)value, request_only }, *header;
++    int index = get_header_index( request, field, 0, request_only );
++    WCHAR *tmp;
+ 
+-
+-    if ((index = get_header_index( request, field, 0, request_only )) >= 0)
++    if ((flags & WINHTTP_ADDREQ_FLAG_REPLACE) && (flags & coalesce)) return ERROR_INVALID_PARAMETER;
++    if (index < 0)
+     {
+-        if (flags & WINHTTP_ADDREQ_FLAG_ADD_IF_NEW) return ERROR_WINHTTP_HEADER_ALREADY_EXISTS;
++        if ((flags & WINHTTP_ADDREQ_FLAG_REPLACE) && !(flags & WINHTTP_ADDREQ_FLAG_ADD)) return ERROR_WINHTTP_HEADER_NOT_FOUND;
++        return value ? insert_header( request, &hdr ) : ERROR_SUCCESS;
+     }
+-
+-    if (flags & WINHTTP_ADDREQ_FLAG_REPLACE)
++    header = &request->headers[index];
++    if (flags & WINHTTP_ADDREQ_FLAG_ADD_IF_NEW) return ERROR_WINHTTP_HEADER_ALREADY_EXISTS;
++    if (flags & WINHTTP_ADDREQ_FLAG_REPLACE) /* in its place */
+     {
+-        if (index >= 0)
++        if (!value || !value[0]) delete_header( request, index );
++        else
+         {
+-            delete_header( request, index );
+-            if (!value || !value[0]) return ERROR_SUCCESS;
++            if (!(tmp = wcsdup( value ))) return ERROR_OUTOFMEMORY;
++            free( header->value );
++            header->value = tmp;
+         }
+-        else if (!(flags & WINHTTP_ADDREQ_FLAG_ADD)) return ERROR_WINHTTP_HEADER_NOT_FOUND;
+-
+-        hdr.field = (LPWSTR)field;
+-        hdr.value = (LPWSTR)value;
+-        hdr.is_request = request_only;
+-        return insert_header( request, &hdr );
++        return ERROR_SUCCESS;
+     }
+-    else if (value)
++    if (!value) return ERROR_SUCCESS;
++    if (flags & coalesce)
+     {
++        size_t len = wcslen( header->value ), len_value = wcslen( value );
+ 
+-        if ((flags & (WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON)) &&
+-            index >= 0)
+-        {
+-            WCHAR *tmp;
+-            int len, len_orig, len_value;
+-            struct header *header = &request->headers[index];
+-
+-            len_orig = lstrlenW( header->value );
+-            len_value = lstrlenW( value );
+-
+-            len = len_orig + len_value + 2;
+-            if (!(tmp = realloc( header->value, (len + 1) * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+-            header->value = tmp;
+-            header->value[len_orig++] = (flags & WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA) ? ',' : ';';
+-            header->value[len_orig++] = ' ';
++        if (!len_value) return ERROR_SUCCESS;
++        if (!(tmp = realloc( header->value, (len + len_value + 3) * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
++        header->value = tmp;
++        memcpy( tmp + len, (flags & WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA) ? L", " : L"; ", 2 * sizeof(WCHAR) );
++        memcpy( tmp + len + 2, value, (len_value + 1) * sizeof(WCHAR) );
++        return ERROR_SUCCESS;
++    }
++    return insert_header( request, &hdr );
++}
+ 
+-            memcpy( &header->value[len_orig], value, len_value * sizeof(WCHAR) );
+-            header->value[len] = 0;
+-            return ERROR_SUCCESS;
+-        }
+-        else
+-        {
+-            hdr.field = (LPWSTR)field;
+-            hdr.value = (LPWSTR)value;
+-            hdr.is_request = request_only;
+-            return insert_header( request, &hdr );
+-        }
++/* a header the program did not give itself; it is taken out again before the next time */
++static DWORD add_automatic_header( struct request *request, const WCHAR *field, const WCHAR *value )
++{
++    struct header hdr = { (WCHAR *)field, (WCHAR *)value, TRUE, TRUE };
++    if (get_header_index( request, field, 0, TRUE ) >= 0) return ERROR_SUCCESS;
++    return insert_header( request, &hdr );
++}
++
++static void delete_automatic_headers( struct request *request )
++{
++    DWORD i = request->num_headers;
++    while (i--) if (request->headers[i].automatic) delete_header( request, i );
++}
++
++/* headers go out in the ANSI code page; characters it lacks are refused */
++static int header_to_wire( const WCHAR *str, int len, char *dst, int size, BOOL *failed )
++{
++    if (GetACP() == CP_UTF8) return WideCharToMultiByte( CP_ACP, 0, str, len, dst, size, NULL, NULL );
++    return WideCharToMultiByte( CP_ACP, WC_NO_BEST_FIT_CHARS, str, len, dst, size, NULL, failed );
++}
++
++static BOOL is_line_end( WCHAR ch )
++{
++    return ch == '\r' || ch == '\n';
++}
++
++/* one "name: value" of a program's text; a line that starts with a blank continues the one before */
++static DWORD next_request_header( const WCHAR **ptr, const WCHAR *end, struct header *header )
++{
++    const WCHAR *start = *ptr, *p, *colon, *value;
++    BOOL failed = FALSE;
++
++    while (start < end && is_line_end( *start )) start++;
++    for (p = start; p < end; p++)
++    {
++        const WCHAR *next = p;
++        if (!is_line_end( *p )) continue;
++        while (next < end && is_line_end( *next )) next++;
++        if (next == end || (*next != ' ' && *next != '\t')) break;
++        p = next;
+     }
++    *ptr = p;
++    if (start == p) return ERROR_NO_MORE_ITEMS;
+ 
++    for (colon = start; colon < p && *colon != ':'; colon++) if (!valid_token_char( *colon )) return ERROR_INVALID_PARAMETER;
++    if (colon == start || colon == p) return ERROR_INVALID_PARAMETER;
++    value = colon + 1;
++    if (value < p && (*value == ' ' || *value == '\t')) value++;
++    if (value < p && !header_to_wire( value, p - value, NULL, 0, &failed )) return ERROR_INVALID_PARAMETER;
++    if (failed) return ERROR_INVALID_PARAMETER;
++
++    if (!header) return ERROR_SUCCESS;
++    header->field = malloc( (colon - start + 1) * sizeof(WCHAR) );
++    header->value = malloc( (p - value + 1) * sizeof(WCHAR) );
++    if (!header->field || !header->value)
++    {
++        free( header->field );
++        free( header->value );
++        return ERROR_OUTOFMEMORY;
++    }
++    memcpy( header->field, start, (colon - start) * sizeof(WCHAR) );
++    header->field[colon - start] = 0;
++    memcpy( header->value, value, (p - value) * sizeof(WCHAR) );
++    header->value[p - value] = 0;
+     return ERROR_SUCCESS;
+ }
+ 
+ DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD len, DWORD flags )
+ {
+-    DWORD ret = ERROR_WINHTTP_INVALID_HEADER;
+-    struct header *header;
+-    const WCHAR *p, *q;
++    struct header header;
++    const WCHAR *p, *end;
++    DWORD ret;
++    int index;
+ 
+     if (len == ~0u) len = lstrlenW( headers );
+-    if (!len) return ERROR_SUCCESS;
++    end = headers + len;
+ 
+-    p = headers;
+-    do
+-    {
+-        const WCHAR *end;
++    /* a bad line anywhere and none of them is added */
++    for (p = headers; !(ret = next_request_header( &p, end, NULL )); ) ;
++    if (ret != ERROR_NO_MORE_ITEMS) return ret;
+ 
+-        if (p >= headers + len) break;
+-
+-        for (q = p; q < headers + len && *q != '\r' && *q != '\n'; ++q)
+-            ;
+-        end = q;
+-        while (q < headers + len && (*q == '\r' || *q == '\n'))
+-            ++q;
+-
+-        if ((header = parse_header( p, end - p, FALSE )))
++    for (p = headers; !(ret = next_request_header( &p, end, &header )); )
++    {
++        if ((index = get_header_index( request, header.field, 0, TRUE )) >= 0 && request->headers[index].automatic)
+         {
+-            ret = process_header( request, header->field, header->value, flags, TRUE );
+-            free_header( header );
++            if (flags & WINHTTP_ADDREQ_FLAG_REPLACE) request->headers[index].automatic = FALSE;
++            else delete_header( request, index );
+         }
+-        p = q;
+-    } while (!ret);
+-
+-    return ret;
++        ret = process_header( request, header.field, header.value, flags, TRUE );
++        free( header.field );
++        free( header.value );
++        if (ret) return ret;
++    }
++    return ret == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : ret;
+ }
+ 
+ /***********************************************************************
+@@ -523,7 +501,7 @@
+     struct request *request;
+ 
+ 
+-    if (!headers || !len)
++    if (!headers || !len || (len == ~0u && !*headers))
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+@@ -1760,8 +1738,9 @@
+     request->netconn = NULL;
+ }
+ 
+-static DWORD add_host_header( struct request *request, DWORD modifier )
++static DWORD add_host_header( struct request *request, BOOL replace )
+ {
++    static const DWORD flags = WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE;
+     DWORD ret, len;
+     WCHAR *host;
+     struct connect *connect = request->connect;
+@@ -1771,12 +1750,14 @@
+ 
+     if (port == INTERNET_DEFAULT_HTTP_PORT || port == INTERNET_DEFAULT_HTTPS_PORT)
+     {
+-        return process_header( request, L"Host", connect->hostname, modifier, TRUE );
++        if (!replace) return add_automatic_header( request, L"Host", connect->hostname );
++        return process_header( request, L"Host", connect->hostname, flags, TRUE );
+     }
+     len = lstrlenW( connect->hostname ) + 7; /* sizeof(":65335") */
+     if (!(host = malloc( len * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+     swprintf( host, len, L"%s:%u", connect->hostname, port );
+-    ret = process_header( request, L"Host", host, modifier, TRUE );
++    if (replace) ret = process_header( request, L"Host", host, flags, TRUE );
++    else ret = add_automatic_header( request, L"Host", host );
+     free( host );
+     return ret;
+ }
+@@ -1902,7 +1883,7 @@
+             {
+                 TRACE( "reading %lu byte chunk\n", chunk_size );
+ 
+-                if (request->content_length == ~0u) request->content_length = chunk_size;
++                if (request->content_length == ~0ull) request->content_length = chunk_size;
+                 else request->content_length += chunk_size;
+ 
+                 request->read_chunked_size = chunk_size;
+@@ -2299,63 +2280,219 @@
+     return ret;
+ }
+ 
+-/* RFC 9110 §11.7.2：代理认证只给下一跳代理。HTTPS 在 CONNECT 时已经发过。 */
+-static BOOL wire_header( const struct request *request, DWORD i )
+-{
+-    const WCHAR *field = request->headers[i].field;
+-    if (!request->headers[i].is_request) return FALSE;
+-    if (*field != 'P' && *field != 'p') return TRUE;
+-    return (request->connect->proxied && !(request->hdr.flags & WINHTTP_FLAG_SECURE)) ||
+-           wcsicmp( field, L"Proxy-Authorization" );
++/* The headers HTTP_HEADER_ID names go first and in that order, whatever the program did; several of one
++ * kind become one line where the protocol has lists, and are refused where it has not. */
++static const struct
++{
++    const WCHAR *name;
++    const char *join;
+ }
++known_headers[] =
++{
++    { L"Cache-Control", ", " }, { L"Connection", ", " }, { L"Date" }, { L"Keep-Alive" }, { L"Pragma", ", " },
++    { L"Trailer", ", " }, { L"Transfer-Encoding", ", " }, { L"Upgrade", ", " }, { L"Via", ", " }, { L"Warning", ", " },
++    { L"Allow", ", " }, { L"Content-Length" }, { L"Content-Type" }, { L"Content-Encoding", ", " },
++    { L"Content-Language", ", " }, { L"Content-Location" }, { L"Content-MD5" }, { L"Content-Range" }, { L"Expires" },
++    { L"Last-Modified" }, { L"Accept", ", " }, { L"Accept-Charset", ", " }, { L"Accept-Encoding", ", " },
++    { L"Accept-Language", ", " }, { L"Authorization" }, { L"Cookie", "; " }, { L"Expect", ", " }, { L"From" },
++    { L"Host" }, { L"If-Match", ", " }, { L"If-Modified-Since" }, { L"If-None-Match", ", " }, { L"If-Range" },
++    { L"If-Unmodified-Since" }, { L"Max-Forwards" }, { L"Proxy-Authorization" }, { L"Referer" }, { L"Range" },
++    { L"TE", ", " }, { L"User-Agent" },
++};
+ 
+-static char *build_wire_request( struct request *request, DWORD *len )
++static int find_known_header( const WCHAR *name )
+ {
+-    char *path, *ptr, *ret;
+-    DWORD i, len_path;
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(known_headers); i++) if (!wcsicmp( name, known_headers[i].name )) return i;
++    return -1;
++}
+ 
+-    if (!(path = build_wire_path( request, &len_path ))) return NULL;
+-
+-    *len = str_to_wire( request->verb, -1, NULL, 0 ) + 1; /* ' ' */
+-    *len += len_path + 1; /* ' ' */
+-    *len += str_to_wire( request->version, -1, NULL, 0 );
++static DWORD check_request_headers( const struct request *request )
++{
++    unsigned int i, count[ARRAY_SIZE(known_headers)] = { 0 };
++    int known;
+ 
+     for (i = 0; i < request->num_headers; i++)
+     {
+-        if (wire_header( request, i ))
+-        {
+-            *len += str_to_wire( request->headers[i].field, -1, NULL, 0 ) + 2; /* ': ' */
+-            *len += str_to_wire( request->headers[i].value, -1, NULL, 0 ) + 2; /* '\r\n' */
+-        }
++        if (!request->headers[i].is_request || (known = find_known_header( request->headers[i].field )) < 0) continue;
++        if (++count[known] > 1 && !known_headers[known].join) return ERROR_ALREADY_EXISTS;
+     }
+-    *len += 4; /* '\r\n\r\n' */
++    return ERROR_SUCCESS;
++}
+ 
+-    if ((ret = ptr = malloc( *len + 1 )))
+-    {
+-        ptr += str_to_wire( request->verb, -1, ptr, 0 );
+-        *ptr++ = ' ';
+-        memcpy( ptr, path, len_path );
+-        ptr += len_path;
+-        *ptr++ = ' ';
+-        ptr += str_to_wire( request->version, -1, ptr, 0 );
++struct wire
++{
++    char *data;
++    size_t len;
++    size_t size;
++    BOOL failed;
++};
+ 
+-        for (i = 0; i < request->num_headers; i++)
++static char *reserve_wire( struct wire *wire, size_t len )
++{
++    char *tmp;
++
++    if (wire->failed) return NULL;
++    if (wire->size - wire->len < len)
++    {
++        size_t size = max( wire->size * 2, wire->len + len + 512 );
++        if (!(tmp = realloc( wire->data, size )))
+         {
+-            if (wire_header( request, i ))
+-            {
+-                *ptr++ = '\r';
+-                *ptr++ = '\n';
+-                ptr += str_to_wire( request->headers[i].field, -1, ptr, 0 );
+-                *ptr++ = ':';
+-                *ptr++ = ' ';
+-                ptr += str_to_wire( request->headers[i].value, -1, ptr, 0 );
+-            }
++            wire->failed = TRUE;
++            return NULL;
+         }
+-        memcpy( ptr, "\r\n\r\n", sizeof("\r\n\r\n") );
++        wire->data = tmp;
++        wire->size = size;
++    }
++    return wire->data + wire->len;
++}
++
++static void add_wire( struct wire *wire, const char *str )
++{
++    size_t len = strlen( str );
++    char *dst = reserve_wire( wire, len );
++    if (!dst) return;
++    memcpy( dst, str, len );
++    wire->len += len;
++}
++
++static void add_wireW( struct wire *wire, const WCHAR *str )
++{
++    int len_str = wcslen( str ), len;
++    char *dst;
++
++    if (!len_str) return;
++    len = header_to_wire( str, len_str, NULL, 0, NULL );
++    if (!(dst = reserve_wire( wire, len ))) return;
++    wire->len += header_to_wire( str, len_str, dst, len, NULL );
++}
++
++static void add_wire_header( struct wire *wire, const WCHAR *field, const WCHAR *value )
++{
++    add_wireW( wire, field );
++    add_wire( wire, ": " );
++    add_wireW( wire, value );
++    add_wire( wire, "\r\n" );
++}
++
++/* whether a comma separated list names something */
++static BOOL has_token( const WCHAR *list, const WCHAR *token )
++{
++    size_t len, len_token = wcslen( token );
++
++    for (;;)
++    {
++        list += wcsspn( list, L" \t," );
++        if (!(len = wcscspn( list, L" \t," ))) return FALSE;
++        if (len == len_token && !wcsnicmp( list, token, len )) return TRUE;
++        list += len;
++    }
++}
++
++static BOOL keeps_connection( const struct request *request )
++{
++    unsigned int i;
++    for (i = 0; i < request->num_headers; i++)
++    {
++        const struct header *header = &request->headers[i];
++        if (!header->is_request || wcsicmp( header->field, L"Connection" )) continue;
++        if (header->automatic || has_token( header->value, L"close" )) return FALSE;
++    }
++    return TRUE;
++}
++
++static char *build_wire_request( struct request *request, DWORD *len )
++{
++    BOOL to_proxy = request->connect->proxied && !(request->hdr.flags & WINHTTP_FLAG_SECURE);
++    WCHAR *cookies;
++    struct wire wire = { NULL };
++    const struct header *header;
++    unsigned int i, known;
++    DWORD len_path;
++    char *path, *ptr;
++    BOOL first;
++
++    if (!(path = build_wire_path( request, &len_path ))) return NULL;
++    free( request->sent_path );
++    if (!to_proxy || !(ptr = strstr( path, "://" )) || !(ptr = strchr( ptr + 3, '/' ))) ptr = path;
++    if (!(request->sent_path = strdupAW( ptr )))
++    {
++        free( path );
++        return NULL;
++    }
++    cookies = get_cookie_header( request );
++
++    add_wireW( &wire, request->verb );
++    add_wire( &wire, " " );
++    add_wire( &wire, path );
++    add_wire( &wire, " " );
++    add_wireW( &wire, request->version );
++    add_wire( &wire, "\r\n" );
++    free( path );
++
++    for (known = 0; known < ARRAY_SIZE(known_headers); known++)
++    {
++        const WCHAR *name = known_headers[known].name;
++
++        if (!wcscmp( name, L"Cookie" ))
++        {
++            if (cookies) add_wire_header( &wire, name, cookies );
++            continue;
++        }
++        if (!wcscmp( name, L"Connection" ) && (request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE) &&
++            !(request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE))
++        {
++            add_wire_header( &wire, name, L"Close" );
++            continue;
++        }
++        /* RFC 9110 §11.7.2：代理认证只给下一跳代理。HTTPS 在 CONNECT 时已经发过。 */
++        if (!wcscmp( name, L"Proxy-Authorization" ) && !to_proxy) continue;
++
++        for (i = 0, first = TRUE; i < request->num_headers; i++)
++        {
++            header = &request->headers[i];
++            if (!header->is_request || wcsicmp( header->field, name )) continue;
++            if (header->automatic && (!wcscmp( name, L"Content-Length" ) || !wcscmp( name, L"Host" ))) continue;
++            if (!first) add_wire( &wire, known_headers[known].join ? known_headers[known].join : ", " );
++            else
++            {
++                if (to_proxy && header->automatic && !wcscmp( name, L"Connection" )) add_wireW( &wire, L"Proxy-Connection" );
++                else add_wireW( &wire, name );
++                add_wire( &wire, ": " );
++            }
++            add_wireW( &wire, header->value );
++            first = FALSE;
++        }
++        if (!first) add_wire( &wire, "\r\n" );
++        /* the program spoke of something else than closing */
++        if (to_proxy && !first && !wcscmp( name, L"Connection" ) && keeps_connection( request ))
++            add_wire_header( &wire, L"Proxy-Connection", L"Keep-Alive" );
+     }
++    free( cookies );
+ 
+-    free( path );
+-    return ret;
++    for (i = 0; i < request->num_headers; i++)
++    {
++        header = &request->headers[i];
++        if (!header->is_request || find_known_header( header->field ) >= 0) continue;
++        if (to_proxy && !wcsicmp( header->field, L"Proxy-Connection" )) continue;
++        add_wire_header( &wire, header->field, header->value );
++    }
++    /* our own length and host come last */
++    for (known = 0; known < 2; known++)
++        for (i = 0; i < request->num_headers; i++)
++        {
++            header = &request->headers[i];
++            if (header->is_request && header->automatic && !wcsicmp( header->field, known ? L"Host" : L"Content-Length" ))
++                add_wire_header( &wire, header->field, header->value );
++        }
++    add_wire( &wire, "\r\n" );
++    if (wire.failed)
++    {
++        free( wire.data );
++        return NULL;
++    }
++    *len = wire.len;
++    return wire.data;
+ }
+ 
+ static WCHAR *create_websocket_key(void)
+@@ -2372,7 +2509,7 @@
+ {
+     WCHAR *key = create_websocket_key();
+     if (!key) return ERROR_OUTOFMEMORY;
+-    process_header( request, L"Sec-WebSocket-Key", key, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
++    add_automatic_header( request, L"Sec-WebSocket-Key", key );
+     free( key );
+     return ERROR_SUCCESS;
+ }
+@@ -2412,11 +2549,25 @@
+     else drain_content( request );
+     clear_response_headers( request );
+ 
+-    if (session->agent)
+-        process_header( request, L"User-Agent", session->agent, WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
++    delete_automatic_headers( request );
++    /* 同一句柄再次发请求时，先移掉上次自动加的编码，再处理调用方这次的头。 */
++    if (request->auto_encoding)
++    {
++        process_header( request, L"Accept-Encoding", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
++        request->auto_encoding = FALSE;
++    }
++    /* the first time they join what is there, later they take the place of the last ones */
++    if (headers && (ret = add_request_headers( request, headers, headers_len, WINHTTP_ADDREQ_FLAG_ADD |
++                                               (request->flags & REQUEST_FLAG_SENT ? WINHTTP_ADDREQ_FLAG_REPLACE : 0) )))
++    {
++        TRACE( "failed to add request headers: %lu\n", ret );
++        return ret;
++    }
++    if ((ret = check_request_headers( request ))) return ret;
++    request->flags |= REQUEST_FLAG_SENT;
+ 
+-    if (connect->hostname)
+-        add_host_header( request, WINHTTP_ADDREQ_FLAG_ADD_IF_NEW );
++    if (session->agent) add_automatic_header( request, L"User-Agent", session->agent );
++    if (connect->hostname) add_host_header( request, FALSE );
+ 
+     if (request->creds[TARGET_SERVER][SCHEME_BASIC].username)
+         do_authorization( request, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC );
+@@ -2429,37 +2580,25 @@
+     {
+         WCHAR length[21]; /* decimal long int + null */
+         swprintf( length, ARRAY_SIZE(length), L"%ld", total_len );
+-        process_header( request, L"Content-Length", length, WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
++        add_automatic_header( request, L"Content-Length", length );
+     }
+     if (request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE)
+     {
+         request->websocket_send_buffer_size = request->websocket_set_send_buffer_size;
+-        process_header( request, L"Upgrade", L"websocket", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+-        process_header( request, L"Connection", L"Upgrade", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+-        process_header( request, L"Sec-WebSocket-Version", L"13", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
++        add_automatic_header( request, L"Upgrade", L"websocket" );
++        add_automatic_header( request, L"Connection", L"Upgrade" );
++        add_automatic_header( request, L"Sec-WebSocket-Version", L"13" );
+         if ((ret = add_websocket_key_header( request ))) return ret;
+     }
+     else if (!(request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE))
+     {
+-        process_header( request, L"Connection", L"Keep-Alive", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
++        add_automatic_header( request, L"Connection", L"Keep-Alive" );
+     }
+     if (request->hdr.flags & WINHTTP_FLAG_REFRESH)
+     {
+         process_header( request, L"Pragma", L"no-cache", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+         process_header( request, L"Cache-Control", L"no-cache", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+     }
+-    /* 同一句柄再次发请求时，先移掉上次自动加的编码，再处理调用方这次的头。 */
+-    if (request->auto_encoding)
+-    {
+-        process_header( request, L"Accept-Encoding", NULL, WINHTTP_ADDREQ_FLAG_REPLACE, TRUE );
+-        request->auto_encoding = FALSE;
+-    }
+-    if (headers && (ret = add_request_headers( request, headers, headers_len,
+-                                               WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE )))
+-    {
+-        TRACE( "failed to add request headers: %lu\n", ret );
+-        return ret;
+-    }
+     if (request->hdr.decompression)
+     {
+         DWORD flags = request->hdr.decompression;
+@@ -2468,13 +2607,7 @@
+         if ((ret = process_header( request, L"Accept-Encoding", value,
+                                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE, TRUE ))) goto end;
+         request->auto_encoding = TRUE;
+-    }
+-    if (!(request->hdr.disable_flags & WINHTTP_DISABLE_COOKIES) && (ret = add_cookie_headers( request )))
+-    {
+-        WARN( "failed to add cookie headers: %lu\n", ret );
+-        return ret;
+     }
+-
+     if (context) request->hdr.context = context;
+ 
+     if (!request->netconn)
+@@ -2749,10 +2882,30 @@
+     request->content_read = 0;
+ }
+ 
+-static DWORD read_line( struct request *request, char *buffer, DWORD *len )
++struct reply_text
+ {
+-    int count, bytes_read, pos = 0;
+-    DWORD ret;
++    char *data;
++    DWORD len;  /* without the null */
++    DWORD size;
++    DWORD left; /* what the headers may still take */
++};
++
++static BOOL reserve_text( struct reply_text *text, DWORD len )
++{
++    DWORD size = max( text->size * 2, text->len + len + 1 );
++    char *tmp;
++
++    if (text->size - text->len > len) return TRUE;
++    if (!(tmp = realloc( text->data, size ))) return FALSE;
++    text->data = tmp;
++    text->size = size;
++    return TRUE;
++}
++
++/* one line of a reply, put without its end behind what is there */
++static DWORD read_line( struct request *request, struct reply_text *text )
++{
++    DWORD ret, count, bytes_read, start = text->len;
+ 
+     for (;;)
+     {
+@@ -2764,148 +2917,216 @@
+         }
+         else count = bytes_read = request->read_size;
+ 
+-        count = min( count, *len - pos );
+-        memcpy( buffer + pos, request->read_buf + request->read_pos, count );
+-        pos += count;
++        if (bytes_read > text->left) return ERROR_WINHTTP_HEADER_SIZE_OVERFLOW;
++        text->left -= bytes_read;
++        if (!reserve_text( text, count )) return ERROR_OUTOFMEMORY;
++        memcpy( text->data + text->len, request->read_buf + request->read_pos, count );
++        text->len += count;
+         remove_data( request, bytes_read );
+         if (eol) break;
+ 
+         if ((ret = read_more_data( request, -1, FALSE ))) return ret;
+         if (!request->read_size)
+         {
+-            *len = 0;
+-            TRACE("returning empty string\n");
++            TRACE("no more data\n");
+             return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+         }
+     }
+-    if (pos < *len)
+-    {
+-        if (pos && buffer[pos - 1] == '\r') pos--;
+-        *len = pos + 1;
+-    }
+-    buffer[*len - 1] = 0;
+-    TRACE("returning %s\n", debugstr_a(buffer));
++    if (text->len > start && text->data[text->len - 1] == '\r') text->len--;
++    text->data[text->len] = 0;
++    TRACE("returning %s\n", debugstr_a(text->data + start));
+     return ERROR_SUCCESS;
+ }
+ 
+-#define MAX_REPLY_LEN   1460
+-#define INITIAL_HEADER_BUFFER_LEN  512
++/* the order the raw headers of a reply are told in; the rest follows as it came */
++static const WCHAR * const reply_headers[] =
++{
++    L"Cache-Control", L"Connection", L"Proxy-Connection", L"Date", L"Keep-Alive", L"Pragma", L"Trailer",
++    L"Transfer-Encoding", L"Upgrade", L"Via", L"Warning", L"Allow", L"Content-Length", L"Content-Type",
++    L"Content-Encoding", L"Content-Language", L"Content-Location", L"Content-MD5", L"Content-Range", L"Expires",
++    L"Last-Modified", L"Accept-Ranges", L"Age", L"ETag", L"Location", L"P3P", L"Proxy-Authenticate", L"Retry-After",
++    L"Server", L"Set-Cookie", L"Vary", L"WWW-Authenticate",
++};
+ 
+-static DWORD read_reply( struct request *request )
++static int find_reply_header( const WCHAR *name )
+ {
+-    char buffer[MAX_REPLY_LEN];
+-    DWORD ret, buflen, len, offset, crlf_len = 2; /* lstrlenW(crlf) */
+-    const char *status_text, *ptr;
+-    WCHAR *versionW, *status_textW, *raw_headers;
+-    WCHAR status_code[4]; /* sizeof("nnn") */
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(reply_headers); i++) if (!wcsicmp( name, reply_headers[i] )) return i;
++    return -1;
++}
+ 
+-    if (!request->netconn) return ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
++static BOOL is_blank( char ch )
++{
++    return ch == ' ' || ch == '\t';
++}
+ 
+-    do
+-    {
+-        buflen = MAX_REPLY_LEN;
+-        if ((ret = read_line( request, buffer, &buflen ))) return ret;
++static DWORD add_reply_header( struct request *request, const char *line, DWORD len )
++{
++    const char *colon = memchr( line, ':', len ), *end = line + len, *p, *value;
++    struct header header = { NULL };
++    DWORD ret = ERROR_WINHTTP_INVALID_SERVER_RESPONSE, len_name, len_value;
++    WCHAR *name;
++    int known;
+ 
+-        /* first line should look like 'HTTP/1.x nnn OK' where nnn is the status code */
+-        if (!(ptr = strchr( buffer, ' ' ))) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+-        len = ptr - buffer;
++    if (!colon) return ret;
++    for (len_name = colon - line; len_name && is_blank( line[len_name - 1] ); len_name--) ;
++    if (!len_name) return ret;
++    for (p = line; p < line + len_name; p++) if (!valid_token_char( (unsigned char)*p )) return ret;
++    for (value = colon + 1; value < end && is_blank( *value ); value++) ;
++    while (end > value && is_blank( end[-1] )) end--;
++    for (p = value; p < end; p++) if (((unsigned char)*p < 32 && *p != '\t') || *p == 127) return ret;
+ 
+-        while (*ptr == ' ') ptr++;
+-        if (!isdigit( ptr[0] ) || !isdigit( ptr[1] ) || !isdigit( ptr[2] )) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+-        status_code[0] = *ptr++;
+-        status_code[1] = *ptr++;
+-        status_code[2] = *ptr++;
+-        status_code[3] = 0;
++    len_value = MultiByteToWideChar( CP_ACP, 0, value, end - value, NULL, 0 );
++    name = malloc( (len_name + 1) * sizeof(WCHAR) );
++    header.value = malloc( (len_value + 1) * sizeof(WCHAR) );
++    if (!name || !header.value)
++    {
++        ret = ERROR_OUTOFMEMORY;
++        goto done;
++    }
++    for (p = line; p < line + len_name; p++) name[p - line] = *p;
++    name[len_name] = 0;
++    MultiByteToWideChar( CP_ACP, 0, value, end - value, header.value, len_value );
++    header.value[len_value] = 0;
++    header.field = (known = find_reply_header( name )) < 0 ? name : (WCHAR *)reply_headers[known];
+ 
+-        while (*ptr == ' ') ptr++;
+-        status_text = ptr;
++    if (wcscmp( header.field, L"Content-Length" ) || !header.value[wcsspn( header.value, L"0123456789" )])
++        ret = insert_header( request, &header );
+ 
+-        TRACE( "version [%s] status code [%s] status text [%s]\n", debugstr_an(buffer, len),
+-               debugstr_w(status_code), debugstr_a(status_text) );
+-
+-    } while (!wcscmp( status_code, L"100" )); /* ignore "100 Continue" responses */
++done:
++    free( name );
++    free( header.value );
++    return ret;
++}
+ 
+-    if ((ret = process_header( request, L"Status", status_code,
+-                               WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE, FALSE ))) return ret;
++/* lines up to the empty one; a line that starts with a blank belongs to the one before */
++static DWORD read_reply_headers( struct request *request, struct reply_text *text, BOOL keep )
++{
++    DWORD ret, start;
+ 
+-    if (!(versionW = malloc( (len + 1) * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+-    MultiByteToWideChar( CP_ACP, 0, buffer, len, versionW, len );
+-    versionW[len] = 0;
+-
+-    free( request->version );
+-    request->version = versionW;
+-
+-    len = strlen( status_text ) + 1;
+-    if (!(status_textW = malloc( len * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+-    MultiByteToWideChar( CP_ACP, 0, status_text, len, status_textW, len );
+-
+-    free( request->status_text );
+-    request->status_text = status_textW;
+-
+-    len = max( buflen + crlf_len, INITIAL_HEADER_BUFFER_LEN );
+-    if (!(raw_headers = malloc( len * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+-    MultiByteToWideChar( CP_ACP, 0, buffer, buflen, raw_headers, buflen );
+-    memcpy( raw_headers + buflen - 1, L"\r\n", sizeof(L"\r\n") );
+-
+-    free( request->raw_headers );
+-    request->raw_headers = raw_headers;
+-
+-    offset = buflen + crlf_len - 1;
+-    for (;;)
++    for (text->len = 0;;)
+     {
+-        struct header *header;
+-        int lenW;
+-
+-        buflen = MAX_REPLY_LEN;
+-        if (read_line( request, buffer, &buflen )) return ERROR_SUCCESS;
+-        if (!*buffer) buflen = 1;
+-
+-        while (len - offset < buflen + crlf_len)
++        start = text->len;
++        if ((ret = read_line( request, text ))) return ret;
++        if (start && text->len > start && is_blank( text->data[start] ))
+         {
+-            WCHAR *tmp;
+-            len *= 2;
+-            if (!(tmp = realloc( raw_headers, len * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+-            request->raw_headers = raw_headers = tmp;
++            if (!reserve_text( text, 2 )) return ERROR_OUTOFMEMORY;
++            memmove( text->data + start + 2, text->data + start, text->len - start + 1 );
++            memset( text->data + start, ' ', 2 );
++            text->len += 2;
++            continue;
+         }
+-        if (!*buffer)
+-        {
+-            memcpy( raw_headers + offset, L"\r\n", sizeof(L"\r\n") );
+-            break;
+-        }
+-        lenW = MultiByteToWideChar( CP_ACP, 0, buffer, buflen, raw_headers + offset, buflen );
++        if (start && keep && (ret = add_reply_header( request, text->data, start ))) return ret;
++        memmove( text->data, text->data + start, text->len - start + 1 );
++        text->len -= start;
++        if (!text->len) return ERROR_SUCCESS;
++    }
++}
+ 
+-        if (!(header = parse_header( raw_headers + offset, lenW - 1, TRUE ))) break;
+-        if ((ret = process_header( request, header->field, header->value, WINHTTP_ADDREQ_FLAG_ADD, FALSE )))
+-        {
+-            free_header( header );
+-            break;
+-        }
++/* "HTTP/1.x nnn text" */
++static const char *parse_status_line( const char *line, DWORD *len_version, WCHAR *code )
++{
++    const char *p = line + 7;
++    unsigned int i;
+ 
+-        lenW = wcslen( header->field );
+-        assert( len - offset >= lenW + 1 );
+-        memcpy( raw_headers + offset, header->field, lenW * sizeof(WCHAR) );
+-        offset += lenW;
+-
+-        lenW = 2;
+-        assert( len - offset >= lenW + 1 );
+-        memcpy( raw_headers + offset, L": ", lenW * sizeof(WCHAR) );
+-        offset += lenW;
+-
+-        lenW = wcslen( header->value );
+-        assert( len - offset >= lenW + 1 );
+-        memcpy( raw_headers + offset, header->value, lenW * sizeof(WCHAR) );
+-        offset += lenW;
+-
+-        lenW = crlf_len;
+-        assert( len - offset >= lenW + 1 );
+-        memcpy( raw_headers + offset, L"\r\n", lenW * sizeof(WCHAR) );
+-        offset += lenW;
++    if (strncmp( line, "HTTP/1.", 7 ) || !isdigit( (unsigned char)*p )) return NULL;
++    while (isdigit( (unsigned char)*p )) p++;
++    *len_version = p - line;
++    if (*p != ' ') return NULL;
++    while (*p == ' ') p++;
++    for (i = 0; i < 3; i++)
++    {
++        if (!isdigit( (unsigned char)*p )) return NULL;
++        code[i] = *p++;
++    }
++    code[3] = 0;
++    if (*p && *p != ' ') return NULL;
++    while (*p == ' ') p++;
++    return p;
++}
+ 
+-        raw_headers[offset] = 0;
+-        free_header( header );
++static WCHAR *build_raw_headers( const struct request *request, const WCHAR *code )
++{
++    size_t len = wcslen( request->version ) + wcslen( code ) + wcslen( request->status_text ) + 7;
++    const struct header *header;
++    WCHAR *ret, *ptr;
++    unsigned int i;
++    int known;
++
++    for (i = 0; i < request->num_headers; i++)
++    {
++        header = &request->headers[i];
++        if (!header->is_request && header->field[0] != ':') len += wcslen( header->field ) + wcslen( header->value ) + 4;
+     }
++    if (!(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
++    ptr = ret + swprintf( ret, len, L"%s %s %s\r\n", request->version, code, request->status_text );
++    for (known = 0; known <= (int)ARRAY_SIZE(reply_headers); known++)
++    {
++        for (i = 0; i < request->num_headers; i++)
++        {
++            header = &request->headers[i];
++            if (header->is_request || header->field[0] == ':') continue;
++            if (find_reply_header( header->field ) != (known < ARRAY_SIZE(reply_headers) ? known : -1)) continue;
++            ptr += swprintf( ptr, ret + len - ptr, L"%s: %s\r\n", header->field, header->value );
++        }
++    }
++    wcscpy( ptr, L"\r\n" );
++    return ret;
++}
+ 
+-    TRACE("raw headers: %s\n", debugstr_w(raw_headers));
++static DWORD read_reply_text( struct request *request, struct reply_text *text )
++{
++    static const DWORD flags = WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE;
++    BOOL final;
++    DWORD ret, len;
++    const char *ptr;
++    WCHAR code[4], *version, *status, *raw;
++
++    do
++    {
++        text->len = 0;
++        if ((ret = read_line( request, text ))) return ret;
++        if (!(ptr = parse_status_line( text->data, &len, code ))) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
++        /* RFC 9110 §15.2: any number of 1xx may come before the reply */
++        final = code[0] != '1' || (!wcscmp( code, L"101" ) && (request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE));
++        if (final)
++        {
++            status = strdupAW( ptr );
++            text->data[len] = 0;
++            version = strdupAW( text->data );
++            if (!status || !version)
++            {
++                free( status );
++                free( version );
++                return ERROR_OUTOFMEMORY;
++            }
++            free( request->version );
++            request->version = version;
++            free( request->status_text );
++            request->status_text = status;
++            if ((ret = process_header( request, L":status", code, flags, FALSE ))) return ret;
++        }
++        if ((ret = read_reply_headers( request, text, final ))) return ret;
++    }
++    while (!final);
++
++    if (!(raw = build_raw_headers( request, code ))) return ERROR_OUTOFMEMORY;
++    free( request->raw_headers );
++    request->raw_headers = raw;
++    TRACE("raw headers: %s\n", debugstr_w(raw));
++    return ERROR_SUCCESS;
++}
++
++static DWORD read_reply( struct request *request )
++{
++    struct reply_text text = { NULL };
++    DWORD ret;
++
++    if (!request->netconn) return ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
++    clear_response_headers( request );
++    text.left = request->max_header_size;
++    ret = read_reply_text( request, &text );
++    free( text.data );
+     return ret;
+ }
+ 
+@@ -3025,7 +3246,7 @@
+         }
+         else free( hostname );
+ 
+-        if ((ret = add_host_header( request, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE ))) goto end;
++        if ((ret = add_host_header( request, TRUE ))) goto end;
+ 
+         free( request->path );
+         request->path = NULL;
+@@ -3095,7 +3316,7 @@
+     int i, len = lstrlenW( request->raw_headers );
+     WCHAR *p = request->raw_headers;
+ 
+-    if ((ret = process_header( request, L"Status", L"401", flags, FALSE ))) return ret;
++    if ((ret = process_header( request, L":status", L"401", flags, FALSE ))) return ret;
+ 
+     for (i = 0; i < len; i++)
+     {
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -101,6 +101,13 @@
+ 
+     switch (option)
+     {
++    case WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE:
++    case WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE:
++        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
++        *(DWORD *)buffer = option == WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE ? session->max_header_size : session->max_drain_size;
++        *buflen = sizeof(DWORD);
++        return TRUE;
++
+     case WINHTTP_OPTION_DECOMPRESSION:
+         if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
+         *(DWORD *)buffer = hdr->decompression;
+@@ -248,6 +255,17 @@
+         TRACE( "%#lx\n", session->secure_protocols );
+         return TRUE;
+     }
++    case WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE:
++    case WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE:
++        if (buflen != sizeof(DWORD))
++        {
++            SetLastError( ERROR_INSUFFICIENT_BUFFER );
++            return FALSE;
++        }
++        if (option == WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE) session->max_header_size = *(DWORD *)buffer;
++        else session->max_drain_size = *(DWORD *)buffer;
++        return TRUE;
++
+     case WINHTTP_OPTION_DISABLE_FEATURE:
+         SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
+         return FALSE;
+@@ -360,6 +378,8 @@
+     session->receive_response_timeout = DEFAULT_RECEIVE_RESPONSE_TIMEOUT;
+     session->websocket_receive_buffer_size = 32768;
+     session->websocket_send_buffer_size = 32768;
++    session->max_header_size = 64 * 1024;
++    session->max_drain_size = 1000 * 1024;
+     list_init( &session->cookie_cache );
+     InitializeCriticalSectionEx( &session->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO );
+     session->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": session.cs");
+@@ -404,6 +424,11 @@
+ 
+     switch (option)
+     {
++    case WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE:
++    case WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE:
++        SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
++        return FALSE;
++
+     case WINHTTP_OPTION_PARENT_HANDLE:
+     {
+         if (!validate_buffer( buffer, buflen, sizeof(HINTERNET) )) return FALSE;
+@@ -776,6 +801,7 @@
+ 
+     free( request->verb );
+     free( request->path );
++    free( request->sent_path );
+     free( request->version );
+     free( request->raw_headers );
+     free( request->status_text );
+@@ -889,6 +915,13 @@
+ 
+     switch (option)
+     {
++    case WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE:
++    case WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE:
++        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
++        *(DWORD *)buffer = option == WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE ? request->max_header_size : request->max_drain_size;
++        *buflen = sizeof(DWORD);
++        return TRUE;
++
+     case WINHTTP_OPTION_PARENT_HANDLE:
+     {
+         if (!validate_buffer( buffer, buflen, sizeof(HINTERNET) )) return FALSE;
+@@ -1308,11 +1341,14 @@
+         return FALSE;
+ 
+     case WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE:
+-        FIXME("WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE\n");
+-        return TRUE;
+-
+     case WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE:
+-        FIXME("WINHTTP_OPTION_MAX_RESPONSE_DRAIN_SIZE\n");
++        if (buflen != sizeof(DWORD))
++        {
++            SetLastError( ERROR_INSUFFICIENT_BUFFER );
++            return FALSE;
++        }
++        if (option == WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE) request->max_header_size = *(DWORD *)buffer;
++        else request->max_drain_size = *(DWORD *)buffer;
+         return TRUE;
+ 
+     case WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL:
+@@ -1468,6 +1504,8 @@
+     request->receive_timeout = connect->session->receive_timeout;
+     request->receive_response_timeout = connect->session->receive_response_timeout;
+     request->max_redirects = 10;
++    request->max_header_size = connect->session->max_header_size;
++    request->max_drain_size = connect->session->max_drain_size;
+     request->websocket_receive_buffer_size = connect->session->websocket_receive_buffer_size;
+     request->websocket_send_buffer_size = connect->session->websocket_send_buffer_size;
+     request->websocket_set_send_buffer_size = request->websocket_send_buffer_size;
+@@ -1480,6 +1518,7 @@
+     if (!version || !version[0]) version = L"HTTP/1.1";
+     if (!(request->version = wcsdup( version ))) goto end;
+     if (!(add_accept_types_header( request, types ))) goto end;
++    if (referrer && referrer[0] && process_header( request, L"Referer", referrer, WINHTTP_ADDREQ_FLAG_ADD, TRUE )) goto end;
+ 
+     if ((hrequest = alloc_handle( &request->hdr )))
+     {
+--- a/dlls/winhttp/winhttp_private.h
++++ b/dlls/winhttp/winhttp_private.h
+@@ -83,6 +83,8 @@
+     WCHAR *proxy_username;
+     WCHAR *proxy_password;
+     struct list cookie_cache;
++    DWORD max_header_size;
++    DWORD max_drain_size;
+     HANDLE unload_event;
+     DWORD secure_protocols;
+     DWORD passport_flags;
+@@ -131,6 +133,7 @@
+     WCHAR *field;
+     WCHAR *value;
+     BOOL is_request; /* part of request headers? */
++    BOOL automatic;  /* added when sending, not by the program */
+ };
+ 
+ enum auth_target
+@@ -175,6 +178,7 @@
+ enum request_flags
+ {
+     REQUEST_FLAG_WEBSOCKET_UPGRADE = 0x01,
++    REQUEST_FLAG_SENT = 0x02,
+ };
+ 
+ enum request_response_state
+@@ -199,6 +203,7 @@
+     enum request_flags flags;
+     WCHAR *verb;
+     WCHAR *path;
++    WCHAR *sent_path; /* as it went out, escaped */
+     WCHAR *version;
+     WCHAR *raw_headers;
+     void *optional;
+@@ -218,6 +223,8 @@
+     struct decoder *decoder;
+     BOOL auto_encoding;
+     DWORD max_redirects;
++    DWORD max_header_size;
++    DWORD max_drain_size;
+     DWORD redirect_count; /* total number of redirects during this request */
+     WCHAR *status_text;
+     UINT64 content_length; /* total number of bytes to be read */
+@@ -427,7 +434,7 @@
+ int netconn_get_cipher_strength( struct netconn * );
+ 
+ BOOL set_cookies( struct request *, const WCHAR * );
+-DWORD add_cookie_headers( struct request * );
++WCHAR *get_cookie_header( struct request * );
+ DWORD add_request_headers( struct request *, const WCHAR *, DWORD, DWORD );
+ void destroy_cookies( struct session * );
+ DWORD route_request( struct request *, const WCHAR * );

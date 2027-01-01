@@ -1,0 +1,59 @@
+Cache-Control	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Cache-Control: 7/Cache-Control: 8/Content-Length: 2//' body 2 hi
+Connection	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Connection: 7/Connection: 8/Content-Length: 2//' body 2 hi
+Date	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Date: 7/Date: 8/Content-Length: 2//' body 2 hi
+Keep-Alive	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Keep-Alive: 7/Keep-Alive: 8/Content-Length: 2//' body 2 hi
+Pragma	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Pragma: 7/Pragma: 8/Content-Length: 2//' body 2 hi
+Trailer	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Trailer: 7/Trailer: 8/Content-Length: 2//' body 2 hi
+Upgrade	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Upgrade: 7/Upgrade: 8/Content-Length: 2//' body 2 hi
+Via	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Via: 7/Via: 8/Content-Length: 2//' body 2 hi
+Warning	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Warning: 7/Warning: 8/Content-Length: 2//' body 2 hi
+Allow	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Allow: 7/Allow: 8/Content-Length: 2//' body 2 hi
+Content-Type	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Type: 7/Content-Type: 8//' body 2 hi
+Content-Encoding	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Encoding: 7/Content-Encoding: 8//' body 2 hi
+Content-Language	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Language: 7/Content-Language: 8//' body 2 hi
+Content-Location	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Location: 7/Content-Location: 8//' body 2 hi
+Content-MD5	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-MD5: 7/Content-MD5: 8//' body 2 hi
+Content-Range	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Range: 7/Content-Range: 8//' body 2 hi
+Expires	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Expires: 7/Expires: 8//' body 2 hi
+Last-Modified	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Last-Modified: 7/Last-Modified: 8//' body 2 hi
+Accept-Ranges	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Accept-Ranges: 7/Accept-Ranges: 8//' body 2 hi
+Age	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Age: 7/Age: 8//' body 2 hi
+ETag	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/ETag: 7/ETag: 8//' body 2 hi
+Location	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Location: 7/Location: 8//' body 2 hi
+Proxy-Authenticate	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Proxy-Authenticate: 7/Proxy-Authenticate: 8//' body 2 hi
+Retry-After	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Retry-After: 7/Retry-After: 8//' body 2 hi
+Server	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Server: 7/Server: 8//' body 2 hi
+Set-Cookie	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Set-Cookie: 7/Set-Cookie: 8//' body 2 hi
+Vary	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Vary: 7/Vary: 8//' body 2 hi
+WWW-Authenticate	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/WWW-Authenticate: 7/WWW-Authenticate: 8//' body 2 hi
+Accept	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Accept: 7/Accept: 8//' body 2 hi
+Cookie	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Cookie: 7/Cookie: 8//' body 2 hi
+Host	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Host: 7/Host: 8//' body 2 hi
+Proxy-Connection	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Proxy-Connection: 7/Proxy-Connection: 8/Content-Length: 2//' body 2 hi
+P3P	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/P3P: 7/P3P: 8//' body 2 hi
+Link	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Link: 7/Link: 8//' body 2 hi
+Content-Disposition	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Disposition: 7/Content-Disposition: 8//' body 2 hi
+Strict-Transport-Security	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Strict-Transport-Security: 7/Strict-Transport-Security: 8//' body 2 hi
+Status	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Status: 7/Status: 8//' body 2 hi
+Set-Cookie2	0 200 version 'HTTP/1.1' text 'OK' x '7' x '8' raw 'HTTP/1.1 200 OK/Content-Length: 2/Set-Cookie2: 7/Set-Cookie2: 8//' body 2 hi
+all	0 200 version 'HTTP/1.1' text 'OK' x '1' raw 'HTTP/1.1 200 OK/Cache-Control: 0/Connection: 1/Proxy-Connection: 31/Date: 2/Keep-Alive: 3/Pragma: 4/Trailer: 5/Upgrade: 6/Via: 7/Warning: 8/Allow: 9/Content-Length: 2/Content-Type: 10/Content-Encoding: 11/Content-Language: 12/Content-Location: 13/Content-MD5: 14/Content-Range: 15/Expires: 16/Last-Modified: 17/Accept-Ranges: 18/Age: 19/ETag: 20/Location: 21/P3P: 32/Proxy-Authenticate: 22/Retry-After: 23/Server: 24/Set-Cookie: 25/Vary: 26/WWW-Authenticate: 27/Z: 1/Set-Cookie2: 37/Status: 36/Strict-Transport-Security: 35/Content-Disposition: 34/Link: 33/Host: 30/Cookie: 29/Accept: 28//' body 2 hi
+case	0 200 version 'HTTP/1.1' text 'OK' x '1' raw 'HTTP/1.1 200 OK/Content-Length: 2/Last-Modified: w/Server: q/Set-Cookie: a=1/x-LOW: 1//' body 2 hi
+length-same	0 200 version 'HTTP/1.1' text 'OK' x '2' x '2' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Length: 2//' body 2 hi
+length-other	0 200 version 'HTTP/1.1' text 'OK' x '2' x '1' raw 'HTTP/1.1 200 OK/Content-Length: 2/Content-Length: 1//' body 2 hi
+length-bad	12152
+length-chunked	0 200 version 'HTTP/1.1' text 'OK' x 'chunked' raw 'HTTP/1.1 200 OK/Transfer-Encoding: chunked/Content-Length: 2//' body 1 h
+chunked-upper	0 200 version 'HTTP/1.1' text 'OK' x 'CHUNKED' raw 'HTTP/1.1 200 OK/Transfer-Encoding: CHUNKED//' body 1 h
+folds	0 200 version 'HTTP/1.1' text 'OK' x 'a  <9>b    c' x 'd' raw 'HTTP/1.1 200 OK/Content-Length: 2/Set-Cookie: k=v;   path=//X: a  <9>b    c/X: d//' body 2 hi
+folds-2	0 200 version 'HTTP/1.1' text 'OK' x 'k   v' raw 'HTTP/1.1 200 OK/Content-Length: 2/Vary: k   v/X: a  <9>b    c//' body 2 hi
+fold-first	12152
+name-high	12152
+value-control	12152
+no-headers	0 204 version 'HTTP/1.1' text 'No' raw 'HTTP/1.1 204 No//' body 0 
+cut	12152
+cut-first	12152
+nothing	12152
+only-100	12152
+request-case	0	[Proxy-Connection: Keep-Alive][Content-Type: q][Accept: 1][Cookie: a=1][Host: h][User-Agent: x][x-Low: 1]
+request-connection	0	[Connection: CLOSE][User-Agent: k][Host: a.test.com]
+request-connection-list	0	[Connection: foo, close][User-Agent: k][Host: a.test.com]
+request-connection-keep	0	[Connection: keep-alive][Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]

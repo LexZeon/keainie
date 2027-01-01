@@ -225,11 +225,11 @@ unsafe fn commit(runtime: &'static Runtime) {
 /// # Safety
 /// `device` 是还活着的 Metal 设备（`id<MTLDevice>`）
 pub unsafe fn create(hwnd: u32, device: Id) -> Id {
-    create_for(hwnd, device, None, base_nt::metrics::process_scale())
+    create_for(hwnd, device, None, base_nt::metrics::process_scale(), false)
 }
 
 /// 同 create。DirectComposition 两个图层显示时也留最后的纹理，读屏幕、打印时才拷。
-pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>, scale: i32) -> Id {
+pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>, scale: i32, clear: bool) -> Id {
     let Some(runtime) = runtime() else { return std::ptr::null_mut() };
     let ours = layer_class(runtime);
     if ours.is_null() || hwnd == 0 {
@@ -243,6 +243,8 @@ pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>, scal
             if above.is_some() {
                 with_bool(runtime, layer, c"setOpaque:", false);
                 with_bool(runtime, layer, c"setFramebufferOnly:", false);
+            } else if !layer.is_null() {
+                behind::tell(runtime, layer, clear);
             }
             // 和窗口上的 CALayer 一致（ADR 0331）。drawableSize 仍由各自的交换链按像素给。
             send::<extern "C" fn(Id, Id, f64)>(runtime)(layer, sel(runtime, c"setContentsScale:"), f64::from(scale));
@@ -269,7 +271,7 @@ pub(crate) fn relayed(layer: Id) -> bool {
 
 /// ADR 0352：画图的进程只建离屏图层。设备仍由 DXMT 持有。
 pub(crate) unsafe fn for_peer(hwnd: u32, device: Id, scale: i32, sender: Arc<relay::Sender>) -> Id {
-    let layer = create_for(hwnd, device, None, scale);
+    let layer = create_for(hwnd, device, None, scale, false);
     if let Some(entry) = layers().iter_mut().find(|l| l.layer == layer as usize) {
         entry.relay = Some(sender);
     }
@@ -288,6 +290,23 @@ pub(crate) unsafe fn size_for_vulkan(layer: Id, [w, h]: [u32; 2]) {
         with_bool(runtime, layer, c"setFramebufferOnly:", false);
         commit(runtime);
     });
+}
+
+/// 窗口 `hwnd` 是玻璃了，或者不是了（[`behind`]）
+pub(crate) fn tell_clear(hwnd: u32, clear: bool) {
+    let Some(runtime) = runtime() else { return };
+    let all = layers();
+    pooled(runtime, || {
+        for l in all.iter().filter(|l| l.hwnd == hwnd && l.above.is_none()) {
+            // 安全：拿着图层表的锁，图层不会没了
+            unsafe { behind::tell(runtime, l.layer as Id, clear) };
+        }
+    });
+}
+
+/// 图层这会儿透不透：合成的一直透，普通画面看 [`behind`] 合出来的。安全：`layer` 是还在的图层
+unsafe fn transparent(runtime: &Runtime, layer: Id, above: Option<bool>) -> bool {
+    above.is_some() || !answer_bool(runtime, layer, c"isOpaque")
 }
 
 /// 拆掉 [`create`] 给的
@@ -330,9 +349,10 @@ pub(crate) fn stage_picture(hwnd: u32, above: Option<bool>) -> Option<(usize, us
     let current = || {
         let all = layers();
         let l = all.iter().rev().find(|l| l.hwnd == hwnd && l.above == above)?;
-        Some((l.layer, l.drawn.clone()?))
+        // 安全：拿着图层表的锁
+        Some((l.layer, l.drawn.clone()?, unsafe { transparent(runtime()?, l.layer as Id, above) }))
     };
-    let (layer, texture) = current()?;
+    let (layer, texture, clear) = current()?;
     let runtime = runtime()?;
     // 安全：锁外读；贴图由 Arc 持有，MTLTexture.framebufferOnly 不允许用 blit 读。
     let picture = pooled(runtime, || unsafe {
@@ -343,7 +363,7 @@ pub(crate) fn stage_picture(hwnd: u32, above: Option<bool>) -> Option<(usize, us
         if !keainie_can_read(texture) {
             return None;
         }
-        read(runtime, texture, above.is_some())
+        read(runtime, texture, clear)
     })?;
     (current()?.0 == layer).then_some(picture)
 }
@@ -353,12 +373,16 @@ pub(crate) fn has_picture() -> bool {
 }
 
 pub(crate) fn picture_of(hwnd: u32, above: Option<bool>) -> Option<(usize, usize, Vec<u32>)> {
-    let texture =
-        layers().iter().rev().find(|l| l.hwnd == hwnd && l.above == above && l.drawn.is_some())?.drawn.clone()?;
     let runtime = runtime()?;
+    let (texture, clear) = {
+        let all = layers();
+        let l = all.iter().rev().find(|l| l.hwnd == hwnd && l.above == above && l.drawn.is_some())?;
+        // 安全：拿着图层表的锁
+        (l.drawn.clone()?, unsafe { transparent(runtime, l.layer as Id, above) })
+    };
     pooled(runtime, || {
         // 安全：Arc 在读回完成前持有纹理，不拿图层表的锁等 GPU。
-        unsafe { read(runtime, texture.0 as Id, above.is_some()) }
+        unsafe { read(runtime, texture.0 as Id, clear) }
     })
 }
 

@@ -239,7 +239,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .map(|v| (w, h, v))
             } else {
                 match gl {
-                    Some(front) => front.read().map(|pixels| (front.width as usize, front.height as usize, pixels)),
+                    Some(front) => {
+                        let clear = crate::opengl::keeps_alpha(hwnd)
+                            && self.windows.with(hwnd.into(), |w| w.look().sees_through()).unwrap_or(false);
+                        if clear { front.read_clear() } else { front.read() }
+                            .map(|pixels| (front.width as usize, front.height as usize, pixels))
+                    }
                     // 正赶上程序交下一张、换贴图，读不到的过一会儿再读
                     None => (0..3).find_map(|nth| {
                         std::thread::sleep(Duration::from_millis(40 * nth));

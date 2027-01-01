@@ -10,7 +10,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 例外：`patches/wine/` 里对 Wine 源码的补丁、`patches/dxmt/` 里对 DXMT 源码（v0.81 起为 LGPL）的补丁，改的都是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。`tools/wdfldr-observe/` 是照 Wine 模块写的开发工具（准备以后提交给 Wine），`tools/kmodlist-probe/` 是配合补丁 0008 的探针驱动，都按 LGPL-2.1-or-later 发布。
 - 例外：`base/`（自己写的底座，[ADR 0119](adr/0119-own-base.md)）按 **LGPL-2.1-or-later** 发布：它要对上 Wine 的内部接口，
   写的时候读了 Wine 的源码。它有自己的 Cargo 工作区，和 MIT 的 `crates/` 不互相引用代码。
-  里面的 `base/d3d12/`（自己写的 D3D12 → Metal）照公开文档和真 Windows 的实测写，每个文件头标着 MIT，编好以后随 Keainie.app 发（ADR 0315）；和别人的组件接头的地方照它们开源的接口：
+  里面的 `base/d3d12/`（自己写的 D3D12 → Metal）照公开文档和真 Windows 的实测写，每个文件头标着 MIT，编好以后随 Keainie.app 发（ADR 0315），也随底座的包发（ADR 0407）；和别人的组件接头的地方照它们开源的接口：
   DXMT 的两个接口编号（显卡的、NVIDIA 扩展开关的）和显示器后面那一格（为了和它的 D3D11 并存）、Wine 装「另一半在 Mac 上」的库的办法，只用了接口，没抄实现；
   静态带进去的 mingw-w64、winpthreads、GCC 运行库的许可证原文在 `base/d3d12/licenses/`，进 App 的第三方许可证清单。没做的接口的桩从 mingw-w64 的头文件生成，不进仓库。
   老字节码（着色器模型 4、5）每条指令的意思照微软公开的 D3D11.3 功能规格，编码从 fxc 官方选项（`/Fc /No`）打出来的对照表量出来，没看微软不公开发布的字节码头文件，也没看任何翻译器的源码；
@@ -47,7 +47,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 ## 底座运行时的发布包（`keainie-base-*`）
 
 - 和上面的 Wine 运行时不同，这个包一包齐全：借来的 Wine 从 CrossOver 的 LGPL 源码编，gnutls、gmp、nettle、libtasn1（LGPL）、freetype、libpng、SDL2 从官方源码编（`base/deps.sh`，没有改过），
-  DXMT 是我们打过补丁的那份。许可证在包里的 `share/doc/keainie-base/`，每样从哪来写在 `SOURCE.txt`。
+  DXMT 是我们打过补丁的那份。新版 OpenGL 是 Mesa（MIT 为主，含 kosmickrisp 驱动）打过 `patches/mesa/` 的那份，许可证是包里的 `MESA-LICENSE.rst`（ADR 0329）。许可证在包里的 `share/doc/keainie-base/`，每样从哪来写在 `SOURCE.txt`。
 - 对应源码全放在同一个发布页上：CrossOver 源码包、七个依赖库的源码包、DXMT 的源码；补丁和构建脚本在 `SOURCE.txt` 写的那个提交里，发布页的标签就指着它。
 - 附件（发布页 `wine-addons-1`）是 WineHQ 官方的 Wine Mono（MIT、LGPL、少量带例外的 GPL）和 Wine Gecko（MPL），一个字节不改，源码包放在同一页。
 - 都由 `.github/workflows/base-release.yml` 从官方地址取来、核对摘要、建成草稿，再由维护者公开。
@@ -82,6 +82,8 @@ DLL 的实现由项目自己写，网页用系统的 WebKit 公开接口。
 
 - 顶「Segoe UI Emoji」的是这台 Mac 自己的 Apple Color Emoji，「Segoe UI Symbol」用 Apple Symbols：只在本机读，新建环境时在字体文件夹里摆一个链接，
   不拷进仓库、不随 App 分发。
+- 程序照名字开 `msyh.ttc`、`segoeui.ttf` 这些文件时，底座在用户自己的 Mac 上现拼一份：字形是这台 Mac 自己的字体，名字和行高写成 Windows 那个字体的，
+  原字体的版权和许可说明留着。只放在这台 Mac 的环境文件夹里，不进仓库、不随包发，也没有微软字体的任何字形（[报告](research/font-files.md)）。
 - 「Segoe MDL2 Assets」「Segoe Fluent Icons」由自己画的「Keainie Icons」（`base/crates/host/src/fonts/icons.ttf`，LGPL-2.1-or-later）顶。码点是什么意思照微软公开的图标列表，
   图自己画，没描、没转换微软的字形；还没画的先放一个小圆点。源文件和生成脚本在 `tools/icon-font/`，生成要用 fonttools（MIT）和 skia-pathops（BSD-3-Clause），只在重做字体时要，不分发。
 

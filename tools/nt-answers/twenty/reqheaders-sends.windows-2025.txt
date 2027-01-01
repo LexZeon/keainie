@@ -1,0 +1,31 @@
+none	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+one	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+twice	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][X: 2][Host: a.test.com]
+twice-case	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][x: 2][Host: a.test.com]
+three	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][X: 2][X: 3][Host: a.test.com]
+same	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][X: 1][Host: a.test.com]
+accept	0	[Proxy-Connection: Keep-Alive][Accept: a/b, c/d][User-Agent: k][Host: a.test.com]
+cookie	0	[Proxy-Connection: Keep-Alive][Cookie: m=1; n=2][User-Agent: k][Host: a.test.com]
+range	183	
+agent	0	[Proxy-Connection: Keep-Alive][User-Agent: me][Host: a.test.com]
+host	0	[Proxy-Connection: Keep-Alive][Host: other.test][User-Agent: k]
+connection	0	[Connection: close][User-Agent: k][Host: a.test.com]
+empty	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: ][Host: a.test.com]
+empty-after	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][X: ][Host: a.test.com]
+tail	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+space	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X:   1  ][Host: a.test.com]
+no-space	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+name-space	87	
+no-colon	87	
+no-name	87	
+middle-bad	87	
+order	0	[Proxy-Connection: Keep-Alive][Accept: q][Cookie: c=1][User-Agent: k][Z: 1][B: 2][A: 3][Host: a.test.com]
+  X: 0 20000000	1 0
+added-then	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 0][X: 1][Host: a.test.com]
+  X: 0 20000000	1 0
+added-then-two	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 0][X: 1][X: 2][Host: a.test.com]
+  Cookie: a=0 20000000	1 0
+added-cookie	0	[Proxy-Connection: Keep-Alive][Cookie: a=0; m=1][User-Agent: k][Host: a.test.com]
+again 1	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+again 2	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 2][Host: a.test.com]
+again 3	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 2][Host: a.test.com]

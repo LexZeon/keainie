@@ -1,0 +1,95 @@
+  text 0	0 87
+text 0	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 1	0 87
+text 1	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 2	0 87
+text 2	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 3	0 87
+text 3	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 4	1 0
+text 4	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Y: 2][Host: a.test.com]
+  text 5	1 0
+text 5	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+  text 6	1 0
+text 6	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Y: 2][Host: a.test.com]
+  text 7	1 0
+text 7	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Y: 2][Host: a.test.com]
+  text 8	1 0
+text 8	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+  text 9	0 87
+text 9	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 10	1 0
+text 10	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][ Y: 2][Host: a.test.com]
+  text 11	1 0
+text 11	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: a<09>b][Host: a.test.com]
+  text 12	1 0
+text 12	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1][Host: a.test.com]
+  text 13	1 0
+text 13	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: a:b][Host: a.test.com]
+  text 14	1 0
+text 14	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: ][Host: a.test.com]
+  text 15	1 0
+text 15	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: ][Host: a.test.com]
+  text 16	1 0
+text 16	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X:  ][Host: a.test.com]
+  text 17	0 87
+text 17	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 18	0 87
+text 18	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 19	0 87
+text 19	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 20	0 87
+text 20	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 21	0 87
+text 21	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 22	1 0
+text 22	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: <e9>][Host: a.test.com]
+  text 23	0 87
+text 23	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 24	1 0
+text 24	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 25	1 0
+text 25	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 1;][Host: a.test.com]
+  text 26	0 87
+text 26	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 27	1 0
+text 27	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: <80>][Host: a.test.com]
+  text 28	0 87
+text 28	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 29	0 87
+text 29	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  text 30	1 0
+text 30	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: <01>][Host: a.test.com]
+  text 31	1 0
+text 31	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: a<7f>][Host: a.test.com]
+  X: 0 20000000	1 0
+resend 1	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 0][X: 1][Host: a.test.com]
+resend 2	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 2][X: 1][Host: a.test.com]
+resend 3	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 4][X: 1][Host: a.test.com]
+  X: 5 20000000	1 0
+resend 4	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 6][X: 1][X: 5][Host: a.test.com]
+resend 5	0	[Proxy-Connection: Keep-Alive][Cookie: a=1][User-Agent: k][X: 6][X: 1][X: 5][Host: a.test.com]
+resend 6	0	[Proxy-Connection: Keep-Alive][Cookie: b=1][User-Agent: k][X: 6][X: 1][X: 5][Y: 2][Host: a.test.com]
+  Cookie: a=1 20000000	1 0
+  Cookie: 20000000	1 0
+cookie-empty	0	[Proxy-Connection: Keep-Alive][Cookie: a=1; ][User-Agent: k][Host: a.test.com]
+  Cookie: 20000000	1 0
+  Cookie: a=1 20000000	1 0
+empty-cookie	0	[Proxy-Connection: Keep-Alive][Cookie: ; a=1][User-Agent: k][Host: a.test.com]
+  Accept: 20000000	1 0
+  Accept: a/b 20000000	1 0
+empty-accept	0	[Proxy-Connection: Keep-Alive][Accept: , a/b][User-Agent: k][Host: a.test.com]
+  User-Agent: 20000000	1 0
+agent-empty	0	[Proxy-Connection: Keep-Alive][User-Agent: ][Host: a.test.com]
+  Host: 20000000	1 0
+host-empty	0	[Proxy-Connection: Keep-Alive][Host: ][User-Agent: k]
+  User-Agent: a 20000000	1 0
+  User-Agent: 80000000	1 0
+agent-removed	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  X: 1 20000000	1 0
+  X: 2 20000000	1 0
+  X: 80000000	1 0
+remove-one	0	[Proxy-Connection: Keep-Alive][User-Agent: k][X: 2][Host: a.test.com]
+  X: 80000000	1 0
+remove-two	0	[Proxy-Connection: Keep-Alive][User-Agent: k][Host: a.test.com]
+  X: 80000000	0 12150

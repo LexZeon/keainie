@@ -856,6 +856,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         if parent.arrival.is_some() {
             registered.map_err(|_| Error::Status(base_nt::Status::INSUFFICIENT_RESOURCES))?;
         }
+        // 父进程还在的时候就占上「在场」，它留给我们的全局原子才不会被当成没人要的
+        crate::shared::atoms::table();
     }
     drop(parent.arrival);
     crate::reboot::started_with(ntdll);

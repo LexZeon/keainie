@@ -11,8 +11,8 @@
 //! - 查第 0 类（基本信息）：引用数、标志（整数原子 1，字符串原子 0）、名字的字节数各 2 个字节，后面是名字和一个 0；
 //!   名字放不全就截短，0 总要留（名字的字节数是截短后的）；放的地方要按 4 个字节对齐。
 //!
-//! 真 Windows 的全局原子表整个窗口站共用（别的进程加的也找得到）。底座现在一个 Mac 进程里只有一个 Windows 进程，
-//! 这张表先放在进程里，子进程看不到父进程加的（和有名字的对象一样，ADR 0217「没做的」）。
+//! 真 Windows 的全局原子表整个窗口站共用（别的进程加的也找得到）：几个底座进程共用的那张在 `host/src/shared/atoms.rs`，
+//! 规矩和这里的一样。这一张给窗口系统自己的原子（一个进程一份），和共用的打不开时用。
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -93,14 +93,14 @@ pub struct Basic {
 }
 
 /// 名字是哪一种
-enum Named<'a> {
+pub enum Named<'a> {
     Integer(u16),
     Text(&'a [u16]),
 }
 
 /// 看名字：空的 C0000033；太长 C000000D；"#" 后面全是十进制数字的是整数原子（前面的 0 不算），0 和超过 0xBFFF 的 C000000D。
 /// "#" 后面不全是数字的当普通名字（没问过）
-fn named(name: &[u16]) -> Result<Named<'_>, Status> {
+pub fn named(name: &[u16]) -> Result<Named<'_>, Status> {
     if name.is_empty() {
         return Err(Status::OBJECT_NAME_INVALID);
     }
@@ -212,12 +212,8 @@ impl Atoms {
     /// 一个原子的基本信息。整数原子：引用数 1、标志 1、名字 "#十进制"（/integer）；
     /// 原子 0 是 C000000D（/zero），没有的字符串原子是 C0000008（twenty/deadwin.c 的 `atom/global_cffe`）
     pub fn basic(&self, atom: u16) -> Result<Basic, Status> {
-        if atom == 0 {
-            return Err(Status::INVALID_PARAMETER);
-        }
         if atom < FIRST_STRING {
-            let name = format!("#{atom}").encode_utf16().collect();
-            return Ok(Basic { refs: 1, flags: PINNED, name });
+            return Basic::integer(atom);
         }
         let table = lock(&self.table);
         match table.get(usize::from(atom - FIRST_STRING)) {
@@ -237,6 +233,14 @@ impl Atoms {
 }
 
 impl Basic {
+    /// 整数原子的，见 [`Atoms::basic`]
+    pub fn integer(atom: u16) -> Result<Basic, Status> {
+        if atom == 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        Ok(Basic { refs: 1, flags: PINNED, name: format!("#{atom}").encode_utf16().collect() })
+    }
+
     /// 写进 `length` 个字节的样子：头 6 个字节，名字放得下几个字放几个，后面一个 0。
     /// 连一个 0 都放不下（不到 8 个字节）是 C0000023（/size_six）
     pub fn bytes(&self, length: usize) -> Result<Vec<u8>, Status> {

@@ -1,0 +1,50 @@
+com.cn	
+ac.uk	
+co.jp	
+edu.au	
+foo.cn	[ k=v]
+ab.cn	
+abc.cn	[ k=v]
+tokyo.jp	[ k=v]
+com.com	[ k=v]
+co.com	[ k=v]
+foo.uk	[ k=v]
+gov.uk	
+org.uk	
+net.nz	
+or.jp	
+ne.jp	
+go.kr	
+mil.br	
+int.ru	
+info.pl	[ k=v]
+biz.tr	[ k=v]
+web.za	[ k=v]
+firm.in	[ k=v]
+nom.br	[ k=v]
+blogspot.com	[ k=v]
+appspot.com	[ k=v]
+cloudfront.net	[ k=v]
+b.test	[ k=v]
+local	
+localhost	
+co.local	[ k=v]
+com.test	[ k=v]
+com.io	
+x.cn	
+xy.com	[ k=v]
+a.io	
+ab.io	
+abc.io	[ k=v]
+abcd.io	[ k=v]
+bb.cc	
+kyoto.jp	[ k=v]
+city.kobe.jp	[ k=v]
+k12.ca.us	[ k=v]
+ca.us	
+nsw.edu.au	[ k=v]
+sch.uk	[ k=v]
+ltd.uk	[ k=v]
+plc.uk	[ k=v]
+me.uk	
+police.uk	[ k=v]

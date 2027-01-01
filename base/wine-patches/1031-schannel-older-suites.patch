@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] schannel：CBC 配 SHA384、SHA256 的几套加密法也带
+
+真 Windows 握手时列出来的里头有它们，排在配 SHA1 的前头；GnuTLS 平常不带。只认这几套的老服务器以前连不上。
+考题 tools/nt-answers/twenty/tlsparts.c 的 12c 各段。补丁 1030 写早了，漏了这一处。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/secur32/schannel_gnutls.c
++++ b/dlls/secur32/schannel_gnutls.c
+@@ -480,6 +480,8 @@
+         p += strlen(p);
+     }
+ 
++    /* GnuTLS 平常不带 CBC 配 SHA384、SHA256 的几套，真机带，排在 SHA1 前头：只认这几套的老服务器也连得上 */
++    strcat(priority, ":-SHA1:+SHA384:+SHA256:+SHA1");
+     if (cred->disabled_ciphers & SCHAN_NO_GCM) strcat(priority, ":-AES-128-GCM:-AES-256-GCM");
+     if (cred->disabled_ciphers & SCHAN_NO_CCM) strcat(priority, ":-AES-128-CCM:-AES-256-CCM");
+     if (cred->disabled_ciphers & SCHAN_NO_CBC) strcat(priority, ":-AES-128-CBC:-AES-256-CBC");

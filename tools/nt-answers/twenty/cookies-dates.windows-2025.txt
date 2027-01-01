@@ -1,0 +1,61 @@
+Fri, 01 Jan 2100 00:00:00 GMT	[ k=v]
+Friday, 01-Jan-99 00:00:00 GMT	
+Friday, 01-Jan-49 00:00:00 GMT	[ k=v]
+Friday, 01-Jan-70 00:00:00 GMT	[ k=v]
+Fri Jan  1 00:00:00 2100	[ k=v]
+Thu Jan  1 00:00:00 1981	[ k=v]
+01 Jan 2100 00:00:00 GMT	[ k=v]
+01 Jan 1981 00:00:00 GMT	[ k=v]
+Thu, 01 Jan 1981 00:00:00	[ k=v]
+Thu, 01 Jan 1981 00:00:00 UTC	
+Thu, 01 Jan 1981	[ k=v]
+Thu, 1 Jan 1981 0:0:0 GMT	[ k=v]
+0	[ k=v]
+-1	[ k=v]
+1981-01-01T00:00:00Z	[ k=v]
+Mon, 01 Jan 1981 00:00:00 GMT	
+Thu, 01 Jan 1601 00:00:00 GMT	
+Thu, 32 Jan 1981 00:00:00 GMT	[ k=v]
+"Thu, 01 Jan 1981 00:00:00 GMT"	
+thu, 01 jan 1981 00:00:00 gmt	
+Thu, 01 January 1981 00:00:00 GMT	
+Thu, 1 Jan 1981 00:00:00 GMT	
+Thu, 01 Jan 1981 0:00:00 GMT	
+Thu 01 Jan 1981 00:00:00 GMT	
+Thu,01 Jan 1981 00:00:00 GMT	
+Thu, 01 Jan 81 00:00:00 GMT	
+Thu, 01-Jan-81 00:00:00 GMT	
+Thu, 01 Jan 1981 00:00:00 EST	[ k=v]
+Thu, 01 Jan 1981 00:00:00 +0000	
+Thu, 01 Jan 1981 00:00:00GMT	
+Thu, 01 Jan 1981 00:00:00 x	[ k=v]
+Xyz, 01 Jan 1981 00:00:00 GMT	[ k=v]
+Thu, 01 Foo 1981 00:00:00 GMT	[ k=v]
+Thu, 01 Ja 1981 00:00:00 GMT	
+Thu, 01/Jan/1981 00:00:00 GMT	
+Thu, 01 Jan 1981 24:00:00 GMT	[ k=v]
+Thu, 01 Jan 1981 00:60:00 GMT	[ k=v]
+Thu, 29 Feb 1981 00:00:00 GMT	[ k=v]
+Thu, 31 Jun 1981 00:00:00 GMT	[ k=v]
+Thu, 00 Jan 1981 00:00:00 GMT	[ k=v]
+Thu, 01 Jan 1600 00:00:00 GMT	[ k=v]
+Thu, 01 Jan 198 00:00:00 GMT	[ k=v]
+Thu, 01-Jan-50 00:00:00 GMT	[ k=v]
+Thu, 01-Jan-69 00:00:00 GMT	[ k=v]
+Thu, 01-Jan-71 00:00:00 GMT	[ k=v]
+Thu, 01-Jan-79 00:00:00 GMT	[ k=v]
+Thu, 01-Jan-80 00:00:00 GMT	
+Thu, 01-Jan-82 00:00:00 GMT	
+Thu, 01-Jan-00 00:00:00 GMT	
+Thu, 01-Jan-26 00:00:00 GMT	
+Thu, 01 Jan 1981 00:00 GMT	[ k=v]
+Thu, 01 Jan 1981 GMT	[ k=v]
+Jan, 01 Thu 1981 00:00:00 GMT	
+Thu, Jan 01 1981 00:00:00 GMT	[ k=v]
+Thu, 1981 Jan 01 00:00:00 GMT	[ k=v]
+x Thu, 01 Jan 1981 00:00:00 GMT	[ k=v]
+Thu, 01 Jan 1981 00:00:00 GMT x	
+Thu,  01  Jan  1981  00:00:00  GMT	
+Thursday, 01 Jan 1981 00:00:00 GMT	
+T, 01 Jan 1981 00:00:00 GMT	[ k=v]
+, 01 Jan 1981 00:00:00 GMT	[ k=v]

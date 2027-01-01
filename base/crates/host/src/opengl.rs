@@ -1022,7 +1022,7 @@ fn screen_of(hwnd: u32) -> Option<Arc<Mutex<Screen>>> {
         }
     }
     // 建图层要 Mac 的主线程来做，不能拿着锁等它
-    let Some(new) = Screen::new(hwnd) else {
+    let Some(new) = Screen::new(hwnd, keeps_alpha(hwnd)) else {
         static TOLD: std::sync::Once = std::sync::Once::new();
         not_done(&TOLD, "画在子窗口、整个屏幕上（没有自己的 Mac 视图），画面看不见");
         return None;
@@ -1046,6 +1046,12 @@ pub(crate) fn front(hwnd: u32) -> Option<Arc<Surface>> {
     let screen = state().screens.get(&hwnd)?.clone();
     let last = screen.lock().unwrap_or_else(PoisonError::into_inner).last();
     last
+}
+
+/// 窗口的像素格式有没有 alpha 位（文档「PIXELFORMATDESCRIPTOR」的 cAlphaBits）：有的，画面带着自己的透明度
+pub(crate) fn keeps_alpha(hwnd: u32) -> bool {
+    let number = state().formats.get(&hwnd).copied();
+    number.and_then(format).is_some_and(|f| f.alpha > 0)
 }
 
 /// 图层要拆了，上面的那一张写进窗口自己的画面：删了上下文以后画面还在，GDI 也画得上去

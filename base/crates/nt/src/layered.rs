@@ -325,9 +325,10 @@ impl Look {
         self.layer.is_plain() && self.glass.is_none() && self.shape.is_none()
     }
 
-    /// 看得透的地方后面是系统画的底，不是背后的窗口：有边框的，还没说怎么透明的除外
+    /// 看得透的地方后面是系统画的底，不是背后的窗口：有边框的，还没说怎么透明的除外，要模糊背后的也除外
+    /// （带边框、自己接管边框的都一样，tools/nt-answers/twenty/glassframe.c；GTK 4 的阴影、GLFW 的透明画布）
     fn backed(&self) -> bool {
-        self.framed && self.layer.draws()
+        self.framed && self.layer.draws() && !self.glass.blur
     }
 
     /// 画面的像素上屏时要不要带透明度（整扇一个透明度的不用）
@@ -340,6 +341,12 @@ impl Look {
         self.shape.is_some()
             || self.layer.is_flat()
             || (!self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none()))
+    }
+
+    /// 整扇都是玻璃：OpenGL、老式交换链、Direct3D 9 换上来的画面也照自己的透明度混（tools/nt-answers/twenty/glasspaint.c）。
+    /// 只有几条边是玻璃的不算：程序这么开是为了要影子，画面照旧不透明
+    pub fn sees_through(&self) -> bool {
+        !self.layer.is_updated() && (self.glass.sheet || self.glass.blur)
     }
 
     /// 透明的地方也点得到（`Glass/popup_sheet` 的 point）：分层窗口的规矩不一样（[`Layer::takes`]），形状外面的点不到
@@ -363,7 +370,7 @@ impl Look {
         if cut == 0 || self.layer.is_updated() || self.glass.is_none() || !self.glass.covers(at, size) {
             return cut;
         }
-        if self.framed {
+        if self.framed && !self.glass.blur {
             return 0xff00_0000 | over(pixel, FRAME);
         }
         pixel

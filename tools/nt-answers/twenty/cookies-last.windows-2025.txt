@@ -1,0 +1,32 @@
+Thu, 01 January 1981 00:00:00	
+Thu Jan  1 00:00:00 1981 GMT	
+Thursday Jan  1 00:00:00 1981	
+01 January 1981 00:00:00 GMT	[ k=v]
+Thursday, 1 Jan 1981 0:0:0 GMT	
+Thu, 01 Jan 1981 0:0:0 GMT	[ k=v]
+Thu, 01 Jan 1981 0:0:00 GMT	
+Thu, 01 January 1981 GMT and more words	[ k=v]
+Thu, 01 January 1981 00:00 GMT	[ k=v]
+Thu, 01 January 1981 00:00:00 EST	[ k=v]
+Thu, 01 January 1981 00:00:00 1	
+Thu, 01 Janissary 1981 00:00:00 GMT	
+Thurday, 01 Jan 1981 00:00:00 GMT	
+Th, 01 January 1981 00:00:00 GMT	
+J, 01 January 1981 00:00:00 GMT	[ k=v]
+Thu, 01 J 1981 00:00:00 GMT and more	[ k=v]
+Thu, 01 D 1981 00:00:00 GMT and more	
+Thu, 01 Ma 1981 00:00:00 GMT and more	[ k=v]
+Thu, 01 January 1981 00:00:00 UTC	
+Thu, 01 January 1981 00:00:00 Z	[ k=v]
+Thu, 01 January 1981 00:00:00 PST	[ k=v]
+Thu, 01 January 1981 00:00:00 GMT+0100	
+self short	[ k=v]
+self short dot	[ k=v]
+self upper	[ k=v]
+self none	[ k=v]
+self none below	
+single below	
+two dots	
+only dot	
+interleaved	[ d=4; b=2; c=3; a=1]
+interleaved again	[ d=4; b=2; a=5; c=3]

@@ -16,5 +16,5 @@ trap 'rm -rf "${work:?}"' EXIT
 python3 -I "$here/package.py" compare "$old" "$new"
 tar -xJf "$old" -C "$work"
 tar -xJf "$new" -C "$work"
-python3 -I "$here/package.py" check "$work/keainie-base-0.1.1" >&2
+python3 -I "$here/package.py" check "$work/keainie-base-0.1.1" --mesa >&2
 "$here/test-switch.sh" "$work/keainie-base-0.1.0" "$work/keainie-base-0.1.1" >&2

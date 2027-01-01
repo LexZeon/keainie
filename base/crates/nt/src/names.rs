@@ -336,7 +336,7 @@ pub fn key(part: &[u16]) -> Vec<u16> {
 }
 
 /// 和 [`key`] 一样。注册表比两个名字时只换不一样的单元，不用为每个单元建一个数组。
-pub(crate) fn key_unit(unit: u16) -> u16 {
+pub fn key_unit(unit: u16) -> u16 {
     let Some(c) = char::from_u32(u32::from(unit)) else { return unit };
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {

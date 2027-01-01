@@ -310,11 +310,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 还没说怎么透明的，有合成内容的地方点得到；别处是透明的像素，AppKit 自己让过去
             passes: !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.content_alpha() == 0),
             solid: look.solid(),
+            content: look.sees_through(),
         })
     }
 
     /// Mac 那一半照窗口透明的样子摆：整扇的透明度、像素带不带透明度、点不点得到、边框（画面是程序交来的没有 Mac 的边框）、位置
     pub(in crate::calls) fn dress(&self, hwnd: u32) {
+        if crate::cocoa::headless() {
+            let clear = self.windows.with(u64::from(hwnd), |w| w.look().sees_through()).unwrap_or(false);
+            crate::cocoa::offscreen::tell_clear(hwnd, clear);
+        }
         let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&hwnd).cloned() else { return };
         if let Some(mask) = self.windows.with(u64::from(hwnd), |w| crate::calls::mac_style(w)) {
             mac.restyle(mask);
@@ -527,12 +532,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
         }
         if !plain {
+            let mut painted = false;
             self.with_canvas(top, |surface| {
+                painted = true;
                 put(canvas, &|x, y| {
                     let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
                     Some(shade(*pixel, (x, y), size))
                 });
             });
+            // 一笔没画过的玻璃：有边框的看得见系统画的底（twenty/glasspaint.c 的 blt-framed-sheet），别的什么也没有
+            if !painted && look.sees_through() {
+                put(canvas, &|x, y| Some(shade(0, (x, y), size)));
+            }
         }
         self.lay_metal(top, area, out);
     }

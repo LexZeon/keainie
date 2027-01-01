@@ -76,6 +76,8 @@ elif [ -n "${KEAINIE_BASE_REQUIRE_MINGW:-}" ]; then
 else
     echo "跳过编 base/d3d12：没装 mingw-w64"
 fi
+# 拼包、核对、选件的三套样包（不编东西，两秒）。以前只有发布那趟才跑，包里换了东西没人知道测试已经坏了
+python3 -B test-release.py
 if cargo deny --version >/dev/null 2>&1; then
     cargo deny --locked check
 else

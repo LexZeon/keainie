@@ -95,6 +95,7 @@ pub mod region;
 pub mod registrar;
 pub mod registry;
 pub mod remote;
+pub mod renamed;
 pub mod reserve;
 pub mod resolution;
 pub mod scroll;

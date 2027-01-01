@@ -22,6 +22,7 @@
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
 //! - **开着的文件、等着删的名字**（[`opens`]）：谁经哪个名字开着什么，哪些名字设了删除。
+//! - **全局原子**（[`atoms`]）：另一个文件，整个桌面一份。
 //! - **合用的桌面**（[`desk`]）：前台窗口是哪个，每扇窗口别的进程常问的那几样。
 //!
 //! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
@@ -35,6 +36,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
 pub(crate) mod arrival;
+pub(crate) mod atoms;
 mod desk;
 pub(crate) mod events;
 mod helpers;

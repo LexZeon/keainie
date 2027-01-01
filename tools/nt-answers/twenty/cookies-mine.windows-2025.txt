@@ -1,0 +1,14 @@
+only-mine	[ m=1]
+both	[ m=1; k=v]
+same-name	[ k=mine; k=v]
+two-mine	[ m=1; n=2; k=v]
+empty-mine	[ ; k=v]
+disabled	
+disabled-mine	[ m=1]
+after-disabled	[ k=v]
+other-session	
+redirect-left	[ r=1]
+not-found	[ r=1]
+single	[ k=v]
+single-domain	[ k=v]
+single-dot	[ k=v]

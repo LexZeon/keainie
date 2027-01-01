@@ -20,8 +20,10 @@ pub(crate) type Drawn = std::collections::HashMap<u32, Option<std::sync::Arc<Pan
 impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Calls<H, P> {
     /// dcomp 的 CreateTargetForHwnd：上下两边可以同时建。建交换链时临时用属性
     /// 传线程号，只认当前线程，窗口本身的普通交换链不跟着变透明。
-    pub(crate) fn composition_side(&self, hwnd: u32) -> (Option<bool>, i32) {
-        (self.composition_layer(hwnd), self.window_scale(hwnd.into()))
+    /// 最后一样：窗口是不是玻璃，OpenGL、老式交换链的图层照着透（[`base_nt::layered::Look::sees_through`]）
+    pub(crate) fn composition_side(&self, hwnd: u32) -> (Option<bool>, i32, bool) {
+        let clear = self.windows.with(hwnd.into(), |w| w.look().sees_through()).unwrap_or(false);
+        (self.composition_layer(hwnd), self.window_scale(hwnd.into()), clear)
     }
 
     fn composition_layer(&self, hwnd: u32) -> Option<bool> {

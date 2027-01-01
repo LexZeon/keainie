@@ -1,0 +1,59 @@
+From: Keainie contributors
+Subject: [PATCH] 日期：平年没有 2 月 29 日，老式 DOS 时间往上取整到两秒
+
+平年的 2 月 29 日以前当成对的，所有换算日期的程序都走这条路；年份上限是 30827。
+FileTimeToDosDateTime 往上取整到两秒（以前往下），1980 到 2107 年以外答 ERROR_INVALID_PARAMETER；两个 DOS 函数失败时都设错误号。
+GetTimeFormat 认得闰秒那一秒（60）。考题 tools/nt-answers/twenty/caldays.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/time.c
++++ b/dlls/ntdll/time.c
+@@ -167,9 +167,9 @@
+                 tfTimeFields->Month < 1 || tfTimeFields->Month > 12 ||
+                 tfTimeFields->Day < 1 ||
+                 tfTimeFields->Day > MonthLengths
+-                    [ tfTimeFields->Month ==2 || IsLeapYear(tfTimeFields->Year)]
++                    [ IsLeapYear(tfTimeFields->Year) ]
+                     [ tfTimeFields->Month - 1] ||
+-                tfTimeFields->Year < 1601 )
++                tfTimeFields->Year < 1601 || tfTimeFields->Year > 30827 )
+             return FALSE;
+ 
+         /* now calculate a day count from the date
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -288,7 +288,11 @@
+     fields.Minute       = (fattime >> 5) & 0x3f;
+     fields.Second       = (fattime & 0x1f) * 2;
+     fields.Milliseconds = 0;
+-    if (!RtlTimeFieldsToTime( &fields, &time )) return FALSE;
++    if (!RtlTimeFieldsToTime( &fields, &time ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
+     ft->dwLowDateTime  = time.u.LowPart;
+     ft->dwHighDateTime = time.u.HighPart;
+     return TRUE;
+@@ -310,8 +314,9 @@
+     }
+     time.u.LowPart  = ft->dwLowDateTime;
+     time.u.HighPart = ft->dwHighDateTime;
++    time.QuadPart += 2 * 10000000 - 1; /* two seconds is all it can tell, and it must not come out earlier */
+     RtlTimeToTimeFields( &time, &fields );
+-    if (fields.Year < 1980)
++    if (fields.Year < 1980 || fields.Year > 2107) /* seven bits */
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -8732,7 +8732,7 @@
+     if (systime)
+     {
+         time = *systime;
+-        if (time.wMilliseconds > 999 || time.wSecond > 59 || time.wMinute > 59 || time.wHour > 23)
++        if (time.wMilliseconds > 999 || time.wSecond > 60 /* a leap second */ || time.wMinute > 59 || time.wHour > 23)
+         {
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return 0;

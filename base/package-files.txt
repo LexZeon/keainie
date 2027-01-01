@@ -1,6 +1,6 @@
 # ADR 0322。目录和用途写在方括号里，下面逐一列名。both-windows 表示两种位数都要。
 # 系统库和工具取自 scripts/build-wine.sh 的 install-lib，自建和覆盖项单列。
-# 不随包发的本机登记、附件、调试文件、试验驱动和编译中间文件不在这里。
+# 不随包发的本机登记、附件、调试文件和编译中间文件不在这里。
 
 [. 安装器认版本和入口]
 keainie-runtime.json
@@ -28,6 +28,9 @@ ntdll.so
 
 [lib/wine/x86_64-unix DXMT 接 Metal]
 winemetal.so
+
+[lib/wine/x86_64-unix ADR 0407，自己写的 DirectX 12 接 Metal]
+d3d12.so
 
 [lib/wine/x86_64-unix base/media 接系统图像和声音解码]
 msauddecmft.so msmpeg2vdec.so
@@ -80,6 +83,9 @@ kbdus.dll
 [lib/wine/both-windows base/dlls，网页控件入口]
 embeddedbrowserwebview.dll
 webview2loader.dll
+
+[lib/wine/both-windows base/dlls，语言标记、文字识别和手势识别，借来的那份没有]
+bcp47mrm.dll elscore.dll mshwgst.dll
 
 [lib/wine/both-windows base/dlls，智能卡接口]
 winscard.dll

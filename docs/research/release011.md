@@ -62,8 +62,8 @@ keainie-base-0.1.0 32 位：存档和登记项 4 → 5
 
 ## 合树后验收
 
-1. 在同一个 main 提交手动跑 dxmt.yml，features 留空。再跑 wine.yml，勾 base，wine_run 留空，dxmt_run 填上一步运行号。整编依赖，勿用别的提交的 Wine。核对日志和下载的压缩包 SHA-256。
-2. 打开 [底座发布草稿](../../.github/workflows/base-release.yml)，填两次运行号和已验收的摘要。默认只读验收。它会对照提交、DXMT 九个二进制和来源、CrossOver、七个依赖和 ICU 的摘要，另核同次 DXMT 的打补丁源码包。原来漏传的 ICU .tgz 已加进 wine.yml。只收十份对应源码、底座包及校验单、sizes.tsv、SHA256SUMS。查看 verified-base 产物与作业摘要。
+1. 在同一个 main 提交手动跑 dxmt.yml（features 留空）和 kosmickrisp.yml。再跑 wine.yml，勾 base，wine_run 留空，dxmt_run、mesa_run 填上一步两个运行号。整编依赖，勿用别的提交的 Wine。核对日志和下载的压缩包 SHA-256。
+2. 打开 [底座发布草稿](../../.github/workflows/base-release.yml)，填三次运行号和已验收的摘要。默认只读验收。它会对照提交、DXMT 九个二进制和来源、Mesa 三个库、CrossOver、七个依赖和 ICU 的摘要，另核同次 DXMT 的打补丁源码包。原来漏传的 ICU .tgz 已加进 wine.yml。只收十份对应源码、底座包及校验单、sizes.tsv、SHA256SUMS。查看 verified-base 产物与作业摘要。
 3. 本机复测用同一目录下两个原名归档和已核过的新版 .sha256。Apple 芯片 Mac、Rosetta 2、两套 MinGW、Python 3.9 起。另备约 1.2 GB 临时空间。在仓库根目录运行，回环题需在沙盒外。
 
 ~~~sh

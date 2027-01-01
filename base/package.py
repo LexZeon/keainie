@@ -31,7 +31,7 @@ def inventory(mesa=False):
     if mesa:
         for path in ("lib/keainie/libvulkan_kosmickrisp.dylib", "lib/keainie/mesa/libEGL.1.dylib",
                      "lib/keainie/mesa/libgallium-26.3.3.dylib", DOC + "/licenses/MESA-LICENSE.rst"):
-            files[path] = "ADR 0329，手动试验的 Mesa 和驱动"
+            files[path] = "ADR 0329，新版 OpenGL（Mesa 和它的驱动）"
     return files
 
 
@@ -93,7 +93,7 @@ def sizes(archive):
 
 def compare(old, new):
     before, after = sizes(old), sizes(new)
-    reasons = inventory()
+    reasons = inventory(mesa=True)
     if after.keys() != reasons.keys():
         raise ValueError(f"新包和清单不一致 {sorted(after.keys() ^ reasons.keys())}")
     print("文件\t旧版字节\t新版字节\t变化\t用途")

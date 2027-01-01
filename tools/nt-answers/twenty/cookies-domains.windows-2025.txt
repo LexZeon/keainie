@@ -1,0 +1,54 @@
+none 0	[ k=v]
+none 1	[ k=v]
+none 2	[ k=v]
+none 3	
+none 4	
+none 5	
+none 6	[ k=v]
+none 7	
+none 8	
+same 0	[ k=v]
+same 1	[ k=v]
+same 2	[ k=v]
+same 3	
+same 4	
+same 5	
+same 6	[ k=v]
+same 7	
+same 8	
+dot 0	[ k=v]
+dot 1	[ k=v]
+dot 2	[ k=v]
+dot 3	
+dot 4	
+dot 5	
+dot 6	[ k=v]
+dot 7	
+dot 8	
+upper 0	[ k=v]
+upper 1	[ k=v]
+upper 2	[ k=v]
+upper 3	
+upper 4	
+upper 5	
+upper 6	[ k=v]
+upper 7	
+upper 8	
+parent 0	[ k=v]
+parent 1	[ k=v]
+parent 2	[ k=v]
+parent 3	[ k=v]
+parent 4	[ k=v]
+parent 5	
+parent 6	[ k=v]
+parent 7	[ k=v]
+parent 8	
+dotparent 0	[ k=v]
+dotparent 1	[ k=v]
+dotparent 2	[ k=v]
+dotparent 3	[ k=v]
+dotparent 4	[ k=v]
+dotparent 5	
+dotparent 6	[ k=v]
+dotparent 7	[ k=v]
+dotparent 8	

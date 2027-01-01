@@ -1,0 +1,58 @@
+session 91	1 0 65536 4
+session 92	1 0 1024000 4
+connect 91	0 12018 77 4
+connect 92	0 12018 77 4
+request 91	1 0 65536 4
+request 92	1 0 1024000 4
+set 91 0	1 0
+  after 91	1 0 0 4
+  after 92	1 0 1024000 4
+set 92 0	1 0
+  after 91	1 0 0 4
+  after 92	1 0 0 4
+set 91 1	1 0
+  after 91	1 0 1 4
+  after 92	1 0 0 4
+set 92 1	1 0
+  after 91	1 0 1 4
+  after 92	1 0 1 4
+set 91 100	1 0
+  after 91	1 0 100 4
+  after 92	1 0 1 4
+set 92 100	1 0
+  after 91	1 0 100 4
+  after 92	1 0 100 4
+set 91 65536	1 0
+  after 91	1 0 65536 4
+  after 92	1 0 100 4
+set 92 65536	1 0
+  after 91	1 0 65536 4
+  after 92	1 0 65536 4
+set 91 1000000	1 0
+  after 91	1 0 1000000 4
+  after 92	1 0 65536 4
+set 92 1000000	1 0
+  after 91	1 0 1000000 4
+  after 92	1 0 1000000 4
+set 91 2147483647	1 0
+  after 91	1 0 2147483647 4
+  after 92	1 0 1000000 4
+set 92 2147483647	1 0
+  after 91	1 0 2147483647 4
+  after 92	1 0 2147483647 4
+set 91 4294967295	1 0
+  after 91	1 0 4294967295 4
+  after 92	1 0 2147483647 4
+set 92 4294967295	1 0
+  after 91	1 0 4294967295 4
+  after 92	1 0 4294967295 4
+on session	1
+old request 91	1 0 65536 4
+old request 92	1 0 1024000 4
+new request 91	1 0 400 4
+new request 92	1 0 1024000 4
+new request 500	err 12182 status 0 x 0 (0) raw 0
+on connect	0 12018
+short	0 122
+limit 0	err 0 status 200 x 500 (0) raw 563
+limit really 0	err 12182 status 0 x 0 (0) raw 0

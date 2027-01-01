@@ -1,0 +1,18 @@
+other thread	00000000
+  ID	00000000 type 31 'Maker.Thing'
+  set	00000000
+after thread	00000000 type 31 'From.Thread'
+no com	00000000
+  ID	00000001 type 31 'From.Thread'
+other process	00000000
+  ID	00000000 type 31 'From.Thread'
+  command	00000000 type 31 'run me'
+  count	00000000 2 [00000000 9f4c2855 2] [00000000 9f4c2855 5] [80070057 00000000 0]
+  set	00000000
+  name	00000000
+  commit	00000000
+  ID	00000000 type 31 'From.Process'
+after process	00000000 type 31 'From.Process'
+command	00000000 type 31 'run me'
+name	00000000 type 31 'A name'
+count	00000000 3 [00000000 9f4c2855 2] [00000000 9f4c2855 5] [00000000 9f4c2855 4] [80070057 00000000 0]

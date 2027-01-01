@@ -1,0 +1,29 @@
+co.uk	
+co.uk other	
+github.io	[ k=v]
+github.io other	[ k=v]
+b.local	[ k=v]
+address	[ k=v]
+address-below	
+address-part	
+address-same	[ k=v]
+parent-last	[ a=1; c=3]
+parent-longer-path	[ a=1; c=3]
+delete-one-path	[ k=2]
+delete-other-domain	[ k=1]
+path-twice	[ k=v]
+path-twice-back	
+domain-twice	[ k=v]
+domain-twice-back	
+empty-replaces	[ k=]
+no-value-replaces	[ k; k=v]
+no-names	[ w]
+no-name-and-bare	[ w]
+big 4000	4005
+big 4500	4505
+big 5000	5005
+big 5500	0
+big 6000	0
+many	50 [ k69=v; k68=v; k67=v; k
+redirect	[ d=1]
+redirect-mine	[ m=1; h=2]

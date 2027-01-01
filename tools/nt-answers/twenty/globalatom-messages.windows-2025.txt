@@ -1,0 +1,6 @@
+message	1
+format	1
+not a global atom	0
+  message	1
+  format	1
+  name	'Keainie.Test.Format'

@@ -6,11 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       base_run:
-        description: 同一提交的 wine 运行号（base 开，wine_run 留空，dxmt_run 如下）
+        description: 同一提交的 wine 运行号（base 开，wine_run 留空，dxmt_run、mesa_run 如下）
         required: true
         type: string
       dxmt_run:
         description: 同一提交的 dxmt 运行号（features 留空）
+        required: true
+        type: string
+      mesa_run:
+        description: 同一提交的 kosmickrisp 运行号（新版 OpenGL，ADR 0329）
         required: true
         type: string
       sha256:
@@ -50,17 +54,19 @@ jobs:
         env:
           BASE_RUN: ${{ inputs.base_run }}
           DXMT_RUN: ${{ inputs.dxmt_run }}
+          MESA_RUN: ${{ inputs.mesa_run }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          [[ "$BASE_RUN" =~ ^[0-9]+$ && "$DXMT_RUN" =~ ^[0-9]+$ && "$BASE_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          for pair in "wine:$BASE_RUN" "dxmt:$DXMT_RUN"; do
+          [[ "$BASE_RUN" =~ ^[0-9]+$ && "$DXMT_RUN" =~ ^[0-9]+$ && "$MESA_RUN" =~ ^[0-9]+$ && "$BASE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          for pair in "wine:$BASE_RUN" "dxmt:$DXMT_RUN" "kosmickrisp:$MESA_RUN"; do
             info=$(gh api "repos/$GH_REPO/actions/runs/${pair#*:}" --jq '[.path,.head_sha,.event,.conclusion] | join(" ")')
             test "$info" = ".github/workflows/${pair%:*}.yml $GITHUB_SHA workflow_dispatch success"
           done
           cd "$RUNNER_TEMP"
           gh run download "$BASE_RUN" -n keainie-base-runtime -D got
           gh run download "$DXMT_RUN" -n keainie-dxmt-v0.81-k4-dev -D dxmt
+          gh run download "$MESA_RUN" -n "kosmickrisp-$GITHUB_SHA" -D mesa
           gh release download wine-cx26.3.0-k9 -p crossover-sources-26.3.0.tar.gz
           gh release download keainie-base-0.1.0 -p keainie-base-0.1.0.tar.xz
           python3 -I "$GITHUB_WORKSPACE/base/release.py" "$GITHUB_SHA" "$BASE_SHA256"

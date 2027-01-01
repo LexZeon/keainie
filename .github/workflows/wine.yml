@@ -19,6 +19,10 @@ on:
         description: 底座的运行时里用这个编号的 dxmt 运行编出来的 DXMT（还没发布的）；不填用钉死的发布版
         type: string
         default: ""
+      mesa_run:
+        description: 底座的运行时里用这个编号的 kosmickrisp 运行编出来的 Mesa（新版 OpenGL，ADR 0329）；不填就不带，只有试验可以
+        type: string
+        default: ""
   push:
     tags: ["wine-cx*"]
 
@@ -190,11 +194,23 @@ jobs:
           shasum -a 256 -c ./*.sha256
           mkdir -p "$RUNNER_TEMP/dxmt" && tar -xJf ./keainie-dxmt-*-dev.tar.xz -C "$RUNNER_TEMP/dxmt"
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mesa_run != ''
+        with:
+          merge-multiple: true
+          path: ${{ runner.temp }}/mesa-built
+          run-id: ${{ inputs.mesa_run }}
+          github-token: ${{ github.token }}
+
       - name: 拼包
+        env:
+          MESA: ${{ inputs.mesa_run && '1' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           export KEAINIE_ICU_SRC=$RUNNER_TEMP/deps-src
-          base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/dxmt/keainie-dxmt-*)" "$RUNNER_TEMP/out"
+          if [ -n "$MESA" ]; then tar -xzf "$RUNNER_TEMP/mesa-built/mesa.tar.gz" -C "$RUNNER_TEMP"; fi
+          base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/dxmt/keainie-dxmt-*)" "$RUNNER_TEMP/out" \
+            "" "${MESA:+$RUNNER_TEMP/mesa}"
 
       # 拼得出来不算数，两种位数各开一个程序
       - name: 开得了程序

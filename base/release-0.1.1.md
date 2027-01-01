@@ -13,7 +13,7 @@
 - 已知问题：处理器全占满时，用 Direct3D 11 的程序偶尔（约一千次一次）退不掉，要从 Keainie 里停止它。0.1.0 也有，下一版已经修好。
 - 试做了部分 WebView2 接口，网页交给 Mac 的 WebKit 显示。只接动态加载的 WebView2Loader，退出后网站数据可能丢失。依赖完整 Edge 功能的程序仍可能打不开。
 
-包里的 powershell.exe 只转交命令，使用它需要另装 PowerShell 7。Mono 和 Gecko 仍按需下载。主包不含试验中的 Mesa 驱动。游戏兼容性因程序而异，不支持需要内核反作弊驱动的游戏。
+包里的 powershell.exe 只转交命令，使用它需要另装 PowerShell 7。Mono 和 Gecko 仍按需下载。要新版 OpenGL 的软件用包里的 Mesa，macOS 26 起有效，更早的系统照旧用苹果的 OpenGL。游戏兼容性因程序而异，不支持需要内核反作弊驱动的游戏。
 
 请用已列出 0.1.1 的 Keainie 版本安装。先在新环境试用。要换已有环境，请先退出其中的程序，备份环境和存档，保留 0.1.0。换回旧运行时不会撤销软件对文件和设置的修改。
 
@@ -34,7 +34,7 @@ This is an optional experimental runtime for Keainie on Apple silicon Macs runni
 - Known issue: under full CPU load, a program that uses Direct3D 11 may occasionally (about once in a thousand times) fail to exit, and you have to stop it from Keainie. This also affects 0.1.0 and is fixed in the next version.
 - Some WebView2 calls now use WebKit on your Mac. This experiment only works with a dynamically loaded WebView2Loader. Website data may be lost on exit. Apps that need the full Edge feature set may still fail to open.
 
-The bundled powershell.exe forwards commands to a separate PowerShell 7 installation. Mono and Gecko are still downloaded on demand. The experimental Mesa driver is excluded. Game compatibility varies. Games requiring kernel anti-cheat drivers are unsupported.
+The bundled powershell.exe forwards commands to a separate PowerShell 7 installation. Mono and Gecko are still downloaded on demand. Programs that need a newer OpenGL use the bundled Mesa on macOS 26 and later. Earlier systems keep using Apple's OpenGL. Game compatibility varies. Games requiring kernel anti-cheat drivers are unsupported.
 
 Install with a version of Keainie that lists 0.1.1. Try a fresh environment first. Before switching an existing environment, quit its programs, back up the environment and your saves, and keep 0.1.0 installed. Switching back cannot undo changes an app made to your files or settings.
 

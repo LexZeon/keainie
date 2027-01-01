@@ -113,7 +113,8 @@ pub fn serve(provider: Box<Provider>) {
     drop(old);
 }
 
-type Side = dyn Fn(u32) -> Option<(Option<bool>, i32)> + Send + Sync;
+/// 合成的是哪一边、窗口的倍数、是不是玻璃
+type Side = dyn Fn(u32) -> Option<(Option<bool>, i32, bool)> + Send + Sync;
 static SIDE: RwLock<Option<Arc<Side>>> = RwLock::new(None);
 
 pub(crate) fn serve_composition(find: Box<Side>) {
@@ -121,10 +122,13 @@ pub(crate) fn serve_composition(find: Box<Side>) {
     drop(old);
 }
 
+/// 马上要建的图层：合成的（窗口，在不在上面）、倍数、窗口是不是玻璃
+type Creating = (Option<(u32, bool)>, i32, bool);
+
 thread_local! {
     // DXMT 的 CreateMetalViewFromHWND 同一线程先借记录，紧接着用记录里的客户区建图层。
     static RELAY:std::cell::RefCell<Option<(u32,Arc<cocoa::relay::Sender>)>>=const{std::cell::RefCell::new(None)};
-    static CREATING: std::cell::Cell<(Option<(u32, bool)>,i32)> = const { std::cell::Cell::new((None,1)) };
+    static CREATING: std::cell::Cell<Creating> = const { std::cell::Cell::new((None, 1, false)) };
 }
 
 /// 借出去的窗口记录。前 4 项照 Wine 给 D3DMetal 的兼容记录（d3dmetal.c:69–90），DXMT 只读第 4 项；
@@ -142,8 +146,8 @@ struct Record {
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
 extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
     let find = SIDE.read().unwrap_or_else(PoisonError::into_inner).clone();
-    let (side, scale) = find.and_then(|find| find(hwnd as u32)).unwrap_or((None, 1));
-    CREATING.set((side.map(|top| (hwnd as u32, top)), scale));
+    let (side, scale, clear) = find.and_then(|find| find(hwnd as u32)).unwrap_or((None, 1, false));
+    CREATING.set((side.map(|top| (hwnd as u32, top)), scale, clear));
     if cocoa::headless() {
         // 没有 Mac 窗口：客户区视图那一格放窗口句柄，建图层时（[`create_metal_view`]）拿它记住是谁的
         let client = hwnd as u32 as usize as cocoa::Id;
@@ -177,11 +181,11 @@ extern "C" fn release_win_data(record: *mut Record) {
 
 /// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
-    let (composition, scale) = CREATING.replace((None, 1));
+    let (composition, scale, clear) = CREATING.replace((None, 1, false));
     if cocoa::headless() {
         // 安全：device 是调用方（DXMT、OpenGL 的上屏）手里还活着的 Metal 设备
         return unsafe {
-            cocoa::offscreen::create_for(parent as usize as u32, device, composition.map(|(_, top)| top), scale)
+            cocoa::offscreen::create_for(parent as usize as u32, device, composition.map(|(_, top)| top), scale, clear)
         };
     }
     // ADR 0352：工厂验过句柄后窗口仍可能关掉。没有视图就让交换链创建失败。
@@ -196,7 +200,7 @@ extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::
         // 安全：设备由调用方持有，离屏图层不借用别的进程的视图。
         return unsafe { cocoa::offscreen::for_peer(hwnd, device, scale, sender) };
     }
-    cocoa::create_view(parent, device, composition, scale)
+    cocoa::create_view(parent, device, composition, scale, clear)
 }
 
 /// 第 8 项

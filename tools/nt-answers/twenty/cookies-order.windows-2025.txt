@@ -1,0 +1,6 @@
+paths-up	[ c=3; b=2; a=1]
+paths-down	[ c=3; b=2; a=1]
+same-name	[ k=2; k=1]
+domains	[ c=3; b=2; a=1]
+same-name-domains	[ k=3; k=1]
+from-two-hosts	[ k=2]

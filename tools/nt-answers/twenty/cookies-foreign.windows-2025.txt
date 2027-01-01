@@ -1,0 +1,72 @@
+child 0	
+child 1	
+child 2	
+child 3	
+child 4	
+child 5	
+child 6	
+child 7	
+child 8	
+other 0	
+other 1	
+other 2	
+other 3	
+other 4	
+other 5	
+other 6	
+other 7	
+other 8	
+top 0	
+top 1	
+top 2	
+top 3	
+top 4	
+top 5	
+top 6	
+top 7	
+top 8	
+dottop 0	
+dottop 1	
+dottop 2	
+dottop 3	
+dottop 4	
+dottop 5	
+dottop 6	
+dottop 7	
+dottop 8	
+empty 0	[ k=v]
+empty 1	[ k=v]
+empty 2	[ k=v]
+empty 3	
+empty 4	
+empty 5	
+empty 6	[ k=v]
+empty 7	
+empty 8	
+bare 0	[ k=v]
+bare 1	[ k=v]
+bare 2	[ k=v]
+bare 3	
+bare 4	
+bare 5	
+bare 6	[ k=v]
+bare 7	
+bare 8	
+tail 0	
+tail 1	
+tail 2	
+tail 3	
+tail 4	
+tail 5	
+tail 6	
+tail 7	
+tail 8	
+part 0	
+part 1	
+part 2	
+part 3	
+part 4	
+part 5	
+part 6	
+part 7	
+part 8	

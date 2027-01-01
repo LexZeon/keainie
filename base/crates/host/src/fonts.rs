@@ -1931,17 +1931,117 @@ const WINDOWS_FILES: &[(&str, &str)] = &[
     ("micross.ttf", "Microsoft Sans Serif.ttf"),
     ("wingding.ttf", "Wingdings.ttf"),
     ("segoeui.ttf", "HelveticaNeue.ttc"),
+    ("segoeuib.ttf", "HelveticaNeue.ttc"),
+    ("segoeuii.ttf", "HelveticaNeue.ttc"),
+    ("segoeuiz.ttf", "HelveticaNeue.ttc"),
+    ("segoeuil.ttf", "HelveticaNeue.ttc"),
+    ("segoeuisl.ttf", "HelveticaNeue.ttc"),
+    ("seguisb.ttf", "HelveticaNeue.ttc"),
+    ("seguisym.ttf", "Apple Symbols.ttf"),
     ("seguiemj.ttf", "Apple Color Emoji.ttc"),
     ("seguisym.ttf", "Apple Symbols.ttf"),
     ("segmdl2.ttf", ICONS_FILE),
     ("SegoeIcons.ttf", ICONS_FILE),
     ("consola.ttf", "Menlo.ttc"),
+    ("consolab.ttf", "Menlo.ttc"),
+    ("consolai.ttf", "Menlo.ttc"),
+    ("consolaz.ttf", "Menlo.ttc"),
+    ("lucon.ttf", "Menlo.ttc"),
     ("simsun.ttc", "Songti.ttc"),
     ("simhei.ttf", "Hiragino Sans GB.ttc"),
+    ("simkai.ttf", "Songti.ttc"),
+    ("simfang.ttf", "Songti.ttc"),
     ("msyh.ttc", "Hiragino Sans GB.ttc"),
+    ("msyhbd.ttc", "Hiragino Sans GB.ttc"),
+    ("msyhl.ttc", "Hiragino Sans GB.ttc"),
+    ("msjh.ttc", "Hiragino Sans GB.ttc"),
+    ("msjhbd.ttc", "Hiragino Sans GB.ttc"),
     ("msgothic.ttc", "ヒラギノ角ゴシック W4.ttc"),
+    ("YuGothR.ttc", "ヒラギノ角ゴシック W4.ttc"),
+    ("YuGothM.ttc", "ヒラギノ角ゴシック W4.ttc"),
+    ("YuGothB.ttc", "ヒラギノ角ゴシック W7.ttc"),
     ("malgun.ttf", "AppleSDGothicNeo.ttc"),
+    ("malgunbd.ttf", "AppleSDGothicNeo.ttc"),
+    ("gulim.ttc", "AppleSDGothicNeo.ttc"),
 ];
+
+/// 现拼的替身字体文件放在家里的这个文件夹
+const DRESSED: &str = "fonts";
+
+/// 程序要开 `C:\windows\Fonts`（`fonts`）里的 `name`：是 Windows 自带的那些名字、还只是一个指着 Mac 字体的链接的，
+/// 现拼一份写着 Windows 名字的（[`base_nt::renamed`]），链接改指着它。只在头一次开时拼：全套 188 MB，多半的程序只问系统，
+/// 一份也不开。拼不成照旧给 Mac 那份。
+pub(crate) fn dress(fonts: &Path, name: &[u16]) {
+    static DONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let Ok(name) = String::from_utf16(name) else { return };
+    let Some(&(file, _)) = WINDOWS_FILES.iter().find(|(file, _)| file.eq_ignore_ascii_case(&name)) else { return };
+    // 拼着的时候别的线程等着：它们要开的是拼好的那份
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if !done.iter().any(|d| d == file) {
+        let rows = base_nt::renamed::rows().filter(|r| r.file == file).collect();
+        let _ = dress_with(fonts, file, rows, known());
+        done.push(file.to_string());
+    }
+}
+
+fn dress_with(fonts: &Path, file: &str, rows: Vec<base_nt::renamed::Row>, all: &[Known]) -> Option<()> {
+    use base_nt::renamed::{build, Face};
+    let link = fonts.join(file);
+    // `C:\windows\Fonts` 是家里的 drive_c/windows/Fonts
+    let folder = fonts.ancestors().nth(3)?.join(DRESSED);
+    let now = std::fs::read_link(&link).ok()?;
+    if now.parent() == Some(&folder) && link.exists() {
+        return Some(());
+    }
+    if !is_placed(&link) {
+        return None; // 程序自己装的
+    }
+    if rows.is_empty() {
+        return None; // 图标字体、Emoji（一份 190 MB）、本来就叫这个名字的
+    }
+    // 每个字体拿谁顶：和平常问系统时顶上来的是同一个。那一个的文件太大的（黑体-繁，一份 55 MB）换下一个，
+    // 翻一遍文件夹的程序会把每份都拼出来
+    const LARGE: u64 = 32 << 20;
+    let small = |i: &usize| std::fs::metadata(&all[*i].path).is_ok_and(|m| m.len() <= LARGE);
+    let (mut chosen, mut last) = (Vec::new(), None);
+    for row in rows {
+        // 「DotumChe」替换表里没有，跟着同一个文件里的前一个
+        let found = substitute(row.family).or_else(|| substitute(row.typographic[0])).or(last)?;
+        last = Some(found);
+        let (names, families, _) = found;
+        if !styles(all, names[0]).is_empty() {
+            return None; // Mac 上真装了它，列出来的就是它自己的文件
+        }
+        let mut stand = families.iter().filter_map(|f| closest(all, f, row.weight.into(), row.italic()));
+        let first = stand.next()?;
+        let at = Some(first).filter(small).or_else(|| stand.find(small)).unwrap_or(first);
+        chosen.push((at, row));
+    }
+    let mut files: HashMap<&Path, Vec<u8>> = HashMap::new();
+    for (at, _) in &chosen {
+        let path = all[*at].path.as_path();
+        if !files.contains_key(path) {
+            files.insert(path, std::fs::read(path).ok()?);
+        }
+    }
+    let faces: Vec<_> = chosen
+        .into_iter()
+        .map(|(at, row)| Face { data: &files[all[at].path.as_path()], directory: &all[at].directory, row })
+        .collect();
+    let made = build(&faces)?;
+    // 写好了再换名、再改链接：别的进程看不到写了一半的
+    std::fs::create_dir_all(&folder).ok()?;
+    let (to, mine) = (folder.join(file), std::process::id());
+    let (part, new) = (folder.join(format!("{file}.{mine}")), fonts.join(format!("{file}.{mine}")));
+    let placed = std::fs::write(&part, made)
+        .and_then(|()| std::fs::rename(&part, &to))
+        .and_then(|()| std::os::unix::fs::symlink(&to, &new))
+        .and_then(|()| std::fs::rename(&new, &link));
+    if placed.is_err() {
+        let _ = (std::fs::remove_file(&part), std::fs::remove_file(&new));
+    }
+    placed.ok()
+}
 
 /// 往 `C:\windows\Fonts`（`into`）里摆指着 Mac 字体文件的链接（原来的名字和 [`WINDOWS_FILES`] 的名字都有）。它是个能写的真文件夹，
 /// 安装程序往里放的字体也在这里，同名的不盖。几个系统字体文件夹变了（装了新字体、更新了系统）才重摆，照着哪一份摆的记在
@@ -1980,8 +2080,15 @@ fn is_ours(link: &Path) -> bool {
         to.ends_with("share/wine/fonts") || BROUGHT_FROM.get().is_some_and(|from| to == from)
         // 运行时换了地方的也收走
     };
+    // 环境整个搬了家，以前拼的那份路不对了，也收走
+    let dressed = |to: &Path| {
+        let name =
+            to.file_name().filter(|name| to.parent().is_some_and(|p| p.ends_with(DRESSED)) && link.ends_with(name));
+        name.and_then(|n| n.to_str()).is_some_and(|name| base_nt::renamed::rows().any(|r| r.file == name))
+    };
     std::fs::read_link(link).is_ok_and(|to| {
         to.ends_with(ICONS_FILE)
+            || dressed(&to)
             || to.parent().is_some_and(|p| {
                 FOLDERS.iter().any(|f| p == Path::new(f)) || user_folder().as_deref() == Some(p) || brought(p)
             })
@@ -2002,7 +2109,13 @@ fn placed_from(to: &Path, icons: &Path) -> bool {
                 && allowed(to))
             || BROUGHT_FROM.get().is_some_and(|f| folder == f)
     };
-    to == icons || to.parent().is_some_and(known)
+    to == icons || is_dressed(to) || to.parent().is_some_and(known)
+}
+
+/// 现拼的替身（[`dress`]）
+fn is_dressed(file: &Path) -> bool {
+    let home = || crate::base_folder_from(|name| std::env::var_os(name));
+    file.parent().is_some_and(|p| p.ends_with(DRESSED) && home().is_some_and(|home| p == home.join(DRESSED)))
 }
 
 /// [`is_placed_from`]，这个环境的 `C:\windows\Fonts` 里的
@@ -2021,8 +2134,13 @@ fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(into)?;
     for old in std::fs::read_dir(into)?.flatten().map(|e| e.path()) {
         // 指着换下来的运行时、环境原来在的地方的也重摆
-        if is_ours(&old) && !(old.exists() && is_placed_from(&old, icons)) {
+        let dressed = std::fs::read_link(&old).ok().filter(|to| is_dressed(to));
+        if dressed.is_some() || is_ours(&old) && !(old.exists() && is_placed_from(&old, icons)) {
             let _ = std::fs::remove_file(&old);
+        }
+        // 字体变了，照旧字体拼的替身不能留，用到时再拼
+        if let Some(to) = dressed {
+            let _ = std::fs::remove_file(to);
         }
     }
     for folder in folders() {
@@ -2052,7 +2170,8 @@ fn is_font_file(path: &Path) -> bool {
 
 /// 登记表 `HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts` 的值：名字是「全名 (TrueType)」，一个文件里几个字体的
 /// 用「 & 」照文件里的次序连着，内容是 `C:\windows\Fonts` 里的文件名（程序照它从字体名找文件，VLC 的字幕就是）。
-/// 顶替 Windows 字体的文件多登记一条，把顶上去的那个字体的名字换成 Windows 的。Mac 有的文件里十几个字体，连起来的名字太长
+/// Windows 自带的那些文件（[`dress`]）照真 Windows 登记（`twenty/fontfiles.c` 的 keys）。别的顶替 Windows 字体的文件多登记一条，
+/// 把顶上去的那个字体的名字换成 Windows 的。Mac 有的文件里十几个字体，连起来的名字太长
 /// （程序多半拿 256、260 个字的地方接，放不下就当列完了），一个字体登记一条
 pub fn registered() -> Vec<(String, String)> {
     registered_in(known())
@@ -2068,11 +2187,13 @@ fn registered_in(all: &[Known]) -> Vec<(String, String)> {
         }
     }
     let join = |names: Vec<String>| format!("{} (TrueType)", names.join(" & "));
+    let windows = windows_files(all);
+    let covered = |name: &str| windows.iter().flat_map(|(_, rows)| rows).any(|r| r.family == name);
     // 每个 Windows 的名字由第几个字体顶着
     let standing: Vec<(&str, usize)> = SUBSTITUTES
         .iter()
         // 真装了这个字体的登记它自己的文件
-        .filter(|(names, _, kind)| matches!(kind, Font(..)) && styles(all, names[0]).is_empty())
+        .filter(|(names, _, kind)| matches!(kind, Font(..)) && !covered(names[0]) && styles(all, names[0]).is_empty())
         .filter_map(|(names, families, _)| {
             Some((names[0], families.iter().find_map(|f| closest(all, f, font::FW_NORMAL, false))?))
         })
@@ -2098,7 +2219,26 @@ fn registered_in(all: &[Known]) -> Vec<(String, String)> {
             }
         }
     }
+    let full = |rows: Vec<base_nt::renamed::Row>| join(rows.iter().map(|r| r.full.to_string()).collect());
+    out.extend(windows.into_iter().map(|(file, rows)| (full(rows), file.to_string())));
     out
+}
+
+/// 有替身的 Windows 字体文件和里头的字体：顶它的 Mac 字体在，Mac 上又没真装它
+fn windows_files(all: &[Known]) -> Vec<(&'static str, Vec<base_nt::renamed::Row>)> {
+    let mut files: Vec<(&str, Vec<base_nt::renamed::Row>)> = Vec::new();
+    for row in base_nt::renamed::rows() {
+        match files.last_mut() {
+            Some((file, rows)) if *file == row.file => rows.push(row),
+            _ => files.push((row.file, vec![row])),
+        }
+    }
+    files.retain(|(file, rows)| {
+        let mac = WINDOWS_FILES.iter().find(|(windows, _)| windows == file);
+        mac.is_some_and(|(_, mac)| folders().iter().any(|f| f.join(mac).is_file()))
+            && rows.iter().all(|r| styles(all, r.family).is_empty())
+    });
+    files
 }
 
 /// 借来的 dwrite 从 `i` 所在的家族（它照 name 表第 1 项分，「Hiragino Sans GB W3」和「… W6」是两个）里给不给得出粗的：
@@ -2874,12 +3014,55 @@ mod tests {
         for file in ["segmdl2.ttf", "SegoeIcons.ttf"] {
             assert!(std::fs::read(fonts.join(file)).unwrap() == ICONS, "{file}");
         }
+        // 一个文件登记一条，名字是里头每个字体的全名（真 Windows 的 fontfiles keys）
+        for (name, file) in [
+            ("Microsoft YaHei & Microsoft YaHei UI (TrueType)", "msyh.ttc"),
+            ("Segoe UI Bold Italic (TrueType)", "segoeuiz.ttf"),
+        ] {
+            assert_eq!(values.iter().filter(|v| v.1 == file).map(|v| &*v.0).collect::<Vec<_>>(), [name]);
+        }
         // 图标字体没了再写一份；写了一半的不留下
         std::fs::remove_file(home.join(ICONS_FILE)).unwrap();
         place_links(&fonts, &stamp);
         assert!(std::fs::read(fonts.join("segmdl2.ttf")).unwrap() == ICONS);
         let left = std::fs::read_dir(&home).unwrap().flatten().count();
         assert_eq!(left, 3, "Fonts、stamp、图标字体");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// 开 Windows 自带的字体文件，翻出来的是它自己的名字；程序自己装的同名文件不动
+    #[test]
+    fn a_windows_font_file_carries_its_own_name() {
+        let home = std::env::temp_dir().join(format!("base-fonts-dressed-{}", std::process::id()));
+        let fonts = home.join("drive_c/windows/Fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        place_links(&fonts, &home.join("stamp"));
+        let rows = |file: &str| base_nt::renamed::rows().filter(|r| r.file == file).collect::<Vec<_>>();
+        let named = |file: &str| {
+            let (path, mac) = (fonts.join(file), std::fs::read_link(fonts.join(file)).unwrap());
+            assert!(dress_with(&fonts, file, rows(file), known()).is_some(), "{file} {mac:?}");
+            assert!(path.symlink_metadata().unwrap().is_symlink() && std::fs::read_link(&path).unwrap() != mac);
+            faces_in(&path)
+                .iter()
+                .map(|k| (k.naming.family.clone(), k.naming.weight, k.full.clone()))
+                .collect::<Vec<_>>()
+        };
+        let face = |family: &str, weight, full: &str| (family.to_string(), weight, full.to_string());
+        assert_eq!(
+            named("msyhbd.ttc"),
+            [
+                face("Microsoft YaHei", 700, "Microsoft YaHei Bold"),
+                face("Microsoft YaHei UI", 700, "Microsoft YaHei UI Bold")
+            ]
+        );
+        assert_eq!(named("consola.ttf"), [face("Consolas", 400, "Consolas")]);
+        // 字形还是 Mac 那个字体的：「中」有
+        let made = faces_in(&fonts.join("msyhbd.ttc"));
+        assert!(made[0].directory.find(b"glyf").or(made[0].directory.find(b"CFF ")).is_some());
+        std::fs::remove_file(fonts.join("segoeui.ttf")).unwrap();
+        std::fs::write(fonts.join("segoeui.ttf"), b"mine").unwrap();
+        assert!(dress_with(&fonts, "segoeui.ttf", rows("segoeui.ttf"), known()).is_none());
+        assert_eq!(std::fs::read(fonts.join("segoeui.ttf")).unwrap(), b"mine");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

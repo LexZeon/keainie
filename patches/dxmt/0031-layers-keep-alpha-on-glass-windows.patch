@@ -1,0 +1,73 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：老式画布的透明度，窗口开了玻璃就照着混
+
+真 Windows 里，窗口开了 DwmEnableBlurBehindWindow，老式（DISCARD、SEQUENTIAL）画布的画面按像素透明度混出底下的窗口；
+翻页型的画布一直不透明。这里只在图层上记一句「像素带不带透明度」（公开的 CALayer 键值编码，键 keainieKeepsAlpha），
+窗口是不是玻璃由管窗口的那一头记（keainieClear）；没人记的照旧不透明。
+照真 Windows 2022、2025 写：tools/nt-answers/twenty/glasspaint.c、glassframe.c。
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -145,7 +145,10 @@
+ 
+     presenter = Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_,
+                                  pDevice->GetDXMTDevice().queue().cmd_library,
+-                                 scale_factor, desc_.SampleDesc.Count));
++                                 scale_factor, desc_.SampleDesc.Count,
++                                 // what a bitblt-model chain presents becomes part of the window's own picture, its
++                                 // alpha with it: DWM blends it where the window is glass (Windows 2022, 2025)
++                                 !chain::flips(desc_)));
+ 
+     frame_latency = kSwapchainLatency;
+     present_semaphore_ = CreateSemaphore(nullptr, frame_latency,
+--- a/src/dxmt/dxmt_presenter.hpp
++++ b/src/dxmt/dxmt_presenter.hpp
+@@ -26,7 +26,8 @@
+ class Presenter : public RcObject {
+ public:
+   Presenter(
+-      WMT::Device device, WMT::MetalLayer layer, InternalCommandLibrary &lib, float scale_factor, uint8_t sample_count
++      WMT::Device device, WMT::MetalLayer layer, InternalCommandLibrary &lib, float scale_factor, uint8_t sample_count,
++      bool keeps_alpha = false
+   );
+ 
+   bool changeLayerProperties(
+--- a/src/dxmt/dxmt_presenter.cpp
++++ b/src/dxmt/dxmt_presenter.cpp
+@@ -8,14 +8,15 @@
+ 
+ namespace dxmt {
+ 
+-Presenter::Presenter(WMT::Device device, WMT::MetalLayer layer, InternalCommandLibrary &lib, float scale_factor, uint8_t sample_count) :
++Presenter::Presenter(WMT::Device device, WMT::MetalLayer layer, InternalCommandLibrary &lib, float scale_factor, uint8_t sample_count,
++                     bool keeps_alpha) :
+     device_(device),
+     layer_(layer),
+     lib_(lib),
+     sample_count_(sample_count) {
+   layer_.getProps(layer_props_);
+   layer_props_.device = device;
+-  layer_props_.opaque = true;
++  layer_props_.opaque = !keeps_alpha;
+   layer_props_.display_sync_enabled = false;
+   layer_props_.framebuffer_only = false; // how strangely setting it true results in worse performance
+   layer_props_.contents_scale = layer_props_.contents_scale * scale_factor;
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -1650,7 +1650,14 @@
+   const struct WMTLayerProps *props = params->arg.ptr;
+   execute_on_main(^{
+     layer.device = (id<MTLDevice>)props->device;
+-    layer.opaque = props->opaque;
++    if (props->opaque) {
++      layer.opaque = YES;
++    } else {
++      // The pixels keep their alpha. Whether the window lets what is behind it through is known by its owner, who
++      // keeps it on the layer under this name and reads the other one; no owner says so: opaque, as ever.
++      [layer setValue:@YES forKey:@"keainieKeepsAlpha"];
++      layer.opaque = ![[layer valueForKey:@"keainieClear"] boolValue];
++    }
+     layer.framebufferOnly = props->framebuffer_only;
+     layer.contentsScale = props->contents_scale;
+     layer.displaySyncEnabled = props->display_sync_enabled;

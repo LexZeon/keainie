@@ -1,0 +1,56 @@
+segoeui.ttf/0
+segoeuib.ttf/0
+segoeuii.ttf/0
+segoeuiz.ttf/0
+segoeuil.ttf/0
+segoeuisl.ttf/0
+seguisb.ttf/0
+seguisym.ttf/0
+seguiemj.ttf/0
+consola.ttf/0
+consolab.ttf/0
+consolai.ttf/0
+consolaz.ttf/0
+lucon.ttf/0
+msyh.ttc/0 | 804 微软雅黑
+msyh.ttc/1 | 804 Microsoft YaHei UI
+msyhbd.ttc/0 | 804 微软雅黑
+msyhbd.ttc/1 | 804 Microsoft YaHei UI
+msyhl.ttc/0 | 804 微软雅黑 Light
+msyhl.ttc/1 | 804 Microsoft YaHei UI Light
+simsun.ttc/0 | 804 宋体 | 1004 宋体
+simsun.ttc/1 | 804 新宋体 | 1004 新宋体
+msgothic.ttc/0 | 411 ＭＳ ゴシック | 411 ＭＳ ゴシック
+msgothic.ttc/1 | 411 MS UI Gothic | 411 MS UI Gothic
+msgothic.ttc/2 | 411 ＭＳ Ｐゴシック | 411 ＭＳ Ｐゴシック
+YuGothR.ttc/0 | 411 游ゴシック
+YuGothR.ttc/1
+YuGothM.ttc/0 | 411 游ゴシック Medium
+YuGothM.ttc/1
+YuGothB.ttc/0 | 411 游ゴシック
+YuGothB.ttc/1
+YuGothB.ttc/2
+malgun.ttf/0 | 412 맑은 고딕
+malgunbd.ttf/0 | 412 맑은 고딕
+gulim.ttc/0 | 412 굴림
+gulim.ttc/1 | 412 굴림체
+gulim.ttc/2 | 412 돋움
+gulim.ttc/3 | 412 돋움체
+msjh.ttc/0 | 404 微軟正黑體 | c04 微軟正黑體
+msjh.ttc/1 | 404 Microsoft JhengHei UI | c04 Microsoft JhengHei UI
+msjhbd.ttc/0 | 404 微軟正黑體 | c04 微軟正黑體
+msjhbd.ttc/1 | 404 Microsoft JhengHei UI | c04 Microsoft JhengHei UI
+mingliub.ttc/0 | 404 細明體-ExtB | c04 細明體-ExtB
+mingliub.ttc/1 | 404 新細明體-ExtB | c04 新細明體-ExtB
+mingliub.ttc/2 | 404 細明體_HKSCS-ExtB | c04 細明體_HKSCS-ExtB
+mingliub.ttc/3 | 404 細明體_MSCS-ExtB | c04 細明體_MSCS-ExtB
+calibri.ttf/0
+cambria.ttc/0
+cambria.ttc/1
+arial.ttf/0
+micross.ttf/0
+marlett.ttf/0
+symbol.ttf/0
+l_10646.ttf/0
+SegUIVar.ttf/0
+CascadiaMono.ttf/0

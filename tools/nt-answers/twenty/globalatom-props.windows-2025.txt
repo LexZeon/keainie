@@ -1,0 +1,14 @@
+set	1
+  value	'Keainie.Test.Value'
+  by atom	'Keainie.Test.Value'
+  set	1
+  remove	0
+  prop Keainie.Test.Prop 'Keainie.Test.Value'
+  prop Keainie.Test.Theirs 'Keainie.Test.Other'
+  enum	1
+after
+  prop Keainie.Test.Prop 'Keainie.Test.Value'
+  prop Keainie.Test.Theirs 'Keainie.Test.Other'
+child's value	'Keainie.Test.Other'
+name left	0
+value left	1

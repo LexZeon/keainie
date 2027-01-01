@@ -1,0 +1,17 @@
+value 5090	5095
+value 5119	0
+with-path 5080	5085
+with-path 5085	5090
+with-path 5090	5095
+with-path 5095	5100
+with-path 5100	5105
+with-path 5105	0
+with-path 5110	0
+with-path 5115	0
+with-path 5120	0
+with-path 5125	0
+with-path 5130	0
+two-domains	100 [ k99=v; k98=v; k97=v; k
+two-paths	100 [ k49=v; k48=v; k47=v; k
+touched	50 [ k51=v; k50=v; k0=again; k49=v; k48=v;  ... v; k5=v; k4=v; k3=v]
+freed	50 ... v; k3=v; k2=v; k1=v]

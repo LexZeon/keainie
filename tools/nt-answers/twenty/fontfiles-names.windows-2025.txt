@@ -1,0 +1,56 @@
+segoeui.ttf/0 | 1 Segoe UI 共1 | 2 Regular | 4 Segoe UI | 6 SegoeUI
+segoeuib.ttf/0 | 1 Segoe UI 共1 | 2 Bold | 4 Segoe UI Bold | 6 SegoeUI-Bold
+segoeuii.ttf/0 | 1 Segoe UI 共1 | 2 Italic | 4 Segoe UI Italic | 6 SegoeUI-Italic
+segoeuiz.ttf/0 | 1 Segoe UI 共1 | 2 Bold Italic | 4 Segoe UI Bold Italic | 6 SegoeUI-BoldItalic
+segoeuil.ttf/0 | 1 Segoe UI Light 共1 | 2 Regular | 4 Segoe UI Light | 6 SegoeUI-Light | 16 Segoe UI | 17 Light
+segoeuisl.ttf/0 | 1 Segoe UI Semilight 共1 | 2 Regular | 4 Segoe UI Semilight | 6 SegoeUI-Semilight | 16 Segoe UI | 17 Semilight
+seguisb.ttf/0 | 1 Segoe UI Semibold 共1 | 2 Regular | 4 Segoe UI Semibold | 6 SegoeUI-Semibold | 16 Segoe UI | 17 Semibold
+seguisym.ttf/0 | 1 Segoe UI Symbol 共1 | 2 Regular | 4 Segoe UI Symbol | 6 SegoeUISymbol
+seguiemj.ttf/0 | 1 Segoe UI Emoji 共1 | 2 Regular | 4 Segoe UI Emoji | 6 SegoeUIEmoji
+consola.ttf/0 | 1 Consolas 共1 | 2 Regular | 4 Consolas | 6 Consolas
+consolab.ttf/0 | 1 Consolas 共1 | 2 Bold | 4 Consolas Bold | 6 Consolas-Bold
+consolai.ttf/0 | 1 Consolas 共1 | 2 Italic | 4 Consolas Italic | 6 Consolas-Italic
+consolaz.ttf/0 | 1 Consolas 共1 | 2 Bold Italic | 4 Consolas Bold Italic | 6 Consolas-BoldItalic
+lucon.ttf/0 | 1 Lucida Console 共1 | 2 Regular | 4 Lucida Console | 6 LucidaConsole
+msyh.ttc/0 | 1 Microsoft YaHei 共2 | 2 Regular | 4 Microsoft YaHei | 6 MicrosoftYaHei
+msyh.ttc/1 | 1 Microsoft YaHei UI 共2 | 2 Regular | 4 Microsoft YaHei UI | 6 MicrosoftYaHeiUI
+msyhbd.ttc/0 | 1 Microsoft YaHei 共2 | 2 Bold | 4 Microsoft YaHei Bold | 6 MicrosoftYaHei-Bold
+msyhbd.ttc/1 | 1 Microsoft YaHei UI 共2 | 2 Bold | 4 Microsoft YaHei UI Bold | 6 MicrosoftYaHeiUI-Bold
+msyhl.ttc/0 | 1 Microsoft YaHei Light 共2 | 2 Regular | 4 Microsoft YaHei Light | 6 MicrosoftYaHeiLight | 16 Microsoft YaHei | 17 Light
+msyhl.ttc/1 | 1 Microsoft YaHei UI Light 共2 | 2 Regular | 4 Microsoft YaHei UI Light | 6 MicrosoftYaHeiUILight | 16 Microsoft YaHei UI | 17 Light
+simsun.ttc/0 | 1 SimSun 共3 | 2 Regular | 4 SimSun | 6 SimSun
+simsun.ttc/1 | 1 NSimSun 共3 | 2 Regular | 4 NSimSun | 6 NSimSun
+msgothic.ttc/0 | 1 MS Gothic 共4 | 2 Regular | 4 MS Gothic | 6 MS-Gothic
+msgothic.ttc/1 | 1 MS UI Gothic 共4 | 2 Regular | 4 MS UI Gothic | 6 MS-UIGothic
+msgothic.ttc/2 | 1 MS PGothic 共4 | 2 Regular | 4 MS PGothic | 6 MS-PGothic
+YuGothR.ttc/0 | 1 Yu Gothic 共2 | 2 Regular | 4 Yu Gothic Regular | 6 YuGothic-Regular | 16 Yu Gothic | 17 Regular
+YuGothR.ttc/1 | 1 Yu Gothic UI Semilight 共1 | 2 Regular | 4 Yu Gothic UI Semilight | 6 YuGothicUI-Semilight | 16 Yu Gothic UI | 17 Semilight
+YuGothM.ttc/0 | 1 Yu Gothic Medium 共2 | 2 Regular | 4 Yu Gothic Medium | 6 YuGothic-Medium | 16 Yu Gothic | 17 Medium
+YuGothM.ttc/1 | 1 Yu Gothic UI 共1 | 2 Regular | 4 Yu Gothic UI Regular | 6 YuGothicUI-Regular | 16 Yu Gothic UI | 17 Regular
+YuGothB.ttc/0 | 1 Yu Gothic 共2 | 2 Bold | 4 Yu Gothic Bold | 6 YuGothic-Bold | 16 Yu Gothic | 17 Bold
+YuGothB.ttc/1 | 1 Yu Gothic UI 共1 | 2 Bold | 4 Yu Gothic UI Bold | 6 YuGothicUI-Bold | 16 Yu Gothic UI | 17 Bold
+YuGothB.ttc/2 | 1 Yu Gothic UI Semibold 共1 | 2 Regular | 4 Yu Gothic UI Semibold | 6 YuGothicUI-Semibold | 16 Yu Gothic UI | 17 Semibold
+malgun.ttf/0 | 1 Malgun Gothic 共2 | 2 Regular | 4 Malgun Gothic | 6 MalgunGothic
+malgunbd.ttf/0 | 1 Malgun Gothic 共2 | 2 Bold | 4 Malgun Gothic Bold | 6 MalgunGothicBold
+gulim.ttc/0 | 1 Gulim 共2 | 2 Regular | 4 Gulim | 6 Gulim
+gulim.ttc/1 | 1 GulimChe 共2 | 2 Regular | 4 GulimChe | 6 GulimChe
+gulim.ttc/2 | 1 Dotum 共2 | 2 Regular | 4 Dotum | 6 Dotum
+gulim.ttc/3 | 1 DotumChe 共2 | 2 Regular | 4 DotumChe | 6 DotumChe
+msjh.ttc/0 | 1 Microsoft JhengHei 共3 | 2 Regular | 4 Microsoft JhengHei | 6 MicrosoftJhengHeiRegular
+msjh.ttc/1 | 1 Microsoft JhengHei UI 共3 | 2 Regular | 4 Microsoft JhengHei UI | 6 MicrosoftJhengHeiUIRegular
+msjhbd.ttc/0 | 1 Microsoft JhengHei 共3 | 2 Bold | 4 Microsoft JhengHei Bold | 6 MicrosoftJhengHeiBold
+msjhbd.ttc/1 | 1 Microsoft JhengHei UI 共3 | 2 Bold | 4 Microsoft JhengHei UI Bold | 6 MicrosoftJhengHeiUIBold
+mingliub.ttc/0 | 1 MingLiU-ExtB 共3 | 2 Regular | 4 MingLiU-ExtB | 6 MingLiU-ExtB
+mingliub.ttc/1 | 1 PMingLiU-ExtB 共3 | 2 Regular | 4 PMingLiU-ExtB | 6 PMingLiU-ExtB
+mingliub.ttc/2 | 1 MingLiU_HKSCS-ExtB 共3 | 2 Regular | 4 MingLiU_HKSCS-ExtB | 6 Ming-Lt-HKSCS-ExtB
+mingliub.ttc/3 | 1 MingLiU_MSCS-ExtB 共3 | 2 Regular | 4 MingLiU_MSCS-ExtB | 6 Ming-Lt-MSCS-ExtB
+calibri.ttf/0 | 1 Calibri 共1 | 2 Regular | 4 Calibri | 6 Calibri
+cambria.ttc/0 | 1 Cambria 共1 | 2 Regular | 4 Cambria | 6 Cambria
+cambria.ttc/1 | 1 Cambria Math 共1 | 2 Regular | 4 Cambria Math | 6 CambriaMath
+arial.ttf/0 | 1 Arial 共1 | 2 Regular | 4 Arial | 6 ArialMT
+micross.ttf/0 | 1 Microsoft Sans Serif 共1 | 2 Regular | 4 Microsoft Sans Serif | 6 MicrosoftSansSerif
+marlett.ttf/0 | 1 Marlett 共1 | 2 Regular | 4 Marlett | 6 Marlett
+symbol.ttf/0 | 1 Symbol 共1 | 2 Regular | 4 Symbol | 6 SymbolMT
+l_10646.ttf/0 | 1 Lucida Sans Unicode 共1 | 2 Regular | 4 Lucida Sans Unicode | 6 LucidaSansUnicode
+SegUIVar.ttf/0 | 1 Segoe UI Variable 共1 | 2 Regular | 4 Segoe UI Variable | 6 SegoeUIVariable | 16 Segoe UI Variable | 17 Regular
+CascadiaMono.ttf/0 | 1 Cascadia Mono 共1 | 2 Regular | 4 Cascadia Mono Regular | 6 CascadiaMono-Roman | 17 Roman

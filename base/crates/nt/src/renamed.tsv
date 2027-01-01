@@ -1,0 +1,45 @@
+# 真 Windows（Server 2025）的字体文件里写着的名字和数，tools/nt-answers/twenty/fontfiles.c 问的；末三行服务器上没有，名字照微软公开的字体清单。格式见 renamed.rs
+segoeui.ttf	0	Segoe UI	Regular	Segoe UI	SegoeUI				400	40	0	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+segoeuib.ttf	0	Segoe UI	Bold	Segoe UI Bold	SegoeUI-Bold				700	20	1	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+segoeuii.ttf	0	Segoe UI	Italic	Segoe UI Italic	SegoeUI-Italic				400	1	2	2048	5	2050	2210	-514	0	1491	-431	269	2210	514
+segoeuiz.ttf	0	Segoe UI	Bold Italic	Segoe UI Bold Italic	SegoeUI-BoldItalic				700	21	3	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+segoeuil.ttf	0	Segoe UI Light	Regular	Segoe UI Light	SegoeUI-Light	Segoe UI	Light		300	0	0	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+segoeuisl.ttf	0	Segoe UI Semilight	Regular	Segoe UI Semilight	SegoeUI-Semilight	Segoe UI	Semilight		350	100	0	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+seguisb.ttf	0	Segoe UI Semibold	Regular	Segoe UI Semibold	SegoeUI-Semibold	Segoe UI	Semibold		600	0	0	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+seguisym.ttf	0	Segoe UI Symbol	Regular	Segoe UI Symbol	SegoeUISymbol				400	40	0	2048	5	2053	2210	-514	0	1491	-431	269	2210	514
+consola.ttf	0	Consolas	Regular	Consolas	Consolas				400	40	0	2048	5	2057	1521	-527	350	1521	-527	350	1884	514
+consolab.ttf	0	Consolas	Bold	Consolas Bold	Consolas-Bold				700	20	1	2048	5	2057	1521	-527	350	1521	-527	350	1884	514
+consolai.ttf	0	Consolas	Italic	Consolas Italic	Consolas-Italic				400	1	2	2048	5	2057	1521	-527	350	1521	-527	350	1884	514
+consolaz.ttf	0	Consolas	Bold Italic	Consolas Bold Italic	Consolas-BoldItalic				700	21	3	2048	5	2057	1521	-527	350	1521	-527	350	1884	514
+lucon.ttf	0	Lucida Console	Regular	Lucida Console	LucidaConsole				400	40	0	2048	4	2057	1616	-432	0	1604	-420	167	1616	432
+msyh.ttc	0	Microsoft YaHei	Regular	Microsoft YaHei	MicrosoftYaHei			804=微软雅黑	400	40	0	2048	5	2053	2167	-536	0	1663	-519	9	2167	536
+msyh.ttc	1	Microsoft YaHei UI	Regular	Microsoft YaHei UI	MicrosoftYaHeiUI			804=Microsoft YaHei UI	400	40	0	2048	5	2053	2080	-521	0	1663	-519	9	2080	521
+msyhbd.ttc	0	Microsoft YaHei	Bold	Microsoft YaHei Bold	MicrosoftYaHei-Bold			804=微软雅黑	700	20	1	2048	5	2053	2167	-536	0	1663	-519	9	2167	536
+msyhbd.ttc	1	Microsoft YaHei UI	Bold	Microsoft YaHei UI Bold	MicrosoftYaHeiUI-Bold			804=Microsoft YaHei UI	700	20	1	2048	5	2053	2080	-521	0	1663	-519	9	2080	521
+msyhl.ttc	0	Microsoft YaHei Light	Regular	Microsoft YaHei Light	MicrosoftYaHeiLight	Microsoft YaHei	Light	804=微软雅黑 Light	290	100	0	2048	5	2053	2210	-514	0	1655	-519	9	2080	536
+msyhl.ttc	1	Microsoft YaHei UI Light	Regular	Microsoft YaHei UI Light	MicrosoftYaHeiUILight	Microsoft YaHei UI	Light	804=Microsoft YaHei UI Light	290	100	0	2048	5	2053	2080	-521	0	1655	-519	9	2167	521
+simsun.ttc	0	SimSun	Regular	SimSun	SimSun			804=宋体;1004=宋体	400	40	0	256	5	0	220	-36	36	220	-36	36	220	36
+simsun.ttc	1	NSimSun	Regular	NSimSun	NSimSun			804=新宋体;1004=新宋体	400	40	0	256	5	0	220	-36	36	220	-36	36	220	36
+msgothic.ttc	0	MS Gothic	Regular	MS Gothic	MS-Gothic			411=ＭＳ ゴシック	400	40	0	256	5	2049	220	-36	0	220	-36	0	220	36
+msgothic.ttc	1	MS UI Gothic	Regular	MS UI Gothic	MS-UIGothic			411=MS UI Gothic	400	40	0	256	5	2049	220	-36	0	220	-36	0	220	36
+msgothic.ttc	2	MS PGothic	Regular	MS PGothic	MS-PGothic			411=ＭＳ Ｐゴシック	400	40	0	256	5	2049	220	-36	0	220	-36	0	220	36
+YuGothR.ttc	0	Yu Gothic	Regular	Yu Gothic Regular	YuGothic-Regular	Yu Gothic	Regular	411=游ゴシック	400	0	0	2048	5	0	1802	-455	1024	1802	-246	1024	2017	619
+YuGothR.ttc	1	Yu Gothic UI Semilight	Regular	Yu Gothic UI Semilight	YuGothicUI-Semilight	Yu Gothic UI	Semilight		350	100	0	2048	5	0	2210	-514	0	1491	-431	269	2210	514
+YuGothM.ttc	0	Yu Gothic Medium	Regular	Yu Gothic Medium	YuGothic-Medium	Yu Gothic	Medium	411=游ゴシック Medium	500	0	0	2048	5	0	1802	-455	1024	1802	-246	1024	2028	608
+YuGothM.ttc	1	Yu Gothic UI	Regular	Yu Gothic UI Regular	YuGothicUI-Regular	Yu Gothic UI	Regular		400	0	0	2048	5	0	2210	-514	0	1491	-431	269	2210	514
+YuGothB.ttc	0	Yu Gothic	Bold	Yu Gothic Bold	YuGothic-Bold	Yu Gothic	Bold	411=游ゴシック	700	20	1	2048	5	0	1802	-455	1024	1802	-246	1024	2024	612
+YuGothB.ttc	1	Yu Gothic UI	Bold	Yu Gothic UI Bold	YuGothicUI-Bold	Yu Gothic UI	Bold		700	20	1	2048	5	0	2210	-514	0	1491	-431	269	2210	514
+YuGothB.ttc	2	Yu Gothic UI Semibold	Regular	Yu Gothic UI Semibold	YuGothicUI-Semibold	Yu Gothic UI	Semibold		600	20	1	2048	5	0	2210	-514	0	1491	-431	269	2210	514
+malgun.ttf	0	Malgun Gothic	Regular	Malgun Gothic	MalgunGothic			412=맑은 고딕	400	40	0	2048	5	2053	2229	-495	0	1638	-410	0	2229	495
+malgunbd.ttf	0	Malgun Gothic	Bold	Malgun Gothic Bold	MalgunGothicBold			412=맑은 고딕	700	20	1	2048	5	2053	2229	-495	0	1638	-410	0	2229	495
+gulim.ttc	0	Gulim	Regular	Gulim	Gulim			412=굴림	400	40	0	1024	5	2053	879	-145	152	879	-145	152	879	145
+gulim.ttc	1	GulimChe	Regular	GulimChe	GulimChe			412=굴림체	400	40	0	1024	5	2053	879	-145	152	879	-145	152	879	145
+gulim.ttc	2	Dotum	Regular	Dotum	Dotum			412=돋움	400	40	0	1024	5	2053	879	-145	152	879	-145	152	879	145
+gulim.ttc	3	DotumChe	Regular	DotumChe	DotumChe			412=돋움체	400	40	0	1024	5	2053	879	-145	152	879	-145	152	879	145
+msjh.ttc	0	Microsoft JhengHei	Regular	Microsoft JhengHei	MicrosoftJhengHeiRegular			404=微軟正黑體;c04=微軟正黑體	400	40	0	2048	5	2050	2203	-521	0	1823	-225	0	2203	521
+msjh.ttc	1	Microsoft JhengHei UI	Regular	Microsoft JhengHei UI	MicrosoftJhengHeiUIRegular			404=Microsoft JhengHei UI;c04=Microsoft JhengHei UI	400	40	0	2048	5	2050	2080	-521	0	1823	-225	0	2080	521
+msjhbd.ttc	0	Microsoft JhengHei	Bold	Microsoft JhengHei Bold	MicrosoftJhengHeiBold			404=微軟正黑體;c04=微軟正黑體	700	20	1	2048	5	2050	2203	-521	0	1823	-225	0	2203	521
+msjhbd.ttc	1	Microsoft JhengHei UI	Bold	Microsoft JhengHei UI Bold	MicrosoftJhengHeiUIBold			404=Microsoft JhengHei UI;c04=Microsoft JhengHei UI	700	20	1	2048	5	2050	2080	-521	0	1823	-225	0	2080	521
+simhei.ttf	0	SimHei	Regular	SimHei	SimHei			804=黑体	400	40	0	256
+simkai.ttf	0	KaiTi	Regular	KaiTi	KaiTi			804=楷体	400	40	0	256
+simfang.ttf	0	FangSong	Regular	FangSong	FangSong			804=仿宋	400	40	0	256

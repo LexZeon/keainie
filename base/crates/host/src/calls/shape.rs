@@ -190,7 +190,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle = u64::from(hwnd);
         let flags = shape::flags(redraw);
         let pos = WindowPos { hwnd: handle, after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
-        let Some(p) = self.prepare_place(pos, None, None, false) else { return };
+        let Some(mut p) = self.prepare_place(pos, None, None, false) else { return };
+        // 问的时候说客户区没变，问完真变了的要说变了，窗口过程才收得到 WM_SIZE、WM_MOVE（whole.c 的 rgn）：自己画标题栏的程序
+        // 建好窗口才接管边框，头一回重算常常就在这里。没变的 [`Calls::tell_placed`] 会补回去
+        p.pos.flags &= !(SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE);
         let area = self.canvas_area(hwnd);
         // 客户区跟着变了（改了样式还没重算边框的，窗口过程改了位置、大小的）：照摆窗口的搬画面、画露出来的，不然原来的画面留在错的地方
         // （真 Windows 2025 的 `Reshape/*`，tools/nt-answers/reshape.c）。以前看得见哪块要在换形状以前看

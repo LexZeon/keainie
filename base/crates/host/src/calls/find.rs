@@ -689,7 +689,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(atom) = self.prop_atom(a.get(1)) else { return Status(0) };
         let removed = self.windows.with(a.get(0), |w| {
             let at = w.props.iter().position(|p| p.0 == atom)?;
-            Some(w.props.remove(at))
+            Some(w.props.swap_remove(at)) // 空出来的格子由最后一个补上，和真机列出来的次序一样
         });
         match removed.flatten() {
             Some((atom, value, named)) => {

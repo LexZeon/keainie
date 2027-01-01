@@ -2293,3 +2293,125 @@ twenty/tlsparts.c	twenty/tlsparts-12c-big.windows-2025.txt	1	-lsecur32 -lcrypt32
 twenty/tlsparts.c	twenty/tlsparts-12c-big.windows-2025.txt	1	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-big
 twenty/tlsparts.c	twenty/tlsparts-12-box.windows-2025.txt	12	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-box
 twenty/tlsparts.c	twenty/tlsparts-12-box.windows-2025.txt	12	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-box
+twenty/fontfiles.c	twenty/fontfiles-list.windows-2025.txt	33	-luser32 -ladvapi32	list
+twenty/fontfiles.c	twenty/fontfiles-list.windows-2025.txt	33	-m32 -luser32 -ladvapi32	list
+twenty/fontfiles.c	twenty/fontfiles-names.windows-2025.txt	40	-luser32 -ladvapi32	names
+twenty/fontfiles.c	twenty/fontfiles-names.windows-2025.txt	40	-m32 -luser32 -ladvapi32	names
+twenty/fontfiles.c	twenty/fontfiles-marks.windows-2025.txt	42	-luser32 -ladvapi32	marks
+twenty/fontfiles.c	twenty/fontfiles-marks.windows-2025.txt	42	-m32 -luser32 -ladvapi32	marks
+twenty/fontfiles.c	twenty/fontfiles-keys.windows-2025.txt	27	-luser32 -ladvapi32	keys
+twenty/fontfiles.c	twenty/fontfiles-keys.windows-2025.txt	27	-m32 -luser32 -ladvapi32	keys
+twenty/fontfiles.c	twenty/fontfiles-local.windows-2025.txt	43	-luser32 -ladvapi32	local
+twenty/fontfiles.c	twenty/fontfiles-local.windows-2025.txt	43	-m32 -luser32 -ladvapi32	local
+twenty/whole.c	twenty/whole-frame-valid.windows-2025.txt	27	-luser32 -ldwmapi -lgdi32	frame-valid
+twenty/whole.c	twenty/whole-frame-valid.windows-2025.txt	27	-m32 -luser32 -ldwmapi -lgdi32	frame-valid
+twenty/whole.c	twenty/whole-quiet.windows-2025.txt	28	-luser32 -ldwmapi -lgdi32	quiet
+twenty/whole.c	twenty/whole-quiet.windows-2025.txt	28	-m32 -luser32 -ldwmapi -lgdi32	quiet
+twenty/whole.c	twenty/whole-show.windows-2025.txt	26	-luser32 -ldwmapi -lgdi32	show
+twenty/whole.c	twenty/whole-show.windows-2025.txt	26	-m32 -luser32 -ldwmapi -lgdi32	show
+twenty/whole.c	twenty/whole-inshow4.windows-2025.txt	23	-luser32 -ldwmapi -lgdi32	inshow4
+twenty/whole.c	twenty/whole-inshow4.windows-2025.txt	23	-m32 -luser32 -ldwmapi -lgdi32	inshow4
+twenty/whole.c	twenty/whole-dwm.windows-2025.txt	23	-luser32 -ldwmapi -lgdi32	dwm
+twenty/whole.c	twenty/whole-dwm.windows-2025.txt	23	-m32 -luser32 -ldwmapi -lgdi32	dwm
+twenty/whole.c	twenty/whole-small.windows-2025.txt	41	-luser32 -ldwmapi -lgdi32	small
+twenty/whole.c	twenty/whole-small.windows-2025.txt	41	-m32 -luser32 -ldwmapi -lgdi32	small
+twenty/whole.c	twenty/whole-rgn.windows-2025.txt	41	-luser32 -ldwmapi -lgdi32	rgn
+twenty/whole.c	twenty/whole-rgn.windows-2025.txt	41	-m32 -luser32 -ldwmapi -lgdi32	rgn
+twenty/whole.c	twenty/whole-onlyrgn.windows-2025.txt	25	-luser32 -ldwmapi -lgdi32	onlyrgn
+twenty/whole.c	twenty/whole-onlyrgn.windows-2025.txt	25	-m32 -luser32 -ldwmapi -lgdi32	onlyrgn
+twenty/whole.c	twenty/whole-eat.windows-2025.txt	119	-luser32 -ldwmapi -lgdi32	eat
+twenty/whole.c	twenty/whole-eat.windows-2025.txt	119	-m32 -luser32 -ldwmapi -lgdi32	eat
+twenty/glassframe.c	twenty/glassframe-all.windows-2025.txt	57	-ldwmapi -lgdi32 -luser32	all
+twenty/glassframe.c	twenty/glassframe-all.windows-2025.txt	57	-m32 -ldwmapi -lgdi32 -luser32	all
+twenty/glasspaint.c	twenty/glasspaint-blt.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt
+twenty/glasspaint.c	twenty/glasspaint-blt.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt
+twenty/glasspaint.c	twenty/glasspaint-blt-framed.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-framed
+twenty/glasspaint.c	twenty/glasspaint-blt-framed.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-framed
+twenty/glasspaint.c	twenty/glasspaint-blt-sheet.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-sheet
+twenty/glasspaint.c	twenty/glasspaint-blt-sheet.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-sheet
+twenty/glasspaint.c	twenty/glasspaint-blt-framed-sheet.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-framed-sheet
+twenty/glasspaint.c	twenty/glasspaint-blt-framed-sheet.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	blt-framed-sheet
+twenty/glasspaint.c	twenty/glasspaint-flip.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	flip
+twenty/glasspaint.c	twenty/glasspaint-flip.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	flip
+twenty/glasspaint.c	twenty/glasspaint-flip-sheet.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	flip-sheet
+twenty/glasspaint.c	twenty/glasspaint-flip-sheet.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	flip-sheet
+twenty/glasspaint.c	twenty/glasspaint-nine.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine
+twenty/glasspaint.c	twenty/glasspaint-nine.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine
+twenty/glasspaint.c	twenty/glasspaint-nine-framed.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-framed
+twenty/glasspaint.c	twenty/glasspaint-nine-framed.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-framed
+twenty/glasspaint.c	twenty/glasspaint-nine-sheet.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-sheet
+twenty/glasspaint.c	twenty/glasspaint-nine-sheet.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-sheet
+twenty/glasspaint.c	twenty/glasspaint-nine-framed-sheet.windows-2025.txt	4	-ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-framed-sheet
+twenty/glasspaint.c	twenty/glasspaint-nine-framed-sheet.windows-2025.txt	4	-m32 -ldwmapi -lgdi32 -luser32 -lopengl32 -ld3d11 -ld3d9 -ldxguid -luuid	nine-framed-sheet
+twenty/cookies.c	twenty/cookies-domains.windows-2025.txt	54	-lwinhttp -lws2_32	domains
+twenty/cookies.c	twenty/cookies-domains.windows-2025.txt	54	-m32 -lwinhttp -lws2_32	domains
+twenty/cookies.c	twenty/cookies-foreign.windows-2025.txt	72	-lwinhttp -lws2_32	foreign
+twenty/cookies.c	twenty/cookies-foreign.windows-2025.txt	72	-m32 -lwinhttp -lws2_32	foreign
+twenty/cookies.c	twenty/cookies-path.windows-2025.txt	90	-lwinhttp -lws2_32	path
+twenty/cookies.c	twenty/cookies-path.windows-2025.txt	90	-m32 -lwinhttp -lws2_32	path
+twenty/cookies.c	twenty/cookies-life.windows-2025.txt	16	-lwinhttp -lws2_32	life
+twenty/cookies.c	twenty/cookies-life.windows-2025.txt	16	-m32 -lwinhttp -lws2_32	life
+twenty/cookies.c	twenty/cookies-shape.windows-2025.txt	24	-lwinhttp -lws2_32	shape
+twenty/cookies.c	twenty/cookies-shape.windows-2025.txt	24	-m32 -lwinhttp -lws2_32	shape
+twenty/cookies.c	twenty/cookies-order.windows-2025.txt	6	-lwinhttp -lws2_32	order
+twenty/cookies.c	twenty/cookies-order.windows-2025.txt	6	-m32 -lwinhttp -lws2_32	order
+twenty/cookies.c	twenty/cookies-mine.windows-2025.txt	14	-lwinhttp -lws2_32	mine
+twenty/cookies.c	twenty/cookies-mine.windows-2025.txt	14	-m32 -lwinhttp -lws2_32	mine
+twenty/cookies.c	twenty/cookies-dates.windows-2025.txt	61	-lwinhttp -lws2_32	dates
+twenty/cookies.c	twenty/cookies-dates.windows-2025.txt	61	-m32 -lwinhttp -lws2_32	dates
+twenty/cookies.c	twenty/cookies-more.windows-2025.txt	29	-lwinhttp -lws2_32	more
+twenty/cookies.c	twenty/cookies-more.windows-2025.txt	29	-m32 -lwinhttp -lws2_32	more
+twenty/cookies.c	twenty/cookies-suffix.windows-2025.txt	50	-lwinhttp -lws2_32	suffix
+twenty/cookies.c	twenty/cookies-suffix.windows-2025.txt	50	-m32 -lwinhttp -lws2_32	suffix
+twenty/cookies.c	twenty/cookies-limits.windows-2025.txt	17	-lwinhttp -lws2_32	limits
+twenty/cookies.c	twenty/cookies-limits.windows-2025.txt	17	-m32 -lwinhttp -lws2_32	limits
+twenty/cookies.c	twenty/cookies-again.windows-2025.txt	21	-lwinhttp -lws2_32	again
+twenty/cookies.c	twenty/cookies-again.windows-2025.txt	21	-m32 -lwinhttp -lws2_32	again
+twenty/cookies.c	twenty/cookies-last.windows-2025.txt	32	-lwinhttp -lws2_32	last
+twenty/cookies.c	twenty/cookies-last.windows-2025.txt	32	-m32 -lwinhttp -lws2_32	last
+twenty/reqheaders.c	twenty/reqheaders-sends.windows-2025.txt	31	-lwinhttp -lws2_32	sends
+twenty/reqheaders.c	twenty/reqheaders-sends.windows-2025.txt	31	-m32 -lwinhttp -lws2_32	sends
+twenty/reqheaders.c	twenty/reqheaders-adds.windows-2025.txt	240	-lwinhttp -lws2_32	adds
+twenty/reqheaders.c	twenty/reqheaders-adds.windows-2025.txt	240	-m32 -lwinhttp -lws2_32	adds
+twenty/reqheaders.c	twenty/reqheaders-longer.windows-2025.txt	24	-lwinhttp -lws2_32	longer
+twenty/reqheaders.c	twenty/reqheaders-longer.windows-2025.txt	24	-m32 -lwinhttp -lws2_32	longer
+twenty/reqheaders.c	twenty/reqheaders-doubles.windows-2025.txt	146	-lwinhttp -lws2_32	doubles
+twenty/reqheaders.c	twenty/reqheaders-doubles.windows-2025.txt	146	-m32 -lwinhttp -lws2_32	doubles
+twenty/reqheaders.c	twenty/reqheaders-order.windows-2025.txt	13	-lwinhttp -lws2_32	order
+twenty/reqheaders.c	twenty/reqheaders-order.windows-2025.txt	13	-m32 -lwinhttp -lws2_32	order
+twenty/reqheaders.c	twenty/reqheaders-odd.windows-2025.txt	95	-lwinhttp -lws2_32	odd
+twenty/reqheaders.c	twenty/reqheaders-odd.windows-2025.txt	95	-m32 -lwinhttp -lws2_32	odd
+twenty/reqheaders.c	twenty/reqheaders-options.windows-2025.txt	58	-lwinhttp -lws2_32	options
+twenty/reqheaders.c	twenty/reqheaders-options.windows-2025.txt	58	-m32 -lwinhttp -lws2_32	options
+twenty/reqheaders.c	twenty/reqheaders-interim.windows-2025.txt	29	-lwinhttp -lws2_32	interim
+twenty/reqheaders.c	twenty/reqheaders-interim.windows-2025.txt	29	-m32 -lwinhttp -lws2_32	interim
+twenty/reqheaders.c	twenty/reqheaders-replies.windows-2025.txt	59	-lwinhttp -lws2_32	replies
+twenty/reqheaders.c	twenty/reqheaders-replies.windows-2025.txt	59	-m32 -lwinhttp -lws2_32	replies
+twenty/caldays.c	twenty/caldays-days.windows-2025.txt	91	-lkernel32	days
+twenty/caldays.c	twenty/caldays-days.windows-2025.txt	91	-m32 -lkernel32	days
+twenty/caldays.c	twenty/caldays-parts.windows-2025.txt	15	-lkernel32	parts
+twenty/caldays.c	twenty/caldays-parts.windows-2025.txt	15	-m32 -lkernel32	parts
+twenty/caldays.c	twenty/caldays-dos.windows-2025.txt	65	-lkernel32	dos
+twenty/caldays.c	twenty/caldays-dos.windows-2025.txt	65	-m32 -lkernel32	dos
+twenty/caldays.c	twenty/caldays-zones.windows-2025.txt	10	-lkernel32	zones
+twenty/caldays.c	twenty/caldays-zones.windows-2025.txt	10	-m32 -lkernel32	zones
+twenty/caldays.c	twenty/caldays-round.windows-2025.txt	31	-lkernel32	round
+twenty/caldays.c	twenty/caldays-round.windows-2025.txt	31	-m32 -lkernel32	round
+twenty/winprops.cpp	twenty/winprops-opens.windows-2025.txt	32	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	opens
+twenty/winprops.cpp	twenty/winprops-opens.windows-2025.txt	32	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	opens
+twenty/winprops.cpp	twenty/winprops-values.windows-2025.txt	68	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	values
+twenty/winprops.cpp	twenty/winprops-values.windows-2025.txt	68	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	values
+twenty/winprops.cpp	twenty/winprops-types.windows-2025.txt	160	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	types
+twenty/winprops.cpp	twenty/winprops-types.windows-2025.txt	160	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	types
+twenty/winprops.cpp	twenty/winprops-words.windows-2025.txt	21	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	words
+twenty/winprops.cpp	twenty/winprops-words.windows-2025.txt	21	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	words
+twenty/winprops.cpp	twenty/winprops-life.windows-2025.txt	14	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	life
+twenty/winprops.cpp	twenty/winprops-life.windows-2025.txt	14	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	life
+twenty/winprops.cpp	twenty/winprops-others.windows-2025.txt	18	-lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	others
+twenty/winprops.cpp	twenty/winprops-others.windows-2025.txt	18	-m32 -lshell32 -lole32 -loleaut32 -lpropsys -luuid -luser32	others
+twenty/globalatom.c	twenty/globalatom-atoms.windows-2025.txt	9	-luser32	atoms
+twenty/globalatom.c	twenty/globalatom-atoms.windows-2025.txt	9	-m32 -luser32	atoms
+twenty/globalatom.c	twenty/globalatom-props.windows-2025.txt	14	-luser32	props
+twenty/globalatom.c	twenty/globalatom-props.windows-2025.txt	14	-m32 -luser32	props
+twenty/globalatom.c	twenty/globalatom-messages.windows-2025.txt	6	-luser32	messages
+twenty/globalatom.c	twenty/globalatom-messages.windows-2025.txt	6	-m32 -luser32	messages

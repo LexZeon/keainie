@@ -1,0 +1,9 @@
+same	1
+  parent's	1 'Keainie.Test.Parent'
+  local	0 0
+  add	1
+  delete twice	0 0
+  child's	1
+child's is still here	1 'Keainie.Test.Child'
+child took one	1
+  gone	0

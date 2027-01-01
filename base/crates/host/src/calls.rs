@@ -457,7 +457,7 @@ pub struct Calls<H: Host, P> {
     /// SetProcessDefaultLayout 设的
     default_layout: std::sync::atomic::AtomicU32,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
-    atoms: base_nt::atom::Atoms,
+    atoms: crate::shared::atoms::GlobalAtoms,
     /// 窗口系统自己的原子表（ADR 0228）：窗口类、注册的窗口消息、注册的剪贴板格式共用，和全局原子表是两张（真 Windows 的 Window/class_atom_*）
     user_atoms: base_nt::atom::Atoms,
     /// 窗口类（ADR 0228）：留着借来的 user32 准备的菜单名（[`crate::wine::CLIENT_MENU_NAME_SIZE`]），注销时还回去
@@ -817,7 +817,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             hotkeys: std::sync::Mutex::default(),
             trail: std::sync::Mutex::default(),
             default_layout: std::sync::atomic::AtomicU32::new(0),
-            atoms: base_nt::atom::Atoms::new(),
+            atoms: crate::shared::atoms::GlobalAtoms::new(),
             user_atoms: base_nt::atom::Atoms::user(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::counted(user_objects.clone()),
@@ -7875,6 +7875,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.default_show_window(full, wparam != 0, lparam);
                 0
             }
+            // 文档「WM_WINDOWPOSCHANGING」：最大最小是默认过程收到它才问、才夹的。窗口过程自己吃掉的、带 SWP_NOSENDCHANGING 的
+            // 要多大给多大（whole.c 的 eat）。最小化着的问还是问，不夹（`Window/zn_min_place`）
+            WM_WINDOWPOSCHANGING => {
+                let mut bytes = [0u8; WINDOW_POS_SIZE];
+                let Some(style) = self.windows.with(hwnd, |w| w.style).filter(|&style| asks_min_max(style)) else {
+                    return 0;
+                };
+                if lparam == 0 || !self.memory.read(lparam, &mut bytes) {
+                    return 0;
+                }
+                let Some(mut pos) = WindowPos::from_bytes(&bytes).filter(|pos| pos.flags & SWP_NOSIZE == 0) else {
+                    return 0;
+                };
+                let size = crate::callback::uncounted(|| self.clamp_size(full, pos.cx, pos.cy, false));
+                if let Some(size) = size.filter(|_| style & WS_MINIMIZE == 0) {
+                    (pos.cx, pos.cy) = size;
+                    self.memory.write(lparam, &pos.to_bytes());
+                }
+                0
+            }
             WM_WINDOWPOSCHANGED => {
                 let mut bytes = [0u8; WINDOW_POS_SIZE];
                 if lparam == 0 || !self.memory.read(lparam, &mut bytes) {
@@ -9370,7 +9390,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （[`Calls::prepare_place`]），再一起落下（[`Calls::commit_places`]）：
     /// 1. 动 Z 序的先列出跟着动的（[`base_nt::window::Windows::plan`]：弹窗总在主人上面，动一个，主人、主人别的弹窗一起动），
     ///    跟着动的带 SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE（真 Windows 的 `Window/zo_*`）。每个先问 WM_WINDOWPOSCHANGING，照它带回来的做。
-    /// 2. 要改大小（没有 SWP_NOSIZE）的能拖大小、重叠窗口问最大最小夹住（`Window/resize` 的 0024）。
+    /// 2. 要改大小（没有 SWP_NOSIZE）的能拖大小、重叠窗口问最大最小夹住（`Window/resize` 的 0024），是默认过程收到上一条时做的。
     /// 3. 新的窗口矩形：SWP_NOMOVE 不管 x、y（子窗口的 x、y 从父窗口客户区左上角算），SWP_NOSIZE 不管宽高。
     ///    大小真变了或者有 SWP_FRAMECHANGED，才问 WM_NCCALCSIZE（文档「SetWindowPos」的 SWP_FRAMECHANGED），
     ///    带 NCCALCSIZE_PARAMS（新窗口、旧窗口、旧客户区）和 WINDOWPOS，wParam TRUE；不然客户区跟着窗口挪。
@@ -9611,14 +9631,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.windows.with(asked.hwnd, |w| (w.style, w.ex_style, w.window, w.client, w.parent))?;
         // 最小化着的：问还是问，位置、大小都不变（`Window/zn_min_place`：WM_WINDOWPOSCHANGED 报的还是原来的矩形，照样有 WM_MOVE）
         let iconic = State::of(style) == State::Minimized;
-        if pos.flags & SWP_NOSIZE == 0 && asks_min_max(style) {
-            // 真 Windows 上这一条是 DefWindowProc 收到 WM_WINDOWPOSCHANGING 时发的（文档「WM_WINDOWPOSCHANGING」）
-            send::last_message(|| self.stays_put(&pos, put));
-            let (cx, cy) = self.clamp_size(hwnd, pos.cx, pos.cy, false)?;
-            if !iconic {
-                (pos.cx, pos.cy) = (cx, cy);
-            }
-        }
         let origin = self.parent_client(hwnd, parent);
         let stuck = iconic && to.is_none();
         // `size` 是没夹到 32 位边上以前的宽高：贴着边的窗口照它报、照它比（minpos.c 的 normal_1_1_*、normal_2_1_*）

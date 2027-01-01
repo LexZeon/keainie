@@ -1,0 +1,29 @@
+reply 0	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 1	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 2	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 3	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 4	0 404 version 'HTTP/1.1' text 'No' x 'last' raw 'HTTP/1.1 404 No/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 5	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 6	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 7	0 200 version 'HTTP/1.1' text '' x 'last' raw 'HTTP/1.1 200 /Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 8	0 200 version 'HTTP/1.1' text '' x 'last' raw 'HTTP/1.1 200 /Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 9	0 200 version 'HTTP/1.0' text 'OK' x 'last' raw 'HTTP/1.0 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 10	12152
+reply 11	12152
+reply 12	12152
+reply 13	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 14	12152
+reply 15	12152
+reply 16	12152
+reply 17	0 600 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 600 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 18	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 19	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 20	0 200 version 'HTTP/1.1' text 'OK' x 'a   b' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: a   b//' body 2 hi
+reply 21	12152
+reply 22	12152
+reply 23	12152
+reply 24	0 200 version 'HTTP/1.1' text 'OK' x '' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: //' body 2 hi
+reply 25	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 26	0 200 version 'HTTP/1.1' text 'OK' x 'last' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: last//' body 2 hi
+reply 27	0 200 version 'HTTP/1.1' text 'OK' x '<e9>' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: <e9>//' body 2 hi
+reply 28	0 200 version 'HTTP/1.1' text 'OK' x 'a' x 'b' raw 'HTTP/1.1 200 OK/Connection: close/Content-Length: 2/X: a/X: b//' body 2 hi

@@ -62,8 +62,8 @@ pub enum Kind {
     Line(u32),
     /// 指着第几个参数说的那么多个 32 位的数，只读
     LookInts(usize),
-    /// 同上，只要写回的
-    GiveInts(usize),
+    /// 指着第几个参数说的那么多个这么多字节的东西，只要写回的
+    GiveItems(usize, u32),
     /// 指着这么长的结构，头 4 个字节要正好说的是这么长（文档里各个结构的 cbSize），不对的答 [`Status::INVALID_PARAMETER`]，只读
     Sized(u32),
     /// 同上，要写回
@@ -105,7 +105,7 @@ pub fn message_shape(message: u32, wparam: u64, narrow: bool, keeps_text: bool) 
         0xC4 => Line(unit),
         // EM_SETTABSTOPS、LB_SETTABSTOPS；LB_GETSELITEMS
         0xCB | 0x192 => LookInts(MESSAGE_WPARAM),
-        0x191 => GiveInts(MESSAGE_WPARAM),
+        0x191 => GiveItems(MESSAGE_WPARAM, 4),
         // WM_MDIGETACTIVE 的 BOOL
         0x229 => Give(4),
         // STYLESTRUCT（WM_STYLECHANGING、WM_STYLECHANGED）、WM_GETDPISCALEDSIZE 的 SIZE
@@ -453,7 +453,7 @@ impl Parcel {
                 Kind::GiveText(which, unit) | Kind::GiveName(which, unit) => {
                     parcel.blank(value, short(which) * u64::from(unit), &[], memory)?
                 }
-                Kind::GiveInts(which) => parcel.blank(value, short(which) * 4, &[], memory)?,
+                Kind::GiveItems(which, size) => parcel.blank(value, short(which) * u64::from(size), &[], memory)?,
                 Kind::Line(_) if value == 0 => Argument::Value(0),
                 // 说几个的那个 WORD 自己总要跟着过去
                 Kind::Line(unit) => {
@@ -1352,7 +1352,7 @@ mod tests {
             pack(&[Text, NarrowText, Text, Both(8)], &[BASE + 0xa0, BASE + 0xb0, 0xc123, 0]),
             pack(&[Text16, Name], &[BASE + 0x80, BASE + 0x80]),
             pack(&[CopyData], &[BASE + 0x100]),
-            pack(&[Give(16), Value, GiveText(1, 2), Line(2), GiveInts(1)], &[BASE, 9, BASE, BASE + 0x100, BASE]),
+            pack(&[Give(16), Value, GiveText(1, 2), Line(2), GiveItems(1, 4)], &[BASE, 9, BASE, BASE + 0x100, BASE]),
             (reads, Parcel::copy(0x5000, 0x10, None)),
             (writes, Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]))),
             (NAMED_SHAPE.to_vec(), Parcel::named(&units)),
@@ -1397,7 +1397,7 @@ mod tests {
             for (which, kind) in kinds.iter().enumerate() {
                 let long = match *kind {
                     In(size) | InWide(size) | Out(size) | OutWide(size) | OutUnits(size) => size,
-                    Extended(size) | GiveText(size, _) | GiveName(size, _) | GiveInts(size) => size,
+                    Extended(size) | GiveText(size, _) | GiveName(size, _) | GiveItems(size, _) => size,
                     _ => continue,
                 };
                 let Argument::Value(said) = good.arguments[long] else { panic!("{which}") };

@@ -1,0 +1,90 @@
+root 0	[ k=v]
+root 1	[ k=v]
+root 2	[ k=v]
+root 3	[ k=v]
+root 4	[ k=v]
+root 5	[ k=v]
+root 6	[ k=v]
+root 7	[ k=v]
+root 8	[ k=v]
+foo 0	
+foo 1	[ k=v]
+foo 2	[ k=v]
+foo 3	[ k=v]
+foo 4	[ k=v]
+foo 5	
+foo 6	[ k=v]
+foo 7	[ k=v]
+foo 8	
+fooslash 0	
+fooslash 1	
+fooslash 2	[ k=v]
+fooslash 3	[ k=v]
+fooslash 4	
+fooslash 5	
+fooslash 6	
+fooslash 7	[ k=v]
+fooslash 8	
+none-foo 0	[ k=v]
+none-foo 1	[ k=v]
+none-foo 2	[ k=v]
+none-foo 3	[ k=v]
+none-foo 4	[ k=v]
+none-foo 5	[ k=v]
+none-foo 6	[ k=v]
+none-foo 7	[ k=v]
+none-foo 8	[ k=v]
+none-bar 0	
+none-bar 1	
+none-bar 2	[ k=v]
+none-bar 3	[ k=v]
+none-bar 4	
+none-bar 5	
+none-bar 6	
+none-bar 7	[ k=v]
+none-bar 8	
+none-slash 0	
+none-slash 1	
+none-slash 2	[ k=v]
+none-slash 3	[ k=v]
+none-slash 4	
+none-slash 5	
+none-slash 6	
+none-slash 7	[ k=v]
+none-slash 8	
+none-query 0	
+none-query 1	
+none-query 2	[ k=v]
+none-query 3	[ k=v]
+none-query 4	
+none-query 5	
+none-query 6	
+none-query 7	[ k=v]
+none-query 8	
+noslash 0	
+noslash 1	
+noslash 2	
+noslash 3	
+noslash 4	
+noslash 5	
+noslash 6	
+noslash 7	
+noslash 8	
+empty 0	
+empty 1	
+empty 2	[ k=v]
+empty 3	[ k=v]
+empty 4	
+empty 5	
+empty 6	
+empty 7	[ k=v]
+empty 8	
+bare 0	
+bare 1	
+bare 2	[ k=v]
+bare 3	[ k=v]
+bare 4	
+bare 5	
+bare 6	
+bare 7	[ k=v]
+bare 8	

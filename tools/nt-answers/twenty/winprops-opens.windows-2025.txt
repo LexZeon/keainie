@@ -1,0 +1,32 @@
+null	80070057
+bad	00000000
+  count	80004005 0
+top	00000000
+  count	80004005 0
+child	00000000
+  count	80004005 0
+message	00000000
+  count	80004005 0
+owned	00000000
+  count	80004005 0
+desktop	00000000
+  count	80004005 0
+broadcast	00000000
+  count	80004005 0
+idispatch	80004002 0
+null out	80070057 1
+IUnknown	00000000 00000000
+IPropertyStore	00000000 00000000
+IPropertyStoreCache	80004002 80004002
+INamedPropertyStore	80004002 80004002
+IPropertyStoreCapabilities	80004002 80004002
+IPersistSerializedPropStorage	80004002 80004002
+IPropertySetStorage	80004002 80004002
+IPropertyBag	80004002 80004002
+IPersistStream	80004002 80004002
+IMarshal	00000000 00000000
+IAgileObject	80004002 80004002
+IObjectWithSite	80004002 80004002
+IClassFactory	80004002 80004002
+same	0
+refs	2 1 0

@@ -1,0 +1,14 @@
+set	00000000
+destroyed	00000000 type 0
+destroyed count	80004005 0
+destroyed set	80070578
+destroyed after set	00000000 type 0
+destroyed commit	00000000
+destroyed store	00000000
+visible	00000000 type 31 'Maker.Seen'
+hidden	00000000 type 31 'Maker.Seen'
+shown	00000000 type 31 'Maker.Seen'
+child now	00000000 type 31 'Maker.Seen'
+process id	00000000
+window of it	00000000 type 0
+count	80004005 0

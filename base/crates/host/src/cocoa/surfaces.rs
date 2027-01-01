@@ -285,8 +285,18 @@ impl Surface {
         self.read_region(0, 0, self.width, self.height)
     }
 
+    /// 同 [`Surface::read`]，像素带着自己的透明度（0xAARRGGBB）
+    pub(crate) fn read_clear(&self) -> Option<Vec<u32>> {
+        self.read_with(0, 0, self.width, self.height, 0)
+    }
+
     /// IOSurfaceRef.h：按实际行距，只取 GetPixel、BitBlt 要的那块。
     pub(crate) fn read_region(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Vec<u32>> {
+        self.read_with(x, y, width, height, 0xff00_0000)
+    }
+
+    /// 每个像素或上 `solid`
+    fn read_with(&self, x: u32, y: u32, width: u32, height: u32, solid: u32) -> Option<Vec<u32>> {
         if x.checked_add(width)? > self.width || y.checked_add(height)? > self.height {
             return None;
         }
@@ -303,7 +313,7 @@ impl Surface {
             for line in y..y + height {
                 let start = base.add(line as usize * row).cast::<u32>().add(x as usize);
                 let line = std::slice::from_raw_parts(start, width as usize);
-                pixels.extend(line.iter().map(|p| p | 0xff00_0000));
+                pixels.extend(line.iter().map(|p| p | solid));
             }
             IOSurfaceUnlock(surface, READ_ONLY, seed);
             Some(pixels)
@@ -413,7 +423,7 @@ impl Screen {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn for_panel(panel: &panel::Panel, scale: i32) -> Option<Self> {
         let (device, _) = metal()?;
-        let view = create_view(panel.client(), device, None, scale);
+        let view = create_view(panel.client(), device, None, scale, false);
         if view.is_null() {
             return None;
         }
@@ -429,8 +439,8 @@ impl Screen {
         Some(Self { view: view as usize, output: Output::new(layer as usize), last: None, worker: None, direct: false })
     }
 
-    /// 窗口在 Mac 上没有那一半的（子窗口）答 None
-    pub fn new(hwnd: u32) -> Option<Self> {
+    /// 窗口在 Mac 上没有那一半的（子窗口）答 None。`keeps`：画的像素带着透明度（像素格式有 alpha 位，[`behind`]）
+    pub fn new(hwnd: u32, keeps: bool) -> Option<Self> {
         let runtime = runtime()?;
         let (device, _) = metal()?;
         let (view, layer) = crate::macdrv::layer_on(hwnd, device)?;
@@ -438,6 +448,9 @@ impl Screen {
         unsafe {
             with_integer(runtime, layer, c"setPixelFormat:", BGRA8);
             with_bool(runtime, layer, c"setFramebufferOnly:", false);
+            if keeps {
+                offscreen::pooled(runtime, || behind::keep(runtime, layer));
+            }
         }
         Some(Self {
             view: view as usize,
