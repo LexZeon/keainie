@@ -1,0 +1,136 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：等合成器的一拍；没人接的 WinRT 错误说出是什么
+
+DCompositionWaitForCompositorClock、DCompositionBoostCompositorClock：和主屏一样快的拍子，也可以连着等几个句柄（twenty/compclock.c）。
+RoReportUnhandledError 在 warn+combase 时写出错误号和它的说明：程序自己把错误吞掉、界面停住时，靠它找缺什么。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -5,6 +5,7 @@
+ 
+ SOURCES = \
+ 	caps.c \
++	clock.c \
+ 	device.c \
+ 	winrt.c \
+ 	device3.idl \
+--- /dev/null
++++ b/dlls/dcomp/clock.c
+@@ -0,0 +1,81 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 等合成器的下一拍（Learn 有公开文档：DCompositionWaitForCompositorClock、DCompositionBoostCompositorClock）。
++ * 每帧要叫一次程序的界面靠它定步子。拍子照主屏的刷新率数，和 IDXGIOutput::WaitForVBlank 用同一个起点，两边不会错开。
++ * 答案照考题 twenty/compclock.c（Windows Server 2025，64 位）：等到句柄答它的次序，等到拍子答句柄的个数，
++ * 不给时间就只看一眼句柄；传错东西答的是 NTSTATUS，不动 LastError。真 Windows 的 32 位程序传两个以上句柄会认错，不学。 */
++#include <stdarg.h>
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "winternl.h"
++
++#define MOST_HANDLES 32  /* 文档里的 DCOMPOSITION_MAX_WAITFORCOMPOSITORCLOCK_OBJECTS */
++
++/* 一拍有多长（QPC 的格数）。换屏、改刷新率不常有，问一回要两毫秒，五秒问一回就够 */
++static LONGLONG tick_length(LONGLONG now, LONGLONG frequency)
++{
++    static LONG rate = 60;
++    static LONGLONG asked;
++    LONGLONG last = InterlockedCompareExchange64(&asked, 0, 0);
++
++    if ((!last || now - last > 5 * frequency) && InterlockedCompareExchange64(&asked, now, last) == last)
++    {
++        DEVMODEW mode = { .dmSize = sizeof(mode) };
++
++        if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
++            InterlockedExchange(&rate, mode.dmDisplayFrequency);
++    }
++    return frequency / InterlockedCompareExchange(&rate, 0, 0);
++}
++
++DWORD WINAPI DCompositionWaitForCompositorClock(UINT count, const HANDLE *handles, DWORD timeout)
++{
++    LARGE_INTEGER now, frequency, wait;
++    LONGLONG length, left;
++    BOOL ticks = FALSE;
++    NTSTATUS status;
++
++    if (count > MOST_HANDLES || (count && !handles)) return STATUS_INVALID_PARAMETER;
++
++    wait.QuadPart = (LONGLONG)timeout * -10000;
++    if (timeout)
++    {
++        QueryPerformanceFrequency(&frequency);
++        QueryPerformanceCounter(&now);
++        length = tick_length(now.QuadPart, frequency.QuadPart);
++        left = length - now.QuadPart % length;
++        /* 往上凑：早醒一点，下一回就会立刻回来 */
++        left = (left * 10000000 + frequency.QuadPart - 1) / frequency.QuadPart;
++        if (timeout == INFINITE || left <= -wait.QuadPart)
++        {
++            wait.QuadPart = -left;
++            ticks = TRUE;
++        }
++    }
++
++    if (count) status = NtWaitForMultipleObjects(count, handles, WaitAny, TRUE, &wait);
++    else if (!NT_ERROR(status = NtDelayExecution(TRUE, &wait)) && status != STATUS_USER_APC) status = STATUS_TIMEOUT;
++
++    return status == STATUS_TIMEOUT && ticks ? count : status;
++}
++
++/* 请合成器走得快些：这里的拍子本来就是屏幕最快的那个，只照样数开关的次数 */
++HRESULT WINAPI DCompositionBoostCompositorClock(BOOL enable)
++{
++    static LONG boosts;
++    LONG was;
++
++    if (enable)
++    {
++        InterlockedIncrement(&boosts);
++        return S_OK;
++    }
++    do
++    {
++        if (!(was = InterlockedCompareExchange(&boosts, 0, 0))) return E_FAIL;
++    } while (InterlockedCompareExchange(&boosts, was - 1, was) != was);
++    return S_OK;
++}
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -13,10 +13,12 @@
+ @ stub CreateEffectDescription
+ @ stub DCompositionAttachMouseDragToHwnd
+ @ stub DCompositionAttachMouseWheelToHwnd
++@ stdcall DCompositionBoostCompositorClock(long)
+ @ stdcall DCompositionCreateDevice2(ptr ptr ptr)
+ @ stdcall DCompositionCreateDevice3(ptr ptr ptr)
+ @ stdcall DCompositionCreateDevice(ptr ptr ptr)
+ @ stdcall DCompositionCreateSurfaceHandle(long ptr ptr)
++@ stdcall DCompositionWaitForCompositorClock(long ptr long)
+ @ stub DeserializeEffectDescription
+ @ stdcall -private DllCanUnloadNow()
+ @ stdcall -private DllGetActivationFactory(ptr ptr)
+--- a/dlls/combase/roerror.c
++++ b/dlls/combase/roerror.c
+@@ -532,6 +532,17 @@
+     TRACE("%p.\n", info);
+ 
+     if (!info) return E_INVALIDARG;
++    if (WARN_ON(combase))
++    {
++        BSTR description = NULL, message = NULL, sid = NULL;
++        HRESULT error = S_OK;
++
++        IRestrictedErrorInfo_GetErrorDetails(info, &description, &error, &message, &sid);
++        WARN("Nobody caught %#lx, %s, %s.\n", error, debugstr_w(description), debugstr_w(message));
++        SysFreeString(description);
++        SysFreeString(message);
++        SysFreeString(sid);
++    }
+     if (!(module = GetModuleHandleW(L"twinapi.appcore.dll"))) return S_OK;
+     if ((report = (void *)GetProcAddress(module, "__wine_report_unhandled_error"))) report(info);
+     return S_OK;

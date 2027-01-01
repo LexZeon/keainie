@@ -1,0 +1,4 @@
+thread 0: 60 ticks
+thread 1: 60 ticks
+thread 2: 60 ticks
+thread 3: 60 ticks

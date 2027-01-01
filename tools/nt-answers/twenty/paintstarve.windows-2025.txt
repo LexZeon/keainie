@@ -1,0 +1,15 @@
+dirtied between begin and end: paints lots, timers none, posts none
+dirtied after end: paints lots, timers none, posts none
+never begins: paints lots, timers none, posts none
+posts to itself: paints none, timers none, posts lots
+posts and dirties: paints none, timers none, posts lots
+timer on another window: paints lots, timers none, posts none
+dirties another window: paints lots, timers none, posts none
+order 0: apt
+order 1: appppppppppp
+order 2: appppppppppp
+slider dirtied at stage 0: draws one or two, timers about half, still dirty 0
+slider dirtied at stage 1: draws lots, timers none, still dirty 1
+slider dirtied at stage 2: draws one or two, timers about half, still dirty 0
+slider dirtied at stage 3: draws lots, timers none, still dirty 1
+slider dirtied at stage 4: draws one or two, timers about half, still dirty 0

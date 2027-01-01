@@ -290,6 +290,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             wants
         };
         if self.windows.with(u64::from(hwnd), wants) == Some(true) {
+            self.spare_from_outer(hwnd);
             let _ = self.send(hwnd, WM_PAINT, 0, 0);
             self.sync_paint(hwnd);
         }
@@ -297,6 +298,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             for child in self.windows.children(hwnd) {
                 self.paint_now(child, true);
             }
+        }
+    }
+
+    /// 当场画一个有要画的地方的子窗口，外面几层就不再欠它占的那块：整个窗口（有形状的照形状），不管它自己欠的是一块还是全部，
+    /// 在发 WM_PAINT 以前就去掉；一层层往外，到带 WS_CLIPCHILDREN 的为止，那一层和它外面的不动，别的线程的也不动。不然外层以后
+    /// 再擦背景，会把已经画好的子窗口盖掉。平常取 WM_PAINT 来画的、ValidateRect 的都不去掉
+    /// （真 Windows 2022、2025 的 tools/nt-answers/twenty/kidpaint.c、kidstay.c）
+    fn spare_from_outer(&self, hwnd: u32) {
+        let look = |w: &mut Held| (!w.update.region.is_empty()).then(|| (w.extent(), w.parent, w.thread));
+        let Some((own, mut at, thread)) = self.windows.with(u64::from(hwnd), look).flatten() else { return };
+        // 父窗口不会绕成圈，没了的答 None
+        while at != 0 {
+            let outer = self.windows.with(u64::from(at), |w| {
+                if w.style & WS_CLIPCHILDREN != 0 || w.thread != thread {
+                    return 0;
+                }
+                if !w.update.region.is_empty() {
+                    let held = own.seen_from(w.client.left, w.client.top);
+                    w.off_card().update.spare(&held);
+                }
+                w.parent
+            });
+            let Some(outer) = outer else { return };
+            self.sync_paint(at);
+            at = outer;
         }
     }
 

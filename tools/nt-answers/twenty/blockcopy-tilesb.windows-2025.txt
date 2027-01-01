@@ -1,0 +1,8 @@
+second 1 1
+tiling: 0, mips 0 0 0 0, shape 0 0 0, n 0, first 858993459 13107 13107 858993459
+now
+  map 80070057 with a buffer 80070057  went by
+later
+  map 80070057 with a buffer 80070057  went by
+removed 00000000
+done

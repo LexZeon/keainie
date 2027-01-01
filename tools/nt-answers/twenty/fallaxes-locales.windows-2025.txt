@@ -1,0 +1,30 @@
+zh-cn 53ef: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+zh-cn 7231: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+zh-cn 56fe: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+zh-cn 3042: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+zh-cn ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+zh-cn 2460: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+zh-tw 53ef: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+zh-tw 7231: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+zh-tw 56fe: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+zh-tw 3042: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+zh-tw ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+zh-tw 2460: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ja-jp 53ef: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ja-jp 7231: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ja-jp 56fe: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ja-jp 3042: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ja-jp ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ja-jp 2460: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ko-kr 53ef: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ko-kr 7231: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ko-kr 56fe: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ko-kr 3042: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ko-kr ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ko-kr 2460: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ 53ef: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ 7231: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ 56fe: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+ 3042: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+ 2460: 00000000 1 1.00 Segoe UI Symbol w400 s5 x0 sim0

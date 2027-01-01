@@ -1,0 +1,16 @@
+desktop: 00000000
+asked for eab22ac1: 00000000
+asked for 0002df05: 00000000
+asked for d30c1661: 00000000
+asked for 6d5140c1: 00000000
+asked for 000214e2: 80004002
+asked for 00000114: 80004002
+browser: 00000000
+its window: 00000000 Progman
+view: 00000000
+view's window: 00000000 SHELLDLL_DefView
+background: 00000000 IShellFolderViewDual3
+dual: 00000000
+application: 00000000 IShellDispatch6
+dispatch 2: 00000000
+run: 00000000

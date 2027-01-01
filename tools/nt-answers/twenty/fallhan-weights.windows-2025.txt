@@ -1,0 +1,420 @@
+en-us 53ef w100 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+en-us 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+en-us ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+en-us 53ef w100 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+en-us 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+en-us ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+en-us 53ef w300 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+en-us 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+en-us ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+en-us 53ef w300 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+en-us 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+en-us ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+en-us 53ef w350 s0 -: 00000000 1 Yu Gothic UI w350 s0 has 1 1.00
+en-us 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+en-us 53ef w350 s2 -: 00000000 1 Yu Gothic UI w350 s1 has 1 1.00
+en-us 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+en-us ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+en-us 53ef w500 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+en-us 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 53ef w500 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+en-us 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+en-us ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+en-us 53ef w600 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+en-us 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+en-us ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+en-us 53ef w600 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+en-us 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+en-us ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+en-us 53ef w700 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+en-us 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+en-us ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+en-us 53ef w700 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+en-us 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+en-us ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+en-us 53ef w900 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+en-us 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+en-us ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+en-us 53ef w900 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+en-us 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+en-us ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-cn 53ef w100 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-cn 7231 w100 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-cn ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-cn 53ef w100 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-cn 7231 w100 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-cn ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-cn 53ef w300 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-cn 7231 w300 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-cn ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-cn 53ef w300 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-cn 7231 w300 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-cn ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-cn 53ef w350 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w350 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-cn 53ef w350 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-cn 7231 w350 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-cn ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-cn 53ef w500 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w500 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 53ef w500 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-cn 7231 w500 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-cn ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+zh-cn 53ef w600 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn 7231 w600 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-cn 53ef w600 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn 7231 w600 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-cn 53ef w700 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn 7231 w700 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-cn 53ef w700 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn 7231 w700 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-cn 53ef w900 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn 7231 w900 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-cn ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-cn 53ef w900 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn 7231 w900 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-cn ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-tw 53ef w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-tw 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-tw ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-tw 53ef w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-tw 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-tw ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-tw 53ef w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-tw 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-tw ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-tw 53ef w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-tw 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-tw ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-tw 53ef w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-tw 53ef w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-tw 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-tw ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-tw 53ef w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 53ef w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-tw 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-tw ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+zh-tw 53ef w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-tw 53ef w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-tw 53ef w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-tw 53ef w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-tw 53ef w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-tw ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-tw 53ef w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-tw ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hk 53ef w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hk 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hk ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hk 53ef w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hk 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hk ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hk 53ef w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hk 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hk ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hk 53ef w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hk 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hk ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hk 53ef w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hk 53ef w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hk 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hk ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hk 53ef w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 53ef w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hk 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hk ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+zh-hk 53ef w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hk 53ef w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hk 53ef w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hk 53ef w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hk 53ef w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hk ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hk 53ef w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hk ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja-jp 53ef w100 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+ja-jp 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ja-jp ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja-jp 53ef w100 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+ja-jp 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ja-jp ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja-jp 53ef w300 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+ja-jp 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ja-jp ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja-jp 53ef w300 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+ja-jp 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ja-jp ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja-jp 53ef w350 s0 -: 00000000 1 Yu Gothic UI w350 s0 has 1 1.00
+ja-jp 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja-jp 53ef w350 s2 -: 00000000 1 Yu Gothic UI w350 s1 has 1 1.00
+ja-jp 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ja-jp ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja-jp 53ef w500 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+ja-jp 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 53ef w500 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+ja-jp 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ja-jp ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ja-jp 53ef w600 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+ja-jp 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja-jp ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja-jp 53ef w600 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+ja-jp 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja-jp ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja-jp 53ef w700 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+ja-jp 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja-jp ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja-jp 53ef w700 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+ja-jp 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja-jp ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja-jp 53ef w900 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+ja-jp 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja-jp ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja-jp 53ef w900 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+ja-jp 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja-jp ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 53ef w100 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ko-kr ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko-kr 53ef w100 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko-kr 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ko-kr ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko-kr 53ef w300 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ko-kr ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko-kr 53ef w300 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko-kr 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ko-kr ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko-kr 53ef w350 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko-kr 53ef w350 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko-kr 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ko-kr ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko-kr 53ef w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 53ef w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko-kr 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ko-kr ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko-kr 53ef w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko-kr ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 53ef w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko-kr ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 53ef w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko-kr ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 53ef w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko-kr ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 53ef w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko-kr ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko-kr 53ef w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko-kr 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko-kr ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hans 53ef w100 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-hans 7231 w100 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-hans ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hans 53ef w100 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-hans 7231 w100 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-hans ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hans 53ef w300 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-hans 7231 w300 s0 -: 00000000 1 Microsoft YaHei UI w290 s0 has 1 1.00
+zh-hans ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hans 53ef w300 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-hans 7231 w300 s2 -: 00000000 1 Microsoft YaHei UI w290 s1 has 1 1.00
+zh-hans ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hans 53ef w350 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w350 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hans 53ef w350 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-hans 7231 w350 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-hans ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hans 53ef w500 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w500 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 53ef w500 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-hans 7231 w500 s2 -: 00000000 1 Microsoft YaHei UI w400 s1 has 1 1.00
+zh-hans ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+zh-hans 53ef w600 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans 7231 w600 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hans 53ef w600 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans 7231 w600 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hans 53ef w700 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans 7231 w700 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hans 53ef w700 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans 7231 w700 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hans 53ef w900 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans 7231 w900 s0 -: 00000000 1 Microsoft YaHei UI w700 s0 has 1 1.00
+zh-hans ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hans 53ef w900 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans 7231 w900 s2 -: 00000000 1 Microsoft YaHei UI w700 s1 has 1 1.00
+zh-hans ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hant 53ef w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hant 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hant ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hant 53ef w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hant 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hant ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hant 53ef w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hant 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+zh-hant ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hant 53ef w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hant 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+zh-hant ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hant 53ef w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+zh-hant 53ef w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hant 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hant ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+zh-hant 53ef w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 53ef w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hant 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+zh-hant ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+zh-hant 53ef w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hant 53ef w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hant 53ef w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hant 53ef w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+zh-hant 53ef w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+zh-hant ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+zh-hant 53ef w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+zh-hant ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja 53ef w100 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+ja 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ja ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja 53ef w100 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+ja 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ja ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja 53ef w300 s0 -: 00000000 1 Yu Gothic UI w300 s0 has 1 1.00
+ja 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ja ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja 53ef w300 s2 -: 00000000 1 Yu Gothic UI w300 s1 has 1 1.00
+ja 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ja ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja 53ef w350 s0 -: 00000000 1 Yu Gothic UI w350 s0 has 1 1.00
+ja 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ja 53ef w350 s2 -: 00000000 1 Yu Gothic UI w350 s1 has 1 1.00
+ja 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ja ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ja 53ef w500 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+ja 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 53ef w500 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+ja 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ja ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ja 53ef w600 s0 -: 00000000 1 Yu Gothic UI w600 s0 has 1 1.00
+ja 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja 53ef w600 s2 -: 00000000 1 Yu Gothic UI w600 s1 has 1 1.00
+ja 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja 53ef w700 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+ja 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja 53ef w700 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+ja 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ja 53ef w900 s0 -: 00000000 1 Yu Gothic UI w700 s0 has 1 1.00
+ja 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ja ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ja 53ef w900 s2 -: 00000000 1 Yu Gothic UI w700 s1 has 1 1.00
+ja 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ja ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 53ef w100 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w100 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ko ac00 w100 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko 53ef w100 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko 7231 w100 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ko ac00 w100 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko 53ef w300 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w300 s0 -: 00000000 1 Microsoft JhengHei UI w290 s0 has 1 1.00
+ko ac00 w300 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko 53ef w300 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko 7231 w300 s2 -: 00000000 1 Microsoft JhengHei UI w290 s1 has 1 1.00
+ko ac00 w300 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko 53ef w350 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w350 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko ac00 w350 s0 -: 00000000 1 Malgun Gothic w300 s0 has 1 1.00
+ko 53ef w350 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko 7231 w350 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ko ac00 w350 s2 -: 00000000 1 Malgun Gothic w300 s1 has 1 1.00
+ko 53ef w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w500 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko ac00 w500 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 53ef w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko 7231 w500 s2 -: 00000000 1 Microsoft JhengHei UI w400 s1 has 1 1.00
+ko ac00 w500 s2 -: 00000000 1 Malgun Gothic w400 s1 has 1 1.00
+ko 53ef w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 7231 w600 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko ac00 w600 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 53ef w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 7231 w600 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko ac00 w600 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 53ef w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 7231 w700 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko ac00 w700 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 53ef w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 7231 w700 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko ac00 w700 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 53ef w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 7231 w900 s0 -: 00000000 1 Microsoft JhengHei UI w700 s0 has 1 1.00
+ko ac00 w900 s0 -: 00000000 1 Malgun Gothic w700 s0 has 1 1.00
+ko 53ef w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00
+ko 7231 w900 s2 -: 00000000 1 Microsoft JhengHei UI w700 s1 has 1 1.00
+ko ac00 w900 s2 -: 00000000 1 Malgun Gothic w700 s1 has 1 1.00

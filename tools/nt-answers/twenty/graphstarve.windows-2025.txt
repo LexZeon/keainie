@@ -1,0 +1,81 @@
+starving while stopped
+  before: graph 00000000 0, A 0 B 0
+  told 00000000
+  after: graph 00000000 0, A 0 B 0
+starving while paused
+  before: event d, 0 0
+  before: event e, 0 0
+  before: graph 00000000 1, A 1 B 1
+  told 00000000
+  after: graph 00000000 1, A 1 B 1
+starving while running
+  before: graph 00000000 2, A 2 B 2
+  told 00000000
+  there B pause
+  there A pause
+  there B run
+  there A run
+  after: event e, 0 0
+  after: graph 00000000 2, A 2 B 2
+  told five times
+  there B pause
+  there A pause
+  there B run
+  there A run
+  there B pause
+  there A pause
+  there B run
+  there A run
+  there B pause
+  there A pause
+  there B run
+  there A run
+  there B pause
+  there A pause
+  there B run
+  there A run
+  there B pause
+  there A pause
+  there B run
+  there A run
+  after: event e, 0 0
+  after: event e, 0 0
+  after: event e, 0 0
+  after: event e, 0 0
+  after: event e, 0 0
+  after: graph 00000000 2, A 2 B 2
+ours to handle 00000000
+  after: event 17, 3 4
+  after: graph 00000000 2, A 2 B 2
+back 00000000
+  stopped: graph 00000000 0, A 0 B 0
+complete: cancel 00000000 restore 00000000
+user abort: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+error abort: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+time: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+repaint: told 00000000, reaches us 0, cancel 00000000 restore 00000000
+stream stopped: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+still playing: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+error still playing: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+palette: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+size: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+quality: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+clock: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+paused: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+opening: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+buffering: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+full screen lost: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+need restart: told 00000000, reaches us 0, cancel 00000000 restore 00000000
+starvation: cancel 00000000 restore 00000000
+segment started: told 00000000, reaches us 0, cancel 80070057 restore 80070057
+end of segment: told 00000000, reaches us 0, cancel 80070057 restore 80070057
+length: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+step: told 00000000, reaches us 0, cancel 00000000 restore 00000000
+device lost: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+sample needed: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+latency: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+processing: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+scrub: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+timecode: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+unused: told 00000000, reaches us 1, cancel 80070057 restore 80070057
+ours: told 00000000, reaches us 1, cancel 80070057 restore 80070057

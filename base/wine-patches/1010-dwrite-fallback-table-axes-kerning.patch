@@ -1,0 +1,876 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite：系统的替补字体照真机的表挑，带轴的新口子，一个字的字距
+
+系统的替补字体表照 Windows Server 2025 逐字问来的答案重写（twenty/fallmap.cpp、fallhan.cpp、falllow.cpp）：中日韩的字照语言挑字体，
+简体才有的字不再落到日文字体上画成方框；希腊、越南、埃塞俄比亚、高棉等九十来块以前没人管的字有了字体。
+一段字连到哪里：中日韩按块断开，后面的字排在前面的字体里有就从那里断开（twenty/fallaxes.cpp 的 pairs）。
+IDWriteFontFallback1::MapCharacters 照轴的值挑字体，以前没做（twenty/fallaxes.cpp）；字体面报自己的轴，不可变的字体也有四样。
+GetKerningPairAdjustments 只给一个字、一个不给都是成，以前答参数不对，WinUI 3 碰到就停住（twenty/kernone.cpp）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -224,6 +224,18 @@
+     return script < Script_LastId ? debugstr_fourcc(dwritescripts_properties[script].props.isoScriptCode) : "undefined";
+ }
+ 
++/* 中日韩的字先给这种语言自己的字体，它没有的再按次序往下找，找到有这个字的为止。每一段的次序照真 Windows 一格一格问来的
++   （tools/nt-answers/twenty/fbmap.cpp），范围和次序都是；英文界面里的汉字先给日文字体，日文里没有的（爱、图）给正黑，再没有给雅黑。 */
++#define SIMPLIFIED  L"Microsoft YaHei UI"
++#define TRADITIONAL L"Microsoft JhengHei UI"
++#define JAPANESE    L"Yu Gothic UI"
++#define KOREAN      L"Malgun Gothic"
++#define SYMBOLS     L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math"
++#define SIGNS       L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math"
++
++/* 上面几家都没有的，再找这几家字全的，总比画一个方框好 */
++#define REST        L", Arial Unicode MS, Hiragino Sans GB, Geneva, Apple Symbols"
++
+ static const struct fallback_description
+ {
+     const char *ranges;
+@@ -232,12 +244,10 @@
+ }
+ system_fallback_config[] =
+ {
+-    /* Latin, Combining Diacritical Marks */
+-    { "0000-007F, 0080-00FF, 0100-017F, 0180-024F, "
+-      "0250-02AF, 02B0-02FF, 0300-036F", L"Tahoma" },
+-
+-    /* Cyrillic, Cyrillic Supplement */
+-    { "0400-052F",              L"Tahoma" },
++    /* 拉丁、希腊、西里尔和它们的扩展、组合符号、连字：真机都给 Segoe UI */
++    { "0000-052F, 1AB0-1AFF, 1C80-1C8F, 1D00-1FFF, 2C60-2C7F, 2DE0-2DFF, 2E17, 2E32-2E3B, "
++      "A640-A69F, A700-A7FF, AB30-AB6F, FB00-FB06, FE20-FE23",
++                                L"Segoe UI, Tahoma, Arial, Geneva, Arial Unicode MS, DIN, Baskerville" },
+ 
+     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
+ 
+@@ -271,8 +281,90 @@
+ 
+     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
+ 
+-    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
++    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, Arial Unicode MS, Helvetica" },
+ 
++    /* 前一家是真机（Windows Server 2025，考题 twenty/falllow.cpp）给的，后面是它没装时 Mac 上字最全的 */
++    { "1200-139F, AB00-AB2F",   L"Ebrima, Kefa III" },
++    { "13A0-13FF, AB70-ABBF",   L"Gadugi, Galvji" },
++    { "1400-167F, 18B0-18FF, 11AB0-11ABF", L"Gadugi, Euphemia UCAS" },
++    { "1680-169F, 16A0-16FF, 10450-1047F", L"Segoe UI Historic, Apple Symbols" },
++    { "1780-17FF, 19E0-19FF",   L"Leelawadee UI, Khmer MN" },
++    { "1B00-1B7F",              L"Sans Serif Collection, Noto Serif Balinese" },
++    { "1C90-1CBF",              L"Segoe UI, Helvetica" },
++    { "1CD0-1CFF",              L"Nirmala UI, Tamil Sangam MN, Noto Sans Sharada" },
++    { "A830-A83F",              L"Nirmala UI, Mukta Mahee" },
++    { "A8E0-A8FF, 111E0-111FF", L"Nirmala UI" },
++    { "AA80-AADF",              L"Sans Serif Collection, Noto Sans Tai Viet" },
++    { "AAE0-AAFF, ABC0-ABFF",   L"Sans Serif Collection, Noto Sans Meetei Mayek" },
++    { "10000-100FF",            L"Sans Serif Collection, Noto Sans Linear B" },
++    { "10100-1013F",            L"Sans Serif Collection, Apple Symbols" },
++    { "10280-1029F, 102A0-102DF", L"Segoe UI Historic, Geneva" },
++    { "102E0-102FF",            L"Sans Serif Collection, Noto Sans Coptic" },
++    { "10300-1032F",            L"Segoe UI Historic, Noto Sans Old" },
++    { "10330-1034F",            L"Segoe UI Historic, Noto Sans Gothic" },
++    { "10350-1037F",            L"Sans Serif Collection, Noto Sans Old Permic" },
++    { "10380-1039F",            L"Segoe UI Historic, Noto Sans Ugaritic" },
++    { "103A0-103DF",            L"Segoe UI Historic, Noto Sans Old Persian" },
++    { "10400-1044F, 1D100-1D1FF, 1D2C0-1D35F", L"Segoe UI Symbol, Apple Symbols" },
++    { "10480-104AF",            L"Ebrima, Noto Sans Osmanya" },
++    { "104B0-104FF",            L"Gadugi, Noto Sans Osage" },
++    { "10500-1052F",            L"Sans Serif Collection, Noto Sans Elbasan" },
++    { "10530-1056F",            L"Sans Serif Collection, Noto Sans Caucasian Albanian" },
++    { "10600-1077F",            L"Sans Serif Collection, Noto Sans Linear A" },
++    { "10800-1083F",            L"Segoe UI Historic, Noto Sans Cypriot" },
++    { "10840-1085F",            L"Segoe UI Historic, Noto Sans Imperial Aramaic" },
++    { "10860-1087F",            L"Sans Serif Collection, Noto Sans Palmyrene" },
++    { "10880-108AF",            L"Sans Serif Collection, Noto Sans Nabataean" },
++    { "108E0-108FF",            L"Sans Serif Collection, Noto Sans Hatran" },
++    { "10900-1091F",            L"Segoe UI Historic, Noto Sans Phoenician" },
++    { "10920-1093F",            L"Segoe UI Historic, Noto Sans Lydian" },
++    { "10980-1099F, 109A0-109FF", L"Sans Serif Collection, Noto Sans Meroitic" },
++    { "10A00-10A5F",            L"Segoe UI Historic, Noto Sans Kharoshthi" },
++    { "10A60-10A7F",            L"Segoe UI Historic, Noto Sans Old South Arabian" },
++    { "10A80-10A9F",            L"Sans Serif Collection, Noto Sans Old North Arabian" },
++    { "10AC0-10AFF",            L"Sans Serif Collection, Noto Sans Manichaean" },
++    { "10B00-10B3F",            L"Sans Serif Collection, Noto Sans Avestan" },
++    { "10B40-10B5F",            L"Segoe UI Historic, Noto Sans Inscriptional Parthian" },
++    { "10B60-10B7F",            L"Segoe UI Historic, Noto Sans Inscriptional Pahlavi" },
++    { "10B80-10BAF",            L"Sans Serif Collection, Noto Sans Psalter Pahlavi" },
++    { "10C00-10C4F",            L"Segoe UI Historic, Noto Sans Old Turkic" },
++    { "10C80-10CFF",            L"Sans Serif Collection, Noto Sans Old Hungarian" },
++    { "10D00-10D3F",            L"Sans Serif Collection, Noto Sans Hanifi Rohingya" },
++    { "10E80-10EBF",            L"Sans Serif Collection, Noto Serif Yezidi" },
++    { "11000-1107F",            L"Segoe UI Historic, Tamil Sangam MN" },
++    { "11080-110CF",            L"Sans Serif Collection, Noto Sans Kaithi" },
++    { "110D0-110FF",            L"Nirmala UI, Noto Sans Sora Sompeng" },
++    { "11100-1114F",            L"Nirmala UI, Noto Sans Chakma" },
++    { "11150-1117F",            L"Sans Serif Collection, Noto Sans Mahajani" },
++    { "11180-111DF",            L"Sans Serif Collection, Noto Sans Sharada" },
++    { "11200-1124F",            L"Sans Serif Collection, Noto Sans Khojki" },
++    { "11280-112AF",            L"Sans Serif Collection, Noto Sans Multani" },
++    { "112B0-112FF",            L"Sans Serif Collection, Noto Sans Khudawadi" },
++    { "11300-1137F, 11FC0-11FFF", L"Sans Serif Collection, Tamil Sangam MN" },
++    { "11400-1147F",            L"Sans Serif Collection, Noto Sans Newa" },
++    { "11480-114DF",            L"Sans Serif Collection, Noto Sans Tirhuta" },
++    { "11580-115FF",            L"Sans Serif Collection, Noto Sans Siddham" },
++    { "11600-1165F",            L"Sans Serif Collection, Noto Sans Modi" },
++    { "11680-116CF",            L"Sans Serif Collection, Noto Sans Takri" },
++    { "11700-1174F",            L"Sans Serif Collection, Noto Serif Ahom" },
++    { "118A0-118FF",            L"Sans Serif Collection, Noto Sans Warang Citi" },
++    { "11AC0-11AFF",            L"Sans Serif Collection, Noto Sans Pau Cin Hau" },
++    { "11C00-11C6F",            L"Sans Serif Collection, Noto Sans Bhaiksuki" },
++    { "11C70-11CBF",            L"Sans Serif Collection, Noto Sans Marchen" },
++    { "11D00-11D5F",            L"Sans Serif Collection, Noto Sans Masaram Gondi" },
++    { "11D60-11DAF",            L"Sans Serif Collection, Noto Sans Gunjala Gondi" },
++    { "12000-1254F",            L"Segoe UI Historic, Noto Sans Cuneiform" },
++    { "13000-1345F",            L"Segoe UI Historic, Noto Sans Egyptian Hieroglyphs" },
++    { "16A40-16A6F",            L"Sans Serif Collection, Noto Sans Mro" },
++    { "16AD0-16AFF",            L"Sans Serif Collection, Noto Sans Bassa Vah" },
++    { "16B00-16B8F",            L"Sans Serif Collection, Noto Sans Pahawh Hmong" },
++    { "16F00-16F9F",            L"Sans Serif Collection, Noto Sans Miao" },
++    { "1E100-1E14F",            L"Sans Serif Collection, Noto Serif Hmong Nyiakeng" },
++    { "1E2C0-1E2FF",            L"Sans Serif Collection, Noto Sans Wancho" },
++    { "1E7E0-1E7FF",            L"Ebrima" },
++    { "1E800-1E8DF",            L"Sans Serif Collection, Noto Sans Mende Kikakui" },
++    { "1E900-1E95F",            L"Ebrima, Noto Sans Adlam" },
++
+     /* Hangul Jamo               - 1100-11FF
+        Hangul Compatibility Jamo - 3130-318F
+        Enc. CJK (Paren Hangul)   - 3200-321F
+@@ -284,12 +376,8 @@
+     { "1100-11FF, 3130-318F, "
+       "3200-321F, 3260-327F, "
+       "A960-A97F, AC00-D7FF, "
+-      "D7B0-D7FF",              L"Noto Sans CJK KR" },
++      "D7B0-D7FF",              KOREAN L", Arial Unicode MS" },
+ 
+-    { "1680-169F",              L"Noto Sans Ogham" },
+-
+-    { "16A0-16FF",              L"Noto Sans Runic" },
+-
+     { "1700-171F",              L"Noto Sans Tagalog" },
+     { "1720-173F",              L"Noto Sans Hanunoo" },
+     { "1740-175F",              L"Noto Sans Buhid" },
+@@ -329,48 +417,64 @@
+                                 L"Segoe UI Emoji, Noto Color Emoji, "
+                                 L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2" },
+ 
++    /* 标点、货币、字母样的符号、数字、箭头、算符、圈起来的字、制表符、几何图形、杂项符号：中日韩的语言先用自己的字体 */
++    { "2000-209F, 20A0-20CF, 2100-23FF, 2460-27BF", SIMPLIFIED L", " JAPANESE L", " SYMBOLS REST, L"zh-Hans" },
++    { "2000-209F, 20A0-20CF, 2100-23FF, 2460-27BF", TRADITIONAL L", " JAPANESE L", " SYMBOLS REST, L"zh-Hant" },
++    { "2000-209F, 20A0-20CF, 2100-23FF, 2460-27BF", JAPANESE L", " SYMBOLS REST, L"ja" },
++    { "2000-209F, 20A0-20CF, 2100-23FF, 2460-27BF", KOREAN L", " SYMBOLS L", " JAPANESE REST, L"ko" },
++
+     /* General Punctuation     - 2000-206F
+        Currency Symbols        - 20A0-20CF
+        Letterlike Symbols      - 2100-214F
+        Number Forms, Arrows    - 2150-21FF
+        Geometric Shapes        - 25A0-25FF */
+-    { "2000-206F, 20A0-20CF, 2100-214F, 2150-21FF, 25A0-25FF",
+-                                L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math" },
++    { "2000-206F, 20A0-20CF, 2100-214F, 2150-21FF, 25A0-25FF", SYMBOLS L", " JAPANESE REST },
+ 
+     /* Other symbols, from Superscripts to Miscellaneous Symbols and Arrows, and those outside of the BMP. */
+-    { "2070-209F, 20D0-20FF, 2200-2BFF, 1D400-1D7FF, 1F000-1FBFF",
+-                                L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math" },
+-
+-    /* CJK Symbols and Punctuation, Enclosed CJK Letters and Months, CJK Compatibility. What languages that use them
+-       take from their own fonts is above. */
+-    { "3000-303F, 3200-33FF",   L"Segoe UI Symbol, Noto Sans CJK SC, Noto Sans CJK JP, Noto Sans CJK KR" },
++    { "2070-209F, 20D0-20FF, 2200-2BFF, 1D400-1D7FF, 1F000-1FBFF", SIGNS L", " JAPANESE REST },
+ 
++    { "2C00-2C5F",              L"Segoe UI Historic, Noto Sans Glagolitic" },
++    { "2E00-2E7F",              L"Segoe UI Symbol, Segoe UI, Geneva" },
+     { "2C80-2CFF",              L"Noto Sans Coptic" },
++    { "2D80-2DDF",              L"Ebrima, Noto Sans Ethiopic, Kefa III" },
++    { "FE24-FE2F",              L"Segoe UI Symbol, Noto Sans Caucasian Albanian" },
+     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
+ 
+-    /* CJK Radicals Supplement - 2E80-2EFF */
++    /* 康熙部首、描述字形的符号、笔画：什么语言都给同一家 */
++    { "2F00-2FDF",              JAPANESE L", " TRADITIONAL L", " SIMPLIFIED REST },
++    { "2FF0-2FFF",              SIMPLIFIED L", " JAPANESE L", " TRADITIONAL REST },
++    { "31C0-31EF",              TRADITIONAL L", " JAPANESE L", " SIMPLIFIED REST },
+ 
+-    { "2E80-2EFF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "2E80-2EFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "2E80-2EFF",              L"Noto Sans CJK KR", L"ko" },
++    /* CJK Radicals Supplement     - 2E80-2EFF
++       CJK Symbols and Punctuation - 3000-303F
++       Hiragana, Katakana          - 3040-30FF
++       Bopomofo                    - 3100-312F
++       Kanbun, Bopomofo Extended   - 3190-31BF
++       Katakana Phonetic Ext.      - 31F0-31FF
++       Enc. CJK, CJK Compatibility - 3220-33FF
++       CJK Unified Ext A           - 3400-4DBF
++       CJK Unified                 - 4E00-9FFF
++       CJK Compatibility Ideographs - F900-FAFF
++       Vertical, Compatibility and Small Forms - FE10-FE6F
++       Halfwidth and Fullwidth Forms - FF00-FFEF */
+ 
+-    /* CJK Symbols and Punctuation - 3000-303F
+-       Hiragana                    - 3040-309F
+-       Katakana                    - 30A0-30FF
+-       Katakana Phonetic Ext.      - 31F0-31FF */
++    { "2E80-2EFF, 3000-312F, 3190-31BF, 31F0-31FF, 3220-9FFF, F900-FAFF, FE10-FE6F, FF00-FFEF, 20000-3FFFF",
++                                SIMPLIFIED L", " TRADITIONAL L", " JAPANESE L", " KOREAN L", Segoe UI Symbol" REST, L"zh-Hans" },
++    { "2E80-2EFF, 3000-312F, 3190-31BF, 31F0-31FF, 3220-9FFF, F900-FAFF, FE10-FE6F, FF00-FFEF, 20000-3FFFF",
++                                TRADITIONAL L", " JAPANESE L", " SIMPLIFIED L", " KOREAN L", Segoe UI Symbol" REST, L"zh-Hant" },
+ 
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR", L"ko" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP" },
++    { "3000-30FF, F900-FAFF, FE10-FE4F, FF00-FFEF",
++                                KOREAN L", " JAPANESE L", " TRADITIONAL L", " SIMPLIFIED REST, L"ko" },
++    { "3220-32FF",              L"Segoe UI Symbol, " JAPANESE L", " KOREAN L", " TRADITIONAL L", " SIMPLIFIED REST, L"ko" },
++    { "3300-33FF",              KOREAN L", Segoe UI Symbol, " JAPANESE L", " TRADITIONAL L", " SIMPLIFIED REST, L"ko" },
++    { "3400-9FFF, 20000-3FFFF", KOREAN L", " TRADITIONAL L", " SIMPLIFIED L", " JAPANESE REST, L"ko" },
+ 
+-    /* CJK Unified Ext A - 3400-4DBF
+-       CJK Unified       - 4E00-9FFF */
++    { "3220-33FF, FE30-FE6F",   JAPANESE L", " TRADITIONAL L", " SIMPLIFIED L", " KOREAN L", Segoe UI Symbol" REST, L"ja" },
+ 
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR", L"ko" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP" },
++    { "3220-33FF",              L"Segoe UI Symbol, " JAPANESE L", " TRADITIONAL L", " SIMPLIFIED L", " KOREAN REST },
++    { "3100-312F, FE10-FE6F",   TRADITIONAL L", " JAPANESE L", " SIMPLIFIED L", " KOREAN REST },
++    { "2E80-2EFF, 3000-30FF, 3190-31BF, 31F0-31FF, 3400-9FFF, F900-FAFF, FF00-FFEF, 20000-3FFFF",
++                                JAPANESE L", " TRADITIONAL L", " SIMPLIFIED L", " KOREAN REST },
+ 
+     { "A000-A4CF",              L"Noto Sans Yi" },
+     { "A4D0-A4FF",              L"Noto Sans Lisu" },
+@@ -383,33 +487,6 @@
+     { "A930-A95F",              L"Noto Sans Rejang" },
+     { "A980-A9DF",              L"Noto Sans Javanese" },
+     { "AA00-AA5F",              L"Noto Sans Cham" },
+-
+-    /* CJK Compatibility Ideographs - F900-FAFF */
+-
+-    { "F900-FAFF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "F900-FAFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "F900-FAFF",              L"Noto Sans CJK KR", L"ko" },
+-    { "F900-FAFF",              L"Noto Sans CJK JP" },
+-
+-    /* Vertical Forms - FE10-FE1F */
+-
+-    { "FE10-FE1F",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FE10-FE1F",              L"Noto Sans CJK KR", L"ko" },
+-    { "FE10-FE1F",              L"Noto Sans CJK TC" },
+-
+-    /* CJK Compatibility Forms - FE30-FE4F
+-       Small Form Variants     - FE50-FE6F */
+-
+-    { "FE30-FE6F",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FE30-FE6F",              L"Noto Sans CJK KR", L"ko" },
+-    { "FE30-FE6F",              L"Noto Sans CJK JP", L"ja" },
+-    { "FE30-FE6F",              L"Noto Sans CJK TC" },
+-
+-    /* Halfwidth and Fullwidth Forms */
+-    { "FF00-FFEF",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FF00-FFEF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "FF00-FFEF",              L"Noto Sans CJK KR", L"ko" },
+-    { "FF00-FFEF",              L"Noto Sans CJK JP" },
+ };
+ 
+ struct text_source_context
+@@ -591,14 +668,37 @@
+     const WCHAR *base_family;
+     WCHAR locales[4][LOCALE_NAME_MAX_LENGTH];
+     unsigned int count;
++    const WCHAR *cjk;
+ };
+ 
++/* 系统自己的规则只分简体、繁体、日文、韩文，别的一律当没说（fbloc.cpp 的 han 问了三十七种写法）：
++ * zh、zh-CHS、zh-CHT、yue 也算没说。 */
++static const WCHAR *fallback_cjk_locale(const WCHAR *name)
++{
++    static const struct { const WCHAR *name, *locale; BOOL whole; } names[] =
++    {
++        { L"zh-Hans", L"zh-Hans" }, { L"zh-Hant", L"zh-Hant" }, { L"ja", L"ja" }, { L"ko", L"ko" },
++        { L"zh-CN", L"zh-Hans", TRUE }, { L"zh-SG", L"zh-Hans", TRUE },
++        { L"zh-TW", L"zh-Hant", TRUE }, { L"zh-HK", L"zh-Hant", TRUE }, { L"zh-MO", L"zh-Hant", TRUE },
++    };
++    size_t i, length;
++
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++    {
++        length = wcslen(names[i].name);
++        if (wcsnicmp(name, names[i].name, length)) continue;
++        if (!name[length] || (!names[i].whole && name[length] == '-')) return names[i].locale;
++    }
++    return NULL;
++}
++
+ static void fallback_request_init(struct fallback_request *request, const struct fallback_data *data,
+         const WCHAR *locale_name, const WCHAR *base_family)
+ {
+     request->data = data;
+     request->base_family = base_family;
+     request->count = 0;
++    request->cjk = fallback_cjk_locale(locale_name);
+     lstrcpynW(request->locales[0], locale_name, LOCALE_NAME_MAX_LENGTH);
+     while (request->count < ARRAY_SIZE(request->locales) && *request->locales[request->count])
+     {
+@@ -618,22 +718,39 @@
+ 
+         if (!fallback_mapping_contains_character(mapping, ch)) continue;
+         if (mapping->base_family && (!request->base_family || wcsicmp(mapping->base_family, request->base_family))) continue;
+-        if (mapping->locale)
++        if (mapping->locale && mapping->system)
+         {
++            if (!request->cjk || wcsicmp(mapping->locale, request->cjk)) continue;
++        }
++        else if (mapping->locale)
++        {
+             for (j = 0; j < request->count; ++j) if (!wcsicmp(mapping->locale, request->locales[j])) break;
+-            /* 系统的规则只认写得一样的 */
+-            if (j == request->count || (j && mapping->system)) continue;
++            if (j == request->count) continue;
+         }
+         return mapping;
+     }
+     return NULL;
+ }
+ 
++/* 系统那张表里，中日韩的字按块断开：标点、假名、汉字、全角各算一段，同一家字体也不连着（考题 twenty/fallaxes.cpp 的 pairs） */
++static unsigned int fallback_block(UINT32 ch)
++{
++    static const UINT32 starts[] = { 0x2e80, 0x3000, 0x3040, 0x3100, 0x3130, 0x3190, 0x31c0, 0x31f0, 0x3200, 0x3300, 0x3400,
++            0xa000, 0xf900, 0xfb00, 0xfe10, 0xfe30, 0xfe50, 0xff00, 0x10000 };
++    unsigned int i = 0;
++
++    while (i < ARRAY_SIZE(starts) && ch >= starts[i]) ++i;
++    return i;
++}
++
+ /* 两个字能不能算一段：程序自己加的每一条，要么都含，要么都不含，不管那一条用不用得上 */
+-static BOOL fallback_request_same_run(const struct fallback_request *request, UINT32 first, UINT32 ch)
++static BOOL fallback_request_same_run(const struct fallback_request *request, const struct fallback_mapping *found,
++        UINT32 first, UINT32 ch)
+ {
+     size_t i;
+ 
++    if (found && found->system && fallback_block(first) != fallback_block(ch)) return FALSE;
++
+     for (i = 0; i < request->data->count; ++i)
+     {
+         const struct fallback_mapping *mapping = &request->data->mappings[i];
+@@ -2592,11 +2709,76 @@
+     }
+ 
+     return mapped;
++}
++
++/* How many characters come before the first one that the font has. The first one is known to be missing. */
++static UINT32 fallback_font_get_missing_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
++        UINT32 position, UINT32 length)
++{
++    struct text_source_context context;
++    UINT32 missing = 0;
++
++    text_source_context_init(&context, source, position, length);
++    while (!text_source_get_next_u32_char(&context))
++    {
++        if (missing && !fallback_is_joined(&context) && IDWriteFont3_HasCharacter(font, context.ch)) break;
++        missing += text_source_get_char_length(&context);
++    }
++
++    return missing;
+ }
+ 
++static HRESULT create_looking_font(IDWriteFontCollection *collection, const WCHAR *name, const struct font_look *look,
++        REFIID riid, void **obj)
++{
++    IDWriteFontFamily *family;
++    BOOL exists = FALSE;
++    IDWriteFont *font;
++    HRESULT hr;
++    UINT32 i;
++
++    *obj = NULL;
++
++    hr = IDWriteFontCollection_FindFamilyName(collection, name, &i, &exists);
++    if (FAILED(hr))
++        return hr;
++
++    if (!exists)
++        return E_FAIL;
++
++    hr = IDWriteFontCollection_GetFontFamily(collection, i, &family);
++    if (FAILED(hr))
++        return hr;
++
++    hr = fontfamily_match_look(family, look, &font);
++    IDWriteFontFamily_Release(family);
++
++    if (SUCCEEDED(hr))
++    {
++        hr = IDWriteFont_QueryInterface(font, riid, obj);
++        IDWriteFont_Release(font);
++    }
++
++    return hr;
++}
++
++HRESULT create_matching_font(IDWriteFontCollection *collection, const WCHAR *name, DWRITE_FONT_WEIGHT weight,
++        DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, REFIID riid, void **obj)
++{
++    struct font_look look = { .weight = weight, .style = style, .stretch = stretch };
++
++    return create_looking_font(collection, name, &look, riid, obj);
++}
++
++static HRESULT create_font_by_look(IDWriteFontCollection *collection, const WCHAR *name, const struct font_look *look,
++        IDWriteFont3 **font)
++{
++    return create_looking_font(collection, name, look, &IID_IDWriteFont3, (void **)font);
++}
++
+ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallback, IDWriteTextAnalysisSource *source,
+-        UINT32 position, UINT32 text_length, const WCHAR *base_family, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
+-        DWRITE_FONT_STRETCH stretch, IDWriteFont **ret_font, UINT32 *ret_length, float *scale)
++        UINT32 position, UINT32 text_length, const WCHAR *base_family, const struct font_look *look,
++        IDWriteFont **ret_font, UINT32 *ret_length, float *scale)
+ {
+     const struct fallback_mapping *mapping = NULL;
+     struct text_source_context context;
+@@ -2631,7 +2813,7 @@
+     while (!text_source_get_next_u32_char(&context))
+     {
+         if (!(mapping && fallback_is_joined(&context)) && (fallback_request_find(&request, context.ch) != mapping
+-                || !fallback_request_same_run(&request, first, context.ch))) break;
++                || !fallback_request_same_run(&request, mapping, first, context.ch))) break;
+         mapped += text_source_get_char_length(&context);
+     }
+ 
+@@ -2646,12 +2828,13 @@
+     /* Go through families in the mapping, use first family that supports some of the input. */
+     for (i = 0; i < mapping->families_count; ++i)
+     {
+-        if (SUCCEEDED(create_matching_font(mapping->collection ? mapping->collection : fallback->systemcollection,
+-                mapping->families[i], weight, style, stretch, &IID_IDWriteFont3, (void **)&font)))
++        if (SUCCEEDED(create_font_by_look(mapping->collection ? mapping->collection : fallback->systemcollection,
++                mapping->families[i], look, &font)))
+         {
+-            /* The next family gets the same characters. */
++            /* The next family gets the characters up to the first one that this family has. */
+             if (!(length = fallback_font_get_supported_length(font, source, position, mapped)))
+             {
++                mapped = fallback_font_get_missing_length(font, source, position, mapped);
+                 IDWriteFont3_Release(font);
+                 continue;
+             }
+@@ -2671,40 +2854,6 @@
+     return S_OK;
+ }
+ 
+-HRESULT create_matching_font(IDWriteFontCollection *collection, const WCHAR *name, DWRITE_FONT_WEIGHT weight,
+-        DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, REFIID riid, void **obj)
+-{
+-    IDWriteFontFamily *family;
+-    BOOL exists = FALSE;
+-    IDWriteFont *font;
+-    HRESULT hr;
+-    UINT32 i;
+-
+-    *obj = NULL;
+-
+-    hr = IDWriteFontCollection_FindFamilyName(collection, name, &i, &exists);
+-    if (FAILED(hr))
+-        return hr;
+-
+-    if (!exists)
+-        return E_FAIL;
+-
+-    hr = IDWriteFontCollection_GetFontFamily(collection, i, &family);
+-    if (FAILED(hr))
+-        return hr;
+-
+-    hr = IDWriteFontFamily_GetFirstMatchingFont(family, weight, stretch, style, &font);
+-    IDWriteFontFamily_Release(family);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        hr = IDWriteFont_QueryInterface(font, riid, obj);
+-        IDWriteFont_Release(font);
+-    }
+-
+-    return hr;
+-}
+-
+ /* Length of the leading part that Segoe UI Symbol has in the private use area, and that has glyphs in the font. */
+ static UINT32 fallback_font_get_private_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
+         UINT32 position, UINT32 length)
+@@ -2758,17 +2907,12 @@
+     return ascii;
+ }
+ 
+-static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
++static HRESULT fallback_map(const struct dwrite_fontfallback *fallback, IDWriteTextAnalysisSource *source,
+         UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
+-        DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, UINT32 *mapped_length,
+-        IDWriteFont **ret_font, float *scale)
++        const struct font_look *look, UINT32 *mapped_length, IDWriteFont **ret_font, float *scale)
+ {
+-    struct dwrite_fontfallback *fallback = impl_from_IDWriteFontFallback1(iface);
+     IDWriteFont3 *font;
+ 
+-    TRACE("%p, %p, %u, %u, %p, %s, %u, %u, %u, %p, %p, %p.\n", iface, source, position, length,
+-        basecollection, debugstr_w(basefamily), weight, style, stretch, mapped_length, ret_font, scale);
+-
+     *mapped_length = 0;
+     *ret_font = NULL;
+     *scale = 1.0f;
+@@ -2784,8 +2928,7 @@
+ 
+     if (basefamily && *basefamily)
+     {
+-        if (SUCCEEDED(create_matching_font(basecollection, basefamily, weight, style, stretch,
+-                &IID_IDWriteFont, (void **)&font)))
++        if (SUCCEEDED(create_font_by_look(basecollection, basefamily, look, &font)))
+         {
+             IDWriteFont3 *letters;
+ 
+@@ -2801,8 +2944,7 @@
+                not installed has no letters, and its digits and spaces are as wide as pictures. */
+             if (!wcsicmp(basefamily, L"Segoe UI Emoji") && !IDWriteFont3_HasCharacter(font, 'a')
+                     && fallback_split_ascii(source, position, &length)
+-                    && SUCCEEDED(create_matching_font(fallback->systemcollection, L"Segoe UI", weight, style, stretch,
+-                    &IID_IDWriteFont, (void **)&letters)))
++                    && SUCCEEDED(create_font_by_look(fallback->systemcollection, L"Segoe UI", look, &letters)))
+             {
+                 IDWriteFont3_Release(font);
+                 font = letters;
+@@ -2819,8 +2961,8 @@
+ 
+         /* Segoe UI Symbol has icons in the private use area (up to U+E2FE), that Segoe MDL2 Assets has at the same places. What
+            stands in for it when it's not installed does not have them. */
+-        if (!wcsicmp(basefamily, L"Segoe UI Symbol") && SUCCEEDED(create_matching_font(fallback->systemcollection,
+-                L"Segoe MDL2 Assets", weight, style, stretch, &IID_IDWriteFont, (void **)&font)))
++        if (!wcsicmp(basefamily, L"Segoe UI Symbol") && SUCCEEDED(create_font_by_look(fallback->systemcollection,
++                L"Segoe MDL2 Assets", look, &font)))
+         {
+             if ((*mapped_length = fallback_font_get_private_length(font, source, position, length)))
+             {
+@@ -2831,18 +2973,60 @@
+         }
+     }
+ 
+-    return fallback_map_characters(fallback, source, position, length, basefamily, weight, style, stretch, ret_font, mapped_length, scale);
++    return fallback_map_characters(fallback, source, position, length, basefamily, look, ret_font, mapped_length, scale);
+ }
+ 
++static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
++        UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
++        DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, UINT32 *mapped_length,
++        IDWriteFont **ret_font, float *scale)
++{
++    struct dwrite_fontfallback *fallback = impl_from_IDWriteFontFallback1(iface);
++    struct font_look look = { .weight = weight, .style = style, .stretch = stretch };
++
++    TRACE("%p, %p, %u, %u, %p, %s, %u, %u, %u, %p, %p, %p.\n", iface, source, position, length,
++        basecollection, debugstr_w(basefamily), weight, style, stretch, mapped_length, ret_font, scale);
++
++    return fallback_map(fallback, source, position, length, basecollection, basefamily, &look, mapped_length, ret_font, scale);
++}
++
++/* 照轴的值要字体的那一种，答的是字体面（真 Windows 的答案：tools/nt-answers/twenty/fallaxes.cpp）。和老口子不同的两处：
++ * 没给字体集就不看基本字体；没有字也把基本字体答出来。 */
+ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
+     UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
+     DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 values_count, UINT32 *mapped_length, FLOAT *scale,
+     IDWriteFontFace5 **ret_fontface)
+ {
+-    FIXME("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
++    struct dwrite_fontfallback *fallback = impl_from_IDWriteFontFallback1(iface);
++    struct font_look look = { .axis_values = axis_values, .axis_values_count = axis_values ? values_count : 0, .axes = TRUE };
++    IDWriteFontFace *fontface;
++    IDWriteFont *font = NULL;
++    HRESULT hr = S_OK;
++
++    TRACE("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
+             debugstr_w(basefamily), axis_values, values_count, mapped_length, scale, ret_fontface);
+ 
+-    return E_NOTIMPL;
++    *mapped_length = 0;
++    *scale = 1.0f;
++    *ret_fontface = NULL;
++
++    if (!source) return E_INVALIDARG;
++    if (!basecollection || (basefamily && !*basefamily)) basefamily = NULL;
++
++    if (length)
++        hr = fallback_map(fallback, source, position, length, basecollection, basefamily, &look, mapped_length, &font, scale);
++    else if (basefamily)
++        create_font_by_look(basecollection, basefamily, &look, (IDWriteFont3 **)&font);
++
++    if (FAILED(hr) || !font) return hr;
++
++    hr = IDWriteFont_CreateFontFace(font, &fontface);
++    IDWriteFont_Release(font);
++    if (FAILED(hr)) return hr;
++
++    hr = IDWriteFontFace_QueryInterface(fontface, &IID_IDWriteFontFace5, (void **)ret_fontface);
++    IDWriteFontFace_Release(fontface);
++    return hr;
+ }
+ 
+ static const IDWriteFontFallback1Vtbl fontfallbackvtbl =
+@@ -3262,39 +3446,34 @@
+ {
+     struct dwrite_fontfallback_builder *builder;
+     IDWriteFontFallbackBuilder *builder_iface;
+-    unsigned int range_count, families_count, neutral;
++    unsigned int range_count, families_count;
+     IDWriteFactory7 *factory = param;
+     DWRITE_UNICODE_RANGE ranges[128];
+-    WCHAR *families[8], *str;
++    WCHAR *families[16], *str;
+     HRESULT hr;
+     size_t i;
+ 
+     if (FAILED(create_fontfallback_builder_internal(factory, &builder))) return FALSE;
+     builder_iface = &builder->IDWriteFontFallbackBuilder_iface;
+ 
+-    /* 有地区的在前，哪里都行的在后 */
+-    for (neutral = 0; neutral < 2; ++neutral)
++    /* 表里写在前面的先用：表情在各种语言自己的字体前面 */
++    for (i = 0; i < ARRAY_SIZE(system_fallback_config); ++i)
+     {
+-        for (i = 0; i < ARRAY_SIZE(system_fallback_config); ++i)
+-        {
+-            const struct fallback_description *entry = &system_fallback_config[i];
++        const struct fallback_description *entry = &system_fallback_config[i];
+ 
+-            if ((entry->locale == NULL) != neutral) continue;
++        system_fallback_parse_ranges(entry->ranges, ranges, ARRAY_SIZE(ranges), &range_count);
+ 
+-            system_fallback_parse_ranges(entry->ranges, ranges, ARRAY_SIZE(ranges), &range_count);
++        /* TODO: reuse the buffer */
++        str = wcsdup(entry->families);
++        system_fallback_parse_families(str, families, ARRAY_SIZE(families), &families_count);
+ 
+-            /* TODO: reuse the buffer */
+-            str = wcsdup(entry->families);
+-            system_fallback_parse_families(str, families, ARRAY_SIZE(families), &families_count);
+-
+-            if (FAILED(hr = IDWriteFontFallbackBuilder_AddMapping(builder_iface, ranges, range_count,
+-                    (const WCHAR **)families, families_count, NULL, entry->locale, NULL, 1.0f)))
+-            {
+-                WARN("Failed to add mapping, hr %#lx.\n", hr);
+-            }
+-
+-            free(str);
++        if (FAILED(hr = IDWriteFontFallbackBuilder_AddMapping(builder_iface, ranges, range_count,
++                (const WCHAR **)families, families_count, NULL, entry->locale, NULL, 1.0f)))
++        {
++            WARN("Failed to add mapping, hr %#lx.\n", hr);
+         }
++
++        free(str);
+     }
+     for (i = 0; i < builder->data.count; ++i)
+         builder->data.mappings[i].system = TRUE;
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -356,6 +356,17 @@
+ extern void release_system_fontfallback(IDWriteFontFallback1 *fallback);
+ extern void release_system_fallback_data(void);
+ extern HRESULT create_fontfallback_builder(IDWriteFactory7 *factory, IDWriteFontFallbackBuilder **builder);
++/* 要什么样子的字体：老口子说重量、斜不斜、宽窄，新口子给一串轴的值 */
++struct font_look
++{
++    DWRITE_FONT_WEIGHT weight;
++    DWRITE_FONT_STYLE style;
++    DWRITE_FONT_STRETCH stretch;
++    const DWRITE_FONT_AXIS_VALUE *axis_values;
++    UINT32 axis_values_count;
++    BOOL axes;
++};
++extern HRESULT fontfamily_match_look(IDWriteFontFamily *family, const struct font_look *look, IDWriteFont **font);
+ extern HRESULT create_matching_font(IDWriteFontCollection *collection, const WCHAR *family, DWRITE_FONT_WEIGHT weight,
+         DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, REFIID riid, void **obj);
+ extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 face_index,
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -1571,13 +1571,13 @@
+ 
+     TRACE("%p, %u, %p, %p.\n", iface, count, glyphs, values);
+ 
+-    if (!(glyphs || values) || !count)
+-        return E_INVALIDARG;
++    if (!values) return count ? E_INVALIDARG : S_OK;
+ 
+-    if (!glyphs || count == 1)
++    /* 一个字没有字距可调，不算错（考题 twenty/kernone.cpp） */
++    if (!glyphs || count < 2)
+     {
+         memset(values, 0, count * sizeof(*values));
+-        return E_INVALIDARG;
++        return glyphs || !count ? S_OK : E_INVALIDARG;
+     }
+ 
+     return opentype_get_kerning_pairs(fontface, count, glyphs, values);
+@@ -2041,19 +2041,51 @@
+     TRACE("%p, %p.\n", iface, context);
+ }
+ 
+-static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
++/* 字体文件自己的样子，当场描粗、压斜的不算。可变字体现在只画得出缺省的那一个，报的也是它。 */
++static HRESULT fontface_get_axes(const struct dwrite_fontface *fontface, struct dwrite_var_axis **axis, unsigned int *count)
+ {
+-    FIXME("%p: stub\n", iface);
++    struct file_stream_desc stream_desc;
+ 
+-    return 0;
++    stream_desc.stream = fontface->stream;
++    stream_desc.face_type = fontface->type;
++    stream_desc.face_index = fontface->index;
++    return opentype_get_font_var_axis(&stream_desc, axis, count);
++}
++
++static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
++{
++    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
++    struct dwrite_var_axis *axis;
++    unsigned int count = 0;
++
++    TRACE("%p.\n", iface);
++
++    if (SUCCEEDED(fontface_get_axes(fontface, &axis, &count))) free(axis);
++    return count;
+ }
+ 
+ static HRESULT WINAPI dwritefontface5_GetFontAxisValues(IDWriteFontFace5 *iface, DWRITE_FONT_AXIS_VALUE *axis_values,
+         UINT32 value_count)
+ {
+-    FIXME("%p, %p, %u: stub\n", iface, axis_values, value_count);
++    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
++    struct dwrite_var_axis *axis;
++    unsigned int i, count;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %u.\n", iface, axis_values, value_count);
++
++    if (FAILED(hr = fontface_get_axes(fontface, &axis, &count))) return hr;
++
++    /* 多出来的格子清零，放不下一格也不写 */
++    if (value_count) memset(axis_values, 0, value_count * sizeof(*axis_values));
++    if (value_count < count) hr = E_NOT_SUFFICIENT_BUFFER;
++    else for (i = 0; i < count; ++i)
++    {
++        axis_values[i].axisTag = axis[i].tag;
++        axis_values[i].value = axis[i].default_value;
++    }
++    free(axis);
++    return hr;
+ }
+ 
+ static BOOL WINAPI dwritefontface5_HasVariations(IDWriteFontFace5 *iface)
+@@ -3218,6 +3250,53 @@
+     return S_OK;
+ }
+ 
++static const IDWriteFontFamily2Vtbl fontfamilyvtbl;
++
++/* 一族里最像的那一个：和照轴排出来的单子头一个一样，不把整张单子都造出来 */
++HRESULT fontfamily_match_look(IDWriteFontFamily *iface, const struct font_look *look, IDWriteFont **ret)
++{
++    struct dwrite_fontfamily *family;
++    struct matching_font best = {0}, match;
++    struct matching_request req;
++    struct dwrite_font_data *data;
++    size_t i;
++    HRESULT hr;
++
++    *ret = NULL;
++
++    if (!look->axes || iface->lpVtbl != (const IDWriteFontFamilyVtbl *)&fontfamilyvtbl)
++        return IDWriteFontFamily_GetFirstMatchingFont(iface, look->weight, look->stretch, look->style, ret);
++
++    family = impl_from_IDWriteFontFamily2((IDWriteFontFamily2 *)iface);
++    if (FAILED(hr = matching_request_from_axes(&req, look->axis_values, look->axis_values_count))) return hr;
++
++    for (i = 0; i < family->data->count; ++i)
++    {
++        if (family->data->fonts[i]->simulations) continue;
++        matching_font_init(&match, family->data->fonts[i], &req);
++        if (!best.data || matching_font_compare(&match, &best) < 0) best = match;
++    }
++    if (!best.data) return DWRITE_E_NOFONT;
++    if (!best.simulations) return create_font_from_data(family, best.data, (IDWriteFont3 **)ret);
++
++    /* 描粗、压斜的那几个多半装字体时就造好了 */
++    for (i = 0; i < family->data->count; ++i)
++    {
++        data = family->data->fonts[i];
++        if (data->simulations == best.simulations && data->file == best.data->file && data->face_index == best.data->face_index)
++            return create_font_from_data(family, data, (IDWriteFont3 **)ret);
++    }
++
++    hr = init_font_data_from_font(best.data, best.simulations, best.simulations == DWRITE_FONT_SIMULATIONS_BOLD ? L"Bold"
++            : best.simulations == DWRITE_FONT_SIMULATIONS_OBLIQUE ? L"Oblique" : L"Bold Oblique", &data);
++    if (SUCCEEDED(hr))
++    {
++        hr = create_font_from_data(family, data, (IDWriteFont3 **)ret);
++        release_font_data(data);
++    }
++    return hr;
++}
++
+ static HRESULT WINAPI dwritefontfamily_GetMatchingFonts(IDWriteFontFamily2 *iface, DWRITE_FONT_WEIGHT weight,
+         DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, IDWriteFontList **ret)
+ {
+--- a/dlls/dwrite/opentype.c
++++ b/dlls/dwrite/opentype.c
+@@ -6958,19 +6958,22 @@
+ 
+     opentype_get_font_table(stream_desc, MS_FVAR_TAG, &fvar);
+ 
+-    if (!(header = table_read_ensure(&fvar, 0, sizeof(*header)))) goto done;
+-    if (!(GET_BE_WORD(header->major_version) == 1 && GET_BE_WORD(header->minor_version) == 0))
++    /* 不可变的字体也有重量、宽窄、斜体、斜角四样（考题 twenty/fallaxes.cpp） */
++    count = 0;
++    records = NULL;
++    if ((header = table_read_ensure(&fvar, 0, sizeof(*header))))
+     {
+-        WARN("Unexpected fvar version.\n");
+-        goto done;
++        if (GET_BE_WORD(header->major_version) == 1 && GET_BE_WORD(header->minor_version) == 0)
++        {
++            count = GET_BE_WORD(header->axis_count);
++            size = GET_BE_WORD(header->axis_size);
++            if (size != sizeof(*records)
++                    || !(records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), size * count)))
++                count = 0;
++        }
++        else WARN("Unexpected fvar version.\n");
+     }
+ 
+-    count = GET_BE_WORD(header->axis_count);
+-    size = GET_BE_WORD(header->axis_size);
+-
+-    if (!count || size != sizeof(*records)) goto done;
+-    if (!(records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), size * count))) goto done;
+-
+     if (!(*axis = calloc(count + 4, sizeof(**axis))))
+     {
+         hr = E_OUTOFMEMORY;
+@@ -6997,10 +7000,10 @@
+     {
+         opentype_get_font_properties(stream_desc, &props);
+         if (!has_wght) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WEIGHT, props.weight);
+-        if (!has_ital) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_ITALIC,
+-                props.style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
+         if (!has_wdth) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WIDTH,
+                 width_axis_values[props.stretch]);
++        if (!has_ital) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_ITALIC,
++                props.style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
+         if (!has_slnt) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_SLANT, props.slant_angle);
+     }
+ 

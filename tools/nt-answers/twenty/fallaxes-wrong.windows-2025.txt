@@ -1,0 +1,32 @@
+no length: 00000000 0 1.00 Segoe UI w400 s5 x0 sim0
+no length, no such font: 00000000 0 1.00 none
+no length, no font: 00000000 0 1.00 none
+no length, other script: 00000000 0 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 0: Segoe UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI 1: Segoe UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI 2: Segoe UI w400 s5 x2 sim0 var0 wght=400.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI 3: Segoe UI w700 s5 x2 sim0 var0 wght=700.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial 0: Arial w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial 1: Arial w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial 2: Arial w400 s5 x2 sim0 var0 wght=400.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial 3: Arial w700 s5 x2 sim0 var0 wght=700.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Light 0: Segoe UI w300 s5 x0 sim0 var0 wght=300.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Light 1: Segoe UI w700 s5 x0 sim1 var0 wght=300.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Light 2: Segoe UI w300 s5 x2 sim0 var0 wght=300.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Light 3: Segoe UI w700 s5 x2 sim1 var0 wght=300.00 wdth=100.00 ital=1.00 slnt=-12.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial Black 0: Arial w900 s5 x0 sim0 var0 wght=900.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial Black 1: Arial w900 s5 x0 sim0 var0 wght=900.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial Black 2: Arial w900 s5 x1 sim2 var0 wght=900.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Arial Black 3: Arial w900 s5 x1 sim2 var0 wght=900.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Consolas 0: Consolas w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Consolas 1: Consolas w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Consolas 2: Consolas w400 s5 x2 sim0 var0 wght=400.00 wdth=100.00 ital=1.00 slnt=-11.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Consolas 3: Consolas w700 s5 x2 sim0 var0 wght=700.00 wdth=100.00 ital=1.00 slnt=-11.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Cambria Math 0: Cambria Math w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Cambria Math 1: Cambria Math w700 s5 x0 sim1 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Cambria Math 2: Cambria Math w400 s5 x1 sim2 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Cambria Math 3: Cambria Math w700 s5 x1 sim3 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Emoji 0: Segoe UI Emoji w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Emoji 1: Segoe UI Emoji w700 s5 x0 sim1 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Emoji 2: Segoe UI Emoji w400 s5 x1 sim2 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0
+Segoe UI Emoji 3: Segoe UI Emoji w700 s5 x1 sim3 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00 | its file has 4: wght 0 wdth 0 ital 0 slnt 0 | one less 8007007a empty | one more 00000000 wght empty 0.0

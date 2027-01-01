@@ -1,0 +1,14 @@
+61 no list: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+61 an empty list: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+61 weight alone: 00000000 1 1.00 Segoe UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+61 weight twice: 00000000 1 1.00 Segoe UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+61 an unknown one: 00000000 1 1.00 Segoe UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+61 slant alone: 00000000 1 1.00 Segoe UI w400 s5 x1 sim2 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+61 italic alone: 00000000 1 1.00 Segoe UI w400 s5 x2 sim0 var0 wght=400.00 wdth=100.00 ital=1.00 slnt=-12.00
+53ef no list: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef an empty list: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef weight alone: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef weight twice: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef an unknown one: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim0 var0 wght=700.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef slant alone: 00000000 1 1.00 Yu Gothic UI w400 s5 x1 sim2 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+53ef italic alone: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00

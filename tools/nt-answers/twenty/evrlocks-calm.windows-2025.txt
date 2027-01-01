@@ -1,0 +1,31 @@
+manager 00000000
+reset 00000000
+filter 00000000
+graph 00000000
+joined 00000000
+  which device
+  asked render manager
+initialize 00000000
+connecting
+  start
+  sink 1
+  message invalidate
+  stop
+connected 80004001
+then to 80040209 mine 0
+pausing
+paused yes
+running
+run yes
+flushing
+  message flush
+flush 00000000
+flushed 00000000
+stopping
+  message end
+  message flush
+stopped 00000000
+state 0
+parting
+  stop
+parted 00000001

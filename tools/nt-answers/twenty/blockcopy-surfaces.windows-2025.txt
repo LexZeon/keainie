@@ -1,0 +1,23 @@
+target: 00000000 8x6 f87 s1 texture l1 a1 u0 b20 c0 m0 usage 20 left 0;
+input: 00000000 8x6 f87 s1 texture l1 a1 u0 b8 c0 m0 usage 10 left 0;
+both: 00000000 8x6 f28 s1 texture l1 a1 u0 b28 c0 m0 usage 30 left 0;
+nothing: 00000000 8x6 f87 s1 texture l1 a1 u0 b0 c0 m0 usage 0 left 0;
+shared: 00000000 8x6 f87 s1 texture l1 a1 u0 b20 c0 m0 usage a0 left 0;
+back buffer: 80070057 1 1
+read only: 00000000 8x6 f87 s1 texture l1 a1 u0 b8 c0 m0 usage 110 left 0;
+discard: 80070057 1 1
+unordered: 00000000 8x6 f28 s1 texture l1 a1 u0 b80 c0 m0 usage 400 left 0;
+cpu 1: 80070057 1 1
+cpu 2: 80070057 1 1
+cpu 3: 00000000 8x6 f87 s1 texture l1 a1 u3 b0 c30000 m0 usage 3 left 0;
+cpu 15: 00000000 8x6 f87 s1 texture l1 a1 u0 b0 c0 m0 usage f left 0;
+two: 00000000 8x6 f87 s1 texture l1 a1 u0 b20 c0 m0 usage 20 left 0; 8x6 f87 s1 texture l1 a1 u0 b20 c0 m0 usage 20 left 0;
+none: 00000000
+four samples: 00000000 8x6 f87 s4 texture l1 a1 u0 b20 c0 m0 usage 20 left 0;
+no samples: 80070057 1 1
+no width: 80070057 1 1
+no format: 80070057 1 1
+blocks: 00000000 8x8 f71 s1 texture l1 a1 u0 b8 c0 m0 usage 10 left 0;
+depth: 80070057 1 1
+an empty handle: 887a0001 1 1
+done

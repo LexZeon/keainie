@@ -1,0 +1,53 @@
+nothing 00000000, version +0
+no place 80004003, version +0
+add A 00000000, version +1
+add B 00000000, version +1
+add C 00000000, version +1
+enum 00000000, version +0
+connect 00000000, version +1
+  old: next 80040203 0 -, skip 80040203, reset 00000000, again 00000001 3 CBA
+  clone of old: next 80040203 0 -, skip 80040203, reset 00000000, again 00000001 3 CBA
+connect again 80040204, version +1
+disconnect A 00000000, version +0
+disconnect B 00000000, version +0
+  after: next 80040203 0 -, skip 80040203, reset 00000000, again 00000001 3 CBA
+disconnect nothing 00000001, version +0
+refused 8004022a, version +1
+connect 00000000, version +1
+reconnect 00000000, version +0
+later 00000000, version +0
+reconnect ex 00000000, version +0
+later 00000000, version +0
+reconnect alone 80040209, version +0
+pause 00000000, version +0
+run 00000000, version +0
+stop 00000000, version +0
+clock 00000000, version +0
+flags 00000000, version +0
+  are 0
+flags nowhere 80004003, version +0
+flags 1 00000000, version +0
+  are 1
+flags 2 80070057, version +0
+  are 1
+flags 0 00000000, version +0
+  are 0
+remove B keep 00000000, version +1
+  connected, B in graph 0
+flags of a stranger 8004025f, version +0
+  are 77
+flags to a stranger 8004025f, version +0
+remove a stranger 00000000, version +1
+remove ex a stranger 00000000, version +1
+add B 00000000, version +1
+remove flags 2 00000000, version +1
+  apart, B in graph 0
+remove B 00000000, version +1
+  apart, B in graph 0
+add B 00000000, version +1
+connect 00000000, version +1
+  here  B disconnect
+  here  A disconnect
+remove A 00000000, version +1
+remove A again 00000000, version +1
+  end: next 80040203 0 -, skip 80040203, reset 00000000, again 00000001 2 BC

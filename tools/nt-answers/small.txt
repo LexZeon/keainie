@@ -35,6 +35,7 @@ deleting.c	deleting.windows-2025.txt	18	-
 chromium/objtype.c	chromium/objtype.windows-2025.txt	63	-lntdll -ladvapi32 -lws2_32
 chromium/packet.c	chromium/packet.windows-2025.txt	38	-luser32
 chromium/pgone.c	chromium/pgone.windows-2025.txt	73	-lntdll -lpsapi
+# 下一行在本机的调试版底座上是 133：题里写死要 0x210000000 那个地址，调试版的库太大、正好占着；发布版满分
 chromium/ph.c	chromium/ph.windows-2025.txt	134	-
 chromium/pipeinfo.c	chromium/pipeinfo.windows-2025.txt	19	-lntdll
 chromium/pipemode.c	chromium/pipemode.windows-2025.txt	32	-lntdll
@@ -202,7 +203,7 @@ palette.c	palette32/windows-2025.tsv	123	-m32 -lgdi32 -luser32
 affinity.c	affinity/windows-2025.tsv	15	-luser32
 affinity.c	affinity32/windows-2025.tsv	15	-m32 -luser32
 glyphs/sbix.c	glyphs/sbix.windows-2025.tsv	111	-ldwrite
-glyphs/families.c	glyphs/families.windows-2025.tsv	129	-ldwrite -lgdi32 -ladvapi32 -luser32
+glyphs/families.c	glyphs/families.windows-2025.tsv	132	-ldwrite -lgdi32 -ladvapi32 -luser32
 glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	26	-lgdi32 -luser32
 glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
 context.c	context/windows-2025.tsv	329	-
@@ -1737,3 +1738,117 @@ twenty/calnames.c	twenty/calnames-bidi.windows-2025.txt	73	-lkernel32	fa-IR he-I
 twenty/calnames.c	twenty/calnames-bidi.windows-2025.txt	73	-m32 -lkernel32	fa-IR he-IL ru-RU hi-IN
 twenty/calnames.c	twenty/calnames-asia.windows-2025.txt	99	-lkernel32	ja-JP ko-KR zh-TW th-TH zh-CN
 twenty/calnames.c	twenty/calnames-asia.windows-2025.txt	99	-m32 -lkernel32	ja-JP ko-KR zh-TW th-TH zh-CN
+twenty/blockcopy.cpp	twenty/blockcopy-from.windows-2025.txt	113	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	from
+twenty/blockcopy.cpp	twenty/blockcopy-from.windows-2025.txt	113	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	from
+twenty/blockcopy.cpp	twenty/blockcopy-to.windows-2025.txt	89	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	to
+twenty/blockcopy.cpp	twenty/blockcopy-to.windows-2025.txt	89	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	to
+twenty/blockcopy.cpp	twenty/blockcopy-same.windows-2025.txt	65	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	same
+twenty/blockcopy.cpp	twenty/blockcopy-same.windows-2025.txt	65	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	same
+twenty/blockcopy.cpp	twenty/blockcopy-nested.windows-2025.txt	35	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	nested
+twenty/blockcopy.cpp	twenty/blockcopy-nested.windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	nested
+twenty/blockcopy.cpp	twenty/blockcopy-renamed.windows-2025.txt	17	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	renamed
+twenty/blockcopy.cpp	twenty/blockcopy-renamed.windows-2025.txt	17	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	renamed
+twenty/blockcopy.cpp	twenty/blockcopy-counted.windows-2025.txt	7	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	counted
+twenty/blockcopy.cpp	twenty/blockcopy-counted.windows-2025.txt	7	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	counted
+twenty/blockcopy.cpp	twenty/blockcopy-tiles.windows-2025.txt	8	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tiles
+twenty/blockcopy.cpp	twenty/blockcopy-tiles.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tiles
+twenty/blockcopy.cpp	twenty/blockcopy-tilesr.windows-2025.txt	8	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesr
+twenty/blockcopy.cpp	twenty/blockcopy-tilesr.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesr
+twenty/blockcopy.cpp	twenty/blockcopy-tilesn.windows-2025.txt	8	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesn
+twenty/blockcopy.cpp	twenty/blockcopy-tilesn.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesn
+twenty/blockcopy.cpp	twenty/blockcopy-tilesb.windows-2025.txt	8	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesb
+twenty/blockcopy.cpp	twenty/blockcopy-tilesb.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	tilesb
+twenty/blockcopy.cpp	twenty/blockcopy-surfaces.windows-2025.txt	23	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	surfaces
+twenty/blockcopy.cpp	twenty/blockcopy-surfaces.windows-2025.txt	23	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	surfaces
+twenty/blockcopy.cpp	twenty/blockcopy-usages.windows-2025.txt	133	-ld3d11 -ldxgi -ld3dcompiler_47 -luuid	usages
+twenty/blockcopy.cpp	twenty/blockcopy-usages.windows-2025.txt	133	-m32 -ld3d11 -ldxgi -ld3dcompiler_47 -luuid	usages
+twenty/fallmap.cpp	twenty/fallmap-en-us.windows-2025.txt	1	-ldwrite -luuid	en-us
+twenty/fallmap.cpp	twenty/fallmap-en-us.windows-2025.txt	1	-m32 -ldwrite -luuid	en-us
+twenty/fallmap.cpp	twenty/fallmap-zh-cn.windows-2025.txt	1	-ldwrite -luuid	zh-cn
+twenty/fallmap.cpp	twenty/fallmap-zh-cn.windows-2025.txt	1	-m32 -ldwrite -luuid	zh-cn
+twenty/fallmap.cpp	twenty/fallmap-ja-jp.windows-2025.txt	1	-ldwrite -luuid	ja-jp
+twenty/fallmap.cpp	twenty/fallmap-ja-jp.windows-2025.txt	1	-m32 -ldwrite -luuid	ja-jp
+twenty/fallhan.cpp	twenty/fallhan-han.windows-2025.txt	1	-ldwrite -luuid	han
+twenty/fallhan.cpp	twenty/fallhan-han.windows-2025.txt	1	-m32 -ldwrite -luuid	han
+twenty/fallhan.cpp	twenty/fallhan-marks.windows-2025.txt	1	-ldwrite -luuid	marks
+twenty/fallhan.cpp	twenty/fallhan-marks.windows-2025.txt	1	-m32 -ldwrite -luuid	marks
+twenty/fallhan.cpp	twenty/fallhan-weights.windows-2025.txt	1	-ldwrite -luuid	weights
+twenty/fallhan.cpp	twenty/fallhan-weights.windows-2025.txt	1	-m32 -ldwrite -luuid	weights
+twenty/fallhan.cpp	twenty/fallhan-bases.windows-2025.txt	1	-ldwrite -luuid	bases
+twenty/fallhan.cpp	twenty/fallhan-bases.windows-2025.txt	1	-m32 -ldwrite -luuid	bases
+twenty/falllow.cpp	twenty/falllow-en-us.windows-2025.txt	1	-ldwrite -luuid	en-us
+twenty/falllow.cpp	twenty/falllow-en-us.windows-2025.txt	1	-m32 -ldwrite -luuid	en-us
+twenty/kernone.cpp	twenty/kernone.windows-2025.txt	1	-ldwrite -luuid	
+twenty/kernone.cpp	twenty/kernone.windows-2025.txt	1	-m32 -ldwrite -luuid	
+twenty/fallaxes.cpp	twenty/fallaxes-texts.windows-2025.txt	1	-ldwrite -luuid	texts
+twenty/fallaxes.cpp	twenty/fallaxes-texts.windows-2025.txt	1	-m32 -ldwrite -luuid	texts
+twenty/fallaxes.cpp	twenty/fallaxes-variable.windows-2025.txt	1	-ldwrite -luuid	variable
+twenty/fallaxes.cpp	twenty/fallaxes-variable.windows-2025.txt	1	-m32 -ldwrite -luuid	variable
+twenty/fallaxes.cpp	twenty/fallaxes-locales.windows-2025.txt	1	-ldwrite -luuid	locales
+twenty/fallaxes.cpp	twenty/fallaxes-locales.windows-2025.txt	1	-m32 -ldwrite -luuid	locales
+twenty/fallaxes.cpp	twenty/fallaxes-weights.windows-2025.txt	1	-ldwrite -luuid	weights
+twenty/fallaxes.cpp	twenty/fallaxes-weights.windows-2025.txt	1	-m32 -ldwrite -luuid	weights
+twenty/fallaxes.cpp	twenty/fallaxes-shapes.windows-2025.txt	1	-ldwrite -luuid	shapes
+twenty/fallaxes.cpp	twenty/fallaxes-shapes.windows-2025.txt	1	-m32 -ldwrite -luuid	shapes
+twenty/fallaxes.cpp	twenty/fallaxes-values.windows-2025.txt	1	-ldwrite -luuid	values
+twenty/fallaxes.cpp	twenty/fallaxes-values.windows-2025.txt	1	-m32 -ldwrite -luuid	values
+twenty/fallaxes.cpp	twenty/fallaxes-names.windows-2025.txt	1	-ldwrite -luuid	names
+twenty/fallaxes.cpp	twenty/fallaxes-names.windows-2025.txt	1	-m32 -ldwrite -luuid	names
+twenty/fallaxes.cpp	twenty/fallaxes-runs.windows-2025.txt	1	-ldwrite -luuid	runs
+twenty/fallaxes.cpp	twenty/fallaxes-runs.windows-2025.txt	1	-m32 -ldwrite -luuid	runs
+twenty/fallaxes.cpp	twenty/fallaxes-wrong.windows-2025.txt	1	-ldwrite -luuid	wrong
+twenty/fallaxes.cpp	twenty/fallaxes-wrong.windows-2025.txt	1	-m32 -ldwrite -luuid	wrong
+twenty/fallaxes.cpp	twenty/fallaxes-pairs.windows-2025.txt	1	-ldwrite -luuid	pairs
+twenty/fallaxes.cpp	twenty/fallaxes-pairs.windows-2025.txt	1	-m32 -ldwrite -luuid	pairs
+twenty/compclock.c	twenty/compclock-answers.windows-2025.txt	1	-ldcomp	answers
+twenty/compclock.c	twenty/compclock-answers.windows-2025.txt	1	-m32 -ldcomp	answers
+twenty/compclock.c	twenty/compclock-limits.windows-2025.txt	1	-ldcomp	limits
+twenty/compclock.c	twenty/compclock-limits.windows-2025.txt	1	-m32 -ldcomp	limits
+twenty/compclock.c	twenty/compclock-pace.windows-2025.txt	1	-ldcomp	pace
+twenty/compclock.c	twenty/compclock-pace.windows-2025.txt	1	-m32 -ldcomp	pace
+twenty/compclock.c	twenty/compclock-threads.windows-2025.txt	1	-ldcomp	threads
+twenty/compclock.c	twenty/compclock-threads.windows-2025.txt	1	-m32 -ldcomp	threads
+twenty/compclock.c	twenty/compclock-boost.windows-2025.txt	1	-ldcomp	boost
+twenty/compclock.c	twenty/compclock-boost.windows-2025.txt	1	-m32 -ldcomp	boost
+twenty/shellwin.cpp	twenty/shellwin.windows-2025.txt	1	-lole32 -loleaut32 -luuid -lshell32	
+twenty/shellwin.cpp	twenty/shellwin.windows-2025.txt	1	-m32 -lole32 -loleaut32 -luuid -lshell32	
+twenty/shellwin.cpp	twenty/shellwin-find.windows-2025.txt	1	-lole32 -loleaut32 -luuid -lshell32	find
+twenty/shellwin.cpp	twenty/shellwin-find.windows-2025.txt	1	-m32 -lole32 -loleaut32 -luuid -lshell32	find
+twenty/shellwin.cpp	twenty/shellwin-chain.windows-2025.txt	1	-lole32 -loleaut32 -luuid -lshell32	chain
+twenty/shellwin.cpp	twenty/shellwin-chain.windows-2025.txt	1	-m32 -lole32 -loleaut32 -luuid -lshell32	chain
+twenty/shellwin.cpp	twenty/shellwin-register.windows-2025.txt	1	-lole32 -loleaut32 -luuid -lshell32	register
+twenty/shellwin.cpp	twenty/shellwin-register.windows-2025.txt	1	-m32 -lole32 -loleaut32 -luuid -lshell32	register
+twenty/graphdisplay.c	twenty/graphdisplay.windows-2025.txt	83	-lstrmiids -lole32 -luuid -luser32	
+twenty/graphdisplay.c	twenty/graphdisplay.windows-2025.txt	83	-m32 -lstrmiids -lole32 -luuid -luser32	
+twenty/graphdisplay.c	twenty/graphdisplay-nothread.windows-2025.txt	83	-lstrmiids -lole32 -luuid -luser32	nothread
+twenty/graphdisplay.c	twenty/graphdisplay-nothread.windows-2025.txt	83	-m32 -lstrmiids -lole32 -luuid -luser32	nothread
+twenty/graphlocks.c	twenty/graphlocks.windows-2025.txt	33	-lstrmiids -lole32 -luuid -luser32	
+twenty/graphlocks.c	twenty/graphlocks.windows-2025.txt	33	-m32 -lstrmiids -lole32 -luuid -luser32	
+twenty/graphver.c	twenty/graphver.windows-2025.txt	53	-lstrmiids -lole32 -luuid -luser32	
+twenty/graphver.c	twenty/graphver.windows-2025.txt	53	-m32 -lstrmiids -lole32 -luuid -luser32	
+twenty/graphstarve.c	twenty/graphstarve.windows-2025.txt	81	-lstrmiids -lole32 -luuid -luser32	
+twenty/graphstarve.c	twenty/graphstarve.windows-2025.txt	79	-m32 -lstrmiids -lole32 -luuid -luser32	
+twenty/evrlocks.c	twenty/evrlocks.windows-2025.txt	86	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32	
+twenty/evrlocks.c	twenty/evrlocks.windows-2025.txt	86	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32	
+twenty/evrlocks.c	twenty/evrlocks-calm.windows-2025.txt	26	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32	calm
+twenty/evrlocks.c	twenty/evrlocks-calm.windows-2025.txt	26	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32	calm
+twenty/mfclock.c	twenty/mfclock.windows-2025.txt	2	-lmfplat -lmfuuid -luuid	
+twenty/mfclock.c	twenty/mfclock.windows-2025.txt	2	-m32 -lmfplat -lmfuuid -luuid	
+twenty/paintstarve.c	twenty/paintstarve.windows-2025.txt	12	-lcomctl32 -luser32 -lgdi32	
+twenty/paintstarve.c	twenty/paintstarve.windows-2025.txt	12	-m32 -lcomctl32 -luser32 -lgdi32	
+twenty/slider.c	twenty/slider-five.windows-2025.txt	263	-luser32 -lgdi32	five
+twenty/slider.c	twenty/slider-five.windows-2025.txt	263	-m32 -luser32 -lgdi32	five
+twenty/slider.c	twenty/slider-six.windows-2025.txt	263	-luser32 -lgdi32	six
+twenty/slider.c	twenty/slider-six.windows-2025.txt	263	-m32 -luser32 -lgdi32	six
+twenty/thumbs.c	twenty/thumbs-five.windows-2025.txt	408	-luser32 -lgdi32	five
+twenty/thumbs.c	twenty/thumbs-five.windows-2025.txt	408	-m32 -luser32 -lgdi32	five
+twenty/thumbs.c	twenty/thumbs-six.windows-2025.txt	414	-luser32 -lgdi32	six
+twenty/thumbs.c	twenty/thumbs-six.windows-2025.txt	414	-m32 -luser32 -lgdi32	six
+twenty/kidpaint.c	twenty/kidpaint.windows-2025.txt	99	-luser32 -lgdi32	
+twenty/kidpaint.c	twenty/kidpaint.windows-2025.txt	99	-m32 -luser32 -lgdi32	
+twenty/kidpaint.c	twenty/kidpaint-now.windows-2025.txt	131	-luser32 -lgdi32	now
+twenty/kidpaint.c	twenty/kidpaint-now.windows-2025.txt	131	-m32 -luser32 -lgdi32	now
+twenty/kidstay.c	twenty/kidstay.windows-2025.txt	11	-lcomctl32 -luser32 -lgdi32	
+twenty/kidstay.c	twenty/kidstay.windows-2025.txt	11	-m32 -lcomctl32 -luser32 -lgdi32	
+twenty/kidfirst.c	twenty/kidfirst.windows-2025.txt	9	-lcomctl32 -luser32 -lgdi32	
+twenty/kidfirst.c	twenty/kidfirst.windows-2025.txt	9	-m32 -lcomctl32 -luser32 -lgdi32	

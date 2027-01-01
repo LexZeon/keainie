@@ -1,0 +1,86 @@
+graph 00000000
+add 00000000 00000000
+first
+  here  A connect type 0
+  here  B receive
+  now connected, A 0 B 0
+stopped
+  told 00000000
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  now connected, A 0 B 0
+no pin
+  told 00000000
+  now connected, A 0 B 0
+the other end
+  told 00000000
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  now connected, A 0 B 0
+a list of one
+  told 00000000
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  now connected, A 0 B 0
+paused
+paused now
+  told 00000000
+  there B stop
+  there A stop
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  there B pause
+  there A pause
+  now connected, A 1 B 1
+  now connected, A 2 B 2
+running
+  told 00000000
+  there B stop
+  there A stop
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  there B pause
+  there A pause
+  there B run
+  there A run
+  now connected, A 2 B 2
+  now connected, A 0 B 0
+will not take it back
+  told 00000000
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  there A connect type 0
+  there B receive
+  there A connect type 0
+  there A connect type 0
+  there A accepts?
+  there A accepts?
+  there A disconnect
+  now apart, A 0 B 0
+while connecting
+  here  A connect type 0
+  here  B receive
+  told while connecting: 00000000
+  there A disconnect
+  there B disconnect
+  there A connect type 0
+  there B receive
+  now connected, A 0 B 0
+ours to handle 00000000
+handled by us
+  told 00000000
+  event reaches us, pin 1
+  now connected, A 0 B 0
+back 00000000

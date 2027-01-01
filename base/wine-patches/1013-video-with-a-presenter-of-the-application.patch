@@ -1,0 +1,1597 @@
+From: Keainie contributors
+Subject: [PATCH] 播放器自带呈现器时放得出视频：图的锁、显示变了重接、供不上、呈现器自己排时间
+
+过滤器图照 Windows Server 2022、2025 的答案（twenty/graphlocks.c、graphdisplay.c、graphver.c、graphstarve.c）：
+- EC_DISPLAY_CHANGED：在图自己的线程上把渲染器的接口断开再接上，在放的先停、接完再放；别的线程同时来问的，该等的等、该当场答的当场答。
+- EC_STARVATION：全部暂停，攒够了再放；EC_NEED_RESTART 停了再放；哪些事件有缺省处理、哪些转给程序。
+- IGraphVersion、遍历时图变了、滤镜标志。暂停以后再放，放过的时间不再重复加。
+视频渲染器（twenty/evrlocks.c、evrpresenter.c）：接口「连着谁」先记下再通知呈现器，问的时候不等锁；已经连着时问「收不收这个格式」不动呈现器；
+帧一到就交给程序的呈现器，由它照图的时间排，暂停只停钟；缓冲多两个；SetNumberOfStreams。
+MFGetSystemTime 和 mciavi32 的时间先除后乘：开机超过一天（十天）以后乘法溢出，片子一口气放完（twenty/mfclock.c）。
+License: LGPL-2.1-or-later
+---
+--- a/include/wine/strmbase.h
++++ b/include/wine/strmbase.h
+@@ -286,6 +286,9 @@
+     const struct strmbase_renderer_ops *ops;
+ 
+     BOOL eos;
++    /* The renderer schedules frames on its own: it gets every frame at once, also while paused,
++     * holds the streaming thread in renderer_render() when it has enough, and reports the end itself. */
++    BOOL prefetch;
+ };
+ 
+ struct strmbase_renderer_ops
+@@ -300,6 +303,10 @@
+     void (*renderer_destroy)(struct strmbase_renderer *iface);
+     HRESULT (*renderer_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
+     HRESULT (*renderer_pin_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
++    /* From paused to stopped. */
++    void (*renderer_cleanup_stream)(struct strmbase_renderer *iface);
++    void (*renderer_flush)(struct strmbase_renderer *iface, BOOL begin);
++    void (*renderer_eos)(struct strmbase_renderer *iface);
+ };
+ 
+ void strmbase_renderer_init(struct strmbase_renderer *filter, IUnknown *outer,
+--- a/libs/strmbase/pin.c
++++ b/libs/strmbase/pin.c
+@@ -301,6 +301,22 @@
+ {
+     struct strmbase_pin *pin = impl_from_IPin(iface);
+     return IBaseFilter_Release(&pin->filter->IBaseFilter_iface);
++}
++
++/* 连着谁：接、断的过程里别的线程也要当场问得到（真机只有这一问不等过滤器的锁，播放器自带的呈现器靠它），
++ * 所以对方另用一把只管这一格的锁。 */
++static SRWLOCK peer_lock = SRWLOCK_INIT;
++
++static void set_peer(struct strmbase_pin *pin, IPin *peer)
++{
++    IPin *old;
++
++    if (peer) IPin_AddRef(peer);
++    AcquireSRWLockExclusive(&peer_lock);
++    old = pin->peer;
++    pin->peer = peer;
++    ReleaseSRWLockExclusive(&peer_lock);
++    if (old) IPin_Release(old);
+ }
+ 
+ static HRESULT WINAPI pin_ConnectedTo(IPin * iface, IPin ** ppPin)
+@@ -310,21 +326,14 @@
+ 
+     TRACE("pin %p %s:%s, peer %p.\n", This, debugstr_w(This->filter->name), debugstr_w(This->name), ppPin);
+ 
+-    EnterCriticalSection(&This->filter->filter_cs);
+-    {
+-        if (This->peer)
+-        {
+-            *ppPin = This->peer;
+-            IPin_AddRef(*ppPin);
+-            hr = S_OK;
+-        }
+-        else
+-        {
+-            hr = VFW_E_NOT_CONNECTED;
+-            *ppPin = NULL;
+-        }
++    AcquireSRWLockShared(&peer_lock);
++    if ((*ppPin = This->peer))
++    {
++        IPin_AddRef(*ppPin);
++        hr = S_OK;
+     }
+-    LeaveCriticalSection(&This->filter->filter_cs);
++    else hr = VFW_E_NOT_CONNECTED;
++    ReleaseSRWLockShared(&peer_lock);
+ 
+     return hr;
+ }
+@@ -600,8 +609,7 @@
+ 
+         if (This->pin.peer)
+         {
+-            IPin_Release(This->pin.peer);
+-            This->pin.peer = NULL;
++            set_peer(&This->pin, NULL);
+             FreeMediaType(&This->pin.mt);
+             ZeroMemory(&This->pin.mt, sizeof(This->pin.mt));
+             hr = S_OK;
+@@ -720,8 +728,7 @@
+     if (!query_accept(&This->pin, pmt))
+         return VFW_E_TYPE_NOT_ACCEPTED;
+ 
+-    This->pin.peer = pReceivePin;
+-    IPin_AddRef(pReceivePin);
++    set_peer(&This->pin, pReceivePin);
+     CopyMediaType(&This->pin.mt, pmt);
+ 
+     hr = IPin_ReceiveConnection(pReceivePin, &This->pin.IPin_iface, pmt);
+@@ -755,8 +762,7 @@
+ 
+     if (FAILED(hr))
+     {
+-        IPin_Release(This->pin.peer);
+-        This->pin.peer = NULL;
++        set_peer(&This->pin, NULL);
+         FreeMediaType(&This->pin.mt);
+     }
+ 
+@@ -841,14 +847,13 @@
+             }
+         }
+ 
+-        if (SUCCEEDED(hr) && This->pFuncsTable->sink_connect)
+-            hr = This->pFuncsTable->sink_connect(This, pReceivePin, pmt);
+-
+         if (SUCCEEDED(hr))
+         {
+-            CopyMediaType(&This->pin.mt, pmt);
+-            This->pin.peer = pReceivePin;
+-            IPin_AddRef(pReceivePin);
++            set_peer(&This->pin, pReceivePin);
++            if (This->pFuncsTable->sink_connect)
++                hr = This->pFuncsTable->sink_connect(This, pReceivePin, pmt);
++            if (SUCCEEDED(hr)) CopyMediaType(&This->pin.mt, pmt);
++            else set_peer(&This->pin, NULL);
+         }
+     }
+     LeaveCriticalSection(&This->pin.filter->filter_cs);
+@@ -883,8 +888,7 @@
+             pin->pAllocator = NULL;
+         }
+ 
+-        IPin_Release(pin->pin.peer);
+-        pin->pin.peer = NULL;
++        set_peer(&pin->pin, NULL);
+         FreeMediaType(&pin->pin.mt);
+         memset(&pin->pin.mt, 0, sizeof(AM_MEDIA_TYPE));
+         hr = S_OK;
+--- a/libs/strmbase/renderer.c
++++ b/libs/strmbase/renderer.c
+@@ -254,7 +254,7 @@
+     if (filter->sink.pin.peer && filter->ops->renderer_start_stream)
+         filter->ops->renderer_start_stream(filter);
+ 
+-    if ((filter->eos || !filter->sink.pin.peer) && graph
++    if (((filter->eos && !filter->prefetch) || !filter->sink.pin.peer) && graph
+             && SUCCEEDED(IFilterGraph_QueryInterface(graph,
+             &IID_IMediaEventSink, (void **)&event_sink)))
+     {
+@@ -285,6 +285,8 @@
+     strmbase_passthrough_invalidate_time(&filter->passthrough);
+     SetEvent(filter->state_event);
+     SetEvent(filter->flush_event);
++    if (filter->sink.pin.peer && filter->ops->renderer_cleanup_stream)
++        filter->ops->renderer_cleanup_stream(filter);
+ 
+     return S_OK;
+ }
+@@ -358,6 +360,15 @@
+         if (FAILED(filter->ops->renderer_query_accept(filter, mt)))
+             return VFW_E_TYPE_NOT_ACCEPTED;
+         DeleteMediaType(mt);
++    }
++
++    if (filter->prefetch)
++    {
++        if (SUCCEEDED(IMediaSample_GetTime(sample, &start, &stop)))
++            strmbase_passthrough_update_time(&filter->passthrough, start);
++        /* The first frame completes a pause, whatever the renderer then waits for. */
++        SetEvent(filter->state_event);
++        return filter->ops->renderer_render(filter, sample);
+     }
+ 
+     if (filter->filter.clock && SUCCEEDED(IMediaSample_GetTime(sample, &start, &stop)))
+@@ -450,7 +461,9 @@
+ 
+     filter->eos = TRUE;
+ 
+-    if (filter->filter.state == State_Running && graph
++    if (filter->prefetch && filter->ops->renderer_eos)
++        filter->ops->renderer_eos(filter);
++    else if (filter->filter.state == State_Running && graph
+             && SUCCEEDED(IFilterGraph_QueryInterface(graph,
+             &IID_IMediaEventSink, (void **)&event_sink)))
+     {
+@@ -469,6 +482,8 @@
+     struct strmbase_renderer *filter = impl_from_IPin(&iface->pin.IPin_iface);
+ 
+     SetEvent(filter->flush_event);
++    if (filter->ops->renderer_flush)
++        filter->ops->renderer_flush(filter, TRUE);
+ 
+     return S_OK;
+ }
+@@ -482,6 +497,9 @@
+     filter->eos = FALSE;
+     reset_qos(filter);
+     strmbase_passthrough_invalidate_time(&filter->passthrough);
++    /* A frame may have slipped in before the streaming thread noticed. */
++    if (filter->ops->renderer_flush)
++        filter->ops->renderer_flush(filter, FALSE);
+     ResetEvent(filter->flush_event);
+ 
+     LeaveCriticalSection(&filter->filter.stream_cs);
+--- a/dlls/evr/evr.c
++++ b/dlls/evr/evr.c
+@@ -53,8 +53,14 @@
+     IMFTransform *mixer;
+     IMFVideoPresenter *presenter;
+     IMFVideoSampleAllocator *allocator;
++    AM_MEDIA_TYPE current_mt;
++    /* Set when the mixer asks for the next frame, EC_SAMPLE_NEEDED. */
++    HANDLE sample_needed;
++    /* Stream time at which the clock was paused. */
++    MFTIME paused_at;
+     IMFMediaType *media_type;
+     unsigned int flags;
++    BOOL counted; /* 程序说过要几路 */
+ };
+ 
+ static void evr_uninitialize(struct evr *filter)
+@@ -259,7 +265,8 @@
+     if (!filter->presenter)
+         hr = evr_initialize(filter, NULL, NULL);
+ 
+-    if (SUCCEEDED(hr))
++    /* Once connected, asking about a type leaves the presenter alone. */
++    if (SUCCEEDED(hr) && !(filter->flags & EVR_PRESENTER_INITED_SERVICES))
+         hr = evr_init_services(filter);
+ 
+     if (SUCCEEDED(hr))
+@@ -303,8 +310,9 @@
+             {
+                 if (SUCCEEDED(hr = IMFVideoSampleAllocator_SetDirectXManager(allocator, device_manager)))
+                 {
+-                    if (SUCCEEDED(hr = IMFVideoSampleAllocator_InitializeSampleAllocator(allocator, 2, media_type)))
++                    if (SUCCEEDED(hr = IMFVideoSampleAllocator_InitializeSampleAllocator(allocator, 4, media_type)))
+                     {
++                        if (filter->allocator) IMFVideoSampleAllocator_Release(filter->allocator);
+                         IMFVideoSampleAllocator_AddRef((filter->allocator = allocator));
+                     }
+                 }
+@@ -315,7 +323,11 @@
+         }
+ 
+         if (SUCCEEDED(hr))
++        {
+             evr_set_input_type(filter, media_type);
++            FreeMediaType(&filter->current_mt);
++            CopyMediaType(&filter->current_mt, mt);
++        }
+ 
+         IMFMediaType_Release(media_type);
+     }
+@@ -330,6 +342,8 @@
+     if (filter->mixer)
+         IMFTransform_SetInputType(filter->mixer, 0, NULL, 0);
+     evr_set_input_type(filter, NULL);
++    FreeMediaType(&filter->current_mt);
++    memset(&filter->current_mt, 0, sizeof(filter->current_mt));
+     evr_release_services(filter);
+ }
+ 
+@@ -341,6 +355,8 @@
+     evr_set_input_type(filter, NULL);
+     if (filter->allocator)
+         IMFVideoSampleAllocator_Release(filter->allocator);
++    FreeMediaType(&filter->current_mt);
++    CloseHandle(filter->sample_needed);
+     strmbase_renderer_cleanup(&filter->renderer);
+     free(filter);
+ }
+@@ -437,6 +453,14 @@
+     }
+ 
+     return hr;
++}
++
++static HRESULT evr_mix_sample(struct evr *filter, IMFSample *sample);
++
++static BOOL evr_same_type(const AM_MEDIA_TYPE *a, const AM_MEDIA_TYPE *b)
++{
++    return IsEqualGUID(&a->subtype, &b->subtype) && IsEqualGUID(&a->formattype, &b->formattype)
++            && a->cbFormat == b->cbFormat && !memcmp(a->pbFormat, b->pbFormat, a->cbFormat);
+ }
+ 
+ static HRESULT evr_render(struct strmbase_renderer *iface, IMediaSample *input_sample)
+@@ -445,6 +469,7 @@
+     HRESULT hr = E_NOTIMPL;
+     GUID subtype = { 0 };
+     IMFSample *sample;
++    AM_MEDIA_TYPE *mt;
+ 
+     if (!filter->media_type)
+     {
+@@ -452,6 +477,18 @@
+         return E_UNEXPECTED;
+     }
+ 
++    /* A frame may bring a new type: the mixer and the presenter agree anew. */
++    if (IMediaSample_GetMediaType(input_sample, &mt) == S_OK)
++    {
++        if (!evr_same_type(&filter->current_mt, mt))
++            hr = evr_connect(iface, mt);
++        else
++            hr = S_OK;
++        DeleteMediaType(mt);
++        if (FAILED(hr)) return hr;
++        hr = E_NOTIMPL;
++    }
++
+     IMFMediaType_GetGUID(filter->media_type, &MF_MT_SUBTYPE, &subtype);
+ 
+     if (IsEqualGUID(&subtype, &MFVideoFormat_ARGB32)
+@@ -461,7 +498,7 @@
+     {
+         if (SUCCEEDED(hr = evr_copy_sample_buffer(filter, &subtype, input_sample, &sample)))
+         {
+-            if (SUCCEEDED(IMFTransform_ProcessInput(filter->mixer, 0, sample, 0)))
++            if (SUCCEEDED(evr_mix_sample(filter, sample)))
+                 IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_PROCESSINPUTNOTIFY, 0);
+ 
+             IMFSample_Release(sample);
+@@ -483,7 +520,7 @@
+     EnterCriticalSection(&filter->renderer.filter.filter_cs);
+ 
+     hr = evr_test_input_type(filter, mt, NULL);
+-    evr_release_services(filter);
++    if (!filter->renderer.sink.pin.peer) evr_release_services(filter);
+ 
+     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+ 
+@@ -501,6 +538,15 @@
+         IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_BEGINSTREAMING, 0);
+ }
+ 
++static MFTIME evr_stream_time(struct evr *filter)
++{
++    IReferenceClock *clock = filter->renderer.filter.clock;
++    REFERENCE_TIME now;
++
++    if (!clock || FAILED(IReferenceClock_GetTime(clock, &now))) return 0;
++    return now - filter->renderer.stream_start;
++}
++
+ static void evr_start_stream(struct strmbase_renderer *iface)
+ {
+     struct evr *filter = impl_from_strmbase_renderer(iface);
+@@ -512,10 +558,21 @@
+         IMFVideoPresenter_OnClockStart(filter->presenter, MFGetSystemTime(), 0);
+ }
+ 
++/* From running to paused: only the clock stands still, frames stay where they are. */
+ static void evr_stop_stream(struct strmbase_renderer *iface)
+ {
+     struct evr *filter = impl_from_strmbase_renderer(iface);
+ 
++    filter->paused_at = evr_stream_time(filter);
++    if (filter->presenter)
++        IMFVideoPresenter_OnClockPause(filter->presenter, MFGetSystemTime());
++}
++
++static void evr_cleanup_stream(struct strmbase_renderer *iface)
++{
++    struct evr *filter = impl_from_strmbase_renderer(iface);
++
++    filter->paused_at = 0;
+     if (!filter->mixer) return;
+ 
+     IMFVideoPresenter_OnClockStop(filter->presenter, MFGetSystemTime());
+@@ -524,7 +581,46 @@
+     {
+         if (SUCCEEDED(IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_ENDSTREAMING, 0)))
+             IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
++    }
++    IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_COMMAND_FLUSH, 0);
++    IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_FLUSH, 0);
++}
++
++static void evr_flush(struct strmbase_renderer *iface, BOOL begin)
++{
++    struct evr *filter = impl_from_strmbase_renderer(iface);
++
++    if (!filter->mixer) return;
++    IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_COMMAND_FLUSH, 0);
++    if (begin) IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_FLUSH, 0);
++}
++
++static void evr_eos(struct strmbase_renderer *iface)
++{
++    struct evr *filter = impl_from_strmbase_renderer(iface);
++
++    IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
++    IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_ENDOFSTREAM, 0);
++}
++
++/* Hands a frame to the mixer. Called with stream_cs held, which is released while there is no room for it. */
++static HRESULT evr_mix_sample(struct evr *filter, IMFSample *sample)
++{
++    HANDLE events[2] = {filter->sample_needed, filter->renderer.flush_event};
++    CRITICAL_SECTION *stream_cs = &filter->renderer.filter.stream_cs;
++    HRESULT hr;
++
++    while ((hr = IMFTransform_ProcessInput(filter->mixer, 0, sample, 0)) == MF_E_NOTACCEPTING
++            && filter->renderer.prefetch)
++    {
++        DWORD ret;
++
++        LeaveCriticalSection(stream_cs);
++        ret = WaitForMultipleObjects(2, events, FALSE, INFINITE);
++        EnterCriticalSection(stream_cs);
++        if (ret == 1 || !filter->mixer) return hr;
+     }
++    return hr;
+ }
+ 
+ static const struct strmbase_renderer_ops renderer_ops =
+@@ -538,6 +634,9 @@
+     .renderer_init_stream = evr_init_stream,
+     .renderer_start_stream = evr_start_stream,
+     .renderer_stop_stream = evr_stop_stream,
++    .renderer_cleanup_stream = evr_cleanup_stream,
++    .renderer_flush = evr_flush,
++    .renderer_eos = evr_eos,
+ };
+ 
+ static struct evr *impl_from_IEVRFilterConfig(IEVRFilterConfig *iface)
+@@ -567,18 +666,31 @@
+ {
+     struct evr *filter = impl_from_IEVRFilterConfig(iface);
+ 
+-    FIXME("filter %p, count %lu, stub!\n", filter, count);
++    TRACE("filter %p, count %lu.\n", filter, count);
+ 
+-    return E_NOTIMPL;
++    /* 最多十六路，只许说一回（真机的答案在 evrpresenter.c） */
++    if (!count || count > 16) return E_INVALIDARG;
++    if (filter->counted || filter->renderer.sink.pin.peer) return VFW_E_WRONG_STATE;
++    if (count > 1)
++    {
++        FIXME("%lu streams are not supported.\n", count);
++        return E_NOTIMPL;
++    }
++    filter->counted = TRUE;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI filter_config_GetNumberOfStreams(IEVRFilterConfig *iface, DWORD *count)
+ {
+     struct evr *filter = impl_from_IEVRFilterConfig(iface);
+ 
+-    FIXME("filter %p, count %p, stub!\n", filter, count);
++    TRACE("filter %p, count %p.\n", filter, count);
+ 
+-    return E_NOTIMPL;
++    if (!count) return E_POINTER;
++    EnterCriticalSection(&filter->renderer.filter.filter_cs);
++    *count = 1;
++    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
++    return S_OK;
+ }
+ 
+ static const IEVRFilterConfigVtbl filter_config_vtbl =
+@@ -754,6 +866,10 @@
+     if (SUCCEEDED(hr))
+         hr = evr_initialize(filter, mixer, presenter);
+ 
++    /* A presenter of the program schedules frames by itself and wants them ahead of time. */
++    if (SUCCEEDED(hr))
++        filter->renderer.prefetch = !!presenter;
++
+     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+ 
+     return hr;
+@@ -792,9 +908,31 @@
+ 
+ static HRESULT WINAPI filter_media_event_sink_Notify(IMediaEventSink *iface, LONG event, LONG_PTR param1, LONG_PTR param2)
+ {
+-    FIXME("iface %p, event %ld, param1 %Id, param2 %Id.\n", iface, event, param1, param2);
++    struct evr *filter = impl_from_IMediaEventSink(iface);
++    IFilterGraph *graph = filter->renderer.filter.graph;
++    IMediaEventSink *sink;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, event %ld, param1 %Id, param2 %Id.\n", iface, event, param1, param2);
++
++    /* 混合器要下一张，放行等着的那条线程。放完那一声：帧由呈现器自己排的才由它报，别的渲染器收到尾就报过了。
++     * 其余的转给图。一律答成，也不等锁。 */
++    if (event == EC_SAMPLE_NEEDED)
++    {
++        SetEvent(filter->sample_needed);
++        return S_OK;
++    }
++    if (event == EC_COMPLETE)
++    {
++        if (!filter->renderer.prefetch) return S_OK;
++        param1 = S_OK;
++        param2 = (LONG_PTR)&filter->renderer.filter.IBaseFilter_iface;
++    }
++    if (graph && SUCCEEDED(IFilterGraph_QueryInterface(graph, &IID_IMediaEventSink, (void **)&sink)))
++    {
++        IMediaEventSink_Notify(sink, event, param1, param2);
++        IMediaEventSink_Release(sink);
++    }
++    return S_OK;
+ }
+ 
+ static const IMediaEventSinkVtbl filter_media_event_sink_vtbl =
+@@ -935,7 +1073,8 @@
+ 
+     if (FAILED(hr = IReferenceClock_GetTime(clock, &now))) return hr;
+     *system_time = MFGetSystemTime();
+-    *clock_time = filter->renderer.filter.state == State_Running ? now - filter->renderer.stream_start : 0;
++    *clock_time = filter->renderer.filter.state == State_Running ? now - filter->renderer.stream_start : filter->paused_at;
++    TRACE("state %d, stream time %s.\n", filter->renderer.filter.state, debugstr_time(*clock_time));
+     return S_OK;
+ }
+ 
+@@ -992,6 +1131,7 @@
+     object->IMFGetService_iface.lpVtbl = &filter_get_service_vtbl;
+     object->IMFVideoRenderer_iface.lpVtbl = &filter_video_renderer_vtbl;
+     object->IMFClock_iface.lpVtbl = &filter_clock_vtbl;
++    object->sample_needed = CreateEventW(NULL, FALSE, FALSE, NULL);
+     object->IMediaEventSink_iface.lpVtbl = &filter_media_event_sink_vtbl;
+     object->IMFTopologyServiceLookup_iface.lpVtbl = &filter_service_lookup_vtbl;
+ 
+--- a/dlls/quartz/filtergraph.c
++++ b/dlls/quartz/filtergraph.c
+@@ -75,7 +75,29 @@
+     IMediaSeeking *seeking;
+     WCHAR *name;
+     BOOL sorting;
++    DWORD flags;
+ };
++
++enum default_event
++{
++    DEFAULT_COMPLETE = 0x01, DEFAULT_REPAINT = 0x02, DEFAULT_DISPLAY_CHANGED = 0x04, DEFAULT_STARVATION = 0x08,
++    DEFAULT_NEED_RESTART = 0x10, DEFAULT_STEP_COMPLETE = 0x20, DEFAULT_ACTIVATE = 0x40, DEFAULT_ALL = 0x7f,
++};
++
++static unsigned int default_event(LONG code)
++{
++    switch (code)
++    {
++        case EC_COMPLETE: return DEFAULT_COMPLETE;
++        case EC_REPAINT: return DEFAULT_REPAINT;
++        case EC_DISPLAY_CHANGED: return DEFAULT_DISPLAY_CHANGED;
++        case EC_STARVATION: return DEFAULT_STARVATION;
++        case EC_NEED_RESTART: return DEFAULT_NEED_RESTART;
++        case EC_STEP_COMPLETE: return DEFAULT_STEP_COMPLETE;
++        case EC_ACTIVATE: return DEFAULT_ACTIVATE;
++        default: return 0;
++    }
++}
+ 
+ struct filter_graph
+ {
+@@ -114,6 +136,8 @@
+     TP_WORK *async_run_work;
+ 
+     IReferenceClock *refClock;
++    /* Streaming threads ask for the clock while the graph is stopping or reconnecting: never under cs. */
++    SRWLOCK clock_lock;
+     IBaseFilter *refClockProvider;
+ 
+     /* We may indirectly wait for streaming threads while holding graph->cs in
+@@ -130,9 +154,8 @@
+     int CompletionStatus;
+     int nRenderers;
+     int EcCompleteCount;
+-    int HandleEcComplete;
+-    int HandleEcRepaint;
+-    int HandleEcClockChanged;
++    /* Events which the graph handles itself unless told otherwise, DEFAULT_* below. */
++    unsigned int default_events;
+     unsigned int media_events_disabled : 1;
+ 
+     CRITICAL_SECTION cs;
+@@ -149,8 +172,13 @@
+     REFERENCE_TIME stream_stop;
+     LONGLONG current_pos;
+ 
++    /* Counts calls which set the state, under cs. */
++    unsigned int state_requests;
+     unsigned int needs_async_run : 1;
+     unsigned int threaded : 1;
++
++    /* Without a worker thread, the one which created the graph reconnects pins, from its message loop. */
++    HWND worker_window;
+ };
+ 
+ struct enum_filters
+@@ -211,7 +239,7 @@
+     return ref;
+ }
+ 
+-static HRESULT WINAPI EnumFilters_Next(IEnumFilters *iface, ULONG count,
++static HRESULT locked_EnumFilters_Next(IEnumFilters *iface, ULONG count,
+         IBaseFilter **filters, ULONG *fetched)
+ {
+     struct enum_filters *enum_filters = impl_from_IEnumFilters(iface);
+@@ -221,7 +249,10 @@
+             enum_filters, count, filters, fetched);
+ 
+     if (enum_filters->version != enum_filters->graph->version)
++    {
++        if (fetched) *fetched = 0;
+         return VFW_E_ENUM_OUT_OF_SYNC;
++    }
+ 
+     if (!filters)
+         return E_POINTER;
+@@ -243,7 +274,19 @@
+     return (i == count) ? S_OK : S_FALSE;
+ }
+ 
+-static HRESULT WINAPI EnumFilters_Skip(IEnumFilters *iface, ULONG count)
++static HRESULT WINAPI EnumFilters_Next(IEnumFilters *iface, ULONG count,
++        IBaseFilter **filters, ULONG *fetched)
++{
++    struct filter_graph *graph = impl_from_IEnumFilters(iface)->graph;
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_EnumFilters_Next(iface, count, filters, fetched);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_EnumFilters_Skip(IEnumFilters *iface, ULONG count)
+ {
+     struct enum_filters *enum_filters = impl_from_IEnumFilters(iface);
+ 
+@@ -264,8 +307,19 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI EnumFilters_Reset(IEnumFilters *iface)
++static HRESULT WINAPI EnumFilters_Skip(IEnumFilters *iface, ULONG count)
+ {
++    struct filter_graph *graph = impl_from_IEnumFilters(iface)->graph;
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_EnumFilters_Skip(iface, count);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_EnumFilters_Reset(IEnumFilters *iface)
++{
+     struct enum_filters *enum_filters = impl_from_IEnumFilters(iface);
+ 
+     TRACE("enum_filters %p.\n", enum_filters);
+@@ -275,15 +329,42 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI EnumFilters_Clone(IEnumFilters *iface, IEnumFilters **out)
++static HRESULT WINAPI EnumFilters_Reset(IEnumFilters *iface)
+ {
++    struct filter_graph *graph = impl_from_IEnumFilters(iface)->graph;
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_EnumFilters_Reset(iface);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_EnumFilters_Clone(IEnumFilters *iface, IEnumFilters **out)
++{
+     struct enum_filters *enum_filters = impl_from_IEnumFilters(iface);
+ 
++    HRESULT hr;
++
+     TRACE("enum_filters %p, out %p.\n", enum_filters, out);
+ 
+-    return create_enum_filters(enum_filters->graph, enum_filters->cursor, out);
++    /* A copy of an outdated enumerator is outdated too. */
++    if (SUCCEEDED(hr = create_enum_filters(enum_filters->graph, enum_filters->cursor, out)))
++        impl_from_IEnumFilters(*out)->version = enum_filters->version;
++    return hr;
+ }
+ 
++static HRESULT WINAPI EnumFilters_Clone(IEnumFilters *iface, IEnumFilters **out)
++{
++    struct filter_graph *graph = impl_from_IEnumFilters(iface)->graph;
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_EnumFilters_Clone(iface, out);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
+ static const IEnumFiltersVtbl EnumFilters_vtbl =
+ {
+     EnumFilters_QueryInterface,
+@@ -474,11 +555,15 @@
+         flush_media_events(This);
+         CloseHandle(This->media_event_handle);
+ 
++        if (This->worker_window) PostMessageW(This->worker_window, WM_CLOSE, 0, 0);
++
+         EnterCriticalSection(&message_cs);
+         if (This->threaded && !--message_thread_refcount)
+         {
+             PostThreadMessageW(message_thread_id, WM_USER + 1, 0, 0);
+-            WaitForSingleObject(message_thread, INFINITE);
++            /* The last reference may go away on the worker itself, after a reconnection. */
++            if (GetCurrentThreadId() != message_thread_id)
++                WaitForSingleObject(message_thread, INFINITE);
+             CloseHandle(message_thread);
+             CloseHandle(message_thread_ret);
+         }
+@@ -603,7 +688,7 @@
+ }
+ 
+ /*** IFilterGraph methods ***/
+-static HRESULT WINAPI FilterGraph2_AddFilter(IFilterGraph2 *iface,
++static HRESULT locked_FilterGraph2_AddFilter(IFilterGraph2 *iface,
+         IBaseFilter *filter, const WCHAR *name)
+ {
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
+@@ -674,14 +759,25 @@
+     return duplicate_name ? VFW_S_DUPLICATE_NAME : hr;
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_RemoveFilter(IFilterGraph2 *iface, IBaseFilter *pFilter)
++static HRESULT WINAPI FilterGraph2_AddFilter(IFilterGraph2 *iface,
++        IBaseFilter *filter, const WCHAR *name)
+ {
+-    struct filter_graph *This = impl_from_IFilterGraph2(iface);
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_AddFilter(iface, filter, name);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT remove_filter(struct filter_graph *This, IBaseFilter *pFilter, DWORD flags)
++{
+     struct filter *entry;
+     int i;
+-    HRESULT hr = E_FAIL;
++    HRESULT hr;
+ 
+-    TRACE("(%p/%p)->(%p)\n", This, iface, pFilter);
++    TRACE("graph %p, filter %p, flags %#lx.\n", This, pFilter, flags);
+ 
+     LIST_FOR_EACH_ENTRY(entry, &This->filters, struct filter, entry)
+     {
+@@ -697,8 +793,7 @@
+ 
+             TRACE("Removing filter %s.\n", debugstr_w(entry->name));
+ 
+-            hr = IBaseFilter_EnumPins(pFilter, &penumpins);
+-            if (SUCCEEDED(hr)) {
++            if (!(flags & REMFILTERF_LEAVECONNECTED) && SUCCEEDED(IBaseFilter_EnumPins(pFilter, &penumpins))) {
+                 IPin *ppin;
+                 while(IEnumPins_Next(penumpins, 1, &ppin, NULL) == S_OK)
+                 {
+@@ -752,23 +847,52 @@
+                     }
+                 return S_OK;
+             }
+-            break;
++            return hr;
+         }
+     }
+ 
+-    return hr; /* FIXME: check this error code */
++    /* A filter which is not here is as good as removed. */
++    This->version++;
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_EnumFilters(IFilterGraph2 *iface, IEnumFilters **out)
++static HRESULT locked_FilterGraph2_RemoveFilter(IFilterGraph2 *iface, IBaseFilter *pFilter)
+ {
++    return remove_filter(impl_from_IFilterGraph2(iface), pFilter, 0);
++}
++
++static HRESULT WINAPI FilterGraph2_RemoveFilter(IFilterGraph2 *iface, IBaseFilter *pFilter)
++{
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
+ 
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_RemoveFilter(iface, pFilter);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_FilterGraph2_EnumFilters(IFilterGraph2 *iface, IEnumFilters **out)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++
+     TRACE("graph %p, out %p.\n", graph, out);
+ 
+     return create_enum_filters(graph, list_head(&graph->filters), out);
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_FindFilterByName(IFilterGraph2 *iface,
++static HRESULT WINAPI FilterGraph2_EnumFilters(IFilterGraph2 *iface, IEnumFilters **out)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_EnumFilters(iface, out);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_FilterGraph2_FindFilterByName(IFilterGraph2 *iface,
+         const WCHAR *name, IBaseFilter **filter)
+ {
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
+@@ -785,6 +909,18 @@
+     }
+ 
+     return VFW_E_NOT_FOUND;
++}
++
++static HRESULT WINAPI FilterGraph2_FindFilterByName(IFilterGraph2 *iface,
++        const WCHAR *name, IBaseFilter **filter)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_FindFilterByName(iface, name, filter);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+ static HRESULT check_cyclic_connection(IPin *source, IPin *sink)
+@@ -916,7 +1052,7 @@
+ 
+ /* NOTE: despite the implication, it doesn't matter which
+  * way round you put in the input and output pins */
+-static HRESULT WINAPI FilterGraph2_ConnectDirect(IFilterGraph2 *iface, IPin *ppinIn, IPin *ppinOut,
++static HRESULT locked_FilterGraph2_ConnectDirect(IFilterGraph2 *iface, IPin *ppinIn, IPin *ppinOut,
+         const AM_MEDIA_TYPE *pmt)
+ {
+     struct filter_graph *This = impl_from_IFilterGraph2(iface);
+@@ -967,6 +1103,19 @@
+     return hr;
+ }
+ 
++static HRESULT WINAPI FilterGraph2_ConnectDirect(IFilterGraph2 *iface, IPin *ppinIn, IPin *ppinOut,
++        const AM_MEDIA_TYPE *pmt)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    ++graph->version;
++    hr = locked_FilterGraph2_ConnectDirect(iface, ppinIn, ppinOut, pmt);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
+ static HRESULT WINAPI FilterGraph2_Reconnect(IFilterGraph2 *iface, IPin *pin)
+ {
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
+@@ -976,7 +1125,7 @@
+     return IFilterGraph2_ReconnectEx(iface, pin, NULL);
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_Disconnect(IFilterGraph2 *iface, IPin *ppin)
++static HRESULT locked_FilterGraph2_Disconnect(IFilterGraph2 *iface, IPin *ppin)
+ {
+     struct filter_graph *This = impl_from_IFilterGraph2(iface);
+ 
+@@ -988,6 +1137,17 @@
+     return IPin_Disconnect(ppin);
+ }
+ 
++static HRESULT WINAPI FilterGraph2_Disconnect(IFilterGraph2 *iface, IPin *ppin)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_Disconnect(iface, ppin);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
+ static HRESULT WINAPI FilterGraph2_SetDefaultSyncSource(IFilterGraph2 *iface)
+ {
+     struct filter_graph *This = impl_from_IFilterGraph2(iface);
+@@ -1025,8 +1185,171 @@
+     LeaveCriticalSection(&This->cs);
+ 
+     return hr;
++}
++
++/* 渲染器报「显示变了」（EC_DISPLAY_CHANGED）：图自己停下，把它的接口断开、再接一次，照原样接着放。
++ * 在图的那条线程上做（不带线程的图，在建它的线程取消息的时候做），当场就回话；正在接的等接完。
++ * 次序照 Windows Server 2025（twenty/graphdisplay.c）。 */
++static void run_create_request(struct filter_create_params *params)
++{
++    params->hr = IMoniker_BindToObject(params->moniker, NULL, NULL, &IID_IBaseFilter, (void **)&params->filter);
++    SetEvent(message_thread_ret);
+ }
+ 
++/* 渲染器报「供不上帧」（EC_STARVATION）：正在放的图暂停，等各滤镜攒够，再接着放，不转给程序
++ * （twenty/graphstarve.c）。 */
++enum graph_request { GRAPH_RECONNECT, GRAPH_STARVED };
++
++struct graph_work
++{
++    enum graph_request kind;
++    struct filter_graph *graph;
++    unsigned int count;
++    IPin *pins[1];
++};
++
++static HRESULT graph_stop(struct filter_graph *graph, BOOL pause);
++
++static void reconnect_pin(struct filter_graph *graph, IPin *pin)
++{
++    IFilterGraph2 *manager = &graph->IFilterGraph2_iface;
++    IPin *peer, *source, *sink;
++    PIN_DIRECTION dir;
++
++    if (FAILED(IPin_QueryDirection(pin, &dir)) || FAILED(IPin_ConnectedTo(pin, &peer))) return;
++    source = dir == PINDIR_INPUT ? peer : pin;
++    sink = dir == PINDIR_INPUT ? pin : peer;
++    IFilterGraph2_Disconnect(manager, source);
++    IFilterGraph2_Disconnect(manager, sink);
++    if (FAILED(IFilterGraph2_ConnectDirect(manager, source, sink, NULL))
++            && FAILED(IFilterGraph2_Connect(manager, source, sink)))
++        WARN("Failed to reconnect pin %p.\n", pin);
++    IPin_Release(peer);
++}
++
++/* Whoever holds the graph may be waiting for this very thread to make a filter: serve that meanwhile. */
++static void serve_filter_requests(struct filter_graph *graph, DWORD timeout)
++{
++    MSG msg;
++
++    if (graph->threaded && PeekMessageW(&msg, (HWND)-1, WM_USER, WM_USER, PM_REMOVE))
++        run_create_request((struct filter_create_params *)msg.wParam);
++    else
++        MsgWaitForMultipleObjects(0, NULL, FALSE, timeout, QS_POSTMESSAGE);
++}
++
++static void worker_lock_graph(struct filter_graph *graph)
++{
++    while (!TryEnterCriticalSection(&graph->cs)) serve_filter_requests(graph, 1);
++}
++
++static void reconnect_pins(struct graph_work *request)
++{
++    struct filter_graph *graph = request->graph;
++    FILTER_STATE state;
++    unsigned int i;
++
++    worker_lock_graph(graph);
++    state = graph->state;
++    if (state != State_Stopped) graph_stop(graph, FALSE);
++    for (i = 0; i < request->count; ++i) reconnect_pin(graph, request->pins[i]);
++    if (state == State_Paused) IMediaFilter_Pause(&graph->IMediaFilter_iface);
++    else if (state == State_Running) IMediaControl_Run(&graph->IMediaControl_iface);
++    LeaveCriticalSection(&graph->cs);
++}
++
++static void refill_graph(struct filter_graph *graph)
++{
++    unsigned int asked;
++    OAFilterState state;
++
++    worker_lock_graph(graph);
++    if (graph->state != State_Running)
++    {
++        LeaveCriticalSection(&graph->cs);
++        return;
++    }
++    IMediaFilter_Pause(&graph->IMediaFilter_iface);
++    asked = graph->state_requests;
++    LeaveCriticalSection(&graph->cs);
++
++    /* Somebody else may pause, stop or run the graph meanwhile: then it is theirs. */
++    while (asked == graph->state_requests
++            && IMediaControl_GetState(&graph->IMediaControl_iface, 0, &state) == VFW_S_STATE_INTERMEDIATE)
++        serve_filter_requests(graph, 10);
++
++    worker_lock_graph(graph);
++    if (asked == graph->state_requests) IMediaControl_Run(&graph->IMediaControl_iface);
++    LeaveCriticalSection(&graph->cs);
++}
++
++static void run_graph_work(struct graph_work *request)
++{
++    struct filter_graph *graph = request->graph;
++    unsigned int i;
++
++    TRACE("graph %p, kind %u, %u pins.\n", graph, request->kind, request->count);
++
++    if (request->kind == GRAPH_STARVED) refill_graph(graph);
++    else reconnect_pins(request);
++
++    for (i = 0; i < request->count; ++i) IPin_Release(request->pins[i]);
++    IUnknown_Release(&graph->IUnknown_inner);
++    free(request);
++}
++
++static LRESULT CALLBACK worker_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    if (msg == WM_USER)
++    {
++        run_graph_work((struct graph_work *)wparam);
++        return 0;
++    }
++    return DefWindowProcW(hwnd, msg, wparam, lparam);
++}
++
++static HWND create_worker_window(void)
++{
++    static const WNDCLASSW class = { .lpfnWndProc = worker_window_proc, .lpszClassName = L"FilterGraphWindow" };
++
++    WNDCLASSW copy = class;
++
++    copy.hInstance = GetModuleHandleW(L"quartz.dll");
++    RegisterClassW(&copy);
++    return CreateWindowW(copy.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, copy.hInstance, NULL);
++}
++
++static void post_graph_request(struct filter_graph *graph, enum graph_request kind, unsigned int count, IPin **pins)
++{
++    struct graph_work *request;
++    unsigned int i;
++
++    if (!(request = malloc(offsetof(struct graph_work, pins[count])))) return;
++    request->kind = kind;
++    request->graph = graph;
++    request->count = count;
++    for (i = 0; i < count; ++i) IPin_AddRef(request->pins[i] = pins[i]);
++    IUnknown_AddRef(&graph->IUnknown_inner);
++    if (graph->threaded ? PostThreadMessageW(message_thread_id, WM_USER + 2, (WPARAM)request, 0)
++            : PostMessageW(graph->worker_window, WM_USER, (WPARAM)request, 0))
++        return;
++
++    ERR("Failed to pass on a request, error %lu.\n", GetLastError());
++    for (i = 0; i < count; ++i) IPin_Release(request->pins[i]);
++    IUnknown_Release(&graph->IUnknown_inner);
++    free(request);
++}
++
++static void display_changed(struct filter_graph *graph, LONG_PTR param1, LONG_PTR param2)
++{
++    IPin *single = (IPin *)param1;
++
++    if (!param1) return;
++    post_graph_request(graph, GRAPH_RECONNECT, param2 ? param2 : 1, param2 ? (IPin **)param1 : &single);
++    /* A list is ours to free. */
++    if (param2) CoTaskMemFree((void *)param1);
++}
++
+ static DWORD WINAPI message_thread_run(void *ctx)
+ {
+     MSG msg;
+@@ -1045,15 +1368,15 @@
+ 
+         if (!msg.hwnd && msg.message == WM_USER)
+         {
+-            struct filter_create_params *params = (struct filter_create_params *)msg.wParam;
+-
+-            params->hr = IMoniker_BindToObject(params->moniker, NULL, NULL,
+-                    &IID_IBaseFilter, (void **)&params->filter);
+-            SetEvent(message_thread_ret);
++            run_create_request((struct filter_create_params *)msg.wParam);
+         }
+         else if (!msg.hwnd && msg.message == WM_USER + 1)
+         {
+             break;
++        }
++        else if (!msg.hwnd && msg.message == WM_USER + 2)
++        {
++            run_graph_work((struct graph_work *)msg.wParam);
+         }
+         else
+         {
+@@ -1068,7 +1391,7 @@
+ 
+ static HRESULT create_filter(struct filter_graph *graph, IMoniker *moniker, IBaseFilter **filter)
+ {
+-    if (graph->threaded)
++    if (graph->threaded && GetCurrentThreadId() != message_thread_id)
+     {
+         struct filter_create_params params;
+ 
+@@ -1435,7 +1758,7 @@
+     return hr;
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_RenderFile(IFilterGraph2 *iface, LPCWSTR lpcwstrFile,
++static HRESULT locked_FilterGraph2_RenderFile(IFilterGraph2 *iface, LPCWSTR lpcwstrFile,
+         LPCWSTR lpcwstrPlayList)
+ {
+     struct filter_graph *This = impl_from_IFilterGraph2(iface);
+@@ -1453,6 +1776,8 @@
+         return E_INVALIDARG;
+ 
+     hr = IFilterGraph2_AddSourceFilter(iface, lpcwstrFile, L"Reader", &preader);
++    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
++        return VFW_E_NOT_FOUND;
+     if (FAILED(hr))
+         return hr;
+ 
+@@ -1502,7 +1827,19 @@
+     return hr;
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_AddSourceFilter(IFilterGraph2 *iface,
++static HRESULT WINAPI FilterGraph2_RenderFile(IFilterGraph2 *iface, LPCWSTR lpcwstrFile,
++        LPCWSTR lpcwstrPlayList)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_RenderFile(iface, lpcwstrFile, lpcwstrPlayList);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_FilterGraph2_AddSourceFilter(IFilterGraph2 *iface,
+         const WCHAR *filename, const WCHAR *filter_name, IBaseFilter **ret_filter)
+ {
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
+@@ -1553,6 +1890,18 @@
+     if (ret_filter)
+         *ret_filter = filter;
+     return S_OK;
++}
++
++static HRESULT WINAPI FilterGraph2_AddSourceFilter(IFilterGraph2 *iface,
++        const WCHAR *filename, const WCHAR *filter_name, IBaseFilter **ret_filter)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_AddSourceFilter(iface, filename, filter_name, ret_filter);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI FilterGraph2_SetLogFile(IFilterGraph2 *iface, DWORD_PTR file)
+@@ -1583,7 +1932,7 @@
+ }
+ 
+ /*** IFilterGraph2 methods ***/
+-static HRESULT WINAPI FilterGraph2_AddSourceFilterForMoniker(IFilterGraph2 *iface,
++static HRESULT locked_FilterGraph2_AddSourceFilterForMoniker(IFilterGraph2 *iface,
+         IMoniker *pMoniker, IBindCtx *pCtx, LPCWSTR lpcwstrFilterName, IBaseFilter **ppFilter)
+ {
+     struct filter_graph *This = impl_from_IFilterGraph2(iface);
+@@ -1612,9 +1961,21 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI FilterGraph2_ReconnectEx(IFilterGraph2 *iface, IPin *pin, const AM_MEDIA_TYPE *mt)
++static HRESULT WINAPI FilterGraph2_AddSourceFilterForMoniker(IFilterGraph2 *iface,
++        IMoniker *pMoniker, IBindCtx *pCtx, LPCWSTR lpcwstrFilterName, IBaseFilter **ppFilter)
+ {
+     struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_AddSourceFilterForMoniker(iface, pMoniker, pCtx, lpcwstrFilterName, ppFilter);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
++
++static HRESULT locked_FilterGraph2_ReconnectEx(IFilterGraph2 *iface, IPin *pin, const AM_MEDIA_TYPE *mt)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
+     PIN_DIRECTION dir;
+     HRESULT hr;
+     IPin *peer;
+@@ -1629,11 +1990,22 @@
+     IFilterGraph2_Disconnect(iface, pin);
+ 
+     if (dir == PINDIR_INPUT)
+-        hr = IFilterGraph2_ConnectDirect(iface, peer, pin, mt);
++        hr = locked_FilterGraph2_ConnectDirect(iface, peer, pin, mt);
+     else
+-        hr = IFilterGraph2_ConnectDirect(iface, pin, peer, mt);
++        hr = locked_FilterGraph2_ConnectDirect(iface, pin, peer, mt);
+ 
+     IPin_Release(peer);
++    return hr;
++}
++
++static HRESULT WINAPI FilterGraph2_ReconnectEx(IFilterGraph2 *iface, IPin *pin, const AM_MEDIA_TYPE *mt)
++{
++    struct filter_graph *graph = impl_from_IFilterGraph2(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_FilterGraph2_ReconnectEx(iface, pin, mt);
++    LeaveCriticalSection(&graph->cs);
+     return hr;
+ }
+ 
+@@ -1888,6 +2260,7 @@
+     TRACE("graph %p.\n", graph);
+ 
+     EnterCriticalSection(&graph->cs);
++    ++graph->state_requests;
+ 
+     if (graph->state == State_Running)
+     {
+@@ -4906,40 +5279,50 @@
+     return E_ABORT;
+ }
+ 
+-static HRESULT WINAPI MediaEvent_CancelDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
++static HRESULT locked_MediaEvent_CancelDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
+ {
+-    struct filter_graph *This = impl_from_IMediaEventEx(iface);
++    struct filter_graph *graph = impl_from_IMediaEventEx(iface);
++    unsigned int event = default_event(lEvCode);
+ 
+-    TRACE("graph %p, code %#lx.\n", This, lEvCode);
++    TRACE("graph %p, code %#lx.\n", graph, lEvCode);
+ 
+-    if (lEvCode == EC_COMPLETE)
+-	This->HandleEcComplete = FALSE;
+-    else if (lEvCode == EC_REPAINT)
+-	This->HandleEcRepaint = FALSE;
+-    else if (lEvCode == EC_CLOCK_CHANGED)
+-        This->HandleEcClockChanged = FALSE;
+-    else
+-	return S_FALSE;
+-
+-    return S_OK;
++    if (!event) return E_INVALIDARG;
++    graph->default_events &= ~event;
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI MediaEvent_RestoreDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
++static HRESULT WINAPI MediaEvent_CancelDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
+ {
+-    struct filter_graph *This = impl_from_IMediaEventEx(iface);
++    struct filter_graph *graph = impl_from_IMediaEventEx(iface);
++    HRESULT hr;
+ 
+-    TRACE("graph %p, code %#lx.\n", This, lEvCode);
++    EnterCriticalSection(&graph->cs);
++    hr = locked_MediaEvent_CancelDefaultHandling(iface, lEvCode);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
++}
+ 
+-    if (lEvCode == EC_COMPLETE)
+-	This->HandleEcComplete = TRUE;
+-    else if (lEvCode == EC_REPAINT)
+-	This->HandleEcRepaint = TRUE;
+-    else if (lEvCode == EC_CLOCK_CHANGED)
+-        This->HandleEcClockChanged = TRUE;
+-    else
+-	return S_FALSE;
++static HRESULT locked_MediaEvent_RestoreDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
++{
++    struct filter_graph *graph = impl_from_IMediaEventEx(iface);
++    unsigned int event = default_event(lEvCode);
+ 
++    TRACE("graph %p, code %#lx.\n", graph, lEvCode);
++
++    if (!event) return E_INVALIDARG;
++    graph->default_events |= event;
+     return S_OK;
++}
++
++static HRESULT WINAPI MediaEvent_RestoreDefaultHandling(IMediaEventEx *iface, LONG lEvCode)
++{
++    struct filter_graph *graph = impl_from_IMediaEventEx(iface);
++    HRESULT hr;
++
++    EnterCriticalSection(&graph->cs);
++    hr = locked_MediaEvent_RestoreDefaultHandling(iface, lEvCode);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI MediaEvent_FreeEventParams(IMediaEventEx *iface, LONG code,
+@@ -5059,9 +5442,8 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI MediaFilter_Stop(IMediaFilter *iface)
++static HRESULT graph_stop(struct filter_graph *graph, BOOL pause)
+ {
+-    struct filter_graph *graph = impl_from_IMediaFilter(iface);
+     HRESULT hr = S_OK, filter_hr;
+     struct filter *filter;
+     TP_WORK *work;
+@@ -5069,6 +5451,7 @@
+     TRACE("graph %p.\n", graph);
+ 
+     EnterCriticalSection(&graph->cs);
++    ++graph->state_requests;
+ 
+     if (graph->state == State_Stopped)
+     {
+@@ -5078,7 +5461,7 @@
+ 
+     sort_filters(graph);
+ 
+-    if (graph->state == State_Running)
++    if (pause && graph->state == State_Running)
+     {
+         LIST_FOR_EACH_ENTRY(filter, &graph->filters, struct filter, entry)
+         {
+@@ -5111,6 +5494,11 @@
+     return hr;
+ }
+ 
++static HRESULT WINAPI MediaFilter_Stop(IMediaFilter *iface)
++{
++    return graph_stop(impl_from_IMediaFilter(iface), TRUE);
++}
++
+ static HRESULT WINAPI MediaFilter_Pause(IMediaFilter *iface)
+ {
+     struct filter_graph *graph = impl_from_IMediaFilter(iface);
+@@ -5121,6 +5509,7 @@
+     TRACE("graph %p.\n", graph);
+ 
+     EnterCriticalSection(&graph->cs);
++    ++graph->state_requests;
+ 
+     if (graph->state == State_Paused)
+     {
+@@ -5142,7 +5531,7 @@
+         REFERENCE_TIME time;
+         IReferenceClock_GetTime(graph->refClock, &time);
+         graph->stream_elapsed += time - graph->stream_start;
+-        graph->current_pos += graph->stream_elapsed;
++        graph->current_pos += time - graph->stream_start;
+     }
+ 
+     LIST_FOR_EACH_ENTRY(filter, &graph->filters, struct filter, entry)
+@@ -5157,6 +5546,10 @@
+     work = graph->async_run_work;
+ 
+     LeaveCriticalSection(&graph->cs);
++
++    /* Tell the program once paused; a pause which takes longer isn't told. */
++    if (hr == S_OK)
++        IMediaEventSink_Notify(&graph->IMediaEventSink_iface, EC_PAUSED, S_OK, 0);
+ 
+     if (work)
+         WaitForThreadpoolWorkCallbacks(work, TRUE);
+@@ -5172,6 +5565,7 @@
+     TRACE("graph %p, start %s.\n", graph, debugstr_time(start));
+ 
+     EnterCriticalSection(&graph->cs);
++    ++graph->state_requests;
+ 
+     if (graph->state == State_Running)
+     {
+@@ -5292,25 +5686,18 @@
+         }
+         else
+         {
+-            if (This->refClock)
+-                IReferenceClock_Release(This->refClock);
++            IReferenceClock *old = This->refClock;
++
++            if (pClock)
++                IReferenceClock_AddRef(pClock);
++            AcquireSRWLockExclusive(&This->clock_lock);
+             This->refClock = pClock;
+-            if (This->refClock)
+-                IReferenceClock_AddRef(This->refClock);
++            ReleaseSRWLockExclusive(&This->clock_lock);
++            if (old)
++                IReferenceClock_Release(old);
+             This->defaultclock = FALSE;
+-
+-            if (This->HandleEcClockChanged)
+-            {
+-                IMediaEventSink *pEventSink;
+-                HRESULT eshr;
+ 
+-                eshr = IMediaFilter_QueryInterface(iface, &IID_IMediaEventSink, (void **)&pEventSink);
+-                if (SUCCEEDED(eshr))
+-                {
+-                    IMediaEventSink_Notify(pEventSink, EC_CLOCK_CHANGED, 0, 0);
+-                    IMediaEventSink_Release(pEventSink);
+-                }
+-            }
++            IMediaEventSink_Notify(&This->IMediaEventSink_iface, EC_CLOCK_CHANGED, 0, 0);
+         }
+     }
+     LeaveCriticalSection(&This->cs);
+@@ -5327,13 +5714,10 @@
+     if (!ppClock)
+         return E_POINTER;
+ 
+-    EnterCriticalSection(&This->cs);
+-    {
+-        *ppClock = This->refClock;
+-        if (*ppClock)
+-            IReferenceClock_AddRef(*ppClock);
+-    }
+-    LeaveCriticalSection(&This->cs);
++    AcquireSRWLockShared(&This->clock_lock);
++    if ((*ppClock = This->refClock))
++        IReferenceClock_AddRef(*ppClock);
++    ReleaseSRWLockShared(&This->clock_lock);
+ 
+     return S_OK;
+ }
+@@ -5387,7 +5771,7 @@
+ 
+     EnterCriticalSection(&graph->event_cs);
+ 
+-    if (code == EC_COMPLETE && graph->HandleEcComplete)
++    if (code == EC_COMPLETE && graph->default_events & DEFAULT_COMPLETE)
+     {
+         if (++graph->EcCompleteCount == graph->nRenderers)
+         {
+@@ -5400,10 +5784,32 @@
+             SetEvent(graph->hEventCompletion);
+         }
+     }
+-    else if ((code == EC_REPAINT) && graph->HandleEcRepaint)
++    else if (code == EC_REPAINT && graph->default_events & DEFAULT_REPAINT)
+     {
+         FIXME("EC_REPAINT is not handled.\n");
++    }
++    else if (code == EC_DISPLAY_CHANGED && graph->default_events & DEFAULT_DISPLAY_CHANGED)
++    {
++        display_changed(graph, param1, param2);
++    }
++    else if (code == EC_STARVATION && graph->default_events & DEFAULT_STARVATION)
++    {
++        if (graph->state == State_Running) post_graph_request(graph, GRAPH_STARVED, 0, NULL);
++    }
++    else if (code == EC_NEED_RESTART && graph->default_events & DEFAULT_NEED_RESTART)
++    {
++        /* Stop and go on as before, with no pins to reconnect. */
++        post_graph_request(graph, GRAPH_RECONNECT, 0, NULL);
++    }
++    else if (code == EC_STEP_COMPLETE && graph->default_events & DEFAULT_STEP_COMPLETE)
++    {
++        TRACE("Nobody asked for a step.\n");
+     }
++    else if (code == EC_SEGMENT_STARTED || code == EC_END_OF_SEGMENT)
++    {
++        /* Between the renderers and the graph; Windows never tells the program. */
++        FIXME("segment event %#lx, %Ix, %Ix.\n", code, param1, param2);
++    }
+     else if (!graph->media_events_disabled)
+     {
+         queue_media_event(graph, code, param1, param2);
+@@ -5526,32 +5932,62 @@
+     return E_NOTIMPL;
+ }
+ 
++static struct filter *find_filter(struct filter_graph *graph, IBaseFilter *filter)
++{
++    struct filter *entry;
++
++    LIST_FOR_EACH_ENTRY(entry, &graph->filters, struct filter, entry)
++        if (entry->filter == filter) return entry;
++    return NULL;
++}
++
+ static HRESULT WINAPI GraphConfig_SetFilterFlags(IGraphConfig *iface, IBaseFilter *filter, DWORD flags)
+ {
+     struct filter_graph *graph = impl_from_IGraphConfig(iface);
++    struct filter *entry;
++    HRESULT hr = S_OK;
+ 
+-    FIXME("graph %p, filter %p, flags %#lx, stub!\n", graph, filter, flags);
++    TRACE("graph %p, filter %p, flags %#lx.\n", graph, filter, flags);
+ 
+-    return E_NOTIMPL;
++    if (flags & ~AM_FILTER_FLAGS_REMOVABLE)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&graph->cs);
++    if ((entry = find_filter(graph, filter))) entry->flags = flags;
++    else hr = VFW_E_NOT_IN_GRAPH;
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+-static HRESULT WINAPI GraphConfig_GetFilterFlags(IGraphConfig *iface, IBaseFilter *pFilter,
+-        DWORD *dwFlags)
+-{
+-    struct filter_graph *This = impl_from_IGraphConfig(iface);
++static HRESULT WINAPI GraphConfig_GetFilterFlags(IGraphConfig *iface, IBaseFilter *filter, DWORD *flags)
++{
++    struct filter_graph *graph = impl_from_IGraphConfig(iface);
++    struct filter *entry;
++    HRESULT hr = S_OK;
+ 
+-    FIXME("(%p)->(%p, %p): stub!\n", This, pFilter, dwFlags);
++    TRACE("graph %p, filter %p, flags %p.\n", graph, filter, flags);
+ 
+-    return E_NOTIMPL;
++    if (!flags)
++        return E_POINTER;
++
++    EnterCriticalSection(&graph->cs);
++    if ((entry = find_filter(graph, filter))) *flags = entry->flags;
++    else hr = VFW_E_NOT_IN_GRAPH;
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI GraphConfig_RemoveFilterEx(IGraphConfig *iface, IBaseFilter *filter, DWORD flags)
+ {
+     struct filter_graph *graph = impl_from_IGraphConfig(iface);
++    HRESULT hr;
+ 
+-    FIXME("graph %p, filter %p, flags %#lx, stub!\n", graph, filter, flags);
++    TRACE("graph %p, filter %p, flags %#lx.\n", graph, filter, flags);
+ 
+-    return E_NOTIMPL;
++    EnterCriticalSection(&graph->cs);
++    hr = remove_filter(graph, filter, flags);
++    LeaveCriticalSection(&graph->cs);
++    return hr;
+ }
+ 
+ static const IGraphConfigVtbl IGraphConfig_VTable =
+@@ -5722,15 +6158,14 @@
+     object->media_event_handle = CreateEventW(NULL, TRUE, FALSE, NULL);
+     list_init(&object->media_events);
+     list_init(&object->filters);
+-    object->HandleEcClockChanged = TRUE;
+-    object->HandleEcComplete = TRUE;
+-    object->HandleEcRepaint = TRUE;
++    object->default_events = DEFAULT_ALL;
+     object->hEventCompletion = CreateEventW(0, TRUE, FALSE, 0);
+ 
+     object->name_index = 1;
+     object->timeformatseek = TIME_FORMAT_MEDIA_TIME;
+ 
+     object->threaded = !!threaded;
++    if (!threaded) object->worker_window = create_worker_window();
+ 
+     EnterCriticalSection(&message_cs);
+     if (threaded && !message_thread_refcount++)
+--- a/dlls/mfplat/main.c
++++ b/dlls/mfplat/main.c
+@@ -979,7 +979,9 @@
+         QueryPerformanceFrequency(&frequency);
+     QueryPerformanceCounter(&counter);
+ 
+-    return counter.QuadPart * 10000000 / frequency.QuadPart;
++    /* Whole seconds first: the product alone overflows once the machine has been up for a day. */
++    return counter.QuadPart / frequency.QuadPart * 10000000
++            + counter.QuadPart % frequency.QuadPart * 10000000 / frequency.QuadPart;
+ }
+ 
+ static BOOL mft_is_type_info_match(struct mft_registration *mft, const GUID *category, UINT32 flags,
+--- a/dlls/mciavi32/mciavi.c
++++ b/dlls/mciavi32/mciavi.c
+@@ -336,7 +336,8 @@
+     LARGE_INTEGER lc, lf;
+     QueryPerformanceCounter(&lc);
+     QueryPerformanceFrequency(&lf);
+-    return (lc.QuadPart * 1000000) / lf.QuadPart;
++    /* Whole seconds first: the product alone overflows after ten days. */
++    return lc.QuadPart / lf.QuadPart * 1000000 + lc.QuadPart % lf.QuadPart * 1000000 / lf.QuadPart;
+ }
+ 
+ /***************************************************************************

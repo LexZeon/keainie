@@ -1,0 +1,6 @@
+- 120 ticks in 2765.8 ms, least 15.53, most 31.64
+- about 120 ticks in two seconds: 0
+- with work: 1208.8 ms
+- with work about a second: 0
+- after a rest, two ticks: 21.0 ms
+- a tick missed is not kept: 1

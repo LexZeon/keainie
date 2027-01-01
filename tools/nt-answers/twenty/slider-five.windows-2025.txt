@@ -1,0 +1,263 @@
+plain
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10002 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10001 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 10002 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 2 item 2 state 0 rect 51 2 62 24 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+no ticks
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10002 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10001 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 10002 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 2 item 2 state 0 rect 51 2 62 24 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+both
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 19 142 23 dirty 0 -> 1 8 19 142 23
+  stage 10002 item 3 state 0 rect 8 19 142 23 dirty 0 -> 1 8 19 142 23
+  stage 10001 item 2 state 0 rect 51 10 62 32 dirty 0 -> 1 51 10 62 32
+  stage 10002 item 2 state 0 rect 51 10 62 32 dirty 0 -> 1 51 10 62 32
+  stage 2 item 2 state 0 rect 51 10 62 32 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+upright
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 10 8 14 112 dirty 0 -> 1 10 8 14 112
+  stage 10002 item 3 state 0 rect 10 8 14 112 dirty 0 -> 1 10 8 14 112
+  stage 10001 item 2 state 0 rect 2 41 24 52 dirty 0 -> 1 2 41 24 52
+  stage 10002 item 2 state 0 rect 2 41 24 52 dirty 0 -> 1 2 41 24 52
+  stage 2 item 2 state 0 rect 2 41 24 52 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+selection
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 4 142 22 dirty 0 -> 1 8 4 142 22
+  stage 10002 item 3 state 0 rect 8 4 142 22 dirty 0 -> 1 8 4 142 22
+  stage 10001 item 2 state 0 rect 51 2 62 26 dirty 0 -> 1 51 2 62 26
+  stage 10002 item 2 state 0 rect 51 2 62 26 dirty 0 -> 1 51 2 62 26
+  stage 2 item 2 state 0 rect 51 2 62 26 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+no thumb
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10002 item 3 state 0 rect 8 10 142 14 dirty 0 -> 1 8 10 142 14
+  stage 10001 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 10002 item 2 state 0 rect 51 2 62 24 dirty 0 -> 1 51 2 62 24
+  stage 2 item 2 state 0 rect 51 2 62 24 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+fixed
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 10 52 14 dirty 0 -> 1 8 10 52 14
+  stage 10002 item 3 state 0 rect 8 10 52 14 dirty 0 -> 1 8 10 52 14
+  stage 10001 item 2 state 0 rect 20 2 31 24 dirty 0 -> 1 20 2 31 20
+  stage 10002 item 2 state 0 rect 20 2 31 24 dirty 0 -> 1 20 2 31 20
+  stage 2 item 2 state 0 rect 20 2 31 24 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+small
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 4 2 26 6 dirty 0 -> 1 4 2 26 6
+  stage 10002 item 3 state 0 rect 4 2 26 6 dirty 0 -> 1 4 2 26 6
+  stage 10001 item 2 state 0 rect 11 2 14 8 dirty 0 -> 1 11 2 14 8
+  stage 10002 item 2 state 0 rect 11 2 14 8 dirty 0 -> 1 11 2 14 8
+  stage 2 item 2 state 0 rect 11 2 14 8 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+top
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 10001 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10002 item 1 state 0 rect 0 0 0 0 dirty 0 -> 0 0 0 0 0
+  stage 10001 item 3 state 0 rect 8 20 142 24 dirty 0 -> 1 8 20 142 24
+  stage 10002 item 3 state 0 rect 8 20 142 24 dirty 0 -> 1 8 20 142 24
+  stage 10001 item 2 state 0 rect 51 10 62 32 dirty 0 -> 1 51 10 62 32
+  stage 10002 item 2 state 0 rect 51 10 62 32 dirty 0 -> 1 51 10 62 32
+  stage 2 item 2 state 0 rect 51 10 62 32 dirty 0
+ again
+  stage 1 item 0 state 0 rect 0 0 0 0 dirty 0
+  stage 2 item 0 state 0 rect 0 0 0 0 dirty 0
+answer 0 item answer 0
+ erase colour 1/0/0
+answer 20 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 10 item answer 0
+ erase colour 1/0/0 2/2/0
+answer 30 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 2/2/0
+answer 40 item answer 0
+ erase colour 1/0/0
+answer 60 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 50 item answer 0
+ erase colour 1/0/0 2/2/0
+answer 70 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 2/2/0
+answer 2 item answer 0
+ erase colour 1/0/0
+answer 4 item answer 0
+ erase colour 1/0/0
+answer 8 item answer 0
+ erase colour 1/0/0
+answer 22 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 24 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 28 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 1 item answer 0
+ erase colour 1/0/0
+answer 100 item answer 0
+ erase colour 1/0/0
+answer 120 item answer 0
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 2
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 4
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 8
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 10
+ erase colour 1/0/0 10001/1/0 10002/1/0 10001/3/0 10002/3/0 10001/2/0 10002/2/0
+answer 20 item answer 14
+ erase colour 1/0/0 10001/1/0 10002/1/0 10001/3/0 10002/3/0 10001/2/0 10002/2/0
+answer 20 item answer 20
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 40
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 100
+ erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+answer 20 item answer 18
+ erase colour 1/0/0 10001/1/0 10002/1/0 10001/3/0 10002/3/0 10001/2/0 10002/2/0
+invalidate: | colour 1/0/0
+redraw erase: | colour 1/0/0
+same pos: |
+other pos: colour 1/0/0 10001/3/0 10001/2/0 |
+pos, no redraw: |
+then invalidate: | colour 1/0/0
+tick freq: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+set tick: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+clear ticks: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range same: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range no redraw: |
+then invalidate: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+selection: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+clear selection: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+thumb length: |
+buddy: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+page size: |
+line size: |
+focus: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+focus lost: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+disable: | colour 1/0/0 10001/3/0 10001/2/0
+enable: | colour 1/0/0 10001/3/0 10001/2/0
+size same: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+size: erase colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+move: erase |
+sys colour change: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+theme changed: |
+setting change: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+style change: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+style same: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+hide, show: erase erase | colour 1/0/0
+set font: |
+unicode: |
+print client: colour 1/0/0 |
+paint with dc: colour 1/0/0 |
+mouse over: |
+mouse away: |
+press thumb: colour 1/0/10 10001/1/0 10001/3/0 10001/2/1 scroll-5 |
+release thumb: scroll-4 scroll-8 colour 1/0/10 10001/3/0 10001/2/0 colour 1/0/10 10001/3/0 10001/2/0 |
+key right: colour 1/0/10 10001/3/0 10001/2/0 scroll-1 |
+key at the end: colour 1/0/10 10001/3/0 10001/2/0 scroll-1 |
+update ui state: |
+text: |
+tip side: |
+invalidate part: | colour 1/0/10
+drawn with 0, items 0: same same same same same same
+drawn with 4, items 0: same paper same paper same same
+drawn with 24, items 0: same same same same same same
+drawn with 20, items 4: same paper same paper same same
+drawn with 20, items 14: same same same same same same
+drawn with 20, items 2: same same same same same same
+drawn with 20, items 8: same same same same same same
+drawn with 2, items 0: same same same same same same
+drawn with 8, items 0: same same same same same same
+drawn with 22, items 0: same same same same same same
+drawn with 14, items 0: same same same same same same
+drawn with 34, items 0: same same same same same same
+drawn with 1, items 0: same same same same same same
+drawn with 28, items 0: same same same same same same
+drawn with 20, items 1: same same same same same same
+invalidate: | colour 1/0/0
+thumb length: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+thumb length same: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+range min: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range min same: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range max: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+range max, no redraw: |
+then other pos: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+selection start: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+selection start, no redraw: |
+then invalidate: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+selection end: colour 1/0/0 10001/1/0 10001/3/0 10001/2/0 |
+selection, no redraw: |
+then invalidate: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+clear selection, no redraw: |
+clear ticks, no redraw: |
+then invalidate: | colour 1/0/0 10001/1/0 10001/3/0 10001/2/0
+set pos notify: |
+press thumb: colour 1/0/10 10001/1/0 10001/3/0 10001/2/1 scroll-5 |
+drag: colour 1/0/10 10001/3/0 10001/2/1 scroll-5 |
+drag same: |
+release: scroll-4 scroll-8 colour 1/0/10 10001/3/0 10001/2/0 colour 1/0/10 10001/3/0 10001/2/0 |
+press channel: colour 1/0/10 10001/3/0 10001/2/0 scroll-3 |
+end: scroll-8 colour 1/0/10 10001/3/0 10001/2/0 colour 1/0/10 10001/3/0 10001/2/0 |
+end: colour 1/0/10 10001/3/0 10001/2/0 scroll-7 pos 24 |
+end again: colour 1/0/10 10001/3/0 10001/2/0 scroll-7 pos 24 |
+right at the end: colour 1/0/10 10001/3/0 10001/2/0 scroll-1 pos 24 |
+down at the end: colour 1/0/10 10001/3/0 10001/2/0 scroll-1 pos 24 |
+page down at the end: colour 1/0/10 10001/3/0 10001/2/0 scroll-3 pos 24 |
+left: colour 1/0/10 10001/3/0 10001/2/0 scroll-0 pos 23 |
+home: colour 1/0/10 10001/3/0 10001/2/0 scroll-6 pos 2 |
+home again: colour 1/0/10 10001/3/0 10001/2/0 scroll-6 pos 2 |
+left at the start: colour 1/0/10 10001/3/0 10001/2/0 scroll-0 pos 2 |
+up at the start: colour 1/0/10 10001/3/0 10001/2/0 scroll-0 pos 2 |
+page up at the start: colour 1/0/10 10001/3/0 10001/2/0 scroll-2 pos 2 |
+page down: colour 1/0/10 10001/3/0 10001/2/0 scroll-3 pos 6 |
+other key: pos 6 |
+key up: scroll-8 pos 6 |
+other key up: pos 6 |
+click at the start: pos 2 |
+capture taken away: colour 1/0/10 10001/3/0 10001/2/0 / colour 1/0/10 10001/3/0 10001/2/1 scroll-5 / scroll-4 scroll-8 colour 1/0/10 10001/3/0 10001/2/0 pos 2 |
+capture never had: colour 1/0/10 10001/3/0 10001/2/0 pos 2 |

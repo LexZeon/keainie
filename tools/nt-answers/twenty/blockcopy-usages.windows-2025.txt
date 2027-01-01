@@ -1,0 +1,133 @@
+0: u0 b0 c0 m0 usage 0
+3: u3 b0 c30000 m0 usage 3
+4: u0 b0 c0 m0 usage 4
+5: u0 b0 c0 m0 usage 5
+6: u0 b0 c0 m0 usage 6
+7: u0 b0 c0 m0 usage 7
+8: u0 b0 c0 m0 usage 8
+9: u0 b0 c0 m0 usage 9
+a: u0 b0 c0 m0 usage a
+b: u0 b0 c0 m0 usage b
+c: u0 b0 c0 m0 usage c
+d: u0 b0 c0 m0 usage d
+e: u0 b0 c0 m0 usage e
+f: u0 b0 c0 m0 usage f
+10: u0 b8 c0 m0 usage 10
+14: u0 b8 c0 m0 usage 14
+15: u0 b8 c0 m0 usage 15
+16: u0 b8 c0 m0 usage 16
+17: u0 b8 c0 m0 usage 17
+18: u0 b8 c0 m0 usage 18
+19: u0 b8 c0 m0 usage 19
+1a: u0 b8 c0 m0 usage 1a
+1b: u0 b8 c0 m0 usage 1b
+1c: u0 b8 c0 m0 usage 1c
+1d: u0 b8 c0 m0 usage 1d
+1e: u0 b8 c0 m0 usage 1e
+1f: u0 b8 c0 m0 usage 1f
+20: u0 b20 c0 m0 usage 20
+24: u0 b20 c0 m0 usage 24
+25: u0 b20 c0 m0 usage 25
+26: u0 b20 c0 m0 usage 26
+27: u0 b20 c0 m0 usage 27
+28: u0 b20 c0 m0 usage 28
+29: u0 b20 c0 m0 usage 29
+2a: u0 b20 c0 m0 usage 2a
+2b: u0 b20 c0 m0 usage 2b
+2c: u0 b20 c0 m0 usage 2c
+2d: u0 b20 c0 m0 usage 2d
+2e: u0 b20 c0 m0 usage 2e
+2f: u0 b20 c0 m0 usage 2f
+30: u0 b28 c0 m0 usage 30
+34: u0 b28 c0 m0 usage 34
+35: u0 b28 c0 m0 usage 35
+36: u0 b28 c0 m0 usage 36
+37: u0 b28 c0 m0 usage 37
+38: u0 b28 c0 m0 usage 38
+39: u0 b28 c0 m0 usage 39
+3a: u0 b28 c0 m0 usage 3a
+3b: u0 b28 c0 m0 usage 3b
+3c: u0 b28 c0 m0 usage 3c
+3d: u0 b28 c0 m0 usage 3d
+3e: u0 b28 c0 m0 usage 3e
+3f: u0 b28 c0 m0 usage 3f
+80: u0 b0 c0 m0 usage 80
+83: u3 b0 c30000 m0 usage 83
+84: u0 b0 c0 m0 usage 84
+85: u0 b0 c0 m0 usage 85
+86: u0 b0 c0 m0 usage 86
+87: u0 b0 c0 m0 usage 87
+88: u0 b0 c0 m0 usage 88
+89: u0 b0 c0 m0 usage 89
+8a: u0 b0 c0 m0 usage 8a
+8b: u0 b0 c0 m0 usage 8b
+8c: u0 b0 c0 m0 usage 8c
+8d: u0 b0 c0 m0 usage 8d
+8e: u0 b0 c0 m0 usage 8e
+8f: u0 b0 c0 m0 usage 8f
+100: u0 b0 c0 m0 usage 100
+103: u3 b0 c30000 m0 usage 103
+104: u0 b0 c0 m0 usage 104
+105: u0 b0 c0 m0 usage 105
+106: u0 b0 c0 m0 usage 106
+107: u0 b0 c0 m0 usage 107
+108: u0 b0 c0 m0 usage 108
+109: u0 b0 c0 m0 usage 109
+10a: u0 b0 c0 m0 usage 10a
+10b: u0 b0 c0 m0 usage 10b
+10c: u0 b0 c0 m0 usage 10c
+10d: u0 b0 c0 m0 usage 10d
+10e: u0 b0 c0 m0 usage 10e
+10f: u0 b0 c0 m0 usage 10f
+120: u0 b20 c0 m0 usage 120
+124: u0 b20 c0 m0 usage 124
+125: u0 b20 c0 m0 usage 125
+126: u0 b20 c0 m0 usage 126
+127: u0 b20 c0 m0 usage 127
+128: u0 b20 c0 m0 usage 128
+129: u0 b20 c0 m0 usage 129
+12a: u0 b20 c0 m0 usage 12a
+12b: u0 b20 c0 m0 usage 12b
+12c: u0 b20 c0 m0 usage 12c
+12d: u0 b20 c0 m0 usage 12d
+12e: u0 b20 c0 m0 usage 12e
+12f: u0 b20 c0 m0 usage 12f
+400: u0 b80 c0 m0 usage 400
+404: u0 b80 c0 m0 usage 404
+405: u0 b80 c0 m0 usage 405
+406: u0 b80 c0 m0 usage 406
+407: u0 b80 c0 m0 usage 407
+408: u0 b80 c0 m0 usage 408
+409: u0 b80 c0 m0 usage 409
+40a: u0 b80 c0 m0 usage 40a
+40b: u0 b80 c0 m0 usage 40b
+40c: u0 b80 c0 m0 usage 40c
+40d: u0 b80 c0 m0 usage 40d
+40e: u0 b80 c0 m0 usage 40e
+40f: u0 b80 c0 m0 usage 40f
+410: u0 b88 c0 m0 usage 410
+414: u0 b88 c0 m0 usage 414
+415: u0 b88 c0 m0 usage 415
+416: u0 b88 c0 m0 usage 416
+417: u0 b88 c0 m0 usage 417
+418: u0 b88 c0 m0 usage 418
+419: u0 b88 c0 m0 usage 419
+41a: u0 b88 c0 m0 usage 41a
+41b: u0 b88 c0 m0 usage 41b
+41c: u0 b88 c0 m0 usage 41c
+41d: u0 b88 c0 m0 usage 41d
+41e: u0 b88 c0 m0 usage 41e
+41f: u0 b88 c0 m0 usage 41f
+own u0 b8 c0 m0: 00000000 00000000 usage 10
+own u0 b20 c0 m0: 00000000 00000000 usage 20
+own u0 b28 c0 m2: 00000000 00000000 usage 30
+own u0 ba8 c0 m0: 00000000 00000000 usage 430
+own u0 b40 c0 m0: 00000000 00000000 usage 0
+own u1 b8 c0 m0: 00000000 00000000 usage 10
+own u2 b8 c10000 m0: 00000000 00000000 usage 11
+own u3 b0 c20000 m0: 00000000 00000000 usage 3
+own u3 b0 c10000 m0: 00000000 00000000 usage 3
+own u3 b0 c30000 m0: 00000000 00000000 usage 3
+own u0 b0 c0 m0: 00000000 00000000 usage 0
+own u0 b20 c0 m100: 00000000 00000000 usage 20
+done

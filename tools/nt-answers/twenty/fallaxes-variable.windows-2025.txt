@@ -1,0 +1,24 @@
+Segoe UI Variable w400 b0: 00000000 1 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=14.00 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w600 b0: 00000000 1 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=14.00 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w400 58,20: 00000000 2 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=14.00 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w600 58,20: 00000000 2 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=14.00 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w400 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w600 53ef,7231: 00000000 1 1.00 Yu Gothic UI w600 s5 x0 sim0 var0 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w400 61,53ef: 00000000 1 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=14.00 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable w600 61,53ef: 00000000 1 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=14.00 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w400 b0: 00000000 1 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=10.50 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w600 b0: 00000000 1 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=10.50 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w400 58,20: 00000000 2 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=10.50 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w600 58,20: 00000000 2 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=10.50 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w400 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w600 53ef,7231: 00000000 1 1.00 Yu Gothic UI w600 s5 x0 sim0 var0 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w400 61,53ef: 00000000 1 1.00 Segoe UI Variable Text w400 s5 x0 sim0 var1 opsz=10.50 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Segoe UI Variable Text w600 61,53ef: 00000000 1 1.00 Segoe UI Variable Text w600 s5 x0 sim0 var1 opsz=10.50 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w400 b0: 00000000 1 1.00 Bahnschrift w400 s5 x0 sim0 var1 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w600 b0: 00000000 1 1.00 Bahnschrift w600 s5 x0 sim0 var1 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w400 58,20: 00000000 2 1.00 Bahnschrift w400 s5 x0 sim0 var1 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w600 58,20: 00000000 2 1.00 Bahnschrift w600 s5 x0 sim0 var1 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w400 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0 var0 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w600 53ef,7231: 00000000 1 1.00 Yu Gothic UI w600 s5 x0 sim0 var0 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w400 61,53ef: 00000000 1 1.00 Bahnschrift w400 s5 x0 sim0 var1 wght=400.00 wdth=100.00 ital=0.00 slnt=0.00
+Bahnschrift w600 61,53ef: 00000000 1 1.00 Bahnschrift w600 s5 x0 sim0 var1 wght=600.00 wdth=100.00 ital=0.00 slnt=0.00

@@ -1,0 +1,900 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32：滑块存一张画好的图，只重画变了的；尺寸照真机
+
+以前每次 WM_PAINT 都整个重画、重问每一格。程序在自绘里把滑块弄脏的，就没完没了地画，定时器排在最后、永远轮不到，播放器的时间停在 00:00。
+照 Windows Server 2022、2025 的答案（twenty/slider.c、paintstarve.c）：存着画好的图，没变化时只问头尾；哪些改动当场画、哪些只记着、
+哪些什么也不做，五版六版各照各的；键到了头也照样告诉父窗口。滑块多长多宽、槽在哪照 twenty/thumbs.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comctl32/trackbar.c
++++ b/dlls/comctl32/trackbar.c
+@@ -38,6 +38,13 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(trackbar);
+ 
++enum stale
++{
++    STALE_NONE,
++    STALE_THUMB,        /* the thumb moved: draw it and the channel under it */
++    STALE_ALL,
++};
++
+ typedef struct
+ {
+     HWND hwndSelf;
+@@ -63,6 +70,11 @@
+     RECT rcSelection;
+     RECT rcThumb;
+     LPLONG tics;
++    /* The control as last drawn. Painting copies it, only what has changed is drawn (and announced) again. */
++    HDC picture;
++    HBITMAP picture_bitmap, old_bitmap;
++    SIZE picture_size;
++    enum stale stale;
+ } TRACKBAR_INFO;
+ 
+ #define TB_REFRESH_TIMER	1
+@@ -228,14 +240,16 @@
+     return 0;
+ }
+ 
++static void TRACKBAR_Moved (TRACKBAR_INFO *infoPtr);
++
+ static inline void
+ TRACKBAR_PageDown (TRACKBAR_INFO *infoPtr)
+ {
+-    if (infoPtr->lPos == infoPtr->lRangeMax) return;
+ 
+     infoPtr->lPos += infoPtr->lPageSize;
+     if (infoPtr->lPos > infoPtr->lRangeMax)
+ 	infoPtr->lPos = infoPtr->lRangeMax;
++    TRACKBAR_Moved (infoPtr);
+     notify_with_scroll (infoPtr, TB_PAGEDOWN);
+ }
+ 
+@@ -243,46 +257,69 @@
+ static inline void
+ TRACKBAR_PageUp (TRACKBAR_INFO *infoPtr)
+ {
+-    if (infoPtr->lPos == infoPtr->lRangeMin) return;
+ 
+     infoPtr->lPos -= infoPtr->lPageSize;
+     if (infoPtr->lPos < infoPtr->lRangeMin)
+         infoPtr->lPos = infoPtr->lRangeMin;
++    TRACKBAR_Moved (infoPtr);
+     notify_with_scroll (infoPtr, TB_PAGEUP);
+ }
+ 
+ static inline void TRACKBAR_LineUp(TRACKBAR_INFO *infoPtr)
+ {
+-    if (infoPtr->lPos == infoPtr->lRangeMin) return;
+     infoPtr->lPos -= infoPtr->lLineSize;
+     if (infoPtr->lPos < infoPtr->lRangeMin)
+         infoPtr->lPos = infoPtr->lRangeMin;
++    TRACKBAR_Moved (infoPtr);
+     notify_with_scroll (infoPtr, TB_LINEUP);
+ }
+ 
+ static inline void TRACKBAR_LineDown(TRACKBAR_INFO *infoPtr)
+ {
+-    if (infoPtr->lPos == infoPtr->lRangeMax) return;
+     infoPtr->lPos += infoPtr->lLineSize;
+     if (infoPtr->lPos > infoPtr->lRangeMax)
+         infoPtr->lPos = infoPtr->lRangeMax;
++    TRACKBAR_Moved (infoPtr);
+     notify_with_scroll (infoPtr, TB_LINEDOWN);
+ }
+ 
++static int get_scaled_metric(const TRACKBAR_INFO *infoPtr, int value)
++{
++    return MulDiv(value, GetDpiForWindow(infoPtr->hwndSelf), 96);
++}
++
++/* Thumbs with a tip, when themed, have the proportions of the theme's part, 11 by 19. */
++static BOOL TRACKBAR_ThemedTip (const TRACKBAR_INFO *infoPtr)
++{
++#if __WINE_COMCTL32_VERSION == 6
++    return !(infoPtr->dwStyle & (TBS_BOTH | TBS_FIXEDLENGTH)) && GetWindowTheme (infoPtr->hwndSelf);
++#else
++    return FALSE;
++#endif
++}
++
++static int TRACKBAR_ThumbWidth (const TRACKBAR_INFO *infoPtr)
++{
++    if (TRACKBAR_ThemedTip (infoPtr)) return infoPtr->uThumbLen * 11 / 19;
++    if (infoPtr->dwStyle & TBS_ENABLESELRANGE) return max(3, (infoPtr->uThumbLen * 9 / 20) | 1);
++    return (infoPtr->uThumbLen / 2) | 1;
++}
++
+ static void
+ TRACKBAR_CalcChannel (TRACKBAR_INFO *infoPtr)
+ {
+-    INT cyChannel, offsetthumb, offsetedge;
++    INT cyChannel, offsetthumb, before, after;
+     RECT lpRect, *channel = & infoPtr->rcChannel;
+ 
+     GetClientRect (infoPtr->hwndSelf, &lpRect);
+ 
+     offsetthumb = infoPtr->uThumbLen / 4;
+-    offsetedge  = offsetthumb + 3;
++    before = (TRACKBAR_ThumbWidth (infoPtr) + 1) / 2 + 2;
++    after = TRACKBAR_ThumbWidth (infoPtr) / 2 + 3;
+     cyChannel   = (infoPtr->dwStyle & TBS_ENABLESELRANGE) ? offsetthumb*3 : 4;
+     if (infoPtr->dwStyle & TBS_VERT) {
+-        channel->top    = lpRect.top + offsetedge;
+-        channel->bottom = lpRect.bottom - offsetedge;
++        channel->top    = lpRect.top + before;
++        channel->bottom = lpRect.bottom - after;
+         if (infoPtr->dwStyle & TBS_ENABLESELRANGE)
+             channel->left = lpRect.left + ((infoPtr->uThumbLen - cyChannel + 2) / 2);
+         else
+@@ -301,8 +338,8 @@
+         }
+         channel->right = channel->left + cyChannel;
+     } else {
+-        channel->left = lpRect.left + offsetedge;
+-        channel->right = lpRect.right - offsetedge;
++        channel->left = lpRect.left + before;
++        channel->right = lpRect.right - after;
+         if (infoPtr->dwStyle & TBS_ENABLESELRANGE)
+             channel->top = lpRect.top + ((infoPtr->uThumbLen - cyChannel + 2) / 2);
+         else
+@@ -330,7 +367,7 @@
+     RECT lpRect;
+ 
+     range = infoPtr->lRangeMax - infoPtr->lRangeMin;
+-    thumbwidth = (infoPtr->uThumbLen / 2) | 1;
++    thumbwidth = TRACKBAR_ThumbWidth (infoPtr);
+ 
+     if (!range) range = 1;
+ 
+@@ -345,7 +382,7 @@
+             thumb->left = 2;
+         thumb->right = thumb->left + infoPtr->uThumbLen;
+         thumb->top = infoPtr->rcChannel.top +
+-                     (height*(lPos - infoPtr->lRangeMin))/range;
++                     MulDiv(height, lPos - infoPtr->lRangeMin, range);
+         thumb->bottom = thumb->top + thumbwidth;
+     }
+     else
+@@ -353,7 +390,7 @@
+     	width = infoPtr->rcChannel.right - infoPtr->rcChannel.left - thumbwidth;
+ 
+         thumb->left = infoPtr->rcChannel.left +
+-                      (width*(lPos - infoPtr->lRangeMin))/range;
++                      MulDiv(width, lPos - infoPtr->lRangeMin, range);
+         thumb->right = thumb->left + thumbwidth;
+         if ((infoPtr->dwStyle & (TBS_BOTH | TBS_TOP)) && !(infoPtr->dwStyle & TBS_NOTICKS))
+             thumb->top = 10;
+@@ -369,28 +406,36 @@
+     TRACKBAR_CalcThumb(infoPtr, infoPtr->lPos, &infoPtr->rcThumb);
+ }
+ 
+-static inline void
+-TRACKBAR_InvalidateAll (const TRACKBAR_INFO *infoPtr)
++/* To be drawn at the next WM_PAINT. */
++static void
++TRACKBAR_InvalidateAll (TRACKBAR_INFO *infoPtr)
+ {
++    infoPtr->stale = STALE_ALL;
+     InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
+ }
+ 
++/* Most changes are drawn right away. */
+ static void
+-TRACKBAR_InvalidateThumb (const TRACKBAR_INFO *infoPtr, LONG thumbPos)
++TRACKBAR_Redraw (TRACKBAR_INFO *infoPtr, enum stale stale)
+ {
+-    RECT rcThumb;
++    infoPtr->stale = max(infoPtr->stale, stale);
++    InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
++    UpdateWindow(infoPtr->hwndSelf);
++}
+ 
+-    TRACKBAR_CalcThumb(infoPtr, thumbPos, &rcThumb);
+-    InflateRect(&rcThumb, 1, 1);
+-    InvalidateRect(infoPtr->hwndSelf, &rcThumb, FALSE);
++static void
++TRACKBAR_RedrawIf (TRACKBAR_INFO *infoPtr, BOOL redraw)
++{
++    if (redraw) TRACKBAR_Redraw(infoPtr, STALE_ALL);
++    else infoPtr->stale = STALE_ALL;
+ }
+ 
+-static inline void
+-TRACKBAR_InvalidateThumbMove (const TRACKBAR_INFO *infoPtr, LONG oldPos, LONG newPos)
++/* After the position has changed, before the parent is told. */
++static void
++TRACKBAR_Moved (TRACKBAR_INFO *infoPtr)
+ {
+-    TRACKBAR_InvalidateThumb (infoPtr, oldPos);
+-    if (newPos != oldPos)
+-        TRACKBAR_InvalidateThumb (infoPtr, newPos);
++    TRACKBAR_UpdateThumb(infoPtr);
++    TRACKBAR_Redraw(infoPtr, STALE_THUMB);
+ }
+ 
+ static inline BOOL
+@@ -437,7 +482,6 @@
+ TRACKBAR_AutoPage (TRACKBAR_INFO *infoPtr, POINT clickPoint)
+ {
+     LONG dir = TRACKBAR_GetAutoPageDirection(infoPtr, clickPoint);
+-    LONG prevPos = infoPtr->lPos;
+ 
+     TRACE("clickPoint=%s, dir=%ld\n", wine_dbgstr_point(&clickPoint), dir);
+ 
+@@ -446,9 +490,6 @@
+     else if (dir < 0 && (infoPtr->flags & TB_AUTO_PAGE_LEFT))
+ 	TRACKBAR_PageUp(infoPtr);
+     else return FALSE;
+-
+-    TRACKBAR_UpdateThumb (infoPtr);
+-    TRACKBAR_InvalidateThumbMove (infoPtr, prevPos, infoPtr->lPos);
+ 
+     return TRUE;
+ }
+@@ -906,131 +947,151 @@
+ 
+     SendMessageW (infoPtr->hwndToolTip, TTM_TRACKPOSITION,
+                   0, MAKELPARAM(pt.x, pt.y));
++}
++
++
++static BOOL
++TRACKBAR_UpdatePicture (TRACKBAR_INFO *infoPtr, HDC hdcDst, const RECT *client)
++{
++    HBITMAP bitmap;
++
++    if (infoPtr->picture_bitmap && infoPtr->picture_size.cx == client->right
++            && infoPtr->picture_size.cy == client->bottom)
++        return TRUE;
++
++    if (!infoPtr->picture && !(infoPtr->picture = CreateCompatibleDC(hdcDst))) return FALSE;
++    if (!(bitmap = CreateCompatibleBitmap(hdcDst, max(client->right, 1), max(client->bottom, 1)))) return FALSE;
++
++    if (infoPtr->picture_bitmap)
++    {
++        SelectObject(infoPtr->picture, bitmap);
++        DeleteObject(infoPtr->picture_bitmap);
++    }
++    else infoPtr->old_bitmap = SelectObject(infoPtr->picture, bitmap);
++
++    infoPtr->picture_bitmap = bitmap;
++    infoPtr->picture_size.cx = client->right;
++    infoPtr->picture_size.cy = client->bottom;
++    infoPtr->stale = STALE_ALL;
++    return TRUE;
++}
++
++/* Asks whether to draw a part. Only CDRF_SKIPDEFAULT on its own says no; without notifications for
++ * the parts the answer for the whole control stands for them as well. */
++static int
++TRACKBAR_PrepaintItem (TRACKBAR_INFO *infoPtr, NMCUSTOMDRAW *nmcd, int gcdrf, DWORD_PTR item, const RECT *rect, UINT state)
++{
++    nmcd->dwItemSpec = item;
++    nmcd->uItemState = state;
++    if (rect) nmcd->rc = *rect;
++    else SetRectEmpty(&nmcd->rc);
++    if (!(gcdrf & CDRF_NOTIFYITEMDRAW)) return gcdrf;
++    return notify_customdraw(infoPtr, nmcd, CDDS_ITEMPREPAINT);
+ }
+ 
++static void
++TRACKBAR_PostpaintItem (TRACKBAR_INFO *infoPtr, NMCUSTOMDRAW *nmcd, int gcdrf, int icdrf)
++{
++    if (gcdrf & CDRF_NOTIFYITEMDRAW && icdrf & CDRF_NOTIFYPOSTPAINT)
++        notify_customdraw(infoPtr, nmcd, CDDS_ITEMPOSTPAINT);
++}
+ 
+ static void
+ TRACKBAR_Refresh (TRACKBAR_INFO *infoPtr, HDC hdcDst)
+ {
+-    RECT rcClient;
+-    HDC hdc;
+-    HBITMAP hOldBmp = 0, hOffScreenBmp = 0;
++    enum stale stale;
+     NMCUSTOMDRAW nmcd;
++    RECT client, rect;
+     int gcdrf, icdrf;
+     HBRUSH brush;
++    HDC hdc;
+ 
+-    if (infoPtr->flags & TB_THUMBCHANGED) {
+-        TRACKBAR_UpdateThumb (infoPtr);
+-        if (infoPtr->flags & TB_THUMBSIZECHANGED)
+-            TRACKBAR_CalcChannel (infoPtr);
++    GetClientRect (infoPtr->hwndSelf, &client);
++    if (!TRACKBAR_UpdatePicture(infoPtr, hdcDst, &client)) return;
++    hdc = infoPtr->picture;
++
++    /* Programs may invalidate or move the control while it is drawn. */
++    stale = infoPtr->stale;
++    infoPtr->stale = STALE_NONE;
++
++    if (stale)
++    {
++        if (infoPtr->flags & TB_THUMBCHANGED) {
++            TRACKBAR_UpdateThumb (infoPtr);
++            if (infoPtr->flags & TB_THUMBSIZECHANGED)
++                TRACKBAR_CalcChannel (infoPtr);
++        }
++        if (infoPtr->flags & TB_SELECTIONCHANGED)
++            TRACKBAR_CalcSelection (infoPtr);
++        infoPtr->flags &= ~ (TB_THUMBCHANGED | TB_SELECTIONCHANGED);
+     }
+-    if (infoPtr->flags & TB_SELECTIONCHANGED)
+-        TRACKBAR_CalcSelection (infoPtr);
+ 
+     if (infoPtr->flags & TB_DRAG_MODE)
+         TRACKBAR_UpdateToolTip (infoPtr);
+ 
+-    infoPtr->flags &= ~ (TB_THUMBCHANGED | TB_SELECTIONCHANGED);
++    /* 先问父窗口要底色，再发 CDDS_PREPAINT（theme/who.c 的 track）。没有要重画的也照样问、照样发（twenty/slider.c） */
++    brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)infoPtr->hwndSelf);
+ 
+-    GetClientRect (infoPtr->hwndSelf, &rcClient);
+-    
+-    /* try to render offscreen, if we fail, carrry onscreen */
+-    hdc = CreateCompatibleDC(hdcDst);
+-    if (hdc) {
+-        hOffScreenBmp = CreateCompatibleBitmap(hdcDst, rcClient.right, rcClient.bottom);
+-        if (hOffScreenBmp) {
+-	    hOldBmp = SelectObject(hdc, hOffScreenBmp);
+-	} else {
+-	    DeleteObject(hdc);
+-	    hdc = hdcDst;
+-	}
+-    } else {
+-	hdc = hdcDst;
+-    }
+-
+     ZeroMemory(&nmcd, sizeof(nmcd));
+     nmcd.hdr.hwndFrom = infoPtr->hwndSelf;
+     nmcd.hdr.idFrom = GetWindowLongPtrW (infoPtr->hwndSelf, GWLP_ID);
+     nmcd.hdr.code = NM_CUSTOMDRAW;
+     nmcd.hdc = hdc;
+-
+-    /* 先问父窗口要底色，再发 CDDS_PREPAINT（theme/who.c 的 track） */
+-    brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)infoPtr->hwndSelf);
+-
+-    /* start the paint cycle */
+-    nmcd.rc = rcClient;
++    nmcd.uItemState = GetFocus() == infoPtr->hwndSelf ? CDIS_FOCUS : 0;
+     gcdrf = notify_customdraw(infoPtr, &nmcd, CDDS_PREPAINT);
+-    if (gcdrf & CDRF_SKIPDEFAULT) goto cleanup;
+-    
+-    /* Erase background */
+-    if (gcdrf == CDRF_DODEFAULT ||
+-        notify_customdraw(infoPtr, &nmcd, CDDS_PREERASE) != CDRF_SKIPDEFAULT) {
+-        FillRect(hdc, &rcClient, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+-        if (gcdrf != CDRF_DODEFAULT)
+-	    notify_customdraw(infoPtr, &nmcd, CDDS_POSTERASE);
+-    }
+-    
+-    /* draw channel */
+-    if (gcdrf & CDRF_NOTIFYITEMDRAW) {
+-        nmcd.dwItemSpec = TBCD_CHANNEL;
+-	nmcd.uItemState = CDIS_DEFAULT;
+-	nmcd.rc = infoPtr->rcChannel;
+-	icdrf = notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPREPAINT);
+-    } else icdrf = CDRF_DODEFAULT;
+-    if ( !(icdrf & CDRF_SKIPDEFAULT) ) {
+-	TRACKBAR_DrawChannel (infoPtr, hdc);
+-	if (icdrf & CDRF_NOTIFYPOSTPAINT)
+-	    notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPOSTPAINT);
+-    }
+ 
+-
+-    /* draw tics */
+-    if (!(infoPtr->dwStyle & TBS_NOTICKS)) {
+-    	if (gcdrf & CDRF_NOTIFYITEMDRAW) {
+-            nmcd.dwItemSpec = TBCD_TICS;
+-	    nmcd.uItemState = CDIS_DEFAULT;
+-	    nmcd.rc = rcClient;
+-	    icdrf = notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPREPAINT);
+-        } else icdrf = CDRF_DODEFAULT;
+-	if ( !(icdrf & CDRF_SKIPDEFAULT) ) {
+-	    TRACKBAR_DrawTics (infoPtr, hdc);
+-	    if (icdrf & CDRF_NOTIFYPOSTPAINT)
+-		notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPOSTPAINT);
+-	}
++    if (stale)
++    {
++        rect = client;
++        if (stale == STALE_THUMB)
++        {
++            /* The strip in which the thumb moves, between the tics and inside the focus rectangle. */
++            if (infoPtr->dwStyle & TBS_VERT)
++            {
++                rect.left = min(infoPtr->rcThumb.left, infoPtr->rcChannel.left);
++                rect.right = max(infoPtr->rcThumb.right, infoPtr->rcChannel.right);
++            }
++            else
++            {
++                rect.top = min(infoPtr->rcThumb.top, infoPtr->rcChannel.top);
++                rect.bottom = max(infoPtr->rcThumb.bottom, infoPtr->rcChannel.bottom);
++            }
++            InflateRect(&client, -1, -1);
++            IntersectRect(&rect, &rect, &client);
++            InflateRect(&client, 1, 1);
++        }
++        FillRect(hdc, &rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+     }
+-    
+-    /* draw thumb */
+-    if (!(infoPtr->dwStyle & TBS_NOTHUMB)) {
+-	if (gcdrf & CDRF_NOTIFYITEMDRAW) {
+-	    nmcd.dwItemSpec = TBCD_THUMB;
+-	    nmcd.uItemState = infoPtr->flags & TB_DRAG_MODE ? CDIS_HOT : CDIS_DEFAULT;
+-	    nmcd.rc = infoPtr->rcThumb;
+-	    icdrf = notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPREPAINT);
+-	} else icdrf = CDRF_DODEFAULT;
+-	if ( !(icdrf & CDRF_SKIPDEFAULT) ) {
+-            TRACKBAR_DrawThumb(infoPtr, hdc);
+-	    if (icdrf & CDRF_NOTIFYPOSTPAINT)
+-		notify_customdraw(infoPtr, &nmcd, CDDS_ITEMPOSTPAINT);
+-	}
++
++    if (stale == STALE_ALL)
++    {
++        icdrf = TRACKBAR_PrepaintItem(infoPtr, &nmcd, gcdrf, TBCD_TICS, NULL, 0);
++        if (icdrf != CDRF_SKIPDEFAULT && !(infoPtr->dwStyle & TBS_NOTICKS))
++            TRACKBAR_DrawTics (infoPtr, hdc);
++        TRACKBAR_PostpaintItem(infoPtr, &nmcd, gcdrf, icdrf);
+     }
+ 
+-    /* draw focus rectangle */
+-    if (infoPtr->flags & TB_IS_FOCUSED) {
+-	DrawFocusRect(hdc, &rcClient);
++    if (stale)
++    {
++        icdrf = TRACKBAR_PrepaintItem(infoPtr, &nmcd, gcdrf, TBCD_CHANNEL, &infoPtr->rcChannel, 0);
++        if (icdrf != CDRF_SKIPDEFAULT)
++            TRACKBAR_DrawChannel (infoPtr, hdc);
++        TRACKBAR_PostpaintItem(infoPtr, &nmcd, gcdrf, icdrf);
++
++        icdrf = TRACKBAR_PrepaintItem(infoPtr, &nmcd, gcdrf, TBCD_THUMB, &infoPtr->rcThumb,
++                infoPtr->flags & TB_DRAG_MODE ? CDIS_SELECTED : 0);
++        if (icdrf != CDRF_SKIPDEFAULT && !(infoPtr->dwStyle & TBS_NOTHUMB))
++            TRACKBAR_DrawThumb (infoPtr, hdc);
++        TRACKBAR_PostpaintItem(infoPtr, &nmcd, gcdrf, icdrf);
+     }
+ 
+-    /* finish up the painting */
++    if (stale == STALE_ALL && infoPtr->flags & TB_IS_FOCUSED)
++        DrawFocusRect(hdc, &client);
++
+     if (gcdrf & CDRF_NOTIFYPOSTPAINT)
+-	notify_customdraw(infoPtr, &nmcd, CDDS_POSTPAINT);
+-    
+-cleanup:
+-    /* cleanup, if we rendered offscreen */
+-    if (hdc != hdcDst) {
+-	BitBlt(hdcDst, 0, 0, rcClient.right, rcClient.bottom, hdc, 0, 0, SRCCOPY);
+-	SelectObject(hdc, hOldBmp);
+-	DeleteObject(hOffScreenBmp);
+-	DeleteObject(hdc);
+-    }
++        notify_customdraw(infoPtr, &nmcd, CDDS_POSTPAINT);
++
++    BitBlt(hdcDst, 0, 0, client.right, client.bottom, hdc, 0, 0, SRCCOPY);
+ }
+ 
+ 
+@@ -1093,7 +1154,7 @@
+     infoPtr->lSelMax = 0;
+     infoPtr->flags |= TB_SELECTIONCHANGED;
+ 
+-    if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, fRedraw);
+ 
+     return 0;
+ }
+@@ -1108,7 +1169,7 @@
+         infoPtr->uNumTics = 0;
+     }
+ 
+-    if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, fRedraw);
+ 
+     return 0;
+ }
+@@ -1119,10 +1180,10 @@
+ {
+     if (lprc == NULL) return 0;
+ 
+-    lprc->left   = infoPtr->rcChannel.left;
+-    lprc->right  = infoPtr->rcChannel.right;
+-    lprc->bottom = infoPtr->rcChannel.bottom;
+-    lprc->top    = infoPtr->rcChannel.top;
++    *lprc = infoPtr->rcChannel;
++    /* As if it lay on its side, unlike the rectangle of NM_CUSTOMDRAW (twenty/thumbs.c). */
++    if (infoPtr->dwStyle & TBS_VERT)
++        SetRect(lprc, infoPtr->rcChannel.top, infoPtr->rcChannel.left, infoPtr->rcChannel.bottom, infoPtr->rcChannel.right);
+ 
+     return 0;
+ }
+@@ -1196,6 +1257,8 @@
+     }
+ 
+     TRACKBAR_AlignBuddies (infoPtr);
++    TRACKBAR_Redraw (infoPtr, STALE_ALL);
++    TRACKBAR_InvalidateAll (infoPtr);
+ 
+     return hwndTemp;
+ }
+@@ -1252,10 +1315,11 @@
+     if (infoPtr->lPos > infoPtr->lRangeMax)
+ 	infoPtr->lPos = infoPtr->lRangeMax;
+ 
++    if (oldPos != infoPtr->lPos) infoPtr->flags |= TB_THUMBPOSCHANGED;
++
+     if (fPosition && oldPos != lPosition)
+     {
+-        TRACKBAR_UpdateThumb(infoPtr);
+-        TRACKBAR_InvalidateThumbMove(infoPtr, oldPos, lPosition);
++        TRACKBAR_Moved(infoPtr);
+ 
+         NotifyWinEvent( EVENT_OBJECT_VALUECHANGE, infoPtr->hwndSelf, OBJID_CLIENT, CHILDID_SELF );
+     }
+@@ -1287,7 +1351,7 @@
+         infoPtr->flags |= TB_THUMBPOSCHANGED;
+     }
+ 
+-    if (redraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, redraw);
+ 
+     return 0;
+ }
+@@ -1310,7 +1374,7 @@
+     if (changed && (infoPtr->dwStyle & TBS_AUTOTICKS))
+         TRACKBAR_RecalculateTics (infoPtr);
+ 
+-    if (redraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, redraw);
+ 
+     return 0;
+ }
+@@ -1332,7 +1396,7 @@
+     if (changed && (infoPtr->dwStyle & TBS_AUTOTICKS))
+         TRACKBAR_RecalculateTics (infoPtr);
+ 
+-    if (redraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, redraw);
+ 
+     return 0;
+ }
+@@ -1356,7 +1420,7 @@
+     if (infoPtr->lSelMax > infoPtr->lRangeMax)
+         infoPtr->lSelMax = infoPtr->lRangeMax;
+ 
+-    if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, fRedraw);
+ 
+     return 0;
+ }
+@@ -1376,7 +1440,7 @@
+     if (infoPtr->lSelMax > infoPtr->lRangeMax)
+         infoPtr->lSelMax = infoPtr->lRangeMax;
+ 
+-    if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, fRedraw);
+ 
+     return 0;
+ }
+@@ -1396,7 +1460,7 @@
+     if (infoPtr->lSelMin < infoPtr->lRangeMin)
+         infoPtr->lSelMin = infoPtr->lRangeMin;
+ 
+-    if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
++    TRACKBAR_RedrawIf(infoPtr, fRedraw);
+ 
+     return 0;
+ }
+@@ -1410,6 +1474,7 @@
+            just repaint in any case. */
+         infoPtr->uThumbLen = iLength;
+ 	infoPtr->flags |= TB_THUMBSIZECHANGED;
++	TRACKBAR_Redraw(infoPtr, STALE_ALL);
+ 	TRACKBAR_InvalidateAll(infoPtr);
+     }
+ 
+@@ -1447,7 +1512,7 @@
+     if (infoPtr->dwStyle & TBS_AUTOTICKS) {
+         infoPtr->uTicFreq = wFreq;
+ 	TRACKBAR_RecalculateTics (infoPtr);
+-	TRACKBAR_InvalidateAll(infoPtr);
++	TRACKBAR_Redraw(infoPtr, STALE_ALL);
+     }
+ 
+     TRACKBAR_UpdateThumb (infoPtr);
+@@ -1483,11 +1548,6 @@
+     infoPtr->bUnicode = fUnicode;
+ 
+     return bTemp;
+-}
+-
+-static int get_scaled_metric(const TRACKBAR_INFO *infoPtr, int value)
+-{
+-    return MulDiv(value, GetDpiForWindow(infoPtr->hwndSelf), 96);
+ }
+ 
+ static LRESULT
+@@ -1496,19 +1556,28 @@
+     int client_size;
+     RECT rect;
+ 
+-    infoPtr->uThumbLen = get_scaled_metric(infoPtr, infoPtr->dwStyle & TBS_ENABLESELRANGE ? 23 : 21);
++    /* twenty/thumbs.c: what is left of the client area once it is too small for the thumb */
++    GetClientRect(infoPtr->hwndSelf, &rect);
++    client_size = infoPtr->dwStyle & TBS_VERT ? rect.right : rect.bottom;
+ 
+-    if (!(infoPtr->dwStyle & TBS_FIXEDLENGTH))
++    if (infoPtr->dwStyle & TBS_FIXEDLENGTH)
++        infoPtr->uThumbLen = get_scaled_metric(infoPtr, 22);
++    else if (TRACKBAR_ThemedTip(infoPtr))
+     {
+-        GetClientRect(infoPtr->hwndSelf, &rect);
+-        if (infoPtr->dwStyle & TBS_VERT)
+-            client_size = rect.right - rect.left;
+-        else
+-            client_size = rect.bottom - rect.top;
++        int margin = get_scaled_metric(infoPtr, infoPtr->dwStyle & TBS_NOTICKS ? 4 : 7);
+ 
++        infoPtr->uThumbLen = get_scaled_metric(infoPtr, 19);
++        if (client_size < infoPtr->uThumbLen + margin && client_size - margin >= 4)
++            infoPtr->uThumbLen = client_size - margin;
++    }
++    else
++    {
++        BOOL selection = infoPtr->dwStyle & TBS_ENABLESELRANGE;
++
++        infoPtr->uThumbLen = get_scaled_metric(infoPtr, selection ? 24 : 22);
+         if (client_size < infoPtr->uThumbLen)
+-            infoPtr->uThumbLen = client_size > get_scaled_metric(infoPtr, 9) ?
+-                client_size - get_scaled_metric(infoPtr, 5) : get_scaled_metric(infoPtr, 4);
++            infoPtr->uThumbLen = max(client_size - get_scaled_metric(infoPtr, selection ? 9 : 6),
++                                     get_scaled_metric(infoPtr, 4));
+     }
+ 
+     TRACKBAR_CalcChannel (infoPtr);
+@@ -1557,6 +1626,7 @@
+     infoPtr->tics      = NULL;
+     infoPtr->hwndNotify= lpcs->hwndParent;
+ 
++    COMCTL32_OpenThemeForWindow (hwnd, L"Trackbar");
+     TRACKBAR_InitializeThumb (infoPtr);
+ 
+     /* Create tooltip control */
+@@ -1581,8 +1651,6 @@
+ 	 }
+     }
+ 
+-    COMCTL32_OpenThemeForWindow (hwnd, L"Trackbar");
+-
+     return 0;
+ }
+ 
+@@ -1597,6 +1665,13 @@
+     Free (infoPtr->tics);
+     infoPtr->tics = NULL;
+ 
++    if (infoPtr->picture_bitmap)
++    {
++        SelectObject (infoPtr->picture, infoPtr->old_bitmap);
++        DeleteObject (infoPtr->picture_bitmap);
++    }
++    if (infoPtr->picture) DeleteDC (infoPtr->picture);
++
+     SetWindowLongPtrW (infoPtr->hwndSelf, 0, 0);
+     COMCTL32_CloseThemeForWindow (infoPtr->hwndSelf);
+     Free (infoPtr);
+@@ -1630,7 +1705,13 @@
+         SetCapture (infoPtr->hwndSelf);
+ 	TRACKBAR_UpdateToolTip (infoPtr);
+ 	TRACKBAR_ActivateToolTip (infoPtr, TRUE);
+-	TRACKBAR_InvalidateThumb(infoPtr, infoPtr->lPos);
++#if __WINE_COMCTL32_VERSION == 6
++	/* Windows draws nothing for a message alone, without the mouse there. */
++	if (infoPtr->flags & TB_THUMB_HOT) TRACKBAR_Redraw(infoPtr, STALE_THUMB);
++#else
++	TRACKBAR_Redraw(infoPtr, STALE_THUMB);
++	notify_with_scroll (infoPtr, TB_THUMBTRACK | (infoPtr->lPos<<16));
++#endif
+     } else {
+ 	LONG dir = TRACKBAR_GetAutoPageDirection(infoPtr, clickPoint);
+ 	if (dir == 0) return 0;
+@@ -1647,31 +1728,32 @@
+ static LRESULT
+ TRACKBAR_LButtonUp (TRACKBAR_INFO *infoPtr)
+ {
+-    if (infoPtr->flags & TB_DRAG_MODE) {
+-        notify_with_scroll (infoPtr, TB_THUMBPOSITION | (infoPtr->lPos<<16));
+-        notify_with_scroll (infoPtr, TB_ENDTRACK);
+-        infoPtr->flags &= ~TB_DRAG_MODE;
+-        ReleaseCapture ();
+-	notify(infoPtr, NM_RELEASEDCAPTURE);
+-        TRACKBAR_ActivateToolTip(infoPtr, FALSE);
+-	TRACKBAR_InvalidateThumb(infoPtr, infoPtr->lPos);
+-    }
+-    if (infoPtr->flags & TB_AUTO_PAGE) {
+-	KillTimer (infoPtr->hwndSelf, TB_REFRESH_TIMER);
+-        infoPtr->flags &= ~TB_AUTO_PAGE;
+-        notify_with_scroll (infoPtr, TB_ENDTRACK);
++    if (infoPtr->flags & (TB_DRAG_MODE | TB_AUTO_PAGE))
++    {
++        /* WM_CAPTURECHANGED tells the parent. */
+         ReleaseCapture ();
+-	notify(infoPtr, NM_RELEASEDCAPTURE);
++        notify(infoPtr, NM_RELEASEDCAPTURE);
+     }
++    TRACKBAR_Redraw(infoPtr, STALE_THUMB);
+ 
+     return 0;
+ }
+ 
+ 
+ static LRESULT
+-TRACKBAR_CaptureChanged (const TRACKBAR_INFO *infoPtr)
++TRACKBAR_CaptureChanged (TRACKBAR_INFO *infoPtr)
+ {
+-    notify_with_scroll (infoPtr, TB_ENDTRACK);
++    DWORD mode = infoPtr->flags & (TB_DRAG_MODE | TB_AUTO_PAGE);
++
++    infoPtr->flags &= ~mode;
++    if (mode & TB_DRAG_MODE)
++    {
++        TRACKBAR_ActivateToolTip(infoPtr, FALSE);
++        notify_with_scroll (infoPtr, TB_THUMBPOSITION | (infoPtr->lPos<<16));
++    }
++    else if (mode) KillTimer (infoPtr->hwndSelf, TB_REFRESH_TIMER);
++    if (mode) notify_with_scroll (infoPtr, TB_ENDTRACK);
++    TRACKBAR_Redraw(infoPtr, STALE_THUMB);
+     return 0;
+ }
+ 
+@@ -1707,6 +1789,7 @@
+ TRACKBAR_Size (TRACKBAR_INFO *infoPtr)
+ {
+     TRACKBAR_RecalculateAll(infoPtr);
++    TRACKBAR_Redraw(infoPtr, STALE_ALL);
+     TRACKBAR_InvalidateAll(infoPtr);
+ 
+     return 0;
+@@ -1720,6 +1803,7 @@
+ 
+     infoPtr->dwStyle = lpss->styleNew;
+     TRACKBAR_RecalculateAll(infoPtr);
++    TRACKBAR_Redraw(infoPtr, STALE_ALL);
+     TRACKBAR_InvalidateAll(infoPtr);
+     return 0;
+ }
+@@ -1778,7 +1862,7 @@
+                 TrackMouseEvent( &tme );
+                 infoPtr->flags &= ~TB_THUMB_HOT; 
+             }
+-            if (oldFlags != infoPtr->flags) InvalidateRect (infoPtr->hwndSelf, &infoPtr->rcThumb, FALSE);
++            if (oldFlags != infoPtr->flags) TRACKBAR_Redraw (infoPtr, STALE_THUMB);
+         }
+         return TRUE;
+     }
+@@ -1788,13 +1872,10 @@
+     if (dragPos == oldPos) return TRUE;
+ 
+     infoPtr->lPos = dragPos;
+-    TRACKBAR_UpdateThumb (infoPtr);
++    TRACKBAR_Moved (infoPtr);
+ 
+     notify_with_scroll (infoPtr, TB_THUMBTRACK | (infoPtr->lPos<<16));
+ 
+-    TRACKBAR_InvalidateThumbMove(infoPtr, oldPos, dragPos);
+-    UpdateWindow (infoPtr->hwndSelf);
+-
+     return TRUE;
+ }
+ 
+@@ -1803,7 +1884,6 @@
+ {
+     BOOL downIsLeft = infoPtr->dwStyle & TBS_DOWNISLEFT;
+     BOOL vert = infoPtr->dwStyle & TBS_VERT;
+-    LONG pos = infoPtr->lPos;
+ 
+     TRACE("%x\n", nVirtKey);
+ 
+@@ -1833,22 +1913,17 @@
+         else TRACKBAR_PageUp(infoPtr);
+         break;
+     case VK_HOME:
+-        if (infoPtr->lPos == infoPtr->lRangeMin) return FALSE;
+         infoPtr->lPos = infoPtr->lRangeMin;
++        TRACKBAR_Moved (infoPtr);
+         notify_with_scroll (infoPtr, TB_TOP);
+         break;
+     case VK_END:
+-        if (infoPtr->lPos == infoPtr->lRangeMax) return FALSE;
+         infoPtr->lPos = infoPtr->lRangeMax;
++        TRACKBAR_Moved (infoPtr);
+         notify_with_scroll (infoPtr, TB_BOTTOM);
+         break;
+     }
+ 
+-    if (pos != infoPtr->lPos) {
+-	TRACKBAR_UpdateThumb (infoPtr);
+-	TRACKBAR_InvalidateThumbMove (infoPtr, pos, infoPtr->lPos);
+-    }
+-
+     return TRUE;
+ }
+ 
+@@ -1879,7 +1954,12 @@
+     else
+         infoPtr->dwStyle |= WS_DISABLED;
+ 
+-    InvalidateRect(infoPtr->hwndSelf, &infoPtr->rcThumb, TRUE);
++#if __WINE_COMCTL32_VERSION == 6
++    infoPtr->stale = STALE_ALL;
++#else
++    infoPtr->stale = max(infoPtr->stale, STALE_THUMB);
++#endif
++    InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
+ 
+     return 1;
+ }
+@@ -1965,6 +2045,13 @@
+     case TBM_SETPOS:
+         return TRACKBAR_SetPos (infoPtr, (BOOL)wParam, (LONG)lParam);
+ 
++#if __WINE_COMCTL32_VERSION == 6
++    case TBM_SETPOSNOTIFY:
++        TRACKBAR_SetPos (infoPtr, TRUE, (LONG)lParam);
++        notify_with_scroll (infoPtr, TB_ENDTRACK);
++        return 0;
++#endif
++
+     case TBM_SETRANGE:
+         return TRACKBAR_SetRange (infoPtr, (BOOL)wParam, (LONG)lParam);
+ 
+@@ -2042,8 +2129,11 @@
+         return TRACKBAR_LButtonUp (infoPtr);
+ 
+     case WM_MOUSELEAVE:
+-        infoPtr->flags &= ~TB_THUMB_HOT; 
+-        InvalidateRect (infoPtr->hwndSelf, &infoPtr->rcThumb, FALSE);
++        if (infoPtr->flags & TB_THUMB_HOT)
++        {
++            infoPtr->flags &= ~TB_THUMB_HOT;
++            TRACKBAR_Redraw (infoPtr, STALE_THUMB);
++        }
+         return 0;
+     
+     case WM_MOUSEMOVE:
+@@ -2062,14 +2152,26 @@
+     case WM_STYLECHANGED:
+         return TRACKBAR_StyleChanged (infoPtr, wParam, (LPSTYLESTRUCT)lParam);
+ 
++    case WM_SYSCOLORCHANGE:
++        TRACKBAR_InvalidateAll (infoPtr);
++        return 0;
++
+     case WM_THEMECHANGED:
+-        return COMCTL32_ThemeChanged (infoPtr->hwndSelf, L"Trackbar", TRUE, FALSE);
++        COMCTL32_ThemeChanged (infoPtr->hwndSelf, L"Trackbar", TRUE, FALSE);
++#if __WINE_COMCTL32_VERSION == 6
++        TRACKBAR_RecalculateAll (infoPtr);
++        infoPtr->stale = STALE_ALL;
++#endif
++        return 0;
+ 
+     case WM_TIMER:
+ 	return TRACKBAR_Timer (infoPtr);
+ 
+     case WM_WININICHANGE:
+-        return TRACKBAR_InitializeThumb (infoPtr);
++        TRACKBAR_InitializeThumb (infoPtr);
++        TRACKBAR_Redraw (infoPtr, STALE_ALL);
++        TRACKBAR_InvalidateAll (infoPtr);
++        return 0;
+ 
+     default:
+         if ((uMsg >= WM_USER) && (uMsg < WM_APP) && !COMCTL32_IsReflectedMessage(uMsg))

@@ -1,0 +1,1332 @@
+20-7e Segoe UI
+7f-9f -
+a0-377 Segoe UI
+378-379 -
+37a-37f Segoe UI
+380-383 -
+384-38a Segoe UI
+38b-38b -
+38c-38c Segoe UI
+38d-38d -
+38e-3a1 Segoe UI
+3a2-3a2 -
+3a3-52f Segoe UI
+530-530 -
+531-556 Segoe UI
+557-558 -
+559-58a Segoe UI
+58b-58c Calibri
+58d-58f Segoe UI
+590-590 -
+591-5c7 Segoe UI
+5c8-5cf -
+5d0-5ea Segoe UI
+5eb-5ee -
+5ef-5f4 Segoe UI
+5f5-5ff -
+600-6ff Segoe UI
+700-70d Segoe UI Historic
+70e-70e -
+70f-74a Segoe UI Historic
+74b-74c -
+74d-74f Segoe UI Historic
+750-77f Segoe UI
+780-7b1 MV Boli
+7b2-7bf -
+7c0-7fb Ebrima
+7fc-7fc -
+7fd-7ff Ebrima
+800-82d Sans Serif Collection
+82e-82f -
+830-83e Sans Serif Collection
+83f-83f -
+840-85b Sans Serif Collection
+85c-85d -
+85e-85e Sans Serif Collection
+85f-89f -
+8a0-8b4 Segoe UI
+8b5-8b5 -
+8b6-8bd Segoe UI
+8be-8d3 -
+8d4-8ff Segoe UI
+900-983 Nirmala UI
+984-984 -
+985-98c Nirmala UI
+98d-98e -
+98f-990 Nirmala UI
+991-992 -
+993-9a8 Nirmala UI
+9a9-9a9 -
+9aa-9b0 Nirmala UI
+9b1-9b1 -
+9b2-9b2 Nirmala UI
+9b3-9b5 -
+9b6-9b9 Nirmala UI
+9ba-9bb -
+9bc-9c4 Nirmala UI
+9c5-9c6 -
+9c7-9c8 Nirmala UI
+9c9-9ca -
+9cb-9ce Nirmala UI
+9cf-9d6 -
+9d7-9d7 Nirmala UI
+9d8-9db -
+9dc-9dd Nirmala UI
+9de-9de -
+9df-9e3 Nirmala UI
+9e4-9e5 -
+9e6-9fe Nirmala UI
+9ff-a00 -
+a01-a03 Nirmala UI
+a04-a04 -
+a05-a0a Nirmala UI
+a0b-a0e -
+a0f-a10 Nirmala UI
+a11-a12 -
+a13-a28 Nirmala UI
+a29-a29 -
+a2a-a30 Nirmala UI
+a31-a31 -
+a32-a33 Nirmala UI
+a34-a34 -
+a35-a36 Nirmala UI
+a37-a37 -
+a38-a39 Nirmala UI
+a3a-a3b -
+a3c-a3c Nirmala UI
+a3d-a3d -
+a3e-a42 Nirmala UI
+a43-a46 -
+a47-a48 Nirmala UI
+a49-a4a -
+a4b-a4d Nirmala UI
+a4e-a50 -
+a51-a51 Nirmala UI
+a52-a58 -
+a59-a5c Nirmala UI
+a5d-a5d -
+a5e-a5e Nirmala UI
+a5f-a65 -
+a66-a76 Nirmala UI
+a77-a80 -
+a81-a83 Nirmala UI
+a84-a84 -
+a85-a8d Nirmala UI
+a8e-a8e -
+a8f-a91 Nirmala UI
+a92-a92 -
+a93-aa8 Nirmala UI
+aa9-aa9 -
+aaa-ab0 Nirmala UI
+ab1-ab1 -
+ab2-ab3 Nirmala UI
+ab4-ab4 -
+ab5-ab9 Nirmala UI
+aba-abb -
+abc-ac5 Nirmala UI
+ac6-ac6 -
+ac7-ac9 Nirmala UI
+aca-aca -
+acb-acd Nirmala UI
+ace-acf -
+ad0-ad0 Nirmala UI
+ad1-adf -
+ae0-ae3 Nirmala UI
+ae4-ae5 -
+ae6-af1 Nirmala UI
+af2-af8 -
+af9-aff Nirmala UI
+b00-b00 -
+b01-b03 Nirmala UI
+b04-b04 -
+b05-b0c Nirmala UI
+b0d-b0e -
+b0f-b10 Nirmala UI
+b11-b12 -
+b13-b28 Nirmala UI
+b29-b29 -
+b2a-b30 Nirmala UI
+b31-b31 -
+b32-b33 Nirmala UI
+b34-b34 -
+b35-b39 Nirmala UI
+b3a-b3b -
+b3c-b44 Nirmala UI
+b45-b46 -
+b47-b48 Nirmala UI
+b49-b4a -
+b4b-b4d Nirmala UI
+b4e-b54 -
+b55-b57 Nirmala UI
+b58-b5b -
+b5c-b5d Nirmala UI
+b5e-b5e -
+b5f-b63 Nirmala UI
+b64-b65 -
+b66-b77 Nirmala UI
+b78-b81 -
+b82-b83 Nirmala UI
+b84-b84 -
+b85-b8a Nirmala UI
+b8b-b8d -
+b8e-b90 Nirmala UI
+b91-b91 -
+b92-b95 Nirmala UI
+b96-b98 -
+b99-b9a Nirmala UI
+b9b-b9b -
+b9c-b9c Nirmala UI
+b9d-b9d -
+b9e-b9f Nirmala UI
+ba0-ba2 -
+ba3-ba4 Nirmala UI
+ba5-ba7 -
+ba8-baa Nirmala UI
+bab-bad -
+bae-bb9 Nirmala UI
+bba-bbd -
+bbe-bc2 Nirmala UI
+bc3-bc5 -
+bc6-bc8 Nirmala UI
+bc9-bc9 -
+bca-bcd Nirmala UI
+bce-bcf -
+bd0-bd0 Nirmala UI
+bd1-bd6 -
+bd7-bd7 Nirmala UI
+bd8-be5 -
+be6-bfa Nirmala UI
+bfb-bff -
+c00-c0c Nirmala UI
+c0d-c0d -
+c0e-c10 Nirmala UI
+c11-c11 -
+c12-c28 Nirmala UI
+c29-c29 -
+c2a-c39 Nirmala UI
+c3a-c3b -
+c3c-c44 Nirmala UI
+c45-c45 -
+c46-c48 Nirmala UI
+c49-c49 -
+c4a-c4d Nirmala UI
+c4e-c54 -
+c55-c56 Nirmala UI
+c57-c57 -
+c58-c5a Nirmala UI
+c5b-c5c -
+c5d-c5d Nirmala UI
+c5e-c5f -
+c60-c63 Nirmala UI
+c64-c65 -
+c66-c6f Nirmala UI
+c70-c76 -
+c77-c8c Nirmala UI
+c8d-c8d -
+c8e-c90 Nirmala UI
+c91-c91 -
+c92-ca8 Nirmala UI
+ca9-ca9 -
+caa-cb3 Nirmala UI
+cb4-cb4 -
+cb5-cb9 Nirmala UI
+cba-cbb -
+cbc-cc4 Nirmala UI
+cc5-cc5 -
+cc6-cc8 Nirmala UI
+cc9-cc9 -
+cca-ccd Nirmala UI
+cce-cd4 -
+cd5-cd6 Nirmala UI
+cd7-cdc -
+cdd-cde Nirmala UI
+cdf-cdf -
+ce0-ce3 Nirmala UI
+ce4-ce5 -
+ce6-cef Nirmala UI
+cf0-cf0 -
+cf1-cf2 Nirmala UI
+cf3-cff -
+d00-d0c Nirmala UI
+d0d-d0d -
+d0e-d10 Nirmala UI
+d11-d11 -
+d12-d44 Nirmala UI
+d45-d45 -
+d46-d48 Nirmala UI
+d49-d49 -
+d4a-d4f Nirmala UI
+d50-d53 -
+d54-d63 Nirmala UI
+d64-d65 -
+d66-d7f Nirmala UI
+d80-d80 -
+d81-d83 Nirmala UI
+d84-d84 -
+d85-d96 Nirmala UI
+d97-d99 -
+d9a-db1 Nirmala UI
+db2-db2 -
+db3-dbb Nirmala UI
+dbc-dbc -
+dbd-dbd Nirmala UI
+dbe-dbf -
+dc0-dc6 Nirmala UI
+dc7-dc9 -
+dca-dca Nirmala UI
+dcb-dce -
+dcf-dd4 Nirmala UI
+dd5-dd5 -
+dd6-dd6 Nirmala UI
+dd7-dd7 -
+dd8-ddf Nirmala UI
+de0-de5 -
+de6-def Nirmala UI
+df0-df1 -
+df2-df4 Nirmala UI
+df5-e00 -
+e01-e3a Leelawadee UI
+e3b-e3e -
+e3f-e5b Leelawadee UI
+e5c-e80 -
+e81-e82 Leelawadee UI
+e83-e83 -
+e84-e84 Leelawadee UI
+e85-e86 -
+e87-e88 Leelawadee UI
+e89-e89 -
+e8a-e8a Leelawadee UI
+e8b-e8c -
+e8d-e8d Leelawadee UI
+e8e-e93 -
+e94-e97 Leelawadee UI
+e98-e98 -
+e99-e9f Leelawadee UI
+ea0-ea0 -
+ea1-ea3 Leelawadee UI
+ea4-ea4 -
+ea5-ea5 Leelawadee UI
+ea6-ea6 -
+ea7-ea7 Leelawadee UI
+ea8-ea9 -
+eaa-eab Leelawadee UI
+eac-eac -
+ead-eb9 Leelawadee UI
+eba-eba -
+ebb-ebd Leelawadee UI
+ebe-ebf -
+ec0-ec4 Leelawadee UI
+ec5-ec5 -
+ec6-ec6 Leelawadee UI
+ec7-ec7 -
+ec8-ecd Leelawadee UI
+ece-ecf -
+ed0-ed9 Leelawadee UI
+eda-edb -
+edc-edf Leelawadee UI
+ee0-eff -
+f00-f47 Microsoft Himalaya
+f48-f48 -
+f49-f6c Microsoft Himalaya
+f6d-f70 -
+f71-f97 Microsoft Himalaya
+f98-f98 -
+f99-fbc Microsoft Himalaya
+fbd-fbd -
+fbe-fcc Microsoft Himalaya
+fcd-fcd -
+fce-fd4 Microsoft Himalaya
+fd5-fd8 -
+fd9-fda Microsoft Himalaya
+fdb-fff -
+1000-109f Myanmar Text
+10a0-10c5 Segoe UI
+10c6-10c6 -
+10c7-10c7 Segoe UI
+10c8-10cc -
+10cd-10cd Segoe UI
+10ce-10cf -
+10d0-10ff Segoe UI
+1100-11ff Malgun Gothic
+1200-1248 Ebrima
+1249-1249 -
+124a-124d Ebrima
+124e-124f -
+1250-1256 Ebrima
+1257-1257 -
+1258-1258 Ebrima
+1259-1259 -
+125a-125d Ebrima
+125e-125f -
+1260-1288 Ebrima
+1289-1289 -
+128a-128d Ebrima
+128e-128f -
+1290-12b0 Ebrima
+12b1-12b1 -
+12b2-12b5 Ebrima
+12b6-12b7 -
+12b8-12be Ebrima
+12bf-12bf -
+12c0-12c0 Ebrima
+12c1-12c1 -
+12c2-12c5 Ebrima
+12c6-12c7 -
+12c8-12d6 Ebrima
+12d7-12d7 -
+12d8-1310 Ebrima
+1311-1311 -
+1312-1315 Ebrima
+1316-1317 -
+1318-135a Ebrima
+135b-135c -
+135d-137c Ebrima
+137d-137f -
+1380-1399 Ebrima
+139a-139f -
+13a0-13f5 Gadugi
+13f6-13f7 -
+13f8-13fd Gadugi
+13fe-13ff -
+1400-167f Gadugi
+1680-169c Segoe UI Historic
+169d-169f -
+16a0-16f8 Segoe UI Historic
+16f9-16ff -
+1700-1715 Sans Serif Collection
+1716-171e -
+171f-1736 Sans Serif Collection
+1737-173f -
+1740-1753 Sans Serif Collection
+1754-175f -
+1760-176c Sans Serif Collection
+176d-176d -
+176e-1770 Sans Serif Collection
+1771-1771 -
+1772-1773 Sans Serif Collection
+1774-177f -
+1780-17dd Leelawadee UI
+17de-17df -
+17e0-17e9 Leelawadee UI
+17ea-17ef -
+17f0-17f9 Leelawadee UI
+17fa-17ff -
+1800-180e Mongolian Baiti
+180f-180f -
+1810-181e Mongolian Baiti
+181f-181f -
+1820-1877 Mongolian Baiti
+1878-187f -
+1880-18aa Mongolian Baiti
+18ab-18af -
+18b0-18f5 Gadugi
+18f6-18ff -
+1900-191e Sans Serif Collection
+191f-191f -
+1920-192b Sans Serif Collection
+192c-192f -
+1930-193b Sans Serif Collection
+193c-193f -
+1940-1940 Sans Serif Collection
+1941-1943 -
+1944-194f Sans Serif Collection
+1950-196d Microsoft Tai Le
+196e-196f -
+1970-1974 Microsoft Tai Le
+1975-197f -
+1980-19ab Microsoft New Tai Lue
+19ac-19af -
+19b0-19c9 Microsoft New Tai Lue
+19ca-19cf -
+19d0-19da Microsoft New Tai Lue
+19db-19dd -
+19de-19df Microsoft New Tai Lue
+19e0-1a1b Leelawadee UI
+1a1c-1a1d -
+1a1e-1a1f Leelawadee UI
+1a20-1a5e Sans Serif Collection
+1a5f-1a5f -
+1a60-1a7c Sans Serif Collection
+1a7d-1a7e -
+1a7f-1a89 Sans Serif Collection
+1a8a-1a8f -
+1a90-1a99 Sans Serif Collection
+1a9a-1a9f -
+1aa0-1aad Sans Serif Collection
+1aae-1aaf -
+1ab0-1ac0 Sans Serif Collection
+1ac1-1ac4 -
+1ac5-1ac5 Sans Serif Collection
+1ac6-1ac6 -
+1ac7-1ace Sans Serif Collection
+1acf-1aff -
+1b00-1b4c Sans Serif Collection
+1b4d-1b4f -
+1b50-1b7e Sans Serif Collection
+1b7f-1b7f -
+1b80-1bf3 Sans Serif Collection
+1bf4-1bfb -
+1bfc-1c37 Sans Serif Collection
+1c38-1c3a -
+1c3b-1c49 Sans Serif Collection
+1c4a-1c4c -
+1c4d-1c4f Sans Serif Collection
+1c50-1c7f Nirmala UI
+1c80-1c88 Sans Serif Collection
+1c89-1c8f -
+1c90-1cbf Segoe UI
+1cc0-1cc7 Sans Serif Collection
+1cc8-1ccf -
+1cd0-1cfa Nirmala UI
+1cfb-1cff -
+1d00-1dca Segoe UI
+1dcb-1dcc Sans Serif Collection
+1dcd-1dcd Ebrima
+1dce-1df9 Sans Serif Collection
+1dfa-1dfa -
+1dfb-1dfd Sans Serif Collection
+1dfe-1f15 Segoe UI
+1f16-1f17 -
+1f18-1f1d Segoe UI
+1f1e-1f1f -
+1f20-1f45 Segoe UI
+1f46-1f47 -
+1f48-1f4d Segoe UI
+1f4e-1f4f -
+1f50-1f57 Segoe UI
+1f58-1f58 -
+1f59-1f59 Segoe UI
+1f5a-1f5a -
+1f5b-1f5b Segoe UI
+1f5c-1f5c -
+1f5d-1f5d Segoe UI
+1f5e-1f5e -
+1f5f-1f7d Segoe UI
+1f7e-1f7f -
+1f80-1fb4 Segoe UI
+1fb5-1fb5 -
+1fb6-1fc4 Segoe UI
+1fc5-1fc5 -
+1fc6-1fd3 Segoe UI
+1fd4-1fd5 -
+1fd6-1fdb Segoe UI
+1fdc-1fdc -
+1fdd-1fef Segoe UI
+1ff0-1ff1 -
+1ff2-1ff4 Segoe UI
+1ff5-1ff5 -
+1ff6-1ffe Segoe UI
+1fff-1fff -
+2c00-2c5f Segoe UI Historic
+2c60-2c7f Segoe UI
+2c80-2cf3 Segoe UI Historic
+2cf4-2cf8 -
+2cf9-2cff Segoe UI Historic
+2d00-2d25 Segoe UI
+2d26-2d26 -
+2d27-2d27 Segoe UI
+2d28-2d2c -
+2d2d-2d2d Segoe UI
+2d2e-2d2f -
+2d30-2d67 Ebrima
+2d68-2d6e -
+2d6f-2d70 Ebrima
+2d71-2d7e -
+2d7f-2d96 Ebrima
+2d97-2d9f -
+2da0-2da6 Ebrima
+2da7-2da7 -
+2da8-2dae Ebrima
+2daf-2daf -
+2db0-2db6 Ebrima
+2db7-2db7 -
+2db8-2dbe Ebrima
+2dbf-2dbf -
+2dc0-2dc6 Ebrima
+2dc7-2dc7 -
+2dc8-2dce Ebrima
+2dcf-2dcf -
+2dd0-2dd6 Ebrima
+2dd7-2dd7 -
+2dd8-2dde Ebrima
+2ddf-2ddf -
+2de0-2dff Segoe UI
+2e00-2e16 Segoe UI Symbol
+2e17-2e17 Segoe UI
+2e18-2e31 Segoe UI Symbol
+2e32-2e3b Segoe UI
+2e3c-2e5d Segoe UI Symbol
+2e5e-2e7f -
+a000-a48c Microsoft Yi Baiti
+a48d-a48f -
+a490-a4c6 Microsoft Yi Baiti
+a4c7-a4cf -
+a4d0-a4ff Segoe UI
+a500-a62b Ebrima
+a62c-a63f -
+a640-a69f Segoe UI
+a6a0-a6f7 Ebrima
+a6f8-a6ff -
+a700-a7ca Segoe UI
+a7cb-a7cf -
+a7d0-a7d1 Segoe UI
+a7d2-a7d2 -
+a7d3-a7d3 Segoe UI
+a7d4-a7d4 -
+a7d5-a7d9 Segoe UI
+a7da-a7f1 -
+a7f2-a7ff Segoe UI
+a800-a82c Sans Serif Collection
+a82d-a82f -
+a830-a839 Nirmala UI
+a83a-a83f -
+a840-a877 Microsoft PhagsPa
+a878-a87f -
+a880-a8c5 Sans Serif Collection
+a8c6-a8cd -
+a8ce-a8d9 Sans Serif Collection
+a8da-a8df -
+a8e0-a8ff Nirmala UI
+a900-a953 Sans Serif Collection
+a954-a95e -
+a95f-a95f Sans Serif Collection
+a960-a97c Malgun Gothic
+a97d-a97f -
+a980-a9cd Javanese Text
+a9ce-a9ce -
+a9cf-a9d9 Javanese Text
+a9da-a9dd -
+a9de-a9df Javanese Text
+a9e0-a9fe Myanmar Text
+a9ff-a9ff -
+aa00-aa36 Sans Serif Collection
+aa37-aa3f -
+aa40-aa4d Sans Serif Collection
+aa4e-aa4f -
+aa50-aa59 Sans Serif Collection
+aa5a-aa5b -
+aa5c-aa5f Sans Serif Collection
+aa60-aa7f Myanmar Text
+aa80-aac2 Sans Serif Collection
+aac3-aada -
+aadb-aaf6 Sans Serif Collection
+aaf7-ab00 -
+ab01-ab06 Ebrima
+ab07-ab08 -
+ab09-ab0e Ebrima
+ab0f-ab10 -
+ab11-ab16 Ebrima
+ab17-ab1f -
+ab20-ab26 Ebrima
+ab27-ab27 -
+ab28-ab2e Ebrima
+ab2f-ab2f -
+ab30-ab6b Segoe UI
+ab6c-ab6f -
+ab70-abbf Gadugi
+abc0-abed Sans Serif Collection
+abee-abef -
+abf0-abf9 Sans Serif Collection
+abfa-abff -
+d7a4-d7af -
+d7b0-d7c6 Malgun Gothic
+d7c7-d7ca -
+d7cb-d7fb Malgun Gothic
+d7fc-d7ff -
+fb00-fb06 Segoe UI
+fb07-fb12 -
+fb13-fb17 Segoe UI
+fb18-fb1c -
+fb1d-fb36 Segoe UI
+fb37-fb37 -
+fb38-fb3c Segoe UI
+fb3d-fb3d -
+fb3e-fb3e Segoe UI
+fb3f-fb3f -
+fb40-fb41 Segoe UI
+fb42-fb42 -
+fb43-fb44 Segoe UI
+fb45-fb45 -
+fb46-fbc1 Segoe UI
+fbc2-fbd2 -
+fbd3-fbff Segoe UI
+fc00-fc5d -
+fc5e-fc63 Segoe UI
+fc64-fcf1 -
+fcf2-fcf4 Segoe UI
+fcf5-fd3b -
+fd3c-fd3f Segoe UI
+fd40-fdf1 -
+fdf2-fdf2 Segoe UI
+fdf3-fdf3 -
+fdf4-fdf4 Segoe UI
+fdf5-fdf9 -
+fdfa-fdfd Segoe UI
+fdfe-fe0f -
+fe10-fe19 Microsoft JhengHei UI
+fe1a-fe1f -
+fe20-fe23 Segoe UI
+fe24-fe26 Segoe UI Symbol
+fe27-fe2f Sans Serif Collection
+fe70-fe74 Segoe UI
+fe75-fe75 -
+fe76-fefc Segoe UI
+fefd-fefe -
+feff-feff Segoe UI
+10000-1000b Sans Serif Collection
+1000c-1000c -
+1000d-10026 Sans Serif Collection
+10027-10027 -
+10028-1003a Sans Serif Collection
+1003b-1003b -
+1003c-1003d Sans Serif Collection
+1003e-1003e -
+1003f-1004d Sans Serif Collection
+1004e-1004f -
+10050-1005d Sans Serif Collection
+1005e-1007f -
+10080-100fa Sans Serif Collection
+100fb-100ff -
+10100-10102 Sans Serif Collection
+10103-10106 -
+10107-10133 Sans Serif Collection
+10134-10136 -
+10137-1013f Sans Serif Collection
+10140-1027f -
+10280-1029c Segoe UI Historic
+1029d-1029f -
+102a0-102d0 Segoe UI Historic
+102d1-102df -
+102e0-102fb Sans Serif Collection
+102fc-102ff -
+10300-10323 Segoe UI Historic
+10324-1032c -
+1032d-1034a Segoe UI Historic
+1034b-1034f -
+10350-1037a Sans Serif Collection
+1037b-1037f -
+10380-1039d Segoe UI Historic
+1039e-1039e -
+1039f-103c3 Segoe UI Historic
+103c4-103c7 -
+103c8-103d5 Segoe UI Historic
+103d6-103ff -
+10400-1044f Segoe UI Symbol
+10450-1047f Segoe UI Historic
+10480-1049d Ebrima
+1049e-1049f -
+104a0-104a9 Ebrima
+104aa-104af -
+104b0-104d3 Gadugi
+104d4-104d7 -
+104d8-104fb Gadugi
+104fc-104ff -
+10500-10527 Sans Serif Collection
+10528-1052f -
+10530-10563 Sans Serif Collection
+10564-1056e -
+1056f-1057a Sans Serif Collection
+1057b-1057b -
+1057c-1058a Sans Serif Collection
+1058b-1058b -
+1058c-10592 Sans Serif Collection
+10593-10593 -
+10594-10595 Sans Serif Collection
+10596-10596 -
+10597-105a1 Sans Serif Collection
+105a2-105a2 -
+105a3-105b1 Sans Serif Collection
+105b2-105b2 -
+105b3-105b9 Sans Serif Collection
+105ba-105ba -
+105bb-105bc Sans Serif Collection
+105bd-105ff -
+10600-10736 Sans Serif Collection
+10737-1073f -
+10740-10755 Sans Serif Collection
+10756-1075f -
+10760-10767 Sans Serif Collection
+10768-1077f -
+10780-10782 Sans Serif Collection
+10783-10783 Calibri
+10784-10785 Sans Serif Collection
+10786-10786 -
+10787-1078d Sans Serif Collection
+1078e-1078e Calibri
+1078f-107a4 Sans Serif Collection
+107a5-107a5 Calibri
+107a6-107b0 Sans Serif Collection
+107b1-107b1 -
+107b2-107ba Sans Serif Collection
+107bb-107ff -
+10800-10805 Segoe UI Historic
+10806-10807 -
+10808-10808 Segoe UI Historic
+10809-10809 -
+1080a-10835 Segoe UI Historic
+10836-10836 -
+10837-10838 Segoe UI Historic
+10839-1083b -
+1083c-1083c Segoe UI Historic
+1083d-1083e -
+1083f-10855 Segoe UI Historic
+10856-10856 -
+10857-1085f Segoe UI Historic
+10860-1089e Sans Serif Collection
+1089f-108a6 -
+108a7-108af Sans Serif Collection
+108b0-108df -
+108e0-108f2 Sans Serif Collection
+108f3-108f3 -
+108f4-108f5 Sans Serif Collection
+108f6-108fa -
+108fb-108ff Sans Serif Collection
+10900-1091b Segoe UI Historic
+1091c-1091e -
+1091f-10939 Segoe UI Historic
+1093a-1093e -
+1093f-1093f Segoe UI Historic
+10940-1097f -
+10980-1099f Sans Serif Collection
+109a0-109b7 Segoe UI Historic
+109b8-109bb -
+109bc-109bd Sans Serif Collection
+109be-109bf Segoe UI Historic
+109c0-109cf Sans Serif Collection
+109d0-109d1 -
+109d2-109ff Sans Serif Collection
+10a00-10a03 Segoe UI Historic
+10a04-10a04 -
+10a05-10a06 Segoe UI Historic
+10a07-10a0b -
+10a0c-10a13 Segoe UI Historic
+10a14-10a14 -
+10a15-10a17 Segoe UI Historic
+10a18-10a18 -
+10a19-10a35 Segoe UI Historic
+10a36-10a37 -
+10a38-10a3a Segoe UI Historic
+10a3b-10a3e -
+10a3f-10a48 Segoe UI Historic
+10a49-10a4f -
+10a50-10a58 Segoe UI Historic
+10a59-10a5f -
+10a60-10a7f Segoe UI Historic
+10a80-10a9f Sans Serif Collection
+10aa0-10abf -
+10ac0-10ae6 Sans Serif Collection
+10ae7-10aea -
+10aeb-10af6 Sans Serif Collection
+10af7-10aff -
+10b00-10b35 Sans Serif Collection
+10b36-10b38 -
+10b39-10b3f Sans Serif Collection
+10b40-10b55 Segoe UI Historic
+10b56-10b57 -
+10b58-10b72 Segoe UI Historic
+10b73-10b77 -
+10b78-10b7f Segoe UI Historic
+10b80-10b91 Sans Serif Collection
+10b92-10b98 -
+10b99-10b9c Sans Serif Collection
+10b9d-10ba8 -
+10ba9-10baf Sans Serif Collection
+10bb0-10bff -
+10c00-10c48 Segoe UI Historic
+10c49-10c7f -
+10c80-10cb2 Sans Serif Collection
+10cb3-10cbf -
+10cc0-10cf2 Sans Serif Collection
+10cf3-10cf9 -
+10cfa-10d27 Sans Serif Collection
+10d28-10d2f -
+10d30-10d39 Sans Serif Collection
+10d3a-10e7f -
+10e80-10ea9 Sans Serif Collection
+10eaa-10eaa -
+10eab-10ead Sans Serif Collection
+10eae-10eaf -
+10eb0-10eb1 Sans Serif Collection
+10eb2-10eff -
+10f00-10f27 Sans Serif Collection
+10f28-10f2f -
+10f30-10f59 Sans Serif Collection
+10f5a-10f6f -
+10f70-10f89 Sans Serif Collection
+10f8a-10faf -
+10fb0-10fcb Sans Serif Collection
+10fcc-10fdf -
+10fe0-10ff6 Sans Serif Collection
+10ff7-10fff -
+11000-1104d Segoe UI Historic
+1104e-11051 -
+11052-11075 Segoe UI Historic
+11076-1107e -
+1107f-1107f Segoe UI Historic
+11080-110c2 Sans Serif Collection
+110c3-110cc -
+110cd-110cd Sans Serif Collection
+110ce-110cf -
+110d0-110e8 Nirmala UI
+110e9-110ef -
+110f0-110f9 Nirmala UI
+110fa-110ff -
+11100-11134 Nirmala UI
+11135-11135 -
+11136-11147 Nirmala UI
+11148-1114f -
+11150-11176 Sans Serif Collection
+11177-1117f -
+11180-111df Sans Serif Collection
+111e0-111e0 -
+111e1-111f4 Nirmala UI
+111f5-111ff -
+11200-11211 Sans Serif Collection
+11212-11212 -
+11213-11240 Sans Serif Collection
+11241-1127f -
+11280-11286 Sans Serif Collection
+11287-11287 -
+11288-11288 Sans Serif Collection
+11289-11289 -
+1128a-1128d Sans Serif Collection
+1128e-1128e -
+1128f-1129d Sans Serif Collection
+1129e-1129e -
+1129f-112a9 Sans Serif Collection
+112aa-112af -
+112b0-112ea Sans Serif Collection
+112eb-112ef -
+112f0-112f9 Sans Serif Collection
+112fa-112ff -
+11300-11303 Sans Serif Collection
+11304-11304 -
+11305-1130c Sans Serif Collection
+1130d-1130e -
+1130f-11310 Sans Serif Collection
+11311-11312 -
+11313-11328 Sans Serif Collection
+11329-11329 -
+1132a-11330 Sans Serif Collection
+11331-11331 -
+11332-11333 Sans Serif Collection
+11334-11334 -
+11335-11339 Sans Serif Collection
+1133a-1133a -
+1133b-11344 Sans Serif Collection
+11345-11346 -
+11347-11348 Sans Serif Collection
+11349-1134a -
+1134b-1134d Sans Serif Collection
+1134e-1134f -
+11350-11350 Sans Serif Collection
+11351-11356 -
+11357-11357 Sans Serif Collection
+11358-1135c -
+1135d-11363 Sans Serif Collection
+11364-11365 -
+11366-1136c Sans Serif Collection
+1136d-1136f -
+11370-11374 Sans Serif Collection
+11375-113ff -
+11400-1145b Sans Serif Collection
+1145c-1145c -
+1145d-11461 Sans Serif Collection
+11462-1147f -
+11480-114c7 Sans Serif Collection
+114c8-114cf -
+114d0-114d9 Sans Serif Collection
+114da-1157f -
+11580-115b5 Sans Serif Collection
+115b6-115b7 -
+115b8-115dd Sans Serif Collection
+115de-115ff -
+11600-11644 Sans Serif Collection
+11645-1164f -
+11650-11659 Sans Serif Collection
+1165a-1167f -
+11680-116b9 Sans Serif Collection
+116ba-116bf -
+116c0-116c9 Sans Serif Collection
+116ca-116ff -
+11700-1171a Sans Serif Collection
+1171b-1171c -
+1171d-1172b Sans Serif Collection
+1172c-1172f -
+11730-11746 Sans Serif Collection
+11747-117ff -
+11800-1183b Sans Serif Collection
+1183c-1189f -
+118a0-118f2 Sans Serif Collection
+118f3-118fe -
+118ff-11906 Sans Serif Collection
+11907-11908 -
+11909-11909 Sans Serif Collection
+1190a-1190b -
+1190c-11913 Sans Serif Collection
+11914-11914 -
+11915-11916 Sans Serif Collection
+11917-11917 -
+11918-11935 Sans Serif Collection
+11936-11936 -
+11937-11938 Sans Serif Collection
+11939-1193a -
+1193b-11946 Sans Serif Collection
+11947-1194f -
+11950-11959 Sans Serif Collection
+1195a-1199f -
+119a0-119a7 Sans Serif Collection
+119a8-119a9 -
+119aa-119d7 Sans Serif Collection
+119d8-119d9 -
+119da-119e4 Sans Serif Collection
+119e5-119ff -
+11a00-11a47 Sans Serif Collection
+11a48-11a4f -
+11a50-11aa2 Sans Serif Collection
+11aa3-11aaf -
+11ab0-11abf Gadugi
+11ac0-11af8 Sans Serif Collection
+11af9-11bff -
+11c00-11c08 Sans Serif Collection
+11c09-11c09 -
+11c0a-11c36 Sans Serif Collection
+11c37-11c37 -
+11c38-11c45 Sans Serif Collection
+11c46-11c4f -
+11c50-11c6c Sans Serif Collection
+11c6d-11c6f -
+11c70-11c8f Sans Serif Collection
+11c90-11c91 -
+11c92-11ca7 Sans Serif Collection
+11ca8-11ca8 -
+11ca9-11cb6 Sans Serif Collection
+11cb7-11cff -
+11d00-11d06 Sans Serif Collection
+11d07-11d07 -
+11d08-11d09 Sans Serif Collection
+11d0a-11d0a -
+11d0b-11d36 Sans Serif Collection
+11d37-11d39 -
+11d3a-11d3a Sans Serif Collection
+11d3b-11d3b -
+11d3c-11d3d Sans Serif Collection
+11d3e-11d3e -
+11d3f-11d47 Sans Serif Collection
+11d48-11d4f -
+11d50-11d59 Sans Serif Collection
+11d5a-11d5f -
+11d60-11d65 Sans Serif Collection
+11d66-11d66 -
+11d67-11d68 Sans Serif Collection
+11d69-11d69 -
+11d6a-11d8e Sans Serif Collection
+11d8f-11d8f -
+11d90-11d91 Sans Serif Collection
+11d92-11d92 -
+11d93-11d98 Sans Serif Collection
+11d99-11d9f -
+11da0-11da9 Sans Serif Collection
+11daa-11edf -
+11ee0-11ef8 Sans Serif Collection
+11ef9-11eff -
+11f00-11f10 Sans Serif Collection
+11f11-11f11 -
+11f12-11f3a Sans Serif Collection
+11f3b-11f3b -
+11f3c-11f3c Sans Serif Collection
+11f3d-11f3d -
+11f3e-11f59 Sans Serif Collection
+11f5a-11fbf -
+11fc0-11ff1 Sans Serif Collection
+11ff2-11ffe -
+11fff-11fff Sans Serif Collection
+12000-12399 Segoe UI Historic
+1239a-123ff -
+12400-1246e Segoe UI Historic
+1246f-1246f -
+12470-12474 Segoe UI Historic
+12475-12f8f -
+12f90-12ff2 Sans Serif Collection
+12ff3-12fff -
+13000-1342e Segoe UI Historic
+1342f-1342f -
+13430-13438 Segoe UI Historic
+13439-134ff -
+16800-16a38 Segoe UI Historic
+16a39-16a3f -
+16a40-16a5e Sans Serif Collection
+16a5f-16a5f -
+16a60-16a69 Sans Serif Collection
+16a6a-16a6d -
+16a6e-16abe Sans Serif Collection
+16abf-16abf -
+16ac0-16ac9 Sans Serif Collection
+16aca-16acf -
+16ad0-16aed Sans Serif Collection
+16aee-16aef -
+16af0-16af5 Sans Serif Collection
+16af6-16aff -
+16b00-16b45 Sans Serif Collection
+16b46-16b4f -
+16b50-16b59 Sans Serif Collection
+16b5a-16b5a -
+16b5b-16b61 Sans Serif Collection
+16b62-16b62 -
+16b63-16b77 Sans Serif Collection
+16b78-16b7c -
+16b7d-16b8f Sans Serif Collection
+16b90-16e3f -
+16e40-16e9a Sans Serif Collection
+16e9b-16eff -
+16f00-16f4a Sans Serif Collection
+16f4b-16f4e -
+16f4f-16f87 Sans Serif Collection
+16f88-16f8e -
+16f8f-16f9f Sans Serif Collection
+16fa0-16fe0 -
+16fe1-16fe1 Sans Serif Collection
+16fe2-16fff -
+1d000-1d0f5 Sans Serif Collection
+1d0f6-1d0ff -
+1d100-1d126 Segoe UI Symbol
+1d127-1d128 -
+1d129-1d1ea Segoe UI Symbol
+1d1eb-1d1ff -
+1d200-1d245 Sans Serif Collection
+1d246-1d2df -
+1d2e0-1d2f3 Sans Serif Collection
+1d2f4-1d2ff -
+1d300-1d356 Segoe UI Symbol
+1d357-1d3ff -
+1d400-1d454 Segoe UI Symbol
+1d455-1d455 -
+1d456-1d49c Segoe UI Symbol
+1d49d-1d49d -
+1d49e-1d49f Segoe UI Symbol
+1d4a0-1d4a1 -
+1d4a2-1d4a2 Segoe UI Symbol
+1d4a3-1d4a4 -
+1d4a5-1d4ac Segoe UI Symbol
+1d4ad-1d4ad -
+1d4ae-1d4b9 Segoe UI Symbol
+1d4ba-1d4ba -
+1d4bb-1d4bb Segoe UI Symbol
+1d4bc-1d4bc -
+1d4bd-1d4c3 Segoe UI Symbol
+1d4c4-1d4c4 -
+1d4c5-1d505 Segoe UI Symbol
+1d506-1d506 -
+1d507-1d50a Segoe UI Symbol
+1d50b-1d50c -
+1d50d-1d514 Segoe UI Symbol
+1d515-1d515 -
+1d516-1d51c Segoe UI Symbol
+1d51d-1d51d -
+1d51e-1d539 Segoe UI Symbol
+1d53a-1d53a -
+1d53b-1d53e Segoe UI Symbol
+1d53f-1d53f -
+1d540-1d544 Segoe UI Symbol
+1d545-1d545 -
+1d546-1d546 Segoe UI Symbol
+1d547-1d549 -
+1d54a-1d550 Segoe UI Symbol
+1d551-1d551 -
+1d552-1d6a5 Segoe UI Symbol
+1d6a6-1d6a7 -
+1d6a8-1d7cb Segoe UI Symbol
+1d7cc-1d7cd -
+1d7ce-1d7ff Segoe UI Symbol
+1e000-1e0ff -
+1e100-1e12c Sans Serif Collection
+1e12d-1e12f -
+1e130-1e13d Sans Serif Collection
+1e13e-1e13f -
+1e140-1e149 Sans Serif Collection
+1e14a-1e14d -
+1e14e-1e14f Sans Serif Collection
+1e150-1e28f -
+1e290-1e2ae Sans Serif Collection
+1e2af-1e2bf -
+1e2c0-1e2f9 Sans Serif Collection
+1e2fa-1e2fe -
+1e2ff-1e2ff Sans Serif Collection
+1e300-1e4cf -
+1e4d0-1e4f9 Sans Serif Collection
+1e4fa-1e7df -
+1e7e0-1e7e6 Ebrima
+1e7e7-1e7e7 -
+1e7e8-1e7eb Ebrima
+1e7ec-1e7ec -
+1e7ed-1e7ee Ebrima
+1e7ef-1e7ef -
+1e7f0-1e7fe Ebrima
+1e7ff-1e7ff -
+1e800-1e8c4 Sans Serif Collection
+1e8c5-1e8c6 -
+1e8c7-1e8d6 Sans Serif Collection
+1e8d7-1e8ff -
+1e900-1e94b Ebrima
+1e94c-1e94f -
+1e950-1e959 Ebrima
+1e95a-1e95d -
+1e95e-1e95f Ebrima
+1e960-1ec70 -
+1ec71-1ecb4 Sans Serif Collection
+1ecb5-1ed00 -
+1ed01-1ed3d Sans Serif Collection
+1ed3e-1efff -
+1f000-1f02b Segoe UI Symbol
+1f02c-1f02f -
+1f030-1f093 Segoe UI Symbol
+1f094-1f09f -
+1f0a0-1f0ae Segoe UI Symbol
+1f0af-1f0b0 -
+1f0b1-1f0bf Segoe UI Symbol
+1f0c0-1f0c0 -
+1f0c1-1f0cf Segoe UI Symbol
+1f0d0-1f0d0 -
+1f0d1-1f0f5 Segoe UI Symbol
+1f0f6-1f0ff -
+1f100-1f18d Segoe UI Symbol
+1f18e-1f18e Segoe UI Emoji
+1f18f-1f190 Segoe UI Symbol
+1f191-1f19a Segoe UI Emoji
+1f19b-1f1ad Segoe UI Symbol
+1f1ae-1f1e5 -
+1f1e6-1f1ff Segoe UI Emoji
+1f200-1f200 Segoe UI Symbol
+1f201-1f201 Segoe UI Emoji
+1f202-1f202 Segoe UI Symbol
+1f203-1f20f -
+1f210-1f219 Segoe UI Symbol
+1f21a-1f21a Segoe UI Emoji
+1f21b-1f22e Segoe UI Symbol
+1f22f-1f22f Segoe UI Emoji
+1f230-1f231 Segoe UI Symbol
+1f232-1f236 Segoe UI Emoji
+1f237-1f237 Segoe UI Symbol
+1f238-1f23a Segoe UI Emoji
+1f23b-1f23b Segoe UI Symbol
+1f23c-1f23f -
+1f240-1f248 Segoe UI Symbol
+1f249-1f24f -
+1f250-1f251 Segoe UI Emoji
+1f252-1f25f -
+1f260-1f265 Segoe UI Symbol
+1f266-1f2ff -
+1f300-1f321 Segoe UI Emoji
+1f322-1f323 Segoe UI Symbol
+1f324-1f393 Segoe UI Emoji
+1f394-1f395 Segoe UI Symbol
+1f396-1f397 Segoe UI Emoji
+1f398-1f398 Segoe UI Symbol
+1f399-1f39b Segoe UI Emoji
+1f39c-1f39d Segoe UI Symbol
+1f39e-1f3f0 Segoe UI Emoji
+1f3f1-1f3f2 Segoe UI Symbol
+1f3f3-1f3f5 Segoe UI Emoji
+1f3f6-1f3f6 Segoe UI Symbol
+1f3f7-1f4fd Segoe UI Emoji
+1f4fe-1f4fe Segoe UI Symbol
+1f4ff-1f53d Segoe UI Emoji
+1f53e-1f548 Segoe UI Symbol
+1f549-1f54e Segoe UI Emoji
+1f54f-1f54f -
+1f550-1f567 Segoe UI Emoji
+1f568-1f56e Segoe UI Symbol
+1f56f-1f570 Segoe UI Emoji
+1f571-1f572 Segoe UI Symbol
+1f573-1f57a Segoe UI Emoji
+1f57b-1f586 Segoe UI Symbol
+1f587-1f587 Segoe UI Emoji
+1f588-1f589 Segoe UI Symbol
+1f58a-1f58d Segoe UI Emoji
+1f58e-1f58f Segoe UI Symbol
+1f590-1f590 Segoe UI Emoji
+1f591-1f594 Segoe UI Symbol
+1f595-1f596 Segoe UI Emoji
+1f597-1f5a3 Segoe UI Symbol
+1f5a4-1f5a5 Segoe UI Emoji
+1f5a6-1f5a7 Segoe UI Symbol
+1f5a8-1f5a8 Segoe UI Emoji
+1f5a9-1f5b0 Segoe UI Symbol
+1f5b1-1f5b2 Segoe UI Emoji
+1f5b3-1f5bb Segoe UI Symbol
+1f5bc-1f5bc Segoe UI Emoji
+1f5bd-1f5c1 Segoe UI Symbol
+1f5c2-1f5c4 Segoe UI Emoji
+1f5c5-1f5d0 Segoe UI Symbol
+1f5d1-1f5d3 Segoe UI Emoji
+1f5d4-1f5db Segoe UI Symbol
+1f5dc-1f5de Segoe UI Emoji
+1f5df-1f5e0 Segoe UI Symbol
+1f5e1-1f5e1 Segoe UI Emoji
+1f5e2-1f5e2 Segoe UI Symbol
+1f5e3-1f5e3 Segoe UI Emoji
+1f5e4-1f5e7 Segoe UI Symbol
+1f5e8-1f5e8 Segoe UI Emoji
+1f5e9-1f5ee Segoe UI Symbol
+1f5ef-1f5ef Segoe UI Emoji
+1f5f0-1f5f2 Segoe UI Symbol
+1f5f3-1f5f3 Segoe UI Emoji
+1f5f4-1f5f9 Segoe UI Symbol
+1f5fa-1f64f Segoe UI Emoji
+1f650-1f67f Segoe UI Symbol
+1f680-1f6c5 Segoe UI Emoji
+1f6c6-1f6ca Segoe UI Symbol
+1f6cb-1f6d2 Segoe UI Emoji
+1f6d3-1f6d4 -
+1f6d5-1f6d7 Segoe UI Emoji
+1f6d8-1f6db -
+1f6dc-1f6e5 Segoe UI Emoji
+1f6e6-1f6e8 Segoe UI Symbol
+1f6e9-1f6e9 Segoe UI Emoji
+1f6ea-1f6ea Segoe UI Symbol
+1f6eb-1f6ec Segoe UI Emoji
+1f6ed-1f6ef -
+1f6f0-1f6f0 Segoe UI Emoji
+1f6f1-1f6f2 Segoe UI Symbol
+1f6f3-1f6fc Segoe UI Emoji
+1f6fd-1f6ff -
+1f700-1f773 Segoe UI Symbol
+1f774-1f77f -
+1f780-1f7d8 Segoe UI Symbol
+1f7d9-1f7df -
+1f7e0-1f7eb Segoe UI Emoji
+1f7ec-1f7ef -
+1f7f0-1f7f0 Segoe UI Emoji
+1f7f1-1f7ff -
+1f800-1f80b Segoe UI Symbol
+1f80c-1f80f -
+1f810-1f847 Segoe UI Symbol
+1f848-1f84f -
+1f850-1f859 Segoe UI Symbol
+1f85a-1f85f -
+1f860-1f887 Segoe UI Symbol
+1f888-1f88f -
+1f890-1f8ad Segoe UI Symbol
+1f8ae-1f8af -
+1f8b0-1f8b1 Segoe UI Symbol
+1f8b2-1f90b -
+1f90c-1f93a Segoe UI Emoji
+1f93b-1f93b Segoe UI Symbol
+1f93c-1f945 Segoe UI Emoji
+1f946-1f946 -
+1f947-1f9ff Segoe UI Emoji
+1fa00-1fa6f -
+1fa70-1fa7c Segoe UI Emoji
+1fa7d-1fa7f -
+1fa80-1fa88 Segoe UI Emoji
+1fa89-1fa8f -
+1fa90-1fabd Segoe UI Emoji
+1fabe-1fabe -
+1fabf-1fac5 Segoe UI Emoji
+1fac6-1facd -
+1face-1fadb Segoe UI Emoji
+1fadc-1fadf -
+1fae0-1fae8 Segoe UI Emoji
+1fae9-1faef -
+1faf0-1faf8 Segoe UI Emoji
+1faf9-1fbff -

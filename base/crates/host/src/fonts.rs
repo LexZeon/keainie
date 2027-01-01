@@ -47,6 +47,7 @@ const LARGEST_TABLE: u32 = 64 << 20;
 /// 中文宋体、黑体在 Mac 上依次试的
 const SONG: &[&str] = &["Songti SC", "STSong", "Hiragino Sans GB", "Heiti SC"];
 const HEI: &[&str] = &["PingFang SC", "Hiragino Sans GB", "Heiti SC", "STHeiti"];
+const HEI_TC: &[&str] = &["PingFang TC", "Heiti TC", "Hiragino Sans GB"];
 const GOTHIC: &[&str] = &["Hiragino Sans", "Hiragino Kaku Gothic ProN"];
 const KOREAN: &[&str] = &["Apple SD Gothic Neo"];
 const MING: &[&str] = &["Songti TC", "Songti SC", "PingFang TC"];
@@ -153,7 +154,10 @@ const SUBSTITUTES: &[(&[&str], &[&str], Kind)] = &[
     (&["MS UI Gothic"], GOTHIC, Font(SHIFT_JIS, false, 0)),
     (&["Meiryo", "メイリオ"], GOTHIC, Font(SHIFT_JIS, true, 0)),
     (&["Yu Gothic", "游ゴシック"], GOTHIC, Font(SHIFT_JIS, true, 0)),
+    (&["Yu Gothic UI"], GOTHIC, Font(SHIFT_JIS, true, 0)),
     (&["Malgun Gothic", "맑은 고딕"], KOREAN, Font(HANGUL, true, 0)),
+    (&["Microsoft JhengHei", "微軟正黑體"], HEI_TC, Font(BIG5, true, 0)),
+    (&["Microsoft JhengHei UI"], HEI_TC, Font(BIG5, true, 0)),
     (&["Gulim", "굴림"], KOREAN, Font(HANGUL, false, 0)),
     (&["GulimChe", "굴림체"], KOREAN, Font(HANGUL, false, 0)),
     (&["Dotum", "돋움"], KOREAN, Font(HANGUL, false, 0)),
@@ -188,7 +192,7 @@ fn substitute(name: &str) -> Option<&'static Substitute> {
 /// 那张表写的是 Noto，Mac 只有其中冷门文字的那些；中日韩这些不换过来，MapCharacters 就答没有字体，画出来是方框
 const DIRECT_WRITE: &[(&str, &[&str])] = &[
     ("Noto Sans CJK SC", HEI),
-    ("Noto Sans CJK TC", &["PingFang TC", "Heiti TC", "Hiragino Sans GB"]),
+    ("Noto Sans CJK TC", HEI_TC),
     ("Noto Sans CJK JP", GOTHIC),
     ("Noto Sans CJK KR", KOREAN),
     ("Noto Sans Arabic", &["Geeza Pro", "Arial"]),

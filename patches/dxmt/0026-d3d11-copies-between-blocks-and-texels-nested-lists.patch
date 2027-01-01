@@ -1,0 +1,649 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：剩下几处「传对了参数程序也整个停下」的补上，压缩贴图互抄照真 Windows
+
+压缩格式和不压缩的互相抄，一边是暂存贴图时以前直接停下程序，现在四个方向都做；压缩的抄一块到暂存贴图，行和列以前没按块折算，会写到界外；
+对不齐四格的整笔不做，最小几级不足四格的照样抄得过去（tools/nt-answers/twenty/blockcopy.cpp 的 from、to、same 三段，三台真 Windows 一字不差）。
+命令表里套命令表：里头那张整张记进外头那张，动态资源、遮挡查询、暂存资源一起带着（nested、renamed、counted）。
+两趟渲染并成一趟时，前一趟正数着点，后一趟没说要数的几笔以前全算进前一趟最后那个遮挡查询。
+IDXGIDevice::CreateSurface 做了（surfaces、usages）。平铺资源的档次答的是没有，那几个调用拿平常资源来叫时照真 Windows 答参数不对或不做（tiles）。
+命令表里没先换过一块就「接着写」，以前抛出异常。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -4,6 +4,7 @@
+ #include "dxmt_buffer.hpp"
+ #include "dxmt_command_queue.hpp"
+ #include "dxmt_dynamic.hpp"
++#include <unordered_set>
+ 
+ namespace dxmt {
+ 
+@@ -20,6 +21,8 @@
+   std::unordered_map<DynamicBuffer *, DynamicBufferAllocation> current_dynamic_buffer_allocations;
+   std::unordered_map<DynamicLinearTexture *, std::pair<TextureAllocation *, uint32_t>> current_dynamic_texture_allocations;
+   std::unordered_map<void *, std::pair<Com<MTLD3D11OcclusionQuery>, uint32_t>> building_visibility_queries;
++  // 里头套的命令表换过的动态资源：这张表下回换新的时候要整块换，不能接着原来那块往下切。
++  std::unordered_set<void *> renamed_inside;
+ };
+ 
+ template<typename Object> Rc<Object> forward_rc(Rc<Object>& obj) {
+@@ -108,7 +111,13 @@
+   void *
+   MapDynamicBuffer(Rc<DynamicBuffer> &dynamic) {
+     auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic.ptr());
+-    if (ret != ctx_state.current_dynamic_buffer_allocations.end()) {
++    bool renamed_inside = !ctx_state.renamed_inside.empty() && ctx_state.renamed_inside.erase(dynamic.ptr());
++    if (renamed_inside) {
++      for (auto &used : ctx_state.current_cmdlist->used_dynamic_buffers)
++        if (used.buffer.ptr() == dynamic.ptr())
++          used.latest = false;
++    }
++    if (ret != ctx_state.current_dynamic_buffer_allocations.end() && !renamed_inside) {
+       auto &allocation_state = ret->second;
+       auto allocation = allocation_state.allocation;
+       auto allocation_id = allocation_state.allocation_id;
+@@ -212,6 +221,11 @@
+         for (auto &stage : state_.ShaderStages) {
+             stage.SRVs.set_dirty();
+         }
++        if (!ctx_state.renamed_inside.empty() && ctx_state.renamed_inside.erase(dynamic.ptr())) {
++          for (auto &used : ctx_state.current_cmdlist->used_dynamic_lineartextures)
++            if (used.texture.ptr() == dynamic.ptr())
++              used.latest = false;
++        }
+         Rc<TextureAllocation> new_allocation = dynamic->allocate(ctx_state.cmd_queue.CoherentSeqId());
+         uint32_t id = ctx_state.current_cmdlist->used_dynamic_lineartextures.size();
+         // track the current allocation in case of a following NO_OVERWRITE map
+@@ -225,7 +239,7 @@
+           ret->second = {new_allocation.ptr(), id};
+         }
+         // collect allocated buffers and recycle them when the command list is released
+-        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, false});
++        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, true});
+         EmitST([allocation = new_allocation, texture = Rc(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
+           auto _ = texture->rename(forward_rc(allocation));
+         });
+@@ -393,7 +407,62 @@
+   void
+   STDMETHODCALLTYPE
+   ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override{
+-    UNIMPLEMENTED("ExecuteCommandList on deferred context");
++    if (unlikely(!pCommandList))
++      return;
++
++    ResetEncodingContextState();
++
++    // 里头那张表整张记进来：什么时候真做，就什么时候照它做一遍。这张表留着它，它的东西就不会先还回去。
++    Com<MTLD3D11CommandList, false> inner = static_cast<MTLD3D11CommandList *>(pCommandList);
++    MTLD3D11CommandList &outer = *ctx_state.current_cmdlist.ptr();
++
++    promote_flush |= inner->promote_flush;
++
++    uint32_t first_query = outer.visibility_query_count;
++    outer.visibility_query_count += inner->visibility_query_count;
++    for (const auto &[query, index] : inner->issued_visibility_query)
++      outer.issued_visibility_query.push_back({query, first_query + index});
++    for (const auto &query : inner->issued_event_query)
++      outer.issued_event_query.push_back(query);
++    for (const auto &query : inner->issued_timestamp_query)
++      outer.issued_timestamp_query.push_back(query);
++    for (const auto &staging : inner->read_staging_resources)
++      outer.read_staging_resources.push_back(staging);
++    for (const auto &staging : inner->written_staging_resources)
++      outer.written_staging_resources.push_back(staging);
++
++    // 做完以后动态资源是谁的内容，以最后换的那一回为准。
++    for (const auto &used_dynamic : inner->used_dynamic_buffers) {
++      if (!used_dynamic.latest)
++        continue;
++      for (auto &used : outer.used_dynamic_buffers)
++        if (used.buffer.ptr() == used_dynamic.buffer.ptr())
++          used.latest = false;
++      outer.used_dynamic_buffers.push_back(used_dynamic);
++      outer.used_dynamic_buffers.back().borrowed = true;
++      ctx_state.renamed_inside.insert(used_dynamic.buffer.ptr());
++    }
++    for (const auto &used_dynamic : inner->used_dynamic_lineartextures) {
++      if (!used_dynamic.latest)
++        continue;
++      for (auto &used : outer.used_dynamic_lineartextures)
++        if (used.texture.ptr() == used_dynamic.texture.ptr())
++          used.latest = false;
++      outer.used_dynamic_lineartextures.push_back(used_dynamic);
++      outer.used_dynamic_lineartextures.back().borrowed = true;
++      ctx_state.renamed_inside.insert(used_dynamic.texture.ptr());
++    }
++
++    EmitOP([inner = std::move(inner), first_query](ArgumentEncodingContext &enc) {
++      enc.pushNestedVisibilityQueries(first_query);
++      inner->Execute(enc);
++      enc.popDeferredVisibilityQueries();
++    });
++
++    if (RestoreContextState)
++      RestoreEncodingContextState();
++    else
++      ResetD3D11ContextState();
+   }
+ 
+   HRESULT 
+@@ -413,6 +482,7 @@
+     );
+     ctx_state.current_dynamic_buffer_allocations.clear();
+     ctx_state.current_dynamic_texture_allocations.clear();
++    ctx_state.renamed_inside.clear();
+ 
+     *ppCommandList = std::move(ctx_state.current_cmdlist);
+     device->CreateCommandList((ID3D11CommandList **)&ctx_state.current_cmdlist);
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -317,6 +317,7 @@
+   Subresource Dst;
+   WMTOrigin SrcOrigin;
+   WMTSize SrcSize;
++  WMTSize DstSize; // 落到目的地是几个点；一边是块一边是点、或最小几级不足四格时和来源不一样大
+   WMTOrigin DstOrigin;
+ 
+   MTL_DXGI_FORMAT_DESC SrcFormat;
+@@ -458,6 +459,16 @@
+     if (DstZ >= Dst.Depth)
+       return;
+ 
++    // 压缩格式一块四格：真 Windows 起点、大小对不齐的整笔不做，只有最小几级到得了边（blockcopy.cpp）。
++    if (SrcFormat.Flag & MTL_DXGI_FORMAT_BC) {
++      if ((SrcBox.left | SrcBox.top) & 3)
++        return;
++      if (pSrcBox && ((SrcBox.right | SrcBox.bottom) & 3))
++        return;
++    }
++    if ((DstFormat.Flag & MTL_DXGI_FORMAT_BC) && ((DstX | DstY) & 3))
++      return;
++
+     // Clip source box, if it's larger than source size
+     // It is useful for copying between BC textures
+     // since Metal takes virtual size
+@@ -466,16 +477,25 @@
+     SrcBox.bottom = std::min(SrcBox.bottom, Src.Height);
+     SrcBox.back = std::min(SrcBox.back, Src.Depth);
+ 
+-    if ((DstFormat.Flag & MTL_DXGI_FORMAT_BC) == (SrcFormat.Flag & MTL_DXGI_FORMAT_BC)) {
+-      // Discard, if the copy overflow
+-      if ((DstX + SrcBox.right - SrcBox.left) > Dst.Width)
+-        return;
+-      if ((DstY + SrcBox.bottom - SrcBox.top) > Dst.Height)
+-        return;
+-      if ((DstZ + SrcBox.back - SrcBox.front) > Dst.Depth)
+-        return;
+-    }
++    // 按格算：一格是一个点，压缩格式的一格是一块（四乘四个点）。
++    unsigned src_shift = SrcFormat.Flag & MTL_DXGI_FORMAT_BC ? 2 : 0;
++    unsigned dst_shift = DstFormat.Flag & MTL_DXGI_FORMAT_BC ? 2 : 0;
++    auto cells = [](UINT texels, unsigned shift) { return (texels + (1u << shift) - 1) >> shift; };
++    UINT width = cells(SrcBox.right - SrcBox.left, src_shift);
++    UINT height = cells(SrcBox.bottom - SrcBox.top, src_shift);
++    // Discard, if the copy overflow
++    // 出界的文档说没有定论，真 Windows 的软件显卡会写坏别处，这里整笔不做。
++    if ((DstX >> dst_shift) + width > cells(Dst.Width, dst_shift))
++      return;
++    if ((DstY >> dst_shift) + height > cells(Dst.Height, dst_shift))
++      return;
++    if ((DstZ + SrcBox.back - SrcBox.front) > Dst.Depth)
++      return;
++    if (src_shift != dst_shift && SrcFormat.BytesPerTexel != DstFormat.BytesPerTexel)
++      return;
+ 
++    DstSize = {std::min(width << dst_shift, Dst.Width - DstX), std::min(height << dst_shift, Dst.Height - DstY),
++               SrcBox.back - SrcBox.front};
+     DstOrigin = {DstX, DstY, DstZ};
+     SrcOrigin = {SrcBox.left, SrcBox.top, SrcBox.front};
+     SrcSize = {SrcBox.right - SrcBox.left, SrcBox.bottom - SrcBox.top, SrcBox.back - SrcBox.front};
+@@ -1247,7 +1267,9 @@
+           return;
+         }
+         if (CopyFlags & D3D11_COPY_NO_OVERWRITE) {
+-          MapOwn(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
++          // 命令表里没先换过一块就「接着写」：映射答不行，这一笔也就不做。
++          if (FAILED(MapOwn(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
++            return;
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+           Unmap(pDstResource, 0);
+@@ -3243,7 +3265,8 @@
+       const D3D11_TILE_REGION_SIZE *region_sizes, ID3D11Buffer *pool, UINT range_count, const UINT *range_flags,
+       const UINT *pool_start_offsets, const UINT *range_tile_counts, UINT flags
+   ) override {
+-    UNIMPLEMENTED("tiled resource: update mapping");
++    // 平铺资源的档次答的是没有，能拿到这里来的都是平常资源：真 Windows 一样答参数不对（blockcopy.cpp）。
++    return E_INVALIDARG;
+   };
+ 
+   HRESULT STDMETHODCALLTYPE CopyTileMappings(
+@@ -3251,30 +3274,27 @@
+       ID3D11Resource *src_resource, const D3D11_TILED_RESOURCE_COORDINATE *src_start_coordinate,
+       const D3D11_TILE_REGION_SIZE *region_size, UINT flags
+   ) override {
+-    UNIMPLEMENTED("tiled resource: copy mapping");
++    return E_INVALIDARG;
+   };
+ 
+   void STDMETHODCALLTYPE CopyTiles(
+       ID3D11Resource *resource, const D3D11_TILED_RESOURCE_COORDINATE *start_coordinate,
+       const D3D11_TILE_REGION_SIZE *size, ID3D11Buffer *buffer, UINT64 start_offset, UINT flags
+   ) override {
+-    UNIMPLEMENTED("tiled resource: copy tiles");
+   };
+ 
+   void STDMETHODCALLTYPE UpdateTiles(
+       ID3D11Resource *dst_resource, const D3D11_TILED_RESOURCE_COORDINATE *dst_start_coordinate,
+       const D3D11_TILE_REGION_SIZE *dst_region_size, const void *src_data, UINT flags
+   ) override {
+-    UNIMPLEMENTED("tiled resource: update tiles");
+   };
+ 
+   HRESULT STDMETHODCALLTYPE ResizeTilePool(ID3D11Buffer *pool, UINT64 size) override {
+-    UNIMPLEMENTED("tiled resource: resize");
++    return E_INVALIDARG;
+   };
+ 
+   void STDMETHODCALLTYPE
+   TiledResourceBarrier(ID3D11DeviceChild *before_barrier, ID3D11DeviceChild *after_barrier) override {
+-    UNIMPLEMENTED("tiled resource: barrier");
+   };
+ 
+   WINBOOL STDMETHODCALLTYPE
+@@ -3972,21 +3992,22 @@
+                 cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
+           auto [src, src_sub_offset] = enc.access(src_->buffer(), 0, src_->length, ResourceAccess::Read);
+           auto [dst, dst_sub_offset] = enc.access(dst_->buffer(), 0, dst_->length, ResourceAccess::Write);
+-          if (cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_BC) {
+-            ERR("copy between staging BC texture");
+-            return;
+-          }
++          // 一格是一个点；压缩格式的一格是一块（四乘四个点），两边可以一边是块、一边是点。
++          unsigned src_shift = cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_BC ? 2 : 0;
++          unsigned dst_shift = cmd.DstFormat.Flag & MTL_DXGI_FORMAT_BC ? 2 : 0;
++          auto width = (cmd.SrcSize.width + (1u << src_shift) - 1) >> src_shift;
++          auto height = (cmd.SrcSize.height + (1u << src_shift) - 1) >> src_shift;
+           for (unsigned offset_z = 0; offset_z < cmd.SrcSize.depth; offset_z++) {
+-            for (unsigned offset_y = 0; offset_y < cmd.SrcSize.height; offset_y++) {
++            for (unsigned offset_y = 0; offset_y < height; offset_y++) {
+               auto src_offset = (cmd.SrcOrigin.z + offset_z) * src_->bytesPerImage +
+-                                (cmd.SrcOrigin.y + offset_y) * src_->bytesPerRow +
+-                                cmd.SrcOrigin.x * cmd.SrcFormat.BytesPerTexel;
++                                ((cmd.SrcOrigin.y >> src_shift) + offset_y) * src_->bytesPerRow +
++                                (cmd.SrcOrigin.x >> src_shift) * cmd.SrcFormat.BytesPerTexel;
+               auto dst_offset = (cmd.DstOrigin.z + offset_z) * dst_->bytesPerImage +
+-                                (cmd.DstOrigin.y + offset_y) * dst_->bytesPerRow +
+-                                cmd.DstOrigin.x * cmd.DstFormat.BytesPerTexel;
++                                ((cmd.DstOrigin.y >> dst_shift) + offset_y) * dst_->bytesPerRow +
++                                (cmd.DstOrigin.x >> dst_shift) * cmd.DstFormat.BytesPerTexel;
+               auto &cmdcp = enc.encodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_buffer>();
+               cmdcp.type = WMTBlitCommandCopyFromBufferToBuffer;
+-              cmdcp.copy_length = cmd.SrcSize.width * cmd.DstFormat.BytesPerTexel;
++              cmdcp.copy_length = width * cmd.DstFormat.BytesPerTexel;
+               cmdcp.src = src->buffer();
+               cmdcp.src_offset = src_sub_offset + src_offset;
+               cmdcp.dst = dst->buffer();
+@@ -4015,8 +4036,9 @@
+               cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
+           auto src = enc.access(src_, cmd.Src.MipLevel, cmd.Src.ArraySlice, ResourceAccess::Read);
+           auto [dst, dst_offset] = enc.access(dst_->buffer(), 0, dst_->length, ResourceAccess::Write);
+-          auto offset = cmd.DstOrigin.z * dst_->bytesPerImage + cmd.DstOrigin.y * dst_->bytesPerRow +
+-                        cmd.DstOrigin.x * cmd.DstFormat.BytesPerTexel;
++          unsigned shift = cmd.DstFormat.Flag & MTL_DXGI_FORMAT_BC ? 2 : 0;
++          auto offset = cmd.DstOrigin.z * dst_->bytesPerImage + (cmd.DstOrigin.y >> shift) * dst_->bytesPerRow +
++                        (cmd.DstOrigin.x >> shift) * cmd.DstFormat.BytesPerTexel;
+           auto &cmd_cpbuf = enc.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+           cmd_cpbuf.type = WMTBlitCommandCopyFromTextureToBuffer;
+           cmd_cpbuf.src = src;
+@@ -4068,7 +4090,7 @@
+           cmd_cptex.src_offset = offset + src_offset;
+           cmd_cptex.bytes_per_row =  src_->bytesPerRow;
+           cmd_cptex.bytes_per_image = src_->bytesPerImage;
+-          cmd_cptex.size = cmd.SrcSize;
++          cmd_cptex.size = cmd.DstSize;
+           cmd_cptex.dst = dst;
+           cmd_cptex.slice = cmd.Dst.ArraySlice;
+           cmd_cptex.level = cmd.Dst.MipLevel;
+@@ -4082,7 +4104,8 @@
+           auto dst_format = dst_->pixelFormat();
+           auto src = enc.access(src_, cmd.Src.MipLevel, cmd.Src.ArraySlice, ResourceAccess::Read);
+           auto dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
+-          if (Forget_sRGB(dst_format) != Forget_sRGB(src_format) || cmd.DimensionIncompatible) {
++          if (Forget_sRGB(dst_format) != Forget_sRGB(src_format) || cmd.DimensionIncompatible ||
++              cmd.SrcSize.width != cmd.DstSize.width || cmd.SrcSize.height != cmd.DstSize.height) {
+ 
+             // bitcast, using a temporary buffer
+             size_t bytes_per_row, bytes_per_image, bytes_total;
+@@ -4114,7 +4137,7 @@
+             cmd_cptex.src_offset = offset;
+             cmd_cptex.bytes_per_row = bytes_per_row;
+             cmd_cptex.bytes_per_image = bytes_per_image;
+-            cmd_cptex.size = cmd.SrcSize;
++            cmd_cptex.size = cmd.DstSize;
+             cmd_cptex.dst = dst;
+             cmd_cptex.slice = cmd.Dst.ArraySlice;
+             cmd_cptex.level = cmd.Dst.MipLevel;
+@@ -4144,11 +4167,53 @@
+   void
+   CopyTextureFromCompressed(TextureCopyCommand &&cmd) {
+     if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
+-      UNIMPLEMENTED("copy texture: from compressed to staging");
++      if (GetStagingResource(cmd.pSrc, cmd.SrcSubresource))
++        return CopyTextureBitcast(std::move(cmd));
++      if (auto src = GetTexture(cmd.pSrc)) {
++        SwitchToBlitEncoder(CommandBufferState::ReadbackBlitEncoderActive);
++        UseCopyDestination(staging_dst);
++        EmitOP([src_ = std::move(src), dst_ = std::move(staging_dst),
++                cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
++          auto src = enc.access(src_, cmd.Src.MipLevel, cmd.Src.ArraySlice, ResourceAccess::Read);
++          auto [dst, dst_offset] = enc.access(dst_->buffer(), 0, dst_->length, ResourceAccess::Write);
++          auto &cmd_cpbuf = enc.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
++          cmd_cpbuf.type = WMTBlitCommandCopyFromTextureToBuffer;
++          cmd_cpbuf.src = src;
++          cmd_cpbuf.slice = cmd.Src.ArraySlice;
++          cmd_cpbuf.level = cmd.Src.MipLevel;
++          cmd_cpbuf.origin = cmd.SrcOrigin;
++          cmd_cpbuf.size = cmd.SrcSize;
++          cmd_cpbuf.dst = dst->buffer();
++          cmd_cpbuf.offset = dst_offset + cmd.DstOrigin.z * dst_->bytesPerImage +
++                             cmd.DstOrigin.y * dst_->bytesPerRow + cmd.DstOrigin.x * cmd.DstFormat.BytesPerTexel;
++          cmd_cpbuf.bytes_per_row = dst_->bytesPerRow;
++          cmd_cpbuf.bytes_per_image = dst_->bytesPerImage;
++        });
++        promote_flush = true;
++      }
+     } else if (auto dst = GetTexture(cmd.pDst)) {
+       if (auto staging_src = GetStagingResource(cmd.pSrc, cmd.SrcSubresource)) {
+         // copy from staging to default
+-        UNIMPLEMENTED("copy texture: from compressed staging to default");
++        SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
++        UseCopySource(staging_src);
++        EmitOP([dst_ = std::move(dst), src_ = std::move(staging_src),
++                cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
++          auto [src, src_offset] = enc.access(src_->buffer(), 0, src_->length, ResourceAccess::Read);
++          auto dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
++          auto &cmd_cptex = enc.encodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_texture>();
++          cmd_cptex.type = WMTBlitCommandCopyFromBufferToTexture;
++          cmd_cptex.src = src->buffer();
++          cmd_cptex.src_offset = src_offset + cmd.SrcOrigin.z * src_->bytesPerImage +
++                                 (cmd.SrcOrigin.y >> 2) * src_->bytesPerRow +
++                                 (cmd.SrcOrigin.x >> 2) * cmd.SrcFormat.BytesPerTexel;
++          cmd_cptex.bytes_per_row = src_->bytesPerRow;
++          cmd_cptex.bytes_per_image = src_->bytesPerImage;
++          cmd_cptex.size = cmd.DstSize;
++          cmd_cptex.dst = dst;
++          cmd_cptex.slice = cmd.Dst.ArraySlice;
++          cmd_cptex.level = cmd.Dst.MipLevel;
++          cmd_cptex.origin = cmd.DstOrigin;
++        });
+       } else if (auto src = GetTexture(cmd.pSrc)) {
+         // on-device copy
+         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
+@@ -4178,7 +4243,7 @@
+           cmd_cptex.src_offset = offset;
+           cmd_cptex.bytes_per_row = bytes_per_row;
+           cmd_cptex.bytes_per_image = bytes_per_image;
+-          cmd_cptex.size = {block_w, block_h, cmd.SrcSize.depth};
++          cmd_cptex.size = cmd.DstSize;
+           cmd_cptex.dst = dst;
+           cmd_cptex.slice = cmd.Dst.ArraySlice;
+           cmd_cptex.level = cmd.Dst.MipLevel;
+@@ -4195,11 +4260,53 @@
+   void
+   CopyTextureToCompressed(TextureCopyCommand &&cmd) {
+     if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
+-      UNIMPLEMENTED("copy texture: copy to compressed staging");
++      if (GetStagingResource(cmd.pSrc, cmd.SrcSubresource))
++        return CopyTextureBitcast(std::move(cmd));
++      if (auto src = GetTexture(cmd.pSrc)) {
++        SwitchToBlitEncoder(CommandBufferState::ReadbackBlitEncoderActive);
++        UseCopyDestination(staging_dst);
++        EmitOP([src_ = std::move(src), dst_ = std::move(staging_dst),
++                cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
++          auto src = enc.access(src_, cmd.Src.MipLevel, cmd.Src.ArraySlice, ResourceAccess::Read);
++          auto [dst, dst_offset] = enc.access(dst_->buffer(), 0, dst_->length, ResourceAccess::Write);
++          auto &cmd_cpbuf = enc.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
++          cmd_cpbuf.type = WMTBlitCommandCopyFromTextureToBuffer;
++          cmd_cpbuf.src = src;
++          cmd_cpbuf.slice = cmd.Src.ArraySlice;
++          cmd_cpbuf.level = cmd.Src.MipLevel;
++          cmd_cpbuf.origin = cmd.SrcOrigin;
++          cmd_cpbuf.size = cmd.SrcSize;
++          cmd_cpbuf.dst = dst->buffer();
++          cmd_cpbuf.offset = dst_offset + cmd.DstOrigin.z * dst_->bytesPerImage +
++                             (cmd.DstOrigin.y >> 2) * dst_->bytesPerRow +
++                             (cmd.DstOrigin.x >> 2) * cmd.DstFormat.BytesPerTexel;
++          cmd_cpbuf.bytes_per_row = dst_->bytesPerRow;
++          cmd_cpbuf.bytes_per_image = dst_->bytesPerImage;
++        });
++        promote_flush = true;
++      }
+     } else if (auto dst = GetTexture(cmd.pDst)) {
+       if (auto staging_src = GetStagingResource(cmd.pSrc, cmd.SrcSubresource)) {
+         // copy from staging to default
+-        UNIMPLEMENTED("copy texture: from staging to compressed default");
++        SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
++        UseCopySource(staging_src);
++        EmitOP([dst_ = std::move(dst), src_ = std::move(staging_src),
++                cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
++          auto [src, src_offset] = enc.access(src_->buffer(), 0, src_->length, ResourceAccess::Read);
++          auto dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
++          auto &cmd_cptex = enc.encodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_texture>();
++          cmd_cptex.type = WMTBlitCommandCopyFromBufferToTexture;
++          cmd_cptex.src = src->buffer();
++          cmd_cptex.src_offset = src_offset + cmd.SrcOrigin.z * src_->bytesPerImage +
++                                 cmd.SrcOrigin.y * src_->bytesPerRow + cmd.SrcOrigin.x * cmd.SrcFormat.BytesPerTexel;
++          cmd_cptex.bytes_per_row = src_->bytesPerRow;
++          cmd_cptex.bytes_per_image = src_->bytesPerImage;
++          cmd_cptex.size = cmd.DstSize;
++          cmd_cptex.dst = dst;
++          cmd_cptex.slice = cmd.Dst.ArraySlice;
++          cmd_cptex.level = cmd.Dst.MipLevel;
++          cmd_cptex.origin = cmd.DstOrigin;
++        });
+       } else if (auto src = GetTexture(cmd.pSrc)) {
+         // on-device copy
+         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
+@@ -4209,12 +4316,6 @@
+           auto bytes_per_row = cmd.SrcSize.width * cmd.SrcFormat.BytesPerTexel;
+           auto bytes_per_image = cmd.SrcSize.height * bytes_per_row;
+           auto [buffer, offset] = enc.allocateTempBuffer(bytes_per_image * cmd.SrcSize.depth, 256);
+-          auto clamped_src_width = std::min(
+-              cmd.SrcSize.width << 2, std::max<uint32_t>(dst.width() >> cmd.Dst.MipLevel, 1u) - cmd.DstOrigin.x
+-          );
+-          auto clamped_src_height = std::min(
+-              cmd.SrcSize.height << 2, std::max<uint32_t>(dst.height() >> cmd.Dst.MipLevel, 1u) - cmd.DstOrigin.y
+-          );
+           auto &cmd_cpbuf = enc.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+           cmd_cpbuf.type = WMTBlitCommandCopyFromTextureToBuffer;
+           cmd_cpbuf.src = src;
+@@ -4233,7 +4334,7 @@
+           cmd_cptex.src_offset = offset;
+           cmd_cptex.bytes_per_row = bytes_per_row;
+           cmd_cptex.bytes_per_image = bytes_per_image;
+-          cmd_cptex.size = {clamped_src_width, clamped_src_height, cmd.SrcSize.depth};
++          cmd_cptex.size = cmd.DstSize;
+           cmd_cptex.dst = dst;
+           cmd_cptex.slice = cmd.Dst.ArraySlice;
+           cmd_cptex.level = cmd.Dst.MipLevel;
+@@ -5666,12 +5767,14 @@
+   Rc<BufferAllocation> allocation;
+   uint32_t suballocation;
+   bool latest;
++  bool borrowed = false; // 里头套的那张表的，还给谁由它自己管
+ };
+ 
+ struct used_dynamic_lineartexture {
+   Rc<DynamicLinearTexture> texture;
+   Rc<TextureAllocation> allocation;
+   bool latest;
++  bool borrowed = false;
+ };
+ 
+ class MTLD3D11CommandList : public ManagedDeviceChild<ID3D11CommandList> {
+@@ -5700,12 +5803,14 @@
+ 
+     while (!used_dynamic_buffers.empty()) {
+       auto &buffer = used_dynamic_buffers.back();
+-      buffer.buffer->recycle(current_seq_id, std::move(buffer.allocation));
++      if (!buffer.borrowed)
++        buffer.buffer->recycle(current_seq_id, std::move(buffer.allocation));
+       used_dynamic_buffers.pop_back();
+     }
+     while (!used_dynamic_lineartextures.empty()) {
+       auto &texture = used_dynamic_lineartextures.back();
+-      texture.texture->recycle(current_seq_id, std::move(texture.allocation));
++      if (!texture.borrowed)
++        texture.texture->recycle(current_seq_id, std::move(texture.allocation));
+       used_dynamic_lineartextures.pop_back();
+     }
+     read_staging_resources.clear();
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -85,8 +85,8 @@
+                ID3D11Buffer **ppBuffer) override {
+     InitReturnPtr(ppBuffer);
+ 
+-    if (pDesc->ByteWidth == 0 && !(pDesc->MiscFlags & D3D11_RESOURCE_MISC_TILE_POOL))
+-      return E_INVALIDARG; 
++    if (pDesc->ByteWidth == 0 || (pDesc->MiscFlags & (D3D11_RESOURCE_MISC_TILED | D3D11_RESOURCE_MISC_TILE_POOL)))
++      return E_INVALIDARG; // 平铺资源的档次答的是没有
+ 
+     try {
+       switch (pDesc->Usage) {
+@@ -815,7 +815,15 @@
+       D3D11_PACKED_MIP_DESC *mip_desc, D3D11_TILE_SHAPE *tile_shape,
+       UINT *subresource_tiling_count, UINT first_subresource_tiling,
+       D3D11_SUBRESOURCE_TILING *subresource_tiling) override{
+-    UNIMPLEMENTED("tiled resource: get resource tiling");
++    // 不是平铺的资源：真 Windows 几样都填零、一格子资源也不写（blockcopy.cpp）。平铺的我们建不出来。
++    if (tile_count)
++      *tile_count = 0;
++    if (mip_desc)
++      *mip_desc = {};
++    if (tile_shape)
++      *tile_shape = {};
++    if (subresource_tiling_count)
++      *subresource_tiling_count = 0;
+   }
+ 
+   HRESULT STDMETHODCALLTYPE
+@@ -1267,7 +1275,50 @@
+   CreateSurface(const DXGI_SURFACE_DESC *desc, UINT surface_count,
+                 DXGI_USAGE usage, const DXGI_SHARED_RESOURCE *shared_resource,
+                 IDXGISurface **surface) override{
+-    UNIMPLEMENTED("CreateSurface");
++    // 真 Windows（blockcopy.cpp）：答错时不动调用方的格子；要零张算成；别人的句柄是空的答 887a0001。
++    if (!desc || !surface)
++      return E_INVALIDARG;
++    if (shared_resource)
++      return DXGI_ERROR_INVALID_CALL;
++    if (usage & (DXGI_USAGE_BACK_BUFFER | DXGI_USAGE_DISCARD_ON_PRESENT))
++      return E_INVALIDARG;
++    UINT cpu = usage & 0xf;
++    if (cpu == DXGI_CPU_ACCESS_DYNAMIC || cpu == DXGI_CPU_ACCESS_READ_WRITE)
++      return E_INVALIDARG;
++
++    D3D11_TEXTURE2D_DESC texture_desc = {};
++    texture_desc.Width = desc->Width;
++    texture_desc.Height = desc->Height;
++    texture_desc.MipLevels = 1;
++    texture_desc.ArraySize = 1;
++    texture_desc.Format = desc->Format;
++    texture_desc.SampleDesc = desc->SampleDesc;
++    if (cpu == DXGI_CPU_ACCESS_SCRATCH) {
++      texture_desc.Usage = D3D11_USAGE_STAGING;
++      texture_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
++    }
++    if (usage & DXGI_USAGE_SHADER_INPUT)
++      texture_desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
++    if (usage & DXGI_USAGE_RENDER_TARGET_OUTPUT)
++      texture_desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
++    if (usage & DXGI_USAGE_UNORDERED_ACCESS)
++      texture_desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
++
++    std::vector<Com<IDXGISurface>> surfaces;
++    for (UINT i = 0; i < surface_count; i++) {
++      Com<ID3D11Texture2D> texture;
++      Com<IDXGISurface> created;
++      HRESULT hr = d3d11_device_.CreateTexture2D(&texture_desc, nullptr, &texture);
++      if (SUCCEEDED(hr))
++        hr = texture->QueryInterface(IID_PPV_ARGS(&created));
++      if (FAILED(hr))
++        return hr;
++      GetResourceCommon(texture.ptr())->surface_usage_ = usage;
++      surfaces.push_back(std::move(created));
++    }
++    for (UINT i = 0; i < surface_count; i++)
++      surface[i] = surfaces[i].takeOwnership();
++    return S_OK;
+   }
+ 
+   HRESULT STDMETHODCALLTYPE
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -129,6 +129,9 @@
+ 
+   // 建的时候说了处理器能读、能写什么（D3D11_CPU_ACCESS_*），以后不变。
+   UINT cpu_access_ = 0;
++
++  // 从 IDXGIDevice::CreateSurface 来的记着当时说的用途，问起来照原样答；别的是 0，从建的参数推。
++  DXGI_USAGE surface_usage_ = 0;
+ 
+   // 真 Windows：映射的种类不在五种里、说了只读却映射来写、没说处理器能碰，都是参数错（stagesurf.cpp）。
+   bool mayMap(D3D11_MAP type) const {
+@@ -357,11 +360,15 @@
+     if (!pUsage) {
+       return E_INVALIDARG;
+     }
++    if (this->surface_usage_) {
++      *pUsage = this->surface_usage_;
++      return S_OK;
++    }
+     DXGI_USAGE usage = DXGI_CPU_ACCESS_NONE;
+     if (desc.Usage == D3D11_USAGE_DYNAMIC)
+       usage = DXGI_CPU_ACCESS_DYNAMIC;
+     else if (desc.Usage == D3D11_USAGE_STAGING)
+-      usage = DXGI_CPU_ACCESS_READ_WRITE;
++      usage = DXGI_CPU_ACCESS_SCRATCH;
+     if (desc.BindFlags & (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_CONSTANT_BUFFER))
+       usage |= DXGI_USAGE_SHADER_INPUT;
+     if (desc.BindFlags & D3D11_BIND_RENDER_TARGET)
+--- a/src/dxmt/dxmt_context.cpp
++++ b/src/dxmt/dxmt_context.cpp
+@@ -1375,6 +1375,17 @@
+       r1->stencil.store_action = r0->stencil.store_action;
+ 
+       if ((void *)r0->cmd_tail != &r0->cmd_head) {
++        // 前一趟可能数着点（遮挡查询）收的尾；后一趟自己开头时是不数的，并到一起要说一声，
++        // 不然它没说数的那几笔全算进前一趟最后那个查询（blockcopy.cpp 的 counted）。
++        if (r0->use_visibility_result) {
++          auto cmd = (wmtcmd_render_setvisibilitymode *)allocate_cpu_heap(sizeof(wmtcmd_render_setvisibilitymode), 16);
++          cmd->type = WMTRenderCommandSetVisibilityMode;
++          cmd->mode = WMTVisibilityResultModeDisabled;
++          cmd->offset = 0;
++          cmd->next.set(nullptr);
++          r0->cmd_tail->next.set(cmd);
++          r0->cmd_tail = (wmtcmd_base *)cmd;
++        }
+         r0->cmd_tail->next.set(r1->cmd_head.next.get());
+         r1->cmd_head.next.set(r0->cmd_head.next.get());
+         r0->cmd_head.next.set(nullptr);
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -779,6 +779,12 @@
+   void
+   pushDeferredVisibilityQueries(Rc<VisibilityResultQuery> *list) {
+     deferred_visibility_query_stack_.push_back(list);
++  }
++  // 命令表里套的命令表：它的几个遮挡查询排在外头那张的第 first 个以后。
++  void
++  pushNestedVisibilityQueries(uint32_t first) {
++    assert(!deferred_visibility_query_stack_.empty());
++    deferred_visibility_query_stack_.push_back(deferred_visibility_query_stack_.back() + first);
+   }
+   void
+   popDeferredVisibilityQueries() {

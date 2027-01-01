@@ -1,0 +1,17 @@
+// 系统的替补字体表：2000-33FF、汉字、全角等每个字给哪一家，照一种语言问。一行 64 个字，一家一个字母。
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#include <windows.h>
+#include <dwrite_2.h>
+#include <stdio.h>
+#include <string.h>
+#include <initializer_list>
+// 系统的替补一格一格问，一个字母一家字体。参数：语言，或者 has-字母（那家字体自己有没有这个字）
+struct T : IDWriteTextAnalysisSource { const WCHAR *t, *l; STDMETHODIMP QueryInterface(REFIID i, void **p) { *p = 0; if (i == __uuidof(IUnknown) || i == __uuidof(IDWriteTextAnalysisSource)) *p = this; return *p ? S_OK : E_NOINTERFACE; } STDMETHODIMP_(ULONG) AddRef() { return 1; } STDMETHODIMP_(ULONG) Release() { return 1; }
+  STDMETHODIMP GetTextAtPosition(UINT32 p, WCHAR const **s, UINT32 *n) { UINT32 k = lstrlenW(t); if (p >= k) { *s = 0; *n = 0; } else { *s = t + p; *n = k - p; } return S_OK; } STDMETHODIMP GetTextBeforePosition(UINT32 p, WCHAR const **s, UINT32 *n) { *s = p ? t : 0; *n = p; return S_OK; } STDMETHODIMP_(DWRITE_READING_DIRECTION) GetParagraphReadingDirection() { return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT; } STDMETHODIMP GetLocaleName(UINT32 p, UINT32 *n, WCHAR const **s) { *s = l; *n = lstrlenW(t) - p; return S_OK; } STDMETHODIMP GetNumberSubstitution(UINT32 p, UINT32 *n, IDWriteNumberSubstitution **s) { *s = 0; *n = lstrlenW(t) - p; return S_OK; } };
+static const struct { const WCHAR *n; char c; } names[] = {{L"Segoe UI",'U'},{L"Segoe UI Symbol",'S'},{L"Segoe UI Emoji",'E'},{L"Microsoft YaHei UI",'Y'},{L"Microsoft JhengHei UI",'J'},{L"Yu Gothic UI",'G'},{L"Malgun Gothic",'M'},{L"Segoe UI Historic",'H'},{L"Cambria Math",'C'},{L"Ebrima",'B'},{L"Microsoft Yi Baiti",'I'},{L"Mongolian Baiti",'O'},{L"SimSun-ExtB",'b'},{L"MingLiU-ExtB",'m'}};
+int main(int argc, char **argv) { setvbuf(stdout, 0, _IONBF, 0); const char *what = argc > 1 ? argv[1] : "en-us"; IDWriteFactory2 *w; DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2), (IUnknown**)&w); IDWriteFontCollection *c; IDWriteFontFallback *b; w->GetSystemFontCollection(&c); w->GetSystemFontFallback(&b);
+ WCHAR l[80]; MultiByteToWideChar(CP_UTF8, 0, what, -1, l, 80); IDWriteFont *own = 0; if (!strncmp(what, "has-", 4)) { char k = what[4]; for (auto &n : names) if (n.c == k) { UINT32 i; BOOL ok; c->FindFamilyName(n.n, &i, &ok); if (!ok) { printf("no font\n"); return 0; } IDWriteFontFamily *f; c->GetFontFamily(i, &f); f->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &own); } }
+ char line[70], last[70] = ""; UINT32 same = 0; struct { UINT32 a, b; } r[] = {{0x2000, 0x33ff}, {0x3400, 0x9fff}, {0xf900, 0xfaff}, {0xfe10, 0xfe6f}, {0xff00, 0xffef}};
+ for (auto &q : r) for (UINT32 a = q.a; a <= q.b; a += 64) { int k = 0; for (UINT32 x = a; x < a + 64 && x <= q.b; x++, k++) { WCHAR t[2] = {(WCHAR)x, 0}; char o = '-'; if (own) { BOOL has = 0; own->HasCharacter(x, &has); o = has ? '#' : '-'; } else { T s; s.t = t; s.l = l; UINT32 n = 0; IDWriteFont *f = 0; FLOAT e = 0; b->MapCharacters(&s, 0, 1, c, 0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, &n, &f, &e);
+    if (f) { IDWriteFontFamily *m; f->GetFontFamily(&m); IDWriteLocalizedStrings *z; m->GetFamilyNames(&z); WCHAR name[100] = L""; UINT32 i = 0; BOOL ok; z->FindLocaleName(L"en-us", &i, &ok); if (!ok) i = 0; z->GetString(i, name, 100); o = '?'; for (auto &g : names) if (!wcscmp(g.n, name)) o = g.c; z->Release(); m->Release(); f->Release(); } } line[k] = o; } line[k] = 0; printf("%04x %s\n", a, line); }
+ return 0; }

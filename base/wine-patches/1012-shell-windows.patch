@@ -1,0 +1,1637 @@
+From: Keainie contributors
+Subject: [PATCH] shell32：列出打开着的资源管理器窗口（ShellWindows）
+
+程序靠它找资源管理器开着的文件夹、桌面，再请资源管理器代为打开东西。照 Windows Server 2022、2025 的答案写（twenty/shellwin.cpp）：
+桌面那一格的 IWebBrowser2 一路问得到 IShellDispatch2 的 ShellExecute；登记、改地方、撤销、按地方找。
+要的是另一个进程里的服务器，没有另起进程，在本进程里开：CLSID 底下有 KeainieLocalServer 的类，combase 遇到 CLSCTX_LOCAL_SERVER 就装它。
+接口的写法参照 Wine 里 Alexandre Julliard 和 Hans Leidekker 写的（版权写在文件头）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/Makefile.in
++++ b/dlls/shell32/Makefile.in
+@@ -83,6 +83,7 @@
+ 	shellpath.c \
+ 	shellreg.c \
+ 	shellstring.c \
++	shellwindows.c \
+ 	shfldr_desktop.c \
+ 	shfldr_fs.c \
+ 	shfldr_mycomp.c \
+--- a/dlls/shell32/shell32.rgs
++++ b/dlls/shell32/shell32.rgs
+@@ -12,6 +12,10 @@
+             DefaultIcon = s '%MODULE%,-33'
+         }
+         '{00021401-0000-0000-C000-000000000046}' { shellex { MayChangeDefaultMenu } }
++        '{9BA05972-F6A8-11CF-A442-00A0C90A8F39}' = s 'ShellWindows'
++        {
++            KeainieLocalServer = s '%MODULE%' { val ThreadingModel = s 'Both' }
++        }
+     }
+ }
+ 
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -120,6 +120,7 @@
+ HRESULT WINAPI ApplicationDocumentLists_Constructor(IUnknown *outer, REFIID riid, LPVOID *ppv);
+ 
+ HRESULT WINAPI new_menu_create(IUnknown *outer, REFIID iid, void **out);
++HRESULT WINAPI ShellWindows_Constructor(IUnknown *outer, REFIID iid, void **out);
+ 
+ HRESULT IShellLink_ConstructFromFile(IUnknown * pUnkOuter, REFIID riid, LPCITEMIDLIST pidl, IUnknown **ppv);
+ HRESULT shelllink_invoke_command(IContextMenu *menu, LPCMINVOKECOMMANDINFO ici, ULONG mask, HANDLE *process);
+--- a/dlls/shell32/shelldispatch.c
++++ b/dlls/shell32/shelldispatch.c
+@@ -2256,10 +2256,9 @@
+ static HRESULT WINAPI ShellDispatch_Windows(IShellDispatch6 *iface,
+         IDispatch **ppid)
+ {
+-    FIXME("(%p,%p)\n", iface, ppid);
++    TRACE("(%p,%p)\n", iface, ppid);
+ 
+-    *ppid = NULL;
+-    return E_NOTIMPL;
++    return ShellWindows_Constructor(NULL, &IID_IDispatch, (void **)ppid);
+ }
+ 
+ static HRESULT WINAPI ShellDispatch_Open(IShellDispatch6 *iface, VARIANT dir)
+--- a/dlls/shell32/shellole.c
++++ b/dlls/shell32/shellole.c
+@@ -78,6 +78,7 @@
+ 	{&CLSID_ShellFSFolder,	IFSFolder_Constructor},
+ 	{&CLSID_ShellItem,	IShellItem_Constructor},
+ 	{&CLSID_ShellLink,	IShellLink_Constructor},
++	{&CLSID_ShellWindows,	ShellWindows_Constructor},
+ 	{&CLSID_UnixDosFolder,  UnixDosFolder_Constructor},
+ 	{&CLSID_UnixFolder,     UnixFolder_Constructor},
+ 	{&CLSID_ExplorerBrowser,ExplorerBrowser_Constructor},
+--- /dev/null
++++ b/dlls/shell32/shellwindows.c
+@@ -0,0 +1,1548 @@
++/*
++ * The list of open Explorer windows (ShellWindows), and the desktop in it
++ *
++ * Copyright 2006 Alexandre Julliard
++ * Copyright 2013 Hans Leidekker for CodeWeavers
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Windows 上这一类住在一直开着的 explorer.exe 里。这里的桌面归 Mac，没有那个进程，也就没有它的窗口：
++ * 清单由每个进程自己的 shell32 给（combase 照 KeainieLocalServer 在本进程里开），只看得到本进程登记的窗口和桌面。
++ * 答案照 Windows Server 2025（twenty/shellwin.cpp）。桌面那条链（浏览器、视图）来自 Wine 的 programs/explorer/desktop.c。 */
++
++#include <stdarg.h>
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "winuser.h"
++#include "ole2.h"
++#include "olectl.h"
++#include "exdisp.h"
++#include "exdispid.h"
++#include "shlobj.h"
++#include "shlguid.h"
++#include "shellapi.h"
++#include "shell32_main.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(shell);
++
++static REFIID tid_ids[] = { &IID_IShellWindows, &IID_IWebBrowser2 };
++
++enum { IShellWindows_tid, IWebBrowser2_tid };
++
++static ITypeInfo *typeinfos[ARRAY_SIZE(tid_ids)];
++
++static HRESULT browser_typeinfo(unsigned int tid, ITypeInfo **typeinfo)
++{
++    ITypeLib *typelib;
++    ITypeInfo *info;
++    HRESULT hr;
++
++    if (!typeinfos[tid])
++    {
++        if (FAILED(hr = LoadRegTypeLib(&LIBID_SHDocVw, 1, 0, LOCALE_SYSTEM_DEFAULT, &typelib))) return hr;
++        hr = ITypeLib_GetTypeInfoOfGuid(typelib, tid_ids[tid], &info);
++        ITypeLib_Release(typelib);
++        if (FAILED(hr)) return hr;
++        if (InterlockedCompareExchangePointer((void **)&typeinfos[tid], info, NULL)) ITypeInfo_Release(info);
++    }
++    *typeinfo = typeinfos[tid];
++    ITypeInfo_AddRef(*typeinfo);
++    return S_OK;
++}
++
++struct shellbrowserwindow
++{
++    IWebBrowser2 IWebBrowser2_iface;
++    IServiceProvider IServiceProvider_iface;
++    IShellBrowser IShellBrowser_iface;
++    IShellView *view;
++};
++
++static struct shellbrowserwindow desktopshellbrowserwindow;
++
++static inline struct shellbrowserwindow *impl_from_IWebBrowser2(IWebBrowser2 *iface)
++{
++    return CONTAINING_RECORD(iface, struct shellbrowserwindow, IWebBrowser2_iface);
++}
++
++static inline struct shellbrowserwindow *impl_from_IServiceProvider(IServiceProvider *iface)
++{
++    return CONTAINING_RECORD(iface, struct shellbrowserwindow, IServiceProvider_iface);
++}
++
++static inline struct shellbrowserwindow *impl_from_IShellBrowser(IShellBrowser *iface)
++{
++    return CONTAINING_RECORD(iface, struct shellbrowserwindow, IShellBrowser_iface);
++}
++
++static HRESULT WINAPI webbrowser_QueryInterface(IWebBrowser2 *iface, REFIID riid, void **ppv)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++
++    *ppv = NULL;
++
++    if (IsEqualGUID(&IID_IWebBrowser2, riid) ||
++        IsEqualGUID(&IID_IWebBrowserApp, riid) ||
++        IsEqualGUID(&IID_IWebBrowser, riid) ||
++        IsEqualGUID(&IID_IDispatch, riid) ||
++        IsEqualGUID(&IID_IUnknown, riid))
++    {
++        *ppv = &This->IWebBrowser2_iface;
++    }
++    else if (IsEqualGUID(&IID_IServiceProvider, riid))
++    {
++        *ppv = &This->IServiceProvider_iface;
++    }
++
++    if (*ppv)
++    {
++        IUnknown_AddRef((IUnknown*)*ppv);
++        return S_OK;
++    }
++
++    FIXME("(%p)->(%s %p) interface not supported\n", This, debugstr_guid(riid), ppv);
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI webbrowser_AddRef(IWebBrowser2 *iface)
++{
++    return 2;
++}
++
++static ULONG WINAPI webbrowser_Release(IWebBrowser2 *iface)
++{
++    return 1;
++}
++
++/* IDispatch methods */
++static HRESULT WINAPI webbrowser_GetTypeInfoCount(IWebBrowser2 *iface, UINT *pctinfo)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    TRACE("(%p)->(%p)\n", This, pctinfo);
++    *pctinfo = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI webbrowser_GetTypeInfo(IWebBrowser2 *iface, UINT iTInfo, LCID lcid,
++                                     LPTYPEINFO *ppTInfo)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    TRACE("(%p)->(%d %ld %p)\n", This, iTInfo, lcid, ppTInfo);
++    return browser_typeinfo(IWebBrowser2_tid, ppTInfo);
++}
++
++static HRESULT WINAPI webbrowser_GetIDsOfNames(IWebBrowser2 *iface, REFIID riid,
++                                       LPOLESTR *rgszNames, UINT cNames,
++                                       LCID lcid, DISPID *rgDispId)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    ITypeInfo *typeinfo;
++    HRESULT hr;
++
++    TRACE("(%p)->(%s %p %d %ld %p)\n", This, debugstr_guid(riid), rgszNames, cNames,
++          lcid, rgDispId);
++
++    if(!rgszNames || cNames == 0 || !rgDispId)
++        return E_INVALIDARG;
++
++    hr = browser_typeinfo(IWebBrowser2_tid, &typeinfo);
++    if (SUCCEEDED(hr))
++    {
++        hr = ITypeInfo_GetIDsOfNames(typeinfo, rgszNames, cNames, rgDispId);
++        ITypeInfo_Release(typeinfo);
++    }
++
++    return hr;
++}
++
++static HRESULT WINAPI webbrowser_Invoke(IWebBrowser2 *iface, DISPID dispIdMember,
++                                REFIID riid, LCID lcid, WORD wFlags,
++                                DISPPARAMS *pDispParams, VARIANT *pVarResult,
++                                EXCEPINFO *pExcepInfo, UINT *puArgErr)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    ITypeInfo *typeinfo;
++    HRESULT hr;
++
++    TRACE("(%p)->(%ld %s %ld %08x %p %p %p %p)\n", This, dispIdMember, debugstr_guid(riid),
++            lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
++
++    hr = browser_typeinfo(IWebBrowser2_tid, &typeinfo);
++    if (SUCCEEDED(hr))
++    {
++        hr = ITypeInfo_Invoke(typeinfo, &This->IWebBrowser2_iface, dispIdMember, wFlags,
++                pDispParams, pVarResult, pExcepInfo, puArgErr);
++        ITypeInfo_Release(typeinfo);
++    }
++
++    return hr;
++}
++
++/* IWebBrowser methods */
++static HRESULT WINAPI webbrowser_GoBack(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p): stub\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_GoForward(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p): stub\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_GoHome(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p): stub\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_GoSearch(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Navigate(IWebBrowser2 *iface, BSTR szUrl,
++                                  VARIANT *Flags, VARIANT *TargetFrameName,
++                                  VARIANT *PostData, VARIANT *Headers)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s %s %s %s %s): stub\n", This, debugstr_w(szUrl), debugstr_variant(Flags),
++          debugstr_variant(TargetFrameName), debugstr_variant(PostData),
++          debugstr_variant(Headers));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Refresh(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p): stub\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Refresh2(IWebBrowser2 *iface, VARIANT *Level)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s): stub\n", This, debugstr_variant(Level));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Stop(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p): stub\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Application(IWebBrowser2 *iface, IDispatch **ppDisp)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++
++    TRACE("(%p)->(%p)\n", This, ppDisp);
++
++    *ppDisp = (IDispatch*)iface;
++    IDispatch_AddRef(*ppDisp);
++
++    return S_OK;
++}
++
++static HRESULT WINAPI webbrowser_get_Parent(IWebBrowser2 *iface, IDispatch **ppDisp)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, ppDisp);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Container(IWebBrowser2 *iface, IDispatch **ppDisp)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, ppDisp);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Document(IWebBrowser2 *iface, IDispatch **ppDisp)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, ppDisp);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_TopLevelContainer(IWebBrowser2 *iface, VARIANT_BOOL *pBool)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pBool);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Type(IWebBrowser2 *iface, BSTR *Type)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Type);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Left(IWebBrowser2 *iface, LONG *pl)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pl);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Left(IWebBrowser2 *iface, LONG Left)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%ld)\n", This, Left);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Top(IWebBrowser2 *iface, LONG *pl)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pl);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Top(IWebBrowser2 *iface, LONG Top)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%ld)\n", This, Top);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Width(IWebBrowser2 *iface, LONG *pl)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pl);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Width(IWebBrowser2 *iface, LONG Width)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%ld)\n", This, Width);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Height(IWebBrowser2 *iface, LONG *pl)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pl);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Height(IWebBrowser2 *iface, LONG Height)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%ld)\n", This, Height);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_LocationName(IWebBrowser2 *iface, BSTR *LocationName)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, LocationName);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_LocationURL(IWebBrowser2 *iface, BSTR *LocationURL)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, LocationURL);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Busy(IWebBrowser2 *iface, VARIANT_BOOL *pBool)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pBool);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Quit(IWebBrowser2 *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)\n", This);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_ClientToWindow(IWebBrowser2 *iface, int *pcx, int *pcy)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p %p)\n", This, pcx, pcy);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_PutProperty(IWebBrowser2 *iface, BSTR szProperty, VARIANT vtValue)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s %s)\n", This, debugstr_w(szProperty), debugstr_variant(&vtValue));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_GetProperty(IWebBrowser2 *iface, BSTR szProperty, VARIANT *pvtValue)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s %s)\n", This, debugstr_w(szProperty), debugstr_variant(pvtValue));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Name(IWebBrowser2 *iface, BSTR *Name)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Name);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_HWND(IWebBrowser2 *iface, SHANDLE_PTR *pHWND)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pHWND);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_FullName(IWebBrowser2 *iface, BSTR *FullName)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, FullName);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Path(IWebBrowser2 *iface, BSTR *Path)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Path);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Visible(IWebBrowser2 *iface, VARIANT_BOOL *pBool)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pBool);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Visible(IWebBrowser2 *iface, VARIANT_BOOL Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_StatusBar(IWebBrowser2 *iface, VARIANT_BOOL *pBool)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pBool);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_StatusBar(IWebBrowser2 *iface, VARIANT_BOOL Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_StatusText(IWebBrowser2 *iface, BSTR *StatusText)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, StatusText);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_StatusText(IWebBrowser2 *iface, BSTR StatusText)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s)\n", This, debugstr_w(StatusText));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_ToolBar(IWebBrowser2 *iface, int *Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_ToolBar(IWebBrowser2 *iface, int Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_MenuBar(IWebBrowser2 *iface, VARIANT_BOOL *Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_MenuBar(IWebBrowser2 *iface, VARIANT_BOOL Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_FullScreen(IWebBrowser2 *iface, VARIANT_BOOL *pbFullScreen)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbFullScreen);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_FullScreen(IWebBrowser2 *iface, VARIANT_BOOL bFullScreen)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, bFullScreen);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_Navigate2(IWebBrowser2 *iface, VARIANT *URL, VARIANT *Flags,
++        VARIANT *TargetFrameName, VARIANT *PostData, VARIANT *Headers)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s %s %s %s %s)\n", This, debugstr_variant(URL), debugstr_variant(Flags),
++          debugstr_variant(TargetFrameName), debugstr_variant(PostData), debugstr_variant(Headers));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_QueryStatusWB(IWebBrowser2 *iface, OLECMDID cmdID, OLECMDF *pcmdf)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%d %p)\n", This, cmdID, pcmdf);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_ExecWB(IWebBrowser2 *iface, OLECMDID cmdID,
++        OLECMDEXECOPT cmdexecopt, VARIANT *pvaIn, VARIANT *pvaOut)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%d %d %s %p)\n", This, cmdID, cmdexecopt, debugstr_variant(pvaIn), pvaOut);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_ShowBrowserBar(IWebBrowser2 *iface, VARIANT *pvaClsid,
++        VARIANT *pvarShow, VARIANT *pvarSize)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%s %s %s)\n", This, debugstr_variant(pvaClsid), debugstr_variant(pvarShow),
++          debugstr_variant(pvarSize));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_ReadyState(IWebBrowser2 *iface, READYSTATE *lpReadyState)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, lpReadyState);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Offline(IWebBrowser2 *iface, VARIANT_BOOL *pbOffline)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbOffline);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Offline(IWebBrowser2 *iface, VARIANT_BOOL bOffline)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, bOffline);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Silent(IWebBrowser2 *iface, VARIANT_BOOL *pbSilent)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbSilent);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Silent(IWebBrowser2 *iface, VARIANT_BOOL bSilent)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, bSilent);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_RegisterAsBrowser(IWebBrowser2 *iface,
++        VARIANT_BOOL *pbRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_RegisterAsBrowser(IWebBrowser2 *iface,
++        VARIANT_BOOL bRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, bRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_RegisterAsDropTarget(IWebBrowser2 *iface,
++        VARIANT_BOOL *pbRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_RegisterAsDropTarget(IWebBrowser2 *iface,
++        VARIANT_BOOL bRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, bRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_TheaterMode(IWebBrowser2 *iface, VARIANT_BOOL *pbRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, pbRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_TheaterMode(IWebBrowser2 *iface, VARIANT_BOOL bRegister)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    TRACE("(%p)->(%x)\n", This, bRegister);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_AddressBar(IWebBrowser2 *iface, VARIANT_BOOL *Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_AddressBar(IWebBrowser2 *iface, VARIANT_BOOL Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_get_Resizable(IWebBrowser2 *iface, VARIANT_BOOL *Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%p)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI webbrowser_put_Resizable(IWebBrowser2 *iface, VARIANT_BOOL Value)
++{
++    struct shellbrowserwindow *This = impl_from_IWebBrowser2(iface);
++    FIXME("(%p)->(%x)\n", This, Value);
++    return E_NOTIMPL;
++}
++
++static const IWebBrowser2Vtbl webbrowser2vtbl =
++{
++    webbrowser_QueryInterface,
++    webbrowser_AddRef,
++    webbrowser_Release,
++    webbrowser_GetTypeInfoCount,
++    webbrowser_GetTypeInfo,
++    webbrowser_GetIDsOfNames,
++    webbrowser_Invoke,
++    webbrowser_GoBack,
++    webbrowser_GoForward,
++    webbrowser_GoHome,
++    webbrowser_GoSearch,
++    webbrowser_Navigate,
++    webbrowser_Refresh,
++    webbrowser_Refresh2,
++    webbrowser_Stop,
++    webbrowser_get_Application,
++    webbrowser_get_Parent,
++    webbrowser_get_Container,
++    webbrowser_get_Document,
++    webbrowser_get_TopLevelContainer,
++    webbrowser_get_Type,
++    webbrowser_get_Left,
++    webbrowser_put_Left,
++    webbrowser_get_Top,
++    webbrowser_put_Top,
++    webbrowser_get_Width,
++    webbrowser_put_Width,
++    webbrowser_get_Height,
++    webbrowser_put_Height,
++    webbrowser_get_LocationName,
++    webbrowser_get_LocationURL,
++    webbrowser_get_Busy,
++    webbrowser_Quit,
++    webbrowser_ClientToWindow,
++    webbrowser_PutProperty,
++    webbrowser_GetProperty,
++    webbrowser_get_Name,
++    webbrowser_get_HWND,
++    webbrowser_get_FullName,
++    webbrowser_get_Path,
++    webbrowser_get_Visible,
++    webbrowser_put_Visible,
++    webbrowser_get_StatusBar,
++    webbrowser_put_StatusBar,
++    webbrowser_get_StatusText,
++    webbrowser_put_StatusText,
++    webbrowser_get_ToolBar,
++    webbrowser_put_ToolBar,
++    webbrowser_get_MenuBar,
++    webbrowser_put_MenuBar,
++    webbrowser_get_FullScreen,
++    webbrowser_put_FullScreen,
++    webbrowser_Navigate2,
++    webbrowser_QueryStatusWB,
++    webbrowser_ExecWB,
++    webbrowser_ShowBrowserBar,
++    webbrowser_get_ReadyState,
++    webbrowser_get_Offline,
++    webbrowser_put_Offline,
++    webbrowser_get_Silent,
++    webbrowser_put_Silent,
++    webbrowser_get_RegisterAsBrowser,
++    webbrowser_put_RegisterAsBrowser,
++    webbrowser_get_RegisterAsDropTarget,
++    webbrowser_put_RegisterAsDropTarget,
++    webbrowser_get_TheaterMode,
++    webbrowser_put_TheaterMode,
++    webbrowser_get_AddressBar,
++    webbrowser_put_AddressBar,
++    webbrowser_get_Resizable,
++    webbrowser_put_Resizable
++};
++
++static HRESULT WINAPI serviceprovider_QueryInterface(IServiceProvider *iface, REFIID riid, void **ppv)
++{
++    struct shellbrowserwindow *This = impl_from_IServiceProvider(iface);
++    return IWebBrowser2_QueryInterface(&This->IWebBrowser2_iface, riid, ppv);
++}
++
++static ULONG WINAPI serviceprovider_AddRef(IServiceProvider *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IServiceProvider(iface);
++    return IWebBrowser2_AddRef(&This->IWebBrowser2_iface);
++}
++
++static ULONG WINAPI serviceprovider_Release(IServiceProvider *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IServiceProvider(iface);
++    return IWebBrowser2_Release(&This->IWebBrowser2_iface);
++}
++
++static HRESULT WINAPI serviceprovider_QueryService(IServiceProvider *iface, REFGUID service,
++    REFIID riid, void **ppv)
++{
++    struct shellbrowserwindow *This = impl_from_IServiceProvider(iface);
++
++    TRACE("%s %s %p\n", debugstr_guid(service), debugstr_guid(riid), ppv);
++
++    if (IsEqualGUID(service, &SID_STopLevelBrowser))
++        return IShellBrowser_QueryInterface(&This->IShellBrowser_iface, riid, ppv);
++
++    WARN("unknown service id %s\n", debugstr_guid(service));
++    return E_NOTIMPL;
++}
++
++static const IServiceProviderVtbl serviceprovidervtbl =
++{
++    serviceprovider_QueryInterface,
++    serviceprovider_AddRef,
++    serviceprovider_Release,
++    serviceprovider_QueryService
++};
++
++/* IShellBrowser */
++static HRESULT WINAPI shellbrowser_QueryInterface(IShellBrowser *iface, REFIID riid, void **ppv)
++{
++    TRACE("%s %p\n", debugstr_guid(riid), ppv);
++
++    *ppv = NULL;
++
++    if (IsEqualGUID(&IID_IShellBrowser, riid) ||
++        IsEqualGUID(&IID_IOleWindow, riid) ||
++        IsEqualGUID(&IID_IUnknown, riid))
++    {
++        *ppv = iface;
++    }
++
++    if (*ppv)
++    {
++        IUnknown_AddRef((IUnknown*)*ppv);
++        return S_OK;
++    }
++
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI shellbrowser_AddRef(IShellBrowser *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IShellBrowser(iface);
++    return IWebBrowser2_AddRef(&This->IWebBrowser2_iface);
++}
++
++static ULONG WINAPI shellbrowser_Release(IShellBrowser *iface)
++{
++    struct shellbrowserwindow *This = impl_from_IShellBrowser(iface);
++    return IWebBrowser2_Release(&This->IWebBrowser2_iface);
++}
++
++static HRESULT WINAPI shellbrowser_GetWindow(IShellBrowser *iface, HWND *phwnd)
++{
++    TRACE("%p\n", phwnd);
++
++    *phwnd = GetShellWindow();
++    return S_OK;
++}
++
++static HRESULT WINAPI shellbrowser_ContextSensitiveHelp(IShellBrowser *iface, BOOL mode)
++{
++    FIXME("%d\n", mode);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_InsertMenusSB(IShellBrowser *iface, HMENU hmenuShared,
++    OLEMENUGROUPWIDTHS *menuwidths)
++{
++    FIXME("%p %p\n", hmenuShared, menuwidths);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_SetMenuSB(IShellBrowser *iface, HMENU hmenuShared,
++    HOLEMENU holemenuReserved, HWND hwndActiveObject)
++{
++    FIXME("%p %p %p\n", hmenuShared, holemenuReserved, hwndActiveObject);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_RemoveMenusSB(IShellBrowser *iface, HMENU hmenuShared)
++{
++    FIXME("%p\n", hmenuShared);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_SetStatusTextSB(IShellBrowser *iface, LPCOLESTR text)
++{
++    FIXME("%s\n", debugstr_w(text));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_EnableModelessSB(IShellBrowser *iface, BOOL enable)
++{
++    FIXME("%d\n", enable);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_TranslateAcceleratorSB(IShellBrowser *iface, MSG *pmsg, WORD wID)
++{
++    FIXME("%p 0x%x\n", pmsg, wID);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_BrowseObject(IShellBrowser *iface, LPCITEMIDLIST pidl, UINT flags)
++{
++    FIXME("%p %x\n", pidl, flags);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_GetViewStateStream(IShellBrowser *iface, DWORD mode, IStream **stream)
++{
++    FIXME("0x%lx %p\n", mode, stream);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_GetControlWindow(IShellBrowser *iface, UINT id, HWND *phwnd)
++{
++    FIXME("%d %p\n", id, phwnd);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_SendControlMsg(IShellBrowser *iface, UINT id, UINT uMsg,
++    WPARAM wParam, LPARAM lParam, LRESULT *pret)
++{
++    FIXME("%d %d %Ix %Ix %p\n", id, uMsg, wParam, lParam, pret);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_QueryActiveShellView(IShellBrowser *iface, IShellView **view)
++{
++    TRACE("%p\n", view);
++
++    if (!(*view = desktopshellbrowserwindow.view)) return E_FAIL;
++    IShellView_AddRef(*view);
++    return S_OK;
++}
++
++static HRESULT WINAPI shellbrowser_OnViewWindowActive(IShellBrowser *iface, IShellView *view)
++{
++    FIXME("%p\n", view);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellbrowser_SetToolbarItems(IShellBrowser *iface, LPTBBUTTONSB buttons,
++    UINT count, UINT flags)
++{
++    FIXME("%p %d 0x%x\n", buttons, count, flags);
++    return E_NOTIMPL;
++}
++
++static const IShellBrowserVtbl shellbrowservtbl = {
++    shellbrowser_QueryInterface,
++    shellbrowser_AddRef,
++    shellbrowser_Release,
++    shellbrowser_GetWindow,
++    shellbrowser_ContextSensitiveHelp,
++    shellbrowser_InsertMenusSB,
++    shellbrowser_SetMenuSB,
++    shellbrowser_RemoveMenusSB,
++    shellbrowser_SetStatusTextSB,
++    shellbrowser_EnableModelessSB,
++    shellbrowser_TranslateAcceleratorSB,
++    shellbrowser_BrowseObject,
++    shellbrowser_GetViewStateStream,
++    shellbrowser_GetControlWindow,
++    shellbrowser_SendControlMsg,
++    shellbrowser_QueryActiveShellView,
++    shellbrowser_OnViewWindowActive,
++    shellbrowser_SetToolbarItems
++};
++
++static BOOL WINAPI init_desktop(INIT_ONCE *once, void *param, void **context)
++{
++    IShellFolder *folder;
++
++    desktopshellbrowserwindow.IWebBrowser2_iface.lpVtbl = &webbrowser2vtbl;
++    desktopshellbrowserwindow.IServiceProvider_iface.lpVtbl = &serviceprovidervtbl;
++    desktopshellbrowserwindow.IShellBrowser_iface.lpVtbl = &shellbrowservtbl;
++    if (SUCCEEDED(SHGetDesktopFolder(&folder)))
++    {
++        IShellFolder_CreateViewObject(folder, NULL, &IID_IShellView, (void **)&desktopshellbrowserwindow.view);
++        IShellFolder_Release(folder);
++    }
++    return TRUE;
++}
++
++static IDispatch *get_desktop(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, init_desktop, NULL, NULL);
++    return (IDispatch *)&desktopshellbrowserwindow.IWebBrowser2_iface;
++}
++
++/* The windows. */
++
++struct window
++{
++    LONG cookie, hwnd;
++    int class;
++    IDispatch *disp;
++    ITEMIDLIST *pidl;
++};
++
++static CRITICAL_SECTION windows_cs;
++static CRITICAL_SECTION_DEBUG windows_cs_debug =
++{
++    0, 0, &windows_cs, { &windows_cs_debug.ProcessLocksList, &windows_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": windows_cs") }
++};
++static CRITICAL_SECTION windows_cs = { &windows_cs_debug, -1, 0, 0, 0, 0 };
++static struct window *windows;
++static size_t windows_count;
++static LONG last_cookie, active_cookie;
++static IDispatch *sinks[16];
++
++static struct window *find_cookie(LONG cookie)
++{
++    size_t i;
++
++    for (i = 0; i < windows_count; ++i)
++        if (windows[i].cookie == cookie) return &windows[i];
++    return NULL;
++}
++
++/* A place as the callers write it: an item list in an array, a path, or the number of a special folder. */
++static ITEMIDLIST *parse_location(const VARIANT *v)
++{
++    ITEMIDLIST *pidl = NULL;
++
++    while (v && V_VT(v) == (VT_BYREF | VT_VARIANT)) v = V_VARIANTREF(v);
++    if (!v) return NULL;
++    switch (V_VT(v))
++    {
++    case VT_ARRAY | VT_UI1:
++    {
++        SAFEARRAY *array = V_ARRAY(v);
++        const ITEMIDLIST *given = array->pvData;
++        SIZE_T size = array->rgsabound[0].cElements, at = 0;
++
++        /* It may come from anywhere, so each item has to fit. */
++        while (at + sizeof(USHORT) <= size)
++        {
++            USHORT cb = ((const ITEMIDLIST *)((const BYTE *)given + at))->mkid.cb;
++            if (!cb) return ILClone(given);
++            if (cb < sizeof(USHORT)) break;
++            at += cb;
++        }
++        return NULL;
++    }
++    case VT_BSTR:
++        if (V_BSTR(v) && SUCCEEDED(SHParseDisplayName(V_BSTR(v), NULL, &pidl, 0, NULL))) return pidl;
++        return NULL;
++    case VT_I4:
++        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, V_I4(v), &pidl))) return pidl;
++        return NULL;
++    }
++    return NULL;
++}
++
++static void tell_sinks(DISPID what, LONG cookie)
++{
++    IDispatch *told[ARRAY_SIZE(sinks)];
++    DISPPARAMS params = { 0 };
++    unsigned int i;
++    VARIANT arg;
++
++    EnterCriticalSection(&windows_cs);
++    for (i = 0; i < ARRAY_SIZE(sinks); ++i)
++        if ((told[i] = sinks[i])) IDispatch_AddRef(told[i]);
++    LeaveCriticalSection(&windows_cs);
++
++    V_VT(&arg) = VT_I4;
++    V_I4(&arg) = cookie;
++    params.rgvarg = &arg;
++    params.cArgs = 1;
++    for (i = 0; i < ARRAY_SIZE(sinks); ++i)
++    {
++        if (!told[i]) continue;
++        IDispatch_Invoke(told[i], what, &IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &params, NULL, NULL, NULL);
++        IDispatch_Release(told[i]);
++    }
++}
++
++/* Going through them one by one. */
++
++struct windows_enum
++{
++    IEnumVARIANT IEnumVARIANT_iface;
++    LONG refcount;
++    size_t pos, count;
++    IDispatch *items[1];
++};
++
++static struct windows_enum *impl_from_IEnumVARIANT(IEnumVARIANT *iface)
++{
++    return CONTAINING_RECORD(iface, struct windows_enum, IEnumVARIANT_iface);
++}
++
++static HRESULT WINAPI windows_enum_QueryInterface(IEnumVARIANT *iface, REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_IEnumVARIANT) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        IEnumVARIANT_AddRef(*out = iface);
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI windows_enum_AddRef(IEnumVARIANT *iface)
++{
++    return InterlockedIncrement(&impl_from_IEnumVARIANT(iface)->refcount);
++}
++
++static ULONG WINAPI windows_enum_Release(IEnumVARIANT *iface)
++{
++    struct windows_enum *all = impl_from_IEnumVARIANT(iface);
++    ULONG refcount = InterlockedDecrement(&all->refcount);
++    size_t i;
++
++    if (!refcount)
++    {
++        for (i = 0; i < all->count; ++i) IDispatch_Release(all->items[i]);
++        free(all);
++    }
++    return refcount;
++}
++
++static HRESULT WINAPI windows_enum_Next(IEnumVARIANT *iface, ULONG count, VARIANT *out, ULONG *fetched)
++{
++    struct windows_enum *all = impl_from_IEnumVARIANT(iface);
++    ULONG got = 0;
++
++    while (got < count && all->pos < all->count)
++    {
++        V_VT(&out[got]) = VT_DISPATCH;
++        IDispatch_AddRef(V_DISPATCH(&out[got]) = all->items[all->pos++]);
++        ++got;
++    }
++    if (fetched) *fetched = got;
++    return got == count ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI windows_enum_Skip(IEnumVARIANT *iface, ULONG count)
++{
++    struct windows_enum *all = impl_from_IEnumVARIANT(iface);
++
++    /* 真机跳到头也答 S_FALSE，哪怕正好跳完 */
++    all->pos = min(all->count, all->pos + count);
++    return all->pos < all->count ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI windows_enum_Reset(IEnumVARIANT *iface)
++{
++    impl_from_IEnumVARIANT(iface)->pos = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI windows_enum_Clone(IEnumVARIANT *iface, IEnumVARIANT **out);
++
++static const IEnumVARIANTVtbl windows_enum_vtbl =
++{
++    windows_enum_QueryInterface, windows_enum_AddRef, windows_enum_Release,
++    windows_enum_Next, windows_enum_Skip, windows_enum_Reset, windows_enum_Clone,
++};
++
++static struct windows_enum *windows_enum_create(size_t count)
++{
++    struct windows_enum *all = calloc(1, offsetof(struct windows_enum, items[count + 1]));
++
++    if (all)
++    {
++        all->IEnumVARIANT_iface.lpVtbl = &windows_enum_vtbl;
++        all->refcount = 1;
++    }
++    return all;
++}
++
++static HRESULT WINAPI windows_enum_Clone(IEnumVARIANT *iface, IEnumVARIANT **out)
++{
++    struct windows_enum *all = impl_from_IEnumVARIANT(iface), *other;
++
++    *out = NULL;
++    if (!(other = windows_enum_create(all->count))) return E_OUTOFMEMORY;
++    for (; other->count < all->count; ++other->count) IDispatch_AddRef(other->items[other->count] = all->items[other->count]);
++    other->pos = all->pos;
++    *out = &other->IEnumVARIANT_iface;
++    return S_OK;
++}
++
++/* Telling who asked when a window comes or goes. */
++
++static HRESULT WINAPI container_QueryInterface(IConnectionPointContainer *iface, REFIID iid, void **out);
++static ULONG WINAPI container_AddRef(IConnectionPointContainer *iface) { return 2; }
++static ULONG WINAPI container_Release(IConnectionPointContainer *iface) { return 1; }
++static IConnectionPoint point;
++
++static HRESULT WINAPI container_EnumConnectionPoints(IConnectionPointContainer *iface, IEnumConnectionPoints **out)
++{
++    FIXME("%p.\n", out);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI container_FindConnectionPoint(IConnectionPointContainer *iface, REFIID iid, IConnectionPoint **out)
++{
++    *out = IsEqualGUID(iid, &DIID_DShellWindowsEvents) ? &point : NULL;
++    return *out ? S_OK : CONNECT_E_NOCONNECTION;
++}
++
++static const IConnectionPointContainerVtbl container_vtbl =
++{
++    container_QueryInterface, container_AddRef, container_Release,
++    container_EnumConnectionPoints, container_FindConnectionPoint,
++};
++static IConnectionPointContainer container = { &container_vtbl };
++
++static HRESULT WINAPI point_QueryInterface(IConnectionPoint *iface, REFIID iid, void **out)
++{
++    *out = IsEqualGUID(iid, &IID_IConnectionPoint) || IsEqualGUID(iid, &IID_IUnknown) ? iface : NULL;
++    return *out ? S_OK : E_NOINTERFACE;
++}
++
++static ULONG WINAPI point_AddRef(IConnectionPoint *iface) { return 2; }
++static ULONG WINAPI point_Release(IConnectionPoint *iface) { return 1; }
++
++static HRESULT WINAPI point_GetConnectionInterface(IConnectionPoint *iface, IID *iid)
++{
++    *iid = DIID_DShellWindowsEvents;
++    return S_OK;
++}
++
++static HRESULT WINAPI point_GetConnectionPointContainer(IConnectionPoint *iface, IConnectionPointContainer **out)
++{
++    *out = &container;
++    return S_OK;
++}
++
++static HRESULT WINAPI point_Advise(IConnectionPoint *iface, IUnknown *sink, DWORD *cookie)
++{
++    IDispatch *disp;
++    unsigned int i;
++
++    *cookie = 0;
++    if (!sink) return E_POINTER;
++    if (FAILED(IUnknown_QueryInterface(sink, &DIID_DShellWindowsEvents, (void **)&disp))
++            && FAILED(IUnknown_QueryInterface(sink, &IID_IDispatch, (void **)&disp))) return CONNECT_E_CANNOTCONNECT;
++    EnterCriticalSection(&windows_cs);
++    for (i = 0; i < ARRAY_SIZE(sinks) && sinks[i]; ++i) ;
++    if (i < ARRAY_SIZE(sinks)) sinks[i] = disp;
++    LeaveCriticalSection(&windows_cs);
++    if (i == ARRAY_SIZE(sinks))
++    {
++        IDispatch_Release(disp);
++        return CONNECT_E_ADVISELIMIT;
++    }
++    *cookie = i + 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI point_Unadvise(IConnectionPoint *iface, DWORD cookie)
++{
++    IDispatch *disp = NULL;
++
++    EnterCriticalSection(&windows_cs);
++    if (cookie && cookie <= ARRAY_SIZE(sinks))
++    {
++        disp = sinks[cookie - 1];
++        sinks[cookie - 1] = NULL;
++    }
++    LeaveCriticalSection(&windows_cs);
++    if (!disp) return CONNECT_E_NOCONNECTION;
++    IDispatch_Release(disp);
++    return S_OK;
++}
++
++static HRESULT WINAPI point_EnumConnections(IConnectionPoint *iface, IEnumConnections **out)
++{
++    FIXME("%p.\n", out);
++    return E_NOTIMPL;
++}
++
++static const IConnectionPointVtbl point_vtbl =
++{
++    point_QueryInterface, point_AddRef, point_Release, point_GetConnectionInterface,
++    point_GetConnectionPointContainer, point_Advise, point_Unadvise, point_EnumConnections,
++};
++static IConnectionPoint point = { &point_vtbl };
++
++/* The list itself. */
++
++static HRESULT WINAPI shellwindows_QueryInterface(IShellWindows *iface, REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_IShellWindows) || IsEqualGUID(iid, &IID_IDispatch) || IsEqualGUID(iid, &IID_IUnknown))
++        *out = iface;
++    else if (IsEqualGUID(iid, &IID_IConnectionPointContainer))
++        *out = &container;
++    else
++    {
++        WARN("Unsupported interface %s.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI shellwindows_AddRef(IShellWindows *iface) { return 2; }
++static ULONG WINAPI shellwindows_Release(IShellWindows *iface) { return 1; }
++
++static HRESULT WINAPI shellwindows_GetTypeInfoCount(IShellWindows *iface, UINT *count)
++{
++    *count = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI shellwindows_GetTypeInfo(IShellWindows *iface, UINT index, LCID lcid, ITypeInfo **info)
++{
++    return browser_typeinfo(IShellWindows_tid, info);
++}
++
++static HRESULT WINAPI shellwindows_GetIDsOfNames(IShellWindows *iface, REFIID iid, LPOLESTR *names, UINT count,
++        LCID lcid, DISPID *ids)
++{
++    ITypeInfo *info;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = browser_typeinfo(IShellWindows_tid, &info)))
++    {
++        hr = ITypeInfo_GetIDsOfNames(info, names, count, ids);
++        ITypeInfo_Release(info);
++    }
++    return hr;
++}
++
++static HRESULT WINAPI shellwindows_Invoke(IShellWindows *iface, DISPID id, REFIID iid, LCID lcid, WORD flags,
++        DISPPARAMS *params, VARIANT *result, EXCEPINFO *ei, UINT *arg_err)
++{
++    ITypeInfo *info;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = browser_typeinfo(IShellWindows_tid, &info)))
++    {
++        hr = ITypeInfo_Invoke(info, iface, id, flags, params, result, ei, arg_err);
++        ITypeInfo_Release(info);
++    }
++    return hr;
++}
++
++static HRESULT WINAPI shellwindows_get_Count(IShellWindows *iface, LONG *count)
++{
++    TRACE("%p.\n", count);
++
++    *count = windows_count;
++    return S_OK;
++}
++
++static HRESULT WINAPI shellwindows_Item(IShellWindows *iface, VARIANT index, IDispatch **disp)
++{
++    const VARIANT *v = &index;
++    struct window *window = NULL;
++    BOOL current = FALSE;
++    LONG at = -1;
++
++    TRACE("%s, %p.\n", debugstr_variant(&index), disp);
++
++    *disp = NULL;
++    while (V_VT(v) == (VT_BYREF | VT_VARIANT)) v = V_VARIANTREF(v);
++    switch (V_VT(v))
++    {
++    case VT_I2: at = V_I2(v); break;
++    case VT_I4: at = V_I4(v); break;
++    case VT_UI4: return S_FALSE;
++    /* 没写是哪一个：正用着的那个窗口，一个都没有就是桌面 */
++    case VT_ERROR: current = TRUE; break;
++    default: return E_INVALIDARG;
++    }
++
++    EnterCriticalSection(&windows_cs);
++    if (current)
++    {
++        if (!(window = find_cookie(active_cookie)) && windows_count) window = windows;
++    }
++    else if (at >= 0 && at < windows_count) window = &windows[at];
++    if (window && (*disp = window->disp)) IDispatch_AddRef(*disp);
++    LeaveCriticalSection(&windows_cs);
++
++    if (!window && current) IDispatch_AddRef(*disp = get_desktop());
++    return *disp ? S_OK : S_FALSE;
++}
++
++static HRESULT WINAPI shellwindows__NewEnum(IShellWindows *iface, IUnknown **out)
++{
++    struct windows_enum *all;
++    size_t i;
++
++    TRACE("%p.\n", out);
++
++    *out = NULL;
++    EnterCriticalSection(&windows_cs);
++    if ((all = windows_enum_create(windows_count)))
++    {
++        for (i = 0; i < windows_count; ++i)
++            if (windows[i].disp) IDispatch_AddRef(all->items[all->count++] = windows[i].disp);
++    }
++    LeaveCriticalSection(&windows_cs);
++    if (!all) return E_OUTOFMEMORY;
++    *out = (IUnknown *)&all->IEnumVARIANT_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI shellwindows_Register(IShellWindows *iface, IDispatch *disp, LONG hwnd, int class, LONG *cookie)
++{
++    struct window *grown;
++    LONG mine = 0;
++
++    TRACE("disp %p, hwnd %#lx, class %u, cookie %p.\n", disp, hwnd, class, cookie);
++
++    if (!hwnd || !cookie) return E_POINTER;
++
++    EnterCriticalSection(&windows_cs);
++    if ((grown = realloc(windows, (windows_count + 1) * sizeof(*windows))))
++    {
++        windows = grown;
++        grown = &windows[windows_count++];
++        grown->hwnd = hwnd;
++        grown->class = class;
++        grown->pidl = NULL;
++        if ((grown->disp = disp)) IDispatch_AddRef(disp);
++        mine = grown->cookie = ++last_cookie;
++    }
++    LeaveCriticalSection(&windows_cs);
++    if (!mine) return E_OUTOFMEMORY;
++
++    *cookie = mine;
++    tell_sinks(DISPID_WINDOWREGISTERED, mine);
++    return S_OK;
++}
++
++static HRESULT WINAPI shellwindows_RegisterPending(IShellWindows *iface, LONG threadid, VARIANT *loc, VARIANT *root,
++        int class, LONG *cookie)
++{
++    FIXME("%#lx, %s, %s, %#x, %p.\n", threadid, debugstr_variant(loc), debugstr_variant(root), class, cookie);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellwindows_Revoke(IShellWindows *iface, LONG cookie)
++{
++    struct window *window, gone;
++
++    TRACE("%lu.\n", cookie);
++
++    EnterCriticalSection(&windows_cs);
++    if ((window = find_cookie(cookie)))
++    {
++        gone = *window;
++        --windows_count;
++        memmove(window, window + 1, (windows + windows_count - window) * sizeof(*window));
++    }
++    LeaveCriticalSection(&windows_cs);
++    if (!window) return S_FALSE;
++
++    if (gone.disp) IDispatch_Release(gone.disp);
++    ILFree(gone.pidl);
++    tell_sinks(DISPID_WINDOWREVOKED, cookie);
++    return S_OK;
++}
++
++static HRESULT WINAPI shellwindows_OnNavigate(IShellWindows *iface, LONG cookie, VARIANT *location)
++{
++    ITEMIDLIST *pidl = parse_location(location);
++    struct window *window;
++
++    TRACE("%lu, %s.\n", cookie, debugstr_variant(location));
++
++    EnterCriticalSection(&windows_cs);
++    if ((window = find_cookie(cookie)))
++    {
++        ILFree(window->pidl);
++        window->pidl = pidl;
++    }
++    LeaveCriticalSection(&windows_cs);
++    if (!window) ILFree(pidl);
++    return window ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI shellwindows_OnActivated(IShellWindows *iface, LONG cookie, VARIANT_BOOL active)
++{
++    struct window *window;
++
++    TRACE("%lu, %d.\n", cookie, active);
++
++    EnterCriticalSection(&windows_cs);
++    if ((window = find_cookie(cookie)))
++    {
++        if (active) active_cookie = cookie;
++        else if (active_cookie == cookie) active_cookie = 0;
++    }
++    LeaveCriticalSection(&windows_cs);
++    return window ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI shellwindows_FindWindowSW(IShellWindows *iface, VARIANT *location, VARIANT *root, int class,
++        LONG *hwnd, int options, IDispatch **disp)
++{
++    const VARIANT *v = location;
++    ITEMIDLIST *pidl;
++    HRESULT hr = S_FALSE;
++    size_t i;
++
++    TRACE("location %s, root %s, class %#x, hwnd %p, options %#x, disp %p.\n", debugstr_variant(location),
++            debugstr_variant(root), class, hwnd, options, disp);
++
++    if (hwnd) *hwnd = 0;
++    if (disp) *disp = NULL;
++    while (v && V_VT(v) == (VT_BYREF | VT_VARIANT)) v = V_VARIANTREF(v);
++
++    if (class == SWC_DESKTOP)
++    {
++        BOOL desktop = !v || V_VT(v) == VT_EMPTY || V_VT(v) == VT_NULL;
++
++        if (!desktop && (pidl = parse_location(v)))
++        {
++            desktop = !pidl->mkid.cb;
++            ILFree(pidl);
++        }
++        if (!desktop) return S_FALSE;
++        if (hwnd) *hwnd = HandleToLong(GetShellWindow());
++        if (disp && (options & SWFO_NEEDDISPATCH)) IDispatch_AddRef(*disp = get_desktop());
++        return S_OK;
++    }
++
++    pidl = options & SWFO_COOKIEPASSED ? NULL : parse_location(v);
++    EnterCriticalSection(&windows_cs);
++    for (i = 0; i < windows_count; ++i)
++    {
++        if (options & SWFO_COOKIEPASSED)
++        {
++            if (!v || V_VT(v) != VT_I4 || V_I4(v) != windows[i].cookie) continue;
++        }
++        else if (windows[i].class != class || !pidl || !windows[i].pidl || !ILIsEqual(pidl, windows[i].pidl)) continue;
++
++        if (hwnd) *hwnd = windows[i].hwnd;
++        if (disp && (options & SWFO_NEEDDISPATCH) && (*disp = windows[i].disp)) IDispatch_AddRef(*disp);
++        hr = S_OK;
++        break;
++    }
++    LeaveCriticalSection(&windows_cs);
++    ILFree(pidl);
++    return hr;
++}
++
++static HRESULT WINAPI shellwindows_OnCreated(IShellWindows *iface, LONG cookie, IUnknown *unk)
++{
++    FIXME("%lu, %p.\n", cookie, unk);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI shellwindows_ProcessAttachDetach(IShellWindows *iface, VARIANT_BOOL attach)
++{
++    TRACE("%d.\n", attach);
++    return S_OK;
++}
++
++static const IShellWindowsVtbl shellwindows_vtbl =
++{
++    shellwindows_QueryInterface, shellwindows_AddRef, shellwindows_Release,
++    shellwindows_GetTypeInfoCount, shellwindows_GetTypeInfo, shellwindows_GetIDsOfNames, shellwindows_Invoke,
++    shellwindows_get_Count, shellwindows_Item, shellwindows__NewEnum, shellwindows_Register, shellwindows_RegisterPending,
++    shellwindows_Revoke, shellwindows_OnNavigate, shellwindows_OnActivated, shellwindows_FindWindowSW,
++    shellwindows_OnCreated, shellwindows_ProcessAttachDetach,
++};
++static IShellWindows shellwindows = { &shellwindows_vtbl };
++
++static HRESULT WINAPI container_QueryInterface(IConnectionPointContainer *iface, REFIID iid, void **out)
++{
++    return IShellWindows_QueryInterface(&shellwindows, iid, out);
++}
++
++HRESULT WINAPI ShellWindows_Constructor(IUnknown *outer, REFIID iid, void **out)
++{
++    *out = NULL;
++    if (outer) return CLASS_E_NOAGGREGATION;
++    return IShellWindows_QueryInterface(&shellwindows, iid, out);
++}
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -1816,6 +1816,16 @@
+             apartment_release(apt);
+             return hr;
+         }
++    }
++
++    /* 真机由一直开着的系统进程（explorer.exe）给的类，这里没有那个进程：只在要本地服务时，由登记的库在本进程里开 */
++    if ((clscontext & CLSCTX_LOCAL_SERVER) && SUCCEEDED(open_key_for_clsid(rclsid, L"KeainieLocalServer", KEY_READ, &clsreg.u.hkey)))
++    {
++        clsreg.origin = CLASS_REG_REGISTRY;
++        hr = apartment_get_inproc_class_object(apt, &clsreg, rclsid, riid, clscontext, obj);
++        RegCloseKey(clsreg.u.hkey);
++        apartment_release(apt);
++        return hr;
+     }
+     apartment_release(apt);
+ 

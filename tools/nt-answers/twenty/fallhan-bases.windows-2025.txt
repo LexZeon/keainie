@@ -1,0 +1,400 @@
+en-us 53ef w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 53ef w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+en-us 53ef w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+en-us 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+en-us 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+en-us 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+en-us ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+en-us 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+en-us 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+en-us ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+en-us 53ef w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 MS Gothic: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-cn 53ef w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 7231 w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-tw 53ef w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hk 53ef w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja-jp 53ef w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko-kr 53ef w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Segoe UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Tahoma: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Consolas: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 MS Gothic: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hans 53ef w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 7231 w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 Times New Roman: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+zh-hant 53ef w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+ja 53ef w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Segoe UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja 53ef w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Tahoma: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+ja 53ef w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Consolas: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+ja 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ja 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ja 53ef w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3002 w400 s0 Times New Roman: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00
+ko 53ef w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w400 s0 Segoe UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ac00 w400 s0 Segoe UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Segoe UI: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko 53ef w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w400 s0 Tahoma: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ac00 w400 s0 Tahoma: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Tahoma: 00000000 1 Tahoma w400 s0 has 1 1.00
+ko 53ef w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w400 s0 Consolas: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ac00 w400 s0 Consolas: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Consolas: 00000000 1 Consolas w400 s0 has 1 1.00
+ko 53ef w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 7231 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko ac00 w400 s0 Microsoft YaHei UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Microsoft YaHei UI: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 53ef w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko 7231 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko 3002 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko ac00 w400 s0 SimSun: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 SimSun: 00000000 1 SimSun w400 s0 has 1 1.00
+ko 53ef w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 7231 w400 s0 Yu Gothic UI: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko ac00 w400 s0 Yu Gothic UI: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Yu Gothic UI: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 53ef w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko 7231 w400 s0 MS Gothic: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko ac00 w400 s0 MS Gothic: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 MS Gothic: 00000000 1 MS Gothic w400 s0 has 1 1.00
+ko 53ef w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 7231 w400 s0 Times New Roman: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3002 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ac00 w400 s0 Times New Roman: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 41 w400 s0 Times New Roman: 00000000 1 Times New Roman w400 s0 has 1 1.00

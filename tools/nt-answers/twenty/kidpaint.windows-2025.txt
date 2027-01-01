@@ -1,0 +1,100 @@
+plain, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+plain, validate: top: (0,0 300,200) kid: none
+plain, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+plain, redraw validate: top: (0,0 300,200) kid: none
+plain, redraw validate no children: top: (0,0 300,200) kid: none
+plain, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none
+plain, validate region: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+plain, default paint: top: (0,0 300,200) kid: none
+plain, get update rect: top: (0,0 300,200) kid: (0,0 100,60)
+plain, get dc: top: (0,0 300,200) kid: (0,0 100,60)
+frame, paint: ps 0,0 96,56 top: (0,0 300,200) kid: none
+frame, validate: top: (0,0 300,200) kid: none
+frame, validate part: top: (0,0 300,200) kid: (0,0 96,5) (0,5 5,25) (40,5 96,25) (0,25 96,56)
+frame, redraw validate: top: (0,0 300,200) kid: none
+frame, redraw validate no children: top: (0,0 300,200) kid: none
+frame, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none
+frame, validate region: top: (0,0 300,200) kid: (0,0 96,5) (0,5 5,25) (40,5 96,25) (0,25 96,56)
+frame, default paint: top: (0,0 300,200) kid: none
+frame, get update rect: top: (0,0 300,200) kid: (0,0 96,56)
+frame, get dc: top: (0,0 300,200) kid: (0,0 96,56)
+part dirty, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+part dirty, validate: top: (0,0 300,200) kid: none
+part dirty, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+part dirty, redraw validate: top: (0,0 300,200) kid: none
+part dirty, redraw validate no children: top: (0,0 300,200) kid: none
+part dirty, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none
+part dirty, validate region: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+part dirty, default paint: top: (0,0 300,200) kid: none
+part dirty, get update rect: top: (0,0 300,200) kid: (0,0 100,60)
+part dirty, get dc: top: (0,0 300,200) kid: (0,0 100,60)
+clean, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+clean, validate: top: (0,0 300,200) kid: none
+clean, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+clean, redraw validate: top: (0,0 300,200) kid: none
+clean, redraw validate no children: top: (0,0 300,200) kid: none
+clean, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none
+clean, validate region: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+clean, default paint: top: (0,0 300,200) kid: none
+clean, get update rect: top: (0,0 300,200) kid: (0,0 100,60)
+clean, get dc: top: (0,0 300,200) kid: (0,0 100,60)
+parent clips, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+parent clips, validate: top: (0,0 300,200) kid: none
+parent clips, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+parent clips, update: top: (0,0 300,200) kid: none
+half outside, paint: ps 0,0 50,60 top: (0,0 300,200) kid: none
+half outside, validate: top: (0,0 300,200) kid: none
+half outside, validate part: top: (0,0 300,200) kid: (0,0 50,5) (0,5 5,25) (40,5 50,25) (0,25 50,60)
+half outside, update: top: (0,0 300,20) (0,20 250,80) (0,80 300,200) kid: none
+covered by a sibling, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covered by a sibling, validate: top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covered by a sibling, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60) sib: (0,0 100,80)
+covered by a sibling, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none sib: (0,0 100,80)
+covered, clips, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covered, clips, validate: top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covered, clips, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60) sib: (0,0 100,80)
+covered, clips, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none sib: (0,0 100,80)
+deep, paint: ps 0,0 100,60 top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, validate: top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, validate part: top: (0,0 300,200) mid: (0,0 200,150) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+deep, update: top: (0,0 300,30) (0,30 30,90) (130,30 300,90) (0,90 300,200) mid: (0,0 200,20) (0,20 20,80) (120,20 200,80) (0,80 200,150) kid: none
+deep, middle clips, paint: ps 0,0 100,60 top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, middle clips, validate: top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, middle clips, validate part: top: (0,0 300,200) mid: (0,0 200,150) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+deep, middle clips, update: top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, outer clips, paint: ps 0,0 100,60 top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, outer clips, validate: top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, outer clips, validate part: top: (0,0 300,200) mid: (0,0 200,150) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+deep, outer clips, update: top: (0,0 300,200) mid: (0,0 200,20) (0,20 20,80) (120,20 200,80) (0,80 200,150) kid: none
+deep, middle clean, paint: ps 0,0 100,60 top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, middle clean, validate: top: (0,0 300,200) mid: (0,0 200,150) kid: none
+deep, middle clean, validate part: top: (0,0 300,200) mid: (0,0 200,150) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+deep, middle clean, update: top: (0,0 300,30) (0,30 30,90) (130,30 300,90) (0,90 300,200) mid: (0,0 200,20) (0,20 20,80) (120,20 200,80) (0,80 200,150) kid: none
+shaped, paint: ps 0,0 8,8 top: (0,0 300,200) kid: none
+shaped, validate: top: (0,0 300,200) kid: none
+shaped, validate part: top: (0,0 300,200) kid: (3,0 5,1) (1,1 7,3) (0,3 8,5) (1,5 5,7) (3,7 5,8)
+shaped, update: top: (0,0 300,20) (0,20 23,21) (25,20 300,21) (0,21 21,23) (27,21 300,23) (0,23 20,25) (28,23 300,25) (0,25 21,27) (27,25 300,27) (0,27 23,28) (25,27 300,28) (0,28 300,200) kid: none
+parent part dirty, paint: ps 0,0 100,60 top: (30,30 150,50) kid: none
+parent part dirty, validate: top: (30,30 150,50) kid: none
+parent part dirty, validate part: top: (30,30 150,50) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+parent part dirty, update: top: (120,30 150,50) kid: none
+parent erase, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+parent erase, validate: top: (0,0 300,200) kid: none
+parent erase, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+parent erase, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none
+has a child, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none in: (0,0 30,30)
+has a child, validate: top: (0,0 300,200) kid: none in: none
+has a child, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60) in: (0,15 30,30)
+has a child, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none in: none
+other thread, paint: ps 0,0 0,0 top: (0,0 300,200) kid: none
+other thread, validate: top: (0,0 300,200) kid: none
+other thread, validate part: top: (0,0 300,200) kid: none
+other thread, update: top: (0,0 300,200) kid: none
+covers a sibling, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covers a sibling, validate: top: (0,0 300,200) kid: none sib: (0,0 100,80)
+covers a sibling, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60) sib: (0,0 100,80)
+covers a sibling, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none sib: (0,0 100,80)
+top layered, paint: ps 0,0 100,60 top: (0,0 300,200) kid: none
+top layered, validate: top: (0,0 300,200) kid: none
+top layered, validate part: top: (0,0 300,200) kid: (0,0 100,5) (0,5 5,25) (40,5 100,25) (0,25 100,60)
+top layered, update: top: (0,0 300,20) (0,20 20,80) (120,20 300,80) (0,80 300,200) kid: none

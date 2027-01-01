@@ -8,7 +8,8 @@
 #include <string.h>
 static const struct { const char *name; int weight, italic; } font[] = { {"Segoe UI",400,0},{"Segoe UI",700,0},{"Segoe UI",400,1},{"Segoe UI",700,1},{"Consolas",400,0},{"Consolas",700,0},{"Lucida Console",400,0},
  {"Microsoft YaHei",400,0},{"Microsoft YaHei",700,0},{"Microsoft YaHei UI",400,0},{"Microsoft YaHei UI",700,0},{"SimSun",400,0},{"NSimSun",400,0},{"MS Gothic",400,0},{"MS UI Gothic",400,0},{"MS PGothic",400,0},{"Yu Gothic",400,0},{"Malgun Gothic",400,0},
- {"Gulim",400,0},{"MingLiU",400,0},{"PMingLiU",400,0},{"Segoe UI Symbol",400,0},{"Tahoma",400,0},{"Tahoma",700,0} };
+ {"Gulim",400,0},{"MingLiU",400,0},{"PMingLiU",400,0},{"Segoe UI Symbol",400,0},{"Tahoma",400,0},{"Tahoma",700,0},
+ {"Yu Gothic UI",400,0},{"Yu Gothic UI",700,0},{"Microsoft JhengHei",400,0},{"Microsoft JhengHei",700,0},{"Microsoft JhengHei UI",400,0},{"Microsoft JhengHei UI",700,0} };
 static const int range[][2] = { {0x20,0x7e},{0xa0,0x17f},{0x192,0x192},{0x2c6,0x2dd},{0x370,0x3ff},{0x400,0x45f},{0x490,0x491},{0x2010,0x2026},{0x2030,0x2030},{0x2039,0x203a},{0x2044,0x2044},{0x20ac,0x20ac},{0x2116,0x2116},{0x2122,0x2122},{0x2190,0x2195},{0x2212,0x2212} };
 static char key[80];
 static HFONT pick(HDC dc, int k, int size) { HFONT f = CreateFontA(-size, 0, 0, 0, font[k].weight, font[k].italic, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, font[k].name); SelectObject(dc, f); return f; }

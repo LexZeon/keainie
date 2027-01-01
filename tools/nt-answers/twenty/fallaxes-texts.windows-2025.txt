@@ -1,0 +1,56 @@
+- b0: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+- 30,b0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+- 58,20: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+- 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+- 61,53ef: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+- 53ef,61: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+- d83d,de00: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+- 2192: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+- e70f: 00000000 1 1.00 none
+- e9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+- ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+- e01: 00000000 1 1.00 Leelawadee UI w400 s5 x0 sim0
+- 627: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+- 905: 00000000 1 1.00 Nirmala UI w400 s5 x0 sim0
+Segoe UI b0: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 30,b0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 58,20: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI 61,53ef: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 53ef,61: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI d83d,de00: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI 2192: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI e70f: 00000000 1 1.00 none
+Segoe UI e9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Segoe UI e01: 00000000 1 1.00 Leelawadee UI w400 s5 x0 sim0
+Segoe UI 627: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI 905: 00000000 1 1.00 Nirmala UI w400 s5 x0 sim0
+No Such Font b0: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font 30,b0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font 58,20: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+No Such Font 61,53ef: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font 53ef,61: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+No Such Font d83d,de00: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+No Such Font 2192: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font e70f: 00000000 1 1.00 none
+No Such Font e9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+No Such Font e01: 00000000 1 1.00 Leelawadee UI w400 s5 x0 sim0
+No Such Font 627: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font 905: 00000000 1 1.00 Nirmala UI w400 s5 x0 sim0
+Arial b0: 00000000 1 1.00 Arial w400 s5 x0 sim0
+Arial 30,b0: 00000000 2 1.00 Arial w400 s5 x0 sim0
+Arial 58,20: 00000000 2 1.00 Arial w400 s5 x0 sim0
+Arial 53ef,7231: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial 61,53ef: 00000000 1 1.00 Arial w400 s5 x0 sim0
+Arial 53ef,61: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial d83d,de00: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Arial 2192: 00000000 1 1.00 Arial w400 s5 x0 sim0
+Arial e70f: 00000000 1 1.00 none
+Arial e9: 00000000 1 1.00 Arial w400 s5 x0 sim0
+Arial ac00: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Arial e01: 00000000 1 1.00 Leelawadee UI w400 s5 x0 sim0
+Arial 627: 00000000 1 1.00 Arial w400 s5 x0 sim0
+Arial 905: 00000000 1 1.00 Nirmala UI w400 s5 x0 sim0

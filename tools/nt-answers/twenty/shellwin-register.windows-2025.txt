@@ -1,0 +1,27 @@
+register: 00000000 a number
+with one: count 00000000 1
+  item 0: 00000000 one IShellDispatch6
+  item 5: 00000001 null none
+  item -1: 00000001 null none
+  item empty: 80070057 null none
+  item missing: 00000000 one IShellDispatch6
+  item text: 80070057 null none
+  item short 0: 00000000 one IShellDispatch6
+  item unsigned 0: 00000001 null none
+  item short 3: 00000001 null none
+  all of them: 00000000 one
+  as variants: 00000000
+  next: 00000000 1 type 9
+  again: 00000000
+  skip: 00000001
+  clone: 00000000 one
+find path kind 2 options 0: 00000001 window 0 -, null none
+navigated: 00000000
+find path kind 2 options 0: 00000000 window some Static, null none
+find path kind 2 options 1: 00000000 window some Static, one IShellDispatch6
+find path kind 0 options 0: 00000001 window 0 -, null none
+activated: 00000000
+activated a stranger: 80070057
+revoked: 00000000
+twice: 00000001
+count: 00000000 0

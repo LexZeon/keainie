@@ -1,0 +1,510 @@
+en-us 2014 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2018 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 201c w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2026 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2022 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2500 w400 s0 -: 00000000 1 Segoe UI Symbol w400 s0 has 1 1.00
+en-us 25a0 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 25cf w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2605 w400 s0 -: 00000000 1 Segoe UI Symbol w400 s0 has 1 1.00
+en-us 2460 w400 s0 -: 00000000 1 Segoe UI Symbol w400 s0 has 1 1.00
+en-us 2160 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 2103 w400 s0 -: 00000000 1 Segoe UI Symbol w400 s0 has 1 1.00
+en-us 2192 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 2236 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+en-us 3000 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3002 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 300c w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3012 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3231 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+en-us 32a3 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 338f w400 s0 -: 00000000 1 Segoe UI Symbol w400 s0 has 1 1.00
+en-us 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 9fa5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 2e80 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+en-us 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us 31f0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us f900 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us fa0e w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us fe30 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us ff01 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ff21 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ff61 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ff71 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+en-us ffe5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+en-us 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+en-us 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+en-us 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+en-us 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+zh-cn 2014 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2018 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 201c w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2026 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-cn 2022 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2500 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 25a0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 25cf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2605 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2460 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2160 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2103 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2192 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2236 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3000 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3002 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 300c w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3012 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3105 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 3220 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3231 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-cn 32a3 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-cn 338f w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 3400 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 9fa5 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2e80 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-cn 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-cn 31f0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn f900 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-cn fa0e w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn fe10 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn fe30 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn fe50 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ff01 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ff21 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ff61 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ff71 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ffa1 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn ffe5 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-cn 20000 w400 s0 -: 00000000 2 SimSun-ExtB w400 s0 has 1 1.00
+zh-cn 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-cn 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+zh-cn 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+zh-tw 2014 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2018 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 201c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2026 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-tw 2022 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2500 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 25a0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 25cf w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2605 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2460 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2160 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2103 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2192 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2236 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3000 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3002 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 300c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3012 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw 3231 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-tw 32a3 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw 338f w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 9fa5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 2e80 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-tw 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-tw 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 31f0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw f900 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw fa0e w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw fe30 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ff01 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ff21 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ff61 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ff71 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw ffe5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-tw 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-tw 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-tw 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+zh-tw 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+zh-hk 2014 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2018 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 201c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2026 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hk 2022 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2500 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 25a0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 25cf w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2605 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2460 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2160 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2103 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2192 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2236 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3000 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3002 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 300c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3012 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk 3231 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hk 32a3 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk 338f w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 9fa5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 2e80 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hk 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hk 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 31f0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk f900 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk fa0e w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk fe30 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ff01 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ff21 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ff61 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ff71 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk ffe5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hk 20000 w400 s0 -: 00000000 2 MingLiU_HKSCS-ExtB w400 s0 has 1 1.00
+zh-hk 2a700 w400 s0 -: 00000000 2 MingLiU_HKSCS-ExtB w400 s0 has 1 1.00
+zh-hk 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+zh-hk 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+ja-jp 2014 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2018 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 201c w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2026 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja-jp 2022 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2500 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 25a0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 25cf w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2605 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2460 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2160 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2103 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2192 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2236 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja-jp 3000 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3002 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 300c w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3012 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3231 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja-jp 32a3 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 338f w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 9fa5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 2e80 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja-jp 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp 31f0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp f900 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp fa0e w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp fe30 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp ff01 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ff21 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ff61 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ff71 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja-jp ffe5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja-jp 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ja-jp 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ja-jp 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+ja-jp 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+ko-kr 2014 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2018 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 201c w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2026 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko-kr 2022 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2500 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 25a0 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 25cf w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2605 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2460 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2160 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2103 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2192 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 2236 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko-kr 3000 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 3002 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 300c w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 3012 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 3231 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 32a3 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 338f w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 3400 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 9fa5 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 2e80 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko-kr 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr 31f0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr f900 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr fa0e w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr fe10 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr fe30 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko-kr ff01 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ff21 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ff61 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr ff71 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko-kr ffa1 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr ffe5 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko-kr 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ko-kr 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ko-kr 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+ko-kr 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+zh-hans 2014 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2018 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 201c w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2026 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hans 2022 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2500 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 25a0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 25cf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2605 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2460 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2160 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2103 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2192 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2236 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3000 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3002 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 300c w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3012 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3105 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 3220 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3231 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hans 32a3 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hans 338f w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 3400 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 9fa5 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2e80 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hans 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hans 31f0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans f900 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hans fa0e w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans fe10 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans fe30 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans fe50 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ff01 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ff21 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ff61 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ff71 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ffa1 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans ffe5 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hans 20000 w400 s0 -: 00000000 2 SimSun-ExtB w400 s0 has 1 1.00
+zh-hans 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-hans 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+zh-hans 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+zh-hant 2014 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2018 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 201c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2026 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+zh-hant 2022 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2500 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 25a0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 25cf w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2605 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2460 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2160 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2103 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2192 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2236 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3000 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3002 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 300c w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3012 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant 3231 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+zh-hant 32a3 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant 338f w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 9fa5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 2e80 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+zh-hant 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+zh-hant 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 31f0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant f900 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant fa0e w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant fe30 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ff01 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ff21 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ff61 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ff71 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant ffe5 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+zh-hant 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-hant 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+zh-hant 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+zh-hant 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+ja 2014 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2018 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 201c w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2026 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja 2022 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2500 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 25a0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 25cf w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2605 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2460 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2160 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2103 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2192 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2236 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ja 3000 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3002 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 300c w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3012 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3231 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ja 32a3 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 338f w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 3400 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 9fa5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 2e80 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ja 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja 31f0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja f900 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja fa0e w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja fe10 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja fe30 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja ff01 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ff21 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ff61 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ff71 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja ffa1 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ja ffe5 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ja 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ja 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ja 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+ja 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00
+ko 2014 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2018 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 201c w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2026 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko b7 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko 2022 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2500 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 25a0 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 25cf w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2605 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2460 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2160 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2103 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2192 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 2236 w400 s0 -: 00000000 1 Segoe UI w400 s0 has 1 1.00
+ko 3000 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 3002 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 300c w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 3012 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 3105 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 3131 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 3220 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 3231 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 3260 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 32a3 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 3300 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 338f w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 3400 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 4dbf w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 9fa5 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 9fff w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 2e80 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 2f00 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko 2ff0 w400 s0 -: 00000000 1 Microsoft YaHei UI w400 s0 has 1 1.00
+ko 31c0 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko 31f0 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko f900 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko fa0e w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko fe10 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko fe30 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko fe50 w400 s0 -: 00000000 1 Microsoft JhengHei UI w400 s0 has 1 1.00
+ko ff01 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ff21 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ff61 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko ff71 w400 s0 -: 00000000 1 Yu Gothic UI w400 s0 has 1 1.00
+ko ffa1 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko ffe5 w400 s0 -: 00000000 1 Malgun Gothic w400 s0 has 1 1.00
+ko 20000 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ko 2a700 w400 s0 -: 00000000 2 MingLiU-ExtB w400 s0 has 1 1.00
+ko 30000 w400 s0 -: 00000000 2 SimSun-ExtG w400 s0 has 1 1.00
+ko 1f200 w400 s0 -: 00000000 2 Segoe UI Symbol w400 s0 has 1 1.00

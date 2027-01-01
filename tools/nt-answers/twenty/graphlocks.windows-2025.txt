@@ -1,0 +1,35 @@
+EnumFilters: waits 00000000
+early Next: waits 80040203
+early Reset: waits 00000000
+early Skip: waits 00000000
+early Clone: waits 00000000
+FindFilterByName: waits 00000000
+AddFilter: waits 00000000
+RemoveFilter: waits 00000000
+ConnectDirect: waits 80040204
+Disconnect: waits 00000001
+Reconnect: waits 80040209
+SetDefaultSyncSource: waits 00000000
+Connect: waits 80040217
+MediaControl GetState: waits 00000000
+MediaControl Run: waits 00000000
+MediaControl Stop: waits 00000000
+MediaFilter GetState: waits 00000000
+MediaFilter GetSyncSource: at once 00000000
+MediaFilter SetSyncSource: waits 00000000
+GetEvent: at once 80004004
+Notify: at once 00000000
+GetEventHandle: at once 00000000
+CancelDefaultHandling: waits 00000000
+SetNotifyWindow: at once 00000000
+GetCapabilities: waits 00000000
+GetCurrentPosition: waits 00000000
+GetDuration: waits 80004001
+QueryVersion: at once 00000000
+QueryInterface: at once 00000000
+RenderFile none: waits 80040216
+SetLogFile: at once 00000000
+ShouldOperationContinue: at once 00000000
+RemoveFilterEx: waits 00000000
+GetFilterFlags: waits 00000000
+MediaControl Pause: waits 00000000

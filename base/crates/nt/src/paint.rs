@@ -252,6 +252,16 @@ impl Update {
         }
     }
 
+    /// 里头的子窗口当场画了自己，它占的 `own`（客户区坐标）不用再画；欠着的边框不动
+    pub fn spare(&mut self, own: &crate::region::Region) {
+        if let Some(left) = self.region.combine(own, crate::region::RGN_DIFF) {
+            self.region = left;
+        }
+        if self.region.is_empty() {
+            self.erase &= self.frame;
+        }
+    }
+
     /// 整个客户区都要画
     pub fn covers(&self, client: Rect) -> bool {
         let all = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
@@ -1125,6 +1135,23 @@ mod tests {
         assert!(u.pending() && u.region.is_empty());
         u.clear();
         assert!(!u.pending());
+    }
+
+    /// 子窗口当场画了自己：它占的那块不再欠，别的照欠；都不欠了就也不擦，欠着的边框不动
+    #[test]
+    fn a_drawn_child_is_spared() {
+        let mut u = Update::default();
+        u.invalidate(rect(0, 0, 300, 200), true);
+        u.spare(&Region::rect(rect(20, 20, 120, 80)));
+        assert_eq!(u.region.bounds(), rect(0, 0, 300, 200));
+        assert!(!u.region.contains(50, 50) && u.region.contains(10, 50) && u.erase);
+        u.owe_frame(true, (300, 200));
+        u.spare(&Region::rect(rect(0, 0, 300, 200)));
+        assert!(u.region.is_empty() && u.erase && u.border.is_none() && u.frame);
+        u.forgive_frame();
+        u.invalidate(rect(0, 0, 9, 9), true);
+        u.spare(&Region::rect(rect(0, 0, 9, 9)));
+        assert!(!u.erase && !u.pending());
     }
 
     #[test]

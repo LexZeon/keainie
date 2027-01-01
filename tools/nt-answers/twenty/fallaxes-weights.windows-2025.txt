@@ -1,0 +1,39 @@
+61 weight 1.0: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+61 weight 100.0: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+61 weight 290.0: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+61 weight 350.0: 00000000 1 1.00 Segoe UI w350 s5 x0 sim0
+61 weight 400.5: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+61 weight 500.0: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+61 weight 600.0: 00000000 1 1.00 Segoe UI w600 s5 x0 sim0
+61 weight 700.0: 00000000 1 1.00 Segoe UI w700 s5 x0 sim0
+61 weight 900.0: 00000000 1 1.00 Segoe UI w900 s5 x0 sim0
+61 weight 1000.0: 00000000 1 1.00 Segoe UI w700 s5 x0 sim1
+61 weight 1500.0: 00000000 1 1.00 Segoe UI w700 s5 x0 sim1
+61 weight 0.0: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+61 weight -5.0: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+53ef weight 1.0: 00000000 1 1.00 Yu Gothic UI w300 s5 x0 sim0
+53ef weight 100.0: 00000000 1 1.00 Yu Gothic UI w300 s5 x0 sim0
+53ef weight 290.0: 00000000 1 1.00 Yu Gothic UI w300 s5 x0 sim0
+53ef weight 350.0: 00000000 1 1.00 Yu Gothic UI w350 s5 x0 sim0
+53ef weight 400.5: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+53ef weight 500.0: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+53ef weight 600.0: 00000000 1 1.00 Yu Gothic UI w600 s5 x0 sim0
+53ef weight 700.0: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim0
+53ef weight 900.0: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim1
+53ef weight 1000.0: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim1
+53ef weight 1500.0: 00000000 1 1.00 Yu Gothic UI w700 s5 x0 sim1
+53ef weight 0.0: 00000000 1 1.00 Yu Gothic UI w300 s5 x0 sim0
+53ef weight -5.0: 00000000 1 1.00 Yu Gothic UI w300 s5 x0 sim0
+7231 weight 1.0: 00000000 1 1.00 Microsoft JhengHei UI w290 s5 x0 sim0
+7231 weight 100.0: 00000000 1 1.00 Microsoft JhengHei UI w290 s5 x0 sim0
+7231 weight 290.0: 00000000 1 1.00 Microsoft JhengHei UI w290 s5 x0 sim0
+7231 weight 350.0: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+7231 weight 400.5: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+7231 weight 500.0: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+7231 weight 600.0: 00000000 1 1.00 Microsoft JhengHei UI w700 s5 x0 sim1
+7231 weight 700.0: 00000000 1 1.00 Microsoft JhengHei UI w700 s5 x0 sim0
+7231 weight 900.0: 00000000 1 1.00 Microsoft JhengHei UI w700 s5 x0 sim1
+7231 weight 1000.0: 00000000 1 1.00 Microsoft JhengHei UI w700 s5 x0 sim1
+7231 weight 1500.0: 00000000 1 1.00 Microsoft JhengHei UI w700 s5 x0 sim1
+7231 weight 0.0: 00000000 1 1.00 Microsoft JhengHei UI w290 s5 x0 sim0
+7231 weight -5.0: 00000000 1 1.00 Microsoft JhengHei UI w290 s5 x0 sim0

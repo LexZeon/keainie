@@ -1,0 +1,47 @@
+context 4: 00000000 one
+context 1: 80040154 null
+context 17: 00000000 one
+context 15: 00000000 one
+context 10: 80040154 null
+it is IShellWindows
+list: count 00000000 0
+  item 0: 00000001 null none
+  item 5: 00000001 null none
+  item -1: 00000001 null none
+  item empty: 80070057 null none
+  item missing: 00000000 one IWebBrowser2
+  item text: 80070057 null none
+  item short 0: 00000001 null none
+  item unsigned 0: 00000001 null none
+  item short 3: 00000001 null none
+  all of them: 00000000 one
+  as variants: 00000000
+  next: 00000001 0 type 0
+  again: 00000000
+  skip: 00000001
+  clone: 00000000 one
+shell 00000000
+its windows: 00000000 one IShellWindows
+as a list: 00000000
+shell's: count 00000000 0
+  item 0: 00000001 null none
+  item 5: 00000001 null none
+  item -1: 00000001 null none
+  item empty: 80070057 null none
+  item missing: 00000000 one IWebBrowser2
+  item text: 80070057 null none
+  item short 0: 00000001 null none
+  item unsigned 0: 00000001 null none
+  item short 3: 00000001 null none
+  all of them: 00000000 one
+  as variants: 00000000
+  next: 00000001 0 type 0
+  again: 00000000
+  skip: 00000001
+  clone: 00000000 one
+asked for 00020400: 00000000
+asked for b196b284: 00000000
+asked for b196b283: 80004002
+asked for 6d5140c1: 00000000
+asked for 00000003: 00000000
+asked for 00020404: 80004002

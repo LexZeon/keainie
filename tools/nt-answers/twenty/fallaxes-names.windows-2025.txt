@@ -1,0 +1,90 @@
+Segoe UI Light 61 normal: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+Segoe UI Light 61 typographic: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+Segoe UI Light 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Light 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Light 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Light 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Light 31 normal: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+Segoe UI Light 31 typographic: 00000000 1 1.00 Segoe UI w300 s5 x0 sim0
+Segoe UI Light 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Semibold 61 normal: 00000000 1 1.00 Segoe UI w600 s5 x0 sim0
+Segoe UI Semibold 61 typographic: 00000000 1 1.00 Segoe UI w600 s5 x0 sim0
+Segoe UI Semibold 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Semibold 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Semibold 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Semibold 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Semibold 31 normal: 00000000 1 1.00 Segoe UI w600 s5 x0 sim0
+Segoe UI Semibold 31 typographic: 00000000 1 1.00 Segoe UI w600 s5 x0 sim0
+Segoe UI Semibold 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Black 61 normal: 00000000 1 1.00 Arial w900 s5 x0 sim0
+Arial Black 61 typographic: 00000000 1 1.00 Arial w900 s5 x0 sim0
+Arial Black 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Black 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Black 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Black 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Black 31 normal: 00000000 1 1.00 Arial w900 s5 x0 sim0
+Arial Black 31 typographic: 00000000 1 1.00 Arial w900 s5 x0 sim0
+Arial Black 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 61 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 61 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Narrow 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Narrow 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Arial Narrow 31 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 31 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Arial Narrow 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 61 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 61 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+segoe ui 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+segoe ui 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+segoe ui 31 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 31 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+segoe ui 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 61 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 61 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+ 31 normal: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 31 typographic: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+ 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Emoji 61 normal: 00000000 1 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI Emoji 61 typographic: 00000000 1 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI Emoji 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Emoji 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Emoji 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Emoji 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Emoji 31 normal: 00000000 1 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI Emoji 31 typographic: 00000000 1 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI Emoji 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Symbol 61 normal: 00000000 1 1.00 Segoe UI Symbol w400 s5 x0 sim0
+Segoe UI Symbol 61 typographic: 00000000 1 1.00 Segoe UI Symbol w400 s5 x0 sim0
+Segoe UI Symbol 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI Symbol 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Symbol 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Symbol 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI Symbol 31 normal: 00000000 1 1.00 Segoe UI Symbol w400 s5 x0 sim0
+Segoe UI Symbol 31 typographic: 00000000 1 1.00 Segoe UI Symbol w400 s5 x0 sim0
+Segoe UI Symbol 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Symbol 61 normal: 00000000 1 1.00 Symbol w400 s5 x0 sim0
+Symbol 61 typographic: 00000000 1 1.00 Symbol w400 s5 x0 sim0
+Symbol 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Symbol 53ef normal: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Symbol 53ef typographic: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Symbol 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Symbol 31 normal: 00000000 1 1.00 Symbol w400 s5 x0 sim0
+Symbol 31 typographic: 00000000 1 1.00 Symbol w400 s5 x0 sim0
+Symbol 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Microsoft YaHei UI Light 61 normal: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 61 typographic: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 61 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Microsoft YaHei UI Light 53ef normal: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 53ef typographic: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 53ef no collection: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Microsoft YaHei UI Light 31 normal: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 31 typographic: 00000000 1 1.00 Microsoft YaHei UI w290 s5 x0 sim0
+Microsoft YaHei UI Light 31 no collection: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0

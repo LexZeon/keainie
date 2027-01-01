@@ -1,0 +1,4 @@
+no time at all: ran out yes, ticked no, else 0
+no handles, no time: ran out
+(called 1) a call waiting: c0
+then

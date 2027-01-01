@@ -1,0 +1,122 @@
+manager 00000000
+reset 00000000
+filter 00000000
+graph 00000000
+joined 00000000
+  which device
+  asked render manager
+initialize 00000000
+connecting
+  start
+  sink 1
+  message invalidate
+    invalidate, pin to: 00000000 mine 1
+    invalidate, pin type: waits
+    invalidate, pin info: 00000000 filter 1
+    invalidate, pin direction: 00000000 
+    invalidate, pin id: 00000000 
+    invalidate, pin accepts: waits
+    invalidate, pin types: 00000000 
+    invalidate, pin inner: 80004001 
+    invalidate, filter pins: 00000000 
+    invalidate, filter state: waits
+    invalidate, filter info: 00000000 graph 1
+    invalidate, filter clock: waits
+    invalidate, filter find: waits
+    invalidate, filter class: 00000000 
+    invalidate, filter vendor: 80004001 
+    invalidate, mixer control: waits
+    invalidate, renderer: waits
+    invalidate, streams: waits
+    invalidate, event size: 00000000 
+    invalidate, event needed: 00000000 
+    invalidate, allocator: waits
+    invalidate, next pin: 00000000 same 1
+  stop
+connected 80004001
+then to 80040209 mine 0
+pausing
+paused yes
+running
+run yes
+flushing
+  start
+  sink 1
+  stop
+  message flush
+    flush, pin to: 80040209 mine 0
+    flush, pin type: waits
+    flush, pin info: 00000000 filter 1
+    flush, pin direction: 00000000 
+    flush, pin id: 00000000 
+    flush, pin accepts: waits
+    flush, pin types: 00000000 
+    flush, pin inner: 80004001 
+    flush, filter pins: 00000000 
+    flush, filter state: waits
+    flush, filter info: 00000000 graph 1
+    flush, filter clock: waits
+    flush, filter find: waits
+    flush, filter class: 00000000 
+    flush, filter vendor: 80004001 
+    flush, mixer control: waits
+    flush, renderer: waits
+    flush, streams: waits
+    flush, event size: 00000000 
+    flush, event needed: 00000000 
+    flush, allocator: waits
+    flush, next pin: 00000000 same 1
+flush 00000000
+flushed 00000000
+stopping
+  message end
+    end, pin to: 80040209 mine 0
+    end, pin type: waits
+    end, pin info: 00000000 filter 1
+    end, pin direction: 00000000 
+    end, pin id: 00000000 
+    end, pin accepts: waits
+    end, pin types: 00000000 
+    end, pin inner: 80004001 
+    end, filter pins: 00000000 
+    end, filter state: waits
+    end, filter info: 00000000 graph 1
+    end, filter clock: waits
+    end, filter find: waits
+    end, filter class: 00000000 
+    end, filter vendor: 80004001 
+    end, mixer control: waits
+    end, renderer: waits
+    end, streams: waits
+    end, event size: 00000000 
+    end, event needed: 00000000 
+    end, allocator: waits
+    end, next pin: 00000000 same 1
+  message flush
+    flush, pin to: 80040209 mine 0
+    flush, pin type: waits
+    flush, pin info: 00000000 filter 1
+    flush, pin direction: 00000000 
+    flush, pin id: 00000000 
+    flush, pin accepts: waits
+    flush, pin types: 00000000 
+    flush, pin inner: 80004001 
+    flush, filter pins: 00000000 
+    flush, filter state: waits
+    flush, filter info: 00000000 graph 1
+    flush, filter clock: waits
+    flush, filter find: waits
+    flush, filter class: 00000000 
+    flush, filter vendor: 80004001 
+    flush, mixer control: waits
+    flush, renderer: waits
+    flush, streams: waits
+    flush, event size: 00000000 
+    flush, event needed: 00000000 
+    flush, allocator: waits
+    flush, next pin: 00000000 same 1
+stopped 00000000
+state 0
+parting
+  stop
+parted 00000001

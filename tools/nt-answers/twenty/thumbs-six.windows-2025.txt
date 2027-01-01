@@ -1,0 +1,420 @@
+bottom 0: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 3: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 6: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 9: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 10: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 12: length 5 thumb 56 2 58 7 channel 3 1 156 5
+bottom 15: length 8 thumb 55 2 59 10 channel 4 3 155 7
+bottom 18: length 11 thumb 55 2 61 13 channel 5 4 154 8
+bottom 20: length 13 thumb 55 2 62 15 channel 6 5 154 9
+bottom 21: length 14 thumb 55 2 63 16 channel 6 6 153 10
+bottom 22: length 15 thumb 55 2 63 17 channel 6 6 153 10
+bottom 23: length 16 thumb 55 2 64 18 channel 7 7 153 11
+bottom 24: length 17 thumb 55 2 64 19 channel 7 7 153 11
+bottom 25: length 18 thumb 54 2 64 20 channel 7 8 152 12
+bottom 26: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 27: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 28: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 30: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 32: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 40: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom 80: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 0: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 3: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 6: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 9: length 5 thumb 56 2 58 7 channel 3 1 156 5
+bottom, no ticks 10: length 6 thumb 56 2 59 8 channel 4 2 156 6
+bottom, no ticks 12: length 8 thumb 55 2 59 10 channel 4 3 155 7
+bottom, no ticks 15: length 11 thumb 55 2 61 13 channel 5 4 154 8
+bottom, no ticks 18: length 14 thumb 55 2 63 16 channel 6 6 153 10
+bottom, no ticks 20: length 16 thumb 55 2 64 18 channel 7 7 153 11
+bottom, no ticks 21: length 17 thumb 55 2 64 19 channel 7 7 153 11
+bottom, no ticks 22: length 18 thumb 54 2 64 20 channel 7 8 152 12
+bottom, no ticks 23: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 24: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 25: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 26: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 27: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 28: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 30: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 32: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 40: length 19 thumb 55 2 66 21 channel 8 8 152 12
+bottom, no ticks 80: length 19 thumb 55 2 66 21 channel 8 8 152 12
+top 0: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 3: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 6: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 9: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 10: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 12: length 5 thumb 56 10 58 15 channel 3 11 156 15
+top 15: length 8 thumb 55 10 59 18 channel 4 13 155 17
+top 18: length 11 thumb 55 10 61 21 channel 5 14 154 18
+top 20: length 13 thumb 55 10 62 23 channel 6 15 154 19
+top 21: length 14 thumb 55 10 63 24 channel 6 16 153 20
+top 22: length 15 thumb 55 10 63 25 channel 6 16 153 20
+top 23: length 16 thumb 55 10 64 26 channel 7 17 153 21
+top 24: length 17 thumb 55 10 64 27 channel 7 17 153 21
+top 25: length 18 thumb 54 10 64 28 channel 7 18 152 22
+top 26: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 27: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 28: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 30: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 32: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 40: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top 80: length 19 thumb 55 10 66 29 channel 8 18 152 22
+top, no ticks 0: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 3: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 6: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 9: length 5 thumb 56 2 58 7 channel 3 3 156 7
+top, no ticks 10: length 6 thumb 56 2 59 8 channel 4 4 156 8
+top, no ticks 12: length 8 thumb 55 2 59 10 channel 4 5 155 9
+top, no ticks 15: length 11 thumb 55 2 61 13 channel 5 6 154 10
+top, no ticks 18: length 14 thumb 55 2 63 16 channel 6 8 153 12
+top, no ticks 20: length 16 thumb 55 2 64 18 channel 7 9 153 13
+top, no ticks 21: length 17 thumb 55 2 64 19 channel 7 9 153 13
+top, no ticks 22: length 18 thumb 54 2 64 20 channel 7 10 152 14
+top, no ticks 23: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 24: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 25: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 26: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 27: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 28: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 30: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 32: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 40: length 19 thumb 55 2 66 21 channel 8 10 152 14
+top, no ticks 80: length 19 thumb 55 2 66 21 channel 8 10 152 14
+both 0: length 4 thumb 56 10 59 14 channel 4 10 156 14
+both 3: length 4 thumb 56 10 59 14 channel 4 10 156 14
+both 6: length 4 thumb 56 10 59 14 channel 4 10 156 14
+both 9: length 4 thumb 56 10 59 14 channel 4 10 156 14
+both 10: length 4 thumb 56 10 59 14 channel 4 10 156 14
+both 12: length 6 thumb 56 10 59 16 channel 4 11 156 15
+both 15: length 9 thumb 56 10 61 19 channel 5 12 155 16
+both 18: length 12 thumb 55 10 62 22 channel 6 14 154 18
+both 20: length 14 thumb 55 10 62 24 channel 6 15 154 19
+both 21: length 15 thumb 55 10 62 25 channel 6 15 154 19
+both 22: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 23: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 24: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 25: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 26: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 27: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 28: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 30: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 32: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 40: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both 80: length 22 thumb 55 10 66 32 channel 8 19 152 23
+both, no ticks 0: length 4 thumb 56 2 59 6 channel 4 2 156 6
+both, no ticks 3: length 4 thumb 56 2 59 6 channel 4 2 156 6
+both, no ticks 6: length 4 thumb 56 2 59 6 channel 4 2 156 6
+both, no ticks 9: length 4 thumb 56 2 59 6 channel 4 2 156 6
+both, no ticks 10: length 4 thumb 56 2 59 6 channel 4 2 156 6
+both, no ticks 12: length 6 thumb 56 2 59 8 channel 4 3 156 7
+both, no ticks 15: length 9 thumb 56 2 61 11 channel 5 4 155 8
+both, no ticks 18: length 12 thumb 55 2 62 14 channel 6 6 154 10
+both, no ticks 20: length 14 thumb 55 2 62 16 channel 6 7 154 11
+both, no ticks 21: length 15 thumb 55 2 62 17 channel 6 7 154 11
+both, no ticks 22: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 23: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 24: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 25: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 26: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 27: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 28: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 30: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 32: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 40: length 22 thumb 55 2 66 24 channel 8 11 152 15
+both, no ticks 80: length 22 thumb 55 2 66 24 channel 8 11 152 15
+selection 0: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 3: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 6: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 9: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 10: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 12: length 5 thumb 56 2 58 7 channel 3 2 156 5
+selection 15: length 8 thumb 55 2 59 10 channel 4 2 155 8
+selection 18: length 11 thumb 55 2 61 13 channel 5 3 154 9
+selection 20: length 13 thumb 55 2 62 15 channel 6 3 154 12
+selection 21: length 14 thumb 55 2 63 16 channel 6 3 153 12
+selection 22: length 15 thumb 55 2 63 17 channel 6 4 153 13
+selection 23: length 16 thumb 55 2 64 18 channel 7 3 153 15
+selection 24: length 17 thumb 55 2 64 19 channel 7 3 153 15
+selection 25: length 18 thumb 54 2 64 20 channel 7 4 152 16
+selection 26: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 27: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 28: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 30: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 32: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 40: length 19 thumb 55 2 66 21 channel 8 4 152 16
+selection 80: length 19 thumb 55 2 66 21 channel 8 4 152 16
+both, selection 0: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 3: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 6: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 9: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 10: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 12: length 4 thumb 56 10 59 14 channel 4 10 156 13
+both, selection 15: length 6 thumb 56 10 59 16 channel 4 11 156 14
+both, selection 18: length 10 thumb 56 10 61 20 channel 5 12 155 18
+both, selection 20: length 11 thumb 56 10 61 21 channel 5 12 155 18
+both, selection 21: length 12 thumb 56 10 61 22 channel 5 11 155 20
+both, selection 22: length 13 thumb 55 10 62 23 channel 6 12 154 21
+both, selection 23: length 13 thumb 55 10 62 23 channel 6 12 154 21
+both, selection 24: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 25: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 26: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 27: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 28: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 30: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 32: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 40: length 24 thumb 55 10 66 34 channel 8 13 152 31
+both, selection 80: length 24 thumb 55 10 66 34 channel 8 13 152 31
+fixed 0: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 3: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 6: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 9: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 10: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 12: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 15: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 18: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 20: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 21: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 22: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 23: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 24: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 25: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 26: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 27: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 28: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 30: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 32: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 40: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed 80: length 22 thumb 55 2 66 24 channel 8 10 152 14
+fixed, selection 0: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 3: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 6: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 9: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 10: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 12: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 15: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 18: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 20: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 21: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 22: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 23: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 24: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 25: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 26: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 27: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 28: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 30: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 32: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 40: length 22 thumb 55 2 64 24 channel 7 4 153 19
+fixed, selection 80: length 22 thumb 55 2 64 24 channel 7 4 153 19
+upright bottom 0: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 3: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 6: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 9: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 10: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 12: length 5 thumb 2 56 7 58 channel 3 1 156 5
+upright bottom 15: length 8 thumb 2 55 10 59 channel 4 3 155 7
+upright bottom 18: length 11 thumb 2 55 13 61 channel 5 4 154 8
+upright bottom 20: length 13 thumb 2 55 15 62 channel 6 5 154 9
+upright bottom 21: length 14 thumb 2 55 16 63 channel 6 6 153 10
+upright bottom 22: length 15 thumb 2 55 17 63 channel 6 6 153 10
+upright bottom 23: length 16 thumb 2 55 18 64 channel 7 7 153 11
+upright bottom 24: length 17 thumb 2 55 19 64 channel 7 7 153 11
+upright bottom 25: length 18 thumb 2 54 20 64 channel 7 8 152 12
+upright bottom 26: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 27: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 28: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 30: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 32: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 40: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom 80: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 0: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 3: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 6: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 9: length 5 thumb 2 56 7 58 channel 3 1 156 5
+upright bottom, no ticks 10: length 6 thumb 2 56 8 59 channel 4 2 156 6
+upright bottom, no ticks 12: length 8 thumb 2 55 10 59 channel 4 3 155 7
+upright bottom, no ticks 15: length 11 thumb 2 55 13 61 channel 5 4 154 8
+upright bottom, no ticks 18: length 14 thumb 2 55 16 63 channel 6 6 153 10
+upright bottom, no ticks 20: length 16 thumb 2 55 18 64 channel 7 7 153 11
+upright bottom, no ticks 21: length 17 thumb 2 55 19 64 channel 7 7 153 11
+upright bottom, no ticks 22: length 18 thumb 2 54 20 64 channel 7 8 152 12
+upright bottom, no ticks 23: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 24: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 25: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 26: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 27: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 28: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 30: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 32: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 40: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright bottom, no ticks 80: length 19 thumb 2 55 21 66 channel 8 8 152 12
+upright top 0: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 3: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 6: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 9: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 10: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 12: length 5 thumb 10 56 15 58 channel 3 11 156 15
+upright top 15: length 8 thumb 10 55 18 59 channel 4 13 155 17
+upright top 18: length 11 thumb 10 55 21 61 channel 5 14 154 18
+upright top 20: length 13 thumb 10 55 23 62 channel 6 15 154 19
+upright top 21: length 14 thumb 10 55 24 63 channel 6 16 153 20
+upright top 22: length 15 thumb 10 55 25 63 channel 6 16 153 20
+upright top 23: length 16 thumb 10 55 26 64 channel 7 17 153 21
+upright top 24: length 17 thumb 10 55 27 64 channel 7 17 153 21
+upright top 25: length 18 thumb 10 54 28 64 channel 7 18 152 22
+upright top 26: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 27: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 28: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 30: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 32: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 40: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top 80: length 19 thumb 10 55 29 66 channel 8 18 152 22
+upright top, no ticks 0: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 3: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 6: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 9: length 5 thumb 2 56 7 58 channel 3 3 156 7
+upright top, no ticks 10: length 6 thumb 2 56 8 59 channel 4 4 156 8
+upright top, no ticks 12: length 8 thumb 2 55 10 59 channel 4 5 155 9
+upright top, no ticks 15: length 11 thumb 2 55 13 61 channel 5 6 154 10
+upright top, no ticks 18: length 14 thumb 2 55 16 63 channel 6 8 153 12
+upright top, no ticks 20: length 16 thumb 2 55 18 64 channel 7 9 153 13
+upright top, no ticks 21: length 17 thumb 2 55 19 64 channel 7 9 153 13
+upright top, no ticks 22: length 18 thumb 2 54 20 64 channel 7 10 152 14
+upright top, no ticks 23: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 24: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 25: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 26: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 27: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 28: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 30: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 32: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 40: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright top, no ticks 80: length 19 thumb 2 55 21 66 channel 8 10 152 14
+upright both 0: length 4 thumb 10 56 14 59 channel 4 10 156 14
+upright both 3: length 4 thumb 10 56 14 59 channel 4 10 156 14
+upright both 6: length 4 thumb 10 56 14 59 channel 4 10 156 14
+upright both 9: length 4 thumb 10 56 14 59 channel 4 10 156 14
+upright both 10: length 4 thumb 10 56 14 59 channel 4 10 156 14
+upright both 12: length 6 thumb 10 56 16 59 channel 4 11 156 15
+upright both 15: length 9 thumb 10 56 19 61 channel 5 12 155 16
+upright both 18: length 12 thumb 10 55 22 62 channel 6 14 154 18
+upright both 20: length 14 thumb 10 55 24 62 channel 6 15 154 19
+upright both 21: length 15 thumb 10 55 25 62 channel 6 15 154 19
+upright both 22: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 23: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 24: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 25: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 26: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 27: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 28: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 30: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 32: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 40: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both 80: length 22 thumb 10 55 32 66 channel 8 19 152 23
+upright both, no ticks 0: length 4 thumb 2 56 6 59 channel 4 2 156 6
+upright both, no ticks 3: length 4 thumb 2 56 6 59 channel 4 2 156 6
+upright both, no ticks 6: length 4 thumb 2 56 6 59 channel 4 2 156 6
+upright both, no ticks 9: length 4 thumb 2 56 6 59 channel 4 2 156 6
+upright both, no ticks 10: length 4 thumb 2 56 6 59 channel 4 2 156 6
+upright both, no ticks 12: length 6 thumb 2 56 8 59 channel 4 3 156 7
+upright both, no ticks 15: length 9 thumb 2 56 11 61 channel 5 4 155 8
+upright both, no ticks 18: length 12 thumb 2 55 14 62 channel 6 6 154 10
+upright both, no ticks 20: length 14 thumb 2 55 16 62 channel 6 7 154 11
+upright both, no ticks 21: length 15 thumb 2 55 17 62 channel 6 7 154 11
+upright both, no ticks 22: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 23: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 24: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 25: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 26: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 27: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 28: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 30: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 32: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 40: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright both, no ticks 80: length 22 thumb 2 55 24 66 channel 8 11 152 15
+upright selection 0: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 3: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 6: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 9: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 10: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 12: length 5 thumb 2 56 7 58 channel 3 2 156 5
+upright selection 15: length 8 thumb 2 55 10 59 channel 4 2 155 8
+upright selection 18: length 11 thumb 2 55 13 61 channel 5 3 154 9
+upright selection 20: length 13 thumb 2 55 15 62 channel 6 3 154 12
+upright selection 21: length 14 thumb 2 55 16 63 channel 6 3 153 12
+upright selection 22: length 15 thumb 2 55 17 63 channel 6 4 153 13
+upright selection 23: length 16 thumb 2 55 18 64 channel 7 3 153 15
+upright selection 24: length 17 thumb 2 55 19 64 channel 7 3 153 15
+upright selection 25: length 18 thumb 2 54 20 64 channel 7 4 152 16
+upright selection 26: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 27: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 28: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 30: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 32: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 40: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright selection 80: length 19 thumb 2 55 21 66 channel 8 4 152 16
+upright both, selection 0: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 3: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 6: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 9: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 10: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 12: length 4 thumb 10 56 14 59 channel 4 10 156 13
+upright both, selection 15: length 6 thumb 10 56 16 59 channel 4 11 156 14
+upright both, selection 18: length 10 thumb 10 56 20 61 channel 5 12 155 18
+upright both, selection 20: length 11 thumb 10 56 21 61 channel 5 12 155 18
+upright both, selection 21: length 12 thumb 10 56 22 61 channel 5 11 155 20
+upright both, selection 22: length 13 thumb 10 55 23 62 channel 6 12 154 21
+upright both, selection 23: length 13 thumb 10 55 23 62 channel 6 12 154 21
+upright both, selection 24: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 25: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 26: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 27: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 28: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 30: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 32: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 40: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright both, selection 80: length 24 thumb 10 55 34 66 channel 8 13 152 31
+upright fixed 0: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 3: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 6: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 9: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 10: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 12: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 15: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 18: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 20: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 21: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 22: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 23: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 24: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 25: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 26: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 27: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 28: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 30: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 32: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 40: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed 80: length 22 thumb 2 55 24 66 channel 8 10 152 14
+upright fixed, selection 0: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 3: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 6: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 9: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 10: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 12: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 15: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 18: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 20: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 21: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 22: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 23: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 24: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 25: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 26: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 27: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 28: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 30: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 32: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 40: length 22 thumb 2 55 24 64 channel 7 4 153 19
+upright fixed, selection 80: length 22 thumb 2 55 24 64 channel 7 4 153 19

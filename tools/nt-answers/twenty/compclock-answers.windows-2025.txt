@@ -1,0 +1,21 @@
+no handles, forever: 0 error dead
+no handles, a second: 0
+none, but a list: 0
+one, not set: 1
+three, not set: 3
+three, second set: 1
+one, second set: 1
+three, first two set: 0
+three, first two set, no time: 0
+one, no list: c000000d error dead
+a bad handle: c0000008 error dead
+an empty handle: c0000008 error dead
+one twice: 2 error dead
+30 handles: 1e error dead
+31 handles: 1f error dead
+32 handles: 20 error dead
+33 handles: c000000d error dead
+34 handles: c000000d error dead
+the process itself: c0000008
+a free mutex: 0, let go 1
+an event that resets: 0, still set 0

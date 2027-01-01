@@ -182,7 +182,10 @@ fn periodic_timers_and_waiting_for_several() {
     // 真 Windows 的题放宽到 6～20 次；这里只看周期的能反复等到、不会多过到点的次数：CI 的 Mac 虚拟机上醒得晚，
     // 错过的几次只算一次（真 Windows 也这样），300 毫秒只等到过 5 次。错过几次怎么算由 base_nt 的 periods_skip_what_was_missed 按确定的时间点测
     assert!((3..=20).contains(&count), "{count}");
-    cancel(&calls, timer);
+    // 最后一次等完到取消之间可能又到了一次点：取消不清掉这一次（真 Windows 也这样），取消时答的状态说有就先拿走它
+    if cancel(&calls, timer) == (Status::SUCCESS, 1) {
+        assert_eq!(wait_one(&calls, timer, Some(0)), Status::SUCCESS);
+    }
     assert_eq!(wait_one(&calls, timer, Some(-100 * MS)), Status::TIMEOUT);
 
     let (_, timer) = create(&calls, 0);

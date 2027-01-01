@@ -1,0 +1,20 @@
+update: create P-erase P-erase | now C-paint C-erase dirty 1 0 | P-paint black yes, seen yes
+redraw now: create P-erase P-erase | now C-paint C-erase dirty 1 0 | P-paint black yes, seen yes
+redraw erase now: create P-erase P-erase | now dirty 1 1 | P-paint C-paint C-erase black yes, seen yes
+draw on a dc: create P-erase P-erase | now dirty 1 0 | P-paint black yes, seen yes
+range: create P-erase P-erase | now B-paint B-erase P-colour dirty 1 0 | P-paint black no, seen yes
+pos: create P-erase P-erase | now B-paint B-erase P-colour dirty 1 0 | P-paint black no, seen yes
+focus: create P-erase P-erase | now dirty 1 1 | P-paint B-paint B-erase P-colour black no, seen yes
+update, parent partly dirty: create P-erase P-paint P-erase | now C-paint C-erase dirty 1 0 | P-paint black yes, seen yes
+update, parent dirty elsewhere: create P-erase P-paint P-erase | now C-paint C-erase dirty 1 0 | P-paint black yes, seen yes
+update, no erase asked: create P-erase P-paint P-erase | now C-paint C-erase dirty 1 0 | P-paint black yes, seen yes
+update, clips children: create P-erase P-erase C-erase | now C-paint dirty 1 0 | P-paint black no, seen yes
+redraw now, clips children: create P-erase P-erase C-erase | now C-paint dirty 1 0 | P-paint black no, seen yes
+redraw erase now, clips children: create P-erase P-erase C-erase | now C-erase dirty 1 1 | P-paint C-paint black no, seen yes
+draw on a dc, clips children: create P-erase P-erase C-erase | now dirty 1 0 | P-paint black no, seen yes
+range, clips children: create P-erase P-erase | now B-paint P-colour dirty 1 0 | P-paint black no, seen yes
+pos, clips children: create P-erase P-erase | now B-paint P-colour dirty 1 0 | P-paint black no, seen yes
+focus, clips children: create P-erase P-erase | now dirty 1 1 | P-paint B-paint P-colour black no, seen yes
+update, parent partly dirty, clips children: create P-erase P-paint P-erase C-erase | now C-paint dirty 1 0 | P-paint black no, seen yes
+update, parent dirty elsewhere, clips children: create P-erase P-paint P-erase C-erase | now C-paint dirty 1 0 | P-paint black no, seen yes
+update, no erase asked, clips children: create P-erase P-paint P-erase C-erase | now C-paint dirty 1 0 | P-paint black no, seen yes

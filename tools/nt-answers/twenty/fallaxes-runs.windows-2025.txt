@@ -1,0 +1,84 @@
+Segoe UI en-us from 0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 1: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 2: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI en-us from 3: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+Segoe UI en-us from 4: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 5: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+Segoe UI en-us from 6: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+Segoe UI en-us from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Segoe UI en-us from 8: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI en-us from 11: 00000000 1 1.00 none
+Segoe UI en-us from 12: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI en-us from 13: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 1: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 2: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Segoe UI zh-cn from 3: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Segoe UI zh-cn from 4: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 5: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Segoe UI zh-cn from 6: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Segoe UI zh-cn from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Segoe UI zh-cn from 8: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Segoe UI zh-cn from 11: 00000000 1 1.00 none
+Segoe UI zh-cn from 12: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+Segoe UI zh-cn from 13: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 1: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 2: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+No Such Font en-us from 3: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+No Such Font en-us from 4: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 5: 00000000 1 1.00 Microsoft JhengHei UI w400 s5 x0 sim0
+No Such Font en-us from 6: 00000000 1 1.00 Yu Gothic UI w400 s5 x0 sim0
+No Such Font en-us from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+No Such Font en-us from 8: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+No Such Font en-us from 11: 00000000 1 1.00 none
+No Such Font en-us from 12: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font en-us from 13: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 0: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 1: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 2: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+No Such Font zh-cn from 3: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+No Such Font zh-cn from 4: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 5: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+No Such Font zh-cn from 6: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+No Such Font zh-cn from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+No Such Font zh-cn from 8: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 9: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+No Such Font zh-cn from 11: 00000000 1 1.00 none
+No Such Font zh-cn from 12: 00000000 2 1.00 Segoe UI w400 s5 x0 sim0
+No Such Font zh-cn from 13: 00000000 1 1.00 Segoe UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 0: 00000000 7 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 1: 00000000 6 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 2: 00000000 5 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 3: 00000000 4 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 4: 00000000 3 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 5: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 6: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 8: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 9: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 11: 00000000 1 1.00 none
+Microsoft YaHei UI en-us from 12: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI en-us from 13: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 0: 00000000 7 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 1: 00000000 6 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 2: 00000000 5 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 3: 00000000 4 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 4: 00000000 3 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 5: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 6: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 7: 00000000 1 1.00 Malgun Gothic w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 8: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 9: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 10: 00000000 2 1.00 Segoe UI Emoji w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 11: 00000000 1 1.00 none
+Microsoft YaHei UI zh-cn from 12: 00000000 2 1.00 Microsoft YaHei UI w400 s5 x0 sim0
+Microsoft YaHei UI zh-cn from 13: 00000000 1 1.00 Microsoft YaHei UI w400 s5 x0 sim0
