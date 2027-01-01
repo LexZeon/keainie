@@ -7,7 +7,7 @@
 
 use base_nt::desk::Card;
 use base_nt::metrics::Rect;
-use base_nt::process::{id_from_mac, Listed, Times};
+use base_nt::process::{id_from_mac, Listed, ListedThread, Times};
 use base_nt::token::Token;
 use base_nt::Status;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -28,7 +28,21 @@ pub(crate) fn system(mac: u32) -> bool {
 
 pub(crate) fn desktop() -> Listed {
     let name = DESKTOP_IMAGE.rsplit('\\').next().unwrap_or_default().encode_utf16().collect();
-    Listed { id: id_from_mac(DESKTOP_MAC), parent: 0, name, threads: vec![DESKTOP_THREAD.into()] }
+    made(id_from_mac(DESKTOP_MAC), 0, name, DESKTOP_THREAD, 13)
+}
+
+/// 它们的次序号：照开始的时间来，再照号错开
+pub(crate) fn nth(id: u32) -> u64 {
+    crate::calls::sequence(times().created) + u64::from(id)
+}
+
+/// 单子里这两个的样子：开机时开始的，一条线程，等着
+fn made(id: u32, parent: u32, name: Vec<u16>, thread: u32, priority: u32) -> Listed {
+    let created = times().created;
+    let figures = base_nt::process::Figures { created, sequence: nth(id), priority, ..Default::default() };
+    let base = priority as i32;
+    let thread = ListedThread { id: thread.into(), created, priority: base, base, ..Default::default() };
+    Listed { id, parent, name, threads: vec![thread], figures }
 }
 
 /// 它的线程号，在发给线程的（从 0x80000 起）以外
@@ -80,7 +94,7 @@ pub(crate) fn card() -> Card {
 /// 进程单子里它那一条
 pub(crate) fn listed() -> Listed {
     let name = "explorer.exe".encode_utf16().collect();
-    Listed { id: process(), parent: PARENT, name, threads: vec![THREAD.into()] }
+    made(process(), PARENT, name, THREAD, 8)
 }
 
 /// 用户登录时的令牌：谁也没换过的那一个

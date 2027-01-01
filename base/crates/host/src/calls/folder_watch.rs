@@ -25,7 +25,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Opened { object: Object::File(file), .. } => file,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
-        if filter == 0 || filter & !notify::VALID != 0 || !file.is_folder() {
+        if filter & notify::VALID == 0 || filter & !(notify::VALID | notify::EXTENDED) != 0 || !file.is_folder() {
             return Err(Status::INVALID_PARAMETER);
         }
         if !self.memory.can_write(io_status_block, 16)

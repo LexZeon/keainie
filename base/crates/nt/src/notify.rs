@@ -29,6 +29,14 @@ pub const CREATION: u32 = 0x40;
 pub const SECURITY: u32 = 0x100;
 /// 文档「ZwNotifyChangeDirectoryFile」的 CompletionFilter 一共这几位（FILE_NOTIFY_VALID_MASK）
 pub const VALID: u32 = 0xFFF;
+/// 每条记录都要带上时间、大小、编号（文档「FILE_NOTIFY_EXTENDED_INFORMATION」）。我们的 ntdll 把 NtNotifyChangeDirectoryFileEx 的种类
+/// 放在 CompletionFilter 的最高位里交下来，不另开一个系统调用
+pub const EXTENDED: u32 = 0x8000_0000;
+/// 短记录、长记录里名字以前占几个字节
+const SHORT: usize = 12;
+const LONG: usize = 84;
+/// 长记录里从第 8 个字节起、上级的号以前的那一段：建、写、改、读四个时间，占多少、多大，属性、重解析标记，编号
+pub type Details = [u8; 64];
 /// 记着的名字最多这么多个，再多就从头记
 const MOST_KNOWN: usize = 50_000;
 /// 记着刚说过走了的几个
@@ -367,6 +375,10 @@ pub struct Watcher {
     /// 末条的起点，交给程序时把这里的 NextEntryOffset 清零
     last: usize,
     lost: bool,
+    /// 一条记录里名字以前占几个字节：[`SHORT`] 或 [`LONG`]
+    header: usize,
+    /// 长记录用：见过的名字那时候的样子，没了的那一条照它写
+    details: HashMap<Vec<u16>, Details>,
 }
 
 /// 给程序的：状态码和写进它的地方的字节
@@ -376,9 +388,13 @@ pub struct Taken {
     pub bytes: Vec<u8>,
 }
 
-/// 一条记录占几个字节（文档「FILE_NOTIFY_INFORMATION」：三个 DWORD、名字，对齐到 4 个字节）
-fn record_size(name: &[u16]) -> usize {
-    (12 + name.len() * 2).next_multiple_of(4)
+/// 一条记录占几个字节（文档「FILE_NOTIFY_INFORMATION」：三个 DWORD、名字，对齐到 4 个字节；长记录也是 4，twenty/dirchange.c）
+fn record_size(header: usize, name: &[u16]) -> usize {
+    (header + name.len() * 2).next_multiple_of(4)
+}
+
+fn word_at(bytes: &[u8], at: usize) -> Option<u32> {
+    bytes.get(at..)?.first_chunk().map(|word| u32::from_le_bytes(*word))
 }
 
 impl Watcher {
@@ -406,6 +422,67 @@ impl Watcher {
             changes: Vec::new(),
             last: 0,
             lost: false,
+            header: SHORT,
+            details: HashMap::new(),
+        }
+    }
+
+    /// 从头就要长记录（[`EXTENDED`]）
+    pub fn extended(mut self) -> Watcher {
+        self.header = LONG;
+        self
+    }
+
+    pub fn is_extended(&self) -> bool {
+        self.header == LONG
+    }
+
+    /// 长记录用：开始盯的时候 `name` 什么样
+    pub fn remember_details(&mut self, name: Vec<u16>, details: Details) {
+        if self.details.len() >= MOST_KNOWN {
+            self.details.clear();
+        }
+        self.details.insert(name, details);
+    }
+
+    /// 长记录用：给程序以前，把攒着的每一条的时间、大小、编号填上（twenty/dirchange.c 的 each、deep）。还在的照现在的样子，没了的照最后一回
+    /// 见到的；没见过的只有编号。`look` 答从盯着的文件夹算起的一个名字现在什么样，空名字是那个文件夹自己
+    pub fn describe(&mut self, look: impl Fn(&[u16]) -> Option<Details>) {
+        let mut at = 0;
+        let mut renamed: Option<Details> = None;
+        while let (Some(size), Some(action), Some(bytes)) =
+            (word_at(&self.changes, at), word_at(&self.changes, at + 4), word_at(&self.changes, at + LONG - 4))
+        {
+            let end = at + LONG + bytes as usize;
+            let Some(name) = self.changes.get(at + LONG..end) else { return };
+            let name: Vec<u16> = name.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
+            let here = action == Action::Added as u32 || action == Action::Modified as u32;
+            let details = if here || action == Action::RenamedNew as u32 {
+                let details = look(&name).or(renamed.take());
+                if let Some(details) = details {
+                    self.remember_details(name.clone(), details);
+                }
+                details
+            } else {
+                self.details.remove(&name).or_else(|| {
+                    let (_, id) = self.gone.iter().rev().find(|(gone, _)| *gone == name)?;
+                    let mut details = [0; 64];
+                    details[56..].copy_from_slice(&id.to_le_bytes());
+                    Some(details)
+                })
+            };
+            renamed = details.filter(|_| action == Action::RenamedOld as u32);
+            let parent = look(folder_of(&name));
+            if let Some(room) = self.changes.get_mut(at + 8..at + 72) {
+                room.copy_from_slice(&details.unwrap_or([0; 64]));
+            }
+            if let (Some(room), Some(parent)) = (self.changes.get_mut(at + 72..at + 80), parent) {
+                room.copy_from_slice(&parent[56..]);
+            }
+            if at == self.last {
+                return;
+            }
+            at += size as usize;
         }
     }
 
@@ -1006,8 +1083,8 @@ impl Watcher {
         // Server 2025 Window/watch_between、watch_pending：记录按 DWORD 排，末条只交到名字末尾。
         // 放不放得下也只算到名字末尾（watchroom.c：26 字节的一条，给 26 字节就收得到）。只给实际收到的记录扩容。
         let start = self.changes.len().next_multiple_of(4);
-        let size = record_size(name);
-        if 12 + name.len() * 2 > self.most.saturating_sub(start) {
+        let size = record_size(self.header, name);
+        if self.header + name.len() * 2 > self.most.saturating_sub(start) {
             self.lose();
             return;
         }
@@ -1022,9 +1099,11 @@ impl Watcher {
         }
         self.changes.resize(start, 0);
         self.last = start;
-        for word in [size as u32, action as u32, (name.len() * 2) as u32] {
+        for word in [size as u32, action as u32] {
             self.changes.extend_from_slice(&word.to_le_bytes());
         }
+        self.changes.resize(start + self.header - 4, 0);
+        self.changes.extend_from_slice(&((name.len() * 2) as u32).to_le_bytes());
         self.changes.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
     }
 
@@ -1658,6 +1737,46 @@ mod tests {
         let Some(taken) = watcher.take(room) else { return Vec::new() };
         assert_eq!(taken.status, Status::SUCCESS);
         unpack(&taken.bytes)
+    }
+
+    /// twenty/dirchange.c 的 each：长记录 84 字节再接名字，带着文件和文件夹的编号；没了的那条照见过的写
+    #[test]
+    fn long_records_carry_what_the_file_was_like() {
+        let units = |name: &str| name.encode_utf16().collect::<Vec<u16>>();
+        let about = |size: u64, id: u64| {
+            let mut all: Details = [0; 64];
+            all[40..48].copy_from_slice(&size.to_le_bytes());
+            all[56..].copy_from_slice(&id.to_le_bytes());
+            all
+        };
+        let mut watcher = Watcher::new(ALL, true, START, 4096).extended();
+        watcher.remember_details(units("old.txt"), about(3, 31));
+        watcher.has([file("old.txt", 31)]);
+        watcher.saw(&[event("new.txt", Some(now(32, 5, 1001, 1001)))]);
+        watcher.saw(&[Happened { removed: true, file: Some(31), ..event("old.txt", None) }]);
+        watcher.settle();
+        let (added, folder) = (units("new.txt"), about(0, 9));
+        watcher.describe(|name| match name {
+            [] => Some(folder),
+            name => (name == added).then(|| about(5, 32)),
+        });
+        let bytes = watcher.take(4096).expect("有两条").bytes;
+        let mut told = Vec::new();
+        let mut at = 0;
+        loop {
+            let word = |i: usize| u32::from_le_bytes(bytes[at + i..at + i + 4].try_into().unwrap());
+            let long = |i: usize| u64::from_le_bytes(bytes[at + i..at + i + 8].try_into().unwrap());
+            told.push((word(4), long(8 + 40), long(64), long(72), word(80)));
+            assert_eq!(word(0) % 4, 0);
+            if word(0) == 0 {
+                break;
+            }
+            assert_eq!(word(0), 84 + 14 + 2);
+            at += word(0) as usize;
+        }
+        told.sort();
+        assert_eq!(told.first(), Some(&(1, 5, 32, 9, 14)));
+        assert!(told.contains(&(2, 3, 31, 9, 14)), "{told:?}");
     }
 
     fn unpack(bytes: &[u8]) -> Vec<String> {

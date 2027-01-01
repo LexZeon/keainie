@@ -69,6 +69,9 @@ fn shared_data() -> Result<(), Error> {
         writer.add(SYSTEM_CALL_FLAG as usize - page).write(1);
         let at = writer.add(crate::wine::SHARED_PROCESSOR_FEATURES);
         at.copy_from_nonoverlapping(features.as_ptr(), features.len());
+        for (at, bytes) in facts() {
+            writer.add(at).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        }
         crate::clock::prepare(writer);
     }
     if !crate::pages::same_memory(page as u64, writer as u64, PAGE as u64) {
@@ -80,6 +83,79 @@ fn shared_data() -> Result<(), Error> {
     }
     // 安全：同上，writer 一直留着
     unsafe { crate::clock::start(writer) }.map_err(Error::Memory)
+}
+
+/// 共享数据页里开机以后就不变的那些栏（文档「KUSER_SHARED_DATA structure」；位置照 Wine 的 `include/ddk/wdm.h`）：运行库、任务管理器一类的
+/// 软件不调函数、直接从这里取系统目录和版本号。值照真 Windows（tools/nt-answers/twenty/sharedpage.c）。有意空着的：计数器怎么绕过系统调用
+/// 读（0x3c6，说「不能绕」）、拿计数器推时间的那几格（0x340～0x369）、处理器扩展状态（0x3d8）
+fn facts() -> Vec<(usize, Vec<u8>)> {
+    let word = |at: usize, value: u32| (at, value.to_le_bytes().to_vec());
+    let long = |at: usize, value: u64| (at, value.to_le_bytes().to_vec());
+    let root: Vec<u8> = "C:\\Windows".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let machine = crate::calls::machine();
+    let (processors, pages) = (machine.processors, machine.physical_pages);
+    // 本地时间差几秒、现在是不是夏令时。安全：都是自己的内存
+    let (behind, summer) = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut local);
+        (-local.tm_gmtoff * 10_000_000, local.tm_isdst)
+    };
+    let (low, high) = (behind as u32, (behind >> 32) as u32);
+    vec![
+        word(0x020, low),
+        word(0x024, high),
+        word(0x028, high),
+        // 两种程序都能跑的是 x64 的
+        word(0x02c, 0x8664_8664),
+        (0x030, root),
+        // 大页多大（文档「GetLargePageMinimum」）
+        word(0x244, 0x20_0000),
+        long(0x250, 1),
+        word(0x25c, 1),
+        word(0x260, 19045),
+        // 工作站版（VER_NT_WORKSTATION），x64（PROCESSOR_ARCHITECTURE_AMD64）
+        word(0x264, 1),
+        word(0x268, 1 | 9 << 16),
+        word(0x26c, 10),
+        word(0x270, 0),
+        word(0x2b4, 0x7ffe_ffff),
+        word(0x2b8, 0x8000_0000),
+        // 开机次数（起动钥的高 16 位也说 1，calls/identity.rs）
+        word(0x2c4, 1),
+        // VER_SUITE_SINGLEUSERTS，和 RtlGetVersion 说的一样
+        word(0x2d0, 0x100),
+        // 防执行是 OptIn（文档「GetSystemDEPPolicy」的 2，不是服务器版的默认）；让一下大约几拍
+        word(0x2d4, 2 << 8 | 0x40 << 16),
+        word(0x2d8, base_nt::names::SESSION),
+        word(0x2e0, 1),
+        word(0x2e8, u32::try_from(pages).unwrap_or(u32::MAX)),
+        // 提权、虚拟化、认安装程序都开着；多人同时登录的版才有 0x100
+        word(0x2f0, 0x1e),
+        long(0x2f8, 0xc3),
+        long(0x300, base_nt::info::PERFORMANCE_FREQUENCY),
+        word(0x330, std::process::id() | 0x1000_0000),
+        long(0x338, crate::progman::process().into()),
+        (0x36a, (processors as u16).to_le_bytes().to_vec()),
+        word(0x3a4, 1),
+        word(0x3c0, processors),
+        word(0x3c4, 1),
+        word(0x240, if summer > 0 { 2 } else { u32::from(has_summer()) }),
+    ]
+}
+
+/// 这个时区一年里有没有夏令时（GetTimeZoneInformation 没有的答 0、有的平时答 1）
+fn has_summer() -> bool {
+    // 安全：都是自己的内存
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        (0..12).any(|month| {
+            let then = now + month * 30 * 86_400;
+            let mut local: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&then, &mut local);
+            local.tm_isdst > 0
+        })
+    }
 }
 
 /// 共享数据页里处理器特性那 64 格（ADR 0264）：照这个进程自己执行 cpuid 看到的（Mac 上是 Rosetta 给的，程序看到的也是它）
@@ -124,5 +200,23 @@ fn place(at: usize, len: usize, access: i32) -> Result<(), Error> {
     match unsafe { libc::mmap(at as *mut _, len, access, flags, -1, 0) } {
         libc::MAP_FAILED => Err(Error::Memory(io::Error::last_os_error())),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// 各栏不叠在一起，也不碰时钟自己写的那几格（系统时间、中断时间、开机多久，crate::clock）
+    #[test]
+    fn facts_of_the_shared_page_keep_to_their_places() {
+        let mut all: Vec<(usize, usize)> = super::facts().iter().map(|(at, bytes)| (*at, at + bytes.len())).collect();
+        all.extend([(0x000, 0x020), (0x320, 0x330)]);
+        all.sort();
+        for pair in all.windows(2) {
+            assert!(pair[0].1 <= pair[1].0, "{pair:x?}");
+        }
+        assert!(all.last().is_some_and(|last| last.1 <= 0x1000));
+        let of = |at: usize| super::facts().into_iter().find(|fact| fact.0 == at).map(|fact| fact.1);
+        assert_eq!(of(0x260), Some(19045u32.to_le_bytes().to_vec()));
+        assert_eq!(of(0x26c), Some(vec![10, 0, 0, 0]));
     }
 }

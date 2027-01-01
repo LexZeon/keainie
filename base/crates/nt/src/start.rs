@@ -13,6 +13,8 @@ const STANDARD_INPUT: usize = 0x20;
 const STANDARD_OUTPUT: usize = 0x28;
 const STANDARD_ERROR: usize = 0x30;
 const CURRENT_DIRECTORY: usize = 0x38;
+/// 开它的程序用 SetDllDirectory 说过的文件夹：它找库也先看那儿（tools/nt-answers/twenty/dlldir.c），借来的 ntdll 在起动时读
+pub const LIBRARIES: usize = 0x50;
 const IMAGE_PATH: usize = 0x60;
 const COMMAND_LINE: usize = 0x70;
 const ENVIRONMENT: usize = 0x80;
@@ -47,6 +49,8 @@ struct Shape {
     handles: [usize; 3],
     /// 当前文件夹、映像路径、命令行、标题、桌面、lpReserved
     texts: [usize; 6],
+    /// [`LIBRARIES`]：没说过的整格是 0
+    libraries: usize,
     runtime: usize,
     numbers: usize,
     environment: usize,
@@ -58,6 +62,7 @@ const WIDE: Shape = Shape {
     fixed: FIXED,
     handles: [STANDARD_INPUT, STANDARD_OUTPUT, STANDARD_ERROR],
     texts: [CURRENT_DIRECTORY, IMAGE_PATH, COMMAND_LINE, WINDOW_TITLE, DESKTOP, SHELL_INFO],
+    libraries: LIBRARIES,
     runtime: RUNTIME_INFO,
     numbers: STARTUP_NUMBERS,
     environment: ENVIRONMENT,
@@ -69,6 +74,7 @@ const NARROW: Shape = Shape {
     fixed: 0x2a4,
     handles: [0x18, 0x1c, 0x20],
     texts: [0x24, 0x38, 0x40, 0x70, 0x78, 0x80],
+    libraries: 0x30,
     runtime: 0x88,
     numbers: 0x4c,
     environment: 0x48,
@@ -105,6 +111,8 @@ pub struct Startup {
     /// 没填的是开它的程序的那一串（`Startup/none`）
     pub desktop: String,
     pub shell: String,
+    /// [`LIBRARIES`]，没说过的是空的
+    pub libraries: String,
     /// 给 C 运行库的：msvcrt、libuv 在里面放文件描述符。多长都行，单数个字节也行（`Startup/blob_*`）
     pub runtime: Vec<u8>,
 }
@@ -157,6 +165,7 @@ impl Start<'_> {
         for (i, number) in self.startup.numbers.iter().enumerate() {
             put(&mut block, shape.numbers + i * 4, &number.to_le_bytes());
         }
+        let libraries = &*self.startup.libraries;
         let texts = [
             (self.directory, DIRECTORY_ROOM),
             (self.image, 0),
@@ -165,7 +174,8 @@ impl Start<'_> {
             (&self.startup.desktop, 0),
             (&self.startup.shell, 0),
         ];
-        for (at, (text, room)) in shape.texts.into_iter().zip(texts) {
+        let more = (!libraries.is_empty()).then_some((shape.libraries, (libraries, 0)));
+        for (at, (text, room)) in shape.texts.into_iter().zip(texts).chain(more) {
             let text = wide(text)?;
             // UNICODE_STRING：长度、能放多少（都是字节数，长度不算结尾的 0），再是地址（64 位的先隔 4 个字节）
             let length = u16::try_from(text.len() - 2).map_err(|_| Error::TooLong)?;
@@ -688,6 +698,7 @@ mod tests {
             title: "标题 abc".into(),
             desktop: r"winsta0\default".into(),
             shell: String::new(),
+            libraries: String::new(),
             runtime: (0..=254).chain(0..45).collect(),
         };
         let (block, shape, bytes) = raw(&full);
@@ -707,6 +718,14 @@ mod tests {
         assert_eq!((shape[3], bytes[3].as_slice()), ((3, 3, true), &[1u8, 2, 3][..]));
         let environment = u64::from_le_bytes(block[ENVIRONMENT..ENVIRONMENT + 8].try_into().unwrap());
         assert_eq!(environment % 8, 0, "后面的还是按 8 对齐");
+        // SetDllDirectory 说过的：没说过的整格是 0
+        let told = |libraries: &str| {
+            let (block, ..) = raw(&Startup { libraries: libraries.into(), ..Startup::default() });
+            let at = u64::from_le_bytes(block[LIBRARIES + 8..LIBRARIES + 16].try_into().unwrap()) as usize;
+            (block[LIBRARIES..LIBRARIES + 4].to_vec(), (at != 0).then(|| block[at..at + 6].to_vec()))
+        };
+        assert_eq!(told(""), (vec![0; 4], None));
+        assert_eq!(told(r"C:"), (vec![4, 0, 6, 0], Some(vec![b'C', 0, b':', 0, 0, 0])));
         let long = Startup { runtime: vec![0; 65534], ..Startup::default() };
         assert_eq!(raw(&long).1[3], (65534, 65534, true));
         let long = Startup { runtime: vec![0; 65536], ..Startup::default() };

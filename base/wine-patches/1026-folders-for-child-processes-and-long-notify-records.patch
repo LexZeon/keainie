@@ -1,0 +1,352 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll、kernelbase：找库的文件夹传给子进程，盯文件夹的长记录，几个 Rtl 函数
+
+上级用 SetDllDirectory 说过的文件夹，它起的子进程、孙进程起动时和以后 LoadLibrary 都要用（放在启动参数的 DllPath 里），
+GetDllDirectory 也问得到；答 0 的时候最后的错误码清成 0。以前子进程会说缺库。
+NtNotifyChangeDirectoryFileEx 和 ReadDirectoryChangesExW：每条记录带时间、大小、属性、文件和文件夹的编号。
+RtlGetNtSystemRoot、RtlIsMultiSessionSku、RtlGetSuiteMask 这类读系统共享页的小函数九个。
+照真 Windows 2022、2025 和 32 位的答案写，答案在 tools/nt-answers/twenty 的 dlldir.c、dirchange.c、sharedpage.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1246,6 +1246,7 @@
+ @ stdcall -import ReadConsoleOutputCharacterW(long ptr long long ptr)
+ @ stdcall -import ReadConsoleOutputW(long ptr long long ptr)
+ @ stdcall -import ReadConsoleW(long ptr long ptr ptr)
++@ stdcall -import ReadDirectoryChangesExW(long ptr long long long ptr ptr ptr long)
+ @ stdcall -import ReadDirectoryChangesW(long ptr long long long ptr ptr ptr)
+ @ stdcall -import ReadFile(long ptr long ptr ptr)
+ @ stdcall -import ReadFileEx(long ptr long ptr ptr)
+--- a/dlls/kernel32/module.c
++++ b/dlls/kernel32/module.c
+@@ -97,6 +97,7 @@
+     status = LdrGetDllDirectory( &str );
+     if (status == STATUS_BUFFER_TOO_SMALL) status = STATUS_SUCCESS;
+     if (!set_ntstatus( status )) return 0;
++    if (!str.Length) SetLastError( ERROR_SUCCESS );
+     return str.Length / sizeof(WCHAR);
+ }
+ 
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -4459,21 +4459,29 @@
+ }
+ 
+ /****************************************************************************
+- *	ReadDirectoryChangesW   (kernelbase.@)
++ *	ReadDirectoryChangesExW   (kernelbase.@)
+  */
+-BOOL WINAPI DECLSPEC_HOTPATCH ReadDirectoryChangesW( HANDLE handle, LPVOID buffer, DWORD len,
++BOOL WINAPI DECLSPEC_HOTPATCH ReadDirectoryChangesExW( HANDLE handle, LPVOID buffer, DWORD len,
+                                                      BOOL subtree, DWORD filter, LPDWORD returned,
+                                                      LPOVERLAPPED overlapped,
+-                                                     LPOVERLAPPED_COMPLETION_ROUTINE completion )
++                                                     LPOVERLAPPED_COMPLETION_ROUTINE completion,
++                                                     READ_DIRECTORY_NOTIFY_INFORMATION_CLASS class )
+ {
+     OVERLAPPED ov, *pov;
+     IO_STATUS_BLOCK *ios;
+     NTSTATUS status;
+     LPVOID cvalue = NULL;
+ 
+-    TRACE( "%p %p %08lx %d %08lx %p %p %p\n",
+-           handle, buffer, len, subtree, filter, returned, overlapped, completion );
++    TRACE( "%p %p %08lx %d %08lx %p %p %p %d\n",
++           handle, buffer, len, subtree, filter, returned, overlapped, completion, class );
+ 
++    /* the third kind came with Windows 11 24H2 (twenty/dirchange.c, odd) */
++    if (class != ReadDirectoryNotifyInformation && class != ReadDirectoryNotifyExtendedInformation)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
+     if (!overlapped)
+     {
+         memset( &ov, 0, sizeof ov );
+@@ -4490,9 +4498,10 @@
+     ios = (PIO_STATUS_BLOCK)pov;
+     ios->Status = STATUS_PENDING;
+ 
+-    status = NtNotifyChangeDirectoryFile( handle, completion && overlapped ? NULL : pov->hEvent,
++    status = NtNotifyChangeDirectoryFileEx( handle, completion && overlapped ? NULL : pov->hEvent,
+                                           completion && overlapped ? invoke_completion : NULL,
+-                                          cvalue, ios, buffer, len, filter, subtree );
++                                          cvalue, ios, buffer, len, filter, subtree,
++                                            (DIRECTORY_NOTIFY_INFORMATION_CLASS)class );
+     if (status == STATUS_PENDING)
+     {
+         if (overlapped) return TRUE;
+@@ -4502,6 +4511,19 @@
+     }
+     if (!overlapped) CloseHandle( ov.hEvent );
+     return set_ntstatus( status );
++}
++
++
++/***********************************************************************
++ *	ReadDirectoryChangesW   (kernelbase.@)
++ */
++BOOL WINAPI DECLSPEC_HOTPATCH ReadDirectoryChangesW( HANDLE handle, LPVOID buffer, DWORD len,
++                                                     BOOL subtree, DWORD filter, LPDWORD returned,
++                                                     LPOVERLAPPED overlapped,
++                                                     LPOVERLAPPED_COMPLETION_ROUTINE completion )
++{
++    return ReadDirectoryChangesExW( handle, buffer, len, subtree, filter, returned, overlapped, completion,
++                                    ReadDirectoryNotifyInformation );
+ }
+ 
+ 
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1291,6 +1291,7 @@
+ @ stdcall ReadConsoleOutputCharacterW(long ptr long long ptr)
+ @ stdcall ReadConsoleOutputW(long ptr long long ptr)
+ @ stdcall ReadConsoleW(long ptr long ptr ptr)
++@ stdcall ReadDirectoryChangesExW(long ptr long long long ptr ptr ptr long)
+ @ stdcall ReadDirectoryChangesW(long ptr long long long ptr ptr ptr)
+ @ stdcall ReadFile(long ptr long ptr ptr)
+ @ stdcall ReadFileEx(long ptr long ptr ptr)
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -142,8 +142,8 @@
+                                                            const STARTUPINFOW *startup )
+ {
+     RTL_USER_PROCESS_PARAMETERS *params;
+-    UNICODE_STRING imageW, curdirW, cmdlineW, titleW, desktopW, shellW, runtimeW, newdirW;
+-    WCHAR imagepath[MAX_PATH];
++    UNICODE_STRING imageW, curdirW, cmdlineW, titleW, desktopW, shellW, runtimeW, newdirW, dlldirW;
++    WCHAR imagepath[MAX_PATH], dlldir[MAX_PATH + 1];
+     WCHAR *envW = env;
+ 
+     if (!GetLongPathNameW( filename, imagepath, MAX_PATH )) lstrcpynW( imagepath, filename, MAX_PATH );
+@@ -179,7 +179,13 @@
+     runtimeW.Buffer = (WCHAR *)startup->lpReserved2;
+     /* Startup/blob_no_pointer：只给了长度时子进程看到空数据，父进程不能读空地址。 */
+     runtimeW.Length = runtimeW.MaximumLength = runtimeW.Buffer ? startup->cbReserved2 : 0;
+-    if (RtlCreateProcessParametersEx( &params, &imageW, NULL, cur_dir ? &curdirW : NULL,
++    /* the directory given to SetDllDirectory() is also where the new process looks for its own libraries
++     * (dlldir.c); an empty one, or those of AddDllDirectory(), are not passed on */
++    dlldirW.Buffer = dlldir;
++    dlldirW.Length = 0;
++    dlldirW.MaximumLength = sizeof(dlldir);
++    if (LdrGetDllDirectory( &dlldirW )) dlldirW.Length = 0;
++    if (RtlCreateProcessParametersEx( &params, &imageW, dlldirW.Length ? &dlldirW : NULL, cur_dir ? &curdirW : NULL,
+                                       &cmdlineW, envW, &titleW, &desktopW,
+                                       &shellW, &runtimeW, PROCESS_PARAMS_FLAG_NORMALIZED ))
+     {
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -5384,9 +5384,9 @@
+         version_init();
+         open_known_dll_ntdir();
+ 
+-        default_load_path = peb->ProcessParameters->DllPath.Buffer;
+-        if (!default_load_path)
+-            get_dll_load_path( peb->ProcessParameters->ImagePathName.Buffer, NULL, dll_safe_mode, &default_load_path );
++        /* what the parent had given to SetDllDirectory() */
++        if (peb->ProcessParameters->DllPath.Length) LdrSetDllDirectory( &peb->ProcessParameters->DllPath );
++        get_dll_load_path( peb->ProcessParameters->ImagePathName.Buffer, dll_directory.Buffer, dll_safe_mode, &default_load_path );
+ 
+         if (NtCurrentTeb()->WowTebOffset) init_wow64( context );
+ 
+--- a/dlls/ntdll/misc.c
++++ b/dlls/ntdll/misc.c
+@@ -25,6 +25,7 @@
+ #define WIN32_NO_STATUS
+ #include "wine/debug.h"
+ #include "ntdll_misc.h"
++#include "ddk/wdm.h"
+ #include "wmistr.h"
+ #include "evntrace.h"
+ #include "evntprov.h"
+@@ -610,4 +611,19 @@
+     TRACE( "%p\n", subscription );
+     RtlFreeHeap( GetProcessHeap(), 0, subscription );
+     return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *              NtNotifyChangeDirectoryFileEx   (NTDLL.@)
++ *
++ * The longer records are asked for with the top bit of the filter (base: nt/src/notify.rs, EXTENDED).
++ */
++NTSTATUS WINAPI NtNotifyChangeDirectoryFileEx( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_param,
++                                               IO_STATUS_BLOCK *io, void *buffer, ULONG len, ULONG filter,
++                                               BOOLEAN subtree, DIRECTORY_NOTIFY_INFORMATION_CLASS class )
++{
++    if (class != DirectoryNotifyInformation && class != DirectoryNotifyExtendedInformation) return STATUS_INVALID_PARAMETER;
++    if (!filter || filter & 0x80000000) return STATUS_INVALID_PARAMETER;
++    if (class == DirectoryNotifyExtendedInformation) filter |= 0x80000000;
++    return NtNotifyChangeDirectoryFile( handle, event, apc, apc_param, io, buffer, len, filter, subtree );
+ }
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -282,6 +282,7 @@
+ @ stdcall -syscall NtMapViewOfSectionEx(long long ptr ptr ptr long long ptr long)
+ # @ stub NtModifyBootEntry
+ @ stdcall -syscall NtNotifyChangeDirectoryFile(long long ptr ptr ptr ptr long long long)
++@ stdcall NtNotifyChangeDirectoryFileEx(long long ptr ptr ptr ptr long long long long)
+ @ stdcall -syscall NtNotifyChangeKey(long long ptr ptr ptr long long ptr long long)
+ @ stdcall -syscall NtNotifyChangeMultipleKeys(long long ptr long ptr ptr ptr long long ptr long long)
+ @ stdcall -syscall=0x0058 NtOpenDirectoryObject(ptr long ptr)
+@@ -740,6 +741,9 @@
+ @ stdcall RtlFreeThreadActivationContextStack()
+ @ stdcall RtlFreeUnicodeString(ptr)
+ @ stdcall RtlFreeUserStack(ptr)
++@ stdcall RtlGetActiveConsoleId()
++@ stdcall -ret64 RtlGetConsoleSessionForegroundProcessId()
++@ stdcall RtlGetCurrentServiceSessionId()
+ @ stdcall RtlGetDeviceFamilyInfoEnum(ptr ptr ptr)
+ @ stdcall RtlGUIDFromString(ptr ptr)
+ @ stub RtlGenerate8dot3Name
+@@ -776,6 +780,7 @@
+ # @ stub RtlGetNextRange
+ @ stdcall RtlGetNtGlobalFlags()
+ @ stdcall RtlGetNtProductType(ptr)
++@ stdcall RtlGetNtSystemRoot()
+ @ stdcall RtlGetNtVersionNumbers(ptr ptr ptr)
+ @ stdcall RtlGetOwnerSecurityDescriptor(ptr ptr ptr)
+ @ stdcall RtlGetProductInfo(long long long long ptr)
+@@ -785,6 +790,7 @@
+ @ stdcall RtlGetSearchPath(ptr)
+ # @ stub RtlGetSecurityDescriptorRMControl
+ # @ stub RtlGetSetBootStatusData
++@ stdcall RtlGetSuiteMask()
+ @ stdcall RtlGetSystemPreferredUILanguages(long long ptr ptr ptr)
+ @ stdcall -ret64 RtlGetSystemTimePrecise()
+ @ stdcall RtlGetThreadErrorMode()
+@@ -874,10 +880,13 @@
+ @ stdcall -arch=x86_64 -norelay RtlIsEcCode(ptr)
+ @ stdcall RtlIsGenericTableEmpty(ptr)
+ # @ stub RtlIsGenericTableEmptyAvl
++@ stdcall RtlIsMultiSessionSku()
++@ stdcall RtlIsMultiUsersInSessionSku()
+ @ stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr)
+ @ stdcall RtlIsNormalizedString(long wstr long ptr)
+ @ stdcall RtlIsProcessorFeaturePresent(long)
+ # @ stub RtlIsRangeAvailable
++@ stdcall RtlIsStateSeparationEnabled()
+ @ stdcall RtlIsTextUnicode(ptr long ptr)
+ # @ stub RtlIsThreadWithinLoaderCallout
+ @ stdcall RtlIsValidHandle(ptr ptr)
+@@ -950,6 +959,7 @@
+ @ stdcall RtlQueryAtomInAtomTable(ptr long ptr ptr ptr ptr)
+ @ stdcall RtlQueryDepthSList(ptr)
+ @ stdcall RtlQueryDynamicTimeZoneInformation(ptr)
++@ stdcall RtlQueryElevationFlags(ptr)
+ @ stdcall RtlQueryEnvironmentVariable_U(ptr ptr ptr)
+ @ stdcall RtlQueryEnvironmentVariable(ptr ptr long ptr long ptr)
+ @ stdcall RtlQueryHeapInformation(long long ptr long ptr)
+@@ -1369,6 +1379,7 @@
+ @ stdcall -private ZwMapViewOfSectionEx(long long ptr ptr ptr long long ptr long) NtMapViewOfSectionEx
+ # @ stub ZwModifyBootEntry
+ @ stdcall -private ZwNotifyChangeDirectoryFile(long long ptr ptr ptr ptr long long long) NtNotifyChangeDirectoryFile
++@ stdcall -private ZwNotifyChangeDirectoryFileEx(long long ptr ptr ptr ptr long long long long) NtNotifyChangeDirectoryFileEx
+ @ stdcall -private ZwNotifyChangeKey(long long ptr ptr ptr long long ptr long long) NtNotifyChangeKey
+ @ stdcall -private ZwNotifyChangeMultipleKeys(long long ptr long ptr ptr ptr long long ptr long long) NtNotifyChangeMultipleKeys
+ @ stdcall -private ZwOpenDirectoryObject(ptr long ptr) NtOpenDirectoryObject
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -363,7 +363,7 @@
+             NtClose( hkey2 );
+         }
+ 
+-        /* FIXME: get wSuiteMask */
++        version->wSuiteMask = VER_SUITE_SINGLEUSERTS;  /* one person at a time, as the workstation editions say (twenty/shared.c) */
+     }
+ 
+     NtClose( hkey );
+@@ -652,8 +652,58 @@
+ {
+     if (type) *type = current_version->wProductType;
+     return TRUE;
++}
++
++/* These read what the system keeps in the shared page (twenty/shared.c, calls). */
++
++const WCHAR * WINAPI RtlGetNtSystemRoot(void)
++{
++    return (const WCHAR *)user_shared_data->NtSystemRoot;
++}
++
++ULONG WINAPI RtlGetSuiteMask(void)
++{
++    return user_shared_data->SuiteMask;
++}
++
++ULONG WINAPI RtlGetActiveConsoleId(void)
++{
++    return user_shared_data->ActiveConsoleId;
++}
++
++ULONGLONG WINAPI RtlGetConsoleSessionForegroundProcessId(void)
++{
++    return user_shared_data->ConsoleSessionForegroundProcessId;
++}
++
++ULONG WINAPI RtlGetCurrentServiceSessionId(void)
++{
++    return 0;
+ }
+ 
++/* many people at once is a server edition, or a multi-session one */
++BOOLEAN WINAPI RtlIsMultiSessionSku(void)
++{
++    return (user_shared_data->SharedDataFlags & 0x100) != 0;
++}
++
++BOOLEAN WINAPI RtlIsMultiUsersInSessionSku(void)
++{
++    return FALSE;
++}
++
++BOOLEAN WINAPI RtlIsStateSeparationEnabled(void)
++{
++    return FALSE;
++}
++
++/* elevation, file and registry virtualization, installer detection */
++NTSTATUS WINAPI RtlQueryElevationFlags( ULONG *flags )
++{
++    *flags = (user_shared_data->SharedDataFlags >> 1) & 7;
++    return STATUS_SUCCESS;
++}
++
+ static inline UCHAR version_update_condition(UCHAR *last_condition, UCHAR condition)
+ {
+     switch (*last_condition)
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -25,6 +25,12 @@
+ extern "C" {
+ #endif
+ 
++typedef enum _READ_DIRECTORY_NOTIFY_INFORMATION_CLASS
++{
++    ReadDirectoryNotifyInformation = 1,
++    ReadDirectoryNotifyExtendedInformation,
++} READ_DIRECTORY_NOTIFY_INFORMATION_CLASS, *PREAD_DIRECTORY_NOTIFY_INFORMATION_CLASS;
++
+ #ifndef WINBASEAPI
+ #ifdef _KERNEL32_
+ #define WINBASEAPI
+@@ -2315,6 +2321,7 @@
+ WINADVAPI  BOOL        WINAPI ReadEventLogA(HANDLE,DWORD,DWORD,LPVOID,DWORD,DWORD *,DWORD *);
+ WINADVAPI  BOOL        WINAPI ReadEventLogW(HANDLE,DWORD,DWORD,LPVOID,DWORD,DWORD *,DWORD *);
+ #define                       ReadEventLog WINELIB_NAME_AW(ReadEventLog)
++WINBASEAPI BOOL        WINAPI ReadDirectoryChangesExW(HANDLE,LPVOID,DWORD,BOOL,DWORD,LPDWORD,LPOVERLAPPED,LPOVERLAPPED_COMPLETION_ROUTINE,READ_DIRECTORY_NOTIFY_INFORMATION_CLASS);
+ WINBASEAPI BOOL        WINAPI ReadDirectoryChangesW(HANDLE,LPVOID,DWORD,BOOL,DWORD,LPDWORD,LPOVERLAPPED,LPOVERLAPPED_COMPLETION_ROUTINE);
+ WINADVAPI  DWORD       WINAPI ReadEncryptedFileRaw(PFE_EXPORT_FUNC,PVOID,PVOID);
+ WINBASEAPI BOOL        WINAPI ReadFile(HANDLE,LPVOID,DWORD,LPDWORD,LPOVERLAPPED);
+--- a/include/ddk/wdm.h
++++ b/include/ddk/wdm.h
+@@ -1964,6 +1964,7 @@
+ NTSTATUS  WINAPI ZwLockVirtualMemory(HANDLE,PVOID*,SIZE_T*,ULONG);
+ NTSTATUS  WINAPI ZwMakeTemporaryObject(HANDLE);
+ NTSTATUS  WINAPI ZwMapViewOfSection(HANDLE,HANDLE,PVOID*,ULONG,SIZE_T,const LARGE_INTEGER*,SIZE_T*,SECTION_INHERIT,ULONG,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeDirectoryFileEx(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,BOOLEAN,DIRECTORY_NOTIFY_INFORMATION_CLASS);
+ NTSTATUS  WINAPI ZwNotifyChangeKey(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,BOOLEAN,PVOID,ULONG,BOOLEAN);
+ NTSTATUS  WINAPI ZwOpenDirectoryObject(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES);
+ NTSTATUS  WINAPI ZwOpenEvent(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES *);

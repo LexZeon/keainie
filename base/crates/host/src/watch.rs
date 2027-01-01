@@ -496,6 +496,10 @@ impl Shared {
         loop {
             let mut state = self.lock();
             let Some(room) = state.waiting.front().map(|request| request.room) else { return };
+            let State { watcher, root, .. } = &mut *state;
+            if watcher.is_extended() {
+                watcher.describe(|name| crate::files::notified(&path_of(root, name)));
+            }
             let taken = match state.watcher.take(room) {
                 Some(taken) => taken,
                 None if state.gone => Taken { status: Status::DELETE_PENDING, bytes: Vec::new() },
@@ -811,11 +815,15 @@ fn windows_name(rest: &Path) -> Vec<u16> {
     shown(&parts.join("\\")).encode_utf16().collect()
 }
 
+/// 从盯着的文件夹算起的 `name` 在 Mac 上的路径
+fn path_of(root: &Path, name: &[u16]) -> PathBuf {
+    root.join(unshown(String::from_utf16_lossy(name)).replace('\\', "/"))
+}
+
 /// 从盯着的文件夹算起的 `name`（[`windows_name`]）现在在不在、什么样，只差大小写的不是它。文件夹刚搬走、还没跟过去的，照新地方看
 fn there(root: &Path, place: &[Arc<Anchor>], name: &[u16]) -> Option<Now> {
-    let rest = unshown(String::from_utf16_lossy(name)).replace('\\', "/");
     let see = |root: &Path| {
-        let path = root.join(&rest);
+        let path = path_of(root, name);
         look(&path, Vec::new(), 0).now.filter(|_| !is_recased(&path))
     };
     see(root).or_else(|| see(&place.first()?.path().filter(|now| now != root)?))
@@ -876,7 +884,9 @@ impl Watch {
     /// 从现在起盯着 `root`（`id` 是它在哪个盘上、几号）。起不来答 None
     pub fn start(root: PathBuf, id: (u64, u64), filter: u32, subtree: bool, most: usize) -> Option<Watch> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i128;
-        let watcher = Watcher::new(filter, subtree, since, most);
+        let extended = filter & base_nt::notify::EXTENDED != 0;
+        let watcher = Watcher::new(filter & base_nt::notify::VALID, subtree, since, most);
+        let watcher = if extended { watcher.extended() } else { watcher };
         let state = State::new(root.clone(), watcher, Anchor::up_from(&root, moved));
         let mark = streams::new_mark();
         let shared = Arc::new(Shared { id, mark, state: Mutex::new(state) });
@@ -885,7 +895,14 @@ impl Watch {
         }
         // 放了记号再列：中间来的在表里，不会说成新的（程序这时候还没拿到答复，分不出先后）
         let names = first_names(&root);
+        // 长记录里没了的那一条也带着时间和大小：先记下来。名字太多的不看，没了的只说编号
+        let few = names.as_ref().filter(|names| extended && names.len() <= base_nt::notify::MOST_RECHECKED);
+        let seen = |(name, ..): &Listed| Some((name.clone(), crate::files::notified(&path_of(&root, name))?));
+        let details: Vec<_> = few.into_iter().flatten().filter_map(seen).collect();
         let mut state = shared.lock();
+        for (name, details) in details {
+            state.watcher.remember_details(name, details);
+        }
         if let Some(names) = names {
             state.watcher.has(names);
         }

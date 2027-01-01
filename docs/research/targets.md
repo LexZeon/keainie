@@ -109,6 +109,8 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 |---|---|---|---|---|
 | 第一批十四款 | 2026-12-30，v5-112 | 9 / 14 | 9 / 14 | 14 / 14 开到主界面 |
 | 第二批二十款 | 2026-12-30，v5-113 | 14 / 20 | 9 / 20 | 16 / 20；剩 DevWinUI Gallery（往前走了一道，停在 ALPC 端口）、NanaZip（系统 XAML），PhotoDemon、MusicPlayer2 缺另装的运行库，会说缺哪个 |
+| 第三批二十款 | 2026-12-31，v5-125 | 17 / 20 | 没分开数 | 18 / 20，十八款每款做成一件平常的事（v5-128）；剩 TrafficMonitor 缺 mfc140u（B271）、STranslate 自己要另装 .NET 10 |
+| 第四批二十款 | 2027-01-01，v5-127 | 16 / 20 | 没分开数 | 19 / 20，十九款每款做成一件平常的事（v5-128）；剩 Neovide 要 D3D12（B306） |
 
 ## 测量记录
 
@@ -128,9 +130,49 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 做成一件平常事的十五款：Notepad3、PicView、ImageGlass、Notepad--、Subtitle Edit、PE-bear、Unciv、CherryTree、LibreSprite、DOSBox Staging、MPC-BE（放得出视频），
 v5-127 又多六款：ConEmu、WindTerm、Tabby（带 Clink）里打命令、改命令、翻历史（[命令行](cmdline.md)），Lapce 写一段、存盘、终端里打命令，
 Flow Launcher 按 Alt+空格叫出来、算数、有小图标（[文件的缩略图](file-pictures.md)），UniGetUI 搜 7zip 列出七款。
-只看到主界面、还没做事的一款：ScreenToGif（开始窗好，编辑器要系统里有手势识别库，没有，B302）。
+v5-128 补上最后一款：ScreenToGif 在画板上画几笔、录成动图、存盘，录屏幕七秒 107 帧（[手势识别库](gestures.md)）。
+能开的十八款每款都做成了一件平常的事。
 
 三批合起来：头一次 9/14、14/20、17/20。
+
+### 第四批：再二十款没碰过的软件（2027-01-01，v5-127 那份底座，无窗口）
+
+都从官方或官方 GitHub 发布页下，核对过摘要。MuseScore、Tiled 只有 msi，用我们自己的安装程序解开。
+头一次十六款开得到主界面。四款没开成的根都不在那一款软件上：
+
+| 软件 | 看到的 | 根 |
+|---|---|---|
+| System Informer 4.0 | 自己崩 | 系统共享页（0x7ffe0000）里十几格空着，它不经系统调用直接读 |
+| Rainmeter 5.0.4 | 一开就退 | 盯文件夹没有长记录（`ReadDirectoryChangesExW`）；分层窗口不带图只换透明度时图没了 |
+| TreeSheets 2.27.6 | 先弹一个警告框 | 系统库自报的文件版本是 Wine 的，它判成「没用对清单」；六百多个库一个都没对上 |
+| Wireshark 5.0.1（开得到，连弹七个缺库框） | | 上级用 `SetDllDirectory` 说过的文件夹，子进程没接着用 |
+| Neovide 0.17.7 | 退出 101 | 成品里 D3D12 一直不通：Wine 的 d3d12 认不得 DXMT 的 dxgi（B306，没修） |
+
+修后十九款，每款做成一件平常的事：
+
+| 软件 | 框架 | 做成的事 |
+|---|---|---|
+| Greenshot 1.3.328 | WinForms | 打开一张图到它的编辑器 |
+| Pencil2D 0.7.2 | Qt 5 | 画一笔，存成动画文件 |
+| TreeSheets 2.27.6 | wxWidgets | 新建一张表，填两格 |
+| x64dbg 2026.05.27 | Qt，调试器 | 调试一个小程序：停在入口、往下跑到结束 |
+| Prism Launcher 12.0.0 | Qt 6 | 联网列出版本，新建一个实例（下载到一半我停了） |
+| System Informer 4.0 | 直接用系统调用 | 列出进程，用了多少处理器、内存、读写都有数 |
+| Zotero 11.0.1 | Gecko | 新建一条书目，填书名 |
+| Rainmeter 5.0.4 | 分层窗口 | 桌面小部件在走 |
+| Geany 2.1 | GTK 3 | 打字，存成文件 |
+| Xournal++ 1.3.8 | GTK 3 | 手写一笔 |
+| Wireshark 5.0.1 | Qt 6 | 打开一份抓包，六个包解得对 |
+| LosslessCut 3.70.2 | Electron、ffmpeg | 打开一段视频，导出一份 |
+| GoldenDict-ng 26.11.3 | Qt WebEngine | 联网查一个词 |
+| Mindustry 160.9 | Java、LibGDX | 开一局自定义地图，在跑 |
+| SolveSpace 3.3 | 自绘、OpenGL | 画一个带约束的方块，存盘 |
+| QOwnNotes 27.1.0 | Qt 6 | 走完向导，笔记开得到 |
+| Qalculate 5.13.2 | Qt 6 | 2^10+√16＝1028 |
+| MuseScore 4.7.8 | Qt Quick | 新建长笛谱，写八个音 |
+| Tiled 1.12.2 | Qt 6 | 新建一张地图，存盘 |
+
+四批合起来：头一次 9/14、14/20、17/20、16/20。
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

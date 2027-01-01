@@ -1,0 +1,30 @@
+\??\C: 属性40 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\c: 属性40 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\DosDevices\C: 属性40 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\GLOBAL??\C: 属性40 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\GLOBALROOT\??\C: 属性40 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\Q: 属性40 权1 开 c0000034
+\??\C:\ 属性40 权1 开 c0000024
+\??\NUL 属性40 权1 开 00000000 读 00000000 长18 要对1 指着 \Device\Null
+\??\PIPE 属性40 权1 开 00000000 读 00000000 长22 要对1 指着 \Device\NamedPipe
+\??\UNC 属性40 权1 开 00000000 读 00000000 长16 要对1 指着 \Device\Mup
+\??\MountPointManager 属性40 权1 开 00000000 读 00000000 长32 要对1 指着 \Device\MountPointManager
+\??\ 属性40 权1 开 c0000033
+\?? 属性40 权1 开 c0000024
+\DosDevices 属性40 权1 开 00000000 读 00000000 长6 要对1 指着 \??
+\SystemRoot 属性40 权1 开 00000000 读 00000000 长34 要对1 指着 \Device\BootDevice\Windows
+C: 属性40 权1 开 c000003b
+\??\CON 属性40 权1 开 00000000 读 00000000 长2c 要对1 指着 \Device\ConDrv\Console
+\??\GLOBALROOT 属性40 权1 开 00000000 读 00000000 长0 要对1 指着 
+\??\PhysicalDrive0 属性40 权1 开 00000000 读 00000000 长2a 要对1 指着 \Device\Harddisk0\DR0
+\??\AUX 属性40 权1 开 00000000 读 00000000 长20 要对1 指着 \DosDevices\COM1
+\??\PRN 属性40 权1 开 00000000 读 00000000 长20 要对1 指着 \DosDevices\LPT1
+\??\MAILSLOT 属性40 权1 开 00000000 读 00000000 长20 要对1 指着 \Device\MailSlot
+\??\CONIN$ 属性40 权1 开 00000000 读 00000000 长30 要对1 指着 \Device\ConDrv\CurrentIn
+\??\CONOUT$ 属性40 权1 开 00000000 读 00000000 长32 要对1 指着 \Device\ConDrv\CurrentOut
+\??\c: 属性0 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\C: 属性0 权1 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\C: 属性40 权1 开 00000000 读 c0000023 长77 要对0 指着 
+\??\C: 属性40 权80000000 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\C: 属性40 权f0001 开 00000000 读 00000000 长2e 要对1 指着 \Device\HarddiskVolume#
+\??\C: 属性40 权0 开 c0000022

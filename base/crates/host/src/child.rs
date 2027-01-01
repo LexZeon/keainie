@@ -99,7 +99,7 @@ impl Launch {
         for entry in &self.environment {
             put(&mut out, entry.as_bytes());
         }
-        for text in [&self.startup.title, &self.startup.desktop, &self.startup.shell] {
+        for text in [&self.startup.title, &self.startup.desktop, &self.startup.shell, &self.startup.libraries] {
             put(&mut out, text.as_bytes());
         }
         put(&mut out, &self.startup.runtime);
@@ -133,8 +133,9 @@ impl Launch {
         let desktop = from.text()?;
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
-        let (title, station, shell) = (from.text()?, from.text()?, from.text()?);
-        let mut startup = Startup { numbers: [0; 9], title, desktop: station, shell, runtime: from.piece()?.to_vec() };
+        let (title, station, shell, libraries) = (from.text()?, from.text()?, from.text()?, from.text()?);
+        let runtime = from.piece()?.to_vec();
+        let mut startup = Startup { numbers: [0; 9], title, desktop: station, shell, libraries, runtime };
         for number in &mut startup.numbers {
             *number = from.number()?;
         }
@@ -980,6 +981,7 @@ mod tests {
                 title: "标题".into(),
                 desktop: "另一个".into(),
                 shell: "x".into(),
+                libraries: r"D:\库".into(),
                 runtime: vec![0, 255, 1],
             },
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],

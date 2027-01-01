@@ -150,7 +150,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             self.resize_picture(hwnd);
         }
-        if place != window || layer.is_updated() != old.is_updated() {
+        // 「图自己的透明度算不算」换了的，没换图的地方上屏的样子也变了
+        if layer.is_flat() != old.is_flat() {
+            let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(surface) = canvases.get_mut(&hwnd).and_then(|canvas| canvas.surface.as_mut()) {
+                surface.touch(Rect { left: 0, top: 0, right: surface.width, bottom: surface.height });
+            }
+        }
+        if place != window || layer.is_updated() != old.is_updated() || layer.whole_alpha() != old.whole_alpha() {
             self.dress(hwnd);
             self.check_covering();
             self.settle_drawn(None);

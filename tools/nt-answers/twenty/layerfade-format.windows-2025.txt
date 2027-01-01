@@ -1,0 +1,6 @@
+交图 1 错0 2040c0 8f9fdf ffffff
+换成不带 1 错0 5069ce 445082 373737
+换回带 1 错0 5069ce a8b4e6 ffffff
+交图 1 错0 2040c0 102060 000000
+到128不带 1 错0 8f9fdf 878faf 7f7f7f
+换成带 1 错0 8f9fdf c7cfef ffffff

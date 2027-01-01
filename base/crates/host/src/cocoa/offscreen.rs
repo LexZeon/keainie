@@ -314,12 +314,12 @@ pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
 
 /// 台子问所有进程，包括没有自己窗口、只给别人的 HWND 画图的。
 /// Metal 的 CAMetalDrawable 只在本进程读，答的是窗口和层次，不交对象地址。
-pub(crate) fn stage_layers() -> Vec<(u32, Option<bool>)> {
-    let mut keys = Vec::new();
-    for l in layers().iter() {
-        let key = (l.hwnd, l.above);
-        if !keys.contains(&key) {
-            keys.push(key);
+/// 最后一样是说最新那条链交过画面没有
+pub(crate) fn stage_layers() -> Vec<(u32, Option<bool>, bool)> {
+    let mut keys: Vec<(u32, Option<bool>, bool)> = Vec::new();
+    for l in layers().iter().rev() {
+        if !keys.iter().any(|&(hwnd, above, _)| (hwnd, above) == (l.hwnd, l.above)) {
+            keys.push((l.hwnd, l.above, l.drawn.is_some()));
         }
     }
     keys

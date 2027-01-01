@@ -36,7 +36,9 @@ enum Mode {
     /// 整扇一个透明度。`given`：是程序说的（那以后 UpdateLayeredWindow 不行，要拿掉样式再加上）
     Attributes(Attributes, bool),
     /// 画面是程序交来的；`solid`：不带 ULW_ALPHA、ULW_COLORKEY 的，透明的地方也点得到
-    Updated { solid: bool },
+    /// 图原样存着，整扇的透明度 `alpha` 和图自己带的透明度算不算（`flat`：不算，每个像素都不透明）是窗口的两格，上屏时才乘：
+    /// 程序以后不带图、只换这两格，淡入淡出就是这样做的（tools/nt-answers/twenty/layerfade.c）
+    Updated { solid: bool, alpha: u8, flat: bool },
 }
 
 /// 一扇窗口透明的样子
@@ -147,10 +149,23 @@ impl Layer {
         {
             return Err(ERROR_GEN_FAILURE);
         }
+        let (alpha, format) = update.blend.unwrap_or((255, AC_SRC_ALPHA));
         if !update.source {
-            return Ok(self);
+            // 不带图的（fade.c 的 steps、format、flags）：标志是 0 的一样不换；带 ULW_ALPHA 的照 BLENDFUNCTION，没给的错；别的标志回到不透明
+            let Mode::Updated { solid, flat, .. } = self.mode else { return Ok(self) };
+            let mode = match flags & (ULW_ALPHA | ULW_COLORKEY | ULW_OPAQUE) {
+                0 => self.mode,
+                kind if kind & ULW_ALPHA == 0 => Mode::Updated { solid, alpha: 255, flat },
+                _ if update.blend.is_none() => return Err(ERROR_GEN_FAILURE),
+                _ => Mode::Updated { solid, alpha, flat: format != AC_SRC_ALPHA },
+            };
+            return Ok(Layer { mode, ..self });
         }
-        Ok(Layer { mode: Mode::Updated { solid: flags & (ULW_ALPHA | ULW_COLORKEY) == 0 }, before: true })
+        let solid = flags & (ULW_ALPHA | ULW_COLORKEY) == 0;
+        let alpha = if flags & ULW_ALPHA != 0 { alpha } else { 255 };
+        // 有当透明的颜色的，交图时就换好了（[`Update::pixel`]）
+        let flat = flags & (ULW_ALPHA | ULW_COLORKEY) == ULW_ALPHA && format != AC_SRC_ALPHA;
+        Ok(Layer { mode: Mode::Updated { solid, alpha, flat }, before: true })
     }
 
     #[cfg(test)]
@@ -167,11 +182,17 @@ impl Layer {
         }
     }
 
+    /// 程序整张交来的图，自己带的透明度不算数
+    pub fn is_flat(&self) -> bool {
+        matches!(self.mode, Mode::Updated { flat: true, .. })
+    }
+
     /// 整扇乘的透明度；还没说怎么透明的看不见，是 0
     pub fn whole_alpha(&self) -> u8 {
         match self.mode {
             Mode::Untouched => 0,
             Mode::Attributes(now, _) if now.flags & LWA_ALPHA != 0 => now.alpha,
+            Mode::Updated { alpha, .. } => alpha,
             _ => 255,
         }
     }
@@ -188,7 +209,7 @@ impl Layer {
     /// 带透明度上屏的像素（整扇的透明度不算在里面，Mac 的窗口自己乘）：当透明的颜色是 0，别的不透明；程序交来的原样
     pub fn cut(&self, pixel: u32) -> u32 {
         match self.mode {
-            Mode::Updated { .. } => pixel,
+            Mode::Updated { flat: false, .. } => pixel,
             Mode::Attributes(now, _) if now.flags & LWA_COLORKEY != 0 && same_color(pixel, now.key) => 0,
             _ => pixel | 0xff00_0000,
         }
@@ -197,8 +218,8 @@ impl Layer {
     /// 点在画面里这个像素上（还没有画面的是 None）算不算点在这扇窗口上。带 WS_EX_TRANSPARENT 的怎么点都不算，由叫的人看
     pub fn takes(&self, pixel: Option<u32>) -> bool {
         match self.mode {
-            Mode::Plain | Mode::Untouched | Mode::Updated { solid: true } => true,
-            Mode::Updated { .. } => pixel.is_some_and(|p| p >> 24 != 0),
+            Mode::Plain | Mode::Untouched | Mode::Updated { solid: true, .. } => true,
+            Mode::Updated { alpha, .. } => pixel.is_some_and(|p| scaled(self.cut(p), alpha) >> 24 != 0),
             Mode::Attributes(now, _) => {
                 (now.flags & LWA_ALPHA == 0 || now.alpha != 0)
                     && (now.flags & LWA_COLORKEY == 0 || !pixel.is_some_and(|p| same_color(p, now.key)))
@@ -316,7 +337,9 @@ impl Look {
 
     /// 上屏的不是画面里存的那些数，要一个个换（[`Look::cut`]）
     pub fn changes_pixels(&self) -> bool {
-        self.shape.is_some() || (!self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none()))
+        self.shape.is_some()
+            || self.layer.is_flat()
+            || (!self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none()))
     }
 
     /// 透明的地方也点得到（`Glass/popup_sheet` 的 point）：分层窗口的规矩不一样（[`Layer::takes`]），形状外面的点不到
@@ -380,27 +403,28 @@ pub struct Update {
 
 impl Update {
     /// 来源的像素（0xAARRGGBB，AC_SRC_ALPHA 的颜色已经乘过透明度，文档「BLENDFUNCTION」）变成窗口画面里的：
-    /// 只有 ULW_ALPHA 才乘整张的透明度（`layered_update_constant`、`layered_update_opaque`），当透明的颜色只有 ULW_COLORKEY 才看，
+    /// 整张的透明度和「图自己的透明度算不算」不在这里乘，窗口自己记着（[`Mode::Updated`]），当透明的颜色只有 ULW_COLORKEY 才看，
     /// 只有它的时候别的像素都不透明（`layered_update_key`）
     pub fn pixel(&self, source: u32) -> u32 {
-        // 没给 BLENDFUNCTION 的（只有不带 ULW_ALPHA 才行）当不透明
-        let (constant, format) = self.blend.unwrap_or((255, 0));
+        if self.is_plain_copy() {
+            return source;
+        }
+        let format = self.blend.map_or(0, |(_, format)| format);
         let keyed = self.flags & ULW_COLORKEY != 0;
         if keyed && same_color(source, self.key) {
             return 0;
         }
         let each = format == AC_SRC_ALPHA && (!keyed || self.flags & ULW_ALPHA != 0);
-        let pixel = if each { source } else { source | 0xff00_0000 };
-        if self.flags & ULW_ALPHA != 0 {
-            scaled(pixel, constant)
+        if each {
+            source
         } else {
-            pixel
+            source | 0xff00_0000
         }
     }
 
-    /// 来源的像素原样拷就行（最常见的：每个像素带透明度，整张不再乘）
+    /// 来源的像素原样拷就行
     pub fn is_plain_copy(&self) -> bool {
-        self.flags & ULW_COLORKEY == 0 && self.blend == Some((255, AC_SRC_ALPHA))
+        self.flags & (ULW_COLORKEY | ULW_ALPHA) == ULW_ALPHA
     }
 }
 
@@ -429,8 +453,36 @@ mod tests {
 
     /// 十个像素交上去以后屏幕上是什么（COLORREF，和题里打的一样写）
     fn seen(update: Update, back: u32) -> String {
-        let one = |p: &u32| format!("{:06X}", crate::dib::swap(over(update.pixel(*p), back)));
+        let layer = Layer::created(true).update(&update).unwrap();
+        let one = |p: &u32| format!("{:06X}", crate::dib::swap(over(layer.shown(update.pixel(*p)), back)));
         TEN.iter().map(one).collect::<Vec<_>>().join(",")
+    }
+
+    /// tools/nt-answers/twenty/layerfade.c 的 steps、format、flags：不带图的那一回换什么
+    #[test]
+    fn without_a_picture_only_the_fading_changes() {
+        let only = |flags, blend| Update { flags, blend, source: false, size: None, ..ALPHA };
+        let (solid, half) = (0xffc0_4020, 0x8060_2010);
+        let see = |layer: Layer| [solid, half, 0].map(|p| over(layer.shown(p), 0xff_ffff));
+        let full = Layer::created(true).update(&ALPHA).unwrap();
+        assert_eq!(see(full), [0xc0_4020, 0xdf_9f8f, 0xff_ffff]);
+        let faded = full.update(&only(ULW_ALPHA, Some((128, 1)))).unwrap();
+        assert_eq!(see(faded), [0xdf_9f8f, 0xef_cfc7, 0xff_ffff]);
+        let gone = faded.update(&only(ULW_ALPHA, Some((0, 1)))).unwrap();
+        assert_eq!((see(gone), gone.takes(Some(solid))), ([0xff_ffff; 3], false));
+        assert_eq!(gone.update(&only(ULW_ALPHA, Some((255, 1)))), Ok(full));
+        // 图自己的透明度不算了，再算回来
+        let flat = full.update(&only(ULW_ALPHA, Some((200, 0)))).unwrap();
+        assert_eq!(see(flat), [0xce_6950, 0x82_5044, 0x37_3737]);
+        assert_eq!(see(flat.update(&only(ULW_ALPHA, Some((200, 1)))).unwrap())[0], 0xce_6950);
+        // 标志是 0 的不换；没带 ULW_ALPHA 的回到不透明；带了又没给 BLENDFUNCTION 的错 31
+        assert_eq!(faded.update(&only(0, None)), Ok(faded));
+        assert_eq!(faded.update(&only(ULW_OPAQUE, Some((80, 1)))), Ok(full));
+        assert_eq!(faded.update(&only(ULW_COLORKEY, None)), Ok(full));
+        assert_eq!(faded.update(&only(ULW_ALPHA, None)), Err(ERROR_GEN_FAILURE));
+        // 从没交过图的，说成了、什么也没有
+        let untouched = Layer::created(true);
+        assert_eq!(untouched.update(&only(ULW_ALPHA, Some((128, 1)))), Ok(untouched));
     }
 
     fn hits(update: Update) -> Vec<bool> {
@@ -487,9 +539,10 @@ mod tests {
         }
         // Window/layered_from_24_alpha：24 位的来源没有透明度，颜色照样加上去；layered_from_24 不看透明度
         assert_eq!(over(ALPHA.pixel(0x5a_5a5a), BACK), 0x7a_9aba);
-        assert_eq!(over(Update { blend: Some((255, 0)), ..ALPHA }.pixel(0x5a_5a5a), BACK), 0x5a_5a5a);
+        let flat = Layer::created(true).update(&Update { blend: Some((255, 0)), ..ALPHA }).unwrap();
+        assert_eq!(over(flat.shown(0x5a_5a5a), BACK), 0x5a_5a5a);
         assert!(ALPHA.is_plain_copy() && TEN.iter().all(|p| ALPHA.pixel(*p) == *p));
-        assert!(!half.is_plain_copy() && !Update { flags: ULW_ALPHA | ULW_COLORKEY, ..ALPHA }.is_plain_copy());
+        assert!(half.is_plain_copy() && !Update { flags: ULW_ALPHA | ULW_COLORKEY, ..ALPHA }.is_plain_copy());
     }
 
     /// 透明的地方点到底下去（Window/layered_update_hit、layered_faint_*、layered_update_key、layered_update_opaque）

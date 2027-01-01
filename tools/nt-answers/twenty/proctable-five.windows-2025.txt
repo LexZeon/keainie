@@ -1,0 +1,28 @@
+第 5 类 线程够1 优先级 6 到下一条对齐1
+  018 周期 对1
+  020 生时 对1
+  028 自己的时间 对1
+  030 内核时间 对1
+  050 进程号 对1
+  058 上级 对1
+  060 句柄数 对1
+  064 会话 对1
+  070 PeakVirtualSize 对1
+  078 VirtualSize 对1
+  080 PageFaultCount 对1
+  088 PeakWorkingSetSize 对1
+  090 WorkingSetSize 对1
+  0b8 PagefileUsage 对1
+  0c0 PeakPagefileUsage 对1
+  0c8 PagefileUsage 对1
+  0d0 读几回 对1
+  0d8 写几回 对1
+  0e8 读多少 对1
+  0f0 写多少 对1
+名字前还有 170
+  168 次序号 对1
+换过几回有1
+头一条线程 开得到1 优先级 6 底 6 状态 5
+  000 内核时间 对1
+  008 自己的时间 对1
+  010 生的时间 对1

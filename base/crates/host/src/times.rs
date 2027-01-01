@@ -121,8 +121,14 @@ pub fn process_cpu() -> (u64, u64) {
 
 /// 一条 Mac 线程的内核时间、用户时间；线程没了、不知道是哪条（0）答 0
 pub fn thread_cpu(thread: u64) -> (u64, u64) {
+    let (kernel, user, _) = thread_now(thread);
+    (kernel, user)
+}
+
+/// 同上，再加上这会儿在跑没有
+pub fn thread_now(thread: u64) -> (u64, u64, bool) {
     if thread == 0 {
-        return (0, 0);
+        return (0, 0, false);
     }
     // 安全：全是整数的结构
     let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
@@ -138,10 +144,12 @@ pub fn thread_cpu(thread: u64) -> (u64, u64) {
         )
     };
     if ok != libc::KERN_SUCCESS {
-        return (0, 0);
+        return (0, 0, false);
     }
     let t = |v: libc::time_value_t| ticks(v.seconds.into(), v.microseconds.into());
-    (t(info.system_time), t(info.user_time))
+    /// mach/thread_info.h 的 TH_STATE_RUNNING
+    const RUNNING: libc::integer_t = 1;
+    (t(info.system_time), t(info.user_time), info.run_state == RUNNING)
 }
 
 /// 一条 Mac 线程到现在用了多少纳秒 CPU（`thread_info` 的 THREAD_EXTENDED_INFO，mach/thread_info.h：用户、内核时间，纳秒）；

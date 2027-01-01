@@ -1,0 +1,92 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi、d3d11、d3d10core：文件版本和别的系统库说同一代
+
+文件版本以前写 10.0.17763.1，和底座自报的系统（19045，那一代的文件都写 19041）对不上。软件看系统库的文件版本认系统够不够新。
+真机怎么写的问过（tools/nt-answers/twenty/sysver.c）。只改版本号，别的字不动。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d10/version.rc
++++ b/src/d3d10/version.rc
+@@ -2,8 +2,8 @@
+ 
+ // DLL version information.
+ VS_VERSION_INFO    VERSIONINFO
+-FILEVERSION        10,0,17763,1
+-PRODUCTVERSION     10,0,17763,1
++FILEVERSION        10,0,19041,5796
++PRODUCTVERSION     10,0,19041,5796
+ FILEFLAGSMASK      VS_FFI_FILEFLAGSMASK
+ FILEFLAGS          0
+ FILEOS VOS_NT_WINDOWS32
+@@ -16,12 +16,12 @@
+     BEGIN
+       VALUE "CompanyName",      "DXMT"
+       VALUE "FileDescription",  "Direct3D 10 Runtime"
+-      VALUE "FileVersion",      "10.0.17763.1 (WinBuild.160101.0800)"
++      VALUE "FileVersion",      "10.0.19041.5796 (WinBuild.160101.0800)"
+       VALUE "InternalName",     "D3D10Core.dll"
+       VALUE "LegalCopyright",   "MIT License"
+       VALUE "OriginalFilename", "D3D10Core.dll"
+       VALUE "ProductName",      "DXMT"
+-      VALUE "ProductVersion",   "10.0.17763.1"
++      VALUE "ProductVersion",   "10.0.19041.5796"
+     END
+   END
+   BLOCK "VarFileInfo"
+--- a/src/d3d11/version.rc
++++ b/src/d3d11/version.rc
+@@ -2,8 +2,8 @@
+ 
+ // DLL version information.
+ VS_VERSION_INFO    VERSIONINFO
+-FILEVERSION        10,0,17763,1
+-PRODUCTVERSION     10,0,17763,1
++FILEVERSION        10,0,19041,5796
++PRODUCTVERSION     10,0,19041,5796
+ FILEFLAGSMASK      VS_FFI_FILEFLAGSMASK
+ FILEFLAGS          0
+ FILEOS VOS_NT_WINDOWS32
+@@ -16,12 +16,12 @@
+     BEGIN
+       VALUE "CompanyName",      "DXMT"
+       VALUE "FileDescription",  "Direct3D 11 Runtime"
+-      VALUE "FileVersion",      "10.0.17763.1 (WinBuild.160101.0800)"
++      VALUE "FileVersion",      "10.0.19041.5796 (WinBuild.160101.0800)"
+       VALUE "InternalName",     "D3D11.dll"
+       VALUE "LegalCopyright",   "MIT License"
+       VALUE "OriginalFilename", "D3D11.dll"
+       VALUE "ProductName",      "DXMT"
+-      VALUE "ProductVersion",   "10.0.17763.1"
++      VALUE "ProductVersion",   "10.0.19041.5796"
+     END
+   END
+   BLOCK "VarFileInfo"
+--- a/src/dxgi/version.rc
++++ b/src/dxgi/version.rc
+@@ -2,8 +2,8 @@
+ 
+ // DLL version information.
+ VS_VERSION_INFO    VERSIONINFO
+-FILEVERSION        10,0,17763,1
+-PRODUCTVERSION     10,0,17763,1
++FILEVERSION        10,0,19041,5796
++PRODUCTVERSION     10,0,19041,5796
+ FILEFLAGSMASK      VS_FFI_FILEFLAGSMASK
+ FILEFLAGS          0
+ FILEOS VOS_NT_WINDOWS32
+@@ -16,12 +16,12 @@
+     BEGIN
+       VALUE "CompanyName",      "DXMT"
+       VALUE "FileDescription",  "DirectX Graphics Infrastructure"
+-      VALUE "FileVersion",      "10.0.17763.1 (WinBuild.160101.0800)"
++      VALUE "FileVersion",      "10.0.19041.5796 (WinBuild.160101.0800)"
+       VALUE "InternalName",     "dxgi.dll"
+       VALUE "LegalCopyright",   "MIT License"
+       VALUE "OriginalFilename", "dxgi.dll"
+       VALUE "ProductName",      "DXMT"
+-      VALUE "ProductVersion",   "10.0.17763.1"
++      VALUE "ProductVersion",   "10.0.19041.5796"
+     END
+   END
+   BLOCK "VarFileInfo"

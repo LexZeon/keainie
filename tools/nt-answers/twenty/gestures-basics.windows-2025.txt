@@ -1,0 +1,72 @@
+登记 0
+值 Recognized Languages 类型3
+值 Recognizer Capability Flags 类型4 2
+值 Recognizer dll 类型2
+值 Recognizer Name 类型2
+值 Vendor Name 类型2
+库 0 类型2 mshwgst.dll
+装 1
+导出 CreateRecognizer 1
+导出 DestroyRecognizer 1
+导出 GetRecoAttributes 1
+导出 CreateContext 1
+导出 DestroyContext 1
+导出 ResetContext 1
+导出 AddStroke 1
+导出 EndInkInput 1
+导出 Process 1
+导出 GetLatticePtr 1
+导出 SetEnabledUnicodeRanges 1
+导出 GetEnabledUnicodeRanges 1
+导出 GetUnicodeRanges 1
+导出 GetPreferredPacketDescription 1
+导出 GetResultPropertyList 1
+导出 CloneContext 1
+导出 AdviseInkChange 1
+导出 GetBestResultString 1
+导出 SetGuide 1
+导出 GetGuide 1
+导出 SetFlags 1
+导出 SetFactoid 1
+导出 SetTextContext 1
+导出 SetWordList 0
+导出 MakeWordList 0
+导出 DestroyWordList 0
+导出 AddWordsToWordList 0
+导出 IsStringSupported 1
+导出 SetCACMode 1
+导出 GetLeftSeparator 0
+导出 GetRightSeparator 0
+导出 GetContextPropertyList 1
+导出 GetContextPropertyValue 1
+导出 SetContextPropertyValue 1
+导出 GetContextPreferenceFlags 0
+导出 DestroyAlternate 0
+导出 GetAllRecognizers 0
+导出 LoadCachedAttributes 0
+导出 DllRegisterServer 0
+导出 DllUnregisterServer 0
+导出 DllGetClassObject 0
+导出 DllCanUnloadNow 0
+建 没给编号 80004003 0 没给放哪 80004003 别的编号 80070057 0
+建 0 1
+上下文 0 1
+自报 0 标志2 有厂商1 有名字1 语言 0 0 0 0 末0
+认得的字 0 10 0 f001+5 f010+2 f020+2 f028+2 f030+4 f038+4 f058+4 f060+16 f0a4+1 f0f0+2 给小了 8007007a 1
+开着的字 0 0 0
+结果属性 0 2 0 {ca6f40dc-5292-452a-91fb-2181c0bec0de} {7dfe11a7-fb5d-4958-8765-154adf0d833f}
+包 0 大小8 属性2 键0 0 {598a6a8f-52c0-4ba0-93af-af357411a561} -2147483648..2147483647 单位2 每单位1000 {b53f9f75-04e0-4498-a7ee-c30dbb5a9011} -2147483648..2147483647 单位2 每单位1000
+没画 处理 0 0 格 80040232
+右 加 0 处理 0 0 格 0 列1 属性2 最好1 {ca6f40dc-5292-452a-91fb-2181c0bec0de} {7dfe11a7-fb5d-4958-8765-154adf0d833f} 第0列第0个
+  列 键0 属性0 笔1 0 元素1
+    f000 有分0 类型1 下一列1 笔1 属性2 {ca6f40dc-5292-452a-91fb-2181c0bec0de}=8字节 {7dfe11a7-fb5d-4958-8765-154adf0d833f}=4字节
+再处理 1 格 0 f000/0
+再加一笔 0 格 0 f000/0 处理 1 格 0 列1 属性2 最好1 {ca6f40dc-5292-452a-91fb-2181c0bec0de} {7dfe11a7-fb5d-4958-8765-154adf0d833f} 第0列第0个
+  列 键0 属性0 笔1 0 元素1
+    f000 有分0 类型1 下一列1 笔1 属性2 {ca6f40dc-5292-452a-91fb-2181c0bec0de}=8字节 {7dfe11a7-fb5d-4958-8765-154adf0d833f}=4字节
+重置 0 格 80040232
+收尾 0 收尾后加 80004005
+空的一笔 80004005 不整的一笔 80040233 少了纵向 80040233 不说格式 0
+抄一份 0 1 放 0
+变了 0 0
+放上下文 0 放识别器 0

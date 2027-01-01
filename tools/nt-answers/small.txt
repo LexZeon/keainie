@@ -2178,3 +2178,81 @@ twenty/fileimage.c	twenty/fileimage-turned.windows-2025.txt	18	-lole32 -lshell32
 twenty/fileimage.c	twenty/fileimage-turned.windows-2025.txt	18	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	turned
 twenty/fileimage.c	twenty/fileimage-crop.windows-2025.txt	20	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	crop
 twenty/fileimage.c	twenty/fileimage-crop.windows-2025.txt	20	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	crop
+twenty/gestures.c	twenty/gestures-basics.windows-2025.txt	72	-luuid -ladvapi32	basics
+twenty/gestures.c	twenty/gestures-basics.windows-2025.txt	72	-m32 -luuid -ladvapi32	basics
+twenty/gestures.c	twenty/gestures-nulls.windows-2025.txt	15	-luuid -ladvapi32	nulls
+twenty/gestures.c	twenty/gestures-nulls.windows-2025.txt	15	-m32 -luuid -ladvapi32	nulls
+twenty/gestures.c	twenty/gestures-shapes.windows-2025.txt	41	-luuid -ladvapi32	shapes
+twenty/gestures.c	twenty/gestures-shapes.windows-2025.txt	41	-m32 -luuid -ladvapi32	shapes
+twenty/gestures.c	twenty/gestures-small.windows-2025.txt	41	-luuid -ladvapi32	small
+twenty/gestures.c	twenty/gestures-small.windows-2025.txt	41	-m32 -luuid -ladvapi32	small
+twenty/gestures.c	twenty/gestures-big.windows-2025.txt	41	-luuid -ladvapi32	big
+twenty/gestures.c	twenty/gestures-big.windows-2025.txt	41	-m32 -luuid -ladvapi32	big
+twenty/gestures.c	twenty/gestures-more.windows-2025.txt	58	-luuid -ladvapi32	more
+twenty/gestures.c	twenty/gestures-more.windows-2025.txt	58	-m32 -luuid -ladvapi32	more
+twenty/gestures.c	twenty/gestures-ranges.windows-2025.txt	10	-luuid -ladvapi32	ranges
+twenty/gestures.c	twenty/gestures-ranges.windows-2025.txt	10	-m32 -luuid -ladvapi32	ranges
+twenty/gestures.c	twenty/gestures-two.windows-2025.txt	8	-luuid -ladvapi32	two
+twenty/gestures.c	twenty/gestures-two.windows-2025.txt	8	-m32 -luuid -ladvapi32	two
+twenty/gestures.c	twenty/gestures-hot.windows-2025.txt	41	-luuid -ladvapi32	hot
+twenty/gestures.c	twenty/gestures-hot.windows-2025.txt	41	-m32 -luuid -ladvapi32	hot
+twenty/gestures.c	twenty/gestures-length.windows-2025.txt	40	-luuid -ladvapi32	length
+twenty/gestures.c	twenty/gestures-length.windows-2025.txt	40	-m32 -luuid -ladvapi32	length
+twenty/gestures.c	twenty/gestures-angle.windows-2025.txt	19	-luuid -ladvapi32	angle
+twenty/gestures.c	twenty/gestures-angle.windows-2025.txt	19	-m32 -luuid -ladvapi32	angle
+twenty/gestures.c	twenty/gestures-rest.windows-2025.txt	7	-luuid -ladvapi32	rest
+twenty/gestures.c	twenty/gestures-rest.windows-2025.txt	7	-m32 -luuid -ladvapi32	rest
+twenty/dirchange.c	twenty/dirchange-each.windows-2025.txt	14	-lntdll	each
+twenty/dirchange.c	twenty/dirchange-each.windows-2025.txt	14	-m32 -lntdll	each
+twenty/dirchange.c	twenty/dirchange-deep.windows-2025.txt	5	-lntdll	deep
+twenty/dirchange.c	twenty/dirchange-deep.windows-2025.txt	5	-m32 -lntdll	deep
+twenty/dirchange.c	twenty/dirchange-mix1.windows-2025.txt	3	-lntdll	mix1
+twenty/dirchange.c	twenty/dirchange-mix1.windows-2025.txt	3	-m32 -lntdll	mix1
+twenty/dirchange.c	twenty/dirchange-mix2.windows-2025.txt	3	-lntdll	mix2
+twenty/dirchange.c	twenty/dirchange-mix2.windows-2025.txt	3	-m32 -lntdll	mix2
+twenty/sharedpage.c	twenty/sharedpage-fields.windows-2025.txt	7	-lntdll	fields
+twenty/sharedpage.c	twenty/sharedpage-fields.windows-2025.txt	7	-m32 -lntdll	fields
+twenty/sharedpage.c	twenty/sharedpage-calls.windows-2025.txt	18	-lntdll	calls
+twenty/sharedpage.c	twenty/sharedpage-calls.windows-2025.txt	18	-m32 -lntdll	calls
+twenty/layerfade.c	twenty/layerfade-steps.windows-2025.txt	7	-lgdi32 -luser32	steps
+twenty/layerfade.c	twenty/layerfade-steps.windows-2025.txt	7	-m32 -lgdi32 -luser32	steps
+twenty/layerfade.c	twenty/layerfade-format.windows-2025.txt	6	-lgdi32 -luser32	format
+twenty/layerfade.c	twenty/layerfade-format.windows-2025.txt	6	-m32 -lgdi32 -luser32	format
+twenty/layerfade.c	twenty/layerfade-flags.windows-2025.txt	10	-lgdi32 -luser32	flags
+twenty/layerfade.c	twenty/layerfade-flags.windows-2025.txt	10	-m32 -lgdi32 -luser32	flags
+twenty/layerfade.c	twenty/layerfade-after.windows-2025.txt	10	-lgdi32 -luser32	after
+twenty/layerfade.c	twenty/layerfade-after.windows-2025.txt	10	-m32 -lgdi32 -luser32	after
+twenty/layerfade.c	twenty/layerfade-first.windows-2025.txt	3	-lgdi32 -luser32	first
+twenty/layerfade.c	twenty/layerfade-first.windows-2025.txt	3	-m32 -lgdi32 -luser32	first
+twenty/layerfade.c	twenty/layerfade-hit.windows-2025.txt	5	-lgdi32 -luser32	hit
+twenty/layerfade.c	twenty/layerfade-hit.windows-2025.txt	5	-m32 -lgdi32 -luser32	hit
+twenty/layerget.c	twenty/layerget-0.windows-2025.txt	7	-ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	0
+twenty/layerget.c	twenty/layerget-0.windows-2025.txt	7	-m32 -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	0
+twenty/layerget.c	twenty/layerget-1.windows-2025.txt	10	-ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	1
+twenty/layerget.c	twenty/layerget-1.windows-2025.txt	10	-m32 -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	1
+twenty/layerget.c	twenty/layerget-2.windows-2025.txt	11	-ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	2
+twenty/layerget.c	twenty/layerget-2.windows-2025.txt	11	-m32 -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32	2
+twenty/dlldir.c	twenty/dlldir-all.windows-2025.txt	13	-lversion	all
+twenty/dlldir.c	twenty/dlldir-all.windows-2025.txt	13	-m32 -lversion	all
+twenty/drives.c	twenty/drives-links.windows-2025.txt	30	-lntdll	links
+twenty/drives.c	twenty/drives-links.windows-2025.txt	30	-m32 -lntdll	links
+twenty/drives.c	twenty/drives-map.windows-2025.txt	42	-lntdll	map
+twenty/drives.c	twenty/drives-dos.windows-2025.txt	10	-lntdll	dos
+twenty/drives.c	twenty/drives-dos.windows-2025.txt	10	-m32 -lntdll	dos
+twenty/dllversion.c	twenty/dllversion-old.windows-2025.txt	20	-lkernel32	old
+twenty/dllversion.c	twenty/dllversion-old.windows-2025.txt	20	-m32 -lkernel32	old
+twenty/dllversion.c	twenty/dllversion-v6.windows-2025.txt	2	-lkernel32	v6
+twenty/dllversion.c	twenty/dllversion-v6.windows-2025.txt	2	-m32 -lkernel32	v6
+twenty/procmore.c	twenty/procmore-tele.windows-2025.txt	11	-lntdll -ladvapi32	tele
+twenty/procmore.c	twenty/procmore-seq.windows-2025.txt	8	-lntdll -ladvapi32	seq
+twenty/procmore.c	twenty/procmore-modules.windows-2025.txt	5	-lntdll -ladvapi32	modules
+twenty/proctable.c	twenty/proctable-five.windows-2025.txt	28	-lntdll -lpsapi	five
+twenty/proctable.c	small32/proctable-five.windows-2025.txt	25	-m32 -lntdll -lpsapi	five
+twenty/proctable.c	twenty/proctable-extended.windows-2025.txt	30	-lntdll -lpsapi	extended
+twenty/proctable.c	small32/proctable-extended.windows-2025.txt	25	-m32 -lntdll -lpsapi	extended
+twenty/proctable.c	twenty/proctable-system.windows-2025.txt	2	-lntdll -lpsapi	system
+twenty/proctable.c	twenty/proctable-system.windows-2025.txt	2	-m32 -lntdll -lpsapi	system
+twenty/proctable.c	twenty/proctable-help.windows-2025.txt	2	-lntdll -lpsapi	help
+twenty/proctable.c	twenty/proctable-help.windows-2025.txt	2	-m32 -lntdll -lpsapi	help
+twenty/sysver.c	twenty/sysver-all.windows-2025.txt	41	-lversion	all
+twenty/sysver.c	twenty/sysver-all.windows-2025.txt	41	-m32 -lversion	all

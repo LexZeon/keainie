@@ -1,0 +1,22 @@
+RtlGetNtSystemRoot 1
+RtlIsMultiSessionSku 1
+RtlGetSuiteMask 1
+RtlGetActiveConsoleId 1
+RtlGetCurrentServiceSessionId 1
+RtlGetConsoleSessionForegroundProcessId 1
+RtlIsStateSeparationEnabled 1
+RtlGetSystemGlobalData 1
+RtlIsMultiUsersInSessionSku 1
+RtlGetNtProductType 1
+RtlGetMultiTimePrecise 1
+RtlQueryUnbiasedInterruptTime 1
+RtlGetInterruptTimePrecise 1
+RtlGetSystemTimePrecise 1
+目录 [C:\Windows] 就是共享页1
+套件对1
+前台会话对1
+服务会话 0
+前台进程对1
+多会话版 1
+一会话多人版 0
+分开存 0

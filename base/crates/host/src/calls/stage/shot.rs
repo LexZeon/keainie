@@ -31,7 +31,9 @@ type Key = (u32, u32);
 fn layers() -> Vec<Key> {
     offscreen::stage_layers()
         .into_iter()
-        .map(|(hwnd, side)| {
+        // 从没交过画面的那一层在屏幕上是透的，看得见窗口自己画的（Rainmeter 只借画布的 GetDC 画分层窗口，从不 Present）。不算缺
+        .filter(|&(hwnd, _, drawn)| drawn || crate::opengl::front(hwnd).is_some())
+        .map(|(hwnd, side, _)| {
             (
                 hwnd,
                 match side {
@@ -238,7 +240,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 match gl {
                     Some(front) => front.read().map(|pixels| (front.width as usize, front.height as usize, pixels)),
-                    None => offscreen::stage_picture(hwnd, side),
+                    // 正赶上程序交下一张、换贴图，读不到的过一会儿再读
+                    None => (0..3).find_map(|nth| {
+                        std::thread::sleep(Duration::from_millis(40 * nth));
+                        offscreen::stage_picture(hwnd, side)
+                    }),
                 }
             };
             if let Some((width, height, pixels)) = frame {

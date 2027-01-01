@@ -106,10 +106,11 @@
 | B299 | 底座：自己翻 `C:\Windows\Fonts` 里字体文件的程序（Rust 的 fontdb 一类，如 Lapce）找不到 Segoe UI，界面字变成衬线体。不能带微软的字体；看能不能放一份开放许可、度量相近的，或者让文件名对得上 | 2 | 2 | - | 待做 |
 | B300 | 底座：Direct2D、DirectWrite 照真机问出来、这回没写的。取样：来源框是小数的图像画刷、各向异性缩小差一点（照显卡自己的）；DrawImage「有界覆盖」的边真机是十六级、我们八级，带软边裁剪时 in、out 一类的边；DrawBitmap 的透视变换。排版：阿拉伯文的拉长线、`a` 加组合符不并成一个字、替补字体里几种空白的归类；字体集的查找、按轴画可变字体、竖排方向分析还是空的。路径：三角形比真机多约六成五 | 2 | 2 | — | 待做 |
 | B301 | 底座：给窗口开的画布（ForHwnd）翻页的两种效果写真了，共用 `chain_rules.hpp`。剩：老的两种效果没问过真机，第 1 张以后的缓冲拿不到，滚动参数没照着挪，帧统计是假数，`DXGI_SCALING_NONE` 照拉满画 | 2 | 1 | — | 待做 |
-| B302 | 底座：系统里没有手势识别库（Tablet PC 的 Recognizer），ScreenToGif 的编辑器一开就报错。它找 `HKLM\SOFTWARE\Microsoft\TPG\System Recognizers\{BED9A940-7D48-48E3-9A68-F4887A5A1B2E}`，照公开的 Recognizer API（recapis.h）写一个小的 | 3 | 2 | — | 待做 |
 | B303 | 底座：控制台别名（`AddConsoleAlias` 一类）和 `doskey.exe`，每个程序各一份历史；不回显时进不进历史没问过。别名的答案有了（lineedit.c 的 alias 段），没写（[报告](docs/research/cmdline.md)） | 3 | 2 | — | 待做 |
 | B304 | 底座：图像类剩的：PNG 的拍摄方向和标题要写成 XMP，存图带缩略图、读自带缩略图，十位视频的抖动；`certutil -decodehex`、`-hashfile` | 2 | 2 | — | 待做 |
 | B305 | 底座：文件的缩略图（补丁 1025，[报告](docs/research/file-pictures.md)）剩：别家登记的缩略图处理程序、缩略图缓存（`IThumbnailCache`）、老接口 `IExtractImage`、视频的缩略图、小图标外面那圈框 | 3 | 2 | — | 待做 |
+| B306 | 底座：成品里 D3D12 一直不通（64 位 d3d12.dll 是 Wine 的，要 wined3d 的 dxgi 私有接口，成品的 dxgi 是 DXMT 的；照出来的是 Neovide）。把自己写的 `base/d3d12` 装进成品，命令队列认 DXMT 的 `IMTLSwapChainFactory`（试通过：找得到显卡、建得了设备），再补合成画布认 D3D12（要 D3D12 和 D3D11 共用贴图） | 4 | 3 | — | 待做，下一件 |
+| B307 | 底座：进程表剩的（[考题](tools/nt-answers/twenty/proctable.c)）：32 位程序读不到线程后面那段扩展、作业号和共享内存的承诺量空着、第 148 类没有 | 1 | 1 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

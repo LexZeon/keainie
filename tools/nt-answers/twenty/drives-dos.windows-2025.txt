@@ -1,0 +1,12 @@
+[C:] 1 错0 \Device\HarddiskVolume# 双零1
+[c:] 1 错0 \Device\HarddiskVolume# 双零1
+[Q:] 0 错2  双零0
+[NUL] 1 错0 \Device\Null 双零1
+[PIPE] 1 错0 \Device\NamedPipe 双零1
+[UNC] 1 错0 \Device\Mup 双零1
+[C:\] 0 错6  双零0
+[] 0 错6  双零0
+[PhysicalDrive0] 1 错0 \Device\Harddisk0\DR0 双零1
+[CON] 1 错0 \Device\ConDrv\Console 双零1
+[MAILSLOT] 1 错0 \Device\MailSlot 双零1
+全部 1 有C1 多过30个1

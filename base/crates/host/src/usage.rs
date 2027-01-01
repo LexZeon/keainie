@@ -45,6 +45,17 @@ pub fn this_process() -> (u64, u64, u64) {
     (resident, peak.max(resident), faults)
 }
 
+/// 这个进程的线程一共换上换下几回（man getrusage 的 ru_nvcsw、ru_nivcsw）
+pub(crate) fn switches() -> u64 {
+    // 安全：全是整数的结构，0 是合法的值
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // 安全：给的是一个 rusage
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+        return 0;
+    }
+    (usage.ru_nvcsw + usage.ru_nivcsw).max(0) as u64
+}
+
 /// 这个进程到现在一共用过多少，结束时交给拿着它句柄的。只问 Mac、读原子变量，信号处理里也能调
 pub(crate) fn spent() -> Spent {
     let (_, resident_peak, faults) = this_process();

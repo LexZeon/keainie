@@ -286,56 +286,168 @@ pub fn open_access(access: u32) -> Result<u32, Status> {
 }
 
 /// 列进程时的一个进程。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listed {
     pub id: u32,
     /// 谁开的它（文档「PROCESSENTRY32」的 th32ParentProcessID）
     pub parent: u32,
     /// 文件名（不带文件夹），UTF-16；空闲进程是空的
     pub name: Vec<u16>,
-    /// 它的线程号
-    pub threads: Vec<u64>,
+    pub threads: Vec<ListedThread>,
+    pub figures: Figures,
+}
+
+/// 它的一条线程：号、从哪跑起、TEB 在哪，时间（100 纳秒），现在的和基本的优先级，在跑没有、停着没有
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ListedThread {
+    pub id: u64,
+    pub start: u64,
+    pub teb: u64,
+    pub created: u64,
+    pub kernel: u64,
+    pub user: u64,
+    pub priority: i32,
+    pub base: i32,
+    pub running: bool,
+    pub suspended: bool,
+}
+
+impl ListedThread {
+    pub fn to_words(self) -> [u64; 8] {
+        let small = u64::from(self.priority as u8)
+            | u64::from(self.base as u8) << 8
+            | u64::from(self.running) << 16
+            | u64::from(self.suspended) << 17;
+        [self.id, self.start, self.teb, self.created, self.kernel, self.user, small, 0]
+    }
+
+    pub fn from_words([id, start, teb, created, kernel, user, small, _]: [u64; 8]) -> ListedThread {
+        let (priority, base) = ((small as u8).into(), ((small >> 8) as u8).into());
+        let (running, suspended) = (small >> 16 & 1 != 0, small >> 17 & 1 != 0);
+        ListedThread { id, start, teb, created, kernel, user, priority, base, running, suspended }
+    }
+}
+
+/// 一个进程用了多少（任务管理器一类的整张表都靠它）：时间是 100 纳秒，`sequence` 是它的次序号，
+/// 进程号会再用，认是不是同一个靠次序号
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Figures {
+    pub created: u64,
+    pub kernel: u64,
+    pub user: u64,
+    pub cycles: u64,
+    pub sequence: u64,
+    pub switches: u64,
+    pub priority: u32,
+    pub handles: u32,
+    pub usage: crate::info::Usage,
+    /// [`crate::traffic::Traffic::counters`]
+    pub traffic: [u64; 6],
+}
+
+impl Figures {
+    pub const WORDS: usize = 18;
+
+    pub fn to_words(self) -> [u64; Self::WORDS] {
+        let (u, [a, b, c, d, e, f]) = (self.usage, self.traffic);
+        let small = u64::from(self.priority) << 32 | u64::from(self.handles);
+        let Figures { created, kernel, user, cycles, sequence, switches, .. } = self;
+        let times = [created, kernel, user, cycles, sequence, switches, small];
+        let [t0, t1, t2, t3, t4, t5, t6] = times;
+        let memory = [u.reserved, u.reserved_peak, u.resident, u.resident_peak, u.faults];
+        let [m0, m1, m2, m3, m4] = memory;
+        [t0, t1, t2, t3, t4, t5, t6, m0, m1, m2, m3, m4, a, b, c, d, e, f]
+    }
+
+    pub fn from_words(w: [u64; Self::WORDS]) -> Figures {
+        let [created, kernel, user, cycles, sequence, switches, small, m0, m1, m2, m3, m4, a, b, c, d, e, f] = w;
+        let usage = crate::info::Usage { reserved: m0, reserved_peak: m1, resident: m2, resident_peak: m3, faults: m4 };
+        let (priority, handles) = ((small >> 32) as u32, small as u32);
+        let traffic = [a, b, c, d, e, f];
+        Figures { created, kernel, user, cycles, sequence, switches, priority, handles, usage, traffic }
+    }
 }
 
 /// 文档「NtQuerySystemInformation」：SystemProcessInformation 是 5。
 pub const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+/// 同一张表，每条线程多几格
+pub const SYSTEM_EXTENDED_PROCESS_INFORMATION: u32 = 57;
 /// 文档里 SYSTEM_PROCESS_INFORMATION 的大小（64 位）
 const ENTRY: usize = 0x100;
 /// 跟在后面的每个线程（文档没写，Wine 的头文件当线索：0x50 字节，ClientId 在第 0x28 字节；真 Windows 的 `process_own threads_follow=1`）
 const THREAD: usize = 0x50;
+/// 第 57 类的：后面多了栈的头尾、程序给的起点、TEB（proctable.c 的 `extended`）
+const THREAD_EXTENDED: usize = 0x88;
+/// 线程后面、名字前面还有一段：切换了几回（0x28）、共享内存的承诺量（0x158）、作业号（0x160）、次序号（0x168）。
+/// 认是不是同一个进程的软件读次序号；没有这段，它读到的是后面的名字（proctable.c、procjob.c，2022、2025 一样）。
+/// 承诺量和作业号没有记，空着
+const MORE: usize = 0x170;
 
 /// 第 5 类的答案，放在程序的 `at` 那里（名字的指针要指进去）。一条进程：固定的 0x100 字节，后面是线程一格一格，再后面是名字（带结尾的 0），
 /// 每条从 8 的倍数开始（`process_walk aligned8=1`），最后一条的 NextEntryOffset 是 0。头一条是空闲进程（`process_first`：进程号 0、没有名字）。
-pub fn process_list(at: u64, processes: &[Listed]) -> Vec<u8> {
+pub fn process_list(at: u64, processes: &[Listed], extended: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut last = 0;
+    let each = if extended { THREAD_EXTENDED } else { THREAD };
     for p in processes {
         let start = out.len();
         last = start;
-        let name_at = start + ENTRY + THREAD * p.threads.len();
+        let more_at = ENTRY + each * p.threads.len();
+        let name_at = start + more_at + MORE;
         let name_bytes = if p.name.is_empty() { 0 } else { 2 * p.name.len() + 2 };
         let size = (name_at + name_bytes).next_multiple_of(8) - start;
         out.resize(start + size, 0);
         let entry = &mut out[start..];
-        entry[0..4].copy_from_slice(&(size as u32).to_le_bytes());
-        entry[4..8].copy_from_slice(&(p.threads.len() as u32).to_le_bytes());
+        let mut long = |o: usize, value: u64| entry[o..o + 8].copy_from_slice(&value.to_le_bytes());
+        let (f, count) = (&p.figures, p.threads.len() as u64);
+        long(0, size as u64 | count << 32);
+        // 自己一个人用的内存、同时有过几条线程（高 32 位）
+        long(0x08, f.usage.resident);
+        long(0x10, count << 32);
+        for (i, value) in [f.cycles, f.created, f.user, f.kernel].into_iter().enumerate() {
+            long(0x18 + 8 * i, value);
+        }
         if !p.name.is_empty() {
-            let length = (2 * p.name.len()) as u16;
-            entry[0x38..0x3a].copy_from_slice(&length.to_le_bytes());
-            entry[0x3a..0x3c].copy_from_slice(&(length + 2).to_le_bytes());
-            entry[0x40..0x48].copy_from_slice(&(at + name_at as u64).to_le_bytes());
-            for (i, c) in p.name.iter().enumerate() {
-                let o = name_at - start + 2 * i;
-                entry[o..o + 2].copy_from_slice(&c.to_le_bytes());
+            let length = (2 * p.name.len()) as u64;
+            long(0x38, length | (length + 2) << 16);
+            long(0x40, at + name_at as u64);
+        }
+        long(0x48, f.priority.into());
+        long(0x50, p.id.into());
+        // 文档里紧跟在进程号后面的 Reserved2；kernel32 拿它填 th32ParentProcessID（parent.c 的 `listed=1`）
+        long(0x58, p.parent.into());
+        // 系统自己的两个（空闲、System）在第 0 个会话
+        let session = if p.id > 4 { crate::names::SESSION } else { 0 };
+        long(0x60, u64::from(f.handles) | u64::from(session) << 32);
+        long(0x68, if extended { p.id.into() } else { 0 });
+        let u = &f.usage;
+        let memory = [u.reserved_peak, u.reserved, u.faults.min(u32::MAX.into()), u.resident_peak, u.resident];
+        // 分页池、不分页池的四格没有；后三格是提交了多少、最多时多少、自己一个人用的
+        let memory = memory.into_iter().chain([0; 4]).chain([u.resident, u.resident_peak, u.resident]);
+        for (i, value) in memory.chain(f.traffic).enumerate() {
+            long(0x70 + 8 * i, value);
+        }
+        for (i, t) in p.threads.iter().enumerate() {
+            let o = ENTRY + each * i;
+            // 线程的状态：在跑 2、等着 5；等什么：停着的 5、等别的 6（公开的 KTHREAD_STATE、KWAIT_REASON 编号，winternl.h）
+            let (state, reason) = if t.running { (2, 0) } else { (5, if t.suspended { 5 } else { 6 }) };
+            let values = [t.kernel, t.user, t.created, 0, t.start, p.id.into(), t.id];
+            for (i, value) in values.into_iter().enumerate() {
+                long(o + 8 * i, value);
+            }
+            long(o + 0x38, u64::from(t.priority as u32) | u64::from(t.base as u32) << 32);
+            long(o + 0x40, state << 32);
+            long(o + 0x48, reason);
+            if extended {
+                long(o + 0x60, t.start);
+                long(o + 0x68, t.teb);
             }
         }
-        entry[0x50..0x58].copy_from_slice(&u64::from(p.id).to_le_bytes());
-        // 文档里紧跟在进程号后面的 Reserved2；kernel32 拿它填 th32ParentProcessID（parent.c 的 `listed=1`）
-        entry[0x58..0x60].copy_from_slice(&u64::from(p.parent).to_le_bytes());
-        for (i, &thread) in p.threads.iter().enumerate() {
-            let o = ENTRY + THREAD * i + 0x28;
-            entry[o..o + 8].copy_from_slice(&u64::from(p.id).to_le_bytes());
-            entry[o + 8..o + 16].copy_from_slice(&thread.to_le_bytes());
+        long(more_at + 0x28, f.switches);
+        long(more_at + 0x168, f.sequence);
+        for (i, c) in p.name.iter().enumerate() {
+            let o = name_at - start + 2 * i;
+            entry[o..o + 2].copy_from_slice(&c.to_le_bytes());
         }
     }
     if !out.is_empty() {
@@ -404,27 +516,54 @@ mod tests {
     #[test]
     fn process_list_entries_follow_each_other() {
         let at = 0x10_0000;
+        let usage = crate::info::Usage { reserved: 11, reserved_peak: 12, resident: 13, resident_peak: 14, faults: 15 };
+        let traffic = [21, 22, 23, 24, 25, 26];
+        let times = super::Figures {
+            created: 1,
+            kernel: 2,
+            user: 3,
+            cycles: 4,
+            sequence: 5,
+            switches: 6,
+            ..Default::default()
+        };
+        let figures = super::Figures { priority: 8, handles: 9, usage, traffic, ..times };
+        assert_eq!(super::Figures::from_words(figures.to_words()), figures);
+        let thread =
+            super::ListedThread { id: 404, priority: 10, base: 8, suspended: true, teb: 7, ..Default::default() };
+        assert_eq!(super::ListedThread::from_words(thread.to_words()), thread);
         let all = [
-            super::Listed { id: 0, parent: 0, name: vec![], threads: vec![0, 0] },
+            super::Listed { threads: vec![super::ListedThread::default(); 2], ..Default::default() },
             super::Listed {
                 id: 400,
                 parent: 396,
                 name: "a.exe".encode_utf16().collect(),
-                threads: vec![404, 408, 412],
+                threads: [404, 408, 412].map(|id| super::ListedThread { id, base: 8, ..Default::default() }).into(),
+                figures,
             },
         ];
-        let out = super::process_list(at, &all);
+        let out = super::process_list(at, &all, false);
         let u32_at = |o: usize| u32::from_le_bytes(out[o..o + 4].try_into().unwrap());
         let u64_at = |o: usize| u64::from_le_bytes(out[o..o + 8].try_into().unwrap());
         let first = u32_at(0) as usize;
-        assert_eq!(first, 0x100 + 2 * 0x50);
+        assert_eq!(first, 0x100 + 2 * 0x50 + 0x170);
         assert_eq!((u32_at(4), u64_at(0x40), u64_at(0x50)), (2, 0, 0));
         assert_eq!(first % 8, 0);
         // 第二条是最后一条
         assert_eq!((u32_at(first), u32_at(first + 4), u64_at(first + 0x50)), (0, 3, 400));
         assert_eq!(&out[first + 0x38..first + 0x3c], &[10, 0, 12, 0]);
         let name = (u64_at(first + 0x40) - at) as usize;
-        assert_eq!(name, first + 0x100 + 3 * 0x50);
+        assert_eq!(name, first + 0x100 + 3 * 0x50 + 0x170);
+        // 各栏在哪（proctable.c 的 `five`）
+        let fields = [0x18, 0x20, 0x28, 0x30, 0x48, 0x58].map(|o| u64_at(first + o));
+        assert_eq!(fields, [4, 1, 3, 2, 8, 396]);
+        assert_eq!((u32_at(first + 0x60), u32_at(first + 0x64)), (9, crate::names::SESSION));
+        let memory = [0x70, 0x78, 0x80, 0x88, 0x90, 0xb8, 0xc0, 0xc8].map(|o| u64_at(first + o));
+        assert_eq!(memory, [12, 11, 15, 14, 13, 13, 14, 13]);
+        assert_eq!([0xd0, 0xd8, 0xe0, 0xe8, 0xf0, 0xf8].map(|o| u64_at(first + o)), traffic);
+        assert_eq!((u64_at(name - 0x170 + 0x28), u64_at(name - 8)), (6, 5));
+        let wide = super::process_list(at, &all, true);
+        assert_eq!(wide.len() - out.len(), 5 * 0x38);
         assert_eq!(&out[name..name + 12], &[b'a', 0, b'.', 0, b'e', 0, b'x', 0, b'e', 0, 0, 0]);
         for (i, thread) in [404u64, 408, 412].into_iter().enumerate() {
             assert_eq!(

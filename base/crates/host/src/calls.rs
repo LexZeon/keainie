@@ -217,6 +217,8 @@ mod held;
 mod hook;
 mod hotkey;
 mod hover;
+mod identity;
+pub(crate) use identity::sequence;
 mod idle;
 mod imc;
 mod layout;
@@ -278,6 +280,7 @@ mod parameters {
     pub const STANDARD_OUTPUT: u64 = 0x28;
     pub const STANDARD_ERROR: u64 = 0x30;
     pub const CURRENT_DIRECTORY: u64 = 0x38;
+    pub const LIBRARIES: u64 = base_nt::start::LIBRARIES as u64;
     pub const IMAGE_PATH: u64 = 0x60;
     pub const COMMAND_LINE: u64 = 0x70;
     pub const ENVIRONMENT: u64 = 0x80;
@@ -3138,8 +3141,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.give(a.get(1), length.min(size as u64), a.get(3), &info::Answer::bytes(&all[..size]))
             }
             // 列进程（v5-21）：长短不定，给少了答 C0000004、写要多大（process_short、process_null），够了写这么多
-            process::SYSTEM_PROCESS_INFORMATION => {
-                let list = process::process_list(a.get(1), &self.listed_processes());
+            class @ (process::SYSTEM_PROCESS_INFORMATION | process::SYSTEM_EXTENDED_PROCESS_INFORMATION) => {
+                let extended = class == process::SYSTEM_EXTENDED_PROCESS_INFORMATION;
+                let list = process::process_list(a.get(1), &self.listed_processes(), extended);
                 let need = (list.len() as u32).to_le_bytes();
                 if a.get(3) != 0 && !self.memory.write(a.get(3), &need) {
                     return Err(Status::ACCESS_VIOLATION);
@@ -3160,10 +3164,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 列进程时有的：空闲进程（进程号 0、每个处理器一个线程、没有名字，真 Windows 的 process_first）、System（4），和这个进程自己
     /// 和别的底座进程（名字是启动参数里 ImagePathName 的最后一段，process_own name_is_image_file）
     fn listed_processes(&self) -> Vec<process::Listed> {
-        let idle = vec![0; self.machine.processors.max(1) as usize];
+        let idle = vec![process::ListedThread::default(); self.machine.processors.max(1) as usize];
+        // 空闲进程的内核时间是各个处理器空着的时间加起来；System 是开机时开始的，优先级 8（proctable.c 的 `system`）
+        let resting = self.processor_times().iter().map(|&(idle, ..)| idle).sum();
+        let created = crate::progman::times().created;
+        let resting = process::Figures { created, kernel: resting, ..Default::default() };
+        let system = process::Figures { created, priority: 8, ..Default::default() };
         let mut all = vec![
-            process::Listed { id: 0, parent: 0, name: Vec::new(), threads: idle },
-            process::Listed { id: 4, parent: 0, name: "System".encode_utf16().collect(), threads: Vec::new() },
+            process::Listed { threads: idle, figures: resting, ..Default::default() },
+            process::Listed { id: 4, name: "System".encode_utf16().collect(), figures: system, ..Default::default() },
         ];
         let mut ours = self.elsewhere.get().map_or_else(Vec::new, |elsewhere| elsewhere.everyone());
         ours.push(self.listed());
@@ -3182,8 +3191,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(slash) => image[slash + 1..].to_vec(),
             None => image,
         };
-        let threads = base_nt::thread::Thread::all().iter().filter(|t| t.process() == this).map(|t| t.id()).collect();
-        process::Listed { id: this, parent: process::parent_id(), name, threads }
+        let tuning = &base_nt::tuning::PROCESS;
+        let one = |t: &Arc<base_nt::thread::Thread>| {
+            let (kernel, user, running) = crate::times::thread_now(t.host());
+            process::ListedThread {
+                id: t.id(),
+                start: t.start(),
+                teb: t.teb(),
+                created: t.created(),
+                kernel,
+                user,
+                priority: t.tuning().priority(tuning),
+                base: t.tuning().priority(tuning),
+                running,
+                suspended: t.suspend_count() != 0,
+            }
+        };
+        let threads = base_nt::thread::Thread::all().iter().filter(|t| t.process() == this).map(one).collect();
+        let ((kernel, user), created) = (crate::times::process_cpu(), crate::times::process_started());
+        let figures = process::Figures {
+            created,
+            kernel,
+            user,
+            cycles: crate::times::cycles((kernel + user) * 100),
+            sequence: sequence(created),
+            switches: crate::usage::switches(),
+            priority: tuning.base_priority() as u32,
+            handles: self.handles.count(|_| true),
+            usage: self.usage(),
+            traffic: TRAFFIC.counters(),
+        };
+        process::Listed { id: this, parent: process::parent_id(), name, threads, figures }
     }
 
     /// 记下启动时的映像路径
@@ -12432,6 +12470,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             title: text(WINDOW_TITLE)?,
             desktop: text(DESKTOP)?,
             shell: text(SHELL_INFO)?,
+            libraries: text(LIBRARIES)?,
             ..Default::default()
         };
         if u64_at(DESKTOP + 8) == 0 {

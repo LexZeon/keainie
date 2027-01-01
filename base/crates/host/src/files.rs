@@ -980,6 +980,35 @@ impl Drives {
         self.letters().contains(&letter)
     }
 
+    /// 文档「GetLogicalDrives」「GetDriveType」合在一起的那张表（查进程的第 23 类）：前 4 个字节一位一个盘符，后面 26 个字节各是
+    /// 什么盘（3 固定、4 网络上的、5 光盘），再 6 个字节空着。盘根这时问不到的当固定的
+    pub(crate) fn map(&self) -> [u8; 36] {
+        use base_nt::file::Drive;
+        use std::os::unix::ffi::OsStrExt as _;
+        let folders = self.table().folders.clone();
+        let mut map = [0; 36];
+        for letter in self.letters() {
+            let at = usize::from(letter.to_ascii_uppercase().saturating_sub(b'A'));
+            map[at / 8] |= 1 << (at % 8);
+            let kind = folders.get(&letter).and_then(|folder| {
+                let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+                // 安全：path 以 0 结尾，stat 是自己的内存；成功时文件系统名以 0 结尾
+                unsafe {
+                    let mut stat: libc::statfs = std::mem::zeroed();
+                    (libc::statfs(path.as_ptr(), &mut stat) == 0).then(|| {
+                        drive_kind(std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()).to_bytes(), stat.f_flags)
+                    })
+                }
+            });
+            map[4 + at] = match kind.unwrap_or(Drive::Fixed) {
+                Drive::Fixed => 3,
+                Drive::Remote => 4,
+                Drive::Optical => 5,
+            };
+        }
+        map
+    }
+
     /// 盘符照 `links` 里的链接给（[`crate::dosdevices`]），以后变了也跟着变。C: 是 `c`
     pub fn give(&self, c: std::path::PathBuf, links: std::path::PathBuf) {
         let mut table = self.table();
@@ -3003,6 +3032,24 @@ pub fn network_open_information(found: &Found) -> [u8; 56] {
     out[40..48].copy_from_slice(&end_of_file.to_le_bytes());
     out[48..52].copy_from_slice(&basic[32..36]);
     out
+}
+
+/// 盯文件夹的长记录里说 `path` 现在什么样（文档「FILE_NOTIFY_EXTENDED_INFORMATION」，次序见 [`base_nt::notify::Details`]）。没了的答 None
+pub(crate) fn notified(path: &std::path::Path) -> Option<base_nt::notify::Details> {
+    let metadata = Metadata::of_itself(path).ok()?;
+    let id = metadata.0.st_ino;
+    let found = Found::of(path.to_owned(), metadata, false);
+    let all = network_open_information(&found);
+    let attributes = u32::from_le_bytes(*all[48..].first_chunk()?);
+    let mut out = [0; 64];
+    // 那边是建、读、写、改；这里是建、写、改、读
+    for (to, from) in [(0, 0), (8, 16), (16, 24), (24, 8), (32, 32), (40, 40)] {
+        out[to..to + 8].copy_from_slice(&all[from..from + 8]);
+    }
+    out[48..52].copy_from_slice(&attributes.to_le_bytes());
+    out[52..56].copy_from_slice(&base_nt::file::reparse_tag(attributes, found.junction).to_le_bytes());
+    out[56..].copy_from_slice(&id.to_le_bytes());
+    Some(out)
 }
 
 /// 改名时只给了一段名字（不带反斜杠）：在 `file` 现在所在的文件夹里找（/rename_simple_name）。是符号链接的找的是它自己（[`locate_itself`]）。

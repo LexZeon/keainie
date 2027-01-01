@@ -1,0 +1,10 @@
+交图 1 错0 2040c0 8f9fdf ffffff
+标志0 1 错0 2040c0 8f9fdf ffffff
+颜色 1 错0 2040c0 8f9fdf ffffff
+不透明 1 错0 2040c0 8f9fdf ffffff
+透明 1 错0 8f9fdf c7cfef ffffff
+没给 0 错31 8f9fdf c7cfef ffffff
+全没给 1 错0 8f9fdf c7cfef ffffff
+不许改大小 0 错87 8f9fdf c7cfef ffffff
+不透明2 1 错0 2040c0 8f9fdf ffffff
+颜色2 1 错0 2040c0 8f9fdf ffffff

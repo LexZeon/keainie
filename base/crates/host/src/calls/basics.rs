@@ -201,7 +201,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let mac = shared.thread_taker(id).filter(|&mac| mac != std::process::id())?;
                 Some(process::id_from_mac(mac)).filter(|&owner| right(owner))?
             }
-            None => elsewhere.everyone().iter().find(|one| right(one.id) && one.threads.contains(&id))?.id,
+            None => elsewhere.everyone().iter().find(|one| right(one.id) && one.threads.iter().any(|t| t.id == id))?.id,
         };
         crate::peer::threads::open(owner, id)
     }

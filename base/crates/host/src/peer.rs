@@ -1514,7 +1514,9 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let one = owner.listed();
             let name: Vec<u8> = one.name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
             let body = Body::default().number(0).number(one.id).number(one.parent).piece(&name);
-            let body = one.threads.iter().fold(body.number(one.threads.len() as u32), |body, &id| body.wide(id));
+            let body = one.figures.to_words().iter().fold(body, |body, &word| body.wide(word));
+            let threads = one.threads.iter().flat_map(|thread| thread.to_words());
+            let body = threads.fold(body.number(one.threads.len() as u32), |body, word| body.wide(word));
             send(line, &body.0, None)
         }
         TOKEN => send(line, &Body::default().number(0).piece(&owner.token()).0, None),
@@ -2071,9 +2073,21 @@ fn listed_in(mut answer: Fields) -> Result<base_nt::process::Listed, Status> {
     let mut read = || {
         let (id, parent) = (answer.number()?, answer.number()?);
         let name = answer.piece()?.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        let mut figures = [0; base_nt::process::Figures::WORDS];
+        for word in &mut figures {
+            *word = answer.wide()?;
+        }
+        let figures = base_nt::process::Figures::from_words(figures);
         let count = answer.number()?;
-        let threads = (0..count).map(|_| answer.wide()).collect::<Option<_>>()?;
-        Some(base_nt::process::Listed { id, parent, name, threads })
+        let mut thread = || {
+            let mut words = [0; 8];
+            for word in &mut words {
+                *word = answer.wide()?;
+            }
+            Some(base_nt::process::ListedThread::from_words(words))
+        };
+        let threads = (0..count).map(|_| thread()).collect::<Option<_>>()?;
+        Some(base_nt::process::Listed { id, parent, name, threads, figures })
     };
     read().ok_or(Status::UNSUCCESSFUL)
 }
@@ -2533,7 +2547,7 @@ mod tests {
             Vec::new()
         }
         fn listed(&self) -> base_nt::process::Listed {
-            base_nt::process::Listed { id: 0, parent: 0, name: Vec::new(), threads: Vec::new() }
+            base_nt::process::Listed::default()
         }
         fn pipes(&self) -> &crate::pipes::Pipes {
             &self.1

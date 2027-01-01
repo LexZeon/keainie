@@ -519,6 +519,14 @@ impl<H: Host> Default for Names<H> {
             ("\\GLOBAL??\\CON", "\\Device\\ConDrv\\Console"),
             ("\\GLOBAL??\\PIPE", "\\Device\\NamedPipe"),
             ("\\GLOBAL??\\UNC", "\\Device\\Mup"),
+            // twenty/drives.c 的 links
+            ("\\GLOBAL??\\AUX", "\\DosDevices\\COM1"),
+            ("\\GLOBAL??\\PRN", "\\DosDevices\\LPT1"),
+            ("\\GLOBAL??\\MAILSLOT", "\\Device\\MailSlot"),
+            ("\\GLOBAL??\\CONIN$", "\\Device\\ConDrv\\CurrentIn"),
+            ("\\GLOBAL??\\CONOUT$", "\\Device\\ConDrv\\CurrentOut"),
+            ("\\GLOBAL??\\MountPointManager", "\\Device\\MountPointManager"),
+            ("\\GLOBAL??\\PhysicalDrive0", "\\Device\\Harddisk0\\DR0"),
         ] {
             links.push((name.to_string(), target.to_string()));
         }

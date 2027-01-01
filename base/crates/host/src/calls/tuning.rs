@@ -523,9 +523,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             14 => return unchecked(72),
             19 | 54 | 59 | 71 | 106 | 109..=111 => return unchecked(4),
             84 => 4,
-            23 if length == 48 => return Some(Status::INVALID_PARAMETER),
-            23 => return unchecked(36),
-            44 | 49 | 55 | 79 | 89 | 92 | 94 => return unchecked(8),
+            // 盘符表：48 的后面多一格标志（只有 1、2 两位），别的位不认（twenty/drives.c 的 map）
+            23 => return Some(self.query_drive_map(a).err().unwrap_or(Status::SUCCESS)),
+            44 | 49 | 55 | 79 | 89 | 94 => return unchecked(8),
             65 | 117 => return unchecked(32),
             69 => return unchecked(40),
             70 | 74 => return unchecked(1),
@@ -543,6 +543,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             HANDLE_TABLE => return Some(self.query_handle_table(a).err().unwrap_or(Status::SUCCESS)),
             27 | 43 | 60 => return Some(self.query_process_text(a).err().unwrap_or(Status::SUCCESS)),
+            identity::SEQUENCE | identity::IDENTITY => {
+                return Some(self.query_process_identity(a).err().unwrap_or(Status::SUCCESS))
+            }
             // 没有的（`/class_118_bad_handle`）；别的先由原来的几类看
             118 => return Some(Status::INVALID_INFO_CLASS),
             _ => return None,
@@ -745,6 +748,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.give_text(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &text)
     }
 
+    fn query_drive_map(&self, a: &Arguments) -> Result<(), Status> {
+        const FLAGS: u64 = 40;
+        let (buffer, length) = (a.get(2), a.get(3) & 0xffff_ffff);
+        if !matches!(length, 36 | 48) {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        if length == 48 && self.words::<1>(buffer + FLAGS, 4)?[0] & !3 != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        info::check_process(&self.handles, a.handle(0))?;
+        let map = self.drives.map();
+        let need = (length as u32).to_le_bytes();
+        let wrote = self.memory.write(buffer, &map) && (a.get(4) == 0 || self.memory.write(a.get(4), &need));
+        wrote.then_some(()).ok_or(Status::ACCESS_VIOLATION)
+    }
+
     /// 写一个 UNICODE_STRING 和跟着它的字（以 0 结尾）
     fn give_text(&self, buffer: u64, length: u64, need_at: u64, text: &[u16]) -> Result<(), Status> {
         let bytes = text.len() * 2;
@@ -838,6 +857,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.give_bytes(a, &words(&all), true, Status::BUFFER_TOO_SMALL)
             }
             88 => self.image_by_process(a),
+            // 装着哪些驱动：给多了也行（twenty/procmore.c 的 modules）
+            11 => self.give_bytes(a, &identity::drivers(), true, MISMATCH),
+            // 各处理器在内核里用掉的周期，长度的规矩和第 83 类一样
+            108 => {
+                let all: Vec<u64> = self.processor_times().iter().map(|p| times::cycles(p.1 * 100)).collect();
+                self.give_bytes(a, &words(&all), true, Status::BUFFER_TOO_SMALL)
+            }
             // CL/system_150、NL/system_150：询长是空的，给地方才需要特权。
             150 if length != 0 => Err(Status::PRIVILEGE_NOT_HELD),
             150 if a.get(3) == 0 || self.memory.write(a.get(3), &0u32.to_le_bytes()) => Ok(()),
@@ -940,7 +966,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 每个处理器空着、内核、用户用了多少；个数总是程序看到的处理器个数
-    fn processor_times(&self) -> Vec<(u64, u64, u64)> {
+    pub(super) fn processor_times(&self) -> Vec<(u64, u64, u64)> {
         let mut all = times::processors();
         all.resize(self.machine.processors as usize, (0, 0, 0));
         all

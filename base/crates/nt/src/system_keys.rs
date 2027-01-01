@@ -60,6 +60,17 @@ const MACHINE: Table = &[
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDlls", &[]),
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer", &[]),
     (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32", &[]),
+    // 手势识别库（base/dlls/mshwgst.c）登记在哪，照 gestures.c 的 basics；名字、厂商写自己的。类型 2 是能认手势的那一类
+    (
+        r"SOFTWARE\Microsoft\TPG\System Recognizers\{BED9A940-7D48-48E3-9A68-F4887A5A1B2E}",
+        &[
+            ("Recognized Languages", Bytes(&[0; 128])),
+            ("Recognizer Capability Flags", Number(2)),
+            ("Recognizer dll", Path(r"%SystemRoot%\system32\mshwgst.dll")),
+            ("Recognizer Name", Path("Keainie Gesture Recognizer")),
+            ("Vendor Name", Path("Keainie")),
+        ],
+    ),
     (
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
         &[
@@ -516,7 +527,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x0065_d34a_0aa9_c825;
+pub const PRINT: u64 = 0x4d6b_c8c2_9ff3_6a3d;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {
