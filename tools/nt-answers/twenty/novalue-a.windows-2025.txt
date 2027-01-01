@@ -1,0 +1,44 @@
+none W 0: 2 type 0 size 4 data 55
+none A 0: 2 type 0 size 4 data 55
+none W 1: 2 type 99 size 4 data 55
+none A 1: 2 type 99 size 4 data 55
+none W 2: 2 type 0 size 0 data 55
+none A 2: 2 type 0 size 0 data 55
+none W 3: 2 type 99 size 0 data 55
+none A 3: 2 type 99 size 0 data 55
+none get: 2 type 0 size 4 data 55
+none get text: 2 type 0 size 4 data 55
+none get zero: 2 type 0 size 4 data 00
+default W 0: 2 type 0 size 4 data 55
+default A 0: 2 type 0 size 4 data 55
+default W 1: 2 type 99 size 4 data 55
+default A 1: 2 type 99 size 4 data 55
+default W 2: 2 type 0 size 0 data 55
+default A 2: 2 type 0 size 0 data 55
+default W 3: 2 type 99 size 0 data 55
+default A 3: 2 type 99 size 0 data 55
+default get: 2 type 0 size 4 data 55
+default get text: 2 type 0 size 4 data 55
+default get zero: 2 type 0 size 4 data 00
+long W 0: 234 type 3 size 9 data 55
+long A 0: 234 type 3 size 9 data 55
+long W 1: 234 type 99 size 9 data 55
+long A 1: 234 type 99 size 9 data 55
+long W 2: 0 type 3 size 9 data 55
+long A 2: 0 type 3 size 9 data 55
+long W 3: 0 type 99 size 9 data 55
+long A 3: 0 type 99 size 9 data 55
+long get: 234 type 3 size 9 data 55
+long get text: 1630 type 3 size 9 data 55
+long get zero: 234 type 3 size 9 data 00
+number W 0: 0 type 4 size 4 data 07
+number A 0: 0 type 4 size 4 data 07
+number W 1: 0 type 99 size 4 data 07
+number A 1: 0 type 99 size 4 data 07
+number W 2: 0 type 4 size 4 data 55
+number A 2: 0 type 4 size 4 data 55
+number W 3: 0 type 99 size 4 data 55
+number A 3: 0 type 99 size 4 data 55
+number get: 0 type 4 size 4 data 07
+number get text: 1630 type 4 size 4 data 07
+number get zero: 0 type 4 size 4 data 07

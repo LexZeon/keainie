@@ -363,10 +363,12 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
     });
 }
 
-/// 网页那边有了新事件，投给它的消息窗口（ADR 0403）
+/// 网页那边有了新事件，投给它的消息窗口（ADR 0403）；网页要本地文件，照盘符表找（ADR 0157）
 fn connect_web(calls: &Arc<Calls<Mac, Current>>) {
     const WM_APP: u32 = 0x8000;
     let calls = Arc::downgrade(calls);
+    let drives = calls.clone();
+    crate::cocoa::webview::set_drives(Box::new(move |letter| drives.upgrade()?.drives.folder_of(letter)));
     crate::cocoa::webview::set_wake(Box::new(move |hwnd| {
         if let Some(calls) = calls.upgrade() {
             calls.post(hwnd.into(), WM_APP, 0, 0);

@@ -162,7 +162,9 @@ int main(int argc, char **argv)
 {
     int i = 1, begun = 0; char cmd[4096] = ""; STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; DEBUG_EVENT ev; DWORD how;
     setvbuf(stdout, NULL, _IONBF, 0);
-    for (; i + 1 < argc && argv[i][0] == '-' && strchr("bwitks", argv[i][1]); i += 2) {
+    for (; i + 1 < argc && argv[i][0] == '-' && strchr("bwitkso", argv[i][1]); i += 2) {
+        /* -o 文件：话写进文件，被查的程序仍用原来的输出（要真控制台的软件） */
+        if (argv[i][1] == 'o') { HANDLE was = NULL; /* 重开时旧的会被关掉，先留一份 */ DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE), GetCurrentProcess(), &was, 0, TRUE, DUPLICATE_SAME_ACCESS); if (!freopen(argv[i + 1], "w", stdout)) return 2; setvbuf(stdout, NULL, _IONBF, 0); SetStdHandle(STD_OUTPUT_HANDLE, was); continue; }
         char *s = argv[i + 1], *x; if (argv[i][1] == 'k') { sscanf(s, "%79[^,],%d,%d,%79[^,],%d,%d,%79s", kept.make, &kept.id, &kept.at, kept.use, &kept.key, &kept.size, kept.since); continue; } if (argv[i][1] == 's') { walk.steps = atoi(s); continue; } if (argv[i][1] == 'i') { whose = s; continue; } if (argv[i][1] == 't') { quiet = atoi(s); continue; } struct brk *b = &want[wants++]; b->left = 1 << 30;
         if ((x = strchr(s, '!'))) { snprintf(b->dll, 64, "%.*s", (int)(x - s), s); s = x + 1; }
         snprintf(b->name, 96, "%s", s); if ((x = strchr(b->name, '~'))) { *x++ = 0; if (*x >= '0' && *x <= '9') { b->begin = atoi(x); b->left = 0; } else snprintf(b->after, 64, "%s", x); } if ((x = strchr(b->name, '>'))) { b->deep = atoi(x + 1); b->stack = 1; *x = 0; } if ((x = strchr(b->name, '='))) { b->back = 1; *x = 0; } if ((x = strchr(b->name, '+'))) { b->stack = 1; *x = 0; } if ((x = strchr(b->name, ':'))) { b->left = atoi(x + 1); *x = 0; }

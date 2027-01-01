@@ -1,0 +1,2539 @@
+From: Keainie contributors
+Subject: [PATCH] perfos、kernelbase：性能计数器的数据（HKEY_PERFORMANCE_DATA）照真 Windows 的结构给
+
+新的供数库 perfos 给处理器、内存、进程、线程、盘、网卡、TCP/IP 等二十个对象、三百九十七个计数器，对象和计数器的定义由
+tools/perfobjects/objects.py 从真机答案生成。kernelbase 里找供数库、问它要数的那段：头一次问时才找，沾边的才装，关键时卸；
+对象从头的后面排起（以前多挪了一个头，接上也读不对）；认 Counter、Explain、009 和 CurrentLanguage 这几种叫法。
+没有的数给 0，说明文字不给。登记表里没有的值，类型写成 0（考题 tools/nt-answers/twenty/novalue.c）。
+License: LGPL-2.1-or-later
+---
+--- a/configure
++++ b/configure
+@@ -23104,6 +23104,7 @@
+ wine_fn_config_makefile dlls/packager/tests enable_tests
+ wine_fn_config_makefile dlls/pdh enable_pdh
+ wine_fn_config_makefile dlls/pdh/tests enable_tests
++wine_fn_config_makefile dlls/perfos enable_perfos
+ wine_fn_config_makefile dlls/photometadatahandler enable_photometadatahandler
+ wine_fn_config_makefile dlls/pidgen enable_pidgen
+ wine_fn_config_makefile dlls/powrprof enable_powrprof
+--- a/configure.ac
++++ b/configure.ac
+@@ -3101,6 +3101,7 @@
+ WINE_CONFIG_MAKEFILE(dlls/packager/tests)
+ WINE_CONFIG_MAKEFILE(dlls/pdh)
+ WINE_CONFIG_MAKEFILE(dlls/pdh/tests)
++WINE_CONFIG_MAKEFILE(dlls/perfos)
+ WINE_CONFIG_MAKEFILE(dlls/photometadatahandler)
+ WINE_CONFIG_MAKEFILE(dlls/pidgen)
+ WINE_CONFIG_MAKEFILE(dlls/powrprof)
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -99,15 +99,23 @@
+ 
+ static HKEY get_perflib_key( HANDLE key )
+ {
+-    static const WCHAR performance_text[] =
+-            L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\009";
+-    char buffer[200];
++    /* Keainie: both names stand for the list in the language of the system */
++    static const WCHAR * const names[] =
++    {
++        L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\009",
++        L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\CurrentLanguage",
++        L"\\Registry\\Machine\\Software\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\009",
++        L"\\Registry\\Machine\\Software\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\CurrentLanguage",
++    };
++    char buffer[400];
+     OBJECT_NAME_INFORMATION *info = (OBJECT_NAME_INFORMATION *)buffer;
++    unsigned int i;
+ 
+     if (!NtQueryObject( key, ObjectNameInformation, buffer, sizeof(buffer), NULL ))
+     {
+-        if (!wcsicmp( info->Name.Buffer, performance_text ))
++        for (i = 0; i < ARRAY_SIZE(names); i++)
+         {
++            if (wcsicmp( info->Name.Buffer, names[i] )) continue;
+             NtClose( key );
+             return HKEY_PERFORMANCE_TEXT;
+         }
+@@ -939,6 +947,8 @@
+     }
+ }
+ 
++static void close_perf_providers(void);
++
+ static BOOL is_perf_key( HKEY key )
+ {
+     return HandleToUlong(key) == HandleToUlong(HKEY_PERFORMANCE_DATA)
+@@ -1543,6 +1553,7 @@
+ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCloseKey( HKEY hkey )
+ {
+     if (!hkey) return ERROR_INVALID_HANDLE;
++    if (is_perf_key( hkey )) close_perf_providers();
+     if (hkey >= (HKEY)0x80000000) return ERROR_SUCCESS;
+     return RtlNtStatusToDosError( NtClose( hkey ) );
+ }
+@@ -1741,32 +1752,44 @@
+     return ret;
+ }
+ 
+-/* FIXME: we should read data from system32/perf009c.dat (or perf###c depending
+- * on locale) instead */
++/* Keainie: the names, and every number, come from the performance libraries the services name. The names of the counters
++ * of the system itself are in perfos.dll; there are no explanations. */
+ static DWORD query_perf_names( DWORD *type, void *data, DWORD *ret_size, BOOL unicode )
+ {
+-    static const WCHAR names[] = L"1\0" "1847\0" "1846\0End Marker\0";
++    static const WCHAR fallback[] = L"1\0" "1847\0" "1846\0End Marker\0";
++    static const WCHAR *names;
++    static DWORD names_size;
+     DWORD size = *ret_size;
+ 
++    if (!names)
++    {
++        DWORD (WINAPI *get_names)( const WCHAR **names );
++        HMODULE module = LoadLibraryExW( L"perfos.dll", 0, LOAD_LIBRARY_SEARCH_SYSTEM32 );
++        const WCHAR *list = fallback;
++        DWORD len = sizeof(fallback);
++
++        if (module && (get_names = (void *)GetProcAddress( module, "KeainieCounterNames" ))) len = get_names( &list );
++        names_size = len;
++        InterlockedExchangePointer( (void **)&names, (void *)list );
++    }
++
+     if (type) *type = REG_MULTI_SZ;
+-    *ret_size = sizeof(names);
++    *ret_size = names_size;
+     if (!unicode) *ret_size /= sizeof(WCHAR);
+ 
+     if (!data) return ERROR_SUCCESS;
+     if (size < *ret_size) return ERROR_MORE_DATA;
+ 
+     if (unicode)
+-        memcpy( data, names, sizeof(names) );
++        memcpy( data, names, names_size );
+     else
+-        RtlUnicodeToMultiByteN( data, size, NULL, names, sizeof(names) );
++        RtlUnicodeToMultiByteN( data, size, NULL, names, names_size );
+     return ERROR_SUCCESS;
+ }
+ 
+-/* FIXME: we should read data from system32/perf009h.dat (or perf###h depending
+- * on locale) instead */
+ static DWORD query_perf_help( DWORD *type, void *data, DWORD *ret_size, BOOL unicode )
+ {
+-    static const WCHAR names[] = L"1847\0End Marker\0";
++    static const WCHAR names[] = L"3\0The system as a whole.\0" "1847\0End Marker\0";
+     DWORD size = *ret_size;
+ 
+     if (type) *type = REG_MULTI_SZ;
+@@ -1783,9 +1806,14 @@
+     return ERROR_SUCCESS;
+ }
+ 
++/* The libraries are found once and stay until HKEY_PERFORMANCE_DATA is closed; one is loaded the first time something
++ * of its list is asked for. */
+ struct perf_provider
+ {
++    struct list entry;
++    BOOL failed;
+     HMODULE perflib;
++    WCHAR service[MAX_PATH];
+     WCHAR linkage[MAX_PATH];
+     WCHAR objects[MAX_PATH];
+     PM_OPEN_PROC *pOpen;
+@@ -1793,6 +1821,37 @@
+     PM_COLLECT_PROC *pCollect;
+ };
+ 
++static struct list perf_providers = LIST_INIT( perf_providers );
++static BOOL perf_providers_found;
++static CRITICAL_SECTION perf_section;
++static CRITICAL_SECTION_DEBUG perf_section_debug =
++{
++    0, 0, &perf_section,
++    { &perf_section_debug.ProcessLocksList, &perf_section_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": perf_section") }
++};
++static CRITICAL_SECTION perf_section = { &perf_section_debug, -1, 0, 0, 0, 0 };
++
++static void close_perf_providers(void)
++{
++    struct perf_provider *provider, *next;
++
++    if (!perf_providers_found) return;
++    RtlEnterCriticalSection( &perf_section );
++    LIST_FOR_EACH_ENTRY_SAFE( provider, next, &perf_providers, struct perf_provider, entry )
++    {
++        list_remove( &provider->entry );
++        if (provider->perflib)
++        {
++            provider->pClose();
++            FreeLibrary( provider->perflib );
++        }
++        HeapFree( GetProcessHeap(), 0, provider );
++    }
++    perf_providers_found = FALSE;
++    RtlLeaveCriticalSection( &perf_section );
++}
++
+ static void *get_provider_entry(HKEY perf, HMODULE perflib, const char *name)
+ {
+     char buf[MAX_PATH];
+@@ -1809,45 +1868,56 @@
+     return GetProcAddress(perflib, buf);
+ }
+ 
+-static BOOL load_provider(HKEY root, const WCHAR *name, struct perf_provider *provider)
++/* a string or a list of strings, as one string */
++static void read_perf_string( HKEY key, const WCHAR *name, WCHAR *buffer, DWORD count )
+ {
+-    WCHAR buf[MAX_PATH], buf2[MAX_PATH];
+-    DWORD err, type, len;
+-    HKEY service, perf;
++    DWORD type, len = (count - 1) * sizeof(WCHAR);
++
++    if (RegQueryValueExW( key, name, NULL, &type, (BYTE *)buffer, &len ) || (type != REG_SZ && type != REG_MULTI_SZ)) len = 0;
++    buffer[len / sizeof(WCHAR)] = 0;
++}
+ 
+-    err = RegOpenKeyExW(root, name, 0, KEY_READ, &service);
+-    if (err != ERROR_SUCCESS)
+-        return FALSE;
++static void find_perf_providers( HKEY root )
++{
++    WCHAR name[MAX_PATH];
++    DWORD i, len;
+ 
+-    provider->linkage[0] = 0;
+-    err = RegOpenKeyExW(service, L"Linkage", 0, KEY_READ, &perf);
+-    if (err == ERROR_SUCCESS)
++    for (i = 0; len = ARRAY_SIZE(name), !RegEnumKeyExW( root, i, name, &len, NULL, NULL, NULL, NULL ); i++)
+     {
+-        len = sizeof(buf) - sizeof(WCHAR);
+-        err = RegQueryValueExW(perf, L"Export", NULL, &type, (BYTE *)buf, &len);
+-        if (err == ERROR_SUCCESS && (type == REG_SZ || type == REG_MULTI_SZ))
++        struct perf_provider *provider;
++        HKEY perf, linkage;
++
++        if (len + ARRAY_SIZE(L"\\Performance") > ARRAY_SIZE(name)) continue;
++        wcscpy( name + len, L"\\Performance" );
++        if (RegOpenKeyExW( root, name, 0, KEY_READ, &perf )) continue;
++        if ((provider = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*provider) )))
+         {
+-            memcpy(provider->linkage, buf, len);
+-            provider->linkage[len / sizeof(WCHAR)] = 0;
+-            TRACE("Export: %s\n", debugstr_w(provider->linkage));
++            wcscpy( provider->service, name );
++            read_perf_string( perf, L"Object List", provider->objects, ARRAY_SIZE(provider->objects) );
++            wcscpy( name + len, L"\\Linkage" );
++            if (!RegOpenKeyExW( root, name, 0, KEY_READ, &linkage ))
++            {
++                read_perf_string( linkage, L"Export", provider->linkage, ARRAY_SIZE(provider->linkage) );
++                RegCloseKey( linkage );
++            }
++            list_add_tail( &perf_providers, &provider->entry );
+         }
+-        RegCloseKey(perf);
++        RegCloseKey( perf );
+     }
++    perf_providers_found = TRUE;
++}
+ 
+-    err = RegOpenKeyExW(service, L"Performance", 0, KEY_READ, &perf);
+-    RegCloseKey(service);
+-    if (err != ERROR_SUCCESS)
+-        return FALSE;
++static BOOL load_provider( HKEY root, struct perf_provider *provider )
++{
++    WCHAR buf[MAX_PATH], buf2[MAX_PATH];
++    WCHAR *linkage = provider->linkage[0] ? provider->linkage : NULL;
++    DWORD err, type, len;
++    HKEY perf;
+ 
+-    provider->objects[0] = 0;
+-    len = sizeof(buf) - sizeof(WCHAR);
+-    err = RegQueryValueExW(perf, L"Object List", NULL, &type, (BYTE *)buf, &len);
+-    if (err == ERROR_SUCCESS && (type == REG_SZ || type == REG_MULTI_SZ))
+-    {
+-        memcpy(provider->objects, buf, len);
+-        provider->objects[len / sizeof(WCHAR)] = 0;
+-        TRACE("Object List: %s\n", debugstr_w(provider->objects));
+-    }
++    if (provider->perflib) return TRUE;
++    if (provider->failed) return FALSE;
++    provider->failed = TRUE;
++    if (RegOpenKeyExW( root, provider->service, 0, KEY_READ, &perf )) return FALSE;
+ 
+     len = sizeof(buf) - sizeof(WCHAR);
+     err = RegQueryValueExW(perf, L"Library", NULL, &type, (BYTE *)buf, &len);
+@@ -1868,68 +1938,88 @@
+         goto error;
+     }
+ 
+-    GetModuleFileNameW(provider->perflib, buf, MAX_PATH);
+-    TRACE("Loaded provider %s\n", wine_dbgstr_w(buf));
+-
+     provider->pOpen = get_provider_entry(perf, provider->perflib, "Open");
+     provider->pClose = get_provider_entry(perf, provider->perflib, "Close");
+     provider->pCollect = get_provider_entry(perf, provider->perflib, "Collect");
+-    if (provider->pOpen && provider->pClose && provider->pCollect)
++    if (!provider->pOpen || !provider->pClose || !provider->pCollect)
++        WARN( "%s is missing required exports\n", debugstr_w(buf) );
++    else if ((err = provider->pOpen( linkage )))
++        WARN( "Open(%s) error %lu\n", debugstr_w(linkage), err );
++    else
+     {
+-        RegCloseKey(perf);
++        provider->failed = FALSE;
++        RegCloseKey( perf );
+         return TRUE;
+     }
++    FreeLibrary( provider->perflib );
++    provider->perflib = NULL;
+ 
+-    TRACE("Provider is missing required exports\n");
+-    FreeLibrary(provider->perflib);
+-
+ error:
+     RegCloseKey(perf);
+     return FALSE;
+ }
+ 
+-static DWORD collect_data(struct perf_provider *provider, const WCHAR *query, void **data, DWORD *size, DWORD *obj_count)
++/* one number of a list, 0 for a word that is not a number; *list goes behind it, and is NULL after the last one */
++static DWORD next_object_number( const WCHAR **list )
+ {
+-    WCHAR *linkage = provider->linkage[0] ? provider->linkage : NULL;
+-    DWORD err;
++    const WCHAR *p = *list;
++    DWORD ret = 0;
++    BOOL number = TRUE;
+ 
+-    if (!query || !query[0])
+-        query = L"Global";
+-
+-    err = provider->pOpen(linkage);
+-    if (err != ERROR_SUCCESS)
++    while (*p == ' ') p++;
++    if (!*p)
+     {
+-        TRACE("Open(%s) error %lu (%#lx)\n", debugstr_w(linkage), err, err);
+-        return err;
++        *list = NULL;
++        return 0;
+     }
+-
+-    *obj_count = 0;
+-    err = provider->pCollect((WCHAR *)query, data, size, obj_count);
+-    if (err != ERROR_SUCCESS)
++    for (; *p && *p != ' '; p++)
+     {
+-        TRACE("Collect error %lu (%#lx)\n", err, err);
+-        *obj_count = 0;
++        if (*p < '0' || *p > '9') number = FALSE;
++        else ret = ret * 10 + *p - '0';
+     }
+-
+-    provider->pClose();
+-    return err;
++    *list = p;
++    return number ? ret : 0;
+ }
+ 
+-#define MAX_SERVICE_NAME 260
++/* a library without a list is asked every time */
++static BOOL is_provider_wanted( const struct perf_provider *provider, const WCHAR *query )
++{
++    const WCHAR *p = query, *q;
+ 
++    if (!provider->objects[0]) return TRUE;
++    while (*p == ' ') p++;
++    if (!*p || !wcsicmp( p, L"Global" )) return TRUE;
++    if ((*p < '0' || *p > '9') && *p != '-') return FALSE;      /* Costly and Foreign: none of ours */
++    while (p)
++    {
++        DWORD wanted = next_object_number( &p ), number;
++
++        if (!wanted) continue;
++        for (q = provider->objects; number = next_object_number( &q ), q;) if (number == wanted) return TRUE;
++    }
++    return FALSE;
++}
++
+ static DWORD query_perf_data( const WCHAR *query, DWORD *type, void *data, DWORD *ret_size, BOOL unicode )
+ {
+-    DWORD err, i, data_size;
++    DWORD err = ERROR_SUCCESS, data_size;
++    struct perf_provider *provider;
+     HKEY root;
+     PERF_DATA_BLOCK *pdb;
+ 
+     if (!ret_size)
+         return ERROR_INVALID_PARAMETER;
++    if (!query) query = L"Global";
+ 
+-    if (!wcsnicmp( query, L"counter", 7 ))
+-        return query_perf_names( type, data, ret_size, unicode );
+-    if (!wcsnicmp( query, L"help", 4 ))
++    if (!wcsnicmp( query, L"counter", 7 ) || !wcsnicmp( query, L"explain", 7 ) || !wcsnicmp( query, L"help", 4 ))
++    {
++        const WCHAR *language = wcschr( query, ' ' );
++
++        /* there is the list in English, which is also the one of the system */
++        if (language && wcsncmp( language + 1, L"009", 3 )) return ERROR_FILE_NOT_FOUND;
++        if (query[0] == 'c' || query[0] == 'C') return query_perf_names( type, data, ret_size, unicode );
+         return query_perf_help( type, data, ret_size, unicode );
++    }
+ 
+     data_size = *ret_size;
+     *ret_size = 0;
+@@ -1956,8 +2046,7 @@
+     pdb->TotalByteLength = 0;
+     pdb->HeaderLength = sizeof(*pdb);
+     pdb->NumObjectTypes = 0;
+-    pdb->DefaultObject = 0;
+-    NtQueryPerformanceCounter( &pdb->PerfTime, &pdb->PerfFreq );
++    pdb->DefaultObject = 238;   /* Processor */
+ 
+     data = pdb + 1;
+     pdb->SystemNameOffset = sizeof(*pdb);
+@@ -1968,11 +2057,8 @@
+     pdb->SystemNameLength++;
+     pdb->SystemNameLength *= sizeof(WCHAR);
+ 
+-    pdb->HeaderLength += pdb->SystemNameLength;
+-
+     /* align to 8 bytes */
+-    if (pdb->SystemNameLength & 7)
+-        pdb->HeaderLength += 8 - (pdb->SystemNameLength & 7);
++    pdb->HeaderLength += (pdb->SystemNameLength + 7) & ~7;
+ 
+     if (data_size < pdb->HeaderLength)
+         return ERROR_MORE_DATA;
+@@ -1980,65 +2066,42 @@
+     pdb->TotalByteLength = pdb->HeaderLength;
+ 
+     data_size -= pdb->HeaderLength;
+-    data = (char *)data + pdb->HeaderLength;
++    data = (char *)pdb + pdb->HeaderLength;
+ 
++    GetSystemTime( &pdb->SystemTime );
++    GetSystemTimeAsFileTime( (FILETIME *)&pdb->PerfTime100nSec );
++    NtQueryPerformanceCounter( &pdb->PerfTime, &pdb->PerfFreq );
++
+     err = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Services", 0, KEY_READ, &root);
+     if (err != ERROR_SUCCESS)
+         return err;
+ 
+-    i = 0;
+-    for (;;)
++    RtlEnterCriticalSection( &perf_section );
++    if (!perf_providers_found) find_perf_providers( root );
++    LIST_FOR_EACH_ENTRY( provider, &perf_providers, struct perf_provider, entry )
+     {
+         DWORD collected_size = data_size, obj_count = 0;
+-        struct perf_provider provider;
+-        WCHAR name[MAX_SERVICE_NAME];
+-        DWORD len = ARRAY_SIZE( name );
+         void *collected_data = data;
+ 
+-        err = RegEnumKeyExW(root, i++, name, &len, NULL, NULL, NULL, NULL);
+-        if (err == ERROR_NO_MORE_ITEMS)
++        if (!is_provider_wanted( provider, query ) || !load_provider( root, provider )) continue;
++
++        err = provider->pCollect( (WCHAR *)(query[0] ? query : L"Global"), &collected_data, &collected_size, &obj_count );
++        if (err == ERROR_MORE_DATA) break;
++        if (err != ERROR_SUCCESS || collected_size > data_size)
+         {
++            WARN( "%s: error %lu, size %lu\n", debugstr_w(provider->service), err, collected_size );
+             err = ERROR_SUCCESS;
+-            break;
+-        }
+-
+-        if (err != ERROR_SUCCESS)
+             continue;
+-
+-        if (!load_provider(root, name, &provider))
+-            continue;
+-
+-        err = collect_data(&provider, query, &collected_data, &collected_size, &obj_count);
+-        FreeLibrary(provider.perflib);
+-
+-        if (err == ERROR_MORE_DATA)
+-            break;
+-
+-        if (err == ERROR_SUCCESS)
+-        {
+-            PERF_OBJECT_TYPE *obj = (PERF_OBJECT_TYPE *)data;
+-
+-            TRACE("Collect: obj->TotalByteLength %lu, collected_size %lu\n",
+-                obj->TotalByteLength, collected_size);
+-
+-            data_size -= collected_size;
+-            data = collected_data;
+-
+-            pdb->TotalByteLength += collected_size;
+-            pdb->NumObjectTypes += obj_count;
+         }
++        data = (char *)data + collected_size;
++        data_size -= collected_size;
++        pdb->TotalByteLength += collected_size;
++        pdb->NumObjectTypes += obj_count;
+     }
+-
++    RtlLeaveCriticalSection( &perf_section );
+     RegCloseKey(root);
+ 
+-    if (err == ERROR_SUCCESS)
+-    {
+-        *ret_size = pdb->TotalByteLength;
+-
+-        GetSystemTime(&pdb->SystemTime);
+-        GetSystemTimeAsFileTime((FILETIME *)&pdb->PerfTime100nSec);
+-    }
+-
++    if (err == ERROR_SUCCESS) *ret_size = pdb->TotalByteLength;
+     return err;
+ }
+ 
+@@ -2062,6 +2125,9 @@
+           (count && data) ? *count : 0 );
+ 
+     if ((data && !count) || reserved) return ERROR_INVALID_PARAMETER;
++
++    /* Keainie: no type for what is not there; only without any key it stays */
++    if (type && hkey) *type = REG_NONE;
+ 
+     if (is_perf_key( hkey ))
+         return query_perf_data( name, type, data, count, TRUE );
+@@ -2162,7 +2228,6 @@
+     if (count) datalen = *count;
+     if (!data && count) *count = 0;
+ 
+-    /* this matches Win9x behaviour - NT sets *type to a random value */
+     if (type) *type = REG_NONE;
+ 
+     RtlInitAnsiString( &nameA, name );
+@@ -2323,6 +2388,7 @@
+           hKey, debugstr_w(pszSubKey), debugstr_w(pszValue), dwFlags, pdwType,
+           pvData, pcbData, cbData);
+ 
++    if (!hKey) return ERROR_INVALID_PARAMETER;
+     if (pvData && !pcbData)
+         return ERROR_INVALID_PARAMETER;
+ 
+--- /dev/null
++++ b/dlls/perfos/Makefile.in
+@@ -0,0 +1,9 @@
++MODULE    = perfos.dll
++IMPORTS   = advapi32
++DELAYIMPORTS = iphlpapi
++
++EXTRADLLFLAGS = -Wb,--prefer-native
++
++SOURCES = \
++	perfos.c \
++	version.rc
+--- /dev/null
++++ b/dlls/perfos/names.h
+@@ -0,0 +1,309 @@
++/* The names of the objects and counters in objects.h by number, the way "Counter 009" lists them.
++ * Generated by tools/perfobjects/objects.py.
++ *
++ * Copyright 2027 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++static const WCHAR counter_names[] =
++    L"1\0" L"1847\0"
++    L"2\0" L"System\0"
++    L"4\0" L"Memory\0"
++    L"6\0" L"% Processor Time\0"
++    L"10\0" L"File Read Operations/sec\0"
++    L"12\0" L"File Write Operations/sec\0"
++    L"14\0" L"File Control Operations/sec\0"
++    L"16\0" L"File Read Bytes/sec\0"
++    L"18\0" L"File Write Bytes/sec\0"
++    L"20\0" L"File Control Bytes/sec\0"
++    L"24\0" L"Available Bytes\0"
++    L"26\0" L"Committed Bytes\0"
++    L"28\0" L"Page Faults/sec\0"
++    L"30\0" L"Commit Limit\0"
++    L"32\0" L"Write Copies/sec\0"
++    L"34\0" L"Transition Faults/sec\0"
++    L"36\0" L"Cache Faults/sec\0"
++    L"38\0" L"Demand Zero Faults/sec\0"
++    L"40\0" L"Pages/sec\0"
++    L"42\0" L"Page Reads/sec\0"
++    L"44\0" L"Processor Queue Length\0"
++    L"46\0" L"Thread State\0"
++    L"48\0" L"Pages Output/sec\0"
++    L"50\0" L"Page Writes/sec\0"
++    L"56\0" L"Pool Paged Bytes\0"
++    L"58\0" L"Pool Nonpaged Bytes\0"
++    L"60\0" L"Pool Paged Allocs\0"
++    L"64\0" L"Pool Nonpaged Allocs\0"
++    L"66\0" L"Pool Paged Resident Bytes\0"
++    L"68\0" L"System Code Total Bytes\0"
++    L"70\0" L"System Code Resident Bytes\0"
++    L"72\0" L"System Driver Total Bytes\0"
++    L"74\0" L"System Driver Resident Bytes\0"
++    L"76\0" L"System Cache Resident Bytes\0"
++    L"86\0" L"Cache\0"
++    L"88\0" L"Data Maps/sec\0"
++    L"90\0" L"Sync Data Maps/sec\0"
++    L"92\0" L"Async Data Maps/sec\0"
++    L"94\0" L"Data Map Hits %\0"
++    L"96\0" L"Data Map Pins/sec\0"
++    L"98\0" L"Pin Reads/sec\0"
++    L"100\0" L"Sync Pin Reads/sec\0"
++    L"102\0" L"Async Pin Reads/sec\0"
++    L"104\0" L"Pin Read Hits %\0"
++    L"106\0" L"Copy Reads/sec\0"
++    L"108\0" L"Sync Copy Reads/sec\0"
++    L"110\0" L"Async Copy Reads/sec\0"
++    L"112\0" L"Copy Read Hits %\0"
++    L"114\0" L"MDL Reads/sec\0"
++    L"116\0" L"Sync MDL Reads/sec\0"
++    L"118\0" L"Async MDL Reads/sec\0"
++    L"120\0" L"MDL Read Hits %\0"
++    L"122\0" L"Read Aheads/sec\0"
++    L"124\0" L"Fast Reads/sec\0"
++    L"126\0" L"Sync Fast Reads/sec\0"
++    L"128\0" L"Async Fast Reads/sec\0"
++    L"130\0" L"Fast Read Resource Misses/sec\0"
++    L"132\0" L"Fast Read Not Possibles/sec\0"
++    L"134\0" L"Lazy Write Flushes/sec\0"
++    L"136\0" L"Lazy Write Pages/sec\0"
++    L"138\0" L"Data Flushes/sec\0"
++    L"140\0" L"Data Flush Pages/sec\0"
++    L"142\0" L"% User Time\0"
++    L"144\0" L"% Privileged Time\0"
++    L"146\0" L"Context Switches/sec\0"
++    L"148\0" L"Interrupts/sec\0"
++    L"150\0" L"System Calls/sec\0"
++    L"172\0" L"Virtual Bytes Peak\0"
++    L"174\0" L"Virtual Bytes\0"
++    L"178\0" L"Working Set Peak\0"
++    L"180\0" L"Working Set\0"
++    L"182\0" L"Page File Bytes Peak\0"
++    L"184\0" L"Page File Bytes\0"
++    L"186\0" L"Private Bytes\0"
++    L"198\0" L"Current Disk Queue Length\0"
++    L"200\0" L"% Disk Time\0"
++    L"202\0" L"% Disk Read Time\0"
++    L"204\0" L"% Disk Write Time\0"
++    L"206\0" L"Avg. Disk sec/Transfer\0"
++    L"208\0" L"Avg. Disk sec/Read\0"
++    L"210\0" L"Avg. Disk sec/Write\0"
++    L"212\0" L"Disk Transfers/sec\0"
++    L"214\0" L"Disk Reads/sec\0"
++    L"216\0" L"Disk Writes/sec\0"
++    L"218\0" L"Disk Bytes/sec\0"
++    L"220\0" L"Disk Read Bytes/sec\0"
++    L"222\0" L"Disk Write Bytes/sec\0"
++    L"224\0" L"Avg. Disk Bytes/Transfer\0"
++    L"226\0" L"Avg. Disk Bytes/Read\0"
++    L"228\0" L"Avg. Disk Bytes/Write\0"
++    L"230\0" L"Process\0"
++    L"232\0" L"Thread\0"
++    L"234\0" L"PhysicalDisk\0"
++    L"236\0" L"LogicalDisk\0"
++    L"238\0" L"Processor\0"
++    L"248\0" L"Processes\0"
++    L"250\0" L"Threads\0"
++    L"252\0" L"Events\0"
++    L"254\0" L"Semaphores\0"
++    L"256\0" L"Mutexes\0"
++    L"258\0" L"Sections\0"
++    L"260\0" L"Objects\0"
++    L"264\0" L"Bytes Received/sec\0"
++    L"266\0" L"Packets Received/sec\0"
++    L"336\0" L"Thread Wait Reason\0"
++    L"388\0" L"Bytes Total/sec\0"
++    L"400\0" L"Packets/sec\0"
++    L"406\0" L"File Data Operations/sec\0"
++    L"408\0" L"% Free Space\0"
++    L"410\0" L"Free Megabytes\0"
++    L"438\0" L"Datagrams/sec\0"
++    L"442\0" L"Datagrams Sent/sec\0"
++    L"446\0" L"Datagrams Received/sec\0"
++    L"452\0" L"Packets Sent/sec\0"
++    L"506\0" L"Bytes Sent/sec\0"
++    L"510\0" L"Network Interface\0"
++    L"520\0" L"Current Bandwidth\0"
++    L"524\0" L"Packets Received Unicast/sec\0"
++    L"526\0" L"Packets Received Non-Unicast/sec\0"
++    L"528\0" L"Packets Received Discarded\0"
++    L"530\0" L"Packets Received Errors\0"
++    L"532\0" L"Packets Received Unknown\0"
++    L"536\0" L"Packets Sent Unicast/sec\0"
++    L"538\0" L"Packets Sent Non-Unicast/sec\0"
++    L"540\0" L"Packets Outbound Discarded\0"
++    L"542\0" L"Packets Outbound Errors\0"
++    L"544\0" L"Output Queue Length\0"
++    L"546\0" L"IPv4\0"
++    L"548\0" L"IPv6\0"
++    L"552\0" L"Datagrams Received Header Errors\0"
++    L"554\0" L"Datagrams Received Address Errors\0"
++    L"556\0" L"Datagrams Forwarded/sec\0"
++    L"558\0" L"Datagrams Received Unknown Protocol\0"
++    L"560\0" L"Datagrams Received Discarded\0"
++    L"562\0" L"Datagrams Received Delivered/sec\0"
++    L"566\0" L"Datagrams Outbound Discarded\0"
++    L"568\0" L"Datagrams Outbound No Route\0"
++    L"570\0" L"Fragments Received/sec\0"
++    L"572\0" L"Fragments Re-assembled/sec\0"
++    L"574\0" L"Fragment Re-assembly Failures\0"
++    L"576\0" L"Fragmented Datagrams/sec\0"
++    L"578\0" L"Fragmentation Failures\0"
++    L"580\0" L"Fragments Created/sec\0"
++    L"582\0" L"ICMP\0"
++    L"584\0" L"Messages/sec\0"
++    L"586\0" L"Messages Received/sec\0"
++    L"588\0" L"Messages Received Errors\0"
++    L"590\0" L"Received Dest. Unreachable\0"
++    L"592\0" L"Received Time Exceeded\0"
++    L"594\0" L"Received Parameter Problem\0"
++    L"596\0" L"Received Source Quench\0"
++    L"598\0" L"Received Redirect/sec\0"
++    L"600\0" L"Received Echo/sec\0"
++    L"602\0" L"Received Echo Reply/sec\0"
++    L"604\0" L"Received Timestamp/sec\0"
++    L"606\0" L"Received Timestamp Reply/sec\0"
++    L"608\0" L"Received Address Mask\0"
++    L"610\0" L"Received Address Mask Reply\0"
++    L"612\0" L"Messages Sent/sec\0"
++    L"614\0" L"Messages Outbound Errors\0"
++    L"616\0" L"Sent Destination Unreachable\0"
++    L"618\0" L"Sent Time Exceeded\0"
++    L"620\0" L"Sent Parameter Problem\0"
++    L"622\0" L"Sent Source Quench\0"
++    L"624\0" L"Sent Redirect/sec\0"
++    L"626\0" L"Sent Echo/sec\0"
++    L"628\0" L"Sent Echo Reply/sec\0"
++    L"630\0" L"Sent Timestamp/sec\0"
++    L"632\0" L"Sent Timestamp Reply/sec\0"
++    L"634\0" L"Sent Address Mask\0"
++    L"636\0" L"Sent Address Mask Reply\0"
++    L"638\0" L"TCPv4\0"
++    L"640\0" L"Segments/sec\0"
++    L"642\0" L"Connections Established\0"
++    L"644\0" L"Connections Active\0"
++    L"646\0" L"Connections Passive\0"
++    L"648\0" L"Connection Failures\0"
++    L"650\0" L"Connections Reset\0"
++    L"652\0" L"Segments Received/sec\0"
++    L"654\0" L"Segments Sent/sec\0"
++    L"656\0" L"Segments Retransmitted/sec\0"
++    L"658\0" L"UDPv4\0"
++    L"664\0" L"Datagrams No Port/sec\0"
++    L"666\0" L"Datagrams Received Errors\0"
++    L"674\0" L"System Up Time\0"
++    L"678\0" L"Free System Page Table Entries\0"
++    L"680\0" L"Thread Count\0"
++    L"682\0" L"Priority Base\0"
++    L"684\0" L"Elapsed Time\0"
++    L"686\0" L"Alignment Fixups/sec\0"
++    L"688\0" L"Exception Dispatches/sec\0"
++    L"690\0" L"Floating Emulations/sec\0"
++    L"694\0" L"Priority Current\0"
++    L"696\0" L"% DPC Time\0"
++    L"698\0" L"% Interrupt Time\0"
++    L"700\0" L"Paging File\0"
++    L"702\0" L"% Usage\0"
++    L"704\0" L"% Usage Peak\0"
++    L"706\0" L"Start Address\0"
++    L"784\0" L"ID Process\0"
++    L"804\0" L"ID Thread\0"
++    L"818\0" L"Cache Bytes\0"
++    L"820\0" L"Cache Bytes Peak\0"
++    L"822\0" L"Pages Input/sec\0"
++    L"824\0" L"Transition Pages RePurposed/sec\0"
++    L"952\0" L"Handle Count\0"
++    L"1334\0" L"DPCs Queued/sec\0"
++    L"1336\0" L"DPC Rate\0"
++    L"1350\0" L"% Registry Quota In Use\0"
++    L"1380\0" L"Available KBytes\0"
++    L"1382\0" L"Available MBytes\0"
++    L"1400\0" L"Avg. Disk Queue Length\0"
++    L"1402\0" L"Avg. Disk Read Queue Length\0"
++    L"1404\0" L"Avg. Disk Write Queue Length\0"
++    L"1406\0" L"% Committed Bytes In Use\0"
++    L"1410\0" L"Creating Process ID\0"
++    L"1412\0" L"IO Read Operations/sec\0"
++    L"1414\0" L"IO Write Operations/sec\0"
++    L"1416\0" L"IO Data Operations/sec\0"
++    L"1418\0" L"IO Other Operations/sec\0"
++    L"1420\0" L"IO Read Bytes/sec\0"
++    L"1422\0" L"IO Write Bytes/sec\0"
++    L"1424\0" L"IO Data Bytes/sec\0"
++    L"1426\0" L"IO Other Bytes/sec\0"
++    L"1478\0" L"Working Set - Private\0"
++    L"1482\0" L"% Idle Time\0"
++    L"1484\0" L"Split IO/Sec\0"
++    L"1530\0" L"TCPv6\0"
++    L"1532\0" L"UDPv6\0"
++    L"1534\0" L"ICMPv6\0"
++    L"1536\0" L"Received Packet Too Big\0"
++    L"1538\0" L"Received Membership Query\0"
++    L"1540\0" L"Received Membership Report\0"
++    L"1542\0" L"Received Membership Reduction\0"
++    L"1544\0" L"Received Router Solicit\0"
++    L"1546\0" L"Received Router Advert\0"
++    L"1550\0" L"Received Neighbor Solicit\0"
++    L"1552\0" L"Received Neighbor Advert\0"
++    L"1554\0" L"Sent Packet Too Big\0"
++    L"1556\0" L"Sent Membership Query\0"
++    L"1558\0" L"Sent Membership Report\0"
++    L"1560\0" L"Sent Membership Reduction\0"
++    L"1562\0" L"Sent Router Solicit\0"
++    L"1564\0" L"Sent Router Advert\0"
++    L"1566\0" L"Sent Neighbor Solicit\0"
++    L"1568\0" L"Sent Neighbor Advert\0"
++    L"1596\0" L"Offloaded Connections\0"
++    L"1598\0" L"TCP Active RSC Connections\0"
++    L"1600\0" L"TCP RSC Coalesced Packets/sec\0"
++    L"1602\0" L"TCP RSC Exceptions/sec\0"
++    L"1604\0" L"TCP RSC Average Packet Size\0"
++    L"1676\0" L"Free & Zero Page List Bytes\0"
++    L"1678\0" L"Modified Page List Bytes\0"
++    L"1680\0" L"Standby Cache Reserve Bytes\0"
++    L"1682\0" L"Standby Cache Normal Priority Bytes\0"
++    L"1684\0" L"Standby Cache Core Bytes\0"
++    L"1686\0" L"Long-Term Average Standby Cache Lifetime (s)\0"
++    L"1746\0" L"% Idle Time\0"
++    L"1748\0" L"% C1 Time\0"
++    L"1750\0" L"% C2 Time\0"
++    L"1752\0" L"% C3 Time\0"
++    L"1754\0" L"C1 Transitions/sec\0"
++    L"1756\0" L"C2 Transitions/sec\0"
++    L"1758\0" L"C3 Transitions/sec\0"
++    L"1810\0" L"Dirty Pages\0"
++    L"1812\0" L"Dirty Page Threshold\0"
++    L"1846\0" L"End Marker\0"
++    L"1848\0" L"Processor Information\0"
++    L"1850\0" L"% Processor Time\0"
++    L"1852\0" L"% User Time\0"
++    L"1854\0" L"% Privileged Time\0"
++    L"1856\0" L"Interrupts/sec\0"
++    L"1858\0" L"% DPC Time\0"
++    L"1860\0" L"% Interrupt Time\0"
++    L"1862\0" L"DPCs Queued/sec\0"
++    L"1864\0" L"DPC Rate\0"
++    L"1866\0" L"% Idle Time\0"
++    L"1868\0" L"% C1 Time\0"
++    L"1870\0" L"% C2 Time\0"
++    L"1872\0" L"% C3 Time\0"
++    L"1874\0" L"C1 Transitions/sec\0"
++    L"1876\0" L"C2 Transitions/sec\0"
++    L"1878\0" L"C3 Transitions/sec\0"
++    L"1880\0" L"% Priority Time\0"
++    L"1882\0" L"Parking Status\0"
++    L"1884\0" L"Processor Frequency\0"
++    L"1886\0" L"% of Maximum Frequency\0"
++    L"1888\0" L"Processor State Flags\0"
++    L"1890\0" L"Clock Interrupts/sec\0"
++    L"1892\0" L"Average Idle Time\0"
++    L"1896\0" L"Idle Break Events/sec\0"
++    L"1898\0" L"% Processor Performance\0"
++    L"1902\0" L"% Processor Utility\0"
++    L"1906\0" L"% Privileged Utility\0"
++    L"1910\0" L"% Performance Limit\0"
++    L"1912\0" L"Performance Limit Flags\0"
++    L"1916\0" L"Actual Frequency\0";
++#define LAST_COUNTER 1916
+--- /dev/null
++++ b/dlls/perfos/objects.h
+@@ -0,0 +1,494 @@
++/* The performance objects: title numbers, types, sizes and offsets as Windows Server 2025 answers them
++ * for HKEY_PERFORMANCE_DATA. Generated by tools/perfobjects/objects.py.
++ *
++ * Copyright 2027 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++
++/* title, help, scale, level, type, size, offset */
++static const struct counter counters_86[] = /* Cache */
++{
++    { 88, 89, 0, 300, 0x10410400, 4, 4 }, /* Data Maps/sec */
++    { 90, 91, 0, 400, 0x10410400, 4, 8 }, /* Sync Data Maps/sec */
++    { 92, 93, 0, 400, 0x10410400, 4, 12 }, /* Async Data Maps/sec */
++    { 94, 95, 0, 400, 0x20c20400, 4, 16 }, /* Data Map Hits % */
++    { 94, 95, 0, 400, 0x40030401, 4, 20 },
++    { 96, 97, 0, 400, 0x20c20400, 4, 24 }, /* Data Map Pins/sec */
++    { 96, 97, 0, 400, 0x40030401, 4, 28 },
++    { 98, 99, 0, 300, 0x10410400, 4, 32 }, /* Pin Reads/sec */
++    { 100, 101, 0, 400, 0x10410400, 4, 36 }, /* Sync Pin Reads/sec */
++    { 102, 103, 0, 400, 0x10410400, 4, 40 }, /* Async Pin Reads/sec */
++    { 104, 105, 0, 300, 0x20c20400, 4, 44 }, /* Pin Read Hits % */
++    { 104, 105, 0, 300, 0x40030401, 4, 48 },
++    { 106, 107, 0, 300, 0x10410400, 4, 52 }, /* Copy Reads/sec */
++    { 108, 109, 0, 400, 0x10410400, 4, 56 }, /* Sync Copy Reads/sec */
++    { 110, 111, 0, 400, 0x10410400, 4, 60 }, /* Async Copy Reads/sec */
++    { 112, 113, 0, 300, 0x20c20400, 4, 64 }, /* Copy Read Hits % */
++    { 112, 113, 0, 300, 0x40030401, 4, 68 },
++    { 114, 115, 0, 300, 0x10410400, 4, 72 }, /* MDL Reads/sec */
++    { 116, 117, 0, 400, 0x10410400, 4, 76 }, /* Sync MDL Reads/sec */
++    { 118, 119, 0, 400, 0x10410400, 4, 80 }, /* Async MDL Reads/sec */
++    { 120, 121, 0, 300, 0x20c20400, 4, 84 }, /* MDL Read Hits % */
++    { 120, 121, 0, 300, 0x40030401, 4, 88 },
++    { 122, 123, 0, 200, 0x10410400, 4, 92 }, /* Read Aheads/sec */
++    { 124, 125, -1, 300, 0x10410400, 4, 96 }, /* Fast Reads/sec */
++    { 126, 127, -1, 400, 0x10410400, 4, 100 }, /* Sync Fast Reads/sec */
++    { 128, 129, -1, 400, 0x10410400, 4, 104 }, /* Async Fast Reads/sec */
++    { 130, 131, 0, 400, 0x10410400, 4, 108 }, /* Fast Read Resource Misses/sec */
++    { 132, 133, 0, 400, 0x10410400, 4, 112 }, /* Fast Read Not Possibles/sec */
++    { 134, 135, 0, 400, 0x10410400, 4, 116 }, /* Lazy Write Flushes/sec */
++    { 136, 137, 0, 200, 0x10410400, 4, 120 }, /* Lazy Write Pages/sec */
++    { 138, 139, 0, 400, 0x10410400, 4, 124 }, /* Data Flushes/sec */
++    { 140, 141, 0, 200, 0x10410400, 4, 128 }, /* Data Flush Pages/sec */
++    { 1810, 1811, -3, 300, 0x00010100, 8, 136 }, /* Dirty Pages */
++    { 1812, 1813, -3, 400, 0x00010100, 8, 144 }, /* Dirty Page Threshold */
++};
++static const struct counter counters_238[] = /* Processor */
++{
++    { 6, 7, 0, 100, 0x21510500, 8, 8 }, /* % Processor Time */
++    { 142, 143, 0, 200, 0x20510500, 8, 16 }, /* % User Time */
++    { 144, 145, 0, 200, 0x20510500, 8, 24 }, /* % Privileged Time */
++    { 148, 149, -2, 100, 0x10410400, 4, 32 }, /* Interrupts/sec */
++    { 696, 339, 0, 200, 0x20510500, 8, 40 }, /* % DPC Time */
++    { 698, 397, 0, 200, 0x20510500, 8, 48 }, /* % Interrupt Time */
++    { 1334, 1335, 0, 200, 0x10410400, 4, 56 }, /* DPCs Queued/sec */
++    { 1336, 1337, 0, 200, 0x00010000, 4, 60 }, /* DPC Rate */
++    { 1746, 1747, 0, 400, 0x20510500, 8, 64 }, /* % Idle Time */
++    { 1748, 1749, 0, 400, 0x20510500, 8, 72 }, /* % C1 Time */
++    { 1750, 1751, 0, 400, 0x20510500, 8, 80 }, /* % C2 Time */
++    { 1752, 1753, 0, 400, 0x20510500, 8, 88 }, /* % C3 Time */
++    { 1754, 1755, 0, 400, 0x10410500, 8, 96 }, /* C1 Transitions/sec */
++    { 1756, 1757, 0, 400, 0x10410500, 8, 104 }, /* C2 Transitions/sec */
++    { 1758, 1759, 0, 400, 0x10410500, 8, 112 }, /* C3 Transitions/sec */
++};
++static const struct counter counters_4[] = /* Memory */
++{
++    { 28, 29, -1, 100, 0x10410400, 4, 4 }, /* Page Faults/sec */
++    { 24, 25, -6, 300, 0x00010100, 8, 8 }, /* Available Bytes */
++    { 26, 27, -6, 300, 0x00010100, 8, 16 }, /* Committed Bytes */
++    { 30, 31, -6, 400, 0x00010100, 8, 24 }, /* Commit Limit */
++    { 32, 33, 0, 400, 0x10410400, 4, 32 }, /* Write Copies/sec */
++    { 34, 35, -1, 400, 0x10410400, 4, 36 }, /* Transition Faults/sec */
++    { 36, 37, -1, 400, 0x10410400, 4, 40 }, /* Cache Faults/sec */
++    { 38, 39, -1, 400, 0x10410400, 4, 44 }, /* Demand Zero Faults/sec */
++    { 40, 41, 0, 100, 0x10410400, 4, 48 }, /* Pages/sec */
++    { 822, 823, 0, 100, 0x10410400, 4, 52 }, /* Pages Input/sec */
++    { 42, 43, 0, 300, 0x10410400, 4, 56 }, /* Page Reads/sec */
++    { 48, 49, 0, 200, 0x10410400, 4, 60 }, /* Pages Output/sec */
++    { 56, 57, -5, 200, 0x00010100, 8, 64 }, /* Pool Paged Bytes */
++    { 58, 59, -5, 200, 0x00010100, 8, 72 }, /* Pool Nonpaged Bytes */
++    { 50, 51, 0, 300, 0x10410400, 4, 80 }, /* Page Writes/sec */
++    { 60, 61, -2, 400, 0x00010000, 4, 84 }, /* Pool Paged Allocs */
++    { 64, 65, -2, 400, 0x00010000, 4, 88 }, /* Pool Nonpaged Allocs */
++    { 678, 679, -2, 400, 0x00010000, 4, 92 }, /* Free System Page Table Entries */
++    { 818, 819, -5, 200, 0x00010100, 8, 96 }, /* Cache Bytes */
++    { 820, 821, -5, 200, 0x00010100, 8, 104 }, /* Cache Bytes Peak */
++    { 66, 63, -5, 200, 0x00010100, 8, 112 }, /* Pool Paged Resident Bytes */
++    { 68, 69, -5, 200, 0x00010100, 8, 120 }, /* System Code Total Bytes */
++    { 70, 71, -5, 200, 0x00010100, 8, 128 }, /* System Code Resident Bytes */
++    { 72, 73, -5, 200, 0x00010100, 8, 136 }, /* System Driver Total Bytes */
++    { 74, 75, -5, 200, 0x00010100, 8, 144 }, /* System Driver Resident Bytes */
++    { 76, 77, -5, 200, 0x00010100, 8, 152 }, /* System Cache Resident Bytes */
++    { 1406, 1407, 0, 300, 0x20020400, 4, 160 }, /* % Committed Bytes In Use */
++    { 1406, 1407, 0, 300, 0x40030403, 4, 164 },
++    { 1380, 1381, 0, 300, 0x00010100, 8, 168 }, /* Available KBytes */
++    { 1382, 1383, 0, 300, 0x00010100, 8, 176 }, /* Available MBytes */
++    { 824, 825, -1, 400, 0x10410400, 4, 224 }, /* Transition Pages RePurposed/sec */
++    { 1676, 1677, 0, 400, 0x00010100, 8, 184 }, /* Free & Zero Page List Bytes */
++    { 1678, 1679, 0, 400, 0x00010100, 8, 192 }, /* Modified Page List Bytes */
++    { 1680, 1681, 0, 400, 0x00010100, 8, 200 }, /* Standby Cache Reserve Bytes */
++    { 1682, 1683, 0, 400, 0x00010100, 8, 208 }, /* Standby Cache Normal Priority Bytes */
++    { 1684, 1685, 0, 400, 0x00010100, 8, 216 }, /* Standby Cache Core Bytes */
++    { 1686, 1687, -2, 400, 0x00010000, 4, 228 }, /* Long-Term Average Standby Cache Lifetime (s) */
++};
++static const struct counter counters_260[] = /* Objects */
++{
++    { 248, 249, 0, 100, 0x00010000, 4, 4 }, /* Processes */
++    { 250, 251, -1, 100, 0x00010000, 4, 8 }, /* Threads */
++    { 252, 253, -1, 300, 0x00010000, 4, 12 }, /* Events */
++    { 254, 255, -1, 300, 0x00010000, 4, 16 }, /* Semaphores */
++    { 256, 257, 0, 300, 0x00010000, 4, 20 }, /* Mutexes */
++    { 258, 259, -1, 300, 0x00010000, 4, 24 }, /* Sections */
++};
++static const struct counter counters_700[] = /* Paging File */
++{
++    { 702, 703, 0, 200, 0x20020400, 4, 4 }, /* % Usage */
++    { 702, 703, 0, 200, 0x40030403, 4, 8 },
++    { 704, 705, 0, 200, 0x20020400, 4, 12 }, /* % Usage Peak */
++    { 704, 705, 0, 200, 0x40030403, 4, 16 },
++};
++static const struct counter counters_2[] = /* System */
++{
++    { 10, 11, 0, 100, 0x10410400, 4, 4 }, /* File Read Operations/sec */
++    { 12, 13, 0, 100, 0x10410400, 4, 8 }, /* File Write Operations/sec */
++    { 14, 15, 0, 200, 0x10410400, 4, 12 }, /* File Control Operations/sec */
++    { 16, 17, -4, 300, 0x10410500, 8, 16 }, /* File Read Bytes/sec */
++    { 18, 19, -4, 300, 0x10410500, 8, 24 }, /* File Write Bytes/sec */
++    { 20, 21, -3, 400, 0x10410500, 8, 32 }, /* File Control Bytes/sec */
++    { 146, 147, -2, 200, 0x10410400, 4, 40 }, /* Context Switches/sec */
++    { 150, 151, -1, 200, 0x10410400, 4, 44 }, /* System Calls/sec */
++    { 406, 407, 0, 100, 0x10410400, 4, 48 }, /* File Data Operations/sec */
++    { 674, 675, -5, 100, 0x30240500, 8, 56 }, /* System Up Time */
++    { 44, 45, 1, 400, 0x00010000, 4, 64 }, /* Processor Queue Length */
++    { 248, 249, 1, 400, 0x00010000, 4, 68 }, /* Processes */
++    { 250, 251, 1, 400, 0x00010000, 4, 72 }, /* Threads */
++    { 686, 687, 0, 400, 0x10410400, 4, 76 }, /* Alignment Fixups/sec */
++    { 688, 689, 0, 400, 0x10410400, 4, 80 }, /* Exception Dispatches/sec */
++    { 690, 691, 0, 400, 0x10410400, 4, 84 }, /* Floating Emulations/sec */
++    { 1350, 1351, 0, 200, 0x20020400, 4, 88 }, /* % Registry Quota In Use */
++    { 1350, 1351, 0, 200, 0x40030403, 4, 92 },
++};
++static const struct counter counters_230[] = /* Process */
++{
++    { 6, 189, 0, 100, 0x20510500, 8, 8 }, /* % Processor Time */
++    { 142, 157, 0, 200, 0x20510500, 8, 16 }, /* % User Time */
++    { 144, 159, 0, 200, 0x20510500, 8, 24 }, /* % Privileged Time */
++    { 172, 173, -6, 300, 0x00010100, 8, 32 }, /* Virtual Bytes Peak */
++    { 174, 175, -6, 300, 0x00010100, 8, 40 }, /* Virtual Bytes */
++    { 28, 177, -1, 100, 0x10410400, 4, 4 }, /* Page Faults/sec */
++    { 178, 179, -5, 200, 0x00010100, 8, 48 }, /* Working Set Peak */
++    { 180, 181, -5, 100, 0x00010100, 8, 56 }, /* Working Set */
++    { 182, 183, -6, 200, 0x00010100, 8, 64 }, /* Page File Bytes Peak */
++    { 184, 185, -6, 200, 0x00010100, 8, 72 }, /* Page File Bytes */
++    { 186, 187, -5, 200, 0x00010100, 8, 80 }, /* Private Bytes */
++    { 680, 681, 0, 200, 0x00010000, 4, 88 }, /* Thread Count */
++    { 682, 683, 0, 200, 0x00010000, 4, 92 }, /* Priority Base */
++    { 684, 685, -4, 200, 0x30240500, 8, 96 }, /* Elapsed Time */
++    { 784, 785, -1, 100, 0x00010000, 4, 104 }, /* ID Process */
++    { 1410, 1411, -1, 100, 0x00010000, 4, 108 }, /* Creating Process ID */
++    { 56, 57, -5, 200, 0x00010000, 4, 112 }, /* Pool Paged Bytes */
++    { 58, 59, -5, 200, 0x00010000, 4, 116 }, /* Pool Nonpaged Bytes */
++    { 952, 953, 0, 200, 0x00010000, 4, 120 }, /* Handle Count */
++    { 1412, 1413, 0, 200, 0x10410500, 8, 128 }, /* IO Read Operations/sec */
++    { 1414, 1415, 0, 200, 0x10410500, 8, 136 }, /* IO Write Operations/sec */
++    { 1416, 1417, 0, 200, 0x10410500, 8, 144 }, /* IO Data Operations/sec */
++    { 1418, 1419, 0, 200, 0x10410500, 8, 152 }, /* IO Other Operations/sec */
++    { 1420, 1421, 0, 200, 0x10410500, 8, 160 }, /* IO Read Bytes/sec */
++    { 1422, 1423, 0, 200, 0x10410500, 8, 168 }, /* IO Write Bytes/sec */
++    { 1424, 1425, 0, 200, 0x10410500, 8, 176 }, /* IO Data Bytes/sec */
++    { 1426, 1427, 0, 200, 0x10410500, 8, 184 }, /* IO Other Bytes/sec */
++    { 1478, 1479, -5, 100, 0x00010100, 8, 192 }, /* Working Set - Private */
++};
++static const struct counter counters_232[] = /* Thread */
++{
++    { 146, 197, -2, 200, 0x10410400, 4, 4 }, /* Context Switches/sec */
++    { 6, 191, 0, 100, 0x20510500, 8, 8 }, /* % Processor Time */
++    { 142, 193, 0, 200, 0x20510500, 8, 16 }, /* % User Time */
++    { 144, 195, 0, 200, 0x20510500, 8, 24 }, /* % Privileged Time */
++    { 684, 699, -4, 200, 0x30240500, 8, 32 }, /* Elapsed Time */
++    { 694, 695, 0, 200, 0x00010000, 4, 40 }, /* Priority Current */
++    { 682, 697, 0, 200, 0x00010000, 4, 44 }, /* Priority Base */
++    { 706, 707, 0, 400, 0x00000000, 8, 48 }, /* Start Address */
++    { 46, 47, 0, 400, 0x00010000, 4, 56 }, /* Thread State */
++    { 336, 337, 0, 400, 0x00010000, 4, 60 }, /* Thread Wait Reason */
++    { 784, 785, 0, 400, 0x00010000, 4, 64 }, /* ID Process */
++    { 804, 805, 0, 400, 0x00010000, 4, 68 }, /* ID Thread */
++};
++static const struct counter counters_236[] = /* LogicalDisk */
++{
++    { 408, 409, 0, 100, 0x20020400, 4, 4 }, /* % Free Space */
++    { 408, 409, 0, 100, 0x40030403, 4, 8 },
++    { 410, 411, 0, 100, 0x00010000, 4, 12 }, /* Free Megabytes */
++    { 198, 199, 1, 100, 0x00010000, 4, 16 }, /* Current Disk Queue Length */
++    { 200, 201, 0, 100, 0x20570500, 8, 24 }, /* % Disk Time */
++    { 200, 201, 0, 100, 0x40030500, 8, 184 },
++    { 1400, 1401, 2, 100, 0x00550500, 8, 32 }, /* Avg. Disk Queue Length */
++    { 202, 203, 0, 100, 0x20570500, 8, 40 }, /* % Disk Read Time */
++    { 202, 203, 0, 100, 0x40030500, 8, 184 },
++    { 1402, 1403, 2, 100, 0x00550500, 8, 48 }, /* Avg. Disk Read Queue Length */
++    { 204, 205, 0, 100, 0x20570500, 8, 56 }, /* % Disk Write Time */
++    { 204, 205, 0, 100, 0x40030500, 8, 184 },
++    { 1404, 1405, 2, 100, 0x00550500, 8, 64 }, /* Avg. Disk Write Queue Length */
++    { 206, 207, 3, 200, 0x30020400, 8, 72 }, /* Avg. Disk sec/Transfer */
++    { 206, 207, 0, 200, 0x40030402, 4, 20 },
++    { 208, 209, 3, 200, 0x30020400, 8, 80 }, /* Avg. Disk sec/Read */
++    { 208, 209, 0, 200, 0x40030402, 4, 96 },
++    { 210, 211, 3, 200, 0x30020400, 8, 88 }, /* Avg. Disk sec/Write */
++    { 210, 211, 0, 200, 0x40030402, 4, 100 },
++    { 212, 213, 0, 100, 0x10410400, 4, 104 }, /* Disk Transfers/sec */
++    { 214, 215, 0, 100, 0x10410400, 4, 108 }, /* Disk Reads/sec */
++    { 216, 217, 0, 100, 0x10410400, 4, 112 }, /* Disk Writes/sec */
++    { 218, 219, -4, 200, 0x10410500, 8, 120 }, /* Disk Bytes/sec */
++    { 220, 221, -4, 200, 0x10410500, 8, 128 }, /* Disk Read Bytes/sec */
++    { 222, 223, -4, 200, 0x10410500, 8, 136 }, /* Disk Write Bytes/sec */
++    { 224, 225, -2, 300, 0x40020500, 8, 144 }, /* Avg. Disk Bytes/Transfer */
++    { 224, 225, 0, 300, 0x40030402, 4, 116 },
++    { 226, 227, -2, 300, 0x40020500, 8, 152 }, /* Avg. Disk Bytes/Read */
++    { 226, 227, 0, 300, 0x40030402, 4, 168 },
++    { 228, 229, -2, 300, 0x40020500, 8, 160 }, /* Avg. Disk Bytes/Write */
++    { 228, 229, 0, 300, 0x40030402, 4, 172 },
++    { 1482, 1483, 0, 200, 0x20570500, 8, 176 }, /* % Idle Time */
++    { 1482, 1483, 0, 100, 0x40030500, 8, 184 },
++    { 1484, 1485, 0, 200, 0x10410400, 4, 192 }, /* Split IO/Sec */
++};
++static const struct counter counters_234[] = /* PhysicalDisk */
++{
++    { 198, 199, 1, 100, 0x00010000, 4, 4 }, /* Current Disk Queue Length */
++    { 200, 201, 0, 100, 0x20570500, 8, 8 }, /* % Disk Time */
++    { 200, 201, 0, 100, 0x40030500, 8, 168 },
++    { 1400, 1401, 2, 100, 0x00550500, 8, 16 }, /* Avg. Disk Queue Length */
++    { 202, 203, 0, 100, 0x20570500, 8, 24 }, /* % Disk Read Time */
++    { 202, 203, 0, 100, 0x40030500, 8, 168 },
++    { 1402, 1403, 2, 100, 0x00550500, 8, 32 }, /* Avg. Disk Read Queue Length */
++    { 204, 205, 0, 100, 0x20570500, 8, 40 }, /* % Disk Write Time */
++    { 204, 205, 0, 100, 0x40030500, 8, 168 },
++    { 1404, 1405, 2, 100, 0x00550500, 8, 48 }, /* Avg. Disk Write Queue Length */
++    { 206, 207, 3, 200, 0x30020400, 8, 56 }, /* Avg. Disk sec/Transfer */
++    { 206, 207, 0, 200, 0x40030402, 4, 72 },
++    { 208, 209, 3, 200, 0x30020400, 8, 64 }, /* Avg. Disk sec/Read */
++    { 208, 209, 0, 200, 0x40030402, 4, 76 },
++    { 210, 211, 3, 200, 0x30020400, 8, 80 }, /* Avg. Disk sec/Write */
++    { 210, 211, 0, 200, 0x40030402, 4, 88 },
++    { 212, 213, 0, 100, 0x10410400, 4, 92 }, /* Disk Transfers/sec */
++    { 214, 215, 0, 100, 0x10410400, 4, 96 }, /* Disk Reads/sec */
++    { 216, 217, 0, 100, 0x10410400, 4, 100 }, /* Disk Writes/sec */
++    { 218, 219, -4, 200, 0x10410500, 8, 104 }, /* Disk Bytes/sec */
++    { 220, 221, -4, 200, 0x10410500, 8, 112 }, /* Disk Read Bytes/sec */
++    { 222, 223, -4, 200, 0x10410500, 8, 120 }, /* Disk Write Bytes/sec */
++    { 224, 225, -2, 300, 0x40020500, 8, 128 }, /* Avg. Disk Bytes/Transfer */
++    { 224, 225, 0, 300, 0x40030402, 4, 144 },
++    { 226, 227, -2, 300, 0x40020500, 8, 136 }, /* Avg. Disk Bytes/Read */
++    { 226, 227, 0, 300, 0x40030402, 4, 148 },
++    { 228, 229, -2, 300, 0x40020500, 8, 152 }, /* Avg. Disk Bytes/Write */
++    { 228, 229, 0, 300, 0x40030402, 4, 176 },
++    { 1482, 1483, 0, 200, 0x20570500, 8, 160 }, /* % Idle Time */
++    { 1482, 1483, 0, 100, 0x40030500, 8, 168 },
++    { 1484, 1485, 0, 200, 0x10410400, 4, 180 }, /* Split IO/Sec */
++};
++static const struct counter counters_510[] = /* Network Interface */
++{
++    { 388, 513, -4, 200, 0x10410500, 8, 8 }, /* Bytes Total/sec */
++    { 400, 515, -1, 200, 0x10410500, 8, 16 }, /* Packets/sec */
++    { 266, 517, -1, 200, 0x10410500, 8, 24 }, /* Packets Received/sec */
++    { 452, 519, -1, 200, 0x10410500, 8, 32 }, /* Packets Sent/sec */
++    { 520, 521, -6, 200, 0x00010100, 8, 40 }, /* Current Bandwidth */
++    { 264, 523, -4, 200, 0x10410500, 8, 48 }, /* Bytes Received/sec */
++    { 524, 525, -1, 300, 0x10410500, 8, 56 }, /* Packets Received Unicast/sec */
++    { 526, 527, -1, 300, 0x10410500, 8, 64 }, /* Packets Received Non-Unicast/sec */
++    { 528, 529, 0, 200, 0x00010100, 8, 72 }, /* Packets Received Discarded */
++    { 530, 531, 0, 200, 0x00010100, 8, 80 }, /* Packets Received Errors */
++    { 532, 533, 0, 200, 0x00010100, 8, 88 }, /* Packets Received Unknown */
++    { 506, 535, -4, 200, 0x10410500, 8, 96 }, /* Bytes Sent/sec */
++    { 536, 537, -1, 300, 0x10410500, 8, 104 }, /* Packets Sent Unicast/sec */
++    { 538, 539, -1, 300, 0x10410500, 8, 112 }, /* Packets Sent Non-Unicast/sec */
++    { 540, 541, 0, 200, 0x00010100, 8, 120 }, /* Packets Outbound Discarded */
++    { 542, 543, 0, 200, 0x00010100, 8, 128 }, /* Packets Outbound Errors */
++    { 544, 545, 0, 200, 0x00010100, 8, 136 }, /* Output Queue Length */
++    { 1596, 1597, 0, 200, 0x00010100, 8, 144 }, /* Offloaded Connections */
++    { 1598, 1599, 0, 200, 0x00010100, 8, 152 }, /* TCP Active RSC Connections */
++    { 1600, 1601, 0, 200, 0x10410500, 8, 160 }, /* TCP RSC Coalesced Packets/sec */
++    { 1602, 1603, 0, 200, 0x10410500, 8, 168 }, /* TCP RSC Exceptions/sec */
++    { 1604, 1605, 0, 200, 0x00010100, 8, 176 }, /* TCP RSC Average Packet Size */
++};
++static const struct counter counters_546[] = /* IPv4 */
++{
++    { 438, 549, -1, 200, 0x10410400, 4, 4 }, /* Datagrams/sec */
++    { 446, 551, -1, 200, 0x10410400, 4, 8 }, /* Datagrams Received/sec */
++    { 552, 553, 0, 200, 0x00010000, 4, 12 }, /* Datagrams Received Header Errors */
++    { 554, 555, 0, 200, 0x00010000, 4, 16 }, /* Datagrams Received Address Errors */
++    { 556, 557, -1, 200, 0x10410400, 4, 20 }, /* Datagrams Forwarded/sec */
++    { 558, 559, 0, 200, 0x00010000, 4, 24 }, /* Datagrams Received Unknown Protocol */
++    { 560, 561, 0, 200, 0x00010000, 4, 28 }, /* Datagrams Received Discarded */
++    { 562, 563, -1, 200, 0x10410400, 4, 32 }, /* Datagrams Received Delivered/sec */
++    { 442, 565, -1, 200, 0x10410400, 4, 36 }, /* Datagrams Sent/sec */
++    { 566, 567, 0, 200, 0x00010000, 4, 40 }, /* Datagrams Outbound Discarded */
++    { 568, 569, 0, 200, 0x00010000, 4, 44 }, /* Datagrams Outbound No Route */
++    { 570, 571, -1, 200, 0x10410400, 4, 48 }, /* Fragments Received/sec */
++    { 572, 573, -1, 200, 0x10410400, 4, 52 }, /* Fragments Re-assembled/sec */
++    { 574, 575, 0, 200, 0x00010000, 4, 56 }, /* Fragment Re-assembly Failures */
++    { 576, 577, -1, 200, 0x10410400, 4, 60 }, /* Fragmented Datagrams/sec */
++    { 578, 579, 0, 200, 0x00010000, 4, 64 }, /* Fragmentation Failures */
++    { 580, 581, -1, 200, 0x10410400, 4, 68 }, /* Fragments Created/sec */
++};
++static const struct counter counters_582[] = /* ICMP */
++{
++    { 584, 585, -1, 200, 0x10410400, 4, 4 }, /* Messages/sec */
++    { 586, 587, -1, 200, 0x10410400, 4, 8 }, /* Messages Received/sec */
++    { 588, 589, 0, 200, 0x00010000, 4, 12 }, /* Messages Received Errors */
++    { 590, 591, 0, 200, 0x00010000, 4, 16 }, /* Received Dest. Unreachable */
++    { 592, 593, 0, 200, 0x00010000, 4, 20 }, /* Received Time Exceeded */
++    { 594, 595, 0, 300, 0x00010000, 4, 24 }, /* Received Parameter Problem */
++    { 596, 597, 0, 400, 0x00010000, 4, 28 }, /* Received Source Quench */
++    { 598, 599, -1, 200, 0x10410400, 4, 32 }, /* Received Redirect/sec */
++    { 600, 601, -1, 300, 0x10410400, 4, 36 }, /* Received Echo/sec */
++    { 602, 603, -1, 300, 0x10410400, 4, 40 }, /* Received Echo Reply/sec */
++    { 604, 605, -1, 300, 0x10410400, 4, 44 }, /* Received Timestamp/sec */
++    { 606, 607, -1, 300, 0x10410400, 4, 48 }, /* Received Timestamp Reply/sec */
++    { 608, 609, 0, 300, 0x00010000, 4, 52 }, /* Received Address Mask */
++    { 610, 611, 0, 300, 0x00010000, 4, 56 }, /* Received Address Mask Reply */
++    { 612, 613, -1, 200, 0x10410400, 4, 60 }, /* Messages Sent/sec */
++    { 614, 615, 0, 200, 0x00010000, 4, 64 }, /* Messages Outbound Errors */
++    { 616, 617, 0, 200, 0x00010000, 4, 68 }, /* Sent Destination Unreachable */
++    { 618, 619, 0, 200, 0x00010000, 4, 72 }, /* Sent Time Exceeded */
++    { 620, 621, 0, 300, 0x00010000, 4, 76 }, /* Sent Parameter Problem */
++    { 622, 623, 0, 400, 0x00010000, 4, 80 }, /* Sent Source Quench */
++    { 624, 625, -1, 200, 0x10410400, 4, 84 }, /* Sent Redirect/sec */
++    { 626, 627, -1, 300, 0x10410400, 4, 88 }, /* Sent Echo/sec */
++    { 628, 629, -1, 300, 0x10410400, 4, 92 }, /* Sent Echo Reply/sec */
++    { 630, 631, -1, 300, 0x10410400, 4, 96 }, /* Sent Timestamp/sec */
++    { 632, 633, -1, 300, 0x10410400, 4, 100 }, /* Sent Timestamp Reply/sec */
++    { 634, 635, 0, 300, 0x00010000, 4, 104 }, /* Sent Address Mask */
++    { 636, 637, 0, 300, 0x00010000, 4, 108 }, /* Sent Address Mask Reply */
++};
++static const struct counter counters_638[] = /* TCPv4 */
++{
++    { 640, 641, -1, 200, 0x10410400, 4, 4 }, /* Segments/sec */
++    { 642, 643, 0, 200, 0x00010000, 4, 8 }, /* Connections Established */
++    { 644, 645, 0, 200, 0x00010000, 4, 12 }, /* Connections Active */
++    { 646, 647, 0, 200, 0x00010000, 4, 16 }, /* Connections Passive */
++    { 648, 649, 0, 200, 0x00010000, 4, 20 }, /* Connection Failures */
++    { 650, 651, 0, 200, 0x00010000, 4, 24 }, /* Connections Reset */
++    { 652, 653, -1, 200, 0x10410400, 4, 28 }, /* Segments Received/sec */
++    { 654, 655, -1, 200, 0x10410400, 4, 32 }, /* Segments Sent/sec */
++    { 656, 657, -1, 200, 0x10410400, 4, 36 }, /* Segments Retransmitted/sec */
++};
++static const struct counter counters_658[] = /* UDPv4 */
++{
++    { 438, 661, -1, 200, 0x10410400, 4, 4 }, /* Datagrams/sec */
++    { 446, 663, -1, 200, 0x10410400, 4, 8 }, /* Datagrams Received/sec */
++    { 664, 665, -1, 200, 0x10410400, 4, 12 }, /* Datagrams No Port/sec */
++    { 666, 667, 0, 200, 0x00010000, 4, 16 }, /* Datagrams Received Errors */
++    { 442, 669, -1, 200, 0x10410400, 4, 20 }, /* Datagrams Sent/sec */
++};
++static const struct counter counters_548[] = /* IPv6 */
++{
++    { 438, 549, -1, 200, 0x10410400, 4, 4 }, /* Datagrams/sec */
++    { 446, 551, -1, 200, 0x10410400, 4, 8 }, /* Datagrams Received/sec */
++    { 552, 553, 0, 200, 0x00010000, 4, 12 }, /* Datagrams Received Header Errors */
++    { 554, 555, 0, 200, 0x00010000, 4, 16 }, /* Datagrams Received Address Errors */
++    { 556, 557, -1, 200, 0x10410400, 4, 20 }, /* Datagrams Forwarded/sec */
++    { 558, 559, 0, 200, 0x00010000, 4, 24 }, /* Datagrams Received Unknown Protocol */
++    { 560, 561, 0, 200, 0x00010000, 4, 28 }, /* Datagrams Received Discarded */
++    { 562, 563, -1, 200, 0x10410400, 4, 32 }, /* Datagrams Received Delivered/sec */
++    { 442, 565, -1, 200, 0x10410400, 4, 36 }, /* Datagrams Sent/sec */
++    { 566, 567, 0, 200, 0x00010000, 4, 40 }, /* Datagrams Outbound Discarded */
++    { 568, 569, 0, 200, 0x00010000, 4, 44 }, /* Datagrams Outbound No Route */
++    { 570, 571, -1, 200, 0x10410400, 4, 48 }, /* Fragments Received/sec */
++    { 572, 573, -1, 200, 0x10410400, 4, 52 }, /* Fragments Re-assembled/sec */
++    { 574, 575, 0, 200, 0x00010000, 4, 56 }, /* Fragment Re-assembly Failures */
++    { 576, 577, -1, 200, 0x10410400, 4, 60 }, /* Fragmented Datagrams/sec */
++    { 578, 579, 0, 200, 0x00010000, 4, 64 }, /* Fragmentation Failures */
++    { 580, 581, -1, 200, 0x10410400, 4, 68 }, /* Fragments Created/sec */
++};
++static const struct counter counters_1534[] = /* ICMPv6 */
++{
++    { 584, 585, -1, 200, 0x10410400, 4, 4 }, /* Messages/sec */
++    { 586, 587, -1, 200, 0x10410400, 4, 8 }, /* Messages Received/sec */
++    { 588, 589, 0, 200, 0x00010000, 4, 12 }, /* Messages Received Errors */
++    { 590, 591, 0, 200, 0x00010000, 4, 16 }, /* Received Dest. Unreachable */
++    { 1536, 1537, 0, 200, 0x00010000, 4, 20 }, /* Received Packet Too Big */
++    { 592, 593, 0, 200, 0x00010000, 4, 24 }, /* Received Time Exceeded */
++    { 594, 595, 0, 300, 0x00010000, 4, 28 }, /* Received Parameter Problem */
++    { 600, 601, 0, 300, 0x10410400, 4, 32 }, /* Received Echo/sec */
++    { 602, 603, 0, 300, 0x10410400, 4, 36 }, /* Received Echo Reply/sec */
++    { 1538, 1539, 0, 200, 0x10410400, 4, 40 }, /* Received Membership Query */
++    { 1540, 1541, 0, 200, 0x10410400, 4, 44 }, /* Received Membership Report */
++    { 1542, 1543, 0, 200, 0x10410400, 4, 48 }, /* Received Membership Reduction */
++    { 1544, 1545, 0, 200, 0x10410400, 4, 52 }, /* Received Router Solicit */
++    { 1546, 1547, 0, 200, 0x10410400, 4, 56 }, /* Received Router Advert */
++    { 1550, 1551, 0, 200, 0x10410400, 4, 60 }, /* Received Neighbor Solicit */
++    { 1552, 1553, 0, 200, 0x10410400, 4, 64 }, /* Received Neighbor Advert */
++    { 598, 599, -1, 200, 0x10410400, 4, 68 }, /* Received Redirect/sec */
++    { 612, 613, -1, 200, 0x10410400, 4, 72 }, /* Messages Sent/sec */
++    { 614, 615, 0, 200, 0x00010000, 4, 76 }, /* Messages Outbound Errors */
++    { 616, 617, 0, 200, 0x00010000, 4, 80 }, /* Sent Destination Unreachable */
++    { 1554, 1555, 0, 200, 0x00010000, 4, 84 }, /* Sent Packet Too Big */
++    { 618, 619, 0, 200, 0x00010000, 4, 88 }, /* Sent Time Exceeded */
++    { 620, 621, 0, 300, 0x00010000, 4, 92 }, /* Sent Parameter Problem */
++    { 626, 627, 0, 300, 0x10410400, 4, 96 }, /* Sent Echo/sec */
++    { 628, 629, 0, 300, 0x10410400, 4, 100 }, /* Sent Echo Reply/sec */
++    { 1556, 1557, 0, 200, 0x10410400, 4, 104 }, /* Sent Membership Query */
++    { 1558, 1559, 0, 200, 0x10410400, 4, 108 }, /* Sent Membership Report */
++    { 1560, 1561, 0, 200, 0x10410400, 4, 112 }, /* Sent Membership Reduction */
++    { 1562, 1563, 0, 200, 0x10410400, 4, 116 }, /* Sent Router Solicit */
++    { 1564, 1565, 0, 200, 0x10410400, 4, 120 }, /* Sent Router Advert */
++    { 1566, 1567, 0, 200, 0x10410400, 4, 124 }, /* Sent Neighbor Solicit */
++    { 1568, 1569, 0, 200, 0x10410400, 4, 128 }, /* Sent Neighbor Advert */
++    { 624, 625, -1, 200, 0x10410400, 4, 132 }, /* Sent Redirect/sec */
++};
++static const struct counter counters_1530[] = /* TCPv6 */
++{
++    { 640, 641, -1, 200, 0x10410400, 4, 4 }, /* Segments/sec */
++    { 642, 643, 0, 200, 0x00010000, 4, 8 }, /* Connections Established */
++    { 644, 645, 0, 200, 0x00010000, 4, 12 }, /* Connections Active */
++    { 646, 647, 0, 200, 0x00010000, 4, 16 }, /* Connections Passive */
++    { 648, 649, 0, 200, 0x00010000, 4, 20 }, /* Connection Failures */
++    { 650, 651, 0, 200, 0x00010000, 4, 24 }, /* Connections Reset */
++    { 652, 653, -1, 200, 0x10410400, 4, 28 }, /* Segments Received/sec */
++    { 654, 655, -1, 200, 0x10410400, 4, 32 }, /* Segments Sent/sec */
++    { 656, 657, -1, 200, 0x10410400, 4, 36 }, /* Segments Retransmitted/sec */
++};
++static const struct counter counters_1532[] = /* UDPv6 */
++{
++    { 438, 661, -1, 200, 0x10410400, 4, 4 }, /* Datagrams/sec */
++    { 446, 663, -1, 200, 0x10410400, 4, 8 }, /* Datagrams Received/sec */
++    { 664, 665, -1, 200, 0x10410400, 4, 12 }, /* Datagrams No Port/sec */
++    { 666, 667, 0, 200, 0x00010000, 4, 16 }, /* Datagrams Received Errors */
++    { 442, 669, -1, 200, 0x10410400, 4, 20 }, /* Datagrams Sent/sec */
++};
++static const struct counter counters_1848[] = /* Processor Information */
++{
++    { 1850, 1851, 0, 100, 0x21510500, 8, 4 }, /* % Processor Time */
++    { 1852, 1853, 0, 100, 0x20510500, 8, 12 }, /* % User Time */
++    { 1854, 1855, 0, 100, 0x20510500, 8, 20 }, /* % Privileged Time */
++    { 1856, 1857, 0, 100, 0x10410400, 4, 28 }, /* Interrupts/sec */
++    { 1858, 1859, 0, 100, 0x20510500, 8, 36 }, /* % DPC Time */
++    { 1860, 1861, 0, 100, 0x20510500, 8, 44 }, /* % Interrupt Time */
++    { 1862, 1863, 0, 100, 0x10410400, 4, 52 }, /* DPCs Queued/sec */
++    { 1864, 1865, 0, 100, 0x00010000, 4, 60 }, /* DPC Rate */
++    { 1866, 1867, 0, 100, 0x20510500, 8, 68 }, /* % Idle Time */
++    { 1868, 1869, 0, 100, 0x20510500, 8, 76 }, /* % C1 Time */
++    { 1870, 1871, 0, 100, 0x20510500, 8, 84 }, /* % C2 Time */
++    { 1872, 1873, 0, 100, 0x20510500, 8, 92 }, /* % C3 Time */
++    { 1874, 1875, 0, 100, 0x10410500, 8, 100 }, /* C1 Transitions/sec */
++    { 1876, 1877, 0, 100, 0x10410500, 8, 108 }, /* C2 Transitions/sec */
++    { 1878, 1879, 0, 100, 0x10410500, 8, 116 }, /* C3 Transitions/sec */
++    { 1880, 1881, 0, 100, 0x21510500, 8, 124 }, /* % Priority Time */
++    { 1882, 1883, 0, 100, 0x00010000, 4, 132 }, /* Parking Status */
++    { 1884, 1885, 0, 100, 0x00010000, 4, 140 }, /* Processor Frequency */
++    { 1886, 1887, 0, 100, 0x00010000, 4, 148 }, /* % of Maximum Frequency */
++    { 1888, 1889, 0, 100, 0x00010000, 4, 156 }, /* Processor State Flags */
++    { 1890, 1891, 0, 100, 0x10410400, 4, 164 }, /* Clock Interrupts/sec */
++    { 1892, 1893, 0, 100, 0x20570500, 8, 172 }, /* Average Idle Time */
++    { 1892, 1893, 0, 100, 0x40030500, 8, 180 },
++    { 1896, 1897, 0, 100, 0x10410500, 8, 188 }, /* Idle Break Events/sec */
++    { 1898, 1899, 0, 100, 0x40020500, 8, 196 }, /* % Processor Performance */
++    { 1898, 1899, 0, 100, 0x40030402, 4, 204 },
++    { 1902, 1903, 0, 100, 0x40020500, 8, 212 }, /* % Processor Utility */
++    { 1902, 1903, 0, 100, 0x40030402, 4, 220 },
++    { 1906, 1907, 0, 100, 0x40020500, 8, 228 }, /* % Privileged Utility */
++    { 1906, 1907, 0, 100, 0x40030402, 4, 236 },
++    { 1910, 1911, 0, 100, 0x00010000, 4, 244 }, /* % Performance Limit */
++    { 1912, 1913, 0, 100, 0x00010000, 4, 252 }, /* Performance Limit Flags */
++    { 1916, 1917, 0, 100, 0x40020500, 8, 268 }, /* Actual Frequency */
++    { 1916, 1917, 0, 100, 0x40030402, 4, 276 },
++};
++
++/* title, help, level, default counter, size of one counter block, one instance only, has its own time, counters */
++static const struct object objects[] =
++{
++    { 86, 87, 200, 3, 152, TRUE, FALSE, counters_86, ARRAY_SIZE(counters_86) }, /* Cache */
++    { 238, 239, 100, 0, 120, FALSE, FALSE, counters_238, ARRAY_SIZE(counters_238) }, /* Processor */
++    { 4, 5, 100, 8, 232, TRUE, FALSE, counters_4, ARRAY_SIZE(counters_4) }, /* Memory */
++    { 260, 261, 100, 0, 32, TRUE, FALSE, counters_260, ARRAY_SIZE(counters_260) }, /* Objects */
++    { 700, 701, 200, 0, 24, FALSE, FALSE, counters_700, ARRAY_SIZE(counters_700) }, /* Paging File */
++    { 2, 3, 100, 8, 96, TRUE, TRUE, counters_2, ARRAY_SIZE(counters_2) }, /* System */
++    { 230, 231, 100, 0, 200, FALSE, TRUE, counters_230, ARRAY_SIZE(counters_230) }, /* Process */
++    { 232, 233, 100, 0, 72, FALSE, TRUE, counters_232, ARRAY_SIZE(counters_232) }, /* Thread */
++    { 236, 237, 100, 5, 200, FALSE, FALSE, counters_236, ARRAY_SIZE(counters_236) }, /* LogicalDisk */
++    { 234, 235, 100, 2, 184, FALSE, FALSE, counters_234, ARRAY_SIZE(counters_234) }, /* PhysicalDisk */
++    { 510, 511, 200, 0, 192, FALSE, FALSE, counters_510, ARRAY_SIZE(counters_510) }, /* Network Interface */
++    { 546, 547, 200, 0, 72, TRUE, FALSE, counters_546, ARRAY_SIZE(counters_546) }, /* IPv4 */
++    { 582, 583, 200, 0, 112, TRUE, FALSE, counters_582, ARRAY_SIZE(counters_582) }, /* ICMP */
++    { 638, 639, 200, 0, 40, TRUE, FALSE, counters_638, ARRAY_SIZE(counters_638) }, /* TCPv4 */
++    { 658, 659, 200, 0, 24, TRUE, FALSE, counters_658, ARRAY_SIZE(counters_658) }, /* UDPv4 */
++    { 548, 547, 200, 0, 72, TRUE, FALSE, counters_548, ARRAY_SIZE(counters_548) }, /* IPv6 */
++    { 1534, 583, 200, 0, 136, TRUE, FALSE, counters_1534, ARRAY_SIZE(counters_1534) }, /* ICMPv6 */
++    { 1530, 639, 200, 0, 40, TRUE, FALSE, counters_1530, ARRAY_SIZE(counters_1530) }, /* TCPv6 */
++    { 1532, 659, 200, 0, 24, TRUE, FALSE, counters_1532, ARRAY_SIZE(counters_1532) }, /* UDPv6 */
++    { 1848, 1849, 100, 0, 280, FALSE, TRUE, counters_1848, ARRAY_SIZE(counters_1848) }, /* Processor Information */
++};
+--- /dev/null
++++ b/dlls/perfos/perfos.c
+@@ -0,0 +1,1090 @@
++/*
++ * Performance data: the objects Windows itself provides through HKEY_PERFORMANCE_DATA
++ *
++ * Copyright 2027 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Keainie: the layout follows the documented structures of winperf.h; which counters an object has, their
++ * types and places are what Windows Server 2025 answers (objects.h). A counter nobody here can measure stays 0. */
++
++#include <stdarg.h>
++#include <wchar.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "winreg.h"
++#include "winnls.h"
++#include "winperf.h"
++#include "winioctl.h"
++#include "ntddstor.h"
++#include "winsock2.h"
++#include "ws2ipdef.h"
++#include "iphlpapi.h"
++#include "netioapi.h"
++
++
++struct counter
++{
++    WORD  title;
++    WORD  help;
++    short scale;
++    WORD  level;
++    DWORD type;
++    WORD  size;
++    WORD  offset;
++};
++
++struct object
++{
++    WORD  title;
++    WORD  help;
++    WORD  level;
++    WORD  preset;       /* the default counter */
++    WORD  block;        /* size of one counter block */
++    WORD  single;       /* has no instances */
++    WORD  timed;        /* has a time of its own */
++    const struct counter *counters;
++    WORD  count;
++};
++
++#include "objects.h"
++#include "names.h"
++
++/* titles */
++enum
++{
++    SYSTEM = 2, MEMORY = 4, CACHE = 86, PROCESS = 230, THREAD = 232, PHYSICAL_DISK = 234, LOGICAL_DISK = 236,
++    PROCESSOR = 238, OBJECTS = 260, NETWORK = 510, IPV4 = 546, IPV6 = 548, ICMPV4 = 582, TCPV4 = 638, UDPV4 = 658,
++    PAGING_FILE = 700, TCPV6 = 1530, UDPV6 = 1532, ICMPV6 = 1534, PROCESSOR_INFO = 1848,
++};
++
++/* where the answer goes; once something did not fit, nothing more is written */
++struct writer
++{
++    BYTE *pos, *end;
++    BOOL full;
++    DWORD count;                /* objects written */
++    PERF_OBJECT_TYPE *header;   /* the one being written */
++    const struct object *object;
++};
++
++static const struct object *find_object( DWORD title )
++{
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(objects); i++) if (objects[i].title == title) return &objects[i];
++    return NULL;
++}
++
++/* the query is "Global", "Costly", "Foreign ..." or a list of numbers; anything that is not a number is skipped */
++static BOOL wanted( const WCHAR *query, DWORD title )
++{
++    if (!query || !*query || !wcsicmp( query, L"Global" )) return TRUE;
++    while (*query)
++    {
++        const WCHAR *start;
++        DWORD number = 0;
++
++        while (*query == ' ') query++;
++        for (start = query; *query >= '0' && *query <= '9'; query++) number = number * 10 + *query - '0';
++        if (query > start && (!*query || *query == ' ') && number == title) return TRUE;
++        while (*query && *query != ' ') query++;
++    }
++    return FALSE;
++}
++
++static void *take( struct writer *w, DWORD size )
++{
++    BYTE *ret = w->pos;
++
++    if (w->full || size > w->end - w->pos)
++    {
++        w->full = TRUE;
++        return NULL;
++    }
++    memset( ret, 0, size );
++    w->pos += size;
++    return ret;
++}
++
++static BOOL begin_object( struct writer *w, DWORD title )
++{
++    const struct object *o = find_object( title );
++    PERF_COUNTER_DEFINITION *def;
++    PERF_OBJECT_TYPE *type;
++    unsigned int i;
++
++    if (!(type = take( w, sizeof(*type) + o->count * sizeof(*def) ))) return FALSE;
++    w->header = type;
++    w->object = o;
++    type->DefinitionLength = sizeof(*type) + o->count * sizeof(*def);
++    type->HeaderLength = sizeof(*type);
++    type->ObjectNameTitleIndex = o->title;
++    type->ObjectHelpTitleIndex = o->help;
++    type->DetailLevel = o->level;
++    type->NumCounters = o->count;
++    type->DefaultCounter = o->preset;
++    type->NumInstances = o->single ? PERF_NO_INSTANCES : 0;
++    if (o->timed)
++    {
++        GetSystemTimeAsFileTime( (FILETIME *)&type->PerfTime );
++        type->PerfFreq.QuadPart = 10000000;
++    }
++    for (i = 0, def = (PERF_COUNTER_DEFINITION *)(type + 1); i < o->count; i++, def++)
++    {
++        def->ByteLength = sizeof(*def);
++        def->CounterNameTitleIndex = o->counters[i].title;
++        def->CounterHelpTitleIndex = o->counters[i].help;
++        def->DefaultScale = o->counters[i].scale;
++        def->DetailLevel = o->counters[i].level;
++        def->CounterType = o->counters[i].type;
++        def->CounterSize = o->counters[i].size;
++        def->CounterOffset = o->counters[i].offset;
++    }
++    return TRUE;
++}
++
++static void end_object( struct writer *w )
++{
++    if (w->full) return;
++    w->header->TotalByteLength = w->pos - (BYTE *)w->header;
++    w->count++;
++}
++
++/* the counter block of the next instance, or of the object itself when it has no instances */
++static BYTE *add_block( struct writer *w, DWORD parent, DWORD parent_instance, const WCHAR *name )
++{
++    PERF_COUNTER_BLOCK *block;
++
++    if (name)
++    {
++        DWORD len = (wcslen( name ) + 1) * sizeof(WCHAR), size = (sizeof(PERF_INSTANCE_DEFINITION) + len + 7) & ~7;
++        PERF_INSTANCE_DEFINITION *inst;
++
++        if (!(inst = take( w, size ))) return NULL;
++        inst->ByteLength = size;
++        inst->ParentObjectTitleIndex = parent;
++        inst->ParentObjectInstance = parent_instance;
++        inst->UniqueID = PERF_NO_UNIQUE_ID;
++        inst->NameOffset = sizeof(*inst);
++        inst->NameLength = len;
++        memcpy( inst + 1, name, len );
++        w->header->NumInstances++;
++    }
++    if (!(block = take( w, w->object->block ))) return NULL;
++    block->ByteLength = w->object->block;
++    return (BYTE *)block;
++}
++
++/* the second half of a fraction or an average, under the same title as the first */
++static BOOL is_base( DWORD type )
++{
++    return (type & 0x00070000) == PERF_COUNTER_BASE;
++}
++
++static void put( struct writer *w, BYTE *block, DWORD title, BOOL base, ULONGLONG value )
++{
++    unsigned int i;
++
++    for (i = 0; i < w->object->count; i++)
++    {
++        const struct counter *c = &w->object->counters[i];
++
++        if (c->title != title || is_base( c->type ) != base) continue;
++        if (c->size == sizeof(DWORD)) *(DWORD *)(block + c->offset) = value;
++        else memcpy( block + c->offset, &value, sizeof(value) );
++        return;
++    }
++}
++
++static void set( struct writer *w, BYTE *block, DWORD title, ULONGLONG value )
++{
++    put( w, block, title, FALSE, value );
++}
++
++static void set_base( struct writer *w, BYTE *block, DWORD title, ULONGLONG value )
++{
++    put( w, block, title, TRUE, value );
++}
++
++static ULONGLONG get_time(void)
++{
++    ULONGLONG now;
++
++    GetSystemTimeAsFileTime( (FILETIME *)&now );
++    return now;
++}
++
++/* what the kernel says about every process, one buffer to free */
++static SYSTEM_PROCESS_INFORMATION *get_processes(void)
++{
++    ULONG size = 0x40000;
++    NTSTATUS status;
++    void *buffer;
++
++    for (;;)
++    {
++        if (!(buffer = HeapAlloc( GetProcessHeap(), 0, size ))) return NULL;
++        if (!(status = NtQuerySystemInformation( SystemProcessInformation, buffer, size, &size ))) return buffer;
++        HeapFree( GetProcessHeap(), 0, buffer );
++        if (status != STATUS_INFO_LENGTH_MISMATCH) return NULL;
++        size += 0x10000;
++    }
++}
++
++static SYSTEM_PROCESS_INFORMATION *next_process( SYSTEM_PROCESS_INFORMATION *spi )
++{
++    return spi->NextEntryOffset ? (SYSTEM_PROCESS_INFORMATION *)((char *)spi + spi->NextEntryOffset) : NULL;
++}
++
++struct totals
++{
++    DWORD processes, threads, handles, ready;
++    ULONGLONG switches;
++};
++
++static void count_processes( struct totals *t )
++{
++    SYSTEM_PROCESS_INFORMATION *list = get_processes(), *spi;
++    DWORD i;
++
++    memset( t, 0, sizeof(*t) );
++    for (spi = list; spi; spi = next_process( spi ))
++    {
++        t->processes++;
++        t->threads += spi->dwThreadCount;
++        t->handles += spi->HandleCount;
++        if (!spi->UniqueProcessId) continue;    /* the idle threads are always ready */
++        for (i = 0; i < spi->dwThreadCount; i++)
++        {
++            t->switches += spi->ti[i].dwContextSwitches;
++            if (spi->ti[i].dwThreadState == 1 /* ready */) t->ready++;
++        }
++    }
++    HeapFree( GetProcessHeap(), 0, list );
++}
++
++struct processor
++{
++    ULONGLONG idle, kernel, user, dpc, interrupt;   /* kernel without the idle time */
++    DWORD interrupts;
++};
++
++/* The system counts in ticks, so a processor can have idled a tick longer than went by. The time in use is what is left of
++ * the idle time, and a program would get an error for a negative one: an idle time is never given out faster than time goes,
++ * with a thousandth to spare for the time that went by since the head of the data was written. The caller is kernelbase, which
++ * asks one at a time. */
++static ULONGLONG get_idle( DWORD processor, ULONGLONG idle )
++{
++    static struct { ULONGLONG time, idle; } last[256];
++    ULONGLONG now = get_time(), most;
++
++    if (last[processor].time && now >= last[processor].time)
++    {
++        most = last[processor].idle + (now - last[processor].time) / 1000 * 999;
++        idle = max( last[processor].idle, min( idle, most ));
++    }
++    last[processor].time = now;
++    last[processor].idle = idle;
++    return idle;
++}
++
++/* one entry per processor and the average as the last one */
++static struct processor *get_processors( DWORD *count )
++{
++    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION info[256];
++    struct processor *ret, *total;
++    ULONG size = 0, i, n;
++
++    if (NtQuerySystemInformation( SystemProcessorPerformanceInformation, info, sizeof(info), &size )) size = 0;
++    n = size / sizeof(info[0]);
++    if (!(ret = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, (n + 1) * sizeof(*ret) ))) return NULL;
++    total = ret + n;
++    for (i = 0; i < n; i++)
++    {
++        ret[i].idle = get_idle( i, info[i].IdleTime.QuadPart );
++        ret[i].kernel = info[i].KernelTime.QuadPart - min( info[i].KernelTime.QuadPart, info[i].IdleTime.QuadPart );
++        ret[i].user = info[i].UserTime.QuadPart;
++        ret[i].dpc = info[i].Reserved1[0].QuadPart;
++        ret[i].interrupt = info[i].Reserved1[1].QuadPart;
++        ret[i].interrupts = info[i].Reserved2;
++        total->idle += ret[i].idle;
++        total->kernel += ret[i].kernel;
++        total->user += ret[i].user;
++        total->dpc += ret[i].dpc;
++        total->interrupt += ret[i].interrupt;
++        total->interrupts += ret[i].interrupts;
++    }
++    if (n)
++    {
++        total->idle /= n;
++        total->kernel /= n;
++        total->user /= n;
++        total->dpc /= n;
++        total->interrupt /= n;
++    }
++    *count = n;
++    return ret;
++}
++
++static void write_processors( struct writer *w )
++{
++    struct processor *cpu;
++    WCHAR name[16];
++    DWORD i, count;
++    BYTE *block;
++
++    if (!(cpu = get_processors( &count )) || !begin_object( w, PROCESSOR )) goto done;
++    for (i = 0; i <= count; i++)
++    {
++        if (i < count) swprintf( name, ARRAY_SIZE(name), L"%u", i );
++        else wcscpy( name, L"_Total" );
++        if (!(block = add_block( w, 0, 0, name ))) break;
++        set( w, block, 6, cpu[i].idle );
++        set( w, block, 142, cpu[i].user );
++        set( w, block, 144, cpu[i].kernel );
++        set( w, block, 148, cpu[i].interrupts );
++        set( w, block, 696, cpu[i].dpc );
++        set( w, block, 698, cpu[i].interrupt );
++        set( w, block, 1746, cpu[i].idle );
++        set( w, block, 1748, cpu[i].idle );
++    }
++    end_object( w );
++done:
++    HeapFree( GetProcessHeap(), 0, cpu );
++}
++
++/* how fast Windows says the processors are */
++static DWORD get_megahertz(void)
++{
++    static DWORD cached;
++    DWORD value = 0, size = sizeof(value);
++
++    if (!cached && !RegGetValueW( HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz",
++                                  RRF_RT_REG_DWORD, NULL, &value, &size ))
++        cached = value;
++    return cached;
++}
++
++static void write_processor_info( struct writer *w )
++{
++    enum { B = PROCESSOR_INFO };
++    DWORD i, count, mhz = get_megahertz();
++    ULONGLONG now = get_time();
++    struct processor *cpu;
++    WCHAR name[16];
++    BYTE *block;
++
++    if (!(cpu = get_processors( &count )) || !begin_object( w, PROCESSOR_INFO )) goto done;
++    for (i = 0; i <= count + 1; i++)
++    {
++        const struct processor *p = &cpu[min( i, count )];
++        ULONGLONG busy = p->user + p->kernel;
++
++        if (i < count) swprintf( name, ARRAY_SIZE(name), L"0,%u", i );
++        else wcscpy( name, i == count ? L"0,_Total" : L"_Total" );
++        if (!(block = add_block( w, 0, 0, name ))) break;
++        set( w, block, B + 2, p->idle );
++        set( w, block, B + 4, p->user );
++        set( w, block, B + 6, p->kernel );
++        set( w, block, B + 8, p->interrupts );
++        set( w, block, B + 10, p->dpc );
++        set( w, block, B + 12, p->interrupt );
++        set( w, block, B + 18, p->idle );
++        set( w, block, B + 20, p->idle );
++        set( w, block, B + 32, p->idle );
++        set( w, block, B + 36, mhz );
++        set( w, block, B + 38, 100 );
++        set_base( w, block, B + 44, now );
++        /* averages: what is counted grows by so much while the base grows by one. The base is 32 bits wide, a
++         * millisecond a step makes it last seven weeks; the performance is always the nominal one */
++        set( w, block, B + 50, now / 100 );
++        set_base( w, block, B + 50, now / 10000 );
++        set( w, block, B + 54, busy / 100 );
++        set_base( w, block, B + 54, now / 10000 );
++        set( w, block, B + 58, p->kernel / 100 );
++        set_base( w, block, B + 58, now / 10000 );
++        set( w, block, B + 62, 100 );
++        set( w, block, B + 68, now / 10000 * mhz );
++        set_base( w, block, B + 68, now / 10000 );
++    }
++    end_object( w );
++done:
++    HeapFree( GetProcessHeap(), 0, cpu );
++}
++
++struct memory
++{
++    SYSTEM_BASIC_INFORMATION basic;
++    SYSTEM_PERFORMANCE_INFORMATION perf;
++};
++
++static void get_memory( struct memory *m )
++{
++    union { SYSTEM_PERFORMANCE_INFORMATION perf; BYTE room[0x200]; } u;
++
++    memset( &u, 0, sizeof(u) );
++    memset( m, 0, sizeof(*m) );
++    NtQuerySystemInformation( SystemBasicInformation, &m->basic, sizeof(m->basic), NULL );
++    NtQuerySystemInformation( SystemPerformanceInformation, &u, sizeof(u), NULL );
++    m->perf = u.perf;
++}
++
++static void write_memory( struct writer *w )
++{
++    SYSTEM_CACHE_INFORMATION cache = {0};
++    struct memory m;
++    ULONGLONG page, available;
++    BYTE *block;
++
++    get_memory( &m );
++    if (NtQuerySystemInformation( SystemFileCacheInformation, &cache, sizeof(cache), NULL )) memset( &cache, 0, sizeof(cache) );
++    page = m.basic.PageSize ? m.basic.PageSize : 4096;
++    available = m.perf.AvailablePages * page;
++    if (!begin_object( w, MEMORY ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 28, m.perf.PageFaults );
++    set( w, block, 24, available );
++    set( w, block, 26, m.perf.TotalCommittedPages * page );
++    set( w, block, 30, m.perf.TotalCommitLimit * page );
++    set( w, block, 32, m.perf.WriteCopyFaults );
++    set( w, block, 34, m.perf.TransitionFaults );
++    set( w, block, 36, cache.PageFaultCount );
++    set( w, block, 38, m.perf.DemandZeroFaults );
++    set( w, block, 40, m.perf.PagesRead + m.perf.PagefilePagesWritten + m.perf.MappedFilePagesWritten );
++    set( w, block, 822, m.perf.PagesRead );
++    set( w, block, 42, m.perf.PageReadIos );
++    set( w, block, 48, m.perf.PagefilePagesWritten + m.perf.MappedFilePagesWritten );
++    set( w, block, 50, m.perf.PagefilePageWriteIos + m.perf.MappedFilePageWriteIos );
++    set( w, block, 56, m.perf.PagedPoolUsage * page );
++    set( w, block, 58, m.perf.NonPagedPoolUsage * page );
++    set( w, block, 60, m.perf.PagedPoolAllocs );
++    set( w, block, 64, m.perf.NonPagedPoolAllocs );
++    set( w, block, 66, m.perf.PagedPoolPage * page );
++    set( w, block, 678, m.perf.TotalFreeSystemPtes );
++    set( w, block, 818, cache.CurrentSize );
++    set( w, block, 820, cache.PeakSize );
++    set( w, block, 1380, available / 1024 );
++    set( w, block, 1382, available / (1024 * 1024) );
++    set( w, block, 1406, m.perf.TotalCommittedPages );
++    set_base( w, block, 1406, max( m.perf.TotalCommitLimit, 1 ) );
++    set( w, block, 1682, available );   /* nobody tells the lists apart: all of it can be had at once */
++    end_object( w );
++}
++
++static void write_cache( struct writer *w )
++{
++    struct memory m;
++    BYTE *block;
++
++    get_memory( &m );
++    if (!begin_object( w, CACHE ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 138, m.perf.DataFlushes );
++    set( w, block, 140, m.perf.DataPages );
++    set( w, block, 134, m.perf.LazyWriteIos );
++    set( w, block, 136, m.perf.LazyWritePages );
++    set( w, block, 122, m.perf.ReadAheadIos );
++    end_object( w );
++}
++
++static void write_objects( struct writer *w )
++{
++    struct totals t;
++    BYTE *block;
++
++    count_processes( &t );
++    if (!begin_object( w, OBJECTS ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 248, t.processes );
++    set( w, block, 250, t.threads );
++    end_object( w );
++}
++
++static void write_paging_file( struct writer *w )
++{
++    static const WCHAR * const names[] = { L"C:\\pagefile.sys", L"_Total" };
++    ULONG size, limit, i;
++    struct memory m;
++    BYTE *block;
++
++    get_memory( &m );
++    limit = m.perf.TotalCommitLimit;
++    size = limit > m.basic.MmNumberOfPhysicalPages ? limit - m.basic.MmNumberOfPhysicalPages : 0;
++    if (!begin_object( w, PAGING_FILE )) return;
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++    {
++        ULONG used = m.perf.TotalCommittedPages > m.basic.MmNumberOfPhysicalPages
++                     ? m.perf.TotalCommittedPages - m.basic.MmNumberOfPhysicalPages : 0;
++
++        if (!(block = add_block( w, 0, 0, names[i] ))) break;
++        set( w, block, 702, min( used, size ));
++        set_base( w, block, 702, max( size, 1 ));
++        set( w, block, 704, min( used, size ));
++        set_base( w, block, 704, max( size, 1 ));
++    }
++    end_object( w );
++}
++
++static void write_system( struct writer *w )
++{
++    SYSTEM_TIMEOFDAY_INFORMATION day;
++    struct totals t;
++    struct memory m;
++    BYTE *block;
++
++    memset( &day, 0, sizeof(day) );
++    NtQuerySystemInformation( SystemTimeOfDayInformation, &day, sizeof(day), NULL );
++    count_processes( &t );
++    get_memory( &m );
++    if (!begin_object( w, SYSTEM ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 10, m.perf.ReadOperationCount );
++    set( w, block, 12, m.perf.WriteOperationCount );
++    set( w, block, 14, m.perf.OtherOperationCount );
++    set( w, block, 16, m.perf.ReadTransferCount.QuadPart );
++    set( w, block, 18, m.perf.WriteTransferCount.QuadPart );
++    set( w, block, 20, m.perf.OtherTransferCount.QuadPart );
++    set( w, block, 44, t.ready );
++    set( w, block, 146, m.perf.ContextSwitches ? m.perf.ContextSwitches : t.switches );
++    set( w, block, 150, m.perf.SystemCalls );
++    set( w, block, 248, t.processes );
++    set( w, block, 250, t.threads );
++    set( w, block, 406, m.perf.ReadOperationCount + m.perf.WriteOperationCount );
++    set( w, block, 674, day.BootTime.QuadPart );
++    set_base( w, block, 1350, 1 );
++    end_object( w );
++}
++
++/* the name without .exe; the first process has none */
++static void process_name( const SYSTEM_PROCESS_INFORMATION *spi, WCHAR *name, DWORD size )
++{
++    DWORD len = min( spi->ProcessName.Length / sizeof(WCHAR), size - 1 );
++
++    if (!spi->UniqueProcessId)
++    {
++        wcscpy( name, L"Idle" );
++        return;
++    }
++    memcpy( name, spi->ProcessName.Buffer, len * sizeof(WCHAR) );
++    name[len] = 0;
++    if (len > 4 && !wcsicmp( name + len - 4, L".exe" )) name[len - 4] = 0;
++    if (!*name) wcscpy( name, L"?" );
++}
++
++struct process_sums
++{
++    ULONGLONG user, kernel, peak_virtual, virtual, faults, peak_set, set, peak_file, file, private, private_set;
++    ULONGLONG threads, paged, nonpaged, handles;
++    IO_COUNTERS io;
++};
++
++static void write_process( struct writer *w, BYTE *block, const struct process_sums *s )
++{
++    set( w, block, 6, s->user + s->kernel );
++    set( w, block, 142, s->user );
++    set( w, block, 144, s->kernel );
++    set( w, block, 172, s->peak_virtual );
++    set( w, block, 174, s->virtual );
++    set( w, block, 28, s->faults );
++    set( w, block, 178, s->peak_set );
++    set( w, block, 180, s->set );
++    set( w, block, 182, s->peak_file );
++    set( w, block, 184, s->file );
++    set( w, block, 186, s->private );
++    set( w, block, 680, s->threads );
++    set( w, block, 56, s->paged );
++    set( w, block, 58, s->nonpaged );
++    set( w, block, 952, s->handles );
++    set( w, block, 1412, s->io.ReadOperationCount );
++    set( w, block, 1414, s->io.WriteOperationCount );
++    set( w, block, 1416, s->io.ReadOperationCount + s->io.WriteOperationCount );
++    set( w, block, 1418, s->io.OtherOperationCount );
++    set( w, block, 1420, s->io.ReadTransferCount );
++    set( w, block, 1422, s->io.WriteTransferCount );
++    set( w, block, 1424, s->io.ReadTransferCount + s->io.WriteTransferCount );
++    set( w, block, 1426, s->io.OtherTransferCount );
++    set( w, block, 1478, s->private_set );
++}
++
++static void write_processes( struct writer *w, SYSTEM_PROCESS_INFORMATION *list )
++{
++    SYSTEM_PROCESS_INFORMATION *spi;
++    ULONGLONG now = get_time();
++    struct process_sums sum;
++    WCHAR name[MAX_PATH];
++    BYTE *block;
++    unsigned int i;
++
++    memset( &sum, 0, sizeof(sum) );
++    if (!begin_object( w, PROCESS )) return;
++    for (spi = list; spi; spi = next_process( spi ))
++    {
++        struct process_sums one;
++
++        one.user = spi->UserTime.QuadPart;
++        one.kernel = spi->KernelTime.QuadPart;
++        one.peak_virtual = spi->vmCounters.PeakVirtualSize;
++        one.virtual = spi->vmCounters.VirtualSize;
++        one.faults = spi->vmCounters.PageFaultCount;
++        one.peak_set = spi->vmCounters.PeakWorkingSetSize;
++        one.set = spi->vmCounters.WorkingSetSize;
++        one.peak_file = spi->vmCounters.PeakPagefileUsage;
++        one.file = spi->vmCounters.PagefileUsage;
++        one.private = spi->vmCounters.PrivateUsage;
++        one.private_set = spi->WorkingSetPrivateSize.QuadPart;
++        one.threads = spi->dwThreadCount;
++        one.paged = spi->vmCounters.QuotaPagedPoolUsage;
++        one.nonpaged = spi->vmCounters.QuotaNonPagedPoolUsage;
++        one.handles = spi->HandleCount;
++        one.io = spi->ioCounters;
++        for (i = 0; i < sizeof(sum) / sizeof(ULONGLONG); i++) ((ULONGLONG *)&sum)[i] += ((ULONGLONG *)&one)[i];
++
++        process_name( spi, name, ARRAY_SIZE(name) );
++        if (!(block = add_block( w, 0, 0, name ))) return;
++        write_process( w, block, &one );
++        set( w, block, 682, spi->dwBasePriority );
++        set( w, block, 684, spi->CreationTime.QuadPart ? spi->CreationTime.QuadPart : now );
++        set( w, block, 784, HandleToULong( spi->UniqueProcessId ));
++        set( w, block, 1410, HandleToULong( spi->ParentProcessId ));
++    }
++    if (!(block = add_block( w, 0, 0, L"_Total" ))) return;
++    write_process( w, block, &sum );
++    set( w, block, 684, now );
++    end_object( w );
++}
++
++static void write_threads( struct writer *w, SYSTEM_PROCESS_INFORMATION *list )
++{
++    ULONGLONG user = 0, kernel = 0, switches = 0, now = get_time();
++    SYSTEM_PROCESS_INFORMATION *spi;
++    DWORD i, index = 0;
++    WCHAR name[16];
++    BYTE *block;
++
++    if (!begin_object( w, THREAD )) return;
++    for (spi = list; spi; spi = next_process( spi ), index++)
++    {
++        for (i = 0; i < spi->dwThreadCount; i++)
++        {
++            const SYSTEM_THREAD_INFORMATION *ti = &spi->ti[i];
++
++            swprintf( name, ARRAY_SIZE(name), L"%u", i );
++            if (!(block = add_block( w, PROCESS, index, name ))) return;
++            set( w, block, 6, ti->UserTime.QuadPart + ti->KernelTime.QuadPart );
++            set( w, block, 142, ti->UserTime.QuadPart );
++            set( w, block, 144, ti->KernelTime.QuadPart );
++            set( w, block, 146, ti->dwContextSwitches );
++            set( w, block, 684, ti->CreateTime.QuadPart ? ti->CreateTime.QuadPart : now );
++            set( w, block, 694, ti->dwCurrentPriority );
++            set( w, block, 682, ti->dwBasePriority );
++            set( w, block, 706, (ULONG_PTR)ti->StartAddress );
++            set( w, block, 46, ti->dwThreadState );
++            set( w, block, 336, ti->dwWaitReason );
++            set( w, block, 784, HandleToULong( ti->ClientId.UniqueProcess ));
++            set( w, block, 804, HandleToULong( ti->ClientId.UniqueThread ));
++            user += ti->UserTime.QuadPart;
++            kernel += ti->KernelTime.QuadPart;
++            switches += ti->dwContextSwitches;
++        }
++    }
++    if (!(block = add_block( w, PROCESS, index, L"_Total" ))) return;
++    set( w, block, 6, user + kernel );
++    set( w, block, 142, user );
++    set( w, block, 144, kernel );
++    set( w, block, 146, switches );
++    set( w, block, 684, now );
++    end_object( w );
++}
++
++static BOOL query_disk( const WCHAR *path, DISK_PERFORMANCE *perf, DWORD *number )
++{
++    HANDLE device = CreateFileW( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );
++    STORAGE_DEVICE_NUMBER sdn;
++    DWORD size;
++    BOOL ret;
++
++    memset( perf, 0, sizeof(*perf) );
++    *number = 0;
++    if (device == INVALID_HANDLE_VALUE) return FALSE;
++    ret = DeviceIoControl( device, IOCTL_DISK_PERFORMANCE, NULL, 0, perf, sizeof(*perf), &size, NULL );
++    if (!ret) memset( perf, 0, sizeof(*perf) );
++    if (DeviceIoControl( device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &sdn, sizeof(sdn), &size, NULL ))
++        *number = sdn.DeviceNumber;
++    CloseHandle( device );
++    return ret;
++}
++
++/* the counters logical and physical disks share */
++static void set_disk( struct writer *w, BYTE *block, const DISK_PERFORMANCE *p, ULONGLONG now )
++{
++    ULONGLONG busy = p->ReadTime.QuadPart + p->WriteTime.QuadPart, bytes = p->BytesRead.QuadPart + p->BytesWritten.QuadPart;
++    DWORD transfers = p->ReadCount + p->WriteCount;
++    LARGE_INTEGER freq;
++    /* times come in units of 100 ns, the average times count in ticks of the performance counter */
++#define TICKS(t) ((ULONGLONG)(t) / 10000 * freq.QuadPart / 1000 + (ULONGLONG)(t) % 10000 * freq.QuadPart / 10000000)
++
++    QueryPerformanceFrequency( &freq );
++    set( w, block, 198, p->QueueDepth );
++    set( w, block, 200, busy );
++    set_base( w, block, 200, now );
++    set( w, block, 1400, busy );
++    set( w, block, 202, p->ReadTime.QuadPart );
++    set_base( w, block, 202, now );
++    set( w, block, 1402, p->ReadTime.QuadPart );
++    set( w, block, 204, p->WriteTime.QuadPart );
++    set_base( w, block, 204, now );
++    set( w, block, 1404, p->WriteTime.QuadPart );
++    set( w, block, 206, TICKS( busy ));
++    set_base( w, block, 206, transfers );
++    set( w, block, 208, TICKS( p->ReadTime.QuadPart ));
++    set_base( w, block, 208, p->ReadCount );
++    set( w, block, 210, TICKS( p->WriteTime.QuadPart ));
++    set_base( w, block, 210, p->WriteCount );
++    set( w, block, 212, transfers );
++    set( w, block, 214, p->ReadCount );
++    set( w, block, 216, p->WriteCount );
++    set( w, block, 218, bytes );
++    set( w, block, 220, p->BytesRead.QuadPart );
++    set( w, block, 222, p->BytesWritten.QuadPart );
++    set( w, block, 224, bytes );
++    set_base( w, block, 224, transfers );
++    set( w, block, 226, p->BytesRead.QuadPart );
++    set_base( w, block, 226, p->ReadCount );
++    set( w, block, 228, p->BytesWritten.QuadPart );
++    set_base( w, block, 228, p->WriteCount );
++    set( w, block, 1482, p->IdleTime.QuadPart );
++    set_base( w, block, 1482, now );
++    set( w, block, 1484, p->SplitCount );
++#undef TICKS
++}
++
++static void add_disk( DISK_PERFORMANCE *sum, const DISK_PERFORMANCE *p )
++{
++    sum->BytesRead.QuadPart += p->BytesRead.QuadPart;
++    sum->BytesWritten.QuadPart += p->BytesWritten.QuadPart;
++    sum->ReadTime.QuadPart += p->ReadTime.QuadPart;
++    sum->WriteTime.QuadPart += p->WriteTime.QuadPart;
++    sum->IdleTime.QuadPart += p->IdleTime.QuadPart;
++    sum->ReadCount += p->ReadCount;
++    sum->WriteCount += p->WriteCount;
++    sum->QueueDepth += p->QueueDepth;
++    sum->SplitCount += p->SplitCount;
++}
++
++static void average_disk( DISK_PERFORMANCE *sum, DWORD count )
++{
++    if (!count) return;
++    sum->ReadTime.QuadPart /= count;
++    sum->WriteTime.QuadPart /= count;
++    sum->IdleTime.QuadPart /= count;
++}
++
++static void write_logical_disks( struct writer *w )
++{
++    WCHAR root[] = L"A:\\", path[] = L"\\\\.\\A:", name[] = L"A:";
++    DWORD drives = GetLogicalDrives(), number, count = 0, i;
++    ULONGLONG now = get_time(), free_sum = 0, size_sum = 0;
++    DISK_PERFORMANCE perf, sum;
++    BYTE *block;
++
++    memset( &sum, 0, sizeof(sum) );
++    if (!begin_object( w, LOGICAL_DISK )) return;
++    for (i = 0; i < 26; i++)
++    {
++        ULARGE_INTEGER avail, size, left;
++
++        if (!(drives & (1u << i))) continue;
++        root[0] = path[4] = name[0] = 'A' + i;
++        if (GetDriveTypeW( root ) != DRIVE_FIXED || !GetDiskFreeSpaceExW( root, &avail, &size, &left )) continue;
++        query_disk( path, &perf, &number );
++        if (!(block = add_block( w, 0, 0, name ))) return;
++        set_disk( w, block, &perf, now );
++        set( w, block, 408, left.QuadPart >> 20 );
++        set_base( w, block, 408, max( size.QuadPart >> 20, 1 ));
++        set( w, block, 410, left.QuadPart >> 20 );
++        add_disk( &sum, &perf );
++        free_sum += left.QuadPart >> 20;
++        size_sum += size.QuadPart >> 20;
++        count++;
++    }
++    if (!(block = add_block( w, 0, 0, L"_Total" ))) return;
++    average_disk( &sum, count );
++    set_disk( w, block, &sum, now );
++    set( w, block, 408, free_sum );
++    set_base( w, block, 408, max( size_sum, 1 ));
++    set( w, block, 410, free_sum );
++    end_object( w );
++}
++
++/* "0 C: D:": the number of the disk and the drives on it */
++static void physical_name( DWORD disk, WCHAR *name, DWORD size )
++{
++    DWORD drives = GetLogicalDrives(), number, i, len = swprintf( name, size, L"%u", disk );
++    WCHAR root[] = L"A:\\", path[] = L"\\\\.\\A:";
++    DISK_PERFORMANCE perf;
++
++    for (i = 0; i < 26; i++)
++    {
++        if (!(drives & (1u << i))) continue;
++        root[0] = path[4] = 'A' + i;
++        if (GetDriveTypeW( root ) != DRIVE_FIXED) continue;
++        if (query_disk( path, &perf, &number ) ? number != disk : disk != 0) continue;
++        len += swprintf( name + len, size - len, L" %c:", 'A' + i );
++    }
++}
++
++static void write_physical_disks( struct writer *w )
++{
++    WCHAR path[32], name[100];
++    DISK_PERFORMANCE perf, sum;
++    ULONGLONG now = get_time();
++    DWORD i, number, count = 0;
++    BYTE *block;
++
++    memset( &sum, 0, sizeof(sum) );
++    if (!begin_object( w, PHYSICAL_DISK )) return;
++    for (i = 0; i < 16; i++)
++    {
++        swprintf( path, ARRAY_SIZE(path), L"\\\\.\\PhysicalDrive%u", i );
++        if (!query_disk( path, &perf, &number ) && i) break;
++        physical_name( i, name, ARRAY_SIZE(name) );
++        if (!(block = add_block( w, 0, 0, name ))) return;
++        set_disk( w, block, &perf, now );
++        add_disk( &sum, &perf );
++        count++;
++    }
++    if (!(block = add_block( w, 0, 0, L"_Total" ))) return;
++    average_disk( &sum, count );
++    set_disk( w, block, &sum, now );
++    end_object( w );
++}
++
++static void write_interfaces( struct writer *w )
++{
++    WCHAR name[IF_MAX_STRING_SIZE + 1], *p;
++    MIB_IF_TABLE2 *table;
++    BYTE *block;
++    ULONG i;
++
++    if (GetIfTable2( &table )) table = NULL;
++    if (!begin_object( w, NETWORK )) goto done;
++    for (i = 0; table && i < table->NumEntries; i++)
++    {
++        const MIB_IF_ROW2 *row = &table->Table[i];
++
++        if (row->Type == IF_TYPE_SOFTWARE_LOOPBACK || row->OperStatus != IfOperStatusUp ||
++            row->InterfaceAndOperStatusFlags.FilterInterface) continue;
++        lstrcpynW( name, row->Description, ARRAY_SIZE(name) );
++        for (p = name; *p; p++)
++        {
++            if (*p == '(') *p = '[';
++            else if (*p == ')') *p = ']';
++            else if (*p == '#' || *p == '/' || *p == '\\') *p = '_';
++        }
++        if (!(block = add_block( w, 0, 0, name ))) break;
++        set( w, block, 388, row->InOctets + row->OutOctets );
++        set( w, block, 400, row->InUcastPkts + row->InNUcastPkts + row->OutUcastPkts + row->OutNUcastPkts );
++        set( w, block, 266, row->InUcastPkts + row->InNUcastPkts );
++        set( w, block, 452, row->OutUcastPkts + row->OutNUcastPkts );
++        set( w, block, 520, row->TransmitLinkSpeed );
++        set( w, block, 264, row->InOctets );
++        set( w, block, 524, row->InUcastPkts );
++        set( w, block, 526, row->InNUcastPkts );
++        set( w, block, 528, row->InDiscards );
++        set( w, block, 530, row->InErrors );
++        set( w, block, 532, row->InUnknownProtos );
++        set( w, block, 506, row->OutOctets );
++        set( w, block, 536, row->OutUcastPkts );
++        set( w, block, 538, row->OutNUcastPkts );
++        set( w, block, 540, row->OutDiscards );
++        set( w, block, 542, row->OutErrors );
++        set( w, block, 544, row->OutQLen );
++    }
++    end_object( w );
++done:
++    if (table) FreeMibTable( table );
++}
++
++static void write_ip( struct writer *w, DWORD title, DWORD family )
++{
++    MIB_IPSTATS s;
++    BYTE *block;
++
++    if (GetIpStatisticsEx( &s, family )) memset( &s, 0, sizeof(s) );
++    if (!begin_object( w, title ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 438, s.dwInReceives + s.dwOutRequests );
++    set( w, block, 446, s.dwInReceives );
++    set( w, block, 552, s.dwInHdrErrors );
++    set( w, block, 554, s.dwInAddrErrors );
++    set( w, block, 556, s.dwForwDatagrams );
++    set( w, block, 558, s.dwInUnknownProtos );
++    set( w, block, 560, s.dwInDiscards );
++    set( w, block, 562, s.dwInDelivers );
++    set( w, block, 442, s.dwOutRequests );
++    set( w, block, 566, s.dwOutDiscards );
++    set( w, block, 568, s.dwOutNoRoutes );
++    set( w, block, 570, s.dwReasmReqds );
++    set( w, block, 572, s.dwReasmOks );
++    set( w, block, 574, s.dwReasmFails );
++    set( w, block, 576, s.dwFragOks );
++    set( w, block, 578, s.dwFragFails );
++    set( w, block, 580, s.dwFragCreates );
++    end_object( w );
++}
++
++static void write_icmp( struct writer *w, DWORD title, DWORD family )
++{
++    MIB_ICMP_EX s;
++    BYTE *block;
++
++    if (GetIcmpStatisticsEx( &s, family )) memset( &s, 0, sizeof(s) );
++    if (!begin_object( w, title ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 584, s.icmpInStats.dwMsgs + s.icmpOutStats.dwMsgs );
++    set( w, block, 586, s.icmpInStats.dwMsgs );
++    set( w, block, 588, s.icmpInStats.dwErrors );
++    set( w, block, 612, s.icmpOutStats.dwMsgs );
++    set( w, block, 614, s.icmpOutStats.dwErrors );
++    end_object( w );
++}
++
++static void write_tcp( struct writer *w, DWORD title, DWORD family )
++{
++    MIB_TCPSTATS s;
++    BYTE *block;
++
++    if (GetTcpStatisticsEx( &s, family )) memset( &s, 0, sizeof(s) );
++    if (!begin_object( w, title ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 640, s.dwInSegs + s.dwOutSegs );
++    set( w, block, 642, s.dwCurrEstab );
++    set( w, block, 644, s.dwActiveOpens );
++    set( w, block, 646, s.dwPassiveOpens );
++    set( w, block, 648, s.dwAttemptFails );
++    set( w, block, 650, s.dwEstabResets );
++    set( w, block, 652, s.dwInSegs );
++    set( w, block, 654, s.dwOutSegs );
++    set( w, block, 656, s.dwRetransSegs );
++    end_object( w );
++}
++
++static void write_udp( struct writer *w, DWORD title, DWORD family )
++{
++    MIB_UDPSTATS s;
++    BYTE *block;
++
++    if (GetUdpStatisticsEx( &s, family )) memset( &s, 0, sizeof(s) );
++    if (!begin_object( w, title ) || !(block = add_block( w, 0, 0, NULL ))) return;
++    set( w, block, 438, s.dwInDatagrams + s.dwOutDatagrams );
++    set( w, block, 446, s.dwInDatagrams );
++    set( w, block, 664, s.dwNoPorts );
++    set( w, block, 666, s.dwInErrors );
++    set( w, block, 442, s.dwOutDatagrams );
++    end_object( w );
++}
++
++static DWORD finish( struct writer *w, void **data, DWORD *size, DWORD *types )
++{
++    BYTE *start = *data;
++
++    if (w->full)
++    {
++        *size = *types = 0;
++        return ERROR_MORE_DATA;
++    }
++    *data = w->pos;
++    *size = w->pos - start;
++    *types = w->count;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *      The providers: open, collect and close, the way winperf.h describes them
++ */
++DWORD WINAPI OpenOSObject( WCHAR *names ) { return ERROR_SUCCESS; }
++DWORD WINAPI CloseOSObject(void) { return ERROR_SUCCESS; }
++DWORD WINAPI OpenSysProcessObject( WCHAR *names ) { return ERROR_SUCCESS; }
++DWORD WINAPI CloseSysProcessObject(void) { return ERROR_SUCCESS; }
++DWORD WINAPI OpenDiskObject( WCHAR *names ) { return ERROR_SUCCESS; }
++DWORD WINAPI CloseDiskObject(void) { return ERROR_SUCCESS; }
++DWORD WINAPI OpenTcpIpPerformanceData( WCHAR *names ) { return ERROR_SUCCESS; }
++DWORD WINAPI CloseTcpIpPerformanceData(void) { return ERROR_SUCCESS; }
++
++DWORD WINAPI CollectOSObjectData( WCHAR *query, void **data, DWORD *size, DWORD *types )
++{
++    struct writer w = { *data, (BYTE *)*data + *size };
++
++    if (wanted( query, CACHE )) write_cache( &w );
++    if (wanted( query, PROCESSOR )) write_processors( &w );
++    if (wanted( query, MEMORY )) write_memory( &w );
++    if (wanted( query, OBJECTS )) write_objects( &w );
++    if (wanted( query, PAGING_FILE )) write_paging_file( &w );
++    if (wanted( query, SYSTEM )) write_system( &w );
++    if (wanted( query, PROCESSOR_INFO )) write_processor_info( &w );
++    return finish( &w, data, size, types );
++}
++
++DWORD WINAPI CollectSysProcessObjectData( WCHAR *query, void **data, DWORD *size, DWORD *types )
++{
++    struct writer w = { *data, (BYTE *)*data + *size };
++    BOOL threads = wanted( query, THREAD );
++    SYSTEM_PROCESS_INFORMATION *list;
++
++    /* threads name their process by its place, so the processes always come along */
++    if (threads || wanted( query, PROCESS ))
++    {
++        if (!(list = get_processes())) return ERROR_OUTOFMEMORY;
++        write_processes( &w, list );
++        if (threads) write_threads( &w, list );
++        HeapFree( GetProcessHeap(), 0, list );
++    }
++    return finish( &w, data, size, types );
++}
++
++DWORD WINAPI CollectDiskObjectData( WCHAR *query, void **data, DWORD *size, DWORD *types )
++{
++    struct writer w = { *data, (BYTE *)*data + *size };
++
++    if (wanted( query, LOGICAL_DISK )) write_logical_disks( &w );
++    if (wanted( query, PHYSICAL_DISK )) write_physical_disks( &w );
++    return finish( &w, data, size, types );
++}
++
++DWORD WINAPI CollectTcpIpPerformanceData( WCHAR *query, void **data, DWORD *size, DWORD *types )
++{
++    struct writer w = { *data, (BYTE *)*data + *size };
++
++    if (wanted( query, NETWORK )) write_interfaces( &w );
++    if (wanted( query, IPV4 )) write_ip( &w, IPV4, AF_INET );
++    if (wanted( query, ICMPV4 )) write_icmp( &w, ICMPV4, AF_INET );
++    if (wanted( query, TCPV4 )) write_tcp( &w, TCPV4, AF_INET );
++    if (wanted( query, UDPV4 )) write_udp( &w, UDPV4, AF_INET );
++    if (wanted( query, IPV6 )) write_ip( &w, IPV6, AF_INET6 );
++    if (wanted( query, ICMPV6 )) write_icmp( &w, ICMPV6, AF_INET6 );
++    if (wanted( query, TCPV6 )) write_tcp( &w, TCPV6, AF_INET6 );
++    if (wanted( query, UDPV6 )) write_udp( &w, UDPV6, AF_INET6 );
++    return finish( &w, data, size, types );
++}
++
++/***********************************************************************
++ *      KeainieCounterNames (PERFOS.@)
++ *
++ * The list kernelbase answers for "Counter 009": number, name, number, name... Returns its size in bytes.
++ */
++DWORD WINAPI KeainieCounterNames( const WCHAR **names )
++{
++    *names = counter_names;
++    return sizeof(counter_names);
++}
+--- /dev/null
++++ b/dlls/perfos/perfos.spec
+@@ -0,0 +1,13 @@
++@ stdcall OpenOSObject(wstr)
++@ stdcall CollectOSObjectData(wstr ptr ptr ptr)
++@ stdcall CloseOSObject()
++@ stdcall OpenSysProcessObject(wstr)
++@ stdcall CollectSysProcessObjectData(wstr ptr ptr ptr)
++@ stdcall CloseSysProcessObject()
++@ stdcall OpenDiskObject(wstr)
++@ stdcall CollectDiskObjectData(wstr ptr ptr ptr)
++@ stdcall CloseDiskObject()
++@ stdcall OpenTcpIpPerformanceData(wstr)
++@ stdcall CollectTcpIpPerformanceData(wstr ptr ptr ptr)
++@ stdcall CloseTcpIpPerformanceData()
++@ stdcall KeainieCounterNames(ptr)
+--- /dev/null
++++ b/dlls/perfos/version.rc
+@@ -0,0 +1,6 @@
++/* written by tools/wine-versions from what Windows itself answers (tools/wine-versions/filever.c) */
++
++#define WINE_FILENAME "perfos"
++#define WINE_FILENAME_STR "perfos.dll"
++
++#include "wine/wine_common_ver.rc"
+--- a/include/winioctl.h
++++ b/include/winioctl.h
+@@ -564,6 +564,22 @@
+ } REASSIGN_BLOCKS, *PREASSIGN_BLOCKS;
+ 
+ /* Start: _WIN32_WINNT >= 0x0400 */
++
++typedef struct _DISK_PERFORMANCE
++{
++    LARGE_INTEGER BytesRead;
++    LARGE_INTEGER BytesWritten;
++    LARGE_INTEGER ReadTime;
++    LARGE_INTEGER WriteTime;
++    LARGE_INTEGER IdleTime;
++    DWORD ReadCount;
++    DWORD WriteCount;
++    DWORD QueueDepth;
++    DWORD SplitCount;
++    LARGE_INTEGER QueryTime;
++    DWORD StorageDeviceNumber;
++    WCHAR StorageManagerName[8];
++} DISK_PERFORMANCE, *PDISK_PERFORMANCE;
+ 
+ typedef struct _DISK_CONTROLLER_NUMBER {
+     DWORD               ControllerNumber;
+--- a/include/winperf.h
++++ b/include/winperf.h
+@@ -191,6 +191,46 @@
+ #define PERF_COUNTER_COUNTER (PERF_SIZE_DWORD | PERF_TYPE_COUNTER | PERF_COUNTER_RATE | \
+                               PERF_TIMER_TICK | PERF_DELTA_COUNTER | PERF_DISPLAY_PER_SEC)
+ 
++/* Keainie: the counter types, with the values the documentation of each one gives */
++#define PERF_COUNTER_TIMER                  0x20410500
++#define PERF_COUNTER_QUEUELEN_TYPE          0x00450400
++#define PERF_COUNTER_LARGE_QUEUELEN_TYPE    0x00450500
++#define PERF_COUNTER_100NS_QUEUELEN_TYPE    0x00550500
++#define PERF_COUNTER_OBJ_TIME_QUEUELEN_TYPE 0x00650500
++#define PERF_COUNTER_BULK_COUNT             0x10410500
++#define PERF_COUNTER_TEXT                   0x00000b00
++#define PERF_COUNTER_RAWCOUNT               0x00010000
++#define PERF_COUNTER_LARGE_RAWCOUNT         0x00010100
++#define PERF_COUNTER_RAWCOUNT_HEX           0x00000000
++#define PERF_COUNTER_LARGE_RAWCOUNT_HEX     0x00000100
++#define PERF_SAMPLE_FRACTION                0x20c20400
++#define PERF_SAMPLE_COUNTER                 0x00410400
++#define PERF_COUNTER_NODATA                 0x40000200
++#define PERF_COUNTER_TIMER_INV              0x21410500
++#define PERF_SAMPLE_BASE                    0x40030401
++#define PERF_AVERAGE_TIMER                  0x30020400
++#define PERF_AVERAGE_BASE                   0x40030402
++#define PERF_AVERAGE_BULK                   0x40020500
++#define PERF_OBJ_TIME_TIMER                 0x20610500
++#define PERF_100NSEC_TIMER                  0x20510500
++#define PERF_100NSEC_TIMER_INV              0x21510500
++#define PERF_COUNTER_MULTI_TIMER            0x22410500
++#define PERF_COUNTER_MULTI_TIMER_INV        0x23410500
++#define PERF_COUNTER_MULTI_BASE             0x42030500
++#define PERF_100NSEC_MULTI_TIMER            0x22510500
++#define PERF_100NSEC_MULTI_TIMER_INV        0x23510500
++#define PERF_RAW_FRACTION                   0x20020400
++#define PERF_LARGE_RAW_FRACTION             0x20020500
++#define PERF_RAW_BASE                       0x40030403
++#define PERF_LARGE_RAW_BASE                 0x40030500
++#define PERF_ELAPSED_TIME                   0x30240500
++#define PERF_COUNTER_HISTOGRAM_TYPE         0x80000000
++#define PERF_COUNTER_DELTA                  0x00400400
++#define PERF_COUNTER_LARGE_DELTA            0x00400500
++#define PERF_PRECISION_SYSTEM_TIMER         0x20470500
++#define PERF_PRECISION_100NS_TIMER          0x20570500
++#define PERF_PRECISION_OBJECT_TIMER         0x20670500
++
+ #pragma pack(pop)
+ 
+ typedef DWORD (APIENTRY PM_OPEN_PROC)(LPWSTR);

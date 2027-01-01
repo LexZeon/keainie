@@ -40,8 +40,12 @@ impl<'a> Ink<'a> {
     fn new(chosen: &'a Chosen, laid: &[(usize, u16, i32)], widths: &[i32], width: i32) -> Option<Ink<'a>> {
         let mut runs: Vec<Run> = Vec::new();
         let mut at = 0i32;
+        // 字摆到哪：程序给的步长可以比字窄、是 0、是负的（cairo 一次画一个字，步长就给 0），不能只看一共多宽
+        let (mut left, mut right) = (0i32, width);
         for (l, w) in laid.iter().zip(widths) {
             if l.1 != 0 || l.2 != 0 {
+                left = left.min(at);
+                right = right.max(at.saturating_add(l.2));
                 match runs.last_mut() {
                     Some(run) if run.0 == l.0 => run.1.push((l.1, at, l.2)),
                     _ => runs.push((l.0, vec![(l.1, at, l.2)])),
@@ -56,7 +60,9 @@ impl<'a> Ink<'a> {
         let reach = if chosen.main.cells && laid.iter().zip(widths).all(|(l, &w)| l.0 == 0 && w == l.2) {
             Rect { left: 0, top: 0, right: width, bottom: height }
         } else {
-            glyphs::reach(ppem, width, height)
+            let mut reach = glyphs::reach(ppem, right, height);
+            reach.left = reach.left.saturating_add(left);
+            reach
         };
         Some(Ink { chosen, runs, reach })
     }
@@ -621,6 +627,23 @@ mod tests {
         };
         let soft = columns(true);
         assert!((center(&soft) - center(&hard)).abs() < 0.75, "{soft:?} {hard:?}");
+    }
+
+    /// 步长给 0 的、往回走的，字还是整个画出来（真 Windows：twenty/fontstep.c）
+    #[test]
+    fn a_wide_glyph_with_a_narrow_step_is_whole() {
+        let lf = LogFont { height: -12, weight: 700, ..Default::default() }.with_face("Arial");
+        let chosen = crate::fonts::choose(&lf).unwrap();
+        let laid = chosen.layout(&[0x57], false);
+        let everything = Rect { left: i32::MIN, top: i32::MIN, right: i32::MAX, bottom: i32::MAX };
+        let amount = |laid: &[(usize, u16, i32)], steps: &[i32]| -> u32 {
+            let ink = Ink::new(&chosen, laid, steps, steps.iter().sum()).unwrap();
+            ink.mask(&everything, true).unwrap().alpha.iter().map(|&a| u32::from(a)).sum()
+        };
+        let one = amount(&laid, &[laid[0].2]);
+        assert!(one > 0);
+        assert_eq!(amount(&laid, &[0]), one);
+        assert_eq!(amount(&[laid[0], laid[0]], &[-40, 0]), 2 * one);
     }
 
     /// 只画一块和整个画了再切出那一块一样；都看不见的不画

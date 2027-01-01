@@ -1,0 +1,21 @@
+q SELECT KernelModeTime FROM Win32_Process WHERE ProcessId=4
+  got KernelModeTime:0:8:15:0 Status:80041002:0:777:77 Name:80041002:0:777:77 Nope:80041002:0:777:77 Handle:80041002:0:777:77 __CLASS:0:8:8:40 __RELPATH:0:1:8:40 __PROPERTY_COUNT:0:3:3:40=1
+q SELECT Nope FROM Win32_Process
+  none 80041017
+q SELECT * FROM Win32_Process WHERE Nope=1
+  none 80041017
+q SELECT * FROM Win32_Process WHERE Status='OK'
+  none 1
+q SELECT * FROM Win32_Process WHERE Status IS NULL AND ProcessId=4
+  got KernelModeTime:0:8:15:0 Status:0:1:8:20 Name:0:8:8:0 Nope:80041002:0:777:77 Handle:0:8:8:0 __CLASS:0:8:8:40 __RELPATH:0:8:8:40 __PROPERTY_COUNT:0:3:3:40=45
+q SELECT * FROM Win32_Process WHERE Status<>'OK' AND ProcessId=4
+  got KernelModeTime:0:8:15:0 Status:0:1:8:20 Name:0:8:8:0 Nope:80041002:0:777:77 Handle:0:8:8:0 __CLASS:0:8:8:40 __RELPATH:0:8:8:40 __PROPERTY_COUNT:0:3:3:40=45
+q SELECT * FROM Win32_Process WHERE Status=NULL AND ProcessId=4
+  got KernelModeTime:0:8:15:0 Status:0:1:8:20 Name:0:8:8:0 Nope:80041002:0:777:77 Handle:0:8:8:0 __CLASS:0:8:8:40 __RELPATH:0:8:8:40 __PROPERTY_COUNT:0:3:3:40=45
+q SELECT * FROM Win32_Nope
+  none 80041010
+q SELECT * FROM Win32_Process WHERE NOT Status='OK' AND ProcessId=4
+  got KernelModeTime:0:8:15:0 Status:0:1:8:20 Name:0:8:8:0 Nope:80041002:0:777:77 Handle:0:8:8:0 __CLASS:0:8:8:40 __RELPATH:0:8:8:40 __PROPERTY_COUNT:0:3:3:40=45
+q SELECT * FROM Win32_Process WHERE InstallDate<>'1' AND ProcessId=4
+  none 80041017
+done

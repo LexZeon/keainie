@@ -119,7 +119,7 @@ def main():
         for name in names:
             path = TESTS / (name + '.txt')
             for bits in ARCHES:
-                got = run(base, wine, tmp, name, bits, ports if name == 'webview-site' else [])
+                got = run(base, wine, tmp, name, bits, {'webview-site': ports, 'webview-disk': [str(tmp / (name + bits))]}.get(name, []))
                 if '--write' in sys.argv and bits == '64':
                     path.write_text(got)
                 want, lines = path.read_text().splitlines(), got.splitlines()

@@ -832,6 +832,7 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 播放器（自己带呈现器的那一类，如 MPC-BE）放得出视频吗 | 放得出、按点放、时间会走。以前一放就锁死，底下叠着七个根；时间停在 00:00 是滑块控件没存画好的图；顺带堵住先画好的子窗口被父窗口擦掉 | [player-video.md](player-video.md) |
 | 系统加密连接，下载停 30 秒 | Rust 写的软件八次断四次；根是不够一段时答错「还差多少」。照真机改好后一次没断，每次半秒 | [tls-records.md](tls-records.md) |
 | 第六批二十款软件照出来的根：设备当文件、播放控制、GDI+ 借画面、系统图标、系统文件的位置、编辑框、挑字体 | 七类先问整类再写；头一次 18/20，修后 20/20 | [sixth-batch-roots.md](sixth-batch-roots.md) |
+| 第七批二十款软件照出来的根：写到没碰过的页、网页控件的本地页、字体夹和文件位置、步长为零的字、性能计数器、WMI | 六类；头一次 16/20，修后 19/20 | [seventh-batch-roots.md](seventh-batch-roots.md) |
 | WinHTTP 的 cookie、请求头、回应、日期（一个聊天软件连不上照出来的） | 三份考题 1,393 行对真 Windows 一行不差；经代理时会崩、同名的头只发最后一行、长头截断、分块正文读成空的都修了 | [winhttp.md](winhttp.md) |
 | 透明窗口里显卡画的画面怎么和底下混（GTK 4、GLFW、SDL） | OpenGL、老式 D3D11、D3D9 都透出底下的窗口；十段满分，带边框的 58 行差 1 行 | [glass-windows.md](glass-windows.md) |
 | 自己翻字体文件的程序（egui、Bevy、Ruffle 一类）找不到微软雅黑 | 那些文件是指着 Mac 字体的链接，里头写的名字不对。开的时候现拼一份写着 Windows 名字的，粗细、行高、登记表照真机，中文画得出来了 | [font-files.md](font-files.md) |

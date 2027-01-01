@@ -1,0 +1,39 @@
+== C 盘，一条斜杠
+导航 1 成功 1 在 file:///C: … /App/ui/0/index.html
+样式 "rgb(1, 2, 3)"
+脚本 "有"
+图 "7"
+fetch "抛 TypeError"
+XHR "不许"
+内嵌 "跑了 SecurityError 看不见"
+换锚点后 "后来的也有 #/two"
+自己跳 1 在 file:///C: … /App/ui/1/index.html 脚本 "有"
+== 反斜杠，小写盘符
+导航 1 成功 1 在 file:///C: … /App/ui/0/index.html
+样式 "rgb(1, 2, 3)"
+脚本 "有"
+图 "7"
+fetch "抛 TypeError"
+XHR "不许"
+内嵌 "跑了 SecurityError 看不见"
+换锚点后 "后来的也有 #/two"
+自己跳 1 在 file:///C: … /App/ui/1/index.html 脚本 "有"
+== Z 盘
+导航 1 成功 1 在 file:///Z: … /App/ui/0/index.html
+样式 "rgb(1, 2, 3)"
+脚本 "有"
+图 "7"
+fetch "抛 TypeError"
+XHR "不许"
+内嵌 "跑了 SecurityError 看不见"
+换锚点后 "后来的也有 #/two"
+自己跳 1 在 file:///Z: … /App/ui/1/index.html 脚本 "有"
+== 别人的东西
+导航 1 1
+隔壁的图 "不给"
+没有盘符 80004005 没有这个盘 1 1
+== 映射别的盘上的夹
+映射 00000000 导航 1 成功 1 状态 200
+脚本 "有"
+fetch "200"
+END

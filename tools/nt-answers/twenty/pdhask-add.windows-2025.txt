@@ -1,0 +1,64 @@
+open 0
+\Processor(_Total)\% Processor Time: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [_Total] parent [-] idx 0 ctr [% Processor Time] dot 0
+\Processor(0)\% Processor Time: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [0] parent [-] idx 0 ctr [% Processor Time] dot 0
+\Processor(0)\% Idle Time: 0 info 0 type 20510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [0] parent [-] idx 0 ctr [% Idle Time] dot 0
+\Processor(99)\% Processor Time: 0 info 0 type 21510500 ver 65537 st 800007d1 scale 0 def 0 user 7 qu 0 obj [Processor] inst [99] parent [-] idx 0 ctr [% Processor Time] dot 0
+\Processor\% Processor Time: c0000bc0 c 0
+\Processor(*)\% Processor Time: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [*] parent [-] idx 0 ctr [% Processor Time] dot 0
+\processor(_total)\% processor time: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [_total] parent [-] idx 0 ctr [% Processor Time] dot 0
+\\.\Processor(_Total)\% Processor Time: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [_Total] parent [-] idx 0 ctr [% Processor Time] dot 1
+\\nosuchpc\Processor(_Total)\% Processor Time: 800007d0 c 0
+Processor(_Total)\% Processor Time: c0000bc0 c 0
+\Processor(_Total): c0000bc0 c 0
+\Processor(_Total)\: c0000bb9 c 0
+\Nope(x)\y: c0000bb8 c 0
+\Processor(_Total)\nope: c0000bb9 c 0
+: c0000bbd c 0
+\: c0000bc0 c 0
+\\: c0000bc0 c 0
+\System\Processor Queue Length: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 1 user 7 qu 0 obj [System] inst [-] parent [-] idx 0 ctr [Processor Queue Length] dot 0
+\System(x)\Processor Queue Length: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 1 user 7 qu 0 obj [System] inst [x] parent [-] idx 0 ctr [Processor Queue Length] dot 0
+\System\System Up Time: 0 info 0 type 30240500 ver 65537 st 0 scale 0 def -5 user 7 qu 0 obj [System] inst [-] parent [-] idx 0 ctr [System Up Time] dot 0
+\System\Context Switches/sec: 0 info 0 type 10410400 ver 65537 st 0 scale 0 def -2 user 7 qu 0 obj [System] inst [-] parent [-] idx 0 ctr [Context Switches/sec] dot 0
+\System\Processes: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 1 user 7 qu 0 obj [System] inst [-] parent [-] idx 0 ctr [Processes] dot 0
+\System\Threads: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 1 user 7 qu 0 obj [System] inst [-] parent [-] idx 0 ctr [Threads] dot 0
+\Memory\Available Bytes: 0 info 0 type 00010100 ver 65537 st 0 scale 0 def -6 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [Available Bytes] dot 0
+\Memory\Available MBytes: 0 info 0 type 00010100 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [Available MBytes] dot 0
+\Memory\Committed Bytes: 0 info 0 type 00010100 ver 65537 st 0 scale 0 def -6 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [Committed Bytes] dot 0
+\Memory\% Committed Bytes In Use: 0 info 0 type 20020400 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [% Committed Bytes In Use] dot 0
+\Memory\Pages/sec: 0 info 0 type 10410400 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [Pages/sec] dot 0
+\Memory\Cache Bytes: 0 info 0 type 00010100 ver 65537 st 0 scale 0 def -5 user 7 qu 0 obj [Memory] inst [-] parent [-] idx 0 ctr [Cache Bytes] dot 0
+\Process(Idle)\% Processor Time: 0 info 0 type 20510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Process] inst [Idle] parent [-] idx 0 ctr [% Processor Time] dot 0
+\Process(_Total)\% Processor Time: 0 info 0 type 20510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Process] inst [_Total] parent [-] idx 0 ctr [% Processor Time] dot 0
+\Process(pdhask)\ID Process: 0 info 0 type 00010000 ver 65537 st 800007d1 scale 0 def -1 user 7 qu 0 obj [Process] inst [pdhask] parent [-] idx 0 ctr [ID Process] dot 0
+\Process(pdhask#0)\ID Process: 0 info 0 type 00010000 ver 65537 st 800007d1 scale 0 def -1 user 7 qu 0 obj [Process] inst [pdhask] parent [-] idx 0 ctr [ID Process] dot 0
+\Process(pdhask#1)\ID Process: 0 info 0 type 00010000 ver 65537 st 800007d1 scale 0 def -1 user 7 qu 0 obj [Process] inst [pdhask] parent [-] idx 1 ctr [ID Process] dot 0
+\Process(PDHASK)\Working Set: 0 info 0 type 00010100 ver 65537 st 800007d1 scale 0 def -5 user 7 qu 0 obj [Process] inst [PDHASK] parent [-] idx 0 ctr [Working Set] dot 0
+\Process(nope)\ID Process: 0 info 0 type 00010000 ver 65537 st 800007d1 scale 0 def -1 user 7 qu 0 obj [Process] inst [nope] parent [-] idx 0 ctr [ID Process] dot 0
+\PhysicalDisk(_Total)\% Disk Time: 0 info 0 type 20570500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [% Disk Time] dot 0
+\PhysicalDisk(_Total)\Avg. Disk Queue Length: 0 info 0 type 00550500 ver 65537 st 0 scale 0 def 2 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [Avg. Disk Queue Length] dot 0
+\PhysicalDisk(_Total)\Avg. Disk sec/Read: 0 info 0 type 30020400 ver 65537 st 0 scale 0 def 3 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [Avg. Disk sec/Read] dot 0
+\PhysicalDisk(_Total)\Avg. Disk Bytes/Read: 0 info 0 type 40020500 ver 65537 st 0 scale 0 def -2 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [Avg. Disk Bytes/Read] dot 0
+\PhysicalDisk(_Total)\% Idle Time: 0 info 0 type 20570500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [% Idle Time] dot 0
+\PhysicalDisk(_Total)\Disk Read Bytes/sec: 0 info 0 type 10410500 ver 65537 st 0 scale 0 def -4 user 7 qu 0 obj [PhysicalDisk] inst [_Total] parent [-] idx 0 ctr [Disk Read Bytes/sec] dot 0
+\LogicalDisk(C:)\% Free Space: 0 info 0 type 20020400 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [LogicalDisk] inst [C:] parent [-] idx 0 ctr [% Free Space] dot 0
+\LogicalDisk(C:)\Free Megabytes: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [LogicalDisk] inst [C:] parent [-] idx 0 ctr [Free Megabytes] dot 0
+\LogicalDisk(_Total)\Disk Write Bytes/sec: 0 info 0 type 10410500 ver 65537 st 0 scale 0 def -4 user 7 qu 0 obj [LogicalDisk] inst [_Total] parent [-] idx 0 ctr [Disk Write Bytes/sec] dot 0
+\Network Interface(*)\Bytes Total/sec: 0 info 0 type 10410500 ver 65537 st 0 scale 0 def -4 user 7 qu 0 obj [Network Interface] inst [*] parent [-] idx 0 ctr [Bytes Total/sec] dot 0
+\Network Interface(*)\Current Bandwidth: 0 info 0 type 00010100 ver 65537 st 0 scale 0 def -6 user 7 qu 0 obj [Network Interface] inst [*] parent [-] idx 0 ctr [Current Bandwidth] dot 0
+\Paging File(_Total)\% Usage: 0 info 0 type 20020400 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Paging File] inst [_Total] parent [-] idx 0 ctr [% Usage] dot 0
+\TCPv4\Connections Established: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [TCPv4] inst [-] parent [-] idx 0 ctr [Connections Established] dot 0
+\UDPv4\Datagrams/sec: 0 info 0 type 10410400 ver 65537 st 0 scale 0 def -1 user 7 qu 0 obj [UDPv4] inst [-] parent [-] idx 0 ctr [Datagrams/sec] dot 0
+\IPv4\Datagrams/sec: 0 info 0 type 10410400 ver 65537 st 0 scale 0 def -1 user 7 qu 0 obj [IPv4] inst [-] parent [-] idx 0 ctr [Datagrams/sec] dot 0
+\Objects\Processes: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Objects] inst [-] parent [-] idx 0 ctr [Processes] dot 0
+\Thread(_Total/_Total)\Context Switches/sec: 0 info 0 type 10410400 ver 65537 st 0 scale 0 def -2 user 7 qu 0 obj [Thread] inst [_Total] parent [_Total] idx 0 ctr [Context Switches/sec] dot 0
+\Thread(pdhask/0)\ID Process: 0 info 0 type 00010000 ver 65537 st 800007d1 scale 0 def 0 user 7 qu 0 obj [Thread] inst [0] parent [pdhask] idx 0 ctr [ID Process] dot 0
+\Thread(*)\ID Thread: 0 info 0 type 00010000 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Thread] inst [*] parent [-] idx 0 ctr [ID Thread] dot 0
+\Processor Information(_Total)\% Processor Utility: 0 info 0 type 40020500 ver 1283 st 0 scale 0 def 0 user 7 qu 0 obj [Processor Information] inst [_Total] parent [-] idx 0 ctr [% Processor Utility] dot 0
+\Processor Information(0,0)\Processor Frequency: 0 info 0 type 00010000 ver 1283 st 0 scale 0 def 0 user 7 qu 0 obj [Processor Information] inst [0,0] parent [-] idx 0 ctr [Processor Frequency] dot 0
+\Processor Information(_Total)\% Processor Performance: 0 info 0 type 40020500 ver 1283 st 0 scale 0 def 0 user 7 qu 0 obj [Processor Information] inst [_Total] parent [-] idx 0 ctr [% Processor Performance] dot 0
+\238(_Total)\6: 0 info 0 type 21510500 ver 65537 st 0 scale 0 def 0 user 7 qu 0 obj [Processor] inst [_Total] parent [-] idx 0 ctr [6] dot 0
+\System\Processor Queue Length\x: c0000bb9 c 0
+ \System\Processes: c0000bc0 c 0
+\System\Processes : c0000bb9 c 0
+done

@@ -35,6 +35,28 @@ extern "C" fn wake(hwnd: u32) {
     }
 }
 
+type Folder = Box<dyn Fn(u8) -> Option<std::path::PathBuf> + Send + Sync>;
+static FOLDER: OnceLock<Folder> = OnceLock::new();
+/// 网页的本地文件从哪个 Mac 文件夹找起：问盘符表（ADR 0157）
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_drives(call: Folder) {
+    let _ = FOLDER.set(call);
+}
+extern "C" fn drive(letter: u8, out: *mut u8, room: usize) -> usize {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Some(folder) = FOLDER.get().and_then(|ask| ask(letter)) else { return 0 };
+    let bytes = folder.as_os_str().as_bytes();
+    if bytes.len() >= room {
+        return 0;
+    }
+    // 安全：webview.m 给的是自己栈上 room 个字节，上面核过放得下
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        *out.add(bytes.len()) = 0;
+    }
+    bytes.len()
+}
+
 fn library() -> Option<std::path::PathBuf> {
     let path = std::env::current_exe().ok()?.with_file_name("webview.so");
     let path = if path.is_file() { path } else { std::path::Path::new(env!("OUT_DIR")).join("webview.so") };
@@ -78,6 +100,11 @@ fn load() -> Option<Api> {
         if !waker.is_null() {
             let set: unsafe extern "C" fn(extern "C" fn(u32)) = std::mem::transmute(waker);
             set(wake);
+        }
+        let drives = libc::dlsym(lib, c"keainie_web_drives".as_ptr());
+        if !drives.is_null() {
+            let set: unsafe extern "C" fn(extern "C" fn(u8, *mut u8, usize) -> usize) = std::mem::transmute(drives);
+            set(drive);
         }
         Some(Api {
             call: std::mem::transmute::<Id, Call>(call),

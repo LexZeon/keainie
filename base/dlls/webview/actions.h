@@ -225,8 +225,8 @@ HR Web_SetVirtualHostNameToFolderMapping(Obj *o,LPCWSTR host,LPCWSTR path,int ac
     if (access<0 || access>2) return E_INVALIDARG;
     WCHAR folder[32768];
     DWORD n=GetFullPathNameW(path,32768,folder,NULL);
-    if (!n || n>=32768 || _wcsnicmp(folder,L"C:\\",3)) return E_INVALIDARG;
-    return send4(o,MapHost,0,access,host,folder+3,NULL,NULL);
+    if (!n || n>=32768 || !on_drive(folder)) return E_INVALIDARG;
+    return send4(o,MapHost,0,access,host,folder,NULL,NULL);
 }
 HR Web_ClearVirtualHostNameToFolderMapping(Obj *o,LPCWSTR host)
 {

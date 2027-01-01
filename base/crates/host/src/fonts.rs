@@ -1705,16 +1705,34 @@ fn styles<T: Named>(all: &[T], family: &str) -> Vec<usize> {
     found
 }
 
+/// 名字「.」开头的是 Mac 界面自己用的，Mac 的字体菜单里也不列。SFNS.ttf 的家族名各种语言叫「System Font」，
+/// PostScript 名才是「.SFNS-Regular」，两个都看
+fn is_hidden(naming: &font::Naming) -> bool {
+    naming.family.starts_with('.') || naming.postscript.starts_with('.')
+}
+
+/// 里头全是 [`is_hidden`] 的文件（SFNS.ttf、LastResort.otf）：不摆进 `C:\windows\Fonts`，不登记。程序选不到它们；
+/// 自己扫这个文件夹的（带 fontconfig 的 GTK 程序）却会把每个字形读一遍，头一个有几百种变体，第二个每个字符都有一格，
+/// Synfig 头一次开花 77 秒，连同挪文件位置那处（ADR 0408）一起改完是 33 秒
+fn hidden_files(all: &[Known]) -> std::collections::HashSet<&Path> {
+    let mut files: HashMap<&Path, bool> = HashMap::new();
+    for k in all {
+        *files.entry(&k.path).or_insert(true) &= is_hidden(&k.naming);
+    }
+    files.into_iter().filter_map(|(path, hidden)| hidden.then_some(path)).collect()
+}
+
 /// 不给名字时列哪些家族：每个家族头一个字体的下标。31 个字以后才不同的算一个家族（[`Wanted`]），真 Windows 也只列一条
 fn families<T: Named>(all: &[T]) -> Vec<usize> {
     let mut seen = std::collections::HashSet::new();
     (0..all.len())
         .filter(|&i| {
-            let family = &all[i].known().naming.family;
-            // 「.」开头的是 Mac 界面自己用的，不给人选；和点阵字体重名的（Courier）列过了；在 Windows 上是别名的
+            let naming = &all[i].known().naming;
+            let family = &naming.family;
+            // Mac 界面自己用的不给人选（[`is_hidden`]）；和点阵字体重名的（Courier）列过了；在 Windows 上是别名的
             // （Helvetica）只有明着要才列
             let taken = matches!(substitute(family), Some((.., kind)) if !matches!(kind, Font(..)));
-            !family.starts_with('.') && seen.insert(cut(family, NAME_ROOM)) && !taken
+            !is_hidden(naming) && seen.insert(cut(family, NAME_ROOM)) && !taken
         })
         .collect()
 }
@@ -2050,7 +2068,8 @@ pub fn place_links(into: &Path, stamp: &Path) {
     use std::os::unix::fs::MetadataExt;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |v: i64| hash = (hash ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    // 名字表改了也要重摆
+    // 名字表、挑哪些摆的规矩（[`hidden_files`]）改了也要重摆
+    mix(1);
     mix(WINDOWS_FILES.iter().map(|(a, b)| a.len() * 1000 + b.len()).sum::<usize>() as i64);
     for m in folders().iter().filter_map(|folder| std::fs::metadata(folder).ok()) {
         mix(m.ino() as i64);
@@ -2132,10 +2151,15 @@ pub(crate) fn placed_target(link: &Path) -> Option<PathBuf> {
 
 fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(into)?;
+    let folders = folders();
+    let all = scan(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+    let hidden = hidden_files(&all);
     for old in std::fs::read_dir(into)?.flatten().map(|e| e.path()) {
         // 指着换下来的运行时、环境原来在的地方的也重摆
-        let dressed = std::fs::read_link(&old).ok().filter(|to| is_dressed(to));
-        if dressed.is_some() || is_ours(&old) && !(old.exists() && is_placed_from(&old, icons)) {
+        let to = std::fs::read_link(&old).ok();
+        let unwanted = to.as_ref().is_some_and(|to| hidden.contains(to.as_path()));
+        let dressed = to.filter(|to| is_dressed(to));
+        if dressed.is_some() || is_ours(&old) && (unwanted || !(old.exists() && is_placed_from(&old, icons))) {
             let _ = std::fs::remove_file(&old);
         }
         // 字体变了，照旧字体拼的替身不能留，用到时再拼
@@ -2143,9 +2167,10 @@ fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(to);
         }
     }
-    for folder in folders() {
+    for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else { continue };
-        for path in entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| allowed(p)) {
+        let paths = entries.filter_map(|e| e.ok().map(|e| e.path()));
+        for path in paths.filter(|p| allowed(p) && !hidden.contains(p.as_path())) {
             let Some(name) = path.file_name() else { continue };
             // 同名的先来的算
             let _ = std::os::unix::fs::symlink(&path, into.join(name));
@@ -2180,7 +2205,8 @@ pub fn registered() -> Vec<(String, String)> {
 fn registered_in(all: &[Known]) -> Vec<(String, String)> {
     const LONGEST: usize = 255;
     let mut files: Vec<(&Path, Vec<usize>)> = Vec::new();
-    for (i, k) in all.iter().enumerate() {
+    let hidden = hidden_files(all);
+    for (i, k) in all.iter().enumerate().filter(|(_, k)| !hidden.contains(k.path.as_path())) {
         match files.last_mut() {
             Some((path, faces)) if *path == k.path => faces.push(i),
             _ => files.push((&k.path, vec![i])),
@@ -3014,6 +3040,17 @@ mod tests {
         for file in ["segmdl2.ttf", "SegoeIcons.ttf"] {
             assert!(std::fs::read(fonts.join(file)).unwrap() == ICONS, "{file}");
         }
+        // Mac 界面自己用的不摆、不登记；以前摆过的收走。一半是的（苹方那样的）照摆
+        for file in ["SFNS.ttf", "LastResort.otf"] {
+            let mac = Path::new(FOLDERS[0]).join(file);
+            assert!(mac.is_file() && !values.iter().any(|(_, f)| f == file), "{file}");
+            assert!(fonts.join(file).symlink_metadata().is_err(), "{file}");
+            std::os::unix::fs::symlink(mac, fonts.join(file)).unwrap();
+        }
+        assert!(fonts.join("AppleSDGothicNeo.ttc").is_file());
+        std::fs::write(&stamp, b"old").unwrap();
+        place_links(&fonts, &stamp);
+        assert!(fonts.join("SFNS.ttf").symlink_metadata().is_err());
         // 一个文件登记一条，名字是里头每个字体的全名（真 Windows 的 fontfiles keys）
         for (name, file) in [
             ("Microsoft YaHei & Microsoft YaHei UI (TrueType)", "msyh.ttc"),

@@ -54,6 +54,10 @@
 - (id)request { return [NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]]; }
 @end
 
+static size_t testDrive(uint8_t letter,char *out,size_t room) {
+    const char *folder=getenv("KEAINIE_TEST_DRIVE");
+    return letter=='Q' && folder?strlcpy(out,folder,room):0;
+}
 static NSData *utf8(NSString *s) { return [s dataUsingEncoding:NSUTF8StringEncoding]; }
 static KWeb *view(KJar *jar) {
     KWeb *s=[KWeb new];
@@ -470,6 +474,50 @@ static void nextDownload(void) {
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:first.URLByDeletingLastPathComponent.path]);
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:second.URLByDeletingLastPathComponent.path]);
 }
+// WHATWG《URL Standard》4.5「file state」那几节的写法，和本地页能取到哪里。
+static void localPages(void) {
+    struct { NSString *in,*out; } rows[]={
+        {@"file:///C:/site/disk.html",@"file:///C:/site/disk.html"},{@"file:/Z:/a/b.html?x=1#y",@"file:///Z:/a/b.html?x=1#y"},
+        {@"FILE:c:/a.html",@"file:///C:/a.html"},{@"file://C:/a.html",@"file:///C:/a.html"},{@"file:////C|/a.html",@"file:///C:/a.html"},
+        {@"file:\\\\\\C:\\a b\\c.html?q=\\",@"file:///C:/a%20b/c.html?q=%5C"},{@"file://localhost/D:/a.html",@"file:///D:/a.html"},
+        {@"file:///C:/a%20b/%E4%B8%AD.html",@"file:///C:/a%20b/%E4%B8%AD.html"},
+        {@"file://server/share/a.html",nil},{@"file:///etc/passwd",nil},{@"file:///C:",nil},{@"file:",nil},{@"https://a/",nil}};
+    for (unsigned i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        NSURL *u=localURL(rows[i].in);
+        NSString *got=u?external(u):nil;
+        if (got!=rows[i].out && ![got isEqual:rows[i].out]) { printf("地址 %s 成了 %s\n",rows[i].in.UTF8String,got.UTF8String ?: "-"); failures++; }
+    }
+    struct { NSString *page,*want; BOOL ok; } near[]={
+        {@"c/Program Files/App/web/guide/0/index.html",@"c/program files/app/web/include/x.js",YES},
+        {@"c/Program Files/App/web/index.html",@"c/Program Files/Other/x.js",NO},
+        {@"z/Users/me/Downloads/App/ui/a.html",@"z/Users/me/Downloads/App/x.js",YES},
+        {@"z/Users/me/Downloads/a.html",@"z/Users/me/Downloads/a_files/x.png",YES},
+        {@"z/Users/me/Downloads/b/a.html",@"z/Users/me/Downloads/x.png",NO},
+        {@"z/Users/me/Downloads/a.html",@"z/Users/me/Pictures/x.png",NO},{@"z/Users/me/a/a.html",@"z/Users/me/b.png",NO},
+        {@"c/users/u/AppData/Local/App/ui/a.html",@"c/users/u/AppData/Local/App/lib/x.js",YES},
+        {@"c/users/u/AppData/Local/App/a.html",@"c/users/u/AppData/Local/Mail/x.js",NO},
+        {@"z/Volumes/Disk/a/a.html",@"z/Volumes/Disk/x.js",NO},{@"c/site/a.html",@"c/x.js",NO},{@"c/a.html",@"c/site/x.js",YES},
+        {@"c/site/a.html",@"d/site/x.js",NO}};
+    for (unsigned i=0;i<sizeof(near)/sizeof(*near);i++) {
+        NSURL *(^at)(NSString *)=^(NSString *s){ return [NSURLComponents componentsWithString:[@"keainie-file://" stringByAppendingString:s]].URL; };
+        if (within(at(near[i].page),at(near[i].want))!=near[i].ok) { printf("范围 %s → %s\n",near[i].page.UTF8String,near[i].want.UTF8String); failures++; }
+    }
+    // 盘从盘符表来。链接不跟，没有的盘、夹子、越过根的都不给。
+    NSString *root=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSFileManager *files=NSFileManager.defaultManager;
+    [files createDirectoryAtPath:[root stringByAppendingPathComponent:@"ui/js"] withIntermediateDirectories:YES attributes:nil error:nil];
+    [utf8(@"ok") writeToFile:[root stringByAppendingPathComponent:@"ui/js/a b.js"] atomically:NO];
+    symlink("js/a b.js",[root stringByAppendingPathComponent:@"ui/link.js"].fileSystemRepresentation);
+    setenv("KEAINIE_TEST_DRIVE",root.fileSystemRepresentation,1);
+    keainie_web_drives(testDrive);
+    CHECK([fileData(@"q:\\",localURL(@"file:///Q:/ui/js/a b.js")) isEqual:utf8(@"ok")]);
+    CHECK([fileData(@"Q:\\ui\\",[NSURL URLWithString:@"https://app.example/js/a%20b.js"]) isEqual:utf8(@"ok")]);
+    CHECK([fileData(@"Q:\\ui",[NSURL URLWithString:@"https://app.example/js/a%20b.js"]) isEqual:utf8(@"ok")]);
+    CHECK(!fileData(@"q:\\",localURL(@"file:///Q:/ui/link.js")) && !fileData(@"q:\\",localURL(@"file:///Q:/ui/js")) &&
+        !fileData(@"r:\\",localURL(@"file:///R:/ui/js/a b.js")) && !fileData(@"q:\\",localURL(@"file:///Q:/ui/%2e%2e/ui/js/a b.js")));
+    keainie_web_drives(NULL);
+    [files removeItemAtPath:root error:nil];
+}
 static void names(void) {
     // ADR 0403。认领哪些主机、往代理送哪些域名、IP 地址怎么换名，全是算出来的，不开监听。
     KJar *jar=[KJar new];
@@ -490,6 +538,7 @@ static void names(void) {
         @"<a href='https://0.0.0.1.localhost/x'>https:\\/\\/0.0.0.1.localhost https://0.0.0.10/ http://localhost.localhost:5/"]);
     CHECK([[jar toHost:@"[\"https://0.0.0.1.localhost/x\"]"] isEqual:@"[\"https://0.0.0.1/x\"]"]);
     CHECK([[jar pageURL:[NSURL URLWithString:@"https://0.0.0.1/a?b#c"]].absoluteString isEqual:@"https://0.0.0.1.localhost/a?b#c"]);
+    localPages();
     CHECK([external([NSURL URLWithString:@"https://0.0.0.1.localhost/a"]) isEqual:@"https://0.0.0.1/a"] &&
         [external([NSURL URLWithString:@"http://tauri.localhost/a"]) isEqual:@"http://tauri.localhost/a"]);
     // 用户代理上的记号：只垫括号外的空格，六十四扇各不相同，压掉多的空格就是原样；没有空格可垫的不动。

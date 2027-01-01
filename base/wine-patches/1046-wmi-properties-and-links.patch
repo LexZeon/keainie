@@ -1,0 +1,2560 @@
+From: Keainie contributors
+Subject: [PATCH] wbemprox：四十三个类的属性补齐，查询的写法、盘的关联、类的定义照真 Windows
+
+程序照属性名要值，少一格就当场中止（btop）。属性的名单和类型由 tools/wmiprops/known.py 从真机答案生成（known.h），记录里没有的格
+不占地方：值是同一行别的格、对每台机器都一样的，或者是空的。进程、服务、系统、盘、卷、文件的真数填上。
+WQL 里的反斜杠照规矩解；认得的类里没有的属性答 WBEM_E_INVALID_QUERY，不等答案的在取第一件时答。ASSOCIATORS OF 两个方向都通，
+固定盘都是 0 号物理盘的分区。GetObject 只给类名时答类的定义。NextMethod 可以不要参数说明。按条件找文件只翻系统盘。
+考题 tools/nt-answers/twenty 的 wmiprops.c、wmiquote.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -35,6 +35,7 @@
+ #include "winternl.h"
+ #include "winioctl.h"
+ #include "winsvc.h"
++#include "psapi.h"
+ #include "winver.h"
+ #include "sddl.h"
+ #include "ntsecapi.h"
+@@ -106,6 +107,7 @@
+ };
+ static const struct column col_compsys[] =
+ {
++    { L"CurrentTimeZone", CIM_SINT16 },
+     { L"Description",               CIM_STRING },
+     { L"Domain",                    CIM_STRING },
+     { L"DomainRole",                CIM_UINT16 },
+@@ -115,6 +117,7 @@
+     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"NumberOfLogicalProcessors", CIM_UINT32 },
+     { L"NumberOfProcessors",        CIM_UINT32 },
++    { L"PCSystemType", CIM_UINT16 },
+     { L"SystemType",                CIM_STRING },
+     { L"TotalPhysicalMemory",       CIM_UINT64 },
+     { L"UserName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+@@ -130,7 +133,15 @@
+ };
+ static const struct column col_datafile[] =
+ {
++    { L"CreationDate", CIM_DATETIME|COL_FLAG_DYNAMIC },
++    { L"Drive", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Extension", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"FileName", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"FileSize", CIM_UINT64 },
++    { L"LastAccessed", CIM_DATETIME|COL_FLAG_DYNAMIC },
++    { L"LastModified", CIM_DATETIME|COL_FLAG_DYNAMIC },
+     { L"Name",    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"Path", CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Version", CIM_STRING|COL_FLAG_DYNAMIC },
+ };
+ static const struct column col_desktopmonitor[] =
+@@ -153,6 +164,7 @@
+     { L"Manufacturer",  CIM_STRING },
+     { L"MediaType",     CIM_STRING },
+     { L"Model",         CIM_STRING },
++    { L"Partitions", CIM_UINT32 },
+     { L"PNPDeviceID",   CIM_STRING },
+     { L"SerialNumber",  CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Size",          CIM_UINT64 },
+@@ -206,10 +218,12 @@
+ static const struct column col_logicaldisk[] =
+ {
+     { L"Caption",            CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Description", CIM_STRING },
+     { L"DeviceId",           CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+     { L"DriveType",          CIM_UINT32 },
+     { L"FileSystem",         CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"FreeSpace",          CIM_UINT64 },
++    { L"MediaType", CIM_UINT32 },
+     { L"Name",               CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Size",               CIM_UINT64 },
+     { L"VolumeName",         CIM_STRING|COL_FLAG_DYNAMIC },
+@@ -305,6 +319,7 @@
+     { L"CSName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"CurrentTimeZone",         CIM_SINT16 },
+     { L"FreePhysicalMemory",      CIM_UINT64 },
++    { L"FreeSpaceInPagingFiles", CIM_UINT64 },
+     { L"FreeVirtualMemory",       CIM_UINT64 },
+     { L"InstallDate",             CIM_DATETIME|COL_FLAG_DYNAMIC },
+     { L"LastBootUpTime",          CIM_DATETIME|COL_FLAG_DYNAMIC },
+@@ -312,6 +327,7 @@
+     { L"Locale",                  CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Manufacturer",            CIM_STRING },
+     { L"Name",                    CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"NumberOfProcesses", CIM_UINT32 },
+     { L"OperatingSystemSKU",      CIM_UINT32 },
+     { L"Organization",            CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"OSArchitecture",          CIM_STRING },
+@@ -324,6 +340,7 @@
+     { L"SerialNumber",            CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ServicePackMajorVersion", CIM_UINT16 },
+     { L"ServicePackMinorVersion", CIM_UINT16 },
++    { L"SizeStoredInPagingFiles", CIM_UINT64 },
+     { L"Status",                  CIM_STRING },
+     { L"SuiteMask",               CIM_UINT32 },
+     { L"SystemDirectory",         CIM_STRING|COL_FLAG_DYNAMIC },
+@@ -399,14 +416,41 @@
+ {
+     { L"Caption",         CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"CommandLine",     CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"CreationDate", CIM_DATETIME|COL_FLAG_DYNAMIC },
+     { L"Description",     CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ExecutablePath",  CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Handle",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"HandleCount", CIM_UINT32 },
++    { L"KernelModeTime", CIM_UINT64 },
++    { L"MaximumWorkingSetSize", CIM_UINT32 },
++    { L"MinimumWorkingSetSize", CIM_UINT32 },
+     { L"Name",            CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"OSName", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"OtherOperationCount", CIM_UINT64 },
++    { L"OtherTransferCount", CIM_UINT64 },
++    { L"PageFaults", CIM_UINT32 },
++    { L"PageFileUsage", CIM_UINT32 },
+     { L"ParentProcessID", CIM_UINT32 },
++    { L"PeakPageFileUsage", CIM_UINT32 },
++    { L"PeakVirtualSize", CIM_UINT64 },
++    { L"PeakWorkingSetSize", CIM_UINT32 },
++    { L"Priority", CIM_UINT32 },
++    { L"PrivatePageCount", CIM_UINT64 },
+     { L"ProcessID",       CIM_UINT32 },
++    { L"QuotaNonPagedPoolUsage", CIM_UINT32 },
++    { L"QuotaPagedPoolUsage", CIM_UINT32 },
++    { L"QuotaPeakNonPagedPoolUsage", CIM_UINT32 },
++    { L"QuotaPeakPagedPoolUsage", CIM_UINT32 },
++    { L"ReadOperationCount", CIM_UINT64 },
++    { L"ReadTransferCount", CIM_UINT64 },
++    { L"SessionId", CIM_UINT32 },
+     { L"ThreadCount",     CIM_UINT32 },
++    { L"UserModeTime", CIM_UINT64 },
++    { L"VirtualSize", CIM_UINT64 },
++    { L"WindowsVersion", CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"WorkingSetSize",  CIM_UINT64 },
++    { L"WriteOperationCount", CIM_UINT64 },
++    { L"WriteTransferCount", CIM_UINT64 },
+     /* methods */
+     { L"Create",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+     { L"GetOwner",        CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+@@ -422,7 +466,10 @@
+     { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"DeviceId",                  CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+     { L"Family",                    CIM_UINT16 },
++    { L"L2CacheSize", CIM_UINT32 },
++    { L"L3CacheSize", CIM_UINT32 },
+     { L"Level",                     CIM_UINT16 },
++    { L"LoadPercentage", CIM_UINT16 },
+     { L"Manufacturer",              CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"MaxClockSpeed",             CIM_UINT32 },
+     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+@@ -468,13 +515,25 @@
+ {
+     { L"AcceptPause",   CIM_BOOLEAN },
+     { L"AcceptStop",    CIM_BOOLEAN },
++    { L"CheckPoint", CIM_UINT32 },
++    { L"DelayedAutoStart", CIM_BOOLEAN },
++    { L"Description", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"DesktopInteract", CIM_BOOLEAN },
+     { L"DisplayName",   CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"ErrorControl", CIM_STRING },
++    { L"ExitCode", CIM_UINT32 },
+     { L"Name",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"PathName", CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"ProcessID",     CIM_UINT32 },
++    { L"ServiceSpecificExitCode", CIM_UINT32 },
+     { L"ServiceType",   CIM_STRING },
++    { L"Started", CIM_BOOLEAN },
+     { L"StartMode",     CIM_STRING },
++    { L"StartName", CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"State",         CIM_STRING },
+     { L"SystemName",    CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"TagId", CIM_UINT32 },
++    { L"WaitHint", CIM_UINT32 },
+     /* methods */
+     { L"PauseService",  CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+     { L"ResumeService", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+@@ -617,8 +676,16 @@
+ 
+ static const struct column col_volume[] =
+ {
++    { L"Capacity", CIM_UINT64 },
++    { L"Caption", CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"DeviceId",      CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+     { L"DriveLetter",   CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"DriveType", CIM_UINT32 },
++    { L"FileSystem", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"FreeSpace", CIM_UINT64 },
++    { L"Label", CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"SerialNumber", CIM_UINT32 },
++    { L"SystemVolume", CIM_BOOLEAN },
+ };
+ 
+ static const struct column col_winsat[] =
+@@ -691,6 +758,7 @@
+ };
+ struct record_computersystem
+ {
++    INT16 currenttimezone;
+     const WCHAR *description;
+     const WCHAR *domain;
+     UINT16       domainrole;
+@@ -700,6 +768,7 @@
+     const WCHAR *name;
+     UINT32       num_logical_processors;
+     UINT32       num_processors;
++    UINT16 pcsystemtype;
+     const WCHAR *systemtype;
+     UINT64       total_physical_memory;
+     const WCHAR *username;
+@@ -715,7 +784,15 @@
+ };
+ struct record_datafile
+ {
++    const WCHAR *creationdate;
++    const WCHAR *drive;
++    const WCHAR *extension;
++    const WCHAR *filename;
++    UINT64 filesize;
++    const WCHAR *lastaccessed;
++    const WCHAR *lastmodified;
+     const WCHAR *name;
++    const WCHAR *path;
+     const WCHAR *version;
+ };
+ struct record_desktopmonitor
+@@ -738,6 +815,7 @@
+     const WCHAR *manufacturer;
+     const WCHAR *mediatype;
+     const WCHAR *model;
++    UINT32 partitions;
+     const WCHAR *pnpdevice_id;
+     const WCHAR *serialnumber;
+     UINT64       size;
+@@ -791,10 +869,12 @@
+ struct record_logicaldisk
+ {
+     const WCHAR *caption;
++    const WCHAR *description;
+     const WCHAR *device_id;
+     UINT32       drivetype;
+     const WCHAR *filesystem;
+     UINT64       freespace;
++    UINT32 mediatype;
+     const WCHAR *name;
+     UINT64       size;
+     const WCHAR *volumename;
+@@ -890,6 +970,7 @@
+     const WCHAR *csname;
+     INT16        currenttimezone;
+     UINT64       freephysicalmemory;
++    UINT64 freepagingspace;
+     UINT64       freevirtualmemory;
+     const WCHAR *installdate;
+     const WCHAR *lastbootuptime;
+@@ -897,6 +978,7 @@
+     const WCHAR *locale;
+     const WCHAR *manufacturer;
+     const WCHAR *name;
++    UINT32 numprocesses;
+     UINT32       operatingsystemsku;
+     const WCHAR *organization;
+     const WCHAR *osarchitecture;
+@@ -909,6 +991,7 @@
+     const WCHAR *serialnumber;
+     UINT16       servicepackmajor;
+     UINT16       servicepackminor;
++    UINT64 pagingspace;
+     const WCHAR *status;
+     UINT32       suitemask;
+     const WCHAR *systemdirectory;
+@@ -984,14 +1067,41 @@
+ {
+     const WCHAR *caption;
+     const WCHAR *commandline;
++    const WCHAR *creationdate;
+     const WCHAR *description;
+     const WCHAR *executablepath;
+     const WCHAR *handle;
++    UINT32 handlecount;
++    UINT64 kernelmodetime;
++    UINT32 maxworkingsetsize;
++    UINT32 minworkingsetsize;
+     const WCHAR *name;
++    const WCHAR *osname;
++    UINT64 otheroperationcount;
++    UINT64 othertransfercount;
++    UINT32 pagefaults;
++    UINT32 pagefileusage;
+     UINT32       pprocess_id;
++    UINT32 peakpagefileusage;
++    UINT64 peakvirtualsize;
++    UINT32 peakworkingsetsize;
++    UINT32 priority;
++    UINT64 privatepagecount;
+     UINT32       process_id;
++    UINT32 nonpagedpool;
++    UINT32 pagedpool;
++    UINT32 peaknonpagedpool;
++    UINT32 peakpagedpool;
++    UINT64 readoperationcount;
++    UINT64 readtransfercount;
++    UINT32 sessionid;
+     UINT32       thread_count;
++    UINT64 usermodetime;
++    UINT64 virtualsize;
++    const WCHAR *windowsversion;
+     UINT64       workingsetsize;
++    UINT64 writeoperationcount;
++    UINT64 writetransfercount;
+     /* methods */
+     class_method *create;
+     class_method *get_owner;
+@@ -1007,7 +1117,10 @@
+     const WCHAR *description;
+     const WCHAR *device_id;
+     UINT16       family;
++    UINT32 l2cachesize;
++    UINT32 l3cachesize;
+     UINT16       level;
++    UINT16 loadpercentage;
+     const WCHAR *manufacturer;
+     UINT32       maxclockspeed;
+     const WCHAR *name;
+@@ -1053,13 +1166,25 @@
+ {
+     int          accept_pause;
+     int          accept_stop;
++    UINT32 checkpoint;
++    int delayedautostart;
++    const WCHAR *description;
++    int desktopinteract;
+     const WCHAR *displayname;
++    const WCHAR *errorcontrol;
++    UINT32 exitcode;
+     const WCHAR *name;
++    const WCHAR *pathname;
+     UINT32       process_id;
++    UINT32 specificexitcode;
+     const WCHAR *servicetype;
++    int started;
+     const WCHAR *startmode;
++    const WCHAR *startname;
+     const WCHAR *state;
+     const WCHAR *systemname;
++    UINT32 tagid;
++    UINT32 waithint;
+     /* methods */
+     class_method *pause_service;
+     class_method *resume_service;
+@@ -1201,8 +1326,16 @@
+ 
+ struct record_volume
+ {
++    UINT64 capacity;
++    const WCHAR *caption;
+     const WCHAR *deviceid;
+     const WCHAR *driveletter;
++    UINT32 drivetype;
++    const WCHAR *filesystem;
++    UINT64 freespace;
++    const WCHAR *label;
++    UINT32 serialnumber;
++    int systemvolume;
+ };
+ 
+ struct record_winsat
+@@ -2008,6 +2141,15 @@
+     return ret;
+ }
+ 
++static INT16 get_currenttimezone(void);
++
++static UINT16 get_pcsystemtype(void)
++{
++    SYSTEM_POWER_STATUS status;
++    if (GetSystemPowerStatus( &status ) && !(status.BatteryFlag & 128)) return 2; /* Mobile */
++    return 1; /* Desktop */
++}
++
+ static enum fill_status fill_compsys( struct table *table, const struct expr *cond )
+ {
+     struct record_computersystem *rec;
+@@ -2022,12 +2164,14 @@
+     GetSystemFirmwareTable( RSMB, 0, buf, len );
+ 
+     rec = (struct record_computersystem *)table->data;
++    rec->currenttimezone        = get_currenttimezone();
+     rec->description            = L"AT/AT COMPATIBLE";
+     rec->domain                 = L"WORKGROUP";
+     rec->manufacturer           = get_compsysproduct_vendor( buf, len );
+     rec->model                  = get_compsysproduct_name( buf, len );
+     rec->name                   = get_computername();
+     rec->num_processors         = get_physical_processor_count( buf, len, &rec->num_logical_processors );
++    rec->pcsystemtype           = get_pcsystemtype();
+     rec->systemtype             = get_systemtype();
+     rec->total_physical_memory  = get_total_physical_memory();
+     rec->username               = get_username();
+@@ -2213,41 +2357,21 @@
+ 
+ static WCHAR *build_name( WCHAR drive, const WCHAR *path )
+ {
+-    UINT i = 0, len = 0;
+-    const WCHAR *p;
++    UINT len = lstrlenW( path ) + 4;
+     WCHAR *ret;
+ 
+-    for (p = path; *p; p++)
+-    {
+-        if (*p == '\\') len += 2;
+-        else len++;
+-    };
+-    if (!(ret = malloc( (len + 5) * sizeof(WCHAR) ))) return NULL;
+-    ret[i++] = drive;
+-    ret[i++] = ':';
+-    ret[i++] = '\\';
+-    ret[i++] = '\\';
+-    for (p = path; *p; p++)
+-    {
+-        if (*p != '\\') ret[i++] = *p;
+-        else
+-        {
+-            ret[i++] = '\\';
+-            ret[i++] = '\\';
+-        }
+-    }
+-    ret[i] = 0;
++    if ((ret = malloc( len * sizeof(WCHAR) ))) swprintf( ret, len, L"%c:\\%s", drive, path );
+     return ret;
+ }
+ 
+ static WCHAR *build_dirname( const WCHAR *path, UINT *ret_len )
+ {
+     const WCHAR *p = path, *start;
+-    UINT len, i;
++    UINT len;
+     WCHAR *ret;
+ 
+-    if (!iswalpha( p[0] ) || p[1] != ':' || p[2] != '\\' || p[3] != '\\' || !p[4]) return NULL;
+-    start = path + 4;
++    if (!iswalpha( p[0] ) || p[1] != ':' || p[2] != '\\' || !p[3]) return NULL;
++    start = path + 3;
+     len = lstrlenW( start );
+     p = start + len - 1;
+     if (*p == '\\') return NULL;
+@@ -2256,17 +2380,9 @@
+     while (p >= start && *p == '\\') { len--; p--; };
+ 
+     if (!(ret = malloc( (len + 1) * sizeof(WCHAR) ))) return NULL;
+-    for (i = 0, p = start; p < start + len; p++)
+-    {
+-        if (p[0] == '\\' && p[1] == '\\')
+-        {
+-            ret[i++] = '\\';
+-            p++;
+-        }
+-        else ret[i++] = *p;
+-    }
+-    ret[i] = 0;
+-    *ret_len = i;
++    memcpy( ret, start, len * sizeof(WCHAR) );
++    ret[len] = 0;
++    *ret_len = len;
+     return ret;
+ }
+ 
+@@ -2374,11 +2490,32 @@
+     return ret;
+ }
+ 
++static WCHAR *get_cim_datetime( const LARGE_INTEGER * );
++
++/* "c:", "\\windows\\", "notepad" and "exe" */
++static void split_name( const WCHAR *name, const WCHAR **drive, const WCHAR **path, const WCHAR **file, const WCHAR **ext )
++{
++    const WCHAR *last = wcsrchr( name, '\\' ), *dot = wcsrchr( last, '.' ), *end = name + lstrlenW( name );
++    const WCHAR *from[] = { name, name + 2, last + 1, dot ? dot + 1 : end }, *to[] = { name + 2, last + 1, dot ? dot : end, end };
++    const WCHAR **out[] = { drive, path, file, ext };
++    WCHAR *ret;
++    UINT i;
++
++    for (i = 0; i < 4; i++)
++    {
++        *out[i] = NULL;
++        if (!(ret = malloc( (to[i] - from[i] + 1) * sizeof(WCHAR) ))) continue;
++        memcpy( ret, from[i], (to[i] - from[i]) * sizeof(WCHAR) );
++        ret[to[i] - from[i]] = 0;
++        *out[i] = wcslwr( ret );
++    }
++}
++
+ static enum fill_status fill_datafile( struct table *table, const struct expr *cond )
+ {
+     struct record_datafile *rec;
+     UINT i, len, row = 0, offset = 0, num_expected_rows;
+-    WCHAR *glob = NULL, *path = NULL, *new_path, root[] = L"A:\\";
++    WCHAR *glob = NULL, *path = NULL, *new_path, root[] = L"A:\\", windows[MAX_PATH];
+     DWORD drives = GetLogicalDrives();
+     WIN32_FIND_DATAW data;
+     HANDLE handle;
+@@ -2397,7 +2534,12 @@
+         if (GetDriveTypeW( root ) != DRIVE_FIXED) continue;
+ 
+         num_expected_rows = 0;
+-        if (!seed_dirs( dirstack, cond, root[0], &num_expected_rows )) clear_dirstack( dirstack );
++        if (!seed_dirs( dirstack, cond, root[0], &num_expected_rows ))
++        {
++            /* Keainie: only the disk of the system is walked through; the others are what the Mac has */
++            if (!GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) ) || towupper( windows[0] ) != root[0]) continue;
++            clear_dirstack( dirstack );
++        }
+ 
+         for (;;)
+         {
+@@ -2437,8 +2579,13 @@
+                         goto done;
+                     }
+                     rec = (struct record_datafile *)(table->data + offset);
+-                    rec->name    = build_name( root[0], new_path );
+-                    rec->version = get_file_version( rec->name );
++                    rec->name         = build_name( root[0], new_path );
++                    rec->version      = get_file_version( rec->name );
++                    rec->creationdate = get_cim_datetime( (LARGE_INTEGER *)&data.ftCreationTime );
++                    rec->lastaccessed = get_cim_datetime( (LARGE_INTEGER *)&data.ftLastAccessTime );
++                    rec->lastmodified = get_cim_datetime( (LARGE_INTEGER *)&data.ftLastWriteTime );
++                    rec->filesize     = ((UINT64)data.nFileSizeHigh << 32) | data.nFileSizeLow;
++                    split_name( rec->name, &rec->drive, &rec->path, &rec->filename, &rec->extension );
+                     free( new_path );
+                     if (!match_row( table, row, cond, &status ))
+                     {
+@@ -2507,7 +2654,7 @@
+ {
+     struct record_directory *rec;
+     UINT i, len, row = 0, offset = 0, num_expected_rows;
+-    WCHAR *glob = NULL, *path = NULL, *new_path, root[] = L"A:\\";
++    WCHAR *glob = NULL, *path = NULL, *new_path, root[] = L"A:\\", windows[MAX_PATH];
+     DWORD drives = GetLogicalDrives();
+     WIN32_FIND_DATAW data;
+     HANDLE handle;
+@@ -2526,7 +2673,12 @@
+         if (GetDriveTypeW( root ) != DRIVE_FIXED) continue;
+ 
+         num_expected_rows = 0;
+-        if (!seed_dirs( dirstack, cond, root[0], &num_expected_rows )) clear_dirstack( dirstack );
++        if (!seed_dirs( dirstack, cond, root[0], &num_expected_rows ))
++        {
++            /* Keainie: only the disk of the system is walked through; the others are what the Mac has */
++            if (!GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) ) || towupper( windows[0] ) != root[0]) continue;
++            clear_dirstack( dirstack );
++        }
+ 
+         for (;;)
+         {
+@@ -2568,8 +2720,7 @@
+                     }
+                     rec = (struct record_directory *)(table->data + offset);
+                     rec->accessmask = FILE_ALL_ACCESS;
+-                    rec->name       = build_name( root[0], new_path );
+-                    free( new_path );
++                    rec->name       = build_name( root[0], new_path ); /* the path belongs to the stack now */
+                     if (!match_row( table, row, cond, &status ))
+                     {
+                         free_row_values( table, row );
+@@ -2664,14 +2815,38 @@
+     if (handle != INVALID_HANDLE_VALUE) CloseHandle( handle );
+     if (!ret) ret = wcsdup( L"WINEHDISK" );
+     return ret;
++}
++
++/* Keainie: the fixed drives are parts of the one disk the Mac has, the same as \\\\.\\PhysicalDrive0 says;
++ * every removable one is a disk of its own */
++static UINT get_disk_number( UINT drive, UINT *partition )
++{
++    DWORD drives = GetLogicalDrives();
++    UINT i, fixed = 0, removable = 0;
++    WCHAR root[] = L"A:\\";
++
++    for (i = 0; i <= drive; i++)
++    {
++        UINT type;
++
++        if (!(drives & (1 << i))) continue;
++        root[0] = 'A' + i;
++        type = GetDriveTypeW( root );
++        if (type == DRIVE_FIXED) fixed++;
++        else if (type == DRIVE_REMOVABLE) removable++;
++        if (i != drive) continue;
++        *partition = type == DRIVE_FIXED ? fixed - 1 : 0;
++        return type == DRIVE_FIXED ? 0 : removable;
++    }
++    return ~0u;
+ }
+ 
+ static enum fill_status fill_diskdrive( struct table *table, const struct expr *cond )
+ {
+-    static const WCHAR fmtW[] = L"\\\\\\\\.\\\\PHYSICALDRIVE%u";
++    static const WCHAR fmtW[] = L"\\\\.\\PHYSICALDRIVE%u";
+     WCHAR device_id[ARRAY_SIZE( fmtW ) + 10], root[] = L"A:\\";
+     struct record_diskdrive *rec;
+-    UINT i, row = 0, offset = 0, index = 0, type;
++    UINT i, j, row = 0, offset = 0, index, partition, type;
+     UINT64 size = 1024 * 1024 * 1024;
+     DWORD drives = GetLogicalDrives();
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+@@ -2686,19 +2861,31 @@
+             type = GetDriveTypeW( root );
+             if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE)
+                 continue;
++            index = get_disk_number( i, &partition );
++            if (partition) continue;
+ 
+             if (!resize_table( table, row + 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
+ 
+             rec = (struct record_diskdrive *)(table->data + offset);
+-            rec->caption       = L"Wine Disk Drive";
++            rec->caption       = L"Keainie Virtual Disk";
+             swprintf( device_id, ARRAY_SIZE( device_id ), fmtW, index );
+             rec->device_id     = wcsdup( device_id );
+-            rec->index         = index++;
+-            rec->interfacetype = L"IDE";
++            rec->index         = index;
++            rec->interfacetype = L"SCSI";
+             rec->manufacturer  = L"(Standard disk drives)";
+-            rec->mediatype     = (type == DRIVE_FIXED) ? L"Fixed hard disk" : L"Removable media";
+-            rec->model         = L"Wine Disk Drive";
+-            rec->pnpdevice_id  = L"IDE\\Disk\\VEN_WINE";
++            rec->mediatype     = (type == DRIVE_FIXED) ? L"Fixed hard disk media" : L"Removable Media";
++            rec->model         = L"Keainie Virtual Disk";
++            rec->partitions    = 1;
++            if (type == DRIVE_FIXED)
++            {
++                WCHAR other[] = L"A:\\";
++                for (j = i + 1; j < 26; j++)
++                {
++                    other[0] = 'A' + j;
++                    if ((drives & (1 << j)) && GetDriveTypeW( other ) == DRIVE_FIXED) rec->partitions++;
++                }
++            }
++            rec->pnpdevice_id  = L"SCSI\\DISK&VEN_KEAINIE&PROD_VIRTUAL_DISK\\0";
+             rec->serialnumber  = get_diskdrive_serialnumber( root[0] );
+             get_freespace( root, &size );
+             rec->size          = size;
+@@ -2740,7 +2927,7 @@
+     struct query *query, *query2 = NULL;
+     VARIANT val;
+     HRESULT hr;
+-    UINT i;
++    UINT i, j, num = 0;
+ 
+     if (!(query = create_query( WBEMPROX_NAMESPACE_CIMV2 ))) return NULL;
+     if ((hr = parse_query( WBEMPROX_NAMESPACE_CIMV2, L"SELECT * FROM Win32_DiskDrive",
+@@ -2752,23 +2939,30 @@
+                            &query2->view, &query2->mem )) != S_OK) goto done;
+     if ((hr = execute_view( query2->view )) != S_OK) goto done;
+ 
+-    if (!(ret = calloc( query->view->result_count, sizeof(*ret) ))) goto done;
++    if (!(ret = calloc( query2->view->result_count, sizeof(*ret) ))) goto done;
+ 
+-    for (i = 0; i < query->view->result_count; i++)
++    for (i = 0; i < query2->view->result_count; i++)
+     {
+-        if ((hr = get_propval( query->view, i, L"__PATH", &val, NULL, NULL )) != S_OK) goto done;
+-        if (!(ret[i].ref = wcsdup( V_BSTR(&val) ))) goto done;
++        UINT disk;
++
++        if ((hr = get_propval( query2->view, i, L"DiskIndex", &val, NULL, NULL )) != S_OK) goto done;
++        for (disk = V_UI4(&val), j = 0; j < query->view->result_count; j++)
++        {
++            if (get_propval( query->view, j, L"Index", &val, NULL, NULL ) == S_OK && V_UI4(&val) == disk) break;
++        }
++        if (j == query->view->result_count) continue;
++        if ((hr = get_propval( query->view, j, L"__PATH", &val, NULL, NULL )) != S_OK) goto done;
++        ret[num].ref = wcsdup( V_BSTR(&val) );
+         VariantClear( &val );
+ 
+         if ((hr = get_propval( query2->view, i, L"__PATH", &val, NULL, NULL )) != S_OK) goto done;
+-        if (!(ret[i].ref2 = wcsdup( V_BSTR(&val) ))) goto done;
++        ret[num++].ref2 = wcsdup( V_BSTR(&val) );
+         VariantClear( &val );
+     }
+ 
+-    *count = query->view->result_count;
++    *count = num;
+ 
+ done:
+-    if (!ret) free_associations( ret, query->view->result_count );
+     free_query( query );
+     free_query( query2 );
+     return ret;
+@@ -2827,7 +3021,7 @@
+ {
+     WCHAR device_id[32], root[] = L"A:\\";
+     struct record_diskpartition *rec;
+-    UINT i, row = 0, offset = 0, type, index = 0;
++    UINT i, row = 0, offset = 0, type, disk, partition;
+     UINT64 size = 1024 * 1024 * 1024;
+     DWORD drives = GetLogicalDrives();
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+@@ -2848,9 +3042,11 @@
+             rec = (struct record_diskpartition *)(table->data + offset);
+             rec->bootable       = (i == 2) ? -1 : 0;
+             rec->bootpartition  = (i == 2) ? -1 : 0;
+-            swprintf( device_id, ARRAY_SIZE( device_id ), L"Disk #%u, Partition #0", index );
++            disk = get_disk_number( i, &partition );
++            swprintf( device_id, ARRAY_SIZE( device_id ), L"Disk #%u, Partition #%u", disk, partition );
+             rec->device_id      = wcsdup( device_id );
+-            rec->diskindex      = index++;
++            rec->diskindex      = disk;
++            rec->index          = partition;
+             rec->pnpdevice_id   = wcsdup( device_id );
+             get_freespace( root, &size );
+             rec->size           = size;
+@@ -3002,6 +3198,18 @@
+     return wcsdup( buffer );
+ }
+ 
++static const WCHAR *get_drive_description( UINT type )
++{
++    switch (type)
++    {
++    case DRIVE_REMOVABLE: return L"Removable Disk";
++    case DRIVE_FIXED:     return L"Local Fixed Disk";
++    case DRIVE_REMOTE:    return L"Network Connection";
++    case DRIVE_CDROM:     return L"CD-ROM Disc";
++    default:              return L"Unknown";
++    }
++}
++
+ static enum fill_status fill_logicaldisk( struct table *table, const struct expr *cond )
+ {
+     WCHAR device_id[3], root[] = L"A:\\";
+@@ -3028,9 +3236,11 @@
+             swprintf( device_id, ARRAY_SIZE( device_id ), L"%c:", 'A' + i );
+             rec->caption            = wcsdup( device_id );
+             rec->device_id          = wcsdup( device_id );
++            rec->description        = get_drive_description( type );
+             rec->drivetype          = type;
+             rec->filesystem         = get_filesystem( root );
+             rec->freespace          = get_freespace( root, &size );
++            rec->mediatype          = type == DRIVE_FIXED ? 12 : 11;
+             rec->name               = wcsdup( device_id );
+             rec->size               = size;
+             rec->volumename         = get_volumename( root );
+@@ -3658,7 +3868,7 @@
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+     UINT offset = 0, row = 0, count = 0, i;
+ 
+-    if (!(entities = get_pnp_entities( &count ))) return FILL_STATUS_FAILED;
++    if (!(entities = get_pnp_entities( &count ))) return FILL_STATUS_UNFILTERED; /* there are none */
+     if (!resize_table( table, count, sizeof(*rec) ))
+     {
+         free( entities );
+@@ -3741,12 +3951,40 @@
+     return status;
+ }
+ 
+-static WCHAR *get_cmdline( DWORD process_id )
++static WCHAR *get_cmdline( HANDLE process )
+ {
+-    if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
+-    return NULL; /* FIXME handle different process case */
++    UNICODE_STRING *str;
++    WCHAR *ret = NULL;
++    ULONG size = 0;
++
++    if (!process) return NULL;
++    NtQueryInformationProcess( process, ProcessCommandLineInformation, NULL, 0, &size );
++    if (!size || !(str = malloc( size ))) return NULL;
++    if (!NtQueryInformationProcess( process, ProcessCommandLineInformation, str, size, &size ) &&
++        (ret = malloc( str->Length + sizeof(WCHAR) )))
++    {
++        memcpy( ret, str->Buffer, str->Length );
++        ret[str->Length / sizeof(WCHAR)] = 0;
++    }
++    free( str );
++    return ret;
+ }
+ 
++/* the local time and how many minutes it is ahead, as CIM wants it */
++static WCHAR *get_cim_datetime( const LARGE_INTEGER *time )
++{
++    LARGE_INTEGER local;
++    TIME_FIELDS tf;
++    WCHAR *ret;
++
++    if (!(ret = malloc( 26 * sizeof(WCHAR) ))) return NULL;
++    RtlSystemTimeToLocalTime( time, &local );
++    RtlTimeToTimeFields( &local, &tf );
++    swprintf( ret, 26, L"%04u%02u%02u%02u%02u%02u.%06u%+04d", tf.Year, tf.Month, tf.Day, tf.Hour, tf.Minute, tf.Second,
++              (UINT)(local.QuadPart % 10000000 / 10), (int)((local.QuadPart - time->QuadPart) / 600000000) );
++    return ret;
++}
++
+ static WCHAR *get_executablepath( DWORD process_id )
+ {
+     DWORD size = MAX_PATH;
+@@ -3769,58 +4007,116 @@
+     return executable_path;
+ }
+ 
++static WCHAR *get_oscaption( OSVERSIONINFOEXW * );
++static WCHAR *get_osname( const WCHAR * );
++static WCHAR *get_osversion( OSVERSIONINFOEXW * );
++
+ static enum fill_status fill_process( struct table *table, const struct expr *cond )
+ {
+-    WCHAR handle[11];
++    WCHAR handle[11], name[MAX_PATH], *osname = NULL, *osversion = NULL, *caption;
+     struct record_process *rec;
+-    PROCESSENTRY32W entry;
+-    HANDLE snap;
+-    enum fill_status status = FILL_STATUS_FAILED;
++    SYSTEM_PROCESS_INFORMATION *info, *spi = NULL;
++    SYSTEM_TIMEOFDAY_INFORMATION boot;
++    RTL_OSVERSIONINFOEXW ver;
++    enum fill_status status = FILL_STATUS_UNFILTERED;
+     UINT row = 0, offset = 0;
++    ULONG size = 0x10000;
++    NTSTATUS nts;
+ 
+-    snap = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
+-    if (snap == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
++    for (;;)
++    {
++        if (!(spi = malloc( size ))) return FILL_STATUS_FAILED;
++        if ((nts = NtQuerySystemInformation( SystemProcessInformation, spi, size, NULL )) != STATUS_INFO_LENGTH_MISMATCH) break;
++        free( spi );
++        size *= 2;
++    }
++    if (nts || !resize_table( table, 8, sizeof(*rec) ))
++    {
++        free( spi );
++        return FILL_STATUS_FAILED;
++    }
++    NtQuerySystemInformation( SystemTimeOfDayInformation, &boot, sizeof(boot), NULL );
++    ver.dwOSVersionInfoSize = sizeof(ver);
++    RtlGetVersion( &ver );
++    if ((caption = get_oscaption( &ver ))) osname = get_osname( caption );
++    osversion = get_osversion( &ver );
++    free( caption );
+ 
+-    entry.dwSize = sizeof(entry);
+-    if (!Process32FirstW( snap, &entry )) goto done;
+-    if (!resize_table( table, 8, sizeof(*rec) )) goto done;
+-
+-    do
++    for (info = spi;; info = (SYSTEM_PROCESS_INFORMATION *)((char *)info + info->NextEntryOffset))
+     {
++        DWORD pid = HandleToULong( info->UniqueProcessId );
++        HANDLE process = NULL;
++        SIZE_T min_size = 0, max_size = 0;
++
+         if (!resize_table( table, row + 1, sizeof(*rec) ))
+         {
+             status = FILL_STATUS_FAILED;
+-            goto done;
++            break;
+         }
++        if (pid && !(process = OpenProcess( PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid )))
++            process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid );
++        if (process) GetProcessWorkingSetSize( process, &min_size, &max_size );
++        if (!info->ProcessName.Length) lstrcpyW( name, L"System Idle Process" );
++        else lstrcpynW( name, info->ProcessName.Buffer, min( info->ProcessName.Length / sizeof(WCHAR) + 1, ARRAY_SIZE(name) ) );
+ 
+         rec = (struct record_process *)(table->data + offset);
+-        rec->caption        = wcsdup( entry.szExeFile );
+-        rec->commandline    = get_cmdline( entry.th32ProcessID );
+-        rec->description    = wcsdup( entry.szExeFile );
+-        rec->executablepath = get_executablepath( entry.th32ProcessID  );
+-        swprintf( handle, ARRAY_SIZE( handle ), L"%u", entry.th32ProcessID );
+-        rec->handle         = wcsdup( handle );
+-        rec->name           = wcsdup( entry.szExeFile );
+-        rec->process_id     = entry.th32ProcessID;
+-        rec->pprocess_id    = entry.th32ParentProcessID;
+-        rec->thread_count   = entry.cntThreads;
++        rec->caption             = wcsdup( name );
++        rec->commandline         = get_cmdline( process );
++        rec->creationdate        = get_cim_datetime( info->CreationTime.QuadPart ? &info->CreationTime : &boot.BootTime );
++        rec->description         = wcsdup( name );
++        rec->executablepath      = get_executablepath( pid );
++        swprintf( handle, ARRAY_SIZE( handle ), L"%u", pid );
++        rec->handle              = wcsdup( handle );
++        rec->handlecount         = info->HandleCount;
++        rec->kernelmodetime      = info->KernelTime.QuadPart;
++        rec->maxworkingsetsize   = max_size / 1024;
++        rec->minworkingsetsize   = min_size / 1024;
++        rec->name                = wcsdup( name );
++        rec->osname              = osname ? wcsdup( osname ) : NULL;
++        rec->otheroperationcount = info->ioCounters.OtherOperationCount;
++        rec->othertransfercount  = info->ioCounters.OtherTransferCount;
++        rec->pagefaults          = info->vmCounters.PageFaultCount;
++        rec->pagefileusage       = info->vmCounters.PagefileUsage / 1024;
++        rec->pprocess_id         = HandleToULong( info->ParentProcessId );
++        rec->peakpagefileusage   = info->vmCounters.PeakPagefileUsage / 1024;
++        rec->peakvirtualsize     = info->vmCounters.PeakVirtualSize;
++        rec->peakworkingsetsize  = info->vmCounters.PeakWorkingSetSize / 1024;
++        rec->priority            = info->dwBasePriority;
++        rec->privatepagecount    = info->vmCounters.PrivateUsage;
++        rec->process_id          = pid;
++        rec->nonpagedpool        = info->vmCounters.QuotaNonPagedPoolUsage / 1024;
++        rec->pagedpool           = info->vmCounters.QuotaPagedPoolUsage / 1024;
++        rec->peaknonpagedpool    = info->vmCounters.QuotaPeakNonPagedPoolUsage / 1024;
++        rec->peakpagedpool       = info->vmCounters.QuotaPeakPagedPoolUsage / 1024;
++        rec->readoperationcount  = info->ioCounters.ReadOperationCount;
++        rec->readtransfercount   = info->ioCounters.ReadTransferCount;
++        rec->sessionid           = info->SessionId;
++        rec->thread_count        = info->dwThreadCount;
++        rec->usermodetime        = info->UserTime.QuadPart;
++        rec->virtualsize         = info->vmCounters.VirtualSize;
++        rec->windowsversion      = osversion ? wcsdup( osversion ) : NULL;
++        rec->workingsetsize      = info->vmCounters.WorkingSetSize;
++        rec->writeoperationcount = info->ioCounters.WriteOperationCount;
++        rec->writetransfercount  = info->ioCounters.WriteTransferCount;
+         /* methods */
+-        rec->create         = process_create;
+-        rec->get_owner      = process_get_owner;
+-        if (!match_row( table, row, cond, &status ))
++        rec->create              = process_create;
++        rec->get_owner           = process_get_owner;
++        if (process) CloseHandle( process );
++        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
++        else
+         {
+-            free_row_values( table, row );
+-            continue;
++            offset += sizeof(*rec);
++            row++;
+         }
+-        offset += sizeof(*rec);
+-        row++;
+-    } while (Process32NextW( snap, &entry ));
++        if (!info->NextEntryOffset) break;
++    }
+ 
+     TRACE("created %u rows\n", row);
+     table->num_rows = row;
+ 
+-done:
+-    CloseHandle( snap );
++    free( osname );
++    free( osversion );
++    free( spi );
+     return status;
+ }
+ 
+@@ -3954,6 +4250,45 @@
+     table->num_rows = row_count;
+     free( buffer );
+     return status;
++}
++
++BOOL WINAPI GetSystemTimes( FILETIME *, FILETIME *, FILETIME * ); /* in no header */
++
++/* how busy the processors were since somebody asked last, since the start the first time */
++static UINT16 get_processor_load(void)
++{
++    static ULONGLONG last_idle, last_total;
++    static UINT16 last_load;
++    FILETIME idle, kernel, user;
++    ULONGLONG idle_time, total;
++
++    if (!GetSystemTimes( &idle, &kernel, &user )) return 0;
++    idle_time = ((ULONGLONG)idle.dwHighDateTime << 32) | idle.dwLowDateTime;
++    total = (((ULONGLONG)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
++            (((ULONGLONG)user.dwHighDateTime << 32) | user.dwLowDateTime);
++    if (total - last_total > 1000000)
++    {
++        ULONGLONG passed = total - last_total, spare = min( idle_time - last_idle, passed );
++        last_load = (passed - spare) * 100 / passed;
++        last_idle = idle_time;
++        last_total = total;
++    }
++    return last_load;
++}
++
++static UINT32 get_cache_size( BYTE level )
++{
++    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *info;
++    DWORD i, size = 0;
++    UINT32 ret = 0;
++
++    GetLogicalProcessorInformation( NULL, &size );
++    if (!size || !(info = malloc( size ))) return 0;
++    if (GetLogicalProcessorInformation( info, &size ))
++        for (i = 0; i < size / sizeof(*info); i++)
++            if (info[i].Relationship == RelationCache && info[i].Cache.Level == level) ret += info[i].Cache.Size / 1024;
++    free( info );
++    return ret;
+ }
+ 
+ static enum fill_status fill_processor( struct table *table, const struct expr *cond )
+@@ -4000,7 +4335,10 @@
+         swprintf( device_id, ARRAY_SIZE( device_id ), L"CPU%u", i );
+         rec->device_id              = wcsdup( device_id );
+         rec->family                 = proc->family;
++        rec->l2cachesize            = get_cache_size( 2 ) / num_packages;
++        rec->l3cachesize            = get_cache_size( 3 ) / num_packages;
+         rec->level                  = info.ProcessorLevel;
++        rec->loadpercentage         = get_processor_load();
+         rec->manufacturer           = get_processor_manufacturer( i, buf, len );
+         rec->maxclockspeed          = get_processor_maxclockspeed( i );
+         rec->name                   = get_processor_name( i, buf, len );
+@@ -4243,6 +4581,24 @@
+     return wcsdup( L"20230101000000.000000+000" );
+ }
+ 
++static UINT64 get_paging_space( BOOL available )
++{
++    MEMORYSTATUSEX status;
++    UINT64 total, phys;
++
++    status.dwLength = sizeof(status);
++    if (!GlobalMemoryStatusEx( &status )) return 0;
++    total = available ? status.ullAvailPageFile : status.ullTotalPageFile;
++    phys  = available ? status.ullAvailPhys : status.ullTotalPhys;
++    return total > phys ? total - phys : 0;
++}
++
++static UINT32 get_num_processes(void)
++{
++    PERFORMANCE_INFORMATION info;
++    return GetPerformanceInfo( &info, sizeof(info) ) ? info.ProcessCount : 0;
++}
++
+ static enum fill_status fill_operatingsystem( struct table *table, const struct expr *cond )
+ {
+     struct record_operatingsystem *rec;
+@@ -4267,12 +4623,14 @@
+     rec->currenttimezone        = get_currenttimezone();
+     rec->freephysicalmemory     = get_available_physical_memory() / 1024;
+     rec->freevirtualmemory      = get_available_virtual_memory() / 1024;
++    rec->freepagingspace        = get_paging_space( TRUE ) / 1024;
+     rec->installdate            = get_osinstalldate();
+     rec->lastbootuptime         = get_lastbootuptime();
+     rec->localdatetime          = get_localdatetime();
+     rec->locale                 = get_locale();
+     rec->manufacturer           = L"The Wine Project";
+     rec->name                   = get_osname( rec->caption );
++    rec->numprocesses           = get_num_processes();
+     rec->operatingsystemsku     = get_operatingsystemsku();
+     rec->organization           = get_organization();
+     rec->osarchitecture         = get_osarchitecture();
+@@ -4286,6 +4644,7 @@
+     rec->servicepackmajor       = ver.wServicePackMajor;
+     rec->servicepackminor       = ver.wServicePackMinor;
+     rec->status                 = L"OK";
++    rec->pagingspace            = get_paging_space( FALSE ) / 1024;
+     rec->suitemask              = 272;     /* Single User + Terminal */
+     rec->systemdirectory        = get_systemdirectory();
+     rec->systemdrive            = get_systemdrive();
+@@ -4356,6 +4715,35 @@
+     return config;
+ }
+ 
++static const WCHAR *get_service_errorcontrol( DWORD control )
++{
++    switch (control)
++    {
++    case SERVICE_ERROR_IGNORE:   return L"Ignore";
++    case SERVICE_ERROR_NORMAL:   return L"Normal";
++    case SERVICE_ERROR_SEVERE:   return L"Severe";
++    case SERVICE_ERROR_CRITICAL: return L"Critical";
++    default:                     return L"Unknown";
++    }
++}
++
++static void *query_service_config2( SC_HANDLE manager, const WCHAR *name, DWORD level )
++{
++    SC_HANDLE service;
++    void *ret = NULL;
++    DWORD size = 0;
++
++    if (!(service = OpenServiceW( manager, name, SERVICE_QUERY_CONFIG ))) return NULL;
++    QueryServiceConfig2W( service, level, NULL, 0, &size );
++    if (size && (ret = malloc( size )) && !QueryServiceConfig2W( service, level, ret, size, &size ))
++    {
++        free( ret );
++        ret = NULL;
++    }
++    CloseServiceHandle( service );
++    return ret;
++}
++
+ static enum fill_status fill_service( struct table *table, const struct expr *cond )
+ {
+     struct record_service *rec;
+@@ -4393,6 +4781,8 @@
+     for (i = 0; i < count; i++)
+     {
+         QUERY_SERVICE_CONFIGW *config;
++        SERVICE_DESCRIPTIONW *description;
++        SERVICE_DELAYED_AUTO_START_INFO *delayed;
+ 
+         if (!(config = query_service_config( manager, services[i].lpServiceName ))) continue;
+ 
+@@ -4400,13 +4790,29 @@
+         rec = (struct record_service *)(table->data + offset);
+         rec->accept_pause   = (status->dwControlsAccepted & SERVICE_ACCEPT_PAUSE_CONTINUE) ? -1 : 0;
+         rec->accept_stop    = (status->dwControlsAccepted & SERVICE_ACCEPT_STOP) ? -1 : 0;
++        rec->checkpoint     = status->dwCheckPoint;
++        delayed = query_service_config2( manager, services[i].lpServiceName, SERVICE_CONFIG_DELAYED_AUTO_START_INFO );
++        rec->delayedautostart = (delayed && delayed->fDelayedAutostart) ? -1 : 0;
++        free( delayed );
++        description = query_service_config2( manager, services[i].lpServiceName, SERVICE_CONFIG_DESCRIPTION );
++        rec->description    = (description && description->lpDescription) ? wcsdup( description->lpDescription ) : NULL;
++        free( description );
++        rec->desktopinteract = (status->dwServiceType & SERVICE_INTERACTIVE_PROCESS) ? -1 : 0;
+         rec->displayname    = wcsdup( services[i].lpDisplayName );
++        rec->errorcontrol   = get_service_errorcontrol( config->dwErrorControl );
++        rec->exitcode       = status->dwWin32ExitCode;
+         rec->name           = wcsdup( services[i].lpServiceName );
+         rec->process_id     = status->dwProcessId;
++        rec->pathname       = config->lpBinaryPathName ? wcsdup( config->lpBinaryPathName ) : NULL;
++        rec->specificexitcode = status->dwServiceSpecificExitCode;
+         rec->servicetype    = get_service_type( status->dwServiceType );
++        rec->started        = status->dwCurrentState == SERVICE_STOPPED ? 0 : -1;
+         rec->startmode      = get_service_startmode( config->dwStartType );
++        rec->startname      = config->lpServiceStartName ? wcsdup( config->lpServiceStartName ) : NULL;
+         rec->state          = get_service_state( status->dwCurrentState );
+         rec->systemname     = wcsdup( sysnameW );
++        rec->tagid          = config->dwTagId;
++        rec->waithint       = status->dwWaitHint;
+         rec->pause_service  = service_pause_service;
+         rec->resume_service = service_resume_service;
+         rec->start_service  = service_start_service;
+@@ -4784,7 +5190,7 @@
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+     WCHAR mode[44], device_id[32];
+ 
+-    if (!(adapters = get_display_adapters( &count ))) return FILL_STATUS_FAILED;
++    if (!(adapters = get_display_adapters( &count ))) return FILL_STATUS_UNFILTERED; /* there are none */
+     if (!resize_table( table, count, sizeof(*rec) ))
+     {
+         free( adapters );
+@@ -4855,7 +5261,8 @@
+     struct record_volume *rec;
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+     UINT row = 0, offset = 0;
+-    WCHAR path[MAX_PATH];
++    WCHAR path[MAX_PATH], windows[MAX_PATH], *name;
++    DWORD serial = 0;
+     HANDLE handle;
+ 
+     if (!resize_table( table, 2, sizeof(*rec) )) return FILL_STATUS_FAILED;
+@@ -4868,6 +5275,22 @@
+         rec = (struct record_volume *)(table->data + offset);
+         rec->deviceid    = wcsdup( path );
+         rec->driveletter = get_volume_driveletter( path );
++        rec->drivetype   = GetDriveTypeW( path );
++        rec->freespace   = get_freespace( path, &rec->capacity );
++        rec->filesystem  = get_filesystem( path );
++        rec->label       = get_volumename( path );
++        GetVolumeInformationW( path, NULL, 0, &serial, NULL, NULL, NULL, 0 );
++        rec->serialnumber = serial;
++        rec->systemvolume = 0;
++        rec->caption     = wcsdup( path );
++        if (rec->driveletter && (name = malloc( 4 * sizeof(WCHAR) )))
++        {
++            swprintf( name, 4, L"%c:\\", rec->driveletter[0] );
++            free( (void *)rec->caption );
++            rec->caption = name;
++            GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) );
++            if (towupper( windows[0] ) == towupper( name[0] )) rec->systemvolume = -1;
++        }
+ 
+         if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+         else
+@@ -5080,6 +5503,61 @@
+     {L"wmi", wmi_builtin_classes, ARRAY_SIZE(wmi_builtin_classes)},
+ };
+ 
++#include "known.h"
++
++/* Keainie: programs ask for the properties Windows has and do not expect to be told there is no such thing.
++ * The ones the records do not hold get a column of no size, with a fixed value or with none. */
++static void add_known_columns( struct table *table, const char *properties )
++{
++    struct column *columns;
++    UINT count = table->num_cols, num = 0, next = 0, i, len;
++    const char *p;
++    WCHAR *text, *q;
++
++    for (p = properties; *p; p++) if (*p == '|') count++;
++    len = p - properties + 1;
++    if (!(columns = calloc( count + 1, sizeof(*columns) ))) return;
++    if (!(text = malloc( len * sizeof(WCHAR) )))
++    {
++        free( columns );
++        return;
++    }
++    for (i = 0; i < len; i++) text[i] = (BYTE)properties[i];
++
++    for (q = text; q && *q; q = text)
++    {
++        WCHAR *type, *value;
++
++        if ((text = wcschr( q, '|' ))) *text++ = 0;
++        type = wcschr( q, ':' );
++        *type++ = 0;
++        if ((value = wcschr( type, ':' ))) *value++ = 0;
++
++        for (i = 0; i < table->num_cols; i++) if (!wcsicmp( table->columns[i].name, q )) break;
++        if (i < table->num_cols)
++        {
++            /* keep the order of the record */
++            while (next <= i)
++            {
++                columns[num] = table->columns[next];
++                if (next++ == i) columns[num].name = q;
++                num++;
++            }
++            continue;
++        }
++        while (next < table->num_cols && !(table->columns[next].type & COL_FLAG_METHOD) &&
++               wcsicmp( table->columns[next].name, q ) < 0)
++            columns[num++] = table->columns[next++];
++        columns[num].name = q;
++        columns[num].type = wcstoul( type, NULL, 16 ) | COL_FLAG_ABSENT;
++        columns[num++].value = value;
++    }
++    while (next < table->num_cols) columns[num++] = table->columns[next++];
++    table->columns = columns;
++    table->num_cols = num;
++    table->flags |= TABLE_FLAG_KNOWN;
++}
++
+ void init_table_list( void )
+ {
+     static struct list tables[WBEMPROX_NAMESPACE_LAST];
+@@ -5090,6 +5568,11 @@
+         list_init( &tables[ns] );
+         for (i = 0; i < builtin_namespaces[ns].table_count; i++)
+         {
++            UINT j;
++
++            for (j = 0; j < ARRAY_SIZE(known_classes); j++)
++                if (known_classes[j].ns == ns && !wcsicmp( known_classes[j].name, builtin_namespaces[ns].tables[i].name ))
++                    add_known_columns( &builtin_namespaces[ns].tables[i], known_classes[j].properties );
+             list_add_tail( &tables[ns], &builtin_namespaces[ns].tables[i].entry );
+             /* CXHACK: 16057 - Client system do not support this class, for some reason OneNote asks for it anyway. */
+             if (!ns && is_onenote()) {
+--- a/dlls/wbemprox/class.c
++++ b/dlls/wbemprox/class.c
+@@ -37,6 +37,7 @@
+     struct query *query;
+     UINT index;
+     enum wbm_namespace ns;
++    HRESULT error; /* of a query nobody waited for */
+ };
+ 
+ static inline struct enum_class_object *impl_from_IEnumWbemClassObject(
+@@ -125,6 +126,7 @@
+     if (lTimeout != WBEM_INFINITE && !once++) FIXME("timeout not supported\n");
+ 
+     *puReturned = 0;
++    if (ec->error != S_OK) return ec->error;
+ 
+     for (i = 0; i < uCount; i++)
+     {
+@@ -160,7 +162,7 @@
+ 
+     TRACE("%p, %p\n", iface, ppEnum);
+ 
+-    return EnumWbemClassObject_create( ec->query, (void **)ppEnum );
++    return EnumWbemClassObject_create( ec->query, ec->error, (void **)ppEnum );
+ }
+ 
+ static HRESULT WINAPI enum_class_object_Skip(
+@@ -199,7 +201,7 @@
+     enum_class_object_Skip
+ };
+ 
+-HRESULT EnumWbemClassObject_create( struct query *query, LPVOID *ppObj )
++HRESULT EnumWbemClassObject_create( struct query *query, HRESULT error, LPVOID *ppObj )
+ {
+     struct enum_class_object *ec;
+ 
+@@ -212,6 +214,7 @@
+     ec->query = addref_query( query );
+     ec->index = 0;
+     ec->ns = query->ns;
++    ec->error = error;
+ 
+     *ppObj = &ec->IEnumWbemClassObject_iface;
+ 
+@@ -998,17 +1001,18 @@
+ 
+     if (!(method = get_method_name( co->ns, co->name, co->index_method ))) return WBEM_S_NO_MORE_DATA;
+ 
+-    hr = create_signature( co->ns, co->name, method, PARAM_IN, ppInSignature );
++    /* each of the two may be left out */
++    hr = ppInSignature ? create_signature( co->ns, co->name, method, PARAM_IN, ppInSignature ) : S_OK;
+     if (hr != S_OK)
+     {
+         SysFreeString( method );
+         return hr;
+     }
+-    hr = create_signature( co->ns, co->name, method, PARAM_OUT, ppOutSignature );
++    hr = ppOutSignature ? create_signature( co->ns, co->name, method, PARAM_OUT, ppOutSignature ) : S_OK;
+     if (hr != S_OK)
+     {
+         SysFreeString( method );
+-        if (*ppInSignature)
++        if (ppInSignature && *ppInSignature)
+             IWbemClassObject_Release( *ppInSignature );
+     }
+     else
+--- /dev/null
++++ b/dlls/wbemprox/known.h
+@@ -0,0 +1,360 @@
++/*
++ * The properties each WMI class has on Windows
++ *
++ * Copyright 2027 the Keainie project
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Written by tools/wmiprops/known.py from the answers of Windows Server 2025; do not edit.
++ * Each entry is name:type or name:type:value, the type a hexadecimal CIMTYPE. */
++static const struct
++{
++    enum wbm_namespace ns;
++    const WCHAR *name;
++    const char *properties;
++} known_classes[] =
++{
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Process",
++      "Caption:8|CommandLine:8|CreationClassName:8:%class|CreationDate:65|"
++      "CSCreationClassName:8:Win32_ComputerSystem|CSName:8:%computer|Description:8|ExecutablePath:8|"
++      "ExecutionState:12|Handle:8|HandleCount:13|InstallDate:65|KernelModeTime:15|MaximumWorkingSetSize:13|"
++      "MinimumWorkingSetSize:13|Name:8|OSCreationClassName:8:Win32_OperatingSystem|OSName:8|"
++      "OtherOperationCount:15|OtherTransferCount:15|PageFaults:13|PageFileUsage:13|ParentProcessId:13|"
++      "PeakPageFileUsage:13|PeakVirtualSize:15|PeakWorkingSetSize:13|Priority:13|PrivatePageCount:15|"
++      "ProcessId:13|QuotaNonPagedPoolUsage:13|QuotaPagedPoolUsage:13|QuotaPeakNonPagedPoolUsage:13|"
++      "QuotaPeakPagedPoolUsage:13|ReadOperationCount:15|ReadTransferCount:15|SessionId:13|Status:8|"
++      "TerminationDate:65|ThreadCount:13|UserModeTime:15|VirtualSize:15|WindowsVersion:8|WorkingSetSize:15|"
++      "WriteOperationCount:15|WriteTransferCount:15" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Service",
++      "AcceptPause:b|AcceptStop:b|Caption:8:=DisplayName|CheckPoint:13|CreationClassName:8:%class|"
++      "DelayedAutoStart:b|Description:8|DesktopInteract:b|DisplayName:8|ErrorControl:8|ExitCode:13|"
++      "InstallDate:65|Name:8|PathName:8|ProcessId:13|ServiceSpecificExitCode:13|ServiceType:8|Started:b|"
++      "StartMode:8|StartName:8|State:8|Status:8:OK|SystemCreationClassName:8:Win32_ComputerSystem|"
++      "SystemName:8:%computer|TagId:13|WaitHint:13" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_OperatingSystem",
++      "BootDevice:8|BuildNumber:8|BuildType:8|Caption:8|CodeSet:8|CountryCode:8|CreationClassName:8:%class|"
++      "CSCreationClassName:8:Win32_ComputerSystem|CSDVersion:8|CSName:8:%computer|CurrentTimeZone:2|"
++      "DataExecutionPrevention_32BitApplications:b:-1|DataExecutionPrevention_Available:b:-1|"
++      "DataExecutionPrevention_Drivers:b:-1|DataExecutionPrevention_SupportPolicy:11:2|Debug:b:0|Description:8:|"
++      "Distributed:b:0|EncryptionLevel:13:256|ForegroundApplicationBoost:11:2|FreePhysicalMemory:15|"
++      "FreeSpaceInPagingFiles:15|FreeVirtualMemory:15|InstallDate:65|LargeSystemCache:13|LastBootUpTime:65|"
++      "LocalDateTime:65|Locale:8|Manufacturer:8|MaxNumberOfProcesses:13:-1|MaxProcessMemorySize:15:137438953344|"
++      "MUILanguages:2008|Name:8|NumberOfLicensedUsers:13:0|NumberOfProcesses:13|NumberOfUsers:13:1|"
++      "OperatingSystemSKU:13|Organization:8|OSArchitecture:8|OSLanguage:13|OSProductSuite:13|OSType:12|"
++      "OtherTypeDescription:8|PAEEnabled:b|PlusProductID:8|PlusVersionNumber:8|PortableOperatingSystem:b:0|"
++      "Primary:b|ProductType:13|RegisteredUser:8|SerialNumber:8|ServicePackMajorVersion:12|"
++      "ServicePackMinorVersion:12|SizeStoredInPagingFiles:15|Status:8|SuiteMask:13|SystemDevice:8:=BootDevice|"
++      "SystemDirectory:8|SystemDrive:8|TotalSwapSpaceSize:15|TotalVirtualMemorySize:15|"
++      "TotalVisibleMemorySize:15|Version:8|WindowsDirectory:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_ComputerSystem",
++      "AdminPasswordStatus:12:3|AutomaticManagedPagefile:b:-1|AutomaticResetBootOption:b:-1|"
++      "AutomaticResetCapability:b:-1|BootOptionOnLimit:12|BootOptionOnWatchDog:12|BootROMSupported:b:-1|"
++      "BootStatus:2012|BootupState:8:Normal boot|Caption:8:=Name|ChassisBootupState:12:3|ChassisSKUNumber:8|"
++      "CreationClassName:8:%class|CurrentTimeZone:2|DaylightInEffect:b|Description:8|DNSHostName:8:=Name|"
++      "Domain:8|DomainRole:12|EnableDaylightSavingsTime:b:-1|FrontPanelResetStatus:12:3|HypervisorPresent:b|"
++      "InfraredSupported:b:0|InitialLoadInfo:2008|InstallDate:65|KeyboardPasswordStatus:12:3|LastLoadInfo:8|"
++      "Manufacturer:8|Model:8|Name:8|NameFormat:8|NetworkServerModeEnabled:b:-1|NumberOfLogicalProcessors:13|"
++      "NumberOfProcessors:13|OEMLogoBitmap:2011|OEMStringArray:2008|PartOfDomain:b:0|PauseAfterReset:14:-1|"
++      "PCSystemType:12|PCSystemTypeEx:12:=PCSystemType|PowerManagementCapabilities:2012|"
++      "PowerManagementSupported:b|PowerOnPasswordStatus:12:3|PowerState:12:0|PowerSupplyState:12:3|"
++      "PrimaryOwnerContact:8|PrimaryOwnerName:8|ResetCapability:12:1|ResetCount:2:-1|ResetLimit:2:-1|Roles:2008|"
++      "Status:8:OK|SupportContactDescription:2008|SystemFamily:8:=Model|SystemSKUNumber:8|SystemStartupDelay:12|"
++      "SystemStartupOptions:2008|SystemStartupSetting:11|SystemType:8|ThermalState:12:3|TotalPhysicalMemory:15|"
++      "UserName:8|WakeUpType:12:6|Workgroup:8:=Domain" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Processor",
++      "AddressWidth:12|Architecture:12|AssetTag:8|Availability:12:3|Caption:8|Characteristics:13|"
++      "ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|CpuStatus:12|CreationClassName:8:%class|"
++      "CurrentClockSpeed:13|CurrentVoltage:12|DataWidth:12|Description:8|DeviceID:8|ErrorCleared:b|"
++      "ErrorDescription:8|ExtClock:13|Family:12|InstallDate:65|L2CacheSize:13|L2CacheSpeed:13|L3CacheSize:13|"
++      "L3CacheSpeed:13|LastErrorCode:13|Level:12|LoadPercentage:12|Manufacturer:8|MaxClockSpeed:13|Name:8|"
++      "NumberOfCores:13|NumberOfEnabledCore:13:=NumberOfCores|NumberOfLogicalProcessors:13|"
++      "OtherFamilyDescription:8|PartNumber:8|PNPDeviceID:8|PowerManagementCapabilities:2012|"
++      "PowerManagementSupported:b:0|ProcessorId:8|ProcessorType:12|Revision:12|Role:8:CPU|"
++      "SecondLevelAddressTranslationExtensions:b:0|SerialNumber:8|SocketDesignation:8:None|Status:8:OK|"
++      "StatusInfo:12:3|Stepping:8|SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|"
++      "ThreadCount:13:=NumberOfLogicalProcessors|UniqueId:8|UpgradeMethod:12:6|Version:8|"
++      "VirtualizationFirmwareEnabled:b:0|VMMonitorModeExtensions:b:0|VoltageCaps:13" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_BIOS",
++      "BiosCharacteristics:2012|BIOSVersion:2008|BuildNumber:8|Caption:8:=Name|CodeSet:8|CurrentLanguage:8|"
++      "Description:8|EmbeddedControllerMajorVersion:11|EmbeddedControllerMinorVersion:11|IdentificationCode:8|"
++      "InstallableLanguages:12|InstallDate:65|LanguageEdition:8|ListOfLanguages:2008|Manufacturer:8|Name:8|"
++      "OtherTargetOS:8|PrimaryBIOS:b:-1|ReleaseDate:65|SerialNumber:8|SMBIOSBIOSVersion:8|SMBIOSMajorVersion:12|"
++      "SMBIOSMinorVersion:12|SMBIOSPresent:b:-1|SoftwareElementID:8:=Name|SoftwareElementState:12:3|Status:8|"
++      "SystemBiosMajorVersion:11|SystemBiosMinorVersion:11|TargetOperatingSystem:12:0|Version:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_BaseBoard",
++      "Caption:8:Base Board|ConfigOptions:2008|CreationClassName:8:%class|Depth:4|Description:8:Base Board|"
++      "Height:4|HostingBoard:b:-1|HotSwappable:b:0|InstallDate:65|Manufacturer:8|Model:8|Name:8|"
++      "OtherIdentifyingInfo:8|PartNumber:8|PoweredOn:b:-1|Product:8|Removable:b:0|Replaceable:b:0|"
++      "RequirementsDescription:8|RequiresDaughterBoard:b:0|SerialNumber:8|SKU:8|SlotLayout:8|"
++      "SpecialRequirements:b|Status:8:OK|Tag:8|Version:8|Weight:4|Width:4" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_CacheMemory",
++      "none:1|Access:12|AdditionalErrorData:2011|Associativity:12|Availability:12|BlockSize:15|CacheSpeed:13|"
++      "CacheType:12|Caption:8|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|CorrectableError:b|"
++      "CreationClassName:8:%class|CurrentSRAM:2012|Description:8|DeviceID:8|EndingAddress:15|ErrorAccess:12|"
++      "ErrorAddress:15|ErrorCleared:b|ErrorCorrectType:12|ErrorData:2011|ErrorDataOrder:12|ErrorDescription:8|"
++      "ErrorInfo:12|ErrorMethodology:8|ErrorResolution:15|ErrorTime:65|ErrorTransferSize:13|FlushTimer:13|"
++      "InstallDate:65|InstalledSize:13|LastErrorCode:13|Level:12|LineSize:13|Location:12|MaxCacheSize:13|Name:8|"
++      "NumberOfBlocks:15|OtherErrorDescription:8|PNPDeviceID:8|PowerManagementCapabilities:2012|"
++      "PowerManagementSupported:b|Purpose:8|ReadPolicy:12|ReplacementPolicy:12|StartingAddress:15|Status:8|"
++      "StatusInfo:12|SupportedSRAM:2012|SystemCreationClassName:8:Win32_ComputerSystem|SystemLevelAddress:b|"
++      "SystemName:8:%computer|WritePolicy:12" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_CDROMDrive",
++      "none:1|Availability:12|Capabilities:2012|CapabilityDescriptions:2008|Caption:8|CompressionMethod:8|"
++      "ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|CreationClassName:8:%class|DefaultBlockSize:15|"
++      "Description:8|DeviceID:8|Drive:8|DriveIntegrity:b|ErrorCleared:b|ErrorDescription:8|ErrorMethodology:8|"
++      "FileSystemFlags:12|FileSystemFlagsEx:13|Id:8|InstallDate:65|LastErrorCode:13|Manufacturer:8|"
++      "MaxBlockSize:15|MaximumComponentLength:13|MaxMediaSize:15|MediaLoaded:b|MediaType:8|"
++      "MfrAssignedRevisionLevel:8|MinBlockSize:15|Name:8|NeedsCleaning:b|NumberOfMediaSupported:13|"
++      "PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|RevisionLevel:8|SCSIBus:13|"
++      "SCSILogicalUnit:12|SCSIPort:12|SCSITargetId:12|SerialNumber:8|Size:15|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|TransferRate:5|VolumeName:8|"
++      "VolumeSerialNumber:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_ComputerSystemProduct",
++      "Caption:8|Description:8|IdentifyingNumber:8|Name:8|SKUNumber:8|UUID:8|Vendor:8|Version:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_DesktopMonitor",
++      "Availability:12|Bandwidth:13|Caption:8|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|"
++      "CreationClassName:8:%class|Description:8|DeviceID:8|DisplayType:12|ErrorCleared:b|ErrorDescription:8|"
++      "InstallDate:65|IsLocked:b|LastErrorCode:13|MonitorManufacturer:8|MonitorType:8|Name:8|"
++      "PixelsPerXLogicalInch:13|PixelsPerYLogicalInch:13|PNPDeviceID:8|PowerManagementCapabilities:2012|"
++      "PowerManagementSupported:b|ScreenHeight:13|ScreenWidth:13|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Directory",
++      "AccessMask:13|Archive:b|Caption:8:=Name|Compressed:b:0|CompressionMethod:8|"
++      "CreationClassName:8:CIM_LogicalFile|CreationDate:65|CSCreationClassName:8:Win32_ComputerSystem|"
++      "CSName:8:%computer|Description:8:=Name|Drive:8|EightDotThreeFileName:8|Encrypted:b:0|EncryptionMethod:8|"
++      "Extension:8|FileName:8|FileSize:15|FileType:8:File Folder|FSCreationClassName:8:Win32_FileSystem|"
++      "FSName:8:NTFS|Hidden:b:0|InstallDate:65|InUseCount:15|LastAccessed:65|LastModified:65|Name:8|Path:8|"
++      "Readable:b:-1|Status:8:OK|System:b:0|Writeable:b:-1" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_DiskDrive",
++      "Availability:12|BytesPerSector:13:512|Capabilities:2012|CapabilityDescriptions:2008|Caption:8|"
++      "CompressionMethod:8|ConfigManagerErrorCode:13:0|ConfigManagerUserConfig:b:0|CreationClassName:8:%class|"
++      "DefaultBlockSize:15|Description:8:Disk drive|DeviceID:8|ErrorCleared:b|ErrorDescription:8|"
++      "ErrorMethodology:8|FirmwareRevision:8|Index:13|InstallDate:65|InterfaceType:8|LastErrorCode:13|"
++      "Manufacturer:8|MaxBlockSize:15|MaxMediaSize:15|MediaLoaded:b:-1|MediaType:8|MinBlockSize:15|Model:8|"
++      "Name:8:=DeviceID|NeedsCleaning:b|NumberOfMediaSupported:13|Partitions:13|PNPDeviceID:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|SCSIBus:13:0|SCSILogicalUnit:12:0|"
++      "SCSIPort:12:0|SCSITargetId:12:=Index|SectorsPerTrack:13:63|SerialNumber:8|Signature:13|Size:15|"
++      "Status:8:OK|StatusInfo:12|SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|"
++      "TotalCylinders:15:=Size/8225280|TotalHeads:13:255|TotalSectors:15:=Size/512|TotalTracks:15:=Size/32256|"
++      "TracksPerCylinder:13:255" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_DiskDriveToDiskPartition",
++      "Antecedent:66|Dependent:66" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_DiskPartition",
++      "Access:12|Availability:12|BlockSize:15:512|Bootable:b|BootPartition:b|Caption:8:=DeviceID|"
++      "ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|CreationClassName:8:%class|"
++      "Description:8:Installable File System|DeviceID:8|DiskIndex:13|ErrorCleared:b|ErrorDescription:8|"
++      "ErrorMethodology:8|HiddenSectors:13|Index:13|InstallDate:65|LastErrorCode:13|Name:8:=DeviceID|"
++      "NumberOfBlocks:15:=Size/512|PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|"
++      "PrimaryPartition:b:-1|Purpose:8|RewritePartition:b|Size:15|StartingOffset:15|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|Type:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_DisplayControllerConfiguration",
++      "BitsPerPixel:13|Caption:8|ColorPlanes:13|Description:8|DeviceEntriesInAColorTable:13|"
++      "DeviceSpecificPens:13|HorizontalResolution:13|Name:8|RefreshRate:3|ReservedSystemPaletteEntries:13|"
++      "SettingID:8|SystemPaletteEntries:13|VerticalResolution:13|VideoMode:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_IP4RouteTable",
++      "Age:13|Caption:8|Description:8|Destination:8|Information:8|InstallDate:65|InterfaceIndex:3|Mask:8|"
++      "Metric1:3|Metric2:3|Metric3:3|Metric4:3|Metric5:3|Name:8|NextHop:8|Protocol:13|Status:8|Type:13" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_LocalTime",
++      "Day:13|DayOfWeek:13|Hour:13|Milliseconds:13|Minute:13|Month:13|Quarter:13|Second:13|WeekInMonth:13|"
++      "Year:13" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_LogicalDisk",
++      "Access:12:0|Availability:12|BlockSize:15|Caption:8|Compressed:b:0|ConfigManagerErrorCode:13|"
++      "ConfigManagerUserConfig:b|CreationClassName:8:%class|Description:8|DeviceID:8|DriveType:13|"
++      "ErrorCleared:b|ErrorDescription:8|ErrorMethodology:8|FileSystem:8|FreeSpace:15|InstallDate:65|"
++      "LastErrorCode:13|MaximumComponentLength:13:255|MediaType:13|Name:8|NumberOfBlocks:15|PNPDeviceID:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|ProviderName:8|Purpose:8|QuotasDisabled:b:-1|"
++      "QuotasIncomplete:b:0|QuotasRebuilding:b:0|Size:15|Status:8|StatusInfo:12|SupportsDiskQuotas:b:0|"
++      "SupportsFileBasedCompression:b:0|SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|"
++      "VolumeDirty:b:0|VolumeName:8|VolumeSerialNumber:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_LogicalDiskToPartition",
++      "Antecedent:66|Dependent:66|EndingAddress:15|StartingAddress:15" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_NetworkAdapter",
++      "AdapterType:8|AdapterTypeId:12|AutoSense:b|Availability:12|Caption:8|ConfigManagerErrorCode:13|"
++      "ConfigManagerUserConfig:b|CreationClassName:8:%class|Description:8|DeviceID:8|ErrorCleared:b|"
++      "ErrorDescription:8|GUID:8|Index:13|InstallDate:65|Installed:b|InterfaceIndex:13|LastErrorCode:13|"
++      "MACAddress:8|Manufacturer:8|MaxNumberControlled:13|MaxSpeed:15|Name:8|NetConnectionID:8|"
++      "NetConnectionStatus:12|NetEnabled:b|NetworkAddresses:2008|PermanentAddress:8|PhysicalAdapter:b|"
++      "PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|ProductName:8|ServiceName:8|"
++      "Speed:15|Status:8|StatusInfo:12|SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|"
++      "TimeOfLastReset:65" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_NetworkAdapterConfiguration",
++      "ArpAlwaysSourceRoute:b|ArpUseEtherSNAP:b|Caption:8|DatabasePath:8|DeadGWDetectEnabled:b|"
++      "DefaultIPGateway:2008|DefaultTOS:11|DefaultTTL:11|Description:8|DHCPEnabled:b|DHCPLeaseExpires:65|"
++      "DHCPLeaseObtained:65|DHCPServer:8|DNSDomain:8|DNSDomainSuffixSearchOrder:2008|"
++      "DNSEnabledForWINSResolution:b|DNSHostName:8|DNSServerSearchOrder:2008|DomainDNSRegistrationEnabled:b|"
++      "ForwardBufferMemory:13|FullDNSRegistrationEnabled:b|GatewayCostMetric:2012|IGMPLevel:11|Index:13|"
++      "InterfaceIndex:13|IPAddress:2008|IPConnectionMetric:13|IPEnabled:b|IPFilterSecurityEnabled:b|"
++      "IPPortSecurityEnabled:b|IPSecPermitIPProtocols:2008|IPSecPermitTCPPorts:2008|IPSecPermitUDPPorts:2008|"
++      "IPSubnet:2008|IPUseZeroBroadcast:b|IPXAddress:8|IPXEnabled:b|IPXFrameType:2013|IPXMediaType:13|"
++      "IPXNetworkNumber:2008|IPXVirtualNetNumber:8|KeepAliveInterval:13|KeepAliveTime:13|MACAddress:8|MTU:13|"
++      "NumForwardPackets:13|PMTUBHDetectEnabled:b|PMTUDiscoveryEnabled:b|ServiceName:8|SettingID:8|"
++      "TcpipNetbiosOptions:13|TcpMaxConnectRetransmissions:13|TcpMaxDataRetransmissions:13|TcpNumConnections:13|"
++      "TcpUseRFC1122UrgentPointer:b|TcpWindowSize:12|WINSEnableLMHostsLookup:b|WINSHostLookupFile:8|"
++      "WINSPrimaryServer:8|WINSScopeID:8|WINSSecondaryServer:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_PageFileUsage",
++      "AllocatedBaseSize:13|Caption:8|CurrentUsage:13|Description:8|InstallDate:65|Name:8|PeakUsage:13|Status:8|"
++      "TempPageFile:b" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_PhysicalMedia",
++      "Capacity:15|Caption:8|CleanerMedia:b|CreationClassName:8:%class|Description:8|HotSwappable:b|"
++      "InstallDate:65|Manufacturer:8|MediaDescription:8|MediaType:12|Model:8|Name:8|OtherIdentifyingInfo:8|"
++      "PartNumber:8|PoweredOn:b|Removable:b|Replaceable:b|SerialNumber:8|SKU:8|Status:8|Tag:8|Version:8|"
++      "WriteProtectOn:b" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_PhysicalMemory",
++      "Attributes:13|BankLabel:8|Capacity:15|Caption:8|ConfiguredClockSpeed:13|ConfiguredVoltage:13|"
++      "CreationClassName:8:%class|DataWidth:12|Description:8|DeviceLocator:8|FormFactor:12|HotSwappable:b|"
++      "InstallDate:65|InterleaveDataDepth:12|InterleavePosition:13|Manufacturer:8|MaxVoltage:13|MemoryType:12|"
++      "MinVoltage:13|Model:8|Name:8|OtherIdentifyingInfo:8|PartNumber:8|PositionInRow:13|PoweredOn:b|"
++      "Removable:b|Replaceable:b|SerialNumber:8|SKU:8|SMBIOSMemoryType:13|Speed:13|Status:8|Tag:8|TotalWidth:12|"
++      "TypeDetail:12|Version:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_PhysicalMemoryArray",
++      "Caption:8|CreationClassName:8:%class|Depth:4|Description:8|Height:4|HotSwappable:b|InstallDate:65|"
++      "Location:12|Manufacturer:8|MaxCapacity:13|MaxCapacityEx:15|MemoryDevices:12|MemoryErrorCorrection:12|"
++      "Model:8|Name:8|OtherIdentifyingInfo:8|PartNumber:8|PoweredOn:b|Removable:b|Replaceable:b|SerialNumber:8|"
++      "SKU:8|Status:8|Tag:8|Use:12|Version:8|Weight:4|Width:4" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_PnPEntity",
++      "Availability:12|Caption:8|ClassGuid:8|CompatibleID:2008|ConfigManagerErrorCode:13|"
++      "ConfigManagerUserConfig:b|CreationClassName:8:%class|Description:8|DeviceID:8|ErrorCleared:b|"
++      "ErrorDescription:8|HardwareID:2008|InstallDate:65|LastErrorCode:13|Manufacturer:8|Name:8|PNPClass:8|"
++      "PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|Present:b|Service:8|Status:8|"
++      "StatusInfo:12|SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Printer",
++      "Attributes:13|Availability:12|AvailableJobSheets:2008|AveragePagesPerMinute:13|Capabilities:2012|"
++      "CapabilityDescriptions:2008|Caption:8|CharSetsSupported:2008|Comment:8|ConfigManagerErrorCode:13|"
++      "ConfigManagerUserConfig:b|CreationClassName:8:%class|CurrentCapabilities:2012|CurrentCharSet:8|"
++      "CurrentLanguage:12|CurrentMimeType:8|CurrentNaturalLanguage:8|CurrentPaperType:8|Default:b|"
++      "DefaultCapabilities:2012|DefaultCopies:13|DefaultLanguage:12|DefaultMimeType:8|DefaultNumberUp:13|"
++      "DefaultPaperType:8|DefaultPriority:13|Description:8|DetectedErrorState:12|DeviceID:8|Direct:b|"
++      "DoCompleteFirst:b|DriverName:8|EnableBIDI:b|EnableDevQueryPrint:b|ErrorCleared:b|ErrorDescription:8|"
++      "ErrorInformation:2008|ExtendedDetectedErrorState:12|ExtendedPrinterStatus:12|Hidden:b|"
++      "HorizontalResolution:13|InstallDate:65|JobCountSinceLastReset:13|KeepPrintedJobs:b|"
++      "LanguagesSupported:2012|LastErrorCode:13|Local:b|Location:8|MarkingTechnology:12|MaxCopies:13|"
++      "MaxNumberUp:13|MaxSizeSupported:13|MimeTypesSupported:2008|Name:8|NaturalLanguagesSupported:2008|"
++      "Network:b|PaperSizesSupported:2012|PaperTypesAvailable:2008|Parameters:8|PNPDeviceID:8|PortName:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|PrinterPaperNames:2008|PrinterState:13|"
++      "PrinterStatus:12|PrintJobDataType:8|PrintProcessor:8|Priority:13|Published:b|Queued:b|RawOnly:b|"
++      "SeparatorFile:8|ServerName:8|Shared:b|ShareName:8|SpoolEnabled:b|StartTime:65|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|TimeOfLastReset:65|UntilTime:65|"
++      "VerticalResolution:13|WorkOffline:b" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_QuickFixEngineering",
++      "Caption:8|CSName:8:%computer|Description:8|FixComments:8|HotFixID:8|InstallDate:65|InstalledBy:8|"
++      "InstalledOn:8|Name:8|ServicePackInEffect:8|Status:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_SID",
++      "none:80041024|AccountName:8|BinaryRepresentation:2011|ReferencedDomainName:8|SID:8|SidLength:13" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_SoundDevice",
++      "none:1|Availability:12|Caption:8|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|"
++      "CreationClassName:8:%class|Description:8|DeviceID:8|DMABufferSize:12|ErrorCleared:b|ErrorDescription:8|"
++      "InstallDate:65|LastErrorCode:13|Manufacturer:8|MPU401Address:13|Name:8|PNPDeviceID:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|ProductName:8|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_SystemEnclosure",
++      "AudibleAlarm:b|BreachDescription:8|CableManagementStrategy:8|Caption:8|ChassisTypes:2012|"
++      "CreationClassName:8:%class|CurrentRequiredOrProduced:2|Depth:4|Description:8|HeatGeneration:12|Height:4|"
++      "HotSwappable:b|InstallDate:65|LockPresent:b|Manufacturer:8|Model:8|Name:8|NumberOfPowerCords:12|"
++      "OtherIdentifyingInfo:8|PartNumber:8|PoweredOn:b|Removable:b|Replaceable:b|SecurityBreach:12|"
++      "SecurityStatus:12|SerialNumber:8|ServiceDescriptions:2008|ServicePhilosophy:2012|SKU:8|SMBIOSAssetTag:8|"
++      "Status:8|Tag:8|TypeDescriptions:2008|Version:8|VisibleAlarm:b|Weight:4|Width:4" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_VideoController",
++      "AcceleratorCapabilities:2012|AdapterCompatibility:8|AdapterDACType:8|AdapterRAM:13|Availability:12|"
++      "CapabilityDescriptions:2008|Caption:8|ColorTableEntries:13|ConfigManagerErrorCode:13|"
++      "ConfigManagerUserConfig:b|CreationClassName:8:%class|CurrentBitsPerPixel:13|"
++      "CurrentHorizontalResolution:13|CurrentNumberOfColors:15|CurrentNumberOfColumns:13|CurrentNumberOfRows:13|"
++      "CurrentRefreshRate:13|CurrentScanMode:12|CurrentVerticalResolution:13|Description:8|DeviceID:8|"
++      "DeviceSpecificPens:13|DitherType:13|DriverDate:65|DriverVersion:8|ErrorCleared:b|ErrorDescription:8|"
++      "ICMIntent:13|ICMMethod:13|InfFilename:8|InfSection:8|InstallDate:65|InstalledDisplayDrivers:8|"
++      "LastErrorCode:13|MaxMemorySupported:13|MaxNumberControlled:13|MaxRefreshRate:13|MinRefreshRate:13|"
++      "Monochrome:b|Name:8|NumberOfColorPlanes:12|NumberOfVideoPages:13|PNPDeviceID:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|ProtocolSupported:12|"
++      "ReservedSystemPaletteEntries:13|SpecificationVersion:13|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer|SystemPaletteEntries:13|"
++      "TimeOfLastReset:65|VideoArchitecture:12|VideoMemoryType:12|VideoMode:12|VideoModeDescription:8|"
++      "VideoProcessor:8" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_Volume",
++      "Access:12|Automount:b:-1|Availability:12|BlockSize:15:4096|BootVolume:b:=SystemVolume|Capacity:15|"
++      "Caption:8|Compressed:b:0|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|CreationClassName:8|"
++      "Description:8|DeviceID:8|DirtyBitSet:b:0|DriveLetter:8|DriveType:13|ErrorCleared:b|ErrorDescription:8|"
++      "ErrorMethodology:8|FileSystem:8|FreeSpace:15|IndexingEnabled:b:0|InstallDate:65|Label:8|LastErrorCode:13|"
++      "MaximumFileNameLength:13:255|Name:8:=Caption|NumberOfBlocks:15|PageFilePresent:b:=SystemVolume|"
++      "PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|Purpose:8|QuotasEnabled:b:0|"
++      "QuotasIncomplete:b:0|QuotasRebuilding:b:0|SerialNumber:13|Status:8|StatusInfo:12|SupportsDiskQuotas:b:0|"
++      "SupportsFileBasedCompression:b:0|SystemCreationClassName:8|SystemName:8|SystemVolume:b" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"Win32_WinSAT",
++      "CPUScore:4|D3DScore:4|DiskScore:4|GraphicsScore:4|MemoryScore:4|TimeTaken:8|WinSATAssessmentState:13|"
++      "WinSPRLevel:4" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"CIM_DataFile",
++      "none:40004|AccessMask:13|Archive:b:-1|Caption:8:=Name|Compressed:b:0|CompressionMethod:8|"
++      "CreationClassName:8:CIM_LogicalFile|CreationDate:65|CSCreationClassName:8:Win32_ComputerSystem|"
++      "CSName:8:%computer|Description:8:=Name|Drive:8|EightDotThreeFileName:8|Encrypted:b:0|EncryptionMethod:8|"
++      "Extension:8|FileName:8|FileSize:15|FileType:8|FSCreationClassName:8:Win32_FileSystem|FSName:8:NTFS|"
++      "Hidden:b:0|InstallDate:65:=CreationDate|InUseCount:15|LastAccessed:65|LastModified:65|Manufacturer:8|"
++      "Name:8|Path:8|Readable:b:-1|Status:8:OK|System:b:0|Version:8|Writeable:b:-1" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"CIM_LogicalDisk",
++      "Access:12:0|Availability:12|BlockSize:15|Caption:8|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|"
++      "CreationClassName:8:%class|Description:8|DeviceID:8|ErrorCleared:b|ErrorDescription:8|ErrorMethodology:8|"
++      "FreeSpace:15|InstallDate:65|LastErrorCode:13|Name:8|NumberOfBlocks:15|PNPDeviceID:8|"
++      "PowerManagementCapabilities:2012|PowerManagementSupported:b|Purpose:8|Size:15|Status:8|StatusInfo:12|"
++      "SystemCreationClassName:8:Win32_ComputerSystem|SystemName:8:%computer" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"CIM_Processor",
++      "AddressWidth:12|Availability:12|Caption:8|ConfigManagerErrorCode:13|ConfigManagerUserConfig:b|"
++      "CreationClassName:8:%class|CurrentClockSpeed:13|DataWidth:12|Description:8|DeviceID:8|ErrorCleared:b|"
++      "ErrorDescription:8|Family:12|InstallDate:65|LastErrorCode:13|LoadPercentage:12|MaxClockSpeed:13|Name:8|"
++      "OtherFamilyDescription:8|PNPDeviceID:8|PowerManagementCapabilities:2012|PowerManagementSupported:b|"
++      "Role:8|Status:8|StatusInfo:12|Stepping:8|SystemCreationClassName:8:Win32_ComputerSystem|"
++      "SystemName:8:%computer|UniqueId:8|UpgradeMethod:12" },
++    { WBEMPROX_NAMESPACE_CIMV2, L"SoftwareLicensingProduct",
++      "ADActivationCsvlkPid:8|ADActivationCsvlkSkuId:8|ADActivationObjectDN:8|ADActivationObjectName:8|"
++      "ApplicationID:8|AutomaticVMActivationHostDigitalPid2:8|AutomaticVMActivationHostMachineName:8|"
++      "AutomaticVMActivationLastActivationTime:65|Description:8|"
++      "DiscoveredKeyManagementServiceMachineIpAddress:8|DiscoveredKeyManagementServiceMachineName:8|"
++      "DiscoveredKeyManagementServiceMachinePort:13|EvaluationEndDate:65|ExtendedGrace:13|GenuineStatus:13|"
++      "GracePeriodRemaining:13|IAID:8|ID:8|IsKeyManagementServiceMachine:13|KeyManagementServiceCurrentCount:13|"
++      "KeyManagementServiceFailedRequests:13|KeyManagementServiceLicensedRequests:13|"
++      "KeyManagementServiceLookupDomain:8|KeyManagementServiceMachine:8|"
++      "KeyManagementServiceNonGenuineGraceRequests:13|KeyManagementServiceNotificationRequests:13|"
++      "KeyManagementServiceOOBGraceRequests:13|KeyManagementServiceOOTGraceRequests:13|"
++      "KeyManagementServicePort:13|KeyManagementServiceProductKeyID:8|KeyManagementServiceTotalRequests:13|"
++      "KeyManagementServiceUnlicensedRequests:13|LicenseDependsOn:8|LicenseFamily:8|LicenseIsAddon:b|"
++      "LicenseStatus:13|LicenseStatusReason:13|MachineURL:8|Name:8|OfflineInstallationId:8|PartialProductKey:8|"
++      "ProcessorURL:8|ProductKeyChannel:8|ProductKeyID:8|ProductKeyID2:8|ProductKeyURL:8|"
++      "RemainingAppReArmCount:13|RemainingSkuReArmCount:13|RequiredClientCount:13|"
++      "TokenActivationAdditionalInfo:8|TokenActivationCertificateThumbprint:8|TokenActivationGrantNumber:13|"
++      "TokenActivationILID:8|TokenActivationILVID:13|TrustedTime:65|UseLicenseURL:8|ValidationURL:8|"
++      "VLActivationInterval:13|VLActivationType:13|VLActivationTypeEnabled:13|VLRenewalInterval:13" },
++    { WBEMPROX_NAMESPACE_MS_WINDOWS_STORAGE, L"MSFT_PhysicalDisk",
++      "AdapterSerialNumber:8|AllocatedSize:15|BusType:12|CannotPoolReason:2012|CanPool:b|Description:8|"
++      "DeviceId:8|EnclosureNumber:12|FirmwareVersion:8|FriendlyName:8|FruId:8|HealthStatus:12|"
++      "IsIndicationEnabled:b|IsPartial:b|LogicalSectorSize:15|Manufacturer:8|MediaType:12|Model:8|ObjectId:8|"
++      "OperationalDetails:2008|OperationalStatus:2012|OtherCannotPoolReasonDescription:8|PartNumber:8|"
++      "PassThroughClass:8|PassThroughIds:8|PassThroughNamespace:8|PassThroughServer:8|PhysicalLocation:8|"
++      "PhysicalSectorSize:15|SerialNumber:8|Size:15|SlotNumber:12|SoftwareVersion:8|SpindleSpeed:13|"
++      "StoragePoolUniqueId:8|SupportedUsages:2012|UniqueId:8|UniqueIdFormat:12|Usage:12|VirtualDiskFootprint:15" },
++    { WBEMPROX_NAMESPACE_MS_WINDOWS_STORAGE, L"MSFT_Disk",
++      "AdapterSerialNumber:8|AllocatedSize:15|BootFromDisk:b|BusType:12|FirmwareVersion:8|FriendlyName:8|Guid:8|"
++      "HealthStatus:12|IsBoot:b|IsClustered:b|IsHighlyAvailable:b|IsOffline:b|IsReadOnly:b|IsScaleOut:b|"
++      "IsSystem:b|LargestFreeExtent:15|Location:8|LogicalSectorSize:13|Manufacturer:8|Model:8|Number:13|"
++      "NumberOfPartitions:13|ObjectId:8|OfflineReason:12|OperationalStatus:2012|PartitionStyle:12|"
++      "PassThroughClass:8|PassThroughIds:8|PassThroughNamespace:8|PassThroughServer:8|Path:8|"
++      "PhysicalSectorSize:13|ProvisioningType:12|SerialNumber:8|Signature:13|Size:15|UniqueId:8|"
++      "UniqueIdFormat:12" },
++    { WBEMPROX_NAMESPACE_MS_WINDOWS_STORAGE, L"MSFT_Partition",
++      "AccessPaths:2008|DiskId:8|DiskNumber:13|DriveLetter:67|GptType:8|Guid:8|IsActive:b|IsBoot:b|IsDAX:b|"
++      "IsHidden:b|IsOffline:b|IsReadOnly:b|IsShadowCopy:b|IsSystem:b|MbrType:12|NoDefaultDriveLetter:b|"
++      "ObjectId:8|Offset:15|OperationalStatus:12|PartitionNumber:13|PassThroughClass:8|PassThroughIds:8|"
++      "PassThroughNamespace:8|PassThroughServer:8|Size:15|TransitionState:12|UniqueId:8" },
++    { WBEMPROX_NAMESPACE_MS_WINDOWS_STORAGE, L"MSFT_Volume",
++      "AllocationUnitSize:13|DedupMode:13|DriveLetter:67|DriveType:13|FileSystem:8|FileSystemLabel:8|"
++      "FileSystemType:12|HealthStatus:12|ObjectId:8|OperationalStatus:2012|PassThroughClass:8|PassThroughIds:8|"
++      "PassThroughNamespace:8|PassThroughServer:8|Path:8|ReFSDedupMode:13|Size:15|SizeRemaining:15|UniqueId:8" },
++};
+--- a/dlls/wbemprox/query.c
++++ b/dlls/wbemprox/query.c
+@@ -100,8 +100,6 @@
+ 
+     while (*text)
+     {
+-        if (pattern[0] == '\\' && pattern[1] == '\\') pattern++;
+-
+         if (*pattern == '%')
+         {
+             while (*pattern == '%') pattern++;
+@@ -124,7 +122,7 @@
+ {
+     if (!lstr || !rstr)
+     {
+-        *val = 0;
++        *val = op == OP_NE && lstr != rstr;
+         return S_OK;
+     }
+     switch (op)
+@@ -481,42 +479,8 @@
+         break;
+     }
+     return WBEM_E_INVALID_QUERY;
+-}
+-
+-static WCHAR *build_assoc_query( const WCHAR *class, UINT class_len )
+-{
+-    static const WCHAR fmtW[] = L"SELECT * FROM __ASSOCIATORS WHERE Class='%s'";
+-    UINT len = class_len + ARRAY_SIZE(fmtW);
+-    WCHAR *ret;
+-
+-    if (!(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
+-    swprintf( ret, len, fmtW, class );
+-    return ret;
+-}
+-
+-static HRESULT create_assoc_enum( enum wbm_namespace ns, const WCHAR *class, UINT class_len,
+-                                  IEnumWbemClassObject **iter )
+-{
+-    WCHAR *query;
+-    HRESULT hr;
+-
+-    if (!(query = build_assoc_query( class, class_len ))) return E_OUTOFMEMORY;
+-    hr = exec_query( ns, query, iter );
+-    free( query );
+-    return hr;
+ }
+ 
+-static WCHAR *build_antecedent_query( const WCHAR *assocclass, const WCHAR *dependent )
+-{
+-    static const WCHAR fmtW[] = L"SELECT Antecedent FROM %s WHERE Dependent='%s'";
+-    UINT len = lstrlenW(assocclass) + lstrlenW(dependent) + ARRAY_SIZE(fmtW);
+-    WCHAR *ret;
+-
+-    if (!(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
+-    swprintf( ret, len, fmtW, assocclass, dependent );
+-    return ret;
+-}
+-
+ static BSTR build_servername(void)
+ {
+     WCHAR server[MAX_COMPUTERNAME_LENGTH + 1], *p;
+@@ -532,68 +496,25 @@
+     return SysAllocString( L"ROOT\\CIMV2" );
+ }
+ 
+-static WCHAR *build_canonical_path( const WCHAR *relpath )
++static WCHAR *build_canonical_path( const struct path *path )
+ {
+     BSTR server, namespace;
+-    WCHAR *ret;
+-    UINT len, i;
++    WCHAR *ret = NULL;
++    UINT len;
+ 
+     if (!(server = build_servername())) return NULL;
+-    if (!(namespace = build_namespace()))
++    if ((namespace = build_namespace()))
+     {
+-        SysFreeString( server );
+-        return NULL;
++        len = ARRAY_SIZE( L"\\\\%s\\%s:%s.%s" ) + SysStringLen( server ) + SysStringLen( namespace ) +
++              path->class_len + path->filter_len;
++        if ((ret = malloc( len * sizeof(WCHAR) )))
++            swprintf( ret, len, L"\\\\%s\\%s:%s.%s", server, namespace, path->class, path->filter ? path->filter : L"" );
++        SysFreeString( namespace );
+     }
+-
+-    len = ARRAY_SIZE( L"\\\\%s\\%s:" ) + SysStringLen( server ) + SysStringLen( namespace ) + lstrlenW( relpath );
+-    if ((ret = malloc( len * sizeof(WCHAR ) )))
+-    {
+-        len = swprintf( ret, len, L"\\\\%s\\%s:", server, namespace );
+-        for (i = 0; i < lstrlenW( relpath ); i ++)
+-        {
+-            if (relpath[i] == '\'') ret[len++] = '"';
+-            else ret[len++] = relpath[i];
+-        }
+-        ret[len] = 0;
+-    }
+-
+     SysFreeString( server );
+-    SysFreeString( namespace );
+     return ret;
+ }
+ 
+-static HRESULT get_antecedent( enum wbm_namespace ns, const WCHAR *assocclass, const WCHAR *dependent, BSTR *ret )
+-{
+-    WCHAR *fullpath, *str;
+-    IEnumWbemClassObject *iter = NULL;
+-    IWbemClassObject *obj;
+-    HRESULT hr = E_OUTOFMEMORY;
+-    ULONG count;
+-    VARIANT var;
+-
+-    if (!(fullpath = build_canonical_path( dependent ))) return E_OUTOFMEMORY;
+-    if (!(str = build_antecedent_query( assocclass, fullpath ))) goto done;
+-    if ((hr = exec_query( ns, str, &iter )) != S_OK) goto done;
+-
+-    IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, &obj, &count );
+-    if (!count)
+-    {
+-        *ret = NULL;
+-        goto done;
+-    }
+-
+-    hr = IWbemClassObject_Get( obj, L"Antecedent", 0, &var, NULL, NULL );
+-    IWbemClassObject_Release( obj );
+-    if (hr != S_OK) goto done;
+-    *ret = V_BSTR( &var );
+-
+-done:
+-    if (iter) IEnumWbemClassObject_Release( iter );
+-    free( str );
+-    free( fullpath );
+-    return hr;
+-}
+-
+ static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query **ret_query )
+ {
+     struct query *query;
+@@ -609,90 +530,157 @@
+     return S_OK;
+ }
+ 
+-static HRESULT get_antecedent_table( enum wbm_namespace ns, const WCHAR *assocclass, const WCHAR *dependent,
+-                                     struct table **table )
++static BOOL get_keyword( const struct keyword *list, const WCHAR *name, const WCHAR **value )
+ {
+-    BSTR antecedent = NULL;
+-    struct path *path = NULL;
+-    WCHAR *str = NULL;
+-    struct query *query = NULL;
++    for (; list; list = list->next)
++    {
++        if (wcsicmp( list->name, name )) continue;
++        *value = list->value;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* add the object at the other end of an association */
++static HRESULT append_associated( struct view *view, const WCHAR *object, const WCHAR *result_class )
++{
++    struct path *path;
++    struct query *query;
++    WCHAR *str;
+     HRESULT hr;
+ 
+-    if ((hr = get_antecedent( ns, assocclass, dependent, &antecedent )) != S_OK) return hr;
+-    if (!antecedent)
++    if ((hr = parse_path( object, &path )) != S_OK) return hr;
++    if (result_class && wcsicmp( result_class, path->class )) goto done;
++    if (!(str = query_from_path( path ))) hr = E_OUTOFMEMORY;
++    else
+     {
+-        *table = NULL;
+-        return S_OK;
++        if ((hr = do_query( view->ns, str, &query )) == S_OK)
++        {
++            if (query->view->table_count && query->view->result_count)
++            {
++                struct table *table = grab_table( query->view->table[0] );
++                if ((hr = append_table( view, table )) != S_OK) release_table( table );
++            }
++            release_query( query );
++        }
++        free( str );
+     }
+-    if ((hr = parse_path( antecedent, &path )) != S_OK) goto done;
+-    if (!(str = query_from_path( path )))
+-    {
+-        hr = E_OUTOFMEMORY;
+-        goto done;
+-    }
+ 
+-    if ((hr = do_query( ns, str, &query )) != S_OK) goto done;
+-    if (query->view->table_count) *table = grab_table( query->view->table[0] );
+-    else *table = NULL;
+-
+ done:
+-    if (query) release_query( query );
+     free_path( path );
+-    SysFreeString( antecedent );
++    return hr;
++}
++
++static HRESULT append_association( struct view *view, const WCHAR *assoc, const WCHAR *from, const WCHAR *to,
++                                   const WCHAR *canonical, const WCHAR *result_class )
++{
++    static const WCHAR fmtW[] = L"SELECT %s FROM %s WHERE %s=\"%s\"";
++    WCHAR *escaped, *str;
++    struct query *query;
++    HRESULT hr;
++    VARIANT var;
++    UINT i, len;
++
++    if (!(escaped = escape_string( canonical ))) return E_OUTOFMEMORY;
++    len = ARRAY_SIZE(fmtW) + lstrlenW( to ) + lstrlenW( assoc ) + lstrlenW( from ) + lstrlenW( escaped );
++    if (!(str = malloc( len * sizeof(WCHAR) )))
++    {
++        free( escaped );
++        return E_OUTOFMEMORY;
++    }
++    swprintf( str, len, fmtW, to, assoc, from, escaped );
++    free( escaped );
++    hr = do_query( view->ns, str, &query );
+     free( str );
++    if (hr != S_OK) return hr;
++
++    for (i = 0; hr == S_OK && i < query->view->result_count; i++)
++    {
++        if ((hr = get_propval( query->view, i, to, &var, NULL, NULL )) != S_OK) break;
++        if (V_VT( &var ) == VT_BSTR) hr = append_associated( view, V_BSTR( &var ), result_class );
++        VariantClear( &var );
++    }
++    release_query( query );
+     return hr;
+ }
+ 
+ static HRESULT exec_assoc_view( struct view *view )
+ {
+-    IEnumWbemClassObject *iter = NULL;
++    const WCHAR *assoc_class = NULL, *result_class = NULL;
++    struct query *query = NULL;
++    WCHAR *canonical = NULL;
+     struct path *path;
+     HRESULT hr;
++    UINT i;
+ 
+-    if (view->keywordlist) FIXME( "ignoring keywords\n" );
++    get_keyword( view->keywordlist, L"AssocClass", &assoc_class );
++    get_keyword( view->keywordlist, L"ResultClass", &result_class );
++
+     if ((hr = parse_path( view->path, &path )) != S_OK) return hr;
++    if (!(canonical = build_canonical_path( path )))
++    {
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    if ((hr = do_query( view->ns, L"SELECT * FROM __ASSOCIATORS", &query )) != S_OK) goto done;
+ 
+-    if ((hr = create_assoc_enum( view->ns, path->class, path->class_len, &iter )) != S_OK) goto done;
+-    for (;;)
++    for (i = 0; hr == S_OK && i < query->view->result_count; i++)
+     {
+-        ULONG count;
+-        IWbemClassObject *obj;
+-        struct table *table;
+-        VARIANT var;
++        VARIANT assoc, dependent, antecedent;
+ 
+-        IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, &obj, &count );
+-        if (!count) break;
+-
+-        if ((hr = IWbemClassObject_Get( obj, L"AssocClass", 0, &var, NULL, NULL )) != S_OK)
++        if ((hr = get_propval( query->view, i, L"AssocClass", &assoc, NULL, NULL )) != S_OK) break;
++        if (!assoc_class || !wcsicmp( assoc_class, V_BSTR( &assoc ) ))
+         {
+-            IWbemClassObject_Release( obj );
+-            goto done;
++            get_propval( query->view, i, L"Class", &dependent, NULL, NULL );
++            get_propval( query->view, i, L"Associator", &antecedent, NULL, NULL );
++            if (!wcsicmp( V_BSTR( &dependent ), path->class ))
++                hr = append_association( view, V_BSTR( &assoc ), L"Dependent", L"Antecedent", canonical, result_class );
++            if (hr == S_OK && !wcsicmp( V_BSTR( &antecedent ), path->class ))
++                hr = append_association( view, V_BSTR( &assoc ), L"Antecedent", L"Dependent", canonical, result_class );
++            VariantClear( &dependent );
++            VariantClear( &antecedent );
+         }
+-        IWbemClassObject_Release( obj );
+-
+-        hr = get_antecedent_table( view->ns, V_BSTR(&var), view->path, &table );
+-        VariantClear( &var );
+-        if (hr != S_OK) goto done;
+-
+-        if (table && (hr = append_table( view, table )) != S_OK)
+-        {
+-            release_table( table );
+-            goto done;
+-        }
++        VariantClear( &assoc );
+     }
+ 
+-    if (view->table_count)
++    if (hr == S_OK && view->table_count)
+     {
+         if (!(view->result = calloc( view->table_count, sizeof(UINT) ))) hr = E_OUTOFMEMORY;
+         else view->result_count = view->table_count;
+     }
+ 
+ done:
+-    if (iter) IEnumWbemClassObject_Release( iter );
++    if (query) release_query( query );
++    free( canonical );
+     free_path( path );
+     return hr;
++}
++
++static BOOL is_known_expr( const struct table *table, const struct expr *expr )
++{
++    UINT column;
++
++    if (!expr) return TRUE;
++    if (expr->type == EXPR_PROPVAL)
++        return expr->u.propval->name[0] == '_' || get_column_index( table, expr->u.propval->name, &column ) == S_OK;
++    if (expr->type == EXPR_COMPLEX)
++        return is_known_expr( table, expr->u.expr.left ) && is_known_expr( table, expr->u.expr.right );
++    if (expr->type == EXPR_UNARY) return is_known_expr( table, expr->u.expr.left );
++    return TRUE;
+ }
+ 
++/* asking for something the class does not have */
++static BOOL is_valid_view( const struct view *view, const struct table *table )
++{
++    const struct property *prop;
++    UINT column;
++
++    if (!(table->flags & TABLE_FLAG_KNOWN)) return TRUE;
++    for (prop = view->proplist; prop; prop = prop->next)
++        if (prop->name[0] != '_' && get_column_index( table, prop->name, &column ) != S_OK) return FALSE;
++    return is_known_expr( table, view->cond );
++}
++
+ static HRESULT exec_select_view( struct view *view )
+ {
+     UINT i, j = 0, len;
+@@ -702,6 +690,7 @@
+     if (!view->table_count) return S_OK;
+ 
+     table = view->table[0];
++    if (!is_valid_view( view, table )) return WBEM_E_INVALID_QUERY;
+     if (table->fill) status = table->fill( table, view->cond );
+     if (status == FILL_STATUS_FAILED) return WBEM_E_FAILED;
+ 
+@@ -791,13 +780,51 @@
+     if (hr != S_OK) goto done;
+     hr = execute_view( query->view );
+     if (hr != S_OK) goto done;
+-    hr = EnumWbemClassObject_create( query, (void **)result );
++    hr = EnumWbemClassObject_create( query, S_OK, (void **)result );
++
++done:
++    release_query( query );
++    return hr;
++}
++
++/* only the class itself is in it */
++HRESULT create_class_enum( enum wbm_namespace ns, struct table *table, IEnumWbemClassObject **result )
++{
++    struct table *class;
++    struct query *query;
++    HRESULT hr = E_OUTOFMEMORY;
+ 
++    if (!(query = create_query( ns ))) return E_OUTOFMEMORY;
++    if (!(class = create_class_table( table ))) goto done;
++    if (!(query->view = calloc( 1, sizeof(*query->view) )) || append_table( query->view, class ) != S_OK)
++    {
++        release_table( class );
++        goto done;
++    }
++    query->view->type = VIEW_TYPE_SELECT;
++    query->view->ns = ns;
++    if (!(query->view->result = calloc( 1, sizeof(*query->view->result) ))) goto done;
++    query->view->result_count = 1;
++    hr = EnumWbemClassObject_create( query, S_OK, (void **)result );
++
+ done:
+     release_query( query );
+     return hr;
+ }
+ 
++/* what Windows gives when nobody waits for the answer: the error comes with the first object asked for */
++HRESULT create_failed_enum( enum wbm_namespace ns, HRESULT error, IEnumWbemClassObject **result )
++{
++    struct query *query;
++    HRESULT hr;
++
++    if (!(query = create_query( ns ))) return E_OUTOFMEMORY;
++    if ((query->view = calloc( 1, sizeof(*query->view) ))) hr = EnumWbemClassObject_create( query, error, (void **)result );
++    else hr = E_OUTOFMEMORY;
++    release_query( query );
++    return hr;
++}
++
+ BOOL is_result_prop( const struct view *view, const WCHAR *name )
+ {
+     const struct property *prop = view->proplist;
+@@ -962,7 +989,7 @@
+         if (ret)
+         {
+             V_VT( ret ) = VT_I4;
+-            V_I4( ret ) = WBEM_GENUS_INSTANCE; /* FIXME */
++            V_I4( ret ) = (view->table[table_index]->flags & TABLE_FLAG_CLASS) ? WBEM_GENUS_CLASS : WBEM_GENUS_INSTANCE;
+         }
+         if (type) *type = CIM_SINT32;
+         return S_OK;
+@@ -1217,9 +1244,14 @@
+     if (hr != S_OK) return hr;
+ 
+     if (type) *type = table->columns[column].type & COL_TYPE_MASK;
+-    if (flavor) *flavor = 0;
++    if (flavor) *flavor = is_null_column( table, column ) ? WBEM_FLAVOR_ORIGIN_PROPAGATED : 0;
+ 
+     if (!ret) return S_OK;
++    if (is_null_column( table, column ))
++    {
++        set_variant( VT_NULL, 0, NULL, ret );
++        return S_OK;
++    }
+ 
+     vartype = to_vartype( table->columns[column].type & CIM_TYPE_MASK );
+     if (table->columns[column].type & CIM_FLAG_ARRAY)
+--- a/dlls/wbemprox/services.c
++++ b/dlls/wbemprox/services.c
+@@ -342,6 +342,53 @@
+     free( path->class );
+     free( path->filter );
+     free( path );
++}
++
++/* Keainie: in a path a text between single quotes is taken as it is, one between double quotes has
++ * its backslashes doubled. Queries know only the second kind, and "AND" where paths have commas. */
++static WCHAR *build_filter( const WCHAR *str )
++{
++    WCHAR *ret, *dst;
++    const WCHAR *p, *end;
++
++    if (!(ret = dst = malloc( (lstrlenW( str ) * 5 + 1) * sizeof(WCHAR) ))) return NULL;
++    for (p = str; *p; p++)
++    {
++        if (*p == ',')
++        {
++            lstrcpyW( dst, L" AND " );
++            dst += 5;
++        }
++        else if (*p == '"')
++        {
++            *dst++ = *p++;
++            for (; *p && *p != '"'; p++)
++            {
++                if (*p == '\\' && p[1]) *dst++ = *p++;
++                *dst++ = *p;
++            }
++            *dst++ = '"';
++            if (!*p) break;
++        }
++        else if (*p == '\'' && (end = wcschr( p + 1, '\'' )))
++        {
++            const WCHAR *q;
++            BOOL doubled = TRUE;
++
++            /* scripts double the backslashes here too; that works for files, where Windows does not mind */
++            for (q = p + 1; doubled && q < end; q++) if (*q == '\\') doubled = (*++q == '\\');
++            *dst++ = '"';
++            for (p++; p < end; p++)
++            {
++                if (*p == '"' || (*p == '\\' && !doubled)) *dst++ = '\\';
++                *dst++ = *p;
++            }
++            *dst++ = '"';
++        }
++        else *dst++ = *p;
++    }
++    *dst = 0;
++    return ret;
+ }
+ 
+ HRESULT parse_path( const WCHAR *str, struct path **ret )
+@@ -375,7 +422,8 @@
+         }
+ 
+         len = p - q;
+-        if (!GetComputerNameW( server, &server_len ) || server_len != len || wcsnicmp( q, server, server_len ))
++        if ((len != 1 || *q != '.') &&
++            (!GetComputerNameW( server, &server_len ) || server_len != len || wcsnicmp( q, server, server_len )))
+         {
+             free( path );
+             return WBEM_E_NOT_SUPPORTED;
+@@ -411,46 +459,47 @@
+     path->class[len] = 0;
+     path->class_len = len;
+ 
++    if (!wcscmp( p, L"=@" )) p += 2; /* there is only one */
+     if (p[0] == '.' && p[1])
+     {
+-        q = ++p;
+-        while (*q) q++;
+-
+-        len = q - p;
+-        if (!(path->filter = malloc( (len + 1) * sizeof(WCHAR) )))
++        if (!(path->filter = build_filter( p + 1 )))
+         {
+             free_path( path );
+             return E_OUTOFMEMORY;
+         }
+-        memcpy( path->filter, p, len * sizeof(WCHAR) );
+-        path->filter[len] = 0;
+-        path->filter_len = len;
++        path->filter_len = lstrlenW( path->filter );
+     }
+     else if (p[0] == '=' && p[1])
+     {
+-        WCHAR *key;
++        WCHAR *key, *value;
+         UINT len_key;
+ 
+-        while (*q) q++;
+-        len = q - p;
+-
+         if (!(key = get_first_key_property( WBEMPROX_NAMESPACE_CIMV2, path->class )))
+         {
+             free_path( path );
+             return WBEM_E_INVALID_OBJECT_PATH;
+         }
+         len_key = wcslen( key );
++        if (!(value = build_filter( p )))
++        {
++            free( key );
++            free_path( path );
++            return E_OUTOFMEMORY;
++        }
++        len = lstrlenW( value );
+ 
+         if (!(path->filter = malloc( (len + len_key + 1) * sizeof(WCHAR) )))
+         {
++            free( value );
+             free( key );
+             free_path( path );
+             return E_OUTOFMEMORY;
+         }
+         wcscpy( path->filter, key );
+-        memcpy( path->filter + len_key, p, len * sizeof(WCHAR) );
++        memcpy( path->filter + len_key, value, len * sizeof(WCHAR) );
+         path->filter_len = len + len_key;
+         path->filter[path->filter_len] = 0;
++        free( value );
+         free( key );
+     }
+     else if (p[0])
+@@ -500,6 +549,7 @@
+ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassObject **obj )
+ {
+     IEnumWbemClassObject *iter;
++    struct table *table;
+     struct path *path;
+     ULONG count;
+     HRESULT hr;
+@@ -507,9 +557,21 @@
+     hr = parse_path( object_path, &path );
+     if (hr != S_OK) return hr;
+ 
+-    hr = create_instance_enum( ns, path, &iter );
++    if (!(table = create_table( ns, path->class )))
++    {
++        hr = path->filter ? WBEM_E_INVALID_CLASS : WBEM_E_NOT_FOUND;
++        free_path( path );
++        return hr;
++    }
++    /* a name alone asks for the class. Those without all their properties keep giving their first row */
++    if (!path->filter && !wcschr( object_path, '=' ) && (table->flags & TABLE_FLAG_KNOWN))
++        hr = create_class_enum( ns, table, &iter );
++    else
++        hr = create_instance_enum( ns, path, &iter );
++    release_table( table );
+     if (hr != S_OK)
+     {
++        if (hr == WBEM_E_INVALID_QUERY) hr = WBEM_E_INVALID_OBJECT_PATH;
+         free_path( path );
+         return hr;
+     }
+@@ -710,12 +772,16 @@
+ {
+     struct wbem_services *services = impl_from_IWbemServices( iface );
+ 
++    HRESULT hr;
++
+     TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage),
+            debugstr_w(strQuery), lFlags, pCtx, ppEnum );
+ 
+     if (!strQueryLanguage || !strQuery || !strQuery[0]) return WBEM_E_INVALID_PARAMETER;
+     if (wcsicmp( strQueryLanguage, L"WQL" )) return WBEM_E_INVALID_QUERY_TYPE;
+-    return exec_query( services->ns, strQuery, ppEnum );
++    hr = exec_query( services->ns, strQuery, ppEnum );
++    if (FAILED(hr) && (lFlags & WBEM_FLAG_RETURN_IMMEDIATELY)) hr = create_failed_enum( services->ns, hr, ppEnum );
++    return hr;
+ }
+ 
+ static void async_exec_query( struct async_header *hdr )
+@@ -911,7 +977,7 @@
+     hr = execute_view( query->view );
+     if (hr != S_OK) goto done;
+ 
+-    hr = EnumWbemClassObject_create( query, (void **)&result );
++    hr = EnumWbemClassObject_create( query, S_OK, (void **)&result );
+     if (hr != S_OK) goto done;
+ 
+     table = get_view_table( query->view, 0 );
+--- a/dlls/wbemprox/table.c
++++ b/dlls/wbemprox/table.c
+@@ -88,6 +88,7 @@
+ 
+ static UINT get_column_size( const struct table *table, UINT column )
+ {
++    if (table->columns[column].type & COL_FLAG_ABSENT) return 0;
+     return get_type_size( table->columns[column].type & COL_TYPE_MASK );
+ }
+ 
+@@ -103,11 +104,56 @@
+     return get_column_offset( table, table->num_cols - 1 ) + get_column_size( table, table->num_cols - 1 );
+ }
+ 
++BOOL is_null_column( const struct table *table, UINT column )
++{
++    return (table->columns[column].type & COL_FLAG_ABSENT) && !table->columns[column].value;
++}
++
++static const WCHAR *get_computer_name(void)
++{
++    static WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
++    DWORD len = ARRAY_SIZE(name);
++
++    if (!name[0]) GetComputerNameW( name, &len );
++    return name;
++}
++
++/* Keainie: a property that Windows has and the records do not. Its value is the one of another
++ * property ("=Name" or "=Size/512"), a text or a number, or none at all. */
++static LONGLONG get_absent_value( const struct table *table, UINT row, UINT column )
++{
++    const WCHAR *value = table->columns[column].value, *end;
++    UINT type = table->columns[column].type & COL_TYPE_MASK, other;
++    LONGLONG ret = 0;
++    WCHAR name[64];
++
++    if (!value) return 0;
++    if (value[0] == '=')
++    {
++        if (!(end = wcschr( ++value, '/' ))) end = value + lstrlenW( value );
++        lstrcpynW( name, value, min( end - value + 1, ARRAY_SIZE(name) ) );
++        if (get_column_index( table, name, &other ) != S_OK || other == column) return 0;
++        if (get_value( table, row, other, &ret ) != S_OK) return 0;
++        if (*end) ret /= _wtoi( end + 1 );
++        return ret;
++    }
++    if (type != CIM_STRING) return _wtoi64( value );
++    if (!wcscmp( value, L"%class" )) value = table->name;
++    else if (!wcscmp( value, L"%computer" )) value = get_computer_name();
++    return (INT_PTR)value;
++}
++
+ HRESULT get_value( const struct table *table, UINT row, UINT column, LONGLONG *val )
+ {
+     UINT col_offset, row_size;
+     const BYTE *ptr;
+ 
++    if (table->columns[column].type & COL_FLAG_ABSENT)
++    {
++        *val = get_absent_value( table, row, column );
++        return S_OK;
++    }
++
+     col_offset = get_column_offset( table, column );
+     row_size = get_row_size( table );
+     ptr = table->data + row * row_size + col_offset;
+@@ -160,15 +206,31 @@
+         break;
+     }
+     return S_OK;
++}
++
++/* the text as it is written between quotes */
++WCHAR *escape_string( const WCHAR *str )
++{
++    WCHAR *ret, *p;
++
++    if (!(ret = p = malloc( (lstrlenW( str ) * 2 + 1) * sizeof(WCHAR) ))) return NULL;
++    for (; *str; str++)
++    {
++        if (*str == '\\' || *str == '\"') *p++ = '\\';
++        *p++ = *str;
++    }
++    *p = 0;
++    return ret;
+ }
+ 
+ BSTR get_value_bstr( const struct table *table, UINT row, UINT column )
+ {
+     LONGLONG val;
+     BSTR ret;
+-    WCHAR number[22];
++    WCHAR number[22], *text;
+     UINT len;
+ 
++    if (is_null_column( table, column )) return NULL;
+     if (table->columns[column].type & CIM_FLAG_ARRAY)
+     {
+         FIXME("array to string conversion not handled\n");
+@@ -185,10 +247,10 @@
+     case CIM_DATETIME:
+     case CIM_REFERENCE:
+     case CIM_STRING:
+-        if (!val) return NULL;
+-        len = lstrlenW( (const WCHAR *)(INT_PTR)val ) + 2;
+-        if (!(ret = SysAllocStringLen( NULL, len ))) return NULL;
+-        swprintf( ret, len + 1, L"\"%s\"", (const WCHAR *)(INT_PTR)val );
++        if (!val || !(text = escape_string( (const WCHAR *)(INT_PTR)val ))) return NULL;
++        len = lstrlenW( text ) + 2;
++        if ((ret = SysAllocStringLen( NULL, len ))) swprintf( ret, len + 1, L"\"%s\"", text );
++        free( text );
+         return ret;
+ 
+     case CIM_SINT16:
+@@ -222,6 +284,7 @@
+     UINT col_offset, row_size;
+     BYTE *ptr;
+ 
++    if (table->columns[column].type & COL_FLAG_ABSENT) return WBEM_E_FAILED;
+     if ((table->columns[column].type & COL_TYPE_MASK) != type) return WBEM_E_TYPE_MISMATCH;
+ 
+     col_offset = get_column_offset( table, column );
+@@ -366,6 +429,7 @@
+             return NULL;
+         }
+         dst[i].type = src[i].type;
++        dst[i].value = src[i].value; /* those belong to the builtin tables */
+     }
+     return dst;
+ }
+@@ -399,6 +463,7 @@
+         dst->num_rows = dst->num_rows_allocated = src->num_rows;
+     }
+     dst->fill = src->fill;
++    dst->flags = src->flags & TABLE_FLAG_KNOWN;
+ 
+     return dst;
+ }
+@@ -426,6 +491,33 @@
+ 
+     LeaveCriticalSection( &table_list_cs );
+     return NULL;
++}
++
++/* the definition of a class: every property is there and none has a value */
++struct table *create_class_table( const struct table *src )
++{
++    struct table *dst;
++    struct column *columns;
++    UINT i;
++
++    if (!(dst = alloc_table())) return NULL;
++    dst->flags = TABLE_FLAG_KNOWN | TABLE_FLAG_CLASS;
++    dst->name = wcsdup( src->name );
++    dst->columns = columns = dup_columns( src->columns, src->num_cols );
++    dst->num_cols = columns ? src->num_cols : 0;
++    for (i = 0; i < dst->num_cols; i++)
++    {
++        columns[i].type &= ~(COL_FLAG_KEY | COL_FLAG_DYNAMIC);
++        columns[i].value = NULL;
++        if (!(columns[i].type & COL_FLAG_METHOD)) columns[i].type |= COL_FLAG_ABSENT;
++    }
++    if (!dst->name || !columns || !(dst->data = calloc( 1, get_row_size( dst ) + 1 )))
++    {
++        free_table( dst );
++        return NULL;
++    }
++    dst->num_rows = dst->num_rows_allocated = 1;
++    return dst;
+ }
+ 
+ BOOL add_table( enum wbm_namespace ns, struct table *table )
+--- a/dlls/wbemprox/wbemprox_private.h
++++ b/dlls/wbemprox/wbemprox_private.h
+@@ -44,6 +44,7 @@
+ #define COL_FLAG_DYNAMIC 0x00010000
+ #define COL_FLAG_KEY     0x00020000
+ #define COL_FLAG_METHOD  0x00040000
++#define COL_FLAG_ABSENT  0x00080000 /* Keainie: not part of the records, see init_table_list() */
+ 
+ typedef HRESULT (class_method)(IWbemClassObject *object, IWbemContext *context, IWbemClassObject *in_params,
+         IWbemClassObject **out_params);
+@@ -98,6 +99,7 @@
+ {
+     const WCHAR *name;
+     UINT type;
++    const WCHAR *value; /* of an absent column, NULL for none */
+ };
+ 
+ enum fill_status
+@@ -108,6 +110,8 @@
+ };
+ 
+ #define TABLE_FLAG_DYNAMIC 0x00000001
++#define TABLE_FLAG_KNOWN   0x00000002 /* has every property Windows has */
++#define TABLE_FLAG_CLASS   0x00000004 /* the class itself, its properties have no values */
+ 
+ struct table
+ {
+@@ -218,12 +222,15 @@
+ enum wbm_namespace get_namespace_from_string( const WCHAR *namespace );
+ struct table *alloc_table( void );
+ struct table *create_table( enum wbm_namespace, const WCHAR * );
++struct table *create_class_table( const struct table * );
+ struct table *grab_table( struct table * );
+ void release_table( struct table * );
+ BOOL add_table( enum wbm_namespace, struct table * );
+ void free_columns( struct column *, UINT );
+ void free_row_values( const struct table *, UINT );
+ UINT get_type_size( CIMTYPE );
++BOOL is_null_column( const struct table *, UINT );
++WCHAR *escape_string( const WCHAR * );
+ HRESULT eval_cond( const struct table *, UINT, const struct expr *, LONGLONG *, UINT * );
+ HRESULT get_column_index( const struct table *, const WCHAR *, UINT * );
+ HRESULT get_value( const struct table *, UINT, UINT, LONGLONG * );
+@@ -251,7 +258,9 @@
+ HRESULT WbemContext_create(void **, REFIID);
+ HRESULT create_class_object(enum wbm_namespace ns, const WCHAR *, IEnumWbemClassObject *, UINT,
+                             struct record *, IWbemClassObject **);
+-HRESULT EnumWbemClassObject_create(struct query *, LPVOID *);
++HRESULT EnumWbemClassObject_create( struct query *, HRESULT, LPVOID * );
++HRESULT create_class_enum( enum wbm_namespace, struct table *, IEnumWbemClassObject ** );
++HRESULT create_failed_enum( enum wbm_namespace, HRESULT, IEnumWbemClassObject ** );
+ HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *, LPVOID *);
+ 
+ HRESULT process_get_owner(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+--- a/dlls/wbemprox/wql.y
++++ b/dlls/wbemprox/wql.y
+@@ -81,7 +81,8 @@
+ static WCHAR *get_string( struct parser *parser, const struct string *str )
+ {
+     const WCHAR *p = str->data;
+-    int len = str->len;
++    int i, j, len = str->len;
++    BOOL quoted = FALSE;
+     WCHAR *ret;
+ 
+     if ((p[0] == '\"' && p[len - 1] != '\"') ||
+@@ -89,12 +90,22 @@
+     if ((p[0] == '\"' && p[len - 1] == '\"') ||
+         (p[0] == '\'' && p[len - 1] == '\''))
+     {
++        quoted = TRUE;
+         p++;
+         len -= 2;
+     }
+     if (!(ret = alloc_mem( parser, (len + 1) * sizeof(WCHAR) ))) return NULL;
+-    memcpy( ret, p, len * sizeof(WCHAR) );
+-    ret[len] = 0;
++    for (i = j = 0; i < len; i++)
++    {
++        /* Keainie: Windows refuses any other character after a backslash */
++        if (quoted && p[i] == '\\' && (++i == len || (p[i] != '\\' && p[i] != '\'' && p[i] != '\"')))
++        {
++            parser->error = WBEM_E_INVALID_QUERY;
++            return NULL;
++        }
++        ret[j++] = p[i];
++    }
++    ret[j] = 0;
+     return ret;
+ }
+ 
+@@ -794,6 +805,7 @@
+         for (i = 1; s[i]; i++)
+         {
+             if (s[i] == s[0]) break;
++            if (s[i] == '\\' && s[i + 1]) i++;
+         }
+         if (s[i]) i++;
+         *token = TK_STRING;

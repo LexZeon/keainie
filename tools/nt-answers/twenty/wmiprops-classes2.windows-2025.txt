@@ -1,0 +1,416 @@
+class Win32_DesktopMonitor 0
+  Availability 12 3
+  Bandwidth 13 1
+  Caption 8 8
+  ConfigManagerErrorCode 13 3
+  ConfigManagerUserConfig b b
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  DisplayType 12 1
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  InstallDate 65 1
+  IsLocked b 1
+  LastErrorCode 13 1
+  MonitorManufacturer 8 8
+  MonitorType 8 8
+  Name 8 8
+  PixelsPerXLogicalInch 13 3
+  PixelsPerYLogicalInch 13 3
+  PNPDeviceID 8 8
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  ScreenHeight 13 3
+  ScreenWidth 13 3
+  Status 8 8
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  method SetPowerState
+  method Reset
+class Win32_Directory 0
+  AccessMask 13 1
+  Archive b 1
+  Caption 8 8
+  Compressed b 1
+  CompressionMethod 8 1
+  CreationClassName 8 8
+  CreationDate 65 1
+  CSCreationClassName 8 8
+  CSName 8 8
+  Description 8 8
+  Drive 8 8
+  EightDotThreeFileName 8 8
+  Encrypted b 1
+  EncryptionMethod 8 1
+  Extension 8 8
+  FileName 8 8
+  FileSize 15 1
+  FileType 8 8
+  FSCreationClassName 8 8
+  FSName 8 8
+  Hidden b 1
+  InstallDate 65 1
+  InUseCount 15 1
+  LastAccessed 65 1
+  LastModified 65 1
+  Name 8 8
+  Path 8 8
+  Readable b b
+  Status 8 8
+  System b 1
+  Writeable b 1
+  method TakeOwnerShip
+  method ChangeSecurityPermissions
+  method Copy
+  method Rename
+  method Delete
+  method Compress
+  method Uncompress
+  method TakeOwnerShipEx
+  method ChangeSecurityPermissionsEx
+  method CopyEx
+  method DeleteEx
+  method CompressEx
+  method UncompressEx
+  method GetEffectivePermission
+class Win32_DiskDrive 0
+  Availability 12 1
+  BytesPerSector 13 3
+  Capabilities 2012 2003
+  CapabilityDescriptions 2008 2008
+  Caption 8 8
+  CompressionMethod 8 1
+  ConfigManagerErrorCode 13 3
+  ConfigManagerUserConfig b b
+  CreationClassName 8 8
+  DefaultBlockSize 15 1
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorMethodology 8 1
+  FirmwareRevision 8 8
+  Index 13 3
+  InstallDate 65 1
+  InterfaceType 8 8
+  LastErrorCode 13 1
+  Manufacturer 8 8
+  MaxBlockSize 15 1
+  MaxMediaSize 15 1
+  MediaLoaded b b
+  MediaType 8 8
+  MinBlockSize 15 1
+  Model 8 8
+  Name 8 8
+  NeedsCleaning b 1
+  NumberOfMediaSupported 13 1
+  Partitions 13 3
+  PNPDeviceID 8 8
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  SCSIBus 13 3
+  SCSILogicalUnit 12 3
+  SCSIPort 12 3
+  SCSITargetId 12 3
+  SectorsPerTrack 13 3
+  SerialNumber 8 1
+  Signature 13 3
+  Size 15 8
+  Status 8 8
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  TotalCylinders 15 8
+  TotalHeads 13 3
+  TotalSectors 15 8
+  TotalTracks 15 8
+  TracksPerCylinder 13 3
+  method SetPowerState
+  method Reset
+class Win32_DiskDriveToDiskPartition 0
+  Antecedent 66 8
+  Dependent 66 8
+class Win32_DiskPartition 0
+  Access 12 1
+  Availability 12 1
+  BlockSize 15 8
+  Bootable b b
+  BootPartition b b
+  Caption 8 8
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  DiskIndex 13 3
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorMethodology 8 1
+  HiddenSectors 13 1
+  Index 13 3
+  InstallDate 65 1
+  LastErrorCode 13 1
+  Name 8 8
+  NumberOfBlocks 15 8
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  PrimaryPartition b b
+  Purpose 8 1
+  RewritePartition b 1
+  Size 15 8
+  StartingOffset 15 8
+  Status 8 1
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  Type 8 8
+  method SetPowerState
+  method Reset
+class Win32_DisplayControllerConfiguration 0
+  BitsPerPixel 13 3
+  Caption 8 8
+  ColorPlanes 13 3
+  Description 8 8
+  DeviceEntriesInAColorTable 13 3
+  DeviceSpecificPens 13 3
+  HorizontalResolution 13 3
+  Name 8 8
+  RefreshRate 3 3
+  ReservedSystemPaletteEntries 13 1
+  SettingID 8 8
+  SystemPaletteEntries 13 1
+  VerticalResolution 13 3
+  VideoMode 8 8
+class Win32_IP4RouteTable 0
+  Age 13 3
+  Caption 8 8
+  Description 8 8
+  Destination 8 8
+  Information 8 8
+  InstallDate 65 1
+  InterfaceIndex 3 3
+  Mask 8 8
+  Metric1 3 3
+  Metric2 3 3
+  Metric3 3 3
+  Metric4 3 3
+  Metric5 3 3
+  Name 8 8
+  NextHop 8 8
+  Protocol 13 3
+  Status 8 1
+  Type 13 3
+class Win32_LocalTime 0
+  Day 13 3
+  DayOfWeek 13 3
+  Hour 13 3
+  Milliseconds 13 1
+  Minute 13 3
+  Month 13 3
+  Quarter 13 3
+  Second 13 3
+  WeekInMonth 13 3
+  Year 13 3
+class Win32_LogicalDisk 0
+  Access 12 3
+  Availability 12 1
+  BlockSize 15 1
+  Caption 8 8
+  Compressed b b
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  DriveType 13 3
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorMethodology 8 1
+  FileSystem 8 8
+  FreeSpace 15 8
+  InstallDate 65 1
+  LastErrorCode 13 1
+  MaximumComponentLength 13 3
+  MediaType 13 3
+  Name 8 8
+  NumberOfBlocks 15 1
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  ProviderName 8 1
+  Purpose 8 1
+  QuotasDisabled b b
+  QuotasIncomplete b b
+  QuotasRebuilding b b
+  Size 15 8
+  Status 8 1
+  StatusInfo 12 1
+  SupportsDiskQuotas b b
+  SupportsFileBasedCompression b b
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  VolumeDirty b b
+  VolumeName 8 8
+  VolumeSerialNumber 8 8
+  method SetPowerState
+  method Reset
+  method Chkdsk
+  method ScheduleAutoChk
+  method ExcludeFromAutochk
+class Win32_LogicalDiskToPartition 0
+  Antecedent 66 8
+  Dependent 66 8
+  EndingAddress 15 8
+  StartingAddress 15 8
+class Win32_NetworkAdapter 0
+  AdapterType 8 1
+  AdapterTypeId 12 1
+  AutoSense b 1
+  Availability 12 3
+  Caption 8 8
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  GUID 8 1
+  Index 13 3
+  InstallDate 65 1
+  Installed b b
+  InterfaceIndex 13 3
+  LastErrorCode 13 1
+  MACAddress 8 1
+  Manufacturer 8 1
+  MaxNumberControlled 13 3
+  MaxSpeed 15 1
+  Name 8 8
+  NetConnectionID 8 1
+  NetConnectionStatus 12 1
+  NetEnabled b 1
+  NetworkAddresses 2008 1
+  PermanentAddress 8 1
+  PhysicalAdapter b b
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b b
+  ProductName 8 8
+  ServiceName 8 1
+  Speed 15 1
+  Status 8 1
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  TimeOfLastReset 65 8
+  method SetPowerState
+  method Reset
+  method Enable
+  method Disable
+class Win32_NetworkAdapterConfiguration 0
+  ArpAlwaysSourceRoute b 1
+  ArpUseEtherSNAP b 1
+  Caption 8 8
+  DatabasePath 8 1
+  DeadGWDetectEnabled b 1
+  DefaultIPGateway 2008 1
+  DefaultTOS 11 1
+  DefaultTTL 11 1
+  Description 8 8
+  DHCPEnabled b b
+  DHCPLeaseExpires 65 1
+  DHCPLeaseObtained 65 1
+  DHCPServer 8 1
+  DNSDomain 8 1
+  DNSDomainSuffixSearchOrder 2008 1
+  DNSEnabledForWINSResolution b 1
+  DNSHostName 8 1
+  DNSServerSearchOrder 2008 1
+  DomainDNSRegistrationEnabled b 1
+  ForwardBufferMemory 13 1
+  FullDNSRegistrationEnabled b 1
+  GatewayCostMetric 2012 1
+  IGMPLevel 11 1
+  Index 13 3
+  InterfaceIndex 13 3
+  IPAddress 2008 1
+  IPConnectionMetric 13 1
+  IPEnabled b b
+  IPFilterSecurityEnabled b 1
+  IPPortSecurityEnabled b 1
+  IPSecPermitIPProtocols 2008 1
+  IPSecPermitTCPPorts 2008 1
+  IPSecPermitUDPPorts 2008 1
+  IPSubnet 2008 1
+  IPUseZeroBroadcast b 1
+  IPXAddress 8 1
+  IPXEnabled b 1
+  IPXFrameType 2013 1
+  IPXMediaType 13 1
+  IPXNetworkNumber 2008 1
+  IPXVirtualNetNumber 8 1
+  KeepAliveInterval 13 1
+  KeepAliveTime 13 1
+  MACAddress 8 1
+  MTU 13 1
+  NumForwardPackets 13 1
+  PMTUBHDetectEnabled b 1
+  PMTUDiscoveryEnabled b 1
+  ServiceName 8 8
+  SettingID 8 8
+  TcpipNetbiosOptions 13 1
+  TcpMaxConnectRetransmissions 13 1
+  TcpMaxDataRetransmissions 13 1
+  TcpNumConnections 13 1
+  TcpUseRFC1122UrgentPointer b 1
+  TcpWindowSize 12 1
+  WINSEnableLMHostsLookup b 1
+  WINSHostLookupFile 8 1
+  WINSPrimaryServer 8 1
+  WINSScopeID 8 1
+  WINSSecondaryServer 8 1
+  method EnableDHCP
+  method RenewDHCPLease
+  method RenewDHCPLeaseAll
+  method ReleaseDHCPLease
+  method ReleaseDHCPLeaseAll
+  method EnableStatic
+  method SetGateways
+  method EnableDNS
+  method SetDNSDomain
+  method SetDNSServerSearchOrder
+  method SetDNSSuffixSearchOrder
+  method SetDynamicDNSRegistration
+  method SetIPConnectionMetric
+  method SetWINSServer
+  method EnableWINS
+  method SetTcpipNetbios
+  method EnableIPSec
+  method DisableIPSec
+  method SetIPXVirtualNetworkNumber
+  method SetIPXFrameTypeNetworkPairs
+  method SetDatabasePath
+  method SetIPUseZeroBroadcast
+  method SetArpAlwaysSourceRoute
+  method SetArpUseEtherSNAP
+  method SetDefaultTOS
+  method SetDefaultTTL
+  method SetDeadGWDetect
+  method SetPMTUBHDetect
+  method SetPMTUDiscovery
+  method SetForwardBufferMemory
+  method SetIGMPLevel
+  method SetKeepAliveInterval
+  method SetKeepAliveTime
+  method SetMTU
+  method SetNumForwardPackets
+  method SetTcpMaxConnectRetransmissions
+  method SetTcpMaxDataRetransmissions
+  method SetTcpNumConnections
+  method SetTcpUseRFC1122UrgentPointer
+  method SetTcpWindowSize
+  method EnableIPFilterSec
+done

@@ -1,0 +1,634 @@
+class Win32_PageFileUsage 0
+  AllocatedBaseSize 13 3
+  Caption 8 8
+  CurrentUsage 13 3
+  Description 8 8
+  InstallDate 65 8
+  Name 8 8
+  PeakUsage 13 3
+  Status 8 1
+  TempPageFile b b
+class Win32_PhysicalMedia 0
+  Capacity 15 1
+  Caption 8 1
+  CleanerMedia b 1
+  CreationClassName 8 1
+  Description 8 1
+  HotSwappable b 1
+  InstallDate 65 1
+  Manufacturer 8 1
+  MediaDescription 8 1
+  MediaType 12 1
+  Model 8 1
+  Name 8 1
+  OtherIdentifyingInfo 8 1
+  PartNumber 8 1
+  PoweredOn b 1
+  Removable b 1
+  Replaceable b 1
+  SerialNumber 8 1
+  SKU 8 1
+  Status 8 1
+  Tag 8 8
+  Version 8 1
+  WriteProtectOn b 1
+class Win32_PhysicalMemory 0
+  Attributes 13 3
+  BankLabel 8 8
+  Capacity 15 8
+  Caption 8 8
+  ConfiguredClockSpeed 13 3
+  ConfiguredVoltage 13 3
+  CreationClassName 8 8
+  DataWidth 12 1
+  Description 8 8
+  DeviceLocator 8 8
+  FormFactor 12 3
+  HotSwappable b 1
+  InstallDate 65 1
+  InterleaveDataDepth 12 3
+  InterleavePosition 13 3
+  Manufacturer 8 8
+  MaxVoltage 13 3
+  MemoryType 12 3
+  MinVoltage 13 3
+  Model 8 1
+  Name 8 8
+  OtherIdentifyingInfo 8 1
+  PartNumber 8 8
+  PositionInRow 13 1
+  PoweredOn b 1
+  Removable b 1
+  Replaceable b 1
+  SerialNumber 8 8
+  SKU 8 1
+  SMBIOSMemoryType 13 3
+  Speed 13 1
+  Status 8 1
+  Tag 8 8
+  TotalWidth 12 1
+  TypeDetail 12 3
+  Version 8 1
+class Win32_PhysicalMemoryArray 0
+  Caption 8 8
+  CreationClassName 8 8
+  Depth 4 1
+  Description 8 8
+  Height 4 1
+  HotSwappable b 1
+  InstallDate 65 1
+  Location 12 3
+  Manufacturer 8 1
+  MaxCapacity 13 3
+  MaxCapacityEx 15 8
+  MemoryDevices 12 3
+  MemoryErrorCorrection 12 3
+  Model 8 1
+  Name 8 8
+  OtherIdentifyingInfo 8 1
+  PartNumber 8 1
+  PoweredOn b 1
+  Removable b 1
+  Replaceable b 1
+  SerialNumber 8 1
+  SKU 8 1
+  Status 8 1
+  Tag 8 8
+  Use 12 3
+  Version 8 1
+  Weight 4 1
+  Width 4 1
+  method IsCompatible
+class Win32_PnPEntity 0
+  Availability 12 1
+  Caption 8 8
+  ClassGuid 8 8
+  CompatibleID 2008 1
+  ConfigManagerErrorCode 13 3
+  ConfigManagerUserConfig b b
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  HardwareID 2008 2008
+  InstallDate 65 1
+  LastErrorCode 13 1
+  Manufacturer 8 8
+  Name 8 8
+  PNPClass 8 8
+  PNPDeviceID 8 8
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  Present b b
+  Service 8 1
+  Status 8 8
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  method SetPowerState
+  method Reset
+  method Enable
+  method Disable
+  method GetDeviceProperties
+class Win32_Printer 0
+  Attributes 13 3
+  Availability 12 1
+  AvailableJobSheets 2008 1
+  AveragePagesPerMinute 13 3
+  Capabilities 2012 2003
+  CapabilityDescriptions 2008 2008
+  Caption 8 8
+  CharSetsSupported 2008 1
+  Comment 8 1
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  CurrentCapabilities 2012 1
+  CurrentCharSet 8 1
+  CurrentLanguage 12 1
+  CurrentMimeType 8 1
+  CurrentNaturalLanguage 8 1
+  CurrentPaperType 8 1
+  Default b b
+  DefaultCapabilities 2012 1
+  DefaultCopies 13 1
+  DefaultLanguage 12 1
+  DefaultMimeType 8 1
+  DefaultNumberUp 13 1
+  DefaultPaperType 8 1
+  DefaultPriority 13 3
+  Description 8 1
+  DetectedErrorState 12 3
+  DeviceID 8 8
+  Direct b b
+  DoCompleteFirst b b
+  DriverName 8 8
+  EnableBIDI b b
+  EnableDevQueryPrint b b
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorInformation 2008 1
+  ExtendedDetectedErrorState 12 3
+  ExtendedPrinterStatus 12 3
+  Hidden b b
+  HorizontalResolution 13 3
+  InstallDate 65 1
+  JobCountSinceLastReset 13 3
+  KeepPrintedJobs b b
+  LanguagesSupported 2012 2003
+  LastErrorCode 13 1
+  Local b b
+  Location 8 1
+  MarkingTechnology 12 1
+  MaxCopies 13 1
+  MaxNumberUp 13 1
+  MaxSizeSupported 13 1
+  MimeTypesSupported 2008 1
+  Name 8 8
+  NaturalLanguagesSupported 2008 1
+  Network b b
+  PaperSizesSupported 2012 2003
+  PaperTypesAvailable 2008 1
+  Parameters 8 1
+  PNPDeviceID 8 1
+  PortName 8 8
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  PrinterPaperNames 2008 2008
+  PrinterState 13 3
+  PrinterStatus 12 3
+  PrintJobDataType 8 8
+  PrintProcessor 8 8
+  Priority 13 3
+  Published b b
+  Queued b b
+  RawOnly b b
+  SeparatorFile 8 1
+  ServerName 8 1
+  Shared b b
+  ShareName 8 1
+  SpoolEnabled b b
+  StartTime 65 1
+  Status 8 8
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  TimeOfLastReset 65 1
+  UntilTime 65 1
+  VerticalResolution 13 3
+  WorkOffline b b
+  method SetPowerState
+  method Reset
+  method Pause
+  method Resume
+  method CancelAllJobs
+  method AddPrinterConnection
+  method RenamePrinter
+  method PrintTestPage
+  method SetDefaultPrinter
+  method GetSecurityDescriptor
+  method SetSecurityDescriptor
+class Win32_QuickFixEngineering 0
+  Caption 8 8
+  CSName 8 8
+  Description 8 8
+  FixComments 8 8
+  HotFixID 8 8
+  InstallDate 65 1
+  InstalledBy 8 8
+  InstalledOn 8 8
+  Name 8 1
+  ServicePackInEffect 8 8
+  Status 8 1
+class Win32_SID 0
+  none 80041024
+  AccountName 8
+  BinaryRepresentation 2011
+  ReferencedDomainName 8
+  SID 8
+  SidLength 13
+class Win32_SoundDevice 0
+  none 1
+  Availability 12
+  Caption 8
+  ConfigManagerErrorCode 13
+  ConfigManagerUserConfig b
+  CreationClassName 8
+  Description 8
+  DeviceID 8
+  DMABufferSize 12
+  ErrorCleared b
+  ErrorDescription 8
+  InstallDate 65
+  LastErrorCode 13
+  Manufacturer 8
+  MPU401Address 13
+  Name 8
+  PNPDeviceID 8
+  PowerManagementCapabilities 2012
+  PowerManagementSupported b
+  ProductName 8
+  Status 8
+  StatusInfo 12
+  SystemCreationClassName 8
+  SystemName 8
+  method SetPowerState
+  method Reset
+class Win32_SystemEnclosure 0
+  AudibleAlarm b 1
+  BreachDescription 8 1
+  CableManagementStrategy 8 1
+  Caption 8 8
+  ChassisTypes 2012 2003
+  CreationClassName 8 8
+  CurrentRequiredOrProduced 2 1
+  Depth 4 1
+  Description 8 8
+  HeatGeneration 12 1
+  Height 4 1
+  HotSwappable b 1
+  InstallDate 65 1
+  LockPresent b b
+  Manufacturer 8 8
+  Model 8 1
+  Name 8 8
+  NumberOfPowerCords 12 1
+  OtherIdentifyingInfo 8 1
+  PartNumber 8 1
+  PoweredOn b 1
+  Removable b 1
+  Replaceable b 1
+  SecurityBreach 12 1
+  SecurityStatus 12 3
+  SerialNumber 8 8
+  ServiceDescriptions 2008 1
+  ServicePhilosophy 2012 1
+  SKU 8 1
+  SMBIOSAssetTag 8 8
+  Status 8 1
+  Tag 8 8
+  TypeDescriptions 2008 1
+  Version 8 8
+  VisibleAlarm b 1
+  Weight 4 1
+  Width 4 1
+  method IsCompatible
+class Win32_VideoController 0
+  AcceleratorCapabilities 2012 1
+  AdapterCompatibility 8 8
+  AdapterDACType 8 1
+  AdapterRAM 13 1
+  Availability 12 3
+  CapabilityDescriptions 2008 1
+  Caption 8 8
+  ColorTableEntries 13 1
+  ConfigManagerErrorCode 13 3
+  ConfigManagerUserConfig b b
+  CreationClassName 8 8
+  CurrentBitsPerPixel 13 3
+  CurrentHorizontalResolution 13 3
+  CurrentNumberOfColors 15 8
+  CurrentNumberOfColumns 13 3
+  CurrentNumberOfRows 13 3
+  CurrentRefreshRate 13 3
+  CurrentScanMode 12 3
+  CurrentVerticalResolution 13 3
+  Description 8 8
+  DeviceID 8 8
+  DeviceSpecificPens 13 1
+  DitherType 13 3
+  DriverDate 65 8
+  DriverVersion 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ICMIntent 13 1
+  ICMMethod 13 1
+  InfFilename 8 8
+  InfSection 8 8
+  InstallDate 65 1
+  InstalledDisplayDrivers 8 1
+  LastErrorCode 13 1
+  MaxMemorySupported 13 1
+  MaxNumberControlled 13 1
+  MaxRefreshRate 13 3
+  MinRefreshRate 13 3
+  Monochrome b b
+  Name 8 8
+  NumberOfColorPlanes 12 1
+  NumberOfVideoPages 13 1
+  PNPDeviceID 8 8
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  ProtocolSupported 12 1
+  ReservedSystemPaletteEntries 13 1
+  SpecificationVersion 13 1
+  Status 8 8
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  SystemPaletteEntries 13 1
+  TimeOfLastReset 65 1
+  VideoArchitecture 12 3
+  VideoMemoryType 12 3
+  VideoMode 12 1
+  VideoModeDescription 8 8
+  VideoProcessor 8 1
+  method SetPowerState
+  method Reset
+class Win32_Volume 0
+  Access 12 1
+  Automount b b
+  Availability 12 1
+  BlockSize 15 8
+  BootVolume b b
+  Capacity 15 8
+  Caption 8 8
+  Compressed b b
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 1
+  Description 8 1
+  DeviceID 8 8
+  DirtyBitSet b b
+  DriveLetter 8 8
+  DriveType 13 3
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorMethodology 8 1
+  FileSystem 8 8
+  FreeSpace 15 8
+  IndexingEnabled b b
+  InstallDate 65 1
+  Label 8 8
+  LastErrorCode 13 1
+  MaximumFileNameLength 13 3
+  Name 8 8
+  NumberOfBlocks 15 1
+  PageFilePresent b b
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  Purpose 8 1
+  QuotasEnabled b b
+  QuotasIncomplete b b
+  QuotasRebuilding b b
+  SerialNumber 13 3
+  Status 8 1
+  StatusInfo 12 1
+  SupportsDiskQuotas b b
+  SupportsFileBasedCompression b b
+  SystemCreationClassName 8 1
+  SystemName 8 8
+  SystemVolume b b
+  method SetPowerState
+  method Reset
+  method Chkdsk
+  method ScheduleAutoChk
+  method ExcludeFromAutoChk
+  method Format
+  method Defrag
+  method DefragAnalysis
+  method AddMountPoint
+  method Mount
+  method Dismount
+class Win32_WinSAT 0
+  CPUScore 4 4
+  D3DScore 4 4
+  DiskScore 4 4
+  GraphicsScore 4 4
+  MemoryScore 4 4
+  TimeTaken 8 8
+  WinSATAssessmentState 13 3
+  WinSPRLevel 4 4
+class CIM_DataFile 0
+  none 40004
+  AccessMask 13
+  Archive b
+  Caption 8
+  Compressed b
+  CompressionMethod 8
+  CreationClassName 8
+  CreationDate 65
+  CSCreationClassName 8
+  CSName 8
+  Description 8
+  Drive 8
+  EightDotThreeFileName 8
+  Encrypted b
+  EncryptionMethod 8
+  Extension 8
+  FileName 8
+  FileSize 15
+  FileType 8
+  FSCreationClassName 8
+  FSName 8
+  Hidden b
+  InstallDate 65
+  InUseCount 15
+  LastAccessed 65
+  LastModified 65
+  Manufacturer 8
+  Name 8
+  Path 8
+  Readable b
+  Status 8
+  System b
+  Version 8
+  Writeable b
+  method TakeOwnerShip
+  method ChangeSecurityPermissions
+  method Copy
+  method Rename
+  method Delete
+  method Compress
+  method Uncompress
+  method TakeOwnerShipEx
+  method ChangeSecurityPermissionsEx
+  method CopyEx
+  method DeleteEx
+  method CompressEx
+  method UncompressEx
+  method GetEffectivePermission
+class CIM_LogicalDisk 0
+  Access 12 3
+  Availability 12 1
+  BlockSize 15 1
+  Caption 8 8
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ErrorMethodology 8 1
+  FreeSpace 15 8
+  InstallDate 65 1
+  LastErrorCode 13 1
+  Name 8 8
+  NumberOfBlocks 15 1
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  Purpose 8 1
+  Size 15 8
+  Status 8 1
+  StatusInfo 12 1
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  method SetPowerState
+  method Reset
+class CIM_Processor 0
+  AddressWidth 12 3
+  Availability 12 3
+  Caption 8 8
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CreationClassName 8 8
+  CurrentClockSpeed 13 3
+  DataWidth 12 3
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  Family 12 3
+  InstallDate 65 1
+  LastErrorCode 13 1
+  LoadPercentage 12 3
+  MaxClockSpeed 13 3
+  Name 8 8
+  OtherFamilyDescription 8 1
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b b
+  Role 8 8
+  Status 8 8
+  StatusInfo 12 3
+  Stepping 8 8
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  UniqueId 8 1
+  UpgradeMethod 12 3
+  method SetPowerState
+  method Reset
+class SoftwareLicensingProduct 0
+  ADActivationCsvlkPid 8 8
+  ADActivationCsvlkSkuId 8 8
+  ADActivationObjectDN 8 8
+  ADActivationObjectName 8 8
+  ApplicationID 8 8
+  AutomaticVMActivationHostDigitalPid2 8 8
+  AutomaticVMActivationHostMachineName 8 8
+  AutomaticVMActivationLastActivationTime 65 8
+  Description 8 8
+  DiscoveredKeyManagementServiceMachineIpAddress 8 8
+  DiscoveredKeyManagementServiceMachineName 8 8
+  DiscoveredKeyManagementServiceMachinePort 13 3
+  EvaluationEndDate 65 8
+  ExtendedGrace 13 3
+  GenuineStatus 13 3
+  GracePeriodRemaining 13 3
+  IAID 8 8
+  ID 8 8
+  IsKeyManagementServiceMachine 13 3
+  KeyManagementServiceCurrentCount 13 3
+  KeyManagementServiceFailedRequests 13 3
+  KeyManagementServiceLicensedRequests 13 3
+  KeyManagementServiceLookupDomain 8 8
+  KeyManagementServiceMachine 8 8
+  KeyManagementServiceNonGenuineGraceRequests 13 3
+  KeyManagementServiceNotificationRequests 13 3
+  KeyManagementServiceOOBGraceRequests 13 3
+  KeyManagementServiceOOTGraceRequests 13 3
+  KeyManagementServicePort 13 3
+  KeyManagementServiceProductKeyID 8 8
+  KeyManagementServiceTotalRequests 13 3
+  KeyManagementServiceUnlicensedRequests 13 3
+  LicenseDependsOn 8 1
+  LicenseFamily 8 8
+  LicenseIsAddon b b
+  LicenseStatus 13 3
+  LicenseStatusReason 13 3
+  MachineURL 8 8
+  Name 8 8
+  OfflineInstallationId 8 1
+  PartialProductKey 8 1
+  ProcessorURL 8 8
+  ProductKeyChannel 8 1
+  ProductKeyID 8 1
+  ProductKeyID2 8 1
+  ProductKeyURL 8 8
+  RemainingAppReArmCount 13 3
+  RemainingSkuReArmCount 13 3
+  RequiredClientCount 13 3
+  TokenActivationAdditionalInfo 8 8
+  TokenActivationCertificateThumbprint 8 8
+  TokenActivationGrantNumber 13 3
+  TokenActivationILID 8 8
+  TokenActivationILVID 13 3
+  TrustedTime 65 8
+  UseLicenseURL 8 8
+  ValidationURL 8 8
+  VLActivationInterval 13 3
+  VLActivationType 13 3
+  VLActivationTypeEnabled 13 3
+  VLRenewalInterval 13 3
+  method UninstallProductKey
+  method Activate
+  method DepositOfflineConfirmationId
+  method GetPolicyInformationDWord
+  method GetPolicyInformationString
+  method SetKeyManagementServiceMachine
+  method ClearKeyManagementServiceMachine
+  method SetKeyManagementServicePort
+  method ClearKeyManagementServicePort
+  method SetKeyManagementServiceLookupDomain
+  method ClearKeyManagementServiceLookupDomain
+  method GetTokenActivationGrants
+  method GenerateTokenActivationChallenge
+  method DepositTokenActivationResponse
+  method SetVLActivationTypeEnabled
+  method ClearVLActivationTypeEnabled
+  method ReArmSku
+done

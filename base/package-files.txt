@@ -151,7 +151,7 @@ msxml.dll msxml2.dll msxml3.dll msxml4.dll msxml6.dll mtxdm.dll ncrypt.dll nddea
 netcfgx.dll netprofm.dll netutils.dll newdev.dll ninput.dll normaliz.dll npmshtml.dll npptools.dll nsi.dll
 ntdll.dll ntdsapi.dll ntprint.dll objsel.dll odbc32.dll odbcbcp.dll odbccp32.dll odbccu32.dll ole32.dll
 oleacc.dll oleaut32.dll olecli32.dll oledb32.dll oledlg.dll olepro32.dll olesvr32.dll olethk32.dll
-opcservices.dll opengl32.dll packager.dll pdh.dll photometadatahandler.dll pidgen.dll powrprof.dll printui.dll
+opcservices.dll opengl32.dll packager.dll pdh.dll perfos.dll photometadatahandler.dll pidgen.dll powrprof.dll printui.dll
 prntvpt.dll profapi.dll propsys.dll psapi.dll pstorec.dll pwrshplugin.dll qasf.dll qcap.dll qdvd.dll qedit.dll
 qmgr.dll qmgrprxy.dll quartz.dll query.dll qwave.dll rasapi32.dll rasdlg.dll regapi.dll resampledmo.dll
 resutils.dll riched20.dll riched32.dll rometadata.dll rpcrt4.dll rsabase.dll rsaenh.dll rstrtmgr.dll

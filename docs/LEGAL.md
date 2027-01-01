@@ -72,6 +72,8 @@ DLL 的实现由项目自己写，网页用系统的 WebKit 公开接口。
   只留真 Windows 也照办的那些（`tools/nt-answers/twenty/langs.cpp`）。鸣谢 IANA 和 IETF 的编者。
 - 底座放进 C 盘的 hosts、services、protocol、networks 四份文本（`base/crates/nt/src/etc/`）是自己写的，端口号和协议号照 IANA 公开的登记表
   （Service Name and Transport Protocol Port Number Registry、Protocol Numbers），没有抄 Windows 里那几份的说明文字。
+- 性能计数器的名字（补丁 1044）、WMI 的类名和属性名（补丁 1046）是程序照着要的标识，名单和类型问的是公开接口在真 Windows 上的答案；
+  微软写的说明文字不收，给空的。
 - 终端里看不到提示符那几件，读过 Clink（GPL-3.0）和 ConEmu（BSD-3-Clause）公开的源码，只用来弄清它们等的是哪个系统函数，没有抄一行；
   cmd、`dir`、打字编辑的规矩全从真 Windows 的答案来（`docs/research/cmdline.md`）。不看微软公开的终端源码。鸣谢 Martin Ridgers、Christopher Antos、Maximus5。
 - 日历和写日期两个系统类（补丁 1009）的时区名字，运行时从自带的 ICU 问（Unicode-3.0，数据来自 CLDR 和 IANA 时区库）；乌姆古拉历哪个月二十九天、哪个月三十天

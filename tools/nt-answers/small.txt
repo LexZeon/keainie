@@ -2547,3 +2547,30 @@ twenty/lfnames.c	twenty/lfnames-names.windows-2025.txt	260	-ldwrite	names
 twenty/lfnames.c	twenty/lfnames-names.windows-2025.txt	260	-m32 -ldwrite	names
 twenty/lfsweep.c	twenty/lfsweep-a.windows-2025.txt	104	-ldwrite	a
 twenty/lfsweep.c	twenty/lfsweep-a.windows-2025.txt	104	-m32 -ldwrite	a
+twenty/capfresh.c	twenty/capfresh-a.windows-2025.txt	1	-lkernel32	a
+twenty/novalue.c	twenty/novalue-a.windows-2025.txt	44	-ladvapi32	a
+twenty/novalue.c	twenty/novalue-a.windows-2025.txt	44	-m32 -ladvapi32	a
+twenty/novalue.c	twenty/novalue-b.windows-2025.txt	54	-ladvapi32	b
+twenty/novalue.c	twenty/novalue-b.windows-2025.txt	54	-m32 -ladvapi32	b
+twenty/fontstep.c	twenty/fontstep-a.windows-2025.txt	41	-lgdi32	a
+twenty/fontstep.c	twenty/fontstep-a.windows-2025.txt	41	-m32 -lgdi32	a
+twenty/pdhask.c	twenty/pdhask-add.windows-2025.txt	64	-lpdh -ladvapi32	add
+twenty/pdhask.c	twenty/pdhask-add.windows-2025.txt	64	-m32 -lpdh -ladvapi32	add
+twenty/pdhask.c	twenty/pdhask-calc.windows-2025.txt	323	-lpdh -ladvapi32	calc
+twenty/pdhask.c	twenty/pdhask-calc.windows-2025.txt	323	-m32 -lpdh -ladvapi32	calc
+twenty/pdhask.c	twenty/pdhask-path.windows-2025.txt	47	-lpdh -ladvapi32	path
+twenty/pdhask.c	twenty/pdhask-path.windows-2025.txt	47	-m32 -lpdh -ladvapi32	path
+twenty/wmiquote.c	twenty/wmiquote-where.windows-2025.txt	24	-lole32 -loleaut32 -lwbemuuid	where
+twenty/wmiquote.c	twenty/wmiquote-where.windows-2025.txt	24	-m32 -lole32 -loleaut32 -lwbemuuid	where
+twenty/wmiquote.c	twenty/wmiquote-link.windows-2025.txt	20	-lole32 -loleaut32 -lwbemuuid	link
+twenty/wmiquote.c	twenty/wmiquote-link.windows-2025.txt	20	-m32 -lole32 -loleaut32 -lwbemuuid	link
+twenty/wmiprops.c	twenty/wmiprops-counts.windows-2025.txt	19	-lole32 -loleaut32 -lwbemuuid	counts
+twenty/wmiprops.c	twenty/wmiprops-counts.windows-2025.txt	19	-m32 -lole32 -loleaut32 -lwbemuuid	counts
+twenty/wmiprops.c	twenty/wmiprops-classes1.windows-2025.txt	357	-lole32 -loleaut32 -lwbemuuid	classes1
+twenty/wmiprops.c	twenty/wmiprops-classes1.windows-2025.txt	357	-m32 -lole32 -loleaut32 -lwbemuuid	classes1
+twenty/wmiprops.c	twenty/wmiprops-classes2.windows-2025.txt	270	-lole32 -loleaut32 -lwbemuuid	classes2
+twenty/wmiprops.c	twenty/wmiprops-classes2.windows-2025.txt	270	-m32 -lole32 -loleaut32 -lwbemuuid	classes2
+twenty/wmiprops.c	twenty/wmiprops-classes3.windows-2025.txt	268	-lole32 -loleaut32 -lwbemuuid	classes3
+twenty/wmiprops.c	twenty/wmiprops-classes3.windows-2025.txt	268	-m32 -lole32 -loleaut32 -lwbemuuid	classes3
+twenty/wmiprops.c	twenty/wmiprops-storage.windows-2025.txt	36	-lole32 -loleaut32 -lwbemuuid	storage
+twenty/wmiprops.c	twenty/wmiprops-storage.windows-2025.txt	36	-m32 -lole32 -loleaut32 -lwbemuuid	storage

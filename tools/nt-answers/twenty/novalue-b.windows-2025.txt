@@ -1,0 +1,55 @@
+machine W 0: 2 type 0 size 4 data 55
+machine A 0: 2 type 0 size 4 data 55
+machine W 1: 2 type 99 size 4 data 55
+machine A 1: 2 type 99 size 4 data 55
+machine W 2: 2 type 0 size 0 data 55
+machine A 2: 2 type 0 size 0 data 55
+machine W 3: 2 type 99 size 0 data 55
+machine A 3: 2 type 99 size 0 data 55
+machine get: 2 type 0 size 4 data 55
+machine get text: 2 type 0 size 4 data 55
+machine get zero: 2 type 0 size 4 data 00
+classes W 0: 2 type 0 size 4 data 55
+classes A 0: 2 type 0 size 4 data 55
+classes W 1: 2 type 99 size 4 data 55
+classes A 1: 2 type 99 size 4 data 55
+classes W 2: 2 type 0 size 0 data 55
+classes A 2: 2 type 0 size 0 data 55
+classes W 3: 2 type 99 size 0 data 55
+classes A 3: 2 type 99 size 0 data 55
+classes get: 2 type 0 size 4 data 55
+classes get text: 2 type 0 size 4 data 55
+classes get zero: 2 type 0 size 4 data 00
+deleted W 0: 1018 type 0 size 4 data 55
+deleted A 0: 1018 type 0 size 4 data 55
+deleted W 1: 1018 type 99 size 4 data 55
+deleted A 1: 1018 type 99 size 4 data 55
+deleted W 2: 1018 type 0 size 0 data 55
+deleted A 2: 1018 type 0 size 0 data 55
+deleted W 3: 1018 type 99 size 0 data 55
+deleted A 3: 1018 type 99 size 0 data 55
+deleted get: 1018 type 0 size 4 data 55
+deleted get text: 1018 type 0 size 4 data 55
+deleted get zero: 1018 type 0 size 4 data 00
+closed W 0: 6 type 0 size 4 data 55
+closed A 0: 6 type 0 size 4 data 55
+closed W 1: 6 type 99 size 4 data 55
+closed A 1: 6 type 99 size 4 data 55
+closed W 2: 6 type 0 size 0 data 55
+closed A 2: 6 type 0 size 0 data 55
+closed W 3: 6 type 99 size 0 data 55
+closed A 3: 6 type 99 size 0 data 55
+closed get: 6 type 0 size 4 data 55
+closed get text: 6 type 0 size 4 data 55
+closed get zero: 6 type 0 size 4 data 00
+zero W 0: 6 type 99 size 4 data 55
+zero A 0: 6 type 99 size 4 data 55
+zero W 1: 6 type 99 size 4 data 55
+zero A 1: 6 type 99 size 4 data 55
+zero W 2: 6 type 99 size 4 data 55
+zero A 2: 6 type 99 size 4 data 55
+zero W 3: 6 type 99 size 4 data 55
+zero A 3: 6 type 99 size 4 data 55
+zero get: 87 type 99 size 4 data 55
+zero get text: 87 type 99 size 4 data 55
+zero get zero: 87 type 99 size 4 data 00

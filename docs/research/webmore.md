@@ -23,7 +23,7 @@ BSD 许可的接口表和苹果公开的 WebKit 委托。[决策](../adr/0366-we
   接主文档右击、位置、链接、图片、选区和延迟处理，宿主可自画或让 WebKit 继续处理。
   AppKit 的原生项没有导出，菜单集合为空，不能插入项目或让原生菜单执行指定命令。未验真鼠标。
 - [DownloadStarting](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2downloadstartingeventargs) 和 WKDownload。
-  宿主设保存路径、指定默认目录或接手后才保存。只接已有目录，拒绝设备名、父目录和非 C 盘，下载不覆盖。
+  宿主设保存路径、指定默认目录或接手后才保存。只接已有目录，拒绝设备名、父目录和没有盘符的地方，下载不覆盖。
   回传上限 32 MiB，字节进度是写入进度。未做默认浮窗、暂停和续传。
   [PrintToPdf](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2_7) 接默认设置和绝对路径，同一视图一次一份。
   替身只给四个测试字节，核对回调、覆盖和失败，不代表得到有效 PDF，也未验分页、纸张或自定义设置。

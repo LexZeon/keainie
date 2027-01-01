@@ -91,6 +91,20 @@ const MACHINE: Table = &[
             ("SoftwareType", Text("System")),
         ],
     ),
+    // 性能计数器（perfdata.c 的 names、objects）：名字由 perfos.dll 里那张表来，号到哪为止照那张表；下面两把打开来是
+    // HKEY_PERFORMANCE_TEXT（[`COUNTER_NAMES`]）
+    (
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib",
+        &[
+            ("Base Index", Number(1847)),
+            ("Last Counter", Number(1916)),
+            ("Last Help", Number(1917)),
+            ("Version", Number(0x1_0001)),
+        ],
+    ),
+    (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\009", &[]),
+    (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\_V2Providers", &[]),
+    (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\CurrentLanguage", &[]),
     // 没有调试器：答题的那台机器写的就是一个减号。没有这一格，运行时会去开它自己的调试器
     (
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug",
@@ -199,6 +213,47 @@ const MACHINE: Table = &[
     ),
     // 空的：程序打开它时才填（[`zone`]）
     (r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation", &[]),
+    // 谁供性能计数器的数、供哪几个对象；照登记项去找的程序（.NET 的 PerformanceCounter、pdh）都走 HKEY_PERFORMANCE_DATA
+    (
+        r"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance",
+        &[
+            ("Library", Path(r"%SystemRoot%\system32\perfos.dll")),
+            ("Open", Text("OpenDiskObject")),
+            ("Collect", Text("CollectDiskObjectData")),
+            ("Close", Text("CloseDiskObject")),
+            ("Object List", Text("234 236")),
+        ],
+    ),
+    (
+        r"SYSTEM\CurrentControlSet\Services\PerfOS\Performance",
+        &[
+            ("Library", Path(r"%SystemRoot%\system32\perfos.dll")),
+            ("Open", Text("OpenOSObject")),
+            ("Collect", Text("CollectOSObjectData")),
+            ("Close", Text("CloseOSObject")),
+            ("Object List", Text("2 4 86 238 260 700 1848")),
+        ],
+    ),
+    (
+        r"SYSTEM\CurrentControlSet\Services\PerfProc\Performance",
+        &[
+            ("Library", Path(r"%SystemRoot%\system32\perfos.dll")),
+            ("Open", Text("OpenSysProcessObject")),
+            ("Collect", Text("CollectSysProcessObjectData")),
+            ("Close", Text("CloseSysProcessObject")),
+            ("Object List", Text("230 232")),
+        ],
+    ),
+    (
+        r"SYSTEM\CurrentControlSet\Services\Tcpip\Performance",
+        &[
+            ("Library", Path(r"%SystemRoot%\system32\perfos.dll")),
+            ("Open", Text("OpenTcpIpPerformanceData")),
+            ("Collect", Text("CollectTcpIpPerformanceData")),
+            ("Close", Text("CloseTcpIpPerformanceData")),
+            ("Object List", Text("510 546 582 638 658 548 1534 1530 1532")),
+        ],
+    ),
     (
         r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters",
         &[
@@ -534,9 +589,15 @@ pub fn valid_machine_guid(text: &str) -> bool {
         })
 }
 
+/// 开到这两把键，拿到的是 HKEY_PERFORMANCE_TEXT 那把现成的：计数器的名字不存在登记表里（perfdata.c 的 names）
+pub const COUNTER_NAMES: [&str; 2] = [
+    r"\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\009",
+    r"\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\CurrentLanguage",
+];
+
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x2f7f_d4b8_9861_4ae0;
+pub const PRINT: u64 = 0xadf0_4c50_d4ca_16fd;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

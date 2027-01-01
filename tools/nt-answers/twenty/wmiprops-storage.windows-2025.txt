@@ -1,0 +1,177 @@
+class MSFT_PhysicalDisk 0
+  AdapterSerialNumber 8 1
+  AllocatedSize 15 8
+  BusType 12 3
+  CannotPoolReason 2012 2003
+  CanPool b b
+  Description 8 1
+  DeviceId 8 8
+  EnclosureNumber 12 1
+  FirmwareVersion 8 8
+  FriendlyName 8 8
+  FruId 8 1
+  HealthStatus 12 3
+  IsIndicationEnabled b b
+  IsPartial b b
+  LogicalSectorSize 15 8
+  Manufacturer 8 8
+  MediaType 12 3
+  Model 8 8
+  ObjectId 8 8
+  OperationalDetails 2008 1
+  OperationalStatus 2012 2003
+  OtherCannotPoolReasonDescription 8 1
+  PartNumber 8 1
+  PassThroughClass 8 1
+  PassThroughIds 8 1
+  PassThroughNamespace 8 1
+  PassThroughServer 8 1
+  PhysicalLocation 8 8
+  PhysicalSectorSize 15 8
+  SerialNumber 8 1
+  Size 15 8
+  SlotNumber 12 1
+  SoftwareVersion 8 1
+  SpindleSpeed 13 3
+  StoragePoolUniqueId 8 1
+  SupportedUsages 2012 2003
+  UniqueId 8 8
+  UniqueIdFormat 12 3
+  Usage 12 3
+  VirtualDiskFootprint 15 8
+  method GetPhysicalExtent
+  method Maintenance
+  method Reset
+  method SetFriendlyName
+  method SetDescription
+  method SetUsage
+  method SetAttributes
+  method IsDeviceCacheEnabled
+  method IsPowerProtected
+  method GetFirmwareInformation
+  method UpdateFirmware
+  method Convert
+class MSFT_Disk 0
+  AdapterSerialNumber 8 1
+  AllocatedSize 15 8
+  BootFromDisk b b
+  BusType 12 3
+  FirmwareVersion 8 8
+  FriendlyName 8 8
+  Guid 8 8
+  HealthStatus 12 3
+  IsBoot b b
+  IsClustered b b
+  IsHighlyAvailable b b
+  IsOffline b b
+  IsReadOnly b b
+  IsScaleOut b b
+  IsSystem b b
+  LargestFreeExtent 15 8
+  Location 8 8
+  LogicalSectorSize 13 3
+  Manufacturer 8 8
+  Model 8 8
+  Number 13 3
+  NumberOfPartitions 13 3
+  ObjectId 8 8
+  OfflineReason 12 3
+  OperationalStatus 2012 2003
+  PartitionStyle 12 3
+  PassThroughClass 8 1
+  PassThroughIds 8 1
+  PassThroughNamespace 8 1
+  PassThroughServer 8 1
+  Path 8 8
+  PhysicalSectorSize 13 3
+  ProvisioningType 12 3
+  SerialNumber 8 1
+  Signature 13 1
+  Size 15 8
+  UniqueId 8 8
+  UniqueIdFormat 12 3
+  method CreatePartition
+  method Initialize
+  method Clear
+  method ConvertStyle
+  method Offline
+  method Online
+  method SetAttributes
+  method Refresh
+  method CreateVolume
+  method EnableHighAvailability
+  method DisableHighAvailability
+class MSFT_Partition 0
+  AccessPaths 2008 1
+  DiskId 8 8
+  DiskNumber 13 3
+  DriveLetter 67 2
+  GptType 8 8
+  Guid 8 8
+  IsActive b b
+  IsBoot b b
+  IsDAX b 1
+  IsHidden b b
+  IsOffline b b
+  IsReadOnly b 1
+  IsShadowCopy b 1
+  IsSystem b b
+  MbrType 12 1
+  NoDefaultDriveLetter b 1
+  ObjectId 8 8
+  Offset 15 8
+  OperationalStatus 12 3
+  PartitionNumber 13 3
+  PassThroughClass 8 1
+  PassThroughIds 8 1
+  PassThroughNamespace 8 1
+  PassThroughServer 8 1
+  Size 15 8
+  TransitionState 12 3
+  UniqueId 8 8
+  method DeleteObject
+  method GetAccessPaths
+  method AddAccessPath
+  method RemoveAccessPath
+  method Resize
+  method GetSupportedSize
+  method Online
+  method Offline
+  method SetAttributes
+class MSFT_Volume 0
+  AllocationUnitSize 13 3
+  DedupMode 13 3
+  DriveLetter 67 1
+  DriveType 13 3
+  FileSystem 8 8
+  FileSystemLabel 8 8
+  FileSystemType 12 3
+  HealthStatus 12 3
+  ObjectId 8 8
+  OperationalStatus 2012 2003
+  PassThroughClass 8 1
+  PassThroughIds 8 1
+  PassThroughNamespace 8 1
+  PassThroughServer 8 1
+  Path 8 8
+  ReFSDedupMode 13 3
+  Size 15 8
+  SizeRemaining 15 8
+  UniqueId 8 8
+  method DeleteObject
+  method Format
+  method Repair
+  method Optimize
+  method SetFileSystemLabel
+  method GetSupportedFileSystems
+  method GetSupportedClusterSizes
+  method GetCorruptionCount
+  method GetAttributes
+  method SetAttributes
+  method Flush
+  method Resize
+  method Diagnose
+  method SetDedupMode
+  method GetDedupProperties
+  method GetActions
+done

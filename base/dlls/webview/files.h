@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // SDK Profile.DefaultDownloadFolderPath、DownloadStartingEventArgs.ResultFilePath。
-// 只向环境 C 盘写。拦住父目录、数据流、盘符和设备路径，下载文件名不能指定目录。
+// 只向有盘符的地方写。拦住父目录、数据流、盘符和设备路径，下载文件名不能指定目录。
 static BOOL valid_path(LPCWSTR s,BOOL folder)
 {
-    if (!s || _wcsnicmp(s,L"C:\\",3) || wcslen(s)>32000) return FALSE;
+    if (!s || !on_drive(s) || wcslen(s)>32000) return FALSE;
     s+=3;
     if (!*s) return folder;
     for (;;) {

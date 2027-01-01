@@ -25,6 +25,9 @@ void keainie_web_language(const char *accept, const char *cancel, bool rtl) {
 // Mac 这边有了新事件就叫醒那条 STA，它的消息窗口收 WM_APP。
 static void (*wake)(uint32_t hwnd);
 void keainie_web_wake(void (*call)(uint32_t)) { wake=call; }
+// 盘符对到 Mac 的哪个文件夹（ADR 0157），由底座的盘符表答，写进 out，答长度，0 是没有这个盘。
+static size_t (*driveRoot)(uint8_t letter, char *out, size_t room);
+void keainie_web_drives(size_t (*call)(uint8_t, char *, size_t)) { driveRoot=call; }
 
 typedef void (^Decision)(BOOL);
 typedef void (^Response)(id, NSString *);
@@ -159,12 +162,32 @@ static NSURL *trueURL(NSURL *url) {
 static NSString *external(NSURL *url) {
     if ([url.scheme isEqual:@"keainie-file"]) {
         NSURLComponents *c=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-        c.scheme=@"file"; c.host=@""; c.percentEncodedPath=[@"/C:" stringByAppendingString:c.percentEncodedPath];
+        NSString *drive=[NSString stringWithFormat:@"/%@:",url.host.uppercaseString];
+        c.scheme=@"file"; c.host=@""; c.percentEncodedPath=[drive stringByAppendingString:c.percentEncodedPath];
         return c.string;
     }
     return trueURL(url).absoluteString ?: @"about:blank";
 }
+static BOOL isLetter(unichar c) { return (c>='a' && c<='z') || (c>='A' && c<='Z'); }
+// WHATWG《URL Standard》的 file 一族：斜杠写几条都行，反斜杠当斜杠，「C|」当「C:」，localhost 当没写，盘符算大写。
+// 没有盘符的（别的机器上的共享）不开。页面里用「keainie-file://盘符/…」。
+static NSURL *localURL(NSString *text) {
+    if (text.length<5 || [[text substringToIndex:5] caseInsensitiveCompare:@"file:"]!=NSOrderedSame) return nil;
+    NSString *path=[text substringFromIndex:5], *more=@"";
+    NSRange cut=[path rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
+    if (cut.length) { more=[path substringFromIndex:cut.location]; path=[path substringToIndex:cut.location]; }
+    path=[path stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+    NSString *(^bare)(NSString *)=^(NSString *s){ while ([s hasPrefix:@"/"]) s=[s substringFromIndex:1]; return s; };
+    path=bare(path);
+    if ([path.lowercaseString hasPrefix:@"localhost/"]) path=bare([path substringFromIndex:10]);
+    if (path.length<3 || !isLetter([path characterAtIndex:0]) || !strchr(":|",(char)[path characterAtIndex:1]) ||
+        [path characterAtIndex:1]>127 || [path characterAtIndex:2]!='/') return nil;
+    return [NSURLComponents componentsWithString:[NSString stringWithFormat:@"keainie-file://%@%@%@",
+        [path substringToIndex:1].lowercaseString,[path substringFromIndex:2],more]].URL;
+}
 static BOOL local(NSURL *url) { return [url.scheme isEqual:@"keainie-file"]; }
+// 去掉「#」后面：本地页在自己里头换锚点（单页程序常这么换画面）还是那一页。
+static NSString *noHash(NSString *s) { return [s componentsSeparatedByString:@"#"][0]; }
 static BOOL web(NSURL *url) { return [url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"]; }
 static BOOL permitted(NSURL *url) {
     return web(url) || local(url) || [url.absoluteString isEqual:@"about:blank"];
@@ -196,14 +219,51 @@ static NSString *tail(NSString *glob) {
     return [end containsString:@"."]?end:@"localhost";
 }
 
-// WKURLSchemeHandler 只答改写过的本地页和它自己的相对资源。每一级都从环境的 C 盘往下开。
-// 不跟符号链接，不接受设备、目录、反斜线、编码出来的 NUL 或越过根的路径。
-static NSData *fileData(NSString *folder, NSURL *url) {
-    if (!folder || !url.path.length || [url.absoluteString containsString:@"%00"] || [url.path containsString:@"\\"]) return nil;
+// 好多软件、好多东西共用的文件夹：盘的根、用户的家和里面那几个大夹、装软件的夹。parts 是小写的每一级。
+static BOOL common(NSArray<NSString *> *parts) {
+    static NSSet *names;
+    if (!names) names=[NSSet setWithArray:@[@"users",@"volumes",@"private",@"tmp",@"temp",@"var",@"opt",@"applications",@"library",
+        @"application support",@"desktop",@"documents",@"downloads",@"pictures",@"music",@"movies",@"videos",@"public",@"appdata",
+        @"local",@"locallow",@"roaming",@"program files",@"program files (x86)",@"programdata",@"windows",@"system32",@"syswow64"]];
+    return !parts.count || [names containsObject:parts.lastObject] ||
+        (parts.count==2 && ([parts[0] isEqual:@"users"] || [parts[0] isEqual:@"volumes"]));
+}
+// 本地页 page 能不能取本地文件 want。真 Windows 上图片、样式、脚本从哪个文件夹取都行，软件的页面也常写「../include/…」。
+// 这里收在同一个盘上它自己那套东西里：页面所在的夹往下都行；往上走的，两边共有的那一级不能是大家共用的夹。
+static BOOL within(NSURL *page,NSURL *want) {
+    if (!page.host || [page.host caseInsensitiveCompare:want.host]!=NSOrderedSame) return NO;
+    NSArray *(^split)(NSURL *)=^(NSURL *u){
+        NSArray *all=[u.path.lowercaseString componentsSeparatedByString:@"/"];
+        return [all subarrayWithRange:NSMakeRange(1,all.count>1?all.count-2:0)]; // 去掉开头的空和最后的文件名
+    };
+    NSArray *from=split(page), *to=split(want);
+    if ([to containsObject:@".."] || [from containsObject:@".."]) return NO;
+    NSUInteger n=0;
+    while (n<from.count && n<to.count && [from[n] isEqual:to[n]]) n++;
+    return n==from.count || !common([from subarrayWithRange:NSMakeRange(0,n)]);
+}
+// 盘符对的 Mac 文件夹。没接上底座时（单测）只有 C 盘。
+static NSString *driveFolder(unichar letter) {
+    if (!isLetter(letter)) return nil;
+    uint8_t upper=(uint8_t)(letter&~0x20);
+    if (driveRoot) {
+        char path[PATH_MAX];
+        size_t n=driveRoot(upper,path,sizeof(path));
+        return n && n<sizeof(path)?[NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:n]:nil;
+    }
     NSDictionary *env=NSProcessInfo.processInfo.environment;
     NSString *root=env[@"KEAINIE_BASE_HOME"] ?: [env[@"KEAINIE_HOME"] stringByAppendingPathComponent:@"base"];
-    if (![root isAbsolutePath] || ![url.path hasPrefix:@"/"]) return nil;
-    int fd=open([root stringByAppendingPathComponent:@"drive_c"].fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_DIRECTORY);
+    return upper=='C' && [root isAbsolutePath]?[root stringByAppendingPathComponent:@"drive_c"]:nil;
+}
+// WKURLSchemeHandler 只答改写过的本地页和它自己的相对资源，folder 是「C:\」起的全路径。每一级都从那个盘往下开。
+// 不跟符号链接，不接受设备、目录、反斜线、编码出来的 NUL 或越过根的路径。
+static NSData *fileData(NSString *folder, NSURL *url) {
+    if (folder.length<3 || !url.path.length || [url.absoluteString containsString:@"%00"] || [url.path containsString:@"\\"]) return nil;
+    NSString *root=driveFolder([folder characterAtIndex:0]);
+    if (!root || ![url.path hasPrefix:@"/"]) return nil;
+    folder=[folder substringFromIndex:3];
+    while ([folder hasSuffix:@"\\"]) folder=[folder substringToIndex:folder.length-1];
+    int fd=open(root.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_DIRECTORY);
     if (fd<0) return nil;
     NSString *relative=[[folder stringByReplacingOccurrencesOfString:@"\\" withString:@"/"] stringByAppendingString:url.path ?: @""];
     if (!folder.length) relative=[relative substringFromIndex:1];
@@ -863,20 +923,27 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
         self.allowedLocal=local(url)?url:nil;
         answer(WKNavigationActionPolicyAllow); return;
     }
+    BOOL fromDisk=[action.sourceFrame.securityOrigin.protocol isEqual:@"keainie-file"] || local(action.sourceFrame.request.URL);
     if (!action.targetFrame.mainFrame) {
         // SDK FrameNavigationStarting。网页自己写出来的（about、blob、data）没有东西可取，不问。
         if (action.shouldPerformDownload) answer(WKNavigationActionPolicyDownload);
         else if (web(url)) [self ask:FrameStarting value:user url:external(url) decide:^(BOOL allow){
             answer(allow?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
         }];
+        else if (local(url)) answer(fromDisk && local(self.page.URL) && within(self.page.URL,url)?
+            WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
         else answer([@[@"about",@"blob",@"data"] containsObject:url.scheme.lowercaseString ?: @""]?
             WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
         return;
     }
     if (!permitted(url)) { answer(WKNavigationActionPolicyCancel); return; }
-    // 磁盘上的文件只有宿主能打开，外站不能借私有方案进入 C 盘。
+    // 磁盘上的文件由宿主打开，或者由正开着的本地页自己跳到它那套东西里的另一页。外站不能借私有方案进入磁盘。
     if (local(url)) {
-        BOOL trusted=[self.requestedLocal isEqual:url];
+        NSURL *from=self.page.URL;
+        // 同一页里换锚点，WebKit 报的 sourceFrame 是上一次导航的（头一回是 about:blank），这时不取新东西，不看它。
+        BOOL here=url.fragment && [noHash(url.absoluteString) isEqual:noHash(from.absoluteString)];
+        BOOL trusted=[self.requestedLocal isEqual:url] || (local(from) && [noHash(external(from)) isEqual:noHash(self.origin)] &&
+            (here || (fromDisk && within(from,url))));
         self.requestedLocal=nil;
         if (!url.host || url.user || url.password || url.port || !trusted) {
             answer(WKNavigationActionPolicyCancel); return;
@@ -1093,13 +1160,12 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
 - (void)webView:(WKWebView *)page startURLSchemeTask:(id<WKURLSchemeTask>)task {
     NSURL *u=task.request.URL;
     NSURL *main=task.request.mainDocumentURL;
-    // 主文档按刚放行的完整 URL 核一次。WebView2《Working with local content》：只让明确导航到的 C 盘文件读取同目录资源。
+    // 主文档按刚放行的完整 URL 核一次。WebView2《Working with local content》：只让明确导航到的文件取它自己那套东西（within）。
     // 拒绝编码的路径分隔符，避免目录判定和 openat 看到不同路径。
     BOOL first=[u isEqual:self.allowedLocal];
     if (first) self.allowedLocal=nil;
     BOOL same=first || ([main.scheme isEqual:u.scheme] && [main.host.lowercaseString isEqual:u.host.lowercaseString] &&
-        !u.port && !u.user && !u.password && !main.port && [external(main) isEqual:self.origin] &&
-        [u.path.stringByDeletingLastPathComponent isEqual:main.path.stringByDeletingLastPathComponent]);
+        !u.port && !u.user && !u.password && !main.port && [noHash(external(main)) isEqual:noHash(self.origin)] && within(main,u));
     KGiven *given=first && [self.given.url isEqual:u]?self.given:nil;
     if (given) {
         self.given=nil;
@@ -1111,13 +1177,17 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
         [task didReceiveResponse:r]; [task didReceiveData:given.body]; [task didFinish]; return;
     }
     NSData *bytes=(u.host && same && ![u.absoluteString.lowercaseString containsString:@"%2f"] &&
-        [task.request.HTTPMethod isEqual:@"GET"])?fileData(@"",u):nil;
+        [task.request.HTTPMethod isEqual:@"GET"])?fileData([u.host stringByAppendingString:@":\\"],u):nil;
     if (!bytes) { [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNoPermissionsToReadFile userInfo:nil]]; return; }
     NSString *type=mediaType(u.pathExtension);
     if (first) [self push:ResponseReceived tag:self.active value:200 fields:@[external(u),@"GET\nOK",
         headerLines(@{@"Content-Type":type}),encoded(bytes)]];
-    [task didReceiveResponse:[[NSURLResponse alloc] initWithURL:u MIMEType:type
-        expectedContentLength:bytes.length textEncodingName:nil]];
+    // 真浏览器里本地页能用本地的图片和脚本，不能用 fetch、XMLHttpRequest 读它们的内容；往网上连照旧。每个文件又各算一个来源，
+    // 嵌进来的本地页互相看不见：给它加沙盒，只是不给 allow-same-origin。
+    [task didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:u statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{
+        @"Content-Type":type,@"Content-Length":[NSString stringWithFormat:@"%lu",(unsigned long)bytes.length],
+        @"Content-Security-Policy":first?@"connect-src http: https: ws: wss: data: blob:":@"connect-src http: https: ws: wss: data: blob:;"
+            @"sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-top-navigation"}]];
     [task didReceiveData:bytes]; [task didFinish];
 }
 - (void)webView:(WKWebView *)page stopURLSchemeTask:(id<WKURLSchemeTask>)task {}
@@ -1524,16 +1594,12 @@ static BOOL act(KWeb *s,const Packet *p,NSArray<NSString *> *fields) {
         break;
     }
     case SendRequest: case Url: {
-        NSURLComponents *url=[NSURLComponents componentsWithString:a];
-        if ([url.scheme.lowercaseString isEqual:@"file"]) {
-            if (url.host.length || url.user || url.password || url.port ||
-                ![url.percentEncodedPath.uppercaseString hasPrefix:@"/C:/"]) return NO;
-            url.scheme=@"keainie-file"; url.host=@"c";
-            url.percentEncodedPath=[url.percentEncodedPath substringFromIndex:3];
-            s.requestedByHost=s.requestedLocal=url.URL;
+        if (a.length>=5 && [[a substringToIndex:5] caseInsensitiveCompare:@"file:"]==NSOrderedSame) {
+            s.requestedByHost=s.requestedLocal=localURL(a);
             if (!s.requestedLocal) return NO;
             return [w loadRequest:[NSURLRequest requestWithURL:s.requestedLocal]]!=nil;
         }
+        NSURLComponents *url=[NSURLComponents componentsWithString:a];
         if (!permitted(url.URL) || local(url.URL)) return NO;
         s.requestedByHost=[s.jar pageURL:url.URL]; s.requestedLocal=nil;
         NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:s.requestedByHost];

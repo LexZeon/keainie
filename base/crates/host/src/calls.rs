@@ -2457,10 +2457,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.fill_fonts(&key);
             self.fill_zone(&key);
             crate::cocoa::macfeel::opened(&key);
+            let names = base_nt::system_keys::COUNTER_NAMES.iter().any(|path| key.is_at(path));
             self.put_key(a.get(0), key, a.get(1) as u32, &name, false);
-            Ok(())
+            Ok(if names { Status::PREDEFINED_HANDLE } else { Status::SUCCESS })
         };
-        open().err().unwrap_or(Status::SUCCESS)
+        open().unwrap_or_else(|status| status)
     }
     /// 文档「ZwCreateKey」的 7 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、序号、类名（只在新建时记下，ADR 0200）、选项、新建还是打开的放在哪（可以不要）。
     fn create_key(&self, a: &Arguments) -> Status {

@@ -21,6 +21,8 @@
 
 [WKURLSchemeHandler](https://developer.apple.com/documentation/webkit/wkurlschemehandler) 用在 WebKit 没有接管的方案上。把宿主明确映射的 HTTPS 主文档和宿主指定的 C 盘文件分成两种方案，文件页只给同目录资源。页内相对链接沿用新方案。控件向宿主还原网址，网页脚本看到的来源仍然变了。不改系统信任、不接管真站的证书检查。
 
+2027-01-01 起磁盘文件哪个盘都认，不只 C 盘：真机没有这条限制，软件常常就放在「下载」里直接开（Z 盘），OrcaSlicer 的向导就卡在这。该守的照旧：只读普通文件、不跟符号链接、单个限 16 MiB，网站不能导航到本地文件，页面的脚本读不了别的本地文件。
+
 2026-12-30 起宿主答的内容和映射的文件夹改走本机代理，来源就是原来的网址，子资源也都问宿主，见 [0403](0403-webview2-sites.md)。自定义方案只剩宿主指定的磁盘文件在用。
 
 [WKWebsiteDataStore.nonPersistent()](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/nonpersistent()) 每个规范化的 userDataFolder 一份，限当前进程。最后一个视图关闭就从共用表移走，旧操作还在收尾也不交给新会话。公开接口没有让我们指定任意目录来放完整的网站数据。先不落盘，不借用默认存储。权限和下载只试了送事件后拒绝，授权、持久化和可靠的定位、通知权限边界要另验。

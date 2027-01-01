@@ -115,7 +115,14 @@ pub struct MacFile {
     watch: std::sync::OnceLock<crate::watch::Watch>,
     /// 上次刷盘（[`Storage::flush`]）以后经这个打开写过、改过大小
     wrote: std::sync::atomic::AtomicBool,
+    /// 当前位置（ADR 0408）。刚打开的普通文件记在这里，读写时直接给 Mac 位置（pread、pwrite）：挪 Mac 的位置（lseek）一次
+    /// 三百多纳秒，扫字体、翻数据库的程序一秒要挪几十万次。[`ON_THE_MAC`] 是记在 Mac 的 fd 上：现成的 fd、交给过别的进程的
+    /// （[`to_inherit`]），两边拿的是同一个打开的文件，位置要一起动
+    place: std::sync::atomic::AtomicI64,
 }
+
+/// [`MacFile::place`]：位置不记在这边
+const ON_THE_MAC: i64 = -1;
 
 /// 这个进程每个文件（[`Id`]）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
 /// 别的进程的在几个进程共用的表里（[`crate::shared`]，ADR 0244）
@@ -562,6 +569,7 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
         return (fd, Passed { keeps_position, stream: Some(stream.name().to_vec()), ..passed });
     }
     mac.untold.asked();
+    mac.hand_over_place();
     let socket = mac.socket.as_ref().and_then(|socket| socket.carried());
     // 带 FILE_DELETE_ON_CLOSE 的头一回交出去：记上，关的时候要看别人还拿着没有
     let named = |id| {
@@ -764,6 +772,8 @@ fn wrap_with(
     // 别的 Mac 程序给的管道（开程序时的标准输入、输出）也这样读写
     let foreign = || crate::pipes::End::foreign(fd.as_raw_fd(), flags & libc::O_ACCMODE != libc::O_WRONLY);
     let pipe = pipe.or_else(|| (kind == Kind::Stream(Stream::Pipe)).then(foreign));
+    // 刚打开的在开头，只有我们拿着
+    let place = if access.is_some() && regular && !always_appends { 0 } else { ON_THE_MAC };
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
         MacFile {
@@ -790,6 +800,7 @@ fn wrap_with(
             posix: std::sync::atomic::AtomicBool::new(false),
             watch: std::sync::OnceLock::new(),
             wrote: std::sync::atomic::AtomicBool::new(false),
+            place: place.into(),
         },
         kind,
     ))
@@ -978,6 +989,14 @@ impl Drives {
     /// 有没有这个盘（大写的盘符）
     pub fn has(&self, letter: u8) -> bool {
         self.letters().contains(&letter)
+    }
+
+    /// 这个盘（大写的盘符）是 Mac 上的哪个文件夹
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn folder_of(&self, letter: u8) -> Option<std::path::PathBuf> {
+        let mut table = self.table();
+        table.look(OFTEN);
+        table.folders.get(&letter).cloned()
     }
 
     /// 文档「GetLogicalDrives」「GetDriveType」合在一起的那张表（查进程的第 23 类）：前 4 个字节一位一个盘符，后面 26 个字节各是
@@ -3602,6 +3621,36 @@ enum FileOffset {
 }
 
 impl MacFile {
+    /// 当前位置记在这边的话，在哪（[`MacFile::place`]）
+    fn own_place(&self) -> Option<u64> {
+        u64::try_from(self.place.load(std::sync::atomic::Ordering::Acquire)).ok()
+    }
+
+    fn seek(&self, at: u64) {
+        // 安全：fd 是打开的，只挪位置
+        unsafe { libc::lseek(self.raw(), at as libc::off_t, libc::SEEK_SET) };
+    }
+
+    /// 从 `from` 读写完了，到 `to`。中间交给别的进程了的（[`Self::hand_over_place`]），挪 Mac 的
+    fn step(&self, from: u64, to: u64) {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        if self.place.compare_exchange(from as i64, to as i64, AcqRel, Acquire).is_err() {
+            Storage::set_position(self, to);
+        }
+    }
+
+    /// 要交给别的进程了：位置放回 Mac 的 fd，从此都记在那里。先放好再改记号，别的线程正好读完一段的，
+    /// 要么在这以前（再放一遍），要么看见记号、自己去挪
+    fn hand_over_place(&self) {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        while let Some(at) = self.own_place() {
+            self.seek(at);
+            if self.place.compare_exchange(at as i64, ON_THE_MAC, AcqRel, Acquire).is_ok() {
+                return;
+            }
+        }
+    }
+
     /// 在 Mac 上把 `[start, start + length)` 设成 `shape`（OFD 锁，不等，`man fcntl` 的 F_OFD_SETLK）。
     /// Mac 的位置是有符号的：2^63 以后的那部分设不了，只在这个进程的表里算
     fn mac_lock(&self, start: u64, length: u64, shape: base_nt::lock::Shape) -> io::Result<()> {
@@ -3787,6 +3836,11 @@ impl MacFile {
             let result = self.write_all(data, len, at);
             let restored = unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags) };
             result?;
+            // Mac 的位置跟着到了新的末尾
+            if let Some(before) = self.own_place() {
+                // 安全：只问位置
+                self.step(before, unsafe { libc::lseek(self.raw(), 0, libc::SEEK_CUR) } as u64);
+            }
             if restored < 0 {
                 return Err(status_of(&io::Error::last_os_error()));
             }
@@ -4246,6 +4300,11 @@ impl Storage for MacFile {
         if let Some(end) = &self.pipe {
             return end.now(1, data, len).map(drop);
         }
+        if let Some(at) = self.own_place() {
+            self.write_data(data, len, FileOffset::At(at))?;
+            self.step(at, at + u64::from(len));
+            return Ok(());
+        }
         self.write_data(data, len, if self.always_appends { FileOffset::End } else { FileOffset::Current })
     }
 
@@ -4261,7 +4320,15 @@ impl Storage for MacFile {
         if let Some(stream) = self.stream() {
             return stream.base().storage().set_position(at);
         }
-        unsafe { libc::lseek(self.raw(), at as libc::off_t, libc::SEEK_SET) };
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        let mut now = self.place.load(Acquire);
+        while now != ON_THE_MAC {
+            match self.place.compare_exchange_weak(now, at as i64, AcqRel, Acquire) {
+                Ok(_) => return,
+                Err(other) => now = other,
+            }
+        }
+        self.seek(at);
     }
 
     /// 管道的位置是现在能读多少（filefacts.c 的 pipe_server_all）
@@ -4271,6 +4338,9 @@ impl Storage for MacFile {
         }
         if let Some(stream) = self.stream() {
             return stream.base().storage().position();
+        }
+        if let Some(at) = self.own_place() {
+            return at;
         }
         // 安全：只问位置。终端问不了（-1），算 0
         u64::try_from(unsafe { libc::lseek(self.raw(), 0, libc::SEEK_CUR) }).unwrap_or(0)
@@ -4297,6 +4367,11 @@ impl Storage for MacFile {
         }
         if let Some(stream) = self.stream() {
             return stream.read(into, len, None);
+        }
+        if let Some(at) = self.own_place() {
+            let got = self.read_at(into, len, at)?;
+            self.step(at, at + u64::from(got));
+            return Ok(got);
         }
         self.check_locks(FileOffset::Current, len, false)?;
         self.read_some(into, len, |to, part, _| unsafe { libc::read(self.raw(), to, part) })
@@ -8310,6 +8385,49 @@ mod tests {
         let Place::Found(found) = place_of(drives, path) else { panic!("没有 {path}") };
         let want = base_nt::file::Want::Either;
         open_found(&found, base_nt::file::Open { access, keeps_position: true, want, share: 7, mode: 0x20 })
+    }
+
+    /// 当前位置记在这边（ADR 0408）：读、写、追加以后问到的都对，Mac 的 fd 没动。交给别的进程时放回去，以后两边一起动
+    #[test]
+    fn the_place_goes_along_when_handed_over() {
+        let (root, drives) = fonts_drive("place");
+        std::fs::write(root.join("c/temp/p.bin"), b"0123456789").unwrap();
+        let file = open_place(&drives, r"temp\p.bin", 0x10_0003).unwrap();
+        let (mine, mut buffer) = (file.storage(), [0u8; 16]);
+        let into = buffer.as_mut_ptr() as u64;
+        // 安全：只问位置
+        let mac = |fd: RawFd| unsafe { libc::lseek(fd, 0, libc::SEEK_CUR) };
+        assert_eq!((mine.read_here(into, 3), mine.position(), mac(mine.raw())), (Ok(3), 3, 0));
+        mine.write_here(b"ab".as_ptr() as u64, 2).unwrap();
+        assert_eq!((mine.position(), mac(mine.raw())), (5, 0));
+        mine.append(b"xy".as_ptr() as u64, 2).unwrap();
+        assert_eq!(mine.position(), 12);
+        // 到了末尾不动
+        assert_eq!((mine.read_here(into, 4), mine.position()), (Ok(0), 12));
+        mine.set_position(4);
+        let (fd, passed) = to_inherit(&file);
+        let theirs = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 1).unwrap();
+        assert_eq!((mac(mine.raw()), theirs.storage().position()), (4, 4));
+        assert_eq!((theirs.storage().read_here(into, 3), mine.position()), (Ok(3), 7));
+        mine.set_position(1);
+        assert_eq!((mine.read_here(into, 2), theirs.storage().position()), (Ok(2), 3));
+        mine.write_here(b"Z".as_ptr() as u64, 1).unwrap();
+        assert_eq!(theirs.storage().position(), 4);
+        // 边读边交：不管交在哪一步，位置正好是读完的地方
+        for _ in 0..200 {
+            let file = open_place(&drives, r"temp\p.bin", 0x10_0001).unwrap();
+            std::thread::scope(|all| {
+                all.spawn(|| {
+                    (0..3).for_each(|_| {
+                        let _ = file.storage().read_here([0u8; 4].as_mut_ptr() as u64, 2);
+                    })
+                });
+                all.spawn(|| drop(to_inherit(&file)));
+            });
+            assert_eq!((file.storage().position(), mac(file.storage().raw())), (6, 6));
+        }
+        assert_eq!(std::fs::read(root.join("c/temp/p.bin")).unwrap(), b"012Zb56789xy");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 经 Fonts 里的链接、从只读挂着的文件夹开的，建不了硬链接（C0000022）：新名字在护着的地方外面，写它就改到 Mac 的原文件。

@@ -178,6 +178,8 @@ impl Status {
     pub const WAS_LOCKED: Status = Status(0x4000_0019);
     /// 成功，但这个名字的对象原来就有，打开的是原来的（文档「CreateFileMapping」）
     pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
+    /// 开到的键其实是一把现成的键（性能计数器的名字），程序该改用那把
+    pub const PREDEFINED_HANDLE: Status = Status(0x4000_0016);
     /// 等到时候了，等的东西还没触发（文档「ZwWaitForSingleObject」）。不是错误码
     pub const TIMEOUT: Status = Status(0x0000_0102);
     /// 被提醒了（[MS-ERREF] 2.3.1 STATUS_ALERTED）：NtWaitForAlertByThreadId 等到了提醒（ADR 0293）

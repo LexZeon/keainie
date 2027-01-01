@@ -1,0 +1,24 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll：记现场以前先碰一下后一页
+
+RtlCaptureContext 用一条 fxsave 写 512 个字节。现场放在还没人写过的数据里、又落在两页中间时，后一页要先补；Rosetta 在这条指令
+写到一半时补不了，整个进程中止（UZDoom 一开就没）。先用普通的写碰一下最后一个字节。
+考题 tools/nt-answers/twenty/capfresh.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ntdll/signal_x86_64.c
++++ b/dlls/ntdll/signal_x86_64.c
+@@ -165,7 +165,13 @@
+                    "movq %r15,0xf0(%rcx)\n\t"       /* context->R15 */
+                    "movq (%rsp),%rax\n\t"
+                    "movq %rax,0xf8(%rcx)\n\t"       /* context->Rip */
++                   /* Keainie: the context may sit in a data page nobody has written to yet.
++                    * Rosetta cannot resume an fxsave whose second page faults, so touch that
++                    * page with a plain store first. The last bytes are never written by fxsave. */
++                   "movb 0x2ff(%rcx),%al\n\t"
++                   "movb %al,0x2ff(%rcx)\n\t"
+                    "fxsave 0x100(%rcx)\n\t"         /* context->FltSave */
++                   "movq 0x78(%rcx),%rax\n\t"
+                    "ret" );
+ 
+ 

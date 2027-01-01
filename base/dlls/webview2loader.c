@@ -110,6 +110,7 @@ static HRESULT give(Obj *o,Obj **p)
     retain(o);
     RETURN_VALUE(p,o);
 }
+static BOOL on_drive(LPCWSTR s) { return ((s[0]|0x20)>='a' && (s[0]|0x20)<='z') && s[1]==':' && s[2]=='\\'; }
 static HRESULT copy(LPCWSTR s,LPWSTR *p)
 {
     if (!p) return E_POINTER;

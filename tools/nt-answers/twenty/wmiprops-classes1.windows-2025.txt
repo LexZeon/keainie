@@ -1,0 +1,474 @@
+class Win32_Process 0
+  Caption 8 8
+  CommandLine 8 1
+  CreationClassName 8 8
+  CreationDate 65 8
+  CSCreationClassName 8 8
+  CSName 8 8
+  Description 8 8
+  ExecutablePath 8 1
+  ExecutionState 12 1
+  Handle 8 8
+  HandleCount 13 3
+  InstallDate 65 1
+  KernelModeTime 15 8
+  MaximumWorkingSetSize 13 1
+  MinimumWorkingSetSize 13 1
+  Name 8 8
+  OSCreationClassName 8 8
+  OSName 8 8
+  OtherOperationCount 15 8
+  OtherTransferCount 15 8
+  PageFaults 13 3
+  PageFileUsage 13 3
+  ParentProcessId 13 3
+  PeakPageFileUsage 13 3
+  PeakVirtualSize 15 8
+  PeakWorkingSetSize 13 3
+  Priority 13 3
+  PrivatePageCount 15 8
+  ProcessId 13 3
+  QuotaNonPagedPoolUsage 13 3
+  QuotaPagedPoolUsage 13 3
+  QuotaPeakNonPagedPoolUsage 13 3
+  QuotaPeakPagedPoolUsage 13 3
+  ReadOperationCount 15 8
+  ReadTransferCount 15 8
+  SessionId 13 3
+  Status 8 1
+  TerminationDate 65 1
+  ThreadCount 13 3
+  UserModeTime 15 8
+  VirtualSize 15 8
+  WindowsVersion 8 8
+  WorkingSetSize 15 8
+  WriteOperationCount 15 8
+  WriteTransferCount 15 8
+  method Create
+  method Terminate
+  method GetOwner
+  method GetOwnerSid
+  method SetPriority
+  method AttachDebugger
+  method GetAvailableVirtualSize
+class Win32_Service 0
+  AcceptPause b b
+  AcceptStop b b
+  Caption 8 8
+  CheckPoint 13 3
+  CreationClassName 8 8
+  DelayedAutoStart b b
+  Description 8 8
+  DesktopInteract b b
+  DisplayName 8 8
+  ErrorControl 8 8
+  ExitCode 13 3
+  InstallDate 65 1
+  Name 8 8
+  PathName 8 8
+  ProcessId 13 3
+  ServiceSpecificExitCode 13 3
+  ServiceType 8 8
+  Started b b
+  StartMode 8 8
+  StartName 8 8
+  State 8 8
+  Status 8 8
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  TagId 13 3
+  WaitHint 13 3
+  method StartService
+  method StopService
+  method PauseService
+  method ResumeService
+  method InterrogateService
+  method UserControlService
+  method Create
+  method Change
+  method ChangeStartMode
+  method Delete
+  method GetSecurityDescriptor
+  method SetSecurityDescriptor
+class Win32_OperatingSystem 0
+  BootDevice 8 8
+  BuildNumber 8 8
+  BuildType 8 8
+  Caption 8 8
+  CodeSet 8 8
+  CountryCode 8 8
+  CreationClassName 8 8
+  CSCreationClassName 8 8
+  CSDVersion 8 1
+  CSName 8 8
+  CurrentTimeZone 2 2
+  DataExecutionPrevention_32BitApplications b b
+  DataExecutionPrevention_Available b b
+  DataExecutionPrevention_Drivers b b
+  DataExecutionPrevention_SupportPolicy 11 11
+  Debug b b
+  Description 8 8
+  Distributed b b
+  EncryptionLevel 13 3
+  ForegroundApplicationBoost 11 11
+  FreePhysicalMemory 15 8
+  FreeSpaceInPagingFiles 15 8
+  FreeVirtualMemory 15 8
+  InstallDate 65 8
+  LargeSystemCache 13 1
+  LastBootUpTime 65 8
+  LocalDateTime 65 8
+  Locale 8 8
+  Manufacturer 8 8
+  MaxNumberOfProcesses 13 3
+  MaxProcessMemorySize 15 8
+  MUILanguages 2008 2008
+  Name 8 8
+  NumberOfLicensedUsers 13 3
+  NumberOfProcesses 13 3
+  NumberOfUsers 13 3
+  OperatingSystemSKU 13 3
+  Organization 8 1
+  OSArchitecture 8 8
+  OSLanguage 13 3
+  OSProductSuite 13 3
+  OSType 12 3
+  OtherTypeDescription 8 1
+  PAEEnabled b 1
+  PlusProductID 8 1
+  PlusVersionNumber 8 1
+  PortableOperatingSystem b b
+  Primary b b
+  ProductType 13 3
+  RegisteredUser 8 1
+  SerialNumber 8 8
+  ServicePackMajorVersion 12 3
+  ServicePackMinorVersion 12 3
+  SizeStoredInPagingFiles 15 8
+  Status 8 8
+  SuiteMask 13 3
+  SystemDevice 8 8
+  SystemDirectory 8 8
+  SystemDrive 8 8
+  TotalSwapSpaceSize 15 1
+  TotalVirtualMemorySize 15 8
+  TotalVisibleMemorySize 15 8
+  Version 8 8
+  WindowsDirectory 8 8
+  method Reboot
+  method Shutdown
+  method Win32Shutdown
+  method Win32ShutdownTracker
+  method SetDateTime
+class Win32_ComputerSystem 0
+  AdminPasswordStatus 12 3
+  AutomaticManagedPagefile b b
+  AutomaticResetBootOption b b
+  AutomaticResetCapability b b
+  BootOptionOnLimit 12 1
+  BootOptionOnWatchDog 12 1
+  BootROMSupported b b
+  BootStatus 2012 2003
+  BootupState 8 8
+  Caption 8 8
+  ChassisBootupState 12 3
+  ChassisSKUNumber 8 8
+  CreationClassName 8 8
+  CurrentTimeZone 2 2
+  DaylightInEffect b 1
+  Description 8 8
+  DNSHostName 8 8
+  Domain 8 8
+  DomainRole 12 3
+  EnableDaylightSavingsTime b b
+  FrontPanelResetStatus 12 3
+  HypervisorPresent b b
+  InfraredSupported b b
+  InitialLoadInfo 2008 1
+  InstallDate 65 1
+  KeyboardPasswordStatus 12 3
+  LastLoadInfo 8 1
+  Manufacturer 8 8
+  Model 8 8
+  Name 8 8
+  NameFormat 8 1
+  NetworkServerModeEnabled b b
+  NumberOfLogicalProcessors 13 3
+  NumberOfProcessors 13 3
+  OEMLogoBitmap 2011 1
+  OEMStringArray 2008 2008
+  PartOfDomain b b
+  PauseAfterReset 14 8
+  PCSystemType 12 3
+  PCSystemTypeEx 12 3
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b 1
+  PowerOnPasswordStatus 12 3
+  PowerState 12 3
+  PowerSupplyState 12 3
+  PrimaryOwnerContact 8 1
+  PrimaryOwnerName 8 1
+  ResetCapability 12 3
+  ResetCount 2 2
+  ResetLimit 2 2
+  Roles 2008 2008
+  Status 8 8
+  SupportContactDescription 2008 1
+  SystemFamily 8 8
+  SystemSKUNumber 8 8
+  SystemStartupDelay 12 1
+  SystemStartupOptions 2008 1
+  SystemStartupSetting 11 1
+  SystemType 8 8
+  ThermalState 12 3
+  TotalPhysicalMemory 15 8
+  UserName 8 8
+  WakeUpType 12 3
+  Workgroup 8 8
+  method SetPowerState
+  method Rename
+  method JoinDomainOrWorkgroup
+  method UnjoinDomainOrWorkgroup
+class Win32_Processor 0
+  AddressWidth 12 3
+  Architecture 12 3
+  AssetTag 8 8
+  Availability 12 3
+  Caption 8 8
+  Characteristics 13 3
+  ConfigManagerErrorCode 13 1
+  ConfigManagerUserConfig b 1
+  CpuStatus 12 3
+  CreationClassName 8 8
+  CurrentClockSpeed 13 3
+  CurrentVoltage 12 3
+  DataWidth 12 3
+  Description 8 8
+  DeviceID 8 8
+  ErrorCleared b 1
+  ErrorDescription 8 1
+  ExtClock 13 3
+  Family 12 3
+  InstallDate 65 1
+  L2CacheSize 13 3
+  L2CacheSpeed 13 1
+  L3CacheSize 13 3
+  L3CacheSpeed 13 3
+  LastErrorCode 13 1
+  Level 12 3
+  LoadPercentage 12 3
+  Manufacturer 8 8
+  MaxClockSpeed 13 3
+  Name 8 8
+  NumberOfCores 13 3
+  NumberOfEnabledCore 13 3
+  NumberOfLogicalProcessors 13 3
+  OtherFamilyDescription 8 1
+  PartNumber 8 8
+  PNPDeviceID 8 1
+  PowerManagementCapabilities 2012 1
+  PowerManagementSupported b b
+  ProcessorId 8 8
+  ProcessorType 12 3
+  Revision 12 3
+  Role 8 8
+  SecondLevelAddressTranslationExtensions b b
+  SerialNumber 8 8
+  SocketDesignation 8 8
+  Status 8 8
+  StatusInfo 12 3
+  Stepping 8 8
+  SystemCreationClassName 8 8
+  SystemName 8 8
+  ThreadCount 13 3
+  UniqueId 8 1
+  UpgradeMethod 12 3
+  Version 8 8
+  VirtualizationFirmwareEnabled b b
+  VMMonitorModeExtensions b b
+  VoltageCaps 13 1
+  method SetPowerState
+  method Reset
+class Win32_BIOS 0
+  BiosCharacteristics 2012 2003
+  BIOSVersion 2008 2008
+  BuildNumber 8 1
+  Caption 8 8
+  CodeSet 8 1
+  CurrentLanguage 8 1
+  Description 8 8
+  EmbeddedControllerMajorVersion 11 11
+  EmbeddedControllerMinorVersion 11 11
+  IdentificationCode 8 1
+  InstallableLanguages 12 1
+  InstallDate 65 1
+  LanguageEdition 8 1
+  ListOfLanguages 2008 1
+  Manufacturer 8 8
+  Name 8 8
+  OtherTargetOS 8 1
+  PrimaryBIOS b b
+  ReleaseDate 65 8
+  SerialNumber 8 8
+  SMBIOSBIOSVersion 8 8
+  SMBIOSMajorVersion 12 3
+  SMBIOSMinorVersion 12 3
+  SMBIOSPresent b b
+  SoftwareElementID 8 8
+  SoftwareElementState 12 3
+  Status 8 8
+  SystemBiosMajorVersion 11 11
+  SystemBiosMinorVersion 11 11
+  TargetOperatingSystem 12 3
+  Version 8 8
+class Win32_BaseBoard 0
+  Caption 8 8
+  ConfigOptions 2008 1
+  CreationClassName 8 8
+  Depth 4 1
+  Description 8 8
+  Height 4 1
+  HostingBoard b b
+  HotSwappable b b
+  InstallDate 65 1
+  Manufacturer 8 8
+  Model 8 1
+  Name 8 8
+  OtherIdentifyingInfo 8 1
+  PartNumber 8 1
+  PoweredOn b b
+  Product 8 8
+  Removable b b
+  Replaceable b b
+  RequirementsDescription 8 1
+  RequiresDaughterBoard b b
+  SerialNumber 8 8
+  SKU 8 1
+  SlotLayout 8 1
+  SpecialRequirements b 1
+  Status 8 8
+  Tag 8 8
+  Version 8 8
+  Weight 4 1
+  Width 4 1
+  method IsCompatible
+class Win32_CacheMemory 0
+  none 1
+  Access 12
+  AdditionalErrorData 2011
+  Associativity 12
+  Availability 12
+  BlockSize 15
+  CacheSpeed 13
+  CacheType 12
+  Caption 8
+  ConfigManagerErrorCode 13
+  ConfigManagerUserConfig b
+  CorrectableError b
+  CreationClassName 8
+  CurrentSRAM 2012
+  Description 8
+  DeviceID 8
+  EndingAddress 15
+  ErrorAccess 12
+  ErrorAddress 15
+  ErrorCleared b
+  ErrorCorrectType 12
+  ErrorData 2011
+  ErrorDataOrder 12
+  ErrorDescription 8
+  ErrorInfo 12
+  ErrorMethodology 8
+  ErrorResolution 15
+  ErrorTime 65
+  ErrorTransferSize 13
+  FlushTimer 13
+  InstallDate 65
+  InstalledSize 13
+  LastErrorCode 13
+  Level 12
+  LineSize 13
+  Location 12
+  MaxCacheSize 13
+  Name 8
+  NumberOfBlocks 15
+  OtherErrorDescription 8
+  PNPDeviceID 8
+  PowerManagementCapabilities 2012
+  PowerManagementSupported b
+  Purpose 8
+  ReadPolicy 12
+  ReplacementPolicy 12
+  StartingAddress 15
+  Status 8
+  StatusInfo 12
+  SupportedSRAM 2012
+  SystemCreationClassName 8
+  SystemLevelAddress b
+  SystemName 8
+  WritePolicy 12
+  method SetPowerState
+  method Reset
+class Win32_CDROMDrive 0
+  none 1
+  Availability 12
+  Capabilities 2012
+  CapabilityDescriptions 2008
+  Caption 8
+  CompressionMethod 8
+  ConfigManagerErrorCode 13
+  ConfigManagerUserConfig b
+  CreationClassName 8
+  DefaultBlockSize 15
+  Description 8
+  DeviceID 8
+  Drive 8
+  DriveIntegrity b
+  ErrorCleared b
+  ErrorDescription 8
+  ErrorMethodology 8
+  FileSystemFlags 12
+  FileSystemFlagsEx 13
+  Id 8
+  InstallDate 65
+  LastErrorCode 13
+  Manufacturer 8
+  MaxBlockSize 15
+  MaximumComponentLength 13
+  MaxMediaSize 15
+  MediaLoaded b
+  MediaType 8
+  MfrAssignedRevisionLevel 8
+  MinBlockSize 15
+  Name 8
+  NeedsCleaning b
+  NumberOfMediaSupported 13
+  PNPDeviceID 8
+  PowerManagementCapabilities 2012
+  PowerManagementSupported b
+  RevisionLevel 8
+  SCSIBus 13
+  SCSILogicalUnit 12
+  SCSIPort 12
+  SCSITargetId 12
+  SerialNumber 8
+  Size 15
+  Status 8
+  StatusInfo 12
+  SystemCreationClassName 8
+  SystemName 8
+  TransferRate 5
+  VolumeName 8
+  VolumeSerialNumber 8
+  method SetPowerState
+  method Reset
+class Win32_ComputerSystemProduct 0
+  Caption 8 8
+  Description 8 8
+  IdentifyingNumber 8 8
+  Name 8 8
+  SKUNumber 8 1
+  UUID 8 8
+  Vendor 8 8
+  Version 8 8
+done

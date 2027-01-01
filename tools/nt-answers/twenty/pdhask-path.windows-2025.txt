@@ -1,0 +1,47 @@
+make 0 0 [\Processor(0)\% Idle Time] 26 0 [\Processor(0)\% Idle Time] 26 0 [\Processor(0)\% Idle Time] 26 0 [\Processor(0)\% Idle Time] 26 size 800007d2 26 small 800007d2 26
+make 1 0 [\System\Processes] 18 0 [\System\Processes] 18 0 [\System\Processes] 18 0 [\System\Processes] 18 size 800007d2 18 small 800007d2 18
+make 2 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 size 800007d2 22 small 800007d2 22
+make 3 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 0 [\\pc\System\Processes] 22 size 800007d2 22 small 800007d2 22
+make 4 0 [\Process(a)\ID Process] 23 0 [\Process(a)\ID Process] 23 0 [\Process(a)\ID Process] 23 0 [\Process(a)\ID Process] 23 size 800007d2 23 small 800007d2 23
+make 5 0 [\Process(a#1)\ID Process] 25 0 [\Process(a#1)\ID Process] 25 0 [\Process(a#1)\ID Process] 25 0 [\Process(a#1)\ID Process] 25 size 800007d2 25 small 800007d2 25
+make 6 0 [\Thread(a/0)\ID Process] 24 0 [\Thread(a/0)\ID Process] 24 0 [\Thread(a/0)\ID Process] 24 0 [\Thread(a/0)\ID Process] 24 size 800007d2 24 small 800007d2 24
+make 7 0 [\Thread(a/0#2)\ID Process] 26 0 [\Thread(a/0#2)\ID Process] 26 0 [\Thread(a/0#2)\ID Process] 26 0 [\Thread(a/0#2)\ID Process] 26 size 800007d2 26 small 800007d2 26
+make 8 0 [\Thread\ID Process] 19 0 [\Thread\ID Process] 19 0 [\Thread\ID Process] 19 0 [\Thread\ID Process] 19 size 800007d2 19 small 800007d2 19
+make 9 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 size c0000bbd 0 small c0000bbd 3
+make 10 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 size c0000bbd 0 small c0000bbd 3
+make 11 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 size c0000bbd 0 small c0000bbd 3
+make 12 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 c0000bbd [] 2000 size c0000bbd 0 small c0000bbd 3
+parse \Processor(0)\% Idle Time 0 m LOCAL o [Processor] i [0] p [-] x 0 c [% Idle Time] size 800007d2 valid 0
+parse \System\Processes 0 m LOCAL o [System] i [-] p [-] x -1 c [Processes] size 800007d2 valid 0
+parse \\pc\System\Processes 0 m \\pc o [System] i [-] p [-] x -1 c [Processes] size 800007d2 valid 800007d0
+parse \Process(a#3)\x 0 m LOCAL o [Process] i [a] p [-] x 3 c [x] size 800007d2 valid c0000bb9
+parse \Process(a#0)\x 0 m LOCAL o [Process] i [a] p [-] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Thread(a/b)\x 0 m LOCAL o [Thread] i [b] p [a] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Thread(a/b#2)\x 0 m LOCAL o [Thread] i [b] p [a] x 2 c [x] size 800007d2 valid c0000bb9
+parse \Thread(a#1/b#2)\x 0 m LOCAL o [Thread] i [b] p [a#1] x 2 c [x] size 800007d2 valid c0000bb9
+parse \Process(a(b))\x 0 m LOCAL o [Process] i [a(b)] p [-] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Process(a)b)\x c0000bc4 size c0000bc4 valid c0000bc0
+parse \Process(a\b)\x 0 m LOCAL o [Process] i [a\b] p [-] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Process()\x 0 m LOCAL o [Process] i [-] p [-] x -1 c [x] size 800007d2 valid c0000bb9
+parse \Process(a#b)\x 0 m LOCAL o [Process] i [a#b] p [-] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Process(*)\* 0 m LOCAL o [Process] i [*] p [-] x 0 c [*] size 800007d2 valid c0000bb9
+parse Process(a)\x c0000bc4 size c0000bc4 valid c0000bc0
+parse \Process(a) c0000bc4 size c0000bc4 valid c0000bc0
+parse \Process c0000bc4 size c0000bc4 valid c0000bc0
+parse  c0000bbd size c0000bbd valid c0000bbd
+parse \a\b\c 0 m LOCAL o [a] i [-] p [-] x -1 c [b\c] size 800007d2 valid c0000bb8
+parse \Process(a#)\x 0 m LOCAL o [Process] i [a#] p [-] x 0 c [x] size 800007d2 valid c0000bb9
+parse \Network Interface(Intel[R] PRO_1000)\Bytes/sec 0 m LOCAL o [Network Interface] i [Intel[R] PRO_1000] p [-] x 0 c [Bytes/sec] size 800007d2 valid c0000bb9
+parse \\pc c0000bc4 size c0000bc4 valid c0000bc0
+parse \\pc\a c0000bc4 size c0000bc4 valid c0000bc0
+inst a 0 [a] 2 [] 1 0
+inst a#1 0 [a] 2 [] 1 1
+inst p/a 0 [a] 2 [p] 2 0
+inst p/a#2 0 [a] 2 [p] 2 2
+inst p#1/a 0 [a] 2 [p#1] 4 1
+inst  c0000bbd [] 100 [] 100 0
+inst a# 0 [a#] 3 [] 1 0
+inst #1 0 [#1] 3 [] 1 0
+inst a/b/c 0 [b/c] 4 [a] 2 0
+inst a#b 0 [a#b] 4 [] 1 0
+done
