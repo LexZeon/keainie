@@ -14,7 +14,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::atom::Atoms;
+use crate::atom::Table;
 use crate::Status;
 
 /// 文档「WNDCLASSEXW」64 位的大小
@@ -146,7 +146,7 @@ impl<T: Clone> Classes<T> {
     }
 
     /// 注册：答原子，失败答系统错误码
-    pub fn register(&self, atoms: &Atoms, name: &[u16], registration: Registration<T>) -> Result<u16, u32> {
+    pub fn register(&self, atoms: &impl Table, name: &[u16], registration: Registration<T>) -> Result<u16, u32> {
         let Registration { size, fields, ansi, system, version, kept } = registration;
         if size != SIZE || fields.class_extra < 0 || fields.window_extra < 0 {
             return Err(ERROR_INVALID_PARAMETER);
@@ -173,7 +173,13 @@ impl<T: Clone> Classes<T> {
     }
 
     /// 第几个：先找这个实例的，再找全局的
-    fn position(list: &[Class<T>], atoms: &Atoms, name: &[u16], instance: u64, any_for_zero: bool) -> Option<usize> {
+    fn position(
+        list: &[Class<T>],
+        atoms: &impl Table,
+        name: &[u16],
+        instance: u64,
+        any_for_zero: bool,
+    ) -> Option<usize> {
         let atom = atoms.find(name).ok()?;
         let named = |c: &Class<T>| c.atom == atom;
         // 建窗口时实例给 0（`any_for_zero`）的哪个实例注册的都算，先找不是全局的（真 Windows 的 `Window/layout_*`：
@@ -185,7 +191,7 @@ impl<T: Clone> Classes<T> {
     }
 
     /// 查：没有的答 None（错误码借来的 user32 自己设）
-    pub fn find(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Option<Class<T>> {
+    pub fn find(&self, atoms: &impl Table, name: &[u16], instance: u64) -> Option<Class<T>> {
         let list = self.lock();
         Self::position(&list, atoms, name, instance, true).map(|at| list[at].clone())
     }
@@ -234,7 +240,7 @@ impl<T: Clone> Classes<T> {
     }
 
     /// 注销：答注册时留着的东西，没有的答 1411。原子的引用放掉一个
-    pub fn unregister(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Result<T, u32> {
+    pub fn unregister(&self, atoms: &impl Table, name: &[u16], instance: u64) -> Result<T, u32> {
         let mut list = self.lock();
         let at = Self::position(&list, atoms, name, instance, false).ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
         let class = list.remove(at);
@@ -243,6 +249,16 @@ impl<T: Clone> Classes<T> {
             let _ = atoms.delete(class.base);
         }
         Ok(class.kept)
+    }
+
+    /// 进程要走了：注册着的类占的原子都放掉。表是整个桌面一份的，不放的话用过一次的名字一直占着格子
+    pub fn let_go(&self, atoms: &impl Table) {
+        for class in std::mem::take(&mut *self.lock()) {
+            let _ = atoms.delete(class.atom);
+            if class.base != class.atom {
+                let _ = atoms.delete(class.base);
+            }
+        }
     }
 
     /// 类的原子 → 不带版本的名字的原子（[`Class::base`]）；已经注销的、没有的答它自己
@@ -266,6 +282,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::atom::Atoms;
 
     /// 自带的类先记系统光标的号，装好以后换成句柄；程序自己的类不动（ADR 0287）
     #[test]

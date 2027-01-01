@@ -1,0 +1,23 @@
+life
+  none	80004003 null
+  bad	80070057 null
+  dead	80070057 null
+  desktop	80070057 null
+  shell	80070005 null
+  hidden	00000000 object
+  shown	00000000 object
+  child	80070057 null
+  message	80070057 null
+  twice	00000000 00000000 same 1
+  other window	same 0
+  as inspectable	00000000 same 1
+  as second	00000000 same 0
+  as wrong	80004002 null
+  controls 00000000 [Windows.Media.SystemMediaTransportControls] trust 0 iids 00000000 4 99fa3ff4 00000038 ea98d2f6 00000040 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  after release	00000000 kept 1
+  window gone	00000000 1
+  window gone put	00000000
+  other thread	00000000
+  activation	00000000 activate 80004001 null
+  factory 8000000e [] trust 0 iids 00000000 2 00000035 43ba380a IInspectable=1 Agile=1 Marshal=1 WeakSource=0 Closable=0
+  statics	00000000 current view 80070578 null

@@ -1,0 +1,47 @@
+read end
+  type	3 0
+  where	0
+  seek 100	100
+  then	100
+  seek +5	105
+  seek end	5
+  seek -500	error 131
+  then	5
+  old seek	7 0
+  size	0
+  old size	0 0 0
+  by handle	128
+  times	1
+  set end	error 5
+  flush	error 5
+  lock	error 1
+  unlock	error 1
+  info 1	1 0
+  info 0	1 0
+  info 2	1 0
+write end
+  type	3 0
+  where	0
+  seek 100	100
+  then	100
+  seek +5	105
+  seek end	5
+  seek -500	error 131
+  then	5
+  old seek	7 0
+  size	0
+  old size	0 0 0
+  by handle	128
+  times	1
+  set end	error 87
+  flush	1
+  lock	error 1
+  unlock	error 1
+  info 1	1 0
+  info 0	1 0
+  info 2	1 0
+move
+  write	5
+  after write	0
+  read there	3
+  there after	7

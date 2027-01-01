@@ -1,0 +1,7 @@
+conflush
+  put	2
+  waiting	2
+  flush in	1 0
+  waiting	0
+  flush out	0 6
+  flush read only	0 5

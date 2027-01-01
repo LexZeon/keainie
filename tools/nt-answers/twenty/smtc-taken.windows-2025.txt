@@ -1,0 +1,26 @@
+taken
+  -- default
+  play	down 1 up 1 command 1 000e0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	down 1 up 1 command 1 000b0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	down 1 up 1 command 1 000c0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	down 1 up 1 command 1 000d0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- answers the command
+  play	down 1 up 1 command 1 000e0000 button 0
+  next	down 1 up 1 command 1 000b0000 button 0
+  previous	down 1 up 1 command 1 000c0000 button 0
+  stop	down 1 up 1 command 1 000d0000 button 0
+  -- eats the key
+  play	down 1 up 1 command 1 000e0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	down 1 up 1 command 1 000b0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	down 1 up 1 command 1 000c0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	down 1 up 1 command 1 000d0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- another window in front
+  play	down 1 up 1 command 1 000e0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	down 1 up 1 command 1 000b0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	down 1 up 1 command 1 000c0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	down 1 up 1 command 1 000d0000 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- and it answers
+  play	down 1 up 1 command 1 000e0000 button 0
+  next	down 1 up 1 command 1 000b0000 button 0
+  previous	down 1 up 1 command 1 000c0000 button 0
+  stop	down 1 up 1 command 1 000d0000 button 0

@@ -1,0 +1,42 @@
+keys
+  update	00000000
+  -- nothing on
+  play	0
+  next	0
+  previous	0
+  stop	0
+  -- closed
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  next	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	0
+  -- playing
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- paused
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  next	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- stopped
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  next	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	0
+  -- no next
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	0
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  -- not enabled
+  play	0
+  next	0
+  previous	0
+  stop	0
+  -- minimized
+  play	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  next	0
+  previous	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  stop	1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}

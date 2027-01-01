@@ -1,0 +1,911 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：借来的画面用完要还原；渐变画刷的焦点、伽马、平铺
+
+画布建在程序自己的画面（HDC）上时，真机头一次往上画才存一份状态、换回默认的映射和剪裁，到要回画面、删画布时还原。
+以前一直不存不还，程序后面自己画的就带着 GDI+ 的变换和剪裁，信息栏整条发黑。路径渐变的焦点比例、伽马混色、除 Clamp 外的
+平铺以前没做。考题 tools/nt-answers/twenty 的 gsave.cpp、pathgrad.c、pathgrad2.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -285,6 +285,7 @@
+     GraphicsContainer contid; /* last-issued container ID */
+     INT origin_x, origin_y;
+     INT gdi_transform_acquire_count, gdi_transform_save;
++    INT held;       /* 借来的 DC 画过以后，存着的那一层；0 是没接管 */
+     GpMatrix gdi_transform;
+     HRGN gdi_clip;
+     /* For giving the caller an HDC when we technically can't: */
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -80,6 +80,35 @@
+         graphics->hdc = NULL;
+         ReleaseDC(graphics->hwnd, hdc);
+     }
++}
++
++/* 真机 gsave.cpp：GdipCreateFromHDC 借来的 DC，头一次真往上画时先 SaveDC，再把映射、
++ * 剪裁、ROP 摆回默认，画完不还；GdipGetDC 和 GdipDeleteGraphics 才 RestoreDC。程序画完把
++ * 自己的位图换出来再放掉画布，位图会跟着回到 DC 里，有的程序就靠这个。
++ * 位置和剪裁在建画布时就记下了。接管以后程序又改的，照程序改的算。 */
++static void gdi_dc_hold(GpGraphics *graphics)
++{
++    if (!graphics->hdc || graphics->owndc || graphics->image || graphics->held) return;
++    if (!(graphics->held = SaveDC(graphics->hdc))) return;
++    ModifyWorldTransform(graphics->hdc, NULL, MWT_IDENTITY);
++    SetMapMode(graphics->hdc, MM_TEXT);
++    SetWindowOrgEx(graphics->hdc, 0, 0, NULL);
++    SetViewportOrgEx(graphics->hdc, 0, 0, NULL);
++    ExtSelectClipRgn(graphics->hdc, NULL, RGN_COPY);
++    SetROP2(graphics->hdc, R2_COPYPEN);
++}
++
++static void gdi_dc_let_go(GpGraphics *graphics)
++{
++    if (graphics->held) RestoreDC(graphics->hdc, graphics->held);
++    graphics->held = 0;
++}
++
++/* 画布自己的剪裁选进 DC。接管着的时候 DC 上还有剪裁，就是程序后来加的，两样都要守。 */
++static void gdi_select_clip(GpGraphics *graphics, HDC hdc, HRGN hrgn)
++{
++    if (!graphics->held) ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
++    else if (hrgn) ExtSelectClipRgn(hdc, hrgn, RGN_AND);
+ }
+ 
+ static GpStatus draw_driver_string(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
+@@ -740,7 +769,7 @@
+         save = SaveDC(hdc);
+ 
+         if (hregion)
+-            ExtSelectClipRgn(hdc, hregion, RGN_COPY);
++            gdi_select_clip(graphics, hdc, hregion);
+         else
+         {
+             stat = get_clip_hrgn(graphics, &hrgn);
+@@ -753,8 +782,8 @@
+             }
+ 
+             /* Graphics::DrawString 的排版框已选入 DC，不能用图形的裁剪区盖掉。 */
+-            if (ink == INK_NORMAL || hrgn)
+-                ExtSelectClipRgn(hdc, hrgn, ink == INK_NORMAL ? RGN_COPY : RGN_AND);
++            if (ink == INK_NORMAL) gdi_select_clip(graphics, hdc, hrgn);
++            else if (hrgn) ExtSelectClipRgn(hdc, hrgn, RGN_AND);
+ 
+             DeleteObject(hrgn);
+         }
+@@ -796,6 +825,48 @@
+         (((start & 0xff) * start_a + ((end & 0xff) * end_a)) / final_a);
+ }
+ 
++/* SetGammaCorrection：真机 pathgrad2.cpp 的 gamma、line 两段。颜色先还原成亮度（2.2 次方），
++ * 按不透明度加权混好，再变回来；占几分和平常一样先取整到 255 份。 */
++static ARGB blend_colors_gamma(ARGB start, ARGB end, REAL position)
++{
++    static REAL linear[256];
++    static LONG ready;
++    INT pos = gdip_round(position * 0xff), alpha, start_a, end_a, shift;
++    ARGB out;
++
++    if (!ready)
++    {
++        INT i;
++        for (i = 0; i < 256; i++) linear[i] = powf(i / 255.0f, 2.2f);
++        InterlockedExchange(&ready, 1);
++    }
++    start_a = (start >> 24) * (pos ^ 0xff);
++    end_a = (end >> 24) * pos;
++    alpha = start_a + end_a;
++    if (alpha < 0xff) return 0;
++
++    out = (ARGB)(alpha / 0xff) << 24;
++    for (shift = 0; shift < 24; shift += 8)
++    {
++        BYTE from = start >> shift, to = end >> shift;
++        REAL light;
++
++        if (from == to)
++        {
++            out |= (ARGB)from << shift;
++            continue;
++        }
++        light = (linear[from] * start_a + linear[to] * end_a) / alpha;
++        out |= (ARGB)min(gdip_round(powf(light, 1 / 2.2f) * 255), 255) << shift;
++    }
++    return out;
++}
++
++static ARGB blend_gradient_colors(BOOL gamma, ARGB start, ARGB end, REAL position)
++{
++    return gamma ? blend_colors_gamma(start, end, position) : blend_colors(start, end, position);
++}
++
+ /* 微软 PathGradientBrush::SetInterpolationColors 和 SetBlend：位置 0 在边界，1 在中心。
+  * 颜色表直接给出各处的颜色，比例表给出中心色的占比。三角形和钟形也已经生成了比例表。
+  * 只接单一、严格递增的表。两种表同时设置、位置重复等情况留待真机题，沿用原来的渐变。 */
+@@ -821,7 +892,7 @@
+     /* 三角形边上可能有舍入误差。两端是设表时核过的 0、1。 */
+     if (!(distance >= 0.0f)) distance = 0.0f;
+     else if (distance > 1.0f) distance = 1.0f;
+-    if (!positions) return blend_colors(outer, brush->centercolor, distance);
++    if (!positions) return blend_gradient_colors(brush->gamma, outer, brush->centercolor, distance);
+     while (right - left > 1)
+     {
+         INT mid = left + (right - left) / 2;
+@@ -830,10 +901,10 @@
+     }
+     t = (distance - positions[left]) / (positions[right] - positions[left]);
+     if (brush->pblendcount)
+-        return blend_colors(brush->pblendcolor[left], brush->pblendcolor[right], t);
++        return blend_gradient_colors(brush->gamma, brush->pblendcolor[left], brush->pblendcolor[right], t);
+ 
+     t = brush->blendfac[left] + t * (brush->blendfac[right] - brush->blendfac[left]);
+-    return blend_colors(outer, brush->centercolor, t);
++    return blend_gradient_colors(brush->gamma, outer, brush->centercolor, t);
+ }
+ 
+ static ARGB blend_line_gradient(GpLineGradient* brush, REAL position)
+@@ -877,7 +948,16 @@
+     }
+ 
+     if (brush->pblendcount == 0)
+-        return blend_colors(brush->startcolor, brush->endcolor, blendfac);
++    {
++        /* 真机 pathgrad2.cpp 的 line 段：只有头尾两种颜色时先算好十六格，格和格之间直着连 */
++        REAL step = floorf(blendfac * 16);
++
++        if (!brush->gamma) return blend_colors(brush->startcolor, brush->endcolor, blendfac);
++        if (step < 0) step = 0;
++        if (step > 15) step = 15;
++        return blend_colors(blend_colors_gamma(brush->startcolor, brush->endcolor, step / 16),
++                blend_colors_gamma(brush->startcolor, brush->endcolor, (step + 1) / 16), blendfac * 16 - step);
++    }
+     else
+     {
+         int i=1;
+@@ -894,7 +974,7 @@
+         right_blendpos = brush->pblendpos[i];
+         right_blendcolor = brush->pblendcolor[i];
+         blendfac = (blendfac - left_blendpos) / (right_blendpos - left_blendpos);
+-        return blend_colors(left_blendcolor, right_blendcolor, blendfac);
++        return blend_gradient_colors(brush->gamma, left_blendcolor, right_blendcolor, blendfac);
+     }
+ }
+ 
+@@ -1420,9 +1500,382 @@
+     if (stat == Ok)
+         apply_image_attributes(texture->imageattributes, pixels, bitmap->width, bitmap->height,
+                 data.Stride, ColorAdjustTypeBitmap, PixelFormat32bppARGB);
++    return stat;
++}
++
++/* 几个点围成的一块，在第 y 行上从哪到哪；这一行碰不到就答 FALSE */
++static BOOL polygon_span(const GpPointF *points, INT count, REAL y, REAL *left, REAL *right)
++{
++    BOOL hit = FALSE;
++    INT i;
++
++    for (i = 0; i < count; i++)
++    {
++        const GpPointF *a = &points[i], *b = &points[(i + 1) % count];
++        REAL x;
++
++        if ((a->Y <= y) == (b->Y <= y)) continue;
++        x = intersect_line_scanline(a, b, y);
++        if (!isfinite(x)) continue;
++        if (!hit || x < *left) *left = x;
++        if (!hit || x > *right) *right = x;
++        hit = TRUE;
++    }
++    return hit;
++}
++
++/* SetFocusScales：真机 pathgrad2.cpp 的 focus、scales、mixed 三段。路径绕中心横竖各缩到几成，缩出来的
++ * 那一圈里头全是中心的颜色；每条边和它缩出来的那条边围成四边形，颜色在两条边之间匀着变。
++ * 横竖缩得不一样时，占几分是二次方程的根。里头那块最后画，缩成负的也照样盖在上面。边界上颜色不止一种时
++ * 真机不理会缩放。to_focus 把设备上的位移换回画刷自己的方向。 */
++static void focus_edge(const GpPathGradient *fill, const REAL *positions, const GpMatrix *to_focus,
++        const GpPointF *center, const GpPointF *start, const GpPointF *end, BOOL inside,
++        DWORD *pixels, const GpRect *area, UINT stride)
++{
++    const REAL *m = to_focus->matrix, shrink_x = 1 - fill->focus.X, shrink_y = 1 - fill->focus.Y;
++    GpMatrix back = *to_focus;
++    GpPointF shape[4], at[2] = { *start, *end }, local[2], scaled[2];
++    ARGB outer = fill->surroundcolors[0];
++    double edge_x, edge_y, whole;
++    INT i, x, y, count = inside ? 3 : 4, top, bottom;
++    REAL low, high;
++
++    if (GdipInvertMatrix(&back) != Ok) return;
++    for (i = 0; i < 2; i++)
++    {
++        REAL dx = at[i].X - center->X, dy = at[i].Y - center->Y;
++        const REAL *n = back.matrix;
++
++        local[i].X = dx * m[0] + dy * m[2];
++        local[i].Y = dx * m[1] + dy * m[3];
++        dx = local[i].X * fill->focus.X;
++        dy = local[i].Y * fill->focus.Y;
++        scaled[i].X = center->X + dx * n[0] + dy * n[2];
++        scaled[i].Y = center->Y + dx * n[1] + dy * n[3];
++    }
++    shape[0] = scaled[0];
++    shape[1] = scaled[1];
++    shape[2] = inside ? *center : *end;
++    shape[3] = *start;
++    edge_x = local[1].X - local[0].X;
++    edge_y = local[1].Y - local[0].Y;
++    whole = local[0].X * edge_y - local[0].Y * edge_x;
++    if (!edge_x && !edge_y) return;
++
++    low = high = shape[0].Y;
++    for (i = 1; i < count; i++)
++    {
++        low = min(low, shape[i].Y);
++        high = max(high, shape[i].Y);
++    }
++    top = gradient_bound(low, area->Y, area->Height);
++    bottom = gradient_bound(high, area->Y, area->Height);
++    for (y = top; y < bottom; y++)
++    {
++        DWORD *row = pixels + (y - area->Y) * stride;
++        REAL left, right;
++        INT from, to;
++
++        if (!polygon_span(shape, count, y, &left, &right)) continue;
++        from = gradient_bound(left, area->X, area->Width);
++        to = gradient_bound(right, area->X, area->Width);
++        for (x = from; x < to; x++)
++        {
++            double u, v, a, b, c, t = 1;
++
++            if (!inside)
++            {
++                u = (x - center->X) * m[0] + (y - center->Y) * m[2];
++                v = (x - center->X) * m[1] + (y - center->Y) * m[3];
++                a = whole * shrink_x * shrink_y;
++                b = u * edge_y * shrink_y - v * edge_x * shrink_x - whole * (shrink_x + shrink_y);
++                c = whole - (u * edge_y - v * edge_x);
++                if (fabs(a) <= 1e-9 * fabs(b)) t = b ? -c / b : 0;
++                else
++                {
++                    double root = b * b - 4 * a * c, other;
++
++                    root = root > 0 ? sqrt(root) : 0;
++                    t = (-b - root) / (2 * a);
++                    other = (-b + root) / (2 * a);
++                    if (t > other) { double swap = t; t = other; other = swap; }
++                    if (t < -1e-4) t = other;
++                }
++            }
++            row[x - area->X] = blend_path_gradient(fill, positions, outer, t);
++        }
++    }
++}
++
++static GpStatus path_gradient_pixels(GpPathGradient *fill, const GpMatrix *brush_to_device,
++        DWORD *argb_pixels, const GpRect *fill_area, UINT cdwStride)
++{
++    const REAL *positions = path_gradient_positions(fill);
++    GpPath *flat_path;
++    GpStatus stat;
++    int i, figure_start=0;
++    GpPointF start_point, end_point, center_point;
++    BYTE type;
++    REAL min_yf, max_yf, line1_xf, line2_xf;
++    INT min_y, max_y, min_x, max_x;
++    INT x, y;
++    ARGB outer_color;
++    BOOL focus = fill->focus.X != 0.0 || fill->focus.Y != 0.0, inside = FALSE;
++    GpMatrix to_focus;
++
++    for (i = 1; i < fill->surroundcolorcount; i++)
++        if (fill->surroundcolors[i] != fill->surroundcolors[0]) focus = FALSE;
++
++    stat = GdipClonePath(fill->path, &flat_path);
++
++    if (stat != Ok)
++        return stat;
++
++    /* 微软 PathGradientBrush::SetTransform 改画刷的局部坐标。中心和边界一起变换，
++     * 再按设备像素展平曲线。只改路径副本，不影响后续绘制和 ResetTransform。 */
++    center_point = fill->center;
++    stat = GdipTransformMatrixPoints((GpMatrix *)brush_to_device, &center_point, 1);
++    if (stat == Ok) stat = GdipTransformPath(flat_path, (GpMatrix *)brush_to_device);
++    if (stat == Ok)
++    {
++        /* 非有限坐标不能交给曲线细分和扫描线取整。 */
++        if (!isfinite(center_point.X) || !isfinite(center_point.Y)) stat = InvalidParameter;
++        for (i = 0; i < flat_path->pathdata.Count; ++i)
++        {
++            GpPointF p = flat_path->pathdata.Points[i];
++            if (!isfinite(p.X) || !isfinite(p.Y))
++            {
++                stat = InvalidParameter;
++                break;
++            }
++        }
++    }
++    if (stat == Ok) stat = GdipFlattenPath(flat_path, NULL, 0.5);
++    /* 差一点点就是整点的照整点算，不然头一行、头一列会空着 */
++    for (i = 0; stat == Ok && i < flat_path->pathdata.Count; i++)
++    {
++        GpPointF *p = &flat_path->pathdata.Points[i];
++        if (fabsf(p->X - roundf(p->X)) < 1e-3f) p->X = roundf(p->X);
++        if (fabsf(p->Y - roundf(p->Y)) < 1e-3f) p->Y = roundf(p->Y);
++    }
++
++    if (stat == Ok && focus)
++    {
++        to_focus = *brush_to_device;
++        to_focus.matrix[4] = to_focus.matrix[5] = 0;
++        stat = GdipInvertMatrix(&to_focus);
++    }
++
++    if (stat != Ok)
++    {
++        GdipDeletePath(flat_path);
++        return stat;
++    }
++
++again:
++    for (i=0; i<flat_path->pathdata.Count; i++)
++    {
++        int start_center_line=0, end_center_line=0;
++        BOOL seen_start = FALSE, seen_end = FALSE, seen_center = FALSE;
++        REAL center_distance;
++        ARGB start_color, end_color;
++        REAL dy, dx;
++
++        type = flat_path->pathdata.Types[i];
++
++        if ((type&PathPointTypePathTypeMask) == PathPointTypeStart)
++            figure_start = i;
++
++        start_point = flat_path->pathdata.Points[i];
++
++        start_color = fill->surroundcolors[min(i, fill->surroundcolorcount-1)];
++
++        if ((type&PathPointTypeCloseSubpath) == PathPointTypeCloseSubpath || i+1 >= flat_path->pathdata.Count)
++        {
++            end_point = flat_path->pathdata.Points[figure_start];
++            end_color = fill->surroundcolors[min(figure_start, fill->surroundcolorcount-1)];
++        }
++        else if ((flat_path->pathdata.Types[i+1] & PathPointTypePathTypeMask) == PathPointTypeLine)
++        {
++            end_point = flat_path->pathdata.Points[i+1];
++            end_color = fill->surroundcolors[min(i+1, fill->surroundcolorcount-1)];
++        }
++        else
++            continue;
++
++        outer_color = start_color;
++
++        if (focus)
++        {
++            focus_edge(fill, positions, &to_focus, &center_point, &start_point, &end_point,
++                    inside, argb_pixels, fill_area, cdwStride);
++            continue;
++        }
++
++        min_yf = min(center_point.Y, min(start_point.Y, end_point.Y));
++        max_yf = max(center_point.Y, max(start_point.Y, end_point.Y));
++        min_y = gradient_bound(min_yf, fill_area->Y, fill_area->Height);
++        max_y = gradient_bound(max_yf, fill_area->Y, fill_area->Height);
++        if (min_y >= max_y) continue;
++
++        dy = end_point.Y - start_point.Y;
++        dx = end_point.X - start_point.X;
++
++        /* This is proportional to the distance from start-end line to center point. */
++        center_distance = dy * (start_point.X - center_point.X) +
++            dx * (center_point.Y - start_point.Y);
++
++        if (!center_distance || !isfinite(center_distance)) continue;
++
++        for (y=min_y; y<max_y; y++)
++        {
++            REAL yf = (REAL)y;
++
++            if (!seen_start && yf >= start_point.Y)
++            {
++                seen_start = TRUE;
++                start_center_line ^= 1;
++            }
++            if (!seen_end && yf >= end_point.Y)
++            {
++                seen_end = TRUE;
++                end_center_line ^= 1;
++            }
++            if (!seen_center && yf >= center_point.Y)
++            {
++                seen_center = TRUE;
++                start_center_line ^= 1;
++                end_center_line ^= 1;
++            }
++
++            if (start_center_line)
++                line1_xf = intersect_line_scanline(&start_point, &center_point, yf);
++            else
++                line1_xf = intersect_line_scanline(&start_point, &end_point, yf);
++
++            if (end_center_line)
++                line2_xf = intersect_line_scanline(&end_point, &center_point, yf);
++            else
++                line2_xf = intersect_line_scanline(&start_point, &end_point, yf);
++
++            if (!isfinite(line1_xf) || !isfinite(line2_xf)) continue;
++            min_x = gradient_bound(min(line1_xf, line2_xf), fill_area->X, fill_area->Width);
++            max_x = gradient_bound(max(line1_xf, line2_xf), fill_area->X, fill_area->Width);
++
++            for (x=min_x; x<max_x; x++)
++            {
++                REAL xf = (REAL)x;
++                REAL distance;
++
++                if (start_color != end_color && !(positions && fill->pblendcount))
++                {
++                    REAL blend_amount, pdy, pdx;
++                    pdy = yf - center_point.Y;
++                    pdx = xf - center_point.X;
++
++                    if (fabs(pdx) <= 0.001 && fabs(pdy) <= 0.001)
++                    {
++                        /* Too close to center point, don't try to calculate outer color */
++                        outer_color = start_color;
++                    }
++                    else
++                    {
++                        blend_amount = ( (center_point.Y - start_point.Y) * pdx + (start_point.X - center_point.X) * pdy ) / ( dy * pdx - dx * pdy );
++                        outer_color = blend_gradient_colors(fill->gamma, start_color, end_color, blend_amount);
++                    }
++                }
++
++                distance = (end_point.Y - start_point.Y) * (start_point.X - xf) +
++                    (end_point.X - start_point.X) * (yf - start_point.Y);
++
++                distance = distance / center_distance;
++
++                argb_pixels[(x-fill_area->X) + (y-fill_area->Y)*cdwStride] =
++                    blend_path_gradient(fill, positions, outer_color, distance);
++            }
++        }
++    }
++
++    if (focus && !inside)
++    {
++        inside = TRUE;
++        goto again;
++    }
++
++    GdipDeletePath(flat_path);
+     return stat;
+ }
+ 
++/* SetWrapMode：真机 pathgrad.c 的 wraps、pathgrad2.cpp 的 tiles、turned 两段。除了 Clamp，都是先把路径外框
++ * 那一格按设备上的大小画成图，再当贴图一格格铺；翻面也是翻这张图的点。要画的地方全在头一格里就不用铺。 */
++static GpStatus path_gradient_fill_pixels(GpGraphics *graphics, GpPathGradient *fill,
++        DWORD *argb_pixels, const GpRect *fill_area, UINT cdwStride)
++{
++    GpImageAttributes attributes = {0};
++    GpMatrix brush_to_device, device_to_brush, tile_matrix;
++    GpPointF corners[4];
++    GpRect tile = {0};
++    GpRectF bounds;
++    GpStatus stat;
++    DWORD *tile_bits;
++    const REAL *m = brush_to_device.matrix;
++    BOOL outside = FALSE;
++    double width, height;
++    INT i, x, y;
++
++    stat = get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice,
++            CoordinateSpaceWorld, &brush_to_device);
++    if (stat == Ok) stat = GdipMultiplyMatrix(&brush_to_device, &fill->transform, MatrixOrderPrepend);
++    if (stat != Ok) return stat;
++    device_to_brush = brush_to_device;
++    if (fill->wrap == WrapModeClamp || GdipInvertMatrix(&device_to_brush) != Ok ||
++        GdipGetPathWorldBounds(fill->path, &bounds, NULL, NULL) != Ok ||
++        !(bounds.Width > 0) || !(bounds.Height > 0))
++        return path_gradient_pixels(fill, &brush_to_device, argb_pixels, fill_area, cdwStride);
++
++    for (i = 0; i < 4; i++)
++    {
++        corners[i].X = fill_area->X + (i & 1 ? fill_area->Width - 1 : 0);
++        corners[i].Y = fill_area->Y + (i & 2 ? fill_area->Height - 1 : 0);
++    }
++    GdipTransformMatrixPoints(&device_to_brush, corners, 4);
++    for (i = 0; i < 4; i++)
++        if (corners[i].X < bounds.X - 1e-3f || corners[i].X > bounds.X + bounds.Width - 1e-3f ||
++            corners[i].Y < bounds.Y - 1e-3f || corners[i].Y > bounds.Y + bounds.Height - 1e-3f)
++            outside = TRUE;
++
++    width = ceil(bounds.Width * hypot(m[0], m[1]) - 1e-3);
++    height = ceil(bounds.Height * hypot(m[2], m[3]) - 1e-3);
++    if (!outside || !(width >= 1) || !(height >= 1) || width > 8192 || height > 8192 || width * height > 1 << 24)
++        return path_gradient_pixels(fill, &brush_to_device, argb_pixels, fill_area, cdwStride);
++
++    tile.Width = width;
++    tile.Height = height;
++    if (!(tile_bits = calloc((SIZE_T)tile.Width * tile.Height, sizeof(*tile_bits)))) return OutOfMemory;
++    GdipSetMatrixElements(&tile_matrix, tile.Width / bounds.Width, 0, 0, tile.Height / bounds.Height,
++            -bounds.X * tile.Width / bounds.Width, -bounds.Y * tile.Height / bounds.Height);
++    stat = path_gradient_pixels(fill, &tile_matrix, tile_bits, &tile, tile.Width);
++    if (stat == Ok) stat = GdipMultiplyMatrix(&device_to_brush, &tile_matrix, MatrixOrderAppend);
++    attributes.wrap = fill->wrap;
++    m = device_to_brush.matrix;
++    for (y = 0; stat == Ok && y < fill_area->Height; y++)
++    {
++        for (x = 0; x < fill_area->Width; x++)
++        {
++            REAL left = fill_area->X + x, top = fill_area->Y + y;
++            GpPointF point = { left * m[0] + top * m[2] + m[4], left * m[1] + top * m[3] + m[5] };
++
++            /* 差一点点就是整点的，照整点取，不和旁边的混 */
++            if (fabsf(point.X - roundf(point.X)) < 1e-3f) point.X = roundf(point.X);
++            if (fabsf(point.Y - roundf(point.Y)) < 1e-3f) point.Y = roundf(point.Y);
++            argb_pixels[x + y * cdwStride] = resample_bitmap_pixel(&tile, (BYTE *)tile_bits, tile.Width, tile.Height,
++                    &point, &attributes, InterpolationModeBilinear, PixelOffsetModeNone);
++        }
++    }
++    free(tile_bits);
++    return stat;
++}
++
+ static GpStatus brush_fill_pixels(GpGraphics *graphics, GpBrush *brush,
+     DWORD *argb_pixels, GpRect *fill_area, UINT cdwStride)
+ {
+@@ -1583,188 +2036,7 @@
+         return stat;
+     }
+     case BrushTypePathGradient:
+-    {
+-        GpPathGradient *fill = (GpPathGradient*)brush;
+-        const REAL *positions = path_gradient_positions(fill);
+-        GpPath *flat_path;
+-        GpMatrix brush_to_device;
+-        GpStatus stat;
+-        int i, figure_start=0;
+-        GpPointF start_point, end_point, center_point;
+-        BYTE type;
+-        REAL min_yf, max_yf, line1_xf, line2_xf;
+-        INT min_y, max_y, min_x, max_x;
+-        INT x, y;
+-        ARGB outer_color;
+-
+-        if (fill->focus.X != 0.0 || fill->focus.Y != 0.0)
+-        {
+-            static int once;
+-            if (!once++)
+-                FIXME("path gradient focus not implemented\n");
+-        }
+-
+-        if (fill->gamma)
+-        {
+-            static int once;
+-            if (!once++)
+-                FIXME("path gradient gamma correction not implemented\n");
+-        }
+-
+-        stat = GdipClonePath(fill->path, &flat_path);
+-
+-        if (stat != Ok)
+-            return stat;
+-
+-        /* 微软 PathGradientBrush::SetTransform 改画刷的局部坐标。中心和边界一起变换，
+-         * 再按设备像素展平曲线。只改路径副本，不影响后续绘制和 ResetTransform。 */
+-        stat = get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice,
+-                CoordinateSpaceWorld, &brush_to_device);
+-        if (stat == Ok) stat = GdipMultiplyMatrix(&brush_to_device, &fill->transform, MatrixOrderPrepend);
+-        center_point = fill->center;
+-        if (stat == Ok) stat = GdipTransformMatrixPoints(&brush_to_device, &center_point, 1);
+-        if (stat == Ok) stat = GdipTransformPath(flat_path, &brush_to_device);
+-        if (stat == Ok)
+-        {
+-            /* 非有限坐标不能交给曲线细分和扫描线取整。 */
+-            if (!isfinite(center_point.X) || !isfinite(center_point.Y)) stat = InvalidParameter;
+-            for (i = 0; i < flat_path->pathdata.Count; ++i)
+-            {
+-                GpPointF p = flat_path->pathdata.Points[i];
+-                if (!isfinite(p.X) || !isfinite(p.Y))
+-                {
+-                    stat = InvalidParameter;
+-                    break;
+-                }
+-            }
+-        }
+-        if (stat == Ok) stat = GdipFlattenPath(flat_path, NULL, 0.5);
+-
+-        if (stat != Ok)
+-        {
+-            GdipDeletePath(flat_path);
+-            return stat;
+-        }
+-
+-        for (i=0; i<flat_path->pathdata.Count; i++)
+-        {
+-            int start_center_line=0, end_center_line=0;
+-            BOOL seen_start = FALSE, seen_end = FALSE, seen_center = FALSE;
+-            REAL center_distance;
+-            ARGB start_color, end_color;
+-            REAL dy, dx;
+-
+-            type = flat_path->pathdata.Types[i];
+-
+-            if ((type&PathPointTypePathTypeMask) == PathPointTypeStart)
+-                figure_start = i;
+-
+-            start_point = flat_path->pathdata.Points[i];
+-
+-            start_color = fill->surroundcolors[min(i, fill->surroundcolorcount-1)];
+-
+-            if ((type&PathPointTypeCloseSubpath) == PathPointTypeCloseSubpath || i+1 >= flat_path->pathdata.Count)
+-            {
+-                end_point = flat_path->pathdata.Points[figure_start];
+-                end_color = fill->surroundcolors[min(figure_start, fill->surroundcolorcount-1)];
+-            }
+-            else if ((flat_path->pathdata.Types[i+1] & PathPointTypePathTypeMask) == PathPointTypeLine)
+-            {
+-                end_point = flat_path->pathdata.Points[i+1];
+-                end_color = fill->surroundcolors[min(i+1, fill->surroundcolorcount-1)];
+-            }
+-            else
+-                continue;
+-
+-            outer_color = start_color;
+-
+-            min_yf = min(center_point.Y, min(start_point.Y, end_point.Y));
+-            max_yf = max(center_point.Y, max(start_point.Y, end_point.Y));
+-            min_y = gradient_bound(min_yf, fill_area->Y, fill_area->Height);
+-            max_y = gradient_bound(max_yf, fill_area->Y, fill_area->Height);
+-            if (min_y >= max_y) continue;
+-
+-            dy = end_point.Y - start_point.Y;
+-            dx = end_point.X - start_point.X;
+-
+-            /* This is proportional to the distance from start-end line to center point. */
+-            center_distance = dy * (start_point.X - center_point.X) +
+-                dx * (center_point.Y - start_point.Y);
+-
+-            if (!center_distance || !isfinite(center_distance)) continue;
+-
+-            for (y=min_y; y<max_y; y++)
+-            {
+-                REAL yf = (REAL)y;
+-
+-                if (!seen_start && yf >= start_point.Y)
+-                {
+-                    seen_start = TRUE;
+-                    start_center_line ^= 1;
+-                }
+-                if (!seen_end && yf >= end_point.Y)
+-                {
+-                    seen_end = TRUE;
+-                    end_center_line ^= 1;
+-                }
+-                if (!seen_center && yf >= center_point.Y)
+-                {
+-                    seen_center = TRUE;
+-                    start_center_line ^= 1;
+-                    end_center_line ^= 1;
+-                }
+-
+-                if (start_center_line)
+-                    line1_xf = intersect_line_scanline(&start_point, &center_point, yf);
+-                else
+-                    line1_xf = intersect_line_scanline(&start_point, &end_point, yf);
+-
+-                if (end_center_line)
+-                    line2_xf = intersect_line_scanline(&end_point, &center_point, yf);
+-                else
+-                    line2_xf = intersect_line_scanline(&start_point, &end_point, yf);
+-
+-                if (!isfinite(line1_xf) || !isfinite(line2_xf)) continue;
+-                min_x = gradient_bound(min(line1_xf, line2_xf), fill_area->X, fill_area->Width);
+-                max_x = gradient_bound(max(line1_xf, line2_xf), fill_area->X, fill_area->Width);
+-
+-                for (x=min_x; x<max_x; x++)
+-                {
+-                    REAL xf = (REAL)x;
+-                    REAL distance;
+-
+-                    if (start_color != end_color && !(positions && fill->pblendcount))
+-                    {
+-                        REAL blend_amount, pdy, pdx;
+-                        pdy = yf - center_point.Y;
+-                        pdx = xf - center_point.X;
+-
+-                        if (fabs(pdx) <= 0.001 && fabs(pdy) <= 0.001)
+-                        {
+-                            /* Too close to center point, don't try to calculate outer color */
+-                            outer_color = start_color;
+-                        }
+-                        else
+-                        {
+-                            blend_amount = ( (center_point.Y - start_point.Y) * pdx + (start_point.X - center_point.X) * pdy ) / ( dy * pdx - dx * pdy );
+-                            outer_color = blend_colors(start_color, end_color, blend_amount);
+-                        }
+-                    }
+-
+-                    distance = (end_point.Y - start_point.Y) * (start_point.X - xf) +
+-                        (end_point.X - start_point.X) * (yf - start_point.Y);
+-
+-                    distance = distance / center_distance;
+-
+-                    argb_pixels[(x-fill_area->X) + (y-fill_area->Y)*cdwStride] =
+-                        blend_path_gradient(fill, positions, outer_color, distance);
+-                }
+-            }
+-        }
+-
+-        GdipDeletePath(flat_path);
+-        return stat;
+-    }
++        return path_gradient_fill_pixels(graphics, (GpPathGradient *)brush, argb_pixels, fill_area, cdwStride);
+     default:
+         return NotImplemented;
+     }
+@@ -2712,6 +2984,8 @@
+     if(graphics->busy) return ObjectBusy;
+ 
+     assert(graphics->hdc_refs == 0);
++
++    gdi_dc_let_go(graphics);
+ 
+     if (is_metafile_graphics(graphics))
+     {
+@@ -3983,6 +4257,8 @@
+                 image, points, count, srcx, srcy, srcwidth, srcheight,
+                 srcUnit, imageAttributes, callback, callbackData);
+     }
++
++    gdi_dc_hold(graphics);
+ 
+     memcpy(ptf, points, 3 * sizeof(GpPointF));
+ 
+@@ -4282,7 +4558,7 @@
+ 
+             if (stat == Ok)
+             {
+-                ExtSelectClipRgn(dst_hdc, hrgn, RGN_COPY);
++                gdi_select_clip(graphics, dst_hdc, hrgn);
+                 DeleteObject(hrgn);
+             }
+ 
+@@ -4486,6 +4762,7 @@
+     GpRegion *clip = NULL;
+     GpStatus stat;
+ 
++    gdi_dc_hold(graphics);
+     if (!graphics->alpha_hdc && opaque_memory_ink(graphics, brush))
+     {
+         /* 临时画布不能照抄循环链表的表头。按 Nested Graphics Containers
+@@ -4579,7 +4856,7 @@
+     if (retval != Ok)
+         goto end;
+ 
+-    ExtSelectClipRgn(graphics->hdc, hrgn, RGN_COPY);
++    gdi_select_clip(graphics, hdc, hrgn);
+ 
+     gdi_transform_acquire(graphics);
+ 
+@@ -5082,6 +5359,8 @@
+ 
+     if (path->pathdata.Count == 0)
+         return Ok;
++
++    gdi_dc_hold(graphics);
+ 
+     if (is_metafile_graphics(graphics))
+         retval = METAFILE_DrawPath((GpMetafile*)graphics->image, pen, path);
+@@ -5344,7 +5623,7 @@
+     if (retval != Ok)
+         goto end;
+ 
+-    ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
++    gdi_select_clip(graphics, hdc, hrgn);
+ 
+     gdi_transform_acquire(graphics);
+ 
+@@ -5408,6 +5687,8 @@
+     if (is_metafile_graphics(graphics))
+         return METAFILE_FillPath((GpMetafile*)graphics->image, brush, path);
+ 
++    gdi_dc_hold(graphics);
++
+     if (!graphics->image && !graphics->alpha_hdc)
+         stat = GDI32_GdipFillPath(graphics, brush, path);
+ 
+@@ -5724,7 +6005,7 @@
+     if (status != Ok)
+         goto end;
+ 
+-    ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
++    gdi_select_clip(graphics, hdc, hrgn);
+     DeleteObject(hrgn);
+ 
+     if (GetClipBox(hdc, &rc) != NULLREGION)
+@@ -5820,6 +6101,7 @@
+         stat = METAFILE_FillRegion((GpMetafile*)graphics->image, brush, region);
+     else
+     {
++        gdi_dc_hold(graphics);
+         if (!graphics->image && !graphics->alpha_hdc)
+             stat = GDI32_GdipFillRegion(graphics, brush, region);
+ 
+@@ -6995,6 +7277,8 @@
+             return METAFILE_DrawString(metafile, string, length, font, rect, format, brush);
+     }
+ 
++    gdi_dc_hold(graphics);
++
+     if(has_gdi_dc(graphics))
+     {
+         status = gdi_dc_acquire(graphics, &hdc);
+@@ -7064,7 +7348,7 @@
+         /* 文档 Graphics::DrawString、StringFormatFlagsNoClip、SetMetaRgn。
+          * 画字时 GDI 和软件混色都会重选 Graphics 的裁剪区。内存 DC 的排版框
+          * 先并入元区域，后面选的区域只能再缩小它。末尾 RestoreDC 一起还原。 */
+-        if (SelectClipRgn(hdc, rgn) != ERROR && rgn && save_state && !temp_hdc &&
++        if (ExtSelectClipRgn(hdc, rgn, graphics->held ? RGN_AND : RGN_COPY) != ERROR && rgn && save_state && !temp_hdc &&
+             GetObjectType(hdc) == OBJ_MEMDC)
+             SetMetaRgn(hdc);
+     }
+@@ -8114,6 +8398,7 @@
+     }
+     else
+     {
++        gdi_dc_let_go(graphics);
+         *hdc = graphics->hdc;
+     }
+ 
+@@ -8212,7 +8497,8 @@
+ 
+ GpStatus gdi_transform_acquire(GpGraphics *graphics)
+ {
+-    if (graphics->gdi_transform_acquire_count == 0 && has_gdi_dc(graphics))
++    /* 接管着的 DC 已经摆正；程序后来又挪的要留着 */
++    if (graphics->gdi_transform_acquire_count == 0 && has_gdi_dc(graphics) && !graphics->held)
+     {
+         HDC hdc;
+         GpStatus stat;
+@@ -8239,7 +8525,7 @@
+         ERR("called without matching gdi_transform_acquire\n");
+         return GenericError;
+     }
+-    if (graphics->gdi_transform_acquire_count == 1 && graphics->hdc)
++    if (graphics->gdi_transform_acquire_count == 1 && graphics->hdc && !graphics->held)
+     {
+         RestoreDC(graphics->hdc, graphics->gdi_transform_save);
+         gdi_dc_release(graphics, graphics->hdc);
+@@ -8591,7 +8877,7 @@
+ 
+     if (status == Ok)
+     {
+-        ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
++        gdi_select_clip(graphics, hdc, hrgn);
+         DeleteObject(hrgn);
+     }
+ 
+@@ -8883,6 +9169,8 @@
+         return METAFILE_DrawDriverString((GpMetafile*)graphics->image, text, length, font,
+             format, brush, positions, flags, matrix);
+ 
++    gdi_dc_hold(graphics);
++
+     /* 真机 gdipalpha 的 text、text_cleartype、text_anti。
+      * DrawDriverString 自己带的坐标和字形编号另算。 */
+     if (from_string && opaque_memory_ink(graphics, brush))
+--- a/dlls/gdiplus/brush.c
++++ b/dlls/gdiplus/brush.c
+@@ -747,7 +747,10 @@
+         stat = create_path_gradient(new_path, 0xffffffff, grad);
+ 
+         if (stat != Ok)
++        {
+             GdipDeletePath(new_path);
++            *grad = NULL;
++        }
+     }
+ 
+     return stat;

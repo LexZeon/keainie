@@ -1,0 +1,11 @@
+pair
+  line 0
+  line 0
+  -- 0
+  one gone	1 000000
+  both gone	0 0 000000 saved 1
+  line 0
+  line 0
+  -- 1
+  one gone	0 000000
+  both gone	0 0 000000 saved 1

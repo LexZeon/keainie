@@ -1,0 +1,18 @@
+genres
+  music	00000000 same 1
+  music 00000000 [Windows.Foundation.Collections.IVector`1<String>] trust 0 iids 00000000 3 98b9acc1 00000038 e2fcc7c1 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  size	00000000 0
+  append	00000000 00000000 2
+  at 1	00000000 [Jazz]
+  at 2	8000000b
+  clear	00000000 0
+  kept	1
+  update	00000000
+  video	00000000 same 1
+  video 00000000 [Windows.Foundation.Collections.IVector`1<String>] trust 0 iids 00000000 3 98b9acc1 00000038 e2fcc7c1 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  size	00000000 1
+  append	00000000 00000000 3
+  at 1	00000000 [Rock]
+  at 2	00000000
+  clear	00000000 0
+  kept	1

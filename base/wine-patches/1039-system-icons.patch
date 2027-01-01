@@ -1,0 +1,3168 @@
+From: Keainie contributors
+Subject: [PATCH] shell32、imageres、user32、comctl32：系统图标的编号、次序和用法照真 Windows
+
+程序按次序或按编号从 shell32.dll、imageres.dll、user32.dll 取图标。以前次序错位，imageres.dll 整个没有，很多文件夹和文件是
+白纸。现在三个库的编号和次序照真机排齐（图是原来那些自由授权的）；资源编译器里同一张图只存一份，库反而小了。
+SHGetStockIconInfo 的整张表、SHGetFileInfo 的位置和叠加号、快捷方式用目标的图标、没登记的类型叫什么、图像列表画叠加图、
+一次取多张图标时 64 位只有第一张对、图标来历里的模块名，都照答案改。「我的电脑」这几样换成现在的叫法。
+考题 tools/nt-answers/twenty 的 iconids.c、iconnames.c、iconwhere.c、iconover.c、iconoem.c、icontypes.c。
+License: LGPL-2.1-or-later
+---
+--- a/configure
++++ b/configure
+@@ -22818,6 +22818,7 @@
+ wine_fn_config_makefile dlls/imaadp32.acm enable_imaadp32_acm
+ wine_fn_config_makefile dlls/imagehlp enable_imagehlp
+ wine_fn_config_makefile dlls/imagehlp/tests enable_tests
++wine_fn_config_makefile dlls/imageres enable_imageres
+ wine_fn_config_makefile dlls/imm.dll16 enable_win16
+ wine_fn_config_makefile dlls/imm32 enable_imm32
+ wine_fn_config_makefile dlls/imm32/tests enable_tests
+--- a/configure.ac
++++ b/configure.ac
+@@ -2815,6 +2815,7 @@
+ WINE_CONFIG_MAKEFILE(dlls/imaadp32.acm)
+ WINE_CONFIG_MAKEFILE(dlls/imagehlp)
+ WINE_CONFIG_MAKEFILE(dlls/imagehlp/tests)
++WINE_CONFIG_MAKEFILE(dlls/imageres)
+ WINE_CONFIG_MAKEFILE(dlls/imm.dll16)
+ WINE_CONFIG_MAKEFILE(dlls/imm32)
+ WINE_CONFIG_MAKEFILE(dlls/imm32/tests)
+--- a/dlls/comctl32/imagelist.c
++++ b/dlls/comctl32/imagelist.c
+@@ -1685,6 +1685,103 @@
+  *     Failure: NULL
+  */
+ 
++/* 读一张图的颜色（32 位，直通透明度）；没有透明度的从遮罩补 */
++static BOOL read_image_bits( HIMAGELIST himl, INT index, UINT32 *bits )
++{
++    BITMAPINFO info = {{ sizeof(info.bmiHeader), himl->cx, -himl->cy, 1, 32, BI_RGB }};
++    HBITMAP bitmap, old;
++    HDC hdc;
++    UINT32 *data;
++    POINT pt;
++    int i;
++
++    if (!(hdc = CreateCompatibleDC( 0 ))) return FALSE;
++    if (!(bitmap = CreateDIBSection( hdc, &info, DIB_RGB_COLORS, (void **)&data, 0, 0 )))
++    {
++        DeleteDC( hdc );
++        return FALSE;
++    }
++    old = SelectObject( hdc, bitmap );
++    imagelist_point_from_index( himl, index, &pt );
++    BitBlt( hdc, 0, 0, himl->cx, himl->cy, himl->hdcImage, pt.x, pt.y, SRCCOPY );
++    GdiFlush();
++    memcpy( bits, data, himl->cx * himl->cy * sizeof(*bits) );
++    if (!(himl->item_flags[index] & ILIF_ALPHA))
++    {
++        if (himl->hbmMask) BitBlt( hdc, 0, 0, himl->cx, himl->cy, himl->hdcMask, pt.x, pt.y, SRCCOPY );
++        else PatBlt( hdc, 0, 0, himl->cx, himl->cy, BLACKNESS );
++        GdiFlush();
++        for (i = 0; i < himl->cx * himl->cy; i++)
++            bits[i] = (data[i] & 0xffffff) ? 0 : bits[i] | 0xff000000;
++    }
++    SelectObject( hdc, old );
++    DeleteObject( bitmap );
++    DeleteDC( hdc );
++    return TRUE;
++}
++
++/* 取出来的图标带叠加图（快捷方式的箭头）或选中的颜色，和画的时候一个规矩 */
++static HICON get_styled_icon( HIMAGELIST himl, INT index, INT overlay, UINT style )
++{
++    BITMAPINFO info = {{ sizeof(info.bmiHeader), himl->cx, -himl->cy, 1, 32, BI_RGB }};
++    int i, k, count = himl->cx * himl->cy;
++    UINT32 *bits, *over, *data;
++    ICONINFO ii = { TRUE };
++    HICON icon = 0;
++
++    if (!(bits = Alloc( count * 2 * sizeof(*bits) ))) return 0;
++    over = bits + count;
++    if (!read_image_bits( himl, index, bits )) goto done;
++    if (style & (ILD_BLEND25 | ILD_BLEND50))
++    {
++        COLORREF color = GetSysColor( COLOR_HIGHLIGHT );
++        UINT blend = RGB( GetBValue(color), GetGValue(color), GetRValue(color) ), part = (style & ILD_BLEND50) ? 2 : 1;
++
++        for (i = 0; i < count; i++)
++        {
++            UINT32 value = bits[i] & 0xff000000;
++            if (!value) continue;
++            for (k = 0; k < 24; k += 8)
++                value |= ((((bits[i] >> k) & 0xff) * (4 - part) + ((blend >> k) & 0xff) * part) / 4) << k;
++            bits[i] = value;
++        }
++    }
++    if (overlay >= 0)
++    {
++        if (!read_image_bits( himl, overlay, over )) goto done;
++        for (i = 0; i < count; i++)
++        {
++            UINT top = over[i] >> 24, below = (bits[i] >> 24) * (255 - top) / 255, sum = top + below;
++            UINT32 value = sum << 24;
++
++            if (!top) continue;
++            for (k = 0; k < 24; k += 8)
++                value |= ((((over[i] >> k) & 0xff) * top + ((bits[i] >> k) & 0xff) * below + sum / 2) / sum) << k;
++            bits[i] = value;
++        }
++    }
++    if ((ii.hbmColor = CreateDIBSection( 0, &info, DIB_RGB_COLORS, (void **)&data, 0, 0 )))
++    {
++        int stride = (himl->cx + 15) / 16 * 2;
++        BYTE *mask = Alloc( stride * himl->cy );
++
++        memcpy( data, bits, count * sizeof(*bits) );
++        if (mask)
++        {
++            for (i = 0; i < count; i++)
++                if (!(bits[i] >> 24)) mask[i / himl->cx * stride + i % himl->cx / 8] |= 0x80 >> (i % himl->cx % 8);
++            ii.hbmMask = CreateBitmap( himl->cx, himl->cy, 1, 1, mask );
++            Free( mask );
++        }
++        if (ii.hbmMask) icon = CreateIconIndirect( &ii );
++        DeleteObject( ii.hbmMask );
++        DeleteObject( ii.hbmColor );
++    }
++done:
++    Free( bits );
++    return icon;
++}
++
+ HICON WINAPI
+ ImageList_GetIcon (HIMAGELIST himl, INT i, UINT fStyle)
+ {
+@@ -1693,9 +1790,15 @@
+     HBITMAP hOldDstBitmap;
+     HDC hdcDst;
+     POINT pt;
++    int overlay;
+ 
+     TRACE("%p %d %d\n", himl, i, fStyle);
+     if (!is_valid(himl) || (i < 0) || (i >= himl->cCurImage)) return NULL;
++
++    overlay = (fStyle & ILD_OVERLAYMASK) >> 8;
++    overlay = (overlay >= 1 && overlay <= MAX_OVERLAYIMAGE) ? himl->nOvlIdx[overlay - 1] : -1;
++    if (overlay >= himl->cCurImage) overlay = -1;
++    if (overlay >= 0 || (fStyle & (ILD_BLEND25 | ILD_BLEND50))) return get_styled_icon( himl, i, overlay, fStyle );
+ 
+     ii.fIcon = TRUE;
+     ii.xHotspot = 0;
+@@ -3566,21 +3669,11 @@
+     int *piIndex)
+ {
+     HIMAGELIST This = impl_from_IImageList2(iface);
+-    int i;
+-
+-    if ((iOverlay < 0) || (iOverlay > This->cCurImage))
+-        return E_FAIL;
+ 
+-    for (i = 0; i < MAX_OVERLAYIMAGE; i++)
+-    {
+-        if (This->nOvlIdx[i] == iOverlay)
+-        {
+-            *piIndex = i + 1;
+-            return S_OK;
+-        }
+-    }
+-
+-    return E_FAIL;
++    /* IImageList::GetOverlayImage：给叠加号（1 起），答它是第几张图，没登记的答 -1 */
++    if (!piIndex || iOverlay < 1 || iOverlay > MAX_OVERLAYIMAGE) return E_INVALIDARG;
++    *piIndex = This->nOvlIdx[iOverlay - 1];
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI ImageListImpl_Resize(IImageList2 *iface, INT cx, INT cy)
+--- /dev/null
++++ b/dlls/imageres/Makefile.in
+@@ -0,0 +1,6 @@
++MODULE    = imageres.dll
++
++EXTRADLLFLAGS = -Wb,--data-only
++
++SOURCES = \
++	imageres.rc
+--- /dev/null
++++ b/dlls/imageres/imageres.rc
+@@ -0,0 +1,443 @@
++/*
++ * System icons
++ *
++ * Copyright 2027 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* 真 Windows 的系统图标都放在 imageres.dll，程序按编号或按次序来取（登记表里 txt、bat、dll 这些类型也指着它），
++ * 所以编号和次序照真机（一台 2025、一台 2022 都一样），图用 shell32、user32 里现成的。
++ * 推不出是什么意思的编号给一张通用的窗口图。同一张图在文件里只存一份，见 tools/wrc。 */
++
++#include "windef.h"
++
++/* @makedep: ../shell32/resources/audio.ico */
++/* @makedep: ../shell32/resources/blank.ico */
++/* @makedep: ../shell32/resources/control.ico */
++/* @makedep: ../shell32/resources/delete.ico */
++/* @makedep: ../shell32/resources/desktop.ico */
++/* @makedep: ../shell32/resources/disk_drive.ico */
++/* @makedep: ../shell32/resources/document.ico */
++/* @makedep: ../shell32/resources/drive.ico */
++/* @makedep: ../shell32/resources/favorites.ico */
++/* @makedep: ../shell32/resources/folder.ico */
++/* @makedep: ../shell32/resources/folder_open.ico */
++/* @makedep: ../shell32/resources/help.ico */
++/* @makedep: ../shell32/resources/image.ico */
++/* @makedep: ../shell32/resources/internet.ico */
++/* @makedep: ../shell32/resources/menu.ico */
++/* @makedep: ../shell32/resources/mycomputer.ico */
++/* @makedep: ../shell32/resources/mydocs.ico */
++/* @makedep: ../shell32/resources/netdrive.ico */
++/* @makedep: ../shell32/resources/netdrive2.ico */
++/* @makedep: ../shell32/resources/network.ico */
++/* @makedep: ../user32/resources/oic_bang.ico */
++/* @makedep: ../user32/resources/oic_hand.ico */
++/* @makedep: ../user32/resources/oic_note.ico */
++/* @makedep: ../user32/resources/oic_shield.ico */
++/* @makedep: ../shell32/resources/optical_disc.ico */
++/* @makedep: ../shell32/resources/optical_drive.ico */
++/* @makedep: ../shell32/resources/play.ico */
++/* @makedep: ../shell32/resources/printer.ico */
++/* @makedep: ../shell32/resources/ramdisk.ico */
++/* @makedep: ../shell32/resources/recent.ico */
++/* @makedep: ../shell32/resources/rename.ico */
++/* @makedep: ../shell32/resources/restricted.ico */
++/* @makedep: ../shell32/resources/search.ico */
++/* @makedep: ../shell32/resources/security.ico */
++/* @makedep: ../shell32/resources/shortcut.ico */
++/* @makedep: ../shell32/resources/sleep.ico */
++/* @makedep: ../shell32/resources/trash_file.ico */
++/* @makedep: ../shell32/resources/trash_full.ico */
++/* @makedep: ../shell32/resources/users.ico */
++/* @makedep: ../shell32/resources/video.ico */
++/* @makedep: ../shell32/resources/window.ico */
++
++"BLANK0" ICON ../shell32/resources/blank.ico
++"BLANK1" ICON ../shell32/resources/blank.ico
++
++2 ICON ../shell32/resources/document.ico
++3 ICON ../shell32/resources/folder.ico
++4 ICON ../shell32/resources/folder_open.ico
++5 ICON ../shell32/resources/folder.ico
++6 ICON ../shell32/resources/folder_open.ico
++8 ICON ../shell32/resources/search.ico
++9 ICON ../shell32/resources/window.ico
++10 ICON ../shell32/resources/window.ico
++14 ICON ../shell32/resources/internet.ico
++15 ICON ../shell32/resources/window.ico
++17 ICON ../shell32/resources/window.ico
++18 ICON ../shell32/resources/search.ico
++19 ICON ../shell32/resources/folder.ico
++20 ICON ../shell32/resources/window.ico
++21 ICON ../shell32/resources/window.ico
++22 ICON ../shell32/resources/window.ico
++23 ICON ../shell32/resources/video.ico
++24 ICON ../shell32/resources/control.ico
++25 ICON ../shell32/resources/network.ico
++26 ICON ../shell32/resources/printer.ico
++27 ICON ../shell32/resources/control.ico
++28 ICON ../shell32/resources/disk_drive.ico
++29 ICON ../shell32/resources/disk_drive.ico
++30 ICON ../shell32/resources/optical_drive.ico
++31 ICON ../shell32/resources/netdrive2.ico
++32 ICON ../shell32/resources/drive.ico
++33 ICON ../shell32/resources/netdrive.ico
++34 ICON ../shell32/resources/ramdisk.ico
++35 ICON ../shell32/resources/disk_drive.ico
++36 ICON ../shell32/resources/drive.ico
++37 ICON ../shell32/resources/optical_drive.ico
++38 ICON ../shell32/resources/optical_disc.ico
++39 ICON ../shell32/resources/optical_disc.ico
++40 ICON ../shell32/resources/optical_disc.ico
++41 ICON ../shell32/resources/optical_disc.ico
++42 ICON ../shell32/resources/disk_drive.ico
++43 ICON ../shell32/resources/window.ico
++44 ICON ../shell32/resources/disk_drive.ico
++45 ICON ../shell32/resources/printer.ico
++46 ICON ../shell32/resources/video.ico
++47 ICON ../shell32/resources/mycomputer.ico
++48 ICON ../shell32/resources/window.ico
++49 ICON ../shell32/resources/window.ico
++50 ICON ../shell32/resources/window.ico
++51 ICON ../shell32/resources/printer.ico
++52 ICON ../shell32/resources/printer.ico
++53 ICON ../shell32/resources/printer.ico
++54 ICON ../shell32/resources/trash_full.ico
++55 ICON ../shell32/resources/trash_file.ico
++56 ICON ../shell32/resources/optical_disc.ico
++57 ICON ../shell32/resources/image.ico
++58 ICON ../shell32/resources/disk_drive.ico
++59 ICON ../shell32/resources/security.ico
++60 ICON ../shell32/resources/disk_drive.ico
++61 ICON ../shell32/resources/optical_disc.ico
++62 ICON ../shell32/resources/optical_disc.ico
++63 ICON ../shell32/resources/optical_disc.ico
++64 ICON ../shell32/resources/optical_disc.ico
++65 ICON ../shell32/resources/disk_drive.ico
++66 ICON ../shell32/resources/audio.ico
++67 ICON ../shell32/resources/document.ico
++68 ICON ../shell32/resources/window.ico
++69 ICON ../shell32/resources/document.ico
++70 ICON ../shell32/resources/image.ico
++71 ICON ../shell32/resources/image.ico
++72 ICON ../shell32/resources/image.ico
++73 ICON ../shell32/resources/internet.ico
++74 ICON ../shell32/resources/window.ico
++75 ICON ../shell32/resources/drive.ico
++76 ICON ../shell32/resources/printer.ico
++77 ICON ../shell32/resources/folder.ico
++78 ICON ../user32/resources/oic_shield.ico
++79 ICON ../shell32/resources/window.ico
++80 ICON ../shell32/resources/menu.ico
++81 ICON ../user32/resources/oic_note.ico
++82 ICON ../shell32/resources/security.ico
++83 ICON ../shell32/resources/image.ico
++84 ICON ../user32/resources/oic_bang.ico
++85 ICON ../shell32/resources/optical_disc.ico
++86 ICON ../shell32/resources/window.ico
++87 ICON ../shell32/resources/control.ico
++88 ICON ../shell32/resources/users.ico
++89 ICON ../shell32/resources/delete.ico
++90 ICON ../shell32/resources/document.ico
++91 ICON ../shell32/resources/window.ico
++92 ICON ../shell32/resources/window.ico
++93 ICON ../shell32/resources/window.ico
++94 ICON ../shell32/resources/rename.ico
++95 ICON ../shell32/resources/window.ico
++96 ICON ../shell32/resources/window.ico
++97 ICON ../shell32/resources/blank.ico
++98 ICON ../user32/resources/oic_hand.ico
++99 ICON ../shell32/resources/help.ico
++100 ICON ../shell32/resources/window.ico
++101 ICON ../shell32/resources/sleep.ico
++102 ICON ../shell32/resources/document.ico
++103 ICON ../shell32/resources/window.ico
++104 ICON ../shell32/resources/window.ico
++105 ICON ../shell32/resources/search.ico
++106 ICON ../shell32/resources/window.ico
++107 ICON ../shell32/resources/window.ico
++108 ICON ../shell32/resources/audio.ico
++109 ICON ../shell32/resources/mycomputer.ico
++110 ICON ../shell32/resources/desktop.ico
++111 ICON ../shell32/resources/drive.ico
++112 ICON ../shell32/resources/mydocs.ico
++113 ICON ../shell32/resources/image.ico
++114 ICON ../shell32/resources/control.ico
++115 ICON ../shell32/resources/favorites.ico
++116 ICON ../shell32/resources/window.ico
++117 ICON ../shell32/resources/recent.ico
++119 ICON ../shell32/resources/mycomputer.ico
++120 ICON ../shell32/resources/internet.ico
++121 ICON ../shell32/resources/control.ico
++122 ICON ../shell32/resources/image.ico
++123 ICON ../shell32/resources/users.ico
++124 ICON ../shell32/resources/document.ico
++125 ICON ../shell32/resources/window.ico
++126 ICON ../shell32/resources/window.ico
++127 ICON ../shell32/resources/window.ico
++128 ICON ../shell32/resources/document.ico
++129 ICON ../shell32/resources/folder.ico
++130 ICON ../shell32/resources/window.ico
++131 ICON ../shell32/resources/audio.ico
++132 ICON ../shell32/resources/image.ico
++133 ICON ../shell32/resources/video.ico
++134 ICON ../shell32/resources/document.ico
++135 ICON ../shell32/resources/optical_disc.ico
++136 ICON ../shell32/resources/optical_disc.ico
++137 ICON ../shell32/resources/optical_disc.ico
++138 ICON ../shell32/resources/optical_disc.ico
++139 ICON ../shell32/resources/optical_disc.ico
++140 ICON ../shell32/resources/optical_disc.ico
++141 ICON ../shell32/resources/optical_disc.ico
++142 ICON ../shell32/resources/optical_disc.ico
++143 ICON ../shell32/resources/netdrive.ico
++144 ICON ../shell32/resources/internet.ico
++145 ICON ../shell32/resources/window.ico
++146 ICON ../shell32/resources/optical_disc.ico
++147 ICON ../shell32/resources/window.ico
++148 ICON ../shell32/resources/document.ico
++149 ICON ../shell32/resources/mycomputer.ico
++150 ICON ../shell32/resources/window.ico
++151 ICON ../shell32/resources/window.ico
++152 ICON ../shell32/resources/internet.ico
++155 ICON ../shell32/resources/optical_disc.ico
++157 ICON ../shell32/resources/window.ico
++158 ICON ../shell32/resources/document.ico
++159 ICON ../shell32/resources/document.ico
++160 ICON ../shell32/resources/document.ico
++161 ICON ../shell32/resources/optical_disc.ico
++162 ICON ../shell32/resources/folder_open.ico
++163 ICON ../shell32/resources/shortcut.ico
++164 ICON ../shell32/resources/blank.ico
++165 ICON ../shell32/resources/folder.ico
++166 ICON ../shell32/resources/control.ico
++167 ICON ../shell32/resources/window.ico
++168 ICON ../shell32/resources/window.ico
++169 ICON ../shell32/resources/window.ico
++170 ICON ../shell32/resources/delete.ico
++171 ICON ../shell32/resources/network.ico
++172 ICON ../shell32/resources/optical_disc.ico
++173 ICON ../shell32/resources/optical_disc.ico
++174 ICON ../shell32/resources/folder.ico
++175 ICON ../shell32/resources/window.ico
++176 ICON ../shell32/resources/window.ico
++177 ICON ../shell32/resources/search.ico
++178 ICON ../shell32/resources/folder.ico
++179 ICON ../shell32/resources/window.ico
++180 ICON ../shell32/resources/optical_disc.ico
++181 ICON ../shell32/resources/users.ico
++182 ICON ../shell32/resources/window.ico
++183 ICON ../shell32/resources/desktop.ico
++184 ICON ../shell32/resources/folder.ico
++185 ICON ../shell32/resources/folder.ico
++186 ICON ../shell32/resources/folder.ico
++189 ICON ../shell32/resources/video.ico
++190 ICON ../shell32/resources/window.ico
++191 ICON ../shell32/resources/window.ico
++192 ICON ../shell32/resources/window.ico
++193 ICON ../shell32/resources/window.ico
++194 ICON ../shell32/resources/window.ico
++195 ICON ../shell32/resources/window.ico
++196 ICON ../shell32/resources/printer.ico
++197 ICON ../shell32/resources/window.ico
++198 ICON ../shell32/resources/folder.ico
++1001 ICON ../shell32/resources/folder.ico
++1002 ICON ../shell32/resources/mydocs.ico
++1003 ICON ../shell32/resources/image.ico
++1004 ICON ../shell32/resources/audio.ico
++1005 ICON ../shell32/resources/video.ico
++1008 ICON ../shell32/resources/video.ico
++1010 ICON ../shell32/resources/folder.ico
++1013 ICON ../shell32/resources/folder.ico
++1014 ICON ../shell32/resources/folder.ico
++1015 ICON ../shell32/resources/folder.ico
++1017 ICON ../shell32/resources/folder.ico
++1018 ICON ../shell32/resources/folder.ico
++1020 ICON ../shell32/resources/folder.ico
++1021 ICON ../shell32/resources/folder.ico
++1022 ICON ../shell32/resources/control.ico
++1023 ICON ../shell32/resources/folder.ico
++1024 ICON ../shell32/resources/favorites.ico
++1025 ICON ../shell32/resources/search.ico
++1026 ICON ../shell32/resources/audio.ico
++1027 ICON ../shell32/resources/restricted.ico
++1028 ICON ../shell32/resources/folder.ico
++1029 ICON ../shell32/resources/users.ico
++1030 ICON ../shell32/resources/folder.ico
++1031 ICON ../shell32/resources/folder.ico
++1032 ICON ../shell32/resources/folder.ico
++1033 ICON ../shell32/resources/folder.ico
++1034 ICON ../shell32/resources/folder.ico
++1035 ICON ../shell32/resources/folder.ico
++1036 ICON ../shell32/resources/folder.ico
++1037 ICON ../shell32/resources/folder.ico
++1040 ICON ../shell32/resources/folder.ico
++1041 ICON ../shell32/resources/folder.ico
++1042 ICON ../shell32/resources/folder.ico
++1043 ICON ../shell32/resources/folder.ico
++1301 ICON ../shell32/resources/blank.ico
++1302 ICON ../shell32/resources/blank.ico
++1303 ICON ../shell32/resources/blank.ico
++1304 ICON ../shell32/resources/security.ico
++1305 ICON ../shell32/resources/window.ico
++1306 ICON ../shell32/resources/window.ico
++1400 ICON ../shell32/resources/window.ico
++1401 ICON ../shell32/resources/window.ico
++1402 ICON ../shell32/resources/window.ico
++1403 ICON ../shell32/resources/window.ico
++1404 ICON ../shell32/resources/window.ico
++1405 ICON ../shell32/resources/window.ico
++5100 ICON ../shell32/resources/window.ico
++5101 ICON ../shell32/resources/window.ico
++5102 ICON ../shell32/resources/window.ico
++5201 ICON ../shell32/resources/window.ico
++5203 ICON ../shell32/resources/users.ico
++5205 ICON ../shell32/resources/optical_disc.ico
++5206 ICON ../shell32/resources/window.ico
++5210 ICON ../shell32/resources/window.ico
++5301 ICON ../shell32/resources/window.ico
++5302 ICON ../shell32/resources/window.ico
++5303 ICON ../shell32/resources/window.ico
++5304 ICON ../shell32/resources/window.ico
++5305 ICON ../shell32/resources/window.ico
++5306 ICON ../shell32/resources/window.ico
++5307 ICON ../shell32/resources/window.ico
++5308 ICON ../shell32/resources/window.ico
++5309 ICON ../shell32/resources/window.ico
++5310 ICON ../shell32/resources/window.ico
++5311 ICON ../shell32/resources/window.ico
++5312 ICON ../shell32/resources/window.ico
++5313 ICON ../shell32/resources/window.ico
++5314 ICON ../shell32/resources/window.ico
++5315 ICON ../shell32/resources/window.ico
++5316 ICON ../shell32/resources/window.ico
++5318 ICON ../shell32/resources/window.ico
++5319 ICON ../shell32/resources/window.ico
++5320 ICON ../shell32/resources/delete.ico
++5321 ICON ../shell32/resources/window.ico
++5322 ICON ../shell32/resources/window.ico
++5323 ICON ../shell32/resources/window.ico
++5324 ICON ../shell32/resources/window.ico
++5325 ICON ../shell32/resources/window.ico
++5326 ICON ../shell32/resources/window.ico
++5327 ICON ../shell32/resources/window.ico
++5328 ICON ../shell32/resources/window.ico
++5329 ICON ../shell32/resources/window.ico
++5330 ICON ../shell32/resources/window.ico
++5331 ICON ../shell32/resources/window.ico
++5332 ICON ../shell32/resources/window.ico
++5333 ICON ../shell32/resources/window.ico
++5334 ICON ../shell32/resources/window.ico
++5335 ICON ../shell32/resources/window.ico
++5336 ICON ../shell32/resources/window.ico
++5337 ICON ../shell32/resources/delete.ico
++5338 ICON ../shell32/resources/window.ico
++5339 ICON ../shell32/resources/window.ico
++5340 ICON ../shell32/resources/window.ico
++5341 ICON ../shell32/resources/play.ico
++5342 ICON ../shell32/resources/window.ico
++5343 ICON ../shell32/resources/window.ico
++5344 ICON ../shell32/resources/window.ico
++5345 ICON ../shell32/resources/window.ico
++5346 ICON ../shell32/resources/window.ico
++5347 ICON ../shell32/resources/window.ico
++5348 ICON ../shell32/resources/window.ico
++5349 ICON ../shell32/resources/window.ico
++5350 ICON ../shell32/resources/window.ico
++5351 ICON ../shell32/resources/window.ico
++5352 ICON ../shell32/resources/window.ico
++5353 ICON ../shell32/resources/window.ico
++5354 ICON ../shell32/resources/window.ico
++5355 ICON ../shell32/resources/window.ico
++5356 ICON ../shell32/resources/window.ico
++5357 ICON ../shell32/resources/window.ico
++5358 ICON ../shell32/resources/window.ico
++5359 ICON ../shell32/resources/window.ico
++5360 ICON ../shell32/resources/window.ico
++5361 ICON ../shell32/resources/window.ico
++5362 ICON ../shell32/resources/window.ico
++5363 ICON ../shell32/resources/printer.ico
++5364 ICON ../shell32/resources/folder.ico
++5365 ICON ../shell32/resources/blank.ico
++5366 ICON ../shell32/resources/window.ico
++5367 ICON ../shell32/resources/window.ico
++5368 ICON ../shell32/resources/window.ico
++5369 ICON ../shell32/resources/blank.ico
++5370 ICON ../shell32/resources/window.ico
++5371 ICON ../shell32/resources/window.ico
++5372 ICON ../shell32/resources/window.ico
++5373 ICON ../shell32/resources/window.ico
++5374 ICON ../shell32/resources/window.ico
++5375 ICON ../shell32/resources/window.ico
++5376 ICON ../shell32/resources/window.ico
++5377 ICON ../shell32/resources/window.ico
++5378 ICON ../shell32/resources/window.ico
++5379 ICON ../shell32/resources/window.ico
++5380 ICON ../shell32/resources/window.ico
++5381 ICON ../shell32/resources/window.ico
++5382 ICON ../shell32/resources/window.ico
++5383 ICON ../shell32/resources/window.ico
++5402 ICON ../shell32/resources/window.ico
++5403 ICON ../shell32/resources/window.ico
++5404 ICON ../shell32/resources/window.ico
++5405 ICON ../shell32/resources/window.ico
++5406 ICON ../shell32/resources/window.ico
++5407 ICON ../shell32/resources/window.ico
++5408 ICON ../shell32/resources/window.ico
++5409 ICON ../shell32/resources/window.ico
++5411 ICON ../shell32/resources/window.ico
++5412 ICON ../shell32/resources/window.ico
++6400 ICON ../shell32/resources/window.ico
++8201 ICON ../shell32/resources/window.ico
++8203 ICON ../shell32/resources/window.ico
++8204 ICON ../shell32/resources/window.ico
++8300 ICON ../shell32/resources/window.ico
++8301 ICON ../shell32/resources/window.ico
++8302 ICON ../shell32/resources/window.ico
++8303 ICON ../shell32/resources/window.ico
++8304 ICON ../shell32/resources/window.ico
++8305 ICON ../shell32/resources/window.ico
++8306 ICON ../shell32/resources/window.ico
++8307 ICON ../shell32/resources/window.ico
++8308 ICON ../shell32/resources/window.ico
++8309 ICON ../shell32/resources/window.ico
++8310 ICON ../shell32/resources/window.ico
++8311 ICON ../shell32/resources/window.ico
++8312 ICON ../shell32/resources/window.ico
++8313 ICON ../shell32/resources/window.ico
++8314 ICON ../shell32/resources/window.ico
++8315 ICON ../shell32/resources/window.ico
++8316 ICON ../shell32/resources/window.ico
++8317 ICON ../shell32/resources/window.ico
++8318 ICON ../shell32/resources/window.ico
++8319 ICON ../shell32/resources/window.ico
++8320 ICON ../shell32/resources/window.ico
++8321 ICON ../shell32/resources/window.ico
++8322 ICON ../shell32/resources/window.ico
++8336 ICON ../shell32/resources/window.ico
++8337 ICON ../shell32/resources/window.ico
++8338 ICON ../shell32/resources/window.ico
++8339 ICON ../shell32/resources/window.ico
++8340 ICON ../shell32/resources/window.ico
++8341 ICON ../shell32/resources/window.ico
++8342 ICON ../shell32/resources/window.ico
++8343 ICON ../shell32/resources/window.ico
++
++#define WINE_FILEDESCRIPTION_STR "Wine system icons"
++#define WINE_FILENAME_STR "imageres.dll"
++
++#include "wine/wine_common_ver.rc"
+--- a/dlls/shell32/classes.c
++++ b/dlls/shell32/classes.c
+@@ -43,7 +43,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+-#define MAX_EXTENSION_LENGTH 20
++#define MAX_EXTENSION_LENGTH MAX_PATH
+ 
+ BOOL HCR_MapTypeToValueW(LPCWSTR szExtension, LPWSTR szFileType, LONG len, BOOL bPrependDot)
+ {	
+@@ -283,6 +283,35 @@
+ 	return ret;
+ }
+ 
++/* 一种扩展名的图标，文件在不在都行。次序照真机：这一类自己登记的，这个扩展名登记的，最后是大类（图片、声音、视频……）的。
++ * 图标就在文件里的答 "%1" */
++BOOL HCR_GetTypeIconW( const WCHAR *ext, WCHAR *file, DWORD len, int *index )
++{
++    WCHAR key[MAX_PATH], name[64];
++    DWORD size = sizeof(name);
++
++    if (!ext || !ext[0]) return FALSE;
++    if (HCR_MapTypeToValueW( ext, key, ARRAY_SIZE(key), TRUE ) && key[0] && HCR_GetDefaultIconW( key, file, len, index ))
++        return TRUE;
++    swprintf( key, ARRAY_SIZE(key), L"SystemFileAssociations\\%.64s", ext );
++    if (HCR_GetDefaultIconW( key, file, len, index )) return TRUE;
++    if (RegGetValueW( HKEY_CLASSES_ROOT, ext, L"PerceivedType", RRF_RT_REG_SZ, NULL, name, &size )) return FALSE;
++    swprintf( key, ARRAY_SIZE(key), L"SystemFileAssociations\\%s", name );
++    return HCR_GetDefaultIconW( key, file, len, index );
++}
++
++/* 「类型」一栏的字：登记的名字；没登记的是大写的扩展名加 File，没有扩展名的是 File */
++void HCR_GetTypeNameW( const WCHAR *ext, WCHAR *name, DWORD len )
++{
++    WCHAR type[MAX_PATH];
++
++    if (ext[0] && HCR_MapTypeToValueW( ext, type, ARRAY_SIZE(type), TRUE ) && type[0] &&
++        HCR_MapTypeToValueW( type, name, len, FALSE ) && name[0]) return;
++    lstrcpynW( name, ext[0] == '.' ? ext + 1 : ext, len - 5 );
++    CharUpperW( name );
++    lstrcatW( name, name[0] ? L" File" : L"File" );
++}
++
+ BOOL HCR_GetDefaultIconA(LPCSTR szClass, LPSTR szDest, DWORD len, int* picon_idx)
+ {
+ 	HKEY	hkey;
+--- a/dlls/shell32/folders.c
++++ b/dlls/shell32/folders.c
+@@ -126,6 +126,42 @@
+ 	return refCount;
+ }
+ 
++/* 快捷方式的图标：自己写了的用写的，没写的用它指着的那样东西的 */
++static BOOL get_link_icon( LPCITEMIDLIST pidl, UINT flags, WCHAR *file, UINT count, int *index )
++{
++    IShellFolder *desktop, *parent;
++    LPITEMIDLIST target = NULL;
++    IExtractIconW *icon;
++    LPCITEMIDLIST last;
++    IShellLinkW *link;
++    BOOL found = FALSE;
++
++    if (FAILED(SHGetDesktopFolder( &desktop ))) return FALSE;
++    if (SUCCEEDED(IShellFolder_GetUIObjectOf( desktop, NULL, 1, &pidl, &IID_IShellLinkW, NULL, (void **)&link )))
++    {
++        file[0] = 0;
++        if (SUCCEEDED(IShellLinkW_GetIconLocation( link, file, count, index )) && file[0]) found = TRUE;
++        else if (IShellLinkW_GetIDList( link, &target ) == S_OK && target)
++        {
++            if (SUCCEEDED(SHBindToParent( target, &IID_IShellFolder, (void **)&parent, &last )))
++            {
++                if (!SHELL_IsShortcut( last ) && SUCCEEDED(IShellFolder_GetUIObjectOf( parent, NULL, 1, &last,
++                        &IID_IExtractIconW, NULL, (void **)&icon )))
++                {
++                    UINT got = 0;
++                    found = IExtractIconW_GetIconLocation( icon, flags & ~GIL_FORSHORTCUT, file, count, index, &got ) == S_OK;
++                    IExtractIconW_Release( icon );
++                }
++                IShellFolder_Release( parent );
++            }
++            ILFree( target );
++        }
++        IShellLinkW_Release( link );
++    }
++    IShellFolder_Release( desktop );
++    return found;
++}
++
+ static HRESULT getIconLocationForFolder(IExtractIconWImpl *This, UINT uFlags, LPWSTR szIconFile,
+         UINT cchMax, int *piIndex, UINT *pwFlags)
+ {
+@@ -155,10 +191,12 @@
+     }
+     else
+     {
+-        if (!HCR_GetDefaultIconW(L"Folder", szIconFile, cchMax, &icon_idx))
++        /* 登记的还是原来那张（shell32.dll,3）时，真机给的是 imageres.dll 里的新图 */
++        if (!HCR_GetDefaultIconW(L"Folder", szIconFile, cchMax, &icon_idx) ||
++            (icon_idx == 3 && !wcsicmp(PathFindFileNameW(szIconFile), L"shell32.dll")))
+         {
+-            lstrcpynW(szIconFile, swShell32Name, cchMax);
+-            icon_idx = -IDI_SHELL_FOLDER;
++            get_imageres_path(szIconFile, cchMax);
++            icon_idx = -3;
+         }
+ 
+         if (uFlags & GIL_OPENICON)
+@@ -237,29 +275,25 @@
+ 	  {
+ 		switch(GetDriveTypeA(sTemp))
+ 		{
+-                  case DRIVE_REMOVABLE:   icon_idx = IDI_SHELL_FLOPPY;        break;
+-                  case DRIVE_CDROM:       icon_idx = IDI_SHELL_OPTICAL_DRIVE; break;
+-                  case DRIVE_REMOTE:      icon_idx = IDI_SHELL_NETDRIVE;      break;
+-                  case DRIVE_RAMDISK:     icon_idx = IDI_SHELL_RAMDISK;       break;
++                  case DRIVE_REMOVABLE:   icon_idx = 35; break;
++                  case DRIVE_CDROM:       icon_idx = 30; break;
++                  case DRIVE_REMOTE:      icon_idx = 33; break;
++                  case DRIVE_RAMDISK:     icon_idx = 34; break;
+ 		}
+ 	  }
+ 
+-	  if (icon_idx != -1)
++	  if (icon_idx == -1 && (!HCR_GetDefaultIconW(L"Drive", szIconFile, cchMax, piIndex) ||
++	      (*piIndex == 8 && !wcsicmp(PathFindFileNameW(szIconFile), L"shell32.dll"))))
+ 	  {
+-		lstrcpynW(szIconFile, swShell32Name, cchMax);
+-		*piIndex = -icon_idx;
++		WCHAR system[MAX_PATH];
++
++		icon_idx = 32;
++		if (GetSystemDirectoryW(system, ARRAY_SIZE(system)) && towupper(system[0]) == toupper(sTemp[0])) icon_idx = 36;
+ 	  }
+-	  else
++	  if (icon_idx != -1)
+ 	  {
+-		if (HCR_GetDefaultIconW(L"Drive", szIconFile, cchMax, &icon_idx))
+-		{
+-		  *piIndex = icon_idx;
+-		}
+-		else
+-		{
+-		  lstrcpynW(szIconFile, swShell32Name, cchMax);
+-		  *piIndex = -IDI_SHELL_DRIVE;
+-		}
++		get_imageres_path(szIconFile, cchMax);
++		*piIndex = -icon_idx;
+ 	  }
+ 	}
+ 	else if (_ILIsFolder (pSimplePidl))
+@@ -275,47 +309,20 @@
+ 	    if (SUCCEEDED(CPanel_GetIconLocationW(pSimplePidl, szIconFile, cchMax, piIndex)))
+ 		found = TRUE;
+ 	  }
+-	  else if (_ILGetExtension(pSimplePidl, sTemp, MAX_PATH))
++	  else if (SHELL_IsShortcut(pSimplePidl) && get_link_icon(This->pidl, uFlags, szIconFile, cchMax, piIndex))
++	    found = TRUE;
++	  else if (_ILGetExtension(pSimplePidl, sTemp + 1, MAX_PATH - 1))
+ 	  {
+-	    if (HCR_MapTypeToValueA(sTemp, sTemp, MAX_PATH, TRUE)
+-		&& HCR_GetDefaultIconA(sTemp, sTemp, MAX_PATH, &icon_idx))
+-	    {
+-	      if (!lstrcmpA("%1", sTemp))		/* icon is in the file */
+-	      {
+-		SHGetPathFromIDListW(This->pidl, szIconFile);
+-		*piIndex = 0;
+-	      }
+-	      else
+-	      {
+-		MultiByteToWideChar(CP_ACP, 0, sTemp, -1, szIconFile, cchMax);
+-		*piIndex = icon_idx;
+-	      }
++	    WCHAR ext[MAX_PATH];
+ 
++	    sTemp[0] = '.';
++	    MultiByteToWideChar(CP_ACP, 0, sTemp + (sTemp[1] == '.'), -1, ext, ARRAY_SIZE(ext));
++	    if (HCR_GetTypeIconW(ext, szIconFile, cchMax, &icon_idx))
++	    {
++	      if (!wcscmp(szIconFile, L"%1")) SHGetPathFromIDListW(This->pidl, szIconFile);  /* icon is in the file */
++	      *piIndex = icon_idx;
+ 	      found = TRUE;
+ 	    }
+-	    else if (!lstrcmpiA(sTemp, "lnkfile"))
+-	    {
+-	      /* extract icon from shell shortcut */
+-	      IShellFolder* dsf;
+-	      IShellLinkW* psl;
+-
+-	      if (SUCCEEDED(SHGetDesktopFolder(&dsf)))
+-	      {
+-		HRESULT hr = IShellFolder_GetUIObjectOf(dsf, NULL, 1, (LPCITEMIDLIST*)&This->pidl, &IID_IShellLinkW, NULL, (LPVOID*)&psl);
+-
+-		if (SUCCEEDED(hr))
+-		{
+-		  hr = IShellLinkW_GetIconLocation(psl, szIconFile, cchMax, piIndex);
+-
+-		  if (SUCCEEDED(hr) && *szIconFile)
+-		    found = TRUE;
+-
+-		  IShellLinkW_Release(psl);
+-		}
+-
+-		IShellFolder_Release(dsf);
+-	      }
+-	    }
+ 	  }
+ 
+ 	  if (!found)					/* default icon */
+--- a/dlls/shell32/iconcache.c
++++ b/dlls/shell32/iconcache.c
+@@ -420,7 +420,40 @@
+     }
+     return value;
+ }
++
++/* 系统图像列表自带的叠加图，照真机：1 共享，2 快捷方式的箭头，4 慢文件。取图标时写 INDEXTOOVERLAYMASK(号) 就叠得上 */
++static const struct { int shell32, imageres, overlay; } overlays[] =
++{
++    { 28, -164, 1 }, { 29, -163, 2 }, { 30, -97, 4 },
++};
++
++static void add_overlays( const SIZE *sizes )
++{
++    HICON hicons[ARRAY_SIZE(shell_imagelists)];
++    unsigned int i, k;
++    int index;
+ 
++    for (k = 0; k < ARRAY_SIZE(overlays); k++)
++    {
++        BOOL failed = FALSE;
++
++        for (i = 0; i < ARRAY_SIZE(hicons); i++)
++        {
++            hicons[i] = LoadImageW( shell32_hInstance, MAKEINTRESOURCEW(overlays[k].shell32 + 1), IMAGE_ICON,
++                                    sizes[i].cx, sizes[i].cy, LR_SHARED );
++            if (!hicons[i]) failed = TRUE;
++        }
++        if (failed) continue;
++        index = SIC_IconAppend( swShell32Name, -(overlays[k].shell32 + 1), hicons, 0 );
++        if (index == INVALID_INDEX) continue;
++        for (i = 0; i < ARRAY_SIZE(shell_imagelists); i++)
++        {
++            ImageList_SetOverlayImage( shell_imagelists[i], index, overlays[k].overlay );
++            if (overlays[k].overlay == 4) ImageList_SetOverlayImage( shell_imagelists[i], index, 3 );
++        }
++    }
++}
++
+ /*****************************************************************************
+  * SIC_Initialize			[internal]
+  */
+@@ -479,6 +512,8 @@
+     SIC_IconAppend(swShell32Name, IDI_SHELL_FILE - 1, hicons, 0);
+     SIC_IconAppend(swShell32Name, -IDI_SHELL_FILE, hicons, 0);
+ 
++    add_overlays( sizes );
++
+     TRACE("small list=%p, large list=%p\n", shell_imagelists[SHIL_SMALL], shell_imagelists[SHIL_LARGE]);
+ 
+     return TRUE;
+@@ -951,132 +986,77 @@
+   return ret;
+ }
+ 
++
++#ifndef IDO_SHGIOI_SHARE
++#define IDO_SHGIOI_SHARE 0x0fffffff
++#define IDO_SHGIOI_LINK  0x0ffffffe
++#endif
+ 
+ /****************************************************************************
+- * SHGetIconOverlayIndexA    [SHELL32.@]
+- *
+- * Returns the index of the overlay icon in the system image list.
++ * SHGetIconOverlayIndexW    [SHELL32.@]
+  */
+-INT WINAPI SHGetIconOverlayIndexA(LPCSTR pszIconPath, INT iIconIndex)
+-{
+-  FIXME("%s, %d\n", debugstr_a(pszIconPath), iIconIndex);
++INT WINAPI SHGetIconOverlayIndexW(LPCWSTR path, INT index)
++{
++    const WCHAR *name;
++    unsigned int i;
+ 
+-  return -1;
++    TRACE( "%s, %d\n", debugstr_w(path), index );
++
++    if (!path)
++    {
++        if (index == IDO_SHGIOI_SHARE) return 1;
++        if (index == IDO_SHGIOI_LINK) return 2;
++        return -1;
++    }
++    name = PathFindFileNameW( path );
++    for (i = 0; i < ARRAY_SIZE(overlays); i++)
++    {
++        if (index == overlays[i].shell32 && !wcsicmp( name, L"shell32.dll" )) return overlays[i].overlay;
++        if (index == overlays[i].imageres && !wcsicmp( name, L"imageres.dll" )) return overlays[i].overlay;
++    }
++    return -1;
+ }
+ 
+ /****************************************************************************
+- * SHGetIconOverlayIndexW    [SHELL32.@]
++ * SHGetIconOverlayIndexA    [SHELL32.@]
+  *
+- * Returns the index of the overlay icon in the system image list.
++ * Returns the overlay number of an icon in the system image list, or -1.
+  */
+-INT WINAPI SHGetIconOverlayIndexW(LPCWSTR pszIconPath, INT iIconIndex)
++INT WINAPI SHGetIconOverlayIndexA(LPCSTR path, INT index)
+ {
+-  FIXME("%s, %d\n", debugstr_w(pszIconPath), iIconIndex);
++    WCHAR buffer[MAX_PATH];
+ 
+-  return -1;
++    if (!path) return SHGetIconOverlayIndexW( NULL, index );
++    if (!MultiByteToWideChar( CP_ACP, 0, path, -1, buffer, ARRAY_SIZE(buffer) )) return -1;
++    return SHGetIconOverlayIndexW( buffer, index );
+ }
+ 
+-static INT stock_icon_id_to_resource_id(SHSTOCKICONID id)
++/* 系统自带图标在哪个库、第几号，照真机。没写库的是 imageres.dll */
++#define S(n) (0x10000 | (n))
++#define D(n) (0x20000 | (n))
++#define P(n) (0x30000 | (n))
++static const int stock_icons[SIID_MAX_ICONS] =
+ {
+-  switch(id)
+-  {
+-#define MISSING_ICON(x) case x : FIXME("Missing stock icon %s\n", #x); return -1
+-    case SIID_DOCNOASSOC:         return IDI_SHELL_FILE;
+-    case SIID_DOCASSOC:           return IDI_SHELL_DOCUMENT;
+-    case SIID_APPLICATION:        return IDI_SHELL_WINDOW;
+-    case SIID_FOLDER:             return IDI_SHELL_FOLDER;
+-    case SIID_FOLDEROPEN:         return IDI_SHELL_FOLDER_OPEN;
+-    case SIID_DRIVE525:           return IDI_SHELL_5_12_FLOPPY;
+-    case SIID_DRIVE35:            return IDI_SHELL_3_14_FLOPPY;
+-    case SIID_DRIVERREMOVE:       return IDI_SHELL_FLOPPY;
+-    case SIID_DRIVERFIXED:        return IDI_SHELL_DRIVE;
+-    case SIID_DRIVERNET:          return IDI_SHELL_NETDRIVE;
+-    case SIID_DRIVERNETDISABLE:   return IDI_SHELL_NETDRIVE2;
+-    case SIID_DRIVERCD:           return IDI_SHELL_OPTICAL_DRIVE;
+-    case SIID_DRIVERRAM:          return IDI_SHELL_RAMDISK;
+-    case SIID_WORLD:              return IDI_SHELL_ENTIRE_NETWORK;
+-    case SIID_SERVER:             return IDI_SHELL_MY_COMPUTER;
+-    case SIID_PRINTER:            return IDI_SHELL_PRINTER;
+-    case SIID_MYNETWORK:          return IDI_SHELL_MY_NETWORK_PLACES;
+-    case SIID_FIND:               return IDI_SHELL_SEARCH;
+-    case SIID_HELP:               return IDI_SHELL_HELP;
+-    MISSING_ICON(SIID_SHARE);
+-    case SIID_LINK:               return IDI_SHELL_SHORTCUT;
+-    MISSING_ICON(SIID_SLOWFILE);
+-    case SIID_RECYCLER:           return IDI_SHELL_EMPTY_RECYCLE_BIN;
+-    case SIID_RECYCLERFULL:       return IDI_SHELL_FULL_RECYCLE_BIN;
+-    case SIID_MEDIACDAUDIO:       return IDI_SHELL_MUSIC_CD;
+-    case SIID_LOCK:               return IDI_SHELL_SECURITY;
+-    MISSING_ICON(SIID_AUTOLIST);
+-    case SIID_PRINTERNET:         return IDI_SHELL_REMOTE_PRINTER;
+-    MISSING_ICON(SIID_SERVERSHARE);
+-    case SIID_PRINTERFAX:         return IDI_SHELL_PRINTER;
+-    MISSING_ICON(SIID_PRINTERFAXNET);
+-    MISSING_ICON(SIID_PRINTERFILE);
+-    MISSING_ICON(SIID_STACK);
+-    MISSING_ICON(SIID_MEDIASVCD);
+-    MISSING_ICON(SIID_STUFFEDFOLDER);
+-    case SIID_DRIVEUNKNOWN:       return IDI_SHELL_UNKNOWN_DRIVE;
+-    MISSING_ICON(SIID_DRIVEDVD);
+-    MISSING_ICON(SIID_MEDIADVD);
+-    MISSING_ICON(SIID_MEDIADVDRAM);
+-    MISSING_ICON(SIID_MEDIADVDRW);
+-    MISSING_ICON(SIID_MEDIADVDR);
+-    MISSING_ICON(SIID_MEDIADVDROM);
+-    MISSING_ICON(SIID_MEDIACDAUDIOPLUS);
+-    MISSING_ICON(SIID_MEDIACDRW);
+-    MISSING_ICON(SIID_MEDIACDR);
+-    MISSING_ICON(SIID_MEDIACDBURN);
+-    MISSING_ICON(SIID_MEDIABLANKCD);
+-    MISSING_ICON(SIID_MEDIACDROM);
+-    MISSING_ICON(SIID_AUDIOFILES);
+-    MISSING_ICON(SIID_IMAGEFILES);
+-    MISSING_ICON(SIID_VIDEOFILES);
+-    MISSING_ICON(SIID_MIXEDFILES);
+-    MISSING_ICON(SIID_FOLDERBACK);
+-    MISSING_ICON(SIID_FOLDERFRONT);
+-    case SIID_SHIELD:             return IDI_SHELL_SHIELD;
+-    MISSING_ICON(SIID_WARNING);
+-    MISSING_ICON(SIID_INFO);
+-    case SIID_ERROR:              return IDI_SHELL_RESTRICTED;
+-    MISSING_ICON(SIID_KEY);
+-    MISSING_ICON(SIID_SOFTWARE);
+-    case SIID_RENAME:             return IDI_SHELL_RENAME;
+-    case SIID_DELETE:             return IDI_SHELL_DELETE;
+-    MISSING_ICON(SIID_MEDIAAUDIODVD);
+-    MISSING_ICON(SIID_MEDIAMOVIEDVD);
+-    MISSING_ICON(SIID_MEDIAENHANCEDCD);
+-    MISSING_ICON(SIID_MEDIAENHANCEDDVD);
+-    MISSING_ICON(SIID_MEDIAHDDVD);
+-    MISSING_ICON(SIID_MEDIABLUERAY);
+-    MISSING_ICON(SIID_MEDIAVCD);
+-    MISSING_ICON(SIID_MEDIADVDPLUSR);
+-    MISSING_ICON(SIID_MEDIADVDPLUSRW);
+-    MISSING_ICON(SIID_DESKTOPPC);
+-    MISSING_ICON(SIID_MOBILEPC);
+-    case SIID_USERS:              return IDI_SHELL_USERS;
+-    MISSING_ICON(SIID_MEDIASMARTMEDIA);
+-    MISSING_ICON(SIID_MEDIACOMPACTFLASH);
+-    MISSING_ICON(SIID_DEVICECELLPHONE);
+-    MISSING_ICON(SIID_DEVICECAMERA);
+-    MISSING_ICON(SIID_DEVICEVIDEOCAMERA);
+-    MISSING_ICON(SIID_DEVICEAUDIOPLAYER);
+-    MISSING_ICON(SIID_NETWORKCONNECT);
+-    case SIID_INTERNET:           return IDI_SHELL_ENTIRE_NETWORK;
+-    MISSING_ICON(SIID_ZIPFILE);
+-    case SIID_SETTINGS:           return IDI_SHELL_SETTINGS;
+-    MISSING_ICON(SIID_DRIVEHDDVD);
+-    MISSING_ICON(SIID_DRIVEBD);
+-    MISSING_ICON(SIID_MEDIAHDDVDROM);
+-    MISSING_ICON(SIID_MEDIAHDDVDR);
+-    MISSING_ICON(SIID_MEDIAHDDVDRAM);
+-    MISSING_ICON(SIID_MEDIABDROM);
+-    MISSING_ICON(SIID_MEDIABDR);
+-    MISSING_ICON(SIID_MEDIABDRE);
+-    MISSING_ICON(SIID_CLUSTEREDDRIVE);
+-    default: FIXME("Undefined stock icon id %d\n", id); return -1;
+-#undef MISSING_ICON
+-  }
++    2, 90, 15, 3, 4, 29, 28, 35, 32, 33, 31, 30, 34, 152, S(15), 109, 51, 25, S(19), S(20), S(21), 27,
++    177, 99, 100, 101, S(27), S(28), 164, 163, 97, 55, 54, S(34), 110, S(137), S(37), 26, 77, 80, 85,
++    S(42), S(43), S(44), S(45), S(46), S(47), S(48), S(49), 8, 53, 143, 76, S(199), 52, 148, 142, 162,
++    75, 37, 56, 39, 41, 38, 40, 180, 64, 62, 155, 61, 63, 131, 132, 133, 134, 5, 6, 78, 84, 81, 98, 82,
++    161, 94, 89, 135, 136, 137, 138, 139, 140, 141, 172, 173, 109, 119, 88, 60, 65, 47, 57, 46, 66, 171,
++    120, 174, 121, 36, 87, 108, D(101), S(238), 18, S(139), S(171), 17, 103, 50, 48, S(198), 49, S(197),
++    19, 20, 21, 22, 23, 79, 104, 105, 106, 107, P(200), P(201), P(202), P(203), P(204), P(205), P(206),
++    P(207), P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208),
++    P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208), P(208), 1015, 1017, 1018, 1026,
++    1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1001, 157, 5201, 5, 3, 162, 1304, 1305, 1306,
++};
++#undef S
++#undef D
++#undef P
++
++void get_imageres_path( WCHAR *path, UINT count )
++{
++    UINT len = GetSystemDirectoryW( path, count );
++    if (len && len + ARRAY_SIZE(L"\\imageres.dll") <= count) wcscpy( path + len, L"\\imageres.dll" );
++    else lstrcpynW( path, L"imageres.dll", count );
+ }
+ 
+ /****************************************************************************
+@@ -1098,29 +1078,32 @@
+ {
+     /* 微软 SHGetStockIconInfo、SHSTOCKICONINFO。位置总要填，系统图像列表
+      * 索引和资源号分开。交给调用者的是可用 DestroyIcon 释放的图标。 */
+-    int resource, index, list, cx, cy;
+-    UINT style;
++    static const WCHAR *const files[] = { L"imageres.dll", L"shell32.dll", L"mydocs.dll", L"imagesp1.dll" };
++    int index, list, cx, cy;
++    UINT style, len;
+     BOOL is_small = !!(flags & SHGSI_SMALLICON);
+     HICON icon;
+     SIZE size;
+ 
+     if (id < 0 || id >= SIID_MAX_ICONS || !sii || sii->cbSize != sizeof(*sii)) return E_INVALIDARG;
+-    resource = stock_icon_id_to_resource_id(id);
+-    if (resource < 0) resource = IDI_SHELL_FILE;
+-    if (!GetModuleFileNameW(shell32_hInstance, sii->szPath, ARRAY_SIZE(sii->szPath)) ||
+-        lstrlenW(sii->szPath) >= ARRAY_SIZE(sii->szPath) - 1) return E_FAIL;
+-    sii->iIcon = -resource;
++    len = GetSystemDirectoryW( sii->szPath, ARRAY_SIZE(sii->szPath) );
++    if (!len || len + 14 >= ARRAY_SIZE(sii->szPath)) return E_FAIL;
++    sii->szPath[len++] = '\\';
++    wcscpy( sii->szPath + len, files[stock_icons[id] >> 16] );
++    sii->iIcon = -(stock_icons[id] & 0xffff);
+     sii->hIcon = NULL;
+     sii->iSysImageIndex = -1;
+     if (!(flags & (SHGSI_ICON | SHGSI_SYSICONINDEX))) return S_OK;
+ 
+-    index = SIC_GetIconIndex(sii->szPath, sii->iIcon, (flags & SHGSI_LINKOVERLAY) ? GIL_FORSHORTCUT : 0);
+-    if (index < 0) return E_FAIL;
++    /* 号总是不带箭头的那张，箭头取图标时才叠 */
++    index = SIC_GetIconIndex(sii->szPath, sii->iIcon, 0);
++    if (index < 0) index = 0;
+     if (flags & SHGSI_SYSICONINDEX) sii->iSysImageIndex = index;
+     if (!(flags & SHGSI_ICON)) return S_OK;
+ 
+     list = is_small ? SHIL_SMALL : SHIL_LARGE;
+     style = (flags & SHGSI_SELECTED) ? ILD_SELECTED : ILD_NORMAL;
++    if (flags & SHGSI_LINKOVERLAY) style |= INDEXTOOVERLAYMASK(2);
+     if (!get_imagelist_icon_size(list, &size)) return E_FAIL;
+     if (!(icon = ImageList_GetIcon(shell_imagelists[list], index, style))) return E_FAIL;
+     if (!(flags & SHGSI_SHELLICONSIZE))
+--- a/dlls/shell32/pidl.c
++++ b/dlls/shell32/pidl.c
+@@ -2447,27 +2447,20 @@
+  */
+ void _ILGetFileType(LPCITEMIDLIST pidl, LPSTR pOut, UINT uOutSize)
+ {
+-    if(_ILIsValue(pidl))
++    if (_ILIsValue( pidl ))
+     {
+-        char sTemp[64];
++        WCHAR ext[64], name[80];
++        char buffer[64];
+ 
+-        /* "name" or "name." or any unhandled => "File" */
+-        lstrcpynA (pOut, "File", uOutSize);
+-
+-        /* If there's space for more, try to get a better description. */
+-        if (uOutSize > 6 && _ILGetExtension (pidl, sTemp, 64))
+-        {
+-            if (!( HCR_MapTypeToValueA(sTemp, sTemp, 64, TRUE)
+-                && HCR_MapTypeToValueA(sTemp, pOut, uOutSize, FALSE ))
+-                && sTemp[0])
+-            {
+-                lstrcpynA (pOut, sTemp, uOutSize - 6);
+-                strcat (pOut, " file");
+-            }
+-        }
++        ext[0] = '.';
++        ext[1] = 0;
++        if (_ILGetExtension( pidl, buffer, ARRAY_SIZE(buffer) ))
++            MultiByteToWideChar( CP_ACP, 0, buffer, -1, ext + (buffer[0] != '.'), ARRAY_SIZE(ext) - 1 );
++        HCR_GetTypeNameW( ext[1] ? ext : L"", name, ARRAY_SIZE(name) );
++        if (!WideCharToMultiByte( CP_ACP, 0, name, -1, pOut, uOutSize, NULL, NULL )) lstrcpynA( pOut, "File", uOutSize );
+     }
+-    else
+-        lstrcpynA(pOut, "Folder", uOutSize);
++    else if (_ILIsDrive( pidl )) lstrcpynA( pOut, "Local Disk", uOutSize );
++    else lstrcpynA( pOut, _ILGetGUIDPointer( pidl ) ? "System Folder" : "File folder", uOutSize );
+ }
+ 
+ /*************************************************************************
+--- a/dlls/shell32/shell32.rc
++++ b/dlls/shell32/shell32.rc
+@@ -148,8 +148,8 @@
+ 
+         /* special folders */
+ 	IDS_DESKTOP		"#msgctxt#display name#Desktop"
+-	IDS_MYCOMPUTER		"My Computer"
+-	IDS_RECYCLEBIN_FOLDER_NAME      "Trash"
++	IDS_MYCOMPUTER		"This PC"
++	IDS_RECYCLEBIN_FOLDER_NAME      "Recycle Bin"
+ 	IDS_CONTROLPANEL	"Control Panel"
+ 
+         /* context menus */
+@@ -504,11 +504,11 @@
+ IDI_SHELL_FOLDER_OPEN ICON resources/folder_open.ico
+ 
+ /* FIXME: Following three resources are not yet added */
+-/* @makedep: resources/folder_open.ico */
+-IDI_SHELL_FOLDER_OPEN_SMALL ICON resources/folder_open.ico
++/* @makedep: resources/blank.ico */
++IDI_SHELL_FOLDER_OPEN_SMALL ICON resources/blank.ico
++/* @makedep: resources/blank.ico */
++IDI_SHELL_FOLDER_OPEN_LARGE ICON resources/blank.ico
+ /* @makedep: resources/folder_open.ico */
+-IDI_SHELL_FOLDER_OPEN_LARGE ICON resources/folder_open.ico
+-/* @makedep: resources/folder_open.ico */
+ IDI_SHELL_FOLDER_SMALL_XP ICON resources/folder_open.ico
+ 
+ /* FIXME: Following resource is not yet added */
+@@ -657,9 +657,6 @@
+ /* @makedep: resources/drive.ico */
+ IDI_SHELL_UNKNOWN_DRIVE ICON resources/drive.ico
+ 
+-/* @makedep: resources/shield.ico */
+-IDI_SHELL_SHIELD ICON resources/shield.ico
+-
+ /* FIXME: Following resource is not yet added */
+ /* @makedep: resources/document.ico */
+ IDI_SHELL_FILES ICON resources/document.ico
+@@ -673,7 +670,7 @@
+ IDI_SHELL_SYSTEM_SEARCH ICON resources/search.ico
+ 
+ /* @makedep: resources/control.ico */
+-IDI_SHELL_OPTIONS ICON resources/control.ico
++IDI_SHELL_CONTROL_PANEL_XP ICON resources/control.ico
+ 
+ /* FIXME: Following resource is not yet added */
+ /* @makedep: resources/folder.ico */
+@@ -710,7 +707,7 @@
+ 
+ /* FIXME: Following resource is not yet added */
+ /* @makedep: resources/rename.ico */
+-IDI_SHELL_RENAME_FOLDER ICON resources/rename.ico
++IDI_SHELL_FOLDER_RENAME ICON resources/rename.ico
+ 
+ /* @makedep: resources/update.ico */
+ IDI_SHELL_INSTALL ICON resources/update.ico
+@@ -1136,6 +1133,172 @@
+ /* @makedep: resources/internet.ico */
+ IDI_SHELL_WEB_BROWSER ICON resources/internet.ico
+ 
++/* 程序按次序取图标（shell32.dll,3 是文件夹），所以真机有的编号一个都不能少，少一个后面全错位。
++ * 推不出意思的给通用的窗口图；同一张图在文件里只存一份，见 tools/wrc。 */
++/* @makedep: resources/audio.ico */
++/* @makedep: resources/disk_drive.ico */
++/* @makedep: resources/folder.ico */
++/* @makedep: resources/folder_open.ico */
++/* @makedep: resources/image.ico */
++/* @makedep: resources/mycomputer.ico */
++/* @makedep: ../user32/resources/oic_note.ico */
++/* @makedep: resources/printer.ico */
++/* @makedep: resources/recent.ico */
++/* @makedep: resources/trash_file.ico */
++/* @makedep: resources/video.ico */
++/* @makedep: resources/window.ico */
++32 ICON resources/trash_file.ico
++168 ICON resources/printer.ico
++169 ICON resources/printer.ico
++170 ICON resources/printer.ico
++248 ICON resources/window.ico
++249 ICON resources/window.ico
++250 ICON resources/window.ico
++253 ICON resources/window.ico
++255 ICON resources/window.ico
++256 ICON resources/window.ico
++257 ICON resources/window.ico
++259 ICON resources/window.ico
++265 ICON resources/window.ico
++268 ICON resources/window.ico
++270 ICON resources/window.ico
++274 ICON resources/window.ico
++275 ICON resources/window.ico
++277 ICON resources/window.ico
++278 ICON resources/window.ico
++282 ICON resources/window.ico
++283 ICON resources/window.ico
++284 ICON resources/window.ico
++290 ICON resources/window.ico
++299 ICON resources/audio.ico
++300 ICON resources/window.ico
++301 ICON resources/window.ico
++303 ICON resources/disk_drive.ico
++305 ICON resources/window.ico
++306 ICON resources/window.ico
++307 ICON resources/window.ico
++308 ICON resources/disk_drive.ico
++309 ICON resources/window.ico
++310 ICON resources/mycomputer.ico
++314 ICON resources/window.ico
++315 ICON resources/window.ico
++316 ICON resources/window.ico
++317 ICON resources/video.ico
++1001 ICON ../user32/resources/oic_note.ico
++1002 ICON resources/window.ico
++1003 ICON resources/window.ico
++1004 ICON resources/window.ico
++1005 ICON resources/window.ico
++1006 ICON resources/window.ico
++1007 ICON resources/window.ico
++1008 ICON resources/window.ico
++1009 ICON resources/window.ico
++1010 ICON resources/window.ico
++1011 ICON resources/window.ico
++8240 ICON resources/window.ico
++16710 ICON resources/window.ico
++16715 ICON resources/window.ico
++16717 ICON resources/window.ico
++16718 ICON resources/window.ico
++16721 ICON resources/window.ico
++16739 ICON resources/window.ico
++16741 ICON resources/window.ico
++16742 ICON resources/window.ico
++16743 ICON resources/window.ico
++16744 ICON resources/window.ico
++16746 ICON resources/window.ico
++16747 ICON resources/window.ico
++16748 ICON resources/window.ico
++16749 ICON resources/window.ico
++16750 ICON resources/window.ico
++16751 ICON resources/window.ico
++16752 ICON resources/window.ico
++16753 ICON resources/window.ico
++16754 ICON resources/window.ico
++16755 ICON resources/window.ico
++16756 ICON resources/window.ico
++16757 ICON resources/window.ico
++16758 ICON resources/window.ico
++16759 ICON resources/window.ico
++16760 ICON resources/window.ico
++16761 ICON resources/window.ico
++16762 ICON resources/window.ico
++16763 ICON resources/window.ico
++16767 ICON resources/window.ico
++16768 ICON resources/window.ico
++16769 ICON resources/window.ico
++16770 ICON resources/window.ico
++16771 ICON resources/window.ico
++16772 ICON resources/folder_open.ico
++16773 ICON resources/window.ico
++16774 ICON resources/window.ico
++16775 ICON resources/window.ico
++16776 ICON resources/window.ico
++16777 ICON resources/window.ico
++16778 ICON resources/window.ico
++16779 ICON resources/window.ico
++16780 ICON resources/window.ico
++16781 ICON resources/window.ico
++16782 ICON resources/window.ico
++16783 ICON resources/window.ico
++16784 ICON resources/window.ico
++16787 ICON resources/window.ico
++16788 ICON resources/window.ico
++16789 ICON resources/window.ico
++16790 ICON resources/window.ico
++16791 ICON resources/window.ico
++16792 ICON resources/window.ico
++16793 ICON resources/window.ico
++16794 ICON resources/window.ico
++16795 ICON resources/window.ico
++16796 ICON resources/window.ico
++16797 ICON resources/window.ico
++16798 ICON resources/window.ico
++16799 ICON resources/window.ico
++16800 ICON resources/window.ico
++16801 ICON resources/window.ico
++16802 ICON resources/window.ico
++16803 ICON resources/window.ico
++16804 ICON resources/window.ico
++16805 ICON resources/window.ico
++16806 ICON resources/window.ico
++16807 ICON resources/window.ico
++16810 ICON resources/window.ico
++16811 ICON resources/window.ico
++16812 ICON resources/window.ico
++16813 ICON resources/window.ico
++16814 ICON resources/window.ico
++16817 ICON resources/window.ico
++16818 ICON resources/window.ico
++16819 ICON resources/window.ico
++16820 ICON resources/window.ico
++16821 ICON resources/window.ico
++16822 ICON resources/document.ico
++16823 ICON resources/image.ico
++16824 ICON resources/audio.ico
++16825 ICON resources/video.ico
++16826 ICON resources/window.ico
++16827 ICON resources/window.ico
++37219 ICON resources/recent.ico
++51380 ICON resources/folder.ico
++51586 ICON resources/folder.ico
++51680 ICON resources/window.ico
++51681 ICON resources/window.ico
++51682 ICON resources/window.ico
++51683 ICON resources/window.ico
++51684 ICON resources/window.ico
++51685 ICON resources/window.ico
++51686 ICON resources/window.ico
++51687 ICON resources/window.ico
++62998 ICON resources/window.ico
++62999 ICON resources/window.ico
++63000 ICON resources/window.ico
++63001 ICON resources/window.ico
++63008 ICON resources/window.ico
++63009 ICON resources/window.ico
++63010 ICON resources/window.ico
++63011 ICON resources/window.ico
++
+ /* @makedep: resources/idb_sort_incr.bmp */
+ IDB_SORT_INCR BITMAP resources/idb_sort_incr.bmp
+ 
+--- a/dlls/shell32/shell32.rgs
++++ b/dlls/shell32/shell32.rgs
+@@ -9,7 +9,6 @@
+         '{645FF040-5081-101B-9F08-00AA002F954E}'
+         {
+             val LocalizedString = s '@%MODULE%,-8964'
+-            DefaultIcon = s '%MODULE%,-33'
+         }
+         '{00021401-0000-0000-C000-000000000046}' { shellex { MayChangeDefaultMenu } }
+         '{9BA05972-F6A8-11CF-A442-00A0C90A8F39}' = s 'ShellWindows'
+@@ -36,7 +35,7 @@
+                             NoRemove Namespace
+                             {
+                                 '{450D8FBA-AD25-11D0-98A8-0800361B1103}' = s 'My Documents'
+-                                '{645FF040-5081-101B-9F08-00AA002F954E}' = s 'Trash'
++                                '{645FF040-5081-101B-9F08-00AA002F954E}' = s 'Recycle Bin'
+                                 '{9D20AAE8-0625-44B0-9CA7-71889C2254D9}' = s '/'
+                             }
+                         }
+--- a/dlls/shell32/shell32_classes.idl
++++ b/dlls/shell32/shell32_classes.idl
+@@ -30,7 +30,7 @@
+ coclass Shell { interface IShellDispatch; }
+ 
+ [
+-    helpstring("Printers and Faxes"),
++    helpstring("Printers"),
+     threading(apartment),
+     uuid(2227a280-3aea-1069-a2de-08002b30309d)
+ ]
+@@ -98,7 +98,7 @@
+ ] coclass ShellFSFolder { interface IShellFolder2; }
+ 
+ [
+-    helpstring("My Network Places"),
++    helpstring("Network"),
+     threading(apartment),
+     uuid(208d2c60-3aea-1069-a2d7-08002b30309d)
+ ] coclass NetworkPlaces { interface IShellFolder2; }
+@@ -116,7 +116,7 @@
+ ] coclass ShellLink { interface IShellLinkW; }
+ 
+ [
+-    helpstring("My Computer"),
++    helpstring("This PC"),
+     threading(apartment),
+     uuid(20d04fe0-3aea-1069-a2d8-08002b30309d)
+ ] coclass MyComputer { interface IShellFolder2; }
+@@ -145,7 +145,7 @@
+ ] coclass MyDocuments { interface IShellFolder2; }
+ 
+ [
+-    helpstring("Trash"),
++    helpstring("Recycle Bin"),
+     threading(apartment),
+     uuid(645ff040-5081-101b-9f08-00aa002f954e)
+ ] coclass RecycleBin { interface IShellFolder2; }
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -149,6 +149,32 @@
+      SHGFI_ICONLOCATION | SHGFI_EXETYPE | SHGFI_SYSICONINDEX | \
+      SHGFI_LINKOVERLAY | SHGFI_SELECTED | SHGFI_ATTR_SPECIFIED)
+ 
++static BOOL is_drive_path( const WCHAR *path )
++{
++    return ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':' &&
++           (!path[2] || (path[2] == '\\' && !path[3]));
++}
++
++/* 按扩展名认是不是快捷方式（lnk、url、pif 这些类型登记了 IsShortcut） */
++static BOOL is_shortcut_name( const WCHAR *path )
++{
++    WCHAR type[MAX_PATH];
++
++    return HCR_MapTypeToValueW( PathFindExtensionW(path), type, ARRAY_SIZE(type), TRUE ) &&
++           !RegGetValueW( HKEY_CLASSES_ROOT, type, L"IsShortcut", RRF_RT_ANY, NULL, NULL, NULL );
++}
++
++/* 只看扩展名，文件在不在都行 */
++static int file_type_icon( const WCHAR *path )
++{
++    WCHAR file[MAX_PATH];
++    int index = 0;
++
++    if (!HCR_GetTypeIconW( PathFindExtensionW(path), file, ARRAY_SIZE(file), &index )) return 0;
++    if (!wcscmp( file, L"%1" )) lstrcpynW( file, path, ARRAY_SIZE(file) );  /* icon is in the file */
++    return max( SIC_GetIconIndex( file, index, 0 ), 0 );
++}
++
+ /*************************************************************************
+  * SHGetFileInfoW            [SHELL32.@]
+  *
+@@ -164,7 +190,10 @@
+     IExtractIconW * pei = NULL;
+     LPITEMIDLIST    pidlLast = NULL, pidl = NULL;
+     HRESULT hr = S_OK;
+-    UINT uGilFlags = 0;
++    UINT style = (flags & SHGFI_SELECTED) ? ILD_SELECTED : ILD_NORMAL;
++    BOOL is_link = !!(flags & SHGFI_LINKOVERLAY);
++    int no_drive = 0;  /* 不去碰它就答得出的盘：imageres.dll 里的第几张图 */
++    int old_icon = 0;
+ 
+     TRACE("%s fattr=0x%lx sfi=%p(attr=0x%08lx) size=0x%x flags=0x%x\n",
+           (flags & SHGFI_PIDL)? "pidl" : debugstr_w(path), dwFileAttributes,
+@@ -178,6 +207,7 @@
+     {
+         psfi->szDisplayName[0] = '\0';
+         psfi->szTypeName[0] = '\0';
++        old_icon = psfi->iIcon;
+         psfi->iIcon = 0;
+     }
+ 
+@@ -209,6 +239,17 @@
+     if (psfi == NULL)
+         return FALSE;
+ 
++    /* 盘符给不给 SHGFI_USEFILEATTRIBUTES 都答那个盘；没有的盘给「认不出的盘」 */
++    if ((flags & SHGFI_USEFILEATTRIBUTES) && !(flags & SHGFI_PIDL) && is_drive_path( path ))
++    {
++        WCHAR root[] = { path[0], ':', '\\', 0 };
++
++        lstrcpyW( szFullPath, root );
++        if (GetDriveTypeW( root ) > DRIVE_NO_ROOT_DIR) flags &= ~SHGFI_USEFILEATTRIBUTES;
++        else no_drive = 75;
++    }
++    else if ((flags & SHGFI_USEFILEATTRIBUTES) && !(flags & SHGFI_PIDL) && PathIsUNCServerShareW( path )) no_drive = 143;
++
+     /*
+      * translate the path into a pidl only when SHGFI_USEFILEATTRIBUTES
+      * is not specified.
+@@ -259,7 +300,13 @@
+     {
+         if (flags & SHGFI_USEFILEATTRIBUTES && !(flags & SHGFI_PIDL))
+         {
+-            lstrcpyW (psfi->szDisplayName, PathFindFileNameW(szFullPath));
++            if (no_drive == 143)
++            {
++                const WCHAR *share = PathFindFileNameW( szFullPath );
++                swprintf( psfi->szDisplayName, ARRAY_SIZE(psfi->szDisplayName), L"%s (%.*s)", share,
++                          (int)(share - szFullPath - 1), szFullPath );
++            }
++            else lstrcpyW (psfi->szDisplayName, no_drive ? szFullPath : PathFindFileNameW(szFullPath));
+         }
+         else
+         {
+@@ -282,54 +329,22 @@
+         }
+         else
+         {
+-            if (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+-                lstrcatW (psfi->szTypeName, L"Folder");
+-            else 
+-            {
+-                WCHAR sTemp[64];
+-
+-                lstrcpyW(sTemp,PathFindExtensionW(szFullPath));
+-                if (sTemp[0] == 0 || (sTemp[0] == '.' && sTemp[1] == 0))
+-                {
+-                    /* "name" or "name." => "File" */
+-                    lstrcpynW (psfi->szTypeName, L"File", 64);
+-                }
+-                else if (!( HCR_MapTypeToValueW(sTemp, sTemp, 64, TRUE) &&
+-                    HCR_MapTypeToValueW(sTemp, psfi->szTypeName, 80, FALSE )))
+-                {
+-                    if (sTemp[0])
+-                    {
+-                        lstrcpynW (psfi->szTypeName, sTemp, 64);
+-                        lstrcatW (psfi->szTypeName, L" file");
+-                    }
+-                    else
+-                    {
+-                        lstrcpynW (psfi->szTypeName, L"File", 64);
+-                    }
+-                }
+-            }
++            if (no_drive)
++                psfi->szTypeName[0] = 0;
++            else if (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++                lstrcatW (psfi->szTypeName, L"File folder");
++            else
++                HCR_GetTypeNameW( PathFindExtensionW(szFullPath), psfi->szTypeName, ARRAY_SIZE(psfi->szTypeName) );
+         }
+     }
+ 
+     /* ### icons ###*/
+-    if (flags & SHGFI_OPENICON)
+-        uGilFlags |= GIL_OPENICON;
+-
+-    if (flags & SHGFI_LINKOVERLAY)
+-        uGilFlags |= GIL_FORSHORTCUT;
+-    else if ((flags&SHGFI_ADDOVERLAYS) ||
+-             (flags&(SHGFI_ICON|SHGFI_SMALLICON))==SHGFI_ICON)
++    if (!is_link)
+     {
+-        if (SHELL_IsShortcut(pidlLast))
+-            uGilFlags |= GIL_FORSHORTCUT;
++        if (!(flags & SHGFI_USEFILEATTRIBUTES) || (flags & SHGFI_PIDL)) is_link = SHELL_IsShortcut( pidlLast );
++        else if (!(dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) is_link = is_shortcut_name( szFullPath );
+     }
+-
+-    if (flags & SHGFI_OVERLAYINDEX)
+-        FIXME("SHGFI_OVERLAYINDEX unhandled\n");
+ 
+-    if (flags & SHGFI_SELECTED)
+-        FIXME("set icon to selected, stub\n");
+-
+     /* get the iconlocation */
+     if (SUCCEEDED(hr) && (flags & SHGFI_ICONLOCATION ))
+     {
+@@ -337,33 +352,13 @@
+ 
+         if (flags & SHGFI_USEFILEATTRIBUTES && !(flags & SHGFI_PIDL))
+         {
+-            if (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++            if (no_drive || (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+             {
+-                lstrcpyW(psfi->szDisplayName, swShell32Name);
+-                psfi->iIcon = -IDI_SHELL_FOLDER;
++                get_imageres_path( psfi->szDisplayName, ARRAY_SIZE(psfi->szDisplayName) );
++                psfi->iIcon = no_drive ? -no_drive : -3;
+             }
+             else
+-            {
+-                WCHAR* szExt;
+-                WCHAR sTemp [MAX_PATH];
+-
+-                szExt = PathFindExtensionW(szFullPath);
+-                TRACE("szExt=%s\n", debugstr_w(szExt));
+-                if ( szExt &&
+-                     HCR_MapTypeToValueW(szExt, sTemp, MAX_PATH, TRUE) &&
+-                     HCR_GetDefaultIconW(sTemp, sTemp, MAX_PATH, &psfi->iIcon))
+-                {
+-                    if (wcscmp(L"%1", sTemp))
+-                        lstrcpyW(psfi->szDisplayName, sTemp);
+-                    else
+-                    {
+-                        /* the icon is in the file */
+-                        lstrcpyW(psfi->szDisplayName, szFullPath);
+-                    }
+-                }
+-                else
+-                    ret = FALSE;
+-            }
++                psfi->iIcon = file_type_icon( szFullPath );
+         }
+         else
+         {
+@@ -372,11 +367,16 @@
+                 &uDummy, (LPVOID*)&pei);
+             if (SUCCEEDED(hr))
+             {
+-                hr = IExtractIconW_GetIconLocation(pei, uGilFlags,
+-                    szLocation, MAX_PATH, &iIndex, &uFlags);
++                hr = IExtractIconW_GetIconLocation(pei, 0, szLocation, MAX_PATH, &iIndex, &uFlags);
+ 
+                 if (uFlags & GIL_NOTFILENAME)
+                     ret = FALSE;
++                else if (_ILIsValue( pidlLast ) &&
++                         !(is_link && iIndex == -3 && !wcsicmp( PathFindFileNameW(szLocation), L"imageres.dll" )))
++                {
++                    /* 文件不说图标在哪，名字留空，只给它在系统图像列表里的号 */
++                    psfi->iIcon = max( SIC_GetIconIndex( szLocation, iIndex, 0 ), 0 );
++                }
+                 else
+                 {
+                     lstrcpyW (psfi->szDisplayName, szLocation);
+@@ -395,35 +395,18 @@
+ 
+         if (flags & SHGFI_USEFILEATTRIBUTES && !(flags & SHGFI_PIDL))
+         {
+-            if (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+-                psfi->iIcon = SIC_GetIconIndex(swShell32Name, -IDI_SHELL_FOLDER, 0);
+-            else
++            if (no_drive || (dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+             {
+-                WCHAR sTemp[MAX_PATH];
+-                WCHAR *szExt;
+-                int icon_idx = 0;
+-
+-                lstrcpynW(sTemp, szFullPath, MAX_PATH);
+-
+-                psfi->iIcon = 0;
+-                szExt = PathFindExtensionW(sTemp);
+-                if ( szExt &&
+-                     HCR_MapTypeToValueW(szExt, sTemp, MAX_PATH, TRUE) &&
+-                     HCR_GetDefaultIconW(sTemp, sTemp, MAX_PATH, &icon_idx))
+-                {
+-                    if (!wcscmp(L"%1",sTemp))            /* icon is in the file */
+-                        lstrcpyW(sTemp, szFullPath);
+-
+-                    psfi->iIcon = SIC_GetIconIndex(sTemp, icon_idx, 0);
+-                    if (psfi->iIcon == -1)
+-                        psfi->iIcon = 0;
+-                }
++                get_imageres_path( szLocation, ARRAY_SIZE(szLocation) );
++                psfi->iIcon = max( SIC_GetIconIndex( szLocation, no_drive ? -no_drive : flags & SHGFI_OPENICON ? -4 : -3, 0 ), 0 );
+             }
++            else
++                psfi->iIcon = file_type_icon( szFullPath );
+         }
+         else
+         {
+             if (!(PidlToSicIndex(psfParent, pidlLast, !(flags & SHGFI_SMALLICON),
+-                uGilFlags, &(psfi->iIcon))))
++                (flags & SHGFI_OPENICON) ? GIL_OPENICON : 0, &(psfi->iIcon))))
+             {
+                 ret = FALSE;
+             }
+@@ -433,10 +416,12 @@
+             IImageList_AddRef( icon_list );
+             ret = (DWORD_PTR)icon_list;
+         }
++        /* 号总是不带箭头的那张，箭头取图标时才叠；SHGFI_OVERLAYINDEX 把叠加号放在高 8 位 */
+         if (ret && (flags & SHGFI_ICON))
+         {
++            if (is_link) style |= INDEXTOOVERLAYMASK(2);
+             if (flags & SHGFI_SHELLICONSIZE)
+-                hr = IImageList_GetIcon( icon_list, psfi->iIcon, ILD_NORMAL, &psfi->hIcon );
++                hr = IImageList_GetIcon( icon_list, psfi->iIcon, style, &psfi->hIcon );
+             else
+             {
+                 int width = GetSystemMetrics( (flags & SHGFI_SMALLICON) ? SM_CXSMICON : SM_CXICON );
+@@ -445,7 +430,17 @@
+ 
+                 IImageList_GetIconSize( icon_list, &list_width, &list_height );
+                 if (list_width == width && list_height == height)
+-                    hr = IImageList_GetIcon( icon_list, psfi->iIcon, ILD_NORMAL, &psfi->hIcon );
++                    hr = IImageList_GetIcon( icon_list, psfi->iIcon, style, &psfi->hIcon );
++                else if (style != ILD_NORMAL)
++                {
++                    HICON icon;
++
++                    if (SUCCEEDED(hr = IImageList_GetIcon( icon_list, psfi->iIcon, style, &icon )))
++                    {
++                        if (!(psfi->hIcon = CopyImage( icon, IMAGE_ICON, width, height, 0 ))) hr = E_FAIL;
++                        DestroyIcon( icon );
++                    }
++                }
+                 else /* Use SHIL_SYSSMALL for SHFI_SMALLICONS when we implement it */
+                 {
+                     WCHAR buf[MAX_PATH], *file = buf;
+@@ -466,6 +461,7 @@
+                     if (file != buf) free( file );
+                 }
+             }
++            if (is_link && (flags & SHGFI_OVERLAYINDEX)) psfi->iIcon |= 2 << 24;
+         }
+         IImageList_Release( icon_list );
+     }
+@@ -478,6 +474,8 @@
+ 
+     if (hr != S_OK)
+         ret = FALSE;
++    else if (!(flags & (SHGFI_ICON | SHGFI_SYSICONINDEX | SHGFI_ICONLOCATION)))
++        psfi->iIcon = old_icon;
+ 
+     SHFree(pidlLast);
+ 
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -186,6 +186,9 @@
+ 
+ 
+ extern WCHAR swShell32Name[MAX_PATH];
++void get_imageres_path( WCHAR *path, UINT count );
++BOOL HCR_GetTypeIconW( const WCHAR *ext, WCHAR *file, DWORD len, int *index );
++void HCR_GetTypeNameW( const WCHAR *ext, WCHAR *name, DWORD len );
+ 
+ extern const GUID CLSID_UnixFolder;
+ extern const GUID CLSID_UnixDosFolder;
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -2296,7 +2296,9 @@
+ 		!SearchPathW(NULL, pszFile, NULL, MAX_PATH, buffer, NULL))
+ 	  hr = S_FALSE;
+ 
+-        This->pPidl = SHSimpleIDListFromPathW(pszFile);
++        /* iconwhere.c：目标在的话存真的那份单子，里头记着它是文件还是文件夹 */
++        if (hr == S_OK && *buffer) This->pPidl = ILCreateFromPathW(buffer);
++        if (!This->pPidl) This->pPidl = SHSimpleIDListFromPathW(pszFile);
+         ShellLink_GetVolumeInfo(buffer, &This->volume);
+ 
+         This->sPath = wcsdup(buffer);
+--- a/dlls/shell32/shresdef.h
++++ b/dlls/shell32/shresdef.h
+@@ -228,7 +228,6 @@
+ #define IDI_SHELL_BLANK3            52
+ #define IDI_SHELL_BLANK4            53
+ #define IDI_SHELL_UNKNOWN_DRIVE     54
+-#define IDI_SHELL_SHIELD            78
+ /* 55 - 132 not used on Windows */
+ #define IDI_SHELL_FILES            133
+ #define IDI_SHELL_FILE_SEARCH      134
+--- a/dlls/user32/cursoricon.c
++++ b/dlls/user32/cursoricon.c
+@@ -1493,7 +1493,9 @@
+ {
+     HANDLE handle = 0;
+     HICON hIcon = 0;
+-    HRSRC hRsrc, system_key = 0;
++    HRSRC hRsrc, key, system_key = 0;
++    const WCHAR *group = name;
++    WORD oem = 0;
+     DWORD size;
+     const CURSORICONDIR *dir;
+     const CURSORICONDIRENTRY *dirEntry;
+@@ -1524,6 +1526,16 @@
+             id == 32649 || id == 32650 || id == 32671 || id == 32672)
+             return system_pointer( id, system_key, width, height, loadflags );
+     }
++    /* iconoem.c：自带的七张图标在 user32.dll 里编号是 100 到 106，次序也和 OIC_ 那几个号不同；报给程序的还是它给的号。
++     * 不带共享标志时真机不给。几个号可以用同一张图，所以共享按号认，不按图认。 */
++    if (!hInstance && !fCursor && IS_INTRESOURCE(name) && LOWORD(name) >= 32512 && LOWORD(name) <= 32518)
++    {
++        static const WORD ids[] = { 100, 103, 102, 101, 104, 105, 106 };
++
++        if (!(loadflags & LR_SHARED)) return 0;
++        oem = LOWORD(name);
++        group = MAKEINTRESOURCEW( ids[oem - 32512] );
++    }
+     if (!hInstance) hInstance = user32_module;  /* Load OEM cursor/icon */
+ 
+     /* don't cache 16-bit instances (FIXME: should never get 16-bit instances in the first place) */
+@@ -1531,11 +1543,11 @@
+ 
+     /* Get directory resource ID */
+ 
+-    if (!(hRsrc = FindResourceW( hInstance, name,
++    if (!(hRsrc = FindResourceW( hInstance, group,
+                                  (LPWSTR)(fCursor ? RT_GROUP_CURSOR : RT_GROUP_ICON) )))
+     {
+         /* try animated resource */
+-        if (!(hRsrc = FindResourceW( hInstance, name,
++        if (!(hRsrc = FindResourceW( hInstance, group,
+                                     (LPWSTR)(fCursor ? RT_ANICURSOR : RT_ANIICON) ))) return 0;
+         if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
+         bits = LockResource( handle );
+@@ -1561,6 +1573,10 @@
+     if (!(hRsrc = FindResourceW(hInstance,MAKEINTRESOURCEW(wResId),
+                                 (LPWSTR)(fCursor ? RT_CURSOR : RT_ICON) ))) return 0;
+ 
++    if (system_key) key = system_key;
++    else if (oem) key = (HRSRC)(ULONG_PTR)MAKELONG( wResId, oem );
++    else key = hRsrc;
++
+     /* If shared icon, check whether it was already loaded */
+     if (!system_key && (loadflags & LR_SHARED))
+     {
+@@ -1572,7 +1588,7 @@
+         module_str.Buffer = module_buf;
+         module_str.MaximumLength = sizeof(module_buf);
+         if (!LdrGetDllFullName( hInstance, &module_str ) &&
+-            (hIcon = NtUserFindExistingCursorIcon( &module_str, &res_str, hRsrc )))
++            (hIcon = NtUserFindExistingCursorIcon( &module_str, &res_str, key )))
+             return hIcon;
+     }
+ 
+@@ -1594,8 +1610,7 @@
+         size -= 2 * sizeof(SHORT);
+     }
+     hIcon = create_icon_from_bmi( (const BITMAPINFO *)bits, size, hInstance, name,
+-                                  system_key ? system_key : hRsrc,
+-                                  hotspot, !fCursor, width, height, loadflags );
++                                  key, hotspot, !fCursor, width, height, loadflags );
+     FreeResource( handle );
+     return hIcon;
+ }
+@@ -1933,6 +1948,18 @@
+     ret->wResID   = res_name.Length ? 0 : LOWORD( res_name.Buffer );
+     ret->szModName[module.Length] = 0;
+     ret->szResName[res_name.Length] = 0;
++    /* iconoem.c：系统自带的图，真机报的模块名没有路径也没有后缀 */
++    if (module.Length)
++    {
++        WCHAR buffer[MAX_PATH];
++        UNICODE_STRING own = { 0, sizeof(buffer) - sizeof(WCHAR), buffer };
++
++        if (!LdrGetDllFullName( user32_module, &own ))
++        {
++            buffer[own.Length / sizeof(WCHAR)] = 0;
++            if (!wcsicmp( buffer, ret->szModName )) wcscpy( ret->szModName, L"USER32" );
++        }
++    }
+     return TRUE;
+ }
+ 
+--- a/dlls/user32/exticon.c
++++ b/dlls/user32/exticon.c
+@@ -256,7 +256,7 @@
+ 	UINT *pIconId,
+ 	UINT flags)
+ {
+-	UINT		ret = 0;
++	UINT		ret = 0, *ids = NULL;
+ 	UINT		cx1, cx2, cy1, cy2;
+ 	LPBYTE		pData;
+ 	DWORD		sig;
+@@ -306,8 +306,12 @@
+ 	if (pIconId) /* Invalidate first icon identifier */
+ 		*pIconId = 0xFFFFFFFF;
+ 
+-	if (!pIconId) /* if no icon identifier array present use the icon handle array as intermediate storage */
+-	  pIconId = (UINT*)RetPtr;
++	/* iconnames.c：号是 4 字节，句柄在 64 位下是 8 字节，不能共用一块内存，不然写头一张就盖掉第二张的号 */
++	if (!pIconId && nIcons && !(pIconId = ids = HeapAlloc( GetProcessHeap(), 0, (nIcons + 1) * sizeof(*ids) )))
++	{
++	  UnmapViewOfFile(peimage);
++	  return 0xFFFFFFFF;
++	}
+ 
+ 	sig = USER32_GetResourceTable(peimage, fsizel, &pData);
+ 
+@@ -529,6 +533,7 @@
+ 	}			/* if(sig == IMAGE_NT_SIGNATURE) */
+ 
+ end:
++	HeapFree(GetProcessHeap(), 0, ids);
+ 	UnmapViewOfFile(peimage);	/* success */
+ 	return ret;
+ }
+--- a/dlls/user32/user32.rc
++++ b/dlls/user32/user32.rc
+@@ -308,28 +308,28 @@
+ OCR_RDRSOUTHEAST CURSOR resources/ocr_rdrsoutheast.cur
+ 
+ /****************************************************************/
+-/* Icons */
++/* Icons. LoadIcon maps the OIC_ numbers to these, see cursoricon.c */
+ 
+ /* @makedep: resources/oic_sample.ico */
+-OIC_SAMPLE ICON resources/oic_sample.ico
++100 ICON resources/oic_sample.ico
+ 
+ /* @makedep: resources/oic_hand.ico */
+-OIC_HAND ICON resources/oic_hand.ico
++103 ICON resources/oic_hand.ico
+ 
+ /* @makedep: resources/oic_ques.ico */
+-OIC_QUES ICON resources/oic_ques.ico
++102 ICON resources/oic_ques.ico
+ 
+ /* @makedep: resources/oic_bang.ico */
+-OIC_BANG ICON resources/oic_bang.ico
++101 ICON resources/oic_bang.ico
+ 
+ /* @makedep: resources/oic_note.ico */
+-OIC_NOTE ICON resources/oic_note.ico
++104 ICON resources/oic_note.ico
+ 
+-/* @makedep: resources/oic_winlogo.ico */
+-OIC_WINLOGO ICON resources/oic_winlogo.ico
++/* IDI_WINLOGO 和 IDI_APPLICATION 在真机是同一张图 */
++105 ICON resources/oic_sample.ico
+ 
+ /* @makedep: resources/oic_shield.ico */
+-OIC_SHIELD ICON resources/oic_shield.ico
++106 ICON resources/oic_shield.ico
+ 
+ /****************************************************************/
+ /* Version */
+--- a/tools/wrc/newstruc.c
++++ b/tools/wrc/newstruc.c
+@@ -333,7 +333,31 @@
+ 
+ 	return get_new_id(&idlist, &nid, lan);
+ }
++
++/* Several groups often use the same image. Store each image once, and let the
++ * groups point at the same RT_ICON resource. */
++static int find_same_icon(icon_t *ico)
++{
++	static icon_t **seen;
++	static int nseen, size;
++	int i;
+ 
++	for(i = 0; i < nseen; i++)
++	{
++		if(seen[i]->lvc.language != ico->lvc.language) continue;
++		if(seen[i]->data->size != ico->data->size) continue;
++		if(memcmp(seen[i]->data->data, ico->data->data, ico->data->size)) continue;
++		return seen[i]->id;
++	}
++	if(nseen == size)
++	{
++		size = size ? size * 2 : 64;
++		seen = xrealloc(seen, size * sizeof(*seen));
++	}
++	seen[nseen++] = ico;
++	return 0;
++}
++
+ static void split_icons(raw_data_t *rd, icon_group_t *icog, int *nico)
+ {
+ 	int cnt;
+@@ -355,7 +379,6 @@
+                                       + i*sizeof(icon_dir_entry_t), sizeof(ide));
+ 
+ 		ico = new_icon();
+-		ico->id = alloc_icon_id(icog->lvc.language);
+ 		ico->lvc = icog->lvc;
+                 offset = GET_DWORD(&ide.offset);
+                 size = GET_DWORD(&ide.ressize);
+@@ -373,6 +396,10 @@
+ 		if(!ico->bits) ico->bits = GET_WORD(&info.biBitCount);
+ 		ico->data = new_raw_data();
+ 		copy_raw_data(ico->data, rd, offset, size);
++		if((ico->id = find_same_icon(ico)))
++			ico->shared = 1;
++		else
++			ico->id = alloc_icon_id(icog->lvc.language);
+ 		if(!list)
+ 		{
+ 			list = ico;
+--- a/tools/wrc/parser.y
++++ b/tools/wrc/parser.y
+@@ -459,6 +459,31 @@
+ 		$$ = $3;
+ 		if($$)
+ 		{
++			$$->name = new_name_id();
++			$$->name->type = name_str;
++			$$->name->name.s_name = $1;
++		}
++		}
++	| tSTRING usrcvt resource_definition {
++		/* A quoted name keeps its quotes, as imageres.dll on Windows shows. */
++		$$ = $3;
++		if($$)
++		{
++			if($1->type == str_char)
++			{
++				$1->str.cstr = xrealloc($1->str.cstr, $1->size + 3);
++				memmove($1->str.cstr + 1, $1->str.cstr, $1->size);
++				$1->str.cstr[0] = $1->str.cstr[$1->size + 1] = '"';
++				$1->str.cstr[$1->size + 2] = 0;
++			}
++			else
++			{
++				$1->str.wstr = xrealloc($1->str.wstr, ($1->size + 3) * sizeof(WCHAR));
++				memmove($1->str.wstr + 1, $1->str.wstr, $1->size * sizeof(WCHAR));
++				$1->str.wstr[0] = $1->str.wstr[$1->size + 1] = '"';
++				$1->str.wstr[$1->size + 2] = 0;
++			}
++			$1->size += 2;
+ 			$$->name = new_name_id();
+ 			$$->name->type = name_str;
+ 			$$->name->name.s_name = $1;
+@@ -593,6 +618,7 @@
+ 			$$ = rsc = new_resource(res_icog, $1->u.icog, $1->u.icog->memopt, $1->u.icog->lvc.language);
+ 			for(ico = $1->u.icog->iconlist; ico; ico = ico->next)
+ 			{
++				if(ico->shared) continue;
+ 				rsc->prev = new_resource(res_ico, ico, $1->u.icog->memopt, $1->u.icog->lvc.language);
+ 				rsc->prev->next = rsc;
+ 				rsc = rsc->prev;
+--- a/tools/wrc/wrctypes.h
++++ b/tools/wrc/wrctypes.h
+@@ -293,6 +293,7 @@
+ 	int		nclr;
+ 	int		planes;
+ 	int		bits;
++	int		shared;	/* Image already written for an earlier icon */
+ 	raw_data_t	*data;
+ } icon_t;
+ 
+--- a/po/ar.po
++++ b/po/ar.po
+@@ -10862,6 +10862,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "الحاسوب"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "الحاسوب"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11185,7 +11189,7 @@
+ msgstr "رخصة واين"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "المحذوفات"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ast.po
++++ b/po/ast.po
+@@ -10281,6 +10281,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Esti ordenador"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Esti ordenador"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10605,7 +10609,7 @@
+ msgstr "Llicencia de Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papelera"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/bg.po
++++ b/po/bg.po
+@@ -10663,6 +10663,11 @@
+ "#-#-#-#-#  bg.po (Wine)  #-#-#-#-#\n"
+ "Моя компютър"
+ 
++#: dlls/shell32/shell32.rc:151
++#, fuzzy
++msgid "This PC"
++msgstr ""
++
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+ msgstr ""
+@@ -10980,7 +10985,7 @@
+ msgstr "Wine Помощ"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ca.po
++++ b/po/ca.po
+@@ -10383,6 +10383,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "El meu ordinador"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "El meu ordinador"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10716,7 +10720,7 @@
+ msgstr "Llicència del Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Paperera"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/cs.po
++++ b/po/cs.po
+@@ -10693,6 +10693,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Tento počítač"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Tento počítač"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11021,7 +11025,7 @@
+ msgstr "Licence Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Koš"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/da.po
++++ b/po/da.po
+@@ -10933,6 +10933,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Min computer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Min computer"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11263,7 +11267,7 @@
+ msgstr "Wine Licensbetingelser"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papirkurven"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/de.po
++++ b/po/de.po
+@@ -10366,6 +10366,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "Arbeitsplatz"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "Dieser PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10697,7 +10701,7 @@
+ msgstr "Wine-Lizenz"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papierkorb"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/el.po
++++ b/po/el.po
+@@ -10425,6 +10425,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Ο Υπολογιστής μου"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Ο Υπολογιστής μου"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10736,7 +10740,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/en.po
++++ b/po/en.po
+@@ -10301,6 +10301,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "My Computer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "This PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10626,8 +10630,8 @@
+ msgstr "Wine Licence"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
+-msgstr "Trash"
++msgid "Recycle Bin"
++msgstr "Recycle Bin"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+ #: programs/regedit/regedit.rc:208 programs/winecfg/winecfg.rc:86
+--- a/po/en_US.po
++++ b/po/en_US.po
+@@ -10301,6 +10301,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "My Computer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "This PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10626,8 +10630,8 @@
+ msgstr "Wine License"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
+-msgstr "Trash"
++msgid "Recycle Bin"
++msgstr "Recycle Bin"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+ #: programs/regedit/regedit.rc:208 programs/winecfg/winecfg.rc:86
+--- a/po/eo.po
++++ b/po/eo.po
+@@ -10529,6 +10529,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Mia komputilo"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Mia komputilo"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10832,7 +10836,7 @@
+ msgstr "Wine-permesilo"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Rubujo"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/es.po
++++ b/po/es.po
+@@ -10652,6 +10652,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "Mi PC"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "Este equipo"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10982,7 +10986,7 @@
+ msgstr "Licencia de Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papelera de reciclaje"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/fa.po
++++ b/po/fa.po
+@@ -10349,6 +10349,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10661,7 +10665,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/fi.po
++++ b/po/fi.po
+@@ -10288,6 +10288,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Oma tietokone"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Oma tietokone"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10615,7 +10619,7 @@
+ msgstr "Winen lisenssi"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Roskakori"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/fr.po
++++ b/po/fr.po
+@@ -10427,6 +10427,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "Poste de travail"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "Ce PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10758,7 +10762,7 @@
+ msgstr "Licence de Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Corbeille"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/he.po
++++ b/po/he.po
+@@ -10858,6 +10858,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "המחשב שלי"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "המחשב שלי"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11192,7 +11196,7 @@
+ msgstr "הרישיון של Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "אשפה"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/hi.po
++++ b/po/hi.po
+@@ -10191,6 +10191,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10488,7 +10492,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/hr.po
++++ b/po/hr.po
+@@ -10864,6 +10864,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Moje računalo"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Moje računalo"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11190,7 +11194,7 @@
+ msgstr "Wine licenca"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Smeće"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/hu.po
++++ b/po/hu.po
+@@ -10894,6 +10894,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Sajátgép"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Sajátgép"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11222,7 +11226,7 @@
+ msgstr "Wine Licensz"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Lomtár"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/it.po
++++ b/po/it.po
+@@ -10956,6 +10956,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Risorse del computer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Risorse del computer"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11286,7 +11290,7 @@
+ msgstr "Licenza di Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Cestino"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -10294,6 +10294,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "マイ コンピューター"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10617,7 +10621,7 @@
+ msgstr "Wine ライセンス"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "ごみ箱"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ka.po
++++ b/po/ka.po
+@@ -10290,6 +10290,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "ჩემი კომპიუტერი"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "ჩემი კომპიუტერი"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10598,7 +10602,7 @@
+ msgstr "Wine-ის ლიცენზია"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "ნაგავი"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ko.po
++++ b/po/ko.po
+@@ -10274,6 +10274,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "내 컴퓨터"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "내 PC"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10598,7 +10602,7 @@
+ msgstr "Wine 라이선스"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "휴지통"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/lt.po
++++ b/po/lt.po
+@@ -10305,6 +10305,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Kompiuteris"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Kompiuteris"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10631,7 +10635,7 @@
+ msgstr "„Wine“ licencija"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Šiukšlinė"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ml.po
++++ b/po/ml.po
+@@ -10198,6 +10198,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10495,7 +10499,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/nb_NO.po
++++ b/po/nb_NO.po
+@@ -10607,6 +10607,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Min datamaskin"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Min datamaskin"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10932,7 +10936,7 @@
+ msgstr "Lisensbetingelser"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papirkurv"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/nl.po
++++ b/po/nl.po
+@@ -10315,6 +10315,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Deze Computer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Deze Computer"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10644,7 +10648,7 @@
+ msgstr "Wine Licentie"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Prullenbak"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/or.po
++++ b/po/or.po
+@@ -10176,6 +10176,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10473,7 +10477,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/pa.po
++++ b/po/pa.po
+@@ -10176,6 +10176,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10473,7 +10477,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -10330,6 +10330,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Mój komputer"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Mój komputer"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10660,7 +10664,7 @@
+ msgstr "Licencja Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Kosz"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -10397,6 +10397,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Meu Computador"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Meu Computador"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10724,7 +10728,7 @@
+ msgstr "Licença do Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Lixeira"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/pt_PT.po
++++ b/po/pt_PT.po
+@@ -10745,6 +10745,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "O Meu Computador"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "O Meu Computador"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11073,7 +11077,7 @@
+ msgstr "Licença do Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Reciclagem"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/rm.po
++++ b/po/rm.po
+@@ -10262,6 +10262,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10562,7 +10566,7 @@
+ msgstr "Wine ag�d"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ro.po
++++ b/po/ro.po
+@@ -10833,6 +10833,11 @@
+ "#-#-#-#-#  ro.po (Wine)  #-#-#-#-#\n"
+ "Calculatorul meu"
+ 
++#: dlls/shell32/shell32.rc:151
++#, fuzzy
++msgid "This PC"
++msgstr ""
++
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+ msgstr "Panoul de control"
+@@ -11164,7 +11169,7 @@
+ msgstr "Licența Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Gunoi"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -10406,6 +10406,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Мой компьютер"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Мой компьютер"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10729,7 +10733,7 @@
+ msgstr "Лицензия Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Корзина"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/si.po
++++ b/po/si.po
+@@ -10473,6 +10473,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "මගේ පරිගණකය"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "මගේ පරිගණකය"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10789,7 +10793,7 @@
+ msgstr "Wine බලපත්රය"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "කුණු"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/sk.po
++++ b/po/sk.po
+@@ -10663,6 +10663,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Tento počítač"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Tento počítač"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10967,7 +10971,7 @@
+ msgstr "Wine Pomoc"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/sl.po
++++ b/po/sl.po
+@@ -10950,6 +10950,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Moj računalnik"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Moj računalnik"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11277,7 +11281,7 @@
+ msgstr "Licenca Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Smeti"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/sr_RS@cyrillic.po
++++ b/po/sr_RS@cyrillic.po
+@@ -10886,6 +10886,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Рачунар"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Рачунар"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11215,7 +11219,7 @@
+ msgstr "Wine лиценца"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Смеће"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/sr_RS@latin.po
++++ b/po/sr_RS@latin.po
+@@ -11032,6 +11032,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Računar"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Računar"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11362,7 +11366,7 @@
+ msgstr "Wine licenca"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Smeće"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/sv.po
++++ b/po/sv.po
+@@ -10710,6 +10710,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Den här datorn"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Den här datorn"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -11036,7 +11040,7 @@
+ msgstr "Wine-licens"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Papperskorg"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/ta.po
++++ b/po/ta.po
+@@ -10187,6 +10187,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10484,7 +10488,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/te.po
++++ b/po/te.po
+@@ -10176,6 +10176,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10473,7 +10477,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/th.po
++++ b/po/th.po
+@@ -10440,6 +10440,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "เครื่องส่วนตัว"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "เครื่องส่วนตัว"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10747,7 +10751,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/tr.po
++++ b/po/tr.po
+@@ -10355,6 +10355,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Bilgisayarım"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Bilgisayarım"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10681,7 +10685,7 @@
+ msgstr "Wine Lisansı"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Çöp"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10556,6 +10556,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr "Мій Комп'ютер"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr "Мій Комп'ютер"
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10880,7 +10884,7 @@
+ msgstr "Ліцензія Wine"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "Кошик"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/wa.po
++++ b/po/wa.po
+@@ -10346,6 +10346,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10651,7 +10655,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -10249,6 +10249,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "我的电脑"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "此电脑"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10567,7 +10571,7 @@
+ msgstr "Wine 使用许可"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "回收站"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -10325,6 +10325,10 @@
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
+ msgstr "我的電腦"
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
++msgstr "本機"
+ 
+ #: dlls/shell32/shell32.rc:154
+ msgid "Control Panel"
+@@ -10645,7 +10649,7 @@
+ msgstr "Wine 授權"
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr "回收筒"
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71
+--- a/po/wine.pot
++++ b/po/wine.pot
+@@ -10093,6 +10093,10 @@
+ #: dlls/shell32/shell32.rc:152 dlls/urlmon/urlmon.rc:56
+ #: programs/regedit/regedit.rc:243
+ msgid "My Computer"
++msgstr ""
++
++#: dlls/shell32/shell32.rc:151
++msgid "This PC"
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:154
+@@ -10390,7 +10394,7 @@
+ msgstr ""
+ 
+ #: dlls/shell32/shell32.rc:153
+-msgid "Trash"
++msgid "Recycle Bin"
+ msgstr ""
+ 
+ #: dlls/shlwapi/shlwapi.rc:38 dlls/user32/user32.rc:71

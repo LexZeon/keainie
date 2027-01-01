@@ -1,0 +1,1878 @@
+From: Keainie contributors
+Subject: [PATCH] windows.media.mediacontrol：播放控制（SystemMediaTransportControls）照真 Windows 重写
+
+以前只有第一代接口，属性存不住，要第二代的程序直接崩。现在两代接口、歌曲信息、进度条、七种事件都照答案写；
+播放键走窗口的 WM_APPCOMMAND，没人要的才给登记过的播放器，哪个播放器接照真机的次序。歌名和歌手交给底座放进 Mac 的
+「正在播放」。wow64 放行底座自己的这一号请求。考题 tools/nt-answers/twenty/smtc.cpp。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.media.mediacontrol/Makefile.in
++++ b/dlls/windows.media.mediacontrol/Makefile.in
+@@ -1,7 +1,9 @@
+ MODULE  = windows.media.mediacontrol.dll
+-IMPORTS = combase
++IMPORTS = uuid shcore ole32 combase user32
++PARENTSRC = ../windows.storage
+ 
+ SOURCES = \
+ 	version.rc \
+ 	classes.idl \
+-	main.c
++	main.c \
++	object.c
+--- a/dlls/windows.media.mediacontrol/classes.idl
++++ b/dlls/windows.media.mediacontrol/classes.idl
+@@ -26,4 +26,5 @@
+ 
+ namespace Windows.Media {
+     runtimeclass SystemMediaTransportControls;
++    runtimeclass SystemMediaTransportControlsTimelineProperties;
+ }
+--- a/dlls/windows.media.mediacontrol/main.c
++++ b/dlls/windows.media.mediacontrol/main.c
+@@ -1,6 +1,6 @@
+-/* WinRT Windows.Media.MediaControl Implementation
++/* WinRT Windows.Media.SystemMediaTransportControls
+  *
+- * Copyright (C) 2023 Mohamad Al-Jaf
++ * Copyright 2027 Keainie contributors
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -17,929 +17,960 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++/* A player says what it is playing, the system shows it and hands it the media keys.
++ * Every answer was asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/smtc.cpp.
++ * On a Mac the system's side is what Control Center calls "Now Playing"; the host puts it there. */
++
+ #include "initguid.h"
+-#include "private.h"
++#include "object.h"
+ 
+-#include "wine/debug.h"
++#include "winuser.h"
++#include "winternl.h"
++#include "ddk/wdm.h"
++#include "powrprof.h"
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Media
++#include "windows.foundation.h"
++#include "windows.media.h"
++#include "systemmediatransportcontrolsinterop.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mediacontrol);
+ 
+-static EventRegistrationToken dummy_token = {.value = 0xdeadbeef};
++static const GUID iid_music3 = { 0x4db51ac1, 0x0681, 0x4e8c, { 0x94, 0x01, 0xb8, 0x15, 0x9d, 0x9e, 0xef, 0xc7 } };
++static const GUID iid_video2 = { 0xb410e1ce, 0xab52, 0x41ab, { 0xa4, 0x86, 0xcc, 0x10, 0xfa, 0xb1, 0x52, 0xf9 } };
++const GUID iid_IStorageItem = { 0x4207a996, 0xca2f, 0x42f7, { 0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30 } };
++static const GUID iid_reference = { 0x33ee3134, 0x1dd6, 0x4e3a, { 0x80, 0x67, 0xd1, 0xc1, 0x62, 0xe8, 0x64, 0x2b } };
+ 
+-struct media_control_statics
++/* IFastRundown, documented with objidl.h: a mark without methods of its own */
++static const GUID iid_fast_rundown = { 0x00000040, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
++static const void *const mark_vtbl[] = { object_QueryInterface, object_AddRef, object_Release };
++
++#define NOT_SET HRESULT_FROM_WIN32( ERROR_NOT_FOUND )
++
++/* ---- what is playing ---- */
++
++enum { TEXT_TITLE, TEXT_SUBTITLE, TEXT_ARTIST, TEXT_ALBUM_ARTIST, TEXT_ALBUM, TEXTS };
++
++/* One store behind the music, video and image objects: a title given to one is the title of them all */
++struct facts
+ {
+-    IActivationFactory IActivationFactory_iface;
+-    ISystemMediaTransportControlsInterop ISystemMediaTransportControlsInterop_iface;
+     LONG ref;
++    SRWLOCK lock;
++    HSTRING text[TEXTS];
++    UINT32 track, tracks;
++    BOOL has_track, has_tracks;
++    void *genres;               /* IVector<String> */
+ };
+ 
+-static inline struct media_control_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++static void facts_release( struct facts *facts )
+ {
+-    return CONTAINING_RECORD( iface, struct media_control_statics, IActivationFactory_iface );
++    unsigned int i;
++
++    if (InterlockedDecrement( &facts->ref )) return;
++    for (i = 0; i < TEXTS; i++) WindowsDeleteString( facts->text[i] );
++    if (facts->genres) IUnknown_Release( (IUnknown *)facts->genres );
++    free( facts );
+ }
+ 
+-static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++static struct facts *facts_create(void)
+ {
+-    struct media_control_statics *impl = impl_from_IActivationFactory( iface );
++    struct facts *facts = calloc( 1, sizeof(*facts) );
+ 
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+-
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IActivationFactory ))
++    if (!facts) return NULL;
++    facts->ref = 1;
++    if (FAILED(list_create( LIST_STRINGS, 0, NULL, &facts->genres )))
+     {
+-        *out = &impl->IActivationFactory_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
++        facts_release( facts );
++        return NULL;
+     }
++    return facts;
++}
+ 
+-    if (IsEqualGUID( iid, &IID_ISystemMediaTransportControlsInterop ))
++static void facts_clear( struct facts *facts )
++{
++    unsigned int i;
++
++    AcquireSRWLockExclusive( &facts->lock );
++    for (i = 0; i < TEXTS; i++)
+     {
+-        *out = &impl->ISystemMediaTransportControlsInterop_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
++        WindowsDeleteString( facts->text[i] );
++        facts->text[i] = NULL;
+     }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
++    facts->has_track = facts->has_tracks = FALSE;
++    ReleaseSRWLockExclusive( &facts->lock );
++    CALL( HRESULT (WINAPI *)( void * ), facts->genres, 15 )( facts->genres );
+ }
+ 
+-static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++struct about
+ {
+-    struct media_control_statics *impl = impl_from_IActivationFactory( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
++    struct object object;
++    struct facts *facts;
++};
++#define FACTS( face ) (SELF( about, face )->facts)
+ 
+-static ULONG WINAPI factory_Release( IActivationFactory *iface )
++static void about_gone( struct object *object )
+ {
+-    struct media_control_statics *impl = impl_from_IActivationFactory( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-    return ref;
++    facts_release( CONTAINING_RECORD( object, struct about, object )->facts );
+ }
+ 
+-static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++static HRESULT text_get( struct facts *facts, unsigned int which, HSTRING *value )
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
++    HRESULT hr;
+ 
+-static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    AcquireSRWLockShared( &facts->lock );
++    hr = WindowsDuplicateString( facts->text[which], value );
++    ReleaseSRWLockShared( &facts->lock );
++    return hr;
+ }
+ 
+-static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++static HRESULT text_put( struct facts *facts, unsigned int which, HSTRING value )
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &facts->lock );
++    old = facts->text[which];
++    facts->text[which] = copy;
++    ReleaseSRWLockExclusive( &facts->lock );
++    WindowsDeleteString( old );
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++#define TEXT_PROPERTY( name, which ) \
++static HRESULT WINAPI about_get_##name( struct face *face, HSTRING *value ) { return text_get( FACTS( face ), which, value ); } \
++static HRESULT WINAPI about_put_##name( struct face *face, HSTRING value ) { return text_put( FACTS( face ), which, value ); }
++TEXT_PROPERTY( Title, TEXT_TITLE )
++TEXT_PROPERTY( Subtitle, TEXT_SUBTITLE )
++TEXT_PROPERTY( Artist, TEXT_ARTIST )
++TEXT_PROPERTY( AlbumArtist, TEXT_ALBUM_ARTIST )
++TEXT_PROPERTY( AlbumTitle, TEXT_ALBUM )
++
++#define NUMBER_PROPERTY( name, field ) \
++static HRESULT WINAPI about_get_##name( struct face *face, UINT32 *value ) \
++{ struct facts *facts = FACTS( face ); *value = facts->has_##field ? facts->field : 0; return facts->has_##field ? S_OK : NOT_SET; } \
++static HRESULT WINAPI about_put_##name( struct face *face, UINT32 value ) \
++{ struct facts *facts = FACTS( face ); facts->field = value; facts->has_##field = TRUE; return S_OK; }
++NUMBER_PROPERTY( TrackNumber, track )
++NUMBER_PROPERTY( AlbumTrackCount, tracks )
++
++static HRESULT WINAPI about_get_Genres( struct face *face, void **value )
+ {
+-    FIXME( "iface %p, instance %p stub!\n", iface, instance );
+-    return E_NOTIMPL;
++    *value = FACTS( face )->genres;
++    IUnknown_AddRef( (IUnknown *)*value );
++    return S_OK;
+ }
+ 
+-static const struct IActivationFactoryVtbl factory_vtbl =
++static const void *const music_vtbl[] = { COMMON, about_get_Title, about_put_Title, about_get_AlbumArtist, about_put_AlbumArtist, about_get_Artist, about_put_Artist };
++static const void *const music2_vtbl[] = { COMMON, about_get_AlbumTitle, about_put_AlbumTitle, about_get_TrackNumber, about_put_TrackNumber, about_get_Genres };
++static const void *const music3_vtbl[] = { COMMON, about_get_AlbumTrackCount, about_put_AlbumTrackCount };
++static const void *const titles_vtbl[] = { COMMON, about_get_Title, about_put_Title, about_get_Subtitle, about_put_Subtitle };
++static const void *const video2_vtbl[] = { COMMON, about_get_Genres };
++
++static const struct class about_classes[] =
+ {
+-    factory_QueryInterface,
+-    factory_AddRef,
+-    factory_Release,
+-    /* IInspectable methods */
+-    factory_GetIids,
+-    factory_GetRuntimeClassName,
+-    factory_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    factory_ActivateInstance,
++    { L"Windows.Media.MusicDisplayProperties", about_gone, { { &IID_IMusicDisplayProperties, music_vtbl }, { &IID_IMusicDisplayProperties2, music2_vtbl }, { &iid_music3, music3_vtbl }, NONE }, 1 },
++    { L"Windows.Media.VideoDisplayProperties", about_gone, { { &IID_IVideoDisplayProperties, titles_vtbl }, { &iid_video2, video2_vtbl }, NONE }, 1 },
++    { L"Windows.Media.ImageDisplayProperties", about_gone, { { &IID_IImageDisplayProperties, titles_vtbl }, NONE }, 1 },
+ };
+ 
+-struct music_properties
+-{
+-    IMusicDisplayProperties IMusicDisplayProperties_iface;
+-    IMusicDisplayProperties2 IMusicDisplayProperties2_iface;
+-    LONG ref;
++/* ---- the controls of one window ---- */
+ 
+-    HSTRING album_title;
+-    HSTRING artist;
+-    HSTRING title;
+-};
++enum { CAN_PLAY, CAN_STOP, CAN_PAUSE, CAN_RECORD, CAN_FORWARD, CAN_REWIND, CAN_PREVIOUS, CAN_NEXT, CAN_UP, CAN_DOWN, CANS };
++enum { ON_BUTTON, ON_PROPERTY, ON_POSITION, ON_RATE, ON_SHUFFLE, ON_REPEAT, EVENTS };
++enum { TIME_START, TIME_END, TIME_LEAST, TIME_MOST, TIME_AT, TIMES };
+ 
+-static inline struct music_properties *impl_from_IMusicDisplayProperties( IMusicDisplayProperties *iface )
++struct handler
+ {
+-    return CONTAINING_RECORD( iface, struct music_properties, IMusicDisplayProperties_iface );
+-}
++    struct handler *next;
++    unsigned int event;
++    INT64 token;
++    IAgileReference *ref;
++};
+ 
+-static HRESULT WINAPI music_properties_QueryInterface( IMusicDisplayProperties *iface, REFIID iid, void **out )
++struct updater;
++struct controls
+ {
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
++    struct object object;
++    struct controls *next;      /* the list keeps them: asking again for the window gives the same ones */
++    HWND window;
++    SRWLOCK lock;
++    int status, repeat;
++    boolean enabled, can[CANS], shuffle;
++    double rate;
++    BOOL timed;
++    INT64 times[TIMES];
++    struct handler *handlers;
++    struct updater *updater;
++};
+ 
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++static SRWLOCK list_lock;
++static struct controls *all_controls;
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IMusicDisplayProperties ))
+-    {
+-        *out = &impl->IMusicDisplayProperties_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    if (IsEqualGUID( iid, &IID_IMusicDisplayProperties2 ))
+-    {
+-        *out = &impl->IMusicDisplayProperties2_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
++struct updater
++{
++    struct object object;
++    struct controls *controls;  /* no reference: they live as long as the process */
++    SRWLOCK lock;
++    int type;                   /* 0 before anybody says */
++    HSTRING app;
++    IUnknown *thumbnail;
++    struct facts *facts;
++    struct about *about[3];
++};
+ 
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
++/* ---- the Mac's side ----
++ *
++ * NtPowerInformation with a number of our own, like the power requests: what is playing goes to the host as one
++ * piece, keys come back as messages to a window of ours. */
+ 
+-static ULONG WINAPI music_properties_AddRef( IMusicDisplayProperties *iface )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
++#define KEAINIE_MEDIA 0x4b4d4544
++#define WM_PRESSED (WM_APP + 1)     /* wParam: APPCOMMAND_*, or one of these; lParam: milliseconds */
++enum { PRESSED_SEEK = 0x100 };
+ 
+-static ULONG WINAPI music_properties_Release( IMusicDisplayProperties *iface )
++struct shown
+ {
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
++    UINT32 size, listener, status, enabled, can, seeks, lengths[3], picture;
++    double rate;
++    INT64 at, length;
++    /* title, artist, album in UTF-16, then the picture's bytes */
++};
+ 
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++static HWND listener;
++static struct controls *front;      /* the ones shown, and the ones the keys go to */
+ 
+-    if (!ref)
+-    {
+-        WindowsDeleteString( impl->album_title );
+-        WindowsDeleteString( impl->artist );
+-        WindowsDeleteString( impl->title );
+-        free( impl );
+-    }
+-    return ref;
+-}
+-
+-static HRESULT WINAPI music_properties_GetIids( IMusicDisplayProperties *iface, ULONG *iid_count, IID **iids )
++static BOOL has_handler( struct controls *controls, unsigned int event )
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
++    struct handler *handler;
+ 
+-static HRESULT WINAPI music_properties_GetRuntimeClassName( IMusicDisplayProperties *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    for (handler = controls->handlers; handler; handler = handler->next)
++        if (handler->event == event) return TRUE;
++    return FALSE;
+ }
+ 
+-static HRESULT WINAPI music_properties_GetTrustLevel( IMusicDisplayProperties *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
++HRESULT WINAPI CreateStreamOverRandomAccessStream( IUnknown *stream, REFIID iid, void **out );
+ 
+-static HRESULT WINAPI music_properties_get_Title( IMusicDisplayProperties *iface, HSTRING *value )
++static HRESULT picture_bytes( IUnknown *reference, BYTE **bytes, UINT32 *size )
+ {
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    return WindowsDuplicateString( impl->title, value );
+-}
++    static const GUID iid_opened = { 0x3dddecf4, 0x1d39, 0x58e8, { 0x83, 0xb1, 0xdb, 0xed, 0x54, 0x1c, 0x7f, 0x35 } };
++    IUnknown *operation = NULL, *content = NULL;
++    IStream *stream = NULL;
++    STATSTG stat;
++    ULONG got = 0;
++    HRESULT hr;
+ 
+-static HRESULT WINAPI music_properties_put_Title( IMusicDisplayProperties *iface, HSTRING value )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    WindowsDeleteString( impl->title );
+-    return WindowsDuplicateString( value, &impl->title );
++    *bytes = NULL;
++    *size = 0;
++    if (FAILED(hr = CALL( get_fn, reference, 6 )( reference, &operation ))) return hr;
++    hr = op_wait( operation, &iid_opened, FALSE, &content );
++    IUnknown_Release( operation );
++    if (FAILED(hr) || !content) return FAILED(hr) ? hr : E_FAIL;
++    hr = CreateStreamOverRandomAccessStream( content, &IID_IStream, (void **)&stream );
++    IUnknown_Release( content );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = IStream_Stat( stream, &stat, STATFLAG_NONAME )))
++    {
++        if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart > 16 << 20) hr = E_FAIL;
++        else if (!(*bytes = malloc( stat.cbSize.QuadPart ))) hr = E_OUTOFMEMORY;
++        else if (SUCCEEDED(hr = IStream_Read( stream, *bytes, stat.cbSize.QuadPart, &got ))) *size = got;
++    }
++    IStream_Release( stream );
++    return hr;
+ }
+ 
+-static HRESULT WINAPI music_properties_get_AlbumArtist( IMusicDisplayProperties *iface, HSTRING *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
++static void CALLBACK show_work( TP_CALLBACK_INSTANCE *instance, void *arg );
++static LONG shows_waiting;
+ 
+-static HRESULT WINAPI music_properties_put_AlbumArtist( IMusicDisplayProperties *iface, HSTRING value )
++/* Players change five things in a row. They are shown once, from a thread that may wait for the picture. */
++static void show( struct controls *controls )
+ {
+-    FIXME( "iface %p, value %s stub!\n", iface, debugstr_hstring(value) );
+-    return E_NOTIMPL;
++    /* the one that plays stays in front of another that starts, and of everybody while nobody plays */
++    AcquireSRWLockExclusive( &list_lock );
++    if (!front || (controls->enabled && !front->enabled) ||
++        (controls->enabled && controls->status == MediaPlaybackStatus_Playing && front->status != MediaPlaybackStatus_Playing)) front = controls;
++    ReleaseSRWLockExclusive( &list_lock );
++    if (front != controls || InterlockedExchange( &shows_waiting, 1 )) return;
++    if (!TrySubmitThreadpoolCallback( show_work, NULL, NULL )) InterlockedExchange( &shows_waiting, 0 );
+ }
+ 
+-static HRESULT WINAPI music_properties_get_Artist( IMusicDisplayProperties *iface, HSTRING *value )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    return WindowsDuplicateString( impl->artist, value );
+-}
+-
+-static HRESULT WINAPI music_properties_put_Artist( IMusicDisplayProperties *iface, HSTRING value )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    WindowsDeleteString( impl->artist );
+-    return WindowsDuplicateString( value, &impl->artist );
+-}
+-
+-static const IMusicDisplayPropertiesVtbl music_properties_vtbl =
+-{
+-    music_properties_QueryInterface,
+-    music_properties_AddRef,
+-    music_properties_Release,
+-    /* IInspectable methods */
+-    music_properties_GetIids,
+-    music_properties_GetRuntimeClassName,
+-    music_properties_GetTrustLevel,
+-    /* IMusicDisplayProperties methods */
+-    music_properties_get_Title,
+-    music_properties_put_Title,
+-    music_properties_get_AlbumArtist,
+-    music_properties_put_AlbumArtist,
+-    music_properties_get_Artist,
+-    music_properties_put_Artist,
+-};
+-
+-DEFINE_IINSPECTABLE( music_properties2, IMusicDisplayProperties2, struct music_properties, IMusicDisplayProperties_iface )
+-
+-static HRESULT STDMETHODCALLTYPE music_properties2_get_AlbumTitle( IMusicDisplayProperties2 *iface, HSTRING *value )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties2( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    return WindowsDuplicateString( impl->album_title, value );
+-}
+-
+-static HRESULT STDMETHODCALLTYPE music_properties2_put_AlbumTitle( IMusicDisplayProperties2 *iface, HSTRING value )
+-{
+-    struct music_properties *impl = impl_from_IMusicDisplayProperties2( iface );
+-    TRACE( "iface %p, value %p\n", iface, value );
+-    WindowsDeleteString( impl->album_title );
+-    return WindowsDuplicateString( value, &impl->album_title );
+-}
+-
+-static HRESULT STDMETHODCALLTYPE music_properties2_get_TrackNumber( IMusicDisplayProperties2 *iface, UINT32 *value )
+-{
+-    FIXME( "iface %p, value %p stub\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE music_properties2_put_TrackNumber( IMusicDisplayProperties2 *iface, UINT32 value )
+-{
+-    FIXME( "iface %p, value %u stub\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE music_properties2_get_Genres( IMusicDisplayProperties2 *iface, IVector_HSTRING **value )
+-{
+-    FIXME( "iface %p, value %p stub\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IMusicDisplayProperties2Vtbl music_properties2_vtbl =
+-{
+-    music_properties2_QueryInterface,
+-    music_properties2_AddRef,
+-    music_properties2_Release,
+-    /* IInspectable methods */
+-    music_properties2_GetIids,
+-    music_properties2_GetRuntimeClassName,
+-    music_properties2_GetTrustLevel,
+-    /* IMusicDisplayProperties2 methods */
+-    music_properties2_get_AlbumTitle,
+-    music_properties2_put_AlbumTitle,
+-    music_properties2_get_TrackNumber,
+-    music_properties2_put_TrackNumber,
+-    music_properties2_get_Genres,
+-};
+-
+-struct display_updater
+-{
+-    ISystemMediaTransportControlsDisplayUpdater ISystemMediaTransportControlsDisplayUpdater_iface;
+-    LONG ref;
+-
+-    MediaPlaybackType playback_type;
+-};
+-
+-static inline struct display_updater *impl_from_ISystemMediaTransportControlsDisplayUpdater( ISystemMediaTransportControlsDisplayUpdater *iface )
++static DWORD WINAPI listen_thread( void *ready );
++
++static void CALLBACK show_work( TP_CALLBACK_INSTANCE *instance, void *arg )
+ {
+-    return CONTAINING_RECORD( iface, struct display_updater, ISystemMediaTransportControlsDisplayUpdater_iface );
++    static const unsigned int texts[] = { TEXT_TITLE, TEXT_ARTIST, TEXT_ALBUM };
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    static SRWLOCK one_by_one;
++    HSTRING text[3] = { NULL };
++    struct controls *controls;
++    struct updater *updater;
++    struct shown *shown;
++    IUnknown *thumbnail;
++    BYTE *picture = NULL, *to;
++    UINT32 picture_size = 0, i;
++    SIZE_T size;
++    BOOL pending;
++
++    Sleep( 20 );
++    AcquireSRWLockExclusive( &one_by_one );
++    InterlockedExchange( &shows_waiting, 0 );
++    AcquireSRWLockShared( &list_lock );
++    controls = front;
++    ReleaseSRWLockShared( &list_lock );
++    updater = controls->updater;
++
++    if (InitOnceBeginInitialize( &once, 0, &pending, NULL ) && pending)
++    {
++        HANDLE ready = CreateEventW( NULL, TRUE, FALSE, NULL ), thread;
++        if (ready && (thread = CreateThread( NULL, 0, listen_thread, ready, 0, NULL )))
++        {
++            WaitForSingleObject( ready, INFINITE );
++            CloseHandle( thread );
++        }
++        if (ready) CloseHandle( ready );
++        InitOnceComplete( &once, 0, NULL );
++    }
++
++    AcquireSRWLockShared( &updater->lock );
++    if ((thumbnail = updater->thumbnail)) IUnknown_AddRef( thumbnail );
++    ReleaseSRWLockShared( &updater->lock );
++    if (thumbnail)
++    {
++        HRESULT hr = RoInitialize( RO_INIT_MULTITHREADED ), got = picture_bytes( thumbnail, &picture, &picture_size );
++        if (FAILED(got)) WARN( "No picture, %#lx.\n", got );
++        IUnknown_Release( thumbnail );
++        if (SUCCEEDED(hr)) RoUninitialize();
++    }
++
++    for (i = 0; i < ARRAY_SIZE(text); i++) text_get( updater->facts, texts[i], &text[i] );
++    if (!text[1]) text_get( updater->facts, TEXT_ALBUM_ARTIST, &text[1] );
++    if (!text[1]) text_get( updater->facts, TEXT_SUBTITLE, &text[1] );
++    size = sizeof(*shown) + picture_size;
++    for (i = 0; i < ARRAY_SIZE(text); i++) size += WindowsGetStringLen( text[i] ) * sizeof(WCHAR);
++    if ((shown = calloc( 1, size )))
++    {
++        AcquireSRWLockShared( &controls->lock );
++        shown->size = size;
++        shown->listener = HandleToUlong( listener );
++        shown->status = controls->status;
++        shown->enabled = controls->enabled;
++        for (i = 0; i < CANS; i++) if (controls->can[i]) shown->can |= 1u << i;
++        shown->seeks = has_handler( controls, ON_POSITION );
++        shown->rate = controls->rate ? controls->rate : 1.0;
++        if (controls->timed)
++        {
++            shown->at = controls->times[TIME_AT] - controls->times[TIME_START];
++            shown->length = controls->times[TIME_END] - controls->times[TIME_START];
++        }
++        ReleaseSRWLockShared( &controls->lock );
++        to = (BYTE *)(shown + 1);
++        for (i = 0; i < ARRAY_SIZE(text); i++)
++        {
++            const WCHAR *chars = WindowsGetStringRawBuffer( text[i], &shown->lengths[i] );
++            memcpy( to, chars, shown->lengths[i] * sizeof(WCHAR) );
++            to += shown->lengths[i] * sizeof(WCHAR);
++        }
++        shown->picture = picture_size;
++        if (picture_size) memcpy( to, picture, picture_size );
++        NtPowerInformation( KEAINIE_MEDIA, shown, size, NULL, 0 );
++        free( shown );
++    }
++    for (i = 0; i < ARRAY_SIZE(text); i++) WindowsDeleteString( text[i] );
++    free( picture );
++    ReleaseSRWLockExclusive( &one_by_one );
+ }
+ 
+-static HRESULT WINAPI display_updater_QueryInterface( ISystemMediaTransportControlsDisplayUpdater *iface, REFIID iid, void **out )
++/* ---- events ---- */
++
++struct args
+ {
+-    struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
++    struct object object;
++    union { int number; boolean flag; double rate; INT64 time; } value;
++};
+ 
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++static HRESULT WINAPI args_get_number( struct face *face, int *value ) { *value = SELF( args, face )->value.number; return S_OK; }
++static HRESULT WINAPI args_get_flag( struct face *face, boolean *value ) { *value = SELF( args, face )->value.flag; return S_OK; }
++static HRESULT WINAPI args_get_rate( struct face *face, double *value ) { *value = SELF( args, face )->value.rate; return S_OK; }
++static HRESULT WINAPI args_get_time( struct face *face, INT64 *value ) { *value = SELF( args, face )->value.time; return S_OK; }
++static const void *const number_vtbl[] = { COMMON, args_get_number };
++static const void *const flag_vtbl[] = { COMMON, args_get_flag };
++static const void *const rate_vtbl[] = { COMMON, args_get_rate };
++static const void *const time_vtbl[] = { COMMON, args_get_time };
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_ISystemMediaTransportControlsDisplayUpdater ))
++static const struct
++{
++    const GUID *handler;
++    struct class args;
++}
++events[EVENTS] =
++{
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsButtonPressedEventArgs,
++      { L"Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs", NULL, { { &IID_ISystemMediaTransportControlsButtonPressedEventArgs, number_vtbl }, NONE } } },
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsPropertyChangedEventArgs,
++      { L"Windows.Media.SystemMediaTransportControlsPropertyChangedEventArgs", NULL, { { &IID_ISystemMediaTransportControlsPropertyChangedEventArgs, number_vtbl }, NONE } } },
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_PlaybackPositionChangeRequestedEventArgs,
++      { L"Windows.Media.PlaybackPositionChangeRequestedEventArgs", NULL, { { &IID_IPlaybackPositionChangeRequestedEventArgs, time_vtbl }, NONE } } },
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_PlaybackRateChangeRequestedEventArgs,
++      { L"Windows.Media.PlaybackRateChangeRequestedEventArgs", NULL, { { &IID_IPlaybackRateChangeRequestedEventArgs, rate_vtbl }, NONE } } },
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs,
++      { L"Windows.Media.ShuffleEnabledChangeRequestedEventArgs", NULL, { { &IID_IShuffleEnabledChangeRequestedEventArgs, flag_vtbl }, NONE } } },
++    { &IID_ITypedEventHandler_SystemMediaTransportControls_AutoRepeatModeChangeRequestedEventArgs,
++      { L"Windows.Media.AutoRepeatModeChangeRequestedEventArgs", NULL, { { &IID_IAutoRepeatModeChangeRequestedEventArgs, number_vtbl }, NONE } } },
++};
++
++static HRESULT handler_add( struct controls *controls, unsigned int event, IUnknown *callback, EventRegistrationToken *token )
++{
++    static LONG64 last;
++    struct handler *handler;
++    HRESULT hr;
++
++    token->value = 0;
++    if (!callback) return E_INVALIDARG;
++    if (!(handler = calloc( 1, sizeof(*handler) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = RoGetAgileReference( AGILEREFERENCE_DEFAULT, events[event].handler, callback, &handler->ref )))
+     {
+-        *out = &impl->ISystemMediaTransportControlsDisplayUpdater_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
++        free( handler );
++        return hr;
+     }
++    handler->event = event;
++    handler->token = token->value = InterlockedIncrement64( &last );
++    AcquireSRWLockExclusive( &controls->lock );
++    handler->next = controls->handlers;
++    controls->handlers = handler;
++    ReleaseSRWLockExclusive( &controls->lock );
++    if (event == ON_POSITION) show( controls );
++    return S_OK;
++}
+ 
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
++static HRESULT handler_remove( struct controls *controls, unsigned int event, EventRegistrationToken token )
++{
++    struct handler **at, *handler;
++
++    AcquireSRWLockExclusive( &controls->lock );
++    for (at = &controls->handlers; (handler = *at); at = &handler->next)
++        if (handler->event == event && handler->token == token.value) break;
++    if (handler) *at = handler->next;
++    ReleaseSRWLockExclusive( &controls->lock );
++    if (handler)
++    {
++        IAgileReference_Release( handler->ref );
++        free( handler );
++    }
++    return S_OK;
+ }
+ 
+-static ULONG WINAPI display_updater_AddRef( ISystemMediaTransportControlsDisplayUpdater *iface )
++static void tell( struct controls *controls, unsigned int event, const void *value, SIZE_T size )
+ {
+-    struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
++    IAgileReference *refs[16];
++    struct handler *handler;
++    unsigned int count = 0, i;
++    struct args *args;
++
++    AcquireSRWLockShared( &controls->lock );
++    for (handler = controls->handlers; handler && count < ARRAY_SIZE(refs); handler = handler->next)
++        if (handler->event == event)
++        {
++            refs[count] = handler->ref;
++            IAgileReference_AddRef( refs[count++] );
++        }
++    ReleaseSRWLockShared( &controls->lock );
++    if (count && (args = object_create( &events[event].args, sizeof(*args) )))
++    {
++        memcpy( &args->value, value, size );
++        while (count)   /* the list is newest first */
++        {
++            IUnknown *callback;
++            if (SUCCEEDED(IAgileReference_Resolve( refs[--count], events[event].handler, (void **)&callback )))
++            {
++                CALL( HRESULT (WINAPI *)( void *, void *, void * ), callback, 3 )( callback, OBJ(controls), OBJ(args) );
++                IUnknown_Release( callback );
++            }
++            IAgileReference_Release( refs[count] );
++        }
++        object_Release( OBJ(args) );
++    }
++    for (i = 0; i < count; i++) IAgileReference_Release( refs[i] );
+ }
+ 
+-static ULONG WINAPI display_updater_Release( ISystemMediaTransportControlsDisplayUpdater *iface )
++/* Which button a key is depends on what the player says it is doing ("direct" and "keys" of the questions) */
++static void pressed( WPARAM key, INT64 milliseconds )
+ {
+-    struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
++    struct controls *controls;
++    int button = -1, needs = -1, status;
++    BOOL playing;
+ 
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    AcquireSRWLockShared( &list_lock );
++    controls = front;
++    ReleaseSRWLockShared( &list_lock );
++    if (!controls || !controls->enabled) return;
++    status = controls->status;
++    playing = status == MediaPlaybackStatus_Playing || status == MediaPlaybackStatus_Changing;
++    TRACE( "controls %p, status %d, key %Iu.\n", controls, status, key );
+ 
+-    if (!ref) free( impl );
+-    return ref;
++    switch (key)
++    {
++    case APPCOMMAND_MEDIA_PLAY_PAUSE:
++    case APPCOMMAND_MEDIA_PLAY:     /* these two are the same key to it, whatever they say */
++    case APPCOMMAND_MEDIA_PAUSE:
++        if (playing) { button = SystemMediaTransportControlsButton_Pause; needs = CAN_PAUSE; }
++        else { button = SystemMediaTransportControlsButton_Play; needs = CAN_PLAY; }
++        break;
++    case APPCOMMAND_MEDIA_STOP:
++        if (!playing && status != MediaPlaybackStatus_Paused) return;
++        button = SystemMediaTransportControlsButton_Stop;
++        needs = CAN_STOP;
++        break;
++    /* fast forward and rewind are heard by nobody */
++    case APPCOMMAND_MEDIA_RECORD: button = SystemMediaTransportControlsButton_Record; needs = CAN_RECORD; break;
++    case APPCOMMAND_MEDIA_NEXTTRACK: button = SystemMediaTransportControlsButton_Next; needs = CAN_NEXT; break;
++    case APPCOMMAND_MEDIA_PREVIOUSTRACK: button = SystemMediaTransportControlsButton_Previous; needs = CAN_PREVIOUS; break;
++    case APPCOMMAND_MEDIA_CHANNEL_UP: button = SystemMediaTransportControlsButton_ChannelUp; needs = CAN_UP; break;
++    case APPCOMMAND_MEDIA_CHANNEL_DOWN: button = SystemMediaTransportControlsButton_ChannelDown; needs = CAN_DOWN; break;
++    case PRESSED_SEEK:
++    {
++        INT64 time = controls->times[TIME_START] + milliseconds * 10000;
++        tell( controls, ON_POSITION, &time, sizeof(time) );
++        return;
++    }
++    }
++    if (button >= 0 && controls->can[needs]) tell( controls, ON_BUTTON, &button, sizeof(button) );
+ }
+ 
+-static HRESULT WINAPI display_updater_GetIids( ISystemMediaTransportControlsDisplayUpdater *iface, ULONG *iid_count, IID **iids )
++static LRESULT WINAPI listener_proc( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam )
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
++    if (message != WM_PRESSED) return DefWindowProcW( hwnd, message, wparam, lparam );
++    pressed( wparam, lparam );
++    return 0;
+ }
+ 
+-static HRESULT WINAPI display_updater_GetRuntimeClassName( ISystemMediaTransportControlsDisplayUpdater *iface, HSTRING *class_name )
++static DWORD WINAPI listen_thread( void *ready )
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    WNDCLASSW class = { .lpfnWndProc = listener_proc, .lpszClassName = L"Keainie media keys" };
++    HMODULE module;
++    MSG msg;
++
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (const WCHAR *)listener_proc, &module );
++    RoInitialize( RO_INIT_MULTITHREADED );
++    class.hInstance = module;
++    RegisterClassW( &class );
++    listener = CreateWindowExW( 0, class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, module, NULL );
++    SetEvent( ready );
++    while (listener && GetMessageW( &msg, NULL, 0, 0 ) > 0) DispatchMessageW( &msg );
++    return 0;
+ }
+ 
+-static HRESULT WINAPI display_updater_GetTrustLevel( ISystemMediaTransportControlsDisplayUpdater *iface, TrustLevel *trust_level )
++/* ---- the display ---- */
++
++static void updater_gone( struct object *object )
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
++    struct updater *updater = CONTAINING_RECORD( object, struct updater, object );
++    unsigned int i;
++
++    WindowsDeleteString( updater->app );
++    if (updater->thumbnail) IUnknown_Release( updater->thumbnail );
++    for (i = 0; i < ARRAY_SIZE(updater->about); i++) if (updater->about[i]) object_Release( OBJ(updater->about[i]) );
++    if (updater->facts) facts_release( updater->facts );
+ }
+ 
+-static HRESULT WINAPI display_updater_get_Type( ISystemMediaTransportControlsDisplayUpdater *iface, MediaPlaybackType *value )
++static HRESULT WINAPI updater_get_Type( struct face *face, int *value )
+ {
+-    struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
++    *value = SELF( updater, face )->type;
++    return S_OK;
++}
+ 
+-    TRACE( "iface %p, value %p\n", iface, value );
++static HRESULT WINAPI updater_put_Type( struct face *face, int value )
++{
++    if (value < MediaPlaybackType_Music || value > MediaPlaybackType_Image) return E_INVALIDARG;
++    SELF( updater, face )->type = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI updater_get_AppMediaId( struct face *face, HSTRING *value )
++{
++    struct updater *updater = SELF( updater, face );
++    HRESULT hr;
++
++    AcquireSRWLockShared( &updater->lock );
++    hr = WindowsDuplicateString( updater->app, value );
++    ReleaseSRWLockShared( &updater->lock );
++    return hr;
++}
++
++static HRESULT WINAPI updater_put_AppMediaId( struct face *face, HSTRING value )
++{
++    struct updater *updater = SELF( updater, face );
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &updater->lock );
++    old = updater->app;
++    updater->app = copy;
++    ReleaseSRWLockExclusive( &updater->lock );
++    WindowsDeleteString( old );
++    return S_OK;
++}
++
++static HRESULT WINAPI updater_get_Thumbnail( struct face *face, IUnknown **value )
++{
++    struct updater *updater = SELF( updater, face );
++
++    AcquireSRWLockShared( &updater->lock );
++    if ((*value = updater->thumbnail)) IUnknown_AddRef( *value );
++    ReleaseSRWLockShared( &updater->lock );
++    return S_OK;
++}
++
++static void put_thumbnail( struct updater *updater, IUnknown *value )
++{
++    IUnknown *old, *reference = NULL;
++
++    if (value && FAILED(IUnknown_QueryInterface( value, &iid_reference, (void **)&reference )))
++    {
++        reference = value;
++        IUnknown_AddRef( reference );
++    }
++    AcquireSRWLockExclusive( &updater->lock );
++    old = updater->thumbnail;
++    updater->thumbnail = reference;
++    ReleaseSRWLockExclusive( &updater->lock );
++    if (old) IUnknown_Release( old );
++}
++
++static HRESULT WINAPI updater_put_Thumbnail( struct face *face, IUnknown *value )
++{
++    put_thumbnail( SELF( updater, face ), value );
++    return S_OK;
++}
++
++static HRESULT updater_about( struct updater *updater, int type, void **value )
++{
++    *value = NULL;
++    if (updater->type != type) return HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED );
++    *value = OBJ(updater->about[type - 1]);
++    object_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI updater_get_MusicProperties( struct face *face, void **value )
++{
++    return updater_about( SELF( updater, face ), MediaPlaybackType_Music, value );
++}
++
++static HRESULT WINAPI updater_get_VideoProperties( struct face *face, void **value )
++{
++    return updater_about( SELF( updater, face ), MediaPlaybackType_Video, value );
++}
++
++static HRESULT WINAPI updater_get_ImageProperties( struct face *face, void **value )
++{
++    return updater_about( SELF( updater, face ), MediaPlaybackType_Image, value );
++}
++
++/* The title is the name of the file without its extension; its own tags are not read yet */
++static HRESULT copy_work( struct op *op )
++{
++    struct updater *updater = CONTAINING_RECORD( op->b, struct updater, object.faces[0] );
++    const WCHAR *name, *dot;
++    HSTRING path = NULL, title = NULL;
++    HRESULT hr;
++
++    if (FAILED(hr = CALL( get_fn, op->a, 12 )( op->a, &path ))) return hr;
++    name = WindowsGetStringRawBuffer( path, NULL );
++    if (wcsrchr( name, '\\' )) name = wcsrchr( name, '\\' ) + 1;
++    if (!(dot = wcsrchr( name, '.' )) || dot == name) dot = name + wcslen( name );
++    if (SUCCEEDED(hr = WindowsCreateString( name, dot - name, &title )))
++    {
++        facts_clear( updater->facts );
++        updater->type = op->option;
++        hr = text_put( updater->facts, TEXT_TITLE, title );
++        WindowsDeleteString( title );
++    }
++    WindowsDeleteString( path );
++    op->result.flag = SUCCEEDED(hr);
++    return hr;
++}
+ 
+-    *value = impl->playback_type;
+-    return S_OK;
++static HRESULT WINAPI updater_CopyFromFileAsync( struct face *face, int type, IUnknown *file, void **operation )
++{
++    struct op with = { .option = type };
++    HRESULT hr;
++
++    *operation = NULL;
++    if (!file || type < MediaPlaybackType_Music || type > MediaPlaybackType_Image) return E_INVALIDARG;
++    if (FAILED(hr = IUnknown_QueryInterface( file, &iid_IStorageItem, (void **)&with.a ))) return hr;
++    with.b = (IUnknown *)face;
++    hr = op_start( &op_bool, copy_work, &with, operation );
++    IUnknown_Release( with.a );
++    return hr;
+ }
+ 
+-static HRESULT WINAPI display_updater_put_Type( ISystemMediaTransportControlsDisplayUpdater *iface, MediaPlaybackType value )
++static HRESULT WINAPI updater_ClearAll( struct face *face )
+ {
+-    struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
++    struct updater *updater = SELF( updater, face );
+ 
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    if (value < MediaPlaybackType_Unknown || value > MediaPlaybackType_Image) return E_INVALIDARG;
+-    impl->playback_type = value;
++    updater->type = 0;
++    updater_put_AppMediaId( face, NULL );
++    put_thumbnail( updater, NULL );
++    facts_clear( updater->facts );
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI display_updater_get_AppMediaId( ISystemMediaTransportControlsDisplayUpdater *iface, HSTRING *value )
++static HRESULT WINAPI updater_Update( struct face *face )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    show( SELF( updater, face )->controls );
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI display_updater_put_AppMediaId( ISystemMediaTransportControlsDisplayUpdater *iface, HSTRING value )
+-{
+-    FIXME( "iface %p, value %s stub!\n", iface, debugstr_hstring( value ) );
+-    return E_NOTIMPL;
+-}
++static const void *const updater_vtbl[] = { COMMON, updater_get_Type, updater_put_Type, updater_get_AppMediaId, updater_put_AppMediaId, updater_get_Thumbnail, updater_put_Thumbnail,
++    updater_get_MusicProperties, updater_get_VideoProperties, updater_get_ImageProperties, updater_CopyFromFileAsync, updater_ClearAll, updater_Update };
++static const struct class updater_class =
++    { L"Windows.Media.SystemMediaTransportControlsDisplayUpdater", updater_gone, { { &IID_ISystemMediaTransportControlsDisplayUpdater, updater_vtbl }, NONE } };
+ 
+-static HRESULT WINAPI display_updater_get_Thumbnail( ISystemMediaTransportControlsDisplayUpdater *iface, IRandomAccessStreamReference **value )
++static struct updater *updater_create( struct controls *controls )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
++    struct updater *updater = object_create( &updater_class, sizeof(*updater) );
++    unsigned int i;
+ 
+-    *value = NULL;
+-    return S_OK;
++    if (!updater) return NULL;
++    updater->controls = controls;
++    if (!(updater->facts = facts_create())) goto failed;
++    for (i = 0; i < ARRAY_SIZE(updater->about); i++)
++    {
++        if (!(updater->about[i] = object_create( &about_classes[i], sizeof(struct about) ))) goto failed;
++        updater->about[i]->facts = updater->facts;
++        InterlockedIncrement( &updater->facts->ref );
++    }
++    return updater;
++failed:
++    object_Release( OBJ(updater) );
++    return NULL;
+ }
+ 
+-static HRESULT WINAPI display_updater_put_Thumbnail( ISystemMediaTransportControlsDisplayUpdater *iface, IRandomAccessStreamReference *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return S_OK;
+-}
++/* ---- the timeline ---- */
+ 
+-static HRESULT WINAPI display_updater_get_MusicProperties( ISystemMediaTransportControlsDisplayUpdater *iface, IMusicDisplayProperties **value )
++struct timeline
+ {
+-    struct music_properties *impl;
++    struct object object;
++    INT64 times[TIMES];
++};
+ 
+-    TRACE( "iface %p, value %p\n", iface, value );
++#define TIME_PROPERTY( name, which ) \
++static HRESULT WINAPI timeline_get_##name( struct face *face, INT64 *value ) { *value = SELF( timeline, face )->times[which]; return S_OK; } \
++static HRESULT WINAPI timeline_put_##name( struct face *face, INT64 value ) { SELF( timeline, face )->times[which] = value; return S_OK; }
++TIME_PROPERTY( StartTime, TIME_START )
++TIME_PROPERTY( EndTime, TIME_END )
++TIME_PROPERTY( MinSeekTime, TIME_LEAST )
++TIME_PROPERTY( MaxSeekTime, TIME_MOST )
++TIME_PROPERTY( Position, TIME_AT )
+ 
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++static const void *const timeline_vtbl[] = { COMMON, timeline_get_StartTime, timeline_put_StartTime, timeline_get_EndTime, timeline_put_EndTime, timeline_get_MinSeekTime, timeline_put_MinSeekTime,
++    timeline_get_MaxSeekTime, timeline_put_MaxSeekTime, timeline_get_Position, timeline_put_Position };
++static const struct class timeline_class =
++    { L"Windows.Media.SystemMediaTransportControlsTimelineProperties", NULL, { { &IID_ISystemMediaTransportControlsTimelineProperties, timeline_vtbl }, NONE } };
+ 
+-    impl->IMusicDisplayProperties_iface.lpVtbl = &music_properties_vtbl;
+-    impl->IMusicDisplayProperties2_iface.lpVtbl = &music_properties2_vtbl;
+-    impl->ref = 1;
++static HRESULT WINAPI timeline_ActivateInstance( struct face *face, IInspectable **out )
++{
++    struct timeline *timeline = object_create( &timeline_class, sizeof(*timeline) );
+ 
+-    *value = &impl->IMusicDisplayProperties_iface;
+-    TRACE( "created IMusicDisplayProperties %p.\n", *value );
+-    return S_OK;
++    *out = timeline ? (IInspectable *)OBJ(timeline) : NULL;
++    return timeline ? S_OK : E_OUTOFMEMORY;
+ }
++static const void *const timeline_factory_vtbl[] = { COMMON, timeline_ActivateInstance };
++FACTORY_WITH( timeline, NULL, timeline_factory_vtbl, NONE )
+ 
+-static HRESULT WINAPI display_updater_get_VideoProperties( ISystemMediaTransportControlsDisplayUpdater *iface, __x_ABI_CWindows_CMedia_CIVideoDisplayProperties **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
++/* ---- the controls ---- */
+ 
+-static HRESULT WINAPI display_updater_get_ImageProperties( ISystemMediaTransportControlsDisplayUpdater *iface, __x_ABI_CWindows_CMedia_CIImageDisplayProperties **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
++#define CONTROLS( face ) SELF( controls, face )
+ 
+-static HRESULT WINAPI display_updater_CopyFromFileAsync( ISystemMediaTransportControlsDisplayUpdater *iface, MediaPlaybackType type, IStorageFile *source,
+-    IAsyncOperation_boolean **operation )
++static HRESULT WINAPI controls_get_PlaybackStatus( struct face *face, int *value )
+ {
+-    FIXME( "iface %p, type %d, source %p, operation %p stub!\n", iface, type, source, operation );
+-    return E_NOTIMPL;
++    *value = CONTROLS( face )->status;
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI display_updater_ClearAll( ISystemMediaTransportControlsDisplayUpdater *iface )
++static HRESULT WINAPI controls_put_PlaybackStatus( struct face *face, int value )
+ {
+-    FIXME( "iface %p stub!\n", iface );
++    if (value < MediaPlaybackStatus_Closed || value > MediaPlaybackStatus_Paused) return E_INVALIDARG;
++    CONTROLS( face )->status = value;
++    show( CONTROLS( face ) );
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI display_updater_Update( ISystemMediaTransportControlsDisplayUpdater *iface )
++static HRESULT WINAPI controls_get_DisplayUpdater( struct face *face, void **value )
+ {
+-    FIXME( "iface %p stub!\n", iface );
++    *value = OBJ(CONTROLS( face )->updater);
++    object_AddRef( *value );
+     return S_OK;
+ }
+ 
+-static const struct ISystemMediaTransportControlsDisplayUpdaterVtbl display_updater_vtbl =
++static HRESULT WINAPI controls_get_SoundLevel( struct face *face, int *value )
+ {
+-    display_updater_QueryInterface,
+-    display_updater_AddRef,
+-    display_updater_Release,
+-    /* IInspectable methods */
+-    display_updater_GetIids,
+-    display_updater_GetRuntimeClassName,
+-    display_updater_GetTrustLevel,
+-    /* ISystemMediaTransportControlsDisplayUpdater methods */
+-    display_updater_get_Type,
+-    display_updater_put_Type,
+-    display_updater_get_AppMediaId,
+-    display_updater_put_AppMediaId,
+-    display_updater_get_Thumbnail,
+-    display_updater_put_Thumbnail,
+-    display_updater_get_MusicProperties,
+-    display_updater_get_VideoProperties,
+-    display_updater_get_ImageProperties,
+-    display_updater_CopyFromFileAsync,
+-    display_updater_ClearAll,
+-    display_updater_Update,
+-};
+-
+-struct media_control
+-{
+-    ISystemMediaTransportControls ISystemMediaTransportControls_iface;
+-    LONG ref;
+-
+-    HWND window;
+-    MediaPlaybackStatus media_playback_status;
+-    boolean is_play_enabled;
+-    boolean is_stop_enabled;
+-    boolean is_pause_enabled;
+-    boolean is_previous_enabled;
+-    boolean is_next_enabled;
+-    boolean is_enabled;
+-};
+-
+-static inline struct media_control *impl_from_ISystemMediaTransportControls( ISystemMediaTransportControls *iface )
+-{
+-    return CONTAINING_RECORD( iface, struct media_control, ISystemMediaTransportControls_iface );
++    *value = SoundLevel_Full;
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControls *iface, REFIID iid, void **out )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++#define SWITCH( name, field ) \
++static HRESULT WINAPI controls_get_##name( struct face *face, boolean *value ) { *value = CONTROLS( face )->field; return S_OK; } \
++static HRESULT WINAPI controls_put_##name( struct face *face, boolean value ) { CONTROLS( face )->field = !!value; show( CONTROLS( face ) ); return S_OK; }
++SWITCH( IsEnabled, enabled )
++SWITCH( IsPlayEnabled, can[CAN_PLAY] )
++SWITCH( IsStopEnabled, can[CAN_STOP] )
++SWITCH( IsPauseEnabled, can[CAN_PAUSE] )
++SWITCH( IsRecordEnabled, can[CAN_RECORD] )
++SWITCH( IsFastForwardEnabled, can[CAN_FORWARD] )
++SWITCH( IsRewindEnabled, can[CAN_REWIND] )
++SWITCH( IsPreviousEnabled, can[CAN_PREVIOUS] )
++SWITCH( IsNextEnabled, can[CAN_NEXT] )
++SWITCH( IsChannelUpEnabled, can[CAN_UP] )
++SWITCH( IsChannelDownEnabled, can[CAN_DOWN] )
++SWITCH( ShuffleEnabled, shuffle )
+ 
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++#define EVENT( name, which ) \
++static HRESULT WINAPI controls_add_##name( struct face *face, IUnknown *handler, EventRegistrationToken *token ) { return handler_add( CONTROLS( face ), which, handler, token ); } \
++static HRESULT WINAPI controls_remove_##name( struct face *face, EventRegistrationToken token ) { return handler_remove( CONTROLS( face ), which, token ); }
++EVENT( ButtonPressed, ON_BUTTON )
++EVENT( PropertyChanged, ON_PROPERTY )
++EVENT( PlaybackPositionChangeRequested, ON_POSITION )
++EVENT( PlaybackRateChangeRequested, ON_RATE )
++EVENT( ShuffleEnabledChangeRequested, ON_SHUFFLE )
++EVENT( AutoRepeatModeChangeRequested, ON_REPEAT )
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_ISystemMediaTransportControls ))
+-    {
+-        *out = &impl->ISystemMediaTransportControls_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG WINAPI media_control_AddRef( ISystemMediaTransportControls *iface )
++static HRESULT WINAPI controls_get_AutoRepeatMode( struct face *face, int *value )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
++    *value = CONTROLS( face )->repeat;
++    return S_OK;
+ }
+ 
+-static ULONG WINAPI media_control_Release( ISystemMediaTransportControls *iface )
++static HRESULT WINAPI controls_put_AutoRepeatMode( struct face *face, int value )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
+-
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-
+-    if (!ref) free( impl );
+-    return ref;
++    /* what it does not know is none, and no error */
++    CONTROLS( face )->repeat = value == MediaPlaybackAutoRepeatMode_Track || value == MediaPlaybackAutoRepeatMode_List ? value : MediaPlaybackAutoRepeatMode_None;
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI media_control_GetIids( ISystemMediaTransportControls *iface, ULONG *iid_count, IID **iids )
++static HRESULT WINAPI controls_get_PlaybackRate( struct face *face, double *value )
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_GetRuntimeClassName( ISystemMediaTransportControls *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_GetTrustLevel( ISystemMediaTransportControls *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_get_PlaybackStatus( ISystemMediaTransportControls *iface, MediaPlaybackStatus *value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->media_playback_status;
++    *value = CONTROLS( face )->rate;
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI media_control_put_PlaybackStatus( ISystemMediaTransportControls *iface, MediaPlaybackStatus value )
++static HRESULT WINAPI controls_put_PlaybackRate( struct face *face, double value )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    if (value < MediaPlaybackStatus_Closed || value > MediaPlaybackStatus_Paused) return E_INVALIDARG;
+-    impl->media_playback_status = value;
++    CONTROLS( face )->rate = value;
++    show( CONTROLS( face ) );
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI media_control_get_DisplayUpdater( ISystemMediaTransportControls *iface, ISystemMediaTransportControlsDisplayUpdater **value )
++static HRESULT WINAPI controls_UpdateTimelineProperties( struct face *face, IUnknown *value )
+ {
+-    struct display_updater *impl;
++    struct controls *controls = CONTROLS( face );
++    unsigned int i;
++    INT64 time;
+ 
+-    FIXME( "iface %p, value %p semi-stub!\n", iface, value );
+-
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+-
+-    impl->ISystemMediaTransportControlsDisplayUpdater_iface.lpVtbl = &display_updater_vtbl;
+-    impl->ref = 1;
+-
+-    *value = &impl->ISystemMediaTransportControlsDisplayUpdater_iface;
+-    TRACE( "created ISystemMediaTransportControlsDisplayUpdater %p.\n", *value );
++    AcquireSRWLockExclusive( &controls->lock );
++    for (i = 0; i < TIMES; i++) if (SUCCEEDED(CALL( get_fn, value, 6 + i * 2 )( value, &time ))) controls->times[i] = time;
++    controls->timed = TRUE;
++    ReleaseSRWLockExclusive( &controls->lock );
++    show( controls );
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI media_control_get_SoundLevel( ISystemMediaTransportControls *iface, SoundLevel *value )
++static const void *const controls_vtbl[] = { COMMON, controls_get_PlaybackStatus, controls_put_PlaybackStatus, controls_get_DisplayUpdater, controls_get_SoundLevel,
++    controls_get_IsEnabled, controls_put_IsEnabled, controls_get_IsPlayEnabled, controls_put_IsPlayEnabled, controls_get_IsStopEnabled, controls_put_IsStopEnabled,
++    controls_get_IsPauseEnabled, controls_put_IsPauseEnabled, controls_get_IsRecordEnabled, controls_put_IsRecordEnabled, controls_get_IsFastForwardEnabled, controls_put_IsFastForwardEnabled,
++    controls_get_IsRewindEnabled, controls_put_IsRewindEnabled, controls_get_IsPreviousEnabled, controls_put_IsPreviousEnabled, controls_get_IsNextEnabled, controls_put_IsNextEnabled,
++    controls_get_IsChannelUpEnabled, controls_put_IsChannelUpEnabled, controls_get_IsChannelDownEnabled, controls_put_IsChannelDownEnabled,
++    controls_add_ButtonPressed, controls_remove_ButtonPressed, controls_add_PropertyChanged, controls_remove_PropertyChanged };
++static const void *const controls2_vtbl[] = { COMMON, controls_get_AutoRepeatMode, controls_put_AutoRepeatMode, controls_get_ShuffleEnabled, controls_put_ShuffleEnabled,
++    controls_get_PlaybackRate, controls_put_PlaybackRate, controls_UpdateTimelineProperties, controls_add_PlaybackPositionChangeRequested, controls_remove_PlaybackPositionChangeRequested,
++    controls_add_PlaybackRateChangeRequested, controls_remove_PlaybackRateChangeRequested, controls_add_ShuffleEnabledChangeRequested, controls_remove_ShuffleEnabledChangeRequested,
++    controls_add_AutoRepeatModeChangeRequested, controls_remove_AutoRepeatModeChangeRequested };
++static const struct class controls_class =
++    { L"Windows.Media.SystemMediaTransportControls", NULL, { { &IID_ISystemMediaTransportControls, controls_vtbl }, { &IID_ISystemMediaTransportControls2, controls2_vtbl }, { &iid_fast_rundown, mark_vtbl }, NONE }, 1 };
++
++static HRESULT WINAPI controls_ActivateInstance( struct face *face, IInspectable **out )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
++    *out = NULL;
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI media_control_get_IsEnabled( ISystemMediaTransportControls *iface, boolean *value )
++static HRESULT WINAPI statics_GetForCurrentView( struct face *face, void **value )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->is_enabled;
+-    return S_OK;
++    *value = NULL;
++    return HRESULT_FROM_WIN32( ERROR_INVALID_WINDOW_HANDLE );   /* only store apps have a view */
+ }
+ 
+-static HRESULT WINAPI media_control_put_IsEnabled( ISystemMediaTransportControls *iface, boolean value )
++static HRESULT WINAPI interop_GetForWindow( struct face *face, HWND window, REFIID iid, void **out )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++    struct controls *controls;
++    DWORD process = 0;
+ 
+-    TRACE( "iface %p, value %d\n", iface, value );
++    TRACE( "window %p, iid %s.\n", window, debugstr_guid( iid ) );
+ 
+-    impl->is_enabled = value;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsPlayEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++    *out = NULL;
++    if (!window) return E_POINTER;
++    if (!IsWindow( window ) || GetAncestor( window, GA_PARENT ) != GetDesktopWindow()) return E_INVALIDARG;
++    GetWindowThreadProcessId( window, &process );
++    if (process != GetCurrentProcessId()) return E_ACCESSDENIED;
+ 
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->is_play_enabled;
+-    return S_OK;
++    AcquireSRWLockExclusive( &list_lock );
++    for (controls = all_controls; controls; controls = controls->next) if (controls->window == window) break;
++    if (!controls && (controls = object_create( &controls_class, sizeof(*controls) )))
++    {
++        controls->window = window;
++        controls->enabled = TRUE;
++        if (!(controls->updater = updater_create( controls )))
++        {
++            object_Release( OBJ(controls) );
++            controls = NULL;
++        }
++        else
++        {
++            controls->next = all_controls;
++            all_controls = controls;
++        }
++    }
++    ReleaseSRWLockExclusive( &list_lock );
++    return controls ? object_QueryInterface( OBJ(controls), iid, out ) : E_OUTOFMEMORY;
+ }
+ 
+-static HRESULT WINAPI media_control_put_IsPlayEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++static const void *const statics_vtbl[] = { COMMON, statics_GetForCurrentView };
++static const void *const interop_vtbl[] = { COMMON, interop_GetForWindow };
++static const void *const controls_factory_vtbl[] = { COMMON, controls_ActivateInstance };
++static const struct class statics_class = { NULL, NULL, { { &IID_IActivationFactory, controls_factory_vtbl }, { &IID_ISystemMediaTransportControlsStatics, statics_vtbl },
++    { &IID_ISystemMediaTransportControlsInterop, interop_vtbl, TRUE }, NONE }, NO_WEAK };
+ 
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    impl->is_play_enabled = value;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsStopEnabled( ISystemMediaTransportControls *iface, boolean *value )
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->is_stop_enabled;
+-    return S_OK;
++    TRACE( "clsid %s, riid %s, out %p.\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
+ }
+ 
+-static HRESULT WINAPI media_control_put_IsStopEnabled( ISystemMediaTransportControls *iface, boolean value )
++/* Made once and kept */
++static IActivationFactory *controls_factory(void)
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++    static struct object *kept;
++    struct object *object = ReadPointerAcquire( (void **)&kept ), *other;
+ 
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    impl->is_stop_enabled = value;
+-    return S_OK;
++    if (object || !(object = object_create( &statics_class, sizeof(*object) ))) return (IActivationFactory *)(object ? &object->faces[0] : NULL);
++    if ((other = InterlockedCompareExchangePointer( (void **)&kept, object, NULL )))
++    {
++        object_Release( &object->faces[0] );
++        object = other;
++    }
++    return (IActivationFactory *)&object->faces[0];
+ }
+ 
+-static HRESULT WINAPI media_control_get_IsPauseEnabled( ISystemMediaTransportControls *iface, boolean *value )
++HRESULT WINAPI DllGetActivationFactory( HSTRING name, IActivationFactory **factory )
+ {
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++    const WCHAR *class = WindowsGetStringRawBuffer( name, NULL );
+ 
+-    TRACE( "iface %p, value %p\n", iface, value );
++    TRACE( "class %s, factory %p.\n", debugstr_w( class ), factory );
+ 
+-    *value = impl->is_pause_enabled;
++    *factory = NULL;
++    if (!wcscmp( class, RuntimeClass_Windows_Media_SystemMediaTransportControls )) *factory = controls_factory();
++    else if (!wcscmp( class, L"Windows.Media.SystemMediaTransportControlsTimelineProperties" )) *factory = timeline_factory;
++    if (!*factory) return CLASS_E_CLASSNOTAVAILABLE;
++    IActivationFactory_AddRef( *factory );
+     return S_OK;
+ }
+-
+-static HRESULT WINAPI media_control_put_IsPauseEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    impl->is_pause_enabled = value;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsRecordEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsRecordEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsFastForwardEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsFastForwardEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsRewindEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsRewindEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsPreviousEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->is_previous_enabled;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsPreviousEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    impl->is_previous_enabled = value;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsNextEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    *value = impl->is_next_enabled;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsNextEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-
+-    TRACE( "iface %p, value %d\n", iface, value );
+-
+-    impl->is_next_enabled = value;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsChannelUpEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsChannelUpEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_get_IsChannelDownEnabled( ISystemMediaTransportControls *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_put_IsChannelDownEnabled( ISystemMediaTransportControls *iface, boolean value )
+-{
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_add_ButtonPressed( ISystemMediaTransportControls *iface,
+-    ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsButtonPressedEventArgs *handler, EventRegistrationToken *token )
+-{
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    *token = dummy_token;
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_remove_ButtonPressed( ISystemMediaTransportControls *iface, EventRegistrationToken token )
+-{
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI media_control_add_PropertyChanged( ISystemMediaTransportControls *iface,
+-    ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsPropertyChangedEventArgs *handler, EventRegistrationToken *token )
+-{
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI media_control_remove_PropertyChanged( ISystemMediaTransportControls *iface, EventRegistrationToken token )
+-{
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct ISystemMediaTransportControlsVtbl media_control_vtbl =
+-{
+-    media_control_QueryInterface,
+-    media_control_AddRef,
+-    media_control_Release,
+-    /* IInspectable methods */
+-    media_control_GetIids,
+-    media_control_GetRuntimeClassName,
+-    media_control_GetTrustLevel,
+-    /* ISystemMediaTransportControls methods */
+-    media_control_get_PlaybackStatus,
+-    media_control_put_PlaybackStatus,
+-    media_control_get_DisplayUpdater,
+-    media_control_get_SoundLevel,
+-    media_control_get_IsEnabled,
+-    media_control_put_IsEnabled,
+-    media_control_get_IsPlayEnabled,
+-    media_control_put_IsPlayEnabled,
+-    media_control_get_IsStopEnabled,
+-    media_control_put_IsStopEnabled,
+-    media_control_get_IsPauseEnabled,
+-    media_control_put_IsPauseEnabled,
+-    media_control_get_IsRecordEnabled,
+-    media_control_put_IsRecordEnabled,
+-    media_control_get_IsFastForwardEnabled,
+-    media_control_put_IsFastForwardEnabled,
+-    media_control_get_IsRewindEnabled,
+-    media_control_put_IsRewindEnabled,
+-    media_control_get_IsPreviousEnabled,
+-    media_control_put_IsPreviousEnabled,
+-    media_control_get_IsNextEnabled,
+-    media_control_put_IsNextEnabled,
+-    media_control_get_IsChannelUpEnabled,
+-    media_control_put_IsChannelUpEnabled,
+-    media_control_get_IsChannelDownEnabled,
+-    media_control_put_IsChannelDownEnabled,
+-    media_control_add_ButtonPressed,
+-    media_control_remove_ButtonPressed,
+-    media_control_add_PropertyChanged,
+-    media_control_remove_PropertyChanged,
+-};
+-
+-DEFINE_IINSPECTABLE( media_control_statics, ISystemMediaTransportControlsInterop, struct media_control_statics, IActivationFactory_iface )
+-
+-static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportControlsInterop *iface, HWND window, REFIID riid, void **control )
+-{
+-    struct media_control *impl;
+-    HRESULT hr;
+-
+-    TRACE( "iface %p, window %p, riid %s, control %p\n", iface, window, debugstr_guid( riid ), control );
+-
+-    if (!window) return E_POINTER;
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+-
+-    impl->ISystemMediaTransportControls_iface.lpVtbl = &media_control_vtbl;
+-    impl->ref = 2;
+-    impl->window = window;
+-
+-    TRACE( "created ISystemMediaTransportControls %p.\n", *control );
+-
+-    hr = ISystemMediaTransportControls_QueryInterface( &impl->ISystemMediaTransportControls_iface, riid, control );
+-    ISystemMediaTransportControls_Release( &impl->ISystemMediaTransportControls_iface );
+-    return hr;
+-}
+-
+-static const struct ISystemMediaTransportControlsInteropVtbl media_control_statics_vtbl =
+-{
+-    media_control_statics_QueryInterface,
+-    media_control_statics_AddRef,
+-    media_control_statics_Release,
+-    /* IInspectable methods */
+-    media_control_statics_GetIids,
+-    media_control_statics_GetRuntimeClassName,
+-    media_control_statics_GetTrustLevel,
+-    /* ISystemMediaTransportControlsInterop methods */
+-    media_control_statics_GetForWindow,
+-};
+-
+-static struct media_control_statics media_control_statics =
+-{
+-    {&factory_vtbl},
+-    {&media_control_statics_vtbl},
+-    1,
+-};
+-
+-static IActivationFactory *media_control_factory = &media_control_statics.IActivationFactory_iface;
+-
+-HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
+-{
+-    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
+-    return CLASS_E_CLASSNOTAVAILABLE;
+-}
+-
+-HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
+-{
+-    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
+-
+-    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
+-
+-    *factory = NULL;
+-
+-    if (!wcscmp( buffer, RuntimeClass_Windows_Media_SystemMediaTransportControls ))
+-        IActivationFactory_QueryInterface( media_control_factory, &IID_IActivationFactory, (void **)factory );
+-
+-    if (*factory) return S_OK;
+-    return CLASS_E_CLASSNOTAVAILABLE;
+-}
+--- a/dlls/windows.media.mediacontrol/private.h
++++ /dev/null
+@@ -1,79 +0,0 @@
+-/* WinRT Windows.Media.MediaControl Implementation
+- *
+- * Copyright (C) 2023 Mohamad Al-Jaf
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#ifndef __WINE_WINDOWS_MEDIA_MEDIACONTROL_PRIVATE_H
+-#define __WINE_WINDOWS_MEDIA_MEDIACONTROL_PRIVATE_H
+-
+-#include <stdarg.h>
+-
+-#define COBJMACROS
+-#include "windef.h"
+-#include "winbase.h"
+-#include "winstring.h"
+-
+-#include "activation.h"
+-
+-#define WIDL_using_Windows_Foundation
+-#define WIDL_using_Windows_Foundation_Collections
+-#include "windows.foundation.h"
+-#define WIDL_using_Windows_Media
+-#define WIDL_using_Windows_Storage
+-#define WIDL_using_Windows_Storage_Streams
+-#include "windows.media.h"
+-#include "systemmediatransportcontrolsinterop.h"
+-
+-#define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+-    static inline impl_type *impl_from( iface_type *iface )                                        \
+-    {                                                                                              \
+-        return CONTAINING_RECORD( iface, impl_type, iface_mem );                                   \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_QueryInterface( (IInspectable *)(expr), iid, out );                    \
+-    }                                                                                              \
+-    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_AddRef( (IInspectable *)(expr) );                                      \
+-    }                                                                                              \
+-    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_Release( (IInspectable *)(expr) );                                     \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetIids( (IInspectable *)(expr), iid_count, iids );                    \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetRuntimeClassName( (IInspectable *)(expr), class_name );             \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetTrustLevel( (IInspectable *)(expr), trust_level );                  \
+-    }
+-#define DEFINE_IINSPECTABLE( pfx, iface_type, impl_type, base_iface )                              \
+-    DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
+-
+-#endif
+--- a/dlls/windows.storage/object.c
++++ b/dlls/windows.storage/object.c
+@@ -134,7 +134,7 @@
+     *out = NULL;
+     if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ))
+         found = &object->faces[0];
+-    else if (IsEqualGUID( iid, &iid_IWeakReferenceSource ))
++    else if (IsEqualGUID( iid, &iid_IWeakReferenceSource ) && object->class->weak_at != NO_WEAK)
+         found = &object->faces[MAX_FACES - 1];
+     else if (IsEqualGUID( iid, &IID_IMarshal ))
+     {
+@@ -199,7 +199,7 @@
+         if (*count == weak) (*iids)[(*count)++] = iid_IWeakReferenceSource;
+         if (!class->faces[i].hidden) (*iids)[(*count)++] = *class->faces[i].iid;
+     }
+-    if (*count <= weak) (*iids)[(*count)++] = iid_IWeakReferenceSource;
++    if (*count <= weak && weak != NO_WEAK) (*iids)[(*count)++] = iid_IWeakReferenceSource;
+     return S_OK;
+ }
+ 
+@@ -847,7 +847,7 @@
+     { COLLECTIONS L"IVectorView`1<Windows.Storage.StorageFile>", list_gone, { { &iid_view_file, view_vtbl }, { &iid_iterable_file, iterable_vtbl }, NONE } },
+     { COLLECTIONS L"IVectorView`1<Windows.Storage.StorageFolder>", list_gone, { { &iid_view_folder, view_vtbl }, { &iid_iterable_folder, iterable_vtbl }, NONE } },
+     { COLLECTIONS L"IVectorView`1<Windows.Storage.IStorageItem>", list_gone, { { &iid_view_item, view_vtbl }, { &iid_iterable_item, iterable_vtbl }, NONE } },
+-    { COLLECTIONS L"IVector`1<String>", list_gone, { { &iid_vector_string, vector_vtbl }, { &iid_iterable_string, iterable_vtbl }, NONE } },
++    { COLLECTIONS L"IVector`1<String>", list_gone, { { &iid_vector_string, vector_vtbl }, { &iid_iterable_string, iterable_vtbl }, NONE }, 1 },
+     { COLLECTIONS L"IVectorView`1<String>", list_gone, { { &iid_view_string, view_vtbl }, { &iid_iterable_string, iterable_vtbl }, NONE } },
+     { COLLECTIONS L"IVectorView`1<Windows.Graphics.Imaging.BitmapCodecInformation>", list_gone, { { &iid_view_codec, view_vtbl }, { &iid_iterable_codec, iterable_vtbl }, NONE } },
+ };
+--- a/dlls/windows.storage/object.h
++++ b/dlls/windows.storage/object.h
+@@ -55,6 +55,7 @@
+     struct { const GUID *iid; const void *const *vtbl; BOOL hidden; } faces[MAX_FACES];   /* hidden: GetIids does not tell of it */
+     ULONG weak_at;  /* where GetIids lists IWeakReferenceSource, 0 for last */
+ };
++#define NO_WEAK ~0u     /* weak_at of a class that does not have it */
+ 
+ struct weak;
+ struct object
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -240,7 +240,8 @@
+     ULONG out_len = get_ulong( &args );
+ 
+     /* Keainie: PowerCreateRequest 那三个，见 kernelbase/sync.c，全是 32 位的数 */
+-    if (level == 0x4b505752) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
++    /* 0x4b4d4544：正在播放的，见 windows.media.mediacontrol 的 struct shown，两种位数一样宽 */
++    if (level == 0x4b505752 || level == 0x4b4d4544) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
+ 
+     switch (level)
+     {

@@ -57,6 +57,11 @@ pub enum MacInput {
         vk: u8,
         playing: bool,
     },
+    /// 播放键，有播放器登记了（`calls/playing.rs`）：WM_APPCOMMAND 的号，换到哪一秒时带毫秒
+    Player {
+        command: u32,
+        milliseconds: u32,
+    },
     /// Carbon 的登记号。台子也按本次登记送，撤了以后排着的作废。
     Hotkey {
         token: u32,

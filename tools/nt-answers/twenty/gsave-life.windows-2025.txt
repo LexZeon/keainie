@@ -1,0 +1,13 @@
+life
+  before	bitmap 0 pen 0 brush 0 font 0 text 000000 back ffffff mode 2 rop 13 fill 1 stretch 1 align 0 map 1 view 0 0 1 1 window 0 0 1 1 origin 0 0 at 0 0 graphics 1 world 1 0 0 clip 2 has 0 0 0 40 30 layout 0 icm 1
+  made	bitmap 0 pen 0 brush 0 font 0 text 000000 back ffffff mode 2 rop 13 fill 1 stretch 1 align 0 map 1 view 0 0 1 1 window 0 0 1 1 origin 0 0 at 0 0 graphics 1 world 1 0 0 clip 2 has 0 0 0 40 30 layout 0 icm 1
+  line 0
+  drawn	bitmap 0 pen 0 brush 0 font 0 text 000000 back ffffff mode 2 rop 13 fill 1 stretch 1 align 0 map 1 view 0 0 1 1 window 0 0 1 1 origin 0 0 at 0 0 graphics 1 world 1 0 0 clip 2 has 0 0 0 40 30 layout 0 icm 1
+  rectangle 0
+  filled	bitmap 0 pen 0 brush 0 font 0 text 000000 back ffffff mode 2 rop 13 fill 1 stretch 1 align 0 map 1 view 0 0 1 1 window 0 0 1 1 origin 0 0 at 0 0 graphics 1 world 1 0 0 clip 2 has 0 0 0 40 30 layout 0 icm 1
+  changed	bitmap 1 pen 1 brush 1 font 1 text 112233 back 445566 mode 1 rop 7 fill 2 stretch 4 align 10 map 8 view 3 4 100 100 window 1 1 50 50 origin 2 3 at 7 8 graphics 2 world 1 5 6 clip 2 has 1 -4 -5 9 3 layout 0 icm 1
+  line 0
+  drawn	bitmap 1 pen 1 brush 1 font 1 text 112233 back 445566 mode 1 rop 7 fill 2 stretch 4 align 10 map 8 view 3 4 100 100 window 1 1 50 50 origin 2 3 at 7 8 graphics 2 world 1 5 6 clip 2 has 1 -4 -5 9 3 layout 0 icm 1
+  rectangle 0
+  filled	bitmap 1 pen 1 brush 1 font 1 text 112233 back 445566 mode 1 rop 7 fill 2 stretch 4 align 10 map 8 view 3 4 100 100 window 1 1 50 50 origin 2 3 at 7 8 graphics 2 world 1 5 6 clip 2 has 1 -4 -5 9 3 layout 0 icm 1
+  let go	bitmap 0 pen 0 brush 0 font 0 text 000000 back ffffff mode 2 rop 13 fill 1 stretch 1 align 0 map 1 view 0 0 1 1 window 0 0 1 1 origin 0 0 at 0 0 graphics 1 world 1 0 0 clip 2 has 0 0 0 40 30 layout 0 icm 1

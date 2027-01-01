@@ -132,7 +132,7 @@ dsuiext.dll dswave.dll dwmapi.dll dwrite.dll dx8vb.dll dxcore.dll dxdiagn.dll dx
 evr.dll explorerframe.dll faultrep.dll feclient.dll fltlib.dll fntcache.dll fontsub.dll fusion.dll
 fwpuclnt.dll gameinput.dll gameux.dll gamingtcui.dll gdi32.dll gdiplus.dll geolocation.dll glu32.dll
 gpkcsp.dll graphicscapture.dll hal.dll hid.dll hlink.dll hnetcfg.dll hrtfapo.dll hvsimanagementapi.dll
-ia2comproxy.dll iccvid.dll icmp.dll icmui.dll ieframe.dll ieproxy.dll iertutil.dll imagehlp.dll imm32.dll
+ia2comproxy.dll iccvid.dll icmp.dll icmui.dll ieframe.dll ieproxy.dll iertutil.dll imagehlp.dll imageres.dll imm32.dll
 inetcomm.dll inetmib1.dll infosoft.dll initpki.dll inkobj.dll inseng.dll iphlpapi.dll iprop.dll ir50_32.dll
 itircl.dll itss.dll jscript.dll jsproxy.dll kerberos.dll kernel32.dll kernelbase.dll ksuser.dll ktmw32.dll
 loadperf.dll localspl.dll localui.dll lz32.dll magnification.dll mapi32.dll mapistub.dll mciavi32.dll

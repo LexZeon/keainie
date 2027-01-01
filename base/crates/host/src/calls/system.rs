@@ -124,6 +124,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 短了 C0000023，长了行，别的次序见 [`electric::check`]
     pub(super) fn power_information(&self, a: &Arguments) -> Status {
         let level = a.get(0) as u32;
+        if level == base_nt::playing::NUMBER {
+            return self.now_playing(a);
+        }
         // 0321，底座进程内的约定，两个位数的记录同宽。PowerSetRequest 等的计数见 base_nt::power。
         if level == 0x4b505752 {
             base_nt::power::on_change(crate::power::apply);

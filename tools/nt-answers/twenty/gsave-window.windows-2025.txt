@@ -1,0 +1,5 @@
+window
+  make	0
+  get	0
+  window	1 clip 2
+  text	123456 pen 1

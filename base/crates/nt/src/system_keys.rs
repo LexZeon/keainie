@@ -385,6 +385,15 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         let data = Data::Text(format!(r"C:\{}\pwsh.exe", crate::bundled::POWERSHELL));
         steps.push(Step::Value { root: Root::LocalMachine, path, name: String::new(), data });
     }
+    // sysfiles.c：照名字开、不在找程序的路上的几个
+    for (name, data) in [
+        ("IEXPLORE.EXE", Data::Text(r"C:\Program Files\Internet Explorer\IEXPLORE.EXE".into())),
+        ("wmplayer.exe", Data::Expand(r"%ProgramFiles(x86)%\Windows Media Player\wmplayer.exe".into())),
+        ("PowerShell.exe", Data::Expand(r"%SystemRoot%\system32\WindowsPowerShell\v1.0\PowerShell.exe".into())),
+    ] {
+        let path = parts(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}"));
+        steps.push(Step::Value { root: Root::LocalMachine, path, name: String::new(), data });
+    }
     steps.extend(low(&steps));
     // 微软「Detect if a WebView2 Runtime is already installed」。只在文档点名的两个视图登记。
     // SDK 的 FaultingModuleVersion 示例只作兼容号，能力还得问 QueryInterface（ADR 0351）。
@@ -527,7 +536,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x4d6b_c8c2_9ff3_6a3d;
+pub const PRINT: u64 = 0x2f7f_d4b8_9861_4ae0;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

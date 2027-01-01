@@ -1,0 +1,29 @@
+crt
+  open	1 0
+  tell	0 0
+  seek end	0 0
+  seek 9	9 0
+  tell	9 0
+  stat	0 2000 0
+  length	0 0
+  tty	1 0
+  write	3 0
+  tell	9 0
+  read	0 0
+  eof	0 0
+  commit	-1 9
+  chsize	0 0
+  append	1 0
+  ftell	0 0
+  put	1 0
+  flush	0 0
+  ftell	0 0
+  rewind	0 0
+  get	-1 0
+  ftell	0 0
+  pipe tell	0 0
+  pipe seek end	0 0
+  pipe stat	0 1000 0
+  pipe stat 4	0 1000 4
+  pipe length	4 0
+  pipe eof	0 0

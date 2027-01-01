@@ -1,0 +1,11 @@
+two
+  first plays, first in front	1 {first from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  first plays, second in front	1 {first from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  second plays, first in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  both play, first in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  both play, second in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  both wait, first in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  both wait, second in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  first stopped, first in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  first closed, first in front	1 {second from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  first window gone	1 {first from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}

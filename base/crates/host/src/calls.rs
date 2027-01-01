@@ -2,6 +2,7 @@
 //! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
 
 use crate::memory::{self, ProgramMemory};
+use base_nt::atom::Table as _;
 use base_nt::completion::{self, Packet, Port};
 use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Storage, Write};
@@ -231,6 +232,8 @@ pub(crate) mod procinfo;
 pub(crate) use procinfo::{processor, vendor};
 pub(crate) mod file_drop;
 mod panels;
+mod playing;
+pub(crate) use playing::{registered as media_registered, SEEK};
 mod pointer;
 mod raw;
 mod relate;
@@ -457,9 +460,9 @@ pub struct Calls<H: Host, P> {
     /// SetProcessDefaultLayout 设的
     default_layout: std::sync::atomic::AtomicU32,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
-    atoms: crate::shared::atoms::GlobalAtoms,
+    atoms: crate::shared::atoms::DeskAtoms,
     /// 窗口系统自己的原子表（ADR 0228）：窗口类、注册的窗口消息、注册的剪贴板格式共用，和全局原子表是两张（真 Windows 的 Window/class_atom_*）
-    user_atoms: base_nt::atom::Atoms,
+    user_atoms: crate::shared::atoms::DeskAtoms,
     /// 窗口类（ADR 0228）：留着借来的 user32 准备的菜单名（[`crate::wine::CLIENT_MENU_NAME_SIZE`]），注销时还回去
     classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
     /// GetGuiResources：各张 USER 表共用进程的当前数和峰值。
@@ -817,8 +820,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             hotkeys: std::sync::Mutex::default(),
             trail: std::sync::Mutex::default(),
             default_layout: std::sync::atomic::AtomicU32::new(0),
-            atoms: crate::shared::atoms::GlobalAtoms::new(),
-            user_atoms: base_nt::atom::Atoms::user(),
+            atoms: crate::shared::atoms::DeskAtoms::global(),
+            user_atoms: crate::shared::atoms::DeskAtoms::user(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::counted(user_objects.clone()),
             tray: tray::Tray::default(),
@@ -5967,6 +5970,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match home {
             Some(process) => self.type_abroad(process, message, wparam, lparam, key),
             None if target != 0 => self.post_input(target, message, wparam, lparam, key),
+            // 前台没有窗口（都最小化了），播放键照样归登记过的播放器（twenty/smtc.cpp 的 keys）
+            None if message == base_nt::keyboard::WM_KEYDOWN => {
+                if let Some(command) = base_nt::input::app_command_key(key.into()) {
+                    self.media_command(command, 0);
+                }
+            }
             None => {}
         }
     }
@@ -6194,6 +6203,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         match input {
             MacInput::Layout => self.layout_changed(),
+            MacInput::Player { command, milliseconds } => {
+                self.media_command(command, milliseconds);
+            }
             MacInput::Media { vk, playing } => {
                 // 微软 WM_KEYDOWN、WM_KEYUP。输入队列取出时 hooks_on_taken 已发一次 WM_APPCOMMAND。
                 // 不把后台的键交给别的前台进程，不为切歌抢前台。
@@ -12035,6 +12047,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.handle(0) == base_nt::handles::CURRENT_PROCESS {
             self.clipboard_leave();
             self.kmt_leave();
+            self.classes.let_go(&self.user_atoms);
         }
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
     }
@@ -13167,6 +13180,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let named = || -> Result<(Vec<u8>, Status), Status> {
             let file = file::name_query(&self.handles, &self.memory, call)?;
             if call.class == file::FILE_NORMALIZED_NAME_INFORMATION {
+                if file.kind() == file::Kind::Stream(file::Stream::Null) {
+                    return Err(Status::INVALID_INFO_CLASS);
+                }
                 // 真机 Pipe/normalized_name：命名管道答 C000000D，缓冲和状态块都不写。
                 if file.storage().pipe().is_some() {
                     return Err(Status::INVALID_PARAMETER);
@@ -13184,6 +13200,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = match (file.storage().pipe_root(), file.kind()) {
                 (Some(crate::files::PipeRoot::Device), _) => return Err(Status::INVALID_PARAMETER),
                 (None, file::Kind::Stream(file::Stream::Null)) => return Err(Status::INVALID_INFO_CLASS),
+                // 控制台没有名字（devfile.c 的 con）
+                (None, file::Kind::Stream(file::Stream::Console(_))) => return Err(Status::INVALID_DEVICE_REQUEST),
                 _ => self.file_name(file.storage())?,
             };
             Ok(match file.storage().pipe() {

@@ -1,0 +1,14 @@
+events
+  button	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  button none	80070057 0
+  property	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  property none	80070057 0
+  position	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  position none	80070057 0
+  rate	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  rate none	80070057 0
+  shuffle	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  shuffle none	80070057 0
+  repeat	00000000 token 1 held 1 second 00000000 differ 1 remove 00000000 again 00000000 zero 00000000 wrong 00000000 let go 1
+  repeat none	80070057 0
+  own changes told	0

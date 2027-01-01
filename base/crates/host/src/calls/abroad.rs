@@ -14,7 +14,7 @@
 //! （WM_MDICREATE、WM_NCCALCSIZE、WM_HELP、WM_GETTITLEBARINFOEX 这些）出声、答 0、错误码 120，不把这边的地址交过去。
 //!
 //! 还没做的：SendMessageCallback、
-//! 给没开窗口的进程的线程投递消息、问它（GetGUIThreadInfo 答没有这条线程）、前台窗口归别的进程时问得到它；注册的消息、类、剪贴板格式的号两个进程不一样（真 Windows 一样），投递、发过去的消息号照名字换成那边的。
+//! 给没开窗口的进程的线程投递消息、问它（GetGUIThreadInfo 答没有这条线程）、前台窗口归别的进程时问得到它。
 
 use super::*;
 use crate::wine::*;
@@ -24,7 +24,7 @@ use base_nt::remote::{
     carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, never_sent, posted_wparam,
     refuses_notify, sent_wparam, through_end,
 };
-use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LARGEST_SENT, MESSAGE_ROOM, NAMED_SHAPE};
+use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LARGEST_SENT, MESSAGE_ROOM};
 use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -32,7 +32,6 @@ use std::time::{Duration, Instant};
 pub(super) const MESSAGE_CALL: &str = "NtUserMessageCall";
 const POST: &str = "NtUserPostMessage";
 const FIND: &str = "NtUserFindWindowEx";
-const REGISTER: &str = "NtUserRegisterWindowMessage";
 const POST_THREAD: &str = "NtUserPostThreadMessage";
 const HWND_PARAM: &str = "NtUserCallHwndParam";
 const GUI_THREAD: &str = "NtUserGetGUIThreadInfo";
@@ -47,8 +46,6 @@ const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_TIMEOUT: u32 = 1460;
 /// 文档「SetWindowLongPtrW」
 const GWLP_WNDPROC: i32 = -4;
-/// 注册的消息从这里起（文档「RegisterWindowMessageW」）
-const REGISTERED: u32 = 0xC000;
 /// 取一项的字，多备几个字的地方：问了多长以后、取以前，那边可能换成更长的
 const SPARE: u64 = 256;
 
@@ -195,10 +192,7 @@ pub(super) const EVERY_THREAD_SHAPE: &[Kind] = &[Kind::Value; 2];
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
     looks_abroad(name)
-        || matches!(
-            name,
-            REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | front::NAME | stage::NAME | BRANCH | EVERY_THREAD
-        )
+        || matches!(name, POST_THREAD | GUI_THREAD | idle::NAME | front::NAME | stage::NAME | BRANCH | EVERY_THREAD)
         || matches!(name, shape::SET_RECTS | shape::GET_RECTS)
 }
 
@@ -235,7 +229,6 @@ fn send_shape(sent: &Sent) -> [Kind; MESSAGE_ROOM + 1] {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
     let shape = match name {
-        REGISTER => NAMED_SHAPE,
         POST_THREAD => POST_SHAPE,
         GUI_THREAD => GUI_THREAD_SHAPE,
         idle::NAME => idle::SHAPE,
@@ -511,7 +504,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.set_last_error(ERROR_MESSAGE_SYNC_ONLY);
                     return Some(Status(0));
                 }
-                let there = u64::from(self.message_abroad(process, message));
+                let there = u64::from(message);
                 self.ask_abroad(
                     process,
                     name,
@@ -567,7 +560,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if lparam == 0 && needs_place(message, keeps_text) {
             return not_sent();
         }
-        let there = u64::from(self.message_abroad(process, message));
+        let there = u64::from(message);
         let wparam = sent(message, a.get(2));
         // 问字多长的几条，lParam 送到时是 0（xmsg.c 的 `sweep_e`）
         let measures = matches!(message, 0xE | 0x149 | 0x18A);
@@ -750,18 +743,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         done.unwrap_or(Err(Status::TIMEOUT))
     }
 
-    /// 消息 `message` 在 `process` 里是几号：注册的消息（文档「RegisterWindowMessageW」）两边的号不一样，照名字在那边注册一次
-    fn message_abroad(&self, process: u32, message: u32) -> u32 {
-        let atom = u16::try_from(message).ok().filter(|_| message >= REGISTERED);
-        let Some(name) = atom.and_then(|atom| self.user_atoms.basic(atom).ok()).map(|basic| basic.name) else {
-            return message;
-        };
-        let there = self
-            .abroad()
-            .and_then(|abroad| abroad.run_in(process, REGISTER, &Parcel::named(&name), ReplyWait::Quick).ok());
-        there.map(|outcome| outcome.status.0).filter(|&there| there != 0).unwrap_or(message)
-    }
-
     /// 在别的进程里也找找（文档「FindWindowW」）：这边没找到、又没说从哪个往后找的时候。参数同 `NtUserFindWindowEx`
     pub(super) fn find_abroad(&self, a: &Arguments, desktop: u64) -> u32 {
         let Some(elsewhere) = self.abroad() else { return 0 };
@@ -781,7 +762,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let message = a.get(1) as u32;
         let wparam = sent(message, a.get(2));
         let try_there = |process: u32| {
-            let there = u64::from(self.message_abroad(process, message));
+            let there = u64::from(message);
             let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.u32(0).into(), there, wparam, a.get(3)]);
             done.ok().filter(|r| r.status.0 != 0 || r.error == Some(base_nt::queue::ERROR_NOT_ENOUGH_QUOTA))
         };
@@ -881,7 +862,6 @@ mod tests {
         assert_eq!(arrives(POST, &[9, drop, 0, 32]), None);
         // 真 Windows（postdrop.c）：发过去的只有句柄那个数，对方照样收到消息，读不出文件
         assert_eq!(send(drop, MESSAGE_CALL_SEND_MESSAGE, 0), send(0x400, MESSAGE_CALL_SEND_MESSAGE, 0));
-        assert_eq!(arrives(REGISTER, &[]).as_deref(), Some(NAMED_SHAPE));
         assert_eq!(
             (arrives(POST, &[]).as_deref(), arrives(POST_THREAD, &[]).as_deref()),
             (Some(POST_SHAPE), Some(POST_SHAPE))

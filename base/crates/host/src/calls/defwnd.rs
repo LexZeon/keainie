@@ -38,6 +38,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let wparam = if message == WM_CONTEXTMENU { full } else { wparam };
             if parent != 0 {
                 let _ = self.send(parent, message, wparam, lparam);
+            } else if message == WM_APPCOMMAND {
+                // 谁都不要的播放键归登记过的播放器（tools/nt-answers/twenty/smtc.cpp 的 taken、direct）；
+                // 高 4 位是从哪来的（文档「WM_APPCOMMAND」的 FAPPCOMMAND_MASK）
+                self.media_command((lparam >> 16) as u32 & 0xfff, 0);
             } else if message == WM_CONTEXTMENU && lparam as u32 != u32::MAX {
                 // 文档「WM_CONTEXTMENU」：在标题栏上才弹窗口菜单，客户区照旧。
                 let (x, y) = self.inside_point(hwnd, (lparam as i16 as i32, (lparam >> 16) as i16 as i32));

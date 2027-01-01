@@ -1,0 +1,7 @@
+two
+  -- 0
+  one gone	2 777777
+  both gone	2 777777 saved 1
+  -- 1
+  one gone	1 777777
+  both gone	1 777777 saved 1

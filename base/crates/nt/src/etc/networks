@@ -1,0 +1,3 @@
+# networks: one network name and its number per line.
+
+loopback                 127

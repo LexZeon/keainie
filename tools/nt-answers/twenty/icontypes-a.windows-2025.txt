@@ -1,0 +1,513 @@
+.7z class [ArchiveFolder]
+.7z name [Compressed Archive Folder]
+.7z icon [%SystemRoot%\system32\zipfldr.dll]
+.7z kind [compressed] [application/x-compressed] [-]
+.7z type {Compressed Archive Folder}
+.aac class [WMP11.AssocFile.ADTS]
+.aac name [ADTS Audio]
+.aac icon [%SystemRoot%\system32\wmploc.dll,-730]
+.aac kind [audio] [audio/vnd.dlna.adts] [-]
+.aac type {ADTS Audio}
+.ai class []
+.ai kind [-] [application/postscript] [-]
+.ai type {AI File}
+.aif class [WMP11.AssocFile.AIFF]
+.aif name [AIFF Format Sound]
+.aif icon [%SystemRoot%\system32\wmploc.dll,-730]
+.aif kind [audio] [audio/aiff] [-]
+.aif type {AIFF Format Sound}
+.aiff class [WMP11.AssocFile.AIFF]
+.aiff name [AIFF Format Sound]
+.aiff icon [%SystemRoot%\system32\wmploc.dll,-730]
+.aiff kind [audio] [audio/aiff] [-]
+.aiff type {AIFF Format Sound}
+.apk class []
+.apk kind [-] [-] [-]
+.apk type {APK File}
+.appx class []
+.appx kind [-] [-] [-]
+.appx type {APPX File}
+.asf class [WMP11.AssocFile.ASF]
+.asf name [Windows Media Audio/Video file]
+.asf icon [%SystemRoot%\system32\wmploc.dll,-730]
+.asf kind [video] [video/x-ms-asf] [-]
+.asf type {Windows Media Audio/Video file}
+.au class [WMP11.AssocFile.AU]
+.au name [AU Format Sound]
+.au icon [%SystemRoot%\system32\wmploc.dll,-730]
+.au kind [audio] [audio/basic] [-]
+.au type {AU Format Sound}
+.avi class [WMP11.AssocFile.AVI]
+.avi name [Video Clip]
+.avi icon [%SystemRoot%\system32\wmploc.dll,-731]
+.avi kind [video] [video/avi] [-]
+.avi type {Video Clip}
+.bin class []
+.bin kind [-] [-] [-]
+.bin type {BIN File}
+.bmp class [Paint.Picture]
+.bmp name [Bitmap Image]
+.bmp icon [%systemroot%\system32\imageres.dll,-70]
+.bmp kind [image] [image/bmp] [-]
+.bmp type {BMP File}
+.c class []
+.c kind [text] [text/plain] [-]
+.c type {C Source}
+.cab class [CABFolder]
+.cab name [Cabinet File]
+.cab icon [%SystemRoot%\system32\cabview.dll,0]
+.cab kind [compressed] [-] [-]
+.cab type {Cabinet File}
+.cbz class []
+.cbz kind [-] [-] [-]
+.cbz type {CBZ File}
+.cda class [WMP11.AssocFile.CDA]
+.cda name [CD Audio Track]
+.cda icon [%SystemRoot%\system32\wmploc.dll,-730]
+.cda kind [-] [-] [-]
+.cda type {CD Audio Track}
+.config class []
+.config kind [-] [application/xml] [-]
+.config type {XML Configuration File}
+.cpp class []
+.cpp kind [text] [text/plain] [-]
+.cpp type {C++ Source}
+.cs class []
+.cs kind [text] [text/plain] [-]
+.cs type {C# Source File}
+.css class [CSSfile]
+.css name [Cascading Style Sheet Document]
+.css icon [C:\Windows\System32\shell32.dll,-151]
+.css kind [text] [text/css] [-]
+.css type {Cascading Style Sheet Document}
+.csv class []
+.csv kind [text] [-] [-]
+.csv type {CSV File}
+.cur class [curfile]
+.cur name [Cursor]
+.cur icon [%1]
+.cur kind [-] [-] [-]
+.cur type {Cursor File}
+.dat class []
+.dat kind [-] [-] [-]
+.dat type {DAT File}
+.db class [dbfile]
+.db name [Data Base File]
+.db icon [C:\Windows\system32\imageres.dll,-67]
+.db kind [-] [-] [-]
+.db type {Data Base File}
+.dds class [ddsfile]
+.dds name [DDS Image]
+.dds icon [-]
+.dds kind [image] [image/vnd.ms-dds] [-]
+.dds type {DirectDraw Surface File}
+.dib class [Paint.Picture]
+.dib name [Bitmap Image]
+.dib icon [%systemroot%\system32\imageres.dll,-70]
+.dib kind [image] [image/bmp] [-]
+.dib type {DIB File}
+.doc class []
+.doc kind [-] [-] [-]
+.doc type {DOC File}
+.docx class []
+.docx kind [document] [-] [-]
+.docx type {DOCX File}
+.emf class [emffile]
+.emf name [EMF File]
+.emf icon [%SystemRoot%\system32\mspaint.exe,-3]
+.emf kind [image] [image/x-emf] [-]
+.emf type {EMF File}
+.epub class []
+.epub kind [-] [application/epub+zip] [-]
+.epub type {EPUB File}
+.eps class []
+.eps kind [-] [application/postscript] [-]
+.eps type {EPS File}
+.flac class [WMP11.AssocFile.FLAC]
+.flac name [FLAC Audio]
+.flac icon [%SystemRoot%\system32\wmploc.dll,-738]
+.flac kind [audio] [audio/x-flac] [-]
+.flac type {FLAC Audio}
+.flv class []
+.flv kind [-] [-] [-]
+.flv type {FLV File}
+.gif class [giffile]
+.gif name [GIF Image]
+.gif icon [%SystemRoot%\System32\imageres.dll,-71]
+.gif kind [image] [image/gif] [-]
+.gif type {GIF File}
+.gz class [ArchiveFolder]
+.gz name [Compressed Archive Folder]
+.gz icon [%SystemRoot%\system32\zipfldr.dll]
+.gz kind [compressed] [application/x-gzip] [-]
+.gz type {Compressed Archive Folder}
+.h class []
+.h kind [text] [text/plain] [-]
+.h type {C/C++ Header}
+.heic class []
+.heic kind [image] [-] [-]
+.heic type {HEIC File}
+.htm class [htmlfile]
+.htm name [HTML Document]
+.htm icon [%ProgramFiles%\Internet Explorer\iexplore.exe,-17]
+.htm kind [text] [text/html] [-]
+.htm type {Microsoft Edge HTML Document}
+.html class [htmlfile]
+.html name [HTML Document]
+.html icon [%ProgramFiles%\Internet Explorer\iexplore.exe,-17]
+.html kind [text] [text/html] [-]
+.html type {Microsoft Edge HTML Document}
+.ico class [icofile]
+.ico name [Icon]
+.ico icon [%1]
+.ico kind [image] [image/x-icon] [%1]
+.ico type {Icon File}
+.ini class [inifile]
+.ini name [Configuration Settings]
+.ini icon [%SystemRoot%\system32\imageres.dll,-69]
+.ini kind [text] [-] [-]
+.ini type {Configuration settings}
+.iso class [Windows.IsoFile]
+.iso name [Disc Image File]
+.iso icon [%SystemRoot%\System32\imageres.dll,-5205]
+.iso kind [-] [-] [-]
+.iso type {Disc Image File}
+.jar class []
+.jar kind [-] [-] [-]
+.jar type {JAR File}
+.java class []
+.java kind [text] [-] [-]
+.java type {JAVA File}
+.jfif class [pjpegfile]
+.jfif name [JPEG Image]
+.jfif icon [%SystemRoot%\System32\imageres.dll,-72]
+.jfif kind [image] [image/jpeg] [-]
+.jfif type {JFIF File}
+.jpe class [jpegfile]
+.jpe name [JPEG Image]
+.jpe icon [%SystemRoot%\System32\imageres.dll,-72]
+.jpe kind [image] [image/jpeg] [-]
+.jpe type {JPE File}
+.jpeg class [jpegfile]
+.jpeg name [JPEG Image]
+.jpeg icon [%SystemRoot%\System32\imageres.dll,-72]
+.jpeg kind [image] [image/jpeg] [-]
+.jpeg type {JPEG File}
+.jpg class [jpegfile]
+.jpg name [JPEG Image]
+.jpg icon [%SystemRoot%\System32\imageres.dll,-72]
+.jpg kind [image] [image/jpeg] [-]
+.jpg type {JPG File}
+.js class [JSFile]
+.js name [JavaScript File]
+.js icon [C:\Windows\System32\WScript.exe,3]
+.js kind [text] [application/javascript] [-]
+.js type {JSFile}
+.json class []
+.json kind [-] [application/json] [-]
+.json type {JSON File}
+.log class [txtfile]
+.log name [Text Document]
+.log icon [%SystemRoot%\system32\imageres.dll,-102]
+.log kind [-] [-] [-]
+.log type {Text Document}
+.m2ts class [WMP11.AssocFile.M2TS]
+.m2ts name [AVCHD Video]
+.m2ts icon [%SystemRoot%\system32\wmploc.dll,-730]
+.m2ts kind [video] [video/vnd.dlna.mpeg-tts] [-]
+.m2ts type {AVCHD Video}
+.m3u class [WMP11.AssocFile.m3u]
+.m3u name [M3U file]
+.m3u icon [%SystemRoot%\system32\wmploc.dll,-730]
+.m3u kind [audio] [audio/x-mpegurl] [-]
+.m3u type {M3U file}
+.m4a class [WMP11.AssocFile.M4A]
+.m4a name [MPEG-4 Audio]
+.m4a icon [%SystemRoot%\system32\wmploc.dll,-738]
+.m4a kind [audio] [audio/mp4] [-]
+.m4a type {MPEG-4 Audio}
+.m4v class [WMP11.AssocFile.MP4]
+.m4v name [MP4 Video]
+.m4v icon [%SystemRoot%\system32\wmploc.dll,-730]
+.m4v kind [video] [video/mp4] [-]
+.m4v type {MP4 Video}
+.md class []
+.md kind [-] [-] [-]
+.md type {MD File}
+.mid class [WMP11.AssocFile.MIDI]
+.mid name [MIDI Sequence]
+.mid icon [%SystemRoot%\system32\wmploc.dll,-730]
+.mid kind [audio] [audio/mid] [-]
+.mid type {MIDI Sequence}
+.midi class [WMP11.AssocFile.MIDI]
+.midi name [MIDI Sequence]
+.midi icon [%SystemRoot%\system32\wmploc.dll,-730]
+.midi kind [audio] [audio/mid] [-]
+.midi type {MIDI Sequence}
+.mka class [WMP11.AssocFile.MKA]
+.mka name [MKA Audio]
+.mka icon [%SystemRoot%\system32\wmploc.dll,-738]
+.mka kind [audio] [audio/x-matroska] [-]
+.mka type {MKA Audio}
+.mkv class [WMP11.AssocFile.MKV]
+.mkv name [MKV Video]
+.mkv icon [%SystemRoot%\system32\wmploc.dll,-730]
+.mkv kind [video] [video/x-matroska] [-]
+.mkv type {MKV Video}
+.mov class [WMP11.AssocFile.MOV]
+.mov name [QuickTime Movie]
+.mov icon [%SystemRoot%\system32\wmploc.dll,-730]
+.mov kind [video] [video/quicktime] [-]
+.mov type {QuickTime Movie}
+.mp2 class [WMP11.AssocFile.MP3]
+.mp2 name [MP3 Format Sound]
+.mp2 icon [%SystemRoot%\system32\wmploc.dll,-732]
+.mp2 kind [audio] [audio/mpeg] [-]
+.mp2 type {MP3 Format Sound}
+.mp3 class [WMP11.AssocFile.MP3]
+.mp3 name [MP3 Format Sound]
+.mp3 icon [%SystemRoot%\system32\wmploc.dll,-732]
+.mp3 kind [audio] [audio/mpeg] [-]
+.mp3 type {MP3 Format Sound}
+.mp4 class [WMP11.AssocFile.MP4]
+.mp4 name [MP4 Video]
+.mp4 icon [%SystemRoot%\system32\wmploc.dll,-730]
+.mp4 kind [video] [video/mp4] [-]
+.mp4 type {MP4 Video}
+.mpeg class [WMP11.AssocFile.MPEG]
+.mpeg name [Movie Clip]
+.mpeg icon [%SystemRoot%\system32\wmploc.dll,-733]
+.mpeg kind [video] [video/mpeg] [-]
+.mpeg type {Movie Clip}
+.mpg class [WMP11.AssocFile.MPEG]
+.mpg name [Movie Clip]
+.mpg icon [%SystemRoot%\system32\wmploc.dll,-733]
+.mpg kind [video] [video/mpeg] [-]
+.mpg type {Movie Clip}
+.mts class [WMP11.AssocFile.M2TS]
+.mts name [AVCHD Video]
+.mts icon [%SystemRoot%\system32\wmploc.dll,-730]
+.mts kind [text] [text/plain] [-]
+.mts type {AVCHD Video}
+.nfo class [MSInfoFile]
+.nfo name [MSInfo Configuration File]
+.nfo icon [%SystemRoot%\system32\msinfo32.exe,-10002]
+.nfo kind [-] [-] [-]
+.nfo type {System Information File}
+.odt class []
+.odt kind [document] [-] [-]
+.odt type {ODT File}
+.ogg class []
+.ogg kind [audio] [audio/ogg] [-]
+.ogg type {OGG File}
+.ogv class []
+.ogv kind [video] [video/ogg] [-]
+.ogv type {OGV File}
+.opus class []
+.opus kind [audio] [audio/ogg] [-]
+.opus type {OPUS File}
+.otf class [otffile]
+.otf name [OpenType Font file]
+.otf icon [%SystemRoot%\System32\fontext.dll,-419]
+.otf kind [-] [-] [-]
+.otf type {OpenType font file}
+.pdf class []
+.pdf kind [-] [application/pdf] [-]
+.pdf type {Microsoft Edge PDF Document}
+.php class []
+.php kind [-] [-] [-]
+.php type {PHP File}
+.png class [pngfile]
+.png name [PNG Image]
+.png icon [%SystemRoot%\System32\imageres.dll,-83]
+.png kind [image] [image/png] [-]
+.png type {PNG File}
+.ppt class []
+.ppt kind [-] [-] [-]
+.ppt type {PPT File}
+.pptx class []
+.pptx kind [-] [-] [-]
+.pptx type {PPTX File}
+.ps1 class [Microsoft.PowerShellScript.1]
+.ps1 name [-]
+.ps1 icon ["C:\Windows\System32\WindowsPowerShell\v1.0\powershell_ise.exe",1]
+.ps1 kind [-] [-] [-]
+.ps1 type {Windows PowerShell Script}
+.psd class []
+.psd kind [-] [-] [-]
+.psd type {PSD File}
+.py class [Python.File]
+.py name [Python File]
+.py icon ["C:\Windows\py.exe",1]
+.py kind [text] [text/x-python] [-]
+.py type {Python.File}
+.rar class [ArchiveFolder]
+.rar name [Compressed Archive Folder]
+.rar icon [%SystemRoot%\system32\zipfldr.dll]
+.rar kind [compressed] [application/x-compressed] [-]
+.rar type {Compressed Archive Folder}
+.raw class []
+.raw kind [image] [image/RAW] [-]
+.raw type {RAW File}
+.rtf class []
+.rtf kind [document] [-] [-]
+.rtf type {RTF File}
+.sh class []
+.sh kind [-] [-] [-]
+.sh type {SH File}
+.sql class []
+.sql kind [text] [-] [-]
+.sql type {SQL File}
+.svg class [svgfile]
+.svg name [SVG Document]
+.svg icon [%ProgramFiles%\Internet Explorer\iexplore.exe,-17]
+.svg kind [-] [image/svg+xml] [-]
+.svg type {Microsoft Edge HTML Document}
+.tar class [ArchiveFolder]
+.tar name [Compressed Archive Folder]
+.tar icon [%SystemRoot%\system32\zipfldr.dll]
+.tar kind [compressed] [application/x-tar] [-]
+.tar type {Compressed Archive Folder}
+.tga class []
+.tga kind [-] [-] [-]
+.tga type {TGA File}
+.tif class [TIFImage.Document]
+.tif name [-]
+.tif icon [%SystemRoot%\System32\imageres.dll,-122]
+.tif kind [image] [image/tiff] [-]
+.tif type {TIF File}
+.tiff class [TIFImage.Document]
+.tiff name [-]
+.tiff icon [%SystemRoot%\System32\imageres.dll,-122]
+.tiff kind [image] [image/tiff] [-]
+.tiff type {TIFF File}
+.toml class []
+.toml kind [-] [-] [-]
+.toml type {TOML File}
+.torrent class []
+.torrent kind [-] [-] [-]
+.torrent type {TORRENT File}
+.ts class [WMP11.AssocFile.TTS]
+.ts name [MPEG-2 TS Video]
+.ts icon [%SystemRoot%\system32\wmploc.dll,-730]
+.ts kind [text] [text/plain] [-]
+.ts type {MPEG-2 TS Video}
+.ttc class [ttcfile]
+.ttc name [TrueType Collection Font file]
+.ttc icon [%SystemRoot%\System32\fontext.dll,-419]
+.ttc kind [-] [-] [-]
+.ttc type {TrueType collection font file}
+.ttf class [ttffile]
+.ttf name [TrueType Font file]
+.ttf icon [%SystemRoot%\System32\fontext.dll,-419]
+.ttf kind [-] [-] [-]
+.ttf type {TrueType font file}
+.txt class [txtfile]
+.txt name [Text Document]
+.txt icon [%SystemRoot%\system32\imageres.dll,-102]
+.txt kind [text] [text/plain] [-]
+.txt type {Text Document}
+.vhd class [Windows.VhdFile]
+.vhd name [Disc Image File]
+.vhd icon [%SystemRoot%\System32\imageres.dll,-32]
+.vhd kind [-] [-] [-]
+.vhd type {Hard Disk Image File}
+.vhdx class [Windows.VhdFile]
+.vhdx name [Disc Image File]
+.vhdx icon [%SystemRoot%\System32\imageres.dll,-32]
+.vhdx kind [-] [-] [-]
+.vhdx type {Hard Disk Image File}
+.vob class []
+.vob kind [video] [-] [-]
+.vob type {VOB File}
+.wav class [WMP11.AssocFile.WAV]
+.wav name [Wave Sound]
+.wav icon [%SystemRoot%\system32\wmploc.dll,-734]
+.wav kind [audio] [audio/wav] [-]
+.wav type {Wave Sound}
+.webm class []
+.webm kind [video] [video/webm] [-]
+.webm type {WEBM File}
+.webp class []
+.webp kind [image] [-] [-]
+.webp type {WEBP File}
+.wma class [WMP11.AssocFile.WMA]
+.wma name [Windows Media Audio file]
+.wma icon [%SystemRoot%\system32\wmploc.dll,-735]
+.wma kind [audio] [audio/x-ms-wma] [-]
+.wma type {Windows Media Audio file}
+.wmf class [wmffile]
+.wmf name [WMF File]
+.wmf icon [%SystemRoot%\system32\mspaint.exe,-3]
+.wmf kind [image] [image/x-wmf] [-]
+.wmf type {WMF File}
+.wmv class [WMP11.AssocFile.WMV]
+.wmv name [Windows Media Audio/Video file]
+.wmv icon [%SystemRoot%\system32\wmploc.dll,-736]
+.wmv kind [video] [video/x-ms-wmv] [-]
+.wmv type {Windows Media Audio/Video file}
+.woff class []
+.woff kind [-] [-] [-]
+.woff type {WOFF File}
+.wpl class [WMP11.AssocFile.WPL]
+.wpl name [Windows Media playlist]
+.wpl icon [%SystemRoot%\system32\wmploc.dll,-616]
+.wpl kind [audio] [application/vnd.ms-wpl] [-]
+.wpl type {Windows Media playlist}
+.xaml class [Windows.XamlDocument]
+.xaml name [Windows Markup File]
+.xaml icon [C:\Windows\System32\PresentationHost.exe,2]
+.xaml kind [-] [application/xaml+xml] [-]
+.xaml type {Windows Markup File}
+.xls class []
+.xls kind [-] [-] [-]
+.xls type {XLS File}
+.xlsx class []
+.xlsx kind [-] [-] [-]
+.xlsx type {XLSX File}
+.xml class []
+.xml kind [text] [text/xml] [-]
+.xml type {Microsoft Edge HTML Document}
+.xps class [Windows.XPSReachViewer]
+.xps name [XPS Document]
+.xps icon [%SystemRoot%\System32\xpsrchvw.exe,-109]
+.xps kind [-] [application/vnd.ms-xpsdocument] [-]
+.xps type {XPS Document}
+.xz class [ArchiveFolder]
+.xz name [Compressed Archive Folder]
+.xz icon [%SystemRoot%\system32\zipfldr.dll]
+.xz kind [compressed] [application/x-compressed] [-]
+.xz type {Compressed Archive Folder}
+.yaml class []
+.yaml kind [-] [-] [-]
+.yaml type {YAML File}
+.yml class []
+.yml kind [-] [-] [-]
+.yml type {YML File}
+.zip class [CompressedFolder]
+.zip name [Compressed (zipped) Folder]
+.zip icon [%SystemRoot%\system32\zipfldr.dll]
+.zip kind [compressed] [application/x-zip-compressed] [-]
+.zip type {Compressed (zipped) Folder}
+seen image [%SystemRoot%\system32\shell32.dll,-16823] [-]
+seen audio [%SystemRoot%\system32\shell32.dll,-16824] [-]
+seen video [%SystemRoot%\system32\shell32.dll,-16825] [-]
+seen text [%SystemRoot%\system32\imageres.dll,-102] [-]
+seen compressed [-] [-]
+seen document [%SystemRoot%\system32\shell32.dll,-16822] [-]
+seen system [%SystemRoot%\system32\imageres.dll,-67] [-]
+seen application [-] [-]
+seen gamemedia [-] [-]
+seen contacts [-] [-]
+{20D04FE0-3AEA-1069-A2D8-08002B30309D} 00000000 {This PC} {System Folder} imageres.dll -109
+{208D2C60-3AEA-1069-A2D7-08002B30309D} 00000000 {Network (WORKGROUP)} {System Folder} imageres.dll -25
+{645FF040-5081-101B-9F08-00AA002F954E} 00000000 {Recycle Bin} {System Folder} imageres.dll -55
+{26EE0668-A00A-44D7-9371-BEB064C98683} 00000000 {Control Panel} {System Folder} imageres.dll -27
+{21EC2020-3AEA-1069-A2DD-08002B30309D} 00000000 {All Control Panel Items} {System Folder} imageres.dll -27
+{450D8FBA-AD25-11D0-98A8-0800361B1103} 00000000 {My Documents} {System Folder} shell32.dll -235
+{59031a47-3f72-44a7-89c5-5595fe6b30ee} 00000000 {runneradmin} {System Folder} imageres.dll -123
+{031E4825-7B94-4dc3-B131-E946B44C8DD5} 00000000 {Libraries} {System Folder} imageres.dll -1023
+{2227A280-3AEA-1069-A2DE-08002B30309D} 00000000 {Printers} {System Folder} imageres.dll -26
+{F02C1A0D-BE21-4350-88B0-7367FC96EF3C} 00000000 {Network} {System Folder} imageres.dll -25
+{374DE290-123F-4565-9164-39C4925E467B} 00000000 {Downloads} {System Folder} imageres.dll -184
+{B4BFCC3A-DB2C-424C-B029-7FE99A87C641} 00000000 {Desktop} {System Folder} imageres.dll -183

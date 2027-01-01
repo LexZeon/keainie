@@ -8,6 +8,10 @@
 //! 改的时候拿两把锁：进程里一把 Mutex，进程之间是这个文件上的一个 OFD 锁（拿着锁的进程死了 Mac 自己放）。改到一半死了的，
 //! `turn` 停在单数，下一个拿到锁的人接着数；改的次序是名字先写好、散列值最后写，所以停在哪一步表都是完整的。
 //!
+//! 窗口系统的那张（窗口类的名字、`RegisterWindowMessage` 的消息、`RegisterClipboardFormat` 的格式）也是这样一份，另放一个文件。
+//! 以前每个进程各一份，两个程序登记同一个名字，登记的次序一样才凑巧是同一个号；跨进程发消息时照名字换号，可是号常常是
+//! 放在共享内存里、写在自己的协议里带过去的，那就换不着（`globalatom.c` 的 messages 段）。
+//!
 //! 真 Windows 的表活到注销。这里活到这份底座的进程一个都没有了：第一个来的先清空，不然被强行结束的程序留下的名字越攒越多。
 
 use super::ofd;
@@ -53,60 +57,70 @@ pub(crate) struct Table {
     mine: Mutex<()>,
 }
 
-/// 全局原子：表打不开就只管这个进程自己的，和以前一样
-pub(crate) enum GlobalAtoms {
+/// 整个桌面一份的原子表：打不开就只管这个进程自己的，和以前一样
+pub(crate) enum DeskAtoms {
     Desk(&'static Table),
     Own(Atoms),
 }
 
-/// 这个用户的那张。进程一起来就打开（占着「在场」）：上一个进程刚存好就走了的，后来的还看得到
-pub(crate) fn table() -> Option<&'static Table> {
-    static TABLE: OnceLock<Option<Table>> = OnceLock::new();
-    TABLE
+/// 这个用户的那两张：全局的、窗口系统的。进程一起来就打开（占着「在场」）：上一个进程刚存好就走了的，后来的还看得到
+pub(crate) fn tables() -> Option<&'static [Table; 2]> {
+    static TABLES: OnceLock<Option<[Table; 2]>> = OnceLock::new();
+    TABLES
         .get_or_init(|| {
             // 单元测试不碰这个用户真用的那张
             if cfg!(test) {
                 return None;
             }
-            Table::open(&super::shared()?.folder).ok()
+            let folder = &super::shared()?.folder;
+            let global = Table::open(folder, "atoms", std::iter::empty()).ok()?;
+            Some([global, Table::open(folder, "user-atoms", atom::user_names()).ok()?])
         })
         .as_ref()
 }
 
-impl GlobalAtoms {
-    pub(crate) fn new() -> GlobalAtoms {
-        table().map_or_else(|| GlobalAtoms::Own(Atoms::new()), GlobalAtoms::Desk)
+impl DeskAtoms {
+    /// 全局原子
+    pub(crate) fn global() -> DeskAtoms {
+        tables().map_or_else(|| DeskAtoms::Own(Atoms::new()), |[global, _]| DeskAtoms::Desk(global))
     }
 
+    /// 窗口系统的
+    pub(crate) fn user() -> DeskAtoms {
+        tables().map_or_else(|| DeskAtoms::Own(Atoms::user()), |[_, user]| DeskAtoms::Desk(user))
+    }
+}
+
+impl atom::Table for DeskAtoms {
     /// `NtAddAtom`
-    pub(crate) fn add(&self, name: &[u16]) -> Result<u16, Status> {
+    fn add(&self, name: &[u16]) -> Result<u16, Status> {
         match self {
-            GlobalAtoms::Desk(table) => table.add(name),
-            GlobalAtoms::Own(atoms) => atoms.add(name),
+            DeskAtoms::Desk(table) => table.add(name),
+            DeskAtoms::Own(atoms) => atoms.add(name),
         }
     }
 
     /// `NtFindAtom`
-    pub(crate) fn find(&self, name: &[u16]) -> Result<u16, Status> {
+    fn find(&self, name: &[u16]) -> Result<u16, Status> {
         match self {
-            GlobalAtoms::Desk(table) => table.find(name),
-            GlobalAtoms::Own(atoms) => atoms.find(name),
+            DeskAtoms::Desk(table) => table.find(name),
+            DeskAtoms::Own(atoms) => atoms.find(name),
         }
     }
 
     /// `NtDeleteAtom`
-    pub(crate) fn delete(&self, atom: u16) -> Result<Status, Status> {
+    fn delete(&self, atom: u16) -> Result<Status, Status> {
         match self {
-            GlobalAtoms::Desk(table) => table.delete(atom),
-            GlobalAtoms::Own(atoms) => atoms.delete(atom),
+            DeskAtoms::Desk(table) => table.delete(atom),
+            DeskAtoms::Own(atoms) => atoms.delete(atom),
         }
     }
 
     /// `NtQueryInformationAtom`
-    pub(crate) fn basic(&self, atom: u16) -> Result<Basic, Status> {
+    fn basic(&self, atom: u16) -> Result<Basic, Status> {
         match self {
-            GlobalAtoms::Desk(table) => table.basic(atom),
-            GlobalAtoms::Own(atoms) => atoms.basic(atom),
+            DeskAtoms::Desk(table) => table.basic(atom),
+            DeskAtoms::Own(atoms) => atoms.basic(atom),
         }
     }
 }
@@ -117,7 +131,8 @@ fn hash(key: &[u16]) -> u32 {
 }
 
 impl Table {
-    fn open(folder: &std::path::Path) -> io::Result<Table> {
+    /// `first` 是空表一开始就有的名字，删不掉
+    fn open(folder: &std::path::Path, name: &str, first: impl Iterator<Item = &'static str>) -> io::Result<Table> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -126,7 +141,7 @@ impl Table {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(folder.join(format!("atoms-1-{SIZE}")))?;
+            .open(folder.join(format!("{name}-1-{SIZE}")))?;
         let meta = file.metadata()?;
         // 安全：geteuid 没有前提
         if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
@@ -136,24 +151,30 @@ impl Table {
         ofd(fd, GATE_BYTE, libc::F_WRLCK, true)?;
         let ready = (|| {
             // 一个都没有了才拿得到：清空（截短再加长，Mac 给的都是 0），再换成大家都能拿的那种
-            if ofd(fd, PRESENT_BYTE, libc::F_WRLCK, false).is_ok() {
+            let fresh = ofd(fd, PRESENT_BYTE, libc::F_WRLCK, false).is_ok();
+            if fresh {
                 file.set_len(0)?;
                 file.set_len(SIZE as u64)?;
             }
-            ofd(fd, PRESENT_BYTE, libc::F_RDLCK, true)
+            // 安全：映射 fd 的前 SIZE 个字节，文件有这么长（名字里带着长短，只有上面那几行改它的长短）
+            let base = unsafe {
+                libc::mmap(std::ptr::null_mut(), SIZE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0)
+            };
+            if base == libc::MAP_FAILED {
+                return Err(io::Error::last_os_error());
+            }
+            // 安全：刚映射的，一直不放；Room 里全是原子，几个进程一起读写没关系，什么内容都合法
+            let room = unsafe { &*base.cast::<Room>() };
+            if fresh {
+                for (index, name) in first.enumerate() {
+                    room.put(index, &name.encode_utf16().collect::<Vec<u16>>(), true);
+                }
+            }
+            ofd(fd, PRESENT_BYTE, libc::F_RDLCK, true)?;
+            Ok(room)
         })();
         let _ = ofd(fd, GATE_BYTE, libc::F_UNLCK, false);
-        ready?;
-        // 安全：映射 fd 的前 SIZE 个字节，文件有这么长（名字里带着长短，只有上面那几行改它的长短）
-        let base = unsafe {
-            libc::mmap(std::ptr::null_mut(), SIZE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0)
-        };
-        if base == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        }
-        // 安全：刚映射的，一直不放；Room 里全是原子，几个进程一起读写没关系，什么内容都合法
-        let room = unsafe { &*base.cast::<Room>() };
-        Ok(Table { file, room, mine: Mutex::new(()) })
+        Ok(Table { room: ready?, file, mine: Mutex::new(()) })
     }
 
     /// 拿着锁改
@@ -203,17 +224,10 @@ impl Table {
             }
             let used = room.used();
             let index = room.hashes[..used].iter().position(|h| h.load(Ordering::Relaxed) == 0).unwrap_or(used);
-            let Some(cell) = room.cells.get(index) else { return Err(Status::NO_MEMORY) };
-            for (at, &c) in cell.name.iter().zip(name) {
-                at.store(c, Ordering::Relaxed);
+            if index >= COUNT {
+                return Err(Status::NO_MEMORY);
             }
-            cell.length.store(name.len() as u16, Ordering::Relaxed);
-            cell.refs.store(1, Ordering::Relaxed);
-            cell.pinned.store(0, Ordering::Relaxed);
-            if index == used {
-                room.used.store(used as u32 + 1, Ordering::Relaxed);
-            }
-            room.hashes[index].store(hash(&key), Ordering::Release);
+            room.put(index, name, false);
             Ok(FIRST_STRING + index as u16)
         })?
     }
@@ -235,10 +249,10 @@ impl Table {
         }
         let index = usize::from(atom - FIRST_STRING);
         self.change(|room| {
-            if room.hashes[index].load(Ordering::Relaxed) == 0 {
+            let cell = &room.cells[index];
+            if room.hashes[index].load(Ordering::Relaxed) == 0 || cell.length.load(Ordering::Relaxed) == 0 {
                 return Err(Status::INVALID_HANDLE);
             }
-            let cell = &room.cells[index];
             if cell.pinned.load(Ordering::Relaxed) != 0 {
                 return Ok(Status::WAS_LOCKED);
             }
@@ -257,7 +271,8 @@ impl Table {
         let index = usize::from(atom - FIRST_STRING);
         self.look(|room| {
             let cell = &room.cells[index];
-            (room.hashes[index].load(Ordering::Acquire) != 0).then(|| Basic {
+            let here = room.hashes[index].load(Ordering::Acquire) != 0 && cell.length.load(Ordering::Relaxed) != 0;
+            here.then(|| Basic {
                 refs: cell.refs.load(Ordering::Relaxed),
                 flags: cell.pinned.load(Ordering::Relaxed),
                 name: cell.text().collect(),
@@ -268,6 +283,21 @@ impl Table {
 }
 
 impl Room {
+    /// 第 `index` 格（不超过用到的最后一格的下一格）写上名字。拿着锁的人才能叫
+    fn put(&self, index: usize, name: &[u16], pinned: bool) {
+        let cell = &self.cells[index];
+        for (at, &c) in cell.name.iter().zip(name) {
+            at.store(c, Ordering::Relaxed);
+        }
+        cell.length.store(name.len() as u16, Ordering::Relaxed);
+        cell.refs.store(1, Ordering::Relaxed);
+        cell.pinned.store(pinned.into(), Ordering::Relaxed);
+        if index >= self.used() {
+            self.used.store(index as u32 + 1, Ordering::Relaxed);
+        }
+        self.hashes[index].store(hash(&names::key(name)), Ordering::Release);
+    }
+
     fn used(&self) -> usize {
         (self.used.load(Ordering::Acquire) as usize).min(COUNT)
     }
@@ -302,18 +332,40 @@ mod tests {
         folder
     }
 
+    fn open(folder: &std::path::Path) -> io::Result<Table> {
+        Table::open(folder, "atoms", std::iter::empty())
+    }
+
+    /// 窗口系统的那张：一开始就有的名字、号、删不删得掉，和一个进程自己的那张一样；两个进程先后登记，号一样
+    #[test]
+    fn the_window_table_starts_with_its_names() {
+        let folder = folder("user");
+        let start = || Table::open(&folder, "user-atoms", atom::user_names()).unwrap();
+        let (one, two, own) = (start(), start(), Atoms::user());
+        let count = atom::user_names().count() as u16;
+        for at in FIRST_STRING..FIRST_STRING + count + 1 {
+            assert_eq!(one.basic(at), own.basic(at));
+            assert_eq!(one.delete(at), own.delete(at));
+        }
+        one.add(&wide("Maker.First")).unwrap();
+        let (a, b) = (one.add(&wide("Maker.Message")), two.add(&wide("MAKER.message")));
+        assert_eq!((a, b), (Ok(FIRST_STRING + count + 1), a));
+        assert_eq!(one.find(&wide("button")), own.find(&wide("BUTTON")));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// 两次打开就像两个进程：一边加的另一边认得，号一样；两边都走了，再来的是空表
     #[test]
     fn what_one_process_adds_the_other_knows() {
         let folder = folder("two");
-        let (one, two) = (Table::open(&folder).unwrap(), Table::open(&folder).unwrap());
+        let (one, two) = (open(&folder).unwrap(), open(&folder).unwrap());
         let atom = one.add(&wide("Maker.Thing")).unwrap();
         assert_eq!(atom, FIRST_STRING);
         assert_eq!(two.find(&wide("MAKER.thing")), Ok(atom));
         assert_eq!(two.add(&wide("maker.THING")), Ok(atom));
         assert_eq!(one.basic(atom), Ok(Basic { refs: 2, flags: 0, name: wide("Maker.Thing") }));
         drop(one);
-        let three = Table::open(&folder).unwrap();
+        let three = open(&folder).unwrap();
         assert_eq!(three.basic(atom).map(|b| b.refs), Ok(2));
         assert_eq!(three.delete(atom), Ok(Status::SUCCESS));
         assert_eq!(three.delete(atom), Ok(Status::SUCCESS));
@@ -321,7 +373,7 @@ mod tests {
         assert_eq!(two.delete(atom), Err(Status::INVALID_HANDLE));
         two.add(&wide("left behind")).unwrap();
         drop((two, three));
-        assert_eq!(Table::open(&folder).unwrap().basic(atom), Err(Status::INVALID_HANDLE));
+        assert_eq!(open(&folder).unwrap().basic(atom), Err(Status::INVALID_HANDLE));
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -329,7 +381,7 @@ mod tests {
     #[test]
     fn answers_like_the_table_of_one_process() {
         let folder = folder("same");
-        let (desk, own) = (Table::open(&folder).unwrap(), Atoms::new());
+        let (desk, own) = (open(&folder).unwrap(), Atoms::new());
         let names = ["a", "A", "#5", "#0", "#49152", "#x", "", "b c", "\u{4e2d}\u{6587}", "a", "last"].map(wide);
         for round in 0u16..400 {
             let name = &names[usize::from(round * 7 % 11)];
@@ -351,7 +403,7 @@ mod tests {
     #[test]
     fn readers_never_see_half_a_name() {
         let folder = folder("busy");
-        let table = Table::open(&folder).unwrap();
+        let table = open(&folder).unwrap();
         let texts = [vec![65u16; 200], vec![66; 3], vec![67; 255]];
         let table = &table;
         std::thread::scope(|scope| {
@@ -380,7 +432,7 @@ mod tests {
     #[test]
     fn a_writer_that_died_holds_nobody_up() {
         let folder = folder("died");
-        let table = Table::open(&folder).unwrap();
+        let table = open(&folder).unwrap();
         let atom = table.add(&wide("one")).unwrap();
         table.room.turn.fetch_add(1, Ordering::Relaxed);
         assert_eq!(table.find(&wide("one")), Ok(atom));

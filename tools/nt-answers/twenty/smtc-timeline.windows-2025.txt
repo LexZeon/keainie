@@ -1,0 +1,15 @@
+timeline
+  make	00000000
+  timeline 00000000 [Windows.Media.SystemMediaTransportControlsTimelineProperties] trust 0 iids 00000000 2 5125316a 00000038 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  same	1
+  start	00000000 0 put 00000000 10000000 less 00000000 -5
+  end	00000000 0 put 00000000 20000000 less 00000000 -5
+  least seek	00000000 0 put 00000000 30000000 less 00000000 -5
+  most seek	00000000 0 put 00000000 40000000 less 00000000 -5
+  position	00000000 0 put 00000000 50000000 less 00000000 -5
+  update plain	00000000
+  update zero	00000000
+  update past	00000000
+  update backward	00000000
+  update negative	00000000
+  update seek outside	00000000

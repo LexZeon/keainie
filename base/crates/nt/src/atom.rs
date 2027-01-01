@@ -127,18 +127,46 @@ fn lock(table: &Mutex<Vec<Option<Entry>>>) -> MutexGuard<'_, Vec<Option<Entry>>>
     table.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 一张原子表答得了的四件事。窗口类的表（[`crate::class::Classes`]）拿着它查名字：单测里用 [`Atoms`]，真跑时是整个桌面一份的那张
+pub trait Table {
+    fn add(&self, name: &[u16]) -> Result<u16, Status>;
+    fn find(&self, name: &[u16]) -> Result<u16, Status>;
+    fn delete(&self, atom: u16) -> Result<Status, Status>;
+    fn basic(&self, atom: u16) -> Result<Basic, Status>;
+}
+
+impl Table for Atoms {
+    fn add(&self, name: &[u16]) -> Result<u16, Status> {
+        Atoms::add(self, name)
+    }
+    fn find(&self, name: &[u16]) -> Result<u16, Status> {
+        Atoms::find(self, name)
+    }
+    fn delete(&self, atom: u16) -> Result<Status, Status> {
+        Atoms::delete(self, atom)
+    }
+    fn basic(&self, atom: u16) -> Result<Basic, Status> {
+        Atoms::basic(self, atom)
+    }
+}
+
+/// 窗口系统的那张一开始就有的名字，按次序。第 0 格放一个空名字占着：名字不许是空的，找不到它，查、删都当没有
+pub fn user_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once("").chain(USER)
+}
+
 impl Atoms {
     pub fn new() -> Atoms {
         Atoms::default()
     }
 
-    /// 窗口系统的那张：[`USER`] 先放好、删不掉。第 0 格放一个空名字占着：名字不许是空的，找不到它，查、删都当没有
+    /// 窗口系统的那张：[`user_names`] 先放好、删不掉
     pub fn user() -> Atoms {
         let entry = |name: &str| {
             let name: Vec<u16> = name.encode_utf16().collect();
             Some(Entry { key: key(&name), name, refs: 1, pinned: true })
         };
-        Atoms { table: Mutex::new(std::iter::once("").chain(USER).map(entry).collect()) }
+        Atoms { table: Mutex::new(user_names().map(entry).collect()) }
     }
 
     /// `NtAddAtom`：答原子号。已有的（不分大小写）引用数加 1，已经是 ffff 的钉住；表满了（0x4000 个）C0000017（没问过）

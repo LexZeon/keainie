@@ -5,7 +5,7 @@
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
 use crate::{Event, Host, Memory, Object, Status};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// 文档「File Access Rights Constants」。
@@ -479,6 +479,8 @@ pub struct File<S> {
     pub(crate) security: crate::security::Secured,
     /// 读写的优先级（第 43 类），只记着
     hint: AtomicU8,
+    /// 同步打开的管道、控制台、NUL 的当前位置：只有设位置改它，读写不推（devfile.c）。盘上的由 [`Storage`] 记
+    at: AtomicU64,
 }
 
 impl<S> File<S> {
@@ -493,6 +495,7 @@ impl<S> File<S> {
             signal: std::sync::Arc::new(crate::Event::new(false, true)),
             security: Default::default(),
             hint: AtomicU8::new(NORMAL_HINT),
+            at: AtomicU64::new(0),
         }
     }
     /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
@@ -543,6 +546,10 @@ impl<S> File<S> {
     }
     pub fn is_folder(&self) -> bool {
         matches!(self.kind, Kind::Folder)
+    }
+    /// 同步打开的流：当前位置由系统替程序记着，不问设备（devfile.c 的 null、pipe、named）
+    fn keeps_stream_position(&self) -> bool {
+        !self.is_on_disk() && self.mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0
     }
     /// 列文件夹的进度，一次一个人列
     pub fn listing(&self) -> std::sync::MutexGuard<'_, crate::listing::Cursor> {
@@ -849,6 +856,10 @@ pub fn lock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: L
         },
     };
     let answer = loop {
+        // NUL 什么都收，锁也是（devfile.c 的 null）
+        if file.kind() == Kind::Stream(Stream::Null) {
+            break Status::SUCCESS;
+        }
         match file.storage().lock(start, length, call.key, call.exclusive) {
             Err(Status::LOCK_NOT_GRANTED) if !call.fail_immediately => {
                 std::thread::sleep(std::time::Duration::from_millis(1))
@@ -881,7 +892,12 @@ pub fn flush<H: Host>(
     if !memory.can_write(io_status_block, 16) {
         return Err(Status::ACCESS_VIOLATION);
     }
-    file.storage().flush()?;
+    // 控制台的输出没有这回事，输入是把等着的都丢掉（devfile.c 的 conflush；丢在宿主那边）
+    match file.kind() {
+        Kind::Stream(Stream::Console(crate::console::End::Output)) => return Err(Status::INVALID_HANDLE),
+        Kind::Stream(Stream::Null) => return Err(Status::INVALID_DEVICE_REQUEST),
+        _ => file.storage().flush()?,
+    }
     Ok(Status::SUCCESS)
 }
 
@@ -889,6 +905,9 @@ pub fn flush<H: Host>(
 pub fn unlock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Unlock) -> Locked {
     let (file, start, length) =
         lock_target(handles, memory, call.file, call.io_status_block, call.byte_offset, call.length, false)?;
+    if file.kind() == Kind::Stream(Stream::Null) {
+        return Ok(Status::SUCCESS);
+    }
     match file.storage().unlock(start, length, call.key) {
         Ok(()) => Ok(Status::SUCCESS),
         Err(Status::RANGE_NOT_LOCKED) => Ok(Status::RANGE_NOT_LOCKED),
@@ -1113,7 +1132,8 @@ pub fn query_volume_with_label<H: Host>(
         return Err(Status::ACCESS_DENIED);
     }
     match file.kind {
-        Kind::Stream(Stream::Null) if class != FILE_FS_DEVICE_INFORMATION => {
+        // 控制台见 devfile.c 的 volume
+        Kind::Stream(Stream::Null | Stream::Console(_)) if class != FILE_FS_DEVICE_INFORMATION => {
             return Err(Status::INVALID_DEVICE_REQUEST)
         }
         Kind::Stream(Stream::Pipe) if matches!(class, 6 | 8 | 11 | 12 | 14) => return Err(Status::NOT_SUPPORTED),
@@ -1125,6 +1145,28 @@ pub fn query_volume_with_label<H: Host>(
         (out, Status::SUCCESS)
     };
     let room = u32::try_from(length).unwrap_or(u32::MAX);
+    if file.kind() == Kind::Stream(Stream::Pipe) {
+        // 管道自己一个卷：没有时间、卷号、容量（devfile.c 的 volume）
+        match class {
+            FILE_FS_VOLUME_INFORMATION => {
+                let (mut bytes, status) = volume_bytes(&Identity::default(), PIPE_VOLUME, room);
+                // 管道没有对象号（devfile.c 的 volume）
+                if let Some(objects) = bytes.get_mut(16) {
+                    *objects = 0;
+                }
+                return Ok((bytes, status));
+            }
+            FILE_FS_ATTRIBUTE_INFORMATION => return Ok(system_bytes(PIPE_SYSTEM, PIPE_FLAGS, u32::MAX, room)),
+            FILE_FS_SIZE_INFORMATION => {
+                let mut out = vec![0; 24];
+                out[16] = 1;
+                out[20] = 1;
+                return Ok((out, Status::SUCCESS));
+            }
+            FILE_FS_FULL_SIZE_INFORMATION => return Ok((vec![0; 32], Status::SUCCESS)),
+            _ => {}
+        }
+    }
     Ok(match class {
         FILE_FS_DEVICE_INFORMATION => {
             let (device, characteristics) = match file.kind.device() {
@@ -1225,12 +1267,21 @@ pub fn volume_bytes(id: &Identity, label: &str, room: u32) -> (Vec<u8>, Status) 
 /// 卷的第 5 类：属性 4、一段名字最长多少 4、名字的字节数 4、名字。和第 1 类不同，名字放不下时名字长度写的是
 /// 写进去了多少（/attribute_16 答 80000005、name_len=4、只写了「NT」）
 pub fn file_system_bytes(room: u32) -> (Vec<u8>, Status) {
-    let wide: Vec<u8> = FILE_SYSTEM_NAME.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    system_bytes(FILE_SYSTEM_NAME, FILE_SYSTEM_FLAGS, LONGEST_NAME_PART, room)
+}
+
+/// 管道那个卷的名字、文件系统、标志（文档「GetVolumeInformation」的 FILE_CASE_PRESERVED_NAMES），devfile.c 的 volume
+const PIPE_VOLUME: &str = "NamedPipe";
+const PIPE_SYSTEM: &str = "NPFS";
+const PIPE_FLAGS: u32 = 2;
+
+fn system_bytes(name: &str, flags: u32, longest: u32, room: u32) -> (Vec<u8>, Status) {
+    let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     // 两份 fclasses 的 volume_5：给 17、19 字节，Information 分别是 0x11、0x13。
     let fits = wide.len().min((room as usize).saturating_sub(12));
     let mut out = Vec::with_capacity(12 + fits);
-    out.extend_from_slice(&FILE_SYSTEM_FLAGS.to_le_bytes());
-    out.extend_from_slice(&LONGEST_NAME_PART.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&longest.to_le_bytes());
     out.extend_from_slice(&(fits as u32).to_le_bytes());
     out.extend_from_slice(&wide[..fits]);
     (out, if fits < wide.len() { Status::BUFFER_OVERFLOW } else { Status::SUCCESS })
@@ -1274,7 +1325,7 @@ pub const ALL_NAME_AT: usize = 96;
 const ALL_SIZE: u32 = 104;
 
 /// 文件号和卷（ADR 0294）。`volume` 是 64 位的卷序列号：第 59 类答整个，卷的第 1 类答低 32 位（/id_file 的 serial_volume）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Identity {
     pub file: u64,
     pub volume: u64,
@@ -1374,6 +1425,10 @@ pub fn query<H: Host>(
     if matches!(call.class, FILE_IO_PRIORITY_HINT_INFORMATION | 44) && access & FILE_READ_DATA == 0 {
         return Err(Status::ACCESS_DENIED);
     }
+    if call.class == FILE_POSITION_INFORMATION && file.keeps_stream_position() && !file.storage().is_pipe_device() {
+        let at = file.at.load(Relaxed).to_le_bytes().to_vec();
+        return Ok((file, at));
+    }
     check_device_class(file.kind(), file.storage().is_pipe_device(), call.class)?;
     let refused = match call.class {
         25 | 26 | 29 | 32 | 33 | 45 | 49 | 55 | 62 | 75 => Some(Status::INVALID_PARAMETER),
@@ -1420,7 +1475,9 @@ fn check_device_class(kind: Kind, device: bool, class: u32) -> Result<(), Status
             | FILE_CASE_SENSITIVE_INFORMATION
     );
     match kind {
-        Kind::Stream(Stream::Null) if common || disk_only || class == FILE_EA_INFORMATION => {
+        Kind::Stream(Stream::Null)
+            if common || disk_only || class == FILE_EA_INFORMATION || matches!(class, 22 | 28 | 48) =>
+        {
             Err(Status::INVALID_INFO_CLASS)
         }
         Kind::Stream(Stream::Pipe) if device && (common || class == FILE_STANDARD_INFORMATION) => {
@@ -1721,8 +1778,15 @@ pub fn set_position<H: Host>(
     if file.is_disk() {
         // 不排队的话，正在问数据段的那条线程会把刚设的位置放回去
         file.in_turn(|storage| storage.set_position(at));
+    } else if file.keeps_stream_position() {
+        file.at.store(at, Relaxed);
     } else {
-        file.storage().set_position(at);
+        // 异步打开的交给设备，都不收（devfile.c 的 overlapped）
+        match file.kind() {
+            Kind::Stream(Stream::Pipe) => return Err(Status::INVALID_PARAMETER),
+            Kind::Stream(_) => return Err(Status::INVALID_DEVICE_REQUEST),
+            _ => file.storage().set_position(at),
+        }
     }
     Ok(())
 }
@@ -1746,7 +1810,8 @@ pub fn set_end<H: Host>(
     if matches!(file.kind(), Kind::Stream(Stream::Console(_) | Stream::Null)) {
         return Err(Status::INVALID_DEVICE_REQUEST);
     }
-    if file.is_folder() {
+    // 管道也没有（devfile.c 的 pipe）
+    if file.is_folder() || file.kind() == Kind::Stream(Stream::Pipe) {
         return Err(Status::INVALID_PARAMETER);
     }
     let value = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)?;

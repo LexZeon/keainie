@@ -1,0 +1,3 @@
+user32
+  count 7 named 0 extract 7
+  100-106

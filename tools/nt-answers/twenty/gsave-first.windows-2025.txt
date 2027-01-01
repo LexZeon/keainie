@@ -1,0 +1,15 @@
+first
+  clear	0 saved 2 map 1 then 0
+  text	0 saved 2 map 1 then 0
+  image	0 saved 2 map 1 then 0
+  pixel image	0 saved 2 map 1 then 0
+  flush	0 saved 1 map 8 then 1
+  clip	0 saved 1 map 8 then 1
+  transform	0 saved 1 map 8 then 1
+  save	0 saved 1 map 8 then 1
+  visible	0 saved 1 map 8 then 1
+  measure	0 saved 1 map 8 then 1
+  path	0 saved 2 map 1 then 0
+  region	0 saved 2 map 1 then 0
+  string path	0 saved 1 map 8 then 1
+  quality	0 saved 1 map 8 then 1

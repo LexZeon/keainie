@@ -1,0 +1,39 @@
+props
+  status	00000000 0
+  sound	00000000 2
+  enabled	00000000 1 put 00000000 1 two 00000000 1 off 0
+  play	00000000 0 put 00000000 1 two 00000000 1 off 0
+  stop	00000000 0 put 00000000 1 two 00000000 1 off 0
+  pause	00000000 0 put 00000000 1 two 00000000 1 off 0
+  record	00000000 0 put 00000000 1 two 00000000 1 off 0
+  forward	00000000 0 put 00000000 1 two 00000000 1 off 0
+  rewind	00000000 0 put 00000000 1 two 00000000 1 off 0
+  previous	00000000 0 put 00000000 1 two 00000000 1 off 0
+  next	00000000 0 put 00000000 1 two 00000000 1 off 0
+  up	00000000 0 put 00000000 1 two 00000000 1 off 0
+  down	00000000 0 put 00000000 1 two 00000000 1 off 0
+  put status -1	80070057 0
+  put status 0	00000000 0
+  put status 1	00000000 1
+  put status 2	00000000 2
+  put status 3	00000000 3
+  put status 4	00000000 4
+  put status 5	80070057 4
+  put status 6	80070057 4
+  repeat	00000000 0
+  put repeat -1	00000000 0
+  put repeat 0	00000000 0
+  put repeat 1	00000000 1
+  put repeat 2	00000000 2
+  put repeat 3	00000000 0
+  put repeat 4	00000000 0
+  shuffle	00000000 0 put 00000000 1
+  rate	00000000 0
+  put rate 0	00000000 0
+  put rate 1.5	00000000 1.5
+  put rate -1	00000000 -1
+  put rate -0.5	00000000 -0.5
+  put rate 100	00000000 100
+  put rate 1e+300	00000000 1e+300
+  back	same 1
+  unknown	same 1 first 1

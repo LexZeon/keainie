@@ -1,0 +1,397 @@
+C:\
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1 imageres.dll -36
+  place open: ret 1 imageres.dll -36
+  place icon: ret 1 imageres.dll 0 h *
+C:\Windows
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1 imageres.dll -3
+  place open: ret 1 imageres.dll -3
+  place icon: ret 1 imageres.dll 0 h *
+C:\Windows\win.ini
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+C:\Windows\regedit.exe
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  0
+  place open: ret 1  0
+  place icon: ret 1  0 h *
+*a.txt
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*b.bat
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*c.dll
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*d.lnk
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 2 pic * h *
+  icon small over: ret 1 high 2 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 2 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 2 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*dir.lnk
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 2 pic * h *
+  icon small over: ret 1 high 2 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 2 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 2 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1 imageres.dll -3
+  place open: ret 1 imageres.dll -3
+  place icon: ret 1 imageres.dll 0 h *
+*noext
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  0
+  place open: ret 1  0
+  place icon: ret 1  0 h *
+*e.zzq
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  0
+  place open: ret 1  0
+  place icon: ret 1  0 h *
+*sub
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1 imageres.dll -3
+  place open: ret 1 imageres.dll -3
+  place icon: ret 1 imageres.dll 0 h *
+*f.cmd
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*g.ttf
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*h.zip
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*i.png
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*j.mp3
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+*k.html
+  sys: ret list high 0 pic *
+  sys small: ret list high 0 pic *
+  sys open: ret list high 0 pic *
+  sys link: ret list high 0 pic *
+  sys over: ret list high 0 pic *
+  sys add: ret list high 0 pic *
+  icon: ret 1 high 0 pic * h *
+  icon small: ret 1 high 0 pic * h *
+  icon over: ret 1 high 0 pic * h *
+  icon small over: ret 1 high 0 pic * h *
+  icon add: ret 1 high 0 pic * h *
+  icon add over: ret 1 high 0 pic * h *
+  icon link: ret 1 high 0 pic * h *
+  icon link over: ret 1 high 2 pic * h *
+  icon open: ret 1 high 0 pic * h *
+  both: ret list high 0 pic * h *
+  both over: ret list high 0 pic * h *
+  over: ret 1 icon fffffff9
+  place: ret 1  NN
+  place open: ret 1  NN
+  place icon: ret 1  0 h *
+end

@@ -1,0 +1,364 @@
+Segoe UI 0: 00000000 400/5/0/0 [Segoe UI] [Regular] [Segoe UI] back 0 1 400 0 {Segoe UI}
+Segoe UI 400: 00000000 400/5/0/0 [Segoe UI] [Regular] [Segoe UI] back 0 1 400 0 {Segoe UI}
+Segoe UI 400 italic: 00000000 400/5/2/0 [Segoe UI] [Italic] [Segoe UI] back 0 1 400 1 {Segoe UI}
+Segoe UI 600: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI] back 0 1 551 0 {Segoe UI}
+Segoe UI 600 italic: 00000000 700/5/2/1 [Segoe UI] [Italic Bold] [Segoe UI] back 0 1 551 1 {Segoe UI}
+Segoe UI 700: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+Segoe UI 900: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI] back 0 1 851 0 {Segoe UI}
+Segoe UI Light 0: 00000000 300/5/0/0 [Segoe UI] [Light] [Segoe UI Light] back 0 1 300 0 {Segoe UI Light}
+Segoe UI Light 400: 00000000 300/5/0/0 [Segoe UI] [Light] [Segoe UI Light] back 0 1 300 0 {Segoe UI Light}
+Segoe UI Light 400 italic: 00000000 300/5/2/0 [Segoe UI] [Light Italic] [Segoe UI Light] back 0 1 300 1 {Segoe UI Light}
+Segoe UI Light 600: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI Light] back 0 1 451 0 {Segoe UI Light}
+Segoe UI Light 600 italic: 00000000 700/5/2/1 [Segoe UI] [Italic Bold] [Segoe UI Light] back 0 1 451 1 {Segoe UI Light}
+Segoe UI Light 700: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI Light] back 0 1 451 0 {Segoe UI Light}
+Segoe UI Light 900: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI Light] back 0 1 451 0 {Segoe UI Light}
+Segoe UI Semilight 0: 00000000 350/5/0/0 [Segoe UI] [Semilight] [Segoe UI Semilight] back 0 1 350 0 {Segoe UI Semilight}
+Segoe UI Semilight 400: 00000000 350/5/0/0 [Segoe UI] [Semilight] [Segoe UI Semilight] back 0 1 350 0 {Segoe UI Semilight}
+Segoe UI Semilight 400 italic: 00000000 350/5/2/0 [Segoe UI] [Semilight Italic] [Segoe UI Semilight] back 0 1 350 1 {Segoe UI Semilight}
+Segoe UI Semilight 600: 00000000 700/5/0/1 [Segoe UI] [Semilight Bold] [Segoe UI Semilight] back 0 1 501 0 {Segoe UI Semilight}
+Segoe UI Semilight 600 italic: 00000000 700/5/2/1 [Segoe UI] [Semilight Italic Bold] [Segoe UI Semilight] back 0 1 501 1 {Segoe UI Semilight}
+Segoe UI Semilight 700: 00000000 700/5/0/1 [Segoe UI] [Semilight Bold] [Segoe UI Semilight] back 0 1 501 0 {Segoe UI Semilight}
+Segoe UI Semilight 900: 00000000 700/5/0/1 [Segoe UI] [Semilight Bold] [Segoe UI Semilight] back 0 1 501 0 {Segoe UI Semilight}
+Segoe UI Semibold 0: 00000000 600/5/0/0 [Segoe UI] [Semibold] [Segoe UI Semibold] back 0 1 600 0 {Segoe UI Semibold}
+Segoe UI Semibold 400: 00000000 600/5/0/0 [Segoe UI] [Semibold] [Segoe UI Semibold] back 0 1 600 0 {Segoe UI Semibold}
+Segoe UI Semibold 400 italic: 00000000 600/5/2/0 [Segoe UI] [Semibold Italic] [Segoe UI Semibold] back 0 1 600 1 {Segoe UI Semibold}
+Segoe UI Semibold 600: 00000000 600/5/0/0 [Segoe UI] [Semibold] [Segoe UI Semibold] back 0 1 600 0 {Segoe UI Semibold}
+Segoe UI Semibold 600 italic: 00000000 600/5/2/0 [Segoe UI] [Semibold Italic] [Segoe UI Semibold] back 0 1 600 1 {Segoe UI Semibold}
+Segoe UI Semibold 700: 00000000 600/5/0/0 [Segoe UI] [Semibold] [Segoe UI Semibold] back 0 1 600 0 {Segoe UI Semibold}
+Segoe UI Semibold 900: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI Semibold] back 0 1 751 0 {Segoe UI Semibold}
+Segoe UI Black 0: 00000000 900/5/0/0 [Segoe UI] [Black] [Segoe UI Black] back 0 1 900 0 {Segoe UI Black}
+Segoe UI Black 400: 00000000 900/5/0/0 [Segoe UI] [Black] [Segoe UI Black] back 0 1 900 0 {Segoe UI Black}
+Segoe UI Black 400 italic: 00000000 900/5/2/0 [Segoe UI] [Black Italic] [Segoe UI Black] back 0 1 900 1 {Segoe UI Black}
+Segoe UI Black 600: 00000000 900/5/0/0 [Segoe UI] [Black] [Segoe UI Black] back 0 1 900 0 {Segoe UI Black}
+Segoe UI Black 600 italic: 00000000 900/5/2/0 [Segoe UI] [Black Italic] [Segoe UI Black] back 0 1 900 1 {Segoe UI Black}
+Segoe UI Black 700: 00000000 900/5/0/0 [Segoe UI] [Black] [Segoe UI Black] back 0 1 900 0 {Segoe UI Black}
+Segoe UI Black 900: 00000000 900/5/0/0 [Segoe UI] [Black] [Segoe UI Black] back 0 1 900 0 {Segoe UI Black}
+segoe ui 0: 00000000 400/5/0/0 [Segoe UI] [Regular] [Segoe UI] back 0 1 400 0 {Segoe UI}
+segoe ui 400: 00000000 400/5/0/0 [Segoe UI] [Regular] [Segoe UI] back 0 1 400 0 {Segoe UI}
+segoe ui 400 italic: 00000000 400/5/2/0 [Segoe UI] [Italic] [Segoe UI] back 0 1 400 1 {Segoe UI}
+segoe ui 600: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI] back 0 1 551 0 {Segoe UI}
+segoe ui 600 italic: 00000000 700/5/2/1 [Segoe UI] [Italic Bold] [Segoe UI] back 0 1 551 1 {Segoe UI}
+segoe ui 700: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+segoe ui 900: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI] back 0 1 851 0 {Segoe UI}
+Segoe UI Bold 0: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+Segoe UI Bold 400: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+Segoe UI Bold 400 italic: 00000000 700/5/1/2 [Segoe UI] [Bold Oblique] [Segoe UI] back 0 1 700 1 {Segoe UI}
+Segoe UI Bold 600: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+Segoe UI Bold 600 italic: 00000000 700/5/1/2 [Segoe UI] [Bold Oblique] [Segoe UI] back 0 1 700 1 {Segoe UI}
+Segoe UI Bold 700: 00000000 700/5/0/0 [Segoe UI] [Bold] [Segoe UI] back 0 1 700 0 {Segoe UI}
+Segoe UI Bold 900: 00000000 700/5/0/1 [Segoe UI] [Bold] [Segoe UI] back 0 1 851 0 {Segoe UI}
+Segoe UI Regular 0: 88985002
+Segoe UI Regular 400: 88985002
+Segoe UI Regular 400 italic: 88985002
+Segoe UI Regular 600: 88985002
+Segoe UI Regular 600 italic: 88985002
+Segoe UI Regular 700: 88985002
+Segoe UI Regular 900: 88985002
+Arial 0: 00000000 400/5/0/0 [Arial] [Regular] [Arial] back 0 1 400 0 {Arial}
+Arial 400: 00000000 400/5/0/0 [Arial] [Regular] [Arial] back 0 1 400 0 {Arial}
+Arial 400 italic: 00000000 400/5/2/0 [Arial] [Italic] [Arial] back 0 1 400 1 {Arial}
+Arial 600: 00000000 700/5/0/1 [Arial] [Bold] [Arial] back 0 1 551 0 {Arial}
+Arial 600 italic: 00000000 700/5/2/1 [Arial] [Italic Bold] [Arial] back 0 1 551 1 {Arial}
+Arial 700: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+Arial 900: 00000000 700/5/0/1 [Arial] [Bold] [Arial] back 0 1 851 0 {Arial}
+Arial Black 0: 00000000 900/5/0/0 [Arial] [Black] [Arial Black] back 0 1 900 0 {Arial Black}
+Arial Black 400: 00000000 900/5/0/0 [Arial] [Black] [Arial Black] back 0 1 900 0 {Arial Black}
+Arial Black 400 italic: 00000000 900/5/1/2 [Arial] [Black Oblique] [Arial Black] back 0 1 900 1 {Arial Black}
+Arial Black 600: 00000000 900/5/0/0 [Arial] [Black] [Arial Black] back 0 1 900 0 {Arial Black}
+Arial Black 600 italic: 00000000 900/5/1/2 [Arial] [Black Oblique] [Arial Black] back 0 1 900 1 {Arial Black}
+Arial Black 700: 00000000 900/5/0/0 [Arial] [Black] [Arial Black] back 0 1 900 0 {Arial Black}
+Arial Black 900: 00000000 900/5/0/0 [Arial] [Black] [Arial Black] back 0 1 900 0 {Arial Black}
+Arial Narrow 0: 88985002
+Arial Narrow 400: 88985002
+Arial Narrow 400 italic: 88985002
+Arial Narrow 600: 88985002
+Arial Narrow 600 italic: 88985002
+Arial Narrow 700: 88985002
+Arial Narrow 900: 88985002
+Arial Bold 0: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+Arial Bold 400: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+Arial Bold 400 italic: 00000000 700/5/1/2 [Arial] [Bold Oblique] [Arial] back 0 1 700 1 {Arial}
+Arial Bold 600: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+Arial Bold 600 italic: 00000000 700/5/1/2 [Arial] [Bold Oblique] [Arial] back 0 1 700 1 {Arial}
+Arial Bold 700: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+Arial Bold 900: 00000000 700/5/0/1 [Arial] [Bold] [Arial] back 0 1 851 0 {Arial}
+ARIAL 0: 00000000 400/5/0/0 [Arial] [Regular] [Arial] back 0 1 400 0 {Arial}
+ARIAL 400: 00000000 400/5/0/0 [Arial] [Regular] [Arial] back 0 1 400 0 {Arial}
+ARIAL 400 italic: 00000000 400/5/2/0 [Arial] [Italic] [Arial] back 0 1 400 1 {Arial}
+ARIAL 600: 00000000 700/5/0/1 [Arial] [Bold] [Arial] back 0 1 551 0 {Arial}
+ARIAL 600 italic: 00000000 700/5/2/1 [Arial] [Italic Bold] [Arial] back 0 1 551 1 {Arial}
+ARIAL 700: 00000000 700/5/0/0 [Arial] [Bold] [Arial] back 0 1 700 0 {Arial}
+ARIAL 900: 00000000 700/5/0/1 [Arial] [Bold] [Arial] back 0 1 851 0 {Arial}
+ Arial 0: 88985002
+ Arial 400: 88985002
+ Arial 400 italic: 88985002
+ Arial 600: 88985002
+ Arial 600 italic: 88985002
+ Arial 700: 88985002
+ Arial 900: 88985002
+Arial  0: 88985002
+Arial  400: 88985002
+Arial  400 italic: 88985002
+Arial  600: 88985002
+Arial  600 italic: 88985002
+Arial  700: 88985002
+Arial  900: 88985002
+Bahnschrift 0: 00000000 400/5/0/0 [Bahnschrift] [Regular] [Bahnschrift] back 0 1 400 0 {Bahnschrift}
+Bahnschrift 400: 00000000 400/5/0/0 [Bahnschrift] [Regular] [Bahnschrift] back 0 1 400 0 {Bahnschrift}
+Bahnschrift 400 italic: 00000000 400/5/1/2 [Bahnschrift] [Oblique] [Bahnschrift] back 0 1 400 1 {Bahnschrift}
+Bahnschrift 600: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift] back 0 1 851 0 {Bahnschrift}
+Bahnschrift 600 italic: 00000000 700/5/1/3 [Bahnschrift] [Bold Oblique] [Bahnschrift] back 0 1 851 1 {Bahnschrift}
+Bahnschrift 700: 00000000 700/5/0/0 [Bahnschrift] [Bold] [Bahnschrift] back 0 1 700 0 {Bahnschrift}
+Bahnschrift 900: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift] back 0 1 851 0 {Bahnschrift}
+Bahnschrift Light 0: 00000000 300/5/0/0 [Bahnschrift] [Light] [Bahnschrift Light] back 0 1 300 0 {Bahnschrift Light}
+Bahnschrift Light 400: 00000000 300/5/0/0 [Bahnschrift] [Light] [Bahnschrift Light] back 0 1 300 0 {Bahnschrift Light}
+Bahnschrift Light 400 italic: 00000000 300/5/1/2 [Bahnschrift] [Light Oblique] [Bahnschrift Light] back 0 1 300 1 {Bahnschrift Light}
+Bahnschrift Light 600: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift Light] back 0 1 851 0 {Bahnschrift Light}
+Bahnschrift Light 600 italic: 00000000 700/5/1/3 [Bahnschrift] [Bold Oblique] [Bahnschrift Light] back 0 1 851 1 {Bahnschrift Light}
+Bahnschrift Light 700: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift Light] back 0 1 851 0 {Bahnschrift Light}
+Bahnschrift Light 900: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift Light] back 0 1 851 0 {Bahnschrift Light}
+Bahnschrift SemiBold 0: 00000000 600/5/0/0 [Bahnschrift] [SemiBold] [Bahnschrift SemiBold] back 0 1 600 0 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 400: 00000000 600/5/0/0 [Bahnschrift] [SemiBold] [Bahnschrift SemiBold] back 0 1 600 0 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 400 italic: 00000000 600/5/1/2 [Bahnschrift] [SemiBold Oblique] [Bahnschrift SemiBold] back 0 1 600 1 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 600: 00000000 600/5/0/0 [Bahnschrift] [SemiBold] [Bahnschrift SemiBold] back 0 1 600 0 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 600 italic: 00000000 600/5/1/2 [Bahnschrift] [SemiBold Oblique] [Bahnschrift SemiBold] back 0 1 600 1 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 700: 00000000 600/5/0/0 [Bahnschrift] [SemiBold] [Bahnschrift SemiBold] back 0 1 600 0 {Bahnschrift SemiBold}
+Bahnschrift SemiBold 900: 00000000 700/5/0/1 [Bahnschrift] [Bold] [Bahnschrift SemiBold] back 0 1 851 0 {Bahnschrift SemiBold}
+Bahnschrift Condensed 0: 00000000 400/3/0/0 [Bahnschrift] [Condensed] [Bahnschrift Condensed] back 0 1 400 0 {Bahnschrift Condensed}
+Bahnschrift Condensed 400: 00000000 400/3/0/0 [Bahnschrift] [Condensed] [Bahnschrift Condensed] back 0 1 400 0 {Bahnschrift Condensed}
+Bahnschrift Condensed 400 italic: 00000000 400/3/1/2 [Bahnschrift] [Condensed Oblique] [Bahnschrift Condensed] back 0 1 400 1 {Bahnschrift Condensed}
+Bahnschrift Condensed 600: 00000000 700/3/0/1 [Bahnschrift] [Condensed Bold] [Bahnschrift Condensed] back 0 1 851 0 {Bahnschrift Condensed}
+Bahnschrift Condensed 600 italic: 00000000 700/3/1/3 [Bahnschrift] [Condensed Bold Oblique] [Bahnschrift Condensed] back 0 1 851 1 {Bahnschrift Condensed}
+Bahnschrift Condensed 700: 00000000 700/3/0/0 [Bahnschrift] [Bold Condensed] [Bahnschrift Condensed] back 0 1 700 0 {Bahnschrift Condensed}
+Bahnschrift Condensed 900: 00000000 700/3/0/1 [Bahnschrift] [Condensed Bold] [Bahnschrift Condensed] back 0 1 851 0 {Bahnschrift Condensed}
+Bahnschrift SemiBold Condensed 0: 00000000 600/3/0/0 [Bahnschrift] [SemiBold Condensed] [Bahnschrift SemiBold Condensed] back 0 1 600 0 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 400: 00000000 600/3/0/0 [Bahnschrift] [SemiBold Condensed] [Bahnschrift SemiBold Condensed] back 0 1 600 0 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 400 italic: 00000000 600/3/1/2 [Bahnschrift] [SemiBold Condensed Oblique] [Bahnschrift SemiBold Condensed] back 0 1 600 1 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 600: 00000000 600/3/0/0 [Bahnschrift] [SemiBold Condensed] [Bahnschrift SemiBold Condensed] back 0 1 600 0 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 600 italic: 00000000 600/3/1/2 [Bahnschrift] [SemiBold Condensed Oblique] [Bahnschrift SemiBold Condensed] back 0 1 600 1 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 700: 00000000 600/3/0/0 [Bahnschrift] [SemiBold Condensed] [Bahnschrift SemiBold Condensed] back 0 1 600 0 {Bahnschrift SemiBold Condensed}
+Bahnschrift SemiBold Condensed 900: 00000000 700/3/0/1 [Bahnschrift] [Condensed Bold] [Bahnschrift SemiBold Condensed] back 0 1 851 0 {Bahnschrift SemiBold Condensed}
+Tahoma 0: 00000000 400/5/0/0 [Tahoma] [Regular] [Tahoma] back 0 1 400 0 {Tahoma}
+Tahoma 400: 00000000 400/5/0/0 [Tahoma] [Regular] [Tahoma] back 0 1 400 0 {Tahoma}
+Tahoma 400 italic: 00000000 400/5/1/2 [Tahoma] [Oblique] [Tahoma] back 0 1 400 1 {Tahoma}
+Tahoma 600: 00000000 700/5/0/1 [Tahoma] [Bold] [Tahoma] back 0 1 551 0 {Tahoma}
+Tahoma 600 italic: 00000000 700/5/1/3 [Tahoma] [Bold Oblique] [Tahoma] back 0 1 551 1 {Tahoma}
+Tahoma 700: 00000000 700/5/0/0 [Tahoma] [Bold] [Tahoma] back 0 1 700 0 {Tahoma}
+Tahoma 900: 00000000 700/5/0/1 [Tahoma] [Bold] [Tahoma] back 0 1 851 0 {Tahoma}
+MS Shell Dlg 0: 88985002
+MS Shell Dlg 400: 88985002
+MS Shell Dlg 400 italic: 88985002
+MS Shell Dlg 600: 88985002
+MS Shell Dlg 600 italic: 88985002
+MS Shell Dlg 700: 88985002
+MS Shell Dlg 900: 88985002
+MS Shell Dlg 2 0: 88985002
+MS Shell Dlg 2 400: 88985002
+MS Shell Dlg 2 400 italic: 88985002
+MS Shell Dlg 2 600: 88985002
+MS Shell Dlg 2 600 italic: 88985002
+MS Shell Dlg 2 700: 88985002
+MS Shell Dlg 2 900: 88985002
+Helvetica 0: 88985002
+Helvetica 400: 88985002
+Helvetica 400 italic: 88985002
+Helvetica 600: 88985002
+Helvetica 600 italic: 88985002
+Helvetica 700: 88985002
+Helvetica 900: 88985002
+Helv 0: 88985002
+Helv 400: 88985002
+Helv 400 italic: 88985002
+Helv 600: 88985002
+Helv 600 italic: 88985002
+Helv 700: 88985002
+Helv 900: 88985002
+Tms Rmn 0: 88985002
+Tms Rmn 400: 88985002
+Tms Rmn 400 italic: 88985002
+Tms Rmn 600: 88985002
+Tms Rmn 600 italic: 88985002
+Tms Rmn 700: 88985002
+Tms Rmn 900: 88985002
+Times 0: 88985002
+Times 400: 88985002
+Times 400 italic: 88985002
+Times 600: 88985002
+Times 600 italic: 88985002
+Times 700: 88985002
+Times 900: 88985002
+Courier 0: 88985002
+Courier 400: 88985002
+Courier 400 italic: 88985002
+Courier 600: 88985002
+Courier 600 italic: 88985002
+Courier 700: 88985002
+Courier 900: 88985002
+System 0: 88985002
+System 400: 88985002
+System 400 italic: 88985002
+System 600: 88985002
+System 600 italic: 88985002
+System 700: 88985002
+System 900: 88985002
+MS Sans Serif 0: 88985002
+MS Sans Serif 400: 88985002
+MS Sans Serif 400 italic: 88985002
+MS Sans Serif 600: 88985002
+MS Sans Serif 600 italic: 88985002
+MS Sans Serif 700: 88985002
+MS Sans Serif 900: 88985002
+NoSuchFont 0: 88985002
+NoSuchFont 400: 88985002
+NoSuchFont 400 italic: 88985002
+NoSuchFont 600: 88985002
+NoSuchFont 600 italic: 88985002
+NoSuchFont 700: 88985002
+NoSuchFont 900: 88985002
+ 0: 88985002
+ 400: 88985002
+ 400 italic: 88985002
+ 600: 88985002
+ 600 italic: 88985002
+ 700: 88985002
+ 900: 88985002
+Symbol 0: 00000000 400/5/0/0 [Symbol] [Regular] [Symbol] back 0 1 400 0 {Symbol}
+Symbol 400: 00000000 400/5/0/0 [Symbol] [Regular] [Symbol] back 0 1 400 0 {Symbol}
+Symbol 400 italic: 00000000 400/5/1/2 [Symbol] [Oblique] [Symbol] back 0 1 400 1 {Symbol}
+Symbol 600: 00000000 700/5/0/1 [Symbol] [Bold] [Symbol] back 0 1 551 0 {Symbol}
+Symbol 600 italic: 00000000 700/5/1/3 [Symbol] [Bold Oblique] [Symbol] back 0 1 551 1 {Symbol}
+Symbol 700: 00000000 700/5/0/1 [Symbol] [Bold] [Symbol] back 0 1 551 0 {Symbol}
+Symbol 900: 00000000 700/5/0/1 [Symbol] [Bold] [Symbol] back 0 1 551 0 {Symbol}
+Wingdings 0: 00000000 400/5/0/0 [Wingdings] [Regular] [Wingdings] back 0 1 400 0 {Wingdings}
+Wingdings 400: 00000000 400/5/0/0 [Wingdings] [Regular] [Wingdings] back 0 1 400 0 {Wingdings}
+Wingdings 400 italic: 00000000 400/5/1/2 [Wingdings] [Oblique] [Wingdings] back 0 1 400 1 {Wingdings}
+Wingdings 600: 00000000 700/5/0/1 [Wingdings] [Bold] [Wingdings] back 0 1 551 0 {Wingdings}
+Wingdings 600 italic: 00000000 700/5/1/3 [Wingdings] [Bold Oblique] [Wingdings] back 0 1 551 1 {Wingdings}
+Wingdings 700: 00000000 700/5/0/1 [Wingdings] [Bold] [Wingdings] back 0 1 551 0 {Wingdings}
+Wingdings 900: 00000000 700/5/0/1 [Wingdings] [Bold] [Wingdings] back 0 1 551 0 {Wingdings}
+Calibri 0: 00000000 400/5/0/0 [Calibri] [Regular] [Calibri] back 0 1 400 0 {Calibri}
+Calibri 400: 00000000 400/5/0/0 [Calibri] [Regular] [Calibri] back 0 1 400 0 {Calibri}
+Calibri 400 italic: 00000000 400/5/2/0 [Calibri] [Italic] [Calibri] back 0 1 400 1 {Calibri}
+Calibri 600: 00000000 700/5/0/1 [Calibri] [Bold] [Calibri] back 0 1 551 0 {Calibri}
+Calibri 600 italic: 00000000 700/5/2/1 [Calibri] [Italic Bold] [Calibri] back 0 1 551 1 {Calibri}
+Calibri 700: 00000000 700/5/0/0 [Calibri] [Bold] [Calibri] back 0 1 700 0 {Calibri}
+Calibri 900: 00000000 700/5/0/1 [Calibri] [Bold] [Calibri] back 0 1 851 0 {Calibri}
+Calibri Light 0: 00000000 300/5/0/0 [Calibri] [Light] [Calibri Light] back 0 1 300 0 {Calibri Light}
+Calibri Light 400: 00000000 300/5/0/0 [Calibri] [Light] [Calibri Light] back 0 1 300 0 {Calibri Light}
+Calibri Light 400 italic: 00000000 300/5/2/0 [Calibri] [Light Italic] [Calibri Light] back 0 1 300 1 {Calibri Light}
+Calibri Light 600: 00000000 700/5/0/1 [Calibri] [Bold] [Calibri Light] back 0 1 451 0 {Calibri Light}
+Calibri Light 600 italic: 00000000 700/5/2/1 [Calibri] [Italic Bold] [Calibri Light] back 0 1 451 1 {Calibri Light}
+Calibri Light 700: 00000000 700/5/0/1 [Calibri] [Bold] [Calibri Light] back 0 1 451 0 {Calibri Light}
+Calibri Light 900: 00000000 700/5/0/1 [Calibri] [Bold] [Calibri Light] back 0 1 451 0 {Calibri Light}
+Georgia 0: 00000000 400/5/0/0 [Georgia] [Regular] [Georgia] back 0 1 400 0 {Georgia}
+Georgia 400: 00000000 400/5/0/0 [Georgia] [Regular] [Georgia] back 0 1 400 0 {Georgia}
+Georgia 400 italic: 00000000 400/5/2/0 [Georgia] [Italic] [Georgia] back 0 1 400 1 {Georgia}
+Georgia 600: 00000000 700/5/0/1 [Georgia] [Bold] [Georgia] back 0 1 551 0 {Georgia}
+Georgia 600 italic: 00000000 700/5/2/1 [Georgia] [Italic Bold] [Georgia] back 0 1 551 1 {Georgia}
+Georgia 700: 00000000 700/5/0/0 [Georgia] [Bold] [Georgia] back 0 1 700 0 {Georgia}
+Georgia 900: 00000000 700/5/0/1 [Georgia] [Bold] [Georgia] back 0 1 851 0 {Georgia}
+Verdana 0: 00000000 400/5/0/0 [Verdana] [Regular] [Verdana] back 0 1 400 0 {Verdana}
+Verdana 400: 00000000 400/5/0/0 [Verdana] [Regular] [Verdana] back 0 1 400 0 {Verdana}
+Verdana 400 italic: 00000000 400/5/2/0 [Verdana] [Italic] [Verdana] back 0 1 400 1 {Verdana}
+Verdana 600: 00000000 700/5/0/1 [Verdana] [Bold] [Verdana] back 0 1 551 0 {Verdana}
+Verdana 600 italic: 00000000 700/5/2/1 [Verdana] [Italic Bold] [Verdana] back 0 1 551 1 {Verdana}
+Verdana 700: 00000000 700/5/0/0 [Verdana] [Bold] [Verdana] back 0 1 700 0 {Verdana}
+Verdana 900: 00000000 700/5/0/1 [Verdana] [Bold] [Verdana] back 0 1 851 0 {Verdana}
+Microsoft Sans Serif 0: 00000000 400/5/0/0 [Microsoft Sans Serif] [Regular] [Microsoft Sans Serif] back 0 1 400 0 {Microsoft Sans Serif}
+Microsoft Sans Serif 400: 00000000 400/5/0/0 [Microsoft Sans Serif] [Regular] [Microsoft Sans Serif] back 0 1 400 0 {Microsoft Sans Serif}
+Microsoft Sans Serif 400 italic: 00000000 400/5/1/2 [Microsoft Sans Serif] [Oblique] [Microsoft Sans Serif] back 0 1 400 1 {Microsoft Sans Serif}
+Microsoft Sans Serif 600: 00000000 700/5/0/1 [Microsoft Sans Serif] [Bold] [Microsoft Sans Serif] back 0 1 551 0 {Microsoft Sans Serif}
+Microsoft Sans Serif 600 italic: 00000000 700/5/1/3 [Microsoft Sans Serif] [Bold Oblique] [Microsoft Sans Serif] back 0 1 551 1 {Microsoft Sans Serif}
+Microsoft Sans Serif 700: 00000000 700/5/0/1 [Microsoft Sans Serif] [Bold] [Microsoft Sans Serif] back 0 1 551 0 {Microsoft Sans Serif}
+Microsoft Sans Serif 900: 00000000 700/5/0/1 [Microsoft Sans Serif] [Bold] [Microsoft Sans Serif] back 0 1 551 0 {Microsoft Sans Serif}
+SimSun 0: 00000000 400/5/0/0 [SimSun] [Regular] [SimSun] back 0 1 400 0 {SimSun}
+SimSun 400: 00000000 400/5/0/0 [SimSun] [Regular] [SimSun] back 0 1 400 0 {SimSun}
+SimSun 400 italic: 00000000 400/5/1/2 [SimSun] [Oblique] [SimSun] back 0 1 400 1 {SimSun}
+SimSun 600: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+SimSun 600 italic: 00000000 700/5/1/3 [SimSun] [Bold Oblique] [SimSun] back 0 1 551 1 {SimSun}
+SimSun 700: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+SimSun 900: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+@SimSun 0: 88985002
+@SimSun 400: 88985002
+@SimSun 400 italic: 88985002
+@SimSun 600: 88985002
+@SimSun 600 italic: 88985002
+@SimSun 700: 88985002
+@SimSun 900: 88985002
+<5b8b><4f53> 0: 00000000 400/5/0/0 [SimSun] [Regular] [SimSun] back 0 1 400 0 {SimSun}
+<5b8b><4f53> 400: 00000000 400/5/0/0 [SimSun] [Regular] [SimSun] back 0 1 400 0 {SimSun}
+<5b8b><4f53> 400 italic: 00000000 400/5/1/2 [SimSun] [Oblique] [SimSun] back 0 1 400 1 {SimSun}
+<5b8b><4f53> 600: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+<5b8b><4f53> 600 italic: 00000000 700/5/1/3 [SimSun] [Bold Oblique] [SimSun] back 0 1 551 1 {SimSun}
+<5b8b><4f53> 700: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+<5b8b><4f53> 900: 00000000 700/5/0/1 [SimSun] [Bold] [SimSun] back 0 1 551 0 {SimSun}
+Microsoft YaHei UI 0: 00000000 400/5/0/0 [Microsoft YaHei UI] [Regular] [Microsoft YaHei UI] back 0 1 400 0 {Microsoft YaHei UI}
+Microsoft YaHei UI 400: 00000000 400/5/0/0 [Microsoft YaHei UI] [Regular] [Microsoft YaHei UI] back 0 1 400 0 {Microsoft YaHei UI}
+Microsoft YaHei UI 400 italic: 00000000 400/5/1/2 [Microsoft YaHei UI] [Oblique] [Microsoft YaHei UI] back 0 1 400 1 {Microsoft YaHei UI}
+Microsoft YaHei UI 600: 00000000 700/5/0/1 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI] back 0 1 551 0 {Microsoft YaHei UI}
+Microsoft YaHei UI 600 italic: 00000000 700/5/1/3 [Microsoft YaHei UI] [Bold Oblique] [Microsoft YaHei UI] back 0 1 551 1 {Microsoft YaHei UI}
+Microsoft YaHei UI 700: 00000000 700/5/0/0 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI] back 0 1 700 0 {Microsoft YaHei UI}
+Microsoft YaHei UI 900: 00000000 700/5/0/1 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI] back 0 1 851 0 {Microsoft YaHei UI}
+Microsoft YaHei UI Light 0: 00000000 290/5/0/0 [Microsoft YaHei UI] [Light] [Microsoft YaHei UI Light] back 0 1 290 0 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 400: 00000000 290/5/0/0 [Microsoft YaHei UI] [Light] [Microsoft YaHei UI Light] back 0 1 290 0 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 400 italic: 00000000 290/5/1/2 [Microsoft YaHei UI] [Light Oblique] [Microsoft YaHei UI Light] back 0 1 290 1 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 600: 00000000 700/5/0/1 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI Light] back 0 1 441 0 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 600 italic: 00000000 700/5/1/3 [Microsoft YaHei UI] [Bold Oblique] [Microsoft YaHei UI Light] back 0 1 441 1 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 700: 00000000 700/5/0/1 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI Light] back 0 1 441 0 {Microsoft YaHei UI Light}
+Microsoft YaHei UI Light 900: 00000000 700/5/0/1 [Microsoft YaHei UI] [Bold] [Microsoft YaHei UI Light] back 0 1 441 0 {Microsoft YaHei UI Light}
+<5fae><8f6f><96c5><9ed1> 0: 00000000 400/5/0/0 [Microsoft YaHei] [Regular] [Microsoft YaHei] back 0 1 400 0 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 400: 00000000 400/5/0/0 [Microsoft YaHei] [Regular] [Microsoft YaHei] back 0 1 400 0 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 400 italic: 00000000 400/5/1/2 [Microsoft YaHei] [Oblique] [Microsoft YaHei] back 0 1 400 1 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 600: 00000000 700/5/0/1 [Microsoft YaHei] [Bold] [Microsoft YaHei] back 0 1 551 0 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 600 italic: 00000000 700/5/1/3 [Microsoft YaHei] [Bold Oblique] [Microsoft YaHei] back 0 1 551 1 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 700: 00000000 700/5/0/0 [Microsoft YaHei] [Bold] [Microsoft YaHei] back 0 1 700 0 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> 900: 00000000 700/5/0/1 [Microsoft YaHei] [Bold] [Microsoft YaHei] back 0 1 851 0 {Microsoft YaHei}
+<5fae><8f6f><96c5><9ed1> Light 0: 00000000 290/5/0/0 [Microsoft YaHei] [Light] [Microsoft YaHei Light] back 0 1 290 0 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 400: 00000000 290/5/0/0 [Microsoft YaHei] [Light] [Microsoft YaHei Light] back 0 1 290 0 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 400 italic: 00000000 290/5/1/2 [Microsoft YaHei] [Light Oblique] [Microsoft YaHei Light] back 0 1 290 1 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 600: 00000000 700/5/0/1 [Microsoft YaHei] [Bold] [Microsoft YaHei Light] back 0 1 441 0 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 600 italic: 00000000 700/5/1/3 [Microsoft YaHei] [Bold Oblique] [Microsoft YaHei Light] back 0 1 441 1 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 700: 00000000 700/5/0/1 [Microsoft YaHei] [Bold] [Microsoft YaHei Light] back 0 1 441 0 {Microsoft YaHei Light}
+<5fae><8f6f><96c5><9ed1> Light 900: 00000000 700/5/0/1 [Microsoft YaHei] [Bold] [Microsoft YaHei Light] back 0 1 441 0 {Microsoft YaHei Light}
+MS Gothic 0: 00000000 400/5/0/0 [MS Gothic] [Regular] [MS Gothic] back 0 1 400 0 {MS Gothic}
+MS Gothic 400: 00000000 400/5/0/0 [MS Gothic] [Regular] [MS Gothic] back 0 1 400 0 {MS Gothic}
+MS Gothic 400 italic: 00000000 400/5/1/2 [MS Gothic] [Oblique] [MS Gothic] back 0 1 400 1 {MS Gothic}
+MS Gothic 600: 00000000 700/5/0/1 [MS Gothic] [Bold] [MS Gothic] back 0 1 551 0 {MS Gothic}
+MS Gothic 600 italic: 00000000 700/5/1/3 [MS Gothic] [Bold Oblique] [MS Gothic] back 0 1 551 1 {MS Gothic}
+MS Gothic 700: 00000000 700/5/0/1 [MS Gothic] [Bold] [MS Gothic] back 0 1 551 0 {MS Gothic}
+MS Gothic 900: 00000000 700/5/0/1 [MS Gothic] [Bold] [MS Gothic] back 0 1 551 0 {MS Gothic}
+Yu Gothic UI 0: 00000000 400/5/0/0 [Yu Gothic UI] [Regular] [Yu Gothic UI] back 0 1 400 0 {Yu Gothic UI}
+Yu Gothic UI 400: 00000000 400/5/0/0 [Yu Gothic UI] [Regular] [Yu Gothic UI] back 0 1 400 0 {Yu Gothic UI}
+Yu Gothic UI 400 italic: 00000000 400/5/1/2 [Yu Gothic UI] [Oblique] [Yu Gothic UI] back 0 1 400 1 {Yu Gothic UI}
+Yu Gothic UI 600: 00000000 700/5/0/1 [Yu Gothic UI] [Bold] [Yu Gothic UI] back 0 1 551 0 {Yu Gothic UI}
+Yu Gothic UI 600 italic: 00000000 700/5/1/3 [Yu Gothic UI] [Bold Oblique] [Yu Gothic UI] back 0 1 551 1 {Yu Gothic UI}
+Yu Gothic UI 700: 00000000 700/5/0/0 [Yu Gothic UI] [Bold] [Yu Gothic UI] back 0 1 700 0 {Yu Gothic UI}
+Yu Gothic UI 900: 00000000 700/5/0/1 [Yu Gothic UI] [Bold] [Yu Gothic UI] back 0 1 851 0 {Yu Gothic UI}
+Yu Gothic UI Semibold 0: 00000000 600/5/0/0 [Yu Gothic UI] [Semibold] [Yu Gothic UI Semibold] back 0 1 600 0 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 400: 00000000 600/5/0/0 [Yu Gothic UI] [Semibold] [Yu Gothic UI Semibold] back 0 1 600 0 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 400 italic: 00000000 600/5/1/2 [Yu Gothic UI] [Semibold Oblique] [Yu Gothic UI Semibold] back 0 1 600 1 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 600: 00000000 600/5/0/0 [Yu Gothic UI] [Semibold] [Yu Gothic UI Semibold] back 0 1 600 0 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 600 italic: 00000000 600/5/1/2 [Yu Gothic UI] [Semibold Oblique] [Yu Gothic UI Semibold] back 0 1 600 1 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 700: 00000000 600/5/0/0 [Yu Gothic UI] [Semibold] [Yu Gothic UI Semibold] back 0 1 600 0 {Yu Gothic UI Semibold}
+Yu Gothic UI Semibold 900: 00000000 700/5/0/1 [Yu Gothic UI] [Bold] [Yu Gothic UI Semibold] back 0 1 751 0 {Yu Gothic UI Semibold}
+Segoe UI Emoji 0: 00000000 400/5/0/0 [Segoe UI Emoji] [Regular] [Segoe UI Emoji] back 0 1 400 0 {Segoe UI Emoji}
+Segoe UI Emoji 400: 00000000 400/5/0/0 [Segoe UI Emoji] [Regular] [Segoe UI Emoji] back 0 1 400 0 {Segoe UI Emoji}
+Segoe UI Emoji 400 italic: 00000000 400/5/1/2 [Segoe UI Emoji] [Oblique] [Segoe UI Emoji] back 0 1 400 1 {Segoe UI Emoji}
+Segoe UI Emoji 600: 00000000 700/5/0/1 [Segoe UI Emoji] [Bold] [Segoe UI Emoji] back 0 1 551 0 {Segoe UI Emoji}
+Segoe UI Emoji 600 italic: 00000000 700/5/1/3 [Segoe UI Emoji] [Bold Oblique] [Segoe UI Emoji] back 0 1 551 1 {Segoe UI Emoji}
+Segoe UI Emoji 700: 00000000 700/5/0/1 [Segoe UI Emoji] [Bold] [Segoe UI Emoji] back 0 1 551 0 {Segoe UI Emoji}
+Segoe UI Emoji 900: 00000000 700/5/0/1 [Segoe UI Emoji] [Bold] [Segoe UI Emoji] back 0 1 551 0 {Segoe UI Emoji}
+Segoe UI Symbol 0: 00000000 400/5/0/0 [Segoe UI Symbol] [Regular] [Segoe UI Symbol] back 0 1 400 0 {Segoe UI Symbol}
+Segoe UI Symbol 400: 00000000 400/5/0/0 [Segoe UI Symbol] [Regular] [Segoe UI Symbol] back 0 1 400 0 {Segoe UI Symbol}
+Segoe UI Symbol 400 italic: 00000000 400/5/1/2 [Segoe UI Symbol] [Oblique] [Segoe UI Symbol] back 0 1 400 1 {Segoe UI Symbol}
+Segoe UI Symbol 600: 00000000 700/5/0/1 [Segoe UI Symbol] [Bold] [Segoe UI Symbol] back 0 1 551 0 {Segoe UI Symbol}
+Segoe UI Symbol 600 italic: 00000000 700/5/1/3 [Segoe UI Symbol] [Bold Oblique] [Segoe UI Symbol] back 0 1 551 1 {Segoe UI Symbol}
+Segoe UI Symbol 700: 00000000 700/5/0/1 [Segoe UI Symbol] [Bold] [Segoe UI Symbol] back 0 1 551 0 {Segoe UI Symbol}
+Segoe UI Symbol 900: 00000000 700/5/0/1 [Segoe UI Symbol] [Bold] [Segoe UI Symbol] back 0 1 551 0 {Segoe UI Symbol}
+Segoe MDL2 Assets 0: 00000000 400/5/0/0 [Segoe MDL2 Assets] [Regular] [Segoe MDL2 Assets] back 0 1 400 0 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 400: 00000000 400/5/0/0 [Segoe MDL2 Assets] [Regular] [Segoe MDL2 Assets] back 0 1 400 0 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 400 italic: 00000000 400/5/1/2 [Segoe MDL2 Assets] [Oblique] [Segoe MDL2 Assets] back 0 1 400 1 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 600: 00000000 700/5/0/1 [Segoe MDL2 Assets] [Bold] [Segoe MDL2 Assets] back 0 1 551 0 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 600 italic: 00000000 700/5/1/3 [Segoe MDL2 Assets] [Bold Oblique] [Segoe MDL2 Assets] back 0 1 551 1 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 700: 00000000 700/5/0/1 [Segoe MDL2 Assets] [Bold] [Segoe MDL2 Assets] back 0 1 551 0 {Segoe MDL2 Assets}
+Segoe MDL2 Assets 900: 00000000 700/5/0/1 [Segoe MDL2 Assets] [Bold] [Segoe MDL2 Assets] back 0 1 551 0 {Segoe MDL2 Assets}

@@ -1,0 +1,46 @@
+null: 268435455=1 268435454=2 268435453=-1 268435452=-1 268435451=-1 28=-1 29=-1 30=-1 -29=-1 -30=-1 -31=-1 -164=-1 -163=-1 -97=-1 0=-1 1=-1 -1=-1
+shell32.dll: 268435455=5 268435454=6 268435453=7 268435452=8 268435451=9 28=1 29=2 30=4 -29=10 -30=11 -31=12 -164=13 -163=14 -97=15 0=-1 1=-1 -1=-1
+C:\Windows\System32\shell32.dll: 268435455=5 268435454=6 268435453=7 268435452=8 268435451=9 28=1 29=2 30=4 -29=10 -30=11 -31=12 -164=13 -163=14 -97=15 0=-1 1=-1 -1=-1
+C:\Windows\System32\imageres.dll: 268435455=-1 268435454=-1 268435453=-1 268435452=-1 268435451=-1 28=-1 29=-1 30=-1 -29=-1 -30=-1 -31=-1 -164=1 -163=2 -97=4 0=-1 1=-1 -1=-1
+C:\Windows\notepad.exe: 268435455=-1 268435454=-1 268435453=-1 268435452=-1 268435451=-1 28=-1 29=-1 30=-1 -29=-1 -30=-1 -31=-1 -164=-1 -163=-1 -97=-1 0=-1 1=-1 -1=-1
+list 0 32x32: 80070057 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok 80070057
+list 1 16x16: 80070057 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok 80070057
+list 2 48x48: 80070057 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok 80070057
+list 3 16x16: 80070057 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok 80070057
+list 4 256x256: 80070057 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok 80070057
+file large: plain 1
+  icon: index same 1 high 0 icon plain 1 arrow 0
+  icon add: index same 1 high 0 icon plain 1 arrow 0
+  icon over: index same 1 high 0 icon plain 1 arrow 0
+  icon link: index same 1 high 0 icon plain 0 arrow 1
+  icon sys: index same 1 high 0 icon plain 1 arrow 0
+  icon selected: index same 1 high 0 icon plain 0 arrow 0
+  arrow differs 1 share differs 1 slow differs 1
+link large: plain 1
+  icon: index same 1 high 0 icon plain 0 arrow 1
+  icon add: index same 1 high 0 icon plain 0 arrow 1
+  icon over: index same 1 high 2 icon plain 0 arrow 1
+  icon link: index same 1 high 0 icon plain 0 arrow 1
+  icon sys: index same 1 high 0 icon plain 0 arrow 1
+  icon selected: index same 1 high 0 icon plain 0 arrow 0
+  arrow differs 1 share differs 1 slow differs 1
+file small: plain 1
+  icon: index same 1 high 0 icon plain 1 arrow 0
+  icon add: index same 1 high 0 icon plain 1 arrow 0
+  icon over: index same 1 high 0 icon plain 1 arrow 0
+  icon link: index same 1 high 0 icon plain 0 arrow 1
+  icon sys: index same 1 high 0 icon plain 1 arrow 0
+  icon selected: index same 1 high 0 icon plain 0 arrow 0
+  arrow differs 1 share differs 1 slow differs 1
+link small: plain 1
+  icon: index same 1 high 0 icon plain 0 arrow 1
+  icon add: index same 1 high 0 icon plain 0 arrow 1
+  icon over: index same 1 high 2 icon plain 0 arrow 1
+  icon link: index same 1 high 0 icon plain 0 arrow 1
+  icon sys: index same 1 high 0 icon plain 0 arrow 1
+  icon selected: index same 1 high 0 icon plain 0 arrow 0
+  arrow differs 1 share differs 1 slow differs 1
+stock 4100: index same 1 plain 1 arrow 0
+stock c100: index same 1 plain 0 arrow 1
+stock 14100: index same 1 plain 0 arrow 0
+stock 1c100: index same 1 plain 0 arrow 0

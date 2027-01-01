@@ -1,0 +1,150 @@
+From: Keainie contributors
+Subject: [PATCH] iexplore：命令行里的网址交给默认的浏览器；网页文件的图标
+
+老程序的帮助菜单常写死 iexplore.exe 开网页。新的 Windows 从这个程序转给默认的浏览器，照样办；没接住的才开自己的窗口。
+网页文件登记的图标指到这个程序里真有的一张。考题 tools/nt-answers/twenty 的 icontypes.c、sysfiles.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/mshtml/mshtml.inf
++++ b/dlls/mshtml/mshtml.inf
+@@ -14,7 +14,7 @@
+ 
+ ;; CrSource
+ HKCR,"CLSID\%CLSID_CrSource%\BrowseInPlace",,16
+-HKCR,"CLSID\%CLSID_CrSource%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\%CLSID_CrSource%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"CLSID\%CLSID_CrSource%\EnablePlugin\.css",,,"PointPlus plugin"
+ HKCR,"CLSID\%CLSID_CrSource%\MiscStatus",,,"2228625"
+ 
+@@ -24,7 +24,7 @@
+ 
+ ;; HTMLDocument
+ HKCR,"CLSID\%CLSID_HTMLDocument%\BrowseInPlace",,16
+-HKCR,"CLSID\%CLSID_HTMLDocument%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\%CLSID_HTMLDocument%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"CLSID\%CLSID_HTMLDocument%\MiscStatus",,,"2228625"
+ HKCR,"CLSID\%CLSID_HTMLDocument%\EnablePlugin\.css",,,"PointPlus plugin"
+ 
+@@ -38,7 +38,7 @@
+ 
+ ;; MHTMLDocument
+ HKCR,"CLSID\%CLSID_MHTMLDocument%\BrowseInPlace",,16
+-HKCR,"CLSID\%CLSID_MHTMLDocument%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\%CLSID_MHTMLDocument%\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"CLSID\%CLSID_MHTMLDocument%\MiscStatus",,,"2228625"
+ 
+ ;; Scriptlet
+@@ -46,17 +46,17 @@
+ HKCR,"CLSID\%CLSID_Scriptlet%\MiscStatus",,,"0"
+ HKCR,"CLSID\%CLSID_Scriptlet%\MiscStatus\1",,,"131473"
+ HKCR,"CLSID\%CLSID_Scriptlet%\Programmable",,16
+-HKCR,"CLSID\%CLSID_Scriptlet%\ToolboxBitmap32",,,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\%CLSID_Scriptlet%\ToolboxBitmap32",,,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"MIME\Database\Content Type\text/x-scriptlet","CLSID",,"%CLSID_Scriptlet%"
+ 
+ ;; SVGDocument
+ HKCR,"CLSID\{30590066-98B5-11CF-BB82-00AA00BDCE0B}\BrowseInPlace",,16
+-HKCR,"CLSID\{30590066-98B5-11CF-BB82-00AA00BDCE0B}\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\{30590066-98B5-11CF-BB82-00AA00BDCE0B}\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"CLSID\{30590066-98B5-11CF-BB82-00AA00BDCE0B}\MiscStatus",,,"2228625"
+ 
+ ;; XHTMLDocument
+ HKCR,"CLSID\{30590067-98B5-11CF-BB82-00AA00BDCE0B}\BrowseInPlace",,16
+-HKCR,"CLSID\{30590067-98B5-11CF-BB82-00AA00BDCE0B}\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"CLSID\{30590067-98B5-11CF-BB82-00AA00BDCE0B}\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"CLSID\{30590067-98B5-11CF-BB82-00AA00BDCE0B}\MiscStatus",,,"2228625"
+ 
+ 
+@@ -140,7 +140,7 @@
+ HKCR,"htmlfile",,,"HTML Document"
+ HKCR,"htmlfile\BrowseInPlace",,16
+ HKCR,"htmlfile\CLSID",,,"%CLSID_HTMLDocument%"
+-HKCR,"htmlfile\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,1"
++HKCR,"htmlfile\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,"htmlfile_FullWindowEmbed",,,"HTML Plugin Document"
+ HKCR,"htmlfile_FullWindowEmbed\BrowseInPlace",,16
+ HKCR,"htmlfile_FullWindowEmbed\CLSID",,,"%CLSID_HTMLPluginDocument%"
+@@ -236,6 +236,7 @@
+ HKCR,"MIME\Database\Content Type\image/svg+xml","CLSID",,"{30590066-98B5-11CF-BB82-00AA00BDCE0B}"
+ HKCR,"MIME\Database\Content Type\image/svg+xml","Extension",,".svg"
+ HKCR,".svg",,,"svgfile"
++HKCR,"svgfile\DefaultIcon",,0x00020000,"%16422%\Internet Explorer\iexplore.exe,-17"
+ HKCR,".svg","Content Type",,"image/svg+xml"
+ 
+ ;; TAR
+--- a/programs/iexplore/Makefile.in
++++ b/programs/iexplore/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = iexplore.exe
+ IMPORTS   = ieframe
+-DELAYIMPORTS = advpack version user32
++DELAYIMPORTS = advpack version user32 shell32 shlwapi
+ 
+ EXTRADLLFLAGS = -mwindows -municode -Wl,--large-address-aware
+ 
+--- a/programs/iexplore/iexplore.rc
++++ b/programs/iexplore/iexplore.rc
+@@ -26,5 +26,8 @@
+ /* @makedep: iexplore.ico */
+ 1 ICON iexplore.ico
+ 
++/* icontypes.c：网页文件的图标，登记表里指着这一号 */
++17 ICON iexplore.ico
++
+ /* @makedep: iexplore.inf */
+ REGINST REGINST iexplore.inf
+--- a/programs/iexplore/main.c
++++ b/programs/iexplore/main.c
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include <windows.h>
++#include <shellapi.h>
++#include <shlwapi.h>
+ #include <advpub.h>
+ #include <ole2.h>
+ #include <rpcproxy.h>
+@@ -66,6 +68,36 @@
+     return FAILED(hres);
+ }
+ 
++/* 命令行里带着网址或者网页文件的，交给默认的浏览器。新的 Windows 也是这样：从 iexplore.exe 转给 Edge
++ * （微软文档「Internet Explorer 11 desktop app retirement FAQ」）。老程序的帮助菜单常写死这个程序开网页 */
++static BOOL hand_over( int show )
++{
++    int i, count;
++    WCHAR **args = CommandLineToArgvW( GetCommandLineW(), &count );
++    BOOL done = FALSE;
++
++    for (i = 1; args && i < count && !done; i++)
++    {
++        if (args[i][0] == '-' || args[i][0] == '/')
++        {
++            if (!wcsicmp( args[i] + 1, L"embedding" )) break;
++            continue;
++        }
++        if (!wcsnicmp( args[i], L"http:", 5 ) || !wcsnicmp( args[i], L"https:", 6 ) || !wcsnicmp( args[i], L"file:", 5 ) ||
++            PathFileExistsW( args[i] ))
++            done = (INT_PTR)ShellExecuteW( NULL, L"open", args[i], NULL, NULL, show ) > 32;
++        else if (!wcsnicmp( args[i], L"www.", 4 ))
++        {
++            WCHAR url[2048];
++            swprintf( url, ARRAY_SIZE(url), L"http://%.2000s", args[i] );
++            done = (INT_PTR)ShellExecuteW( NULL, L"open", url, NULL, NULL, show ) > 32;
++        }
++        break;
++    }
++    LocalFree( args );
++    return done;
++}
++
+ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE prev, WCHAR *cmdline, int show)
+ {
+     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+@@ -77,5 +109,6 @@
+             return register_iexplore(FALSE);
+     }
+ 
++    if (hand_over( show )) return 0;
+     return IEWinMain(cmdline, show);
+ }

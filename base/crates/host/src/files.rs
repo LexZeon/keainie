@@ -4642,6 +4642,14 @@ impl Storage for MacFile {
             return end.flush();
         }
         if !self.regular {
+            // 控制台的输入：把等着的都丢掉（devfile.c 的 conflush）
+            #[cfg(target_arch = "x86_64")]
+            {
+                use base_nt::console::{End, FLUSH};
+                if let Some(port) = self.console_port(Stream::Console(End::Input)) {
+                    return port.ask(End::Input, FLUSH, 0, &[]).map(drop);
+                }
+            }
             return Err(Status::NOT_IMPLEMENTED);
         }
         // 安全：fd 是打开的

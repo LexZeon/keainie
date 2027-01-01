@@ -1,0 +1,99 @@
+C:\Windows\explorer.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\notepad.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\regedit.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\hh.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\write.exe: none 2
+C:\Windows\winhlp32.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\splwow64.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\bfsvc.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\HelpPane.exe: dir 0 bits 6 write denied delete denied
+C:\Windows\System32\explorer.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\notepad.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\regedit.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\regedt32.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\hh.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\write.exe: none 2
+C:\Windows\System32\wordpad.exe: none 2
+C:\Windows\System32\iexplore.exe: none 2
+C:\Windows\System32\wmplayer.exe: none 2
+C:\Windows\System32\wmic.exe: none 2
+C:\Windows\System32\powershell.exe: none 2
+C:\Windows\System32\mofcomp.exe: none 2
+C:\Windows\System32\wbemprox.dll: none 2
+C:\Windows\System32\oledb32.dll: none 2
+C:\Windows\System32\msado15.dll: none 2
+C:\Windows\System32\sapi.dll: none 2
+C:\Windows\System32\winhlp32.exe: none 2
+C:\Windows\System32\progman.exe: none 2
+C:\Windows\System32\winver.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\control.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\taskmgr.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\mspaint.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\calc.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\cscript.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\curl.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\tar.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\SysWOW64\explorer.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\SysWOW64\notepad.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\SysWOW64\regedit.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\wbem\wmic.exe: none 2
+C:\Windows\System32\wbem\mofcomp.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\wbem\wbemprox.dll: dir 0 write denied delete denied
+C:\Windows\System32\wbem\wbemdisp.dll: dir 0 write denied delete denied
+C:\Windows\System32\wbem\wbemdisp.tlb: dir 0 write denied delete denied
+C:\Windows\System32\wbem\wmiutils.dll: dir 0 write denied delete denied
+C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe: dir 0 bits 0 write denied delete denied
+C:\Windows\System32\Speech\Common\sapi.dll: dir 0 write denied delete denied
+C:\Program Files\Internet Explorer\iexplore.exe: dir 0 bits 6 write denied delete denied
+C:\Program Files (x86)\Internet Explorer\iexplore.exe: dir 0 bits 0 write denied delete denied
+C:\Program Files\Windows Media Player\wmplayer.exe: dir 0 bits 6 write denied delete denied
+C:\Program Files (x86)\Windows Media Player\wmplayer.exe: dir 0 bits 0 write denied delete denied
+C:\Program Files\Windows NT\Accessories\wordpad.exe: none 2
+C:\Program Files (x86)\Windows NT\Accessories\wordpad.exe: none 2
+C:\Program Files\Common Files\System\ado\msado15.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\ado\msado28.tlb: dir 0 write denied delete denied
+C:\Program Files (x86)\Common Files\System\ado\msado15.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\Ole DB\oledb32.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\Ole DB\msdaps.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\Ole DB\msdasql.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\Ole DB\sqloledb.dll: dir 0 write denied delete denied
+C:\Program Files\Common Files\System\msadc\msadce.dll: dir 0 write denied delete denied
+C:\Windows\win.ini: dir 0 write ok delete ok
+C:\Windows\system.ini: dir 0 write ok delete ok
+C:\Windows\System32\drivers\etc\hosts: dir 0 write ok delete ok
+C:\Windows\System32\drivers\etc\services: dir 0 write ok delete ok
+C:\Windows\System32\drivers\etc\protocol: dir 0 write ok delete ok
+C:\Windows\System32\drivers\etc\networks: dir 0 write ok delete ok
+C:\Windows\System32\drivers\etc\lmhosts.sam: dir 0 write ok delete ok
+C:\Windows\System32\license.rtf: none 2
+C:\Windows\System32\config: dir 1
+C:\Windows\Media\ding.wav: dir 0 write denied delete denied
+C:\Windows\Media\chimes.wav: dir 0 write denied delete denied
+C:\Windows\Media\notify.wav: dir 0 write denied delete denied
+C:\Windows\Media\tada.wav: dir 0 write denied delete denied
+C:\Windows\Cursors\aero_arrow.cur: dir 0 write denied delete denied
+C:\Windows\Web\Wallpaper\Windows\img0.jpg: dir 0 write denied delete denied
+search explorer.exe: C:\Windows\SYSTEM32\explorer.exe
+  app path none
+search notepad.exe: C:\Windows\SYSTEM32\notepad.exe
+  app path none
+search regedit.exe: C:\Windows\SYSTEM32\regedit.exe
+  app path none
+search hh.exe: C:\Windows\SYSTEM32\hh.exe
+  app path none
+search wmic.exe: -
+  app path none
+search powershell.exe: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+  app path 0 type 2 %SystemRoot%\system32\WindowsPowerShell\v1.0\PowerShell.exe
+search iexplore.exe: -
+  app path 0 type 1 C:\Program Files\Internet Explorer\IEXPLORE.EXE
+search wordpad.exe: -
+  app path none
+search write.exe: -
+  app path none
+search wmplayer.exe: -
+  app path 0 type 2 %ProgramFiles(x86)%\Windows Media Player\wmplayer.exe
+search mspaint.exe: C:\Windows\SYSTEM32\mspaint.exe
+  app path none
+search control.exe: C:\Windows\SYSTEM32\control.exe
+  app path none

@@ -1,0 +1,12 @@
+levels
+  first	1
+  made	2
+  line 0
+  drawn	4
+  let go	3
+  restore	0 now 1
+  line 0
+  let go	2 saved 1
+  restore first	1 now 1
+  let go	3 saved 1
+  saved more	9 saved 3

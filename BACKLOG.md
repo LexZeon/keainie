@@ -117,6 +117,11 @@
 | B311 | 底座：玻璃窗口里 Direct3D 9 的 X8R8G8B8 后台画布该透明，真的毛玻璃模糊没做（[报告](docs/research/glass-windows.md)） | 1 | 1 | — | 待做 |
 | B312 | 底座：Vulkan 和 Direct3D 11 共用贴图（Avalonia 默认这样画，PixiEditor 说 no interop was found，用 `--opengl` 才开） | 2 | 2 | — | 待做 |
 | B313 | 底座：propsys 的属性名只有五十来条（公开的有一千来条），属性描述的接口多半是空的 | 1 | 2 | — | 待做 |
+| B314 | 底座：邮槽（mailslot）的当前位置、卷信息、错误号没照真机写，考题 devfile.c 的 slot 段 64 行没登 | 1 | 2 | — | 待做 |
+| B315 | 底座：外壳钩子（RegisterShellHookWindow、HSHELL_ 一类消息）没做，任务栏替代品、播放键工具要它 | 2 | 2 | — | 待做 |
+| B316 | 底座：Direct3D 11 的视频解码（ID3D11VideoDevice 一类）和 DXVA2 没做，看片、串流软件退回处理器解 | 3 | 3 | — | 待做 |
+| B317 | 底座：真机有而我们没有的系统文件：regedt32、system.ini、lmhosts.sam、wbemdisp.tlb、提示音、几个 OLE DB 库（考题 sysfiles.c） | 1 | 1 | — | 待做 |
+| B318 | 底座：地址栏是带编辑框的下拉框时，先放字后变宽，头一个字滚在外面（Explorer++）；编辑框自己已和真机一样，差在下拉框的次序 | 1 | 1 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

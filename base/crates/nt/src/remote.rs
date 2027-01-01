@@ -348,8 +348,6 @@ pub fn shape(name: &str) -> Option<&'static [Kind]> {
 /// 读、写别人的内存（[`Parcel::copy`]）的参数。`Memory` 的两个调用自己一块块搬，不走 [`shape`]
 pub const READ_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::OutWide(3), Kind::Value, Kind::Both(8)];
 pub const WRITE_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::InWide(3), Kind::Value, Kind::Both(8)];
-/// [`Parcel::named`] 的参数
-pub const NAMED_SHAPE: &[Kind] = &[Kind::Text16];
 
 /// 参数指着的一块。`points` 是里头哪几个 8 字节又指着别的哪块（扩展参数指着它的要求）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -503,16 +501,6 @@ impl Parcel {
         let arguments =
             vec![Argument::Process, Argument::Value(at), Argument::Piece(0), Argument::Value(size), Argument::Piece(1)];
         Parcel { arguments, pieces: vec![content, done], asker: 0 }
-    }
-
-    /// `NtUserRegisterWindowMessage(UNICODE_STRING *)` 的参数：指着 `name`
-    pub fn named(name: &[u16]) -> Parcel {
-        let bytes: Vec<u8> = name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-        let length = (bytes.len() as u16).to_le_bytes();
-        let head = [&length[..], &length, &[0; 12]].concat();
-        let head = Piece { bytes: head, points: vec![(8, 1)], ..Piece::default() };
-        let pieces = vec![head, Piece { bytes, ..Piece::default() }];
-        Parcel { arguments: vec![Argument::Piece(0)], pieces, asker: 0 }
     }
 
     /// `at` 起的 `length` 个字节单独放一块。空指针、长度是 0 的照原样交过去，那边的处理函数去说
@@ -1311,17 +1299,6 @@ mod tests {
         assert_eq!(atom.0.pieces[0].bytes[8..], 0x8002u64.to_le_bytes());
     }
 
-    /// 自己摆的：指着名字的
-    #[test]
-    fn hand_made_parcels_unfold_like_the_real_calls() {
-        let units: Vec<u16> = "Registered".encode_utf16().collect();
-        let (named, places, values) = there(&Parcel::named(&units));
-        assert_eq!(values, [places[0]]);
-        assert_eq!(named.pieces[0].bytes[..4], [20, 0, 20, 0]);
-        assert_eq!(named.pieces[0].bytes[8..], places[1].to_le_bytes());
-        assert_eq!(named.pieces[1].bytes.len(), 20);
-    }
-
     /// 交过来的和参数说的对不上的都不收：每种打包的办法来一个好的，再一处处弄坏
     #[test]
     fn a_parcel_that_does_not_match_its_call_does_not_fit() {
@@ -1340,7 +1317,6 @@ mod tests {
         for (at, value) in [(0x100, 7), (0x108, 6), (0x110, BASE + 0x120)] {
             word(at, value);
         }
-        let units: Vec<u16> = "Registered".encode_utf16().collect();
         let pack = |kinds: &[Kind], values: &[u64]| (kinds.to_vec(), Parcel::pack(kinds, values, &memory).unwrap());
         use Kind::*;
         let (reads, writes) = (READ_SHAPE.to_vec(), WRITE_SHAPE.to_vec());
@@ -1355,7 +1331,6 @@ mod tests {
             pack(&[Give(16), Value, GiveText(1, 2), Line(2), GiveItems(1, 4)], &[BASE, 9, BASE, BASE + 0x100, BASE]),
             (reads, Parcel::copy(0x5000, 0x10, None)),
             (writes, Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]))),
-            (NAMED_SHAPE.to_vec(), Parcel::named(&units)),
         ];
         let fits = |kinds: &[Kind], parcel: &Parcel| {
             let (mut parcel, places) = (parcel.clone(), places_of(parcel));

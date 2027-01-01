@@ -1,0 +1,125 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase、msvcrt：把设备当文件用，照真 Windows 答
+
+Python 写的图形程序一启动就对 NUL 问当前位置，以前答错误，calibre 因此起不来。真机上同步打开的 NUL、管道、控制台
+各有自己的当前位置。GetFileInformationByHandle 先问卷，问不到就停；SetFilePointerEx 出错照返回值报。
+C 运行库里：对设备读到 0 个字节不算到头，_commit 不成一律 EBADF，在 NUL 上变长算成，管道的 st_size 是能读多少。
+考题 tools/nt-answers/twenty/devfile.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -4000,6 +4000,10 @@
+     FILE_STAT_INFORMATION stat_info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
++
++    /* 先问卷：NUL 没有卷，错就错在这一步（devfile.c） */
++    status = NtQueryVolumeInformationFile( file, &io, &volume_info, sizeof(volume_info), FileFsVolumeInformation );
++    if (status != STATUS_BUFFER_OVERFLOW && !set_ntstatus( status )) return FALSE;
+ 
+     status = NtQueryInformationFile( file, &io, &stat_info, sizeof(stat_info), FileStatInformation );
+     if (status == STATUS_INVALID_PARAMETER)  /* 管道没有这一类，几样分开问（filefacts.c 的 pipe_*_by_handle） */
+@@ -4030,17 +4034,13 @@
+     info->ftLastAccessTime.dwLowDateTime  = stat_info.LastAccessTime.u.LowPart;
+     info->ftLastWriteTime.dwHighDateTime  = stat_info.LastWriteTime.u.HighPart;
+     info->ftLastWriteTime.dwLowDateTime   = stat_info.LastWriteTime.u.LowPart;
+-    info->dwVolumeSerialNumber            = 0;
++    info->dwVolumeSerialNumber            = volume_info.VolumeSerialNumber;
+     info->nFileSizeHigh                   = stat_info.EndOfFile.u.HighPart;
+     info->nFileSizeLow                    = stat_info.EndOfFile.u.LowPart;
+     info->nNumberOfLinks                  = stat_info.NumberOfLinks;
+     info->nFileIndexHigh                  = stat_info.FileId.u.HighPart;
+     info->nFileIndexLow                   = stat_info.FileId.u.LowPart;
+ 
+-    status = NtQueryVolumeInformationFile( file, &io, &volume_info, sizeof(volume_info), FileFsVolumeInformation );
+-    if (status == STATUS_SUCCESS || status == STATUS_BUFFER_OVERFLOW)
+-        info->dwVolumeSerialNumber = volume_info.VolumeSerialNumber;
+-
+     return TRUE;
+ }
+ 
+@@ -4817,6 +4817,7 @@
+     IO_STATUS_BLOCK io;
+     FILE_POSITION_INFORMATION info;
+     FILE_STANDARD_INFORMATION eof;
++    NTSTATUS status;
+ 
+     switch(method)
+     {
+@@ -4824,13 +4825,13 @@
+         pos = distance.QuadPart;
+         break;
+     case FILE_CURRENT:
+-        if (NtQueryInformationFile( file, &io, &info, sizeof(info), FilePositionInformation ))
+-            goto error;
++        if ((status = NtQueryInformationFile( file, &io, &info, sizeof(info), FilePositionInformation )))
++            return set_ntstatus( status );
+         pos = info.CurrentByteOffset.QuadPart + distance.QuadPart;
+         break;
+     case FILE_END:
+-        if (NtQueryInformationFile( file, &io, &eof, sizeof(eof), FileStandardInformation ))
+-            goto error;
++        if ((status = NtQueryInformationFile( file, &io, &eof, sizeof(eof), FileStandardInformation )))
++            return set_ntstatus( status );
+         pos = eof.EndOfFile.QuadPart + distance.QuadPart;
+         break;
+     default:
+@@ -4845,14 +4846,9 @@
+     }
+ 
+     info.CurrentByteOffset.QuadPart = pos;
+-    if (!NtSetInformationFile( file, &io, &info, sizeof(info), FilePositionInformation ))
+-    {
+-        if (newpos) newpos->QuadPart = pos;
+-        return TRUE;
+-    }
+-
+-error:
+-    return set_ntstatus( io.Status );
++    status = NtSetInformationFile( file, &io, &info, sizeof(info), FilePositionInformation );
++    if (!status && newpos) newpos->QuadPart = pos;
++    return set_ntstatus( status );  /* 出错时 IO_STATUS_BLOCK 不写，别从那里拿（devfile.c） */
+ }
+ 
+ 
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -1130,7 +1130,8 @@
+         else
+         {
+             TRACE(":failed-last error (%ld)\n", GetLastError());
+-            msvcrt_set_errno(GetLastError());
++            *__doserrno() = GetLastError();
++            *_errno() = EBADF;  /* 文档「_commit」：不成都是它（devfile.c 的 crt） */
+             ret = -1;
+         }
+     }
+@@ -1344,7 +1345,8 @@
+     return -1;
+   }
+ 
+-  if (info->wxflag & WX_ATEOF)
++  /* 设备读到 0 个不算到头，只看位置（devfile.c 的 crt） */
++  if ((info->wxflag & WX_ATEOF) && !(info->wxflag & WX_TTY))
+   {
+       release_ioinfo(info);
+       return TRUE;
+@@ -1644,6 +1646,9 @@
+             if (pos >= 0)
+             {
+                 ret = SetEndOfFile(info->handle);
++                /* 变长是往后补 0，NUL 什么都收（devfile.c 的 crt） */
++                if (!ret && GetLastError() == ERROR_INVALID_FUNCTION && (info->wxflag & WX_TTY)
++                        && size > _lseeki64(fd, 0, SEEK_END)) ret = TRUE;
+                 if (!ret) msvcrt_set_errno(GetLastError());
+             }
+ 
+@@ -1958,6 +1963,7 @@
+     buf->st_dev = buf->st_rdev = fd;
+     buf->st_mode = _S_IFIFO;
+     buf->st_nlink = 1;
++    if (PeekNamedPipe(info->handle, NULL, 0, NULL, &dw, NULL)) buf->st_size = dw;
+   }
+   else if (type == FILE_TYPE_CHAR)
+   {

@@ -525,6 +525,32 @@ pub fn system_folders() -> Vec<String> {
     .into()
 }
 
+/// `system32\drivers\etc` 里的四份文本（sysfiles.c：都在，管理员改得了）。程序读它们认协议和端口的名字，
+/// 改 hosts 的程序要它先在。名字和号是公开的（IANA「Protocol Numbers」「Service Name and Port Number Registry」），字自己写
+pub const NETWORK_FILES: [(&str, &str); 4] = [
+    ("hosts", include_str!("etc/hosts")),
+    ("networks", include_str!("etc/networks")),
+    ("protocol", include_str!("etc/protocol")),
+    ("services", include_str!("etc/services")),
+];
+
+/// 不在 system32 里的系统文件：夹子和里头的名字，从盘的根算起（sysfiles.c，Server 2022、2025 一致；wordpad、wmic
+/// 是 2022 上有的）。程序照全路径开它们、装 ADO 的先看它在不在。`system` 是 `system32` 或 `syswow64`，`files` 是对应的程序夹
+pub fn placed_files(system: &str, files: &str) -> [(String, &'static [&'static str]); 7] {
+    [
+        (
+            format!(r"windows\{system}\wbem"),
+            &["wmic.exe", "mofcomp.exe", "wbemprox.dll", "wbemdisp.dll", "wmiutils.dll"],
+        ),
+        (format!(r"windows\{system}\Speech\Common"), &["sapi.dll"]),
+        (format!(r"{files}\Internet Explorer"), &["iexplore.exe"]),
+        (format!(r"{files}\Windows Media Player"), &["wmplayer.exe"]),
+        (format!(r"{files}\Windows NT\Accessories"), &["wordpad.exe"]),
+        (format!(r"{files}\Common Files\System\ado"), &["msado15.dll"]),
+        (format!(r"{files}\Common Files\System\Ole DB"), &["oledb32.dll", "msdaps.dll", "msdasql.dll"]),
+    ]
+}
+
 /// 头一次用时建好、以后程序自己管的文件夹，从盘的根算起（twenty/knownfolders.c，Server 2022、2025 都有）：
 /// `C:\Windows` 下面程序会直接往里写或者列的，安装程序放快捷方式的「快速启动」，公用的「下载」。
 /// 只列空着也说得通的；system32 里的归挂上去的那个文件夹管，`Microsoft.NET`、`assembly`、`Fonts`、`winsxs` 各有各的来处
@@ -545,6 +571,9 @@ pub fn first_folders() -> Vec<String> {
         "Web",
     ];
     let mut all: Vec<String> = WINDOWS.iter().map(|name| format!(r"windows\{name}")).collect();
+    for (system, files) in [("system32", "Program Files"), ("syswow64", "Program Files (x86)")] {
+        all.extend(placed_files(system, files).map(|(folder, _)| folder));
+    }
     all.push(r"Users\Public\Downloads".into());
     all.push(format!(r"Users\{USER}\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch"));
     all

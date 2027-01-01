@@ -1,0 +1,13 @@
+where
+  plain	0	0 0 11 5 corner 000000
+  moved before made	0	10 3 21 8 corner 000000
+  moved after made	0	0 0 11 5 corner 000000
+  moved after drawn	0	10 3 21 8 corner ffffff
+  moved while lent	0	0 0 11 5 corner ffffff
+  clipped before made	0	2 2 7 5 corner 000000
+  clipped after made	0	0 0 11 5 corner 000000
+  clipped after drawn	0	2 2 7 5 corner ffffff
+  clipped while lent	0	0 0 11 5 corner ffffff
+  scaled after made	0	0 0 11 5 corner 000000
+  scaled while lent	0	0 0 11 5 corner ffffff
+  world while lent	0	0 0 11 5 corner ffffff

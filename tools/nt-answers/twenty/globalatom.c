@@ -43,7 +43,8 @@ static void messages(void)
 {
     UINT m = RegisterWindowMessageA("Keainie.Test.Message"), f = RegisterClipboardFormatA("Keainie.Test.Format"); printf("message\t%d\nformat\t%d\n", m >= 0xc000, f >= 0xc000); printf("not a global atom\t%d\n", GlobalFindAtomA("Keainie.Test.Message") != 0); run("same", m, f);
 }
-static void same(UINT m, UINT f) { char n[100] = ""; printf("  message\t%d\n  format\t%d\n", RegisterWindowMessageA("keainie.TEST.message") == m, RegisterClipboardFormatA("Keainie.Test.Format") == f); GetClipboardFormatNameA(f, n, 100); printf("  name\t'%s'\n", n); }
+/* 先登记两个别的名字：两边次序一样时，各进程各一份的表也凑巧给一样的号 */
+static void same(UINT m, UINT f) { char n[100] = ""; RegisterClipboardFormatA("Keainie.Test.Other"); RegisterWindowMessageA("Keainie.Test.Another"); printf("  message\t%d\n  format\t%d\n", RegisterWindowMessageA("keainie.TEST.message") == m, RegisterClipboardFormatA("Keainie.Test.Format") == f); GetClipboardFormatNameA(f, n, 100); printf("  name\t'%s'\n", n); }
 int main(int argc, char **argv)
 {
     const char *p = argc > 1 ? argv[1] : "atoms"; ULONG a = argc > 2 ? strtoul(argv[2], NULL, 10) : 0, b = argc > 3 ? strtoul(argv[3], NULL, 10) : 0; setvbuf(stdout, NULL, _IONBF, 0); GetModuleFileNameA(NULL, self, MAX_PATH);

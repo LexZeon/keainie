@@ -15,6 +15,8 @@
  *   字一步一个字母：1 W 版取建时的字，2 A 版取，3 W 版设（带 é 和「你」）再取，4 A 版设、只给 9 个字节取，编辑框的 5、6 是两版的 EM_GETLINE，
  *     列表、下拉框的 5、6 是两版加进去的项各用自己那版取，最后一个是拆了以后取存着的。
  *     o 全对，q「你」变成问号、别的对，n 字对、答的个数不对，x 字错，! 写到缓冲外面。
+ *     W 版的函数用 A 版登记的（OwnW.*_WA、MdiW_A、DlgW_A），建时的短字被当成宽字读，读到哪停看后面那块内存剩着什么，
+ *     哪一种错每次编都可能不同，真 Windows 也一样，所以 n、! 都写成 x。
  * Class/…：SetClassLongPtr 换类的过程（以后建的窗口就都套上了），装和问是同一次。
  * Fn/…：DefWindowProc、DefDlgProc、DefMDIChildProc、DefFrameProc 当函数直接叫、交给 CallWindowProcA、W 叫：给哪一版的字才对。
  * Put/…：把 GetClassInfoA、W 问来的自带的地址装到窗口上（自己的、同一种的、别的控件的），再用 A、W 两版问给什么、IsWindowUnicode、字。
@@ -99,6 +101,7 @@ static ULONG_PTR ask(HWND h, const Kind *k, int how, int wide)
     }
     return wide ? GetClassLongPtrW(h, GCLP_WNDPROC) : GetClassLongPtrA(h, GCLP_WNDPROC);
 }
+static BOOL loose(const char *l) { return !strncmp(l, "OwnW.", 5) && !strncmp(l + 6, "_WA", 3) || !strncmp(l, "MdiW_A", 6) || !strncmp(l, "DlgW_A", 6); }
 static void ways(const Kind *k)
 {
     static const char *asks[] = { "Get", "Set", "Info", "Long" }; int made, how, q, way;
@@ -111,6 +114,7 @@ static void ways(const Kind *k)
             install(h, mine, inst); u[1] = '0' + IsWindowUnicode(h); texts(h, k->cls); install(h, old, inst); u[2] = '0' + IsWindowUnicode(h); after(h, k->cls);
             install(h, mine, inst); install(h, old, !inst); u[3] = '0' + IsWindowUnicode(h); DestroyWindow(h); strcpy(text[way], line);
         }
+        if (loose(k->label)) for (way = 0; way < 4; way++) { char *t; for (t = strncmp(text[way], "没", 3) ? text[way] : ""; *t; t++) if (*t == 'n' || *t == '!') *t = 'x'; }
         printf("%s/%c_%s%c\t%c %s %s\n", k->label, "AW"[made], asks[how], "AW"[q], what, uni[0], uni[1]);
         for (way = 0; way < 4; way++) printf("%s/%c_%s%c_%c%c\t%s\n", k->label, "AW"[made], asks[how], "AW"[q], "AW"[way & 1], "AW"[way > 1 ? !(way & 1) : way & 1], text[way]);
         fflush(stdout);

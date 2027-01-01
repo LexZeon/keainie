@@ -1,0 +1,42 @@
+in
+  type	2 0
+  where	0
+  seek 100	100
+  then	100
+  seek +5	105
+  seek end	error 1
+  seek -500	error 131
+  then	105
+  old seek	7 0
+  size	error 1
+  old size	-1 9 1
+  by handle	error 1
+  times	error 1
+  set end	error 1
+  flush	1
+  lock	error 1
+  unlock	error 1
+  info 1	0 1
+  info 0	0 1
+  info 2	0 1
+out
+  type	2 0
+  where	0
+  seek 100	100
+  then	100
+  seek +5	105
+  seek end	error 1
+  seek -500	error 131
+  then	105
+  old seek	7 0
+  size	error 1
+  old size	-1 9 1
+  by handle	error 1
+  times	error 1
+  set end	error 1
+  flush	error 6
+  lock	error 1
+  unlock	error 1
+  info 1	0 1
+  info 0	0 1
+  info 2	0 1

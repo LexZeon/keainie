@@ -1,0 +1,51 @@
+display
+  updater	00000000 same 1
+  updater 00000000 [Windows.Media.SystemMediaTransportControlsDisplayUpdater] trust 0 iids 00000000 2 8abbc53e 00000038 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  type	00000000 0
+  app id	00000000 [] null
+  thumbnail	00000000 null
+  put type -1	80070057 0 update 00000000 80070032 null 80070032 null 80070032 null
+  put type 0	80070057 0 update 00000000 80070032 null 80070032 null 80070032 null
+  put type 1	00000000 1 update 00000000 00000000 object 80070032 null 80070032 null
+  put type 2	00000000 2 update 00000000 80070032 null 00000000 object 80070032 null
+  put type 3	00000000 3 update 00000000 80070032 null 80070032 null 00000000 object
+  put type 4	80070057 3 update 00000000 80070032 null 80070032 null 00000000 object(1)
+  music 00000000 [Windows.Media.MusicDisplayProperties] trust 0 iids 00000000 4 6bbf0c59 00000038 00368462 4db51ac1 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  title	00000000 [] null
+  album artist	00000000 [] null
+  artist	00000000 [] null
+  put	00000000
+  title	00000000 [Song] string
+  album artist	00000000 [Band] string
+  artist	00000000 [Singer] string
+  put none	00000000
+  artist	00000000 [] null
+  album	00000000 [] null
+  album	00000000 [Record] string
+  track	80070490 0 put 00000000 5 most 00000000 4294967295
+  third	1 count 80070490 0 put 00000000 12
+  update	00000000
+  title	00000000 [Song] string
+  app id	00000000 [my.app] string
+  clear	00000000
+  type	0
+  app id	00000000 [] null
+  old title	00000000 [] null
+  old title	00000000 [Later] string
+  music again	same 1
+  new title	00000000 [Later] string
+  new album	00000000 [] null
+  new track	0
+  video 00000000 [Windows.Media.VideoDisplayProperties] trust 0 iids 00000000 3 5609fdb1 00000038 b410e1ce IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  title	00000000 [Later] string
+  subtitle	00000000 [] null
+  title	00000000 [Film] string
+  subtitle	00000000 [Part] string
+  image 00000000 [Windows.Media.ImageDisplayProperties] trust 0 iids 00000000 2 cd0bc7ef 00000038 IInspectable=1 Agile=1 Marshal=1 WeakSource=1 Closable=0
+  title	00000000 [Film] string
+  subtitle	00000000 [Part] string
+  title	00000000 [Photo] string
+  subtitle	00000000 [Trip] string
+  film still	00000000 [Photo] string
+  put no thumbnail	00000000
+  copy from none	80070057 null

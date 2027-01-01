@@ -1,0 +1,5 @@
+# hosts: one address and its names per line, separated by spaces.
+# Text after "#" is a comment.
+#
+# Example:
+#   192.0.2.10    server.example.com    server

@@ -727,7 +727,8 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
         }
     }
     // 旧环境里没有这些，头一次看见没有时补齐；程序自己删掉的别的几个不再建（只看 Temp 一个，每次开程序只多问一回）
-    if !windows.join("Temp").is_dir() {
+    // 后来加的（系统程序住的夹子，[`base_nt::start::placed_files`]）另看一个
+    if !windows.join("Temp").is_dir() || !c.join("Program Files").join("Internet Explorer").is_dir() {
         make_folders(&c, &base_nt::start::first_folders())?;
     }
     match crate::dosdevices::folder_in(base) {
@@ -745,8 +746,17 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
             return Ok(());
         }
         // 里面平常就有的几个夹子，头一次建好
-        if !own.join("drivers").is_dir() {
+        let etc = own.join("drivers").join("etc");
+        if !etc.is_dir() || name == "system32" && !etc.join("protocol").exists() {
             make_folders(&own, &base_nt::start::system_folders())?;
+            if name == "system32" {
+                for (file, text) in base_nt::start::NETWORK_FILES {
+                    // 有了的是程序或者用户改过的，不动
+                    if let Ok(mut new) = std::fs::File::create_new(etc.join(file)) {
+                        let _ = std::io::Write::write_all(&mut new, text.replace('\n', "\r\n").as_bytes());
+                    }
+                }
+            }
         }
         drives.lay(b'C', &under, own, ours.to_path_buf());
         Ok(())
@@ -762,6 +772,16 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
     // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
     let narrow = crate::runtime_registry::narrow_folder(system);
     let there = narrow.is_dir();
+    for (ours, under, files) in [(system, "system32", "Program Files"), (&narrow, "syswow64", "Program Files (x86)")] {
+        for (folder, names) in base_nt::start::placed_files(under, files) {
+            for name in names {
+                let file = ours.join(name);
+                if file.is_file() {
+                    drives.mount_read_only(b'C', &format!(r"{folder}\{name}"), file);
+                }
+            }
+        }
+    }
     crate::bundled::mount_web_view(drives, base, [("x64", system), ("x86", &narrow)]);
     if there {
         lay("syswow64", &narrow)?;
@@ -857,7 +877,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             registered.map_err(|_| Error::Status(base_nt::Status::INSUFFICIENT_RESOURCES))?;
         }
         // 父进程还在的时候就占上「在场」，它留给我们的全局原子才不会被当成没人要的
-        crate::shared::atoms::table();
+        crate::shared::atoms::tables();
     }
     drop(parent.arrival);
     crate::reboot::started_with(ntdll);

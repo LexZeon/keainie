@@ -1,0 +1,313 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite：按 LOGFONT 挑字体照真 Windows
+
+没说粗细（0）时以前给最细的一份，Sublime Text 的标签字细得看不清；「Segoe UI Light」「Arial Bold」这类名字一律答没有。
+真机只在老式的一家四份里挑，名字认老式的家族名和全名，差得远的描粗。描出来的那份叫什么、换回 LOGFONT 是多粗也照答案；
+建文字格式时粗细许 1 到 999。两端对齐时剩下的一丝余数是单精度的零头，不再分给下一档（32 位照出来的，justify.cpp）。考题 tools/nt-answers/twenty 的 lfweight.c、lfnames.c、lfsweep.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -387,6 +387,8 @@
+ extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
+ extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);
+ extern HRESULT get_fontsig_from_font(IDWriteFont*,FONTSIGNATURE*);
++extern HRESULT get_font_from_logfont(IDWriteFontCollection *, const LOGFONTW *, IDWriteFont **);
++extern BOOL is_builtin_font_collection(IDWriteFontCollection *);
+ extern HRESULT get_fontsig_from_fontface(IDWriteFontFace*,FONTSIGNATURE*);
+ extern HRESULT create_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 **interop);
+ extern void fontface_detach_from_cache(IDWriteFontFace5 *fontface);
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -3080,6 +3080,7 @@
+ 
+ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
+         const WCHAR *facenameW, struct dwrite_font_data **ret);
++static void get_simulated_face_name(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations, WCHAR *name, size_t size);
+ static HRESULT init_fontfamily_data(IDWriteLocalizedStrings *familyname, struct dwrite_fontfamily_data **ret);
+ 
+ /* 照要的样子把一族里的字体排好（真 Windows 的答案：tools/nt-answers/twenty/axispick.c）。
+@@ -3843,7 +3844,117 @@
+     dwritefontcollection2_GetFontSet,
+     dwritefontcollection3_GetExpirationEvent,
+ };
++
++static BOOL font_data_has_string(struct dwrite_font_data *data, DWRITE_INFORMATIONAL_STRING_ID id, const WCHAR *name)
++{
++    struct file_stream_desc stream_desc = { .face_index = data->face_index, .face_type = data->face_type };
++    IDWriteLocalizedStrings *strings;
++    BOOL exists, ret;
++
++    if (FAILED(get_font_info_strings(&stream_desc, data->file, id, data->info_strings, &strings, &exists)) || !exists)
++        return FALSE;
++    ret = localizedstrings_contains(strings, name);
++    IDWriteLocalizedStrings_Release(strings);
++    return ret;
++}
++
++/* LOGFONT 里的名字是老式的家族名（一家最多常规、斜、粗、粗斜四份，细体、半粗、特粗各算一家）或者一份字体的全名；
++ * 粗细不够又差得远的描粗，算它重了 120。lfweight.c、lfnames.c、lfsweep.c */
++HRESULT get_font_from_logfont(IDWriteFontCollection *iface, const LOGFONTW *logfont, IDWriteFont **font)
++{
++    struct dwrite_fontcollection *collection;
++    struct dwrite_font_data *best = NULL, *data;
++    int weight = logfont->lfWeight > 0 ? logfont->lfWeight : FW_NORMAL, distance, best_distance = 0;
++    DWRITE_FONT_SIMULATIONS simulations;
++    struct dwrite_fontfamily *family;
++    IDWriteFontFamily *family_iface;
++    WCHAR name[LF_FACESIZE], *space;
++    BOOL italic, best_italic = FALSE;
++    UINT32 index, length;
++    HRESULT hr;
++    size_t i;
++
++    *font = NULL;
++    collection = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)iface);
++
++    length = wcsnlen(logfont->lfFaceName, LF_FACESIZE - 1);
++    memcpy(name, logfont->lfFaceName, length * sizeof(WCHAR));
++    name[length] = 0;
++
++    /* 老式的家族名是新式的后面多几个字，一截一截去掉来找 */
++    for (;;)
++    {
++        if ((index = collection_find_family(collection, name)) != ~0u)
++        {
++            const struct dwrite_fontfamily_data *fonts = collection->family_data[index];
++
++            for (i = 0; i < fonts->count; ++i)
++            {
++                data = fonts->fonts[i];
++                if (data->simulations || !font_data_has_string(data, DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, logfont->lfFaceName))
++                    continue;
++                italic = data->style != DWRITE_FONT_STYLE_NORMAL;
++                distance = abs(weight - (int)data->weight - (weight > (int)data->weight + 150 ? 120 : 0));
++                if (!best || (italic == !!logfont->lfItalic && best_italic != italic)
++                        || (italic == best_italic && (distance < best_distance
++                        || (distance == best_distance && data->weight < best->weight))))
++                {
++                    best = data;
++                    best_italic = italic;
++                    best_distance = distance;
++                }
++            }
++            for (i = 0; i < fonts->count && !best; ++i)
++            {
++                data = fonts->fonts[i];
++                if (!data->simulations && font_data_has_string(data, DWRITE_INFORMATIONAL_STRING_FULL_NAME, logfont->lfFaceName))
++                    best = data;
++            }
++            if (best) break;
++        }
++        if (!(space = wcsrchr(name, ' '))) break;
++        *space = 0;
++    }
++
++    if (!best)
++    {
++        /* 有的字体没写老式的家族名 */
++        DWRITE_FONT_STYLE style = logfont->lfItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
++
++        if ((index = collection_find_family(collection, logfont->lfFaceName)) == ~0u) return DWRITE_E_NOFONT;
++        if (FAILED(hr = IDWriteFontCollection_GetFontFamily(iface, index, &family_iface))) return hr;
++        hr = IDWriteFontFamily_GetFirstMatchingFont(family_iface, weight, DWRITE_FONT_STRETCH_NORMAL, style, font);
++        IDWriteFontFamily_Release(family_iface);
++        return hr;
++    }
++
++    simulations = weight > (int)best->weight + 150 ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE;
++    if (logfont->lfItalic && best->style == DWRITE_FONT_STYLE_NORMAL) simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
++
++    if (FAILED(hr = IDWriteFontCollection_GetFontFamily(iface, index, &family_iface))) return hr;
++    family = impl_from_IDWriteFontFamily2((IDWriteFontFamily2 *)family_iface);
++    if (!simulations) data = addref_font_data(best);
++    else
++    {
++        WCHAR face_name[255];
++
++        get_simulated_face_name(best, simulations, face_name, ARRAY_SIZE(face_name));
++        hr = init_font_data_from_font(best, simulations, face_name, &data);
++    }
++    if (SUCCEEDED(hr))
++    {
++        hr = create_font_from_data(family, data, (IDWriteFont3 **)font);
++        release_font_data(data);
++    }
++    IDWriteFontFamily_Release(family_iface);
++    return hr;
++}
+ 
++BOOL is_builtin_font_collection(IDWriteFontCollection *iface)
++{
++    return iface && (const void *)iface->lpVtbl == (const void *)&fontcollectionvtbl;
++}
++
+ static HRESULT fontfamily_add_font(struct dwrite_fontfamily_data *family_data, struct dwrite_font_data *font_data)
+ {
+     if (!dwrite_array_reserve((void **)&family_data->fonts, &family_data->size, family_data->count + 1,
+@@ -4707,6 +4818,44 @@
+     return S_OK;
+ }
+ 
++/* 描出来的那一份叫什么：描粗的去掉原来说粗细的字、后面加 Bold（Semilight 不算说粗细的字），压斜的后面加 Oblique（lfnames.c） */
++static void get_simulated_face_name(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations, WCHAR *name, size_t size)
++{
++    static const struct name_pattern weightsim_patterns[] =
++    {
++        { L"extra", L"light" },
++        { L"ext", L"light" },
++        { L"ultra", L"light" },
++        { L"semi", L"bold" },
++        { L"demi", L"bold" },
++        { L"bold" },
++        { L"thin" },
++        { L"light" },
++        { L"medium" },
++        { L"demi" },
++        { NULL }
++    };
++    WCHAR initial[255];
++    struct list tokens;
++
++    fontstrings_get_en_string(src->names, name, size);
++    facename_remove_regular_term(name, -1);
++    if (simulations & DWRITE_FONT_SIMULATIONS_BOLD)
++    {
++        lstrcpynW(initial, name, ARRAY_SIZE(initial));
++        fontname_tokenize(&tokens, initial);
++        match_pattern_list(&tokens, weightsim_patterns, NULL);
++        fontname_tokens_to_str(&tokens, name);
++        if (*name) wcscat(name, L" ");
++        wcscat(name, L"Bold");
++    }
++    if (simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
++    {
++        if (*name) wcscat(name, L" ");
++        wcscat(name, L"Oblique");
++    }
++}
++
+ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
+         const WCHAR *facenameW, struct dwrite_font_data **ret)
+ {
+@@ -4723,9 +4872,16 @@
+     data->refcount = 1;
+     data->simulations |= simulations;
+     if (simulations & DWRITE_FONT_SIMULATIONS_BOLD)
++    {
++        /* 换回 LOGFONT 时给刚好要描粗的那个粗细（lfnames.c） */
++        data->lf.lfWeight = src->weight + (FW_BOLD - FW_REGULAR) / 2 + 1;
+         data->weight = DWRITE_FONT_WEIGHT_BOLD;
++    }
+     if (simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
++    {
++        data->lf.lfItalic = 1;
+         data->style = DWRITE_FONT_STYLE_OBLIQUE;
++    }
+     memset(data->info_strings, 0, sizeof(data->info_strings));
+     data->names = NULL;
+     IDWriteFontFile_AddRef(data->file);
+@@ -4787,45 +4943,14 @@
+ 
+         if (weight >= DWRITE_FONT_WEIGHT_SEMI_LIGHT && weight <= 550)
+         {
+-            static const struct name_pattern weightsim_patterns[] =
+-            {
+-                { L"extra", L"light" },
+-                { L"ext", L"light" },
+-                { L"ultra", L"light" },
+-                { L"semi", L"light" },
+-                { L"semi", L"bold" },
+-                { L"demi", L"bold" },
+-                { L"bold" },
+-                { L"thin" },
+-                { L"light" },
+-                { L"medium" },
+-                { L"demi" },
+-                { NULL }
+-            };
+-
+-            WCHAR facenameW[255], initialW[255];
++            WCHAR facenameW[255];
+             struct dwrite_font_data *boldface;
+-            struct list tokens;
+ 
+             /* add Bold simulation based on heaviest face data */
+ 
+-            /* Simulated face name should only contain Bold as weight term,
+-               so remove existing regular and weight terms. */
+-            fontstrings_get_en_string(family->fonts[heaviest]->names, initialW, ARRAY_SIZE(initialW));
+-            facename_remove_regular_term(initialW, -1);
+-
+-            /* remove current weight pattern */
+-            fontname_tokenize(&tokens, initialW);
+-            match_pattern_list(&tokens, weightsim_patterns, NULL);
+-            fontname_tokens_to_str(&tokens, facenameW);
+-
+-            /* Bold suffix for new name */
+-            if (*facenameW) wcscat(facenameW, L" ");
+-            wcscat(facenameW, L"Bold");
+-
++            get_simulated_face_name(family->fonts[heaviest], DWRITE_FONT_SIMULATIONS_BOLD, facenameW, ARRAY_SIZE(facenameW));
+             if (init_font_data_from_font(family->fonts[heaviest], DWRITE_FONT_SIMULATIONS_BOLD, facenameW, &boldface) == S_OK) {
+                 boldface->bold_sim_tested = 1;
+-                boldface->lf.lfWeight += (FW_BOLD - FW_REGULAR) / 2 + 1;
+                 fontfamily_add_font(family, boldface);
+             }
+         }
+@@ -4891,7 +5016,6 @@
+ 
+         if (init_font_data_from_font(family->fonts[regular], DWRITE_FONT_SIMULATIONS_OBLIQUE, facenameW, &obliqueface) == S_OK) {
+             obliqueface->oblique_sim_tested = 1;
+-            obliqueface->lf.lfItalic = 1;
+             fontfamily_add_font(family, obliqueface);
+         }
+     }
+--- a/dlls/dwrite/format.c
++++ b/dlls/dwrite/format.c
+@@ -772,7 +772,7 @@
+     if (size <= 0.0f)
+         return E_INVALIDARG;
+ 
+-    if ((UINT32)weight > DWRITE_FONT_WEIGHT_ULTRA_BLACK
++    if ((UINT32)weight - 1 >= 999 /* lfweight.c */
+         || stretch == DWRITE_FONT_STRETCH_UNDEFINED
+         || (UINT32)stretch > DWRITE_FONT_STRETCH_ULTRA_EXPANDED
+         || (UINT32)style > DWRITE_FONT_STYLE_ITALIC)
+--- a/dlls/dwrite/gdiinterop.c
++++ b/dlls/dwrite/gdiinterop.c
+@@ -869,6 +869,12 @@
+             ERR("failed to get system font collection: 0x%08lx.\n", hr);
+             return hr;
+         }
++    }
++
++    if (is_builtin_font_collection(collection))
++    {
++        hr = get_font_from_logfont(collection, logfont, font);
++        goto done;
+     }
+ 
+     hr = IDWriteFontCollection_FindFamilyName(collection, logfont->lfFaceName, &index, &exists);
+--- a/dlls/dwrite/layout.c
++++ b/dlls/dwrite/layout.c
+@@ -3505,7 +3505,7 @@
+ 
+     TRACE("%p, %d, %s.\n", iface, weight, debugstr_range(&range));
+ 
+-    if ((UINT32)weight > DWRITE_FONT_WEIGHT_ULTRA_BLACK)
++    if ((UINT32)weight - 1 >= 999) /* lfweight.c 的 format */
+         return E_INVALIDARG;
+ 
+     value.range = range;
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -2432,7 +2432,7 @@
+     if (!(grow = calloc(count, sizeof(*grow)))) return E_OUTOFMEMORY;
+     for (i = 0; i < count; ++i) highest = max(highest, expand ? jo[i].expansionPriority : jo[i].compressionPriority);
+ 
+-    for (priority = 1; priority <= highest && left > 0.0f; ++priority)
++    for (priority = 1; priority <= highest && left > 0.001f; ++priority) /* 剩一丝是单精度的零头，不算 */
+     {
+         unsigned int endless = 0;
+         float room = 0.0f, used = 0.0f, scale;

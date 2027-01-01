@@ -1,0 +1,63 @@
+direct
+  -- status 0
+  command 11	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  command 12	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  command 13	answer 0 button 0
+  command 14	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 46	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 47	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 48	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 3}
+  command 49	answer 0 button 0
+  command 50	answer 0 button 0
+  command 51	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 8}
+  command 52	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 9}
+  -- status 1
+  command 11	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  command 12	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  command 13	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  command 14	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 46	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 47	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 48	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 3}
+  command 49	answer 0 button 0
+  command 50	answer 0 button 0
+  command 51	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 8}
+  command 52	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 9}
+  -- status 2
+  command 11	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  command 12	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  command 13	answer 0 button 0
+  command 14	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 46	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 47	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 48	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 3}
+  command 49	answer 0 button 0
+  command 50	answer 0 button 0
+  command 51	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 8}
+  command 52	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 9}
+  -- status 3
+  command 11	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  command 12	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  command 13	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  command 14	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 46	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 47	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  command 48	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 3}
+  command 49	answer 0 button 0
+  command 50	answer 0 button 0
+  command 51	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 8}
+  command 52	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 9}
+  -- status 4
+  command 11	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 6}
+  command 12	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 7}
+  command 13	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 2}
+  command 14	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 46	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 47	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 0}
+  command 48	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 3}
+  command 49	answer 0 button 0
+  command 50	answer 0 button 0
+  command 51	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 8}
+  command 52	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 9}
+  to a window without	answer 0 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}
+  to a child	answer 0 parent 1 button 1 {button from 1 Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs 1}

@@ -360,8 +360,8 @@ ansilayer.c	ansilayer/windows-2025.tsv	291	-lgdi32
 ansilayer.c	ansilayer/windows-2025.tsv	291	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
 # 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
-procways.c	procways/windows-2025.tsv	5593	-lgdi32
-procways.c	small32/procways.windows-2025.txt	5340	-m32 -lgdi32
+procways.c	procways/windows-2025.tsv	5617	-lgdi32
+procways.c	small32/procways.windows-2025.txt	5378	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	396	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	388	-m32 -lgdi32 -lcomdlg32
@@ -1958,12 +1958,12 @@ twenty/hittest.cpp	twenty/hittest-edge.windows-2025.txt	180	-ldwrite -lole32 -lu
 twenty/hittest.cpp	twenty/hittest-edge.windows-2025.txt	180	-m32 -ldwrite -lole32 -luuid	edge
 twenty/justify.cpp	twenty/justify-map.windows-2025.txt	641	-ldwrite -lole32 -luuid	map
 twenty/justify.cpp	twenty/justify-map.windows-2025.txt	641	-m32 -ldwrite -lole32 -luuid	map
-twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	139	-ldwrite -lole32 -luuid	lines
-twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	139	-m32 -ldwrite -lole32 -luuid	lines
+twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	141	-ldwrite -lole32 -luuid	lines
+twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	141	-m32 -ldwrite -lole32 -luuid	lines
 twenty/justify.cpp	twenty/justify-chances.windows-2025.txt	79	-ldwrite -lole32 -luuid	chances
 twenty/justify.cpp	twenty/justify-chances.windows-2025.txt	79	-m32 -ldwrite -lole32 -luuid	chances
 twenty/justify.cpp	twenty/justify-spread.windows-2025.txt	65	-ldwrite -lole32 -luuid	spread
-twenty/justify.cpp	twenty/justify-spread.windows-2025.txt	64	-m32 -ldwrite -lole32 -luuid	spread
+twenty/justify.cpp	twenty/justify-spread.windows-2025.txt	65	-m32 -ldwrite -lole32 -luuid	spread
 twenty/justify.cpp	twenty/justify-layout.windows-2025.txt	93	-ldwrite -lole32 -luuid	layout
 twenty/justify.cpp	twenty/justify-layout.windows-2025.txt	93	-m32 -ldwrite -lole32 -luuid	layout
 twenty/justify.cpp	twenty/justify-classes.windows-2025.txt	660	-ldwrite -lole32 -luuid	classes
@@ -2415,3 +2415,135 @@ twenty/globalatom.c	twenty/globalatom-props.windows-2025.txt	14	-luser32	props
 twenty/globalatom.c	twenty/globalatom-props.windows-2025.txt	14	-m32 -luser32	props
 twenty/globalatom.c	twenty/globalatom-messages.windows-2025.txt	6	-luser32	messages
 twenty/globalatom.c	twenty/globalatom-messages.windows-2025.txt	6	-m32 -luser32	messages
+twenty/editwiden.c	twenty/editwiden-plain.windows-2025.txt	1080	-luser32 -lgdi32	plain
+twenty/editwiden.c	twenty/editwiden-plain.windows-2025.txt	1080	-m32 -luser32 -lgdi32	plain
+twenty/editwiden.c	twenty/editwiden-margin0.windows-2025.txt	1080	-luser32 -lgdi32	margin0
+twenty/editwiden.c	twenty/editwiden-margin0.windows-2025.txt	1080	-m32 -luser32 -lgdi32	margin0
+twenty/iconids.c	twenty/iconids-shell32.windows-2025.txt	35	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	shell32
+twenty/iconids.c	twenty/iconids-shell32.windows-2025.txt	35	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	shell32
+twenty/iconids.c	twenty/iconids-imageres.windows-2025.txt	33	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	imageres
+twenty/iconids.c	twenty/iconids-imageres.windows-2025.txt	33	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	imageres
+twenty/iconids.c	twenty/iconids-user32.windows-2025.txt	3	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	user32
+twenty/iconids.c	twenty/iconids-user32.windows-2025.txt	3	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	user32
+twenty/iconnames.c	twenty/iconnames-imageres.dll.windows-2025.txt	9	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	imageres.dll
+twenty/iconnames.c	twenty/iconnames-imageres.dll.windows-2025.txt	9	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	imageres.dll
+twenty/iconnames.c	twenty/iconnames-shell32.dll.windows-2025.txt	5	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	shell32.dll
+twenty/iconnames.c	twenty/iconnames-shell32.dll.windows-2025.txt	5	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	shell32.dll
+twenty/iconnames.c	twenty/iconnames-user32.dll.windows-2025.txt	5	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	user32.dll
+twenty/iconnames.c	twenty/iconnames-user32.dll.windows-2025.txt	5	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	user32.dll
+twenty/iconover.c	twenty/iconover-a.windows-2025.txt	35	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/iconover.c	small32/iconover-a.windows-2025.txt	35	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/iconoem.c	twenty/iconoem-a.windows-2025.txt	27	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/iconoem.c	twenty/iconoem-a.windows-2025.txt	27	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/sysfiles.c	twenty/sysfiles-a.windows-2025.txt	43	-luser32 -ladvapi32	a
+twenty/sysfiles.c	small32/sysfiles-a.windows-2025.txt	46	-m32 -luser32 -ladvapi32	a
+twenty/devfile.c	twenty/devfile-null.windows-2025.txt	132	-luser32 -lntdll	null
+twenty/devfile.c	twenty/devfile-null.windows-2025.txt	132	-m32 -luser32 -lntdll	null
+twenty/devfile.c	twenty/devfile-pipe.windows-2025.txt	47	-luser32 -lntdll	pipe
+twenty/devfile.c	twenty/devfile-pipe.windows-2025.txt	47	-m32 -luser32 -lntdll	pipe
+twenty/devfile.c	twenty/devfile-named.windows-2025.txt	68	-luser32 -lntdll	named
+twenty/devfile.c	twenty/devfile-named.windows-2025.txt	68	-m32 -luser32 -lntdll	named
+twenty/devfile.c	twenty/devfile-con.windows-2025.txt	42	-luser32 -lntdll	con
+twenty/devfile.c	twenty/devfile-con.windows-2025.txt	42	-m32 -luser32 -lntdll	con
+twenty/devfile.c	twenty/devfile-classes.windows-2025.txt	92	-luser32 -lntdll	classes
+twenty/devfile.c	small32/devfile-classes.windows-2025.txt	92	-m32 -luser32 -lntdll	classes
+twenty/devfile.c	twenty/devfile-crt.windows-2025.txt	29	-luser32 -lntdll	crt
+twenty/devfile.c	twenty/devfile-crt.windows-2025.txt	29	-m32 -luser32 -lntdll	crt
+twenty/devfile.c	twenty/devfile-volume.windows-2025.txt	28	-luser32 -lntdll	volume
+twenty/devfile.c	twenty/devfile-volume.windows-2025.txt	28	-m32 -luser32 -lntdll	volume
+twenty/devfile.c	twenty/devfile-conflush.windows-2025.txt	7	-luser32 -lntdll	conflush
+twenty/devfile.c	twenty/devfile-conflush.windows-2025.txt	7	-m32 -luser32 -lntdll	conflush
+twenty/smtc.cpp	twenty/smtc-life.windows-2025.txt	23	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	life
+twenty/smtc.cpp	twenty/smtc-life.windows-2025.txt	23	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	life
+twenty/smtc.cpp	twenty/smtc-props.windows-2025.txt	39	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	props
+twenty/smtc.cpp	twenty/smtc-props.windows-2025.txt	39	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	props
+twenty/smtc.cpp	twenty/smtc-display.windows-2025.txt	51	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	display
+twenty/smtc.cpp	twenty/smtc-display.windows-2025.txt	51	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	display
+twenty/smtc.cpp	twenty/smtc-genres.windows-2025.txt	18	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	genres
+twenty/smtc.cpp	twenty/smtc-genres.windows-2025.txt	18	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	genres
+twenty/smtc.cpp	twenty/smtc-timeline.windows-2025.txt	15	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	timeline
+twenty/smtc.cpp	twenty/smtc-timeline.windows-2025.txt	15	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	timeline
+twenty/smtc.cpp	twenty/smtc-events.windows-2025.txt	14	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	events
+twenty/smtc.cpp	twenty/smtc-events.windows-2025.txt	14	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	events
+twenty/smtc.cpp	twenty/smtc-keys.windows-2025.txt	42	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	keys
+twenty/smtc.cpp	twenty/smtc-keys.windows-2025.txt	42	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	keys
+twenty/smtc.cpp	twenty/smtc-stakeys.windows-2025.txt	42	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	stakeys
+twenty/smtc.cpp	twenty/smtc-stakeys.windows-2025.txt	42	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	stakeys
+twenty/smtc.cpp	twenty/smtc-taken.windows-2025.txt	26	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	taken
+twenty/smtc.cpp	twenty/smtc-taken.windows-2025.txt	26	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	taken
+twenty/smtc.cpp	twenty/smtc-direct.windows-2025.txt	63	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	direct
+twenty/smtc.cpp	twenty/smtc-direct.windows-2025.txt	63	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	direct
+twenty/smtc.cpp	twenty/smtc-two.windows-2025.txt	11	-lruntimeobject -lole32 -loleaut32 -luuid -luser32	two
+twenty/smtc.cpp	twenty/smtc-two.windows-2025.txt	11	-m32 -lruntimeobject -lole32 -loleaut32 -luuid -luser32	two
+twenty/gsave.cpp	twenty/gsave-life.windows-2025.txt	13	-lgdiplus -lgdi32 -luser32	life
+twenty/gsave.cpp	twenty/gsave-life.windows-2025.txt	13	-m32 -lgdiplus -lgdi32 -luser32	life
+twenty/gsave.cpp	twenty/gsave-own.windows-2025.txt	9	-lgdiplus -lgdi32 -luser32	own
+twenty/gsave.cpp	twenty/gsave-own.windows-2025.txt	9	-m32 -lgdiplus -lgdi32 -luser32	own
+twenty/gsave.cpp	twenty/gsave-levels.windows-2025.txt	12	-lgdiplus -lgdi32 -luser32	levels
+twenty/gsave.cpp	twenty/gsave-levels.windows-2025.txt	12	-m32 -lgdiplus -lgdi32 -luser32	levels
+twenty/gsave.cpp	twenty/gsave-two.windows-2025.txt	7	-lgdiplus -lgdi32 -luser32	two
+twenty/gsave.cpp	twenty/gsave-two.windows-2025.txt	7	-m32 -lgdiplus -lgdi32 -luser32	two
+twenty/gsave.cpp	twenty/gsave-lend.windows-2025.txt	9	-lgdiplus -lgdi32 -luser32	lend
+twenty/gsave.cpp	twenty/gsave-lend.windows-2025.txt	9	-m32 -lgdiplus -lgdi32 -luser32	lend
+twenty/gsave.cpp	twenty/gsave-lent.windows-2025.txt	12	-lgdiplus -lgdi32 -luser32	lent
+twenty/gsave.cpp	twenty/gsave-lent.windows-2025.txt	12	-m32 -lgdiplus -lgdi32 -luser32	lent
+twenty/gsave.cpp	twenty/gsave-pair.windows-2025.txt	11	-lgdiplus -lgdi32 -luser32	pair
+twenty/gsave.cpp	twenty/gsave-pair.windows-2025.txt	11	-m32 -lgdiplus -lgdi32 -luser32	pair
+twenty/gsave.cpp	twenty/gsave-first.windows-2025.txt	15	-lgdiplus -lgdi32 -luser32	first
+twenty/gsave.cpp	twenty/gsave-first.windows-2025.txt	15	-m32 -lgdiplus -lgdi32 -luser32	first
+twenty/gsave.cpp	twenty/gsave-where.windows-2025.txt	13	-lgdiplus -lgdi32 -luser32	where
+twenty/gsave.cpp	twenty/gsave-where.windows-2025.txt	13	-m32 -lgdiplus -lgdi32 -luser32	where
+twenty/gsave.cpp	twenty/gsave-window.windows-2025.txt	5	-lgdiplus -lgdi32 -luser32	window
+twenty/gsave.cpp	twenty/gsave-window.windows-2025.txt	5	-m32 -lgdiplus -lgdi32 -luser32	window
+twenty/pathgrad.c	twenty/pathgrad-centre.windows-2025.txt	27	-lgdiplus -lgdi32 -luser32	centre
+twenty/pathgrad.c	small32/pathgrad-centre.windows-2025.txt	27	-m32 -lgdiplus -lgdi32 -luser32	centre
+twenty/pathgrad.c	twenty/pathgrad-surround.windows-2025.txt	26	-lgdiplus -lgdi32 -luser32	surround
+twenty/pathgrad.c	twenty/pathgrad-surround.windows-2025.txt	26	-m32 -lgdiplus -lgdi32 -luser32	surround
+twenty/pathgrad.c	twenty/pathgrad-shapes.windows-2025.txt	22	-lgdiplus -lgdi32 -luser32	shapes
+twenty/pathgrad.c	small32/pathgrad-shapes.windows-2025.txt	22	-m32 -lgdiplus -lgdi32 -luser32	shapes
+twenty/pathgrad.c	twenty/pathgrad-blends.windows-2025.txt	22	-lgdiplus -lgdi32 -luser32	blends
+twenty/pathgrad.c	twenty/pathgrad-blends.windows-2025.txt	22	-m32 -lgdiplus -lgdi32 -luser32	blends
+twenty/pathgrad.c	twenty/pathgrad-wraps.windows-2025.txt	20	-lgdiplus -lgdi32 -luser32	wraps
+twenty/pathgrad.c	small32/pathgrad-wraps.windows-2025.txt	20	-m32 -lgdiplus -lgdi32 -luser32	wraps
+twenty/pathgrad.c	twenty/pathgrad-clear.windows-2025.txt	11	-lgdiplus -lgdi32 -luser32	clear
+twenty/pathgrad.c	twenty/pathgrad-clear.windows-2025.txt	11	-m32 -lgdiplus -lgdi32 -luser32	clear
+twenty/pathgrad2.c	twenty/pathgrad2-focus.windows-2025.txt	38	-lgdiplus -lgdi32 -luser32	focus
+twenty/pathgrad2.c	small32/pathgrad2-focus.windows-2025.txt	37	-m32 -lgdiplus -lgdi32 -luser32	focus
+twenty/pathgrad2.c	twenty/pathgrad2-scales.windows-2025.txt	39	-lgdiplus -lgdi32 -luser32	scales
+twenty/pathgrad2.c	small32/pathgrad2-scales.windows-2025.txt	37	-m32 -lgdiplus -lgdi32 -luser32	scales
+twenty/pathgrad2.c	twenty/pathgrad2-mixed.windows-2025.txt	7	-lgdiplus -lgdi32 -luser32	mixed
+twenty/pathgrad2.c	small32/pathgrad2-mixed.windows-2025.txt	7	-m32 -lgdiplus -lgdi32 -luser32	mixed
+twenty/pathgrad2.c	twenty/pathgrad2-gamma.windows-2025.txt	11	-lgdiplus -lgdi32 -luser32	gamma
+twenty/pathgrad2.c	small32/pathgrad2-gamma.windows-2025.txt	11	-m32 -lgdiplus -lgdi32 -luser32	gamma
+twenty/pathgrad2.c	twenty/pathgrad2-line.windows-2025.txt	9	-lgdiplus -lgdi32 -luser32	line
+twenty/pathgrad2.c	twenty/pathgrad2-line.windows-2025.txt	9	-m32 -lgdiplus -lgdi32 -luser32	line
+twenty/pathgrad2.c	twenty/pathgrad2-tiles.windows-2025.txt	14	-lgdiplus -lgdi32 -luser32	tiles
+twenty/pathgrad2.c	small32/pathgrad2-tiles.windows-2025.txt	14	-m32 -lgdiplus -lgdi32 -luser32	tiles
+twenty/pathgrad2.c	twenty/pathgrad2-turned.windows-2025.txt	20	-lgdiplus -lgdi32 -luser32	turned
+twenty/pathgrad2.c	small32/pathgrad2-turned.windows-2025.txt	20	-m32 -lgdiplus -lgdi32 -luser32	turned
+twenty/iconwhere.c	twenty/iconwhere-stock.windows-2025.txt	183	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	stock
+twenty/iconwhere.c	twenty/iconwhere-stock.windows-2025.txt	183	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	stock
+twenty/iconwhere.c	twenty/iconwhere-info.windows-2025.txt	395	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	info
+twenty/iconwhere.c	twenty/iconwhere-info.windows-2025.txt	395	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	info
+twenty/iconwhere.c	twenty/iconwhere-pidl.windows-2025.txt	395	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	pidl
+twenty/iconwhere.c	twenty/iconwhere-pidl.windows-2025.txt	395	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	pidl
+twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	27	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
+twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	27	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
+twenty/iconwhere.c	twenty/iconwhere-clsid.windows-2025.txt	6	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	clsid
+twenty/iconwhere.c	small32/iconwhere-clsid.windows-2025.txt	6	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	clsid
+twenty/iconwhere.c	twenty/iconwhere-folders.windows-2025.txt	1	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	folders
+twenty/iconwhere.c	twenty/iconwhere-folders.windows-2025.txt	1	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	folders
+twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	405	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	405	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/lfweight.c	twenty/lfweight-logfont.windows-2025.txt	88	-ldwrite	logfont
+twenty/lfweight.c	twenty/lfweight-logfont.windows-2025.txt	88	-m32 -ldwrite	logfont
+twenty/lfweight.c	twenty/lfweight-family.windows-2025.txt	69	-ldwrite	family
+twenty/lfweight.c	twenty/lfweight-family.windows-2025.txt	69	-m32 -ldwrite	family
+twenty/lfweight.c	twenty/lfweight-format.windows-2025.txt	88	-ldwrite	format
+twenty/lfweight.c	twenty/lfweight-format.windows-2025.txt	88	-m32 -ldwrite	format
+twenty/lfweight.c	twenty/lfweight-layout.windows-2025.txt	22	-ldwrite	layout
+twenty/lfweight.c	twenty/lfweight-layout.windows-2025.txt	22	-m32 -ldwrite	layout
+twenty/lfnames.c	twenty/lfnames-names.windows-2025.txt	260	-ldwrite	names
+twenty/lfnames.c	twenty/lfnames-names.windows-2025.txt	260	-m32 -ldwrite	names
+twenty/lfsweep.c	twenty/lfsweep-a.windows-2025.txt	104	-ldwrite	a
+twenty/lfsweep.c	twenty/lfsweep-a.windows-2025.txt	104	-m32 -ldwrite	a

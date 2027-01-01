@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] user32、comctl32：右对齐、居中的编辑框放得下整行字时不管滚过多少
+
+窄的时候把字滚到了后面，再变宽，真机照对齐重新摆，以前头几个字一直看不见。考题 tools/nt-answers/twenty/editwiden.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -959,6 +959,13 @@
+ 		es->text_width = 0;
+ 	/* no empty room is left behind the text */
+ 	es->x_offset = max(0, min(es->x_offset, es->text_width - (es->format_rect.right - es->format_rect.left)));
++}
++
++/* 单行的字横着滚了多少。右对齐和居中的，框放得下整行字时不管滚过多少，照对齐摆（真机 editwiden.c） */
++static INT EDIT_ScrollSL(const EDITSTATE *es)
++{
++	if ((es->style & (ES_RIGHT | ES_CENTER)) && es->format_rect.right - es->format_rect.left > es->text_width) return 0;
++	return es->x_offset;
+ }
+ 
+ /*********************************************************************
+@@ -1014,8 +1021,8 @@
+ 		EDIT_UpdateUniscribeData(es, NULL, 0);
+ 		if (es->ssa)
+ 			width = ScriptString_pSize(es->ssa)->cx;
+-		x += es->x_offset - es->format_rect.left;
+-		if (!es->x_offset)
++		x += EDIT_ScrollSL(es) - es->format_rect.left;
++		if (!EDIT_ScrollSL(es))
+ 		{
+ 			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
+ 			if (es->style & ES_RIGHT)
+@@ -1225,9 +1232,9 @@
+ 		}
+ 		x += EDIT_LineIndent(es, line_def) - es->x_offset;
+ 	} else {
+-		x = EDIT_LineX(es, index) - es->x_offset;
++		x = EDIT_LineX(es, index) - EDIT_ScrollSL(es);
+ 		w = es->format_rect.right - es->format_rect.left;
+-		if (!es->x_offset && w > es->text_width)
++		if (!EDIT_ScrollSL(es) && w > es->text_width)
+ 		{
+ 			if (es->style & ES_RIGHT)
+ 				x += w - es->text_width;
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -1036,6 +1036,13 @@
+ 		es->text_width = 0;
+ 	/* no empty room is left behind the text */
+ 	es->x_offset = max(0, min(es->x_offset, es->text_width - (es->format_rect.right - es->format_rect.left)));
++}
++
++/* 单行的字横着滚了多少。右对齐和居中的，框放得下整行字时不管滚过多少，照对齐摆（真机 editwiden.c） */
++static INT EDIT_ScrollSL(const EDITSTATE *es)
++{
++	if ((es->style & (ES_RIGHT | ES_CENTER)) && es->format_rect.right - es->format_rect.left > es->text_width) return 0;
++	return es->x_offset;
+ }
+ 
+ /*********************************************************************
+@@ -1091,8 +1098,8 @@
+ 		EDIT_UpdateUniscribeData(es, NULL, 0);
+ 		if (es->ssa)
+ 			width = ScriptString_pSize(es->ssa)->cx;
+-		x += es->x_offset - es->format_rect.left;
+-		if (!es->x_offset)
++		x += EDIT_ScrollSL(es) - es->format_rect.left;
++		if (!EDIT_ScrollSL(es))
+ 		{
+ 			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
+ 			if (es->style & ES_RIGHT)
+@@ -1302,9 +1309,9 @@
+ 		}
+ 		x += EDIT_LineIndent(es, line_def) - es->x_offset;
+ 	} else {
+-		x = EDIT_LineX(es, index) - es->x_offset;
++		x = EDIT_LineX(es, index) - EDIT_ScrollSL(es);
+ 		w = es->format_rect.right - es->format_rect.left;
+-		if (!es->x_offset && w > es->text_width)
++		if (!EDIT_ScrollSL(es) && w > es->text_width)
+ 		{
+ 			if (es->style & ES_RIGHT)
+ 				x += w - es->text_width;

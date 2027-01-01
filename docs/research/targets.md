@@ -112,6 +112,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第三批二十款 | 2026-12-31，v5-125 | 17 / 20 | 没分开数 | 18 / 20，十八款每款做成一件平常的事（v5-128）；剩 TrafficMonitor 缺 mfc140u（B271）、STranslate 自己要另装 .NET 10 |
 | 第四批二十款 | 2027-01-01，v5-127 | 16 / 20 | 没分开数 | 20 / 20，每款做成一件平常的事（v5-129） |
 | 第五批二十款 | 2027-01-01，v5-129 | 16 / 20 | 14 / 20 | 20 / 20 开得到，十六款做成一件平常的事（v5-130）；两款要另装 .NET，其中一款还要换成 OpenGL 画 |
+| 第六批二十款 | 2027-01-01，v5-130 | 18 / 20 | 15 / 20 | 20 / 20 开得到，十八款做成一件平常的事（v5-131）；Moonlight、Supersonic 要连别的电脑，只到设置页和登录框 |
 
 ## 测量记录
 
@@ -214,7 +215,46 @@ v5-128 补上最后一款：ScreenToGif 在画板上画几笔、录成动图、�
 同一天为了试 DirectX 12 另开了三款，不算进这一批：Godot 4.8 的三维场景第一次就画对，约 119 帧；Ruffle 放自己做的小动画（先补了着色器 5.1 版的资源数组）；
 Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，一开就退，要 `-e cmd`，B150）。
 
-四批合起来：头一次 9/14、14/20、17/20、16/20。
+### 第六批：再二十款没碰过的软件（2027-01-01，v5-130 那份底座，无窗口）
+
+都从官方或官方 GitHub 发布页下，GitHub 上的核对过摘要；Emacs、MKVToolNix、KeePass、RetroArch、Sublime Text、Audacious、Kdenlive、OpenRA、Explorer++
+官网没给摘要，只有加密连接。开以前换掉四款：Halloy 没有 Windows 包，Gephi 只有安装向导，darktable 的安装包拆不开，VirtualDub2 一开是许可框；
+换成 Aegisub、Helix、Audacious、WinDirStat。头一次十八款开得到主界面：
+
+| 软件 | 看到的 | 根 |
+|---|---|---|
+| calibre | 一开就退 | Python 对 NUL 问当前位置，我们答错误；Python 做的图形程序都会碰到（补丁 1036） |
+| Supersonic | 一开就崩 | 播放控制只有第一代接口（补丁 1037） |
+| Explorer++（开得到） | 信息栏发黑、文件夹图标是白纸 | GDI+ 借了程序的画面不还原（1038）；系统图标的编号和次序（1039） |
+| Sublime Text（开得到） | 标签和状态栏的字特别细 | 按 LOGFONT 挑字体时，没说粗细就给了最细的一份（1042） |
+| Moonlight（开得到） | 说没有能用的视频硬件解码 | Direct3D 11 的视频解码还没做（B316） |
+
+修后二十款全开得到：
+
+| 软件 | 框架 | 做成的事 |
+|---|---|---|
+| Supersonic | Go、Fyne、OpenGL | 到主界面，弹连服务器的框；没有服务器，停在这 |
+| calibre | PyQt 6 | 走完向导，主界面列出一本书和封面，阅读器打开一份文字 |
+| Emacs | 自己的界面 | 新建文件、写字、存盘 |
+| Kdenlive | KDE、MLT | 导入一段视频，读出参数，监看窗口有画面 |
+| Aegisub | wxWidgets | 写一行字幕，存成 .ass |
+| MKVToolNix | Qt 6 | 读进 mp4，合成出 mkv |
+| KeePass | WinForms、.NET Framework | 打开密码生成器 |
+| OpenRA | .NET、SDL 2 | 下好内容，开一局遭遇战 |
+| Explorer++ | Win32 | 进 C 盘、Program Files |
+| Sublime Text | 自绘 | 打字 |
+| Lapce | Rust、wgpu | 在里头的终端打 dir |
+| draw.io | Electron | 画一个方框，写上字 |
+| PrusaSlicer | wxWidgets、OpenGL 三维 | 打开一个方块，切好片 |
+| Audacious | GTK、Qt | 读进一段音频的曲目信息；台子没有声音设备，没放 |
+| PDFsam Basic | JavaFX | 把两页 PDF 转 90 度，存出来 |
+| Moonlight | Qt Quick | 只到设置页；要连另一台电脑才有画面（会在局域网里找电脑，看完就关） |
+| RetroArch | 自带界面、Direct3D 11 | 键盘翻菜单，列出游戏资料库 |
+| Bulk Crap Uninstaller | WinForms、.NET | 走完向导（联网的三样都没勾），搜到一个程序；没卸任何东西 |
+| WinDirStat | Win32 | 扫一个测试文件夹，色块图画对 |
+| Helix | 控制台 | 打字 |
+
+六批合起来：头一次 9/14、14/20、17/20、16/20、16/20、18/20。最近三批 50/60，离九成还差四款。
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

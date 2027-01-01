@@ -82,6 +82,7 @@ pub mod palette;
 pub mod params;
 pub mod path;
 pub mod pipe;
+pub mod playing;
 pub mod pointer;
 pub mod power;
 pub mod process;
