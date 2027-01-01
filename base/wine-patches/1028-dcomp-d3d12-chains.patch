@@ -1,0 +1,32 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：Direct3D 12 的合成画布，认它里头真正交画面的那一张
+
+自己写的 Direct3D 12（base/d3d12）的合成画布，后备缓冲是十二的，交画面走里头的一张 Direct3D 11 合成画布。
+SetContent 时先问一句（GetBuffer 带一个私有号），答得出就往后只跟里头那张打交道：取画面、私有引用、给设备加锁都照旧。
+别的画布不认这个号，走原来的路。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -53,13 +53,20 @@
+ {
+     struct node *n;
+     /* DXMT 0012。私有引用的寿命覆盖所有快照，不能在树锁里取还。 */
++    /* 自己写的 Direct3D 12（base/d3d12/pe/composed.h）：交画面的是它里头的一张，往后只跟那张打交道。别的画布不认这个号。 */
++    static const GUID shown = {0x8d1f6a04,0x2b5e,0x4c37,{0xa1,0x4f,0x6e,0x0b,0x93,0xd2,0x58,0x7c}};
+     static const GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
+     IUnknown *keep = NULL;
+     HRESULT hr;
+-    IDXGISwapChain1 *sc;
++    IDXGISwapChain1 *sc, *inner = NULL;
+     ID3D11Device *gpu;
+     DXGI_SWAP_CHAIN_DESC1 desc;
+     if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
++    if (IDXGISwapChain1_GetBuffer(sc,0,&shown,(void **)&inner) == S_OK && inner)
++    {
++        IDXGISwapChain1_Release(sc);
++        sc = inner;
++    }
+     if (FAILED(IDXGISwapChain1_GetDesc1(sc,&desc)))
+     {
+         IDXGISwapChain1_Release(sc);

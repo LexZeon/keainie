@@ -189,6 +189,7 @@ WIN_BOOL InitOnceBeginInitialize(INIT_ONCE *once, DWORD, WIN_BOOL *pending, void
     pthread_mutex_unlock(&once_lock);
     return TRUE;
 }
+WIN_BOOL ProcessIdToSessionId(DWORD, DWORD *session) { return *session = 1, TRUE; }
 WIN_BOOL InitOnceComplete(INIT_ONCE *once, DWORD, void *)
 {
     pthread_mutex_lock(&once_lock);

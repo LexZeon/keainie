@@ -5,6 +5,8 @@
 // 行为拿 tools/d3d12-probe 在真 Windows 上的答案对。没做到的方法答 E_NOTIMPL 并说一行（stubs-d3d12.h），不装作成功。
 // 画图的命令先录成一串（../kgpu.h 的 KGPU_OP_*），ExecuteCommandLists 时整串交给 Mac 那一半，一次过桥。
 #include "common.h"
+#include "shared.h"
+#include <d3d11_4.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include "stubs-d3d12.h"
@@ -113,6 +115,18 @@ struct DeviceRef {
     HRESULT __stdcall GetDevice(REFIID iid, void **out) override { return kgpu_get_device(iid, out); }
 
 struct Heap;
+// GetHeapProperties 答的标志里总说清这块内存放的是哪一类；GetDesc 的对齐给 0 的填上默认的（share12/align，真 Windows 两版一样）
+inline D3D12_HEAP_FLAGS heap_holds(const D3D12_RESOURCE_DESC &desc)
+{
+    if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    return desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES
+                                                                                                          : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+}
+inline UINT64 usual_alignment(const D3D12_RESOURCE_DESC &desc)
+{
+    return desc.SampleDesc.Count > 1 ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+}
+
 struct Resource final : Com<Stub_ID3D12Resource2> {
     D3D12_RESOURCE_DESC desc;
     D3D12_HEAP_PROPERTIES heap_properties = {};
@@ -122,8 +136,14 @@ struct Resource final : Com<Stub_ID3D12Resource2> {
     uint64_t contents = 0; // 程序能直接读写的缓冲：内容的地址
     uint64_t gpu_address = 0;
     bool direct = false; // 贴图：CPU 直接读写得了
+    kmt::Handle shared = 0; // 共用的：内核那一头的号
     ~Resource()
     {
+        if (shared) {
+            const kmt::Calls &calls = kmt::calls_for(kgpu_adapter_luid());
+            const kmt::Destroy gone = { calls.owner, shared, NULL, 0 };
+            calls.destroy(&gone);
+        }
         kgpu_drop(object);
         if (heap) heap->Release();
     }
@@ -445,9 +465,22 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
     };
     Waiter *waiters = NULL; // 挂了几个不设上限，满了就翻倍
     UINT waiting = 0, room = 0;
+    // 共用的（D3D12_FENCE_FLAG_SHARED，或者从句柄开出来的）：底下另有一个 Metal 事件，几头都推它、都等它。
+    // 这一头推的同时推它；别的一头推了，watcher 那条线程等到了再记到 value 上
+    D3D12_FENCE_FLAGS flags = D3D12_FENCE_FLAG_NONE;
+    kmt::Handle shared = 0;
+    uint64_t event = 0;
+    HANDLE watcher = NULL;
     explicit Fence(UINT64 initial) : value(initial), promised(initial) { InitializeCriticalSection(&lock); }
     ~Fence()
     {
+        if (watcher) {
+            tell(KGPU_EVENT_STOP, 0);
+            WaitForSingleObject(watcher, INFINITE);
+            CloseHandle(watcher);
+        }
+        kgpu_drop(event);
+        if (shared) kmt::calls_for(kgpu_adapter_luid()).destroy_sync(&shared);
         for (UINT i = 0; i < waiting; i++)
             if (waiters[i].gate) waiters[i].gate->drop();
         HeapFree(GetProcessHeap(), 0, waiters);
@@ -455,6 +488,43 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
     }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12Fence, ID3D12Fence1>(iid); }
     KGPU_CHILD
+    D3D12_FENCE_FLAGS __stdcall GetCreationFlags() override { return flags; }
+    void tell(uint32_t what, UINT64 about)
+    {
+        kgpu_event args = {};
+        args.what = what, args.event = event, args.value = about;
+        kgpu_call(KGPU_EVENT, &args);
+    }
+    void reach(UINT64 reached) // 别的一头推到了
+    {
+        EnterCriticalSection(&lock);
+        if (value < reached) value = reached;
+        if (promised < value) promised = value, promised_by = 0;
+        wake();
+        LeaveCriticalSection(&lock);
+    }
+    static DWORD WINAPI watch(void *raw)
+    {
+        Fence *fence = (Fence *)raw; // 析构时先叫停、等它走
+        kgpu_event wait = {};
+        wait.what = KGPU_EVENT_WAIT, wait.event = fence->event, wait.value = fence->value;
+        for (;;) {
+            const UINT64 before = wait.value;
+            if (kgpu_call(KGPU_EVENT, &wait) < 0 || wait.value <= before) return 0;
+            fence->reach(wait.value);
+        }
+    }
+    // 底下换成共用的事件：`object` 是别人建好的那一个，0 是新建
+    bool on_event(uint64_t &object)
+    {
+        kgpu_event args = {};
+        args.what = KGPU_EVENT_NEW, args.object = object, args.value = value;
+        if (kgpu_call(KGPU_EVENT, &args) < 0) return false;
+        event = args.event, object = args.object;
+        value = promised = args.value;
+        watcher = CreateThread(NULL, 65536, watch, this, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        return watcher != NULL;
+    }
     UINT64 __stdcall GetCompletedValue() override
     {
         EnterCriticalSection(&lock);
@@ -521,6 +591,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         if (promised < reached) promised = reached, promised_by = 0;
         wake();
         LeaveCriticalSection(&lock);
+        if (event) tell(KGPU_EVENT_SIGNAL, reached);
         return S_OK;
     }
     void wake() // 拿着锁调：该叫醒的叫醒
@@ -983,6 +1054,10 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         if (auto *op = push<kgpu_op_blend_factor>(KGPU_OP_BLEND_FACTOR)) memcpy(op->rgba, factor ? factor : ones, sizeof op->rgba);
     }
+    // 给调试工具看的记号，没有工具在看就什么也不做
+    void __stdcall SetMarker(UINT, const void *, UINT) override {}
+    void __stdcall BeginEvent(UINT, const void *, UINT) override {}
+    void __stdcall EndEvent() override {}
     // Metal 自己管资源在什么状态，用不着转换；只记有几道，一个计算编码器里的先后照它排（gpu.mm 的 compute_order）
     void __stdcall ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers) override
     {
@@ -1246,7 +1321,32 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
 
 static LONG told_failed; // 显卡没做成的命令缓冲，说到第几个了
 
+extern "C" HRESULT WINAPI KeainieCreateSwapChain(IUnknown *, IUnknown *, HWND, const DXGI_SWAP_CHAIN_DESC1 *, IDXGISwapChain1 **);
+
 struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
+    // 装着的 dxgi.dll 不是我们那份、是 DXMT 的时候（底座就是这样：D3D11 归它，D3D12 归我们），它建交换链先问拿来的设备认不认这个接口，
+    // 认的就交给它建。D3D12 拿来的是命令队列，在这里认，两家的 dxgi 就都用得上
+    struct ChainMaker {
+        virtual HRESULT __stdcall QueryInterface(REFIID iid, void **out) { return queue->QueryInterface(iid, out); }
+        virtual ULONG __stdcall AddRef() { return queue->AddRef(); }
+        virtual ULONG __stdcall Release() { return queue->Release(); }
+        virtual HRESULT __stdcall CreateSwapChain(IUnknown *factory, HWND window, const DXGI_SWAP_CHAIN_DESC1 *wanted, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *full, IDXGISwapChain1 **out)
+        {
+            HRESULT hr = KeainieCreateSwapChain(factory, queue, window, wanted, out);
+            if (SUCCEEDED(hr) && window && full && !full->Windowed) (*out)->SetFullscreenState(TRUE, NULL); // 文档：一建好就是全屏的
+            return hr;
+        }
+        CommandQueue *queue;
+        explicit ChainMaker(CommandQueue *owner) : queue(owner) {}
+    } chain_maker{this};
+    HRESULT __stdcall QueryInterface(REFIID iid, void **out) override
+    {
+        const GUID asks_for_chain = {0x6c030003, 0x460a, 0x4b19, {0x90, 0x9b, 0x38, 0xf9, 0x7d, 0x20, 0x3e, 0x45}};
+        if (!out || !IsEqualGUID(iid, asks_for_chain)) return Com::QueryInterface(iid, out);
+        AddRef();
+        *out = &chain_maker;
+        return S_OK;
+    }
     D3D12_COMMAND_QUEUE_DESC desc;
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandQueue>(iid); }
     KGPU_CHILD
@@ -1257,6 +1357,9 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     }
     // 时钟（文档「ID3D12CommandQueue::GetTimestampFrequency」「GetClockCalibration」）：GPU 时间戳就是 Metal 的，纳秒（苹果芯片上
     // GPU 和 CPU 的时间戳同一把尺，v5-38 量过），频率 10 亿；校准时问 Mac 那一半 GPU 现在几点，紧接着读 QueryPerformanceCounter
+    void KGPU_HOOKED SetMarker(UINT, const void *, UINT) override {}
+    void KGPU_HOOKED BeginEvent(UINT, const void *, UINT) override {}
+    void KGPU_HOOKED EndEvent() override {}
     HRESULT KGPU_HOOKED GetTimestampFrequency(UINT64 *frequency) override
     {
         if (!frequency) return E_INVALIDARG;
@@ -1974,10 +2077,205 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         return all ? S_OK : E_OUTOFMEMORY;
     }
-    HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS, REFIID iid, void **out) override
+    HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS flags, REFIID iid, void **out) override
     {
         if (!out) return E_INVALIDARG;
-        return made(new (std::nothrow) Fence(initial), iid, out);
+        Fence *fence = new (std::nothrow) Fence(initial);
+        if (fence && (flags & (D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER))) share(fence);
+        if (fence) fence->flags = flags;
+        return made(fence, iid, out);
+    }
+
+    // ---- 几个设备、几个进程共用（shared.h）。规矩照真 Windows Server 2022、2025：tools/nt-answers/twenty/share12.cpp ----
+    static const kmt::Calls &kernel() { return kmt::calls_for(kgpu_adapter_luid()); }
+    void share(Fence *fence) // 记不成的照样能用，只是要不到句柄
+    {
+        const kmt::Calls &calls = kernel();
+        kmt::CreateSync sync = {};
+        sync.device = calls.owner, sync.info.type = 3, sync.info.flags = 1 | 2; // D3DDDI_FENCE；Shared、NtSecuritySharing
+        uint64_t object = 0;
+        const LONG status = calls.owner ? calls.create_sync(&sync) : -1;
+        kmt::Message keep = { 0, kmt::KEEP_OBJECT, sync.sync, 0, 0, 0 };
+        const bool event = !status && fence->on_event(object);
+        keep.value = object;
+        if (event && kmt::say(calls, keep)) fence->shared = sync.sync;
+        else {
+            kgpu_trace("围栏共用不了：内核答 %08lx，事件%s建成", status, event ? "" : "没");
+            if (!status) calls.destroy_sync(&sync.sync);
+        }
+    }
+    // 建一张共用的贴图；记不成的当平常的建
+    bool share(Resource *resource, const kgpu_texture_create &like)
+    {
+        const kmt::Calls &calls = kernel();
+        if (!calls.owner) return false;
+        kgpu_texture_shared args = {};
+        args.texture = like;
+        if (kgpu_call(KGPU_TEXTURE_SHARED, &args) < 0) return false;
+        const D3D12_RESOURCE_DESC &desc = resource->desc;
+        kmt::About about = {};
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        about.id = ((UINT64)GetCurrentProcessId() << 40 ^ (UINT64)now.QuadPart << 7 ^ args.object << 20) & ~(UINT64)0x7f;
+        about.id |= (UINT64)(desc.Flags & 0x3f) << 1;
+        // 十一那边只开得出能当渲染目标、只有一级的二维贴图
+        about.dimension = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && like.mips == 1 ? 3 : kmt::ONLY_HERE | desc.Dimension;
+        const UINT words[12] = { (UINT)desc.Width, desc.Height, like.mips, desc.DepthOrArraySize, (UINT)desc.Format, desc.SampleDesc.Count, desc.SampleDesc.Quality, 0,
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE, 0 };
+        memcpy(about.desc, words, sizeof words);
+        const kmt::Standard standard = { 1, 0, 0 }; // D3DKMT_STANDARDALLOCATIONTYPE_EXISTINGHEAP
+        kmt::Allocation allocation = {};
+        UINT memory[12] = {};
+        allocation.memory = memory;
+        kmt::Create create = {};
+        create.device = calls.owner, create.data = &about, create.data_size = sizeof about, create.standard = &standard;
+        create.count = 1, create.allocations = &allocation;
+        create.flags = 1 | 2 | 1 << 5 | 1 << 6 | 1 << 16; // CreateResource、CreateShared、ExistingSysMem、NtSecuritySharing、StandardAllocation
+        bool kept = !calls.create(&create);
+        if (kept) {
+            kmt::Message keep = { 0, args.surface ? (UINT)kmt::KEEP_SURFACE : (UINT)kmt::KEEP_OBJECT, create.resource, 0, args.surface ? args.surface : args.object, 0 };
+            kept = kmt::say(calls, keep);
+            if (!kept) {
+                const kmt::Destroy gone = { calls.owner, create.resource, NULL, 0 };
+                calls.destroy(&gone);
+            }
+        }
+        if (!kept) {
+            kgpu_drop(args.texture.texture);
+            return false;
+        }
+        resource->object = args.texture.texture;
+        resource->shared = create.resource;
+        return true;
+    }
+    // 内核那一头开出来的做成资源。做不成的关掉
+    HRESULT adopt(const kmt::About &about, kmt::Handle handle, REFIID iid, void **out)
+    {
+        const kmt::Calls &calls = kernel();
+        Resource *resource = new (std::nothrow) Resource;
+        if (!resource) return E_OUTOFMEMORY;
+        resource->shared = handle; // 从这里起归它关
+        const UINT *d = about.desc, kind = about.dimension & ~kmt::ONLY_HERE; // 两边的维数是同一套数
+        const bool ours = !(about.id & 1);
+        D3D12_RESOURCE_DESC &desc = resource->desc;
+        desc = {};
+        desc.Dimension = (D3D12_RESOURCE_DIMENSION)kind;
+        desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+        desc.Width = d[0];
+        desc.SampleDesc.Count = 1;
+        UINT bind;
+        if (kind == D3D12_RESOURCE_DIMENSION_TEXTURE2D || ours) { // 这里建的一律照二维的格子记
+            desc.Height = d[kmt::HEIGHT], desc.DepthOrArraySize = (UINT16)d[kmt::LAYERS], desc.MipLevels = (UINT16)d[kmt::LEVELS], desc.Format = (DXGI_FORMAT)d[kmt::FORMAT];
+            desc.SampleDesc = { d[kmt::SAMPLES], d[kmt::QUALITY] }, bind = d[kmt::BIND];
+        } else if (kind == D3D12_RESOURCE_DIMENSION_TEXTURE1D) { // D3D11_TEXTURE1D_DESC：宽、级、层、格式、用法、绑
+            desc.Height = 1, desc.MipLevels = (UINT16)d[1], desc.DepthOrArraySize = (UINT16)d[2], desc.Format = (DXGI_FORMAT)d[3], bind = d[5];
+        } else if (kind == D3D12_RESOURCE_DIMENSION_TEXTURE3D) { // D3D11_TEXTURE3D_DESC1：宽、高、深、级、格式、用法、绑
+            desc.Height = d[1], desc.DepthOrArraySize = (UINT16)d[2], desc.MipLevels = (UINT16)d[3], desc.Format = (DXGI_FORMAT)d[4], bind = d[6];
+        } else {
+            resource->Release();
+            return E_INVALIDARG;
+        }
+        if (ours) desc.Flags = (D3D12_RESOURCE_FLAGS)(about.id >> 1 & 0x3f);
+        else {
+            // 十一建的都当几头能同时用
+            UINT flags = D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+            if (bind & D3D11_BIND_RENDER_TARGET) flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            if (bind & D3D11_BIND_UNORDERED_ACCESS) flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            if (bind & D3D11_BIND_DEPTH_STENCIL) flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+            desc.Flags = (D3D12_RESOURCE_FLAGS)flags;
+        }
+        resource->heap_properties = { D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 0, 0 };
+        resource->heap_flags = D3D12_HEAP_FLAG_SHARED | (ours ? heap_holds(desc) : D3D12_HEAP_FLAG_NONE);
+        kmt::Message find = { 0, kmt::FIND, handle, 0, 0, 0 };
+        kgpu_texture_shared args = {};
+        args.texture = texture_args(&desc);
+        HRESULT hr = E_INVALIDARG;
+        if (kmt::say(calls, find) && (find.kind == kmt::SURFACE || find.kind == kmt::OBJECT)) {
+            if (find.kind == kmt::SURFACE) args.surface = (uint32_t)find.value;
+            else args.object = find.value;
+            if (kgpu_call(KGPU_TEXTURE_SHARED, &args) >= 0) {
+                resource->object = args.texture.texture;
+                hr = resource->QueryInterface(iid, out);
+            }
+        }
+        resource->Release();
+        return hr;
+    }
+    HRESULT __stdcall CreateSharedHandle(ID3D12DeviceChild *object, const SECURITY_ATTRIBUTES *security, DWORD access, const WCHAR *name, HANDLE *handle) override
+    {
+        if (!object || !handle || access != GENERIC_ALL) return E_INVALIDARG; // 文档：权限眼下只有 GENERIC_ALL
+        ID3D12Resource2 *resource = NULL;
+        ID3D12Fence1 *fence = NULL;
+        kmt::Handle shared = 0;
+        if (SUCCEEDED(object->QueryInterface(IID_PPV_ARGS(&resource)))) shared = static_cast<Resource *>(resource)->shared, resource->Release();
+        else if (SUCCEEDED(object->QueryInterface(IID_PPV_ARGS(&fence)))) shared = static_cast<Fence *>(fence)->shared, fence->Release();
+        if (!shared) return E_INVALIDARG;
+        kmt::Named named(security, name);
+        HANDLE made = NULL;
+        switch ((UINT)kernel().share(1, &shared, &named.attributes, access, &made)) {
+        case 0: *handle = made; return S_OK;
+        case 0xC0000035: // STATUS_OBJECT_NAME_COLLISION、STATUS_OBJECT_TYPE_MISMATCH
+        case 0xC0000024: return DXGI_ERROR_NAME_ALREADY_EXISTS;
+        case 0xC0000022: return E_ACCESSDENIED;
+        default: return E_INVALIDARG;
+        }
+    }
+    HRESULT __stdcall OpenSharedHandle(HANDLE handle, REFIID iid, void **out) override
+    {
+        const HRESULT bad = HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
+        if (!out) return E_INVALIDARG;
+        *out = NULL;
+        const kmt::Calls &calls = kernel();
+        if (!handle || !calls.owner) return bad;
+        kmt::About about = {};
+        kmt::Opened opened = {};
+        if ((UINT_PTR)handle & 0xc0000000) { // IDXGIResource::GetSharedHandle 给的老句柄
+            kmt::OpenGlobal open = {};
+            open.device = calls.owner, open.global = (kmt::Handle)(UINT_PTR)handle, open.count = 1, open.allocations = &opened;
+            open.data = &about, open.data_size = sizeof about;
+            return calls.open_global(&open) ? bad : adopt(about, open.resource, iid, out);
+        }
+        char none;
+        kmt::OpenHandle open = {};
+        open.device = calls.owner, open.handle = handle, open.count = 1, open.allocations = &opened;
+        open.data = &about, open.data_size = sizeof about, open.total = &none;
+        const LONG status = calls.open(&open);
+        if (!status) {
+            if (open.sync) calls.destroy_sync(&open.sync);
+            if (open.mutex) calls.destroy_mutex(&open.mutex);
+            return adopt(about, open.resource, iid, out);
+        }
+        kmt::OpenSync sync = {};
+        sync.handle = handle, sync.device = calls.owner;
+        if (calls.open_sync(&sync)) {
+            kgpu_trace("开共享句柄 %p：当资源答 %08lx，也不是围栏", handle, status);
+            return bad;
+        }
+        kmt::Message find = { 0, kmt::FIND, sync.sync, 0, 0, 0 };
+        Fence *fence = new (std::nothrow) Fence(0);
+        if (!fence) {
+            calls.destroy_sync(&sync.sync);
+            return E_OUTOFMEMORY;
+        }
+        fence->shared = sync.sync;
+        fence->flags = D3D12_FENCE_FLAG_SHARED;
+        // 事件只在一个进程里共用得了：Metal 没有公开的办法把它交给不是自己用 XPC 连着的进程
+        const bool found = kmt::say(calls, find) && find.kind == kmt::OBJECT && fence->on_event(find.value);
+        const HRESULT hr = found ? fence->QueryInterface(iid, out) : E_INVALIDARG;
+        fence->Release();
+        return hr;
+    }
+    HRESULT __stdcall OpenSharedHandleByName(const WCHAR *name, DWORD access, HANDLE *handle) override
+    {
+        if (!handle) return E_INVALIDARG;
+        *handle = NULL;
+        if (!name || !access) return E_INVALIDARG;
+        const kmt::Calls &calls = kernel();
+        kmt::Named named(NULL, name);
+        kmt::FindName find = { access, &named.attributes, NULL };
+        if (!calls.owner || (calls.find(&find) && calls.find_sync(&find))) return HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
+        *handle = find.handle;
+        return S_OK;
     }
     HRESULT __stdcall CreateDescriptorHeap(const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid, void **out) override
     {
@@ -2434,7 +2732,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (!resource) return E_OUTOFMEMORY;
         resource->desc = *desc;
         resource->heap_properties = *properties;
-        resource->heap_flags = heap_flags;
+        resource->heap_flags = heap ? heap_flags : heap_flags | heap_holds(*desc);
+        if (!desc->Alignment) resource->desc.Alignment = usual_alignment(*desc);
         if (heap) {
             heap->AddRef();
             resource->heap = static_cast<ID3D12Heap *>(heap);
@@ -2474,8 +2773,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
             args.zeroed = !heap && !(heap_flags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED);
             resource->direct = cpu_sees(*properties) && desc->SampleDesc.Count == 1;
             if (resource->direct) args.use |= KGPU_USE_CPU;
-            status = kgpu_call(KGPU_TEXTURE_CREATE, &args);
-            resource->object = args.texture;
+            if (!heap && (heap_flags & D3D12_HEAP_FLAG_SHARED) && !resource->direct && share(resource, args)) status = 0;
+            else {
+                status = kgpu_call(KGPU_TEXTURE_CREATE, &args);
+                resource->object = args.texture;
+            }
             if (resource->desc.MipLevels == 0) resource->desc.MipLevels = (UINT16)full_chain(resource->desc); // 文档：0 是一直到 1x1
         }
         if (status < 0 || !resource->object) {
@@ -3552,7 +3854,14 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         if (!out) return E_INVALIDARG;
         *out = NULL;
         IDXGIAdapter *adapter = NULL;
+        // 工厂是 DXMT 的（底座）就没有这个私话，走公开的问法
         HRESULT hr = factory->QueryInterface(KGPU_FIRST_ADAPTER, (void **)&adapter);
+        IDXGIFactory *plain = NULL;
+        if (FAILED(hr)) hr = factory->QueryInterface(IID_PPV_ARGS(&plain));
+        if (plain) {
+            hr = plain->EnumAdapters(0, &adapter);
+            plain->Release();
+        }
         HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
         IDXGIOutput *first = NULL;
         for (UINT i = 0; SUCCEEDED(hr); i++) {
@@ -3728,9 +4037,12 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
     }
 };
 
+#include "composed.h"
+
 extern "C" HRESULT WINAPI KeainieCreateSwapChain(IUnknown *factory, IUnknown *owner, HWND window, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGISwapChain1 **out)
 {
     if (!out) return DXGI_ERROR_INVALID_CALL;
+    if (!window && owner && desc && factory) return compose(factory, owner, desc, out);
     *out = NULL;
     if (!owner || !window || !desc || !factory) return DXGI_ERROR_INVALID_CALL;
     // 真 Windows（探针 swap_rules）：给设备不给队列、缓冲少于 2 个、不是翻转模型、sRGB 格式都答 DXGI_ERROR_INVALID_CALL

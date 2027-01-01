@@ -92,7 +92,7 @@
 | B285 | 底座：鼠标当指针给（`EnableMouseInPointer`、`WM_POINTER*`、`GetPointerInfo` 一家）写真了，十五份答案对上（`twenty/mouseptr.c`）。剩零碎：标题栏上多问一次 `WM_NCHITTEST`；标题栏的 `WM_NCMOUSELEAVE` 不会自己来；横滚那条 `POINTER_INFO` 的时间；触摸板、笔还都算鼠标（真的笔、手指 Mac 上没有）；看得见、又没带 `WS_EX_NOACTIVATE` 的输入口窗口没问过；手势库的触摸平滑、横划没做 | 1 | 2 | — | 剩零碎 |
 | B286 | 底座：改系统参数（`SystemParametersInfo` 的 SET）只收一个整数的那些和拖动、双击、前台锁；带结构的（动画、标题栏字体、高对比度）答失败。界面动画默认照服务器版答关着，桌面版 Windows 默认是开的，要问过再改 | 1 | 1 | — | 待做 |
 | B287 | 底座：合成器和拼接器剩下的零碎。`SetTransformParent` 只记着；WinRT 可视块的背面、边缘、合成方式还答没做（引擎里已经有）；拼接器不写 Aon9、RDEF，函数里有子程序、接口调用的连不了；Direct2D 里还标着「没做」的画图函数没成批扫过；ClearType 写字不该改目标的透明度；录下来的命令在裁剪里又清一次屏、直接往目标上叠的走离屏那条路，慢一点；只放掉 D3D11 的栅栏、设备还在的，等着它的事件真 Windows 会响、我们不响 | 1 | 1 | — | 待做，有软件碰到再说 |
-| B288 | 底座：着色器这一路剩下的。编译器没做的写法：`fma`、`double` 一整套、`class`、`interface`、`namespace`、`msad4`、`EvaluateAttributeSnapped`、5.1 贴图数组动态下标；从结构化缓冲取整个结构时同一处重复读几遍（真 Windows 5 次、我们 20 次）；显卡翻译层：剔除距离不管，保守深度写反时整格丢掉（[报告](docs/research/hlsl.md)） | 2 | 2 | — | 待做 |
+| B288 | 底座：着色器这一路剩下的。编译器没做的写法：`fma`、`double` 一整套、`class`、`interface`、`namespace`、`msad4`、`EvaluateAttributeSnapped`；从结构化缓冲取整个结构时同一处重复读几遍（真 Windows 5 次、我们 20 次）；显卡翻译层：剔除距离不管，保守深度写反时整格丢掉（[报告](docs/research/hlsl.md)） | 2 | 2 | — | 待做 |
 | B289 | 底座：`C:\Windows\System32`、`SysWOW64` 能写了（[ADR 0406](docs/adr/0406-system32-is-a-layer.md)，四行题一字不差，INF 装进 11 号夹、`regsvr32`、`VerInstallFile` 都通）。还差：`WindowsPowerShell\v1.0\Modules` 里放不了程序自己的模块；`C:\Windows` 底下别的只读地挂着的（Mono、Gecko、winsxs）没逐个问过；拿一款真的老安装程序从头装一遍 | 1 | 2 | — | 剩零碎 |
 | B290 | 底座：「已知夹子」还差的（`Libraries`、`CD Burning`、`CredentialManager`、`Ringtones`、Local 开头的几个……）和路径大小写（真 Windows 是 `C:\Users`、`C:\Windows`）；`twenty/knownfolders.c` 现在 93/170。文件类剩的缩略图、内容属性、查询对象也记在这里（[报告](docs/research/storage.md)） | 2 | 2 | — | 待做 |
 | B291 | 底座：自己画、又要半透明或挖颜色的子窗口（Windows 8 起的分层子窗口）。现在照不透明的画；要给它们各配一张画布，上屏时照先后叠，底下的父窗口、兄弟不让开。没有底图的那几种已经照真答案做了（`twenty/barewin.cpp`，差的行都是这一类） | 2 | 1 | — | 待做 |
@@ -109,8 +109,9 @@
 | B303 | 底座：控制台别名（`AddConsoleAlias` 一类）和 `doskey.exe`，每个程序各一份历史；不回显时进不进历史没问过。别名的答案有了（lineedit.c 的 alias 段），没写（[报告](docs/research/cmdline.md)） | 3 | 2 | — | 待做 |
 | B304 | 底座：图像类剩的：PNG 的拍摄方向和标题要写成 XMP，存图带缩略图、读自带缩略图，十位视频的抖动；`certutil -decodehex`、`-hashfile` | 2 | 2 | — | 待做 |
 | B305 | 底座：文件的缩略图（补丁 1025，[报告](docs/research/file-pictures.md)）剩：别家登记的缩略图处理程序、缩略图缓存（`IThumbnailCache`）、老接口 `IExtractImage`、视频的缩略图、小图标外面那圈框 | 3 | 2 | — | 待做 |
-| B306 | 底座：成品里 D3D12 一直不通（64 位 d3d12.dll 是 Wine 的，要 wined3d 的 dxgi 私有接口，成品的 dxgi 是 DXMT 的；照出来的是 Neovide）。把自己写的 `base/d3d12` 装进成品，命令队列认 DXMT 的 `IMTLSwapChainFactory`（试通过：找得到显卡、建得了设备），再补合成画布认 D3D12（要 D3D12 和 D3D11 共用贴图） | 4 | 3 | — | 待做，下一件 |
+| B306 | 底座：自己写的 DirectX 12 进成品以后剩的（[ADR 0407](docs/adr/0407-own-d3d12-in-the-base.md)）：共享整个堆没做；共享围栏跨不了进程（Metal 没有公开办法）；32 位没有；合成画布每张多拷两回，也不按拍子限速（1280×720 每秒 160 张、半个核） | 2 | 3 | — | 待做 |
 | B307 | 底座：进程表剩的（[考题](tools/nt-answers/twenty/proctable.c)）：32 位程序读不到线程后面那段扩展、作业号和共享内存的承诺量空着、第 148 类没有 | 1 | 1 | — | 待做 |
+| B308 | 底座：系统加密连接剩的（[报告](docs/research/tls-records.md)）：程序说不要哪些签名、交换、校验的算法还不管；空数据不写空段；1.3 版不给（Windows 10 默认也没有） | 1 | 2 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

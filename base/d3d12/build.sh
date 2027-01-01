@@ -25,14 +25,15 @@ translator=$(cat "$here"/dxil/*.cpp "$here"/dxil/*.h "$here/unix/store.h" | shas
 flags=(-std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti -fno-weak
     -shared -static -Wl,--strip-debug -Wl,--no-insert-timestamp -Wl,--disable-auto-image-base -Wl,--enable-stdcall-fixup -I"$gen")
 for dll in dxgi d3d12; do
-    x86_64-w64-mingw32-g++ "${flags[@]}" -o "$out/x86_64-windows/$dll.dll" "$here/pe/$dll.cpp" "$here/pe/$dll.def" -lntdll -luuid
+    x86_64-w64-mingw32-windres "-DNAME=$dll" -O coff -o "$gen/$dll-version.o" "$here/pe/version.rc"
+    x86_64-w64-mingw32-g++ "${flags[@]}" -o "$out/x86_64-windows/$dll.dll" "$here/pe/$dll.cpp" "$gen/$dll-version.o" "$here/pe/$dll.def" -lntdll -luuid
     # Wine（默认运行时）只给带「内置」记号的 dll 装旁边的 unix 库：记号是 DOS 头后面那段小程序的位置上写一行字（DXMT 的 dll 也是这样）。
     # 那段小程序只在 DOS 下才跑，真 Windows 和底座都不看它
     python3 -I "$here/mark_builtin.py" "$out/x86_64-windows/$dll.dll"
     python3 -I "$here/check_dll.py" "$out/x86_64-windows/$dll.dll"
     # -fno-c++-static-destructors：全局的表活到进程结束。程序没等显卡做完就退出时，编命令的线程还在查它们，析构了就崩（v5-70 审查员量的，6 次崩 6 次）
     # 两份 .so 同一份代码，会装进同一个进程：Objective-C 的类名要各自不同，不然系统认成同一个类（-DKeainiePipeline=…）
-    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -fno-c++-static-destructors -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" "-DKeainieRoot=KeainieRoot_$dll" "-DKeainieQueryHeap=KeainieQueryHeap_$dll" "-DKeainieWindow=KeainieWindow_$dll" "-DKeainieTypedViews=KeainieTypedViews_$dll" "-DKEAINIE_TRANSLATOR=\"$translator\"" \
-        -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.mm" "$here/dxil/dxil.cpp" -framework Metal -framework QuartzCore -framework Foundation
+    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -fno-c++-static-destructors -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" "-DKeainieRoot=KeainieRoot_$dll" "-DKeainieEvent=KeainieEvent_$dll" "-DKeainieQueryHeap=KeainieQueryHeap_$dll" "-DKeainieWindow=KeainieWindow_$dll" "-DKeainieTypedViews=KeainieTypedViews_$dll" "-DKEAINIE_TRANSLATOR=\"$translator\"" \
+        -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.mm" "$here/dxil/dxil.cpp" -framework Metal -framework QuartzCore -framework IOSurface -framework Foundation
 done
 ls -l "$out/x86_64-windows" "$out/x86_64-unix"

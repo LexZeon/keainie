@@ -26,6 +26,8 @@ enum kgpu_call {
     KGPU_DESCRIBE,          /* struct kgpu_describe */
     KGPU_HEAP_MEMORY,       /* struct kgpu_heap_memory */
     KGPU_TEXTURE_BYTES,     /* struct kgpu_texture_bytes */
+    KGPU_TEXTURE_SHARED,    /* struct kgpu_texture_shared */
+    KGPU_EVENT,             /* struct kgpu_event */
     KGPU_CALL_COUNT
 };
 
@@ -58,6 +60,24 @@ struct kgpu_texture_create {
     uint64_t texture;     /* 出：句柄，0 是没建成 */
     uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
     uint32_t zeroed, reserved; /* 1：单独建的，里头要是 0（没说 CREATE_NOT_ZEROED）。放进堆的看堆 */
+};
+
+/* 几个设备、几个进程共用的纹理。一张、一级、不多重采样、不是深度、不压缩的二维纹理放在 IOSurface 上，别的进程凭号也拿得到；
+ * 别的几种只在这个进程里共用，凭 Metal 对象拿 */
+struct kgpu_texture_shared {
+    struct kgpu_texture_create texture; /* 照它建；heap 不看 */
+    uint64_t object;  /* 进：这个进程里别人建好的 MTLTexture，0 是没有；出：这一张是哪个 Metal 对象（不带引用） */
+    uint32_t surface; /* 进：第几号 IOSurface，0 是新建；出：底下是第几号，0 是没用 IOSurface */
+    uint32_t reserved;
+};
+
+/* 共用的围栏底下是一个 MTLSharedEvent。别的接口（Direct3D 11）在显卡上推它，这一头开一条线程等着 */
+enum kgpu_event_what { KGPU_EVENT_NEW, KGPU_EVENT_SIGNAL, KGPU_EVENT_WAIT, KGPU_EVENT_STOP };
+struct kgpu_event {
+    uint32_t what, reserved;
+    uint64_t event;  /* NEW 出：句柄；别的进：句柄 */
+    uint64_t object; /* NEW 进：别人建好的 MTLSharedEvent，0 是新建；出：是哪个 Metal 对象（不带引用） */
+    uint64_t value;  /* NEW 新建时进、SIGNAL 进：值；WAIT 进：等到比它大，出：到了多少（STOP 以后答原样） */
 };
 
 /* CPU 直接读写一级 mip 的一块（WriteToSubresource、ReadFromSubresource）。纹理得是带 KGPU_USE_CPU 建的，或者放在 CPU 看得见的堆里 */

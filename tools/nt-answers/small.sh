@@ -27,6 +27,7 @@ ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 unset KEAINIE_BASE_HOME
 unset KEAINIE_BASE_BATCH
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_LANG=en-US
+export KEAINIE_D3D12_SHADER_STORE= # 不写进用户的着色器文件夹
 
 # 每份题要一个自己的底座文件夹，头一回开门在里面摆登记项的种子和各个 dll 的映像，一份五十来 MB，一百多份就是 6 GB。
 # 先拿一个空程序备好一份，每份题用它的 APFS 克隆（盘上不多占），跑完就删，留着的只有答案和报错

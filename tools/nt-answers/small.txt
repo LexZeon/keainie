@@ -2256,3 +2256,40 @@ twenty/proctable.c	twenty/proctable-help.windows-2025.txt	2	-lntdll -lpsapi	help
 twenty/proctable.c	twenty/proctable-help.windows-2025.txt	2	-m32 -lntdll -lpsapi	help
 twenty/sysver.c	twenty/sysver-all.windows-2025.txt	41	-lversion	all
 twenty/sysver.c	twenty/sysver-all.windows-2025.txt	41	-m32 -lversion	all
+twenty/hlslarr.cpp	twenty/hlslarr-list.windows-2025.txt	201	-ld3dcompiler -ld3d12 -ldxguid	list
+twenty/hlslarr.cpp	twenty/hlslarr-list.windows-2025.txt	201	-m32 -ld3dcompiler -ld3d12 -ldxguid	list
+twenty/hlslarr.cpp	twenty/hlslarr-open.windows-2025.txt	210	-ld3dcompiler -ld3d12 -ldxguid	open
+twenty/hlslarr.cpp	twenty/hlslarr-open.windows-2025.txt	210	-m32 -ld3dcompiler -ld3d12 -ldxguid	open
+twenty/hlslarr.cpp	twenty/hlslarr-run.windows-2025.txt	101	-ld3dcompiler -ld3d12 -ldxguid	run
+twenty/share12.cpp	twenty/share12-open.windows-2025.txt	52	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	open
+twenty/share12.cpp	twenty/share12-make.windows-2025.txt	30	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	make
+twenty/share12.cpp	twenty/share12-more.windows-2025.txt	15	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	more
+twenty/share12.cpp	twenty/share12-align.windows-2025.txt	22	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	align
+twenty/share12.cpp	twenty/share12-fence.windows-2025.txt	16	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	fence
+twenty/share12.cpp	twenty/share12-names.windows-2025.txt	8	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	names
+twenty/share12.cpp	twenty/share12-comp.windows-2025.txt	27	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	comp
+twenty/share12.cpp	twenty/share12-chain.windows-2025.txt	37	-ld3d11 -ld3d12 -ldxgi -ldcomp -lole32 -luser32	chain
+twenty/tlsparts.c	twenty/tlsparts-12-sizes.windows-2025.txt	4	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-sizes
+twenty/tlsparts.c	twenty/tlsparts-12-sizes.windows-2025.txt	4	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-sizes
+twenty/tlsparts.c	twenty/tlsparts-12-short.windows-2025.txt	23	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-short
+twenty/tlsparts.c	twenty/tlsparts-12-short.windows-2025.txt	23	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-short
+twenty/tlsparts.c	twenty/tlsparts-12-two.windows-2025.txt	18	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-two
+twenty/tlsparts.c	twenty/tlsparts-12-two.windows-2025.txt	18	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-two
+twenty/tlsparts.c	twenty/tlsparts-12-odd.windows-2025.txt	10	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-odd
+twenty/tlsparts.c	twenty/tlsparts-12-odd.windows-2025.txt	10	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-odd
+twenty/tlsparts.c	twenty/tlsparts-12-end.windows-2025.txt	7	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-end
+twenty/tlsparts.c	twenty/tlsparts-12-end.windows-2025.txt	7	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-end
+twenty/tlsparts.c	twenty/tlsparts-12-big.windows-2025.txt	1	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-big
+twenty/tlsparts.c	twenty/tlsparts-12-big.windows-2025.txt	1	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-big
+twenty/tlsparts.c	twenty/tlsparts-12-hello.windows-2025.txt	12	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-hello
+twenty/tlsparts.c	twenty/tlsparts-12-hello.windows-2025.txt	12	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-hello
+twenty/tlsparts.c	twenty/tlsparts-12-switches.windows-2025.txt	10	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-switches
+twenty/tlsparts.c	twenty/tlsparts-12-switches.windows-2025.txt	10	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-switches
+twenty/tlsparts.c	twenty/tlsparts-12c-sizes.windows-2025.txt	4	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-sizes
+twenty/tlsparts.c	twenty/tlsparts-12c-sizes.windows-2025.txt	4	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-sizes
+twenty/tlsparts.c	twenty/tlsparts-12c-short.windows-2025.txt	23	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-short
+twenty/tlsparts.c	twenty/tlsparts-12c-short.windows-2025.txt	23	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-short
+twenty/tlsparts.c	twenty/tlsparts-12c-big.windows-2025.txt	1	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-big
+twenty/tlsparts.c	twenty/tlsparts-12c-big.windows-2025.txt	1	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12c-big
+twenty/tlsparts.c	twenty/tlsparts-12-box.windows-2025.txt	12	-lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-box
+twenty/tlsparts.c	twenty/tlsparts-12-box.windows-2025.txt	12	-m32 -lsecur32 -lcrypt32 -ladvapi32 -lntdll	12-box

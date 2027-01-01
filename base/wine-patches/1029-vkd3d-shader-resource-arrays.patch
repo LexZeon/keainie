@@ -1,0 +1,1304 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d-shader：着色器 5.1 版的资源数组
+
+wgpu 一家（Ruffle、iced、Bevy、Rerun）的 DirectX 12 着色器里都有 SamplerState heap[2048] 这样的写法，以前编不过。
+照真 Windows 的编译器答的写：整个数组只声明一次，不限个数的尾是 ~0；取用写「起点加下标」，多维展平，
+NonUniformResourceIndex 带记号；编号按（区，位置）排；ConstantBuffer<T> 数组；不限个数的贴图、采样器要开关；
+5.0 版写 space、变下标都不认；反射和字节码里几处标志（比较采样器、多采样的采样数、计数器）跟着改对。
+资源数组不再整个抄进局部变量，不限个数的也不再一格格绕。
+考题 tools/nt-answers/twenty/hlslarr.cpp，对真机 512 行一字不差。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.h
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.h
+@@ -477,6 +477,8 @@
+                                        HLSL_PRIMITIVE_LINEADJ | HLSL_PRIMITIVE_TRIANGLEADJ)
+ 
+ #define HLSL_ARRAY_ELEMENTS_COUNT_IMPLICIT 0
++/* 5.1 版不限个数的资源数组（Texture2D t[]）。 */
++#define HLSL_ARRAY_ELEMENTS_COUNT_UNBOUNDED 0xffffffffu
+ 
+ /* Reservation of a register and/or an offset for objects inside constant buffers, to be used as a
+  *   starting point of their allocation. They are available through the register(·) and the
+@@ -796,6 +798,7 @@
+     HLSL_OP1_MIPS,
+     HLSL_OP1_NOISE,
+     HLSL_OP1_NEG,
++    HLSL_OP1_NON_UNIFORM,
+     HLSL_OP1_RCP,
+     HLSL_OP1_RASTERIZER_SAMPLE_POS,
+     HLSL_OP1_REINTERPRET,
+@@ -919,6 +922,12 @@
+     struct hlsl_src rel_offset;
+     unsigned int const_offset;
+     struct hlsl_type *data_type;
++
++    /* ConstantBuffer<T> 的数组：先挑第几个缓冲（rel_buffer 加 const_buffer），上面两项是缓冲里头的位置。 */
++    struct hlsl_src rel_buffer;
++    unsigned int const_buffer;
++    /* 下标里用过 NonUniformResourceIndex()。 */
++    bool non_uniform;
+ };
+ 
+ /* Whether the path has been lowered to an offset or not. */
+@@ -1187,6 +1196,10 @@
+ 
+     bool manually_packed_elements;
+     bool automatically_packed_elements;
++
++    /* 用 ConstantBuffer<T> 声明的，不是 cbuffer {}。数组的话：几维，一共几个（不是数组的是 0 和 1）。 */
++    bool is_object;
++    unsigned int array_dims, array_count;
+ };
+ 
+ struct hlsl_ctx
+@@ -1355,6 +1368,7 @@
+     bool semantic_compat_mapping;
+     bool child_effect;
+     bool include_empty_buffers;
++    bool unbounded_resource_arrays;
+     bool warn_implicit_truncation;
+     bool double_as_float_alias;
+ };
+@@ -1937,6 +1951,8 @@
+ unsigned int hlsl_type_element_count(const struct hlsl_type *type);
+ bool hlsl_type_is_minimum_precision(const struct hlsl_type *type);
+ bool hlsl_type_is_resource(const struct hlsl_type *type);
++bool hlsl_var_is_resource_range(const struct hlsl_ctx *ctx, const struct hlsl_ir_var *var);
++struct hlsl_type *hlsl_var_get_buffer_type(const struct hlsl_ir_var *var);
+ bool hlsl_type_is_shader(const struct hlsl_type *type);
+ bool hlsl_type_is_patch_array(const struct hlsl_type *type);
+ bool hlsl_type_is_primitive_array(const struct hlsl_type *type);
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.c
+@@ -332,8 +332,24 @@
+         default:
+             return NULL;
+     }
++}
++
++/* 5.1 版的资源：整个数组算一个，声明一次范围就完，用到哪一格都一样，用途也只记一份（hlslarr.cpp 的 asm 段）。 */
++bool hlsl_var_is_resource_range(const struct hlsl_ctx *ctx, const struct hlsl_ir_var *var)
++{
++    return hlsl_version_ge(ctx, 5, 1) && hlsl_type_is_resource(var->data_type);
+ }
+ 
++/* 变量在它那个常数缓冲里的样子：ConstantBuffer<T> 的数组，每个缓冲里只有一个 T。 */
++struct hlsl_type *hlsl_var_get_buffer_type(const struct hlsl_ir_var *var)
++{
++    struct hlsl_type *type = var->data_type;
++
++    for (unsigned int i = 0; var->buffer && i < var->buffer->array_dims; ++i)
++        type = type->e.array.type;
++    return type;
++}
++
+ bool hlsl_type_is_resource(const struct hlsl_type *type)
+ {
+     switch (type->class)
+@@ -913,6 +929,9 @@
+     deref->rel_offset.node = NULL;
+     deref->const_offset = 0;
+     deref->data_type = NULL;
++    deref->rel_buffer.node = NULL;
++    deref->const_buffer = 0;
++    deref->non_uniform = false;
+ 
+     if (path_len == 0)
+     {
+@@ -941,6 +960,9 @@
+     deref->path_len = 0;
+     deref->rel_offset.node = NULL;
+     deref->const_offset = 0;
++    deref->rel_buffer.node = NULL;
++    deref->const_buffer = 0;
++    deref->non_uniform = false;
+ 
+     VKD3D_ASSERT(chain);
+     if (chain->type == HLSL_IR_INDEX)
+@@ -1606,6 +1628,8 @@
+ 
+         if (obj_count == 0)
+             continue;
++        if (hlsl_var_is_resource_range(ctx, var))
++            obj_count = 1;
+ 
+         if (!(var->objects_usage[k] = hlsl_calloc(ctx, obj_count, sizeof(*var->objects_usage[0]))))
+         {
+@@ -1691,6 +1715,9 @@
+ 
+     hlsl_src_remove(&deref->rel_offset);
+     deref->const_offset = 0;
++    hlsl_src_remove(&deref->rel_buffer);
++    deref->const_buffer = 0;
++    deref->non_uniform = false;
+ }
+ 
+ /* Initializes a simple variable dereference, so that it can be passed to load/store functions. */
+@@ -3321,6 +3348,7 @@
+         buffer->reservation = *reservation;
+     buffer->annotations = annotations;
+     buffer->loc = *loc;
++    buffer->array_count = 1;
+     list_add_tail(&ctx->buffers, &buffer->entry);
+     return buffer;
+ }
+@@ -3937,6 +3965,7 @@
+         [HLSL_OP1_LOGIC_NOT]    = "!",
+         [HLSL_OP1_MIPS]         = "mips",
+         [HLSL_OP1_NEG]          = "-",
++        [HLSL_OP1_NON_UNIFORM]  = "nonuniform",
+         [HLSL_OP1_NOISE]        = "noise",
+         [HLSL_OP1_RASTERIZER_SAMPLE_POS] = "GetRenderTargetSamplePosition",
+         [HLSL_OP1_RCP]          = "rcp",
+@@ -5287,6 +5316,11 @@
+                 ctx->include_empty_buffers = option->value;
+                 break;
+ 
++            case VKD3D_SHADER_COMPILE_OPTION_D3DCOMPILE_FLAGS:
++                /* D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES */
++                ctx->unbounded_resource_arrays = !!(option->value & (1u << 20));
++                break;
++
+             default:
+                 break;
+         }
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl.y
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl.y
+@@ -1419,9 +1419,17 @@
+     return true;
+ }
+ 
+-static bool parse_reservation_space(const char *string, uint32_t *space)
++static bool parse_reservation_space(struct hlsl_ctx *ctx, const char *string,
++        uint32_t *space, const struct vkd3d_shader_location *loc)
+ {
+-    return !ascii_strncasecmp(string, "space", 5) && sscanf(string + 5, "%u", space);
++    if (ascii_strncasecmp(string, "space", 5) || sscanf(string + 5, "%u", space) != 1)
++        return false;
++
++    /* hlslarr.cpp 的 oldspace：5.1 以前没有空间。 */
++    if (hlsl_version_lt(ctx, 5, 1))
++        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
++                "Register spaces need shader model 5.1.");
++    return true;
+ }
+ 
+ static struct hlsl_reg_reservation parse_packoffset(struct hlsl_ctx *ctx, const char *reg_string,
+@@ -2645,7 +2653,8 @@
+ 
+     type = basic_type;
+ 
+-    if (hlsl_version_ge(ctx, 5, 1) && hlsl_type_is_resource(type))
++    if (hlsl_version_ge(ctx, 5, 1) && ctx->cur_scope == ctx->globals && !(modifiers & HLSL_STORAGE_STATIC)
++            && (hlsl_type_is_resource(type) || type->class == HLSL_CLASS_CONSTANT_BUFFER))
+     {
+         for (i = 0; i < v->arrays.count; ++i)
+             unbounded_res_array |= (v->arrays.sizes[i] == HLSL_ARRAY_ELEMENTS_COUNT_IMPLICIT);
+@@ -2661,8 +2670,11 @@
+     {
+         if (v->arrays.count == 1)
+         {
+-            hlsl_fixme(ctx, &v->loc, "Unbounded resource arrays.");
+-            return;
++            /* 真机要编译时说了 D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES 才认（hlslarr.cpp 的 list 和 open 段）。 */
++            if (!ctx->unbounded_resource_arrays && !constant_buffer)
++                hlsl_error(ctx, &v->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
++                        "Resource array \"%s\" has no size, and unbounded descriptor tables are not enabled.", v->name);
++            type = hlsl_new_array_type(ctx, type, HLSL_ARRAY_ELEMENTS_COUNT_UNBOUNDED, HLSL_ARRAY_GENERIC);
+         }
+         else
+         {
+@@ -2717,15 +2729,6 @@
+         }
+     }
+ 
+-    if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
+-    {
+-        /* SM 5.1/6.x descriptor arrays act differently from previous versions.
+-         * Not only are they treated as a single object in reflection, but they
+-         * act as a single component for the purposes of assignment and
+-         * initialization. */
+-        hlsl_fixme(ctx, &v->loc, "Shader model 5.1+ resource array.");
+-    }
+-
+     stream_output = !!hlsl_get_stream_output_type(type);
+     if (stream_output)
+         check_invalid_stream_output_object(ctx, type, v->name, &v->loc);
+@@ -2752,7 +2755,17 @@
+     {
+         if (!(var_name = vkd3d_strdup(v->name)))
+             return;
+-        var->buffer = hlsl_new_buffer(ctx, HLSL_BUFFER_CONSTANT, var_name, modifiers, &v->reg_reservation, NULL, &v->loc);
++        if (!(var->buffer = hlsl_new_buffer(ctx, HLSL_BUFFER_CONSTANT, var_name, modifiers, &v->reg_reservation, NULL, &v->loc)))
++            return;
++        var->buffer->is_object = true;
++        if (hlsl_version_ge(ctx, 5, 1))
++        {
++            const struct hlsl_type *t = type;
++
++            var->buffer->array_dims = v->arrays.count;
++            for (i = 0; i < v->arrays.count; ++i, t = t->e.array.type)
++                var->buffer->array_count *= t->e.array.elements_count;
++        }
+     }
+     else
+     {
+@@ -4648,6 +4661,21 @@
+     load = hlsl_block_add_simple_load(ctx, params->instrs, var, loc);
+     add_implicit_conversion(ctx, params->instrs, load, ret_type, loc);
+     return true;
++}
++
++/* 「Resource binding in HLSL」：下标在同一批里可以各不相同。编出来的取用处带一个记号；真机 5.0 版不认这个名字。 */
++static bool intrinsic_NonUniformResourceIndex(struct hlsl_ctx *ctx,
++        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
++{
++    struct hlsl_type *type = hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT);
++    struct hlsl_ir_node *args[HLSL_MAX_OPERANDS] = {0};
++
++    if (!hlsl_version_ge(ctx, 5, 1))
++        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
++                "NonUniformResourceIndex() needs shader model 5.1 or higher.");
++    if (!(args[0] = add_implicit_conversion(ctx, params->instrs, params->args[0], type, loc)))
++        return false;
++    return !!add_expr(ctx, params->instrs, HLSL_OP1_NON_UNIFORM, args, type, loc);
+ }
+ 
+ static bool intrinsic_noise(struct hlsl_ctx *ctx,
+@@ -5738,6 +5766,7 @@
+     {"InterlockedMin",                     -1, true,  intrinsic_InterlockedMin},
+     {"InterlockedOr",                      -1, true,  intrinsic_InterlockedOr},
+     {"InterlockedXor",                     -1, true,  intrinsic_InterlockedXor},
++    {"NonUniformResourceIndex",             1, true,  intrinsic_NonUniformResourceIndex},
+     {"abs",                                 1, true,  intrinsic_abs},
+     {"acos",                                1, true,  intrinsic_acos},
+     {"all",                                 1, true,  intrinsic_all},
+@@ -8518,7 +8547,7 @@
+             {
+                 hlsl_fixme(ctx, &@4, "Reservation shader target %s.", $4);
+             }
+-            else if (parse_reservation_space($6, &$$.reg_space))
++            else if (parse_reservation_space(ctx, $6, &$$.reg_space, &@6))
+             {
+                 if (!parse_reservation_index(ctx, $4, 0, &$$))
+                     hlsl_error(ctx, &@4, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+@@ -8537,7 +8566,7 @@
+         {
+             memset(&$$, 0, sizeof($$));
+ 
+-            if (!parse_reservation_space($9, &$$.reg_space))
++            if (!parse_reservation_space(ctx, $9, &$$.reg_space, &@9))
+                 hlsl_error(ctx, &@9, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+                         "Invalid register space reservation '%s'.", $9);
+ 
+@@ -8575,7 +8604,7 @@
+                 hlsl_error(ctx, &@6, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+                         "Invalid register reservation '%s'.", $6);
+ 
+-            if (!parse_reservation_space($8, &$$.reg_space))
++            if (!parse_reservation_space(ctx, $8, &$$.reg_space, &@8))
+                 hlsl_error(ctx, &@8, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+                         "Invalid register space reservation '%s'.", $8);
+ 
+@@ -8594,7 +8623,7 @@
+                         "Invalid register reservation '%s'.", $6);
+             }
+ 
+-            if (!parse_reservation_space($11, &$$.reg_space))
++            if (!parse_reservation_space(ctx, $11, &$$.reg_space, &@11))
+                 hlsl_error(ctx, &@11, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+                         "Invalid register space reservation '%s'.", $11);
+ 
+@@ -8705,9 +8734,6 @@
+ 
+             $$.type = type;
+ 
+-            if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
+-                hlsl_fixme(ctx, &@2, "Shader model 5.1+ resource array.");
+-
+             $$.name = $3;
+             $$.semantic = $5.semantic;
+             $$.reg_reservation = $5.reg_reservation;
+@@ -9477,8 +9503,13 @@
+         {
+             $$ = evaluate_static_expression_as_uint(ctx, $2, &@2);
+ 
+-            if (!$$)
++            /* 开了不限个数的，[0] 就是 []（hlslarr.cpp 的 open0）。 */
++            if (!$$ && ctx->unbounded_resource_arrays && !ctx->result && hlsl_version_ge(ctx, 5, 1))
+             {
++                $$ = HLSL_ARRAY_ELEMENTS_COUNT_IMPLICIT;
++            }
++            else if (!$$)
++            {
+                 hlsl_error(ctx, &@2, VKD3D_SHADER_ERROR_HLSL_INVALID_SIZE,
+                         "Array size is not a positive integer constant.");
+                 YYABORT;
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -330,14 +330,16 @@
+ 
+ /* TODO: remove when no longer needed, only used for replace_deref_path_with_offset() */
+ static struct hlsl_ir_node *new_offset_instr_from_deref(struct hlsl_ctx *ctx, struct hlsl_block *block,
+-        const struct hlsl_deref *deref, unsigned int *offset_component, const struct vkd3d_shader_location *loc)
++        const struct hlsl_deref *deref, unsigned int *offset_component, struct hlsl_ir_node **which,
++        const struct vkd3d_shader_location *loc)
+ {
+     enum hlsl_regset regset = hlsl_deref_get_regset(ctx, deref);
++    unsigned int i, dims = deref->var->buffer ? deref->var->buffer->array_dims : 0;
+     struct hlsl_ir_node *offset;
+     struct hlsl_type *type;
+-    unsigned int i;
+ 
+     *offset_component = 0;
++    *which = NULL;
+ 
+     hlsl_block_init(block);
+ 
+@@ -346,7 +348,26 @@
+     VKD3D_ASSERT(deref->var);
+     type = deref->var->data_type;
+ 
+-    for (i = 0; i < deref->path_len; ++i)
++    /* ConstantBuffer<T> 的数组：头几维是第几个缓冲，不是缓冲里头的位置。 */
++    for (i = 0; i < dims; ++i)
++    {
++        struct hlsl_ir_node *idx = deref->path[i].node;
++
++        if (*which)
++        {
++            struct hlsl_ir_node *count = hlsl_block_add_uint_constant(ctx, block, type->e.array.elements_count, loc);
++
++            *which = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MUL, count, *which);
++            *which = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_ADD, *which, idx);
++        }
++        else
++        {
++            *which = idx;
++        }
++        type = hlsl_get_element_type_from_path_index(ctx, type, idx);
++    }
++
++    for (i = dims; i < deref->path_len; ++i)
+     {
+         struct hlsl_block idx_block;
+ 
+@@ -364,8 +385,8 @@
+ static bool replace_deref_path_with_offset(struct hlsl_ctx *ctx, struct hlsl_deref *deref,
+         struct hlsl_ir_node *instr)
+ {
++    struct hlsl_ir_node *offset, *which;
+     unsigned int offset_component;
+-    struct hlsl_ir_node *offset;
+     struct hlsl_block block;
+     struct hlsl_type *type;
+ 
+@@ -384,19 +405,67 @@
+ 
+     deref->data_type = type;
+ 
+-    offset = new_offset_instr_from_deref(ctx, &block, deref, &offset_component, &instr->loc);
++    offset = new_offset_instr_from_deref(ctx, &block, deref, &offset_component, &which, &instr->loc);
+     list_move_before(&instr->entry, &block.instrs);
+ 
+     hlsl_cleanup_deref(deref);
+     hlsl_src_from_node(&deref->rel_offset, offset);
+     deref->const_offset = offset_component;
++    if (which)
++        hlsl_src_from_node(&deref->rel_buffer, which);
+ 
+     return true;
+ }
+ 
++static bool is_non_uniform_index(const struct hlsl_ir_node *node)
++{
++    const struct hlsl_ir_expr *expr;
++
++    if (!node)
++        return false;
++    if (node->type == HLSL_IR_SWIZZLE)
++        return is_non_uniform_index(hlsl_ir_swizzle(node)->val.node);
++    if (node->type != HLSL_IR_EXPR)
++        return false;
++    expr = hlsl_ir_expr(node);
++    if (expr->op == HLSL_OP1_NON_UNIFORM)
++        return true;
++    for (unsigned int i = 0; i < ARRAY_SIZE(expr->operands); ++i)
++    {
++        if (is_non_uniform_index(expr->operands[i].node))
++            return true;
++    }
++    return false;
++}
++
++/* NonUniformResourceIndex() 只留一个记号在取用处，算式里去掉。 */
++static bool mark_non_uniform_deref(struct hlsl_ctx *ctx, struct hlsl_deref *deref, struct hlsl_ir_node *instr)
++{
++    if (!hlsl_deref_is_lowered(deref) || deref->non_uniform)
++        return false;
++    if (deref->var->buffer && deref->var->buffer->array_dims)
++        deref->non_uniform = is_non_uniform_index(deref->rel_buffer.node);
++    else if (hlsl_var_is_resource_range(ctx, deref->var))
++        deref->non_uniform = is_non_uniform_index(deref->rel_offset.node);
++    return deref->non_uniform;
++}
++
++static struct hlsl_ir_node *drop_non_uniform(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, struct hlsl_block *block)
++{
++    if (instr->type != HLSL_IR_EXPR || hlsl_ir_expr(instr)->op != HLSL_OP1_NON_UNIFORM)
++        return NULL;
++    return hlsl_ir_expr(instr)->operands[0].node;
++}
++
+ static bool clean_constant_deref_offset_srcs(struct hlsl_ctx *ctx, struct hlsl_deref *deref,
+         struct hlsl_ir_node *instr)
+ {
++    if (deref->rel_buffer.node && deref->rel_buffer.node->type == HLSL_IR_CONSTANT)
++    {
++        deref->const_buffer += hlsl_ir_constant(deref->rel_buffer.node)->value.u[0].u;
++        hlsl_src_remove(&deref->rel_buffer);
++    }
++
+     if (deref->rel_offset.node && deref->rel_offset.node->type == HLSL_IR_CONSTANT)
+     {
+         enum hlsl_regset regset = hlsl_deref_get_regset(ctx, deref);
+@@ -424,6 +493,11 @@
+     uniform->is_uniform = 1;
+     list_add_tail(&ctx->extern_vars, &uniform->extern_entry);
+ 
++    /* 5.1 版的资源数组动辄几千格，不限个数的有四十亿格，不抄；往里写见 divert_written_uniform_derefs_to_temp()。 */
++    if (uniform->data_type->class == HLSL_CLASS_ARRAY && (hlsl_var_is_resource_range(ctx, uniform)
++            || (uniform->buffer && uniform->buffer->array_dims)))
++        return;
++
+     if (!uniform->temp_copy)
+     {
+         struct hlsl_ir_var *temp;
+@@ -465,7 +539,12 @@
+     if (instr->index < deref->var->first_write)
+         return false;
+ 
+-    VKD3D_ASSERT(deref->var->temp_copy);
++    if (!deref->var->temp_copy)
++    {
++        hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_MODIFIES_CONST,
++                "Resource array \"%s\" cannot be written to.", deref->var->name);
++        return false;
++    }
+ 
+     deref->var = deref->var->temp_copy;
+     return true;
+@@ -1513,6 +1592,11 @@
+     return NULL;
+ }
+ 
++static bool is_constant_buffer_array_deref(const struct hlsl_deref *deref)
++{
++    return deref->var->buffer && deref->path_len < deref->var->buffer->array_dims;
++}
++
+ /* hlsl_ir_index nodes are a parse-time construct used to represent array indexing and struct
+  * record access before knowing if they will be used in the lhs of an assignment --in which case
+  * they are lowered into a deref-- or as the load of an element within a larger value.
+@@ -1625,9 +1709,11 @@
+         }
+     }
+ 
+-    if (val->type == HLSL_IR_LOAD && hlsl_ir_load(val)->src.var->is_tgsm)
++    if (val->type == HLSL_IR_LOAD && (hlsl_ir_load(val)->src.var->is_tgsm
++            || (hlsl_version_ge(ctx, 5, 1) && hlsl_type_is_resource(val->data_type))
++            || is_constant_buffer_array_deref(&hlsl_ir_load(val)->src)))
+     {
+-        /* 组共享的数组：下标直接接在路径后面，别先把整个数组抄一遍。 */
++        /* 组共享的数组、5.1 版的资源数组和常数缓冲数组：下标直接接在路径后面，别先把整个数组抄一遍。 */
+         if (!hlsl_index_is_noncontiguous(index))
+             return hlsl_block_add_load_index(ctx, block, &hlsl_ir_load(val)->src, index->idx.node, &instr->loc);
+         from = &hlsl_ir_load(val)->src;
+@@ -2744,7 +2830,70 @@
+ 
+     return false;
+ }
++
++/* x[i]，x 是函数的参数一类的局部数组，里头每一格都是从同一个资源数组照原样抄来的：直接取那一个的 [i]（hlslarr.cpp 的 passall）。 */
++static bool copy_propagation_transform_dynamic_object_load(struct hlsl_ctx *ctx,
++        struct hlsl_deref *deref, struct copy_propagation_state *state, unsigned int time)
++{
++    unsigned int count = hlsl_type_component_count(deref->var->data_type), prefix = 0, i, j;
++    const struct hlsl_deref *first = NULL;
++    struct hlsl_deref replacement;
+ 
++    if (!hlsl_version_ge(ctx, 5, 1) || deref->var->is_uniform || !hlsl_type_is_resource(deref->var->data_type))
++        return false;
++
++    for (i = 0; i < count; ++i)
++    {
++        const struct copy_propagation_value *value;
++        const struct hlsl_deref *src;
++        unsigned int index = 0;
++        struct hlsl_type *type;
++
++        if (!(value = copy_propagation_get_value(state, deref->var, i, time)) || value->node->type != HLSL_IR_LOAD)
++            return false;
++        src = &hlsl_ir_load(value->node)->src;
++        if (!first)
++        {
++            first = src;
++            if (!src->var->is_uniform || src->path_len < deref->path_len)
++                return false;
++            prefix = src->path_len - deref->path_len;
++        }
++        if (src->var != first->var || src->path_len != first->path_len)
++            return false;
++
++        type = src->var->data_type;
++        for (j = 0; j < prefix; ++j)
++        {
++            if (src->path[j].node != first->path[j].node)
++                return false;
++            type = hlsl_get_element_type_from_path_index(ctx, type, src->path[j].node);
++        }
++        if (!hlsl_types_are_equal(type, deref->var->data_type))
++            return false;
++        for (; j < src->path_len; ++j)
++        {
++            unsigned int part;
++
++            if (src->path[j].node->type != HLSL_IR_CONSTANT
++                    || !component_index_from_deref_path_node(src->path[j].node, type, &part))
++                return false;
++            index += part;
++            type = hlsl_get_element_type_from_path_index(ctx, type, src->path[j].node);
++        }
++        if (index != i)
++            return false;
++    }
++    if (!first || !hlsl_init_deref(ctx, &replacement, first->var, first->path_len))
++        return false;
++    for (i = 0; i < first->path_len; ++i)
++        hlsl_src_from_node(&replacement.path[i], i < prefix ? first->path[i].node : deref->path[i - prefix].node);
++    hlsl_cleanup_deref(deref);
++    hlsl_copy_deref(ctx, deref, &replacement);
++    hlsl_cleanup_deref(&replacement);
++    return true;
++}
++
+ static bool copy_propagation_transform_object_load(struct hlsl_ctx *ctx,
+         struct hlsl_deref *deref, struct copy_propagation_state *state, unsigned int time)
+ {
+@@ -2756,7 +2905,7 @@
+         return false;
+ 
+     if (!hlsl_component_index_range_from_deref(ctx, deref, &start, &count))
+-        return false;
++        return copy_propagation_transform_dynamic_object_load(ctx, deref, state, time);
+     VKD3D_ASSERT(count == 1);
+ 
+     if (!(value = copy_propagation_get_value(state, deref->var, start, time)))
+@@ -2766,7 +2915,9 @@
+     /* A uniform object should have never been written to. */
+     VKD3D_ASSERT(!deref->var->is_uniform);
+ 
+-    /* Only HLSL_IR_LOAD can produce an object. */
++    /* 两个分支各给一个资源，并成「二选一」的就不是取用了（hlslarr.cpp 的 branch、flow）：留给后面报错。 */
++    if (value->node->type != HLSL_IR_LOAD)
++        return false;
+     load = hlsl_ir_load(value->node);
+ 
+     /* As we are replacing the instruction's deref (with the one in the hlsl_ir_load) and not the
+@@ -2824,6 +2975,12 @@
+     return progress;
+ }
+ 
++/* 资源没有写掩码，整个算一个分量。 */
++static unsigned int get_store_writemask(const struct hlsl_ir_store *store)
++{
++    return hlsl_is_numeric_type(store->rhs.node->data_type) ? store->writemask : VKD3DSP_WRITEMASK_0;
++}
++
+ static void copy_propagation_record_store(struct hlsl_ctx *ctx, struct hlsl_ir_store *store,
+         struct copy_propagation_state *state)
+ {
+@@ -2837,15 +2994,11 @@
+ 
+     if (hlsl_component_index_range_from_deref(ctx, lhs, &start, &count))
+     {
+-        unsigned int writemask = store->writemask;
+-
+-        if (!hlsl_is_numeric_type(store->rhs.node->data_type))
+-            writemask = VKD3DSP_WRITEMASK_0;
+-        copy_propagation_set_value(ctx, var_def, start, writemask, store->rhs.node, store->node.index);
++        copy_propagation_set_value(ctx, var_def, start, get_store_writemask(store), store->rhs.node, store->node.index);
+     }
+     else
+     {
+-        copy_propagation_invalidate_variable_from_deref(ctx, var_def, lhs, store->writemask,
++        copy_propagation_invalidate_variable_from_deref(ctx, var_def, lhs, get_store_writemask(store),
+                 store->node.index);
+     }
+ }
+@@ -2869,7 +3022,7 @@
+                 if (!(var_def = copy_propagation_create_var_def(ctx, state, var)))
+                     continue;
+ 
+-                copy_propagation_invalidate_variable_from_deref(ctx, var_def, lhs, store->writemask, time);
++                copy_propagation_invalidate_variable_from_deref(ctx, var_def, lhs, get_store_writemask(store), time);
+ 
+                 break;
+             }
+@@ -3642,6 +3795,10 @@
+     struct hlsl_type *type = deref->var->data_type;
+     unsigned int i;
+ 
++    /* 5.1 版：下标可以现算；写死的超出了真机也不拦（hlslarr.cpp 的 dynamic、past、past2）。 */
++    if (hlsl_var_is_resource_range(ctx, deref->var))
++        return DEREF_VALIDATION_OK;
++
+     for (i = 0; i < deref->path_len; ++i)
+     {
+         struct hlsl_ir_node *path_node = deref->path[i].node;
+@@ -6200,6 +6357,8 @@
+     {
+         if (deref->rel_offset.node)
+             deref->rel_offset.node->last_read = last_read;
++        if (deref->rel_buffer.node)
++            deref->rel_buffer.node->last_read = last_read;
+     }
+     else
+     {
+@@ -6635,6 +6794,18 @@
+     return vkd3d_dbg_sprintf("%s%u%s", class, reg.id, debug_hlsl_writemask(reg.writemask));
+ }
+ 
++/* 5.1 版的资源整个数组只记一份用途（见 hlsl_var_is_resource_range()）。 */
++static bool get_object_usage_index(struct hlsl_ctx *ctx, const struct hlsl_deref *deref,
++        enum hlsl_regset regset, unsigned int *index)
++{
++    if (hlsl_var_is_resource_range(ctx, deref->var))
++    {
++        *index = 0;
++        return true;
++    }
++    return hlsl_regset_index_from_deref(ctx, deref, regset, index);
++}
++
+ static bool track_object_components_sampler_dim(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+ {
+     struct hlsl_ir_resource_load *load;
+@@ -6652,7 +6823,7 @@
+         return false;
+ 
+     regset = hlsl_deref_get_regset(ctx, &load->resource);
+-    if (!hlsl_regset_index_from_deref(ctx, &load->resource, regset, &index))
++    if (!get_object_usage_index(ctx, &load->resource, regset, &index))
+         return false;
+ 
+     if (regset == HLSL_REGSET_SAMPLERS)
+@@ -6698,9 +6869,14 @@
+         return;
+     }
+ 
+-    hlsl_regset_index_from_deref(ctx, deref, regset, &index);
++    get_object_usage_index(ctx, deref, regset, &index);
+ 
+-    if (regset <= HLSL_REGSET_LAST_OBJECT)
++    if (hlsl_var_is_resource_range(ctx, var))
++    {
++        var->objects_usage[regset][0].used = true;
++        var->bind_count[regset] = var->data_type->reg_size[regset];
++    }
++    else if (regset <= HLSL_REGSET_LAST_OBJECT)
+     {
+         var->objects_usage[regset][index].used = true;
+         var->bind_count[regset] = max(var->bind_count[regset], index + 1);
+@@ -6749,7 +6925,7 @@
+             {
+                 unsigned int index;
+ 
+-                hlsl_regset_index_from_deref(ctx, &load->resource, HLSL_REGSET_UAVS, &index);
++                get_object_usage_index(ctx, &load->resource, HLSL_REGSET_UAVS, &index);
+                 load->resource.var->objects_usage[HLSL_REGSET_UAVS][index].uav_read = true;
+             }
+             break;
+@@ -6769,7 +6945,7 @@
+             {
+                 unsigned int index;
+ 
+-                hlsl_regset_index_from_deref(ctx, &interlocked->dst, HLSL_REGSET_UAVS, &index);
++                get_object_usage_index(ctx, &interlocked->dst, HLSL_REGSET_UAVS, &index);
+                 if (interlocked->op == HLSL_INTERLOCKED_ALLOC || interlocked->op == HLSL_INTERLOCKED_CONSUME)
+                 {
+                     interlocked->dst.var->objects_usage[HLSL_REGSET_UAVS][index].uav_counter = true;
+@@ -7535,14 +7711,16 @@
+ }
+ 
+ static const struct hlsl_buffer *get_reserved_buffer(struct hlsl_ctx *ctx,
+-        uint32_t space, uint32_t index, bool allocated_only)
++        uint32_t space, uint32_t index, uint32_t count, bool allocated_only)
+ {
+     const struct hlsl_buffer *buffer;
+ 
+     LIST_FOR_EACH_ENTRY(buffer, &ctx->buffers, const struct hlsl_buffer, entry)
+     {
+         if (buffer->reservation.reg_type == 'b'
+-                && buffer->reservation.reg_space == space && buffer->reservation.reg_index == index)
++                && buffer->reservation.reg_space == space
++                && buffer->reservation.reg_index < (uint64_t)index + count
++                && index < (uint64_t)buffer->reservation.reg_index + buffer->array_count)
+         {
+             if (allocated_only && !buffer->reg.allocated)
+                 continue;
+@@ -7555,8 +7733,9 @@
+ 
+ static void hlsl_calculate_buffer_offset(struct hlsl_ctx *ctx, struct hlsl_ir_var *var, bool register_reservation)
+ {
+-    unsigned int var_reg_size = var->data_type->reg_size[HLSL_REGSET_NUMERIC];
+-    enum hlsl_type_class var_class = var->data_type->class;
++    struct hlsl_type *buffer_type = hlsl_var_get_buffer_type(var);
++    unsigned int var_reg_size = buffer_type->reg_size[HLSL_REGSET_NUMERIC];
++    enum hlsl_type_class var_class = buffer_type->class;
+     struct hlsl_buffer *buffer = var->buffer;
+ 
+     if (register_reservation)
+@@ -7599,7 +7778,7 @@
+         }
+         else
+         {
+-            var->buffer_offset = hlsl_type_get_sm4_offset(var->data_type, buffer->size);
++            var->buffer_offset = hlsl_type_get_sm4_offset(buffer_type, buffer->size);
+         }
+     }
+ 
+@@ -7744,7 +7923,7 @@
+             if (reservation->reg_type == 'b')
+             {
+                 const struct hlsl_buffer *allocated_buffer = get_reserved_buffer(ctx,
+-                        reservation->reg_space, reservation->reg_index, true);
++                        reservation->reg_space, reservation->reg_index, buffer->array_count, true);
+                 unsigned int max_index = get_max_cbuffer_reg_index(ctx);
+ 
+                 if (buffer->reservation.reg_index > max_index)
+@@ -7768,7 +7947,7 @@
+                     buffer->reg.id = id++;
+                 else
+                     buffer->reg.id = buffer->reg.index;
+-                buffer->reg.allocation_size = 1;
++                buffer->reg.allocation_size = buffer->array_count;
+                 buffer->reg.allocated = true;
+                 TRACE("Allocated reserved %s to space %u, index %u, id %u.\n",
+                         buffer->name, buffer->reg.space, buffer->reg.index, buffer->reg.id);
+@@ -7776,11 +7955,22 @@
+             else if (!reservation->reg_type)
+             {
+                 unsigned int max_index = get_max_cbuffer_reg_index(ctx);
++                const struct hlsl_buffer *taken;
++
+                 if (ctx->library)
+                     index = hlsl_library_find_slots(ctx, HLSL_REGSET_NUMERIC, buffer->name, library_index, 1);
+-                else while (get_reserved_buffer(ctx, 0, index, false))
+-                    ++index;
++                else while ((taken = get_reserved_buffer(ctx, 0, index, buffer->array_count, false)))
++                {
++                    uint64_t end = (uint64_t)taken->reservation.reg_index + taken->array_count;
+ 
++                    if (end > max_index)
++                    {
++                        index = UINT_MAX;
++                        break;
++                    }
++                    index = end;
++                }
++
+                 if (index > max_index)
+                     hlsl_error(ctx, &buffer->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_RESERVATION,
+                         "Too many buffers reserved, target's maximum is %u.", max_index);
+@@ -7791,10 +7981,10 @@
+                     buffer->reg.id = id++;
+                 else
+                     buffer->reg.id = buffer->reg.index;
+-                buffer->reg.allocation_size = 1;
++                buffer->reg.allocation_size = buffer->array_count;
+                 buffer->reg.allocated = true;
+                 TRACE("Allocated %s to space 0, index %u, id %u.\n", buffer->name, buffer->reg.index, buffer->reg.id);
+-                ++index;
++                index += buffer->array_count;
+             }
+             else
+             {
+@@ -7813,23 +8003,43 @@
+             FIXME("Allocate registers for texture buffers.\n");
+         }
+     }
++
++    /* 5.1 版的编号按空间、寄存器的位置排，同 number_resource_ranges()。 */
++    if (!hlsl_version_ge(ctx, 5, 1))
++        return;
++    LIST_FOR_EACH_ENTRY(buffer, &ctx->buffers, struct hlsl_buffer, entry)
++    {
++        const struct hlsl_buffer *other;
++
++        if (!buffer->reg.allocated)
++            continue;
++        buffer->reg.id = 0;
++        LIST_FOR_EACH_ENTRY(other, &ctx->buffers, struct hlsl_buffer, entry)
++        {
++            if (other->reg.allocated && (other->reg.space < buffer->reg.space
++                    || (other->reg.space == buffer->reg.space && other->reg.index < buffer->reg.index)))
++                ++buffer->reg.id;
++        }
++    }
+ }
+ 
++/* 第 index 个起 count 个寄存器里，头一个已经占了地方的变量；start、end 是它占的那一段。count 是 ~0u 的一直占到最后。 */
+ static const struct hlsl_ir_var *get_allocated_object(struct hlsl_ctx *ctx, enum hlsl_regset regset,
+-        uint32_t space, uint32_t index, bool allocated_only)
++        uint32_t space, uint32_t index, uint32_t count, bool allocated_only, uint64_t *object_end)
+ {
+     const struct hlsl_ir_var *var;
+-    unsigned int start, count;
+ 
+     LIST_FOR_EACH_ENTRY(var, &ctx->extern_vars, const struct hlsl_ir_var, extern_entry)
+     {
++        unsigned int start, size;
++
+         if (var->reg_reservation.reg_type == get_regset_name(regset)
+                 && var->data_type->reg_size[regset])
+         {
+             /* Vars with a reservation prevent non-reserved vars from being
+              * bound there even if the reserved vars aren't used. */
+             start = var->reg_reservation.reg_index;
+-            count = var->data_type->reg_size[regset];
++            size = var->data_type->reg_size[regset];
+ 
+             if (var->reg_reservation.reg_space != space)
+                 continue;
+@@ -7843,17 +8053,47 @@
+                 continue;
+ 
+             start = var->regs[regset].index;
+-            count = var->regs[regset].allocation_size;
++            size = var->regs[regset].allocation_size;
+         }
+         else
+         {
+             continue;
+         }
+ 
+-        if (start <= index && index < start + count)
++        if (start < (uint64_t)index + count && index < (uint64_t)start + size)
++        {
++            if (object_end)
++                *object_end = (uint64_t)start + size;
+             return var;
++        }
+     }
+     return NULL;
++}
++
++/* 5.1 版的编号（T0、S1……）按空间、寄存器的位置排，不按声明的先后（hlslarr.cpp 的 sized）。 */
++static void number_resource_ranges(struct hlsl_ctx *ctx, enum hlsl_regset regset)
++{
++    struct hlsl_ir_var *var, *other;
++
++    if (!hlsl_version_ge(ctx, 5, 1))
++        return;
++
++    LIST_FOR_EACH_ENTRY(var, &ctx->extern_vars, struct hlsl_ir_var, extern_entry)
++    {
++        const struct hlsl_reg *reg = &var->regs[regset];
++
++        if (!reg->allocated || !reg->allocation_size)
++            continue;
++        var->regs[regset].id = 0;
++        LIST_FOR_EACH_ENTRY(other, &ctx->extern_vars, struct hlsl_ir_var, extern_entry)
++        {
++            const struct hlsl_reg *o = &other->regs[regset];
++
++            if (other != var && o->allocated && o->allocation_size
++                    && (o->space < reg->space || (o->space == reg->space && o->index < reg->index)))
++                ++var->regs[regset].id;
++        }
++    }
+ }
+ 
+ static void allocate_objects(struct hlsl_ctx *ctx, struct list *semantic_vars, enum hlsl_regset regset)
+@@ -7910,7 +8150,7 @@
+                 continue;
+             }
+ 
+-            for (i = 0; i < count; ++i)
++            for (i = 0; i < (count == HLSL_ARRAY_ELEMENTS_COUNT_UNBOUNDED ? 1 : count); ++i)
+             {
+                 unsigned int space = var->regs[regset].space;
+                 unsigned int index = var->regs[regset].index + i;
+@@ -7918,7 +8158,8 @@
+                 /* get_allocated_object() may return "var" itself, but we
+                  * actually want that, otherwise we'll end up reporting the
+                  * same conflict between the same two variables twice. */
+-                reserved_object = get_allocated_object(ctx, regset, space, index, true);
++                reserved_object = get_allocated_object(ctx, regset, space, index,
++                        count == HLSL_ARRAY_ELEMENTS_COUNT_UNBOUNDED ? count : 1, true, NULL);
+                 if (reserved_object && reserved_object != var && reserved_object != last_reported)
+                 {
+                     hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_OVERLAPPING_RESERVATIONS,
+@@ -7941,20 +8182,24 @@
+         else
+         {
+             unsigned int index = min_index;
+-            unsigned int available = 0;
++            uint64_t end;
+ 
+-            while (!ctx->library && available < count)
++            while (!ctx->library && get_allocated_object(ctx, regset, 0, index, count, false, &end))
+             {
+-                if (get_allocated_object(ctx, regset, 0, index, false))
+-                    available = 0;
+-                else
+-                    ++available;
+-                ++index;
++                if (end >= UINT_MAX)
++                    break;
++                index = end;
+             }
+             if (ctx->library)
++            {
+                 index = hlsl_library_find_slots(ctx, regset, var->name, library_index, count);
+-            else
+-                index -= count;
++            }
++            else if (get_allocated_object(ctx, regset, 0, index, count, false, NULL))
++            {
++                hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_OVERLAPPING_RESERVATIONS,
++                        "No registers left for \"%s\": an unbounded array takes the rest of space 0.", var->name);
++                continue;
++            }
+ 
+             var->regs[regset].space = 0;
+             var->regs[regset].index = index;
+@@ -7968,6 +8213,8 @@
+             ++index;
+         }
+     }
++
++    number_resource_ranges(ctx, regset);
+ }
+ 
+ static void allocate_stream_outputs(struct hlsl_ctx *ctx)
+@@ -9737,6 +9984,30 @@
+     return true;
+ }
+ 
++static bool sm4_generate_vsir_resource_index(struct hlsl_ctx *ctx, struct vsir_program *program,
++        struct vkd3d_shader_register *reg, const struct hlsl_deref *deref, const struct hlsl_reg *resource)
++{
++    unsigned int offset;
++
++    reg->idx[0].offset = resource->id;
++    reg->idx[1].offset = resource->index;
++    reg->idx_count = 2;
++
++    if (hlsl_var_is_resource_range(ctx, deref->var))
++    {
++        reg->idx[1].offset += deref->const_offset;
++        reg->non_uniform = deref->non_uniform;
++        return !deref->rel_offset.node
++                || (reg->idx[1].rel_addr = sm4_generate_vsir_new_idx_src(ctx, program, deref->rel_offset.node));
++    }
++
++    offset = hlsl_offset_from_deref_safe(ctx, deref);
++    if (vkd3d_shader_ver_le(&program->shader_version, 5, 0))
++        reg->idx[0].offset += offset;
++    reg->idx[1].offset += offset;
++    return true;
++}
++
+ static bool sm4_generate_vsir_reg_from_deref(struct hlsl_ctx *ctx, struct vsir_program *program,
+         struct vkd3d_shader_register *reg, uint32_t *writemask, const struct hlsl_deref *deref)
+ {
+@@ -9754,12 +10025,8 @@
+         {
+             reg->type = VKD3DSPR_RESOURCE;
+             reg->dimension = VSIR_DIMENSION_VEC4;
+-            reg->idx[0].offset = var->regs[HLSL_REGSET_TEXTURES].id;
+-            if (vkd3d_shader_ver_le(version, 5, 0))
+-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx[1].offset = var->regs[HLSL_REGSET_TEXTURES].index;
+-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx_count = 2;
++            if (!sm4_generate_vsir_resource_index(ctx, program, reg, deref, &var->regs[HLSL_REGSET_TEXTURES]))
++                return false;
+             VKD3D_ASSERT(regset == HLSL_REGSET_TEXTURES);
+             *writemask = VKD3DSP_WRITEMASK_ALL;
+         }
+@@ -9767,12 +10034,8 @@
+         {
+             reg->type = VKD3DSPR_UAV;
+             reg->dimension = VSIR_DIMENSION_VEC4;
+-            reg->idx[0].offset = var->regs[HLSL_REGSET_UAVS].id;
+-            if (vkd3d_shader_ver_le(version, 5, 0))
+-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx[1].offset = var->regs[HLSL_REGSET_UAVS].index;
+-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx_count = 2;
++            if (!sm4_generate_vsir_resource_index(ctx, program, reg, deref, &var->regs[HLSL_REGSET_UAVS]))
++                return false;
+             VKD3D_ASSERT(regset == HLSL_REGSET_UAVS);
+             *writemask = VKD3DSP_WRITEMASK_ALL;
+         }
+@@ -9780,12 +10043,8 @@
+         {
+             reg->type = VKD3DSPR_SAMPLER;
+             reg->dimension = VSIR_DIMENSION_NONE;
+-            reg->idx[0].offset = var->regs[HLSL_REGSET_SAMPLERS].id;
+-            if (vkd3d_shader_ver_le(version, 5, 0))
+-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx[1].offset = var->regs[HLSL_REGSET_SAMPLERS].index;
+-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
+-            reg->idx_count = 2;
++            if (!sm4_generate_vsir_resource_index(ctx, program, reg, deref, &var->regs[HLSL_REGSET_SAMPLERS]))
++                return false;
+             VKD3D_ASSERT(regset == HLSL_REGSET_SAMPLERS);
+             *writemask = VKD3DSP_WRITEMASK_ALL;
+         }
+@@ -9805,7 +10064,11 @@
+             reg->type = VKD3DSPR_CONSTBUFFER;
+             reg->dimension = VSIR_DIMENSION_VEC4;
+             reg->idx[0].offset = var->buffer->reg.id;
+-            reg->idx[1].offset = var->buffer->reg.index; /* FIXME: array index */
++            reg->idx[1].offset = var->buffer->reg.index + deref->const_buffer;
++            if (deref->rel_buffer.node && !(reg->idx[1].rel_addr = sm4_generate_vsir_new_idx_src(ctx,
++                    program, deref->rel_buffer.node)))
++                return false;
++            reg->non_uniform = deref->non_uniform;
+             reg->idx[2].offset = offset / 4;
+             reg->idx_count = 3;
+ 
+@@ -13375,7 +13638,9 @@
+         extern_resources[*count].buffer = buffer;
+ 
+         extern_resources[*count].name = name;
+-        extern_resources[*count].is_user_packed = !!buffer->reservation.reg_type;
++        /* 真机 5.1 版里 ConstantBuffer<T> 不带这个标志，cbuffer {} 带（hlslarr.cpp 的 constant1、dynamic）。 */
++        extern_resources[*count].is_user_packed = !!buffer->reservation.reg_type
++                && !(buffer->is_object && hlsl_version_ge(ctx, 5, 1));
+ 
+         extern_resources[*count].component_type = NULL;
+ 
+@@ -13383,7 +13648,7 @@
+         extern_resources[*count].id = buffer->reg.id;
+         extern_resources[*count].space = buffer->reg.space;
+         extern_resources[*count].index = buffer->reg.index;
+-        extern_resources[*count].bind_count = 1;
++        extern_resources[*count].bind_count = buffer->array_count;
+         extern_resources[*count].loc = buffer->loc;
+ 
+         ++*count;
+@@ -13460,13 +13725,19 @@
+ 
+     if (entry_func->early_depth_test && vkd3d_shader_ver_ge(version, 5, 0))
+         program->global_flags |= VKD3DSGF_FORCE_EARLY_DEPTH_STENCIL;
++}
++
++/* 一段寄存器的最后一个；不限个数的一直到头。 */
++static unsigned int register_range_last(unsigned int first, unsigned int count)
++{
++    return first + min(count - 1, UINT_MAX - first);
+ }
+ 
+ static void sm4_generate_vsir_add_dcl_constant_buffer(struct hlsl_ctx *ctx,
+         struct vsir_program *program, const struct hlsl_buffer *cbuffer)
+ {
+     unsigned int array_first = cbuffer->reg.index;
+-    unsigned int array_last = cbuffer->reg.index; /* FIXME: array end. */
++    unsigned int array_last = register_range_last(cbuffer->reg.index, cbuffer->array_count);
+     struct vkd3d_shader_src_param *src_param;
+     struct vkd3d_shader_instruction *ins;
+ 
+@@ -13496,17 +13767,17 @@
+ static void sm4_generate_vsir_add_dcl_sampler(struct hlsl_ctx *ctx,
+         struct vsir_program *program, const struct extern_resource *resource)
+ {
++    bool is_range = hlsl_version_ge(ctx, 5, 1);
+     struct vkd3d_shader_src_param *src_param;
+     struct vkd3d_shader_instruction *ins;
+     unsigned int i;
+ 
+     VKD3D_ASSERT(resource->regset == HLSL_REGSET_SAMPLERS);
+-    VKD3D_ASSERT(hlsl_version_lt(ctx, 5, 1) || resource->bind_count == 1);
+ 
+-    for (i = 0; i < resource->bind_count; ++i)
++    for (i = 0; i < (is_range ? 1 : resource->bind_count); ++i)
+     {
+         unsigned int array_first = resource->index + i;
+-        unsigned int array_last = resource->index + i; /* FIXME: array end. */
++        unsigned int array_last = is_range ? register_range_last(array_first, resource->bind_count) : array_first;
+ 
+         if (resource->var && !resource->var->objects_usage[HLSL_REGSET_SAMPLERS][i].used)
+             continue;
+@@ -13602,6 +13873,7 @@
+         bool uav)
+ {
+     enum hlsl_regset regset = uav ? HLSL_REGSET_UAVS : HLSL_REGSET_TEXTURES;
++    bool is_range = hlsl_version_ge(ctx, 5, 1);
+     struct vkd3d_shader_instruction *ins;
+     struct hlsl_type *component_type;
+     enum vkd3d_shader_opcode opcode;
+@@ -13609,14 +13881,13 @@
+     unsigned int i;
+ 
+     VKD3D_ASSERT(resource->regset == regset);
+-    VKD3D_ASSERT(hlsl_version_lt(ctx, 5, 1) || resource->bind_count == 1);
+ 
+     component_type = resource->component_type;
+ 
+-    for (i = 0; i < resource->bind_count; ++i)
++    for (i = 0; i < (is_range ? 1 : resource->bind_count); ++i)
+     {
+         unsigned int array_first = resource->index + i;
+-        unsigned int array_last = resource->index + i; /* FIXME: array end. */
++        unsigned int array_last = is_range ? register_range_last(array_first, resource->bind_count) : array_first;
+         struct vkd3d_shader_resource *vsir_resource;
+ 
+         if (resource->var && !resource->var->objects_usage[regset][i].used)
+@@ -13877,8 +14148,14 @@
+ static void generate_vsir_descriptors_for_var(struct hlsl_ctx *ctx, struct vsir_program *program,
+         const struct hlsl_ir_var *var, enum hlsl_regset r, enum vkd3d_shader_descriptor_type type)
+ {
+-    unsigned int component_count = hlsl_type_component_count(var->data_type);
++    bool is_range = hlsl_var_is_resource_range(ctx, var);
++    unsigned int component_count = is_range ? 1 : hlsl_type_component_count(var->data_type);
+ 
++    /* 一样资源也没有的不用逐格看：常数缓冲的数组可以有四十亿格。 */
++    if (!var->data_type->reg_size[HLSL_REGSET_SAMPLERS] && !var->data_type->reg_size[HLSL_REGSET_TEXTURES]
++            && !var->data_type->reg_size[HLSL_REGSET_UAVS])
++        return;
++
+     for (unsigned int k = 0; k < component_count; ++k)
+     {
+         const struct hlsl_type *component_type = hlsl_type_get_component_type(ctx, var->data_type, k);
+@@ -13902,8 +14179,7 @@
+         id = var->regs[r].id + regset_offset;
+         range.space = var->regs[r].space;
+         range.first = var->regs[r].index + regset_offset;
+-        /* FIXME: 5.1 arrays. */
+-        range.last = var->regs[r].index + regset_offset;
++        range.last = is_range ? register_range_last(range.first, var->regs[r].allocation_size) : range.first;
+ 
+         if (type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER)
+         {
+@@ -13999,8 +14275,7 @@
+ 
+             range.space = buffer->reg.space;
+             range.first = buffer->reg.index;
+-            /* FIXME: 5.1 arrays. */
+-            range.last = buffer->reg.index;
++            range.last = register_range_last(buffer->reg.index, buffer->array_count);
+             if ((d = vsir_program_add_descriptor(program, VKD3D_SHADER_DESCRIPTOR_TYPE_CBV,
+                     buffer->reg.id, &range, VKD3D_SHADER_RESOURCE_BUFFER, VSIR_DATA_U32)))
+                 d->buffer_size = align(buffer->size, 4) * sizeof(float);
+@@ -14397,12 +14672,16 @@
+ 
+         if (resource->is_user_packed)
+             flags |= D3D_SIF_USERPACKED;
++        if (!resource->buffer && resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_COMPARISON)
++            flags |= D3D_SIF_COMPARISON_SAMPLER;
+ 
+         put_u32(&buffer, 0); /* name */
+         if (resource->buffer)
+             put_u32(&buffer, resource->buffer->type == HLSL_BUFFER_CONSTANT ? D3D_SIT_CBUFFER : D3D_SIT_TBUFFER);
+         else
+-            put_u32(&buffer, sm4_resource_type(resource->component_type, resource->counter));
++            /* 真机 5.1 版不说有没有计数器（hlslarr.cpp 的 counter）。 */
++            put_u32(&buffer, sm4_resource_type(resource->component_type,
++                    resource->counter && hlsl_version_lt(ctx, 5, 1)));
+         if (resource->regset == HLSL_REGSET_TEXTURES || resource->regset == HLSL_REGSET_UAVS)
+         {
+             bool structured = resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER;
+@@ -14417,7 +14696,12 @@
+             else if (raw)
+                 put_u32(&buffer, 0);
+             else
+-                put_u32(&buffer, ~0u); /* FIXME: multisample count */
++            {
++                bool multisampled = resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_2DMS
++                        || resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_2DMSARRAY;
++
++                put_u32(&buffer, multisampled ? resource->component_type->sample_count : ~0u);
++            }
+ 
+             if (!structured && !raw)
+                 flags |= (dimx - 1) << VKD3D_SM4_SIF_TEXTURE_COMPONENTS_SHIFT;
+@@ -14429,7 +14713,9 @@
+             put_u32(&buffer, 0);
+         }
+         put_u32(&buffer, resource->index);
+-        put_u32(&buffer, resource->bind_count);
++        /* 不限个数的写 0；常数缓冲照写 ~0（hlslarr.cpp 的 open、openconst）。 */
++        put_u32(&buffer, !resource->buffer && resource->bind_count == HLSL_ARRAY_ELEMENTS_COUNT_UNBOUNDED
++                ? 0 : resource->bind_count);
+         put_u32(&buffer, flags);
+ 
+         if (hlsl_version_ge(ctx, 5, 1))
+@@ -14543,7 +14829,7 @@
+ 
+             put_u32(&buffer, 0); /* name */
+             put_u32(&buffer, var->buffer_offset * sizeof(float));
+-            put_u32(&buffer, var->data_type->reg_size[HLSL_REGSET_NUMERIC] * sizeof(float));
++            put_u32(&buffer, hlsl_var_get_buffer_type(var)->reg_size[HLSL_REGSET_NUMERIC] * sizeof(float));
+             put_u32(&buffer, flags);
+             put_u32(&buffer, 0); /* type */
+             put_u32(&buffer, 0); /* default value */
+@@ -14568,8 +14854,8 @@
+ 
+             string_offset = put_string(&buffer, var->name);
+             set_u32(&buffer, var_offset, string_offset);
+-            write_sm4_type(ctx, &buffer, var->data_type, false);
+-            set_u32(&buffer, var_offset + 4 * sizeof(uint32_t), var->data_type->bytecode_offset);
++            write_sm4_type(ctx, &buffer, hlsl_var_get_buffer_type(var), false);
++            set_u32(&buffer, var_offset + 4 * sizeof(uint32_t), hlsl_var_get_buffer_type(var)->bytecode_offset);
+ 
+             if (var->default_values)
+             {
+@@ -15865,6 +16151,8 @@
+ 
+     /* TODO: move forward, remove when no longer needed */
+     transform_derefs(ctx, replace_deref_path_with_offset, body);
++    transform_derefs(ctx, mark_non_uniform_deref, body);
++    replace_ir(ctx, drop_non_uniform, body);
+     simplify_exprs(ctx, body);
+     transform_derefs(ctx, clean_constant_deref_offset_srcs, body);
+ 
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_constant_ops.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_constant_ops.c
+@@ -1469,6 +1469,11 @@
+ 
+     switch (expr->op)
+     {
++        case HLSL_OP1_NON_UNIFORM:
++            res = arg1->value;
++            success = true;
++            break;
++
+         case HLSL_OP1_ABS:
+             success = fold_abs(ctx, &res, instr->data_type, arg1);
+             break;
+--- a/libs/vkd3d/libs/vkd3d-shader/tpf.c
++++ b/libs/vkd3d/libs/vkd3d-shader/tpf.c
+@@ -3605,6 +3605,8 @@
+     unsigned int j;
+     uint32_t precision = signature_precision(tpf, &dst->reg);
+ 
++    if (dst->reg.non_uniform)
++        precision |= VKD3D_SM4_EXTENDED_OPERAND_MODIFIER | VKD3D_SM4_REGISTER_NON_UNIFORM_MASK;
+     token = sm4_encode_register(tpf, &dst->reg, VKD3D_SM4_SWIZZLE_NONE, dst->write_mask);
+     if (precision)
+     {
+@@ -3654,6 +3656,8 @@
+     }
+ 
+     mod_token |= signature_precision(tpf, &src->reg);
++    if (src->reg.non_uniform)
++        mod_token |= VKD3D_SM4_EXTENDED_OPERAND_MODIFIER | VKD3D_SM4_REGISTER_NON_UNIFORM_MASK;
+     if (mod_token)
+     {
+         token |= VKD3D_SM4_EXTENDED_OPERAND;

@@ -13,7 +13,7 @@ mkdir -p "$gen" || exit 2
 build() {
     headers=$(x86_64-w64-mingw32-g++ -print-sysroot-headers-suffix 2> /dev/null; echo '#include <d3d12.h>' | x86_64-w64-mingw32-g++ -x c++ -E - | sed -n 's/^# [0-9]* "\(.*\)\/d3d12\.h".*/\1/p' | head -1)
     [ -f "$headers/d3d12.h" ] || { echo "没找到 mingw-w64 的 d3d12.h"; exit 2; }
-    for header in "$headers"/{d3d12,d3d12sdklayers,d3dcommon,d3d10,d3d10_1,d3d10sdklayers,d3d10misc,d3d10shader,d3d10effect,d3d10_1shader,d3d11,d3d11sdklayers,dxgi,dxgi1_2,dxgi1_3,dxgi1_4,dxgi1_5,dxgi1_6,dxgicommon,dxgiformat,dxgitype}.h; do
+    for header in "$headers"/{d3d12,d3d12sdklayers,d3dcommon,d3d10,d3d10_1,d3d10sdklayers,d3d10misc,d3d10shader,d3d10effect,d3d10_1shader,d3d11,d3d11_1,d3d11_2,d3d11_3,d3d11_4,dcommon,d3d11sdklayers,dxgi,dxgi1_2,dxgi1_3,dxgi1_4,dxgi1_5,dxgi1_6,dxgicommon,dxgiformat,dxgitype}.h; do
         ln -sf "$header" "$gen/"
     done
     grep -hE '^#define (DXGI_(ERROR|STATUS)_|D3D1[0-2]_ERROR_)' "$headers/winerror.h" > "$gen/winerror-dxgi.h"
@@ -41,7 +41,7 @@ build() {
                     -c -o "$work/$dll-unix.o" "$source/unix/gpu.mm" &&
                 { [ -f "$work/dxil-$dll.o" ] && rm "$work/dxil-$dll.o"; clang++ "${flags[@]}" -fexceptions -fno-short-wchar -c -o "$work/dxil-$dll.o" "$source/dxil/dxil.cpp"; } &&
                 clang++ "${common[@]}" -dynamiclib -install_name "@rpath/$dll.dylib" "${exports[@]}" -o "$work/$dll.dylib" "$work/$dll-pe.o" "$work/$dll-start.o" "$work/$dll-unix.o" "$work/dxil-$dll.o" "$work/win.dylib" \
-                    -framework Metal -framework QuartzCore -framework Foundation
+                    -framework Metal -framework QuartzCore -framework IOSurface -framework Foundation
         ) &
         building+=($!)
     done

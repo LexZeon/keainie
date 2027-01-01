@@ -211,6 +211,7 @@ void AcquireSRWLockExclusive(SRWLOCK *);
 void ReleaseSRWLockExclusive(SRWLOCK *);
 BOOL InitOnceBeginInitialize(INIT_ONCE *, DWORD, BOOL *pending, void **);
 BOOL InitOnceComplete(INIT_ONCE *, DWORD, void *);
+BOOL ProcessIdToSessionId(DWORD, DWORD *);
 inline LONG InterlockedIncrement(LONG volatile *v) { return __atomic_add_fetch(v, 1, __ATOMIC_SEQ_CST); }
 inline LONG InterlockedDecrement(LONG volatile *v) { return __atomic_sub_fetch(v, 1, __ATOMIC_SEQ_CST); }
 inline LONG InterlockedExchange(LONG volatile *v, LONG to) { return __atomic_exchange_n(v, to, __ATOMIC_SEQ_CST); }
@@ -255,6 +256,10 @@ BOOL TerminateProcess(HANDLE, UINT);
 #define INVALID_HANDLE_VALUE ((HANDLE)(LONG_PTR)-1)
 #define FILE_APPEND_DATA 4
 #define GENERIC_WRITE 0x40000000
+#define GENERIC_ALL 0x10000000
+#define STACK_SIZE_PARAM_IS_A_RESERVATION 0x10000
+#define ERROR_INVALID_HANDLE 6
+#define HRESULT_FROM_WIN32(x) ((HRESULT)((x) & 0xffff | 0x80070000))
 #define FILE_SHARE_READ 1
 #define FILE_SHARE_WRITE 2
 #define CREATE_NEW 1

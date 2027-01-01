@@ -1,0 +1,112 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi：Direct3D 12 的合成画布，显存预留和两处错误号照真机
+
+合成画布（CreateSwapChainForComposition、按句柄的那种）收到的不是 Direct3D 11 设备时，问它认不认 IMTLSwapChainFactory，
+认的交给它自己建（不给窗口就是合成画布），和开窗口的画布一个规矩；按句柄的那种，绑的是它里头真正交画面的那一张。
+显存：非本地那一组都是 0；能预留的是预算的一半，超过的不行，没建过 Direct3D 12 设备以前多少都不行。
+CheckFeatureSupport 大小不对、建画布给的不是设备也不是队列，都答 DXGI_ERROR_INVALID_CALL。
+照真 Windows 2022、2025 写：tools/nt-answers/twenty/share12.cpp、tools/d3d12-probe。
+License: LGPL-2.1-or-later
+---
+--- a/src/dxgi/composition.hpp
++++ b/src/dxgi/composition.hpp
+@@ -228,12 +228,19 @@
+ public:
+   CompositionChain(IDXGIFactory2 *parent, ID3D11Device *device) : parent_(parent), device_(device) {}
+ 
++  // 问 Direct3D 12 的合成画布：真正交画面的是哪张（base/d3d12/pe/composed.h 的 SHOWN_CHAIN）
++  static constexpr GUID shown_chain = {0x8d1f6a04,0x2b5e,0x4c37,{0xa1,0x4f,0x6e,0x0b,0x93,0xd2,0x58,0x7c}};
+   static HRESULT create(IDXGIFactory2 *parent, IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc,
+                         IDXGIOutput *restricted, IDXGISwapChain1 **out) {
+     // 真机这些错误都不动 *out
+     if (!out || !device || !desc) return DXGI_ERROR_INVALID_CALL;
+     Com<ID3D11Device> gpu;
+-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu)))) return DXGI_ERROR_INVALID_CALL;
++    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu)))) {
++      // Direct3D 12 拿来的是命令队列：认建画布那个接口的，交给它自己建（没有窗口就是合成画布）
++      Com<IMTLSwapChainFactory> maker;
++      if (FAILED(device->QueryInterface(IID_PPV_ARGS(&maker)))) return DXGI_ERROR_INVALID_CALL;
++      return maker->CreateSwapChain(static_cast<IDXGIFactory1 *>(parent), nullptr, desc, nullptr, out);
++    }
+     HRESULT hr = check(*desc);
+     if (FAILED(hr)) return hr;
+     *out = nullptr;
+@@ -261,7 +268,12 @@
+     IDXGISwapChain1 *base;
+     HRESULT hr = create(parent,device,desc,output,&base);
+     if (FAILED(hr)) return hr;
+-    auto chain = static_cast<CompositionChain *>(base);
++    // Direct3D 12 自己建的：真正交画面的是它里头的那张，绑的也是那张
++    Com<IDXGISwapChain1> inner;
++    Com<ID3D11Device> gpu;
++    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu))) &&
++        FAILED(base->GetBuffer(0,shown_chain,reinterpret_cast<void **>(&inner)))) { base->Release(); return DXGI_ERROR_INVALID_CALL; }
++    auto chain = static_cast<CompositionChain *>(inner ? inner.ptr() : base);
+     if (!DuplicateHandle(GetCurrentProcess(),handle,GetCurrentProcess(),&chain->surface_,0,FALSE,DUPLICATE_SAME_ACCESS))
+       hr = DXGI_ERROR_INVALID_CALL;
+     else hr = chain->attach(handle);
+--- a/src/dxgi/dxgi_adapter.cpp
++++ b/src/dxgi/dxgi_adapter.cpp
+@@ -273,12 +273,16 @@
+     if (!device_)
+       return DXGI_ERROR_UNSUPPORTED;
+ 
+-    // we don't actually care about MemorySegmentGroup
+-    pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
+-    pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
+-    pVideoMemoryInfo->AvailableForReservation = 0;
+     pVideoMemoryInfo->CurrentReservation =
+         mem_reserved_[uint32_t(MemorySegmentGroup)];
++    // 显存就是内存，没有另一块可以溢出去：非本地那一组都是 0
++    if (MemorySegmentGroup == DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) {
++      pVideoMemoryInfo->Budget = pVideoMemoryInfo->CurrentUsage = pVideoMemoryInfo->AvailableForReservation = 0;
++      return S_OK;
++    }
++    pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
++    pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
++    pVideoMemoryInfo->AvailableForReservation = pVideoMemoryInfo->Budget / 2;
+     return S_OK;
+   }
+ 
+@@ -292,6 +296,19 @@
+         MemorySegmentGroup != DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
+       return E_INVALIDARG;
+ 
++    // 真机（base/d3d12 的探针 video_memory、video_memory_device）：超过能预留的不行，这个进程没建过 Direct3D 12 设备以前多少都不行。
++    // 建过没有，看 d3d12.dll 建的那个带进程号的事件（base/d3d12/pe/common.h 的 kgpu_device_event_name）
++    DXGI_QUERY_VIDEO_MEMORY_INFO now;
++    HRESULT hr = QueryVideoMemoryInfo(NodeIndex, MemorySegmentGroup, &now);
++    if (FAILED(hr))
++      return hr;
++    wchar_t name[64];
++    swprintf(name, std::size(name), L"keainie-d3d12-device-%lu", GetCurrentProcessId());
++    HANDLE made = OpenEventW(SYNCHRONIZE, FALSE, name);
++    if (made)
++      CloseHandle(made);
++    if (!made || Reservation > now.AvailableForReservation)
++      return E_INVALIDARG;
+     mem_reserved_[uint32_t(MemorySegmentGroup)] = Reservation;
+     return S_OK;
+   }
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -156,7 +156,7 @@
+     Com<IMTLSwapChainFactory> swapchain_factory;
+     if (FAILED(pDevice->QueryInterface(IID_PPV_ARGS(&swapchain_factory)))) {
+       ERR("Unsupported device type");
+-      return DXGI_ERROR_UNSUPPORTED;
++      return DXGI_ERROR_INVALID_CALL;
+     }
+ 
+     // Make sure the back buffer size is not zero
+@@ -342,8 +342,8 @@
+     case DXGI_FEATURE_PRESENT_ALLOW_TEARING: {
+       auto info = static_cast<BOOL *>(pFeatureSupportData);
+ 
+-      if (FeatureSupportDataSize != sizeof(*info))
+-        return E_INVALIDARG;
++      if (!info || FeatureSupportDataSize != sizeof(*info))
++        return DXGI_ERROR_INVALID_CALL;
+ 
+       *info = TRUE;
+       return S_OK;

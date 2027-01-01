@@ -392,3 +392,4 @@
 | [0404](0404-shared-textures-live-in-the-host.md) | 几个设备、几个进程共用的贴图：账和内存都归底座管，内存是 IOSurface；DXMT 用 D3DKMTEscape 和底座说话，不碰 Metal 的私有接口 | 已采用 |
 | [0405](0405-last-error-in-gs.md) | 上一次的错误号 gs 和 TEB 两处都放，第三格记着上次写成一样时是几，凭它认谁后写的；`gs:0x18` 不换 | 已采用 |
 | [0406](0406-system32-is-a-layer.md) | `C:\Windows\System32` 是真的、能写的文件夹，运行时带的文件叠在下面看得见、改不了；168 个运行库许程序用自己的盖上去 | 已采用 |
+| [0407](0407-own-d3d12-in-the-base.md) | 底座的 DirectX 12 用自己写的 `base/d3d12`（64 位），工厂和 D3D11 仍用 DXMT 的；合成画布里头另开一张 DXMT 的 | 已采用 |

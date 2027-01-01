@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
 #import <objc/runtime.h>
 #include "../kgpu.h"
@@ -484,6 +485,119 @@ static unsigned texture_create(void *raw)
     if (!heap) resident(texture); // 堆里的跟着堆常驻
     if (heap ? take_from_heap(heap, args->offset, [device() heapTextureSizeAndAlignWithDescriptor:desc].size) : args->zeroed) blank(texture);
     args->texture = give(texture, Alive::TEXTURE);
+    return STATUS_SUCCESS;
+}
+
+// 共用的纹理：IOSurface 是苹果公开的、能在几个进程之间共用的内存（文档「IOSurface」「newTextureWithDescriptor:iosurface:plane:」）
+static id<MTLTexture> texture_on_surface(MTLTextureDescriptor *desc, uint32_t &number)
+{
+    uint32_t bytes, block;
+    if (!texel_shape(desc.pixelFormat, bytes, block) || block != 1) return nil;
+    IOSurfaceRef surface;
+    if (number) surface = IOSurfaceLookup(number);
+    else {
+        NSUInteger align = [device() minimumLinearTextureAlignmentForPixelFormat:desc.pixelFormat];
+        size_t row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, desc.width * bytes);
+        row = (row + align - 1) / align * align;
+        surface = IOSurfaceCreate((__bridge CFDictionaryRef) @{
+            (__bridge id)kIOSurfaceWidth : @(desc.width),
+            (__bridge id)kIOSurfaceHeight : @(desc.height),
+            (__bridge id)kIOSurfaceBytesPerElement : @(bytes),
+            (__bridge id)kIOSurfaceBytesPerRow : @(row),
+        });
+    }
+    if (!surface) return nil;
+    id<MTLTexture> texture = nil;
+    // 号是别人给的：和说明对不上的，Metal 会停掉整个程序
+    if (IOSurfaceGetWidth(surface) >= desc.width && IOSurfaceGetHeight(surface) >= desc.height && IOSurfaceGetBytesPerElement(surface) == bytes)
+        texture = [device() newTextureWithDescriptor:desc iosurface:surface plane:0];
+    if (texture) number = IOSurfaceGetID(surface);
+    CFRelease(surface);
+    return texture;
+}
+
+static unsigned texture_shared(void *raw)
+{
+    struct kgpu_texture_shared *args = (struct kgpu_texture_shared *)raw;
+    struct kgpu_texture_create *like = &args->texture;
+    like->texture = 0;
+    const MTLStorageMode storage = device().hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+    MTLTextureDescriptor *desc = texture_descriptor(like, MTLStorageModePrivate);
+    if (!desc) return STATUS_NOT_SUPPORTED;
+    id<MTLTexture> texture = nil;
+    if (args->object) {
+        texture = (id<MTLTexture>)borrow(args->object);
+        if (![texture conformsToProtocol:@protocol(MTLTexture)] || texture.width != desc.width || texture.height != desc.height) return STATUS_INVALID_PARAMETER;
+    } else if (desc.textureType == MTLTextureType2D && desc.mipmapLevelCount == 1 && !(like->use & KGPU_USE_DEPTH_STENCIL)) {
+        desc.storageMode = storage;
+        texture = texture_on_surface(desc, args->surface);
+        if (!texture && args->surface) return STATUS_INVALID_PARAMETER;
+    }
+    if (!texture) {
+        desc.storageMode = MTLStorageModePrivate;
+        texture = [device() newTextureWithDescriptor:desc];
+        args->surface = 0;
+        if (texture && like->zeroed) blank(texture);
+    }
+    if (!texture) return STATUS_NO_MEMORY;
+    resident(texture);
+    args->object = (uint64_t)(uintptr_t)(__bridge void *)texture;
+    like->texture = give(texture, Alive::TEXTURE);
+    return STATUS_SUCCESS;
+}
+
+// 共用的围栏。等的人睡在条件变量上：Metal 的通知和「不等了」都叫得醒
+@interface KeainieEvent : NSObject {
+  @public
+    id<MTLSharedEvent> event;
+    std::mutex lock;
+    std::condition_variable changed;
+    uint64_t reached;
+    bool stopped;
+}
+@end
+@implementation KeainieEvent
+@end
+
+static unsigned shared_event(void *raw)
+{
+    struct kgpu_event *args = (struct kgpu_event *)raw;
+    if (args->what == KGPU_EVENT_NEW) {
+        KeainieEvent *made = [KeainieEvent new];
+        if (args->object) {
+            id given = borrow(args->object);
+            if (![given conformsToProtocol:@protocol(MTLSharedEvent)]) return STATUS_INVALID_PARAMETER;
+            made->event = given;
+        } else {
+            made->event = [device() newSharedEvent];
+            if (!made->event) return STATUS_NO_MEMORY;
+            made->event.signaledValue = args->value;
+        }
+        args->value = made->reached = made->event.signaledValue;
+        args->object = (uint64_t)(uintptr_t)(__bridge void *)made->event;
+        args->event = give(made);
+        return STATUS_SUCCESS;
+    }
+    KeainieEvent *shared = borrow(args->event);
+    if (args->what == KGPU_EVENT_SIGNAL) {
+        if (shared->event.signaledValue < args->value) shared->event.signaledValue = args->value; // 文档：只许往大里走
+    } else if (args->what == KGPU_EVENT_STOP) {
+        std::lock_guard<std::mutex> hold(shared->lock);
+        shared->stopped = true;
+        shared->changed.notify_all();
+    } else {
+        static MTLSharedEventListener *listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:dispatch_queue_create("org.keainie.d3d12.events", DISPATCH_QUEUE_SERIAL)];
+        [shared->event notifyListener:listener
+                              atValue:args->value + 1
+                                block:^(id<MTLSharedEvent>, uint64_t value) {
+                                    std::lock_guard<std::mutex> hold(shared->lock);
+                                    shared->reached = MAX(shared->reached, value);
+                                    shared->changed.notify_all();
+                                }];
+        std::unique_lock<std::mutex> hold(shared->lock);
+        shared->changed.wait(hold, [&] { return shared->stopped || shared->reached > args->value; });
+        if (!shared->stopped) args->value = shared->reached;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -6457,6 +6571,7 @@ extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_f
     pooled<device_info>, pooled<texture_create>, pooled<buffer_create>, pooled<release_object>, pooled<execute>, pooled<wait_idle>,
     pooled<pipeline_create>, pooled<root_create>, pooled<sampler_create>, pooled<heap_create>, pooled<allocation_info>, pooled<texture_view>,
     pooled<query_heap_create>, pooled<gpu_clock>, pooled<window_attach>, pooled<describe>, pooled<heap_memory>, pooled<texture_bytes>,
+    pooled<texture_shared>, pooled<shared_event>,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&

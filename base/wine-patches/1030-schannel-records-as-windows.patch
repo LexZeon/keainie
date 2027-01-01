@@ -1,0 +1,460 @@
+From: Keainie contributors
+Subject: [PATCH] schannel：拆段、收尾、关掉哪些加密法照真 Windows；rsaenh 的钥匙一生成就存
+
+Rust 写的软件（reqwest、ureq 走系统 TLS 的）下载时有一半机会停 30 秒再报错：手里剩下不到 5 个字节时 DecryptMessage
+照样去读「这一段多长」，读到的是程序放在后面的别的字节，答「还差几万」，程序就照着一直等。问过三台真 Windows 再写：
+  - 不够「段头加初始向量」时先只说差到那里为止的，两块「差」写同一个数；
+  - 头和尾的大小照选中的加密法答（GCM 13 和 16，CBC 21 和 校验长加 16），数据块从那里起；
+  - 对面说完了答 SEC_I_CONTEXT_EXPIRED，再喂、动过的答 SEC_E_DECRYPT_FAILURE，给的几块不动；
+  - 对面头一包不到 11 个字节时不说差多少；
+  - SCH_CREDENTIALS 里关掉的协议和加密法真的关掉，全关了答 SEC_E_ALGORITHM_MISMATCH；
+  - 空的数据不再答错（真机写一个空段，GnuTLS 不肯写，我们答写好了、零个字节）。
+rsaenh 的钥匙盒子以前到放手才存，别的把手看不到、早开的放手还会把后来生成的盖掉；现在一生成就存。
+考题 tools/nt-answers/twenty/tlsparts.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/secur32/schannel.c
++++ b/dlls/secur32/schannel.c
+@@ -62,6 +62,8 @@
+     ULONG req_ctx_attr;
+     const CERT_CONTEXT *cert;
+     SIZE_T header_size;
++    SIZE_T prefix_size;    /* 数据以前一共多少，0 是还没问过（schan_get_prefix_size()） */
++    BOOL peer_finished;    /* 对面说过完了 */
+     enum control_token control_token;
+     unsigned int alert_type;
+     unsigned int alert_number;
+@@ -435,12 +437,52 @@
+     }
+ 
+     return status;
++}
++
++static BOOL is_name(const UNICODE_STRING *str, const WCHAR *name)
++{
++    return str->Length == wcslen(name) * sizeof(WCHAR) && !wcsnicmp(str->Buffer, name, wcslen(name));
+ }
++
++/* 程序说不要哪几种加密法（文档「CRYPTO_SETTINGS」）。只管对称加密这一类，别的（签名、交换、校验）还不管。 */
++static DWORD get_disabled_ciphers(const void *credentials)
++{
++    const SCH_CREDENTIALS *cred = credentials;
++    DWORD i, j, k, disabled = 0;
++
++    if (!cred || cred->dwVersion != SCH_CREDENTIALS_VERSION) return 0;
++
++    for (i = 0; i < cred->cTlsParameters; ++i)
++    {
++        for (j = 0; j < cred->pTlsParameters[i].cDisabledCrypto; ++j)
++        {
++            const CRYPTO_SETTINGS *settings = &cred->pTlsParameters[i].pDisabledCrypto[j];
+ 
++            if (settings->eAlgorithmUsage != TlsParametersCngAlgUsageCipher)
++                FIXME("disabling algorithms of usage %u is not supported\n", settings->eAlgorithmUsage);
++            else if (is_name(&settings->strCngAlgId, L"CHACHA20_POLY1305"))
++                disabled |= SCHAN_NO_CHACHA;
++            else if (!is_name(&settings->strCngAlgId, L"AES"))
++                FIXME("disabling cipher %s is not supported\n", debugstr_wn(settings->strCngAlgId.Buffer, settings->strCngAlgId.Length / sizeof(WCHAR)));
++            else if (!settings->cChainingModes)
++                disabled |= SCHAN_NO_GCM | SCHAN_NO_CCM | SCHAN_NO_CBC;
++
++            for (k = 0; k < settings->cChainingModes; ++k)
++            {
++                if (is_name(&settings->rgstrChainingModes[k], L"ChainingModeGCM")) disabled |= SCHAN_NO_GCM;
++                if (is_name(&settings->rgstrChainingModes[k], L"ChainingModeCCM")) disabled |= SCHAN_NO_CCM;
++                if (is_name(&settings->rgstrChainingModes[k], L"ChainingModeCBC")) disabled |= SCHAN_NO_CBC;
++            }
++        }
++    }
++    return disabled;
++}
++
+ static DWORD get_enabled_protocols(const void *credentials)
+ {
+     const SCHANNEL_CRED *cred_old;
+     const SCH_CREDENTIALS *cred = credentials;
++    DWORD allowed;
+ 
+     switch (cred->dwVersion)
+     {
+@@ -450,8 +492,10 @@
+         return cred_old->grbitEnabledProtocols;
+ 
+     case SCH_CREDENTIALS_VERSION:
+-        if (cred->cTlsParameters) FIXME("handle TLS parameters\n");
+-        return 0;
++        if (!cred->cTlsParameters) return 0;
++        /* 照平常开着的去掉它不要的；剩不下的话，平常不开、它没说不要的也行（只要 DTLS 的那种） */
++        allowed = config_enabled_protocols & ~cred->pTlsParameters[0].grbitDisabledProtocols;
++        return allowed & ~config_default_disabled_protocols ? allowed & ~config_default_disabled_protocols : allowed;
+ 
+     default:
+         FIXME("unhandled version %lu\n", cred->dwVersion);
+@@ -572,6 +616,7 @@
+     struct allocate_certificate_credentials_params params = { 0 };
+     BYTE *key_blob = NULL;
+     ULONG key_size = 0;
++    DWORD disabled_ciphers = 0;
+ 
+     TRACE("fCredentialUse %#lx, schanCred %p, phCredential %p, ptsExpiry %p\n", fCredentialUse, schanCred, phCredential, ptsExpiry);
+ 
+@@ -584,11 +629,16 @@
+         if (status != SEC_E_OK && status != SEC_E_NO_CREDENTIALS)
+             return status;
+ 
++        read_config();
+         cred_enabled_protocols = get_enabled_protocols(schanCred);
++        if (!cred_enabled_protocols && schanCred->dwVersion == SCH_CREDENTIALS_VERSION &&
++            ((const SCH_CREDENTIALS *)schanCred)->cTlsParameters)
++            return SEC_E_ALGORITHM_MISMATCH;
+         if ((cred_enabled_protocols & non_dtls_protocols) &&
+             (cred_enabled_protocols & dtls_protocols)) return SEC_E_ALGORITHM_MISMATCH;
+ 
+         status = SEC_E_OK;
++        disabled_ciphers = get_disabled_ciphers(schanCred);
+     }
+     else if (!fCredentialUse || (fCredentialUse & SECPKG_CRED_INBOUND))
+     {
+@@ -613,6 +663,7 @@
+     if (!(creds = malloc(sizeof(*creds)))) return SEC_E_INSUFFICIENT_MEMORY;
+     creds->credential_use = fCredentialUse;
+     creds->enabled_protocols = enabled_protocols;
++    creds->disabled_ciphers = disabled_ciphers;
+ 
+     if (cert && !(key_blob = get_key_blob(cert, &key_size))) goto fail;
+     params.c = creds;
+@@ -734,6 +785,17 @@
+ static inline SIZE_T read_record_size(const BYTE *buf, SIZE_T header_size)
+ {
+     return (buf[header_size - 2] << 8) | buf[header_size - 1];
++}
++
++/* 一段里数据从哪里起：段头，加上明着写的初始向量。 */
++static SIZE_T schan_get_prefix_size(struct schan_context *ctx)
++{
++    if (!ctx->prefix_size)
++    {
++        struct session_params params = { ctx->session };
++        ctx->prefix_size = ctx->header_size + (GNUTLS_CALL( get_record_sizes, &params ) & 0xffff);
++    }
++    return ctx->prefix_size;
+ }
+ 
+ static inline BOOL is_dtls_context(const struct schan_context *ctx)
+@@ -902,7 +964,7 @@
+             {
+                 TRACE("Expected at least %Iu bytes, but buffer only contains %lu bytes.\n",
+                       ctx->header_size, buffer->cbBuffer);
+-                fill_missing_sec_buffer(pInput, ctx->header_size - buffer->cbBuffer);
++                if (phContext) fill_missing_sec_buffer(pInput, ctx->header_size - buffer->cbBuffer);
+                 return SEC_E_INCOMPLETE_MESSAGE;
+             }
+ 
+@@ -919,7 +981,9 @@
+             {
+                 TRACE("Expected at least %Iu bytes, but buffer only contains %lu bytes.\n",
+                       max(ctx->header_size, record_size), buffer->cbBuffer);
+-                fill_missing_sec_buffer(pInput, record_size - buffer->cbBuffer);
++                /* 对面头一包连招呼的版本都还没到（11 个字节）时，真机不说还差多少（tlsparts.c 的 hello 段） */
++                if (phContext || buffer->cbBuffer >= 11)
++                    fill_missing_sec_buffer(pInput, record_size - buffer->cbBuffer);
+                 return SEC_E_INCOMPLETE_MESSAGE;
+             }
+ 
+@@ -1187,16 +1251,14 @@
+         {
+             struct session_params params = { ctx->session };
+             SecPkgContext_StreamSizes *stream_sizes = buffer;
+-            SIZE_T mac_size = info.dwHashStrength;
++            unsigned int trailer_size = GNUTLS_CALL( get_record_sizes, &params ) >> 16;
+             unsigned int block_size = GNUTLS_CALL( get_session_cipher_block_size, &params );
+             unsigned int message_size = GNUTLS_CALL( get_max_message_size, &params );
+ 
+-            TRACE("Using header size %Iu mac bytes %Iu, message size %u, block size %u\n",
+-                  ctx->header_size, mac_size, message_size, block_size);
+-
+-            /* These are defined by the TLS RFC */
+-            stream_sizes->cbHeader = ctx->header_size;
+-            stream_sizes->cbTrailer = mac_size + 256; /* Max 255 bytes padding + 1 for padding size */
++            stream_sizes->cbHeader = schan_get_prefix_size(ctx);
++            stream_sizes->cbTrailer = trailer_size;
++            TRACE("Using header size %lu, trailer size %u, message size %u, block size %u\n",
++                  stream_sizes->cbHeader, trailer_size, message_size, block_size);
+             stream_sizes->cbMaximumMessage = message_size;
+             stream_sizes->cBuffers = 4;
+             stream_sizes->cbBlockSize = block_size;
+@@ -1379,6 +1441,17 @@
+     buffer = &message->pBuffers[data_idx];
+ 
+     data_size = buffer->cbBuffer;
++    if (!data_size)
++    {
++        /* 真机写出一个空的段（tlsparts.c 的 sizes），GnuTLS 不肯写：答写好了，一个字节也不用送。 */
++        for (header_idx = 0; header_idx < message->cBuffers; ++header_idx)
++        {
++            ULONG type = message->pBuffers[header_idx].BufferType;
++            if (type == SECBUFFER_STREAM_HEADER || type == SECBUFFER_STREAM_TRAILER || type == SECBUFFER_TOKEN)
++                message->pBuffers[header_idx].cbBuffer = 0;
++        }
++        return SEC_E_OK;
++    }
+     data = malloc(data_size);
+     memcpy(data, buffer->pvBuffer, data_size);
+ 
+@@ -1492,7 +1565,7 @@
+     SecBuffer *buffer;
+     SIZE_T data_size;
+     char *data;
+-    unsigned expected_size;
++    SIZE_T expected_size, prefix_size;
+     ULONG received = 0;
+     int idx;
+     unsigned char *buf_ptr;
+@@ -1512,23 +1585,33 @@
+     buffer = &message->pBuffers[idx];
+     buf_ptr = buffer->pvBuffer;
+ 
+-    expected_size = ctx->header_size + read_record_size(buf_ptr, ctx->header_size);
++    /* 连数据以前那些都不够，就先要那些；这时段有多长还不知道，不能去读（读到的是程序放在后面的别的东西，
++     * 照着去收就会一直等下去）。tlsparts.c 的 short 段。 */
++    prefix_size = schan_get_prefix_size(ctx);
++    expected_size = prefix_size;
++    if (buffer->cbBuffer >= prefix_size)
++        expected_size = max(prefix_size, ctx->header_size + read_record_size(buf_ptr, ctx->header_size));
+     if(buffer->cbBuffer < expected_size)
+     {
+-        TRACE("Expected %u bytes, but buffer only contains %lu bytes\n", expected_size, buffer->cbBuffer);
++        ULONG missing = expected_size - buffer->cbBuffer;
++
++        TRACE("Expected %Iu bytes, but buffer only contains %lu bytes\n", expected_size, buffer->cbBuffer);
+         buffer->BufferType = SECBUFFER_MISSING;
+-        buffer->cbBuffer = expected_size - buffer->cbBuffer;
++        buffer->cbBuffer = missing;
+ 
+         /* This is a bit weird, but windows does it too */
+         idx = schan_find_sec_buffer_idx(message, 0, SECBUFFER_EMPTY);
+         buffer = &message->pBuffers[idx];
+         buffer->BufferType = SECBUFFER_MISSING;
+-        buffer->cbBuffer = expected_size - buffer->cbBuffer;
++        buffer->cbBuffer = missing;
+ 
+         TRACE("Returning SEC_E_INCOMPLETE_MESSAGE\n");
+         return SEC_E_INCOMPLETE_MESSAGE;
+     }
+ 
++    if (ctx->peer_finished)
++        return SEC_E_DECRYPT_FAILURE;
++
+     data_size = expected_size - ctx->header_size;
+     data = malloc(data_size);
+ 
+@@ -1547,27 +1630,30 @@
+     if (status != SEC_E_OK && status != SEC_I_RENEGOTIATE)
+     {
+         free(data);
+-        ERR("Returning %lx\n", status);
++        if (status == SEC_I_CONTEXT_EXPIRED)
++            ctx->peer_finished = TRUE;
++        else
++            ERR("Returning %lx\n", status);
+         return status;
+     }
+ 
+     TRACE("Received %lu bytes\n", received);
+ 
+-    memcpy(buf_ptr + ctx->header_size, data, received);
++    memcpy(buf_ptr + prefix_size, data, received);
+     free(data);
+ 
+     schan_decrypt_fill_buffer(message, SECBUFFER_DATA,
+-        buf_ptr + ctx->header_size, received);
++        buf_ptr + prefix_size, received);
+ 
+     schan_decrypt_fill_buffer(message, SECBUFFER_STREAM_TRAILER,
+-        buf_ptr + ctx->header_size + received, buffer->cbBuffer - ctx->header_size - received);
++        buf_ptr + prefix_size + received, buffer->cbBuffer - prefix_size - received);
+ 
+     if(buffer->cbBuffer > expected_size)
+         schan_decrypt_fill_buffer(message, SECBUFFER_EXTRA,
+             buf_ptr + expected_size, buffer->cbBuffer - expected_size);
+ 
+     buffer->BufferType = SECBUFFER_STREAM_HEADER;
+-    buffer->cbBuffer = ctx->header_size;
++    buffer->cbBuffer = prefix_size;
+ 
+     return status;
+ }
+--- a/dlls/secur32/schannel_gnutls.c
++++ b/dlls/secur32/schannel_gnutls.c
+@@ -434,7 +434,7 @@
+ 
+ static NTSTATUS set_priority(schan_credentials *cred, gnutls_session_t session)
+ {
+-    char priority[128] = "NORMAL:%LATEST_RECORD_VERSION", *p;
++    char priority[512] = "NORMAL:%LATEST_RECORD_VERSION", *p;
+     BOOL server = !!(cred->credential_use & SECPKG_CRED_INBOUND);
+     const struct protocol_priority_flag *protocols =
+         server ? server_protocol_priority_flags : client_protocol_priority_flags;
+@@ -479,6 +479,11 @@
+         strcpy(p, protocols[i].gnutls_flag);
+         p += strlen(p);
+     }
++
++    if (cred->disabled_ciphers & SCHAN_NO_GCM) strcat(priority, ":-AES-128-GCM:-AES-256-GCM");
++    if (cred->disabled_ciphers & SCHAN_NO_CCM) strcat(priority, ":-AES-128-CCM:-AES-256-CCM");
++    if (cred->disabled_ciphers & SCHAN_NO_CBC) strcat(priority, ":-AES-128-CBC:-AES-256-CBC");
++    if (cred->disabled_ciphers & SCHAN_NO_CHACHA) strcat(priority, ":-CHACHA20-POLY1305");
+ 
+     TRACE("Using %s priority\n", debugstr_a(priority));
+     err = pgnutls_priority_set_direct(session, priority, NULL);
+@@ -798,7 +803,56 @@
+     gnutls_session_t s = session_from_handle(params->session);
+     return pgnutls_cipher_get_block_size(pgnutls_cipher_get(s));
+ }
++
++/* 一段除了数据以外的大小：低 16 位是数据前头的（5 个字节的段头以后，还有明着写的初始向量），高 16 位是数据后头最多多少。
++ * 照真 Windows 答的写（tlsparts.c 的 sizes、short 段）：1.2 版的 GCM 是 13 和 16，CBC 是 21 和 校验长＋16，1.3 版是 5 和 44。 */
++static NTSTATUS schan_get_record_sizes( void *args )
++{
++    const struct session_params *params = args;
++    gnutls_session_t s = session_from_handle(params->session);
++    gnutls_cipher_algorithm_t cipher = pgnutls_cipher_get(s);
++    unsigned int mac = pgnutls_mac_get_key_size(pgnutls_mac_get(s)), block, before = 0, after;
+ 
++    switch (pgnutls_protocol_get_version(s))
++    {
++    case GNUTLS_SSL3:
++    case GNUTLS_TLS1_0:
++        /* 没有明着写的初始向量；填充可以长到 256。 */
++        return (mac + 256) << 16;
++    case GNUTLS_TLS1_3:
++        return 44 << 16;
++    default:
++        break;
++    }
++
++    switch (cipher)
++    {
++    case GNUTLS_CIPHER_AES_128_GCM:
++    case GNUTLS_CIPHER_AES_256_GCM:
++    case GNUTLS_CIPHER_AES_128_CCM:
++    case GNUTLS_CIPHER_AES_256_CCM:
++        before = 8;
++        after = 16;
++        break;
++    case GNUTLS_CIPHER_AES_128_CBC:
++    case GNUTLS_CIPHER_AES_192_CBC:
++    case GNUTLS_CIPHER_AES_256_CBC:
++    case GNUTLS_CIPHER_3DES_CBC:
++    case GNUTLS_CIPHER_DES_CBC:
++        block = pgnutls_cipher_get_block_size(cipher);
++        before = block;
++        after = mac + block;
++        break;
++    case GNUTLS_CIPHER_CHACHA20_POLY1305:
++        after = 16;
++        break;
++    default:
++        after = mac + 256;
++        break;
++    }
++    return before | after << 16;
++}
++
+ static NTSTATUS schan_get_max_message_size( void *args )
+ {
+     const struct session_params *params = args;
+@@ -1175,7 +1229,12 @@
+         ret = pgnutls_record_recv(s, (char *)params->buffer + received, data_size - received);
+ 
+         if (ret > 0) received += ret;
+-        else if (!ret) break;
++        else if (!ret)
++        {
++            /* 对面说完了。空的一段不走这里，它答 GNUTLS_E_AGAIN。 */
++            status = SEC_I_CONTEXT_EXPIRED;
++            break;
++        }
+         else if (ret == GNUTLS_E_AGAIN)
+         {
+             SIZE_T count = 0;
+@@ -1191,7 +1250,7 @@
+         else
+         {
+             pgnutls_perror(ret);
+-            return SEC_E_INTERNAL_ERROR;
++            return ret == GNUTLS_E_DECRYPTION_FAILED ? SEC_E_DECRYPT_FAILURE : SEC_E_INTERNAL_ERROR;
+         }
+     }
+ 
+@@ -1637,6 +1696,7 @@
+     schan_get_enabled_protocols,
+     schan_get_key_signature_algorithm,
+     schan_get_max_message_size,
++    schan_get_record_sizes,
+     schan_get_session_cipher_block_size,
+     schan_get_session_peer_certificate,
+     schan_get_unique_channel_binding,
+@@ -1972,6 +2032,7 @@
+     schan_get_enabled_protocols,
+     schan_get_key_signature_algorithm,
+     schan_get_max_message_size,
++    schan_get_record_sizes,
+     schan_get_session_cipher_block_size,
+     wow64_schan_get_session_peer_certificate,
+     wow64_schan_get_unique_channel_binding,
+--- a/dlls/secur32/secur32_priv.h
++++ b/dlls/secur32/secur32_priv.h
+@@ -87,9 +87,15 @@
+ {
+     ULONG credential_use;
+     DWORD enabled_protocols;
++    DWORD disabled_ciphers;    /* SCHAN_NO_* */
+     UINT64 credentials;
+ } schan_credentials;
+ 
++#define SCHAN_NO_GCM    0x01
++#define SCHAN_NO_CCM    0x02
++#define SCHAN_NO_CBC    0x04
++#define SCHAN_NO_CHACHA 0x08
++
+ struct session_params
+ {
+     schan_session session;
+@@ -229,6 +235,7 @@
+     unix_get_enabled_protocols,
+     unix_get_key_signature_algorithm,
+     unix_get_max_message_size,
++    unix_get_record_sizes,
+     unix_get_session_cipher_block_size,
+     unix_get_session_peer_certificate,
+     unix_get_unique_channel_binding,
+--- a/dlls/rsaenh/rsaenh.c
++++ b/dlls/rsaenh/rsaenh.c
+@@ -1368,7 +1368,7 @@
+ 
+     if (!(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT))
+     {
+-        store_key_container_keys(pKeyContainer);
++        /* 钥匙生成、导入的时候已经存好了（tlsparts.c 的 box 段）：这里再写会盖掉别的把手后来生成的。 */
+         store_key_container_permissions(pKeyContainer);
+         release_key_container_keys(pKeyContainer);
+     }
+@@ -3606,6 +3606,8 @@
+                 release_and_install_key(hProv, *phKey,
+                                         &pKeyContainer->hSignatureKeyPair,
+                                         FALSE);
++                if (!(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT))
++                    store_key_container_keys(pKeyContainer);
+             }
+             break;
+ 
+@@ -3618,6 +3620,8 @@
+                 release_and_install_key(hProv, *phKey,
+                                         &pKeyContainer->hKeyExchangeKeyPair,
+                                         FALSE);
++                if (!(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT))
++                    store_key_container_keys(pKeyContainer);
+             }
+             break;
+             

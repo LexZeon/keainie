@@ -61,6 +61,11 @@ cp "$dxmt/x86_64-unix/winemetal.so" "$to/lib/wine/x86_64-unix/"
 "$here/shell/build-console.sh" "$to/lib/wine/x86_64-windows"
 "$here/dlls/build.sh" "$to/lib/wine" > /dev/null
 "$here/media/build.sh" "$to/lib/wine" > /dev/null
+# 自己写的 DirectX 12（ADR 0407）：只换 64 位的 d3d12，dxgi 用 DXMT 的。32 位的仍是 Wine 的那份，开不了
+"$here/d3d12/build.sh" "$stage/d3d12" > /dev/null
+cp "$stage/d3d12/x86_64-windows/d3d12.dll" "$to/lib/wine/x86_64-windows/"
+cp "$stage/d3d12/x86_64-unix/d3d12.so" "$to/lib/wine/x86_64-unix/"
+rm -rf "${stage:?}/d3d12"
 cp -p "$deps"/lib/{libgmp.10,libnettle.9,libhogweed.7,libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib "$to/lib/"
 # 系统自带的 ICU：源码包放在 KEAINIE_ICU_SRC（没给就放临时文件夹，每次重下 28 MB）
 icu_src=${KEAINIE_ICU_SRC:-${TMPDIR:-/tmp}/keainie-icu-src}
@@ -105,6 +110,7 @@ rm -f "$to/lib/wine/x86_64-unix/"{win32u,winemac}.so
     cat "$deps/SOURCE.txt"
     if [ -n "$mesa" ]; then cat "$mesa/SOURCE.txt"; fi
     echo "d3d10core、d3d11、dxgi、winemetal：DXMT，来历见 dxmt-SOURCE.txt。"
+    echo "d3d12（64 位）：base/d3d12（MIT），直接翻成 Metal。"
     echo "$(cd "$here/dlls" && for f in *.c; do printf '%s ' "${f%.c}"; done)：base/dlls；msmpeg2vdec（64 位）、msauddecmft（两种位数）：base/media。"
 } > "$to/share/doc/keainie-base/SOURCE.txt"
 for f in LICENSE LICENSE.OLD THIRD-PARTY.txt LICENSE-LLVM.txt SOURCE.txt; do
